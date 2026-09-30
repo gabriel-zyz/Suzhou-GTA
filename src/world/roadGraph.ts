@@ -25,6 +25,8 @@ export interface GraphEdge {
   /** 1: traffic only a→b, -1: only b→a, 0: both ways. */
   oneway: 0 | 1 | -1;
   name: number;
+  /** Carried on a viaduct (an expressway): no pedestrians or e-bikes, and it passes over whatever is below. */
+  elevated: boolean;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -38,7 +40,8 @@ export class RoadGraph {
   readonly edges: GraphEdge[] = [];
   private readonly grid = new SegmentGrid(40);
 
-  constructor(world: WorldData) {
+  /** `elevated`: indices of the roads on viaducts (Terrain.elevated). */
+  constructor(world: WorldData, elevated: ReadonlySet<number> = new Set()) {
     const key = (x: number, y: number) => `${x},${y}`;
     const uses = new Map<string, number>();
     for (const r of world.roads) {
@@ -58,19 +61,19 @@ export class RoadGraph {
       }
       return id;
     };
-    for (const r of world.roads) {
-      if (r.p.length < 4) continue;
+    world.roads.forEach((r, ri) => {
+      if (r.p.length < 4) return;
       let start = 0;
       for (let i = 2; i < r.p.length; i += 2) {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
-        this.addEdge(r.p.slice(start, i + 2), nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n);
+        this.addEdge(r.p.slice(start, i + 2), nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri));
         start = i;
       }
-    }
+    });
   }
 
-  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number): void {
+  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
     const n = pts.length / 2;
@@ -91,7 +94,7 @@ export class RoadGraph {
       normals.push(my * scale, -mx * scale);
     }
     const id = this.edges.length;
-    this.edges.push({ id, a, b, line, normals, k, w, oneway, name });
+    this.edges.push({ id, a, b, line, normals, k, w, oneway, name, elevated });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);
     for (let i = 0; i + 3 < pts.length && i / 2 < 4096; i += 2) this.grid.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], id * 4096 + i / 2);
@@ -100,6 +103,68 @@ export class RoadGraph {
   /** The node at the far end of a leg. */
   endNode(leg: Leg): number {
     return leg.dir > 0 ? leg.edge.b : leg.edge.a;
+  }
+
+  private readonly junctionCache = new Map<number, boolean>();
+  private readonly widthCache = new Map<number, number>();
+  private readonly clearCache = new Map<string, number>();
+
+  /** Where three or more streets (anything vehicles use) meet. */
+  isJunction(node: number): boolean {
+    let j = this.junctionCache.get(node);
+    if (j === undefined) {
+      j = this.nodes[node].edges.filter((id) => this.edges[id].k <= RoadClass.Pedestrian).length >= 3;
+      this.junctionCache.set(node, j);
+    }
+    return j;
+  }
+
+  /** Widest street meeting at a node, which sets how early turns start. */
+  nodeWidth(node: number): number {
+    let w = this.widthCache.get(node);
+    if (w === undefined) {
+      w = 0;
+      for (const id of this.nodes[node].edges) {
+        const e = this.edges[id];
+        if (e.k <= RoadClass.Pedestrian) w = Math.max(w, e.w);
+      }
+      this.widthCache.set(node, w);
+    }
+    return w;
+  }
+
+  /**
+   * How far before a node (or after it) along an edge of this length traffic
+   * lanes give way to the curve through it: the stop line of a junction.
+   */
+  cut(node: number, length: number): number {
+    return this.isJunction(node) ? Math.min(Math.max(this.nodeWidth(node) / 2 + 1.5, 2), length * 0.45) : Math.min(1.5, length * 0.3);
+  }
+
+  /**
+   * How far from a node along edge `e` the other streets' carriageways reach
+   * a line `offset` metres to either side of it (a pavement, a kerb). At an
+   * oblique junction that is further than the cross street's half width.
+   */
+  clearance(node: number, e: GraphEdge, offset: number): number {
+    const key = `${node}|${e.id}|${offset.toFixed(1)}`;
+    let c = this.clearCache.get(key);
+    if (c === undefined) {
+      c = 0;
+      const d = [0, 0, 0, 0], o = [0, 0, 0, 0];
+      this.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, d);
+      for (const id of this.nodes[node].edges) {
+        const other = this.edges[id];
+        if (other === e || other.k > RoadClass.Minor || other.elevated) continue;
+        this.point({ edge: other, dir: other.a === node ? 1 : -1 }, 0, 0, o);
+        const cos = d[2] * o[2] + d[3] * o[3], sin = Math.abs(d[2] * o[3] - d[3] * o[2]);
+        // The line t·d + offset·n lies inside the other carriageway while |t·sin − offset·cos| < w/2.
+        const reach = sin > 0.2 ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
+        c = Math.max(c, Math.min(reach, 20) + 1);
+      }
+      this.clearCache.set(key, c);
+    }
+    return c;
   }
 
   /**

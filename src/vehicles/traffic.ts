@@ -5,12 +5,15 @@ import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { FigureBatch, RIDING, randomLook, type Look } from '../people/figures';
 import { BODY_COLORS, VehicleType, vehicleGeometry } from './models';
-import { VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
+import { LEVEL_GAP, VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
+import { Light, ZEBRA, type Signals } from './signals';
 
 // AI traffic: cars and e-bikes (电动车) driving on the right around the
 // player. Each vehicle follows a path grown from lane offsets on the road
 // graph, joined by curves through intersections, and brakes for whatever its
-// path runs into: other traffic, the player, pedestrians, parked cars.
+// path runs into: other traffic, the player, pedestrians, parked cars. At
+// signalled crossroads it stops for red (right turns may go), and a queue
+// held by a red light doesn't count as stuck.
 
 const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 40 };
 const SPAWN_RADIUS = 260;
@@ -76,15 +79,19 @@ interface Agent {
   pace: number;
   x: number;
   y: number;
+  /** Height of the road under it: street, bridge or viaduct. */
+  z: number;
   /** Scene heading (see Vehicle). */
   heading: number;
   lean: number;
   /** Sideways dodge around a stopped obstacle (m, + = right). */
   bias: number;
   targetBias: number;
-  /** Seconds spent (nearly) stopped. */
+  /** Seconds spent (nearly) stopped, not counting waits at a red light. */
   wait: number;
-  /** Id of the vehicle it's waiting behind (0 = none), for spotting gridlocks. */
+  /** Stopped (or queued behind someone stopped) at a red light. */
+  red: boolean;
+  /** What it's waiting behind: a vehicle's id, or as in Hit (-1 the player, -2 a pedestrian, -3 a parked vehicle); 0 = nothing. */
   blocker: number;
   /** Ran off the end of the network: vanish at the end of the path. */
   ending: boolean;
@@ -121,7 +128,17 @@ interface Hold {
 export interface Walker {
   x: number;
   y: number;
+  z: number;
   speed: number;
+}
+
+/** The player as traffic sees them: on foot or at the wheel of `vehicle`. */
+export interface PlayerState {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  vehicle: Vehicle | null;
 }
 
 /** What a hijacked vehicle was, so it can carry on as a player vehicle. */
@@ -130,6 +147,7 @@ export interface Hijacked {
   color: THREE.Color;
   x: number;
   y: number;
+  z: number;
   heading: number;
   rider: Look | null;
 }
@@ -161,7 +179,6 @@ export class Traffic {
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
-  private readonly junctions = new Map<number, boolean>();
   private readonly curveOk = new Map<string, boolean>();
   /** Per vehicle type, streets around the player: the stretch [from, to] of each inside the spawn radius. */
   private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], []];
@@ -177,7 +194,7 @@ export class Traffic {
   private readonly riderOffset = new THREE.Matrix4().makeTranslation(0, -0.08, -0.32);
   private readonly rider = new THREE.Matrix4();
   private readonly obs: number[] = [];
-  private player = { x: 0, y: 0, speed: 0, vehicle: null as Vehicle | null };
+  private player: PlayerState = { x: 0, y: 0, z: 0, speed: 0, vehicle: null };
 
   constructor(
     private readonly graph: RoadGraph,
@@ -185,6 +202,7 @@ export class Traffic {
     private readonly terrain: Terrain,
     private readonly fleet: Fleet,
     private readonly figures: FigureBatch,
+    private readonly signals: Signals | null = null,
   ) {
     this.group.name = 'traffic';
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
@@ -215,7 +233,8 @@ export class Traffic {
   // ---------- network ----------
 
   private allows(type: VehicleType, e: GraphEdge): boolean {
-    return type === VehicleType.Car ? e.k <= RoadClass.Minor && e.w >= 4.5 : e.k <= RoadClass.Pedestrian;
+    // No e-bikes on the expressways.
+    return type === VehicleType.Car ? e.k <= RoadClass.Minor && e.w >= 4.5 : e.k <= RoadClass.Pedestrian && !e.elevated;
   }
 
   /** Lane centre offsets (m, right of travel) on an edge. */
@@ -236,11 +255,14 @@ export class Traffic {
     return out;
   }
 
-  /** True if a sampled line (flat x, y) passes through a building wall. */
-  private blocked(pts: number[]): boolean {
+  /**
+   * True if a sampled line (flat x, y) passes through a building wall at
+   * height h: 2 m on the street (buildings are taller, canal banks and
+   * parapets aren't), well above the rooftops on a viaduct.
+   */
+  private blocked(pts: number[], h = 2): boolean {
     for (let i = 0; i + 3 < pts.length; i += 2) {
-      // Buildings are taller than 2 m; canal banks and parapets aren't.
-      if (this.walls.raycast(pts[i], pts[i + 1], 2, pts[i + 2], pts[i + 3], 2) < 1) return true;
+      if (this.walls.raycast(pts[i], pts[i + 1], h, pts[i + 2], pts[i + 3], h) < 1) return true;
     }
     return false;
   }
@@ -263,7 +285,7 @@ export class Traffic {
             this.graph.point({ edge: e, dir }, (e.line.length * i) / steps, off, tmp);
             pts.push(tmp[0], tmp[1]);
           }
-          if (this.blocked(pts)) ok = false;
+          if (this.blocked(pts, e.elevated ? 30 : 2)) ok = false;
         }
       }
     }
@@ -272,27 +294,12 @@ export class Traffic {
   }
 
   private isJunction(node: number): boolean {
-    let j = this.junctions.get(node);
-    if (j === undefined) {
-      j = this.graph.nodes[node].edges.filter((id) => this.graph.edges[id].k <= RoadClass.Pedestrian).length >= 3;
-      this.junctions.set(node, j);
-    }
-    return j;
-  }
-
-  /** Widest vehicle road meeting at a node, which sets how early turns start. */
-  private nodeWidth(node: number): number {
-    let w = 0;
-    for (const id of this.graph.nodes[node].edges) {
-      const e = this.graph.edges[id];
-      if (e.k <= RoadClass.Pedestrian) w = Math.max(w, e.w);
-    }
-    return w;
+    return this.graph.isJunction(node);
   }
 
   /** How far before a node (or after it) the lane gives way to the curve through it. */
   private cut(node: number, length: number): number {
-    return this.isJunction(node) ? Math.min(Math.max(this.nodeWidth(node) / 2 + 1.5, 2), length * 0.45) : Math.min(1.5, length * 0.3);
+    return this.graph.cut(node, length);
   }
 
   private startNode(leg: Leg): number {
@@ -353,7 +360,8 @@ export class Traffic {
     const key = `${from.leg.edge.id * from.leg.dir}|${to.leg.edge.id * to.leg.dir}|${a.type}|${from.offset.toFixed(1)}|${to.offset.toFixed(1)}`;
     let ok = this.curveOk.get(key);
     if (ok === undefined) {
-      ok = !this.blocked(pts);
+      const h = from.leg.edge.elevated || to.leg.edge.elevated ? 30 : 2;
+      ok = !this.blocked(pts, h);
       if (ok && a.type === VehicleType.Car) {
         // Check the body's sides too, offset from the curve.
         for (const side of [-1, 1]) {
@@ -364,7 +372,7 @@ export class Traffic {
             const l = Math.hypot(dx, dy) || 1;
             off.push(pts[i] + (dy / l) * side * (a.spec.hw - 0.15), pts[i + 1] - (dx / l) * side * (a.spec.hw - 0.15));
           }
-          if (this.blocked(off)) ok = false;
+          if (this.blocked(off, h)) ok = false;
         }
       }
       this.curveOk.set(key, ok);
@@ -453,8 +461,8 @@ export class Traffic {
     this.candidates = lists;
   }
 
-  private visible(x: number, y: number): boolean {
-    return this.frustum.containsPoint(this.p.set(x, 1, -y));
+  private visible(x: number, y: number, z = 0): boolean {
+    return this.frustum.containsPoint(this.p.set(x, z + 1, -y));
   }
 
   /** Tries once to add a vehicle of the given type somewhere on the streets around the player. */
@@ -482,14 +490,15 @@ export class Traffic {
     const offset = lanes[Math.floor(Math.random() * lanes.length)];
     this.graph.point(leg, t, offset, tmp);
     const x = tmp[0], y = tmp[1];
+    const z = this.terrain.heightAt(x, y, edge.elevated ? Infinity : 0);
     const dist = Math.hypot(x - this.player.x, y - this.player.y);
     if (dist > SPAWN_RADIUS || dist < (anywhere ? 25 : MIN_SPAWN)) return;
-    if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y)) return;
+    if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y, z)) return;
     const spacing = type === VehicleType.Car ? 12 : 6;
-    for (const o of this.agents) if (Math.hypot(o.x - x, o.y - y) < spacing) return;
+    for (const o of this.agents) if (Math.hypot(o.x - x, o.y - y) < spacing && Math.abs(o.z - z) < LEVEL_GAP) return;
     let parked = false;
     this.fleet.near(x, y, 4, (v) => {
-      if (Math.hypot(v.x - x, v.y - y) < 3.5) parked = true;
+      if (Math.hypot(v.x - x, v.y - y) < 3.5 && Math.abs(v.z - z) < LEVEL_GAP) parked = true;
     });
     if (parked) return;
     const spec = SPEC[type];
@@ -498,7 +507,7 @@ export class Traffic {
       id: this.nextId++, type, spec, color: colors[Math.floor(Math.random() * colors.length)],
       rider: type === VehicleType.Ebike ? randomLook() : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
-      x, y, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, blocker: 0, ending: false, held: [],
+      x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, stunned: 0, ghost: 0,
     };
     const plan: Planned = { leg, offset, limit: this.limitOf(type, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
@@ -559,6 +568,26 @@ export class Traffic {
     return true;
   }
 
+  /** Whether the light at the end of `p`, if any, says stop at the line. */
+  private mustStop(a: Agent, p: Planned, gap: number): boolean {
+    const light = this.signals?.lightFor(p.leg) ?? Light.None;
+    if (light === Light.None || light === Light.Green) return false;
+    // Too close to stop in time (on yellow comfortably, on red at all): carry on through.
+    if (a.speed > 1 && gap < (a.speed * a.speed) / (2 * (light === Light.Yellow ? 3.5 : 6))) return false;
+    // Right turns may go on red, yielding through the usual reservation.
+    return !(light === Light.Red && this.turnsRight(a, p));
+  }
+
+  /** True if the route turns right at the end of `p`. */
+  private turnsRight(a: Agent, p: Planned): boolean {
+    const next = a.legs[a.legs.indexOf(p) + 1];
+    if (!next) return false;
+    this.graph.point(p.leg, p.leg.edge.line.length, 0, tmp);
+    const ex = tmp[2], ey = tmp[3];
+    this.graph.point(next.leg, 0, 0, tmp);
+    return ex * tmp[3] - ey * tmp[2] < -0.5;
+  }
+
   /** Whether another holder's movement through this intersection crosses ours. */
   private conflicts(a: Agent, p: Planned): boolean {
     const next = a.legs[a.legs.indexOf(p) + 1];
@@ -576,7 +605,7 @@ export class Traffic {
     for (let d = p.d1; d <= end; d += 1.5) {
       a.path.sample(d, tmp);
       for (const o of this.agents) {
-        if (o === a || o.speed > 2 || Math.abs(o.x - tmp[0]) > 4 || Math.abs(o.y - tmp[1]) > 4) continue;
+        if (o === a || o.speed > 2 || Math.abs(o.x - tmp[0]) > 4 || Math.abs(o.y - tmp[1]) > 4 || Math.abs(o.z - a.z) > LEVEL_GAP) continue;
         const ox = Math.sin(o.heading), oy = -Math.cos(o.heading);
         for (const c of o.spec.circles) {
           if (Math.hypot(o.x + ox * c - tmp[0], o.y + oy * c - tmp[1]) < a.spec.hw + o.spec.radius + 0.1) return false;
@@ -608,7 +637,7 @@ export class Traffic {
     const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
     const cx = a.x + fx * reach * 0.5, cy = a.y + fy * reach * 0.5, r = reach * 0.5 + 6;
     for (const o of this.agents) {
-      if (o === a || Math.abs(o.x - cx) > r || Math.abs(o.y - cy) > r) continue;
+      if (o === a || Math.abs(o.x - cx) > r || Math.abs(o.y - cy) > r || Math.abs(o.z - a.z) > LEVEL_GAP) continue;
       const ox = Math.sin(o.heading), oy = -Math.cos(o.heading);
       if (a.ghost > 0 || (o.blocker === a.id && a.id < o.id)) continue;
       // Oncoming traffic only matters when it's squarely in our lane: it passes close by on
@@ -617,12 +646,13 @@ export class Traffic {
       for (const c of o.spec.circles) obs.push(o.x + ox * c, o.y + oy * c, or, o.speed, o.id, 0);
     }
     for (const w of this.walkers) {
-      if (Math.abs(w.x - cx) > r || Math.abs(w.y - cy) > r) continue;
+      if (Math.abs(w.x - cx) > r || Math.abs(w.y - cy) > r || Math.abs(w.z - a.z) > LEVEL_GAP) continue;
       obs.push(w.x, w.y, 0.35, w.speed, -2, w.speed < 0.6 ? 1 : 0);
     }
     const p = this.player;
-    if (!p.vehicle && Math.abs(p.x - cx) < r && Math.abs(p.y - cy) < r) obs.push(p.x, p.y, 0.4, p.speed, -1, p.speed < 0.3 ? 1 : 0);
+    if (!p.vehicle && Math.abs(p.x - cx) < r && Math.abs(p.y - cy) < r && Math.abs(p.z - a.z) < LEVEL_GAP) obs.push(p.x, p.y, 0.4, p.speed, -1, p.speed < 0.3 ? 1 : 0);
     this.fleet.near(cx, cy, r, (v) => {
+      if (Math.abs(v.z - a.z) > LEVEL_GAP || (a.ghost > 0 && v !== p.vehicle)) return;
       const [hw, hl] = VEHICLE_SIZE[v.type];
       const vx = Math.sin(v.heading), vy = -Math.cos(v.heading);
       const moving = v === p.vehicle && Math.abs(p.speed) > 0.3;
@@ -668,13 +698,16 @@ export class Traffic {
 
   private drive(a: Agent, dt: number, byId: Map<number, Agent>): void {
     const spec = a.spec;
-    // A loop of vehicles each waiting for the next: the lowest id squeezes through.
+    // A loop of vehicles each waiting for the next: the lowest id squeezes through. So does one
+    // long stuck behind a parked vehicle it has found no way round.
     if (a.ghost > 0) a.ghost -= dt;
     else if (a.wait > 6 && this.inGridlock(a, byId)) a.ghost = 3;
+    else if (a.wait > 10 && a.blocker === -3) a.ghost = 2.5;
     const brakeDist = (a.speed * a.speed) / (2 * 3.5);
     const reach = Math.min(45, 6 + brakeDist + a.speed * 1.2);
     // Speed limit of the current leg, and slowing for curves ahead.
     let target = Infinity;
+    let red = false;
     for (const p of a.legs) {
       if (p.d2 < a.d) continue;
       if (p.d0 <= a.d + spec.hl) target = Math.min(target, p.limit * a.pace);
@@ -683,11 +716,17 @@ export class Traffic {
         const gap = Math.max(0, p.d1 - a.d - spec.hl);
         target = Math.min(target, Math.sqrt(p.curveSpeed * p.curveSpeed + 2 * 3 * gap));
       }
-      // Intersections: stop at the line unless it's ours.
+      // Intersections: stop at the line for a red light, or unless the way through is ours.
       if (p.junction >= 0 && !a.held.some((h) => h.node === p.junction)) {
-        const gap = p.d1 - 0.5 - (a.d + spec.hl);
-        if (gap < Math.max(8, brakeDist + 3)) {
-          if (!this.request(a, p, a.wait > 6)) target = Math.min(target, gap < 0.3 ? 0 : Math.sqrt(2 * 3.5 * Math.max(0, gap - 0.3)));
+        // At a signalled crossroads the stop line is behind the zebra crossing.
+        const line = this.signals && this.signals.lightFor(p.leg) !== Light.None ? ZEBRA + 0.5 : 0.5;
+        const gap = p.d1 - line - (a.d + spec.hl);
+        const stop = gap < 0.3 ? 0 : Math.sqrt(2 * 3.5 * Math.max(0, gap - 0.3));
+        if (this.mustStop(a, p, gap)) {
+          target = Math.min(target, stop);
+          if (gap < 20) red = true;
+        } else if (gap < Math.max(8, brakeDist + 3)) {
+          if (!this.request(a, p, a.wait > 6)) target = Math.min(target, stop);
         }
       }
     }
@@ -709,7 +748,7 @@ export class Traffic {
         if (other.dist > spec.gap + 0.5) v = Math.max(v, 1.2);
       }
       target = Math.min(target, v);
-      if (hit.id > 0) a.blocker = hit.id;
+      a.blocker = hit.id;
     }
     if (a.stunned > 0) {
       a.stunned -= dt;
@@ -721,8 +760,10 @@ export class Traffic {
     if (a.speed < target) a.speed = Math.min(target, a.speed + spec.accel * dt);
     else a.speed = Math.max(target, a.speed - spec.brake * dt);
     if (hit.dist < spec.gap * 0.5 && hit.id !== -2) a.speed = Math.min(a.speed, hit.speed * 0.5);
+    // In the queue at a red light: waiting, but not stuck.
+    a.red = red || (hit.id > 0 && hit.dist < 12 && byId.get(hit.id)?.red === true);
     // Creeping through a crowd still counts as waiting, so the creep continues.
-    a.wait = a.speed < 0.3 || (hit.id === -2 && a.speed < 1.5) ? a.wait + dt : 0;
+    a.wait = a.red ? 0 : a.speed < 0.3 || (hit.id === -2 && a.speed < 1.5) ? a.wait + dt : 0;
 
     this.dodge(a, hit, dt);
     a.d = Math.min(a.d + a.speed * dt, a.path.length);
@@ -758,10 +799,11 @@ export class Traffic {
         const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
         let clear = true;
         for (const o of this.agents) {
-          if (o === a || Math.sin(o.heading) * fx - Math.cos(o.heading) * fy > 0) continue;
+          if (o === a || Math.sin(o.heading) * fx - Math.cos(o.heading) * fy > 0 || Math.abs(o.z - a.z) > LEVEL_GAP) continue;
           const dx = o.x - a.x, dy = o.y - a.y;
           const ahead = dx * fx + dy * fy;
-          if (ahead < -5 || ahead > 35) continue;
+          // Oncoming traffic standing still (queued at a light) only matters if it's alongside the obstacle.
+          if (ahead < -5 || ahead > (o.speed < 0.5 ? hit.dist + 8 : 35)) continue;
           // Right of travel is (fy, -fx) on the map.
           const lat = dx * fy - dy * fx;
           if (Math.abs(lat - need) < spec.hw + o.spec.hw + 0.8) clear = false;
@@ -806,7 +848,7 @@ export class Traffic {
 
   // ---------- per frame ----------
 
-  update(dt: number, camera: THREE.Camera, player: { x: number; y: number; speed: number; vehicle: Vehicle | null }): void {
+  update(dt: number, camera: THREE.Camera, player: PlayerState): void {
     this.player = player;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
@@ -831,9 +873,10 @@ export class Traffic {
       this.plan(a);
       this.drive(a, dt, byId);
       this.pose(a, dt);
+      a.z = this.terrain.heightAt(a.x, a.y, a.z);
       const dist = Math.hypot(a.x - player.x, a.y - player.y);
       const gone = (a.ending && a.d >= a.path.length - 0.6) || dist > DESPAWN_RADIUS
-        || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y))) || (a.wait > GIVE_UP * 2 && dist > 40);
+        || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40);
       if (gone) {
         this.releaseAll(a);
         this.agents.splice(i, 1);
@@ -846,7 +889,7 @@ export class Traffic {
     const counts = [0, 0];
     for (const a of this.agents) {
       const mesh = this.meshes[a.type];
-      const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6);
+      const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
       this.e.set(-pitch, a.heading, a.lean);
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
       const i = counts[a.type]++;
@@ -873,12 +916,13 @@ export class Traffic {
   }
 
   /**
-   * Pushes a circle (map space) out of every AI vehicle. With `impact` (the
-   * player's car hitting it) the vehicle is shoved a little and stops for a moment.
+   * Pushes a circle (map space) at height z out of every AI vehicle on that
+   * level. With `impact` (the player's car hitting it) the vehicle is shoved
+   * a little and stops for a moment.
    */
-  resolveCircle(pos: { x: number; y: number }, radius: number, impact = false): void {
+  resolveCircle(pos: { x: number; y: number }, radius: number, impact = false, z = 0): void {
     for (const a of this.agents) {
-      if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius) continue;
+      if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius || Math.abs(a.z - z) > LEVEL_GAP) continue;
       const hw = a.spec.hw, hl = a.spec.hl;
       const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
       const rx = -fy, ry = fx;
@@ -909,15 +953,16 @@ export class Traffic {
     }
   }
 
-  /** Closest AI vehicle whose body is within `reach` of the point. */
-  nearest(x: number, y: number, reach: number): { distance: number; type: VehicleType } | null {
-    const a = this.closest(x, y, reach);
+  /** Closest AI vehicle on the level of height z whose body is within `reach` of the point. */
+  nearest(x: number, y: number, reach: number, z = 0): { distance: number; type: VehicleType } | null {
+    const a = this.closest(x, y, reach, z);
     return a ? { distance: this.bodyDistance(a, x, y), type: a.type } : null;
   }
 
-  private closest(x: number, y: number, reach: number): Agent | null {
+  private closest(x: number, y: number, reach: number, z: number): Agent | null {
     let best: Agent | null = null, bestD = reach;
     for (const a of this.agents) {
+      if (Math.abs(a.z - z) > LEVEL_GAP) continue;
       const d = this.bodyDistance(a, x, y);
       if (d < bestD) { bestD = d; best = a; }
     }
@@ -925,18 +970,18 @@ export class Traffic {
   }
 
   /** Takes the closest AI vehicle out of traffic for the player to drive (hijacking, F). */
-  hijack(x: number, y: number, reach: number): Hijacked | null {
-    const a = this.closest(x, y, reach);
+  hijack(x: number, y: number, reach: number, z = 0): Hijacked | null {
+    const a = this.closest(x, y, reach, z);
     if (!a) return null;
     this.releaseAll(a);
     this.agents.splice(this.agents.indexOf(a), 1);
-    return { type: a.type, color: a.color, x: a.x, y: a.y, heading: a.heading, rider: a.rider };
+    return { type: a.type, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider };
   }
 
-  /** Calls fn for each AI vehicle near a point, with its footprint as a centre, heading and half extents. */
-  forEachNear(x: number, y: number, r: number, fn: (x: number, y: number, heading: number, hw: number, hl: number, speed: number) => void): void {
+  /** Calls fn for each AI vehicle on the level of height z near a point, with its footprint as a centre, heading and half extents. */
+  forEachNear(x: number, y: number, r: number, fn: (x: number, y: number, heading: number, hw: number, hl: number, speed: number) => void, z = 0): void {
     for (const a of this.agents) {
-      if (Math.abs(a.x - x) > r || Math.abs(a.y - y) > r) continue;
+      if (Math.abs(a.x - x) > r || Math.abs(a.y - y) > r || Math.abs(a.z - z) > LEVEL_GAP) continue;
       fn(a.x, a.y, a.heading, a.spec.hw, a.spec.hl, a.speed);
     }
   }

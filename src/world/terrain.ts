@@ -16,6 +16,24 @@ export const DECK_SKIN = 0.14;
 export const DECK_BASE = 0.04;
 /** Arches spring from footings just under the water. */
 export const ARCH_SPRING = WATER_LEVEL - 0.3;
+/** Walking height of an expressway viaduct (高架) above the street. */
+export const VIADUCT_HEIGHT = 9;
+/** Depth of a viaduct's box girder below its road surface. */
+export const GIRDER = 1.6;
+/** Viaduct stretches at least this high leave room underneath; lower ramps are solid embankments. */
+export const CLEARANCE = 4.5;
+/** Highest a surface can be above someone's feet and still be stepped (or driven) onto. */
+export const STEP = 0.6;
+/** Height of a viaduct's concrete crash barriers above its road. */
+export const BARRIER = 1.1;
+/** Low ends of arched decks slope down to the street over this width at their sides. */
+export const SKIRT = 0.9;
+/** Arched decks get parapets wherever they stand higher than this above the street. */
+const RAIL_FROM = 0.3;
+/** Street to full height along a viaduct ramp (m). */
+const RAMP_LENGTH = 170;
+/** Spacing of the piers under a viaduct (m). */
+const PIER_SPACING = 30;
 
 const CELL = 16;
 /** Steepest deck slope allowed, so cars can still drive over. */
@@ -245,6 +263,96 @@ function archRise(k: RoadClass, span: number): number {
   }
 }
 
+/**
+ * One OSM way of an elevated expressway. Heights ramp from the street where
+ * it meets ordinary roads up to VIADUCT_HEIGHT; below CLEARANCE the ramp is a
+ * solid embankment between retaining walls, above it there is room underneath.
+ */
+export interface Viaduct {
+  road: number;
+  line: Polyline;
+  /** Walking height at each vertex of the line. */
+  h: number[];
+  hw: number;
+  k: RoadClass;
+}
+
+/** Walking height on a viaduct at distance s along it. */
+export function viaductHeight(v: Viaduct, s: number): number {
+  const i = segmentAt(v.line, s);
+  const len = v.line.cum[i + 1] - v.line.cum[i] || 1;
+  const t = Math.min(Math.max((s - v.line.cum[i]) / len, 0), 1);
+  return v.h[i] + (v.h[i + 1] - v.h[i]) * t;
+}
+
+/** A column under a viaduct, with a cap beam across the deck. */
+export interface Pier {
+  x: number;
+  y: number;
+  /** Unit direction of the deck above. */
+  tx: number;
+  ty: number;
+  /** Underside of the girder it carries. */
+  top: number;
+  /** Half length of the cap beam, across the deck. */
+  half: number;
+  /** Stands in a canal: the column goes down below the water. */
+  wet: boolean;
+}
+
+/** Pier column footprint: half extents along and across the deck. */
+export const PIER_SIZE = [0.8, 1.0] as const;
+
+const smoothstep = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+
+/** Tiny binary min-heap of [id, priority] for Dijkstra. */
+class Heap {
+  private ids: number[] = [];
+  private keys: number[] = [];
+  get size(): number {
+    return this.ids.length;
+  }
+  push(id: number, k: number): void {
+    const ids = this.ids, keys = this.keys;
+    let i = ids.length;
+    ids.push(id);
+    keys.push(k);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (keys[p] <= k) break;
+      ids[i] = ids[p];
+      keys[i] = keys[p];
+      i = p;
+    }
+    ids[i] = id;
+    keys[i] = k;
+  }
+  /** Removes the smallest entry; returns its id (its priority is left in `lastKey`). */
+  pop(): number {
+    const ids = this.ids, keys = this.keys;
+    const top = ids[0];
+    this.lastKey = keys[0];
+    const id = ids.pop()!, k = keys.pop()!;
+    const n = ids.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = i * 2 + 1;
+        if (c >= n) break;
+        if (c + 1 < n && keys[c + 1] < keys[c]) c++;
+        if (keys[c] >= k) break;
+        ids[i] = ids[c];
+        keys[i] = keys[c];
+        i = c;
+      }
+      ids[i] = id;
+      keys[i] = k;
+    }
+    return top;
+  }
+  lastKey = 0;
+}
+
 /** A stretch of canal edge with water on one side. */
 export interface BankRun {
   ax: number;
@@ -265,6 +373,10 @@ const key = (x: number, y: number) => `${x},${y}`;
 export class Terrain {
   readonly decks: Deck[] = [];
   readonly banks: BankRun[] = [];
+  readonly viaducts: Viaduct[] = [];
+  readonly piers: Pier[] = [];
+  /** Indices of the roads carried by viaducts. */
+  readonly elevated = new Set<number>();
   /** Water areas as rings with the water on their left (polygon outers, holes, canal ribbons). */
   readonly waterRings: number[][] = [];
   private readonly mask: WaterMask;
@@ -272,6 +384,8 @@ export class Terrain {
   private maxHw = 0;
   private readonly tmp = [0, 0, 0, 0];
   private readonly nearDecks = new Map<number, [number, number]>();
+  private readonly viaductGrid = new SegmentGrid(32);
+  private viaductHw = 0;
 
   constructor(world: WorldData) {
     for (const w of world.water.polys) {
@@ -286,8 +400,10 @@ export class Terrain {
       this.waterRings.push(oriented(ring, true));
     }
     this.mask = new WaterMask(this.waterRings, world.bounds);
+    this.buildViaducts(world);
     this.buildDecks(world);
     this.buildBanks();
+    this.buildPiers(world);
   }
 
   /** True inside a canal, river or pond (bridges don't count: see heightAt). */
@@ -295,24 +411,75 @@ export class Terrain {
     return this.mask.contains(x, y);
   }
 
-  /** Height of whatever one stands on at a map point: street, bridge deck, or the water surface. */
-  heightAt(x: number, y: number): number {
-    const h = this.deckHeightAt(x, y);
-    if (h !== null) return h;
-    return this.mask.contains(x, y) ? WATER_LEVEL : 0;
+  /**
+   * Height of whatever one stands on at a map point: street, bridge deck,
+   * viaduct or the water surface. Where a viaduct passes overhead, `ref` (the
+   * height of the feet a moment ago) decides between the deck and the street
+   * below it: a surface counts if it is no more than STEP above `ref`.
+   */
+  heightAt(x: number, y: number, ref = 0): number {
+    let h = this.deckHeightAt(x, y) ?? (this.mask.contains(x, y) ? WATER_LEVEL : 0);
+    if (this.viaducts.length) h = Math.max(h, this.viaductHeightAt(x, y, ref));
+    return h;
   }
 
-  /** True where an entity would drop into the water (no deck over it). */
-  isOpenWater(x: number, y: number): boolean {
-    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y);
+  /** True where an entity at height `ref` would drop into the water (no deck under it). */
+  isOpenWater(x: number, y: number, ref = 0): boolean {
+    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y) && this.viaductHeightAt(x, y, ref) === -Infinity;
+  }
+
+  /** Calls fn with each viaduct whose walkway (widened by `pad`) covers the point, and its height there. */
+  private viaductsAt(x: number, y: number, pad: number, fn: (vi: number, h: number) => void): void {
+    const r = this.viaductHw + pad;
+    this.viaductGrid.forEachNear(x - r, y - r, x + r, y + r, (i, s) => {
+      const id = s[i + 4];
+      const vi = Math.floor(id / 4096), seg = id % 4096;
+      const v = this.viaducts[vi];
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+      const len2 = dx * dx + dy * dy;
+      if (!len2) return;
+      let t = ((x - ax) * dx + (y - ay) * dy) / len2;
+      // Past the very ends there is no deck.
+      if ((t < 0 && seg === 0) || (t > 1 && seg === v.line.cum.length - 2)) return;
+      t = Math.min(Math.max(t, 0), 1);
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) > v.hw + pad) return;
+      fn(vi, v.h[seg] + (v.h[seg + 1] - v.h[seg]) * t);
+    });
+  }
+
+  /** Highest viaduct surface at a point that someone at height `ref` stands on (solid ramps always count), or -Infinity. */
+  private viaductHeightAt(x: number, y: number, ref: number): number {
+    let best = -Infinity;
+    this.viaductsAt(x, y, 0.05, (_vi, h) => {
+      if (h >= CLEARANCE && h > ref + STEP) return;
+      if (h > best) best = h;
+    });
+    return best;
+  }
+
+  /**
+   * True where viaduct `vi` meets another at about the same height (a merge,
+   * a split, carriageways side by side): no crash barrier there.
+   */
+  barrierOpen(vi: number, x: number, y: number, h: number): boolean {
+    let open = false;
+    this.viaductsAt(x, y, -0.3, (vj, hj) => {
+      if (vj !== vi && Math.abs(hj - h) < 1.5) open = true;
+    });
+    return open;
   }
 
   private deckHeightAt(x: number, y: number): number | null {
     let best: number | null = null;
-    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw + SKIRT)) {
       const d = this.decks[deck];
-      if (along < 0 || along > d.line.length || dist > d.hw + 0.05) continue;
-      const h = deckHeight(d, along);
+      if (along < 0 || along > d.line.length) continue;
+      let h = deckHeight(d, along);
+      if (dist > d.hw + 0.05) {
+        // The low ends of a hump slope down to the street at the sides; higher up, parapets keep people off.
+        if (!d.arched || dist > d.hw + SKIRT || h > RAIL_FROM + 0.02) continue;
+        h *= 1 - (dist - d.hw) / SKIRT;
+      }
       if (best === null || h > best) best = h;
     }
     return best;
@@ -406,6 +573,173 @@ export class Terrain {
     return out;
   }
 
+  /**
+   * Expressways on viaducts: connected bridge ways on main roads that run far
+   * longer than any canal crossing (东环快速路, 北环快速路 and their ramps).
+   */
+  private buildViaducts(world: WorldData): void {
+    const roads = world.roads;
+    const uses = new Map<string, number[]>();
+    roads.forEach((r, i) => {
+      for (let j = 0; j < r.p.length; j += 2) {
+        const k = key(r.p[j], r.p[j + 1]);
+        let list = uses.get(k);
+        if (!list) uses.set(k, (list = []));
+        if (list[list.length - 1] !== i) list.push(i);
+      }
+    });
+    const bridge = (i: number) => roads[i].b === 1 && roads[i].k <= RoadClass.Medium && roads[i].p.length >= 4;
+    const parent = new Map<number, number>();
+    const find = (i: number): number => {
+      while (parent.get(i) !== i) i = parent.get(i)!;
+      return i;
+    };
+    roads.forEach((_r, i) => bridge(i) && parent.set(i, i));
+    for (const list of uses.values()) {
+      const b = list.filter(bridge);
+      for (let j = 1; j < b.length; j++) parent.set(find(b[j]), find(b[0]));
+    }
+    const comps = new Map<number, number[]>();
+    for (const i of parent.keys()) {
+      const c = find(i);
+      let list = comps.get(c);
+      if (!list) comps.set(c, (list = []));
+      list.push(i);
+    }
+    for (const comp of comps.values()) {
+      let length = 0, major = false, named = false;
+      for (const i of comp) {
+        length += polyline(roads[i].p).length;
+        major ||= roads[i].k === RoadClass.Major;
+        named ||= /快速|高架/.test(world.names[roads[i].n] ?? '');
+      }
+      if (major && length >= (named ? 150 : 400)) this.addViaducts(world, comp, uses);
+    }
+  }
+
+  /** Heights along one connected viaduct system: ramps up from wherever it meets the street. */
+  private addViaducts(world: WorldData, comp: number[], uses: Map<string, number[]>): void {
+    const roads = world.roads;
+    const inComp = new Set(comp);
+    const { minX, minY, maxX, maxY } = world.bounds;
+    const xs: number[] = [], ys: number[] = [];
+    const adj: number[][] = [];
+    const node = (x: number, y: number) => {
+      xs.push(x);
+      ys.push(y);
+      adj.push([]);
+      return adj.length - 1;
+    };
+    const link = (a: number, b: number) => {
+      adj[a].push(b);
+      adj[b].push(a);
+    };
+    const shared = new Map<string, number>();
+    const anchors: number[] = [];
+    const lines: { road: number; ids: number[]; pts: number[] }[] = [];
+    for (const i of comp) {
+      const p = roads[i].p;
+      const ids: number[] = [], pts: number[] = [];
+      for (let j = 0; j < p.length; j += 2) {
+        const x = p[j], y = p[j + 1];
+        if (j > 0) {
+          // Points every few metres, so heights can ramp within long straight segments.
+          const px = p[j - 2], py = p[j - 1];
+          const n = Math.ceil(Math.hypot(x - px, y - py) / 8);
+          for (let k = 1; k < n; k++) {
+            const id = node(px + ((x - px) * k) / n, py + ((y - py) * k) / n);
+            link(ids[ids.length - 1], id);
+            ids.push(id);
+            pts.push(xs[id], ys[id]);
+          }
+        }
+        const k = key(x, y);
+        let id = shared.get(k);
+        if (id === undefined) {
+          shared.set(k, (id = node(x, y)));
+          const users = uses.get(k) ?? [];
+          // Where the viaduct meets an ordinary road it comes down to the street; loose ends
+          // inside the map do too, while those leaving it stay up.
+          const street = users.some((u) => !inComp.has(u));
+          const loose = (j === 0 || j === p.length - 2) && users.length === 1 && x > minX && x < maxX && y > minY && y < maxY;
+          if (street || loose) anchors.push(id);
+        }
+        if (ids.length && ids[ids.length - 1] !== id) link(ids[ids.length - 1], id);
+        if (ids[ids.length - 1] !== id) {
+          ids.push(id);
+          pts.push(x, y);
+        }
+      }
+      if (ids.length >= 2) lines.push({ road: i, ids, pts });
+    }
+    // Distance along the viaducts to the nearest street connection.
+    const dist = new Float64Array(adj.length).fill(Infinity);
+    const heap = new Heap();
+    for (const a of anchors) {
+      dist[a] = 0;
+      heap.push(a, 0);
+    }
+    while (heap.size) {
+      const u = heap.pop();
+      if (heap.lastKey > dist[u]) continue;
+      for (const v of adj[u]) {
+        const d = dist[u] + Math.hypot(xs[v] - xs[u], ys[v] - ys[u]);
+        if (d < dist[v]) {
+          dist[v] = d;
+          heap.push(v, d);
+        }
+      }
+    }
+    for (const { road, ids, pts } of lines) {
+      const r = roads[road];
+      const v: Viaduct = {
+        road, line: polyline(pts), h: ids.map((id) => VIADUCT_HEIGHT * smoothstep(dist[id] / RAMP_LENGTH)), hw: Math.max(r.w / 2, 2), k: r.k,
+      };
+      const vi = this.viaducts.length;
+      this.viaducts.push(v);
+      this.elevated.add(road);
+      this.viaductHw = Math.max(this.viaductHw, v.hw + 0.1);
+      for (let s = 0; s + 1 < v.line.cum.length && s < 4096; s++) {
+        this.viaductGrid.add(pts[s * 2], pts[s * 2 + 1], pts[s * 2 + 2], pts[s * 2 + 3], vi * 4096 + s);
+      }
+    }
+  }
+
+  /** Columns every PIER_SPACING metres under the high parts of each viaduct, clear of the streets below. */
+  private buildPiers(world: WorldData): void {
+    if (!this.viaducts.length) return;
+    const streets = new SegmentGrid(32);
+    world.roads.forEach((r, i) => {
+      if (this.elevated.has(i) || r.k > RoadClass.Pedestrian) return;
+      for (let j = 0; j + 3 < r.p.length; j += 2) streets.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
+    });
+    const onStreet = (x: number, y: number) => {
+      let hit = false;
+      streets.forEachNear(x - 12, y - 12, x + 12, y + 12, (i, s) => {
+        const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / len2, 0), 1) : 0;
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < world.roads[s[i + 4]].w / 2 + PIER_SIZE[1] + 0.8) hit = true;
+      });
+      return hit;
+    };
+    const p = this.tmp;
+    for (const v of this.viaducts) {
+      const L = v.line.length;
+      for (let s = PIER_SPACING / 2; s < L; s += PIER_SPACING) {
+        // Shift along a little to find a spot between the streets below.
+        for (const ds of [0, 4, -4, 8, -8, 12, -12]) {
+          const q = s + ds;
+          if (q < 1 || q > L - 1 || viaductHeight(v, q) < CLEARANCE + 0.3) continue;
+          sampleAt(v.line, q, p);
+          if (onStreet(p[0], p[1])) continue;
+          this.piers.push({ x: p[0], y: p[1], tx: p[2], ty: p[3], top: viaductHeight(v, q) - GIRDER, half: v.hw * 0.8, wet: this.mask.contains(p[0], p[1]) });
+          break;
+        }
+      }
+    }
+  }
+
   private buildDecks(world: WorldData): void {
     const roads = world.roads;
     // Which roads start or end at each vertex.
@@ -469,10 +803,10 @@ export class Terrain {
     const EXTEND = 6;
     const used = new Set<number>();
     roads.forEach((r, i) => {
-      if (!r.b || used.has(i) || r.p.length < 4) return;
+      if (!r.b || used.has(i) || r.p.length < 4 || this.elevated.has(i)) return;
       used.add(i);
       let pts = r.p.slice();
-      const isBridge = (j: number) => roads[j].b === 1 && roads[j].k === r.k;
+      const isBridge = (j: number) => roads[j].b === 1 && roads[j].k === r.k && !this.elevated.has(j);
       for (let pass = 0; pass < 2; pass++) {
         for (let next = continuation(pts, used, isBridge, 0.7); next; next = continuation(pts, used, isBridge, 0.7)) {
           used.add(next.i);
@@ -559,8 +893,15 @@ export class Terrain {
       const shortest = Math.min(d.crest, sub.length - d.crest);
       d.rise = Math.min(d.rise, (MAX_SLOPE * 2 * shortest) / Math.PI);
       this.addArches(d);
-      d.rails[0].push(Math.max(0, d.s0 - 0.5), Math.min(sub.length, d.s1 + 0.5));
-      d.rails[1].push(Math.max(0, d.s0 - 0.5), Math.min(sub.length, d.s1 + 0.5));
+      // Parapets run down the ramps too, as far as the deck stands a step above the street,
+      // so the hump can only be walked onto from its ends.
+      let from = d.s0 - 0.5, to = d.s1 + 0.5;
+      for (let s = 0; s < from; s += 0.05) if (deckHeight(d, s) > RAIL_FROM) { from = s; break; }
+      for (let s = sub.length; s > to; s -= 0.05) if (deckHeight(d, s) > RAIL_FROM) { to = s; break; }
+      from = Math.max(0, from);
+      to = Math.min(sub.length, to);
+      d.rails[0].push(from, to);
+      d.rails[1].push(from, to);
     } else {
       // Flat decks only get a parapet on sides that actually overhang water.
       for (const side of [0, 1]) {

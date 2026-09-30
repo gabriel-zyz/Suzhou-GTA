@@ -26,8 +26,11 @@ const COLORS = {
   bridge: new THREE.Color('#a59d8e'),
 };
 
+/** Height of each road class's ribbon (markings sit on top). */
+export const ROAD_Y = Y.road;
+
 /** Street-level surfaces leave holes over the canals (see canals.ts). */
-function cutByWater(material: THREE.Material): THREE.Material {
+export function cutByWater<T extends THREE.Material>(material: T): T {
   material.stencilWrite = true;
   material.stencilRef = WATER_STENCIL;
   material.stencilFunc = THREE.NotEqualStencilFunc;
@@ -35,11 +38,13 @@ function cutByWater(material: THREE.Material): THREE.Material {
   return material;
 }
 
-export function buildGround(world: WorldData): THREE.Group {
+/** `elevated`: roads carried on viaducts, which draw their own deck. */
+export function buildGround(world: WorldData, elevated: ReadonlySet<number> = new Set()): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground';
   const { minX, minY, maxX, maxY } = world.bounds;
-  const margin = 3000;
+  // Out past the skyline, so the distant towers stand on (fogged) ground.
+  const margin = 24000;
 
   const plane = new THREE.Mesh(
     new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin),
@@ -54,7 +59,7 @@ export function buildGround(world: WorldData): THREE.Group {
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   for (const p of world.plazas) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
   // Draw minor roads first; higher classes sit slightly above them anyway.
-  const roads = [...world.roads].sort((a, b) => b.k - a.k);
+  const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     addRibbon(surface, r.p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
