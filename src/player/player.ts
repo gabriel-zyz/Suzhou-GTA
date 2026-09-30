@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { Input } from './input';
 import type { WallCollider } from '../world/collision';
-import type { Terrain } from '../world/terrain';
+import { STEP, type Terrain } from '../world/terrain';
 
-/** Anything else the player can bump into (parked vehicles). */
+/** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
-  resolveCircle(pos: { x: number; y: number }, radius: number): void;
+  resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
 }
 
 const JOG_SPEED = 4.2;
@@ -17,6 +17,8 @@ const RADIUS = 0.35;
 const MAX_STEP = 0.25;
 /** Walking down a slope (a bridge) sticks to it rather than hopping off. */
 const STEP_DOWN = 0.35;
+/** How quickly the feet catch up with ground that rises under them (1/s): steps and ramps without a jolt. */
+const CLIMB_RATE = 25;
 
 function box(w: number, h: number, d: number, color: string, y: number): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
@@ -75,9 +77,9 @@ export class Player {
     this.object.add(this.body, ...this.legs);
   }
 
-  /** Places the player at a map-space point (x = east, y = north). */
-  teleport(x: number, north: number, heading?: number): void {
-    this.position.set(x, this.terrain.heightAt(x, north), -north);
+  /** Places the player at a map-space point (x = east, y = north), on the level nearest height `ref`. */
+  teleport(x: number, north: number, heading?: number, ref = 0): void {
+    this.position.set(x, this.terrain.heightAt(x, north, ref), -north);
     this.vy = 0;
     this.grounded = true;
     this.speed = 0;
@@ -108,28 +110,31 @@ export class Player {
     const steps = Math.max(1, Math.ceil(dist / MAX_STEP));
     const dx = (Math.sin(this.heading) * dist) / steps;
     const dz = (Math.cos(this.heading) * dist) / steps;
+    const feet = this.position.y;
     for (let i = 0; i < steps; i++) {
       this.mapPos.x = this.position.x + dx;
       this.mapPos.y = -(this.position.z + dz);
-      this.walls.resolveCircle(this.mapPos, RADIUS);
-      this.obstacles?.resolveCircle(this.mapPos, RADIUS);
+      this.walls.resolveCircle(this.mapPos, RADIUS, feet);
+      this.obstacles?.resolveCircle(this.mapPos, RADIUS, feet);
       this.mapPos.x = THREE.MathUtils.clamp(this.mapPos.x, this.bounds.minX, this.bounds.maxX);
       this.mapPos.y = THREE.MathUtils.clamp(this.mapPos.y, this.bounds.minY, this.bounds.maxY);
-      // Belt and braces with the bank walls: never step off into a canal.
-      if (this.terrain.isOpenWater(this.mapPos.x, this.mapPos.y)) break;
+      // Belt and braces with the bank walls: never step off into a canal, nor up onto anything wall-high.
+      if (this.terrain.isOpenWater(this.mapPos.x, this.mapPos.y, feet)) break;
+      if (this.terrain.heightAt(this.mapPos.x, this.mapPos.y, feet) > feet + STEP) break;
       this.position.x = this.mapPos.x;
       this.position.z = -this.mapPos.y;
     }
 
-    const ground = this.terrain.heightAt(this.position.x, -this.position.z);
+    const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
     if (this.grounded && input.consume('Space')) {
       this.vy = JUMP_SPEED;
       this.grounded = false;
     }
     this.vy -= GRAVITY * dt;
-    let y = this.position.y + this.vy * dt;
+    let y = feet + this.vy * dt;
     if (y <= ground || (this.grounded && this.vy <= 0 && y - ground < STEP_DOWN)) {
-      y = ground;
+      // Ease up onto a step or up a ramp rather than popping up in one frame.
+      y = this.grounded && ground > feet ? ground - (ground - feet) * Math.exp(-dt * CLIMB_RATE) : ground;
       this.vy = 0;
       this.grounded = true;
     } else {
@@ -152,11 +157,11 @@ export class Player {
     this.body.rotation.x = 0.18;
   }
 
-  /** Puts the player back on foot at a map-space point. */
-  dismount(scene: THREE.Object3D, x: number, north: number, heading: number): void {
+  /** Puts the player back on foot at a map-space point, on the level of height z. */
+  dismount(scene: THREE.Object3D, x: number, north: number, heading: number, z = 0): void {
     scene.add(this.object);
     this.object.visible = true;
-    this.teleport(x, north, heading);
+    this.teleport(x, north, heading, z);
   }
 
   private animate(dt: number): void {

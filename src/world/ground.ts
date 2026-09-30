@@ -35,7 +35,8 @@ function cutByWater(material: THREE.Material): THREE.Material {
   return material;
 }
 
-export function buildGround(world: WorldData): THREE.Group {
+/** `elevated`: roads carried on viaducts, which draw their own deck. */
+export function buildGround(world: WorldData, elevated: ReadonlySet<number> = new Set()): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground';
   const { minX, minY, maxX, maxY } = world.bounds;
@@ -54,7 +55,7 @@ export function buildGround(world: WorldData): THREE.Group {
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   for (const p of world.plazas) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
   // Draw minor roads first; higher classes sit slightly above them anyway.
-  const roads = [...world.roads].sort((a, b) => b.k - a.k);
+  const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     addRibbon(surface, r.p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);

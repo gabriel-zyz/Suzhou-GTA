@@ -1,6 +1,6 @@
 import { RoadClass, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
-import { sampleAt, type Terrain } from './terrain';
+import { BARRIER, CLEARANCE, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -13,12 +13,22 @@ function closestOnSegment(px: number, py: number, s: number[], i: number): [numb
 
 /** Height given to canal banks: solid for walking and driving, low enough for the camera to see over. */
 const BANK_HEIGHT = 0.8;
-/** Height given to bridge parapets, for the camera ray only. */
-const PARAPET_HEIGHT = 1;
+/** Body height: a raised wall whose bottom is above the feet by more than this is overhead. */
+const BODY = 1.7;
+/** Feet this far above a wall's top clear it. */
+const CLEAR = 0.2;
 
-/** Building walls, canal banks and bridge parapets as solid segments. */
+/**
+ * Building walls, canal banks, bridge parapets and viaduct barriers as solid
+ * segments. Walls stand on the ground up to a top height, except raised ones
+ * (barriers along the high part of a viaduct), which also have a bottom:
+ * callers pass the height of the feet, so people and cars pass under the
+ * viaduct, and over the lower walls when up on it.
+ */
 export class WallCollider {
   private readonly grid = new SegmentGrid(16);
+  private readonly raised = new SegmentGrid(16);
+  private readonly bottoms: number[] = [];
 
   constructor(world: WorldData, terrain: Terrain) {
     for (const b of world.buildings) {
@@ -31,6 +41,57 @@ export class WallCollider {
       }
     }
     this.addCanalBanks(terrain);
+    this.addViaducts(terrain);
+  }
+
+  private addRaised(ax: number, ay: number, bx: number, by: number, bottom: number, top: number): void {
+    this.raised.add(ax, ay, bx, by, top);
+    this.bottoms.push(bottom);
+  }
+
+  /**
+   * Crash barriers along both sides of each viaduct (open where carriageways
+   * merge or split), retaining walls along its solid ramps, a wall across
+   * where the ramp leaves room underneath, and the piers.
+   */
+  private addViaducts(terrain: Terrain): void {
+    const p = [0, 0, 0, 0];
+    terrain.viaducts.forEach((v, vi) => {
+      const L = v.line.length;
+      const n = Math.max(1, Math.ceil(L / 2));
+      let px = [0, 0], py = [0, 0], ph = 0;
+      for (let k = 0; k <= n; k++) {
+        const s = (L * k) / n;
+        sampleAt(v.line, s, p);
+        const h = viaductHeight(v, s);
+        const x = [p[0] - p[3] * v.hw, p[0] + p[3] * v.hw], y = [p[1] + p[2] * v.hw, p[1] - p[2] * v.hw];
+        if (k > 0) {
+          const hm = (h + ph) / 2;
+          for (const side of [0, 1]) {
+            if (Math.max(h, ph) < 0.35) continue;
+            const mx = (x[side] + px[side]) / 2, my = (y[side] + py[side]) / 2;
+            if (terrain.barrierOpen(vi, mx, my, hm)) continue;
+            if (hm < CLEARANCE) this.grid.add(px[side], py[side], x[side], y[side], hm + BARRIER);
+            else this.addRaised(px[side], py[side], x[side], y[side], hm - GIRDER, hm + BARRIER);
+          }
+          // Across the deck where the ramp rises clear of the ground: the face of the embankment.
+          if ((ph < CLEARANCE) !== (h < CLEARANCE)) this.grid.add(x[0], y[0], x[1], y[1], CLEARANCE - GIRDER);
+        }
+        px = x;
+        py = y;
+        ph = h;
+      }
+    });
+    for (const q of terrain.piers) {
+      const [a, c] = PIER_SIZE;
+      const nx = -q.ty, ny = q.tx;
+      const corner = (u: number, w: number): [number, number] => [q.x + q.tx * u + nx * w, q.y + q.ty * u + ny * w];
+      const pts = [corner(-a, -c), corner(a, -c), corner(a, c), corner(-a, c)];
+      for (let i = 0; i < 4; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % 4];
+        this.grid.add(ax, ay, bx, by, q.top);
+      }
+    }
   }
 
   /**
@@ -47,28 +108,39 @@ export class WallCollider {
         for (let i = 0; i < spans.length; i += 2) {
           const from = spans[i], to = spans[i + 1];
           const pieces = Math.max(1, Math.ceil((to - from) / 1.5));
-          let lx = 0, ly = 0;
+          let lx = 0, ly = 0, lh = 0;
           for (let k = 0; k <= pieces; k++) {
-            sampleAt(d.line, from + ((to - from) * k) / pieces, p);
+            const s = from + ((to - from) * k) / pieces;
+            sampleAt(d.line, s, p);
             const x = p[0] - p[3] * lat, y = p[1] + p[2] * lat;
-            if (k > 0) this.grid.add(lx, ly, x, y, PARAPET_HEIGHT);
+            // Parapet tops follow the hump, so they stay walls for someone up on the crown.
+            const h = deckHeight(d, s) + DECK_SKIN + d.rail;
+            if (k > 0) this.grid.add(lx, ly, x, y, Math.max(h, lh));
             lx = x;
             ly = y;
+            lh = h;
           }
         }
       });
     }
   }
 
-  /** Pushes a circle (map space) out of any wall it overlaps. Mutates pos. */
-  resolveCircle(pos: { x: number; y: number }, radius: number): void {
+  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`. Mutates pos. */
+  resolveCircle(pos: { x: number; y: number }, radius: number, y = 0): void {
     for (let pass = 0; pass < 2; pass++) {
-      this.grid.forEachNear(pos.x - radius, pos.y - radius, pos.x + radius, pos.y + radius, (i, s) => {
+      const push = (i: number, s: number[]) => {
         const [cx, cy, d] = closestOnSegment(pos.x, pos.y, s, i);
         if (d >= radius || d < 1e-6) return;
-        const push = (radius - d) / d;
-        pos.x += (pos.x - cx) * push;
-        pos.y += (pos.y - cy) * push;
+        const k = (radius - d) / d;
+        pos.x += (pos.x - cx) * k;
+        pos.y += (pos.y - cy) * k;
+      };
+      const x0 = pos.x - radius, y0 = pos.y - radius, x1 = pos.x + radius, y1 = pos.y + radius;
+      this.grid.forEachNear(x0, y0, x1, y1, (i, s) => {
+        if (s[i + 4] >= y - CLEAR) push(i, s);
+      });
+      this.raised.forEachNear(x0, y0, x1, y1, (i, s) => {
+        if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY) push(i, s);
       });
     }
   }
@@ -80,7 +152,7 @@ export class WallCollider {
   raycast(ax: number, ay: number, ah: number, bx: number, by: number, bh: number): number {
     let best = 1;
     const rx = bx - ax, ry = by - ay;
-    this.grid.forEachNear(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), (i, s) => {
+    const test = (i: number, s: number[], bottom: number) => {
       const sx = s[i + 2] - s[i], sy = s[i + 3] - s[i + 1];
       const denom = rx * sy - ry * sx;
       if (Math.abs(denom) < 1e-9) return;
@@ -88,8 +160,12 @@ export class WallCollider {
       const t = (qx * sy - qy * sx) / denom;
       const u = (qx * ry - qy * rx) / denom;
       if (t < 0 || t >= best || u < 0 || u > 1) return;
-      if (ah + (bh - ah) * t < s[i + 4]) best = t;
-    });
+      const h = ah + (bh - ah) * t;
+      if (h < s[i + 4] && h > bottom) best = t;
+    };
+    const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), x1 = Math.max(ax, bx), y1 = Math.max(ay, by);
+    this.grid.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
+    this.raised.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, this.bottoms[i / 5]));
     return best;
   }
 }
@@ -99,14 +175,15 @@ export class RoadIndex {
   private readonly named = new SegmentGrid(40);
   private readonly walkable = new SegmentGrid(40);
 
-  constructor(world: WorldData) {
-    for (const r of world.roads) {
+  /** `elevated`: roads on viaducts, left out of teleport snapping so the player lands on the street. */
+  constructor(world: WorldData, elevated: ReadonlySet<number> = new Set()) {
+    world.roads.forEach((r, ri) => {
       for (let i = 0; i + 3 < r.p.length; i += 2) {
         const [ax, ay, bx, by] = [r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]];
         if (r.n >= 0) this.named.add(ax, ay, bx, by, r.n);
-        if (r.k <= RoadClass.Pedestrian) this.walkable.add(ax, ay, bx, by, r.n);
+        if (r.k <= RoadClass.Pedestrian && !elevated.has(ri)) this.walkable.add(ax, ay, bx, by, r.n);
       }
-    }
+    });
   }
 
   /** Name index of the closest named road within maxDist, or -1. */

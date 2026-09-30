@@ -3,7 +3,7 @@ import type { WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, DECK_SKIN, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, DECK_SKIN, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -158,6 +158,13 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
         b.quad(P(i, sg * outer, ra), P(j, sg * outer, rb), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.wall, out, stone(ua, ub, ra, ta, seed));
       } else {
         b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.wall, out, stone(ua, ub, ya, ta, seed));
+      }
+      if (!rail && d.arched) {
+        // Past the parapets, the low ends of the hump slope down to the street at the sides.
+        const up = out.clone().add(UP);
+        b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * (d.hw + SKIRT), 0.03), P(i, sg * (d.hw + SKIRT), 0.03), TINT.deck, up, {
+          kind: Facade.Paving, seed, uv: [[0, sa], [0, sb], [(SKIRT - thick) / PAVING_BAY, sb], [(SKIRT - thick) / PAVING_BAY, sa]],
+        });
       }
       if (rail) {
         const inward = out.clone().negate();

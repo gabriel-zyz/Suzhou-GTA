@@ -13,15 +13,19 @@ export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
   [VehicleType.Ebike]: [0.22, 0.85],
 };
 
+/** Two things this far apart in height are on different levels (a viaduct and the street under it). */
+export const LEVEL_GAP = 2.5;
+
 /**
  * Height and nose-up pitch for a vehicle at a map point, from the ground under
  * its front and rear axles (`half` apart from the centre). Points over open
  * water fall back to the centre height, so a wheel off a bank edge can't tip it.
+ * `ref` is the vehicle's height a moment ago (see Terrain.heightAt).
  */
-export function groundPose(terrain: Terrain, x: number, y: number, heading: number, half: number): [number, number] {
+export function groundPose(terrain: Terrain, x: number, y: number, heading: number, half: number, ref = 0): [number, number] {
   const fx = Math.sin(heading) * half, fy = -Math.cos(heading) * half;
-  const hc = terrain.heightAt(x, y);
-  let hf = terrain.heightAt(x + fx, y + fy), hb = terrain.heightAt(x - fx, y - fy);
+  const hc = terrain.heightAt(x, y, ref);
+  let hf = terrain.heightAt(x + fx, y + fy, hc), hb = terrain.heightAt(x - fx, y - fy, hc);
   if (hf < hc - 0.8) hf = hc;
   if (hb < hc - 0.8) hb = hc;
   return [Math.max(hc, (hf + hb) / 2), Math.atan2(hf - hb, 2 * half)];
@@ -37,6 +41,8 @@ export interface Vehicle {
   color: THREE.Color;
   x: number;
   y: number;
+  /** Height of the surface it stands on (0 on the street, more on a bridge or viaduct). */
+  z: number;
   heading: number;
   /** Set while parked as part of an instanced batch. */
   instance?: { mesh: THREE.InstancedMesh; index: number };
@@ -51,17 +57,19 @@ export class Fleet {
   private readonly cells = new Map<string, Vehicle[]>();
   private readonly free: Vehicle[] = [];
 
-  constructor(world: WorldData, private readonly terrain: Terrain) {
+  /** `keep` can turn away parked vehicles (those in the way of traffic at a junction). */
+  constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType) => boolean = () => true) {
     this.group.name = 'vehicles';
     const v = world.vehicles ?? [];
     for (let i = 0; i + 4 < v.length; i += 5) {
-      if (terrain.inWater(v[i], v[i + 1])) continue;
       const type = v[i + 3] as VehicleType;
+      if (terrain.inWater(v[i], v[i + 1]) || !keep(v[i], v[i + 1], type)) continue;
       const vehicle: Vehicle = {
         type,
         color: BODY_COLORS[type][v[i + 4] % BODY_COLORS[type].length],
         x: v[i],
         y: v[i + 1],
+        z: 0,
         // Map angle of the nose -> scene heading.
         heading: Math.PI / 2 + v[i + 2],
       };
@@ -120,10 +128,11 @@ export class Fleet {
     for (const v of this.free) fn(v);
   }
 
-  /** Closest vehicle whose body is within `reach` of the point. */
-  nearest(x: number, y: number, reach: number): Vehicle | null {
+  /** Closest vehicle on the level of height z whose body is within `reach` of the point. */
+  nearest(x: number, y: number, reach: number, z = 0): Vehicle | null {
     let best: Vehicle | null = null, bestD = reach;
     this.forEachNear(x, y, reach + 3, (v) => {
+      if (Math.abs(v.z - z) > LEVEL_GAP) return;
       const d = this.distanceToBody(v, x, y);
       if (d < bestD) { bestD = d; best = v; }
     });
@@ -150,10 +159,10 @@ export class Fleet {
     return object;
   }
 
-  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic). */
-  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0): Vehicle {
+  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z). */
+  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0): Vehicle {
     const c = typeof color === 'number' ? BODY_COLORS[type][color % BODY_COLORS[type].length] : color;
-    const v: Vehicle = { type, color: c, x, y, heading };
+    const v: Vehicle = { type, color: c, x, y, z, heading };
     this.vehicles.push(v);
     this.take(v);
     return v;
@@ -162,7 +171,8 @@ export class Fleet {
   /** Copies a standalone vehicle's map position/heading onto its object, riding the ground's slope. */
   sync(v: Vehicle, lean = 0): void {
     if (!v.object) return;
-    const [y, pitch] = groundPose(this.terrain, v.x, v.y, v.heading, VEHICLE_SIZE[v.type][1] * 0.6);
+    v.z = this.terrain.heightAt(v.x, v.y, v.z);
+    const [y, pitch] = groundPose(this.terrain, v.x, v.y, v.heading, VEHICLE_SIZE[v.type][1] * 0.6, v.z);
     v.object.position.set(v.x, y, -v.y);
     v.object.rotation.y = v.heading;
     v.object.rotation.x = -pitch;
@@ -184,10 +194,10 @@ export class Fleet {
     return Math.hypot(ef, er);
   }
 
-  /** Pushes a circle (map space) out of every vehicle footprint except `ignore`. Mutates pos. */
-  resolveCircle(pos: { x: number; y: number }, radius: number, ignore?: Vehicle): void {
+  /** Pushes a circle (map space) at height z out of every vehicle footprint on that level except `ignore`. Mutates pos. */
+  resolveCircle(pos: { x: number; y: number }, radius: number, ignore?: Vehicle, z = 0): void {
     this.forEachNear(pos.x, pos.y, radius + 3, (v) => {
-      if (v === ignore) return;
+      if (v === ignore || Math.abs(v.z - z) > LEVEL_GAP) return;
       const [hw, hl] = VEHICLE_SIZE[v.type];
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       // Lateral axis on the map (the footprint is symmetric, so its sign doesn't matter).

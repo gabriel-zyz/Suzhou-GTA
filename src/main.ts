@@ -3,6 +3,7 @@ import './style.css';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
 import { addCanalStone, buildCanals } from './world/canals';
+import { addViaducts } from './world/viaducts';
 import { Terrain } from './world/terrain';
 import { buildProps } from './world/props';
 import { buildSigns } from './world/signs';
@@ -16,10 +17,12 @@ import { Fleet, type Vehicle } from './vehicles/fleet';
 import { Driver } from './vehicles/drive';
 import { VehicleType } from './vehicles/models';
 import { Traffic } from './vehicles/traffic';
+import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
 import { FigureBatch, randomLook } from './people/figures';
 import { Crowd } from './people/crowd';
 import { Hud } from './hud';
+import { RoadClass } from './world/types';
 
 const REGION = 'suzhou-core';
 /** Stops for the T-key tour, in order. Names missing from the data are skipped. */
@@ -83,24 +86,49 @@ async function main(): Promise<void> {
   const t0 = performance.now();
   const terrain = new Terrain(world);
   const walls = new WallCollider(world, terrain);
-  const roads = new RoadIndex(world);
+  const roads = new RoadIndex(world, terrain.elevated);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
   scene.add(
-    buildGround(world),
+    buildGround(world, terrain.elevated),
     buildCanals(world),
-    buildBuildings(world, anisotropy, { inWater: (x, y) => terrain.inWater(x, y), extra: (chunkAt) => addCanalStone(terrain, chunkAt) }),
+    buildBuildings(world, anisotropy, {
+      inWater: (x, y) => terrain.inWater(x, y),
+      extra: (chunkAt) => {
+        addCanalStone(terrain, chunkAt);
+        addViaducts(terrain, chunkAt);
+      },
+    }),
     buildSigns(world, anisotropy),
     buildProps(world, dry),
   );
-  const fleet = new Fleet(world, terrain);
+  const graph = new RoadGraph(world, terrain.elevated);
+  // No parking within a few car lengths of a junction (as on real streets): cars parked there
+  // block the lane where traffic queues and turns.
+  const junctions = new Map<string, { x: number; y: number }[]>();
+  const cell = (x: number, y: number) => `${Math.floor(x / 25)},${Math.floor(y / 25)}`;
+  for (const n of graph.nodes) {
+    if (n.edges.filter((id) => graph.edges[id].k <= RoadClass.Minor && !graph.edges[id].elevated).length < 3) continue;
+    const k = cell(n.x, n.y);
+    if (!junctions.has(k)) junctions.set(k, []);
+    junctions.get(k)!.push(n);
+  }
+  const nearJunction = (x: number, y: number, r: number) => {
+    for (let cx = -1; cx <= 1; cx++) {
+      for (let cy = -1; cy <= 1; cy++) {
+        for (const n of junctions.get(cell(x + cx * 25, y + cy * 25)) ?? []) if (Math.hypot(n.x - x, n.y - y) < r) return true;
+      }
+    }
+    return false;
+  };
+  const fleet = new Fleet(world, terrain, (x, y, type) => type !== VehicleType.Car || !nearJunction(x, y, 22));
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
-  const graph = new RoadGraph(world);
   const figures = new FigureBatch(180);
-  const traffic = new Traffic(graph, walls, terrain, fleet, figures);
-  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures);
-  scene.add(traffic.group, figures.group);
+  const signals = new Signals(graph, terrain);
+  const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals);
+  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals);
+  scene.add(traffic.group, figures.group, signals.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   scene.add(new THREE.HemisphereLight('#d6e4ef', '#8b836f', 1.15));
@@ -118,9 +146,9 @@ async function main(): Promise<void> {
   const input = new Input();
   // On foot the player bumps into parked and moving vehicles alike.
   const player = new Player(walls, terrain, world.bounds, {
-    resolveCircle: (pos, radius) => {
-      fleet.resolveCircle(pos, radius);
-      traffic.resolveCircle(pos, radius);
+    resolveCircle: (pos, radius, z) => {
+      fleet.resolveCircle(pos, radius, undefined, z);
+      traffic.resolveCircle(pos, radius, false, z);
     },
   });
   scene.add(player.object);
@@ -146,7 +174,7 @@ async function main(): Promise<void> {
   const enter = (v: Vehicle) => {
     const object = fleet.take(v);
     // The player's vehicle shoves AI traffic it hits.
-    driver = new Driver(v, walls, fleet, terrain, [{ resolveCircle: (pos, radius) => traffic.resolveCircle(pos, radius, true) }]);
+    driver = new Driver(v, walls, fleet, terrain, [{ resolveCircle: (pos, radius, z) => traffic.resolveCircle(pos, radius, true, z) }]);
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
     else player.object.visible = false;
     walkDistance = view.distance;
@@ -163,13 +191,13 @@ async function main(): Promise<void> {
     const spots = [1, -1].map((s) => {
       const spot = { x: v.x + lx * side * s, y: v.y + ly * side * s };
       const x0 = spot.x, y0 = spot.y;
-      walls.resolveCircle(spot, 0.35);
-      fleet.resolveCircle(spot, 0.35);
-      traffic.resolveCircle(spot, 0.35);
+      walls.resolveCircle(spot, 0.35, v.z);
+      fleet.resolveCircle(spot, 0.35, undefined, v.z);
+      traffic.resolveCircle(spot, 0.35, false, v.z);
       return { spot, moved: Math.hypot(spot.x - x0, spot.y - y0) };
     });
     const { spot } = spots[0].moved <= spots[1].moved ? spots[0] : spots[1];
-    player.dismount(scene, spot.x, spot.y, v.heading);
+    player.dismount(scene, spot.x, spot.y, v.heading, v.z);
     fleet.sync(v);
     driver = null;
     view.distance = walkDistance;
@@ -179,15 +207,15 @@ async function main(): Promise<void> {
   /** Takes a moving vehicle: its driver or rider gets out and runs off, and the player drives on. */
   const hijack = (): boolean => {
     const px = player.position.x, py = -player.position.z;
-    const taken = traffic.hijack(px, py, ENTER_REACH);
+    const taken = traffic.hijack(px, py, ENTER_REACH, player.position.y);
     if (!taken) return false;
-    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color);
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z);
     // Out on the far side from the player.
     const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
     const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
     const reach = taken.type === VehicleType.Car ? 1.6 : 0.8;
     const spot = { x: taken.x + lx * reach * side, y: taken.y + ly * reach * side };
-    walls.resolveCircle(spot, 0.35);
+    walls.resolveCircle(spot, 0.35, taken.z);
     crowd.spawnFleeing(spot.x, spot.y, taken.rider ?? randomLook(), px, py);
     enter(v);
     hud.flash(taken.type === VehicleType.Car ? '抢到一辆车！' : '抢到一辆电动车！');
@@ -235,7 +263,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd, signals, figures,
     get driver() { return driver; },
   };
 
@@ -261,9 +289,9 @@ async function main(): Promise<void> {
     if (input.consume('KeyF')) {
       if (driver) exit();
       else {
-        const px = player.position.x, py = -player.position.z;
-        const parked = fleet.nearest(px, py, ENTER_REACH);
-        const moving = traffic.nearest(px, py, ENTER_REACH);
+        const px = player.position.x, py = -player.position.z, pz = player.position.y;
+        const parked = fleet.nearest(px, py, ENTER_REACH, pz);
+        const moving = traffic.nearest(px, py, ENTER_REACH, pz);
         if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
         else if (parked) enter(parked);
       }
@@ -285,9 +313,9 @@ async function main(): Promise<void> {
       view.update(dt, player.position);
       heading = player.heading;
       hud.setSpeed(null);
-      const px = player.position.x, py = -player.position.z;
-      const near = fleet.nearest(px, py, ENTER_REACH);
-      const moving = traffic.nearest(px, py, ENTER_REACH);
+      const px = player.position.x, py = -player.position.z, pz = player.position.y;
+      const near = fleet.nearest(px, py, ENTER_REACH, pz);
+      const moving = traffic.nearest(px, py, ENTER_REACH, pz);
       if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : '按 F 抢电动车');
       else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : '按 F 骑电动车') : '');
     }
@@ -311,8 +339,9 @@ async function main(): Promise<void> {
     }
     minimap.draw(mapX, mapY, view.yaw, heading);
 
+    signals.update(dt);
     figures.begin();
-    const who = { x: mapX, y: mapY, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
+    const who = { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
     traffic.update(dt, camera, who);
     const knocked = crowd.update(dt, camera, who);
     figures.end();

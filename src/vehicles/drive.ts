@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Input } from '../player/input';
 import type { WallCollider } from '../world/collision';
-import type { Terrain } from '../world/terrain';
+import { STEP, type Terrain } from '../world/terrain';
 import type { Fleet, Vehicle } from './fleet';
 import { VehicleType } from './models';
 
@@ -35,9 +35,9 @@ export const HANDLING: Record<VehicleType, Handling> = {
 
 const MAX_STEP = 0.3;
 
-/** Moving things the player's vehicle can hit besides walls and parked vehicles (AI traffic). */
+/** Moving things the player's vehicle can hit besides walls and parked vehicles (AI traffic), at height z. */
 export interface Collidable {
-  resolveCircle(pos: { x: number; y: number }, radius: number): void;
+  resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
 }
 
 /** Arcade driving model for the vehicle the player is in. */
@@ -99,9 +99,9 @@ export class Driver {
         c.x = v.x + fx * off;
         c.y = v.y + fy * off;
         const x0 = c.x, y0 = c.y;
-        this.walls.resolveCircle(c, h.radius);
-        this.fleet.resolveCircle(c, h.radius, v);
-        for (const o of this.others) o.resolveCircle(c, h.radius);
+        this.walls.resolveCircle(c, h.radius, v.z);
+        this.fleet.resolveCircle(c, h.radius, v, v.z);
+        for (const o of this.others) o.resolveCircle(c, h.radius, v.z);
         if (Math.abs(c.x - x0) > Math.abs(px)) px = c.x - x0;
         if (Math.abs(c.y - y0) > Math.abs(py)) py = c.y - y0;
       }
@@ -116,8 +116,8 @@ export class Driver {
           else this.speed *= 1 - 0.9 * impact;
         }
       }
-      // The bank walls should already stop us; never drive off into a canal.
-      if (this.terrain.isOpenWater(v.x, v.y)) {
+      // The bank walls should already stop us; never drive off into a canal, nor up a wall-high step.
+      if (this.terrain.isOpenWater(v.x, v.y, v.z) || this.terrain.heightAt(v.x, v.y, v.z) > v.z + STEP) {
         v.x = x0;
         v.y = y0;
         this.speed = 0;

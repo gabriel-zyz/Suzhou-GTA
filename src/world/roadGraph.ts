@@ -25,6 +25,8 @@ export interface GraphEdge {
   /** 1: traffic only a→b, -1: only b→a, 0: both ways. */
   oneway: 0 | 1 | -1;
   name: number;
+  /** Carried on a viaduct (an expressway): no pedestrians or e-bikes, and it passes over whatever is below. */
+  elevated: boolean;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -38,7 +40,8 @@ export class RoadGraph {
   readonly edges: GraphEdge[] = [];
   private readonly grid = new SegmentGrid(40);
 
-  constructor(world: WorldData) {
+  /** `elevated`: indices of the roads on viaducts (Terrain.elevated). */
+  constructor(world: WorldData, elevated: ReadonlySet<number> = new Set()) {
     const key = (x: number, y: number) => `${x},${y}`;
     const uses = new Map<string, number>();
     for (const r of world.roads) {
@@ -58,19 +61,19 @@ export class RoadGraph {
       }
       return id;
     };
-    for (const r of world.roads) {
-      if (r.p.length < 4) continue;
+    world.roads.forEach((r, ri) => {
+      if (r.p.length < 4) return;
       let start = 0;
       for (let i = 2; i < r.p.length; i += 2) {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
-        this.addEdge(r.p.slice(start, i + 2), nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n);
+        this.addEdge(r.p.slice(start, i + 2), nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri));
         start = i;
       }
-    }
+    });
   }
 
-  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number): void {
+  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
     const n = pts.length / 2;
@@ -91,7 +94,7 @@ export class RoadGraph {
       normals.push(my * scale, -mx * scale);
     }
     const id = this.edges.length;
-    this.edges.push({ id, a, b, line, normals, k, w, oneway, name });
+    this.edges.push({ id, a, b, line, normals, k, w, oneway, name, elevated });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);
     for (let i = 0; i + 3 < pts.length && i / 2 < 4096; i += 2) this.grid.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], id * 4096 + i / 2);
