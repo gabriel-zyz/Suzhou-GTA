@@ -67,7 +67,6 @@ export class Crowd {
   readonly peds: Ped[] = [];
   private readonly sidewalks = new Map<number, number>();
   private readonly walkable = new Map<number, boolean>();
-  private readonly clearance = new Map<string, number>();
   /** Streets around the player: the stretch [from, to] of each inside the spawn radius, and how busy it should be. */
   private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
   private candidateTimer = 0;
@@ -146,32 +145,9 @@ export class Crowd {
     return road;
   }
 
-  /**
-   * How far from a node along edge `e` the other streets' carriageways reach
-   * the pavements beside it: people keep to the pavement until there. At an
-   * oblique junction that is further than the cross street's half width.
-   */
+  /** How far from a node along edge `e` the other streets' carriageways reach its widest pavement. */
   private clear(node: number, e: GraphEdge): number {
-    const key = `${node}|${e.id}`;
-    let c = this.clearance.get(key);
-    if (c === undefined) {
-      c = 0;
-      const d = [0, 0, 0, 0];
-      this.graph.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, d);
-      // Widest pavement offset on this street.
-      const o = e.k <= RoadClass.Minor ? e.w / 2 + 1.1 : e.w / 2;
-      for (const id of this.graph.nodes[node].edges) {
-        const other = this.graph.edges[id];
-        if (other === e || other.k > RoadClass.Minor || other.elevated) continue;
-        this.graph.point({ edge: other, dir: other.a === node ? 1 : -1 }, 0, 0, tmp);
-        const cos = d[2] * tmp[2] + d[3] * tmp[3], sin = Math.abs(d[2] * tmp[3] - d[3] * tmp[2]);
-        // The pavement line t·d + o·n is inside the other carriageway while |t·sin − o·cos| < w/2.
-        const reach = sin > 0.2 ? (other.w / 2 + Math.abs(o * cos)) / sin : other.w / 2;
-        c = Math.max(c, Math.min(reach, 20) + 1);
-      }
-      this.clearance.set(key, c);
-    }
-    return c;
+    return this.graph.clearance(node, e, e.k <= RoadClass.Minor ? e.w / 2 + 1.1 : e.w / 2);
   }
 
   /** The stretch [from, to] of a leg people walk along: short of the carriageways at either end. */

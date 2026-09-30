@@ -23,6 +23,7 @@ const COLOR = {
   soffit: new THREE.Color('#8d8a83'),
   pier: new THREE.Color('#bebab1'),
   cap: new THREE.Color('#b3afa6'),
+  paint: new THREE.Color('#e4e4dc'),
 };
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -105,6 +106,20 @@ function addViaduct(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Ter
       chunkAt(px[k], py[k]).quad(P(k, edge, -0.3), P(k, -edge, -0.3), P(k, -edge, h[k] - GIRDER), P(k, edge, h[k] - GIRDER), COLOR.side, toward);
     }
   }
+  // Lane markings: dashed white lane lines and solid edge lines.
+  const lanes = Math.max(1, Math.floor((2 * hw) / 3.5));
+  const paint = (s0: number, s1: number, lat: number) => {
+    sampleAt(v.line, s0, t0);
+    sampleAt(v.line, s1, t1);
+    const h0 = viaductHeight(v, s0) + SKIN + 0.015, h1 = viaductHeight(v, s1) + SKIN + 0.015;
+    const q = (t: number[], l: number, y: number) => v3(t[0] - t[3] * l, t[1] + t[2] * l, y);
+    chunkAt(t0[0], t0[1]).quad(q(t0, lat - 0.075, h0), q(t0, lat + 0.075, h0), q(t1, lat + 0.075, h1), q(t1, lat - 0.075, h1), COLOR.paint, UP);
+  };
+  for (let s = 1; s + 1 < L; s += 10) {
+    for (let i = 1; i < lanes; i++) paint(s, Math.min(s + 4, L), -hw + (i * 2 * hw) / lanes);
+    for (const side of [1, -1]) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35));
+  }
+
   // Ends of the deck (seen where a viaduct stops at the edge of the map, or meets the street).
   for (const [i, dir] of [[0, -1], [n - 1, 1]]) {
     const bottom = h[i] < CLEARANCE ? -0.3 : h[i] - GIRDER;

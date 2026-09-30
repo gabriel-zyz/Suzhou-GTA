@@ -217,31 +217,147 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   }
 }
 
-/** Water surface with a gentle animated ripple in its normals. */
+/** Water surface with a gentle animated ripple in its normals, mirroring the scene (see WaterReflection). */
 function waterMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: '#436f6c', roughness: 0.16, metalness: 0.08 });
-  const time = { value: 0 };
+  const material = new THREE.MeshStandardMaterial({ color: '#3a6563', roughness: 0.16, metalness: 0.08 });
+  const uniforms = {
+    uTime: { value: 0 },
+    uReflection: { value: null as THREE.Texture | null },
+    uReflMatrix: { value: new THREE.Matrix4() },
+    uReflOn: { value: 0 },
+  };
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = time;
+    Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWaterXZ;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', '#include <common>\nuniform mat4 uReflMatrix;\nvarying vec2 vWaterXZ;\nvarying vec4 vReflCoord;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 waterWorld = modelMatrix * vec4(transformed, 1.0);
+        vWaterXZ = waterWorld.xz;
+        vReflCoord = uReflMatrix * waterWorld;`,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying vec2 vWaterXZ;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uTime;\nuniform sampler2D uReflection;\nuniform float uReflOn;\nvarying vec2 vWaterXZ;\nvarying vec4 vReflCoord;',
+      )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        {
-          vec2 p = vWaterXZ;
-          vec2 slope = vec2(
-            cos(p.x * 1.3 + uTime * 1.1) * 0.6 + cos(p.x * 0.47 + p.y * 0.61 + uTime * 0.7) * 0.4,
-            cos(p.y * 1.1 - uTime * 0.9) * 0.6 + cos(p.x * 0.53 - p.y * 0.39 + uTime * 0.8) * 0.4);
-          normal = normalize(normal + (viewMatrix * vec4(slope.x * 0.05, 0.0, slope.y * 0.05, 0.0)).xyz);
-        }`,
+        vec2 p = vWaterXZ;
+        vec2 waterSlope = vec2(
+          cos(p.x * 1.3 + uTime * 1.1) * 0.6 + cos(p.x * 0.47 + p.y * 0.61 + uTime * 0.7) * 0.4,
+          cos(p.y * 1.1 - uTime * 0.9) * 0.6 + cos(p.x * 0.53 - p.y * 0.39 + uTime * 0.8) * 0.4);
+        normal = normalize(normal + (viewMatrix * vec4(waterSlope.x * 0.05, 0.0, waterSlope.y * 0.05, 0.0)).xyz);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `if (uReflOn > 0.5) {
+          // Mirror image, wobbled by the ripples; stronger at grazing angles (Fresnel).
+          vec2 ruv = vReflCoord.xy / vReflCoord.w + waterSlope * 0.012;
+          vec3 mirrored = texture2D(uReflection, ruv).rgb;
+          float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+          float fresnel = 0.22 + 0.78 * pow(1.0 - facing, 4.0);
+          outgoingLight = mix(outgoingLight, mirrored * 0.92, fresnel * 0.88);
+        }
+        #include <opaque_fragment>`,
       );
   };
-  material.userData.time = time;
+  material.userData.uniforms = uniforms;
   return material;
+}
+
+/** How far the reflection pass draws (m). */
+const REFLECTION_FAR = 900;
+
+/**
+ * Planar reflection of the canals: each frame the scene is drawn from the
+ * camera mirrored in the water plane into a half-resolution target, with an
+ * oblique near plane at the water line so nothing below it shows. The water
+ * shader samples that image at its own screen position. Small, busy things
+ * (traffic, people, parked cars, the street surface) are left out of it.
+ */
+export class WaterReflection {
+  readonly target: THREE.WebGLRenderTarget;
+  private readonly mirror = new THREE.PerspectiveCamera();
+  private readonly uniforms: { uReflection: { value: THREE.Texture | null }; uReflMatrix: { value: THREE.Matrix4 }; uReflOn: { value: number } };
+  private readonly v = new THREE.Vector3();
+  private readonly look = new THREE.Vector3();
+  private readonly camPos = new THREE.Vector3();
+  private readonly rot = new THREE.Matrix4();
+  private readonly plane = new THREE.Plane();
+  private readonly clip = new THREE.Vector4();
+  private readonly q = new THREE.Vector4();
+  private static readonly BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+
+  constructor(
+    private readonly water: THREE.Mesh,
+    /** Left out of the reflection pass. */
+    private readonly skip: THREE.Object3D[],
+    private readonly scale = 0.5,
+  ) {
+    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
+    this.target.texture.generateMipmaps = false;
+    this.uniforms = (water.material as THREE.Material).userData.uniforms;
+    this.uniforms.uReflection.value = this.target.texture;
+  }
+
+  setSize(width: number, height: number): void {
+    this.target.setSize(Math.max(1, Math.round(width * this.scale)), Math.max(1, Math.round(height * this.scale)));
+  }
+
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    const level = WATER_LEVEL;
+    const normal = this.v.set(0, 1, 0);
+    this.camPos.setFromMatrixPosition(camera.matrixWorld);
+    if (this.camPos.y <= level) {
+      this.uniforms.uReflOn.value = 0;
+      return;
+    }
+    // Mirror the camera's position, view target and up vector in the plane y = level.
+    const m = this.mirror;
+    m.position.set(this.camPos.x, 2 * level - this.camPos.y, this.camPos.z);
+    this.rot.extractRotation(camera.matrixWorld);
+    this.look.set(0, 0, -1).applyMatrix4(this.rot).add(this.camPos);
+    this.look.y = 2 * level - this.look.y;
+    m.up.set(0, 1, 0).applyMatrix4(this.rot).reflect(normal);
+    m.lookAt(this.look);
+    // Same field of view as the camera, so the image lines up on screen; nearer far plane,
+    // as distant reflections hardly show in narrow canals.
+    m.fov = camera.fov;
+    m.aspect = camera.aspect;
+    m.near = camera.near;
+    m.far = Math.min(camera.far, REFLECTION_FAR);
+    m.updateMatrixWorld();
+    m.updateProjectionMatrix();
+    this.uniforms.uReflMatrix.value.copy(WaterReflection.BIAS).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
+    // Oblique near plane at the water line (Lengyel), as three's Reflector does.
+    this.plane.setFromNormalAndCoplanarPoint(normal, this.look.set(0, level, 0)).applyMatrix4(m.matrixWorldInverse);
+    const clip = this.clip.set(this.plane.normal.x, this.plane.normal.y, this.plane.normal.z, this.plane.constant);
+    const e = m.projectionMatrix.elements;
+    this.q.set((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+    clip.multiplyScalar(2 / clip.dot(this.q));
+    e[2] = clip.x;
+    e[6] = clip.y;
+    e[10] = clip.z + 1 - 0.003;
+    e[14] = clip.w;
+
+    const shown = this.skip.map((o) => o.visible);
+    for (const o of this.skip) o.visible = false;
+    this.water.visible = false;
+    const shadows = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.target);
+    renderer.clear();
+    renderer.render(scene, m);
+    renderer.setRenderTarget(before);
+    renderer.shadowMap.autoUpdate = shadows;
+    this.water.visible = true;
+    this.skip.forEach((o, i) => (o.visible = shown[i]));
+    this.uniforms.uReflOn.value = 1;
+  }
 }
 
 /** The water: a stencil mask that cuts the canals out of the ground, and the water surface below. */
@@ -279,7 +395,7 @@ export function buildCanals(world: WorldData): THREE.Group {
   water.position.set((minX + maxX) / 2, WATER_LEVEL, -(minY + maxY) / 2);
   water.receiveShadow = true;
   water.name = 'water';
-  water.onBeforeRender = () => (material.userData.time.value = performance.now() / 1000);
+  water.onBeforeRender = () => (material.userData.uniforms.uTime.value = performance.now() / 1000);
   group.add(water);
 
   for (const child of group.children) {

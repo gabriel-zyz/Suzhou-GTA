@@ -105,6 +105,68 @@ export class RoadGraph {
     return leg.dir > 0 ? leg.edge.b : leg.edge.a;
   }
 
+  private readonly junctionCache = new Map<number, boolean>();
+  private readonly widthCache = new Map<number, number>();
+  private readonly clearCache = new Map<string, number>();
+
+  /** Where three or more streets (anything vehicles use) meet. */
+  isJunction(node: number): boolean {
+    let j = this.junctionCache.get(node);
+    if (j === undefined) {
+      j = this.nodes[node].edges.filter((id) => this.edges[id].k <= RoadClass.Pedestrian).length >= 3;
+      this.junctionCache.set(node, j);
+    }
+    return j;
+  }
+
+  /** Widest street meeting at a node, which sets how early turns start. */
+  nodeWidth(node: number): number {
+    let w = this.widthCache.get(node);
+    if (w === undefined) {
+      w = 0;
+      for (const id of this.nodes[node].edges) {
+        const e = this.edges[id];
+        if (e.k <= RoadClass.Pedestrian) w = Math.max(w, e.w);
+      }
+      this.widthCache.set(node, w);
+    }
+    return w;
+  }
+
+  /**
+   * How far before a node (or after it) along an edge of this length traffic
+   * lanes give way to the curve through it: the stop line of a junction.
+   */
+  cut(node: number, length: number): number {
+    return this.isJunction(node) ? Math.min(Math.max(this.nodeWidth(node) / 2 + 1.5, 2), length * 0.45) : Math.min(1.5, length * 0.3);
+  }
+
+  /**
+   * How far from a node along edge `e` the other streets' carriageways reach
+   * a line `offset` metres to either side of it (a pavement, a kerb). At an
+   * oblique junction that is further than the cross street's half width.
+   */
+  clearance(node: number, e: GraphEdge, offset: number): number {
+    const key = `${node}|${e.id}|${offset.toFixed(1)}`;
+    let c = this.clearCache.get(key);
+    if (c === undefined) {
+      c = 0;
+      const d = [0, 0, 0, 0], o = [0, 0, 0, 0];
+      this.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, d);
+      for (const id of this.nodes[node].edges) {
+        const other = this.edges[id];
+        if (other === e || other.k > RoadClass.Minor || other.elevated) continue;
+        this.point({ edge: other, dir: other.a === node ? 1 : -1 }, 0, 0, o);
+        const cos = d[2] * o[2] + d[3] * o[3], sin = Math.abs(d[2] * o[3] - d[3] * o[2]);
+        // The line t·d + offset·n lies inside the other carriageway while |t·sin − offset·cos| < w/2.
+        const reach = sin > 0.2 ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
+        c = Math.max(c, Math.min(reach, 20) + 1);
+      }
+      this.clearCache.set(key, c);
+    }
+    return c;
+  }
+
   /**
    * Point on a leg at distance t from its start, offset sideways by `offset`
    * (positive = right of the direction of travel). Writes [x, y, tx, ty] with

@@ -18,6 +18,8 @@ const GREEN = [24, 17];
 const YELLOW = 3;
 const ALL_RED = 2;
 const CYCLE = GREEN[0] + GREEN[1] + 2 * (YELLOW + ALL_RED);
+/** Depth of the zebra crossing on each arm, between the stop line and the junction. */
+export const ZEBRA = 4.5;
 /** Signalled nodes joined by an edge shorter than this belong to the same intersection. */
 const JOIN = 45;
 
@@ -195,8 +197,9 @@ export class Signals {
       for (const ap of ix.approaches) {
         const e = ap.leg.edge;
         const L = e.line.length;
-        if (L < 8) continue;
-        const back = Math.min(L * 0.45, Math.max(e.w / 2 + 3, 5));
+        // At the stop line, behind the zebra crossing.
+        const back = this.graph.cut(this.graph.endNode(ap.leg), L) + ZEBRA + 0.6;
+        if (L < back + 2) continue;
         this.graph.point(ap.leg, L - back, e.w / 2 + 0.8, tmp);
         const x = tmp[0], y = tmp[1], tx = tmp[2], ty = tmp[3];
         const h = terrain.heightAt(x, y);

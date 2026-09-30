@@ -15,6 +15,10 @@ const TINT = {
 };
 const COLOR = {
   concreteRoof: new THREE.Color('#9d9b96'),
+  parapet: new THREE.Color('#c3beb3'),
+  housing: new THREE.Color('#d6d1c6'),
+  panel: new THREE.Color('#2c3a4c'),
+  tank: new THREE.Color('#d9dcdf'),
   coping: new THREE.Color('#3f4349'),
   ridge: new THREE.Color('#2c2f34'),
   pagodaBody: new THREE.Color('#d2c2a2'),
@@ -70,7 +74,7 @@ function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, c
   }
 }
 
-/** Box along the roof ridge (正脊). */
+/** Box along the roof ridge (正脊), its ends swept up into points (the local 甘蔗脊 / 哺鸡脊 ends). */
 function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, half: number, y: number, axisV: THREE.Vector3): void {
   if (half <= 0.2) return;
   const w = 0.16, h = 0.32;
@@ -79,6 +83,79 @@ function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => 
   builder.quad(at, bt, ct, dt, COLOR.ridge, UP);
   builder.quad(a, b, bt, at, COLOR.ridge, axisV.clone().negate());
   builder.quad(d, c, ct, dt, COLOR.ridge, axisV);
+  const lift = Math.min(0.75, 0.25 + half * 0.05);
+  for (const sg of [1, -1]) builder.tri(P(sg * half, 0, y), P(sg * (half + 0.45), 0, y + h + lift), P(sg * (half - 0.35), 0, y + h), COLOR.ridge, axisV);
+}
+
+/** Area-weighted centroid of a ring, and whether it lies inside it. */
+function centroid(ring: number[]): [number, number, boolean] {
+  let a = 0, cx = 0, cy = 0;
+  const n = ring.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const f = ring[j * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[j * 2 + 1];
+    a += f;
+    cx += (ring[j * 2] + ring[i * 2]) * f;
+    cy += (ring[j * 2 + 1] + ring[i * 2 + 1]) * f;
+  }
+  if (Math.abs(a) < 1e-6) return [ring[0], ring[1], false];
+  cx /= 3 * a;
+  cy /= 3 * a;
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = ring[i * 2], yi = ring[i * 2 + 1], xj = ring[j * 2], yj = ring[j * 2 + 1];
+    if (yi > cy !== yj > cy && cx < ((xj - xi) * (cy - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return [cx, cy, inside];
+}
+
+/** Box standing on a roof: centre (x, y), long side along angle `ang`. */
+function addRoofBox(builder: MeshBuilder, x: number, y: number, ang: number, hl: number, hw: number, y0: number, y1: number, color: THREE.Color): void {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const P = (u: number, v: number, h: number) => v3(x + u * c - v * s, y + u * s + v * c, h);
+  const corners: [number, number][] = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]];
+  for (let i = 0; i < 4; i++) {
+    const [u0, v0] = corners[i], [u1, v1] = corners[(i + 1) % 4];
+    builder.quad(P(u0, v0, y0), P(u1, v1, y0), P(u1, v1, y1), P(u0, v0, y1), color, v3((u0 + u1) * c - (v0 + v1) * s, (u0 + u1) * s + (v0 + v1) * c));
+  }
+  builder.quad(P(-hl, -hw, y1), P(hl, -hw, y1), P(hl, hw, y1), P(-hl, hw, y1), color, UP);
+}
+
+/**
+ * The clutter on a flat concrete roof: a parapet round the edge, the stair
+ * and lift housing, and on walk-up flats a row of solar water heaters (太阳能
+ * 热水器) tilted to the south.
+ */
+function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number): void {
+  addRing(builder, b.p, b.h, b.h + 0.9, COLOR.parapet, () => Facade.None, 0);
+  const [cx, cy, inside] = centroid(b.p);
+  if (!inside) return;
+  // Orientation and size from the longest wall.
+  let longest = 0, ang = 0, area = 0;
+  const n = b.p.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const dx = b.p[i * 2] - b.p[j * 2], dy = b.p[i * 2 + 1] - b.p[j * 2 + 1];
+    const len = Math.hypot(dx, dy);
+    if (len > longest) { longest = len; ang = Math.atan2(dy, dx); }
+    area += b.p[j * 2] * b.p[i * 2 + 1] - b.p[i * 2] * b.p[j * 2 + 1];
+  }
+  if (Math.abs(area) / 2 < 120 || b.h < 8) return;
+  const r = ((index * 2654435761) >>> 0) / 4294967296;
+  addRoofBox(builder, cx, cy, ang, 2.3, 1.7, b.h, b.h + 3, COLOR.housing);
+  if (b.s !== BuildingStyle.Modern || b.h > 24 || r > 0.45 || longest < 14) return;
+  // Heaters in a row along the long side, beside the stair housing; each a panel and a tank.
+  const count = 2 + Math.floor(r * 8);
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const off = 4.2;
+  for (let k = 0; k < count; k++) {
+    const u = (k - (count - 1) / 2) * 1.3;
+    if (Math.abs(u) + 0.6 > longest / 2 - 1.5) continue;
+    const x = cx + u * c - off * s, y = cy + u * s + off * c;
+    const base = b.h;
+    // Panel tilted up toward +v, tank along its top edge.
+    const P = (du: number, dv: number, h: number) => v3(x + du * c - dv * s, y + du * s + dv * c, h);
+    builder.quad(P(-0.5, -0.8, base + 0.3), P(0.5, -0.8, base + 0.3), P(0.5, 0.4, base + 1.3), P(-0.5, 0.4, base + 1.3), COLOR.panel, v3(-s, c).add(UP));
+    addRoofBox(builder, x - 0.4 * s, y + 0.4 * c, ang, 0.9, 0.2, base + 1.2, base + 1.6, COLOR.tank);
+  }
 }
 
 /** Gable (硬山) or hip (庑殿) roof over the building's oriented bounding box. */
@@ -224,6 +301,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed);
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
+  if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index);
 }
 
 /** Patches MeshStandardMaterial to sample the facade atlas on surfaces with a facade kind. */

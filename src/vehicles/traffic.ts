@@ -6,7 +6,7 @@ import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGra
 import { FigureBatch, RIDING, randomLook, type Look } from '../people/figures';
 import { BODY_COLORS, VehicleType, vehicleGeometry } from './models';
 import { LEVEL_GAP, VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
-import { Light, type Signals } from './signals';
+import { Light, ZEBRA, type Signals } from './signals';
 
 // AI traffic: cars and e-bikes (电动车) driving on the right around the
 // player. Each vehicle follows a path grown from lane offsets on the road
@@ -179,7 +179,6 @@ export class Traffic {
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
-  private readonly junctions = new Map<number, boolean>();
   private readonly curveOk = new Map<string, boolean>();
   /** Per vehicle type, streets around the player: the stretch [from, to] of each inside the spawn radius. */
   private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], []];
@@ -295,27 +294,12 @@ export class Traffic {
   }
 
   private isJunction(node: number): boolean {
-    let j = this.junctions.get(node);
-    if (j === undefined) {
-      j = this.graph.nodes[node].edges.filter((id) => this.graph.edges[id].k <= RoadClass.Pedestrian).length >= 3;
-      this.junctions.set(node, j);
-    }
-    return j;
-  }
-
-  /** Widest vehicle road meeting at a node, which sets how early turns start. */
-  private nodeWidth(node: number): number {
-    let w = 0;
-    for (const id of this.graph.nodes[node].edges) {
-      const e = this.graph.edges[id];
-      if (e.k <= RoadClass.Pedestrian) w = Math.max(w, e.w);
-    }
-    return w;
+    return this.graph.isJunction(node);
   }
 
   /** How far before a node (or after it) the lane gives way to the curve through it. */
   private cut(node: number, length: number): number {
-    return this.isJunction(node) ? Math.min(Math.max(this.nodeWidth(node) / 2 + 1.5, 2), length * 0.45) : Math.min(1.5, length * 0.3);
+    return this.graph.cut(node, length);
   }
 
   private startNode(leg: Leg): number {
@@ -734,7 +718,9 @@ export class Traffic {
       }
       // Intersections: stop at the line for a red light, or unless the way through is ours.
       if (p.junction >= 0 && !a.held.some((h) => h.node === p.junction)) {
-        const gap = p.d1 - 0.5 - (a.d + spec.hl);
+        // At a signalled crossroads the stop line is behind the zebra crossing.
+        const line = this.signals && this.signals.lightFor(p.leg) !== Light.None ? ZEBRA + 0.5 : 0.5;
+        const gap = p.d1 - line - (a.d + spec.hl);
         const stop = gap < 0.3 ? 0 : Math.sqrt(2 * 3.5 * Math.max(0, gap - 0.3));
         if (this.mustStop(a, p, gap)) {
           target = Math.min(target, stop);

@@ -26,8 +26,11 @@ const COLORS = {
   bridge: new THREE.Color('#a59d8e'),
 };
 
+/** Height of each road class's ribbon (markings sit on top). */
+export const ROAD_Y = Y.road;
+
 /** Street-level surfaces leave holes over the canals (see canals.ts). */
-function cutByWater(material: THREE.Material): THREE.Material {
+export function cutByWater<T extends THREE.Material>(material: T): T {
   material.stencilWrite = true;
   material.stencilRef = WATER_STENCIL;
   material.stencilFunc = THREE.NotEqualStencilFunc;
