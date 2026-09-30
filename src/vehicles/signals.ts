@@ -218,11 +218,11 @@ export class Signals {
       }
     });
     const material = new THREE.MeshStandardMaterial({ color: '#2f3336', roughness: 0.6, metalness: 0.4 });
-    const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 8).translate(0, 3.2, 0);
+    const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 6, 1, true).translate(0, 3.2, 0);
     // Facing oncoming traffic, the travel direction's left is local -x: the arm reaches that way.
     const arm = new THREE.BoxGeometry(1, 0.12, 0.12).translate(-0.5, 6.3, 0);
     const head = new THREE.BoxGeometry(0.42, 1.2, 0.3).translate(0, 5.7, 0);
-    const lamp = new THREE.CircleGeometry(0.13, 12);
+    const lamp = new THREE.CircleGeometry(0.13, 8);
     const inst = (g: THREE.BufferGeometry, list: THREE.Matrix4[], m: THREE.Material, shadow: boolean) => {
       const mesh = new THREE.InstancedMesh(g, m, Math.max(1, list.length));
       list.forEach((mat, i) => mesh.setMatrixAt(i, mat));

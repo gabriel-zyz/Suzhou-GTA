@@ -44,11 +44,11 @@ function willowGeometry(): THREE.BufferGeometry {
   const crown = new THREE.IcosahedronGeometry(1.5, 0).scale(1.3, 0.7, 1.3).translate(0.35, 4.3, 0);
   // Open cones hanging from the crown read as drooping strands.
   const curtains = [
-    new THREE.ConeGeometry(2.3, 3.6, 9, 1, true).translate(0.35, 2.9, 0),
-    new THREE.ConeGeometry(1.5, 2.8, 7, 1, true).translate(1.3, 2.9, 0.6),
-    new THREE.ConeGeometry(1.4, 2.6, 7, 1, true).translate(-0.6, 3.0, -0.8),
+    new THREE.ConeGeometry(2.3, 3.6, 7, 1, true).translate(0.35, 2.9, 0),
+    new THREE.ConeGeometry(1.5, 2.8, 5, 1, true).translate(1.3, 2.9, 0.6),
+    new THREE.ConeGeometry(1.4, 2.6, 5, 1, true).translate(-0.6, 3.0, -0.8),
   ];
-  return mergeGeometries([colored(trunk, '#5a4a3a'), colored(crown, '#6f8f3c'), ...curtains.map((c, i) => colored(c, ['#7c9a45', '#86a34d', '#72903f'][i]))]);
+  return mergeGeometries([colored(trunk, '#5a4a3a'), colored(crown, '#5b7a33'), ...curtains.map((c, i) => colored(c, ['#65843a', '#6e8d40', '#5d7c36'][i]))]);
 }
 
 /** Street lamp with its arm along local +x. */
@@ -65,13 +65,13 @@ function lampGeometry(): THREE.BufferGeometry {
  */
 function instanced(
   items: number[], stride: number, geometry: THREE.BufferGeometry, material: THREE.Material,
-  place: (i: number, m: THREE.Matrix4, c: THREE.Color) => void, keep: (x: number, y: number) => boolean,
+  place: (i: number, m: THREE.Matrix4, c: THREE.Color) => void, keep: (x: number, y: number) => boolean, tile = CHUNK_SIZE,
 ): THREE.Group {
   const group = new THREE.Group();
   const chunks = new Map<string, number[]>();
   for (let i = 0; i + stride - 1 < items.length; i += stride) {
     if (!keep(items[i], items[i + 1])) continue;
-    const key = `${Math.floor(items[i] / CHUNK_SIZE)},${Math.floor(items[i + 1] / CHUNK_SIZE)}`;
+    const key = `${Math.floor(items[i] / tile)},${Math.floor(items[i + 1] / tile)}`;
     if (!chunks.has(key)) chunks.set(key, []);
     chunks.get(key)!.push(i);
   }
@@ -100,7 +100,9 @@ function instanced(
 export function buildProps(world: WorldData, keep: (x: number, y: number) => boolean = () => true, waterside: (x: number, y: number) => boolean = () => false): THREE.Group {
   const group = new THREE.Group();
   group.name = 'props';
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
+  // The willows' hanging curtains are open cones, seen from inside and out.
+  const curtains = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const pos = new THREE.Vector3();
@@ -117,7 +119,8 @@ export function buildProps(world: WorldData, keep: (x: number, y: number) => boo
   };
   group.add(
     instanced(trees, 3, treeGeometry(), material, placeTree, (x, y) => keep(x, y) && !waterside(x, y)),
-    instanced(trees, 3, willowGeometry(), material, placeTree, (x, y) => keep(x, y) && waterside(x, y)),
+    // Willows are fewer: bigger tiles, fewer draw calls.
+    instanced(trees, 3, willowGeometry(), curtains, placeTree, (x, y) => keep(x, y) && waterside(x, y), CHUNK_SIZE * 2),
   );
 
   const lamps = world.lamps ?? [];

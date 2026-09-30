@@ -7,6 +7,7 @@ import { addViaducts } from './world/viaducts';
 import { buildSkyline } from './world/skyline';
 import { buildMarkings } from './world/markings';
 import { Boats } from './world/boats';
+import { DistanceCull } from './world/distanceCull';
 import { Terrain } from './world/terrain';
 import { buildProps } from './world/props';
 import { buildSigns } from './world/signs';
@@ -35,6 +36,8 @@ const LANDMARK_RADIUS = 80;
 const ENTER_REACH = 1.6;
 const WALK_CAMERA_HEIGHT = 1.6;
 const SKY = { top: '#7fa9cc', horizon: '#d5dde0' };
+/** Where the city fog turns everything the horizon colour. */
+const FOG_FAR = 2200;
 
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
@@ -82,7 +85,7 @@ async function main(): Promise<void> {
   document.getElementById('app')!.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(SKY.horizon, 220, 2200);
+  scene.fog = new THREE.Fog(SKY.horizon, 220, FOG_FAR);
   const sky = createSky();
   scene.add(sky);
 
@@ -94,18 +97,20 @@ async function main(): Promise<void> {
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
   const ground = buildGround(world, terrain.elevated);
   const canals = buildCanals(world);
+  const buildings = buildBuildings(world, anisotropy, {
+    inWater: (x, y) => terrain.inWater(x, y),
+    extra: (chunkAt) => {
+      addCanalStone(terrain, chunkAt);
+      addViaducts(terrain, chunkAt);
+    },
+  });
+  const props = buildProps(world, dry, (x, y) => [[3, 0], [-3, 0], [0, 3], [0, -3]].some(([dx, dy]) => terrain.inWater(x + dx, y + dy)));
   scene.add(
     ground,
     canals,
-    buildBuildings(world, anisotropy, {
-      inWater: (x, y) => terrain.inWater(x, y),
-      extra: (chunkAt) => {
-        addCanalStone(terrain, chunkAt);
-        addViaducts(terrain, chunkAt);
-      },
-    }),
+    buildings,
     buildSigns(world, anisotropy),
-    buildProps(world, dry, (x, y) => [[3, 0], [-3, 0], [0, 3], [0, -3]].some(([dx, dy]) => terrain.inWater(x + dx, y + dy))),
+    props,
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color),
   );
@@ -133,11 +138,18 @@ async function main(): Promise<void> {
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(180);
   const signals = new Signals(graph, terrain);
-  scene.add(buildMarkings(graph, terrain, signals));
+  const markings = buildMarkings(graph, terrain, signals);
+  scene.add(markings);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals);
   const boats = new Boats(world, terrain, figures);
   scene.add(boats.group);
+  // Past the city fog, chunks would only be drawn in the horizon colour.
+  const cull = new DistanceCull();
+  cull.add(buildings, FOG_FAR + 200);
+  cull.add(props, 1500);
+  cull.add(fleet.group, 900);
+  cull.add(boats.group, 1200);
   scene.add(traffic.group, figures.group, signals.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
@@ -156,7 +168,7 @@ async function main(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 16000);
   // Mirror image for the canals, without the busy small things and the street surface (unseen from below anyway).
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
-    ground, fleet.group, traffic.group, figures.group, signals.group, canals.getObjectByName('water-mask')!,
+    ground, markings, fleet.group, traffic.group, figures.group, signals.group, canals.getObjectByName('water-mask')!,
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
@@ -282,7 +294,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd, signals, figures, boats,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd, signals, figures, boats, cull,
     get driver() { return driver; },
   };
 
@@ -369,6 +381,7 @@ async function main(): Promise<void> {
     if (knocked && driver) driver.speed *= 0.85;
 
     camera.updateMatrixWorld();
+    cull.update(dt, camera);
     reflection?.render(renderer, scene, camera);
     renderer.render(scene, camera);
     hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);

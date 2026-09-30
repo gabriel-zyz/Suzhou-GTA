@@ -84,7 +84,9 @@ function skylineMaterial(haze: THREE.Color, windows: boolean): THREE.MeshStandar
       .replace(
         '#include <opaque_fragment>',
         `float skyDist = length(vSkyWorld - cameraPosition);
-        outgoingLight = mix(outgoingLight, uHaze, 1.0 - exp(-skyDist / 6500.0));
+        // Distance haze, thickened near the ground so the bases melt into the fogged plain.
+        float skyHaze = max(1.0 - exp(-skyDist / 6500.0), 0.9 * (1.0 - smoothstep(0.0, 50.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
+        outgoingLight = mix(outgoingLight, uHaze, skyHaze);
         #include <opaque_fragment>`,
       );
     if (windows) {

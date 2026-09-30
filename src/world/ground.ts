@@ -43,7 +43,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   const group = new THREE.Group();
   group.name = 'ground';
   const { minX, minY, maxX, maxY } = world.bounds;
-  const margin = 3000;
+  // Out past the skyline, so the distant towers stand on (fogged) ground.
+  const margin = 24000;
 
   const plane = new THREE.Mesh(
     new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin),

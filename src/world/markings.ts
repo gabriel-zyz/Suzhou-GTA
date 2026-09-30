@@ -43,19 +43,39 @@ function band(
   for (const s of e.line.cum) if (s > t0 + 0.05 && s < t1 - 0.05) st.push(s);
   if (keep) for (let s = t0 + 6; s < t1 - 1; s += 6) st.push(s);
   st.sort((p, q) => p - q);
-  for (let i = 0; i + 1 < st.length; i++) {
-    const sa = st[i], sb = st[i + 1];
-    if (sb - sa < 0.05) continue;
-    if (keep) {
-      graph.point(leg, (sa + sb) / 2, (o1 + o2) / 2, a);
-      if (!keep(a[0], a[1])) continue;
-    }
+  // Runs of kept pieces within one polyline segment become one quad (the band is straight there).
+  const segOf = (t: number) => {
+    let i = 0;
+    while (i + 2 < e.line.cum.length && e.line.cum[i + 1] <= t + 1e-6) i++;
+    return i;
+  };
+  const emit = (sa: number, sb: number) => {
     graph.point(leg, sa, o1, a);
     graph.point(leg, sa, o2, b);
     graph.point(leg, sb, o2, c);
     graph.point(leg, sb, o1, d);
     builder.quad(v3(a[0], a[1], y), v3(b[0], b[1], y), v3(c[0], c[1], y), v3(d[0], d[1], y), color, UP);
+  };
+  let run = -1, runSeg = -1;
+  for (let i = 0; i + 1 < st.length; i++) {
+    const sa = st[i], sb = st[i + 1];
+    if (sb - sa < 0.05) continue;
+    let ok = true;
+    if (keep) {
+      graph.point(leg, (sa + sb) / 2, (o1 + o2) / 2, a);
+      ok = keep(a[0], a[1]);
+    }
+    const seg = segOf((sa + sb) / 2);
+    if (run >= 0 && (!ok || seg !== runSeg)) {
+      emit(run, sa);
+      run = -1;
+    }
+    if (ok && run < 0) {
+      run = sa;
+      runSeg = seg;
+    }
   }
+  if (run >= 0) emit(run, st[st.length - 1]);
 }
 
 /** Dashes (`on` metres painted, `off` gap) of a line along an edge. */

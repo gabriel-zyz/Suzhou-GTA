@@ -154,7 +154,9 @@ function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number): void 
     // Panel tilted up toward +v, tank along its top edge.
     const P = (du: number, dv: number, h: number) => v3(x + du * c - dv * s, y + du * s + dv * c, h);
     builder.quad(P(-0.5, -0.8, base + 0.3), P(0.5, -0.8, base + 0.3), P(0.5, 0.4, base + 1.3), P(-0.5, 0.4, base + 1.3), COLOR.panel, v3(-s, c).add(UP));
-    addRoofBox(builder, x - 0.4 * s, y + 0.4 * c, ang, 0.9, 0.2, base + 1.2, base + 1.6, COLOR.tank);
+    // The tank: its top and the face toward the panel are all that shows.
+    builder.quad(P(-0.6, 0.3, base + 1.6), P(0.6, 0.3, base + 1.6), P(0.6, 0.7, base + 1.6), P(-0.6, 0.7, base + 1.6), COLOR.tank, UP);
+    builder.quad(P(-0.6, 0.3, base + 1.2), P(0.6, 0.3, base + 1.2), P(0.6, 0.3, base + 1.6), P(-0.6, 0.3, base + 1.6), COLOR.tank, v3(s, -c));
   }
 }
 

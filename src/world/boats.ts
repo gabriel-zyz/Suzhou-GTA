@@ -52,12 +52,12 @@ function boatGeometry(): THREE.BufferGeometry {
   shape.quadraticCurveTo(-b * 1.1, h * 0.55, -b, 0);
   shape.quadraticCurveTo(-b * 1.1, -h * 0.55, 0, -h);
   // Plan in the shape's x/y, extruded up: shape y becomes the length along z.
-  const hull = new THREE.ExtrudeGeometry(shape, { depth: 0.62, bevelEnabled: false, curveSegments: 6 }).rotateX(Math.PI / 2).translate(0, 0.62, 0);
+  const hull = new THREE.ExtrudeGeometry(shape, { depth: 0.62, bevelEnabled: false, curveSegments: 3 }).rotateX(Math.PI / 2).translate(0, 0.62, 0);
   const deck = new THREE.BoxGeometry(BEAM * 0.8, 0.05, LENGTH * 0.62).translate(0, 0.6, 0);
   // Black awning (乌篷) over the middle, and a short one aft.
   // Half cylinders, arched over the deck.
-  const awning = new THREE.CylinderGeometry(0.78, 0.78, 2.4, 10, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 0.62, 0.3);
-  const awning2 = new THREE.CylinderGeometry(0.7, 0.7, 1.0, 10, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 0.62, -1.5);
+  const awning = new THREE.CylinderGeometry(0.78, 0.78, 2.4, 6, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 0.62, 0.3);
+  const awning2 = new THREE.CylinderGeometry(0.7, 0.7, 1.0, 5, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).translate(0, 0.62, -1.5);
   const rim = new THREE.BoxGeometry(BEAM * 0.9, 0.08, 0.08).translate(0, 0.66, 1.9);
   return merge([paint(hull, '#5e4632'), paint(deck, '#7a5c3e'), paint(awning, '#2b2825'), paint(awning2, '#34302c'), paint(rim, '#3a2c20')]);
 }
@@ -117,7 +117,7 @@ export class Boats {
       if (len < LENGTH + 1) continue;
       const ux = (r.bx - r.ax) / len, uy = (r.by - r.ay) / len;
       for (let s = LENGTH / 2 + 0.5; s < len - LENGTH / 2; s += 45) {
-        if (rand() > 0.22) continue;
+        if (rand() > 0.15) continue;
         const count = 1 + Math.floor(rand() * 2.2);
         for (let k = 0; k < count; k++) {
           const t = s + k * (LENGTH + 0.8);
@@ -131,12 +131,22 @@ export class Boats {
         }
       }
     }
-    const still = new THREE.InstancedMesh(geometry, material, Math.max(1, moored.length));
-    moored.forEach((m, i) => still.setMatrixAt(i, m));
-    still.count = moored.length;
-    still.receiveShadow = true;
-    still.computeBoundingSphere();
-    this.group.add(still);
+    // In 800 m tiles, so frustum culling skips the ones out of view.
+    const tiles = new Map<string, THREE.Matrix4[]>();
+    const at = new THREE.Vector3();
+    for (const m of moored) {
+      at.setFromMatrixPosition(m);
+      const key = `${Math.floor(at.x / 800)},${Math.floor(at.z / 800)}`;
+      if (!tiles.has(key)) tiles.set(key, []);
+      tiles.get(key)!.push(m);
+    }
+    for (const list of tiles.values()) {
+      const still = new THREE.InstancedMesh(geometry, material, list.length);
+      list.forEach((m, i) => still.setMatrixAt(i, m));
+      still.receiveShadow = true;
+      still.computeBoundingSphere();
+      this.group.add(still);
+    }
 
     this.moving = new THREE.InstancedMesh(geometry, material, MOVING);
     this.moving.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

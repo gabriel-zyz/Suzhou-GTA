@@ -289,6 +289,7 @@ export class WaterReflection {
   private readonly plane = new THREE.Plane();
   private readonly clip = new THREE.Vector4();
   private readonly q = new THREE.Vector4();
+  private primed = false;
   private static readonly BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
   constructor(
@@ -308,6 +309,11 @@ export class WaterReflection {
   }
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    // The pass reuses the main pass's shadow map, which doesn't exist before the first frame.
+    if (!this.primed) {
+      this.primed = true;
+      return;
+    }
     const level = WATER_LEVEL;
     const normal = this.v.set(0, 1, 0);
     this.camPos.setFromMatrixPosition(camera.matrixWorld);
