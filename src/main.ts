@@ -1,0 +1,331 @@
+import * as THREE from 'three';
+import './style.css';
+import { buildBuildings } from './world/buildings';
+import { buildGround } from './world/ground';
+import { addCanalStone, buildCanals } from './world/canals';
+import { Terrain } from './world/terrain';
+import { buildProps } from './world/props';
+import { buildSigns } from './world/signs';
+import { loadWorld } from './world/load';
+import { RoadIndex, WallCollider } from './world/collision';
+import { Input } from './player/input';
+import { Player } from './player/player';
+import { ThirdPersonCamera } from './player/camera';
+import { Minimap } from './minimap';
+import { Fleet, type Vehicle } from './vehicles/fleet';
+import { Driver } from './vehicles/drive';
+import { VehicleType } from './vehicles/models';
+import { Traffic } from './vehicles/traffic';
+import { RoadGraph } from './world/roadGraph';
+import { FigureBatch, randomLook } from './people/figures';
+import { Crowd } from './people/crowd';
+import { Hud } from './hud';
+
+const REGION = 'suzhou-core';
+/** Stops for the T-key tour, in order. Names missing from the data are skipped. */
+const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江路', '北寺塔', '双塔', '沧浪亭', '网师园', '怡园', '苏州文庙', '盘门', '瑞光塔', '山塘街', '阊门'];
+const LANDMARK_RADIUS = 80;
+/** How close (m) to a vehicle's body the player must be to get in. */
+const ENTER_REACH = 1.6;
+const WALK_CAMERA_HEIGHT = 1.6;
+const SKY = { top: '#7fa9cc', horizon: '#d5dde0' };
+
+function createSky(): THREE.Mesh {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) } },
+    vertexShader: `varying vec3 vDir;
+      void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; varying vec3 vDir;
+      void main() {
+        gl_FragColor = vec4(mix(horizon, top, pow(clamp(vDir.y, 0.0, 1.0), 0.55)), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(2500, 32, 16), material);
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  return sky;
+}
+
+/** Yields so the loader text can paint; falls back to a timeout when the tab is hidden and rAF is paused. */
+const nextFrame = () => new Promise<void>((r) => {
+  const done = () => r();
+  requestAnimationFrame(() => setTimeout(done, 0));
+  setTimeout(done, 50);
+});
+
+async function main(): Promise<void> {
+  const hud = new Hud();
+  const params = new URLSearchParams(location.search);
+  const debug = params.has('debug');
+
+  const world = await loadWorld(REGION, (t) => hud.setLoading(t));
+  hud.setLoading('正在生成街区…');
+  await nextFrame();
+
+  // The stencil buffer cuts the canals out of the ground (see world/canals.ts).
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  document.getElementById('app')!.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(SKY.horizon, 220, 1700);
+  const sky = createSky();
+  scene.add(sky);
+
+  const t0 = performance.now();
+  const terrain = new Terrain(world);
+  const walls = new WallCollider(world, terrain);
+  const roads = new RoadIndex(world);
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const dry = (x: number, y: number) => !terrain.inWater(x, y);
+  scene.add(
+    buildGround(world),
+    buildCanals(world),
+    buildBuildings(world, anisotropy, { inWater: (x, y) => terrain.inWater(x, y), extra: (chunkAt) => addCanalStone(terrain, chunkAt) }),
+    buildSigns(world, anisotropy),
+    buildProps(world, dry),
+  );
+  const fleet = new Fleet(world, terrain);
+  scene.add(fleet.group);
+  // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
+  const graph = new RoadGraph(world);
+  const figures = new FigureBatch(180);
+  const traffic = new Traffic(graph, walls, terrain, fleet, figures);
+  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures);
+  scene.add(traffic.group, figures.group);
+  console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
+
+  scene.add(new THREE.HemisphereLight('#d6e4ef', '#8b836f', 1.15));
+  // Late-afternoon sun from the south-west.
+  const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
+  const sun = new THREE.DirectionalLight('#fff0db', 2.3);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.08;
+  scene.add(sun, sun.target);
+
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 3000);
+  const input = new Input();
+  // On foot the player bumps into parked and moving vehicles alike.
+  const player = new Player(walls, terrain, world.bounds, {
+    resolveCircle: (pos, radius) => {
+      fleet.resolveCircle(pos, radius);
+      traffic.resolveCircle(pos, radius);
+    },
+  });
+  scene.add(player.object);
+  const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
+  const minimap = new Minimap(world, hud.minimapCanvas);
+
+  // ---------- tour / teleport ----------
+  const nameToIndex = new Map(world.names.map((n, i) => [n, i]));
+  const findPlace = (name: string): { x: number; y: number } | null => {
+    const idx = nameToIndex.get(name);
+    if (idx === undefined) return null;
+    const poi = world.pois.find((p) => p.n === idx);
+    if (poi) return { x: poi.x, y: poi.y };
+    const road = world.roads.filter((r) => r.n === idx).sort((a, b) => b.p.length - a.p.length)[0];
+    if (!road) return null;
+    const mid = Math.floor(road.p.length / 4) * 2;
+    return { x: road.p[mid], y: road.p[mid + 1] };
+  };
+  // ---------- vehicles ----------
+  let driver: Driver | null = null;
+  let walkDistance = view.distance;
+
+  const enter = (v: Vehicle) => {
+    const object = fleet.take(v);
+    // The player's vehicle shoves AI traffic it hits.
+    driver = new Driver(v, walls, fleet, terrain, [{ resolveCircle: (pos, radius) => traffic.resolveCircle(pos, radius, true) }]);
+    if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
+    else player.object.visible = false;
+    walkDistance = view.distance;
+    view.distance = driver.handling.cameraDistance;
+    view.targetHeight = driver.handling.cameraHeight;
+  };
+
+  const exit = () => {
+    if (!driver) return;
+    const v = driver.vehicle;
+    const side = v.type === VehicleType.Car ? 1.5 : 0.8;
+    // Step out on the left of the nose if there's room, otherwise the right.
+    const lx = Math.cos(v.heading), ly = Math.sin(v.heading);
+    const spots = [1, -1].map((s) => {
+      const spot = { x: v.x + lx * side * s, y: v.y + ly * side * s };
+      const x0 = spot.x, y0 = spot.y;
+      walls.resolveCircle(spot, 0.35);
+      fleet.resolveCircle(spot, 0.35);
+      traffic.resolveCircle(spot, 0.35);
+      return { spot, moved: Math.hypot(spot.x - x0, spot.y - y0) };
+    });
+    const { spot } = spots[0].moved <= spots[1].moved ? spots[0] : spots[1];
+    player.dismount(scene, spot.x, spot.y, v.heading);
+    fleet.sync(v);
+    driver = null;
+    view.distance = walkDistance;
+    view.targetHeight = WALK_CAMERA_HEIGHT;
+  };
+
+  /** Takes a moving vehicle: its driver or rider gets out and runs off, and the player drives on. */
+  const hijack = (): boolean => {
+    const px = player.position.x, py = -player.position.z;
+    const taken = traffic.hijack(px, py, ENTER_REACH);
+    if (!taken) return false;
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color);
+    // Out on the far side from the player.
+    const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
+    const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
+    const reach = taken.type === VehicleType.Car ? 1.6 : 0.8;
+    const spot = { x: taken.x + lx * reach * side, y: taken.y + ly * reach * side };
+    walls.resolveCircle(spot, 0.35);
+    crowd.spawnFleeing(spot.x, spot.y, taken.rider ?? randomLook(), px, py);
+    enter(v);
+    hud.flash(taken.type === VehicleType.Car ? '抢到一辆车！' : '抢到一辆电动车！');
+    return true;
+  };
+  const tour = TOUR.map((name) => ({ name, at: findPlace(name) })).filter((s) => s.at) as { name: string; at: { x: number; y: number } }[];
+  let tourIndex = 0;
+  const teleportTo = (name: string): boolean => {
+    const at = findPlace(name);
+    if (!at) return false;
+    const spot = roads.snap(at.x, at.y) ?? at;
+    if (driver) {
+      // Bring the vehicle along.
+      Object.assign(driver.vehicle, spot);
+      driver.speed = 0;
+      fleet.sync(driver.vehicle);
+    } else {
+      player.teleport(spot.x, spot.y);
+    }
+    // Traffic and crowds refill around the new spot.
+    traffic.reset();
+    crowd.reset();
+    hud.flash(`传送到 ${name}`);
+    return true;
+  };
+
+  const { spawn } = world;
+  // Scene heading 0 faces +z (south); map heading is measured from east, counter-clockwise.
+  player.teleport(spawn.x, spawn.y, Math.PI / 2 + spawn.heading);
+  view.yaw = player.heading + Math.PI;
+  const spawnParam = params.get('spawn');
+  if (spawnParam) teleportTo(spawnParam);
+  {
+    // A scooter waiting beside the player, so riding is one key press away.
+    const h = player.heading;
+    const bike = { x: player.position.x - Math.cos(h) * 1.4 + Math.sin(h) * 1.2, y: -player.position.z - Math.sin(h) * 1.4 - Math.cos(h) * 1.2 };
+    walls.resolveCircle(bike, 0.6);
+    fleet.spawn(VehicleType.Ebike, bike.x, bike.y, h, 2);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  (window as unknown as { __game: unknown }).__game = {
+    world, player, view, renderer, scene, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd,
+    get driver() { return driver; },
+  };
+
+  hud.show(debug);
+  // Not connected to Page Visibility: dt is clamped below, which already
+  // absorbs the jump after a tab switch.
+  const timer = new THREE.Timer();
+  let locationTimer = 0;
+
+  renderer.setAnimationLoop(() => {
+    // performance.now() rather than the rAF timestamp: a frame queued while
+    // the page was hidden can carry a stale timestamp, giving a negative delta
+    // that would run the simulation backwards.
+    timer.update();
+    const dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 0.05);
+
+    if (input.consume('KeyT') && tour.length) {
+      const stop = tour[tourIndex++ % tour.length];
+      teleportTo(stop.name);
+    }
+    if (input.consume('KeyH')) hud.toggleHelp();
+
+    if (input.consume('KeyF')) {
+      if (driver) exit();
+      else {
+        const px = player.position.x, py = -player.position.z;
+        const parked = fleet.nearest(px, py, ENTER_REACH);
+        const moving = traffic.nearest(px, py, ENTER_REACH);
+        if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
+        else if (parked) enter(parked);
+      }
+    }
+
+    let heading: number;
+    if (driver) {
+      driver.update(dt, input);
+      const v = driver.vehicle;
+      // The player's position tracks the vehicle for the sun, map and labels.
+      player.position.set(v.x, v.object?.position.y ?? 0, -v.y);
+      heading = v.heading;
+      view.follow(dt, v.heading, driver.speed);
+      view.update(dt, player.position);
+      hud.setSpeed(driver.speed);
+      hud.setPrompt(Math.abs(driver.speed) < 1 ? '按 F 下车' : '');
+    } else {
+      player.update(dt, input, view.yaw);
+      view.update(dt, player.position);
+      heading = player.heading;
+      hud.setSpeed(null);
+      const px = player.position.x, py = -player.position.z;
+      const near = fleet.nearest(px, py, ENTER_REACH);
+      const moving = traffic.nearest(px, py, ENTER_REACH);
+      if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : '按 F 抢电动车');
+      else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : '按 F 骑电动车') : '');
+    }
+
+    const p = player.position;
+    sun.position.copy(p).add(sunOffset);
+    sun.target.position.copy(p);
+    sky.position.copy(camera.position);
+
+    const mapX = p.x, mapY = -p.z;
+    locationTimer -= dt;
+    if (locationTimer <= 0) {
+      locationTimer = 0.25;
+      const street = roads.nameAt(mapX, mapY);
+      let landmark = '', best = LANDMARK_RADIUS;
+      for (const poi of world.pois) {
+        const d = Math.hypot(poi.x - mapX, poi.y - mapY);
+        if (d < best) { best = d; landmark = world.names[poi.n]; }
+      }
+      hud.setLocation(street >= 0 ? world.names[street] : '', landmark);
+    }
+    minimap.draw(mapX, mapY, view.yaw, heading);
+
+    figures.begin();
+    const who = { x: mapX, y: mapY, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
+    traffic.update(dt, camera, who);
+    const knocked = crowd.update(dt, camera, who);
+    figures.end();
+    // Bowling people over costs a little speed.
+    if (knocked && driver) driver.speed *= 0.85;
+
+    renderer.render(scene, camera);
+    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
+    input.endFrame();
+  });
+}
+
+main().catch((err: unknown) => {
+  console.error(err);
+  new Hud().fail(err instanceof Error ? err.message : String(err));
+});

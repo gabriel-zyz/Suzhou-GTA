@@ -1,0 +1,487 @@
+import * as THREE from 'three';
+import { RoadClass } from '../world/types';
+import type { WallCollider } from '../world/collision';
+import type { Terrain } from '../world/terrain';
+import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
+import type { Fleet, Vehicle } from '../vehicles/fleet';
+import { VEHICLE_SIZE } from '../vehicles/fleet';
+import type { Traffic } from '../vehicles/traffic';
+import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
+
+// Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
+// footways near the player. Each walks after a point that moves along its
+// street, slides along walls, steps around the player and other people, and
+// gets bowled over (then runs off) when the player drives into them.
+
+const TARGET = 90;
+const SPAWN_RADIUS = 100;
+const DESPAWN_RADIUS = 130;
+/** People may appear in view only beyond this distance. */
+const VISIBLE_SPAWN = 55;
+const RADIUS = 0.3;
+const RUN_SPEED = 4.2;
+
+const State = { Walk: 0, Down: 1, Flee: 2 } as const;
+type State = (typeof State)[keyof typeof State];
+
+interface Ped {
+  x: number;
+  y: number;
+  /** Current speed (m/s); traffic reads it to tell standing from walking. */
+  speed: number;
+  look: Look;
+  leg: Leg;
+  /** Distance of the walked-toward point along the leg, and its sideways offset (right of travel). */
+  t: number;
+  offset: number;
+  pace: number;
+  heading: number;
+  phase: number;
+  state: State;
+  timer: number;
+  /** Slide velocity while knocked down, or run direction while fleeing. */
+  vx: number;
+  vy: number;
+  down: number;
+  /** Seconds without getting closer to where it's walking. */
+  stuck: number;
+  lastGap: number;
+  pose: Pose;
+}
+
+const tmp = [0, 0, 0, 0];
+
+export class Crowd {
+  readonly peds: Ped[] = [];
+  private readonly sidewalks = new Map<number, number>();
+  private readonly walkable = new Map<number, boolean>();
+  /** Streets around the player: the stretch [from, to] of each inside the spawn radius, and how busy it should be. */
+  private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
+  private candidateTimer = 0;
+  private readonly frustum = new THREE.Frustum();
+  private readonly projScreen = new THREE.Matrix4();
+  private readonly m = new THREE.Matrix4();
+  private readonly v = new THREE.Vector3();
+  private readonly pos = { x: 0, y: 0 };
+
+  constructor(
+    private readonly graph: RoadGraph,
+    private readonly walls: WallCollider,
+    private readonly terrain: Terrain,
+    private readonly fleet: Fleet,
+    private readonly traffic: Traffic,
+    private readonly figures: FigureBatch,
+  ) {
+    traffic.walkers = this.peds;
+  }
+
+  // ---------- where people walk ----------
+
+  /** A point where someone can stand: not in a wall or a canal, nor on a carriageway other than `own`'s. */
+  private free(x: number, y: number, own?: GraphEdge): boolean {
+    const p = this.pos;
+    p.x = x;
+    p.y = y;
+    this.walls.resolveCircle(p, 0.35);
+    if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y)) return false;
+    let road = false;
+    this.graph.forEachNear(x, y, 12, (e, _s, d) => {
+      if (e !== own && e.k <= RoadClass.Minor && d < e.w / 2 + 0.2) road = true;
+    });
+    return !road;
+  }
+
+  private canWalk(e: GraphEdge): boolean {
+    let ok = this.walkable.get(e.id);
+    if (ok === undefined) {
+      // Footpaths through buildings (indoor corridors, gateways) and paths mapped in water are out.
+      let bad = 0;
+      const n = Math.max(2, Math.ceil(e.line.length / 6));
+      for (let i = 0; i <= n; i++) {
+        this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / n, 0, tmp);
+        if (this.terrain.isOpenWater(tmp[0], tmp[1])) bad++;
+      }
+      ok = bad <= n * 0.2;
+      for (let i = 0; ok && i + 3 < e.line.pts.length; i += 2) {
+        if (this.walls.raycast(e.line.pts[i], e.line.pts[i + 1], 2, e.line.pts[i + 2], e.line.pts[i + 3], 2) < 1) ok = false;
+      }
+      // Roads need a sidewalk on at least one side.
+      if (ok && e.k <= RoadClass.Minor && this.sidewalk(e, 1) < 0 && this.sidewalk(e, -1) < 0) ok = false;
+      this.walkable.set(e.id, ok);
+    }
+    return ok;
+  }
+
+  /**
+   * How far from the centreline people walk on one side of an edge (side 1 =
+   * right of a→b): the sidewalk beyond the kerb where there's room, else the
+   * kerb itself. Pedestrian streets and footways are walked down the middle.
+   * -1 when that side has no footing at all (the median of a dual carriageway).
+   */
+  private sidewalk(e: GraphEdge, side: 1 | -1): number {
+    const key = e.id * 2 + (side > 0 ? 1 : 0);
+    let off = this.sidewalks.get(key);
+    if (off !== undefined) return off;
+    const half = e.w / 2;
+    // Never inside a carriageway: at worst on the kerb, sliding along the walls.
+    const tries = e.k <= RoadClass.Minor ? [half + 1.1, half + 0.6, half + 0.25] : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
+    off = e.k <= RoadClass.Minor ? -1 : tries[tries.length - 1];
+    for (const o of tries) {
+      let bad = 0;
+      for (let i = 1; i <= 5; i++) {
+        this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / 6, o * side, tmp);
+        if (!this.free(tmp[0], tmp[1], e)) bad++;
+      }
+      if (bad <= 1) { off = o; break; }
+    }
+    this.sidewalks.set(key, off);
+    return off;
+  }
+
+  /** Offset (right of travel) for walking a leg on the given side of the street, or the other side if that one has no footing. */
+  private offsetFor(leg: Leg, side: 1 | -1): number {
+    let off = this.sidewalk(leg.edge, (side * leg.dir) as 1 | -1);
+    if (off < 0) {
+      side = -side as 1 | -1;
+      off = this.sidewalk(leg.edge, (side * leg.dir) as 1 | -1);
+    }
+    // No sidewalk either side (shouldn't be walked; canWalk rules it out): keep to the kerb.
+    if (off < 0) off = leg.edge.w / 2 + 0.25;
+    // Spread out across pedestrian streets.
+    if (leg.edge.k === RoadClass.Pedestrian) off *= 0.35 + Math.random() * 0.65;
+    return off * side;
+  }
+
+  private chooseNext(p: Ped): void {
+    const node = this.graph.endNode(p.leg);
+    const options: Leg[] = [];
+    for (const id of this.graph.nodes[node].edges) {
+      const e = this.graph.edges[id];
+      if (e === p.leg.edge || e.a === e.b || !this.canWalk(e)) continue;
+      options.push({ edge: e, dir: e.a === node ? 1 : -1 });
+    }
+    const side = (Math.sign(p.offset) || 1) as 1 | -1;
+    if (!options.length) {
+      // Dead end: turn round and come back on the other side.
+      p.leg = { edge: p.leg.edge, dir: (-p.leg.dir) as 1 | -1 };
+      p.offset = this.offsetFor(p.leg, side);
+      p.t = 0;
+      return;
+    }
+    p.leg = options[Math.floor(Math.random() * options.length)];
+    // Mostly keep to the same side; now and then cross over.
+    p.offset = this.offsetFor(p.leg, Math.random() < 0.15 ? (-side as 1 | -1) : side);
+    p.t = 0;
+  }
+
+  // ---------- spawning ----------
+
+  private refreshCandidates(px: number, py: number): void {
+    const list: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
+    this.graph.forEachNear(px, py, SPAWN_RADIUS, (edge, s, d) => {
+      if (edge.line.length < 4) return;
+      // The chord of the street inside the radius, around its closest point.
+      const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
+      const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
+      // Pedestrian streets are where the crowds are.
+      list.push({ edge, from, to, weight: (to - from) * [1, 1.2, 1, 7, 0.8][edge.k] });
+    });
+    this.candidates = list;
+  }
+
+  private visible(x: number, y: number): boolean {
+    return this.frustum.containsPoint(this.v.set(x, 1, -y));
+  }
+
+  private trySpawn(px: number, py: number, anywhere: boolean): void {
+    const list = this.candidates;
+    if (!list.length) return;
+    let total = 0;
+    for (const c of list) total += c.weight;
+    let r = Math.random() * total;
+    let pick = list[0];
+    for (const c of list) {
+      r -= c.weight;
+      if (r <= 0) { pick = c; break; }
+    }
+    const edge = pick.edge;
+    if (!this.canWalk(edge)) return;
+    const leg: Leg = { edge, dir: Math.random() < 0.5 ? 1 : -1 };
+    const side: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const offset = this.offsetFor(leg, side);
+    const s = pick.from + Math.random() * (pick.to - pick.from);
+    const t = leg.dir > 0 ? s : edge.line.length - s;
+    this.graph.point(leg, t, offset, tmp);
+    const x = tmp[0], y = tmp[1];
+    const dist = Math.hypot(x - px, y - py);
+    if (dist > SPAWN_RADIUS || dist < (anywhere ? 12 : 20)) return;
+    if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y)) return;
+    if (!this.free(x, y, edge)) return;
+    for (const o of this.peds) if (Math.abs(o.x - x) < 1.2 && Math.abs(o.y - y) < 1.2) return;
+    this.add(x, y, leg, t, offset, randomLook());
+  }
+
+  private add(x: number, y: number, leg: Leg, t: number, offset: number, look: Look): Ped {
+    const p: Ped = {
+      x, y, speed: 0, look, leg, t: Math.min(t + 1.5, leg.edge.line.length), offset, pace: 1.1 + Math.random() * 0.5,
+      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
+      pose: { ...STANDING },
+    };
+    this.graph.point(leg, p.t, offset, tmp);
+    p.heading = Math.atan2(tmp[0] - x, -(tmp[1] - y));
+    this.peds.push(p);
+    return p;
+  }
+
+  /** Someone thrown out of a hijacked vehicle, running away from (fromX, fromY). */
+  spawnFleeing(x: number, y: number, look: Look, fromX: number, fromY: number): void {
+    const near = this.nearestLeg(x, y);
+    if (!near) return;
+    const p = this.add(x, y, near.leg, near.t, near.offset, look);
+    this.flee(p, fromX, fromY, 7);
+  }
+
+  private nearestLeg(x: number, y: number): { leg: Leg; t: number; offset: number } | null {
+    let best: { leg: Leg; t: number; offset: number } | null = null, bestD = Infinity;
+    this.graph.forEachNear(x, y, 30, (edge, s, d) => {
+      if (d >= bestD || !this.canWalk(edge)) return;
+      bestD = d;
+      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const leg = { edge, dir };
+      best = { leg, t: dir > 0 ? s : edge.line.length - s, offset: 0 };
+    });
+    if (best) {
+      const b = best as { leg: Leg; t: number; offset: number };
+      b.offset = this.offsetFor(b.leg, Math.random() < 0.5 ? 1 : -1);
+    }
+    return best;
+  }
+
+  private flee(p: Ped, fromX: number, fromY: number, seconds: number): void {
+    if (p.state === State.Down) return;
+    p.state = State.Flee;
+    p.timer = seconds * (0.8 + Math.random() * 0.4);
+    const dx = p.x - fromX, dy = p.y - fromY;
+    const d = Math.hypot(dx, dy) || 1;
+    p.vx = dx / d;
+    p.vy = dy / d;
+  }
+
+  reset(): void {
+    this.peds.length = 0;
+    this.candidateTimer = 0;
+  }
+
+  // ---------- per frame ----------
+
+  /**
+   * `player` is the player on foot or at the wheel (`vehicle` set, with its
+   * speed). Returns how many people the player's vehicle knocked over.
+   */
+  update(dt: number, camera: THREE.Camera, player: { x: number; y: number; speed: number; vehicle: Vehicle | null }): number {
+    this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreen);
+    this.candidateTimer -= dt;
+    const empty = this.peds.length === 0;
+    if (this.candidateTimer <= 0) {
+      this.candidateTimer = 1;
+      this.refreshCandidates(player.x, player.y);
+    }
+    const tries = empty ? TARGET * 8 : Math.min(TARGET - this.peds.length, 3) * 3;
+    for (let i = 0; i < tries && this.peds.length < TARGET; i++) this.trySpawn(player.x, player.y, empty);
+
+    let hits = 0;
+    const v = player.vehicle;
+    for (let i = this.peds.length - 1; i >= 0; i--) {
+      const p = this.peds[i];
+      if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && this.hitBy(p, v, player.speed)) {
+        hits++;
+        for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < 15) this.flee(o, v.x, v.y, 6);
+      }
+      // Scatter from a car bearing down on them.
+      if (v && Math.abs(player.speed) > 6 && p.state === State.Walk && Math.hypot(p.x - v.x, p.y - v.y) < 7) this.flee(p, v.x, v.y, 3);
+      this.step(p, dt, player);
+      if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) this.peds.splice(i, 1);
+    }
+    this.separate();
+    for (const p of this.peds) {
+      const h = this.terrain.heightAt(p.x, p.y);
+      this.m.makeRotationY(p.heading).setPosition(p.x, h, -p.y);
+      this.figures.add(this.m, p.look, p.pose);
+    }
+    return hits;
+  }
+
+  /** Knocks a pedestrian over if the player's vehicle is touching them. */
+  private hitBy(p: Ped, v: Vehicle, speed: number): boolean {
+    const [hw, hl] = VEHICLE_SIZE[v.type];
+    const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
+    const dx = p.x - v.x, dy = p.y - v.y;
+    if (Math.abs(dx) > hl + 1 || Math.abs(dy) > hl + 1) return false;
+    const lf = dx * fx + dy * fy, lr = dx * -fy + dy * fx;
+    if (Math.abs(lf) > hl + RADIUS || Math.abs(lr) > hw + RADIUS) return false;
+    // Thrown along the car's motion and off to the side it was hit on.
+    const side = Math.sign(lr) || 1;
+    const sp = Math.min(Math.abs(speed), 14);
+    p.state = State.Down;
+    p.timer = 1.6 + Math.random() * 0.8;
+    p.vx = fx * Math.sign(speed) * sp * 0.6 + -fy * side * (2 + sp * 0.25);
+    p.vy = fy * Math.sign(speed) * sp * 0.6 + fx * side * (2 + sp * 0.25);
+    return true;
+  }
+
+  private step(p: Ped, dt: number, player: { x: number; y: number; speed: number; vehicle: Vehicle | null }): void {
+    let mx = 0, my = 0, speed = 0;
+    if (p.state === State.Down) {
+      // Slide to a stop, lie there a moment, get up and run.
+      mx = p.vx * dt;
+      my = p.vy * dt;
+      const sp = Math.hypot(p.vx, p.vy);
+      const slow = Math.max(0, sp - 7 * dt) / (sp || 1);
+      p.vx *= slow;
+      p.vy *= slow;
+      p.timer -= dt;
+      p.down = Math.min(1, p.down + dt * 5);
+      if (p.timer <= 0) {
+        p.state = State.Walk;
+        this.flee(p, player.x, player.y, 8);
+      }
+      speed = 0;
+    } else {
+      p.down = Math.max(0, p.down - dt * 2.5);
+      let dx: number, dy: number;
+      if (p.state === State.Flee) {
+        // Keep running away from the player.
+        const ax = p.x - player.x, ay = p.y - player.y, ad = Math.hypot(ax, ay) || 1;
+        p.vx += ((ax / ad) - p.vx) * Math.min(1, dt * 2);
+        p.vy += ((ay / ad) - p.vy) * Math.min(1, dt * 2);
+        dx = p.vx;
+        dy = p.vy;
+        speed = p.down > 0.3 ? 0 : RUN_SPEED;
+        p.timer -= dt;
+        if (p.timer <= 0) {
+          const near = this.nearestLeg(p.x, p.y);
+          if (near) Object.assign(p, near);
+          p.state = State.Walk;
+        }
+      } else {
+        // Walk toward a point moving along the street.
+        const L = p.leg.edge.line.length;
+        this.graph.point(p.leg, p.t, p.offset, tmp);
+        dx = tmp[0] - p.x;
+        dy = tmp[1] - p.y;
+        const gap = Math.hypot(dx, dy);
+        if (gap < 1.5) {
+          p.t += p.pace * dt * 1.3;
+          if (p.t >= L) this.chooseNext(p);
+        }
+        // Getting nowhere (a wall, a crowd): turn back.
+        p.stuck = gap > p.lastGap - 0.02 * dt && gap > 1.5 ? p.stuck + dt : 0;
+        p.lastGap = gap;
+        if (p.stuck > 3) {
+          // Turn round and head back along the other side of the street.
+          p.leg = { edge: p.leg.edge, dir: (-p.leg.dir) as 1 | -1 };
+          p.t = Math.max(0, L - p.t);
+          p.offset = this.offsetFor(p.leg, (Math.sign(p.offset) || 1) as 1 | -1);
+          p.stuck = 0;
+          p.lastGap = Infinity;
+        }
+        speed = p.pace;
+        // Step around the player on foot, and around vehicles in the way.
+        const dl = Math.hypot(dx, dy) || 1;
+        const ux = dx / dl, uy = dy / dl;
+        let sx = 0, sy = 0;
+        const avoid = (ox: number, oy: number, range: number) => {
+          const rx = ox - p.x, ry = oy - p.y, d = Math.hypot(rx, ry);
+          if (d > range || d < 1e-3 || (rx * ux + ry * uy) / d < -0.2) return;
+          // Sidestep perpendicular to the way they're going, away from the obstacle
+          // ((uy, -ux) is to their right; an obstacle on the right sends them left).
+          const side = rx * uy - ry * ux > 0 ? -1 : 1;
+          const push = 2 * (1 - d / range);
+          sx += uy * side * push;
+          sy += -ux * side * push;
+        };
+        if (!player.vehicle) avoid(player.x, player.y, 2.8);
+        this.traffic.forEachNear(p.x, p.y, 7, (vx, vy, heading, hw, hl, vs) => {
+          // Nearest point of the vehicle's footprint.
+          const fx = Math.sin(heading), fy = -Math.cos(heading);
+          const lx = p.x - vx, ly = p.y - vy;
+          const along = lx * fx + ly * fy, across = lx * fy - ly * fx;
+          const lf = Math.max(-hl, Math.min(hl, along)), lr = Math.max(-hw, Math.min(hw, lx * -fy + ly * fx));
+          avoid(vx + fx * lf - fy * lr, vy + fy * lf + fx * lr, 1.6);
+          // In front of a moving vehicle: step further aside, whichever way they're walking.
+          if (vs > 0.5 && along > hl && along < hl + 5 && Math.abs(across) < hw + 0.9) {
+            const side = across >= 0 ? 1 : -1;
+            sx += fy * side * 1.4;
+            sy += -fx * side * 1.4;
+          }
+        });
+        dx = ux + sx;
+        dy = uy + sy;
+      }
+      const dl = Math.hypot(dx, dy);
+      if (dl > 1e-3) {
+        mx = (dx / dl) * speed * dt;
+        my = (dy / dl) * speed * dt;
+        const want = Math.atan2(dx, -dy);
+        let dh = want - p.heading;
+        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+        p.heading += dh * Math.min(1, dt * 8);
+      }
+    }
+    const pos = this.pos;
+    pos.x = p.x + mx;
+    pos.y = p.y + my;
+    this.walls.resolveCircle(pos, RADIUS);
+    this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined);
+    this.traffic.resolveCircle(pos, RADIUS);
+    if (!player.vehicle) {
+      // The player shoulders people aside.
+      const ox = pos.x - player.x, oy = pos.y - player.y, od = Math.hypot(ox, oy);
+      if (od < RADIUS + 0.35 && od > 1e-4) {
+        pos.x += (ox / od) * (RADIUS + 0.35 - od);
+        pos.y += (oy / od) * (RADIUS + 0.35 - od);
+      }
+    }
+    if (!this.terrain.isOpenWater(pos.x, pos.y)) {
+      p.speed = dt > 0 ? Math.hypot(pos.x - p.x, pos.y - p.y) / dt : 0;
+      p.x = pos.x;
+      p.y = pos.y;
+    } else {
+      p.speed = 0;
+    }
+    // Walk cycle, or tumbling over.
+    p.phase += dt * (3 + p.speed * 2.2);
+    walkPose(p.pose, p.phase, Math.min(1, p.speed / 1.2), Math.min(1, Math.max(0, (p.speed - 1.8) / 2)));
+    p.pose.down = p.down;
+    if (p.down > 0) {
+      p.pose.armL = p.pose.armR = -2.4 * p.down;
+      p.pose.legL = 0.3 * p.down;
+      p.pose.legR = -0.2 * p.down;
+    }
+  }
+
+  /** Keeps people from walking through each other. */
+  private separate(): void {
+    const peds = this.peds;
+    for (let i = 0; i < peds.length; i++) {
+      const a = peds[i];
+      for (let j = i + 1; j < peds.length; j++) {
+        const b = peds[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        if (Math.abs(dx) > 0.7 || Math.abs(dy) > 0.7) continue;
+        const d = Math.hypot(dx, dy);
+        if (d >= 0.65 || d < 1e-4) continue;
+        const push = (0.65 - d) / 2 / d;
+        if (!this.terrain.isOpenWater(a.x - dx * push, a.y - dy * push)) {
+          a.x -= dx * push;
+          a.y -= dy * push;
+        }
+        if (!this.terrain.isOpenWater(b.x + dx * push, b.y + dy * push)) {
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+import * as THREE from 'three';
+import { RoadClass, type WorldData } from './types';
+import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
+import { WATER_STENCIL } from './canals';
+
+// Layer heights keep coplanar surfaces from z-fighting.
+const Y = {
+  green: 0.03,
+  plaza: 0.05,
+  road: [0.13, 0.11, 0.09, 0.08, 0.07] as const,
+  bridge: 0.15,
+};
+
+const COLORS = {
+  ground: new THREE.Color('#9d9788'),
+  park: new THREE.Color('#7c9763'),
+  garden: new THREE.Color('#6a8c58'),
+  plaza: new THREE.Color('#b3ab99'),
+  road: [
+    new THREE.Color('#3d3f43'), // major
+    new THREE.Color('#46484c'), // medium
+    new THREE.Color('#57585b'), // minor
+    new THREE.Color('#7d8082'), // pedestrian street: grey granite slabs (青石板)
+    new THREE.Color('#b7af9f'), // footway
+  ],
+  bridge: new THREE.Color('#a59d8e'),
+};
+
+/** Street-level surfaces leave holes over the canals (see canals.ts). */
+function cutByWater(material: THREE.Material): THREE.Material {
+  material.stencilWrite = true;
+  material.stencilRef = WATER_STENCIL;
+  material.stencilFunc = THREE.NotEqualStencilFunc;
+  material.stencilWriteMask = 0;
+  return material;
+}
+
+export function buildGround(world: WorldData): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'ground';
+  const { minX, minY, maxX, maxY } = world.bounds;
+  const margin = 3000;
+
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin),
+    cutByWater(new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1 })),
+  );
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.set((minX + maxX) / 2, 0, -(minY + maxY) / 2);
+  plane.receiveShadow = true;
+  group.add(plane);
+
+  const surface = new MeshBuilder();
+  for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
+  for (const p of world.plazas) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
+  // Draw minor roads first; higher classes sit slightly above them anyway.
+  const roads = [...world.roads].sort((a, b) => b.k - a.k);
+  for (const r of roads) {
+    const bridge = r.b === 1 && r.k >= RoadClass.Minor;
+    addRibbon(surface, r.p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
+  }
+  const surfaceMesh = new THREE.Mesh(surface.build(), cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })));
+  surfaceMesh.name = 'surface';
+  surfaceMesh.receiveShadow = true;
+  group.add(surfaceMesh);
+
+  for (const child of group.children) {
+    child.updateMatrix();
+    child.matrixAutoUpdate = false;
+  }
+  return group;
+}

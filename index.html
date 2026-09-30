@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>姑苏狂飙 · 苏州古城开放世界</title>
+    <meta name="description" content="在浏览器里漫游苏州古城：观前街、平江路、拙政园、北寺塔。" />
+    <meta name="theme-color" content="#101418" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="loader">
+      <div class="brand">
+        <div class="seal">姑<br />苏</div>
+        <div>
+          <div class="title">姑苏狂飙</div>
+          <div class="subtitle">SUZHOU · 苏州古城开放世界原型</div>
+        </div>
+      </div>
+      <div id="loader-text">正在加载地图…</div>
+    </div>
+
+    <div id="hud" hidden>
+      <canvas id="minimap"></canvas>
+      <div id="location">
+        <div id="landmark" hidden></div>
+        <div id="street"></div>
+        <div id="area">苏州古城 · SUZHOU OLD TOWN</div>
+      </div>
+      <div id="help">
+        <b>操作说明</b>
+        <div><kbd>W A S D</kbd> 移动</div>
+        <div><kbd>Shift</kbd> 冲刺　<kbd>空格</kbd> 跳</div>
+        <div><kbd>鼠标</kbd> 转视角（点击画面锁定）</div>
+        <div><kbd>滚轮</kbd> 拉近拉远</div>
+        <div><kbd>F</kbd> 上车 / 下车 / 抢车</div>
+        <div><kbd>W S</kbd> 油门 / 刹车倒车　<kbd>空格</kbd> 手刹</div>
+        <div><kbd>T</kbd> 传送到下一个景点</div>
+        <div><kbd>H</kbd> 隐藏说明</div>
+      </div>
+      <div id="toast"></div>
+      <div id="prompt" hidden></div>
+      <div id="speedo" hidden><b id="speed">0</b><span>km/h</span></div>
+      <div id="fps" hidden></div>
+      <div id="attribution">
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+        · <a href="https://doi.org/10.6084/m9.figshare.27992417" target="_blank" rel="noopener">建筑：CMAB (Zhang et al. 2025), CC BY 4.0</a>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

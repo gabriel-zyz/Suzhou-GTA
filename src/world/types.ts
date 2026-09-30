@@ -1,0 +1,110 @@
+// Schema of public/data/<region>.json, produced by scripts/build-world.mjs.
+// Coordinates are local meters: x = east, y = north. In the 3D scene the
+// north axis maps to -z.
+
+export const BuildingStyle = { Traditional: 0, Modern: 1, Temple: 2, Pagoda: 3, Commercial: 4 } as const;
+export type BuildingStyle = (typeof BuildingStyle)[keyof typeof BuildingStyle];
+
+/** How a wall meets the street: not at all, faces a street, or is a shopfront. */
+export const Front = { None: 0, Street: 1, Shop: 2 } as const;
+export type Front = (typeof Front)[keyof typeof Front];
+
+export const RoofKind = { Gable: 0, Hip: 1 } as const;
+export type RoofKind = (typeof RoofKind)[keyof typeof RoofKind];
+
+export const RoadClass = { Major: 0, Medium: 1, Minor: 2, Pedestrian: 3, Footway: 4 } as const;
+export type RoadClass = (typeof RoadClass)[keyof typeof RoadClass];
+
+/** Flat [x0, y0, x1, y1, ...] list. */
+export type FlatPoints = number[];
+
+export interface PolygonData {
+  /** Outer ring, counter-clockwise. */
+  p: FlatPoints;
+  /** Holes, clockwise. */
+  hl?: FlatPoints[];
+}
+
+export interface BuildingData extends PolygonData {
+  h: number;
+  s: BuildingStyle;
+  n?: number;
+  /** Pitched roof over the oriented bounding box: [cx, cy, angle, halfLength, halfWidth, kind]. */
+  g?: [number, number, number, number, number, RoofKind];
+  /** Pagoda: [cx, cy, radius, tiers]. */
+  pg?: [number, number, number, number];
+  /** Street-facing walls of the outer ring as [edgeIndex, Front] pairs. */
+  fr?: number[];
+}
+
+export interface RoadData {
+  k: RoadClass;
+  w: number;
+  p: FlatPoints;
+  /** Index into names, -1 when unnamed. */
+  n: number;
+  b?: 1;
+  /** One-way: traffic only along (1) or against (-1) the point order. */
+  o?: 1 | -1;
+}
+
+export interface WaterLineData {
+  w: number;
+  p: FlatPoints;
+  n: number;
+}
+
+export interface GreenData extends PolygonData {
+  /** 0 park/grass, 1 garden (园林). */
+  k: 0 | 1;
+  n?: number;
+}
+
+export interface PoiData {
+  n: number;
+  x: number;
+  y: number;
+  k: string;
+}
+
+export interface WorldData {
+  meta: {
+    region: string;
+    name: { zh: string; en: string };
+    origin: { lat: number; lon: number };
+    retrievedAt: string | null;
+    osmBase: string | null;
+    attribution: string;
+    attributionUrl: string;
+    buildingsAttribution: string | null;
+    buildingsAttributionUrl: string | null;
+  };
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  spawn: { x: number; y: number; heading: number };
+  names: string[];
+  buildings: BuildingData[];
+  /**
+   * Procedural houses filling blocks OSM leaves empty, 7 numbers each:
+   * [cx, cy, angle, halfLength, halfWidth, height, fronts], where fronts packs
+   * a 2-bit Front code per edge. Expanded into `buildings` at load time.
+   */
+  infill: number[];
+  roads: RoadData[];
+  plazas: PolygonData[];
+  water: { polys: PolygonData[]; lines: WaterLineData[] };
+  green: GreenData[];
+  pois: PoiData[];
+  /**
+   * Shop signboards, 8 numbers each: [xLeft, yLeft, xRight, yRight, bottom,
+   * height, style, textIndex]. The two points are the board's bottom edge on
+   * the facade, left to right as seen from the street.
+   */
+  signs: number[];
+  signTexts: string[];
+  /** Street trees: [x, y, scale] per tree. */
+  trees: number[];
+  /** Street lamps: [x, y, armAngle] per lamp (angle in map space, toward the road). */
+  lamps: number[];
+  /** Parked vehicles: [x, y, heading, type, colorIndex] each; heading is the map-space angle of the nose. */
+  vehicles: number[];
+}

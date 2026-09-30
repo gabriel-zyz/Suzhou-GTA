@@ -1,0 +1,93 @@
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** DOM overlay: loader, location label, help panel, toasts. */
+export class Hud {
+  private readonly loader = $('loader');
+  private readonly loaderText = $('loader-text');
+  private readonly street = $('street');
+  private readonly landmark = $('landmark');
+  private readonly help = $('help');
+  private readonly toast = $('toast');
+  private readonly fps = $('fps');
+  private readonly prompt = $('prompt');
+  private readonly speedo = $('speedo');
+  private readonly speed = $('speed');
+  private lastPrompt = '';
+  private lastSpeed = -1;
+  private toastTimer = 0;
+  private lastStreet = '';
+  private lastLandmark = '';
+  private frames = 0;
+  private fpsTime = 0;
+
+  readonly minimapCanvas = $<HTMLCanvasElement>('minimap');
+
+  setLoading(text: string): void {
+    this.loaderText.textContent = text;
+  }
+
+  fail(text: string): void {
+    this.loader.classList.add('failed');
+    this.setLoading(text);
+  }
+
+  show(debug: boolean): void {
+    $('hud').hidden = false;
+    this.fps.hidden = !debug;
+    this.loader.classList.add('done');
+    setTimeout(() => (this.loader.hidden = true), 600);
+  }
+
+  setLocation(street: string, landmark: string): void {
+    if (street !== this.lastStreet) {
+      this.lastStreet = street;
+      this.street.textContent = street || '街巷';
+    }
+    if (landmark !== this.lastLandmark) {
+      this.lastLandmark = landmark;
+      this.landmark.textContent = landmark;
+      this.landmark.hidden = !landmark;
+    }
+  }
+
+  /** Contextual key hint, e.g. "按 F 上车"; empty hides it. */
+  setPrompt(text: string): void {
+    if (text === this.lastPrompt) return;
+    this.lastPrompt = text;
+    this.prompt.textContent = text;
+    this.prompt.hidden = !text;
+  }
+
+  /** Speed in m/s while driving, or null on foot. */
+  setSpeed(mps: number | null): void {
+    this.speedo.hidden = mps === null;
+    if (mps === null) return;
+    const kmh = Math.round(Math.abs(mps) * 3.6);
+    if (kmh !== this.lastSpeed) {
+      this.lastSpeed = kmh;
+      this.speed.textContent = String(kmh);
+    }
+  }
+
+  toggleHelp(): void {
+    this.help.hidden = !this.help.hidden;
+  }
+
+  flash(text: string): void {
+    this.toast.textContent = text;
+    this.toast.classList.add('on');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toast.classList.remove('on'), 2200);
+  }
+
+  tick(dt: number, info: string): void {
+    if (this.fps.hidden) return;
+    this.frames++;
+    this.fpsTime += dt;
+    if (this.fpsTime >= 0.5) {
+      this.fps.textContent = `${Math.round(this.frames / this.fpsTime)} fps · ${info}`;
+      this.frames = 0;
+      this.fpsTime = 0;
+    }
+  }
+}

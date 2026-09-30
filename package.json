@@ -1,0 +1,24 @@
+{
+  "name": "suzhou-gta",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "data:fetch": "node scripts/fetch-osm.mjs",
+    "data:build": "node scripts/build-world.mjs",
+    "data": "npm run data:fetch && npm run data:build",
+    "data:cmab": "node scripts/extract-cmab.mjs"
+  },
+  "dependencies": {
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.1"
+  }
+}
