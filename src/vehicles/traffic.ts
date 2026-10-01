@@ -625,7 +625,7 @@ export class Traffic {
     const colors = BODY_COLORS[type];
     const a: Agent = {
       id: this.nextId++, type, spec, color: colors[Math.floor(Math.random() * colors.length)],
-      rider: type === VehicleType.Ebike ? randomLook() : null,
+      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, stunned: 0, ghost: 0,

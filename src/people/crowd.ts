@@ -5,6 +5,7 @@ import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Vehicle } from '../vehicles/fleet';
 import { LEVEL_GAP, VEHICLE_SIZE } from '../vehicles/fleet';
+import { VehicleType } from '../vehicles/models';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
@@ -25,8 +26,10 @@ const DESPAWN_RADIUS = 130;
 const VISIBLE_SPAWN = 55;
 const RADIUS = 0.3;
 const RUN_SPEED = 4.2;
+/** Quick steps out of a vehicle's way. */
+const DODGE_SPEED = 3.4;
 
-const State = { Walk: 0, Down: 1, Flee: 2 } as const;
+const State = { Walk: 0, Down: 1, Flee: 2, Dodge: 3 } as const;
 type State = (typeof State)[keyof typeof State];
 
 interface Ped {
@@ -46,7 +49,7 @@ interface Ped {
   phase: number;
   state: State;
   timer: number;
-  /** Slide velocity while knocked down, or run direction while fleeing. */
+  /** Slide velocity while knocked down, or run direction while fleeing or dodging. */
   vx: number;
   vy: number;
   down: number;
@@ -429,6 +432,28 @@ export class Crowd {
     this.add(x, y, leg, t, offset, randomLook());
   }
 
+  /**
+   * A free spot on a pavement or pedestrian street between minDist and maxDist
+   * from (px, py), for animals (cats keep to the building side, pigeons to
+   * pedestrian streets); null if this try found none.
+   */
+  groundSpot(px: number, py: number, minDist: number, maxDist: number, pedestrian = false): { x: number; y: number; heading: number } | null {
+    const list = pedestrian ? this.candidates.filter((c) => c.edge.k >= RoadClass.Pedestrian) : this.candidates;
+    if (!list.length) return null;
+    const pick = list[Math.floor(Math.random() * list.length)];
+    const edge = pick.edge;
+    if (!this.canWalk(edge)) return null;
+    const leg: Leg = { edge, dir: 1 };
+    const side: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+    const offset = edge.k >= RoadClass.Pedestrian ? (Math.random() - 0.5) * Math.max(0, edge.w - 1.5) : this.offsetFor(leg, side) + Math.sign(this.offsetFor(leg, side)) * 0.6;
+    const [t0, t1] = this.span(leg);
+    const t = Math.min(Math.max(pick.from + Math.random() * (pick.to - pick.from), t0), t1);
+    this.graph.point(leg, t, offset, tmp);
+    const x = tmp[0], y = tmp[1], dist = Math.hypot(x - px, y - py);
+    if (dist < minDist || dist > maxDist || !this.free(x, y, edge)) return null;
+    return { x, y, heading: Math.atan2(tmp[2], -tmp[3]) };
+  }
+
   private add(x: number, y: number, leg: Leg, t: number, offset: number, look: Look): Ped {
     const p: Ped = {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset, pace: 1.1 + Math.random() * 0.5,
@@ -505,10 +530,11 @@ export class Crowd {
       const p = this.peds[i];
       if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
         hits++;
-        for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < 15) this.flee(o, v.x, v.y, 6);
+        // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
+        const scare = v.type === VehicleType.Ebike ? 6 : 15;
+        for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, v.x, v.y, 6);
       }
-      // Scatter from a car bearing down on them.
-      if (v && Math.abs(player.speed) > 6 && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP && Math.hypot(p.x - v.x, p.y - v.y) < 7) this.flee(p, v.x, v.y, 3);
+      if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
       this.step(p, dt, player);
       if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) this.peds.splice(i, 1);
     }
@@ -519,6 +545,37 @@ export class Crowd {
       this.figures.add(this.m, p.look, p.pose);
     }
     return hits;
+  }
+
+  /**
+   * Gets out of the way of the player's vehicle if it is about to run into
+   * them: a quick sidestep off its path, or, from a car or bus coming fast,
+   * running off (sideways first). Riding past close by, behind them or
+   * slowly doesn't count.
+   */
+  private dodge(p: Ped, v: Vehicle, speed: number): void {
+    const sp = Math.abs(speed);
+    const bike = v.type === VehicleType.Ebike;
+    if (sp < (bike ? 4 : 3)) return;
+    const [hw, hl] = VEHICLE_SIZE[v.type];
+    // Forward is the way it's moving (backwards when reversing).
+    const s = Math.sign(speed);
+    const fx = Math.sin(v.heading) * s, fy = -Math.cos(v.heading) * s;
+    const dx = p.x - v.x, dy = p.y - v.y;
+    const ahead = dx * fx + dy * fy - hl;
+    if (ahead < -0.2 || ahead > sp * (bike ? 0.8 : 1.3)) return;
+    const across = dx * -fy + dy * fx;
+    if (Math.abs(across) > hw + RADIUS + (bike ? 0.2 : 0.7)) return;
+    // Off the side of its path they're already on.
+    const side = Math.abs(across) > 0.15 ? Math.sign(across) : Math.random() < 0.5 ? -1 : 1;
+    if (!bike && sp > 10) {
+      this.flee(p, v.x, v.y, 3);
+    } else {
+      p.state = State.Dodge;
+      p.timer = (hw + RADIUS + 0.5 - Math.abs(across)) / DODGE_SPEED + 0.2;
+    }
+    p.vx = -fy * side;
+    p.vy = fx * side;
   }
 
   /** Knocks a pedestrian over if the player's vehicle is touching them. */
@@ -559,7 +616,17 @@ export class Crowd {
     } else {
       p.down = Math.max(0, p.down - dt * 2.5);
       let dx: number, dy: number;
-      if (p.state === State.Flee) {
+      if (p.state === State.Dodge) {
+        dx = p.vx;
+        dy = p.vy;
+        speed = DODGE_SPEED;
+        p.timer -= dt;
+        if (p.timer <= 0) {
+          p.state = State.Walk;
+          p.stuck = 0;
+          p.lastGap = Infinity;
+        }
+      } else if (p.state === State.Flee) {
         // Keep running away from the player.
         const ax = p.x - player.x, ay = p.y - player.y, ad = Math.hypot(ax, ay) || 1;
         p.vx += ((ax / ad) - p.vx) * Math.min(1, dt * 2);

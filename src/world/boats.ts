@@ -176,7 +176,7 @@ export class Boats {
       if (Math.hypot(tmp[0] - px, tmp[1] - py) > RANGE) continue;
       if (this.movers.some((m) => m.line === line && Math.abs(m.s - s) < 30)) continue;
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-      this.movers.push({ line, s, dir, speed: 0.9 + Math.random() * 0.6, lane: 1 + Math.random() * 0.6, look: randomLook(), phase: Math.random() * 6, x: tmp[0], y: tmp[1], heading: 0 });
+      this.movers.push({ line, s, dir, speed: 0.9 + Math.random() * 0.6, lane: 1 + Math.random() * 0.6, look: randomLook(Math.random, 'rower'), phase: Math.random() * 6, x: tmp[0], y: tmp[1], heading: 0 });
       return;
     }
   }

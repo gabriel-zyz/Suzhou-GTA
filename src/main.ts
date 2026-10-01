@@ -30,6 +30,7 @@ import { Traffic } from './vehicles/traffic';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
 import { FigureBatch, randomLook } from './people/figures';
+import { Animals } from './people/animals';
 import { Crowd } from './people/crowd';
 import { Hud } from './hud';
 import { RoadClass } from './world/types';
@@ -191,6 +192,7 @@ async function main(): Promise<void> {
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, world.busStops ?? [], world.names);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals);
+  const animals = new Animals(figures.animals, crowd, terrain, walls);
   const boats = new Boats(world, terrain, figures);
   scene.add(boats.group);
   // Past the city fog, chunks would only be drawn in the horizon colour.
@@ -375,6 +377,7 @@ async function main(): Promise<void> {
     // Traffic and crowds refill around the new spot.
     traffic.reset();
     crowd.reset();
+    animals.reset();
     boats.reset();
     hud.flash(`传送到 ${name}`);
     return true;
@@ -402,7 +405,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, boats, cull, boundary, fences, input,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -521,15 +524,21 @@ async function main(): Promise<void> {
     minimap.draw(mapX, mapY, view.yaw, heading);
 
     signals.update(dt);
-    figures.begin();
+    figures.begin(camera.position, timer.getElapsed());
     const who = ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
     traffic.update(dt, camera, who);
     const knocked = crowd.update(dt, camera, who);
+    animals.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
     fences.update(dt, mapX, mapY);
+    // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
+    if (player.object.visible && player.object.parent) {
+      player.object.updateWorldMatrix(true, false);
+      figures.add(player.object.matrixWorld, player.look, player.pose);
+    }
     figures.end();
     // Bowling people over costs a little speed.
     if (knocked && driver) driver.speed *= 0.85;

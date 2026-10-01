@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Input } from './input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
+import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
 
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
@@ -20,23 +21,11 @@ const STEP_DOWN = 0.35;
 /** How quickly the feet catch up with ground that rises under them (1/s): steps and ramps without a jolt. */
 const CLIMB_RATE = 25;
 
-function box(w: number, h: number, d: number, color: string, y: number): THREE.Mesh {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
-  mesh.position.y = y;
-  mesh.castShadow = true;
-  return mesh;
-}
-
-/** A limb that swings from a pivot at its top. */
-function limb(w: number, h: number, d: number, color: string, pivot: THREE.Vector3): THREE.Group {
-  const g = new THREE.Group();
-  g.position.copy(pivot);
-  g.add(box(w, h, d, color, -h / 2));
-  return g;
-}
-
 export class Player {
+  /** Where the player is drawn (an empty transform; the figure itself goes in the shared FigureBatch). */
   readonly object = new THREE.Group();
+  readonly look: Look = HERO_LOOK;
+  readonly pose: Pose = { ...STANDING };
   /** Scene-space position of the feet. */
   readonly position = new THREE.Vector3();
   heading = 0;
@@ -44,9 +33,6 @@ export class Player {
   private vy = 0;
   private grounded = true;
   private phase = 0;
-  private readonly legs: THREE.Group[];
-  private readonly arms: THREE.Group[];
-  private readonly body = new THREE.Group();
   private readonly move = new THREE.Vector3();
   private readonly mapPos = { x: 0, y: 0 };
 
@@ -56,25 +42,7 @@ export class Player {
     private readonly bounds: { minX: number; minY: number; maxX: number; maxY: number },
     private readonly obstacles?: Obstacles,
   ) {
-    const jeans = '#34425e', jacket = '#2f6f64', skin = '#e2b894';
-    this.legs = [
-      limb(0.17, 0.9, 0.19, jeans, new THREE.Vector3(-0.11, 0.93, 0)),
-      limb(0.17, 0.9, 0.19, jeans, new THREE.Vector3(0.11, 0.93, 0)),
-    ];
-    this.arms = [
-      limb(0.13, 0.62, 0.14, jacket, new THREE.Vector3(-0.31, 1.52, 0)),
-      limb(0.13, 0.62, 0.14, jacket, new THREE.Vector3(0.31, 1.52, 0)),
-    ];
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshStandardMaterial({ color: skin, roughness: 0.7 }));
-    head.position.y = 1.73;
-    head.castShadow = true;
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.138, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: '#1c1a19', roughness: 0.9 }),
-    );
-    hair.position.y = 1.745;
-    this.body.add(box(0.46, 0.62, 0.26, jacket, 1.23), head, hair, ...this.arms);
-    this.object.add(this.body, ...this.legs);
+    this.object.name = 'player';
   }
 
   /** Places the player at a map-space point (x = east, y = north), on the level nearest height `ref`. */
@@ -151,10 +119,7 @@ export class Player {
     parent.add(this.object);
     this.object.position.set(0, -0.08, seatZ);
     this.object.rotation.set(0, 0, 0);
-    this.legs.forEach((l) => (l.rotation.x = -1.05));
-    this.arms.forEach((a) => (a.rotation.x = -1.15));
-    this.body.position.y = 0;
-    this.body.rotation.x = 0.18;
+    Object.assign(this.pose, RIDING);
   }
 
   /** Puts the player back on foot at a map-space point, on the level of height z. */
@@ -165,15 +130,13 @@ export class Player {
   }
 
   private animate(dt: number): void {
-    const run = this.speed / SPRINT_SPEED;
     this.phase += dt * (4 + this.speed * 1.6);
-    const swing = Math.sin(this.phase) * 0.9 * Math.min(run * 1.4, 1);
-    this.legs[0].rotation.x = swing;
-    this.legs[1].rotation.x = -swing;
-    this.arms[0].rotation.x = -swing * 0.8;
-    this.arms[1].rotation.x = swing * 0.8;
-    this.body.position.y = Math.abs(Math.cos(this.phase)) * 0.05 * run;
-    this.body.rotation.x = run * 0.12;
+    walkPose(this.pose, this.phase, Math.min(1, this.speed / 1.5), THREE.MathUtils.clamp((this.speed - 1.5) / (SPRINT_SPEED - 1.5), 0, 1));
+    if (!this.grounded) {
+      // Knees up in a jump.
+      this.pose.kneeL = this.pose.kneeR = 0.9;
+      this.pose.legL = this.pose.legR = -0.45;
+    }
   }
 
   private syncObject(): void {
