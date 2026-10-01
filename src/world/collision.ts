@@ -1,6 +1,6 @@
 import { RoadClass, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
-import { BARRIER, CLEARANCE, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
+import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -42,8 +42,20 @@ export class WallCollider {
         }
       }
     }
+    // Bus shelters: the back wall and the two ends (the front is open).
+    const stops = world.busStops ?? [];
+    for (let i = 0; i + 3 < stops.length; i += 4) {
+      const [x, y, face] = stops.slice(i, i + 3);
+      const fx = Math.cos(face), fy = Math.sin(face), ax = -fy, ay = fx;
+      const corner = (u: number, v: number): [number, number] => [x + ax * u + fx * v, y + ay * u + fy * v];
+      const [b0, b1, f0, f1] = [corner(-3.5, -0.75), corner(3.5, -0.75), corner(-3.5, 0.2), corner(3.5, 0.2)];
+      this.grid.add(b0[0], b0[1], b1[0], b1[1], 2.6);
+      this.grid.add(b0[0], b0[1], f0[0], f0[1], 2.6);
+      this.grid.add(b1[0], b1[1], f1[0], f1[1], 2.6);
+    }
     this.addCanalBanks(terrain);
     this.addViaducts(terrain);
+    this.addCuts(terrain);
     const r = world.boundary ?? [];
     for (let i = 0, n = r.length / 2; i < n; i++) {
       const j = (i + 1) % n;
@@ -102,6 +114,34 @@ export class WallCollider {
   }
 
   /**
+   * Underpass cuttings: the side walls keep the traffic in, and a railing
+   * along the top keeps people at street level from falling in. Under a
+   * deck across the cutting the wall stops below the deck.
+   */
+  private addCuts(terrain: Terrain): void {
+    const p = [0, 0, 0, 0];
+    for (const v of terrain.cuts) {
+      const L = v.line.length;
+      const n = Math.max(1, Math.ceil(L / 2));
+      const lat = v.hw + CUT_WALL;
+      let prev: [number, number, number, number, number] | null = null;
+      for (let k = 0; k <= n; k++) {
+        const s = (L * k) / n;
+        sampleAt(v.line, s, p);
+        const h = viaductHeight(v, s);
+        const cur: [number, number, number, number, number] = [p[0] - p[3] * lat, p[1] + p[2] * lat, p[0] + p[3] * lat, p[1] - p[2] * lat, h];
+        if (prev && Math.min(prev[4], h) < -0.35) {
+          for (const side of [0, 2]) {
+            const mx = (prev[side] + cur[side]) / 2, my = (prev[side + 1] + cur[side + 1]) / 2;
+            this.grid.add(prev[side], prev[side + 1], cur[side], cur[side + 1], terrain.deckAt(mx, my) ? -0.3 : 1.1);
+          }
+        }
+        prev = cur;
+      }
+    }
+  }
+
+  /**
    * Water edges become low walls, open only where a bridge (or culvert) deck
    * crosses them, so the only way over a canal is a bridge. The decks'
    * parapets close off their sides over the water.
@@ -122,7 +162,9 @@ export class WallCollider {
             const x = p[0] - p[3] * lat, y = p[1] + p[2] * lat;
             // Parapet tops follow the hump, so they stay walls for someone up on the crown.
             const h = deckHeight(d, s) + DECK_SKIN + d.rail;
-            if (k > 0) this.grid.add(lx, ly, x, y, Math.max(h, lh));
+            // Over an underpass the parapet hangs above the traffic below.
+            if (k > 0 && d.overpass) this.addRaised(lx, ly, x, y, deckHeight(d, s) - 0.6, Math.max(h, lh));
+            else if (k > 0) this.grid.add(lx, ly, x, y, Math.max(h, lh));
             lx = x;
             ly = y;
             lh = h;

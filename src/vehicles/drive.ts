@@ -38,6 +38,8 @@ const MAX_STEP = 0.3;
 /** Moving things the player's vehicle can hit besides walls and parked vehicles (AI traffic), at height z. */
 export interface Collidable {
   resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
+  /** Knocks over light things (riders) the circle touches at speed (vx, vy); returns the share of speed kept. */
+  strike?(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number): number;
 }
 
 /** Arcade driving model for the vehicle the player is in. */
@@ -101,7 +103,11 @@ export class Driver {
         const x0 = c.x, y0 = c.y;
         this.walls.resolveCircle(c, h.radius, v.z);
         this.fleet.resolveCircle(c, h.radius, v, v.z);
-        for (const o of this.others) o.resolveCircle(c, h.radius, v.z);
+        for (const o of this.others) {
+          // A car ploughs through e-bikes rather than stopping against them.
+          if (o.strike && v.type === VehicleType.Car) this.speed *= o.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed);
+          o.resolveCircle(c, h.radius, v.z);
+        }
         if (Math.abs(c.x - x0) > Math.abs(px)) px = c.x - x0;
         if (Math.abs(c.y - y0) > Math.abs(py)) py = c.y - y0;
       }

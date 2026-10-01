@@ -1,24 +1,33 @@
 // Builds the compact old town (public/data/suzhou-mini.json) from the
-// full-size world file. The moat shrinks to about half its side length:
-// landmark patches keep their real size and move as a whole, roads and canals
-// keep their width and shrink only in length (see lib/warp.mjs), ordinary
-// blocks take up the rest. Real buildings are kept wherever they still fit and
-// the gaps are filled with small traditional houses; shopfronts, signs, trees,
-// lamps and parked vehicles are laid out again along the new streets.
+// full-size world file. The moat shrinks to a bit over half its side length.
+// Every street keeps its real compass bearing and stays straight, only
+// shorter; main roads, pedestrian streets and canals keep their width (see
+// lib/warp.mjs). Landmark patches are shrunk less than ordinary blocks: the
+// smaller ones keep their real size, the big clusters about two thirds.
+// Real buildings are kept wherever they still fit and the gaps are filled with
+// small traditional houses; shopfronts (nearly every street-facing one),
+// signs, bus stops, trees, lamps and parked vehicles are laid out again along
+// the new streets. At 乐桥, 干将路 dives under 人民路 as it does in reality.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { GENERATED_NAMES, STYLE, buildStreetscape } from './lib/streetscape.mjs';
+import { STYLE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
+import { placeBusStops } from './lib/busstops.mjs';
 import { BoxGrid, closestOnSegment, hash01, pointInRing, r1, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
 const OUT = 'public/data/suzhou-mini.json';
+/** Scale outside the town, and of the plain shrink everything starts from. */
 const SCALE = 0.5;
+/** What ordinary blocks inside the town shrink toward. */
+const FABRIC = 0.38;
 const LEVEL_HEIGHT = 3.2;
+/** How deep 干将路 dips under 人民路 at 乐桥. */
+const LEQIAO_DEPTH = 5.4;
 
-// Landmark patches, kept at real size. Rects are in full-size map metres.
+// Landmark patches, shrunk less than ordinary blocks (see patchScale). Rects are in full-size map metres.
 const PATCHES = [
   { id: 'zzy', name: '拙政园·苏州博物馆·狮子林', members: ['拙政园', '太平天国忠王府', '苏州博物馆', '苏州园林博物馆', '狮子林', '苏州民俗博物馆'], pad: 20 },
-  { id: 'pj', name: '平江路', rect: [840, 280, 1080, 560] },
   { id: 'oy', name: '耦园', members: ['耦园'], pad: 35 },
   { id: 'gq', name: '玄妙观', rect: [30, 230, 240, 470] },
   { id: 'bst', name: '北寺塔', members: ['北寺塔', '苏州丝绸博物馆', '张士诚纪功碑'], pad: 45 },
@@ -79,17 +88,38 @@ const nearTown = (x, y, reach) => {
 
 // ---------- warp ----------
 
+const distOutside = (x, y) => {
+  if (pointInRing([x, y], moatRing)) return 0;
+  let d = Infinity;
+  for (const s of ringSegs.near(x, y, 600)) d = Math.min(d, closestOnSegment(x, y, s[0], s[1], s[2], s[3])[2]);
+  return d;
+};
+const LEVELS = [60, 30, 20];
+// The solve takes a few minutes; it is cached under a key of everything it depends on.
+const warpKey = createHash('sha1')
+  .update(readFileSync(new URL('./lib/warp.mjs', import.meta.url)))
+  .update(JSON.stringify({ PATCHES, SCALE, FABRIC, LEVELS, data: core.meta.retrievedAt, roads: core.roads.length }))
+  .digest('hex');
 const W = buildWarp(core, {
   scale: SCALE,
   patches: PATCHES,
-  grid: 20,
-  // Main roads keep their width in and around the town; further out they are
-  // just scenery and shrink with everything else.
+  levels: LEVELS,
+  cache: { file: 'data/cache/warp-mini.json', key: warpKey },
+  // Small landmarks keep their real size; the big clusters shrink to about two thirds.
+  patchScale: (P) => Math.min(1, Math.max(0.65, Math.sqrt(170 / (2 * Math.max(P.half[0], P.half[1]))))),
+  // Ordinary blocks shrink most inside the town; outside it everything is just scenery at SCALE.
+  fabricAt: (x, y) => {
+    const t = Math.min(1, Math.max(0, (distOutside(x, y) - 100) / 400));
+    return FABRIC + (SCALE - FABRIC) * t;
+  },
+  // Main roads and pedestrian streets keep their width in and around the town.
   corridorRoad: (r) => {
     if (r.k > 1 && r.k !== 3) return false;
     for (let i = 0; i < r.p.length; i += 2) if (nearTown(r.p[i], r.p[i + 1], 150)) return true;
     return false;
   },
+  // Every street keeps its bearing; footpaths don't matter.
+  directionRoad: (r) => r.k <= 3,
   log,
 });
 log(`[mini] warp ${JSON.stringify(W.stats)}`);
@@ -146,9 +176,12 @@ const allInPatch = (p) => { for (let i = 0; i < p.length; i += 2) if (!patchAt(p
 
 const bounds = { minX: SCALE * core.bounds.minX, minY: SCALE * core.bounds.minY, maxX: SCALE * core.bounds.maxX, maxY: SCALE * core.bounds.maxY };
 for (const P of W.patches) {
-  bounds.minX = Math.min(bounds.minX, P.nc[0] - P.half[0] - 40); bounds.maxX = Math.max(bounds.maxX, P.nc[0] + P.half[0] + 40);
-  bounds.minY = Math.min(bounds.minY, P.nc[1] - P.half[1] - 40); bounds.maxY = Math.max(bounds.maxY, P.nc[1] + P.half[1] + 40);
+  const hx = P.half[0] * P.k, hy = P.half[1] * P.k;
+  bounds.minX = Math.min(bounds.minX, P.nc[0] - hx - 40); bounds.maxX = Math.max(bounds.maxX, P.nc[0] + hx + 40);
+  bounds.minY = Math.min(bounds.minY, P.nc[1] - hy - 40); bounds.maxY = Math.max(bounds.maxY, P.nc[1] + hy + 40);
 }
+// A patch shrinks uniformly about its centre: positions and footprints alike.
+const inPatchMap = (P, x, y) => [P.nc[0] + P.k * (x - P.c[0]), P.nc[1] + P.k * (y - P.c[1])];
 for (const k of Object.keys(bounds)) bounds[k] = r1(bounds[k]);
 
 class Raster {
@@ -312,6 +345,37 @@ for (let pass = 0; pass < 4; pass++) {
 }
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water)`);
 
+// ---------- 乐桥: 干将路's carriageways dive under 人民路 ----------
+// In the data 人民路 crosses 干将路 and its canal on bridge ways, with slip
+// roads at the corners for turning traffic; the through carriageways pass
+// underneath in a cutting (see Terrain.buildCuts).
+const segsCross = (p, q) => {
+  for (let i = 0; i + 3 < p.length; i += 2)
+    for (let j = 0; j + 3 < q.length; j += 2) {
+      const [ax, ay, bx, by] = p.slice(i, i + 4), [cx, cy, dx, dy] = q.slice(j, j + 4);
+      const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+      if (Math.abs(d) < 1e-9) continue;
+      const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+      if (t > 0 && t < 1 && u > 0 && u < 1) return true;
+    }
+  return false;
+};
+const renminBridges = kept.filter((r) => r.b && nameOf(r.n) === '人民路');
+let sunk = 0;
+for (const r of kept) {
+  if (r.k > 1 || r.b || !nameOf(r.n).startsWith('干将')) continue;
+  if (renminBridges.some((b) => segsCross(r.p, b.p))) { r.u = LEQIAO_DEPTH; sunk++; }
+}
+log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
+
+
+const boundary = warpFlat(moatRing.flat(), true, 5, 0.5);
+const boundaryRing = unflat(boundary);
+const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
+const pois = core.pois
+  .map((p) => { const [x, y] = warp(p.x, p.y); return { ...p, x: r1(x), y: r1(y) }; })
+  .filter((p) => inTownNew(p.x, p.y));
+
 // ---------- buildings ----------
 
 const occ = new Raster(bounds, 1);
@@ -322,14 +386,37 @@ for (const p of plazas) occ.fill([p.p, ...(p.hl ?? [])], 1, 0.8);
 // Patch areas belong to the patch's own buildings.
 for (const P of W.patches) {
   const ring = [];
-  const hx = P.half[0] - P.round, hy = P.half[1] - P.round;
+  const hx = (P.half[0] - P.round) * P.k, hy = (P.half[1] - P.round) * P.k, rd = P.round * P.k;
   for (const [sx, sy, a0] of [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]])
     for (let a = a0; a <= a0 + 90; a += 15) {
       const t = (a * Math.PI) / 180;
-      ring.push(P.nc[0] + sx * hx + Math.cos(t) * P.round, P.nc[1] + sy * hy + Math.sin(t) * P.round);
+      ring.push(P.nc[0] + sx * hx + Math.cos(t) * rd, P.nc[1] + sy * hy + Math.sin(t) * rd);
     }
   occ.fill([ring]);
 }
+
+// Bus stops go in before the buildings, so the pavement is kept clear for them.
+// A shelter stands on the pavement right by the kerb: it may not touch any
+// carriageway, canal or landmark, but it may stand closer to the road than a house.
+const hard = new Raster(bounds, 1);
+for (const r of kept) hard.strokeLine(r.p, r.w / 2 + 0.25);
+for (const w of waterPolys) hard.fill([w.p, ...(w.hl ?? [])], 1, 0.8);
+for (const P of W.patches) {
+  const hx = P.half[0] * P.k, hy = P.half[1] * P.k;
+  hard.fill([[P.nc[0] - hx, P.nc[1] - hy, P.nc[0] + hx, P.nc[1] - hy, P.nc[0] + hx, P.nc[1] + hy, P.nc[0] - hx, P.nc[1] + hy]]);
+}
+const stopList = placeBusStops(kept.filter((r) => !r.u), {
+  names, pois, spacing: 260, inTown: inTownNew,
+  isClear: (ring) => !hard.hits([ring]),
+});
+for (const st of stopList) occ.fill([st.ring], 1, 0.5);
+const nameIndex = (str) => {
+  let i = names.indexOf(str);
+  if (i < 0) { i = names.length; names.push(str); }
+  return i;
+};
+const busStops = stopList.flatMap((st) => [r1(st.x), r1(st.y), Math.round(st.face * 1000) / 1000, nameIndex(st.name)]);
+log(`[mini] bus stops ${stopList.length}: ${[...new Set(stopList.map((st) => st.name))].slice(0, 30).join(' ')}`);
 
 const rigid = (x, y, c, cn, th) => {
   const co = Math.cos(th), si = Math.sin(th), dx = x - c[0], dy = y - c[1];
@@ -352,18 +439,22 @@ const outBuildings = [];
 const outHouses = [];
 const place = (b, p, hl, extra) => outBuildings.push({ ...b, p, ...(hl ? { hl } : {}), ...extra });
 
-// Patch buildings move rigidly, the station follows the warp, the rest wait their turn.
+// Patch buildings shrink with their patch, the station follows the warp, the rest wait their turn.
 const fabric = [];
 let station = null;
+const r2 = (v) => Math.round(v * 100) / 100;
 core.buildings.forEach((b, i) => {
   const c = ringCentre(b.p);
   const P = patchAt(c[0], c[1]);
   if (P) {
-    const t = P.t;
-    const mv = (p) => p.map((v, k) => r1(v + t[k % 2]));
+    const mv = (p) => {
+      const out = [];
+      for (let k = 0; k < p.length; k += 2) { const [x, y] = inPatchMap(P, p[k], p[k + 1]); out.push(r1(x), r1(y)); }
+      return out;
+    };
     const o = {};
-    if (b.g) o.g = [r1(b.g[0] + t[0]), r1(b.g[1] + t[1]), ...b.g.slice(2)];
-    if (b.pg) o.pg = [r1(b.pg[0] + t[0]), r1(b.pg[1] + t[1]), ...b.pg.slice(2)];
+    if (b.g) { const [gx, gy] = inPatchMap(P, b.g[0], b.g[1]); o.g = [r1(gx), r1(gy), b.g[2], r2(b.g[3] * P.k), r2(b.g[4] * P.k), b.g[5]]; }
+    if (b.pg) { const [gx, gy] = inPatchMap(P, b.pg[0], b.pg[1]); o.pg = [r1(gx), r1(gy), r2(b.pg[2] * P.k), b.pg[3]]; }
     place(b, mv(b.p), b.hl?.map(mv), o);
     return;
   }
@@ -380,7 +471,7 @@ core.buildings.forEach((b, i) => {
 for (let i = 0; i + 6 < core.infill.length; i += 7) {
   const [cx, cy, ang, hl, hw, h] = core.infill.slice(i, i + 6);
   const P = patchAt(cx, cy);
-  if (P) { outHouses.push([r1(cx + P.t[0]), r1(cy + P.t[1]), ang, hl, hw, h]); continue; }
+  if (P) { const [x, y] = inPatchMap(P, cx, cy); outHouses.push([r1(x), r1(y), ang, r2(hl * P.k), r2(hw * P.k), h]); continue; }
   fabric.push({ kind: 'house', box: [cx, cy, ang, hl, hw, h], prio: hash01(i + 7777777) });
 }
 const boxRing = (cx, cy, ang, hl, hw) => {
@@ -421,6 +512,50 @@ for (const f of fabric) {
   }
 }
 log(`[mini] fabric buildings kept: ${keptOsm} OSM, ${keptHouses} houses (of ${fabric.length} candidates)`);
+
+// Shophouse rows: along the main roads, pedestrian streets and the named old
+// streets, the gaps between the real buildings that survived are filled with
+// houses standing right at the back of the pavement, side by side, so the
+// shopping streets read as continuous rows of shopfronts.
+const vertexUse = new Map();
+for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); vertexUse.set(k, (vertexUse.get(k) ?? 0) + 1); }
+let rowHouses = 0, rowSeed = 0;
+for (const r of kept) {
+  if (r.u || r.b || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
+  // Pavement between the kerb and the shopfronts.
+  const setback = r.k <= 1 ? 2.0 : 1.6;
+  for (const side of [1, -1]) {
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L < 8) continue;
+      const dx = (bx - ax) / L, dy = (by - ay) / L;
+      const nx = -dy * side, ny = dx * side;
+      const ang = Math.round(Math.atan2(dy, dx) * 1000) / 1000;
+      const t1 = L - ((vertexUse.get(vkey(bx, by)) ?? 0) > 1 ? 5 : 0.5);
+      let t = (vertexUse.get(vkey(ax, ay)) ?? 0) > 1 ? 5 : 0.5;
+      while (t < t1 - 3.5) {
+        rowSeed++;
+        const w = Math.min(5 + hash01(rowSeed * 5 + 1) * 3.5, t1 - t);
+        let placed = false;
+        for (const depth of [9 + hash01(rowSeed * 5 + 2) * 4, 7, 5]) {
+          const off = r.w / 2 + setback + depth / 2;
+          const cx = ax + dx * (t + w / 2) + nx * off, cy = ay + dy * (t + w / 2) + ny * off;
+          const ring = boxRing(cx, cy, ang, w / 2 - 0.1, depth / 2);
+          if (occ.hits([ring], 0.1)) continue;
+          const levels = hash01(rowSeed * 5 + 3) < 0.55 ? 2 : 3;
+          outHouses.push([r1(cx), r1(cy), ang, r1(w / 2 - 0.1), r1(depth / 2), r1(levels * LEVEL_HEIGHT + 0.4)]);
+          occ.fill([ring], 1, 0.25);
+          rowHouses++;
+          placed = true;
+          break;
+        }
+        t += placed ? w : 1.5;
+      }
+    }
+  }
+}
+log(`[mini] shophouse rows: ${rowHouses} houses along the shopping streets`);
 
 // Fill what is still open land near a street with small traditional houses.
 const streetSegs = new BoxGrid(40);
@@ -480,8 +615,9 @@ const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
 // Real shop names from the full-size signs, moved to where their walls went.
 const shops = [];
 for (let i = 0; i + 7 < core.signs.length; i += 8) {
-  const text = core.signTexts[core.signs[i + 7]];
-  if (GENERATED_NAMES.has(text)) continue;
+  // Real shops show the parody of their brand; the rest of the slots get generated names.
+  const text = parodyName(core.signTexts[core.signs[i + 7]]);
+  if (!text) continue;
   const [x, y] = warp((core.signs[i] + core.signs[i + 2]) / 2, (core.signs[i + 1] + core.signs[i + 3]) / 2);
   shops.push({ type: 'node', x, y, tags: { shop: 'yes', name: text } });
 }
@@ -492,7 +628,25 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   green: green.map((g) => ({ ring: unflat(g.p), k: g.k })),
   rawElements: shops,
   project: (el) => [el.x, el.y],
+  // Nearly every street-facing ground floor is a shop.
+  shopChance: {
+    [STYLE.TRADITIONAL]: [0.95, 0.95, 0.7, 1, 0],
+    [STYLE.MODERN]: [0.9, 0.9, 0.55, 1, 0],
+    [STYLE.COMMERCIAL]: [1, 1, 1, 1, 0],
+  },
 });
+// Nothing stands inside a bus shelter.
+{
+  const clearOfStops = (x, y) => !stopList.some((st) => Math.abs(st.x - x) < 6 && Math.abs(st.y - y) < 6 && Math.hypot(st.x - x, st.y - y) < 5.5);
+  const filter = (arr, stride) => {
+    const out = [];
+    for (let i = 0; i + stride - 1 < arr.length; i += stride) if (clearOfStops(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride));
+    return out;
+  };
+  street.trees = filter(street.trees, 3);
+  street.lamps = filter(street.lamps, 3);
+  street.vehicles = filter(street.vehicles, 5);
+}
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
 
 // The station's name in big letters on the side facing the town.
@@ -540,12 +694,6 @@ for (const hsh of streetHouses) {
   hsh.fronts.forEach((f, i) => { bits |= f << (i * 2); });
   infill.push(...hsh.obb, hsh.h, bits);
 }
-const inTownNew = (x, y, ring) => pointInRing([x, y], ring);
-const boundary = warpFlat(moatRing.flat(), true, 5, 0.5);
-const boundaryRing = unflat(boundary);
-const pois = core.pois
-  .map((p) => { const [x, y] = warp(p.x, p.y); return { ...p, x: r1(x), y: r1(y) }; })
-  .filter((p) => inTownNew(p.x, p.y, boundaryRing));
 
 let spawn = core.spawn;
 const spawnRoad = kept.filter((r) => nameOf(r.n) === '观前街').sort((a, b) => b.p.length - a.p.length)[0];
@@ -580,6 +728,7 @@ const world = {
   trees: street.trees,
   lamps: street.lamps,
   vehicles: street.vehicles,
+  busStops,
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);

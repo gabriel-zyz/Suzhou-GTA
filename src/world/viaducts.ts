@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshBuilder, v3 } from './meshBuilder';
-import { BARRIER, CLEARANCE, GIRDER, PIER_SIZE, WATER_LEVEL, sampleAt, viaductHeight, type Pier, type Terrain, type Viaduct } from './terrain';
+import { BARRIER, CLEARANCE, CUT_WALL, GIRDER, PIER_SIZE, WATER_LEVEL, sampleAt, viaductHeight, type Pier, type Terrain, type Viaduct } from './terrain';
 
 // Expressway viaducts (高架): a concrete deck with crash barriers on a box
 // girder, carried on piers; the ramps down to the street are solid
@@ -146,8 +146,79 @@ function addPier(b: MeshBuilder, q: Pier): void {
   addBox(b, q.x, q.y, q.tx, q.ty, 0.75, q.half, q.top - cap, q.top, COLOR.cap);
 }
 
-/** Viaduct decks, ramps and piers, written into the building chunks. */
+/**
+ * An underpass cutting: the carriageway down in a trench between concrete
+ * retaining walls, with a parapet along the top at street level (left out
+ * under the decks that cross it). The street plane is cut away above it by a
+ * stencil mask (see canals.ts).
+ */
+function addCut(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain, v: Viaduct): void {
+  const L = v.line.length;
+  const st: number[] = [0, L, ...v.line.cum];
+  for (let s = 2; s < L; s += 2) st.push(s);
+  st.sort((a, b) => a - b);
+  const t0 = [0, 0, 0, 0], t1 = [0, 0, 0, 0];
+  const px: number[] = [], py: number[] = [], tx: number[] = [], ty: number[] = [], h: number[] = [];
+  for (const s of st) {
+    if (px.length && s - st[px.length - 1] < 0.05) continue;
+    sampleAt(v.line, s, t0);
+    sampleAt(v.line, Math.max(0, s - 0.05), t1);
+    let ax = t0[2] + t1[2], ay = t0[3] + t1[3];
+    sampleAt(v.line, Math.min(L, s + 0.05), t1);
+    ax += t1[2];
+    ay += t1[3];
+    const al = Math.hypot(ax, ay) || 1;
+    px.push(t0[0]);
+    py.push(t0[1]);
+    tx.push(ax / al);
+    ty.push(ay / al);
+    h.push(viaductHeight(v, s));
+  }
+  const n = px.length;
+  const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
+  const hw = v.hw, wall = hw + CUT_WALL;
+  const PARAPET = 0.95, COPE = 0.45;
+  for (let i = 0; i + 1 < n; i++) {
+    const j = i + 1;
+    const b = chunkAt((px[i] + px[j]) / 2, (py[i] + py[j]) / 2);
+    const fa = h[i] + SKIN, fb = h[j] + SKIN;
+    b.quad(P(i, hw, fa), P(i, -hw, fa), P(j, -hw, fb), P(j, hw, fb), COLOR.asphalt, UP);
+    const deep = Math.min(h[i], h[j]) < -0.35;
+    for (const sg of [1, -1]) {
+      const out = v3(-ty[i] * sg, tx[i] * sg);
+      const inward = out.clone().negate();
+      // Gutter strip, the retaining wall's face, its coping, and the parapet above the street.
+      b.quad(P(i, sg * hw, fa), P(j, sg * hw, fb), P(j, sg * wall, fb - 0.04), P(i, sg * wall, fa - 0.04), COLOR.soffit, UP);
+      b.quad(P(i, sg * wall, fa - 0.04), P(j, sg * wall, fb - 0.04), P(j, sg * wall, 0.12), P(i, sg * wall, 0.12), COLOR.side, inward);
+      const mx = (px[i] + px[j]) / 2 - ((ty[i] + ty[j]) / 2) * sg * (wall + 0.2), my = (py[i] + py[j]) / 2 + ((tx[i] + tx[j]) / 2) * sg * (wall + 0.2);
+      if (deep && !terrain.deckAt(mx, my)) {
+        b.quad(P(i, sg * wall, 0.12), P(j, sg * wall, 0.12), P(j, sg * wall, PARAPET), P(i, sg * wall, PARAPET), COLOR.barrier, inward);
+        b.quad(P(i, sg * wall, PARAPET), P(j, sg * wall, PARAPET), P(j, sg * (wall + COPE), PARAPET), P(i, sg * (wall + COPE), PARAPET), COLOR.barrier, UP);
+        b.quad(P(i, sg * (wall + COPE), -0.05), P(j, sg * (wall + COPE), -0.05), P(j, sg * (wall + COPE), PARAPET), P(i, sg * (wall + COPE), PARAPET), COLOR.side, out);
+      } else {
+        b.quad(P(i, sg * wall, 0.12), P(j, sg * wall, 0.12), P(j, sg * (wall + COPE), 0.12), P(i, sg * (wall + COPE), 0.12), COLOR.barrier, UP);
+      }
+    }
+  }
+  // Lane lines down in the cutting.
+  const lanes = Math.max(1, Math.floor((2 * hw) / 3.5));
+  const paint = (s0: number, s1: number, lat: number) => {
+    sampleAt(v.line, s0, t0);
+    sampleAt(v.line, s1, t1);
+    const h0 = viaductHeight(v, s0) + SKIN + 0.015, h1 = viaductHeight(v, s1) + SKIN + 0.015;
+    const q = (t: number[], l: number, y: number) => v3(t[0] - t[3] * l, t[1] + t[2] * l, y);
+    chunkAt(t0[0], t0[1]).quad(q(t0, lat - 0.075, h0), q(t0, lat + 0.075, h0), q(t1, lat + 0.075, h1), q(t1, lat - 0.075, h1), COLOR.paint, UP);
+  };
+  for (let s = 1; s + 1 < L; s += 10) {
+    for (let i = 1; i < lanes; i++) paint(s, Math.min(s + 4, L), -hw + (i * 2 * hw) / lanes);
+    for (const side of [1, -1]) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35));
+  }
+}
+
+/** Viaduct decks, ramps and piers, and underpass cuttings, written into the building chunks. */
 export function addViaducts(terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  terrain.cuts.forEach((v) => addCut(chunkAt, terrain, v));
+  if (terrain.cuts.length) console.info(`[viaducts] ${terrain.cuts.length} underpass ways`);
   terrain.viaducts.forEach((v, i) => addViaduct(chunkAt, terrain, v, i));
   for (const q of terrain.piers) addPier(chunkAt(q.x, q.y), q);
   if (terrain.viaducts.length) console.info(`[viaducts] ${terrain.viaducts.length} viaduct ways, ${terrain.piers.length} piers`);

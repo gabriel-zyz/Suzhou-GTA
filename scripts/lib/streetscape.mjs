@@ -71,13 +71,78 @@ function hashText(str) {
   return h;
 }
 
-// Generic names come from small fixed pools so the sign atlas stays small;
+// Shop names are parodies, GTA style: chain brands bent into puns (some of
+// them rude), Suzhou's old brands likewise, and plain local trades in the
+// old town's manner. Real OSM shops become the parody of their brand where
+// there is one.
+const PARODY_MODERN = [
+  // coffee, tea, cakes
+  '猩巴克咖啡', '睡醒咖啡', '裤迪咖啡', '嘻茶', '奈何的茶', '蜜雪冰橙', '霸王别茶', '茶言观色', '差一点点', '古名茶饮',
+  '茶白道', '输了烧仙草', '波霸奶茶', '渣男奶茶', '86度C', '好离来蛋糕', '包师傅糕点', '驴角巷', 'KoKo都行',
+  // fast food and eating out
+  '啃得鸡', '麦当捞', '必剩客', '憨堡王', '华来事汉堡', '达没乐比萨', '吉野加', '食其价', '真新鸡排', '塔斯停',
+  '沙县大吃', '兰洲拉面', '黄焖机米饭', '羊国福麻辣烫', '张靓麻辣烫', '和府捞不着', '味欠拉面', '老娘救', '康帅傅牛肉面',
+  '海底捞不着', '瞎扑瞎扑', '小龙砍火锅', '西北又面村', '周白鸭', '决胃鸭脖', '喂家凉皮', '永不和豆浆', '假功夫',
+  '妻管严火锅', '前任火锅', '老婆不在家烧烤', '壮腰烧烤', '深夜食堂', '单身狗粮铺',
+  // shops
+  '全家桶便利', '8-12便利店', '罗生便利', '可得便利', '好得多超市', '滑润万家', '世纪连花', '美啰超市', '名窗优品',
+  '曲臣氏', '凉品铺子', '四只松鼠', '老百姓大要房', '益疯大药房', '海王猩辰', '周大幅珠宝', '老奉想银楼', '老妙黄金',
+  '海拦之家', '优衣酷', '李宁可', '耐磕', '阿弟达斯', '安踏实', '特步行', '杰克穷斯', '平果旗舰店', '华伪手机', '小迷之家',
+  '酥宁电器', '过美电器', '中国移不动', '中国连不通', '中国电不信', '中国公伤银行', '找钱银行', '坚设银行',
+  // places to stay and play
+  '如假酒店', '汗庭酒店', '全挤酒店', '亚躲酒店', '7夜酒店钟点房', '好乐滴KTV', '缺柜KTV', '网瘾少年网吧', '夜猫子网吧',
+  // services
+  'Tony老师造型', '从头再来发廊', '剪爱发型', '长发及腰', '足够爽足浴', '正规按摩(真的)', '猛男推拿', '隔壁老王五金',
+  '老王开锁', '持久战计生用品', '肚累死计生用品', '男人加油站', '翘臀健身', '胸有成竹内衣', '单身贵族婚介', '好聚好散律所',
+  '疯巢快递柜', '菜狗驿站', '连家地产', '学而死补习班', '新东方不败', '汪星人宠物', '牙好胃口好口腔', '宝倒眼镜',
+  '一夜暴富彩票', '当了不赎典当行', '苏州考死书店',
+];
+const PARODY_TRAD = [
+  // the old brands
+  '松鹤搂', '得月漏', '黄天圆糕团', '踩芝斋', '盗香村', '叶受喝', '陆搞荐', '猪鸿兴面馆', '铜得兴面馆', '绿羊馄饨',
+  '哑吧生煎', '老轰兴汤包', '品方茶社', '嘻盛源', '无门人家', '东无面馆', '三万藏茶馆', '钱太祥绸布', '累允上国药',
+  '姑苏假宴', '贪花府', '古无轩书店', '人民尚场',
+  // Suzhou things, with a wink
+  '阳澄湖大闸蟹(洗澡蟹)', '吓煞人香茶庄', '碧螺春(东山隔壁)', '奥造面', '焖肉面肥而不腻', '松鼠桂鱼别跑', '鸡头米论斤卖',
+  '藏书羊肉(没有书)', '糖粥小辰光', '评弹书场不唱rap', '昆曲水磨调', '绣色可餐苏绣', '扇你一夏苏扇', '核雕小题大做',
+  '吴侬软语茶馆', '侬好伐苏州话班', '蟹黄面比金贵', '太湖三白', '园林茶室借景', '算命不准不要钱', '先开窗后喝汤汤包',
+  '船娘摇橹', '枫桥夜泊客栈', '钟声客栈',
+];
+// Real OSM names (as they appear in the data) and their parody.
+const REAL_PARODY = {
+  '全家': '全家桶便利', FamilyMart: '全家桶便利', '肯德基': '啃得鸡', '苏州人民商场': '人民尚场', '周大福': '周大幅珠宝',
+  '味千拉面': '味欠拉面', '星巴克': '猩巴克咖啡', '星巴克（苏州十全街店）': '猩巴克咖啡', '瑞幸咖啡': '睡醒咖啡',
+  '必胜客': '必剩客', '屈臣氏': '曲臣氏', '老娘舅': '老娘救', '中国工商银行': '中国公伤银行', '蜜雪冰城': '蜜雪冰橙',
+  '中国银行': '中国硬行', '和府捞面': '和府捞不着', 'Hefu Noodle': '和府捞不着', '绿杨馄饨店': '绿羊馄饨', '绿杨馄饨': '绿羊馄饨',
+  '海澜之家': '海拦之家', '老庙黄金': '老妙黄金', '松鹤楼': '松鹤搂', '魏家凉皮': '喂家凉皮', '食其家': '食其价',
+  '康师傅私房牛肉面': '康帅傅牛肉面', '老凤祥银楼': '老奉想银楼', '达美乐比萨': '达没乐比萨', '苹果旗舰店': '平果旗舰店',
+  '国美电器': '过美电器', '可的': '可得便利', '好利来': '好离来蛋糕', '汉堡王': '憨堡王', '麦当劳': '麦当捞',
+  '江苏银行': '江苏赢行', 'CoCo都可': 'KoKo都行', '陆稿荐': '陆搞荐', '世纪联华': '世纪连花', '时代联华': '时代连花',
+  '7-Eleven': '8-12便利店', '全季酒店': '全挤酒店', '正新鸡排': '真新鸡排', '亚朵酒店': '亚躲酒店', '中国民生银行': '中国民声银行',
+  '华润万家': '滑润万家', '中国建设银行': '坚设银行', '中国农业银行': '中国弄业银行', '上海浦东发展银行': '浦东发财银行',
+  '华夏银行': '华下银行', '东吴面馆': '东无面馆', '吴门人家': '无门人家', '老鸿兴汤包馆': '老轰兴汤包', '85度C': '86度C',
+  'Home Inn': '如假酒店', '鹿角巷': '驴角巷', Suning: '酥宁电器', '熙盛源': '嘻盛源', '品芳': '品方茶社', 'TongDe Xing': '铜得兴面馆',
+  '长发商厦': '长发及腰商厦', '姑苏家宴': '姑苏假宴', '探花府': '贪花府', '唐宫': '糖宫', '珍珠饭店': '珍猪饭店',
+  '大鸿运酒楼': '大红运酒楼', Zara: '炸啦服饰', Gucci: '古痴', '特步': '特步行', '恒孚银楼': '恒富银楼', '美罗超市': '美啰超市',
+  '古吴轩书店(观前店)': '古无轩书店', '苏州考试书店': '苏州考死书店',
+  // Places rather than brands keep their names.
+  '苏帮菜博物馆西中市馆': '苏帮菜博物馆西中市馆', '葑门横街': '葑门横街', '新民桥菜市场': '新民桥菜市场',
+};
+/** The parody shown for a real shop name, or null to let a generated name take the slot. */
+export function parodyName(name) {
+  return REAL_PARODY[name] ?? null;
+}
+
+// Generated names come from small fixed pools so the sign atlas stays small;
 // repeats are realistic anyway (every street has a 便利店 and a 糕团店).
 const uniq = (list) => [...new Set(list)];
-const TRAD_POOL = uniq(Array.from({ length: 110 }, (_, i) => generatedName(true, i + 1)));
-const MODERN_POOL = uniq(Array.from({ length: 90 }, (_, i) => generatedName(false, i + 1)));
+const TRAD_POOL = uniq([...PARODY_TRAD, ...Array.from({ length: 40 }, (_, i) => generatedName(true, i + 1))]);
+const MODERN_POOL = uniq([...PARODY_MODERN, ...Array.from({ length: 16 }, (_, i) => generatedName(false, i + 1))]);
 /** Every generated shop name, to tell them apart from real OSM names in a built world. */
-export const GENERATED_NAMES = new Set([...TRAD_POOL, ...MODERN_POOL]);
+export const GENERATED_NAMES = new Set([...TRAD_POOL, ...MODERN_POOL, ...Object.values(REAL_PARODY)]);
+/** Old names generated before the parody pools, for telling them apart in data built earlier. */
+const LEGACY_POOLS = [Array.from({ length: 110 }, (_, i) => generatedName(true, i + 1)), Array.from({ length: 90 }, (_, i) => generatedName(false, i + 1))];
+for (const list of LEGACY_POOLS) for (const n of list) GENERATED_NAMES.add(n);
 
 function generatedStyle(style, seed) {
   const r = hash01(seed * 13 + 5);
@@ -121,6 +186,7 @@ function textUnits(s) {
  */
 export function buildStreetscape(buildings, ctx) {
   const { roads, waterPolys, waterLines, green, rawElements, project } = ctx;
+  const shopChance = ctx.shopChance ?? SHOP_CHANCE;
 
   // Road segments with half widths.
   const roadGrid = new BoxGrid(40);
@@ -214,7 +280,7 @@ export function buildStreetscape(buildings, ctx) {
       if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) continue;
 
       let code = FRONT.STREET;
-      const chance = SHOP_CHANCE[b.style]?.[best.k] ?? 0;
+      const chance = shopChance[b.style]?.[best.k] ?? 0;
       const realNearby = best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
       if (chance > 0 && (realNearby || hash01(b.id * 31 + i) < chance)) code = FRONT.SHOP;
       b.fronts[i] = code;
@@ -228,7 +294,7 @@ export function buildStreetscape(buildings, ctx) {
         const t0 = k * slotLen, t1 = (k + 1) * slotLen;
         slots.push({
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null,
+          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k,
         });
       }
     }
@@ -259,7 +325,10 @@ export function buildStreetscape(buildings, ctx) {
   for (const s of slots) {
     if (!s.real && hash01(s.seed) < 0.12) continue; // a few shops without signs
     const traditional = s.style === STYLE.TRADITIONAL || s.style === STYLE.TEMPLE;
-    const pool = traditional ? TRAD_POOL : MODERN_POOL;
+    // Chain stores fill the old town's traditional shopfronts too; the
+    // pedestrian and historic streets keep more of the local trades.
+    const tradShare = traditional ? [0.35, 0.4, 0.55, 0.7, 0.5][s.k] ?? 0.5 : 0.1;
+    const pool = hash01(s.seed * 5 + 9) < tradShare ? TRAD_POOL : MODERN_POOL;
     const text = s.real ? s.real.name : pool[Math.floor(hash01(s.seed * 3 + 1) * pool.length)];
     const style = s.real ? realStyle(s.real, s.style) : generatedStyle(s.style, hashText(text));
     // Board size: height by building type, width from the text length.

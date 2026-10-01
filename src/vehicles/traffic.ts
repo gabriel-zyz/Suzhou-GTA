@@ -3,7 +3,7 @@ import { RoadClass } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { FigureBatch, RIDING, randomLook, type Look } from '../people/figures';
+import { FigureBatch, RIDING, STANDING, randomLook, type Look, type Pose } from '../people/figures';
 import { BODY_COLORS, VehicleType, vehicleGeometry } from './models';
 import { LEVEL_GAP, VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
 import { Light, ZEBRA, type Signals } from './signals';
@@ -25,6 +25,9 @@ const MIN_SPAWN = 35;
 const HORIZON = 70;
 /** Seconds stuck before a vehicle out of sight gives up and despawns. */
 const GIVE_UP = 20;
+/** Closing speed (m/s) above which the player's car knocks an e-bike over instead of stopping against it. */
+const KNOCK_SPEED = 3;
+const MAX_WRECKS = 8;
 
 interface Spec {
   hw: number;
@@ -102,6 +105,31 @@ interface Agent {
   stunned: number;
   /** Seconds left squeezing past other traffic to break a gridlock. */
   ghost: number;
+}
+
+/** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
+interface Wreck {
+  color: THREE.Color;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  vx: number;
+  vy: number;
+  spin: number;
+  /** Side it falls to (+1 / -1) and how far over it is (0..1). */
+  side: number;
+  tip: number;
+  rider: Look | null;
+  rx: number;
+  ry: number;
+  rz: number;
+  rvx: number;
+  rvy: number;
+  rHeading: number;
+  /** Seconds since the crash, and when the rider is back on their feet. */
+  age: number;
+  up: number;
 }
 
 /** The first obstacle on a vehicle's path: how far past its nose, what it is, and how far to the side. */
@@ -194,6 +222,8 @@ export class Traffic {
   private readonly riderOffset = new THREE.Matrix4().makeTranslation(0, -0.08, -0.32);
   private readonly rider = new THREE.Matrix4();
   private readonly obs: number[] = [];
+  private readonly wrecks: Wreck[] = [];
+  private readonly wreckPose: Pose = { ...STANDING };
   private player: PlayerState = { x: 0, y: 0, z: 0, speed: 0, vehicle: null };
 
   constructor(
@@ -490,7 +520,7 @@ export class Traffic {
     const offset = lanes[Math.floor(Math.random() * lanes.length)];
     this.graph.point(leg, t, offset, tmp);
     const x = tmp[0], y = tmp[1];
-    const z = this.terrain.heightAt(x, y, edge.elevated ? Infinity : 0);
+    const z = this.terrain.heightAt(x, y, edge.elevated ? this.terrain.offStreetRef(x, y) : 0);
     const dist = Math.hypot(x - this.player.x, y - this.player.y);
     if (dist > SPAWN_RADIUS || dist < (anywhere ? 25 : MIN_SPAWN)) return;
     if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y, z)) return;
@@ -524,6 +554,7 @@ export class Traffic {
   reset(): void {
     for (const a of this.agents) this.releaseAll(a);
     this.agents.length = 0;
+    this.wrecks.length = 0;
     this.candidateTimer = 0;
   }
 
@@ -648,6 +679,12 @@ export class Traffic {
     for (const w of this.walkers) {
       if (Math.abs(w.x - cx) > r || Math.abs(w.y - cy) > r || Math.abs(w.z - a.z) > LEVEL_GAP) continue;
       obs.push(w.x, w.y, 0.35, w.speed, -2, w.speed < 0.6 ? 1 : 0);
+    }
+    // Knocked-over scooters and their riders are in the way until they're gone.
+    for (const w of this.wrecks) {
+      if (Math.abs(w.z - a.z) > LEVEL_GAP) continue;
+      if (Math.abs(w.x - cx) < r && Math.abs(w.y - cy) < r) obs.push(w.x, w.y, 0.8, 0, -3, 1);
+      if (w.rider && Math.abs(w.rx - cx) < r && Math.abs(w.ry - cy) < r) obs.push(w.rx, w.ry, 0.4, 0, -2, 1);
     }
     const p = this.player;
     if (!p.vehicle && Math.abs(p.x - cx) < r && Math.abs(p.y - cy) < r && Math.abs(p.z - a.z) < LEVEL_GAP) obs.push(p.x, p.y, 0.4, p.speed, -1, p.speed < 0.3 ? 1 : 0);
@@ -882,7 +919,86 @@ export class Traffic {
         this.agents.splice(i, 1);
       }
     }
+    this.updateWrecks(dt, player);
     this.render();
+  }
+
+  private updateWrecks(dt: number, player: PlayerState): void {
+    const pos = { x: 0, y: 0 };
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i];
+      w.age += dt;
+      w.tip = Math.min(1, w.tip + dt * 4);
+      // The scooter scrapes along on its side; walls and kerbs stop it.
+      const slide = (x: number, y: number, vx: number, vy: number, z: number, r: number, friction: number) => {
+        const sp = Math.hypot(vx, vy);
+        const k = sp > 0 ? Math.max(0, sp - friction * dt) / sp : 0;
+        pos.x = x + vx * dt;
+        pos.y = y + vy * dt;
+        this.walls.resolveCircle(pos, r, z);
+        if (this.terrain.isOpenWater(pos.x, pos.y, z)) { pos.x = x; pos.y = y; }
+        return k;
+      };
+      const kb = slide(w.x, w.y, w.vx, w.vy, w.z, 0.5, 7);
+      if (Math.hypot(pos.x - w.x - w.vx * dt, pos.y - w.y - w.vy * dt) > 1e-3) { w.vx *= 0.3; w.vy *= 0.3; }
+      w.x = pos.x; w.y = pos.y; w.vx *= kb; w.vy *= kb;
+      w.heading += w.spin * dt;
+      w.spin *= Math.exp(-dt * 2.5);
+      w.z = this.terrain.heightAt(w.x, w.y, w.z);
+      if (w.rider) {
+        if (w.age < w.up) {
+          const kr = slide(w.rx, w.ry, w.rvx, w.rvy, w.rz, 0.35, 6);
+          w.rx = pos.x; w.ry = pos.y; w.rvx *= kr; w.rvy *= kr;
+        } else {
+          // Back up, facing the scooter (or whoever did it).
+          const tx = w.age < w.up + 6 ? player.x : w.x, ty = w.age < w.up + 6 ? player.y : w.y;
+          w.rHeading = Math.atan2(tx - w.rx, -(ty - w.ry));
+        }
+        w.rz = this.terrain.heightAt(w.rx, w.ry, w.rz);
+      }
+      const dist = Math.hypot(w.x - player.x, w.y - player.y);
+      if (dist > DESPAWN_RADIUS || (w.age > 25 && (dist > 60 || !this.visible(w.x, w.y, w.z)))) this.wrecks.splice(i, 1);
+    }
+  }
+
+  /**
+   * The player's car hitting e-bikes: any it touches with enough closing
+   * speed is knocked over (the scooter slides and topples, the rider is
+   * thrown) instead of stopping the car dead. Returns the share of its speed
+   * the car keeps.
+   */
+  strike(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number): number {
+    const sp = Math.hypot(vx, vy);
+    if (sp < KNOCK_SPEED) return 1;
+    let keep = 1;
+    const ux = vx / sp, uy = vy / sp;
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const a = this.agents[i];
+      if (a.type !== VehicleType.Ebike || Math.abs(a.z - z) > LEVEL_GAP) continue;
+      if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius) continue;
+      if (this.bodyDistance(a, pos.x, pos.y) >= radius) continue;
+      const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+      if (Math.hypot(vx - fx * a.speed, vy - fy * a.speed) < KNOCK_SPEED) continue;
+      this.releaseAll(a);
+      this.agents.splice(i, 1);
+      // Thrown along the car's motion and off to the side it was struck on.
+      const rx = uy, ry = -ux;
+      const side = Math.sign((a.x - pos.x) * rx + (a.y - pos.y) * ry) || 1;
+      const s = Math.min(sp, 20);
+      const push = 1.5 + s * 0.15;
+      const bvx = ux * s * 0.7 + rx * side * push, bvy = uy * s * 0.7 + ry * side * push;
+      this.wrecks.push({
+        color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
+        vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
+        side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
+        rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
+        rvx: ux * s * 0.85 + rx * side * (push + 0.6), rvy: uy * s * 0.85 + ry * side * (push + 0.6),
+        rHeading: a.heading + Math.PI, age: 0, up: 2.5 + Math.random() * 2,
+      });
+      if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
+      keep *= 0.88;
+    }
+    return keep;
   }
 
   private render(): void {
@@ -897,6 +1013,30 @@ export class Traffic {
       mesh.setMatrixAt(i, this.m);
       mesh.setColorAt(i, a.color);
       if (a.rider) this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
+    }
+    const bikes = this.meshes[VehicleType.Ebike];
+    for (const w of this.wrecks) {
+      const i = counts[VehicleType.Ebike]++;
+      if (i < bikes.instanceMatrix.count) {
+        this.e.set(0, w.heading, w.side * 1.38 * w.tip);
+        this.m.compose(this.p.set(w.x, w.z + 0.26 * w.tip, -w.y), this.q.setFromEuler(this.e), this.one);
+        bikes.setMatrixAt(i, this.m);
+        bikes.setColorAt(i, w.color);
+      }
+      if (!w.rider) continue;
+      const pose = this.wreckPose;
+      Object.assign(pose, STANDING);
+      if (w.age < w.up + 0.5) {
+        pose.down = w.age < w.up ? Math.min(1, w.age * 5) : 1 - (w.age - w.up) * 2;
+        pose.armL = pose.armR = -2.2 * pose.down;
+        pose.legL = 0.35 * pose.down;
+      } else if (w.age < w.up + 6) {
+        // Shaking a fist at the driver.
+        pose.armR = -2.7 + Math.sin(w.age * 11) * 0.35;
+        pose.armL = -0.3;
+      }
+      this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz, -w.ry);
+      this.figures.add(this.m, w.rider, pose);
     }
     for (const type of [VehicleType.Car, VehicleType.Ebike]) {
       const mesh = this.meshes[type];

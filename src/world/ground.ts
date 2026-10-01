@@ -34,6 +34,8 @@ export function cutByWater<T extends THREE.Material>(material: T): T {
   material.stencilWrite = true;
   material.stencilRef = WATER_STENCIL;
   material.stencilFunc = THREE.NotEqualStencilFunc;
+  // Underpass cuttings set this bit too.
+  material.stencilFuncMask = WATER_STENCIL;
   material.stencilWriteMask = 0;
   return material;
 }

@@ -46,6 +46,8 @@ export interface RoadData {
   b?: 1;
   /** One-way: traffic only along (1) or against (-1) the point order. */
   o?: 1 | -1;
+  /** Underpass: the carriageway drops this deep (m) below the street, ramping from where it meets other roads. */
+  u?: number;
 }
 
 export interface WaterLineData {
@@ -113,4 +115,6 @@ export interface WorldData {
   lamps: number[];
   /** Parked vehicles: [x, y, heading, type, colorIndex] each; heading is the map-space angle of the nose. */
   vehicles: number[];
+  /** Bus shelters: [x, y, face, nameIndex] each; face is the map-space angle the shelter looks toward (the road). */
+  busStops?: number[];
 }

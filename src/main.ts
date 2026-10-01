@@ -11,6 +11,7 @@ import { DistanceCull } from './world/distanceCull';
 import { Terrain } from './world/terrain';
 import { buildProps } from './world/props';
 import { buildSigns } from './world/signs';
+import { buildBusStops } from './world/busStops';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
@@ -100,7 +101,7 @@ async function main(): Promise<void> {
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
   const ground = buildGround(world, terrain.elevated);
-  const canals = buildCanals(world);
+  const canals = buildCanals(world, terrain);
   const buildings = buildBuildings(world, anisotropy, {
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt) => {
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
     buildings,
     buildSigns(world, anisotropy),
     props,
+    buildBusStops(world, terrain, anisotropy),
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color),
   );
@@ -213,7 +215,10 @@ async function main(): Promise<void> {
   const enter = (v: Vehicle) => {
     const object = fleet.take(v);
     // The player's vehicle shoves AI traffic it hits.
-    driver = new Driver(v, walls, fleet, terrain, [{ resolveCircle: (pos, radius, z) => traffic.resolveCircle(pos, radius, true, z) }]);
+    driver = new Driver(v, walls, fleet, terrain, [{
+      resolveCircle: (pos, radius, z) => traffic.resolveCircle(pos, radius, true, z),
+      strike: (pos, radius, z, vx, vy) => traffic.strike(pos, radius, z, vx, vy),
+    }]);
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
     else player.object.visible = false;
     walkDistance = view.distance;
