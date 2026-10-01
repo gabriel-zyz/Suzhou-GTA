@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WorldData } from './types';
+import { BUS_STOP_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
@@ -89,37 +89,74 @@ function latticeTexture(anisotropy: number): THREE.CanvasTexture {
   return canvasTexture(c, anisotropy);
 }
 
-/** Route board: white with a blue header and a column of routes. */
-function routeTexture(anisotropy: number): THREE.CanvasTexture {
+/** Badge colour for a route number: tourist routes green, night routes indigo, the rest red. */
+function routeColor(n: string): string {
+  return n.startsWith('夜') ? '#3a3f6a' : n.startsWith('游') ? '#2e8b57' : '#c4302b';
+}
+
+const BOARD_W = 160, BOARD_H = 240;
+
+/**
+ * Route boards, one per stop: the 苏州公交 header, the stop's name, and a badge
+ * for each route calling there (or just the header and name where we don't
+ * know the routes).
+ */
+function routeAtlas(stops: { name: string; routes: string[] }[], anisotropy: number): { texture: THREE.CanvasTexture; rect: (i: number) => [number, number, number, number] } {
+  const keys: string[] = [];
+  const index = stops.map((s) => {
+    const key = `${s.name}|${s.routes.join(' ')}`;
+    let k = keys.indexOf(key);
+    if (k < 0) { k = keys.length; keys.push(key); }
+    return k;
+  });
+  const COLS = 12;
+  const rows = Math.max(1, Math.ceil(keys.length / COLS));
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 384;
+  c.width = COLS * BOARD_W;
+  c.height = THREE.MathUtils.ceilPowerOfTwo(rows * BOARD_H);
   const g = c.getContext('2d')!;
-  g.fillStyle = '#f6f5f0';
-  g.fillRect(0, 0, 256, 384);
-  g.fillStyle = '#1e5aa8';
-  g.fillRect(0, 0, 256, 58);
-  g.fillStyle = '#fff';
-  g.font = `700 30px ${HEI}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText('苏州公交', 128, 30);
-  const routes = [['1', '火车站 — 南门'], ['2', '环古城'], ['4', '平门 — 盘门'], ['游1', '观前 — 虎丘'], ['游2', '平江路 — 寒山寺'], ['夜2', '火车站 — 人民桥']];
-  g.textAlign = 'left';
-  routes.forEach(([n, via], i) => {
-    const y = 92 + i * 48;
-    g.fillStyle = n.startsWith('夜') ? '#3a3f6a' : n.startsWith('游') ? '#2e8b57' : '#c4302b';
-    g.fillRect(14, y - 18, 64, 36);
+  keys.forEach((key, k) => {
+    const [name, routeList] = key.split('|');
+    const routes = routeList ? routeList.split(' ') : [];
+    const x = (k % COLS) * BOARD_W, y = Math.floor(k / COLS) * BOARD_H;
+    g.fillStyle = '#f6f5f0';
+    g.fillRect(x, y, BOARD_W, BOARD_H);
+    g.fillStyle = '#1e5aa8';
+    g.fillRect(x, y, BOARD_W, 34);
     g.fillStyle = '#fff';
-    g.font = `700 22px ${HEI}`;
-    g.textAlign = 'center';
-    g.fillText(n, 46, y + 1);
-    g.fillStyle = '#333';
-    g.font = `500 21px ${HEI}`;
-    g.textAlign = 'left';
-    g.fillText(via, 88, y + 1);
+    g.font = `700 19px ${HEI}`;
+    g.fillText('苏州公交', x + BOARD_W / 2, y + 18);
+    g.fillStyle = '#222';
+    const size = name.length > 6 ? Math.max(12, Math.floor(132 / name.length)) : 24;
+    g.font = `700 ${size}px ${HEI}`;
+    g.fillText(name, x + BOARD_W / 2, y + 56, BOARD_W - 12);
+    g.fillStyle = '#1e5aa8';
+    g.fillRect(x + 10, y + 74, BOARD_W - 20, 2);
+    routes.slice(0, 12).forEach((n, i) => {
+      const bx = x + 10 + (i % 3) * 48, by = y + 86 + Math.floor(i / 3) * 36;
+      g.fillStyle = routeColor(n);
+      g.fillRect(bx, by, 44, 28);
+      g.fillStyle = '#fff';
+      g.font = `700 ${n.length > 2 ? 15 : 18}px ${HEI}`;
+      g.fillText(n, bx + 22, by + 15);
+    });
+    if (!routes.length) {
+      g.fillStyle = '#888';
+      g.font = `500 14px ${HEI}`;
+      g.fillText('线路以站牌为准', x + BOARD_W / 2, y + 110);
+    }
   });
-  return canvasTexture(c, anisotropy);
+  const H = c.height;
+  return {
+    texture: canvasTexture(c, anisotropy),
+    rect: (i) => {
+      const k = index[i];
+      const x = (k % COLS) * BOARD_W, y = Math.floor(k / COLS) * BOARD_H;
+      return [x / c.width, 1 - (y + BOARD_H) / H, (x + BOARD_W) / c.width, 1 - y / H];
+    },
+  };
 }
 
 /** Four light-box adverts side by side (parody brands, as on the shop signs). */
@@ -153,15 +190,15 @@ function adTexture(anisotropy: number): THREE.CanvasTexture {
   return canvasTexture(c, anisotropy);
 }
 
-/** Every stop's name, gold on dark lacquer, one row each. */
-function nameAtlas(names: string[], anisotropy: number): { texture: THREE.CanvasTexture; rect: (i: number) => [number, number, number, number] } {
+/** Every stop's name, gold on dark lacquer, one row each; a second, smaller line where the stop has one. */
+function nameAtlas(names: { name: string; sub: string }[], anisotropy: number): { texture: THREE.CanvasTexture; rect: (i: number) => [number, number, number, number] } {
   const COLS = 4, CW = 512, RH = 96;
   const rows = Math.max(1, Math.ceil(names.length / COLS));
   const c = document.createElement('canvas');
   c.width = COLS * CW;
   c.height = THREE.MathUtils.ceilPowerOfTwo(rows * RH);
   const g = c.getContext('2d')!;
-  names.forEach((n, i) => {
+  names.forEach(({ name, sub }, i) => {
     const x = (i % COLS) * CW, y = Math.floor(i / COLS) * RH;
     g.fillStyle = '#231a14';
     g.fillRect(x, y, CW, RH);
@@ -172,10 +209,17 @@ function nameAtlas(names: string[], anisotropy: number): { texture: THREE.Canvas
     grad.addColorStop(0, '#f3d98b');
     grad.addColorStop(1, '#b8892f');
     g.fillStyle = grad;
-    g.font = `700 60px ${KAI}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(n, x + CW / 2, y + RH / 2 + 3, CW - 40);
+    // Long names get a smaller face rather than squashed characters.
+    let size = sub ? 46 : 60;
+    g.font = `700 ${size}px ${KAI}`;
+    while (size > 30 && g.measureText(name).width > CW - 44) g.font = `700 ${(size -= 2)}px ${KAI}`;
+    g.fillText(name, x + CW / 2, y + (sub ? 36 : RH / 2 + 3), CW - 40);
+    if (sub) {
+      g.font = `600 24px ${KAI}`;
+      g.fillText(`（${sub}）`, x + CW / 2, y + 74, CW - 40);
+    }
   });
   const H = c.height;
   return {
@@ -187,12 +231,13 @@ function nameAtlas(names: string[], anisotropy: number): { texture: THREE.Canvas
   };
 }
 
-/** The bus stops in world.busStops ([x, y, face, nameIndex] each), as a few merged meshes. */
+/** The bus stops in world.busStops, as a few merged meshes. */
 export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: number): THREE.Group {
   const group = new THREE.Group();
   group.name = 'busStops';
   const data = world.busStops ?? [];
-  const count = data.length / 4;
+  const S = BUS_STOP_STRIDE;
+  const count = data.length / S;
   if (!count) return group;
 
   const solid = new Merger(), lattice = new Merger(), boards = new Merger(), ads = new Merger(), plates = new Merger();
@@ -200,9 +245,12 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   const plane = (sx: number, sy: number) => new THREE.PlaneGeometry(sx, sy);
   const POST = new THREE.Color('#3f2f25'), TILE = new THREE.Color('#4a4e53'), RIDGE_C = new THREE.Color('#2c2f33');
   const BEAM = new THREE.Color('#4a3628'), STONE = new THREE.Color('#aaa69d'), WHITE = new THREE.Color('#ece9e0');
-  const names: string[] = [];
-  for (let i = 0; i < count; i++) names.push(world.names[data[i * 4 + 3]] ?? '');
-  const atlas = nameAtlas(names.map((n) => `${n}站`), anisotropy);
+  const text = (i: number) => (i >= 0 ? world.names[i] ?? '' : '');
+  const stops = Array.from({ length: count }, (_, i) => ({
+    name: text(data[i * S + 3]), sub: text(data[i * S + 4]), routes: text(data[i * S + 5]).split(' ').filter(Boolean),
+  }));
+  const atlas = nameAtlas(stops.map((s) => ({ name: `${s.name}站`, sub: s.sub })), anisotropy);
+  const routeBoards = routeAtlas(stops, anisotropy);
 
   const base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4(), r = new THREE.Matrix4();
   const up = new THREE.Vector3(0, 1, 0);
@@ -210,7 +258,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   const pitch = Math.atan2(RIDGE - EAVE, D / 2 + 0.45);
   const slope = Math.hypot(RIDGE - EAVE, D / 2 + 0.45) + 0.05;
   for (let i = 0; i < count; i++) {
-    const [x, y, face] = data.slice(i * 4, i * 4 + 3);
+    const [x, y, face] = data.slice(i * S, i * S + 3);
     const z = terrain.heightAt(x, y, 0);
     // Local frame: +z toward the road (face), x along the kerb, y up. Map y is scene -z.
     base.makeRotationAxis(up, Math.PI / 2 + face).setPosition(x, z, -y);
@@ -234,7 +282,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     // Back wall: route board, lattice, advert; a low white base below.
     const backZ = -D / 2 + 0.12;
     solid.add(box(L - 0.5, 0.35, 0.06), at(0, 0.18, backZ), WHITE);
-    boards.add(plane(1.3, 1.9), at(-L / 2 + 1.05, 1.35, backZ + 0.04));
+    boards.add(plane(1.3, 1.9), at(-L / 2 + 1.05, 1.35, backZ + 0.04), undefined, routeBoards.rect(i));
     lattice.add(plane(3.6, 1.9), at(-0.15, 1.35, backZ));
     ads.add(plane(1.3, 1.9), at(L / 2 - 1.05, 1.35, backZ + 0.04), undefined, [(i % 4) / 4, 0, (i % 4 + 1) / 4, 1]);
     // Stone bench.
@@ -252,7 +300,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   };
   add(solid, solidMat);
   add(lattice, new THREE.MeshStandardMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }));
-  add(boards, new THREE.MeshStandardMaterial({ map: routeTexture(anisotropy), roughness: 0.6, side: THREE.DoubleSide }), false);
+  add(boards, new THREE.MeshStandardMaterial({ map: routeBoards.texture, roughness: 0.6, side: THREE.DoubleSide }), false);
   // Light boxes glow a little.
   const adMap = adTexture(anisotropy);
   add(ads, new THREE.MeshStandardMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide }), false);

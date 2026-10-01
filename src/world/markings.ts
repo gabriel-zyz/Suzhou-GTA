@@ -116,8 +116,14 @@ export function buildMarkings(graph: RoadGraph, terrain: Terrain, signals: Signa
     // Edge lines.
     for (const side of [1, -1]) band(lines, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white);
     if (e.oneway) {
-      const n = Math.max(1, Math.floor(e.w / 3.2));
-      for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, -half + (i * e.w) / n, y, 4, 6);
+      // Lane lines across the motor lanes; behind a lane fence a solid line marks the non-motor lane.
+      // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
+      const width = e.w - e.fence, n = Math.max(1, Math.floor(width / 3.2));
+      for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, 4, 6);
+      if (e.fence) {
+        const o = e.oneway * (half - e.fence);
+        band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
+      }
     } else {
       // Yellow centre line: double on wide roads.
       if (e.w >= 12) for (const o of [-0.13, 0.13]) band(lines, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow);
@@ -161,7 +167,7 @@ export function buildMarkings(graph: RoadGraph, terrain: Terrain, signals: Signa
   const group = new THREE.Group();
   group.name = 'markings';
   const paint = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
-  const paving = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  const paving = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
   for (const [builder, material, name] of [[pavements, paving, 'pavements'], [lines, paint, 'road-lines']] as const) {
     const mesh = new THREE.Mesh(builder.build(), material);
     mesh.name = name;

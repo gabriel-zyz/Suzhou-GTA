@@ -1,0 +1,345 @@
+import * as THREE from 'three';
+import type { RoadGraph, Leg } from './roadGraph';
+import type { Terrain } from './terrain';
+import { BUS_STOP_STRIDE } from './types';
+import { VehicleType } from '../vehicles/models';
+import { LEVEL_GAP } from '../vehicles/fleet';
+
+// The steel railings (机非隔离栏) that split the non-motor lane off the main
+// roads' carriageways: white panels with a blue band, standing on concrete
+// feet, open at every junction and at the bus stops. They stop a car nosing
+// into them, but anything hitting them at speed knocks panels flat (and
+// sometimes the next ones with them); fallen panels are put back once the
+// player is well away.
+
+const PANEL = 2.5;
+const HEIGHT = 1.1;
+/** Closing speed (m/s) that knocks a panel over: by a car or bus, or by an e-bike. */
+const KNOCK = { motor: 2.5, ebike: 4.5 };
+/** Share of speed kept per panel knocked down. */
+const KEEP: Record<VehicleType, number> = { [VehicleType.Car]: 0.93, [VehicleType.Ebike]: 0.7, [VehicleType.Bus]: 0.985 };
+const CHUNK = 200;
+const CELL = 10;
+/** Seconds a panel stays down before it may be put back (out of the player's sight). */
+const RESTORE_AFTER = 60;
+const RESTORE_DISTANCE = 150;
+const Standing = 0, Falling = 1, Down = 2;
+
+interface Chunk {
+  panels: THREE.InstancedMesh;
+  posts: THREE.InstancedMesh;
+  dirty: boolean;
+}
+
+/** White frame and bars, a blue band with a reflective diamond pattern, on a transparent ground. */
+function panelTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#f2f3f0';
+  g.fillRect(0, 0, 256, 10);
+  g.fillRect(0, 118, 256, 10);
+  for (let x = 6; x < 256; x += 16) g.fillRect(x, 0, 4, 128);
+  g.fillStyle = '#1f5fae';
+  g.fillRect(0, 16, 256, 20);
+  g.fillStyle = '#f2f3f0';
+  for (let x = 0; x < 256; x += 20) {
+    g.beginPath();
+    g.moveTo(x + 10, 18); g.lineTo(x + 18, 26); g.lineTo(x + 10, 34); g.lineTo(x + 2, 26);
+    g.closePath();
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function postGeometry(): THREE.BufferGeometry {
+  const parts = [
+    { g: new THREE.BoxGeometry(0.07, HEIGHT + 0.04, 0.07).translate(-PANEL / 2, (HEIGHT + 0.04) / 2, 0), c: new THREE.Color('#eef0ec') },
+    { g: new THREE.BoxGeometry(0.4, 0.1, 0.26).translate(-PANEL / 2, 0.05, 0), c: new THREE.Color('#77797a') },
+    { g: new THREE.BoxGeometry(0.09, 0.05, 0.09).translate(-PANEL / 2, HEIGHT + 0.06, 0), c: new THREE.Color('#d8a72a') },
+  ];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  for (const { g, c } of parts) {
+    const ng = g.toNonIndexed();
+    const p = ng.getAttribute('position'), n = ng.getAttribute('normal');
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
+}
+
+export class LaneFences {
+  readonly group = new THREE.Group();
+  /** Per panel: ends (x0, y0, x1, y1) and ground height. */
+  private readonly seg: number[] = [];
+  private readonly z: number[] = [];
+  private readonly state: number[] = [];
+  /** Falling progress 0..1, then seconds down. */
+  private readonly t: number[] = [];
+  /** Fall side (+1 tips to the right of the panel's direction), slide (map metres) and twist. */
+  private readonly fall: number[] = [];
+  private readonly run: number[] = [];
+  private readonly chunkOf: Chunk[] = [];
+  private readonly chunks: Chunk[] = [];
+  private readonly slot: number[] = [];
+  private readonly cells = new Map<string, number[]>();
+  private readonly active = new Set<number>();
+  private readonly m = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly p = new THREE.Vector3();
+  private readonly one = new THREE.Vector3(1, 1, 1);
+
+  /** `busStops`: WorldData.busStops; the railing opens beside each stop so the bus can pull in. */
+  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = []) {
+    this.group.name = 'laneFences';
+    const tmp = [0, 0, 0, 0];
+    // Bus stops by the fenced leg they stand beside.
+    const stopsOn = new Map<number, number[]>();
+    for (let i = 0; i + BUS_STOP_STRIDE - 1 < busStops.length; i += BUS_STOP_STRIDE) {
+      const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
+      const tx = Math.sin(face), ty = -Math.cos(face);
+      graph.forEachNear(x, y, 14, (edge, s, d) => {
+        if (!edge.fence || d > edge.w / 2 + 4) return;
+        graph.point({ edge, dir: 1 }, s, 0, tmp);
+        const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
+        if (dir !== edge.oneway) return;
+        if (!stopsOn.has(edge.id)) stopsOn.set(edge.id, []);
+        stopsOn.get(edge.id)!.push(dir > 0 ? s : edge.line.length - s);
+      });
+    }
+    const pieces: { a: [number, number]; b: [number, number]; z: number; run: number }[] = [];
+    let runId = 0;
+    for (const e of graph.edges) {
+      if (!e.fence || e.elevated || !e.oneway) continue;
+      const leg: Leg = { edge: e, dir: e.oneway };
+      const L = e.line.length;
+      const off = e.w / 2 - e.fence;
+      const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
+      // Open across the junctions, where traffic turns and people cross.
+      const g0 = graph.isJunction(start) ? graph.clearance(start, e, off) + 4 : 0;
+      const g1 = graph.isJunction(end) ? graph.clearance(end, e, off) + 4 : 0;
+      const gaps = (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]).sort((u, v) => u[0] - v[0]);
+      const spans: [number, number][] = [];
+      let from = g0;
+      for (const [a, b] of gaps) {
+        if (a > from) spans.push([from, Math.min(a, L - g1)]);
+        from = Math.max(from, b);
+      }
+      spans.push([from, L - g1]);
+      for (const [s0, s1] of spans) {
+        const len = s1 - s0;
+        if (len < PANEL) continue;
+        const n = Math.floor(len / PANEL), step = len / n;
+        runId++;
+        for (let k = 0; k < n; k++) {
+          graph.point(leg, s0 + k * step, off, tmp);
+          const a: [number, number] = [tmp[0], tmp[1]];
+          graph.point(leg, s0 + (k + 1) * step, off, tmp);
+          const b: [number, number] = [tmp[0], tmp[1]];
+          pieces.push({ a, b, z: terrain.heightAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), run: runId });
+        }
+      }
+    }
+    // Instanced panels and posts, in chunks so distant ones are culled.
+    const counts = new Map<string, number>();
+    const key = (x: number, y: number) => `${Math.floor(x / CHUNK)},${Math.floor(y / CHUNK)}`;
+    for (const pc of pieces) {
+      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2);
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    const panelGeo = new THREE.PlaneGeometry(PANEL - 0.05, HEIGHT - 0.12).translate(0, 0.12 + (HEIGHT - 0.12) / 2, 0);
+    const panelMat = new THREE.MeshStandardMaterial({ map: panelTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 });
+    const postGeo = postGeometry();
+    const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    const chunks = new Map<string, Chunk>();
+    const used = new Map<string, number>();
+    for (const [k, n] of counts) {
+      const panels = new THREE.InstancedMesh(panelGeo, panelMat, n);
+      const posts = new THREE.InstancedMesh(postGeo, postMat, n);
+      for (const mesh of [panels, posts]) {
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+      }
+      const chunk = { panels, posts, dirty: true };
+      chunks.set(k, chunk);
+      this.chunks.push(chunk);
+      used.set(k, 0);
+    }
+    pieces.forEach((pc, i) => {
+      this.seg.push(pc.a[0], pc.a[1], pc.b[0], pc.b[1]);
+      this.z.push(pc.z);
+      this.state.push(Standing);
+      this.t.push(0);
+      this.fall.push(1, 0, 0, 0);
+      this.run.push(pc.run);
+      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2);
+      const chunk = chunks.get(k)!;
+      const slot = used.get(k)!;
+      used.set(k, slot + 1);
+      this.chunkOf.push(chunk);
+      this.slot.push(slot);
+      this.place(i);
+      const x0 = Math.min(pc.a[0], pc.b[0]), x1 = Math.max(pc.a[0], pc.b[0]), y0 = Math.min(pc.a[1], pc.b[1]), y1 = Math.max(pc.a[1], pc.b[1]);
+      for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
+        for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) {
+          const ck = `${cx},${cy}`;
+          if (!this.cells.has(ck)) this.cells.set(ck, []);
+          this.cells.get(ck)!.push(i);
+        }
+      }
+    });
+    for (const c of chunks.values()) {
+      for (const mesh of [c.panels, c.posts]) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+      }
+    }
+    console.info(`[laneFences] ${pieces.length} railing panels in ${chunks.size} chunks`);
+  }
+
+  get count(): number {
+    return this.z.length;
+  }
+
+  /** Writes panel i's matrix: standing, or tipping over about its foot toward its fall side. */
+  private place(i: number): void {
+    const s = this.seg, k = i * 4;
+    const dx = s[k + 2] - s[k], dy = s[k + 3] - s[k + 1];
+    const ang = Math.atan2(dy, dx);
+    let tilt = 0, slide = 0, twist = 0;
+    if (this.state[i] !== Standing) {
+      const f = this.state[i] === Down ? 1 : this.t[i];
+      // Over it goes, with a little bounce as it lands.
+      const ease = f < 0.8 ? (f / 0.8) ** 2 : 1 - Math.sin(((f - 0.8) / 0.2) * Math.PI) * 0.06;
+      tilt = this.fall[i * 4] * (Math.PI / 2 - 0.06) * ease;
+      slide = Math.min(1, f * 1.4);
+      twist = this.fall[i * 4 + 3] * slide;
+    }
+    const mx = (s[k] + s[k + 2]) / 2 + this.fall[i * 4 + 1] * slide, my = (s[k + 1] + s[k + 3]) / 2 + this.fall[i * 4 + 2] * slide;
+    this.e.set(tilt, ang + twist, 0, 'YXZ');
+    this.m.compose(this.p.set(mx, this.z[i] + (tilt ? 0.05 : 0), -my), this.q.setFromEuler(this.e), this.one);
+    const c = this.chunkOf[i];
+    c.panels.setMatrixAt(this.slot[i], this.m);
+    c.posts.setMatrixAt(this.slot[i], this.m);
+    c.dirty = true;
+  }
+
+  private forEachNear(x: number, y: number, r: number, fn: (i: number) => void): void {
+    const seen = new Set<number>();
+    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++) {
+      for (let cy = Math.floor((y - r) / CELL); cy <= Math.floor((y + r) / CELL); cy++) {
+        for (const i of this.cells.get(`${cx},${cy}`) ?? []) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          fn(i);
+        }
+      }
+    }
+  }
+
+  /** Distance from a point to panel i, and the closest point on it. */
+  private closest(i: number, x: number, y: number): [number, number, number] {
+    const s = this.seg, k = i * 4;
+    const ax = s[k], ay = s[k + 1], dx = s[k + 2] - ax, dy = s[k + 3] - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1) : 0;
+    const cx = ax + dx * t, cy = ay + dy * t;
+    return [cx, cy, Math.hypot(x - cx, y - cy)];
+  }
+
+  /** Pushes a circle (map space) with its feet at z out of the standing panels. Mutates pos. */
+  resolveCircle(pos: { x: number; y: number }, radius: number, z = 0): void {
+    this.forEachNear(pos.x, pos.y, radius + 0.1, (i) => {
+      if (this.state[i] !== Standing || Math.abs(this.z[i] - z) > LEVEL_GAP || z > this.z[i] + HEIGHT - 0.2) return;
+      const [cx, cy, d] = this.closest(i, pos.x, pos.y);
+      const r = radius + 0.05;
+      if (d >= r || d < 1e-6) return;
+      pos.x += ((pos.x - cx) / d) * (r - d);
+      pos.y += ((pos.y - cy) / d) * (r - d);
+    });
+  }
+
+  /**
+   * A vehicle of `type` moving at (vx, vy) whose body circle touches panels:
+   * fast enough and they go over. Returns the share of speed it keeps.
+   */
+  strike(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType): number {
+    const sp = Math.hypot(vx, vy);
+    if (sp < (type === VehicleType.Ebike ? KNOCK.ebike : KNOCK.motor)) return 1;
+    let keep = 1;
+    this.forEachNear(pos.x, pos.y, radius + 0.2, (i) => {
+      if (this.state[i] !== Standing || Math.abs(this.z[i] - z) > LEVEL_GAP) return;
+      if (this.closest(i, pos.x, pos.y)[2] > radius + 0.1) return;
+      this.knock(i, vx, vy, sp);
+      keep *= KEEP[type];
+      // Panels are clipped together: a hard hit drags a neighbour down too.
+      if (sp > 7) {
+        for (const j of [i - 1, i + 1]) {
+          if (j >= 0 && j < this.z.length && this.run[j] === this.run[i] && this.state[j] === Standing && Math.random() < 0.55) this.knock(j, vx * 0.6, vy * 0.6, sp * 0.6);
+        }
+      }
+    });
+    return keep;
+  }
+
+  private knock(i: number, vx: number, vy: number, sp: number): void {
+    const s = this.seg, k = i * 4;
+    const dx = s[k + 2] - s[k], dy = s[k + 3] - s[k + 1], l = Math.hypot(dx, dy) || 1;
+    // Right of the panel's direction is (dy, -dx) on the map.
+    const side = Math.sign((vx * dy - vy * dx) / l) || 1;
+    const slide = Math.min(1.6, 0.25 + sp * 0.06) / (sp || 1);
+    this.state[i] = Falling;
+    this.t[i] = 0;
+    this.fall[i * 4] = side;
+    this.fall[i * 4 + 1] = vx * slide;
+    this.fall[i * 4 + 2] = vy * slide;
+    this.fall[i * 4 + 3] = (Math.random() - 0.5) * 0.7;
+    this.active.add(i);
+  }
+
+  /** Animates falling panels and puts back long-fallen ones away from (x, y). */
+  update(dt: number, x: number, y: number): void {
+    for (const i of this.active) {
+      if (this.state[i] === Falling) {
+        this.t[i] = Math.min(1, this.t[i] + dt * 2.6);
+        if (this.t[i] >= 1) { this.state[i] = Down; this.t[i] = 0; }
+        this.place(i);
+      } else if (this.state[i] === Down) {
+        this.t[i] += dt;
+        const k = i * 4;
+        if (this.t[i] > RESTORE_AFTER && Math.hypot(this.seg[k] - x, this.seg[k + 1] - y) > RESTORE_DISTANCE) {
+          this.state[i] = Standing;
+          this.fall[k + 1] = this.fall[k + 2] = this.fall[k + 3] = 0;
+          this.active.delete(i);
+          this.place(i);
+        }
+      }
+    }
+    for (const c of this.chunks) {
+      if (!c.dirty) continue;
+      c.panels.instanceMatrix.needsUpdate = true;
+      c.posts.instanceMatrix.needsUpdate = true;
+      c.dirty = false;
+    }
+  }
+
+  /** How many panels are down right now. */
+  get fallen(): number {
+    let n = 0;
+    for (const s of this.state) if (s !== Standing) n++;
+    return n;
+  }
+}

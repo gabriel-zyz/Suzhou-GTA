@@ -3,7 +3,8 @@
 // them, plausible generic ones elsewhere), street trees and lamps.
 import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, r1 } from './geometry.mjs';
 
-export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4 };
+/** Building styles, mirrored in src/world/types.ts (the last four only in the compact map). */
+export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4, MUSEUM: 5, STATION: 6, GARDEN: 7, PAVILION: 8 };
 /** Front codes per wall: none, faces a street, shopfront. */
 export const FRONT = { NONE: 0, STREET: 1, SHOP: 2 };
 /** Parked vehicle types, mirrored in src/vehicles/models.ts. */
@@ -108,6 +109,39 @@ const PARODY_TRAD = [
   '吴侬软语茶馆', '侬好伐苏州话班', '蟹黄面比金贵', '太湖三白', '园林茶室借景', '算命不准不要钱', '先开窗后喝汤汤包',
   '船娘摇橹', '枫桥夜泊客栈', '钟声客栈',
 ];
+// The two shopping streets each have their own character. 观前街: the old
+// brands, gold and silver shops (银楼), and big-name clothing.
+const GUANQIAN = [
+  // 老字号
+  '踩芝斋', '黄天圆糕团', '盗香村', '叶受喝', '乾生圆', '松鹤搂', '得月漏', '猪鸿兴面馆', '观镇兴面馆', '五芳摘粽子',
+  '张小全剪刀', '累允上国药', '木太山国药', '钱太祥绸布', '亨得离钟表', '新话书店', '古无轩书店', '人民尚场', '王四酒驾',
+  '黄天圆(本店)', '踩芝斋(总店)', '老字号(新开的)', '苏州旅游尚店', '稻香村(不是那个)',
+  // 银楼, 金店
+  '老奉想银楼', '恒富银楼', '周大幅珠宝', '周省省珠宝', '六服珠宝', '老妙黄金', '中国慌金', '金至尊(装)', '谢瑞淋珠宝',
+  '周六不上班珠宝', '潮宏机', '吟楼', '恒孚银楼(恒富)', '金不换金店', '戒不掉珠宝',
+  // 品牌服饰
+  '优衣酷', '炸啦服饰', 'H&N', '李宁可', '安踏实', '耐磕', '阿弟达斯', '太平鸟人', '森码', '美特斯帮会', '真维死',
+  '以纯洁', '波司登山', '海拦之家', '红逗内衣', '雅戈耳', '七匹狠', '劲爸男装', '恒源翔羊毛衫', '鸭鸭乱叫羽绒服',
+  'GAB', '无印两品', '回力不从心', '飞跃不了', '百丽丽', '达芙妮可', '优衣库(不是)', 'UR不UR',
+];
+// 十全街: young, cafés, tea drinks and snacks, and the sillier the better.
+const SHIQUAN = [
+  // coffee
+  '猩巴克咖啡', '睡醒咖啡', '裤迪咖啡', '慢呢咖啡', '提姆不累', '翘翘板咖啡', '站着咖啡', '皮爹咖啡', '%啊拉比卡', '挪娃咖啡',
+  '不幸咖', '加班续命咖啡', '早八人咖啡', '摸鱼咖啡', '社畜充电站', '精神状态咖啡', 'emo咖啡', '躺平美式', '冰美式不加冰',
+  '碧螺春拿铁', '社恐友好咖啡(扫码点单)', 'i人咖啡', '退休才开的咖啡馆',
+  // tea drinks
+  '嘻茶', '奈何的茶', '茶言观色', '霸王别茶', '古名茶饮', '沪上大姨', '茶白道', '差一点点', '输了烧仙草', '蜜雪冰橙',
+  '拧鸡柠檬茶', '3分苦', '一盒糖', '哈哈茶', 'KoKo都行', '没礼奶白', '阿伯手作', '柠檬精手打柠檬茶', '暴揍柠檬茶',
+  '奶奶也泡茶', '我在苏州很想你奶茶', '失恋博物馆奶茶', '评弹奶茶',
+  // snacks and eating out
+  '螺蛳粉臭到隔壁', '淄博烧烤(苏州分舵)', '炸串之王', '脆皮五花肉', '研究僧酸奶', '西少爷肉夹馍(没少爷)', '摇摇棚汉堡',
+  '阿甘锅盔', '臭豆腐不臭', '鸡排哥', '前男友烤肠', '分手快乐面馆', '恋爱脑麻辣烫', '考研上岸酸奶', '胖了算我的甜品店',
+  '热量不存在', '绝望的甜品', '多巴胺饭团', '鸡头米雪糕', '苏式汤面加班版', '老板跑路了', '今天不想上班', '不营业也开门',
+  // bars, shops, things to do
+  '十全小酒馆', '微醺不醉', '喝不醉精酿', 'Bar不得', 'e人小酒馆', '躺平小酒馆', '桂花冬酿酒馆', '猫咪不在店', '鸭咖(真的有鸭)',
+  '发疯文学书店', '小红书同款打卡点', '网红墙(拍照收费)', '汉服租赁(包拍照)', '园林剧本杀', '评弹livehouse', '中古店(很贵)',
+];
 // Real OSM names (as they appear in the data) and their parody.
 const REAL_PARODY = {
   '全家': '全家桶便利', FamilyMart: '全家桶便利', '肯德基': '啃得鸡', '苏州人民商场': '人民尚场', '周大福': '周大幅珠宝',
@@ -138,8 +172,10 @@ export function parodyName(name) {
 const uniq = (list) => [...new Set(list)];
 const TRAD_POOL = uniq([...PARODY_TRAD, ...Array.from({ length: 40 }, (_, i) => generatedName(true, i + 1))]);
 const MODERN_POOL = uniq([...PARODY_MODERN, ...Array.from({ length: 16 }, (_, i) => generatedName(false, i + 1))]);
+/** Shop-name pools for streets with a character of their own (see buildStreetscape's ctx.poolFor). */
+export const STREET_POOLS = { guanqian: uniq(GUANQIAN), shiquan: uniq(SHIQUAN) };
 /** Every generated shop name, to tell them apart from real OSM names in a built world. */
-export const GENERATED_NAMES = new Set([...TRAD_POOL, ...MODERN_POOL, ...Object.values(REAL_PARODY)]);
+export const GENERATED_NAMES = new Set([...TRAD_POOL, ...MODERN_POOL, ...GUANQIAN, ...SHIQUAN, ...Object.values(REAL_PARODY)]);
 /** Old names generated before the parody pools, for telling them apart in data built earlier. */
 const LEGACY_POOLS = [Array.from({ length: 110 }, (_, i) => generatedName(true, i + 1)), Array.from({ length: 90 }, (_, i) => generatedName(false, i + 1))];
 for (const list of LEGACY_POOLS) for (const n of list) GENERATED_NAMES.add(n);
@@ -151,6 +187,18 @@ function generatedStyle(style, seed) {
   }
   if (style === STYLE.COMMERCIAL) return r < 0.5 ? SIGN.DARK : r < 0.8 ? SIGN.WHITE : SIGN.RED;
   return pick([SIGN.RED, SIGN.RED, SIGN.WHITE, SIGN.WHITE, SIGN.BLUE, SIGN.GREEN, SIGN.DARK, SIGN.DARK, SIGN.YELLOW], r);
+}
+
+/** Board colours on the shopping streets: gold shops in red and lacquer, the old brands in lacquer and wood, clothing dark or white; 十全街 is bright. */
+function poolStyle(pool, text, style) {
+  const r = hash01(hashText(text));
+  if (pool === STREET_POOLS.guanqian) {
+    if (/银楼|珠宝|黄金|金店|慌金|金至尊|吟楼|宏机/.test(text)) return r < 0.6 ? SIGN.RED : SIGN.LACQUER;
+    if (GUANQIAN.indexOf(text) < GUANQIAN.indexOf('老奉想银楼')) return r < 0.6 ? SIGN.LACQUER : SIGN.WOOD;
+    return r < 0.55 ? SIGN.DARK : r < 0.85 ? SIGN.WHITE : SIGN.RED;
+  }
+  if (style === STYLE.TRADITIONAL && r < 0.25) return SIGN.WOOD;
+  return pick([SIGN.WHITE, SIGN.YELLOW, SIGN.GREEN, SIGN.DARK, SIGN.BLUE, SIGN.RED, SIGN.WHITE, SIGN.YELLOW], r);
 }
 
 function realStyle(shop, style) {
@@ -273,7 +321,7 @@ export function buildStreetscape(buildings, ctx) {
         if (gap > MAX_FRONT_GAP || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
         const sl = Math.hypot(s.bx - s.ax, s.by - s.ay) || 1;
         if (Math.abs(((s.bx - s.ax) * dx + (s.by - s.ay) * dy) / sl) < 0.7) continue;
-        if (!best || gap < best.gap) best = { gap, k: s.k };
+        if (!best || gap < best.gap) best = { gap, k: s.k, ri: s.ri };
       }
       if (!best) continue;
       // Another building between this wall and the street hides it.
@@ -294,7 +342,7 @@ export function buildStreetscape(buildings, ctx) {
         const t0 = k * slotLen, t1 = (k + 1) * slotLen;
         slots.push({
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k,
+          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri,
         });
       }
     }
@@ -328,9 +376,11 @@ export function buildStreetscape(buildings, ctx) {
     // Chain stores fill the old town's traditional shopfronts too; the
     // pedestrian and historic streets keep more of the local trades.
     const tradShare = traditional ? [0.35, 0.4, 0.55, 0.7, 0.5][s.k] ?? 0.5 : 0.1;
-    const pool = hash01(s.seed * 5 + 9) < tradShare ? TRAD_POOL : MODERN_POOL;
+    // Streets with a character of their own draw (nearly) all their names from their own pool.
+    const own = ctx.poolFor?.(roads[s.ri]);
+    const pool = own && hash01(s.seed * 5 + 11) < 0.92 ? own : hash01(s.seed * 5 + 9) < tradShare ? TRAD_POOL : MODERN_POOL;
     const text = s.real ? s.real.name : pool[Math.floor(hash01(s.seed * 3 + 1) * pool.length)];
-    const style = s.real ? realStyle(s.real, s.style) : generatedStyle(s.style, hashText(text));
+    const style = s.real ? realStyle(s.real, s.style) : pool === own ? poolStyle(own, text, s.style) : generatedStyle(s.style, hashText(text));
     // Board size: height by building type, width from the text length.
     const commercial = s.style === STYLE.COMMERCIAL;
     let height = traditional ? 0.72 : commercial ? 1.1 : 0.9;
@@ -442,7 +492,8 @@ export function buildStreetscape(buildings, ctx) {
   };
   const carSpotClear = (x, y, ri) => !insideBuilding(x, y, null, 1.0) && !inWater(x, y) && !nearOtherRoad(x, y, ri);
   roads.forEach((r, ri) => {
-    if (r.k < 1 || r.k > 2 || r.w < 5.5 || r.b) return;
+    // Not in a fenced-off non-motor lane either.
+    if (r.k < 1 || r.k > 2 || r.w < 5.5 || r.b || r.f) return;
     alongLine(r.p, r.w / 2 - 1.1, 6.5, 1, ri + 300000, (x, y, s, side, dx, dy) => {
       // Parking zones cover ~7% of the kerb; within a zone most bays are taken.
       if (hash01(Math.floor(s / 40) * 7 + side) > 0.07 || hash01(s + 0.25) > 0.6) return;

@@ -48,8 +48,10 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // Out past the skyline, so the distant towers stand on (fogged) ground.
   const margin = 24000;
 
+  // Tessellated: depth interpolated across a few kilometre-wide triangles is too coarse to keep it
+  // under the road surface (13 cm up) when seen from a distance.
   const plane = new THREE.Mesh(
-    new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin),
+    new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin, 128, 128),
     cutByWater(new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1 })),
   );
   plane.rotation.x = -Math.PI / 2;
@@ -66,7 +68,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     addRibbon(surface, r.p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
   }
-  const surfaceMesh = new THREE.Mesh(surface.build(), cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })));
+  // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
+  // whatever the depth precision at long range.
+  const surfaceMesh = new THREE.Mesh(surface.build(), cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })));
   surfaceMesh.name = 'surface';
   surfaceMesh.receiveShadow = true;
   group.add(surfaceMesh);

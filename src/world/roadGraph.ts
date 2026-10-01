@@ -27,6 +27,8 @@ export interface GraphEdge {
   name: number;
   /** Carried on a viaduct (an expressway): no pedestrians or e-bikes, and it passes over whatever is below. */
   elevated: boolean;
+  /** Width of the non-motor lane railed off on the right of travel (0: no lane fence). */
+  fence: number;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -71,13 +73,13 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri));
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0);
         start = i;
       }
     });
   }
 
-  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean): void {
+  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean, fence: number): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
     const n = pts.length / 2;
@@ -98,7 +100,7 @@ export class RoadGraph {
       normals.push(my * scale, -mx * scale);
     }
     const id = this.edges.length;
-    this.edges.push({ id, a, b, line, normals, k, w, oneway, name, elevated });
+    this.edges.push({ id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0 });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);
     for (let i = 0; i + 3 < pts.length && i / 2 < 4096; i += 2) this.grid.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], id * 4096 + i / 2);

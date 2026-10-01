@@ -11,9 +11,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { STYLE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
+import { STREET_POOLS, STYLE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
-import { BoxGrid, closestOnSegment, hash01, pointInRing, r1, unflat } from './lib/geometry.mjs';
+import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
 const OUT = 'public/data/suzhou-mini.json';
@@ -171,6 +171,11 @@ function thin(pts, keep, a, b, tol) {
   if (md > tol) { keep[mi] = true; thin(pts, keep, a, mi, tol); thin(pts, keep, mi, b, tol); }
 }
 const allInPatch = (p) => { for (let i = 0; i < p.length; i += 2) if (!patchAt(p[i], p[i + 1])) return false; return true; };
+const ringCentre = (p) => {
+  let x = 0, y = 0;
+  for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
+  return [(x * 2) / p.length, (y * 2) / p.length];
+};
 
 // ---------- new bounds and a 1 m occupancy raster ----------
 
@@ -368,6 +373,17 @@ for (const r of kept) {
 }
 log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
 
+// Iron railings split the non-motor lane off the kerb side of the main roads'
+// carriageways (f: its width). Not on bridges or down in the 乐桥 dip.
+const FENCED = new Set(['人民路', '干将东路', '干将西路', '竹辉路']);
+let fenced = 0;
+for (const r of kept) {
+  if (!FENCED.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 1 || r.w < 8.4) continue;
+  r.f = r.w >= 9.9 ? 2.6 : 2.3;
+  fenced++;
+}
+log(`[mini] lane fences on ${fenced} carriageway ways`);
+
 
 const boundary = warpFlat(moatRing.flat(), true, 5, 0.5);
 const boundaryRing = unflat(boundary);
@@ -397,26 +413,39 @@ for (const P of W.patches) {
 
 // Bus stops go in before the buildings, so the pavement is kept clear for them.
 // A shelter stands on the pavement right by the kerb: it may not touch any
-// carriageway, canal or landmark, but it may stand closer to the road than a house.
+// carriageway, canal, garden or landmark building, but it may stand closer to the road than a house.
 const hard = new Raster(bounds, 1);
 for (const r of kept) hard.strokeLine(r.p, r.w / 2 + 0.25);
 for (const w of waterPolys) hard.fill([w.p, ...(w.hl ?? [])], 1, 0.8);
-for (const P of W.patches) {
-  const hx = P.half[0] * P.k, hy = P.half[1] * P.k;
-  hard.fill([[P.nc[0] - hx, P.nc[1] - hy, P.nc[0] + hx, P.nc[1] - hy, P.nc[0] + hx, P.nc[1] + hy, P.nc[0] - hx, P.nc[1] + hy]]);
+for (const g of green) if (g.k === 1) hard.fill([g.p, ...(g.hl ?? [])], 1, 0.5);
+for (const b of core.buildings) {
+  const c = ringCentre(b.p), P = patchAt(c[0], c[1]);
+  if (!P) continue;
+  const ring = [];
+  for (let k = 0; k < b.p.length; k += 2) ring.push(...inPatchMap(P, b.p[k], b.p[k + 1]));
+  hard.fill([ring], 1, 0.5);
+}
+for (let i = 0; i + 6 < core.infill.length; i += 7) {
+  const [cx, cy, ang, hl, hw] = core.infill.slice(i, i + 5), P = patchAt(cx, cy);
+  if (!P) continue;
+  const [x, y] = inPatchMap(P, cx, cy), c = Math.cos(ang), s = Math.sin(ang);
+  hard.fill([[[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].flatMap(([u, v]) => [x + (u * c - v * s) * P.k, y + (u * s + v * c) * P.k])], 1, 0.5);
 }
 const stopList = placeBusStops(kept.filter((r) => !r.u), {
-  names, pois, spacing: 260, inTown: inTownNew,
+  names, pois, spacing: 260, inTown: inTownNew, allRoads: kept,
   isClear: (ring) => !hard.hits([ring]),
 });
+if (stopList.missing.length) log(`[mini] real bus stops not placed: ${stopList.missing.join(' ')}`);
 for (const st of stopList) occ.fill([st.ring], 1, 0.5);
 const nameIndex = (str) => {
   let i = names.indexOf(str);
   if (i < 0) { i = names.length; names.push(str); }
   return i;
 };
-const busStops = stopList.flatMap((st) => [r1(st.x), r1(st.y), Math.round(st.face * 1000) / 1000, nameIndex(st.name)]);
-log(`[mini] bus stops ${stopList.length}: ${[...new Set(stopList.map((st) => st.name))].slice(0, 30).join(' ')}`);
+const busStops = stopList.flatMap((st) => [
+  r1(st.x), r1(st.y), Math.round(st.face * 1000) / 1000, nameIndex(st.name), st.sub ? nameIndex(st.sub) : -1, st.routes.length ? nameIndex(st.routes.join(' ')) : -1,
+]);
+log(`[mini] bus stops ${stopList.length} (${stopList.filter((st) => st.real).length} real): ${stopList.map((st) => st.name + (st.real ? '*' : '')).join(' ')}`);
 
 const rigid = (x, y, c, cn, th) => {
   const co = Math.cos(th), si = Math.sin(th), dx = x - c[0], dy = y - c[1];
@@ -426,11 +455,6 @@ const moveFlat = (p, c, cn, th) => {
   const out = [];
   for (let i = 0; i < p.length; i += 2) { const [x, y] = rigid(p[i], p[i + 1], c, cn, th); out.push(r1(x), r1(y)); }
   return out;
-};
-const ringCentre = (p) => {
-  let x = 0, y = 0;
-  for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
-  return [(x * 2) / p.length, (y * 2) / p.length];
 };
 
 /** Kept OSM buildings as output records, plus rings for the streetscape. */
@@ -597,6 +621,200 @@ for (let gx = bounds.minX + SPACING / 2; gx < bounds.maxX; gx += SPACING)
   }
 log(`[mini] infill houses ${infilled}`);
 
+// ---------- landmarks: the museum, the station, garden halls, temple halls ----------
+
+const polyArea = (p) => Math.abs(signedArea(unflat(p)));
+// The walled gardens: the named classical gardens (OSM leisure=garden) inside the town.
+const gardens = green
+  .filter((g) => g.k === 1 && g.n != null && polyArea(g.p) >= 700 && inTownNew(...ringCentre(g.p)))
+  .map((g) => ({ name: nameOf(g.n), n: g.n, ring: signedArea(unflat(g.p)) > 0 ? unflat(g.p) : unflat(g.p).reverse() }));
+const gardenAt = (x, y) => gardens.find((G) => pointInRing([x, y], G.ring)) ?? null;
+// Garden grounds are open and green: no generated houses in them, and no paved areas over them.
+for (let i = outHouses.length - 1; i >= 0; i--) if (gardenAt(outHouses[i][0], outHouses[i][1])) outHouses.splice(i, 1);
+for (let i = plazas.length - 1; i >= 0; i--) if (gardenAt(...ringCentre(plazas[i].p))) plazas.splice(i, 1);
+
+// Suzhou Museum (I. M. Pei, 2006): its named parts mark out the compound, and
+// everything in it except the neighbouring gardens' halls gets the museum's
+// white walls and grey geometric roofs.
+const MUSEUM_PARTS = new Set(['宋画斋', '中央大厅', '主入口', '西廊', '东廊', '莲花池', '贵宾厅', '西门', '东门']);
+const museumPoi = pois.find((p) => nameOf(p.n) === '苏州博物馆');
+let museumBox = null;
+for (const b of outBuildings) {
+  if (!museumPoi || !MUSEUM_PARTS.has(nameOf(b.n))) continue;
+  const [cx, cy] = ringCentre(b.p);
+  if (Math.hypot(cx - museumPoi.x, cy - museumPoi.y) > 90) continue;
+  museumBox ??= [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < b.p.length; i += 2) {
+    museumBox[0] = Math.min(museumBox[0], b.p[i] - 6); museumBox[1] = Math.min(museumBox[1], b.p[i + 1] - 6);
+    museumBox[2] = Math.max(museumBox[2], b.p[i] + 6); museumBox[3] = Math.max(museumBox[3], b.p[i + 1] + 6);
+  }
+}
+const roofBox = (b, kind) => {
+  // A pitched roof over the oriented box, if the footprint fills most of it.
+  const o = orientedBox(unflat(b.p));
+  if (polyArea(b.p) / (4 * o.hl * o.hw) < 0.75) return undefined;
+  return [r1(o.cx), r1(o.cy), Math.round(o.ang * 1000) / 1000, r2(o.hl), r2(o.hw), kind];
+};
+const landmarkCounts = { museum: 0, station: 0, hall: 0, pavilion: 0, temple: 0 };
+for (const b of outBuildings) {
+  const name = nameOf(b.n);
+  const [cx, cy] = ringCentre(b.p);
+  const G = gardenAt(cx, cy);
+  if (museumBox && !G && cx > museumBox[0] && cx < museumBox[2] && cy > museumBox[1] && cy < museumBox[3]) {
+    b.s = STYLE.MUSEUM;
+    // Low white galleries round the courtyards; the entrance hall rises above them.
+    b.h = name === '中央大厅' ? 9 : Math.min(Math.max(b.h, 4.5), 7.5);
+    b.g ??= roofBox(b, 1);
+    if (b.g) b.g[5] = 1;
+    landmarkCounts.museum++;
+  } else if (name === STATION) {
+    b.s = STYLE.STATION;
+    landmarkCounts.station++;
+  } else if ((name === '大成殿' && Math.hypot(cx - (pois.find((p) => nameOf(p.n) === '苏州文庙')?.x ?? 1e9), cy - (pois.find((p) => nameOf(p.n) === '苏州文庙')?.y ?? 1e9)) < 90) || name === '三清殿') {
+    // The great halls of 文庙 and 玄妙观: double-eaved hip roofs (重檐).
+    b.s = STYLE.TEMPLE;
+    b.h = Math.max(b.h, 7.5);
+    b.g ??= roofBox(b, 2);
+    if (b.g) b.g[5] = 2;
+    landmarkCounts.temple++;
+  } else if (G && (b.s === STYLE.MODERN || b.s === STYLE.COMMERCIAL)) {
+    // Height data puts a few tall blocks inside the gardens; they are garden halls, two storeys at most.
+    b.s = STYLE.GARDEN;
+    b.h = Math.min(b.h, 6.8);
+    b.g = roofBox(b, 3) ?? b.g;
+    if (b.g) b.g[5] = 3;
+    landmarkCounts.hall++;
+  } else if (G && b.s === STYLE.TRADITIONAL) {
+    if (name.endsWith('亭') || (!name && polyArea(b.p) < 20)) {
+      b.s = STYLE.PAVILION;
+      landmarkCounts.pavilion++;
+    } else {
+      // Garden halls: lattice doors and hip-and-gable roofs with upswept corners (歇山, 飞檐).
+      b.s = STYLE.GARDEN;
+      b.g ??= roofBox(b, 3);
+      if (b.g) b.g[5] = 3;
+      landmarkCounts.hall++;
+    }
+  } else if (name === '尊经阁') {
+    b.s = STYLE.TEMPLE;
+    if (b.g) b.g[5] = 3;
+  }
+}
+log(`[mini] landmarks ${JSON.stringify(landmarkCounts)}${museumBox ? `, museum ${museumBox.map(Math.round).join(',')}` : ''}`);
+
+// ---------- garden walls ----------
+// Each walled garden gets whitewashed walls along its outline wherever no
+// building stands on it (the halls make up the rest of the enclosure), open
+// only where a street or path crosses the outline. Those openings are gates:
+// people walk through, vehicles can't. The one nearest a street is the main
+// gate, with a gatehouse and the garden's name.
+const bld = new Raster(bounds, 0.5);
+for (const b of outBuildings) bld.fill([b.p], 1, 0.3);
+for (const [cx, cy, ang, hl, hw] of outHouses) bld.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.3);
+const segHit = (ax, ay, bx, by, cx, cy, dx, dy) => {
+  const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+  if (Math.abs(d) < 1e-9) return -1;
+  const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+};
+const drivable = kept.filter((r) => r.k <= 3);
+const wallPts = new BoxGrid(10);
+const gardenWalls = [];
+const gardenGates = [];
+const WALL_STEP = 0.5;
+for (const G of gardens) {
+  const ring = G.ring, n = ring.length;
+  const cum = [0];
+  for (let i = 0; i < n; i++) cum.push(cum[i] + Math.hypot(ring[(i + 1) % n][0] - ring[i][0], ring[(i + 1) % n][1] - ring[i][1]));
+  const perimeter = cum[n];
+  const at = (s) => {
+    s = ((s % perimeter) + perimeter) % perimeter;
+    let i = 0;
+    while (i < n - 1 && cum[i + 1] < s) i++;
+    const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n];
+    const L = cum[i + 1] - cum[i] || 1, t = (s - cum[i]) / L;
+    return [ax + (bx - ax) * t, ay + (by - ay) * t, Math.atan2(by - ay, bx - ax)];
+  };
+  // Openings where streets and paths cross the outline.
+  const gaps = [];
+  for (const r of kept) {
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      for (let i = 0; i < n; i++) {
+        const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n];
+        const t = segHit(ax, ay, bx, by, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3]);
+        if (t < 0) continue;
+        const s = cum[i] + t * (cum[i + 1] - cum[i]);
+        gaps.push([s - r.w / 2 - 0.5, s + r.w / 2 + 0.5]);
+      }
+    }
+  }
+  // Score each opening by how near a street it opens onto; with none, open the outline where it comes nearest a street.
+  const streetDist = (x, y) => {
+    let d = Infinity;
+    for (const r of drivable) for (let j = 0; j + 3 < r.p.length; j += 2) {
+      if (Math.abs(r.p[j] - x) > 80 && Math.abs(r.p[j + 2] - x) > 80) continue;
+      if (gardenAt((r.p[j] + r.p[j + 2]) / 2, (r.p[j + 1] + r.p[j + 3]) / 2) === G) continue;
+      d = Math.min(d, closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2]);
+    }
+    return d;
+  };
+  if (!gaps.length) {
+    let best = 0, bd = Infinity;
+    for (let s = 0; s < perimeter; s += 2) {
+      const [x, y] = at(s);
+      if (bld.get(x, y)) continue;
+      const d = streetDist(x, y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    gaps.push([best - 1.3, best + 1.3]);
+  }
+  gaps.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const g of gaps) {
+    const last = merged[merged.length - 1];
+    if (last && g[0] <= last[1] + 3) last[1] = Math.max(last[1], g[1]);
+    else merged.push(g.slice());
+  }
+  let main = null, md = Infinity;
+  for (const g of merged) {
+    const [x, y] = at((g[0] + g[1]) / 2);
+    const d = streetDist(x, y);
+    if (d < md) { md = d; main = g; }
+  }
+  if (main && main[1] - main[0] < 2.6) { const m = (main[0] + main[1]) / 2; main[0] = m - 1.3; main[1] = m + 1.3; }
+  const inGap = (s) => merged.some((g) => s >= g[0] && s <= g[1]) || merged.some((g) => s + perimeter >= g[0] && s + perimeter <= g[1]) || merged.some((g) => s - perimeter >= g[0] && s - perimeter <= g[1]);
+  for (const g of merged) {
+    const [x, y, ang] = at((g[0] + g[1]) / 2);
+    gardenGates.push(r1(x), r1(y), Math.round(ang * 1000) / 1000, r1(g[1] - g[0]), g === main ? 1 : 0, G.n);
+  }
+  // The wall itself: runs of samples clear of buildings, water, gates and walls already built.
+  let run = [];
+  const flush = () => {
+    if (run.length >= 4) {
+      const pts = run.map((p) => [p[0], p[1]]);
+      const keep = pts.map((_, i) => i === 0 || i === pts.length - 1);
+      thin(pts, keep, 0, pts.length - 1, 0.05);
+      const out = [];
+      pts.forEach((p, i) => { if (keep[i]) out.push(r1(p[0]), r1(p[1])); });
+      if (out.length >= 4) gardenWalls.push(out);
+    }
+    run = [];
+  };
+  // Start at an opening (or anywhere), so a run never wraps past the start.
+  const s0 = merged.length ? merged[0][1] : 0;
+  for (let k = 0; k <= Math.ceil(perimeter / WALL_STEP); k++) {
+    const s = s0 + Math.min(k * WALL_STEP, perimeter);
+    const [x, y] = at(s);
+    let dup = false;
+    for (const q of wallPts.near(x, y, 0.8)) if (Math.hypot(q[0] - x, q[1] - y) < 0.8 && q[2] !== G) { dup = true; break; }
+    if (inGap(s % perimeter) || bld.get(x, y) || wet.get(x, y) || dup) { flush(); continue; }
+    run.push([x, y]);
+    wallPts.add(x, y, x, y, [x, y, G]);
+  }
+  flush();
+}
+log(`[mini] garden walls: ${gardens.length} gardens, ${gardenWalls.length} runs (${Math.round(gardenWalls.reduce((s, p) => { for (let i = 0; i + 3 < p.length; i += 2) s += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return s; }, 0))} m), ${gardenGates.length / 6} gates`);
+
 // ---------- streetscape ----------
 
 const ccw = (p) => {
@@ -628,6 +846,8 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   green: green.map((g) => ({ ring: unflat(g.p), k: g.k })),
   rawElements: shops,
   project: (el) => [el.x, el.y],
+  // 观前街 and 十全街 have shops of their own kind.
+  poolFor: (r) => (nameOf(r.n) === '观前街' ? STREET_POOLS.guanqian : nameOf(r.n) === '十全街' ? STREET_POOLS.shiquan : null),
   // Nearly every street-facing ground floor is a shop.
   shopChance: {
     [STYLE.TRADITIONAL]: [0.95, 0.95, 0.7, 1, 0],
@@ -646,6 +866,17 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   street.trees = filter(street.trees, 3);
   street.lamps = filter(street.lamps, 3);
   street.vehicles = filter(street.vehicles, 5);
+  // Nor in a garden wall.
+  const walls = new Raster(bounds, 0.5);
+  for (const w of gardenWalls) walls.strokeLine(w, 1);
+  const offWalls = (arr, stride) => {
+    const out = [];
+    for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!walls.get(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride));
+    return out;
+  };
+  street.trees = offWalls(street.trees, 3);
+  street.lamps = offWalls(street.lamps, 3);
+  street.vehicles = offWalls(street.vehicles, 5);
 }
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
 
@@ -729,6 +960,8 @@ const world = {
   lamps: street.lamps,
   vehicles: street.vehicles,
   busStops,
+  gardenWalls,
+  gardenGates,
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);

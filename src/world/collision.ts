@@ -1,4 +1,5 @@
-import { RoadClass, type WorldData } from './types';
+import { BUS_STOP_STRIDE, RoadClass, type WorldData } from './types';
+import { GARDEN_WALL_HEIGHT, MOON_PASS, isMoonGate } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 
@@ -31,6 +32,8 @@ export class WallCollider {
   private readonly bottoms: number[] = [];
   /** The edge of the town: stops people and vehicles at any height, but the camera sees across it. */
   private readonly fence = new SegmentGrid(32);
+  /** Garden gates: stop vehicles (and traffic routing), let people through. */
+  private readonly gates = new SegmentGrid(16);
 
   constructor(world: WorldData, terrain: Terrain) {
     for (const b of world.buildings) {
@@ -44,7 +47,7 @@ export class WallCollider {
     }
     // Bus shelters: the back wall and the two ends (the front is open).
     const stops = world.busStops ?? [];
-    for (let i = 0; i + 3 < stops.length; i += 4) {
+    for (let i = 0; i + BUS_STOP_STRIDE - 1 < stops.length; i += BUS_STOP_STRIDE) {
       const [x, y, face] = stops.slice(i, i + 3);
       const fx = Math.cos(face), fy = Math.sin(face), ax = -fy, ay = fx;
       const corner = (u: number, v: number): [number, number] => [x + ax * u + fx * v, y + ay * u + fy * v];
@@ -52,6 +55,20 @@ export class WallCollider {
       this.grid.add(b0[0], b0[1], b1[0], b1[1], 2.6);
       this.grid.add(b0[0], b0[1], f0[0], f0[1], 2.6);
       this.grid.add(b1[0], b1[1], f1[0], f1[1], 2.6);
+    }
+    for (const w of world.gardenWalls ?? []) {
+      for (let i = 0; i + 3 < w.length; i += 2) this.grid.add(w[i], w[i + 1], w[i + 2], w[i + 3], GARDEN_WALL_HEIGHT);
+    }
+    const gates = world.gardenGates ?? [];
+    for (let i = 0; i + 5 < gates.length; i += 6) {
+      const [x, y, ang, width, main] = gates.slice(i, i + 5);
+      const ux = (Math.cos(ang) * width) / 2, uy = (Math.sin(ang) * width) / 2;
+      this.gates.add(x - ux, y - uy, x + ux, y + uy, 3);
+      // A moon gate's wall closes the opening except for the round doorway.
+      if (isMoonGate(width, main === 1)) {
+        const k = MOON_PASS / (width / 2);
+        for (const s of [-1, 1]) this.grid.add(x + s * ux, y + s * uy, x + s * ux * k, y + s * uy * k, GARDEN_WALL_HEIGHT);
+      }
     }
     this.addCanalBanks(terrain);
     this.addViaducts(terrain);
@@ -174,8 +191,8 @@ export class WallCollider {
     }
   }
 
-  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`. Mutates pos. */
-  resolveCircle(pos: { x: number; y: number }, radius: number, y = 0): void {
+  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`; `vehicle` also meets the garden gates. Mutates pos. */
+  resolveCircle(pos: { x: number; y: number }, radius: number, y = 0, vehicle = false): void {
     for (let pass = 0; pass < 2; pass++) {
       const push = (i: number, s: number[]) => {
         const [cx, cy, d] = closestOnSegment(pos.x, pos.y, s, i);
@@ -192,14 +209,16 @@ export class WallCollider {
         if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY) push(i, s);
       });
       this.fence.forEachNear(x0, y0, x1, y1, push);
+      if (vehicle) this.gates.forEachNear(x0, y0, x1, y1, push);
     }
   }
 
   /**
    * Fraction (0..1) along the ray from (ax, ay, ah) to (bx, by, bh) at which
    * it first passes through a wall taller than the ray. Returns 1 if clear.
+   * `vehicles`: the garden gates count as walls (for routing traffic).
    */
-  raycast(ax: number, ay: number, ah: number, bx: number, by: number, bh: number): number {
+  raycast(ax: number, ay: number, ah: number, bx: number, by: number, bh: number, vehicles = false): number {
     let best = 1;
     const rx = bx - ax, ry = by - ay;
     const test = (i: number, s: number[], bottom: number) => {
@@ -216,6 +235,7 @@ export class WallCollider {
     const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), x1 = Math.max(ax, bx), y1 = Math.max(ay, by);
     this.grid.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     this.raised.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, this.bottoms[i / 5]));
+    if (vehicles) this.gates.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     return best;
   }
 }

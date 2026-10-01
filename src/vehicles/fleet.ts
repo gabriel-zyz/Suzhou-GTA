@@ -11,6 +11,7 @@ const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
   [VehicleType.Car]: [0.92, 2.25],
   [VehicleType.Ebike]: [0.22, 0.85],
+  [VehicleType.Bus]: [1.25, 6.0],
 };
 
 /** Two things this far apart in height are on different levels (a viaduct and the street under it). */
