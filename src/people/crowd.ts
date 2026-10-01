@@ -556,7 +556,7 @@ export class Crowd {
           sx += uy * side * push;
           sy += -ux * side * push;
         };
-        if (!player.vehicle && Math.abs(player.z - p.z) < LEVEL_GAP) avoid(player.x, player.y, 2.8);
+        if (!player.vehicle && !player.riding && Math.abs(player.z - p.z) < LEVEL_GAP) avoid(player.x, player.y, 2.8);
         this.traffic.forEachNear(p.x, p.y, 7, (vx, vy, heading, hw, hl, vs) => {
           // Nearest point of the vehicle's footprint.
           const fx = Math.sin(heading), fy = -Math.cos(heading);
@@ -590,7 +590,7 @@ export class Crowd {
     this.walls.resolveCircle(pos, RADIUS, p.z);
     this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined, p.z);
     this.traffic.resolveCircle(pos, RADIUS, false, p.z);
-    if (!player.vehicle && Math.abs(player.z - p.z) < LEVEL_GAP) {
+    if (!player.vehicle && !player.riding && Math.abs(player.z - p.z) < LEVEL_GAP) {
       // The player shoulders people aside.
       const ox = pos.x - player.x, oy = pos.y - player.y, od = Math.hypot(ox, oy);
       if (od < RADIUS + 0.35 && od > 1e-4) {

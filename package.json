@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "data:fetch": "node scripts/fetch-osm.mjs",
     "data:build": "node scripts/build-world.mjs",
-    "data": "npm run data:fetch && npm run data:build",
+    "data:mini": "node scripts/build-mini.mjs",
+    "data": "npm run data:fetch && npm run data:build && npm run data:mini",
     "data:cmab": "node scripts/extract-cmab.mjs"
   },
   "dependencies": {

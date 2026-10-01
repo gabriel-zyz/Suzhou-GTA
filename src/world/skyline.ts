@@ -9,12 +9,16 @@ import type { WorldData } from './types';
 // like the infill houses, since the map data stops at the moat. All of it
 // is far past the city fog, so it fades with its own, lighter haze.
 
-/** Local metres (x east, y north) of a lat/lon, projected as scripts/build-world.mjs does. */
+/**
+ * Local metres (x east, y north) of a lat/lon, projected as scripts/build-world.mjs
+ * does. On a shrunken map the surroundings shrink with it.
+ */
 function projector(world: WorldData): (lat: number, lon: number) => [number, number] {
   const { lat: lat0, lon: lon0 } = world.meta.origin;
   const phi = (lat0 * Math.PI) / 180;
-  const mLat = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi);
-  const mLon = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
+  const k = world.meta.scale ?? 1;
+  const mLat = (111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi)) * k;
+  const mLon = (111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi)) * k;
   return (lat, lon) => [(lon - lon0) * mLon, (lat - lat0) * mLat];
 }
 
@@ -176,6 +180,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color): THREE.Group {
   group.name = 'skyline';
   const project = projector(world);
   const { minX, minY, maxX, maxY } = world.bounds;
+  const k = world.meta.scale ?? 1;
   const outside = (x: number, y: number, margin: number) => x < minX - margin || x > maxX + margin || y < minY - margin || y > maxY + margin;
   const lat0 = world.meta.origin.lat, lon0 = world.meta.origin.lon;
   const [kx] = project(lat0, lon0 + 1), [, ky] = project(lat0 + 1, lon0);
@@ -210,7 +215,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color): THREE.Group {
     const dx = x - gate[0], dy = y - gate[1];
     const toTown = Math.atan2(-gate[1], -gate[0]);
     const off = Math.atan2(Math.sin(Math.atan2(dy, dx) - toTown), Math.cos(Math.atan2(dy, dx) - toTown));
-    return Math.abs(off) < 0.3 && Math.hypot(dx, dy) < 3500;
+    return Math.abs(off) < 0.3 && Math.hypot(dx, dy) < 3500 * k;
   };
   const free = (x: number, y: number, r: number) =>
     outside(x, y, 250 + r) && !inLake(x, y, r + 40) && !gateView(x, y) && towers.every((t) => Math.hypot(t.x - x, t.y - y) > r + Math.max(t.w, t.d) / 2 + 6);
@@ -219,7 +224,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color): THREE.Group {
     towers.push({ x, y, w, d, h, ang, color: palette[Math.floor(rand() * palette.length)] });
   };
   // The business districts on both shores of Jinji Lake.
-  for (const [cx, cy, n, lo, hi, spread] of [[gate[0] - 350, gate[1] - 150, 34, 90, 230, 650], [ifs[0] + 250, ifs[1] - 400, 26, 80, 210, 700]] as const) {
+  for (const [cx, cy, n, lo, hi, spread] of [[gate[0] - 350 * k, gate[1] - 150 * k, 34, 90, 230, 650 * k], [ifs[0] + 250 * k, ifs[1] - 400 * k, 26, 80, 210, 700 * k]] as const) {
     for (let i = 0; i < n * 3 && i < 400; i++) {
       const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * spread;
       const h = lo + (hi - lo) * rand() ** 1.6;
@@ -228,10 +233,10 @@ export function buildSkyline(world: WorldData, haze: THREE.Color): THREE.Group {
     }
   }
   // Residential estates (小区) of 18–33 storey slabs all round the old town.
-  const reach = 8500;
+  const reach = 8500 * k;
   for (let e = 0; e < 190; e++) {
     const a = rand() * Math.PI * 2;
-    const r = 3000 + rand() ** 1.4 * (reach - 3000);
+    const r = 3000 * k + rand() ** 1.4 * (reach - 3000 * k);
     const cx = Math.cos(a) * r, cy = Math.sin(a) * r;
     if (!outside(cx, cy, 350)) continue;
     const cols = 2 + Math.floor(rand() * 4), rows = 2 + Math.floor(rand() * 3);

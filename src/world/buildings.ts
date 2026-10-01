@@ -26,6 +26,14 @@ const COLOR = {
   pagodaBase: new THREE.Color('#8f8a80'),
   spire: new THREE.Color('#5c4b30'),
   plinth: new THREE.Color('#8e8a80'),
+  museumWall: new THREE.Color('#f3f2ee'),
+  museumTrim: new THREE.Color('#4a4e54'),
+  museumRoof: new THREE.Color('#3d4146'),
+  museumEdge: new THREE.Color('#8a8f95'),
+  glass: new THREE.Color('#9fb6c2'),
+  stationRoof: new THREE.Color('#8e959b'),
+  column: new THREE.Color('#4a2a20'),
+  ceiling: new THREE.Color('#3a2c22'),
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -46,6 +54,8 @@ function wallKind(style: number, front: number, long: boolean): number {
     case BuildingStyle.Temple:
       // Halls show their lattice doors on the long sides.
       return front || long ? Facade.TempleFront : Facade.TempleSide;
+    case BuildingStyle.Garden:
+      return front || long ? Facade.GardenFront : Facade.TradSide;
     default:
       return Facade.None;
   }
@@ -160,12 +170,33 @@ function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number): void 
   }
 }
 
-/** Gable (硬山) or hip (庑殿) roof over the building's oriented bounding box. */
+/** A swept-up eave corner (飞檐): a dark horn rising out from the corner at (u, v, y), signs su/sv pointing outward. */
+function addFlick(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, u: number, v: number, su: number, sv: number, y: number, size: number): void {
+  const tip = P(su * (u + 0.55 * size), sv * (v + 0.45 * size), y + 0.75 * size);
+  const a = P(su * u, sv * v, y), b = P(su * (u - 0.7 * size), sv * v, y + 0.04), c = P(su * u, sv * (v - 0.7 * size), y + 0.04);
+  builder.tri(a, b, tip, COLOR.ridge, UP);
+  builder.tri(a, c, tip, COLOR.ridge, UP);
+}
+
+/** Thin dark ridge (戗脊) from a to b, raised a little off the slope. */
+function addHipLine(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, w = 0.1): void {
+  const d = b.clone().sub(a);
+  const side = new THREE.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(w);
+  const lift = new THREE.Vector3(0, 0.12, 0);
+  builder.quad(a.clone().sub(side).add(lift), b.clone().sub(side).add(lift), b.clone().add(side).add(lift), a.clone().add(side).add(lift), COLOR.ridge, UP);
+}
+
+/**
+ * Pitched roof over the building's oriented bounding box: gable (硬山), hip
+ * (庑殿), double-eaved hip (重檐) with a skirt roof round the walls lower down,
+ * or hip-and-gable (歇山) with its corners swept up, as on the garden halls.
+ */
 function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number): void {
   const [cx, cy, ang, hl, hw, kind] = g;
-  const overhang = kind === RoofKind.Hip ? 0.9 : 0.5;
+  const hipLike = kind !== RoofKind.Gable;
+  const overhang = hipLike ? 0.9 : 0.5;
   const L = hl + overhang, W = hw + overhang;
-  const rise = kind === RoofKind.Hip ? Math.min(hw * 0.62, 7) : Math.min(hw * 0.58, 3.8);
+  const rise = hipLike ? Math.min(hw * 0.62, 7) : Math.min(hw * 0.58, 3.8);
   const slope = rise / W;
   // Eaves drop below the wall top so the slope meets the walls exactly.
   const eaveY = base - slope * overhang;
@@ -190,15 +221,59 @@ function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>,
     builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), wall, axisU, { kind: gableKind, seed, uv: gUv });
     builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), wall, axisU.clone().negate(), { kind: gableKind, seed, uv: gUv });
     addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV);
-  } else {
-    const r = Math.max(L - W, 0);
-    const sideUv: [number, number][] = [[-L / bay, 0], [L / bay, 0], [r / bay, slant], [-r / bay, slant]];
-    const endUv: [number, number][] = [[-W / bay, 0], [W / bay, 0], [0, slant]];
-    builder.quad(P(-L, W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), P(-r, 0, ridgeY), tint, upV, roof(sideUv));
-    builder.quad(P(-L, -W, eaveY), P(L, -W, eaveY), P(r, 0, ridgeY), P(-r, 0, ridgeY), tint, downV, roof(sideUv));
-    builder.tri(P(L, -W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), tint, axisU.clone().add(UP), roof(endUv));
-    builder.tri(P(-L, -W, eaveY), P(-L, W, eaveY), P(-r, 0, ridgeY), tint, axisU.clone().negate().add(UP), roof(endUv));
-    addRidge(builder, P, r + 0.3, ridgeY - 0.05, axisV);
+    return;
+  }
+  if (kind === RoofKind.HipGable) {
+    // The hips stop halfway up at a vertical gable (山花) set back from the ends.
+    // `half`: how far the gable stands in from the end, which is also how far up the slope the hips reach.
+    const gx = Math.max(L - W * 0.5, L * 0.35), half = L - gx, midY = eaveY + (rise * half) / W;
+    for (const sv of [1, -1]) {
+      const facing = sv > 0 ? upV : downV;
+      builder.quad(P(-L, sv * W, eaveY), P(L, sv * W, eaveY), P(gx, sv * (W - half), midY), P(-gx, sv * (W - half), midY), tint, facing,
+        roof([[-L / bay, 0], [L / bay, 0], [gx / bay, slant / 2], [-gx / bay, slant / 2]]));
+      builder.quad(P(-gx, sv * (W - half), midY), P(gx, sv * (W - half), midY), P(gx, 0, ridgeY), P(-gx, 0, ridgeY), tint, facing,
+        roof([[-gx / bay, slant / 2], [gx / bay, slant / 2], [gx / bay, slant], [-gx / bay, slant]]));
+    }
+    for (const su of [1, -1]) {
+      const out = su > 0 ? axisU : axisU.clone().negate();
+      builder.quad(P(su * L, -W, eaveY), P(su * L, W, eaveY), P(su * gx, W - half, midY), P(su * gx, -(W - half), midY), tint, out.clone().add(UP),
+        roof([[-W / bay, 0], [W / bay, 0], [(W - half) / bay, slant / 2], [-(W - half) / bay, slant / 2]]));
+      const gBay = FACADE_LAYOUT[Facade.TradSide].bay;
+      builder.tri(P(su * gx, -(W - half), midY), P(su * gx, W - half, midY), P(su * gx, 0, ridgeY), wall, out,
+        { kind: Facade.TradSide, seed, uv: [[0, midY], [(2 * (W - half)) / gBay, midY], [(W - half) / gBay, ridgeY]] });
+      for (const sv of [1, -1]) {
+        addHipLine(builder, P(su * L, sv * W, eaveY), P(su * gx, sv * (W - half), midY));
+        addFlick(builder, P, L, W, su, sv, eaveY, 1.1);
+      }
+    }
+    addRidge(builder, P, gx + 0.15, ridgeY - 0.05, axisV);
+    return;
+  }
+  const r = Math.max(L - W, 0);
+  const sideUv: [number, number][] = [[-L / bay, 0], [L / bay, 0], [r / bay, slant], [-r / bay, slant]];
+  const endUv: [number, number][] = [[-W / bay, 0], [W / bay, 0], [0, slant]];
+  builder.quad(P(-L, W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), P(-r, 0, ridgeY), tint, upV, roof(sideUv));
+  builder.quad(P(-L, -W, eaveY), P(L, -W, eaveY), P(r, 0, ridgeY), P(-r, 0, ridgeY), tint, downV, roof(sideUv));
+  builder.tri(P(L, -W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), tint, axisU.clone().add(UP), roof(endUv));
+  builder.tri(P(-L, -W, eaveY), P(-L, W, eaveY), P(-r, 0, ridgeY), tint, axisU.clone().negate().add(UP), roof(endUv));
+  addRidge(builder, P, r + 0.3, ridgeY - 0.05, axisV);
+  if (kind !== RoofKind.DoubleHip) return;
+  // 重檐: hip lines and swept corners, and a second, skirt roof round the walls further down.
+  for (const su of [1, -1]) for (const sv of [1, -1]) {
+    addHipLine(builder, P(su * L, sv * W, eaveY), P(su * r, 0, ridgeY));
+    addFlick(builder, P, L, W, su, sv, eaveY, 1.3);
+  }
+  const ys = base * 0.55, out = 1.8, drop = 1.1;
+  const sk = (u: number, v: number, y: number) => P(u, v, y);
+  const skUv: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  for (const sv of [1, -1]) {
+    builder.quad(sk(-hl - out, sv * (hw + out), ys - drop), sk(hl + out, sv * (hw + out), ys - drop), sk(hl, sv * hw, ys), sk(-hl, sv * hw, ys), tint, sv > 0 ? upV : downV,
+      roof(skUv.map(([a, b]) => [a * (2 * (hl + out)) / bay, b * Math.hypot(out, drop)] as [number, number])));
+  }
+  for (const su of [1, -1]) {
+    builder.quad(sk(su * (hl + out), -hw - out, ys - drop), sk(su * (hl + out), hw + out, ys - drop), sk(su * hl, hw, ys), sk(su * hl, -hw, ys), tint, (su > 0 ? axisU : axisU.clone().negate()).add(UP),
+      roof(skUv.map(([a, b]) => [a * (2 * (hw + out)) / bay, b * Math.hypot(out, drop)] as [number, number])));
+    for (const sv of [1, -1]) addFlick(builder, P, hl + out, hw + out, su, sv, ys - drop, 1.1);
   }
 }
 
@@ -256,10 +331,232 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
   addOctFrustum(builder, cx, cy, r * 0.3, top, 0.05, height, COLOR.spire, false);
 }
 
+/** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
+function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl: number; hw: number } {
+  const n = ring.length / 2;
+  let best = { area: Infinity, ang: 0, minU: 0, maxU: 0, minV: 0, maxV: 0 };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ang = Math.atan2(ring[j * 2 + 1] - ring[i * 2 + 1], ring[j * 2] - ring[i * 2]);
+    const c = Math.cos(ang), s = Math.sin(ang);
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const x = ring[k * 2], y = ring[k * 2 + 1];
+      const u = x * c + y * s, v = -x * s + y * c;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u); minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    const area = (maxU - minU) * (maxV - minV);
+    if (area < best.area) best = { area, ang, minU, maxU, minV, maxV };
+  }
+  let { ang } = best;
+  const cu = (best.minU + best.maxU) / 2, cv = (best.minV + best.maxV) / 2;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  let hl = (best.maxU - best.minU) / 2, hw = (best.maxV - best.minV) / 2;
+  const cx = cu * c - cv * s, cy = cu * s + cv * c;
+  if (hw > hl) { [hl, hw] = [hw, hl]; ang += Math.PI / 2; }
+  return { cx, cy, ang, hl, hw };
+}
+
+/**
+ * Suzhou Museum (贝聿铭, 2006): white walls framed in dark grey stone along
+ * their tops, bases and corners, under grey geometric roofs that stop short
+ * of a ridge in a glass skylight. The entrance hall (`tiered`) carries a
+ * second, diamond-set glass pyramid on top.
+ */
+function addMuseum(builder: MeshBuilder, b: BuildingData, tiered: boolean): void {
+  const H = b.h;
+  for (const ring of [b.p, ...(b.hl ?? [])]) {
+    addRing(builder, ring, 0, H, COLOR.museumWall, () => Facade.None, 0);
+    // Stone trim, standing just proud of the wall.
+    const n = ring.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.3) continue;
+      const ux = (bx - ax) / len, uy = (by - ay) / len, ox = uy * 0.03, oy = -ux * 0.03;
+      const out = v3(uy, -ux);
+      const band = (t0: number, t1: number, y0: number, y1: number) => builder.quad(
+        v3(ax + ux * t0 + ox, ay + uy * t0 + oy, y0), v3(ax + ux * t1 + ox, ay + uy * t1 + oy, y0),
+        v3(ax + ux * t1 + ox, ay + uy * t1 + oy, y1), v3(ax + ux * t0 + ox, ay + uy * t0 + oy, y1), COLOR.museumTrim, out);
+      band(0, len, H - 0.42, H);
+      band(0, len, 0, 0.3);
+      const w = Math.min(0.32, len / 4);
+      band(0, w, 0.3, H - 0.42);
+      band(len - w, len, 0.3, H - 0.42);
+      // Long gallery walls get a horizontal grey line at sill height, as the museum's do.
+      if (len > 12) band(0, len, H * 0.45, H * 0.45 + 0.14);
+    }
+  }
+  if (!b.g) {
+    addFlatPolygon(builder, b.p, b.hl, H, COLOR.museumRoof);
+    return;
+  }
+  const [cx, cy, ang, hl, hw] = b.g;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const P = (u: number, v: number, y: number) => v3(cx + u * c - v * s, cy + u * s + v * c, y);
+  const o = 0.3, L = hl + o, W = hw + o;
+  const rise = Math.min(hw * 0.8, 4.2);
+  const t = tiered ? 0.5 : 0.65;
+  const iL = Math.max(L - W * t, 0.3), iW = W * (1 - t), topY = H + rise * t;
+  // Fascia round the eaves.
+  for (const [u0, v0, u1, v1, du, dv] of [[-L, -W, L, -W, 0, -1], [L, -W, L, W, 1, 0], [L, W, -L, W, 0, 1], [-L, W, -L, -W, -1, 0]] as const) {
+    builder.quad(P(u0, v0, H - 0.3), P(u1, v1, H - 0.3), P(u1, v1, H + 0.05), P(u0, v0, H + 0.05), COLOR.museumTrim, v3(du * c - dv * s, du * s + dv * c));
+  }
+  builder.quad(P(-L, -W, H - 0.3), P(L, -W, H - 0.3), P(L, W, H - 0.3), P(-L, W, H - 0.3), COLOR.museumTrim, UP.clone().negate());
+  // Four planes up to the skylight, with light hip lines.
+  const sideN = (du: number, dv: number) => v3(du * c - dv * s, du * s + dv * c).add(UP);
+  builder.quad(P(-L, -W, H + 0.05), P(L, -W, H + 0.05), P(iL, -iW, topY), P(-iL, -iW, topY), COLOR.museumRoof, sideN(0, -1));
+  builder.quad(P(-L, W, H + 0.05), P(L, W, H + 0.05), P(iL, iW, topY), P(-iL, iW, topY), COLOR.museumRoof, sideN(0, 1));
+  builder.quad(P(L, -W, H + 0.05), P(L, W, H + 0.05), P(iL, iW, topY), P(iL, -iW, topY), COLOR.museumRoof, sideN(1, 0));
+  builder.quad(P(-L, -W, H + 0.05), P(-L, W, H + 0.05), P(-iL, iW, topY), P(-iL, -iW, topY), COLOR.museumRoof, sideN(-1, 0));
+  for (const su of [1, -1]) for (const sv of [1, -1]) {
+    const a = P(su * L, sv * W, H + 0.05), bb = P(su * iL, sv * iW, topY);
+    const d = bb.clone().sub(a);
+    const side = new THREE.Vector3(-d.z, 0, d.x).normalize().multiplyScalar(0.07);
+    const lift = new THREE.Vector3(0, 0.04, 0);
+    builder.quad(a.clone().sub(side).add(lift), bb.clone().sub(side).add(lift), bb.clone().add(side).add(lift), a.clone().add(side).add(lift), COLOR.museumEdge, UP);
+  }
+  // Frame round the skylight.
+  for (const [u0, v0, u1, v1] of [[-iL, -iW, iL, -iW], [iL, -iW, iL, iW], [iL, iW, -iL, iW], [-iL, iW, -iL, -iW]]) {
+    builder.quad(P(u0, v0, topY), P(u1, v1, topY), P(u1, v1, topY + 0.18), P(u0, v0, topY + 0.18), COLOR.museumEdge, v3(1, 0));
+  }
+  if (!tiered) {
+    // A low glazed ridge.
+    const gy = topY + Math.min(1.1, iW * 0.8);
+    builder.quad(P(-iL, -iW, topY + 0.18), P(iL, -iW, topY + 0.18), P(iL, 0, gy), P(-iL, 0, gy), COLOR.glass, sideN(0, -1));
+    builder.quad(P(-iL, iW, topY + 0.18), P(iL, iW, topY + 0.18), P(iL, 0, gy), P(-iL, 0, gy), COLOR.glass, sideN(0, 1));
+    for (const su of [1, -1]) builder.tri(P(su * iL, -iW, topY + 0.18), P(su * iL, iW, topY + 0.18), P(su * iL, 0, gy), COLOR.glass, v3(su * c, su * s));
+    for (let k = -iL; k <= iL + 0.01; k += Math.max(1.2, (2 * iL) / Math.max(1, Math.round(iL)))) {
+      for (const sv of [1, -1]) addHipLine(builder, P(k, sv * iW, topY + 0.2), P(k, 0, gy), 0.03);
+    }
+    return;
+  }
+  // The entrance hall: grey corners round a diamond-set glass pyramid.
+  const ty = topY + 0.18;
+  for (const su of [1, -1]) for (const sv of [1, -1]) builder.tri(P(su * iL, sv * iW, ty), P(su * iL, 0, ty), P(0, sv * iW, ty), COLOR.museumRoof, UP);
+  const apex = P(0, 0, ty + Math.max(iL, iW) * 1.1);
+  const corners = [P(iL, 0, ty), P(0, iW, ty), P(-iL, 0, ty), P(0, -iW, ty)];
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i], bb = corners[(i + 1) % 4];
+    builder.tri(a, bb, apex, COLOR.glass, a.clone().add(bb).multiplyScalar(0.5).sub(P(0, 0, ty)).setY(0.6));
+    addHipLine(builder, a, apex, 0.06);
+  }
+}
+
+/**
+ * 苏州站: glass-walled halls under a row of big grey pitched roofs, their
+ * white gable ends to the town, as the station's roofline echoes the old
+ * town's.
+ */
+function addStation(builder: MeshBuilder, b: BuildingData, index: number): void {
+  const wallH = Math.min(14, b.h * 0.6);
+  addRing(builder, b.p, 0, wallH, TINT.neutral, () => Facade.Commercial, index);
+  addFlatPolygon(builder, b.p, b.hl, wallH, COLOR.concreteRoof);
+  const o = orientedBox(b.p);
+  const c = Math.cos(o.ang), s = Math.sin(o.ang);
+  const P = (u: number, v: number, y: number) => v3(o.cx + u * c - v * s, o.cy + u * s + v * c, y);
+  const n = Math.max(1, Math.round((2 * o.hl) / 22));
+  const span = (2 * o.hl) / n;
+  const rise = Math.min(span * 0.42, b.h - wallH);
+  const ring = b.p, m = ring.length / 2;
+  for (let i = 0; i < n; i++) {
+    const uc = -o.hl + (i + 0.5) * span;
+    // Where the line u = uc crosses the footprint.
+    let v0 = Infinity, v1 = -Infinity;
+    for (let k = 0; k < m; k++) {
+      const j = (k + 1) % m;
+      const ax = ring[k * 2] - o.cx, ay = ring[k * 2 + 1] - o.cy, bx = ring[j * 2] - o.cx, by = ring[j * 2 + 1] - o.cy;
+      const au = ax * c + ay * s, av = -ax * s + ay * c, bu = bx * c + by * s, bv = -bx * s + by * c;
+      if ((au - uc) * (bu - uc) > 0 || au === bu) continue;
+      const v = av + ((uc - au) / (bu - au)) * (bv - av);
+      v0 = Math.min(v0, v);
+      v1 = Math.max(v1, v);
+    }
+    if (!(v1 - v0 > 8)) continue;
+    const a = uc - span / 2 + 0.4, z = uc + span / 2 - 0.4, va = v0 + 1, vz = v1 - 1;
+    const slant = Math.hypot(span / 2, rise);
+    for (const su of [-1, 1]) {
+      const e = su < 0 ? a : z;
+      builder.quad(P(e, va - 1.5, wallH), P(e, vz + 1.5, wallH), P(uc, vz + 1.5, wallH + rise), P(uc, va - 1.5, wallH + rise), COLOR.stationRoof, v3(su * c, su * s).add(UP),
+        { kind: Facade.Roof, seed: index, uv: [[0, 0], [(vz - va + 3) / 2, 0], [(vz - va + 3) / 2, slant], [0, slant]] });
+    }
+    for (const v of [va - 1.5, vz + 1.5]) {
+      const facing = v3(-s * Math.sign(v), c * Math.sign(v));
+      const bays = (z - a) / FACADE_LAYOUT[Facade.Commercial].bay;
+      builder.tri(P(a, v, wallH), P(z, v, wallH), P(uc, v, wallH + rise), TINT.neutral, facing,
+        { kind: Facade.Commercial, seed: index, uv: [[0, wallH], [bays, wallH], [bays / 2, wallH + rise]] });
+    }
+    const vm = (va + vz) / 2;
+    addRidge(builder, (u, v, y) => P(uc + v, vm + u, y), (vz - va) / 2 + 1.4, wallH + rise - 0.05, v3(c, s));
+  }
+}
+
+/**
+ * Garden pavilion (亭): columns on a stone base, open all round, under a
+ * pointed roof (攒尖) with swept-up corners and a finial; long ones get a
+ * hip-and-gable roof instead.
+ */
+function addPavilion(builder: MeshBuilder, b: BuildingData, index: number, base: number): void {
+  const ring = b.p, n = ring.length / 2;
+  const [cx, cy] = centroid(ring);
+  const plinth = 0.35;
+  addRing(builder, ring, base < 0 ? base : 0, plinth, COLOR.plinth, () => Facade.None, 0);
+  addFlatPolygon(builder, ring, undefined, plinth, COLOR.plinth);
+  const colTop = Math.max(2.7, Math.min(b.h - 0.5, 3.2));
+  for (let i = 0; i < n; i++) {
+    const x = ring[i * 2], y = ring[i * 2 + 1];
+    const d = Math.hypot(cx - x, cy - y) || 1, k = Math.min(0.25, d * 0.3) / d;
+    addRoofBox(builder, x + (cx - x) * k, y + (cy - y) * k, 0, 0.11, 0.11, plinth, colTop, COLOR.column);
+  }
+  // Beam round the column tops, and the ceiling.
+  addRing(builder, ring, colTop - 0.3, colTop, COLOR.column, () => Facade.None, 0);
+  addFlatPolygon(builder, ring, undefined, colTop - 0.02, COLOR.ceiling);
+  const o = orientedBox(ring);
+  if (o.hl > o.hw * 1.7 && o.hw > 0.8) {
+    addPitchedRoof(builder, [o.cx, o.cy, o.ang, o.hl, o.hw, RoofKind.HipGable], colTop, COLOR.column, Facade.None, pick(TINT.roof, index), index % 4093);
+    return;
+  }
+  // Eave corners pushed out from the centre; the roof rises to a point.
+  let radius = 0;
+  for (let i = 0; i < n; i++) radius = Math.max(radius, Math.hypot(ring[i * 2] - cx, ring[i * 2 + 1] - cy));
+  const eaveY = colTop - 0.1, apexY = colTop + radius * 0.9 + 0.6;
+  const eave: THREE.Vector3[] = [];
+  for (let i = 0; i < n; i++) {
+    const x = ring[i * 2], y = ring[i * 2 + 1], d = Math.hypot(x - cx, y - cy) || 1;
+    eave.push(v3(x + ((x - cx) / d) * 0.75, y + ((y - cy) / d) * 0.75, eaveY));
+  }
+  const apex = v3(cx, cy, apexY);
+  const bay = FACADE_LAYOUT[Facade.Roof].bay;
+  for (let i = 0; i < n; i++) {
+    const a = eave[i], bb = eave[(i + 1) % n];
+    const w = a.distanceTo(bb) / bay, h = a.clone().add(bb).multiplyScalar(0.5).distanceTo(apex);
+    builder.tri(a, bb, apex, pick(TINT.roof, index), a.clone().add(bb).multiplyScalar(0.5).sub(apex).setY(0).normalize().setY(0.8),
+      { kind: Facade.Roof, seed: index % 4093, uv: [[0, 0], [w, 0], [w / 2, h]] });
+    addHipLine(builder, a, apex, 0.08);
+    // The corner sweeps up and out.
+    const out = a.clone().sub(apex).setY(0).normalize();
+    builder.tri(a, a.clone().addScaledVector(out, 0.6).setY(eaveY + 0.65), a.clone().lerp(apex, 0.18), COLOR.ridge, UP);
+  }
+  addOctFrustum(builder, cx, cy, 0.22, apexY - 0.05, 0.05, apexY + 0.7, COLOR.ridge, false);
+}
+
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
-function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number): void {
+function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string): void {
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     addPagoda(builder, b.pg, b.h);
+    return;
+  }
+  if (b.s === BuildingStyle.Museum) {
+    addMuseum(builder, b, name === '中央大厅');
+    return;
+  }
+  if (b.s === BuildingStyle.Station) {
+    addStation(builder, b, index);
+    return;
+  }
+  if (b.s === BuildingStyle.Pavilion) {
+    addPavilion(builder, b, index, base);
     return;
   }
   const seed = index % 4093;
@@ -276,17 +573,17 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const holeKind = () => wallKind(b.s, Front.None, false);
 
   const traditional = b.s === BuildingStyle.Traditional;
-  const wallTint = b.s === BuildingStyle.Modern ? pick(TINT.tile, index) : traditional ? pick(TINT.plaster, index) : TINT.neutral;
+  const wallTint = b.s === BuildingStyle.Modern ? pick(TINT.tile, index) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
 
   if (b.g) {
     addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed);
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
-    const gableKind = traditional ? Facade.TradSide : b.s === BuildingStyle.Temple ? Facade.TempleSide : Facade.None;
+    const gableKind = traditional || b.s === BuildingStyle.Garden ? Facade.TradSide : b.s === BuildingStyle.Temple ? Facade.TempleSide : Facade.None;
     addPitchedRoof(builder, b.g, b.h, wallTint, gableKind, pick(TINT.roof, index), seed);
     return;
   }
 
-  if (traditional) {
+  if (traditional || b.s === BuildingStyle.Garden) {
     // Flat-topped low buildings get a dark tiled coping along the wall top.
     const top = b.h - COPING;
     addRing(builder, b.p, 0, top, wallTint, outerKind, seed);
@@ -388,7 +685,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     let base = 0;
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
     try {
-      addBuilding(builder, b, i, base);
+      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '');
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
     }

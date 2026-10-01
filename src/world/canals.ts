@@ -3,7 +3,7 @@ import type { WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, DECK_SKIN, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -14,6 +14,8 @@ import {
 
 /** Stencil value marking pixels where the street plane lies over water. */
 export const WATER_STENCIL = 1;
+/** Stencil bit set (with WATER_STENCIL's) over an underpass cutting: no street there, and no water either. */
+export const CUT_STENCIL = 2;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
 const PAVING_BAY = FACADE_LAYOUT[Facade.Paving].bay;
 /** Keeps facade v coordinates positive below street level. */
@@ -208,8 +210,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     }
   }
 
-  // Flat slabs rest on stone piers.
-  if (!d.arched && d.s1 - d.s0 > 5) {
+  // Flat slabs over water rest on stone piers (an overpass spans its cutting).
+  if (!d.arched && !d.overpass && d.s1 - d.s0 > 5) {
     for (let s = d.s0 + 2; s < d.s1 - 1.5; s += 4) {
       sampleAt(d.line, s, tmp);
       addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], 0.25, outer - 0.15, ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
@@ -367,7 +369,7 @@ export class WaterReflection {
 }
 
 /** The water: a stencil mask that cuts the canals out of the ground, and the water surface below. */
-export function buildCanals(world: WorldData): THREE.Group {
+export function buildCanals(world: WorldData, terrain?: Terrain): THREE.Group {
   const group = new THREE.Group();
   group.name = 'canals';
 
@@ -392,10 +394,35 @@ export function buildCanals(world: WorldData): THREE.Group {
   maskMesh.renderOrder = -0.5;
   group.add(maskMesh);
 
+  // Underpass cuttings: the street is cut away over them too, and the water plane must not show there.
+  if (terrain?.cuts.length) {
+    const cut = new MeshBuilder();
+    for (const v of terrain.cuts) addRibbon(cut, v.line.pts, 2 * (v.hw + CUT_WALL), 0, white);
+    const cutGeometry = new THREE.BufferGeometry();
+    cutGeometry.setAttribute('position', cut.build().getAttribute('position'));
+    cutGeometry.computeBoundingSphere();
+    const cutMesh = new THREE.Mesh(cutGeometry, new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilRef: WATER_STENCIL | CUT_STENCIL,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilZPass: THREE.ReplaceStencilOp,
+    }));
+    cutMesh.name = 'cut-mask';
+    cutMesh.renderOrder = -0.4;
+    group.add(cutMesh);
+  }
+
   // One plane under the whole city: it only shows through the holes.
   const { minX, minY, maxX, maxY } = world.bounds;
   const margin = 400;
   const material = waterMaterial();
+  material.stencilWrite = true;
+  material.stencilRef = CUT_STENCIL;
+  material.stencilFunc = THREE.NotEqualStencilFunc;
+  material.stencilFuncMask = CUT_STENCIL;
+  material.stencilWriteMask = 0;
   const water = new THREE.Mesh(new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin), material);
   water.rotation.x = -Math.PI / 2;
   water.position.set((minX + maxX) / 2, WATER_LEVEL, -(minY + maxY) / 2);

@@ -31,13 +31,22 @@ export const HANDLING: Record<VehicleType, Handling> = {
     maxSpeed: 12.5, accel: 6, brake: 10, maxReverse: 2.5, maxSteer: 0.7, steerFalloff: 9, wheelbase: 1.2,
     circles: [-0.5, 0.5], radius: 0.38, cameraHeight: 1.5, cameraDistance: 5,
   },
+  [VehicleType.Bus]: {
+    maxSpeed: 17, accel: 3.2, brake: 9, maxReverse: 4, maxSteer: 0.55, steerFalloff: 8, wheelbase: 6.2,
+    circles: [-4.75, -1.6, 1.6, 4.75], radius: 1.3, cameraHeight: 3, cameraDistance: 15,
+  },
 };
 
 const MAX_STEP = 0.3;
 
-/** Moving things the player's vehicle can hit besides walls and parked vehicles (AI traffic), at height z. */
+/** Moving or breakable things the player's vehicle can hit besides walls and parked vehicles (AI traffic, railings), at height z. */
 export interface Collidable {
   resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
+  /**
+   * Knocks over light things (riders, railings) the circle touches at speed (vx, vy) when driving
+   * a vehicle of `type`; returns the share of speed kept.
+   */
+  strike?(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType): number;
 }
 
 /** Arcade driving model for the vehicle the player is in. */
@@ -99,9 +108,13 @@ export class Driver {
         c.x = v.x + fx * off;
         c.y = v.y + fy * off;
         const x0 = c.x, y0 = c.y;
-        this.walls.resolveCircle(c, h.radius, v.z);
+        this.walls.resolveCircle(c, h.radius, v.z, true);
         this.fleet.resolveCircle(c, h.radius, v, v.z);
-        for (const o of this.others) o.resolveCircle(c, h.radius, v.z);
+        for (const o of this.others) {
+          // Ploughs through what it can knock over (e-bikes, railings) rather than stopping against it.
+          if (o.strike) this.speed *= o.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed, v.type);
+          o.resolveCircle(c, h.radius, v.z);
+        }
         if (Math.abs(c.x - x0) > Math.abs(px)) px = c.x - x0;
         if (Math.abs(c.y - y0) > Math.abs(py)) py = c.y - y0;
       }

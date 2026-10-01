@@ -19,6 +19,7 @@ export const Facade = {
   Roof: 9, // 小青瓦 roof tiles
   Stone: 10, // 条石: granite ashlar of canal embankments (驳岸) and bridges
   Paving: 11, // 青石板: granite slabs of bridge decks
+  GardenFront: 12, // garden halls: chestnut lattice doors (格扇) between dark columns
 } as const;
 
 const TILE = 256;
@@ -39,8 +40,9 @@ const Row = {
   ResGround: 12,
   Stone: 13,
   Paving: 14,
+  GardenFront: 15,
 } as const;
-export const FACADE_ROWS = 15;
+export const FACADE_ROWS = 16;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -64,6 +66,7 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Roof]: { bay: 2, ground: 2, upper: 2, rowGround: Row.Roof, rowUpper: Row.Roof },
   [Facade.Stone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Stone, rowUpper: Row.Stone },
   [Facade.Paving]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Paving, rowUpper: Row.Paving },
+  [Facade.GardenFront]: { bay: 3.4, ground: 3.4, upper: 3.0, rowGround: Row.GardenFront, rowUpper: Row.GardenFront },
 };
 
 // ---------- painting helpers ----------
@@ -621,6 +624,32 @@ const PAINTERS: Record<number, Painter> = {
       g.fillRect(cx, y + 40, 28, S - 40);
     }
     g.fillStyle = '#9a958b';
+    g.fillRect(x, y + S - 22, S, 22);
+  },
+  [Row.GardenFront]: (g, x, y, v, rng) => {
+    // Garden hall bay: chestnut lattice leaves (长窗) between dark columns, under a plain beam, on a stone sill.
+    g.fillStyle = '#3a2a20';
+    g.fillRect(x, y, S, S);
+    g.fillStyle = '#2b1f18';
+    g.fillRect(x, y, S, 30);
+    const leaves = v === 3 ? 2 : 4, lw = (S - 44) / leaves;
+    for (let i = 0; i < leaves; i++) {
+      const lx = x + 22 + i * lw;
+      g.fillStyle = '#5b412f';
+      g.fillRect(lx + 2, y + 34, lw - 4, S - 58);
+      g.fillStyle = 'rgba(236,228,206,0.85)';
+      g.fillRect(lx + 9, y + 44, lw - 18, 118);
+      latticeWindow(g, lx + 9, y + 44, lw - 18, 118, rng, v % 2 ? 'nested' : 'grid');
+      g.fillStyle = '#4a3426';
+      g.fillRect(lx + 9, y + 172, lw - 18, 52);
+      g.strokeStyle = 'rgba(0,0,0,0.25)';
+      g.strokeRect(lx + 14, y + 178, lw - 28, 40);
+    }
+    for (const cx of [x, x + S - 22]) {
+      g.fillStyle = '#2a1e17';
+      g.fillRect(cx, y + 30, 22, S - 30);
+    }
+    g.fillStyle = '#8d897f';
     g.fillRect(x, y + S - 22, S, 22);
   },
   [Row.TempleWall]: (g, x, y, v, rng) => {

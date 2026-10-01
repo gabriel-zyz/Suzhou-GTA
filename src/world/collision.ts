@@ -1,6 +1,7 @@
-import { RoadClass, type WorldData } from './types';
+import { BUS_STOP_STRIDE, RoadClass, type WorldData } from './types';
+import { GARDEN_WALL_HEIGHT, MOON_PASS, isMoonGate } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
-import { BARRIER, CLEARANCE, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
+import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -29,6 +30,10 @@ export class WallCollider {
   private readonly grid = new SegmentGrid(16);
   private readonly raised = new SegmentGrid(16);
   private readonly bottoms: number[] = [];
+  /** The edge of the town: stops people and vehicles at any height, but the camera sees across it. */
+  private readonly fence = new SegmentGrid(32);
+  /** Garden gates: stop vehicles (and traffic routing), let people through. */
+  private readonly gates = new SegmentGrid(16);
 
   constructor(world: WorldData, terrain: Terrain) {
     for (const b of world.buildings) {
@@ -40,8 +45,39 @@ export class WallCollider {
         }
       }
     }
+    // Bus shelters: the back wall and the two ends (the front is open).
+    const stops = world.busStops ?? [];
+    for (let i = 0; i + BUS_STOP_STRIDE - 1 < stops.length; i += BUS_STOP_STRIDE) {
+      const [x, y, face] = stops.slice(i, i + 3);
+      const fx = Math.cos(face), fy = Math.sin(face), ax = -fy, ay = fx;
+      const corner = (u: number, v: number): [number, number] => [x + ax * u + fx * v, y + ay * u + fy * v];
+      const [b0, b1, f0, f1] = [corner(-3.5, -0.75), corner(3.5, -0.75), corner(-3.5, 0.2), corner(3.5, 0.2)];
+      this.grid.add(b0[0], b0[1], b1[0], b1[1], 2.6);
+      this.grid.add(b0[0], b0[1], f0[0], f0[1], 2.6);
+      this.grid.add(b1[0], b1[1], f1[0], f1[1], 2.6);
+    }
+    for (const w of world.gardenWalls ?? []) {
+      for (let i = 0; i + 3 < w.length; i += 2) this.grid.add(w[i], w[i + 1], w[i + 2], w[i + 3], GARDEN_WALL_HEIGHT);
+    }
+    const gates = world.gardenGates ?? [];
+    for (let i = 0; i + 5 < gates.length; i += 6) {
+      const [x, y, ang, width, main] = gates.slice(i, i + 5);
+      const ux = (Math.cos(ang) * width) / 2, uy = (Math.sin(ang) * width) / 2;
+      this.gates.add(x - ux, y - uy, x + ux, y + uy, 3);
+      // A moon gate's wall closes the opening except for the round doorway.
+      if (isMoonGate(width, main === 1)) {
+        const k = MOON_PASS / (width / 2);
+        for (const s of [-1, 1]) this.grid.add(x + s * ux, y + s * uy, x + s * ux * k, y + s * uy * k, GARDEN_WALL_HEIGHT);
+      }
+    }
     this.addCanalBanks(terrain);
     this.addViaducts(terrain);
+    this.addCuts(terrain);
+    const r = world.boundary ?? [];
+    for (let i = 0, n = r.length / 2; i < n; i++) {
+      const j = (i + 1) % n;
+      this.fence.add(r[i * 2], r[i * 2 + 1], r[j * 2], r[j * 2 + 1], 0);
+    }
   }
 
   private addRaised(ax: number, ay: number, bx: number, by: number, bottom: number, top: number): void {
@@ -95,6 +131,34 @@ export class WallCollider {
   }
 
   /**
+   * Underpass cuttings: the side walls keep the traffic in, and a railing
+   * along the top keeps people at street level from falling in. Under a
+   * deck across the cutting the wall stops below the deck.
+   */
+  private addCuts(terrain: Terrain): void {
+    const p = [0, 0, 0, 0];
+    for (const v of terrain.cuts) {
+      const L = v.line.length;
+      const n = Math.max(1, Math.ceil(L / 2));
+      const lat = v.hw + CUT_WALL;
+      let prev: [number, number, number, number, number] | null = null;
+      for (let k = 0; k <= n; k++) {
+        const s = (L * k) / n;
+        sampleAt(v.line, s, p);
+        const h = viaductHeight(v, s);
+        const cur: [number, number, number, number, number] = [p[0] - p[3] * lat, p[1] + p[2] * lat, p[0] + p[3] * lat, p[1] - p[2] * lat, h];
+        if (prev && Math.min(prev[4], h) < -0.35) {
+          for (const side of [0, 2]) {
+            const mx = (prev[side] + cur[side]) / 2, my = (prev[side + 1] + cur[side + 1]) / 2;
+            this.grid.add(prev[side], prev[side + 1], cur[side], cur[side + 1], terrain.deckAt(mx, my) ? -0.3 : 1.1);
+          }
+        }
+        prev = cur;
+      }
+    }
+  }
+
+  /**
    * Water edges become low walls, open only where a bridge (or culvert) deck
    * crosses them, so the only way over a canal is a bridge. The decks'
    * parapets close off their sides over the water.
@@ -115,7 +179,9 @@ export class WallCollider {
             const x = p[0] - p[3] * lat, y = p[1] + p[2] * lat;
             // Parapet tops follow the hump, so they stay walls for someone up on the crown.
             const h = deckHeight(d, s) + DECK_SKIN + d.rail;
-            if (k > 0) this.grid.add(lx, ly, x, y, Math.max(h, lh));
+            // Over an underpass the parapet hangs above the traffic below.
+            if (k > 0 && d.overpass) this.addRaised(lx, ly, x, y, deckHeight(d, s) - 0.6, Math.max(h, lh));
+            else if (k > 0) this.grid.add(lx, ly, x, y, Math.max(h, lh));
             lx = x;
             ly = y;
             lh = h;
@@ -125,8 +191,8 @@ export class WallCollider {
     }
   }
 
-  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`. Mutates pos. */
-  resolveCircle(pos: { x: number; y: number }, radius: number, y = 0): void {
+  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`; `vehicle` also meets the garden gates. Mutates pos. */
+  resolveCircle(pos: { x: number; y: number }, radius: number, y = 0, vehicle = false): void {
     for (let pass = 0; pass < 2; pass++) {
       const push = (i: number, s: number[]) => {
         const [cx, cy, d] = closestOnSegment(pos.x, pos.y, s, i);
@@ -142,14 +208,17 @@ export class WallCollider {
       this.raised.forEachNear(x0, y0, x1, y1, (i, s) => {
         if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY) push(i, s);
       });
+      this.fence.forEachNear(x0, y0, x1, y1, push);
+      if (vehicle) this.gates.forEachNear(x0, y0, x1, y1, push);
     }
   }
 
   /**
    * Fraction (0..1) along the ray from (ax, ay, ah) to (bx, by, bh) at which
    * it first passes through a wall taller than the ray. Returns 1 if clear.
+   * `vehicles`: the garden gates count as walls (for routing traffic).
    */
-  raycast(ax: number, ay: number, ah: number, bx: number, by: number, bh: number): number {
+  raycast(ax: number, ay: number, ah: number, bx: number, by: number, bh: number, vehicles = false): number {
     let best = 1;
     const rx = bx - ax, ry = by - ay;
     const test = (i: number, s: number[], bottom: number) => {
@@ -166,6 +235,7 @@ export class WallCollider {
     const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), x1 = Math.max(ax, bx), y1 = Math.max(ay, by);
     this.grid.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     this.raised.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, this.bottoms[i / 5]));
+    if (vehicles) this.gates.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     return best;
   }
 }

@@ -2,14 +2,16 @@
 // Coordinates are local meters: x = east, y = north. In the 3D scene the
 // north axis maps to -z.
 
-export const BuildingStyle = { Traditional: 0, Modern: 1, Temple: 2, Pagoda: 3, Commercial: 4 } as const;
+/** The last four appear in the compact map only: Suzhou Museum, the station, garden halls and garden pavilions. */
+export const BuildingStyle = { Traditional: 0, Modern: 1, Temple: 2, Pagoda: 3, Commercial: 4, Museum: 5, Station: 6, Garden: 7, Pavilion: 8 } as const;
 export type BuildingStyle = (typeof BuildingStyle)[keyof typeof BuildingStyle];
 
 /** How a wall meets the street: not at all, faces a street, or is a shopfront. */
 export const Front = { None: 0, Street: 1, Shop: 2 } as const;
 export type Front = (typeof Front)[keyof typeof Front];
 
-export const RoofKind = { Gable: 0, Hip: 1 } as const;
+/** Gable (硬山), hip (庑殿), double-eaved hip (重檐, the great halls) and hip-and-gable with upswept corners (歇山, garden halls). */
+export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3 } as const;
 export type RoofKind = (typeof RoofKind)[keyof typeof RoofKind];
 
 export const RoadClass = { Major: 0, Medium: 1, Minor: 2, Pedestrian: 3, Footway: 4 } as const;
@@ -46,6 +48,10 @@ export interface RoadData {
   b?: 1;
   /** One-way: traffic only along (1) or against (-1) the point order. */
   o?: 1 | -1;
+  /** Underpass: the carriageway drops this deep (m) below the street, ramping from where it meets other roads. */
+  u?: number;
+  /** Width (m) of a non-motor lane railed off along the kerb side (right of travel) of a one-way carriageway. */
+  f?: number;
 }
 
 export interface WaterLineData {
@@ -78,9 +84,15 @@ export interface WorldData {
     attributionUrl: string;
     buildingsAttribution: string | null;
     buildingsAttributionUrl: string | null;
+    /** Linear scale of a shrunken map against the real city (1 or absent: real size). */
+    scale?: number;
+    /** Region the shrunken map was made from. */
+    derivedFrom?: string;
   };
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   spawn: { x: number; y: number; heading: number };
+  /** Edge of the playable town (the moat's centre line), a closed ring. The player can't cross it. */
+  boundary?: FlatPoints;
   names: string[];
   buildings: BuildingData[];
   /**
@@ -107,4 +119,20 @@ export interface WorldData {
   lamps: number[];
   /** Parked vehicles: [x, y, heading, type, colorIndex] each; heading is the map-space angle of the nose. */
   vehicles: number[];
+  /**
+   * Bus shelters, 6 numbers each: [x, y, face, nameIndex, subIndex, routesIndex]; face is the
+   * map-space angle the shelter looks toward (the road). subIndex: a second line under the name;
+   * routesIndex: the routes calling there, space-separated. Both -1 when absent.
+   */
+  busStops?: number[];
+  /** Whitewashed walls round the classical gardens: open polylines. */
+  gardenWalls?: FlatPoints[];
+  /**
+   * Openings in the garden walls, 6 numbers each: [x, y, wallAngle, width, main, nameIndex].
+   * People walk through, vehicles can't; the main one has a gatehouse with the garden's name.
+   */
+  gardenGates?: number[];
 }
+
+/** Numbers per bus stop in WorldData.busStops. */
+export const BUS_STOP_STRIDE = 6;
