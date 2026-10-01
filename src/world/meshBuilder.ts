@@ -15,18 +15,38 @@ export interface Surface {
  * Accumulates flat-shaded, vertex-coloured triangles into one BufferGeometry,
  * so each world layer (buildings, roads, water...) is a single draw call.
  */
+/** A growable Float32Array: millions of vertices without the memory of plain number arrays. */
+class Floats {
+  a = new Float32Array(1024);
+  n = 0;
+  push(x: number, y: number, z?: number): void {
+    const need = this.n + (z === undefined ? 2 : 3);
+    if (need > this.a.length) {
+      const b = new Float32Array(Math.max(need, this.a.length * 2));
+      b.set(this.a.subarray(0, this.n));
+      this.a = b;
+    }
+    this.a[this.n++] = x;
+    this.a[this.n++] = y;
+    if (z !== undefined) this.a[this.n++] = z;
+  }
+  get array(): Float32Array {
+    return this.a.slice(0, this.n);
+  }
+}
+
 export class MeshBuilder {
-  private pos: number[] = [];
-  private nor: number[] = [];
-  private col: number[] = [];
-  private fac: number[] = [];
-  private fuv: number[] = [];
+  private readonly pos = new Floats();
+  private readonly nor = new Floats();
+  private readonly col = new Floats();
+  private readonly fac = new Floats();
+  private readonly fuv = new Floats();
   private readonly ab = new THREE.Vector3();
   private readonly ac = new THREE.Vector3();
   private readonly n = new THREE.Vector3();
 
   get triangleCount(): number {
-    return this.pos.length / 9;
+    return this.pos.n / 9;
   }
 
   /**
@@ -67,11 +87,11 @@ export class MeshBuilder {
 
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aFacade', new THREE.Float32BufferAttribute(this.fac, 2));
-    g.setAttribute('aFUV', new THREE.Float32BufferAttribute(this.fuv, 2));
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.array, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.array, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.array, 3));
+    g.setAttribute('aFacade', new THREE.BufferAttribute(this.fac.array, 2));
+    g.setAttribute('aFUV', new THREE.BufferAttribute(this.fuv.array, 2));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;

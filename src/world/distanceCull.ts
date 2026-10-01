@@ -7,11 +7,14 @@ import * as THREE from 'three';
  * skyline many kilometres out.
  */
 export class DistanceCull {
-  private readonly items: { mesh: THREE.Mesh; center: THREE.Vector3; radius: number; max: number }[] = [];
+  private readonly items: { mesh: THREE.Mesh; center: THREE.Vector3; radius: number; min: number; max: number }[] = [];
   private timer = 0;
 
-  /** Registers every mesh under `root` (static, positioned by their geometry) to hide beyond `max` metres. */
-  add(root: THREE.Object3D, max: number): void {
+  /**
+   * Registers every mesh under `root` (static, positioned by their geometry) to hide beyond `max`
+   * metres, and nearer than `min` (for the far stand-ins of a level-of-detail pair).
+   */
+  add(root: THREE.Object3D, max: number, min = 0): void {
     root.updateMatrixWorld(true);
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
@@ -19,15 +22,19 @@ export class DistanceCull {
       const sphere = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).boundingSphere : mesh.geometry.boundingSphere;
       if (!sphere) return;
       const s = sphere.clone().applyMatrix4(mesh.matrixWorld);
-      this.items.push({ mesh, center: s.center, radius: s.radius, max });
+      this.items.push({ mesh, center: s.center, radius: s.radius, min, max });
     });
   }
 
   update(dt: number, camera: THREE.Camera): void {
     this.timer -= dt;
     if (this.timer > 0) return;
-    this.timer = 0.3;
+    this.timer = 0.2;
     const p = camera.position;
-    for (const it of this.items) it.mesh.visible = it.center.distanceTo(p) - it.radius < it.max;
+    for (const it of this.items) {
+      const d = it.center.distanceTo(p) - it.radius;
+      // Inside the bounding sphere d is negative: near things are always shown.
+      it.mesh.visible = d < it.max && (it.min <= 0 || d >= it.min);
+    }
   }
 }

@@ -130,22 +130,24 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /**
- * The Gate to the East (东方之门, 301.8 m): two towers joined at the top into
- * an arch, which faces east–west down the axis of the lakeside business district.
+ * The Gate to the East (东方之门, 301.8 m): two broad towers leaning together
+ * and joined from 238 m up, over an arch 68 m wide at the ground; the arch
+ * faces east–west down the axis of the lakeside business district. Seen
+ * side-on it is a fat, round-shouldered gateway about half as wide as it is tall.
  */
 function gateToTheEast(): THREE.BufferGeometry {
-  const H = 301.8, half = 36, opening = 13, apex = 228, depth = 34;
+  const H = 301.8, half = 80, opening = 34, apex = 238, depth = 40;
   const shape = new THREE.Shape();
   shape.moveTo(-half, 0);
-  shape.lineTo(-half * 0.8, H - 55);
-  shape.quadraticCurveTo(-half * 0.62, H, 0, H);
-  shape.quadraticCurveTo(half * 0.62, H, half * 0.8, H - 55);
-  shape.lineTo(half, 0);
+  shape.bezierCurveTo(-half * 0.97, H * 0.45, -half * 0.9, H * 0.78, -half * 0.68, H * 0.92);
+  shape.quadraticCurveTo(-half * 0.42, H, 0, H);
+  shape.quadraticCurveTo(half * 0.42, H, half * 0.68, H * 0.92);
+  shape.bezierCurveTo(half * 0.9, H * 0.78, half * 0.97, H * 0.45, half, 0);
   shape.lineTo(opening, 0);
-  shape.bezierCurveTo(opening * 0.9, apex * 0.7, opening * 0.45, apex, 0, apex);
-  shape.bezierCurveTo(-opening * 0.45, apex, -opening * 0.9, apex * 0.7, -opening, 0);
+  shape.bezierCurveTo(opening * 0.97, apex * 0.62, opening * 0.72, apex * 0.97, 0, apex);
+  shape.bezierCurveTo(-opening * 0.72, apex * 0.97, -opening * 0.97, apex * 0.62, -opening, 0);
   shape.lineTo(-half, 0);
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 16 });
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 20 });
   // The profile spans north–south (shape x → map north), extruded east–west.
   g.translate(0, 0, -depth / 2).rotateY(Math.PI / 2);
   return paint(g, '#b9c6cf');

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WorldData } from './types';
+import { RoadClass, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
@@ -32,7 +32,12 @@ const TINT = {
   parapet: new THREE.Color('#f3f0e8'),
   ring: new THREE.Color('#fffcf4'), // arch ring stones (券石)
   barrel: new THREE.Color('#bdb9ae'), // the shaded vault
+  // Flat road bridges carry the street's own tarmac (as ground.ts colours it) and its edge lines.
+  asphalt: ['#3d3f43', '#46484c', '#57585b'].map((c) => new THREE.Color(c)),
+  line: new THREE.Color('#e6e6df'),
 };
+/** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
+const CAR_ROAD = 4.5;
 
 function stone(u0: number, u1: number, y0: number, y1: number, seed: number): Surface {
   return { kind: Facade.Stone, seed, uv: [[u0, y0 + V0], [u1, y0 + V0], [u1, y1 + V0], [u0, y1 + V0]] };
@@ -121,6 +126,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
   const thick = d.arched ? 0.26 : 0.18;
+  const road = !d.arched && !d.overpass && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
   const outer = d.hw + thick, inner = d.hw - 0.02;
   const slab = 0.45;
   const inRail = (side: number, s: number) => {
@@ -143,10 +149,22 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const sa = st[i], sb = st[j], sm = (sa + sb) / 2;
     const arch = d.arched ? archAt(sm) : undefined;
     const ua = sa / STONE_BAY, ub = sb / STONE_BAY;
-    // Paving slabs laid across the deck.
-    b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.deck, UP, {
-      kind: Facade.Paving, seed, uv: [[outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sb], [outer / PAVING_BAY, sb]],
-    });
+    if (road) {
+      // Tarmac, with the white edge lines running on over the bridge.
+      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.k], UP);
+      if (d.hw >= 3) {
+        for (const sg of [1, -1]) {
+          const l0 = sg * (d.hw - 0.35 - 0.075), l1 = sg * (d.hw - 0.35 + 0.075);
+          const [o0, o1] = sg > 0 ? [l1, l0] : [l0, l1];
+          b.quad(P(i, o0, top[i] + 0.01), P(i, o1, top[i] + 0.01), P(j, o1, top[j] + 0.01), P(j, o0, top[j] + 0.01), TINT.line, UP);
+        }
+      }
+    } else {
+      // Paving slabs laid across the deck.
+      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.deck, UP, {
+        kind: Facade.Paving, seed, uv: [[outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sb], [outer / PAVING_BAY, sb]],
+      });
+    }
     const ya = bottom(sm, arch, i), yb = bottom(sm, arch, j);
     for (const side of [0, 1]) {
       const sg = side === 0 ? 1 : -1;
@@ -310,12 +328,14 @@ export class WaterReflection {
     this.target.setSize(Math.max(1, Math.round(width * this.scale)), Math.max(1, Math.round(height * this.scale)));
   }
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /** `active`: false skips the pass (no water in view), saving a whole render of the scene. */
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, active = true): void {
     // The pass reuses the main pass's shadow map, which doesn't exist before the first frame.
     if (!this.primed) {
       this.primed = true;
       return;
     }
+    if (!active) return;
     const level = WATER_LEVEL;
     const normal = this.v.set(0, 1, 0);
     this.camPos.setFromMatrixPosition(camera.matrixWorld);
@@ -438,8 +458,53 @@ export function buildCanals(world: WorldData, terrain?: Terrain): THREE.Group {
   return group;
 }
 
-/** Embankment walls and bridges, written into the building chunks (they share the facade material). */
-export function addCanalStone(terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder): void {
+const RAIL = { height: 0.72, post: 0.11, panelLow: 0.14, panelHigh: 0.56, panel: 0.05, inset: 0.24 };
+
+/**
+ * Low granite railing (石栏杆) along a stretch of bank: square posts with a
+ * slab panel between them, set back on the coping. `post0`/`post1` say
+ * whether a post stands at each end (consecutive stretches share one).
+ */
+function addRailing(b: MeshBuilder, r: BankRun, post0: boolean, post1: boolean, seed: number): void {
+  const ox = -r.nx * RAIL.inset, oy = -r.ny * RAIL.inset;
+  const ax = r.ax + ox, ay = r.ay + oy, bx = r.bx + ox, by = r.by + oy;
+  const len = Math.hypot(bx - ax, by - ay);
+  if (len < 0.05) return;
+  const tx = (bx - ax) / len, ty = (by - ay) / len;
+  const base = BANK_TOP - 0.06;
+  const p = RAIL.post, nx = -ty, ny = tx;
+  // Posts: four sides and a top.
+  const post = (x: number, y: number) => {
+    const P = (a: number, l: number, z: number) => v3(x + tx * a + nx * l, y + ty * a + ny * l, z);
+    const z0 = base, z1 = base + RAIL.height;
+    const uv = stone(0, (2 * p) / STONE_BAY, z0, z1, seed);
+    b.quad(P(-p, -p, z0), P(p, -p, z0), P(p, -p, z1), P(-p, -p, z1), TINT.coping, v3(-nx, -ny), uv);
+    b.quad(P(p, -p, z0), P(p, p, z0), P(p, p, z1), P(p, -p, z1), TINT.coping, v3(tx, ty), uv);
+    b.quad(P(p, p, z0), P(-p, p, z0), P(-p, p, z1), P(p, p, z1), TINT.coping, v3(nx, ny), uv);
+    b.quad(P(-p, p, z0), P(-p, -p, z0), P(-p, -p, z1), P(-p, p, z1), TINT.coping, v3(-tx, -ty), uv);
+    b.quad(P(-p, -p, z1), P(p, -p, z1), P(p, p, z1), P(-p, p, z1), TINT.coping, UP);
+  };
+  if (post0) post(ax, ay);
+  if (post1) post(bx, by);
+  // The slab panel between the posts: both faces and its top.
+  const a0 = post0 ? p : 0, a1 = len - (post1 ? p : 0);
+  if (a1 - a0 < 0.05) return;
+  const w = RAIL.panel, z0 = base + RAIL.panelLow, z1 = base + RAIL.panelHigh;
+  const Q = (a: number, l: number, z: number) => v3(ax + tx * a + nx * l, ay + ty * a + ny * l, z);
+  const uv = stone(a0 / STONE_BAY, a1 / STONE_BAY, z0, z1, seed + 1);
+  b.quad(Q(a0, -w, z0), Q(a1, -w, z0), Q(a1, -w, z1), Q(a0, -w, z1), TINT.parapet, v3(-nx, -ny), uv);
+  b.quad(Q(a0, w, z0), Q(a1, w, z0), Q(a1, w, z1), Q(a0, w, z1), TINT.parapet, v3(nx, ny), uv);
+  b.quad(Q(a0, -w, z1), Q(a1, -w, z1), Q(a1, w, z1), Q(a0, w, z1), TINT.coping, UP);
+}
+
+/**
+ * Embankment walls, bank railings and bridges, written into the building chunks (they share the
+ * facade material). `railed` says where a bank gets a railing (not round garden ponds).
+ */
+export function addCanalStone(
+  terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, railed: (x: number, y: number) => boolean = () => true,
+  detailAt: (x: number, y: number) => MeshBuilder = chunkAt,
+): void {
   const before = new Map<MeshBuilder, number>();
   const at = (x: number, y: number) => {
     const b = chunkAt(x, y);
@@ -457,9 +522,48 @@ export function addCanalStone(terrain: Terrain, chunkAt: (x: number, y: number) 
       addBank(at((piece.ax + piece.bx) / 2, (piece.ay + piece.by) / 2), piece, i % 4093, u0 + (len * t0) / STONE_BAY);
     }
   });
+  // Railings: every bank stretch out in the open, stopping short of the bridges (their parapets take over).
+  let prev: BankRun | null = null, prevRailed = false, railCount = 0;
+  // Cells (8 m) anywhere near a deck: only there is the exact test worth making.
+  const deckCells = new Set<string>();
+  for (const d of terrain.decks) {
+    const pts = d.line.pts, r = d.hw + 4;
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const L = Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+      for (let t = 0; t <= L; t += 4) {
+        const x = pts[i] + ((pts[i + 2] - pts[i]) * t) / (L || 1), y = pts[i + 1] + ((pts[i + 3] - pts[i + 1]) * t) / (L || 1);
+        for (let cx = Math.floor((x - r) / 8); cx <= Math.floor((x + r) / 8); cx++) for (let cy = Math.floor((y - r) / 8); cy <= Math.floor((y + r) / 8); cy++) deckCells.add(`${cx},${cy}`);
+      }
+    }
+  }
+  const nearDeck = (x: number, y: number) => deckCells.has(`${Math.floor(x / 8)},${Math.floor(y / 8)}`)
+    && (terrain.deckAt(x, y) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => terrain.deckAt(x + dx * 1.2, y + dy * 1.2)));
+  const pieces: { r: BankRun; railed: boolean }[] = [];
+  for (const r of terrain.banks) {
+    const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
+    // A post about every 2.5 m.
+    const n = Math.max(1, Math.round(len / 2.5));
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n, t1 = (k + 1) / n;
+      const piece = { ...r, ax: r.ax + (r.bx - r.ax) * t0, ay: r.ay + (r.by - r.ay) * t0, bx: r.ax + (r.bx - r.ax) * t1, by: r.ay + (r.by - r.ay) * t1 };
+      const mx = (piece.ax + piece.bx) / 2 - r.nx * 0.5, my = (piece.ay + piece.by) / 2 - r.ny * 0.5;
+      const ok = !r.underDeck && !r.passable && railed(mx, my) && !nearDeck(piece.ax, piece.ay) && !nearDeck(piece.bx, piece.by) && !terrain.inWater(mx, my);
+      pieces.push({ r: piece, railed: ok });
+    }
+  }
+  pieces.forEach(({ r, railed: ok }, i) => {
+    // A post at the end of every stretch, and at the start of the first in a row.
+    const joined = prev !== null && prevRailed && Math.hypot(prev.bx - r.ax, prev.by - r.ay) < 0.05;
+    if (ok) {
+      addRailing(detailAt((r.ax + r.bx) / 2, (r.ay + r.by) / 2), r, !joined, true, (i * 31) % 4093);
+      railCount++;
+    }
+    prev = r;
+    prevRailed = ok;
+  });
   terrain.decks.forEach((d, i) => addDeck(at, d, (i * 7919) % 4093));
   let triangles = 0;
   for (const [b, n] of before) triangles += b.triangleCount - n;
   const arched = terrain.decks.filter((d) => d.arched).length;
-  console.info(`[canals] ${terrain.banks.length} bank runs, ${arched} arch bridges, ${terrain.decks.length - arched} flat decks, ${triangles} triangles`);
+  console.info(`[canals] ${terrain.banks.length} bank runs, ${railCount} railing panels, ${arched} arch bridges, ${terrain.decks.length - arched} flat decks, ${triangles} triangles`);
 }

@@ -3,29 +3,24 @@ import { RoadClass } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
-import type { Terrain } from './terrain';
-import { ZEBRA, type Signals } from '../vehicles/signals';
+import type { Signals } from '../vehicles/signals';
 
-// Street-level detail on the main roads: kerbstones and paved footways
-// (人行道) along both sides, lane markings (yellow centre lines, dashed white
-// lane lines, edge lines), and at signalled crossroads a stop line and a
-// zebra crossing (斑马线) on every arm. Everything stops short of the
-// junctions, where the cross streets' carriageways begin.
+// Lane markings on the main roads (yellow centre lines, dashed white lane
+// lines, edge lines), and at signalled crossroads a stop line and a zebra
+// crossing (斑马线) on every arm. Everything stops short of the junctions,
+// where the cross streets' carriageways begin. The kerbs and pavements are
+// in pavements.ts.
 
 const COLOR = {
   white: new THREE.Color('#e6e6df'),
   yellow: new THREE.Color('#dcae35'),
-  kerb: new THREE.Color('#cdc8bd'),
-  pavement: new THREE.Color('#b1a99b'),
 };
 const UP = new THREE.Vector3(0, 1, 0);
 /** Height of the painted lines above their road ribbon. */
 const PAINT = 0.012;
-/** Kerb and footway heights: under every road ribbon, over plazas and grass. */
-const KERB_Y = 0.066;
-const PAVEMENT_Y = 0.058;
-const KERB = 0.22;
 const LINE = 0.15;
+/** Width of a zebra stripe. */
+const STRIPE = 0.45;
 
 const a = [0, 0, 0, 0], b = [0, 0, 0, 0], c = [0, 0, 0, 0], d = [0, 0, 0, 0];
 
@@ -83,35 +78,18 @@ function dashes(builder: MeshBuilder, graph: RoadGraph, e: GraphEdge, t0: number
   for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(builder, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
 }
 
-export function buildMarkings(graph: RoadGraph, terrain: Terrain, signals: Signals): THREE.Group {
+export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
   const lines = new MeshBuilder();
-  const pavements = new MeshBuilder();
-  // A point on some carriageway other than e's.
-  const onOther = (x: number, y: number, e: GraphEdge) => {
-    let hit = false;
-    graph.forEachNear(x, y, 14, (o, _s, dist) => {
-      if (o !== e && o.k <= RoadClass.Minor && !o.elevated && dist < o.w / 2 + 0.3) hit = true;
-    });
-    return hit;
-  };
 
   for (const e of graph.edges) {
     if (e.elevated || e.k > RoadClass.Medium || e.a === e.b) continue;
     const L = e.line.length;
     const half = e.w / 2;
-    // Painted lines stop where the junction's turning curves begin; footways where the cross streets' kerbs are.
+    // Painted lines stop where the junction's turning curves begin.
     const j0 = graph.isJunction(e.a), j1 = graph.isJunction(e.b);
     const t0 = j0 ? graph.cut(e.a, L) : 0, t1 = L - (j1 ? graph.cut(e.b, L) : 0);
-    const walk = e.k <= RoadClass.Major ? 3.2 : 2.4;
-    const p0 = j0 ? graph.clearance(e.a, e, half + walk) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk) : 0);
     const y = ROAD_Y[e.k] + PAINT;
 
-    // Kerbs and footways, unless that side is a median or runs into water.
-    const dry = (x: number, yy: number) => !terrain.inWater(x, yy) && !onOther(x, yy, e);
-    for (const side of [1, -1]) {
-      band(pavements, graph, e, p0, p1, side * half, side * (half + KERB), KERB_Y, COLOR.kerb, dry);
-      band(pavements, graph, e, p0, p1, side * (half + KERB), side * (half + walk), PAVEMENT_Y, COLOR.pavement, dry);
-    }
     if (t1 - t0 < 2 || e.w < 6) continue;
     // Edge lines.
     for (const side of [1, -1]) band(lines, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white);
@@ -133,48 +111,47 @@ export function buildMarkings(graph: RoadGraph, terrain: Terrain, signals: Signa
     }
   }
 
-  // Stop lines and zebra crossings on every arm of a signalled crossroads.
-  let zebras = 0;
+  // Zebra crossings straight across every arm of a signalled crossroads, over
+  // both halves of a dual carriageway (the median between is left open).
+  const zebras = signals.crosswalks.length;
+  for (const cw of signals.crosswalks) {
+    const P = (s: number, l: number, y: number) => v3(cw.ox + cw.ux * s - cw.uy * l, cw.oy + cw.uy * s + cw.ux * l, y);
+    for (let l = cw.lo + 0.35; l + STRIPE <= cw.hi - 0.25; l += 1.0) {
+      const lane = cw.lanes.find((ln) => l >= ln.lo + 0.2 && l + STRIPE <= ln.hi - 0.2);
+      if (!lane) continue;
+      const y = ROAD_Y[lane.edge.k] + PAINT;
+      lines.quad(P(cw.near, l + STRIPE, y), P(cw.near, l, y), P(cw.far, l, y), P(cw.far, l + STRIPE, y), COLOR.white, UP);
+    }
+  }
+  // Stop lines across the lanes coming in, just short of the crossing.
   for (const ix of signals.intersections) {
-    const inside = new Set(ix.nodes);
-    for (const n of ix.nodes) {
-      for (const id of graph.nodes[n].edges) {
-        const e = graph.edges[id];
-        if (e.elevated || e.k > RoadClass.Minor || e.a === e.b) continue;
-        const far = e.a === n ? e.b : e.a;
-        if (inside.has(far)) continue;
-        const L = e.line.length;
-        const cut = graph.cut(n, L);
-        if (L < cut + ZEBRA + 4) continue;
-        // Distances measured from this end of the edge, in its a→b frame.
-        const at = (s: number) => (e.a === n ? s : L - s);
-        const y = ROAD_Y[e.k] + PAINT;
-        const half = e.w / 2;
-        const z0 = at(cut + 0.4), z1 = at(cut + ZEBRA - 0.4);
-        for (let lat = -half + 0.5; lat + 0.45 <= half - 0.3; lat += 1.1) band(lines, graph, e, Math.min(z0, z1), Math.max(z0, z1), lat, lat + 0.45, y, COLOR.white);
-        zebras++;
-        // Stop line across the lanes coming in (all of them on a one-way street).
-        const inbound = e.b === n ? 1 : -1;
-        if (e.oneway && e.oneway !== inbound) continue;
-        const s0 = at(cut + ZEBRA + 0.1), s1 = at(cut + ZEBRA + 0.5);
-        // Right of travel toward the node is right of a→b when inbound is +1.
-        const [l0, l1] = e.oneway ? [-half + 0.3, half - 0.3] : inbound > 0 ? [0.2, half - 0.3] : [-half + 0.3, -0.2];
-        band(lines, graph, e, Math.min(s0, s1), Math.max(s0, s1), l0, l1, y, COLOR.white);
-      }
+    for (const ap of ix.approaches) {
+      const e = ap.leg.edge;
+      if (e.elevated || e.k > RoadClass.Minor) continue;
+      const L = e.line.length;
+      const n = graph.endNode(ap.leg);
+      const back = graph.cut(n, L) + signals.stopBack(ap.leg);
+      if (L < back + 0.5) continue;
+      // Distances measured from the junction end of the edge, in its a→b frame.
+      const at = (s: number) => (e.a === n ? s : L - s);
+      const y = ROAD_Y[e.k] + PAINT;
+      const half = e.w / 2;
+      const s0 = at(back - 0.4), s1 = at(back);
+      // Right of travel toward the node is right of a→b when inbound is +1.
+      const inbound = ap.leg.dir;
+      const [l0, l1] = e.oneway ? [-half + 0.3, half - 0.3] : inbound > 0 ? [0.2, half - 0.3] : [-half + 0.3, -0.2];
+      band(lines, graph, e, Math.min(s0, s1), Math.max(s0, s1), l0, l1, y, COLOR.white);
     }
   }
 
   const group = new THREE.Group();
   group.name = 'markings';
   const paint = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
-  const paving = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
-  for (const [builder, material, name] of [[pavements, paving, 'pavements'], [lines, paint, 'road-lines']] as const) {
-    const mesh = new THREE.Mesh(builder.build(), material);
-    mesh.name = name;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-  }
-  console.info(`[markings] ${lines.triangleCount} line and ${pavements.triangleCount} footway triangles, ${zebras} zebra crossings`);
+  const mesh = new THREE.Mesh(lines.build(), paint);
+  mesh.name = 'road-lines';
+  mesh.receiveShadow = true;
+  mesh.matrixAutoUpdate = false;
+  group.add(mesh);
+  console.info(`[markings] ${lines.triangleCount} line triangles, ${zebras} zebra crossings`);
   return group;
 }

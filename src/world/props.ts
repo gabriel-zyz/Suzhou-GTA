@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import type { WorldData } from './types';
+import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 
-const CHUNK_SIZE = 200;
+/** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
+const TREE_TILE = 220;
+const SMALL_TILE = 160;
 
 /** Concatenates non-indexed geometries that share position/normal/color attributes. */
 function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -13,6 +15,7 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     for (const a of arrays) { out.set(a, offset); offset += a.length; }
     merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
   }
+  merged.computeBoundingSphere();
   return merged;
 }
 
@@ -27,29 +30,229 @@ function colored(geometry: THREE.BufferGeometry, color: string): THREE.BufferGeo
   return g;
 }
 
-/** Low-poly street tree (香樟-like): trunk plus three canopy blobs. */
-function treeGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.12, 0.2, 2.8, 6).translate(0, 1.4, 0);
-  const blobs = [
-    new THREE.IcosahedronGeometry(1.9, 0).scale(1.1, 0.85, 1.1).translate(0, 4.2, 0),
-    new THREE.IcosahedronGeometry(1.4, 0).translate(0.9, 3.6, 0.4),
-    new THREE.IcosahedronGeometry(1.3, 0).translate(-0.8, 3.7, -0.5),
-  ];
-  return mergeGeometries([colored(trunk, '#5b4a37'), ...blobs.map((b, i) => colored(b, ['#4f6d38', '#5a7a3f', '#46632f'][i]))]);
+/** Deterministic random numbers for the shapes. */
+function rng(seed: number): () => number {
+  let s = seed;
+  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
 }
 
-/** Weeping willow (垂柳) for the canal banks: a leaning trunk under curtains of hanging branches. */
-function willowGeometry(): THREE.BufferGeometry {
-  const trunk = new THREE.CylinderGeometry(0.1, 0.19, 3.4, 6).translate(0, 1.7, 0).rotateZ(0.12);
-  const crown = new THREE.IcosahedronGeometry(1.5, 0).scale(1.3, 0.7, 1.3).translate(0.35, 4.3, 0);
-  // Open cones hanging from the crown read as drooping strands.
-  const curtains = [
-    new THREE.ConeGeometry(2.3, 3.6, 7, 1, true).translate(0.35, 2.9, 0),
-    new THREE.ConeGeometry(1.5, 2.8, 5, 1, true).translate(1.3, 2.9, 0.6),
-    new THREE.ConeGeometry(1.4, 2.6, 5, 1, true).translate(-0.6, 3.0, -0.8),
-  ];
-  return mergeGeometries([colored(trunk, '#5a4a3a'), colored(crown, '#5b7a33'), ...curtains.map((c, i) => colored(c, ['#65843a', '#6e8d40', '#5d7c36'][i]))]);
+/** A leafy blob: an icosahedron with its vertices pushed in and out a little, so canopies aren't perfect balls. */
+function blob(r: number, x: number, y: number, z: number, sy: number, color: string, rnd: () => number, detail = 0): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const k = 0.85 + rnd() * 0.3;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * sy, p.getZ(i) * k);
+  }
+  g.translate(x, y, z);
+  return colored(g, color);
 }
+
+/** A branch from (x0, y0, z0) to (x1, y1, z1). */
+function limb(r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3, color: string): THREE.BufferGeometry {
+  const d = to.clone().sub(from);
+  const g = new THREE.CylinderGeometry(r1, r0, d.length(), 5, 1, true);
+  g.translate(0, d.length() / 2, 0);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+  g.translate(from.x, from.y, from.z);
+  return colored(g, color);
+}
+
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+/** 香樟: a short trunk under a broad, dense, dark evergreen crown. */
+function camphor(): THREE.BufferGeometry {
+  const rnd = rng(11);
+  const greens = ['#3e5e2c', '#4a6b33', '#456630', '#52743a'];
+  return mergeGeometries([
+    limb(0.22, 0.15, V(0, 0, 0), V(0, 2.4, 0), '#4d4033'),
+    limb(0.12, 0.08, V(0, 2.1, 0), V(1.0, 3.4, 0.3), '#4d4033'),
+    limb(0.12, 0.08, V(0, 2.2, 0), V(-0.9, 3.5, -0.4), '#4d4033'),
+    blob(2.0, 0, 4.4, 0, 0.75, greens[0], rnd),
+    blob(1.5, 1.4, 3.9, 0.5, 0.8, greens[1], rnd),
+    blob(1.5, -1.3, 4.0, -0.6, 0.8, greens[2], rnd),
+    blob(1.3, 0.2, 3.8, -1.5, 0.8, greens[3], rnd),
+    blob(1.3, -0.3, 4.0, 1.5, 0.8, greens[1], rnd),
+  ]);
+}
+
+/** 悬铃木 (plane tree): a tall pale mottled trunk forking into a high, wide crown, as over 十全街. */
+function plane(): THREE.BufferGeometry {
+  const rnd = rng(23);
+  const bark = '#9d9480', fork = '#8a826e';
+  const greens = ['#5f7d3a', '#6a8841', '#587436', '#728f47'];
+  const parts = [
+    limb(0.26, 0.2, V(0, 0, 0), V(0, 3.4, 0), bark),
+    limb(0.17, 0.1, V(0, 3.2, 0), V(1.6, 5.6, 0.4), fork),
+    limb(0.17, 0.1, V(0, 3.2, 0), V(-1.5, 5.7, -0.5), fork),
+    limb(0.14, 0.08, V(0, 3.3, 0), V(0.3, 6.0, -1.6), fork),
+  ];
+  parts.push(
+    blob(2.2, 0, 6.6, 0, 0.6, greens[0], rnd),
+    blob(1.8, 1.9, 6.0, 0.6, 0.65, greens[1], rnd),
+    blob(1.8, -1.8, 6.1, -0.5, 0.65, greens[2], rnd),
+    blob(1.6, 0.4, 6.2, -1.9, 0.65, greens[3], rnd),
+    blob(1.6, -0.4, 6.0, 1.9, 0.65, greens[1], rnd),
+  );
+  return mergeGeometries(parts);
+}
+
+/**
+ * Weeping willow (垂柳) for the canal banks: a short leaning trunk, a low
+ * rounded head, and from it a fringe of long, pale strands hanging almost to
+ * the ground, a little apart so the light gets between them.
+ */
+function willow(): THREE.BufferGeometry {
+  const rnd = rng(23);
+  const bark = '#5a4a3a', greens = ['#8aa845', '#7f9f3f', '#95b250', '#76963a'];
+  const parts = [
+    limb(0.2, 0.13, V(0, 0, 0), V(0.35, 2.6, 0), bark),
+    limb(0.11, 0.06, V(0.35, 2.5, 0), V(1.1, 3.7, 0.3), bark),
+    limb(0.11, 0.06, V(0.35, 2.5, 0), V(-0.4, 3.8, -0.4), bark),
+    blob(1.5, 0.3, 4.1, 0, 0.42, greens[0], rnd),
+  ];
+  // The hanging strands: open skirts round the head, pleated in and out and ragged at the hem.
+  for (const [rTop, rBot, len, y, color] of [[1.45, 2.1, 3.1, 4.25, greens[1]], [1.0, 1.55, 2.5, 4.4, greens[3]]] as const) {
+    const n = 14;
+    const g = new THREE.CylinderGeometry(rTop, rBot, len, n, 2, true);
+    const pos = g.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const vy = pos.getY(i);
+      if (vy > len / 2 - 0.01) continue;
+      const ang = Math.atan2(pos.getZ(i), pos.getX(i));
+      const k = Math.round(((ang + Math.PI) / (Math.PI * 2)) * n) % 2 ? 0.82 : 1.08;
+      const lower = vy < -len / 2 + 0.01;
+      pos.setX(i, pos.getX(i) * k);
+      pos.setZ(i, pos.getZ(i) * k);
+      // Ragged by angle, so the two copies of the seam's vertices agree.
+      if (lower) pos.setY(i, vy + (Math.sin(ang * 5 + 1.3) * 0.5 + Math.sin(ang * 11) * 0.3 + 0.2) * 0.8);
+    }
+    g.translate(0.3, y - len / 2, 0);
+    parts.push(colored(g, color));
+  }
+  return mergeGeometries(parts);
+}
+
+/** 桂花 (osmanthus): a small tree with a dense oval crown from low down. */
+function osmanthus(): THREE.BufferGeometry {
+  const rnd = rng(37);
+  return mergeGeometries([
+    limb(0.1, 0.07, V(0, 0, 0), V(0, 1.0, 0), '#4f4234'),
+    blob(1.2, 0, 2.0, 0, 1.05, '#3c5a2e', rnd),
+    blob(0.8, 0.6, 1.6, 0.3, 1, '#466633', rnd),
+    blob(0.8, -0.5, 1.7, -0.4, 1, '#41602f', rnd),
+  ]);
+}
+
+/** Garden pine (黑松, cloud-pruned): a leaning, twisting trunk carrying flat layered pads of needles. */
+function pine(): THREE.BufferGeometry {
+  const rnd = rng(41);
+  const bark = '#4a3b2f', needles = ['#2f4a2c', '#34522f', '#2b4429'];
+  const pad = (r: number, x: number, y: number, z: number, c: string) => {
+    const g = new THREE.CylinderGeometry(r, r * 0.8, r * 0.38, 6);
+    const p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.85 + rnd() * 0.3), p.getY(i), p.getZ(i) * (0.85 + rnd() * 0.3));
+    g.translate(x, y, z);
+    return colored(g, c);
+  };
+  return mergeGeometries([
+    limb(0.2, 0.15, V(0, 0, 0), V(0.5, 1.8, 0.1), bark),
+    limb(0.15, 0.11, V(0.5, 1.8, 0.1), V(-0.2, 3.4, 0), bark),
+    limb(0.12, 0.07, V(-0.2, 3.4, 0), V(0.3, 4.8, -0.2), bark),
+    limb(0.09, 0.05, V(0.5, 1.8, 0.1), V(1.9, 2.4, 0.4), bark),
+    limb(0.08, 0.05, V(-0.2, 3.0, 0), V(-1.6, 3.4, -0.4), bark),
+    pad(1.3, 1.9, 2.5, 0.4, needles[0]),
+    pad(1.2, -1.5, 3.5, -0.4, needles[1]),
+    pad(1.4, 0.1, 3.9, 0.2, needles[2]),
+    pad(1.0, 0.3, 4.9, -0.2, needles[0]),
+  ]);
+}
+
+/** A clump of bamboo: tall thin culms with leafy plumes near the top. */
+function bamboo(): THREE.BufferGeometry {
+  const rnd = rng(53);
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 9; i++) {
+    const a = rnd() * Math.PI * 2, d = rnd() * 0.7;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d, h = 4.5 + rnd() * 2.5;
+    const lean = (rnd() - 0.5) * 0.5;
+    parts.push(limb(0.045, 0.03, V(x, 0, z), V(x + lean, h, z + lean * 0.5), i % 2 ? '#6f8f3c' : '#7c9a45'));
+    const plume = new THREE.ConeGeometry(0.55 + rnd() * 0.3, 2.4, 5);
+    const pp = plume.getAttribute('position');
+    for (let k = 0; k < pp.count; k++) pp.setY(k, -pp.getY(k));
+    plume.translate(x + lean, h - 0.9, z + lean * 0.5);
+    parts.push(colored(plume, ['#5f8a3a', '#6b9442', '#577f35'][i % 3]));
+  }
+  return mergeGeometries(parts);
+}
+
+/** 鸡爪槭 (Japanese maple): a low spreading tree, its crown red, as in the gardens in autumn. */
+function maple(): THREE.BufferGeometry {
+  const rnd = rng(61);
+  return mergeGeometries([
+    limb(0.11, 0.08, V(0, 0, 0), V(0.2, 1.4, 0), '#4b3a30'),
+    limb(0.07, 0.05, V(0.2, 1.3, 0), V(1.1, 2.1, 0.3), '#4b3a30'),
+    limb(0.07, 0.05, V(0.2, 1.3, 0), V(-0.8, 2.2, -0.3), '#4b3a30'),
+    blob(1.3, 0.1, 2.5, 0, 0.6, '#b2412a', rnd),
+    blob(0.9, 1.1, 2.2, 0.4, 0.65, '#c4552d', rnd),
+    blob(0.9, -0.9, 2.3, -0.4, 0.65, '#a13626', rnd),
+  ]);
+}
+
+/** 银杏 (ginkgo): an upright, roughly conical crown, bright yellow-green. */
+function ginkgo(): THREE.BufferGeometry {
+  const rnd = rng(71);
+  return mergeGeometries([
+    limb(0.2, 0.12, V(0, 0, 0), V(0, 4.5, 0), '#5d5040'),
+    blob(1.6, 0, 3.6, 0, 0.9, '#9aaa3e', rnd),
+    blob(1.3, 0, 5.2, 0, 0.9, '#a6b446', rnd),
+    blob(0.9, 0, 6.5, 0, 1, '#b0bd4f', rnd),
+  ]);
+}
+
+/** A rounded shrub (黄杨, 杜鹃) about a metre high. */
+function shrub(): THREE.BufferGeometry {
+  const rnd = rng(83);
+  return mergeGeometries([
+    blob(0.65, 0, 0.5, 0, 0.75, '#4a6b35', rnd),
+    blob(0.45, 0.45, 0.4, 0.2, 0.8, '#557a3c', rnd),
+    blob(0.45, -0.4, 0.42, -0.25, 0.8, '#43622f', rnd),
+  ]);
+}
+
+/** A potted plant by a shop door: a glazed pot with a round evergreen in it. */
+function pot(): THREE.BufferGeometry {
+  const rnd = rng(97);
+  return mergeGeometries([
+    colored(new THREE.CylinderGeometry(0.3, 0.22, 0.5, 8).translate(0, 0.25, 0), '#2f4f7a'),
+    colored(new THREE.CylinderGeometry(0.33, 0.33, 0.06, 8).translate(0, 0.5, 0), '#e8e4da'),
+    blob(0.42, 0, 0.88, 0, 0.95, '#456b34', rnd),
+  ]);
+}
+
+/** Far-away stand-ins: a bare trunk and one blob for the crown, about a fifth of the triangles. */
+function far(trunkTop: number, crown: [number, number, number, string] | null, extra: THREE.BufferGeometry[] = []): () => THREE.BufferGeometry {
+  return () => {
+    const rnd = rng(5);
+    const parts = [colored(new THREE.CylinderGeometry(0.12, 0.2, trunkTop, 4, 1, true).translate(0, trunkTop / 2, 0), '#4f4234'), ...extra];
+    if (crown) parts.push(blob(crown[0], 0, crown[1], 0, crown[2], crown[3], rnd));
+    return mergeGeometries(parts);
+  };
+}
+const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
+  [TreeKind.Camphor]: far(2.6, [2.6, 4.2, 0.72, '#466631']),
+  [TreeKind.Plane]: far(3.8, [3.1, 6.3, 0.55, '#64823e']),
+  [TreeKind.Willow]: () => mergeGeometries([
+    colored(new THREE.CylinderGeometry(0.1, 0.18, 2.8, 4, 1, true).translate(0.15, 1.4, 0), '#5a4a3a'),
+    colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#86a442'),
+    colored(new THREE.ConeGeometry(1.45, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#8aa845'),
+  ]),
+  [TreeKind.Osmanthus]: far(1.0, [1.45, 2.0, 1.05, '#3f5e30']),
+  [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#304b2d']),
+  [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#678f3e'),
+  [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#b4462b']),
+  [TreeKind.Ginkgo]: far(3.0, [1.7, 4.7, 1.5, '#a0af44']),
+};
 
 /** Street lamp with its arm along local +x. */
 function lampGeometry(): THREE.BufferGeometry {
@@ -59,19 +262,34 @@ function lampGeometry(): THREE.BufferGeometry {
   return mergeGeometries([colored(pole, '#3d4145'), colored(arm, '#3d4145'), colored(head, '#d9dcd6')]);
 }
 
+const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
+  [TreeKind.Camphor]: camphor,
+  [TreeKind.Plane]: plane,
+  [TreeKind.Willow]: willow,
+  [TreeKind.Osmanthus]: osmanthus,
+  [TreeKind.Pine]: pine,
+  [TreeKind.Bamboo]: bamboo,
+  [TreeKind.Maple]: maple,
+  [TreeKind.Ginkgo]: ginkgo,
+  [TreeKind.Shrub]: shrub,
+  [TreeKind.Pot]: pot,
+};
+/** Small things: they cast no shadow and are drawn only up close. */
+const SMALL = new Set<TreeKind>([TreeKind.Shrub, TreeKind.Pot]);
+
 /**
- * Builds chunked InstancedMeshes: one per 200 m tile, so frustum culling and
- * the shadow pass skip distant ones.
+ * Builds chunked InstancedMeshes: one per tile, so frustum culling and the
+ * shadow pass skip distant ones.
  */
 function instanced(
-  items: number[], stride: number, geometry: THREE.BufferGeometry, material: THREE.Material,
-  place: (i: number, m: THREE.Matrix4, c: THREE.Color) => void, keep: (x: number, y: number) => boolean, tile = CHUNK_SIZE,
+  starts: number[], geometry: THREE.BufferGeometry, material: THREE.Material,
+  place: (i: number, m: THREE.Matrix4, c: THREE.Color) => void, xy: (i: number) => [number, number], tile: number, shadow = true,
 ): THREE.Group {
   const group = new THREE.Group();
   const chunks = new Map<string, number[]>();
-  for (let i = 0; i + stride - 1 < items.length; i += stride) {
-    if (!keep(items[i], items[i + 1])) continue;
-    const key = `${Math.floor(items[i] / tile)},${Math.floor(items[i + 1] / tile)}`;
+  for (const i of starts) {
+    const [x, y] = xy(i);
+    const key = `${Math.floor(x / tile)},${Math.floor(y / tile)}`;
     if (!chunks.has(key)) chunks.set(key, []);
     chunks.get(key)!.push(i);
   }
@@ -85,7 +303,7 @@ function instanced(
       mesh.setMatrixAt(k, m);
       mesh.setColorAt(k, c);
     });
-    mesh.castShadow = true;
+    mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     group.add(mesh);
@@ -93,44 +311,80 @@ function instanced(
   return group;
 }
 
-/**
- * `keep` filters out props that would stand where they can't (in a canal);
- * trees for which `waterside` holds are willows.
- */
-export function buildProps(world: WorldData, keep: (x: number, y: number) => boolean = () => true, waterside: (x: number, y: number) => boolean = () => false): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'props';
+/** Trees within this distance (m, from the edge of their tile) are drawn in full; beyond it, as stand-ins. */
+export const TREE_DETAIL_DISTANCE = 70;
+
+export interface PropOptions {
+  /** Props that would stand where they can't (in a canal) are left out. */
+  keep?: (x: number, y: number) => boolean;
+  /** Height of the ground at a point (pavements are raised). */
+  heightAt?: (x: number, y: number) => number;
+}
+
+export interface Props {
+  /** Trees in full, for the tiles near the camera. */
+  near: THREE.Group;
+  /** The same trees as stand-ins, for the rest. */
+  far: THREE.Group;
+  /** Shrubs, pots and street lamps: drawn only up close. */
+  small: THREE.Group;
+}
+
+/** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
+export function buildProps(world: WorldData, { keep = () => true, heightAt = () => 0 }: PropOptions = {}): Props {
+  const near = new THREE.Group();
+  near.name = 'trees';
+  const farGroup = new THREE.Group();
+  farGroup.name = 'trees-far';
+  const small = new THREE.Group();
+  small.name = 'small-props';
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-  // The willows' hanging curtains are open cones, seen from inside and out.
-  const curtains = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
+  // Willow curtains and bamboo plumes are open cones, seen from inside and out.
+  const doubleSided = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const pos = new THREE.Vector3();
   const scale = new THREE.Vector3();
 
   const trees = world.trees ?? [];
+  const byKind = new Map<TreeKind, number[]>();
+  for (let i = 0; i + TREE_STRIDE - 1 < trees.length; i += TREE_STRIDE) {
+    if (!keep(trees[i], trees[i + 1])) continue;
+    const kind = (trees[i + 3] ?? TreeKind.Camphor) as TreeKind;
+    if (!byKind.has(kind)) byKind.set(kind, []);
+    byKind.get(kind)!.push(i);
+  }
   const placeTree = (i: number, m: THREE.Matrix4, c: THREE.Color) => {
-    const [x, y, s] = trees.slice(i, i + 3);
+    const x = trees[i], y = trees[i + 1], s = trees[i + 2];
     const r = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
     q.setFromAxisAngle(up, r * Math.PI * 2);
-    m.compose(pos.set(x, 0, -y), q, scale.set(s, s * (0.9 + r * 0.25), s));
+    m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(s, s * (0.9 + r * 0.25), s));
     // Brightness/hue jitter; multiplies the baked trunk and canopy colours.
-    c.setRGB(0.82 + r * 0.3, 0.88 + r * 0.22, 0.78 + (1 - r) * 0.2);
+    c.setRGB(0.84 + r * 0.28, 0.88 + r * 0.2, 0.8 + (1 - r) * 0.18);
   };
-  group.add(
-    instanced(trees, 3, treeGeometry(), material, placeTree, (x, y) => keep(x, y) && !waterside(x, y)),
-    // Willows are fewer: bigger tiles, fewer draw calls.
-    instanced(trees, 3, willowGeometry(), curtains, placeTree, (x, y) => keep(x, y) && waterside(x, y), CHUNK_SIZE * 2),
-  );
+  const counts: string[] = [];
+  const xy = (i: number): [number, number] => [trees[i], trees[i + 1]];
+  for (const [kind, starts] of byKind) {
+    const shape = SHAPES[kind] ?? camphor;
+    const mat = kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material;
+    if (SMALL.has(kind)) small.add(instanced(starts, shape(), mat, placeTree, xy, SMALL_TILE, false));
+    else {
+      near.add(instanced(starts, shape(), mat, placeTree, xy, TREE_TILE, true));
+      farGroup.add(instanced(starts, (COARSE[kind] ?? shape)(), mat, placeTree, xy, TREE_TILE, false));
+    }
+    counts.push(`${starts.length} ${Object.keys(TreeKind)[kind]?.toLowerCase()}`);
+  }
 
   const lamps = world.lamps ?? [];
-  group.add(
-    instanced(lamps, 3, lampGeometry(), material, (i, m) => {
+  const lampStarts: number[] = [];
+  for (let i = 0; i + 2 < lamps.length; i += 3) if (keep(lamps[i], lamps[i + 1])) lampStarts.push(i);
+  small.add(
+    instanced(lampStarts, lampGeometry(), material, (i, m) => {
       const [x, y, angle] = lamps.slice(i, i + 3);
       q.setFromAxisAngle(up, angle);
-      m.compose(pos.set(x, 0, -y), q, scale.set(1, 1, 1));
-    }, keep),
+      m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
+    }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE),
   );
-  console.info(`[props] ${trees.length / 3} trees, ${lamps.length / 3} lamps`);
-  return group;
+  console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps`);
+  return { near, far: farGroup, small };
 }

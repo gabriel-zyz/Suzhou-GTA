@@ -6,7 +6,7 @@ import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Vehicle } from '../vehicles/fleet';
 import { LEVEL_GAP, VEHICLE_SIZE } from '../vehicles/fleet';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
-import type { Signals } from '../vehicles/signals';
+import type { Crosswalk, Signals } from '../vehicles/signals';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
@@ -54,11 +54,20 @@ interface Ped {
   stuck: number;
   lastGap: number;
   pose: Pose;
-  /** Approaches of a signalled crossroads they're about to cross: wait at the kerb until these have red. */
-  waitFor: Leg[] | null;
+  /**
+   * Points to walk to before carrying on along the leg: round a street
+   * corner, or to the end of a zebra crossing, waiting there for the lights.
+   */
+  route: Waypoint[];
+  /** Seconds waited at the kerb for the lights. */
   waited: number;
-  /** Street corner to walk round on the way to the next street, before any crossing. */
-  via: { x: number; y: number } | null;
+}
+
+/** A point on the way; `cross`: wait here until people may set off over this crossing. */
+interface Waypoint {
+  x: number;
+  y: number;
+  cross?: Crosswalk;
 }
 
 const tmp = [0, 0, 0, 0];
@@ -195,6 +204,11 @@ export class Crowd {
     const key = e.id * 2 + (side > 0 ? 1 : 0);
     let off = this.sidewalks.get(key);
     if (off !== undefined) return off;
+    // No footing on a green verge (干将路's river side): it is lawn down to the water.
+    if (e.verge && side === -e.oneway) {
+      this.sidewalks.set(key, -1);
+      return -1;
+    }
     const half = e.w / 2;
     // Never inside a carriageway: at worst on the kerb, sliding along the walls.
     const tries = e.k <= RoadClass.Minor ? [half + 1.1, half + 0.6, half + 0.25] : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
@@ -239,25 +253,99 @@ export class Crowd {
       this.turnRound(p);
       return;
     }
-    const leg = options[Math.floor(Math.random() * options.length)];
-    const [t0] = this.span(leg);
     // Where this pavement meets the next street's, to walk round the corner rather than cut across.
     this.graph.point(p.leg, this.span(p.leg)[1], p.offset, tmp);
     const ax = tmp[0], ay = tmp[1], adx = tmp[2], ady = tmp[3];
-    // Carry on along the nearer pavement of the next street (the one this corner is on);
-    // now and then cross to the far one.
-    const sides = ([1, -1] as const).map((sd) => {
-      const off = this.offsetFor(leg, sd);
-      this.graph.point(leg, t0, off, tmp);
-      return { off, d: Math.hypot(tmp[0] - p.x, tmp[1] - p.y) };
-    }).sort((a, b) => a.d - b.d);
-    p.leg = leg;
-    p.offset = (Math.random() < 0.15 ? sides[1] : sides[0]).off;
-    p.t = t0;
-    this.graph.point(leg, t0, p.offset, tmp);
-    p.via = this.corner(ax, ay, adx, ady, tmp[0], tmp[1], tmp[2], tmp[3]);
-    p.waitFor = this.crossing(p, node);
-    p.waited = 0;
+    const ix = this.signals ? this.signals.intersectionAt(node) : -1;
+    // Each way on: a street, and a pavement of it. Mostly the nearer pavement (the one this corner
+    // is on); now and then the far one, which means crossing over.
+    const choices: { leg: Leg; off: number; weight: number }[] = [];
+    for (const leg of options) {
+      const [t0] = this.span(leg);
+      const sides = ([1, -1] as const).map((sd) => {
+        const off = this.offsetFor(leg, sd);
+        this.graph.point(leg, t0, off, tmp);
+        return { off, d: Math.hypot(tmp[0] - p.x, tmp[1] - p.y) };
+      }).sort((a, b) => a.d - b.d);
+      choices.push({ leg, off: sides[0].off, weight: Math.random() }, { leg, off: sides[1].off, weight: Math.random() * 0.3 });
+    }
+    choices.sort((a, b) => b.weight - a.weight);
+    for (const c of choices) {
+      const [t0] = this.span(c.leg);
+      this.graph.point(c.leg, t0, c.off, tmp);
+      const bx = tmp[0], by = tmp[1];
+      const via = this.corner(ax, ay, adx, ady, bx, by, tmp[2], tmp[3]);
+      const path = via ? [ax, ay, via.x, via.y, bx, by] : [ax, ay, bx, by];
+      let route: Waypoint[] | null = via ? [via] : [];
+      // Main roads are crossed only on the zebra crossings at the lights, and only on green;
+      // side streets anywhere at the corner.
+      if (this.crossesRoad(path, RoadClass.Minor)) {
+        const over = ix >= 0 ? this.crosswalkRoute(ix, ax, ay, bx, by) : null;
+        if (over) route = over;
+        else if (this.crossesRoad(path, RoadClass.Medium)) route = null;
+      }
+      if (!route) continue;
+      p.leg = c.leg;
+      p.offset = c.off;
+      p.t = t0;
+      p.route = route;
+      p.waited = 0;
+      return;
+    }
+    // Every way on means crossing a main road away from the lights: go back instead.
+    this.turnRound(p);
+  }
+
+  /** Whether a path (flat points) runs across the carriageway of a road of class `maxClass` or bigger. */
+  private crossesRoad(path: number[], maxClass: RoadClass): boolean {
+    let hit = false;
+    for (let i = 0; i + 3 < path.length && !hit; i += 2) {
+      const ax = path[i], ay = path[i + 1], bx = path[i + 2], by = path[i + 3];
+      const len = Math.hypot(bx - ax, by - ay);
+      for (let d = 0; d <= len && !hit; d += 0.7) {
+        const x = ax + ((bx - ax) * d) / (len || 1), y = ay + ((by - ay) * d) / (len || 1);
+        this.graph.forEachNear(x, y, 12, (e, _s, dist) => {
+          if (!hit && e.k <= maxClass && !e.elevated && dist < e.w / 2 - 0.3) hit = true;
+        });
+      }
+    }
+    return hit;
+  }
+
+  /**
+   * The way from (ax, ay) to (bx, by), on different corners of signalled
+   * crossroads `ix`, over its zebra crossings: round the junction the shorter
+   * way, waiting at the kerb before each crossing. Null if both are on the same corner.
+   */
+  private crosswalkRoute(ix: number, ax: number, ay: number, bx: number, by: number): Waypoint[] | null {
+    const cws = this.signals!.crosswalksAt(ix);
+    const n = cws.length;
+    if (n < 2) return null;
+    const { ox, oy } = cws[0];
+    // Corner i lies between arm i - 1 and arm i (arms sorted by angle).
+    const cornerOf = (x: number, y: number) => {
+      const a = Math.atan2(y - oy, x - ox);
+      let i = 0;
+      while (i < n && cws[i].angle < a) i++;
+      return i % n;
+    };
+    const from = cornerOf(ax, ay), to = cornerOf(bx, by);
+    if (from === to) return null;
+    const ccw = (to - from + n) % n;
+    const turn = ccw < n - ccw || (ccw === n - ccw && Math.random() < 0.5) ? 1 : -1;
+    const steps = turn > 0 ? ccw : n - ccw;
+    const route: Waypoint[] = [];
+    let corner = from;
+    for (let k = 0; k < steps; k++) {
+      // Going anticlockwise, cross the arm ahead from its clockwise (lo) side to its far (hi) side.
+      const cw = turn > 0 ? cws[corner] : cws[(corner - 1 + n) % n];
+      const mid = (cw.near + cw.far) / 2;
+      const at = (l: number): Waypoint => ({ x: ox + cw.ux * mid - cw.uy * l, y: oy + cw.uy * mid + cw.ux * l });
+      const [start, end] = turn > 0 ? [at(cw.lo - 1.3), at(cw.hi + 1.3)] : [at(cw.hi + 1.3), at(cw.lo - 1.3)];
+      route.push({ ...start, cross: cw }, end);
+      corner = (corner + turn + n) % n;
+    }
+    return route;
   }
 
   /**
@@ -290,35 +378,7 @@ export class Crowd {
     const [t0, t1] = this.span(p.leg);
     p.t = Math.min(Math.max(L - p.t, t0), t1);
     p.offset = this.offsetFor(p.leg, -side as 1 | -1);
-    p.waitFor = null;
-    p.via = null;
-  }
-
-  /**
-   * The approaches of the signalled crossroads at `node` whose carriageways
-   * lie between a pedestrian and where they're headed, or null.
-   */
-  private crossing(p: Ped, node: number): Leg[] | null {
-    const signals = this.signals;
-    const ix = signals ? signals.intersectionAt(node) : -1;
-    if (!signals || ix < 0) return null;
-    this.graph.point(p.leg, p.t, p.offset, tmp);
-    const tx = tmp[0], ty = tmp[1];
-    // The crossing starts at the corner, if they're walking round one.
-    const fx = p.via?.x ?? p.x, fy = p.via?.y ?? p.y;
-    const len = Math.hypot(tx - fx, ty - fy);
-    const legs: Leg[] = [];
-    const seen = new Set<GraphEdge>();
-    for (let d = 0; d <= len; d += 0.8) {
-      const x = fx + ((tx - fx) * d) / (len || 1), y = fy + ((ty - fy) * d) / (len || 1);
-      this.graph.forEachNear(x, y, 12, (e, _s, dist) => {
-        if (seen.has(e) || e.k > RoadClass.Minor || e.elevated || dist >= e.w / 2) return;
-        seen.add(e);
-        const dir = signals.intersectionAt(e.b) === ix ? 1 : signals.intersectionAt(e.a) === ix ? -1 : 0;
-        if (dir) legs.push({ edge: e, dir });
-      });
-    }
-    return legs.length ? legs : null;
+    p.route = [];
   }
 
   // ---------- spawning ----------
@@ -373,7 +433,7 @@ export class Crowd {
     const p: Ped = {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset, pace: 1.1 + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, waitFor: null, waited: 0, via: null,
+      pose: { ...STANDING }, route: [], waited: 0,
     };
     this.graph.point(leg, p.t, offset, tmp);
     p.heading = Math.atan2(tmp[0] - x, -(tmp[1] - y));
@@ -512,24 +572,29 @@ export class Crowd {
           const near = this.nearestLeg(p.x, p.y);
           if (near) Object.assign(p, near);
           p.state = State.Walk;
-          p.waitFor = null;
-          p.via = null;
+          p.route = [];
         }
       } else {
         // Walk toward a point moving along the street (round the corner first, if turning).
-        if (p.via && Math.hypot(p.via.x - p.x, p.via.y - p.y) < 1.2) p.via = null;
+        let waiting = false;
+        const w = p.route[0];
+        if (w && Math.hypot(w.x - p.x, w.y - p.y) < 1.2) {
+          // At the kerb by a zebra crossing: wait for the green man.
+          if (w.cross && p.waited < 70 && !this.signals!.walkAcross(w.cross)) {
+            waiting = true;
+            p.waited += dt;
+          } else {
+            p.route.shift();
+            p.waited = 0;
+          }
+        }
         this.graph.point(p.leg, p.t, p.offset, tmp);
-        const gx = p.via?.x ?? tmp[0], gy = p.via?.y ?? tmp[1];
+        const next = p.route[0];
+        const gx = next?.x ?? tmp[0], gy = next?.y ?? tmp[1];
         dx = gx - p.x;
         dy = gy - p.y;
         const gap = Math.hypot(dx, dy);
-        // At the kerb of a signalled crossroads: wait for the traffic across the way to get red.
-        if (p.waitFor && !p.via) {
-          p.waited += dt;
-          if (p.waited > 70 || p.waitFor.every((leg) => this.signals!.walkFor(leg))) p.waitFor = null;
-        }
-        const waiting = p.waitFor !== null && !p.via;
-        if (gap < 1.5 && !waiting && !p.via) {
+        if (gap < 1.5 && !p.route.length) {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
         }

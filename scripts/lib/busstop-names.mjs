@@ -32,8 +32,8 @@ export const REAL_STOPS = [
   // 干将路, west to east (routes 2 and 5/529; the 乐桥 list from the transfer guide)
   { name: '养育巷', street: '干将西路', at: { cross: '养育巷' }, routes: ['2', '5'] },
   // Just outside the dip under 人民路.
-  { name: '乐桥', street: '干将西路', at: { end: 'E', inset: 0 }, reach: 170, routes: ['2', '5', '9', '60', '68', '112', '146', '307', '800', '900', '923'] },
-  { name: '乐桥', street: '干将东路', at: { end: 'W', inset: 0 }, reach: 170, routes: ['2', '5', '9', '60', '68', '112', '146', '307', '800', '900', '923'] },
+  { name: '乐桥', street: '干将西路', at: { end: 'E', inset: 0 }, reach: 240, routes: ['2', '5', '9', '60', '68', '112', '146', '307', '800', '900', '923'] },
+  { name: '乐桥', street: '干将东路', at: { end: 'W', inset: 0 }, reach: 240, routes: ['2', '5', '9', '60', '68', '112', '146', '307', '800', '900', '923'] },
   { name: '市一中', street: '干将东路', at: { from: { end: 'W', inset: 0 }, to: { end: 'E', inset: 80 }, t: 0.4 }, routes: ['2', '5'] },
   { name: '相门', street: '干将东路', at: { end: 'E', inset: 80 }, routes: ['2', '9', '60', '112', '514', '900', '游5'] },
   // 十全街, 十梓街, 凤凰街 (游2, 202, 5/529)

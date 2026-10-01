@@ -1,0 +1,361 @@
+import * as THREE from 'three';
+import { RoadClass } from './types';
+import { MeshBuilder, v3, type Surface } from './meshBuilder';
+import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { SegmentGrid } from './segmentGrid';
+import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
+import type { Terrain } from './terrain';
+
+// Raised pavements (人行道) along the streets: a granite kerb a hand's
+// breadth above the carriageway, then grey granite paving out to the
+// shopfronts, with the yellow tactile strip (盲道) along the main roads.
+// Where a divided road's two carriageways run close together the strip
+// between them becomes a kerbed median planted with a low hedge. Pavements
+// stop where the cross streets' carriageways begin; at the corners between
+// two streets the paving wraps round on a curved kerb. People stand on them
+// (heightAt), and the geometry goes into the building chunks, which share
+// the facade atlas material.
+
+/** Height of the pavement above the street, as people and vehicles stand on it. */
+export const KERB_HEIGHT = 0.15;
+/** Drawn height of the paving: the road ribbons sit 0.07-0.13 m up, the pavement a kerb above them. */
+const TOP = 0.27;
+const KERB = 0.24;
+const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
+const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
+const UP = new THREE.Vector3(0, 1, 0);
+const TINT = {
+  paving: new THREE.Color('#ffffff'),
+  kerb: new THREE.Color('#f4f2ec'),
+  face: new THREE.Color('#d9d6cd'),
+  back: new THREE.Color('#bdb9ae'),
+  tactile: new THREE.Color('#d9b23a'),
+  hedge: new THREE.Color('#47672f'),
+  hedgeTop: new THREE.Color('#567a39'),
+  soil: new THREE.Color('#5d5040'),
+};
+
+/** Pavement width (m) by road class; minor streets only get one when they are wide enough. */
+function walkWidth(e: GraphEdge): number {
+  if (e.k === RoadClass.Major) return 3.4;
+  if (e.k === RoadClass.Medium) return 2.6;
+  if (e.k === RoadClass.Minor && e.w >= 5.5) return 1.6;
+  return 0;
+}
+
+interface Piece {
+  /** Corners: kerb and outer edge at the start and end of the piece. */
+  k0: number[]; o0: number[]; k1: number[]; o1: number[];
+  width: number;
+  median: boolean;
+  /** First / last piece of its run: the ends get a kerb face. */
+  first: boolean;
+  last: boolean;
+}
+
+export class Pavements {
+  private readonly grid = new SegmentGrid(16);
+  private readonly half: number[] = [];
+  private readonly pieces: Piece[] = [];
+  private readonly corners: number[][] = [];
+  private readonly cornerGrid = new SegmentGrid(16);
+  private maxHalf = 0;
+  private readonly isMedian: boolean[] = [];
+  /** Where pedestrian crossings cut through the medians (set once the crossings are known). */
+  private gap: (x: number, y: number) => boolean = () => false;
+
+  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain) {
+    const a = [0, 0, 0, 0], b = [0, 0, 0, 0];
+    // A point on some other carriageway than e's.
+    const onOther = (x: number, y: number, e: GraphEdge) => {
+      let hit = false;
+      graph.forEachNear(x, y, 14, (o, _s, dist) => {
+        if (o !== e && o.k <= RoadClass.Minor && !o.elevated && dist < o.w / 2 + 0.3) hit = true;
+      });
+      return hit;
+    };
+    /** Ends of pavement runs at junction nodes, by node: where each street's pavement stops on each side. */
+    const ends = new Map<number, { e: GraphEdge; side: number; t: number; width: number; out: boolean }[]>();
+    const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
+    for (const e of graph.edges) {
+      if (e.elevated || e.a === e.b || terrain.cutHeightAt(e.line.pts[0], e.line.pts[1]) !== null) continue;
+      const walk = walkWidth(e);
+      if (!walk) continue;
+      leg.edge = e;
+      const L = e.line.length, half = e.w / 2;
+      const j0 = graph.isJunction(e.a), j1 = graph.isJunction(e.b);
+      const p0 = j0 ? graph.clearance(e.a, e, half + walk) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk) : 0);
+      if (p1 - p0 < 1) continue;
+      for (const side of [1, -1]) {
+        // Stations: every polyline vertex, plus every 6 m, so pieces can be dropped where they'd stand in water.
+        const st = [p0, p1];
+        for (const s of e.line.cum) if (s > p0 + 0.05 && s < p1 - 0.05) st.push(s);
+        for (let s = p0 + 6; s < p1 - 1; s += 6) st.push(s);
+        st.sort((p, q) => p - q);
+        let runStart = -1;
+        let runWidth = 0, runMedian = false;
+        const push = (node: number, end: { e: GraphEdge; side: number; t: number; width: number; out: boolean }) => {
+          if (!ends.has(node)) ends.set(node, []);
+          ends.get(node)!.push(end);
+        };
+        const flush = (endT: number, endIndex: number) => {
+          if (runStart < 0) return;
+          this.emitRun(e, side, st, runStart, endIndex, runWidth, runMedian);
+          if (!runMedian && !verge) {
+            if (runStart === 0 && j0) push(e.a, { e, side, t: p0, width: runWidth, out: true });
+            if (endT >= p1 - 1e-6 && j1) push(e.b, { e, side, t: p1, width: runWidth, out: false });
+          }
+          runStart = -1;
+        };
+        // A green verge (干将路's river side) gets only its kerbstones, and no corners.
+        const verge = e.verge && side === -e.oneway;
+        for (let i = 0; i + 1 < st.length; i++) {
+          const sm = (st[i] + st[i + 1]) / 2;
+          // How far across is clear: a median if another carriageway is close by, a pavement otherwise.
+          let width = verge ? KERB + 0.02 : walk, median = false;
+          for (const g of verge ? [] : [0.5, 1.0, 1.6, 2.4, 3.2, 4.2]) {
+            graph.point(leg, sm, side * (half + g), a);
+            if (onOther(a[0], a[1], e)) {
+              if (g < walk + 1) { median = g <= 4.2; width = Math.max(0.2, (g - 0.3) / 2); }
+              break;
+            }
+          }
+          graph.point(leg, sm, side * (half + width / 2), b);
+          const ok = !terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null && (median ? width >= 0.25 : true);
+          if (runStart >= 0 && (!ok || Math.abs(width - runWidth) > 0.3 || median !== runMedian)) flush(st[i], i);
+          if (ok && runStart < 0) { runStart = i; runWidth = width; runMedian = median; }
+        }
+        flush(st[st.length - 1], st.length - 1);
+      }
+    }
+    // Corners: between two streets meeting at a junction, the pavements of the facing sides join round a curved kerb.
+    for (const [node, list] of ends) {
+      const n = graph.nodes[node];
+      // Direction away from the node of each end, and which side of it the pavement is on.
+      const items = list.map((it) => {
+        graph.point({ edge: it.e, dir: it.out ? 1 : -1 }, it.out ? 0 : it.e.line.length, 0, a);
+        // Leaving the node: travel direction away from it.
+        const away = it.out ? 1 : -1;
+        graph.point({ edge: it.e, dir: away }, Math.min(2, it.e.line.length / 2), 0, b);
+        const ang = Math.atan2(b[1] - n.y, b[0] - n.x);
+        // Side relative to the away direction: positive = right of travel away from the node.
+        return { ...it, ang, awaySide: it.side * away };
+      });
+      items.sort((p, q) => p.ang - q.ang);
+      for (let i = 0; i < items.length; i++) {
+        const A = items[i], B = items[(i + 1) % items.length];
+        // Going counter-clockwise from A to B, the corner lies left of A (away) and right of B.
+        if (A.awaySide !== -1 || B.awaySide !== 1 || A.e === B.e) continue;
+        let gap = B.ang - A.ang;
+        if (gap <= 0) gap += Math.PI * 2;
+        if (gap > Math.PI * 0.95 || gap < 0.35) continue;
+        this.addCorner(A, B);
+      }
+    }
+  }
+
+  private corner(e: GraphEdge, out: boolean, t: number, offset: number, outv: number[]): number[] {
+    // Point on edge e at distance t (in its a→b frame), offset to the right of travel away from the node.
+    const away = out ? 1 : -1;
+    return this.graph.point({ edge: e, dir: away }, out ? t : e.line.length - t, offset, outv);
+  }
+
+  private addCorner(A: { e: GraphEdge; t: number; width: number; out: boolean }, B: { e: GraphEdge; t: number; width: number; out: boolean }): void {
+    const ha = A.e.w / 2, hb = B.e.w / 2;
+    const ka = this.corner(A.e, A.out, A.t, -ha, [0, 0, 0, 0]), oa = this.corner(A.e, A.out, A.t, -(ha + A.width), [0, 0, 0, 0]);
+    const kb = this.corner(B.e, B.out, B.t, hb, [0, 0, 0, 0]), ob = this.corner(B.e, B.out, B.t, hb + B.width, [0, 0, 0, 0]);
+    // Kerb lines meet at kc, outer edges at oc (lines along each street's direction away from the node).
+    const meet = (p: number[], q: number[]) => {
+      const d = p[2] * q[3] - p[3] * q[2];
+      if (Math.abs(d) < 0.05) return null;
+      const t = ((q[0] - p[0]) * q[3] - (q[1] - p[1]) * q[2]) / d;
+      return [p[0] + p[2] * t, p[1] + p[3] * t];
+    };
+    const kc = meet(ka, kb), oc = meet(oa, ob);
+    if (!kc || !oc) return;
+    // Corners pointing the wrong way (the lines meet ahead of the pavement ends) or far off are skipped.
+    if (Math.hypot(kc[0] - ka[0], kc[1] - ka[1]) > 25 || Math.hypot(oc[0] - oa[0], oc[1] - oa[1]) > 30) return;
+    const ring: number[] = [];
+    // Curved kerb from ka to kb (quadratic Bezier through kc), then out along kb-ob, round oc, back to oa.
+    const steps = 6;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, u = 1 - t;
+      ring.push(u * u * ka[0] + 2 * u * t * kc[0] + t * t * kb[0], u * u * ka[1] + 2 * u * t * kc[1] + t * t * kb[1]);
+    }
+    ring.push(ob[0], ob[1], oc[0], oc[1], oa[0], oa[1]);
+    const c = [0, 0];
+    for (let i = 0; i < ring.length; i += 2) { c[0] += ring[i]; c[1] += ring[i + 1]; }
+    c[0] /= ring.length / 2; c[1] /= ring.length / 2;
+    if (this.terrain.inWater(c[0], c[1])) return;
+    this.corners.push(ring);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < ring.length; i += 2) { minX = Math.min(minX, ring[i]); maxX = Math.max(maxX, ring[i]); minY = Math.min(minY, ring[i + 1]); maxY = Math.max(maxY, ring[i + 1]); }
+    this.cornerGrid.add(minX, minY, maxX, maxY, this.corners.length - 1);
+  }
+
+  private register(ax: number, ay: number, bx: number, by: number, half: number, median = false): void {
+    this.grid.add(ax, ay, bx, by, this.half.length);
+    this.half.push(half);
+    this.isMedian.push(median);
+    this.maxHalf = Math.max(this.maxHalf, half);
+  }
+
+  /** One run of pieces along edge e on `side`, between stations st[i0] and st[i1]. */
+  private emitRun(e: GraphEdge, side: number, st: number[], i0: number, i1: number, width: number, median: boolean): void {
+    const leg: Leg = { edge: e, dir: 1 };
+    const half = e.w / 2;
+    // Merge stations within the same polyline segment: the band is straight there.
+    const segOf = (t: number) => {
+      let i = 0;
+      while (i + 2 < e.line.cum.length && e.line.cum[i + 1] <= t + 1e-6) i++;
+      return i;
+    };
+    const cuts = [st[i0]];
+    for (let i = i0 + 1; i < i1; i++) if (segOf((st[i - 1] + st[i]) / 2) !== segOf((st[i] + st[i + 1]) / 2)) cuts.push(st[i]);
+    cuts.push(st[i1]);
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const sa = cuts[i], sb = cuts[i + 1];
+      if (sb - sa < 0.05) continue;
+      const P = (s: number, o: number) => this.graph.point(leg, s, side * o, [0, 0, 0, 0]);
+      const piece: Piece = { k0: P(sa, half), o0: P(sa, half + width), k1: P(sb, half), o1: P(sb, half + width), width, median, first: i === 0, last: i + 2 === cuts.length };
+      this.pieces.push(piece);
+      const m0 = P(sa, half + width / 2), m1 = P(sb, half + width / 2);
+      this.register(m0[0], m0[1], m1[0], m1[1], width / 2, median);
+    }
+  }
+
+  /** Height of the pavement under a map point: KERB_HEIGHT on it, 0 off it. */
+  heightAt(x: number, y: number): number {
+    return this.contains(x, y) ? KERB_HEIGHT : 0;
+  }
+
+  contains(x: number, y: number): boolean {
+    let inside = false;
+    const r = this.maxHalf + 0.1;
+    this.grid.forEachNear(x - r, y - r, x + r, y + r, (i, s) => {
+      if (inside) return;
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+      const len2 = dx * dx + dy * dy;
+      if (!len2) return;
+      const t = ((x - ax) * dx + (y - ay) * dy) / len2;
+      if (t < 0 || t > 1) return;
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) <= this.half[s[i + 4]] && !(this.isMedian[s[i + 4]] && this.gap(x, y))) inside = true;
+    });
+    if (inside) return true;
+    this.cornerGrid.forEachNear(x, y, x, y, (i, s) => {
+      if (inside || x < Math.min(s[i], s[i + 2]) || x > Math.max(s[i], s[i + 2]) || y < Math.min(s[i + 1], s[i + 3]) || y > Math.max(s[i + 1], s[i + 3])) return;
+      const ring = this.corners[s[i + 4]];
+      let inRing = false;
+      for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2) {
+        const xa = ring[a], ya = ring[a + 1], xb = ring[b], yb = ring[b + 1];
+        if (ya > y !== yb > y && x < ((xb - xa) * (y - ya)) / (yb - ya) + xa) inRing = !inRing;
+      }
+      if (inRing) inside = true;
+    });
+    return inside;
+  }
+
+  /** Cuts the medians open where pedestrian crossings run through them. */
+  setGaps(gap: (x: number, y: number) => boolean): void {
+    this.gap = gap;
+  }
+
+  /** Writes the kerbs, paving, medians and corners into the chunks. */
+  addTo(chunkAt: (x: number, y: number) => MeshBuilder): number {
+    const before = new Map<MeshBuilder, number>();
+    const at = (x: number, y: number) => {
+      const b = chunkAt(x, y);
+      if (!before.has(b)) before.set(b, b.triangleCount);
+      return b;
+    };
+    const lerp2 = (p: number[], q: number[], f: number) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+    // Medians in metre-long pieces, leaving out those a crossing runs through.
+    const drawn: Piece[] = [];
+    for (const pc of this.pieces) {
+      if (!pc.median) { drawn.push(pc); continue; }
+      const n = Math.max(1, Math.ceil(Math.hypot(pc.k1[0] - pc.k0[0], pc.k1[1] - pc.k0[1])));
+      const slice = (f: number) => [lerp2(pc.k0, pc.k1, f), lerp2(pc.o0, pc.o1, f)];
+      const cut = Array.from({ length: n }, (_, i) => {
+        const [k, o] = slice((i + 0.5) / n);
+        return this.gap((k[0] + o[0]) / 2, (k[1] + o[1]) / 2);
+      });
+      for (let i = 0; i < n; i++) {
+        if (cut[i]) continue;
+        const [k0, o0] = slice(i / n), [k1, o1] = slice((i + 1) / n);
+        // A gap's edges are run ends, with faces of their own.
+        drawn.push({ ...pc, k0, k1, o0, o1, first: i === 0 ? pc.first : cut[i - 1], last: i === n - 1 ? pc.last : cut[i + 1] });
+      }
+    }
+    for (const pc of drawn) {
+      const b = at((pc.k0[0] + pc.o1[0]) / 2, (pc.k0[1] + pc.o1[1]) / 2);
+      const len = Math.hypot(pc.k1[0] - pc.k0[0], pc.k1[1] - pc.k0[1]);
+      const u0 = ((pc.k0[0] * 0.37 + pc.k0[1] * 0.61) % 13) / SIDEWALK_BAY;
+      const u1 = u0 + len / SIDEWALK_BAY;
+      const kf = Math.min(1, KERB / pc.width);
+      const ki0 = lerp2(pc.k0, pc.o0, kf), ki1 = lerp2(pc.k1, pc.o1, kf);
+      const toRoad = v3(pc.k0[0] - pc.o0[0], pc.k0[1] - pc.o0[1]).normalize();
+      // Kerbstone top and its face down to the road.
+      const kerbSurf = (uA: number, uB: number, v0: number, v1: number): Surface => ({ kind: Facade.Stone, seed: 7, uv: [[uA, v0 + 3], [uB, v0 + 3], [uB, v1 + 3], [uA, v1 + 3]] });
+      const su0 = u0 * (SIDEWALK_BAY / STONE_BAY), su1 = u1 * (SIDEWALK_BAY / STONE_BAY);
+      b.quad(v3(pc.k0[0], pc.k0[1], TOP), v3(pc.k1[0], pc.k1[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki0[0], ki0[1], TOP), TINT.kerb, UP, kerbSurf(su0, su1, 0, KERB));
+      b.quad(v3(pc.k0[0], pc.k0[1], 0.05), v3(pc.k1[0], pc.k1[1], 0.05), v3(pc.k1[0], pc.k1[1], TOP), v3(pc.k0[0], pc.k0[1], TOP), TINT.face, toRoad, kerbSurf(su0, su1, 0.05, TOP));
+      if (pc.median) {
+        // Soil and a clipped hedge along the median; the other carriageway's half meets this one in the middle.
+        if (pc.width > KERB + 0.05) {
+          b.quad(v3(ki0[0], ki0[1], TOP - 0.03), v3(ki1[0], ki1[1], TOP - 0.03), v3(pc.o1[0], pc.o1[1], TOP - 0.03), v3(pc.o0[0], pc.o0[1], TOP - 0.03), TINT.soil, UP);
+          const hh = TOP + 0.55;
+          b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki1[0], ki1[1], hh), v3(ki0[0], ki0[1], hh), TINT.hedge, toRoad);
+          b.quad(v3(ki0[0], ki0[1], hh), v3(ki1[0], ki1[1], hh), v3(pc.o1[0], pc.o1[1], hh), v3(pc.o0[0], pc.o0[1], hh), TINT.hedgeTop, UP);
+        }
+        continue;
+      }
+      // Paving out to the back edge, with the tactile strip along the wide pavements.
+      const paveSurf = (pa: number[], pb: number[], qa: number[], qb: number[], v0: number, v1: number): void => {
+        b.quad(v3(pa[0], pa[1], TOP), v3(pb[0], pb[1], TOP), v3(qb[0], qb[1], TOP), v3(qa[0], qa[1], TOP), TINT.paving, UP,
+          { kind: Facade.Sidewalk, seed: 3, uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]] });
+      };
+      if (pc.width >= 2.4) {
+        const f0 = (pc.width - 1.2) / pc.width, f1 = (pc.width - 0.9) / pc.width;
+        const t0a = lerp2(pc.k0, pc.o0, f0), t0b = lerp2(pc.k1, pc.o1, f0), t1a = lerp2(pc.k0, pc.o0, f1), t1b = lerp2(pc.k1, pc.o1, f1);
+        paveSurf(ki0, ki1, t0a, t0b, KERB, pc.width - 1.2);
+        b.quad(v3(t0a[0], t0a[1], TOP + 0.004), v3(t0b[0], t0b[1], TOP + 0.004), v3(t1b[0], t1b[1], TOP + 0.004), v3(t1a[0], t1a[1], TOP + 0.004), TINT.tactile, UP);
+        paveSurf(t1a, t1b, pc.o0, pc.o1, pc.width - 0.9, pc.width);
+      } else paveSurf(ki0, ki1, pc.o0, pc.o1, KERB, pc.width);
+      // The back edge steps down to the ground.
+      const away = toRoad.clone().negate();
+      b.quad(v3(pc.o0[0], pc.o0[1], 0), v3(pc.o1[0], pc.o1[1], 0), v3(pc.o1[0], pc.o1[1], TOP), v3(pc.o0[0], pc.o0[1], TOP), TINT.back, away, kerbSurf(su0, su1, 0, TOP));
+    }
+    // Ends of runs: a short face from the road up to the paving (both ends; inner joints are hidden under the next piece).
+    for (const pc of drawn) {
+      const b = at(pc.k0[0], pc.k0[1]);
+      for (const [k, o, sgn, end] of [[pc.k0, pc.o0, -1, pc.first], [pc.k1, pc.o1, 1, pc.last]] as const) {
+        if (!end) continue;
+        const dir = v3((pc.k1[0] - pc.k0[0]) * sgn, (pc.k1[1] - pc.k0[1]) * sgn).normalize();
+        b.quad(v3(k[0], k[1], 0.05), v3(o[0], o[1], 0.05), v3(o[0], o[1], TOP), v3(k[0], k[1], TOP), TINT.face, dir);
+      }
+    }
+    for (const ring of this.corners) {
+      const n = ring.length / 2;
+      let cx = 0, cy = 0;
+      for (let i = 0; i < n; i++) { cx += ring[i * 2]; cy += ring[i * 2 + 1]; }
+      cx /= n; cy /= n;
+      const b = at(cx, cy);
+      const centre = v3(cx, cy, TOP);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const p = v3(ring[i * 2], ring[i * 2 + 1], TOP), q = v3(ring[j * 2], ring[j * 2 + 1], TOP);
+        b.tri(centre, p, q, TINT.paving, UP, { kind: Facade.Sidewalk, seed: 3, uv: [[cx / SIDEWALK_BAY, cy], [ring[i * 2] / SIDEWALK_BAY, ring[i * 2 + 1]], [ring[j * 2] / SIDEWALK_BAY, ring[j * 2 + 1]]] });
+      }
+      // The curved kerb face (the first 7 points), facing out of the corner.
+      for (let i = 0; i < 6; i++) {
+        const p = [ring[i * 2], ring[i * 2 + 1]], q = [ring[i * 2 + 2], ring[i * 2 + 3]];
+        const out = v3(p[0] + q[0] - 2 * cx, p[1] + q[1] - 2 * cy);
+        b.quad(v3(p[0], p[1], 0.05), v3(q[0], q[1], 0.05), v3(q[0], q[1], TOP), v3(p[0], p[1], TOP), TINT.face, out);
+      }
+    }
+    let triangles = 0;
+    for (const [b, n] of before) triangles += b.triangleCount - n;
+    console.info(`[pavements] ${this.pieces.length} pieces, ${this.corners.length} corners, ${triangles} triangles`);
+    return triangles;
+  }
+}

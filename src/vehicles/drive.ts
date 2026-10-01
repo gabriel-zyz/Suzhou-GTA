@@ -109,6 +109,8 @@ export class Driver {
         c.y = v.y + fy * off;
         const x0 = c.x, y0 = c.y;
         this.walls.resolveCircle(c, h.radius, v.z, true);
+        // Parked e-bikes go flying rather than stopping a car; parked cars still stop it.
+        this.speed *= this.fleet.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed, v.type, v);
         this.fleet.resolveCircle(c, h.radius, v, v.z);
         for (const o of this.others) {
           // Ploughs through what it can knock over (e-bikes, railings) rather than stopping against it.

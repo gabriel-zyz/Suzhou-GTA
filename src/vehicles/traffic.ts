@@ -4,9 +4,9 @@ import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { FigureBatch, RIDING, STANDING, randomLook, type Look, type Pose } from '../people/figures';
-import { BODY_COLORS, VehicleType, vehicleGeometry } from './models';
+import { BODY_COLORS, VehicleType, vehicleGeometry, vehicleMaterial } from './models';
 import { LEVEL_GAP, VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
-import { Light, ZEBRA, type Signals } from './signals';
+import { Light, type Signals } from './signals';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
 // player. Buses keep to the main roads, pull in at the bus stops on their
@@ -35,6 +35,7 @@ const GIVE_UP = 20;
 /** Closing speed (m/s) above which the player's car knocks an e-bike over instead of stopping against it. */
 const KNOCK_SPEED = 3;
 const MAX_WRECKS = 8;
+const GRAVITY = 13;
 
 interface Spec {
   hw: number;
@@ -145,6 +146,14 @@ interface Wreck {
   /** Seconds since the crash, and when the rider is back on their feet. */
   age: number;
   up: number;
+  /** Airborne after a hard hit: height above the ground, climb rate, and the somersault (angle, rate). */
+  air: number;
+  vz: number;
+  flip: number;
+  flipRate: number;
+  /** The rider's own flight. */
+  rAir: number;
+  rvz: number;
 }
 
 /** The first obstacle on a vehicle's path: how far past its nose, what it is, and how far to the side. */
@@ -275,7 +284,7 @@ export class Traffic {
     names: string[] = [],
   ) {
     this.group.name = 'traffic';
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
+    const material = vehicleMaterial();
     const mesh = (type: VehicleType) => {
       const m = new THREE.InstancedMesh(vehicleGeometry(type), material, TARGET[type] + 12);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -838,7 +847,7 @@ export class Traffic {
       // Intersections: stop at the line for a red light, or unless the way through is ours.
       if (p.junction >= 0 && !a.held.some((h) => h.node === p.junction)) {
         // At a signalled crossroads the stop line is behind the zebra crossing.
-        const line = this.signals && this.signals.lightFor(p.leg) !== Light.None ? ZEBRA + 0.5 : 0.5;
+        const line = this.signals && this.signals.lightFor(p.leg) !== Light.None ? this.signals.stopBack(p.leg) : 0.5;
         const gap = p.d1 - line - (a.d + spec.hl);
         const stop = gap < 0.3 ? 0 : Math.sqrt(2 * 3.5 * Math.max(0, gap - 0.3));
         if (this.mustStop(a, p, gap)) {
@@ -1060,15 +1069,34 @@ export class Traffic {
         if (this.terrain.isOpenWater(pos.x, pos.y, z)) { pos.x = x; pos.y = y; }
         return k;
       };
-      const kb = slide(w.x, w.y, w.vx, w.vy, w.z, 0.5, 7);
+      // Little drag in the air; scraping along the ground stops it quickly.
+      const kb = slide(w.x, w.y, w.vx, w.vy, w.z, 0.5, w.air > 0 ? 0.6 : 7);
       if (Math.hypot(pos.x - w.x - w.vx * dt, pos.y - w.y - w.vy * dt) > 1e-3) { w.vx *= 0.3; w.vy *= 0.3; }
       w.x = pos.x; w.y = pos.y; w.vx *= kb; w.vy *= kb;
       w.heading += w.spin * dt;
-      w.spin *= Math.exp(-dt * 2.5);
+      w.spin *= Math.exp(-dt * (w.air > 0 ? 0.3 : 2.5));
       w.z = this.terrain.heightAt(w.x, w.y, w.z);
+      // Thrown into the air by a hard hit: a somersault, then a bounce or two.
+      if (w.air > 0 || w.vz > 0) {
+        w.vz -= GRAVITY * dt;
+        w.air += w.vz * dt;
+        w.flip += w.flipRate * dt;
+        if (w.air <= 0) {
+          w.air = 0;
+          w.vz = w.vz < -3 ? -w.vz * 0.3 : 0;
+          w.flipRate *= 0.4;
+          // Land the right way up or upside down, whichever is nearer.
+          if (!w.vz) w.flip = Math.round(w.flip / Math.PI) * Math.PI;
+        }
+      }
+      if (w.rAir > 0 || w.rvz > 0) {
+        w.rvz -= GRAVITY * dt;
+        w.rAir = Math.max(0, w.rAir + w.rvz * dt);
+        if (!w.rAir) w.rvz = 0;
+      }
       if (w.rider) {
         if (w.age < w.up) {
-          const kr = slide(w.rx, w.ry, w.rvx, w.rvy, w.rz, 0.35, 6);
+          const kr = slide(w.rx, w.ry, w.rvx, w.rvy, w.rz, 0.35, w.rAir > 0 ? 0.6 : 6);
           w.rx = pos.x; w.ry = pos.y; w.rvx *= kr; w.rvy *= kr;
         } else {
           // Back up, facing the scooter (or whoever did it).
@@ -1107,6 +1135,8 @@ export class Traffic {
       const side = Math.sign((a.x - pos.x) * rx + (a.y - pos.y) * ry) || 1;
       const s = Math.min(sp, 20);
       const push = 1.5 + s * 0.15;
+      // Hard hits throw the scooter into the air; it's far lighter than the car.
+      const launch = s > 5 ? 1 + (s - 5) * 0.32 : 0;
       const bvx = ux * s * 0.7 + rx * side * push, bvy = uy * s * 0.7 + ry * side * push;
       this.wrecks.push({
         color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
@@ -1115,6 +1145,8 @@ export class Traffic {
         rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
         rvx: ux * s * 0.85 + rx * side * (push + 0.6), rvy: uy * s * 0.85 + ry * side * (push + 0.6),
         rHeading: a.heading + Math.PI, age: 0, up: 2.5 + Math.random() * 2,
+        air: launch ? 0.01 : 0, vz: launch, flip: 0, flipRate: launch ? (Math.random() < 0.5 ? -1 : 1) * (3 + s * 0.5) : 0,
+        rAir: launch ? 0.01 : 0, rvz: launch * 0.8,
       });
       if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
       keep *= type === VehicleType.Bus ? 0.97 : 0.88;
@@ -1139,8 +1171,10 @@ export class Traffic {
     for (const w of this.wrecks) {
       const i = counts[VehicleType.Ebike]++;
       if (i < bikes.instanceMatrix.count) {
-        this.e.set(0, w.heading, w.side * 1.38 * w.tip);
-        this.m.compose(this.p.set(w.x, w.z + 0.26 * w.tip, -w.y), this.q.setFromEuler(this.e), this.one);
+        const airborne = w.air > 0 || w.vz > 0;
+        this.e.set(w.flip, w.heading, airborne ? w.side * 0.6 * w.tip : w.side * 1.38 * w.tip);
+        // Around its middle while it flips; lying on its side once down.
+        this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : 0.26 * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
       }
@@ -1156,7 +1190,7 @@ export class Traffic {
         pose.armR = -2.7 + Math.sin(w.age * 11) * 0.35;
         pose.armL = -0.3;
       }
-      this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz, -w.ry);
+      this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz + w.rAir, -w.ry);
       this.figures.add(this.m, w.rider, pose);
     }
     for (const type of [VehicleType.Car, VehicleType.Ebike, VehicleType.Bus]) {

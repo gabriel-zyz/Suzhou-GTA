@@ -46,6 +46,17 @@ const MAX_SLOPE = 0.42;
 const MAX_ARCH_SPAN = 130;
 /** Longest untagged crossing treated as a culvert rather than a road that is simply wet. */
 const MAX_CULVERT = 30;
+/** Narrowest minor road cars drive on (as in traffic.ts). */
+const CAR_ROAD_WIDTH = 4.5;
+
+function inFlatRing(x: number, y: number, p: number[]): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
 
 /** A polyline with cumulative lengths, for walking along it by distance. */
 export interface Polyline {
@@ -397,6 +408,17 @@ export class Terrain {
   private readonly cutGrid = new SegmentGrid(32);
   private cutHw = 0;
 
+  /** The old town's edge (the moat), when the map has one. */
+  private townRing: number[] | null = null;
+  private pavements: { contains(x: number, y: number): boolean } | null = null;
+  private kerb = 0;
+
+  /** Raised pavements: people and vehicles on them stand `kerb` above the street. */
+  setPavements(pavements: { contains(x: number, y: number): boolean }, kerb: number): void {
+    this.pavements = pavements;
+    this.kerb = kerb;
+  }
+
   constructor(world: WorldData) {
     for (const w of world.water.polys) {
       this.waterRings.push(oriented(w.p, true));
@@ -431,6 +453,8 @@ export class Terrain {
   heightAt(x: number, y: number, ref = 0): number {
     const deck = this.deckHeightAt(x, y);
     let h = deck ?? (this.mask.contains(x, y) ? WATER_LEVEL : 0);
+    // Raised pavements, a kerb above the street.
+    if (h === 0 && this.pavements?.contains(x, y)) h = this.kerb;
     if (this.cuts.length) {
       // Over an underpass the street is gone: down in the cutting, unless up on a deck across it.
       const cut = this.cutHeightAt(x, y);
@@ -844,6 +868,7 @@ export class Terrain {
 
   private buildDecks(world: WorldData): void {
     const roads = world.roads;
+    this.townRing = world.boundary ?? null;
     // Which roads start or end at each vertex.
     const ends = new Map<string, number[]>();
     roads.forEach((r, i) => {
@@ -926,6 +951,80 @@ export class Terrain {
       if (r.b || r.p.length < 4) return;
       this.addCrossings(polyline(r.p), r.w / 2, r.k, false);
     });
+    this.openJoins();
+  }
+
+  /**
+   * Where one deck runs into the side of another (a link bridge over 干将河
+   * leaving a carriageway that is on a bridge itself), neither parapet may
+   * stand across the other's roadway: the joining deck's rails start only
+   * once it is clear of the other deck, and the other deck's rail opens where
+   * it joins.
+   */
+  private openJoins(): void {
+    const p = [0, 0, 0, 0];
+    /** Distance along d of the point nearest (x, y), its lateral offset (left positive), and whether it falls within d's length. */
+    const project = (d: Deck, x: number, y: number) => {
+      let best = { s: 0, lat: Infinity, inside: false };
+      const pts = d.line.pts;
+      for (let i = 0; i + 1 < d.line.cum.length; i++) {
+        const ax = pts[i * 2], ay = pts[i * 2 + 1], bx = pts[i * 2 + 2], by = pts[i * 2 + 3];
+        const L = d.line.cum[i + 1] - d.line.cum[i] || 1;
+        const tx = (bx - ax) / L, ty = (by - ay) / L;
+        const u = (x - ax) * tx + (y - ay) * ty;
+        const t = Math.min(Math.max(u, 0), L);
+        const lat = -(x - ax) * ty + (y - ay) * tx;
+        const dist = Math.hypot(x - ax - tx * t, y - ay - ty * t);
+        if (dist < Math.abs(best.lat)) {
+          const s = d.line.cum[i] + t;
+          const inside = (i > 0 || u >= -0.3) && (i + 2 < d.line.cum.length || u <= L + 0.3);
+          best = { s, lat: Math.sign(lat || 1) * dist, inside };
+        }
+      }
+      return best;
+    };
+    const subtract = (list: number[], a: number, b: number) => {
+      const out: number[] = [];
+      for (let i = 0; i + 1 < list.length; i += 2) {
+        const f = list[i], t = list[i + 1];
+        if (t <= a || f >= b) { out.push(f, t); continue; }
+        if (f < a) out.push(f, a);
+        if (t > b) out.push(b, t);
+      }
+      return out;
+    };
+    this.decks.forEach((b, bi) => {
+      for (const atStart of [true, false]) {
+        const sb = (s: number) => (atStart ? s : b.line.length - s);
+        sampleAt(b.line, sb(0), p);
+        const ex = p[0], ey = p[1];
+        this.decks.forEach((a, ai) => {
+          if (ai === bi) return;
+          const at = project(a, ex, ey);
+          if (!at.inside || Math.abs(at.lat) > a.hw + 0.5) return;
+          // How far b runs before it is clear of a's roadway.
+          let clear = 0;
+          for (let s = 0; s <= b.line.length; s += 0.25) {
+            sampleAt(b.line, sb(s), p);
+            const q = project(a, p[0], p[1]);
+            clear = s;
+            if (!q.inside || Math.abs(q.lat) > a.hw + 0.2) break;
+          }
+          // Only side joins, not one deck carrying straight on from the other.
+          sampleAt(b.line, sb(Math.min(b.line.length, clear + 1.5)), p);
+          const ox = p[0] - ex, oy = p[1] - ey, ol = Math.hypot(ox, oy) || 1;
+          const away = project(a, p[0], p[1]);
+          sampleAt(a.line, at.s, p);
+          const sin = Math.abs(p[2] * oy - p[3] * ox) / ol;
+          if (sin < 0.3) return;
+          const cut = clear + b.hw * 0.6 + 0.3;
+          for (const side of [0, 1]) b.rails[side] = atStart ? subtract(b.rails[side], -1, cut) : subtract(b.rails[side], b.line.length - cut, b.line.length + 1);
+          const side = away.lat > 0 ? 0 : 1;
+          const half = Math.min(b.hw / Math.max(sin, 0.35), b.hw * 3) + 0.6;
+          a.rails[side] = subtract(a.rails[side], at.s - half, at.s + half);
+        });
+      }
+    });
   }
 
   /** Flat slabs where a bridge way passes over an underpass cutting. */
@@ -990,9 +1089,15 @@ export class Terrain {
       // A true crossing has water on both sides at mid-span; otherwise the road just clips a bank.
       const probe = hw + 2.5;
       const crossing = this.mask.contains(p[0] - p[3] * probe, p[1] + p[2] * probe) && this.mask.contains(p[0] + p[3] * probe, p[1] - p[2] * probe);
+      // Inside the old town, streets that carry cars cross the canals on flat road bridges, as
+      // 干将路 and 人民路 do; the stone humps are for lanes only people and e-bikes use (平江路),
+      // and for the bridges out of town over the moat.
       let arched = false;
       if (bridge && crossing && span <= MAX_ARCH_SPAN) {
-        arched = k <= RoadClass.Pedestrian || (span <= 16 && this.straight(line, s0, s1));
+        const drivable = k <= RoadClass.Minor && hw * 2 >= CAR_ROAD_WIDTH;
+        const ends = [sampleAt(line, Math.max(0, s0 - 3), [0, 0, 0, 0]), sampleAt(line, Math.min(line.length, s1 + 3), [0, 0, 0, 0])];
+        const inTown = !this.townRing || ends.every((e) => inFlatRing(e[0], e[1], this.townRing!));
+        arched = drivable ? !inTown : k <= RoadClass.Pedestrian || (span <= 16 && this.straight(line, s0, s1));
       }
       if (!arched && !bridge && span > (k === RoadClass.Footway ? 20 : MAX_CULVERT)) continue;
       this.addDeck(line, s0, s1, hw, k, arched);

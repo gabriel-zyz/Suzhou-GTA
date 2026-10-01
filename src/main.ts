@@ -6,13 +6,14 @@ import { WaterReflection, addCanalStone, buildCanals } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline } from './world/skyline';
 import { buildMarkings } from './world/markings';
+import { KERB_HEIGHT, Pavements } from './world/pavements';
 import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
 import { Terrain } from './world/terrain';
-import { buildProps } from './world/props';
+import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { buildSigns } from './world/signs';
 import { buildBusStops } from './world/busStops';
-import { addGardenWalls, buildGardenDetails } from './world/gardenWalls';
+import { addGardenWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
@@ -48,6 +49,8 @@ const WALK_CAMERA_HEIGHT = 1.6;
 const SKY = { top: '#7fa9cc', horizon: '#d5dde0' };
 /** Where the city fog turns everything the horizon colour. */
 const FOG_FAR = 2200;
+/** Parked vehicles nearer than this show in full detail, further off as plain stand-ins. */
+const VEHICLE_DETAIL_DISTANCE = 240;
 
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
@@ -107,33 +110,59 @@ async function main(): Promise<void> {
   const roads = new RoadIndex(world, terrain.elevated);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
+  // Traffic and walkers stay on their own side of the town's edge.
+  const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
+  // Raised pavements first: everything standing on them takes its height from the terrain.
+  const pavements = new Pavements(graph, terrain);
+  terrain.setPavements(pavements, KERB_HEIGHT);
+  // Traffic lights, and the zebra crossings through the medians at them.
+  const signals = new Signals(graph, terrain);
+  pavements.setGaps((x, y) => signals.onCrosswalk(x, y));
   const ground = buildGround(world, terrain.elevated);
   const canals = buildCanals(world, terrain);
-  const buildings = buildBuildings(world, anisotropy, {
+  const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
     inWater: (x, y) => terrain.inWater(x, y),
-    extra: (chunkAt) => {
-      addCanalStone(terrain, chunkAt);
+    extra: (chunkAt, detailAt) => {
+      // Railings line the canals, not the garden ponds.
+      const gardens = world.green.filter((g) => g.k === 1 && g.n != null).map((g) => {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < g.p.length; i += 2) { minX = Math.min(minX, g.p[i]); maxX = Math.max(maxX, g.p[i]); minY = Math.min(minY, g.p[i + 1]); maxY = Math.max(maxY, g.p[i + 1]); }
+        return { p: g.p, minX, minY, maxX, maxY };
+      });
+      const inGarden = (x: number, y: number) => gardens.some(({ p, minX, minY, maxX, maxY }) => {
+        if (x < minX || x > maxX || y < minY || y > maxY) return false;
+        let inside = false;
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+          if (p[i + 1] > y !== p[j + 1] > y && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+        }
+        return inside;
+      });
+      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y), detailAt);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
+      addYardWalls(world, chunkAt);
+      pavements.addTo(chunkAt);
     },
   });
-  const landmarks = buildLandmarks(world, terrain);
-  const props = buildProps(world, dry, (x, y) => [[3, 0], [-3, 0], [0, 3], [0, -3]].some(([dx, dy]) => terrain.inWater(x + dx, y + dy)));
+  const { group: landmarks, rocks } = buildLandmarks(world, terrain);
+  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y) });
   scene.add(
     ground,
     canals,
     buildings,
+    buildingDetails,
     buildSigns(world, anisotropy),
-    props,
+    props.near,
+    props.far,
+    props.small,
     buildBusStops(world, terrain, anisotropy),
     buildGardenDetails(world, anisotropy),
     landmarks,
+    rocks,
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color),
   );
   if (boundary) scene.add(buildBarricades(boundary, world, terrain));
-  // Traffic and walkers stay on their own side of the town's edge.
-  const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
   const junctions = new Map<string, { x: number; y: number }[]>();
@@ -156,8 +185,7 @@ async function main(): Promise<void> {
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(180);
-  const signals = new Signals(graph, terrain);
-  const markings = buildMarkings(graph, terrain, signals);
+  const markings = buildMarkings(graph, signals);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? []);
   scene.add(fences.group);
@@ -168,9 +196,15 @@ async function main(): Promise<void> {
   // Past the city fog, chunks would only be drawn in the horizon colour.
   const cull = new DistanceCull();
   cull.add(buildings, FOG_FAR + 200);
-  cull.add(props, 1500);
+  cull.add(buildingDetails, 220);
+  // Trees in full near the camera, as stand-ins further out.
+  cull.add(props.near, TREE_DETAIL_DISTANCE);
+  cull.add(props.far, 1100, TREE_DETAIL_DISTANCE);
+  cull.add(props.small, 260);
   cull.add(landmarks, 1000);
-  cull.add(fleet.group, 900);
+  cull.add(rocks, 450);
+  cull.add(fleet.detailed, VEHICLE_DETAIL_DISTANCE);
+  cull.add(fleet.plain, 900, VEHICLE_DETAIL_DISTANCE);
   cull.add(boats.group, 1200);
   cull.add(fences.group, 700);
   scene.add(traffic.group, figures.group, signals.group);
@@ -192,6 +226,7 @@ async function main(): Promise<void> {
   // Mirror image for the canals, without the busy small things and the street surface (unseen from below anyway).
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
     ground, markings, fleet.group, traffic.group, figures.group, signals.group, fences.group, canals.getObjectByName('water-mask')!,
+    buildingDetails, props.small,
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
@@ -377,6 +412,8 @@ async function main(): Promise<void> {
   // absorbs the jump after a tab switch.
   const timer = new THREE.Timer();
   let locationTimer = 0;
+  let waterTimer = 0, waterInView = true;
+  const viewDir = new THREE.Vector3();
 
   renderer.setAnimationLoop(() => {
     // performance.now() rather than the rAF timestamp: a frame queued while
@@ -491,6 +528,7 @@ async function main(): Promise<void> {
     traffic.update(dt, camera, who);
     const knocked = crowd.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
+    fleet.update(dt, walls);
     fences.update(dt, mapX, mapY);
     figures.end();
     // Bowling people over costs a little speed.
@@ -498,7 +536,23 @@ async function main(): Promise<void> {
 
     camera.updateMatrixWorld();
     cull.update(dt, camera);
-    reflection?.render(renderer, scene, camera);
+    // Only when some water is in view: most street views have none.
+    waterTimer -= dt;
+    if (waterTimer <= 0) {
+      waterTimer = 0.25;
+      camera.getWorldDirection(viewDir);
+      const fx = viewDir.x, fz = viewDir.z, fl = Math.hypot(fx, fz) || 1;
+      const ux = fx / fl, uz = fz / fl;
+      waterInView = false;
+      for (const d of [4, 12, 25, 45, 75, 120, 180, 260]) {
+        for (const s of [-0.7, -0.35, 0, 0.35, 0.7]) {
+          const x = camera.position.x + ux * d - uz * s * d, z = camera.position.z + uz * d + ux * s * d;
+          if (terrain.inWater(x, -z)) { waterInView = true; break; }
+        }
+        if (waterInView) break;
+      }
+    }
+    reflection?.render(renderer, scene, camera, waterInView);
     renderer.render(scene, camera);
     hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
     input.endFrame();

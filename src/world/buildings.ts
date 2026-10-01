@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeLayoutUniform } from './facadeAtlas';
 import { WATER_LEVEL } from './terrain';
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
@@ -31,9 +31,18 @@ const COLOR = {
   museumRoof: new THREE.Color('#3d4146'),
   museumEdge: new THREE.Color('#8a8f95'),
   glass: new THREE.Color('#9fb6c2'),
+  glassDark: new THREE.Color('#3a4852'),
   stationRoof: new THREE.Color('#8e959b'),
   column: new THREE.Color('#4a2a20'),
   ceiling: new THREE.Color('#3a2c22'),
+  fascia: new THREE.Color('#3b3029'),
+  soffit: new THREE.Color('#5a4d42'),
+  baseStone: new THREE.Color('#77746c'),
+  ac: new THREE.Color('#e4e4df'),
+  acGrille: new THREE.Color('#9fa19d'),
+  slab: new THREE.Color('#cfcac0'),
+  rail: new THREE.Color('#6f7478'),
+  awning: ['#2f5f9e', '#9e2f2a', '#2f7a4c', '#c7a23a', '#d8d8d2'].map((c) => new THREE.Color(c)),
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -85,7 +94,7 @@ function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, c
 }
 
 /** Box along the roof ridge (正脊), its ends swept up into points (the local 甘蔗脊 / 哺鸡脊 ends). */
-function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, half: number, y: number, axisV: THREE.Vector3): void {
+function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, half: number, y: number, axisV: THREE.Vector3, swept = true): void {
   if (half <= 0.2) return;
   const w = 0.16, h = 0.32;
   const a = P(-half, -w, y), b = P(half, -w, y), c = P(half, w, y), d = P(-half, w, y);
@@ -93,6 +102,7 @@ function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => 
   builder.quad(at, bt, ct, dt, COLOR.ridge, UP);
   builder.quad(a, b, bt, at, COLOR.ridge, axisV.clone().negate());
   builder.quad(d, c, ct, dt, COLOR.ridge, axisV);
+  if (!swept) return;
   const lift = Math.min(0.75, 0.25 + half * 0.05);
   for (const sg of [1, -1]) builder.tri(P(sg * half, 0, y), P(sg * (half + 0.45), 0, y + h + lift), P(sg * (half - 0.35), 0, y + h), COLOR.ridge, axisV);
 }
@@ -191,12 +201,55 @@ function addHipLine(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, w 
  * (庑殿), double-eaved hip (重檐) with a skirt roof round the walls lower down,
  * or hip-and-gable (歇山) with its corners swept up, as on the garden halls.
  */
-function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number): void {
+/**
+ * Top edge of a parapet gable as (v, y) points from one side to the other, starting and ending at
+ * wall height (closing the polygon with the bottom edge). 观音兜 sweeps up in a concave curve to a
+ * point above the ridge; 马头墙 steps up in two flat-topped tiers.
+ */
+function gableProfile(style: number, W: number, hw: number, base: number, eaveY: number, ridgeY: number): [number, number][] {
+  const pts: [number, number][] = [];
+  const edge = Math.min(W, hw + 0.25);
+  const eave = Math.max(base, eaveY) + 0.25;
+  if (style === Gable.Guanyin) {
+    const peak = ridgeY + 0.9;
+    const half: [number, number][] = [];
+    for (let i = 0; i <= 4; i++) {
+      const t = i / 4;
+      // Concave rise: flat near the eaves, steep near the top.
+      half.push([edge * (1 - t), eave + (peak - eave) * t * t]);
+    }
+    pts.push([edge, base]);
+    for (const p of half) pts.push(p);
+    for (let i = half.length - 2; i >= 0; i--) pts.push([-half[i][0], half[i][1]]);
+    pts.push([-edge, base]);
+    return pts;
+  }
+  // Stepped: the outer tier at eave height, a middle tier, and a flat top over the ridge.
+  const mid = eave + (ridgeY - eave) * 0.55, top = ridgeY + 0.6;
+  const x1 = edge * 0.62, x2 = edge * 0.28;
+  pts.push([edge, base], [edge, eave], [x1, eave], [x1, mid], [x2, mid], [x2, top], [-x2, top], [-x2, mid], [-x1, mid], [-x1, eave], [-edge, eave], [-edge, base]);
+  return pts;
+}
+
+/** Gable ends of a 硬山 roof: plain, 观音兜 (a curved parapet rising over the ridge), or 马头墙 (stepped parapets). */
+export const Gable = { Plain: 0, Guanyin: 1, Stepped: 2 } as const;
+
+interface RoofStyle {
+  gable?: number;
+  /** Pitch as a share of the half width (default 0.58). */
+  pitch?: number;
+  /** A plain ridge, without the old houses' swept-up ends (the walk-ups' added roofs). */
+  plainRidge?: boolean;
+}
+
+function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
   const [cx, cy, ang, hl, hw, kind] = g;
   const hipLike = kind !== RoofKind.Gable;
+  const parapet = !hipLike && (style.gable ?? Gable.Plain) !== Gable.Plain && hw > 1.6;
   const overhang = hipLike ? 0.9 : 0.5;
-  const L = hl + overhang, W = hw + overhang;
-  const rise = hipLike ? Math.min(hw * 0.62, 7) : Math.min(hw * 0.58, 3.8);
+  // Behind parapet gables the roof stops at the wall; the eaves still overhang front and back.
+  const L = hl + (parapet ? 0 : overhang), W = hw + overhang;
+  const rise = hipLike ? Math.min(hw * 0.62, 7) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
   const slope = rise / W;
   // Eaves drop below the wall top so the slope meets the walls exactly.
   const eaveY = base - slope * overhang;
@@ -218,9 +271,36 @@ function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>,
     const gableTop = base + slope * hw;
     const gBay = FACADE_LAYOUT[gableKind]?.bay ?? 3.6;
     const gUv: [number, number][] = [[0, base], [(2 * hw) / gBay, base], [hw / gBay, gableTop]];
-    builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), wall, axisU, { kind: gableKind, seed, uv: gUv });
-    builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), wall, axisU.clone().negate(), { kind: gableKind, seed, uv: gUv });
-    addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV);
+    // Fascia boards (封檐板) along the front and back eaves.
+    for (const sv of [1, -1]) {
+      detail.quad(P(-L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY + 0.04), P(-L, sv * W, eaveY + 0.04), COLOR.fascia, sv > 0 ? axisV : axisV.clone().negate());
+      detail.quad(P(-L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY - 0.2), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), COLOR.soffit, UP.clone().negate());
+    }
+    if (!parapet) {
+      builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), wall, axisU, { kind: gableKind, seed, uv: gUv });
+      builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), wall, axisU.clone().negate(), { kind: gableKind, seed, uv: gUv });
+      addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV, !style.plainRidge);
+      return;
+    }
+    // Parapet gables: the end wall carries on above the roof, capped with dark tiles.
+    const profile = gableProfile(style.gable!, W, hw, base, eaveY, ridgeY);
+    for (const su of [1, -1]) {
+      const out = su > 0 ? axisU : axisU.clone().negate();
+      const u = su * (hl + 0.02);
+      const bottom = P(u, 0, base);
+      for (let i = 0; i + 1 < profile.length; i++) {
+        const [va, ya] = profile[i], [vb, yb] = profile[i + 1];
+        builder.tri(bottom, P(u, va, ya), P(u, vb, yb), wall, out,
+          { kind: gableKind, seed, uv: [[hw / gBay, base], [(va + hw) / gBay, ya], [(vb + hw) / gBay, yb]] });
+      }
+      // The wall's thickness under its tile capping, a dark strip along the top edge (seen close up).
+      for (let i = 1; i + 2 < profile.length; i++) {
+        const [va, ya] = profile[i], [vb, yb] = profile[i + 1];
+        const inU = su * (hl - 0.28);
+        detail.quad(P(u, va, ya), P(u, vb, yb), P(inU, vb, yb), P(inU, va, ya), COLOR.coping, UP);
+      }
+    }
+    addRidge(builder, P, hl - 0.25, ridgeY - 0.05, axisV);
     return;
   }
   if (kind === RoofKind.HipGable) {
@@ -256,7 +336,7 @@ function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>,
   builder.quad(P(-L, -W, eaveY), P(L, -W, eaveY), P(r, 0, ridgeY), P(-r, 0, ridgeY), tint, downV, roof(sideUv));
   builder.tri(P(L, -W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), tint, axisU.clone().add(UP), roof(endUv));
   builder.tri(P(-L, -W, eaveY), P(-L, W, eaveY), P(-r, 0, ridgeY), tint, axisU.clone().negate().add(UP), roof(endUv));
-  addRidge(builder, P, r + 0.3, ridgeY - 0.05, axisV);
+  addRidge(builder, P, r + 0.3, ridgeY - 0.05, axisV, !style.plainRidge);
   if (kind !== RoofKind.DoubleHip) return;
   // 重檐: hip lines and swept corners, and a second, skirt roof round the walls further down.
   for (const su of [1, -1]) for (const sv of [1, -1]) {
@@ -363,7 +443,88 @@ function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl:
  * of a ridge in a glass skylight. The entrance hall (`tiered`) carries a
  * second, diamond-set glass pyramid on top.
  */
+/**
+ * The museum's main gate on 东北街: a white gatehouse whose deep portal is
+ * framed in dark granite, with glass doors at the back of the recess, under a
+ * grey gabled roof whose street-facing gable is glazed and steel-framed in
+ * stepped triangles, the old gatehouse (门楼) redrawn in Pei's geometry.
+ * Box from b.g; the street is on its -v side.
+ */
+function addMuseumGate(builder: MeshBuilder, b: BuildingData): void {
+  const [cx, cy, ang, hl, hw] = b.g!;
+  const H = b.h;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const P = (u: number, v: number, y: number) => v3(cx + u * c - v * s, cy + u * s + v * c, y);
+  const N = (du: number, dv: number, dy = 0) => v3(du * c - dv * s, du * s + dv * c, dy);
+  const wall = COLOR.museumWall, trim = COLOR.museumTrim, roof = COLOR.museumRoof;
+  /** Box from (u0, v0, y0) to (u1, v1, y1), all six faces but the bottom. */
+  const box = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number, color: THREE.Color) => {
+    builder.quad(P(u0, v0, y0), P(u1, v0, y0), P(u1, v0, y1), P(u0, v0, y1), color, N(0, -1));
+    builder.quad(P(u1, v1, y0), P(u0, v1, y0), P(u0, v1, y1), P(u1, v1, y1), color, N(0, 1));
+    builder.quad(P(u1, v0, y0), P(u1, v1, y0), P(u1, v1, y1), P(u1, v0, y1), color, N(1, 0));
+    builder.quad(P(u0, v1, y0), P(u0, v0, y0), P(u0, v0, y1), P(u0, v1, y1), color, N(-1, 0));
+    builder.quad(P(u0, v0, y1), P(u1, v0, y1), P(u1, v1, y1), P(u0, v1, y1), color, UP);
+  };
+  const pw = Math.min(hl * 0.9, 6.4) / 2, ph = Math.min(4.4, H - 1.6), depth = Math.min(1.6, hw * 0.4);
+  const front = -hw;
+  // Back and side walls; the front is two piers and a lintel round the portal.
+  builder.quad(P(hl, hw, 0), P(-hl, hw, 0), P(-hl, hw, H), P(hl, hw, H), wall, N(0, 1));
+  builder.quad(P(hl, front, 0), P(hl, hw, 0), P(hl, hw, H), P(hl, front, H), wall, N(1, 0));
+  builder.quad(P(-hl, hw, 0), P(-hl, front, 0), P(-hl, front, H), P(-hl, hw, H), wall, N(-1, 0));
+  builder.quad(P(-hl, front, 0), P(-pw, front, 0), P(-pw, front, H), P(-hl, front, H), wall, N(0, -1));
+  builder.quad(P(pw, front, 0), P(hl, front, 0), P(hl, front, H), P(pw, front, H), wall, N(0, -1));
+  builder.quad(P(-pw, front, ph), P(pw, front, ph), P(pw, front, H), P(-pw, front, H), wall, N(0, -1));
+  // The recess: granite cheeks and soffit, glass doors at the back with steel mullions and a transom.
+  const back = front + depth;
+  builder.quad(P(-pw, back, 0), P(-pw, front, 0), P(-pw, front, ph), P(-pw, back, ph), trim, N(1, 0));
+  builder.quad(P(pw, front, 0), P(pw, back, 0), P(pw, back, ph), P(pw, front, ph), trim, N(-1, 0));
+  builder.quad(P(-pw, back, ph), P(pw, back, ph), P(pw, front, ph), P(-pw, front, ph), trim, N(0, 0, -1));
+  builder.quad(P(-pw, back, 0), P(pw, back, 0), P(pw, back, ph), P(-pw, back, ph), COLOR.glassDark, N(0, -1));
+  const bays = Math.max(2, Math.round((2 * pw) / 1.3));
+  for (let k = 0; k <= bays; k++) {
+    const u = -pw + (2 * pw * k) / bays;
+    box(u - 0.06, u + 0.06, back - 0.08, back, 0, ph, trim);
+  }
+  box(-pw, pw, back - 0.08, back, 2.7, 2.82, trim);
+  // Granite surround standing proud of the wall, a band along the top, the plinth, and a step.
+  const f = 0.5, proud = 0.22;
+  box(-pw - f, -pw, front - proud, front, 0, ph + f, trim);
+  box(pw, pw + f, front - proud, front, 0, ph + f, trim);
+  box(-pw - f, pw + f, front - proud, front, ph, ph + f, trim);
+  box(-hl - 0.03, hl + 0.03, front - 0.06, hw + 0.03, H - 0.5, H, trim);
+  box(-hl - 0.03, hl + 0.03, front - 0.06, hw + 0.03, 0, 0.4, trim);
+  box(-pw - 1, pw + 1, front - 1.6, front - proud, 0, 0.16, COLOR.baseStone);
+  // Gabled roof, ridge running back from the street, eaves overhanging a little.
+  const o = 0.45, R = Math.min(hl * 0.62, 3.6), top = H + R;
+  const v0 = front - 0.35, v1 = hw + 0.35;
+  builder.quad(P(-hl - o, v0, H), P(-hl - o, v1, H), P(0, v1, top), P(0, v0, top), roof, N(-R, 0, hl + o));
+  builder.quad(P(hl + o, v1, H), P(hl + o, v0, H), P(0, v0, top), P(0, v1, top), roof, N(R, 0, hl + o));
+  builder.quad(P(-hl - o, v0, H - 0.25), P(hl + o, v0, H - 0.25), P(hl + o, v1, H - 0.25), P(-hl - o, v1, H - 0.25), trim, N(0, 0, -1));
+  for (const [u, du] of [[-hl - o, -1], [hl + o, 1]] as const) builder.quad(P(u, v0, H - 0.25), P(u, v1, H - 0.25), P(u, v1, H), P(u, v0, H), trim, N(du, 0));
+  box(-0.12, 0.12, v0, v1, top - 0.05, top + 0.16, COLOR.museumEdge);
+  // The gables: glass in front, set in stepped steel triangles; white at the back.
+  builder.tri(P(-hl, front, H), P(hl, front, H), P(0, front, top), COLOR.glass, N(0, -1));
+  builder.tri(P(hl, hw, H), P(-hl, hw, H), P(0, hw, top), wall, N(0, 1));
+  const rake = (k: number, w: number) => {
+    // A triangle frame k of the way in from the gable's edges, its members w thick.
+    const bl = P(-hl * k, front - 0.05, H + (R * (1 - k)) * 0.35), br = P(hl * k, front - 0.05, H + (R * (1 - k)) * 0.35);
+    const ap = P(0, front - 0.05, top - (R * (1 - k)) * 0.55);
+    const n = N(0, -1);
+    for (const [a, z] of [[bl, br], [br, ap], [ap, bl]] as const) {
+      // A flat member lying in the gable's plane.
+      const side = z.clone().sub(a).cross(n).normalize().multiplyScalar(w / 2);
+      builder.quad(a.clone().sub(side), z.clone().sub(side), z.clone().add(side), a.clone().add(side), trim, n);
+    }
+  };
+  for (const [k, w] of [[1, 0.22], [0.66, 0.1], [0.34, 0.08]] as const) rake(k, w);
+  box(-0.05, 0.05, front - 0.1, front - 0.02, H, top - 0.1, trim);
+}
+
 function addMuseum(builder: MeshBuilder, b: BuildingData, tiered: boolean): void {
+  if (b.g?.[5] === RoofKind.Gate) {
+    addMuseumGate(builder, b);
+    return;
+  }
   const H = b.h;
   for (const ring of [b.p, ...(b.hl ?? [])]) {
     addRing(builder, ring, 0, H, COLOR.museumWall, () => Facade.None, 0);
@@ -541,8 +702,94 @@ function addPavilion(builder: MeshBuilder, b: BuildingData, index: number, base:
   addOctFrustum(builder, cx, cy, 0.22, apexY - 0.05, 0.05, apexY + 0.7, COLOR.ridge, false);
 }
 
+/** A per-building random number in [0, 1) for choice `k`. */
+function rand(index: number, k: number): number {
+  return ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
+}
+
+/** Calls fn for each edge of a ring: endpoints, length, unit direction and outward normal (right of the edge). */
+function forEdges(ring: number[], fn: (i: number, ax: number, ay: number, bx: number, by: number, len: number, ux: number, uy: number, nx: number, ny: number) => void): void {
+  const n = ring.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 0.5) continue;
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    fn(i, ax, ay, bx, by, len, ux, uy, uy, -ux);
+  }
+}
+
+/** Stone base course (勒脚) standing just proud of the walls. */
+function addPlinth(builder: MeshBuilder, ring: number[], height: number): void {
+  forEdges(ring, (_i, ax, ay, bx, by, _len, _ux, _uy, nx, ny) => {
+    const o = 0.04;
+    builder.quad(v3(ax + nx * o, ay + ny * o, 0), v3(bx + nx * o, by + ny * o, 0), v3(bx + nx * o, by + ny * o, height), v3(ax + nx * o, ay + ny * o, height), COLOR.baseStone, v3(nx, ny));
+  });
+}
+
+/** Box on a wall: centre (x, y) on the wall line, `along`/`up`/`depth` half sizes, sticking out along (nx, ny). */
+function addWallBox(builder: MeshBuilder, x: number, y: number, ux: number, uy: number, nx: number, ny: number, z0: number, z1: number, along: number, depth: number, color: THREE.Color, face?: THREE.Color): void {
+  const P = (a: number, d: number, z: number) => v3(x + ux * a + nx * d, y + uy * a + ny * d, z);
+  builder.quad(P(-along, depth, z0), P(along, depth, z0), P(along, depth, z1), P(-along, depth, z1), face ?? color, v3(nx, ny));
+  builder.quad(P(-along, 0, z1), P(along, 0, z1), P(along, depth, z1), P(-along, depth, z1), color, UP);
+  builder.quad(P(-along, 0, z0), P(along, 0, z0), P(along, depth, z0), P(-along, depth, z0), color, UP.clone().negate());
+  builder.quad(P(along, 0, z0), P(along, depth, z0), P(along, depth, z1), P(along, 0, z1), color, v3(ux, uy));
+  builder.quad(P(-along, 0, z0), P(-along, depth, z0), P(-along, depth, z1), P(-along, 0, z1), color, v3(-ux, -uy));
+}
+
+/** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
+function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number): void {
+  const a = 0.15, b = len - 0.15;
+  if (b - a < 1.5) return;
+  const drop = depth * 0.45;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+  const bay = FACADE_LAYOUT[Facade.Roof].bay, slant = Math.hypot(depth, drop);
+  builder.quad(P(a, 0, y), P(b, 0, y), P(b, depth, y - drop), P(a, depth, y - drop), tint, v3(nx, ny).add(UP),
+    { kind: Facade.Roof, seed, uv: [[a / bay, slant], [b / bay, slant], [b / bay, 0], [a / bay, 0]] });
+  builder.quad(P(a, depth, y - drop - 0.16), P(b, depth, y - drop - 0.16), P(b, depth, y - drop + 0.03), P(a, depth, y - drop + 0.03), COLOR.fascia, v3(nx, ny));
+  builder.quad(P(a, 0, y - 0.2), P(b, 0, y - 0.2), P(b, depth, y - drop - 0.16), P(a, depth, y - drop - 0.16), COLOR.soffit, UP.clone().negate());
+  // Ends.
+  for (const t of [a, b]) builder.tri(P(t, 0, y), P(t, depth, y - drop), P(t, 0, y - 0.2), COLOR.fascia, v3(t === a ? -ux : ux, t === a ? -uy : uy));
+}
+
+/** A run of balconies (阳台) on the upper floors of a walk-up's street side: slab, and a solid parapet or a railing. */
+function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, ground: number, upper: number, index: number): void {
+  const floors = Math.floor((h - ground) / upper);
+  if (floors < 1 || len < 6) return;
+  const share = 0.35 + rand(index, 31) * 0.4;
+  const w = len * share, t0 = (len - w) / 2 + (rand(index, 32) - 0.5) * (len - w) * 0.6;
+  const depth = 0.9 + rand(index, 33) * 0.4;
+  const solid = rand(index, 34) < 0.55;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+  for (let f = 0; f < floors; f++) {
+    const z = ground + f * upper;
+    if (z + 1.2 > h) break;
+    const a = t0, b = t0 + w;
+    builder.quad(P(a, 0, z + 0.14), P(b, 0, z + 0.14), P(b, depth, z + 0.14), P(a, depth, z + 0.14), COLOR.slab, UP);
+    builder.quad(P(a, 0, z), P(b, 0, z), P(b, depth, z), P(a, depth, z), COLOR.slab, UP.clone().negate());
+    const top = z + 1.05;
+    const front = solid ? COLOR.slab : COLOR.rail;
+    builder.quad(P(a, depth, z), P(b, depth, z), P(b, depth, top), P(a, depth, top), front, v3(nx, ny));
+    builder.quad(P(a, 0, z), P(a, depth, z), P(a, depth, top), P(a, 0, top), front, v3(-ux, -uy));
+    builder.quad(P(b, 0, z), P(b, depth, z), P(b, depth, top), P(b, 0, top), front, v3(ux, uy));
+  }
+}
+
+/** 雨棚: a coloured canopy over a shopfront. */
+function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, color: THREE.Color): void {
+  const a = 0.3, b = len - 0.3;
+  if (b - a < 1.5) return;
+  const depth = 1.0, drop = 0.25;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+  builder.quad(P(a, 0, y), P(b, 0, y), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny).add(UP));
+  builder.quad(P(a, 0, y - 0.02), P(b, 0, y - 0.02), P(b, depth, y - drop - 0.02), P(a, depth, y - drop - 0.02), color, UP.clone().negate());
+  builder.quad(P(a, depth, y - drop - 0.2), P(b, depth, y - drop - 0.2), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny));
+}
+
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
-function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string): void {
+/** `xincun`: a walk-up of the old town's estates (老新村), repainted white with grey trim and roofed over. */
+function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string, detail: MeshBuilder, xincun = false): void {
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     addPagoda(builder, b.pg, b.h);
     return;
@@ -569,17 +816,77 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     const j = (i + 1) % (b.p.length / 2);
     longest = Math.max(longest, Math.hypot(b.p[j * 2] - b.p[i * 2], b.p[j * 2 + 1] - b.p[i * 2 + 1]));
   }
-  const outerKind = (edge: number, len: number) => wallKind(b.s, fronts.get(edge) ?? Front.None, len > longest * 0.6);
-  const holeKind = () => wallKind(b.s, Front.None, false);
-
   const traditional = b.s === BuildingStyle.Traditional;
-  const wallTint = b.s === BuildingStyle.Modern ? pick(TINT.tile, index) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  const modern = b.s === BuildingStyle.Modern;
+  // Variety from house to house: timber upper floors, bare brick side walls, newer white-tiled flats, shuttered shops.
+  const timber = traditional && rand(index, 1) < 0.4;
+  const brick = traditional && rand(index, 2) < 0.22;
+  const newFlats = modern && rand(index, 3) < 0.45;
+  const shutters = modern && rand(index, 4) < 0.5;
+  const outerKind = (edge: number, len: number) => {
+    const front = fronts.get(edge) ?? Front.None;
+    const kind = wallKind(b.s, front, len > longest * 0.6);
+    if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
+    if (kind === Facade.TradHouse && timber) return Facade.TradTimber;
+    if (kind === Facade.TradSide && brick) return Facade.BrickSide;
+    if (kind === Facade.Residential && newFlats) return Facade.ResidentialNew;
+    if (kind === Facade.ResidentialShop && shutters) return Facade.ShutterShop;
+    return kind;
+  };
+  const holeKind = () => (xincun ? Facade.Xincun : wallKind(b.s, Front.None, false));
 
-  if (b.g) {
+  // Many walk-ups in the old town are whitewashed, under grey pitched roofs, to match the old houses.
+  let roofG = b.g;
+  let whiteFlats = false;
+  if (!roofG && modern && b.h <= 24 && !b.hl?.length && rand(index, 5) < (xincun ? 0.85 : 0.6)) {
+    const o = orientedBox(b.p);
+    let area = 0;
+    for (let i = 0, j = b.p.length / 2 - 1; i < b.p.length / 2; j = i++) area += b.p[j * 2] * b.p[i * 2 + 1] - b.p[i * 2] * b.p[j * 2 + 1];
+    if (Math.abs(area) / 2 > 0.82 * 4 * o.hl * o.hw && o.hw > 3 && o.hw < 14) {
+      roofG = [o.cx, o.cy, o.ang, o.hl, o.hw, rand(index, 6) < (xincun ? 0.25 : 0.5) ? RoofKind.Hip : RoofKind.Gable];
+      whiteFlats = xincun || rand(index, 7) < 0.7;
+    }
+  }
+  if (xincun) whiteFlats = true;
+  const wallTint = modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+
+  // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.
+  const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;
+  forEdges(b.p, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+    const front = fronts.get(i) ?? Front.None;
+    if (traditional && b.h >= 5.5 && (front === Front.Shop || (front === Front.Street && timber))) {
+      addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, ground - 0.05, 0.85, pick(TINT.roof, index), seed);
+    }
+    if (modern && front === Front.Shop && rand(index, 10 + i) < 0.55) {
+      // Low over the door, so the shop's signboard above it stays in view.
+      addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, pick(COLOR.awning, index + i));
+    }
+    if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
+      addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i);
+    }
+    // Air conditioners on the upper floors of old and newer houses alike.
+    if ((traditional || modern) && b.h >= 5.5 && len > 3 && rand(index, 40 + i) < (front !== Front.None ? 0.35 : 0.15)) {
+      const n = 1 + Math.floor(rand(index, 50 + i) * Math.min(3, len / 3));
+      for (let k = 0; k < n; k++) {
+        const t = len * (0.2 + 0.6 * rand(index, 60 + i * 5 + k));
+        // Clear of the shop signboards on the wall just above the shopfront.
+        const z = ground + 1.0 + Math.floor(rand(index, 70 + k) * Math.max(1, (b.h - ground - 1.8) / 3)) * 3;
+        if (z + 0.6 > b.h - 0.2) continue;
+        addWallBox(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, z, z + 0.55, 0.42, 0.3, COLOR.ac, COLOR.acGrille);
+      }
+    }
+  });
+  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6);
+
+  if (roofG) {
     addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed);
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
-    const gableKind = traditional || b.s === BuildingStyle.Garden ? Facade.TradSide : b.s === BuildingStyle.Temple ? Facade.TempleSide : Facade.None;
-    addPitchedRoof(builder, b.g, b.h, wallTint, gableKind, pick(TINT.roof, index), seed);
+    const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
+    const gr = rand(index, 8);
+    const style: RoofStyle = traditional && b.h < 10
+      ? { gable: gr < 0.5 ? Gable.Plain : gr < 0.82 ? Gable.Guanyin : Gable.Stepped, pitch: 0.5 + rand(index, 9) * 0.14 }
+      : xincun ? { pitch: 0.4, plainRidge: true } : { pitch: modern ? 0.45 : 0.58 };
+    addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
     return;
   }
 
@@ -619,7 +926,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         '#include <common>',
         `#include <common>
         uniform sampler2D uFacadeMap;
-        uniform vec4 uFacadeLayout[16];
+        uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         varying vec2 vFacade;
         varying vec2 vFUV;
         float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`,
@@ -668,41 +975,75 @@ export function getFacadeMaterial(anisotropy: number): THREE.MeshStandardMateria
 export interface BuildingOptions {
   /** Lets buildings standing in water carry their walls down below the water line. */
   inWater?: (x: number, y: number) => boolean;
-  /** Adds more facade-atlas geometry (canal walls, bridges) to the same chunks, so it costs no extra draw calls. */
-  extra?: (chunkAt: (x: number, y: number) => MeshBuilder) => void;
+  /**
+   * Adds more facade-atlas geometry (canal walls, bridges) to the same chunks, so it costs no extra
+   * draw calls; small things go in the detail chunks (`detailAt`), drawn only nearby.
+   */
+  extra?: (chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder) => void;
 }
 
-export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra }: BuildingOptions = {}): THREE.Group {
-  const chunks = new Map<string, MeshBuilder>();
-  const chunkAt = (x: number, y: number) => {
-    const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(y / CHUNK_SIZE)}`;
-    let builder = chunks.get(key);
-    if (!builder) chunks.set(key, (builder = new MeshBuilder()));
-    return builder;
+/** Detail chunks are smaller: they are only drawn up close. */
+const DETAIL_CHUNK = 100;
+
+export interface Buildings {
+  /** Walls and roofs (plus canal stone, viaducts, pavements), in 200 m chunks. */
+  group: THREE.Group;
+  /** Small things on the houses (AC units, balconies, pent roofs, eave boards), drawn only nearby and casting no shadow. */
+  details: THREE.Group;
+}
+
+export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra }: BuildingOptions = {}): Buildings {
+  const chunker = (size: number) => {
+    const map = new Map<string, MeshBuilder>();
+    const at = (x: number, y: number) => {
+      const key = `${Math.floor(x / size)},${Math.floor(y / size)}`;
+      let builder = map.get(key);
+      if (!builder) map.set(key, (builder = new MeshBuilder()));
+      return builder;
+    };
+    return { map, at };
+  };
+  const main = chunker(CHUNK_SIZE), fine = chunker(DETAIL_CHUNK);
+  // Inside the moat, walk-ups of up to six storeys are the old estates (老新村).
+  const ring = world.boundary ?? null;
+  const inTown = (x: number, y: number) => {
+    if (!ring) return true;
+    let inside = false;
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
   };
   world.buildings.forEach((b, i) => {
-    const builder = chunkAt(b.p[0], b.p[1]);
+    const builder = main.at(b.p[0], b.p[1]);
     let base = 0;
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
+    const xincun = b.s === BuildingStyle.Modern && b.h <= 21 && inTown(b.p[0], b.p[1]);
     try {
-      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '');
+      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fine.at(b.p[0], b.p[1]), xincun);
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
     }
   });
-  extra?.(chunkAt);
+  extra?.(main.at, fine.at);
   const material = getFacadeMaterial(anisotropy);
-  const group = new THREE.Group();
-  group.name = 'buildings';
-  let triangles = 0;
-  for (const builder of chunks.values()) {
-    triangles += builder.triangleCount;
-    const mesh = new THREE.Mesh(builder.build(), material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-  }
-  console.info(`[buildings] ${world.buildings.length} buildings in ${chunks.size} chunks, ${triangles} triangles`);
-  return group;
+  const build = (map: Map<string, MeshBuilder>, name: string, shadow: boolean) => {
+    const group = new THREE.Group();
+    group.name = name;
+    let triangles = 0;
+    for (const builder of map.values()) {
+      if (!builder.triangleCount) continue;
+      triangles += builder.triangleCount;
+      const mesh = new THREE.Mesh(builder.build(), material);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      group.add(mesh);
+    }
+    return { group, triangles };
+  };
+  const walls = build(main.map, 'buildings', true), details = build(fine.map, 'building-details', false);
+  console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; details ${details.triangles} triangles`);
+  return { group: walls.group, details: details.group };
 }

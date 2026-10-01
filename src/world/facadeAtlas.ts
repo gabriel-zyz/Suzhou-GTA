@@ -20,7 +20,16 @@ export const Facade = {
   Stone: 10, // 条石: granite ashlar of canal embankments (驳岸) and bridges
   Paving: 11, // 青石板: granite slabs of bridge decks
   GardenFront: 12, // garden halls: chestnut lattice doors (格扇) between dark columns
+  Sidewalk: 13, // 人行道: grey granite paving slabs with a darker border course
+  BrickSide: 14, // 青砖: bare grey-brick side and back walls of older houses
+  TradTimber: 15, // street-facing house with a timber-boarded upper floor and balcony rail
+  ResidentialNew: 16, // 2000s walk-up: white tiles, big aluminium windows, no grilles
+  ShutterShop: 17, // walk-up whose ground floor is roller-shuttered shops (卷帘门)
+  Xincun: 18, // 老新村 walk-up of the old town, repainted white with grey trim: cages, AC covers, enclosed balconies, garages below
+  XincunSide: 19, // its gable ends and short walls: whitewash, downpipes, a few small windows
 } as const;
+/** Number of facade kinds (the shader's layout table has one entry per kind). */
+export const FACADE_KINDS = 20;
 
 const TILE = 256;
 const COLS = 4;
@@ -41,8 +50,16 @@ const Row = {
   Stone: 13,
   Paving: 14,
   GardenFront: 15,
+  Sidewalk: 16,
+  Brick: 17,
+  TimberUpper: 18,
+  ResUpperNew: 19,
+  ShutterGround: 20,
+  XincunUpper: 21,
+  XincunGround: 22,
+  XincunSide: 23,
 } as const;
-export const FACADE_ROWS = 16;
+export const FACADE_ROWS = 24;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -67,6 +84,13 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Stone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Stone, rowUpper: Row.Stone },
   [Facade.Paving]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Paving, rowUpper: Row.Paving },
   [Facade.GardenFront]: { bay: 3.4, ground: 3.4, upper: 3.0, rowGround: Row.GardenFront, rowUpper: Row.GardenFront },
+  [Facade.Sidewalk]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Sidewalk, rowUpper: Row.Sidewalk },
+  [Facade.BrickSide]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.Brick, rowUpper: Row.Brick },
+  [Facade.TradTimber]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradHouseGround, rowUpper: Row.TimberUpper },
+  [Facade.ResidentialNew]: { bay: 3.3, ground: 3.2, upper: 3.0, rowGround: Row.ResGround, rowUpper: Row.ResUpperNew },
+  [Facade.ShutterShop]: { bay: 3.4, ground: 3.6, upper: 3.0, rowGround: Row.ShutterGround, rowUpper: Row.ResUpper },
+  [Facade.Xincun]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunGround, rowUpper: Row.XincunUpper },
+  [Facade.XincunSide]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunSide, rowUpper: Row.XincunSide },
 };
 
 // ---------- painting helpers ----------
@@ -376,6 +400,69 @@ function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number): vo
   g.fillStyle = '#c3c7c9';
   g.fillRect(x + w / 2 - 2, y, 4, h);
   g.fillRect(x, y + h * 0.3, w, 3);
+}
+
+/** Window in a dark grey aluminium frame (the old town's repainted walk-ups), `panes` across. */
+function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 2): void {
+  g.fillStyle = '#4a4f55';
+  g.fillRect(x - 5, y - 5, w + 10, h + 10);
+  glassPane(g, x, y, w, h, ['#879fac', '#455b67', '#2b3a43']);
+  g.fillStyle = '#4a4f55';
+  for (let k = 1; k < panes; k++) g.fillRect(x + (w * k) / panes - 2, y, 4, h);
+  g.fillRect(x, y + h * 0.28, w, 3);
+  // Sill.
+  g.fillStyle = '#d9d7d1';
+  g.fillRect(x - 8, y + h + 5, w + 16, 6);
+  g.fillStyle = 'rgba(0,0,0,0.18)';
+  g.fillRect(x - 8, y + h + 11, w + 16, 3);
+}
+
+/** Stainless-steel security cage (不锈钢防盗窗) standing out from a window, catching the light. */
+function steelCage(g: Ctx, x: number, y: number, w: number, h: number): void {
+  g.fillStyle = 'rgba(0,0,0,0.2)';
+  g.fillRect(x + 6, y + h, w, 6);
+  g.strokeStyle = '#dfe3e6';
+  g.lineWidth = 3;
+  g.strokeRect(x, y, w, h);
+  g.lineWidth = 1.6;
+  g.beginPath();
+  for (let lx = x + 10; lx < x + w - 2; lx += 10) { g.moveTo(lx, y); g.lineTo(lx, y + h); }
+  g.moveTo(x, y + h * 0.62); g.lineTo(x + w, y + h * 0.62);
+  g.stroke();
+  // The bottom tray sticking out: flower pots, a bucket.
+  g.fillStyle = '#c9cdd0';
+  g.fillRect(x - 2, y + h - 6, w + 4, 6);
+}
+
+/** Grey louvred cover over an outdoor AC unit (空调罩), fitted in the renovation. */
+function acCover(g: Ctx, x: number, y: number, w: number, h: number): void {
+  g.fillStyle = 'rgba(0,0,0,0.22)';
+  g.fillRect(x + 4, y + 4, w, h);
+  g.fillStyle = '#7f858a';
+  g.fillRect(x, y, w, h);
+  g.fillStyle = '#5d6267';
+  for (let ly = y + 5; ly < y + h - 3; ly += 6) g.fillRect(x + 3, ly, w - 6, 2.5);
+  g.fillStyle = '#9aa0a5';
+  g.fillRect(x, y, w, 3);
+}
+
+/** Drying poles (晾衣杆) poking out from a window, with the washing on them. */
+function dryingPoles(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
+  g.strokeStyle = '#b9bcbf';
+  g.lineWidth = 2;
+  for (const dy of [0, 12]) { g.beginPath(); g.moveTo(x, y + dy); g.lineTo(x + w, y + dy); g.stroke(); }
+  for (let cx = x + 6; cx < x + w - 10; cx += 9 + rng() * 12) {
+    const cw = 8 + rng() * 12, ch = 18 + rng() * 34;
+    g.fillStyle = `hsl(${Math.floor(rng() * 360)},${25 + rng() * 55}%,${40 + rng() * 40}%)`;
+    g.fillRect(cx, y + (rng() < 0.5 ? 0 : 12), cw, ch);
+  }
+}
+
+function downpipe(g: Ctx, x: number, y: number, h: number): void {
+  g.fillStyle = '#9ea2a4';
+  g.fillRect(x, y, 7, h);
+  g.fillStyle = 'rgba(0,0,0,0.15)';
+  g.fillRect(x + 7, y, 3, h);
 }
 
 // ---------- rows ----------
@@ -751,6 +838,218 @@ const PAINTERS: Record<number, Painter> = {
   },
 };
 
+// Rows added for street paving and for more variety in the houses.
+Object.assign(PAINTERS, {
+  [Row.Sidewalk]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // Granite paving (花岗岩): two courses of 60 x 30 cm slabs across the tile, staggered, in greys.
+    g.fillStyle = '#6f706c';
+    g.fillRect(x, y, S, S);
+    const courses = 4, ch = S / courses;
+    for (let c = 0; c < courses; c++) {
+      const off = c % 2 ? S / 4 : 0;
+      for (let bx = -off; bx < S; bx += S / 2) {
+        const tone = 150 + rng() * 34 - (v === 2 ? 14 : 0);
+        const warm = v === 1 ? 6 : 0;
+        g.fillStyle = `rgb(${(tone + warm) | 0},${(tone + warm / 2) | 0},${(tone - 4) | 0})`;
+        g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, ch - 4);
+        // Flecks of the granite.
+        for (let k = 0; k < 40; k++) {
+          g.fillStyle = rng() < 0.5 ? 'rgba(30,30,30,0.25)' : 'rgba(255,255,255,0.22)';
+          g.fillRect(x + bx + 2 + rng() * (S / 2 - 6), y + c * ch + 2 + rng() * (ch - 6), 1.5, 1.5);
+        }
+      }
+    }
+    if (v === 3) {
+      // Old chewing gum and stains.
+      for (let i = 0; i < 14; i++) {
+        g.fillStyle = `rgba(40,38,34,${0.12 + rng() * 0.15})`;
+        g.beginPath();
+        g.arc(x + rng() * S, y + rng() * S, 2 + rng() * 6, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    speckle(g, x, y, S, S, rng, 0.1, 700);
+  },
+  [Row.Brick]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // 青砖: small grey bricks in Flemish bond, lime-white joints, patches of old whitewash.
+    g.fillStyle = '#a9a69d';
+    g.fillRect(x, y, S, S);
+    const bh = 9, bw = 28;
+    for (let row = 0; row * bh < S; row++) {
+      const off = row % 2 ? bw / 2 : 0;
+      for (let bx = -off; bx < S; bx += bw) {
+        const shade = 92 + rng() * 34;
+        g.fillStyle = `rgb(${shade | 0},${(shade + 2) | 0},${(shade + 6) | 0})`;
+        g.fillRect(x + bx + 1, y + row * bh + 1, bw - 2, bh - 2);
+      }
+    }
+    if (v === 1 || v === 3) {
+      // Remains of whitewash.
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = `rgba(235,232,224,${0.35 + rng() * 0.4})`;
+        g.fillRect(x + rng() * S * 0.8, y + rng() * S * 0.7, 30 + rng() * 80, 20 + rng() * 70);
+      }
+    }
+    if (v === 2) latticeWindow(g, x + 96, y + 74, 64, 70, rng, 'grid');
+    const damp = g.createLinearGradient(0, y + S, 0, y + S * 0.6);
+    damp.addColorStop(0, 'rgba(60,70,55,0.28)');
+    damp.addColorStop(1, 'rgba(60,70,55,0)');
+    g.fillStyle = damp;
+    g.fillRect(x, y + S * 0.6, S, S * 0.4);
+    speckle(g, x, y, S, S, rng, 0.12, 500);
+  },
+  [Row.TimberUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // Timber upper floor of an old-street house: dark boards, a long lattice window, a balcony rail (栏杆) below it.
+    wood(g, x, y, S, S, rng, v === 1 ? '#4b3424' : '#5a3d28', true);
+    g.fillStyle = '#2e2017';
+    g.fillRect(x, y, 10, S);
+    g.fillRect(x + S - 10, y, 10, S);
+    g.fillRect(x, y + 14, S, 8);
+    const pattern = v === 2 ? 'diamond' : v === 3 ? 'nested' : 'grid';
+    latticeWindow(g, x + 30, y + 46, S - 60, 108, rng, pattern);
+    // Balcony rail with balusters.
+    g.fillStyle = '#3a281b';
+    g.fillRect(x, y + 182, S, 9);
+    g.fillRect(x, y + S - 22, S, 10);
+    for (let bx = x + 8; bx < x + S - 4; bx += 14) g.fillRect(bx, y + 191, 5, S - 213);
+    if (v === 0) lantern(g, x + S / 2, y + 40, 12);
+    if (v === 3) laundry(g, x + 26, y + 176, 120, rng);
+  },
+  [Row.ResUpperNew]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // 2000s walk-up: white tiles, big aluminium windows, an AC unit on a bracket.
+    tiles(g, x, y, S, S, rng, v === 1 ? '#ece9e2' : v === 2 ? '#e3e6e8' : '#f0eee8');
+    aluminiumWindow(g, x + 34, y + 54, S - 68, 120);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(x + 28, y + 182, S - 56, 6);
+    if (v !== 3) acUnit(g, v === 1 ? x + 22 : x + S - 86, y + 196, 64, 40);
+    if (v === 3) laundry(g, x + 40, y + 190, 150, rng);
+  },
+  [Row.ShutterGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // Roller-shuttered shopfronts (卷帘门), some open on a lit interior.
+    tiles(g, x, y, S, S, rng, '#d8d4cb');
+    const open = v === 1 || v === 3;
+    const sx = x + 18, sy = y + 46, sw = S - 36, sh = S - 46;
+    if (open) {
+      interior(g, sx, sy, sw, sh, rng, v === 1);
+      g.fillStyle = '#9ea2a4';
+      g.fillRect(sx, sy, sw, 20);
+    } else {
+      g.fillStyle = v === 2 ? '#8e9599' : '#a3a8aa';
+      g.fillRect(sx, sy, sw, sh);
+      g.strokeStyle = 'rgba(40,44,48,0.45)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      for (let ly = sy + 6; ly < sy + sh; ly += 7) { g.moveTo(sx, ly); g.lineTo(sx + sw, ly); }
+      g.stroke();
+      // Graffiti-like phone numbers of the 开锁 men.
+      g.fillStyle = 'rgba(20,20,20,0.55)';
+      for (let k = 0; k < 9; k++) g.fillRect(sx + 30 + k * 13, sy + sh * 0.45, 8, 14);
+    }
+    // Lintel and the box the shutter rolls into.
+    g.fillStyle = '#6d7275';
+    g.fillRect(x + 12, y + 30, S - 24, 18);
+  },
+  [Row.XincunUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // One flat's bay of a 1980s walk-up in the old town, as repainted: white walls, grey trim.
+    plaster(g, x, y, S, S, rng, 0.3, '#f3f1ec');
+    g.fillStyle = '#6a6f74';
+    g.fillRect(x, y + S - 9, S, 9);
+    g.fillStyle = 'rgba(0,0,0,0.1)';
+    g.fillRect(x, y + S - 13, S, 4);
+    if (v === 1) {
+      // Enclosed balcony (封闭阳台): white parapet, grey-framed glazing, washing poked out on poles.
+      greyWindow(g, x + 22, y + 26, S - 44, 108, 4);
+      g.fillStyle = '#ebe9e3';
+      g.fillRect(x + 14, y + 146, S - 28, 98);
+      g.fillStyle = '#5b6065';
+      g.fillRect(x + 10, y + 140, S - 20, 9);
+      g.fillStyle = 'rgba(0,0,0,0.08)';
+      g.fillRect(x + 14, y + 149, S - 28, 6);
+      dryingPoles(g, x + 26, y + 34, S - 52, rng);
+    } else if (v === 3) {
+      // Kitchen or bathroom: a small window, frosted, caged, an AC cover beside it.
+      greyWindow(g, x + 52, y + 60, 84, 84, 2);
+      g.fillStyle = 'rgba(235,238,240,0.45)';
+      g.fillRect(x + 52, y + 60, 84, 84);
+      steelCage(g, x + 44, y + 52, 100, 98);
+      acCover(g, x + 168, y + 150, 66, 48);
+      downpipe(g, x + 238, y, S);
+    } else {
+      greyWindow(g, x + 52, y + 46, 152, 124, 3);
+      if (v === 0) steelCage(g, x + 44, y + 38, 168, 140);
+      if (v === 2) {
+        acCover(g, x + 176, y + 184, 66, 48);
+        dryingPoles(g, x + 40, y + 30, 150, rng);
+      }
+    }
+  },
+  [Row.XincunGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    // The ground floor of garages and store rooms (车库), and the stairwell doors.
+    plaster(g, x, y, S, S, rng, 0.55, '#efede7');
+    g.fillStyle = '#8b8f92';
+    g.fillRect(x, y + S - 34, S, 34);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    g.fillRect(x, y + S - 38, S, 4);
+    if (v === 1) {
+      // Stairwell entrance (单元门): grey security door under a little canopy, a red unit plate.
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(x + 60, y + 54, 136, 12);
+      g.fillStyle = '#50555a';
+      g.fillRect(x + 54, y + 44, 148, 12);
+      g.fillStyle = '#9da1a4';
+      g.fillRect(x + 76, y + 66, 104, S - 100);
+      g.fillStyle = '#3f464c';
+      g.fillRect(x + 82, y + 72, 92, S - 106);
+      g.fillStyle = '#5d656b';
+      for (let ly = y + 84; ly < y + S - 44; ly += 22) g.fillRect(x + 88, ly, 80, 12);
+      g.fillStyle = '#b8262b';
+      g.fillRect(x + 196, y + 82, 30, 20);
+      g.fillStyle = '#f2f2f2';
+      g.fillRect(x + 202, y + 88, 18, 3);
+      g.fillRect(x + 202, y + 94, 12, 3);
+    } else if (v === 2) {
+      // Store rooms: two small high windows behind bars.
+      for (const wx of [x + 34, x + 146]) {
+        greyWindow(g, wx, y + 58, 76, 58, 2);
+        steelCage(g, wx - 4, y + 54, 84, 66);
+      }
+    } else {
+      // Garage doors: aluminium roller doors, or older green-painted boards.
+      const dx = x + 36, dy = y + 64, dw = S - 72, dh = S - 98;
+      if (v === 0) {
+        g.fillStyle = '#d3d6d8';
+        g.fillRect(dx, dy, dw, dh);
+        g.fillStyle = 'rgba(60,64,68,0.35)';
+        for (let ly = dy + 6; ly < dy + dh; ly += 7) g.fillRect(dx, ly, dw, 1.5);
+        g.fillStyle = '#9aa0a3';
+        g.fillRect(dx - 6, dy - 16, dw + 12, 16);
+      } else {
+        g.fillStyle = '#3f6a52';
+        g.fillRect(dx, dy, dw, dh);
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        for (let lx = dx + 14; lx < dx + dw; lx += 16) g.fillRect(lx, dy, 2, dh);
+        g.fillRect(dx + dw / 2 - 1, dy, 3, dh);
+        speckle(g, dx, dy, dw, dh, rng, 0.25, 300);
+      }
+      // The flat number stencilled by the door.
+      g.fillStyle = 'rgba(40,40,40,0.6)';
+      for (let k = 0; k < 3; k++) g.fillRect(dx + 8 + k * 10, dy - 30, 7, 11);
+    }
+  },
+  [Row.XincunSide]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.45, '#f1efea');
+    g.fillStyle = '#6a6f74';
+    g.fillRect(x, y + S - 9, S, 9);
+    if (v === 1) {
+      // A stair-landing window.
+      greyWindow(g, x + 96, y + 70, 64, 82, 1);
+      steelCage(g, x + 90, y + 64, 76, 94);
+    } else if (v === 2) {
+      downpipe(g, x + 40, y, S);
+    }
+  },
+} satisfies Record<number, Painter>);
+
 export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = TILE * COLS;
@@ -778,7 +1077,7 @@ export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
 /** Shader uniform table: per facade kind [groundHeight, upperHeight, rowGround, rowUpper]. */
 export function facadeLayoutUniform(): THREE.Vector4[] {
   const out: THREE.Vector4[] = [];
-  for (let k = 0; k < 16; k++) {
+  for (let k = 0; k < FACADE_KINDS; k++) {
     const l = FACADE_LAYOUT[k];
     out.push(l ? new THREE.Vector4(l.ground, l.upper, l.rowGround, l.rowUpper) : new THREE.Vector4(1, 1, 0, 0));
   }

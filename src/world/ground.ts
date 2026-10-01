@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass, type WorldData } from './types';
+import { RoadClass, type RoadData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 
@@ -62,11 +62,31 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   const surface = new MeshBuilder();
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   for (const p of world.plazas) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
+  // A street for cars that ends on a pedestrian street (or a footpath) stops at its edge: its
+  // ribbon would otherwise run on to the shared centre line, a patch of asphalt over the paving.
+  const users = new Map<string, RoadData[]>();
+  for (const r of world.roads) {
+    for (const i of [0, r.p.length - 2]) {
+      const k = `${r.p[i]},${r.p[i + 1]}`;
+      if (!users.has(k)) users.set(k, []);
+      users.get(k)!.push(r);
+    }
+  }
+  for (const r of world.roads) {
+    for (let i = 2; i + 2 < r.p.length; i += 2) users.get(`${r.p[i]},${r.p[i + 1]}`)?.push(r);
+  }
+  const trimAt = (r: RoadData, i: number) => {
+    if (r.k > RoadClass.Minor) return 0;
+    const others = (users.get(`${r.p[i]},${r.p[i + 1]}`) ?? []).filter((o) => o !== r);
+    if (!others.length || others.some((o) => o.k <= RoadClass.Minor)) return 0;
+    return Math.max(...others.map((o) => o.w / 2));
+  };
   // Draw minor roads first; higher classes sit slightly above them anyway.
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
-    addRibbon(surface, r.p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
+    const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
+    if (p.length >= 4) addRibbon(surface, p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
   }
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
@@ -80,4 +100,29 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     child.matrixAutoUpdate = false;
   }
   return group;
+}
+
+/** The polyline with `a` metres cut off its start and `b` off its end (empty if nothing is left). */
+export function trimEnds(p: number[], a: number, b: number): number[] {
+  if (a <= 0 && b <= 0) return p;
+  let total = 0;
+  for (let i = 0; i + 3 < p.length; i += 2) total += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+  if (a + b >= total - 0.3) return [];
+  const at = (s: number): [number, number, number] => {
+    let acc = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+      if (acc + L >= s || i + 4 >= p.length) {
+        const t = L > 0 ? Math.min(1, Math.max(0, (s - acc) / L)) : 0;
+        return [p[i] + (p[i + 2] - p[i]) * t, p[i + 1] + (p[i + 3] - p[i + 1]) * t, i / 2];
+      }
+      acc += L;
+    }
+    return [p[p.length - 2], p[p.length - 1], p.length / 2 - 2];
+  };
+  const [sx, sy, si] = at(Math.max(0, a)), [ex, ey, ei] = at(total - Math.max(0, b));
+  const out = [sx, sy];
+  for (let k = si + 1; k <= ei; k++) out.push(p[k * 2], p[k * 2 + 1]);
+  out.push(ex, ey);
+  return out;
 }

@@ -1,5 +1,5 @@
-import { BUS_STOP_STRIDE, RoadClass, type WorldData } from './types';
-import { GARDEN_WALL_HEIGHT, MOON_PASS, isMoonGate } from './gardenWalls';
+import { BUS_STOP_STRIDE, ROCKERY_STRIDE, RoadClass, type WorldData } from './types';
+import { GARDEN_WALL_HEIGHT, MOON_PASS, YARD_WALL_HEIGHT, isMoonGate } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 
@@ -56,9 +56,20 @@ export class WallCollider {
       this.grid.add(b0[0], b0[1], f0[0], f0[1], 2.6);
       this.grid.add(b1[0], b1[1], f1[0], f1[1], 2.6);
     }
+    // Rockeries: a solid hill of stone.
+    const rk = world.rockeries ?? [];
+    for (let i = 0; i + ROCKERY_STRIDE - 1 < rk.length; i += ROCKERY_STRIDE) {
+      const [x, y, r, h] = rk.slice(i, i + 4);
+      for (let k = 0; k < 10; k++) {
+        const a0 = (k / 10) * Math.PI * 2, a1 = ((k + 1) / 10) * Math.PI * 2;
+        this.grid.add(x + Math.cos(a0) * r * 0.85, y + Math.sin(a0) * r * 0.85, x + Math.cos(a1) * r * 0.85, y + Math.sin(a1) * r * 0.85, h);
+      }
+    }
     for (const w of world.gardenWalls ?? []) {
       for (let i = 0; i + 3 < w.length; i += 2) this.grid.add(w[i], w[i + 1], w[i + 2], w[i + 3], GARDEN_WALL_HEIGHT);
     }
+    const yw = world.yardWalls ?? [];
+    for (let i = 0; i + 3 < yw.length; i += 4) this.grid.add(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], YARD_WALL_HEIGHT);
     const gates = world.gardenGates ?? [];
     for (let i = 0; i + 5 < gates.length; i += 6) {
       const [x, y, ang, width, main] = gates.slice(i, i + 5);

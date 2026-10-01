@@ -9,6 +9,7 @@ import {
 } from './lib/geometry.mjs';
 import { FRONT, STYLE, buildStreetscape } from './lib/streetscape.mjs';
 import { integrateCmab } from './lib/cmab.mjs';
+import { separateCarriageways } from './lib/carriageways.mjs';
 
 const raw = JSON.parse(readFileSync(RAW_PATH, 'utf8'));
 const { south, west, north, east } = REGION.bbox;
@@ -187,6 +188,8 @@ for (const el of raw.elements) {
   else if (t.oneway === '-1' || t.oneway === 'reverse') road.o = -1;
   roads.push(road);
 }
+// Divided roads whose two carriageways overlap at their mapped widths are pushed apart.
+console.log(`[build] carriageways separated ${JSON.stringify(separateCarriageways(roads))}`);
 
 // ---------- water & green ----------
 

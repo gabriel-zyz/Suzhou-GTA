@@ -11,7 +11,8 @@ export const Front = { None: 0, Street: 1, Shop: 2 } as const;
 export type Front = (typeof Front)[keyof typeof Front];
 
 /** Gable (硬山), hip (庑殿), double-eaved hip (重檐, the great halls) and hip-and-gable with upswept corners (歇山, garden halls). */
-export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3 } as const;
+/** Gate: Suzhou Museum's entrance gatehouse; its front (the street side) is the box's -v side. */
+export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3, Gate: 4 } as const;
 export type RoofKind = (typeof RoofKind)[keyof typeof RoofKind];
 
 export const RoadClass = { Major: 0, Medium: 1, Minor: 2, Pedestrian: 3, Footway: 4 } as const;
@@ -52,6 +53,8 @@ export interface RoadData {
   u?: number;
   /** Width (m) of a non-motor lane railed off along the kerb side (right of travel) of a one-way carriageway. */
   f?: number;
+  /** A green verge, no pavement, left of travel of a one-way carriageway (干将路 along its river). */
+  g?: 1;
 }
 
 export interface WaterLineData {
@@ -113,7 +116,7 @@ export interface WorldData {
    */
   signs: number[];
   signTexts: string[];
-  /** Street trees: [x, y, scale] per tree. */
+  /** Trees and plants: [x, y, scale, kind] each (see TreeKind). */
   trees: number[];
   /** Street lamps: [x, y, armAngle] per lamp (angle in map space, toward the road). */
   lamps: number[];
@@ -132,7 +135,21 @@ export interface WorldData {
    * People walk through, vehicles can't; the main one has a gatehouse with the garden's name.
    */
   gardenGates?: number[];
+  /** Courtyard walls (院墙) closing yards off the lanes, 4 numbers each: [x0, y0, x1, y1]. */
+  yardWalls?: number[];
+  /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
+  rockeries?: number[];
 }
+
+/**
+ * Tree and plant kinds in WorldData.trees, mirrored in scripts/lib/streetscape.mjs:
+ * camphor (香樟), plane tree (悬铃木), weeping willow (垂柳), osmanthus (桂花),
+ * pine, bamboo, maple, ginkgo, a shrub, a potted plant.
+ */
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9 } as const;
+export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
+export const TREE_STRIDE = 4;
+export const ROCKERY_STRIDE = 5;
 
 /** Numbers per bus stop in WorldData.busStops. */
 export const BUS_STOP_STRIDE = 6;

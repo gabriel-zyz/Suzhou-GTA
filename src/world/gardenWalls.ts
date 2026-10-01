@@ -155,6 +155,42 @@ export function isMoonGate(width: number, main: boolean): boolean {
  * The walls and gate structures, into the building chunks (they share the
  * facade atlas, so they cost no extra draw calls).
  */
+/** Height of a courtyard wall's face. */
+export const YARD_WALL_HEIGHT = 2.5;
+/** Courtyard walls this long or more have a black door in them. */
+const YARD_DOOR_RUN = 6;
+
+/**
+ * Courtyard walls (院墙) along the lanes: the same whitewash and grey-tiled
+ * coping as the garden walls, lower and plain, the longer ones with a black
+ * wooden door (and a step) into the yard.
+ */
+export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  const yw = world.yardWalls ?? [];
+  const H = YARD_WALL_HEIGHT, t = THICK / 2;
+  for (let i = 0; i + 3 < yw.length; i += 4) {
+    const [ax, ay, bx, by] = yw.slice(i, i + 4);
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 0.5) continue;
+    const f: Frame = { ox: ax, oy: ay, ux: (bx - ax) / len, uy: (by - ay) / len };
+    const b = chunkAt(ax, ay);
+    const seed = 11 + (i % 7);
+    faces(b, f, 0, len, -0.05, H, seed);
+    for (const [u, s] of [[0, -1], [len, 1]] as const) b.quad(P(f, u, -t, -0.05), P(f, u, t, -0.05), P(f, u, t, H), P(f, u, -t, H), WHITE, normal(f, s, 0), plaster(0, THICK, -0.05, H, seed));
+    coping(b, f, -0.12, len + 0.12, H);
+    if (len >= YARD_DOOR_RUN) {
+      // A door a little off centre, on both faces, in a grey stone frame.
+      const c = len * (0.35 + ((i * 7919) % 30) / 100), dw = 0.55;
+      for (const s of [1, -1]) {
+        const w = s * (t + 0.012);
+        b.quad(P(f, c - dw - 0.12, w, 0), P(f, c + dw + 0.12, w, 0), P(f, c + dw + 0.12, w, 2.25), P(f, c - dw - 0.12, w, 2.25), STONE, normal(f, 0, s));
+        const w2 = s * (t + 0.02);
+        b.quad(P(f, c - dw, w2, 0), P(f, c + dw, w2, 0), P(f, c + dw, w2, 2.1), P(f, c - dw, w2, 2.1), DOOR, normal(f, 0, s));
+      }
+    }
+  }
+}
+
 export function addGardenWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
   const H = GARDEN_WALL_HEIGHT;
   forEachPiece(world, (f, len, seed, first, last) => {

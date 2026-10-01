@@ -1,44 +1,79 @@
 import * as THREE from 'three';
-import { BuildingStyle, type WorldData } from './types';
-import type { Terrain } from './terrain';
+import { BuildingStyle, ROCKERY_STRIDE, type WorldData } from './types';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { SegmentGrid } from './segmentGrid';
+import { WATER_LEVEL, type Terrain } from './terrain';
 
-// Details that make the landmarks read as themselves: Taihu rocks (太湖石)
-// heaped round the garden ponds, densest in 狮子林, famous for its rockery;
+// Details that make the landmarks read as themselves: banks of Taihu stone
+// (太湖石) round the garden ponds; the gardens' rockeries (假山), ranges of
+// piled stone with tall peaks and cave mouths, most of all in 狮子林;
 // and at Suzhou Museum the rock-slice landscape (片石假山) standing against a
 // white wall across the courtyard pond, like ink mountains on paper, with a
 // small glass-roofed pavilion by the water.
 
-const ROCK_VARIANTS = 4;
-
-/** A lumpy, holed-looking rock about 1 m across, its base at y = 0. */
-function rockGeometry(seed: number): THREE.BufferGeometry {
-  let s = seed * 9301 + 49297;
-  const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-  const g = new THREE.IcosahedronGeometry(0.5, 1);
-  const p = g.getAttribute('position');
-  const v = new THREE.Vector3();
-  // Push vertices in and out, stretched upward like the tall Taihu stones.
-  const bumps = Array.from({ length: 6 }, () => [new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(), 0.15 + rnd() * 0.3] as const);
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const dir = v.clone().normalize();
-    let k = 1;
-    for (const [b, a] of bumps) k -= Math.max(0, dir.dot(b)) ** 6 * a;
-    v.multiplyScalar(k);
-    v.y = (v.y + 0.5) * (1.1 + rnd() * 0.15);
-    v.x *= 0.85;
-    p.setXYZ(i, v.x, v.y, v.z);
+/**
+ * A Taihu stone (太湖石) about 1 m tall and 0.8 m across, its base at y = 0:
+ * three to five craggy lumps stacked off-centre, pinched at the waist and
+ * overhanging, so light shows through between them like the stone's
+ * water-worn holes. `arch` stands the top lump on two legs: a hole right through.
+ */
+function taihuStone(seed: number, arch: boolean, lumps = 4): THREE.BufferGeometry {
+  let s = seed * 7919 + 104729;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const parts: THREE.BufferGeometry[] = [];
+  const lump = (r: number, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
+    const g = new THREE.DodecahedronGeometry(r, 0);
+    const p = g.getAttribute('position');
+    // The same corner shared by several faces must move together, or the lump tears open.
+    const moved = new Map<string, [number, number, number]>();
+    for (let i = 0; i < p.count; i++) {
+      const key = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
+      if (!moved.has(key)) moved.set(key, [0.7 + rnd() * 0.55, 0.7 + rnd() * 0.55, 0.7 + rnd() * 0.55]);
+      const [a, b, c] = moved.get(key)!;
+      p.setXYZ(i, p.getX(i) * a * sx + x, p.getY(i) * b * sy + y, p.getZ(i) * c * sz + z);
+    }
+    parts.push(g);
+  };
+  if (arch) {
+    lump(0.3, -0.26, 0.28, 0, 0.75, 1.5, 0.9);
+    lump(0.28, 0.28, 0.26, 0.04, 0.75, 1.4, 0.9);
+    lump(0.36, 0.02, 0.8, 0, 1.5, 0.8, 1.0);
+  } else {
+    // Big lumps, heavily overlapping, so they read as one water-worn mass with deep folds, not a heap of pebbles.
+    let y = 0.2;
+    for (let k = 0; k < lumps; k++) {
+      // Wide, then a narrow waist, then a heavy head: the classic top-heavy stone.
+      const r = k === 1 && lumps > 2 ? 0.24 + rnd() * 0.06 : 0.32 + rnd() * 0.1;
+      lump(r, (rnd() - 0.5) * 0.22, y, (rnd() - 0.5) * 0.16, 1 + rnd() * 0.25, 1 + rnd() * 0.5, 0.75 + rnd() * 0.3);
+      y += r * (0.8 + rnd() * 0.35);
+    }
   }
+  const g = mergeGeometries(parts)!;
+  // Normalise to 1 m tall, standing on y = 0.
+  g.computeBoundingBox();
+  const bb = g.boundingBox!;
+  g.translate(0, -bb.min.y, 0);
+  g.scale(1 / (bb.max.y - bb.min.y), 1 / (bb.max.y - bb.min.y), 1 / (bb.max.y - bb.min.y));
   g.computeVertexNormals();
+  const p = g.getAttribute('position'), n = g.getAttribute('normal');
   const colors = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i += 3) {
-    // Pale grey stone, darker in the hollows.
-    const shade = 0.62 + rnd() * 0.25;
-    for (let k = 0; k < 3; k++) colors.set([shade, shade * 1.01, shade * 1.03], (i + k) * 3);
+    // Grey limestone; dark in the folds and undersides, the odd near-black hole, moss on some tops.
+    let shade = 0.4 + rnd() * 0.16;
+    const ny = (n.getY(i) + n.getY(i + 1) + n.getY(i + 2)) / 3;
+    if (ny < -0.2) shade *= 0.5;
+    const hole = rnd() < 0.1;
+    if (hole) shade = 0.12 + rnd() * 0.08;
+    const moss = !hole && ny > 0.55 && rnd() < 0.3;
+    for (let k = 0; k < 3; k++) colors.set(moss ? [shade * 0.8, shade * 0.95, shade * 0.62] : [shade, shade * 0.99, shade * 0.95], (i + k) * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return g;
 }
+
+const STONE_VARIANTS = 6;
+/** Stone shapes: index 0 is an arch, 5 is a squat two-lump stone for pond banks. */
+const stoneShape = (v: number) => taihuStone(v + 3, v === 0, v === 5 ? 2 : 3 + (v % 3));
 
 const centroidOf = (p: number[]): [number, number] => {
   let x = 0, y = 0;
@@ -55,7 +90,16 @@ function inRing(x: number, y: number, p: number[]): boolean {
   return inside;
 }
 
-export function buildLandmarks(world: WorldData, terrain: Terrain): THREE.Group {
+export interface Landmarks {
+  group: THREE.Group;
+  /** The garden stones, in tiles, to be hidden with distance. */
+  rocks: THREE.Group;
+}
+
+/** One placed stone: map position, base height, width, height, depth, heading, shape and shade. */
+interface Stone { x: number; y: number; z: number; w: number; h: number; d: number; r: number; v: number; shade: number }
+
+export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
   const group = new THREE.Group();
   group.name = 'landmarks';
   const nameOf = (n?: number) => (n != null && n >= 0 ? world.names[n] ?? '' : '');
@@ -77,53 +121,162 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): THREE.Group 
     }
     return false;
   };
+  // Paths, lanes and bridges stay clear of stones.
+  const paths = new SegmentGrid(20);
+  world.roads.forEach((r) => {
+    for (let i = 0; i + 3 < r.p.length; i += 2) paths.add(r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3], r.w / 2 + (r.b ? 1.2 : 0));
+  });
+  const onPath = (x: number, y: number, pad: number) => {
+    let hit = false;
+    paths.forEachNear(x - 8, y - 8, x + 8, y + 8, (i, sg) => {
+      if (hit) return;
+      const ax = sg[i], ay = sg[i + 1], dx = sg[i + 2] - ax, dy = sg[i + 3] - ay;
+      const L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < sg[i + 4] + pad) hit = true;
+    });
+    return hit;
+  };
+  const nearDeck = (x: number, y: number, d: number) =>
+    terrain.deckAt(x, y) || terrain.deckAt(x + d, y) || terrain.deckAt(x - d, y) || terrain.deckAt(x, y + d) || terrain.deckAt(x, y - d);
 
-  // ----- Taihu rocks round the garden ponds -----
-  const gardens = world.green.filter((g) => g.k === 1 && g.n != null);
-  const rocks: { x: number; y: number; s: number; h: number; r: number; v: number }[] = [];
+  const stones: Stone[] = [];
   let seed = 1;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rk = world.rockeries ?? [];
+  const inRockery = (x: number, y: number, pad: number) => {
+    for (let i = 0; i + ROCKERY_STRIDE - 1 < rk.length; i += ROCKERY_STRIDE) if (Math.hypot(rk[i] - x, rk[i + 1] - y) < rk[i + 2] + pad) return true;
+    return false;
+  };
+
+  // ----- Pond banks of piled Taihu stone (湖石驳岸) -----
+  // Low, flattish stones set along the water's edge, overhanging it, in a
+  // broken line; now and then a taller one standing up behind. They stop
+  // where a path or bridge comes down to the water.
+  const gardens = world.green.filter((g) => g.k === 1);
   for (const g of gardens) {
     const lion = nameOf(g.n) === '狮子林';
     for (const w of world.water.polys) {
-      const [wx, wy] = centroidOf(w.p);
-      if (!inRing(wx, wy, g.p)) continue;
+      // Ponds wholly or partly in the garden (a stone only goes where it is inside).
+      let inside = false;
+      for (let i = 0; i < w.p.length && !inside; i += 2) inside = inRing(w.p[i], w.p[i + 1], g.p);
+      if (!inside) continue;
       const p = w.p, n = p.length / 2;
+      // Stepping round the whole shore (its edges are often only half a metre long).
+      let wide = 0.9 + rnd() * 0.9;
+      let next = rnd() * 1.2 + wide * 0.45;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
         const ax = p[i * 2], ay = p[i * 2 + 1], bx = p[j * 2], by = p[j * 2 + 1];
         const len = Math.hypot(bx - ax, by - ay);
-        const step = lion ? 1.6 : 3.2;
-        for (let t = rnd() * step; t < len; t += step) {
-          if (rnd() > (lion ? 0.9 : 0.55)) continue;
-          // Just outside the water's edge: outward is right of a CCW ring's edge.
-          const ux = (bx - ax) / len, uy = (by - ay) / len;
-          const off = 0.6 + rnd() * (lion ? 3.5 : 1.4);
-          let x = ax + ux * t + uy * off, y = ay + uy * t - ux * off;
-          if (terrain.inWater(x, y)) { x = ax + ux * t - uy * off; y = ay + uy * t + ux * off; }
-          if (terrain.inWater(x, y) || !inRing(x, y, g.p) || inBuilding(x, y, 0.8)) continue;
-          const big = rnd();
-          const s = lion ? 1.1 + big * 1.6 : 0.6 + big * 1.1;
-          rocks.push({ x, y, s, h: s * (lion ? 0.9 + rnd() * 0.8 : 0.7 + rnd() * 0.5), r: rnd() * Math.PI * 2, v: Math.floor(rnd() * ROCK_VARIANTS) });
+        if (len < 1e-3) continue;
+        const ux = (bx - ax) / len, uy = (by - ay) / len;
+        for (; next < len; next += wide * 0.45 + (wide = 0.9 + rnd() * 0.9) * 0.45) {
+          const t = next;
+          // Outward is right of a CCW ring's edge; check which side the water is on.
+          let ox = uy, oy = -ux;
+          if (terrain.inWater(ax + ux * t + ox * 0.6, ay + uy * t + oy * 0.6)) { ox = -ox; oy = -oy; }
+          const x = ax + ux * t + ox * 0.05, y = ay + uy * t + oy * 0.05;
+          const gap = rnd() < (lion ? 0.05 : 0.1);
+          if (!gap && inRing(x, y, g.p) && !onPath(x, y, 0.6) && !nearDeck(x, y, 1.5) && !inBuilding(x, y, 0.5) && !inRockery(x, y, 0.5)) {
+            const heading = Math.atan2(uy, ux) + (rnd() - 0.5) * 0.4;
+            // A rough lip of stone over the top of the bank, and a row of squat stones down at the water hiding its masonry.
+            stones.push({ x, y, z: -0.55, w: wide * 1.1, h: 0.85 + rnd() * (lion ? 0.7 : 0.45), d: 1 + rnd() * 0.5, r: heading, v: rnd() < 0.5 ? 5 : 1 + Math.floor(rnd() * 4), shade: 0.9 + rnd() * 0.2 });
+            stones.push({ x: x - ox * 0.45, y: y - oy * 0.45, z: WATER_LEVEL - 0.4, w: wide * 1.2, h: 1.1 + rnd() * 0.3, d: 1.1, r: heading + (rnd() - 0.5) * 0.3, v: 5, shade: 0.75 + rnd() * 0.15 });
+            // A standing stone behind, here and there.
+            const bx2 = x + ox * 1.2, by2 = y + oy * 1.2;
+            if (rnd() < (lion ? 0.22 : 0.08) && !terrain.inWater(bx2, by2) && inRing(bx2, by2, g.p) && !onPath(bx2, by2, 0.8) && !inBuilding(bx2, by2, 0.6)) {
+              const sz = 0.9 + rnd() * 0.5;
+              stones.push({ x: bx2, y: by2, z: -0.1, w: sz, h: sz * (1.3 + rnd() * 0.7), d: sz * 0.85, r: rnd() * Math.PI * 2, v: Math.floor(rnd() * 5), shade: 0.9 + rnd() * 0.2 });
+            }
+          }
         }
+        next -= len;
       }
     }
   }
-  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, color: '#d4d2cb' });
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+  const bankStones = stones.length;
+
+  // ----- Rockeries (假山) -----
+  // Not one heap but a range: two to four craggy hills of stacked stones, each
+  // narrowing upward in uneven tiers, the main one crowned by tall slender
+  // peaks (石峰) and a stone arch or two near the foot, like a cave mouth.
+  for (let i = 0; i + ROCKERY_STRIDE - 1 < rk.length; i += ROCKERY_STRIDE) {
+    const [x, y, R, H, sd] = rk.slice(i, i + ROCKERY_STRIDE);
+    seed = 1000 + sd * 7;
+    const z = terrain.heightAt(x, y, 0);
+    const put = (px: number, py: number, base: number, w: number, h: number, v = 1 + Math.floor(rnd() * 4)) => {
+      if (onPath(px, py, 0.2) || nearDeck(px, py, 0.5)) return;
+      stones.push({ x: px, y: py, z: z + base, w, h, d: w * (0.75 + rnd() * 0.3), r: rnd() * Math.PI * 2, v, shade: 0.85 + rnd() * 0.25 });
+    };
+    const hills = 2 + Math.floor(rnd() * 3);
+    const a0 = rnd() * Math.PI * 2;
+    for (let k = 0; k < hills; k++) {
+      const main = k === 0;
+      const ang = a0 + (k / hills) * Math.PI * 2 + (rnd() - 0.5) * 0.8;
+      const dist = main ? R * rnd() * 0.15 : R * (0.35 + rnd() * 0.15);
+      const hr = main ? R * (0.55 + rnd() * 0.1) : R * (0.32 + rnd() * 0.15);
+      const hh = main ? H : H * (0.45 + rnd() * 0.3);
+      const cx = x + Math.cos(ang) * dist, cy = y + Math.sin(ang) * dist;
+      const tiers = Math.max(2, Math.ceil(hh / 1.2));
+      for (let j = 0; j < tiers; j++) {
+        const f = j / tiers;
+        const rr = hr * (1 - f * 0.8);
+        const zz = hh * f;
+        const lift = hh / tiers;
+        // A big filler at the heart of the tier, so no daylight shows through the hill.
+        put(cx + (rnd() - 0.5) * rr * 0.3, cy + (rnd() - 0.5) * rr * 0.3, zz - 0.3, rr * 1.5, lift * 1.9);
+        const count = Math.max(2, Math.round((Math.PI * 2 * rr) / 2.1));
+        for (let m = 0; m < count; m++) {
+          const b = (m / count) * Math.PI * 2 + rnd() * 0.5;
+          const d = rr * (0.68 + rnd() * 0.25);
+          const w = 1.6 + rnd() * 1.1;
+          put(cx + Math.cos(b) * d, cy + Math.sin(b) * d, zz - 0.25 - rnd() * 0.3, w, lift * (1.3 + rnd() * 0.9));
+        }
+      }
+      // Peaks.
+      const peaks = main ? 1 + Math.floor(rnd() * 3) : rnd() < 0.5 ? 1 : 0;
+      for (let m = 0; m < peaks; m++) {
+        const w = 1.0 + rnd() * 0.6;
+        put(cx + (rnd() - 0.5) * hr * 0.5, cy + (rnd() - 0.5) * hr * 0.5, hh * 0.75, w, w * (1.6 + rnd() * (main ? 1.4 : 0.8)), 1 + Math.floor(rnd() * 4));
+      }
+      // A cave mouth: an arched stone at the foot, facing out.
+      if (main || rnd() < 0.4) {
+        const b = rnd() * Math.PI * 2;
+        put(cx + Math.cos(b) * hr * 0.85, cy + Math.sin(b) * hr * 0.85, -0.1, 1.6 + rnd() * 0.6, 1.5 + rnd() * 0.6, 0);
+      }
+    }
+    // Loose stones at the foot, inside the rockery's own footprint.
+    for (let k = 0; k < 4; k++) {
+      const b = rnd() * Math.PI * 2, d = R * (0.85 + rnd() * 0.12);
+      put(x + Math.cos(b) * d, y + Math.sin(b) * d, -0.05, 0.5 + rnd() * 0.4, 0.4 + rnd() * 0.5, 5);
+    }
+  }
+
+  // Instanced by shape and by 160 m tile, so distant tiles can be culled.
+  const rocks = new THREE.Group();
+  rocks.name = 'garden-rocks';
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+  const shapes = Array.from({ length: STONE_VARIANTS }, (_, v) => stoneShape(v));
+  const tiles = new Map<string, Stone[]>();
+  for (const st of stones) {
+    const key = `${st.v}|${Math.floor(st.x / 160)},${Math.floor(st.y / 160)}`;
+    if (!tiles.has(key)) tiles.set(key, []);
+    tiles.get(key)!.push(st);
+  }
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3(), c = new THREE.Color();
   const up = new THREE.Vector3(0, 1, 0);
-  for (let v = 0; v < ROCK_VARIANTS; v++) {
-    const list = rocks.filter((r) => r.v === v);
-    if (!list.length) continue;
-    const mesh = new THREE.InstancedMesh(rockGeometry(v + 3), rockMat, list.length);
-    list.forEach((r, i) => {
-      m.compose(pos.set(r.x, terrain.heightAt(r.x, r.y, 0) - 0.1, -r.y), q.setFromAxisAngle(up, r.r), sc.set(r.s, r.h, r.s * (0.7 + (i % 5) * 0.1)));
+  for (const [key, list] of tiles) {
+    const mesh = new THREE.InstancedMesh(shapes[Number(key.split('|')[0])], rockMat, list.length);
+    list.forEach((st, i) => {
+      m.compose(pos.set(st.x, st.z, -st.y), q.setFromAxisAngle(up, st.r), sc.set(st.w, st.h, st.d));
       mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, c.setRGB(st.shade, st.shade, st.shade));
     });
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
-    group.add(mesh);
+    rocks.add(mesh);
   }
 
   // ----- Suzhou Museum: the rock-slice landscape across the courtyard pond -----
@@ -144,8 +297,8 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): THREE.Group 
     }
     if (pond) group.add(rockSlices(pond, terrain));
   }
-  console.info(`[landmarks] ${rocks.length} garden rocks${museum.length ? ', museum rock-slice landscape' : ''}`);
-  return group;
+  console.info(`[landmarks] ${bankStones} pond-bank stones, ${stones.length - bankStones} stones in ${rk.length / ROCKERY_STRIDE} rockeries${museum.length ? ', museum rock-slice landscape' : ''}`);
+  return { group, rocks };
 }
 
 /**

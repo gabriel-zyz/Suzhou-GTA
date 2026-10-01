@@ -11,8 +11,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { STREET_POOLS, STYLE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
+import { STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
+import { separateCarriageways } from './lib/carriageways.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
@@ -130,7 +131,7 @@ const { warp, rotation, patchAt } = W;
  * added points are thinned again, always keeping the original vertices (roads
  * meet at shared vertices, which must land on the same spot).
  */
-function warpFlat(p, closed, step, tol = 0.3) {
+function warpFlat(p, closed, step, tol = 0.3, map = warp) {
   const n = p.length / 2;
   const pts = [], orig = [];
   const m = closed ? n : n - 1;
@@ -138,9 +139,9 @@ function warpFlat(p, closed, step, tol = 0.3) {
     const j = (i + 1) % n;
     const ax = p[2 * i], ay = p[2 * i + 1], bx = p[2 * j], by = p[2 * j + 1];
     const seg = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step));
-    for (let s = 0; s < seg; s++) { pts.push(warp(ax + ((bx - ax) * s) / seg, ay + ((by - ay) * s) / seg)); orig.push(s === 0); }
+    for (let s = 0; s < seg; s++) { pts.push(map(ax + ((bx - ax) * s) / seg, ay + ((by - ay) * s) / seg)); orig.push(s === 0); }
   }
-  if (!closed) { pts.push(warp(p[p.length - 2], p[p.length - 1])); orig.push(true); }
+  if (!closed) { pts.push(map(p[p.length - 2], p[p.length - 1])); orig.push(true); }
   const keep = orig.slice();
   let a = 0;
   for (let b = 1; b < pts.length; b++) {
@@ -259,11 +260,118 @@ class Raster {
   }
 }
 
+// ---------- 干将路: two carriageways with the river between ----------
+// 干将路 is a divided road with 干将河 down its middle (两路夹一河); the
+// banks between the river and the carriageways are lawns and trees, and
+// houses line only the outer sides. River banks don't keep their bearing in
+// the warp, so in places the river drifts out from between the carriageways.
+// Water and green near the road are placed again relative to the median
+// line of the warped carriageways, at their real distance from the full-size
+// median; the land between the carriageways is kept free of buildings.
+
+const GANJIANG = new Set(['干将东路', '干将西路']);
+/** Median of a divided road running roughly east-west: samples {x, y, nx, ny, sep} sorted by x. */
+function medianOf(lines) {
+  const segs = [];
+  for (const { p, o } of lines) {
+    for (let j = 0; j + 3 < p.length; j += 2) {
+      const [ax, ay, bx, by] = p.slice(j, j + 4);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L > 0.5) segs.push({ ax, ay, bx, by, L, east: (bx - ax) * o > 0 });
+    }
+  }
+  const out = [];
+  for (const a of segs) {
+    for (let t = 2; t < a.L; t += 4) {
+      const x = a.ax + ((a.bx - a.ax) * t) / a.L, y = a.ay + ((a.by - a.ay) * t) / a.L;
+      let best = null, bd = 70;
+      for (const b of segs) {
+        if (b.east === a.east) continue;
+        const [qx, qy, d] = closestOnSegment(x, y, b.ax, b.ay, b.bx, b.by);
+        if (d < bd) { bd = d; best = [qx, qy]; }
+      }
+      if (best) out.push({ x: (x + best[0]) / 2, y: (y + best[1]) / 2, sep: bd });
+    }
+  }
+  out.sort((p, q) => p.x - q.x);
+  // Thin to one sample per 3 m of x, averaging, then derive normals (left of eastward).
+  const thinned = [];
+  for (const q of out) {
+    const last = thinned[thinned.length - 1];
+    if (last && q.x - last.x0 < 3) { last.n++; last.x += (q.x - last.x) / last.n; last.y += (q.y - last.y) / last.n; last.sep += (q.sep - last.sep) / last.n; }
+    else thinned.push({ x0: q.x, x: q.x, y: q.y, sep: q.sep, n: 1 });
+  }
+  for (let i = 0; i < thinned.length; i++) {
+    const a = thinned[Math.max(0, i - 2)], b = thinned[Math.min(thinned.length - 1, i + 2)];
+    const tx = b.x - a.x || 1, ty = b.y - a.y, L = Math.hypot(tx, ty);
+    thinned[i].nx = -ty / L;
+    thinned[i].ny = tx / L;
+  }
+  return thinned;
+}
+/** Median sample interpolated at x, or null outside the samples or across a gap. */
+function medianAt(M, x) {
+  if (!M.length || x < M[0].x || x > M[M.length - 1].x) return null;
+  let lo = 0, hi = M.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (M[mid].x <= x) lo = mid; else hi = mid; }
+  const a = M[lo], b = M[hi];
+  if (b.x - a.x > 30) return null;
+  const f = b.x > a.x ? (x - a.x) / (b.x - a.x) : 0;
+  const lerp = (k) => a[k] + (b[k] - a[k]) * f;
+  return { x, y: lerp('y'), nx: lerp('nx'), ny: lerp('ny'), sep: lerp('sep') };
+}
+const gjCore = core.roads.filter((r) => GANJIANG.has(nameOf(r.n)) && r.o && r.k === 0);
+const fullMedian = medianOf(gjCore);
+const miniMedian = medianOf(gjCore.map((r) => ({ p: warpFlat(r.p, false, 8), o: r.o })));
+// Where the full-size river runs between the carriageways.
+const coreWater = core.water.polys.map((w) => {
+  const ring = unflat(w.p);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of ring) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+  return { ring, minX, minY, maxX, maxY };
+});
+const coreWet = (x, y) => coreWater.some((w) => x >= w.minX && x <= w.maxX && y >= w.minY && y <= w.maxY && pointInRing([x, y], w.ring));
+const riverRuns = [];
+for (const m of fullMedian) {
+  const between = [-3, 0, 3].some((o) => coreWet(m.x + m.nx * o, m.y + m.ny * o));
+  const last = riverRuns[riverRuns.length - 1];
+  if (between && last && m.x - last[1] < 25) last[1] = m.x;
+  else if (between) riverRuns.push([m.x, m.x]);
+}
+const runEdge = (x) => {
+  for (const [a, b] of riverRuns) if (x >= a && x <= b) return Math.min(x - a, b - x);
+  return -1;
+};
+/** Lateral reach (full-size metres) of the realigned band on either side of the median. */
+const GJ_BAND = 30;
+const smooth01 = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+const gjStats = { moved: 0, maxShift: 0 };
+/** warp(), except near 干将路, where water and green keep their place across the road. */
+const corridorWarp = (x, y) => {
+  const w0 = warp(x, y);
+  const mf = medianAt(fullMedian, x);
+  if (!mf) return w0;
+  const lat = (x - mf.x) * mf.nx + (y - mf.y) * mf.ny;
+  if (Math.abs(lat) > GJ_BAND) return w0;
+  const foot = medianAt(fullMedian, x - lat * mf.nx) ?? mf;
+  const edge = runEdge(foot.x);
+  if (edge < 0) return w0;
+  const [wx] = warp(foot.x, foot.y);
+  const mm = medianAt(miniMedian, wx);
+  if (!mm) return w0;
+  const k = smooth01((GJ_BAND - Math.abs(lat)) / 8) * smooth01(edge / 40);
+  const tx = mm.x + mm.nx * lat, ty = mm.y + mm.ny * lat;
+  const out = [w0[0] + (tx - w0[0]) * k, w0[1] + (ty - w0[1]) * k];
+  const shift = Math.hypot(out[0] - w0[0], out[1] - w0[1]);
+  if (shift > 0.5) { gjStats.moved++; gjStats.maxShift = Math.max(gjStats.maxShift, shift); }
+  return out;
+};
+
 // ---------- water, green, plazas ----------
 
 const warpPoly = (poly, step) => {
-  const o = { p: warpFlat(poly.p, true, step) };
-  const hl = (poly.hl ?? []).map((h) => warpFlat(h, true, step)).filter((h) => h.length >= 6);
+  const o = { p: warpFlat(poly.p, true, step, 0.3, corridorWarp) };
+  const hl = (poly.hl ?? []).map((h) => warpFlat(h, true, step, 0.3, corridorWarp)).filter((h) => h.length >= 6);
   if (hl.length) o.hl = hl;
   return o;
 };
@@ -274,6 +382,7 @@ const plazas = core.plazas.map((p) => warpPoly(p, 6)).filter((p) => p.p.length >
 const wet = new Raster(bounds, 1);
 for (const w of waterPolys) wet.fill([w.p, ...(w.hl ?? [])]);
 log(`[mini] water ${waterPolys.length} polys, ${waterLines.length} lines; green ${green.length}; plazas ${plazas.length}`);
+log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(riverRuns.map((r) => r.map(Math.round)))}, ${gjStats.moved} points moved (max ${gjStats.maxShift.toFixed(1)} m)`);
 
 // ---------- roads ----------
 // Main roads, pedestrian streets, the named historic streets and everything
@@ -349,6 +458,8 @@ for (let pass = 0; pass < 4; pass++) {
   if (kept.length === before) break;
 }
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water)`);
+// Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
+log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept))}`);
 
 // ---------- 乐桥: 干将路's carriageways dive under 人民路 ----------
 // In the data 人民路 crosses 干将路 and its canal on bridge ways, with slip
@@ -384,10 +495,273 @@ for (const r of kept) {
 }
 log(`[mini] lane fences on ${fenced} carriageway ways`);
 
+// 干将路 has no pavement on the river side, only the green belt down to the
+// water; that width goes to one more motor lane each way. The river's
+// position is real and close by, so the carriageways widen outward, toward
+// the houses (g: no pavement left of travel). Junction vertices other roads
+// share move with them; where the two carriageways meet, their pushes cancel.
+const EXTRA_LANE = 3.3;
+{
+  const pushes = new Map();
+  let widened = 0, verges = 0;
+  for (const r of kept) {
+    if (!GANJIANG.has(nameOf(r.n)) || r.k !== 0 || !r.o || r.w >= 12) continue;
+    const n = r.p.length / 2;
+    for (let i = 0; i < n; i++) {
+      // Right of travel at the vertex: the average of its segments' right normals.
+      let rx = 0, ry = 0;
+      for (const [a, b] of [[i - 1, i], [i, i + 1]]) {
+        if (a < 0 || b >= n) continue;
+        const dx = r.p[b * 2] - r.p[a * 2], dy = r.p[b * 2 + 1] - r.p[a * 2 + 1], L = Math.hypot(dx, dy) || 1;
+        rx += (dy / L) * r.o;
+        ry += (-dx / L) * r.o;
+      }
+      const rl = Math.hypot(rx, ry) || 1;
+      const k = `${r.p[i * 2]},${r.p[i * 2 + 1]}`;
+      const q = pushes.get(k) ?? { x: 0, y: 0, n: 0 };
+      q.x += (rx / rl) * EXTRA_LANE / 2;
+      q.y += (ry / rl) * EXTRA_LANE / 2;
+      q.n++;
+      pushes.set(k, q);
+    }
+    // Only where the river runs along the left (the median side) does the pavement give way to lawn.
+    let samples = 0, river = 0;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [ax, ay, bx, by] = r.p.slice(i, i + 4);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L < 1) continue;
+      const lx = (-(by - ay) / L) * r.o, ly = ((bx - ax) / L) * r.o;
+      for (let t = 2; t < L; t += 6) {
+        samples++;
+        for (let d = r.w / 2 + 0.5; d < r.w / 2 + 25; d += 1) {
+          if (wet.get(ax + ((bx - ax) * t) / L + lx * d, ay + ((by - ay) * t) / L + ly * d)) { river++; break; }
+        }
+      }
+    }
+    if (samples && river >= samples * 0.5) { r.g = 1; verges++; }
+    r.w = r1(r.w + EXTRA_LANE);
+    widened++;
+  }
+  for (const r of kept) {
+    for (let i = 0; i < r.p.length; i += 2) {
+      const q = pushes.get(`${r.p[i]},${r.p[i + 1]}`);
+      if (!q) continue;
+      r.p[i] = r1(r.p[i] + q.x / q.n);
+      r.p[i + 1] = r1(r.p[i + 1] + q.y / q.n);
+    }
+  }
+  log(`[mini] 干将路: ${widened} carriageway ways widened by a lane, ${verges} with lawn instead of pavement on the river side`);
+}
 
 const boundary = warpFlat(moatRing.flat(), true, 5, 0.5);
 const boundaryRing = unflat(boundary);
 const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
+
+// ---------- junctions: every turn possible ----------
+// Divided roads in the data often lack the short links across the median: a
+// side street meets only the near carriageway, or the link across is one-way,
+// so traffic on the far carriageway can't turn into it (人民路 at 景德路,
+// 凤凰街 between 滚绣坊 and 带城桥下塘). Such links are opened both ways, or
+// added. At 乐桥 this joins the slip roads to both carriageways of 人民路,
+// giving the left turns the real at-grade auxiliary roads (辅道) have.
+// Car-road stubs reached only by footpaths are dropped.
+{
+  const drivable = (r) => r.k <= 2 && r.w >= 4.5 && !r.u;
+  // Slip roads mapped narrower than a car lane (乐桥's are 4.2 m) get one full lane.
+  let slips = 0;
+  for (const r of kept) if (r.o && r.k <= 1 && r.w < 4.5) { r.w = 4.5; slips++; }
+  const lengthOf = (p) => { let s = 0; for (let j = 0; j + 3 < p.length; j += 2) s += Math.hypot(p[j + 2] - p[j], p[j + 3] - p[j + 1]); return s; };
+  // Stubs: car roads whose ends meet nothing but footpaths, and short dead ends going nowhere
+  // (a patch of asphalt off 东北街 by 忠王府, left over from a bridge the squeeze dropped).
+  const carUses = new Map(), allUses = new Map();
+  for (const r of kept) for (let j = 0; j < r.p.length; j += 2) {
+    const k = vkey(r.p[j], r.p[j + 1]);
+    allUses.set(k, (allUses.get(k) ?? 0) + 1);
+    if (r.k <= 3) carUses.set(k, (carUses.get(k) ?? 0) + 1);
+  }
+  let stubs = 0;
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const r = kept[i], n = r.p.length, len = lengthOf(r.p);
+    if (r.k !== 2 || len >= 40) continue;
+    const a = vkey(r.p[0], r.p[1]), b = vkey(r.p[n - 2], r.p[n - 1]);
+    const isolated = !(carUses.get(a) > 1) && !(carUses.get(b) > 1);
+    const deadEnd = len < 15 && (allUses.get(a) === 1 || allUses.get(b) === 1);
+    if (!isolated && !deadEnd) continue;
+    kept.splice(i, 1);
+    stubs++;
+  }
+
+  // Carriageways of divided roads: one-way main roads with a same-named way running the other way alongside.
+  const oneways = kept.filter((r) => r.o && r.k <= 1 && r.n != null && r.n >= 0 && r.p.length >= 4);
+  const segs = new BoxGrid(30);
+  for (const r of oneways) for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    segs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { r, j });
+  }
+  const travel = (r, j) => { const dx = r.p[j + 2] - r.p[j], dy = r.p[j + 3] - r.p[j + 1], L = Math.hypot(dx, dy) || 1; return [(dx / L) * r.o, (dy / L) * r.o]; };
+  /** Closest point on a carriageway running against `r` (same name) within `reach` of (x, y): {r, j, x, y, d}. */
+  const across = (r, x, y, reach) => {
+    let best = null;
+    for (const { r: o, j } of segs.near(x, y, reach)) {
+      if (o === r || o.n !== r.n) continue;
+      const [cx, cy, d] = closestOnSegment(x, y, o.p[j], o.p[j + 1], o.p[j + 2], o.p[j + 3]);
+      if (d >= reach || (best && d >= best.d)) continue;
+      // Against r's travel near (x, y).
+      let jr = 0, bd = Infinity;
+      for (let k = 0; k + 3 < r.p.length; k += 2) { const dd = closestOnSegment(x, y, r.p[k], r.p[k + 1], r.p[k + 2], r.p[k + 3])[2]; if (dd < bd) { bd = dd; jr = k; } }
+      const [tx, ty] = travel(r, jr), [ox, oy] = travel(o, j);
+      if (tx * ox + ty * oy > -0.7) continue;
+      best = { r: o, j, x: cx, y: cy, d };
+    }
+    return best;
+  };
+  const counterparts = new Set();
+  for (const r of oneways) {
+    for (let j = 0; j < r.p.length; j += 2) if (across(r, r.p[j], r.p[j + 1], 60)) { counterparts.add(r); break; }
+  }
+  const owner = () => {
+    const m = new Map();
+    for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    return m;
+  };
+  // Shortest drivable distance from one vertex to any of `targets` (keys), following one-way rules, up to `max` m.
+  const reaches = (from, targets, max, skip = null) => {
+    const adj = new Map();
+    const link = (a, b, L) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push([b, L]); };
+    for (const r of kept) {
+      if (!drivable(r) || r === skip) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const a = vkey(r.p[j], r.p[j + 1]), b = vkey(r.p[j + 2], r.p[j + 3]), L = Math.hypot(r.p[j + 2] - r.p[j], r.p[j + 3] - r.p[j + 1]);
+        if (r.o !== -1) link(a, b, L);
+        if (r.o !== 1) link(b, a, L);
+      }
+    }
+    const dist = new Map([[from, 0]]), queue = [from];
+    while (queue.length) {
+      queue.sort((a, b) => dist.get(a) - dist.get(b));
+      const k = queue.shift();
+      if (targets.has(k)) return true;
+      for (const [m, L] of adj.get(k) ?? []) {
+        const d = dist.get(k) + L;
+        if (d <= max && d < (dist.get(m) ?? Infinity)) { dist.set(m, d); queue.push(m); }
+      }
+    }
+    return false;
+  };
+  const keysOf = (r) => { const s = new Set(); for (let j = 0; j < r.p.length; j += 2) s.add(vkey(r.p[j], r.p[j + 1])); return s; };
+
+  // 1. One-way links between the two carriageways with nothing coming back the other way: open them both ways.
+  let opened = 0;
+  {
+    const own = owner();
+    const isLink = (r) => r.o && r.k <= 2 && !counterparts.has(r) && !r.u;
+    const done = new Set();
+    for (const r of kept) {
+      if (!isLink(r) || done.has(r)) continue;
+      // Grow a chain of same-named one-way links through vertices nothing else uses.
+      const chain = [r];
+      const ends = () => {
+        const first = chain[0], last = chain[chain.length - 1];
+        const s = first.o > 0 ? [first.p[0], first.p[1]] : first.p.slice(-2);
+        const e = last.o > 0 ? last.p.slice(-2) : [last.p[0], last.p[1]];
+        return [s, e];
+      };
+      for (let grow = true; grow && chain.length < 6;) {
+        grow = false;
+        const [s, e] = ends();
+        for (const [pt, atEnd] of [[e, true], [s, false]]) {
+          const users = own.get(vkey(pt[0], pt[1])) ?? [];
+          if (users.length !== 2) continue;
+          const next = users.find((u) => !chain.includes(u));
+          if (!next || !isLink(next) || next.n !== r.n) continue;
+          // It must continue the chain in the same direction of travel.
+          const ns = next.o > 0 ? [next.p[0], next.p[1]] : next.p.slice(-2);
+          const ne = next.o > 0 ? next.p.slice(-2) : [next.p[0], next.p[1]];
+          if (atEnd && ns[0] === pt[0] && ns[1] === pt[1]) { chain.push(next); grow = true; break; }
+          if (!atEnd && ne[0] === pt[0] && ne[1] === pt[1]) { chain.unshift(next); grow = true; break; }
+        }
+      }
+      chain.forEach((c) => done.add(c));
+      if (chain.reduce((s, c) => s + lengthOf(c.p), 0) > 50) continue;
+      const [s, e] = ends();
+      const sOn = (own.get(vkey(s[0], s[1])) ?? []).filter((u) => counterparts.has(u));
+      const eOn = (own.get(vkey(e[0], e[1])) ?? []).filter((u) => counterparts.has(u));
+      const pair = sOn.find((a) => eOn.some((b) => b.n === a.n && b !== a));
+      if (!pair) continue;
+      const far = eOn.find((b) => b.n === pair.n && b !== pair);
+      // A way back from the far carriageway to the near one, close by?
+      const back = new Set([vkey(s[0], s[1])]);
+      for (let j = 0; j < pair.p.length; j += 2) if (Math.hypot(pair.p[j] - s[0], pair.p[j + 1] - s[1]) < 30) back.add(vkey(pair.p[j], pair.p[j + 1]));
+      let found = false;
+      for (let j = 0; j < far.p.length && !found; j += 2) {
+        if (Math.hypot(far.p[j] - e[0], far.p[j + 1] - e[1]) > 30) continue;
+        found = reaches(vkey(far.p[j], far.p[j + 1]), back, 90);
+      }
+      if (found) continue;
+      for (const c of chain) { delete c.o; c.w = Math.max(c.w, 6); }
+      opened++;
+    }
+  }
+
+  // 2. Streets meeting one carriageway only: a link straight across to the other one.
+  let added = 0;
+  const additions = [];
+  {
+    const own = owner();
+    const candidates = kept.filter((r) => drivable(r) && !counterparts.has(r) && lengthOf(r.p) >= 15);
+    for (const x of candidates) {
+      const n = x.p.length;
+      if (!inTownNew(x.p[0], x.p[1]) && !inTownNew(x.p[n - 2], x.p[n - 1])) continue;
+      for (const atStart of [true, false]) {
+        const P = atStart ? [x.p[0], x.p[1]] : [x.p[n - 2], x.p[n - 1]];
+        const pk = vkey(P[0], P[1]);
+        const on = (own.get(pk) ?? []).filter((u) => counterparts.has(u) && u !== x);
+        if (!on.length) continue;
+        const A = on[0];
+        const q = across(A, P[0], P[1], 16);
+        if (!q || q.d < 3) continue;
+        // Arriving direction, from about 15 m back along the street.
+        let bx = P[0], by = P[1];
+        { let s = 0; const idx = atStart ? [...Array(n / 2).keys()] : [...Array(n / 2).keys()].reverse();
+          for (let t = 1; t < idx.length && s < 15; t++) { const i0 = idx[t - 1], i1 = idx[t]; s += Math.hypot(x.p[i1 * 2] - x.p[i0 * 2], x.p[i1 * 2 + 1] - x.p[i0 * 2 + 1]); bx = x.p[i1 * 2]; by = x.p[i1 * 2 + 1]; } }
+        const dx = P[0] - bx, dy = P[1] - by, dl = Math.hypot(dx, dy) || 1;
+        const ux = (q.x - P[0]) / q.d, uy = (q.y - P[1]) / q.d;
+        if ((dx / dl) * ux + (dy / dl) * uy < -0.2) continue;
+        let wetHit = false;
+        for (let t = 0.1; t < 1; t += 0.1) if (wet.get(P[0] + (q.x - P[0]) * t, P[1] + (q.y - P[1]) * t)) wetHit = true;
+        if (wetHit) continue;
+        // Already linked both ways near here?
+        const B = q.r;
+        const near = new Set();
+        for (let j = 0; j < B.p.length; j += 2) if (Math.hypot(B.p[j] - q.x, B.p[j + 1] - q.y) < 25) near.add(vkey(B.p[j], B.p[j + 1]));
+        const there = reaches(pk, near, 40);
+        let backHome = false;
+        for (const k of near) if (!backHome) backHome = reaches(k, new Set([pk]), 40);
+        if (there && backHome) continue;
+        // Meet the far carriageway at a vertex: an existing one close by, or a new one.
+        // (preferably a junction vertex within a few metres, else a new one).
+        let Q = null, qd = Infinity;
+        for (let j = 0; j < B.p.length; j += 2) {
+          const d = Math.hypot(B.p[j] - q.x, B.p[j + 1] - q.y), junction = (own.get(vkey(B.p[j], B.p[j + 1])) ?? []).length > 1;
+          if ((d < 1.5 || (junction && d < 4.5)) && d - (junction ? 3 : 0) < qd) { qd = d - (junction ? 3 : 0); Q = [B.p[j], B.p[j + 1]]; }
+        }
+        if (!Q) {
+          Q = [r1(q.x), r1(q.y)];
+          B.p.splice(q.j + 2, 0, Q[0], Q[1]);
+        }
+        const linkRoad = { n: x.n, k: x.k, w: Math.max(6, Math.min(x.w, 8)), p: [P[0], P[1], Q[0], Q[1]] };
+        kept.push(linkRoad);
+        own.set(pk, [...(own.get(pk) ?? []), linkRoad]);
+        own.set(vkey(Q[0], Q[1]), [...(own.get(vkey(Q[0], Q[1])) ?? []), linkRoad]);
+        additions.push(`${nameOf(x.n) || '(无名)'}×${nameOf(A.n)}@${Math.round(P[0])},${Math.round(P[1])}`);
+        added++;
+      }
+    }
+  }
+  log(`[mini] junctions: ${slips} slip roads widened to a lane, ${stubs} stubs dropped, ${opened} one-way median links opened both ways, ${added} links added across the median: ${additions.join(' ')}`);
+}
+
+
 const pois = core.pois
   .map((p) => { const [x, y] = warp(p.x, p.y); return { ...p, x: r1(x), y: r1(y) }; })
   .filter((p) => inTownNew(p.x, p.y));
@@ -399,6 +773,78 @@ for (const r of kept) occ.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.3 : 1.5));
 for (const w of waterPolys) occ.fill([w.p, ...(w.hl ?? [])], 1, 1.2);
 for (const g of green) occ.fill([g.p, ...(g.hl ?? [])], 1, 0.8);
 for (const p of plazas) occ.fill([p.p, ...(p.hl ?? [])], 1, 0.8);
+// 干将河's banks: the land between each carriageway and the river, and a strip
+// along the river's far bank, is lawn and trees, never houses.
+const bankStrips = [];
+const bankTrees = [];
+{
+  const strips = [];
+  for (const r of kept) {
+    if (!GANJIANG.has(nameOf(r.n)) || r.k !== 0 || r.u) continue;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (L < 1) continue;
+      const ux = (bx - ax) / L, uy = (by - ay) / L;
+      for (const side of [1, -1]) {
+        const nx = -uy * side, ny = ux * side;
+        let run = [];
+        const flush = () => {
+          if (run.length >= 2) strips.push(run);
+          run = [];
+        };
+        for (let t = 0; t <= L; t += Math.min(3, L)) {
+          const cx = ax + ux * t, cy = ay + uy * t;
+          let d0 = -1, d1 = -1;
+          for (let d = r.w / 2 + 0.5; d < 45; d += 0.5) {
+            const w = wet.get(cx + nx * d, cy + ny * d);
+            if (w && d0 < 0) d0 = d;
+            if (!w && d0 >= 0) { d1 = d; break; }
+          }
+          if (d0 < 0 || d1 < 0) { flush(); continue; }
+          run.push({ cx, cy, nx, ny, near: r.w / 2 + 0.3, water: d0, far: d1, end: Math.min(d1 + 8, 45) });
+        }
+        flush();
+      }
+    }
+  }
+  for (const run of strips) {
+    // Near bank: kerb to the water's edge; far bank: the water's far edge plus 8 m.
+    for (const [a, b] of [['near', 'water'], ['far', 'end']]) {
+      const ring = [];
+      for (const q of run) ring.push(r1(q.cx + q.nx * q[a]), r1(q.cy + q.ny * q[a]));
+      for (let i = run.length - 1; i >= 0; i--) { const q = run[i]; ring.push(r1(q.cx + q.nx * q[b]), r1(q.cy + q.ny * q[b])); }
+      occ.fill([ring], 1, 0.5);
+      bankStrips.push(ring);
+      green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k: 0 });
+    }
+    // Only weeping willows, one every 9 m or so along the water's edge, staggered from bank to bank:
+    // the lawns between the road and the river stay open, as on the real 干将河.
+    for (let i = 0; i < run.length; i++) {
+      const q = run[i];
+      const seed = Math.round(q.cx * 7 + q.cy * 13);
+      const scale = () => Math.round((0.8 + hash01(seed + i) * 0.22) * 100) / 100;
+      if (q.water - q.near > 2.4 && i % 3 === 0) {
+        const o = q.water - 1.2;
+        bankTrees.push(r1(q.cx + q.nx * o), r1(q.cy + q.ny * o), scale(), TREE.WILLOW);
+      }
+      if (q.end - q.far > 2.4 && i % 3 === 1) {
+        const o = q.far + 1.2;
+        bankTrees.push(r1(q.cx + q.nx * o), r1(q.cy + q.ny * o), scale(), TREE.WILLOW);
+      }
+    }
+  }
+  // The strips scanned from the two carriageways overlap over the river: one willow per spot.
+  const spaced = [];
+  for (let i = 0; i + 3 < bankTrees.length; i += 4) {
+    let close = false;
+    for (let j = 0; j + 3 < spaced.length && !close; j += 4) close = Math.abs(spaced[j] - bankTrees[i]) < 5 && Math.hypot(spaced[j] - bankTrees[i], spaced[j + 1] - bankTrees[i + 1]) < 5;
+    if (!close) spaced.push(...bankTrees.slice(i, i + 4));
+  }
+  bankTrees.length = 0;
+  bankTrees.push(...spaced);
+  log(`[mini] 干将河 banks: ${bankStrips.length} lawn strips, ${bankTrees.length / 4} trees`);
+}
 // Patch areas belong to the patch's own buildings.
 for (const P of W.patches) {
   const ring = [];
@@ -503,7 +949,24 @@ const boxRing = (cx, cy, ang, hl, hw) => {
   for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) out.push(cx + u * c - v * s, cy + u * s + v * c);
   return out;
 };
-// Patch houses were placed without checks; mark them so nothing overlaps them.
+// Patch buildings were placed without checks: the unnamed ones standing on a
+// carriageway (the patch shrinks, the streets through it don't) are dropped.
+{
+  const carriage = new Raster(bounds, 0.5);
+  for (const r of kept) if (r.k <= 2 && r.w >= 4.5 && !r.b && !r.u) carriage.strokeLine(r.p, Math.max(0.5, r.w / 2 - 0.4));
+  let dropped = 0;
+  for (let i = outBuildings.length - 1; i >= 0; i--) {
+    const b = outBuildings[i];
+    if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
+    if (carriage.hits([b.p])) { outBuildings.splice(i, 1); dropped++; }
+  }
+  for (let i = outHouses.length - 1; i >= 0; i--) {
+    const [cx, cy, ang, hl, hw] = outHouses[i];
+    if (carriage.hits([boxRing(cx, cy, ang, hl, hw)])) { outHouses.splice(i, 1); dropped++; }
+  }
+  log(`[mini] ${dropped} patch buildings standing on a carriageway dropped`);
+}
+// Mark the rest so nothing overlaps them.
 for (const b of outBuildings) occ.fill([b.p], 1, 0.8);
 for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.8);
 
@@ -581,45 +1044,52 @@ for (const r of kept) {
 }
 log(`[mini] shophouse rows: ${rowHouses} houses along the shopping streets`);
 
-// Fill what is still open land near a street with small traditional houses.
+// Fill what is still open land near a street with small traditional houses:
+// first a lattice of full-size houses a little apart, then a finer one of
+// smaller houses and annexes packed closer, as the old town's houses stand
+// nearly wall to wall. Lanes (footways) count as streets to face.
 const streetSegs = new BoxGrid(40);
 for (const r of kept) {
-  if (r.k === 4) continue;
   for (let j = 0; j + 3 < r.p.length; j += 2) {
     const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-    streetSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by });
+    streetSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, lane: r.k === 4 });
   }
 }
-// A dense lattice of tries; each house faces its nearest street and shrinks
+// A lattice of tries; each house faces its nearest street and shrinks
 // a little if the full size doesn't fit.
 let infilled = 0, seed = 0;
-const SPACING = 7.5;
-for (let gx = bounds.minX + SPACING / 2; gx < bounds.maxX; gx += SPACING)
-  for (let gy = bounds.minY + SPACING / 2; gy < bounds.maxY; gy += SPACING) {
-    seed++;
-    const rA = hash01(seed * 3 + 11), rB = hash01(seed * 3 + 12), rC = hash01(seed * 3 + 13);
-    const cx = gx + (rA - 0.5) * 3, cy = gy + (rB - 0.5) * 3;
-    if (occ.get(cx, cy)) continue;
-    let best = null, bd = 40;
-    for (const s of streetSegs.near(cx, cy, 40)) {
-      const d = closestOnSegment(cx, cy, s.ax, s.ay, s.bx, s.by)[2];
-      if (d < bd) { bd = d; best = s; }
+const infillPass = ({ spacing, gap, reach, sizes, length, width, onlyInTown }) => {
+  for (let gx = bounds.minX + spacing / 2; gx < bounds.maxX; gx += spacing)
+    for (let gy = bounds.minY + spacing / 2; gy < bounds.maxY; gy += spacing) {
+      seed++;
+      const rA = hash01(seed * 3 + 11), rB = hash01(seed * 3 + 12), rC = hash01(seed * 3 + 13);
+      const cx = gx + (rA - 0.5) * spacing * 0.4, cy = gy + (rB - 0.5) * spacing * 0.4;
+      if (occ.get(cx, cy)) continue;
+      if (onlyInTown && !inTownNew(cx, cy)) continue;
+      let best = null, bd = reach;
+      for (const sg of streetSegs.near(cx, cy, reach)) {
+        const d = closestOnSegment(cx, cy, sg.ax, sg.ay, sg.bx, sg.by)[2] + (sg.lane ? 4 : 0);
+        if (d < bd) { bd = d; best = sg; }
+      }
+      if (!best) continue;
+      const ang = Math.round(Math.atan2(best.by - best.ay, best.bx - best.ax) * 1000) / 1000;
+      for (const k of sizes) {
+        const hl = r1(((length[0] + rC * length[1]) / 2) * k), hw = r1(((width[0] + rA * width[1]) / 2) * k);
+        if (hw < 1.6) break;
+        const ring = boxRing(cx, cy, ang, hl, hw);
+        if (occ.hits([ring], gap)) continue;
+        const levels = rB < 0.25 || k < 0.7 ? 1 : rB < 0.85 ? 2 : 3;
+        outHouses.push([r1(cx), r1(cy), ang, hl, hw, r1(levels * LEVEL_HEIGHT + 0.4)]);
+        occ.fill([ring], 1, gap);
+        infilled++;
+        break;
+      }
     }
-    if (!best) continue;
-    const ang = Math.round(Math.atan2(best.by - best.ay, best.bx - best.ax) * 1000) / 1000;
-    for (const k of [1, 0.78, 0.6]) {
-      const hl = r1(((7 + rC * 4) / 2) * k), hw = r1(((5.5 + rA * 2.5) / 2) * k);
-      if (hw < 2) break;
-      const ring = boxRing(cx, cy, ang, hl, hw);
-      if (occ.hits([ring], GAP)) continue;
-      const levels = rB < 0.25 || k < 0.7 ? 1 : rB < 0.85 ? 2 : 3;
-      outHouses.push([r1(cx), r1(cy), ang, hl, hw, r1(levels * LEVEL_HEIGHT + 0.4)]);
-      occ.fill([ring], 1, GAP);
-      infilled++;
-      break;
-    }
-  }
-log(`[mini] infill houses ${infilled}`);
+};
+infillPass({ spacing: 7.5, gap: GAP, reach: 40, sizes: [1, 0.78, 0.6], length: [7, 4], width: [5.5, 2.5] });
+const firstPass = infilled;
+infillPass({ spacing: 4.5, gap: 0.4, reach: 60, sizes: [0.85, 0.66, 0.52], length: [6, 4], width: [5, 2.5], onlyInTown: true });
+log(`[mini] infill houses ${infilled} (${firstPass} in the first pass, ${infilled - firstPass} packed in closer)`);
 
 // ---------- landmarks: the museum, the station, garden halls, temple halls ----------
 
@@ -700,7 +1170,37 @@ for (const b of outBuildings) {
     if (b.g) b.g[5] = 3;
   }
 }
-log(`[mini] landmarks ${JSON.stringify(landmarkCounts)}${museumBox ? `, museum ${museumBox.map(Math.round).join(',')}` : ''}`);
+// The museum's main gate (主入口) faces 东北街: its box turned square to the street, the street on its -v side.
+let museumGate = null;
+{
+  const b = outBuildings.find((q) => q.s === STYLE.MUSEUM && nameOf(q.n) === '主入口');
+  const streetSegs = [];
+  for (const r of kept) if (nameOf(r.n) === '东北街') for (let j = 0; j + 3 < r.p.length; j += 2) streetSegs.push([...r.p.slice(j, j + 4), r.w]);
+  if (b && streetSegs.length) {
+    const [cx, cy] = ringCentre(b.p);
+    let best = null;
+    for (const sg of streetSegs) { const q = closestOnSegment(cx, cy, sg[0], sg[1], sg[2], sg[3]); if (!best || q[2] < best.q[2]) best = { q, sg }; }
+    const [ax, ay, bx, by, w] = best.sg;
+    let ang = Math.atan2(by - ay, bx - ax);
+    // -v must point at the street.
+    const vx = -Math.sin(ang), vy = Math.cos(ang);
+    if ((best.q[0] - cx) * vx + (best.q[1] - cy) * vy > 0) ang += Math.PI;
+    const o = orientedBox(unflat(b.p));
+    const hl = Math.max(5.5, Math.min(7, o.hl > o.hw ? o.hl : o.hw)), hw = 4.5;
+    // Front 2.5 m back from the kerb, leaving a strip of paving before the doors.
+    const off = w / 2 + 2.5 + hw;
+    const gx = r1(best.q[0] - Math.sin(ang) * off), gy = r1(best.q[1] + Math.cos(ang) * off);
+    const c = Math.cos(ang), sn = Math.sin(ang);
+    const ring = [];
+    for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) ring.push(r1(gx + u * c - v * sn), r1(gy + u * sn + v * c));
+    b.p = ring;
+    delete b.hl;
+    b.h = 7.2;
+    b.g = [gx, gy, Math.round(ang * 1000) / 1000, hl, hw, 4];
+    museumGate = { x: gx, y: gy, ang, hl, hw };
+  }
+}
+log(`[mini] landmarks ${JSON.stringify(landmarkCounts)}${museumBox ? `, museum ${museumBox.map(Math.round).join(',')}` : ''}${museumGate ? `, museum gate at ${museumGate.x},${museumGate.y}` : ''}`);
 
 // ---------- garden walls ----------
 // Each walled garden gets whitewashed walls along its outline wherever no
@@ -815,6 +1315,88 @@ for (const G of gardens) {
 }
 log(`[mini] garden walls: ${gardens.length} gardens, ${gardenWalls.length} runs (${Math.round(gardenWalls.reduce((s, p) => { for (let i = 0; i + 3 < p.length; i += 2) s += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return s; }, 0))} m), ${gardenGates.length / 6} gates`);
 
+// ---------- garden planting and rockeries ----------
+// The classical gardens are densely planted: bamboo along the white walls,
+// pines, maples and osmanthus between the halls, willows and maples by the
+// ponds, shrubs everywhere under them; and each has rockeries (假山), hills
+// of piled Taihu stone, most of all 狮子林.
+const gardenTrees = [];
+const rockeries = [];
+{
+  const taken = new Raster(bounds, 0.5);
+  for (const b of outBuildings) taken.fill([b.p], 1, 0.6);
+  for (const w of waterPolys) taken.fill([w.p, ...(w.hl ?? [])], 1, 0.6);
+  for (const w of gardenWalls) taken.strokeLine(w, 1.2);
+  for (const r of kept) taken.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.4 : 1));
+  const nearWet = (x, y, d) => { for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d], [d * 0.7, d * 0.7], [-d * 0.7, d * 0.7], [d * 0.7, -d * 0.7], [-d * 0.7, -d * 0.7]]) if (wet.get(x + dx, y + dy)) return true; return false; };
+  const distToRing = (x, y, ring) => {
+    let d = Infinity;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) d = Math.min(d, closestOnSegment(x, y, ring[j][0], ring[j][1], ring[i][0], ring[i][1])[2]);
+    return d;
+  };
+  const clearDisc = (x, y, r) => {
+    const ring = [];
+    for (let k = 0; k < 10; k++) ring.push(x + Math.cos((k / 10) * Math.PI * 2) * r, y + Math.sin((k / 10) * Math.PI * 2) * r);
+    return !taken.hits([ring]);
+  };
+  const pickFrom = (list, u) => list[Math.min(list.length - 1, Math.floor(u * list.length))];
+  const WALLSIDE = [TREE.BAMBOO, TREE.BAMBOO, TREE.BAMBOO, TREE.SHRUB, TREE.SHRUB, TREE.OSMANTHUS];
+  const POND = [TREE.WILLOW, TREE.MAPLE, TREE.MAPLE, TREE.PINE, TREE.SHRUB, TREE.SHRUB];
+  const OPEN = [TREE.PINE, TREE.PINE, TREE.MAPLE, TREE.MAPLE, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.SHRUB, TREE.SHRUB, TREE.SHRUB, TREE.BAMBOO];
+  let gi = 0;
+  for (const G of gardens) {
+    gi++;
+    const ring = G.ring;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of ring) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+    const area = polyArea(ring.flat());
+    // Rockeries first: open ground near the water, the bigger the garden the more of them.
+    const lion = G.name === '狮子林';
+    const want = Math.min(lion ? 12 : 7, Math.max(lion ? 6 : 1, Math.round(area / (lion ? 600 : 2200))));
+    const cands = [];
+    for (let k = 0; k < 1500; k++) {
+      const x = minX + hash01(gi * 7919 + k * 3) * (maxX - minX), y = minY + hash01(gi * 7919 + k * 3 + 1) * (maxY - minY);
+      if (!pointInRing([x, y], ring)) continue;
+      // The compact map's gardens are tight: smaller hills fit between the halls and the ponds.
+      const r = (lion ? 1.7 : 2.2) + hash01(gi * 7919 + k * 3 + 2) * (lion ? 3 : 2.6);
+      if (distToRing(x, y, ring) < r + 1 || !clearDisc(x, y, r + (lion ? 0.4 : 0.8))) continue;
+      const wetBy = nearWet(x, y, r + 3) ? 2 : nearWet(x, y, r + 8) ? 1 : 0;
+      cands.push({ x, y, r, score: wetBy + hash01(k + gi) * 0.8 });
+    }
+    cands.sort((a, b) => b.score - a.score);
+    const chosen = [];
+    for (const c of cands) {
+      if (chosen.length >= want) break;
+      // 狮子林's hills crowd together into one maze of stone.
+      if (chosen.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < (o.r + c.r) * (lion ? 1.05 : 1.3) + (lion ? 1.2 : 3))) continue;
+      chosen.push(c);
+    }
+    for (const c of chosen) {
+      const h = c.r * (0.65 + hash01(c.x * 3 + c.y) * 0.35) + (lion ? 1 : 0);
+      rockeries.push(r1(c.x), r1(c.y), r1(c.r), r1(h), Math.floor(hash01(c.x + c.y * 7) * 1000));
+      const disc = [];
+      for (let k = 0; k < 12; k++) disc.push(c.x + Math.cos((k / 12) * Math.PI * 2) * (c.r + 0.6), c.y + Math.sin((k / 12) * Math.PI * 2) * (c.r + 0.6));
+      taken.fill([disc]);
+    }
+    // Then the planting, on a jittered lattice.
+    const STEP_G = 3.1;
+    let seed = gi * 100003;
+    for (let x = minX + STEP_G / 2; x < maxX; x += STEP_G) {
+      for (let y = minY + STEP_G / 2; y < maxY; y += STEP_G) {
+        seed++;
+        if (hash01(seed) > 0.62) continue;
+        const px = x + (hash01(seed + 0.1) - 0.5) * 2.2, py = y + (hash01(seed + 0.2) - 0.5) * 2.2;
+        if (!pointInRing([px, py], ring) || taken.get(px, py)) continue;
+        const kind = distToRing(px, py, ring) < 2.8 ? pickFrom(WALLSIDE, hash01(seed + 0.3))
+          : nearWet(px, py, 3.5) ? pickFrom(POND, hash01(seed + 0.3))
+          : pickFrom(OPEN, hash01(seed + 0.3));
+        gardenTrees.push(r1(px), r1(py), Math.round((0.75 + hash01(seed + 0.4) * 0.5) * 100) / 100, kind);
+      }
+    }
+  }
+  log(`[mini] garden planting: ${gardenTrees.length / TREE_STRIDE} plants, ${rockeries.length / 5} rockeries`);
+}
+
 // ---------- streetscape ----------
 
 const ccw = (p) => {
@@ -863,7 +1445,16 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
     for (let i = 0; i + stride - 1 < arr.length; i += stride) if (clearOfStops(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride));
     return out;
   };
-  street.trees = filter(street.trees, 3);
+  // The street and canal trees the streetscape put on 干将河's banks give way to the willows.
+  const banks = new Raster(bounds, 0.5);
+  for (const ring of bankStrips) banks.fill([ring], 1, 1);
+  const offBanks = [];
+  for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) if (!banks.get(street.trees[i], street.trees[i + 1])) offBanks.push(...street.trees.slice(i, i + TREE_STRIDE));
+  street.trees = filter([...offBanks, ...bankTrees, ...gardenTrees], TREE_STRIDE);
+  // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road).
+  const decks = new Raster(bounds, 0.5);
+  for (const r of kept) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
+  street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = filter(street.lamps, 3);
   street.vehicles = filter(street.vehicles, 5);
   // Nor in a garden wall.
@@ -874,11 +1465,36 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
     for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!walls.get(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride));
     return out;
   };
-  street.trees = offWalls(street.trees, 3);
+  street.trees = offWalls(street.trees, TREE_STRIDE);
+  // Nor in a rockery (the garden planting already keeps clear of them; the parks' doesn't).
+  const onRock = (x, y) => { for (let i = 0; i + 4 < rockeries.length; i += 5) if (Math.hypot(rockeries[i] - x, rockeries[i + 1] - y) < rockeries[i + 2] + 0.5) return true; return false; };
+  street.trees = street.trees.filter((_, i, arr) => !onRock(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = offWalls(street.lamps, 3);
   street.vehicles = offWalls(street.vehicles, 5);
 }
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
+
+// The museum's name over its gate, and the forecourt kept clear of trees and parked bikes.
+if (museumGate) {
+  const { x, y, ang, hl, hw } = museumGate;
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const NAME = '苏州博物馆';
+  const height = 0.8, width = NAME.length * height * 0.78 + height * 0.9;
+  // Front face at v = -hw - 0.25 (on the granite band); left to right as seen from the street is +u.
+  const fx = x + sn * (hw + 0.25), fy = y - c * (hw + 0.25);
+  let t = street.signTexts.indexOf(NAME);
+  if (t < 0) { t = street.signTexts.length; street.signTexts.push(NAME); }
+  street.signs.push(r1(fx - (c * width) / 2), r1(fy - (sn * width) / 2), r1(fx + (c * width) / 2), r1(fy + (sn * width) / 2), 5.0, height, 6, t);
+  const inFront = (px, py) => {
+    const du = (px - x) * c + (py - y) * sn, dv = -(px - x) * sn + (py - y) * c;
+    return Math.abs(du) < hl + 2 && dv < 0 && dv > -hw - 9;
+  };
+  const keep = (list, stride) => { const out = []; for (let i = 0; i < list.length; i += stride) if (!inFront(list[i], list[i + 1])) out.push(...list.slice(i, i + stride)); return out; };
+  street.trees = keep(street.trees, TREE_STRIDE);
+  street.vehicles = keep(street.vehicles, 5);
+  street.lamps = keep(street.lamps, 3);
+  log(`[mini] museum gate sign and forecourt`);
+}
 
 // The station's name in big letters on the side facing the town.
 if (station) {
@@ -904,6 +1520,99 @@ if (station) {
     log(`[mini] station sign on a ${len.toFixed(0)} m wall`);
   }
 }
+
+// ---------- courtyard walls and trees ----------
+// In the old town the houses stand along the lanes wall to wall, and where a
+// yard comes out to the lane it is closed by a whitewashed wall under grey
+// tiles (院墙): nowhere does open ground run up to a lane. Each lane, side
+// street and pedestrian street gets such walls along its frontage wherever no
+// house stands there but a house stands behind. Whatever open ground is left
+// inside the blocks is yards and gardens, so it gets trees.
+const yardWalls = [];
+let yardTrees = 0;
+{
+  const solid = new Raster(bounds, 0.5);
+  for (const b of outBuildings) solid.fill([b.p], 1, 0.2);
+  for (const [cx, cy, ang, hl, hw] of outHouses) solid.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.2);
+  const blocked = new Raster(bounds, 0.5);
+  for (const r of kept) blocked.strokeLine(r.p, r.w / 2 + 0.35);
+  for (const w of waterPolys) blocked.fill([w.p, ...(w.hl ?? [])], 1, 0.6);
+  for (const g of green) blocked.fill([g.p, ...(g.hl ?? [])], 1, 0.3);
+  for (const pz of plazas) blocked.fill([pz.p, ...(pz.hl ?? [])], 1, 0.3);
+  for (const st of stopList) blocked.fill([st.ring], 1, 0.5);
+  for (const w of gardenWalls) blocked.strokeLine(w, 1.5);
+  const walled = new Raster(bounds, 0.5);
+  for (const r of kept) {
+    if (r.k === 0 || r.b || r.u) continue;
+    if (!inTownNew(r.p[0], r.p[1]) && !inTownNew(r.p[r.p.length - 2], r.p[r.p.length - 1])) continue;
+    const off = r.w / 2 + (r.k === 4 ? 0.55 : r.k === 3 ? 0.9 : 1.6);
+    for (const side of [1, -1]) {
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+        const L = Math.hypot(bx - ax, by - ay);
+        if (L < 4) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * side, ny = ux * side;
+        const at = (t, d) => [ax + ux * t + nx * (off + d), ay + uy * t + ny * (off + d)];
+        const open = [];
+        for (let t = 0.5; t < L; t += 1) {
+          const [x, y] = at(t, 0);
+          let ok = inTownNew(x, y) && !blocked.get(x, y) && !solid.get(x, y) && !walled.get(x, y);
+          // Nothing at the frontage, nor a street just behind (a corner)...
+          for (let d = 0.5; ok && d <= 3; d += 0.5) { const [px, py] = at(t, d); if (solid.get(px, py) || blocked.get(px, py)) ok = false; }
+          // ...but a house further back, whose yard this is.
+          if (ok) { let behind = false; for (let d = 3.5; d <= 14 && !behind; d += 1) { const [px, py] = at(t, d); behind = !!solid.get(px, py); } ok = behind; }
+          open.push(ok);
+        }
+        for (let i = 0; i < open.length;) {
+          if (!open[i]) { i++; continue; }
+          let k = i;
+          while (k < open.length && open[k]) k++;
+          if (k - i >= 2.5) {
+            const p0 = at(i, 0), p1 = at(Math.min(L, k), 0);
+            yardWalls.push(r1(p0[0]), r1(p0[1]), r1(p1[0]), r1(p1[1]));
+            walled.strokeLine([...p0, ...p1], 1.2);
+          }
+          i = k;
+        }
+      }
+    }
+  }
+  // Street furniture standing in a new wall moves out of the way (is dropped).
+  const wallLine = new Raster(bounds, 0.5);
+  for (let i = 0; i + 3 < yardWalls.length; i += 4) wallLine.strokeLine(yardWalls.slice(i, i + 4), 0.45);
+  const clear = (arr, stride) => { const out = []; for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!wallLine.get(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride)); return out; };
+  street.trees = clear(street.trees, TREE_STRIDE);
+  street.vehicles = clear(street.vehicles, 5);
+  street.lamps = clear(street.lamps, 3);
+
+  // Trees in the yards: open ground well clear of houses, walls, streets and water.
+  const busy = new Raster(bounds, 1);
+  for (const b of outBuildings) busy.fill([b.p], 1, 1.2);
+  for (const [cx, cy, ang, hl, hw] of outHouses) busy.fill([boxRing(cx, cy, ang, hl, hw)], 1, 1.2);
+  for (const r of kept) busy.strokeLine(r.p, r.w / 2 + 1.5);
+  for (const w of waterPolys) busy.fill([w.p, ...(w.hl ?? [])], 1, 1.5);
+  for (const g of green) busy.fill([g.p, ...(g.hl ?? [])], 1, 0.5);
+  for (const pz of plazas) busy.fill([pz.p, ...(pz.hl ?? [])], 1, 0.5);
+  for (const w of gardenWalls) busy.strokeLine(w, 2);
+  for (let i = 0; i + 3 < yardWalls.length; i += 4) busy.strokeLine(yardWalls.slice(i, i + 4), 1.2);
+  for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) { const [x, y] = [street.trees[i], street.trees[i + 1]]; busy.strokeLine([x, y, x, y], 2.5); }
+  const YARD_TREES = [TREE.CAMPHOR, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.MAPLE, TREE.PLANE];
+  let tseed = 0;
+  for (let gx = bounds.minX + 3; gx < bounds.maxX; gx += 6)
+    for (let gy = bounds.minY + 3; gy < bounds.maxY; gy += 6) {
+      tseed++;
+      const x = gx + (hash01(tseed * 7 + 1) - 0.5) * 3, y = gy + (hash01(tseed * 7 + 2) - 0.5) * 3;
+      if (hash01(tseed * 7 + 3) > 0.6 || !inTownNew(x, y)) continue;
+      let free = true;
+      for (const [dx, dy] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) if (busy.get(x + dx, y + dy)) { free = false; break; }
+      if (!free) continue;
+      const kind = YARD_TREES[Math.floor(hash01(tseed * 7 + 4) * YARD_TREES.length)];
+      street.trees.push(r1(x), r1(y), Math.round((0.6 + hash01(tseed * 7 + 5) * 0.35) * 100) / 100, kind);
+      busy.strokeLine([x, y, x, y], 3);
+      yardTrees++;
+    }
+}
+log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => { let s = 0; for (let i = 0; i + 3 < yardWalls.length; i += 4) s += Math.hypot(yardWalls[i + 2] - yardWalls[i], yardWalls[i + 3] - yardWalls[i + 1]); return s; })())} m); ${yardTrees} trees in the yards`);
 
 // ---------- serialise ----------
 
@@ -962,6 +1671,8 @@ const world = {
   busStops,
   gardenWalls,
   gardenGates,
+  yardWalls,
+  rockeries,
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);

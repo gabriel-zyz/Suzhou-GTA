@@ -31,11 +31,42 @@ interface Approach {
 export interface Intersection {
   nodes: number[];
   approaches: Approach[];
+  /** Direction of the main road through it (phase 0's axis). */
+  axis: [number, number];
   /** Seconds into the cycle at time 0, so neighbouring junctions aren't in lockstep. */
   offset: number;
   x: number;
   y: number;
 }
+
+/**
+ * A zebra crossing (斑马线) over one arm of a signalled crossroads: straight
+ * across every carriageway of the arm (both halves of a dual carriageway and
+ * the median between), a little out from the junction. Positions are in a
+ * frame at the junction's centre: `u` points out along the arm, `v` is `u`
+ * turned left; the stripes run from `near` to `far` along u.
+ */
+export interface Crosswalk {
+  ix: number;
+  /** Phase of the traffic on this arm: people cross while the other phase has green. */
+  phase: 0 | 1;
+  ox: number;
+  oy: number;
+  ux: number;
+  uy: number;
+  near: number;
+  far: number;
+  /** Across (v): from the outer kerb of one side to the other's. */
+  lo: number;
+  hi: number;
+  /** Each carriageway's span across, with its edge (for the paint height). */
+  lanes: { edge: GraphEdge; lo: number; hi: number }[];
+  /** Angle of u, to order the arms round the junction. */
+  angle: number;
+}
+
+/** Depth of the painted crossing, inside the ZEBRA band. */
+const STRIPES = ZEBRA - 0.8;
 
 const LAMP = {
   on: [new THREE.Color('#2dff7a'), new THREE.Color('#ffc21a'), new THREE.Color('#ff2a1f')].map((c) => c.multiplyScalar(2.2)),
@@ -51,6 +82,11 @@ export class Signals {
   private readonly nodeOf = new Map<number, number>();
   /** Per approach leg (edge id * 2 + (dir > 0 ? 1 : 0)): [intersection, phase]. */
   private readonly approachOf = new Map<number, [number, 0 | 1]>();
+  /** Zebra crossings of every intersection, and each intersection's sorted by angle round it. */
+  readonly crosswalks: Crosswalk[] = [];
+  private readonly crosswalksOf = new Map<number, Crosswalk[]>();
+  /** Per approach leg: how far before the end of its lane (the junction's curves) traffic stops for a red. */
+  private readonly stopBacks = new Map<number, number>();
   private time = 0;
   private lamps: THREE.InstancedMesh | null = null;
   /** Per head: [intersection, phase], and the light it last showed. */
@@ -60,6 +96,7 @@ export class Signals {
   constructor(private readonly graph: RoadGraph, terrain: Terrain) {
     this.group.name = 'signals';
     this.find();
+    this.findCrosswalks();
     this.build(terrain);
   }
 
@@ -133,9 +170,118 @@ export class Signals {
         this.nodeOf.set(n, ix);
       }
       const offset = ((Math.sin(group[0] * 12.9898) * 43758.5453) % 1 + 1) % 1 * CYCLE;
-      this.intersections.push({ nodes: group, approaches, offset, x, y });
+      this.intersections.push({ nodes: group, approaches, axis: [axis.tx, axis.ty], offset, x, y });
       for (const ap of approaches) this.approachOf.set(ap.leg.edge.id * 2 + (ap.leg.dir > 0 ? 1 : 0), [ix, ap.phase]);
     }
+  }
+
+  /** Lays a crossing over each arm of each intersection. */
+  private findCrosswalks(): void {
+    const { nodes, edges } = this.graph;
+    this.intersections.forEach((ix, i) => {
+      const inside = new Set(ix.nodes);
+      const arms: { ux: number; uy: number; name: number; list: { e: GraphEdge; n: number; out: Leg }[] }[] = [];
+      for (const n of ix.nodes) {
+        for (const id of nodes[n].edges) {
+          const e = edges[id];
+          if (e.elevated || e.k > RoadClass.Minor || e.a === e.b || inside.has(e.a === n ? e.b : e.a)) continue;
+          const out: Leg = { edge: e, dir: e.a === n ? 1 : -1 };
+          const L = e.line.length;
+          this.graph.point(out, Math.min(L, this.graph.cut(n, L) + 2), 0, tmp);
+          let ux = tmp[0] - ix.x, uy = tmp[1] - ix.y;
+          const d = Math.hypot(ux, uy);
+          if (d < 0.5) { ux = tmp[2]; uy = tmp[3]; } else { ux /= d; uy /= d; }
+          // The two halves of a dual carriageway leave in about the same direction (splaying a little
+          // where they part round the junction): one arm.
+          let arm = arms.find((a) => a.ux * ux + a.uy * uy > 0.82 || (e.name >= 0 && a.name === e.name && a.ux * ux + a.uy * uy > 0.35));
+          if (!arm) arms.push((arm = { ux: 0, uy: 0, name: e.name, list: [] }));
+          arm.ux += ux;
+          arm.uy += uy;
+          const al = Math.hypot(arm.ux, arm.uy) || 1;
+          arm.ux /= al;
+          arm.uy /= al;
+          arm.list.push({ e, n, out });
+        }
+      }
+      const list: Crosswalk[] = [];
+      for (const arm of arms) {
+        const { ux, uy } = arm, vx = -uy, vy = ux;
+        const along = (x: number, y: number) => (x - ix.x) * ux + (y - ix.y) * uy;
+        const across = (x: number, y: number) => (x - ix.x) * vx + (y - ix.y) * vy;
+        // Distance along an edge at which it reaches `s` out along the arm, or -1.
+        const reach = (m: { out: Leg }, s: number) => {
+          const L = m.out.edge.line.length;
+          for (let t = 0; t <= L; t += 0.25) {
+            this.graph.point(m.out, t, 0, tmp);
+            if (along(tmp[0], tmp[1]) >= s) return t;
+          }
+          return -1;
+        };
+        // Just beyond where the junction's turning curves begin, on every carriageway of the arm.
+        let near = 0;
+        for (const m of arm.list) {
+          const L = m.out.edge.line.length;
+          this.graph.point(m.out, Math.min(L, this.graph.cut(m.n, L) + 0.4), 0, tmp);
+          near = Math.max(near, along(tmp[0], tmp[1]));
+        }
+        const far = near + STRIPES;
+        const lanes: Crosswalk['lanes'] = [];
+        for (const m of arm.list) {
+          const e = m.out.edge;
+          const tf = reach(m, far), tm = reach(m, (near + far) / 2);
+          if (tf < 0 || tm < 0 || e.line.length < tf + 0.5) continue;
+          this.graph.point(m.out, tm, 0, tmp);
+          const l = across(tmp[0], tmp[1]);
+          lanes.push({ edge: e, lo: l - e.w / 2, hi: l + e.w / 2 });
+          // Traffic coming in on this carriageway stops just short of the stripes.
+          const cut = this.graph.cut(m.n, e.line.length);
+          this.stopBacks.set(e.id * 2 + (m.out.dir > 0 ? 0 : 1), tf - cut + 0.5);
+        }
+        if (!lanes.length) continue;
+        const phase: 0 | 1 = Math.abs(ux * ix.axis[0] + uy * ix.axis[1]) > Math.SQRT1_2 ? 0 : 1;
+        list.push({
+          ix: i, phase, ox: ix.x, oy: ix.y, ux, uy, near, far,
+          lo: Math.min(...lanes.map((l) => l.lo)), hi: Math.max(...lanes.map((l) => l.hi)), lanes, angle: Math.atan2(uy, ux),
+        });
+      }
+      list.sort((a, b) => a.angle - b.angle);
+      this.crosswalks.push(...list);
+      this.crosswalksOf.set(i, list);
+    });
+  }
+
+  /** The crossings of an intersection, in order of angle round it. */
+  crosswalksAt(ix: number): Crosswalk[] {
+    return this.crosswalksOf.get(ix) ?? [];
+  }
+
+  /** How far before the end of a leg's lane (where the curve through the junction begins) its stop line is. */
+  stopBack(leg: Leg): number {
+    return this.stopBacks.get(leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0)) ?? ZEBRA + 0.5;
+  }
+
+  /** True on the carriageways and medians a crossing spans (pavements are not). */
+  onCrosswalk(x: number, y: number): boolean {
+    for (const c of this.crosswalks) {
+      const dx = x - c.ox, dy = y - c.oy;
+      if (Math.abs(dx) > c.far + Math.max(-c.lo, c.hi) + 1 || Math.abs(dy) > c.far + Math.max(-c.lo, c.hi) + 1) continue;
+      const s = dx * c.ux + dy * c.uy, l = -dx * c.uy + dy * c.ux;
+      if (s > c.near - 0.3 && s < c.far + 0.3 && l > c.lo + 0.1 && l < c.hi - 0.1) return true;
+    }
+    return false;
+  }
+
+  /** Whether people may set off over a crossing now: with the green of the road across it, and not in its last seconds. */
+  walkAcross(c: Crosswalk): boolean {
+    return this.crossOk(c.ix, c.phase);
+  }
+
+  private crossOk(ix: number, phase: 0 | 1): boolean {
+    const other = phase === 0 ? 1 : 0;
+    const c = (this.time + this.intersections[ix].offset) % CYCLE;
+    const start = other === 0 ? 0 : GREEN[0] + YELLOW + ALL_RED;
+    const t = (c - start + CYCLE) % CYCLE;
+    return t < GREEN[other] - 4;
   }
 
   /** The light a phase of an intersection shows now. */
@@ -164,13 +310,8 @@ export class Signals {
   walkFor(leg: Leg): boolean {
     const ap = this.approachOf.get(leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0));
     if (!ap) return true;
-    const [ix, phase] = ap;
-    const other = phase === 0 ? 1 : 0;
     // Walk with the green of the crossing direction, but not its last seconds.
-    const c = (this.time + this.intersections[ix].offset) % CYCLE;
-    const start = other === 0 ? 0 : GREEN[0] + YELLOW + ALL_RED;
-    const t = (c - start + CYCLE) % CYCLE;
-    return t < GREEN[other] - 4;
+    return this.crossOk(ap[0], ap[1]);
   }
 
   update(dt: number): void {
@@ -198,7 +339,7 @@ export class Signals {
         const e = ap.leg.edge;
         const L = e.line.length;
         // At the stop line, behind the zebra crossing.
-        const back = this.graph.cut(this.graph.endNode(ap.leg), L) + ZEBRA + 0.6;
+        const back = this.graph.cut(this.graph.endNode(ap.leg), L) + this.stopBack(ap.leg) + 0.1;
         if (L < back + 2) continue;
         this.graph.point(ap.leg, L - back, e.w / 2 + 0.8, tmp);
         const x = tmp[0], y = tmp[1], tx = tmp[2], ty = tmp[3];

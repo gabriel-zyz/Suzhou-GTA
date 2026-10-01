@@ -9,6 +9,14 @@ export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCI
 export const FRONT = { NONE: 0, STREET: 1, SHOP: 2 };
 /** Parked vehicle types, mirrored in src/vehicles/models.ts. */
 export const VEHICLE = { CAR: 0, EBIKE: 1 };
+/**
+ * Tree and plant kinds, mirrored in src/world/props.ts. Trees are stored as
+ * [x, y, scale, kind]: street trees are camphor (香樟) and plane trees (悬铃木),
+ * willows (垂柳) line the canals, gardens add pines, maples, osmanthus and
+ * bamboo; shrubs and potted plants are the small green at street level.
+ */
+export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9 };
+export const TREE_STRIDE = 4;
 /** Signboard styles, mirrored in src/world/signs.ts. */
 export const SIGN = { LACQUER: 0, WOOD: 1, RED: 2, WHITE: 3, BLUE: 4, GREEN: 5, DARK: 6, YELLOW: 7 };
 
@@ -383,7 +391,10 @@ export function buildStreetscape(buildings, ctx) {
     const style = s.real ? realStyle(s.real, s.style) : pool === own ? poolStyle(own, text, s.style) : generatedStyle(s.style, hashText(text));
     // Board size: height by building type, width from the text length.
     const commercial = s.style === STYLE.COMMERCIAL;
-    let height = traditional ? 0.72 : commercial ? 1.1 : 0.9;
+    // Old two-storey shops hang their board on the wall above the pent roof (披檐) over the shopfront;
+    // walk-up shops put theirs over the door, above any canopy and below the first-floor balconies.
+    const aboveEave = traditional && s.h >= 5.5;
+    let height = traditional ? 0.72 : commercial ? 1.1 : 0.8;
     let width = textUnits(text) * height * 0.78 + height * 0.9;
     const room = s.len - 0.5;
     if (width > room) {
@@ -392,7 +403,7 @@ export function buildStreetscape(buildings, ctx) {
       width *= scale;
       height *= scale;
     }
-    const bottom = traditional ? 2.72 : commercial ? 3.55 : 2.78;
+    const bottom = aboveEave ? 3.45 : traditional ? 2.72 : commercial ? 3.55 : 2.38;
     if (bottom + height > s.h + 0.2) continue;
     const cx = (s.x0 + s.x1) / 2 + s.nx * 0.12, cy = (s.y0 + s.y1) / 2 + s.ny * 0.12;
     const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
@@ -422,10 +433,10 @@ export function buildStreetscape(buildings, ctx) {
   const lamps = [];
   const treeSources = {};
   let treeSource = '';
-  const plant = (x, y, seed) => {
-    if (!clearSpot(x, y)) return;
+  const plant = (x, y, seed, kind = TREE.CAMPHOR, clear = clearSpot) => {
+    if (!clear(x, y)) return;
     treeSources[treeSource] = (treeSources[treeSource] ?? 0) + 1;
-    trees.push(r1(x), r1(y), Math.round((0.8 + hash01(seed) * 0.5) * 100) / 100);
+    trees.push(r1(x), r1(y), Math.round((0.8 + hash01(seed) * 0.5) * 100) / 100, kind);
   };
   const alongLine = (flatPts, offset, spacing, chance, seed, onPoint) => {
     for (const side of [1, -1]) {
@@ -446,10 +457,22 @@ export function buildStreetscape(buildings, ctx) {
   };
 
   treeSource = 'roads';
+  // A street keeps one kind of tree along its length, as Suzhou's do: plane
+  // trees arch over 十全街 and 人民路, camphors line most others. Small streets
+  // get a camphor or an osmanthus wherever the pavement allows; pedestrian
+  // streets have the odd planter tree.
+  const streetTree = (r, idx) => {
+    const name = r.n >= 0 ? `${r.n}` : `${idx}`;
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return hash01(h) < 0.45 ? TREE.PLANE : hash01(h + 1) < 0.85 ? TREE.CAMPHOR : TREE.GINKGO;
+  };
   roads.forEach((r, idx) => {
-    if (r.k === 0) alongLine(r.p, r.w / 2 + 1.4, 10, 0.9, idx + 1, (x, y, s) => plant(x, y, s));
-    else if (r.k === 1) alongLine(r.p, r.w / 2 + 1.4, 13, 0.7, idx + 1, (x, y, s) => plant(x, y, s));
-    else if (r.k === 2) alongLine(r.p, r.w / 2 + 1.2, 14, 0.15, idx + 1, (x, y, s) => plant(x, y, s));
+    const kind = streetTree(r, idx);
+    if (r.k === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, s) => plant(x, y, s, kind));
+    else if (r.k === 1) alongLine(r.p, r.w / 2 + 1.3, 8, 0.9, idx + 1, (x, y, s) => plant(x, y, s, kind));
+    else if (r.k === 2) alongLine(r.p, r.w / 2 + 1.1, 10, 0.4, idx + 1, (x, y, s) => plant(x, y, s, hash01(s + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR));
+    else if (r.k === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, s) => plant(x, y, s, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     if (r.k <= 1) {
       alongLine(r.p, r.w / 2 + 0.5, 30, 1, idx + 7777, (x, y, s, side, dx, dy) => {
         if (side < 0 || !clearSpot(x, y)) return;
@@ -459,25 +482,42 @@ export function buildStreetscape(buildings, ctx) {
     }
   });
   treeSource = 'canals';
-  waterLines.forEach((w, idx) => alongLine(w.p, w.w / 2 + 1.3, 12, 0.5, idx + 50000, (x, y, s) => plant(x, y, s)));
+  // Mostly weeping willows by the water, with camphors between them.
+  const bankTree = (s) => (hash01(s + 0.7) < 0.65 ? TREE.WILLOW : TREE.CAMPHOR);
+  waterLines.forEach((w, idx) => alongLine(w.p, w.w / 2 + 1.3, 8, 0.75, idx + 50000, (x, y, s) => plant(x, y, s, bankTree(s))));
   waterPolys.forEach((w, idx) => {
     // Plant just outside the canal bank (outer rings are CCW, so outward is to the right).
     const ring = w.ring;
     const flatRing = [...ring, ring[0]].flat();
-    alongLine(flatRing, 1.4, 14, 0.4, idx + 90000, (x, y, s) => { if (!inWater(x, y)) plant(x, y, s); });
+    alongLine(flatRing, 1.4, 9, 0.65, idx + 90000, (x, y, s) => { if (!inWater(x, y)) plant(x, y, s, bankTree(s)); });
   });
   treeSource = 'green';
+  // Parks: a mixed wood with shrubs under it; the walled gardens get their own planting (build-mini).
+  const PARK = [TREE.CAMPHOR, TREE.CAMPHOR, TREE.PLANE, TREE.OSMANTHUS, TREE.GINKGO, TREE.MAPLE, TREE.PINE, TREE.SHRUB, TREE.SHRUB, TREE.SHRUB];
   green.forEach((g, idx) => {
     const bx = boxed(g.ring);
     const area = (bx.maxX - bx.minX) * (bx.maxY - bx.minY);
-    const count = Math.min(120, Math.floor(area / (g.k === 1 ? 160 : 260)));
+    const count = Math.min(400, Math.floor(area / (g.k === 1 ? 70 : 90)));
     for (let i = 0; i < count; i++) {
       const s = idx * 1000 + i + 200000;
       const x = bx.minX + hash01(s) * (bx.maxX - bx.minX);
       const y = bx.minY + hash01(s + 0.5) * (bx.maxY - bx.minY);
-      if (pointInRing([x, y], g.ring)) plant(x, y, s);
+      if (pointInRing([x, y], g.ring)) plant(x, y, s, PARK[Math.floor(hash01(s + 0.25) * PARK.length)]);
     }
   });
+  treeSource = 'shops';
+  // Potted plants (盆栽) either side of some shop doors, and the odd shrub in a planter.
+  for (const slot of slots) {
+    const r = hash01(slot.seed * 5 + 4);
+    if (r > 0.22) continue;
+    for (const end of [0.12, 0.88]) {
+      if (r > 0.13 && end > 0.5) continue;
+      const x = slot.x0 + (slot.x1 - slot.x0) * end + slot.nx * 0.55, y = slot.y0 + (slot.y1 - slot.y0) * end + slot.ny * 0.55;
+      if (insideBuilding(x, y, null, 0.15) || inWater(x, y) || onRoad(x, y, 0.2)) continue;
+      treeSources.shops = (treeSources.shops ?? 0) + 1;
+      trees.push(r1(x), r1(y), Math.round((0.8 + hash01(slot.seed + end) * 0.4) * 100) / 100, TREE.POT);
+    }
+  }
 
   // ----- parked vehicles -----
   // Cars park in clusters along the kerb of medium and minor streets (China
@@ -521,7 +561,7 @@ export function buildStreetscape(buildings, ctx) {
     signs, signTexts, trees, lamps, vehicles,
     stats: {
       shops: shops.length, realPlaced, frontCount, shopEdgeCount, slots: slots.length, signs: signs.length / 8,
-      trees: trees.length / 3, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: vehicles.length / 5 - carCount,
+      trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: vehicles.length / 5 - carCount,
     },
   };
 }
