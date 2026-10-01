@@ -613,7 +613,7 @@ export class Terrain {
         major ||= roads[i].k === RoadClass.Major;
         named ||= /快速|高架/.test(world.names[roads[i].n] ?? '');
       }
-      if (major && length >= (named ? 150 : 400)) this.addViaducts(world, comp, uses);
+      if (major && length >= (named ? 150 : 400) * (world.meta.scale ?? 1)) this.addViaducts(world, comp, uses);
     }
   }
 
@@ -672,6 +672,8 @@ export class Terrain {
       }
       if (ids.length >= 2) lines.push({ road: i, ids, pts });
     }
+    // Ramps are shorter on a shrunken map, whose viaducts are shorter too.
+    const ramp = RAMP_LENGTH * Math.max(world.meta.scale ?? 1, 0.5);
     // Distance along the viaducts to the nearest street connection.
     const dist = new Float64Array(adj.length).fill(Infinity);
     const heap = new Heap();
@@ -693,7 +695,7 @@ export class Terrain {
     for (const { road, ids, pts } of lines) {
       const r = roads[road];
       const v: Viaduct = {
-        road, line: polyline(pts), h: ids.map((id) => VIADUCT_HEIGHT * smoothstep(dist[id] / RAMP_LENGTH)), hw: Math.max(r.w / 2, 2), k: r.k,
+        road, line: polyline(pts), h: ids.map((id) => VIADUCT_HEIGHT * smoothstep(dist[id] / ramp)), hw: Math.max(r.w / 2, 2), k: r.k,
       };
       const vi = this.viaducts.length;
       this.viaducts.push(v);

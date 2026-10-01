@@ -78,9 +78,15 @@ export interface WorldData {
     attributionUrl: string;
     buildingsAttribution: string | null;
     buildingsAttributionUrl: string | null;
+    /** Linear scale of a shrunken map against the real city (1 or absent: real size). */
+    scale?: number;
+    /** Region the shrunken map was made from. */
+    derivedFrom?: string;
   };
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   spawn: { x: number; y: number; heading: number };
+  /** Edge of the playable town (the moat's centre line), a closed ring. The player can't cross it. */
+  boundary?: FlatPoints;
   names: string[];
   buildings: BuildingData[];
   /**

@@ -76,6 +76,8 @@ function hashText(str) {
 const uniq = (list) => [...new Set(list)];
 const TRAD_POOL = uniq(Array.from({ length: 110 }, (_, i) => generatedName(true, i + 1)));
 const MODERN_POOL = uniq(Array.from({ length: 90 }, (_, i) => generatedName(false, i + 1)));
+/** Every generated shop name, to tell them apart from real OSM names in a built world. */
+export const GENERATED_NAMES = new Set([...TRAD_POOL, ...MODERN_POOL]);
 
 function generatedStyle(style, seed) {
   const r = hash01(seed * 13 + 5);

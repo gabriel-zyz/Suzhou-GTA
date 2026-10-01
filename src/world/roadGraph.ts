@@ -40,8 +40,11 @@ export class RoadGraph {
   readonly edges: GraphEdge[] = [];
   private readonly grid = new SegmentGrid(40);
 
-  /** `elevated`: indices of the roads on viaducts (Terrain.elevated). */
-  constructor(world: WorldData, elevated: ReadonlySet<number> = new Set()) {
+  /**
+   * `elevated`: indices of the roads on viaducts (Terrain.elevated). `crosses`: edges for
+   * which it returns true (those crossing the town's edge) are left out.
+   */
+  constructor(world: WorldData, elevated: ReadonlySet<number> = new Set(), crosses: (pts: number[]) => boolean = () => false) {
     const key = (x: number, y: number) => `${x},${y}`;
     const uses = new Map<string, number>();
     for (const r of world.roads) {
@@ -67,7 +70,8 @@ export class RoadGraph {
       for (let i = 2; i < r.p.length; i += 2) {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
-        this.addEdge(r.p.slice(start, i + 2), nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri));
+        const pts = r.p.slice(start, i + 2);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri));
         start = i;
       }
     });

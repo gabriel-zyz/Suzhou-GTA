@@ -29,6 +29,8 @@ export class WallCollider {
   private readonly grid = new SegmentGrid(16);
   private readonly raised = new SegmentGrid(16);
   private readonly bottoms: number[] = [];
+  /** The edge of the town: stops people and vehicles at any height, but the camera sees across it. */
+  private readonly fence = new SegmentGrid(32);
 
   constructor(world: WorldData, terrain: Terrain) {
     for (const b of world.buildings) {
@@ -42,6 +44,11 @@ export class WallCollider {
     }
     this.addCanalBanks(terrain);
     this.addViaducts(terrain);
+    const r = world.boundary ?? [];
+    for (let i = 0, n = r.length / 2; i < n; i++) {
+      const j = (i + 1) % n;
+      this.fence.add(r[i * 2], r[i * 2 + 1], r[j * 2], r[j * 2 + 1], 0);
+    }
   }
 
   private addRaised(ax: number, ay: number, bx: number, by: number, bottom: number, top: number): void {
@@ -142,6 +149,7 @@ export class WallCollider {
       this.raised.forEachNear(x0, y0, x1, y1, (i, s) => {
         if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY) push(i, s);
       });
+      this.fence.forEachNear(x0, y0, x1, y1, push);
     }
   }
 

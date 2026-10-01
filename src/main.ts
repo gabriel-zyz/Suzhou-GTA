@@ -13,6 +13,7 @@ import { buildProps } from './world/props';
 import { buildSigns } from './world/signs';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
+import { Boundary, buildBarricades } from './world/boundary';
 import { Input } from './player/input';
 import { Player } from './player/player';
 import { ThirdPersonCamera } from './player/camera';
@@ -28,7 +29,8 @@ import { Crowd } from './people/crowd';
 import { Hud } from './hud';
 import { RoadClass } from './world/types';
 
-const REGION = 'suzhou-core';
+/** The compact old town; `?map=full` loads the full-size one it was made from. */
+const REGIONS = { mini: 'suzhou-mini', full: 'suzhou-core' };
 /** Stops for the T-key tour, in order. Names missing from the data are skipped. */
 const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江路', '北寺塔', '双塔', '沧浪亭', '网师园', '怡园', '苏州文庙', '盘门', '瑞光塔', '山塘街', '阊门'];
 const LANDMARK_RADIUS = 80;
@@ -71,7 +73,7 @@ async function main(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const debug = params.has('debug');
 
-  const world = await loadWorld(REGION, (t) => hud.setLoading(t));
+  const world = await loadWorld(params.get('map') === 'full' ? REGIONS.full : REGIONS.mini, (t) => hud.setLoading(t));
   hud.setLoading('正在生成街区…');
   await nextFrame();
 
@@ -91,6 +93,8 @@ async function main(): Promise<void> {
 
   const t0 = performance.now();
   const terrain = new Terrain(world);
+  const boundary = world.boundary ? new Boundary(world.boundary) : null;
+  const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   const walls = new WallCollider(world, terrain);
   const roads = new RoadIndex(world, terrain.elevated);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -114,7 +118,9 @@ async function main(): Promise<void> {
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color),
   );
-  const graph = new RoadGraph(world, terrain.elevated);
+  if (boundary) scene.add(buildBarricades(boundary, world, terrain));
+  // Traffic and walkers stay on their own side of the town's edge.
+  const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
   const junctions = new Map<string, { x: number; y: number }[]>();
@@ -186,18 +192,22 @@ async function main(): Promise<void> {
 
   // ---------- tour / teleport ----------
   const nameToIndex = new Map(world.names.map((n, i) => [n, i]));
+  /** A named landmark or street inside the town (places beyond its edge can't be reached). */
   const findPlace = (name: string): { x: number; y: number } | null => {
     const idx = nameToIndex.get(name);
     if (idx === undefined) return null;
-    const poi = world.pois.find((p) => p.n === idx);
+    const poi = world.pois.find((p) => p.n === idx && inTown(p.x, p.y));
     if (poi) return { x: poi.x, y: poi.y };
-    const road = world.roads.filter((r) => r.n === idx).sort((a, b) => b.p.length - a.p.length)[0];
-    if (!road) return null;
-    const mid = Math.floor(road.p.length / 4) * 2;
-    return { x: road.p[mid], y: road.p[mid + 1] };
+    const mids = world.roads
+      .filter((r) => r.n === idx)
+      .sort((a, b) => b.p.length - a.p.length)
+      .map((r) => { const mid = Math.floor(r.p.length / 4) * 2; return { x: r.p[mid], y: r.p[mid + 1] }; });
+    return mids.find((m) => inTown(m.x, m.y)) ?? null;
   };
   // ---------- vehicles ----------
   let driver: Driver | null = null;
+  /** Last position inside the town, to put the player back if anything ever carries them past its edge. */
+  const lastInside = { x: world.spawn.x, y: world.spawn.y };
   let walkDistance = view.distance;
 
   const enter = (v: Vehicle) => {
@@ -294,7 +304,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd, signals, figures, boats, cull,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, terrain, walls, graph, traffic, crowd, signals, figures, boats, cull, boundary,
     get driver() { return driver; },
   };
 
@@ -349,6 +359,17 @@ async function main(): Promise<void> {
       const moving = traffic.nearest(px, py, ENTER_REACH, pz);
       if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : '按 F 抢电动车');
       else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : '按 F 骑电动车') : '');
+    }
+
+    if (boundary) {
+      const x = player.position.x, y = -player.position.z;
+      if (inTown(x, y)) Object.assign(lastInside, { x, y });
+      else if (driver) {
+        Object.assign(driver.vehicle, lastInside);
+        driver.speed = 0;
+        fleet.sync(driver.vehicle);
+        player.position.set(lastInside.x, player.position.y, -lastInside.y);
+      } else player.teleport(lastInside.x, lastInside.y, player.heading);
     }
 
     const p = player.position;
