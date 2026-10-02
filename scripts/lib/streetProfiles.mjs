@@ -1,0 +1,432 @@
+// Real cross-sections and frontages of named streets, section by section,
+// read off Baidu street view (百度全景, 2021-2022). A street is cut into
+// sections at its cross streets; each section says how the carriageway is
+// laid out (what divides the two directions, how the non-motor lane is split
+// off, which trees line it) and what stands along each side. build-mini.mjs
+// applies the road part before the carriageways are pushed apart and lays
+// out the frontages in place of the generic shophouse rows.
+
+import { closestOnSegment, r1 } from './geometry.mjs';
+import { TREE } from './streetscape.mjs';
+
+/**
+ * Section fields:
+ * - until: the cross street where the section ends (the last runs to the road's end), or
+ *   [a, b, f] for a point the fraction f of the way from cross street a to b.
+ * - median: what divides the two carriageways: 'rail' a steel railing on the centre line,
+ *   'paint' only the double yellow line.
+ * - split: how the non-motor lane is kept apart: 'paint' a solid white line, 'belt' a
+ *   planted strip (机非分隔带) `belt` metres wide, kerbed, with a hedge and trees.
+ * - motor, lane: widths (m) of the motor lanes and of the non-motor lane, per carriageway.
+ * - tree: what grows in the belt (null: only the hedge), treeScale how big; hedge 'red'
+ *   for red-leaved shrubs instead of a green hedge. Belts carry the two-lantern lamps (宫灯),
+ *   and the pavements beside them have no trees or lamps of their own; `bare` clears the
+ *   pavements of a section without belts too.
+ * - left / right: frontage on each side, looking along the street from its start
+ *   (人民路 starts at 南门: left is west, right is east). See FRONTAGE. malls: the names
+ *   on the section's malls, in order; walls: a temple's wall along the front within
+ *   `reach` of the named place, on one side.
+ * - gates: a walled compound's gate on one side, `at` that far through the section (0..1):
+ *   the opening `width` (m), whitewashed walls `wall` m either side running back `depth` m
+ *   round a yard, and a hall at the back of it. The name goes on the gate's plaque.
+ */
+export const PROFILES = {
+  人民路: {
+    // From 南门 north to 平门.
+    from: '南',
+    sections: [
+      // 南门商圈: big malls both sides, a steel railing down the middle, no trees to speak of.
+      { name: '南门商圈', until: '竹辉路', median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, bare: true, left: ['mall'], right: ['mall', 'mall', 'office'],
+        malls: ['太滑商城', '南门商业广场', '太滑东楼', '宜必撕酒店'] },
+      // 三元坊: the plane-tree boulevard, double yellow line, belts both sides; 文庙's ochre wall on the west.
+      { name: '三元坊', until: '十全街', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE,
+        left: ['suzhou', 'suzhou', 'midrise'], right: ['suzhou', 'suzhou', 'suzhou', 'midrise'], walls: [{ near: '苏州文庙', reach: 95, side: 'left', color: 'ochre' }],
+        // 苏州中学's gate (人民路 699号), north of 文庙: whitewashed walls with lattice windows, a hall behind.
+        gates: [{ name: '江苏省苏州中学', at: 0.82, side: 'left', width: 6.4, wall: 13, depth: 24 }] },
+      // 十全街 to 十梓街: the same boulevard past 苏州图书馆, white five- and six-storey blocks with shops under them.
+      { name: '图书馆', until: '十梓街', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['midrise'], right: ['midrise', 'midrise', 'office'] },
+      // 十梓街 to 乐桥: a railing in the middle now, belts of plane trees and camphors.
+      { name: '十梓街—乐桥', until: '干将东路', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['midrise', 'office'], right: ['midrise'] },
+      // 乐桥 to 察院场: the shopping stretch, malls and 仿古 blocks with wooden balconies; low hedges with young trees.
+      { name: '乐桥—察院场', until: '景德路', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.8, tree: TREE.PLANE, treeScale: 0.62, left: ['fanggu', 'mall', 'fanggu'], right: ['fanggu', 'mall', 'mall'],
+        malls: ['人民商场', '第一百祸', '新世纪大厦', '美啰百货'] },
+      // 察院场 north: 黄金大厦 and the banks, a railing, young camphors in the belts.
+      { name: '察院场—因果巷', until: '因果巷', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 4.0, tree: TREE.CAMPHOR, treeScale: 0.8, left: ['office', 'midrise'], right: ['mall', 'midrise', 'office'],
+        malls: ['慌金大厦', '汇进大厦'] },
+      // A green tunnel of camphors and planes, double yellow line, white blocks with grey eaves.
+      { name: '因果巷—白塔西路', until: '白塔西路', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['midrise', 'fanggu'], right: ['midrise', 'fanggu'] },
+      // 白塔西路 to 桃花坞: railing, flower beds for belts, six-storey flats giving way to new three-storey 仿古 rows.
+      { name: '白塔西路—桃花坞', until: '西北街', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: null, hedge: 'red', left: ['midrise', 'fanggu', 'fanggu'], right: ['midrise', 'fanggu', 'fanggu'] },
+      // 北寺塔: the temple's yellow wall on the east, 仿古 houses and the silk museum on the west; no belts.
+      { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, bare: true, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 110, side: 'right', color: 'yellow' }] },
+      // On to 平门: plane trees again, double yellow line, two- and three-storey 仿古 rows.
+      { name: '北寺塔—平门', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['fanggu', 'suzhou'], right: ['fanggu', 'suzhou', 'midrise'] },
+    ],
+  },
+};
+
+/**
+ * Building kinds along a frontage: building style, storeys, frontage width and depth
+ * (m, min and max), storey height, and whether it has a pitched roof. 'mall' department
+ * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
+ * and six-storey blocks of the 1990s with shops under them; 'suzhou' white two- and
+ * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey 仿古 rows.
+ */
+export const FRONTAGE = {
+  mall: { style: 'commercial', storeys: [5, 7], width: [26, 46], depth: [18, 30], level: 4.2 },
+  office: { style: 'commercial', storeys: [5, 7], width: [16, 28], depth: [12, 18], level: 3.6 },
+  midrise: { style: 'modern', storeys: [5, 6], width: [18, 36], depth: [10, 13], level: 3.0 },
+  suzhou: { style: 'traditional', storeys: [2, 3], width: [12, 24], depth: [9, 13], level: 3.4, roof: true },
+  fanggu: { style: 'traditional', storeys: [3, 3], width: [16, 34], depth: [10, 14], level: 3.4, roof: true },
+};
+
+/** Gap left (m) between neighbouring frontage buildings. */
+const FRONTAGE_GAP = 1.2;
+
+/**
+ * The street's axis: its carriageways' points projected on their principal
+ * direction (oriented so the street runs from its `from` end), with the cross
+ * streets located along it. Returns null when the street isn't there.
+ */
+export function streetAxis(roads, names, name, from) {
+  const own = roads.filter((r) => names[r.n] === name && r.k <= 1);
+  if (!own.length) return null;
+  let mx = 0, my = 0, n = 0;
+  for (const r of own) for (let i = 0; i < r.p.length; i += 2) { mx += r.p[i]; my += r.p[i + 1]; n++; }
+  mx /= n; my /= n;
+  let sxx = 0, sxy = 0, syy = 0;
+  for (const r of own) for (let i = 0; i < r.p.length; i += 2) {
+    const dx = r.p[i] - mx, dy = r.p[i + 1] - my;
+    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+  }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  let ux = Math.cos(ang), uy = Math.sin(ang);
+  // Start at the named end: 南 = the southern end first.
+  const toward = { 南: [0, 1], 北: [0, -1], 东: [-1, 0], 西: [1, 0] }[from] ?? [ux, uy];
+  if (ux * toward[0] + uy * toward[1] < 0) { ux = -ux; uy = -uy; }
+  const along = (x, y) => (x - mx) * ux + (y - my) * uy;
+  const segs = [];
+  for (const r of own) for (let i = 0; i + 3 < r.p.length; i += 2) segs.push(r.p.slice(i, i + 4));
+  const near = (x, y, reach) => segs.some((s) => closestOnSegment(x, y, s[0], s[1], s[2], s[3])[2] < reach);
+  // Cross streets: the median position of their vertices close to the street.
+  const hits = new Map();
+  for (const r of roads) {
+    const nm = names[r.n];
+    if (!nm || nm === name || r.k > 2) continue;
+    for (let i = 0; i < r.p.length; i += 2) {
+      if (!near(r.p[i], r.p[i + 1], 20)) continue;
+      if (!hits.has(nm)) hits.set(nm, []);
+      hits.get(nm).push(along(r.p[i], r.p[i + 1]));
+    }
+  }
+  const cross = new Map();
+  for (const [nm, list] of hits) { list.sort((a, b) => a - b); cross.set(nm, list[list.length >> 1]); }
+  return { name, ux, uy, along, cross, own };
+}
+
+/** Position along the axis where a section ends (Infinity for the last one, NaN if its street is missing). */
+function sectionEnd(axis, until) {
+  if (until == null) return Infinity;
+  if (Array.isArray(until)) {
+    const [a, b, f] = until;
+    const sa = axis.cross.get(a), sb = axis.cross.get(b);
+    return sa == null || sb == null ? NaN : sa + (sb - sa) * f;
+  }
+  return axis.cross.get(until) ?? NaN;
+}
+
+/**
+ * The profiled streets of `roads` (warped and kept): each with its axis and
+ * section ends, and sectionAt(x, y) giving the section a point belongs to.
+ */
+export function locateProfiles(roads, names, log = () => {}) {
+  const out = [];
+  for (const [name, prof] of Object.entries(PROFILES)) {
+    const axis = streetAxis(roads, names, name, prof.from);
+    if (!axis) continue;
+    const ends = prof.sections.map((s) => sectionEnd(axis, s.until));
+    const missing = prof.sections.filter((_, i) => Number.isNaN(ends[i])).map((s) => s.name);
+    if (missing.length) log(`[profiles] ${name}: cross streets not found for ${missing.join(' ')}`);
+    const sectionAt = (x, y) => {
+      const s = axis.along(x, y);
+      for (let i = 0; i < ends.length; i++) if (!(s > ends[i])) return prof.sections[i];
+      return prof.sections[prof.sections.length - 1];
+    };
+    out.push({ name, prof, axis, ends, sectionAt });
+  }
+  return out;
+}
+
+/**
+ * Ways running across a section end are split there, so each piece can take
+ * its own section's layout. The pieces share the vertex they are split at, so
+ * the network stays joined.
+ */
+function splitAtSections(roads, L) {
+  const ends = L.ends.filter((e) => Number.isFinite(e));
+  // Vertices other ways share: junctions, where a section is best cut.
+  const uses = new Map();
+  for (const r of roads) for (let i = 0; i < r.p.length; i += 2) { const k = `${r.p[i]},${r.p[i + 1]}`; uses.set(k, (uses.get(k) ?? 0) + 1); }
+  for (let w = 0; w < L.axis.own.length; w++) {
+    const r = L.axis.own[w];
+    if (r.p.length < 4) continue;
+    const s = [];
+    for (let i = 0; i < r.p.length; i += 2) s.push(L.axis.along(r.p[i], r.p[i + 1]));
+    const lo = Math.min(s[0], s[s.length - 1]), hi = Math.max(s[0], s[s.length - 1]);
+    // An end already met: the way stops at a junction close to it.
+    const met = (e) => [0, s.length - 1].some((i) => Math.abs(s[i] - e) < 25 && (uses.get(`${r.p[i * 2]},${r.p[i * 2 + 1]}`) ?? 0) > 1);
+    const cut = ends.find((e) => e > lo + 10 && e < hi - 10 && !met(e));
+    if (cut === undefined) continue;
+    // The vertex to split at: the junction with the cross street (within 25 m), else a vertex near the
+    // end, else a new one on the segment crossing it. (A cut just short of a junction would leave a
+    // stub of road there.)
+    let at = -1, best = 25;
+    for (let i = 1; i < s.length - 1; i++) {
+      if ((uses.get(`${r.p[i * 2]},${r.p[i * 2 + 1]}`) ?? 0) > 1 && Math.abs(s[i] - cut) < best) { best = Math.abs(s[i] - cut); at = i; }
+    }
+    if (at < 0) {
+      best = 8;
+      for (let i = 1; i < s.length - 1; i++) if (Math.abs(s[i] - cut) < best) { best = Math.abs(s[i] - cut); at = i; }
+    }
+    const p = r.p.slice();
+    if (at < 0) {
+      for (let i = 0; i + 1 < s.length; i++) {
+        if ((s[i] - cut) * (s[i + 1] - cut) > 0) continue;
+        const t = (cut - s[i]) / (s[i + 1] - s[i] || 1);
+        p.splice(i * 2 + 2, 0, r1(p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * t), r1(p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * t));
+        at = i + 1;
+        break;
+      }
+    }
+    if (at <= 0) continue;
+    const second = { ...r, p: p.slice(at * 2) };
+    r.p = p.slice(0, at * 2 + 2);
+    roads.push(second);
+    L.axis.own.push(second);
+    // The pieces may cross further ends: look at this one again.
+    w--;
+  }
+}
+
+/**
+ * Lays each profiled street's carriageways out as its sections say (in place):
+ * widths, the non-motor lane (f), the belt beside it (v) or a painted line only
+ * (fp), and what divides the two directions (m: 1 railing, 2 paint). Bridges
+ * keep the painted line: a belt can't be planted on a deck.
+ */
+export function applyRoadProfiles(roads, located) {
+  const stats = {};
+  /** Carriageways whose pavements get no street trees or lamps (the belts have them, or there are none). */
+  const bare = new Set();
+  for (const L of located) {
+    splitAtSections(roads, L);
+    let n = 0;
+    for (const r of L.axis.own) {
+      // (Slip roads keep their own width.)
+      if (!roads.includes(r) || !r.o || r.u || r.p.length < 4 || r.w < 6) continue;
+      const mid = Math.floor(r.p.length / 4) * 2;
+      const x = (r.p[mid] + r.p[Math.min(r.p.length - 2, mid + 2)]) / 2, y = (r.p[mid + 1] + r.p[Math.min(r.p.length - 1, mid + 3)]) / 2;
+      const s = L.sectionAt(x, y);
+      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm']) delete r[k];
+      const belt = s.split === 'belt' && !r.b ? s.belt : 0;
+      const lane = s.split === 'belt' && r.b ? s.lane + s.belt : s.lane;
+      r.w = r1(s.motor + belt + lane);
+      r.f = r1(lane);
+      if (belt) {
+        r.v = r1(belt);
+        if (s.tree != null) { r.vt = s.tree; if (s.treeScale) r.vs = s.treeScale; }
+        if (s.hedge === 'red') r.vh = 1;
+      } else r.fp = 1;
+      r.m = s.median === 'rail' ? 1 : 2;
+      if (belt || s.bare) bare.add(r);
+      n++;
+    }
+    stats[L.name] = n;
+  }
+  return { stats, bare };
+}
+
+/** Pavement in front of the frontage on a main road (as src/world/pavements.ts draws it), and a little more. */
+const SETBACK = 3.7;
+/** Wall colours along a frontage: 0 the ochre red of 文庙, 1 the yellow of a Buddhist temple. */
+export const WALL_COLOR = { ochre: 0, yellow: 1 };
+/** Storey heights are the kind's `level`; flat roofs get a parapet, and malls are capped at the old town's 24 m. */
+const PARAPET = 0.6;
+const HEIGHT_CAP = 24;
+
+/**
+ * Buildings (and walls) along the profiled streets, laid out section by
+ * section in place of the generic shophouse rows: each carriageway's kerb
+ * side, from junction to junction, gets a run of the section's kinds of
+ * building at the back of the pavement, as wide and deep as the real ones
+ * where they fit (`occ`, a raster of what is already taken, is updated).
+ * Walls go wherever no building or street is in the way (`wallClear`), landmark patches included.
+ * Returns { buildings: [{ p, h, s, g? }], walls: [x0, y0, x1, y1, color, ...], malls: [{ building, name }],
+ * gates: [x, y, angle along the street, opening width, name index, ...] (the street to the left of
+ * the angle), gateWalls: [polyline, ...] (the compounds' walls), stats } (stats: metres of
+ * frontage, built, outside the town, kept clear at junctions, already taken). Gate names are
+ * added to `names`.
+ */
+export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTown, poi, wallClear, STYLE }) {
+  const buildings = [], walls = [], malls = [], gates = [], gateWalls = [];
+  const stats = { length: 0, built: 0, outside: 0, junctions: 0, taken: 0 };
+  const users = new Map();
+  for (const r of roads) for (let i = 0; i < r.p.length; i += 2) {
+    const k = `${r.p[i]},${r.p[i + 1]}`;
+    if (!users.has(k)) users.set(k, []);
+    users.get(k).push(r);
+  }
+  let seed = 0;
+  for (const L of located) {
+    const mallNames = new Map();
+    // Where each gate falls along the axis.
+    const span = L.axis.own.flatMap((r) => r.p.filter((_, i) => i % 2 === 0).map((x, i) => L.axis.along(x, r.p[i * 2 + 1])));
+    const gateAt = [];
+    L.prof.sections.forEach((sec, i) => {
+      const lo = i > 0 ? L.ends[i - 1] : Math.min(...span), hi = Number.isFinite(L.ends[i]) ? L.ends[i] : Math.max(...span);
+      for (const g of sec.gates ?? []) gateAt.push({ g, along: lo + (hi - lo) * g.at, done: false });
+    });
+    for (const r of L.axis.own) {
+      if (!roads.includes(r) || !r.m || r.b || r.u || r.p.length < 4) continue;
+      // Points in travel order; the frontage is on the right, the kerb side.
+      const pts = [];
+      for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i], r.p[i + 1]]);
+      if (r.o < 0) pts.reverse();
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const total = cum[cum.length - 1];
+      const at = (s) => {
+        let i = 0;
+        while (i < pts.length - 2 && cum[i + 1] < s) i++;
+        const f = (s - cum[i]) / (cum[i + 1] - cum[i] || 1);
+        return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+      };
+      // Junctions along the way (vertices other streets use): keep clear of them by their half width and a corner.
+      const clear = [];
+      pts.forEach((q, i) => {
+        const others = (users.get(`${q[0]},${q[1]}`) ?? []).filter((o) => o !== r && names[o.n] !== L.name);
+        if (!others.length) return;
+        // A lane or footpath only needs its own width (and a step); a street its pavements round the corner too.
+        const reach = Math.max(...others.map((o) => o.w / 2 + (o.k <= 1 || o.w >= 7 ? SETBACK + 1.5 : 1.2)));
+        clear.push([cum[i] - reach, cum[i] + reach]);
+      });
+      const off = r.w / 2 + SETBACK;
+      // A gate on this side: its stretch of frontage is kept for it.
+      for (const G of gateAt) {
+        if (G.done) continue;
+        let sg = 0, best = Infinity;
+        for (let t = 0; t <= total; t += 0.5) {
+          const [x, y] = at(t);
+          const d = Math.abs(L.axis.along(x, y) - G.along);
+          if (d < best) { best = d; sg = t; }
+        }
+        const half = G.g.width / 2 + G.g.wall;
+        if (best > 2 || sg - half < 0 || sg + half > total) continue;
+        const [x0, y0] = at(sg - 1), [x1, y1] = at(sg + 1), [px, py] = at(sg);
+        const tl = Math.hypot(x1 - x0, y1 - y0) || 1, tx = (x1 - x0) / tl, ty = (y1 - y0) / tl;
+        // Right of travel, into the block.
+        const nx = ty, ny = -tx;
+        if ((nx * L.axis.uy - ny * L.axis.ux > 0 ? 'right' : 'left') !== G.g.side) continue;
+        G.done = true;
+        clear.push([sg - half - FRONTAGE_GAP, sg + half + FRONTAGE_GAP]);
+        const fx = px + nx * (off + 0.3), fy = py + ny * (off + 0.3);
+        const P = (u, d) => [r1(fx + tx * u + nx * d), r1(fy + ty * u + ny * d)];
+        const { width, depth } = G.g, door = width / 2 + 2.7;
+        let n = names.indexOf(G.g.name);
+        if (n < 0) { n = names.length; names.push(G.g.name); }
+        gates.push(r1(fx), r1(fy), Math.round(Math.atan2(ty, tx) * 1000) / 1000, width, n);
+        // The wall round the yard, from one side of the gate to the other.
+        gateWalls.push([...P(-door, 0), ...P(-half, 0), ...P(-half, depth), ...P(half, depth), ...P(half, 0), ...P(door, 0)]);
+        occ.fill([boxRing(fx + nx * depth / 2, fy + ny * depth / 2, Math.atan2(ty, tx), half + 0.5, depth / 2 + 0.5)], 1, 0.3);
+        // The hall across the back of the yard.
+        const hw = 5, hl = half - 3, cx = fx + nx * (depth - hw - 2.5), cy = fy + ny * (depth - hw - 2.5), ang = Math.atan2(ty, tx);
+        buildings.push({ p: boxRing(cx, cy, ang, hl, hw).map((v) => r1(v)), h: 7.2, s: STYLE.TRADITIONAL, g: [r1(cx), r1(cy), Math.round(ang * 1000) / 1000, r1(hl), hw, 0], ns: 1 });
+      }
+      clear.sort((a, b) => a[0] - b[0]);
+      const blocked = (s0, s1) => clear.some(([a, b]) => s1 > a && s0 < b);
+      const nextFree = (s) => { for (const [a, b] of clear) if (s >= a && s < b) return b; return s; };
+      stats.length += total;
+      let reached = 0;
+      for (const [a, b] of clear) { const lo = Math.max(reached, a, 0), hi = Math.min(total, b); if (hi > lo) stats.junctions += hi - lo; reached = Math.max(reached, b); }
+      let s = nextFree(0.5);
+      while (s < total - 4) {
+        seed++;
+        const [px, py] = at(s);
+        const [qx, qy] = at(Math.min(total, s + 1));
+        const tx = qx - px, ty = qy - py, tl = Math.hypot(tx, ty) || 1;
+        const nx = ty / tl, ny = -tx / tl;
+        if (!inTown(px + nx * off, py + ny * off)) { s += 4; stats.outside += 4; continue; }
+        const sec = L.sectionAt(px, py);
+        const side = nx * L.axis.uy - ny * L.axis.ux > 0 ? 'right' : 'left';
+        // A wall along the front of a temple compound.
+        const wall = (sec.walls ?? []).find((w) => {
+          if (w.side !== side) return false;
+          const c = poi(w.near);
+          return c && Math.hypot(px + nx * off - c.x, py + ny * off - c.y) < w.reach;
+        });
+        if (wall) {
+          const s1 = Math.min(total, s + 2);
+          if (!blocked(s, s1)) {
+            const [ex, ey] = at(s1);
+            const a = [px + nx * (off + 0.3), py + ny * (off + 0.3)], b = [ex + nx * (off + 0.3), ey + ny * (off + 0.3)];
+            const ring = boxRing((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.atan2(b[1] - a[1], b[0] - a[0]), Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, 0.3);
+            if (wallClear(ring)) {
+              walls.push(r1(a[0]), r1(a[1]), r1(b[0]), r1(b[1]), WALL_COLOR[wall.color]);
+              occ.fill([ring], 1, 0.3);
+            }
+          }
+          s = nextFree(s1);
+          continue;
+        }
+        const kinds = sec[side] ?? ['midrise'];
+        const kind = kinds[Math.floor(hash01(seed * 3 + 1) * kinds.length)];
+        const K = FRONTAGE[kind];
+        // Up to the next junction.
+        let room = total - s;
+        for (const [a] of clear) if (a > s) { room = Math.min(room, a - s); break; }
+        let width = K.width[0] + hash01(seed * 3 + 2) * (K.width[1] - K.width[0]);
+        if (room - width < K.width[0] * 0.6) width = room;
+        if (width < 6) { s = nextFree(s + Math.max(1, width) + 0.5); continue; }
+        width = Math.min(width, room);
+        // As wide and deep as it fits: narrower and shallower until it clears what is there already (a lane, a yard).
+        let placed = null, ang = 0;
+        for (const w of [width, width * 0.7, width * 0.5, 9, 6.5]) {
+          if (w > width || w < 6) continue;
+          const [ex, ey] = at(s + w);
+          const ux = ex - px, uy = ey - py, ul = Math.hypot(ux, uy) || 1;
+          const cnx = uy / ul, cny = -ux / ul;
+          ang = Math.atan2(uy, ux);
+          for (const depth of [K.depth[1], (K.depth[0] + K.depth[1]) / 2, K.depth[0], 8, 6]) {
+            const d = off + depth / 2;
+            const cx = (px + ex) / 2 + cnx * d, cy = (py + ey) / 2 + cny * d;
+            const ring = boxRing(cx, cy, ang, ul / 2 - FRONTAGE_GAP / 2, depth / 2);
+            if (occ.hits([ring], 0.3)) continue;
+            placed = { ring, cx, cy, hl: ul / 2 - FRONTAGE_GAP / 2, hw: depth / 2, w };
+            break;
+          }
+          if (placed) break;
+        }
+        if (!placed) { s += 2; stats.taken += 2; continue; }
+        width = placed.w;
+        stats.built += width;
+        const storeys = K.storeys[0] + Math.floor(hash01(seed * 3 + 3) * (K.storeys[1] - K.storeys[0] + 1));
+        const style = K.style === 'commercial' ? STYLE.COMMERCIAL : K.style === 'modern' ? STYLE.MODERN : STYLE.TRADITIONAL;
+        const h = Math.min(HEIGHT_CAP, storeys * K.level + (K.roof ? 0 : PARAPET));
+        const p = placed.ring.map((v) => r1(v));
+        const b = { p, h: r1(h), s: style };
+        if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), 0];
+        buildings.push(b);
+        occ.fill([placed.ring], 1, 0.3);
+        if (kind === 'mall') {
+          // The section's malls by name, in order along the street.
+          const pool = sec.malls ?? [];
+          const used = mallNames.get(sec) ?? 0;
+          if (used < pool.length) { malls.push({ building: b, name: pool[used] }); mallNames.set(sec, used + 1); }
+        }
+        s = nextFree(s + width);
+      }
+    }
+  }
+  for (const k of Object.keys(stats)) stats[k] = Math.round(stats[k]);
+  return { buildings, walls, malls, gates, gateWalls, stats };
+}

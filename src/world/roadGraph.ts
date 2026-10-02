@@ -27,10 +27,18 @@ export interface GraphEdge {
   name: number;
   /** Carried on a viaduct (an expressway): no pedestrians or e-bikes, and it passes over whatever is below. */
   elevated: boolean;
-  /** Width of the non-motor lane railed off on the right of travel (0: no lane fence). */
+  /** Width of the non-motor lane kept apart on the right of travel (0: none). */
   fence: number;
+  /** Width of the planted belt between the motor lanes and that non-motor lane (0: a railing or a line instead). */
+  belt: number;
+  /** The non-motor lane is only painted off (no railing, no belt). */
+  painted: boolean;
+  /** What divides it from the opposite carriageway on its left: 0 the usual median, 1 a railing on the centre line, 2 paint only. */
+  median: 0 | 1 | 2;
   /** One-way with a green verge, not a pavement, on the left of travel (offset side -oneway). */
   verge: boolean;
+  /** Index of the road (WorldData.roads) it is part of. */
+  road: number;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -75,13 +83,16 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri);
         start = i;
       }
     });
   }
 
-  private addEdge(pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean, fence: number, verge: boolean): void {
+  private addEdge(
+    pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
+    fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2, road: number,
+  ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
     const n = pts.length / 2;
@@ -102,7 +113,10 @@ export class RoadGraph {
       normals.push(my * scale, -mx * scale);
     }
     const id = this.edges.length;
-    this.edges.push({ id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0 });
+    this.edges.push({
+      id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
+      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road,
+    });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);
     for (let i = 0; i + 3 < pts.length && i / 2 < 4096; i += 2) this.grid.add(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], id * 4096 + i / 2);
@@ -152,10 +166,11 @@ export class RoadGraph {
   /**
    * How far from a node along edge `e` the other streets' carriageways reach
    * a line `offset` metres to either side of it (a pavement, a kerb). At an
-   * oblique junction that is further than the cross street's half width.
+   * oblique junction that is further than the cross street's half width;
+   * streets meeting it within asin(straight) of straight on count as carrying on.
    */
-  clearance(node: number, e: GraphEdge, offset: number): number {
-    const key = `${node}|${e.id}|${offset.toFixed(1)}`;
+  clearance(node: number, e: GraphEdge, offset: number, straight = 0.2): number {
+    const key = `${node}|${e.id}|${offset.toFixed(1)}|${straight}`;
     let c = this.clearCache.get(key);
     if (c === undefined) {
       c = 0;
@@ -167,7 +182,8 @@ export class RoadGraph {
         this.point({ edge: other, dir: other.a === node ? 1 : -1 }, 0, 0, o);
         const cos = d[2] * o[2] + d[3] * o[3], sin = Math.abs(d[2] * o[3] - d[3] * o[2]);
         // The line t·d + offset·n lies inside the other carriageway while |t·sin − offset·cos| < w/2.
-        const reach = sin > 0.2 ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
+        // A street carrying straight on (within asin(straight)) only takes its half width.
+        const reach = sin > straight ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
         c = Math.max(c, Math.min(reach, 20) + 1);
       }
       this.clearCache.set(key, c);
@@ -233,6 +249,11 @@ export class Path {
 
   get empty(): boolean {
     return this.cum.length === 0;
+  }
+
+  /** Distance at the first point still kept (see trim). */
+  get start(): number {
+    return this.cum.length ? this.cum[0] : this.origin;
   }
 
   clear(start = 0): void {

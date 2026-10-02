@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, VehicleType, vehicleGeometry, vehicleGeometryFar, vehicleMaterial } from './models';
+import { BODY_COLORS, VehicleType, deliveryBoxGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial } from './models';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -16,6 +16,63 @@ export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
 
 /** Two things this far apart in height are on different levels (a viaduct and the street under it). */
 export const LEVEL_GAP = 2.5;
+
+/** Rough masses (a car = 1), for what happens when vehicles collide. */
+export const MASS: Record<VehicleType, number> = {
+  [VehicleType.Car]: 1,
+  [VehicleType.Ebike]: 0.15,
+  [VehicleType.Bus]: 6,
+};
+
+/** How much of the closing speed bounces back in a crash (0: they stick together). */
+const RESTITUTION = 0.25;
+
+/**
+ * Where a circle (centre (x, y), `radius`) touches a vehicle footprint (centre (cx, cy), scene
+ * `heading`, half extents hw, hl): `out` gets the touching point on the body and the unit normal
+ * from the circle into the body. Returns how deep the circle is in, or 0 if it doesn't touch.
+ */
+export function contact(x: number, y: number, radius: number, cx: number, cy: number, heading: number, hw: number, hl: number, out: number[]): number {
+  const fx = Math.sin(heading), fy = -Math.cos(heading);
+  const rx = -fy, ry = fx;
+  const dx = x - cx, dy = y - cy;
+  const lf = dx * fx + dy * fy, lr = dx * rx + dy * ry;
+  const cf = Math.max(-hl, Math.min(hl, lf)), cr = Math.max(-hw, Math.min(hw, lr));
+  const of = lf - cf, or = lr - cr;
+  const d = Math.hypot(of, or);
+  if (d >= radius) return 0;
+  let nf: number, nr: number, depth: number;
+  if (d > 1e-6) {
+    nf = -of / d;
+    nr = -or / d;
+    depth = radius - d;
+  } else {
+    // Centre inside the footprint: out through the nearest side.
+    const df = hl - Math.abs(lf), dr = hw - Math.abs(lr);
+    if (df < dr) { nf = -Math.sign(lf || 1); nr = 0; depth = df + radius; }
+    else { nr = -Math.sign(lr || 1); nf = 0; depth = dr + radius; }
+  }
+  out[0] = cx + fx * cf + rx * cr;
+  out[1] = cy + fy * cf + ry * cr;
+  out[2] = fx * nf + rx * nr;
+  out[3] = fy * nf + ry * nr;
+  return depth;
+}
+
+/**
+ * The impulse (mass x speed) a body moving at (vx, vy) with mass m1 gives one moving at (ux, uy)
+ * with mass m2 when it runs into it along the normal (nx, ny); 0 if they are already parting.
+ */
+export function impulse(vx: number, vy: number, ux: number, uy: number, nx: number, ny: number, m1: number, m2: number): number {
+  const closing = (vx - ux) * nx + (vy - uy) * ny;
+  return closing > 0 ? ((1 + RESTITUTION) * closing) / (1 / m1 + 1 / m2) : 0;
+}
+
+/** Spin (rad/s) an impulse (jx, jy) at a point (px, py) off a body's centre gives it, toned down: tyres grip. */
+export function spinFrom(px: number, py: number, jx: number, jy: number, m: number, hw: number, hl: number): number {
+  const inertia = (m * (4 * hl * hl + 4 * hw * hw)) / 12;
+  return Math.max(-2.5, Math.min(2.5, (0.45 * (px * jy - py * jx)) / inertia));
+}
 
 /**
  * Height and nose-up pitch for a vehicle at a map point, from the ground under
@@ -51,6 +108,8 @@ export interface Vehicle {
   object?: THREE.Mesh;
   /** Knocked over by a car: flying or tumbling (`moving`), or lying on its side, where it can be driven over. */
   knocked?: Knock;
+  /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
+  box?: THREE.Color;
 }
 
 /** An e-bike sent flying: velocity, spin, and how it ends up lying. */
@@ -70,10 +129,20 @@ interface Knock {
   sunk: boolean;
 }
 
+/** A parked car shoved by the player's: sliding on locked wheels, turning a little. */
+interface Shove {
+  vx: number;
+  vy: number;
+  spin: number;
+}
+
 /** Closing speed (m/s) above which a car knocks a parked e-bike over rather than being stopped by it. */
 const KNOCK_SPEED = 0.8;
 const GRAVITY = 13;
 const BIKE_RADIUS = 0.45;
+/** Deceleration (m/s²) of a shoved car scrubbing along on its tyres. */
+const SCRUB = 6.5;
+const tmp = [0, 0, 0, 0];
 
 /** All vehicles in the world: parked batches plus the few the player has moved. */
 export class Fleet {
@@ -85,6 +154,7 @@ export class Fleet {
   private readonly cells = new Map<string, Vehicle[]>();
   private readonly free: Vehicle[] = [];
   private readonly flying: Vehicle[] = [];
+  private readonly shoved = new Map<Vehicle, Shove>();
 
   /** `keep` can turn away parked vehicles (those in the way of traffic at a junction). */
   constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType) => boolean = () => true) {
@@ -193,6 +263,11 @@ export class Fleet {
     object.castShadow = true;
     object.receiveShadow = true;
     object.rotation.order = 'YXZ';
+    if (v.box) {
+      const box = new THREE.Mesh(deliveryBoxGeometry(), vehicleMaterial(v.box));
+      box.castShadow = true;
+      object.add(box);
+    }
     v.object = object;
     this.free.push(v);
     this.group.add(object);
@@ -200,21 +275,21 @@ export class Fleet {
     return object;
   }
 
-  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z). */
-  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0): Vehicle {
+  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z, with its delivery `box`). */
+  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string): Vehicle {
     const c = typeof color === 'number' ? BODY_COLORS[type][color % BODY_COLORS[type].length] : color;
-    const v: Vehicle = { type, color: c, x, y, z, heading };
+    const v: Vehicle = { type, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined };
     this.vehicles.push(v);
     this.take(v);
     return v;
   }
 
-  /** Copies a standalone vehicle's map position/heading onto its object, riding the ground's slope. */
-  sync(v: Vehicle, lean = 0): void {
+  /** Copies a standalone vehicle's map position/heading onto its object, riding the ground's slope (`bob` m above it). */
+  sync(v: Vehicle, lean = 0, bob = 0): void {
     if (!v.object || v.knocked) return;
     v.z = this.terrain.heightAt(v.x, v.y, v.z);
     const [y, pitch] = groundPose(this.terrain, v.x, v.y, v.heading, VEHICLE_SIZE[v.type][1] * 0.6, v.z);
-    v.object.position.set(v.x, y, -v.y);
+    v.object.position.set(v.x, y + bob, -v.y);
     v.object.rotation.y = v.heading;
     v.object.rotation.x = -pitch;
     v.object.rotation.z = lean;
@@ -270,10 +345,32 @@ export class Fleet {
    * over. Returns the share of its speed the vehicle keeps.
    */
   strike(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType, self?: Vehicle): number {
-    if (type === VehicleType.Ebike) return 1;
     const sp = Math.hypot(vx, vy);
-    if (sp < KNOCK_SPEED) return 1;
     let keep = 1;
+    // Parked cars and buses take a share of the momentum and slide off: the harder the hit, the further.
+    this.forEachNear(pos.x, pos.y, radius + 7, (v) => {
+      if (v === self || v.type === VehicleType.Ebike || v.knocked || Math.abs(v.z - z) > LEVEL_GAP || sp * keep < 0.1) return;
+      const [hw, hl] = VEHICLE_SIZE[v.type];
+      if (!contact(pos.x, pos.y, radius, v.x, v.y, v.heading, hw, hl, tmp)) return;
+      const s = this.shoved.get(v);
+      const nx = tmp[2], ny = tmp[3];
+      const j = impulse(vx * keep, vy * keep, s?.vx ?? 0, s?.vy ?? 0, nx, ny, MASS[type], MASS[v.type]);
+      if (j <= 0) return;
+      const m = MASS[v.type];
+      let shove = s;
+      if (!shove) {
+        this.take(v);
+        shove = { vx: 0, vy: 0, spin: 0 };
+        this.shoved.set(v, shove);
+      }
+      shove.vx += (nx * j) / m;
+      shove.vy += (ny * j) / m;
+      shove.spin += spinFrom(tmp[0] - v.x, tmp[1] - v.y, nx * j, ny * j, m, hw, hl);
+      // The striker loses what it gave, along its own heading.
+      const v2 = (vx * vx + vy * vy) * keep * keep;
+      keep *= 1 - ((nx * vx + ny * vy) * keep * j) / MASS[type] / v2;
+    });
+    if (type === VehicleType.Ebike || sp < KNOCK_SPEED) return keep;
     this.forEachNear(pos.x, pos.y, radius + 2, (v) => {
       if (v === self || v.type !== VehicleType.Ebike || v.knocked || Math.abs(v.z - z) > LEVEL_GAP) return;
       if (this.distanceToBody(v, pos.x, pos.y) >= radius) return;
@@ -304,9 +401,44 @@ export class Fleet {
     return keep;
   }
 
-  /** Moves the e-bikes that have been knocked flying. `walls` keeps them out of buildings. */
-  update(dt: number, walls?: { resolveCircle(pos: { x: number; y: number }, radius: number, y?: number): void }): void {
+  /** Moves the e-bikes that have been knocked flying and the cars shoved along. `walls` keeps them out of buildings. */
+  update(dt: number, walls?: { resolveCircle(pos: { x: number; y: number }, radius: number, y?: number, vehicle?: boolean): void }): void {
     const pos = { x: 0, y: 0 };
+    for (const [v, s] of this.shoved) {
+      const sp = Math.hypot(s.vx, s.vy);
+      const k = sp > 0 ? Math.max(0, sp - SCRUB * dt) / sp : 0;
+      s.vx *= k;
+      s.vy *= k;
+      s.spin *= Math.exp(-dt * 3);
+      v.x += s.vx * dt;
+      v.y += s.vy * dt;
+      v.heading += s.spin * dt;
+      // Off walls, other parked cars and into any e-bikes in the way.
+      const [hw, hl] = VEHICLE_SIZE[v.type];
+      const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
+      for (const off of [-(hl - hw), 0, hl - hw]) {
+        pos.x = v.x + fx * off;
+        pos.y = v.y + fy * off;
+        const x0 = pos.x, y0 = pos.y;
+        if (sp > 0.3) {
+          const keep = this.strike(pos, hw + 0.05, v.z, s.vx, s.vy, v.type, v);
+          s.vx *= keep;
+          s.vy *= keep;
+        }
+        walls?.resolveCircle(pos, hw + 0.05, v.z, true);
+        this.resolveCircle(pos, hw + 0.05, v, v.z);
+        const px = pos.x - x0, py = pos.y - y0, push = Math.hypot(px, py);
+        if (push > 1e-3) {
+          v.x += px;
+          v.y += py;
+          // Stop dead against what it hit.
+          const into = -(s.vx * px + s.vy * py) / push;
+          if (into > 0) { s.vx += (px / push) * into; s.vy += (py / push) * into; }
+        }
+      }
+      this.sync(v);
+      if (Math.hypot(s.vx, s.vy) < 0.05 && Math.abs(s.spin) < 0.05) this.shoved.delete(v);
+    }
     const q = new THREE.Quaternion(), axis = new THREE.Vector3(), rest = new THREE.Quaternion(), euler = new THREE.Euler(0, 0, 0, 'YXZ');
     for (let i = this.flying.length - 1; i >= 0; i--) {
       const v = this.flying[i], k = v.knocked;

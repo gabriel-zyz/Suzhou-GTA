@@ -86,7 +86,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   for (const r of roads) {
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
-    if (p.length >= 4) addRibbon(surface, p, r.w, bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
+    // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
+    // wider, so no ground shows in the hand's breadth between them.
+    if (p.length >= 4) addRibbon(surface, p, r.w + (r.m ? 0.4 : 0), bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
   }
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.

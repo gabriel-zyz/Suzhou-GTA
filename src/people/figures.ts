@@ -556,6 +556,8 @@ export class FigureBatch {
       case 'umbrella': q.armR = -0.42; q.elbowR = -1.3; return [0, -0.35, 0, 0];
       case 'basket': case 'flowers': q.armL *= 0.3; q.elbowL = -0.25; return [0.17, 0, 0, 0];
       case 'briefcase': case 'handbag': case 'shopping': q.armR *= 0.45; q.elbowR = -0.08; return [0, 0.05, 0, 0];
+      // The order swings at the side, the arm held a little out so it clears the running legs.
+      case 'takeout': q.armR *= 0.4; q.elbowR = -0.3; return [0, 0.16, 0, 0];
       case 'clutch': q.armR = 0.08; q.elbowR = -1.0; return [0, -0.05, 0, 0];
       case 'cane': q.armR = -0.22 + q.armR * 0.2; q.elbowR = -0.3; return [0, 0.05, 0, 0];
       case 'coffee': case 'tea': case 'tanghulu': q.armR = -0.2; q.elbowR = -1.3; return [0, -0.02, 0, 0];

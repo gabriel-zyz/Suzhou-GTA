@@ -2,18 +2,21 @@ import * as THREE from 'three';
 import type { WorldData } from './types';
 
 /** Signboard styles, mirrored in scripts/lib/streetscape.mjs. */
-const SignStyle = { Lacquer: 0, Wood: 1, Red: 2, White: 3, Blue: 4, Green: 5, Dark: 6, Yellow: 7 } as const;
+const SignStyle = { Lacquer: 0, Wood: 1, Red: 2, White: 3, Blue: 4, Green: 5, Dark: 6, Yellow: 7, Steel: 8, RedLetters: 9 } as const;
 
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
 const SONG = '"Songti SC", "STSong", "SimSun", "Noto Serif SC", serif';
 const HEI = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
 interface Look {
-  bg: string | ((g: CanvasRenderingContext2D, w: number, h: number) => void);
+  /** Board colour, or null for letters standing free on the wall (a mall's name). */
+  bg: string | ((g: CanvasRenderingContext2D, w: number, h: number) => void) | null;
   ink: string | ((g: CanvasRenderingContext2D, h: number) => CanvasGradient);
   font: string;
   weight: string;
   border?: string;
+  /** Edge round free-standing letters, so they read on any facade. */
+  edge?: string;
 }
 
 const LOOKS: Record<number, Look> = {
@@ -55,6 +58,21 @@ const LOOKS: Record<number, Look> = {
   [SignStyle.Green]: { bg: '#1b7a45', ink: '#ffffff', font: HEI, weight: '700' },
   [SignStyle.Dark]: { bg: '#25282c', ink: '#f4f1ea', font: HEI, weight: '500', border: '#c9a45a' },
   [SignStyle.Yellow]: { bg: '#f1c232', ink: '#1c1c1c', font: HEI, weight: '800' },
+  // Brushed steel letters, and red ones, fixed straight to the facade.
+  [SignStyle.Steel]: {
+    bg: null,
+    ink: (g, h) => {
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#f4f6f8');
+      grad.addColorStop(0.55, '#c3c9cf');
+      grad.addColorStop(1, '#8d959d');
+      return grad;
+    },
+    font: HEI,
+    weight: '800',
+    edge: '#2f3438',
+  },
+  [SignStyle.RedLetters]: { bg: null, ink: '#d42a2c', font: HEI, weight: '800', edge: '#fbefe0' },
 };
 
 const PAGE = 2048;
@@ -71,9 +89,19 @@ interface Entry {
 function drawSign(g: CanvasRenderingContext2D, w: number, h: number, text: string, style: number): void {
   const look = LOOKS[style] ?? LOOKS[SignStyle.Red];
   if (typeof look.bg === 'function') look.bg(g, w, h);
-  else {
+  else if (look.bg) {
     g.fillStyle = look.bg;
     g.fillRect(0, 0, w, h);
+  }
+  // Free-standing letters fill the height; an edge round each.
+  const write = (c: string, x: number, y: number) => {
+    if (look.edge) g.strokeText(c, x, y);
+    g.fillText(c, x, y);
+  };
+  if (look.edge) {
+    g.strokeStyle = look.edge;
+    g.lineWidth = Math.max(2, h * 0.07);
+    g.lineJoin = 'round';
   }
   if (look.border) {
     g.strokeStyle = look.border;
@@ -85,7 +113,7 @@ function drawSign(g: CanvasRenderingContext2D, w: number, h: number, text: strin
   g.textBaseline = 'middle';
   g.textAlign = 'center';
   const chars = [...text];
-  let size = h * 0.62;
+  let size = h * (look.bg ? 0.62 : 0.84);
   g.font = `${look.weight} ${size}px ${look.font}`;
   const room = w * 0.84;
   const cjkOnly = chars.every((c) => /[⺀-鿿]/.test(c));
@@ -94,7 +122,7 @@ function drawSign(g: CanvasRenderingContext2D, w: number, h: number, text: strin
     // Short Chinese names are spread evenly across the board, as signwriters do.
     const step = Math.min(room / chars.length, size * 1.6);
     const start = w / 2 - (step * (chars.length - 1)) / 2;
-    chars.forEach((c, i) => g.fillText(c, start + i * step, h / 2 + h * 0.02));
+    chars.forEach((c, i) => write(c, start + i * step, h / 2 + h * 0.02));
     return;
   }
   // Otherwise condense horizontally (down to 60%), then shrink.
@@ -107,7 +135,7 @@ function drawSign(g: CanvasRenderingContext2D, w: number, h: number, text: strin
   g.save();
   g.translate(w / 2, h / 2 + h * 0.02);
   g.scale(squeeze, 1);
-  g.fillText(text, 0, 0);
+  write(text, 0, 0);
   g.restore();
 }
 
@@ -193,6 +221,8 @@ export function buildSigns(world: WorldData, anisotropy: number): THREE.Group {
       emissiveMap: texture,
       emissiveIntensity: 0.28,
       roughness: 0.55,
+      // Free-standing letters: the wall shows between them.
+      alphaTest: 0.5,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;

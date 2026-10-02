@@ -4,7 +4,8 @@
 // metres along each street on each side buses stop (only the kerb side of a
 // one-way carriageway); those take the name of the nearest landmark or cross
 // street, the way Suzhou's stops are named ("道前街养育巷"). Shelters stand
-// on the pavement, clear of junctions, bridges and water.
+// on the pavement, clear of junctions, bridges and water, or on an island in
+// the planted belt of a three-panel road.
 import { BoxGrid, closestOnSegment } from './geometry.mjs';
 import { REAL_STOPS } from './busstop-names.mjs';
 
@@ -68,7 +69,10 @@ export function placeBusStops(roads, opts) {
     const dx = ((bx - ax) / len) * side, dy = ((by - ay) / len) * side;
     const rx = dy, ry = -dx;
     const cx = ax + ((bx - ax) * t) / len, cy = ay + ((by - ay) * t) / len;
-    const off = r.w / 2 + kerbGap + D / 2;
+    // On a three-panel road the stop is an island in the planted belt (r.v) between the
+    // motor lanes and the non-motor lane, as on 人民路; elsewhere it stands on the pavement.
+    const island = !!r.v;
+    const off = island ? r.w / 2 - r.f - r.v / 2 : r.w / 2 + kerbGap + D / 2;
     const x = cx + rx * off, y = cy + ry * off;
     if (!inTown(x, y)) { why.town++; return null; }
     if (nearJunction(cx, cy, clearOfJunction)) { why.junction++; return null; }
@@ -79,8 +83,9 @@ export function placeBusStops(roads, opts) {
       // u along travel, v outward from the road.
       ring.push(x + dx * u + rx * v, y + dy * u + ry * v);
     }
-    if (!isClear(ring)) { why.clear++; return null; }
-    return { x, y, cx, cy, dx, dy, face: Math.atan2(-ry, -rx), ring, street: nameOf(r.n) };
+    // (The belt is clear by definition: it belongs to the road.)
+    if (!island && !isClear(ring)) { why.clear++; return null; }
+    return { x, y, cx, cy, dx, dy, face: Math.atan2(-ry, -rx), ring, street: nameOf(r.n), island };
   };
 
   // ----- the real stops -----
@@ -146,16 +151,17 @@ export function placeBusStops(roads, opts) {
         if (r.k > 1 || r.b || nameOf(r.n) !== def.street) continue;
         for (const side of r.o ? [r.o] : [1, -1]) {
           for (let i = 0; i + 3 < r.p.length; i += 2) {
+            // (Curving streets come in short segments: try those too.)
             const len = Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]);
-            if (len < 8) continue;
+            if (len < 5) continue;
             const sdx = ((r.p[i + 2] - r.p[i]) / len) * side, sdy = ((r.p[i + 3] - r.p[i + 1]) / len) * side;
             if ((sdx * ref[0] + sdy * ref[1]) * dir < 0.5) continue;
-            for (let t = 4; t < len - 4; t += 4) {
+            for (let t = 2.5; t < len - 2.4; t += 2.5) {
               const cx = r.p[i] + (r.p[i + 2] - r.p[i]) * (t / len), cy = r.p[i + 1] + (r.p[i + 3] - r.p[i + 1]) * (t / len);
               const d = Math.hypot(cx - a[0], cy - a[1]);
               if (d >= bestD) continue;
               // Real stops often stand just past a junction.
-              const s = shelterAt(r, side, i, t, 16);
+              const s = shelterAt(r, side, i, t, 12);
               if (s) { best = s; bestD = d; }
             }
           }

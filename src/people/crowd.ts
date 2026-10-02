@@ -8,6 +8,7 @@ import { LEVEL_GAP, VEHICLE_SIZE } from '../vehicles/fleet';
 import { VehicleType } from '../vehicles/models';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
+import { CHARACTERS } from './characters';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
@@ -456,7 +457,9 @@ export class Crowd {
 
   private add(x: number, y: number, leg: Leg, t: number, offset: number, look: Look): Ped {
     const p: Ped = {
-      x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset, pace: 1.1 + Math.random() * 0.5,
+      x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset,
+      // Delivery riders on foot run with the order.
+      pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : 1.1 + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
       pose: { ...STANDING }, route: [], waited: 0,
     };
@@ -551,7 +554,8 @@ export class Crowd {
    * Gets out of the way of the player's vehicle if it is about to run into
    * them: a quick sidestep off its path, or, from a car or bus coming fast,
    * running off (sideways first). Riding past close by, behind them or
-   * slowly doesn't count.
+   * slowly doesn't count, and nor does anything coming up from behind their
+   * back: they never see it coming.
    */
   private dodge(p: Ped, v: Vehicle, speed: number): void {
     const sp = Math.abs(speed);
@@ -562,6 +566,10 @@ export class Crowd {
     const s = Math.sign(speed);
     const fx = Math.sin(v.heading) * s, fy = -Math.cos(v.heading) * s;
     const dx = p.x - v.x, dy = p.y - v.y;
+    // Which way they face (someone walking backwards faces back along their way).
+    const face = p.heading + (CHARACTERS[p.look.type]?.gait === 'backward' ? Math.PI : 0);
+    const dl = Math.hypot(dx, dy) || 1;
+    if ((-dx * Math.sin(face) + dy * Math.cos(face)) / dl < -0.25) return;
     const ahead = dx * fx + dy * fy - hl;
     if (ahead < -0.2 || ahead > sp * (bike ? 0.8 : 1.3)) return;
     const across = dx * -fy + dy * fx;

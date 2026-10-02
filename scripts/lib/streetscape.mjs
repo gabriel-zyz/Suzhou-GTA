@@ -18,7 +18,7 @@ export const VEHICLE = { CAR: 0, EBIKE: 1 };
 export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9 };
 export const TREE_STRIDE = 4;
 /** Signboard styles, mirrored in src/world/signs.ts. */
-export const SIGN = { LACQUER: 0, WOOD: 1, RED: 2, WHITE: 3, BLUE: 4, GREEN: 5, DARK: 6, YELLOW: 7 };
+export const SIGN = { LACQUER: 0, WOOD: 1, RED: 2, WHITE: 3, BLUE: 4, GREEN: 5, DARK: 6, YELLOW: 7, STEEL: 8, RED_LETTERS: 9 };
 
 const FOOTWAY = 4;
 /** Chance that a street-facing wall is a shopfront, by road class. */
@@ -237,7 +237,7 @@ function textUnits(s) {
 // ---------- main ----------
 
 /**
- * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id }] — mutated: .fronts, .style
+ * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id, noShops? }] — mutated: .fronts, .style
  * @param ctx        { roads, waterPolys, waterLines, green, rawElements, project, bounds }
  */
 export function buildStreetscape(buildings, ctx) {
@@ -336,8 +336,9 @@ export function buildStreetscape(buildings, ctx) {
       if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) continue;
 
       let code = FRONT.STREET;
-      const chance = shopChance[b.style]?.[best.k] ?? 0;
-      const realNearby = best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
+      // A school's or temple's hall (noShops) keeps its walls plain.
+      const chance = b.noShops ? 0 : shopChance[b.style]?.[best.k] ?? 0;
+      const realNearby = !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
       if (chance > 0 && (realNearby || hash01(b.id * 31 + i) < chance)) code = FRONT.SHOP;
       b.fronts[i] = code;
       frontCount++;

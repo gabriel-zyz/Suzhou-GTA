@@ -1,5 +1,5 @@
 import { BUS_STOP_STRIDE, ROCKERY_STRIDE, RoadClass, type WorldData } from './types';
-import { GARDEN_WALL_HEIGHT, MOON_PASS, YARD_WALL_HEIGHT, isMoonGate } from './gardenWalls';
+import { COMPOUND_GATE, GARDEN_WALL_HEIGHT, MOON_PASS, STREET_WALL_HEIGHT, YARD_WALL_HEIGHT, isMoonGate } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
@@ -35,6 +35,8 @@ export class WallCollider {
   private readonly fence = new SegmentGrid(32);
   /** Garden gates: stop vehicles (and traffic routing), let people through. */
   private readonly gates = new SegmentGrid(16);
+  /** Hedges: stop people; vehicles plough through them. */
+  private readonly hedges = new SegmentGrid(16);
 
   /** `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. */
   constructor(world: WorldData, terrain: Terrain, shops?: Shops) {
@@ -74,6 +76,24 @@ export class WallCollider {
     }
     const yw = world.yardWalls ?? [];
     for (let i = 0; i + 3 < yw.length; i += 4) this.grid.add(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], YARD_WALL_HEIGHT);
+    const sw = world.streetWalls ?? [];
+    for (let i = 0; i + 4 < sw.length; i += 5) this.grid.add(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], STREET_WALL_HEIGHT);
+    // Compound gates (苏州中学): the piers and posts are solid, the drive stops vehicles, the side doors are open.
+    const cg = world.compoundGates ?? [];
+    for (let i = 0; i + 4 < cg.length; i += 5) {
+      const [x, y, ang, width] = cg.slice(i, i + 4);
+      const ux = Math.cos(ang), uy = Math.sin(ang), wx = -uy, wy = ux;
+      const at = (u: number, w: number): [number, number] => [x + ux * u + wx * w, y + uy * u + wy * w];
+      const { pierW, door, post, pier } = COMPOUND_GATE;
+      const half = width / 2;
+      this.gates.add(...at(-half, 0), ...at(half, 0), 3);
+      for (const s of [-1, 1]) {
+        for (const [u0, u1, hw] of [[half, half + pierW, pierW / 2], [half + pierW + door, half + pierW + door + post, post / 2]]) {
+          const a = at(s * u0, -hw), b = at(s * u1, -hw), c = at(s * u1, hw), d = at(s * u0, hw);
+          for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) this.grid.add(...p, ...q, pier);
+        }
+      }
+    }
     const gates = world.gardenGates ?? [];
     for (let i = 0; i + 5 < gates.length; i += 6) {
       const [x, y, ang, width, main] = gates.slice(i, i + 5);
@@ -125,6 +145,16 @@ export class WallCollider {
       wall(s.open1, WALL_T, s.open1, 0);
     }
     solid(t, len);
+  }
+
+  /** Adds solid walls standing on the ground, as [x0, y0, x1, y1, top] each (the planted belts' hedges). */
+  addSolid(list: number[]): void {
+    for (let i = 0; i + 4 < list.length; i += 5) this.grid.add(list[i], list[i + 1], list[i + 2], list[i + 3], list[i + 4]);
+  }
+
+  /** Adds hedge sides, as for addSolid: walls to people, but vehicles drive through. */
+  addHedges(list: number[]): void {
+    for (let i = 0; i + 4 < list.length; i += 5) this.hedges.add(list[i], list[i + 1], list[i + 2], list[i + 3], list[i + 4]);
   }
 
   private addRaised(ax: number, ay: number, bx: number, by: number, bottom: number, top: number): void {
@@ -238,7 +268,7 @@ export class WallCollider {
     }
   }
 
-  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`; `vehicle` also meets the garden gates. Mutates pos. */
+  /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`; `vehicle` meets the garden gates, people the hedges. Mutates pos. */
   resolveCircle(pos: { x: number; y: number }, radius: number, y = 0, vehicle = false): void {
     for (let pass = 0; pass < 2; pass++) {
       const push = (i: number, s: number[]) => {
@@ -257,6 +287,9 @@ export class WallCollider {
       });
       this.fence.forEachNear(x0, y0, x1, y1, push);
       if (vehicle) this.gates.forEachNear(x0, y0, x1, y1, push);
+      else this.hedges.forEachNear(x0, y0, x1, y1, (i, s) => {
+        if (s[i + 4] >= y - CLEAR) push(i, s);
+      });
     }
   }
 

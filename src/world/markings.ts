@@ -91,15 +91,21 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
     const y = ROAD_Y[e.k] + PAINT;
 
     if (t1 - t0 < 2 || e.w < 6) continue;
-    // Edge lines.
-    for (const side of [1, -1]) band(lines, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white);
+    // Edge lines. Next to the opposite carriageway (a railing or nothing between) the line is yellow:
+    // either side of the railing, or the two halves of a double yellow line.
+    for (const side of [1, -1]) {
+      const centre = e.median && side === -e.oneway;
+      const o = side * (half - (centre ? (e.median === 1 ? 0.25 : 0.05) : 0.35));
+      band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white);
+    }
     if (e.oneway) {
-      // Lane lines across the motor lanes; behind a lane fence a solid line marks the non-motor lane.
+      // Lane lines across the motor lanes; a solid line marks off the non-motor lane behind a
+      // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
-      const width = e.w - e.fence, n = Math.max(1, Math.floor(width / 3.2));
+      const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
       for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, 4, 6);
       if (e.fence) {
-        const o = e.oneway * (half - e.fence);
+        const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
         band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
       }
     } else {

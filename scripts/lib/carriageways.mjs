@@ -13,6 +13,8 @@ import { BoxGrid, r1 } from './geometry.mjs';
 
 /** Gap left between two carriageways of a divided road (a kerbed median). */
 const MEDIAN = 0.8;
+/** Gap between carriageways divided by a railing on the centre line or by paint alone. */
+const NARROW_MEDIAN = 0.3;
 /** Distance along a carriageway over which a shift fades in and out. */
 const TAPER = 25;
 /** Long segments get extra vertices this far apart, so a shift can vary along them. */
@@ -135,7 +137,8 @@ function separateOnce(roads, ways) {
         const u = len2 ? ((x - o.p[j]) * sx + (y - o.p[j + 1]) * sy) / len2 : -1;
         if (u < 0 || u > 1) continue;
         const cx = o.p[j] + sx * u, cy = o.p[j + 1] + sy * u;
-        const want = (r.w + o.w) / 2 + MEDIAN;
+        // Carriageways divided only by a railing or a painted line (m) meet almost edge to edge.
+        const want = (r.w + o.w) / 2 + (r.m && o.m ? NARROW_MEDIAN : MEDIAN);
         if (Math.hypot(x - cx, y - cy) >= want) continue;
         const lat = (x - cx) * nx + (y - cy) * ny;
         push = Math.max(push, Math.min(MAX_SHIFT, (want - lat) / 2));

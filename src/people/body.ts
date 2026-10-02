@@ -298,13 +298,14 @@ export type Frame = 'rHand' | 'lHand' | 'spine' | 'hips' | 'head';
 export type PropKind =
   | 'phone' | 'fan' | 'umbrella' | 'basket' | 'briefcase' | 'handbag' | 'shopping' | 'cane' | 'coffee' | 'tea' | 'tanghulu'
   | 'flowers' | 'broom' | 'parcel' | 'rod' | 'foldfan' | 'flag' | 'birdcage' | 'clutch' | 'ball' | 'beer' | 'melon'
-  | 'glasses' | 'sunglasses' | 'backpack' | 'tote' | 'satchel' | 'chain' | 'camera' | 'guitar';
+  | 'glasses' | 'sunglasses' | 'backpack' | 'tote' | 'satchel' | 'chain' | 'camera' | 'guitar' | 'takeout';
 
 export const PROP_FRAME: Record<PropKind, Frame> = {
   phone: 'rHand', fan: 'rHand', umbrella: 'spine', basket: 'lHand', briefcase: 'rHand', handbag: 'rHand', shopping: 'rHand',
   cane: 'rHand', coffee: 'rHand', tea: 'rHand', tanghulu: 'rHand', flowers: 'lHand', broom: 'hips', parcel: 'spine', rod: 'spine',
   foldfan: 'rHand', flag: 'rHand', birdcage: 'rHand', clutch: 'rHand', ball: 'lHand', beer: 'rHand', melon: 'spine',
   glasses: 'head', sunglasses: 'head', backpack: 'spine', tote: 'spine', satchel: 'spine', chain: 'spine', camera: 'spine', guitar: 'spine',
+  takeout: 'rHand',
 };
 /** Small things left out of the distant figures. */
 export const NEAR_ONLY: PropKind[] = ['phone', 'coffee', 'tea', 'tanghulu', 'foldfan', 'glasses', 'chain', 'camera', 'clutch', 'flag', 'fan', 'birdcage'];
@@ -356,6 +357,15 @@ export function propGeometry(kind: PropKind, d: Detail): THREE.BufferGeometry {
     case 'shopping': return merge([
       paint(box(0.1, 0.28, 0.22).translate(0, -0.21, 0), W),
       paint(new THREE.TorusGeometry(0.05, 0.005, 4, 10, Math.PI).rotateY(Math.PI / 2).translate(0, -0.07, 0), W),
+    ]);
+    // A takeaway order: a plastic carrier bag (the white parts take the platform's colour) with
+    // stacked lunch boxes showing through, its handles knotted over the top.
+    case 'takeout': return merge([
+      paint(box(0.13, 0.2, 0.25).translate(0, -0.22, 0), W),
+      paint(box(0.135, 0.035, 0.255).translate(0, -0.27, 0), '#c9c4b8'),
+      paint(box(0.11, 0.05, 0.2).translate(0, -0.1, 0), '#ece8de'),
+      paint(new THREE.TorusGeometry(0.035, 0.009, 4, 10, Math.PI).rotateY(Math.PI / 2).translate(0, -0.06, 0), W),
+      paint(sphere(0.022, 6, 4).translate(0, -0.035, 0), W),
     ]);
     case 'clutch': return paint(box(0.05, 0.16, 0.22).translate(0, -0.06, 0.02), W);
     case 'cane': return merge([

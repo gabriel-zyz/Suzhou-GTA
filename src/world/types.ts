@@ -53,8 +53,24 @@ export interface RoadData {
   u?: number;
   /** Width (m) of a non-motor lane railed off along the kerb side (right of travel) of a one-way carriageway. */
   f?: number;
+  /** Width (m) of a planted belt (机非分隔带) between the motor lanes and the non-motor lane `f`, in place of the railing. */
+  v?: number;
+  /** Tree kind (TreeKind) planted along the belt `v`, about one every 6.5 m; absent: only shrubs. */
+  vt?: number;
+  /** Size of those trees (1: full grown). */
+  vs?: number;
+  /** The belt's shrubs are red-leaved (红叶石楠, 红花檵木) rather than a green hedge. */
+  vh?: 1;
+  /** The non-motor lane `f` is only painted off: a solid white line, no railing. */
+  fp?: 1;
+  /** What divides this carriageway from the opposite one, edge to edge: 1 a steel railing on the centre line, 2 only the double yellow line. */
+  m?: 1 | 2;
   /** A green verge, no pavement, left of travel of a one-way carriageway (干将路 along its river). */
   g?: 1;
+  /** A bridge way carried on a modern flat slab, not a stone hump (人民桥). */
+  fb?: 1;
+  /** A covered walkway (廊) runs along this footway: pillars and a tiled roof, pavilions along it (人民桥). */
+  cv?: 1;
 }
 
 export interface WaterLineData {
@@ -137,6 +153,17 @@ export interface WorldData {
   gardenGates?: number[];
   /** Courtyard walls (院墙) closing yards off the lanes, 4 numbers each: [x0, y0, x1, y1]. */
   yardWalls?: number[];
+  /**
+   * Temple walls along a street front, 5 numbers each: [x0, y0, x1, y1, color]; color 0 the ochre
+   * red of 文庙, 1 the yellow of a Buddhist temple (报恩寺 at 北寺塔).
+   */
+  streetWalls?: number[];
+  /**
+   * Gates of walled compounds on the street fronts (苏州中学), 5 numbers each: x, y, the
+   * angle along the street (the street lies to its left), the opening's width, and the
+   * name (index into names) on the plaque. Their walls are among gardenWalls.
+   */
+  compoundGates?: number[];
   /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
   rockeries?: number[];
 }
@@ -144,9 +171,10 @@ export interface WorldData {
 /**
  * Tree and plant kinds in WorldData.trees, mirrored in scripts/lib/streetscape.mjs:
  * camphor (香樟), plane tree (悬铃木), weeping willow (垂柳), osmanthus (桂花),
- * pine, bamboo, maple, ginkgo, a shrub, a potted plant.
+ * pine, bamboo, maple, ginkgo, a shrub, a potted plant; and plane trees and camphors
+ * along the streets with their trunks whitewashed (刷白) to a man's height.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;

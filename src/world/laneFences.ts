@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { RoadGraph, Leg } from './roadGraph';
+import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import type { Terrain } from './terrain';
 import { BUS_STOP_STRIDE } from './types';
 import { VehicleType } from '../vehicles/models';
@@ -7,10 +7,12 @@ import { LEVEL_GAP } from '../vehicles/fleet';
 
 // The steel railings (机非隔离栏) that split the non-motor lane off the main
 // roads' carriageways: white panels with a blue band, standing on concrete
-// feet, open at every junction and at the bus stops. They stop a car nosing
-// into them, but anything hitting them at speed knocks panels flat (and
-// sometimes the next ones with them); fallen panels are put back once the
-// player is well away.
+// feet, open at every junction and at the bus stops; and the grey railings
+// down the centre line of divided roads whose carriageways meet edge to edge
+// (人民路's 中央护栏), open at the junctions and crossings. They stop a car
+// nosing into them, but anything hitting them at speed knocks panels flat
+// (and sometimes the next ones with them); fallen panels are put back once
+// the player is well away.
 
 const PANEL = 2.5;
 const HEIGHT = 1.1;
@@ -30,6 +32,10 @@ interface Chunk {
   posts: THREE.InstancedMesh;
   dirty: boolean;
 }
+
+/** Railing styles: beside the non-motor lane, and down the centre line. */
+const Kind = { Lane: 0, Median: 1 } as const;
+type Kind = (typeof Kind)[keyof typeof Kind];
 
 /** White frame and bars, a blue band with a reflective diamond pattern, on a transparent ground. */
 function panelTexture(): THREE.CanvasTexture {
@@ -55,8 +61,30 @@ function panelTexture(): THREE.CanvasTexture {
   return t;
 }
 
-function postGeometry(): THREE.BufferGeometry {
-  const parts = [
+/** The centre-line railing: blue-grey tubes, a top and a bottom rail with close-set uprights between. */
+function medianTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#9aa7b1';
+  g.fillRect(0, 0, 256, 12);
+  g.fillRect(0, 100, 256, 10);
+  for (let x = 4; x < 256; x += 13) g.fillRect(x, 0, 5, 110);
+  g.fillStyle = '#7f8c96';
+  g.fillRect(0, 9, 256, 3);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function postGeometry(kind: Kind): THREE.BufferGeometry {
+  const median = kind === Kind.Median;
+  const parts = median ? [
+    { g: new THREE.CylinderGeometry(0.045, 0.045, HEIGHT, 8).translate(-PANEL / 2, HEIGHT / 2, 0), c: new THREE.Color('#93a0aa') },
+    { g: new THREE.SphereGeometry(0.065, 8, 6).translate(-PANEL / 2, HEIGHT + 0.03, 0), c: new THREE.Color('#93a0aa') },
+    { g: new THREE.BoxGeometry(0.34, 0.08, 0.22).translate(-PANEL / 2, 0.04, 0), c: new THREE.Color('#6f7275') },
+  ] : [
     { g: new THREE.BoxGeometry(0.07, HEIGHT + 0.04, 0.07).translate(-PANEL / 2, (HEIGHT + 0.04) / 2, 0), c: new THREE.Color('#eef0ec') },
     { g: new THREE.BoxGeometry(0.4, 0.1, 0.26).translate(-PANEL / 2, 0.05, 0), c: new THREE.Color('#77797a') },
     { g: new THREE.BoxGeometry(0.09, 0.05, 0.09).translate(-PANEL / 2, HEIGHT + 0.06, 0), c: new THREE.Color('#d8a72a') },
@@ -100,8 +128,11 @@ export class LaneFences {
   private readonly p = new THREE.Vector3();
   private readonly one = new THREE.Vector3(1, 1, 1);
 
-  /** `busStops`: WorldData.busStops; the railing opens beside each stop so the bus can pull in. */
-  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = []) {
+  /**
+   * `busStops`: WorldData.busStops; the railing opens beside each stop so the bus can pull in.
+   * `crossing`: where the zebra crossings run (Signals.onCrosswalk); the centre railings stop short of them.
+   */
+  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false) {
     this.group.name = 'laneFences';
     const tmp = [0, 0, 0, 0];
     // Bus stops by the fenced leg they stand beside.
@@ -110,7 +141,7 @@ export class LaneFences {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
       const tx = Math.sin(face), ty = -Math.cos(face);
       graph.forEachNear(x, y, 14, (edge, s, d) => {
-        if (!edge.fence || d > edge.w / 2 + 4) return;
+        if (!edge.fence || edge.painted || edge.belt || d > edge.w / 2 + 4) return;
         graph.point({ edge, dir: 1 }, s, 0, tmp);
         const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
         if (dir !== edge.oneway) return;
@@ -118,18 +149,39 @@ export class LaneFences {
         stopsOn.get(edge.id)!.push(dir > 0 ? s : edge.line.length - s);
       });
     }
-    const pieces: { a: [number, number]; b: [number, number]; z: number; run: number }[] = [];
+    const pieces: { a: [number, number]; b: [number, number]; z: number; run: number; kind: Kind }[] = [];
     let runId = 0;
+    const lines: { e: GraphEdge; off: number; kind: Kind }[] = [];
     for (const e of graph.edges) {
-      if (!e.fence || e.elevated || !e.oneway) continue;
-      const leg: Leg = { edge: e, dir: e.oneway };
+      if (e.elevated || !e.oneway) continue;
+      // Beside the non-motor lane, unless that is only painted off or has a belt instead.
+      if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
+      // Down the centre line: put up from one carriageway of the pair (the one heading north or east).
+      if (e.median === 1) {
+        graph.point({ edge: e, dir: e.oneway }, e.line.length / 2, 0, tmp);
+        if (tmp[2] * 0.6 + tmp[3] * 0.8 > 0) lines.push({ e, off: -e.w / 2 - 0.15, kind: Kind.Median });
+      }
+    }
+    for (const { e, off, kind } of lines) {
+      const leg: Leg = { edge: e, dir: e.oneway as 1 | -1 };
       const L = e.line.length;
-      const off = e.w / 2 - e.fence;
       const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
       // Open across the junctions, where traffic turns and people cross.
-      const g0 = graph.isJunction(start) ? graph.clearance(start, e, off) + 4 : 0;
-      const g1 = graph.isJunction(end) ? graph.clearance(end, e, off) + 4 : 0;
-      const gaps = (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]).sort((u, v) => u[0] - v[0]);
+      const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
+      const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
+      const gaps = kind === Kind.Lane ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
+      if (kind === Kind.Median) {
+        // Short of the zebra crossings.
+        let from = -1;
+        for (let s = g0; s <= L - g1; s += 0.5) {
+          graph.point(leg, s, off, tmp);
+          const on = crossing(tmp[0], tmp[1]);
+          if (on && from < 0) from = s;
+          if (!on && from >= 0) { gaps.push([from - 1, s + 1]); from = -1; }
+        }
+        if (from >= 0) gaps.push([from - 1, L]);
+      }
+      gaps.sort((u, v) => u[0] - v[0]);
       const spans: [number, number][] = [];
       let from = g0;
       for (const [a, b] of gaps) {
@@ -137,36 +189,53 @@ export class LaneFences {
         from = Math.max(from, b);
       }
       spans.push([from, L - g1]);
+      // A centre railing stands halfway across the gap to the opposite carriageway, and only where there is one close by.
+      const offAt = (t: number): number | null => {
+        if (kind !== Kind.Median) return off;
+        for (let d = 0.05; d <= 3; d += 0.1) {
+          graph.point(leg, t, -e.w / 2 - d, tmp);
+          let hit = false;
+          graph.forEachNear(tmp[0], tmp[1], 12, (o, _s, dist) => { if (o !== e && o.median && o.name === e.name && dist < o.w / 2) hit = true; });
+          if (hit) return -e.w / 2 - Math.max(0.1, d - 0.05) / 2;
+        }
+        return null;
+      };
       for (const [s0, s1] of spans) {
         const len = s1 - s0;
         if (len < PANEL) continue;
         const n = Math.floor(len / PANEL), step = len / n;
         runId++;
-        for (let k = 0; k < n; k++) {
-          graph.point(leg, s0 + k * step, off, tmp);
-          const a: [number, number] = [tmp[0], tmp[1]];
-          graph.point(leg, s0 + (k + 1) * step, off, tmp);
-          const b: [number, number] = [tmp[0], tmp[1]];
-          pieces.push({ a, b, z: terrain.heightAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), run: runId });
+        let last: number | null = null;
+        for (let k = 0; k <= n; k++) {
+          const o = offAt(s0 + k * step);
+          if (k > 0 && o !== null && last !== null) {
+            graph.point(leg, s0 + (k - 1) * step, last, tmp);
+            const a: [number, number] = [tmp[0], tmp[1]];
+            graph.point(leg, s0 + k * step, o, tmp);
+            const b: [number, number] = [tmp[0], tmp[1]];
+            pieces.push({ a, b, z: terrain.heightAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), run: runId, kind });
+          } else if (o === null) runId++;
+          last = o;
         }
       }
     }
     // Instanced panels and posts, in chunks so distant ones are culled.
     const counts = new Map<string, number>();
-    const key = (x: number, y: number) => `${Math.floor(x / CHUNK)},${Math.floor(y / CHUNK)}`;
+    const key = (x: number, y: number, kind: Kind) => `${Math.floor(x / CHUNK)},${Math.floor(y / CHUNK)},${kind}`;
     for (const pc of pieces) {
-      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2);
+      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2, pc.kind);
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
     const panelGeo = new THREE.PlaneGeometry(PANEL - 0.05, HEIGHT - 0.12).translate(0, 0.12 + (HEIGHT - 0.12) / 2, 0);
-    const panelMat = new THREE.MeshStandardMaterial({ map: panelTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 });
-    const postGeo = postGeometry();
+    const panelMats = [panelTexture(), medianTexture()].map((map) => new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }));
+    const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median)];
     const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
     const chunks = new Map<string, Chunk>();
     const used = new Map<string, number>();
     for (const [k, n] of counts) {
-      const panels = new THREE.InstancedMesh(panelGeo, panelMat, n);
-      const posts = new THREE.InstancedMesh(postGeo, postMat, n);
+      const kind = Number(k.split(',')[2]) as Kind;
+      const panels = new THREE.InstancedMesh(panelGeo, panelMats[kind], n);
+      const posts = new THREE.InstancedMesh(postGeos[kind], postMat, n);
       for (const mesh of [panels, posts]) {
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.castShadow = true;
@@ -185,7 +254,7 @@ export class LaneFences {
       this.t.push(0);
       this.fall.push(1, 0, 0, 0);
       this.run.push(pc.run);
-      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2);
+      const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2, pc.kind);
       const chunk = chunks.get(k)!;
       const slot = used.get(k)!;
       used.set(k, slot + 1);

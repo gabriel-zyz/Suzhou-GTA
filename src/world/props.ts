@@ -60,11 +60,18 @@ function limb(r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3, co
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
+/** Lime wash (刷白) round the foot of a street tree's trunk, up to about 1.3 m. */
+const WHITEWASH = '#e9e7df';
+function whitewash(r0: number, r1: number, height = 1.3): THREE.BufferGeometry {
+  return limb(r0 + 0.015, r1 + 0.015, V(0, 0, 0), V(0, height, 0), WHITEWASH);
+}
+
 /** 香樟: a short trunk under a broad, dense, dark evergreen crown. */
-function camphor(): THREE.BufferGeometry {
+function camphor(painted = false): THREE.BufferGeometry {
   const rnd = rng(11);
   const greens = ['#3e5e2c', '#4a6b33', '#456630', '#52743a'];
   return mergeGeometries([
+    ...(painted ? [whitewash(0.22, 0.18)] : []),
     limb(0.22, 0.15, V(0, 0, 0), V(0, 2.4, 0), '#4d4033'),
     limb(0.12, 0.08, V(0, 2.1, 0), V(1.0, 3.4, 0.3), '#4d4033'),
     limb(0.12, 0.08, V(0, 2.2, 0), V(-0.9, 3.5, -0.4), '#4d4033'),
@@ -77,11 +84,12 @@ function camphor(): THREE.BufferGeometry {
 }
 
 /** 悬铃木 (plane tree): a tall pale mottled trunk forking into a high, wide crown, as over 十全街. */
-function plane(): THREE.BufferGeometry {
+function plane(painted = false): THREE.BufferGeometry {
   const rnd = rng(23);
   const bark = '#9d9480', fork = '#8a826e';
   const greens = ['#5f7d3a', '#6a8841', '#587436', '#728f47'];
   const parts = [
+    ...(painted ? [whitewash(0.26, 0.24, 1.4)] : []),
     limb(0.26, 0.2, V(0, 0, 0), V(0, 3.4, 0), bark),
     limb(0.17, 0.1, V(0, 3.2, 0), V(1.6, 5.6, 0.4), fork),
     limb(0.17, 0.1, V(0, 3.2, 0), V(-1.5, 5.7, -0.5), fork),
@@ -239,9 +247,12 @@ function far(trunkTop: number, crown: [number, number, number, string] | null, e
     return mergeGeometries(parts);
   };
 }
+const paintedFoot = () => colored(new THREE.CylinderGeometry(0.17, 0.21, 1.3, 4, 1, true).translate(0, 0.65, 0), WHITEWASH);
 const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
   [TreeKind.Camphor]: far(2.6, [2.6, 4.2, 0.72, '#466631']),
   [TreeKind.Plane]: far(3.8, [3.1, 6.3, 0.55, '#64823e']),
+  [TreeKind.CamphorStreet]: () => far(2.6, [2.6, 4.2, 0.72, '#466631'], [paintedFoot()])(),
+  [TreeKind.PlaneStreet]: () => far(3.8, [3.1, 6.3, 0.55, '#64823e'], [paintedFoot()])(),
   [TreeKind.Willow]: () => mergeGeometries([
     colored(new THREE.CylinderGeometry(0.1, 0.18, 2.8, 4, 1, true).translate(0.15, 1.4, 0), '#5a4a3a'),
     colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#86a442'),
@@ -262,7 +273,37 @@ function lampGeometry(): THREE.BufferGeometry {
   return mergeGeometries([colored(pole, '#3d4145'), colored(arm, '#3d4145'), colored(head, '#d9dcd6')]);
 }
 
+/**
+ * The lamps in 人民路's belts: a dark grey pole with a short cross-arm at the
+ * top carrying a square palace lantern (宫灯) at each end, white panels in a
+ * dark frame under a little pyramid roof. The arm lies along local +x.
+ */
+function lanternLampGeometry(): THREE.BufferGeometry {
+  const iron = '#41464b', panel = '#ece6d4';
+  // Under the trees' crowns: the arm at 5 m.
+  const arm = 5.0;
+  const parts = [
+    colored(new THREE.CylinderGeometry(0.075, 0.11, arm + 0.1, 8).translate(0, (arm + 0.1) / 2, 0), iron),
+    colored(new THREE.CylinderGeometry(0.16, 0.2, 0.5, 8).translate(0, 0.25, 0), iron),
+    colored(new THREE.BoxGeometry(1.7, 0.09, 0.09).translate(0, arm, 0), iron),
+    colored(new THREE.ConeGeometry(0.07, 0.3, 6).translate(0, arm + 0.28, 0), iron),
+  ];
+  for (const x of [-0.78, 0.78]) {
+    parts.push(
+      colored(new THREE.BoxGeometry(0.36, 0.56, 0.36).translate(x, arm + 0.36, 0), panel),
+      // Frame: corner posts, a base and a pyramid cap with a knob.
+      ...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => colored(new THREE.BoxGeometry(0.05, 0.6, 0.05).translate(x + a * 0.18, arm + 0.36, b * 0.18), iron)),
+      colored(new THREE.BoxGeometry(0.44, 0.06, 0.44).translate(x, arm + 0.06, 0), iron),
+      colored(new THREE.ConeGeometry(0.34, 0.22, 4, 1).rotateY(Math.PI / 4).translate(x, arm + 0.75, 0), iron),
+      colored(new THREE.SphereGeometry(0.045, 6, 4).translate(x, arm + 0.89, 0), iron),
+    );
+  }
+  return mergeGeometries(parts);
+}
+
 const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
+  [TreeKind.PlaneStreet]: () => plane(true),
+  [TreeKind.CamphorStreet]: () => camphor(true),
   [TreeKind.Camphor]: camphor,
   [TreeKind.Plane]: plane,
   [TreeKind.Willow]: willow,
@@ -319,6 +360,8 @@ export interface PropOptions {
   keep?: (x: number, y: number) => boolean;
   /** Height of the ground at a point (pavements are raised). */
   heightAt?: (x: number, y: number) => number;
+  /** Lantern lamps ([x, y, angle] each, the angle of their cross-arm), from the planted belts. */
+  lanterns?: number[];
 }
 
 export interface Props {
@@ -331,7 +374,7 @@ export interface Props {
 }
 
 /** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
-export function buildProps(world: WorldData, { keep = () => true, heightAt = () => 0 }: PropOptions = {}): Props {
+export function buildProps(world: WorldData, { keep = () => true, heightAt = () => 0, lanterns = [] }: PropOptions = {}): Props {
   const near = new THREE.Group();
   near.name = 'trees';
   const farGroup = new THREE.Group();
@@ -385,6 +428,17 @@ export function buildProps(world: WorldData, { keep = () => true, heightAt = () 
       m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
     }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE),
   );
-  console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps`);
+  const lanternStarts: number[] = [];
+  for (let i = 0; i + 2 < lanterns.length; i += 3) lanternStarts.push(i);
+  if (lanternStarts.length) {
+    small.add(
+      instanced(lanternStarts, lanternLampGeometry(), material, (i, m) => {
+        const [x, y, angle] = lanterns.slice(i, i + 3);
+        q.setFromAxisAngle(up, angle);
+        m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
+      }, (i) => [lanterns[i], lanterns[i + 1]], SMALL_TILE),
+    );
+  }
+  console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
   return { near, far: farGroup, small };
 }

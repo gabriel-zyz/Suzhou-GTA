@@ -4,8 +4,9 @@ import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { FigureBatch, RIDING, STANDING, randomLook, type Look, type Pose } from '../people/figures';
-import { BODY_COLORS, VehicleType, vehicleGeometry, vehicleMaterial } from './models';
-import { LEVEL_GAP, VEHICLE_SIZE, groundPose, type Fleet, type Vehicle } from './fleet';
+import { BODY_COLORS, VehicleType, deliveryBoxGeometry, vehicleGeometry, vehicleMaterial } from './models';
+import { CHARACTERS } from '../people/characters';
+import { LEVEL_GAP, MASS, VEHICLE_SIZE, contact, groundPose, impulse, spinFrom, type Fleet, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
@@ -36,6 +37,10 @@ const GIVE_UP = 20;
 const KNOCK_SPEED = 3;
 const MAX_WRECKS = 8;
 const GRAVITY = 13;
+/** Deceleration (m/s²) of a vehicle shoved by a crash, scrubbing along on its tyres. */
+const SCRUB = 6;
+/** Furthest a shove carries a vehicle sideways off its lane (m). */
+const MAX_SHOVE = 3.5;
 
 interface Spec {
   hw: number;
@@ -109,9 +114,16 @@ interface Agent {
   /** Ran off the end of the network: vanish at the end of the path. */
   ending: boolean;
   held: { node: number; release: number }[];
-  /** Knocked by the player's car: shove that decays, and a pause. */
+  /**
+   * Shoved in a crash: offset from its place on the path (map m) and the speed it is sliding at,
+   * a turn away from the path's heading and how fast that is changing, and a pause before driving on.
+   */
   kx: number;
   ky: number;
+  kvx: number;
+  kvy: number;
+  yaw: number;
+  spin: number;
   stunned: number;
   /** Seconds left squeezing past other traffic to break a gridlock. */
   ghost: number;
@@ -225,6 +237,8 @@ export interface Hijacked {
 
 const tmp = [0, 0, 0, 0];
 const tmp2 = [0, 0, 0, 0];
+/** Delivery box colour of each kind of rider (CHARACTERS index), or null: delivery riders carry one on the rack. */
+const BOX_COLORS = CHARACTERS.map((ch) => (ch.box ? new THREE.Color(ch.box) : null));
 
 function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
@@ -248,6 +262,8 @@ export class Traffic {
   walkers: Walker[] = [];
   private readonly agents: Agent[] = [];
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
+  /** Delivery boxes on the delivery riders' scooters. */
+  private readonly boxes: THREE.InstancedMesh;
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
   private readonly curveOk = new Map<string, boolean>();
@@ -297,6 +313,13 @@ export class Traffic {
       return m;
     };
     this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus) };
+    this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
+    this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.boxes.setColorAt(0, new THREE.Color());
+    this.boxes.count = 0;
+    this.boxes.castShadow = true;
+    this.boxes.frustumCulled = false;
+    this.group.add(this.boxes);
     // Each stop belongs to the carriageway beside it, in the direction whose kerb it stands on.
     for (let i = 0; i + 5 < busStops.length; i += 6) {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
@@ -351,7 +374,8 @@ export class Traffic {
     }
     const out: number[] = [];
     if (e.oneway) {
-      const left = -e.w / 2, width = e.w - e.fence;
+      // The motor lanes: left of the non-motor lane and the belt (or railing) beside it.
+      const left = -e.w / 2, width = e.w - e.fence - e.belt;
       const n = Math.max(1, Math.floor(width / 3.2));
       for (let i = 0; i < n; i++) out.push(left + ((i + 0.5) * width) / n);
     } else {
@@ -364,7 +388,9 @@ export class Traffic {
 
   /** How far right of its lane a bus moves to pull in at the kerb. */
   private pullIn(e: GraphEdge, offset: number): number {
-    return Math.max(0, e.w / 2 - SPEC[VehicleType.Bus].hw - 0.35 - offset);
+    // To the kerb, or on a three-panel road to the belt, where the stop is an island.
+    const kerb = e.belt ? e.w / 2 - e.fence - e.belt : e.w / 2;
+    return Math.max(0, kerb - SPEC[VehicleType.Bus].hw - 0.35 - offset);
   }
 
   /**
@@ -628,7 +654,7 @@ export class Traffic {
       rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
-      kx: 0, ky: 0, stunned: 0, ghost: 0,
+      kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false,
     };
     const plan: Planned = { leg, offset, limit: this.limitOf(type, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
@@ -954,8 +980,8 @@ export class Traffic {
       const clearance = spec.hw + hit.r + 0.3;
       const e = current.leg.edge;
       const room = e.w / 2 - spec.hw - 0.2 + (e.oneway ? 0 : 0.2);
-      // Motor traffic stays on its side of a lane fence.
-      const right = a.type === VehicleType.Ebike ? room : room - e.fence;
+      // Motor traffic stays on its side of a lane fence or belt.
+      const right = a.type === VehicleType.Ebike ? room : room - e.fence - e.belt;
       const need = [a.bias + hit.lat - clearance, a.bias + hit.lat + clearance]
         .sort((u, v) => Math.abs(u) - Math.abs(v))
         .find((n) => current.offset + n >= -room && current.offset + n <= right && Math.abs(n) < 3.5);
@@ -985,8 +1011,62 @@ export class Traffic {
     a.bias += Math.max(-rate, Math.min(rate, a.targetBias - a.bias));
   }
 
+  /**
+   * A shove from a crash: the vehicle slides on, scrubbing speed. The part
+   * along its road carries it forward (or back) along its path; the rest
+   * pushes it sideways, from where it eases back into lane once at rest.
+   */
+  private slide(a: Agent, dt: number): void {
+    const sp = Math.hypot(a.kvx, a.kvy);
+    if (sp > 0) {
+      const k = Math.max(0, sp - SCRUB * dt) / sp;
+      a.kvx *= k;
+      a.kvy *= k;
+      if (sp * k < 0.05) a.kvx = a.kvy = 0;
+      // Walls stop it.
+      const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+      const c = { x: 0, y: 0 };
+      for (const off of a.spec.circles) {
+        c.x = a.x + fx * off + a.kvx * dt;
+        c.y = a.y + fy * off + a.kvy * dt;
+        const x0 = c.x, y0 = c.y;
+        this.walls.resolveCircle(c, a.spec.radius, a.z, true);
+        const px = c.x - x0, py = c.y - y0, push = Math.hypot(px, py);
+        if (push < 1e-3) continue;
+        a.kx += px;
+        a.ky += py;
+        const into = -(a.kvx * px + a.kvy * py) / push;
+        if (into > 0) { a.kvx += (px / push) * into; a.kvy += (py / push) * into; }
+      }
+    }
+    a.kx += a.kvx * dt;
+    a.ky += a.kvy * dt;
+    const h = a.heading - a.yaw;
+    const fx = Math.sin(h), fy = -Math.cos(h);
+    const d = THREE.MathUtils.clamp(a.d + a.kx * fx + a.ky * fy, a.path.start, a.path.length);
+    const moved = d - a.d;
+    a.d = d;
+    a.kx -= fx * moved;
+    a.ky -= fy * moved;
+    // Right of travel is (fy, -fx) on the map.
+    const lat = a.kx * fy - a.ky * fx;
+    if (Math.abs(lat) > MAX_SHOVE) {
+      const over = lat - Math.sign(lat) * MAX_SHOVE;
+      a.kx -= fy * over;
+      a.ky += fx * over;
+      a.kvx = a.kvy = 0;
+    }
+    if (!a.kvx && !a.kvy && a.stunned <= 0) {
+      const decay = Math.exp(-dt * 0.8);
+      a.kx *= decay;
+      a.ky *= decay;
+      if (Math.abs(a.kx) + Math.abs(a.ky) < 0.01) a.kx = a.ky = 0;
+    }
+  }
+
   /** Places an agent on its path: position, heading, lean, knock-back. */
   private pose(a: Agent, dt: number): void {
+    if (dt > 0 && (a.kvx || a.kvy || a.kx || a.ky)) this.slide(a, dt);
     const wb = a.spec.hl * 0.6;
     a.path.sample(a.d - wb, tmp);
     const bx = tmp[0], by = tmp[1];
@@ -997,15 +1077,22 @@ export class Traffic {
     a.path.sample(a.d, tmp);
     const heading = Math.atan2(fx, -fy);
     if (dt > 0 && a.type === VehicleType.Ebike) {
-      let dh = heading - a.heading;
+      let dh = heading - (a.heading - a.yaw);
       dh = Math.atan2(Math.sin(dh), Math.cos(dh));
       const target = THREE.MathUtils.clamp(-(dh / dt) * a.speed * 0.05, -0.35, 0.35);
       a.lean += (target - a.lean) * Math.min(1, dt * 5);
     }
-    a.heading = heading;
-    const decay = Math.exp(-dt * 1.5);
-    a.kx *= decay;
-    a.ky *= decay;
+    // Spun round by a crash, then steered straight again.
+    if (a.spin || a.yaw) {
+      a.yaw += a.spin * dt;
+      a.spin *= Math.exp(-dt * 3);
+      if (Math.abs(a.spin) < 0.15) {
+        a.spin = 0;
+        a.yaw *= Math.exp(-dt * 1.2);
+        if (Math.abs(a.yaw) < 0.002) a.yaw = 0;
+      }
+    }
+    a.heading = heading + a.yaw;
     // Right of travel is (fy, -fx) on the map.
     a.x = tmp[0] + fy * a.bias + a.kx;
     a.y = tmp[1] - fx * a.bias + a.ky;
@@ -1049,8 +1136,51 @@ export class Traffic {
         this.agents.splice(i, 1);
       }
     }
+    this.chainCrashes();
     this.updateWrecks(dt, player);
     this.render();
+  }
+
+  /** Map velocity of an agent: driving along its path plus any shove. */
+  private velocity(a: Agent, out: number[]): number[] {
+    const h = a.heading - a.yaw;
+    out[0] = Math.sin(h) * a.speed + a.kvx;
+    out[1] = -Math.cos(h) * a.speed + a.kvy;
+    return out;
+  }
+
+  /** Vehicles shoved into others pass the knock on: the car ahead lurches forward in turn, e-bikes go over. */
+  private chainCrashes(): void {
+    const va = [0, 0], vb = [0, 0], c = [0, 0, 0, 0];
+    for (const a of this.agents) {
+      if (Math.abs(a.kvx) + Math.abs(a.kvy) < 0.6) continue;
+      const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+      for (let i = this.agents.length - 1; i >= 0; i--) {
+        const b = this.agents[i];
+        if (b === a || Math.abs(b.z - a.z) > LEVEL_GAP) continue;
+        const reach = a.spec.hl + b.spec.hl + 1;
+        if (Math.abs(b.x - a.x) > reach || Math.abs(b.y - a.y) > reach) continue;
+        for (const off of a.spec.circles) {
+          if (!contact(a.x + fx * off, a.y + fy * off, a.spec.radius, b.x, b.y, b.heading, b.spec.hw, b.spec.hl, c)) continue;
+          this.velocity(a, va);
+          this.velocity(b, vb);
+          const ma = MASS[a.type], mb = MASS[b.type];
+          const j = impulse(va[0], va[1], vb[0], vb[1], c[2], c[3], ma, mb);
+          if (j <= 0) break;
+          a.kvx -= (c[2] * j) / ma;
+          a.kvy -= (c[3] * j) / ma;
+          if (b.type === VehicleType.Ebike && j / mb > KNOCK_SPEED) {
+            this.knockOver(i, va[0], va[1], a.x + fx * off, a.y + fy * off);
+          } else {
+            b.kvx += (c[2] * j) / mb;
+            b.kvy += (c[3] * j) / mb;
+            b.spin += spinFrom(c[0] - b.x, c[1] - b.y, c[2] * j, c[3] * j, mb, b.spec.hw, b.spec.hl);
+            b.stunned = Math.max(b.stunned, 2);
+          }
+          break;
+        }
+      }
+    }
   }
 
   private updateWrecks(dt: number, player: PlayerState): void {
@@ -1111,16 +1241,37 @@ export class Traffic {
   }
 
   /**
-   * The player's car hitting e-bikes: any it touches with enough closing
-   * speed is knocked over (the scooter slides and topples, the rider is
-   * thrown) instead of stopping the car dead. Returns the share of its speed
-   * the car keeps.
+   * The player's vehicle (of `type`, moving at (vx, vy)) hitting traffic:
+   * cars and buses are shoved by the momentum it carries; e-bikes it touches
+   * with enough closing speed are knocked over (the scooter slides and
+   * topples, the rider is thrown) instead of stopping a car dead. Returns
+   * the share of its speed the player's vehicle keeps.
    */
   strike(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType = VehicleType.Car): number {
-    const sp = Math.hypot(vx, vy);
-    if (sp < KNOCK_SPEED || type === VehicleType.Ebike) return 1;
     let keep = 1;
-    const ux = vx / sp, uy = vy / sp;
+    // Cars and buses trade momentum along where they touch: the one hit is shoved on (and turned, if
+    // hit off-centre), its driver stops for a moment, and the striker loses what it gave.
+    const m1 = MASS[type], u = [0, 0], c = [0, 0, 0, 0];
+    for (const a of this.agents) {
+      if (a.type === VehicleType.Ebike || Math.abs(a.z - z) > LEVEL_GAP) continue;
+      if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius) continue;
+      if (!contact(pos.x, pos.y, radius, a.x, a.y, a.heading, a.spec.hw, a.spec.hl, c)) continue;
+      const v2 = (vx * vx + vy * vy) * keep * keep;
+      if (v2 < 0.01) break;
+      this.velocity(a, u);
+      const m2 = MASS[a.type];
+      const j = impulse(vx * keep, vy * keep, u[0], u[1], c[2], c[3], m1, m2);
+      if (j <= 0) continue;
+      a.kvx += (c[2] * j) / m2;
+      a.kvy += (c[3] * j) / m2;
+      a.spin += spinFrom(c[0] - a.x, c[1] - a.y, c[2] * j, c[3] * j, m2, a.spec.hw, a.spec.hl);
+      a.stunned = Math.max(a.stunned, 2.5);
+      keep *= 1 - ((c[2] * vx + c[3] * vy) * keep * j) / m1 / v2;
+    }
+    vx *= keep;
+    vy *= keep;
+    const sp = Math.hypot(vx, vy);
+    if (sp < KNOCK_SPEED || type === VehicleType.Ebike) return keep;
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
       if (a.type !== VehicleType.Ebike || Math.abs(a.z - z) > LEVEL_GAP) continue;
@@ -1128,34 +1279,50 @@ export class Traffic {
       if (this.bodyDistance(a, pos.x, pos.y) >= radius) continue;
       const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
       if (Math.hypot(vx - fx * a.speed, vy - fy * a.speed) < KNOCK_SPEED) continue;
-      this.releaseAll(a);
-      this.agents.splice(i, 1);
-      // Thrown along the car's motion and off to the side it was struck on.
-      const rx = uy, ry = -ux;
-      const side = Math.sign((a.x - pos.x) * rx + (a.y - pos.y) * ry) || 1;
-      const s = Math.min(sp, 20);
-      const push = 1.5 + s * 0.15;
-      // Hard hits throw the scooter into the air; it's far lighter than the car.
-      const launch = s > 5 ? 1 + (s - 5) * 0.32 : 0;
-      const bvx = ux * s * 0.7 + rx * side * push, bvy = uy * s * 0.7 + ry * side * push;
-      this.wrecks.push({
-        color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
-        vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
-        side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
-        rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
-        rvx: ux * s * 0.85 + rx * side * (push + 0.6), rvy: uy * s * 0.85 + ry * side * (push + 0.6),
-        rHeading: a.heading + Math.PI, age: 0, up: 2.5 + Math.random() * 2,
-        air: launch ? 0.01 : 0, vz: launch, flip: 0, flipRate: launch ? (Math.random() < 0.5 ? -1 : 1) * (3 + s * 0.5) : 0,
-        rAir: launch ? 0.01 : 0, rvz: launch * 0.8,
-      });
-      if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
+      this.knockOver(i, vx, vy, pos.x, pos.y);
       keep *= type === VehicleType.Bus ? 0.97 : 0.88;
     }
     return keep;
   }
 
+  /** Turns e-bike agent i into a wreck, hit by something moving at (vx, vy) from (fromX, fromY). */
+  private knockOver(i: number, vx: number, vy: number, fromX: number, fromY: number): void {
+    const a = this.agents[i];
+    const sp = Math.hypot(vx, vy) || 1;
+    const ux = vx / sp, uy = vy / sp;
+    const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+    this.releaseAll(a);
+    this.agents.splice(i, 1);
+    // Thrown along the car's motion and off to the side it was struck on.
+    const rx = uy, ry = -ux;
+    const side = Math.sign((a.x - fromX) * rx + (a.y - fromY) * ry) || 1;
+    const s = Math.min(sp, 20);
+    const push = 1.5 + s * 0.15;
+    // Hard hits throw the scooter into the air; it's far lighter than the car.
+    const launch = s > 5 ? 1 + (s - 5) * 0.32 : 0;
+    const bvx = ux * s * 0.7 + rx * side * push, bvy = uy * s * 0.7 + ry * side * push;
+    this.wrecks.push({
+      color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
+      vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
+      side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
+      rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
+      rvx: ux * s * 0.85 + rx * side * (push + 0.6), rvy: uy * s * 0.85 + ry * side * (push + 0.6),
+      rHeading: a.heading + Math.PI, age: 0, up: 2.5 + Math.random() * 2,
+      air: launch ? 0.01 : 0, vz: launch, flip: 0, flipRate: launch ? (Math.random() < 0.5 ? -1 : 1) * (3 + s * 0.5) : 0,
+      rAir: launch ? 0.01 : 0, rvz: launch * 0.8,
+    });
+    if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
+  }
+
   private render(): void {
     const counts = [0, 0, 0];
+    let boxes = 0;
+    const box = (rider: Look | null, m: THREE.Matrix4) => {
+      const color = rider ? BOX_COLORS[rider.type] : null;
+      if (!color || boxes >= this.boxes.instanceMatrix.count) return;
+      this.boxes.setMatrixAt(boxes, m);
+      this.boxes.setColorAt(boxes++, color);
+    };
     for (const a of this.agents) {
       const mesh = this.meshes[a.type];
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
@@ -1165,7 +1332,10 @@ export class Traffic {
       if (i >= mesh.instanceMatrix.count) continue;
       mesh.setMatrixAt(i, this.m);
       mesh.setColorAt(i, a.color);
-      if (a.rider) this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
+      if (a.rider) {
+        box(a.rider, this.m);
+        this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
+      }
     }
     const bikes = this.meshes[VehicleType.Ebike];
     for (const w of this.wrecks) {
@@ -1177,6 +1347,8 @@ export class Traffic {
         this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : 0.26 * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
+        // The box stays strapped to the scooter.
+        box(w.rider, this.m);
       }
       if (!w.rider) continue;
       const pose = this.wreckPose;
@@ -1199,6 +1371,9 @@ export class Traffic {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
+    this.boxes.count = boxes;
+    this.boxes.instanceMatrix.needsUpdate = true;
+    if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
   }
 
   // ---------- the player ----------
@@ -1239,12 +1414,8 @@ export class Traffic {
       const px = fx * pf + rx * pr, py = fy * pf + ry * pr;
       pos.x += px;
       pos.y += py;
-      if (impact) {
-        a.stunned = Math.max(a.stunned, 1.5);
-        const shove = a.type === VehicleType.Car ? 0.3 : 0.8;
-        a.kx = THREE.MathUtils.clamp(a.kx - px * shove, -1.2, 1.2);
-        a.ky = THREE.MathUtils.clamp(a.ky - py * shove, -1.2, 1.2);
-      }
+      // The shove itself comes from strike(); here the driver just stops.
+      if (impact) a.stunned = Math.max(a.stunned, 1.5);
     }
   }
 

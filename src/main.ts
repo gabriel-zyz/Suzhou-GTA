@@ -13,12 +13,15 @@ import { Terrain } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { buildSigns } from './world/signs';
 import { buildBusStops } from './world/busStops';
-import { addGardenWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
+import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
+import { GreenBelts } from './world/greenBelts';
+import { LeafSpray } from './world/leafSpray';
+import { addCorridors } from './world/corridors';
 import { Input } from './player/input';
 import { Player } from './player/player';
 import { ThirdPersonCamera } from './player/camera';
@@ -34,6 +37,7 @@ import { RoadGraph } from './world/roadGraph';
 import { FigureBatch, randomLook } from './people/figures';
 import { Animals } from './people/animals';
 import { Crowd } from './people/crowd';
+import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
 import { RoadClass } from './world/types';
 
@@ -123,6 +127,15 @@ async function main(): Promise<void> {
   // Traffic lights, and the zebra crossings through the medians at them.
   const signals = new Signals(graph, terrain);
   pavements.setGaps((x, y) => signals.onCrosswalk(x, y));
+  // The planted belts between the motor lanes and the non-motor lanes (人民路), with their trees and lamps.
+  const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
+  walls.addHedges(belts.walls());
+  const leaves = new LeafSpray();
+  scene.add(leaves.points);
+  // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
+  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) }, KERB_HEIGHT);
+  const planting = belts.planting();
+  world.trees = world.trees.concat(planting.trees);
   // Shop floors level with the pavement outside the door.
   for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.2);
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? null);
@@ -150,11 +163,15 @@ async function main(): Promise<void> {
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);
+      addStreetWalls(world, chunkAt);
+      addCompoundGates(world, chunkAt);
+      addCorridors(world, terrain, chunkAt);
       pavements.addTo(chunkAt);
+      belts.addTo(chunkAt);
     },
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
-  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y) });
+  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps });
   scene.add(
     ground,
     canals,
@@ -164,7 +181,7 @@ async function main(): Promise<void> {
     props.near,
     props.far,
     props.small,
-    buildBusStops(world, terrain, anisotropy),
+    buildBusStops(world, terrain, anisotropy, (x, y) => belts.islandAt(x, y)),
     buildGardenDetails(world, anisotropy),
     landmarks,
     rocks,
@@ -198,7 +215,7 @@ async function main(): Promise<void> {
   scene.add(interiors.far, interiors.near);
   const markings = buildMarkings(graph, signals);
   scene.add(markings);
-  const fences = new LaneFences(graph, terrain, world.busStops ?? []);
+  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, world.busStops ?? [], world.names);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals);
@@ -286,10 +303,15 @@ async function main(): Promise<void> {
     driver = new Driver(v, walls, fleet, terrain, [{
       resolveCircle: (pos, radius, z) => traffic.resolveCircle(pos, radius, true, z),
       strike: (pos, radius, z, vx, vy, type) => traffic.strike(pos, radius, z, vx, vy, type),
+      soft: true,
     }, {
       resolveCircle: (pos, radius, z) => fences.resolveCircle(pos, radius, z),
       strike: (pos, radius, z, vx, vy, type) => fences.strike(pos, radius, z, vx, vy, type),
-    }]);
+    }], {
+      // The belts' hedges can be driven through, throwing up leaves.
+      contains: (x, y) => belts.hedgeAt(x, y) > 0,
+      trample: (x, y, z, vx, vy, dt) => leaves.emit(x, y, z, vx, vy, dt, belts.hedgeAt(x, y) === 2),
+    });
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
     else player.object.visible = false;
     walkDistance = view.distance;
@@ -324,7 +346,7 @@ async function main(): Promise<void> {
     const px = player.position.x, py = -player.position.z;
     const taken = traffic.hijack(px, py, only ? 1e9 : ENTER_REACH, player.position.y, only);
     if (!taken) return false;
-    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z);
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined);
     // Out on the far side from the player.
     const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
     const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
@@ -418,7 +440,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -548,6 +570,7 @@ async function main(): Promise<void> {
     animals.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
+    leaves.update(dt, (x, y) => terrain.heightAt(x, y));
     fences.update(dt, mapX, mapY);
     interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).

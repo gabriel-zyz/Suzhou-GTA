@@ -11,9 +11,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
+import { SIGN, STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { separateCarriageways } from './lib/carriageways.mjs';
+import { applyRoadProfiles, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
@@ -458,6 +459,11 @@ for (let pass = 0; pass < 4; pass++) {
   if (kept.length === before) break;
 }
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water)`);
+// Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
+// the carriageways are pushed apart, since what divides them decides how close they come.
+const profiled = locateProfiles(kept, names, log);
+const roadProfiles = applyRoadProfiles(kept, profiled);
+log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway ways laid out`);
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
 log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept))}`);
 
@@ -484,12 +490,64 @@ for (const r of kept) {
 }
 log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
 
+// ---------- 人民桥: a slab bridge with covered walkways (廊桥) ----------
+// Where 人民路 crosses the moat at 南门 it is a modern flat bridge, not a stone
+// hump, and along each side, past the non-motor lane, runs a covered walkway:
+// red pillars under a grey-tiled roof, with pavilions along it (see
+// src/world/corridors.ts). Each walkway is a footway on its own slab beside
+// the carriageway's (fb: flat bridge, cv: covered).
+{
+  const CORRIDOR = 4.2, GAP = 0.45, EXTEND = 7;
+  const near = waterPolys.filter((w) => w.p.some((v, i) => i % 2 === 1 && v < -1100)).map((w) => ({ p: unflat(w.p), hl: (w.hl ?? []).map(unflat) }));
+  const wet = (x, y) => near.some((w) => pointInRing([x, y], w.p) && !w.hl.some((h) => pointInRing([x, y], h)));
+  // Each carriageway's crossing: its points in travel order and the wet stretch [s0, s1] along them.
+  const crossings = [];
+  for (const r of kept) {
+    if (!r.b || !r.o || nameOf(r.n) !== '人民路') continue;
+    const pts = unflat(r.p);
+    if (r.o < 0) pts.reverse();
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const at = (t) => {
+      let i = 0;
+      while (i < pts.length - 2 && cum[i + 1] < t) i++;
+      const f = Math.min(1, Math.max(0, (t - cum[i]) / (cum[i + 1] - cum[i] || 1)));
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+    };
+    let s0 = Infinity, s1 = -Infinity;
+    for (let t = 0; t <= cum[cum.length - 1]; t += 1) if (wet(...at(t))) { s0 = Math.min(s0, t); s1 = Math.max(s1, t); }
+    if (s1 - s0 >= 30) crossings.push({ r, at, s0, s1, total: cum[cum.length - 1], y: at((s0 + s1) / 2)[1] });
+  }
+  // The southern moat: the crossing furthest south, both carriageways.
+  const south = Math.min(...crossings.map((c) => c.y));
+  let n = names.indexOf('人民桥');
+  if (n < 0) { n = names.length; names.push('人民桥'); }
+  let walkways = 0;
+  for (const c of crossings) {
+    if (c.y > south + 30) continue;
+    c.r.fb = 1;
+    // The walkway's line: the crossing and a little more, off to the right of travel (the outside).
+    const off = c.r.w / 2 + GAP + CORRIDOR / 2;
+    const from = Math.max(0, c.s0 - EXTEND), to = Math.min(c.total, c.s1 + EXTEND);
+    const line = [];
+    for (let t = from; t <= to + 0.01; t += Math.min(6, to - from)) {
+      const [x0, y0] = c.at(t - 0.5), [x1, y1] = c.at(t + 0.5), [x, y] = c.at(t);
+      const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+      line.push(r1(x + ((y1 - y0) / l) * off), r1(y - ((x1 - x0) / l) * off));
+    }
+    kept.push({ k: 4, w: CORRIDOR, p: line, n, b: 1, cv: 1 });
+    walkways++;
+  }
+  log(`[mini] 人民桥: ${walkways} covered walkways beside ${crossings.filter((c) => c.r.fb).length} carriageway slabs`);
+}
+
 // Iron railings split the non-motor lane off the kerb side of the main roads'
 // carriageways (f: its width). Not on bridges or down in the 乐桥 dip.
-const FENCED = new Set(['人民路', '干将东路', '干将西路', '竹辉路']);
+// (人民路 has its own sections, set above.)
+const FENCED = new Set(['干将东路', '干将西路', '竹辉路']);
 let fenced = 0;
 for (const r of kept) {
-  if (!FENCED.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 1 || r.w < 8.4) continue;
+  if (!FENCED.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 1 || r.w < 8.4 || r.m) continue;
   r.f = r.w >= 9.9 ? 2.6 : 2.3;
   fenced++;
 }
@@ -970,6 +1028,25 @@ const boxRing = (cx, cy, ang, hl, hw) => {
 for (const b of outBuildings) occ.fill([b.p], 1, 0.8);
 for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.8);
 
+// The profiled streets (人民路) get the frontages they really have, section by
+// section: malls, office blocks, white walk-ups, 仿古 rows, temple walls. They go
+// in before the real buildings and houses, which fill in round them.
+let frontage;
+{
+  const bodies = new Raster(bounds, 0.5);
+  for (const b of outBuildings) bodies.fill([b.p], 1, 0.2);
+  for (const [cx, cy, ang, hl, hw] of outHouses) bodies.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.2);
+  for (const r of kept) bodies.strokeLine(r.p, r.w / 2 + 0.5);
+  frontage = layFrontages(profiled, kept, names, {
+    occ, boxRing, hash01, inTown: inTownNew, STYLE,
+    poi: (name) => pois.find((p) => nameOf(p.n) === name) ?? null,
+    wallClear: (ring) => !bodies.hits([ring]),
+  });
+  for (const b of frontage.buildings) outBuildings.push(b);
+  log(`[mini] profiled frontages: ${frontage.buildings.length} buildings, ${frontage.walls.length / 5} wall pieces (m: ${JSON.stringify(frontage.stats)}), malls ${frontage.malls.map((m) => m.name).join(' ')}`);
+}
+
+
 fabric.sort((a, b) => b.prio - a.prio);
 const GAP = 0.8;
 let keptOsm = 0, keptHouses = 0;
@@ -1008,7 +1085,7 @@ const vertexUse = new Map();
 for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); vertexUse.set(k, (vertexUse.get(k) ?? 0) + 1); }
 let rowHouses = 0, rowSeed = 0;
 for (const r of kept) {
-  if (r.u || r.b || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
+  if (r.u || r.b || r.m || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
   // Pavement between the kerb and the shopfronts.
   const setback = r.k <= 1 ? 2.0 : 1.6;
   for (const side of [1, -1]) {
@@ -1219,7 +1296,8 @@ const segHit = (ax, ay, bx, by, cx, cy, dx, dy) => {
 };
 const drivable = kept.filter((r) => r.k <= 3);
 const wallPts = new BoxGrid(10);
-const gardenWalls = [];
+// The profiled streets' walled compounds (苏州中学) come first.
+const gardenWalls = [...frontage.gateWalls];
 const gardenGates = [];
 const WALL_STEP = 0.5;
 for (const G of gardens) {
@@ -1407,7 +1485,7 @@ const ccw = (p) => {
 };
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
-  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, out: b };
+  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b };
 });
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
   id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw],
@@ -1471,6 +1549,20 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   street.trees = street.trees.filter((_, i, arr) => !onRock(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = offWalls(street.lamps, 3);
   street.vehicles = offWalls(street.vehicles, 5);
+  // Along the planted belts the trees and lamps stand in the belt (planted by the game, greenBelts.ts),
+  // not on the pavement; some stretches have none at all.
+  const pave = new Raster(bounds, 0.5), carriage = new Raster(bounds, 0.5);
+  for (const r of roadProfiles.bare) { pave.strokeLine(r.p, r.w / 2 + 4.5); carriage.strokeLine(r.p, r.w / 2 - 0.3); }
+  // (Potted plants by the shop doors stay.)
+  const offPavement = (arr, stride) => {
+    const out = [];
+    for (let i = 0; i + stride - 1 < arr.length; i += stride) {
+      if (!pave.get(arr[i], arr[i + 1]) || carriage.get(arr[i], arr[i + 1]) || (stride === TREE_STRIDE && arr[i + 3] === TREE.POT)) out.push(...arr.slice(i, i + stride));
+    }
+    return out;
+  };
+  street.trees = offPavement(street.trees, TREE_STRIDE);
+  street.lamps = offPavement(street.lamps, 3);
 }
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
 
@@ -1519,6 +1611,24 @@ if (station) {
     street.signs.push(r1(cx - (ux * width) / 2), r1(cy - (uy * width) / 2), r1(cx + (ux * width) / 2), r1(cy + (uy * width) / 2), Math.min(station.h - height - 2, 12), height, 3, t);
     log(`[mini] station sign on a ${len.toFixed(0)} m wall`);
   }
+}
+
+// The malls' names in big letters high on the side facing the street, as the
+// real ones have them (太滑商城's in steel, the next in red, and so on).
+{
+  const MALL_SIGN = [SIGN.STEEL, SIGN.RED_LETTERS, SIGN.STEEL, SIGN.RED];
+  frontage.malls.forEach(({ building: b, name }, i) => {
+    // boxRing's third edge, from (hl, hw) to (-hl, hw), faces the street.
+    const [ax, ay, bx, by] = [b.p[4], b.p[5], b.p[6], b.p[7]];
+    const len = Math.hypot(bx - ax, by - ay);
+    const ux = (bx - ax) / len, uy = (by - ay) / len, nx = uy, ny = -ux;
+    const height = Math.min(4.2, (len - 2) / (name.length * 1.05)), width = Math.min(len - 2, name.length * height * 1.05);
+    if (width < 4 || height < 1.6) return;
+    const cx = (ax + bx) / 2 + nx * 0.3, cy = (ay + by) / 2 + ny * 0.3;
+    let t = street.signTexts.indexOf(name);
+    if (t < 0) { t = street.signTexts.length; street.signTexts.push(name); }
+    street.signs.push(r1(cx - (ux * width) / 2), r1(cy - (uy * width) / 2), r1(cx + (ux * width) / 2), r1(cy + (uy * width) / 2), r1(b.h - height - 1.2), height, MALL_SIGN[i % MALL_SIGN.length], t);
+  });
 }
 
 // ---------- courtyard walls and trees ----------
@@ -1580,6 +1690,7 @@ let yardTrees = 0;
   // Street furniture standing in a new wall moves out of the way (is dropped).
   const wallLine = new Raster(bounds, 0.5);
   for (let i = 0; i + 3 < yardWalls.length; i += 4) wallLine.strokeLine(yardWalls.slice(i, i + 4), 0.45);
+  for (let i = 0; i + 4 < frontage.walls.length; i += 5) wallLine.strokeLine(frontage.walls.slice(i, i + 4), 0.5);
   const clear = (arr, stride) => { const out = []; for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!wallLine.get(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride)); return out; };
   street.trees = clear(street.trees, TREE_STRIDE);
   street.vehicles = clear(street.vehicles, 5);
@@ -1672,6 +1783,8 @@ const world = {
   gardenWalls,
   gardenGates,
   yardWalls,
+  streetWalls: frontage.walls,
+  compoundGates: frontage.gates,
   rockeries,
 };
 const json = JSON.stringify(world);

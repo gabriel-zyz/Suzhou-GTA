@@ -11,13 +11,13 @@ export type Sleeve = 'long' | 'short' | 'none' | 'wide';
 export type Hold =
   | 'phone' | 'selfie' | 'fan' | 'umbrella' | 'basket' | 'briefcase' | 'handbag' | 'shopping' | 'cane' | 'coffee' | 'tea'
   | 'tanghulu' | 'flowers' | 'broom' | 'parcel' | 'rod' | 'foldfan' | 'flag' | 'birdcage' | 'clutch' | 'ball' | 'behind'
-  | 'beer' | 'melon' | 'leash' | 'clap';
+  | 'beer' | 'melon' | 'leash' | 'clap' | 'takeout';
 
 export const HOLD_PROP: Record<Hold, PropKind | null> = {
   phone: 'phone', selfie: 'phone', fan: 'fan', umbrella: 'umbrella', basket: 'basket', briefcase: 'briefcase', handbag: 'handbag',
   shopping: 'shopping', cane: 'cane', coffee: 'coffee', tea: 'tea', tanghulu: 'tanghulu', flowers: 'flowers', broom: 'broom',
   parcel: 'parcel', rod: 'rod', foldfan: 'foldfan', flag: 'flag', birdcage: 'birdcage', clutch: 'clutch', ball: 'ball', behind: null,
-  beer: 'beer', melon: 'melon', leash: null, clap: null,
+  beer: 'beer', melon: 'melon', leash: null, clap: null, takeout: 'takeout',
 };
 
 type TopPattern =
@@ -91,8 +91,10 @@ export interface Character {
   tints?: Partial<Record<PropKind, string>>;
   /** How often each role picks this person (default: walking, 1). */
   roles?: Partial<Record<Role, number>>;
-  /** Walks unsteadily (drunk), or backwards for exercise. */
-  gait?: 'drunk' | 'backward';
+  /** Walks unsteadily (drunk), backwards for exercise, or runs everywhere (late with an order). */
+  gait?: 'drunk' | 'backward' | 'run';
+  /** Colour of the insulated delivery box (外卖箱) on the back of their scooter, when riding. */
+  box?: string;
   /** Dances with both hands off the handlebars when riding. */
   dance?: boolean;
   /** Out with a dog on a lead (the left hand). */
@@ -117,9 +119,11 @@ export const PEOPLE: Character[] = [
   { id: 'grandpa', name: '摇蒲扇的大爷', sex: 'm', age: 'old', scale: 0.95, build: 'thin', skin: SKIN.tan, hair: 'bald', hairColor: HAIR.grey, face: { wrinkles: true },
     top: { p: 'tank', c: '#eeebe2' }, sleeve: 'none', sleeveColor: SKIN.tan, bottom: 'shorts', bottomColor: GREY, shoe: 'cloth', shoeColor: '#1e1e1e', hold: 'fan', tints: { fan: '#d8c08a' }, roles: { walk: 2 } },
   { id: 'riderY', name: '外卖骑手', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.warm, hair: 'short', hairColor: HAIR.black, hat: 'helmet', hatColor: '#e2b224', face: { stubble: true },
-    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: BLACK, shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'phone', roles: { walk: 1.2, rider: 8 } },
+    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: BLACK, shoe: 'sneaker', shoeColor: '#2a2b2e',
+    hold: 'takeout', tints: { takeout: '#f0c22e' }, gait: 'run', box: '#f2c230', roles: { walk: 1.2, rider: 8 } },
   { id: 'riderB', name: '外卖骑手（蓝）', sex: 'm', age: 'young', scale: 1.02, skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'helmet', hatColor: '#2f78c8',
-    top: { p: 'rider', c: '#2f78c8' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#2f78c8' }, bottom: 'pants', bottomColor: NAVY, shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'phone', roles: { walk: 1, rider: 6 } },
+    top: { p: 'rider', c: '#2f78c8' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#2f78c8' }, bottom: 'pants', bottomColor: NAVY, shoe: 'sneaker', shoeColor: '#2a2b2e',
+    hold: 'takeout', tints: { takeout: '#3d86d6' }, gait: 'run', box: '#2f78c8', roles: { walk: 1, rider: 6 } },
   { id: 'hanfuGirl', name: '汉服游客', sex: 'f', age: 'young', scale: 0.94, skin: SKIN.fair, hair: 'bun', hairColor: HAIR.black, face: { lips: '#b23b3f', blush: true, liner: true },
     top: { p: 'hanfu', c: '#ece7dc', c2: '#7d9bab', c3: '#a84e5a' }, sleeve: 'wide', sleeveColor: '#ffffff', sleeveFabric: { k: 'cuff', c: '#ece7dc', c2: '#7d9bab' },
     bottom: 'longskirt', bottomColor: '#ffffff', bottomFabric: { k: 'hanfuSkirt', c: '#7d9bab', c2: '#a84e5a' }, shoe: 'cloth', shoeColor: '#efe9e0', hold: 'umbrella', tints: { umbrella: '#b5463a' }, roles: { walk: 1.2 } },
@@ -246,7 +250,7 @@ export const PEOPLE: Character[] = [
   { id: 'elderCouple', name: '散步的老太太', sex: 'f', age: 'old', scale: 0.9, skin: SKIN.light, hair: 'bob', hairColor: HAIR.grey, face: { wrinkles: true, lips: '#a5646a' },
     top: { p: 'floral', c: '#3f5872', c2: '#dfe6ee', c3: '#c9a24a' }, sleeve: 'short', sleeveColor: '#ffffff', sleeveFabric: { k: 'floral', c: '#3f5872', c2: '#dfe6ee' }, bottom: 'pants', bottomColor: '#3a3a3e', shoe: 'cloth', shoeColor: '#1e1e1e', hold: 'handbag', tints: { handbag: '#4a3a30' }, roles: { walk: 1.2 } },
   { id: 'deliveryWalker', name: '送餐小哥（步行）', sex: 'm', age: 'young', scale: 0.99, skin: SKIN.tan, hair: 'short', hairColor: HAIR.black,
-    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: '#2a2b2e', shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'shopping', tints: { shopping: '#e2b224' }, roles: { walk: 1 } },
+    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: '#2a2b2e', shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'takeout', tints: { takeout: '#f0c22e' }, gait: 'run', roles: { walk: 1 } },
   { id: 'teenGirl', name: '扎双马尾的女生', sex: 'f', age: 'young', scale: 0.92, skin: SKIN.fair, hair: 'pigtails', hairColor: HAIR.black, face: { lips: '#d0606c', blush: true },
     top: { p: 'hoodie', c: '#f1d4dc', c2: '#9a5a6a', text: '♡' }, sleeve: 'long', sleeveColor: '#f1d4dc', bottom: 'skirt', bottomColor: '#ffffff', bottomFabric: { k: 'pleat' }, legColor: '#efe8e0', shoe: 'sneaker', shoeColor: '#f2f2f0', hold: 'tanghulu', props: ['satchel'], tints: { satchel: '#f2f2f0' }, roles: { walk: 1.2 } },
   { id: 'middleMan', name: '夹着手包的中年人', sex: 'm', age: 'adult', scale: 0.99, skin: SKIN.mid, hair: 'sidepart', hairColor: HAIR.dark, props: ['glasses'],
@@ -263,7 +267,7 @@ export const PEOPLE: Character[] = [
   { id: 'drunk', name: '醉醺醺的上班族', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.warm, hair: 'sidepart', hairColor: HAIR.black, hat: 'headband', hatColor: '#8e2a33', face: { flush: true, stubble: true },
     top: { p: 'shirt', c: '#eef0f2' }, sleeve: 'long', sleeveColor: '#eef0f2', bottom: 'pants', bottomColor: '#3a3d44', shoe: 'leather', shoeColor: '#1b1b1d', hold: 'beer', gait: 'drunk', roles: { walk: 0.7 } },
   { id: 'dancer', name: '在电动车上跳舞的外卖小哥', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.warm, hair: 'short', hairColor: HAIR.black, hat: 'helmet', hatColor: '#e2b224',
-    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: BLACK, shoe: 'sneaker', shoeColor: '#2a2b2e', props: ['sunglasses'], dance: true, roles: { walk: 0, rider: 1.6 } },
+    top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: BLACK, shoe: 'sneaker', shoeColor: '#2a2b2e', props: ['sunglasses'], dance: true, box: '#f2c230', roles: { walk: 0, rider: 1.6 } },
   { id: 'suitShorts', name: '西装配大裤衩', sex: 'm', age: 'adult', scale: 1.01, skin: SKIN.light, hair: 'slick', hairColor: HAIR.black,
     top: { p: 'suit', c: '#33363c', c2: '#8e2a33' }, sleeve: 'long', sleeveColor: '#33363c', bottom: 'shorts', bottomColor: '#33363c', legFabric: { k: 'hairy' }, shoe: 'sandal', shoeColor: '#1f1f1f', hold: 'briefcase', props: ['sunglasses'], roles: { walk: 0.6 } },
   { id: 'longJohns', name: '穿秋衣秋裤出门的大爷', sex: 'm', age: 'old', scale: 0.95, build: 'thin', skin: SKIN.mid, hair: 'bald', hairColor: HAIR.grey, face: { wrinkles: true },

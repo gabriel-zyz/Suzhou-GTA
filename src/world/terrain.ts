@@ -49,6 +49,18 @@ const MAX_CULVERT = 30;
 /** Narrowest minor road cars drive on (as in traffic.ts). */
 const CAR_ROAD_WIDTH = 4.5;
 
+/** Spans [from, to, from, to, ...] with [a, b] taken out. */
+function subtractSpan(list: number[], a: number, b: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < list.length; i += 2) {
+    const f = list[i], t = list[i + 1];
+    if (t <= a || f >= b) { out.push(f, t); continue; }
+    if (f < a) out.push(f, a);
+    if (t > b) out.push(b, t);
+  }
+  return out;
+}
+
 function inFlatRing(x: number, y: number, p: number[]): boolean {
   let inside = false;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
@@ -954,7 +966,7 @@ export class Terrain {
         if (street) pts = pts.concat(head(street.pts, EXTEND).slice(2));
         pts = reversed(pts);
       }
-      this.addCrossings(polyline(pts), r.w / 2, r.k, true);
+      this.addCrossings(polyline(pts), r.w / 2, r.k, true, r.fb === 1);
       if (this.cuts.length) this.addOverpasses(polyline(pts), r.w / 2, r.k);
     });
     // Untagged roads across water: flat culverts at street level.
@@ -963,6 +975,62 @@ export class Terrain {
       this.addCrossings(polyline(r.p), r.w / 2, r.k, false);
     });
     this.openJoins();
+    this.clearRoadways(roads);
+  }
+
+  /**
+   * A parapet never stands in another roadway. Where a dual carriageway's
+   * two decks run close side by side, or the carriageways overlap at a jog
+   * (人民路 over the creek by 南门), each deck's inner parapet would block
+   * the other carriageway: it opens wherever it comes within a road's width
+   * of another street at the same level.
+   */
+  private clearRoadways(roads: WorldData['roads']): void {
+    const grid = new SegmentGrid(20);
+    roads.forEach((r, i) => {
+      // Not the viaducts above or the underpass cuttings below: their parapets keep people from falling.
+      if (this.elevated.has(i) || r.u || r.k > RoadClass.Minor) return;
+      for (let j = 0; j + 3 < r.p.length; j += 2) grid.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
+    });
+    const p = [0, 0, 0, 0];
+    const own = new Set<number>(), into = new Set<number>();
+    const dist = (x: number, y: number, s: number[], i: number) => {
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1) : 0;
+      return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+    };
+    for (const d of this.decks) {
+      d.rails.forEach((spans, side) => {
+        if (!spans.length) return;
+        const lat = side === 0 ? d.hw : -d.hw;
+        const blocked: number[] = [];
+        const STEP_S = 0.4;
+        for (let s = 0; s <= d.line.length; s += STEP_S) {
+          sampleAt(d.line, s, p);
+          const cx = p[0], cy = p[1];
+          const x = cx - p[3] * lat, y = cy + p[2] * lat;
+          own.clear();
+          into.clear();
+          grid.forEachNear(x - 8, y - 8, x + 8, y + 8, (i, seg) => {
+            const ri = seg[i + 4], r = roads[ri];
+            // The deck's own street runs under its centre.
+            if (dist(cx, cy, seg, i) < Math.min(1, r.w / 2)) own.add(ri);
+            if (dist(x, y, seg, i) < r.w / 2 + 0.25) into.add(ri);
+          });
+          let hit = false;
+          for (const ri of into) if (!own.has(ri)) hit = true;
+          if (!hit) continue;
+          const a = s - STEP_S / 2, b = s + STEP_S / 2;
+          if (blocked.length && a - blocked[blocked.length - 1] < 0.01) blocked[blocked.length - 1] = b;
+          else blocked.push(a, b);
+        }
+        let out = spans;
+        for (let i = 0; i < blocked.length; i += 2) out = subtractSpan(out, blocked[i] - 0.3, blocked[i + 1] + 0.3);
+        // Leftover stubs a step long only get in the way.
+        d.rails[side] = out.filter((_, i, all) => all[i | 1] - all[i & ~1] >= 1.2);
+      });
+    }
   }
 
   /**
@@ -994,16 +1062,7 @@ export class Terrain {
       }
       return best;
     };
-    const subtract = (list: number[], a: number, b: number) => {
-      const out: number[] = [];
-      for (let i = 0; i + 1 < list.length; i += 2) {
-        const f = list[i], t = list[i + 1];
-        if (t <= a || f >= b) { out.push(f, t); continue; }
-        if (f < a) out.push(f, a);
-        if (t > b) out.push(b, t);
-      }
-      return out;
-    };
+    const subtract = subtractSpan;
     this.decks.forEach((b, bi) => {
       for (const atStart of [true, false]) {
         const sb = (s: number) => (atStart ? s : b.line.length - s);
@@ -1070,8 +1129,8 @@ export class Terrain {
     }
   }
 
-  /** Finds where a road centreline crosses water and adds a deck for each crossing. */
-  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean): void {
+  /** Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump). */
+  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false): void {
     hw = Math.max(hw, 1.2);
     const center = this.wetIntervals(line, 0, 0.5);
     if (!center.length) return;
@@ -1104,7 +1163,7 @@ export class Terrain {
       // 干将路 and 人民路 do; the stone humps are for lanes only people and e-bikes use (平江路),
       // and for the bridges out of town over the moat.
       let arched = false;
-      if (bridge && crossing && span <= MAX_ARCH_SPAN) {
+      if (bridge && crossing && span <= MAX_ARCH_SPAN && !flat) {
         const drivable = k <= RoadClass.Minor && hw * 2 >= CAR_ROAD_WIDTH;
         const ends = [sampleAt(line, Math.max(0, s0 - 3), [0, 0, 0, 0]), sampleAt(line, Math.min(line.length, s1 + 3), [0, 0, 0, 0])];
         const inTown = !this.townRing || ends.every((e) => inFlatRing(e[0], e[1], this.townRing!));

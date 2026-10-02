@@ -232,7 +232,8 @@ function nameAtlas(names: { name: string; sub: string }[], anisotropy: number): 
 }
 
 /** The bus stops in world.busStops, as a few merged meshes. */
-export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: number): THREE.Group {
+/** `island`: whether a stop stands on an island in a planted belt, with buses close by on both sides: its eaves overhang less. */
+export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: number, island: (x: number, y: number) => boolean = () => false): THREE.Group {
   const group = new THREE.Group();
   group.name = 'busStops';
   const data = world.busStops ?? [];
@@ -255,11 +256,12 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   const base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4(), r = new THREE.Matrix4();
   const up = new THREE.Vector3(0, 1, 0);
   const at = (x: number, y: number, z: number) => m.copy(base).multiply(t.makeTranslation(x, y, z));
-  const pitch = Math.atan2(RIDGE - EAVE, D / 2 + 0.45);
-  const slope = Math.hypot(RIDGE - EAVE, D / 2 + 0.45) + 0.05;
+  const roof = (over: number) => ({ pitch: Math.atan2(RIDGE - EAVE, D / 2 + over), slope: Math.hypot(RIDGE - EAVE, D / 2 + over) + 0.05 });
   for (let i = 0; i < count; i++) {
     const [x, y, face] = data.slice(i * S, i * S + 3);
     const z = terrain.heightAt(x, y, 0);
+    const over = island(x, y) ? 0.12 : 0.45;
+    const { pitch, slope } = roof(over);
     // Local frame: +z toward the road (face), x along the kerb, y up. Map y is scene -z.
     base.makeRotationAxis(up, Math.PI / 2 + face).setPosition(x, z, -y);
     for (const px of [-L / 2 + 0.25, L / 2 - 0.25]) for (const pz of [-D / 2 + 0.12, D / 2 - 0.12]) solid.add(box(0.15, EAVE, 0.15), at(px, EAVE / 2, pz), POST);
@@ -268,7 +270,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     for (const px of [-L / 2 + 0.25, L / 2 - 0.25]) solid.add(box(0.12, 0.18, D - 0.2), at(px, EAVE - 0.12, 0), BEAM);
     // Two tiled slopes meeting at the ridge, overhanging all round.
     for (const s of [1, -1]) {
-      const mm = at(0, (EAVE + RIDGE) / 2 + 0.03, (s * (D / 2 + 0.45)) / 2).multiply(r.makeRotationX(s * pitch)).clone();
+      const mm = at(0, (EAVE + RIDGE) / 2 + 0.03, (s * (D / 2 + over)) / 2).multiply(r.makeRotationX(s * pitch)).clone();
       solid.add(box(L + 1.0, 0.09, slope), mm, TILE);
       // Tile courses: thin ribs down the slope.
       for (let k = -9; k <= 9; k++) solid.add(box(0.05, 0.06, slope), m.copy(mm).multiply(t.makeTranslation(k * 0.4, 0.07, 0)), RIDGE_C);

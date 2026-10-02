@@ -354,6 +354,26 @@ function busCoarse(): THREE.BufferGeometry {
   return merge(parts);
 }
 
+let boxGeometry: THREE.BufferGeometry | null = null;
+
+/**
+ * The insulated delivery box (外卖箱) strapped to a rider's rear rack, in the
+ * scooter's own frame (see ebikeGeometry): the painted shell takes the
+ * platform's colour; dark lid seam, reflective strips and the bungee cords.
+ */
+export function deliveryBoxGeometry(): THREE.BufferGeometry {
+  boxGeometry ??= merge([
+    box(0.46, 0.4, 0.44, BODY, 0, 1.12, -0.8),
+    box(0.47, 0.03, 0.45, '#2b2d30', 0, 1.27, -0.8),
+    box(0.32, 0.05, 0.006, '#f1f2ee', 0, 1.02, -1.024),
+    ...mirrored((s) => [
+      box(0.006, 0.05, 0.3, '#f1f2ee', s * 0.233, 1.02, -0.8),
+      beam([s * 0.12, 0.9, -0.6], [s * 0.12, 1.33, -0.62], 0.012, 0.012, DARK),
+    ]),
+  ]);
+  return boxGeometry;
+}
+
 let cache: Record<VehicleType, THREE.BufferGeometry> | null = null;
 let coarse: Record<VehicleType, THREE.BufferGeometry> | null = null;
 

@@ -191,6 +191,96 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
   }
 }
 
+/** Height of a temple wall along a street. */
+export const STREET_WALL_HEIGHT = 3.8;
+/** Temple wall colours, by WorldData.streetWalls' color: 文庙's ochre red, a temple's yellow. */
+const TEMPLE_WALL = [new THREE.Color('#c27a5a'), new THREE.Color('#e3b54e')];
+const PLINTH = new THREE.Color('#6d6a64');
+
+/**
+ * Temple walls along the street fronts (文庙's ochre red, 报恩寺's yellow):
+ * taller than a yard wall, on a grey stone plinth, under the same grey-tiled coping.
+ */
+export function addStreetWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  const sw = world.streetWalls ?? [];
+  const H = STREET_WALL_HEIGHT, t = THICK / 2, base = 0.55;
+  for (let i = 0; i + 4 < sw.length; i += 5) {
+    const [ax, ay, bx, by, color] = sw.slice(i, i + 5);
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 0.3) continue;
+    const f: Frame = { ox: ax, oy: ay, ux: (bx - ax) / len, uy: (by - ay) / len };
+    const b = chunkAt(ax, ay);
+    const tint = TEMPLE_WALL[color] ?? TEMPLE_WALL[0];
+    const seed = 5 + (i % 7);
+    for (const s of [1, -1]) {
+      const w = s * (t + 0.01);
+      b.quad(P(f, 0, w, base), P(f, len, w, base), P(f, len, w, H), P(f, 0, w, H), tint, normal(f, 0, s), plaster(0, len, base, H, seed));
+      b.quad(P(f, 0, w + s * 0.04, -0.05), P(f, len, w + s * 0.04, -0.05), P(f, len, w + s * 0.04, base), P(f, 0, w + s * 0.04, base), PLINTH, normal(f, 0, s));
+    }
+    // Ends (hidden where the next piece carries on).
+    for (const [u, s] of [[0, -1], [len, 1]] as const) b.quad(P(f, u, -t, -0.05), P(f, u, t, -0.05), P(f, u, t, H), P(f, u, -t, H), tint, normal(f, s, 0), plaster(0, THICK, -0.05, H, seed));
+    coping(b, f, -0.02, len + 0.02, H);
+  }
+}
+
+/** A compound gate: the main piers' height and width, the side doors' width and their outer posts' width. */
+export const COMPOUND_GATE = { pier: 3.3, pierW: 0.9, door: 1.4, post: 0.5 };
+const IRON = new THREE.Color('#25272a');
+
+function compoundGatesOf(world: WorldData): { f: Frame; width: number; name: string }[] {
+  const g = world.compoundGates ?? [];
+  const out: { f: Frame; width: number; name: string }[] = [];
+  for (let i = 0; i + 4 < g.length; i += 5) {
+    const [x, y, ang, width, n] = g.slice(i, i + 5);
+    out.push({ f: { ox: x, oy: y, ux: Math.cos(ang), uy: Math.sin(ang) }, width, name: world.names[n] ?? '' });
+  }
+  return out;
+}
+
+/** A low hipped cap of tiles on a pier (centred on u, half size `half`), its corners turned up. */
+function capRoof(b: MeshBuilder, f: Frame, u: number, half: number, eave: number): void {
+  const hd = half + 0.22, rise = 0.42, top = eave + rise;
+  for (const s of [1, -1]) {
+    b.tri(P(f, u - hd, s * hd, eave), P(f, u + hd, s * hd, eave), P(f, u, 0, top), TILE, normal(f, 0, s).add(UP), { kind: Facade.Roof, seed: 5, uv: [[0, 0], [(2 * hd) / ROOF_BAY, 0], [hd / ROOF_BAY, 0.6]] });
+    b.tri(P(f, u + s * hd, s * hd, eave), P(f, u + s * hd, -s * hd, eave), P(f, u, 0, top), TILE, normal(f, s, 0).add(UP), { kind: Facade.Roof, seed: 5, uv: [[0, 0], [(2 * hd) / ROOF_BAY, 0], [hd / ROOF_BAY, 0.6]] });
+    for (const t of [1, -1]) b.tri(P(f, u + s * hd, t * hd, eave), P(f, u + s * (hd + 0.2), t * (hd + 0.2), eave + 0.22), P(f, u + s * (hd - 0.25), t * hd, eave + 0.03), RIDGE, UP);
+  }
+  box(b, f, u - 0.06, u + 0.06, -0.06, 0.06, top - 0.05, top + 0.14, RIDGE);
+}
+
+/**
+ * Gates of the walled compounds on the street fronts (苏州中学): two
+ * whitewashed piers under little tiled caps either side of the drive, a
+ * door for people beside each with an outer post, and a sliding iron gate
+ * half drawn across. The walls are garden walls; the plaque is added by
+ * buildGardenDetails.
+ */
+export function addCompoundGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  const { pier, pierW, door, post } = COMPOUND_GATE;
+  for (const g of compoundGatesOf(world)) {
+    const b = chunkAt(g.f.ox, g.f.oy), f = g.f, half = g.width / 2;
+    const surf = (a0: number, a1: number, v0: number, v1: number) => plaster(a0, a1, v0, v1, 11);
+    for (const s of [-1, 1]) {
+      const p0 = s * half, p1 = s * (half + pierW);
+      box(b, f, Math.min(p0, p1), Math.max(p0, p1), -pierW / 2, pierW / 2, -0.05, pier, WHITE, surf);
+      box(b, f, Math.min(p0, p1) - 0.06, Math.max(p0, p1) + 0.06, -pierW / 2 - 0.06, pierW / 2 + 0.06, -0.05, 0.35, STONE);
+      capRoof(b, f, s * (half + pierW / 2), pierW / 2, pier);
+      const q0 = s * (half + pierW + door), q1 = s * (half + pierW + door + post);
+      box(b, f, Math.min(q0, q1), Math.max(q0, q1), -post / 2, post / 2, -0.05, pier - 0.5, WHITE, surf);
+      capRoof(b, f, s * (half + pierW + door + post / 2), post / 2, pier - 0.5);
+      // A plain lintel over each side door.
+      const d0 = s * (half + pierW), d1 = s * (half + pierW + door);
+      box(b, f, Math.min(d0, d1), Math.max(d0, d1), -0.2, 0.2, pier - 0.95, pier - 0.65, WHITE, surf);
+    }
+    // The sliding gate, drawn half across from one side: rails and close-set bars.
+    const g0 = -half, g1 = -half + g.width * 0.48;
+    for (const v of [0.12, 1.45]) box(b, f, g0, g1, -0.04, 0.04, v, v + 0.07, IRON);
+    for (let u = g0 + 0.08; u < g1; u += 0.16) box(b, f, u - 0.015, u + 0.015, -0.025, 0.025, 0.12, 1.62, IRON);
+    // A small guard post (门卫) window is left to the imagination; a stone sill across the drive.
+    box(b, f, -half, half, -0.3, 0.3, -0.05, 0.05, STONE);
+  }
+}
+
 export function addGardenWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
   const H = GARDEN_WALL_HEIGHT;
   forEachPiece(world, (f, len, seed, first, last) => {
@@ -404,6 +494,47 @@ export function buildGardenDetails(world: WorldData, anisotropy: number): THREE.
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = anisotropy;
     group.add(new THREE.Mesh(boards, new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 })));
+  }
+  // The compounds' name plaques: white boards on the piers, the name written down them.
+  const plaques = compoundGatesOf(world).filter((g) => g.name);
+  if (plaques.length) {
+    const CW = 128, CH = 512;
+    const c = document.createElement('canvas');
+    c.width = THREE.MathUtils.ceilPowerOfTwo(CW * plaques.length);
+    c.height = CH;
+    const g = c.getContext('2d')!;
+    plaques.forEach((p, i) => {
+      const x = i * CW;
+      g.fillStyle = '#f6f4ee';
+      g.fillRect(x, 0, CW, CH);
+      g.strokeStyle = '#cfc9bb';
+      g.lineWidth = 6;
+      g.strokeRect(x + 5, 5, CW - 10, CH - 10);
+      const chars = [...p.name];
+      const step = (CH - 40) / chars.length, size = Math.min(CW * 0.72, step * 0.9);
+      g.fillStyle = '#16130f';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = `700 ${size}px ${KAI}`;
+      chars.forEach((ch, k) => g.fillText(ch, x + CW / 2, 20 + step * (k + 0.5)));
+    });
+    pos.length = uv.length = nor.length = 0;
+    const { pier, pierW } = COMPOUND_GATE;
+    plaques.forEach((p, i) => {
+      // On the street face of the pier to the left as one faces the gate from the street.
+      const f = p.f, u = p.width / 2 + pierW / 2, w = pierW / 2 + 0.02, v0 = 0.65, v1 = pier - 0.35;
+      const rect: [number, number, number, number] = [(i * CW) / c.width, 0, ((i + 1) * CW) / c.width, 1];
+      quad([P(f, u + 0.27, w, v0), P(f, u - 0.27, w, v0), P(f, u - 0.27, w, v1), P(f, u + 0.27, w, v1)], normal(f, 0, 1), rect);
+    });
+    const boards = new THREE.BufferGeometry();
+    boards.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    boards.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    boards.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    boards.computeBoundingSphere();
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = anisotropy;
+    group.add(new THREE.Mesh(boards, new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 })));
   }
   return group;
 }

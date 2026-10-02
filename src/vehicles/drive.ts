@@ -47,6 +47,15 @@ export interface Collidable {
    * a vehicle of `type`; returns the share of speed kept.
    */
   strike?(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType): number;
+  /** It moves when hit (traffic): `strike` already traded momentum, so pushing clear of it costs no more speed. */
+  soft?: boolean;
+}
+
+/** Ground that can be driven over but drags and shakes the body: the hedges of the planted belts. */
+export interface Rough {
+  contains(x: number, y: number): boolean;
+  /** Called each frame (dt s long) the vehicle ploughs through at (x, y), ground height z, moving at (vx, vy). */
+  trample?(x: number, y: number, z: number, vx: number, vy: number, dt: number): void;
 }
 
 /** Arcade driving model for the vehicle the player is in. */
@@ -54,6 +63,8 @@ export class Driver {
   speed = 0;
   private steer = 0;
   lean = 0;
+  /** How hard the body is being shaken (0..1), driving through hedges. */
+  private shake = 0;
   readonly handling: Handling;
   private readonly circle = { x: 0, y: 0 };
 
@@ -63,6 +74,7 @@ export class Driver {
     private readonly fleet: Fleet,
     private readonly terrain: Terrain,
     private readonly others: Collidable[] = [],
+    private readonly rough: Rough | null = null,
   ) {
     this.handling = HANDLING[vehicle.type];
   }
@@ -102,30 +114,34 @@ export class Driver {
       const x0 = v.x, y0 = v.y;
       v.x += (fx * dist) / steps;
       v.y += (fy * dist) / steps;
-      let px = 0, py = 0;
+      let px = 0, py = 0, hx = 0, hy = 0;
       for (const off of h.circles) {
         const c = this.circle;
         c.x = v.x + fx * off;
         c.y = v.y + fy * off;
         const x0 = c.x, y0 = c.y;
         this.walls.resolveCircle(c, h.radius, v.z, true);
-        // Parked e-bikes go flying rather than stopping a car; parked cars still stop it.
+        // Parked e-bikes go flying, parked cars are shoved along, traffic too: what it hits takes
+        // a share of its momentum, and railings it can knock over don't stop it either.
         this.speed *= this.fleet.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed, v.type, v);
+        for (const o of this.others) if (o.strike) this.speed *= o.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed, v.type);
+        for (const o of this.others) if (!o.soft) o.resolveCircle(c, h.radius, v.z);
+        if (Math.abs(c.x - x0) > Math.abs(hx)) hx = c.x - x0;
+        if (Math.abs(c.y - y0) > Math.abs(hy)) hy = c.y - y0;
+        // Then clear of the vehicles it just traded momentum with.
         this.fleet.resolveCircle(c, h.radius, v, v.z);
-        for (const o of this.others) {
-          // Ploughs through what it can knock over (e-bikes, railings) rather than stopping against it.
-          if (o.strike) this.speed *= o.strike(c, h.radius, v.z, fx * this.speed, fy * this.speed, v.type);
-          o.resolveCircle(c, h.radius, v.z);
-        }
+        for (const o of this.others) if (o.soft) o.resolveCircle(c, h.radius, v.z);
         if (Math.abs(c.x - x0) > Math.abs(px)) px = c.x - x0;
         if (Math.abs(c.y - y0) > Math.abs(py)) py = c.y - y0;
       }
-      const push = Math.hypot(px, py);
-      if (push > 1e-3) {
+      if (Math.hypot(px, py) > 1e-3) {
         v.x += px;
         v.y += py;
-        // Scrub speed by how squarely we hit; bounce off head-on impacts.
-        const impact = -((fx * px + fy * py) / push) * Math.sign(this.speed || 1);
+      }
+      const push = Math.hypot(hx, hy);
+      if (push > 1e-3) {
+        // Scrub speed by how squarely we hit a wall; bounce off head-on impacts.
+        const impact = -((fx * hx + fy * hy) / push) * Math.sign(this.speed || 1);
         if (impact > 0) {
           if (impact > 0.8 && Math.abs(this.speed) > 6) this.speed *= -0.25;
           else this.speed *= 1 - 0.9 * impact;
@@ -140,9 +156,24 @@ export class Driver {
       }
     }
 
+    // Through a hedge: the shrubs drag at the body, more the faster it goes, and shake it about.
+    let rough = 0;
+    if (this.rough) {
+      const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
+      const ends = [h.circles[0], h.circles[h.circles.length - 1]];
+      for (const off of ends) if (this.rough.contains(v.x + fx * off, v.y + fy * off)) rough += 1 / ends.length;
+      if (rough > 0) {
+        const drag = (2 + 0.22 * Math.abs(this.speed)) * rough * (v.type === VehicleType.Bus ? 0.4 : 1) * dt;
+        this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
+        if (Math.abs(this.speed) > 1) this.rough.trample?.(v.x, v.y, v.z, fx * this.speed, fy * this.speed, dt);
+      }
+    }
+    this.shake += ((rough > 0 ? Math.min(1, Math.abs(this.speed) / 8) : 0) - this.shake) * Math.min(1, dt * 10);
+
     // Scooters lean into turns.
     const targetLean = v.type === VehicleType.Ebike ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, dt * 6);
-    this.fleet.sync(v, this.lean);
+    const jolt = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
+    this.fleet.sync(v, this.lean + jolt * 0.07, Math.abs(jolt) * 0.08);
   }
 }
