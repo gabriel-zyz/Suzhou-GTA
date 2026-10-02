@@ -23,6 +23,8 @@ import { Input } from './player/input';
 import { Player } from './player/player';
 import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
+import { Shops } from './world/shops';
+import { Interiors } from './world/interiors';
 import { Fleet, type Vehicle } from './vehicles/fleet';
 import { Driver } from './vehicles/drive';
 import { VehicleType } from './vehicles/models';
@@ -107,7 +109,9 @@ async function main(): Promise<void> {
   const terrain = new Terrain(world);
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
-  const walls = new WallCollider(world, terrain);
+  // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.
+  const shops = new Shops(world);
+  const walls = new WallCollider(world, terrain, shops);
   const roads = new RoadIndex(world, terrain.elevated);
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
@@ -119,9 +123,13 @@ async function main(): Promise<void> {
   // Traffic lights, and the zebra crossings through the medians at them.
   const signals = new Signals(graph, terrain);
   pavements.setGaps((x, y) => signals.onCrosswalk(x, y));
+  // Shop floors level with the pavement outside the door.
+  for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.2);
+  terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? null);
   const ground = buildGround(world, terrain.elevated);
   const canals = buildCanals(world, terrain);
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
+    shops,
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
       // Railings line the canals, not the garden ponds.
@@ -185,7 +193,9 @@ async function main(): Promise<void> {
   const fleet = new Fleet(world, terrain, (x, y, type) => type !== VehicleType.Car || !nearJunction(x, y, 22));
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
-  const figures = new FigureBatch(180);
+  const figures = new FigureBatch(320);
+  const interiors = new Interiors(shops, anisotropy);
+  scene.add(interiors.far, interiors.near);
   const markings = buildMarkings(graph, signals);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? []);
@@ -198,6 +208,7 @@ async function main(): Promise<void> {
   // Past the city fog, chunks would only be drawn in the horizon colour.
   const cull = new DistanceCull();
   cull.add(buildings, FOG_FAR + 200);
+  cull.add(interiors.far, FOG_FAR + 200);
   cull.add(buildingDetails, 220);
   // Trees in full near the camera, as stand-ins further out.
   cull.add(props.near, TREE_DETAIL_DISTANCE);
@@ -228,7 +239,7 @@ async function main(): Promise<void> {
   // Mirror image for the canals, without the busy small things and the street surface (unseen from below anyway).
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
     ground, markings, fleet.group, traffic.group, figures.group, signals.group, fences.group, canals.getObjectByName('water-mask')!,
-    buildingDetails, props.small,
+    buildingDetails, props.small, interiors.near, interiors.far,
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
@@ -239,10 +250,12 @@ async function main(): Promise<void> {
       fleet.resolveCircle(pos, radius, undefined, z);
       traffic.resolveCircle(pos, radius, false, z);
       fences.resolveCircle(pos, radius, z);
+      interiors.resolveCircle(pos, radius);
     },
   });
   scene.add(player.object);
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
+  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? null;
   const minimap = new Minimap(world, hud.minimapCanvas);
 
   // ---------- tour / teleport ----------
@@ -405,7 +418,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -519,7 +532,9 @@ async function main(): Promise<void> {
         const d = Math.hypot(poi.x - mapX, poi.y - mapY);
         if (d < best) { best = d; landmark = world.names[poi.n]; }
       }
-      hud.setLocation(street >= 0 ? world.names[street] : '', landmark);
+      // Inside a shop its name stands in for the landmark.
+      const shop = driver || riding ? null : interiors.shopAt(mapX, mapY);
+      hud.setLocation(street >= 0 ? world.names[street] : '', shop?.name ?? landmark);
     }
     minimap.draw(mapX, mapY, view.yaw, heading);
 
@@ -534,6 +549,7 @@ async function main(): Promise<void> {
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
     fences.update(dt, mapX, mapY);
+    interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
     if (player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);

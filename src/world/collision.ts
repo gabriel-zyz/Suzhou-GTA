@@ -2,6 +2,7 @@ import { BUS_STOP_STRIDE, ROCKERY_STRIDE, RoadClass, type WorldData } from './ty
 import { GARDEN_WALL_HEIGHT, MOON_PASS, YARD_WALL_HEIGHT, isMoonGate } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
+import { WALL_T, toMap, type Shop, type Shops } from './shops';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -35,16 +36,19 @@ export class WallCollider {
   /** Garden gates: stop vehicles (and traffic routing), let people through. */
   private readonly gates = new SegmentGrid(16);
 
-  constructor(world: WorldData, terrain: Terrain) {
-    for (const b of world.buildings) {
-      for (const ring of [b.p, ...(b.hl ?? [])]) {
+  /** `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. */
+  constructor(world: WorldData, terrain: Terrain, shops?: Shops) {
+    world.buildings.forEach((b, bi) => {
+      [b.p, ...(b.hl ?? [])].forEach((ring, ri) => {
         const n = ring.length / 2;
         for (let i = 0; i < n; i++) {
           const j = (i + 1) % n;
-          this.grid.add(ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1], b.h);
+          const list = ri === 0 ? shops?.onWall(bi, i) : undefined;
+          if (list) this.addShopfront(ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1], b.h, list);
+          else this.grid.add(ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1], b.h);
         }
-      }
-    }
+      });
+    });
     // Bus shelters: the back wall and the two ends (the front is open).
     const stops = world.busStops ?? [];
     for (let i = 0; i + BUS_STOP_STRIDE - 1 < stops.length; i += BUS_STOP_STRIDE) {
@@ -89,6 +93,38 @@ export class WallCollider {
       const j = (i + 1) % n;
       this.fence.add(r[i * 2], r[i * 2 + 1], r[j * 2], r[j * 2 + 1], 0);
     }
+  }
+
+  /**
+   * A shopfront wall: solid between the openings; each open shop's opening
+   * stops vehicles only, with its lintel overhead, and the walls of its room
+   * behind (as tall as the house, so the camera stays inside too).
+   */
+  private addShopfront(ax: number, ay: number, bx: number, by: number, h: number, list: Shop[]): void {
+    const len = Math.hypot(bx - ax, by - ay);
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    const at = (t: number): [number, number] => [ax + ux * t, ay + uy * t];
+    const solid = (t0: number, t1: number) => {
+      if (t1 - t0 > 0.01) this.grid.add(...at(t0), ...at(t1), h);
+    };
+    let t = 0;
+    for (const s of list) {
+      if (s.closed) continue;
+      const tc = (s.cx - ax) * ux + (s.cy - ay) * uy, a = tc + s.open0, b = tc + s.open1;
+      solid(t, a);
+      this.gates.add(...at(a), ...at(b), 3);
+      this.addRaised(...at(a), ...at(b), s.openTop, h);
+      t = b;
+      const wall = (x0: number, z0: number, x1: number, z1: number) => this.grid.add(...toMap(s, x0, z0), ...toMap(s, x1, z1), h);
+      wall(s.open0, 0, s.open0, WALL_T);
+      wall(s.open0, WALL_T, s.room0, WALL_T);
+      wall(s.room0, WALL_T, s.room0, s.depth);
+      wall(s.room0, s.depth, s.room1, s.depth);
+      wall(s.room1, s.depth, s.room1, WALL_T);
+      wall(s.room1, WALL_T, s.open1, WALL_T);
+      wall(s.open1, WALL_T, s.open1, 0);
+    }
+    solid(t, len);
   }
 
   private addRaised(ax: number, ay: number, bx: number, by: number, bottom: number, top: number): void {

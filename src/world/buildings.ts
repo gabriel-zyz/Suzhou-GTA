@@ -3,6 +3,7 @@ import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } fro
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeLayoutUniform } from './facadeAtlas';
 import { WATER_LEVEL } from './terrain';
+import type { Shop, Shops } from './shops';
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
 // untextured ones (pagodas, flat roofs) use real colours.
@@ -70,9 +71,49 @@ function wallKind(style: number, front: number, long: boolean): number {
   }
 }
 
-function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number): void {
+/** Piers and lintels round the shop openings: dark timber on the old streets, granite or dark stone on the newer blocks. */
+const SHOPFRONT_FRAME = {
+  [BuildingStyle.Traditional]: new THREE.Color('#5b3b2b'),
+  [BuildingStyle.Modern]: new THREE.Color('#a7a39b'),
+  [BuildingStyle.Commercial]: new THREE.Color('#3b3f45'),
+} as Record<number, THREE.Color>;
+
+/**
+ * A shopfront wall: above the shopfront band the facade as usual; in the
+ * band, piers between the shops' openings and a lintel over each, the
+ * openings left open onto the rooms behind (interiors.ts).
+ */
+function addShopfront(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops: Shop[]): void {
+  const len = Math.hypot(bx - ax, by - ay);
+  const ux = (bx - ax) / len, uy = (by - ay) / len;
+  const out = v3(by - ay, -(bx - ax)).normalize();
+  const band = Math.min(shops[0].band, y1);
+  if (y1 > band + 0.01) {
+    const bays = Math.max(1, Math.round(len / (FACADE_LAYOUT[kind]?.bay ?? 3.4)));
+    builder.quad(v3(ax, ay, band), v3(bx, by, band), v3(bx, by, y1), v3(ax, ay, y1), color, out, kind ? { kind, seed, uv: [[0, band], [bays, band], [bays, y1], [0, y1]] } : undefined);
+  }
+  const frame = SHOPFRONT_FRAME[shops[0].style] ?? color;
+  const P = (t: number, y: number) => v3(ax + ux * t, ay + uy * t, y);
+  const piece = (t0: number, t1: number, ya: number, yb: number) => {
+    if (t1 - t0 > 0.01 && yb - ya > 0.01) builder.quad(P(t0, ya), P(t1, ya), P(t1, yb), P(t0, yb), frame, out);
+  };
+  let t = 0;
+  for (const s of shops) {
+    const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
+    piece(t, tc + s.open0, y0, band);
+    piece(tc + s.open0, tc + s.open1, Math.min(s.openTop, band), band);
+    t = tc + s.open1;
+  }
+  piece(t, len, y0, band);
+}
+
+function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops?: Shop[]): void {
   const len = Math.hypot(bx - ax, by - ay);
   if (len < 1e-3) return;
+  if (shops?.length && y0 <= 0.01) {
+    addShopfront(builder, ax, ay, bx, by, y0, y1, color, kind, seed, shops);
+    return;
+  }
   // Outward normal: rings are CCW (outer) / CW (holes), so it is to the right of the edge.
   const out = v3(by - ay, -(bx - ax)).normalize();
   let surface: Surface | undefined;
@@ -84,12 +125,13 @@ function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: n
   builder.quad(v3(ax, ay, y0), v3(bx, by, y0), v3(bx, by, y1), v3(ax, ay, y1), color, out, surface);
 }
 
-function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color, kindOf: (edge: number, len: number) => number, seed: number): void {
+/** `shopsOn`: the shops along an edge, whose openings are cut into its ground floor. */
+function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color, kindOf: (edge: number, len: number) => number, seed: number, shopsOn?: (edge: number) => Shop[] | undefined): void {
   const n = ring.length / 2;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
-    addWall(builder, ax, ay, bx, by, y0, y1, color, kindOf(i, Math.hypot(bx - ax, by - ay)), seed);
+    addWall(builder, ax, ay, bx, by, y0, y1, color, kindOf(i, Math.hypot(bx - ax, by - ay)), seed, shopsOn?.(i));
   }
 }
 
@@ -720,11 +762,22 @@ function forEdges(ring: number[], fn: (i: number, ax: number, ay: number, bx: nu
   }
 }
 
-/** Stone base course (勒脚) standing just proud of the walls. */
-function addPlinth(builder: MeshBuilder, ring: number[], height: number): void {
-  forEdges(ring, (_i, ax, ay, bx, by, _len, _ux, _uy, nx, ny) => {
+/** Stone base course (勒脚) standing just proud of the walls, broken by the shop openings. */
+function addPlinth(builder: MeshBuilder, ring: number[], height: number, shopsOn?: (edge: number) => Shop[] | undefined): void {
+  forEdges(ring, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
     const o = 0.04;
-    builder.quad(v3(ax + nx * o, ay + ny * o, 0), v3(bx + nx * o, by + ny * o, 0), v3(bx + nx * o, by + ny * o, height), v3(ax + nx * o, ay + ny * o, height), COLOR.baseStone, v3(nx, ny));
+    const run = (t0: number, t1: number) => {
+      if (t1 - t0 < 0.02) return;
+      const x0 = ax + ux * t0 + nx * o, y0 = ay + uy * t0 + ny * o, x1 = ax + ux * t1 + nx * o, y1 = ay + uy * t1 + ny * o;
+      builder.quad(v3(x0, y0, 0), v3(x1, y1, 0), v3(x1, y1, height), v3(x0, y0, height), COLOR.baseStone, v3(nx, ny));
+    };
+    let t = 0;
+    for (const s of shopsOn?.(i) ?? []) {
+      const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
+      run(t, tc + s.open0);
+      t = tc + s.open1;
+    }
+    run(t, len);
   });
 }
 
@@ -789,7 +842,7 @@ function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy:
 
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
 /** `xincun`: a walk-up of the old town's estates (老新村), repainted white with grey trim and roofed over. */
-function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string, detail: MeshBuilder, xincun = false): void {
+function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined): void {
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     addPagoda(builder, b.pg, b.h);
     return;
@@ -861,6 +914,13 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
       // Low over the door, so the shop's signboard above it stays in view.
       addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, pick(COLOR.awning, index + i));
     }
+    if (modern) {
+      // The rolled-up shutter's box (卷帘盒) over each opening, under the signboard.
+      for (const s of shopsOn?.(i) ?? []) {
+        const tc = (s.cx - ax) * ux + (s.cy - ay) * uy + (s.open0 + s.open1) / 2;
+        addWallBox(detail, ax + ux * tc, ay + uy * tc, ux, uy, nx, ny, s.openTop, s.openTop + 0.12, (s.open1 - s.open0) / 2, 0.1, COLOR.ac);
+      }
+    }
     if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i);
     }
@@ -876,10 +936,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
       }
     }
   });
-  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6);
+  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn);
 
   if (roofG) {
-    addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed);
+    addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed, shopsOn);
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
     const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
     const gr = rand(index, 8);
@@ -893,7 +953,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   if (traditional || b.s === BuildingStyle.Garden) {
     // Flat-topped low buildings get a dark tiled coping along the wall top.
     const top = b.h - COPING;
-    addRing(builder, b.p, 0, top, wallTint, outerKind, seed);
+    addRing(builder, b.p, 0, top, wallTint, outerKind, seed, shopsOn);
     addRing(builder, b.p, top, b.h, COLOR.coping, () => Facade.None, seed);
     for (const hole of b.hl ?? []) {
       addRing(builder, hole, 0, top, wallTint, holeKind, seed);
@@ -904,7 +964,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     return;
   }
 
-  addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed);
+  addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed, shopsOn);
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
   if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index);
@@ -980,6 +1040,8 @@ export interface BuildingOptions {
    * draw calls; small things go in the detail chunks (`detailAt`), drawn only nearby.
    */
   extra?: (chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder) => void;
+  /** Shops whose openings are cut into the shopfront walls. */
+  shops?: Shops;
 }
 
 /** Detail chunks are smaller: they are only drawn up close. */
@@ -992,7 +1054,7 @@ export interface Buildings {
   details: THREE.Group;
 }
 
-export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra }: BuildingOptions = {}): Buildings {
+export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
   const chunker = (size: number) => {
     const map = new Map<string, MeshBuilder>();
     const at = (x: number, y: number) => {
@@ -1021,7 +1083,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
     const xincun = b.s === BuildingStyle.Modern && b.h <= 21 && inTown(b.p[0], b.p[1]);
     try {
-      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fine.at(b.p[0], b.p[1]), xincun);
+      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fine.at(b.p[0], b.p[1]), xincun, shops && ((edge) => shops.onWall(i, edge)));
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
     }

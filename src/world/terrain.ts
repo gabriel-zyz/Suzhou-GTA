@@ -413,6 +413,13 @@ export class Terrain {
   private pavements: { contains(x: number, y: number): boolean } | null = null;
   private kerb = 0;
 
+  private floors: ((x: number, y: number) => number | null) | null = null;
+
+  /** Shop floors: inside a shop's room (see shops.ts) the ground is its floor. */
+  setFloors(floors: (x: number, y: number) => number | null): void {
+    this.floors = floors;
+  }
+
   /** Raised pavements: people and vehicles on them stand `kerb` above the street. */
   setPavements(pavements: { contains(x: number, y: number): boolean }, kerb: number): void {
     this.pavements = pavements;
@@ -453,8 +460,12 @@ export class Terrain {
   heightAt(x: number, y: number, ref = 0): number {
     const deck = this.deckHeightAt(x, y);
     let h = deck ?? (this.mask.contains(x, y) ? WATER_LEVEL : 0);
-    // Raised pavements, a kerb above the street.
-    if (h === 0 && this.pavements?.contains(x, y)) h = this.kerb;
+    // Shop floors, and raised pavements a kerb above the street.
+    if (h === 0) {
+      const floor = this.floors?.(x, y) ?? null;
+      if (floor !== null) h = floor;
+      else if (this.pavements?.contains(x, y)) h = this.kerb;
+    }
     if (this.cuts.length) {
       // Over an underpass the street is gone: down in the cutting, unless up on a deck across it.
       const cut = this.cutHeightAt(x, y);

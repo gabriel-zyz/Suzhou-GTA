@@ -15,6 +15,8 @@ export class ThirdPersonCamera {
   collide = true;
   /** Height above the feet/vehicle base the camera orbits around. */
   targetHeight = 1.6;
+  /** Ceiling height over a map point when it is indoors (a shop), else null: the camera stays under it. */
+  roof: ((x: number, y: number) => number | null) | null = null;
   private idle = 0;
   private current = 6;
   private readonly target = new THREE.Vector3();
@@ -67,14 +69,21 @@ export class ThirdPersonCamera {
       this.target.x, -this.target.z, this.target.y,
       this.target.x + ox * far, -(this.target.z + oz * far), this.target.y + oy * far,
     );
-    const allowed = Math.max(1.2, hit * far - 0.4);
+    // Indoors, no further than the ray can go before it meets the ceiling.
+    const ceiling = this.roof?.(this.target.x, -this.target.z) ?? null;
+    const under = ceiling !== null && oy > 0.01 ? (ceiling - 0.2 - this.target.y) / oy : Infinity;
+    const allowed = Math.max(1.2, Math.min(hit * far - 0.4, under));
     const wanted = Math.min(far, allowed);
     // Snap in quickly, ease back out slowly.
     const rate = wanted < this.current ? 20 : 3;
     this.current += (wanted - this.current) * Math.min(1, dt * rate);
     this.current = Math.min(this.current, allowed);
 
-    this.camera.position.set(this.target.x + ox * this.current, Math.max(0.4, this.target.y + oy * this.current), this.target.z + oz * this.current);
+    const cx = this.target.x + ox * this.current, cz = this.target.z + oz * this.current;
+    let cy = Math.max(0.4, this.target.y + oy * this.current);
+    const over = this.roof?.(cx, -cz) ?? null;
+    if (over !== null) cy = Math.min(cy, over - 0.15);
+    this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(this.target);
   }
 }
