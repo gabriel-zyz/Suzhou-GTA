@@ -26,6 +26,24 @@ export class Hud {
     this.loaderText.textContent = text;
   }
 
+  /** Shows a message on the loader with one button; resolves when it is pressed. */
+  ask(text: string, button: string): Promise<void> {
+    this.loader.classList.add('asking');
+    this.setLoading(text);
+    const b = document.createElement('button');
+    b.id = 'loader-button';
+    b.textContent = button;
+    this.loader.append(b);
+    return new Promise((resolve) => {
+      b.addEventListener('click', () => {
+        b.remove();
+        this.loader.classList.remove('asking');
+        this.setLoading('正在加载地图…');
+        resolve();
+      }, { once: true });
+    });
+  }
+
   fail(text: string): void {
     this.loader.classList.add('failed');
     this.setLoading(text);

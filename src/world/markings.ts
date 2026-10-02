@@ -153,11 +153,12 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
   const group = new THREE.Group();
   group.name = 'markings';
   const paint = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+  const lineTriangles = lines.triangleCount;
   const mesh = new THREE.Mesh(lines.build(), paint);
   mesh.name = 'road-lines';
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
-  console.info(`[markings] ${lines.triangleCount} line triangles, ${zebras} zebra crossings`);
+  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings`);
   return group;
 }

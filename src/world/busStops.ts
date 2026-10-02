@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BUS_STOP_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
+import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
 // upturned ridge ends on dark posts, a lattice (花窗) back panel between a
@@ -48,12 +49,13 @@ class Merger {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.computeBoundingSphere();
-    return g;
+    return releaseAfterUpload(g);
   }
 }
 
 function canvasTexture(c: HTMLCanvasElement, anisotropy: number): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(c);
+  // Each canvas feeds just this texture, so it can go once uploaded.
+  const t = releaseCanvasAfterUpload(new THREE.CanvasTexture(c));
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = anisotropy;
   return t;

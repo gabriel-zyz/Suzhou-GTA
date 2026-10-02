@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { releaseCanvasAfterUpload } from './meshBuilder';
 
 // The texture atlas for shop interiors: floors, walls and the stocked
 // shelves, menus, mirrors and display cases that tell one shop from the
@@ -717,7 +718,7 @@ export function interiorAtlas(anisotropy: number): THREE.CanvasTexture {
     paint(g, mulberry32(i * 7919 + 13));
     g.restore();
   }
-  atlasTexture = new THREE.CanvasTexture(canvas);
+  atlasTexture = releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas));
   atlasTexture.colorSpace = THREE.SRGBColorSpace;
   atlasTexture.anisotropy = anisotropy;
   atlasTexture.generateMipmaps = true;

@@ -11,18 +11,22 @@ export interface Surface {
   uv: [number, number][];
 }
 
+type Typed = Float32Array | Int8Array | Uint16Array;
+
 /**
- * Accumulates flat-shaded, vertex-coloured triangles into one BufferGeometry,
- * so each world layer (buildings, roads, water...) is a single draw call.
+ * A growable typed array: millions of vertices without the memory of plain
+ * number arrays. Normals, colours and facade codes go in small integer types.
  */
-/** A growable Float32Array: millions of vertices without the memory of plain number arrays. */
-class Floats {
-  a = new Float32Array(1024);
+class Grow<T extends Typed> {
+  a: T;
   n = 0;
+  constructor(private readonly make: (n: number) => T) {
+    this.a = make(1024);
+  }
   push(x: number, y: number, z?: number): void {
     const need = this.n + (z === undefined ? 2 : 3);
     if (need > this.a.length) {
-      const b = new Float32Array(Math.max(need, this.a.length * 2));
+      const b = this.make(Math.max(need, this.a.length * 2));
       b.set(this.a.subarray(0, this.n));
       this.a = b;
     }
@@ -30,17 +34,60 @@ class Floats {
     this.a[this.n++] = y;
     if (z !== undefined) this.a[this.n++] = z;
   }
-  get array(): Float32Array {
-    return this.a.slice(0, this.n);
+  /** An exact-size copy; the growing buffer is let go. */
+  take(): T {
+    const out = this.a.slice(0, this.n) as T;
+    this.a = this.make(0);
+    this.n = 0;
+    return out;
   }
 }
 
+const unit = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 127);
+const shade = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 65535);
+
+/** Static geometry never reads its arrays again once they are on the GPU: let them go then. */
+function dropArray(this: THREE.BufferAttribute): void {
+  (this as unknown as { array: null }).array = null;
+}
+
+/**
+ * Lets a geometry's vertex arrays go once uploaded, for meshes that never
+ * change; their bounding volumes must be computed first.
+ */
+export function releaseAfterUpload(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  for (const a of Object.values(g.attributes)) if (a instanceof THREE.BufferAttribute) a.onUpload(dropArray);
+  g.index?.onUpload(dropArray);
+  return g;
+}
+
+/**
+ * Lets a canvas texture's canvas shrink to nothing once it is on the GPU, for
+ * atlases painted once that no other texture uses: browsers count canvas
+ * memory against the page (Safari on phones especially).
+ */
+export function releaseCanvasAfterUpload<T extends THREE.Texture>(t: T): T {
+  t.onUpdate = () => {
+    const c = t.image as HTMLCanvasElement | undefined;
+    if (c && 'getContext' in c) c.width = c.height = 1;
+    t.onUpdate = null;
+  };
+  return t;
+}
+
+/**
+ * Accumulates flat-shaded, vertex-coloured triangles into one BufferGeometry,
+ * so each world layer (buildings, roads, water...) is a single draw call.
+ * Per vertex: position (3 floats), normal (3 bytes), colour (3 shorts),
+ * facade kind and seed (2 shorts) and facade coordinates (2 floats), 30
+ * bytes rather than 48 as floats.
+ */
 export class MeshBuilder {
-  private readonly pos = new Floats();
-  private readonly nor = new Floats();
-  private readonly col = new Floats();
-  private readonly fac = new Floats();
-  private readonly fuv = new Floats();
+  private readonly pos = new Grow((n) => new Float32Array(n));
+  private readonly nor = new Grow((n) => new Int8Array(n));
+  private readonly col = new Grow((n) => new Uint16Array(n));
+  private readonly fac = new Grow((n) => new Uint16Array(n));
+  private readonly fuv = new Grow((n) => new Float32Array(n));
   private readonly ab = new THREE.Vector3();
   private readonly ac = new THREE.Vector3();
   private readonly n = new THREE.Vector3();
@@ -69,9 +116,9 @@ export class MeshBuilder {
     for (let i = 0; i < 3; i++) {
       const v = verts[i];
       this.pos.push(v.x, v.y, v.z);
-      this.nor.push(this.n.x, this.n.y, this.n.z);
-      this.col.push(color.r, color.g, color.b);
-      this.fac.push(surface?.kind ?? 0, surface?.seed ?? 0);
+      this.nor.push(unit(this.n.x), unit(this.n.y), unit(this.n.z));
+      this.col.push(shade(color.r), shade(color.g), shade(color.b));
+      this.fac.push(surface?.kind ?? 0, Math.round(surface?.seed ?? 0) & 0xffff);
       const uv = surface?.uv[order[i]];
       this.fuv.push(uv?.[0] ?? 0, uv?.[1] ?? 0);
     }
@@ -85,16 +132,20 @@ export class MeshBuilder {
     this.tri(a, c, d, color, facing, s2);
   }
 
+  /**
+   * The geometry, which lets its arrays go once uploaded (see
+   * releaseAfterUpload). The builder is emptied, so build each only once.
+   */
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos.array, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.array, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col.array, 3));
-    g.setAttribute('aFacade', new THREE.BufferAttribute(this.fac.array, 2));
-    g.setAttribute('aFUV', new THREE.BufferAttribute(this.fuv.array, 2));
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.take(), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.take(), 3, true));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.take(), 3, true));
+    g.setAttribute('aFacade', new THREE.BufferAttribute(this.fac.take(), 2));
+    g.setAttribute('aFUV', new THREE.BufferAttribute(this.fuv.take(), 2));
     g.computeBoundingSphere();
     g.computeBoundingBox();
-    return g;
+    return releaseAfterUpload(g);
   }
 }
 

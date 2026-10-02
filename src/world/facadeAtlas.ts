@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { releaseCanvasAfterUpload } from './meshBuilder';
 
 /**
  * Procedurally painted facade atlas: a grid of tiles, one "bay" wide and one
@@ -1066,7 +1067,7 @@ export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
       g.restore();
     }
   }
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = anisotropy;
   texture.generateMipmaps = true;

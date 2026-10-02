@@ -86,10 +86,21 @@ const nextFrame = () => new Promise<void>((r) => {
   setTimeout(done, 50);
 });
 
+/** Phones and tablets (iPadOS Safari calls itself a Mac, but has a touchscreen). */
+function isHandheld(): boolean {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod|Android|Mobile|HarmonyOS/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
 async function main(): Promise<void> {
   const hud = new Hud();
   const params = new URLSearchParams(location.search);
   const debug = params.has('debug');
+  // There are no keys to play with on a phone, and the whole town takes more memory than a phone's
+  // browser allows (Safari reloads the page): say so up front, and load only if asked to (or ?force).
+  if (isHandheld() && !params.has('force')) {
+    await hud.ask('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', '仍然尝试载入');
+  }
 
   const world = await loadWorld(params.get('map') === 'full' ? REGIONS.full : REGIONS.mini, (t) => hud.setLoading(t));
   hud.setLoading('正在生成街区…');

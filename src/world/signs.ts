@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WorldData } from './types';
+import { releaseCanvasAfterUpload } from './meshBuilder';
 
 /** Signboard styles, mirrored in scripts/lib/streetscape.mjs. */
 const SignStyle = { Lacquer: 0, Wood: 1, Red: 2, White: 3, Blue: 4, Green: 5, Dark: 6, Yellow: 7, Steel: 8, RedLetters: 9 } as const;
@@ -207,7 +208,7 @@ export function buildSigns(world: WorldData, anisotropy: number): THREE.Group {
   }
 
   buffers.forEach((b, i) => {
-    const texture = new THREE.CanvasTexture(pages[i]);
+    const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(pages[i]));
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = anisotropy;
     const geometry = new THREE.BufferGeometry();
