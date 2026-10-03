@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
+import { DECK_BASE, DECK_SKIN, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
 
@@ -9,8 +10,8 @@ import type { Signals } from '../vehicles/signals';
 // lane lines, edge lines, the line marking off a 小马路's non-motor lanes);
 // lanes, pedestrian and stone streets have none (docs/road-standard.md).
 // At signalled crossroads a stop line and a zebra crossing (斑马线) on every arm. Everything stops short of the junctions,
-// where the cross streets' carriageways begin. The kerbs and pavements are
-// in pavements.ts.
+// where the cross streets' carriageways begin. The lines run on over the flat road bridges, up on
+// their decks. The kerbs and pavements are in pavements.ts.
 
 const COLOR = {
   white: new THREE.Color('#e6e6df'),
@@ -24,13 +25,22 @@ const LINE = 0.15;
 const STRIPE = 0.45;
 
 const a = [0, 0, 0, 0], b = [0, 0, 0, 0], c = [0, 0, 0, 0], d = [0, 0, 0, 0];
+/** Height of the tarmac on a flat bridge deck. */
+const DECK_TOP = DECK_BASE + DECK_SKIN;
+
+/** Where the lines go: the street's, and those up on bridge decks (`onDeck`: set for an edge that crosses one). */
+interface Paint {
+  lines: MeshBuilder;
+  deckLines: MeshBuilder;
+  onDeck: ((x: number, y: number) => boolean) | null;
+}
 
 /**
  * A band along edge e (in its a→b direction) between lateral offsets o1 and
  * o2 (right positive), from distance t0 to t1. `keep` can drop pieces.
  */
 function band(
-  builder: MeshBuilder, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, o1: number, o2: number, y: number, color: THREE.Color,
+  paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, o1: number, o2: number, y: number, color: THREE.Color,
   keep?: (x: number, y: number) => boolean,
 ): void {
   if (t1 - t0 < 0.3) return;
@@ -38,6 +48,8 @@ function band(
   const st = [t0, t1];
   for (const s of e.line.cum) if (s > t0 + 0.05 && s < t1 - 0.05) st.push(s);
   if (keep) for (let s = t0 + 6; s < t1 - 1; s += 6) st.push(s);
+  // (Close stations where the edge crosses a deck, to find where the line steps up onto it.)
+  if (paint.onDeck) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
   st.sort((p, q) => p - q);
   // Runs of kept pieces within one polyline segment become one quad (the band is straight there).
   const segOf = (t: number) => {
@@ -45,33 +57,36 @@ function band(
     while (i + 2 < e.line.cum.length && e.line.cum[i + 1] <= t + 1e-6) i++;
     return i;
   };
-  const emit = (sa: number, sb: number) => {
+  const emit = (sa: number, sb: number, up: boolean) => {
+    const builder = up ? paint.deckLines : paint.lines, h = up ? DECK_TOP + PAINT : y;
     graph.point(leg, sa, o1, a);
     graph.point(leg, sa, o2, b);
     graph.point(leg, sb, o2, c);
     graph.point(leg, sb, o1, d);
-    builder.quad(v3(a[0], a[1], y), v3(b[0], b[1], y), v3(c[0], c[1], y), v3(d[0], d[1], y), color, UP);
+    builder.quad(v3(a[0], a[1], h), v3(b[0], b[1], h), v3(c[0], c[1], h), v3(d[0], d[1], h), color, UP);
   };
-  let run = -1, runSeg = -1;
+  let run = -1, runSeg = -1, runUp = false;
   for (let i = 0; i + 1 < st.length; i++) {
     const sa = st[i], sb = st[i + 1];
     if (sb - sa < 0.05) continue;
-    let ok = true;
-    if (keep) {
+    let ok = true, up = false;
+    if (keep || paint.onDeck) {
       graph.point(leg, (sa + sb) / 2, (o1 + o2) / 2, a);
-      ok = keep(a[0], a[1]);
+      if (keep) ok = keep(a[0], a[1]);
+      if (paint.onDeck) up = paint.onDeck(a[0], a[1]);
     }
     const seg = segOf((sa + sb) / 2);
-    if (run >= 0 && (!ok || seg !== runSeg)) {
-      emit(run, sa);
+    if (run >= 0 && (!ok || seg !== runSeg || up !== runUp)) {
+      emit(run, sa, runUp);
       run = -1;
     }
     if (ok && run < 0) {
       run = sa;
       runSeg = seg;
+      runUp = up;
     }
   }
-  if (run >= 0) emit(run, st[st.length - 1]);
+  if (run >= 0) emit(run, st[st.length - 1], runUp);
 }
 
 /** Lane lines: 2 m painted, 4 m gap, as on the old town's roads (百度全景). */
@@ -80,16 +95,26 @@ const DASH = 2, GAP = 4;
 const BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
 
 /** Dashes (`on` metres painted, `off` gap) of a line along an edge. */
-function dashes(builder: MeshBuilder, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number): void {
-  for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(builder, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
+function dashes(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number): void {
+  for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(paint, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
 }
 
-export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
-  const lines = new MeshBuilder();
+export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain): THREE.Group {
+  const lines = new MeshBuilder(), deckLines = new MeshBuilder();
+  const paint: Paint = { lines, deckLines, onDeck: null };
+  const onDeck = (x: number, y: number) => terrain.flatDeckAt(x, y);
+  const leg0: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
 
   for (const e of graph.edges) {
     if (e.elevated || e.a === e.b || e.s === null || e.s > RoadStandard.Street) continue;
     const L = e.line.length;
+    // Does it cross a flat deck anywhere?
+    leg0.edge = e;
+    paint.onDeck = null;
+    for (let s = 0; s <= L && !paint.onDeck; s += 2) {
+      graph.point(leg0, Math.min(s, L), 0, a);
+      if (terrain.deckAt(a[0], a[1])) paint.onDeck = onDeck;
+    }
     const half = e.w / 2;
     // Painted lines stop where the junction's turning curves begin.
     const j0 = graph.isJunction(e.a), j1 = graph.isJunction(e.b);
@@ -101,33 +126,34 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
     // either side of the railing, or the two halves of a double yellow line.
     for (const side of [1, -1]) {
       const centre = e.median && side === -e.oneway;
-      const o = side * (half - (centre ? (e.median === 1 ? 0.25 : 0.05) : 0.35));
-      band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white);
+      const o = side * (half - (centre ? (e.median === 2 ? 0.05 : 0.25) : 0.35));
+      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white);
     }
     if (e.oneway) {
       // Lane lines across the motor lanes; a solid line marks off the non-motor lane behind a
       // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
       const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
-      for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP);
+      for (let i = 1; i < n; i++) dashes(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP);
       if (e.fence) {
         const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
-        band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
+        band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
       }
     } else {
       // Yellow centre line: double on wide roads.
-      if (e.w >= 12) for (const o of [-0.13, 0.13]) band(lines, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow);
-      else band(lines, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow);
+      if (e.w >= 12) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow);
+      else band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow);
       if (e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM) {
         // One motor lane each way, and a non-motor lane along each kerb behind a solid line.
-        for (const side of [1, -1]) band(lines, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white);
+        for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white);
       } else {
         const n = Math.max(1, Math.floor(half / 3.2));
-        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(lines, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP);
+        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(paint, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP);
       }
     }
   }
 
+  paint.onDeck = null;
   // Zebra crossings straight across every arm of a signalled crossroads, over
   // both halves of a dual carriageway (the median between is left open).
   const zebras = signals.crosswalks.length;
@@ -157,19 +183,27 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
       // Right of travel toward the node is right of a→b when inbound is +1.
       const inbound = ap.leg.dir;
       const [l0, l1] = e.oneway ? [-half + 0.3, half - 0.3] : inbound > 0 ? [0.2, half - 0.3] : [-half + 0.3, -0.2];
-      band(lines, graph, e, Math.min(s0, s1), Math.max(s0, s1), l0, l1, y, COLOR.white);
+      band(paint, graph, e, Math.min(s0, s1), Math.max(s0, s1), l0, l1, y, COLOR.white);
     }
   }
 
   const group = new THREE.Group();
   group.name = 'markings';
-  const paint = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
-  const lineTriangles = lines.triangleCount;
-  const mesh = new THREE.Mesh(lines.build(), paint);
+  const material = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+  const lineTriangles = lines.triangleCount + deckLines.triangleCount;
+  const mesh = new THREE.Mesh(lines.build(), material);
   mesh.name = 'road-lines';
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
+  // Up on the decks, over the water, nothing is cut away.
+  if (deckLines.triangleCount) {
+    const onDecks = new THREE.Mesh(deckLines.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+    onDecks.name = 'deck-lines';
+    onDecks.receiveShadow = true;
+    onDecks.matrixAutoUpdate = false;
+    group.add(onDecks);
+  }
   console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings`);
   return group;
 }

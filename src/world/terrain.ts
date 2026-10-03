@@ -1,4 +1,4 @@
-import { RoadClass, RoadStandard, isPaved, standardOf, type WorldData } from './types';
+import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
@@ -258,7 +258,7 @@ export interface Deck {
   s0: number;
   s1: number;
   arched: boolean;
-  /** Crown height above the street; the hump peaks over the middle of the water. */
+  /** Crown height above the street; the hump peaks over the middle of the water (a moat bridge's slab rises a little too). */
   rise: number;
   crest: number;
   arches: Arch[];
@@ -275,11 +275,24 @@ export interface Deck {
   tone?: number;
   /** On a street paved in stone (老巷): stone slabs on top though cars cross, no tarmac. */
   paved?: boolean;
+  /** A moat bridge's parapet (canals.ts draws it): granite posts with carved panels or with iron lattice between. */
+  parapet?: Parapet;
+  /** Steel tied arches this far either side of the centre line (齐门大桥). */
+  tied?: number;
+  /** A moat bridge's carriageways and what divides them (MoatBridgeData cw and m), for canals.ts to paint and fence. */
+  lanes?: number[];
+  median?: number;
 }
+
+/** A moat bridge's pavements stand this far above its tarmac (as KERB_HEIGHT in pavements.ts). */
+export const MOAT_KERB = 0.15;
+
+/** Height of a moat bridge's parapet above its deck (to the rail; the posts stand a little higher). */
+export const MOAT_PARAPET = 1.1;
 
 /** Walking height on a deck at distance s. */
 export function deckHeight(d: Deck, s: number): number {
-  if (!d.arched) return DECK_BASE;
+  if (!d.arched && !d.rise) return DECK_BASE;
   const L = d.line.length;
   const f = s <= d.crest ? s / d.crest : (L - s) / (L - d.crest);
   return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(f, 0), 1)))) / 2;
@@ -530,6 +543,15 @@ export class Terrain {
     return this.deckHeightAt(x, y) !== null;
   }
 
+  /** True where a level deck (no hump, no crown) covers the point: its tarmac lies a slab's thickness up (DECK_BASE + DECK_SKIN). */
+  flatDeckAt(x: number, y: number): boolean {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {
+      const d = this.decks[deck];
+      if (!d.arched && !d.rise && along >= 0 && along <= d.line.length && dist <= d.hw + 0.05) return true;
+    }
+    return false;
+  }
+
   /** True where a deck carrying a pavement across covers the point (人民路 over 乐桥). */
   walkwayAt(x: number, y: number): boolean {
     for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {
@@ -592,6 +614,8 @@ export class Terrain {
       const d = this.decks[deck];
       if (along < 0 || along > d.line.length) continue;
       let h = deckHeight(d, along);
+      // Up on a moat bridge's pavement.
+      if (d.parapet !== undefined && d.walk && dist > d.hw - d.walk && dist <= d.hw + 0.05) h += MOAT_KERB;
       if (dist > d.hw + 0.05) {
         // The low ends of a hump slope down to the street at the sides; higher up, parapets keep people off.
         if (!d.arched || dist > d.hw + SKIRT || h > RAIL_FROM + 0.02) continue;
@@ -967,15 +991,34 @@ export class Terrain {
       return out;
     };
 
+    // The moat bridges: one flat deck each, over every carriageway crossing there (their roads make none).
+    for (const m of world.moatBridges ?? []) {
+      const first = this.decks.length;
+      this.addCrossings(polyline(m.p), m.w / 2, m.k, true, true);
+      for (let d = first; d < this.decks.length; d++) {
+        const deck = this.decks[d];
+        deck.tone = toneOf(m);
+        if (m.walk) deck.walk = m.walk;
+        deck.parapet = m.pa;
+        deck.rail = MOAT_PARAPET;
+        if (m.ta) deck.tied = m.ta;
+        deck.lanes = m.cw;
+        if (m.m) deck.median = m.m;
+        // A modern bridge's deck still rises a little over the water (百度全景); not under 平门桥's and 阊门's
+        // walkways, whose slabs run level beside it.
+        if (m.walk) deck.rise = Math.min(1.2, (deck.s1 - deck.s0) * 0.025);
+      }
+    }
+
     // Bridges: chain up consecutive bridge ways, then reach a few metres into
     // the streets at each end so the hump can ramp up on land.
     const EXTEND = 6;
     const used = new Set<number>();
     roads.forEach((r, i) => {
-      if (!r.b || used.has(i) || r.p.length < 4 || this.elevated.has(i)) return;
+      if (!r.b || r.bx || used.has(i) || r.p.length < 4 || this.elevated.has(i)) return;
       used.add(i);
       let pts = r.p.slice();
-      const isBridge = (j: number) => roads[j].b === 1 && roads[j].k === r.k && !this.elevated.has(j);
+      const isBridge = (j: number) => roads[j].b === 1 && !roads[j].bx && roads[j].k === r.k && !this.elevated.has(j);
       for (let pass = 0; pass < 2; pass++) {
         for (let next = continuation(pts, used, isBridge, 0.7); next; next = continuation(pts, used, isBridge, 0.7)) {
           used.add(next.i);

@@ -98,6 +98,8 @@ export class Crowd {
     private readonly traffic: Traffic,
     private readonly figures: FigureBatch,
     private readonly signals: Signals | null = null,
+    /** Inside a shop's room (Shops.roomAt): no footing for walkers in the street, who would be shut in. */
+    private readonly indoors: (x: number, y: number) => boolean = () => false,
   ) {
     traffic.walkers = this.peds;
   }
@@ -110,12 +112,21 @@ export class Crowd {
     p.x = x;
     p.y = y;
     this.walls.resolveCircle(p, 0.35);
-    if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y)) return false;
+    if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y) || this.indoors(x, y)) return false;
     let road = false;
     this.graph.forEachNear(x, y, 12, (e, _s, d) => {
       if (e !== own && e.k <= RoadClass.Minor && d < e.w / 2 + 0.2) road = true;
     });
     return !road;
+  }
+
+  /** Against a wall, or inside a shop. */
+  private housed(x: number, y: number): boolean {
+    const p = this.pos;
+    p.x = x;
+    p.y = y;
+    this.walls.resolveCircle(p, 0.35);
+    return Math.hypot(p.x - x, p.y - y) > 0.05 || this.indoors(x, y);
   }
 
   private canWalk(e: GraphEdge): boolean {
@@ -221,11 +232,23 @@ export class Crowd {
       ? walk ? [half + Math.min(1.1, walk * 0.6), half + Math.min(0.6, walk * 0.4), half + 0.25] : [half + 0.1, half - 0.3, half - 0.6]
       : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
     off = e.k <= RoadClass.Minor ? -1 : tries[tries.length - 1];
+    // Close to the house fronts (a lane paved to the walls, or with only a narrow pavement) a line
+    // must be clear its whole length, every 2 m: one house standing a little forward (at a bend, or
+    // one of the old houses standing out into the lane) would take walkers into its shop. A side
+    // with no clear line isn't walked.
+    const strict = e.k <= RoadClass.Minor && walk < 2;
     for (const o of tries) {
       let bad = 0;
       for (let i = 1; i <= 5; i++) {
         this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / 6, o * side, tmp);
         if (!this.free(tmp[0], tmp[1], e)) bad++;
+      }
+      // (Only houses count here: the cross streets at the ends are walked over.)
+      if (strict && bad <= 1) {
+        for (let s = 1; s < e.line.length - 1 && bad <= 1; s += 2) {
+          this.graph.point({ edge: e, dir: 1 }, s, o * side, tmp);
+          if (this.housed(tmp[0], tmp[1])) bad = 2;
+        }
       }
       if (bad <= 1) { off = o; break; }
     }

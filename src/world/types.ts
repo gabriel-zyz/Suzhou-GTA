@@ -86,8 +86,11 @@ export interface RoadData {
   vh?: 1;
   /** The non-motor lane `f` is only painted off: a solid white line, no railing. */
   fp?: 1;
-  /** What divides this carriageway from the opposite one, edge to edge: 1 a steel railing on the centre line, 2 only the double yellow line. */
-  m?: 1 | 2;
+  /**
+   * What divides this carriageway from the opposite one, edge to edge: 1 a steel railing on the centre line, 2 only the
+   * double yellow line, 3 a black railing with flower boxes (花箱护栏, on 干将桥).
+   */
+  m?: 1 | 2 | 3;
   /** A green verge, no pavement, left of travel of a one-way carriageway (干将路 along its river). */
   g?: 1;
   /** A bridge way carried on a modern flat slab, not a stone hump (人民桥). */
@@ -98,6 +101,42 @@ export interface RoadData {
   kp?: 1;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
   s?: RoadStandard;
+  /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
+  bx?: 1;
+}
+
+/** Parapets of the moat bridges: granite posts with carved panels between (栏板望柱), or with black iron lattice. */
+export const Parapet = { Stone: 0, Lattice: 1 } as const;
+export type Parapet = (typeof Parapet)[keyof typeof Parapet];
+
+/**
+ * A bridge over the moat (护城河) as they really are: a modern concrete deck on piers, flat, from
+ * parapet to parapet over every carriageway that crosses there, with a raised pavement along each
+ * side (百度全景, 2019-22). The roads it carries are marked `bx`.
+ */
+export interface MoatBridgeData {
+  /** Centre line, running on a little past the water at both ends. */
+  p: FlatPoints;
+  /** Width between the parapets. */
+  w: number;
+  /** Width of the pavement along each side, within w (0: none, the covered walkways of 平门桥 instead). */
+  walk: number;
+  /** Class and standard of the roads it carries, for its tarmac. */
+  k: RoadClass;
+  s?: RoadStandard;
+  pa: Parapet;
+  /**
+   * The carriageways across the deck, 5 numbers each: the offset of its centre from the centre line
+   * (right of the line's direction positive), its width, its traffic's direction along the line (1, -1,
+   * or 0 both ways), and the width of a non-motor lane railed off along its kerb, or only painted off.
+   * The deck carries their lines and railings itself: the moat bridges are past the town's edge,
+   * where the road network (and with it markings.ts, pavements.ts, laneFences.ts) stops.
+   */
+  cw: number[];
+  /** What divides two carriageways (as RoadData.m: 1 a railing, 2 the double yellow line, 3 flower boxes). */
+  m?: 1 | 2 | 3;
+  /** Steel tied arches (系杆拱) this far either side of the centre line, at the carriageway's edges (齐门大桥). */
+  ta?: number;
 }
 
 export interface WaterLineData {
@@ -211,6 +250,8 @@ export interface WorldData {
    * main building, that building's half length and half depth, and the name (index into names).
    */
   campusGates?: number[];
+  /** Bridges over the moat (the compact map's edge). */
+  moatBridges?: MoatBridgeData[];
 }
 
 /**

@@ -33,8 +33,8 @@ export interface GraphEdge {
   belt: number;
   /** The non-motor lane is only painted off (no railing, no belt). */
   painted: boolean;
-  /** What divides it from the opposite carriageway on its left: 0 the usual median, 1 a railing on the centre line, 2 paint only. */
-  median: 0 | 1 | 2;
+  /** What divides it from the opposite carriageway on its left: 0 the usual median, 1 a railing on the centre line, 2 paint only, 3 flower boxes on the centre line. */
+  median: 0 | 1 | 2 | 3;
   /** One-way with a green verge, not a pavement, on the left of travel (offset side -oneway). */
   verge: boolean;
   /** Index of the road (WorldData.roads) it is part of. */
@@ -58,7 +58,8 @@ export class RoadGraph {
 
   /**
    * `elevated`: indices of the roads on viaducts (Terrain.elevated). `crosses`: edges for
-   * which it returns true (those crossing the town's edge) are left out.
+   * which it returns true (those crossing the town's edge) are left out, and so are the roads
+   * over the moat bridges (`bx`): past the edge, their decks carry their lines and railings.
    */
   constructor(world: WorldData, elevated: ReadonlySet<number> = new Set(), crosses: (pts: number[]) => boolean = () => false) {
     const key = (x: number, y: number) => `${x},${y}`;
@@ -81,7 +82,7 @@ export class RoadGraph {
       return id;
     };
     world.roads.forEach((r, ri) => {
-      if (r.p.length < 4) return;
+      if (r.p.length < 4 || r.bx) return;
       let start = 0;
       for (let i = 2; i < r.p.length; i += 2) {
         const last = i === r.p.length - 2;
@@ -95,7 +96,7 @@ export class RoadGraph {
 
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
-    fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2, road: number, planters: boolean, s: RoadStandard | null,
+    fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2 | 3, road: number, planters: boolean, s: RoadStandard | null,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;

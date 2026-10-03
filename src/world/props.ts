@@ -356,8 +356,10 @@ function instanced(
 export const TREE_DETAIL_DISTANCE = 70;
 
 export interface PropOptions {
-  /** Props that would stand where they can't (in a canal) are left out. */
+  /** Props that would stand where they can't (in a canal, on a bridge) are left out. */
   keep?: (x: number, y: number) => boolean;
+  /** The same for the street lamps, which also stand on the bridges' pavements (default: keep). */
+  keepLamp?: (x: number, y: number) => boolean;
   /** Height of the ground at a point (pavements are raised). */
   heightAt?: (x: number, y: number) => number;
   /** Lantern lamps ([x, y, angle] each, the angle of their cross-arm), from the planted belts. */
@@ -374,7 +376,7 @@ export interface Props {
 }
 
 /** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
-export function buildProps(world: WorldData, { keep = () => true, heightAt = () => 0, lanterns = [] }: PropOptions = {}): Props {
+export function buildProps(world: WorldData, { keep = () => true, keepLamp = keep, heightAt = () => 0, lanterns = [] }: PropOptions = {}): Props {
   const near = new THREE.Group();
   near.name = 'trees';
   const farGroup = new THREE.Group();
@@ -420,7 +422,7 @@ export function buildProps(world: WorldData, { keep = () => true, heightAt = () 
 
   const lamps = world.lamps ?? [];
   const lampStarts: number[] = [];
-  for (let i = 0; i + 2 < lamps.length; i += 3) if (keep(lamps[i], lamps[i + 1])) lampStarts.push(i);
+  for (let i = 0; i + 2 < lamps.length; i += 3) if (keepLamp(lamps[i], lamps[i + 1])) lampStarts.push(i);
   small.add(
     instanced(lampStarts, lampGeometry(), material, (i, m) => {
       const [x, y, angle] = lamps.slice(i, i + 3);

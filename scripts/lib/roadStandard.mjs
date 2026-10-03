@@ -18,8 +18,8 @@ import { BoxGrid, closestOnSegment } from './geometry.mjs';
 
 export const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_LANE: 5 };
 
-/** Medium class in the data, two lanes each way in reality (百度全景 2021-22; 竹辉路 from the satellite view). */
-const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路']);
+/** Medium class in the data, two lanes each way in reality (百度全景 2019-22; 竹辉路 from the satellite view). */
+const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路', '临顿路']);
 /** The shopping streets round 观前街. Other pedestrian streets are stone streets. */
 const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局', '北局一弄', '东脚门', '西脚门', '大成坊', '洙泗巷', '第一天门', '碧凤坊', '步行街']);
 const STONE_STREETS = new Set(['平江路', '山塘街', '中张家巷']);

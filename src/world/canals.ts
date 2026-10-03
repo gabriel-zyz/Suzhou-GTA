@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { RoadClass, type WorldData } from './types';
+import { Parapet, RoadClass, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, MOAT_KERB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -18,6 +18,7 @@ export const WATER_STENCIL = 1;
 export const CUT_STENCIL = 2;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
 const PAVING_BAY = FACADE_LAYOUT[Facade.Paving].bay;
+const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
 /** Keeps facade v coordinates positive below street level. */
 const V0 = 3;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -32,10 +33,30 @@ const TINT = {
   parapet: new THREE.Color('#f3f0e8'),
   ring: new THREE.Color('#fffcf4'), // arch ring stones (券石)
   barrel: new THREE.Color('#bdb9ae'), // the shaded vault
-  // Flat road bridges carry the street's own tarmac (as ground.ts colours it) and its edge lines.
+  // Flat road bridges carry the street's own tarmac (as ground.ts colours it); markings.ts paints its lines.
   asphalt: ['#3d3f43', '#46484c', '#57585b'].map((c) => new THREE.Color(c)),
-  line: new THREE.Color('#e6e6df'),
+  iron: new THREE.Color('#2a2c2f'),
+  // 齐门大桥's arches are painted a dark green.
+  arch: new THREE.Color('#3f6a52'),
+  fascia: new THREE.Color('#e4e0d6'),
+  // The lines and pavements on the moat bridges, in markings.ts's and pavements.ts's colours.
+  white: new THREE.Color('#e6e6df'),
+  yellow: new THREE.Color('#dcae35'),
+  kerb: new THREE.Color('#f4f2ec'),
+  face: new THREE.Color('#d9d6cd'),
+  paving: new THREE.Color('#ffffff'),
 };
+/**
+ * The moat bridges' parapets (百度全景, 2019-22), heights above the deck: granite posts with carved
+ * panels between them (景德桥, 新市桥, 姑胥桥), or granite posts on a low plinth with black iron
+ * lattice between (干将桥, 竹辉桥, 南园桥).
+ */
+const MOAT_PARAPETS = {
+  [Parapet.Stone]: { wall: 0.95, post: 1.22, postHalf: 0.15, spacing: 2.2 },
+  [Parapet.Lattice]: { wall: 0.32, post: 1.15, postHalf: 0.16, spacing: 2.6 },
+};
+/** A moat bridge's spans between its piers (m), about. */
+const MOAT_SPAN = 16;
 /** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
 const CAR_ROAD = 4.5;
 
@@ -125,11 +146,13 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   }
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
-  const thick = d.arched ? 0.26 : 0.18;
+  const style = d.parapet !== undefined ? MOAT_PARAPETS[d.parapet] : null;
+  const thick = d.arched ? 0.26 : style ? 0.24 : 0.18;
   // (Over an underpass too: 人民路 runs on across 乐桥 in its own tarmac. An old lane's bridges are stone.)
   const road = !d.arched && !d.paved && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
   const outer = d.hw + thick, inner = d.hw - 0.02;
-  const slab = 0.45;
+  // A moat bridge's deck is a deep girder, its face clad in pale stone.
+  const slab = style ? 0.95 : 0.45;
   const inRail = (side: number, s: number) => {
     const r = d.rails[side];
     for (let i = 0; i < r.length; i += 2) if (s > r[i] && s < r[i + 1]) return true;
@@ -151,17 +174,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const arch = d.arched ? archAt(sm) : undefined;
     const ua = sa / STONE_BAY, ub = sb / STONE_BAY;
     if (road) {
-      // Tarmac, with the white edge lines running on over the bridge.
+      // Tarmac (the street's lines are painted on by markings.ts).
       b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
-      if (d.hw >= 3) {
-        // (At the carriageway's edge, inside any pavements the deck carries.)
-        const edge = d.hw - (d.walk ?? 0) - 0.35;
-        for (const sg of [1, -1]) {
-          const l0 = sg * (edge - 0.075), l1 = sg * (edge + 0.075);
-          const [o0, o1] = sg > 0 ? [l1, l0] : [l0, l1];
-          b.quad(P(i, o0, top[i] + 0.01), P(i, o1, top[i] + 0.01), P(j, o1, top[j] + 0.01), P(j, o0, top[j] + 0.01), TINT.line, UP);
-        }
-      }
     } else {
       // Paving slabs laid across the deck.
       b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.deck, UP, {
@@ -171,10 +185,16 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const ya = bottom(sm, arch, i), yb = bottom(sm, arch, j);
     for (const side of [0, 1]) {
       const sg = side === 0 ? 1 : -1;
-      const rail = inRail(side, sm) ? d.rail : 0;
+      // (A moat bridge's parapet is panels or a plinth here; its posts and lattice come below.)
+      const rail = inRail(side, sm) ? (style ? style.wall : d.rail) : 0;
       const ta = top[i] + rail, tb = top[j] + rail;
       const out = v3(-ty[i] * sg, tx[i] * sg);
-      if (arch) {
+      if (style && wet(sm)) {
+        // The girder's face, then the parapet above it.
+        const ga = top[i] - slab, gb = top[j] - slab;
+        b.quad(P(i, sg * outer, ga), P(j, sg * outer, gb), P(j, sg * outer, top[j]), P(i, sg * outer, top[i]), TINT.fascia, out, stone(ua, ub, ga, top[i], seed + 7));
+        if (rail) b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.parapet, out, stone(ua, ub, top[i], ta, seed + 3));
+      } else if (arch) {
         // A band of lighter ring stones around the opening.
         const ra = Math.min(ya + 0.35, top[i]), rb = Math.min(yb + 0.35, top[j]);
         b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, rb), P(i, sg * outer, ra), TINT.ring, out, stone(ua, ub, ya, ra, seed + 2));
@@ -210,32 +230,201 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), TINT.wall, facing, stone(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
   }
 
-  // Parapet ends and posts.
-  const tmp = [0, 0, 0, 0];
-  const postTop = d.arched ? 0.26 : 0.12;
-  const postHalf = d.arched ? 0.18 : 0.12;
+  // Parapet ends and posts (望柱); on the moat bridges with lattice, iron lattice between the posts.
+  const tmp = [0, 0, 0, 0], tmp2 = [0, 0, 0, 0];
+  const postHalf = style ? style.postHalf : d.arched ? 0.18 : 0.12;
+  const postHeight = style ? style.post : d.rail + (d.arched ? 0.26 : 0.12);
   for (const side of [0, 1]) {
     const sg = side === 0 ? 1 : -1;
     const r = d.rails[side];
+    const lat = (sg * (inner + outer)) / 2;
     for (let k = 0; k < r.length; k += 2) {
       const ra = r[k], rb = r[k + 1];
       if (rb - ra < 0.4) continue;
-      const count = Math.max(2, Math.round((rb - ra) / (d.arched ? 3 : 2.5)) + 1);
+      const count = Math.max(2, Math.round((rb - ra) / (style ? style.spacing : d.arched ? 3 : 2.5)) + 1);
+      let last = -1;
       for (let c = 0; c < count; c++) {
         const s = ra + postHalf + ((rb - ra - 2 * postHalf) * c) / (count - 1);
         sampleAt(d.line, s, tmp);
-        const lat = (sg * (inner + outer)) / 2;
         const h = deckHeight(d, s) + DECK_SKIN;
-        addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h - 0.05, h + d.rail + postTop, TINT.parapet, seed + 5);
+        addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h - 0.05, h + postHeight, TINT.parapet, seed + 5);
+        if (d.parapet === Parapet.Lattice && last >= 0) addLattice(chunkAt(tmp[0], tmp[1]), d, last + postHalf, s - postHalf, lat, style!.wall, style!.post - 0.1, tmp2);
+        last = s;
       }
     }
   }
 
-  // Flat slabs over water rest on stone piers (an overpass spans its cutting).
+  // Flat slabs over water rest on stone piers (an overpass spans its cutting); a moat bridge's on
+  // a few broad piers, a span apart.
   if (!d.arched && !d.overpass && d.s1 - d.s0 > 5) {
-    for (let s = d.s0 + 2; s < d.s1 - 1.5; s += 4) {
+    const n = style ? Math.max(1, Math.round((d.s1 - d.s0) / MOAT_SPAN)) : 0;
+    const at = style ? Array.from({ length: n - 1 }, (_, k) => d.s0 + ((d.s1 - d.s0) * (k + 1)) / n) : [];
+    if (!style) for (let s = d.s0 + 2; s < d.s1 - 1.5; s += 4) at.push(s);
+    for (const s of at) {
       sampleAt(d.line, s, tmp);
-      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], 0.25, outer - 0.15, ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
+      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], style ? 0.7 : 0.25, outer - (style ? 1.2 : 0.15), ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
+    }
+  }
+  if (d.tied) addTiedArches(chunkAt, d, seed);
+  if (d.lanes) addMoatFurniture(chunkAt, d);
+}
+
+/** Lane lines: 2 m painted, 4 m gap (markings.ts); a 小马路's non-motor lane is painted off 2.25 m in from 10.5 m wide. */
+const DASH = 2, GAP = 4, BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
+
+/**
+ * What a moat bridge carries on its deck itself, past the town's edge where the road network
+ * stops: raised pavements along both parapets and the lines of its carriageways (as markings.ts
+ * paints a street's). Its railings are laneFences.ts's, laid along the deck.
+ */
+function addMoatFurniture(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck): void {
+  const L = d.line.length, lanes = d.lanes!;
+  const tmp = [0, 0, 0, 0];
+  const st: number[] = [];
+  for (let s = 0; s < L - 0.3; s += 2) st.push(s);
+  st.push(L);
+  const pts = st.map((s) => {
+    sampleAt(d.line, s, tmp);
+    return { s, x: tmp[0], y: tmp[1], tx: tmp[2], ty: tmp[3], h: deckHeight(d, s) + DECK_SKIN };
+  });
+  // Lateral offsets are right of the line's direction, as in the bridge's data.
+  const P = (i: number, lat: number, y: number) => { const p = pts[i]; return v3(p.x + p.ty * lat, p.y - p.tx * lat, p.h + y); };
+  const at = (s: number, lat: number, y: number) => { sampleAt(d.line, s, tmp); return v3(tmp[0] + tmp[3] * lat, tmp[1] - tmp[2] * lat, deckHeight(d, s) + DECK_SKIN + y); };
+  const chunk = (i: number) => chunkAt(pts[i].x, pts[i].y);
+  const PAINT = 0.012, LINE = 0.15;
+  /** A flat band between lateral offsets l0 and l1, `y` up, from station i to i+1. */
+  const band = (i: number, l0: number, l1: number, y: number, color: THREE.Color) =>
+    chunk(i).quad(P(i, l0, y), P(i + 1, l0, y), P(i + 1, l1, y), P(i, l1, y), color, UP);
+  const line = (o: number, color: THREE.Color) => { for (let i = 0; i + 1 < pts.length; i++) band(i, o - LINE / 2, o + LINE / 2, PAINT, color); };
+  const dashed = (o: number) => {
+    for (let s = GAP / 2; s + 0.5 < L; s += DASH + GAP) {
+      const s1 = Math.min(s + DASH, L);
+      chunkAt(...xyAt(d, s)).quad(at(s, o - LINE / 2, PAINT), at(s1, o - LINE / 2, PAINT), at(s1, o + LINE / 2, PAINT), at(s, o + LINE / 2, PAINT), TINT.white, UP);
+    }
+  };
+
+  // Pavements: a kerb up from the tarmac, granite paving out to the parapet.
+  const walk = d.walk ?? 0;
+  if (walk) {
+    for (const sg of [1, -1]) {
+      const k0 = sg * (d.hw - walk), k1 = sg * (d.hw - walk + 0.24), o = sg * (d.hw - 0.02);
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const b = chunk(i), u0 = pts[i].s / SIDEWALK_BAY, u1 = pts[i + 1].s / SIDEWALK_BAY;
+        b.quad(P(i, k0, 0), P(i + 1, k0, 0), P(i + 1, k0, MOAT_KERB), P(i, k0, MOAT_KERB), TINT.face, v3(-pts[i].ty * sg, pts[i].tx * sg));
+        b.quad(P(i, k0, MOAT_KERB), P(i + 1, k0, MOAT_KERB), P(i + 1, k1, MOAT_KERB), P(i, k1, MOAT_KERB), TINT.kerb, UP, stone(u0, u1, 0, 0.24, 7));
+        b.quad(P(i, k1, MOAT_KERB), P(i + 1, k1, MOAT_KERB), P(i + 1, o, MOAT_KERB), P(i, o, MOAT_KERB), TINT.paving, UP,
+          { kind: Facade.Sidewalk, seed: 3, uv: [[u0, 0], [u1, 0], [u1, walk], [u0, walk]] });
+      }
+      // The pavement's ends, where the deck meets the street.
+      for (const [i, dir] of [[0, -1], [pts.length - 1, 1]]) chunk(i).quad(P(i, k0, -0.05), P(i, o, -0.05), P(i, o, MOAT_KERB), P(i, k0, MOAT_KERB), TINT.face, v3(pts[i].tx * dir, pts[i].ty * dir));
+    }
+  }
+
+  // Each carriageway's lines.
+  for (let k = 0; k + 4 < lanes.length; k += 5) {
+    const [off, w, dir, railed, painted] = lanes.slice(k, k + 5);
+    const half = w / 2;
+    if (w < 6) continue;
+    if (dir) {
+      // Right of travel: the kerb side.
+      const kerb = dir, f = railed || painted;
+      line(off + kerb * (half - 0.35), TINT.white);
+      line(off - kerb * (half - (d.median === 2 ? 0.05 : 0.25)), d.median ? TINT.yellow : TINT.white);
+      if (f) line(off + kerb * (half - f), TINT.white);
+      const width = w - f, n = Math.max(1, Math.floor(width / 3.2));
+      for (let i = 1; i < n; i++) dashed(off + kerb * (-half + (i * width) / n));
+    } else {
+      line(off + half - 0.35, TINT.white);
+      line(off - half + 0.35, TINT.white);
+      if (w >= 12) for (const o of [-0.13, 0.13]) for (let i = 0; i + 1 < pts.length; i++) band(i, off + o - 0.06, off + o + 0.06, PAINT, TINT.yellow);
+      else line(off, TINT.yellow);
+      if (w >= BIKE_LANES_FROM) for (const sg of [1, -1]) line(off + sg * (half - BIKE_LANE), TINT.white);
+      else {
+        const n = Math.max(1, Math.floor(half / 3.2));
+        for (let i = 1; i < n; i++) for (const sg of [1, -1]) dashed(off + sg * ((i * half) / n));
+      }
+    }
+  }
+}
+
+/** Map point on a deck's centre line at distance s. */
+function xyAt(d: Deck, s: number): [number, number] {
+  const t = sampleAt(d.line, s, [0, 0, 0, 0]);
+  return [t[0], t[1]];
+}
+
+/**
+ * Black iron lattice between two parapet posts, from `low` to `high` above the deck: a frame
+ * with a smaller frame inside it, tied to it by short bars (回纹), seen from both sides.
+ */
+function addLattice(b: MeshBuilder, d: Deck, s0: number, s1: number, lat: number, low: number, high: number, tmp: number[]): void {
+  if (s1 - s0 < 0.6) return;
+  const ends = [s0, s1].map((s) => {
+    sampleAt(d.line, s, tmp);
+    return { x: tmp[0] - tmp[3] * lat, y: tmp[1] + tmp[2] * lat, h: deckHeight(d, s) + DECK_SKIN };
+  });
+  const [A, B] = ends;
+  const len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+  const nx = -(B.y - A.y) / len, ny = (B.x - A.x) / len;
+  const at = (u: number, y: number) => v3(A.x + (B.x - A.x) * u, A.y + (B.y - A.y) * u, A.h + (B.h - A.h) * u + y);
+  const BAR = 0.035;
+  // A bar from (u0, y0) to (u1, y1), drawn as a thin strip facing both ways.
+  const bar = (u0: number, y0: number, u1: number, y1: number) => {
+    const horizontal = Math.abs(y1 - y0) < 1e-3;
+    const du = horizontal ? 0 : BAR / len, dy = horizontal ? BAR : 0;
+    const p = [at(u0 - du, y0 - dy), at(u1 - du, y1 - dy), at(u1 + du, y1 + dy), at(u0 + du, y0 + dy)];
+    b.quad(p[0], p[1], p[2], p[3], TINT.iron, v3(nx, ny));
+    b.quad(p[3], p[2], p[1], p[0], TINT.iron, v3(-nx, -ny));
+  };
+  const m = 0.14 / len, mid = (low + high) / 2, h2 = (high - low) * 0.28;
+  bar(0, low, 1, low);
+  bar(0, high, 1, high);
+  // The inner frame.
+  bar(m * 2, mid - h2, 1 - m * 2, mid - h2);
+  bar(m * 2, mid + h2, 1 - m * 2, mid + h2);
+  bar(m * 2, mid - h2, m * 2, mid + h2);
+  bar(1 - m * 2, mid - h2, 1 - m * 2, mid + h2);
+  // Ties to the outer frame, and a stile up the middle.
+  for (const u of [0.25, 0.75]) { bar(u, low, u, mid - h2); bar(u, mid + h2, u, high); }
+  bar(0.5, mid - h2, 0.5, mid + h2);
+}
+
+/**
+ * 齐门大桥: a steel arch either side of the carriageway, springing from the deck at each bank and
+ * rising over the moat, the deck hung from it on thin hangers.
+ */
+function addTiedArches(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: number): void {
+  const L = d.line.length;
+  const sa = Math.max(0.5, d.s0 - 1.5), sb = Math.min(L - 0.5, d.s1 + 1.5), span = sb - sa;
+  const rise = Math.min(11, span * 0.2);
+  const RIB = 0.32, DEPTH = 0.5;
+  const tmp = [0, 0, 0, 0];
+  const steps = 28;
+  for (const sg of [1, -1]) {
+    const lat = sg * d.tied!;
+    const pts: { x: number; y: number; tx: number; ty: number; h: number }[] = [];
+    for (let k = 0; k <= steps; k++) {
+      const s = sa + (span * k) / steps, u = k / steps;
+      sampleAt(d.line, s, tmp);
+      pts.push({ x: tmp[0] - tmp[3] * lat, y: tmp[1] + tmp[2] * lat, tx: tmp[2], ty: tmp[3], h: deckHeight(d, s) + DECK_SKIN + rise * 4 * u * (1 - u) });
+    }
+    for (let k = 0; k < steps; k++) {
+      const p = pts[k], q = pts[k + 1];
+      const b = chunkAt(p.x, p.y);
+      const P = (o: { x: number; y: number; tx: number; ty: number; h: number }, l: number, y: number) => v3(o.x - o.ty * l, o.y + o.tx * l, o.h + y);
+      const side = v3(-p.ty, p.tx);
+      b.quad(P(p, RIB, -DEPTH), P(q, RIB, -DEPTH), P(q, RIB, DEPTH), P(p, RIB, DEPTH), TINT.arch, side);
+      b.quad(P(q, -RIB, -DEPTH), P(p, -RIB, -DEPTH), P(p, -RIB, DEPTH), P(q, -RIB, DEPTH), TINT.arch, side.clone().negate());
+      b.quad(P(p, -RIB, DEPTH), P(p, RIB, DEPTH), P(q, RIB, DEPTH), P(q, -RIB, DEPTH), TINT.arch, UP);
+      b.quad(P(p, RIB, -DEPTH), P(p, -RIB, -DEPTH), P(q, -RIB, -DEPTH), P(q, RIB, -DEPTH), TINT.arch, DOWN);
+    }
+    // Hangers down to the deck, every 4 m over the water.
+    for (let s = sa + 4; s < sb - 3; s += 4) {
+      const u = (s - sa) / span, h = rise * 4 * u * (1 - u) - DEPTH;
+      if (h < 1.2) continue;
+      sampleAt(d.line, s, tmp);
+      const base = deckHeight(d, s) + DECK_SKIN;
+      addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], 0.06, 0.06, base, base + h, TINT.arch, seed + 8);
     }
   }
 }

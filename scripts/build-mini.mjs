@@ -13,9 +13,9 @@ import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
 import { SIGN, STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
-import { separateCarriageways } from './lib/carriageways.mjs';
-import { applyRoadProfiles, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
-import { APRON, STD, classifyRoads, fixMappedLanes, frontOf } from './lib/roadStandard.mjs';
+import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
+import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
+import { APRON, STD, classifyRoads, fixMappedLanes, frontOf, walkOf } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
@@ -461,6 +461,23 @@ for (let pass = 0; pass < 4; pass++) {
   if (kept.length === before) break;
 }
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water)`);
+// 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
+// two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
+// just behind its west pavement, closer in the squeezed map than the street is wide, so the
+// carriageways move east where the canal comes near (the southbound one keeps its pavement
+// and a bank's width clear of the water).
+{
+  const width = carriagewayWidth('临顿路'), apart = width + 0.3, walk = 3.4, bank = 1.2;
+  const room = (x, y, nx, ny) => { for (let d = 1; d < 30; d += 0.5) if (wet.get(x - nx * d, y - ny * d)) return d; return Infinity; };
+  const stats = divideStreet(kept, names, '临顿路', [0, 1], (x, y, nx, ny) => {
+    // The least room nearby, so the offset doesn't swing from vertex to vertex.
+    let least = Infinity;
+    for (const t of [-24, -12, 0, 12, 24]) least = Math.min(least, room(x - ny * t, y + nx * t, nx, ny));
+    const left = Math.min(apart / 2, Math.max(0.5, least - width / 2 - walk - bank));
+    return [apart - left, left];
+  });
+  log(`[mini] 临顿路 divided: ${JSON.stringify(stats)}`);
+}
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
 // the carriageways are pushed apart, since what divides them decides how close they come.
 const profiled = locateProfiles(kept, names, log);
@@ -497,28 +514,59 @@ log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
 // hump, and along each side, past the non-motor lane, runs a covered walkway:
 // red pillars under a grey-tiled roof, with pavilions along it (see
 // src/world/corridors.ts). Each walkway is a footway on its own slab beside
-// the carriageway's (fb: flat bridge, cv: covered).
+// the carriageway's (fb: flat bridge, cv: covered). 平门桥 and 阊门's bridge
+// have them too (see the moat bridges below).
+const CORRIDOR = 4.2, CORRIDOR_GAP = 0.45, CORRIDOR_EXTEND = 7;
+/**
+ * Walkways along carriageway r over the water (`wetAt`), to the right of travel, and to the left
+ * as well when `both` (a lone carriageway). Named n; returns how many were added.
+ */
+function addWalkways(r, n, wetAt, both = false) {
+  const pts = unflat(r.p);
+  if (r.o < 0) pts.reverse();
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = cum[cum.length - 1];
+  const at = (t) => {
+    let i = 0;
+    while (i < pts.length - 2 && cum[i + 1] < t) i++;
+    const f = Math.min(1, Math.max(0, (t - cum[i]) / (cum[i + 1] - cum[i] || 1)));
+    return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+  };
+  let s0 = Infinity, s1 = -Infinity;
+  for (let t = 0; t <= total; t += 1) if (wetAt(...at(t))) { s0 = Math.min(s0, t); s1 = Math.max(s1, t); }
+  if (s1 - s0 < 10) return 0;
+  const from = Math.max(0, s0 - CORRIDOR_EXTEND), to = Math.min(total, s1 + CORRIDOR_EXTEND);
+  let added = 0;
+  for (const side of both ? [1, -1] : [1]) {
+    // The walkway's line: the crossing and a little more, off to the side (the outside).
+    const off = (r.w / 2 + CORRIDOR_GAP + CORRIDOR / 2) * side;
+    const line = [];
+    for (let t = from; t <= to + 0.01; t += Math.min(6, to - from)) {
+      const [x0, y0] = at(t - 0.5), [x1, y1] = at(t + 0.5), [x, y] = at(t);
+      const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+      line.push(r1(x + ((y1 - y0) / l) * off), r1(y - ((x1 - x0) / l) * off));
+    }
+    kept.push({ k: 4, w: CORRIDOR, p: line, n, b: 1, cv: 1 });
+    added++;
+  }
+  return added;
+}
 {
-  const CORRIDOR = 4.2, GAP = 0.45, EXTEND = 7;
   const near = waterPolys.filter((w) => w.p.some((v, i) => i % 2 === 1 && v < -1100)).map((w) => ({ p: unflat(w.p), hl: (w.hl ?? []).map(unflat) }));
-  const wet = (x, y) => near.some((w) => pointInRing([x, y], w.p) && !w.hl.some((h) => pointInRing([x, y], h)));
-  // Each carriageway's crossing: its points in travel order and the wet stretch [s0, s1] along them.
+  const southWet = (x, y) => near.some((w) => pointInRing([x, y], w.p) && !w.hl.some((h) => pointInRing([x, y], h)));
+  // Each carriageway's crossing of the moat, and where along it the water is.
   const crossings = [];
   for (const r of kept) {
     if (!r.b || !r.o || nameOf(r.n) !== '人民路') continue;
-    const pts = unflat(r.p);
-    if (r.o < 0) pts.reverse();
-    const cum = [0];
-    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const at = (t) => {
-      let i = 0;
-      while (i < pts.length - 2 && cum[i + 1] < t) i++;
-      const f = Math.min(1, Math.max(0, (t - cum[i]) / (cum[i + 1] - cum[i] || 1)));
-      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
-    };
-    let s0 = Infinity, s1 = -Infinity;
-    for (let t = 0; t <= cum[cum.length - 1]; t += 1) if (wet(...at(t))) { s0 = Math.min(s0, t); s1 = Math.max(s1, t); }
-    if (s1 - s0 >= 30) crossings.push({ r, at, s0, s1, total: cum[cum.length - 1], y: at((s0 + s1) / 2)[1] });
+    let y0 = Infinity, y1 = -Infinity;
+    for (let i = 1; i < r.p.length; i += 2) if (southWet(r.p[i - 1], r.p[i])) { y0 = Math.min(y0, r.p[i]); y1 = Math.max(y1, r.p[i]); }
+    let wetLen = 0;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+      for (let t = 0.5; t < L; t += 1) if (southWet(ax + ((bx - ax) * t) / L, ay + ((by - ay) * t) / L)) wetLen++;
+    }
+    if (wetLen >= 30) crossings.push({ r, y: r.p.filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0) / (r.p.length / 2) });
   }
   // The southern moat: the crossing furthest south, both carriageways.
   const south = Math.min(...crossings.map((c) => c.y));
@@ -528,33 +576,10 @@ log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
   for (const c of crossings) {
     if (c.y > south + 30) continue;
     c.r.fb = 1;
-    // The walkway's line: the crossing and a little more, off to the right of travel (the outside).
-    const off = c.r.w / 2 + GAP + CORRIDOR / 2;
-    const from = Math.max(0, c.s0 - EXTEND), to = Math.min(c.total, c.s1 + EXTEND);
-    const line = [];
-    for (let t = from; t <= to + 0.01; t += Math.min(6, to - from)) {
-      const [x0, y0] = c.at(t - 0.5), [x1, y1] = c.at(t + 0.5), [x, y] = c.at(t);
-      const l = Math.hypot(x1 - x0, y1 - y0) || 1;
-      line.push(r1(x + ((y1 - y0) / l) * off), r1(y - ((x1 - x0) / l) * off));
-    }
-    kept.push({ k: 4, w: CORRIDOR, p: line, n, b: 1, cv: 1 });
-    walkways++;
+    walkways += addWalkways(c.r, n, southWet);
   }
   log(`[mini] 人民桥: ${walkways} covered walkways beside ${crossings.filter((c) => c.r.fb).length} carriageway slabs`);
 }
-// The moat bridges at either end of 干将路 (干将桥 in the west, 相门桥 in the east) are
-// modern flat slabs as well, with planters down the middle (百度全景, 2022).
-{
-  let slabs = 0;
-  for (const r of kept) {
-    if (!r.b || !GANJIANG.has(nameOf(r.n))) continue;
-    let len = 0;
-    for (let j = 0; j + 3 < r.p.length; j += 2) len += Math.hypot(r.p[j + 2] - r.p[j], r.p[j + 3] - r.p[j + 1]);
-    if (len > 60) { r.fb = 1; slabs++; }
-  }
-  log(`[mini] 干将路's moat bridges: ${slabs} flat slabs`);
-}
-
 // Iron railings split the non-motor lane off the kerb side of the main roads'
 // carriageways (f: its width). Not on bridges or down in the 乐桥 dip.
 // (人民路 has its own sections, set above.)
@@ -969,6 +994,159 @@ const pois = core.pois
 // The kind decides how far back the buildings stand: behind the pavement, or right at the edge of a
 // lane, pedestrian or stone street, whose paving runs on to the walls.
 log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
+
+// ---------- the moat bridges ----------
+// The streets leave the town over the moat (外城河) on modern bridges, not stone humps: a flat
+// concrete deck on a few piers carrying the street's lanes and lines, a raised pavement along
+// each side, a parapet of granite posts with carved panels between (栏板望柱) or with black iron
+// lattice, and lamps (百度全景, 2019-22). A divided road crosses on one deck, its carriageways
+// side by side with a railing, flower boxes or only the double yellow line between them, and the
+// non-motor lanes often railed off. 平门桥 and 阊门's bridge have covered walkways (廊) along both
+// sides, as 人民桥 has; 齐门大桥 is a steel tied arch. 万年桥 at 胥门, for people only, really is a
+// stone bridge of three arches (卫星图) and stays one; 人民桥 is laid out above.
+// parapet: 'stone' or 'lattice'; median: what divides a divided road's carriageways ('rail', 'planters',
+// or the double yellow line); fence: the non-motor lanes railed off; lamps: 'arm' (single-arm street
+// lamps) or 'lantern' (宫灯); corridor: covered walkways in place of the pavements; arch: tied arches.
+const MOAT_BRIDGES = [
+  { road: '景德路', bridge: '景德桥', parapet: 'stone', lamps: 'arm' },
+  { road: '金门路', bridge: '金门桥', parapet: 'stone', lamps: 'lantern' },
+  { road: '西中市', bridge: '阊门吊桥', corridor: true },
+  { road: '清塘路', bridge: '惠济桥', parapet: 'stone', median: 'rail', lamps: 'arm' },
+  { road: '人民路', north: true, bridge: '平门桥', corridor: true, median: 'rail' },
+  { road: '齐门路', bridge: '齐门大桥', parapet: 'lattice', arch: true, lamps: 'arm' },
+  { road: '东北街', bridge: '娄门桥', parapet: 'stone', fence: true, lamps: 'arm' },
+  { road: '干将东路', bridge: '相门桥', parapet: 'lattice', median: 'planters', fence: true, lamps: 'arm' },
+  { road: '十全街', parapet: 'lattice', lamps: 'lantern' },
+  { road: '竹辉路', bridge: '竹辉桥', parapet: 'lattice', lamps: 'arm' },
+  { road: '南园北路', bridge: '南园桥', parapet: 'lattice', median: 'rail', fence: true, lamps: 'arm' },
+  { road: '新市路', bridge: '新市桥', parapet: 'stone', lamps: 'arm' },
+  { road: '道前街', bridge: '姑胥桥', parapet: 'stone', median: 'planters', fence: true, lamps: 'lantern' },
+  { road: '干将西路', bridge: '干将桥', parapet: 'lattice', median: 'planters', fence: true, lamps: 'arm' },
+];
+/** Width of a moat bridge's railed-off non-motor lane; lamps along its parapets, about this far apart. */
+const MOAT_FENCE = 2.5, MOAT_LAMP_SPACING = 24;
+const moatBridges = [], moatLamps = [], moatLanterns = [];
+{
+  const ring = [...boundary, boundary[0], boundary[1]];
+  const meanY = (r) => r.p.filter((_, i) => i % 2 === 1).reduce((a, b) => a + b, 0) / (r.p.length / 2);
+  const wetAt = (x, y) => wet.get(x, y);
+  const done = [], missing = [];
+  for (const B of MOAT_BRIDGES) {
+    const ways = kept.filter((r) => r.b && !r.cv && nameOf(r.n) === B.road && segsCross(r.p, ring) && (B.north === undefined || meanY(r) > 0 === B.north));
+    if (!ways.length) { missing.push(B.road); continue; }
+    const pair = ways.length === 2 && ways.every((r) => r.o);
+    for (const r of ways) {
+      r.bx = 1;
+      if (pair && B.median) r.m = B.median === 'rail' ? 1 : 3;
+      if (B.fence && r.o) { r.f = MOAT_FENCE; delete r.fp; delete r.v; }
+    }
+    // The deck's centre line: down the middle of the carriageways, a little past the bridge ways at either end.
+    const A = ways[0];
+    let c = unflat(A.p), half = A.w / 2;
+    if (pair) {
+      // (How far apart the carriageways run over the water: their ends may splay apart on land.)
+      const other = ways[1], apart = [], wetApart = [];
+      c = c.map(([x, y]) => {
+        let best = null;
+        for (let j = 0; j + 3 < other.p.length; j += 2) {
+          const q = closestOnSegment(x, y, other.p[j], other.p[j + 1], other.p[j + 2], other.p[j + 3]);
+          if (!best || q[2] < best[2]) best = q;
+        }
+        apart.push(best[2]);
+        if (wetAt((x + best[0]) / 2, (y + best[1]) / 2)) wetApart.push(best[2]);
+        return [(x + best[0]) / 2, (y + best[1]) / 2];
+      });
+      half = Math.max(...(wetApart.length ? wetApart : [Math.min(...apart)])) / 2 + Math.max(A.w, other.w) / 2;
+    }
+    const stretch = (p, q) => { const L = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1; return [p[0] + ((p[0] - q[0]) / L) * 10, p[1] + ((p[1] - q[1]) / L) * 10]; };
+    c = [stretch(c[0], c[1]), ...c, stretch(c[c.length - 1], c[c.length - 2])];
+    // Only over the moat: where the carriageways themselves are over water, around where they cross the
+    // town's edge (between 干将路's carriageways the line runs down 干将河 into the town).
+    {
+      const cum = [0];
+      for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]));
+      const total = cum[cum.length - 1];
+      const at = (t) => {
+        let i = 0;
+        while (i < c.length - 2 && cum[i + 1] < t) i++;
+        const L = cum[i + 1] - cum[i] || 1, f = Math.min(1, Math.max(0, (t - cum[i]) / L));
+        return [c[i][0] + (c[i + 1][0] - c[i][0]) * f, c[i][1] + (c[i + 1][1] - c[i][1]) * f, (c[i + 1][0] - c[i][0]) / L, (c[i + 1][1] - c[i][1]) / L];
+      };
+      const side = pair ? half - Math.max(A.w, ways[1].w) / 2 : 0;
+      const wetHere = (t) => { const [x, y, tx, ty] = at(t); return side ? wetAt(x + ty * side, y - tx * side) || wetAt(x - ty * side, y + tx * side) : wetAt(x, y); };
+      let edge = -1;
+      for (let i = 0; i + 1 < c.length && edge < 0; i++) if (segsCross([...c[i], ...c[i + 1]], ring)) edge = (cum[i] + cum[i + 1]) / 2;
+      if (edge >= 0) {
+        let lo = edge, hi = edge;
+        for (let dry = 0; lo > 0 && dry < 4; lo -= 1) dry = wetHere(lo) ? 0 : dry + 1;
+        for (let dry = 0; hi < total && dry < 4; hi += 1) dry = wetHere(hi) ? 0 : dry + 1;
+        const from = Math.max(0, lo - 6), to = Math.min(total, hi + 6);
+        const clipped = [at(from).slice(0, 2)];
+        for (let i = 1; i < c.length - 1; i++) if (cum[i] > from && cum[i] < to) clipped.push(c[i]);
+        clipped.push(at(to).slice(0, 2));
+        c = clipped;
+      }
+    }
+    const walk = B.corridor ? 0 : walkOf(A);
+    const w = 2 * (half + walk);
+    // The carriageways across it, right of its line positive: offset, width, direction along the line
+    // (0 both ways), and the non-motor lane railed off or painted off.
+    const cw = [];
+    for (const r of ways) {
+      const mid = Math.floor((r.p.length - 2) / 4) * 2;
+      const x = (r.p[mid] + r.p[mid + 2]) / 2, y = (r.p[mid + 1] + r.p[mid + 3]) / 2;
+      let best = null;
+      for (let i = 0; i + 1 < c.length; i++) {
+        const q = closestOnSegment(x, y, c[i][0], c[i][1], c[i + 1][0], c[i + 1][1]);
+        if (!best || q[2] < best.q[2]) best = { q, i };
+      }
+      const [ax, ay] = c[best.i], [bx, by] = c[best.i + 1], L = Math.hypot(bx - ax, by - ay) || 1, tx = (bx - ax) / L, ty = (by - ay) / L;
+      const dir = r.o ? Math.sign(((r.p[mid + 2] - r.p[mid]) * tx + (r.p[mid + 3] - r.p[mid + 1]) * ty) * r.o) : 0;
+      cw.push(r1((x - best.q[0]) * ty - (y - best.q[1]) * tx), r.w, dir, r.f && !r.fp && !r.v ? r.f : 0, r.f && r.fp ? r.f : 0);
+    }
+    const deck = { p: c.flat().map(r1), w: r1(w), walk, k: A.k, s: A.s, pa: B.parapet === 'lattice' ? 1 : 0, cw };
+    if (pair) deck.m = B.median === 'rail' ? 1 : B.median === 'planters' ? 3 : 2;
+    if (B.arch) deck.ta = r1(half + 0.3);
+    moatBridges.push(deck);
+    // Lamps along both parapets over the water, their arms out over the road.
+    if (B.lamps) {
+      const cum = [0];
+      for (let i = 1; i < c.length; i++) cum.push(cum[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]));
+      const total = cum[cum.length - 1];
+      const at = (t) => {
+        let i = 0;
+        while (i < c.length - 2 && cum[i + 1] < t) i++;
+        const L = cum[i + 1] - cum[i] || 1, f = Math.min(1, Math.max(0, (t - cum[i]) / L));
+        return [c[i][0] + (c[i + 1][0] - c[i][0]) * f, c[i][1] + (c[i + 1][1] - c[i][1]) * f, (c[i + 1][0] - c[i][0]) / L, (c[i + 1][1] - c[i][1]) / L];
+      };
+      let s0 = Infinity, s1 = -Infinity;
+      for (let t = 0; t <= total; t += 1) if (wetAt(at(t)[0], at(t)[1])) { s0 = Math.min(s0, t); s1 = Math.max(s1, t); }
+      if (s1 > s0) {
+        const n = Math.max(1, Math.round((s1 - s0) / MOAT_LAMP_SPACING));
+        const out = B.lamps === 'lantern' ? moatLanterns : moatLamps;
+        for (let k = 0; k < n; k++) {
+          const [x, y, tx, ty] = at(s0 + ((s1 - s0) * (k + 0.5)) / n), off = w / 2 - 0.45;
+          // Right of the line, then left; each arm points back toward the road (as the streetscape's do).
+          out.push(r1(x + ty * off), r1(y - tx * off), Math.round(Math.atan2(-tx, ty) * 1000) / 1000);
+          out.push(r1(x - ty * off), r1(y + tx * off), Math.round(Math.atan2(tx, -ty) * 1000) / 1000);
+        }
+      }
+    }
+    // Covered walkways beside the carriageways.
+    if (B.corridor) {
+      let n = names.indexOf(B.bridge);
+      if (n < 0) { n = names.length; names.push(B.bridge); }
+      for (const r of ways) addWalkways(r, n, wetAt, !pair);
+    }
+    done.push(`${B.bridge ?? B.road} ${ways.length}×${B.road} ${r1(w)} m`);
+  }
+  log(`[mini] moat bridges: ${done.join(', ')}; ${moatLamps.length / 3} lamps, ${moatLanterns.length / 3} lanterns${missing.length ? `; not found: ${missing.join(' ')}` : ''}`);
+}
+/** On a moat bridge's deck (for the street lamps the streetscape put there). */
+const onMoatDeck = (x, y) => moatBridges.some((m) => {
+  for (let j = 0; j + 3 < m.p.length; j += 2) if (closestOnSegment(x, y, m.p[j], m.p[j + 1], m.p[j + 2], m.p[j + 3])[2] < m.w / 2 + 0.6) return true;
+  return false;
+});
 
 // ---------- buildings ----------
 
@@ -1838,7 +2016,7 @@ let lanterns = [];
   // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road).
   const decks = new Raster(bounds, 0.5);
   for (const r of kept) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
-  street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
+  street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]) && !onMoatDeck(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = filter(street.lamps, 3).filter((_, i, arr) => !inLeqiao(arr[i - (i % 3)], arr[i - (i % 3) + 1]) && !banks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
   // Lantern lamps along the top of the 乐桥 cutting's outer walls, between the balustrade and the slip road.
   const cutLanterns = [];
@@ -2117,6 +2295,9 @@ if (spawnRoad) {
   spawn = { x: r1((ax + bx) / 2), y: r1((ay + by) / 2), heading: Math.round(Math.atan2(by - ay, bx - ax) * 1000) / 1000 };
 }
 
+// The moat bridges' own lamps, in place of any the streetscape set on their decks.
+street.lamps = street.lamps.filter((_, i, arr) => !onMoatDeck(arr[i - (i % 3)], arr[i - (i % 3) + 1])).concat(moatLamps);
+lanterns = lanterns.filter((_, i, arr) => !onMoatDeck(arr[i - (i % 3)], arr[i - (i % 3) + 1])).concat(moatLanterns);
 const world = {
   meta: {
     ...core.meta,
@@ -2153,6 +2334,7 @@ const world = {
   cityWalls,
   cityGates,
   campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
+  moatBridges,
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);

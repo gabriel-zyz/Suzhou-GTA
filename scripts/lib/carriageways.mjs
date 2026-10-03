@@ -51,6 +51,146 @@ export function separateCarriageways(roads, { maxClass = 1, passes = 3 } = {}) {
   return total;
 }
 
+/** Over this distance from a divided street's ends its two carriageways close up into the one way the map has there. */
+const DIVIDE_TAPER = 30;
+/** A divided street's carriageways shift sideways (for a canal close by) evened out over this distance along it. */
+const DIVIDE_SMOOTH = 60;
+
+/**
+ * Splits a street mapped as one two-way way into the two one-way carriageways
+ * it really has (临顿路: OSM draws one line down a boulevard with planted
+ * belts). `axis` [x, y] is the street's direction; the carriageway running
+ * along it keeps to the right of the old centre line (China drives on the
+ * right), the other to the left. `offsets(x, y, nx, ny)` gives how far each
+ * lies from the line at a vertex, [right, left], (nx, ny) being the right-hand
+ * normal; the offsets close to nothing toward the street's ends, where it
+ * meets the network at one point. A street that met the centre line at a
+ * vertex now meets both carriageways: that vertex becomes two, the near
+ * carriageway's and the far one's. Changes `roads` in place; returns stats.
+ */
+export function divideStreet(roads, names, name, axis, offsets) {
+  const own = roads.filter((r) => names[r.n] === name && r.k <= 1 && !r.o && !r.u && r.p.length >= 4);
+  if (!own.length) return null;
+  for (const r of own) r.p = densify(r.p).p;
+  // The street as a graph of its vertices: neighbours, and how far each vertex is from an end.
+  const nbrs = new Map(), at = new Map();
+  for (const r of own) for (let j = 0; j < r.p.length; j += 2) {
+    const k = vkey(r.p[j], r.p[j + 1]);
+    at.set(k, [r.p[j], r.p[j + 1]]);
+    if (!nbrs.has(k)) nbrs.set(k, new Set());
+    if (j > 0) nbrs.get(k).add(vkey(r.p[j - 2], r.p[j - 1]));
+    if (j + 2 < r.p.length) nbrs.get(k).add(vkey(r.p[j + 2], r.p[j + 3]));
+  }
+  const fromEnd = new Map();
+  const queue = [...nbrs.keys()].filter((k) => nbrs.get(k).size === 1);
+  for (const k of queue) fromEnd.set(k, 0);
+  while (queue.length) {
+    queue.sort((a, b) => fromEnd.get(a) - fromEnd.get(b));
+    const k = queue.shift();
+    const [x, y] = at.get(k);
+    for (const m of nbrs.get(k)) {
+      const [mx, my] = at.get(m);
+      const d = fromEnd.get(k) + Math.hypot(mx - x, my - y);
+      if (d < (fromEnd.get(m) ?? Infinity)) { fromEnd.set(m, d); queue.push(m); }
+    }
+  }
+  // Each vertex's right-hand normal (of the street's direction), and how far each carriageway lies from it.
+  const [ax, ay] = axis;
+  const raw = [];
+  for (const [k, list] of nbrs) {
+    const [x, y] = at.get(k);
+    let tx = 0, ty = 0;
+    for (const m of list) {
+      const [mx, my] = at.get(m);
+      let dx = mx - x, dy = my - y;
+      const L = Math.hypot(dx, dy) || 1;
+      if (dx * ax + dy * ay < 0) { dx = -dx; dy = -dy; }
+      tx += dx / L; ty += dy / L;
+    }
+    const tl = Math.hypot(tx, ty) || 1;
+    const [dr, dl] = offsets(x, y, ty / tl, -tx / tl);
+    raw.push({ k, x, y, nx: ty / tl, ny: -tx / tl, along: x * ax + y * ay, apart: dr + dl, shift: (dr - dl) / 2 });
+  }
+  // The sideways shift varies smoothly along the street: the most needed nearby, then averaged,
+  // so the carriageways bend gently rather than kink from one vertex to the next.
+  const near = (v, reach) => raw.filter((u) => Math.abs(u.along - v.along) <= reach);
+  const most = raw.map((v) => Math.max(...near(v, DIVIDE_SMOOTH).map((u) => u.shift)));
+  const split = new Map();
+  raw.forEach((v, i) => {
+    const around = near(v, DIVIDE_SMOOTH / 2).map((u) => most[raw.indexOf(u)]);
+    const shift = around.reduce((a, b) => a + b, 0) / around.length || most[i];
+    const t = Math.min(1, (fromEnd.get(v.k) ?? 0) / DIVIDE_TAPER), fade = t * t * (3 - 2 * t);
+    if (fade <= 0) return;
+    const dr = (v.apart / 2 + shift) * fade, dl = (v.apart / 2 - shift) * fade;
+    split.set(v.k, { nx: v.nx, ny: v.ny, right: [r1(v.x + v.nx * dr), r1(v.y + v.ny * dr)], left: [r1(v.x - v.nx * dl), r1(v.y - v.ny * dl)] });
+  });
+  // The two carriageways of each way.
+  const pairs = [];
+  for (const r of own) {
+    const along = (r.p[r.p.length - 2] - r.p[0]) * ax + (r.p[r.p.length - 1] - r.p[1]) * ay > 0 ? 1 : -1;
+    const side = (which) => r.p.flatMap((v, j) => {
+      if (j % 2) return [];
+      const q = split.get(vkey(v, r.p[j + 1]));
+      return q ? q[which] : [v, r.p[j + 1]];
+    });
+    const base = { ...r };
+    delete base.s;
+    pairs.push({ ...base, p: side('right'), o: along }, { ...base, p: side('left'), o: -along });
+  }
+  // Streets that met the centre line: each such vertex becomes the near carriageway's point and the far one's.
+  let rewired = 0, folded = 0;
+  const ownSet = new Set(own);
+  // Streets ending at a vertex reach on across to the far carriageway, so traffic can turn both ways
+  // and go straight over; one link per junction (a street through it, or the first to end there).
+  const linked = new Set();
+  for (const x of roads) {
+    if (ownSet.has(x)) continue;
+    for (let j = 2; j + 2 < x.p.length; j += 2) {
+      const k = vkey(x.p[j], x.p[j + 1]), q = split.get(k);
+      if (!q) continue;
+      const side = (i) => (x.p[i] - x.p[j]) * q.nx + (x.p[i + 1] - x.p[j + 1]) * q.ny;
+      if (side(j - 2) * side(j + 2) < 0) linked.add(k);
+    }
+  }
+  for (const x of roads) {
+    if (ownSet.has(x)) continue;
+    for (let j = 0; j < x.p.length; j += 2) {
+      const key = vkey(x.p[j], x.p[j + 1]), q = split.get(key);
+      if (!q) continue;
+      const sideOf = (i) => ((x.p[i] - x.p[j]) * q.nx + (x.p[i + 1] - x.p[j + 1]) * q.ny >= 0 ? 'right' : 'left');
+      const other = (s) => (s === 'right' ? 'left' : 'right');
+      const prev = j > 0 ? sideOf(j - 2) : null, next = j + 2 < x.p.length ? sideOf(j + 2) : null;
+      const across = !(prev && next) && !linked.has(key);
+      if (across) linked.add(key);
+      const order = prev && next ? (prev === next ? [prev] : [prev, next]) : prev ? (across ? [prev, other(prev)] : [prev]) : across ? [other(next), next] : [next];
+      const vx = x.p[j], vy = x.p[j + 1];
+      const pts = order.flatMap((s) => q[s]);
+      x.p.splice(j, 2, ...pts);
+      // A neighbour that now lies within the carriageway it leads to (no closer to the old line than its
+      // point) would fold the street back on itself: it goes, unless another street joins there.
+      const inside = (i, s) => {
+        const sg = s === 'right' ? 1 : -1;
+        return ((x.p[i] - vx) * q.nx + (x.p[i + 1] - vy) * q.ny) * sg <= ((q[s][0] - vx) * q.nx + (q[s][1] - vy) * q.ny) * sg + 0.5;
+      };
+      const shared = (i) => roads.some((o) => o !== x && o.p.some((v, k) => k % 2 === 0 && v === x.p[i] && o.p[k + 1] === x.p[i + 1]));
+      const added = pts.length;
+      if (next && j + added + 1 < x.p.length - 2 && inside(j + added, next) && !shared(j + added)) { x.p.splice(j + added, 2); folded++; }
+      if (prev && j >= 4 && inside(j - 2, prev) && !shared(j - 2)) { x.p.splice(j - 2, 2); j -= 2; folded++; }
+      j += added - 2;
+      rewired++;
+    }
+  }
+  roads.splice(0, roads.length, ...roads.filter((r) => !ownSet.has(r)), ...pairs);
+  // The added vertices go again wherever the carriageway runs straight; junctions stay.
+  const used = new Set();
+  for (const r of roads) if (!pairs.includes(r)) for (let j = 0; j < r.p.length; j += 2) used.add(vkey(r.p[j], r.p[j + 1]));
+  for (const r of pairs) {
+    const n = r.p.length / 2;
+    r.p = simplify(r.p, Array.from({ length: n }, (_, i) => i === 0 || i === n - 1 || used.has(vkey(r.p[i * 2], r.p[i * 2 + 1]))));
+  }
+  return { ways: own.length, carriageways: pairs.length, rewired, folded };
+}
+
 function densify(p) {
   const out = [p[0], p[1]], orig = [true];
   for (let j = 0; j + 3 < p.length; j += 2) {

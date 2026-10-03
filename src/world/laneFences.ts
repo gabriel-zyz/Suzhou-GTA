@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
-import type { Terrain } from './terrain';
+import { sampleAt, type Terrain } from './terrain';
 import { BUS_STOP_STRIDE } from './types';
 import { VehicleType } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
@@ -10,7 +10,8 @@ import { LEVEL_GAP } from '../vehicles/fleet';
 // feet, open at every junction and at the bus stops; the grey railings
 // down the centre line of divided roads whose carriageways meet edge to edge
 // (人民路's 中央护栏), open at the junctions and crossings; and along 干将路's
-// kerbs the black railings with flower boxes between their panels (花箱护栏).
+// kerbs the black railings with flower boxes between their panels (花箱护栏),
+// which also run down the middle of 干将桥 and the other moat bridges that have them.
 // They stop a car nosing into them, but anything hitting them at speed knocks
 // panels flat (and sometimes the next ones with them; a flower box takes a
 // harder knock and slows a car more); fallen panels are put back once the
@@ -220,27 +221,27 @@ export class LaneFences {
     }
     const pieces: { a: [number, number]; b: [number, number]; z: number; run: number; kind: Kind }[] = [];
     let runId = 0;
-    const lines: { e: GraphEdge; off: number; kind: Kind }[] = [];
+    const lines: { e: GraphEdge; off: number; kind: Kind; centre?: boolean }[] = [];
     for (const e of graph.edges) {
       if (e.elevated || !e.oneway) continue;
       // Beside the non-motor lane, unless that is only painted off or has a belt instead.
       if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
       // Along the kerb, just up on the pavement.
       if (e.planters) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Planter });
-      // Down the centre line: put up from one carriageway of the pair (the one heading north or east).
-      if (e.median === 1) {
+      // Down the centre line, a railing or flower boxes (干将桥): put up from one carriageway of the pair (the one heading north or east).
+      if (e.median === 1 || e.median === 3) {
         graph.point({ edge: e, dir: e.oneway }, e.line.length / 2, 0, tmp);
-        if (tmp[2] * 0.6 + tmp[3] * 0.8 > 0) lines.push({ e, off: -e.w / 2 - 0.15, kind: Kind.Median });
+        if (tmp[2] * 0.6 + tmp[3] * 0.8 > 0) lines.push({ e, off: -e.w / 2 - 0.15, kind: e.median === 1 ? Kind.Median : Kind.Planter, centre: true });
       }
     }
-    for (const { e, off, kind } of lines) {
+    for (const { e, off, kind, centre } of lines) {
       const leg: Leg = { edge: e, dir: e.oneway as 1 | -1 };
       const L = e.line.length;
       const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
       // Open across the junctions, where traffic turns and people cross.
-      const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
-      const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
-      const gaps = kind !== Kind.Median ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
+      const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
+      const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
+      const gaps = !centre ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
       if (kind !== Kind.Lane) {
         // Short of the zebra crossings.
         let from = -1;
@@ -262,7 +263,7 @@ export class LaneFences {
       spans.push([from, L - g1]);
       // A centre railing stands halfway across the gap to the opposite carriageway, and only where there is one close by.
       const offAt = (t: number): number | null => {
-        if (kind !== Kind.Median) return off;
+        if (!centre) return off;
         for (let d = 0.05; d <= 3; d += 0.1) {
           graph.point(leg, t, -e.w / 2 - d, tmp);
           let hit = false;
@@ -287,10 +288,47 @@ export class LaneFences {
             const b: [number, number] = [tmp[0], tmp[1]];
             const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
             // A kerb railing stops where the kerb is a river bank.
-            if (kind === Kind.Planter && terrain.inWater(mx, my)) { runId++; last = o; continue; }
+            if (kind === Kind.Planter && !centre && terrain.inWater(mx, my)) { runId++; last = o; continue; }
             pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
           } else if (o === null) runId++;
           last = o;
+        }
+      }
+    }
+    // The moat bridges' railings, beside their non-motor lanes and between their carriageways. The
+    // bridges lie past the town's edge, outside the road network, so these follow the decks instead.
+    for (const d of terrain.decks) {
+      if (!d.lanes) continue;
+      const along: { off: number; kind: Kind }[] = [];
+      const ways: { off: number; half: number }[] = [];
+      for (let k = 0; k + 4 < d.lanes.length; k += 5) {
+        const [off, w, dir, railed] = d.lanes.slice(k, k + 4);
+        ways.push({ off, half: w / 2 });
+        if (railed && dir) along.push({ off: off + dir * (w / 2 - railed), kind: Kind.Lane });
+      }
+      if ((d.median === 1 || d.median === 3) && ways.length === 2) {
+        const [a, b] = ways[0].off < ways[1].off ? ways : [ways[1], ways[0]];
+        along.push({ off: (a.off + a.half + b.off - b.half) / 2, kind: d.median === 1 ? Kind.Median : Kind.Planter });
+      }
+      const L = d.line.length;
+      // (Offsets right of the deck's direction, as the bridge's data has them.)
+      const at = (s: number, off: number): [number, number] => {
+        sampleAt(d.line, s, tmp);
+        return [tmp[0] + tmp[3] * off, tmp[1] - tmp[2] * off];
+      };
+      for (const { off, kind } of along) {
+        const unit = kind === Kind.Planter ? MODULE : PANEL, n = Math.floor((L - 2) / unit);
+        if (n < 1) continue;
+        const step = (L - 2) / n;
+        runId++;
+        for (let k = 0; k < n; k++) {
+          const a = at(1 + k * step, off), b = at(1 + (k + 1) * step, off);
+          const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+          // Open where a street crosses the bridge's end (the bridge's own roads aren't in the network).
+          let crossed = false;
+          graph.forEachNear(mx, my, 14, (o, _s, dist) => { if (o.k <= 2 && dist < o.w / 2 + 0.3) crossed = true; });
+          if (crossed) { runId++; continue; }
+          pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
         }
       }
     }

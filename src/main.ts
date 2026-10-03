@@ -191,7 +191,7 @@ async function main(): Promise<void> {
     },
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
-  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []) });
+  const props = buildProps(world, { keep: (x, y) => dry(x, y) && !terrain.deckAt(x, y), keepLamp: (x, y) => dry(x, y) || terrain.deckAt(x, y), heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []) });
   scene.add(
     ground,
     canals,
@@ -234,12 +234,12 @@ async function main(): Promise<void> {
   const figures = new FigureBatch(320);
   const interiors = new Interiors(shops, anisotropy);
   scene.add(interiors.far, interiors.near);
-  const markings = buildMarkings(graph, signals);
+  const markings = buildMarkings(graph, signals, terrain);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, world.busStops ?? [], world.names);
-  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals);
+  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null);
   const animals = new Animals(figures.animals, crowd, terrain, walls);
   const boats = new Boats(world, terrain, figures);
   scene.add(boats.group);

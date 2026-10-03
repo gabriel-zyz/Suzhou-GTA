@@ -67,6 +67,25 @@ export const PROFILES = {
       { name: '北寺塔—平门', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['fanggu', 'suzhou'], right: ['fanggu', 'suzhou', 'midrise'] },
     ],
   },
+  // 临顿路, from 干将路 north to 齐门: two motor lanes each way on either side of a double yellow line,
+  // belts of red-leaved shrubs (红叶石楠) with trees in them, a non-motor lane outside each belt
+  // (百度全景, 2019). Shops along the east side; 临顿河 runs right behind the west pavement, so
+  // nothing is built there. The map has it as one two-way way: build-mini divides it first.
+  临顿路: {
+    from: '南',
+    sections: [
+      // White blocks of five to eight storeys near 干将路 and the metro, big camphors in the belts. (观前街 is a
+      // pedestrian street, not a cross street the axis finds: the section ends at 肖家巷 just south of it.)
+      { name: '干将路—观前街', until: '肖家巷', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, hedge: 'red',
+        left: [], right: ['midrise', 'suzhou', 'office'] },
+      // Two- and three-storey white 苏式 shops (稻香村, 七号仓), young trees in the belts.
+      { name: '观前街—白塔东路', until: '白塔东路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, treeScale: 0.7, hedge: 'red',
+        left: [], right: ['suzhou', 'fanggu', 'midrise'] },
+      // Three-storey shop rows under grey eaves, and full-grown camphors.
+      { name: '白塔东路—齐门', median: 'paint', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, hedge: 'red',
+        left: [], right: ['fanggu', 'suzhou'] },
+    ],
+  },
   // 干将路 was rebuilt in the 1990s as two carriageways either side of 干将河 (两路夹一河), lined
   // with white four- to six-storey blocks under grey hipped roofs, shops in their ground floors.
   // Both halves start at their west end: left is the north side, right the south.
@@ -121,6 +140,11 @@ export const FRONTAGE = {
   // 乐乡饭店 at 乐桥: cream walls, seven storeys of brown timber balconies, a grey hipped roof.
   lexiang: { style: 'traditional', storeys: [7, 7], width: [44, 70], depth: [15, 18], level: 3.2, roof: true, hip: true, timber: true, least: 28 },
 };
+
+/** Widest carriageway (motor lanes, belt and non-motor lane) of a profiled street's sections. */
+export function carriagewayWidth(name) {
+  return Math.max(...PROFILES[name].sections.map((s) => s.motor + (s.split === 'belt' ? s.belt : 0) + s.lane));
+}
 
 /** Gap left (m) between neighbouring frontage buildings. */
 const FRONTAGE_GAP = 1.2;
