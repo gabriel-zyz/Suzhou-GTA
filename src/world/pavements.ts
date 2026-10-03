@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass } from './types';
+import { RoadClass, RoadStandard, TREE_STRIDE, TreeKind, standardOf } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { SegmentGrid } from './segmentGrid';
@@ -35,13 +35,22 @@ const TINT = {
   soil: new THREE.Color('#5d5040'),
 };
 
-/** Pavement width (m) by road class; minor streets only get one when they are wide enough. */
-function walkWidth(e: GraphEdge): number {
-  if (e.k === RoadClass.Major) return 3.4;
-  if (e.k === RoadClass.Medium) return 2.6;
-  if (e.k === RoadClass.Minor && e.w >= 5.5) return 1.6;
+/**
+ * Pavement width (m) by road standard (docs/road-standard.md): 3.4 m along a 大马路, 2.6 m along a
+ * 小马路, 1.2 m along a lane 5.5 m wide or more; none along narrower lanes, pedestrian and stone
+ * streets, which are paved to the walls. Only the first two are wide enough for the tactile strip.
+ */
+export function walkWidth(e: { k: RoadClass; w: number; s?: RoadStandard | null }): number {
+  const s = e.s === undefined ? standardOf(e as { k: RoadClass }) : e.s;
+  if (s === RoadStandard.Main) return 3.4;
+  if (s === RoadStandard.Street) return 2.6;
+  if (s === RoadStandard.Lane && e.w >= 5.5) return 1.2;
   return 0;
 }
+
+/** Street trees that stand in tree pits (树池) when they grow on a pavement. */
+const PIT_TREES = new Set<number>([TreeKind.Plane, TreeKind.PlaneStreet, TreeKind.Camphor, TreeKind.CamphorStreet, TreeKind.Ginkgo, TreeKind.Osmanthus]);
+const PIT = 1.2;
 
 interface Piece {
   /** Corners: kerb and outer edge at the start and end of the piece. */
@@ -63,6 +72,8 @@ export class Pavements {
   private readonly isMedian: boolean[] = [];
   /** Where pedestrian crossings cut through the medians (set once the crossings are known). */
   private gap: (x: number, y: number) => boolean = () => false;
+  /** WorldData.trees, for the tree pits. */
+  private trees: number[] = [];
 
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain) {
     const a = [0, 0, 0, 0], b = [0, 0, 0, 0];
@@ -121,7 +132,8 @@ export class Pavements {
             }
           }
           graph.point(leg, sm, side * (half + width / 2), b);
-          const ok = !terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null && (median ? width >= 0.25 : true);
+          // (Over 乐桥 the deck carries the pavement across.)
+          const ok = (terrain.walkwayAt(b[0], b[1]) || (!terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null)) && (median ? width >= 0.25 : true);
           if (runStart >= 0 && (!ok || Math.abs(width - runWidth) > 0.3 || median !== runMedian)) flush(st[i], i);
           if (ok && runStart < 0) { runStart = i; runWidth = width; runMedian = median; }
         }
@@ -260,6 +272,11 @@ export class Pavements {
     this.gap = gap;
   }
 
+  /** The street trees (WorldData.trees): those on a pavement get a tree pit. */
+  setTrees(trees: number[]): void {
+    this.trees = trees;
+  }
+
   /** Writes the kerbs, paving, medians and corners into the chunks. */
   addTo(chunkAt: (x: number, y: number) => MeshBuilder): number {
     const before = new Map<MeshBuilder, number>();
@@ -353,9 +370,31 @@ export class Pavements {
         b.quad(v3(p[0], p[1], 0.05), v3(q[0], q[1], 0.05), v3(q[0], q[1], TOP), v3(p[0], p[1], TOP), TINT.face, out);
       }
     }
+    // Tree pits: a square of soil in a granite frame round each street tree on a pavement, square to the street.
+    let pits = 0;
+    const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 }, p = [0, 0, 0, 0], q = [0, 0, 0, 0];
+    for (let i = 0; i + TREE_STRIDE - 1 < this.trees.length; i += TREE_STRIDE) {
+      const x = this.trees[i], y = this.trees[i + 1];
+      if (!PIT_TREES.has(this.trees[i + 3]) || !this.contains(x, y)) continue;
+      let near: GraphEdge | null = null, at0 = 0, best = Infinity;
+      this.graph.forEachNear(x, y, 12, (e, s, dist) => { if (dist < best && e.k <= RoadClass.Minor) { best = dist; near = e; at0 = s; } });
+      if (!near) continue;
+      leg.edge = near;
+      this.graph.point(leg, Math.max(0, at0 - 0.5), 0, p);
+      this.graph.point(leg, Math.min(leg.edge.line.length, at0 + 0.5), 0, q);
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
+      const b = at(x, y);
+      const square = (h: number, half: number, color: THREE.Color) => {
+        const c = (su: number, sv: number) => v3(x + (ux * su - uy * sv) * half, y + (uy * su + ux * sv) * half, h);
+        b.quad(c(-1, -1), c(1, -1), c(1, 1), c(-1, 1), color, UP);
+      };
+      square(TOP + 0.004, PIT / 2, TINT.kerb);
+      square(TOP + 0.008, PIT / 2 - 0.1, TINT.soil);
+      pits++;
+    }
     let triangles = 0;
     for (const [b, n] of before) triangles += b.triangleCount - n;
-    console.info(`[pavements] ${this.pieces.length} pieces, ${this.corners.length} corners, ${triangles} triangles`);
+    console.info(`[pavements] ${this.pieces.length} pieces, ${this.corners.length} corners, ${pits} tree pits, ${triangles} triangles`);
     return triangles;
   }
 }

@@ -1,13 +1,14 @@
 import * as THREE from 'three';
-import { RoadClass } from './types';
+import { RoadClass, RoadStandard } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
 
-// Lane markings on the main roads (yellow centre lines, dashed white lane
-// lines, edge lines), and at signalled crossroads a stop line and a zebra
-// crossing (斑马线) on every arm. Everything stops short of the junctions,
+// Lane markings on the 大马路 and 小马路 (yellow centre lines, dashed white
+// lane lines, edge lines, the line marking off a 小马路's non-motor lanes);
+// lanes, pedestrian and stone streets have none (docs/road-standard.md).
+// At signalled crossroads a stop line and a zebra crossing (斑马线) on every arm. Everything stops short of the junctions,
 // where the cross streets' carriageways begin. The kerbs and pavements are
 // in pavements.ts.
 
@@ -73,6 +74,11 @@ function band(
   if (run >= 0) emit(run, st[st.length - 1]);
 }
 
+/** Lane lines: 2 m painted, 4 m gap, as on the old town's roads (百度全景). */
+const DASH = 2, GAP = 4;
+/** A 小马路's non-motor lane, painted off along each kerb when its carriageway is this wide. */
+const BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
+
 /** Dashes (`on` metres painted, `off` gap) of a line along an edge. */
 function dashes(builder: MeshBuilder, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number): void {
   for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(builder, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
@@ -82,7 +88,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
   const lines = new MeshBuilder();
 
   for (const e of graph.edges) {
-    if (e.elevated || e.k > RoadClass.Medium || e.a === e.b) continue;
+    if (e.elevated || e.a === e.b || e.s === null || e.s > RoadStandard.Street) continue;
     const L = e.line.length;
     const half = e.w / 2;
     // Painted lines stop where the junction's turning curves begin.
@@ -103,7 +109,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
       // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
       const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
-      for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, 4, 6);
+      for (let i = 1; i < n; i++) dashes(lines, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP);
       if (e.fence) {
         const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
         band(lines, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
@@ -112,8 +118,13 @@ export function buildMarkings(graph: RoadGraph, signals: Signals): THREE.Group {
       // Yellow centre line: double on wide roads.
       if (e.w >= 12) for (const o of [-0.13, 0.13]) band(lines, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow);
       else band(lines, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow);
-      const n = Math.max(1, Math.floor(half / 3.2));
-      for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(lines, graph, e, t0, t1, side * ((i * half) / n), y, 4, 6);
+      if (e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM) {
+        // One motor lane each way, and a non-motor lane along each kerb behind a solid line.
+        for (const side of [1, -1]) band(lines, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white);
+      } else {
+        const n = Math.max(1, Math.floor(half / 3.2));
+        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(lines, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP);
+      }
     }
   }
 

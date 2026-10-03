@@ -126,7 +126,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
   const thick = d.arched ? 0.26 : 0.18;
-  const road = !d.arched && !d.overpass && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
+  // (Over an underpass too: 人民路 runs on across 乐桥 in its own tarmac. An old lane's bridges are stone.)
+  const road = !d.arched && !d.paved && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
   const outer = d.hw + thick, inner = d.hw - 0.02;
   const slab = 0.45;
   const inRail = (side: number, s: number) => {
@@ -151,10 +152,12 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const ua = sa / STONE_BAY, ub = sb / STONE_BAY;
     if (road) {
       // Tarmac, with the white edge lines running on over the bridge.
-      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.k], UP);
+      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
       if (d.hw >= 3) {
+        // (At the carriageway's edge, inside any pavements the deck carries.)
+        const edge = d.hw - (d.walk ?? 0) - 0.35;
         for (const sg of [1, -1]) {
-          const l0 = sg * (d.hw - 0.35 - 0.075), l1 = sg * (d.hw - 0.35 + 0.075);
+          const l0 = sg * (edge - 0.075), l1 = sg * (edge + 0.075);
           const [o0, o1] = sg > 0 ? [l1, l0] : [l0, l1];
           b.quad(P(i, o0, top[i] + 0.01), P(i, o1, top[i] + 0.01), P(j, o1, top[j] + 0.01), P(j, o0, top[j] + 0.01), TINT.line, UP);
         }

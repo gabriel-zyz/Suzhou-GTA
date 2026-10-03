@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass, type RoadData, type WorldData } from './types';
+import { RoadClass, RoadStandard, isPaved, standardOf, type RoadData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 
@@ -16,15 +16,20 @@ const COLORS = {
   park: new THREE.Color('#7c9763'),
   garden: new THREE.Color('#6a8c58'),
   plaza: new THREE.Color('#b3ab99'),
-  road: [
-    new THREE.Color('#3d3f43'), // major
-    new THREE.Color('#46484c'), // medium
-    new THREE.Color('#57585b'), // minor
-    new THREE.Color('#7d8082'), // pedestrian street: grey granite slabs (青石板)
-    new THREE.Color('#b7af9f'), // footway
-  ],
+  /** Asphalt by road standard: 大马路, 小马路, 小巷 (docs/road-standard.md). */
+  asphalt: [new THREE.Color('#3d3f43'), new THREE.Color('#46484c'), new THREE.Color('#57585b')],
+  /** The concrete band a narrow lane's asphalt meets the walls with. */
+  edge: new THREE.Color('#8c8982'),
+  footway: new THREE.Color('#b7af9f'),
   bridge: new THREE.Color('#a59d8e'),
 };
+
+/** Asphalt colour of a road standard (大马路, 小马路, 小巷). */
+export const ASPHALT = COLORS.asphalt;
+/** How far past its edge a narrow lane's surface (and a paved street's paving) runs, to the walls (lib/roadStandard.mjs APRON). */
+export const APRON = 1.1;
+/** Width of the concrete band at the outer edge of that. */
+const EDGE_BAND = 0.3;
 
 /** Height of each road class's ribbon (markings sit on top). */
 export const ROAD_Y = Y.road;
@@ -85,10 +90,19 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
+    const s = standardOf(r);
+    // Pedestrian and stone streets are paved in tiles and slabs (pavedStreets.ts), but on their bridges.
+    if (isPaved(s) && !bridge) continue;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
+    if (p.length < 4) continue;
+    if (bridge) { addRibbon(surface, p, r.w, Y.bridge, COLORS.bridge); continue; }
+    if (s === null) { addRibbon(surface, p, r.w, Y.road[r.k], COLORS.footway); continue; }
+    // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
+    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(surface, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
     // wider, so no ground shows in the hand's breadth between them.
-    if (p.length >= 4) addRibbon(surface, p, r.w + (r.m ? 0.4 : 0), bridge ? Y.bridge : Y.road[r.k], bridge ? COLORS.bridge : COLORS.road[r.k]);
+    const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m ? 0.4 : 0;
+    addRibbon(surface, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
   }
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.

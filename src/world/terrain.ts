@@ -1,6 +1,7 @@
-import { RoadClass, type WorldData } from './types';
+import { RoadClass, RoadStandard, isPaved, standardOf, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
+import { walkWidth } from './pavements';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -246,6 +247,9 @@ export interface Arch {
  * (untagged culverts, long garden footbridges). Distances s run along the
  * deck's centreline from one end to the other.
  */
+/** The asphalt a road's flat decks are surfaced in, by its standard. */
+const toneOf = (r: { k: RoadClass; s?: RoadStandard }): number => Math.min(standardOf(r) ?? RoadStandard.Lane, RoadStandard.Lane);
+
 export interface Deck {
   line: Polyline;
   /** Half width of the walkable surface (the road's half width). */
@@ -265,6 +269,12 @@ export interface Deck {
   k: RoadClass;
   /** Over an underpass cutting rather than water: a thin slab without piers. */
   overpass?: boolean;
+  /** Width of the pavement carried along each side, within hw (人民路 over 乐桥); the carriageway is the rest. */
+  walk?: number;
+  /** Asphalt of a flat deck, by the road's standard: 0 大马路, 1 小马路, 2 小巷 (ground.ts ASPHALT). */
+  tone?: number;
+  /** On a street paved in stone (老巷): stone slabs on top though cars cross, no tarmac. */
+  paved?: boolean;
 }
 
 /** Walking height on a deck at distance s. */
@@ -477,11 +487,11 @@ export class Terrain {
       const floor = this.floors?.(x, y) ?? null;
       if (floor !== null) h = floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
-    }
+    } else if (deck !== null && this.pavements?.contains(x, y) && this.walkwayAt(x, y)) h = deck + this.kerb;
     if (this.cuts.length) {
       // Over an underpass the street is gone: down in the cutting, unless up on a deck across it.
       const cut = this.cutHeightAt(x, y);
-      if (cut !== null) h = deck !== null && ref >= deck - STEP - 0.5 ? deck : cut;
+      if (cut !== null) h = deck !== null && ref >= deck - STEP - 0.5 ? h : cut;
     }
     if (this.viaducts.length) h = Math.max(h, this.viaductHeightAt(x, y, ref));
     return h;
@@ -518,6 +528,15 @@ export class Terrain {
   /** True where a bridge deck covers the point. */
   deckAt(x: number, y: number): boolean {
     return this.deckHeightAt(x, y) !== null;
+  }
+
+  /** True where a deck carrying a pavement across covers the point (人民路 over 乐桥). */
+  walkwayAt(x: number, y: number): boolean {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {
+      const d = this.decks[deck];
+      if (d.walk && along >= 0 && along <= d.line.length && dist <= d.hw + 0.05) return true;
+    }
+    return false;
   }
 
   /** Reference height for placing something on an off-street road at a point: down in a cutting, else up on the viaduct. */
@@ -966,13 +985,27 @@ export class Terrain {
         if (street) pts = pts.concat(head(street.pts, EXTEND).slice(2));
         pts = reversed(pts);
       }
-      this.addCrossings(polyline(pts), r.w / 2, r.k, true, r.fb === 1);
-      if (this.cuts.length) this.addOverpasses(polyline(pts), r.w / 2, r.k);
+      // A bridge over the 乐桥 cutting carries the street's pavements across, over the river
+      // between the cuttings too, as 人民路 does.
+      const line = polyline(pts), first = this.decks.length;
+      const walk = this.cuts.length && this.crossesCut(line) ? walkWidth(r) : 0;
+      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1);
+      if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
+      for (let d = first; d < this.decks.length; d++) {
+        this.decks[d].tone = toneOf(r);
+        if (walk) this.decks[d].walk = walk;
+        if (isPaved(standardOf(r))) this.decks[d].paved = true;
+      }
     });
     // Untagged roads across water: flat culverts at street level.
     roads.forEach((r) => {
       if (r.b || r.p.length < 4) return;
+      const first = this.decks.length;
       this.addCrossings(polyline(r.p), r.w / 2, r.k, false);
+      for (let d = first; d < this.decks.length; d++) {
+        this.decks[d].tone = toneOf(r);
+        if (isPaved(standardOf(r))) this.decks[d].paved = true;
+      }
     });
     this.openJoins();
     this.clearRoadways(roads);
@@ -1095,6 +1128,17 @@ export class Terrain {
         });
       }
     });
+  }
+
+  /** Whether a line runs over the floor of an underpass cutting somewhere. */
+  private crossesCut(line: Polyline): boolean {
+    const p = this.tmp;
+    for (let s = 0; s <= line.length; s += 0.5) {
+      sampleAt(line, s, p);
+      const c = this.cutHeightAt(p[0], p[1]);
+      if (c !== null && c < -0.3) return true;
+    }
+    return false;
   }
 
   /** Flat slabs where a bridge way passes over an underpass cutting. */
@@ -1282,7 +1326,8 @@ export class Terrain {
           const mx = ax + (bx - ax) * tm, my = ay + (by - ay) * tm;
           const wl = this.mask.contains(mx - uy * 0.2, my + ux * 0.2);
           const wr = this.mask.contains(mx + uy * 0.2, my - ux * 0.2);
-          const s = wl && !wr ? 1 : wr && !wl ? -1 : 0;
+          // Where the river runs up against an underpass cutting (乐桥), the cutting's wall is its bank.
+          const s = this.cutHeightAt(mx, my) !== null ? 0 : wl && !wr ? 1 : wr && !wl ? -1 : 0;
           let u = false, ps = false;
           if (s && near) {
             const e = this.deckEdgeDistance(mx, my);

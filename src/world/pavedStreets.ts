@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import { RoadClass, RoadStandard, isPaved, type WorldData } from './types';
+import { MeshBuilder, v3, type Surface } from './meshBuilder';
+import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { APRON, ROAD_Y } from './ground';
+import { walkWidth } from './pavements';
+import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
+import type { Terrain } from './terrain';
+
+// The pedestrian and stone streets (docs/road-standard.md), paved from wall
+// to wall rather than drawn as a strip of colour:
+// - 步行街 (观前街): warm granite tiles, a dark border course along each edge
+//   and a dark band across every 6 m.
+// - 石板路 (平江路): 青石板, the slabs of the stone bridges, with a dark kerb
+//   course along each edge; along a canal the strip by the water is cobbled (弹石).
+// - 老巷 (悬桥巷, 醋库巷): small granite setts (小方石) in rows across the lane,
+//   and three rows laid along it at each edge, by the house fronts.
+// The paving runs APRON past the street's edge, under the house fronts. Where
+// a street for traffic is met, it starts behind that street's pavement with a
+// pale threshold stone, and a row of stone balls (石球) keeps cars out: they
+// stand 1.6 m apart, room for people and e-bikes but not a car (not at the old
+// lanes, which cars use). The geometry
+// goes into the building chunks, which share the facade atlas material.
+
+const Y = ROAD_Y[RoadClass.Pedestrian];
+const UP = new THREE.Vector3(0, 1, 0);
+const BAY = FACADE_LAYOUT[Facade.PedTiles].bay;
+const TINT = {
+  paving: new THREE.Color('#ffffff'),
+  band: new THREE.Color('#77706a'),
+  kerb: new THREE.Color('#9a9da0'),
+  cobble: new THREE.Color('#9c968c'),
+  border: new THREE.Color('#e4e4e0'),
+  threshold: new THREE.Color('#fff8ec'),
+  ball: new THREE.Color('#d9d4c8'),
+};
+/** Stone balls: radius, spacing across the street, how far in from the threshold. */
+const BALL = 0.28, BALL_SPACING = 1.6, BALL_IN = 1.2;
+/** Height of a ball's collider (a car can't drive over one). */
+const BALL_TOP = 0.65;
+const THRESHOLD = 0.5;
+/** Added to the facade v coordinate (a whole number of tiles). */
+const V0 = 36;
+
+interface Run {
+  e: GraphEdge;
+  t0: number;
+  t1: number;
+  /** Threshold and stone balls at the start / end. */
+  gate0: boolean;
+  gate1: boolean;
+}
+
+export class PavedStreets {
+  private readonly runs: Run[] = [];
+  /** Stone balls: [x, y] each. */
+  readonly balls: number[] = [];
+
+  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData) {
+    const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
+    for (const e of graph.edges) {
+      if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
+      const L = e.line.length;
+      // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
+      const end = (node: number): [number, boolean] => {
+        let start = 0, gate = false;
+        for (const id of graph.nodes[node].edges) {
+          const o = graph.edges[id];
+          if (o === e) continue;
+          // (Old lanes take cars themselves: no threshold or stone balls at their mouths.)
+          if (traffic(o)) { start = Math.max(start, o.w / 2 + walkWidth(o) + 0.1); gate = e.k === RoadClass.Pedestrian; }
+          else if (isPaved(o.s) && (o.w > e.w || (o.w === e.w && o.id < e.id))) start = Math.max(start, o.w / 2 + APRON);
+        }
+        return [start, gate];
+      };
+      const [t0, gate0] = end(e.a), [b1, gate1] = end(e.b);
+      const t1 = L - b1;
+      if (t1 - t0 < 1) continue;
+      this.runs.push({ e, t0, t1, gate0: gate0 && t1 - t0 > 6, gate1: gate1 && t1 - t0 > 6 });
+    }
+    const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 }, p = [0, 0, 0, 0];
+    for (const r of this.runs) {
+      leg.edge = r.e;
+      for (const [gate, t] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN], [r.gate1, r.t1 - THRESHOLD - BALL_IN]] as const) {
+        if (!gate) continue;
+        // A gap on the centre line, then a ball every 1.6 m out to the street's edge.
+        for (let l = BALL_SPACING / 2; l <= r.e.w / 2 - 0.4; l += BALL_SPACING) {
+          for (const side of [1, -1]) {
+            this.graph.point(leg, t, side * l, p);
+            if (!this.terrain.inWater(p[0], p[1])) this.balls.push(p[0], p[1]);
+          }
+        }
+      }
+    }
+  }
+
+  /** The stone balls as solid walls for the collider ([x0, y0, x1, y1, top] each, four per ball). */
+  colliders(): number[] {
+    const out: number[] = [];
+    const h = BALL * 0.9;
+    for (let i = 0; i + 1 < this.balls.length; i += 2) {
+      const x = this.balls[i], y = this.balls[i + 1];
+      out.push(x - h, y - h, x + h, y - h, BALL_TOP, x + h, y - h, x + h, y + h, BALL_TOP, x + h, y + h, x - h, y + h, BALL_TOP, x - h, y + h, x - h, y - h, BALL_TOP);
+    }
+    return out;
+  }
+
+  addTo(chunkAt: (x: number, y: number) => MeshBuilder): number {
+    const before = new Map<MeshBuilder, number>();
+    const at = (x: number, y: number) => {
+      const b = chunkAt(x, y);
+      if (!before.has(b)) before.set(b, b.triangleCount);
+      return b;
+    };
+    const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
+    const pa = [0, 0, 0, 0], pb = [0, 0, 0, 0], pc = [0, 0, 0, 0], pd = [0, 0, 0, 0], q = [0, 0, 0, 0];
+    let pieces = 0;
+    for (const r of this.runs) {
+      const e = r.e;
+      leg.edge = e;
+      const tiles = e.s === RoadStandard.Pedestrian, setts = e.s === RoadStandard.OldLane;
+      const kind = tiles ? Facade.PedTiles : setts ? Facade.Setts : Facade.Paving;
+      const half = e.w / 2;
+      // Stations every 3 m and at the vertices.
+      const st = [r.t0, r.t1];
+      for (const s of e.line.cum) if (s > r.t0 + 0.05 && s < r.t1 - 0.05) st.push(s);
+      for (let s = r.t0 + 3; s < r.t1 - 0.5; s += 3) st.push(s);
+      st.sort((a, b) => a - b);
+      // How far the paving reaches on each side at a station: to the walls, short of any water.
+      const reach = (s: number, side: number) => {
+        for (let w = half + APRON; w > 0.5; w -= 0.25) {
+          this.graph.point(leg, s, side * w, q);
+          if (!this.terrain.inWater(q[0], q[1])) return w;
+        }
+        return 0.5;
+      };
+      // `turn`: the tile turned a quarter, u across the street from that offset and v along it.
+      const quad = (sa: number, sb: number, la0: number, la1: number, lb0: number, lb1: number, h: number, tint: THREE.Color, k: number, scale = 1, turn?: number) => {
+        this.graph.point(leg, sa, la0, pa);
+        this.graph.point(leg, sa, la1, pb);
+        this.graph.point(leg, sb, lb1, pc);
+        this.graph.point(leg, sb, lb0, pd);
+        // Across the street in metres, lifted clear of zero: the atlas shader wraps only from the first storey up.
+        const uv = (s: number, l: number): [number, number] => (turn === undefined ? [(s / BAY) * scale, l * scale + V0] : [(l - turn) / BAY, s + V0]);
+        const surf: Surface = { kind: k, seed: 11 + (e.id % 7), uv: [uv(sa, la0), uv(sa, la1), uv(sb, lb1), uv(sb, lb0)] };
+        at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), tint, UP, surf);
+      };
+      let prevL = reach(st[0], 1), prevR = reach(st[0], -1);
+      for (let i = 0; i + 1 < st.length; i++) {
+        const sa = st[i], sb = st[i + 1];
+        const nextL = reach(sb, 1), nextR = reach(sb, -1);
+        quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, kind);
+        pieces++;
+        // Edge courses along each edge of the street proper: a dark border (tiles), a kerb course (slabs),
+        // or three rows of setts laid along the lane just outside it, by the house fronts.
+        const [in0, out0] = tiles ? [half - 0.6, half] : setts ? [half, half + 0.3] : [half - 0.3, half];
+        for (const side of [1, -1]) {
+          const o0 = side * in0, o1 = side * out0;
+          const ra = side > 0 ? prevL : prevR, rb = side > 0 ? nextL : nextR;
+          if (Math.min(ra, rb) >= out0) {
+            if (setts) quad(sa, sb, o0, o1, o0, o1, Y + 0.003, TINT.border, kind, 1, o0);
+            else quad(sa, sb, o0, o1, o0, o1, Y + 0.003, tiles ? TINT.band : TINT.kerb, kind);
+          }
+          // By a canal, the strip between the stone street and the water is cobbled: the same slabs at a quarter the size.
+          if (!tiles && !setts && ra < half + APRON - 0.1 && rb < half + APRON - 0.1) {
+            const c0 = side * Math.max(0.6, Math.min(ra, half) - 1.0), c1 = side * ra, d0 = side * Math.max(0.6, Math.min(rb, half) - 1.0), d1 = side * rb;
+            quad(sa, sb, c0, c1, d0, d1, Y + 0.004, TINT.cobble, Facade.Paving, 4);
+          }
+        }
+        prevL = nextL; prevR = nextR;
+      }
+      // The dark bands across a pedestrian street, every 6 m.
+      if (tiles) for (let s = r.t0 + 4; s + 0.3 < r.t1 - 1; s += 6) quad(s, s + 0.3, -half, half, -half, half, Y + 0.003, TINT.band, kind);
+      // Thresholds where a street for traffic is met.
+      if (r.gate0) quad(r.t0, r.t0 + THRESHOLD, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
+      if (r.gate1) quad(r.t1 - THRESHOLD, r.t1, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
+    }
+    // Stone balls on a low plinth: an eight-sided ball of two rings.
+    const ring = (r: number, h: number, x: number, y: number) => Array.from({ length: 8 }, (_, k) => v3(x + Math.cos((k / 8) * Math.PI * 2) * r, y + Math.sin((k / 8) * Math.PI * 2) * r, h));
+    for (let i = 0; i + 1 < this.balls.length; i += 2) {
+      const x = this.balls[i], y = this.balls[i + 1];
+      const b = at(x, y);
+      const g0 = Y, base = ring(BALL * 0.75, g0, x, y), plinth = ring(BALL * 0.75, g0 + 0.08, x, y);
+      const lo = ring(BALL * 0.95, g0 + 0.08 + BALL * 0.55, x, y), hi = ring(BALL * 0.75, g0 + 0.08 + BALL * 1.45, x, y);
+      const top = v3(x, y, g0 + 0.08 + BALL * 2);
+      for (let k = 0; k < 8; k++) {
+        const j = (k + 1) % 8;
+        const out = v3(Math.cos(((k + 0.5) / 8) * Math.PI * 2), Math.sin(((k + 0.5) / 8) * Math.PI * 2));
+        b.quad(base[k], base[j], plinth[j], plinth[k], TINT.ball, out);
+        b.quad(plinth[k], plinth[j], lo[j], lo[k], TINT.ball, out);
+        b.quad(lo[k], lo[j], hi[j], hi[k], TINT.ball, out);
+        b.tri(hi[k], hi[j], top, TINT.ball, UP);
+      }
+    }
+    let triangles = 0;
+    for (const [b, n] of before) triangles += b.triangleCount - n;
+    console.info(`[pavedStreets] ${this.runs.length} streets, ${pieces} pieces, ${this.balls.length / 2} stone balls, ${triangles} triangles`);
+    return triangles;
+  }
+}

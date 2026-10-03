@@ -468,13 +468,18 @@ export function buildStreetscape(buildings, ctx) {
     for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
     return hash01(h) < 0.45 ? TREE.PLANE : hash01(h + 1) < 0.85 ? TREE.CAMPHOR : TREE.GINKGO;
   };
+  // By road standard (lib/roadStandard.mjs) where the roads carry one, else by class: main roads
+  // 1.3 m in from the kerb every 7 m; streets in tree pits 0.9 m in, every 7 m without a gap; wide
+  // lanes the odd tree at the kerb; none in narrow lanes, nor along the stone streets (their trees
+  // grow on the canal banks).
+  const std = (r) => r.s ?? (r.k <= 2 ? r.k : r.k === 3 ? 3 : -1);
   roads.forEach((r, idx) => {
-    const kind = streetTree(r, idx);
-    if (r.k === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, s) => plant(x, y, s, kind));
-    else if (r.k === 1) alongLine(r.p, r.w / 2 + 1.3, 8, 0.9, idx + 1, (x, y, s) => plant(x, y, s, kind));
-    else if (r.k === 2) alongLine(r.p, r.w / 2 + 1.1, 10, 0.4, idx + 1, (x, y, s) => plant(x, y, s, hash01(s + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR));
-    else if (r.k === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, s) => plant(x, y, s, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
-    if (r.k <= 1) {
+    const kind = streetTree(r, idx), s = std(r);
+    if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
+    else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
+    else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
+    else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
+    if (s === 0 || s === 1) {
       alongLine(r.p, r.w / 2 + 0.5, 30, 1, idx + 7777, (x, y, s, side, dx, dy) => {
         if (side < 0 || !clearSpot(x, y)) return;
         // Arm points back toward the carriageway.

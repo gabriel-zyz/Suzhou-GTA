@@ -15,6 +15,7 @@ import { SIGN, STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyN
 import { placeBusStops } from './lib/busstops.mjs';
 import { separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
+import { APRON, STD, classifyRoads, fixMappedLanes, frontOf } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
@@ -393,6 +394,7 @@ log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(
 
 const kept = [];
 const candidates = [];
+log(`[mini] footpaths that are really lanes: ${fixMappedLanes(core.roads, nameOf)}`);
 core.roads.forEach((r, i) => {
   const inside = allInPatch(r.p);
   if (r.k === 4 && !inside) return;
@@ -540,11 +542,23 @@ log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
   }
   log(`[mini] 人民桥: ${walkways} covered walkways beside ${crossings.filter((c) => c.r.fb).length} carriageway slabs`);
 }
+// The moat bridges at either end of 干将路 (干将桥 in the west, 相门桥 in the east) are
+// modern flat slabs as well, with planters down the middle (百度全景, 2022).
+{
+  let slabs = 0;
+  for (const r of kept) {
+    if (!r.b || !GANJIANG.has(nameOf(r.n))) continue;
+    let len = 0;
+    for (let j = 0; j + 3 < r.p.length; j += 2) len += Math.hypot(r.p[j + 2] - r.p[j], r.p[j + 3] - r.p[j + 1]);
+    if (len > 60) { r.fb = 1; slabs++; }
+  }
+  log(`[mini] 干将路's moat bridges: ${slabs} flat slabs`);
+}
 
 // Iron railings split the non-motor lane off the kerb side of the main roads'
 // carriageways (f: its width). Not on bridges or down in the 乐桥 dip.
 // (人民路 has its own sections, set above.)
-const FENCED = new Set(['干将东路', '干将西路', '竹辉路']);
+const FENCED = new Set(['竹辉路']);
 let fenced = 0;
 for (const r of kept) {
   if (!FENCED.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 1 || r.w < 8.4 || r.m) continue;
@@ -558,6 +572,9 @@ log(`[mini] lane fences on ${fenced} carriageway ways`);
 // position is real and close by, so the carriageways widen outward, toward
 // the houses (g: no pavement left of travel). Junction vertices other roads
 // share move with them; where the two carriageways meet, their pushes cancel.
+// Down in the 乐桥 cutting there are only two lanes (the third stays up as the
+// slip road beside it), so the sunk ways keep their width; their inner edge
+// lines up with the widened ways' either way.
 const EXTRA_LANE = 3.3;
 {
   const pushes = new Map();
@@ -565,7 +582,7 @@ const EXTRA_LANE = 3.3;
   for (const r of kept) {
     if (!GANJIANG.has(nameOf(r.n)) || r.k !== 0 || !r.o || r.w >= 12) continue;
     const n = r.p.length / 2;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n && !r.u; i++) {
       // Right of travel at the vertex: the average of its segments' right normals.
       let rx = 0, ry = 0;
       for (const [a, b] of [[i - 1, i], [i, i + 1]]) {
@@ -597,6 +614,7 @@ const EXTRA_LANE = 3.3;
       }
     }
     if (samples && river >= samples * 0.5) { r.g = 1; verges++; }
+    if (r.u) continue;
     r.w = r1(r.w + EXTRA_LANE);
     widened++;
   }
@@ -611,9 +629,69 @@ const EXTRA_LANE = 3.3;
   log(`[mini] 干将路: ${widened} carriageway ways widened by a lane, ${verges} with lawn instead of pavement on the river side`);
 }
 
+// ---------- 乐桥: along the cutting ----------
+// The length of the cutting is all stone: granite walls under balustrades
+// lined with flower boxes, the narrow river between the two cuttings, the
+// slip roads outside them. No lawns and no trees, only the lantern lamps
+// (百度全景, 2022). `inLeqiao`: within reach of a sunk carriageway's edge,
+// which takes in its walls, the river beside it and the slip road and
+// pavement beyond.
+const LEQIAO_REACH = 14;
+const leqiaoSegs = new BoxGrid(30);
+for (const r of kept) {
+  if (!r.u) continue;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    leqiaoSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), [ax, ay, bx, by, r.w / 2 + LEQIAO_REACH]);
+  }
+}
+const inLeqiao = (x, y) => {
+  for (const s of leqiaoSegs.near(x, y, 25)) if (closestOnSegment(x, y, s[0], s[1], s[2], s[3])[2] < s[4]) return true;
+  return false;
+};
+// The slip roads beside the cutting have no pavement on the cutting side (the balustrade's flower
+// boxes come down to their kerb) and a planter railing along the other kerb, as 干将路 has.
+const leqiaoSlips = [];
+{
+  let slips = 0;
+  for (const r of kept) {
+    if (nameOf(r.n) || !r.o || r.k > 1 || r.b || r.u || r.p.length < 4) continue;
+    let total = 0, hit = 0;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+      for (let t = 0.5; t < L; t += 1) {
+        total++;
+        const x = ax + ((bx - ax) * t) / L, y = ay + ((by - ay) * t) / L;
+        for (const q of leqiaoSegs.near(x, y, 20)) if (closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 16) { hit++; break; }
+      }
+    }
+    if (total < 20 || hit < total * 0.55) continue;
+    r.g = 1;
+    r.kp = 1;
+    leqiaoSlips.push(r);
+    slips++;
+  }
+  log(`[mini] 乐桥: ${slips} slip roads beside the cutting`);
+}
+
 const boundary = warpFlat(moatRing.flat(), true, 5, 0.5);
 const boundaryRing = unflat(boundary);
 const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
+
+// 干将路 has no railed-off non-motor lane: its three lanes run to the kerb, and along the kerb
+// stands a black steel railing with flower boxes (花箱护栏) between its panels (百度全景, 2022).
+// (Inside the moat: beyond it the road is another.)
+{
+  let planterRails = 0;
+  for (const r of kept) {
+    if (!GANJIANG.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 0) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
+    r.kp = 1;
+    planterRails++;
+  }
+  log(`[mini] 干将路: planter railings along the kerb of ${planterRails} carriageway ways`);
+}
 
 // ---------- junctions: every turn possible ----------
 // Divided roads in the data often lack the short links across the median: a
@@ -819,15 +897,84 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
   log(`[mini] junctions: ${slips} slip roads widened to a lane, ${stubs} stubs dropped, ${opened} one-way median links opened both ways, ${added} links added across the median: ${additions.join(' ')}`);
 }
 
+// ---------- 苏州大学: the north gate on 干将东路 ----------
+// The main campus (天赐庄) opens onto 干将东路 at no. 333, across 干将河, which
+// east of 仓街 runs along the south kerb: a broad bridge (开泰桥) leads from the
+// carriageway to the gate on the far bank. There a long low wall of black
+// granite carries the university's name, the drive has its retractable gate
+// and barrier, a gatehouse stands beside it, and beyond a forecourt rises the
+// white main building with two towers either side of a gateway passage
+// (百度全景, 2017-2022). In the real city the gate's two service roads leave
+// the carriageway at about (1408, 54).
+const SUDA = { name: '苏州大学', bridge: '开泰桥', at: [1408, 54], width: 16, drive: 9, court: 30, building: { hl: 32, hw: 8 } };
+let sudaGate = null;
+{
+  const [gx, gy] = warp(...SUDA.at);
+  // The carriageway nearby with the river along its kerb side.
+  let best = null;
+  for (const r of kept) {
+    if (nameOf(r.n) !== '干将东路' || !r.o || r.b || r.u || r.k !== 0) continue;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      const q = closestOnSegment(gx, gy, ax, ay, bx, by);
+      const L = Math.hypot(bx - ax, by - ay);
+      if (q[2] > 25 || L < 1) continue;
+      const tx = ((bx - ax) / L) * r.o, ty = ((by - ay) / L) * r.o, nx = ty, ny = -tx;
+      // Water within a few metres of the kerb, then the far bank.
+      let d0 = -1, d1 = -1;
+      for (let d = r.w / 2; d < r.w / 2 + 24; d += 0.25) {
+        const w = wet.get(q[0] + nx * d, q[1] + ny * d);
+        if (w && d0 < 0) d0 = d;
+        if (!w && d0 >= 0) { d1 = d; break; }
+      }
+      if (d0 < 0 || d1 < 0 || d0 > r.w / 2 + 5) continue;
+      if (!best || q[2] < best.d) best = { r, j, x: q[0], y: q[1], d: q[2], tx, ty, nx, ny, bank: d1 };
+    }
+  }
+  if (best) {
+    const { r, j, x, y, tx, ty, nx, ny, bank } = best;
+    const F = [r1(x), r1(y)];
+    r.p.splice(j + 2, 0, ...F);
+    const G = [r1(x + nx * (bank + 1.5)), r1(y + ny * (bank + 1.5))];
+    // The gate's two one-way service roads, their little bridges and their stretches into the
+    // campus, give way to the bridge and the forecourt.
+    const reach = SUDA.court + 2 * SUDA.building.hw + bank;
+    let dropped = 0;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      const o = kept[i];
+      if (o.k !== 2 || nameOf(o.n)) continue;
+      let inside = false;
+      for (let k = 0; k < o.p.length && !inside; k += 2) {
+        const du = (o.p[k] - x) * tx + (o.p[k + 1] - y) * ty, dw = (o.p[k] - x) * nx + (o.p[k + 1] - y) * ny;
+        inside = Math.abs(du) < SUDA.width / 2 + 4 && dw > r.w / 2 - 1 && dw < reach;
+      }
+      if (inside) { kept.splice(i, 1); dropped++; }
+    }
+    let bn = names.indexOf(SUDA.bridge);
+    if (bn < 0) { bn = names.length; names.push(SUDA.bridge); }
+    kept.push({ k: 2, w: SUDA.width, n: bn, b: 1, p: [...F, ...G] });
+    // The gate's frame: along the street (eastward), the street to its left, the campus to its right.
+    sudaGate = { x: G[0], y: G[1], ang: Math.round(Math.atan2(ty, tx) * 1000) / 1000 };
+    log(`[mini] 苏州大学 north gate at ${G.join(',')}, ${SUDA.bridge} ${(bank + 1.5).toFixed(1)} m from the carriageway's centre, ${dropped} service roads dropped`);
+  } else log('[mini] 苏州大学 north gate: no carriageway with the river beside it found');
+}
+
 
 const pois = core.pois
   .map((p) => { const [x, y] = warp(p.x, p.y); return { ...p, x: r1(x), y: r1(y) }; })
   .filter((p) => inTownNew(p.x, p.y));
 
+// ---------- road standards ----------
+// Every street is one of five kinds, each with one look (lib/roadStandard.mjs, docs/road-standard.md).
+// The kind decides how far back the buildings stand: behind the pavement, or right at the edge of a
+// lane, pedestrian or stone street, whose paving runs on to the walls.
+log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
+
 // ---------- buildings ----------
 
 const occ = new Raster(bounds, 1);
-for (const r of kept) occ.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.3 : 1.5));
+// (A little short of the front, so the shophouse rows below still fit right at it.)
+for (const r of kept) occ.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.3 : frontOf(r) - 0.2));
 for (const w of waterPolys) occ.fill([w.p, ...(w.hl ?? [])], 1, 1.2);
 for (const g of green) occ.fill([g.p, ...(g.hl ?? [])], 1, 0.8);
 for (const p of plazas) occ.fill([p.p, ...(p.hl ?? [])], 1, 0.8);
@@ -835,6 +982,9 @@ for (const p of plazas) occ.fill([p.p, ...(p.hl ?? [])], 1, 0.8);
 // along the river's far bank, is lawn and trees, never houses.
 const bankStrips = [];
 const bankTrees = [];
+/** Shrubs and young trees on the banks, and lantern lamps ([x, y, angle] each) at their kerbs. */
+const bankPlants = [];
+const bankLanterns = [];
 {
   const strips = [];
   for (const r of kept) {
@@ -853,6 +1003,7 @@ const bankTrees = [];
         };
         for (let t = 0; t <= L; t += Math.min(3, L)) {
           const cx = ax + ux * t, cy = ay + uy * t;
+          if (inLeqiao(cx, cy)) { flush(); continue; }
           let d0 = -1, d1 = -1;
           for (let d = r.w / 2 + 0.5; d < 45; d += 0.5) {
             const w = wet.get(cx + nx * d, cy + ny * d);
@@ -876,19 +1027,23 @@ const bankTrees = [];
       bankStrips.push(ring);
       green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k: 0 });
     }
-    // Only weeping willows, one every 9 m or so along the water's edge, staggered from bank to bank:
-    // the lawns between the road and the river stay open, as on the real 干将河.
+    // Weeping willows, one every 9 m or so along the water's edge, staggered from bank to bank, and
+    // between them and the kerb the replanting of 2021-22: low shrubs, and young ginkgos and osmanthus
+    // on stakes, small enough that the lawns still read as open (百度全景). Lantern lamps stand at the
+    // kerb every 33 m.
     for (let i = 0; i < run.length; i++) {
       const q = run[i];
       const seed = Math.round(q.cx * 7 + q.cy * 13);
       const scale = () => Math.round((0.8 + hash01(seed + i) * 0.22) * 100) / 100;
-      if (q.water - q.near > 2.4 && i % 3 === 0) {
-        const o = q.water - 1.2;
-        bankTrees.push(r1(q.cx + q.nx * o), r1(q.cy + q.ny * o), scale(), TREE.WILLOW);
-      }
-      if (q.end - q.far > 2.4 && i % 3 === 1) {
-        const o = q.far + 1.2;
-        bankTrees.push(r1(q.cx + q.nx * o), r1(q.cy + q.ny * o), scale(), TREE.WILLOW);
+      const at = (o) => [r1(q.cx + q.nx * o), r1(q.cy + q.ny * o)];
+      if (q.water - q.near > 2.4 && i % 3 === 0) bankTrees.push(...at(q.water - 1.2), scale(), TREE.WILLOW);
+      if (q.end - q.far > 2.4 && i % 3 === 1) bankTrees.push(...at(q.far + 1.2), scale(), TREE.WILLOW);
+      const bank = q.water - q.near;
+      if (bank > 3 && i % 2 === 0) bankPlants.push(...at(q.near + 1.1 + hash01(seed + 3) * 0.8), Math.round((0.75 + hash01(seed + 4) * 0.4) * 100) / 100, TREE.SHRUB);
+      if (bank > 4.6 && i % 4 === 2) bankPlants.push(...at(q.near + bank * 0.5), Math.round((0.5 + hash01(seed + 5) * 0.16) * 100) / 100, hash01(seed + 6) < 0.6 ? TREE.GINKGO : TREE.OSMANTHUS);
+      if (bank > 2 && i % 11 === 5) {
+        const [x, y] = at(q.near + 0.8);
+        bankLanterns.push(x, y, Math.round(Math.atan2(q.ny, q.nx) * 1000) / 1000);
       }
     }
   }
@@ -901,7 +1056,81 @@ const bankTrees = [];
   }
   bankTrees.length = 0;
   bankTrees.push(...spaced);
-  log(`[mini] 干将河 banks: ${bankStrips.length} lawn strips, ${bankTrees.length / 4} trees`);
+  log(`[mini] 干将河 banks: ${bankStrips.length} lawn strips, ${bankTrees.length / 4} willows, ${bankPlants.length / 4} shrubs and young trees, ${bankLanterns.length / 3} lamps`);
+}
+// 乐桥: between each slip road and the cutting beside it lie planted beds, never houses (the
+// cutting's own flower boxes take the first 2.1 m beyond its wall). They are kerbed and planted
+// like the belts along 人民路, a clipped hedge along the slip road with lawn behind it (GreenBelts
+// draws them). Each bed is a strip of stations from end to end, [kerbX, kerbY, farX, farY] at
+// each: the kerb side just behind the slip road's own kerbstones (the verge's, 0.26 m), the far
+// side against the flower boxes.
+const plantedBeds = [];
+{
+  const STEP = 1.5, VERGE_KERB = 0.26;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  // Other streets and their pavements (as wide as pavements.ts lays them), which no bed reaches into:
+  // where a slip road leaves 人民路 its bed would otherwise run on across 人民路 and its bridge.
+  const streets = new BoxGrid(30);
+  for (const o of kept) {
+    if (o.u || o.k > 2) continue;
+    const reach = o.w / 2 + (o.k === 0 ? 3.4 : o.k === 1 ? 2.6 : o.w >= 5.5 ? 1.6 : 0) + 0.3;
+    for (let j = 0; j + 3 < o.p.length; j += 2) {
+      const [ax, ay, bx, by] = o.p.slice(j, j + 4);
+      streets.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), [ax, ay, bx, by, reach, o]);
+    }
+  }
+  const onStreet = (x, y, own) => {
+    for (const q of streets.near(x, y, 16)) if (q[5] !== own && closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < q[4]) return true;
+    return false;
+  };
+  let width = 0, stations = 0;
+  for (const r of leqiaoSlips) {
+    const pts = unflat(r.p);
+    if (r.o < 0) pts.reverse();
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const L = cum[cum.length - 1];
+    const at = (s) => {
+      s = Math.min(Math.max(s, 0), L);
+      let i = 0;
+      while (i + 2 < pts.length && cum[i + 1] < s) i++;
+      const f = (s - cum[i]) / (cum[i + 1] - cum[i] || 1);
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+    };
+    let strip = [];
+    const flush = () => {
+      if (strip.length >= 8) {
+        plantedBeds.push(strip);
+        const near = [], far = [];
+        for (let k = 0; k < strip.length; k += 4) { near.push([strip[k], strip[k + 1]]); far.push([strip[k + 2], strip[k + 3]]); }
+        occ.fill([[...near, ...far.reverse()].flat()], 1, 0.3);
+      }
+      strip = [];
+    };
+    for (let s = 0; s <= L + 0.01; s += STEP) {
+      // Tangent from a metre either side, so the kerb runs on smoothly round the bends.
+      const [x, y] = at(s), [xa, ya] = at(s - 1), [xb, yb] = at(s + 1);
+      const tl = Math.hypot(xb - xa, yb - ya) || 1, lx = -(yb - ya) / tl, ly = (xb - xa) / tl;
+      const kx = x + lx * (r.w / 2 + VERGE_KERB), ky = y + ly * (r.w / 2 + VERGE_KERB);
+      // The nearest sunk carriageway on this side, and its flower boxes' outer edge.
+      let best = null;
+      for (const q of leqiaoSegs.near(kx, ky, 25)) {
+        const c = closestOnSegment(kx, ky, q[0], q[1], q[2], q[3]);
+        if ((c[0] - kx) * lx + (c[1] - ky) * ly <= 0) continue;
+        if (!best || c[2] < best.d) best = { x: c[0], y: c[1], d: c[2], half: q[4] - LEQIAO_REACH };
+      }
+      let edge = best ? best.d - (best.half + 0.35 + 2.1) : -1;
+      if (!best || edge < 0.5 || best.d > 24) { flush(); continue; }
+      const ux = (best.x - kx) / best.d, uy = (best.y - ky) / best.d;
+      for (let t = 0; t <= edge; t += 0.25) if (onStreet(kx + ux * t, ky + uy * t, r)) { edge = t - 0.25; break; }
+      if (edge < 0.5) { flush(); continue; }
+      strip.push(r2(kx), r2(ky), r2(kx + ux * edge), r2(ky + uy * edge));
+      width += edge;
+      stations++;
+    }
+    flush();
+  }
+  log(`[mini] 乐桥: ${plantedBeds.length} planted beds between the slip roads and the cutting, ${(width / Math.max(1, stations)).toFixed(1)} m wide on average`);
 }
 // Patch areas belong to the patch's own buildings.
 for (const P of W.patches) {
@@ -1028,6 +1257,76 @@ const boxRing = (cx, cy, ang, hl, hw) => {
 for (const b of outBuildings) occ.fill([b.p], 1, 0.8);
 for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.8);
 
+// ---------- 相门: the city wall and its gate tower ----------
+// North of 干将东路 the city wall stands again along the moat (rebuilt in
+// 2012): grey brick, crenellated, about 8 m high, and near its south end
+// the gate tower of 相门, two storeys under double eaves, over an arched
+// gateway through the wall. Its centre line in the real city runs from the
+// wall museum by 干将东路 past the tower to where OSM's wall ends; the moat
+// lies to the right of it (east).
+const XIANGMEN = { name: '相门', line: [[1529, 192], [1520, 234], [1466, 486]], tower: [1520, 234], half: 5.5, base: [15, 8] };
+const cityWalls = [], cityGates = [];
+/** Ground kept clear for 相门's wall and tower and for 苏州大学's gate and forecourt. */
+const gateGround = new Raster(bounds, 0.5);
+{
+  const pts = [];
+  const L0 = XIANGMEN.line;
+  for (let i = 0; i + 1 < L0.length; i++) {
+    const [ax, ay] = L0[i], [bx, by] = L0[i + 1], L = Math.hypot(bx - ax, by - ay), n = Math.ceil(L / 6);
+    for (let k = 0; k < n; k++) pts.push(warp(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n));
+  }
+  pts.push(warp(...L0[L0.length - 1]));
+  const keep = pts.map((_, i) => i === 0 || i === pts.length - 1);
+  thin(pts, keep, 0, pts.length - 1, 0.3);
+  const line = [];
+  pts.forEach((q, i) => { if (keep[i]) line.push(r1(q[0]), r1(q[1])); });
+  // The tower: where the line passes the real tower, turned along the wall.
+  const [tx0, ty0] = warp(...XIANGMEN.tower);
+  let bt = null;
+  for (let j = 0; j + 3 < line.length; j += 2) {
+    const q = closestOnSegment(tx0, ty0, line[j], line[j + 1], line[j + 2], line[j + 3]);
+    if (!bt || q[2] < bt.d) bt = { x: q[0], y: q[1], d: q[2], ang: Math.atan2(line[j + 3] - line[j + 1], line[j + 2] - line[j]) };
+  }
+  cityWalls.push(line);
+  gateGround.strokeLine(line, XIANGMEN.half + 0.5);
+  const [bl, bw] = XIANGMEN.base;
+  const towerRing = boxRing(bt.x, bt.y, bt.ang, bl, bw);
+  gateGround.fill([towerRing], 1, 0.5);
+  occ.strokeLine(line, XIANGMEN.half + 0.5);
+  occ.fill([towerRing], 1, 0.5);
+  let n = names.indexOf(XIANGMEN.name);
+  if (n < 0) { n = names.length; names.push(XIANGMEN.name); }
+  cityGates.push(r1(bt.x), r1(bt.y), Math.round(bt.ang * 1000) / 1000, n);
+  // Whatever the patch put where the wall stands (the gate's old footprint among them) gives way.
+  let cleared = 0;
+  for (let i = outBuildings.length - 1; i >= 0; i--) {
+    const b = outBuildings[i];
+    if (b.n != null || !gateGround.hits([b.p])) continue;
+    outBuildings.splice(i, 1);
+    cleared++;
+  }
+  for (let i = outHouses.length - 1; i >= 0; i--) {
+    const [cx, cy, ang, hl, hw] = outHouses[i];
+    if (gateGround.hits([boxRing(cx, cy, ang, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
+  }
+  log(`[mini] 相门: ${Math.round(line.reduce((s, _, i) => (i % 2 === 0 && i + 3 < line.length ? s + Math.hypot(line[i + 2] - line[i], line[i + 3] - line[i + 1]) : s), 0))} m of wall, gate tower at ${r1(bt.x)},${r1(bt.y)} (${bt.d.toFixed(1)} m off the line), ${cleared} buildings cleared`);
+}
+
+// Room for 苏州大学's gate, its forecourt and the main building behind it; real buildings and houses fill in round.
+if (sudaGate) {
+  const { x, y, ang } = sudaGate;
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const depth = SUDA.court + 2 * SUDA.building.hw;
+  // Into the campus: right of the street's direction.
+  const ring = boxRing(x + (sn * depth) / 2, y - (c * depth) / 2, ang, SUDA.building.hl + 3, depth / 2 + 1);
+  occ.fill([ring], 1, 0.5);
+  gateGround.fill([ring]);
+  for (let i = outHouses.length - 1; i >= 0; i--) {
+    const [cx, cy, a, hl, hw] = outHouses[i];
+    if (occ.hits([boxRing(cx, cy, a, hl, hw)]) && gateGround.hits([boxRing(cx, cy, a, hl, hw)])) outHouses.splice(i, 1);
+  }
+}
+
 // The profiled streets (人民路) get the frontages they really have, section by
 // section: malls, office blocks, white walk-ups, 仿古 rows, temple walls. They go
 // in before the real buildings and houses, which fill in round them.
@@ -1086,8 +1385,8 @@ for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r
 let rowHouses = 0, rowSeed = 0;
 for (const r of kept) {
   if (r.u || r.b || r.m || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
-  // Pavement between the kerb and the shopfronts.
-  const setback = r.k <= 1 ? 2.0 : 1.6;
+  // The shopfronts stand at the back of the pavement (or at the edge of a street paved to the walls).
+  const setback = frontOf(r);
   for (const side of [1, -1]) {
     for (let j = 0; j + 3 < r.p.length; j += 2) {
       const [ax, ay, bx, by] = r.p.slice(j, j + 4);
@@ -1515,6 +1814,8 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
     [STYLE.COMMERCIAL]: [1, 1, 1, 1, 0],
   },
 });
+/** Lantern lamps ([x, y, armAngle] each): 干将河's banks and the 乐桥 cutting. */
+let lanterns = [];
 // Nothing stands inside a bus shelter.
 {
   const clearOfStops = (x, y) => !stopList.some((st) => Math.abs(st.x - x) < 6 && Math.abs(st.y - y) < 6 && Math.hypot(st.x - x, st.y - y) < 5.5);
@@ -1523,17 +1824,74 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
     for (let i = 0; i + stride - 1 < arr.length; i += stride) if (clearOfStops(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride));
     return out;
   };
-  // The street and canal trees the streetscape put on 干将河's banks give way to the willows.
+  // The street and canal trees the streetscape put on 干将河's banks give way to the willows and
+  // the replanting; none grow along the 乐桥 cutting. The street lamps on the banks and along the
+  // cutting give way to the lantern lamps.
   const banks = new Raster(bounds, 0.5);
   for (const ring of bankStrips) banks.fill([ring], 1, 1);
   const offBanks = [];
-  for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) if (!banks.get(street.trees[i], street.trees[i + 1])) offBanks.push(...street.trees.slice(i, i + TREE_STRIDE));
-  street.trees = filter([...offBanks, ...bankTrees, ...gardenTrees], TREE_STRIDE);
+  for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) {
+    const x = street.trees[i], y = street.trees[i + 1];
+    if (!banks.get(x, y) && !inLeqiao(x, y)) offBanks.push(...street.trees.slice(i, i + TREE_STRIDE));
+  }
+  street.trees = filter([...offBanks, ...bankTrees, ...bankPlants, ...gardenTrees], TREE_STRIDE);
   // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road).
   const decks = new Raster(bounds, 0.5);
   for (const r of kept) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
   street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
-  street.lamps = filter(street.lamps, 3);
+  street.lamps = filter(street.lamps, 3).filter((_, i, arr) => !inLeqiao(arr[i - (i % 3)], arr[i - (i % 3) + 1]) && !banks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
+  // Lantern lamps along the top of the 乐桥 cutting's outer walls, between the balustrade and the slip road.
+  const cutLanterns = [];
+  for (const r of kept) {
+    if (!r.u) continue;
+    const pts = unflat(r.p);
+    if (r.o < 0) pts.reverse();
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay);
+      if (L < 1) continue;
+      const tx = (bx - ax) / L, ty = (by - ay) / L, off = r.w / 2 + 0.35 + 1.45;
+      for (let t = L / 2 % 22; t < L; t += 22) {
+        const x = ax + tx * t + ty * off, y = ay + ty * t - tx * off;
+        if (decks.get(x, y) || cutLanterns.some((_, k) => k % 3 === 0 && Math.hypot(cutLanterns[k] - x, cutLanterns[k + 1] - y) < 12)) continue;
+        cutLanterns.push(r1(x), r1(y), Math.round(Math.atan2(-tx, ty) * 1000) / 1000);
+      }
+    }
+  }
+  lanterns = filter([...bankLanterns, ...cutLanterns], 3).filter((_, i, arr) => !decks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
+  // Lantern lamps down both sides of the pedestrian streets, 1.2 m in from the shopfronts, every 20 m
+  // and staggered side to side; none where a street for traffic crosses.
+  const traffic = new Raster(bounds, 0.5);
+  for (const r of kept) if (r.k <= 2) traffic.strokeLine(r.p, r.w / 2 + 2.5);
+  const pedLanterns = [];
+  for (const r of kept) {
+    if (r.s !== STD.PEDESTRIAN || r.b || r.w < 6) continue;
+    const pts = unflat(r.p), off = r.w / 2 - 1.2;
+    for (const side of [1, -1]) {
+      let carry = side > 0 ? 6 : 16;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay);
+        if (L < 0.5) continue;
+        const tx = (bx - ax) / L, ty = (by - ay) / L;
+        for (let t = carry; t < L; t += 20) {
+          const x = ax + tx * t - ty * off * side, y = ay + ty * t + tx * off * side;
+          if (!traffic.get(x, y) && !wet.get(x, y)) pedLanterns.push(r1(x), r1(y), Math.round(Math.atan2(tx * side, -ty * side) * 1000) / 1000);
+        }
+        carry = (((carry - L) % 20) + 20) % 20;
+      }
+    }
+  }
+  lanterns.push(...filter(pedLanterns, 3));
+  // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.
+  const offGates = (arr, stride) => arr.filter((_, i) => !gateGround.get(arr[i - (i % stride)], arr[i - (i % stride) + 1]));
+  street.trees = offGates(street.trees, TREE_STRIDE);
+  street.lamps = offGates(street.lamps, 3);
+  street.vehicles = offGates(street.vehicles, 5);
+  lanterns = offGates(lanterns, 3);
+  if (sudaGate) {
+    const { x, y, ang } = sudaGate, c = Math.cos(ang), sn = Math.sin(ang), u = -(SUDA.drive / 2 + 10), w = -2;
+    street.trees.push(r1(x + c * u - sn * w), r1(y + sn * u + c * w), 1.15, TREE.GINKGO);
+  }
+  log(`[mini] lantern lamps: ${bankLanterns.length / 3} on 干将河's banks, ${cutLanterns.length / 3} along the 乐桥 cutting, ${pedLanterns.length / 3} down the pedestrian streets`);
   street.vehicles = filter(street.vehicles, 5);
   // Nor in a garden wall.
   const walls = new Raster(bounds, 0.5);
@@ -1655,7 +2013,8 @@ let yardTrees = 0;
   for (const r of kept) {
     if (r.k === 0 || r.b || r.u) continue;
     if (!inTownNew(r.p[0], r.p[1]) && !inTownNew(r.p[r.p.length - 2], r.p[r.p.length - 1])) continue;
-    const off = r.w / 2 + (r.k === 4 ? 0.55 : r.k === 3 ? 0.9 : 1.6);
+    // At the back of the pavement, or where a street paved to the walls ends.
+    const off = r.w / 2 + (r.k === 4 ? 0.55 : Math.max(frontOf(r), APRON));
     for (const side of [1, -1]) {
       for (let j = 0; j + 3 < r.p.length; j += 2) {
         const [ax, ay, bx, by] = r.p.slice(j, j + 4);
@@ -1695,6 +2054,7 @@ let yardTrees = 0;
   street.trees = clear(street.trees, TREE_STRIDE);
   street.vehicles = clear(street.vehicles, 5);
   street.lamps = clear(street.lamps, 3);
+  lanterns = clear(lanterns, 3);
 
   // Trees in the yards: open ground well clear of houses, walls, streets and water.
   const busy = new Raster(bounds, 1);
@@ -1734,6 +2094,8 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.n != null) o.n = out.n;
   if (out.g) o.g = out.g;
   if (out.pg) o.pg = out.pg;
+  if (out.wt) o.wt = 1;
+  if (out.tm) o.tm = 1;
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });
   if (fr.length) o.fr = fr;
@@ -1786,6 +2148,11 @@ const world = {
   streetWalls: frontage.walls,
   compoundGates: frontage.gates,
   rockeries,
+  lanterns,
+  plantedBeds,
+  cityWalls,
+  cityGates,
+  campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);

@@ -186,6 +186,23 @@ export function addFlatPolygon(
   }
 }
 
+/** Flower colours of the city's planting (the planter railings, the 乐桥 flower boxes): magenta, purple, pink. */
+export const BLOOMS = [new THREE.Color('#c8327a'), new THREE.Color('#8a4fb8'), new THREE.Color('#e07aa8')];
+
+/**
+ * A clump of flowers: a low four-sided pyramid of radius r at (a, l) in a local frame `at`
+ * (along, across, height to a scene point), its base at height y.
+ */
+export function addBloom(builder: MeshBuilder, at: (a: number, l: number, y: number) => THREE.Vector3, a: number, l: number, y: number, r: number, color: THREE.Color): void {
+  const apex = at(a, l, y + r * 1.1);
+  const base = [at(a - r, l, y), at(a, l - r, y), at(a + r, l, y), at(a, l + r, y)];
+  const centre = at(a, l, y);
+  for (let k = 0; k < 4; k++) {
+    const p = base[k], q = base[(k + 1) % 4];
+    builder.tri(p, q, apex, color, new THREE.Vector3().addVectors(p, q).multiplyScalar(0.5).sub(centre).setY(r * 0.8));
+  }
+}
+
 /**
  * Left and right edges (map space, flat [x, y, ...]) of a mitered ribbon along
  * a polyline. Shared by the ribbon meshes and the water mask, so the canal

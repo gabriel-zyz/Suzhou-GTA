@@ -1,0 +1,448 @@
+import * as THREE from 'three';
+import { RoofKind, type WorldData } from './types';
+import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
+import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { addPitchedRoof } from './buildings';
+import { polyline, sampleAt } from './terrain';
+
+// The two gates at the east end of 干将路, as street view shows them.
+//
+// 相门: north of the road the city wall stands again along the moat, grey
+// brick and crenellated, and on it the gate tower (城楼), two storeys of dark
+// timber lattice under double eaves of grey tiles, over an arched gateway
+// through the wall's broad base (墩台).
+//
+// 苏州大学's north gate, across 干将河 from the road: a long low wall of black
+// granite with the university's name in gold, the drive with its retractable
+// gate and barrier, a white gatehouse under a grey hipped roof, and beyond the
+// forecourt the white main building, two towers with double-eaved roofs either
+// side of a two-storey gateway passage through it, its wings under grey hips.
+
+/** A local frame on the map: origin, unit vector along (u), and its left normal (w); heights are v. */
+interface Frame { ox: number; oy: number; ux: number; uy: number }
+const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
+const dir = (f: Frame, du: number, dw: number, dv = 0) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw, dv).normalize();
+const at = (f: Frame, u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
+
+/** The city wall: walkway height, half thickness at the foot and at the top (it is battered), the parapets. */
+export const CITY_WALL = { height: 8.2, foot: 5.4, top: 4.6, merlon: 1.0, parapet: 1.0, inner: 0.9 };
+/** The tower's base (墩台): half length along the wall, how far it stands out from the wall each side; the gateway. */
+const BASE = { half: 15, out: 3, door: 2.6, spring: 4.4 };
+/** The tower: half length and depth of the lower storey, its height; the upper storey's. */
+const TOWER = { hl: 9, hw: 5.3, low: 4.3, upHl: 7.4, upHw: 3.9, up: 3.3, plinth: 0.45 };
+
+/** The wall's big grey bricks (城砖): the canals' ashlar courses, tinted grey. */
+const BRICK = new THREE.Color('#c2c2bd');
+const PAVING = new THREE.Color('#d8d6d0');
+const TIMBER = new THREE.Color('#4a2a22');
+const PLASTER = new THREE.Color('#ffffff');
+const ROOF = new THREE.Color('#f0f0f0');
+const BLACK_GRANITE = new THREE.Color('#1c1c1f');
+const GREY_GRANITE = new THREE.Color('#9a978f');
+const IRON = new THREE.Color('#25272a');
+/** The city's planting colours: the parks' grass (ground.ts), the belts' clipped hedges (greenBelts.ts). */
+const LAWN = new THREE.Color('#7c9763');
+const HEDGE = new THREE.Color('#47702c');
+/** The flowerbed under the name wall: marigolds among the city's BLOOMS. */
+const FLOWERS = [new THREE.Color('#d9b23a'), ...BLOOMS];
+
+const bayOf = (kind: number) => FACADE_LAYOUT[kind]?.bay ?? 3.6;
+const surf = (kind: number, u0: number, u1: number, v0: number, v1: number, seed: number): Surface => {
+  const bay = bayOf(kind);
+  // (Stone courses are laid from below the ground, so their v starts a metre down.)
+  const lift = kind === Facade.Stone ? 1 : 0;
+  return { kind, seed, uv: [[u0 / bay, v0 + lift], [u1 / bay, v0 + lift], [u1 / bay, v1 + lift], [u0 / bay, v1 + lift]] };
+};
+
+/** An upright box in frame f: u0..u1 along, w0..w1 across, v0..v1 high; sides with facade `kind` (or plain), a top. */
+function box(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number, color: THREE.Color, kind = 0, seed = 0, top = true): void {
+  const s = (a0: number, a1: number) => (kind ? surf(kind, a0, a1, v0, v1, seed) : undefined);
+  b.quad(P(f, u0, w0, v0), P(f, u1, w0, v0), P(f, u1, w0, v1), P(f, u0, w0, v1), color, dir(f, 0, -1), s(u0, u1));
+  b.quad(P(f, u1, w1, v0), P(f, u0, w1, v0), P(f, u0, w1, v1), P(f, u1, w1, v1), color, dir(f, 0, 1), s(-u1, -u0));
+  b.quad(P(f, u1, w0, v0), P(f, u1, w1, v0), P(f, u1, w1, v1), P(f, u1, w0, v1), color, dir(f, 1, 0), s(w0, w1));
+  b.quad(P(f, u0, w1, v0), P(f, u0, w0, v0), P(f, u0, w0, v1), P(f, u0, w1, v1), color, dir(f, -1, 0), s(-w1, -w0));
+  if (top) b.quad(P(f, u0, w0, v1), P(f, u1, w0, v1), P(f, u1, w1, v1), P(f, u0, w1, v1), color, UP);
+}
+
+/** Crenellated parapet (垛墙) along u0..u1 at w0..w1 (the outer edge of the wall top): a solid lower course and merlons. */
+function crenels(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v: number, seed: number): void {
+  const { merlon, parapet } = CITY_WALL;
+  box(b, f, u0, u1, w0, w1, v, v + parapet, BRICK, Facade.Stone, seed);
+  const step = 2.1, wide = 1.35;
+  const n = Math.max(1, Math.floor((u1 - u0) / step));
+  const pad = (u1 - u0 - n * step) / 2;
+  for (let k = 0; k < n; k++) {
+    const a = u0 + pad + k * step + (step - wide) / 2;
+    box(b, f, a, a + wide, w0, w1, v + parapet, v + parapet + merlon, BRICK, Facade.Stone, seed);
+  }
+}
+
+/** Stations along a polyline: every few metres, and at the given distances. */
+function stations(L: number, extra: number[]): number[] {
+  const st = [0, L, ...extra];
+  for (let s = 3; s < L; s += 3) st.push(s);
+  st.sort((a, b) => a - b);
+  return st.filter((s, i) => s >= 0 && s <= L && (i === 0 || s - st[i - 1] > 0.05));
+}
+
+interface Tower { f: Frame; name: string }
+
+function towersOf(world: WorldData): Tower[] {
+  const g = world.cityGates ?? [];
+  const out: Tower[] = [];
+  for (let i = 0; i + 3 < g.length; i += 4) out.push({ f: { ox: g[i], oy: g[i + 1], ux: Math.cos(g[i + 2]), uy: Math.sin(g[i + 2]) }, name: world.names[g[i + 3]] ?? '' });
+  return out;
+}
+
+/** Where each wall runs (and where the towers' bases take over), for drawing and for the colliders. */
+function wallRuns(world: WorldData): { line: ReturnType<typeof polyline>; runs: [number, number][] }[] {
+  const towers = towersOf(world);
+  return (world.cityWalls ?? []).map((pts) => {
+    const line = polyline(pts);
+    const cuts: [number, number][] = [];
+    for (const t of towers) {
+      // The tower's distance along this wall, if it stands on it.
+      let best = Infinity, sAt = 0;
+      for (let s = 0; s <= line.length; s += 0.5) {
+        const p = sampleAt(line, s, [0, 0, 0, 0]);
+        const d = Math.hypot(p[0] - t.f.ox, p[1] - t.f.oy);
+        if (d < best) { best = d; sAt = s; }
+      }
+      if (best < 2) cuts.push([sAt - BASE.half, sAt + BASE.half]);
+    }
+    cuts.sort((a, b) => a[0] - b[0]);
+    const runs: [number, number][] = [];
+    let from = 0;
+    for (const [a, b] of cuts) {
+      if (a > from) runs.push([from, a]);
+      from = Math.max(from, b);
+    }
+    if (from < line.length) runs.push([from, line.length]);
+    return { line, runs };
+  });
+}
+
+/** The city walls and the gate towers on them, written into the building chunks. */
+export function addCityWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  const { height: H, foot, top, inner } = CITY_WALL;
+  const t0 = [0, 0, 0, 0], t1 = [0, 0, 0, 0];
+  wallRuns(world).forEach(({ line, runs }, wi) => {
+    const seed = 31 + wi;
+    for (const [r0, r1] of runs) {
+      const st = stations(line.length, [r0, r1]).filter((s) => s >= r0 - 0.01 && s <= r1 + 0.01);
+      for (let i = 0; i + 1 < st.length; i++) {
+        const sa = st[i], sb = st[i + 1];
+        sampleAt(line, sa, t0);
+        sampleAt(line, sb, t1);
+        // A frame per piece: u along it from its start; the moat lies to the right (-w).
+        const len = Math.hypot(t1[0] - t0[0], t1[1] - t0[1]);
+        if (len < 0.05) continue;
+        const f: Frame = { ox: t0[0], oy: t0[1], ux: (t1[0] - t0[0]) / len, uy: (t1[1] - t0[1]) / len };
+        const b = chunkAt((t0[0] + t1[0]) / 2, (t0[1] + t1[1]) / 2);
+        const u0 = 0, u1 = len + 0.02;
+        // The battered faces, outside and in, and the walkway on top.
+        for (const sg of [-1, 1]) {
+          const [a0, a1] = sg < 0 ? [sa, sb] : [-sb, -sa];
+          b.quad(P(f, u0, sg * foot, -0.1), P(f, u1, sg * foot, -0.1), P(f, u1, sg * top, H), P(f, u0, sg * top, H), BRICK, dir(f, 0, sg, 0.1), surf(Facade.Stone, a0, a1, -0.1, H, seed));
+        }
+        b.quad(P(f, u0, -top, H), P(f, u1, -top, H), P(f, u1, top, H), P(f, u0, top, H), PAVING, UP, surf(Facade.Paving, sa, sb, -top, top, seed + 1));
+        // The crenellated parapet outside, a low one inside.
+        crenels(b, f, u0, u1, -top, -top + 0.6, H, seed + 2);
+        box(b, f, u0, u1, top - 0.45, top, H, H + inner, BRICK, Facade.Stone, seed + 3);
+        // Closed ends where the wall stops short of nothing (its two ends).
+        for (const [s, k, du] of [[sa, 0, -1], [sb, u1, 1]] as const) {
+          if (Math.abs(s) > 0.01 && Math.abs(s - line.length) > 0.01) continue;
+          b.quad(P(f, k, -foot, -0.1), P(f, k, foot, -0.1), P(f, k, top, H), P(f, k, -top, H), BRICK, dir(f, du, 0), surf(Facade.Stone, -foot, foot, -0.1, H, seed));
+        }
+      }
+    }
+  });
+  towersOf(world).forEach((t, ti) => addTower(chunkAt(t.f.ox, t.f.oy), t.f, 61 + ti));
+}
+
+/** The tower's base with its gateway, the parapets on it, and the two-storey tower on top. */
+function addTower(b: MeshBuilder, f: Frame, seed: number): void {
+  const { height: H, foot, inner } = CITY_WALL;
+  const { half, out, door, spring } = BASE;
+  const W = foot + out;
+  // The arch: points along the semicircle from one jamb to the other.
+  const arc: [number, number][] = [];
+  for (let k = 0; k <= 10; k++) {
+    const a = Math.PI - (k / 10) * Math.PI;
+    arc.push([door * Math.cos(a), spring + door * Math.sin(a)]);
+  }
+  for (const sg of [-1, 1]) {
+    const w = sg * W, n = dir(f, 0, sg);
+    const s = (a0: number, a1: number, v0: number, v1: number) => surf(Facade.Stone, sg * a0, sg * a1, v0, v1, seed);
+    // The face either side of the gateway, and over it round the arch.
+    b.quad(P(f, -half, w, -0.1), P(f, -door, w, -0.1), P(f, -door, w, H), P(f, -half, w, H), BRICK, n, s(-half, -door, -0.1, H));
+    b.quad(P(f, door, w, -0.1), P(f, half, w, -0.1), P(f, half, w, H), P(f, door, w, H), BRICK, n, s(door, half, -0.1, H));
+    for (let k = 0; k + 1 < arc.length; k++) {
+      const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
+      b.quad(P(f, ua, w, va), P(f, ub, w, vb), P(f, ub, w, H), P(f, ua, w, H), BRICK, n, s(ua, ub, Math.min(va, vb), H));
+    }
+    // A band of stone round the arch.
+    for (let k = 0; k + 1 < arc.length; k++) {
+      const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
+      const ra = 1 + 0.35 / door;
+      b.quad(P(f, ua, w + sg * 0.03, va), P(f, ub, w + sg * 0.03, vb), P(f, ub * ra, w + sg * 0.03, spring + (vb - spring) * ra), P(f, ua * ra, w + sg * 0.03, spring + (va - spring) * ra), GREY_GRANITE, n);
+    }
+    // Ends of the base, past the wall's own faces.
+    b.quad(P(f, sg * half, -W, -0.1), P(f, sg * half, W, -0.1), P(f, sg * half, W, H), P(f, sg * half, -W, H), BRICK, dir(f, sg, 0), surf(Facade.Stone, -W, W, -0.1, H, seed));
+  }
+  // The gateway's jambs and its vault.
+  for (const sg of [-1, 1]) b.quad(P(f, sg * door, -W, -0.1), P(f, sg * door, W, -0.1), P(f, sg * door, W, spring), P(f, sg * door, -W, spring), BRICK, dir(f, -sg, 0), surf(Facade.Stone, -W, W, -0.1, spring, seed));
+  for (let k = 0; k + 1 < arc.length; k++) {
+    const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
+    b.quad(P(f, ua, -W, va), P(f, ub, -W, vb), P(f, ub, W, vb), P(f, ua, W, va), BRICK, v3(0, 0, -1).add(DOWN), surf(Facade.Stone, -W, W, va, vb, seed));
+  }
+  // The paving on top, the parapets round it (crenellated outside), and the stone plinth of the tower.
+  b.quad(P(f, -half, -W, H), P(f, half, -W, H), P(f, half, W, H), P(f, -half, W, H), PAVING, UP, surf(Facade.Paving, -half, half, -W, W, seed + 1));
+  crenels(b, f, -half, half, -W, -W + 0.6, H, seed + 2);
+  box(b, f, -half, half, W - 0.45, W, H, H + inner, BRICK, Facade.Stone, seed + 3);
+  for (const sg of [-1, 1]) {
+    const [u0, u1] = sg < 0 ? [-half, -half + 0.6] : [half - 0.6, half];
+    box(b, f, u0, u1, -W + 0.6, -foot + 0.6, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
+    box(b, f, u0, u1, foot - 0.45, W - 0.45, H, H + inner, BRICK, Facade.Stone, seed + 3);
+  }
+  const { hl, hw, low, upHl, upHw, up, plinth } = TOWER;
+  const v0 = H, v1 = H + plinth, v2 = v1 + low, v3_ = v2 + up;
+  box(b, f, -hl - 1.2, hl + 1.2, -hw - 1.2, hw + 1.2, v0, v1, GREY_GRANITE);
+  // Lower storey: lattice walls behind a colonnade.
+  box(b, f, -hl + 0.6, hl - 0.6, -hw + 0.6, hw - 0.6, v1, v2, PLASTER, Facade.GardenFront, seed + 4, false);
+  for (let u = -hl; u <= hl + 0.01; u += (2 * hl) / 5) for (const w of [-hw, hw]) box(b, f, u - 0.18, u + 0.18, w - 0.18, w + 0.18, v1, v2, TIMBER);
+  for (let w = -hw + (2 * hw) / 3; w < hw - 0.1; w += (2 * hw) / 3) for (const u of [-hl, hl]) box(b, f, u - 0.18, u + 0.18, w - 0.18, w + 0.18, v1, v2, TIMBER);
+  // Its eaves: a skirt of tiles out past the columns, a beam under them.
+  const eo = 1.9, drop = 1.0, ys = v2 + 0.15;
+  box(b, f, -hl - 0.25, hl + 0.25, -hw - 0.25, hw + 0.25, v2 - 0.45, v2 + 0.1, TIMBER);
+  const roofSurf = (a: number, l: number): Surface => ({ kind: Facade.Roof, seed: seed + 5, uv: [[0, 0], [a / bayOf(Facade.Roof), 0], [a / bayOf(Facade.Roof), l], [0, l]] });
+  const slant = Math.hypot(eo, drop);
+  for (const sg of [-1, 1]) {
+    b.quad(P(f, -hl - eo, sg * (hw + eo), ys - drop), P(f, hl + eo, sg * (hw + eo), ys - drop), P(f, upHl, sg * upHw, ys + 0.8), P(f, -upHl, sg * upHw, ys + 0.8), ROOF, dir(f, 0, sg, 1.2), roofSurf(2 * (hl + eo), slant));
+    b.quad(P(f, sg * (hl + eo), -hw - eo, ys - drop), P(f, sg * (hl + eo), hw + eo, ys - drop), P(f, sg * upHl, upHw, ys + 0.8), P(f, sg * upHl, -upHw, ys + 0.8), ROOF, dir(f, sg, 0, 1.2), roofSurf(2 * (hw + eo), slant));
+    // The eaves' corners turned up.
+    for (const sv of [-1, 1]) {
+      const cu = sg * (hl + eo), cw = sv * (hw + eo);
+      b.tri(P(f, cu, cw, ys - drop), P(f, cu + sg * 0.6, cw + sv * 0.6, ys - drop + 0.75), P(f, cu - sg * 0.9, cw, ys - drop + 0.05), TIMBER, UP);
+    }
+  }
+  // Upper storey, and its hip-and-gable roof.
+  box(b, f, -upHl, upHl, -upHw, upHw, ys + 0.6, v3_ + 0.6, PLASTER, Facade.GardenFront, seed + 6, false);
+  for (let u = -upHl; u <= upHl + 0.01; u += (2 * upHl) / 4) for (const w of [-upHw, upHw]) box(b, f, u - 0.16, u + 0.16, w - 0.16, w + 0.16, ys + 0.6, v3_ + 0.6, TIMBER);
+  const [cx, cy] = at(f, 0, 0);
+  addPitchedRoof(b, [cx, cy, Math.atan2(f.uy, f.ux), upHl, upHw, RoofKind.HipGable], v3_ + 0.6, PLASTER, Facade.TradSide, ROOF, seed + 7);
+}
+
+interface CampusGate { f: Frame; drive: number; court: number; hl: number; hw: number; name: string }
+
+/** Campus gates, 8 numbers each (see WorldData.campusGates). */
+function campusGatesOf(world: WorldData): CampusGate[] {
+  const g = world.campusGates ?? [];
+  const out: CampusGate[] = [];
+  for (let i = 0; i + 7 < g.length; i += 8) {
+    out.push({ f: { ox: g[i], oy: g[i + 1], ux: Math.cos(g[i + 2]), uy: Math.sin(g[i + 2]) }, drive: g[i + 3], court: g[i + 4], hl: g[i + 5], hw: g[i + 6], name: world.names[g[i + 7]] ?? '' });
+  }
+  return out;
+}
+
+/** The main building's parts: [u0, u1, w0, w1, height] (the passage is under the middle one, up to PASSAGE). */
+function mainBuilding(g: CampusGate): { wings: number[][]; towers: number[][]; middle: number[] } {
+  const back = -g.court - 2 * g.hw, front = -g.court;
+  return {
+    wings: [[12, g.hl, back, front, 17.5], [-g.hl, -12, back, front, 17.5]],
+    towers: [[5, 12, back - 1, front + 2, 21.5], [-12, -5, back - 1, front + 2, 21.5]],
+    middle: [-5, 5, back + 1, front - 1, 17.5],
+  };
+}
+const PASSAGE = 7.6;
+/** The name wall, gatehouse and fences along the gate line: [u0, u1, w0, w1, height]. */
+function gateParts(g: CampusGate): { nameWall: number[]; house: number[]; fences: number[][] } {
+  const d = g.drive / 2;
+  return {
+    nameWall: [d + 1.2, d + 15, -0.7, 0, 2.3],
+    house: [-(d + 7.5), -(d + 1), -5, -0.8, 3.3],
+    fences: [[-(d + 15), -(d + 7.5), -0.15, 0.15, 1.6], [d + 15, d + 21, -0.15, 0.15, 1.6]],
+  };
+}
+
+/** Campus gates and their main buildings, written into the building chunks. */
+export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  campusGatesOf(world).forEach((g, gi) => {
+    const f = g.f, b = chunkAt(f.ox, f.oy), seed = 91 + gi, d = g.drive / 2;
+    const { nameWall: nw, house, fences } = gateParts(g);
+    // Forecourt paving, and lawns edged with box hedges either side of the drive.
+    b.quad(P(f, -g.hl, 0, 0.03), P(f, g.hl, 0, 0.03), P(f, g.hl, -g.court, 0.03), P(f, -g.hl, -g.court, 0.03), PAVING, UP, surf(Facade.Sidewalk, -g.hl, g.hl, 0, g.court, seed));
+    for (const sg of [-1, 1]) {
+      const [u0, u1] = sg < 0 ? [-g.hl + 2, -8] : [8, g.hl - 2];
+      box(b, f, u0, u1, -g.court + 5, -7, 0, 0.12, LAWN);
+      for (const [a0, a1, c0, c1] of [[u0, u1, -7.6, -7], [u0, u1, -g.court + 5, -g.court + 5.6], [sg < 0 ? u1 - 0.6 : u0, sg < 0 ? u1 : u0 + 0.6, -g.court + 5, -7]]) box(b, f, a0, a1, c0, c1, 0, 0.55, HEDGE);
+    }
+    // The name wall: black granite on a grey plinth, a flowerbed along its foot.
+    const [a0, a1, w0, w1, wh] = nw;
+    box(b, f, a0 - 0.1, a1 + 0.1, w0 - 0.1, w1 + 0.1, 0, 0.3, GREY_GRANITE);
+    box(b, f, a0, a1, w0, w1, 0.3, wh, BLACK_GRANITE);
+    box(b, f, a0 - 0.05, a1 + 0.05, w0 - 0.05, w1 + 0.05, wh, wh + 0.1, new THREE.Color('#2a2a2d'));
+    box(b, f, a0, a1, w1 + 0.1, w1 + 1.4, 0, 0.3, GREY_GRANITE);
+    box(b, f, a0 + 0.1, a1 - 0.1, w1 + 0.2, w1 + 1.3, 0.3, 0.55, HEDGE);
+    for (let u = a0 + 0.4, k = 0; u < a1 - 0.3; u += 0.45, k++) addBloom(b, (a, l, y) => P(f, a, l, y), u, w1 + 0.5 + (k % 2) * 0.4, 0.5, 0.15, FLOWERS[k % FLOWERS.length]);
+    // The gatehouse: white, big windows, a grey hipped roof.
+    const [h0, h1, hw0, hw1, hh] = house;
+    box(b, f, h0, h1, hw0, hw1, 0, hh, PLASTER, Facade.ResidentialNew, seed + 1, false);
+    const [hx, hy] = at(f, (h0 + h1) / 2, (hw0 + hw1) / 2);
+    addPitchedRoof(b, [hx, hy, Math.atan2(f.uy, f.ux), (h1 - h0) / 2, (hw1 - hw0) / 2, RoofKind.Hip], hh, PLASTER, Facade.TradSide, ROOF, seed + 2);
+    // The retractable gate drawn half across the drive from the name wall, a barrier arm over the other half.
+    const g0 = -0.4, g1 = d;
+    for (const v of [0.15, 1.55]) box(b, f, g0, g1, -0.06, 0.06, v, v + 0.06, new THREE.Color('#b8bcc0'));
+    for (let u = g0; u < g1; u += 0.32) {
+      box(b, f, u - 0.02, u + 0.02, -0.05, 0.05, 0.15, 1.6, new THREE.Color('#9ea3a8'));
+      b.quad(P(f, u, 0, 0.18), P(f, u + 0.32, 0, 1.55), P(f, u + 0.32, 0.02, 1.55), P(f, u, 0.02, 0.18), new THREE.Color('#9ea3a8'), dir(f, 0, 1));
+      b.quad(P(f, u, 0, 1.55), P(f, u + 0.32, 0, 0.18), P(f, u + 0.32, -0.02, 0.18), P(f, u, -0.02, 1.55), new THREE.Color('#9ea3a8'), dir(f, 0, -1));
+    }
+    box(b, f, g1 - 0.6, g1 + 0.6, -0.4, 0.4, 0, 1.75, new THREE.Color('#5d6166'));
+    box(b, f, -d, -d + 0.4, -0.3, 0.3, 0, 1.1, new THREE.Color('#d8a72a'));
+    for (let u = -d + 0.4, k = 0; u < g0; u += 0.5, k++) box(b, f, u, Math.min(u + 0.5, g0), -0.05, 0.05, 0.95, 1.05, k % 2 ? new THREE.Color('#c23b30') : new THREE.Color('#f2f2ee'));
+    // Black iron fences out from the gatehouse and the name wall.
+    for (const [u0, u1] of fences) {
+      for (const v of [0.2, 1.5]) box(b, f, u0, u1, -0.04, 0.04, v, v + 0.05, IRON);
+      for (let u = u0; u <= u1; u += 0.18) box(b, f, u - 0.015, u + 0.015, -0.015, 0.015, 0, 1.6, IRON, 0, 0, false);
+    }
+    // The main building: white towers and wings under grey roofs, the passage through the middle.
+    const { wings, towers, middle } = mainBuilding(g);
+    const ang = Math.atan2(f.uy, f.ux);
+    const roofOver = (p: number[], kind: RoofKind, top: number) => {
+      const [cx, cy] = at(f, (p[0] + p[1]) / 2, (p[2] + p[3]) / 2);
+      addPitchedRoof(b, [cx, cy, ang, (p[1] - p[0]) / 2, (p[3] - p[2]) / 2, kind], top, PLASTER, Facade.ResidentialNew, ROOF, seed + 3);
+    };
+    for (const p of wings) { box(b, f, p[0], p[1], p[2], p[3], 0, p[4], PLASTER, Facade.ResidentialNew, seed + 4, false); roofOver(p, RoofKind.Hip, p[4]); }
+    // The towers' tops: a hipped roof over a band of eaves a storey below, like a pavilion's double roof.
+    for (const p of towers) {
+      box(b, f, p[0], p[1], p[2], p[3], 0, p[4], PLASTER, Facade.ResidentialNew, seed + 5, false);
+      roofOver(p, RoofKind.Hip, p[4]);
+      box(b, f, p[0] - 0.9, p[1] + 0.9, p[2] - 0.9, p[3] + 0.9, p[4] - 3.4, p[4] - 3.1, new THREE.Color('#8d9196'));
+    }
+    const [m0, m1, mw0, mw1, mh] = middle;
+    box(b, f, m0, m1, mw0, mw1, PASSAGE, mh, PLASTER, Facade.ResidentialNew, seed + 6, false);
+    b.quad(P(f, m0, mw0, PASSAGE), P(f, m1, mw0, PASSAGE), P(f, m1, mw1, PASSAGE), P(f, m0, mw1, PASSAGE), new THREE.Color('#d9d6cf'), DOWN);
+    roofOver(middle, RoofKind.Hip, mh);
+    // The passage's floor, paved on through.
+    b.quad(P(f, m0, mw1, 0.03), P(f, m1, mw1, 0.03), P(f, m1, mw0, 0.03), P(f, m0, mw0, 0.03), PAVING, UP, surf(Facade.Sidewalk, m0, m1, mw0, mw1, seed));
+  });
+}
+
+/**
+ * Solid walls for the colliders: [x0, y0, x1, y1, height] each; and the gates' drives,
+ * which stop vehicles but let people through ([x0, y0, x1, y1] each).
+ */
+export function landmarkGateColliders(world: WorldData): { walls: number[][]; drives: number[][] } {
+  const walls: number[][] = [], drives: number[][] = [];
+  const { height: H, foot } = CITY_WALL;
+  const p = [0, 0, 0, 0];
+  for (const { line, runs } of wallRuns(world)) {
+    for (const [r0, r1] of runs) {
+      let prev: number[] | null = null;
+      for (let s = r0; s <= r1 + 0.01; s += Math.min(4, Math.max(0.5, r1 - r0))) {
+        sampleAt(line, Math.min(s, r1), p);
+        const cur = [p[0] - p[3] * foot, p[1] + p[2] * foot, p[0] + p[3] * foot, p[1] - p[2] * foot];
+        if (prev) for (const k of [0, 2]) walls.push([prev[k], prev[k + 1], cur[k], cur[k + 1], H]);
+        else walls.push([cur[0], cur[1], cur[2], cur[3], H]);
+        prev = cur;
+      }
+      if (prev) walls.push([prev[0], prev[1], prev[2], prev[3], H]);
+    }
+  }
+  for (const t of towersOf(world)) {
+    const f = t.f, W = foot + BASE.out, { half, door } = BASE;
+    // The base's faces either side of the gateway, its ends, and the gateway's sides: people walk through.
+    for (const sg of [-1, 1]) {
+      walls.push([...at(f, -half, sg * W), ...at(f, -door, sg * W), H]);
+      walls.push([...at(f, door, sg * W), ...at(f, half, sg * W), H]);
+      walls.push([...at(f, sg * half, -W), ...at(f, sg * half, W), H]);
+      walls.push([...at(f, sg * door, -W), ...at(f, sg * door, W), H]);
+    }
+  }
+  for (const g of campusGatesOf(world)) {
+    const f = g.f, d = g.drive / 2;
+    const rect = (u0: number, u1: number, w0: number, w1: number, h: number) => {
+      const c = [at(f, u0, w0), at(f, u1, w0), at(f, u1, w1), at(f, u0, w1)];
+      for (let k = 0; k < 4; k++) walls.push([...c[k], ...c[(k + 1) % 4], h]);
+    };
+    const { nameWall, house, fences } = gateParts(g);
+    for (const q of [nameWall, house, ...fences]) rect(q[0], q[1], q[2], q[3], q[4]);
+    const { wings, towers } = mainBuilding(g);
+    for (const q of [...wings, ...towers]) rect(q[0], q[1], q[2], q[3], q[4]);
+    drives.push([...at(f, -d, 0), ...at(f, d, 0)]);
+  }
+  return { walls, drives };
+}
+
+const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
+/** The names as the gates carry them: the university's in its traditional characters. */
+const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門' };
+
+/** The gold name on 苏州大学's granite wall and the plaque under 相门's eaves. */
+export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'landmarkGateSigns';
+  const boards: { f: Frame; u: number; w: number; v: number; width: number; height: number; draw: (g: CanvasRenderingContext2D, W: number, H: number) => void; facing: number }[] = [];
+  for (const g of campusGatesOf(world)) {
+    const [a0, a1, , w1, wh] = gateParts(g).nameWall;
+    const name = CARVED[g.name] ?? g.name;
+    boards.push({
+      f: g.f, u: (a0 + a1) / 2, w: w1 + 0.012, v: 0.45, width: a1 - a0 - 1.2, height: wh - 0.65, facing: 1,
+      draw: (c, W, H) => {
+        c.fillStyle = '#1c1c1f';
+        c.fillRect(0, 0, W, H);
+        c.fillStyle = '#d6b25a';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.font = `700 ${H * 0.62}px ${KAI}`;
+        c.fillText([...name].join(' '), W / 2, H * 0.42);
+        c.font = `600 ${H * 0.13}px "Times New Roman", serif`;
+        c.fillText('SOOCHOW  UNIVERSITY', W / 2, H * 0.86);
+      },
+    });
+  }
+  for (const t of towersOf(world)) {
+    const name = CARVED[t.name] ?? t.name;
+    const v = CITY_WALL.height + TOWER.plinth + TOWER.low + 0.75;
+    // Outside, facing the moat, and inside, facing the town.
+    for (const sg of [-1, 1]) {
+      boards.push({
+        f: t.f, u: 0, w: sg * (TOWER.upHw + 0.03), v, width: 2.2, height: 1.0, facing: sg,
+        draw: (c, W, Hh) => {
+          c.fillStyle = '#2a2420';
+          c.fillRect(0, 0, W, Hh);
+          c.strokeStyle = '#b08a3e';
+          c.lineWidth = Hh * 0.06;
+          c.strokeRect(Hh * 0.05, Hh * 0.05, W - Hh * 0.1, Hh * 0.9);
+          c.fillStyle = '#d6b25a';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = `700 ${Hh * 0.6}px ${KAI}`;
+          c.fillText(name, W / 2, Hh / 2);
+        },
+      });
+    }
+  }
+  if (!boards.length) return group;
+  for (const bd of boards) {
+    const c = document.createElement('canvas');
+    c.width = THREE.MathUtils.ceilPowerOfTwo(Math.round(256 * (bd.width / bd.height)));
+    c.height = 256;
+    bd.draw(c.getContext('2d')!, c.width, c.height);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = anisotropy;
+    const geo = new THREE.PlaneGeometry(bd.width, bd.height);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
+    const [x, y] = at(bd.f, bd.u, bd.w);
+    mesh.position.set(x, bd.v + bd.height / 2, -y);
+    // The plane faces +z; turn it to face along the frame's w (times `facing`).
+    const nx = -bd.f.uy * bd.facing, ny = bd.f.ux * bd.facing;
+    mesh.rotation.y = Math.atan2(nx, -ny);
+    group.add(mesh);
+  }
+  return group;
+}

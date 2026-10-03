@@ -3,6 +3,7 @@ import { COMPOUND_GATE, GARDEN_WALL_HEIGHT, MOON_PASS, STREET_WALL_HEIGHT, YARD_
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
+import { landmarkGateColliders } from './landmarkGates';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -94,6 +95,10 @@ export class WallCollider {
         }
       }
     }
+    // 相门's wall and gate tower (the gateway is open to people), 苏州大学's gate and main building.
+    const lg = landmarkGateColliders(world);
+    for (const [x0, y0, x1, y1, h] of lg.walls) this.grid.add(x0, y0, x1, y1, h);
+    for (const [x0, y0, x1, y1] of lg.drives) this.gates.add(x0, y0, x1, y1, 3);
     const gates = world.gardenGates ?? [];
     for (let i = 0; i + 5 < gates.length; i += 6) {
       const [x, y, ang, width, main] = gates.slice(i, i + 5);

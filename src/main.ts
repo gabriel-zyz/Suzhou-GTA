@@ -14,12 +14,14 @@ import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { buildSigns } from './world/signs';
 import { buildBusStops } from './world/busStops';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
+import { addCampusGates, addCityWalls, buildGateSigns } from './world/landmarkGates';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
 import { GreenBelts } from './world/greenBelts';
+import { PavedStreets } from './world/pavedStreets';
 import { LeafSpray } from './world/leafSpray';
 import { addCorridors } from './world/corridors';
 import { Input } from './player/input';
@@ -141,12 +143,16 @@ async function main(): Promise<void> {
   // The planted belts between the motor lanes and the non-motor lanes (人民路), with their trees and lamps.
   const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
   walls.addHedges(belts.walls());
+  // The pedestrian and stone streets, paved to the walls, with stone balls where traffic would come in.
+  const paved = new PavedStreets(graph, terrain, world);
+  walls.addSolid(paved.colliders());
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
   terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) }, KERB_HEIGHT);
   const planting = belts.planting();
   world.trees = world.trees.concat(planting.trees);
+  pavements.setTrees(world.trees);
   // Shop floors level with the pavement outside the door.
   for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.2);
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? null);
@@ -176,13 +182,16 @@ async function main(): Promise<void> {
       addYardWalls(world, chunkAt);
       addStreetWalls(world, chunkAt);
       addCompoundGates(world, chunkAt);
+      addCityWalls(world, chunkAt);
+      addCampusGates(world, chunkAt);
       addCorridors(world, terrain, chunkAt);
       pavements.addTo(chunkAt);
+      paved.addTo(chunkAt);
       belts.addTo(chunkAt);
     },
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
-  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps });
+  const props = buildProps(world, { keep: dry, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []) });
   scene.add(
     ground,
     canals,
@@ -194,6 +203,7 @@ async function main(): Promise<void> {
     props.small,
     buildBusStops(world, terrain, anisotropy, (x, y) => belts.islandAt(x, y)),
     buildGardenDetails(world, anisotropy),
+    buildGateSigns(world, anisotropy),
     landmarks,
     rocks,
     // Towers beyond the moat, faded by their own haze rather than the city fog.
@@ -451,7 +461,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts,
+    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved,
     get driver() { return driver; },
     get riding() { return riding; },
   };

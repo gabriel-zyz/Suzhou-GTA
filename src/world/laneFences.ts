@@ -7,19 +7,25 @@ import { LEVEL_GAP } from '../vehicles/fleet';
 
 // The steel railings (机非隔离栏) that split the non-motor lane off the main
 // roads' carriageways: white panels with a blue band, standing on concrete
-// feet, open at every junction and at the bus stops; and the grey railings
+// feet, open at every junction and at the bus stops; the grey railings
 // down the centre line of divided roads whose carriageways meet edge to edge
-// (人民路's 中央护栏), open at the junctions and crossings. They stop a car
-// nosing into them, but anything hitting them at speed knocks panels flat
-// (and sometimes the next ones with them); fallen panels are put back once
-// the player is well away.
+// (人民路's 中央护栏), open at the junctions and crossings; and along 干将路's
+// kerbs the black railings with flower boxes between their panels (花箱护栏).
+// They stop a car nosing into them, but anything hitting them at speed knocks
+// panels flat (and sometimes the next ones with them; a flower box takes a
+// harder knock and slows a car more); fallen panels are put back once the
+// player is well away.
 
 const PANEL = 2.5;
 const HEIGHT = 1.1;
-/** Closing speed (m/s) that knocks a panel over: by a car or bus, or by an e-bike. */
+/** A planter railing's module: a flower box, then a railing panel. */
+const BOX = 1.4, PLANTER_PANEL = 2.3, MODULE = BOX + PLANTER_PANEL;
+/** Closing speed (m/s) that knocks a panel over: by a car or bus, or by an e-bike (a flower box needs more). */
 const KNOCK = { motor: 2.5, ebike: 4.5 };
-/** Share of speed kept per panel knocked down. */
+const KNOCK_PLANTER = { motor: 5, ebike: 8 };
+/** Share of speed kept per panel knocked down (per heavy flower box module, KEEP_PLANTER). */
 const KEEP: Record<VehicleType, number> = { [VehicleType.Car]: 0.93, [VehicleType.Ebike]: 0.7, [VehicleType.Bus]: 0.985 };
+const KEEP_PLANTER: Record<VehicleType, number> = { [VehicleType.Car]: 0.82, [VehicleType.Ebike]: 0.45, [VehicleType.Bus]: 0.96 };
 const CHUNK = 200;
 const CELL = 10;
 /** Seconds a panel stays down before it may be put back (out of the player's sight). */
@@ -33,8 +39,8 @@ interface Chunk {
   dirty: boolean;
 }
 
-/** Railing styles: beside the non-motor lane, and down the centre line. */
-const Kind = { Lane: 0, Median: 1 } as const;
+/** Railing styles: beside the non-motor lane, down the centre line, and along the kerb with flower boxes. */
+const Kind = { Lane: 0, Median: 1, Planter: 2 } as const;
 type Kind = (typeof Kind)[keyof typeof Kind];
 
 /** White frame and bars, a blue band with a reflective diamond pattern, on a transparent ground. */
@@ -78,7 +84,68 @@ function medianTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** The planter railing's panel: black steel, close-set bars, and a fan (扇面) in a frame at its middle. */
+function planterTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#26282b';
+  g.fillRect(0, 0, 256, 12);
+  g.fillRect(0, 110, 256, 14);
+  g.fillRect(0, 0, 6, 128);
+  g.fillRect(250, 0, 6, 128);
+  for (let x = 12; x < 250; x += 11) g.fillRect(x, 12, 4, 100);
+  // The fan: a solid band between two arcs, framed.
+  g.fillStyle = '#2f3236';
+  g.fillRect(92, 30, 72, 58);
+  g.fillStyle = '#4a4d51';
+  g.beginPath();
+  g.moveTo(128, 104);
+  g.arc(128, 104, 62, Math.PI * 1.22, Math.PI * 1.78);
+  g.arc(128, 104, 26, Math.PI * 1.78, Math.PI * 1.22, true);
+  g.closePath();
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A planter railing's flower box at the start of its module: a white box with a fan relief, flowers heaped in it. */
+function flowerBoxGeometry(): THREE.BufferGeometry {
+  const x = -MODULE / 2 + BOX / 2;
+  const parts: { g: THREE.BufferGeometry; c: THREE.Color }[] = [
+    { g: new THREE.BoxGeometry(BOX - 0.08, 0.5, 0.62).translate(x, 0.4, 0), c: new THREE.Color('#e6e3dc') },
+    { g: new THREE.BoxGeometry(BOX - 0.02, 0.08, 0.68).translate(x, 0.66, 0), c: new THREE.Color('#2a2c2f') },
+    // Black feet and the frame band the box sits in.
+    { g: new THREE.BoxGeometry(BOX - 0.2, 0.15, 0.5).translate(x, 0.075, 0), c: new THREE.Color('#2a2c2f') },
+    // Foliage and the flowers on it: magenta, purple, pink, and lime-green leaves.
+    { g: new THREE.BoxGeometry(BOX - 0.18, 0.22, 0.56).translate(x, 0.8, 0), c: new THREE.Color('#5d8a3a') },
+  ];
+  const colors = ['#c8327a', '#8a4fb8', '#e07aa8', '#a5c94a', '#c8327a', '#e07aa8'];
+  colors.forEach((col, i) => {
+    const u = x - BOX / 2 + 0.2 + (i * (BOX - 0.4)) / (colors.length - 1);
+    parts.push({ g: new THREE.IcosahedronGeometry(0.14, 0).translate(u, 0.95, (i % 2 ? 0.12 : -0.12)), c: new THREE.Color(col) });
+  });
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  for (const { g, c } of parts) {
+    const ng = g.index ? g.toNonIndexed() : g;
+    const p = ng.getAttribute('position'), n = ng.getAttribute('normal');
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
+}
+
 function postGeometry(kind: Kind): THREE.BufferGeometry {
+  if (kind === Kind.Planter) return flowerBoxGeometry();
   const median = kind === Kind.Median;
   const parts = median ? [
     { g: new THREE.CylinderGeometry(0.045, 0.045, HEIGHT, 8).translate(-PANEL / 2, HEIGHT / 2, 0), c: new THREE.Color('#93a0aa') },
@@ -117,6 +184,8 @@ export class LaneFences {
   /** Fall side (+1 tips to the right of the panel's direction), slide (map metres) and twist. */
   private readonly fall: number[] = [];
   private readonly run: number[] = [];
+  /** Per panel: its railing kind (Kind). */
+  private readonly kind: number[] = [];
   private readonly chunkOf: Chunk[] = [];
   private readonly chunks: Chunk[] = [];
   private readonly slot: number[] = [];
@@ -141,7 +210,7 @@ export class LaneFences {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
       const tx = Math.sin(face), ty = -Math.cos(face);
       graph.forEachNear(x, y, 14, (edge, s, d) => {
-        if (!edge.fence || edge.painted || edge.belt || d > edge.w / 2 + 4) return;
+        if (!((edge.fence && !edge.painted && !edge.belt) || edge.planters) || d > edge.w / 2 + 4) return;
         graph.point({ edge, dir: 1 }, s, 0, tmp);
         const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
         if (dir !== edge.oneway) return;
@@ -156,6 +225,8 @@ export class LaneFences {
       if (e.elevated || !e.oneway) continue;
       // Beside the non-motor lane, unless that is only painted off or has a belt instead.
       if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
+      // Along the kerb, just up on the pavement.
+      if (e.planters) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Planter });
       // Down the centre line: put up from one carriageway of the pair (the one heading north or east).
       if (e.median === 1) {
         graph.point({ edge: e, dir: e.oneway }, e.line.length / 2, 0, tmp);
@@ -169,8 +240,8 @@ export class LaneFences {
       // Open across the junctions, where traffic turns and people cross.
       const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
       const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, kind === Kind.Median ? 0.42 : 0.2) + (kind === Kind.Median ? 1 : 4) : 0;
-      const gaps = kind === Kind.Lane ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
-      if (kind === Kind.Median) {
+      const gaps = kind !== Kind.Median ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
+      if (kind !== Kind.Lane) {
         // Short of the zebra crossings.
         let from = -1;
         for (let s = g0; s <= L - g1; s += 0.5) {
@@ -200,10 +271,11 @@ export class LaneFences {
         }
         return null;
       };
+      const unit = kind === Kind.Planter ? MODULE : PANEL;
       for (const [s0, s1] of spans) {
         const len = s1 - s0;
-        if (len < PANEL) continue;
-        const n = Math.floor(len / PANEL), step = len / n;
+        if (len < unit) continue;
+        const n = Math.floor(len / unit), step = len / n;
         runId++;
         let last: number | null = null;
         for (let k = 0; k <= n; k++) {
@@ -213,7 +285,10 @@ export class LaneFences {
             const a: [number, number] = [tmp[0], tmp[1]];
             graph.point(leg, s0 + k * step, o, tmp);
             const b: [number, number] = [tmp[0], tmp[1]];
-            pieces.push({ a, b, z: terrain.heightAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), run: runId, kind });
+            const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+            // A kerb railing stops where the kerb is a river bank.
+            if (kind === Kind.Planter && terrain.inWater(mx, my)) { runId++; last = o; continue; }
+            pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
           } else if (o === null) runId++;
           last = o;
         }
@@ -227,14 +302,17 @@ export class LaneFences {
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
     const panelGeo = new THREE.PlaneGeometry(PANEL - 0.05, HEIGHT - 0.12).translate(0, 0.12 + (HEIGHT - 0.12) / 2, 0);
-    const panelMats = [panelTexture(), medianTexture()].map((map) => new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }));
-    const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median)];
+    // The planter railing's panel follows its flower box, and stands a little lower.
+    const planterGeo = new THREE.PlaneGeometry(PLANTER_PANEL - 0.05, 0.88).translate(-MODULE / 2 + BOX + PLANTER_PANEL / 2, 0.12 + 0.44, 0);
+    const panelGeos = [panelGeo, panelGeo, planterGeo];
+    const panelMats = [panelTexture(), medianTexture(), planterTexture()].map((map) => new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }));
+    const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median), postGeometry(Kind.Planter)];
     const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
     const chunks = new Map<string, Chunk>();
     const used = new Map<string, number>();
     for (const [k, n] of counts) {
       const kind = Number(k.split(',')[2]) as Kind;
-      const panels = new THREE.InstancedMesh(panelGeo, panelMats[kind], n);
+      const panels = new THREE.InstancedMesh(panelGeos[kind], panelMats[kind], n);
       const posts = new THREE.InstancedMesh(postGeos[kind], postMat, n);
       for (const mesh of [panels, posts]) {
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -254,6 +332,7 @@ export class LaneFences {
       this.t.push(0);
       this.fall.push(1, 0, 0, 0);
       this.run.push(pc.run);
+      this.kind.push(pc.kind);
       const k = key((pc.a[0] + pc.b[0]) / 2, (pc.a[1] + pc.b[1]) / 2, pc.kind);
       const chunk = chunks.get(k)!;
       const slot = used.get(k)!;
@@ -352,8 +431,11 @@ export class LaneFences {
     this.forEachNear(pos.x, pos.y, radius + 0.2, (i) => {
       if (this.state[i] !== Standing || Math.abs(this.z[i] - z) > LEVEL_GAP) return;
       if (this.closest(i, pos.x, pos.y)[2] > radius + 0.1) return;
+      // A railing module with its flower box is heavy: it needs a harder hit, and takes more out of the car.
+      const planter = this.kind[i] === Kind.Planter;
+      if (planter && sp < (type === VehicleType.Ebike ? KNOCK_PLANTER.ebike : KNOCK_PLANTER.motor)) return;
       this.knock(i, vx, vy, sp);
-      keep *= KEEP[type];
+      keep *= (planter ? KEEP_PLANTER : KEEP)[type];
       // Panels are clipped together: a hard hit drags a neighbour down too.
       if (sp > 7) {
         for (const j of [i - 1, i + 1]) {

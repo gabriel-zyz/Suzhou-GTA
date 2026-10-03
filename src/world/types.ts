@@ -18,6 +18,25 @@ export type RoofKind = (typeof RoofKind)[keyof typeof RoofKind];
 export const RoadClass = { Major: 0, Medium: 1, Minor: 2, Pedestrian: 3, Footway: 4 } as const;
 export type RoadClass = (typeof RoadClass)[keyof typeof RoadClass];
 
+/**
+ * The five kinds of street, each with one look (docs/road-standard.md; scripts/lib/roadStandard.mjs
+ * sets them): 大马路 (two or more lanes each way), 小马路 (one lane each way, a centre line), 小巷
+ * (no centre line), 步行街 (观前街), 石板路 (平江路), and 老巷, a lane of the historic quarters paved
+ * in small granite setts.
+ */
+export const RoadStandard = { Main: 0, Street: 1, Lane: 2, Pedestrian: 3, Stone: 4, OldLane: 5 } as const;
+export type RoadStandard = (typeof RoadStandard)[keyof typeof RoadStandard];
+
+/** A road's standard; maps without one (the full map) go by the road class. Footways have none. */
+export function standardOf(r: { k: RoadClass; s?: RoadStandard }): RoadStandard | null {
+  if (r.s !== undefined) return r.s;
+  if (r.k === RoadClass.Footway) return null;
+  return r.k === RoadClass.Pedestrian ? RoadStandard.Stone : (r.k as RoadStandard);
+}
+
+/** Streets paved in stone or tiles rather than asphalt, their paving carried on to the walls. */
+export const isPaved = (s: RoadStandard | null): boolean => s === RoadStandard.Pedestrian || s === RoadStandard.Stone || s === RoadStandard.OldLane;
+
 /** Flat [x0, y0, x1, y1, ...] list. */
 export type FlatPoints = number[];
 
@@ -38,6 +57,10 @@ export interface BuildingData extends PolygonData {
   pg?: [number, number, number, number];
   /** Street-facing walls of the outer ring as [edgeIndex, Front] pairs. */
   fr?: number[];
+  /** Whitewashed (干将路's blocks), whatever the style would pick. */
+  wt?: 1;
+  /** Timber balconies on every upper floor (乐乡饭店). */
+  tm?: 1;
 }
 
 export interface RoadData {
@@ -71,6 +94,10 @@ export interface RoadData {
   fb?: 1;
   /** A covered walkway (廊) runs along this footway: pillars and a tiled roof, pavilions along it (人民桥). */
   cv?: 1;
+  /** A black steel railing with flower boxes (花箱护栏) along the kerb side of a one-way carriageway (干将路). */
+  kp?: 1;
+  /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
+  s?: RoadStandard;
 }
 
 export interface WaterLineData {
@@ -166,6 +193,24 @@ export interface WorldData {
   compoundGates?: number[];
   /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
   rockeries?: number[];
+  /** Lantern lamps outside the planted belts (干将河's banks, the 乐桥 cutting): [x, y, armAngle] each. */
+  lanterns?: number[];
+  /**
+   * Planted beds beside the 乐桥 cutting, between each slip road and the cutting's flower boxes:
+   * strips of stations from end to end, [kerbX, kerbY, farX, farY] at each, the kerb side along
+   * the slip road. Kerbed and planted like the belts (GreenBelts): a hedge along the kerb, lawn behind.
+   */
+  plantedBeds?: number[][];
+  /** City walls (相门): centre lines, the moat (outside) to the right of each line's direction. */
+  cityWalls?: FlatPoints[];
+  /** Gate towers on the city walls, 4 numbers each: [x, y, the wall's angle there, nameIndex]. */
+  cityGates?: number[];
+  /**
+   * Campus gates (苏州大学's on 干将东路), 8 numbers each: x, y and the angle along the street (the
+   * street to its left, the campus to its right), the drive's width, the forecourt's depth to the
+   * main building, that building's half length and half depth, and the name (index into names).
+   */
+  campusGates?: number[];
 }
 
 /**

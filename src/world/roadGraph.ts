@@ -1,4 +1,4 @@
-import { RoadClass, type WorldData } from './types';
+import { RoadClass, standardOf, type RoadStandard, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
 import { polyline, segmentAt, type Polyline } from './terrain';
 
@@ -39,6 +39,10 @@ export interface GraphEdge {
   verge: boolean;
   /** Index of the road (WorldData.roads) it is part of. */
   road: number;
+  /** One-way with a railing of flower boxes along its kerb (干将路's 花箱护栏). */
+  planters: boolean;
+  /** Road standard (null: a footway). */
+  s: RoadStandard | null;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -83,7 +87,7 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r));
         start = i;
       }
     });
@@ -91,7 +95,7 @@ export class RoadGraph {
 
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
-    fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2, road: number,
+    fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2, road: number, planters: boolean, s: RoadStandard | null,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
@@ -115,7 +119,7 @@ export class RoadGraph {
     const id = this.edges.length;
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
-      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road,
+      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s,
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

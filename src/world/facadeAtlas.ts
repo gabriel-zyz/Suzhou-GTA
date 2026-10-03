@@ -28,9 +28,11 @@ export const Facade = {
   ShutterShop: 17, // walk-up whose ground floor is roller-shuttered shops (卷帘门)
   Xincun: 18, // 老新村 walk-up of the old town, repainted white with grey trim: cages, AC covers, enclosed balconies, garages below
   XincunSide: 19, // its gable ends and short walls: whitewash, downpipes, a few small windows
+  PedTiles: 20, // 步行街: warm granite tiles, 60 cm square (观前街)
+  Setts: 21, // 老巷: small granite setts (小方石) in rows across the lane (悬桥巷, 醋库巷)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 20;
+export const FACADE_KINDS = 22;
 
 const TILE = 256;
 const COLS = 4;
@@ -59,8 +61,10 @@ const Row = {
   XincunUpper: 21,
   XincunGround: 22,
   XincunSide: 23,
+  Tiles: 24,
+  Setts: 25,
 } as const;
-export const FACADE_ROWS = 24;
+export const FACADE_ROWS = 26;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -92,6 +96,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.ShutterShop]: { bay: 3.4, ground: 3.6, upper: 3.0, rowGround: Row.ShutterGround, rowUpper: Row.ResUpper },
   [Facade.Xincun]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunGround, rowUpper: Row.XincunUpper },
   [Facade.XincunSide]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunSide, rowUpper: Row.XincunSide },
+  [Facade.PedTiles]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Tiles, rowUpper: Row.Tiles },
+  [Facade.Setts]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Setts, rowUpper: Row.Setts },
 };
 
 // ---------- painting helpers ----------
@@ -811,7 +817,8 @@ const PAINTERS: Record<number, Painter> = {
     }
   },
   [Row.Paving]: (g, x, y, v, rng) => {
-    // 青石板: blue-grey slabs laid across the deck, polished in the middle by feet.
+    // 青石板: blue-grey slabs laid across the deck, polished in the middle by feet. The middle row
+    // is two half slabs, so the joints break as in a laid course (the stone streets use it too).
     g.fillStyle = '#4f5254';
     g.fillRect(x, y, S, S);
     const rows = 3, rh = S / rows;
@@ -819,6 +826,13 @@ const PAINTERS: Record<number, Painter> = {
       const shade = 118 + rng() * 34 + v * 3;
       g.fillStyle = `rgb(${(shade - 6) | 0},${shade | 0},${(shade + 5) | 0})`;
       g.fillRect(x + 2, y + r * rh + 2, S - 4, rh - 4);
+      if (r === 1) {
+        g.fillStyle = '#4f5254';
+        g.fillRect(x + S / 2 - 2, y + r * rh + 2, 4, rh - 4);
+        const other = 118 + rng() * 34 + v * 3;
+        g.fillStyle = `rgb(${(other - 6) | 0},${other | 0},${(other + 5) | 0})`;
+        g.fillRect(x + S / 2 + 2, y + r * rh + 2, S / 2 - 4, rh - 4);
+      }
       const worn = g.createLinearGradient(x, 0, x + S, 0);
       worn.addColorStop(0, 'rgba(255,255,255,0)');
       worn.addColorStop(0.5, `rgba(255,255,255,${0.06 + rng() * 0.06})`);
@@ -1048,6 +1062,90 @@ Object.assign(PAINTERS, {
     } else if (v === 2) {
       downpipe(g, x + 40, y, S);
     }
+  },
+} satisfies Record<number, Painter>);
+
+// 步行街 paving (观前街, 百度全景 2016): 60 cm granite tiles in a warm grey, the colour of the city's
+// squares, each tile a shade off its neighbours, in fine pale joints.
+Object.assign(PAINTERS, {
+  [Row.Tiles]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    g.fillStyle = '#9a9083';
+    g.fillRect(x, y, S, S);
+    const n = 2, t = S / n;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const tone = 176 + rng() * 16 - (v === 2 ? 8 : 0);
+        g.fillStyle = `rgb(${(tone + 6) | 0},${(tone - 1) | 0},${(tone - 14) | 0})`;
+        g.fillRect(x + i * t + 1.5, y + j * t + 1.5, t - 3, t - 3);
+        for (let k = 0; k < 60; k++) {
+          g.fillStyle = rng() < 0.5 ? 'rgba(60,50,40,0.22)' : 'rgba(255,250,240,0.25)';
+          g.fillRect(x + i * t + 2 + rng() * (t - 5), y + j * t + 2 + rng() * (t - 5), 1.5, 1.5);
+        }
+      }
+    }
+    if (v === 3) {
+      // Old stains where the crowds stop.
+      for (let i = 0; i < 10; i++) {
+        g.fillStyle = `rgba(60,52,44,${0.08 + rng() * 0.1})`;
+        g.beginPath();
+        g.arc(x + rng() * S, y + rng() * S, 3 + rng() * 8, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    speckle(g, x, y, S, S, rng, 0.08, 500);
+  },
+} satisfies Record<number, Painter>);
+
+// 老巷 paving (悬桥巷 2017, 醋库巷 and 滚绣坊 2017-19, 百度全景): small granite setts (小方石), 10 cm
+// rows across the lane, each stone 9-17 cm long, joints broken from row to row; mid greys, a few
+// darker or warmer stones, moss in the joints where it is damp. The rows stack along u and each
+// runs the tile's height, so with u along the lane they lie across it. One stone in every row
+// straddles the tile's top and bottom edges and is the same in every variant, so tiles meet
+// without a joint line down the lane. Turned a quarter (u across the lane), the same tile gives
+// the rows laid along the lane at its edges (醋库巷).
+Object.assign(PAINTERS, {
+  [Row.Setts]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    g.fillStyle = v === 3 ? '#50534a' : '#55564f';
+    g.fillRect(x, y, S, S);
+    const rows = 12, rw = S / rows, J = 1.25;
+    const shade = (r: Rng, dark: number) => {
+      const odd = r();
+      const tone = odd < 0.05 ? 104 + r() * 14 : 134 + r() * 30 - dark;
+      const warm = odd > 0.92 ? 8 : 0;
+      return `rgb(${(tone + warm) | 0},${(tone + warm / 2) | 0},${(tone - 2 - warm / 2) | 0})`;
+    };
+    // Worn round on top: lighter at one end, darker at the other.
+    const stone = (cx: number, s0: number, s1: number, fill: string) => {
+      g.fillStyle = fill;
+      g.fillRect(cx + J, y + s0 + J, rw - 2 * J, s1 - s0 - 2 * J);
+      g.fillStyle = 'rgba(255,255,250,0.09)';
+      g.fillRect(cx + J, y + s0 + J, rw - 2 * J, 3);
+      g.fillStyle = 'rgba(20,20,18,0.10)';
+      g.fillRect(cx + J, y + s1 - J - 3, rw - 2 * J, 3);
+    };
+    const edge = mulberry32(977);
+    for (let c = 0; c < rows; c++) {
+      const cx = x + c * rw;
+      const L = 20 + edge() * 16, a = L * (0.15 + edge() * 0.7), fill = shade(edge, 0);
+      stone(cx, S - a, S - a + L, fill);
+      stone(cx, -a, L - a, fill);
+      let at = L - a;
+      while (at < S - a) {
+        const next = at + 20 + rng() * 16;
+        const e = S - a - next < 12 ? S - a : next;
+        stone(cx, at, e, shade(rng, v === 2 ? 8 : 0));
+        at = e;
+      }
+    }
+    if (v === 3) {
+      // Moss in the joints.
+      for (let i = 0; i < 40; i++) {
+        g.fillStyle = `rgba(66,88,52,${0.15 + rng() * 0.2})`;
+        const c = 1 + Math.floor(rng() * (rows - 1));
+        g.fillRect(x + c * rw - 1.5, y + 10 + rng() * (S - 60), 3, 8 + rng() * 30);
+      }
+    }
+    speckle(g, x, y, S, S, rng, 0.12, 900);
   },
 } satisfies Record<number, Painter>);
 

@@ -195,7 +195,8 @@ export function placeBusStops(roads, opts) {
     return best ? `${own}${best}` : own;
   };
   for (const r of roads) {
-    if (r.k > 1 || r.b || r.n < 0) continue;
+    // Not on lanes (road standard 2 and up), however the data classes them.
+    if (r.k > 1 || r.b || r.n < 0 || r.s > 1) continue;
     const own = nameOf(r.n);
     for (const side of r.o ? [r.o] : [1, -1]) {
       for (let i = 0; i + 3 < r.p.length; i += 2) {

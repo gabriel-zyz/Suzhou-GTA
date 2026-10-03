@@ -12,6 +12,8 @@ import { BUS_STOP_STRIDE, TreeKind, type WorldData } from './types';
 // the junctions and the zebra crossings. Where a bus stop stands in the belt
 // (an island stop: the bus stops in the motor lane, the e-bikes pass behind)
 // the belt is paved instead. Hedges stop people; cars plough through them.
+// The planted beds beside the 乐桥 cutting (WorldData.plantedBeds) are kerbed
+// and hedged the same way, with lawn behind the hedge.
 
 const TOP = 0.27;
 const KERB = 0.2;
@@ -20,8 +22,17 @@ const RED_SHRUB = 0.5;
 /** Trees along a belt, and lamps. */
 const TREE_STEP = 6.5;
 const LAMP_STEP = 32;
+/**
+ * Shortest planted stretch: a stub of belt between a bridge and the next junction (乐桥) would
+ * stand in the way of the traffic turning there, so the belt stays open instead.
+ */
+const MIN_RUN = 16;
 /** Half the length of a bus stop island's paving (the shelter is 7.2 m long). */
 const ISLAND = 4.6;
+/** Width of the hedge along a 乐桥 bed's kerb, its kerbstones included; lawn fills the rest. */
+const BED_HEDGE = 1.5;
+/** The lawn behind it lies a little below the kerbs. */
+const LAWN_TOP = TOP - 0.06;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
 const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -35,6 +46,8 @@ const TINT = {
   hedgeTop: new THREE.Color('#47702c'),
   red: new THREE.Color('#5e3634'),
   redTop: new THREE.Color('#7a3f3a'),
+  // The parks' grass (ground.ts).
+  lawn: new THREE.Color('#7c9763'),
 };
 
 interface Run {
@@ -51,8 +64,32 @@ interface Run {
   island: boolean;
 }
 
+/** A piece of a 乐桥 bed between two stations: kerb side k, the hedge's back h, the far side f. */
+interface BedPiece {
+  k0: number[]; k1: number[];
+  h0: number[]; h1: number[];
+  f0: number[]; f1: number[];
+  /** First / last piece of its bed (or next to a crossing through it): the ends get faces. */
+  first: boolean;
+  last: boolean;
+}
+
+const lerp = (p: number[], q: number[], f: number) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+/** Whether (x, y) lies in the quad a-b-c-d (convex, either winding). */
+function inQuad(x: number, y: number, a: number[], b: number[], c: number[], d: number[]): boolean {
+  let pos = false, neg = false;
+  for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) {
+    const cr = (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+    if (cr > 1e-9) pos = true;
+    else if (cr < -1e-9) neg = true;
+  }
+  return !(pos && neg);
+}
+
 export class GreenBelts {
   private readonly runs: Run[] = [];
+  private readonly beds: BedPiece[] = [];
+  private readonly bedGrid = new Map<string, number[]>();
 
   /**
    * `gap`: where the zebra crossings cut through (Signals.onCrosswalk); the
@@ -104,8 +141,47 @@ export class GreenBelts {
       }
       spans.push([from, L - g1]);
       const kind = { red: road?.vh === 1, tree: road?.vt ?? -1, scale: road?.vs ?? 1.15 };
-      for (const [s0, s1] of spans) if (s1 - s0 >= 3) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: false });
+      for (const [s0, s1] of spans) if (s1 - s0 >= MIN_RUN) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: false });
       for (const [s0, s1] of islands) if (s1 - s0 >= 3) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: true });
+    }
+    // The 乐桥 beds, open where a crossing runs through.
+    for (const strip of world.plantedBeds ?? []) {
+      const n = strip.length / 4;
+      const st = (i: number) => strip.slice(i * 4, i * 4 + 4);
+      const open: boolean[] = [];
+      for (let i = 0; i + 1 < n; i++) {
+        const a = st(i), b = st(i + 1);
+        const mx = (a[0] + b[0] + a[2] + b[2]) / 4, my = (a[1] + b[1] + a[3] + b[3]) / 4;
+        open.push(gap((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) || gap(mx, my) || this.terrain.inWater(mx, my));
+      }
+      // Stubs left between crossings stay open too, as on the belts.
+      for (let i = 0; i + 1 < n;) {
+        if (open[i]) { i++; continue; }
+        let j = i, len = 0;
+        for (; j + 1 < n && !open[j]; j++) len += Math.hypot(strip[j * 4 + 4] - strip[j * 4], strip[j * 4 + 5] - strip[j * 4 + 1]);
+        if (len < MIN_RUN) for (let k = i; k < j; k++) open[k] = true;
+        i = j;
+      }
+      for (let i = 0; i + 1 < n; i++) {
+        if (open[i]) continue;
+        const a = st(i), b = st(i + 1);
+        const k0 = [a[0], a[1]], k1 = [b[0], b[1]], f0 = [a[2], a[3]], f1 = [b[2], b[3]];
+        const w0 = Math.hypot(f0[0] - k0[0], f0[1] - k0[1]), w1 = Math.hypot(f1[0] - k1[0], f1[1] - k1[1]);
+        const piece: BedPiece = {
+          k0, k1, f0, f1, h0: lerp(k0, f0, Math.min(1, BED_HEDGE / Math.max(w0, 0.01))), h1: lerp(k1, f1, Math.min(1, BED_HEDGE / Math.max(w1, 0.01))),
+          first: i === 0 || open[i - 1], last: i + 2 === n || open[i + 1],
+        };
+        const id = this.beds.length;
+        this.beds.push(piece);
+        const xs = [k0[0], k1[0], f0[0], f1[0]], ys = [k0[1], k1[1], f0[1], f1[1]];
+        for (let cx = Math.floor(Math.min(...xs) / 10); cx <= Math.floor(Math.max(...xs) / 10); cx++) {
+          for (let cy = Math.floor(Math.min(...ys) / 10); cy <= Math.floor(Math.max(...ys) / 10); cy++) {
+            const key = `${cx},${cy}`;
+            if (!this.bedGrid.has(key)) this.bedGrid.set(key, []);
+            this.bedGrid.get(key)!.push(id);
+          }
+        }
+      }
     }
   }
 
@@ -115,7 +191,7 @@ export class GreenBelts {
 
   /** Whether a map point is on a belt (planted or paved): it stands a kerb above the street. */
   contains(x: number, y: number): boolean {
-    return this.runAt(x, y) !== null;
+    return this.runAt(x, y) !== null || this.bedAt(x, y) !== null;
   }
 
   /** Whether a bus stop at this point stands on an island in a belt. */
@@ -126,7 +202,18 @@ export class GreenBelts {
   /** The shrubs planted at a map point: 0 none (or a paved island), 1 a green hedge, 2 red-leaved shrubs. */
   hedgeAt(x: number, y: number): number {
     const r = this.runAt(x, y);
-    return !r || r.island ? 0 : r.red ? 2 : 1;
+    if (r) return r.island ? 0 : r.red ? 2 : 1;
+    return this.bedAt(x, y) === 'hedge' ? 1 : 0;
+  }
+
+  /** Where a map point falls in a 乐桥 bed: in its hedge, on its lawn, or not in one. */
+  private bedAt(x: number, y: number): 'hedge' | 'lawn' | null {
+    for (const id of this.bedGrid.get(`${Math.floor(x / 10)},${Math.floor(y / 10)}`) ?? []) {
+      const p = this.beds[id];
+      if (!inQuad(x, y, p.k0, p.k1, p.f1, p.f0)) continue;
+      return inQuad(x, y, p.k0, p.k1, p.h1, p.h0) ? 'hedge' : 'lawn';
+    }
+    return null;
   }
 
   private runAt(x: number, y: number): Run | null {
@@ -189,74 +276,107 @@ export class GreenBelts {
   addTo(chunkAt: (x: number, y: number) => MeshBuilder): number {
     let tris = 0;
     const counted = new Map<MeshBuilder, number>();
+    const at = (x: number, y: number) => {
+      const b = chunkAt(x, y);
+      if (!counted.has(b)) counted.set(b, b.triangleCount);
+      return b;
+    };
     for (const r of this.runs) {
       const ps = this.pieces(r);
       ps.forEach(([sa, sb], i) => {
         const i0 = this.at(r, sa, r.inner), i1 = this.at(r, sb, r.inner), o0 = this.at(r, sa, r.outer), o1 = this.at(r, sb, r.outer);
-        const b = chunkAt((i0[0] + o1[0]) / 2, (i0[1] + o1[1]) / 2);
-        if (!counted.has(b)) counted.set(b, b.triangleCount);
-        const lerp = (p: number[], q: number[], f: number) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
-        const width = r.outer - r.inner, kf = Math.min(0.45, KERB / width);
-        const ki0 = lerp(i0, o0, kf), ki1 = lerp(i1, o1, kf), ko0 = lerp(o0, i0, kf), ko1 = lerp(o1, i1, kf);
-        const toInner = v3(i0[0] - o0[0], i0[1] - o0[1]).normalize(), toOuter = toInner.clone().negate();
-        const len = Math.hypot(i1[0] - i0[0], i1[1] - i0[1]);
-        const u0 = ((i0[0] * 0.37 + i0[1] * 0.61) % 13) / STONE_BAY, u1 = u0 + len / STONE_BAY;
-        const stone = (v0: number, v1: number): Surface => ({ kind: Facade.Stone, seed: 7, uv: [[u0, v0 + 3], [u1, v0 + 3], [u1, v1 + 3], [u0, v1 + 3]] });
-        // Kerbstones both sides: top and the face down to the road.
-        b.quad(v3(i0[0], i0[1], TOP), v3(i1[0], i1[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki0[0], ki0[1], TOP), TINT.kerb, UP, stone(0, KERB));
-        b.quad(v3(o0[0], o0[1], TOP), v3(o1[0], o1[1], TOP), v3(ko1[0], ko1[1], TOP), v3(ko0[0], ko0[1], TOP), TINT.kerb, UP, stone(0, KERB));
-        b.quad(v3(i0[0], i0[1], 0.05), v3(i1[0], i1[1], 0.05), v3(i1[0], i1[1], TOP), v3(i0[0], i0[1], TOP), TINT.face, toInner, stone(0.05, TOP));
-        b.quad(v3(o0[0], o0[1], 0.05), v3(o1[0], o1[1], 0.05), v3(o1[0], o1[1], TOP), v3(o0[0], o0[1], TOP), TINT.face, toOuter, stone(0.05, TOP));
-        if (r.island) {
-          // Paved between the kerbs, for the people waiting.
-          b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ko1[0], ko1[1], TOP), v3(ko0[0], ko0[1], TOP), TINT.paving, UP,
-            { kind: Facade.Sidewalk, seed: 3, uv: [[u0 * (STONE_BAY / SIDEWALK_BAY), 0], [u1 * (STONE_BAY / SIDEWALK_BAY), 0], [u1 * (STONE_BAY / SIDEWALK_BAY), width], [u0 * (STONE_BAY / SIDEWALK_BAY), width]] });
-          for (const [a, c, sgn, end] of [[i0, o0, -1, i === 0], [i1, o1, 1, i === ps.length - 1]] as const) {
-            if (!end) continue;
-            const dir = v3((i1[0] - i0[0]) * sgn, (i1[1] - i0[1]) * sgn).normalize();
-            b.quad(v3(a[0], a[1], 0.05), v3(c[0], c[1], 0.05), v3(c[0], c[1], TOP), v3(a[0], a[1], TOP), TINT.face, dir);
-          }
-          return;
-        }
-        // Soil, then the shrubs a little in from the kerbs.
-        b.quad(v3(ki0[0], ki0[1], TOP - 0.02), v3(ki1[0], ki1[1], TOP - 0.02), v3(ko1[0], ko1[1], TOP - 0.02), v3(ko0[0], ko0[1], TOP - 0.02), TINT.soil, UP);
-        const hf = Math.min(0.45, (KERB + 0.12) / width);
-        const hi0 = lerp(i0, o0, hf), hi1 = lerp(i1, o1, hf), ho0 = lerp(o0, i0, hf), ho1 = lerp(o1, i1, hf);
-        const top = TOP + (r.red ? RED_SHRUB : HEDGE);
-        const side = r.red ? TINT.red : TINT.hedge, cap = r.red ? TINT.redTop : TINT.hedgeTop;
-        // Clipped in blocks a metre or so long, each a little higher or lower and lighter or darker than the next.
-        const blocks = Math.max(1, Math.round(len / 0.8));
-        const along = v3(i1[0] - i0[0], i1[1] - i0[1]).normalize();
-        for (let k = 0; k < blocks; k++) {
-          const f0 = k / blocks, f1 = (k + 1) / blocks;
-          const h = Math.sin((i0[0] + i0[1]) * 3.1 + k * 12.9898) * 43758.5453;
-          const jitter = h - Math.floor(h);
-          const t = top + (jitter - 0.5) * (r.red ? 0.1 : 0.2);
-          const shade = 0.88 + jitter * 0.22;
-          const sc = tint.copy(side).multiplyScalar(shade), cc = tint2.copy(cap).multiplyScalar(shade);
-          const a0 = lerp(hi0, hi1, f0), a1 = lerp(hi0, hi1, f1), c0 = lerp(ho0, ho1, f0), c1 = lerp(ho0, ho1, f1);
-          b.quad(v3(a0[0], a0[1], TOP), v3(a1[0], a1[1], TOP), v3(a1[0], a1[1], t), v3(a0[0], a0[1], t), sc, toInner);
-          b.quad(v3(c0[0], c0[1], TOP), v3(c1[0], c1[1], TOP), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), sc, toOuter);
-          b.quad(v3(a0[0], a0[1], t), v3(a1[0], a1[1], t), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), cc, UP);
-          // The step up or down to the next block.
-          for (const [p, q, f, dir] of [[a0, c0, f0, -1], [a1, c1, f1, 1]] as const) {
-            if (f > 0 && f < 1) b.quad(v3(p[0], p[1], TOP), v3(q[0], q[1], TOP), v3(q[0], q[1], t), v3(p[0], p[1], t), sc, along.clone().multiplyScalar(dir));
-          }
-        }
-        // Ends of the run: the kerb's end face and the hedge's.
-        const ends: [number[], number[], number[], number[], number][] = [];
-        if (i === 0) ends.push([i0, o0, hi0, ho0, -1]);
-        if (i === ps.length - 1) ends.push([i1, o1, hi1, ho1, 1]);
-        for (const [a, c, ha, hc, sgn] of ends) {
-          const dir = v3((i1[0] - i0[0]) * sgn, (i1[1] - i0[1]) * sgn).normalize();
-          b.quad(v3(a[0], a[1], 0.05), v3(c[0], c[1], 0.05), v3(c[0], c[1], TOP), v3(a[0], a[1], TOP), TINT.face, dir);
-          b.quad(v3(ha[0], ha[1], TOP), v3(hc[0], hc[1], TOP), v3(hc[0], hc[1], top), v3(ha[0], ha[1], top), side, dir);
-        }
+        this.piece(at((i0[0] + o1[0]) / 2, (i0[1] + o1[1]) / 2), i0, i1, o0, o1, r.island, r.red, i === 0, i === ps.length - 1, true);
       });
     }
+    for (const p of this.beds) {
+      const b = at((p.k0[0] + p.f1[0]) / 2, (p.k0[1] + p.f1[1]) / 2);
+      // The slip road's own kerbstones stand in front of the hedge.
+      this.piece(b, p.k0, p.k1, p.h0, p.h1, false, false, p.first, p.last, false);
+      this.lawn(b, p);
+    }
     for (const [b, n] of counted) tris += b.triangleCount - n;
-    console.info(`[greenBelts] ${this.runs.length} runs, ${tris} triangles`);
+    console.info(`[greenBelts] ${this.runs.length} runs, ${this.beds.length} bed pieces, ${tris} triangles`);
     return tris;
+  }
+
+  /**
+   * One straight piece of belt from i (the kerb toward the road) to o: kerbstones both sides
+   * (`roadKerb`: the one on the i side too), then paving for a bus stop island, or soil and the
+   * clipped shrubs; faces across the run's ends.
+   */
+  private piece(b: MeshBuilder, i0: number[], i1: number[], o0: number[], o1: number[], island: boolean, red: boolean, start: boolean, end: boolean, roadKerb: boolean): void {
+    const width = (Math.hypot(o0[0] - i0[0], o0[1] - i0[1]) + Math.hypot(o1[0] - i1[0], o1[1] - i1[1])) / 2;
+    const kf = Math.min(0.45, KERB / width), ki = roadKerb ? kf : 0;
+    const ki0 = lerp(i0, o0, ki), ki1 = lerp(i1, o1, ki), ko0 = lerp(o0, i0, kf), ko1 = lerp(o1, i1, kf);
+    const toInner = v3(i0[0] - o0[0], i0[1] - o0[1]).normalize(), toOuter = toInner.clone().negate();
+    const len = Math.hypot(i1[0] - i0[0], i1[1] - i0[1]);
+    const u0 = ((i0[0] * 0.37 + i0[1] * 0.61) % 13) / STONE_BAY, u1 = u0 + len / STONE_BAY;
+    const stone = (v0: number, v1: number): Surface => ({ kind: Facade.Stone, seed: 7, uv: [[u0, v0 + 3], [u1, v0 + 3], [u1, v1 + 3], [u0, v1 + 3]] });
+    // Kerbstones both sides: top and the face down to the road.
+    if (roadKerb) b.quad(v3(i0[0], i0[1], TOP), v3(i1[0], i1[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki0[0], ki0[1], TOP), TINT.kerb, UP, stone(0, KERB));
+    b.quad(v3(o0[0], o0[1], TOP), v3(o1[0], o1[1], TOP), v3(ko1[0], ko1[1], TOP), v3(ko0[0], ko0[1], TOP), TINT.kerb, UP, stone(0, KERB));
+    b.quad(v3(i0[0], i0[1], 0.05), v3(i1[0], i1[1], 0.05), v3(i1[0], i1[1], TOP), v3(i0[0], i0[1], TOP), TINT.face, toInner, stone(0.05, TOP));
+    b.quad(v3(o0[0], o0[1], 0.05), v3(o1[0], o1[1], 0.05), v3(o1[0], o1[1], TOP), v3(o0[0], o0[1], TOP), TINT.face, toOuter, stone(0.05, TOP));
+    if (island) {
+      // Paved between the kerbs, for the people waiting.
+      b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ko1[0], ko1[1], TOP), v3(ko0[0], ko0[1], TOP), TINT.paving, UP,
+        { kind: Facade.Sidewalk, seed: 3, uv: [[u0 * (STONE_BAY / SIDEWALK_BAY), 0], [u1 * (STONE_BAY / SIDEWALK_BAY), 0], [u1 * (STONE_BAY / SIDEWALK_BAY), width], [u0 * (STONE_BAY / SIDEWALK_BAY), width]] });
+      for (const [a, c, sgn, last] of [[i0, o0, -1, start], [i1, o1, 1, end]] as const) {
+        if (!last) continue;
+        const dir = v3((i1[0] - i0[0]) * sgn, (i1[1] - i0[1]) * sgn).normalize();
+        b.quad(v3(a[0], a[1], 0.05), v3(c[0], c[1], 0.05), v3(c[0], c[1], TOP), v3(a[0], a[1], TOP), TINT.face, dir);
+      }
+      return;
+    }
+    // Soil, then the shrubs a little in from the kerbs.
+    b.quad(v3(ki0[0], ki0[1], TOP - 0.02), v3(ki1[0], ki1[1], TOP - 0.02), v3(ko1[0], ko1[1], TOP - 0.02), v3(ko0[0], ko0[1], TOP - 0.02), TINT.soil, UP);
+    const hf = Math.min(0.45, (KERB + 0.12) / width), hfi = roadKerb ? hf : Math.min(0.45, 0.12 / width);
+    const hi0 = lerp(i0, o0, hfi), hi1 = lerp(i1, o1, hfi), ho0 = lerp(o0, i0, hf), ho1 = lerp(o1, i1, hf);
+    const top = TOP + (red ? RED_SHRUB : HEDGE);
+    const side = red ? TINT.red : TINT.hedge, cap = red ? TINT.redTop : TINT.hedgeTop;
+    // Clipped in blocks a metre or so long, each a little higher or lower and lighter or darker than the next.
+    const blocks = Math.max(1, Math.round(len / 0.8));
+    const along = v3(i1[0] - i0[0], i1[1] - i0[1]).normalize();
+    for (let k = 0; k < blocks; k++) {
+      const f0 = k / blocks, f1 = (k + 1) / blocks;
+      const h = Math.sin((i0[0] + i0[1]) * 3.1 + k * 12.9898) * 43758.5453;
+      const jitter = h - Math.floor(h);
+      const t = top + (jitter - 0.5) * (red ? 0.1 : 0.2);
+      const shade = 0.88 + jitter * 0.22;
+      const sc = tint.copy(side).multiplyScalar(shade), cc = tint2.copy(cap).multiplyScalar(shade);
+      const a0 = lerp(hi0, hi1, f0), a1 = lerp(hi0, hi1, f1), c0 = lerp(ho0, ho1, f0), c1 = lerp(ho0, ho1, f1);
+      b.quad(v3(a0[0], a0[1], TOP), v3(a1[0], a1[1], TOP), v3(a1[0], a1[1], t), v3(a0[0], a0[1], t), sc, toInner);
+      b.quad(v3(c0[0], c0[1], TOP), v3(c1[0], c1[1], TOP), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), sc, toOuter);
+      b.quad(v3(a0[0], a0[1], t), v3(a1[0], a1[1], t), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), cc, UP);
+      // The step up or down to the next block.
+      for (const [p, q, f, dir] of [[a0, c0, f0, -1], [a1, c1, f1, 1]] as const) {
+        if (f > 0 && f < 1) b.quad(v3(p[0], p[1], TOP), v3(q[0], q[1], TOP), v3(q[0], q[1], t), v3(p[0], p[1], t), sc, along.clone().multiplyScalar(dir));
+      }
+    }
+    // Ends of the run: the kerb's end face and the hedge's.
+    const ends: [number[], number[], number[], number[], number][] = [];
+    if (start) ends.push([i0, o0, hi0, ho0, -1]);
+    if (end) ends.push([i1, o1, hi1, ho1, 1]);
+    for (const [a, c, ha, hc, sgn] of ends) {
+      const dir = v3((i1[0] - i0[0]) * sgn, (i1[1] - i0[1]) * sgn).normalize();
+      b.quad(v3(a[0], a[1], 0.05), v3(c[0], c[1], 0.05), v3(c[0], c[1], TOP), v3(a[0], a[1], TOP), TINT.face, dir);
+      b.quad(v3(ha[0], ha[1], TOP), v3(hc[0], hc[1], TOP), v3(hc[0], hc[1], top), v3(ha[0], ha[1], top), side, dir);
+    }
+  }
+
+  /** A 乐桥 bed's lawn, from behind its hedge to the cutting's flower boxes, a little below the kerbs. */
+  private lawn(b: MeshBuilder, p: BedPiece): void {
+    const w0 = Math.hypot(p.f0[0] - p.h0[0], p.f0[1] - p.h0[1]), w1 = Math.hypot(p.f1[0] - p.h1[0], p.f1[1] - p.h1[1]);
+    if (w0 < 0.05 && w1 < 0.05) return;
+    b.quad(v3(p.h0[0], p.h0[1], LAWN_TOP), v3(p.h1[0], p.h1[1], LAWN_TOP), v3(p.f1[0], p.f1[1], LAWN_TOP), v3(p.f0[0], p.f0[1], LAWN_TOP), TINT.lawn, UP);
+    // Its edge against the flower boxes (seen where the cutting is too shallow for them), and its ends.
+    const toFar = v3(p.f0[0] - p.h0[0], p.f0[1] - p.h0[1]).normalize();
+    b.quad(v3(p.f0[0], p.f0[1], 0.05), v3(p.f1[0], p.f1[1], 0.05), v3(p.f1[0], p.f1[1], LAWN_TOP), v3(p.f0[0], p.f0[1], LAWN_TOP), TINT.face, toFar);
+    for (const [h, f, sgn, last] of [[p.h0, p.f0, -1, p.first], [p.h1, p.f1, 1, p.last]] as const) {
+      if (!last) continue;
+      const dir = v3((p.k1[0] - p.k0[0]) * sgn, (p.k1[1] - p.k0[1]) * sgn).normalize();
+      b.quad(v3(h[0], h[1], 0.05), v3(f[0], f[1], 0.05), v3(f[0], f[1], LAWN_TOP), v3(h[0], h[1], LAWN_TOP), TINT.face, dir);
+    }
   }
 
   /** Both long sides of every run as solid walls (x0, y0, x1, y1, top) for the collider. */
@@ -276,6 +396,12 @@ export class GreenBelts {
         const a = this.at(r, s, r.inner), b = this.at(r, s, r.outer);
         out.push(a[0], a[1], b[0], b[1], TOP + HEDGE);
       }
+    }
+    // The hedges along the 乐桥 beds.
+    for (const p of this.beds) {
+      out.push(p.k0[0], p.k0[1], p.k1[0], p.k1[1], TOP + HEDGE, p.h0[0], p.h0[1], p.h1[0], p.h1[1], TOP + HEDGE);
+      if (p.first) out.push(p.k0[0], p.k0[1], p.h0[0], p.h0[1], TOP + HEDGE);
+      if (p.last) out.push(p.k1[0], p.k1[1], p.h1[0], p.h1[1], TOP + HEDGE);
     }
     return out;
   }

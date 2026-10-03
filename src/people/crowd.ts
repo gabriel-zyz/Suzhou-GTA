@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoadClass } from '../world/types';
 import type { WallCollider } from '../world/collision';
+import { walkWidth } from '../world/pavements';
 import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Vehicle } from '../vehicles/fleet';
@@ -213,9 +214,12 @@ export class Crowd {
       this.sidewalks.set(key, -1);
       return -1;
     }
-    const half = e.w / 2;
-    // Never inside a carriageway: at worst on the kerb, sliding along the walls.
-    const tries = e.k <= RoadClass.Minor ? [half + 1.1, half + 0.6, half + 0.25] : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
+    const half = e.w / 2, walk = walkWidth(e);
+    // On the pavement where there is one; along a lane paved to the walls, at its edge by the house
+    // fronts (they stand right there, docs/road-standard.md); never far into a carriageway.
+    const tries = e.k <= RoadClass.Minor
+      ? walk ? [half + Math.min(1.1, walk * 0.6), half + Math.min(0.6, walk * 0.4), half + 0.25] : [half + 0.1, half - 0.3, half - 0.6]
+      : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
     off = e.k <= RoadClass.Minor ? -1 : tries[tries.length - 1];
     for (const o of tries) {
       let bad = 0;

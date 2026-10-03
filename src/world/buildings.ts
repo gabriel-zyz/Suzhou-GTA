@@ -276,7 +276,7 @@ function gableProfile(style: number, W: number, hw: number, base: number, eaveY:
 /** Gable ends of a 硬山 roof: plain, 观音兜 (a curved parapet rising over the ridge), or 马头墙 (stepped parapets). */
 export const Gable = { Plain: 0, Guanyin: 1, Stepped: 2 } as const;
 
-interface RoofStyle {
+export interface RoofStyle {
   gable?: number;
   /** Pitch as a share of the half width (default 0.58). */
   pitch?: number;
@@ -284,7 +284,7 @@ interface RoofStyle {
   plainRidge?: boolean;
 }
 
-function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
+export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
   const [cx, cy, ang, hl, hw, kind] = g;
   const hipLike = kind !== RoofKind.Gable;
   const parapet = !hipLike && (style.gable ?? Gable.Plain) !== Gable.Plain && hw > 1.6;
@@ -872,7 +872,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const traditional = b.s === BuildingStyle.Traditional;
   const modern = b.s === BuildingStyle.Modern;
   // Variety from house to house: timber upper floors, bare brick side walls, newer white-tiled flats, shuttered shops.
-  const timber = traditional && rand(index, 1) < 0.4;
+  const timber = traditional && (b.tm === 1 || rand(index, 1) < 0.4);
   const brick = traditional && rand(index, 2) < 0.22;
   const newFlats = modern && rand(index, 3) < 0.45;
   const shutters = modern && rand(index, 4) < 0.5;
@@ -900,7 +900,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
       whiteFlats = xincun || rand(index, 7) < 0.7;
     }
   }
-  if (xincun) whiteFlats = true;
+  if (xincun || b.wt) whiteFlats = true;
   const wallTint = modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
 
   // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.

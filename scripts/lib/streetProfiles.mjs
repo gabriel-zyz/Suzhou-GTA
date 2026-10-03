@@ -29,6 +29,10 @@ import { TREE } from './streetscape.mjs';
  * - gates: a walled compound's gate on one side, `at` that far through the section (0..1):
  *   the opening `width` (m), whitewashed walls `wall` m either side running back `depth` m
  *   round a yard, and a hall at the back of it. The name goes on the gate's plaque.
+ *
+ * A street with `layout: false` keeps its carriageways as build-mini lays them out (干将路, with
+ * its river) and takes only the frontages. Where its carriageway dips into a cutting (乐桥), the
+ * slip road running beside it at street level carries the frontage instead.
  */
 export const PROFILES = {
   人民路: {
@@ -63,11 +67,45 @@ export const PROFILES = {
       { name: '北寺塔—平门', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['fanggu', 'suzhou'], right: ['fanggu', 'suzhou', 'midrise'] },
     ],
   },
+  // 干将路 was rebuilt in the 1990s as two carriageways either side of 干将河 (两路夹一河), lined
+  // with white four- to six-storey blocks under grey hipped roofs, shops in their ground floors.
+  // Both halves start at their west end: left is the north side, right the south.
+  干将西路: {
+    from: '西',
+    layout: false,
+    sections: [
+      { name: '学士街以西', until: '学士街', left: ['ganjiang', 'midrise'], right: ['ganjiang', 'midrise'] },
+      // White blocks with shops, an institute with a colonnade on the north side.
+      { name: '学士街—养育巷', until: '养育巷', left: ['ganjiang', 'office', 'midrise'], right: ['ganjiang'] },
+      // Walk-ups with shops under big camphors on the north side; six-storey office blocks to the south.
+      { name: '养育巷—三山街', until: '三山街', left: ['midrise', 'ganjiang'], right: ['ganjiang', 'ganjiang', 'office'] },
+      // 乐桥's north-west corner: low new 仿古 shops (艺术苏州, HUAWEI) along the slip road; 怡园 to the south.
+      { name: '三山街—乐桥', left: ['suzhou'], right: ['ganjiang'] },
+    ],
+  },
+  干将东路: {
+    from: '西',
+    layout: false,
+    sections: [
+      // 乐桥's north-east corner is 乐乡饭店, seven storeys of brown timber balconies; a white hotel opposite.
+      { name: '乐桥东', until: '锦帆路', left: ['lexiang'], right: ['ganjiang'] },
+      { name: '锦帆路—五卅路', until: '五卅路', left: ['ganjiang', 'midrise'], right: ['ganjiang', 'office'] },
+      // 仿古 blocks with 观音兜 gables and a covered walkway toward 临顿路.
+      { name: '五卅路—临顿路', until: '临顿路', left: ['fanggu', 'ganjiang'], right: ['ganjiang'] },
+      { name: '临顿路—平江路', until: '石匠弄', left: ['ganjiang', 'midrise'], right: ['ganjiang', 'midrise'] },
+      // 市一中's louvred block on the north side.
+      { name: '平江路—仓街', until: '仓街', left: ['office', 'ganjiang'], right: ['ganjiang'] },
+      // East of 仓街 the river runs along the south kerb, 苏州大学 beyond it.
+      { name: '仓街—相门', left: ['suzhou'], right: [] },
+    ],
+  },
 };
 
 /**
  * Building kinds along a frontage: building style, storeys, frontage width and depth
- * (m, min and max), storey height, and whether it has a pitched roof. 'mall' department
+ * (m, min and max), storey height, and whether it has a pitched roof (hipped with `hip`).
+ * `white`: whitewashed whatever the style; `timber`: timber balconies on every upper floor;
+ * `least`: never narrower than this (no slivers of a big building). 'mall' department
  * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
  * and six-storey blocks of the 1990s with shops under them; 'suzhou' white two- and
  * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey 仿古 rows.
@@ -78,6 +116,10 @@ export const FRONTAGE = {
   midrise: { style: 'modern', storeys: [5, 6], width: [18, 36], depth: [10, 13], level: 3.0 },
   suzhou: { style: 'traditional', storeys: [2, 3], width: [12, 24], depth: [9, 13], level: 3.4, roof: true },
   fanggu: { style: 'traditional', storeys: [3, 3], width: [16, 34], depth: [10, 14], level: 3.4, roof: true },
+  // 干将路's white blocks of the 1990s: four to six storeys, whitewashed, under a grey hipped roof.
+  ganjiang: { style: 'modern', storeys: [4, 6], width: [20, 40], depth: [11, 15], level: 3.0, roof: true, hip: true, white: true },
+  // 乐乡饭店 at 乐桥: cream walls, seven storeys of brown timber balconies, a grey hipped roof.
+  lexiang: { style: 'traditional', storeys: [7, 7], width: [44, 70], depth: [15, 18], level: 3.2, roof: true, hip: true, timber: true, least: 28 },
 };
 
 /** Gap left (m) between neighbouring frontage buildings. */
@@ -219,6 +261,7 @@ export function applyRoadProfiles(roads, located) {
   /** Carriageways whose pavements get no street trees or lamps (the belts have them, or there are none). */
   const bare = new Set();
   for (const L of located) {
+    if (L.prof.layout === false) continue;
     splitAtSections(roads, L);
     let n = 0;
     for (const r of L.axis.own) {
@@ -244,6 +287,27 @@ export function applyRoadProfiles(roads, located) {
     stats[L.name] = n;
   }
   return { stats, bare };
+}
+
+/**
+ * Slip roads beside a street's sunk carriageways (乐桥): unnamed one-way roads at street level
+ * running within 16 m of a sunk carriageway for most of their length (they curve away into the
+ * cross street at their ends).
+ */
+function slipRoads(roads, names, L) {
+  const sunk = [];
+  for (const r of L.axis.own) if (r.u) for (let i = 0; i + 3 < r.p.length; i += 2) sunk.push(r.p.slice(i, i + 4));
+  if (!sunk.length) return [];
+  const near = (x, y) => sunk.some((q) => closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 16);
+  return roads.filter((r) => {
+    if (names[r.n] || !r.o || r.k > 1 || r.b || r.u || r.p.length < 4) return false;
+    let total = 0, hit = 0;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [ax, ay, bx, by] = r.p.slice(i, i + 4), len = Math.hypot(bx - ax, by - ay);
+      for (let t = 0.5; t < len; t += 1) { total++; if (near(ax + ((bx - ax) * t) / len, ay + ((by - ay) * t) / len)) hit++; }
+    }
+    return total > 20 && hit >= total * 0.55;
+  });
 }
 
 /** Pavement in front of the frontage on a main road (as src/world/pavements.ts draws it), and a little more. */
@@ -286,8 +350,9 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
       const lo = i > 0 ? L.ends[i - 1] : Math.min(...span), hi = Number.isFinite(L.ends[i]) ? L.ends[i] : Math.max(...span);
       for (const g of sec.gates ?? []) gateAt.push({ g, along: lo + (hi - lo) * g.at, done: false });
     });
-    for (const r of L.axis.own) {
-      if (!roads.includes(r) || !r.m || r.b || r.u || r.p.length < 4) continue;
+    const free = L.prof.layout === false;
+    for (const r of [...L.axis.own, ...(free ? slipRoads(roads, names, L) : [])]) {
+      if (!roads.includes(r) || (!r.m && !free) || !r.o || r.b || r.u || r.p.length < 4) continue;
       // Points in travel order; the frontage is on the right, the kerb side.
       const pts = [];
       for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i], r.p[i + 1]]);
@@ -379,6 +444,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
           continue;
         }
         const kinds = sec[side] ?? ['midrise'];
+        if (!kinds.length) { s += 4; continue; }
         const kind = kinds[Math.floor(hash01(seed * 3 + 1) * kinds.length)];
         const K = FRONTAGE[kind];
         // Up to the next junction.
@@ -386,12 +452,14 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         for (const [a] of clear) if (a > s) { room = Math.min(room, a - s); break; }
         let width = K.width[0] + hash01(seed * 3 + 2) * (K.width[1] - K.width[0]);
         if (room - width < K.width[0] * 0.6) width = room;
-        if (width < 6) { s = nextFree(s + Math.max(1, width) + 0.5); continue; }
+        // (A big building is never squeezed into a sliver.)
+        const least = Math.max(6, K.least ?? 0);
+        if (width < least) { s = nextFree(s + Math.max(1, width) + 0.5); continue; }
         width = Math.min(width, room);
         // As wide and deep as it fits: narrower and shallower until it clears what is there already (a lane, a yard).
         let placed = null, ang = 0;
         for (const w of [width, width * 0.7, width * 0.5, 9, 6.5]) {
-          if (w > width || w < 6) continue;
+          if (w > width || w < least) continue;
           const [ex, ey] = at(s + w);
           const ux = ex - px, uy = ey - py, ul = Math.hypot(ux, uy) || 1;
           const cnx = uy / ul, cny = -ux / ul;
@@ -414,7 +482,9 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         const h = Math.min(HEIGHT_CAP, storeys * K.level + (K.roof ? 0 : PARAPET));
         const p = placed.ring.map((v) => r1(v));
         const b = { p, h: r1(h), s: style };
-        if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), 0];
+        if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), K.hip ? 1 : 0];
+        if (K.white) b.wt = 1;
+        if (K.timber) b.tm = 1;
         buildings.push(b);
         occ.fill([placed.ring], 1, 0.3);
         if (kind === 'mall') {
