@@ -65,6 +65,40 @@ export interface BuildingData extends PolygonData {
   op?: 1;
 }
 
+/**
+ * A signboard's look, from the 店面规范 (scripts/lib/shopfronts.mjs, whose header describes the fields):
+ * board and letter colours, letter face, second line, layout, logo; and the shop behind it.
+ */
+export interface SignLook {
+  /** Board colour, 'wood', 'lacquer' (black lacquer, gilt edge) or 'none' (letters on the wall). */
+  bg: string;
+  /** Letter colour, 'gold' or 'steel'; ink2 the second line's. */
+  ink: string;
+  ink2?: string;
+  /** hei | song | kai | brush | round | latin | serif */
+  font?: string;
+  sub?: string;
+  en?: string;
+  /** left (the default) | center | latin | circles | logo */
+  lay?: string;
+  /** [shape, fill, ink, glyph] */
+  logo?: [string, string, string, string?];
+  /** Colours of the stripes along the board's foot (a chain's brand stripes). */
+  band?: string[];
+  /** The kind of room behind (ShopKind) and the trade (小类). */
+  kind?: string;
+  trade?: string;
+  /** The chain's real name; set on chains only. */
+  real?: string;
+  /** One of the shops the user placed. */
+  fixed?: 1;
+  door?: string;
+  awn?: string | [string, string];
+  wall?: string;
+  frame?: string;
+  props?: string[];
+}
+
 export interface RoadData {
   k: RoadClass;
   w: number;
@@ -196,11 +230,13 @@ export interface WorldData {
   pois: PoiData[];
   /**
    * Shop signboards, 8 numbers each: [xLeft, yLeft, xRight, yRight, bottom,
-   * height, style, textIndex]. The two points are the board's bottom edge on
-   * the facade, left to right as seen from the street.
+   * height, look, textIndex]. The two points are the board's bottom edge on
+   * the facade, left to right as seen from the street; look indexes signLooks.
    */
   signs: number[];
   signTexts: string[];
+  /** How each board looks and what shop it is (scripts/lib/shopAssign.mjs); 0-9 are plain boards. */
+  signLooks?: SignLook[];
   /** Trees and plants: [x, y, scale, kind] each (see TreeKind). */
   trees: number[];
   /** Street lamps: [x, y, armAngle] per lamp (angle in map space, toward the road). */

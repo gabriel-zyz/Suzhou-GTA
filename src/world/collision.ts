@@ -3,6 +3,7 @@ import { COMPOUND_GATE, GARDEN_WALL_HEIGHT, MOON_PASS, STREET_WALL_HEIGHT, YARD_
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
+import { opening, openingSolids } from './shopfronts';
 import { landmarkGateColliders } from './landmarkGates';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
@@ -121,9 +122,12 @@ export class WallCollider {
   }
 
   /**
-   * A shopfront wall: solid between the openings; each open shop's opening
-   * stops vehicles only, with its lintel overhead, and the walls of its room
-   * behind (as tall as the house, so the camera stays inside too).
+   * A shopfront wall: solid between the openings; each open shop's door
+   * stops vehicles only, the rest of its opening (glass, lattice leaves, the
+   * wall round a takeaway's window) everyone, with the lintel overhead, the
+   * walls of its room behind (as tall as the house, so the camera stays inside
+   * too), and whatever its shopfront puts out (an open shop's counter, a
+   * stair door's passage: shopfronts.ts).
    */
   private addShopfront(ax: number, ay: number, bx: number, by: number, h: number, list: Shop[]): void {
     const len = Math.hypot(bx - ax, by - ay);
@@ -137,10 +141,21 @@ export class WallCollider {
       if (s.closed) continue;
       const tc = (s.cx - ax) * ux + (s.cy - ay) * uy, a = tc + s.open0, b = tc + s.open1;
       solid(t, a);
-      this.gates.add(...at(a), ...at(b), 3);
+      const o = opening(s);
+      let g = a;
+      for (const [g0, g1] of o.gaps) {
+        solid(g, tc + g0);
+        this.gates.add(...at(tc + g0), ...at(tc + g1), 3);
+        g = tc + g1;
+      }
+      solid(g, b);
       this.addRaised(...at(a), ...at(b), s.openTop, h);
       t = b;
-      const wall = (x0: number, z0: number, x1: number, z1: number) => this.grid.add(...toMap(s, x0, z0), ...toMap(s, x1, z1), h);
+      const wall = (x0: number, z0: number, x1: number, z1: number, top = h) => this.grid.add(...toMap(s, x0, z0), ...toMap(s, x1, z1), top);
+      const extra = openingSolids(s, o);
+      for (let i = 0; i + 4 < extra.length; i += 5) wall(extra[i], extra[i + 1], extra[i + 2], extra[i + 3], Math.min(h, extra[i + 4]));
+      // A stair door's passage is walled by its own sides (above).
+      if (o.door === 'stairs') continue;
       wall(s.open0, 0, s.open0, WALL_T);
       wall(s.open0, WALL_T, s.room0, WALL_T);
       wall(s.room0, WALL_T, s.room0, s.depth);

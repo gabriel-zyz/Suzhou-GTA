@@ -342,6 +342,8 @@ if (!cmabStats) {
 const allHouses = [...cmabHouses, ...infillHouses];
 const street = buildStreetscape([...buildings, ...allHouses], {
   roads, waterPolys, waterLines, green, rawElements: raw.elements, project,
+  // Which shop goes where (lib/shopAssign.mjs) goes by street name and by real places.
+  streetName: (r) => (r.n >= 0 ? names[r.n] : null), locate: ([lon, lat]) => project({ lat, lon }),
 });
 
 // ---------- points of interest ----------
@@ -428,6 +430,7 @@ const world = {
   pois,
   signs: street.signs,
   signTexts: street.signTexts,
+  signLooks: street.signLooks,
   trees: street.trees,
   lamps: street.lamps,
   vehicles: street.vehicles,

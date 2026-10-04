@@ -1,5 +1,7 @@
-// What kind of shop a signboard belongs to, read from its name, and how
-// that kind of shop is fitted out inside (see shopLayouts.ts).
+// What kind of shop a signboard belongs to, and how that kind of shop is
+// fitted out inside (see shopLayouts.ts). The world data says it (each
+// trade of the 店面规范 has its kind, carried in signLooks); data built
+// before that is read from the shop's name.
 
 export type ShopKind =
   | 'convenience' | 'pharmacy' | 'snacks' | 'wine' | 'teashop' | 'books' | 'hardware' | 'parcel' | 'adult' | 'market' | 'florist'
@@ -9,7 +11,17 @@ export type ShopKind =
   | 'salon' | 'nails' | 'massage' | 'clinic' | 'bank' | 'office' | 'classroom' | 'netcafe' | 'ktv' | 'mahjong' | 'gym'
   | 'photo' | 'hotel' | 'lottery' | 'fortune' | 'pet' | 'idle';
 
-/** Name patterns in order: the first that matches decides. */
+/** Every kind, for checking the kinds the world data names (signLooks). */
+export const SHOP_KINDS = new Set<ShopKind>([
+  'convenience', 'pharmacy', 'snacks', 'wine', 'teashop', 'books', 'hardware', 'parcel', 'adult', 'market', 'florist',
+  'bakery', 'deli', 'jewelry', 'electronics', 'optician',
+  'noodle', 'restaurant', 'hotpot', 'bbq', 'fastfood', 'cafe', 'teadrink', 'bar', 'teahouse',
+  'clothing', 'shoes', 'silk', 'fans', 'art', 'laundry',
+  'salon', 'nails', 'massage', 'clinic', 'bank', 'office', 'classroom', 'netcafe', 'ktv', 'mahjong', 'gym',
+  'photo', 'hotel', 'lottery', 'fortune', 'pet', 'idle',
+]);
+
+/** Name patterns in order, for data without signLooks: the first that matches decides. */
 const RULES: [RegExp, ShopKind][] = [
   [/银行|硬行|赢行/, 'bank'],
   [/银楼|珠宝|黄金|金至装|金店|吟楼|宏机|戒不掉/, 'jewelry'],

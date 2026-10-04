@@ -6,7 +6,6 @@
 import { writeFileSync } from 'node:fs';
 import { CATEGORIES, GROUPS, EXCLUDED, REMOVED, RENAMED, NAME_PARTS, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, allShopfronts } from './lib/shopfronts.mjs';
 import { LOCAL_NAMES, TYPES, SUZHOU_FOOD, DIALECT_MARKS, REPEATABLE, MAX_REPEAT, USER_NAMES, DIALECT, NOT_SUZHOU } from './lib/shopNames.mjs';
-import { GENERATED_NAMES } from './lib/streetscape.mjs';
 
 const OUT = new URL('../docs/shopfront-standard.html', import.meta.url);
 
@@ -44,7 +43,7 @@ const typeOf = (trade, n) => (TYPES[trade] ?? []).filter((t) => n.endsWith(t) &&
   const foodCats = new Set(GROUPS.find(([g]) => g === '餐饮')[1]);
   const foodTrades = new Set(CATEGORIES.filter((c) => foodCats.has(c.name)).flatMap((c) => c.subs.map((s) => s.name)));
   const given = new Set([...USER_NAMES, ...FIXED_SHOPS.map((f) => f.n)]);
-  const taken = new Set([...GENERATED_NAMES, ...all.map((d) => d.n)]);
+  const taken = new Set(all.map((d) => d.n));
   for (const d of all) for (const t of d.tpl ?? []) for (const a of NAME_PARTS.姓) for (const b of NAME_PARTS.地) for (const c of NAME_PARTS.字) taken.add(t.replace('{姓}', a).replace('{地}', b).replace('{字}', c));
   const seen = new Set(), errors = [];
   for (const [trade, names] of Object.entries(LOCAL_NAMES)) {
@@ -593,10 +592,12 @@ ${body}
 <h2>给之后改代码的人</h2>
 <ul>
 <li>门面数据只在 <code>scripts/lib/shopfronts.mjs</code> 定: 新增小类或连锁时改那里, 再跑 <code>node scripts/build-shopfront-doc.mjs</code> 重新生成本页。</li>
-<li>名字规则和不进街景的名单也在同一个文件 (<code>EXCLUDED</code>、<code>BANNED</code>), 改店名池 (<code>scripts/lib/streetscape.mjs</code>) 时照它检查。</li>
+<li>名字规则和不进街景的名单也在同一个文件 (<code>EXCLUDED</code>、<code>BANNED</code>); OSM 里的真实店名进游戏前也用 <code>BANNED</code> 过滤。</li>
 <li>非连锁店名库在 <code>scripts/lib/shopNames.mjs</code> (<code>LOCAL_NAMES</code>, 按小类); 加名字时不能和已有的店名、连锁名、模板生成的名字重复, 也不能用上海话 (<code>NOT_SUZHOU</code>)。</li>
-<li>指定位置的店 (<code>FIXED_SHOPS</code>) 带了大概经纬度; 片区配比 (<code>ZONES</code>)、连锁常见度 (<code>TIERS</code>) 和老字号店数 (<code>OLD_BRANDS</code>) 是把店铺分布做进游戏时的依据。</li>
-<li>游戏里目前招牌只有 10 种底色样式 (<code>src/world/signs.ts</code>), 门脸也还是通用的; 按本规范把每种门面做进游戏是下一步。</li>
+<li>游戏里每个门面卖什么、叫什么由 <code>scripts/lib/shopAssign.mjs</code> 决定: 先放指定位置的店 (<code>FIXED_SHOPS</code>, 按 <code>street</code> 和经纬度找最近的门面), 再放 OSM 里的真实店 (连锁换成仿名, 老字号计入 <code>OLD_BRANDS</code> 的店数), 再按 <code>OLD_BRANDS</code> 给的街补齐老字号, 其余按片区 (<code>ZONES</code> 的 <code>roads</code>、<code>near</code>、<code>share</code> 和每项配比后面的小类) 抽连锁 (按 <code>TIERS</code> 加权, 同一连锁隔开、每条街限几家) 或非连锁。</li>
+<li>非连锁先用店名库, 主要街道先用; 用完了用小类的模板和「陆记面馆、老顾理发店、十梓街面馆」这类普通名字补, 全城不重名。改了这里或店名库要重跑 <code>node scripts/build-world.mjs</code> 和 <code>node scripts/build-mini.mjs</code>。</li>
+<li>招牌按本页的样子画 (<code>src/world/signs.ts</code>): 底色、字色、字体、第二行、标志和排版都照规范; 新楼里的店门脸用规范的 <code>wall</code> 颜色 (<code>src/world/buildings.ts</code>), 老房子保留木门脸; 店里的布置按小类的 <code>kind</code>。</li>
+<li>门的样式、雨棚和门口摆设 (<code>door</code>、<code>awn</code>、<code>props</code>) 在 <code>src/world/shopfronts.ts</code>: 玻璃门只留中间的门洞能进, 木格门卸下中间两扇, 点单窗口一面墙上开窗、右边一扇小门, 敞开门面的柜台伸到人行道上, 舞厅是墙上一个窄门洞、里面楼梯上楼。门口摆设只摆在人行道上行人走的线以内 (没有人行道的小巷不摆), 避开门洞、树、停着的车、路灯和公交站, 都有碰撞; 电动车行门口的车是真的停车, 能骑走。雨棚 (<code>src/world/buildings.ts</code>): 规范写了 <code>tile</code> 的在新楼上做小青瓦檐, 写了颜色的做帆布棚, 没写的照旧约一半新楼店面有普通雨棚。规范里的取款机、橱窗模特、货架由店里的布置画 (<code>src/world/shopLayouts.ts</code>)。</li>
 </ul>
 </main>
 <script>

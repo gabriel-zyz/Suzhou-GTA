@@ -79,6 +79,19 @@ const SHOPFRONT_FRAME = {
   [BuildingStyle.Modern]: new THREE.Color('#a7a39b'),
   [BuildingStyle.Commercial]: new THREE.Color('#3b3f45'),
 } as Record<number, THREE.Color>;
+const shopWalls = new Map<string, THREE.Color>();
+/**
+ * The front round one shop's opening: in the newer blocks each shop fits out its own, in the colour the
+ * 店面规范 gives its trade or chain (a café's dark front, a chain's brand colour); the old houses keep
+ * their timber.
+ */
+function shopFrame(s: Shop, fallback: THREE.Color): THREE.Color {
+  const wall = s.look?.wall;
+  if (s.style === BuildingStyle.Traditional || !wall) return SHOPFRONT_FRAME[s.style] ?? fallback;
+  let c = shopWalls.get(wall);
+  if (!c) shopWalls.set(wall, (c = new THREE.Color(wall)));
+  return c;
+}
 
 /**
  * A shopfront wall: above the shopfront band the facade as usual; in the
@@ -94,19 +107,20 @@ function addShopfront(builder: MeshBuilder, ax: number, ay: number, bx: number, 
     const bays = Math.max(1, Math.round(len / (FACADE_LAYOUT[kind]?.bay ?? 3.4)));
     builder.quad(v3(ax, ay, band), v3(bx, by, band), v3(bx, by, y1), v3(ax, ay, y1), color, out, kind ? { kind, seed, uv: [[0, band], [bays, band], [bays, y1], [0, y1]] } : undefined);
   }
-  const frame = SHOPFRONT_FRAME[shops[0].style] ?? color;
   const P = (t: number, y: number) => v3(ax + ux * t, ay + uy * t, y);
-  const piece = (t0: number, t1: number, ya: number, yb: number) => {
+  const piece = (t0: number, t1: number, ya: number, yb: number, frame: THREE.Color) => {
     if (t1 - t0 > 0.01 && yb - ya > 0.01) builder.quad(P(t0, ya), P(t1, ya), P(t1, yb), P(t0, yb), frame, out);
   };
+  // Each shop's pier on its left and its lintel; the last pier the last shop's.
   let t = 0;
   for (const s of shops) {
     const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
-    piece(t, tc + s.open0, y0, band);
-    piece(tc + s.open0, tc + s.open1, Math.min(s.openTop, band), band);
+    const frame = shopFrame(s, color);
+    piece(t, tc + s.open0, y0, band, frame);
+    piece(tc + s.open0, tc + s.open1, Math.min(s.openTop, band), band, frame);
     t = tc + s.open1;
   }
-  piece(t, len, y0, band);
+  piece(t, len, y0, band, shopFrame(shops[shops.length - 1], color));
 }
 
 function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops?: Shop[]): void {
@@ -865,8 +879,8 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
   }
 }
 
-/** 雨棚: a coloured canopy over a shopfront. */
-function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, color: THREE.Color): void {
+/** 雨棚: a coloured canopy over a shopfront, striped in a second colour if given (帆布遮阳棚). */
+function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, color: THREE.Color, stripe?: THREE.Color): void {
   const a = 0.3, b = len - 0.3;
   if (b - a < 1.5) return;
   const depth = 1.0, drop = 0.25;
@@ -874,6 +888,20 @@ function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy:
   builder.quad(P(a, 0, y), P(b, 0, y), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny).add(UP));
   builder.quad(P(a, 0, y - 0.02), P(b, 0, y - 0.02), P(b, depth, y - drop - 0.02), P(a, depth, y - drop - 0.02), color, UP.clone().negate());
   builder.quad(P(a, depth, y - drop - 0.2), P(b, depth, y - drop - 0.2), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny));
+  if (!stripe) return;
+  // Stripes down the slope and over the valance, a hair proud of the canvas.
+  for (let t = a; t + 0.15 < b; t += 0.5) {
+    const t1 = Math.min(b, t + 0.25);
+    builder.quad(P(t, 0, y + 0.005), P(t1, 0, y + 0.005), P(t1, depth, y - drop + 0.005), P(t, depth, y - drop + 0.005), stripe, v3(nx, ny).add(UP));
+    builder.quad(P(t, depth + 0.005, y - drop - 0.2), P(t1, depth + 0.005, y - drop - 0.2), P(t1, depth + 0.005, y - drop), P(t, depth + 0.005, y - drop), stripe, v3(nx, ny));
+  }
+}
+
+const awningColors = new Map<string, THREE.Color>();
+function awningColor(c: string): THREE.Color {
+  let col = awningColors.get(c);
+  if (!col) awningColors.set(c, (col = new THREE.Color(c)));
+  return col;
 }
 
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
@@ -947,9 +975,24 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     if (traditional && b.h >= 5.5 && (front === Front.Shop || (front === Front.Street && timber))) {
       addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, ground - 0.05, 0.85, pick(TINT.roof, index), seed);
     }
-    if (modern && front === Front.Shop && rand(index, 10 + i) < 0.55) {
-      // Low over the door, so the shop's signboard above it stays in view.
-      addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, pick(COLOR.awning, index + i));
+    if (modern && front === Front.Shop) {
+      // Over each shop as the 店面规范 has it: a canvas awning in its colours, a tiled pent eave
+      // (仿古门头) for the old trades; elsewhere about half the newer shopfronts have a plain canopy.
+      // All low over the door, so the signboard above stays in view.
+      const plain = rand(index, 10 + i) < 0.55, color = pick(COLOR.awning, index + i);
+      const list = shopsOn?.(i);
+      if (!list?.length) {
+        if (plain) addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, color);
+      } else {
+        for (const s of list) {
+          const awn = s.look?.awn;
+          if (s.look?.door === 'stairs') continue;
+          const tc = (s.cx - ax) * ux + (s.cy - ay) * uy, t0 = tc + s.open0 - 0.15, t1 = tc + s.open1 + 0.15;
+          if (awn === 'tile') addPentRoof(detail, ax + ux * (t0 - 0.15), ay + uy * (t0 - 0.15), ux, uy, nx, ny, t1 - t0 + 0.3, 2.36, 0.6, pick(TINT.roof, index), seed);
+          else if (Array.isArray(awn)) addAwning(detail, ax + ux * (t0 - 0.3), ay + uy * (t0 - 0.3), ux, uy, nx, ny, t1 - t0 + 0.6, 2.32, awningColor(awn[0]), awn[1] ? awningColor(awn[1]) : undefined);
+          else if (plain) addAwning(detail, ax + ux * (t0 - 0.3), ay + uy * (t0 - 0.3), ux, uy, nx, ny, t1 - t0 + 0.6, 2.32, color);
+        }
+      }
     }
     if (modern) {
       // The rolled-up shutter's box (卷帘盒) over each opening, under the signboard.

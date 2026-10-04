@@ -8,6 +8,8 @@ import { releaseCanvasAfterUpload } from './meshBuilder';
 // repeat it.
 
 export const TILE_COLS = 8;
+/** Rows of tiles: the eight of the shop insides, and a ninth for the shopfronts (door panels, posters). */
+export const TILE_ROWS = 9;
 const S = 256;
 
 export const Tile = {
@@ -19,6 +21,7 @@ export const Tile = {
   Fruit: 40, Flowers: 41, GoldCase: 42, PhoneCase: 43, Mahjong: 44, Screen: 45, Whiteboard: 46, Listings: 47,
   Lottery: 48, FishTank: 49, StageScreen: 50, GymWall: 51, ClinicWall: 52, Deli: 53, Fans: 54, Neon: 55,
   ShutterRent: 56, MenuRed: 57, CounterWood: 58, GlassCase: 59, PetWall: 60, Bagua: 61, Jars: 62, Plug: 63,
+  Lattice: 64, Posters: 65, PosterPink: 66,
 } as const;
 export type Tile = (typeof Tile)[keyof typeof Tile];
 
@@ -697,6 +700,46 @@ const PAINT: Record<number, Painter> = {
     for (let k = 0; k < 10; k++) fill(g, `rgba(60,40,25,${0.2 + r() * 0.3})`, r() * 220, 90 + r() * 60, 20 + r() * 40, 60 + r() * 90);
     fill(g, 'rgba(255,255,240,0.8)', 30, 10, 196, 10);
   },
+  // 木格门: one leaf of an old shop's timber doors, a lattice over paper above, a plain panel below.
+  [Tile.Lattice]: (g, r) => {
+    fill(g, '#5a3520');
+    const x0 = 16, x1 = S - 16, y0 = 14, y1 = Math.round(S * 0.64);
+    fill(g, '#e2d3b2', x0, y0, x1 - x0, y1 - y0);
+    noise(g, r, 0.05, 160);
+    g.fillStyle = '#5a3520';
+    for (let k = 1; k < 5; k++) g.fillRect(x0 + ((x1 - x0) / 5) * k - 2.5, y0, 5, y1 - y0);
+    for (let k = 1; k < 8; k++) g.fillRect(x0, y0 + ((y1 - y0) / 8) * k - 2.5, x1 - x0, 5);
+    fill(g, '#4a2a18', x0, y1 + 14, x1 - x0, S - y1 - 30);
+    g.strokeStyle = '#6a4228'; g.lineWidth = 4; g.strokeRect(x0 + 12, y1 + 26, x1 - x0 - 24, S - y1 - 54);
+  },
+  // Posters stuck on a shop's glass: promotions, a KTV's singers, a flat to let.
+  [Tile.Posters]: (g, r) => {
+    fill(g, '#f4f2ec');
+    const colors = ['#f1c40f', '#e74c3c', '#3498db', '#2ecc71', '#e67e22', '#9b59b6'];
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+      const x = 10 + i * 124, y = 10 + j * 124, c = colors[Math.floor(r() * colors.length)];
+      fill(g, c, x, y, 112, 112);
+      fill(g, '#ffffff', x + 10, y + 12, 92, 16);
+      fill(g, 'rgba(255,255,255,0.85)', x + 10, y + 36, 60, 10);
+      g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.arc(x + 70, y + 78, 22, 0, 7); g.fill();
+      text(g, pick(['特价', '新品', '招租', '开业', '优惠', '会员'], r), x + 56, y + 20, 13, c);
+    }
+  },
+  // A dance hall's posters either side of its stair door: pink, a couple dancing.
+  [Tile.PosterPink]: (g, r) => {
+    fill(g, '#fde7ef');
+    g.strokeStyle = '#c2185b'; g.lineWidth = 8; g.strokeRect(6, 6, S - 12, S - 12);
+    fill(g, '#c2185b', 26, 26, S - 52, 40);
+    text(g, '交谊舞 · 国标', S / 2, 46, 22, '#ffffff');
+    fill(g, '#f2a8c4', 26, 82, S - 52, 120);
+    g.fillStyle = '#7a1040';
+    for (const [x, d] of [[S / 2 - 26, 1], [S / 2 + 26, -1]]) {
+      g.beginPath(); g.arc(x, 112, 11, 0, 7); g.fill();
+      g.beginPath(); g.moveTo(x - 14, 126); g.lineTo(x + 14, 126); g.lineTo(x + 8 + d * 6, 196); g.lineTo(x - 8 + d * 6, 196); g.fill();
+    }
+    noise(g, r, 0.03, 120);
+    text(g, '每晚 19:00', S / 2, 224, 20, '#c2185b');
+  },
 };
 
 let atlasTexture: THREE.CanvasTexture | null = null;
@@ -705,7 +748,8 @@ let atlasTexture: THREE.CanvasTexture | null = null;
 export function interiorAtlas(anisotropy: number): THREE.CanvasTexture {
   if (atlasTexture) return atlasTexture;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = S * TILE_COLS;
+  canvas.width = S * TILE_COLS;
+  canvas.height = S * TILE_ROWS;
   const g = canvas.getContext('2d')!;
   for (const [key, paint] of Object.entries(PAINT)) {
     const i = Number(key);

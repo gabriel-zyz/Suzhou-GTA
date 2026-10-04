@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { SIGN, STREET_POOLS, STYLE, TREE, TREE_STRIDE, buildStreetscape, parodyName } from './lib/streetscape.mjs';
+import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
@@ -19,6 +19,8 @@ import { APRON, STD, classifyRoads, fixMappedLanes, frontOf, walkOf } from './li
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'public/data/suzhou-core.json';
+/** The OpenStreetMap download the full-size map was built from (scripts/fetch-osm.mjs), for its real shops. */
+const RAW = 'data/raw/suzhou-core.osm.json';
 const OUT = 'public/data/suzhou-mini.json';
 /** Scale outside the town, and of the plain shrink everything starts from. */
 const SCALE = 0.5;
@@ -2263,24 +2265,27 @@ const streetBuildings = outBuildings.map((b, i) => {
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
   id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw],
 }));
-// Real shop names from the full-size signs, moved to where their walls went.
-const shops = [];
-for (let i = 0; i + 7 < core.signs.length; i += 8) {
-  // Real shops show the parody of their brand; the rest of the slots get generated names.
-  const text = parodyName(core.signTexts[core.signs[i + 7]]);
-  if (!text) continue;
-  const [x, y] = warp((core.signs[i] + core.signs[i + 2]) / 2, (core.signs[i + 1] + core.signs[i + 3]) / 2);
-  shops.push({ type: 'node', x, y, tags: { shop: 'yes', name: text } });
-}
+// The real shops (OSM), moved to where their walls went, keep their places as in the full-size
+// map; the other shops are drawn again here from each area's mix (lib/shopAssign.mjs). Places
+// given by longitude and latitude go through the full-size map's projection (build-world.mjs).
+const raw = JSON.parse(readFileSync(RAW, 'utf8'));
+const { lat: lat0, lon: lon0 } = core.meta.origin;
+const phi0 = (lat0 * Math.PI) / 180;
+const M_LAT = 111132.92 - 559.82 * Math.cos(2 * phi0) + 1.175 * Math.cos(4 * phi0);
+const M_LON = 111412.84 * Math.cos(phi0) - 93.5 * Math.cos(3 * phi0);
+const fromLonLat = (lon, lat) => warp((lon - lon0) * M_LON, (lat - lat0) * M_LAT);
 const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   roads: kept,
   waterPolys: waterPolys.map((w) => ({ ring: unflat(w.p) })),
   waterLines,
   green: green.map((g) => ({ ring: unflat(g.p), k: g.k })),
-  rawElements: shops,
-  project: (el) => [el.x, el.y],
-  // 观前街, 太监弄 and 十全街 have shops of their own kind.
-  poolFor: (r) => ({ 观前街: STREET_POOLS.guanqian, 太监弄: STREET_POOLS.taijian, 十全街: STREET_POOLS.shiquan })[nameOf(r.n)] ?? null,
+  rawElements: raw.elements,
+  project: (el) => fromLonLat(el.lon, el.lat),
+  // Which shop goes where goes by street name and by real places (lib/shopAssign.mjs); distances shrink with the blocks.
+  streetName: (r) => nameOf(r.n) || null,
+  locate: ([lon, lat]) => fromLonLat(lon, lat),
+  playable: inTownNew,
+  scale: 0.6,
   // Nearly every street-facing ground floor is a shop.
   shopChance: {
     [STYLE.TRADITIONAL]: [0.95, 0.95, 0.7, 1, 0],
@@ -2664,6 +2669,7 @@ const world = {
   pois,
   signs: street.signs,
   signTexts: street.signTexts,
+  signLooks: street.signLooks,
   trees: street.trees,
   lamps: street.lamps,
   vehicles: street.vehicles,

@@ -1,5 +1,5 @@
-import { BuildingStyle, Front, type WorldData } from './types';
-import { CLOSED_NAMES, classify, maxDepth, type ShopKind } from './shopKinds';
+import { BuildingStyle, Front, type SignLook, type WorldData } from './types';
+import { CLOSED_NAMES, SHOP_KINDS, classify, maxDepth, type ShopKind } from './shopKinds';
 
 // Every shopfront in the town as a shop with a room behind it. The world
 // data marks shopfront walls and hangs a signboard per 6.5 m of them
@@ -19,6 +19,14 @@ const CORNER_PIER = 0.4;
 /** Party wall between neighbouring rooms is twice this. */
 const ROOM_INSET = 0.1;
 const MIN_DEPTH = 2.2;
+/** A stair door (a dance hall upstairs) needs only the foot of its stairs. */
+const MIN_STAIR_DEPTH = 1.2;
+
+/** A stair door's doorway and the passage behind it (local x), in the middle of the opening (shopfronts.ts draws it). */
+export function stairPassage(open0: number, open1: number): [number, number] {
+  const c = (open0 + open1) / 2, dw = Math.min(1.3, Math.max(0.9, (open1 - open0) * 0.24));
+  return [c - dw / 2, c + dw / 2];
+}
 /** Flat-topped old houses carry a tiled coping this tall on top of the walls (buildings.ts). */
 const COPING = 0.45;
 
@@ -48,6 +56,12 @@ export interface Shop {
   band: number;
   style: BuildingStyle;
   name: string | null;
+  /**
+   * The signboard's look (店面规范, scripts/lib/shopfronts.mjs): the trade, its room (kind), the
+   * colour of the front round the opening, the door, the awning, what stands outside. Null for
+   * data built before signLooks.
+   */
+  look: SignLook | null;
   kind: ShopKind;
   /** Shutter down: no opening, no room. */
   closed: boolean;
@@ -75,6 +89,9 @@ export class Shops {
       const band = Math.min(b.s === BuildingStyle.Traditional ? 3.4 : b.s === BuildingStyle.Commercial ? 4.5 : 3.6, wallTop);
       const openTop = Math.min(b.s === BuildingStyle.Traditional ? (b.h >= 5.5 ? 2.75 : 2.6) : b.s === BuildingStyle.Commercial ? 3.3 : 2.25, band - 0.3);
       const ceiling = Math.min(openTop + 0.4, band - 0.08);
+      // Rooms are sized once every shopfront of the house is known: stair doors' passages first (they
+      // are narrow), then the rest, none into another (round a corner).
+      const pending: { shop: Shop; room: number }[] = [];
       for (let k = 0; k + 1 < fr.length; k += 2) {
         if (fr[k + 1] !== Front.Shop) continue;
         const edge = fr[k], j = (edge + 1) % n;
@@ -88,30 +105,24 @@ export class Shops {
         for (let q = 0; q < count; q++) {
           const cx = ax + ux * sl * (q + 0.5), cy = ay + uy * sl * (q + 0.5);
           const seed = bi * 101 + edge * 7 + q;
-          const name = signs(cx + nx * 0.12, cy + ny * 0.12);
-          const kind = classify(name ?? '', seed);
+          const sign = signs(cx + nx * 0.12, cy + ny * 0.12);
+          const name = sign?.text ?? null;
+          const look = sign?.look?.trade ? sign.look : null;
+          // The room the 店面规范 gives the shop's trade; older data without looks goes by the name.
+          const kind = look?.kind && SHOP_KINDS.has(look.kind as ShopKind) ? (look.kind as ShopKind) : classify(name ?? '', seed);
           const open0 = -half + (q === 0 ? CORNER_PIER : PIER), open1 = half - (q === count - 1 ? CORNER_PIER : PIER);
           const room0 = -half + ROOM_INSET, room1 = half - ROOM_INSET;
-          let closed = !name || CLOSED_NAMES.test(name) || open1 - open0 < 1.6 || openTop < 1.9;
-          let depth = 0;
+          const closed = !name || CLOSED_NAMES.test(name) || open1 - open0 < 1.6 || openTop < 1.9;
+          const shop: Shop = {
+            id: this.list.length, building: bi, edge, cx, cy, ux, uy, nx, ny, half, open0, open1, room0, room1,
+            depth: 0, openTop, ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
+          };
           if (!closed) {
             // As deep as the footprint allows (sampled across the room), less a back wall.
             let room = Infinity;
             for (const x of [room0 + 0.05, 0, room1 - 0.05]) room = Math.min(room, inward(b.p, b.hl, cx + ux * x, cy + uy * x, nx, ny));
-            depth = Math.min(room - 0.4, maxDepth(kind));
-            // Not into a room behind another shopfront of the same house (round a corner).
-            const corners = (d: number) => [
-              cx + ux * room0, cy + uy * room0, cx + ux * room1, cy + uy * room1,
-              cx + ux * room1 - nx * d, cy + uy * room1 - ny * d, cx + ux * room0 - nx * d, cy + uy * room0 - ny * d,
-            ];
-            while (depth >= MIN_DEPTH && rooms.some((r) => overlaps(r, corners(depth)))) depth -= 0.4;
-            if (depth < MIN_DEPTH) closed = true;
-            else rooms.push(corners(depth));
+            pending.push({ shop, room });
           }
-          const shop: Shop = {
-            id: this.list.length, building: bi, edge, cx, cy, ux, uy, nx, ny, half, open0, open1, room0, room1,
-            depth: closed ? 0 : depth, openTop, ceiling, band, style: b.s, name, kind, closed, seed, floor: 0,
-          };
           this.list.push(shop);
           slots.push(shop);
           const key = cellKey(Math.floor(cx / CELL), Math.floor(cy / CELL));
@@ -122,6 +133,25 @@ export class Shops {
         let walls = this.byWall.get(bi);
         if (!walls) this.byWall.set(bi, (walls = new Map()));
         walls.set(edge, slots);
+      }
+      for (const stairs of [true, false]) {
+        for (const { shop: s, room } of pending) {
+          if ((s.look?.door === 'stairs') !== stairs) continue;
+          // A stair door's room is only its passage.
+          const [x0, x1] = stairs ? stairPassage(s.open0, s.open1) : [s.room0, s.room1];
+          const corners = (d: number) => [
+            s.cx + s.ux * x0, s.cy + s.uy * x0, s.cx + s.ux * x1, s.cy + s.uy * x1,
+            s.cx + s.ux * x1 - s.nx * d, s.cy + s.uy * x1 - s.ny * d, s.cx + s.ux * x0 - s.nx * d, s.cy + s.uy * x0 - s.ny * d,
+          ];
+          const least = stairs ? MIN_STAIR_DEPTH : MIN_DEPTH;
+          let depth = Math.min(room - 0.4, maxDepth(s.kind));
+          while (depth >= least && rooms.some((r) => overlaps(r, corners(depth)))) depth -= 0.4;
+          if (depth < least) s.closed = true;
+          else {
+            s.depth = depth;
+            rooms.push(corners(depth));
+          }
+        }
       }
     });
     const open = this.list.filter((s) => !s.closed).length;
@@ -173,8 +203,8 @@ export function toMap(s: Shop, lx: number, lz: number): [number, number] {
   return [s.cx + s.ux * lx - s.nx * lz, s.cy + s.uy * lx - s.ny * lz];
 }
 
-/** Looks up the signboard hanging on the wall at a point (its text), within 0.6 m. */
-function signIndex(world: WorldData): (x: number, y: number) => string | null {
+/** Looks up the signboard hanging on the wall at a point (its text and look), within 0.6 m. */
+function signIndex(world: WorldData): (x: number, y: number) => { text: string; look?: SignLook } | null {
   const s = world.signs ?? [];
   const grid = new Map<number, number[]>();
   const G = 8;
@@ -195,7 +225,8 @@ function signIndex(world: WorldData): (x: number, y: number) => string | null {
         }
       }
     }
-    return best < 0 ? null : world.signTexts[s[best + 7]] ?? null;
+    if (best < 0) return null;
+    return { text: world.signTexts[s[best + 7]] ?? '', look: world.signLooks?.[s[best + 6]] };
   };
 }
 

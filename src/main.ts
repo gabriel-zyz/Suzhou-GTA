@@ -11,7 +11,8 @@ import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
 import { Terrain } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
-import { buildSigns } from './world/signs';
+import { Signs } from './world/signs';
+import { ShopFronts } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
@@ -159,6 +160,10 @@ async function main(): Promise<void> {
   // Shop floors level with the pavement outside the door.
   for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.2);
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? null);
+  // What stands outside the shops (店面规范): solid, clear of where people walk; e-bikes for sale join
+  // the parked vehicles and the lightboxes' lettering the signs, so both are planned before those.
+  const fronts = new ShopFronts(world, shops, graph, walls);
+  walls.addSolid(fronts.colliders);
   const ground = buildGround(world, terrain.elevated);
   const canals = buildCanals(world, terrain);
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
@@ -196,13 +201,14 @@ async function main(): Promise<void> {
     },
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
+  const signs = new Signs(world, anisotropy);
   const props = buildProps(world, { keep: (x, y) => dry(x, y) && !terrain.deckAt(x, y), keepLamp: (x, y) => dry(x, y) || terrain.deckAt(x, y), heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []) });
   scene.add(
     ground,
     canals,
     buildings,
     buildingDetails,
-    buildSigns(world, anisotropy),
+    signs.group,
     props.near,
     props.far,
     props.small,
@@ -237,7 +243,7 @@ async function main(): Promise<void> {
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(320);
-  const interiors = new Interiors(shops, anisotropy);
+  const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
   const markings = buildMarkings(graph, signals, terrain);
   scene.add(markings);
@@ -610,6 +616,7 @@ async function main(): Promise<void> {
 
     camera.updateMatrixWorld();
     cull.update(dt, camera);
+    signs.update(dt, camera);
     // Only when some water is in view: most street views have none.
     waterTimer -= dt;
     if (waterTimer <= 0) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Tile } from './interiorAtlas';
-import { WALL_T, type Shop } from './shops';
+import { WALL_T, stairPassage, type Shop } from './shops';
 import type { ShopKind } from './shopKinds';
 import { BuildingStyle } from './types';
 import { CHARACTERS } from '../people/characters';
@@ -35,8 +35,16 @@ export interface Faces {
 
 type V = [number, number, number];
 
+/** Added to the tile row of an unlit kit's triangles (interiors.ts reads it). */
+export const UNLIT = 16;
+
 /** A growable Float32Array. */
 class Grow {
+  append(o: Grow): void {
+    while (this.n + o.n > this.a.length) this.grow();
+    this.a.set(o.a.subarray(0, o.n), this.n);
+    this.n += o.n;
+  }
   a = new Float32Array(4096);
   n = 0;
   push3(x: number, y: number, z: number): void {
@@ -57,8 +65,14 @@ class Grow {
   }
 }
 
-/** Accumulates textured, vertex-coloured triangles in a shop's local frame. */
+/**
+ * Accumulates textured, vertex-coloured triangles in a shop's local frame. An `unlit` kit's
+ * triangles (the shopfronts outside) don't glow as the lit rooms do: their tile row is
+ * marked (+16) for the interior material's shader.
+ */
 export class Kit {
+  constructor(private readonly unlit = false) {}
+
   private readonly pos = new Grow();
   private readonly nor = new Grow();
   private readonly col = new Grow();
@@ -97,7 +111,21 @@ export class Kit {
     this.nor.push3(n[0], n[1], n[2]);
     this.col.push3(c.r, c.g, c.b);
     this.uv.push2(u, v);
-    this.tile.push2(t % 8, Math.floor(t / 8));
+    this.tile.push2(t % 8, Math.floor(t / 8) + (this.unlit ? UNLIT : 0));
+  }
+
+  /** Empties the kit for reuse. */
+  clear(): void {
+    this.pos.n = this.nor.n = this.col.n = this.uv.n = this.tile.n = 0;
+  }
+
+  /** Adds another kit's triangles (built in their own frames) to this one's. */
+  append(o: Kit): void {
+    this.pos.append(o.pos);
+    this.nor.append(o.nor);
+    this.col.append(o.col);
+    this.uv.append(o.uv);
+    this.tile.append(o.tile);
   }
 
   /** Quad a-b-c-d (local) facing n; uv (u0,v0) at a, (u1,v1) at c. */
@@ -240,6 +268,12 @@ const TIMBER = 0x6a4430;
  */
 export function shell(k: Kit, s: Shop, floor: number): void {
   k.frame(s, floor);
+  if (s.look?.door === 'stairs') {
+    // Only the foot of the stairs: their passage is drawn with the door (shopfronts.ts).
+    const [p0, p1] = stairPassage(s.open0, s.open1);
+    k.quad([p0, 0.005, 0], [p1, 0.005, 0], [p1, 0.005, s.depth], [p0, 0.005, s.depth], [0, 1, 0], 0x8a7a72, [Tile.FloorTerrazzo, 1, 1]);
+    return;
+  }
   const f = finish(s);
   const x0 = s.room0, x1 = s.room1, z0 = WALL_T, z1 = s.depth, h = s.ceiling - floor, top = s.openTop - floor;
   const o0 = s.open0, o1 = s.open1, w = x1 - x0, d = z1 - z0;
@@ -1012,7 +1046,8 @@ const LAYOUTS: Record<ShopKind, Layout> = {
   },
   massage: (m) => {
     const { x0, x1, z0, z1 } = m;
-    const beds = /推拿|按摩/.test(m.s.name ?? '');
+    // Beds for 推拿 (the blind masseurs' shops, the health-care ones); reclining chairs for foot massage.
+    const beds = m.s.look?.trade === '盲人按摩' || m.s.look?.trade === '养生·理疗' || /推拿|按摩/.test(m.s.name ?? '');
     // Down the left wall, and the right too when the room is wide enough (the till by the door then).
     const sides = m.w > 4.6 ? [1, -1] : [1];
     for (const side of sides) {
@@ -1081,8 +1116,9 @@ const LAYOUTS: Record<ShopKind, Layout> = {
   },
   office: (m) => {
     const { x0, x1, z0, z1 } = m;
-    const pawn = /典当/.test(m.s.name ?? '');
-    for (const wall of ['left', 'right'] as const) m.k.panel(wall, z0 + 0.4, z1 - 0.4, 0.9, Math.min(m.h - 0.1, 2.3), wall === 'left' ? x0 + 0.02 : x1 - 0.02, 0xffffff, [pawn ? Tile.WallRed : /地产/.test(m.s.name ?? '') ? Tile.Listings : Tile.Scrolls, Math.max(1, Math.round((m.d - 0.8) / 2)), 1]);
+    const pawn = m.s.look?.trade === '典当·回收' || /典当/.test(m.s.name ?? '');
+    const estate = m.s.look?.trade === '房产中介' || /地产/.test(m.s.name ?? '');
+    for (const wall of ['left', 'right'] as const) m.k.panel(wall, z0 + 0.4, z1 - 0.4, 0.9, Math.min(m.h - 0.1, 2.3), wall === 'left' ? x0 + 0.02 : x1 - 0.02, 0xffffff, [pawn ? Tile.WallRed : estate ? Tile.Listings : Tile.Scrolls, Math.max(1, Math.round((m.d - 0.8) / 2)), 1]);
     if (pawn) {
       // A high counter behind bars.
       m.counter((x0 + x1) / 2, z1 - 1.3, m.w - 0.6, 0.6, 0, Tile.CounterWood, DARK_WOOD, 1.3);
@@ -1240,6 +1276,8 @@ const LAYOUTS: Record<ShopKind, Layout> = {
 /** Fits out one shop: furniture into `k`; returns who is in it and what's solid. */
 export function furnish(k: Kit, s: Shop, floor: number): { people: Occupant[]; blocks: Block[] } {
   k.frame(s, floor);
+  // Up the stairs (an old dance hall): nothing at street level but the stairs (shopfronts.ts).
+  if (s.look?.door === 'stairs') return { people: [], blocks: [] };
   const m = new Room(s, k, mulberry(s.seed * 7 + 11), floor);
   LAYOUTS[s.kind](m);
   return { people: m.people, blocks: m.blocks };

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { interiorAtlas } from './interiorAtlas';
-import { Kit, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
+import { TILE_ROWS, interiorAtlas } from './interiorAtlas';
+import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
 import { toLocal, toMap, type Shop, type Shops } from './shops';
+import { buildInfill, type ShopFronts } from './shopfronts';
 import { BODY } from '../people/body';
 import { CHARACTERS } from '../people/characters';
 import { STANDING, walkPose, type FigureBatch, type Pose } from '../people/figures';
@@ -9,8 +10,10 @@ import { STANDING, walkPose, type FigureBatch, type Pose } from '../people/figur
 // Draws the shops' insides. Every opening is closed far off by a flat
 // glimpse of a lit room (a "plug"), and shut shops by their shutter. Nearer
 // in, rooms are built cell by cell as the camera comes close (a few ms of
-// work per frame), then their fittings, and nearer still the people in
-// them are posed and drawn each frame with everyone else.
+// work per frame), with their shopfronts (the doors and what stands outside,
+// shopfronts.ts), then their fittings, and nearer still the people in them
+// are posed and drawn each frame with everyone else. The walls closing part
+// of an opening (round a takeaway's window) are static, with the plugs.
 
 /** Rooms (shells) load within this distance of the camera, and go again beyond the second. */
 const SHELL_CELL = 64;
@@ -43,6 +46,9 @@ interface Task {
   shops: Shop[];
   next: number;
   kit: Kit;
+  /** Shell tasks: the shopfronts outside (unlit) and their glass. */
+  ext: Kit;
+  glass: Kit;
   fitted: Fitted[];
 }
 
@@ -52,7 +58,8 @@ function cellKey(cx: number, cy: number): number {
 
 /**
  * The interior material: the atlas tile per vertex (`aTile`) repeated over
- * the face's uv, lit a little from within (shops have their lights on). The
+ * the face's uv, lit a little from within (shops have their lights on), but
+ * not the shopfronts outside (an unlit kit's, marked in the tile row). The
  * far variant drops the plugs near the camera, where the rooms are.
  */
 function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshStandardMaterial {
@@ -67,13 +74,15 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshStandar
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-        ${far ? 'if (vTile.x > 6.5 && vTile.y > 6.5 && distance(vIntWorld, cameraPosition) < uNear) discard;' : ''}`)
+        float unlit = vTile.y > ${(UNLIT - 0.5).toFixed(1)} ? 1.0 : 0.0;
+        vec2 tile = vec2(vTile.x, vTile.y - unlit * ${UNLIT.toFixed(1)});
+        ${far ? 'if (abs(tile.x - 7.0) < 0.5 && abs(tile.y - 7.0) < 0.5 && distance(vIntWorld, cameraPosition) < uNear) discard;' : ''}`)
       .replace('#include <map_fragment>', `
         vec2 tileF = 0.006 + fract(vTUv) * 0.988;
-        vec2 atlasUv = vec2((vTile.x + tileF.x) / 8.0, 1.0 - (vTile.y + 1.0 - tileF.y) / 8.0);
-        vec4 texel = textureGrad(map, atlasUv, dFdx(vTUv) * 0.1235, dFdy(vTUv) * 0.1235);
+        vec2 atlasUv = vec2((tile.x + tileF.x) / 8.0, 1.0 - (tile.y + 1.0 - tileF.y) / ${TILE_ROWS.toFixed(1)});
+        vec4 texel = textureGrad(map, atlasUv, dFdx(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}), dFdy(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}));
         diffuseColor *= texel;`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += texel.rgb * vColor.rgb * uGlow;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += texel.rgb * vColor.rgb * uGlow * (1.0 - unlit);');
   };
   m.customProgramCacheKey = () => (far ? 'interior-far' : 'interior');
   return m;
@@ -85,9 +94,11 @@ export class Interiors {
   /** Rooms and fittings near the camera, built and dropped as it moves. */
   readonly near = new THREE.Group();
   private readonly material: THREE.MeshStandardMaterial;
+  /** The shopfronts' glass. */
+  private readonly glass: THREE.MeshStandardMaterial;
   private readonly shellCells = new Map<number, Shop[]>();
   private readonly furnCells = new Map<number, Shop[]>();
-  private readonly shells = new Map<number, THREE.Mesh>();
+  private readonly shells = new Map<number, THREE.Mesh[]>();
   private readonly furn = new Map<number, { mesh: THREE.Mesh; fitted: Fitted[] }>();
   private readonly byShop = new Map<number, Fitted>();
   private readonly queue: Task[] = [];
@@ -99,19 +110,24 @@ export class Interiors {
   private readonly candidates: { d: number; f: Fitted }[] = [];
   private readonly scaleOf = CHARACTERS.map((c) => c.scale);
 
-  constructor(private readonly shops: Shops, anisotropy: number) {
+  constructor(private readonly shops: Shops, anisotropy: number, private readonly fronts: ShopFronts | null = null) {
     this.far.name = 'shop-plugs';
     this.near.name = 'shop-interiors';
     const atlas = interiorAtlas(anisotropy);
     this.material = interiorMaterial(atlas, false);
+    this.glass = new THREE.MeshStandardMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.35, side: THREE.DoubleSide, depthWrite: false });
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
+    const wall = new Kit(true);
     for (const s of shops.list) {
       const key = cellKey(Math.floor(s.cx / STATIC_CHUNK), Math.floor(s.cy / STATIC_CHUNK));
       let kit = chunks.get(key);
       if (!kit) chunks.set(key, (kit = new Kit()));
       shutter(kit, s, s.floor, !s.closed);
       if (s.closed) continue;
+      buildInfill(wall, s, s.floor);
+      kit.append(wall);
+      wall.clear();
       for (const [cells, size] of [[this.shellCells, SHELL_CELL], [this.furnCells, FURN_CELL]] as const) {
         const k = cellKey(Math.floor(s.cx / size), Math.floor(s.cy / size));
         let list = cells.get(k);
@@ -162,9 +178,10 @@ export class Interiors {
       for (const key of [...loaded.keys()]) {
         if (dist(key) <= drop) continue;
         const entry = loaded.get(key)!;
-        const mesh = 'mesh' in entry ? entry.mesh : entry;
-        mesh.geometry.dispose();
-        this.near.remove(mesh);
+        for (const mesh of 'mesh' in entry ? [entry.mesh] : entry) {
+          mesh.geometry.dispose();
+          this.near.remove(mesh);
+        }
         loaded.delete(key);
         if (furn) for (const f of (entry as { fitted: Fitted[] }).fitted) this.byShop.delete(f.shop.id);
       }
@@ -182,7 +199,7 @@ export class Interiors {
         }
       }
       add.sort((a, b) => a.d - b.d);
-      for (const { key } of add) this.queue.push({ furn, key, shops: cells.get(key)!, next: 0, kit: new Kit(), fitted: [] });
+      for (const { key } of add) this.queue.push({ furn, key, shops: cells.get(key)!, next: 0, kit: new Kit(), ext: new Kit(true), glass: new Kit(), fitted: [] });
     };
     want(true);
     want(false);
@@ -197,18 +214,30 @@ export class Interiors {
       const s = task.shops[task.next++];
       if (s) {
         if (task.furn) task.fitted.push({ shop: s, ...furnish(task.kit, s, s.floor) });
-        else shell(task.kit, s, s.floor);
+        else {
+          shell(task.kit, s, s.floor);
+          this.fronts?.build(task.kit, task.ext, task.glass, s, s.floor);
+        }
         continue;
       }
       this.queue.shift();
-      const mesh = new THREE.Mesh(task.kit.build(), this.material);
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      this.near.add(mesh);
+      const make = (kit: Kit, material: THREE.Material) => {
+        const mesh = new THREE.Mesh(kit.build(), material);
+        mesh.receiveShadow = true;
+        mesh.matrixAutoUpdate = false;
+        this.near.add(mesh);
+        return mesh;
+      };
+      if (!task.furn) task.kit.append(task.ext);
+      const mesh = make(task.kit, this.material);
       if (task.furn) {
         this.furn.set(task.key, { mesh, fitted: task.fitted });
         for (const f of task.fitted) this.byShop.set(f.shop.id, f);
-      } else this.shells.set(task.key, mesh);
+      } else {
+        const meshes = [mesh];
+        if (task.glass.triangles) meshes.push(make(task.glass, this.glass));
+        this.shells.set(task.key, meshes);
+      }
     }
   }
 
