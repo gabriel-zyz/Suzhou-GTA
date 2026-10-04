@@ -9,8 +9,10 @@ import type { Terrain } from './terrain';
 
 // The pedestrian and stone streets (docs/road-standard.md), paved from wall
 // to wall rather than drawn as a strip of colour:
-// - 步行街 (观前街): warm granite tiles, a dark border course along each edge
-//   and a dark band across every 6 m.
+// - 步行街 (观前街): warm granite tiles, a dark border course along each edge;
+//   down the middle of the wide ones (观前街) a band of darker, browner granite
+//   a fifth of the width each side of the centre line, across the narrow ones
+//   a dark band every 6 m.
 // - 石板路 (平江路): 青石板, the slabs of the stone bridges, with a dark kerb
 //   course along each edge; along a canal the strip by the water is cobbled (弹石).
 // - 老巷 (悬桥巷, 醋库巷): small granite setts (小方石) in rows across the lane,
@@ -19,8 +21,10 @@ import type { Terrain } from './terrain';
 // a street for traffic is met, it starts behind that street's pavement with a
 // pale threshold stone, and a row of stone balls (石球) keeps cars out: they
 // stand 1.6 m apart, room for people and e-bikes but not a car (not at the old
-// lanes, which cars use). The geometry
-// goes into the building chunks, which share the facade atlas material.
+// lanes, which cars use, nor where a lane crosses a 步行街 that goes on beyond it:
+// 观前街 runs straight across 邵磨针巷, whose ends are paved and gated further back).
+// The paved squares (玄妙观's forecourt and court, 北局) take the same tiles. The
+// geometry goes into the building chunks, which share the facade atlas material.
 
 const Y = ROAD_Y[RoadClass.Pedestrian];
 const UP = new THREE.Vector3(0, 1, 0);
@@ -28,12 +32,16 @@ const BAY = FACADE_LAYOUT[Facade.PedTiles].bay;
 const TINT = {
   paving: new THREE.Color('#ffffff'),
   band: new THREE.Color('#77706a'),
+  /** The band of darker, browner granite down the middle of 观前街 (百度全景 2016). */
+  centre: new THREE.Color('#aea29a'),
   kerb: new THREE.Color('#9a9da0'),
   cobble: new THREE.Color('#9c968c'),
   border: new THREE.Color('#e4e4e0'),
   threshold: new THREE.Color('#fff8ec'),
   ball: new THREE.Color('#d9d4c8'),
 };
+/** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
+const WIDE = 10;
 /** Stone balls: radius, spacing across the street, how far in from the threshold. */
 const BALL = 0.28, BALL_SPACING = 1.6, BALL_IN = 1.2;
 /** Height of a ball's collider (a car can't drive over one). */
@@ -41,6 +49,8 @@ const BALL_TOP = 0.65;
 const THRESHOLD = 0.5;
 /** Added to the facade v coordinate (a whole number of tiles). */
 const V0 = 36;
+/** The same for the squares, whose v is a map coordinate (as far below zero as the town reaches). */
+const SQUARE_V0 = 4800;
 
 interface Run {
   e: GraphEdge;
@@ -53,10 +63,13 @@ interface Run {
 
 export class PavedStreets {
   private readonly runs: Run[] = [];
+  /** The paved squares' outlines (玄妙观's forecourt and court, 北局). */
+  private readonly squares: number[][];
   /** Stone balls: [x, y] each. */
   readonly balls: number[] = [];
 
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData) {
+    this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
       if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
@@ -64,11 +77,14 @@ export class PavedStreets {
       // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
       const end = (node: number): [number, boolean] => {
         let start = 0, gate = false;
+        const own = world.roads[e.road]?.n;
+        // The pedestrian street carries on across this node (and a lane crosses it).
+        const through = graph.nodes[node].edges.some((id) => graph.edges[id] !== e && isPaved(graph.edges[id].s) && own != null && own >= 0 && world.roads[graph.edges[id].road]?.n === own);
         for (const id of graph.nodes[node].edges) {
           const o = graph.edges[id];
           if (o === e) continue;
           // (Old lanes take cars themselves: no threshold or stone balls at their mouths.)
-          if (traffic(o)) { start = Math.max(start, o.w / 2 + walkWidth(o) + 0.1); gate = e.k === RoadClass.Pedestrian; }
+          if (traffic(o)) { start = Math.max(start, o.w / 2 + walkWidth(o) + 0.1); gate ||= e.k === RoadClass.Pedestrian && !(through && o.k >= RoadClass.Minor && e.s === RoadStandard.Pedestrian); }
           else if (isPaved(o.s) && (o.w > e.w || (o.w === e.w && o.id < e.id))) start = Math.max(start, o.w / 2 + APRON);
         }
         return [start, gate];
@@ -150,6 +166,7 @@ export class PavedStreets {
         const sa = st[i], sb = st[i + 1];
         const nextL = reach(sb, 1), nextR = reach(sb, -1);
         quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, kind);
+        if (tiles && e.w >= WIDE) quad(sa, sb, -half * 0.4, half * 0.4, -half * 0.4, half * 0.4, Y + 0.002, TINT.centre, kind);
         pieces++;
         // Edge courses along each edge of the street proper: a dark border (tiles), a kerb course (slabs),
         // or three rows of setts laid along the lane just outside it, by the house fronts.
@@ -170,10 +187,25 @@ export class PavedStreets {
         prevL = nextL; prevR = nextR;
       }
       // The dark bands across a pedestrian street, every 6 m.
-      if (tiles) for (let s = r.t0 + 4; s + 0.3 < r.t1 - 1; s += 6) quad(s, s + 0.3, -half, half, -half, half, Y + 0.003, TINT.band, kind);
+      if (tiles && e.w < WIDE) for (let s = r.t0 + 4; s + 0.3 < r.t1 - 1; s += 6) quad(s, s + 0.3, -half, half, -half, half, Y + 0.003, TINT.band, kind);
       // Thresholds where a street for traffic is met.
       if (r.gate0) quad(r.t0, r.t0 + THRESHOLD, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
       if (r.gate1) quad(r.t1 - THRESHOLD, r.t1, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
+    }
+    // The paved squares: the same tiles, square to the outline's first edge, and a dark border course round them.
+    for (const ring of this.squares) {
+      const ang = Math.atan2(ring[3] - ring[1], ring[2] - ring[0]), c = Math.cos(ang), sn = Math.sin(ang);
+      // (Shifted a whole number of tiles clear of zero, as on the streets.)
+      const uv = (x: number, y: number): [number, number] => [(x * c + y * sn) / BAY, -x * sn + y * c + SQUARE_V0];
+      const pts = [];
+      let cx = 0, cy = 0;
+      for (let i = 0; i < ring.length; i += 2) { pts.push(new THREE.Vector2(ring[i], ring[i + 1])); cx += ring[i]; cy += ring[i + 1]; }
+      const b = at(cx / pts.length, cy / pts.length);
+      for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts, [])) {
+        const [p, q, r] = [pts[i], pts[j], pts[k]];
+        b.tri(v3(p.x, p.y, Y), v3(q.x, q.y, Y), v3(r.x, r.y, Y), TINT.paving, UP, { kind: Facade.PedTiles, seed: 13, uv: [uv(p.x, p.y), uv(q.x, q.y), uv(r.x, r.y)] });
+      }
+      pieces++;
     }
     // Stone balls on a low plinth: an eight-sided ball of two rings.
     const ring = (r: number, h: number, x: number, y: number) => Array.from({ length: 8 }, (_, k) => v3(x + Math.cos((k / 8) * Math.PI * 2) * r, y + Math.sin((k / 8) * Math.PI * 2) * r, h));

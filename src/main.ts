@@ -14,7 +14,8 @@ import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { buildSigns } from './world/signs';
 import { buildBusStops } from './world/busStops';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
-import { addCampusGates, addCityWalls, buildGateSigns } from './world/landmarkGates';
+import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
+import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
@@ -146,6 +147,8 @@ async function main(): Promise<void> {
   // The pedestrian and stone streets, paved to the walls, with stone balls where traffic would come in.
   const paved = new PavedStreets(graph, terrain, world);
   walls.addSolid(paved.colliders());
+  // The stone archways' posts and the temple gates' piers round 观前街.
+  walls.addSolid(archwayColliders(world));
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
@@ -184,6 +187,8 @@ async function main(): Promise<void> {
       addCompoundGates(world, chunkAt);
       addCityWalls(world, chunkAt);
       addCampusGates(world, chunkAt);
+      addArchways(world, chunkAt);
+      addTempleHalls(world, chunkAt);
       addCorridors(world, terrain, chunkAt);
       pavements.addTo(chunkAt);
       paved.addTo(chunkAt);

@@ -238,6 +238,24 @@ function pot(): THREE.BufferGeometry {
   ]);
 }
 
+/**
+ * 观前街's big round planters (百度全景 2016): a red tub about 1.3 m across and knee-high, a pale band
+ * round it, and a young tree in it, a short trunk under a loose rounded crown.
+ */
+function planter(): THREE.BufferGeometry {
+  const rnd = rng(101);
+  return mergeGeometries([
+    colored(new THREE.CylinderGeometry(0.66, 0.6, 0.82, 12).translate(0, 0.41, 0), '#b8322c'),
+    colored(new THREE.CylinderGeometry(0.665, 0.66, 0.16, 12, 1, true).translate(0, 0.55, 0), '#e9e0cc'),
+    colored(new THREE.CylinderGeometry(0.6, 0.6, 0.04, 12).translate(0, 0.8, 0), '#4d3c2c'),
+    limb(0.07, 0.05, V(0, 0.8, 0), V(0.05, 1.9, 0.02), '#5a4836'),
+    limb(0.04, 0.03, V(0.03, 1.6, 0), V(0.45, 2.2, 0.2), '#5a4836'),
+    blob(0.85, 0.05, 2.45, 0, 0.8, '#4b6e33', rnd),
+    blob(0.55, 0.5, 2.25, 0.25, 0.85, '#55793a', rnd),
+    blob(0.55, -0.45, 2.3, -0.2, 0.85, '#456a30', rnd),
+  ]);
+}
+
 /** Far-away stand-ins: a bare trunk and one blob for the crown, about a fifth of the triangles. */
 function far(trunkTop: number, crown: [number, number, number, string] | null, extra: THREE.BufferGeometry[] = []): () => THREE.BufferGeometry {
   return () => {
@@ -314,6 +332,7 @@ const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
   [TreeKind.Ginkgo]: ginkgo,
   [TreeKind.Shrub]: shrub,
   [TreeKind.Pot]: pot,
+  [TreeKind.Planter]: planter,
 };
 /** Small things: they cast no shadow and are drawn only up close. */
 const SMALL = new Set<TreeKind>([TreeKind.Shrub, TreeKind.Pot]);

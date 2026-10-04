@@ -66,7 +66,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
 
   const surface = new MeshBuilder();
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
-  for (const p of world.plazas) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
+  // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
+  for (const p of world.plazas) if (!p.pv) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
   // A street for cars that ends on a pedestrian street (or a footpath) stops at its edge: its
   // ribbon would otherwise run on to the shared centre line, a patch of asphalt over the paving.
   const users = new Map<string, RoadData[]>();

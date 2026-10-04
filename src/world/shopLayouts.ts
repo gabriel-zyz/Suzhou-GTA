@@ -1106,7 +1106,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     const { x0, x1, z0, z1 } = m;
     m.k.panel('back', x0 + 0.4, x1 - 0.4, 0.8, Math.min(m.h - 0.15, 2.3), z1 - 0.02, 0xffffff, [Tile.Whiteboard, Math.max(1, Math.round((m.w - 0.8) / 2.2)), 1]);
     m.add((x0 + x1) / 2 + m.between(-0.8, 0.8), z1 - 0.6, Math.PI, 'teach', m.staff('careerWoman', 'officeMan', 'middleMan'));
-    const kids = /话班/.test(m.s.name ?? '') ? ['foreigner', 'foreignerW', 'touristMan', 'collegeGirl'] : ['studentBoy', 'studentGirl', 'pupil', 'girlKid', 'boyKid', 'teenGirl'];
+    const kids = ['studentBoy', 'studentGirl', 'pupil', 'girlKid', 'boyKid', 'teenGirl'];
     for (let z = z1 - 1.8; z > z0 + 0.6; z -= 1.2) {
       for (let x = x0 + 0.8; x < x1 - 0.5; x += 1.1) {
         m.table(x, z, 0.9, 0.5, LIGHT_WOOD, Tile.White, 0.72);

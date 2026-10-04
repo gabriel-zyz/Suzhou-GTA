@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoofKind, type WorldData } from './types';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
-import { addPitchedRoof } from './buildings';
+import { addPitchedRoof, addSkirt } from './buildings';
 import { polyline, sampleAt } from './terrain';
 
 // The two gates at the east end of 干将路, as street view shows them.
@@ -335,6 +335,76 @@ export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number)
  * Solid walls for the colliders: [x0, y0, x1, y1, height] each; and the gates' drives,
  * which stop vehicles but let people through ([x0, y0, x1, y1] each).
  */
+// 玄妙观's gate hall (山门) on 观前街 (百度全景 2016): yellow walls on a stone base round a passage
+// through the middle, two lattice windows either side of it and the plaque over it; a skirt of
+// eaves hung with red lanterns; above it a storey of dark timber lattice set in from the walls,
+// and the hip-and-gable roof, its corners swept up high.
+
+/** Base, wall top (the lower eaves), the passage's width and height, the upper storey's height and inset. */
+const HALL = { plinth: 0.45, low: 5.4, door: 3.4, doorH: 3.8, up: 2.3, inset: 1.0 };
+const YELLOW = new THREE.Color('#e3b54e');
+const LACQUER = new THREE.Color('#7a2b1e');
+const LANTERN = new THREE.Color('#d0302a');
+const GOLD = new THREE.Color('#c9a24a');
+
+/** Temple gate halls: frame at the centre (u along the front, w into the temple), half length and depth, name. */
+function templeHallsOf(world: WorldData): { f: Frame; hl: number; hw: number; name: string }[] {
+  const g = world.templeHalls ?? [];
+  const out: { f: Frame; hl: number; hw: number; name: string }[] = [];
+  for (let i = 0; i + 5 < g.length; i += 6) out.push({ f: { ox: g[i], oy: g[i + 1], ux: Math.cos(g[i + 2]), uy: Math.sin(g[i + 2]) }, hl: g[i + 3], hw: g[i + 4], name: world.names[g[i + 5]] ?? '' });
+  return out;
+}
+
+export function addTempleHalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  for (const { f, hl, hw } of templeHallsOf(world)) {
+    const b = chunkAt(f.ox, f.oy), seed = 7;
+    const { plinth, low, door, doorH, up, inset } = HALL, d = door / 2;
+    box(b, f, -hl - 0.4, hl + 0.4, -hw - 0.5, hw + 0.5, -0.05, plinth, GREY_GRANITE, Facade.Stone, seed);
+    for (const sg of [-1, 1]) box(b, f, -d - 0.9, d + 0.9, sg > 0 ? hw + 0.5 : -hw - 1.6, sg > 0 ? hw + 1.6 : -hw - 0.5, -0.05, plinth / 2, GREY_GRANITE);
+    // Yellow walls either side of the passage and over it; the passage lacquered red inside, with a ceiling.
+    box(b, f, -hl, -d, -hw, hw, plinth, low, YELLOW, Facade.TradSide, seed);
+    box(b, f, d, hl, -hw, hw, plinth, low, YELLOW, Facade.TradSide, seed);
+    box(b, f, -d, d, -hw, hw, plinth + doorH, low, YELLOW, Facade.TradSide, seed);
+    for (const su of [-1, 1]) b.quad(P(f, su * (d - 0.02), -hw, plinth), P(f, su * (d - 0.02), hw, plinth), P(f, su * (d - 0.02), hw, plinth + doorH), P(f, su * (d - 0.02), -hw, plinth + doorH), LACQUER, dir(f, -su, 0));
+    b.quad(P(f, -d, -hw, plinth + doorH - 0.01), P(f, d, -hw, plinth + doorH - 0.01), P(f, d, hw, plinth + doorH - 0.01), P(f, -d, hw, plinth + doorH - 0.01), TIMBER, DOWN);
+    // The doors, swung open against the passage walls, and their frame at the front.
+    for (const su of [-1, 1]) box(b, f, su * (d - 0.14), su * (d - 0.04), -hw + 0.2, -hw + 0.2 + d, plinth, plinth + doorH - 0.1, LACQUER);
+    for (const sg of [-1, 1]) {
+      const w = sg * (hw + 0.03);
+      b.quad(P(f, -d - 0.25, w, plinth), P(f, -d, w, plinth), P(f, -d, w, plinth + doorH + 0.2), P(f, -d - 0.25, w, plinth + doorH + 0.2), LACQUER, dir(f, 0, sg));
+      b.quad(P(f, d, w, plinth), P(f, d + 0.25, w, plinth), P(f, d + 0.25, w, plinth + doorH + 0.2), P(f, d, w, plinth + doorH + 0.2), LACQUER, dir(f, 0, sg));
+      b.quad(P(f, -d - 0.25, w, plinth + doorH), P(f, d + 0.25, w, plinth + doorH), P(f, d + 0.25, w, plinth + doorH + 0.2), P(f, -d - 0.25, w, plinth + doorH + 0.2), LACQUER, dir(f, 0, sg));
+      // A square lattice window either side, in a dark frame.
+      for (const su of [-1, 1]) {
+        const u0 = su * hl * 0.55 - 0.8, u1 = u0 + 1.6, w2 = sg * (hw + 0.04);
+        b.quad(P(f, u0, w2, plinth + 1.5), P(f, u1, w2, plinth + 1.5), P(f, u1, w2, plinth + 3.1), P(f, u0, w2, plinth + 3.1), TIMBER, dir(f, 0, sg));
+        const w3 = sg * (hw + 0.06);
+        b.quad(P(f, u0 + 0.15, w3, plinth + 1.65), P(f, u1 - 0.15, w3, plinth + 1.65), P(f, u1 - 0.15, w3, plinth + 2.95), P(f, u0 + 0.15, w3, plinth + 2.95), PLASTER, dir(f, 0, sg),
+          { kind: Facade.GardenFront, seed, uv: [[0.12, 0.6], [0.42, 0.6], [0.42, 1.9], [0.12, 1.9]] });
+      }
+    }
+    // The lower eaves.
+    const roofP = (u: number, w: number, v: number) => P(f, u, w, v);
+    const roofBay = FACADE_LAYOUT[Facade.Roof].bay;
+    addSkirt(b, roofP, hl, hw, low, 0.95, ROOF, dir(f, 1, 0), dir(f, 0, 1).add(UP), dir(f, 0, -1).add(UP), roofBay, 1.3, true);
+    // Red lanterns under them along the front and back.
+    for (const sg of [-1, 1]) for (let k = 0; k < 6; k++) {
+      const u = -hl + 1.2 + (k * (2 * hl - 2.4)) / 5, w = sg * (hw + 0.9);
+      box(b, f, u - 0.03, u + 0.03, w - 0.03, w + 0.03, low - 1.2, low - 0.75, IRON);
+      box(b, f, u - 0.28, u + 0.28, w - 0.28, w + 0.28, low - 1.75, low - 1.2, LANTERN);
+      box(b, f, u - 0.2, u + 0.2, w - 0.2, w + 0.2, low - 1.82, low - 1.75, GOLD);
+    }
+    // The upper storey of dark timber lattice, and the roof.
+    const uh = hl - inset, uw = hw - inset, bay = FACADE_LAYOUT[Facade.GardenFront].bay;
+    const lattice = (a: number, c: number): Surface => ({ kind: Facade.GardenFront, seed, uv: [[a / bay, 0.2], [c / bay, 0.2], [c / bay, up + 0.2], [a / bay, up + 0.2]] });
+    for (const [u0, w0, u1, w1, n] of [[-uh, -uw, uh, -uw, dir(f, 0, -1)], [uh, uw, -uh, uw, dir(f, 0, 1)], [uh, -uw, uh, uw, dir(f, 1, 0)], [-uh, uw, -uh, -uw, dir(f, -1, 0)]] as const) {
+      const len = Math.hypot(u1 - u0, w1 - w0);
+      b.quad(P(f, u0, w0, low - 0.6), P(f, u1, w1, low - 0.6), P(f, u1, w1, low + up), P(f, u0, w0, low + up), PLASTER, n, lattice(-len / 2, len / 2));
+    }
+    addPitchedRoof(b, [f.ox, f.oy, Math.atan2(f.uy, f.ux), uh, uw, RoofKind.HipGable], low + up, LACQUER, Facade.TradSide, ROOF, seed, { temple: true });
+  }
+}
+
 export function landmarkGateColliders(world: WorldData): { walls: number[][]; drives: number[][] } {
   const walls: number[][] = [], drives: number[][] = [];
   const { height: H, foot } = CITY_WALL;
@@ -362,6 +432,14 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
       walls.push([...at(f, sg * door, -W), ...at(f, sg * door, W), H]);
     }
   }
+  // Temple gate halls: solid either side of the passage through the middle.
+  for (const { f, hl, hw } of templeHallsOf(world)) {
+    const d = HALL.door / 2;
+    for (const [u0, u1] of [[-hl, -d], [d, hl]]) {
+      const c = [at(f, u0, -hw), at(f, u1, -hw), at(f, u1, hw), at(f, u0, hw)];
+      for (let k = 0; k < 4; k++) walls.push([...c[k], ...c[(k + 1) % 4], HALL.low]);
+    }
+  }
   for (const g of campusGatesOf(world)) {
     const f = g.f, d = g.drive / 2;
     const rect = (u0: number, u1: number, w0: number, w1: number, h: number) => {
@@ -379,7 +457,7 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
 
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
 /** The names as the gates carry them: the university's in its traditional characters. */
-const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門' };
+const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 玄妙观: '玄妙觀' };
 
 /** The gold name on 苏州大学's granite wall and the plaque under 相门's eaves. */
 export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Group {
@@ -425,6 +503,25 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
         },
       });
     }
+  }
+  // 玄妙观's plaque over the passage, on the front facing 观前街.
+  for (const t of templeHallsOf(world)) {
+    const name = CARVED[t.name] ?? t.name;
+    boards.push({
+      f: t.f, u: 0, w: -(t.hw + 0.05), v: HALL.plinth + HALL.doorH + 0.25, width: 2.6, height: 0.85, facing: -1,
+      draw: (c, W, Hh) => {
+        c.fillStyle = '#2a2420';
+        c.fillRect(0, 0, W, Hh);
+        c.strokeStyle = '#b08a3e';
+        c.lineWidth = Hh * 0.06;
+        c.strokeRect(Hh * 0.05, Hh * 0.05, W - Hh * 0.1, Hh * 0.9);
+        c.fillStyle = '#d6b25a';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.font = `700 ${Hh * 0.6}px ${KAI}`;
+        c.fillText(name, W / 2, Hh / 2);
+      },
+    });
   }
   if (!boards.length) return group;
   for (const bd of boards) {

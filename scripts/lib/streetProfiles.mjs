@@ -33,6 +33,10 @@ import { TREE } from './streetscape.mjs';
  * A street with `layout: false` keeps its carriageways as build-mini lays them out (干将路, with
  * its river) and takes only the frontages. Where its carriageway dips into a cutting (乐桥), the
  * slip road running beside it at street level carries the frontage instead.
+ *
+ * A pedestrian street (`walk: true`, 观前街) is one line paved to the walls: it takes only the
+ * frontages, on both sides of its line, right at the edge of the paving; lanes and other
+ * pedestrian streets count as its cross streets.
  */
 export const PROFILES = {
   人民路: {
@@ -53,7 +57,8 @@ export const PROFILES = {
       { name: '十梓街—乐桥', until: '干将东路', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['midrise', 'office'], right: ['midrise'] },
       // 乐桥 to 察院场: the shopping stretch, malls and 仿古 blocks with wooden balconies; low hedges with young trees.
       { name: '乐桥—察院场', until: '景德路', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.8, tree: TREE.PLANE, treeScale: 0.62, left: ['fanggu', 'mall', 'fanggu'], right: ['fanggu', 'mall', 'mall'],
-        malls: ['人民商场', '第一百祸', '新世纪大厦', '美啰百货'] },
+        // (人民商场 itself stands back at 北局, east of the road: build-mini's 观前街 section.)
+        malls: ['第一百祸', '新世纪大厦', '美啰百货'] },
       // 察院场 north: 黄金大厦 and the banks, a railing, young camphors in the belts.
       { name: '察院场—因果巷', until: '因果巷', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 4.0, tree: TREE.CAMPHOR, treeScale: 0.8, left: ['office', 'midrise'], right: ['mall', 'midrise', 'office'],
         malls: ['慌金大厦', '汇进大厦'] },
@@ -118,6 +123,42 @@ export const PROFILES = {
       { name: '仓街—相门', left: ['suzhou'], right: [] },
     ],
   },
+  // 观前街, from 察院场 (人民路) east to 醋坊桥 (临顿路), as street view shows it (百度全景 2016, 2019):
+  // granite paved from shopfront to shopfront, department stores and gold shops at the west end, then
+  // 苏式 arcades under grey pent roofs, 玄妙观's forecourt, and 民国 fronts and 仿古 restaurants to the
+  // east. Left is the north side, right the south. (The forecourt, 人民商场 and 开明大戏院 are laid out by
+  // build-mini's 观前街 section first.)
+  观前街: {
+    from: '西',
+    walk: true,
+    sections: [
+      // 察院场 to 邵磨针巷: four- to six-storey stores, the gold shops (龙凤金店, 恒孚银楼) in red and maroon.
+      { name: '察院场—邵磨针巷', until: '平安坊', left: ['store', 'shop'], right: ['store', 'shop'] },
+      // Brand stores (海澜之家, 百衣百顺, Baleno), modern blocks of three to five storeys.
+      { name: '邵磨针巷—北局', until: '步行街', left: ['shop', 'store'], right: ['store', 'shop'] },
+      // ZARA's five storeys and the Apple shop on the north; 新华书店 and smaller shops on the south.
+      { name: '北局—大成坊', until: '大成坊', left: ['store'], right: ['shop', 'arcade'] },
+      // 乾泰祥 under its pent roof; arcades on square white columns and the McDonald's block opposite.
+      { name: '大成坊—西脚门', until: '西脚门', left: ['arcade', 'store'], right: ['arcade', 'shop'] },
+      // 玄妙观's forecourt on the north; 三万昌茶馆's red lattice and the old brands on the south.
+      { name: '玄妙观', until: '东脚门', left: [], right: ['loft', 'arcade'] },
+      // Two-storey white 苏式 rows with lattice balconies over arcades (森马, 以纯).
+      { name: '东脚门—洙泗巷', until: '洙泗巷', left: ['arcade', 'loft'], right: ['arcade', 'shop'] },
+      // 民国 fronts with balustrades (真维斯), 仿古 restaurants hung with lanterns, 观前街1号 by the bridge.
+      { name: '洙泗巷—醋坊桥', left: ['minguo', 'loft', 'shop'], right: ['loft', 'minguo'] },
+    ],
+  },
+  // 太监弄, the food street south of 观前街, from 邵磨针巷 east to 宫巷 (百度全景 2014, 2016): 人民商场
+  // along the south side of its west end, then two- and three-storey 仿古 restaurants (松鹤楼, 得月楼,
+  // 王四酒家) with timber balconies and hanging signs. Left is the north side.
+  太监弄: {
+    from: '西',
+    walk: true,
+    sections: [
+      { name: '人民商场', until: '北局一弄', left: ['shop'], right: [] },
+      { name: '美食街', left: ['loft'], right: ['loft'] },
+    ],
+  },
 };
 
 /**
@@ -128,6 +169,11 @@ export const PROFILES = {
  * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
  * and six-storey blocks of the 1990s with shops under them; 'suzhou' white two- and
  * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey 仿古 rows.
+ * The pedestrian streets' kinds (观前街): 'store' the department and brand stores, 'shop' the
+ * three- and four-storey shops with big boards, 'arcade' two-storey white 苏式 rows under grey
+ * tiles with a pent roof over the shopfronts, 'loft' their 仿古 cousins with timber balconies
+ * (teahouses, restaurants), 'minguo' the whitewashed fronts of the 1930s, flat-roofed.
+ * Along a pedestrian street every shop is open: no roller-shuttered fronts (`op`).
  */
 export const FRONTAGE = {
   mall: { style: 'commercial', storeys: [5, 7], width: [26, 46], depth: [18, 30], level: 4.2 },
@@ -139,6 +185,11 @@ export const FRONTAGE = {
   ganjiang: { style: 'modern', storeys: [4, 6], width: [20, 40], depth: [11, 15], level: 3.0, roof: true, hip: true, white: true },
   // 乐乡饭店 at 乐桥: cream walls, seven storeys of brown timber balconies, a grey hipped roof.
   lexiang: { style: 'traditional', storeys: [7, 7], width: [44, 70], depth: [15, 18], level: 3.2, roof: true, hip: true, timber: true, least: 28 },
+  store: { style: 'commercial', storeys: [4, 5], width: [16, 28], depth: [12, 18], level: 4.0 },
+  shop: { style: 'commercial', storeys: [3, 4], width: [9, 16], depth: [9, 13], level: 3.8 },
+  arcade: { style: 'traditional', storeys: [2, 2], width: [10, 18], depth: [8, 11], level: 3.4, roof: true, white: true },
+  loft: { style: 'traditional', storeys: [2, 3], width: [9, 16], depth: [9, 12], level: 3.4, roof: true, timber: true },
+  minguo: { style: 'modern', storeys: [3, 3], width: [10, 16], depth: [10, 13], level: 3.6, white: true },
 };
 
 /** Widest carriageway (motor lanes, belt and non-motor lane) of a profiled street's sections. */
@@ -154,8 +205,8 @@ const FRONTAGE_GAP = 1.2;
  * direction (oriented so the street runs from its `from` end), with the cross
  * streets located along it. Returns null when the street isn't there.
  */
-export function streetAxis(roads, names, name, from) {
-  const own = roads.filter((r) => names[r.n] === name && r.k <= 1);
+export function streetAxis(roads, names, name, from, walk = false) {
+  const own = roads.filter((r) => names[r.n] === name && (walk ? r.k === 3 : r.k <= 1));
   if (!own.length) return null;
   let mx = 0, my = 0, n = 0;
   for (const r of own) for (let i = 0; i < r.p.length; i += 2) { mx += r.p[i]; my += r.p[i + 1]; n++; }
@@ -178,7 +229,7 @@ export function streetAxis(roads, names, name, from) {
   const hits = new Map();
   for (const r of roads) {
     const nm = names[r.n];
-    if (!nm || nm === name || r.k > 2) continue;
+    if (!nm || nm === name || r.k > (walk ? 3 : 2)) continue;
     for (let i = 0; i < r.p.length; i += 2) {
       if (!near(r.p[i], r.p[i + 1], 20)) continue;
       if (!hits.has(nm)) hits.set(nm, []);
@@ -208,7 +259,7 @@ function sectionEnd(axis, until) {
 export function locateProfiles(roads, names, log = () => {}) {
   const out = [];
   for (const [name, prof] of Object.entries(PROFILES)) {
-    const axis = streetAxis(roads, names, name, prof.from);
+    const axis = streetAxis(roads, names, name, prof.from, prof.walk);
     if (!axis) continue;
     const ends = prof.sections.map((s) => sectionEnd(axis, s.until));
     const missing = prof.sections.filter((_, i) => Number.isNaN(ends[i])).map((s) => s.name);
@@ -285,7 +336,7 @@ export function applyRoadProfiles(roads, located) {
   /** Carriageways whose pavements get no street trees or lamps (the belts have them, or there are none). */
   const bare = new Set();
   for (const L of located) {
-    if (L.prof.layout === false) continue;
+    if (L.prof.layout === false || L.prof.walk) continue;
     splitAtSections(roads, L);
     let n = 0;
     for (const r of L.axis.own) {
@@ -336,6 +387,8 @@ function slipRoads(roads, names, L) {
 
 /** Pavement in front of the frontage on a main road (as src/world/pavements.ts draws it), and a little more. */
 const SETBACK = 3.7;
+/** Shopfronts along a pedestrian street stand just off its edge (roadStandard.mjs frontOf: 0.3 m). */
+const WALK_SETBACK = 0.3;
 /** Wall colours along a frontage: 0 the ochre red of 文庙, 1 the yellow of a Buddhist temple. */
 export const WALL_COLOR = { ochre: 0, yellow: 1 };
 /** Storey heights are the kind's `level`; flat roofs get a parapet, and malls are capped at the old town's 24 m. */
@@ -374,13 +427,24 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
       const lo = i > 0 ? L.ends[i - 1] : Math.min(...span), hi = Number.isFinite(L.ends[i]) ? L.ends[i] : Math.max(...span);
       for (const g of sec.gates ?? []) gateAt.push({ g, along: lo + (hi - lo) * g.at, done: false });
     });
-    const free = L.prof.layout === false;
+    const free = L.prof.layout === false, walk = L.prof.walk === true;
+    // Each run of frontage: a way and its points in order, the frontage on their right. A carriageway
+    // has its kerb side on the right of travel; a pedestrian street has frontage both sides.
+    const runs = [];
     for (const r of [...L.axis.own, ...(free ? slipRoads(roads, names, L) : [])]) {
-      if (!roads.includes(r) || (!r.m && !free) || !r.o || r.b || r.u || r.p.length < 4) continue;
-      // Points in travel order; the frontage is on the right, the kerb side.
+      if (!roads.includes(r) || r.b || r.u || r.p.length < 4) continue;
       const pts = [];
       for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i], r.p[i + 1]]);
+      if (walk) {
+        if (r.o) continue;
+        runs.push({ r, pts }, { r, pts: pts.slice().reverse() });
+        continue;
+      }
+      if ((!r.m && !free) || !r.o) continue;
       if (r.o < 0) pts.reverse();
+      runs.push({ r, pts });
+    }
+    for (const { r, pts } of runs) {
       const cum = [0];
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const total = cum[cum.length - 1];
@@ -396,10 +460,11 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         const others = (users.get(`${q[0]},${q[1]}`) ?? []).filter((o) => o !== r && names[o.n] !== L.name);
         if (!others.length) return;
         // A lane or footpath only needs its own width (and a step); a street its pavements round the corner too.
-        const reach = Math.max(...others.map((o) => o.w / 2 + (o.k <= 1 || o.w >= 7 ? SETBACK + 1.5 : 1.2)));
+        // (Along a pedestrian street the lanes crossing it are paved to their walls too: their own width and a step.)
+        const reach = Math.max(...others.map((o) => o.w / 2 + (o.k <= 1 || (o.w >= 7 && !walk) ? SETBACK + 1.5 : walk ? 0.6 : 1.2)));
         clear.push([cum[i] - reach, cum[i] + reach]);
       });
-      const off = r.w / 2 + SETBACK;
+      const off = r.w / 2 + (walk ? WALK_SETBACK : SETBACK);
       // A gate on this side: its stretch of frontage is kept for it.
       for (const G of gateAt) {
         if (G.done) continue;
@@ -508,6 +573,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         const b = { p, h: r1(h), s: style };
         if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), K.hip ? 1 : 0];
         if (K.white) b.wt = 1;
+        if (walk) b.op = 1;
         if (K.timber) b.tm = 1;
         buildings.push(b);
         occ.fill([placed.ring], 1, 0.3);

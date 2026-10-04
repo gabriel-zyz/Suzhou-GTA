@@ -22,6 +22,8 @@ const COLOR = {
   tank: new THREE.Color('#d9dcdf'),
   coping: new THREE.Color('#3f4349'),
   ridge: new THREE.Color('#2c2f34'),
+  /** The swept-up corners of a temple's eaves, in the grey of the tiles. */
+  tile: new THREE.Color('#62666c'),
   pagodaBody: new THREE.Color('#d2c2a2'),
   pagodaEave: new THREE.Color('#3b3632'),
   pagodaBase: new THREE.Color('#8f8a80'),
@@ -223,11 +225,29 @@ function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number): void 
 }
 
 /** A swept-up eave corner (飞檐): a dark horn rising out from the corner at (u, v, y), signs su/sv pointing outward. */
-function addFlick(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, u: number, v: number, su: number, sv: number, y: number, size: number): void {
-  const tip = P(su * (u + 0.55 * size), sv * (v + 0.45 * size), y + 0.75 * size);
-  const a = P(su * u, sv * v, y), b = P(su * (u - 0.7 * size), sv * v, y + 0.04), c = P(su * u, sv * (v - 0.7 * size), y + 0.04);
-  builder.tri(a, b, tip, COLOR.ridge, UP);
-  builder.tri(a, c, tip, COLOR.ridge, UP);
+/**
+ * A swept-up eave corner (起翘): a dark tip on a garden hall; on a temple (`temple`) a broad
+ * sheet of grey tiles curving up and out, with the hip's dark edge along it.
+ */
+export function addFlick(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, u: number, v: number, su: number, sv: number, y: number, size: number, temple = false): void {
+  if (!temple) {
+    const tip = P(su * (u + 0.55 * size), sv * (v + 0.45 * size), y + 0.75 * size);
+    const a = P(su * u, sv * v, y), b = P(su * (u - 0.7 * size), sv * v, y + 0.04), c = P(su * u, sv * (v - 0.7 * size), y + 0.04);
+    builder.tri(a, b, tip, COLOR.ridge, UP);
+    builder.tri(a, c, tip, COLOR.ridge, UP);
+    return;
+  }
+  // The two eave lines curve up over the last 1.6 sizes to a tip that lifts and reaches out past the
+  // corner; the sheet closes back onto the roof a little way in. Seen from above and from the street.
+  const at = (du: number, dv: number, dy: number) => P(su * (u + du * size), sv * (v + dv * size), y + dy * size);
+  const b0 = at(-1.6, 0, 0.02), b1 = at(-0.6, 0.05, 0.16), c0 = at(0, -1.6, 0.02), c1 = at(0.05, -0.6, 0.16);
+  const tip = at(0.5, 0.5, 0.85), inner = at(-0.7, -0.7, 0.4);
+  const DOWN = UP.clone().negate();
+  for (const [p, q, r] of [[b0, b1, inner], [b1, tip, inner], [tip, c1, inner], [c1, c0, inner]]) {
+    builder.tri(p, q, r, COLOR.tile, UP);
+    builder.tri(p, q, r, COLOR.soffit, DOWN);
+  }
+  addHipLine(builder, inner, tip, 0.12);
 }
 
 /** Thin dark ridge (戗脊) from a to b, raised a little off the slope. */
@@ -241,7 +261,8 @@ function addHipLine(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, w 
 /**
  * Pitched roof over the building's oriented bounding box: gable (硬山), hip
  * (庑殿), double-eaved hip (重檐) with a skirt roof round the walls lower down,
- * or hip-and-gable (歇山) with its corners swept up, as on the garden halls.
+ * hip-and-gable (歇山) with its corners swept up, as on the garden halls, or
+ * double-eaved hip-and-gable (重檐歇山), as on 玄妙观's gate hall and 三清殿.
  */
 /**
  * Top edge of a parapet gable as (v, y) points from one side to the other, starting and ending at
@@ -282,6 +303,8 @@ export interface RoofStyle {
   pitch?: number;
   /** A plain ridge, without the old houses' swept-up ends (the walk-ups' added roofs). */
   plainRidge?: boolean;
+  /** A temple's hip-and-gable roof: its corners swept up high in grey tiles (玄妙观's gate hall). */
+  temple?: boolean;
 }
 
 export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
@@ -291,7 +314,8 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   const overhang = hipLike ? 0.9 : 0.5;
   // Behind parapet gables the roof stops at the wall; the eaves still overhang front and back.
   const L = hl + (parapet ? 0 : overhang), W = hw + overhang;
-  const rise = hipLike ? Math.min(hw * 0.62, 7) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
+  // (A temple's hip-and-gable roof is steeper than a garden hall's.)
+  const rise = hipLike ? Math.min(hw * (style.temple ? 0.95 : 0.62), 7) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
   const slope = rise / W;
   // Eaves drop below the wall top so the slope meets the walls exactly.
   const eaveY = base - slope * overhang;
@@ -345,8 +369,10 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     addRidge(builder, P, hl - 0.25, ridgeY - 0.05, axisV);
     return;
   }
-  if (kind === RoofKind.HipGable) {
+  if (kind === RoofKind.HipGable || kind === RoofKind.DoubleHipGable) {
     // The hips stop halfway up at a vertical gable (山花) set back from the ends.
+    // (A temple's corners, 玄妙观's, sweep up much higher than a garden hall's.)
+    const temple = kind === RoofKind.DoubleHipGable || style.temple === true, flick = style.temple ? 2.1 : temple ? 1.6 : 1.1;
     // `half`: how far the gable stands in from the end, which is also how far up the slope the hips reach.
     const gx = Math.max(L - W * 0.5, L * 0.35), half = L - gx, midY = eaveY + (rise * half) / W;
     for (const sv of [1, -1]) {
@@ -365,10 +391,12 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
         { kind: Facade.TradSide, seed, uv: [[0, midY], [(2 * (W - half)) / gBay, midY], [(W - half) / gBay, ridgeY]] });
       for (const sv of [1, -1]) {
         addHipLine(builder, P(su * L, sv * W, eaveY), P(su * gx, sv * (W - half), midY));
-        addFlick(builder, P, L, W, su, sv, eaveY, 1.1);
+        addFlick(builder, P, L, W, su, sv, eaveY, flick, temple);
       }
     }
     addRidge(builder, P, gx + 0.15, ridgeY - 0.05, axisV);
+    // 重檐歇山: a skirt of eaves round the walls lower down, high enough to hang the lanterns and the plaque under.
+    if (kind === RoofKind.DoubleHipGable) addSkirt(builder, P, hl, hw, base * 0.62, 1.0, tint, axisU, upV, downV, bay, 1.3, true);
     return;
   }
   const r = Math.max(L - W, 0);
@@ -385,17 +413,25 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     addHipLine(builder, P(su * L, sv * W, eaveY), P(su * r, 0, ridgeY));
     addFlick(builder, P, L, W, su, sv, eaveY, 1.3);
   }
-  const ys = base * 0.55, out = 1.8, drop = 1.1;
-  const sk = (u: number, v: number, y: number) => P(u, v, y);
+  addSkirt(builder, P, hl, hw, base * 0.55, 1.1, tint, axisU, upV, downV, bay, 1.1);
+}
+
+/** The lower roof of a double-eaved hall (重檐): a band of eaves round the walls at height ys, dropping `drop` over 1.8 m. */
+export function addSkirt(
+  builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, hl: number, hw: number, ys: number, drop: number, tint: THREE.Color,
+  axisU: THREE.Vector3, upV: THREE.Vector3, downV: THREE.Vector3, bay: number, flick: number, temple = false,
+): void {
+  const out = 1.8;
   const skUv: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const roof = (uv: [number, number][]): Surface => ({ kind: Facade.Roof, seed: 3, uv });
   for (const sv of [1, -1]) {
-    builder.quad(sk(-hl - out, sv * (hw + out), ys - drop), sk(hl + out, sv * (hw + out), ys - drop), sk(hl, sv * hw, ys), sk(-hl, sv * hw, ys), tint, sv > 0 ? upV : downV,
+    builder.quad(P(-hl - out, sv * (hw + out), ys - drop), P(hl + out, sv * (hw + out), ys - drop), P(hl, sv * hw, ys), P(-hl, sv * hw, ys), tint, sv > 0 ? upV : downV,
       roof(skUv.map(([a, b]) => [a * (2 * (hl + out)) / bay, b * Math.hypot(out, drop)] as [number, number])));
   }
   for (const su of [1, -1]) {
-    builder.quad(sk(su * (hl + out), -hw - out, ys - drop), sk(su * (hl + out), hw + out, ys - drop), sk(su * hl, hw, ys), sk(su * hl, -hw, ys), tint, (su > 0 ? axisU : axisU.clone().negate()).add(UP),
+    builder.quad(P(su * (hl + out), -hw - out, ys - drop), P(su * (hl + out), hw + out, ys - drop), P(su * hl, hw, ys), P(su * hl, -hw, ys), tint, (su > 0 ? axisU : axisU.clone().negate()).add(UP),
       roof(skUv.map(([a, b]) => [a * (2 * (hw + out)) / bay, b * Math.hypot(out, drop)] as [number, number])));
-    for (const sv of [1, -1]) addFlick(builder, P, hl + out, hw + out, su, sv, ys - drop, 1.1);
+    for (const sv of [1, -1]) addFlick(builder, P, hl + out, hw + out, su, sv, ys - drop, flick, temple);
   }
 }
 
@@ -875,7 +911,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const timber = traditional && (b.tm === 1 || rand(index, 1) < 0.4);
   const brick = traditional && rand(index, 2) < 0.22;
   const newFlats = modern && rand(index, 3) < 0.45;
-  const shutters = modern && rand(index, 4) < 0.5;
+  // (Not on the pedestrian streets, where every shop is open: b.op.)
+  const shutters = modern && !b.op && rand(index, 4) < 0.5;
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
     const kind = wallKind(b.s, front, len > longest * 0.6);

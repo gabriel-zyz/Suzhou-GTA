@@ -12,7 +12,7 @@ export type Front = (typeof Front)[keyof typeof Front];
 
 /** Gable (硬山), hip (庑殿), double-eaved hip (重檐, the great halls) and hip-and-gable with upswept corners (歇山, garden halls). */
 /** Gate: Suzhou Museum's entrance gatehouse; its front (the street side) is the box's -v side. */
-export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3, Gate: 4 } as const;
+export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3, Gate: 4, DoubleHipGable: 5 } as const;
 export type RoofKind = (typeof RoofKind)[keyof typeof RoofKind];
 
 export const RoadClass = { Major: 0, Medium: 1, Minor: 2, Pedestrian: 3, Footway: 4 } as const;
@@ -61,6 +61,8 @@ export interface BuildingData extends PolygonData {
   wt?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */
   tm?: 1;
+  /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */
+  op?: 1;
 }
 
 export interface RoadData {
@@ -187,7 +189,8 @@ export interface WorldData {
    */
   infill: number[];
   roads: RoadData[];
-  plazas: PolygonData[];
+  /** Open paved places; `pv`: paved in the pedestrian streets' granite tiles (玄妙观's forecourt and court, 北局). */
+  plazas: (PolygonData & { pv?: 1 })[];
   water: { polys: PolygonData[]; lines: WaterLineData[] };
   green: GreenData[];
   pois: PoiData[];
@@ -252,15 +255,26 @@ export interface WorldData {
   campusGates?: number[];
   /** Bridges over the moat (the compact map's edge). */
   moatBridges?: MoatBridgeData[];
+  /**
+   * Archways, 5 numbers each: [x, y, angle of the span, span, kind]; kind 0 a stone memorial archway
+   * (牌坊) across a street, 1 a yellow temple gate across a lane (玄妙观's 西脚门 and 东脚门).
+   */
+  archways?: number[];
+  /**
+   * Temple gate halls (玄妙观's 山门), 6 numbers each: [x, y, angle along the front, half length,
+   * half depth, nameIndex]; the front (the street) on the right of the angle.
+   */
+  templeHalls?: number[];
 }
 
 /**
  * Tree and plant kinds in WorldData.trees, mirrored in scripts/lib/streetscape.mjs:
  * camphor (香樟), plane tree (悬铃木), weeping willow (垂柳), osmanthus (桂花),
- * pine, bamboo, maple, ginkgo, a shrub, a potted plant; and plane trees and camphors
- * along the streets with their trunks whitewashed (刷白) to a man's height.
+ * pine, bamboo, maple, ginkgo, a shrub, a potted plant; plane trees and camphors
+ * along the streets with their trunks whitewashed (刷白) to a man's height; and the big
+ * round planters down 观前街, a young tree in a tub.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;
