@@ -1,13 +1,19 @@
-// Dual carriageways drawn too close together. OSM maps a divided road as two
-// one-way ways, but its centre lines are often only 5-8 m apart while the
-// widths we give each way (from the lane count) add up to more, so the two
-// ribbons overlap and traffic in opposite directions ends up sharing a lane.
-// The compact map's warp squeezes some pairs closer still. This pushes each
-// such pair apart, to the right of its own direction of travel (China drives
-// on the right), until the carriageways meet with a narrow median between
-// them. Vertices are moved by their coordinates, so streets that join a
-// carriageway at a shared vertex come along and the network stays connected;
-// the shift tapers off toward the points where the pair merges into one way.
+// Dual carriageways, laid out straight and side by side. OSM maps a divided
+// road as two one-way ways, but its centre lines are often only 5-8 m apart
+// while the widths we give each way (from the lane count, or a street profile)
+// add up to more, so the two ribbons overlap and traffic in opposite directions
+// ends up sharing a lane; elsewhere the pair is a little too far apart, and
+// both lines carry small kinks from the map and from the compact map's warp.
+// So each pair is rebuilt about the middle of its median: that line is evened
+// out along the road (kinks and wiggles ironed flat, real bends kept), and each
+// carriageway is set off it to the right of its own direction of travel (China
+// drives on the right) by half its width and half the median, so the two meet
+// edge to edge with the median between; a pair already further apart than
+// that stays as far apart, only straightened, and one well apart (a river, a
+// verge or a slip road between) keeps its place. Vertices are moved by their
+// coordinates, so streets that join a carriageway at a shared vertex come along
+// and the network stays connected. Toward a point where the pair merges into
+// one way it closes up on easy curves; past the end of a pair the move fades out.
 
 import { BoxGrid, r1 } from './geometry.mjs';
 
@@ -15,40 +21,67 @@ import { BoxGrid, r1 } from './geometry.mjs';
 const MEDIAN = 0.8;
 /** Gap between carriageways divided by a railing on the centre line or by paint alone. */
 const NARROW_MEDIAN = 0.3;
-/** Distance along a carriageway over which a shift fades in and out. */
-const TAPER = 25;
-/** Long segments get extra vertices this far apart, so a shift can vary along them. */
+/** Gap between carriageways divided by flower boxes on the centre line (道前街): a box is 0.7 m deep. Mirrored in src/world/surfaceLevels.ts PLANTER_GAP. */
+const PLANTER_MEDIAN = 1.0;
+/** Long segments get extra vertices this far apart, so a move can vary along them. */
 const STEP = 8;
-/** Largest shift (m) applied to one carriageway. */
-const MAX_SHIFT = 6;
+/** Farthest apart (centre to centre) two carriageways are looked at as a pair. */
+const SEARCH = 40;
+/** Half the stretch over which a pair's middle line is evened out: kinks and wiggles shorter than about this go, longer bends stay. */
+const REACH = 60;
+/** Half the stretch over which the share of the move a vertex makes is evened out, where a pair starts keeping its place. */
+const CONTROL_REACH = 15;
+/** Half the stretch over which the room between two carriageways is evened out, where it is wider than their median. */
+const OPEN_REACH = 30;
+/** A pair further apart than it needs to be by more than SLACK keeps its place; the straightening fades out over the next SLACK_FADE. */
+const SLACK = 2.5, SLACK_FADE = 2;
+/** Distance along a carriageway over which the move fades out past the end of a pair. */
+const TAPER = 30;
+/** Distance over which a pair closes up toward a merge, where it becomes one way at a junction. */
+const MERGE_TAPER = 30;
+/** Largest move (m) of any vertex. */
+const MAX_MOVE = 8;
 
 const vkey = (x, y) => `${x},${y}`;
+const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+/** Room (edge to edge) left between two carriageways by what divides them (`m`). */
+const medianOf = (a, b) => (a.m === 3 || b.m === 3 ? PLANTER_MEDIAN : a.m && b.m ? NARROW_MEDIAN : MEDIAN);
 
 /**
- * Moves the carriageways of `roads` (in place) so no two one-way ways of the
- * same road running in opposite directions overlap. Returns stats.
+ * Lays out the divided roads of `roads` (in place): each pair of same-named
+ * one-way ways running side by side in opposite directions ends up straight
+ * and parallel, its carriageways edge to edge with their median between.
+ * Returns stats.
  */
-export function separateCarriageways(roads, { maxClass = 1, passes = 3 } = {}) {
-  const ways = roads.filter((r) => r.o && r.k <= maxClass && r.p.length >= 4);
-  // Extra vertices let the shift vary along long segments; the original ones are remembered.
+export function separateCarriageways(roads, { maxClass = 1 } = {}) {
+  const ways = roads.filter((r) => r.o && r.k <= maxClass && r.n >= 0 && r.p.length >= 4);
+  // Extra vertices let the move vary along long segments; the original ones are remembered.
   const original = new Map();
   for (const r of ways) {
     const { p, orig } = densify(r.p);
     r.p = p;
     original.set(r, orig);
   }
-  const total = { vertices: 0, maxShift: 0 };
-  for (let pass = 0; pass < passes; pass++) {
-    const { vertices, maxShift } = separateOnce(roads, ways);
-    total.vertices = Math.max(total.vertices, vertices);
-    total.maxShift += maxShift;
-    if (!vertices) break;
+  const chains = chainsOf(ways);
+  const samples = pairUp(ways, chains);
+  evenOut(samples);
+  const moves = movesAlong(chains, samples);
+  // Apply by coordinate to every road, so joining streets stay attached.
+  let maxMove = 0;
+  for (const m of moves.values()) maxMove = Math.max(maxMove, Math.hypot(m[0], m[1]));
+  for (const r of roads) {
+    for (let j = 0; j < r.p.length; j += 2) {
+      const m = moves.get(vkey(r.p[j], r.p[j + 1]));
+      if (!m) continue;
+      r.p[j] = r1(r.p[j] + m[0]);
+      r.p[j + 1] = r1(r.p[j + 1] + m[1]);
+    }
   }
-  // Drop the added vertices again wherever they still lie on a straight line (the shifted stretches),
+  // Drop the added vertices again wherever they lie on a straight line,
   // so streets keep long straight segments for whatever is laid out along them later.
   for (const r of ways) r.p = simplify(r.p, original.get(r));
-  total.maxShift = Math.round(total.maxShift * 10) / 10;
-  return total;
+  return { paired: samples.length, moved: moves.size, maxMove: Math.round(maxMove * 10) / 10 };
 }
 
 /** Over this distance from a divided street's ends its two carriageways close up into the one way the map has there. */
@@ -227,101 +260,323 @@ function simplify(p, orig) {
   return out;
 }
 
-function separateOnce(roads, ways) {
-  // Direction of travel of a way's segment j (unit), and its right-hand normal.
-  const travel = (r, j) => {
-    const dx = r.p[j + 2] - r.p[j], dy = r.p[j + 3] - r.p[j + 1];
-    const L = Math.hypot(dx, dy) || 1;
-    return [(dx / L) * r.o, (dy / L) * r.o];
+/**
+ * The one-way ways linked into chains in travel order: each way runs on into the way of the
+ * same street that starts where it ends, the straightest one. A chain is a list of vertices
+ * { x, y, at: [[way, j]], t, merge } (j: index into way.p; a junction between two ways is one
+ * vertex; t: direction of travel there; merge: where the pair closes up into one way).
+ */
+function chainsOf(ways) {
+  const travel = (r) => {
+    const out = [];
+    for (let j = 0; j < r.p.length; j += 2) out.push(r.o > 0 ? j : r.p.length - 2 - j);
+    return out;
   };
-  const grid = new BoxGrid(30);
-  ways.forEach((r) => {
-    for (let j = 0; j + 3 < r.p.length; j += 2) {
-      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-      grid.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { r, j });
-    }
-  });
-  // Vertices shared by two ways of a pair: where the carriageways split or merge. Those stay put.
-  const owners = new Map();
-  for (const r of ways) for (let j = 0; j < r.p.length; j += 2) {
-    const k = vkey(r.p[j], r.p[j + 1]);
-    if (!owners.has(k)) owners.set(k, []);
-    owners.get(k).push(r);
-  }
-  const counterpart = (a, b) => a !== b && a.n === b.n && a.n >= 0;
-  const merges = new Set();
-  for (const [k, list] of owners) if (list.some((a) => list.some((b) => counterpart(a, b)))) merges.add(k);
-
-  // Required shift at each vertex of each way: [dx, dy] along its right normal.
-  const need = new Map();
+  const order = new Map(ways.map((r) => [r, travel(r)]));
+  const starts = new Map();
   for (const r of ways) {
-    const n = r.p.length / 2;
-    const shifts = [];
-    for (let i = 0; i < n; i++) {
-      const x = r.p[i * 2], y = r.p[i * 2 + 1];
-      if (merges.has(vkey(x, y))) { shifts.push(0); continue; }
-      // Travel direction at the vertex: the mean of the segments either side.
-      const t0 = travel(r, Math.max(0, i - 1) * 2), t1 = travel(r, Math.min(n - 2, i) * 2);
-      let tx = t0[0] + t1[0], ty = t0[1] + t1[1];
-      const tl = Math.hypot(tx, ty) || 1;
-      tx /= tl; ty /= tl;
-      const nx = ty, ny = -tx;
-      let push = 0;
-      for (const { r: o, j } of grid.near(x, y, 16)) {
-        if (!counterpart(r, o)) continue;
-        const [ox, oy] = travel(o, j);
-        if (ox * tx + oy * ty > -0.85) continue;
-        // Only where the vertex lies square across from the other way's segment.
-        const sx = o.p[j + 2] - o.p[j], sy = o.p[j + 3] - o.p[j + 1];
-        const len2 = sx * sx + sy * sy;
-        const u = len2 ? ((x - o.p[j]) * sx + (y - o.p[j + 1]) * sy) / len2 : -1;
-        if (u < 0 || u > 1) continue;
-        const cx = o.p[j] + sx * u, cy = o.p[j + 1] + sy * u;
-        // Carriageways divided only by a railing or a painted line (m) meet almost edge to edge.
-        const want = (r.w + o.w) / 2 + (r.m && o.m ? NARROW_MEDIAN : MEDIAN);
-        if (Math.hypot(x - cx, y - cy) >= want) continue;
-        const lat = (x - cx) * nx + (y - cy) * ny;
-        push = Math.max(push, Math.min(MAX_SHIFT, (want - lat) / 2));
+    const j = order.get(r)[0], k = `${r.n}|${vkey(r.p[j], r.p[j + 1])}`;
+    if (!starts.has(k)) starts.set(k, []);
+    starts.get(k).push(r);
+  }
+  const heading = (r, a, b) => Math.atan2(r.p[b + 1] - r.p[a + 1], r.p[b] - r.p[a]);
+  const links = [];
+  for (const r of ways) {
+    const js = order.get(r), last = js[js.length - 1];
+    for (const c of starts.get(`${r.n}|${vkey(r.p[last], r.p[last + 1])}`) ?? []) {
+      if (c === r) continue;
+      const cs = order.get(c);
+      let turn = Math.abs(heading(c, cs[0], cs[1]) - heading(r, js[js.length - 2], last));
+      if (turn > Math.PI) turn = 2 * Math.PI - turn;
+      if (turn < Math.PI / 4) links.push([turn, r, c]);
+    }
+  }
+  links.sort((a, b) => a[0] - b[0]);
+  const next = new Map(), prev = new Map();
+  for (const [, r, c] of links) if (!next.has(r) && !prev.has(c)) { next.set(r, c); prev.set(c, r); }
+  const chains = [], seen = new Set();
+  const walk = (first) => {
+    const verts = [];
+    for (let r = first; r && !seen.has(r); r = next.get(r)) {
+      seen.add(r);
+      order.get(r).forEach((j, i) => {
+        if (i === 0 && verts.length) verts[verts.length - 1].at.push([r, j]);
+        else verts.push({ x: r.p[j], y: r.p[j + 1], at: [[r, j]] });
+      });
+    }
+    if (verts.length >= 2) chains.push(verts);
+  };
+  for (const r of ways) if (!prev.has(r)) walk(r);
+  for (const r of ways) if (!seen.has(r)) walk(r);
+  // Each vertex's direction of travel (unit), from its neighbours along the chain.
+  for (const verts of chains) {
+    verts.forEach((v, i) => {
+      let tx = 0, ty = 0;
+      for (const u of [verts[i - 1], verts[i + 1]]) {
+        if (!u) continue;
+        const sg = u === verts[i - 1] ? -1 : 1, dx = (u.x - v.x) * sg, dy = (u.y - v.y) * sg, L = Math.hypot(dx, dy);
+        if (L > 1e-6) { tx += dx / L; ty += dy / L; }
       }
-      shifts.push(push);
-    }
-    need.set(r, shifts);
+      const L = Math.hypot(tx, ty) || 1;
+      v.t = [tx / L, ty / L];
+    });
   }
+  // Where a pair merges into one way: a vertex where the street's two directions of travel meet.
+  // It stays put, and the pair closes up toward it.
+  const at = new Map();
+  for (const verts of chains) for (const v of verts) {
+    const k = `${v.at[0][0].n}|${vkey(v.x, v.y)}`;
+    if (!at.has(k)) at.set(k, []);
+    at.get(k).push(v);
+  }
+  for (const list of at.values()) {
+    const merge = list.some((a) => list.some((b) => a.t[0] * b.t[0] + a.t[1] * b.t[1] < -0.5));
+    for (const v of list) v.merge = merge;
+  }
+  return chains;
+}
 
-  // Spread each shift along the way so it fades in and out, and fade it out toward merge points.
-  const moves = new Map();
-  let moved = 0, maxShift = 0;
-  for (const r of ways) {
-    const shifts = need.get(r);
-    if (!shifts.some((s) => s > 0.05)) continue;
-    const n = r.p.length / 2;
-    const cum = [0];
-    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(r.p[i * 2] - r.p[i * 2 - 2], r.p[i * 2 + 1] - r.p[i * 2 - 1]));
-    const mergeAt = [];
-    for (let i = 0; i < n; i++) if (merges.has(vkey(r.p[i * 2], r.p[i * 2 + 1]))) mergeAt.push(cum[i]);
+/**
+ * Finds, for every chain vertex, the opposite carriageway of the same street alongside to its
+ * left, and the vertex's place on the middle line of their median. Returns the samples
+ * { v, pair (the two chains), d (centre to centre), want (the least d can be), w (the
+ * carriageway's width), gap (the median it needs), open (the room between the two now, edge
+ * to edge), mx, my (the point on the middle line) }.
+ */
+function pairUp(ways, chains) {
+  const grid = new BoxGrid(30);
+  for (const r of ways) for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    grid.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { r, j });
+  }
+  const chainOf = new Map();
+  chains.forEach((verts, c) => { for (const v of verts) for (const [r] of v.at) chainOf.set(r, c); });
+  // The nearest stretch of the street's other ways running the opposite way, abreast of (x, y) and
+  // to the left of travel (t); `mine` are the ways (x, y) is on.
+  const opposite = (x, y, tx, ty, n, mine) => {
+    const lx = -ty, ly = tx;
+    let best = null;
+    for (const { r: o, j } of grid.near(x, y, SEARCH)) {
+      if (o.n !== n || mine.has(o)) continue;
+      let sx = o.p[j + 2] - o.p[j], sy = o.p[j + 3] - o.p[j + 1];
+      const L = Math.hypot(sx, sy);
+      if (L < 1e-6) continue;
+      sx /= L; sy /= L;
+      if ((sx * tx + sy * ty) * o.o > -0.85) continue;
+      // The nearest point of the segment, a little past its ends at most (vertices at junctions fall between two).
+      const a = (x - o.p[j]) * sx + (y - o.p[j + 1]) * sy;
+      if (a < -2 || a > L + 2) continue;
+      const c = Math.min(L, Math.max(0, a)), qx = o.p[j] + sx * c, qy = o.p[j + 1] + sy * c;
+      const along = (qx - x) * tx + (qy - y) * ty, lat = (qx - x) * lx + (qy - y) * ly;
+      const dist = Math.hypot(qx - x, qy - y);
+      if (Math.abs(along) > 3 || lat < -4 || dist > SEARCH) continue;
+      if (!best || dist < best.dist) best = { o, dist, lat, qx, qy, tx: sx * o.o, ty: sy * o.o };
+    }
+    return best;
+  };
+  const crosses = (ax, ay, bx, by, cx, cy, dx, dy) => {
+    const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+    if (Math.abs(d) < 1e-9) return false;
+    const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+    return t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6;
+  };
+  const samples = [];
+  for (const verts of chains) for (const v of verts) {
+    const mine = new Set(v.at.map(([r]) => r)), r = v.at[0][0];
+    const best = opposite(v.x, v.y, v.t[0], v.t[1], r.n, mine);
+    if (!best) continue;
+    // Only a pair that takes each other for the opposite carriageway (not a slip road of an
+    // interchange beside the main line), with no other way of the street running between.
+    const back = opposite(best.qx, best.qy, best.tx, best.ty, r.n, new Set([best.o]));
+    if (!back || chainOf.get(back.o) !== chainOf.get(r)) continue;
+    let between = false;
+    for (const { r: o, j } of grid.near((v.x + best.qx) / 2, (v.y + best.qy) / 2, best.dist / 2 + 1)) {
+      if (o.n !== r.n || mine.has(o) || o === best.o) continue;
+      if (crosses(v.x, v.y, best.qx, best.qy, o.p[j], o.p[j + 1], o.p[j + 2], o.p[j + 3])) { between = true; break; }
+    }
+    if (between) continue;
+    // A junction between a wide stretch and a narrow one is halfway between.
+    const w = v.at.reduce((t, [u]) => t + u.w, 0) / v.at.length, gap = medianOf(r, best.o);
+    // The middle of the median: halfway between the two carriageways' inner edges.
+    const lx = -v.t[1], ly = v.t[0], e = best.lat / 2 + (w - best.o.w) / 4;
+    const a = chainOf.get(r), b = chainOf.get(best.o);
+    samples.push({ v, pair: a < b ? `${a}|${b}` : `${b}|${a}`, d: best.lat, want: (w + best.o.w) / 2 + gap, w, gap, open: best.lat - (w + best.o.w) / 2, mx: v.x + lx * e, my: v.y + ly * e });
+  }
+  return samples;
+}
+
+/**
+ * Evens out each pair along the road: fits the middle line of its median through the samples
+ * nearby (a weighted local quadratic, so bends stay and short kinks go), and sets each
+ * carriageway off it by half its own width and half the median (or half the room there is
+ * between them, when that is more). Its inner edge, where the yellow line is painted, runs
+ * straight on where the carriageway changes width; the outer one steps. Sets on every sample
+ * the move `mv` [x, y] that puts its vertex in place.
+ */
+function evenOut(samples) {
+  const grid = new BoxGrid(40);
+  for (const s of samples) grid.add(s.mx, s.my, s.mx, s.my, s);
+  for (const s of samples) {
+    const ex = s.d - s.want;
+    s.c0 = 1 - smooth((ex - SLACK) / SLACK_FADE);
+  }
+  // The samples of the same pair of carriageways within `reach` along it, with their place in s's frame.
+  const around = (s, reach) => {
+    const [tx, ty] = s.v.t, out = [];
+    for (const u of grid.near(s.mx, s.my, reach)) {
+      if (u.pair !== s.pair) continue;
+      if (Math.abs(u.v.t[0] * tx + u.v.t[1] * ty) < 0.85) continue;
+      const a = (u.mx - s.mx) * tx + (u.my - s.my) * ty, b = -(u.mx - s.mx) * ty + (u.my - s.my) * tx;
+      if (Math.abs(a) > reach || Math.abs(b) > 2 + (a * a) / 200) continue;
+      out.push({ u, a, b });
+    }
+    return out;
+  };
+  // How much of the move each vertex makes, evened out along the road; and the room between
+  // the carriageways, evened out too: where it is wider than the median needs (trees or lamps
+  // stand in it) the pair stays that far apart, only straightened, never drawn together.
+  for (const s of samples) {
+    const near = around(s, CONTROL_REACH);
+    s.c = near.reduce((t, { u }) => t + u.c0, 0) / near.length;
+    let wt = 0, open = 0;
+    for (const { u, a } of around(s, OPEN_REACH)) {
+      const k = (1 - Math.abs(a / OPEN_REACH) ** 3) ** 3;
+      wt += k;
+      open += k * u.open;
+    }
+    s.off = (s.w + Math.max(s.gap, open / wt)) / 2;
+  }
+  for (const s of samples) {
+    const near = around(s, REACH);
+    // Weighted least squares b = c0 + c1 a (+ c2 a²); quadratic only where there are samples on both sides.
+    let wl = 0, wr = 0;
+    for (const n of near) {
+      n.w = (1 - Math.abs(n.a / REACH) ** 3) ** 3;
+      if (n.a < 0) wl += n.w; else wr += n.w;
+    }
+    const quad = Math.min(wl, wr) > 0.25 * (wl + wr);
+    const [c0, c1] = fit(near, quad ? 3 : 2);
+    // The point on the middle line and its direction, and the vertex set off it to the right.
+    const [tx, ty] = s.v.t;
+    const cx = s.mx - ty * c0, cy = s.my + tx * c0;
+    let ux = tx - ty * c1, uy = ty + tx * c1;
+    const L = Math.hypot(ux, uy);
+    ux /= L; uy /= L;
+    s.mid = [cx, cy];
+    s.right = [uy, -ux];
+    s.mv = placeAt(s, s.off);
+  }
+}
+
+/** The move that sets a sample's vertex `off` to the right of the middle line. */
+function placeAt(s, off) {
+  const px = s.mid[0] + s.right[0] * off, py = s.mid[1] + s.right[1] * off;
+  return [(px - s.v.x) * s.c, (py - s.v.y) * s.c];
+}
+
+/**
+ * Toward a merge, where the pair closes up: `share` of the sample's offset, or as far as its
+ * vertex is now if that is more (a pair that opens out quicker keeps its shape).
+ */
+function closingAt(s, share) {
+  const now = (s.v.x - s.mid[0]) * s.right[0] + (s.v.y - s.mid[1]) * s.right[1];
+  return placeAt(s, Math.min(s.off, Math.max(s.off * share, now)));
+}
+
+/** Weighted least squares of b on powers of a (n terms) over points { a, b, w }; [c0, c1] (zeros if it can't be fitted). */
+function fit(pts, n) {
+  const A = Array.from({ length: n }, () => new Array(n).fill(0)), y = new Array(n).fill(0);
+  for (const { a, b, w } of pts) {
+    const pw = [1, a, a * a];
     for (let i = 0; i < n; i++) {
-      let s = 0;
-      for (let k = 0; k < n; k++) if (shifts[k] > 0) s = Math.max(s, shifts[k] * Math.max(0, 1 - Math.abs(cum[k] - cum[i]) / TAPER));
-      for (const m of mergeAt) s *= Math.min(1, Math.abs(cum[i] - m) / TAPER);
-      if (s < 0.05) continue;
-      const t0 = travel(r, Math.max(0, i - 1) * 2), t1 = travel(r, Math.min(n - 2, i) * 2);
-      let tx = t0[0] + t1[0], ty = t0[1] + t1[1];
-      const tl = Math.hypot(tx, ty) || 1;
-      tx /= tl; ty /= tl;
-      const k = vkey(r.p[i * 2], r.p[i * 2 + 1]);
-      const prev = moves.get(k);
-      if (!prev || s > prev.s) moves.set(k, { s, dx: ty * s, dy: -tx * s });
+      y[i] += w * pw[i] * b;
+      for (let k = 0; k < n; k++) A[i][k] += w * pw[i] * pw[k];
     }
   }
-  // Apply by coordinate to every road, so joining streets stay attached.
-  for (const r of roads) {
-    for (let j = 0; j < r.p.length; j += 2) {
-      const m = moves.get(vkey(r.p[j], r.p[j + 1]));
-      if (!m) continue;
-      r.p[j] = r1(r.p[j] + m.dx);
-      r.p[j + 1] = r1(r.p[j + 1] + m.dy);
+  // Gaussian elimination with partial pivoting.
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+    if (Math.abs(A[p][i]) < 1e-9) return n > 2 ? fit(pts, n - 1) : n > 1 ? [fit(pts, 1)[0], 0] : [0, 0];
+    [A[i], A[p]] = [A[p], A[i]];
+    [y[i], y[p]] = [y[p], y[i]];
+    for (let k = i + 1; k < n; k++) {
+      const f = A[k][i] / A[i][i];
+      for (let m = i; m < n; m++) A[k][m] -= f * A[i][m];
+      y[k] -= f * y[i];
     }
   }
-  for (const m of moves.values()) { moved++; maxShift = Math.max(maxShift, m.s); }
-  return { vertices: moved, maxShift };
+  const c = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = y[i];
+    for (let k = i + 1; k < n; k++) s -= A[i][k] * c[k];
+    c[i] = s / A[i][i];
+  }
+  return [c[0], c[1] ?? 0];
+}
+
+/**
+ * The move of every vertex, by coordinate: the paired vertices' own, carried on past the
+ * ends of a pair and faded out over TAPER; toward a merge the pair's offset from its middle
+ * line closes to nothing over MERGE_TAPER, unless it is already closing quicker. A vertex two
+ * streets share (a junction of two divided roads) moves so as to suit both, each across its
+ * own way.
+ */
+function movesAlong(chains, samples) {
+  const own = new Map(samples.map((s) => [s.v, s]));
+  const asks = new Map();
+  for (const verts of chains) {
+    const n = verts.length, cum = [0];
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(verts[i].x - verts[i - 1].x, verts[i].y - verts[i - 1].y));
+    const merges = [];
+    verts.forEach((v, i) => { if (v.merge) merges.push(cum[i]); });
+    // The nearest paired vertex either way along the chain, short of a merge.
+    const back = new Array(n).fill(-1), fwd = new Array(n).fill(-1);
+    const source = (i) => own.has(verts[i]) && !verts[i].merge;
+    for (let i = 0, last = -1; i < n; i++) { if (verts[i].merge) last = -1; else if (source(i)) last = i; back[i] = last; }
+    for (let i = n - 1, last = -1; i >= 0; i--) { if (verts[i].merge) last = -1; else if (source(i)) last = i; fwd[i] = last; }
+    verts.forEach((v, i) => {
+      // Toward a merge the pair closes up: its carriageways draw in to the middle line on easy curves
+      // (never closer than they are).
+      let g = 1;
+      for (const m of merges) g = Math.min(g, smooth(Math.abs(cum[i] - m) / MERGE_TAPER));
+      let mv;
+      if (v.merge) mv = [0, 0];
+      else if (own.has(v)) mv = g < 1 ? closingAt(own.get(v), g) : own.get(v).mv;
+      else {
+        const j = [back[i], fwd[i]].filter((k) => k >= 0).sort((a, b) => Math.abs(cum[a] - cum[i]) - Math.abs(cum[b] - cum[i]))[0];
+        if (j === undefined) return;
+        const f = (1 - smooth(Math.abs(cum[j] - cum[i]) / TAPER)) * g, held = own.get(verts[j]).mv;
+        mv = [held[0] * f, held[1] * f];
+      }
+      const k = vkey(v.x, v.y);
+      if (!asks.has(k)) asks.set(k, []);
+      asks.get(k).push({ t: v.t, mv });
+    });
+  }
+  const moves = new Map();
+  for (const [k, list] of asks) {
+    let mx, my;
+    // One street (or one direction of it, met twice at a junction of its ways): its own move.
+    const t0 = list[0].t;
+    if (list.every((q) => Math.abs(q.t[0] * t0[0] + q.t[1] * t0[1]) > 0.97)) {
+      mx = list.reduce((s, q) => s + q.mv[0], 0) / list.length;
+      my = list.reduce((s, q) => s + q.mv[1], 0) / list.length;
+    } else {
+      // Streets crossing: least squares of each one's move across its own way.
+      let a = 1e-3, b = 0, c = 1e-3, rx = 0, ry = 0;
+      for (const { t, mv } of list) {
+        const nx = t[1], ny = -t[0], f = mv[0] * nx + mv[1] * ny;
+        a += nx * nx; b += nx * ny; c += ny * ny; rx += f * nx; ry += f * ny;
+      }
+      const det = a * c - b * b;
+      mx = (c * rx - b * ry) / det;
+      my = (a * ry - b * rx) / det;
+    }
+    const L = Math.hypot(mx, my);
+    if (L < 0.05) continue;
+    if (L > MAX_MOVE) { mx *= MAX_MOVE / L; my *= MAX_MOVE / L; }
+    moves.set(k, [mx, my]);
+  }
+  return moves;
 }

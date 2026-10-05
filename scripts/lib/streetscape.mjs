@@ -15,9 +15,10 @@ export const VEHICLE = { CAR: 0, EBIKE: 1, BIKE: 3 };
  * Tree and plant kinds, mirrored in src/world/props.ts. Trees are stored as
  * [x, y, scale, kind]: street trees are camphor (香樟) and plane trees (悬铃木),
  * willows (垂柳) line the canals, gardens add pines, maples, osmanthus and
- * bamboo; shrubs and potted plants are the small green at street level.
+ * bamboo; shrubs and potted plants are the small green at street level. 道前街's ginkgos
+ * are in their autumn gold (GINKGO_GOLD; _STREET with the trunk whitewashed, in the pavement).
  */
-export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9, PLANTER: 12 };
+export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9, PLANTER: 12, GINKGO_GOLD: 13, GINKGO_GOLD_STREET: 14 };
 export const TREE_STRIDE = 4;
 /** The plain signboard looks 0-9 (LEGACY_LOOKS in lib/shopAssign.mjs); the shops' own looks follow them in signLooks. */
 export const SIGN = { LACQUER: 0, WOOD: 1, RED: 2, WHITE: 3, BLUE: 4, GREEN: 5, DARK: 6, YELLOW: 7, STEEL: 8, RED_LETTERS: 9 };
@@ -287,16 +288,19 @@ export function buildStreetscape(buildings, ctx) {
   // grow on the canal banks).
   const std = (r) => r.s ?? (r.k <= 2 ? r.k : r.k === 3 ? 3 : -1);
   roads.forEach((r, idx) => {
-    const kind = streetTree(r, idx), s = std(r);
+    const kind = r.pt ?? streetTree(r, idx), s = std(r);
     if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
     else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
     else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     if (s === 0 || s === 1) {
+      // One side of the street; on a one-way carriageway the kerb side, right of travel (side 1 is left
+      // of the point order), not the median, which is the other carriageway's edge (凤凰街, 百度全景 2022).
+      const lampSide = r.o ? -r.o : 1;
       alongLine(r.p, r.w / 2 + 0.5, 30, 1, idx + 7777, (x, y, s, side, dx, dy) => {
-        if (side < 0 || !clearSpot(x, y)) return;
+        if (side !== lampSide || !clearSpot(x, y)) return;
         // Arm points back toward the carriageway.
-        lamps.push(r1(x), r1(y), Math.round(Math.atan2(-dx, dy) * 1000) / 1000);
+        lamps.push(r1(x), r1(y), Math.round(Math.atan2(-dx * side, dy * side) * 1000) / 1000);
       });
     }
   });

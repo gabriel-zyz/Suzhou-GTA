@@ -31,6 +31,8 @@ export const Leaf = {
   Lime: [2, 2], // 刷白 round the foot of a street tree
   Glaze: [3, 2], // blue glazed pot
   Tub: [0, 3], // 观前街's red planter tub with its pale band
+  GinkgoGold: [1, 3], // 道前街's ginkgos in late November
+  Litter: [2, 3], // fallen ginkgo leaves lying on the ground (leafLitter.ts)
   White: [3, 3], // plain: the vertex colour shows as it is
 } as const satisfies Record<string, readonly [number, number]>;
 export type LeafCell = (typeof Leaf)[keyof typeof Leaf];
@@ -124,6 +126,49 @@ function spray(g: Ctx, ox: number, oy: number, r: Rng, pal: string[], n: number,
       leafBlob(g, px, py, s, s * 0.5, r() * Math.PI * 2, col);
       if (lit > 0.7 && r() < 0.4) { g.fillStyle = 'rgba(255,255,230,0.35)'; g.fillRect(px - 1, py - 1, 2, 1); }
     }
+  }
+}
+
+/**
+ * Fallen ginkgo leaves (银杏落叶) strewn on the ground, seen from above: little fans on their
+ * stalks, gold with paler and browner ones among them, strewn evenly over a disc that thins to
+ * nothing only at its rim, so the cards laid over the paving (leafLitter.ts) blend into
+ * each other in drifts instead of showing squares. Each leaf gets a dark rim on its shaded side.
+ */
+function litter(g: Ctx, ox: number, oy: number, r: Rng): void {
+  const pal = ['#c4901c', '#d6a424', '#e3b52e', '#ecc23a', '#f2cf4c', '#f4da70', '#b07c22', '#97702e'];
+  for (let i = 0; i < 760; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 118;
+    if (r() > 1 - (d / 118) ** 4 * 0.95) continue;
+    const px = ox + 128 + Math.cos(a) * d, py = oy + 128 + Math.sin(a) * d;
+    const s = 7 + r() * 6, turn = r() * Math.PI * 2, open = 1.7 + r() * 0.6;
+    const col = pal[Math.floor(r() * pal.length)];
+    g.save();
+    g.translate(px, py);
+    g.rotate(turn);
+    // The stalk, then the fan: shaded rim first, the leaf over it a pixel up and left.
+    g.strokeStyle = 'rgba(120,88,30,1)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, s * 0.75);
+    g.stroke();
+    for (const [dx, dy, c] of [[0.8, 0.8, '#7a5a1c'], [0, 0, col]] as const) {
+      g.fillStyle = c;
+      g.beginPath();
+      g.moveTo(dx, dy);
+      g.arc(dx, dy, s, -Math.PI / 2 - open / 2, -Math.PI / 2 + open / 2);
+      g.closePath();
+      g.fill();
+    }
+    // The notch in the middle of the fan's edge, and a vein or two.
+    g.strokeStyle = 'rgba(150,110,30,0.9)';
+    g.lineWidth = 0.8;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, -s * 0.8);
+    g.stroke();
+    g.restore();
   }
 }
 
@@ -299,6 +344,8 @@ export function foliageAtlas(anisotropy: number): THREE.CanvasTexture {
   paint(Leaf.Lime, 79, lime);
   paint(Leaf.Glaze, 83, glaze);
   paint(Leaf.Tub, 89, tub);
+  paint(Leaf.GinkgoGold, 97, (g, x, y, r) => spray(g, x, y, r, ['#7c5a14', '#9e7516', '#c0921e', '#d8aa26', '#e9c036', '#f4d65a'], 1500, 8, 'fan'));
+  paint(Leaf.Litter, 101, litter);
   const [wx, wy] = at(Leaf.White);
   g.fillStyle = '#ffffff';
   g.fillRect(wx, wy, CELL, CELL);

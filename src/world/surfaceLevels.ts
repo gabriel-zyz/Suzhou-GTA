@@ -19,3 +19,9 @@ export const PAVEMENT_TOP = 0.27;
 
 /** Viaduct decks and underpass floors are drawn this far above their walking height (viaducts.ts). */
 export const VIADUCT_SKIN = 0.12;
+
+/**
+ * Gap between two carriageways with flower boxes down the middle (道前街's 花箱护栏): asphalt under the
+ * boxes, no kerbed median (scripts/lib/carriageways.mjs PLANTER_MEDIAN).
+ */
+export const PLANTER_GAP = 1.0;

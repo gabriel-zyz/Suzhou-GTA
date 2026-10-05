@@ -14,9 +14,15 @@ import { TREE } from './streetscape.mjs';
  * - until: the cross street where the section ends (the last runs to the road's end), or
  *   [a, b, f] for a point the fraction f of the way from cross street a to b.
  * - median: what divides the two carriageways: 'rail' a steel railing on the centre line,
- *   'paint' only the double yellow line.
- * - split: how the non-motor lane is kept apart: 'paint' a solid white line, 'belt' a
- *   planted strip (机非分隔带) `belt` metres wide, kerbed, with a hedge and trees.
+ *   'paint' only the double yellow line, 'planters' a black railing with flower boxes in it (花箱护栏).
+ * - split: how the non-motor lane is kept apart: 'paint' a solid white line, 'rail' a steel
+ *   railing (机非隔离栏), 'belt' a planted strip (机非分隔带) `belt` metres wide, kerbed, with a
+ *   hedge and trees.
+ * - ways: { left, right }: fields that differ for the carriageway on that side (道前街's south
+ *   half has a belt, its north half only a painted line). `walkTree`: the kind of tree in the
+ *   pavement's pits, whatever the street's usual kind; `riverside`: the pavement is backed by a
+ *   planted strip down to the river, not by houses (build-mini lays it out); `litter`: fallen
+ *   ginkgo leaves left lying on the non-motor lane and the pavement (落叶缓扫).
  * - motor, lane: widths (m) of the motor lanes and of the non-motor lane, per carriageway.
  * - tree: what grows in the belt (null: only the hedge), treeScale how big; hedge 'red'
  *   for red-leaved shrubs instead of a green hedge. Belts carry the two-lantern lamps (宫灯),
@@ -159,6 +165,38 @@ export const PROFILES = {
       { name: '美食街', left: ['loft'], right: ['loft'] },
     ],
   },
+  // (Last, so the streets before it keep the frontages their seeds gave them.)
+  // 道前街, from 饮马桥 (人民路) west to 胥门 (百度全景 2022-09; 2021-04 while the belt was being
+  // planted). Two motor lanes each way either side of a black railing with flower boxes in it. A
+  // river runs along the whole south side, 15-20 m off: the south pavement is lined with old
+  // ginkgos (银杏) with whitewashed trunks and backed by a strip of lawn and shrubs down to the water,
+  // the houses on the far bank. That carriageway has its non-motor lane behind a steel railing near
+  // 饮马桥, behind a belt of green shrubs with young staked ginkgos from 金狮河沿 on. The north half
+  // only paints its non-motor lane off; camphors in the pavement, shops and offices behind. In the
+  // ginkgo season (late November to early December) the leaves are left lying (落叶缓扫), deepest
+  // in the landscape strip by 饮马桥. Left is the south side.
+  道前街: {
+    from: '东',
+    sections: [
+      // 饮马桥: the ginkgo landscape strip along the river; white five-storey blocks with shops and offices opposite.
+      { name: '饮马桥', until: '金狮河沿', median: 'planters', split: 'paint', motor: 7.0, lane: 3.0, tree: null,
+        ways: { left: { split: 'rail', lane: 3.5, riverside: true, litter: true }, right: { walkTree: TREE.CAMPHOR } },
+        left: [], right: ['midrise', 'office', 'midrise'] },
+      // Three-storey 苏式 shop rows, then the big white offices set back behind lawns.
+      { name: '金狮河沿—养育巷', until: '养育巷', median: 'planters', split: 'paint', motor: 7.0, lane: 3.0, tree: null,
+        ways: { left: { split: 'belt', belt: 2.0, lane: 3.5, tree: TREE.GINKGO_GOLD, treeScale: 0.6, riverside: true }, right: { walkTree: TREE.CAMPHOR } },
+        left: [], right: ['fanggu', 'suzhou', 'office'] },
+      // The glass corner block at 养育巷, then two-storey white shops and five-storey flats.
+      // (西支家巷 stops short of 道前街 in the compact map: the section ends where it would meet it, 45% of the way on to 吉庆街.)
+      { name: '养育巷—西支家巷', until: ['东支家巷', '吉庆街', 0.45], median: 'planters', split: 'paint', motor: 7.0, lane: 3.0, tree: null,
+        ways: { left: { split: 'belt', belt: 2.0, lane: 3.5, tree: TREE.GINKGO_GOLD, treeScale: 0.6, riverside: true }, right: { walkTree: TREE.CAMPHOR } },
+        left: [], right: ['mall', 'suzhou', 'midrise'] },
+      // Whitewashed 苏式 houses and walls with lattice windows; the gardens across the river have little bridges.
+      { name: '西支家巷—胥门', median: 'planters', split: 'paint', motor: 7.0, lane: 3.0, tree: null,
+        ways: { left: { split: 'belt', belt: 2.0, lane: 3.5, tree: TREE.GINKGO_GOLD, treeScale: 0.6, riverside: true }, right: { walkTree: TREE.CAMPHOR } },
+        left: [], right: ['suzhou', 'suzhou', 'midrise'] },
+    ],
+  },
 };
 
 /**
@@ -192,9 +230,17 @@ export const FRONTAGE = {
   minguo: { style: 'modern', storeys: [3, 3], width: [10, 16], depth: [10, 13], level: 3.6, white: true },
 };
 
+/** A section as it applies to the carriageway on one side ('left' or 'right'): its own `ways` fields over the section's. */
+export function wayOf(sec, side) {
+  return { ...sec, ...(sec.ways?.[side] ?? {}) };
+}
+
 /** Widest carriageway (motor lanes, belt and non-motor lane) of a profiled street's sections. */
 export function carriagewayWidth(name) {
-  return Math.max(...PROFILES[name].sections.map((s) => s.motor + (s.split === 'belt' ? s.belt : 0) + s.lane));
+  return Math.max(...PROFILES[name].sections.flatMap((sec) => ['left', 'right'].map((side) => {
+    const s = wayOf(sec, side);
+    return s.motor + (s.split === 'belt' ? s.belt : 0) + s.lane;
+  })));
 }
 
 /** Gap left (m) between neighbouring frontage buildings. */
@@ -327,9 +373,11 @@ function splitAtSections(roads, L) {
 
 /**
  * Lays each profiled street's carriageways out as its sections say (in place):
- * widths, the non-motor lane (f), the belt beside it (v) or a painted line only
- * (fp), and what divides the two directions (m: 1 railing, 2 paint). Bridges
- * keep the painted line: a belt can't be planted on a deck.
+ * widths, the non-motor lane (f), the belt beside it (v), a painted line only
+ * (fp) or neither (a railing), and what divides the two directions (m: 1 railing,
+ * 2 paint, 3 flower boxes). Bridges keep the painted line: a belt can't be planted
+ * on a deck. Per carriageway also: pt, the pavement trees' kind; rv, a riverside
+ * strip behind the pavement; lf, fallen leaves left lying.
  */
 export function applyRoadProfiles(roads, located) {
   const stats = {};
@@ -344,8 +392,11 @@ export function applyRoadProfiles(roads, located) {
       if (!roads.includes(r) || !r.o || r.u || r.p.length < 4 || r.w < 6) continue;
       const mid = Math.floor(r.p.length / 4) * 2;
       const x = (r.p[mid] + r.p[Math.min(r.p.length - 2, mid + 2)]) / 2, y = (r.p[mid + 1] + r.p[Math.min(r.p.length - 1, mid + 3)]) / 2;
-      const s = L.sectionAt(x, y);
-      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm']) delete r[k];
+      // Which side of the street it runs on: traffic keeps to the right, so the carriageway heading
+      // along the axis (away from the street's start) is the right-hand one.
+      const ahead = ((r.p[r.p.length - 2] - r.p[0]) * L.axis.ux + (r.p[r.p.length - 1] - r.p[1]) * L.axis.uy) * r.o;
+      const s = wayOf(L.sectionAt(x, y), ahead >= 0 ? 'right' : 'left');
+      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf']) delete r[k];
       const belt = s.split === 'belt' && !r.b ? s.belt : 0;
       const lane = s.split === 'belt' && r.b ? s.lane + s.belt : s.lane;
       r.w = r1(s.motor + belt + lane);
@@ -354,9 +405,12 @@ export function applyRoadProfiles(roads, located) {
         r.v = r1(belt);
         if (s.tree != null) { r.vt = s.tree; if (s.treeScale) r.vs = s.treeScale; }
         if (s.hedge === 'red') r.vh = 1;
-      } else r.fp = 1;
-      r.m = s.median === 'rail' ? 1 : 2;
-      if (belt || s.bare) bare.add(r);
+      } else if (s.split !== 'rail' || r.b) r.fp = 1;
+      r.m = s.median === 'rail' ? 1 : s.median === 'planters' ? 3 : 2;
+      if (s.walkTree != null) r.pt = s.walkTree;
+      if (s.riverside && !r.b) r.rv = 1;
+      if (s.litter && !r.b) r.lf = 1;
+      if (belt || s.bare || r.rv) bare.add(r);
       n++;
     }
     stats[L.name] = n;

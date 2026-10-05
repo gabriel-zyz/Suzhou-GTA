@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
-import { BUS_STOP_STRIDE } from './types';
+import { BUS_STOP_STRIDE, RoadClass, RoadStandard } from './types';
+import { PLANTER_GAP } from './surfaceLevels';
 import { VehicleType, isCycle } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
 
@@ -205,6 +206,14 @@ export class LaneFences {
   constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false) {
     this.group.name = 'laneFences';
     const tmp = [0, 0, 0, 0];
+    // On the carriageway of another road (not a footway, nor a pedestrian or stone street).
+    const onOtherCarriageway = (e: GraphEdge, x: number, y: number): boolean => {
+      let on = false;
+      graph.forEachNear(x, y, 10, (o, _s, dist) => {
+        if (!on && o.road !== e.road && !o.elevated && o.k <= RoadClass.Minor && (o.s === null || o.s <= RoadStandard.Lane) && dist < o.w / 2 - 0.1) on = true;
+      });
+      return on;
+    };
     // Bus stops by the fenced leg they stand beside.
     const stopsOn = new Map<number, number[]>();
     for (let i = 0; i + BUS_STOP_STRIDE - 1 < busStops.length; i += BUS_STOP_STRIDE) {
@@ -262,13 +271,14 @@ export class LaneFences {
       }
       spans.push([from, L - g1]);
       // A centre railing stands halfway across the gap to the opposite carriageway, and only where there is one close by.
+      // Flower boxes need the room of a box: where the carriageways close up toward a merge (道前街 at 姑胥桥) they stop.
       const offAt = (t: number): number | null => {
         if (!centre) return off;
         for (let d = 0.05; d <= 3; d += 0.1) {
           graph.point(leg, t, -e.w / 2 - d, tmp);
           let hit = false;
           graph.forEachNear(tmp[0], tmp[1], 12, (o, _s, dist) => { if (o !== e && o.median && o.name === e.name && dist < o.w / 2) hit = true; });
-          if (hit) return -e.w / 2 - Math.max(0.1, d - 0.05) / 2;
+          if (hit) return kind === Kind.Planter && d < PLANTER_GAP * 0.8 ? null : -e.w / 2 - Math.max(0.1, d - 0.05) / 2;
         }
         return null;
       };
@@ -287,8 +297,9 @@ export class LaneFences {
             graph.point(leg, s0 + k * step, o, tmp);
             const b: [number, number] = [tmp[0], tmp[1]];
             const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-            // A kerb railing stops where the kerb is a river bank.
-            if (kind === Kind.Planter && !centre && terrain.inWater(mx, my)) { runId++; last = o; continue; }
+            // A kerb railing stops where the kerb is a river bank, or where another carriageway comes
+            // up to it (a slip road's corner where it runs into 人民路).
+            if (kind === Kind.Planter && !centre && (terrain.inWater(mx, my) || onOtherCarriageway(e, mx, my))) { runId++; last = o; continue; }
             pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
           } else if (o === null) runId++;
           last = o;

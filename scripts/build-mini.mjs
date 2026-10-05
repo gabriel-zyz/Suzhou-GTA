@@ -758,11 +758,16 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
 
   // Carriageways of divided roads: one-way main roads with a same-named way running the other way alongside.
   const oneways = kept.filter((r) => r.o && r.k <= 1 && r.n != null && r.n >= 0 && r.p.length >= 4);
-  const segs = new BoxGrid(30);
-  for (const r of oneways) for (let j = 0; j + 3 < r.p.length; j += 2) {
-    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-    segs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { r, j });
-  }
+  // Segments by index into their way: indexed again whenever a link adds a vertex to a carriageway.
+  let segs;
+  const indexSegs = () => {
+    segs = new BoxGrid(30);
+    for (const r of oneways) for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      segs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { r, j });
+    }
+  };
+  indexSegs();
   const travel = (r, j) => { const dx = r.p[j + 2] - r.p[j], dy = r.p[j + 3] - r.p[j + 1], L = Math.hypot(dx, dy) || 1; return [(dx / L) * r.o, (dy / L) * r.o]; };
   /** Closest point on a carriageway running against `r` (same name) within `reach` of (x, y): {r, j, x, y, d}. */
   const across = (r, x, y, reach) => {
@@ -913,6 +918,7 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
         if (!Q) {
           Q = [r1(q.x), r1(q.y)];
           B.p.splice(q.j + 2, 0, Q[0], Q[1]);
+          indexSegs();
         }
         const linkRoad = { n: x.n, k: x.k, w: Math.max(6, Math.min(x.w, 8)), p: [P[0], P[1], Q[0], Q[1]] };
         kept.push(linkRoad);
@@ -1239,6 +1245,89 @@ const bankLanterns = [];
   bankTrees.length = 0;
   bankTrees.push(...spaced);
   log(`[mini] 干将河 banks: ${bankStrips.length} lawn strips, ${bankTrees.length / 4} willows, ${bankPlants.length / 4} shrubs and young trees, ${bankLanterns.length / 3} lamps`);
+}
+// ---------- 道前街: the riverside strip ----------
+// A river runs along the south side of 道前街, 15-20 m off the road. Between the back of the south
+// pavement and the water nothing is built: a strip of lawn with shrubs, the old ginkgos standing in
+// a row along the back of the pavement, whitewashed, a few more out on the lawn, and where no belt
+// carries the lamps (饮马桥) lantern lamps on the pavement (百度全景 2022-09). Carriageways flagged rv
+// (lib/streetProfiles.mjs) get it on their kerb side; it stops short of the lanes crossing to the
+// river's bridges. The strips join bankStrips, so the streetscape's trees and lamps give way.
+/** Ginkgos and lanterns along the strips; they go in after the pavement trees are cleared (they'd go with them). */
+const riverTrees = [], riverLanterns = [];
+{
+  const streets = new BoxGrid(30);
+  for (const o of kept) {
+    if (o.u || o.k > 2 || o.rv) continue;
+    const reach = o.w / 2 + walkOf(o) + 0.3;
+    for (let j = 0; j + 3 < o.p.length; j += 2) {
+      const [ax, ay, bx, by] = o.p.slice(j, j + 4);
+      streets.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), [ax, ay, bx, by, reach, o]);
+    }
+  }
+  const onStreet = (x, y, own) => {
+    for (const q of streets.near(x, y, 16)) if (q[5] !== own && nameOf(q[5].n) !== nameOf(own.n) && closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < q[4]) return true;
+    return false;
+  };
+  const STEP = 2;
+  let strips = 0, area = 0;
+  for (const r of kept) {
+    if (!r.rv || r.b || r.u || !r.o) continue;
+    const pts = unflat(r.p);
+    if (r.o < 0) pts.reverse();
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const L = cum[cum.length - 1];
+    const at = (s) => {
+      s = Math.min(Math.max(s, 0), L);
+      let i = 0;
+      while (i + 2 < pts.length && cum[i + 1] < s) i++;
+      const f = (s - cum[i]) / (cum[i + 1] - cum[i] || 1);
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+    };
+    const near = r.w / 2 + walkOf(r);
+    let run = [];
+    const flush = () => {
+      if (run.length >= 4) {
+        const ring = [];
+        for (const q of run) ring.push(r1(q.x + q.nx * near), r1(q.y + q.ny * near));
+        for (let i = run.length - 1; i >= 0; i--) { const q = run[i]; ring.push(r1(q.x + q.nx * q.far), r1(q.y + q.ny * q.far)); }
+        occ.fill([ring], 1, 0.5);
+        bankStrips.push(ring);
+        green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k: 0 });
+        strips++;
+        for (let i = 0; i < run.length; i++) {
+          const q = run[i], seed = Math.round(q.x * 7 + q.y * 13);
+          const P = (o) => [r1(q.x + q.nx * o), r1(q.y + q.ny * o)];
+          const width = q.far - near;
+          area += width * STEP;
+          // The old ginkgos, 7 m apart in pits along the back of the pavement.
+          if (i % 4 === 1) riverTrees.push(...P(near - 0.8), Math.round((1.0 + hash01(seed + 1) * 0.3) * 100) / 100, TREE.GINKGO_GOLD_STREET);
+          // Clipped shrubs and the odd osmanthus on the lawn; where it is wide, a younger ginkgo out on it.
+          if (width > 2.2 && i % 3 === 0) riverTrees.push(...P(near + 0.9 + hash01(seed + 2) * Math.min(1.5, width - 2)), Math.round((0.7 + hash01(seed + 3) * 0.4) * 100) / 100, hash01(seed + 4) < 0.85 ? TREE.SHRUB : TREE.OSMANTHUS);
+          if (width > 5 && i % 6 === 4) riverTrees.push(...P(near + width * (0.45 + hash01(seed + 5) * 0.2)), Math.round((0.75 + hash01(seed + 6) * 0.2) * 100) / 100, TREE.GINKGO_GOLD);
+          // No belt to carry the lamps: lantern lamps on the pavement, between the ginkgos.
+          if (!r.v && i % 15 === 7) riverLanterns.push(...P(near - 0.5), Math.round(Math.atan2(q.ny, q.nx) * 1000) / 1000);
+        }
+      }
+      run = [];
+    };
+    for (let s = 1; s <= L - 1; s += STEP) {
+      const [x, y] = at(s), [xa, ya] = at(s - 1), [xb, yb] = at(s + 1);
+      const tl = Math.hypot(xb - xa, yb - ya) || 1, nx = (yb - ya) / tl, ny = -(xb - xa) / tl;
+      // Out to the water's edge (within 25 m), short of any street crossing on the way.
+      let far = -1;
+      for (let d = near; d < near + 25; d += 0.5) {
+        const px = x + nx * d, py = y + ny * d;
+        if (wet.get(px, py)) { far = d - 0.3; break; }
+        if (onStreet(px, py, r)) break;
+      }
+      if (far - near < 1) { flush(); continue; }
+      run.push({ x, y, nx, ny, far });
+    }
+    flush();
+  }
+  log(`[mini] 道前街 riverside: ${strips} strips, ${Math.round(area)} m² of lawn, ${riverTrees.length / 4} trees and shrubs, ${riverLanterns.length / 3} lanterns`);
 }
 // 乐桥: between each slip road and the cutting beside it lie planted beds, never houses (the
 // cutting's own flower boxes take the first 2.1 m beyond its wall). They are kerbed and planted
@@ -2431,6 +2520,9 @@ let lanterns = [];
   };
   street.trees = offPavement(street.trees, TREE_STRIDE);
   street.lamps = offPavement(street.lamps, 3);
+  // 道前街's ginkgos stand at the back of a bare pavement, so they go in only now.
+  street.trees.push(...offWalls(filter(riverTrees, TREE_STRIDE), TREE_STRIDE));
+  lanterns.push(...offWalls(filter(riverLanterns, 3), 3));
 }
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
 

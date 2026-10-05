@@ -53,7 +53,7 @@ export function walkWidth(e: { k: RoadClass; w: number; s?: RoadStandard | null 
 }
 
 /** Street trees that stand in tree pits (树池) when they grow on a pavement. */
-const PIT_TREES = new Set<number>([TreeKind.Plane, TreeKind.PlaneStreet, TreeKind.Camphor, TreeKind.CamphorStreet, TreeKind.Ginkgo, TreeKind.Osmanthus]);
+const PIT_TREES = new Set<number>([TreeKind.Plane, TreeKind.PlaneStreet, TreeKind.Camphor, TreeKind.CamphorStreet, TreeKind.Ginkgo, TreeKind.GinkgoGoldStreet, TreeKind.Osmanthus]);
 const PIT = 1.2;
 
 interface Piece {
@@ -102,6 +102,8 @@ export class Pavements {
       const p0 = j0 ? graph.clearance(e.a, e, half + walk) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk) : 0);
       if (p1 - p0 < 1) continue;
       for (const side of [1, -1]) {
+        // Flower boxes down the middle stand on the asphalt: no median there.
+        if (e.median === 3 && side === -e.oneway) continue;
         // Stations: every polyline vertex, plus every 6 m, so pieces can be dropped where they'd stand in water.
         const st = [p0, p1];
         for (const s of e.line.cum) if (s > p0 + 0.05 && s < p1 - 0.05) st.push(s);

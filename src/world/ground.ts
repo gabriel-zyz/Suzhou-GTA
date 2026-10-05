@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard, isPaved, standardOf, type RoadData, type World
 import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 import { groundDetail } from './surfaceDetail';
-import { APRON, SURFACE_Y as Y } from './surfaceLevels';
+import { APRON, PLANTER_GAP, SURFACE_Y as Y } from './surfaceLevels';
 
 export { APRON };
 
@@ -96,8 +96,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
     if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
-    // wider, so no ground shows in the hand's breadth between them.
-    const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m ? 0.4 : 0;
+    // wider, so no ground shows in the hand's breadth between them; with flower boxes between them
+    // (道前街) the asphalt runs on under the boxes.
+    const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
     addRibbon(asphalt, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
   }
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,

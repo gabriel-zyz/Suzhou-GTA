@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
 import { wornPaint } from './surfaceDetail';
-import { DECK_BASE, DECK_SKIN, type Terrain } from './terrain';
+import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
 
@@ -36,19 +36,22 @@ interface Paint {
   onDeck: ((x: number, y: number) => boolean) | null;
 }
 
+/** Which pieces of a line to paint: (x, y) on the line, s the distance along its edge. */
+type Keep = (x: number, y: number, s: number) => boolean;
+
 /**
  * A band along edge e (in its a→b direction) between lateral offsets o1 and
- * o2 (right positive), from distance t0 to t1. `keep` can drop pieces.
+ * o2 (right positive), from distance t0 to t1. `keep` can drop pieces (looked at every metre).
  */
 function band(
   paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, o1: number, o2: number, y: number, color: THREE.Color,
-  keep?: (x: number, y: number) => boolean,
+  keep?: Keep,
 ): void {
   if (t1 - t0 < 0.3) return;
   const leg: Leg = { edge: e, dir: 1 };
   const st = [t0, t1];
   for (const s of e.line.cum) if (s > t0 + 0.05 && s < t1 - 0.05) st.push(s);
-  if (keep) for (let s = t0 + 6; s < t1 - 1; s += 6) st.push(s);
+  if (keep) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
   // (Close stations where the edge crosses a deck, to find where the line steps up onto it.)
   if (paint.onDeck) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
   st.sort((p, q) => p - q);
@@ -73,7 +76,7 @@ function band(
     let ok = true, up = false;
     if (keep || paint.onDeck) {
       graph.point(leg, (sa + sb) / 2, (o1 + o2) / 2, a);
-      if (keep) ok = keep(a[0], a[1]);
+      if (keep) ok = keep(a[0], a[1], (sa + sb) / 2);
       if (paint.onDeck) up = paint.onDeck(a[0], a[1]);
     }
     const seg = segOf((sa + sb) / 2);
@@ -96,8 +99,43 @@ const DASH = 2, GAP = 4;
 const BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
 
 /** Dashes (`on` metres painted, `off` gap) of a line along an edge. */
-function dashes(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number): void {
-  for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(paint, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
+function dashes(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number, keep?: Keep): void {
+  for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(paint, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white, keep);
+}
+
+/**
+ * Where a one-way carriageway runs into the opposite one of its street (the two close up into
+ * one way at a junction), its lines stop at the other's edge rather than cross its lanes: the
+ * yellow lines down the middle meet in a point instead of crossing over. Undefined (paint it
+ * all) for an edge that never comes that close.
+ */
+function clearOfOpposite(graph: RoadGraph, e: GraphEdge): Keep | undefined {
+  if (!e.oneway || e.name < 0) return undefined;
+  const t = [0, 0, 0, 0];
+  // The opposite carriageway's edge within `margin` of (x, y), travel on e being (tx, ty).
+  const inOpposite = (x: number, y: number, tx: number, ty: number, margin: number) => {
+    let inside = false;
+    graph.forEachNear(x, y, 8 + margin, (f, fs, dist) => {
+      if (inside || f === e || f.oneway === 0 || f.name !== e.name || f.elevated !== e.elevated || dist > f.w / 2 + margin) return;
+      sampleAt(f.line, fs, t);
+      if ((t[2] * tx + t[3] * ty) * f.oneway < -0.5) inside = true;
+    });
+    return inside;
+  };
+  const travel = (s: number) => {
+    sampleAt(e.line, s, t);
+    return [t[2] * e.oneway, t[3] * e.oneway, t[0], t[1]];
+  };
+  let near = false;
+  for (let s = 0; s <= e.line.length && !near; s += 4) {
+    const [tx, ty, x, y] = travel(Math.min(s, e.line.length));
+    near = inOpposite(x, y, tx, ty, e.w / 2);
+  }
+  if (!near) return undefined;
+  return (x, y, s) => {
+    const [tx, ty] = travel(s);
+    return !inOpposite(x, y, tx, ty, -0.1);
+  };
 }
 
 export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, anisotropy = 1): THREE.Group {
@@ -123,19 +161,20 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     const y = ROAD_Y[e.k] + PAINT;
 
     if (t1 - t0 < 2 || e.w < 6) continue;
+    const keep = clearOfOpposite(graph, e);
     // Edge lines. Next to the opposite carriageway (a railing or nothing between) the line is yellow:
     // either side of the railing, or the two halves of a double yellow line.
     for (const side of [1, -1]) {
       const centre = e.median && side === -e.oneway;
       const o = side * (half - (centre ? (e.median === 2 ? 0.05 : 0.25) : 0.35));
-      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white);
+      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white, keep);
     }
     if (e.oneway) {
       // Lane lines across the motor lanes; a solid line marks off the non-motor lane behind a
       // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
       const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
-      for (let i = 1; i < n; i++) dashes(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP);
+      for (let i = 1; i < n; i++) dashes(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP, keep);
       if (e.fence) {
         const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
         band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);

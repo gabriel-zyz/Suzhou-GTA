@@ -7,6 +7,7 @@
 // - 游1:                        zuzuche.com, cncn.com
 // - 乐桥, 相门, 平江路 stops:     苏州本地宝 transfer guides
 // - 竹辉饭店:                    miaoso.com stop page
+// - 吉利桥 (道前街):              the stop's own sign (百度全景 2022-09), route 9007 change notice (sina.cn)
 // Positions are approximate: each stop is tied to its street and to a
 // landmark, a cross street or the street's end, and the build puts it at the
 // nearest place on that street where a shelter fits (one per direction).
@@ -56,4 +57,7 @@ export const REAL_STOPS = [
   { name: '平江路', street: '白塔东路', at: { cross: '平江路' }, routes: [] },
   { name: '竹辉饭店', street: '竹辉路', at: { from: { end: 'W', inset: 0 }, to: { end: 'E', inset: 0 }, t: 0.55 }, routes: ['60', '900', '游5'] },
   { name: '盘门景区北', street: '新市路', at: { poi: '盘门' }, routes: ['游2'] },
+  // 道前街: a 苏式 shelter on the north pavement just short of 西支家巷 (a third of the way from 东支家巷; the compact map's
+  // junctions are closer, so a quarter of the way to 吉庆街 keeps it clear of 东支家巷's).
+  { name: '吉利桥', street: '道前街', at: { from: { cross: '东支家巷' }, to: { cross: '吉庆街' }, t: 0.25 }, routes: ['9007'] },
 ];

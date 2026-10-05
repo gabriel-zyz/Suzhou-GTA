@@ -2,7 +2,7 @@ import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData }
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
-import { APRON, SURFACE_Y, VIADUCT_SKIN } from './surfaceLevels';
+import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN } from './surfaceLevels';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -502,7 +502,7 @@ export class Terrain {
       if (bridge) y = SURFACE_Y.bridge;
       else if (isPaved(s)) { hw += APRON; y = SURFACE_Y.road[RoadClass.Pedestrian]; }
       else if (s === RoadStandard.Lane && r.w < 5.5) hw += APRON;
-      else if (s !== null && r.m) hw += 0.2;
+      else if (s !== null && r.m) hw += r.m === 3 ? PLANTER_GAP / 2 + 0.05 : 0.2;
       this.roadHw.set(i, hw);
       this.roadY.set(i, y);
       this.maxRoadHw = Math.max(this.maxRoadHw, hw);

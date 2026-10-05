@@ -124,7 +124,7 @@ export interface RoadData {
   fp?: 1;
   /**
    * What divides this carriageway from the opposite one, edge to edge: 1 a steel railing on the centre line, 2 only the
-   * double yellow line, 3 a black railing with flower boxes (花箱护栏, on 干将桥).
+   * double yellow line, 3 a black railing with flower boxes (花箱护栏, on 干将桥 and down 道前街, 1 m apart: PLANTER_GAP).
    */
   m?: 1 | 2 | 3;
   /** A green verge, no pavement, left of travel of a one-way carriageway (干将路 along its river). */
@@ -139,6 +139,12 @@ export interface RoadData {
   s?: RoadStandard;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
   bx?: 1;
+  /** Kind of tree (TreeKind) in the pavement's pits, in place of the street's usual one (道前街's north side: camphors). */
+  pt?: number;
+  /** Its pavement is backed by a strip of lawn and ginkgos down to a river, not by houses (道前街's south side; build-mini lays it out). */
+  rv?: 1;
+  /** Fallen ginkgo leaves lie on its non-motor lane and pavement (道前街 by 饮马桥, 落叶缓扫; leafLitter.ts). */
+  lf?: 1;
 }
 
 /** Parapets of the moat bridges: granite posts with carved panels between (栏板望柱), or with black iron lattice. */
@@ -307,10 +313,11 @@ export interface WorldData {
  * Tree and plant kinds in WorldData.trees, mirrored in scripts/lib/streetscape.mjs:
  * camphor (香樟), plane tree (悬铃木), weeping willow (垂柳), osmanthus (桂花),
  * pine, bamboo, maple, ginkgo, a shrub, a potted plant; plane trees and camphors
- * along the streets with their trunks whitewashed (刷白) to a man's height; and the big
- * round planters down 观前街, a young tree in a tub.
+ * along the streets with their trunks whitewashed (刷白) to a man's height; the big
+ * round planters down 观前街, a young tree in a tub; and 道前街's ginkgos in their autumn
+ * gold, those in the pavement whitewashed.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;

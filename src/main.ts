@@ -27,6 +27,7 @@ import { LaneFences } from './world/laneFences';
 import { GreenBelts } from './world/greenBelts';
 import { BALL_RADIUS, PavedStreets } from './world/pavedStreets';
 import { LeafSpray } from './world/leafSpray';
+import { LeafLitter } from './world/leafLitter';
 import { addCorridors } from './world/corridors';
 import { Input } from './player/input';
 import { Player } from './player/player';
@@ -224,8 +225,11 @@ async function main(): Promise<void> {
   const props = buildProps(world, { keep: (x, y) => dry(x, y) && !terrain.deckAt(x, y), keepLamp: (x, y) => dry(x, y) || terrain.deckAt(x, y), heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []), anisotropy });
   // The leafy tops of the hedges, in the trees' material (after the props, which make it).
   const fringes = belts.fringes();
+  // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
+  const litter = new LeafLitter(graph, terrain, world);
   scene.add(
     fringes,
+    litter.group,
     ground,
     canals,
     buildings,
@@ -302,6 +306,7 @@ async function main(): Promise<void> {
   cull.add(props.far, 1100, TREE_DETAIL_DISTANCE);
   cull.add(props.small, 260);
   cull.add(fringes, 160);
+  cull.add(litter.group, 260);
   cull.add(landmarks, 1000);
   cull.add(rocks, 450);
   cull.add(fleet.detailed, VEHICLE_DETAIL_DISTANCE);
@@ -387,7 +392,7 @@ async function main(): Promise<void> {
     }], {
       // The belts' hedges can be driven through, throwing up leaves.
       contains: (x, y) => belts.hedgeAt(x, y) > 0,
-      trample: (x, y, z, vx, vy, dt) => leaves.emit(x, y, z, vx, vy, dt, belts.hedgeAt(x, y) === 2),
+      trample: (x, y, z, vx, vy, dt) => leaves.emit(x, y, z, vx, vy, dt, belts.hedgeAt(x, y) === 2 ? 'red' : 'green'),
     });
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
     else if (v.type === VehicleType.Bike) player.mount(object, BIKE.saddle[1], 0, pedalPose(player.pose, 0));
@@ -519,7 +524,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved,
+    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -650,6 +655,13 @@ async function main(): Promise<void> {
     animals.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
+    // Fallen leaves swirl up behind whatever the player drives over them, and a few round running feet.
+    if (driver && Math.abs(driver.speed) > 1.5 && litter.at(driver.vehicle.x, driver.vehicle.y)) {
+      const v = driver.vehicle;
+      leaves.emit(v.x, v.y, v.z, Math.sin(v.heading) * driver.speed, -Math.cos(v.heading) * driver.speed, dt, 'gold');
+    } else if (!driver && !riding && player.speed > 3 && litter.at(mapX, mapY)) {
+      leaves.emit(mapX, mapY, player.position.y, Math.sin(player.heading) * player.speed, -Math.cos(player.heading) * player.speed, dt * 0.3, 'gold');
+    }
     leaves.update(dt, (x, y) => terrain.heightAt(x, y));
     fences.update(dt, mapX, mapY);
     interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });

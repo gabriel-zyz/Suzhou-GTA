@@ -252,6 +252,27 @@ function ginkgo(): THREE.BufferGeometry {
   ]);
 }
 
+/**
+ * 道前街's ginkgos as they stand in the leaf-fall (百度全景 2022-09 for the shape): a straight grey
+ * trunk with branches climbing steeply off it, a tall narrow crown thinning toward the top, gold.
+ * The old ones in the pavement are whitewashed (`painted`); the young ones in the belt are the same
+ * tree smaller (the data's scale).
+ */
+function goldGinkgo(painted = false): THREE.BufferGeometry {
+  const rnd = rng(73);
+  return mergeGeometries([
+    ...(painted ? [whitewash(0.25, 0.23, 1.4)] : []),
+    bark(0.26, 0.13, V(0, 0, 0), V(0.1, 7.6, 0), Leaf.DarkBark),
+    bark(0.1, 0.05, V(0, 3.0, 0), V(1.3, 5.6, 0.2), Leaf.DarkBark, 5),
+    bark(0.1, 0.05, V(0, 3.4, 0), V(-1.1, 6.0, -0.5), Leaf.DarkBark, 5),
+    bark(0.09, 0.05, V(0, 4.2, 0), V(0.3, 6.6, 1.2), Leaf.DarkBark, 5),
+    cards(0, 4.6, 0, 2.0, 1.2, 16, rnd, [1.6, 2.2], Leaf.GinkgoGold),
+    cards(0, 6.3, 0, 1.6, 1.0, 12, rnd, [1.4, 1.9], Leaf.GinkgoGold),
+    cards(0.1, 7.8, 0, 1.1, 0.8, 8, rnd, [1.2, 1.6], Leaf.GinkgoGold),
+    cards(0.1, 8.9, 0, 0.6, 0.5, 4, rnd, [0.9, 1.2], Leaf.GinkgoGold),
+  ]);
+}
+
 /** A rounded shrub (黄杨, 杜鹃) about a metre high. */
 function shrub(): THREE.BufferGeometry {
   const rnd = rng(83);
@@ -313,6 +334,8 @@ const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
   [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#678f3e'),
   [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#b4462b']),
   [TreeKind.Ginkgo]: far(3.0, [1.7, 4.7, 1.5, '#a0af44']),
+  [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#d8ab2c']),
+  [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#d8ab2c'], [paintedFoot()])(),
 };
 
 /** Street lamp with its arm along local +x. */
@@ -362,6 +385,8 @@ const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
   [TreeKind.Bamboo]: bamboo,
   [TreeKind.Maple]: maple,
   [TreeKind.Ginkgo]: ginkgo,
+  [TreeKind.GinkgoGold]: () => goldGinkgo(),
+  [TreeKind.GinkgoGoldStreet]: () => goldGinkgo(true),
   [TreeKind.Shrub]: shrub,
   [TreeKind.Pot]: pot,
   [TreeKind.Planter]: planter,
