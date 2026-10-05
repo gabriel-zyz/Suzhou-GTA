@@ -6,8 +6,9 @@ import {
   upperArmGeometry, wideSleeveGeometry,
   type Detail, type Frame, type PropKind, type ShoeKind,
 } from './body';
-import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
+import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
+import { BIKE } from '../vehicles/models';
 
 // People in the street-realistic style: every figure is drawn from shared
 // body parts, one InstancedMesh per part, so a whole crowd costs a few dozen
@@ -46,39 +47,83 @@ export interface Pose {
   phase: number;
   /** How much of a walk this is (0 standing .. 1), for the dog on the lead. */
   gait?: number;
+  /** Feet pointed down from flat (rad; toes on a pedal). */
+  footL?: number;
+  footR?: number;
 }
 
-export const STANDING: Pose = { legL: 0, legR: 0, kneeL: 0.02, kneeR: 0.02, armL: 0, armR: 0, elbowL: -0.15, elbowR: -0.15, tilt: 0, bob: 0, down: 0, head: 0, hold: true, phase: 0, gait: 0 };
+export const STANDING: Pose = { legL: 0, legR: 0, kneeL: 0.02, kneeR: 0.02, armL: 0, armR: 0, elbowL: -0.15, elbowR: -0.15, tilt: 0, bob: 0, down: 0, head: 0, hold: true, phase: 0, gait: 0, footL: 0, footR: 0 };
 /** Sitting on a scooter: thighs forward, shins down to the footboard, hands on the bars. */
-export const RIDING: Pose = { legL: -1.3, legR: -1.3, kneeL: 1.45, kneeR: 1.45, armL: -1.15, armR: -1.15, elbowL: -0.35, elbowR: -0.35, tilt: 0.18, bob: 0, down: 0, head: 0, hold: false, phase: 0 };
+export const RIDING: Pose = { legL: -1.3, legR: -1.3, kneeL: 1.45, kneeR: 1.45, armL: -1.15, armR: -1.15, elbowL: -0.35, elbowR: -0.35, tilt: 0.18, bob: 0, down: 0, head: 0, hold: false, phase: 0, footL: 0, footR: 0 };
 
 export const HERO_LOOK: Look = { type: CHARACTERS.indexOf(HERO), scale: 1 };
 
-/** Where a shared bike's saddle, bottom bracket and crank are, relative to the rider's feet origin under the saddle (m: up, forward). */
-const BIKE_HIP_SEAT = { bbY: 0.27, bbZ: 0.22, crank: 0.16 };
+/**
+ * A shared bike's saddle, bottom bracket, crank and grips (vehicles/models BIKE), relative to the
+ * rider's feet origin on the ground under the middle of the saddle (m: up, forward). The hip joint
+ * sits SIT above the saddle's top: the seat of the trousers (the torso reaches 0.1 m below the
+ * hips) rests on it.
+ */
+const SIT = 0.09;
+const RIDE = {
+  hip: BIKE.saddle[0] + BIKE.saddleTop + SIT,
+  bbY: BIKE.bb[0], bbZ: BIKE.bb[1] - BIKE.saddle[1], crank: BIKE.crank,
+  gripY: BIKE.grip[0], gripZ: BIKE.grip[1] - BIKE.saddle[1],
+};
+/** From the ankle to where the ball of the foot presses on a pedal, the foot flat: down (sole and pedal), forward. */
+const FOOT_Y = 0.076, FOOT_Z = 0.08;
+/** From the wrist to the middle of the hand round a grip. */
+const HAND_GRIP = 0.07;
+
+/**
+ * Two bones from a joint at the origin to a target (dy up, dz forward) in the joint's frame, as the
+ * rig's X rotations (negative swings forward): the root bone's angle and the bend at the middle
+ * joint. `knee`: the middle joint points forward and bends back (a knee); otherwise it points back
+ * and bends forward (an elbow).
+ */
+function twoBone(dy: number, dz: number, l1: number, l2: number, knee: boolean): [number, number] {
+  const d = THREE.MathUtils.clamp(Math.hypot(dy, dz), Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.999);
+  const toward = Math.atan2(-dz, -dy);
+  const a = Math.acos(THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1));
+  const bend = Math.PI - Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+  return knee ? [toward - a, bend] : [toward + a, -bend];
+}
 
 /**
  * Riding a shared bike, the feet on the pedals at crank angle `crank` (rad, growing as one pedals;
- * the left pedal forward and level at 0): each leg is solved as two equal bones from the hip to its pedal, the knee
- * forward. `scale` is the figure's size (its legs are that much longer or shorter). Leaning
- * forward to the handlebar, hands on the grips.
+ * the left pedal forward and level at 0, the right one opposite): sat on the saddle, the hips
+ * where it puts them whatever the rider's size; each leg is solved from the hip to the ball of its
+ * foot on the pedal, the knee forward, the foot flat or pointed down as far as a shorter rider
+ * needs to reach the bottom of the stroke; leaning forward, the arms solved to the grips. `scale`
+ * is the figure's size. Matches the cranks the bike draws (Driver.crank, Traffic's crank instances).
  */
 export function pedalPose(out: Pose, crank: number, scale = 1): Pose {
   Object.assign(out, RIDING);
   out.tilt = 0.3;
-  out.armL = out.armR = -1.0;
-  out.elbowL = out.elbowR = -0.45;
-  const L = THIGH, { bbY, bbZ, crank: c } = BIKE_HIP_SEAT;
+  const hip = RIDE.hip / scale;
+  out.bob = hip - BODY.hipY;
+  const reach = (THIGH + SHIN) * 0.995;
   for (const left of [true, false]) {
     // Pedalling forward: over the top towards the front, so the angle from forward-and-level falls.
     const a = -crank + (left ? 0 : Math.PI);
-    // Pedal relative to the hip, in the figure's own (unscaled) units.
-    const dy = (bbY + Math.sin(a) * c) / scale - BODY.hipY, dz = (bbZ + Math.cos(a) * c) / scale;
-    const d = Math.min(Math.hypot(dy, dz), 2 * L * 0.999);
-    const toward = Math.atan2(-dz, -dy), bend = Math.acos(d / (2 * L));
-    if (left) { out.legL = toward - bend; out.kneeL = 2 * bend; }
-    else { out.legR = toward - bend; out.kneeR = 2 * bend; }
+    const py = (RIDE.bbY + Math.sin(a) * RIDE.crank) / scale, pz = (RIDE.bbZ + Math.cos(a) * RIDE.crank) / scale;
+    let foot = 0, ay = 0, az = 0;
+    for (let i = 0; i <= 10; i++) {
+      foot = i * 0.1;
+      ay = py + FOOT_Y * Math.cos(foot) + FOOT_Z * Math.sin(foot);
+      az = pz + FOOT_Y * Math.sin(foot) - FOOT_Z * Math.cos(foot);
+      if (Math.hypot(ay - hip, az) <= reach) break;
+    }
+    const [leg, knee] = twoBone(ay - hip, az, THIGH, SHIN, true);
+    if (left) { out.legL = leg; out.kneeL = knee; out.footL = foot; }
+    else { out.legR = leg; out.kneeR = knee; out.footR = foot; }
   }
+  // Hands on the grips, solved in the frame of the leaning upper body (from the shoulder).
+  const gy = RIDE.gripY / scale - hip, gz = RIDE.gripZ / scale;
+  const c = Math.cos(out.tilt), s = Math.sin(out.tilt);
+  const [arm, elbow] = twoBone(gy * c + gz * s - SHOULDER_Y, -gy * s + gz * c, BODY.upLen, BODY.foLen + HAND_GRIP, false);
+  out.armL = out.armR = arm;
+  out.elbowL = out.elbowR = elbow;
   out.phase = crank;
   return out;
 }
@@ -91,7 +136,8 @@ const NEAR_DISTANCE = 38;
 const byRole = new Map<Role, { cumulative: number[]; total: number }>();
 for (const role of ['walk', 'rider', 'rower'] as Role[]) {
   let total = 0;
-  const cumulative = CHARACTERS.map((ch) => (total += ch.roles?.[role] ?? (role === 'walk' && ch !== HERO ? 1 : 0)));
+  // No minors in the town.
+  const cumulative = CHARACTERS.map((ch) => (total += isMinor(ch) ? 0 : ch.roles?.[role] ?? (role === 'walk' && ch !== HERO ? 1 : 0)));
   byRole.set(role, { cumulative, total });
 }
 
@@ -123,6 +169,7 @@ export function walkPose(out: Pose, phase: number, amount: number, run = 0): Pos
   out.hold = true;
   out.phase = phase;
   out.gait = amount;
+  out.footL = out.footR = 0;
   return out;
 }
 
@@ -459,6 +506,8 @@ export class FigureBatch {
     const rg = hero ? this.heroRig : this.rigs[look.type] ?? this.rigs[1];
     const set = hero ? this.heroNear : close ? this.near : this.far;
     const q = Object.assign(this.q, pose);
+    q.footL = pose.footL ?? 0;
+    q.footR = pose.footR ?? 0;
     const holding = pose.hold && pose.down === 0;
     if (holding && rg.stride < 1) {
       q.legL *= rg.stride;
@@ -552,7 +601,7 @@ export class FigureBatch {
       m.copy(knee).multiply(widen);
       if (set.fine) set.put(rg.knee.key, m, rg.knee.paint.color, rg.knee.paint.tile);
       set.put(rg.shin.key, m, rg.shin.paint.color, rg.shin.paint.tile);
-      ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat));
+      ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat + ((left ? q.footL : q.footR) ?? 0)));
       set.put(rg.shoe, ankle, rg.shoeColor);
       if (rg.sole && set.fine) set.put(rg.sole, ankle, SOLE);
     }

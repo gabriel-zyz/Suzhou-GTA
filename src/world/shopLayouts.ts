@@ -3,7 +3,7 @@ import { Tile } from './interiorAtlas';
 import { WALL_T, stairPassage, type Shop } from './shops';
 import type { ShopKind } from './shopKinds';
 import { BuildingStyle } from './types';
-import { CHARACTERS } from '../people/characters';
+import { CHARACTERS, isMinor } from '../people/characters';
 import type { Look } from '../people/figures';
 
 // Shop interiors: the room shell (floor, walls, ceiling, the reveals of the
@@ -355,9 +355,8 @@ function lookOf(id: string, scale = 1): Look {
 
 /** People who'd be odd sitting in a shop (a dancing rider, dog walkers, people at work in the street). */
 const NOT_CUSTOMERS = new Set(['hero', 'riderY', 'riderB', 'dancer', 'dogAuntie', 'dogGuy', 'backwards', 'chef', 'guard', 'warden', 'sweeper', 'boatman', 'boatwoman', 'courier', 'pingtan', 'worker', 'barista', 'shopGirl', 'nurse', 'doctor', 'deliveryWalker', 'fisher', 'taichi', 'flowerGranny', 'monk']);
-const KIDS = new Set(['pupil', 'girlKid', 'boyKid']);
-const CUSTOMERS = CHARACTERS.map((c, i) => [c, i] as const).filter(([c]) => !NOT_CUSTOMERS.has(c.id)).map(([, i]) => i);
-const ADULT_CUSTOMERS = CUSTOMERS.filter((i) => !KIDS.has(CHARACTERS[i].id));
+// No children or teenagers anywhere in the town (minors are left out of every pool).
+const CUSTOMERS = CHARACTERS.map((c, i) => [c, i] as const).filter(([c]) => !NOT_CUSTOMERS.has(c.id) && !isMinor(c)).map(([, i]) => i);
 
 export type Rng = () => number;
 
@@ -419,9 +418,8 @@ class Room {
     return lookOf(list[Math.floor(this.r() * list.length)], 0.97 + this.r() * 0.06);
   }
 
-  customer(adults = false): Look {
-    const pool = adults ? ADULT_CUSTOMERS : CUSTOMERS;
-    return { type: pool[Math.floor(this.r() * pool.length)], scale: 0.96 + this.r() * 0.08 };
+  customer(): Look {
+    return { type: CUSTOMERS[Math.floor(this.r() * CUSTOMERS.length)], scale: 0.96 + this.r() * 0.08 };
   }
 
   /** How many customers: between lo and hi, more on a busy day. */
@@ -522,7 +520,7 @@ class Room {
   }
 
   /** Chairs (or stools) round a table, facing it; each seat may get a diner. */
-  seatsRound(cx: number, cz: number, dist: number, n: number, start: number, chairs: 'chair' | 'stool', color: number, act: Act, fill: number, adults = false): void {
+  seatsRound(cx: number, cz: number, dist: number, n: number, start: number, chairs: 'chair' | 'stool', color: number, act: Act, fill: number): void {
     for (let i = 0; i < n; i++) {
       const a = start + (i / n) * Math.PI * 2;
       const x = cx + Math.sin(a) * dist, z = cz + Math.cos(a) * dist;
@@ -530,7 +528,7 @@ class Room {
       const rot = a + Math.PI;
       if (chairs === 'chair') this.chair(x, z, rot, color);
       else this.stool(x, z, color);
-      if (this.chance(fill)) this.add(x, z, rot, act, this.customer(adults), 0.46);
+      if (this.chance(fill)) this.add(x, z, rot, act, this.customer(), 0.46);
     }
   }
 
@@ -684,7 +682,7 @@ function cases(m: Room, o: { back: number; top: number; staff: string[]; at?: 'f
 /** Tables in the front of the room, a kitchen or counter at the back. */
 function eatery(m: Room, o: {
   tables: 'square' | 'round' | 'hotpot' | 'small' | 'low' | 'tea'; back: 'kitchen' | 'counter' | 'stage' | 'none'; menu?: number;
-  staff: string[]; cook?: string[]; seat?: 'chair' | 'stool'; color?: number; cloth?: number; lanterns?: boolean; tank?: boolean; adults?: boolean; act?: Act;
+  staff: string[]; cook?: string[]; seat?: 'chair' | 'stool'; color?: number; cloth?: number; lanterns?: boolean; tank?: boolean; act?: Act;
 }): void {
   const { x0, x1, z0, z1 } = m;
   let backZ = z1;
@@ -746,7 +744,7 @@ function eatery(m: Room, o: {
           m.table(tx, z, 0.9, 0.9, color);
           m.k.cyl(tx, z, 0.24, 0.76, 0.92, STEEL, 10);
           m.k.cyl(tx, z, 0.22, 0.92, 0.93, 0xc8281a, 10);
-          m.seatsRound(tx, z, 0.72, 4, Math.PI / 4 + (m.chance(0.5) ? Math.PI / 4 : 0), 'chair', color, 'eat', fill, true);
+          m.seatsRound(tx, z, 0.72, 4, Math.PI / 4 + (m.chance(0.5) ? Math.PI / 4 : 0), 'chair', color, 'eat', fill);
           break;
         case 'small':
           m.table(tx, z, 0.65, 0.65, color, Tile.White, 0.74);
@@ -755,12 +753,12 @@ function eatery(m: Room, o: {
         case 'low':
           m.table(tx, z, 0.8, 0.6, 0x5a6a7a, Tile.White, 0.6);
           for (let k = 0; k < 3; k++) m.k.cyl(tx - 0.2 + k * 0.15, z, 0.035, 0.6, 0.9, 0x2e6a2a, 6);
-          m.seatsRound(tx, z, 0.6, 4, Math.PI / 4, 'stool', 0x3a7ad8, 'eat', fill, true);
+          m.seatsRound(tx, z, 0.6, 4, Math.PI / 4, 'stool', 0x3a7ad8, 'eat', fill);
           break;
         case 'tea':
           m.table(tx, z, 0.85, 0.85, DARK_WOOD);
           m.k.cyl(tx, z, 0.07, 0.76, 0.86, 0xe8e4d8, 8);
-          m.seatsRound(tx, z, 0.68, 4, Math.PI / 4, 'chair', DARK_WOOD, 'drink', fill, true);
+          m.seatsRound(tx, z, 0.68, 4, Math.PI / 4, 'chair', DARK_WOOD, 'drink', fill);
           break;
         default:
           m.table(tx, z, 0.78, 0.78, color);
@@ -780,7 +778,7 @@ function eatery(m: Room, o: {
 }
 
 const LAYOUTS: Record<ShopKind, Layout> = {
-  convenience: (m) => retail(m, { wall: Tile.ShelfSnacks, fridges: true, middle: Tile.ShelfSnacks, staff: ['shopGirl', 'studentBoy', 'youngMan'] }),
+  convenience: (m) => retail(m, { wall: Tile.ShelfSnacks, fridges: true, middle: Tile.ShelfSnacks, staff: ['shopGirl', 'collegeBoy', 'youngMan'] }),
   idle: (m) => retail(m, { wall: Tile.ShelfSnacks, fridges: true, middle: Tile.ShelfSnacks, staff: ['pajamaUncle', 'bellyUncle'], act: 'sleep' }),
   snacks: (m) => retail(m, { wall: Tile.ShelfSnacks, back: Tile.Jars, middle: 'bins', staff: ['shopGirl', 'auntie'] }),
   pharmacy: (m) => retail(m, { wall: Tile.ShelfMedicine, middle: Tile.ShelfMedicine, staff: ['doctor', 'nurse'], till: 'back' }),
@@ -799,7 +797,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       m.chair(x - 0.95, z, Math.PI / 2, DARK_WOOD);
       m.chair(x + 0.95, z, -Math.PI / 2, DARK_WOOD);
       m.add(x + 0.95, z, -Math.PI / 2, 'drink', m.staff('qipaoLady', 'teaUncle'), 0.46);
-      if (m.chance(0.7)) m.add(x - 0.95, z, Math.PI / 2, 'drink', m.customer(true), 0.46);
+      if (m.chance(0.7)) m.add(x - 0.95, z, Math.PI / 2, 'drink', m.customer(), 0.46);
     }
   },
   books: (m) => retail(m, { wall: Tile.ShelfBooks, back: Tile.ShelfBooks, middle: 'table', staff: ['middleMan', 'collegeGirl', 'artStudent'], till: 'back', shelfH: 2.1, act: 'counter' }),
@@ -836,7 +834,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       const n = m.count(1, 3);
       for (let i = 0; i < n; i++) {
         const side = i % 2 ? 1 : -1;
-        m.add(side < 0 ? x0 + 1.6 : x1 - 1.6, z0 + 1 + m.r() * len * 0.8, side < 0 ? -Math.PI / 2 : Math.PI / 2, 'browse', m.customer(true));
+        m.add(side < 0 ? x0 + 1.6 : x1 - 1.6, z0 + 1 + m.r() * len * 0.8, side < 0 ? -Math.PI / 2 : Math.PI / 2, 'browse', m.customer());
       }
     }
     m.add((x0 + x1) / 2 + (m.chance(0.5) ? -1 : 1) * Math.min(1.2, m.w / 2 - 0.6), z0 + 0.45, Math.PI, 'stand', lookOf('guard'));
@@ -860,7 +858,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.showcase((x0 + x1) / 2, z0 + 1.4, Math.min(1.6, m.w - 1.6), 0.55, 0, Tile.Glasses);
     m.chair((x0 + x1) / 2, z1 - 0.7, Math.PI, 0x2a4a6a);
     m.k.box((x0 + x1) / 2 + 0.6, z1 - 0.7, 0.3, 0.3, 0, 1.35, BLACK);
-    m.add((x0 + x1) / 2, z1 - 0.7, Math.PI, 'sit', m.customer(true), 0.46);
+    m.add((x0 + x1) / 2, z1 - 0.7, Math.PI, 'sit', m.customer(), 0.46);
     m.add((x0 + x1) / 2 + 0.75, z1 - 1.25, -Math.PI / 4, 'stand', lookOf('doctor'));
     if (m.chance(0.6)) m.add((x0 + x1) / 2 - 0.4, z0 + 0.8, 0, 'browse', m.customer());
   },
@@ -880,7 +878,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     }
     eatery(m, { tables: 'low', back: 'none', staff: ['youngMan', 'auntie'] });
   },
-  fastfood: (m) => eatery(m, { tables: 'small', back: 'counter', menu: Tile.MenuFast, staff: ['shopGirl', 'studentBoy', 'studentGirl'], seat: 'chair', color: 0xd8322b, act: 'eat' }),
+  fastfood: (m) => eatery(m, { tables: 'small', back: 'counter', menu: Tile.MenuFast, staff: ['shopGirl', 'collegeBoy', 'collegeGirl'], seat: 'chair', color: 0xd8322b, act: 'eat' }),
   cafe: (m) => {
     eatery(m, { tables: 'small', back: 'counter', menu: Tile.MenuCafe, staff: ['barista'], seat: 'chair', color: LIGHT_WOOD, act: m.chance(0.5) ? 'type' : 'drink' });
     // An espresso machine on the counter.
@@ -896,8 +894,8 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     const cz = Math.min(z0 + 0.8, z1 - 1.6);
     m.counter((x0 + x1) / 2 + 0.4, cz, m.w - 1.0, 0.55, 0, Tile.MenuTea, WHITE);
     m.register(x1 - 1.0, 1.0, cz, Math.PI);
-    m.add(x1 - 1.0, cz + 0.6, Math.PI, 'counter', m.staff('barista', 'shopGirl', 'studentGirl'));
-    if (m.w > 3.6) m.add(m.between(x0 + 0.5, x1 - 1.6), z1 - 0.75, 0, 'cook', m.staff('barista', 'shopGirl', 'studentBoy'));
+    m.add(x1 - 1.0, cz + 0.6, Math.PI, 'counter', m.staff('barista', 'shopGirl', 'collegeGirl'));
+    if (m.w > 3.6) m.add(m.between(x0 + 0.5, x1 - 1.6), z1 - 0.75, 0, 'cook', m.staff('barista', 'shopGirl', 'collegeBoy'));
     const n = m.count(1, 4);
     for (let i = 0; i < n; i++) m.add(m.between(x0 + 0.4, x1 - 0.4), cz - 0.6 - (i % 2) * 0.55 - m.r() * 0.2, 0, i === 0 ? 'stand' : 'browse', m.customer());
   },
@@ -910,14 +908,14 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.add(x0 + 0.45, z0 + 1 + len * m.r(), Math.PI / 2, 'counter', m.staff('youngMan', 'singer', 'influencer'));
     for (let z = z0 + 1.1; z < z0 + 0.9 + len; z += 0.7) {
       m.stool(x0 + 1.6, z, BLACK, 0.74);
-      if (m.chance(0.25 + m.busy * 0.4)) m.add(x0 + 1.6, z, -Math.PI / 2, 'drink', m.customer(true), 0.74);
+      if (m.chance(0.25 + m.busy * 0.4)) m.add(x0 + 1.6, z, -Math.PI / 2, 'drink', m.customer(), 0.74);
     }
     if (m.w > 4.2) {
       for (let z = z0 + 1.2; z < z1 - 0.8; z += 1.7) {
         m.table(x1 - 0.8, z, 0.6, 0.6, DARK_WOOD, Tile.White, 1.05);
         for (const s of [-1, 1]) {
           m.stool(x1 - 0.8 + s * 0.5, z, BLACK, 0.74);
-          if (m.chance(0.4)) m.add(x1 - 0.8 + s * 0.5, z, s < 0 ? Math.PI / 2 : -Math.PI / 2, 'drink', m.customer(true), 0.74);
+          if (m.chance(0.4)) m.add(x1 - 0.8 + s * 0.5, z, s < 0 ? Math.PI / 2 : -Math.PI / 2, 'drink', m.customer(), 0.74);
         }
       }
     }
@@ -995,7 +993,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       m.item(vx, vz, 0.4, 0.4, 0, 0.8, DARK_WOOD);
       m.k.cyl(vx, vz, 0.14, 0.8, 1.2, i ? 0x2a5aa8 : 0xe8e2d0, 8, Tile.White, 0.08);
     }
-    if (m.chance(0.7)) m.add(m.between(x0 + 0.8, x1 - 0.8), m.between(z0 + 1.2, z1 - 2), m.chance(0.5) ? -Math.PI / 2 : Math.PI / 2, 'browse', m.customer(true));
+    if (m.chance(0.7)) m.add(m.between(x0 + 0.8, x1 - 0.8), m.between(z0 + 1.2, z1 - 2), m.chance(0.5) ? -Math.PI / 2 : Math.PI / 2, 'browse', m.customer());
   },
   laundry: (m) => {
     const { x0, x1, z0, z1 } = m;
@@ -1041,7 +1039,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       m.chair(x, z - 0.55, 0, 0xe8a0b8);
       m.chair(x, z + 0.55, Math.PI, WHITE);
       m.add(x, z + 0.55, Math.PI, 'type', m.staff('shopGirl', 'influencer'), 0.46);
-      if (m.chance(0.6)) m.add(x, z - 0.55, 0, 'type', m.customer(true), 0.46);
+      if (m.chance(0.6)) m.add(x, z - 0.55, 0, 'type', m.customer(), 0.46);
     }
   },
   massage: (m) => {
@@ -1058,7 +1056,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
           m.item(wx + side * 1.1, z, 1.9, 0.7, 0, 0.62, 0xe8e2d8, {}, 0);
           m.k.box(wx + side * 0.35, z, 0.3, 0.5, 0.62, 0.7, WHITE);
           if (m.chance(0.5 + m.busy * 0.3)) {
-            m.add(wx + side * 1.95, z, rot, 'lie', m.customer(true), 0.62);
+            m.add(wx + side * 1.95, z, rot, 'lie', m.customer(), 0.62);
             m.add(wx + side * 1.0, z + 0.62, Math.PI, 'knead', m.staff('auntie', 'gymGuy', 'bellyUncle'));
           }
         } else {
@@ -1067,7 +1065,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
           m.k.cyl(wx + side * 1.35, z, 0.2, 0, 0.3, 0x8a5a3a, 8);
           m.stool(wx + side * 1.75, z, 0x5a3a2a, 0.38);
           if (m.chance(0.5 + m.busy * 0.3)) {
-            m.add(wx + side * 0.5, z, rot, 'recline', m.customer(true), 0.42);
+            m.add(wx + side * 0.5, z, rot, 'recline', m.customer(), 0.42);
             m.add(wx + side * 1.75, z, -rot, 'massage', m.staff('auntie', 'worker'), 0.38);
           }
         }
@@ -1084,7 +1082,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.item(x, z, 0.65, 1.7, 0.3, 0.62, 0x5ab0d8, {});
     m.k.cyl(x, z, 0.12, 0, 0.3, WHITE, 8);
     m.k.box(x + 0.55, z - 0.6, 0.08, 0.08, 0, 1.9, WHITE);
-    m.add(x, z - 0.8, Math.PI, 'lie', m.customer(true), 0.62);
+    m.add(x, z - 0.8, Math.PI, 'lie', m.customer(), 0.62);
     m.add(x + 0.65, z + 0.1, -Math.PI / 2, 'cut', lookOf('doctor'));
     if (m.w > 3.4) m.add(x - 0.75, z - 0.2, Math.PI / 2, 'stand', lookOf('nurse'));
     m.item(x0 + 0.35, z1 - 0.8, 0.6, 0.5, 0, 0.9, WHITE, { front: Tile.ShelfMedicine }, -Math.PI / 2);
@@ -1104,12 +1102,12 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       const x = x0 + 0.15 + ((m.w - 0.3) / windows) * (i + 0.5);
       m.chair(x, cz + 0.65, Math.PI, BLACK);
       m.add(x, cz + 0.65, Math.PI, 'type', m.staff('careerWoman', 'officeMan', 'officeWoman'), 0.46);
-      if (m.chance(0.5)) m.add(x, cz - 0.55, 0, 'stand', m.customer(true));
+      if (m.chance(0.5)) m.add(x, cz - 0.55, 0, 'stand', m.customer());
     }
     // Waiting seats, an ATM by the door, the guard.
     if (m.d > 4.2) for (let x = x0 + 0.6; x < x1 - 0.6; x += 0.55) {
       m.chair(x, cz - 1.6, 0, 0x2a5a9a);
-      if (m.chance(0.2 + m.busy * 0.3)) m.add(x, cz - 1.6, 0, 'sit', m.customer(true), 0.46);
+      if (m.chance(0.2 + m.busy * 0.3)) m.add(x, cz - 1.6, 0, 'sit', m.customer(), 0.46);
     }
     m.item(x0 + 0.35, z0 + 0.6, 0.7, 0.55, 0, 1.6, 0x9aa4a8, { front: [Tile.Screen, 1, 1] }, -Math.PI / 2);
     m.add(x1 - 0.5, z0 + 0.5, -Math.PI * 0.75, 'stand', lookOf('guard'));
@@ -1124,7 +1122,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       m.counter((x0 + x1) / 2, z1 - 1.3, m.w - 0.6, 0.6, 0, Tile.CounterWood, DARK_WOOD, 1.3);
       for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.15) m.k.box(x, z1 - 1.3, 0.02, 0.02, 1.3, 2.1, 0x8a7a4a);
       m.add((x0 + x1) / 2, z1 - 0.7, Math.PI, 'counter', m.staff('boss', 'middleMan'));
-      if (m.chance(0.6)) m.add((x0 + x1) / 2 + 0.3, z1 - 1.95, 0, 'stand', m.customer(true));
+      if (m.chance(0.6)) m.add((x0 + x1) / 2 + 0.3, z1 - 1.95, 0, 'stand', m.customer());
       return;
     }
     const desks = Math.max(1, Math.min(3, Math.floor((m.d - 1) / 1.6)));
@@ -1135,19 +1133,20 @@ const LAYOUTS: Record<ShopKind, Layout> = {
       m.chair(x, z + 0.6, Math.PI, BLACK);
       m.add(x, z + 0.6, Math.PI, 'type', m.staff('suitMan', 'officeWoman', 'careerWoman', 'officeMan'), 0.46);
       m.chair(x, z - 0.6, 0, 0x6a6a6a);
-      if (m.chance(0.5)) m.add(x, z - 0.6, 0, 'sit', m.customer(true), 0.46);
+      if (m.chance(0.5)) m.add(x, z - 0.6, 0, 'sit', m.customer(), 0.46);
     }
   },
   classroom: (m) => {
     const { x0, x1, z0, z1 } = m;
     m.k.panel('back', x0 + 0.4, x1 - 0.4, 0.8, Math.min(m.h - 0.15, 2.3), z1 - 0.02, 0xffffff, [Tile.Whiteboard, Math.max(1, Math.round((m.w - 0.8) / 2.2)), 1]);
     m.add((x0 + x1) / 2 + m.between(-0.8, 0.8), z1 - 0.6, Math.PI, 'teach', m.staff('careerWoman', 'officeMan', 'middleMan'));
-    const kids = ['studentBoy', 'studentGirl', 'pupil', 'girlKid', 'boyKid', 'teenGirl'];
+    // Grown-up learners (考研、考证): no children in the town.
+    const learners = ['collegeBoy', 'collegeGirl', 'coder', 'youngMan', 'officeWoman', 'careerWoman'];
     for (let z = z1 - 1.8; z > z0 + 0.6; z -= 1.2) {
       for (let x = x0 + 0.8; x < x1 - 0.5; x += 1.1) {
         m.table(x, z, 0.9, 0.5, LIGHT_WOOD, Tile.White, 0.72);
         m.chair(x, z - 0.45, 0, 0x2a5a9a);
-        if (m.chance(0.75)) m.add(x, z - 0.45, 0, 'study', lookOf(kids[Math.floor(m.r() * kids.length)]), 0.46);
+        if (m.chance(0.75)) m.add(x, z - 0.45, 0, 'study', lookOf(learners[Math.floor(m.r() * learners.length)]), 0.46);
       }
     }
   },
@@ -1162,7 +1161,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
         m.item(x, z, 0.8, 0.6, 0.72, 0.76, BLACK, {}, side < 0 ? -Math.PI / 2 : Math.PI / 2);
         m.monitor(x - side * 0.1, 0.76, z, side < 0 ? -Math.PI / 2 : Math.PI / 2);
         m.chair(x - side * 0.65, z, side < 0 ? -Math.PI / 2 : Math.PI / 2, 0xc8281a);
-        if (m.chance(0.45 + m.busy * 0.4)) m.add(x - side * 0.65, z, side < 0 ? -Math.PI / 2 : Math.PI / 2, 'game', m.customer(true), 0.46);
+        if (m.chance(0.45 + m.busy * 0.4)) m.add(x - side * 0.65, z, side < 0 ? -Math.PI / 2 : Math.PI / 2, 'game', m.customer(), 0.46);
       }
     }
   },
@@ -1173,7 +1172,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.add((x0 + x1) / 2, z1 - 0.5, Math.PI, 'counter', m.staff('youngMan', 'influencer'));
     m.sofa(x0 + 0.45, (z0 + z1) / 2 - 0.4, Math.min(2.2, m.d - 1.8), Math.PI / 2, 0x5a2a7a);
     const n = m.count(0, 3);
-    for (let i = 0; i < n; i++) m.add(x0 + 0.5, (z0 + z1) / 2 - 0.9 + i * 0.6, Math.PI / 2, 'sit', m.customer(true), 0.42);
+    for (let i = 0; i < n; i++) m.add(x0 + 0.5, (z0 + z1) / 2 - 0.9 + i * 0.6, Math.PI / 2, 'sit', m.customer(), 0.42);
   },
   mahjong: (m) => {
     const { x0, x1, z0, z1 } = m;
@@ -1247,7 +1246,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     const n = m.count(1, 3);
     for (let i = 0; i < n; i++) {
       const side = i % 2 ? 1 : -1;
-      m.add(side < 0 ? x0 + 1.0 : x1 - 1.0, m.between(z0 + 0.8, z1 - 1.6), side < 0 ? -Math.PI / 2 : Math.PI / 2, 'watch', m.customer(true));
+      m.add(side < 0 ? x0 + 1.0 : x1 - 1.0, m.between(z0 + 0.8, z1 - 1.6), side < 0 ? -Math.PI / 2 : Math.PI / 2, 'watch', m.customer());
     }
   },
   fortune: (m) => {
@@ -1258,7 +1257,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.chair(x, z + 0.55, Math.PI, DARK_WOOD);
     m.add(x, z + 0.55, Math.PI, 'sit', lookOf(m.chance(0.5) ? 'taichi' : 'grandpa'), 0.46);
     m.stool(x, z - 0.5, 0x5a6a7a);
-    if (m.chance(0.7)) m.add(x, z - 0.5, 0, 'sit', m.customer(true), 0.46);
+    if (m.chance(0.7)) m.add(x, z - 0.5, 0, 'sit', m.customer(), 0.46);
   },
   pet: (m) => {
     const { x0, x1, z0, z1 } = m;
@@ -1268,7 +1267,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     }
     m.wallShelf('right', z0 + 1.6, z1 - 0.3, 0.4, 1.8, Tile.ShelfSnacks);
     m.table((x0 + x1) / 2, z1 - 1.3, 1.2, 0.6, STEEL, Tile.White, 0.85);
-    m.add((x0 + x1) / 2, z1 - 0.8, Math.PI, 'counter', m.staff('studentGirl', 'collegeGirl'));
+    m.add((x0 + x1) / 2, z1 - 0.8, Math.PI, 'counter', m.staff('collegeGirl', 'shopGirl'));
     if (m.chance(0.7)) m.add(x0 + 1.0, m.between(z0 + 1, z1 - 1.5), -Math.PI / 2, 'browse', m.customer());
   },
 };

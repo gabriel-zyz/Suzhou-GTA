@@ -130,27 +130,63 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /**
- * The Gate to the East (东方之门, 301.8 m): two broad towers leaning together
- * and joined from 238 m up, over an arch 68 m wide at the ground; the arch
- * faces east–west down the axis of the lakeside business district. Seen
- * side-on it is a fat, round-shouldered gateway about half as wide as it is tall.
+ * The Gate to the East (东方之门, 301.8 m), as 百度全景 shows it (2016–2022, from 苏州大道西 down
+ * its axis and from 星港街 side-on; docs/ISSUES.md B6): two towers joined from about 236 m up over
+ * a tall arch. Face-on it is a flat-topped block 160 m wide with straight, upright sides, the arch
+ * 64 m wide at the ground and rounding to a point; side-on it is a slab about 55 m thick that
+ * narrows from some 120 m up to a rounded tip, like a pen nib. The arch runs through it some 10°
+ * north of east (its footprint on OpenStreetMap), down the axis of the lakeside business district.
+ * Glass all over, the arch's soffit darker; storey bands every 12 m as a shade in the colour.
  */
 function gateToTheEast(): THREE.BufferGeometry {
-  const H = 301.8, half = 80, opening = 34, apex = 238, depth = 40;
-  const shape = new THREE.Shape();
-  shape.moveTo(-half, 0);
-  shape.bezierCurveTo(-half * 0.97, H * 0.45, -half * 0.9, H * 0.78, -half * 0.68, H * 0.92);
-  shape.quadraticCurveTo(-half * 0.42, H, 0, H);
-  shape.quadraticCurveTo(half * 0.42, H, half * 0.68, H * 0.92);
-  shape.bezierCurveTo(half * 0.9, H * 0.78, half * 0.97, H * 0.45, half, 0);
-  shape.lineTo(opening, 0);
-  shape.bezierCurveTo(opening * 0.97, apex * 0.62, opening * 0.72, apex * 0.97, 0, apex);
-  shape.bezierCurveTo(-opening * 0.72, apex * 0.97, -opening * 0.97, apex * 0.62, -opening, 0);
-  shape.lineTo(-half, 0);
-  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 20 });
-  // The profile spans north–south (shape x → map north), extruded east–west.
-  g.translate(0, 0, -depth / 2).rotateY(Math.PI / 2);
-  return paint(g, '#b9c6cf');
+  const H = 301.8, W = 80, APEX = 236, ARCH = 32, T = 27.5, TAPER = 120;
+  // Half-width of the arch at height h (0 above its apex), and half the thickness.
+  const arch = (h: number) => (h >= APEX ? 0 : ARCH * Math.sqrt(1 - (h / APEX) ** 1.6));
+  const thick = (h: number) => (h <= TAPER ? T : Math.max(3, T * Math.sqrt(1 - ((h - TAPER) / (H - TAPER + 6)) ** 2)));
+  // Heights of the rows: closer together where the arch closes and where the slab rounds off.
+  const rows: number[] = [];
+  for (let h = 0; h < APEX - 30; h += 12) rows.push(h);
+  for (let h = APEX - 30; h < APEX; h += 4) rows.push(h);
+  for (let h = APEX; h < H; h += 6) rows.push(h);
+  rows.push(H);
+  const glass = new THREE.Color('#b9c6cf'), soffit = new THREE.Color('#7d8c98'), band = new THREE.Color('#a9b7c1');
+  const pos: number[] = [], col: number[] = [];
+  // Local frame: x through the arch (east), y up, z = −north (scene axes); v is the map north offset.
+  const quad = (a: number[], b: number[], c: number[], d: number[], color: THREE.Color, out: number[]) => {
+    // Wind each quad to face `out`.
+    const n = new THREE.Vector3().crossVectors(new THREE.Vector3(...b).sub(new THREE.Vector3(...a)), new THREE.Vector3(...c).sub(new THREE.Vector3(...a)));
+    const tri = n.dot(new THREE.Vector3(...out)) >= 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c];
+    for (const p of tri) { pos.push(...p); col.push(color.r, color.g, color.b); }
+  };
+  const P = (u: number, h: number, v: number) => [u, h, -v];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const h0 = rows[i], h1 = rows[i + 1];
+    const t0 = thick(h0), t1 = thick(h1), a0 = arch(h0), a1 = arch(h1);
+    // Every other storey band a shade darker, so the face reads as stacked glass.
+    const face = Math.floor(h0 / 12) % 2 ? band : glass;
+    for (const side of [1, -1]) {
+      // East and west faces of this leg (or of the bridge above the arch), in four columns.
+      for (let k = 0; k < 4; k++) {
+        const v00 = side * (a0 + ((W - a0) * k) / 4), v01 = side * (a0 + ((W - a0) * (k + 1)) / 4);
+        const v10 = side * (a1 + ((W - a1) * k) / 4), v11 = side * (a1 + ((W - a1) * (k + 1)) / 4);
+        for (const u of [1, -1]) quad(P(u * t0, h0, v00), P(u * t0, h0, v01), P(u * t1, h1, v11), P(u * t1, h1, v10), face, [u, 0, 0]);
+      }
+      // The outer side wall.
+      quad(P(-t0, h0, side * W), P(t0, h0, side * W), P(t1, h1, side * W), P(-t1, h1, side * W), face, [0, 0, -side]);
+      // The arch's inner face (its soffit near the top).
+      if (h0 < APEX) quad(P(-t0, h0, side * a0), P(t0, h0, side * a0), P(t1, h1, side * a1), P(-t1, h1, side * a1), soffit, [0, a0 - a1 > 4 * (h1 - h0) ? -1 : 0, side]);
+    }
+  }
+  // The thin ridge along the top.
+  const tt = thick(H);
+  quad(P(-tt, H, -W), P(tt, H, -W), P(tt, H, W), P(-tt, H, W), glass, [0, 1, 0]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  // Turned so the arch runs 10° north of east.
+  g.rotateY(0.17);
+  return g;
 }
 
 /** Suzhou IFS (苏州国际金融中心, 450 m): a tapering tower with a stepped crown. */

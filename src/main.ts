@@ -25,7 +25,7 @@ import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
 import { GreenBelts } from './world/greenBelts';
-import { PavedStreets } from './world/pavedStreets';
+import { BALL_RADIUS, PavedStreets } from './world/pavedStreets';
 import { LeafSpray } from './world/leafSpray';
 import { addCorridors } from './world/corridors';
 import { Input } from './player/input';
@@ -165,7 +165,7 @@ async function main(): Promise<void> {
   const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
   walls.addHedges(belts.walls());
   // The pedestrian and stone streets, paved to the walls, with stone balls where traffic would come in.
-  const paved = new PavedStreets(graph, terrain, world);
+  const paved = new PavedStreets(graph, terrain, world, walls);
   walls.addSolid(paved.colliders());
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
@@ -277,6 +277,17 @@ async function main(): Promise<void> {
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, world.busStops ?? [], world.names);
+  // What traffic steers round (it doesn't collide with walls): the stone balls, the archways' posts, what stands outside the shops.
+  const obstacles: number[] = [];
+  for (let i = 0; i + 1 < paved.balls.length; i += 2) obstacles.push(paved.balls[i], paved.balls[i + 1], BALL_RADIUS);
+  for (const list of [archwayColliders(world), fronts.colliders]) {
+    // Each wall as a row of circles.
+    for (let i = 0; i + 4 < list.length; i += 5) {
+      const [x0, y0, x1, y1] = list.slice(i, i + 4), len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(len / 0.8));
+      for (let k = 0; k < n; k++) obstacles.push(x0 + ((x1 - x0) * (k + 0.5)) / n, y0 + ((y1 - y0) * (k + 0.5)) / n, len / (2 * n) + 0.05);
+    }
+  }
+  traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null);
   const animals = new Animals(figures.animals, crowd, terrain, walls);
   const boats = new Boats(world, terrain, figures);

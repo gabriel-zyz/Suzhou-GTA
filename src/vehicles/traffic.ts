@@ -4,7 +4,7 @@ import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
-import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, deliveryBoxGeometry, isCycle, vehicleGeometry, vehicleMaterial } from './models';
+import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleMaterial } from './models';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, VEHICLE_SIZE, contact, groundPose, impulse, spinFrom, type Fleet, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
@@ -113,7 +113,7 @@ interface Agent {
   wait: number;
   /** Stopped (or queued behind someone stopped) at a red light. */
   red: boolean;
-  /** What it's waiting behind: a vehicle's id, or as in Hit (-1 the player, -2 a pedestrian, -3 a parked vehicle); 0 = nothing. */
+  /** What it's waiting behind: a vehicle's id, or as in Hit (-1 the player, -2 a pedestrian, -3 a parked vehicle, -4 a fixed obstacle); 0 = nothing. */
   blocker: number;
   /** Ran off the end of the network: vanish at the end of the path. */
   ending: boolean;
@@ -131,6 +131,8 @@ interface Agent {
   stunned: number;
   /** Seconds left squeezing past other traffic to break a gridlock. */
   ghost: number;
+  /** Seconds until it next looks for a way round what's in front. */
+  steer: number;
   /** Buses: route number, stops ahead on the path (path distance of each shelter's middle), seconds left at a stop. */
   route: string;
   stops: { d: number; stop: number; pull: number }[];
@@ -183,6 +185,20 @@ interface Hit {
   lat: number;
   r: number;
 }
+
+/**
+ * Someone from the street on a shared bike: tall enough for the saddle as it is set (BIKE), so
+ * their feet reach the pedals.
+ */
+function cyclist(): Look {
+  let look = randomLook(Math.random, 'walk');
+  for (let i = 0; i < 8 && look.scale * (CHARACTERS[look.type]?.scale ?? 1) < 0.93; i++) look = randomLook(Math.random, 'walk');
+  return look;
+}
+
+/** Grid cell (STATIC_CELL m square) of the fixed obstacles' index. */
+const STATIC_CELL = 8;
+const staticCell = (x: number, y: number) => (Math.floor(x / STATIC_CELL) + 4096) * 8192 + Math.floor(y / STATIC_CELL) + 4096;
 
 const noHit = (): Hit => ({ dist: Infinity, id: 0, speed: 0, still: false, lat: 0, r: 0 });
 
@@ -269,6 +285,8 @@ export class Traffic {
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
   /** Delivery boxes on the delivery riders' scooters. */
   private readonly boxes: THREE.InstancedMesh;
+  /** The shared bikes' cranks, turning with the riders' feet (the bikes are drawn without them). */
+  private readonly cranks: THREE.InstancedMesh;
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
   private readonly curveOk = new Map<string, boolean>();
@@ -287,8 +305,12 @@ export class Traffic {
   /** On a shared bike: feet origin under the saddle (see pedalPose). */
   private readonly bikeOffset = new THREE.Matrix4().makeTranslation(0, 0, BIKE.saddle[1]);
   private readonly pedal: Pose = { ...RIDING };
+  private readonly crankFrame = new THREE.Matrix4();
+  private readonly crank = new THREE.Matrix4();
   private readonly rider = new THREE.Matrix4();
   private readonly obs: number[] = [];
+  /** Fixed obstacles in the streets (stone balls, archway posts, what stands outside the shops), as circles by grid cell. */
+  private readonly statics = new Map<number, number[]>();
   private readonly wrecks: Wreck[] = [];
   private readonly wreckPose: Pose = { ...STANDING };
   private player: PlayerState = { x: 0, y: 0, z: 0, speed: 0, vehicle: null };
@@ -310,7 +332,7 @@ export class Traffic {
     this.group.name = 'traffic';
     const material = vehicleMaterial();
     const mesh = (type: VehicleType) => {
-      const m = new THREE.InstancedMesh(vehicleGeometry(type), material, TARGET[type] + 12);
+      const m = new THREE.InstancedMesh(type === VehicleType.Bike ? riddenBikeGeometry() : vehicleGeometry(type), material, TARGET[type] + 12);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
       m.count = 0;
@@ -328,6 +350,13 @@ export class Traffic {
     this.boxes.castShadow = true;
     this.boxes.frustumCulled = false;
     this.group.add(this.boxes);
+    this.cranks = new THREE.InstancedMesh(bikeCranksGeometry(), material, TARGET[VehicleType.Bike] + 12);
+    this.cranks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cranks.setColorAt(0, new THREE.Color());
+    this.cranks.count = 0;
+    this.cranks.castShadow = true;
+    this.cranks.frustumCulled = false;
+    this.group.add(this.cranks);
     // Each stop belongs to the carriageway beside it, in the direction whose kerb it stands on.
     for (let i = 0; i + 5 < busStops.length; i += 6) {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
@@ -353,6 +382,20 @@ export class Traffic {
 
   get count(): number {
     return this.agents.length;
+  }
+
+  /**
+   * Fixed obstacles traffic must steer round (they are walls to the player, but AI vehicles don't
+   * collide with walls): circles as [x, y, radius] each.
+   */
+  setObstacles(circles: number[]): void {
+    this.statics.clear();
+    for (let i = 0; i + 2 < circles.length; i += 3) {
+      const key = staticCell(circles[i], circles[i + 1]);
+      let list = this.statics.get(key);
+      if (!list) this.statics.set(key, (list = []));
+      list.push(circles[i], circles[i + 1], circles[i + 2]);
+    }
   }
 
   countOf(type: VehicleType): number {
@@ -659,14 +702,17 @@ export class Traffic {
     });
     if (parked) return;
     const spec = SPEC[type];
+    // Not on top of a stone ball or a post.
+    const near = this.statics.get(staticCell(x, y));
+    for (let i = 0; near && i < near.length; i += 3) if (Math.hypot(near[i] - x, near[i + 1] - y) < spec.hl + near[i + 2] + 0.5) return;
     const colors = BODY_COLORS[type];
     const a: Agent = {
       id: this.nextId++, type, spec, color: colors[Math.floor(Math.random() * colors.length)],
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
-      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? randomLook(Math.random, 'walk') : null,
+      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? cyclist() : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
-      kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0,
+      kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false,
     };
     const plan: Planned = { leg, offset, limit: this.limitOf(type, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
@@ -803,7 +849,9 @@ export class Traffic {
       // Oncoming traffic only matters when it's squarely in our lane: it passes close by on
       // narrow streets and closely drawn dual carriageways.
       const or = ox * fx + oy * fy < -0.5 ? o.spec.radius - 0.6 : o.spec.radius;
-      for (const c of o.spec.circles) obs.push(o.x + ox * c, o.y + oy * c, or, o.speed, o.id, 0);
+      // Stopped for good (shoved in a crash, or a bus at its stop) rather than queueing: worth going round.
+      const still = o.stunned > 0 || o.dwell > 0 || o.kvx !== 0 || o.kvy !== 0 ? 1 : 0;
+      for (const c of o.spec.circles) obs.push(o.x + ox * c, o.y + oy * c, or, o.speed, o.id, still);
     }
     for (const w of this.walkers) {
       if (Math.abs(w.x - cx) > r || Math.abs(w.y - cy) > r || Math.abs(w.z - a.z) > LEVEL_GAP) continue;
@@ -814,6 +862,17 @@ export class Traffic {
       if (Math.abs(w.z - a.z) > LEVEL_GAP) continue;
       if (Math.abs(w.x - cx) < r && Math.abs(w.y - cy) < r) obs.push(w.x, w.y, 0.8, 0, -3, 1);
       if (w.rider && Math.abs(w.rx - cx) < r && Math.abs(w.ry - cy) < r) obs.push(w.rx, w.ry, 0.4, 0, -2, 1);
+    }
+    if (this.statics.size && a.z < LEVEL_GAP) {
+      for (let gx = Math.floor((cx - r) / STATIC_CELL); gx <= Math.floor((cx + r) / STATIC_CELL); gx++) {
+        for (let gy = Math.floor((cy - r) / STATIC_CELL); gy <= Math.floor((cy + r) / STATIC_CELL); gy++) {
+          const list = this.statics.get((gx + 4096) * 8192 + gy + 4096);
+          if (!list) continue;
+          for (let i = 0; i < list.length; i += 3) {
+            if (Math.abs(list[i] - cx) < r && Math.abs(list[i + 1] - cy) < r) obs.push(list[i], list[i + 1], list[i + 2], 0, -4, 1);
+          }
+        }
+      }
     }
     const p = this.player;
     if (!p.vehicle && !p.riding && Math.abs(p.x - cx) < r && Math.abs(p.y - cy) < r && Math.abs(p.z - a.z) < LEVEL_GAP) obs.push(p.x, p.y, 0.4, p.speed, -1, p.speed < 0.3 ? 1 : 0);
@@ -830,14 +889,15 @@ export class Traffic {
   /**
    * First obstacle along the agent's path (offset sideways by `bias`), as
    * distance from its nose; also reports what it hit and how far to the side.
+   * `from` < 0 starts the search that far back from the nose, alongside the body.
    */
-  private probe(a: Agent, bias: number, reach: number, hit: Hit, walkers = true): void {
+  private probe(a: Agent, bias: number, reach: number, hit: Hit, walkers = true, from = 0): void {
     const obs = this.obs;
     hit.dist = Infinity;
     if (!obs.length) return;
     const step = a.type === VehicleType.Car ? 1.2 : 0.8;
     const lim = a.spec.hw + 0.15;
-    for (let s = 0; s <= reach; s += step) {
+    for (let s = from; s <= reach; s += step) {
       a.path.sample(a.d + a.spec.hl + s, tmp);
       const rx = tmp[3], ry = -tmp[2];
       const px = tmp[0] + rx * bias, py = tmp[1] + ry * bias;
@@ -847,7 +907,7 @@ export class Traffic {
         const d = Math.hypot(dx, dy);
         if (d < lim + obs[i + 2]) {
           // At the nose, only what's in front counts; things alongside get brushed past.
-          if (s === 0 && dx * tmp[2] + dy * tmp[3] < -0.2) continue;
+          if (s === from && from === 0 && dx * tmp[2] + dy * tmp[3] < -0.2) continue;
           hit.dist = s;
           hit.id = obs[i + 4];
           hit.speed = obs[i + 3];
@@ -982,45 +1042,76 @@ export class Traffic {
     return Math.sqrt(2 * 1.5 * Math.max(0, gap - 0.3));
   }
 
-  /** Edges around something stopped in the lane (a parked car, the player) when the other lane is clear. */
+  /**
+   * Steers round what's in the way before reaching it, as drivers and riders do, rather than
+   * stopping behind it: anything standing in the road (a parked car, a knocked-over scooter, a
+   * stone ball, someone standing still, a car stopped after a crash), and on a bike or e-bike also
+   * anyone or anything going much slower (people walking down a pedestrian street, a slow rider).
+   * It moves over to the nearest line that is clear past the obstacle and stays on the road (cars
+   * on their side of a lane fence), waiting for oncoming traffic first; once past, it eases back
+   * into its lane when the lane is clear alongside and ahead. Traffic queueing ahead isn't passed.
+   */
   private dodge(a: Agent, hit: Hit, dt: number): void {
     const spec = a.spec;
+    const cycle = isCycle(a.type);
+    a.steer -= dt;
     const current = a.legs.find((p) => p.d0 <= a.d + spec.hl && p.d2 >= a.d) ?? a.legs[0];
-    if (hit.dist < 12 && hit.still && a.wait > 1.2 && Math.abs(a.bias - a.targetBias) < 0.05) {
-      // Pass on whichever side needs the smaller swerve and stays on the road (widening a
-      // swerve already under way if it wasn't enough).
-      const clearance = spec.hw + hit.r + 0.3;
-      const e = current.leg.edge;
-      const room = e.w / 2 - spec.hw - 0.2 + (e.oneway ? 0 : 0.2);
-      // Motor traffic stays on its side of a lane fence or belt.
-      const right = isCycle(a.type) ? room : room - e.fence - e.belt;
-      const need = [a.bias + hit.lat - clearance, a.bias + hit.lat + clearance]
-        .sort((u, v) => Math.abs(u) - Math.abs(v))
-        .find((n) => current.offset + n >= -room && current.offset + n <= right && Math.abs(n) < 3.5);
-      if (need !== undefined) {
-        // Wait for oncoming traffic to pass first.
-        const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
-        let clear = true;
-        for (const o of this.agents) {
-          if (o === a || Math.sin(o.heading) * fx - Math.cos(o.heading) * fy > 0 || Math.abs(o.z - a.z) > LEVEL_GAP) continue;
-          const dx = o.x - a.x, dy = o.y - a.y;
-          const ahead = dx * fx + dy * fy;
-          // Oncoming traffic standing still (queued at a light) only matters if it's alongside the obstacle.
-          if (ahead < -5 || ahead > (o.speed < 0.5 ? hit.dist + 8 : 35)) continue;
-          // Right of travel is (fy, -fx) on the map.
-          const lat = dx * fy - dy * fx;
-          if (Math.abs(lat - need) < spec.hw + o.spec.hw + 0.8) clear = false;
-        }
-        if (clear) a.targetBias = need;
+    const cruise = current.limit * a.pace;
+    const round = hit.dist < Math.max(6, 3 + a.speed * 2.2) && (hit.still || (cycle && hit.speed < cruise * 0.6 && hit.id !== -1));
+    if (round) {
+      if (a.steer <= 0) {
+        a.steer = 0.3;
+        const need = this.wayRound(a, current, hit);
+        if (need !== null) a.targetBias = need;
       }
-    } else if (a.targetBias !== 0 && (hit.dist > 10 || !hit.still)) {
-      // Back into lane once the lane beside and ahead is clear.
+    } else if (a.targetBias !== 0 && a.steer <= 0) {
+      // Back into lane once it's clear from alongside to a little way ahead.
+      a.steer = 0.3;
       const check = noHit();
-      this.probe(a, 0, 6, check);
+      this.probe(a, 0, 6 + spec.hl, check, true, -2 * spec.hl);
       if (check.dist === Infinity) a.targetBias = 0;
     }
-    const rate = 1.2 * dt;
+    // Sideways at up to a quarter of the speed (a firm swerve at speed, a gentle one slowly).
+    const rate = THREE.MathUtils.clamp(a.speed * 0.3, 1.2, 2.5) * dt;
     a.bias += Math.max(-rate, Math.min(rate, a.targetBias - a.bias));
+  }
+
+  /** The nearest sideways offset (bias) at which the path is clear well past `hit`, or null. */
+  private wayRound(a: Agent, current: Planned, hit: Hit): number | null {
+    const spec = a.spec;
+    const cycle = isCycle(a.type);
+    const e = current.leg.edge;
+    const room = e.w / 2 - spec.hw - 0.2 + (e.oneway ? 0 : 0.2);
+    // Motor traffic stays on its side of a lane fence or belt.
+    const right = cycle ? room : room - e.fence - e.belt;
+    const past = hit.dist + 2 * hit.r + 2 * spec.hl + 3;
+    const step = cycle ? 0.2 : 0.35;
+    const options: number[] = [];
+    for (let n = -room - current.offset; n <= right - current.offset; n += step) {
+      if (Math.abs(n) <= 3.5 && Math.abs(n - a.bias) > step * 0.5) options.push(n);
+    }
+    // Smallest swerve first; cars pass on the left (the overtaking side) when it's the same either way.
+    options.sort((u, v) => Math.abs(u - a.bias) - Math.abs(v - a.bias) + (cycle ? 0 : (u - v) * 0.05));
+    const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+    const check = noHit();
+    for (const n of options) {
+      this.probe(a, n, past, check);
+      if (check.dist < past) continue;
+      // Wait for oncoming traffic to pass first.
+      let clear = true;
+      for (const o of this.agents) {
+        if (o === a || Math.sin(o.heading) * fx - Math.cos(o.heading) * fy > 0 || Math.abs(o.z - a.z) > LEVEL_GAP) continue;
+        const dx = o.x - a.x, dy = o.y - a.y;
+        const ahead = dx * fx + dy * fy;
+        // Oncoming traffic standing still (queued at a light) only matters if it's alongside the obstacle.
+        if (ahead < -5 || ahead > (o.speed < 0.5 ? hit.dist + 8 : 35)) continue;
+        // Right of travel is (fy, -fx) on the map.
+        const lat = dx * fy - dy * fx;
+        if (Math.abs(lat - (n - a.bias)) < spec.hw + o.spec.hw + 0.8) clear = false;
+      }
+      return clear ? n : null;
+    }
+    return null;
   }
 
   /**
@@ -1328,7 +1419,13 @@ export class Traffic {
 
   private render(): void {
     const counts = [0, 0, 0, 0];
-    let boxes = 0;
+    let boxes = 0, cranks = 0;
+    const crankAt = (m: THREE.Matrix4, color: THREE.Color, angle: number) => {
+      if (cranks >= this.cranks.instanceMatrix.count) return;
+      this.crankFrame.makeRotationX(angle).setPosition(0, BIKE.bb[0], BIKE.bb[1]);
+      this.cranks.setMatrixAt(cranks, this.crank.multiplyMatrices(m, this.crankFrame));
+      this.cranks.setColorAt(cranks++, color);
+    };
     const box = (rider: Look | null, m: THREE.Matrix4) => {
       const color = rider ? BOX_COLORS[rider.type] : null;
       if (!color || boxes >= this.boxes.instanceMatrix.count) return;
@@ -1347,9 +1444,10 @@ export class Traffic {
       if (a.rider) {
         box(a.rider, this.m);
         if (a.type === VehicleType.Bike) {
-          // Pedalling: the cranks turn about twice for every three turns of the wheel.
+          // Pedalling: the cranks turn about twice for every three turns of the wheel, the feet with them.
           const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
           const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
+          crankAt(this.m, a.color, crank);
           this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s));
         } else this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
       }
@@ -1364,6 +1462,7 @@ export class Traffic {
         this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : 0.26 * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
+        if (w.type === VehicleType.Bike) crankAt(this.m, w.color, 0);
         // The box stays strapped to the scooter.
         box(w.rider, this.m);
       }
@@ -1390,6 +1489,9 @@ export class Traffic {
     }
     this.boxes.count = boxes;
     this.boxes.instanceMatrix.needsUpdate = true;
+    this.cranks.count = cranks;
+    this.cranks.instanceMatrix.needsUpdate = true;
+    if (this.cranks.instanceColor) this.cranks.instanceColor.needsUpdate = true;
     if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
   }
 

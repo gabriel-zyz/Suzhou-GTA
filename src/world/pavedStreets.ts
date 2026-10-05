@@ -6,6 +6,7 @@ import { APRON, ROAD_Y } from './ground';
 import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
+import type { WallCollider } from './collision';
 
 // The pedestrian and stone streets (docs/road-standard.md), paved from wall
 // to wall rather than drawn as a strip of colour:
@@ -19,8 +20,9 @@ import type { Terrain } from './terrain';
 //   and three rows laid along it at each edge, by the house fronts.
 // The paving runs APRON past the street's edge, under the house fronts. Where
 // a street for traffic is met, it starts behind that street's pavement with a
-// pale threshold stone, and a row of stone balls (石球) keeps cars out: they
-// stand 1.6 m apart, room for people and e-bikes but not a car (not at the old
+// pale threshold stone, and a row of stone balls (石球) keeps cars out: spread
+// evenly across the street with about 1.4 m clear between them (never more
+// than 1.7 m), room for people, bikes and e-bikes but not a car (not at the old
 // lanes, which cars use, nor where a lane crosses a 步行街 that goes on beyond it:
 // 观前街 runs straight across 邵磨针巷, whose ends are paved and gated further back).
 // The paved squares (玄妙观's forecourt and court, 北局) take the same tiles. The
@@ -45,8 +47,19 @@ const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
 const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
 /** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
 const WIDE = 10;
-/** Stone balls: radius, spacing across the street, how far in from the threshold. */
-const BALL = 0.28, BALL_SPACING = 1.6, BALL_IN = 1.2;
+/** Stone balls: radius, and how far in from the threshold. */
+const BALL = 0.28, BALL_IN = 1.2;
+export const BALL_RADIUS = BALL;
+/**
+ * Clear gap between neighbouring balls (and between the end balls and the street's edges): as near
+ * this as the width allows, and never more than GAP_MAX. An e-bike (collision radius 0.38 m) gets
+ * through a 1.4 m gap with a hand's breadth either side; a car (0.9 m) needs over 1.8 m.
+ */
+const GAP = 1.4, GAP_MAX = 1.7;
+/** Room a car needs to slip past the end of a row, between the last ball and a wall. */
+const CAR_ROOM = 1.75;
+/** A row carries on past the street's edge only to a wall within REACH m, with at most MAX_BEYOND more balls. */
+const REACH = 8, MAX_BEYOND = 4;
 /** Height of a ball's collider (a car can't drive over one). */
 const BALL_TOP = 0.65;
 const THRESHOLD = 0.5;
@@ -64,6 +77,19 @@ interface Run {
   gate1: boolean;
 }
 
+/**
+ * Offsets across a street `w` wide of a row of stone balls spaced evenly from edge to edge: the
+ * number of balls whose gaps come nearest GAP without going over GAP_MAX.
+ */
+export function ballOffsets(w: number): number[] {
+  const gap = (n: number) => (w - n * 2 * BALL) / (n + 1);
+  let n = 1;
+  while (gap(n) > GAP_MAX || (gap(n + 1) > 0 && Math.abs(gap(n + 1) - GAP) < Math.abs(gap(n) - GAP) && gap(n + 1) >= GAP * 0.8)) n++;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(-w / 2 + gap(n) * (i + 1) + BALL * (2 * i + 1));
+  return out;
+}
+
 export class PavedStreets {
   private readonly runs: Run[] = [];
   /** The paved squares' outlines (玄妙观's forecourt and court, 北局). */
@@ -71,7 +97,8 @@ export class PavedStreets {
   /** Stone balls: [x, y] each. */
   readonly balls: number[] = [];
 
-  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData) {
+  /** `walls`: buildings and walls already known, which the rows of balls run out to. */
+  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider) {
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
@@ -102,13 +129,47 @@ export class PavedStreets {
       leg.edge = r.e;
       for (const [gate, t] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN], [r.gate1, r.t1 - THRESHOLD - BALL_IN]] as const) {
         if (!gate) continue;
-        // A gap on the centre line, then a ball every 1.6 m out to the street's edge.
-        for (let l = BALL_SPACING / 2; l <= r.e.w / 2 - 0.4; l += BALL_SPACING) {
-          for (const side of [1, -1]) {
-            this.graph.point(leg, t, side * l, p);
-            if (!this.terrain.inWater(p[0], p[1])) this.balls.push(p[0], p[1]);
-          }
+        const offsets = ballOffsets(r.e.w);
+        for (const l of offsets) {
+          this.graph.point(leg, t, l, p);
+          if (!this.terrain.inWater(p[0], p[1])) this.balls.push(p[0], p[1]);
         }
+        this.carryOn(leg, t, offsets);
+      }
+    }
+  }
+
+  /**
+   * Where the houses stand a little back from the street's edge (at corners), carries a row on
+   * past each edge at the same spacing until no car could slip between its last ball and the
+   * wall; never onto a carriageway or into water (then the row stops there), nor out into open
+   * ground with no wall within REACH.
+   */
+  private carryOn(leg: Leg, t: number, offsets: number[]): void {
+    if (!this.walls) return;
+    const pitch = offsets.length > 1 ? offsets[1] - offsets[0] : 2 * BALL + GAP;
+    const a = [0, 0, 0, 0], b = [0, 0, 0, 0], p = [0, 0, 0, 0];
+    for (const side of [1, -1]) {
+      let last = side > 0 ? offsets[offsets.length - 1] : offsets[0];
+      for (let k = 0; k < MAX_BEYOND; k++) {
+        // Clear ground beyond the last ball, as far as the first wall within REACH.
+        this.graph.point(leg, t, last, a);
+        this.graph.point(leg, t, last + side * REACH, b);
+        const hit = this.walls.raycast(a[0], a[1], 0.3, b[0], b[1], 0.3, true);
+        // Open ground (a square, a forecourt): a row out into it would close nothing off.
+        if (k === 0 && hit === 1) break;
+        const room = hit * REACH - BALL;
+        if (room < CAR_ROOM) break;
+        // The next ball, or one in the middle of what's left if the wall is nearer than the spacing.
+        const next = last + side * Math.min(pitch, BALL + room / 2);
+        this.graph.point(leg, t, next, p);
+        let road = false;
+        this.graph.forEachNear(p[0], p[1], 12, (e, _s, d) => {
+          if (e !== leg.edge && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 + 0.3) road = true;
+        });
+        if (road || this.terrain.inWater(p[0], p[1])) break;
+        this.balls.push(p[0], p[1]);
+        last = next;
       }
     }
   }

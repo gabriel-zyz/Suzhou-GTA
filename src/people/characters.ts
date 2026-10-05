@@ -64,7 +64,8 @@ export interface Character {
   id: string;
   name: string;
   sex: 'm' | 'f';
-  age: 'kid' | 'young' | 'adult' | 'old';
+  /** 'kid' and 'teen' are minors, who never appear in the town (isMinor). */
+  age: 'kid' | 'teen' | 'young' | 'adult' | 'old';
   scale: number;
   build?: 'thin' | 'stout' | 'belly';
   /** Extra sideways scale on top of the build (the player is a little solid). */
@@ -146,10 +147,10 @@ export const PEOPLE: Character[] = [
   { id: 'officeWoman', name: '白领女士', sex: 'f', age: 'adult', scale: 0.95, skin: SKIN.fair, hair: 'bob', hairColor: HAIR.dark, face: { lips: '#b9555f', liner: true },
     top: { p: 'blouse', c: '#efe6dc', c2: '#c9b9a6', tucked: true }, sleeve: 'long', sleeveColor: '#efe6dc',
     bottom: 'skirt', bottomColor: '#4a4d52', legColor: '#d9b79c', shoe: 'heel', shoeColor: '#1b1b1d', hold: 'coffee', props: ['satchel'], tints: { satchel: '#7a4b35' }, roles: { walk: 2.5, rider: 1 } },
-  { id: 'studentGirl', name: '中学生（女）', sex: 'f', age: 'young', scale: 0.9, skin: SKIN.fair, hair: 'ponytail', hairColor: HAIR.black, face: { blush: true },
+  { id: 'studentGirl', name: '中学生（女）', sex: 'f', age: 'teen', scale: 0.9, skin: SKIN.fair, hair: 'ponytail', hairColor: HAIR.black, face: { blush: true },
     top: { p: 'uniform', c: '#f4f4f2', c2: '#2e5aa3' }, sleeve: 'long', sleeveColor: '#2e5aa3',
     bottom: 'pants', bottomColor: '#ffffff', bottomFabric: { k: 'stripes', c: '#2e5aa3', c2: '#f4f4f2' }, shoe: 'sneaker', shoeColor: '#f2f2f0', props: ['backpack'], tints: { backpack: '#c6505a' }, roles: { walk: 2.5 } },
-  { id: 'studentBoy', name: '中学生（男）', sex: 'm', age: 'young', scale: 0.96, skin: SKIN.light, hair: 'short', hairColor: HAIR.black,
+  { id: 'studentBoy', name: '中学生（男）', sex: 'm', age: 'teen', scale: 0.96, skin: SKIN.light, hair: 'short', hairColor: HAIR.black,
     top: { p: 'uniform', c: '#f4f4f2', c2: '#2e5aa3' }, sleeve: 'long', sleeveColor: '#2e5aa3',
     bottom: 'pants', bottomColor: '#ffffff', bottomFabric: { k: 'stripes', c: '#2e5aa3', c2: '#f4f4f2' }, shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'phone', props: ['backpack'], tints: { backpack: '#2b2f38' }, roles: { walk: 2.5, rider: 1 } },
   { id: 'pupil', name: '小学生', sex: 'm', age: 'kid', scale: 0.68, skin: SKIN.light, hair: 'short', hairColor: HAIR.black, hat: 'cap', hatColor: '#f0c419', face: { blush: true },
@@ -249,7 +250,7 @@ export const PEOPLE: Character[] = [
     top: { p: 'polo', c: '#f2c7d2', c2: '#f2c7d2' }, sleeve: 'short', sleeveColor: '#f2c7d2', bottom: 'pants', bottomColor: '#f2c7d2', shoe: 'sneaker', shoeColor: '#f2f2f0', roles: { walk: 0.6 } },
   { id: 'shopGirl', name: '商场店员', sex: 'f', age: 'young', scale: 0.95, skin: SKIN.light, hair: 'ponytail', hairColor: HAIR.black, face: { lips: '#b9555f' },
     top: { p: 'shopVest', c: '#a82e36', c2: '#f4f3ef', tucked: true }, sleeve: 'long', sleeveColor: '#f4f3ef', bottom: 'pants', bottomColor: BLACK, shoe: 'leather', shoeColor: '#121214', roles: { walk: 0.8, rider: 0.8 } },
-  { id: 'baller', name: '打球少年', sex: 'm', age: 'young', scale: 1.02, skin: SKIN.warm, hair: 'buzz', hairColor: HAIR.black,
+  { id: 'baller', name: '打球的小伙', sex: 'm', age: 'young', scale: 1.02, skin: SKIN.warm, hair: 'buzz', hairColor: HAIR.black,
     top: { p: 'jersey', c: '#b8323a', c2: '#f2f2f0', text: '11' }, sleeve: 'none', sleeveColor: SKIN.warm, bottom: 'shorts', bottomColor: '#b8323a', legColor: SKIN.warm, shoe: 'sneaker', shoeColor: '#f2f2f0', hold: 'ball', roles: { walk: 1 } },
   { id: 'mom', name: '逛街的妈妈', sex: 'f', age: 'adult', scale: 0.95, skin: SKIN.light, hair: 'long', hairColor: HAIR.dyed, face: { lips: '#b9555f' },
     top: { p: 'cardigan', c: '#c9b3cf', c2: '#f4f2ee' }, sleeve: 'long', sleeveColor: '#c9b3cf', bottom: 'pants', bottomColor: '#4a5f82', bottomFabric: { k: 'denim' }, shoe: 'sneaker', shoeColor: '#f2f2f0', hold: 'shopping', props: ['satchel'], tints: { shopping: '#d9c7a4', satchel: '#5a3a2a' }, roles: { walk: 2, rider: 1 } },
@@ -261,7 +262,7 @@ export const PEOPLE: Character[] = [
     top: { p: 'floral', c: '#3f5872', c2: '#dfe6ee', c3: '#c9a24a' }, sleeve: 'short', sleeveColor: '#ffffff', sleeveFabric: { k: 'floral', c: '#3f5872', c2: '#dfe6ee' }, bottom: 'pants', bottomColor: '#3a3a3e', shoe: 'cloth', shoeColor: '#1e1e1e', hold: 'handbag', tints: { handbag: '#4a3a30' }, roles: { walk: 1.2 } },
   { id: 'deliveryWalker', name: '送餐小哥（步行）', sex: 'm', age: 'young', scale: 0.99, skin: SKIN.tan, hair: 'short', hairColor: HAIR.black,
     top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: '#2a2b2e', shoe: 'sneaker', shoeColor: '#2a2b2e', hold: 'takeout', tints: { takeout: '#f0c22e' }, gait: 'run', roles: { walk: 1 } },
-  { id: 'teenGirl', name: '扎双马尾的女生', sex: 'f', age: 'young', scale: 0.92, skin: SKIN.fair, hair: 'pigtails', hairColor: HAIR.black, face: { lips: '#d0606c', blush: true },
+  { id: 'teenGirl', name: '扎双马尾的女生', sex: 'f', age: 'teen', scale: 0.92, skin: SKIN.fair, hair: 'pigtails', hairColor: HAIR.black, face: { lips: '#d0606c', blush: true },
     top: { p: 'hoodie', c: '#f1d4dc', c2: '#9a5a6a', text: '♡' }, sleeve: 'long', sleeveColor: '#f1d4dc', bottom: 'skirt', bottomColor: '#ffffff', bottomFabric: { k: 'pleat' }, legColor: '#efe8e0', shoe: 'sneaker', shoeColor: '#f2f2f0', hold: 'tanghulu', props: ['satchel'], tints: { satchel: '#f2f2f0' }, roles: { walk: 1.2 } },
   { id: 'middleMan', name: '夹着手包的中年人', sex: 'm', age: 'adult', scale: 0.99, skin: SKIN.mid, hair: 'sidepart', hairColor: HAIR.dark, props: ['glasses'],
     top: { p: 'shirt', c: '#d7dde3', c2: '#d7dde3', tucked: true }, sleeve: 'short', sleeveColor: '#d7dde3', bottom: 'pants', bottomColor: '#2f3236', shoe: 'leather', shoeColor: '#2a2420', hold: 'clutch', tints: { clutch: '#2a1f18' }, roles: { walk: 1.5, rider: 1 } },
@@ -293,6 +294,11 @@ export const PEOPLE: Character[] = [
 ];
 
 export const CHARACTERS: Character[] = [HERO, ...PEOPLE];
+
+/** Children and teenagers: kept in the cast (the art-style sheet) but never put in the town, on the streets or in the shops. */
+export function isMinor(ch: Character): boolean {
+  return ch.age === 'kid' || ch.age === 'teen';
+}
 
 // ---------- painting helpers ----------
 

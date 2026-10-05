@@ -378,10 +378,14 @@ function busCoarse(): THREE.BufferGeometry {
 
 // ---------- shared bike ----------
 
-/** Shared bike dimensions: wheel centres, the bottom bracket, crank length, saddle and grips (nose along +z). */
+/**
+ * Shared bike dimensions: wheel centres, the bottom bracket, crank length, saddle (its middle, and
+ * how far its top is above that) and grips (nose along +z). The saddle is set for a rider of
+ * average height (figures.ts pedalPose): the leg not quite straight at the bottom of the stroke.
+ */
 export const BIKE = {
   wheel: 0.3, front: 0.55, rear: -0.52, bb: [0.27, -0.05] as const, crank: 0.16,
-  saddle: [0.93, -0.27] as const, grip: [1.0, 0.26] as const, gripX: 0.27,
+  saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27,
 };
 
 /** Cranks and pedals, turning about the bottom bracket (x axis through it). */

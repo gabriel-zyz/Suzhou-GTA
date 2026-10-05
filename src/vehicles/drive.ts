@@ -190,7 +190,8 @@ export class Driver {
     if (v.type === VehicleType.Bike) {
       if (throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
       const cranks = v.object?.getObjectByName('cranks');
-      if (cranks) cranks.rotation.x = -this.crank;
+      // About +x: the front pedal goes down, as the feet push it (pedalPose).
+      if (cranks) cranks.rotation.x = this.crank;
     }
   }
 }

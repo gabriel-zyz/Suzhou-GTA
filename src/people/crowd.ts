@@ -14,8 +14,10 @@ import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } fro
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
-// street, slides along walls, steps around the player and other people, and
-// gets bowled over (then runs off) when the player drives into them.
+// street, looks a couple of metres ahead and bears off round whatever stands
+// in the way (stone balls, parked bikes and cars, what stands outside the
+// shops, hedges), slides along walls, steps around the player and other
+// people, and gets bowled over (then runs off) when the player drives into them.
 // People keep off the carriageways: each street is walked only up to where
 // the cross streets' carriageways begin, roads are crossed at the corners
 // (waiting for the lights at signalled crossroads), never down the median of
@@ -30,6 +32,11 @@ const RADIUS = 0.3;
 const RUN_SPEED = 4.2;
 /** Quick steps out of a vehicle's way. */
 const DODGE_SPEED = 3.4;
+/** How far ahead (m) people look for something in their way, and how often (s). */
+const LOOK_AHEAD = 2.6;
+const LOOK_EVERY = 0.25;
+/** Turns (rad) tried, either way, to get round something in the way. */
+const VEERS = [0.35, 0.7, 1.05, 1.4, 1.75];
 
 const State = { Walk: 0, Down: 1, Flee: 2, Dodge: 3 } as const;
 type State = (typeof State)[keyof typeof State];
@@ -66,6 +73,9 @@ interface Ped {
   route: Waypoint[];
   /** Seconds waited at the kerb for the lights. */
   waited: number;
+  /** Turn (rad, + = left) off the way to the walked-toward point, round something in the way; seconds until it's looked at again. */
+  veer: number;
+  veerTimer: number;
 }
 
 /** A point on the way; `cross`: wait here until people may set off over this crossing. */
@@ -127,6 +137,47 @@ export class Crowd {
     p.y = y;
     this.walls.resolveCircle(p, 0.35);
     return Math.hypot(p.x - x, p.y - y) > 0.05 || this.indoors(x, y);
+  }
+
+  /**
+   * Something solid (a wall, a hedge, a stone ball, what stands outside a shop, a parked vehicle)
+   * or water where someone would stand at (x, y). Tested a little narrower than a person, so the
+   * wall they walk beside doesn't count.
+   */
+  private blockedAt(x: number, y: number, z: number, player: PlayerState): boolean {
+    const p = this.pos;
+    p.x = x;
+    p.y = y;
+    this.walls.resolveCircle(p, RADIUS - 0.03, z);
+    this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z);
+    return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
+  }
+
+  /** How far (up to `reach`) someone can walk from where they are, turned `angle` (rad, + = left) from (ux, uy). */
+  private clearAhead(ped: Ped, ux: number, uy: number, angle: number, reach: number, player: PlayerState): number {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const dx = ux * c - uy * s, dy = ux * s + uy * c;
+    for (let d = 0.5; d <= reach; d += 0.5) {
+      if (this.blockedAt(ped.x + dx * d, ped.y + dy * d, ped.z, player)) return d - 0.5;
+    }
+    return reach;
+  }
+
+  /**
+   * The turn off the way ahead (ux, uy) that gets round whatever is in it: none if the way is
+   * clear as far as the walked-toward point (`gap` away) or LOOK_AHEAD; otherwise the smallest
+   * turn that is clear, keeping to the side already chosen, or else to the roomier side.
+   */
+  private veerAround(ped: Ped, ux: number, uy: number, gap: number, player: PlayerState): number {
+    const reach = Math.min(LOOK_AHEAD, Math.max(1, gap));
+    if (this.clearAhead(ped, ux, uy, 0, reach, player) >= reach) return 0;
+    let side = Math.sign(ped.veer);
+    if (!side) side = this.clearAhead(ped, ux, uy, VEERS[1], reach, player) >= this.clearAhead(ped, ux, uy, -VEERS[1], reach, player) ? 1 : -1;
+    for (const a of VEERS) {
+      for (const s of [side, -side]) if (this.clearAhead(ped, ux, uy, s * a, reach, player) >= reach) return s * a;
+    }
+    // Hemmed in: keep on (sliding along the walls) and turn back if it gets nowhere.
+    return 0;
   }
 
   private canWalk(e: GraphEdge): boolean {
@@ -488,7 +539,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : 1.1 + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0,
+      pose: { ...STANDING }, route: [], waited: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
     };
     this.graph.point(leg, p.t, offset, tmp);
     p.heading = Math.atan2(tmp[0] - x, -(tmp[1] - y));
@@ -696,7 +747,9 @@ export class Crowd {
         dx = gx - p.x;
         dy = gy - p.y;
         const gap = Math.hypot(dx, dy);
-        if (gap < 1.5 && !p.route.length) {
+        // The point walked toward moves on when they're close, or when it lies inside something
+        // (a parked bike, a stone ball), so they head on past it.
+        if (!p.route.length && (gap < 1.5 || (gap < 3.5 && this.blockedAt(gx, gy, p.z, player)))) {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
         }
@@ -709,9 +762,19 @@ export class Crowd {
           p.lastGap = Infinity;
         }
         speed = waiting ? 0 : p.pace;
-        // Step around the player on foot, and around vehicles in the way.
+        // Bear off round anything standing in the way.
         const dl = Math.hypot(dx, dy) || 1;
-        const ux = dx / dl, uy = dy / dl;
+        let ux = dx / dl, uy = dy / dl;
+        p.veerTimer -= dt;
+        if (p.veerTimer <= 0 && !waiting) {
+          p.veerTimer = LOOK_EVERY;
+          p.veer = this.veerAround(p, ux, uy, gap, player);
+        }
+        if (p.veer) {
+          const c = Math.cos(p.veer), s = Math.sin(p.veer);
+          [ux, uy] = [ux * c - uy * s, ux * s + uy * c];
+        }
+        // Step around the player on foot, and around vehicles in the way.
         let sx = 0, sy = 0;
         const avoid = (ox: number, oy: number, range: number) => {
           const rx = ox - p.x, ry = oy - p.y, d = Math.hypot(rx, ry);
