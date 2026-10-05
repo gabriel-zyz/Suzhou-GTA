@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { VIADUCT_SKIN } from './surfaceLevels';
 import { BARRIER, CLEARANCE, CUT_WALL, GIRDER, PIER_SIZE, WATER_LEVEL, sampleAt, viaductHeight, type Pier, type Terrain, type Viaduct } from './terrain';
 
 // Expressway viaducts (高架): a concrete deck with crash barriers on a box
@@ -9,7 +10,7 @@ import { BARRIER, CLEARANCE, CUT_WALL, GIRDER, PIER_SIZE, WATER_LEVEL, sampleAt,
 // the canal stonework, so they cost no extra draw calls.
 
 /** Road surface above the walking height, like the street ribbons. */
-const SKIN = 0.12;
+const SKIN = VIADUCT_SKIN;
 /** Barrier thickness beyond the carriageway edge. */
 const BW = 0.45;
 /** Deck slab thickness at its cantilevered edges. */

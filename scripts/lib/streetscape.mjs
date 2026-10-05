@@ -10,7 +10,7 @@ export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCI
 /** Front codes per wall: none, faces a street, shopfront. */
 export const FRONT = { NONE: 0, STREET: 1, SHOP: 2 };
 /** Parked vehicle types, mirrored in src/vehicles/models.ts. */
-export const VEHICLE = { CAR: 0, EBIKE: 1 };
+export const VEHICLE = { CAR: 0, EBIKE: 1, BIKE: 3 };
 /**
  * Tree and plant kinds, mirrored in src/world/props.ts. Trees are stored as
  * [x, y, scale, kind]: street trees are camphor (香樟) and plane trees (悬铃木),
@@ -376,11 +376,67 @@ export function buildStreetscape(buildings, ctx) {
     }
   }
 
+  const ebikeEnd = vehicles.length / 5;
+  // Shared bikes (共享单车) stand in rows across the pavement of the main roads and streets, nose to
+  // the kerb, in the strip the trees and lamps stand in: a row a few metres from most street
+  // corners and the odd one along the way, each row mostly of one colour (one company's).
+  const furniture = new BoxGrid(8);
+  for (let i = 0; i + TREE_STRIDE - 1 < trees.length; i += TREE_STRIDE) furniture.add(trees[i], trees[i + 1], trees[i], trees[i + 1], [trees[i], trees[i + 1], 0.85]);
+  for (let i = 0; i + 2 < lamps.length; i += 3) furniture.add(lamps[i], lamps[i + 1], lamps[i], lamps[i + 1], [lamps[i], lamps[i + 1], 0.45]);
+  const bikeClear = (x, y, ri) => {
+    if (insideBuilding(x, y, null, 0.9) || inWater(x, y) || nearOtherRoad(x, y, ri)) return false;
+    for (const [fx, fy, r] of furniture.near(x, y, 1)) if (Math.hypot(fx - x, fy - y) < r) return false;
+    return true;
+  };
+  roads.forEach((r, ri) => {
+    const st = std(r);
+    if ((st !== 0 && st !== 1) || r.b || r.w < 5.5 || r.p.length < 4) return;
+    // Bike centre across the pavement (3.4 m on main roads, 2.6 m on streets).
+    const across = r.w / 2 + (st === 0 ? 1.3 : 1.15);
+    const cum = [0];
+    for (let i = 0; i + 3 < r.p.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]));
+    const total = cum[cum.length - 1];
+    if (total < 20) return;
+    const zones = [];
+    for (const [end, dir] of [[0, 1], [total, -1]]) {
+      for (const side of [1, -1]) {
+        const sd = ri * 17 + (end ? 5 : 0) + (side > 0 ? 1 : 0) + 400000;
+        if (hash01(sd) > 0.5) continue;
+        const from = end + dir * (7 + hash01(sd + 0.3) * 6), len = 3 + hash01(sd + 0.6) * 4;
+        zones.push({ a: Math.min(from, from + dir * len), b: Math.max(from, from + dir * len), side, sd });
+      }
+    }
+    for (let m = 60; m < total - 60; m += 90) {
+      for (const side of [1, -1]) {
+        const sd = ri * 131 + m + (side > 0 ? 1 : 0) + 500000;
+        if (hash01(sd) < 0.2) zones.push({ a: m, b: m + 3 + hash01(sd + 0.5) * 3, side, sd });
+      }
+    }
+    for (const z of zones) {
+      const main = hash01(z.sd + 0.9) < 0.55 ? 0 : hash01(z.sd + 0.95) < 0.6 ? 2 : 3;
+      for (let t = Math.max(0.5, z.a); t <= Math.min(total - 0.5, z.b); t += 0.62) {
+        let i = 0;
+        while (i + 2 < cum.length && cum[i + 1] < t) i++;
+        const ax = r.p[i * 2], ay = r.p[i * 2 + 1], bx = r.p[i * 2 + 2], by = r.p[i * 2 + 3];
+        const len = cum[i + 1] - cum[i] || 1, u = (t - cum[i]) / len;
+        const dx = (bx - ax) / len, dy = (by - ay) / len;
+        const nx = -dy * z.side, ny = dx * z.side;
+        const x = ax + (bx - ax) * u + nx * across, y = ay + (by - ay) * u + ny * across;
+        const k = Math.round(t * 10);
+        if (hash01(z.sd + k * 0.01) < 0.12) continue;
+        if (!bikeClear(x, y, ri) || !bikeClear(x + nx * 0.7, y + ny * 0.7, ri) || !bikeClear(x - nx * 0.7, y - ny * 0.7, ri)) continue;
+        const heading = Math.atan2(-ny, -nx) + (hash01(z.sd + k * 0.013) - 0.5) * 0.25;
+        const color = hash01(z.sd + k * 0.017) < 0.8 ? main : Math.floor(hash01(z.sd + k * 0.019) * 4);
+        vehicles.push(r1(x), r1(y), Math.round(heading * 1000) / 1000, VEHICLE.BIKE, color);
+      }
+    }
+  });
+
   return {
     signs, signTexts, signLooks: shops.looks, trees, lamps, vehicles,
     stats: {
       shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, signs: signs.length / 8,
-      trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: vehicles.length / 5 - carCount,
+      trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, bikes: vehicles.length / 5 - ebikeEnd,
     },
   };
 }

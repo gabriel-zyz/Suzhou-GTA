@@ -12,6 +12,8 @@
 
 - 改路面、人行道、标线、沿街房子退后之前，先看 [docs/road-standard.md](docs/road-standard.md)。
 - 每条路属于哪一类由 `scripts/lib/roadStandard.mjs` 决定（道路数据的 `s`）。归错了就改那里的名单，不要在渲染代码里单独处理某条路。
+- 改画面（材质、贴图、灯光、人物、车辆、树和绿化、新道具）之前，先看美术设计稿 [docs/art-style.html](docs/art-style.html)（`npm run dev` 后打开 `/docs/art-style.html`）和 docs/ISSUES.md 的 B19。全游戏照圣安地列斯的画法：模型面数低，明暗、脏旧、褶皱画在贴图上；材质用 Lambert（只有车漆带高光）；颜色沿用现有色值，只往上加颗粒和明暗。各步的做法见 ISSUES 的 B20、B21、G6、P6、V6。
+- 各层路面画出来的高度统一放在 `src/world/surfaceLevels.ts`。新加的面要画在哪一层就从这里取，人和车站的高度（`Terrain.heightAt`）跟着走，否则脚和车轮会陷进去或悬空（ISSUES R18）。
 
 ## 问题记录
 

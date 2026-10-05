@@ -2,6 +2,7 @@ import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData }
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
+import { APRON, SURFACE_Y, VIADUCT_SKIN } from './surfaceLevels';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -442,6 +443,11 @@ export class Terrain {
   private viaductHw = 0;
   private readonly cutGrid = new SegmentGrid(32);
   private cutHw = 0;
+  /** Street-level road ribbons as drawn (ground.ts, pavedStreets.ts): payload = road index. */
+  private readonly roadGrid = new SegmentGrid(16);
+  private readonly roadHw = new Map<number, number>();
+  private readonly roadY = new Map<number, number>();
+  private maxRoadHw = 0;
 
   /** The old town's edge (the moat), when the map has one. */
   private townRing: number[] | null = null;
@@ -455,7 +461,7 @@ export class Terrain {
     this.floors = floors;
   }
 
-  /** Raised pavements: people and vehicles on them stand `kerb` above the street. */
+  /** Raised pavements: people and vehicles on them stand at `kerb` (their drawn top, PAVEMENT_TOP). */
   setPavements(pavements: { contains(x: number, y: number): boolean }, kerb: number): void {
     this.pavements = pavements;
     this.kerb = kerb;
@@ -479,6 +485,44 @@ export class Terrain {
     this.buildDecks(world);
     this.buildBanks();
     this.buildPiers(world);
+    this.buildRoadSurfaces(world);
+  }
+
+  /**
+   * The road ribbons people and vehicles stand on, at the heights ground.ts draws them: each road
+   * class a little higher than the one below, the paved streets and their aprons, lanes run on to
+   * the walls. (Elevated and sunk roads have their own decks: viaducts.)
+   */
+  private buildRoadSurfaces(world: WorldData): void {
+    world.roads.forEach((r, i) => {
+      if (this.elevated.has(i) || r.p.length < 4) return;
+      const s = standardOf(r);
+      const bridge = r.b === 1 && r.k >= RoadClass.Minor;
+      let hw = r.w / 2, y: number = SURFACE_Y.road[r.k] ?? SURFACE_Y.road[SURFACE_Y.road.length - 1];
+      if (bridge) y = SURFACE_Y.bridge;
+      else if (isPaved(s)) { hw += APRON; y = SURFACE_Y.road[RoadClass.Pedestrian]; }
+      else if (s === RoadStandard.Lane && r.w < 5.5) hw += APRON;
+      else if (s !== null && r.m) hw += 0.2;
+      this.roadHw.set(i, hw);
+      this.roadY.set(i, y);
+      this.maxRoadHw = Math.max(this.maxRoadHw, hw);
+      for (let j = 0; j + 3 < r.p.length; j += 2) this.roadGrid.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
+    });
+  }
+
+  /** Drawn height of the street surface at a point: the top road ribbon over it, or 0 on bare ground. */
+  roadSurfaceAt(x: number, y: number): number {
+    let top = 0;
+    const r = this.maxRoadHw;
+    this.roadGrid.forEachNear(x - r, y - r, x + r, y + r, (i, s) => {
+      const road = s[i + 4], h = this.roadY.get(road)!;
+      if (h <= top) return;
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / len2, 0), 1) : 0;
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) <= this.roadHw.get(road)!) top = h;
+    });
+    return top;
   }
 
   /** True inside a canal, river or pond (bridges don't count: see heightAt). */
@@ -493,20 +537,28 @@ export class Terrain {
    * below it: a surface counts if it is no more than STEP above `ref`.
    */
   heightAt(x: number, y: number, ref = 0): number {
+    // Every surface is drawn a skin above its walking line (so coplanar layers don't z-fight); feet
+    // and tyres stand on what is drawn, not on the line under it, or they sink in (ISSUES R18).
     const deck = this.deckHeightAt(x, y);
-    let h = deck ?? (this.mask.contains(x, y) ? WATER_LEVEL : 0);
-    // Shop floors, and raised pavements a kerb above the street.
-    if (h === 0) {
+    let h: number;
+    if (deck !== null) {
+      h = deck + DECK_SKIN;
+      // A pavement carried across on the deck (人民路 over 乐桥): a kerb above its tarmac.
+      if (this.pavements?.contains(x, y) && this.walkwayAt(x, y)) h += this.kerb - SURFACE_Y.road[0];
+    } else if (this.mask.contains(x, y)) h = WATER_LEVEL;
+    else {
+      // Shop floors, raised pavements, road ribbons.
       const floor = this.floors?.(x, y) ?? null;
       if (floor !== null) h = floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
-    } else if (deck !== null && this.pavements?.contains(x, y) && this.walkwayAt(x, y)) h = deck + this.kerb;
+      else h = this.roadSurfaceAt(x, y);
+    }
     if (this.cuts.length) {
       // Over an underpass the street is gone: down in the cutting, unless up on a deck across it.
       const cut = this.cutHeightAt(x, y);
-      if (cut !== null) h = deck !== null && ref >= deck - STEP - 0.5 ? h : cut;
+      if (cut !== null) h = deck !== null && ref >= deck - STEP - 0.5 ? h : cut + VIADUCT_SKIN;
     }
-    if (this.viaducts.length) h = Math.max(h, this.viaductHeightAt(x, y, ref));
+    if (this.viaducts.length) h = Math.max(h, this.viaductHeightAt(x, y, ref) + VIADUCT_SKIN);
     return h;
   }
 

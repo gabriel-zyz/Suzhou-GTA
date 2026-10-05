@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
 import { BUS_STOP_STRIDE } from './types';
-import { VehicleType } from '../vehicles/models';
+import { VehicleType, isCycle } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
 
 // The steel railings (机非隔离栏) that split the non-motor lane off the main
@@ -25,8 +25,8 @@ const BOX = 1.4, PLANTER_PANEL = 2.3, MODULE = BOX + PLANTER_PANEL;
 const KNOCK = { motor: 2.5, ebike: 4.5 };
 const KNOCK_PLANTER = { motor: 5, ebike: 8 };
 /** Share of speed kept per panel knocked down (per heavy flower box module, KEEP_PLANTER). */
-const KEEP: Record<VehicleType, number> = { [VehicleType.Car]: 0.93, [VehicleType.Ebike]: 0.7, [VehicleType.Bus]: 0.985 };
-const KEEP_PLANTER: Record<VehicleType, number> = { [VehicleType.Car]: 0.82, [VehicleType.Ebike]: 0.45, [VehicleType.Bus]: 0.96 };
+const KEEP: Record<VehicleType, number> = { [VehicleType.Car]: 0.93, [VehicleType.Ebike]: 0.7, [VehicleType.Bus]: 0.985, [VehicleType.Bike]: 0.6 };
+const KEEP_PLANTER: Record<VehicleType, number> = { [VehicleType.Car]: 0.82, [VehicleType.Ebike]: 0.45, [VehicleType.Bus]: 0.96, [VehicleType.Bike]: 0.35 };
 const CHUNK = 200;
 const CELL = 10;
 /** Seconds a panel stays down before it may be put back (out of the player's sight). */
@@ -464,14 +464,14 @@ export class LaneFences {
    */
   strike(pos: { x: number; y: number }, radius: number, z: number, vx: number, vy: number, type: VehicleType): number {
     const sp = Math.hypot(vx, vy);
-    if (sp < (type === VehicleType.Ebike ? KNOCK.ebike : KNOCK.motor)) return 1;
+    if (sp < (isCycle(type) ? KNOCK.ebike : KNOCK.motor)) return 1;
     let keep = 1;
     this.forEachNear(pos.x, pos.y, radius + 0.2, (i) => {
       if (this.state[i] !== Standing || Math.abs(this.z[i] - z) > LEVEL_GAP) return;
       if (this.closest(i, pos.x, pos.y)[2] > radius + 0.1) return;
       // A railing module with its flower box is heavy: it needs a harder hit, and takes more out of the car.
       const planter = this.kind[i] === Kind.Planter;
-      if (planter && sp < (type === VehicleType.Ebike ? KNOCK_PLANTER.ebike : KNOCK_PLANTER.motor)) return;
+      if (planter && sp < (isCycle(type) ? KNOCK_PLANTER.ebike : KNOCK_PLANTER.motor)) return;
       this.knock(i, vx, vy, sp);
       keep *= (planter ? KEEP_PLANTER : KEEP)[type];
       // Panels are clipped together: a hard hit drags a neighbour down too.

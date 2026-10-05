@@ -24,7 +24,7 @@ type TopPattern =
   | 'tee' | 'polo' | 'shirt' | 'plaidShirt' | 'floral' | 'tank' | 'sport' | 'jersey' | 'rider' | 'vest' | 'hanfu' | 'robe' | 'monk'
   | 'uniform' | 'pupil' | 'dress' | 'workJacket' | 'security' | 'chef' | 'qipao' | 'mandarin' | 'cardigan' | 'hoodie' | 'sweater'
   | 'fishvest' | 'bluePrint' | 'whitecoat' | 'warden' | 'apron' | 'suit' | 'blazer' | 'pajama' | 'denimJacket' | 'bomber' | 'blouse' | 'shopVest'
-  | 'bare';
+  | 'bare' | 'tropical';
 
 export interface Top {
   p: TopPattern;
@@ -41,9 +41,11 @@ export interface Top {
 /** Cloth on the arms and legs: grey textures tinted per person, or coloured patterns drawn as they are. */
 export type FabricKind =
   | 'plain' | 'denim' | 'pleat' | 'floral' | 'plaid' | 'stripes' | 'hanfuSkirt' | 'cuff' | 'qipao' | 'houndstooth' | 'pajama'
-  | 'bluePrint' | 'sunsleeve' | 'band' | 'sideStripe' | 'hem' | 'hairy';
+  | 'bluePrint' | 'sunsleeve' | 'band' | 'sideStripe' | 'hem' | 'hairy' | 'tropical' | 'skin';
 export interface Fabric { k: FabricKind; c?: string; c2?: string }
-export const TINTED: FabricKind[] = ['plain', 'denim', 'pleat', 'hairy'];
+export const TINTED: FabricKind[] = ['plain', 'denim', 'pleat', 'hairy', 'skin'];
+/** Bare arms and legs: white, tinted with the skin colour, with the muscles painted in. */
+export const SKIN_FABRIC: Fabric = { k: 'skin' };
 
 export interface Face {
   stubble?: boolean;
@@ -65,6 +67,8 @@ export interface Character {
   age: 'kid' | 'young' | 'adult' | 'old';
   scale: number;
   build?: 'thin' | 'stout' | 'belly';
+  /** Extra sideways scale on top of the build (the player is a little solid). */
+  wide?: number;
   skin: string;
   hair: HairKind;
   hairColor: string;
@@ -106,10 +110,16 @@ const SKIN = { fair: '#ecc9a9', light: '#e2b894', mid: '#d9a880', warm: '#c99470
 const HAIR = { black: '#17130f', dark: '#2a1e17', brown: '#4a3326', dyed: '#6b4630', grey: '#8f8b86', white: '#d6d2ca', blond: '#c9a35e', wine: '#5a2a2e' };
 const BLACK = '#25272b', NAVY = '#2b3a54', GREY = '#767b80', KHAKI = '#a39478';
 
+/**
+ * The player (docs/art-style.html, 主角): back in Suzhou after years away from old enemies. A 板寸
+ * crew cut, gold aviators with orange-red mirrored lenses, a black short-sleeved shirt printed with
+ * big green leaves, palm fronds and cream lotus flowers worn loose over stone-coloured chinos.
+ */
 export const HERO: Character = {
-  id: 'hero', name: '主角', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.mid, hair: 'undercut', hairColor: HAIR.black,
-  top: { p: 'bomber', c: '#4a5236' }, sleeve: 'long', sleeveColor: '#4a5236',
-  bottom: 'pants', bottomColor: '#3c4f70', bottomFabric: { k: 'denim' }, shoe: 'sneaker', shoeColor: '#f0eee8', roles: { walk: 0 },
+  id: 'hero', name: '主角', sex: 'm', age: 'adult', scale: 1.0, wide: 1.05, skin: '#d8a67f', hair: 'crew', hairColor: HAIR.black,
+  face: { brows: 'thick' },
+  top: { p: 'tropical', c: '#141517' }, sleeve: 'short', sleeveColor: '#ffffff', sleeveFabric: { k: 'tropical' },
+  bottom: 'pants', bottomColor: '#cdc6b3', shoe: 'sneaker', shoeColor: '#e9e7e1', props: ['aviators'], roles: { walk: 0 },
 };
 
 export const PEOPLE: Character[] = [
@@ -383,6 +393,213 @@ function pocket(g: G, x: number, y: number, w: number, h: number, color: string)
   g.strokeStyle = color;
   g.lineWidth = 2.5;
   g.strokeRect(x, y, w, h);
+}
+
+// ---------- painted light, shade and wear (the San Andreas look, docs/art-style.html) ----------
+
+/** A shade to multiply by: neutral for cloth, warm for skin (a grey shadow on skin looks like dirt). */
+const grey = (k: number, warm = false) => {
+  const v = (x: number) => Math.round(Math.min(1, x) * 255);
+  const d = 1 - Math.min(1, k);
+  return warm ? `rgb(${v(1 - d * 0.8)},${v(1 - d * 1.05)},${v(1 - d * 1.2)})` : `rgb(${v(k)},${v(k)},${v(k)})`;
+};
+
+/** A horizontal multiply gradient over w x h: stops [u, brightness]. */
+function wrapShade(g: G, w: number, h: number, stops: [number, number][], warm = false): void {
+  const gr = g.createLinearGradient(0, 0, w, 0);
+  for (const [u, k] of stops) gr.addColorStop(u, grey(k, warm));
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+  g.restore();
+}
+
+/** A vertical multiply gradient between rows y0 (k0) and y1 (k1). */
+function bandShade(g: G, w: number, y0: number, y1: number, k0: number, k1: number, warm = false): void {
+  const gr = g.createLinearGradient(0, y0, 0, y1);
+  gr.addColorStop(0, grey(k0, warm));
+  gr.addColorStop(1, grey(k1, warm));
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  g.fillStyle = gr;
+  g.fillRect(0, Math.min(y0, y1), w, Math.abs(y1 - y0));
+  g.restore();
+}
+
+/** A soft fold in cloth: a dark line with a lighter one just below it, copied across the wrap seam. */
+function crease(g: G, x: number, y: number, len: number, bend: number, tilt: number, a: number, w: number): void {
+  for (const ox of [-w, 0, w]) {
+    for (const [col, dy, k] of [['0,0,0', 0, 1], ['255,255,255', 2.6, 0.45]] as const) {
+      g.beginPath();
+      g.moveTo(x + ox - len / 2, y + dy - tilt);
+      g.quadraticCurveTo(x + ox, y + dy + bend, x + ox + len / 2, y + dy + tilt);
+      g.strokeStyle = `rgba(${col},${a * k})`;
+      g.lineWidth = 3;
+      g.lineCap = 'round';
+      g.stroke();
+    }
+  }
+}
+
+/** Fine grain of cloth and skin, at about one texel whatever the tile's resolution. */
+function grain(g: G, w: number, h: number, R: () => number, amount = 0.05): void {
+  const k = g.getTransform().a || 1, dot = 1.3 / k;
+  const n = Math.round(w * h * k * k * 0.03);
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = R() < 0.55 ? `rgba(0,0,0,${amount})` : `rgba(255,255,255,${amount * 0.8})`;
+    g.fillRect(R() * w, R() * h, dot, dot);
+  }
+}
+
+/**
+ * 热带花衬衫的印花: big leaves, palm fronds, cream lotus flowers and white lilies on black, drawn
+ * in metres on the cloth (ppmX, ppmY: design pixels per metre round and along) and wrapped across x.
+ */
+function tropical(g: G, w: number, h: number, ppmX: number, ppmY: number, R: () => number): void {
+  rect(g, 0, 0, w, h, '#141517');
+  const area = (w / ppmX) * (h / ppmY);
+  const LEAF = ['#3d4f37', '#4b6044', '#5a6f51', '#6a7f60', '#7d9172', '#90a284'];
+  const at = (x: number, y: number, rot: number, draw: () => void) => {
+    for (const ox of [-w, 0, w]) {
+      g.save();
+      g.translate(x + ox, y);
+      g.scale(ppmX, ppmY);
+      g.rotate(rot);
+      draw();
+      g.restore();
+    }
+  };
+  const stroke = (c: string, lw: number) => { g.strokeStyle = c; g.lineWidth = lw; g.stroke(); };
+  const leaf = (L: number, W: number, c: string) => {
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.quadraticCurveTo(W, L * 0.45, 0, L);
+    g.quadraticCurveTo(-W, L * 0.45, 0, 0);
+    g.fillStyle = c;
+    g.fill();
+    stroke('rgba(205,218,196,0.5)', 0.0022);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, L * 0.94);
+    for (let k = 1; k < 6; k++) { const y = (L * k) / 6.5; g.moveTo(0, y); g.lineTo(W * 0.62, y + L * 0.09); g.moveTo(0, y); g.lineTo(-W * 0.62, y + L * 0.09); }
+    stroke('rgba(22,26,22,0.55)', 0.0017);
+  };
+  const frond = (L: number, c: string) => {
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.quadraticCurveTo(L * 0.08, L * 0.5, 0, L);
+    stroke(c, 0.003);
+    for (let i = 1; i < 15; i++) {
+      const t = i / 15, l = L * 0.36 * (1 - t * 0.55);
+      for (const s of [-1, 1]) {
+        g.save();
+        g.translate(L * 0.04 * Math.sin(t * Math.PI), t * L);
+        g.rotate(s * 1.0);
+        g.beginPath();
+        g.ellipse(0, l / 2, l * 0.09, l / 2, 0, 0, TAU);
+        g.fillStyle = c;
+        g.fill();
+        g.restore();
+      }
+    }
+  };
+  const lotus = (S: number) => {
+    for (const [n, k, c] of [[7, 1, '#e3bf92'], [5, 0.8, '#efd4b0'], [3, 0.55, '#f6e6cc']] as const) {
+      for (let i = 0; i < n; i++) {
+        const a = -1.25 + (2.5 * i) / Math.max(1, n - 1);
+        g.save();
+        g.rotate(a);
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.quadraticCurveTo(S * 0.26 * k, -S * 0.5 * k, 0, -S * k);
+        g.quadraticCurveTo(-S * 0.26 * k, -S * 0.5 * k, 0, 0);
+        g.fillStyle = c;
+        g.fill();
+        stroke('rgba(150,108,70,0.6)', 0.0014);
+        g.restore();
+      }
+    }
+    g.beginPath();
+    g.ellipse(0, -S * 0.08, S * 0.22, S * 0.08, 0, 0, TAU);
+    g.fillStyle = '#c99a62';
+    g.fill();
+  };
+  const lily = (S: number) => {
+    for (let i = 0; i < 5; i++) {
+      g.save();
+      g.rotate((i / 5) * TAU);
+      g.beginPath();
+      g.ellipse(0, -S * 0.5, S * 0.16, S * 0.5, 0, 0, TAU);
+      g.fillStyle = i % 2 ? '#ece8de' : '#f4f1ea';
+      g.fill();
+      stroke('rgba(150,140,125,0.6)', 0.0012);
+      g.restore();
+    }
+    g.beginPath();
+    g.arc(0, 0, S * 0.1, 0, TAU);
+    g.fillStyle = '#d9c27a';
+    g.fill();
+  };
+  const spot = () => [R() * w, R() * h] as const;
+  for (let i = 0; i < area * 28; i++) { const [x, y] = spot(); at(x, y, R() * TAU, () => frond(0.14 + R() * 0.1, LEAF[1 + Math.floor(R() * 4)])); }
+  // Broad banana-like leaves first, then the smaller ones over them.
+  for (let i = 0; i < area * 30; i++) { const [x, y] = spot(); at(x, y, R() * TAU, () => leaf(0.14 + R() * 0.1, 0.045 + R() * 0.025, LEAF[Math.floor(R() * LEAF.length)])); }
+  for (let i = 0; i < area * 120; i++) { const [x, y] = spot(); at(x, y, R() * TAU, () => leaf(0.07 + R() * 0.09, 0.025 + R() * 0.025, LEAF[Math.floor(R() * LEAF.length)])); }
+  for (let i = 0; i < area * 13; i++) { const [x, y] = spot(); at(x, y, (R() - 0.5) * 1.2, () => lotus(0.06 + R() * 0.03)); }
+  for (let i = 0; i < area * 9; i++) { const [x, y] = spot(); at(x, y, R() * TAU, () => lily(0.03 + R() * 0.02)); }
+  for (let i = 0; i < area * 22; i++) { const [x, y] = spot(); at(x, y, R() * TAU, () => leaf(0.05 + R() * 0.05, 0.02 + R() * 0.015, LEAF[Math.floor(R() * LEAF.length)])); }
+}
+
+/** Light and shade, folds and grain over a painted torso (design space 512 x 256, x = 256 the chest). */
+function shadeTorso(g: G, ch: Character): void {
+  const t = ch.top, F = 256, R = rand(hash(ch.id) + 3), hem = t.tucked ? 196 : 222, one = ONE_PIECE.includes(t.p);
+  // Lit from the front, the back in shade; darker under the arms and down the sides.
+  wrapShade(g, 512, 256, [[0, 0.8], [0.25, 0.9], [0.5, 1], [0.75, 0.9], [1, 0.8]]);
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  for (const x of [128, 384]) soft(g, x, 52, 30, 56, '#6a6a6a', 0.6);
+  g.restore();
+  // In the shadow of the chin and the collar.
+  bandShade(g, 512, 0, 18, 0.72, 1);
+  // A little light on the chest and the shoulder blades.
+  soft(g, F, 70, 92, 38, '#ffffff', 0.08);
+  // Pull folds from the armpits, creases round the waist, and the shirt's hem over the trousers.
+  for (const s of [-1, 1]) for (let i = 0; i < 2; i++) {
+    g.save();
+    g.translate(F + s * (96 - i * 16), 52 + i * 18);
+    g.rotate(s * 0.75);
+    crease(g, 0, 0, 46, 4, 0, 0.07, 1e4);
+    g.restore();
+  }
+  const waist = one ? 170 : hem - 34;
+  for (let i = 0; i < 4; i++) crease(g, F + (R() - 0.5) * 160, waist + R() * 30, 40 + R() * 50, 3 + R() * 4, (R() - 0.5) * 6, 0.1, 512);
+  for (let i = 0; i < 3; i++) crease(g, (R() - 0.5) * 140, waist + R() * 30, 40 + R() * 50, 3 + R() * 4, (R() - 0.5) * 6, 0.08, 512);
+  // A thin shadow under the shirt's hem; below it the trousers match the thighs.
+  if (!one) bandShade(g, 512, hem, hem + 6, 0.78, 1);
+  grain(g, 512, 256, R);
+}
+
+/** The same over arm and leg cloth (design space 256 x 256, x = 0 the front, y = 0 the top end). */
+function shadeFabric(g: G, f: Fabric): void {
+  const R = rand(hash(f.k + (f.c ?? '') + (f.c2 ?? '')) + 5);
+  if (f.k === 'skin') {
+    wrapShade(g, 256, 256, [[0, 1], [0.25, 0.92], [0.5, 0.84], [0.75, 0.92], [1, 1]], true);
+    // The muscles: the front of the arm and calf a little lit, a groove down each side.
+    for (const x of [0, 256]) soft(g, x, 100, 46, 80, '#ffffff', 0.12);
+    g.save();
+    g.globalCompositeOperation = 'multiply';
+    for (const x of [64, 192]) soft(g, x, 128, 14, 110, grey(0.75, true), 0.5);
+    g.restore();
+    grain(g, 256, 256, R, 0.035);
+    return;
+  }
+  wrapShade(g, 256, 256, [[0, 1], [0.25, 0.9], [0.5, 0.8], [0.75, 0.9], [1, 1]]);
+  // Folds bunch at the joints: the top and bottom of each limb.
+  for (let i = 0; i < 3; i++) crease(g, R() * 256, 14 + R() * 40, 50 + R() * 50, 4 + R() * 4, (R() - 0.5) * 8, 0.08, 256);
+  for (let i = 0; i < 3; i++) crease(g, R() * 256, 196 + R() * 46, 50 + R() * 50, 4 + R() * 4, (R() - 0.5) * 8, 0.12, 256);
+  bandShade(g, 256, 244, 256, 1, 0.9);
+  grain(g, 256, 256, R);
 }
 
 // ---------- torsos (design space 512 x 256: x = 256 the chest, x < 256 the wearer's right; y = 0 the neckline) ----------
@@ -709,6 +926,23 @@ function paintTorso(g: G, ch: Character): void {
       for (let i = 0; i < 40; i++) { const x = F + (R() - 0.5) * 50, y = 44 + R() * 60; line(g, 1.2, '#2a1f18', () => { g.moveTo(x, y); g.lineTo(x + 2, y + 4); }); }
       g.globalAlpha = 1;
       break;
+    case 'tropical':
+      // About 580 design pixels to the metre round the chest, 390 up it.
+      tropical(g, 512, 256, 580, 390, R);
+      // A camp collar lying open in a narrow V, the placket and dark buttons down the front.
+      poly(g, [[F - 24, 0], [F + 24, 0], [F, 40]], skin);
+      soft(g, F, 8, 22, 12, shade(skin, 0.3), 0.5);
+      rect(g, 0, 0, F - 60, 7, 'rgba(0,0,0,0.4)');
+      rect(g, F + 60, 0, 512 - F - 60, 7, 'rgba(0,0,0,0.4)');
+      for (const s of [-1, 1]) {
+        const lapel = [[F + s * 24, 0], [F + s * 4, 42], [F + s * 40, 32], [F + s * 66, 6], [F + s * 60, 0]];
+        poly(g, lapel, 'rgba(8,8,10,0.45)');
+        line(g, 2, 'rgba(214,222,204,0.35)', () => lapel.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))));
+      }
+      line(g, 2.5, 'rgba(0,0,0,0.65)', () => { g.moveTo(F, 42); g.lineTo(F, hem); });
+      line(g, 1.5, 'rgba(220,226,214,0.18)', () => { g.moveTo(F + 9, 42); g.lineTo(F + 9, hem); });
+      for (let y = 64; y < hem - 8; y += 34) { ell(g, F + 4, y, 3.4, 3.4, '#2b2c2f'); ell(g, F + 4, y, 1.4, 1.4, '#4a4b4f'); }
+      break;
     case 'shopVest':
       rect(g, 104, 0, 46, 256, c2);
       rect(g, 362, 0, 46, 256, c2);
@@ -722,6 +956,7 @@ function paintTorso(g: G, ch: Character): void {
     rect(g, 0, hem, 512, 256 - hem, ch.bottomFabric && !TINTED.includes(ch.bottomFabric.k) ? (ch.bottomFabric.c ?? ch.bottomColor) : ch.bottomColor);
     if (t.tucked) { rect(g, 0, hem - 6, 512, 12, '#3a2c22'); rect(g, F - 8, hem - 7, 16, 14, '#c8c8c4'); }
   }
+  shadeTorso(g, ch);
 }
 
 // ---------- arm and leg cloth (design space 256 x 256: x = 0 the front, y = 0 the top) ----------
@@ -729,7 +964,9 @@ function paintTorso(g: G, ch: Character): void {
 function paintFabric(g: G, f: Fabric): void {
   const c = f.c ?? '#ffffff', c2 = f.c2 ?? shade(c, 0.3), R = rand(hash(f.k + c));
   switch (f.k) {
-    case 'plain': rect(g, 0, 0, 256, 256, '#ffffff'); break;
+    case 'plain': case 'skin': rect(g, 0, 0, 256, 256, '#ffffff'); break;
+    // Short sleeves: about 720 design pixels to the metre round the arm, 1330 down the sleeve.
+    case 'tropical': tropical(g, 256, 256, 720, 1330, R); rect(g, 0, 243, 256, 4, 'rgba(0,0,0,0.5)'); break;
     case 'denim':
       rect(g, 0, 0, 256, 256, '#e2e2e2');
       g.globalAlpha = 0.18;
@@ -796,6 +1033,7 @@ function paintFabric(g: G, f: Fabric): void {
       g.globalAlpha = 1;
       break;
   }
+  shadeFabric(g, f);
 }
 
 // ---------- faces (design space 512 x 256: the face is centred on x = 128, the back of the head on x = 384) ----------
@@ -813,8 +1051,8 @@ function paintFace(g: G, ch: Character): void {
     rect(g, 244, 100, 12, 44, hairC);
     g.globalAlpha = 1;
   } else if (ch.hair !== 'none') {
-    g.globalAlpha = ch.hair === 'undercut' || ch.hair === 'buzz' ? 0.6 : 1;
-    const top = fem ? 66 : 58, nape = fem ? 200 : 160;
+    g.globalAlpha = ch.hair === 'undercut' || ch.hair === 'buzz' ? 0.6 : ch.hair === 'crew' ? 0.8 : 1;
+    const top = fem ? 66 : ch.hair === 'crew' ? 64 : 58, nape = fem ? 200 : 160;
     g.beginPath();
     g.moveTo(0, 0);
     g.lineTo(512, 0);
@@ -831,6 +1069,32 @@ function paintFace(g: G, ch: Character): void {
     g.globalAlpha = 1;
   } else {
     soft(g, 128, 40, 120, 40, shade(skin, 0.08), 0.5);
+  }
+  // Painted light and shade: the face lit from the front, the sides and back of the head darker,
+  // shadow under the brow, the cheekbones, the jaw, the lower lip and the chin.
+  wrapShade(g, 512, 256, [[0, 0.8], [0.13, 0.9], [0.25, 1], [0.37, 0.9], [0.5, 0.8], [0.75, 0.76], [1, 0.8]], true);
+  bandShade(g, 512, 206, 256, 1, 0.66, true);
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  for (const s of [-1, 1]) {
+    soft(g, 128 + s * 70, 186, 30, 46, grey(0.8, true), 0.45);
+    soft(g, 128 + s * 46, 166, 16, 10, grey(0.84, true), 0.35);
+  }
+  soft(g, 128, 112, 50, 8, grey(0.72, true), 0.5);
+  soft(g, 128, 190, 13, 5, grey(0.72, true), 0.45);
+  g.restore();
+  soft(g, 128, 80, 46, 18, shade(skin, -0.25), 0.3);
+  soft(g, 128, 134, 5, 18, shade(skin, -0.3), 0.35);
+  for (const s of [-1, 1]) soft(g, 128 + s * 40, 146, 16, 9, shade(skin, -0.22), 0.35);
+  soft(g, 128, 203, 14, 7, shade(skin, -0.2), 0.3);
+  // The sides of the nose and the folds down to the corners of the mouth.
+  if (!kid) {
+    for (const s of [-1, 1]) {
+      soft(g, 128 + s * 9, 146, 5, 10, shade(skin, 0.22), 0.4);
+      g.globalAlpha = 0.18;
+      line(g, 2.2, shade(skin, 0.4), () => { g.moveTo(128 + s * 13, 152); g.quadraticCurveTo(128 + s * 21, 168, 128 + s * 17, 184); });
+      g.globalAlpha = 1;
+    }
   }
   const E = (kid ? 29 : 27) + (R() - 0.5) * 3, EY = kid ? 130 : 124, eyeK = (kid ? 1.15 : 1) * (0.92 + R() * 0.16);
   const brow = old && ch.hairColor !== HAIR.black ? shade(ch.hairColor, 0.15) : '#1f1915';
@@ -890,6 +1154,7 @@ function paintFace(g: G, ch: Character): void {
     soft(g, 128, 150, 10, 10, '#d8443c', 0.55);
   }
   soft(g, 128, 224, 34, 8, shade(skin, 0.14), 0.18);
+  grain(g, 512, 256, R, 0.018);
 }
 
 // ---------- atlases ----------
@@ -955,15 +1220,18 @@ export interface Atlases {
   fabricTile: (f: Fabric | undefined) => number;
 }
 
-export function paintAtlases(): Atlases {
-  const torso = new Atlas(256, 128, 8, 10, 512, 256);
-  const face = new Atlas(256, 128, 8, 10, 512, 256);
-  const fabric = new Atlas(128, 128, 8, 8, 256, 256);
+/** Paints the atlases for these people (`res`: tile resolution, 1 for the crowd, more for the player up close). */
+export function paintAtlases(list: Character[] = CHARACTERS, res = 1): Atlases {
+  const n = list.length, cols = Math.min(8, n), rows = Math.ceil(n / cols);
+  const torso = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
+  const face = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
+  const fabric = new Atlas(128 * res, 128 * res, n > 1 ? 8 : 2, n > 1 ? 8 : 2, 256, 256);
   fabric.add('plain', (g) => paintFabric(g, { k: 'plain' }));
   const fabricTile = (f: Fabric | undefined) => (f ? fabric.add(`${f.k}:${f.c ?? ''}:${f.c2 ?? ''}`, (g) => paintFabric(g, f)) : 0);
-  const torsoTile = CHARACTERS.map((ch) => torso.add(ch.id, (g) => paintTorso(g, ch)));
-  const faceTile = CHARACTERS.map((ch) => face.add(ch.id, (g) => paintFace(g, ch)));
-  for (const ch of CHARACTERS) {
+  fabricTile(SKIN_FABRIC);
+  const torsoTile = list.map((ch) => torso.add(ch.id, (g) => paintTorso(g, ch)));
+  const faceTile = list.map((ch) => face.add(ch.id, (g) => paintFace(g, ch)));
+  for (const ch of list) {
     fabricTile(ch.sleeveFabric);
     fabricTile(ch.bottomFabric);
     fabricTile(ch.forearm?.fabric);

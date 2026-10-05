@@ -3,8 +3,8 @@ import { RoadClass } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { FigureBatch, RIDING, STANDING, randomLook, type Look, type Pose } from '../people/figures';
-import { BODY_COLORS, VehicleType, deliveryBoxGeometry, vehicleGeometry, vehicleMaterial } from './models';
+import { FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
+import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, deliveryBoxGeometry, isCycle, vehicleGeometry, vehicleMaterial } from './models';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, VEHICLE_SIZE, contact, groundPose, impulse, spinFrom, type Fleet, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
@@ -17,7 +17,7 @@ import { Light, type Signals } from './signals';
 // signalled crossroads it stops for red (right turns may go), and a queue
 // held by a red light doesn't count as stuck.
 
-const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 40, [VehicleType.Bus]: 5 };
+const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 36, [VehicleType.Bus]: 5, [VehicleType.Bike]: 14 };
 /** Real Suzhou route numbers shown on the buses (they wander rather than follow them). */
 const ROUTES = ['1', '2', '5', '9', '55', '60', '112', '202', '900', '游1', '游2', '游5'];
 /** Seconds a bus waits at a stop, at least, and how much longer it may. */
@@ -58,6 +58,8 @@ const SPEC: Record<VehicleType, Spec> = {
   [VehicleType.Car]: { hw: 0.92, hl: 2.25, circles: [-1.45, 0, 1.45], radius: 0.95, accel: 2.6, brake: 7, gap: 2.2 },
   [VehicleType.Ebike]: { hw: 0.25, hl: 0.85, circles: [-0.45, 0.45], radius: 0.38, accel: 2.2, brake: 6, gap: 1.3 },
   [VehicleType.Bus]: { hw: 1.25, hl: 6.0, circles: [-4.6, -2.3, 0, 2.3, 4.6], radius: 1.3, accel: 1.3, brake: 5, gap: 2.6 },
+  // Pedalled: gentle to get going, and brakes that only rub the rims.
+  [VehicleType.Bike]: { hw: 0.3, hl: 0.9, circles: [-0.45, 0.45], radius: 0.34, accel: 1.1, brake: 4, gap: 1.2 },
 };
 
 /** Speed limits (m/s) by road class. */
@@ -65,6 +67,8 @@ const LIMIT: Record<VehicleType, number[]> = {
   [VehicleType.Car]: [13, 11, 7.5],
   [VehicleType.Ebike]: [7, 6.5, 6, 3.2],
   [VehicleType.Bus]: [11, 9.5],
+  // About 15 km/h on the main roads, a walking-and-a-half pace on the pedestrian streets.
+  [VehicleType.Bike]: [4.6, 4.4, 4.2, 2.6],
 };
 
 /** One leg of a planned route and where it lies along the agent's path. */
@@ -137,6 +141,7 @@ interface Agent {
 
 /** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
 interface Wreck {
+  type: VehicleType;
   color: THREE.Color;
   x: number;
   y: number;
@@ -279,6 +284,9 @@ export class Traffic {
   private readonly p = new THREE.Vector3();
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly riderOffset = new THREE.Matrix4().makeTranslation(0, -0.08, -0.32);
+  /** On a shared bike: feet origin under the saddle (see pedalPose). */
+  private readonly bikeOffset = new THREE.Matrix4().makeTranslation(0, 0, BIKE.saddle[1]);
+  private readonly pedal: Pose = { ...RIDING };
   private readonly rider = new THREE.Matrix4();
   private readonly obs: number[] = [];
   private readonly wrecks: Wreck[] = [];
@@ -312,7 +320,7 @@ export class Traffic {
       this.group.add(m);
       return m;
     };
-    this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus) };
+    this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus), [VehicleType.Bike]: mesh(VehicleType.Bike) };
     this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boxes.setColorAt(0, new THREE.Color());
@@ -366,8 +374,8 @@ export class Traffic {
    * motor traffic keeps to its side of the railing and e-bikes to theirs.
    */
   private lanes(type: VehicleType, e: GraphEdge): number[] {
-    if (type === VehicleType.Ebike) {
-      // E-bikes keep to the kerb; on pedestrian streets they weave down the right half.
+    if (isCycle(type)) {
+      // E-bikes (and bicycles) keep to the kerb; on pedestrian streets they weave down the right half.
       if (e.k === RoadClass.Pedestrian) return [e.oneway ? 0 : e.w / 4];
       if (e.fence) return [e.w / 2 - e.fence / 2];
       return [e.w / 2 - 0.7];
@@ -505,7 +513,7 @@ export class Traffic {
     if (ok === undefined) {
       const h = from.leg.edge.elevated || to.leg.edge.elevated ? 30 : 2;
       ok = !this.blocked(pts, h);
-      if (ok && a.type !== VehicleType.Ebike) {
+      if (ok && !isCycle(a.type)) {
         // Check the body's sides too, offset from the curve.
         for (const side of [-1, 1]) {
           const off: number[] = [];
@@ -594,14 +602,17 @@ export class Traffic {
   // ---------- spawning ----------
 
   private refreshCandidates(): void {
-    const lists: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], []];
+    const lists: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], [], []];
     this.graph.forEachNear(this.player.x, this.player.y, SPAWN_RADIUS, (edge, s, d) => {
       if (edge.line.length < 6) return;
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
       // Main roads carry most of the cars; e-bikes favour the smaller streets.
       if (edge.k <= RoadClass.Minor && edge.w >= 4.5) lists[VehicleType.Car].push({ edge, from, to, weight: (to - from) * [3, 2, 1][edge.k] });
-      if (edge.k <= RoadClass.Pedestrian) lists[VehicleType.Ebike].push({ edge, from, to, weight: (to - from) * [1.2, 2, 1.5, 1.2][edge.k] });
+      if (edge.k <= RoadClass.Pedestrian && !edge.elevated) {
+        lists[VehicleType.Ebike].push({ edge, from, to, weight: (to - from) * [1.2, 2, 1.5, 1.2][edge.k] });
+        lists[VehicleType.Bike].push({ edge, from, to, weight: (to - from) * [1, 1.5, 1.5, 1.5][edge.k] });
+      }
       if (this.allows(VehicleType.Bus, edge)) lists[VehicleType.Bus].push({ edge, from, to, weight: to - from });
     });
     this.candidates = lists;
@@ -651,7 +662,8 @@ export class Traffic {
     const colors = BODY_COLORS[type];
     const a: Agent = {
       id: this.nextId++, type, spec, color: colors[Math.floor(Math.random() * colors.length)],
-      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : null,
+      // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
+      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? randomLook(Math.random, 'walk') : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0,
@@ -981,7 +993,7 @@ export class Traffic {
       const e = current.leg.edge;
       const room = e.w / 2 - spec.hw - 0.2 + (e.oneway ? 0 : 0.2);
       // Motor traffic stays on its side of a lane fence or belt.
-      const right = a.type === VehicleType.Ebike ? room : room - e.fence - e.belt;
+      const right = isCycle(a.type) ? room : room - e.fence - e.belt;
       const need = [a.bias + hit.lat - clearance, a.bias + hit.lat + clearance]
         .sort((u, v) => Math.abs(u) - Math.abs(v))
         .find((n) => current.offset + n >= -room && current.offset + n <= right && Math.abs(n) < 3.5);
@@ -1076,7 +1088,7 @@ export class Traffic {
     if (fl > 1e-3) { fx /= fl; fy /= fl; } else { fx = tmp2[2]; fy = tmp2[3]; }
     a.path.sample(a.d, tmp);
     const heading = Math.atan2(fx, -fy);
-    if (dt > 0 && a.type === VehicleType.Ebike) {
+    if (dt > 0 && isCycle(a.type)) {
       let dh = heading - (a.heading - a.yaw);
       dh = Math.atan2(Math.sin(dh), Math.cos(dh));
       const target = THREE.MathUtils.clamp(-(dh / dt) * a.speed * 0.05, -0.35, 0.35);
@@ -1112,7 +1124,7 @@ export class Traffic {
       this.refreshCandidates();
     }
     // Top up: fill the whole area at once after a reset, then a few per frame.
-    for (const type of [VehicleType.Car, VehicleType.Ebike, VehicleType.Bus]) {
+    for (const type of VEHICLE_TYPES) {
       const missing = TARGET[type] - this.countOf(type);
       const tries = empty ? missing * 6 : Math.min(missing, 2) * 3;
       for (let i = 0; i < tries && this.countOf(type) < TARGET[type]; i++) this.trySpawn(type, empty);
@@ -1169,7 +1181,7 @@ export class Traffic {
           if (j <= 0) break;
           a.kvx -= (c[2] * j) / ma;
           a.kvy -= (c[3] * j) / ma;
-          if (b.type === VehicleType.Ebike && j / mb > KNOCK_SPEED) {
+          if (isCycle(b.type) && j / mb > KNOCK_SPEED) {
             this.knockOver(i, va[0], va[1], a.x + fx * off, a.y + fy * off);
           } else {
             b.kvx += (c[2] * j) / mb;
@@ -1253,7 +1265,7 @@ export class Traffic {
     // hit off-centre), its driver stops for a moment, and the striker loses what it gave.
     const m1 = MASS[type], u = [0, 0], c = [0, 0, 0, 0];
     for (const a of this.agents) {
-      if (a.type === VehicleType.Ebike || Math.abs(a.z - z) > LEVEL_GAP) continue;
+      if (isCycle(a.type) || Math.abs(a.z - z) > LEVEL_GAP) continue;
       if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius) continue;
       if (!contact(pos.x, pos.y, radius, a.x, a.y, a.heading, a.spec.hw, a.spec.hl, c)) continue;
       const v2 = (vx * vx + vy * vy) * keep * keep;
@@ -1271,10 +1283,10 @@ export class Traffic {
     vx *= keep;
     vy *= keep;
     const sp = Math.hypot(vx, vy);
-    if (sp < KNOCK_SPEED || type === VehicleType.Ebike) return keep;
+    if (sp < KNOCK_SPEED || isCycle(type)) return keep;
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
-      if (a.type !== VehicleType.Ebike || Math.abs(a.z - z) > LEVEL_GAP) continue;
+      if (!isCycle(a.type) || Math.abs(a.z - z) > LEVEL_GAP) continue;
       if (Math.abs(a.x - pos.x) > a.spec.hl + radius || Math.abs(a.y - pos.y) > a.spec.hl + radius) continue;
       if (this.bodyDistance(a, pos.x, pos.y) >= radius) continue;
       const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
@@ -1302,7 +1314,7 @@ export class Traffic {
     const launch = s > 5 ? 1 + (s - 5) * 0.32 : 0;
     const bvx = ux * s * 0.7 + rx * side * push, bvy = uy * s * 0.7 + ry * side * push;
     this.wrecks.push({
-      color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
+      type: a.type, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
       vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
       side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
       rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
@@ -1315,7 +1327,7 @@ export class Traffic {
   }
 
   private render(): void {
-    const counts = [0, 0, 0];
+    const counts = [0, 0, 0, 0];
     let boxes = 0;
     const box = (rider: Look | null, m: THREE.Matrix4) => {
       const color = rider ? BOX_COLORS[rider.type] : null;
@@ -1334,12 +1346,17 @@ export class Traffic {
       mesh.setColorAt(i, a.color);
       if (a.rider) {
         box(a.rider, this.m);
-        this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
+        if (a.type === VehicleType.Bike) {
+          // Pedalling: the cranks turn about twice for every three turns of the wheel.
+          const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
+          const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
+          this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s));
+        } else this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
       }
     }
-    const bikes = this.meshes[VehicleType.Ebike];
     for (const w of this.wrecks) {
-      const i = counts[VehicleType.Ebike]++;
+      const bikes = this.meshes[w.type];
+      const i = counts[w.type]++;
       if (i < bikes.instanceMatrix.count) {
         const airborne = w.air > 0 || w.vz > 0;
         this.e.set(w.flip, w.heading, airborne ? w.side * 0.6 * w.tip : w.side * 1.38 * w.tip);
@@ -1365,7 +1382,7 @@ export class Traffic {
       this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz + w.rAir, -w.ry);
       this.figures.add(this.m, w.rider, pose);
     }
-    for (const type of [VehicleType.Car, VehicleType.Ebike, VehicleType.Bus]) {
+    for (const type of VEHICLE_TYPES) {
       const mesh = this.meshes[type];
       mesh.count = Math.min(counts[type], mesh.instanceMatrix.count);
       mesh.instanceMatrix.needsUpdate = true;

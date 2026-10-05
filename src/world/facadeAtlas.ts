@@ -30,9 +30,11 @@ export const Facade = {
   XincunSide: 19, // its gable ends and short walls: whitewash, downpipes, a few small windows
   PedTiles: 20, // 步行街: warm granite tiles, 60 cm square (观前街)
   Setts: 21, // 老巷: small granite setts (小方石) in rows across the lane (悬桥巷, 醋库巷)
+  Hedge: 22, // clipped hedge (绿篱, 红叶石楠): leaves in light and shade over the vertex colour
+  Granite: 23, // fine-grained granite without joints: the stone balls (石球)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 22;
+export const FACADE_KINDS = 24;
 
 const TILE = 256;
 const COLS = 4;
@@ -63,8 +65,10 @@ const Row = {
   XincunSide: 23,
   Tiles: 24,
   Setts: 25,
+  Hedge: 26,
+  Granite: 27,
 } as const;
-export const FACADE_ROWS = 26;
+export const FACADE_ROWS = 28;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -98,6 +102,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.XincunSide]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunSide, rowUpper: Row.XincunSide },
   [Facade.PedTiles]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Tiles, rowUpper: Row.Tiles },
   [Facade.Setts]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Setts, rowUpper: Row.Setts },
+  [Facade.Hedge]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Hedge, rowUpper: Row.Hedge },
+  [Facade.Granite]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Granite, rowUpper: Row.Granite },
 };
 
 // ---------- painting helpers ----------
@@ -121,6 +127,39 @@ function speckle(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, a
     const dark = rng() < 0.6;
     g.fillStyle = dark ? `rgba(40,40,35,${rng() * amount})` : `rgba(255,255,250,${rng() * amount})`;
     g.fillRect(x + rng() * w, y + rng() * h, 1 + rng() * 2.5, 1 + rng() * 2.5);
+  }
+}
+
+/**
+ * Street wear on paving (docs/art-style.html, step 2): grit trodden into the joints and a few old
+ * gum spots (the per-pixel grain is added over the whole atlas, GRAIN). Small things only, so
+ * tiles mixed at random still meet without a seam.
+ */
+function streetWear(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, gum: number): void {
+  for (let i = 0; i < gum; i++) {
+    g.fillStyle = `rgba(48,46,42,${0.3 + rng() * 0.3})`;
+    g.beginPath();
+    g.arc(x + 6 + rng() * (w - 12), y + 6 + rng() * (h - 12), 1.5 + rng() * 2.5, 0, Math.PI * 2);
+    g.fill();
+  }
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(25,24,22,${0.18 + rng() * 0.3})`;
+    g.fillRect(x + rng() * w, y + rng() * h, 1, 1);
+  }
+}
+
+/**
+ * Dirty water run down the wall from a sill or an AC unit's drip (docs/art-style.html, step 3):
+ * a few thin streaks from (x, y) fading out over `len` pixels. Fixed-seed per call site's rng.
+ */
+function drips(g: Ctx, x: number, y: number, w: number, len: number, rng: Rng, alpha = 0.16): void {
+  for (let i = 0; i < 3; i++) {
+    const sx = x + rng() * w, sw = 2 + rng() * 5, sl = len * (0.45 + rng() * 0.55), a = alpha * (0.5 + rng() * 0.5);
+    const grad = g.createLinearGradient(0, y, 0, y + sl);
+    grad.addColorStop(0, `rgba(60,58,52,${a})`);
+    grad.addColorStop(1, 'rgba(60,58,52,0)');
+    g.fillStyle = grad;
+    g.fillRect(sx, y, sw, sl);
   }
 }
 
@@ -223,6 +262,7 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   // Sill shadow.
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(x - f, y + h + f, w + f * 2, 3);
+  drips(g, x, y + h + f + 3, w, h * 0.7, rng, 0.14);
 }
 
 function blackDoor(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng): void {
@@ -308,7 +348,7 @@ function eateryInterior(g: Ctx, x: number, y: number, w: number, h: number, rng:
   }
 }
 
-function acUnit(g: Ctx, x: number, y: number, w: number, h: number): void {
+function acUnit(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
   g.fillStyle = 'rgba(0,0,0,0.25)';
   g.fillRect(x + 3, y + 3, w, h);
   g.fillStyle = '#e9e9e4';
@@ -326,6 +366,8 @@ function acUnit(g: Ctx, x: number, y: number, w: number, h: number): void {
   }
   g.fillStyle = '#7a7b77';
   g.fillRect(x - 3, y + h, w + 6, 3);
+  // The condensate drip stains the wall under it; rust from the bracket.
+  if (rng) drips(g, x + w * 0.2, y + h + 3, w * 0.5, h * 2.2, rng, 0.2);
 }
 
 /** Protruding steel security grille (防盗窗) over a window. */
@@ -400,17 +442,18 @@ function tiles(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, bas
   }
 }
 
-function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number): void {
+function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
   g.fillStyle = '#c3c7c9';
   g.fillRect(x - 4, y - 4, w + 8, h + 8);
   glassPane(g, x, y, w, h, ['#7d97a5', '#3f5561', '#2a3a44']);
   g.fillStyle = '#c3c7c9';
   g.fillRect(x + w / 2 - 2, y, 4, h);
   g.fillRect(x, y + h * 0.3, w, 3);
+  if (rng) drips(g, x, y + h + 4, w, h * 0.6, rng, 0.13);
 }
 
 /** Window in a dark grey aluminium frame (the old town's repainted walk-ups), `panes` across. */
-function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 2): void {
+function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 2, rng?: Rng): void {
   g.fillStyle = '#4a4f55';
   g.fillRect(x - 5, y - 5, w + 10, h + 10);
   glassPane(g, x, y, w, h, ['#879fac', '#455b67', '#2b3a43']);
@@ -422,6 +465,7 @@ function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 
   g.fillRect(x - 8, y + h + 5, w + 16, 6);
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(x - 8, y + h + 11, w + 16, 3);
+  if (rng) drips(g, x - 4, y + h + 14, w + 8, h * 0.6, rng, 0.12);
 }
 
 /** Stainless-steel security cage (不锈钢防盗窗) standing out from a window, catching the light. */
@@ -442,7 +486,7 @@ function steelCage(g: Ctx, x: number, y: number, w: number, h: number): void {
 }
 
 /** Grey louvred cover over an outdoor AC unit (空调罩), fitted in the renovation. */
-function acCover(g: Ctx, x: number, y: number, w: number, h: number): void {
+function acCover(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
   g.fillStyle = 'rgba(0,0,0,0.22)';
   g.fillRect(x + 4, y + 4, w, h);
   g.fillStyle = '#7f858a';
@@ -451,6 +495,7 @@ function acCover(g: Ctx, x: number, y: number, w: number, h: number): void {
   for (let ly = y + 5; ly < y + h - 3; ly += 6) g.fillRect(x + 3, ly, w - 6, 2.5);
   g.fillStyle = '#9aa0a5';
   g.fillRect(x, y, w, 3);
+  if (rng) drips(g, x + w * 0.2, y + h, w * 0.5, h * 1.8, rng, 0.16);
 }
 
 /** Drying poles (晾衣杆) poking out from a window, with the washing on them. */
@@ -480,6 +525,7 @@ const S = TILE;
 const PAINTERS: Record<number, Painter> = {
   [Row.TradBlankUpper]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, v === 1 ? 0.8 : 0.3);
+    if (v === 1) acUnit(g, x + 150, y + 120, 56, 38, rng);
     if (v === 2) latticeWindow(g, x + 92, y + 70, 72, 80, rng, 'grid');
     if (v === 3) {
       latticeWindow(g, x + 40, y + 80, 50, 56, rng, 'diamond');
@@ -523,7 +569,11 @@ const PAINTERS: Record<number, Painter> = {
       latticeWindow(g, x + 50, y + 44, 156, 100, rng, 'diamond');
       laundry(g, x - 4, y + 168, S + 8, rng);
     }
-    if (v === 3) latticeWindow(g, x + 96, y + 70, 64, 70, rng, 'grid');
+    if (v === 3) {
+      latticeWindow(g, x + 96, y + 70, 64, 70, rng, 'grid');
+      // The old houses have their air conditioners too, hung on the whitewash.
+      acUnit(g, x + 178, y + 150, 56, 38, rng);
+    }
   },
   [Row.TradShopGround]: (g, x, y, v, rng) => {
     // Timber frame: posts, a fascia beam where the signboard hangs, stone sill.
@@ -613,10 +663,10 @@ const PAINTERS: Record<number, Painter> = {
       laundry(g, x + 24, y + 60, 208, rng);
       return;
     }
-    aluminiumWindow(g, x + 64, y + 56, 128, 124);
+    aluminiumWindow(g, x + 64, y + 56, 128, 124, rng);
     if (v === 0 || v === 1) grille(g, x + 56, y + 48, 144, 142);
-    if (v === 1) acUnit(g, x + 190, y + 190, 58, 40);
-    if (v === 3) acUnit(g, x + 8, y + 150, 50, 36);
+    if (v === 1) acUnit(g, x + 190, y + 190, 58, 40, rng);
+    if (v === 3) acUnit(g, x + 8, y + 150, 50, 36, rng);
   },
   [Row.ResGround]: (g, x, y, v, rng) => {
     tiles(g, x, y, S, S, rng, '#cfcbc3');
@@ -631,7 +681,7 @@ const PAINTERS: Record<number, Painter> = {
       g.fillStyle = '#c9cccd';
       g.fillRect(x + 156, y + 130, 8, 18);
     } else if (v !== 2) {
-      aluminiumWindow(g, x + 72, y + 70, 112, 96);
+      aluminiumWindow(g, x + 72, y + 70, 112, 96, rng);
       grille(g, x + 64, y + 62, 128, 112);
     } else {
       g.fillStyle = '#8b8e90';
@@ -752,38 +802,64 @@ const PAINTERS: Record<number, Painter> = {
     g.fillRect(x, y, S, 6);
   },
   [Row.Roof]: (g, x, y, v, rng) => {
-    // 小青瓦: alternating concave pan tiles and convex cover-tile ridges running down the slope.
-    const base = [58, 62, 68][v % 3];
+    // 小青瓦 (docs/art-style.html, step 3): rows of concave pan tiles (底瓦) running down the slope,
+    // each pair of them capped by a narrower convex cover tile (盖瓦) that catches the light; every
+    // 12.5 cm the next course overlaps with a dark gap and a pale lip. Moss and 瓦松 in the pans,
+    // soot and dirt washed down them. 8 columns and 16 courses to the tile, so cells meet seamlessly.
+    const base = [58, 62, 68, 60][v];
     g.fillStyle = `rgb(${base},${base + 3},${base + 8})`;
     g.fillRect(x, y, S, S);
-    const ch = 32;
-    for (let cx = 0; cx < S; cx += ch) {
-      const grad = g.createLinearGradient(x + cx, 0, x + cx + ch, 0);
-      grad.addColorStop(0, 'rgba(0,0,0,0.35)');
-      grad.addColorStop(0.3, 'rgba(255,255,255,0.10)');
-      grad.addColorStop(0.5, 'rgba(255,255,255,0.18)');
-      grad.addColorStop(0.7, 'rgba(255,255,255,0.08)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.35)');
+    const col = 32, pan = 18, course = 16;
+    for (let cx = 0; cx < S; cx += col) {
+      // Pan: darker in the hollow.
+      const pg = g.createLinearGradient(x + cx, 0, x + cx + pan, 0);
+      pg.addColorStop(0, 'rgba(255,255,255,0.06)');
+      pg.addColorStop(0.5, 'rgba(0,0,0,0.22)');
+      pg.addColorStop(1, 'rgba(255,255,255,0.04)');
+      g.fillStyle = pg;
+      g.fillRect(x + cx, y, pan, S);
+      // Cover: lit on its crown, in shadow at the sides.
+      const c0 = x + cx + pan, cw = col - pan;
+      const cg = g.createLinearGradient(c0, 0, c0 + cw, 0);
+      cg.addColorStop(0, 'rgba(0,0,0,0.45)');
+      cg.addColorStop(0.4, 'rgba(255,255,255,0.20)');
+      cg.addColorStop(0.6, 'rgba(255,255,255,0.14)');
+      cg.addColorStop(1, 'rgba(0,0,0,0.42)');
+      g.fillStyle = cg;
+      g.fillRect(c0, y, cw, S);
+    }
+    for (let ly = 0; ly < S; ly += course) {
+      for (let cx = 0; cx < S; cx += col) {
+        // Each tile a shade off its neighbours.
+        g.fillStyle = rng() < 0.5 ? `rgba(0,0,0,${rng() * 0.1})` : `rgba(255,255,255,${rng() * 0.06})`;
+        g.fillRect(x + cx, y + ly, col, course);
+      }
+      g.fillStyle = 'rgba(8,8,10,0.42)';
+      g.fillRect(x, y + ly, S, 2);
+      g.fillStyle = 'rgba(255,255,255,0.09)';
+      g.fillRect(x, y + ly + 2, S, 1);
+    }
+    // Soot and dirt washed down the pans.
+    for (let cx = 0; cx < S; cx += col) {
+      if (rng() < 0.5) continue;
+      const sy = y + rng() * S * 0.6;
+      const grad = g.createLinearGradient(0, sy, 0, sy + S * 0.5);
+      grad.addColorStop(0, 'rgba(20,20,18,0)');
+      grad.addColorStop(0.5, `rgba(20,20,18,${0.08 + rng() * 0.1})`);
+      grad.addColorStop(1, 'rgba(20,20,18,0)');
       g.fillStyle = grad;
-      g.fillRect(x + cx, y, ch, S);
+      g.fillRect(x + cx + 3, sy, pan - 6, S * 0.5);
     }
-    g.strokeStyle = 'rgba(0,0,0,0.22)';
-    g.lineWidth = 1.5;
-    for (let ly = 0; ly < S; ly += 22) {
+    // Moss and 瓦松 in the pans: a little everywhere, a lot on the damp variant.
+    const moss = v === 3 ? 34 : 6;
+    for (let i = 0; i < moss; i++) {
+      const cx = x + Math.floor(rng() * (S / col)) * col + 3 + rng() * (pan - 8);
+      g.fillStyle = `rgba(${78 + rng() * 20},${96 + rng() * 20},${56 + rng() * 10},${0.2 + rng() * 0.3})`;
       g.beginPath();
-      for (let cx = 0; cx < S; cx += ch) {
-        g.moveTo(x + cx, y + ly);
-        g.quadraticCurveTo(x + cx + ch / 2, y + ly + 5, x + cx + ch, y + ly);
-      }
-      g.stroke();
+      g.ellipse(cx, y + rng() * S, 2 + rng() * 4, 3 + rng() * 9, 0, 0, Math.PI * 2);
+      g.fill();
     }
-    if (v === 3) {
-      for (let i = 0; i < 40; i++) {
-        g.fillStyle = `rgba(80,100,60,${rng() * 0.35})`;
-        g.fillRect(x + rng() * S, y + rng() * S, 4 + rng() * 10, 2 + rng() * 6);
-      }
-    }
-    speckle(g, x, y, S, S, rng, 0.1, 500);
+    speckle(g, x, y, S, S, rng, 0.12, 700);
   },
   [Row.Stone]: (g, x, y, v, rng) => {
     // 条石驳岸: courses of granite blocks. Every course has a joint at the tile
@@ -815,6 +891,7 @@ const PAINTERS: Record<number, Painter> = {
         g.fillRect(x + rng() * S, y + rng() * S, 6 + rng() * 26, 3 + rng() * 8);
       }
     }
+    streetWear(g, x, y, S, S, rng, 0);
   },
   [Row.Paving]: (g, x, y, v, rng) => {
     // 青石板: blue-grey slabs laid across the deck, polished in the middle by feet. The middle row
@@ -850,6 +927,7 @@ const PAINTERS: Record<number, Painter> = {
       }
     }
     speckle(g, x, y, S, S, rng, 0.12, 1100);
+    streetWear(g, x, y, S, S, rng, 1);
   },
 };
 
@@ -884,6 +962,7 @@ Object.assign(PAINTERS, {
       }
     }
     speckle(g, x, y, S, S, rng, 0.1, 700);
+    streetWear(g, x, y, S, S, rng, 5);
   },
   [Row.Brick]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // 青砖: small grey bricks in Flemish bond, lime-white joints, patches of old whitewash.
@@ -933,10 +1012,10 @@ Object.assign(PAINTERS, {
   [Row.ResUpperNew]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // 2000s walk-up: white tiles, big aluminium windows, an AC unit on a bracket.
     tiles(g, x, y, S, S, rng, v === 1 ? '#ece9e2' : v === 2 ? '#e3e6e8' : '#f0eee8');
-    aluminiumWindow(g, x + 34, y + 54, S - 68, 120);
+    aluminiumWindow(g, x + 34, y + 54, S - 68, 120, rng);
     g.fillStyle = 'rgba(0,0,0,0.12)';
     g.fillRect(x + 28, y + 182, S - 56, 6);
-    if (v !== 3) acUnit(g, v === 1 ? x + 22 : x + S - 86, y + 196, 64, 40);
+    if (v !== 3) acUnit(g, v === 1 ? x + 22 : x + S - 86, y + 196, 64, 40, rng);
     if (v === 3) laundry(g, x + 40, y + 190, 150, rng);
   },
   [Row.ShutterGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
@@ -973,7 +1052,7 @@ Object.assign(PAINTERS, {
     g.fillRect(x, y + S - 13, S, 4);
     if (v === 1) {
       // Enclosed balcony (封闭阳台): white parapet, grey-framed glazing, washing poked out on poles.
-      greyWindow(g, x + 22, y + 26, S - 44, 108, 4);
+      greyWindow(g, x + 22, y + 26, S - 44, 108, 4, rng);
       g.fillStyle = '#ebe9e3';
       g.fillRect(x + 14, y + 146, S - 28, 98);
       g.fillStyle = '#5b6065';
@@ -983,17 +1062,17 @@ Object.assign(PAINTERS, {
       dryingPoles(g, x + 26, y + 34, S - 52, rng);
     } else if (v === 3) {
       // Kitchen or bathroom: a small window, frosted, caged, an AC cover beside it.
-      greyWindow(g, x + 52, y + 60, 84, 84, 2);
+      greyWindow(g, x + 52, y + 60, 84, 84, 2, rng);
       g.fillStyle = 'rgba(235,238,240,0.45)';
       g.fillRect(x + 52, y + 60, 84, 84);
       steelCage(g, x + 44, y + 52, 100, 98);
-      acCover(g, x + 168, y + 150, 66, 48);
+      acCover(g, x + 168, y + 150, 66, 48, rng);
       downpipe(g, x + 238, y, S);
     } else {
-      greyWindow(g, x + 52, y + 46, 152, 124, 3);
+      greyWindow(g, x + 52, y + 46, 152, 124, 3, rng);
       if (v === 0) steelCage(g, x + 44, y + 38, 168, 140);
       if (v === 2) {
-        acCover(g, x + 176, y + 184, 66, 48);
+        acCover(g, x + 176, y + 184, 66, 48, rng);
         dryingPoles(g, x + 40, y + 30, 150, rng);
       }
     }
@@ -1025,7 +1104,7 @@ Object.assign(PAINTERS, {
     } else if (v === 2) {
       // Store rooms: two small high windows behind bars.
       for (const wx of [x + 34, x + 146]) {
-        greyWindow(g, wx, y + 58, 76, 58, 2);
+        greyWindow(g, wx, y + 58, 76, 58, 2, rng);
         steelCage(g, wx - 4, y + 54, 84, 66);
       }
     } else {
@@ -1057,7 +1136,7 @@ Object.assign(PAINTERS, {
     g.fillRect(x, y + S - 9, S, 9);
     if (v === 1) {
       // A stair-landing window.
-      greyWindow(g, x + 96, y + 70, 64, 82, 1);
+      greyWindow(g, x + 96, y + 70, 64, 82, 1, rng);
       steelCage(g, x + 90, y + 64, 76, 94);
     } else if (v === 2) {
       downpipe(g, x + 40, y, S);
@@ -1093,6 +1172,7 @@ Object.assign(PAINTERS, {
       }
     }
     speckle(g, x, y, S, S, rng, 0.08, 500);
+    streetWear(g, x, y, S, S, rng, 4);
   },
 } satisfies Record<number, Painter>);
 
@@ -1146,6 +1226,79 @@ Object.assign(PAINTERS, {
       }
     }
     speckle(g, x, y, S, S, rng, 0.12, 900);
+    streetWear(g, x, y, S, S, rng, 0);
+  },
+} satisfies Record<number, Painter>);
+
+/** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
+const GRAIN = { paving: 0.55, other: 0.4 };
+const PAVING_ROWS = new Set<number>([Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite]);
+
+/**
+ * A tile of mid-grey noise, laid over each cell in 'overlay' mode (grey leaves the colour as it is).
+ * Drawn, not read back: reading the big atlas canvas back from the GPU costs over a second.
+ */
+function grainTile(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = TILE;
+  const g = c.getContext('2d')!, id = g.createImageData(TILE, TILE), d = id.data, rng = mulberry32(5);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = d[i + 1] = d[i + 2] = 128 + Math.round((rng() - 0.5) * 40);
+    d[i + 3] = 255;
+  }
+  g.putImageData(id, 0, 0);
+  return c;
+}
+
+/**
+ * The hedge and granite cells are light grey, about 0.6 and 0.87 of white on average (linear): the
+ * colours of the surfaces using them are raised by as much, so on average they stay as they were.
+ */
+export const HEDGE_GAIN = 1.6;
+export const GRANITE_GAIN = 1.15;
+
+// Planting and stone (docs/art-style.html, step 4). These two are light and nearly grey: they
+// multiply the vertex colours the hedges and stone balls always had (#355423 and #47702c, the red
+// shrubs' #5e3634, the balls' #d9d4c8), so the colours stay and only the leaves and flecks show.
+Object.assign(PAINTERS, {
+  [Row.Hedge]: (g: Ctx, x: number, y: number, _v: number, rng: Rng) => {
+    // Small clipped leaves packed tight, the gaps between them in shade, a little lighter toward the top.
+    g.fillStyle = '#8c8c86';
+    g.fillRect(x, y, S, S);
+    for (let i = 0; i < 2800; i++) {
+      const lx = rng() * S, ly = rng() * S;
+      const lit = Math.max(0, Math.min(0.999, 1 - ly / S * 0.5 + (rng() - 0.5) * 0.9));
+      const k = 150 + lit * 105;
+      const warm = rng() < 0.3 ? 10 : 0;
+      g.fillStyle = `rgb(${(k + warm) | 0},${k | 0},${(k - 8 - warm) | 0})`;
+      g.save();
+      g.translate(x + lx, y + ly);
+      g.rotate(rng() * Math.PI * 2);
+      g.beginPath();
+      g.ellipse(0, 0, 3 + rng() * 4, 1.8 + rng() * 2, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = `rgba(30,32,26,${0.25 + rng() * 0.3})`;
+      g.fillRect(x + rng() * S, y + rng() * S, 2 + rng() * 3, 2 + rng() * 3);
+    }
+  },
+  [Row.Granite]: (g: Ctx, x: number, y: number, _v: number, rng: Rng) => {
+    // Fine grey granite: black and white flecks, a few rusty spots, faint mottling.
+    g.fillStyle = '#efeeea';
+    g.fillRect(x, y, S, S);
+    for (let i = 0; i < 12; i++) {
+      g.fillStyle = `rgba(${rng() < 0.5 ? '120,118,110' : '255,255,250'},${0.06 + rng() * 0.08})`;
+      g.beginPath();
+      g.arc(x + rng() * S, y + rng() * S, 20 + rng() * 40, 0, Math.PI * 2);
+      g.fill();
+    }
+    for (let i = 0; i < 2600; i++) {
+      const r = rng();
+      g.fillStyle = r < 0.45 ? `rgba(40,40,40,${0.3 + rng() * 0.4})` : r < 0.95 ? `rgba(255,255,255,${0.3 + rng() * 0.4})` : 'rgba(150,100,60,0.4)';
+      g.fillRect(x + rng() * S, y + rng() * S, 1 + rng() * 1.5, 1 + rng() * 1.5);
+    }
   },
 } satisfies Record<number, Painter>);
 
@@ -1153,7 +1306,7 @@ export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = TILE * COLS;
   canvas.height = TILE * FACADE_ROWS;
-  const g = canvas.getContext('2d')!;
+  const g = canvas.getContext('2d')!, grain = grainTile();
   for (let row = 0; row < FACADE_ROWS; row++) {
     for (let v = 0; v < COLS; v++) {
       const x = v * TILE, y = row * TILE;
@@ -1163,6 +1316,11 @@ export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
       g.clip();
       PAINTERS[row](g, x, y, v, mulberry32(row * 131 + v * 17 + 7));
       g.restore();
+      g.globalCompositeOperation = 'overlay';
+      g.globalAlpha = PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
+      g.drawImage(grain, x, y);
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 1;
     }
   }
   const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas));
@@ -1180,6 +1338,13 @@ export function facadeLayoutUniform(): THREE.Vector4[] {
     const l = FACADE_LAYOUT[k];
     out.push(l ? new THREE.Vector4(l.ground, l.upper, l.rowGround, l.rowUpper) : new THREE.Vector4(1, 1, 0, 0));
   }
+  return out;
+}
+
+/** Shader uniform table: per facade kind, the bay width in metres (wall uvs count bays across). */
+export function facadeBayUniform(): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < FACADE_KINDS; k++) out.push(FACADE_LAYOUT[k]?.bay ?? 1);
   return out;
 }
 

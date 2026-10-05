@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, TREE_STRIDE, TreeKind, standardOf } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
-import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { SegmentGrid } from './segmentGrid';
+import { PAVEMENT_TOP } from './surfaceLevels';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 
@@ -19,10 +20,11 @@ import type { Terrain } from './terrain';
 /** Height of the pavement above the street, as people and vehicles stand on it. */
 export const KERB_HEIGHT = 0.15;
 /** Drawn height of the paving: the road ribbons sit 0.07-0.13 m up, the pavement a kerb above them. */
-const TOP = 0.27;
+const TOP = PAVEMENT_TOP;
 const KERB = 0.24;
 const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
+const HEDGE_BAY = FACADE_LAYOUT[Facade.Hedge].bay;
 const UP = new THREE.Vector3(0, 1, 0);
 const TINT = {
   paving: new THREE.Color('#ffffff'),
@@ -34,6 +36,8 @@ const TINT = {
   hedgeTop: new THREE.Color('#567a39'),
   soil: new THREE.Color('#5d5040'),
 };
+/** The median hedges' colours, raised to make up for the leaf texture's grey (facadeAtlas). */
+const HEDGE_SIDE = TINT.hedge.clone().multiplyScalar(HEDGE_GAIN), HEDGE_TOP = TINT.hedgeTop.clone().multiplyScalar(HEDGE_GAIN);
 
 /**
  * Pavement width (m) by road standard (docs/road-standard.md): 3.4 m along a 大马路, 2.6 m along a
@@ -321,8 +325,12 @@ export class Pavements {
         if (pc.width > KERB + 0.05) {
           b.quad(v3(ki0[0], ki0[1], TOP - 0.03), v3(ki1[0], ki1[1], TOP - 0.03), v3(pc.o1[0], pc.o1[1], TOP - 0.03), v3(pc.o0[0], pc.o0[1], TOP - 0.03), TINT.soil, UP);
           const hh = TOP + 0.55;
-          b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki1[0], ki1[1], hh), v3(ki0[0], ki0[1], hh), TINT.hedge, toRoad);
-          b.quad(v3(ki0[0], ki0[1], hh), v3(ki1[0], ki1[1], hh), v3(pc.o1[0], pc.o1[1], hh), v3(pc.o0[0], pc.o0[1], hh), TINT.hedgeTop, UP);
+          // Leaves textured as on the planted belts (greenBelts.ts).
+          const hu1 = u0 * (SIDEWALK_BAY / HEDGE_BAY), hu2 = hu1 + len / HEDGE_BAY, hw = Math.max(0.1, pc.width - KERB);
+          b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki1[0], ki1[1], hh), v3(ki0[0], ki0[1], hh), HEDGE_SIDE, toRoad,
+            { kind: Facade.Hedge, seed: 5, uv: [[hu1, TOP], [hu2, TOP], [hu2, hh], [hu1, hh]] });
+          b.quad(v3(ki0[0], ki0[1], hh), v3(ki1[0], ki1[1], hh), v3(pc.o1[0], pc.o1[1], hh), v3(pc.o0[0], pc.o0[1], hh), HEDGE_TOP, UP,
+            { kind: Facade.Hedge, seed: 5, uv: [[hu1, 0.1], [hu2, 0.1], [hu2, 0.1 + hw], [hu1, 0.1 + hw]] });
         }
         continue;
       }

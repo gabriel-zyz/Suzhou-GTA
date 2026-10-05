@@ -1,31 +1,47 @@
 import * as THREE from 'three';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
+import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 
 /** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
 const TREE_TILE = 220;
 const SMALL_TILE = 160;
 
-/** Concatenates non-indexed geometries that share position/normal/color attributes. */
+/** Concatenates non-indexed geometries that share position/normal/color/uv attributes. */
 function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'color']) {
+  for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['uv', 2]] as const) {
     const arrays = parts.map((p) => p.getAttribute(name).array as Float32Array);
     const out = new Float32Array(arrays.reduce((n, a) => n + a.length, 0));
     let offset = 0;
     for (const a of arrays) { out.set(a, offset); offset += a.length; }
-    merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
+    merged.setAttribute(name, new THREE.BufferAttribute(out, size));
   }
   merged.computeBoundingSphere();
   return merged;
 }
 
+/** Flat-shaded in one colour (the atlas's white cell under it). */
 function colored(geometry: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
   g.deleteAttribute('uv');
   g.computeVertexNormals();
   const c = new THREE.Color(color);
-  const colors = new Float32Array(g.getAttribute('position').count * 3);
-  for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
+  const n = g.getAttribute('position').count;
+  const colors = new Float32Array(n * 3), uvs = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) { colors.set([c.r, c.g, c.b], i * 3); uvs.set(WHITE_UV, i * 2); }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return g;
+}
+
+/** A geometry with its own 0..1 uvs (a cylinder's side) painted from an atlas cell, in white (or `tint`). */
+function inCell(geometry: THREE.BufferGeometry, cell: LeafCell, tint = '#ffffff'): THREE.BufferGeometry {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry;
+  const [u0, v0, u1, v1] = cellUv(cell);
+  const uv = g.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
+  const c = new THREE.Color(tint), colors = new Float32Array(uv.count * 3);
+  for (let i = 0; i < uv.count; i++) colors.set([c.r, c.g, c.b], i * 3);
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return g;
 }
@@ -48,7 +64,7 @@ function blob(r: number, x: number, y: number, z: number, sy: number, color: str
   return colored(g, color);
 }
 
-/** A branch from (x0, y0, z0) to (x1, y1, z1). */
+/** A branch from (x0, y0, z0) to (x1, y1, z1), in one colour. */
 function limb(r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3, color: string): THREE.BufferGeometry {
   const d = to.clone().sub(from);
   const g = new THREE.CylinderGeometry(r1, r0, d.length(), 5, 1, true);
@@ -60,102 +76,126 @@ function limb(r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3, co
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
+/**
+ * A trunk or branch in bark (docs/art-style.html, step 4): a low prism from `from` to `to`, its
+ * facets visible, the bark cell wrapped once round it and stretched along it.
+ */
+function bark(r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3, cell: LeafCell, sides = 7): THREE.BufferGeometry {
+  const d = to.clone().sub(from);
+  const g = new THREE.CylinderGeometry(r1, r0, d.length(), sides, 2, false);
+  g.translate(0, d.length() / 2, 0);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+  g.translate(from.x, from.y, from.z);
+  return inCell(g, cell);
+}
+
 /** Lime wash (刷白) round the foot of a street tree's trunk, up to about 1.3 m. */
 const WHITEWASH = '#e9e7df';
 function whitewash(r0: number, r1: number, height = 1.3): THREE.BufferGeometry {
-  return limb(r0 + 0.015, r1 + 0.015, V(0, 0, 0), V(0, height, 0), WHITEWASH);
+  return bark(r0 + 0.015, r1 + 0.015, V(0, 0, 0), V(0, height, 0), Leaf.Lime);
 }
 
-/** 香樟: a short trunk under a broad, dense, dark evergreen crown. */
+/**
+ * A crown of leaf cards (docs/art-style.html, step 4): n crossed squares of a leafy spray strewn
+ * through an ellipsoid round (cx, cy, cz). Their normals point out of the crown and a little up,
+ * so it is lit flat and bright like an old game's trees; the vertex colours darken the underside
+ * and the middle, the shade the leaves cast on each other. `hang`: the cards hang down from their
+ * point (willow strands).
+ */
+function cards(cx: number, cy: number, cz: number, rx: number, ry: number, n: number, rnd: () => number, size: [number, number], cell: LeafCell, hang = false): THREE.BufferGeometry {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [];
+  const [u0, v0, u1, v1] = cellUv(cell);
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3();
+  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+  const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+  for (let i = 0; i < n; i++) {
+    let x: number, y: number, z: number;
+    do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; z = rnd() * 2 - 1; } while (x * x + y * y + z * z > 1);
+    if (hang) y = Math.abs(y) * 0.6 + 0.2;
+    const px = cx + x * rx, py = cy + y * ry, pz = cz + z * rx;
+    const sz = size[0] + (size[1] - size[0]) * rnd();
+    if (hang) e.set((rnd() - 0.5) * 0.25, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.2);
+    else e.set((rnd() - 0.5) * 1.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9);
+    q.setFromEuler(e);
+    const out = new THREE.Vector3(x, y + 0.6, z).normalize();
+    const vs = corners.map(([a, b]) => v.set(a * sz, hang ? (b - 0.5) * sz * 1.9 : b * sz, 0).applyQuaternion(q).add(new THREE.Vector3(px, py, pz)).clone());
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      pos.push(vs[k].x, vs[k].y, vs[k].z);
+      nor.push(out.x, out.y, out.z);
+      uv.push(uvs[k][0], uvs[k][1]);
+      const sh = Math.min(0.9, Math.max(0.42, 0.45 + 0.45 * ((vs[k].y - (cy - ry)) / (2 * ry)) + 0.1 * Math.hypot(x, z)));
+      col.push(sh, sh, sh);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+
+/** 香樟: a short dark trunk under a broad, dense, dark evergreen crown. */
 function camphor(painted = false): THREE.BufferGeometry {
   const rnd = rng(11);
-  const greens = ['#3e5e2c', '#4a6b33', '#456630', '#52743a'];
   return mergeGeometries([
-    ...(painted ? [whitewash(0.22, 0.18)] : []),
-    limb(0.22, 0.15, V(0, 0, 0), V(0, 2.4, 0), '#4d4033'),
-    limb(0.12, 0.08, V(0, 2.1, 0), V(1.0, 3.4, 0.3), '#4d4033'),
-    limb(0.12, 0.08, V(0, 2.2, 0), V(-0.9, 3.5, -0.4), '#4d4033'),
-    blob(2.0, 0, 4.4, 0, 0.75, greens[0], rnd),
-    blob(1.5, 1.4, 3.9, 0.5, 0.8, greens[1], rnd),
-    blob(1.5, -1.3, 4.0, -0.6, 0.8, greens[2], rnd),
-    blob(1.3, 0.2, 3.8, -1.5, 0.8, greens[3], rnd),
-    blob(1.3, -0.3, 4.0, 1.5, 0.8, greens[1], rnd),
+    ...(painted ? [whitewash(0.22, 0.2)] : []),
+    bark(0.24, 0.15, V(0, 0, 0), V(0, 2.4, 0), Leaf.DarkBark),
+    bark(0.12, 0.07, V(0, 2.1, 0), V(1.0, 3.4, 0.3), Leaf.DarkBark, 5),
+    bark(0.12, 0.07, V(0, 2.2, 0), V(-0.9, 3.5, -0.4), Leaf.DarkBark, 5),
+    bark(0.11, 0.06, V(0, 2.2, 0), V(0.2, 3.5, -1.0), Leaf.DarkBark, 5),
+    // A dark core, so the light only comes through at the edges.
+    blob(1.15, 0, 4.3, 0, 0.7, '#3a5a2a', rnd),
+    cards(0, 4.4, 0, 2.9, 1.6, 40, rnd, [1.9, 2.7], Leaf.Camphor),
+    cards(0, 5.6, 0, 1.7, 0.9, 10, rnd, [1.8, 2.4], Leaf.Camphor),
   ]);
 }
 
-/** 悬铃木 (plane tree): a tall pale mottled trunk forking into a high, wide crown, as over 十全街. */
+/** 悬铃木 (plane tree): a tall mottled trunk forking into a high, wide, open crown, as over 十全街. */
 function plane(painted = false): THREE.BufferGeometry {
   const rnd = rng(23);
-  const bark = '#9d9480', fork = '#8a826e';
-  const greens = ['#5f7d3a', '#6a8841', '#587436', '#728f47'];
   const parts = [
     ...(painted ? [whitewash(0.26, 0.24, 1.4)] : []),
-    limb(0.26, 0.2, V(0, 0, 0), V(0, 3.4, 0), bark),
-    limb(0.17, 0.1, V(0, 3.2, 0), V(1.6, 5.6, 0.4), fork),
-    limb(0.17, 0.1, V(0, 3.2, 0), V(-1.5, 5.7, -0.5), fork),
-    limb(0.14, 0.08, V(0, 3.3, 0), V(0.3, 6.0, -1.6), fork),
+    bark(0.27, 0.2, V(0, 0, 0), V(0, 3.4, 0), Leaf.PlaneBark),
   ];
-  parts.push(
-    blob(2.2, 0, 6.6, 0, 0.6, greens[0], rnd),
-    blob(1.8, 1.9, 6.0, 0.6, 0.65, greens[1], rnd),
-    blob(1.8, -1.8, 6.1, -0.5, 0.65, greens[2], rnd),
-    blob(1.6, 0.4, 6.2, -1.9, 0.65, greens[3], rnd),
-    blob(1.6, -0.4, 6.0, 1.9, 0.65, greens[1], rnd),
-  );
+  const forks = [V(1.6, 5.6, 0.4), V(-1.5, 5.7, -0.5), V(0.3, 6.0, -1.6), V(-0.2, 5.8, 1.5)];
+  for (const end of forks) {
+    parts.push(bark(0.16, 0.08, V(0, 3.2, 0), end, Leaf.PlaneBark, 5));
+    parts.push(cards(end.x * 1.15, end.y + 0.4, end.z * 1.15, 1.9, 1.2, 12, rnd, [2.0, 2.8], Leaf.Plane));
+  }
+  parts.push(cards(0, 6.7, 0, 2.4, 1.3, 16, rnd, [2.2, 3.0], Leaf.Plane));
   return mergeGeometries(parts);
 }
 
 /**
- * Weeping willow (垂柳) for the canal banks: a short leaning trunk, a low
- * rounded head, and from it a fringe of long, pale strands hanging almost to
- * the ground, a little apart so the light gets between them.
+ * Weeping willow (垂柳) for the canal banks: a short leaning trunk, a low rounded head, and from it
+ * long strands hanging almost to the ground, a little apart so the light gets between them.
  */
 function willow(): THREE.BufferGeometry {
   const rnd = rng(23);
-  const bark = '#5a4a3a', greens = ['#8aa845', '#7f9f3f', '#95b250', '#76963a'];
-  const parts = [
-    limb(0.2, 0.13, V(0, 0, 0), V(0.35, 2.6, 0), bark),
-    limb(0.11, 0.06, V(0.35, 2.5, 0), V(1.1, 3.7, 0.3), bark),
-    limb(0.11, 0.06, V(0.35, 2.5, 0), V(-0.4, 3.8, -0.4), bark),
-    blob(1.5, 0.3, 4.1, 0, 0.42, greens[0], rnd),
-  ];
-  // The hanging strands: open skirts round the head, pleated in and out and ragged at the hem.
-  for (const [rTop, rBot, len, y, color] of [[1.45, 2.1, 3.1, 4.25, greens[1]], [1.0, 1.55, 2.5, 4.4, greens[3]]] as const) {
-    const n = 14;
-    const g = new THREE.CylinderGeometry(rTop, rBot, len, n, 2, true);
-    const pos = g.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const vy = pos.getY(i);
-      if (vy > len / 2 - 0.01) continue;
-      const ang = Math.atan2(pos.getZ(i), pos.getX(i));
-      const k = Math.round(((ang + Math.PI) / (Math.PI * 2)) * n) % 2 ? 0.82 : 1.08;
-      const lower = vy < -len / 2 + 0.01;
-      pos.setX(i, pos.getX(i) * k);
-      pos.setZ(i, pos.getZ(i) * k);
-      // Ragged by angle, so the two copies of the seam's vertices agree.
-      if (lower) pos.setY(i, vy + (Math.sin(ang * 5 + 1.3) * 0.5 + Math.sin(ang * 11) * 0.3 + 0.2) * 0.8);
-    }
-    g.translate(0.3, y - len / 2, 0);
-    parts.push(colored(g, color));
-  }
-  return mergeGeometries(parts);
+  return mergeGeometries([
+    bark(0.2, 0.13, V(0, 0, 0), V(0.35, 2.6, 0), Leaf.DarkBark),
+    bark(0.11, 0.06, V(0.35, 2.5, 0), V(1.1, 3.7, 0.3), Leaf.DarkBark, 5),
+    bark(0.11, 0.06, V(0.35, 2.5, 0), V(-0.4, 3.8, -0.4), Leaf.DarkBark, 5),
+    cards(0.3, 4.2, 0, 1.6, 0.5, 10, rnd, [1.5, 2.0], Leaf.Bamboo),
+    cards(0.3, 3.9, 0, 2.1, 1.0, 36, rnd, [1.2, 1.7], Leaf.Willow, true),
+  ]);
 }
 
 /** 桂花 (osmanthus): a small tree with a dense oval crown from low down. */
 function osmanthus(): THREE.BufferGeometry {
   const rnd = rng(37);
   return mergeGeometries([
-    limb(0.1, 0.07, V(0, 0, 0), V(0, 1.0, 0), '#4f4234'),
-    blob(1.2, 0, 2.0, 0, 1.05, '#3c5a2e', rnd),
-    blob(0.8, 0.6, 1.6, 0.3, 1, '#466633', rnd),
-    blob(0.8, -0.5, 1.7, -0.4, 1, '#41602f', rnd),
+    bark(0.1, 0.07, V(0, 0, 0), V(0, 1.1, 0), Leaf.DarkBark, 5),
+    blob(0.65, 0, 1.9, 0, 1.0, '#36552a', rnd),
+    cards(0, 1.95, 0, 1.15, 1.05, 18, rnd, [1.1, 1.5], Leaf.Dense),
   ]);
 }
 
 /** Garden pine (黑松, cloud-pruned): a leaning, twisting trunk carrying flat layered pads of needles. */
 function pine(): THREE.BufferGeometry {
   const rnd = rng(41);
-  const bark = '#4a3b2f', needles = ['#2f4a2c', '#34522f', '#2b4429'];
+  const needles = ['#2f4a2c', '#34522f', '#2b4429'];
   const pad = (r: number, x: number, y: number, z: number, c: string) => {
     const g = new THREE.CylinderGeometry(r, r * 0.8, r * 0.38, 6);
     const p = g.getAttribute('position');
@@ -164,11 +204,11 @@ function pine(): THREE.BufferGeometry {
     return colored(g, c);
   };
   return mergeGeometries([
-    limb(0.2, 0.15, V(0, 0, 0), V(0.5, 1.8, 0.1), bark),
-    limb(0.15, 0.11, V(0.5, 1.8, 0.1), V(-0.2, 3.4, 0), bark),
-    limb(0.12, 0.07, V(-0.2, 3.4, 0), V(0.3, 4.8, -0.2), bark),
-    limb(0.09, 0.05, V(0.5, 1.8, 0.1), V(1.9, 2.4, 0.4), bark),
-    limb(0.08, 0.05, V(-0.2, 3.0, 0), V(-1.6, 3.4, -0.4), bark),
+    bark(0.2, 0.15, V(0, 0, 0), V(0.5, 1.8, 0.1), Leaf.DarkBark, 6),
+    bark(0.15, 0.11, V(0.5, 1.8, 0.1), V(-0.2, 3.4, 0), Leaf.DarkBark, 6),
+    bark(0.12, 0.07, V(-0.2, 3.4, 0), V(0.3, 4.8, -0.2), Leaf.DarkBark, 5),
+    bark(0.09, 0.05, V(0.5, 1.8, 0.1), V(1.9, 2.4, 0.4), Leaf.DarkBark, 5),
+    bark(0.08, 0.05, V(-0.2, 3.0, 0), V(-1.6, 3.4, -0.4), Leaf.DarkBark, 5),
     pad(1.3, 1.9, 2.5, 0.4, needles[0]),
     pad(1.2, -1.5, 3.5, -0.4, needles[1]),
     pad(1.4, 0.1, 3.9, 0.2, needles[2]),
@@ -176,7 +216,7 @@ function pine(): THREE.BufferGeometry {
   ]);
 }
 
-/** A clump of bamboo: tall thin culms with leafy plumes near the top. */
+/** A clump of bamboo: tall thin culms with sprays of narrow leaves near the top. */
 function bamboo(): THREE.BufferGeometry {
   const rnd = rng(53);
   const parts: THREE.BufferGeometry[] = [];
@@ -185,11 +225,7 @@ function bamboo(): THREE.BufferGeometry {
     const x = Math.cos(a) * d, z = Math.sin(a) * d, h = 4.5 + rnd() * 2.5;
     const lean = (rnd() - 0.5) * 0.5;
     parts.push(limb(0.045, 0.03, V(x, 0, z), V(x + lean, h, z + lean * 0.5), i % 2 ? '#6f8f3c' : '#7c9a45'));
-    const plume = new THREE.ConeGeometry(0.55 + rnd() * 0.3, 2.4, 5);
-    const pp = plume.getAttribute('position');
-    for (let k = 0; k < pp.count; k++) pp.setY(k, -pp.getY(k));
-    plume.translate(x + lean, h - 0.9, z + lean * 0.5);
-    parts.push(colored(plume, ['#5f8a3a', '#6b9442', '#577f35'][i % 3]));
+    parts.push(cards(x + lean * 0.85, h - 1.0, z + lean * 0.45, 0.5, 1.0, 5, rnd, [0.9, 1.3], Leaf.Bamboo));
   }
   return mergeGeometries(parts);
 }
@@ -198,12 +234,10 @@ function bamboo(): THREE.BufferGeometry {
 function maple(): THREE.BufferGeometry {
   const rnd = rng(61);
   return mergeGeometries([
-    limb(0.11, 0.08, V(0, 0, 0), V(0.2, 1.4, 0), '#4b3a30'),
-    limb(0.07, 0.05, V(0.2, 1.3, 0), V(1.1, 2.1, 0.3), '#4b3a30'),
-    limb(0.07, 0.05, V(0.2, 1.3, 0), V(-0.8, 2.2, -0.3), '#4b3a30'),
-    blob(1.3, 0.1, 2.5, 0, 0.6, '#b2412a', rnd),
-    blob(0.9, 1.1, 2.2, 0.4, 0.65, '#c4552d', rnd),
-    blob(0.9, -0.9, 2.3, -0.4, 0.65, '#a13626', rnd),
+    bark(0.11, 0.08, V(0, 0, 0), V(0.2, 1.4, 0), Leaf.DarkBark, 5),
+    bark(0.07, 0.04, V(0.2, 1.3, 0), V(1.1, 2.1, 0.3), Leaf.DarkBark, 5),
+    bark(0.07, 0.04, V(0.2, 1.3, 0), V(-0.8, 2.2, -0.3), Leaf.DarkBark, 5),
+    cards(0.1, 2.4, 0, 1.6, 0.75, 20, rnd, [1.2, 1.6], Leaf.Maple),
   ]);
 }
 
@@ -211,10 +245,10 @@ function maple(): THREE.BufferGeometry {
 function ginkgo(): THREE.BufferGeometry {
   const rnd = rng(71);
   return mergeGeometries([
-    limb(0.2, 0.12, V(0, 0, 0), V(0, 4.5, 0), '#5d5040'),
-    blob(1.6, 0, 3.6, 0, 0.9, '#9aaa3e', rnd),
-    blob(1.3, 0, 5.2, 0, 0.9, '#a6b446', rnd),
-    blob(0.9, 0, 6.5, 0, 1, '#b0bd4f', rnd),
+    bark(0.2, 0.11, V(0, 0, 0), V(0, 4.8, 0), Leaf.DarkBark),
+    cards(0, 3.6, 0, 1.6, 1.0, 14, rnd, [1.5, 2.0], Leaf.Ginkgo),
+    cards(0, 5.1, 0, 1.25, 0.9, 10, rnd, [1.3, 1.8], Leaf.Ginkgo),
+    cards(0, 6.4, 0, 0.8, 0.7, 6, rnd, [1.1, 1.4], Leaf.Ginkgo),
   ]);
 }
 
@@ -222,9 +256,8 @@ function ginkgo(): THREE.BufferGeometry {
 function shrub(): THREE.BufferGeometry {
   const rnd = rng(83);
   return mergeGeometries([
-    blob(0.65, 0, 0.5, 0, 0.75, '#4a6b35', rnd),
-    blob(0.45, 0.45, 0.4, 0.2, 0.8, '#557a3c', rnd),
-    blob(0.45, -0.4, 0.42, -0.25, 0.8, '#43622f', rnd),
+    blob(0.5, 0, 0.45, 0, 0.75, '#2f4823', rnd),
+    cards(0, 0.5, 0, 0.65, 0.35, 10, rnd, [0.7, 1.0], Leaf.Dense),
   ]);
 }
 
@@ -232,9 +265,10 @@ function shrub(): THREE.BufferGeometry {
 function pot(): THREE.BufferGeometry {
   const rnd = rng(97);
   return mergeGeometries([
-    colored(new THREE.CylinderGeometry(0.3, 0.22, 0.5, 8).translate(0, 0.25, 0), '#2f4f7a'),
+    inCell(new THREE.CylinderGeometry(0.3, 0.22, 0.5, 8).translate(0, 0.25, 0), Leaf.Glaze),
     colored(new THREE.CylinderGeometry(0.33, 0.33, 0.06, 8).translate(0, 0.5, 0), '#e8e4da'),
-    blob(0.42, 0, 0.88, 0, 0.95, '#456b34', rnd),
+    blob(0.3, 0, 0.85, 0, 0.95, '#2f4823', rnd),
+    cards(0, 0.88, 0, 0.4, 0.32, 8, rnd, [0.55, 0.75], Leaf.Dense),
   ]);
 }
 
@@ -245,14 +279,12 @@ function pot(): THREE.BufferGeometry {
 function planter(): THREE.BufferGeometry {
   const rnd = rng(101);
   return mergeGeometries([
-    colored(new THREE.CylinderGeometry(0.66, 0.6, 0.82, 12).translate(0, 0.41, 0), '#b8322c'),
+    inCell(new THREE.CylinderGeometry(0.66, 0.6, 0.82, 12).translate(0, 0.41, 0), Leaf.Tub),
     colored(new THREE.CylinderGeometry(0.665, 0.66, 0.16, 12, 1, true).translate(0, 0.55, 0), '#e9e0cc'),
     colored(new THREE.CylinderGeometry(0.6, 0.6, 0.04, 12).translate(0, 0.8, 0), '#4d3c2c'),
-    limb(0.07, 0.05, V(0, 0.8, 0), V(0.05, 1.9, 0.02), '#5a4836'),
-    limb(0.04, 0.03, V(0.03, 1.6, 0), V(0.45, 2.2, 0.2), '#5a4836'),
-    blob(0.85, 0.05, 2.45, 0, 0.8, '#4b6e33', rnd),
-    blob(0.55, 0.5, 2.25, 0.25, 0.85, '#55793a', rnd),
-    blob(0.55, -0.45, 2.3, -0.2, 0.85, '#456a30', rnd),
+    bark(0.07, 0.05, V(0, 0.8, 0), V(0.05, 1.9, 0.02), Leaf.DarkBark, 5),
+    bark(0.04, 0.03, V(0.03, 1.6, 0), V(0.45, 2.2, 0.2), Leaf.DarkBark, 5),
+    cards(0.05, 2.4, 0, 0.9, 0.6, 16, rnd, [1.1, 1.5], Leaf.Camphor),
   ]);
 }
 
@@ -371,6 +403,26 @@ function instanced(
   return group;
 }
 
+/**
+ * The one material of the trees up close, the potted plants and the hedge fringes (greenBelts.ts):
+ * the foliage atlas, cut out by alpha test, both sides of every card lit by the normal it was
+ * given (pointing out of the crown), not flipped for the back face: crowns lit flat and even.
+ */
+let leafMat: THREE.MeshLambertMaterial | null = null;
+export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
+  if (leafMat) return leafMat;
+  // Lambert, no specular: seen from below, a card's normal faces away from the eye, and a standard
+  // material's highlight then blows up to a cream glare over the whole crown.
+  leafMat = new THREE.MeshLambertMaterial({
+    vertexColors: true, map: foliageAtlas(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
+  });
+  leafMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal );');
+  };
+  leafMat.customProgramCacheKey = () => 'foliage';
+  return leafMat;
+}
+
 /** Trees within this distance (m, from the edge of their tile) are drawn in full; beyond it, as stand-ins. */
 export const TREE_DETAIL_DISTANCE = 70;
 
@@ -383,6 +435,7 @@ export interface PropOptions {
   heightAt?: (x: number, y: number) => number;
   /** Lantern lamps ([x, y, angle] each, the angle of their cross-arm), from the planted belts. */
   lanterns?: number[];
+  anisotropy?: number;
 }
 
 export interface Props {
@@ -395,16 +448,17 @@ export interface Props {
 }
 
 /** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
-export function buildProps(world: WorldData, { keep = () => true, keepLamp = keep, heightAt = () => 0, lanterns = [] }: PropOptions = {}): Props {
+export function buildProps(world: WorldData, { keep = () => true, keepLamp = keep, heightAt = () => 0, lanterns = [], anisotropy = 1 }: PropOptions = {}): Props {
   const near = new THREE.Group();
   near.name = 'trees';
   const farGroup = new THREE.Group();
   farGroup.name = 'trees-far';
   const small = new THREE.Group();
   small.name = 'small-props';
+  // Stand-ins and lamps: flat colours.
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-  // Willow curtains and bamboo plumes are open cones, seen from inside and out.
   const doubleSided = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
+  const leaves = leafMaterial(anisotropy);
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const pos = new THREE.Vector3();
@@ -430,11 +484,12 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const xy = (i: number): [number, number] => [trees[i], trees[i + 1]];
   for (const [kind, starts] of byKind) {
     const shape = SHAPES[kind] ?? camphor;
-    const mat = kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material;
-    if (SMALL.has(kind)) small.add(instanced(starts, shape(), mat, placeTree, xy, SMALL_TILE, false));
+    if (SMALL.has(kind)) small.add(instanced(starts, shape(), leaves, placeTree, xy, SMALL_TILE, false));
     else {
-      near.add(instanced(starts, shape(), mat, placeTree, xy, TREE_TILE, true));
-      farGroup.add(instanced(starts, (COARSE[kind] ?? shape)(), mat, placeTree, xy, TREE_TILE, false));
+      near.add(instanced(starts, shape(), leaves, placeTree, xy, TREE_TILE, true));
+      // Willow curtains and bamboo plumes are open cones, seen from inside and out.
+      const coarse = COARSE[kind];
+      farGroup.add(instanced(starts, coarse ? coarse() : shape(), coarse ? (kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material) : leaves, placeTree, xy, TREE_TILE, false));
     }
     counts.push(`${starts.length} ${Object.keys(TreeKind)[kind]?.toLowerCase()}`);
   }

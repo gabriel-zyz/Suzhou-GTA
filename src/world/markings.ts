@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
+import { wornPaint } from './surfaceDetail';
 import { DECK_BASE, DECK_SKIN, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
@@ -99,7 +100,7 @@ function dashes(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: nu
   for (let s = t0 + off / 2; s + 0.5 < t1; s += on + off) band(paint, graph, e, s, Math.min(s + on, t1), offset - LINE / 2, offset + LINE / 2, y, COLOR.white);
 }
 
-export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain): THREE.Group {
+export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, anisotropy = 1): THREE.Group {
   const lines = new MeshBuilder(), deckLines = new MeshBuilder();
   const paint: Paint = { lines, deckLines, onDeck: null };
   const onDeck = (x: number, y: number) => terrain.flatDeckAt(x, y);
@@ -189,7 +190,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
 
   const group = new THREE.Group();
   group.name = 'markings';
-  const material = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+  const paintMaterial = () => wornPaint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }), anisotropy);
+  const material = cutByWater(paintMaterial());
   const lineTriangles = lines.triangleCount + deckLines.triangleCount;
   const mesh = new THREE.Mesh(lines.build(), material);
   mesh.name = 'road-lines';
@@ -198,7 +200,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   group.add(mesh);
   // Up on the decks, over the water, nothing is cut away.
   if (deckLines.triangleCount) {
-    const onDecks = new THREE.Mesh(deckLines.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
+    const onDecks = new THREE.Mesh(deckLines.build(), paintMaterial());
     onDecks.name = 'deck-lines';
     onDecks.receiveShadow = true;
     onDecks.matrixAutoUpdate = false;

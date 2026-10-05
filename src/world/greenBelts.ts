@@ -1,9 +1,12 @@
 import * as THREE from 'three';
-import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 import { BUS_STOP_STRIDE, TreeKind, type WorldData } from './types';
+import { Leaf, cellUv } from './foliageAtlas';
+import { PAVEMENT_TOP } from './surfaceLevels';
+import { leafMaterial } from './props';
 
 // The planted belts (机非分隔带) of the three-panel main roads (三块板, 人民路):
 // a kerbed strip between the motor lanes and the non-motor lane, with a
@@ -15,7 +18,7 @@ import { BUS_STOP_STRIDE, TreeKind, type WorldData } from './types';
 // The planted beds beside the 乐桥 cutting (WorldData.plantedBeds) are kerbed
 // and hedged the same way, with lawn behind the hedge.
 
-const TOP = 0.27;
+const TOP = PAVEMENT_TOP;
 const KERB = 0.2;
 const HEDGE = 0.78;
 const RED_SHRUB = 0.5;
@@ -34,6 +37,9 @@ const BED_HEDGE = 1.5;
 /** The lawn behind it lies a little below the kerbs. */
 const LAWN_TOP = TOP - 0.06;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
+const HEDGE_BAY = FACADE_LAYOUT[Facade.Hedge].bay;
+/** Height of the leafy fringe standing up from a hedge's clipped top. */
+const FRINGE = 0.34;
 const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
 const UP = new THREE.Vector3(0, 1, 0);
 const tint = new THREE.Color(), tint2 = new THREE.Color();
@@ -88,6 +94,8 @@ function inQuad(x: number, y: number, a: number[], b: number[], c: number[], d: 
 
 export class GreenBelts {
   private readonly runs: Run[] = [];
+  /** Fringe cards along the hedge tops, written by addTo: [x0, y0, x1, y1, top, red, shade] each. */
+  private readonly fringe: number[] = [];
   private readonly beds: BedPiece[] = [];
   private readonly bedGrid = new Map<string, number[]>();
 
@@ -343,14 +351,24 @@ export class GreenBelts {
       const jitter = h - Math.floor(h);
       const t = top + (jitter - 0.5) * (red ? 0.1 : 0.2);
       const shade = 0.88 + jitter * 0.22;
-      const sc = tint.copy(side).multiplyScalar(shade), cc = tint2.copy(cap).multiplyScalar(shade);
+      const sc = tint.copy(side).multiplyScalar(shade * HEDGE_GAIN), cc = tint2.copy(cap).multiplyScalar(shade * HEDGE_GAIN);
       const a0 = lerp(hi0, hi1, f0), a1 = lerp(hi0, hi1, f1), c0 = lerp(ho0, ho1, f0), c1 = lerp(ho0, ho1, f1);
-      b.quad(v3(a0[0], a0[1], TOP), v3(a1[0], a1[1], TOP), v3(a1[0], a1[1], t), v3(a0[0], a0[1], t), sc, toInner);
-      b.quad(v3(c0[0], c0[1], TOP), v3(c1[0], c1[1], TOP), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), sc, toOuter);
-      b.quad(v3(a0[0], a0[1], t), v3(a1[0], a1[1], t), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), cc, UP);
+      // Leaves textured along the hedge (u in metres from a point fixed in the map, v the height).
+      const ua = ((a0[0] * 0.37 + a0[1] * 0.61) % 13) / HEDGE_BAY, ub = ua + (len / blocks) / HEDGE_BAY;
+      const leaves = (y0: number, y1: number): Surface => ({ kind: Facade.Hedge, seed: k, uv: [[ua, y0], [ub, y0], [ub, y1], [ua, y1]] });
+      const bw = Math.hypot(c0[0] - a0[0], c0[1] - a0[1]);
+      b.quad(v3(a0[0], a0[1], TOP), v3(a1[0], a1[1], TOP), v3(a1[0], a1[1], t), v3(a0[0], a0[1], t), sc, toInner, leaves(TOP, t));
+      b.quad(v3(c0[0], c0[1], TOP), v3(c1[0], c1[1], TOP), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), sc, toOuter, leaves(TOP, t));
+      b.quad(v3(a0[0], a0[1], t), v3(a1[0], a1[1], t), v3(c1[0], c1[1], t), v3(c0[0], c0[1], t), cc, UP,
+        { kind: Facade.Hedge, seed: k, uv: [[ua, 0.1], [ub, 0.1], [ub, 0.1 + bw], [ua, 0.1 + bw]] });
       // The step up or down to the next block.
       for (const [p, q, f, dir] of [[a0, c0, f0, -1], [a1, c1, f1, 1]] as const) {
-        if (f > 0 && f < 1) b.quad(v3(p[0], p[1], TOP), v3(q[0], q[1], TOP), v3(q[0], q[1], t), v3(p[0], p[1], t), sc, along.clone().multiplyScalar(dir));
+        if (f > 0 && f < 1) b.quad(v3(p[0], p[1], TOP), v3(q[0], q[1], TOP), v3(q[0], q[1], t), v3(p[0], p[1], t), sc, along.clone().multiplyScalar(dir), { kind: Facade.Hedge, seed: k, uv: [[0, TOP], [bw / HEDGE_BAY, TOP], [bw / HEDGE_BAY, t], [0, t]] });
+      }
+      // Fringe: shoots standing up from the clipped top, along its edges and its middle.
+      for (const fx of [0.04, 0.27, 0.5, 0.73, 0.96]) {
+        const p = lerp(a0, c0, fx), q = lerp(a1, c1, fx);
+        this.fringe.push(p[0], p[1], q[0], q[1], t, red ? 1 : 0, shade);
       }
     }
     // Ends of the run: the kerb's end face and the hedge's.
@@ -377,6 +395,51 @@ export class GreenBelts {
       const dir = v3((p.k1[0] - p.k0[0]) * sgn, (p.k1[1] - p.k0[1]) * sgn).normalize();
       b.quad(v3(h[0], h[1], 0.05), v3(f[0], f[1], 0.05), v3(f[0], f[1], LAWN_TOP), v3(h[0], h[1], LAWN_TOP), TINT.face, dir);
     }
+  }
+
+  /**
+   * The hedges' fringes (docs/art-style.html, step 4): upright leaf cards along their tops, in the
+   * tree material, in 100 m chunks to be drawn only nearby. Call after addTo.
+   */
+  fringes(): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'hedge-fringes';
+    const chunks = new Map<string, { pos: number[]; nor: number[]; col: number[]; uv: number[] }>();
+    const F = this.fringe;
+    for (let i = 0; i + 6 < F.length; i += 7) {
+      const [x0, y0, x1, y1, top, red, shade] = F.slice(i, i + 7);
+      const key = `${Math.floor(x0 / 100)},${Math.floor(y0 / 100)}`;
+      if (!chunks.has(key)) chunks.set(key, { pos: [], nor: [], col: [], uv: [] });
+      const c = chunks.get(key)!;
+      const len = Math.hypot(x1 - x0, y1 - y0), span = Math.min(0.95, len / HEDGE_BAY);
+      // A stretch of the fringe strip starting somewhere along it; green half on top, red below.
+      const h = Math.abs(Math.sin(x0 * 12.9898 + y0 * 78.233) * 43758.5453) % 1;
+      const [u0, v0, u1, v1] = cellUv(Leaf.Fringe, h * (1 - span), red ? 0 : 0.5, h * (1 - span) + span, red ? 0.5 : 1);
+      const lo = top - 0.1, hi = top + FRINGE - 0.1;
+      const corners = [[x0, lo, y0, u0, v0], [x1, lo, y1, u1, v0], [x1, hi, y1, u1, v1], [x0, hi, y0, u0, v1]];
+      const k = Math.min(1, shade);
+      for (const j of [0, 1, 2, 0, 2, 3]) {
+        const [x, y, n, u, v] = corners[j];
+        c.pos.push(x, y, -n);
+        c.nor.push(0, 1, 0);
+        c.col.push(k, k, k);
+        c.uv.push(u, v);
+      }
+    }
+    const material = leafMaterial();
+    for (const c of chunks.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(c.nor, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(c.col, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(c.uv, 2));
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, material);
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      group.add(mesh);
+    }
+    return group;
   }
 
   /** Both long sides of every run as solid walls (x0, y0, x1, y1, top) for the collider. */

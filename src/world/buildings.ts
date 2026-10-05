@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
 import { WATER_LEVEL } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1055,6 +1055,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
   const uniforms = {
     uFacadeMap: { value: atlas },
     uFacadeLayout: { value: facadeLayoutUniform() },
+    uFacadeBay: { value: facadeBayUniform() },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -1067,9 +1068,15 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         `#include <common>
         uniform sampler2D uFacadeMap;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
+        uniform float uFacadeBay[${FACADE_KINDS}];
         varying vec2 vFacade;
         varying vec2 vFUV;
-        float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }`,
+        float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        float facadeNoise(vec2 p, float seed) {
+          vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(facadeHash(vec3(i, seed)), facadeHash(vec3(i + vec2(1.0, 0.0), seed)), u.x),
+                     mix(facadeHash(vec3(i + vec2(0.0, 1.0), seed)), facadeHash(vec3(i + vec2(1.0, 1.0), seed)), u.x), u.y);
+        }`,
       )
       .replace(
         '#include <color_fragment>',
@@ -1089,6 +1096,34 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           vec2 cont = vec2(vFUV.x, fy / L.y);
           vec4 facadeTex = textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
           diffuseColor.rgb *= facadeTex.rgb;
+          // Weathering over the whole wall, so the repeated bays and storeys don't all look alike
+          // (docs/art-style.html, step 3): rain streaks running down from the top, broad dirty
+          // patches, and the foot of the wall darkened by damp and splashes. Walls only, not the
+          // roofs and the paving that share the atlas.
+          bool paving = facadeKind == ${Facade.Roof} || facadeKind == ${Facade.Stone} || facadeKind == ${Facade.Paving}
+            || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
+            || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite};
+          if (!paving) {
+            float xm = vFUV.x * uFacadeBay[facadeKind];
+            float seed = vFacade.y;
+            // Streaks 25 cm apart, ten times longer than wide; faded out where they would shimmer.
+            vec2 sp = vec2(xm * 4.0, fy * 0.4);
+            float fade = 1.0 - smoothstep(0.25, 0.9, fwidth(sp.x));
+            float streak = smoothstep(0.5, 0.9, facadeNoise(sp, seed)) * (0.4 + 0.6 * facadeNoise(vec2(xm * 0.3, 0.0), seed + 7.0));
+            float patches = facadeNoise(vec2(xm, fy) * 0.22, seed + 3.0) + 0.5 * facadeNoise(vec2(xm, fy) * 0.6, seed + 5.0);
+            // Whitewash and plain walls show damp the most; shopfronts and glass less.
+            bool plain = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.TempleSide}
+              || facadeKind == ${Facade.BrickSide} || facadeKind == ${Facade.TradTimber} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.Xincun};
+            // The damp creeps up unevenly over the brick plinth: 0.4-1.4 m more on whitewash, along the wall.
+            float footH = plain ? 0.4 + facadeNoise(vec2(xm * 0.8, 0.0), seed + 11.0) : 0.7;
+            vec3 foot = plain
+              ? mix(vec3(0.6, 0.65, 0.6), vec3(1.0), smoothstep(0.45, 0.55 + footH, fy))
+              : mix(vec3(0.86), vec3(1.0), smoothstep(0.0, footH, fy));
+            // Mould in the rain streaks and patches is a green-grey, not a plain shadow.
+            vec3 mould = vec3(0.7, 0.75, 0.71);
+            float dirt = 0.9 * streak * fade + 0.3 * smoothstep(0.75, 1.3, patches);
+            diffuseColor.rgb *= foot * mix(vec3(1.0), mould, dirt) * (0.94 + 0.08 * (patches / 1.5));
+          }
         }`,
       );
   };

@@ -3,7 +3,7 @@ import type { Input } from '../player/input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import type { Fleet, Vehicle } from './fleet';
-import { VehicleType } from './models';
+import { BIKE, VehicleType, isCycle } from './models';
 
 interface Handling {
   maxSpeed: number; // m/s
@@ -20,6 +20,9 @@ interface Handling {
   /** Camera target height and default distance while driving. */
   cameraHeight: number;
   cameraDistance: number;
+  /** Coasting: rolling resistance (m/s²) and air drag (per m/s, squared). */
+  roll?: number;
+  drag?: number;
 }
 
 export const HANDLING: Record<VehicleType, Handling> = {
@@ -34,6 +37,12 @@ export const HANDLING: Record<VehicleType, Handling> = {
   [VehicleType.Bus]: {
     maxSpeed: 17, accel: 3.2, brake: 9, maxReverse: 4, maxSteer: 0.55, steerFalloff: 8, wheelbase: 6.2,
     circles: [-4.75, -1.6, 1.6, 4.75], radius: 1.3, cameraHeight: 3, cameraDistance: 15,
+  },
+  // A shared bike under leg power: slow to get going, about 23 km/h flat out, and it freewheels a
+  // long way. Backwards it's only pushed, at a shuffle.
+  [VehicleType.Bike]: {
+    maxSpeed: 6.5, accel: 1.7, brake: 4.5, maxReverse: 0.8, maxSteer: 0.75, steerFalloff: 6, wheelbase: 1.07,
+    circles: [-0.45, 0.45], radius: 0.3, cameraHeight: 1.5, cameraDistance: 4.6, roll: 0.15, drag: 0.006,
   },
 };
 
@@ -63,6 +72,8 @@ export class Driver {
   speed = 0;
   private steer = 0;
   lean = 0;
+  /** Crank angle of a pedalled bike (rad, see pedalPose). */
+  crank = 0;
   /** How hard the body is being shaken (0..1), driving through hedges. */
   private shake = 0;
   readonly handling: Handling;
@@ -93,7 +104,7 @@ export class Driver {
       this.speed -= this.speed > 0.5 ? h.brake * dt : h.accel * 0.6 * dt;
       this.speed = Math.max(this.speed, -h.maxReverse);
     } else {
-      const drag = (1.2 + 0.02 * this.speed * this.speed) * dt;
+      const drag = ((h.roll ?? 1.2) + (h.drag ?? 0.02) * this.speed * this.speed) * dt;
       this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
     }
     if (handbrake) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), 9 * dt);
@@ -171,9 +182,15 @@ export class Driver {
     this.shake += ((rough > 0 ? Math.min(1, Math.abs(this.speed) / 8) : 0) - this.shake) * Math.min(1, dt * 10);
 
     // Scooters lean into turns.
-    const targetLean = v.type === VehicleType.Ebike ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
+    const targetLean = isCycle(v.type) ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, dt * 6);
     const jolt = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
     this.fleet.sync(v, this.lean + jolt * 0.07, Math.abs(jolt) * 0.08);
+    // The cranks follow the back wheel while pedalling (freewheeling, they stop).
+    if (v.type === VehicleType.Bike) {
+      if (throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
+      const cranks = v.object?.getObjectByName('cranks');
+      if (cranks) cranks.rotation.x = -this.crank;
+    }
   }
 }

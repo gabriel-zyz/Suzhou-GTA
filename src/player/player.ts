@@ -114,12 +114,12 @@ export class Player {
     this.syncObject();
   }
 
-  /** Sits the player on a scooter: parents the model to it in a riding pose. */
-  mount(parent: THREE.Object3D, seatZ: number): void {
+  /** Sits the player on a scooter or a bike (feet origin at seatY, seatZ): parents the model to it in a riding pose. */
+  mount(parent: THREE.Object3D, seatZ: number, seatY = -0.08, pose: Pose = RIDING): void {
     parent.add(this.object);
-    this.object.position.set(0, -0.08, seatZ);
+    this.object.position.set(0, seatY, seatZ);
     this.object.rotation.set(0, 0, 0);
-    Object.assign(this.pose, RIDING);
+    if (pose !== this.pose) Object.assign(this.pose, pose);
   }
 
   /** Puts the player back on foot at a map-space point, on the level of height z. */

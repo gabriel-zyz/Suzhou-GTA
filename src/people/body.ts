@@ -32,8 +32,10 @@ export interface Detail {
   /** Elbow and knee balls, ears, separate soles: only up close. */
   fine: boolean;
 }
-export const NEAR: Detail = { torso: 18, head: [20, 14], limb: 10, fine: true };
-export const FAR: Detail = { torso: 8, head: [9, 6], limb: 5, fine: false };
+// Low-poly on purpose (docs/art-style.html): a ten-sided body and a twelve-sided head, the
+// folds, muscles and faces painted on. Far away even fewer.
+export const NEAR: Detail = { torso: 10, head: [12, 8], limb: 8, fine: true };
+export const FAR: Detail = { torso: 7, head: [8, 5], limb: 5, fine: false };
 
 const TAU = Math.PI * 2;
 const R = BODY.head;
@@ -119,18 +121,60 @@ export function torsoGeometry(kind: TorsoKind, d: Detail): THREE.BufferGeometry 
   return g;
 }
 
-/** The head (a slightly long ellipsoid, face at texture u = 0.25), with ears up close. */
+/** Where a point on the head falls on the face texture (the head sphere's own mapping). */
+function headUv(x: number, y: number, z: number): [number, number] {
+  const X = x / HS[0], Y = y / HS[1], Z = z / HS[2];
+  const len = Math.hypot(X, Y, Z) || 1;
+  let u = Math.atan2(Z, -X) / TAU;
+  if (u < 0) u += 1;
+  return [u, 1 - Math.acos(THREE.MathUtils.clamp(Y / len, -1, 1)) / Math.PI];
+}
+
+/** The front of the head surface at height y (on the centre line). */
+const faceZ = (y: number) => R * HS[2] * Math.sqrt(Math.max(0, 1 - (y / (R * HS[1])) ** 2));
+
+/** A wedge of a nose, its sides showing the nose painted on the face. */
+function noseGeometry(): THREE.BufferGeometry {
+  const top = [0, R * 0.16, faceZ(R * 0.16) - 0.002];
+  const tip = [0, -R * 0.2, faceZ(-R * 0.2) + R * 0.19];
+  const yb = -R * 0.3, zb = faceZ(yb) - 0.002;
+  const left = [R * 0.15, yb, zb], right = [-R * 0.15, yb, zb];
+  const tris = [top, left, tip, top, tip, right, left, right, tip];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(tris.flatMap(([x, y, z]) => headUv(x, y, z)), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The head: a twelve-sided ellipsoid (face at texture u = 0.25), the jaw narrowed and the chin
+ * brought forward; up close a nose and flat ears.
+ */
 export function headGeometry(d: Detail): THREE.BufferGeometry {
   const head = sphere(R, d.head[0], d.head[1]).scale(HS[0], HS[1], HS[2]);
+  const p = head.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), ny = y / (R * HS[1]);
+    if (ny < -0.1) {
+      const k = Math.min(1, (-0.1 - ny) / 0.8);
+      p.setX(i, x * (1 - 0.2 * k));
+      p.setZ(i, z * (z > 0 ? 1 - 0.04 * k : 1 - 0.18 * k));
+    }
+    // The face a little flatter than the back of the head, the cheekbones a little out.
+    if (z > 0) p.setZ(i, p.getZ(i) * 0.95);
+    if (z > 0 && Math.abs(ny + 0.1) < 0.3) p.setX(i, p.getX(i) * 1.03);
+  }
+  head.computeVertexNormals();
   if (!d.fine) return head;
   const ear = (s: number) => {
-    const g = sphere(1, 8, 6).scale(R * 0.13, R * 0.25, R * 0.1).translate(s * R * HS[0] * 0.97, -R * 0.06, -R * 0.04);
-    // Cheek-coloured: a spot on the face texture that is always skin.
+    const g = box(R * 0.1, R * 0.42, R * 0.26).rotateY(s * 0.25).translate(s * R * HS[0] * 0.93, -R * 0.06, -R * 0.06);
+    // Skin from the side of the head at ear height.
     const uv = g.getAttribute('uv');
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.33, 0.38);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.49, 0.41);
     return g;
   };
-  return merge([head, ear(-1), ear(1)]);
+  return merge([head, noseGeometry(), ear(-1), ear(1)]);
 }
 
 export const neckGeometry = (d: Detail) => {
@@ -145,7 +189,23 @@ export const shortSleeveGeometry = (d: Detail) => limb(BODY.upLen * 0.6, A * 1.3
 export const wideSleeveGeometry = (d: Detail) => limb(BODY.foLen * 1.05, A * 1.3, A * 2.3, d.limb, true);
 export const elbowGeometry = (d: Detail) => sphere(A * 0.84, d.limb, Math.max(4, d.limb >> 1));
 export const shoulderGeometry = (d: Detail) => sphere(A * 1.02, d.limb, Math.max(4, d.limb >> 1));
-export const handGeometry = (d: Detail) => sphere(1, d.fine ? 10 : 6, d.fine ? 8 : 4).scale(0.03, 0.047, 0.022).translate(0, -0.042, 0);
+/** A mitten of a hand, a little big (the San Andreas look): palm towards the thigh, the thumb in front. */
+export function handGeometry(d: Detail): THREE.BufferGeometry {
+  const L = 0.15;
+  const palm = box(0.034, L, 0.068).translate(0, -L / 2, 0);
+  if (!d.fine) return palm;
+  const g = new THREE.BoxGeometry(0.034, L, 0.068, 1, 2, 1).translate(0, -L / 2, 0);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    // Fingers taper and curl in a little.
+    if (y < -L * 0.75) { p.setX(i, p.getX(i) * 0.75); p.setZ(i, p.getZ(i) * 0.8 - 0.004); }
+    else if (y < -L * 0.25) p.setZ(i, p.getZ(i) * 0.97);
+  }
+  g.computeVertexNormals();
+  const thumb = box(0.022, 0.062, 0.024).rotateX(-0.45).translate(0, -0.045, 0.036);
+  return merge([g, thumb]);
+}
 export const thighGeometry = (d: Detail, wide: boolean) => limb(THIGH, L * (wide ? 1.28 : 1), L * 0.74 * (wide ? 1.36 : 1), d.limb);
 export const shinGeometry = (d: Detail, wide: boolean) => limb(SHIN, L * 0.72 * (wide ? 1.4 : 1), L * 0.5 * (wide ? 1.7 : 1), d.limb);
 export const kneeGeometry = (d: Detail, wide: boolean) => sphere(L * 0.74 * (wide ? 1.38 : 1), d.limb, Math.max(4, d.limb >> 1));
@@ -160,12 +220,25 @@ export function skirtGeometry(kind: SkirtKind, d: Detail): THREE.BufferGeometry 
 }
 
 export type ShoeKind = 'sneaker' | 'leather' | 'cloth' | 'heel' | 'sandal' | 'boot';
+/** A low-poly shoe: a box, the toe narrowed and brought down. */
+function shoeBox(w: number, h: number, l: number, y: number, z: number, toe = 0.022): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, l, 1, 1, 2);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const vz = p.getZ(i), vy = p.getY(i);
+    if (vz > l * 0.4) { p.setX(i, p.getX(i) * 0.8); if (vy > 0) p.setY(i, vy - toe); }
+    if (vz < -l * 0.4) p.setX(i, p.getX(i) * 0.9);
+  }
+  g.computeVertexNormals();
+  return g.translate(0, y, z);
+}
+
 export function shoeGeometry(kind: ShoeKind, d: Detail): THREE.BufferGeometry {
   if (!d.fine) return box(0.09, 0.07, 0.23).translate(0, -0.035, 0.04);
   switch (kind) {
-    case 'sneaker': return sphere(1, 12, 8).scale(0.052, 0.045, 0.125).translate(0, -0.028, 0.04);
-    case 'leather': return merge([sphere(1, 12, 8).scale(0.047, 0.036, 0.13).translate(0, -0.036, 0.045), box(0.085, 0.012, 0.25).translate(0, -0.066, 0.045)]);
-    case 'cloth': return sphere(1, 12, 8).scale(0.044, 0.034, 0.115).translate(0, -0.04, 0.04);
+    case 'sneaker': return shoeBox(0.094, 0.07, 0.245, -0.03, 0.042, 0.026);
+    case 'leather': return merge([shoeBox(0.088, 0.058, 0.25, -0.034, 0.045, 0.024), box(0.088, 0.012, 0.255).translate(0, -0.066, 0.045)]);
+    case 'cloth': return shoeBox(0.084, 0.052, 0.23, -0.036, 0.04, 0.02);
     case 'heel': return merge([sphere(1, 12, 8).scale(0.04, 0.03, 0.11).translate(0, -0.03, 0.05), new THREE.CylinderGeometry(0.012, 0.007, 0.055, 6).translate(0, -0.045, -0.035)]);
     case 'sandal': return merge([box(0.085, 0.016, 0.235).translate(0, -0.062, 0.04), box(0.082, 0.02, 0.035).translate(0, -0.048, 0.085), box(0.082, 0.02, 0.03).translate(0, -0.048, -0.02)]);
     case 'boot': return merge([new THREE.CylinderGeometry(0.048, 0.05, 0.13, 10).translate(0, 0.0, 0), sphere(1, 12, 8).scale(0.05, 0.042, 0.125).translate(0, -0.03, 0.04)]);
@@ -180,10 +253,25 @@ export function soleGeometry(kind: ShoeKind): THREE.BufferGeometry | null {
 
 // ---------- hair ----------
 
-export type HairKind = 'short' | 'sidepart' | 'undercut' | 'buzz' | 'slick' | 'perm' | 'bun' | 'ponytail' | 'pigtails' | 'long' | 'bob' | 'bald' | 'none';
-export const HAIR_KINDS: HairKind[] = ['short', 'sidepart', 'undercut', 'buzz', 'slick', 'perm', 'bun', 'ponytail', 'pigtails', 'long', 'bob', 'bald'];
+export type HairKind = 'crew' | 'short' | 'sidepart' | 'undercut' | 'buzz' | 'slick' | 'perm' | 'bun' | 'ponytail' | 'pigtails' | 'long' | 'bob' | 'bald' | 'none';
+export const HAIR_KINDS: HairKind[] = ['crew', 'short', 'sidepart', 'undercut', 'buzz', 'slick', 'perm', 'bun', 'ponytail', 'pigtails', 'long', 'bob', 'bald'];
 
+/** Hair a shade lighter on top and darker underneath and at the nape (baked into vertex colours). */
 export function hairGeometry(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
+  const g = hairShape(kind, d);
+  if (!g) return null;
+  const n = g.getAttribute('normal'), pos = g.getAttribute('position');
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const up = THREE.MathUtils.smoothstep(n.getY(i), -0.4, 0.9), front = Math.max(0, n.getZ(i)) * 0.08;
+    const k = 0.62 + 0.5 * up + front - (pos.getY(i) < -R * 0.2 ? 0.1 : 0);
+    col.set([k, k, k], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+function hairShape(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
   const seg = d.head[0], rows = (len: number) => Math.max(3, Math.round((d.head[1] * len) / Math.PI) + 1);
   const cap = (len: number, tilt: number, k: number, y = 0) =>
     new THREE.SphereGeometry(R * k, seg, rows(len), 0, TAU, 0, len).scale(HS[0], HS[1], HS[2]).rotateX(tilt).translate(0, y, 0);
@@ -191,6 +279,9 @@ export function hairGeometry(kind: HairKind, d: Detail): THREE.BufferGeometry | 
     new THREE.SphereGeometry(r, Math.max(6, seg >> 1), Math.max(4, d.head[1] >> 1)).scale(sx, sy, sz).translate(x, y, z);
   const P = Math.PI;
   switch (kind) {
+    // 板寸: short at the back and sides, a little standing up on top and at the front.
+    // The cap stops at the painted hairline; the clipped sides are painted on the scalp.
+    case 'crew': return merge([cap(0.4 * P, -0.5, 1.03), blob(R * 0.62, 0, R * 0.92, R * 0.05, 1.4, 0.5, 1.0)]);
     case 'short': return cap(0.56 * P, -0.42, 1.07);
     case 'sidepart': return merge([cap(0.56 * P, -0.45, 1.07), blob(R * 0.45, R * 0.3, R * 0.8, R * 0.48, 1.4, 0.45, 0.9)]);
     case 'undercut': return merge([cap(0.36 * P, -0.32, 1.1, R * 0.05), blob(R * 0.42, 0, R * 0.95, R * 0.42, 1.35, 0.5, 1)]);
@@ -298,13 +389,13 @@ export type Frame = 'rHand' | 'lHand' | 'spine' | 'hips' | 'head';
 export type PropKind =
   | 'phone' | 'fan' | 'umbrella' | 'basket' | 'briefcase' | 'handbag' | 'shopping' | 'cane' | 'coffee' | 'tea' | 'tanghulu'
   | 'flowers' | 'broom' | 'parcel' | 'rod' | 'foldfan' | 'flag' | 'birdcage' | 'clutch' | 'ball' | 'beer' | 'melon'
-  | 'glasses' | 'sunglasses' | 'backpack' | 'tote' | 'satchel' | 'chain' | 'camera' | 'guitar' | 'takeout';
+  | 'glasses' | 'sunglasses' | 'aviators' | 'backpack' | 'tote' | 'satchel' | 'chain' | 'camera' | 'guitar' | 'takeout';
 
 export const PROP_FRAME: Record<PropKind, Frame> = {
   phone: 'rHand', fan: 'rHand', umbrella: 'spine', basket: 'lHand', briefcase: 'rHand', handbag: 'rHand', shopping: 'rHand',
   cane: 'rHand', coffee: 'rHand', tea: 'rHand', tanghulu: 'rHand', flowers: 'lHand', broom: 'hips', parcel: 'spine', rod: 'spine',
   foldfan: 'rHand', flag: 'rHand', birdcage: 'rHand', clutch: 'rHand', ball: 'lHand', beer: 'rHand', melon: 'spine',
-  glasses: 'head', sunglasses: 'head', backpack: 'spine', tote: 'spine', satchel: 'spine', chain: 'spine', camera: 'spine', guitar: 'spine',
+  glasses: 'head', sunglasses: 'head', aviators: 'head', backpack: 'spine', tote: 'spine', satchel: 'spine', chain: 'spine', camera: 'spine', guitar: 'spine',
   takeout: 'rHand',
 };
 /** Small things left out of the distant figures. */
@@ -463,6 +554,40 @@ export function propGeometry(kind: PropKind, d: Detail): THREE.BufferGeometry {
       }
       parts.push(box(R * 0.22, R * 0.035, R * 0.03).translate(0, R * 0.08, hz));
       return paint(merge(parts), '#141518');
+    }
+    // 飞行员墨镜: thin gold frame with a brow bar, orange-red mirrored teardrop lenses.
+    case 'aviators': {
+      const hz = R * HS[2] * 0.95 + 0.013, hx = R * HS[0];
+      const shape = new THREE.Shape();
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * TAU, sy = Math.sin(a);
+        // Flat along the top, deep and round at the bottom, the outer lower corner fuller.
+        const x = Math.cos(a) * (1 + (sy < 0 ? 0.08 * Math.cos(a) : 0)), y = sy > 0 ? sy * 0.62 : sy * 1.02;
+        if (i) shape.lineTo(x, y); else shape.moveTo(x, y);
+      }
+      const lens = (s: number, k: number) => new THREE.ShapeGeometry(shape, 1).scale(s * R * 0.27 * k, R * 0.23 * k, 1);
+      const parts: THREE.BufferGeometry[] = [];
+      const top = new THREE.Color('#b8321f'), bottom = new THREE.Color('#f39a35');
+      for (const s of [-1, 1]) {
+        const place = (g: THREE.BufferGeometry, dz: number) => g.rotateY(s * 0.2).translate(s * R * 0.31, R * 0.03, hz + dz);
+        // The mirror: red at the top fading to orange, a pale glint across the upper half.
+        const glass = lens(s, 1);
+        const pos = glass.getAttribute('position'), col = new Float32Array(pos.count * 3), c = new THREE.Color();
+        for (let i = 0; i < pos.count; i++) {
+          const t = THREE.MathUtils.clamp(0.5 - pos.getY(i) / (R * 0.46), 0, 1);
+          c.copy(top).lerp(bottom, t);
+          if (Math.abs(pos.getY(i) - R * 0.06 + pos.getX(i) * s * 0.3) < R * 0.03) c.lerp(new THREE.Color('#ffe2c0'), 0.45);
+          col.set([c.r, c.g, c.b], i * 3);
+        }
+        glass.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        parts.push(place(glass, 0.0015));
+        parts.push(paint(place(lens(s, 1.1), 0), '#c9a24f'));
+        // The arms run from the outer edge of each lens back over the ear.
+        parts.push(paint(rod(v(s * R * 0.6, R * 0.1, hz - 0.006), v(s * hx * 0.98, R * 0.06, -R * 0.1), 0.0016, 0.0016, 4), '#b8913f'));
+      }
+      parts.push(paint(box(R * 0.42, R * 0.022, R * 0.02).translate(0, R * 0.155, hz + 0.004), '#c9a24f'));
+      parts.push(paint(box(R * 0.14, R * 0.022, R * 0.02).translate(0, R * 0.06, hz + 0.004), '#c9a24f'));
+      return merge(parts);
     }
     case 'backpack': return merge([
       paint(box(0.28, 0.36, 0.13).translate(0, T * 0.55, -(chestZ + 0.065)), W),

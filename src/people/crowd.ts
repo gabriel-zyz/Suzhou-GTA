@@ -6,7 +6,7 @@ import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Vehicle } from '../vehicles/fleet';
 import { LEVEL_GAP, VEHICLE_SIZE } from '../vehicles/fleet';
-import { VehicleType } from '../vehicles/models';
+import { isCycle } from '../vehicles/models';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
@@ -561,7 +561,7 @@ export class Crowd {
       if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
         hits++;
         // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
-        const scare = v.type === VehicleType.Ebike ? 6 : 15;
+        const scare = isCycle(v.type) ? 6 : 15;
         for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, v.x, v.y, 6);
       }
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
@@ -586,7 +586,7 @@ export class Crowd {
    */
   private dodge(p: Ped, v: Vehicle, speed: number): void {
     const sp = Math.abs(speed);
-    const bike = v.type === VehicleType.Ebike;
+    const bike = isCycle(v.type);
     if (sp < (bike ? 4 : 3)) return;
     const [hw, hl] = VEHICLE_SIZE[v.type];
     // Forward is the way it's moving (backwards when reversing).

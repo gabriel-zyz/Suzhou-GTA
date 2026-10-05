@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
-import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { FACADE_LAYOUT, Facade, GRANITE_GAIN } from './facadeAtlas';
 import { APRON, ROAD_Y } from './ground';
 import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
@@ -40,6 +40,9 @@ const TINT = {
   threshold: new THREE.Color('#fff8ec'),
   ball: new THREE.Color('#d9d4c8'),
 };
+/** The stone balls' colour, raised to make up for the granite texture's grey (facadeAtlas). */
+const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
+const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
 /** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
 const WIDE = 10;
 /** Stone balls: radius, spacing across the street, how far in from the threshold. */
@@ -215,13 +218,17 @@ export class PavedStreets {
       const g0 = Y, base = ring(BALL * 0.75, g0, x, y), plinth = ring(BALL * 0.75, g0 + 0.08, x, y);
       const lo = ring(BALL * 0.95, g0 + 0.08 + BALL * 0.55, x, y), hi = ring(BALL * 0.75, g0 + 0.08 + BALL * 1.45, x, y);
       const top = v3(x, y, g0 + 0.08 + BALL * 2);
+      // In fine granite (facadeAtlas Row.Granite), u round the ball, v up it, in metres.
+      const step = (Math.PI * 2 * BALL * 0.95) / 8 / GRANITE_BAY;
+      const face = (k: number, y0: number, y1: number): Surface => ({ kind: Facade.Granite, seed: i, uv: [[k * step, y0], [(k + 1) * step, y0], [(k + 1) * step, y1], [k * step, y1]] });
+      const h1 = 0.08, h2 = 0.08 + BALL * 0.55, h3 = 0.08 + BALL * 1.45, h4 = 0.08 + BALL * 2;
       for (let k = 0; k < 8; k++) {
         const j = (k + 1) % 8;
         const out = v3(Math.cos(((k + 0.5) / 8) * Math.PI * 2), Math.sin(((k + 0.5) / 8) * Math.PI * 2));
-        b.quad(base[k], base[j], plinth[j], plinth[k], TINT.ball, out);
-        b.quad(plinth[k], plinth[j], lo[j], lo[k], TINT.ball, out);
-        b.quad(lo[k], lo[j], hi[j], hi[k], TINT.ball, out);
-        b.tri(hi[k], hi[j], top, TINT.ball, UP);
+        b.quad(base[k], base[j], plinth[j], plinth[k], BALL_TINT, out, face(k, 0, h1));
+        b.quad(plinth[k], plinth[j], lo[j], lo[k], BALL_TINT, out, face(k, h1, h2));
+        b.quad(lo[k], lo[j], hi[j], hi[k], BALL_TINT, out, face(k, h2, h3));
+        b.tri(hi[k], hi[j], top, BALL_TINT, UP, { kind: Facade.Granite, seed: i, uv: [[k * step, h3], [(k + 1) * step, h3], [(k + 0.5) * step, h4]] });
       }
     }
     let triangles = 0;

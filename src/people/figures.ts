@@ -6,7 +6,7 @@ import {
   upperArmGeometry, wideSleeveGeometry,
   type Detail, type Frame, type PropKind, type ShoeKind,
 } from './body';
-import { CHARACTERS, HERO, HOLD_PROP, TINTED, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
+import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
 
 // People in the street-realistic style: every figure is drawn from shared
@@ -54,6 +54,35 @@ export const RIDING: Pose = { legL: -1.3, legR: -1.3, kneeL: 1.45, kneeR: 1.45, 
 
 export const HERO_LOOK: Look = { type: CHARACTERS.indexOf(HERO), scale: 1 };
 
+/** Where a shared bike's saddle, bottom bracket and crank are, relative to the rider's feet origin under the saddle (m: up, forward). */
+const BIKE_HIP_SEAT = { bbY: 0.27, bbZ: 0.22, crank: 0.16 };
+
+/**
+ * Riding a shared bike, the feet on the pedals at crank angle `crank` (rad, growing as one pedals;
+ * the left pedal forward and level at 0): each leg is solved as two equal bones from the hip to its pedal, the knee
+ * forward. `scale` is the figure's size (its legs are that much longer or shorter). Leaning
+ * forward to the handlebar, hands on the grips.
+ */
+export function pedalPose(out: Pose, crank: number, scale = 1): Pose {
+  Object.assign(out, RIDING);
+  out.tilt = 0.3;
+  out.armL = out.armR = -1.0;
+  out.elbowL = out.elbowR = -0.45;
+  const L = THIGH, { bbY, bbZ, crank: c } = BIKE_HIP_SEAT;
+  for (const left of [true, false]) {
+    // Pedalling forward: over the top towards the front, so the angle from forward-and-level falls.
+    const a = -crank + (left ? 0 : Math.PI);
+    // Pedal relative to the hip, in the figure's own (unscaled) units.
+    const dy = (bbY + Math.sin(a) * c) / scale - BODY.hipY, dz = (bbZ + Math.cos(a) * c) / scale;
+    const d = Math.min(Math.hypot(dy, dz), 2 * L * 0.999);
+    const toward = Math.atan2(-dz, -dy), bend = Math.acos(d / (2 * L));
+    if (left) { out.legL = toward - bend; out.kneeL = 2 * bend; }
+    else { out.legR = toward - bend; out.kneeR = 2 * bend; }
+  }
+  out.phase = crank;
+  return out;
+}
+
 /** Beyond this distance from the camera figures use the coarse parts (m). */
 const NEAR_DISTANCE = 38;
 
@@ -100,8 +129,10 @@ export function walkPose(out: Pose, phase: number, amount: number, run = 0): Pos
 // ---------- materials ----------
 
 /** Tiles of an atlas picked per instance (attribute aTile, the tile's corner in texture space). */
-function atlasMaterial(atlas: Atlas, side: THREE.Side = THREE.FrontSide): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ map: atlas.texture(), roughness: 0.82, side });
+// Lambert, not Standard: matte like the rest of the restyled city (docs/art-style.html), and the
+// light and shade are mostly painted into the atlases already.
+function atlasMaterial(atlas: Atlas, side: THREE.Side = THREE.FrontSide): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ map: atlas.texture(), side });
   // A couple of texels in from each edge, so neighbouring tiles don't bleed in.
   const tile = new THREE.Vector4(1 / atlas.cols, 1 / atlas.rows, 2 / atlas.canvas.width, 2 / atlas.canvas.height);
   material.onBeforeCompile = (shader) => {
@@ -114,7 +145,7 @@ function atlasMaterial(atlas: Atlas, side: THREE.Side = THREE.FrontSide): THREE.
   return material;
 }
 
-type MaterialKey = 'torso' | 'face' | 'fabric' | 'fabric2' | 'plain' | 'hair' | 'prop';
+type MaterialKey = 'torso' | 'face' | 'fabric' | 'fabric2' | 'plain' | 'hair' | 'prop' | 'gloss';
 
 // ---------- one kind of person, ready to draw ----------
 
@@ -175,9 +206,9 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
     color: f && !TINTED.includes(f.k) ? WHITE.clone() : color(c),
     tile: off(atlases.fabric, atlases.fabricTile(f)),
   });
-  const skinPaint = (c = ch.skin): Paint => ({ color: color(c), tile: off(atlases.fabric, 0) });
+  const skinPaint = (c = ch.skin): Paint => ({ color: color(c), tile: off(atlases.fabric, atlases.fabricTile(SKIN_FABRIC)) });
   const fem = ch.sex === 'f', kid = ch.age === 'kid';
-  const w = (ch.build === 'thin' ? 0.9 : ch.build === 'stout' ? 1.12 : ch.build === 'belly' ? 1.05 : 1) * (fem ? 0.95 : 1) * (kid ? 1.04 : 1);
+  const w = (ch.build === 'thin' ? 0.9 : ch.build === 'stout' ? 1.12 : ch.build === 'belly' ? 1.05 : 1) * (fem ? 0.95 : 1) * (kid ? 1.04 : 1) * (ch.wide ?? 1);
   const headK = kid ? 1.28 : 1;
   const torso = ch.build === 'belly' ? 'torso_b' : fem ? 'torso_f' : 'torso_m';
   const shoulder = fem ? 0.182 : ch.build === 'belly' ? 0.212 : 0.205, hip = fem ? 0.156 : ch.build === 'belly' ? 0.162 : 0.148;
@@ -245,7 +276,8 @@ interface Part {
   count: number;
 }
 
-const NO_SHADOW = ['hand', 'shoulder', 'elbow', 'knee', 'kneeWide', 'sole_sneaker', 'sole_cloth', ...NEAR_ONLY.map((k) => `prop_${k}`)];
+// Glasses would only blot the face with shadow-map speckle.
+const NO_SHADOW = ['hand', 'shoulder', 'elbow', 'knee', 'kneeWide', 'sole_sneaker', 'sole_cloth', 'prop_sunglasses', 'prop_aviators', ...NEAR_ONLY.map((k) => `prop_${k}`)];
 const FAR_SHADOW = ['torso_m', 'torso_f', 'torso_b', 'head', 'thigh', 'thighWide', 'shin', 'shinWide', 'skirt_short', 'skirt_long', 'skirt_pencil'];
 const SHOES: ShoeKind[] = ['sneaker', 'leather', 'cloth', 'heel', 'sandal', 'boot'];
 const PROPS = Object.keys(PROP_FRAME) as PropKind[];
@@ -279,7 +311,7 @@ function partList(): [string, MaterialKey, number, (d: Detail) => THREE.BufferGe
     ...(['sneaker', 'cloth'] as ShoeKind[]).map((k) => [`sole_${k}`, 'plain', 2, (d: Detail) => (d.fine ? soleGeometry(k) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...HAIR_KINDS.map((k) => [`hair_${k}`, 'hair', 1, (d: Detail) => hairGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...HAT_KINDS.map((k) => [`hat_${k}`, 'prop', 1, (d: Detail) => hatGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
-    ...PROPS.map((k) => [`prop_${k}`, 'prop', 1, (d: Detail) => (d.fine || !NEAR_ONLY.includes(k) ? propGeometry(k, d) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
+    ...PROPS.map((k) => [`prop_${k}`, k === 'aviators' ? 'gloss' : 'prop', 1, (d: Detail) => (d.fine || !NEAR_ONLY.includes(k) ? propGeometry(k, d) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
   ];
 }
 
@@ -350,6 +382,8 @@ export class FigureBatch {
   readonly animals = new AnimalBatch();
   private readonly near: PartSet;
   private readonly far: PartSet;
+  private readonly heroNear: PartSet;
+  private readonly heroRig: Rig;
   private readonly rigs: Rig[];
   private readonly eye = new THREE.Vector3();
   private time = 0;
@@ -382,18 +416,27 @@ export class FigureBatch {
     this.group.name = 'figures';
     this.group.add(this.animals.group);
     const atlases = paintAtlases();
-    const materials: Record<MaterialKey, THREE.Material> = {
-      torso: atlasMaterial(atlases.torso),
-      face: atlasMaterial(atlases.face),
-      fabric: atlasMaterial(atlases.fabric),
-      fabric2: atlasMaterial(atlases.fabric, THREE.DoubleSide),
-      plain: new THREE.MeshStandardMaterial({ roughness: 0.75 }),
-      hair: new THREE.MeshStandardMaterial({ roughness: 0.62, side: THREE.DoubleSide }),
-      prop: new THREE.MeshStandardMaterial({ roughness: 0.7, vertexColors: true, side: THREE.DoubleSide }),
+    const shared = {
+      plain: new THREE.MeshLambertMaterial(),
+      hair: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+      prop: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+      gloss: new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#9a9a9a', side: THREE.DoubleSide }),
     };
-    this.near = new PartSet(NEAR, this.group, materials, capacity);
-    this.far = new PartSet(FAR, this.group, materials, capacity);
+    const materials = (a: typeof atlases): Record<MaterialKey, THREE.Material> => ({
+      torso: atlasMaterial(a.torso),
+      face: atlasMaterial(a.face),
+      fabric: atlasMaterial(a.fabric),
+      fabric2: atlasMaterial(a.fabric, THREE.DoubleSide),
+      ...shared,
+    });
+    this.near = new PartSet(NEAR, this.group, materials(atlases), capacity);
+    this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
+    // The player is seen from a couple of metres all game: up close they get atlases of their own
+    // at four times the resolution (and the same parts).
+    const heroAtlases = paintAtlases([HERO], 4);
+    this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2);
+    this.heroRig = rig(HERO, heroAtlases, 0);
   }
 
   /** Starts a frame: `eye` (the camera) decides who gets the detailed parts. */
@@ -403,6 +446,7 @@ export class FigureBatch {
     this.count = 0;
     this.near.begin();
     this.far.begin();
+    this.heroNear.begin();
     this.animals.begin();
   }
 
@@ -410,8 +454,10 @@ export class FigureBatch {
   add(feet: THREE.Matrix4, look: Look, pose: Pose): void {
     if (this.count >= this.capacity) return;
     this.count++;
-    const rg = this.rigs[look.type] ?? this.rigs[1];
-    const set = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE ? this.near : this.far;
+    const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
+    const hero = close && look.type === HERO_LOOK.type;
+    const rg = hero ? this.heroRig : this.rigs[look.type] ?? this.rigs[1];
+    const set = hero ? this.heroNear : close ? this.near : this.far;
     const q = Object.assign(this.q, pose);
     const holding = pose.hold && pose.down === 0;
     if (holding && rg.stride < 1) {
@@ -586,6 +632,7 @@ export class FigureBatch {
   end(): void {
     this.near.end();
     this.far.end();
+    this.heroNear.end();
     this.animals.end();
   }
 }

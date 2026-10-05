@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import './style.css';
+import { ColourGrade } from './grade';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
 import { WaterReflection, addCanalStone, buildCanals } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline } from './world/skyline';
 import { buildMarkings } from './world/markings';
-import { KERB_HEIGHT, Pavements } from './world/pavements';
+import { Pavements } from './world/pavements';
+import { PAVEMENT_TOP } from './world/surfaceLevels';
 import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
 import { Terrain } from './world/terrain';
@@ -34,11 +36,11 @@ import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
 import { Fleet, type Vehicle } from './vehicles/fleet';
 import { Driver } from './vehicles/drive';
-import { VehicleType } from './vehicles/models';
+import { BIKE, VehicleType } from './vehicles/models';
 import { Traffic } from './vehicles/traffic';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
-import { FigureBatch, randomLook } from './people/figures';
+import { FigureBatch, pedalPose, randomLook } from './people/figures';
 import { Animals } from './people/animals';
 import { Crowd } from './people/crowd';
 import { CHARACTERS } from './people/characters';
@@ -57,7 +59,10 @@ const BUS_REACH = 2.6;
 /** What the fare box says as you get on. */
 const FARES = ['嘀——苏州市民卡', '投币2元，不设找零', '嘀——学生卡', '嘀——老年卡？您看着不像啊', '扫码乘车，嘀'];
 const WALK_CAMERA_HEIGHT = 1.6;
-const SKY = { top: '#7fa9cc', horizon: '#d5dde0' };
+// Blue overhead, a blue-grey haze at the horizon (docs/art-style.html).
+const SKY = { top: '#6f9bc9', horizon: '#bcc8d0' };
+/** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
+const GRADE = 0.75;
 /** Where the city fog turns everything the horizon colour. */
 const FOG_FAR = 2200;
 /** Parked vehicles nearer than this show in full detail, further off as plain stand-ins. */
@@ -68,9 +73,20 @@ function createSky(): THREE.Mesh {
     uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) } },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    // Thin streaks of cloud low over the horizon, drawn from value noise on a plane over the town.
     fragmentShader: `uniform vec3 top; uniform vec3 horizon; varying vec3 vDir;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
       void main() {
-        gl_FragColor = vec4(mix(horizon, top, pow(clamp(vDir.y, 0.0, 1.0), 0.55)), 1.0);
+        float up = clamp(vDir.y, 0.0, 1.0);
+        vec3 c = mix(horizon, top, pow(up, 0.55));
+        vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9);
+        float n = noise(p) * 0.5 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.2;
+        float cloud = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.18, 0.5, up));
+        gl_FragColor = vec4(mix(c, vec3(1.0), cloud * 0.35), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -111,12 +127,15 @@ async function main(): Promise<void> {
   await nextFrame();
 
   // The stencil buffer cuts the canals out of the ground (see world/canals.ts).
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
+  // With the colour grade on, the scene is antialiased in its off-screen buffer (grade.ts), not on screen.
+  const gradeParam = params.get('grade');
+  const renderer = new THREE.WebGLRenderer({ antialias: gradeParam === '0', powerPreference: 'high-performance', stencil: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  // No tone mapping: the lights are set for the plain colours, and the grade does the rest (grade.ts).
+  renderer.toneMapping = THREE.NoToneMapping;
   document.getElementById('app')!.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -138,7 +157,7 @@ async function main(): Promise<void> {
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
   // Raised pavements first: everything standing on them takes its height from the terrain.
   const pavements = new Pavements(graph, terrain);
-  terrain.setPavements(pavements, KERB_HEIGHT);
+  terrain.setPavements(pavements, PAVEMENT_TOP);
   // Traffic lights, and the zebra crossings through the medians at them.
   const signals = new Signals(graph, terrain);
   pavements.setGaps((x, y) => signals.onCrosswalk(x, y));
@@ -153,18 +172,18 @@ async function main(): Promise<void> {
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
-  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) }, KERB_HEIGHT);
+  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) }, PAVEMENT_TOP);
   const planting = belts.planting();
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
   // Shop floors level with the pavement outside the door.
-  for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.2);
+  for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.3);
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? null);
   // What stands outside the shops (店面规范): solid, clear of where people walk; e-bikes for sale join
   // the parked vehicles and the lightboxes' lettering the signs, so both are planned before those.
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
-  const ground = buildGround(world, terrain.elevated);
+  const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
     shops,
@@ -202,8 +221,11 @@ async function main(): Promise<void> {
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
   const signs = new Signs(world, anisotropy);
-  const props = buildProps(world, { keep: (x, y) => dry(x, y) && !terrain.deckAt(x, y), keepLamp: (x, y) => dry(x, y) || terrain.deckAt(x, y), heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []) });
+  const props = buildProps(world, { keep: (x, y) => dry(x, y) && !terrain.deckAt(x, y), keepLamp: (x, y) => dry(x, y) || terrain.deckAt(x, y), heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []), anisotropy });
+  // The leafy tops of the hedges, in the trees' material (after the props, which make it).
+  const fringes = belts.fringes();
   scene.add(
+    fringes,
     ground,
     canals,
     buildings,
@@ -239,13 +261,18 @@ async function main(): Promise<void> {
     }
     return false;
   };
-  const fleet = new Fleet(world, terrain, (x, y, type) => type !== VehicleType.Car || !nearJunction(x, y, 22));
+  // Shared bikes only where the whole bike stands on a pavement (the data can't see where the
+  // pavements are cut back at corners and crossings).
+  const onPaving = (x: number, y: number) => terrain.heightAt(x, y) >= PAVEMENT_TOP - 0.01;
+  const fleet = new Fleet(world, terrain, (x, y, type, a) => type === VehicleType.Bike
+    ? onPaving(x, y) && onPaving(x + Math.cos(a) * 0.85, y + Math.sin(a) * 0.85) && onPaving(x - Math.cos(a) * 0.85, y - Math.sin(a) * 0.85)
+    : type !== VehicleType.Car || !nearJunction(x, y, 22));
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(320);
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
-  const markings = buildMarkings(graph, signals, terrain);
+  const markings = buildMarkings(graph, signals, terrain, anisotropy);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);
@@ -263,6 +290,7 @@ async function main(): Promise<void> {
   cull.add(props.near, TREE_DETAIL_DISTANCE);
   cull.add(props.far, 1100, TREE_DETAIL_DISTANCE);
   cull.add(props.small, 260);
+  cull.add(fringes, 160);
   cull.add(landmarks, 1000);
   cull.add(rocks, 450);
   cull.add(fleet.detailed, VEHICLE_DETAIL_DISTANCE);
@@ -272,15 +300,19 @@ async function main(): Promise<void> {
   scene.add(traffic.group, figures.group, signals.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
-  scene.add(new THREE.HemisphereLight('#d6e4ef', '#8b836f', 1.15));
+  // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
+  scene.add(new THREE.HemisphereLight('#c9d6e2', '#8a826f', 2.2));
   // Late-afternoon sun from the south-west.
   const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
-  const sun = new THREE.DirectionalLight('#fff0db', 2.3);
+  const sun = new THREE.DirectionalLight('#fff0d6', 2.7);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.08;
+  // Soft, light shadows.
+  sun.shadow.intensity = 0.6;
+  sun.shadow.radius = 3;
   scene.add(sun, sun.target);
 
   // Far enough for the skyline beyond the old town (the Industrial Park towers are 5-9 km out).
@@ -292,6 +324,8 @@ async function main(): Promise<void> {
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
+  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE);
+  grade?.setSize(drawSize.x, drawSize.y);
   const input = new Input();
   // On foot the player bumps into parked and moving vehicles alike.
   const player = new Player(walls, terrain, world.bounds, {
@@ -345,6 +379,7 @@ async function main(): Promise<void> {
       trample: (x, y, z, vx, vy, dt) => leaves.emit(x, y, z, vx, vy, dt, belts.hedgeAt(x, y) === 2),
     });
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
+    else if (v.type === VehicleType.Bike) player.mount(object, BIKE.saddle[1], 0, pedalPose(player.pose, 0));
     else player.object.visible = false;
     walkDistance = view.distance;
     view.distance = driver.handling.cameraDistance;
@@ -469,10 +504,11 @@ async function main(): Promise<void> {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
+    grade?.setSize(drawSize.x, drawSize.y);
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved,
+    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -539,6 +575,7 @@ async function main(): Promise<void> {
     } else if (driver) {
       driver.update(dt, input);
       const v = driver.vehicle;
+      if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank);
       // The player's position tracks the vehicle for the sun, map and labels.
       player.position.set(v.x, v.object?.position.y ?? 0, -v.y);
       heading = v.heading;
@@ -556,8 +593,8 @@ async function main(): Promise<void> {
       const bus = traffic.busNear(px, py, BUS_REACH, pz);
       const moving = traffic.nearest(px, py, ENTER_REACH, pz);
       if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
-      else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : '按 F 抢电动车');
-      else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : '按 F 骑电动车') : '');
+      else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
+      else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
     }
 
     if (boundary) {
@@ -634,7 +671,8 @@ async function main(): Promise<void> {
       }
     }
     reflection?.render(renderer, scene, camera, waterInView);
-    renderer.render(scene, camera);
+    if (grade) grade.render(renderer, scene, camera);
+    else renderer.render(scene, camera);
     hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
     input.endFrame();
   });

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, VehicleType, deliveryBoxGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial } from './models';
+import { BODY_COLORS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial, BIKE } from './models';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -12,6 +12,7 @@ export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
   [VehicleType.Car]: [0.92, 2.25],
   [VehicleType.Ebike]: [0.22, 0.85],
   [VehicleType.Bus]: [1.25, 6.0],
+  [VehicleType.Bike]: [0.3, 0.9],
 };
 
 /** Two things this far apart in height are on different levels (a viaduct and the street under it). */
@@ -22,6 +23,8 @@ export const MASS: Record<VehicleType, number> = {
   [VehicleType.Car]: 1,
   [VehicleType.Ebike]: 0.15,
   [VehicleType.Bus]: 6,
+  // A 20 kg bike and its rider.
+  [VehicleType.Bike]: 0.1,
 };
 
 /** How much of the closing speed bounces back in a crash (0: they stick together). */
@@ -156,14 +159,14 @@ export class Fleet {
   private readonly flying: Vehicle[] = [];
   private readonly shoved = new Map<Vehicle, Shove>();
 
-  /** `keep` can turn away parked vehicles (those in the way of traffic at a junction). */
-  constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType) => boolean = () => true) {
+  /** `keep` can turn away parked vehicles (those in the way of traffic at a junction); `angle` is the map angle of the nose. */
+  constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType, angle: number) => boolean = () => true) {
     this.group.name = 'vehicles';
     this.group.add(this.detailed, this.plain);
     const v = world.vehicles ?? [];
     for (let i = 0; i + 4 < v.length; i += 5) {
       const type = v[i + 3] as VehicleType;
-      if (terrain.inWater(v[i], v[i + 1]) || !keep(v[i], v[i + 1], type)) continue;
+      if (terrain.inWater(v[i], v[i + 1]) || !keep(v[i], v[i + 1], type, v[i + 2])) continue;
       const vehicle: Vehicle = {
         type,
         color: BODY_COLORS[type][v[i + 4] % BODY_COLORS[type].length],
@@ -259,7 +262,16 @@ export class Fleet {
       v.instance = undefined;
     }
     const material = vehicleMaterial(v.color);
-    const object = new THREE.Mesh(vehicleGeometry(v.type), material);
+    const bike = v.type === VehicleType.Bike;
+    const object = new THREE.Mesh(bike ? riddenBikeGeometry() : vehicleGeometry(v.type), material);
+    if (bike) {
+      // The cranks turn as it's pedalled (Driver sets their angle).
+      const cranks = new THREE.Mesh(bikeCranksGeometry(), material);
+      cranks.name = 'cranks';
+      cranks.position.set(0, BIKE.bb[0], BIKE.bb[1]);
+      cranks.castShadow = true;
+      object.add(cranks);
+    }
     object.castShadow = true;
     object.receiveShadow = true;
     object.rotation.order = 'YXZ';
@@ -349,7 +361,7 @@ export class Fleet {
     let keep = 1;
     // Parked cars and buses take a share of the momentum and slide off: the harder the hit, the further.
     this.forEachNear(pos.x, pos.y, radius + 7, (v) => {
-      if (v === self || v.type === VehicleType.Ebike || v.knocked || Math.abs(v.z - z) > LEVEL_GAP || sp * keep < 0.1) return;
+      if (v === self || isCycle(v.type) || v.knocked || Math.abs(v.z - z) > LEVEL_GAP || sp * keep < 0.1) return;
       const [hw, hl] = VEHICLE_SIZE[v.type];
       if (!contact(pos.x, pos.y, radius, v.x, v.y, v.heading, hw, hl, tmp)) return;
       const s = this.shoved.get(v);
@@ -370,9 +382,9 @@ export class Fleet {
       const v2 = (vx * vx + vy * vy) * keep * keep;
       keep *= 1 - ((nx * vx + ny * vy) * keep * j) / MASS[type] / v2;
     });
-    if (type === VehicleType.Ebike || sp < KNOCK_SPEED) return keep;
+    if (isCycle(type) || sp < KNOCK_SPEED) return keep;
     this.forEachNear(pos.x, pos.y, radius + 2, (v) => {
-      if (v === self || v.type !== VehicleType.Ebike || v.knocked || Math.abs(v.z - z) > LEVEL_GAP) return;
+      if (v === self || !isCycle(v.type) || v.knocked || Math.abs(v.z - z) > LEVEL_GAP) return;
       if (this.distanceToBody(v, pos.x, pos.y) >= radius) return;
       const object = this.take(v);
       const ux = vx / sp, uy = vy / sp;

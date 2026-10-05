@@ -2,14 +2,10 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, standardOf, type RoadData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
+import { groundDetail } from './surfaceDetail';
+import { APRON, SURFACE_Y as Y } from './surfaceLevels';
 
-// Layer heights keep coplanar surfaces from z-fighting.
-const Y = {
-  green: 0.03,
-  plaza: 0.05,
-  road: [0.13, 0.11, 0.09, 0.08, 0.07] as const,
-  bridge: 0.15,
-};
+export { APRON };
 
 const COLORS = {
   ground: new THREE.Color('#9d9788'),
@@ -26,10 +22,8 @@ const COLORS = {
 
 /** Asphalt colour of a road standard (大马路, 小马路, 小巷). */
 export const ASPHALT = COLORS.asphalt;
-/** How far past its edge a narrow lane's surface (and a paved street's paving) runs, to the walls (lib/roadStandard.mjs APRON). */
-export const APRON = 1.1;
 /** Width of the concrete band at the outer edge of that. */
-const EDGE_BAND = 0.3;
+export const EDGE_BAND = 0.3;
 
 /** Height of each road class's ribbon (markings sit on top). */
 export const ROAD_Y = Y.road;
@@ -46,7 +40,7 @@ export function cutByWater<T extends THREE.Material>(material: T): T {
 }
 
 /** `elevated`: roads carried on viaducts, which draw their own deck. */
-export function buildGround(world: WorldData, elevated: ReadonlySet<number> = new Set()): THREE.Group {
+export function buildGround(world: WorldData, elevated: ReadonlySet<number> = new Set(), anisotropy = 1): THREE.Group {
   const group = new THREE.Group();
   group.name = 'ground';
   const { minX, minY, maxX, maxY } = world.bounds;
@@ -64,10 +58,11 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   plane.receiveShadow = true;
   group.add(plane);
 
-  const surface = new MeshBuilder();
+  // Three layers, each with its own grain (surfaceDetail.ts): lawns, concrete and flags, asphalt.
+  const surface = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder();
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
-  for (const p of world.plazas) if (!p.pv) addFlatPolygon(surface, p.p, p.hl, Y.plaza, COLORS.plaza);
+  for (const p of world.plazas) if (!p.pv) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
   // A street for cars that ends on a pedestrian street (or a footpath) stops at its edge: its
   // ribbon would otherwise run on to the shared centre line, a patch of asphalt over the paving.
   const users = new Map<string, RoadData[]>();
@@ -96,21 +91,28 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     if (isPaved(s) && !bridge) continue;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
     if (p.length < 4) continue;
-    if (bridge) { addRibbon(surface, p, r.w, Y.bridge, COLORS.bridge); continue; }
-    if (s === null) { addRibbon(surface, p, r.w, Y.road[r.k], COLORS.footway); continue; }
+    if (bridge) { addRibbon(hard, p, r.w, Y.bridge, COLORS.bridge); continue; }
+    if (s === null) { addRibbon(hard, p, r.w, Y.road[r.k], COLORS.footway); continue; }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
-    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(surface, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
+    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
     // wider, so no ground shows in the hand's breadth between them.
     const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m ? 0.4 : 0;
-    addRibbon(surface, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
+    addRibbon(asphalt, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
   }
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
-  const surfaceMesh = new THREE.Mesh(surface.build(), cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })));
-  surfaceMesh.name = 'surface';
-  surfaceMesh.receiveShadow = true;
-  group.add(surfaceMesh);
+  const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
+    if (!b.triangleCount) return;
+    const material = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const mesh = new THREE.Mesh(b.build(), detail ? groundDetail(material, detail, anisotropy) : material);
+    mesh.name = name;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+  layer(surface, 'surface');
+  layer(hard, 'surface-hard', 'concrete');
+  layer(asphalt, 'surface-asphalt', 'asphalt');
 
   for (const child of group.children) {
     child.updateMatrix();
