@@ -18,7 +18,7 @@ import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } fro
 import { APRON, STD, classifyRoads, fixMappedLanes, frontOf, walkOf } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
-const SRC = 'public/data/suzhou-core.json';
+const SRC = 'data/suzhou-core.json';
 /** The OpenStreetMap download the full-size map was built from (scripts/fetch-osm.mjs), for its real shops. */
 const RAW = 'data/raw/suzhou-core.osm.json';
 const OUT = 'public/data/suzhou-mini.json';

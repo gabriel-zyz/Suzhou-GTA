@@ -8,5 +8,6 @@ export const REGION = {
 };
 
 export const RAW_PATH = `data/raw/${REGION.key}.osm.json`;
-export const OUT_PATH = `public/data/${REGION.key}.json`;
+// Source for the compact old town only (scripts/build-mini.mjs); the game doesn't load it.
+export const OUT_PATH = `data/${REGION.key}.json`;
 export const CMAB_PATH = `data/cmab/${REGION.key}.json`;

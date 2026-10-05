@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-打开 http://localhost:5173 。默认是缩小版古城（见下文）；加 `?map=full` 载入按真实尺寸的完整地图。加 `?debug` 显示帧率，`?spawn=拙政园` 直接出生在某个景点或街道（只能是护城河以内的），`?noreflect` 关掉水面倒影（省一次渲染）。
+打开 http://localhost:5173 。游戏只有缩小版古城（见下文）。加 `?debug` 显示帧率，`?spawn=拙政园` 直接出生在某个景点或街道（只能是护城河以内的），`?noreflect` 关掉水面倒影（省一次渲染）。
 
 操作：WASD 移动，Shift 冲刺，空格跳，鼠标转视角（点击画面锁定），滚轮缩放，T 传送到下一个景点，H 隐藏说明。
 
@@ -102,7 +102,7 @@ npm run data:mini
 
 ## 地图数据
 
-`public/data/suzhou-core.json`（完整地图）和 `suzhou-mini.json`（缩小版）都已经生成好并提交，平时不用重新跑。要更新数据或换区域时：
+`data/suzhou-core.json`（按真实尺寸的完整地图，只用来生成缩小版，游戏不载入）和 `public/data/suzhou-mini.json`（缩小版，游戏载入的）都已经生成好并提交，平时不用重新跑。要更新数据或换区域时：
 
 ```bash
 npm run data:fetch -- --force   # 从 Overpass 下载原始 OSM（约 7MB，存到 data/raw/，不进 git）

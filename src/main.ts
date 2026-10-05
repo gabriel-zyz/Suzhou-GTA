@@ -48,8 +48,8 @@ import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
 import { RoadClass } from './world/types';
 
-/** The compact old town; `?map=full` loads the full-size one it was made from. */
-const REGIONS = { mini: 'suzhou-mini', full: 'suzhou-core' };
+/** The compact old town, the only map the game loads (docs/ROADMAP.md). */
+const REGION = 'suzhou-mini';
 /** Stops for the T-key tour, in order. Names missing from the data are skipped. */
 const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江路', '北寺塔', '双塔', '沧浪亭', '网师园', '怡园', '苏州文庙', '盘门', '瑞光塔', '山塘街', '阊门'];
 const LANDMARK_RADIUS = 80;
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
     await hud.ask('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', '仍然尝试载入');
   }
 
-  const world = await loadWorld(params.get('map') === 'full' ? REGIONS.full : REGIONS.mini, (t) => hud.setLoading(t));
+  const world = await loadWorld(REGION, (t) => hud.setLoading(t));
   hud.setLoading('正在生成街区…');
   await nextFrame();
 
