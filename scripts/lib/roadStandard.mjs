@@ -22,6 +22,11 @@ export const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_L
 const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路', '临顿路', '西汇路']);
 /** Medium class in the data, really lanes with no centre line and no pavements (百度全景 2017). */
 const LANE_STREETS = new Set(['宝城桥街']);
+/** Medium class in the data, really paved in granite from shopfront to shopfront like the shopping
+ * streets, and still driven one way (宫巷 from 观前街 to 干将路: 百度全景 2016, 2019, one-way sign and
+ * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
+ * its pedestrian end's (the data's 4.8 m leaves 7 m of paving; the photos show about 9 between the shops). */
+const PAVED_CAR_STREETS = { 宫巷: 7 };
 /** The shopping streets round 观前街. Other pedestrian streets are stone streets. */
 const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局', '北局一弄', '东脚门', '西脚门', '大成坊', '洙泗巷', '第一天门', '碧凤坊', '步行街']);
 const STONE_STREETS = new Set(['平江路', '山塘街', '中张家巷']);
@@ -70,6 +75,38 @@ export function fixMappedLanes(roads, nameOf) {
 }
 
 /**
+ * Carries the cars of a paved car street (PAVED_CAR_STREETS) on through a stretch mapped as pedestrian,
+ * where that stretch joins the street's car part to a car road: 宫巷 from 碧凤坊 down to where the data's
+ * one-way part starts is the same granite with cars and parking lines (百度全景 2014-19), and it is how
+ * 碧凤坊's one-way traffic from 临顿路 gets out. Run on the full map before the squeeze. Returns how many.
+ */
+export function driveThroughPaved(roads, nameOf) {
+  const at = new Map();
+  const key = (r, end) => (end ? `${r.p[r.p.length - 2]},${r.p[r.p.length - 1]}` : `${r.p[0]},${r.p[1]}`);
+  for (const r of roads) for (const end of [0, 1]) {
+    const k = key(r, end);
+    if (!at.has(k)) at.set(k, []);
+    at.get(k).push(r);
+  }
+  let n = 0;
+  for (const r of roads) {
+    const name = nameOf(r.n);
+    if (r.k !== 3 || !PAVED_CAR_STREETS[name]) continue;
+    for (const end of [0, 1]) {
+      // The car part of the same street starting here, and a car road of another name at the far end.
+      const car = (at.get(key(r, end)) ?? []).find((o) => o !== r && o.k === 1 && nameOf(o.n) === name && o.o === 1 && key(o, 0) === key(r, end));
+      const feeder = (at.get(key(r, 1 - end)) ?? []).some((o) => o.k <= 2 && nameOf(o.n) !== name);
+      if (!car || !feeder) continue;
+      r.k = 1;
+      r.o = end ? 1 : -1;
+      n++;
+      break;
+    }
+  }
+  return n;
+}
+
+/**
  * Sets `s` on every road (footways get none) and the real widths where the data's differ.
  * Returns counts per kind for the log.
  */
@@ -97,13 +134,14 @@ export function classifyRoads(roads, nameOf) {
     const name = nameOf(r.n);
     delete r.s;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
+    else if (r.k === 1 && PAVED_CAR_STREETS[name]) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && nearShopping(r, SHOPPING_REACH)) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
     if (r.s === undefined) continue;
     stats[label[r.s]]++;
-    const w = WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
+    const w = (r.k === 1 ? PAVED_CAR_STREETS[name] : null) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
     if (w && w !== r.w) { r.w = w; stats.widened++; }
   }
   return stats;

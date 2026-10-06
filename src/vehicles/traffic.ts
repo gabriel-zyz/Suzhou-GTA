@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass } from '../world/types';
+import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
@@ -419,10 +419,13 @@ export class Traffic {
   private lanes(type: VehicleType, e: GraphEdge): number[] {
     if (isCycle(type)) {
       // E-bikes (and bicycles) keep to the kerb; on pedestrian streets they weave down the right half.
-      if (e.k === RoadClass.Pedestrian) return [e.oneway ? 0 : e.w / 4];
+      if (e.k === RoadClass.Pedestrian || e.s === RoadStandard.Pedestrian) return [e.oneway ? 0 : e.w / 4];
       if (e.fence) return [e.w / 2 - e.fence / 2];
       return [e.w / 2 - 0.7];
     }
+    // A paved street that takes cars (宫巷: ISSUES R24) has one lane down the middle; scooters and
+    // the odd parked car stand along the shopfronts either side.
+    if (e.s === RoadStandard.Pedestrian && e.oneway) return [0];
     const out: number[] = [];
     if (e.oneway) {
       // The motor lanes: left of the non-motor lane and the belt (or railing) beside it.

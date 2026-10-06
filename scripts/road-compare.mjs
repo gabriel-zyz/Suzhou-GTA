@@ -4,6 +4,7 @@
 // road names. Long roads can be cut into sections along their long side.
 //
 //   node scripts/road-compare.mjs 人民路 [2/3]   -> data/cache/compare/人民路[-2of3].png
+//   node scripts/road-compare.mjs 观前街,太监弄,宫巷   (a quarter: all three framed and in red)
 //   (env PAD: margin in metres, default 120; Z: satellite zoom, default 17)
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
@@ -15,6 +16,8 @@ mkdirSync(DIR + 'tiles', { recursive: true });
 const core = JSON.parse(readFileSync(ROOT + '/data/suzhou-core.json', 'utf8'));
 const mini = JSON.parse(readFileSync(ROOT + '/public/data/suzhou-mini.json', 'utf8'));
 const [name, sec] = process.argv.slice(2);
+// Several names (comma-separated) frame and highlight a whole quarter at once.
+const names = new Set(name.split(','));
 const pad = +(process.env.PAD ?? 120);
 const Z = +(process.env.Z ?? 17);
 
@@ -27,7 +30,7 @@ const tileXY = (lon, lat) => { const n = 2 ** Z, r = (lat * Math.PI) / 180; retu
 
 function bboxOf(world, inTown) {
   const b = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const r of world.roads) if (world.names[r.n] === name) for (let i = 0; i < r.p.length; i += 2) {
+  for (const r of world.roads) if (names.has(world.names[r.n])) for (let i = 0; i < r.p.length; i += 2) {
     const x = r.p[i], y = r.p[i + 1];
     if (inTown && !inTown(x, y)) continue;
     b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
@@ -51,7 +54,7 @@ function svg(world, b, scale, bg) {
   const roads = world.roads.filter((r) => { for (let i = 0; i < r.p.length; i += 2) if (r.p[i] > x0 && r.p[i] < x1 && r.p[i + 1] > y0 && r.p[i + 1] < y1) return true; return false; });
   for (const pass of [0, 1]) for (const r of roads) {
     const nm = world.names[r.n] ?? '';
-    const hit = nm === name;
+    const hit = names.has(nm);
     if (pass !== +hit) continue;
     const pts = []; for (let i = 0; i < r.p.length; i += 2) pts.push(`${X(r.p[i])},${Y(r.p[i + 1])}`);
     const w = Math.max(1.5, (r.w ?? 3) * scale * (bg ? 0.35 : 1));

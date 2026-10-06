@@ -58,7 +58,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const graph = g.graph, terrain = g.terrain, walls = g.walls, belts = g.belts, paved = g.paved, signals = g.signals;
   const names = world.names;
   const nameOf = (e: GraphEdge) => (world.roads[e.road]?.n ?? -1) >= 0 ? names[world.roads[e.road].n] : '无名路';
-  const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane);
+  // A paved street mapped as a medium road (宫巷: R24) takes cars too.
+  const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian));
   /** The carriageway (of a street for cars) that (x, y) is on, at least `margin` in from its edge. */
   const carriagewayAt = (x: number, y: number, margin = 0.1, skip?: (e: GraphEdge) => boolean): GraphEdge | null => {
     let hit: GraphEdge | null = null;
@@ -309,7 +310,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const x = r.p[end] + (dx / l) * Math.min(trim, l), y = r.p[end + 1] + (dy / l) * Math.min(trim, l);
         let inside = false;
         graph.forEachNear(x, y, 12, (e: GraphEdge, _s: number, d: number) => {
-          if (e.road !== i && (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && d < e.w / 2 - 0.5) {
+          // (A paved street mapped as a car road takes cars: 宫巷, R24.)
+          if (e.road !== i && (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor && d < e.w / 2 - 0.5) {
             // Unless a car street carries on there (a crossing).
             if (!carriagewayAt(x, y, 0.1, (o) => o.road === i)) inside = true;
           }
@@ -626,9 +628,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) sim.carInBelt.push([a.x, a.y]);
             if (a.type === VehicleType.Car) {
               // On a pedestrian or stone street (老巷 carries cars: R15), and on no street cars may use.
+              // A paved street mapped as a car road (宫巷: R24) takes cars.
               let onPaved = false, onRoad = false;
               graph.forEachNear(a.x, a.y, 12, (e: GraphEdge, _s: number, d: number) => {
-                const walkOnly = e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone;
+                const walkOnly = (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor;
                 if (walkOnly && d < e.w / 2) onPaved = true;
                 if (!walkOnly && e.k <= RoadClass.Minor && d < e.w / 2 + 0.5) onRoad = true;
               });

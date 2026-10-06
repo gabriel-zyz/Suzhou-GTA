@@ -15,7 +15,7 @@ import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from './lib/streetsc
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
-import { APRON, STD, classifyRoads, fixMappedLanes, frontOf, walkOf } from './lib/roadStandard.mjs';
+import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'data/suzhou-core.json';
@@ -399,6 +399,7 @@ log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(
 const kept = [];
 const candidates = [];
 log(`[mini] footpaths that are really lanes: ${fixMappedLanes(core.roads, nameOf)}`);
+log(`[mini] pedestrian stretches of paved car streets driven through: ${driveThroughPaved(core.roads, nameOf)}`);
 core.roads.forEach((r, i) => {
   const inside = allInPatch(r.p);
   if (r.k === 4 && !inside) return;
@@ -448,12 +449,14 @@ for (const c of candidates) {
   addSegs(road);
 }
 const vkey = (x, y) => `${x},${y}`;
-// A crowded piece that joins the rest of its lane to a street (main or medium class) comes back:
-// without it the lane stops short of the street it really opens onto (官库巷 at 人民路, 瓣莲巷 at
-// 养育巷, 西支家巷 at 道前街). Lanes meeting lanes stay thinned, and the shopping streets' lanes too.
-/** Lanes of the 观前街 shopping streets: cars stay out of them. */
-const PEDESTRIAN_LANES = new Set(['太监弄', '第一天门', '宫巷', '北局', '碧凤坊', '东脚门', '西脚门', '大成坊', '洙泗巷']);
+// A crowded piece that joins the rest of its lane to a street (main or medium class, or a
+// pedestrian or stone street) comes back: without it the lane stops short of the street it really
+// opens onto (官库巷 at 人民路, 瓣莲巷 at 养育巷, 西支家巷 at 道前街, 第一天门 at 宫巷). So does a
+// piece between two kept stretches of the same lane. Lanes meeting other lanes stay thinned.
+/** Mapped as lanes, really part of a pedestrian street: 太监弄's arm up to 观前街 (B12). */
+const WALKED_PIECES = new Set(['太监弄']);
 let rejoined = 0;
+const rejoinedNames = [];
 for (let grew = true; grew; ) {
   grew = false;
   const at = new Map();
@@ -461,19 +464,22 @@ for (let grew = true; grew; ) {
     const k = vkey(r.p[j], r.p[j + 1]);
     if (!at.has(k)) at.set(k, { names: new Set(), street: false });
     at.get(k).names.add(r.n ?? -1);
-    if (r.k <= 1) at.get(k).street = true;
+    if (r.k <= 1 || r.k === 3) at.get(k).street = true;
   }
   for (const c of candidates) {
     const r = c.road, n = r.p.length;
-    if (!c.crowded || r.n == null || r.n < 0 || r.k !== 2 || PEDESTRIAN_LANES.has(nameOf(r.n))) continue;
+    if (!c.crowded || r.n == null || r.n < 0 || r.k !== 2) continue;
     const ends = [at.get(vkey(r.p[0], r.p[1])), at.get(vkey(r.p[n - 2], r.p[n - 1]))];
     const own = (s) => s?.names.has(r.n), other = (s) => s?.street && [...s.names].some((m) => m !== r.n);
-    if (!((own(ends[0]) && other(ends[1])) || (own(ends[1]) && other(ends[0])))) continue;
+    // Joins its lane to a street, or fills a gap between two kept stretches of it (碧凤坊).
+    if (!((own(ends[0]) && (other(ends[1]) || own(ends[1]))) || (own(ends[1]) && other(ends[0])))) continue;
     c.crowded = false;
+    if (WALKED_PIECES.has(nameOf(r.n))) r.k = 3;
     kept.push(r);
     addSegs(r);
     droppedCrowded--;
     rejoined++;
+    rejoinedNames.push(nameOf(r.n));
     grew = true;
   }
 }
@@ -493,7 +499,7 @@ for (let pass = 0; pass < 4; pass++) {
   }
   if (kept.length === before) break;
 }
-log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up)`);
+log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up: ${rejoinedNames.join(' ')})`);
 // 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
 // two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
 // just behind its west pavement, closer in the squeezed map than the street is wide, so the
