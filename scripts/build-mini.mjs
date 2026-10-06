@@ -614,13 +614,27 @@ log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${
   });
   log(`[mini] 临顿路 divided: ${JSON.stringify(stats)}`);
 }
-// 养育巷 too: a yellow line down the middle, belts of hedge and camphors each side and side lanes outside
-// them (百度全景 2020, 2022), mapped as one two-way line. No canal close by: the carriageways sit evenly
-// either side of it.
-{
-  const apart = carriagewayWidth('养育巷') + 0.3;
-  const stats = divideStreet(kept, names, '养育巷', [0, 1], () => [apart / 2, apart / 2]);
-  log(`[mini] 养育巷 divided: ${JSON.stringify(stats)}`);
+// Other streets with belts of hedge and trees each side and side lanes outside them (三块板: 养育巷,
+// 中街路, 司前街, 东大街, 齐门路, 景德路; 百度全景 2019-2022, ISSUES R29), mapped as one two-way line. No
+// canal close by: the carriageways sit evenly either side of it.
+// (齐门路 south of 平家巷 keeps within the 11 m the map has there: the squeezed corner houses stand too close
+// for more, R30.)
+const NARROW_END = { 齐门路: { cross: '平家巷', apart: 5.8 } };
+for (const name of ['养育巷', '中街路', '司前街', '东大街', '齐门路', '景德路']) {
+  const apart = carriagewayWidth(name) + 0.3, narrow = NARROW_END[name];
+  // Where the narrow stretch ends: the street's vertex shared with the cross street, and which way is the narrow side.
+  let at = null;
+  if (narrow) {
+    const n = names.indexOf(name), c = names.indexOf(narrow.cross);
+    const mine = new Set(kept.filter((r) => r.n === n).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
+    for (const r of kept) if (r.n === c) for (let i = 0; i < r.p.length; i += 2) if (mine.has(`${r.p[i]},${r.p[i + 1]}`)) at = r.p[i + 1];
+  }
+  // 齐门路 runs north from 临顿路: the narrow stretch is south of the cross street.
+  const stats = divideStreet(kept, names, name, [0, 1], (x, y) => {
+    const w = at !== null && y < at ? narrow.apart : apart;
+    return [w / 2, w / 2];
+  });
+  log(`[mini] ${name} divided: ${JSON.stringify(stats)}${at !== null ? `, narrow south of ${narrow.cross}` : ''}`);
 }
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
 // the carriageways are pushed apart, since what divides them decides how close they come.

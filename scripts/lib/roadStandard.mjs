@@ -46,8 +46,10 @@ const QUARTER_REACH = 120;
 /** Unnamed pedestrian ways this close to 观前街, or to 仁恒仓街's lanes, belong to their shopping streets. */
 const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
- * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21). */
-const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7 };
+ * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
+ * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
+ * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes. */
+const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9 };
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 

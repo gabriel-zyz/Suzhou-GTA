@@ -221,6 +221,67 @@ export const PROFILES = {
       { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR },
     ],
   },
+  // Four more streets laid out like 养育巷 (三块板), each divided by build-mini first. Road only (ISSUES R29).
+  // 中街路, from 景德路 north to 桃花坞大街 (百度全景 2020-03, 2022-09): south of 西墙角 a yellow line, one lane
+  // each way, kerbed hedge belts with camphors and side lanes where cars park; north of it a plain wide road.
+  中街路: {
+    from: '南',
+    frontage: false,
+    sections: [
+      { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.CAMPHOR },
+      { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0 },
+    ],
+  },
+  // 司前街, from 道前街 south to 书院巷 (2020-03, 2022-01): two lanes each way at the 道前街 crossing, then one
+  // lane each way between belts of red-leaved hedge with plane trees, side lanes outside.
+  司前街: {
+    from: '北',
+    frontage: false,
+    sections: [
+      { name: '道前街口', until: '西善长巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+      { name: '西善长巷—书院巷', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, hedge: 'red' },
+    ],
+  },
+  // 东大街, from 书院巷 south to 新市路 between hedge belts with camphors and side lanes (2020-03, 2022);
+  // south of 新市路 a plain two-way road to 西二路, then a lane (not divided: 小巷).
+  东大街: {
+    from: '北',
+    frontage: false,
+    sections: [
+      { name: '书院巷—新市路', until: '新市路', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR },
+      { name: '新市路—西二路', median: 'paint', split: 'paint', motor: 4.5, lane: 0 },
+    ],
+  },
+  // 齐门路, from 临顿路 north to 齐门 (2019-04): two lanes each way either side of a yellow line, hedge belts
+  // with trees and non-motor lanes outside them as far as 北园路; north of it no belts. (Between 临顿路 and
+  // 平家巷 the squeezed map has the corner houses too close: the street keeps the 11 m it is mapped at there,
+  // one wide lane each way, build-mini's NARROW_END; R30.)
+  齐门路: {
+    from: '南',
+    frontage: false,
+    sections: [
+      { name: '临顿路—平家巷', until: '平家巷', median: 'paint', split: 'paint', motor: 5.5, lane: 0 },
+      { name: '平家巷—北园路', until: '北园路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.0, tree: TREE.CAMPHOR },
+      { name: '北园路—齐门', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+    ],
+  },
+  // 景德路, from 人民路 west to 景德桥 (2020-03, 2022): as far as 学士街 one lane each way between hedge belts
+  // with camphors, side lanes outside; west of it two lanes each way, a double yellow line, no belts.
+  景德路: {
+    from: '东',
+    frontage: false,
+    sections: [
+      { name: '人民路—学士街', until: '学士街', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR },
+      { name: '学士街—景德桥', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+    ],
+  },
+  // 带城桥路, from 竹辉路 north to 十梓街 (百度全景 2022): a steel railing down the middle, one motor lane each way
+  // and a non-motor lane painted off along each kerb; plane trees in the pavements. Road only (ISSUES R30).
+  带城桥路: {
+    from: '南',
+    frontage: false,
+    sections: [{ name: '竹辉路—十梓街', median: 'rail', split: 'paint', motor: 3.8, lane: 2.5 }],
+  },
   // (Last, so the streets before it keep the frontages their seeds gave them.)
   // 道前街, from 饮马桥 (人民路) west to 胥门 (百度全景 2022-09; 2021-04 while the belt was being
   // planted). Two motor lanes each way either side of a black railing with flower boxes in it. A

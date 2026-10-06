@@ -93,7 +93,15 @@ const ax = Math.hypot(sx, sy) ? sx / Math.hypot(sx, sy) : 1, ay = Math.hypot(sx,
 segs.sort((a, b) => (a[0] + a[2]) * ax + (a[1] + a[3]) * ay - ((b[0] + b[2]) * ax + (b[1] + b[3]) * ay));
 const total = segs.reduce((t, s) => t + s[4], 0);
 
-const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status} ${url}`); return r; };
+// Baidu answers 404 when asked too often: wait and try again.
+const get = async (url) => {
+  for (let k = 0; ; k++) {
+    const r = await fetch(url);
+    if (r.ok) return r;
+    if (k >= 4) throw new Error(`${r.status} ${url}`);
+    await new Promise((res) => setTimeout(res, 1500 * 2 ** k));
+  }
+};
 const seen = new Set();
 for (let k = 0; k < N; k++) {
   let want = ((k + 0.5) / N) * total, s = segs[0];

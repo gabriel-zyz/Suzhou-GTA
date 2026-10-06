@@ -25,6 +25,9 @@ const RED_SHRUB = 0.5;
 /** Trees along a belt, and lamps. */
 const TREE_STEP = 6.5;
 const LAMP_STEP = 32;
+/** How far a belt keeps off the end of a section of its street without one (ISSUES R30). */
+const BELT_TAPER = 15;
+
 /**
  * Shortest planted stretch: a stub of belt between a bridge and the next junction (乐桥) would
  * stand in the way of the traffic turning there, so the belt stays open instead.
@@ -127,8 +130,11 @@ export class GreenBelts {
       const L = e.line.length;
       const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
       // (The same road carrying on through a bend, within 25°, isn't a cross street.)
-      const g0 = graph.isJunction(start) ? graph.clearance(start, e, outer, 0.42) + 1.5 : 0;
-      const g1 = graph.isJunction(end) ? graph.clearance(end, e, outer, 0.42) + 1.5 : 0;
+      // Where the street carries on without a belt (a section of its profile that widens to more motor lanes
+      // at a crossing: 养育巷 by 干将路), the belt starts some way off, so traffic in the outer lane can merge.
+      const plain = (node: number) => graph.nodes[node].edges.some((id) => id !== e.id && graph.edges[id].name === e.name && graph.edges[id].oneway !== 0 && graph.edges[id].belt < e.belt);
+      const g0 = graph.isJunction(start) ? graph.clearance(start, e, outer, 0.42) + 1.5 : plain(start) ? BELT_TAPER : 0;
+      const g1 = graph.isJunction(end) ? graph.clearance(end, e, outer, 0.42) + 1.5 : plain(end) ? BELT_TAPER : 0;
       // Closed stretches: between the junctions, less the crossings; the bus stops' islands apart.
       const islands: [number, number][] = (stopsOn.get(e.id) ?? []).map((t) => [Math.max(g0, t - ISLAND), Math.min(L - g1, t + ISLAND)]);
       const open: [number, number][] = [...islands];

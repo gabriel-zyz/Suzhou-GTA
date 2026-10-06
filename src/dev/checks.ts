@@ -182,6 +182,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // R1 R21：同名、方向相反的两幅单行道，每 2 m 取点，到对面那幅中线的距离小于两幅半宽之和 0.3 m 以上算重叠。
   // 不算的（R27）：两幅收成一个点之前的 30 m（R21 照地图的连法收拢，黄线收尖不画）；路口里面
   // （三条路以上交的点，最宽那条的半宽加 2 m 以内，整片都是路面）；同一条街前后两段首尾相接（宫巷）。
+  // 收拢点也包括一幅的端点落在对向那幅中间的顶点上（两条拆了两幅的街相交：养育巷接景德路，R30）。
   await check('carriageway-overlap', () => {
     const byName = new Map<number, number[]>();
     world.roads.forEach((r, i) => {
@@ -210,6 +211,25 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const dot = a.tx * b.tx + a.ty * b.ty;
         if (a.out !== b.out && dot > 0.5) { const [x, y] = key.split(',').map(Number); merges.push([x, y, a.n]); }
         if (dot < -0.5) { headOn.add(`${a.i}|${b.i}`); headOn.add(`${b.i}|${a.i}`); }
+      }
+    }
+    // A divided street closing up onto a divided cross street (养育巷 at 景德路, R30): one carriageway ends on
+    // the cross street's near carriageway, at a point the other passes through on its way to the far one.
+    // That counts as closing up too: an end lying on a vertex of the opposite carriageway.
+    for (const [key, list] of ends) {
+      const [x, y] = key.split(',').map(Number);
+      for (const a of list) {
+        const ra = world.roads[a.i];
+        const ax = a.out ? a.tx : -a.tx, ay = a.out ? a.ty : -a.ty;
+        for (const j of byName.get(a.n) ?? []) {
+          if (j === a.i) continue;
+          const p = world.roads[j].p;
+          for (let k = 2; k + 2 < p.length; k += 2) {
+            if (p[k] !== x || p[k + 1] !== y) continue;
+            const l = Math.hypot(p[k + 2] - x, p[k + 3] - y) || 1, o = world.roads[j].o!;
+            if (((p[k + 2] - x) * ax + (p[k + 3] - y) * ay) * o / l < -0.5 && ra.o) merges.push([x, y, a.n]);
+          }
+        }
       }
     }
     const users = new Map<string, Set<number>>();
