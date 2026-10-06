@@ -27,17 +27,22 @@ const LANE_STREETS = new Set(['宝城桥街']);
  * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
  * its pedestrian end's (the data's 4.8 m leaves 7 m of paving; the photos show about 9 between the shops). */
 const PAVED_CAR_STREETS = { 宫巷: 7 };
-/** The shopping streets round 观前街. Other pedestrian streets are stone streets. */
-const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局', '北局一弄', '东脚门', '西脚门', '大成坊', '洙泗巷', '第一天门', '碧凤坊', '步行街']);
+/** 仁恒仓街, the shopping quarter built 2019-23 on the 狮子口 prison site between 仓街 and the moat: light granite
+ * from shopfront to shopfront, no kerbs (photos at its opening, 2023-10). Its paths without names go with it. */
+const CANGJIE_LANES = ['塔巷', '三官弄', '戴家弄', '狮子口'];
+/** The shopping streets round 观前街 and in 仁恒仓街. Other pedestrian streets are stone streets. */
+const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局', '北局一弄', '东脚门', '西脚门', '大成坊', '洙泗巷', '第一天门', '碧凤坊', '步行街', ...CANGJIE_LANES]);
 const STONE_STREETS = new Set(['平江路', '山塘街', '中张家巷']);
 /** Lanes paved in granite though outside 平江路's and 山塘街's reach (百度全景 2017-19). */
 const OLD_LANES = new Set(['悬桥巷', '醋库巷', '滚绣坊']);
+/** Lanes within 平江路's reach that are really asphalt between the walls (百度全景 2017-19). */
+const ASPHALT_LANES = new Set(['石匠弄', '混堂巷', '坝上巷']);
 /** Mapped as footpaths, really lanes that cars drive and park in: 悬桥巷 is about 6 m of setts between the houses (百度全景 2015-17). */
 const FOOTWAY_LANES = { 悬桥巷: 6 };
 /** Narrow lanes this close to a stone street are in its historic quarter. */
 const QUARTER_REACH = 120;
-/** Unnamed pedestrian ways this close to 观前街 belong to its shopping streets. */
-const SHOPPING_REACH = 200;
+/** Unnamed pedestrian ways this close to 观前街, or to 仁恒仓街's lanes, belong to their shopping streets. */
+const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
  * from wall to wall, room for a parked car and one passing (全景 2017). */
 const WIDTHS = { 观前街: 13, 宝城桥街: 5.4 };
@@ -127,7 +132,7 @@ export function classifyRoads(roads, nameOf) {
       return false;
     };
   };
-  const nearShopping = near(new Set(['观前街'])), nearQuarter = near(new Set(['平江路', '山塘街']));
+  const nearShopping = near(new Set(['观前街'])), nearCangjie = near(new Set(CANGJIE_LANES)), nearQuarter = near(new Set(['平江路', '山塘街']));
   const stats = { 大马路: 0, 小马路: 0, 小巷: 0, 步行街: 0, 石板路: 0, 老巷: 0, widened: 0 };
   const label = ['大马路', '小马路', '小巷', '步行街', '石板路', '老巷'];
   for (const r of roads) {
@@ -137,8 +142,8 @@ export function classifyRoads(roads, nameOf) {
     else if (r.k === 1 && PAVED_CAR_STREETS[name]) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STD.LANE;
-    else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && nearShopping(r, SHOPPING_REACH)) ? STD.PEDESTRIAN : STD.STONE;
-    if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
+    else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
+    if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
     if (r.s === undefined) continue;
     stats[label[r.s]]++;
     const w = (r.k === 1 ? PAVED_CAR_STREETS[name] : null) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
