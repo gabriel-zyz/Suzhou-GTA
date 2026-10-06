@@ -11,6 +11,7 @@ import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type Wo
 import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
 import { asphaltTrims, trimEnds } from '../world/ground';
+import { inFlatRing } from '../world/terrain';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { randomLook } from '../people/figures';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
@@ -375,17 +376,25 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (carriagewayAt(x, y, 0.1, (o) => o === e)) continue;
       roads++;
       const h = terrain.heightAt(x, y);
-      if (h < lo || h > hi) bad.push(`马路 ${nameOf(e)} ${fmt(x, y)} 高 ${h.toFixed(3)}${g.shops.roomAt(x, y) ? '（店压在马路上）' : ''}`);
+      const town = (px: number, py: number) => (!world.boundary || inFlatRing(px, py, world.boundary) ? '城内 ' : '城外 ');
+      if (h < lo || h > hi) bad.push(`${town(x, y)}马路 ${nameOf(e)} ${fmt(x, y)} 高 ${h.toFixed(3)}${g.shops.roomAt(x, y) ? '（店压在马路上）' : ''}`);
       // The pavement beside it.
       for (const side of [1, -1]) {
         graph.point({ edge: e, dir: 1 }, e.line.length / 2, side * (e.w / 2 + 1.2), out);
         if (!g.pavements.contains(out[0], out[1]) || terrain.deckAt(out[0], out[1])) continue;
+        if (terrain.inWater(out[0], out[1])) {
+          // The paving's edge runs a little past a canal's railing (百花洲): out of reach, not a pit.
+          const [px, py] = [out[0], out[1]];
+          graph.point({ edge: e, dir: 1 }, e.line.length / 2, side * (e.w / 2 + 0.1), out);
+          if (walls.raycast(out[0], out[1], 0.5, px, py, 0.5) < 1) continue;
+          [out[0], out[1]] = [px, py];
+        }
         walks++;
         const hp = terrain.heightAt(out[0], out[1]);
-        if (Math.abs(hp - PAVEMENT_TOP) > 0.015) bad.push(`人行道 ${nameOf(e)} ${fmt(out[0], out[1])} 高 ${hp.toFixed(3)}${g.shops.roomAt(out[0], out[1]) ? '（店压在人行道上）' : ''}`);
+        if (Math.abs(hp - PAVEMENT_TOP) > 0.015) bad.push(`${town(out[0], out[1])}人行道 ${nameOf(e)} ${fmt(out[0], out[1])} 高 ${hp.toFixed(3)}${g.shops.roomAt(out[0], out[1]) ? '（店压在人行道上）' : ''}`);
       }
     }
-    return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点`, ...bad.slice(0, 8)] };
+    return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点`, ...bad.sort().slice(0, 80)] };
   });
 
   // ---------- 第 3 阶段：建筑 ----------
@@ -552,7 +561,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const hit = walls.raycast(a.x, a.y, 0.3, a.x + ux * 8, a.y + uy * 8, 0.3, true);
       if (hit < 1 && hit * 8 >= 1.8) bad.push(`排头到墙 ${(hit * 8).toFixed(2)} m ${fmt(xi, yi)}`);
     }
-    return { value: bad.length, detail: [`相邻 ${pairs} 对、排头 ${ends} 个`, ...bad.slice(0, 8)] };
+    return { value: bad.length, detail: [`相邻 ${pairs} 对、排头 ${ends} 个`, ...bad.slice(0, 80)] };
   });
 
   // B12：牌坊立柱、券门墩不挡车行道。

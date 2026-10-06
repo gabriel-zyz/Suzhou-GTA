@@ -23,11 +23,14 @@ import { TREE } from './streetscape.mjs';
  *   pavement's pits, whatever the street's usual kind; `riverside`: the pavement is backed by a
  *   planted strip down to the river, not by houses (build-mini lays it out); `litter`: fallen
  *   ginkgo leaves left lying on the non-motor lane and the pavement (落叶缓扫).
- * - motor, lane: widths (m) of the motor lanes and of the non-motor lane, per carriageway.
+ * - motor, lane: widths (m) of the motor lanes and of the non-motor lane, per carriageway (lane 0: none,
+ *   the motor lanes run to the kerb).
+ * - join: the two carriageways are drawn together to the median's width, over whatever the map leaves
+ *   between them (新市路 east of 东大街: one plain road, the map's two ways some 9 m apart).
  * - tree: what grows in the belt (null: only the hedge), treeScale how big; hedge 'red'
  *   for red-leaved shrubs instead of a green hedge. Belts carry the two-lantern lamps (宫灯),
- *   and the pavements beside them have no trees or lamps of their own; `bare` clears the
- *   pavements of a section without belts too.
+ *   and the pavements beside them have no trees or lamps of their own (`walkTrees`: they keep
+ *   them, 竹辉路's hedges have no trees); `bare` clears the pavements of a section without belts too.
  * - left / right: frontage on each side, looking along the street from its start
  *   (人民路 starts at 南门: left is west, right is east). See FRONTAGE. malls: the names
  *   on the section's malls, in order; walls: a temple's wall along the front within
@@ -35,6 +38,9 @@ import { TREE } from './streetscape.mjs';
  * - gates: a walled compound's gate on one side, `at` that far through the section (0..1):
  *   the opening `width` (m), whitewashed walls `wall` m either side running back `depth` m
  *   round a yard, and a hall at the back of it. The name goes on the gate's plaque.
+ *
+ * A street with `frontage: false` takes only the road part: its houses stay the generic rows (ROADMAP
+ * phase 2 checks cross-sections; the frontages are phase 3's).
  *
  * A street with `layout: false` keeps its carriageways as build-mini lays them out (干将路, with
  * its river) and takes only the frontages. Where its carriageway dips into a cutting (乐桥), the
@@ -163,6 +169,56 @@ export const PROFILES = {
     sections: [
       { name: '人民商场', until: '北局一弄', left: ['shop'], right: [] },
       { name: '美食街', left: ['loft'], right: ['loft'] },
+    ],
+  },
+  // 竹辉路, from 相王路 (the east end, over the moat) west to 人民路 (百度全景 2020-03, 2021-04; dug up for
+  // the metro in 2022): one carriageway either side of a double yellow line, two motor lanes each way. East
+  // of 相王路 the non-motor lanes are only painted off, plane trees in the pavements; west of it a low hedge
+  // (about 1.5 m, kerbed) keeps them apart, the big trees still in the pavements. Road only (ISSUES R29).
+  竹辉路: {
+    from: '东',
+    frontage: false,
+    sections: [
+      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6 },
+      { name: '相王路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true },
+    ],
+  },
+  // 凤凰街, from 干将路 south to 十全街 (百度全景 2022-01, 2022-09): one yellow line down the middle, a kerbed
+  // belt of hedge (green and red-leaved) each side, and outside it a wide non-motor lane where cars park.
+  // North of 十梓街 two motor lanes each way and young ginkgos in the belts; south of it one lane each way,
+  // the plane trees in the pavements. Road only (ISSUES R29).
+  凤凰街: {
+    from: '北',
+    frontage: false,
+    sections: [
+      { name: '干将路—十梓街', until: '十梓街', median: 'paint', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.GINKGO, treeScale: 0.7 },
+      { name: '十梓街—十全街', median: 'paint', split: 'belt', belt: 1.6, motor: 3.8, lane: 3.5, tree: null, walkTrees: true },
+    ],
+  },
+  // 新市路, from 新市桥 (the west end, over the moat) east to 人民路 (百度全景 2021-04): one carriageway,
+  // double yellow line. To 东大街 two motor lanes each way running to the kerb, no non-motor lane, a hedge of
+  // red-leaved shrubs along the kerb and plane trees in the pavements; east of 东大街 one lane each way.
+  // Road only (ISSUES R29).
+  新市路: {
+    from: '西',
+    frontage: false,
+    sections: [
+      { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+      { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, join: true },
+    ],
+  },
+  // 养育巷, from 景德路 south to 道前街 (百度全景 2020-03, 2022-09): one motor lane each way either side of a
+  // yellow line, a kerbed belt of hedge with big camphors each side and a side lane outside it where cars
+  // park and bikes ride; 2.5 m belts north of 干将路, about 1.8 m south of it. For some 50 m either side of
+  // 干将路 the street opens out to two lanes each way with railings at the kerbs and no belts. The map has it
+  // as one two-way way: build-mini divides it first (as 临顿路). Road only (ISSUES R29).
+  养育巷: {
+    from: '北',
+    frontage: false,
+    sections: [
+      { name: '景德路—吴直殿巷', until: ['吴直殿巷', '干将西路', 0.4], median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.CAMPHOR },
+      { name: '干将路口', until: '花街巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+      { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR },
     ],
   },
   // (Last, so the streets before it keep the frontages their seeds gave them.)
@@ -388,29 +444,32 @@ export function applyRoadProfiles(roads, located) {
     splitAtSections(roads, L);
     let n = 0;
     for (const r of L.axis.own) {
-      // (Slip roads keep their own width.)
-      if (!roads.includes(r) || !r.o || r.u || r.p.length < 4 || r.w < 6) continue;
+      if (!roads.includes(r) || !r.o || r.u || r.p.length < 4) continue;
       const mid = Math.floor(r.p.length / 4) * 2;
       const x = (r.p[mid] + r.p[Math.min(r.p.length - 2, mid + 2)]) / 2, y = (r.p[mid + 1] + r.p[Math.min(r.p.length - 1, mid + 3)]) / 2;
       // Which side of the street it runs on: traffic keeps to the right, so the carriageway heading
       // along the axis (away from the street's start) is the right-hand one.
       const ahead = ((r.p[r.p.length - 2] - r.p[0]) * L.axis.ux + (r.p[r.p.length - 1] - r.p[1]) * L.axis.uy) * r.o;
       const s = wayOf(L.sectionAt(x, y), ahead >= 0 ? 'right' : 'left');
-      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf']) delete r[k];
+      // (Slip roads keep their own width, unless the section is that narrow itself: 新市路 east of 东大街.)
+      if (r.w < 6 && s.motor >= 6) continue;
+      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf', 'jn']) delete r[k];
       const belt = s.split === 'belt' && !r.b ? s.belt : 0;
       const lane = s.split === 'belt' && r.b ? s.lane + s.belt : s.lane;
       r.w = r1(s.motor + belt + lane);
-      r.f = r1(lane);
+      // (lane 0: no non-motor lane, the motor lanes run to the kerb: 新市路.)
+      if (lane) r.f = r1(lane);
       if (belt) {
         r.v = r1(belt);
         if (s.tree != null) { r.vt = s.tree; if (s.treeScale) r.vs = s.treeScale; }
         if (s.hedge === 'red') r.vh = 1;
-      } else if (s.split !== 'rail' || r.b) r.fp = 1;
+      } else if (lane && (s.split !== 'rail' || r.b)) r.fp = 1;
       r.m = s.median === 'rail' ? 1 : s.median === 'planters' ? 3 : 2;
+      if (s.join) r.jn = 1;
       if (s.walkTree != null) r.pt = s.walkTree;
       if (s.riverside && !r.b) r.rv = 1;
       if (s.litter && !r.b) r.lf = 1;
-      if (belt || s.bare || r.rv) bare.add(r);
+      if ((belt && !s.walkTrees) || s.bare || r.rv) bare.add(r);
       n++;
     }
     stats[L.name] = n;
@@ -473,6 +532,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
   }
   let seed = 0;
   for (const L of located) {
+    if (L.prof.frontage === false) continue;
     const mallNames = new Map();
     // Where each gate falls along the axis.
     const span = L.axis.own.flatMap((r) => r.p.filter((_, i) => i % 2 === 0).map((x, i) => L.axis.along(x, r.p[i * 2 + 1])));

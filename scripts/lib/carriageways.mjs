@@ -400,7 +400,9 @@ function pairUp(ways, chains) {
     // The middle of the median: halfway between the two carriageways' inner edges.
     const lx = -v.t[1], ly = v.t[0], e = best.lat / 2 + (w - best.o.w) / 4;
     const a = chainOf.get(r), b = chainOf.get(best.o);
-    samples.push({ v, pair: a < b ? `${a}|${b}` : `${b}|${a}`, d: best.lat, want: (w + best.o.w) / 2 + gap, w, gap, open: best.lat - (w + best.o.w) / 2, mx: v.x + lx * e, my: v.y + ly * e });
+    // (jn: the street's profile draws the pair together over whatever lies between: 新市路, R29.)
+    const join = !!(r.jn || best.o.jn);
+    samples.push({ v, pair: a < b ? `${a}|${b}` : `${b}|${a}`, d: best.lat, want: (w + best.o.w) / 2 + gap, w, gap, join, open: join ? gap : best.lat - (w + best.o.w) / 2, mx: v.x + lx * e, my: v.y + ly * e });
   }
   return samples;
 }
@@ -418,7 +420,7 @@ function evenOut(samples) {
   for (const s of samples) grid.add(s.mx, s.my, s.mx, s.my, s);
   for (const s of samples) {
     const ex = s.d - s.want;
-    s.c0 = 1 - smooth((ex - SLACK) / SLACK_FADE);
+    s.c0 = s.join ? 1 : 1 - smooth((ex - SLACK) / SLACK_FADE);
   }
   // The samples of the same pair of carriageways within `reach` along it, with their place in s's frame.
   const around = (s, reach) => {

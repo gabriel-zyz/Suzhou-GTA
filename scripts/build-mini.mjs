@@ -614,6 +614,14 @@ log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${
   });
   log(`[mini] 临顿路 divided: ${JSON.stringify(stats)}`);
 }
+// 养育巷 too: a yellow line down the middle, belts of hedge and camphors each side and side lanes outside
+// them (百度全景 2020, 2022), mapped as one two-way line. No canal close by: the carriageways sit evenly
+// either side of it.
+{
+  const apart = carriagewayWidth('养育巷') + 0.3;
+  const stats = divideStreet(kept, names, '养育巷', [0, 1], () => [apart / 2, apart / 2]);
+  log(`[mini] 养育巷 divided: ${JSON.stringify(stats)}`);
+}
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
 // the carriageways are pushed apart, since what divides them decides how close they come.
 const profiled = locateProfiles(kept, names, log);
@@ -621,6 +629,8 @@ const roadProfiles = applyRoadProfiles(kept, profiled);
 log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway ways laid out`);
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
 log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept))}`);
+// (The profiles' marker for pairs drawn together has done its work.)
+for (const r of kept) delete r.jn;
 
 // ---------- 乐桥: 干将路's carriageways dive under 人民路 ----------
 // In the data 人民路 crosses 干将路 and its canal on bridge ways, with slip
@@ -716,18 +726,6 @@ function addWalkways(r, n, wetAt, both = false) {
   }
   log(`[mini] 人民桥: ${walkways} covered walkways beside ${crossings.filter((c) => c.r.fb).length} carriageway slabs`);
 }
-// Iron railings split the non-motor lane off the kerb side of the main roads'
-// carriageways (f: its width). Not on bridges or down in the 乐桥 dip.
-// (人民路 has its own sections, set above.)
-const FENCED = new Set(['竹辉路']);
-let fenced = 0;
-for (const r of kept) {
-  if (!FENCED.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 1 || r.w < 8.4 || r.m) continue;
-  r.f = r.w >= 9.9 ? 2.6 : 2.3;
-  fenced++;
-}
-log(`[mini] lane fences on ${fenced} carriageway ways`);
-
 // 干将路 has no pavement on the river side, only the green belt down to the
 // water; that width goes to one more motor lane each way. The river's
 // position is real and close by, so the carriageways widen outward, toward

@@ -63,7 +63,7 @@ function subtractSpan(list: number[], a: number, b: number): number[] {
   return out;
 }
 
-function inFlatRing(x: number, y: number, p: number[]): boolean {
+export function inFlatRing(x: number, y: number, p: number[]): boolean {
   let inside = false;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
     const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
@@ -549,7 +549,9 @@ export class Terrain {
     else {
       // Shop floors, raised pavements, road ribbons.
       const floor = this.floors?.(x, y) ?? null;
-      if (floor !== null) h = floor;
+      // A shop pushed out over a pavement (小蒋房产 on 仓街, 阊门的面店) has the paving drawn inside it,
+      // above its floor: stand on the paving there (ISSUES R28).
+      if (floor !== null) h = floor < this.kerb && this.pavements?.contains(x, y) ? this.kerb : floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
       else h = this.roadSurfaceAt(x, y);
     }

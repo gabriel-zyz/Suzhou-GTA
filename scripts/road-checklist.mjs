@@ -4,13 +4,15 @@
 // bearing off by more than a few degrees, junctions with named roads that the
 // game lacks or has extra, and open problems in ISSUES「待办」that name it.
 // Only junctions inside the moat are compared (outside it the compact map is
-// just scenery). The hand-filled columns (新旧档, 走向, 类别, 连接, 日期, 备注)
-// are kept when the file is regenerated.
+// just scenery). Phase 2 adds the game's cross-section of each road (游戏断面)
+// to hold against the panorama. The hand-filled columns (新旧档, 走向, 类别,
+// 连接, 日期, 备注, 现实断面, 断面, 断面日期) are kept when the file is regenerated.
 //
 //   node scripts/road-checklist.mjs
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { BoxGrid, closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
+import { walkOf } from './lib/roadStandard.mjs';
 
 const OUT = 'docs/road-checklist.md';
 const core = JSON.parse(readFileSync('data/suzhou-core.json', 'utf8'));
@@ -166,7 +168,56 @@ const miniTown = unflat(mini.boundary);
 const real = analyse(core, coreTown, 0.5);
 const game = analyse(mini, miniTown, 1.5);
 
-// ---------- open phase-1 problems in ISSUES「待办」 ----------
+// ---------- the game's cross-section (phase 2) ----------
+
+const m1 = (v) => (Math.round(v * 10) / 10).toString();
+/** One road's cross-section as the game draws it (src/world/markings.ts, pavements.ts; docs/road-standard.md). */
+function section(r) {
+  if (r.k === 4 && r.s === undefined) return `人行小路 ${m1(r.w)} m`;
+  const kind = KIND[r.s];
+  if (r.s >= 3) return `${kind} ${m1(r.w)} m，铺到墙`;
+  const parts = [];
+  if (r.o) {
+    // One carriageway of a divided road: lanes, then what lies along its kerb, then across the middle.
+    const motor = r.w - (r.f ?? 0) - (r.v ?? 0);
+    parts.push(`每幅 ${m1(r.w)} m：机动 ${Math.max(1, Math.floor(motor / 3.2))} 道`);
+    if (r.f) parts.push(`非机 ${m1(r.f)}${r.v ? `，绿带 ${m1(r.v)}` : r.fp ? '，画线' : '，栏杆'}`);
+    if (r.kp) parts.push('路缘花箱');
+    const MEDIAN = { 1: '中央护栏', 2: '黄双线', 3: '花箱护栏' };
+    if (r.m) parts.push(MEDIAN[r.m]);
+    if (r.g) parts.push('中间一侧草地（河边）');
+  } else {
+    const half = r.w / 2;
+    if (r.s === 2) parts.push(`${m1(r.w)} m，无中线`);
+    else if (r.s === 1 && r.w >= 10.5) parts.push(`双向 ${m1(r.w)} m，${r.w >= 12 ? '黄双线' : '黄单线'}，每向 1 道＋非机线`);
+    else parts.push(`双向 ${m1(r.w)} m，${r.w >= 12 ? '黄双线' : '黄单线'}，每向 ${Math.max(1, Math.floor(half / 3.2))} 道`);
+  }
+  if (r.u) parts.push(`下穿 ${m1(r.u)} m`);
+  const walk = walkOf(r);
+  parts.push(walk ? `人行道 ${m1(walk)}` : '无人行道');
+  if (r.rv) parts.push('人行道外是河');
+  return parts.join('；');
+}
+
+/** The cross-section of most of a road's length in town (or anywhere), and how many others it has. */
+function sectionOf(roads, town) {
+  const by = new Map();
+  const inTown = roads.some((r) => pointInRing([r.p[0], r.p[1]], town));
+  for (const r of roads) {
+    if (inTown && !pointInRing([r.p[0], r.p[1]], town) && !pointInRing([r.p[r.p.length - 2], r.p[r.p.length - 1]], town)) continue;
+    let L = 0;
+    for (let i = 0; i + 3 < r.p.length; i += 2) L += segLen(r.p, i);
+    const k = section(r);
+    by.set(k, (by.get(k) ?? 0) + L);
+  }
+  const list = [...by].sort((a, b) => b[1] - a[1]);
+  if (!list.length) return '';
+  const total = list.reduce((t, [, L]) => t + L, 0);
+  const others = list.slice(1).filter(([, L]) => L > 0.1 * total);
+  return list[0][0] + (others.length ? `（另有 ${others.map(([k, L]) => `${k} ${Math.round(L)} m`).join('；')}）` : '');
+}
+
+// ---------- open phase-1 and phase-2 problems in ISSUES「待办」 ----------
 
 const todo = [];
 {
@@ -181,7 +232,7 @@ const todo = [];
 
 // ---------- hand-filled columns of the existing file ----------
 
-const HAND = ['新旧档', '走向', '类别', '连接', '日期', '备注'];
+const HAND = ['新旧档', '走向', '类别', '连接', '日期', '备注', '现实断面', '断面', '断面日期'];
 const kept = new Map();
 if (existsSync(OUT)) {
   let head = null;
@@ -217,8 +268,10 @@ for (const g of game.values()) {
     if (missing.length) hints.push('少接：' + missing.join('、'));
     if (extra.length) hints.push('多接：' + extra.join('、'));
   }
-  const problems = todo.filter((t) => t.phase === 1 && t.where.includes(g.name)).map((t) => `\`${t.id}\``);
-  if (problems.length) hints.push('待办 ' + problems.join(' '));
+  for (const phase of [1, 2]) {
+    const problems = todo.filter((t) => t.phase === phase && t.where.includes(g.name)).map((t) => `\`${t.id}\``);
+    if (problems.length) hints.push(`待办${phase === 2 ? '（第 2 阶段）' : ''} ` + problems.join(' '));
+  }
   const [gx, gy] = midpoint(g.roads, miniTown);
   const bd = r ? toBd(...midpoint(r.roads, coreTown)) : null;
   const where = g.inLen > 0.9 * g.len ? '城内' : g.inLen < 0.1 * g.len ? '城外' : '跨城河';
@@ -228,32 +281,35 @@ for (const g of game.values()) {
     cells: {
       路名: g.name, 范围: where, 归类: kind, 数据等级: cls, 行车: oneway, '游戏长 m': fmt(g.len),
       游戏坐标: `${fmt(gx)},${fmt(gy)}`, '全景 BD-09': bd ? `${bd[0].toFixed(5)},${bd[1].toFixed(5)}` : '',
-      自动提示: hints.join('；'),
+      自动提示: hints.join('；'), 游戏断面: sectionOf(g.roads, miniTown),
       ...Object.fromEntries(HAND.map((h) => [h, kept.get(g.name)?.[h] ?? ''])),
     },
   });
 }
 
-const COLS = ['#', '路名', '范围', '归类', '数据等级', '行车', '游戏长 m', '游戏坐标', '全景 BD-09', '自动提示', ...HAND];
+const COLS = ['#', '路名', '范围', '归类', '数据等级', '行车', '游戏长 m', '游戏坐标', '全景 BD-09', '自动提示', ...HAND.slice(0, 6), '游戏断面', ...HAND.slice(6)];
 let n = 0;
 const out = [];
 out.push('# 全城道路核对表');
 out.push('');
-out.push('第 1–4 阶段逐条核对用（[ROADMAP.md](ROADMAP.md)「全城逐条」）。由 `node scripts/road-checklist.mjs` 从 `suzhou-mini.json` 和 `data/suzhou-core.json` 生成；重新生成时手填的几列（新旧档、走向、类别、连接、日期、备注）会保留，其余列重算。');
+out.push('第 1–4 阶段逐条核对用（[ROADMAP.md](ROADMAP.md)「全城逐条」）。由 `node scripts/road-checklist.mjs` 从 `suzhou-mini.json` 和 `data/suzhou-core.json` 生成；重新生成时手填的几列（新旧档、走向、类别、连接、日期、备注、现实断面、断面、断面日期）会保留，其余列重算。');
 out.push('');
 out.push('- **归类**：游戏里这条路按 road-standard 归的类（`roadStandard.mjs` 的 `s`），按长度取最多的一种；**数据等级**是 OSM 的等级。**行车**：「双幅」是中间分隔的两幅单行（大马路多是这样），「单行」「部分单行」是真单行，空着是双向。');
 out.push('- **游戏坐标**：缩小版地图里这条路中段的一点（米）。**全景 BD-09**：真实这条路中段的一点，百度坐标（经度,纬度），查全景的方法见 ISSUES T9。两个点不一定是同一处。');
-out.push(`- **自动提示**（只比古城护城河以内）：「走向差」是游戏和现实整条路的平均走向差超过 ${BEARING_TOL}°；「少接」是现实里和这条路相接、游戏里也有但没接上的路；「多接」是游戏里接上了、现实里不相接的路（高架、立交、两路靠得太近也会报，要看图判断）；「待办」是 ISSUES 待办表里第 1 阶段点名这条路的问题。提示只是线索，以全景和卫星图为准。`);
+out.push(`- **自动提示**（只比古城护城河以内）：「走向差」是游戏和现实整条路的平均走向差超过 ${BEARING_TOL}°；「少接」是现实里和这条路相接、游戏里也有但没接上的路；「多接」是游戏里接上了、现实里不相接的路（高架、立交、两路靠得太近也会报，要看图判断）；「待办」是 ISSUES 待办表里第 1、2 阶段点名这条路的问题。提示只是线索，以全景和卫星图为准。`);
 out.push('- **范围**：游戏里这条路在护城河以内的长度占九成以上算「城内」，一成以下算「城外」，其余「跨城河」。**古城以外的路先不管**（2026-10-06 用户定）：城外的不核，跨城河的只核城内那段。');
 out.push('- **新旧档**：新 / 一般 / 旧（ROADMAP「现实和美术规范怎么分工」），第 2–3 阶段扫街时填。');
 out.push('- **走向、类别、连接**：第 1 阶段核对，对照「归类」和真实的车道数核类别；对了打 ✓，不对写「✗」并在备注里写清楚，改好后再改成 ✓。');
+out.push('- **游戏断面**（第 2 阶段，自动）：游戏现在画出来的横断面，从地图数据算（车道数照 `markings.ts` 每 3.2 m 一道，人行道宽照 `roadStandard.mjs` 的 `walkOf`）。分两幅的路写一幅，「每幅」宽含非机动车道和绿带。城内的路只算城内那段；占一成以上长度的其他断面写在括号里。');
+out.push('- **现实断面、断面、断面日期**（第 2 阶段，手填）：照百度全景写现实的横断面（车道数、非机动车道和怎么隔、对向怎么分、人行道宽和铺装、路缘、标线），和「游戏断面」比；对了在「断面」打 ✓，不对写 ✗、在备注里写怎么改，改好后打 ✓。新旧档这一阶段一起填。');
 out.push('');
 for (const kind of ORDER) {
   const list = rows.get(kind).sort((a, b) => b.len - a.len);
   if (!list.length) continue;
   const done = list.filter((r) => ['走向', '类别', '连接'].every((h) => r.cells[h] === '✓')).length;
+  const done2 = list.filter((r) => r.cells.断面 === '✓').length;
   const outside = list.filter((r) => r.cells.范围 === '城外').length;
-  out.push(`## ${kind}（${list.length} 条，城外 ${outside}；第 1 阶段已核 ${done}）`);
+  out.push(`## ${kind}（${list.length} 条，城外 ${outside}；第 1 阶段已核 ${done}，第 2 阶段已核 ${done2}）`);
   out.push('');
   out.push(`| ${COLS.join(' | ')} |`);
   out.push(`|${COLS.map(() => '---').join('|')}|`);
@@ -264,7 +320,7 @@ for (const kind of ORDER) {
 const lost = [...real.values()].filter((r) => !game.has(r.name) && r.inLen > 30 && [...r.classes.keys()].some((k) => k <= 3))
   .sort((a, b) => b.inLen - a.inLen);
 if (lost.length) {
-  const LCOLS = ['#', '路名', '数据等级', '现实城内长 m', '全景 BD-09', '接的路', ...HAND];
+  const LCOLS = ['#', '路名', '数据等级', '现实城内长 m', '全景 BD-09', '接的路', ...HAND.slice(0, 6)];
   const done = lost.filter((r) => kept.get(r.name)?.连接 === '✓').length;
   out.push(`## 缩小版里没有的路（${lost.length} 条，城内；第 1 阶段已核 ${done}）`);
   out.push('');
