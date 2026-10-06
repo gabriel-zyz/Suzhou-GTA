@@ -34,6 +34,19 @@ const PAVED_CAR_STREETS = { 宫巷: 7, 仓街: 7 };
  * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of
  * where it meets the cross street. */
 const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路' } };
+/** Real widths of the old-lane (setts) parts of lanes the data draws too narrow: 肖家巷 east of 临顿路 has cars
+ * parked along one side of about 4.5 m of setts between whitewashed walls (百度全景 2017, ISSUES R32). */
+const OLD_LANE_WIDTHS = { 肖家巷: 4.5 };
+/** Lanes whose parts between cross streets are different kinds of street. 建新巷 (百度全景 2017, 2019, ISSUES R33):
+ * from 临顿路 to 丁家巷 about 10 m of asphalt one way, two lanes and a non-motor lane painted off along the right,
+ * pavements, buses; east of 丁家巷 a lane about 3 m wide between walls. A part runs from the cross street `from`
+ * (or the lane's start) to `to` (or its end), x growing; `f` a painted non-motor lane that wide. */
+const LANE_PARTS = {
+  建新巷: [
+    { to: '丁家巷', s: STD.STREET, w: 10, f: 2.2 },
+    { from: '丁家巷', to: '东大园', s: STD.LANE, w: 3 },
+  ],
+};
 /** 仁恒仓街, the shopping quarter built 2019-23 on the 狮子口 prison site between 仓街 and the moat: light granite
  * from shopfront to shopfront, no kerbs (photos at its opening, 2023-10). Its paths without names go with it. */
 const CANGJIE_LANES = ['塔巷', '三官弄', '戴家弄', '狮子口'];
@@ -175,6 +188,22 @@ export function classifyRoads(roads, nameOf) {
     for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
     return mx / (r.p.length / 2) > x ? PAVED_CAR_PARTS[name].w : null;
   };
+  // Where each lane's parts meet their cross streets (x of the shared vertex).
+  const crossAt = (name, cross) => {
+    const at = new Set(roads.filter((r) => nameOf(r.n) === cross).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
+    const xs = roads.filter((r) => nameOf(r.n) === name).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && at.has(`${v},${r.p[i + 1]}`) ? [v] : [])));
+    return xs.length ? Math.min(...xs) : undefined;
+  };
+  const partBounds = new Map(Object.entries(LANE_PARTS).map(([name, parts]) => [name, parts.map((p) => [p.from ? crossAt(name, p.from) : -Infinity, p.to ? crossAt(name, p.to) : Infinity])]));
+  const lanePart = (r, name) => {
+    const bounds = partBounds.get(name);
+    if (!bounds || r.k > 2) return null;
+    let mx = 0;
+    for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
+    mx /= r.p.length / 2;
+    const i = bounds.findIndex(([a, b]) => a !== undefined && b !== undefined && mx > a && mx < b);
+    return i < 0 ? null : LANE_PARTS[name][i];
+  };
   const stats = { 大马路: 0, 小马路: 0, 小巷: 0, 步行街: 0, 石板路: 0, 老巷: 0, widened: 0 };
   const label = ['大马路', '小马路', '小巷', '步行街', '石板路', '老巷'];
   for (const r of roads) {
@@ -186,10 +215,21 @@ export function classifyRoads(roads, nameOf) {
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
+    const part = lanePart(r, name);
+    if (part) {
+      r.s = part.s;
+      if (part.w !== r.w) { r.w = part.w; stats.widened++; }
+      // Too narrow for cars: a lane for people and e-bikes, both ways.
+      if (part.w < 4.5) delete r.o;
+      if (part.f && r.o) { r.f = part.f; r.fp = 1; }
+      stats[label[r.s]]++;
+      continue;
+    }
     if (r.s === undefined) continue;
     stats[label[r.s]]++;
     const w = pavedCar(r, name) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
     if (w && w !== r.w) { r.w = w; stats.widened++; }
+    if (r.s === STD.OLD_LANE && OLD_LANE_WIDTHS[name] && r.w !== OLD_LANE_WIDTHS[name]) { r.w = OLD_LANE_WIDTHS[name]; stats.widened++; }
   }
   return stats;
 }

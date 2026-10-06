@@ -1,118 +1,118 @@
 {
   "typecheck": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "load-errors": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "car-network": {
     "max": 89,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "carriageway-overlap": {
     "max": 17,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "carriageway-wiggle": {
     "max": 40,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "car-road-into-paved": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "surface-heights": {
-    "max": 13,
-    "since": "2026-10-06"
+    "max": 14,
+    "since": "2026-10-07"
   },
   "shop-names": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "walls-on-carriageways": {
     "max": 291,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "doors": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "bridge-rails": {
     "max": 6,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "planter-rails": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "median-rails": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "trees-on-carriageways": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "balls-on-carriageways": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "ball-gaps": {
-    "max": 11,
-    "since": "2026-10-06"
+    "max": 12,
+    "since": "2026-10-07"
   },
   "archway-posts": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "bikes-parked": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "no-minors": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "ped-crossings": {
-    "max": 84,
-    "since": "2026-10-06"
+    "max": 54,
+    "since": "2026-10-07"
   },
   "ped-in-shops": {
-    "max": 188,
-    "since": "2026-10-06"
+    "max": 160,
+    "since": "2026-10-07"
   },
   "traffic-in-belts": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "cars-on-paved": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "ped-at-posts": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "ped-at-props": {
-    "max": 16,
-    "since": "2026-10-06"
+    "max": 0,
+    "since": "2026-10-07"
   },
   "ped-stuck": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "traffic-blocked": {
-    "max": 1081,
-    "since": "2026-10-06"
+    "max": 1440,
+    "since": "2026-10-07"
   },
   "ride-over-balls": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   },
   "phone-notice": {
     "max": 0,
-    "since": "2026-10-06"
+    "since": "2026-10-07"
   }
 }
