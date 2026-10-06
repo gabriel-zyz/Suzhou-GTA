@@ -1,0 +1,264 @@
+// The town-wide road checklist (docs/road-checklist.md, ROADMAP「全城逐条」):
+// every named road of the compact map with its kind, a point to look up in
+// 百度全景, and hints from comparing it with the real map (suzhou-core.json):
+// bearing off by more than a few degrees, junctions with named roads that the
+// game lacks or has extra, and open problems in ISSUES「待办」that name it.
+// Only junctions inside the moat are compared (outside it the compact map is
+// just scenery). The hand-filled columns (新旧档, 走向, 类别, 连接, 日期, 备注)
+// are kept when the file is regenerated.
+//
+//   node scripts/road-checklist.mjs
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { BoxGrid, closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
+
+const OUT = 'docs/road-checklist.md';
+const core = JSON.parse(readFileSync('data/suzhou-core.json', 'utf8'));
+const mini = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+
+const KIND = ['大马路', '小马路', '小巷', '步行街', '石板路', '老巷'];
+const ORDER = ['大马路', '小马路', '步行街', '石板路', '老巷', '小巷', '人行小路'];
+const CLASS = ['主干', '次干', '支路', '步行', '小路'];
+/** Bearing differences above this (degrees) are flagged. */
+const BEARING_TOL = 8;
+
+// ---------- coordinates: core local metres -> WGS84 -> GCJ-02 -> BD-09 ----------
+
+const { south, west, north, east } = core.meta.bbox;
+const lat0 = (south + north) / 2, lon0 = (west + east) / 2;
+const phi = (lat0 * Math.PI) / 180;
+const M_LAT = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi);
+const M_LON = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
+
+function wgsToGcj(lon, lat) {
+  const a = 6378245.0, ee = 0.00669342162296594323;
+  const x = lon - 105, y = lat - 35;
+  let dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  dLat += ((20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2) / 3;
+  dLat += ((20 * Math.sin(y * Math.PI) + 40 * Math.sin((y / 3) * Math.PI)) * 2) / 3;
+  dLat += ((160 * Math.sin((y / 12) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30)) * 2) / 3;
+  let dLon = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  dLon += ((20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2) / 3;
+  dLon += ((20 * Math.sin(x * Math.PI) + 40 * Math.sin((x / 3) * Math.PI)) * 2) / 3;
+  dLon += ((150 * Math.sin((x / 12) * Math.PI) + 300 * Math.sin((x / 30) * Math.PI)) * 2) / 3;
+  const rad = (lat / 180) * Math.PI;
+  let magic = Math.sin(rad);
+  magic = 1 - ee * magic * magic;
+  const sq = Math.sqrt(magic);
+  dLat = (dLat * 180) / (((a * (1 - ee)) / (magic * sq)) * Math.PI);
+  dLon = (dLon * 180) / ((a / sq) * Math.cos(rad) * Math.PI);
+  return [lon + dLon, lat + dLat];
+}
+function gcjToBd(lon, lat) {
+  const xp = (Math.PI * 3000) / 180;
+  const z = Math.sqrt(lon * lon + lat * lat) + 0.00002 * Math.sin(lat * xp);
+  const t = Math.atan2(lat, lon) + 0.000003 * Math.cos(lon * xp);
+  return [z * Math.cos(t) + 0.0065, z * Math.sin(t) + 0.006];
+}
+const toBd = (x, y) => gcjToBd(...wgsToGcj(lon0 + x / M_LON, lat0 + y / M_LAT));
+
+// ---------- per-map analysis ----------
+
+function joinLines(lines) {
+  const left = lines.map((l) => unflat(l.p));
+  let ring = left.shift();
+  const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  for (let guard = 0; left.length && guard < 100; guard++) {
+    const end = ring[ring.length - 1];
+    const i = left.findIndex((l) => same(l[0], end) || same(l[l.length - 1], end));
+    if (i < 0) break;
+    let l = left.splice(i, 1)[0];
+    if (!same(l[0], end)) l = l.slice().reverse();
+    ring = ring.concat(l.slice(1));
+  }
+  if (same(ring[0], ring[ring.length - 1])) ring.pop();
+  return ring;
+}
+
+const segLen = (p, i) => Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+
+/**
+ * Per road name: length per kind, length-weighted axial bearing of the part
+ * inside the town, and the names of the roads it meets inside the town.
+ */
+function analyse(world, town, tol) {
+  const nameOf = (n) => (n != null && n >= 0 ? world.names[n] : '');
+  const inside = (x, y) => pointInRing([x, y], town);
+  const by = new Map();
+  const get = (name) => {
+    if (!by.has(name)) by.set(name, { name, len: 0, inLen: 0, kinds: new Map(), classes: new Map(), oneway: 0, c: 0, s: 0, meets: new Set(), roads: [] });
+    return by.get(name);
+  };
+  const grid = new BoxGrid(30);
+  for (const r of world.roads) {
+    const name = nameOf(r.n);
+    if (!name) continue;
+    const a = get(name);
+    a.roads.push(r);
+    const kind = r.k === 4 ? '人行小路' : KIND[r.s ?? r.k];
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const L = segLen(r.p, i);
+      a.len += L;
+      a.kinds.set(kind, (a.kinds.get(kind) ?? 0) + L);
+      a.classes.set(r.k, (a.classes.get(r.k) ?? 0) + L);
+      if (r.o) a.oneway += L;
+      const [ax, ay, bx, by_] = r.p.slice(i, i + 4);
+      if (inside((ax + bx) / 2, (ay + by_) / 2)) {
+        a.inLen += L;
+        // Axial bearing: double the angle so opposite directions add up.
+        const t = 2 * Math.atan2(by_ - ay, bx - ax);
+        a.c += L * Math.cos(t);
+        a.s += L * Math.sin(t);
+      }
+      grid.add(Math.min(ax, bx) - tol, Math.min(ay, by_) - tol, Math.max(ax, bx) + tol, Math.max(ay, by_) + tol, [ax, ay, bx, by_, name]);
+    }
+  }
+  // Two roads meet where a vertex of one lies on the other.
+  for (const a of by.values()) {
+    for (const r of a.roads) {
+      for (let i = 0; i < r.p.length; i += 2) {
+        const x = r.p[i], y = r.p[i + 1];
+        if (!inside(x, y)) continue;
+        for (const s of grid.near(x, y, tol)) {
+          if (s[4] === a.name || a.meets.has(s[4])) continue;
+          if (closestOnSegment(x, y, s[0], s[1], s[2], s[3])[2] <= tol) {
+            a.meets.add(s[4]);
+            get(s[4]).meets.add(a.name);
+          }
+        }
+      }
+    }
+  }
+  for (const a of by.values()) {
+    a.inTown = a.c * a.c + a.s * a.s > 0;
+    a.bearing = (((Math.atan2(a.s, a.c) / 2) * 180) / Math.PI + 180) % 180;
+    // One-way length travelling either way along the road's axis: both ways means a divided road.
+    const t = Math.atan2(a.s, a.c) / 2, ux = Math.cos(t), uy = Math.sin(t);
+    a.travel = 0;
+    for (const r of a.roads) {
+      if (!r.o) continue;
+      for (let i = 0; i + 3 < r.p.length; i += 2) a.travel += r.o * ((r.p[i + 2] - r.p[i]) * ux + (r.p[i + 3] - r.p[i + 1]) * uy);
+    }
+  }
+  return by;
+}
+
+/** The point halfway along a name's longest polyline (preferring one inside the town). */
+function midpoint(roads, town) {
+  const lenOf = (r) => { let L = 0; for (let i = 0; i + 3 < r.p.length; i += 2) L += segLen(r.p, i); return L; };
+  const inTown = roads.filter((r) => pointInRing([r.p[0], r.p[1]], town) || pointInRing([r.p[r.p.length - 2], r.p[r.p.length - 1]], town));
+  const pool = inTown.length ? inTown : roads;
+  const r = pool.reduce((best, x) => (lenOf(x) > lenOf(best) ? x : best));
+  let half = lenOf(r) / 2;
+  for (let i = 0; i + 3 < r.p.length; i += 2) {
+    const L = segLen(r.p, i);
+    if (half <= L) {
+      const t = L ? half / L : 0;
+      return [r.p[i] + (r.p[i + 2] - r.p[i]) * t, r.p[i + 1] + (r.p[i + 3] - r.p[i + 1]) * t];
+    }
+    half -= L;
+  }
+  return [r.p[0], r.p[1]];
+}
+
+const coreTown = joinLines(core.water.lines.filter((l) => core.names[l.n] === '外城河'));
+const miniTown = unflat(mini.boundary);
+const real = analyse(core, coreTown, 0.5);
+const game = analyse(mini, miniTown, 1.5);
+
+// ---------- open phase-1 problems in ISSUES「待办」 ----------
+
+const todo = [];
+{
+  const issues = readFileSync('docs/ISSUES.md', 'utf8');
+  const sec = issues.split(/^## 待办/m)[1]?.split(/^## /m)[0] ?? '';
+  for (const line of sec.split('\n')) {
+    const cells = line.split('|').map((c) => c.trim());
+    if (cells.length < 7 || !/^\d+$/.test(cells[1])) continue;
+    todo.push({ phase: +cells[1], id: cells[3].replace(/`/g, ''), where: cells[5] });
+  }
+}
+
+// ---------- hand-filled columns of the existing file ----------
+
+const HAND = ['新旧档', '走向', '类别', '连接', '日期', '备注'];
+const kept = new Map();
+if (existsSync(OUT)) {
+  let head = null;
+  for (const line of readFileSync(OUT, 'utf8').split('\n')) {
+    if (!line.startsWith('|')) { head = null; continue; }
+    const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+    if (!head) { head = cells; continue; }
+    if (cells[0].startsWith('---')) continue;
+    const name = cells[head.indexOf('路名')];
+    kept.set(name, Object.fromEntries(HAND.map((h) => [h, cells[head.indexOf(h)] ?? ''])));
+  }
+}
+
+// ---------- table ----------
+
+const fmt = (v) => Math.round(v);
+const rows = new Map(ORDER.map((k) => [k, []]));
+for (const g of game.values()) {
+  const r = real.get(g.name);
+  const kinds = [...g.kinds].sort((a, b) => b[1] - a[1]);
+  const kind = kinds[0][0];
+  const cls = [...g.classes].sort((a, b) => b[1] - a[1]).map(([k]) => CLASS[k]).join('、');
+  const hints = [];
+  if (kinds.length > 1) hints.push('分段：' + kinds.map(([k, L]) => `${k} ${fmt(L)} m`).join('，'));
+  if (r?.inTown && g.inTown) {
+    let d = Math.abs(g.bearing - r.bearing);
+    d = Math.min(d, 180 - d);
+    if (d > BEARING_TOL) hints.push(`走向差 ${fmt(d)}°`);
+  }
+  if (r && g.inTown) {
+    const missing = [...r.meets].filter((n) => game.has(n) && game.get(n).inTown && !g.meets.has(n));
+    const extra = [...g.meets].filter((n) => !r.meets.has(n));
+    if (missing.length) hints.push('少接：' + missing.join('、'));
+    if (extra.length) hints.push('多接：' + extra.join('、'));
+  }
+  const problems = todo.filter((t) => t.phase === 1 && t.where.includes(g.name)).map((t) => `\`${t.id}\``);
+  if (problems.length) hints.push('待办 ' + problems.join(' '));
+  const [gx, gy] = midpoint(g.roads, miniTown);
+  const bd = r ? toBd(...midpoint(r.roads, coreTown)) : null;
+  const where = g.inLen > 0.9 * g.len ? '城内' : g.inLen < 0.1 * g.len ? '城外' : '跨城河';
+  const oneway = g.oneway / g.len < 0.1 ? '' : Math.abs(g.travel) < 0.5 * g.oneway ? '双幅' : g.oneway / g.len > 0.9 ? '单行' : '部分单行';
+  rows.get(kind).push({
+    len: g.len,
+    cells: {
+      路名: g.name, 范围: where, 归类: kind, 数据等级: cls, 行车: oneway, '游戏长 m': fmt(g.len),
+      游戏坐标: `${fmt(gx)},${fmt(gy)}`, '全景 BD-09': bd ? `${bd[0].toFixed(5)},${bd[1].toFixed(5)}` : '',
+      自动提示: hints.join('；'),
+      ...Object.fromEntries(HAND.map((h) => [h, kept.get(g.name)?.[h] ?? ''])),
+    },
+  });
+}
+
+const COLS = ['#', '路名', '范围', '归类', '数据等级', '行车', '游戏长 m', '游戏坐标', '全景 BD-09', '自动提示', ...HAND];
+let n = 0;
+const out = [];
+out.push('# 全城道路核对表');
+out.push('');
+out.push('第 1–4 阶段逐条核对用（[ROADMAP.md](ROADMAP.md)「全城逐条」）。由 `node scripts/road-checklist.mjs` 从 `suzhou-mini.json` 和 `data/suzhou-core.json` 生成；重新生成时手填的几列（新旧档、走向、类别、连接、日期、备注）会保留，其余列重算。');
+out.push('');
+out.push('- **归类**：游戏里这条路按 road-standard 归的类（`roadStandard.mjs` 的 `s`），按长度取最多的一种；**数据等级**是 OSM 的等级。**行车**：「双幅」是中间分隔的两幅单行（大马路多是这样），「单行」「部分单行」是真单行，空着是双向。');
+out.push('- **游戏坐标**：缩小版地图里这条路中段的一点（米）。**全景 BD-09**：真实这条路中段的一点，百度坐标（经度,纬度），查全景的方法见 ISSUES T9。两个点不一定是同一处。');
+out.push(`- **自动提示**（只比古城护城河以内）：「走向差」是游戏和现实整条路的平均走向差超过 ${BEARING_TOL}°；「少接」是现实里和这条路相接、游戏里也有但没接上的路；「多接」是游戏里接上了、现实里不相接的路（高架、立交、两路靠得太近也会报，要看图判断）；「待办」是 ISSUES 待办表里第 1 阶段点名这条路的问题。提示只是线索，以全景和卫星图为准。`);
+out.push('- **范围**：游戏里这条路在护城河以内的长度占九成以上算「城内」，一成以下算「城外」，其余「跨城河」。**古城以外的路先不管**（2026-10-06 用户定）：城外的不核，跨城河的只核城内那段。');
+out.push('- **新旧档**：新 / 一般 / 旧（ROADMAP「现实和美术规范怎么分工」），第 2–3 阶段扫街时填。');
+out.push('- **走向、类别、连接**：第 1 阶段核对，对照「归类」和真实的车道数核类别；对了打 ✓，不对写「✗」并在备注里写清楚，改好后再改成 ✓。');
+out.push('');
+for (const kind of ORDER) {
+  const list = rows.get(kind).sort((a, b) => b.len - a.len);
+  if (!list.length) continue;
+  const done = list.filter((r) => ['走向', '类别', '连接'].every((h) => r.cells[h] === '✓')).length;
+  const outside = list.filter((r) => r.cells.范围 === '城外').length;
+  out.push(`## ${kind}（${list.length} 条，城外 ${outside}；第 1 阶段已核 ${done}）`);
+  out.push('');
+  out.push(`| ${COLS.join(' | ')} |`);
+  out.push(`|${COLS.map(() => '---').join('|')}|`);
+  for (const r of list) out.push(`| ${++n} | ${COLS.slice(1).map((c) => String(r.cells[c]).replace(/\|/g, '／')).join(' | ')} |`);
+  out.push('');
+}
+writeFileSync(OUT, out.join('\n'));
+console.log(`[checklist] ${n} named roads -> ${OUT}`);

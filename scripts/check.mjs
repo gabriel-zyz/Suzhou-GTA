@@ -9,7 +9,7 @@
 //
 // Options: --quick skips the build; --only=id,id runs just those checks; --update writes the
 // current numbers into the baseline (do this only after looking at why they changed, and say so
-// in ISSUES); --headed shows the browser.
+// in ISSUES); --headed shows the browser; --detail prints every check's places, passing ones too.
 
 import { spawnSync } from 'node:child_process';
 import { spawn } from 'node:child_process';
@@ -25,6 +25,7 @@ const args = process.argv.slice(2);
 const quick = args.includes('--quick');
 const update = args.includes('--update');
 const headed = args.includes('--headed');
+const detailAll = args.includes('--detail');
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
 const BASELINE = 'scripts/check-baseline.json';
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -252,7 +253,7 @@ console.log('');
 console.log(`${pad('阶段', 5)}${pad('检查项', 44)}${pad('结果', 8)}${pad('基线', 8)}状态`);
 for (const r of rows.sort((a, b) => a.phase - b.phase)) {
   console.log(`${pad(r.phase, 5)}${pad(r.name, 44)}${pad(r.value, 8)}${pad(r.max, 8)}${r.status}`);
-  if (r.status !== '通过' && r.status !== '记录') for (const d of r.detail.slice(0, 6)) console.log(`${' '.repeat(7)}${d}`);
+  if (detailAll || (r.status !== '通过' && r.status !== '记录')) for (const d of detailAll ? r.detail : r.detail.slice(0, 6)) console.log(`${' '.repeat(7)}${d}`);
 }
 console.log('');
 console.log('还要人看的：');

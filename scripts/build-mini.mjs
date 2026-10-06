@@ -442,13 +442,42 @@ for (const c of candidates) {
     }
     along += L;
   }
-  if (samples && crowded / samples > 0.35) { droppedCrowded++; continue; }
   if (samples && inWater / samples > 0.1) { droppedWet++; continue; }
+  if (samples && crowded / samples > 0.35) { droppedCrowded++; c.crowded = true; continue; }
   kept.push(road);
   addSegs(road);
 }
-// Bridges and stubs whose connections were dropped would float on their own.
 const vkey = (x, y) => `${x},${y}`;
+// A crowded piece that joins the rest of its lane to a street (main or medium class) comes back:
+// without it the lane stops short of the street it really opens onto (官库巷 at 人民路, 瓣莲巷 at
+// 养育巷, 西支家巷 at 道前街). Lanes meeting lanes stay thinned, and the shopping streets' lanes too.
+/** Lanes of the 观前街 shopping streets: cars stay out of them. */
+const PEDESTRIAN_LANES = new Set(['太监弄', '第一天门', '宫巷', '北局', '碧凤坊', '东脚门', '西脚门', '大成坊', '洙泗巷']);
+let rejoined = 0;
+for (let grew = true; grew; ) {
+  grew = false;
+  const at = new Map();
+  for (const r of kept) for (let j = 0; j < r.p.length; j += 2) {
+    const k = vkey(r.p[j], r.p[j + 1]);
+    if (!at.has(k)) at.set(k, { names: new Set(), street: false });
+    at.get(k).names.add(r.n ?? -1);
+    if (r.k <= 1) at.get(k).street = true;
+  }
+  for (const c of candidates) {
+    const r = c.road, n = r.p.length;
+    if (!c.crowded || r.n == null || r.n < 0 || r.k !== 2 || PEDESTRIAN_LANES.has(nameOf(r.n))) continue;
+    const ends = [at.get(vkey(r.p[0], r.p[1])), at.get(vkey(r.p[n - 2], r.p[n - 1]))];
+    const own = (s) => s?.names.has(r.n), other = (s) => s?.street && [...s.names].some((m) => m !== r.n);
+    if (!((own(ends[0]) && other(ends[1])) || (own(ends[1]) && other(ends[0])))) continue;
+    c.crowded = false;
+    kept.push(r);
+    addSegs(r);
+    droppedCrowded--;
+    rejoined++;
+    grew = true;
+  }
+}
+// Bridges and stubs whose connections were dropped would float on their own.
 for (let pass = 0; pass < 4; pass++) {
   const uses = new Map();
   for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); uses.set(k, (uses.get(k) ?? 0) + 1); }
@@ -464,7 +493,7 @@ for (let pass = 0; pass < 4; pass++) {
   }
   if (kept.length === before) break;
 }
-log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water)`);
+log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up)`);
 // 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
 // two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
 // just behind its west pavement, closer in the squeezed map than the street is wide, so the

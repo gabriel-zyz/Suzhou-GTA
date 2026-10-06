@@ -18,8 +18,10 @@ import { BoxGrid, closestOnSegment } from './geometry.mjs';
 
 export const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_LANE: 5 };
 
-/** Medium class in the data, two lanes each way in reality (百度全景 2019-22; 竹辉路 from the satellite view). */
-const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路', '临顿路']);
+/** Medium class in the data, two lanes each way in reality (百度全景 2019-22; 竹辉路 from the satellite view; 西汇路's east end, 2021). */
+const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路', '临顿路', '西汇路']);
+/** Medium class in the data, really lanes with no centre line and no pavements (百度全景 2017). */
+const LANE_STREETS = new Set(['宝城桥街']);
 /** The shopping streets round 观前街. Other pedestrian streets are stone streets. */
 const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局', '北局一弄', '东脚门', '西脚门', '大成坊', '洙泗巷', '第一天门', '碧凤坊', '步行街']);
 const STONE_STREETS = new Set(['平江路', '山塘街', '中张家巷']);
@@ -31,8 +33,9 @@ const FOOTWAY_LANES = { 悬桥巷: 6 };
 const QUARTER_REACH = 120;
 /** Unnamed pedestrian ways this close to 观前街 belong to its shopping streets. */
 const SHOPPING_REACH = 200;
-/** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图). */
-const WIDTHS = { 观前街: 13 };
+/** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
+ * from wall to wall, room for a parked car and one passing (全景 2017). */
+const WIDTHS = { 观前街: 13, 宝城桥街: 5.4 };
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 
@@ -94,7 +97,7 @@ export function classifyRoads(roads, nameOf) {
     const name = nameOf(r.n);
     delete r.s;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
-    else if (r.k === 1) r.s = /(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9) ? STD.STREET : STD.LANE;
+    else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && nearShopping(r, SHOPPING_REACH)) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
