@@ -63,25 +63,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
   for (const p of world.plazas) if (!p.pv) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
-  // A street for cars that ends on a pedestrian street (or a footpath) stops at its edge: its
-  // ribbon would otherwise run on to the shared centre line, a patch of asphalt over the paving.
-  const users = new Map<string, RoadData[]>();
-  for (const r of world.roads) {
-    for (const i of [0, r.p.length - 2]) {
-      const k = `${r.p[i]},${r.p[i + 1]}`;
-      if (!users.has(k)) users.set(k, []);
-      users.get(k)!.push(r);
-    }
-  }
-  for (const r of world.roads) {
-    for (let i = 2; i + 2 < r.p.length; i += 2) users.get(`${r.p[i]},${r.p[i + 1]}`)?.push(r);
-  }
-  const trimAt = (r: RoadData, i: number) => {
-    if (r.k > RoadClass.Minor) return 0;
-    const others = (users.get(`${r.p[i]},${r.p[i + 1]}`) ?? []).filter((o) => o !== r);
-    if (!others.length || others.some((o) => o.k <= RoadClass.Minor)) return 0;
-    return Math.max(...others.map((o) => o.w / 2));
-  };
+  const trimAt = asphaltTrims(world.roads);
   // Draw minor roads first; higher classes sit slightly above them anyway.
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
@@ -120,6 +102,58 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     child.matrixAutoUpdate = false;
   }
   return group;
+}
+
+/**
+ * How far the asphalt of a road stops short of each end (m), as `trimAt(road, index of the end's x)`.
+ * A street for cars ending on a pedestrian or stone street (or only footpaths) stops at its edge: its
+ * ribbon would otherwise run on to the shared centre line, a patch of asphalt over the paving (R4). It
+ * stops there too where a lane goes on across the paving (平江路's lane mouths: the slabs run across,
+ * R27), and coming in at a slant it stops further back, by the half width over the sine of the angle
+ * (观巷 into 观前街). Shared with the regression check, which measures what is drawn.
+ */
+export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => number {
+  const users = new Map<string, RoadData[]>();
+  const add = (r: RoadData, i: number) => {
+    const k = `${r.p[i]},${r.p[i + 1]}`;
+    if (!users.has(k)) users.set(k, []);
+    users.get(k)!.push(r);
+  };
+  for (const r of roads) for (let i = 0; i < r.p.length; i += 2) add(r, i);
+  /** Unit direction of `r` at its vertex `i`, from its neighbouring vertices. */
+  const dirAt = (r: RoadData, i: number): [number, number] => {
+    const a = Math.max(0, i - 2), b = Math.min(r.p.length - 2, i + 2);
+    const dx = r.p[b] - r.p[a], dy = r.p[b + 1] - r.p[a + 1], l = Math.hypot(dx, dy) || 1;
+    return [dx / l, dy / l];
+  };
+  return (r, end) => {
+    if (r.k > RoadClass.Minor) return 0;
+    // The junction: the end itself, or a vertex up to 2 m in from a loose end the map overshoots by (胡厢使巷 at 平江路).
+    const step = end === 0 ? 2 : -2;
+    let i = end, past = 0;
+    while (!(users.get(`${r.p[i]},${r.p[i + 1]}`) ?? []).some((o) => o !== r)) {
+      const j = i + step;
+      if (j < 0 || j > r.p.length - 2) return 0;
+      past += Math.hypot(r.p[j] - r.p[i], r.p[j + 1] - r.p[i + 1]);
+      if (past > 2) return 0;
+      i = j;
+    }
+    const key = `${r.p[i]},${r.p[i + 1]}`;
+    const others = (users.get(key) ?? []).filter((o) => o !== r);
+    const paved = others.filter((o) => o.k === RoadClass.Pedestrian);
+    // Only footpaths: back to their edge, as before. Another street carrying on and no paving: no trim.
+    const against = paved.length ? paved : others.every((o) => o.k > RoadClass.Minor) ? others : [];
+    if (!against.length) return 0;
+    const [tx, ty] = dirAt(r, i);
+    let trim = 0;
+    for (const o of against) {
+      const j = o.p.findIndex((_v, k) => k % 2 === 0 && `${o.p[k]},${o.p[k + 1]}` === key);
+      const [ox, oy] = dirAt(o, j < 0 ? 0 : j);
+      const sin = Math.abs(tx * oy - ty * ox);
+      trim = Math.max(trim, o.w / 2 / Math.max(sin, 0.4));
+    }
+    return trim + past;
+  };
 }
 
 /** The polyline with `a` metres cut off its start and `b` off its end (empty if nothing is left). */

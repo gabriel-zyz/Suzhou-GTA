@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
+import { asphaltTrims, trimEnds } from '../world/ground';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { randomLook } from '../people/figures';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
@@ -178,6 +179,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   });
 
   // R1 R21：同名、方向相反的两幅单行道，每 2 m 取点，到对面那幅中线的距离小于两幅半宽之和 0.3 m 以上算重叠。
+  // 不算的（R27）：两幅收成一个点之前的 30 m（R21 照地图的连法收拢，黄线收尖不画）；路口里面
+  // （三条路以上交的点，最宽那条的半宽加 2 m 以内，整片都是路面）；同一条街前后两段首尾相接（宫巷）。
   await check('carriageway-overlap', () => {
     const byName = new Map<number, number[]>();
     world.roads.forEach((r, i) => {
@@ -185,6 +188,47 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (!byName.has(r.n)) byName.set(r.n, []);
       byName.get(r.n)!.push(i);
     });
+    // Each one-way end: the way leaving the point (away from it) and whether traffic leaves there.
+    type End = { i: number; n: number; tx: number; ty: number; out: boolean };
+    const ends = new Map<string, End[]>();
+    world.roads.forEach((r, i) => {
+      if (!r.o || r.n < 0 || r.k > RoadClass.Minor) return;
+      const p = r.p, n = p.length;
+      for (const last of [false, true]) {
+        const [ax, ay, bx, by] = last ? [p[n - 2], p[n - 1], p[n - 4], p[n - 3]] : [p[0], p[1], p[2], p[3]];
+        const l = Math.hypot(bx - ax, by - ay) || 1, key = `${ax},${ay}`;
+        if (!ends.has(key)) ends.set(key, []);
+        ends.get(key)!.push({ i, n: r.n, tx: (bx - ax) / l, ty: (by - ay) / l, out: !last === r.o! > 0 });
+      }
+    });
+    const merges: [number, number, number][] = [];
+    const headOn = new Set<string>();
+    for (const [key, list] of ends) {
+      for (const a of list) for (const b of list) {
+        if (a.i >= b.i || a.n !== b.n) continue;
+        const dot = a.tx * b.tx + a.ty * b.ty;
+        if (a.out !== b.out && dot > 0.5) { const [x, y] = key.split(',').map(Number); merges.push([x, y, a.n]); }
+        if (dot < -0.5) { headOn.add(`${a.i}|${b.i}`); headOn.add(`${b.i}|${a.i}`); }
+      }
+    }
+    const users = new Map<string, Set<number>>();
+    world.roads.forEach((r, i) => {
+      if (r.k > RoadClass.Pedestrian) return;
+      for (let k = 0; k < r.p.length; k += 2) {
+        const key = `${r.p[k]},${r.p[k + 1]}`;
+        if (!users.has(key)) users.set(key, new Set());
+        users.get(key)!.add(i);
+      }
+    });
+    const junctions: [number, number, number][] = [];
+    for (const [key, set] of users) {
+      if (set.size < 3) continue;
+      const [x, y] = key.split(',').map(Number);
+      junctions.push([x, y, Math.max(...[...set].map((i) => world.roads[i].w)) / 2 + 2]);
+    }
+    const excused = (n: number, x: number, y: number) =>
+      merges.some(([mx, my, mn]) => mn === n && Math.hypot(mx - x, my - y) <= 30) ||
+      junctions.some(([jx, jy, r]) => Math.abs(jx - x) < r && Math.abs(jy - y) < r && Math.hypot(jx - x, jy - y) < r);
     const tangentAt = (p: number[], x: number, y: number): [number, number, number] => {
       let best = Infinity, tx = 0, ty = 0;
       for (let i = 0; i + 3 < p.length; i += 2) {
@@ -206,8 +250,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           const tx = (dx / (l || 1)) * dir, ty = (dy / (l || 1)) * dir;
           for (let s = 1; s < l; s += 2) {
             const x = ax + (dx * s) / l, y = ay + (dy * s) / l;
+            if (excused(n, x, y)) continue;
             for (const j of list) {
-              if (j === i) continue;
+              if (j === i || headOn.has(`${i}|${j}`)) continue;
               const o = world.roads[j];
               const [d, ox, oy] = tangentAt(o.p, x, y);
               if ((ox * tx + oy * ty) * o.o! >= -0.5) continue;
@@ -290,24 +335,15 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
 
   // R4：开车的路伸进步行街、石板路。照 ground.ts 的 trimAt 裁过两头之后，端点还在铺石的街的路面里的。
   await check('car-road-into-paved', () => {
-    const users = new Map<string, number[]>();
-    world.roads.forEach((r, i) => {
-      for (let k = 0; k < r.p.length; k += 2) {
-        const key = `${r.p[k]},${r.p[k + 1]}`;
-        if (!users.has(key)) users.set(key, []);
-        users.get(key)!.push(i);
-      }
-    });
+    const trimAt = asphaltTrims(world.roads);
     const bad: [number, number][] = [];
     world.roads.forEach((r, i) => {
       if (r.k > RoadClass.Minor || isPaved(r.s ?? null) || terrain.elevated.has(i)) return;
       for (const end of [0, r.p.length - 2]) {
-        const others = (users.get(`${r.p[end]},${r.p[end + 1]}`) ?? []).filter((j) => j !== i).map((j) => world.roads[j]);
-        const trim = !others.length || others.some((o) => o.k <= RoadClass.Minor) ? 0 : Math.max(...others.map((o) => o.w / 2));
-        // The end after trimming.
-        const inner = end === 0 ? 2 : r.p.length - 4;
-        const dx = r.p[inner] - r.p[end], dy = r.p[inner + 1] - r.p[end + 1], l = Math.hypot(dx, dy) || 1;
-        const x = r.p[end] + (dx / l) * Math.min(trim, l), y = r.p[end + 1] + (dy / l) * Math.min(trim, l);
+        // The end of the asphalt as ground.ts draws it.
+        const p = trimEnds(r.p, end === 0 ? trimAt(r, 0) : 0, end === 0 ? 0 : trimAt(r, end));
+        if (p.length < 4) continue;
+        const x = end === 0 ? p[0] : p[p.length - 2], y = end === 0 ? p[1] : p[p.length - 1];
         let inside = false;
         graph.forEachNear(x, y, 12, (e: GraphEdge, _s: number, d: number) => {
           // (A paved street mapped as a car road takes cars: 宫巷, R24.)

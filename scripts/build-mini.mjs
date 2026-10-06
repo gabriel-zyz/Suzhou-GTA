@@ -458,6 +458,8 @@ const vkey = (x, y) => `${x},${y}`;
 /** Mapped as lanes, really part of a pedestrian street: 太监弄's arm up to 观前街 (B12). */
 const WALKED_PIECES = new Set(['太监弄']);
 let rejoined = 0;
+/** Every crowded piece brought back, for the one-way pass below. */
+const restored = [];
 const rejoinedNames = [];
 for (let grew = true; grew; ) {
   grew = false;
@@ -478,6 +480,7 @@ for (let grew = true; grew; ) {
     c.crowded = false;
     if (WALKED_PIECES.has(nameOf(r.n))) r.k = 3;
     kept.push(r);
+    restored.push(r);
     addSegs(r);
     droppedCrowded--;
     rejoined++;
@@ -492,6 +495,7 @@ for (const c of candidates) {
   if (!c.crowded || !c.town || c.road.n == null || c.road.n < 0 || c.road.k !== 2) continue;
   c.crowded = false;
   kept.push(c.road);
+  restored.push(c.road);
   addSegs(c.road);
   droppedCrowded--;
   named++;
@@ -543,6 +547,7 @@ for (const carsOnly of [true, false]) for (let pass = 0; pass < 100; pass++) {
     if (!c.crowded) continue;
     c.crowded = false;
     kept.push(c.road);
+    restored.push(c.road);
     addSegs(c.road);
     droppedCrowded--;
     reconnected++;
@@ -550,6 +555,31 @@ for (const carsOnly of [true, false]) for (let pass = 0; pass < 100; pass++) {
   }
   if (reconnected === before) break;
 }
+// A piece brought back between stretches of a one-way lane, mapped two-way, takes the lane's one-way:
+// 碧凤坊's middle is one-way west like the rest (百度全景 2019, R24), and two-way it was a way in that
+// no car could reach (R27). Only where the same lane runs one-way into or out of the piece's end.
+/** Lanes one-way their whole length though the data has a stretch two-way: 碧凤坊 west from 临顿路 to 宫巷 (全景 2019). */
+const ONE_WAY_LANES = new Set(['碧凤坊']);
+let inherited = 0;
+for (const r of [...restored, ...kept.filter((k) => ONE_WAY_LANES.has(nameOf(k.n)))]) {
+  if (r.o || r.k !== 2 || r.n == null || r.n < 0) continue;
+  const n = r.p.length, dirs = new Set();
+  for (const [x, y, atStart] of [[r.p[0], r.p[1], true], [r.p[n - 2], r.p[n - 1], false]]) {
+    for (const o of kept) {
+      if (o === r || o.n !== r.n || !o.o) continue;
+      const m = o.p.length;
+      const oStart = o.p[0] === x && o.p[1] === y, oEnd = o.p[m - 2] === x && o.p[m - 1] === y;
+      if (!oStart && !oEnd) continue;
+      // Does the neighbour's traffic arrive at the shared point? Then ours leaves it, and the other way round.
+      const arrives = (oEnd && o.o > 0) || (oStart && o.o < 0);
+      dirs.add(arrives === atStart ? 1 : -1);
+    }
+  }
+  if (dirs.size !== 1) continue;
+  r.o = [...dirs][0];
+  inherited++;
+}
+log(`[mini] restored lane pieces made one-way like the rest of their lane: ${inherited}`);
 // Bridges and stubs whose connections were dropped would float on their own.
 for (let pass = 0; pass < 4; pass++) {
   const uses = new Map();
@@ -834,10 +864,24 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
 // Car-road stubs reached only by footpaths are dropped.
 {
   const drivable = (r) => r.k <= 2 && r.w >= 4.5 && !r.u;
-  // Slip roads mapped narrower than a car lane (乐桥's are 4.2 m) get one full lane.
-  let slips = 0;
-  for (const r of kept) if (r.o && r.k <= 1 && r.w < 4.5) { r.w = 4.5; slips++; }
   const lengthOf = (p) => { let s = 0; for (let j = 0; j + 3 < p.length; j += 2) s += Math.hypot(p[j + 2] - p[j], p[j + 3] - p[j + 1]); return s; };
+  // Slip roads mapped narrower than a car lane (乐桥's are 4.2 m) get one full lane; so do one-way
+  // lanes, which are one-way for the cars that use them (石匠弄, 大石头巷, 望星桥北堍: R27).
+  let slips = 0;
+  for (const r of kept) if (r.o && r.k <= 2 && r.w < 4.5) { r.w = 4.5; slips++; }
+  // A short narrow stretch between two car-wide stretches of the same lane is a little bridge or a
+  // pinch the cars squeeze through (百步街's bridge by 十全街: 3.3 m, the 2019 survey car drove over it): one lane.
+  let pinches = 0;
+  {
+    const ends = new Map();
+    for (const r of kept) for (const j of [0, r.p.length - 2]) { const k = vkey(r.p[j], r.p[j + 1]); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(r); }
+    for (const r of kept) {
+      if (r.k !== 2 || r.w >= 4.5 || r.n == null || r.n < 0 || lengthOf(r.p) > 20) continue;
+      const n = r.p.length;
+      const wide = (k) => (ends.get(k) ?? []).some((o) => o !== r && o.n === r.n && o.k <= 2 && o.w >= 4.5);
+      if (wide(vkey(r.p[0], r.p[1])) && wide(vkey(r.p[n - 2], r.p[n - 1]))) { r.w = 4.5; pinches++; }
+    }
+  }
   // Stubs: car roads whose ends meet nothing but footpaths, and short dead ends going nowhere
   // (a patch of asphalt off 东北街 by 忠王府, left over from a bridge the squeeze dropped).
   const carUses = new Map(), allUses = new Map();
@@ -1031,7 +1075,34 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
       }
     }
   }
-  log(`[mini] junctions: ${slips} slip roads widened to a lane, ${stubs} stubs dropped, ${opened} one-way median links opened both ways, ${added} links added across the median: ${additions.join(' ')}`);
+  // Short bits of car lane in the town with no car road to reach them, only footpaths, walked lanes and
+  // pedestrian streets (建新巷 at 平江路, 新马路 between its stone stretches): walked lanes like their
+  // neighbours, at 4 m, so no car is made there with no way out (R27).
+  const narrowed = [];
+  {
+    const par = new Map();
+    const find = (a) => { while (par.get(a) !== a) { par.set(a, par.get(par.get(a))); a = par.get(a); } return a; };
+    const join = (a, b) => { if (!par.has(a)) par.set(a, a); if (!par.has(b)) par.set(b, b); par.set(find(a), find(b)); };
+    for (const r of kept) if (drivable(r)) for (let j = 0; j + 3 < r.p.length; j += 2) join(vkey(r.p[j], r.p[j + 1]), vkey(r.p[j + 2], r.p[j + 3]));
+    const size = new Map();
+    for (const k of par.keys()) size.set(find(k), (size.get(find(k)) ?? 0) + 1);
+    let main = null;
+    for (const [k, n] of size) if (!main || n > size.get(main)) main = k;
+    const islands = new Map();
+    for (const r of kept) {
+      if (!drivable(r)) continue;
+      const c = find(vkey(r.p[0], r.p[1]));
+      if (c === main) continue;
+      if (!islands.has(c)) islands.set(c, []);
+      islands.get(c).push(r);
+    }
+    for (const list of islands.values()) {
+      if (list.some((r) => r.k !== 2 || !inTownNew(r.p[0], r.p[1])) || list.reduce((s, r) => s + lengthOf(r.p), 0) >= 60) continue;
+      for (const r of list) { r.w = 4; narrowed.push(nameOf(r.n) || '无名'); }
+    }
+  }
+  log(`[mini] car-lane islands in the town narrowed to walked lanes: ${narrowed.join(' ')}`);
+  log(`[mini] junctions: ${slips} slip roads widened to a lane, ${pinches} narrow stretches between car stretches widened, ${stubs} stubs dropped, ${opened} one-way median links opened both ways, ${added} links added across the median: ${additions.join(' ')}`);
 }
 
 // ---------- 苏州大学: the north gate on 干将东路 ----------
