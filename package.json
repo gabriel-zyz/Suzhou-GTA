@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "check": "node scripts/check.mjs",
     "data:fetch": "node scripts/fetch-osm.mjs",
     "data:build": "node scripts/build-world.mjs",
     "data:mini": "node scripts/build-mini.mjs",

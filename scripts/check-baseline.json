@@ -1,0 +1,118 @@
+{
+  "typecheck": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "load-errors": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "car-network": {
+    "max": 150,
+    "since": "2026-10-06"
+  },
+  "carriageway-overlap": {
+    "max": 345,
+    "since": "2026-10-06"
+  },
+  "carriageway-wiggle": {
+    "max": 40,
+    "since": "2026-10-06"
+  },
+  "car-road-into-paved": {
+    "max": 1,
+    "since": "2026-10-06"
+  },
+  "surface-heights": {
+    "max": 48,
+    "since": "2026-10-06"
+  },
+  "shop-names": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "walls-on-carriageways": {
+    "max": 276,
+    "since": "2026-10-06"
+  },
+  "doors": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "bridge-rails": {
+    "max": 6,
+    "since": "2026-10-06"
+  },
+  "planter-rails": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "median-rails": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "trees-on-carriageways": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "balls-on-carriageways": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "ball-gaps": {
+    "max": 9,
+    "since": "2026-10-06"
+  },
+  "archway-posts": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "bikes-parked": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "no-minors": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "ped-crossings": {
+    "max": 110,
+    "since": "2026-10-06"
+  },
+  "ped-in-shops": {
+    "max": 106,
+    "since": "2026-10-06"
+  },
+  "traffic-in-belts": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "cars-on-paved": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "ped-at-posts": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "ped-at-props": {
+    "max": 10,
+    "since": "2026-10-06"
+  },
+  "ped-stuck": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "traffic-blocked": {
+    "max": 869,
+    "since": "2026-10-06"
+  },
+  "ride-over-balls": {
+    "max": 0,
+    "since": "2026-10-06"
+  },
+  "phone-notice": {
+    "max": 0,
+    "since": "2026-10-06"
+  }
+}

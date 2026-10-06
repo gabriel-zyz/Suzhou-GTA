@@ -1,0 +1,270 @@
+// npm run check: the regression checklist (docs/ISSUES.md 回归检查清单) in one command.
+//
+//   1. Type check and production build.
+//   2. Shop names against the rules (scripts/lib), on the generated map data.
+//   3. The game in headless Chrome with ?check: the page runs src/dev/checks.ts against the built
+//      town (roads, railings, stone balls, trees, doors, a few minutes of traffic and crowds...)
+//      and leaves the numbers on window.__checks. Also: no errors while loading, the phone notice.
+//   4. Each number against scripts/check-baseline.json: a count may not go above its baseline.
+//
+// Options: --quick skips the build; --only=id,id runs just those checks; --update writes the
+// current numbers into the baseline (do this only after looking at why they changed, and say so
+// in ISSUES); --headed shows the browser.
+
+import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createServer } from 'vite';
+import { BANNED } from './lib/shopfronts.mjs';
+import { NOT_SUZHOU } from './lib/shopNames.mjs';
+
+const args = process.argv.slice(2);
+const quick = args.includes('--quick');
+const update = args.includes('--update');
+const headed = args.includes('--headed');
+const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
+const BASELINE = 'scripts/check-baseline.json';
+const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+/**
+ * Every check: its name in the checklist, the ISSUES entries it guards, the roadmap phase it
+ * belongs to (docs/ROADMAP.md), and `info` for numbers that are only recorded (they depend on
+ * the machine), not compared.
+ */
+const CHECKS = {
+  'typecheck': ['类型检查和打包', '—', 0],
+  'load-errors': ['载入无报错', '—', 0],
+  'shop-names': ['店名不违规', 'B13 B14 B17', 3],
+  'phone-notice': ['手机提示', 'F5', 8],
+  'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
+  'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
+  'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
+  'car-road-into-paved': ['车行路面不伸进步行街', 'R4', 1],
+  'surface-heights': ['人和车不陷进路面', 'R18', 2],
+  'walls-on-carriageways': ['车行道上没有房子（汽车走不了的路段）', 'R5', 3],
+  'doors': ['门只在门洞能进', 'B18', 3],
+  'sign-cells': ['招牌贴图（出生点格数）', 'B17', 3, 'info'],
+  'bridge-rails': ['车行道上没有桥栏杆', 'R6 R13', 4],
+  'planter-rails': ['花箱护栏不伸进车行道', 'R11 R17 R20', 4],
+  'median-rails': ['中央护栏不伸进别的车道', 'R17', 4],
+  'trees-on-carriageways': ['树不长在车道上', 'G4 R11 R17', 4],
+  'balls-on-carriageways': ['石球不挡车行道', 'R14 B12 R19', 4],
+  'ball-gaps': ['电动车钻得过石球，汽车过不去', 'R19', 4],
+  'archway-posts': ['牌坊立柱不挡车行道', 'B12', 4],
+  'bikes-parked': ['单车只停在人行道上', 'V6', 4],
+  'no-minors': ['没有未成年人', 'P7', 5],
+  'ped-crossings': ['行人只走斑马线过大路（人次）', 'R8 R16 B12 R20', 5],
+  'ped-in-shops': ['行人不进店（人次）', 'B9 R14 P5 B12', 5],
+  'traffic-in-belts': ['车不开进绿化带（车次）', 'R10 R12 R13 R16 R20', 5],
+  'cars-on-paved': ['汽车不开上步行街、石板路（车次）', 'R14 R15 B12', 5],
+  'ped-at-posts': ['行人不穿牌坊立柱（人次）', 'B12', 5],
+  'ped-at-props': ['行人不碰门口摆设（人次）', 'B18', 5],
+  'ped-stuck': ['行人卡住（人次）', 'P8', 5],
+  'traffic-blocked': ['车被障碍挡停（车次）', 'V7', 5],
+  'ride-over-balls': ['骑车的压石球（车次）', 'V7 R19', 5],
+  'frame-ms': ['帧率（出生点单帧 ms）', 'F4 F7', 8, 'info'],
+  'heap-mb': ['内存（JS 堆 MB，跑完检查后）', 'F5 F6', 8, 'info'],
+};
+
+/** Checks a person still has to look at (screenshots, feel). */
+const MANUAL = [
+  ['单车脚踏同步、坐在坐垫上', 'V8', '骑上单车，侧面低机位看曲柄 0°、90°、180°'],
+  ['东方之门像真的', 'B6', '从门西 800 m 顺轴线、北 800 m 看侧面各截一张，和百度全景比'],
+];
+
+const results = new Map();
+const record = (id, value, detail = []) => results.set(id, { value, detail });
+
+// ---------- 1. types and build ----------
+
+const run = (cmd, argv) => spawnSync(cmd, argv, { encoding: 'utf8', shell: false });
+if (!only || only.includes('typecheck')) {
+  const tsc = run('npx', ['tsc', '--noEmit']);
+  let ok = tsc.status === 0, detail = ok ? [] : (tsc.stdout + tsc.stderr).trim().split('\n').slice(0, 8);
+  if (ok && !quick) {
+    const build = run('npx', ['vite', 'build', '--logLevel', 'error']);
+    ok = build.status === 0;
+    if (!ok) detail = (build.stdout + build.stderr).trim().split('\n').slice(0, 8);
+  }
+  record('typecheck', ok ? 0 : 1, quick ? ['（--quick：没打包）', ...detail] : detail);
+}
+
+// ---------- 2. shop names ----------
+
+if (!only || only.includes('shop-names')) {
+  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const used = new Set();
+  for (let i = 7; i < world.signs.length; i += 8) used.add(world.signTexts[world.signs[i]]);
+  const bad = [];
+  for (const t of used) {
+    if (!t) continue;
+    if (BANNED.test(t) || /[()（）【】[\]]/.test(t)) bad.push(t);
+    else if (NOT_SUZHOU.some((w) => t.replace(/吴侬/g, '').includes(w))) bad.push(`${t}（上海话）`);
+  }
+  record('shop-names', bad.length, [`用上的店名 ${used.size} 种`, ...bad.slice(0, 10)]);
+}
+
+// ---------- 3. the game in headless Chrome ----------
+
+/** A minimal Chrome DevTools Protocol client over Node's WebSocket. */
+async function cdp(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let id = 0;
+  const pending = new Map(), listeners = [];
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
+    } else if (msg.method) for (const fn of listeners) fn(msg);
+  };
+  return {
+    send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+      pending.set(++id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    }),
+    on: (fn) => listeners.push(fn),
+    close: () => ws.close(),
+  };
+}
+
+const pageIds = Object.keys(CHECKS).filter((id) => !['typecheck', 'shop-names'].includes(id));
+if (!only || only.some((id) => pageIds.includes(id))) {
+  if (!existsSync(CHROME)) {
+    console.error(`找不到 Chrome：${CHROME}（可以用环境变量 CHROME 指定）`);
+    process.exit(2);
+  }
+  const server = await createServer({ server: { port: 5190, strictPort: false }, logLevel: 'error', clearScreen: false });
+  await server.listen();
+  const base = server.resolvedUrls.local[0];
+  const profile = mkdtempSync(join(tmpdir(), 'suzhou-check-'));
+  const chrome = spawn(CHROME, [
+    ...(headed ? [] : ['--headless=new']),
+    `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    // The real GPU: software rendering is slow and speckles the textures (ISSUES T11).
+    '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=1280,720',
+    '--js-flags=--expose-gc', 'about:blank',
+  ], { stdio: 'ignore' });
+  try {
+    let port;
+    for (let i = 0; i < 100 && !port; i++) {
+      await sleep(100);
+      const f = join(profile, 'DevToolsActivePort');
+      if (existsSync(f)) port = readFileSync(f, 'utf8').split('\n')[0];
+    }
+    if (!port) throw new Error('Chrome 没有打开调试端口');
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+    const browser = await cdp(webSocketDebuggerUrl);
+
+    const openPage = async (url, phone = false) => {
+      const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+      const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+      const send = (m, p) => browser.send(m, p, sessionId);
+      const errors = [];
+      browser.on((msg) => {
+        if (msg.sessionId !== sessionId) return;
+        if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
+        if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') errors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '));
+      });
+      await send('Runtime.enable');
+      await send('Page.enable');
+      if (phone) {
+        await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
+      }
+      await send('Page.navigate', { url });
+      const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+      return { send, evaluate, errors, close: () => browser.send('Target.closeTarget', { targetId }) };
+    };
+
+    // The phone notice: a phone gets told up front, with a button to load anyway.
+    if (!only || only.includes('phone-notice')) {
+      const phone = await openPage(`${base}`, true);
+      let text = '';
+      for (let i = 0; i < 60 && !text.includes('暂不支持手机'); i++) { await sleep(500); text = (await phone.evaluate('document.body?.innerText ?? ""')) ?? ''; }
+      const button = await phone.evaluate('[...document.querySelectorAll("button")].some((b) => b.innerText.includes("仍然尝试载入"))');
+      record('phone-notice', text.includes('暂不支持手机') && button ? 0 : 1, [text.includes('暂不支持手机') ? (button ? '提示和按钮都在' : '有提示，没有按钮') : '没有出现提示']);
+      await phone.close();
+    }
+
+    const want = only ? only.filter((id) => pageIds.includes(id) && !['load-errors', 'phone-notice', 'heap-mb'].includes(id)) : [];
+    const page = await openPage(`${base}?force&check${want.length ? `=${want.join(',')}` : ''}`);
+    const t0 = Date.now();
+    let out = null;
+    process.stdout.write('游戏载入、跑检查');
+    while (Date.now() - t0 < 10 * 60 * 1000) {
+      await sleep(2000);
+      process.stdout.write('.');
+      out = await page.evaluate('window.__checks ?? null').catch(() => null);
+      if (out) break;
+    }
+    console.log(` ${Math.round((Date.now() - t0) / 1000)} 秒`);
+    if (!out) throw new Error('10 分钟内没跑完');
+    if (out.error) throw new Error(`检查脚本出错：${out.error}`);
+    for (const r of out) record(r.id, r.value, r.detail);
+    if (!only || only.includes('load-errors')) {
+      // The pointer-lock refusal only happens in a browser nobody is looking at.
+      const errors = page.errors.filter((e) => !/pointer ?lock/i.test(e ?? ''));
+      record('load-errors', errors.length, errors.slice(0, 5).map((e) => String(e).split('\n')[0]));
+    }
+    if (!only || only.includes('heap-mb')) {
+      await page.send('HeapProfiler.collectGarbage');
+      const heap = await page.evaluate('performance.memory.usedJSHeapSize');
+      record('heap-mb', Math.round(heap / 1048576), []);
+    }
+    await page.close();
+    browser.close();
+  } finally {
+    const exited = new Promise((resolve) => chrome.once('exit', resolve));
+    chrome.kill();
+    await Promise.race([exited, sleep(5000)]);
+    await server.close();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
+// ---------- 4. against the baseline ----------
+
+const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
+let failed = 0;
+const rows = [];
+for (const [id, [name, refs, phase, info]] of Object.entries(CHECKS)) {
+  if (!results.has(id)) continue;
+  const { value, detail } = results.get(id);
+  const max = baseline[id]?.max ?? 0;
+  let status;
+  if (Number.isNaN(value) || value === null) status = '出错';
+  else if (info) status = '记录';
+  else if (value > max) status = '变差';
+  else if (value < max) status = '变好';
+  else status = '通过';
+  if (status === '出错' || status === '变差') failed++;
+  rows.push({ id, name, refs, phase, value, max: info ? '—' : max, status, detail });
+}
+const pad = (s, n) => { s = String(s); const w = [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 2 : 1), 0); return s + ' '.repeat(Math.max(0, n - w)); };
+console.log('');
+console.log(`${pad('阶段', 5)}${pad('检查项', 44)}${pad('结果', 8)}${pad('基线', 8)}状态`);
+for (const r of rows.sort((a, b) => a.phase - b.phase)) {
+  console.log(`${pad(r.phase, 5)}${pad(r.name, 44)}${pad(r.value, 8)}${pad(r.max, 8)}${r.status}`);
+  if (r.status !== '通过' && r.status !== '记录') for (const d of r.detail.slice(0, 6)) console.log(`${' '.repeat(7)}${d}`);
+}
+console.log('');
+console.log('还要人看的：');
+for (const [name, refs, how] of MANUAL) console.log(`  ${name}（${refs}）：${how}`);
+console.log('');
+
+if (update) {
+  const next = { ...baseline };
+  for (const r of rows) if (CHECKS[r.id][3] !== 'info' && !Number.isNaN(r.value)) next[r.id] = { max: r.value, since: new Date().toLocaleDateString('sv') };
+  writeFileSync(BASELINE, `${JSON.stringify(next, null, 2)}\n`);
+  console.log(`基线已更新：${BASELINE}`);
+} else if (failed) {
+  console.log(`${failed} 项变差或出错。变差的要么修好，要么查明原因后用 --update 改基线，并在 ISSUES 里写明。`);
+  process.exit(1);
+} else console.log('全部不比基线差。');

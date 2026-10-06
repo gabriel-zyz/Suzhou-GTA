@@ -14,7 +14,7 @@
 
 | # | 阶段 | 内容 | 主要文件 | 验收 | 状态 |
 |---|---|---|---|---|---|
-| 0 | 收尾和打地基 | 等正在干活的 agent 做完道前街（R20）的改动后收尾提交；删掉完整地图的入口和检查；把回归检查清单改成一条命令 `npm run check`；最后把美术规范定稿：art-style.html 补上「现实和美术规范怎么分工」里的规则（三档脏旧各画一个样板、调色板加新色的办法、0.3 米细节规则、不用高光、五类街道样板只是示意） | `scripts/`、新的检查脚本、`src/world/load.ts`、`docs/art-style.html` | `npm run check` 一条命令跑出所有检查项的结果；用户确认 art-style.html 定稿，之后和 road-standard 一样锁住，只按「照现实改样板」那条改 | 进行中 |
+| 0 | 收尾和打地基 | 等正在干活的 agent 做完道前街（R20）的改动后收尾提交；删掉完整地图的入口和检查；把回归检查清单改成一条命令 `npm run check`；最后把美术规范定稿：art-style.html 补上「现实和美术规范怎么分工」里的规则（三档脏旧各画一个样板、调色板加新色的办法、0.3 米细节规则、不用高光、五类街道样板只是示意） | `scripts/`、新的检查脚本、`src/world/load.ts`、`docs/art-style.html` | `npm run check` 一条命令跑出所有检查项的结果；用户确认 art-style.html 定稿，之后和 road-standard 一样锁住，只按「照现实改样板」那条改 | 已锁住（2026-10-06） |
 | 1 | 地图骨架 | 缩小变形、路网走向和连通、每条路归哪一类、河道、桥的位置、景点片区的位置和大小 | `scripts/lib/warp.mjs`、`roadStandard.mjs`、`carriageways.mjs`、`scripts/build-mini.mjs` | 每个路口都能转弯（真实单行道除外）；对向车道不重叠；车行道不伸进步行街；**全城每条有名字的路**对照真实地图核对走向、类别和连接 | |
 | 2 | 路面和高度 | 五类路的横断面、人行道、路缘、标线、斑马线、乐桥下穿、桥面、各层路面高度 | `ground.ts`、`pavements.ts`、`markings.ts`、`surfaceLevels.ts`、`terrain.ts`、`pavedStreets.ts`、`viaducts.ts`、`streetProfiles.mjs` | **全城逐条**照百度全景核对横断面；人和车不陷进路面、不悬空 | |
 | 3 | 建筑和店面 | 房子、立面、店面和招牌、地标、牌坊、园林围墙、店内 | `buildings.ts`、`shops*.ts`、`shopfronts.ts`、`signs.ts`、`landmarks.ts`、`archways.ts`、`gardenWalls.ts`、`interiors.ts` | **全城逐条**核对沿街房子；车行道上没有房子；店名合规；地标对照全景 | |
@@ -23,6 +23,8 @@
 | 6 | 玩家操作 | 走、跑、跳、上下车、驾驶手感、镜头、HUD、小地图 | `src/player/`、`drive.ts`、`hud.ts`、`minimap.ts` | 用户试玩认可手感 | |
 | 7 | 玩法 | 暂不做，先把自由探索做好。以后再定（任务、通缉、声音、存档等） | — | — | 待定 |
 | 8 | 打磨和发布 | 画面整体统一、性能、内存、部署 | — | 帧率和内存达标，部署上线 | |
+
+进度和交接记录在 [PROGRESS.md](PROGRESS.md)。
 
 ## 现实和美术规范怎么分工
 

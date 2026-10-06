@@ -525,9 +525,22 @@ async function main(): Promise<void> {
 
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves,
+    pavements, fronts, signs,
     get driver() { return driver; },
     get riding() { return riding; },
   };
+  // The regression checks (npm run check): run once the town is built and before the game starts
+  // moving, so every run starts from the same state; results left on window.__checks.
+  if (params.has('check')) {
+    const only = params.get('check')?.split(',').filter(Boolean);
+    const out = window as unknown as { __game: Record<string, unknown>; __checks: unknown };
+    try {
+      const { runChecks } = await import('./dev/checks');
+      out.__checks = await runChecks(out.__game, only?.length ? only : undefined);
+    } catch (err) {
+      out.__checks = { error: String((err as Error)?.stack ?? err) };
+    }
+  }
 
   hud.show(debug);
   // Not connected to Page Visibility: dt is clamped below, which already

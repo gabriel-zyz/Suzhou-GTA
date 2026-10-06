@@ -8,6 +8,11 @@
 - **一切场景以现实生活为基础。** 街道、建筑、车辆、人物、绿化都照真实的苏州来做。不确定现实中长什么样，就去查百度全景，不要凭想象编。查法见 docs/ISSUES.md 的 T9。
 - **任何物件的移动都要符合物理规律。** 车、人、动物、被撞飞的东西都要有质量、惯性、动量、重力和摩擦。不能瞬间停下或瞬间转向，碰撞时要交换动量，飞起来的东西要落地。
 
+## 进度记录
+
+- 开工前先读 [docs/PROGRESS.md](docs/PROGRESS.md)，看当前状态和下一步。
+- 每次任务做完，都在 docs/PROGRESS.md 更新「当前状态」，并在「记录」最上面加一条：做了什么、停在哪、下一步。要简洁，细节写进 ISSUES。
+
 ## 开发阶段
 
 - 按 [docs/ROADMAP.md](docs/ROADMAP.md) 一个阶段一个阶段做：当前阶段没验收不碰下一阶段，已锁住的阶段要改先问用户。只开发缩小版地图。
@@ -30,4 +35,5 @@
 ## 常用命令
 
 - 类型检查和打包：`npx tsc --noEmit`、`npm run build`
+- 回归检查：`npm run check`（每次提交前跑；Claude Code 里要在沙箱外跑，见 ISSUES T12）
 - 改了 `scripts/` 之后重新生成数据：`node scripts/build-world.mjs`，然后 `node scripts/build-mini.mjs`。生成的 `public/data/*.json` 要一起提交。
