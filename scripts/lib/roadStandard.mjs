@@ -37,15 +37,34 @@ const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路' } };
 /** Real widths of the old-lane (setts) parts of lanes the data draws too narrow: 肖家巷 east of 临顿路 has cars
  * parked along one side of about 4.5 m of setts between whitewashed walls (百度全景 2017, ISSUES R32). */
 const OLD_LANE_WIDTHS = { 肖家巷: 4.5 };
-/** Lanes whose parts between cross streets are different kinds of street. 建新巷 (百度全景 2017, 2019, ISSUES R33):
- * from 临顿路 to 丁家巷 about 10 m of asphalt one way, two lanes and a non-motor lane painted off along the right,
- * pavements, buses; east of 丁家巷 a lane about 3 m wide between walls. A part runs from the cross street `from`
- * (or the lane's start) to `to` (or its end), x growing; `f` a painted non-motor lane that wide. */
+/**
+ * Lanes in the data that are really other kinds of street, whole or in parts between cross streets
+ * (百度全景 2017-22). A part runs from the cross street `from` (or the lane's start) to `to` (or its end),
+ * x growing, and covers the lane's ways at least 4.5 m wide there (narrow bits, bridges and footpaths keep
+ * theirs). `s`, `w`: its kind and width; `f`: a painted non-motor lane that wide along the right of a one-way
+ * street; `twoWay`: driven both ways, whatever the data says; `brick`: its carriageway paved in grey concrete
+ * pavers laid herringbone (人字纹砖) instead of asphalt, kerbs and pavements as any lane's.
+ * - 建新巷 (ISSUES R33): from 临顿路 to 丁家巷 about 10 m of asphalt one way, two lanes and a non-motor lane,
+ *   pavements, buses; east of 丁家巷 a lane about 3 m wide between walls. 丁家巷 runs on from it the same (R34).
+ * - 西中市 inside the moat (2022): about 9 m, a yellow centre line, pavements and flower boxes, both ways (用户 10-07).
+ * - 廖家巷, 星桥巷, 园林路, 庆元坊, 西二路, 东一路: a yellow centre line and pavements, like 南新路 (R34).
+ * - 定慧寺巷 from 凤凰街 to 官太尉桥 (2019): about 6 m of herringbone pavers between kerbs, one way, granite
+ *   pavements; asphalt again by 石匠弄.
+ */
 const LANE_PARTS = {
   建新巷: [
     { to: '丁家巷', s: STD.STREET, w: 10, f: 2.2 },
     { from: '丁家巷', to: '东大园', s: STD.LANE, w: 3 },
   ],
+  丁家巷: [{ s: STD.STREET, w: 10, f: 2.2 }],
+  西中市: [{ from: '南新路', s: STD.STREET, w: 9, twoWay: true }],
+  廖家巷: [{ s: STD.STREET, w: 8 }],
+  星桥巷: [{ s: STD.STREET, w: 7 }],
+  园林路: [{ s: STD.STREET, w: 7.5 }],
+  庆元坊: [{ s: STD.STREET, w: 7.5 }],
+  西二路: [{ s: STD.STREET, w: 9 }],
+  东一路: [{ s: STD.STREET, w: 8 }],
+  定慧寺巷: [{ to: '官太尉桥', s: STD.LANE, w: 6, brick: true }],
 };
 /** 仁恒仓街, the shopping quarter built 2019-23 on the 狮子口 prison site between 仓街 and the moat: light granite
  * from shopfront to shopfront, no kerbs (photos at its opening, 2023-10). Its paths without names go with it. */
@@ -68,6 +87,18 @@ const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
  * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes; 白塔西路 9 m two-way (R31). */
 const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9, 白塔西路: 9 };
+/** Real widths of lanes (小巷) the data draws too wide or too narrow (百度全景 2014-22, ISSUES R34). A lane cars are
+ * seen parked in keeps at least 4.5 m, so cars still get in; the ones under that are walled paths with no car in
+ * sight (宝林寺前, 皇宫后, 东潘儒巷), for people and e-bikes. */
+const LANE_WIDTHS = {
+  汤家巷: 6.5, 平家巷: 6, 官库巷: 4, 西大营门: 6, 河西巷: 4.5, 邵磨针巷: 8,
+  施相公弄: 8, 新桥巷: 5, 富仁坊巷: 9, 河沿街: 4, 桥湾街: 4.5, 苏公弄: 4, 韩衙庄: 4.5, 敬文里: 4.5, 调丰巷: 7, 金狮巷: 4.5,
+  坝上巷: 6, 观巷: 7, 殿基巷: 4.5, 前新街: 4.5, 曹胡徐巷: 4.5, 谢衙前: 6, 兴业路: 7.5, 东美巷: 4, 西瓦爿弄: 4.5, 洋环路: 4.5,
+  憩桥巷: 6.5, 南采莲巷: 4.5, 庙堂巷: 4.5, 富郎中巷: 4.5, 吏舍弄: 4.5, 东潘儒巷: 3, 元和路: 4.5, 甲辰巷: 4.5, 西美巷: 6,
+  梵门桥弄: 4.5, 阔家头巷: 4.5, 迎枫桥弄: 4.5, 皇宫后: 3, 鹅颈湾: 8, 胥门路: 7.5, 宝林寺前: 3, 大石头巷: 5.5, 张家巷: 4.5,
+  东百花巷: 4.5, 剪金桥巷: 4.5, 长洲路: 4.5, 仓米巷: 4.5, 包衙前: 4.5, 祥符寺巷: 4.5, 西百花巷: 4.5, 三茅观巷: 4.5,
+  石匠弄: 6.5, 乔司空巷: 9, 宋仙洲巷: 6, 网师巷: 4.5, 因果巷: 9,
+};
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 
@@ -209,19 +240,21 @@ export function classifyRoads(roads, nameOf) {
   for (const r of roads) {
     const name = nameOf(r.n);
     delete r.s;
+    delete r.hb;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
     else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
-    const part = lanePart(r, name);
+    const part = r.w >= 4.5 ? lanePart(r, name) : null;
     if (part) {
       r.s = part.s;
       if (part.w !== r.w) { r.w = part.w; stats.widened++; }
       // Too narrow for cars: a lane for people and e-bikes, both ways.
-      if (part.w < 4.5) delete r.o;
+      if (part.w < 4.5 || part.twoWay) delete r.o;
       if (part.f && r.o) { r.f = part.f; r.fp = 1; }
+      if (part.brick) r.hb = 1;
       stats[label[r.s]]++;
       continue;
     }
@@ -230,6 +263,12 @@ export function classifyRoads(roads, nameOf) {
     const w = pavedCar(r, name) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
     if (w && w !== r.w) { r.w = w; stats.widened++; }
     if (r.s === STD.OLD_LANE && OLD_LANE_WIDTHS[name] && r.w !== OLD_LANE_WIDTHS[name]) { r.w = OLD_LANE_WIDTHS[name]; stats.widened++; }
+    if (r.s === STD.LANE && LANE_WIDTHS[name] && r.w !== LANE_WIDTHS[name]) {
+      r.w = LANE_WIDTHS[name];
+      // Too narrow for cars: a lane for people and e-bikes, both ways.
+      if (r.w < 4.5) delete r.o;
+      stats.widened++;
+    }
   }
   return stats;
 }

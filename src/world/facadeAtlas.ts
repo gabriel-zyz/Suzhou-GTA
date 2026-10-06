@@ -32,9 +32,10 @@ export const Facade = {
   Setts: 21, // 老巷: small granite setts (小方石) in rows across the lane (悬桥巷, 醋库巷)
   Hedge: 22, // clipped hedge (绿篱, 红叶石楠): leaves in light and shade over the vertex colour
   Granite: 23, // fine-grained granite without joints: the stone balls (石球)
+  Herringbone: 24, // 人字纹砖: grey concrete pavers laid herringbone, a lane's carriageway (定慧寺巷)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 24;
+export const FACADE_KINDS = 25;
 
 const TILE = 256;
 const COLS = 4;
@@ -67,8 +68,9 @@ const Row = {
   Setts: 25,
   Hedge: 26,
   Granite: 27,
+  Herringbone: 28,
 } as const;
-export const FACADE_ROWS = 28;
+export const FACADE_ROWS = 29;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -104,6 +106,7 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Setts]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Setts, rowUpper: Row.Setts },
   [Facade.Hedge]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Hedge, rowUpper: Row.Hedge },
   [Facade.Granite]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Granite, rowUpper: Row.Granite },
+  [Facade.Herringbone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Herringbone, rowUpper: Row.Herringbone },
 };
 
 // ---------- painting helpers ----------
@@ -1230,9 +1233,60 @@ Object.assign(PAINTERS, {
   },
 } satisfies Record<number, Painter>);
 
+// 人字纹砖 (定慧寺巷, 百度全景 2019): grey concrete pavers about 21 x 10.5 cm laid herringbone, the zigzag
+// running along the lane, in dark joints; each paver a shade off its neighbours, a few darker or warmer.
+// Worked out per pixel: in the pavers' own frame (turned 45° to the lane, one unit a paver's width) the
+// pattern is a staircase of lying and standing pavers, repeating every (1, 1) and (2, -2) units, which
+// is 32 px along the lane and 64 across it at this size: the tile holds whole repeats and meets itself.
+// The shades go by each paver's place in the repeat, the same in every variant, so variants meet without
+// a seam; they differ only in stains and wear.
+const HB_W = 16 * Math.SQRT2;
+function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
+  const shade = mulberry32(4211);
+  const tones: number[] = [];
+  for (let i = 0; i < 2 * 8 * 4; i++) {
+    const odd = shade();
+    tones.push(odd < 0.08 ? 104 + shade() * 12 : odd > 0.94 ? 150 + shade() * 10 : 124 + shade() * 22);
+  }
+  const img = g.createImageData(S, S), px4 = img.data, J = 0.05;
+  for (let py = 0; py < S; py++) {
+    for (let px = 0; px < S; px++) {
+      // u across the tile (along the lane), v down it; into the pavers' frame.
+      const bx = (px + 0.5 + py + 0.5) / (Math.SQRT2 * HB_W), by = (px + 0.5 - py - 0.5) / (Math.SQRT2 * HB_W);
+      // The cell, moved back by whole repeats along (2, -2) into the strip of diagonals d = -2..1.
+      const dd = Math.floor(bx) - Math.floor(by), strip = Math.floor((dd + 2) / 4);
+      const fx = bx - 2 * strip, fy = by + 2 * strip, cx = Math.floor(fx), cy = Math.floor(fy), d = dd - 4 * strip;
+      // Lying pavers cover cells (k, k) and (k + 1, k) (d 0, 1); standing ones (k, k + 1) and (k, k + 2) (d -1, -2).
+      const lying = d >= 0, k = lying ? cy : cx;
+      const lx = lying ? fx - (d === 0 ? cx : cx - 1) : fx - k, ly = lying ? fy - cy : fy - (k + 1);
+      const [ax, ay] = lying ? [2, 1] : [1, 2];
+      const edge = Math.min(lx, ax - lx, ly, ay - ly);
+      let t = tones[((lying ? 0 : 1) * 8 + (((k % 8) + 8) % 8)) * 4 + (((strip % 4) + 4) % 4)];
+      // Worn round on top: lighter along one long edge, darker along the other.
+      if (edge < J) t = 74;
+      else if (edge < J * 2.5) t += (lying ? ly < 0.5 : lx < 0.5) ? 9 : -9;
+      const i = (py * S + px) * 4;
+      px4[i] = t + 2; px4[i + 1] = t + 1; px4[i + 2] = t - 2; px4[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, x, y);
+  if (v === 3) {
+    // Oil and old stains where cars stand.
+    for (let i = 0; i < 8; i++) {
+      g.fillStyle = `rgba(40,38,34,${0.08 + rng() * 0.1})`;
+      g.beginPath();
+      g.ellipse(x + 20 + rng() * (S - 40), y + 20 + rng() * (S - 40), 6 + rng() * 14, 4 + rng() * 8, rng() * Math.PI, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  speckle(g, x, y, S, S, rng, 0.1, 700);
+  streetWear(g, x, y, S, S, rng, v === 2 ? 4 : 0);
+}
+Object.assign(PAINTERS, { [Row.Herringbone]: herringbone } satisfies Record<number, Painter>);
+
 /** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
 const GRAIN = { paving: 0.55, other: 0.4 };
-const PAVING_ROWS = new Set<number>([Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite]);
+const PAVING_ROWS = new Set<number>([Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
 
 /**
  * A tile of mid-grey noise, laid over each cell in 'overlay' mode (grey leaves the colour as it is).
@@ -1349,3 +1403,5 @@ export function facadeBayUniform(): number[] {
 }
 
 export const FACADE_COLS = COLS;
+/** Pixels across one cell of the atlas. */
+export const FACADE_TILE = TILE;

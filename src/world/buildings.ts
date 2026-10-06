@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
 import { WATER_LEVEL } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1092,7 +1092,10 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           float variant = floor(facadeHash(vec3(bay, storey, vFacade.y)) * ${FACADE_COLS.toFixed(1)});
           const vec2 grid = vec2(${FACADE_COLS.toFixed(1)}, ${FACADE_ROWS.toFixed(1)});
           vec2 cell = vec2(variant, grid.y - 1.0 - row);
-          vec2 auv = (cell + vec2(fract(vFUV.x), lv)) / grid;
+          // Kept half a pixel inside the cell, so the filtering never takes in the cell next to it (a pale
+          // line where herringbone pavers wrap, from the granite row above them).
+          const float inset = ${(0.5 / FACADE_TILE).toFixed(6)};
+          vec2 auv = (cell + clamp(vec2(fract(vFUV.x), lv), inset, 1.0 - inset)) / grid;
           vec2 cont = vec2(vFUV.x, fy / L.y);
           vec4 facadeTex = textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
           diffuseColor.rgb *= facadeTex.rgb;
@@ -1102,7 +1105,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           // roofs and the paving that share the atlas.
           bool paving = facadeKind == ${Facade.Roof} || facadeKind == ${Facade.Stone} || facadeKind == ${Facade.Paving}
             || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
-            || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite};
+            || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone};
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = vFacade.y;

@@ -25,8 +25,10 @@ import type { WallCollider } from './collision';
 // than 1.7 m), room for people, bikes and e-bikes but not a car (not at the old
 // lanes, which cars use, nor where a lane crosses a 步行街 that goes on beyond it:
 // 观前街 runs straight across 邵磨针巷, whose ends are paved and gated further back).
-// The paved squares (玄妙观's forecourt and court, 北局) take the same tiles. The
-// geometry goes into the building chunks, which share the facade atlas material.
+// The paved squares (玄妙观's forecourt and court, 北局) take the same tiles.
+// A lane whose carriageway is brick (`hb`, 定慧寺巷: 人字纹砖) is paved here too, over its
+// asphalt and only between its kerbs, from the edge of each street it meets; no thresholds or balls.
+// The geometry goes into the building chunks, which share the facade atlas material.
 
 const Y = ROAD_Y[RoadClass.Pedestrian];
 const UP = new THREE.Vector3(0, 1, 0);
@@ -75,6 +77,8 @@ interface Run {
   /** Threshold and stone balls at the start / end. */
   gate0: boolean;
   gate1: boolean;
+  /** A lane's brick carriageway (人字纹砖) rather than a street paved to the walls. */
+  brick?: boolean;
 }
 
 /**
@@ -102,6 +106,13 @@ export class PavedStreets {
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
+      if (world.roads[e.road]?.hb && !e.elevated) {
+        // A brick carriageway: from the carriageway edge of each street it meets (unless that is brick too).
+        const end = (node: number) => Math.max(0, ...graph.nodes[node].edges.map((id) => graph.edges[id]).filter((o) => o !== e && !world.roads[o.road]?.hb && o.s !== null).map((o) => o.w / 2));
+        const t0 = end(e.a), t1 = e.line.length - end(e.b);
+        if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: true });
+        continue;
+      }
       if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
       const L = e.line.length;
       // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
@@ -198,6 +209,22 @@ export class PavedStreets {
     for (const r of this.runs) {
       const e = r.e;
       leg.edge = e;
+      if (r.brick) {
+        // Over the asphalt, between the kerbs, in pieces every 3 m.
+        const half = e.w / 2, h = ROAD_Y[e.k] + 0.003;
+        for (let sa = r.t0; sa < r.t1 - 0.01; sa += 3) {
+          const sb = Math.min(sa + 3, r.t1);
+          this.graph.point(leg, sa, -half, pa);
+          this.graph.point(leg, sa, half, pb);
+          this.graph.point(leg, sb, half, pc);
+          this.graph.point(leg, sb, -half, pd);
+          const uv = (s: number, l: number): [number, number] => [s / BAY, l + V0];
+          const surf: Surface = { kind: Facade.Herringbone, seed: 11 + (e.id % 7), uv: [uv(sa, -half), uv(sa, half), uv(sb, half), uv(sb, -half)] };
+          at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), TINT.paving, UP, surf);
+          pieces++;
+        }
+        continue;
+      }
       const tiles = e.s === RoadStandard.Pedestrian, setts = e.s === RoadStandard.OldLane;
       const kind = tiles ? Facade.PedTiles : setts ? Facade.Setts : Facade.Paving;
       const half = e.w / 2;

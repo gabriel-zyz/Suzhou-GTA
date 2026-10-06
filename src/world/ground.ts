@@ -70,7 +70,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     const s = standardOf(r);
     // Pedestrian and stone streets are paved in tiles and slabs (pavedStreets.ts), but on their bridges.
-    if (isPaved(s) && !bridge) continue;
+    // So are brick carriageways (人字纹砖, 定慧寺巷), from the edge of each street they meet.
+    if ((isPaved(s) || r.hb) && !bridge) continue;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
     if (p.length < 4) continue;
     if (bridge) { addRibbon(hard, p, r.w, Y.bridge, COLORS.bridge); continue; }

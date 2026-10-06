@@ -137,6 +137,8 @@ export interface RoadData {
   kp?: 1;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
   s?: RoadStandard;
+  /** The carriageway is paved in grey concrete pavers laid herringbone (人字纹砖), not asphalt (定慧寺巷). */
+  hb?: 1;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
   bx?: 1;
   /** Kind of tree (TreeKind) in the pavement's pits, in place of the street's usual one (道前街's north side: camphors). */
