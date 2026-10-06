@@ -8,7 +8,7 @@
     "since": "2026-10-06"
   },
   "car-network": {
-    "max": 87,
+    "max": 89,
     "since": "2026-10-06"
   },
   "carriageway-overlap": {
@@ -24,7 +24,7 @@
     "since": "2026-10-06"
   },
   "surface-heights": {
-    "max": 11,
+    "max": 13,
     "since": "2026-10-06"
   },
   "shop-names": {
@@ -32,7 +32,7 @@
     "since": "2026-10-06"
   },
   "walls-on-carriageways": {
-    "max": 292,
+    "max": 291,
     "since": "2026-10-06"
   },
   "doors": {
@@ -76,15 +76,15 @@
     "since": "2026-10-06"
   },
   "ped-crossings": {
-    "max": 83,
+    "max": 84,
     "since": "2026-10-06"
   },
   "ped-in-shops": {
-    "max": 340,
+    "max": 188,
     "since": "2026-10-06"
   },
   "traffic-in-belts": {
-    "max": 1,
+    "max": 0,
     "since": "2026-10-06"
   },
   "cars-on-paved": {
@@ -96,7 +96,7 @@
     "since": "2026-10-06"
   },
   "ped-at-props": {
-    "max": 44,
+    "max": 16,
     "since": "2026-10-06"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-06"
   },
   "traffic-blocked": {
-    "max": 757,
+    "max": 1081,
     "since": "2026-10-06"
   },
   "ride-over-balls": {

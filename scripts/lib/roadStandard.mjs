@@ -28,7 +28,12 @@ const LANE_STREETS = new Set(['宝城桥街']);
  * streets, and still driven one way (宫巷 from 观前街 to 干将路: 百度全景 2016, 2019, one-way sign and
  * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
  * its pedestrian end's (the data's 4.8 m leaves 7 m of paving; the photos show about 9 between the shops). */
-const PAVED_CAR_STREETS = { 宫巷: 7 };
+const PAVED_CAR_STREETS = { 宫巷: 7, 仓街: 7 };
+/** 仓街 (above) is paving from wall to wall its whole length, no kerbs or markings, cars both ways (百度全景 2019,
+ * ISSUES R31). 桃花坞大街 is paved so only east of 中街路, with planters along the shops (全景 2020-22); west of it
+ * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of
+ * where it meets the cross street. */
+const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路' } };
 /** 仁恒仓街, the shopping quarter built 2019-23 on the 狮子口 prison site between 仓街 and the moat: light granite
  * from shopfront to shopfront, no kerbs (photos at its opening, 2023-10). Its paths without names go with it. */
 const CANGJIE_LANES = ['塔巷', '三官弄', '戴家弄', '狮子口'];
@@ -48,8 +53,8 @@ const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
  * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
- * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes. */
-const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9 };
+ * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes; 白塔西路 9 m two-way (R31). */
+const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9, 白塔西路: 9 };
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 
@@ -154,20 +159,36 @@ export function classifyRoads(roads, nameOf) {
     };
   };
   const nearShopping = near(new Set(['观前街'])), nearCangjie = near(new Set(CANGJIE_LANES)), nearQuarter = near(new Set(['平江路', '山塘街']));
+  // Where each paved part starts: the street's vertices shared with its cross street.
+  const partFrom = new Map();
+  for (const [name, part] of Object.entries(PAVED_CAR_PARTS)) {
+    const cross = new Set(roads.filter((r) => nameOf(r.n) === part.eastOf).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
+    const xs = roads.filter((r) => nameOf(r.n) === name).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && cross.has(`${v},${r.p[i + 1]}`) ? [v] : [])));
+    if (xs.length) partFrom.set(name, Math.max(...xs));
+  }
+  const pavedCar = (r, name) => {
+    if (r.k !== 1) return null;
+    if (PAVED_CAR_STREETS[name]) return PAVED_CAR_STREETS[name];
+    const x = partFrom.get(name);
+    if (x === undefined) return null;
+    let mx = 0;
+    for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
+    return mx / (r.p.length / 2) > x ? PAVED_CAR_PARTS[name].w : null;
+  };
   const stats = { 大马路: 0, 小马路: 0, 小巷: 0, 步行街: 0, 石板路: 0, 老巷: 0, widened: 0 };
   const label = ['大马路', '小马路', '小巷', '步行街', '石板路', '老巷'];
   for (const r of roads) {
     const name = nameOf(r.n);
     delete r.s;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
-    else if (r.k === 1 && PAVED_CAR_STREETS[name]) r.s = STD.PEDESTRIAN;
+    else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
     if (r.s === undefined) continue;
     stats[label[r.s]]++;
-    const w = (r.k === 1 ? PAVED_CAR_STREETS[name] : null) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
+    const w = pavedCar(r, name) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
     if (w && w !== r.w) { r.w = w; stats.widened++; }
   }
   return stats;

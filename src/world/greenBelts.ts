@@ -27,6 +27,8 @@ const TREE_STEP = 6.5;
 const LAMP_STEP = 32;
 /** How far a belt keeps off the end of a section of its street without one (ISSUES R30). */
 const BELT_TAPER = 15;
+/** How far a belt keeps off a crossing where its street's two carriageways close up into one point (lib/carriageways.mjs DIVIDE_TAPER). */
+const BELT_CLOSING = 30;
 
 /**
  * Shortest planted stretch: a stub of belt between a bridge and the next junction (乐桥) would
@@ -133,8 +135,11 @@ export class GreenBelts {
       // Where the street carries on without a belt (a section of its profile that widens to more motor lanes
       // at a crossing: 养育巷 by 干将路), the belt starts some way off, so traffic in the outer lane can merge.
       const plain = (node: number) => graph.nodes[node].edges.some((id) => id !== e.id && graph.edges[id].name === e.name && graph.edges[id].oneway !== 0 && graph.edges[id].belt < e.belt);
-      const g0 = graph.isJunction(start) ? graph.clearance(start, e, outer, 0.42) + 1.5 : plain(start) ? BELT_TAPER : 0;
-      const g1 = graph.isJunction(end) ? graph.clearance(end, e, outer, 0.42) + 1.5 : plain(end) ? BELT_TAPER : 0;
+      // Where the two carriageways close up into one point at a crossing (景德路 at 人民路), they run in at a slant
+      // over the last DIVIDE_TAPER metres: the belt keeps out of that, or traffic turning in cuts across its end.
+      const closing = (node: number) => graph.nodes[node].edges.some((id) => id !== e.id && graph.edges[id].name === e.name && graph.edges[id].oneway !== 0);
+      const keep = (node: number) => (graph.isJunction(node) ? Math.max(graph.clearance(node, e, outer, 0.42) + 1.5, closing(node) ? BELT_CLOSING : 0) : plain(node) ? BELT_TAPER : 0);
+      const g0 = keep(start), g1 = keep(end);
       // Closed stretches: between the junctions, less the crossings; the bus stops' islands apart.
       const islands: [number, number][] = (stopsOn.get(e.id) ?? []).map((t) => [Math.max(g0, t - ISLAND), Math.min(L - g1, t + ISLAND)]);
       const open: [number, number][] = [...islands];

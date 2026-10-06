@@ -559,6 +559,12 @@ for (const carsOnly of [true, false]) for (let pass = 0; pass < 100; pass++) {
 // 碧凤坊's middle is one-way west like the rest (百度全景 2019, R24), and two-way it was a way in that
 // no car could reach (R27). Only where the same lane runs one-way into or out of the piece's end.
 /** Lanes one-way their whole length though the data has a stretch two-way: 碧凤坊 west from 临顿路 to 宫巷 (全景 2019). */
+/** Streets two-way though the data has them one-way: 白塔西路, a yellow line down the middle and traffic both
+ * ways at every point from 温家岸 to 长康里 (百度全景 2019, ISSUES R31). */
+const TWO_WAY_STREETS = new Set(['白塔西路']);
+let twoWay = 0;
+for (const r of kept) if (r.o && TWO_WAY_STREETS.has(nameOf(r.n))) { delete r.o; twoWay++; }
+log(`[mini] made two-way: ${twoWay} ways`);
 const ONE_WAY_LANES = new Set(['碧凤坊']);
 let inherited = 0;
 for (const r of [...restored, ...kept.filter((k) => ONE_WAY_LANES.has(nameOf(k.n)))]) {
