@@ -260,5 +260,25 @@ for (const kind of ORDER) {
   for (const r of list) out.push(`| ${++n} | ${COLS.slice(1).map((c) => String(r.cells[c]).replace(/\|/g, '／')).join(' | ')} |`);
   out.push('');
 }
+// Named roads inside the moat that the compact map dropped altogether (园林路, R25): footpaths aside.
+const lost = [...real.values()].filter((r) => !game.has(r.name) && r.inLen > 30 && [...r.classes.keys()].some((k) => k <= 3))
+  .sort((a, b) => b.inLen - a.inLen);
+if (lost.length) {
+  const LCOLS = ['#', '路名', '数据等级', '现实城内长 m', '全景 BD-09', '接的路', ...HAND];
+  const done = lost.filter((r) => kept.get(r.name)?.连接 === '✓').length;
+  out.push(`## 缩小版里没有的路（${lost.length} 条，城内；第 1 阶段已核 ${done}）`);
+  out.push('');
+  out.push('现实里在护城河以内、缩小时整条删掉的有名字的路（人行小路不算）。核的时候看该不该补回：现实里通车、接着别的路的要补；连接列打 ✓ 表示补好了或者确认不用补，备注写理由。');
+  out.push('');
+  out.push(`| ${LCOLS.join(' | ')} |`);
+  out.push(`|${LCOLS.map(() => '---').join('|')}|`);
+  for (const r of lost) {
+    const bd = toBd(...midpoint(r.roads, coreTown));
+    const cls = [...r.classes].sort((a, b) => b[1] - a[1]).map(([k]) => CLASS[k]).join('、');
+    const cells = { 路名: r.name, 数据等级: cls, '现实城内长 m': fmt(r.inLen), '全景 BD-09': `${bd[0].toFixed(5)},${bd[1].toFixed(5)}`, 接的路: [...r.meets].slice(0, 6).join('、'), ...Object.fromEntries(HAND.map((h) => [h, kept.get(r.name)?.[h] ?? ''])) };
+    out.push(`| ${++n} | ${LCOLS.slice(1).map((c) => String(cells[c]).replace(/\|/g, '／')).join(' | ')} |`);
+  }
+  out.push('');
+}
 writeFileSync(OUT, out.join('\n'));
 console.log(`[checklist] ${n} named roads -> ${OUT}`);

@@ -15,7 +15,7 @@ import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from './lib/streetsc
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
-import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf } from './lib/roadStandard.mjs';
+import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
 const SRC = 'data/suzhou-core.json';
@@ -399,6 +399,8 @@ log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(
 const kept = [];
 const candidates = [];
 log(`[mini] footpaths that are really lanes: ${fixMappedLanes(core.roads, nameOf)}`);
+const midInTown = (r) => { const m = Math.floor(r.p.length / 4) * 2; return pointInRing([r.p[m], r.p[m + 1]], moatRing); };
+log(`[mini] named footpaths in the town walked and ridden as lanes: ${walkedLanes(core.roads, nameOf, midInTown).join(' ')}`);
 log(`[mini] pedestrian stretches of paved car streets driven through: ${driveThroughPaved(core.roads, nameOf)}`);
 core.roads.forEach((r, i) => {
   const inside = allInPatch(r.p);
@@ -410,7 +412,7 @@ core.roads.forEach((r, i) => {
   else {
     let len = 0;
     for (let j = 0; j + 3 < p.length; j += 2) len += Math.hypot(p[j + 2] - p[j], p[j + 3] - p[j + 1]);
-    candidates.push({ road, len, prio: (r.n >= 0 ? 1000 : 0) + len + hash01(i) });
+    candidates.push({ road, len, prio: (r.n >= 0 ? 1000 : 0) + len + hash01(i), town: midInTown(r) });
   }
 });
 const segGrid = new BoxGrid(30);
@@ -483,6 +485,71 @@ for (let grew = true; grew; ) {
     grew = true;
   }
 }
+// Every named lane inside the moat comes back, crowded or not (用户 10-06: as close to the real
+// network as the squeeze allows, R25). Those narrower than a car (4.5 m) are walked and ridden only.
+let named = 0;
+for (const c of candidates) {
+  if (!c.crowded || !c.town || c.road.n == null || c.road.n < 0 || c.road.k !== 2) continue;
+  c.crowded = false;
+  kept.push(c.road);
+  addSegs(c.road);
+  droppedCrowded--;
+  named++;
+}
+// Lanes left cut off from the rest of the network (坝上巷 once 园林路 went, 西墙角, 钟楼东路, R25) get back
+// the shortest run of crowded pieces, of any lane, that joins them up again.
+const MAX_REJOIN = 250;
+let reconnected = 0;
+// Cars first (a car road joined up only by a lane too narrow for them is still cut off for them), then everyone.
+const carRoad = (r) => r.k <= 1 || (r.k === 2 && r.w >= 4.5);
+for (const carsOnly of [true, false]) for (let pass = 0; pass < 100; pass++) {
+  const par = new Map();
+  const find = (a) => { while (par.get(a) !== a) { par.set(a, par.get(par.get(a))); a = par.get(a); } return a; };
+  const join = (a, b) => { if (!par.has(a)) par.set(a, a); if (!par.has(b)) par.set(b, b); par.set(find(a), find(b)); };
+  for (const r of kept) if (!carsOnly || carRoad(r)) for (let j = 0; j + 3 < r.p.length; j += 2) join(vkey(r.p[j], r.p[j + 1]), vkey(r.p[j + 2], r.p[j + 3]));
+  const size = new Map();
+  for (const k of par.keys()) size.set(find(k), (size.get(find(k)) ?? 0) + 1);
+  let main = null;
+  for (const [k, n] of size) if (!main || n > size.get(main)) main = k;
+  // The dropped pieces as a graph, vertex to vertex (a lane may meet one partway along: 坝上巷 and 园林路).
+  const edges = new Map();
+  for (const c of candidates) {
+    if (!c.crowded || c.road.k !== 2 || (carsOnly && !carRoad(c.road))) continue;
+    const p = c.road.p;
+    for (let j = 0; j + 3 < p.length; j += 2) {
+      const a = vkey(p[j], p[j + 1]), b = vkey(p[j + 2], p[j + 3]), L = Math.hypot(p[j + 2] - p[j], p[j + 3] - p[j + 1]);
+      for (const [u, v] of [[a, b], [b, a]]) { if (!edges.has(u)) edges.set(u, []); edges.get(u).push({ to: v, c, L }); }
+    }
+  }
+  // Shortest run from any island vertex to the main network (Dijkstra over the dropped pieces).
+  let best = null;
+  const dist = new Map(), via = new Map(), queue = [];
+  for (const k of par.keys()) if (find(k) !== main && edges.has(k)) { dist.set(k, 0); queue.push(k); }
+  while (queue.length) {
+    queue.sort((a, b) => dist.get(a) - dist.get(b));
+    const u = queue.shift();
+    if (par.has(u) && find(u) === main) { best = u; break; }
+    for (const e of edges.get(u) ?? []) {
+      const d = dist.get(u) + e.L;
+      if (d > MAX_REJOIN || d >= (dist.get(e.to) ?? Infinity)) continue;
+      dist.set(e.to, d); via.set(e.to, { from: u, c: e.c });
+      if (!queue.includes(e.to)) queue.push(e.to);
+    }
+  }
+  if (!best) break;
+  const before = reconnected;
+  for (let k = best; via.has(k); k = via.get(k).from) {
+    const { c } = via.get(k);
+    if (!c.crowded) continue;
+    c.crowded = false;
+    kept.push(c.road);
+    addSegs(c.road);
+    droppedCrowded--;
+    reconnected++;
+    rejoinedNames.push(nameOf(c.road.n) || '无名');
+  }
+  if (reconnected === before) break;
+}
 // Bridges and stubs whose connections were dropped would float on their own.
 for (let pass = 0; pass < 4; pass++) {
   const uses = new Map();
@@ -499,7 +566,7 @@ for (let pass = 0; pass < 4; pass++) {
   }
   if (kept.length === before) break;
 }
-log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up: ${rejoinedNames.join(' ')})`);
+log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up, ${named} named lanes in the town, ${reconnected} to join cut-off lanes to the network: ${rejoinedNames.join(' ')})`);
 // 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
 // two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
 // just behind its west pavement, closer in the squeezed map than the street is wide, so the

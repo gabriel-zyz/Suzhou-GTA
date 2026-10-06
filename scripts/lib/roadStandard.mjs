@@ -20,6 +20,8 @@ export const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_L
 
 /** Medium class in the data, two lanes each way in reality (百度全景 2019-22; 竹辉路 from the satellite view; 西汇路's east end, 2021). */
 const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路', '竹辉路', '临顿路', '西汇路']);
+/** Minor class in the data, really streets with a yellow centre line and pavements (百度全景 2020-21, R26). */
+const STREET_LANES = new Set(['南新路', '东二路']);
 /** Medium class in the data, really lanes with no centre line and no pavements (百度全景 2017). */
 const LANE_STREETS = new Set(['宝城桥街']);
 /** Medium class in the data, really paved in granite from shopfront to shopfront like the shopping
@@ -44,8 +46,8 @@ const QUARTER_REACH = 120;
 /** Unnamed pedestrian ways this close to 观前街, or to 仁恒仓街's lanes, belong to their shopping streets. */
 const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
- * from wall to wall, room for a parked car and one passing (全景 2017). */
-const WIDTHS = { 观前街: 13, 宝城桥街: 5.4 };
+ * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21). */
+const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7 };
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 
@@ -77,6 +79,23 @@ export function fixMappedLanes(roads, nameOf) {
     n++;
   }
   return n;
+}
+
+/**
+ * Turns the named footpaths inside the town that are lanes into lanes at their own width (2-2.5 m), so they
+ * survive the squeeze with the other named lanes and take e-bikes; at under 4.5 m cars stay out (用户 10-06,
+ * R26). Bridges, walks in gardens and the footpath ends of stone and pedestrian streets stay footpaths. `inTown(r)` says whether a road is inside the moat.
+ * Returns the names turned.
+ */
+export function walkedLanes(roads, nameOf, inTown) {
+  const names = new Set();
+  for (const r of roads) {
+    const name = nameOf(r.n);
+    if (r.k !== 4 || !name || /桥$|步道/.test(name) || STONE_STREETS.has(name) || PEDESTRIAN_STREETS.has(name) || !inTown(r)) continue;
+    r.k = 2;
+    names.add(name);
+  }
+  return [...names];
 }
 
 /**
@@ -141,7 +160,7 @@ export function classifyRoads(roads, nameOf) {
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
     else if (r.k === 1 && PAVED_CAR_STREETS[name]) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
-    else if (r.k === 2) r.s = STD.LANE;
+    else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
     if (r.s === undefined) continue;
