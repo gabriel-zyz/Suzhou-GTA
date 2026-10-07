@@ -195,6 +195,19 @@ for (const P of W.patches) {
 // A patch shrinks uniformly about its centre: positions and footprints alike.
 const inPatchMap = (P, x, y) => [P.nc[0] + P.k * (x - P.c[0]), P.nc[1] + P.k * (y - P.c[1])];
 for (const k of Object.keys(bounds)) bounds[k] = r1(bounds[k]);
+// The rasters cover everything the warp puts down, not just `bounds` (where the player may go): the
+// warp carries the outer roads well past it (y to 1770 m), and a raster reads empty outside itself,
+// so houses there were put down on the roads and in the water (ISSUES B28).
+const gridBounds = { ...bounds };
+for (const r of core.roads)
+  for (let i = 0; i < r.p.length; i += 2) {
+    const [x, y] = warp(r.p[i], r.p[i + 1]);
+    gridBounds.minX = Math.min(gridBounds.minX, x - 60); gridBounds.maxX = Math.max(gridBounds.maxX, x + 60);
+    gridBounds.minY = Math.min(gridBounds.minY, y - 60); gridBounds.maxY = Math.max(gridBounds.maxY, y + 60);
+  }
+// Grown by whole metres, so the cells line up with what they were over `bounds` and nothing inside moves.
+gridBounds.minX = bounds.minX - Math.ceil(bounds.minX - gridBounds.minX);
+gridBounds.minY = bounds.minY - Math.ceil(bounds.minY - gridBounds.minY);
 
 class Raster {
   constructor(b, res) {
@@ -1351,7 +1364,7 @@ const onMoatDeck = (x, y) => moatBridges.some((m) => {
 
 // ---------- buildings ----------
 
-const occ = new Raster(bounds, 1);
+const occ = new Raster(gridBounds, 1);
 // (A little short of the front, so the shophouse rows below still fit right at it.)
 for (const r of kept) occ.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.3 : frontOf(r) - 0.2));
 for (const w of waterPolys) occ.fill([w.p, ...(w.hl ?? [])], 1, 1.2);
@@ -1698,22 +1711,65 @@ const boxRing = (cx, cy, ang, hl, hw) => {
   for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) out.push(cx + u * c - v * s, cy + u * s + v * c);
   return out;
 };
-// Patch buildings were placed without checks: the unnamed ones standing on a
-// carriageway (the patch shrinks, the streets through it don't) are dropped.
+// The ground of the streets (carriageway, pavement) where no building may stand, as segments with how far
+// they reach from the centre line (ISSUES B28).
+const fronts = new BoxGrid(20);
+for (const r of kept) {
+  if (r.k > 3 || r.b || r.u) continue;
+  const reach = r.w / 2 + frontOf(r) - 0.2;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    fronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+  }
+}
+/** How far the ring reaches into a street's ground at most, and the way out of it there (a unit vector). */
+const intrusion = (p) => {
+  let worst = { d: 0, ux: 0, uy: 0 };
+  const n = p.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, L = Math.hypot(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.5));
+    for (let k = 0; k < steps; k++) {
+      const x = p[2 * i] + ((p[2 * j] - p[2 * i]) * k) / steps, y = p[2 * i + 1] + ((p[2 * j + 1] - p[2 * i + 1]) * k) / steps;
+      for (const sg of fronts.near(x, y, 0)) {
+        const [cx, cy, d] = closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by);
+        if (sg.reach - d > worst.d) worst = { d: sg.reach - d, ux: (x - cx) / (d || 1), uy: (y - cy) / (d || 1) };
+      }
+    }
+  }
+  return worst;
+};
+const STREET_TOL = 0.3;
+// Patch buildings were placed without checks, and the patch shrinks while the streets through it don't:
+// the unnamed ones standing on a street or its pavement are dropped; the named halls and gates are
+// moved straight back off it, to the back of the pavement (B28: 狮子林 on 潘儒巷, 文庙 on 人民路).
 {
-  const carriage = new Raster(bounds, 0.5);
-  for (const r of kept) if (r.k <= 2 && r.w >= 4.5 && !r.b && !r.u) carriage.strokeLine(r.p, Math.max(0.5, r.w / 2 - 0.4));
-  let dropped = 0;
+  const TOL = STREET_TOL, MAX_MOVE = 4.5;
+  let dropped = 0, moved = 0;
+  const stuck = [];
   for (let i = outBuildings.length - 1; i >= 0; i--) {
     const b = outBuildings[i];
-    if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
-    if (carriage.hits([b.p])) { outBuildings.splice(i, 1); dropped++; }
+    if (b === station) continue;
+    let hit = intrusion(b.p);
+    if (hit.d <= TOL) continue;
+    if (b.n == null && b.s !== STYLE.PAGODA && b.s !== STYLE.TEMPLE) { outBuildings.splice(i, 1); dropped++; continue; }
+    // A named one steps back, a few times over (a corner can stand on two streets).
+    let tx = 0, ty = 0;
+    for (let round = 0; round < 4 && hit.d > 0.05; round++) {
+      tx += hit.ux * (hit.d + 0.05); ty += hit.uy * (hit.d + 0.05);
+      hit = intrusion(b.p.map((v, k) => v + (k % 2 ? ty : tx)));
+    }
+    if (Math.hypot(tx, ty) > MAX_MOVE || hit.d > TOL) { stuck.push(`${nameOf(b.n) || '塔寺'} ${hit.d.toFixed(1)} m`); continue; }
+    b.p = b.p.map((v, k) => r1(v + (k % 2 ? ty : tx)));
+    if (b.hl) b.hl = b.hl.map((h) => h.map((v, k) => r1(v + (k % 2 ? ty : tx))));
+    if (b.g) b.g = [r1(b.g[0] + tx), r1(b.g[1] + ty), ...b.g.slice(2)];
+    if (b.pg) b.pg = [r1(b.pg[0] + tx), r1(b.pg[1] + ty), ...b.pg.slice(2)];
+    moved++;
   }
   for (let i = outHouses.length - 1; i >= 0; i--) {
     const [cx, cy, ang, hl, hw] = outHouses[i];
-    if (carriage.hits([boxRing(cx, cy, ang, hl, hw)])) { outHouses.splice(i, 1); dropped++; }
+    if (intrusion(boxRing(cx, cy, ang, hl, hw)).d > TOL) { outHouses.splice(i, 1); dropped++; }
   }
-  log(`[mini] ${dropped} patch buildings standing on a carriageway dropped`);
+  log(`[mini] patch buildings on a street or its pavement: ${dropped} dropped, ${moved} named ones moved back${stuck.length ? `, left where they were: ${stuck.join('、')}` : ''}`);
 }
 // Mark the rest so nothing overlaps them.
 for (const b of outBuildings) occ.fill([b.p], 1, 0.8);
@@ -1729,7 +1785,7 @@ for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl
 const XIANGMEN = { name: '相门', line: [[1529, 192], [1520, 234], [1466, 486]], tower: [1520, 234], half: 5.5, base: [15, 8] };
 const cityWalls = [], cityGates = [];
 /** Ground kept clear for 相门's wall and tower and for 苏州大学's gate and forecourt. */
-const gateGround = new Raster(bounds, 0.5);
+const gateGround = new Raster(gridBounds, 0.5);
 {
   const pts = [];
   const L0 = XIANGMEN.line;
@@ -1772,6 +1828,89 @@ const gateGround = new Raster(bounds, 0.5);
     if (gateGround.hits([boxRing(cx, cy, ang, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
   }
   log(`[mini] 相门: ${Math.round(line.reduce((s, _, i) => (i % 2 === 0 && i + 3 < line.length ? s + Math.hypot(line[i + 2] - line[i], line[i + 3] - line[i + 1]) : s), 0))} m of wall, gate tower at ${r1(bt.x)},${r1(bt.y)} (${bt.d.toFixed(1)} m off the line), ${cleared} buildings cleared`);
+}
+
+// ---------- 阊门: the gate across 西中市 ----------
+// Rebuilt in 2006 (百度全景 2022, ISSUES B28): a base of grey brick on granite courses with three arched
+// gateways, the middle one for 西中市's traffic, the side ones for people and bikes, and on it a gate tower
+// like 相门's. North of it the wall runs on a little way along the moat, under ivy. OSM has the tower's
+// footprint as a building standing across the street; the gate takes its place, its middle gateway on
+// the street's centre line and its outer face (the frame's -w) to the moat.
+const CHANGMEN = { name: '阊门', street: '西中市', half: 17, depth: 7, wall: 24 };
+{
+  const bi = outBuildings.findIndex((b) => nameOf(b.n) === CHANGMEN.name);
+  if (bi >= 0) {
+    const [cx, cy] = ringCentre(outBuildings[bi].p);
+    // The street's nearest point and its heading there, into the town (away from the moat, east).
+    let best = null;
+    for (const r of kept) {
+      if (nameOf(r.n) !== CHANGMEN.street) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const q = closestOnSegment(cx, cy, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3]);
+        if (!best || q[2] < best.d) best = { x: q[0], y: q[1], d: q[2], tx: r.p[j + 2] - r.p[j], ty: r.p[j + 3] - r.p[j + 1] };
+      }
+    }
+    const tl = Math.hypot(best.tx, best.ty), sgn = best.tx >= 0 ? 1 : -1;
+    let wx = (sgn * best.tx) / tl, wy = (sgn * best.ty) / tl;
+    // A side street meeting 西中市 just inside the gate (阊门横街, a few metres in from the base in reality):
+    // the gate steps out along the street until its inner face clears it by a metre.
+    for (const r of kept) {
+      if (nameOf(r.n) === CHANGMEN.street || r.k > 3) continue;
+      for (const j of [0, r.p.length - 2]) {
+        const along = (r.p[j] - best.x) * wx + (r.p[j + 1] - best.y) * wy;
+        if (Math.hypot(r.p[j] - best.x, r.p[j + 1] - best.y) > 15 || along < 0) continue;
+        const step = Math.min(0, along - r.w / 2 - 1 - CHANGMEN.depth);
+        best.x += wx * step; best.y += wy * step;
+      }
+    }
+    // Square to the street as it runs through the base (it bends a little there): w from where the street
+    // is at the outer face to where it is at the inner one, the gate centred between them.
+    const onStreet = (x, y) => {
+      let q = null;
+      for (const r of kept) {
+        if (nameOf(r.n) !== CHANGMEN.street) continue;
+        for (let j = 0; j + 3 < r.p.length; j += 2) {
+          const c = closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3]);
+          if (!q || c[2] < q[2]) q = c;
+        }
+      }
+      return q;
+    };
+    const pa = onStreet(best.x - wx * CHANGMEN.depth, best.y - wy * CHANGMEN.depth);
+    const pb = onStreet(best.x + wx * CHANGMEN.depth, best.y + wy * CHANGMEN.depth);
+    const dl = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    wx = (pb[0] - pa[0]) / dl; wy = (pb[1] - pa[1]) / dl;
+    best.x = (pa[0] + pb[0]) / 2; best.y = (pa[1] + pb[1]) / 2;
+    // Along the gate (u) is w turned clockwise, so w, its left, points into the town.
+    const ux = wy, uy = -wx, ang = Math.atan2(uy, ux);
+    outBuildings.splice(bi, 1);
+    const base = boxRing(best.x, best.y, ang, CHANGMEN.half, CHANGMEN.depth);
+    gateGround.fill([base], 1, 0.5);
+    occ.fill([base], 1, 0.5);
+    let n = names.indexOf(CHANGMEN.name);
+    if (n < 0) { n = names.length; names.push(CHANGMEN.name); }
+    cityGates.push(r1(best.x), r1(best.y), Math.round(ang * 1000) / 1000, n);
+    // The wall north of the gate, drawn along +u (the walls keep the moat on their right, -w).
+    const nu = uy >= 0 ? 1 : -1;
+    // (Starting a little inside the base, so the wall's end face hides in it.)
+    const end = [best.x + ux * nu * (CHANGMEN.half - 0.3), best.y + uy * nu * (CHANGMEN.half - 0.3)];
+    const far = [end[0] + ux * nu * CHANGMEN.wall, end[1] + uy * nu * CHANGMEN.wall];
+    const line = nu > 0 ? [...end, ...far] : [...far, ...end];
+    cityWalls.push(line.map(r1));
+    gateGround.strokeLine(line, XIANGMEN.half + 0.5);
+    occ.strokeLine(line, XIANGMEN.half + 0.5);
+    let cleared = 0;
+    for (let i = outBuildings.length - 1; i >= 0; i--) {
+      if (outBuildings[i].n != null || !gateGround.hits([outBuildings[i].p])) continue;
+      outBuildings.splice(i, 1);
+      cleared++;
+    }
+    for (let i = outHouses.length - 1; i >= 0; i--) {
+      const [hx, hy, ha, hl, hw] = outHouses[i];
+      if (gateGround.hits([boxRing(hx, hy, ha, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
+    }
+    log(`[mini] 阊门: gate across ${CHANGMEN.street} at ${r1(best.x)},${r1(best.y)} (${best.d.toFixed(1)} m from the old footprint's centre), ${CHANGMEN.wall} m of wall north, ${cleared} buildings cleared`);
+  } else log(`[mini] 阊门: no building of that name`);
 }
 
 // 相门广场 (仁恒仓街, opened 2023-09; aerial photos at the opening, ISSUES R36): between 干将东路 and the
@@ -2143,7 +2282,7 @@ const gqTrees = [];
 // in before the real buildings and houses, which fill in round them.
 let frontage;
 {
-  const bodies = new Raster(bounds, 0.5);
+  const bodies = new Raster(gridBounds, 0.5);
   for (const b of outBuildings) bodies.fill([b.p], 1, 0.2);
   for (const [cx, cy, ang, hl, hw] of outHouses) bodies.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.2);
   for (const r of kept) bodies.strokeLine(r.p, r.w / 2 + 0.5);
@@ -2194,7 +2333,7 @@ log(`[mini] fabric buildings kept: ${keptOsm} OSM, ${keptHouses} houses (of ${fa
 // shopping streets read as continuous rows of shopfronts.
 const vertexUse = new Map();
 for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); vertexUse.set(k, (vertexUse.get(k) ?? 0) + 1); }
-let rowHouses = 0, rowSeed = 0;
+let rowHouses = 0;
 for (const r of kept) {
   if (r.u || r.b || r.m || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
   // The shopfronts stand at the back of the pavement (or at the edge of a street paved to the walls).
@@ -2210,7 +2349,9 @@ for (const r of kept) {
       const t1 = L - ((vertexUse.get(vkey(bx, by)) ?? 0) > 1 ? 5 : 0.5);
       let t = (vertexUse.get(vkey(ax, ay)) ?? 0) > 1 ? 5 : 0.5;
       while (t < t1 - 3.5) {
-        rowSeed++;
+        // Seeded by where the try stands (to the metre), not by a running count, so a change on one
+        // street doesn't reshuffle the rows on every street after it (ISSUES B28).
+        const rowSeed = (Math.imul(Math.round(ax + dx * t), 73856093) ^ Math.imul(Math.round(ay + dy * t), 19349663) ^ side) >>> 12;
         const w = Math.min(5 + hash01(rowSeed * 5 + 1) * 3.5, t1 - t);
         let placed = false;
         for (const depth of [9 + hash01(rowSeed * 5 + 2) * 4, 7, 5]) {
@@ -2398,7 +2539,7 @@ log(`[mini] landmarks ${JSON.stringify(landmarkCounts)}${museumBox ? `, museum $
 // only where a street or path crosses the outline. Those openings are gates:
 // people walk through, vehicles can't. The one nearest a street is the main
 // gate, with a gatehouse and the garden's name.
-const bld = new Raster(bounds, 0.5);
+const bld = new Raster(gridBounds, 0.5);
 for (const b of outBuildings) bld.fill([b.p], 1, 0.3);
 for (const [cx, cy, ang, hl, hw] of outHouses) bld.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.3);
 const segHit = (ax, ay, bx, by, cx, cy, dx, dy) => {
@@ -2408,6 +2549,38 @@ const segHit = (ax, ay, bx, by, cx, cy, dx, dy) => {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
 };
 const drivable = kept.filter((r) => r.k <= 3);
+// Streets with their pavements (not the gardens' own drives): where a garden's outline runs over one, the
+// wall stands back at the back of the pavement, inside the garden (B28: 拙政园 on 平家巷, 耦园 on 小新桥巷).
+const streetSegs2 = new BoxGrid(20);
+for (const r of drivable) {
+  let outside = false;
+  for (let j = 0; j < r.p.length && !outside; j += 2) if (!gardenAt(r.p[j], r.p[j + 1])) outside = true;
+  if (!outside) continue;
+  const reach = r.w / 2 + frontOf(r) + 0.2;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    streetSegs2.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+  }
+}
+/** (x, y) pushed straight out of every street it stands on, to the back of the pavement; null if that takes it more than 12 m. */
+const offStreets = (x, y) => {
+  const x0 = x, y0 = y;
+  for (let round = 0; round < 4; round++) {
+    let moved = false;
+    for (const sg of streetSegs2.near(x, y, 0)) {
+      const [cx, cy, d] = closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by);
+      if (d >= sg.reach) continue;
+      // Straight out from the centre line (across it, for a point right on it: off to the garden's side is decided by the caller).
+      const L = Math.hypot(sg.bx - sg.ax, sg.by - sg.ay) || 1;
+      let ux = (x - cx) / (d || 1), uy = (y - cy) / (d || 1);
+      if (d < 1e-6) { ux = -(sg.by - sg.ay) / L; uy = (sg.bx - sg.ax) / L; }
+      x = cx + ux * sg.reach; y = cy + uy * sg.reach;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return Math.hypot(x - x0, y - y0) > 12 ? null : [x, y];
+};
 const wallPts = new BoxGrid(10);
 // The profiled streets' walled compounds (苏州中学) come first.
 const gardenWalls = [...frontage.gateWalls];
@@ -2475,7 +2648,11 @@ for (const G of gardens) {
   if (main && main[1] - main[0] < 2.6) { const m = (main[0] + main[1]) / 2; main[0] = m - 1.3; main[1] = m + 1.3; }
   const inGap = (s) => merged.some((g) => s >= g[0] && s <= g[1]) || merged.some((g) => s + perimeter >= g[0] && s + perimeter <= g[1]) || merged.some((g) => s - perimeter >= g[0] && s - perimeter <= g[1]);
   for (const g of merged) {
-    const [x, y, ang] = at((g[0] + g[1]) / 2);
+    let [x, y, ang] = at((g[0] + g[1]) / 2);
+    // Off the street like the wall; a street running on through the garden gets no gate.
+    const off = offStreets(x, y);
+    if (!off || ((off[0] !== x || off[1] !== y) && !gardenAt(...off))) continue;
+    [x, y] = off;
     gardenGates.push(r1(x), r1(y), Math.round(ang * 1000) / 1000, r1(g[1] - g[0]), g === main ? 1 : 0, G.n);
   }
   // The wall itself: runs of samples clear of buildings, water, gates and walls already built.
@@ -2495,7 +2672,11 @@ for (const G of gardens) {
   const s0 = merged.length ? merged[0][1] : 0;
   for (let k = 0; k <= Math.ceil(perimeter / WALL_STEP); k++) {
     const s = s0 + Math.min(k * WALL_STEP, perimeter);
-    const [x, y] = at(s);
+    let [x, y] = at(s);
+    const off = offStreets(x, y);
+    // (Moved, it must have moved into the garden, not out across the street.)
+    if (!off || ((off[0] !== x || off[1] !== y) && !gardenAt(...off))) { flush(); continue; }
+    [x, y] = off;
     let dup = false;
     for (const q of wallPts.near(x, y, 0.8)) if (Math.hypot(q[0] - x, q[1] - y) < 0.8 && q[2] !== G) { dup = true; break; }
     if (inGap(s % perimeter) || bld.get(x, y) || wet.get(x, y) || dup) { flush(); continue; }
@@ -2514,7 +2695,7 @@ log(`[mini] garden walls: ${gardens.length} gardens, ${gardenWalls.length} runs 
 const gardenTrees = [];
 const rockeries = [];
 {
-  const taken = new Raster(bounds, 0.5);
+  const taken = new Raster(gridBounds, 0.5);
   for (const b of outBuildings) taken.fill([b.p], 1, 0.6);
   for (const w of waterPolys) taken.fill([w.p, ...(w.hl ?? [])], 1, 0.6);
   for (const w of gardenWalls) taken.strokeLine(w, 1.2);
@@ -2596,6 +2777,21 @@ const ccw = (p) => {
   for (let i = 0, j = n - 1; i < n; j = i++) s += (p[2 * j] - p[2 * i]) * (p[2 * j + 1] + p[2 * i + 1]);
   return s > 0 ? p : unflat(p).reverse().flat();
 };
+// Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
+// there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
+{
+  let dropped = 0;
+  for (let i = outBuildings.length - 1; i >= 0; i--) {
+    const b = outBuildings[i];
+    if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
+    if (intrusion(b.p).d > STREET_TOL) { outBuildings.splice(i, 1); dropped++; }
+  }
+  for (let i = outHouses.length - 1; i >= 0; i--) {
+    const [cx, cy, ang, hl, hw] = outHouses[i];
+    if (intrusion(boxRing(cx, cy, ang, hl, hw)).d > STREET_TOL) { outHouses.splice(i, 1); dropped++; }
+  }
+  log(`[mini] buildings still on a street or its pavement dropped: ${dropped}`);
+}
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
   return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b };
@@ -2644,7 +2840,7 @@ let lanterns = [];
   // The street and canal trees the streetscape put on 干将河's banks give way to the willows and
   // the replanting; none grow along the 乐桥 cutting. The street lamps on the banks and along the
   // cutting give way to the lantern lamps.
-  const banks = new Raster(bounds, 0.5);
+  const banks = new Raster(gridBounds, 0.5);
   for (const ring of bankStrips) banks.fill([ring], 1, 1);
   const offBanks = [];
   for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) {
@@ -2653,7 +2849,7 @@ let lanterns = [];
   }
   street.trees = filter([...offBanks, ...bankTrees, ...bankPlants, ...gardenTrees], TREE_STRIDE);
   // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road).
-  const decks = new Raster(bounds, 0.5);
+  const decks = new Raster(gridBounds, 0.5);
   for (const r of kept) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
   street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]) && !onMoatDeck(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = filter(street.lamps, 3).filter((_, i, arr) => !inLeqiao(arr[i - (i % 3)], arr[i - (i % 3) + 1]) && !banks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
@@ -2678,7 +2874,7 @@ let lanterns = [];
   // Lantern lamps down both sides of the pedestrian streets, 1.2 m in from the shopfronts, every 20 m
   // and staggered side to side; none where a street for traffic crosses, and none out in another paved
   // street a side street runs into (步行街 and 洙泗巷 into 观前街: their line goes on to its centre, R38).
-  const traffic = new Raster(bounds, 0.5);
+  const traffic = new Raster(gridBounds, 0.5);
   for (const r of kept) if (r.k <= 2) traffic.strokeLine(r.p, r.w / 2 + 2.5);
   const pavedRoads = kept.filter((r) => (r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.b);
   const inOtherPaved = (x, y, r) => pavedRoads.some((o) => {
@@ -2773,7 +2969,7 @@ let lanterns = [];
   log(`[mini] lantern lamps: ${bankLanterns.length / 3} on 干将河's banks, ${cutLanterns.length / 3} along the 乐桥 cutting, ${pedLanterns.length / 3} down the pedestrian streets`);
   street.vehicles = filter(street.vehicles, 5);
   // Nor in a garden wall.
-  const walls = new Raster(bounds, 0.5);
+  const walls = new Raster(gridBounds, 0.5);
   for (const w of gardenWalls) walls.strokeLine(w, 1);
   const offWalls = (arr, stride) => {
     const out = [];
@@ -2788,7 +2984,7 @@ let lanterns = [];
   street.vehicles = offWalls(street.vehicles, 5);
   // Along the planted belts the trees and lamps stand in the belt (planted by the game, greenBelts.ts),
   // not on the pavement; some stretches have none at all.
-  const pave = new Raster(bounds, 0.5), carriage = new Raster(bounds, 0.5);
+  const pave = new Raster(gridBounds, 0.5), carriage = new Raster(gridBounds, 0.5);
   for (const r of roadProfiles.bare) { pave.strokeLine(r.p, r.w / 2 + 4.5); carriage.strokeLine(r.p, r.w / 2 - 0.3); }
   // (Potted plants by the shop doors stay.)
   const offPavement = (arr, stride) => {
@@ -2898,17 +3094,17 @@ if (station) {
 const yardWalls = [];
 let yardTrees = 0;
 {
-  const solid = new Raster(bounds, 0.5);
+  const solid = new Raster(gridBounds, 0.5);
   for (const b of outBuildings) solid.fill([b.p], 1, 0.2);
   for (const [cx, cy, ang, hl, hw] of outHouses) solid.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.2);
-  const blocked = new Raster(bounds, 0.5);
+  const blocked = new Raster(gridBounds, 0.5);
   for (const r of kept) blocked.strokeLine(r.p, r.w / 2 + 0.35);
   for (const w of waterPolys) blocked.fill([w.p, ...(w.hl ?? [])], 1, 0.6);
   for (const g of green) blocked.fill([g.p, ...(g.hl ?? [])], 1, 0.3);
   for (const pz of plazas) blocked.fill([pz.p, ...(pz.hl ?? [])], 1, 0.3);
   for (const st of stopList) blocked.fill([st.ring], 1, 0.5);
   for (const w of gardenWalls) blocked.strokeLine(w, 1.5);
-  const walled = new Raster(bounds, 0.5);
+  const walled = new Raster(gridBounds, 0.5);
   for (const r of kept) {
     if (r.k === 0 || r.b || r.u) continue;
     if (!inTownNew(r.p[0], r.p[1]) && !inTownNew(r.p[r.p.length - 2], r.p[r.p.length - 1])) continue;
@@ -2946,7 +3142,7 @@ let yardTrees = 0;
     }
   }
   // Street furniture standing in a new wall moves out of the way (is dropped).
-  const wallLine = new Raster(bounds, 0.5);
+  const wallLine = new Raster(gridBounds, 0.5);
   for (let i = 0; i + 3 < yardWalls.length; i += 4) wallLine.strokeLine(yardWalls.slice(i, i + 4), 0.45);
   for (let i = 0; i + 4 < frontage.walls.length; i += 5) wallLine.strokeLine(frontage.walls.slice(i, i + 4), 0.5);
   const clear = (arr, stride) => { const out = []; for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!wallLine.get(arr[i], arr[i + 1])) out.push(...arr.slice(i, i + stride)); return out; };
@@ -2956,7 +3152,7 @@ let yardTrees = 0;
   lanterns = clear(lanterns, 3);
 
   // Trees in the yards: open ground well clear of houses, walls, streets and water.
-  const busy = new Raster(bounds, 1);
+  const busy = new Raster(gridBounds, 1);
   for (const b of outBuildings) busy.fill([b.p], 1, 1.2);
   for (const [cx, cy, ang, hl, hw] of outHouses) busy.fill([boxRing(cx, cy, ang, hl, hw)], 1, 1.2);
   for (const r of kept) busy.strokeLine(r.p, r.w / 2 + 1.5);

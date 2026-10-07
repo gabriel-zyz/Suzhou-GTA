@@ -5,14 +5,16 @@
 // game lacks or has extra, and open problems in ISSUES「待办」that name it.
 // Only junctions inside the moat are compared (outside it the compact map is
 // just scenery). Phase 2 adds the game's cross-section of each road (游戏断面)
-// to hold against the panorama. The hand-filled columns (新旧档, 走向, 类别,
-// 连接, 日期, 备注, 现实断面, 断面, 断面日期) are kept when the file is regenerated.
+// to hold against the panorama, phase 3 what stands along it (游戏沿街). The
+// hand-filled columns (新旧档, 走向, 类别, 连接, 日期, 备注, 现实断面, 断面, 断面日期,
+// 现实沿街, 房子, 房子日期) are kept when the file is regenerated.
 //
 //   node scripts/road-checklist.mjs
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { BoxGrid, closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
 import { walkOf } from './lib/roadStandard.mjs';
+import { STYLE } from './lib/streetscape.mjs';
 
 const OUT = 'docs/road-checklist.md';
 const core = JSON.parse(readFileSync('data/suzhou-core.json', 'utf8'));
@@ -217,6 +219,63 @@ function sectionOf(roads, town) {
   return list[0][0] + (others.length ? `（另有 ${others.map(([k, L]) => `${k} ${Math.round(L)} m`).join('；')}）` : '');
 }
 
+// ---------- what stands along the road (phase 3) ----------
+
+// Every building and generated house of the compact map as a ring, with its style and name.
+const fabricRings = mini.buildings.map((b) => ({ p: b.p, s: b.s, name: b.n != null ? mini.names[b.n] : '' }));
+for (let i = 0; i + 6 < mini.infill.length; i += 7) {
+  const [cx, cy, a, hl, hw] = mini.infill.slice(i, i + 5), c = Math.cos(a), sn = Math.sin(a), p = [];
+  for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) p.push(cx + u * c - v * sn, cy + u * sn + v * c);
+  fabricRings.push({ p, s: -1, name: '' });
+}
+const fabricGrid = new BoxGrid(30);
+fabricRings.forEach((b, i) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+  fabricGrid.add(x0, y0, x1, y1, i);
+});
+const signMid = [];
+for (let i = 0; i + 7 < mini.signs.length; i += 8) signMid.push([(mini.signs[i] + mini.signs[i + 2]) / 2, (mini.signs[i + 1] + mini.signs[i + 3]) / 2]);
+const signGrid = new BoxGrid(30);
+signMid.forEach(([x, y], i) => signGrid.add(x, y, x, y, i));
+const STYLE_NAME = { [STYLE.TRADITIONAL]: '老式', [STYLE.MODERN]: '现代', [STYLE.COMMERCIAL]: '商场', [STYLE.TEMPLE]: '寺庙', [STYLE.PAGODA]: '塔', [STYLE.MUSEUM]: '博物馆', [STYLE.STATION]: '车站', [STYLE.GARDEN]: '园林', [STYLE.PAVILION]: '亭', [-1]: '生成小屋' };
+/**
+ * What stands along a road inside the town in the game: the buildings within reach of its line (the
+ * back of the pavement and 3 m more), by style; the shop signs on them; the named ones.
+ */
+function frontageOf(roads, town) {
+  const seen = new Set(), signs = new Set();
+  for (const r of roads) {
+    const reach = r.w / 2 + walkOf(r) + 3;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [ax, ay, bx, by] = r.p.slice(i, i + 4);
+      if (!pointInRing([(ax + bx) / 2, (ay + by) / 2], town)) continue;
+      const L = Math.hypot(bx - ax, by - ay);
+      for (let t = 0; t <= L; t += 3) {
+        const x = ax + ((bx - ax) * t) / (L || 1), y = ay + ((by - ay) * t) / (L || 1);
+        for (const k of fabricGrid.near(x, y, reach)) {
+          if (seen.has(k)) continue;
+          const p = fabricRings[k].p;
+          for (let j = 0; j < p.length; j += 2) {
+            const q = (j + 2) % p.length;
+            if (closestOnSegment(x, y, p[j], p[j + 1], p[q], p[q + 1])[2] <= reach) { seen.add(k); break; }
+          }
+        }
+        for (const k of signGrid.near(x, y, reach + 1)) if (Math.hypot(signMid[k][0] - x, signMid[k][1] - y) <= reach + 1) signs.add(k);
+      }
+    }
+  }
+  if (!seen.size) return '';
+  const by = new Map(), named = [];
+  for (const k of seen) {
+    const b = fabricRings[k];
+    by.set(b.s, (by.get(b.s) ?? 0) + 1);
+    if (b.name && !named.includes(b.name)) named.push(b.name);
+  }
+  const kinds = [...by].sort((a, b) => b[1] - a[1]).map(([st, n]) => `${STYLE_NAME[st] ?? st} ${n}`).join('、');
+  return `${seen.size} 栋（${kinds}）；店招 ${signs.size}${named.length ? `；有名：${named.slice(0, 6).join('、')}${named.length > 6 ? ` 等 ${named.length}` : ''}` : ''}`;
+}
+
 // ---------- open phase-1 and phase-2 problems in ISSUES「待办」 ----------
 
 const todo = [];
@@ -232,7 +291,7 @@ const todo = [];
 
 // ---------- hand-filled columns of the existing file ----------
 
-const HAND = ['新旧档', '走向', '类别', '连接', '日期', '备注', '现实断面', '断面', '断面日期'];
+const HAND = ['新旧档', '走向', '类别', '连接', '日期', '备注', '现实断面', '断面', '断面日期', '现实沿街', '房子', '房子日期'];
 const kept = new Map();
 if (existsSync(OUT)) {
   let head = null;
@@ -268,9 +327,9 @@ for (const g of game.values()) {
     if (missing.length) hints.push('少接：' + missing.join('、'));
     if (extra.length) hints.push('多接：' + extra.join('、'));
   }
-  for (const phase of [1, 2]) {
+  for (const phase of [1, 2, 3]) {
     const problems = todo.filter((t) => t.phase === phase && t.where.includes(g.name)).map((t) => `\`${t.id}\``);
-    if (problems.length) hints.push(`待办${phase === 2 ? '（第 2 阶段）' : ''} ` + problems.join(' '));
+    if (problems.length) hints.push(`待办${phase > 1 ? `（第 ${phase} 阶段）` : ''} ` + problems.join(' '));
   }
   const [gx, gy] = midpoint(g.roads, miniTown);
   const bd = r ? toBd(...midpoint(r.roads, coreTown)) : null;
@@ -281,18 +340,18 @@ for (const g of game.values()) {
     cells: {
       路名: g.name, 范围: where, 归类: kind, 数据等级: cls, 行车: oneway, '游戏长 m': fmt(g.len),
       游戏坐标: `${fmt(gx)},${fmt(gy)}`, '全景 BD-09': bd ? `${bd[0].toFixed(5)},${bd[1].toFixed(5)}` : '',
-      自动提示: hints.join('；'), 游戏断面: sectionOf(g.roads, miniTown),
+      自动提示: hints.join('；'), 游戏断面: sectionOf(g.roads, miniTown), 游戏沿街: frontageOf(g.roads, miniTown),
       ...Object.fromEntries(HAND.map((h) => [h, kept.get(g.name)?.[h] ?? ''])),
     },
   });
 }
 
-const COLS = ['#', '路名', '范围', '归类', '数据等级', '行车', '游戏长 m', '游戏坐标', '全景 BD-09', '自动提示', ...HAND.slice(0, 6), '游戏断面', ...HAND.slice(6)];
+const COLS = ['#', '路名', '范围', '归类', '数据等级', '行车', '游戏长 m', '游戏坐标', '全景 BD-09', '自动提示', ...HAND.slice(0, 6), '游戏断面', ...HAND.slice(6, 9), '游戏沿街', ...HAND.slice(9)];
 let n = 0;
 const out = [];
 out.push('# 全城道路核对表');
 out.push('');
-out.push('第 1–4 阶段逐条核对用（[ROADMAP.md](ROADMAP.md)「全城逐条」）。由 `node scripts/road-checklist.mjs` 从 `suzhou-mini.json` 和 `data/suzhou-core.json` 生成；重新生成时手填的几列（新旧档、走向、类别、连接、日期、备注、现实断面、断面、断面日期）会保留，其余列重算。');
+out.push('第 1–4 阶段逐条核对用（[ROADMAP.md](ROADMAP.md)「全城逐条」）。由 `node scripts/road-checklist.mjs` 从 `suzhou-mini.json` 和 `data/suzhou-core.json` 生成；重新生成时手填的几列（新旧档、走向、类别、连接、日期、备注、现实断面、断面、断面日期、现实沿街、房子、房子日期）会保留，其余列重算。');
 out.push('');
 out.push('- **归类**：游戏里这条路按 road-standard 归的类（`roadStandard.mjs` 的 `s`），按长度取最多的一种；**数据等级**是 OSM 的等级。**行车**：「双幅」是中间分隔的两幅单行（大马路多是这样），「单行」「部分单行」是真单行，空着是双向。');
 out.push('- **游戏坐标**：缩小版地图里这条路中段的一点（米）。**全景 BD-09**：真实这条路中段的一点，百度坐标（经度,纬度），查全景的方法见 ISSUES T9。两个点不一定是同一处。');
@@ -302,14 +361,17 @@ out.push('- **新旧档**：新 / 一般 / 旧（ROADMAP「现实和美术规范
 out.push('- **走向、类别、连接**：第 1 阶段核对，对照「归类」和真实的车道数核类别；对了打 ✓，不对写「✗」并在备注里写清楚，改好后再改成 ✓。');
 out.push('- **游戏断面**（第 2 阶段，自动）：游戏现在画出来的横断面，从地图数据算（车道数照 `markings.ts` 每 3.2 m 一道，人行道宽照 `roadStandard.mjs` 的 `walkOf`）。分两幅的路写一幅，「每幅」宽含非机动车道和绿带。城内的路只算城内那段；占一成以上长度的其他断面写在括号里。');
 out.push('- **现实断面、断面、断面日期**（第 2 阶段，手填）：照百度全景写现实的横断面（车道数、非机动车道和怎么隔、对向怎么分、人行道宽和铺装、路缘、标线），和「游戏断面」比；对了在「断面」打 ✓，不对写 ✗、在备注里写怎么改，改好后打 ✓。新旧档这一阶段一起填。');
+out.push('- **游戏沿街**（第 3 阶段，自动）：城内那段两边离路中线「半宽 + 人行道 + 3 m」以内的房子，按样式数（老式、现代、商场、园林……；「生成小屋」是自动补的老式小房子），店招块数，有名字的楼。');
+out.push('- **现实沿街、房子、房子日期**（第 3 阶段，手填）：照百度全景写两边现实是什么房子（层数、老式还是现代、粉墙黛瓦还是瓷砖水泥、连排店面还是围墙、有没有地标），用 `node scripts/pano-at.mjs` 取全景、`node scripts/shot.mjs` 截游戏同一处比；对了在「房子」打 ✓，不对写 ✗、在备注里写怎么改，改好后打 ✓。');
 out.push('');
 for (const kind of ORDER) {
   const list = rows.get(kind).sort((a, b) => b.len - a.len);
   if (!list.length) continue;
   const done = list.filter((r) => ['走向', '类别', '连接'].every((h) => r.cells[h] === '✓')).length;
   const done2 = list.filter((r) => r.cells.断面 === '✓').length;
+  const done3 = list.filter((r) => r.cells.房子 === '✓').length;
   const outside = list.filter((r) => r.cells.范围 === '城外').length;
-  out.push(`## ${kind}（${list.length} 条，城外 ${outside}；第 1 阶段已核 ${done}，第 2 阶段已核 ${done2}）`);
+  out.push(`## ${kind}（${list.length} 条，城外 ${outside}；第 1 阶段已核 ${done}，第 2 阶段已核 ${done2}，第 3 阶段已核 ${done3}）`);
   out.push('');
   out.push(`| ${COLS.join(' | ')} |`);
   out.push(`|${COLS.map(() => '---').join('|')}|`);

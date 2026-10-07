@@ -176,7 +176,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       stray.get(name)!.push([p[m], p[m + 1]]);
     }
     const count = n - best;
-    return { value: count, detail: [`汽车能走的方向 ${legs.length} 个，不连通的 ${count} 个（路的尽头算作通到城外）`, ...[...stray].slice(0, 12).map(([k, v]) => `${k}：${places(v, 3)}`)] };
+    // Inside the moat first: that's where phase 3 needs it 0 (outside is scenery for now).
+    const inside = [...stray].flatMap(([k, v]) => v.filter(([x, y]) => !world.boundary || inFlatRing(x, y, world.boundary)).map(([x, y]) => `${k} ${fmt(x, y)}`));
+    return { value: count, detail: [`汽车能走的方向 ${legs.length} 个，不连通的 ${count} 个（路的尽头算作通到城外），城内 ${inside.length} 个${inside.length ? '：' + inside.slice(0, 8).join(' ') : ''}`, ...[...stray].slice(0, 12).map(([k, v]) => `${k}：${places(v, 3)}`)] };
   });
 
   // R1 R21：同名、方向相反的两幅单行道，每 2 m 取点，到对面那幅中线的距离小于两幅半宽之和 0.3 m 以上算重叠。
@@ -697,7 +699,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const SPOTS: [string, number, number][] = [['观前街', -16, 75], ['乐桥', -112, -216], ['察院场', -150, 53], ['平江路', 522, 121], ['十全街', 676, -607], ['养育巷', -409, -107], ['临顿路', 158, 679], ['道前街', -519, -543]];
   const STEPS = 600, DT = 1 / 30;
   const sim = { peds: 0, cars: 0, pedOnMain: [] as [number, number][], pedInShop: [] as [number, number][], carInBelt: [] as [number, number][], carOnPaved: [] as [number, number][],
-    pedAtPost: [] as [number, number][], pedAtProps: [] as [number, number][], pedStuck: 0, carBlocked: 0, rideOverBall: [] as [number, number][], spots: [] as string[] };
+    pedAtPost: [] as [number, number][], pedAtProps: [] as [number, number][], pedStuck: 0, carBlocked: 0, blockedAt: new Map<string, number>(), rideOverBall: [] as [number, number][], spots: [] as string[] };
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
   if (!only || simIds.some((id) => only.includes(id))) {
     const random = Math.random;
@@ -767,7 +769,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
               });
               if (onPaved && !onRoad) sim.carOnPaved.push([a.x, a.y]);
             }
-            if (a.wait > 0.5 && (a.blocker === -3 || a.blocker === -4)) sim.carBlocked++;
+            if (a.wait > 0.5 && (a.blocker === -3 || a.blocker === -4)) {
+              sim.carBlocked++;
+              // Where, to 10 m, and by what (-3 a parked vehicle, -4 a fixed obstacle).
+              const k = `${a.blocker === -3 ? '停着的车' : '固定障碍'} ${fmt(Math.round(a.x / 10) * 10, Math.round(a.y / 10) * 10)}`;
+              sim.blockedAt.set(k, (sim.blockedAt.get(k) ?? 0) + 1);
+            }
             if (a.type === VehicleType.EBike || a.type === VehicleType.Bike) {
               for (let i = 0; i + 1 < balls.length; i += 2) {
                 if (Math.abs(balls[i] - a.x) < 1 && Math.abs(balls[i + 1] - a.y) < 1 && Math.hypot(balls[i] - a.x, balls[i + 1] - a.y) < BALL_RADIUS + 0.1) { sim.rideOverBall.push([a.x, a.y]); break; }
@@ -796,7 +803,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     // P8：行人卡住（3 秒以上没走近目标）的人次。
     await check('ped-stuck', () => ({ value: sim.pedStuck, detail: [where] }));
     // V7：车被停着的车或固定障碍挡停的车次。
-    await check('traffic-blocked', () => ({ value: sim.carBlocked, detail: [where] }));
+    await check('traffic-blocked', () => ({ value: sim.carBlocked, detail: [where, [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
     // V7：骑车的压到石球。
     await list('ride-over-balls', sim.rideOverBall);
   }

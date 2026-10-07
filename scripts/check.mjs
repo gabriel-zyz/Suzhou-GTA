@@ -1,7 +1,8 @@
 // npm run check: the regression checklist (docs/ISSUES.md 回归检查清单) in one command.
 //
 //   1. Type check and production build.
-//   2. Shop names against the rules (scripts/lib), on the generated map data.
+//   2. On the generated map data: shop names against the rules (scripts/lib); no building inside the
+//      moat standing on a street or its pavement.
 //   3. The game in headless Chrome with ?check: the page runs src/dev/checks.ts against the built
 //      town (roads, railings, stone balls, trees, doors, a few minutes of traffic and crowds...)
 //      and leaves the numbers on window.__checks. Also: no errors while loading, the phone notice.
@@ -20,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'vite';
 import { BANNED } from './lib/shopfronts.mjs';
 import { NOT_SUZHOU } from './lib/shopNames.mjs';
+import { walkOf } from './lib/roadStandard.mjs';
 
 const args = process.argv.slice(2);
 const quick = args.includes('--quick');
@@ -39,6 +41,7 @@ const CHECKS = {
   'typecheck': ['类型检查和打包', '—', 0],
   'load-errors': ['载入无报错', '—', 0],
   'shop-names': ['店名不违规', 'B13 B14 B17', 3],
+  'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
@@ -112,6 +115,66 @@ if (!only || only.includes('shop-names')) {
   record('shop-names', bad.length, [`用上的店名 ${used.size} 种`, ...bad.slice(0, 10)]);
 }
 
+// ---------- 2b. buildings on the streets ----------
+
+// R5 B28: inside the moat, no building or house reaches more than 0.3 m into a carriageway (or a paved
+// street) or 0.5 m into a pavement (scripts/lib/roadStandard.mjs walkOf). Stricter than
+// walls-on-carriageways, which only sees what a car's lanes run into. 阊门's base is no building.
+if (!only || only.includes('buildings-on-streets')) {
+  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const inRing = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+  const dist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0; return Math.hypot(px - ax - dx * t, py - ay - dy * t); };
+  const cells = new Map(), key = (x, y) => `${Math.floor(x / 30)},${Math.floor(y / 30)}`;
+  for (const r of world.roads) {
+    if ((r.k === 4 && r.s === undefined) || r.u) continue;
+    const reach = r.w / 2 + walkOf(r) + 1;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [ax, ay, bx, by] = r.p.slice(i, i + 4);
+      for (let gx = Math.floor((Math.min(ax, bx) - reach) / 30); gx <= Math.floor((Math.max(ax, bx) + reach) / 30); gx++)
+        for (let gy = Math.floor((Math.min(ay, by) - reach) / 30); gy <= Math.floor((Math.max(ay, by) + reach) / 30); gy++) {
+          const k = `${gx},${gy}`;
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push([r, ax, ay, bx, by]);
+        }
+    }
+  }
+  /** How deep a ring's outline reaches into a carriageway and into a pavement, and which streets. */
+  const depth = (p) => {
+    const o = { car: 0, pave: 0, carRoad: null, paveRoad: null }, n = p.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, L = Math.hypot(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.5));
+      for (let k = 0; k < steps; k++) {
+        const x = p[2 * i] + ((p[2 * j] - p[2 * i]) * k) / steps, y = p[2 * i + 1] + ((p[2 * j + 1] - p[2 * i + 1]) * k) / steps;
+        for (const [r, ax, ay, bx, by] of cells.get(key(x, y)) ?? []) {
+          const d = dist(x, y, ax, ay, bx, by), walk = walkOf(r);
+          if (r.w / 2 - d > o.car) { o.car = r.w / 2 - d; o.carRoad = r; }
+          if (walk && r.w / 2 + walk - d > o.pave) { o.pave = r.w / 2 + walk - d; o.paveRoad = r; }
+        }
+      }
+    }
+    return o;
+  };
+  const rings = world.buildings.map((b) => ({ p: b.p, name: b.n != null ? world.names[b.n] : '' }));
+  const f = world.infill;
+  for (let i = 0; i + 6 < f.length; i += 7) {
+    const [cx, cy, a, hl, hw] = f.slice(i, i + 5), c = Math.cos(a), sn = Math.sin(a), p = [];
+    for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) p.push(cx + u * c - v * sn, cy + u * sn + v * c);
+    rings.push({ p, name: '' });
+  }
+  const bad = [];
+  let n = 0;
+  for (const b of rings) {
+    if (!inRing(b.p[0], b.p[1], world.boundary)) continue;
+    n++;
+    const d = depth(b.p);
+    const street = (r) => world.names[r.n] ?? '无名路';
+    if (d.car > 0.3) bad.push([d.car, `${b.name || '房子'} (${Math.round(b.p[0])},${Math.round(b.p[1])}) 压进 ${street(d.carRoad)} 车道 ${d.car.toFixed(1)} m`]);
+    else if (d.pave > 0.5) bad.push([d.pave, `${b.name || '房子'} (${Math.round(b.p[0])},${Math.round(b.p[1])}) 压进 ${street(d.paveRoad)} 人行道 ${d.pave.toFixed(1)} m`]);
+  }
+  bad.sort((a, b) => b[0] - a[0]);
+  record('buildings-on-streets', bad.length, [`城内房子 ${n} 栋`, ...bad.slice(0, 10).map((x) => x[1])]);
+}
+
 // ---------- 3. the game in headless Chrome ----------
 
 /** A minimal Chrome DevTools Protocol client over Node's WebSocket. */
@@ -138,7 +201,7 @@ async function cdp(wsUrl) {
   };
 }
 
-const pageIds = Object.keys(CHECKS).filter((id) => !['typecheck', 'shop-names'].includes(id));
+const pageIds = Object.keys(CHECKS).filter((id) => !['typecheck', 'shop-names', 'buildings-on-streets'].includes(id));
 if (!only || only.some((id) => pageIds.includes(id))) {
   if (!existsSync(CHROME)) {
     console.error(`找不到 Chrome：${CHROME}（可以用环境变量 CHROME 指定）`);
