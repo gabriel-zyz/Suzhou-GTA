@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass } from '../world/types';
+import { RoadClass, isPaved } from '../world/types';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Terrain } from '../world/terrain';
 
@@ -228,6 +228,8 @@ export class Signals {
         const lanes: Crosswalk['lanes'] = [];
         for (const m of arm.list) {
           const e = m.out.edge;
+          // No paint on a paved street cars use (宫巷 at 干将路): its granite runs on to the junction (R38).
+          if (isPaved(e.s)) continue;
           const tf = reach(m, far), tm = reach(m, (near + far) / 2);
           if (tf < 0 || tm < 0 || e.line.length < tf + 0.5) continue;
           this.graph.point(m.out, tm, 0, tmp);

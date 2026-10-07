@@ -2676,9 +2676,16 @@ let lanterns = [];
   }
   lanterns = filter([...bankLanterns, ...cutLanterns], 3).filter((_, i, arr) => !decks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
   // Lantern lamps down both sides of the pedestrian streets, 1.2 m in from the shopfronts, every 20 m
-  // and staggered side to side; none where a street for traffic crosses.
+  // and staggered side to side; none where a street for traffic crosses, and none out in another paved
+  // street a side street runs into (步行街 and 洙泗巷 into 观前街: their line goes on to its centre, R38).
   const traffic = new Raster(bounds, 0.5);
   for (const r of kept) if (r.k <= 2) traffic.strokeLine(r.p, r.w / 2 + 2.5);
+  const pavedRoads = kept.filter((r) => (r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.b);
+  const inOtherPaved = (x, y, r) => pavedRoads.some((o) => {
+    if (o === r || (o.n != null && o.n >= 0 && o.n === r.n)) return false;
+    for (let i = 0; i + 3 < o.p.length; i += 2) if (closestOnSegment(x, y, o.p[i], o.p[i + 1], o.p[i + 2], o.p[i + 3])[2] < o.w / 2 - 0.6) return true;
+    return false;
+  });
   const pedLanterns = [];
   for (const r of kept) {
     if (r.s !== STD.PEDESTRIAN || r.b || r.w < 6) continue;
@@ -2691,7 +2698,7 @@ let lanterns = [];
         const tx = (bx - ax) / L, ty = (by - ay) / L;
         for (let t = carry; t < L; t += 20) {
           const x = ax + tx * t - ty * off * side, y = ay + ty * t + tx * off * side;
-          if (!traffic.get(x, y) && !wet.get(x, y)) pedLanterns.push(r1(x), r1(y), Math.round(Math.atan2(tx * side, -ty * side) * 1000) / 1000);
+          if (!traffic.get(x, y) && !wet.get(x, y) && !inOtherPaved(x, y, r)) pedLanterns.push(r1(x), r1(y), Math.round(Math.atan2(tx * side, -ty * side) * 1000) / 1000);
         }
         carry = (((carry - L) % 20) + 20) % 20;
       }

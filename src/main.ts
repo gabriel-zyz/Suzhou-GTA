@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
   walls.addHedges(belts.walls());
   // The pedestrian and stone streets, paved to the walls, with stone balls where traffic would come in.
-  const paved = new PavedStreets(graph, terrain, world, walls);
+  const paved = new PavedStreets(graph, terrain, world, walls, pavements);
   walls.addSolid(paved.colliders());
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));

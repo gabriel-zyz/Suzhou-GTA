@@ -361,16 +361,18 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     world.roads.forEach((r, i) => {
       if (r.k > RoadClass.Minor || isPaved(r.s ?? null) || terrain.elevated.has(i)) return;
       for (const end of [0, r.p.length - 2]) {
-        // The end of the asphalt as ground.ts draws it.
+        // The end of the asphalt as ground.ts draws it, half a metre in (asphalt meeting paving end to end, R38, is fine).
         const p = trimEnds(r.p, end === 0 ? trimAt(r, 0) : 0, end === 0 ? 0 : trimAt(r, end));
         if (p.length < 4) continue;
-        const x = end === 0 ? p[0] : p[p.length - 2], y = end === 0 ? p[1] : p[p.length - 1];
+        const [ex, ey, nx, ny] = end === 0 ? [p[0], p[1], p[2], p[3]] : [p[p.length - 2], p[p.length - 1], p[p.length - 4], p[p.length - 3]];
+        const l = Math.hypot(nx - ex, ny - ey) || 1, k = Math.min(0.5, l / 2) / l;
+        const x = ex + (nx - ex) * k, y = ey + (ny - ey) * k;
         let inside = false;
-        graph.forEachNear(x, y, 12, (e: GraphEdge, _s: number, d: number) => {
-          // (A paved street mapped as a car road takes cars: 宫巷, R24.)
-          if (e.road !== i && (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor && d < e.w / 2 - 0.5) {
-            // Unless a car street carries on there (a crossing).
-            if (!carriagewayAt(x, y, 0.1, (o) => o.road === i)) inside = true;
+        graph.forEachNear(x, y, 12, (e: GraphEdge, s: number, d: number) => {
+          // Paved streets cars use count too (宫巷 south of 富仁坊巷, 仓街, old lanes: R38); not past the end of one's line.
+          if (e.road !== i && isPaved(e.s) && d < e.w / 2 - 0.5 && s > 0.01 && s < e.line.length - 0.01) {
+            // Unless a street for cars (not paved) carries on there (a crossing).
+            if (!carriagewayAt(x, y, 0.1, (o) => o.road === i || isPaved(o.s))) inside = true;
           }
         });
         if (inside) bad.push([x, y]);
@@ -415,6 +417,50 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       }
     }
     return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点`, ...bad.sort().slice(0, 80)] };
+  });
+
+  // R38：步行街、石板路、老巷的铺装不断。沿每条（桥除外）中线和两边往里 1 m 每米取点，不在铺装、车行道、
+  // 人行道、水面或桥面上的算缺口（巷口铺装断开、露出底下的地）。
+  await check('paving-gaps', () => {
+    const pv = g.pavements, p = [0, 0, 0, 0], bad: [number, number][] = [];
+    let n = 0;
+    const onCar = (x: number, y: number) => carriagewayAt(x, y, -0.2) !== null;
+    for (const e of graph.edges as GraphEdge[]) {
+      if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
+      const leg = { edge: e, dir: 1 as const };
+      for (let t = 0.5; t < e.line.length; t += 1) {
+        for (const off of [0, e.w / 2 - 1, 1 - e.w / 2]) {
+          graph.point(leg, t, off, p);
+          n++;
+          const [x, y] = p;
+          if (!paved.paves(x, y) && !onCar(x, y) && !terrain.inWater(x, y) && !terrain.deckAt(x, y) && !pv.contains(x, y)) bad.push([x, y]);
+        }
+      }
+    }
+    return { value: bad.length, detail: [`取了 ${n} 点`, ...(bad.length ? [places(bad, 12)] : [])] };
+  });
+
+  // R38：人行道不伸进步行街、石板路、老巷的铺装（巷子人行道伸到宫巷中间那种）。数中点落在铺装上的人行道段；
+  // 斜着 T 接的铺装街口，横过口子的人行道压在铺装上是对的，也会算进来。
+  await check('pavements-on-paving', () => {
+    const bad: [number, number][] = [];
+    let n = 0;
+    for (const pc of g.pavements.pieces as { k0: number[]; k1: number[]; o0: number[]; o1: number[]; median: boolean }[]) {
+      if (pc.median) continue;
+      n++;
+      const x = (pc.k0[0] + pc.k1[0] + pc.o0[0] + pc.o1[0]) / 4, y = (pc.k0[1] + pc.k1[1] + pc.o0[1] + pc.o1[1]) / 4;
+      if (paved.paves(x, y, false)) bad.push([x, y]);
+    }
+    return { value: bad.length, detail: [`共 ${n} 段`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  // R38：铺装街（宫巷南段这种走车的）上不画斑马线（停止线跟着斑马线走，markings.ts 也跳过铺装街）。
+  await check('paint-on-paving', () => {
+    const bad: [number, number][] = [];
+    for (const cw of signals.crosswalks) if (cw.lanes.some((l: { edge: GraphEdge }) => isPaved(l.edge.s))) bad.push([cw.ox, cw.oy]);
+    let arms = 0;
+    for (const ix of signals.intersections) for (const ap of ix.approaches) if (isPaved(ap.leg.edge.s)) arms++;
+    return { value: bad.length, detail: [`红绿灯路口进来的铺装街 ${arms} 个方向`, ...(bad.length ? [places(bad)] : [])] };
   });
 
   // ---------- 第 3 阶段：建筑 ----------
@@ -539,6 +585,24 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (carriagewayAt(x, y, 0.3)) bad.push([x, y]);
     }
     return { value: bad.length, detail: [`桥面上 ${onDeck} 棵（不画）`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  // R38：路灯和灯笼路灯不立在车行道上，也不立在步行街路面中间（离两边都超过 1.7 m；步行街的灯在边上往里 1.2 m）。
+  await check('lamps-in-streets', () => {
+    const bad: [number, number][] = [];
+    let n = 0;
+    for (const arr of [world.lamps ?? [], world.lanterns ?? []]) {
+      for (let i = 0; i + 2 < arr.length; i += 3) {
+        const x = arr[i], y = arr[i + 1];
+        n++;
+        let hit = false;
+        graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => {
+          if (!hit && !e.elevated && e.s !== null) hit = d < e.w / 2 - (isPaved(e.s) ? 1.7 : 0.3);
+        });
+        if (hit) bad.push([x, y]);
+      }
+    }
+    return { value: bad.length, detail: [`共 ${n} 盏`, ...(bad.length ? [places(bad)] : [])] };
   });
 
   // R14 B12 R19：石球不挡车行道。

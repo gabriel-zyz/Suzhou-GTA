@@ -141,7 +141,9 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
     }
     const key = `${r.p[i]},${r.p[i + 1]}`;
     const others = (users.get(key) ?? []).filter((o) => o !== r);
-    const paved = others.filter((o) => o.k === RoadClass.Pedestrian);
+    // (For a lane, so do the paved streets cars use: 宫巷 south of 富仁坊巷, 仓街, R38.)
+    const lane = standardOf(r) === RoadStandard.Lane;
+    const paved = others.filter((o) => o.k === RoadClass.Pedestrian || (lane && isPaved(standardOf(o))));
     // Only footpaths: back to their edge, as before. Another street carrying on and no paving: no trim.
     const against = paved.length ? paved : others.every((o) => o.k > RoadClass.Minor) ? others : [];
     if (!against.length) return 0;
@@ -151,6 +153,10 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
       const j = o.p.findIndex((_v, k) => k % 2 === 0 && `${o.p[k]},${o.p[k + 1]}` === key);
       const [ox, oy] = dirAt(o, j < 0 ? 0 : j);
       const sin = Math.abs(tx * oy - ty * ox);
+      // A paved street carrying on from it (洙泗巷, 第一天门, 肖家巷: asphalt, then paving), straight on or
+      // round a bend with nothing else there: they meet end to end (R38).
+      const ends = j === 0 || j === o.p.length - 2;
+      if ((sin < 0.3 || (others.length === 1 && ends)) && isPaved(standardOf(o))) continue;
       trim = Math.max(trim, o.w / 2 / Math.max(sin, 0.4));
     }
     return trim + past;

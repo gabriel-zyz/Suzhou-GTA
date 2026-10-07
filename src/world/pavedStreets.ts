@@ -116,7 +116,8 @@ export class PavedStreets {
   readonly planters: number[] = [];
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
-  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider) {
+  /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
+  constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider, pavements?: { contains(x: number, y: number): boolean }) {
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
     for (const sq of world.plazas) {
       if (!sq.tp) continue;
@@ -126,6 +127,15 @@ export class PavedStreets {
         if (inside(world.trees[i], world.trees[i + 1], sq.p)) this.planters.push(world.trees[i], world.trees[i + 1], ang);
       }
     }
+    // Which of two paved streets meeting at a node runs on across the other: one that carries on across it
+    // over one that ends there, then the wider, then a named one, then by name, so all the pieces of one
+    // street win at a crossing of two the same width (太监弄 and 北局一弄, 戴家弄 into the street by the moat: R38).
+    const same = (o: GraphEdge, e: GraphEdge) => o.road === e.road || (o.name >= 0 && o.name === e.name);
+    const carriesOn = (o: GraphEdge, node: number) => graph.nodes[node].edges.some((id) => graph.edges[id] !== o && isPaved(graph.edges[id].s) && same(graph.edges[id], o));
+    const named = (e: GraphEdge) => (e.name >= 0 ? 1 : 0);
+    const wins = (o: GraphEdge, e: GraphEdge, node: number) =>
+      carriesOn(o, node) !== carriesOn(e, node) ? carriesOn(o, node)
+        : o.w !== e.w ? o.w > e.w : named(o) !== named(e) ? named(o) > named(e) : named(o) && o.name !== e.name ? o.name < e.name : o.id < e.id;
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
       if (world.roads[e.road]?.hb && !e.elevated) {
@@ -136,7 +146,14 @@ export class PavedStreets {
         continue;
       }
       if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
-      const L = e.line.length;
+      const L = e.line.length, probe = [0, 0, 0, 0], da = [0, 0, 0, 0], db = [0, 0, 0, 0];
+      const straightOn = (node: number, o: GraphEdge) => {
+        // (Round a bend with nothing else meeting there counts too.)
+        if (graph.nodes[node].edges.filter((id) => graph.edges[id].k <= RoadClass.Pedestrian).length === 2) return true;
+        graph.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, da);
+        graph.point({ edge: o, dir: o.a === node ? 1 : -1 }, 0, 0, db);
+        return da[2] * db[2] + da[3] * db[3] < -0.95;
+      };
       // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
       const end = (node: number): [number, boolean] => {
         let start = 0, gate = false;
@@ -146,9 +163,25 @@ export class PavedStreets {
         for (const id of graph.nodes[node].edges) {
           const o = graph.edges[id];
           if (o === e) continue;
+          // A lane across a paved street that carries on: the paving runs over its mouth (R38).
+          if (graph.pavedAcross(node, o).includes(e)) continue;
           // (Old lanes take cars themselves: no threshold or stone balls at their mouths.)
-          if (traffic(o)) { start = Math.max(start, o.w / 2 + walkWidth(o) + 0.1); gate ||= e.k === RoadClass.Pedestrian && !(through && o.k >= RoadClass.Minor && e.s === RoadStandard.Pedestrian); }
-          else if (isPaved(o.s) && (o.w > e.w || (o.w === e.w && o.id < e.id))) start = Math.max(start, o.w / 2 + APRON);
+          // A street for cars carrying on into this one (洙泗巷, 第一天门, 肖家巷): the paving starts where it ends (R38).
+          if (traffic(o) && straightOn(node, o)) continue;
+          if (traffic(o)) {
+            // Behind the street's pavement, or from its carriageway's edge where the pavement stops at the mouth
+            // (干将东路 at 官太尉桥, an old lane cars drive into, has no corners to wrap it round: R38).
+            const walk = walkWidth(o);
+            let back = o.w / 2 + walk + 0.1;
+            if (walk && pavements) {
+              graph.point({ edge: e, dir: e.a === node ? 1 : -1 }, o.w / 2 + walk / 2, 0, probe);
+              if (!pavements.contains(probe[0], probe[1])) back = o.w / 2 + 0.1;
+            }
+            start = Math.max(start, back);
+            gate ||= e.k === RoadClass.Pedestrian && !(through && o.k >= RoadClass.Minor && e.s === RoadStandard.Pedestrian);
+          }
+          // The wider street's paving runs on across; the same street carrying on meets this piece end to end.
+          else if (isPaved(o.s) && !same(o, e) && wins(o, e, node)) start = Math.max(start, o.w / 2 + APRON);
         }
         return [start, gate];
       };
@@ -205,6 +238,16 @@ export class PavedStreets {
         last = next;
       }
     }
+  }
+
+  /** Whether a paved street's paving covers the map point (out to the walls, APRON past its edges), or a brick carriageway (between its kerbs): the regression checks. */
+  paves(x: number, y: number, pastEnds = true): boolean {
+    let hit = false;
+    this.graph.forEachNear(x, y, 16, (e, s, d) => {
+      // `pastEnds` false: not past either end of the street's line, where the distance is to its end point.
+      if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= e.w / 2 + (r.brick ? 0 : APRON - 0.1));
+    });
+    return hit;
   }
 
   /** The stone balls as solid walls for the collider ([x0, y0, x1, y1, top] each, four per ball). */

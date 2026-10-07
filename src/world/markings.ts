@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass, RoadStandard } from './types';
+import { RoadClass, RoadStandard, isPaved } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { ROAD_Y, cutByWater } from './ground';
 import { wornPaint } from './surfaceDetail';
@@ -215,7 +215,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   for (const ix of signals.intersections) {
     for (const ap of ix.approaches) {
       const e = ap.leg.edge;
-      if (e.elevated || e.k > RoadClass.Minor) continue;
+      // (None on a paved street cars use: 宫巷 at 干将路, R38.)
+      if (e.elevated || e.k > RoadClass.Minor || isPaved(e.s)) continue;
       const L = e.line.length;
       const n = graph.endNode(ap.leg);
       const back = graph.cut(n, L) + signals.stopBack(ap.leg);

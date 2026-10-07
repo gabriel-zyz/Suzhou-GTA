@@ -98,8 +98,22 @@ export class Pavements {
       if (!walk) continue;
       leg.edge = e;
       const L = e.line.length, half = e.w / 2;
-      const j0 = graph.isJunction(e.a), j1 = graph.isJunction(e.b);
-      const p0 = j0 ? graph.clearance(e.a, e, half + walk) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk) : 0);
+      // A junction where only paved streets come in from the side (观前街 into 人民路) has no corners to
+      // close the gap: the pavement carries straight on across their mouths (R38).
+      const stops = (node: number) => {
+        if (!graph.isJunction(node)) return false;
+        if (graph.pavedAcross(node, e).length) return true;
+        graph.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, a);
+        return graph.nodes[node].edges.some((id) => {
+          const o = graph.edges[id];
+          if (o === e || o.k > RoadClass.Minor || o.elevated) return false;
+          graph.point({ edge: o, dir: o.a === node ? 1 : -1 }, 0, 0, b);
+          return Math.abs(a[2] * b[3] - a[3] * b[2]) > 0.2 || a[2] * b[2] + a[3] * b[3] > 0;
+        });
+      };
+      const j0 = stops(e.a), j1 = stops(e.b);
+      // (A lane's pavements stop short of a paved street it crosses, whose paving runs across its mouth: R38.)
+      const p0 = j0 ? graph.clearance(e.a, e, half + walk, 0.2, true) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk, 0.2, true) : 0);
       if (p1 - p0 < 1) continue;
       for (const side of [1, -1]) {
         // Flower boxes down the middle stand on the asphalt: no median there.

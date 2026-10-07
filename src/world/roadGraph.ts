@@ -1,4 +1,4 @@
-import { RoadClass, standardOf, type RoadStandard, type WorldData } from './types';
+import { RoadClass, RoadStandard, isPaved, standardOf, type WorldData } from './types';
 import { SegmentGrid } from './segmentGrid';
 import { polyline, segmentAt, type Polyline } from './terrain';
 
@@ -179,16 +179,30 @@ export class RoadGraph {
    * oblique junction that is further than the cross street's half width;
    * streets meeting it within asin(straight) of straight on count as carrying on.
    */
-  clearance(node: number, e: GraphEdge, offset: number, straight = 0.2): number {
-    const key = `${node}|${e.id}|${offset.toFixed(1)}|${straight}`;
+  /**
+   * Where lane `e` (小巷) meets a paved street (步行街, 石板路, 老巷) that carries straight on across
+   * `node`, the paving runs on across the lane's mouth and the lane's asphalt and pavements stop at
+   * its edge (宫巷 at 碧凤坊, 观前街 at 施相公弄, 平江路 at its lanes; ISSUES R38): those paved edges,
+   * else none. Streets for traffic (小马路, 大马路) cut across the paving instead.
+   */
+  pavedAcross(node: number, e: GraphEdge): GraphEdge[] {
+    if (e.s !== RoadStandard.Lane || e.elevated) return [];
+    const paved = this.nodes[node].edges.map((id) => this.edges[id]).filter((o) => o !== e && !o.elevated && isPaved(o.s));
+    return paved.filter((o) => paved.some((q) => q !== o && (q.road === o.road || (o.name >= 0 && q.name === o.name))));
+  }
+
+  /** `paved`: also keep clear of a paved street the lane meets that carries on across (pavedAcross). */
+  clearance(node: number, e: GraphEdge, offset: number, straight = 0.2, paved = false): number {
+    const key = `${node}|${e.id}|${offset.toFixed(1)}|${straight}|${paved}`;
     let c = this.clearCache.get(key);
     if (c === undefined) {
       c = 0;
       const d = [0, 0, 0, 0], o = [0, 0, 0, 0];
       this.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, d);
+      const across = paved ? this.pavedAcross(node, e) : [];
       for (const id of this.nodes[node].edges) {
         const other = this.edges[id];
-        if (other === e || other.k > RoadClass.Minor || other.elevated) continue;
+        if (other === e || (other.k > RoadClass.Minor && !across.includes(other)) || other.elevated) continue;
         this.point({ edge: other, dir: other.a === node ? 1 : -1 }, 0, 0, o);
         const cos = d[2] * o[2] + d[3] * o[3], sin = Math.abs(d[2] * o[3] - d[3] * o[2]);
         // The line t·d + offset·n lies inside the other carriageway while |t·sin − offset·cos| < w/2.

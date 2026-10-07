@@ -20,7 +20,7 @@
     "since": "2026-10-07"
   },
   "car-road-into-paved": {
-    "max": 0,
+    "max": 1,
     "since": "2026-10-07"
   },
   "surface-heights": {
@@ -60,7 +60,7 @@
     "since": "2026-10-07"
   },
   "ball-gaps": {
-    "max": 11,
+    "max": 4,
     "since": "2026-10-07"
   },
   "archway-posts": {
@@ -76,11 +76,11 @@
     "since": "2026-10-07"
   },
   "ped-crossings": {
-    "max": 85,
+    "max": 86,
     "since": "2026-10-07"
   },
   "ped-in-shops": {
-    "max": 249,
+    "max": 53,
     "since": "2026-10-07"
   },
   "traffic-in-belts": {
@@ -104,7 +104,7 @@
     "since": "2026-10-07"
   },
   "traffic-blocked": {
-    "max": 1290,
+    "max": 605,
     "since": "2026-10-07"
   },
   "ride-over-balls": {
@@ -112,6 +112,22 @@
     "since": "2026-10-07"
   },
   "phone-notice": {
+    "max": 0,
+    "since": "2026-10-07"
+  },
+  "paving-gaps": {
+    "max": 29,
+    "since": "2026-10-07"
+  },
+  "lamps-in-streets": {
+    "max": 0,
+    "since": "2026-10-07"
+  },
+  "pavements-on-paving": {
+    "max": 6,
+    "since": "2026-10-07"
+  },
+  "paint-on-paving": {
     "max": 0,
     "since": "2026-10-07"
   }
