@@ -186,7 +186,9 @@ export const PROFILES = {
     from: '东',
     sections: [
       { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, left: ['midrise'], right: ['midrise'] },
-      { name: '相王路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
+      // 竹辉饭店's long white wall along the north side (全景 2017-05, B37).
+      { name: '相王路—带城桥路', until: '带城桥路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['wall', 'wall', 'midrise'] },
+      { name: '带城桥路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
     ],
   },
   // 凤凰街, from 干将路 south to 十全街 (百度全景 2022-01, 2022-09): one yellow line down the middle, a kerbed
@@ -232,7 +234,7 @@ export const PROFILES = {
   },
   // Four more streets laid out like 养育巷 (三块板), each divided by build-mini first (ISSUES R29). Frontages
 // (全景 2017-2022, ISSUES B32): two- and three-storey white 苏式 shop rows and white walk-ups of three to five
-// storeys, shops under them; 齐门路 is white compound walls and trees (its houses stay the generic rows).
+// storeys, shops under them; 齐门路 is white compound walls and trees (B37).
   // 中街路, from 景德路 north to 桃花坞大街 (百度全景 2020-03, 2022-09): south of 西墙角 a yellow line, one lane
   // each way, kerbed hedge belts with camphors and side lanes where cars park; north of it a plain wide road.
   中街路: {
@@ -266,11 +268,10 @@ export const PROFILES = {
   // one wide lane each way, build-mini's NARROW_END; R30.)
   齐门路: {
     from: '南',
-    frontage: false,
     sections: [
-      { name: '临顿路—平家巷', until: '平家巷', median: 'paint', split: 'paint', motor: 5.5, lane: 0 },
-      { name: '平家巷—北园路', until: '北园路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.0, tree: TREE.CAMPHOR },
-      { name: '北园路—齐门', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+      { name: '临顿路—平家巷', until: '平家巷', median: 'paint', split: 'paint', motor: 5.5, lane: 0, left: ['wall', 'suzhou'], right: ['wall', 'suzhou'] },
+      { name: '平家巷—北园路', until: '北园路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['wall'], right: ['wall'] },
+      { name: '北园路—齐门', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['wall', 'walkup'], right: ['wall', 'walkup'] },
     ],
   },
   // 景德路, from 人民路 west to 景德桥 (2020-03, 2022): as far as 学士街 one lane each way between hedge belts
@@ -322,8 +323,8 @@ export const PROFILES = {
     ],
   },
   // The 小马路 in town (ISSUES B32), frontages only (`fronts`), the same on both sides; 百度全景 years and what
-  // stands there. (清塘路, 东北街, 园林路, 星桥巷, 庭园路, 校场桥路 and 阊门西街 keep the generic rows: the moat's
-  // greenery, old one- and two-storey timber shops, white compound walls; 阊门西街's panorama is a 2014 clearance.)
+  // stands there. (清塘路, 东北街, 园林路 and 阊门西街 keep the generic rows: the moat's greenery, old one- and
+  // two-storey timber shops; 阊门西街's panorama is a 2014 clearance.)
   // 2020-22: two- and three-storey white shop rows under grey tile eaves, dark shopfronts.
   十全街: { fronts: true, sections: [{ name: '十全街', left: ['suzhou', 'fanggu'], right: ['suzhou', 'fanggu'] }] },
   // 2020-22: white walk-ups of three to five storeys with shops, offices.
@@ -386,6 +387,10 @@ export const PROFILES = {
   东一路: { fronts: true, sections: [{ name: '东一路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
   // 2020-22: three- and four-storey white walk-ups with shops.
   平桥直街: { fronts: true, sections: [{ name: '平桥直街', left: ['walkup'], right: ['walkup'] }] },
+  // The long white walls of new 苏式 estates (B37): 星桥巷 and 庭园路 (2019) between them; 校场桥路 (2017-22) walls and gardens.
+  星桥巷: { fronts: true, sections: [{ name: '星桥巷', left: ['wall', 'wall', 'suzhou'], right: ['wall', 'wall', 'suzhou'] }] },
+  庭园路: { fronts: true, sections: [{ name: '庭园路', left: ['wall'], right: ['wall'] }] },
+  校场桥路: { fronts: true, sections: [{ name: '校场桥路', left: ['wall', 'wall', 'suzhou'], right: ['wall', 'wall', 'suzhou'] }] },
   // 2022: hotels and offices, white walls.
   庆元坊: { fronts: true, sections: [{ name: '庆元坊', left: ['office', 'midrise'], right: ['office', 'midrise'] }] },
   // 2019: six-storey blocks with shops.
@@ -431,6 +436,9 @@ export const FRONTAGE = {
   arcade: { style: 'traditional', storeys: [2, 2], width: [10, 18], depth: [8, 11], level: 3.4, roof: true, white: true },
   loft: { style: 'traditional', storeys: [2, 3], width: [9, 16], depth: [9, 12], level: 3.4, roof: true, timber: true },
   minguo: { style: 'modern', storeys: [3, 3], width: [10, 16], depth: [10, 13], level: 3.6, white: true },
+  // A compound's whitewashed wall under grey tiles along the front (新苏式 estates, 竹辉饭店; ISSUES B37): a run this
+  // long, then a gap for a gate.
+  wall: { wall: true, width: [20, 50] },
 };
 
 /** A section as it applies to the carriageway on one side ('left' or 'right'): its own `ways` fields over the section's. */
@@ -650,8 +658,8 @@ function slipRoads(roads, names, L) {
 const SETBACK = 3.7;
 /** Shopfronts along a pedestrian street stand just off its edge (roadStandard.mjs frontOf: 0.3 m). */
 const WALK_SETBACK = 0.3;
-/** Wall colours along a frontage: 0 the ochre red of 文庙, 1 the yellow of a Buddhist temple. */
-export const WALL_COLOR = { ochre: 0, yellow: 1 };
+/** Wall colours along a frontage: 0 the ochre red of 文庙, 1 the yellow of a Buddhist temple, 2 whitewash (院墙). */
+export const WALL_COLOR = { ochre: 0, yellow: 1, white: 2 };
 /** Storey heights are the kind's `level`; flat roofs get a parapet, and malls are capped at the old town's 24 m. */
 const PARAPET = 0.6;
 const HEIGHT_CAP = 24;
@@ -816,6 +824,25 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         if (!kinds.length) { s += 4; continue; }
         const kind = kinds[Math.floor(hash01(seed * 3 + 1) * kinds.length)];
         const K = FRONTAGE[kind];
+        if (K.wall) {
+          // A run of whitewashed wall to the next junction at most, in 2 m pieces where nothing stands; then a gate's gap.
+          let end = s + K.width[0] + hash01(seed * 3 + 2) * (K.width[1] - K.width[0]);
+          for (const [a] of clear) if (a > s) { end = Math.min(end, a); break; }
+          end = Math.min(end, total);
+          for (let u = s; u + 0.5 < end; u += 2) {
+            const u1 = Math.min(end, u + 2);
+            const [ax, ay] = at(u), [bx, by] = at(u1);
+            const tl = Math.hypot(bx - ax, by - ay) || 1, wx = (by - ay) / tl, wy = -(bx - ax) / tl;
+            const a = [ax + wx * (off + 0.3), ay + wy * (off + 0.3)], b = [bx + wx * (off + 0.3), by + wy * (off + 0.3)];
+            const ring = boxRing((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.atan2(b[1] - a[1], b[0] - a[0]), Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, 0.3);
+            if (occ.hits([ring], 0.1) || !wallClear(ring)) continue;
+            walls.push(r1(a[0]), r1(a[1]), r1(b[0]), r1(b[1]), WALL_COLOR.white);
+            occ.fill([ring], 1, 0.3);
+            stats.built += u1 - u;
+          }
+          s = nextFree(end + 3);
+          continue;
+        }
         // Up to the next junction.
         let room = total - s;
         for (const [a] of clear) if (a > s) { room = Math.min(room, a - s); break; }

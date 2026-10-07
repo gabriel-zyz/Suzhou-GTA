@@ -126,7 +126,7 @@ const get = async (url) => {
 
 /**
  * The panorama nearest the core-map point (x, y): { id, date, road (Baidu's name for the street it is on),
- * off (metres from the point), years (all captures there) }; the capture nearest `year` where there are
+ * off (metres from the point), years (all captures there), at (where it was taken, core-map metres) }; the capture nearest `year` where there are
  * several. Null where there is none.
  */
 export async function panoAt(x, y, year) {
@@ -139,7 +139,10 @@ export async function panoAt(x, y, year) {
   // An older capture (a street dug up for the metro in 2022, say): the one nearest the year asked for.
   const pick = year && (meta.TimeLine ?? []).slice().sort((a, b) => Math.abs(a.Year - year) - Math.abs(b.Year - year))[0];
   if (pick && pick.ID !== id) meta = (await (await get(`https://mapsv0.bdimg.com/?qt=sdata&sid=${pick.ID}`)).json())?.content?.[0] ?? meta;
-  return { id: meta.ID ?? id, first: id, date: meta.Date ?? '', road: meta.Rname ?? '', off: Math.hypot(meta.X / 100 - mx, meta.Y / 100 - my), years };
+  // Where the camera stood, in core-map metres: the Mercator offset scaled back by the local slope of toMc.
+  const [ex, ey] = toMc(x + 10, y + 10), sx = (ex - mx) / 10, sy = (ey - my) / 10;
+  const at = meta.X ? [x + (meta.X / 100 - mx) / sx, y + (meta.Y / 100 - my) / sy] : [x, y];
+  return { id: meta.ID ?? id, first: id, date: meta.Date ?? '', road: meta.Rname ?? '', off: Math.hypot(meta.X / 100 - mx, meta.Y / 100 - my), years, at };
 }
 
 /** One picture out of a panorama, cached under data/cache/pano/; returns its file. */

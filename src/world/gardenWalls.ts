@@ -191,10 +191,10 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
   }
 }
 
-/** Height of a temple wall along a street. */
+/** Height of a temple wall (and a compound's white wall) along a street. */
 export const STREET_WALL_HEIGHT = 3.8;
-/** Temple wall colours, by WorldData.streetWalls' color: 文庙's ochre red, a temple's yellow. */
-const TEMPLE_WALL = [new THREE.Color('#c27a5a'), new THREE.Color('#e3b54e')];
+/** Street wall colours, by WorldData.streetWalls' color: 文庙's ochre red, a temple's yellow, a compound's whitewash (ISSUES B37). */
+const TEMPLE_WALL = [new THREE.Color('#c27a5a'), new THREE.Color('#e3b54e'), WHITE];
 const PLINTH = new THREE.Color('#6d6a64');
 
 /**

@@ -66,7 +66,9 @@ export function buildStreetscape(buildings, ctx) {
     for (let i = 0; i + 3 < r.p.length; i += 2) {
       const [ax, ay, bx, by] = r.p.slice(i, i + 4);
       const pad = r.w / 2 + MAX_FRONT_GAP + 6;
-      roadGrid.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, half: r.w / 2, k: r.k, ri });
+      // (A lane full of shops (`shopLanes`) counts as a street for its shopfronts.)
+      const k = r.k === 2 && ctx.shopLanes?.has(ctx.streetName?.(r)) ? 1 : r.k;
+      roadGrid.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, half: r.w / 2, k, ri });
     }
   });
 
@@ -123,6 +125,17 @@ export function buildStreetscape(buildings, ctx) {
     if (shopsNear(cx, cy, r).length >= 2) b.style = STYLE.COMMERCIAL;
   }
 
+  // Lane mouths: where a lane (class 2) meets a street or a pedestrian street. With `laneMouth` set, a lane's
+  // walls only become shops that close to a mouth (ISSUES B36).
+  const laneMouth = ctx.laneMouth ?? Infinity;
+  const mouthGrid = new BoxGrid(40);
+  if (Number.isFinite(laneMouth)) {
+    const big = new Set();
+    for (const r of roads) if (r.k <= 1 || r.k === 3) for (let i = 0; i < r.p.length; i += 2) big.add(`${r.p[i]},${r.p[i + 1]}`);
+    for (const r of roads) if (r.k === 2) for (let i = 0; i < r.p.length; i += 2) if (big.has(`${r.p[i]},${r.p[i + 1]}`)) mouthGrid.add(r.p[i], r.p[i + 1], r.p[i], r.p[i + 1], [r.p[i], r.p[i + 1]]);
+  }
+  const nearMouth = (x, y) => [...mouthGrid.near(x, y, laneMouth)].some(([mx, my]) => Math.hypot(mx - x, my - y) <= laneMouth);
+
   // ----- street-facing walls -----
   const slots = [];
   let frontCount = 0, shopEdgeCount = 0;
@@ -154,7 +167,7 @@ export function buildStreetscape(buildings, ctx) {
 
       let code = FRONT.STREET;
       // A school's or temple's hall (noShops) keeps its walls plain.
-      const chance = b.noShops ? 0 : shopChance[b.style]?.[best.k] ?? 0;
+      const chance = b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
       const realNearby = !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
       if (chance > 0 && (realNearby || hash01(b.id * 31 + i) < chance)) code = FRONT.SHOP;
       b.fronts[i] = code;

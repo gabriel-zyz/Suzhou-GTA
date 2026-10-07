@@ -2488,11 +2488,13 @@ log(`[mini] fabric buildings kept: ${keptOsm} OSM, ${keptHouses} houses (of ${fa
 // streets, the gaps between the real buildings that survived are filled with
 // houses standing right at the back of the pavement, side by side, so the
 // shopping streets read as continuous rows of shopfronts.
+// (Old lanes that are homes, not shops, in the panoramas (2015-2019, ISSUES B36): no rows along them.)
+const QUIET_LANES = new Set(['悬桥巷', '中张家巷', '醋库巷']);
 const vertexUse = new Map();
 for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); vertexUse.set(k, (vertexUse.get(k) ?? 0) + 1); }
 let rowHouses = 0;
 for (const r of kept) {
-  if (r.u || r.b || r.m || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n)))) continue;
+  if (r.u || r.b || r.m || !(r.k <= 1 || r.k === 3 || KEY_STREETS.has(nameOf(r.n))) || QUIET_LANES.has(nameOf(r.n))) continue;
   // The shopfronts stand at the back of the pavement (or at the edge of a street paved to the walls).
   const setback = frontOf(r);
   for (const side of [1, -1]) {
@@ -2977,10 +2979,15 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   locate: ([lon, lat]) => fromLonLat(lon, lat),
   playable: inTownNew,
   scale: 0.6,
-  // Nearly every street-facing ground floor is a shop.
+  laneMouth: 30,
+  // Lanes lined with shops all the way (百度全景 2014-2022, ISSUES B36): round 观前街, 人民路 and 十全街.
+  shopLanes: new Set(['邵磨针巷', '富仁坊巷', '吴趋坊', '定慧寺巷', '八宝街', '碧凤坊', '乔司空巷', '旧学前', '嘉馀坊', '珍珠弄',
+    '施相公弄', '平安坊', '闾巷', '憩桥巷', '吉由巷', '诗巷', '塔倪巷', '大井巷', '观巷', '九胜巷', '蔡汇河头']),
+  // Nearly every street-facing ground floor is a shop. Not in the lanes: they are white walls and houses, the
+  // odd shop near where they open onto a street (百度全景 2014-2022, ISSUES B36).
   shopChance: {
-    [STYLE.TRADITIONAL]: [0.95, 0.95, 0.7, 1, 0],
-    [STYLE.MODERN]: [0.9, 0.9, 0.55, 1, 0],
+    [STYLE.TRADITIONAL]: [0.95, 0.95, 0.15, 1, 0],
+    [STYLE.MODERN]: [0.9, 0.9, 0.15, 1, 0],
     [STYLE.COMMERCIAL]: [1, 1, 1, 1, 0],
   },
 });

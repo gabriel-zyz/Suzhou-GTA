@@ -3,11 +3,13 @@
 // elevation of one 6.5 m shop bay (the streetscape's SLOT_LENGTH).
 //
 //   node scripts/build-shopfront-doc.mjs
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { faceOf } from './lib/chainFaces.mjs';
 import { CATEGORIES, GROUPS, EXCLUDED, REMOVED, RENAMED, SOFTENED, NAME_PARTS, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, allShopfronts } from './lib/shopfronts.mjs';
 import { LOCAL_NAMES, TYPES, SUZHOU_FOOD, DIALECT_MARKS, REPEATABLE, MAX_REPEAT, USER_NAMES, DIALECT, NOT_SUZHOU, PLACES } from './lib/shopNames.mjs';
 
 const OUT = new URL('../docs/shopfront-standard.html', import.meta.url);
+const ART = new URL('../docs/art-style.html', import.meta.url);
 
 const KIND = {
   restaurant: '酒楼饭馆', hotpot: '火锅店', bbq: '烧烤小吃', noodle: '面馆小吃', fastfood: '快餐店', snacks: '零食店', deli: '卤味熟食',
@@ -614,3 +616,14 @@ const LABEL = ${JSON.stringify({ kind: KIND, door: DOOR, prop: PROP, font: FONT 
 
 writeFileSync(OUT, html);
 console.log(`[shopfronts] ${data.length} shopfronts (${count((d) => d.chain)} chains) in ${subs} trades → docs/shopfront-standard.html (${(html.length / 1024).toFixed(0)} KB)`);
+
+// The chains' whole shopfronts (chainFaces.mjs) go into the art style doc's 连锁店门面 section,
+// between its chaindata markers.
+const KEEP = ['n', 'real', 'chk', 'cat', 'trade', 'kind', 'tier', 'note', 'bg', 'ink', 'ink2', 'font', 'sub', 'en', 'lay', 'logo', 'band', 'awn', 'props'];
+const chains = data.filter((d) => d.chain).map((d) => ({ ...Object.fromEntries(KEEP.filter((k) => d[k] !== undefined).map((k) => [k, d[k]])), face: faceOf(d) }));
+const groups = GROUPS.map(([g, cats]) => [g, cats]);
+const art = readFileSync(ART, 'utf8');
+const re = /(<script type="application\/json" id="chaindata">)[\s\S]*?(<\/script>)/;
+if (!re.test(art)) throw new Error('[shopfronts] docs/art-style.html has no chaindata block');
+writeFileSync(ART, art.replace(re, (_, a, b) => `${a}${JSON.stringify({ groups, chains }).replace(/</g, '\\u003c')}${b}`));
+console.log(`[shopfronts] ${chains.length} chain shopfronts → docs/art-style.html`);
