@@ -3397,6 +3397,27 @@ log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => {
 const FRONT_NONE = 0;
 /** Pagoda looks (src/world/buildings.ts addPagoda): 0 plain (light walls, dark eaves), 1 red with timber galleries. */
 const PAGODA_LOOK = { PLAIN: 0, RED: 1 };
+// Wear grade (art-style「街头和破旧」, ISSUES B44): houses whose nearest street is a lane or an old lane are the
+// old grade, their plain walls peeling down to the brick, cracked, with the grey blocks where small ads were
+// painted out. Not the renovated stone and pedestrian streets (平江路, 观前街), which are the new grade.
+const OLD_GRADE = new Set([STD.LANE, STD.OLD_LANE]);
+const gradeRoads = new BoxGrid(40);
+for (const r of kept) {
+  if (r.b || r.u || r.k === 4) continue;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    gradeRoads.add(Math.min(ax, bx) - 25, Math.min(ay, by) - 25, Math.max(ax, bx) + 25, Math.max(ay, by) + 25, { ax, ay, bx, by, half: r.w / 2, s: r.s });
+  }
+}
+const oldGrade = (x, y) => {
+  let best = null;
+  for (const q of gradeRoads.near(x, y, 0)) {
+    const g = closestOnSegment(x, y, q.ax, q.ay, q.bx, q.by)[2] - q.half;
+    if (!best || g < best.g) best = { g, s: q.s };
+  }
+  return !!best && best.g < 20 && OLD_GRADE.has(best.s);
+};
+let oldWalls = 0;
 const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   const o = { p: out.p, h: out.h, s: style };
   if (out.hl?.length) o.hl = out.hl;
@@ -3410,6 +3431,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (nameOf(out.n) === '开元寺无梁殿') { o.bk = 1; o.h = 12; if (o.g) o.g = [...o.g.slice(0, 5), 3]; }
   if (out.tm) o.tm = 1;
   if (out.op) o.op = 1;
+  if ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });
   if (fr.length) o.fr = fr;
@@ -3435,9 +3457,12 @@ for (const hsh of streetHouses) {
   hsh.fronts.forEach((f, i) => { bits |= f << (i * 2); });
   const [cx, cy, , hl, hw] = hsh.obb;
   if (bits && [...whiteStreets.near(cx, cy, 0)].some((q) => closestOnSegment(cx, cy, q.ax, q.ay, q.bx, q.by)[2] < q.reach + Math.max(hl, hw))) { bits |= WHITE_BIT; whiteHouses++; }
+  // (512: the old wear grade, B44.)
+  else if (oldGrade(cx, cy)) { bits |= 512; oldWalls++; }
   infill.push(...hsh.obb, hsh.h, bits);
 }
 log(`[mini] infill houses along the streets whitewashed: ${whiteHouses}`);
+log(`[mini] old wear grade (lanes): ${oldWalls} buildings and houses`);
 
 let spawn = core.spawn;
 const spawnRoad = kept.filter((r) => nameOf(r.n) === '观前街').sort((a, b) => b.p.length - a.p.length)[0];

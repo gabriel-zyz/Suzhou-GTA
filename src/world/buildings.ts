@@ -978,7 +978,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     addPavilion(builder, b, index, base);
     return;
   }
-  const seed = index % 4093;
+  // (8192 marks the old wear grade for the facade shader, B44: OLD_WEAR.)
+  const seed = (index % 4093) + (b.od ? OLD_WEAR : 0);
   // Pavilions (水榭) standing in a pond sit on a stone plinth down to below the water line.
   if (base < 0) addRing(builder, b.p, base, 0, COLOR.plinth, () => Facade.None, seed);
   const fronts = new Map<number, number>();
@@ -1150,7 +1151,9 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           if (fy < L.x) { row = L.z; lv = fy / L.x; storey = 0.0; }
           else { float t = (fy - L.x) / L.y; storey = 1.0 + floor(t); lv = fract(t); row = L.w; }
           float bay = floor(vFUV.x);
-          float variant = floor(facadeHash(vec3(bay, storey, vFacade.y)) * ${FACADE_COLS.toFixed(1)});
+          bool oldWear = vFacade.y >= ${OLD_WEAR.toFixed(1)};
+          float fseed = mod(vFacade.y, ${OLD_WEAR.toFixed(1)});
+          float variant = floor(facadeHash(vec3(bay, storey, fseed)) * ${FACADE_COLS.toFixed(1)});
           const vec2 grid = vec2(${FACADE_COLS.toFixed(1)}, ${FACADE_ROWS.toFixed(1)});
           vec2 cell = vec2(variant, grid.y - 1.0 - row);
           // Kept half a pixel inside the cell, so the filtering never takes in the cell next to it (a pale
@@ -1169,7 +1172,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone};
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
-            float seed = vFacade.y;
+            float seed = fseed;
             // Streaks 25 cm apart, ten times longer than wide; faded out where they would shimmer.
             vec2 sp = vec2(xm * 4.0, fy * 0.4);
             float fade = 1.0 - smoothstep(0.25, 0.9, fwidth(sp.x));
@@ -1187,12 +1190,49 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             // Mould in the rain streaks and patches is a green-grey, not a plain shadow.
             vec3 mould = vec3(0.7, 0.75, 0.71);
             float dirt = 0.9 * streak * fade + 0.3 * smoothstep(0.75, 1.3, patches);
+            // (The old grade's walls are streaked black from the eaves down, as in the lanes' panoramas, B44.)
+            if (oldWear && plain) { mould = vec3(0.42, 0.45, 0.42); dirt = min(1.0, dirt * 1.25 + 0.25 * smoothstep(0.6, 1.2, patches)); }
             diffuseColor.rgb *= foot * mix(vec3(1.0), mould, dirt) * (0.94 + 0.08 * (patches / 1.5));
+            // The old grade (houses on the lanes, art-style「街头和破旧」, B44), on whitewash and plain render only:
+            // big patches where the whitewash has come off down to the grey render and, deeper in, the grey brick,
+            // a light lifted edge round them; a few cracks; and within reach of the ground, the darker grey
+            // blocks where the small ads were painted out.
+            bool render = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.XincunSide}
+              || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.TradShopWhite};
+            if (oldWear && render) {
+              float pn = facadeNoise(vec2(xm, fy) * 0.55, seed + 21.0) + 0.45 * facadeNoise(vec2(xm, fy) * 1.7, seed + 23.0);
+              float peel = smoothstep(0.9, 0.92, pn), brick = smoothstep(1.04, 1.07, pn);
+              float edge = smoothstep(0.85, 0.89, pn) * (1.0 - peel);
+              // Brick courses: 6 cm, staggered 12 cm bricks, dark mortar.
+              vec2 bk = vec2(xm / 0.24 + 0.5 * mod(floor(fy / 0.06), 2.0), fy / 0.06);
+              float mortar = max(step(0.86, fract(bk.y)), step(0.92, fract(bk.x)));
+              vec3 brickCol = mix(vec3(0.56, 0.56, 0.54), vec3(0.36, 0.36, 0.35), mortar);
+              vec3 grey = vec3(0.74, 0.73, 0.69);
+              vec3 bare = mix(grey, brickCol, brick);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(facadeTex.rgb, vec3(0.2)) * bare, peel * fade);
+              diffuseColor.rgb *= 1.0 + 0.12 * edge * fade;
+              // Cracks: thin dark wandering lines from the corners of the openings, a few per wall.
+              float cr = abs(facadeNoise(vec2(xm * 1.3, fy * 0.5), seed + 31.0) - 0.5);
+              float crack = (1.0 - smoothstep(0.0, 0.012, cr)) * step(0.62, facadeNoise(vec2(xm * 0.15, fy * 0.2), seed + 33.0));
+              diffuseColor.rgb *= 1.0 - 0.45 * crack * fade;
+              // Painted-out ads: grey blocks 0.5-1.2 m wide between 1.0 and 1.9 m up, about one in three bays.
+              float slot = floor(xm / 2.2);
+              float has = step(0.66, facadeHash(vec3(slot, 7.0, seed)));
+              float x0 = slot * 2.2 + 0.3 + facadeHash(vec3(slot, 8.0, seed)) * 0.7, w = 0.5 + facadeHash(vec3(slot, 9.0, seed)) * 0.7;
+              float y0 = 1.0 + facadeHash(vec3(slot, 10.0, seed)) * 0.35, hgt = 0.35 + facadeHash(vec3(slot, 11.0, seed)) * 0.5;
+              // (Only on the blank walls: gables, side walls, compound walls, not over windows and doors.)
+              bool blank = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.WallPlain};
+              float blockMask = (blank ? 1.0 : 0.0) * has * step(x0, xm) * step(xm, x0 + w) * step(y0, fy) * step(fy, y0 + hgt);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(facadeTex.rgb, vec3(0.2)) * vec3(0.62, 0.62, 0.6), 0.85 * blockMask);
+            }
           }
         }`,
       );
   };
 }
+
+/** Added to a building's facade seed for the old wear grade (b.od); the shader takes it off again. */
+const OLD_WEAR = 8192;
 
 /** Side of the square tiles buildings are grouped into, so frustum culling (and the shadow pass) skip distant ones. */
 const CHUNK_SIZE = 200;

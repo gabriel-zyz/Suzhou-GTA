@@ -37,6 +37,8 @@ function expandInfill(world: WorldData): void {
     const b: BuildingData = { p, h, s: BuildingStyle.Traditional, g: [cx, cy, ang, hl, hw, RoofKind.Gable] };
     // (256: along a 大马路 or 小马路, whitewashed, ISSUES B42.)
     if (fronts & 256) b.wt = 1;
+    // (512: the old wear grade, B44.)
+    if (fronts & 512) b.od = 1;
     const fr: number[] = [];
     for (let e = 0; e < 4; e++) {
       const code = (fronts >> (e * 2)) & 3;
