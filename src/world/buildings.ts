@@ -1200,9 +1200,9 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             bool render = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.XincunSide}
               || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.TradShopWhite};
             if (oldWear && render) {
-              float pn = facadeNoise(vec2(xm, fy) * 0.55, seed + 21.0) + 0.45 * facadeNoise(vec2(xm, fy) * 1.7, seed + 23.0);
-              float peel = smoothstep(0.9, 0.92, pn), brick = smoothstep(1.04, 1.07, pn);
-              float edge = smoothstep(0.85, 0.89, pn) * (1.0 - peel);
+              float pn = facadeNoise(vec2(xm, fy) * 0.8, seed + 21.0) + 0.45 * facadeNoise(vec2(xm, fy) * 2.2, seed + 23.0);
+              float peel = smoothstep(1.0, 1.02, pn), brick = smoothstep(1.12, 1.15, pn);
+              float edge = smoothstep(0.95, 0.99, pn) * (1.0 - peel);
               // Brick courses: 6 cm, staggered 12 cm bricks, dark mortar.
               vec2 bk = vec2(xm / 0.24 + 0.5 * mod(floor(fy / 0.06), 2.0), fy / 0.06);
               float mortar = max(step(0.86, fract(bk.y)), step(0.92, fract(bk.x)));

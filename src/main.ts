@@ -18,6 +18,7 @@ import { ShopFronts } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
+import { buildStreetMarks } from './world/streetMarks';
 import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
@@ -246,6 +247,9 @@ async function main(): Promise<void> {
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color),
   );
+  // Graffiti, tags and small ads on the walls (art-style「街头和破旧」, ISSUES B46).
+  const marks = buildStreetMarks(world, anisotropy);
+  if (marks) scene.add(marks);
   if (boundary) scene.add(buildBarricades(boundary, world, terrain));
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
