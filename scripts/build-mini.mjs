@@ -2388,6 +2388,13 @@ const gqTrees = [];
 // 北寺塔's patch reaches over 人民路 to the silk museum, and the 仿古 rows opposite the temple
 // (百度全景 2022), which the data doesn't have, were left a bare 60 m (ISSUES B29). What the patch
 // has there (its buildings, gardens, water, roads) stays taken.
+// The pedestrian streets are found again now the roads have their standards (`s`): 桃花坞大街 is a
+// street in the data, a pedestrian street by the standard (ISSUES B33).
+{
+  const again = new Map(locateProfiles(kept, names).filter((L) => L.prof.walk).map((L) => [L.name, L]));
+  for (let i = 0; i < profiled.length; i++) if (again.has(profiled[i].name)) profiled[i] = again.get(profiled[i].name);
+  for (const [name, L] of again) if (!profiled.some((P) => P.name === name)) profiled.push(L);
+}
 const patchStrips = [];
 {
   const inside = (P, x, y) => Math.abs(x - P.nc[0]) < P.half[0] * P.k && Math.abs(y - P.nc[1]) < P.half[1] * P.k;

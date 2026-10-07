@@ -392,6 +392,11 @@ export const PROFILES = {
   丁家巷: { fronts: true, sections: [{ name: '丁家巷', left: ['midrise'], right: ['midrise'] }] },
   // 2020: offices and shops.
   三山街: { fronts: true, sections: [{ name: '三山街', left: ['office'], right: ['office'] }] },
+  // Pedestrian streets (ISSUES B33). 桃花坞大街's paved east part (百度全景 2020-22): two-storey white 苏式 houses
+  // under grey tiles, shops in them. (Its west part is a car road and keeps the generic rows.)
+  桃花坞大街: { from: '东', walk: true, sections: [{ name: '桃花坞大街', left: ['suzhou'], right: ['suzhou'] }] },
+  // 宫巷 (2019): three- and four-storey modern shop blocks under big trees, white and grey fronts.
+  宫巷: { from: '北', walk: true, sections: [{ name: '宫巷', left: ['shop', 'walkup'], right: ['shop', 'walkup'] }] },
 };
 
 /**
@@ -450,7 +455,8 @@ const FRONTAGE_GAP = 1.2;
  * streets located along it. Returns null when the street isn't there.
  */
 export function streetAxis(roads, names, name, from, walk = false) {
-  const own = roads.filter((r) => names[r.n] === name && (walk ? r.k === 3 : r.k <= 1));
+  // (A pedestrian street by the road standard, `s` 3, whatever its class in the data: 桃花坞大街 is mapped as a street.)
+  const own = roads.filter((r) => names[r.n] === name && (walk ? r.k === 3 || r.s === 3 : r.k <= 1));
   if (!own.length) return null;
   let mx = 0, my = 0, n = 0;
   for (const r of own) for (let i = 0; i < r.p.length; i += 2) { mx += r.p[i]; my += r.p[i + 1]; n++; }
@@ -706,7 +712,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
       const pts = [];
       for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i], r.p[i + 1]]);
       if (walk) {
-        if (r.o) continue;
+        if (r.o && r.s !== 3) continue;
         runs.push({ r, pts }, { r, pts: pts.slice().reverse() });
         continue;
       }
