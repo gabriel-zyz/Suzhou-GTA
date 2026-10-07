@@ -7,6 +7,7 @@
 // out the frontages in place of the generic shophouse rows.
 
 import { closestOnSegment, r1 } from './geometry.mjs';
+import { frontOf } from './roadStandard.mjs';
 import { TREE } from './streetscape.mjs';
 
 /**
@@ -45,6 +46,10 @@ import { TREE } from './streetscape.mjs';
  * A street with `layout: false` keeps its carriageways as build-mini lays them out (干将路, with
  * its river) and takes only the frontages. Where its carriageway dips into a cutting (乐桥), the
  * slip road running beside it at street level carries the frontage instead.
+ *
+ * A street with `fronts: true` (the 小马路, ISSUES B32) also keeps its road as it is and takes only the
+ * frontages, on both sides of each of its ways (two-way or one-way) except where its other carriageway
+ * runs, at the back of its pavement.
  *
  * A pedestrian street (`walk: true`, 观前街) is one line paved to the walls: it takes only the
  * frontages, on both sides of its line, right at the edge of the paving; lanes and other
@@ -225,35 +230,34 @@ export const PROFILES = {
       { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
     ],
   },
-  // Four more streets laid out like 养育巷 (三块板), each divided by build-mini first. Road only (ISSUES R29).
+  // Four more streets laid out like 养育巷 (三块板), each divided by build-mini first (ISSUES R29). Frontages
+// (全景 2017-2022, ISSUES B32): two- and three-storey white 苏式 shop rows and white walk-ups of three to five
+// storeys, shops under them; 齐门路 is white compound walls and trees (its houses stay the generic rows).
   // 中街路, from 景德路 north to 桃花坞大街 (百度全景 2020-03, 2022-09): south of 西墙角 a yellow line, one lane
   // each way, kerbed hedge belts with camphors and side lanes where cars park; north of it a plain wide road.
   中街路: {
     from: '南',
-    frontage: false,
     sections: [
-      { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.CAMPHOR },
-      { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0 },
+      { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.CAMPHOR, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
+      { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
     ],
   },
   // 司前街, from 道前街 south to 书院巷 (2020-03, 2022-01): two lanes each way at the 道前街 crossing, then one
   // lane each way between belts of red-leaved hedge with plane trees, side lanes outside.
   司前街: {
     from: '北',
-    frontage: false,
     sections: [
-      { name: '道前街口', until: '西善长巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
-      { name: '西善长巷—书院巷', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, hedge: 'red' },
+      { name: '道前街口', until: '西善长巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] },
+      { name: '西善长巷—书院巷', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, hedge: 'red', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
     ],
   },
   // 东大街, from 书院巷 south to 新市路 between hedge belts with camphors and side lanes (2020-03, 2022);
   // south of 新市路 a plain two-way road to 西二路, then a lane (not divided: 小巷).
   东大街: {
     from: '北',
-    frontage: false,
     sections: [
-      { name: '书院巷—新市路', until: '新市路', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR },
-      { name: '新市路—西二路', median: 'paint', split: 'paint', motor: 4.5, lane: 0 },
+      { name: '书院巷—新市路', until: '新市路', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] },
+      { name: '新市路—西二路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, left: ['suzhou'], right: ['suzhou'] },
     ],
   },
   // 齐门路, from 临顿路 north to 齐门 (2019-04): two lanes each way either side of a yellow line, hedge belts
@@ -273,18 +277,17 @@ export const PROFILES = {
   // with camphors, side lanes outside; west of it two lanes each way, a double yellow line, no belts.
   景德路: {
     from: '东',
-    frontage: false,
     sections: [
-      { name: '人民路—学士街', until: '学士街', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR },
-      { name: '学士街—景德桥', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
+      { name: '人民路—学士街', until: '学士街', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR, left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] },
+      { name: '学士街—景德桥', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] },
     ],
   },
   // 带城桥路, from 竹辉路 north to 十梓街 (百度全景 2022): a steel railing down the middle, one motor lane each way
-  // and a non-motor lane painted off along each kerb; plane trees in the pavements. Road only (ISSUES R30).
+  // and a non-motor lane painted off along each kerb; plane trees in the pavements (ISSUES R30). White offices of
+  // three and four storeys and new 苏式 compounds (B32).
   带城桥路: {
     from: '南',
-    frontage: false,
-    sections: [{ name: '竹辉路—十梓街', median: 'rail', split: 'paint', motor: 3.8, lane: 2.5 }],
+    sections: [{ name: '竹辉路—十梓街', median: 'rail', split: 'paint', motor: 3.8, lane: 2.5, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }],
   },
   // (Last, so the streets before it keep the frontages their seeds gave them.)
   // 道前街, from 饮马桥 (人民路) west to 胥门 (百度全景 2022-09; 2021-04 while the belt was being
@@ -318,6 +321,77 @@ export const PROFILES = {
         left: [], right: ['suzhou', 'suzhou', 'midrise'] },
     ],
   },
+  // The 小马路 in town (ISSUES B32), frontages only (`fronts`), the same on both sides; 百度全景 years and what
+  // stands there. (清塘路, 东北街, 园林路, 星桥巷, 庭园路, 校场桥路 and 阊门西街 keep the generic rows: the moat's
+  // greenery, old one- and two-storey timber shops, white compound walls; 阊门西街's panorama is a 2014 clearance.)
+  // 2020-22: two- and three-storey white shop rows under grey tile eaves, dark shopfronts.
+  十全街: { fronts: true, sections: [{ name: '十全街', left: ['suzhou', 'fanggu'], right: ['suzhou', 'fanggu'] }] },
+  // 2020-22: white walk-ups of three to five storeys with shops, offices.
+  十梓街: { fronts: true, sections: [{ name: '十梓街', left: ['walkup', 'midrise', 'office'], right: ['walkup', 'midrise', 'office'] }] },
+  // 2020-22: two-storey 苏式 shop rows and white four-storey walk-ups.
+  东中市: { fronts: true, sections: [{ name: '东中市', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // 2020-22: two- and three-storey white 苏式 shop rows.
+  学士街: { fronts: true, sections: [{ name: '学士街', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // 2021-22: six- to eight-storey blocks and offices.
+  南园北路: { fronts: true, sections: [{ name: '南园北路', left: ['midrise', 'office'], right: ['midrise', 'office'] }] },
+  // 2017-22: white three- and four-storey houses by 阊门.
+  金门路: { fronts: true, sections: [{ name: '金门路', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // 2019: white walls, new 苏式 compounds and white walk-ups.
+  北园路: { fronts: true, sections: [{ name: '北园路', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // 2022: 民国 fronts and 仿古 shops of two and three storeys.
+  西中市: { fronts: true, sections: [{ name: '西中市', left: ['minguo', 'suzhou'], right: ['minguo', 'suzhou'] }] },
+  // 2019: white walk-ups of three and four storeys, shops under them.
+  皮市街: { fronts: true, sections: [{ name: '皮市街', left: ['walkup'], right: ['walkup'] }] },
+  // 2020-22: two-storey white 苏式 houses (the city wall across the road).
+  平四路: { fronts: true, sections: [{ name: '平四路', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2019: five-storey walk-ups among trees.
+  平齐路: { fronts: true, sections: [{ name: '平齐路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
+  // 2019: one- to three-storey white 苏式 shop rows.
+  白塔东路: { fronts: true, sections: [{ name: '白塔东路', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2016-21: new 苏式 two- and three-storey houses.
+  南新路: { fronts: true, sections: [{ name: '南新路', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2019-22: new 苏式 houses behind white walls.
+  廖家巷: { fronts: true, sections: [{ name: '廖家巷', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2017-19: three- and four-storey white walk-ups with shops.
+  白塔西路: { fronts: true, sections: [{ name: '白塔西路', left: ['walkup'], right: ['walkup'] }] },
+  // 2019: two- and three-storey white shop rows.
+  西北街: { fronts: true, sections: [{ name: '西北街', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2020-22: three- and four-storey white walk-ups with shops.
+  乌鹊桥路: { fronts: true, sections: [{ name: '乌鹊桥路', left: ['walkup'], right: ['walkup'] }] },
+  // 2020-22: new 苏式 two- and three-storey houses.
+  吉庆街: { fronts: true, sections: [{ name: '吉庆街', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2022: three- to five-storey walk-ups and old one- and two-storey houses.
+  相王路: { fronts: true, sections: [{ name: '相王路', left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }] },
+  // 2022: white blocks of three to five storeys, schools.
+  公园路: { fronts: true, sections: [{ name: '公园路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
+  // 2019-22: old 苏式 houses and five-storey walk-ups.
+  五卅路: { fronts: true, sections: [{ name: '五卅路', left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }] },
+  // 2019: two- and three-storey 苏式 houses along the canal.
+  北仓街: { fronts: true, sections: [{ name: '北仓街', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2016-20: white walk-ups of four to six storeys with shops.
+  书院巷: { fronts: true, sections: [{ name: '书院巷', left: ['midrise', 'walkup'], right: ['midrise', 'walkup'] }] },
+  // 2019-22: white walk-ups of four and five storeys.
+  锦帆路: { fronts: true, sections: [{ name: '锦帆路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
+  // 2017-22: white walk-ups of four and five storeys with shops.
+  民治路: { fronts: true, sections: [{ name: '民治路', left: ['walkup'], right: ['walkup'] }] },
+  // 2020-22: new 苏式 houses and white four-storey blocks.
+  西大街: { fronts: true, sections: [{ name: '西大街', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // 2020-22: new 苏式 houses behind white walls.
+  东二路: { fronts: true, sections: [{ name: '东二路', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2020-22: five- and six-storey walk-ups with shops.
+  西二路: { fronts: true, sections: [{ name: '西二路', left: ['midrise', 'walkup'], right: ['midrise', 'walkup'] }] },
+  // 2022: new 苏式 two- and three-storey houses.
+  桃花桥路: { fronts: true, sections: [{ name: '桃花桥路', left: ['suzhou'], right: ['suzhou'] }] },
+  // 2020-22: white blocks of three to six storeys.
+  东一路: { fronts: true, sections: [{ name: '东一路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
+  // 2020-22: three- and four-storey white walk-ups with shops.
+  平桥直街: { fronts: true, sections: [{ name: '平桥直街', left: ['walkup'], right: ['walkup'] }] },
+  // 2022: hotels and offices, white walls.
+  庆元坊: { fronts: true, sections: [{ name: '庆元坊', left: ['office', 'midrise'], right: ['office', 'midrise'] }] },
+  // 2019: six-storey blocks with shops.
+  丁家巷: { fronts: true, sections: [{ name: '丁家巷', left: ['midrise'], right: ['midrise'] }] },
+  // 2020: offices and shops.
+  三山街: { fronts: true, sections: [{ name: '三山街', left: ['office'], right: ['office'] }] },
 };
 
 /**
@@ -327,7 +401,8 @@ export const PROFILES = {
  * `least`: never narrower than this (no slivers of a big building). 'mall' department
  * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
  * and six-storey blocks of the 1990s under grey hipped roofs, shops under them; 'suzhou' white two- and
- * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey white 仿古 rows.
+ * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey white 仿古 rows; 'walkup' the
+ * white walk-ups of three to five storeys along the 小马路.
  * The pedestrian streets' kinds (观前街): 'store' the department and brand stores, 'shop' the
  * three- and four-storey shops with big boards, 'arcade' two-storey white 苏式 rows under grey
  * tiles with a pent roof over the shopfronts, 'loft' their 仿古 cousins with timber balconies
@@ -338,8 +413,10 @@ export const FRONTAGE = {
   mall: { style: 'commercial', storeys: [5, 7], width: [26, 46], depth: [18, 30], level: 4.2 },
   office: { style: 'commercial', storeys: [5, 7], width: [16, 28], depth: [12, 18], level: 3.6 },
   midrise: { style: 'modern', storeys: [5, 6], width: [18, 36], depth: [10, 13], level: 3.0, roof: true, hip: true, white: true },
-  suzhou: { style: 'traditional', storeys: [2, 3], width: [12, 24], depth: [9, 13], level: 3.4, roof: true },
+  suzhou: { style: 'traditional', storeys: [2, 3], width: [12, 24], depth: [9, 13], level: 3.4, roof: true, white: true },
   fanggu: { style: 'traditional', storeys: [3, 3], width: [16, 34], depth: [10, 14], level: 3.4, roof: true, white: true },
+  // The white walk-ups of the 1980s and 90s along the 小马路: three to five storeys, shops under them, a grey hipped roof.
+  walkup: { style: 'modern', storeys: [3, 5], width: [14, 28], depth: [9, 12], level: 3.0, roof: true, hip: true, white: true },
   // 干将路's white blocks of the 1990s: four to six storeys, whitewashed, under a grey hipped roof.
   ganjiang: { style: 'modern', storeys: [4, 6], width: [20, 40], depth: [11, 15], level: 3.0, roof: true, hip: true, white: true },
   // 乐乡饭店 at 乐桥: cream walls, seven storeys of brown timber balconies, a grey hipped roof.
@@ -505,7 +582,7 @@ export function applyRoadProfiles(roads, located) {
   /** Carriageways whose pavements get no street trees or lamps (the belts have them, or there are none). */
   const bare = new Set();
   for (const L of located) {
-    if (L.prof.layout === false || L.prof.walk) continue;
+    if (L.prof.layout === false || L.prof.walk || L.prof.fronts) continue;
     splitAtSections(roads, L);
     let n = 0;
     for (const r of L.axis.own) {
@@ -606,7 +683,21 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
       const lo = i > 0 ? L.ends[i - 1] : Math.min(...span), hi = Number.isFinite(L.ends[i]) ? L.ends[i] : Math.max(...span);
       for (const g of sec.gates ?? []) gateAt.push({ g, along: lo + (hi - lo) * g.at, done: false });
     });
-    const free = L.prof.layout === false, walk = L.prof.walk === true;
+    const free = L.prof.layout === false, walk = L.prof.walk === true, fronts = L.prof.fronts === true;
+    // (A side of a way is the median side when the street's other carriageway runs within 16 m of it.)
+    const median = (r, pts) => {
+      const m = pts.length >> 1, [ax, ay] = pts[m - 1], [bx, by] = pts[m];
+      const l = Math.hypot(bx - ax, by - ay) || 1, nx = (by - ay) / l, ny = -(bx - ax) / l;
+      const mx = (ax + bx) / 2, my = (ay + by) / 2;
+      for (let d = r.w / 2 + 2; d <= r.w / 2 + 16; d += 2) {
+        const x = mx + nx * d, y = my + ny * d;
+        for (const o of L.axis.own) {
+          if (o === r) continue;
+          for (let i = 0; i + 3 < o.p.length; i += 2) if (closestOnSegment(x, y, o.p[i], o.p[i + 1], o.p[i + 2], o.p[i + 3])[2] < o.w / 2 + 0.5) return true;
+        }
+      }
+      return false;
+    };
     // Each run of frontage: a way and its points in order, the frontage on their right. A carriageway
     // has its kerb side on the right of travel; a pedestrian street has frontage both sides.
     const runs = [];
@@ -617,6 +708,10 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
       if (walk) {
         if (r.o) continue;
         runs.push({ r, pts }, { r, pts: pts.slice().reverse() });
+        continue;
+      }
+      if (fronts) {
+        for (const q of [pts, pts.slice().reverse()]) if (!median(r, q)) runs.push({ r, pts: q });
         continue;
       }
       if ((!r.m && !free) || !r.o) continue;
@@ -643,7 +738,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         const reach = Math.max(...others.map((o) => o.w / 2 + (o.k <= 1 || (o.w >= 7 && !walk) ? SETBACK + 1.5 : walk ? 0.6 : 1.2)));
         clear.push([cum[i] - reach, cum[i] + reach]);
       });
-      const off = r.w / 2 + (walk ? WALK_SETBACK : SETBACK);
+      const off = r.w / 2 + (walk ? WALK_SETBACK : fronts ? frontOf(r) + 0.2 : SETBACK);
       // A gate on this side: its stretch of frontage is kept for it.
       for (const G of gateAt) {
         if (G.done) continue;
