@@ -3415,12 +3415,29 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (fr.length) o.fr = fr;
   return o;
 });
+// The houses filling in along the streets are whitewashed, as the panoramas have them (ISSUES B42): a house
+// within reach of a 大马路 or 小马路 gets the white bit (256), so it is never drawn in brown timber and its
+// shops are white 仿古 fronts. Not on the old tourist streets lined with dark timber shopfronts (B32).
+const TIMBER_STREETS = new Set(['东北街', '园林路']);
+const whiteStreets = new BoxGrid(40);
+for (const r of kept) {
+  if (!(r.s === STD.MAIN || r.s === STD.STREET) || r.b || r.u || TIMBER_STREETS.has(nameOf(r.n))) continue;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4), pad = r.w / 2 + frontOf(r) + 12;
+    whiteStreets.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, reach: r.w / 2 + frontOf(r) + 2 });
+  }
+}
+const WHITE_BIT = 256;
+let whiteHouses = 0;
 const infill = [];
 for (const hsh of streetHouses) {
   let bits = 0;
   hsh.fronts.forEach((f, i) => { bits |= f << (i * 2); });
+  const [cx, cy, , hl, hw] = hsh.obb;
+  if (bits && [...whiteStreets.near(cx, cy, 0)].some((q) => closestOnSegment(cx, cy, q.ax, q.ay, q.bx, q.by)[2] < q.reach + Math.max(hl, hw))) { bits |= WHITE_BIT; whiteHouses++; }
   infill.push(...hsh.obb, hsh.h, bits);
 }
+log(`[mini] infill houses along the streets whitewashed: ${whiteHouses}`);
 
 let spawn = core.spawn;
 const spawnRoad = kept.filter((r) => nameOf(r.n) === '观前街').sort((a, b) => b.p.length - a.p.length)[0];

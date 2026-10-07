@@ -48,6 +48,10 @@ const COLOR = {
   ac: new THREE.Color('#e4e4df'),
   acGrille: new THREE.Color('#9fa19d'),
   slab: new THREE.Color('#cfcac0'),
+  /** 封阳台 glazing (B43): grey glass in pale aluminium frames, some of it blue. */
+  balconyGlass: new THREE.Color('#7f8c93'),
+  balconyBlue: new THREE.Color('#6f93ad'),
+  alu: new THREE.Color('#c9cccd'),
   rail: new THREE.Color('#6f7478'),
   awning: ['#2f5f9e', '#9e2f2a', '#2f7a4c', '#c7a23a', '#d8d8d2'].map((c) => new THREE.Color(c)),
 };
@@ -891,6 +895,45 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
   }
 }
 
+/**
+ * 封阳台 on a 老新村 walk-up's long side (art-style「老新村」, ISSUES B43): about two bays in three, on each upper
+ * floor a box standing out 1.1 m, its lower half a white parapet striped grey, its upper half aluminium
+ * glazing (some of it blue); the ground floor stays clear for the shops or the garages.
+ */
+function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, index: number): void {
+  const { bay, ground, upper } = FACADE_LAYOUT[Facade.Xincun];
+  const bays = Math.floor(len / bay);
+  if (bays < 2) return;
+  const t0 = (len - bays * bay) / 2, depth = 1.1;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+  const out = v3(nx, ny);
+  for (let k = 0; k < bays; k++) {
+    if (k % 3 === 2 || rand(index, 90 + k) < 0.12) continue;
+    const a = t0 + k * bay + 0.25, b = t0 + (k + 1) * bay - 0.25;
+    for (let z = ground; z + upper <= h - 0.2; z += upper) {
+      if (rand(index, 200 + k * 7 + Math.round(z)) < 0.15) continue;
+      const mid = z + 1.0, top = z + upper - 0.35;
+      const glass = rand(index, 300 + k * 7 + Math.round(z)) < 0.35 ? COLOR.balconyBlue : COLOR.balconyGlass;
+      // Floor and roof of the box.
+      builder.quad(P(a, 0, z), P(b, 0, z), P(b, depth, z), P(a, depth, z), COLOR.slab, UP.clone().negate());
+      builder.quad(P(a, 0, top + 0.12), P(b, 0, top + 0.12), P(b, depth, top + 0.12), P(a, depth, top + 0.12), COLOR.slab, UP);
+      // Parapet with its grey stripe, then the glazing, front and ends.
+      // Each face from (t0, d0) to (t1, d1) along the wall and out from it.
+      for (const [t0, d0, t1, d1, n] of [[a, depth, b, depth, out], [a, 0, a, depth, v3(-ux, -uy)], [b, depth, b, 0, v3(ux, uy)]] as const) {
+        const face = (z0: number, z1: number, c: THREE.Color) => builder.quad(P(t0, d0, z0), P(t1, d1, z0), P(t1, d1, z1), P(t0, d0, z1), c, n);
+        face(z, mid, COLOR.slab);
+        face(z + 0.45, z + 0.55, COLOR.rail);
+        face(mid, top, glass);
+        face(top, top + 0.12, COLOR.slab);
+      }
+      // Aluminium frames across the front: a sill rail and two uprights.
+      const f = depth + 0.015;
+      builder.quad(P(a, f, mid), P(b, f, mid), P(b, f, mid + 0.07), P(a, f, mid + 0.07), COLOR.alu, out);
+      for (const t of [(2 * a + b) / 3, (a + 2 * b) / 3]) builder.quad(P(t, f, mid), P(t + 0.06, f, mid), P(t + 0.06, f, top), P(t, f, top), COLOR.alu, out);
+    }
+  }
+}
+
 /** 雨棚: a coloured canopy over a shopfront, striped in a second colour if given (帆布遮阳棚). */
 function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, color: THREE.Color, stripe?: THREE.Color): void {
   const a = 0.3, b = len - 0.3;
@@ -1016,6 +1059,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
         addWallBox(detail, ax + ux * tc, ay + uy * tc, ux, uy, nx, ny, s.openTop, s.openTop + 0.12, (s.open1 - s.open0) / 2, 0.1, COLOR.ac);
       }
     }
+    // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
+    if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i);
     if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i);
     }
@@ -1040,7 +1085,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     const gr = rand(index, 8);
     const style: RoofStyle = traditional && b.h < 10
       ? { gable: gr < 0.5 ? Gable.Plain : gr < 0.82 ? Gable.Guanyin : Gable.Stepped, pitch: 0.5 + rand(index, 9) * 0.14 }
-      : xincun ? { pitch: 0.4, plainRidge: true } : { pitch: modern ? 0.45 : 0.58 };
+      // (老新村's added roofs end in 观音兜 gables rising over the ridge, art-style「老新村」, B43.)
+      : xincun ? { pitch: 0.4, plainRidge: true, gable: Gable.Guanyin } : { pitch: modern ? 0.45 : 0.58 };
     addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
     return;
   }

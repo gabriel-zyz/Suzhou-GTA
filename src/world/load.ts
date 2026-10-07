@@ -35,6 +35,8 @@ function expandInfill(world: WorldData): void {
     // Counter-clockwise corners, matching the outer-ring convention.
     for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) p.push(cx + u * c - v * s, cy + u * s + v * c);
     const b: BuildingData = { p, h, s: BuildingStyle.Traditional, g: [cx, cy, ang, hl, hw, RoofKind.Gable] };
+    // (256: along a 大马路 or 小马路, whitewashed, ISSUES B42.)
+    if (fronts & 256) b.wt = 1;
     const fr: number[] = [];
     for (let e = 0; e < 4; e++) {
       const code = (fronts >> (e * 2)) & 3;
