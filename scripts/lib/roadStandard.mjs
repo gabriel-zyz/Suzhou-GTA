@@ -28,7 +28,19 @@ const LANE_STREETS = new Set(['宝城桥街']);
  * streets, and still driven one way (宫巷 from 观前街 to 干将路: 百度全景 2016, 2019, one-way sign and
  * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
  * its pedestrian end's (the data's 4.8 m leaves 7 m of paving; the photos show about 9 between the shops). */
-const PAVED_CAR_STREETS = { 宫巷: 7, 仓街: 7 };
+const PAVED_CAR_STREETS = { 宫巷: 12, 仓街: 7 };
+/**
+ * Paved car streets that cars may not drive on one side of a cross street: 宫巷 north of 富仁坊巷, a no-motor-
+ * vehicle sign at its mouth (8:00-23:00, 百度全景 2019) and 用户 10-07. That part is a pedestrian street.
+ * 宫巷 is about 12 m from shopfront to shopfront its whole length, up to 15 by 观前街 (全景 2016-19, ISSUES R37).
+ */
+const CAR_FREE_PARTS = { 宫巷: { northOf: '富仁坊巷' } };
+/**
+ * Lanes whose only way out for cars was through a car-free part: the town's traffic stays out (`nt`), as by day
+ * (宫巷's mouth at 珍珠弄 signed 7:00-22:30, 全景 2019); cars still stand parked along them and the player may
+ * drive in and out (用户 10-07, R37).
+ */
+const BEHIND_CAR_FREE = new Set(['碧凤坊', '珍珠弄', '第一天门', '观巷']);
 /** 仓街 (above) is paving from wall to wall its whole length, no kerbs or markings, cars both ways (百度全景 2019,
  * ISSUES R31). 桃花坞大街 is paved so only east of 中街路, with planters along the shops (全景 2020-22); west of it
  * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of
@@ -65,6 +77,15 @@ const LANE_PARTS = {
   西二路: [{ s: STD.STREET, w: 9 }],
   东一路: [{ s: STD.STREET, w: 8 }],
   定慧寺巷: [{ to: '官太尉桥', s: STD.LANE, w: 6, brick: true }],
+  // 专诸巷 (2014, 2019): about 4.5 m of setts between walls from 五爱巷 to 天库前, cars parked; about 5.5 m with
+  // narrow pavements on to 西中市; the 景德路 end as the data has it (ISSUES R36).
+  专诸巷: [
+    { to: '天库前', s: STD.LANE, w: 5.5 },
+    { from: '天库前', to: '五爱巷', s: STD.LANE, w: 4.5 },
+  ],
+  // 百步街 from 十全街 to 盛家带 (2019): about 4 m of brick between white walls, which Baidu's car drives;
+  // 4.5 m, the least cars are let through (R27 widened its bridge for them). North of 盛家带 a 4 m lane.
+  百步街: [{ to: '盛家带', s: STD.LANE, w: 4.5 }],
 };
 /** 仁恒仓街, the shopping quarter built 2019-23 on the 狮子口 prison site between 仓街 and the moat: light granite
  * from shopfront to shopfront, no kerbs (photos at its opening, 2023-10). Its paths without names go with it. */
@@ -86,7 +107,7 @@ const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
  * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
  * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes; 白塔西路 9 m two-way (R31). */
-const WIDTHS = { 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9, 白塔西路: 9 };
+const WIDTHS = { 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9, 白塔西路: 9 };
 /** Real widths of lanes (小巷) the data draws too wide or too narrow (百度全景 2014-22, ISSUES R34). A lane cars are
  * seen parked in keeps at least 4.5 m, so cars still get in; the ones under that are walled paths with no car in
  * sight (宝林寺前, 皇宫后, 东潘儒巷), for people and e-bikes. */
@@ -99,6 +120,13 @@ const LANE_WIDTHS = {
   东百花巷: 4.5, 剪金桥巷: 4.5, 长洲路: 4.5, 仓米巷: 4.5, 包衙前: 4.5, 祥符寺巷: 4.5, 西百花巷: 4.5, 三茅观巷: 4.5,
   石匠弄: 6.5, 乔司空巷: 9, 宋仙洲巷: 6, 网师巷: 4.5, 因果巷: 9,
 };
+/**
+ * The lanes of 苏州大学's main campus, behind the barrier at its north gate (B11): the town's traffic stays out
+ * (`nt`), the cars of the place stand along them. 百度全景 2017: 文星东路 about 7 m at its north end, 5 at its
+ * south, 晴岚路 about 6, both with a double yellow no-parking line along each kerb (`ye`; R26 took them for a
+ * centre line); 文星西路 about 5 m, unmarked. Grass and trees, not pavements, along most of them (ISSUES R36).
+ */
+const CAMPUS_LANES = { 文星东路: { w: 6, ye: true }, 晴岚路: { w: 6, ye: true }, 文星西路: { w: 5 } };
 /** Two-way main streets of medium class (养育巷) get room for two lanes each way. */
 const MAIN_TWO_WAY = 13.2;
 
@@ -219,6 +247,37 @@ export function classifyRoads(roads, nameOf) {
     for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
     return mx / (r.p.length / 2) > x ? PAVED_CAR_PARTS[name].w : null;
   };
+  // A lane in parts is cut where it meets the cross streets the parts run between, so each way lies in one part.
+  for (const [name, parts] of Object.entries(LANE_PARTS)) {
+    const cuts = new Set();
+    for (const part of parts) for (const cross of [part.from, part.to]) {
+      if (!cross) continue;
+      for (const r of roads) if (nameOf(r.n) === cross) for (let i = 0; i < r.p.length; i += 2) cuts.add(`${r.p[i]},${r.p[i + 1]}`);
+    }
+    for (let k = 0; k < roads.length; k++) {
+      const r = roads[k];
+      if (nameOf(r.n) !== name) continue;
+      for (let i = 2; i + 2 < r.p.length; i += 2) {
+        if (!cuts.has(`${r.p[i]},${r.p[i + 1]}`)) continue;
+        roads.splice(k + 1, 0, { ...r, p: r.p.slice(i) });
+        r.p = r.p.slice(0, i + 2);
+        break;
+      }
+    }
+  }
+  // The car-free parts of paved car streets become pedestrian streets (no cars, no one-way).
+  for (const [name, part] of Object.entries(CAR_FREE_PARTS)) {
+    const at = new Set(roads.filter((r) => nameOf(r.n) === part.northOf).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
+    const ys = roads.filter((r) => nameOf(r.n) === name).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 1 && at.has(`${r.p[i - 1]},${v}`) ? [v] : [])));
+    if (!ys.length) continue;
+    const y0 = Math.max(...ys);
+    for (const r of roads) {
+      if (nameOf(r.n) !== name || r.k > 3) continue;
+      if ((r.p[1] + r.p[r.p.length - 1]) / 2 <= y0) continue;
+      r.k = 3;
+      delete r.o;
+    }
+  }
   // Where each lane's parts meet their cross streets (x of the shared vertex).
   const crossAt = (name, cross) => {
     const at = new Set(roads.filter((r) => nameOf(r.n) === cross).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
@@ -229,9 +288,8 @@ export function classifyRoads(roads, nameOf) {
   const lanePart = (r, name) => {
     const bounds = partBounds.get(name);
     if (!bounds || r.k > 2) return null;
-    let mx = 0;
-    for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
-    mx /= r.p.length / 2;
+    // Between its ends (cut at the parts' cross streets above), not the mean of its bends: 专诸巷 bends out to 金门路.
+    const mx = (r.p[0] + r.p[r.p.length - 2]) / 2;
     const i = bounds.findIndex(([a, b]) => a !== undefined && b !== undefined && mx > a && mx < b);
     return i < 0 ? null : LANE_PARTS[name][i];
   };
@@ -241,6 +299,8 @@ export function classifyRoads(roads, nameOf) {
     const name = nameOf(r.n);
     delete r.s;
     delete r.hb;
+    delete r.nt;
+    delete r.ye;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
     else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
@@ -263,6 +323,13 @@ export function classifyRoads(roads, nameOf) {
     const w = pavedCar(r, name) ?? WIDTHS[name] ?? (MAIN_STREETS.has(name) && !r.o && !r.u && r.w < MAIN_TWO_WAY ? MAIN_TWO_WAY : null);
     if (w && w !== r.w) { r.w = w; stats.widened++; }
     if (r.s === STD.OLD_LANE && OLD_LANE_WIDTHS[name] && r.w !== OLD_LANE_WIDTHS[name]) { r.w = OLD_LANE_WIDTHS[name]; stats.widened++; }
+    if (r.k <= 2 && BEHIND_CAR_FREE.has(name)) r.nt = 1;
+    const campus = r.s === STD.LANE && r.k <= 2 ? CAMPUS_LANES[name] : undefined;
+    if (campus) {
+      if (r.w !== campus.w) { r.w = campus.w; stats.widened++; }
+      r.nt = 1;
+      if (campus.ye) r.ye = 1;
+    }
     if (r.s === STD.LANE && LANE_WIDTHS[name] && r.w !== LANE_WIDTHS[name]) {
       r.w = LANE_WIDTHS[name];
       // Too narrow for cars: a lane for people and e-bikes, both ways.

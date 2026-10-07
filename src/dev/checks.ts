@@ -423,7 +423,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   await check('walls-on-carriageways', () => {
     const bad: [string, number, number][] = [];
     for (const e of graph.edges as GraphEdge[]) {
-      if (e.a === e.b || e.k > RoadClass.Minor || e.w < 4.5 || e.elevated) continue;
+      // (Behind a barrier gate the town's traffic is kept out on purpose: 苏州大学, R36.)
+      if (e.a === e.b || e.k > RoadClass.Minor || e.w < 4.5 || e.elevated || e.gated) continue;
       if (g.traffic.canDrive(VehicleType.Car, e)) continue;
       const p = e.line.pts, m = Math.floor(p.length / 4) * 2;
       bad.push([nameOf(e), p[m], p[m + 1]]);

@@ -145,7 +145,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   const leg0: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
 
   for (const e of graph.edges) {
-    if (e.elevated || e.a === e.b || e.s === null || e.s > RoadStandard.Street) continue;
+    if (e.elevated || e.a === e.b || e.s === null || (e.s > RoadStandard.Street && !e.noParking)) continue;
     const L = e.line.length;
     // Does it cross a flat deck anywhere?
     leg0.edge = e;
@@ -160,6 +160,11 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     const t0 = j0 ? graph.cut(e.a, L) : 0, t1 = L - (j1 ? graph.cut(e.b, L) : 0);
     const y = ROAD_Y[e.k] + PAINT;
 
+    if (e.noParking && e.s > RoadStandard.Street) {
+      // A lane's no-parking lines: a double yellow line just in from each kerb (苏州大学, 百度全景 2017).
+      if (t1 - t0 >= 2) for (const side of [1, -1]) for (const o of [half - 0.3, half - 0.55]) band(paint, graph, e, t0, t1, side * o - 0.05, side * o + 0.05, y, COLOR.yellow);
+      continue;
+    }
     if (t1 - t0 < 2 || e.w < 6) continue;
     const keep = clearOfOpposite(graph, e);
     // Edge lines. Next to the opposite carriageway (a railing or nothing between) the line is yellow:

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass, RoadStandard, isPaved, type WorldData } from './types';
+import { RoadClass, RoadStandard, TREE_STRIDE, isPaved, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, GRANITE_GAIN } from './facadeAtlas';
 import { APRON, ROAD_Y } from './ground';
@@ -43,6 +43,7 @@ const TINT = {
   border: new THREE.Color('#e4e4e0'),
   threshold: new THREE.Color('#fff8ec'),
   ball: new THREE.Color('#d9d4c8'),
+  soil: new THREE.Color('#4a3d30'),
 };
 /** The stone balls' colour, raised to make up for the granite texture's grey (facadeAtlas). */
 const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
@@ -62,6 +63,8 @@ const GAP = 1.4, GAP_MAX = 1.7;
 const CAR_ROOM = 1.75;
 /** A row carries on past the street's edge only to a wall within REACH m, with at most MAX_BEYOND more balls. */
 const REACH = 8, MAX_BEYOND = 4;
+/** The square planters of 相门广场 (照片 2023): half the outer side, the kerb's width and height (m). */
+const PLANTER = { half: 0.9, kerb: 0.2, top: 0.45 };
 /** Height of a ball's collider (a car can't drive over one). */
 const BALL_TOP = 0.65;
 const THRESHOLD = 0.5;
@@ -69,6 +72,15 @@ const THRESHOLD = 0.5;
 const V0 = 36;
 /** The same for the squares, whose v is a map coordinate (as far below zero as the town reaches). */
 const SQUARE_V0 = 4800;
+
+/** Whether (x, y) lies inside the flat ring p. */
+function inside(x: number, y: number, p: number[]): boolean {
+  let hit = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    if (p[i + 1] > y !== p[j + 1] > y && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) hit = !hit;
+  }
+  return hit;
+}
 
 interface Run {
   e: GraphEdge;
@@ -100,10 +112,20 @@ export class PavedStreets {
   private readonly squares: number[][];
   /** Stone balls: [x, y] each. */
   readonly balls: number[] = [];
+  /** Square planters round the trees of a square that has them (`tp`, 相门广场): [x, y, angle] each. */
+  readonly planters: number[] = [];
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider) {
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
+    for (const sq of world.plazas) {
+      if (!sq.tp) continue;
+      // Square to the square's first edge, as its tiles are.
+      const ang = Math.atan2(sq.p[3] - sq.p[1], sq.p[2] - sq.p[0]);
+      for (let i = 0; i + TREE_STRIDE - 1 < world.trees.length; i += TREE_STRIDE) {
+        if (inside(world.trees[i], world.trees[i + 1], sq.p)) this.planters.push(world.trees[i], world.trees[i + 1], ang);
+      }
+    }
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
       if (world.roads[e.road]?.hb && !e.elevated) {
@@ -193,7 +215,17 @@ export class PavedStreets {
       const x = this.balls[i], y = this.balls[i + 1];
       out.push(x - h, y - h, x + h, y - h, BALL_TOP, x + h, y - h, x + h, y + h, BALL_TOP, x + h, y + h, x - h, y + h, BALL_TOP, x - h, y + h, x - h, y - h, BALL_TOP);
     }
+    for (let i = 0; i + 2 < this.planters.length; i += 3) {
+      const c = this.planterCorners(i);
+      for (let k = 0; k < 4; k++) out.push(c[k][0], c[k][1], c[(k + 1) % 4][0], c[(k + 1) % 4][1], PLANTER.top);
+    }
     return out;
+  }
+
+  /** A planter's outer corners, round from its local (-, -). */
+  private planterCorners(i: number, half = PLANTER.half): [number, number][] {
+    const x = this.planters[i], y = this.planters[i + 1], c = Math.cos(this.planters[i + 2]), sn = Math.sin(this.planters[i + 2]);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [x + (u * c - v * sn) * half, y + (u * sn + v * c) * half]);
   }
 
   addTo(chunkAt: (x: number, y: number) => MeshBuilder): number {
@@ -296,6 +328,22 @@ export class PavedStreets {
         const [p, q, r] = [pts[i], pts[j], pts[k]];
         b.tri(v3(p.x, p.y, Y), v3(q.x, q.y, Y), v3(r.x, r.y, Y), TINT.paving, UP, { kind: Facade.PedTiles, seed: 13, uv: [uv(p.x, p.y), uv(q.x, q.y), uv(r.x, r.y)] });
       }
+      pieces++;
+    }
+    // Planters: a low box of granite kerbs, soil inside, round each tree of the square (相门广场).
+    for (let i = 0; i + 2 < this.planters.length; i += 3) {
+      const b = at(this.planters[i], this.planters[i + 1]);
+      const o = this.planterCorners(i), n = this.planterCorners(i, PLANTER.half - PLANTER.kerb), top = Y + PLANTER.top;
+      const face = (x0: number, x1: number, h0: number, h1: number): Surface => ({ kind: Facade.Granite, seed: i, uv: [[x0, h0], [x1, h0], [x1, h1], [x0, h1]] });
+      const side = (PLANTER.half * 2) / GRANITE_BAY, rise = PLANTER.top;
+      for (let k = 0; k < 4; k++) {
+        const j = (k + 1) % 4;
+        const out = v3(o[k][0] + o[j][0] - 2 * this.planters[i], o[k][1] + o[j][1] - 2 * this.planters[i + 1]);
+        b.quad(v3(o[k][0], o[k][1], Y), v3(o[j][0], o[j][1], Y), v3(o[j][0], o[j][1], top), v3(o[k][0], o[k][1], top), BALL_TINT, out, face(0, side, 0, rise));
+        // The kerb's top, from the outer edge to the inner.
+        b.quad(v3(o[k][0], o[k][1], top), v3(o[j][0], o[j][1], top), v3(n[j][0], n[j][1], top), v3(n[k][0], n[k][1], top), BALL_TINT, UP, face(0, side, 0, PLANTER.kerb / GRANITE_BAY));
+      }
+      b.quad(v3(n[0][0], n[0][1], top - 0.06), v3(n[1][0], n[1][1], top - 0.06), v3(n[2][0], n[2][1], top - 0.06), v3(n[3][0], n[3][1], top - 0.06), TINT.soil, UP);
       pieces++;
     }
     // Stone balls on a low plinth: an eight-sided ball of two rings.

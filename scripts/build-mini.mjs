@@ -1774,6 +1774,64 @@ const gateGround = new Raster(bounds, 0.5);
   log(`[mini] 相门: ${Math.round(line.reduce((s, _, i) => (i % 2 === 0 && i + 3 < line.length ? s + Math.hypot(line[i + 2] - line[i], line[i + 3] - line[i + 1]) : s), 0))} m of wall, gate tower at ${r1(bt.x)},${r1(bt.y)} (${bt.d.toFixed(1)} m off the line), ${cleared} buildings cleared`);
 }
 
+// 相门广场 (仁恒仓街, opened 2023-09; aerial photos at the opening, ISSUES R36): between 干将东路 and the
+// south end of 相门's wall, from 仁恒仓街's lanes to the moat, the riverside lawn is a square of light granite
+// with young trees in planters in rows. The lawn's south end, cut square to the wall where it starts, is paved.
+const XIANGMEN_SQUARE = { gap: 8, inset: 3 };
+let xiangmenSquare = null;
+{
+  // The part of a ring on one side of the line through (px, py) along (dx, dy): right of it, or left.
+  const clip = (ring, px, py, dx, dy, keepLeft) => {
+    const side = (x, y) => ((x - px) * dy - (y - py) * dx) * (keepLeft ? -1 : 1);
+    const out = [];
+    for (let i = 0; i < ring.length; i++) {
+      const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % ring.length], sa = side(ax, ay), sb = side(bx, by);
+      if (sa >= 0) out.push([ax, ay]);
+      if ((sa >= 0) !== (sb >= 0)) { const t = sa / (sa - sb); out.push([ax + (bx - ax) * t, ay + (by - ay) * t]); }
+    }
+    return out;
+  };
+  const wall = cityWalls[0], [wx, wy] = [wall[0], wall[1]], wl = Math.hypot(wall[2] - wx, wall[3] - wy);
+  // The cut runs across the wall's line at its south end.
+  const [dx, dy] = [-(wall[3] - wy) / wl, (wall[2] - wx) / wl];
+  const i = green.findIndex((g) => !g.hl && pointInRing([wx, wy - 20], unflat(g.p)));
+  if (i >= 0) {
+    const ring = unflat(green[i].p);
+    const south = clip(ring, wx, wy, dx, dy, true), north = clip(ring, wx, wy, dx, dy, false);
+    if (south.length >= 3 && north.length >= 3) {
+      green[i] = { ...green[i], p: north.flat().map(r1) };
+      xiangmenSquare = south.flat().map(r1);
+      plazas.push({ p: xiangmenSquare, pv: 1, tp: 1 });
+      log(`[mini] 相门广场: ${Math.round(Math.abs(signedArea(south)))} m² paved off the riverside lawn`);
+    }
+  }
+  if (!xiangmenSquare) log('[mini] 相门广场: no lawn found at the wall\'s south end');
+}
+
+// The walk along the moat below 相门's wall (aerial photos 2023): from the square north, a few metres in from
+// the water's edge, as far as the lawn goes. A footway, for people and bikes.
+{
+  const wet = new Raster(bounds, 1);
+  for (const w of waterPolys) wet.fill([w.p, ...(w.hl ?? [])], 1, 0);
+  const wall = cityWalls[0], walk = [];
+  for (let j = 0; j + 3 < wall.length; j += 2) {
+    const [ax, ay, bx, by] = wall.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+    // Right of the wall's line (it runs north from 干将东路) is the moat.
+    const nx = (by - ay) / L, ny = -(bx - ax) / L;
+    for (let t = j ? 6 : 0; t <= L; t += 6) {
+      const x = ax + ((bx - ax) * t) / L, y = ay + ((by - ay) * t) / L;
+      let d = XIANGMEN.half + 3;
+      while (d < 60 && !wet.get(x + nx * d, y + ny * d)) d += 0.5;
+      if (d >= 60 || d - 2.5 < XIANGMEN.half + 2.5) { if (walk.length) break; continue; }
+      walk.push(r1(x + nx * (d - 2.5)), r1(y + ny * (d - 2.5)));
+    }
+  }
+  if (walk.length >= 4) {
+    kept.push({ k: 4, w: 3, p: walk });
+    log(`[mini] 相门 moat walk: ${walk.length / 2} points`);
+  }
+}
+
 // Room for 苏州大学's gate, its forecourt and the main building behind it; real buildings and houses fill in round.
 if (sudaGate) {
   const { x, y, ang } = sudaGate;
@@ -2671,6 +2729,30 @@ let lanterns = [];
   }
   street.trees.push(...gqTrees);
   log(`[mini] 观前街: ${planters} planters`);
+  // 相门广场: the lawn's trees go; young camphors stand in rows across the paving, each in a low square
+  // granite planter (pavedStreets.ts draws them).
+  if (xiangmenSquare) {
+    const sq = unflat(xiangmenSquare), inSq = (x, y) => pointInRing([x, y], sq);
+    street.trees = street.trees.filter((_, i, arr) => !inSq(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
+    street.lamps = street.lamps.filter((_, i, arr) => !inSq(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
+    const { gap, inset } = XIANGMEN_SQUARE;
+    // In rows square to 干将东路 (the square's longest edge).
+    let ang = 0, longest = 0;
+    for (let i = 0; i < sq.length; i++) {
+      const [ax, ay] = sq[i], [bx, by] = sq[(i + 1) % sq.length], L = Math.hypot(bx - ax, by - ay);
+      if (L > longest) { longest = L; ang = Math.atan2(by - ay, bx - ax); }
+    }
+    const c = Math.cos(ang), sn = Math.sin(ang), [ox, oy] = sq[0];
+    const edgeDist = (x, y) => Math.min(...sq.map((p, i) => closestOnSegment(x, y, p[0], p[1], sq[(i + 1) % sq.length][0], sq[(i + 1) % sq.length][1])[2]));
+    let n = 0;
+    for (let u = -200; u <= 200; u += gap) for (let v = -200; v <= 200; v += gap) {
+      const x = ox + u * c - v * sn, y = oy + u * sn + v * c;
+      if (!inSq(x, y) || edgeDist(x, y) < inset || wet.get(x, y) || traffic.get(x, y) || gateGround.get(x, y)) continue;
+      street.trees.push(r1(x), r1(y), Math.round((0.55 + hash01(Math.round(x * 13 + y * 7)) * 0.15) * 100) / 100, TREE.CAMPHOR);
+      n++;
+    }
+    log(`[mini] 相门广场: ${n} trees in planters`);
+  }
   // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.
   const offGates = (arr, stride) => arr.filter((_, i) => !gateGround.get(arr[i - (i % stride)], arr[i - (i % stride) + 1]));
   street.trees = offGates(street.trees, TREE_STRIDE);

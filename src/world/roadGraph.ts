@@ -37,6 +37,10 @@ export interface GraphEdge {
   median: 0 | 1 | 2 | 3;
   /** One-way with a green verge, not a pavement, on the left of travel (offset side -oneway). */
   verge: boolean;
+  /** Behind a barrier gate: the town's traffic stays out (RoadData.nt). */
+  gated: boolean;
+  /** Double yellow no-parking lines along both kerbs (RoadData.ye). */
+  noParking: boolean;
   /** Index of the road (WorldData.roads) it is part of. */
   road: number;
   /** One-way with a railing of flower boxes along its kerb (干将路's 花箱护栏). */
@@ -88,7 +92,7 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r));
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye === 1);
         start = i;
       }
     });
@@ -97,6 +101,7 @@ export class RoadGraph {
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
     fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2 | 3, road: number, planters: boolean, s: RoadStandard | null,
+    gated = false, noParking = false,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
@@ -120,7 +125,7 @@ export class RoadGraph {
     const id = this.edges.length;
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
-      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s,
+      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

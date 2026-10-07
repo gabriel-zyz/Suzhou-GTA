@@ -407,7 +407,8 @@ export class Traffic {
   // ---------- network ----------
 
   private allows(type: VehicleType, e: GraphEdge): boolean {
-    // No e-bikes on the expressways; buses keep to the main roads.
+    // No e-bikes on the expressways; buses keep to the main roads; no town traffic behind a barrier gate.
+    if (e.gated && !isCycle(type)) return false;
     if (type === VehicleType.Bus) return e.k <= RoadClass.Medium && e.w >= 6 && !e.elevated;
     return type === VehicleType.Car ? e.k <= RoadClass.Minor && e.w >= 4.5 : e.k <= RoadClass.Pedestrian && !e.elevated;
   }

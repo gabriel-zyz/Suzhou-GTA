@@ -139,6 +139,10 @@ export interface RoadData {
   s?: RoadStandard;
   /** The carriageway is paved in grey concrete pavers laid herringbone (人字纹砖), not asphalt (定慧寺巷). */
   hb?: 1;
+  /** Behind a barrier gate (道闸, 苏州大学): the town's traffic doesn't drive in, though cars may (the player's). */
+  nt?: 1;
+  /** A double yellow line along each kerb, no parking (禁停线, 苏州大学's roads). */
+  ye?: 1;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
   bx?: 1;
   /** Kind of tree (TreeKind) in the pavement's pits, in place of the street's usual one (道前街's north side: camphors). */
@@ -231,8 +235,11 @@ export interface WorldData {
    */
   infill: number[];
   roads: RoadData[];
-  /** Open paved places; `pv`: paved in the pedestrian streets' granite tiles (玄妙观's forecourt and court, 北局). */
-  plazas: (PolygonData & { pv?: 1 })[];
+  /**
+   * Open paved places; `pv`: paved in the pedestrian streets' granite tiles (玄妙观's forecourt and court, 北局);
+   * `tp`: its trees stand in low square granite planters (相门广场).
+   */
+  plazas: (PolygonData & { pv?: 1; tp?: 1 })[];
   water: { polys: PolygonData[]; lines: WaterLineData[] };
   green: GreenData[];
   pois: PoiData[];
