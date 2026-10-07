@@ -59,6 +59,8 @@ export interface BuildingData extends PolygonData {
   fr?: number[];
   /** Whitewashed (干将路's blocks), whatever the style would pick. */
   wt?: 1;
+  /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick. */
+  bk?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */
   tm?: 1;
   /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */

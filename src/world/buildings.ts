@@ -956,6 +956,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const shutters = modern && !b.op && rand(index, 4) < 0.5;
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
+    if (b.bk) return Facade.BrickSide;
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
     if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;

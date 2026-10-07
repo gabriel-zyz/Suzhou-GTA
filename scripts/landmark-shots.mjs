@@ -32,7 +32,7 @@ function nearestStreet(x, y, k) {
   }
   return [best.x, best.y];
 }
-const [fx, fy] = from ? from.split(',').map(Number) : nearestStreet(poi.x, poi.y, 2);
+
 
 // The warp (as street-shots.mjs).
 const H = 20, MARGIN = 300, S = 0.5;
@@ -50,6 +50,17 @@ function warp(x, y) {
 }
 
 // (No panorama on the nearest lane, inside a temple's grounds say: the nearest street.)
+// env AT=mx,my: look at that compact-map point instead (a garden's gate), taken back to the real town.
+if (process.env.AT) {
+  const [ax, ay] = process.env.AT.split(',').map(Number);
+  let [ux, uy] = [poi.x, poi.y];
+  for (let k = 0; k < 60; k++) {
+    const [wx, wy] = warp(ux, uy);
+    ux += (ax - wx) * 1.6; uy += (ay - wy) * 1.6;
+  }
+  poi.x = ux; poi.y = uy;
+}
+const [fx, fy] = from ? from.split(',').map(Number) : nearestStreet(poi.x, poi.y, 2);
 const p = (await panoAt(fx, fy)) ?? (from ? null : await panoAt(...nearestStreet(poi.x, poi.y, 1)));
 if (!p) throw new Error(`(${fx},${fy}) 附近没有全景`);
 // From the camera to the landmark (north is +y; Baidu's heading is clockwise from north).

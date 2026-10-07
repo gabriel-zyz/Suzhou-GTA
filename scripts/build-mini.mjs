@@ -3405,6 +3405,9 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   // 北寺塔 is red: ochre-red walls and a red timber gallery round every storey (百度全景 2022-09, ISSUES B38).
   if (out.pg) o.pg = nameOf(out.n) === '北寺塔' ? [...out.pg.slice(0, 4), PAGODA_LOOK.RED] : out.pg;
   if (out.wt) o.wt = 1;
+  // 开元寺无梁殿 (百度全景 2017-05, ISSUES B40): two storeys of bare grey brick, some 19 m to the ridge, under a
+  // grey hip-and-gable roof with turned-up corners; not a yellow temple hall.
+  if (nameOf(out.n) === '开元寺无梁殿') { o.bk = 1; o.h = 12; if (o.g) o.g = [...o.g.slice(0, 5), 3]; }
   if (out.tm) o.tm = 1;
   if (out.op) o.op = 1;
   const fr = [];
