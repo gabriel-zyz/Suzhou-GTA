@@ -1362,6 +1362,112 @@ const onMoatDeck = (x, y) => moatBridges.some((m) => {
   return false;
 });
 
+// Streets running along a canal keep their carriageway dry: where the shrink brings the bank into a
+// car street's width (河西巷, 4.5 m along the river, had the water 0.8 m from its centre line, and the
+// bank's railing standing in its lane), the bank is pushed back to the carriageway's edge and half a
+// metre more. The bank is cut into 2 m pieces first, so it bends round the street; by a bridge it is
+// left as it is (the street crosses there). ISSUES R39.
+{
+  const NEED = 0.5;
+  const streets = new BoxGrid(30), decks = new BoxGrid(30);
+  for (const r of kept) {
+    if (r.u || r.k > 2) continue;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      (r.b ? decks : streets).add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), [ax, ay, bx, by, r]);
+    }
+  }
+  const moved = new Map();
+  for (const w of waterPolys) {
+    const ring = unflat(w.p);
+    // Pieces of 2 m or less.
+    const dense = [];
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+      for (let k = 0; k < n; k++) dense.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    });
+    let changed = false;
+    for (const v of dense) {
+      if ([...decks.near(v[0], v[1], 10)].some((s) => closestOnSegment(v[0], v[1], s[0], s[1], s[2], s[3])[2] < 10)) continue;
+      for (const s of streets.near(v[0], v[1], 8)) {
+        const r = s[4], [qx, qy, d] = closestOnSegment(v[0], v[1], s[0], s[1], s[2], s[3]), need = r.w / 2 + NEED;
+        // (The street's centre in the water: it crosses here, not along.)
+        if (d >= need || d < 0.05 || pointInRing([qx, qy], ring)) continue;
+        v[0] = qx + ((v[0] - qx) / d) * need;
+        v[1] = qy + ((v[1] - qy) / d) * need;
+        changed = true;
+        const name = nameOf(r.n) || '无名';
+        if (need - d > (moved.get(name)?.[0] ?? 0)) moved.set(name, [need - d, Math.round(qx), Math.round(qy)]);
+      }
+    }
+    if (changed) w.p = dense.flat().map(r1);
+  }
+  log(`[mini] banks pushed off streets: ${[...moved].map(([n, [m, x, y]]) => `${n} ${m.toFixed(1)} m (${x},${y})`).join(', ') || 'none'}`);
+}
+
+// A car street doesn't run through a garden: where the data's outline reaches over one (朴园's east
+// edge over 河西巷, a few metres in the real map and more once shrunk), the garden is cut along the
+// street and keeps its bigger side. Otherwise the street ran between two garden gates, which cars
+// can't pass, with the garden wall on the river side (ISSUES R39). Lanes and paths through a garden
+// stay its paths.
+{
+  const split = [];
+  for (const g of green) {
+    if (g.k !== 1 || g.n == null) continue;
+    for (const r of kept) {
+      if (r.u || r.b || r.k > 2) continue;
+      const ring = unflat(g.p), n = ring.length, P = unflat(r.p);
+      // Where the street's line crosses the outline: [position along the street, ring edge, t, x, y].
+      const hits = [];
+      for (let j = 0; j + 1 < P.length; j++) for (let i = 0; i < n; i++) {
+        const [ax, ay] = ring[i], [bx, by] = ring[(i + 1) % n], [cx, cy] = P[j], [dx, dy] = P[j + 1];
+        const den = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / den, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / den;
+        if (t < 0 || t >= 1 || u < 0 || u > 1) continue;
+        hits.push([j + u, i, t, ax + (bx - ax) * t, ay + (by - ay) * t]);
+      }
+      if (hits.length !== 2) continue;
+      hits.sort((a, b) => a[0] - b[0]);
+      const [h1, h2] = hits;
+      const inner = P.slice(Math.floor(h1[0]) + 1, Math.floor(h2[0]) + 1);
+      // The outline from one crossing on to the other.
+      const arc = (from, to) => {
+        const out = [[from[3], from[4]]];
+        if (!(from[1] === to[1] && from[2] < to[2])) for (let i = (from[1] + 1) % n; ; i = (i + 1) % n) { out.push(ring[i]); if (i === to[1]) break; }
+        out.push([to[3], to[4]]);
+        return out;
+      };
+      const A = [...arc(h1, h2), ...inner.slice().reverse()], B = [...arc(h2, h1), ...inner];
+      const a = Math.abs(signedArea(A)), b = Math.abs(signedArea(B));
+      const keepA = a >= b;
+      // The cut runs along the street's line; the garden's edge goes back behind its pavement, so the
+      // wall and gates stand off the street (offStreets below).
+      const back = r.w / 2 + frontOf(r) + 0.3;
+      const path = [[h1[3], h1[4]], ...inner, [h2[3], h2[4]]];
+      const seg = (k) => P[Math.min(Math.max(k, 0), P.length - 2)];
+      const shifted = path.map((q, k) => {
+        const j = k === 0 ? Math.floor(h1[0]) : k === path.length - 1 ? Math.floor(h2[0]) : Math.floor(h1[0]) + k;
+        const [ax, ay] = seg(j), [bx, by] = P[Math.min(j + 1, P.length - 1)];
+        const L = Math.hypot(bx - ax, by - ay) || 1;
+        return [q[0], q[1], -(by - ay) / L, (bx - ax) / L];
+      });
+      // Which way is the kept side: half a metre off the middle of the cut's first piece (not off a
+      // vertex, which lies on both pieces' outlines).
+      const [p0, p1] = path, L0 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+      const test = [(p0[0] + p1[0]) / 2 - ((p1[1] - p0[1]) / L0) * 0.5, (p0[1] + p1[1]) / 2 + ((p1[0] - p0[0]) / L0) * 0.5];
+      const left = pointInRing(test, keepA ? A : B);
+      // (Each point's normal has the same sense as the first piece's: the street's left.)
+      const sgn = left ? 1 : -1;
+      const off = shifted.map(([x, y, nx, ny]) => [x + nx * sgn * back, y + ny * sgn * back]);
+      const keep = keepA ? [...arc(h1, h2).slice(1, -1), ...off.slice().reverse()] : [...arc(h2, h1).slice(1, -1), ...off];
+      split.push(`${nameOf(g.n)}/${nameOf(r.n) || '无名'} −${Math.round(Math.min(a, b))} m²`);
+      g.p = keep.flat().map(r1);
+    }
+  }
+  log(`[mini] gardens cut along car streets: ${split.join(', ') || 'none'}`);
+}
+
 // ---------- buildings ----------
 
 const occ = new Raster(gridBounds, 1);
@@ -2277,6 +2383,47 @@ const gqTrees = [];
   log(`[mini] 观前街: ${templeHalls.length ? '玄妙观 gate hall set back, ' : ''}${stats.join(', ')}; ${archways.length / 5} archways, ${gqTrees.length / 4} trees in the court`);
 }
 
+// A landmark patch keeps its ground for its own buildings, but where a profiled street runs through
+// one, the strip beside the street is opened for the street's frontage, as along 观前街 above:
+// 北寺塔's patch reaches over 人民路 to the silk museum, and the 仿古 rows opposite the temple
+// (百度全景 2022), which the data doesn't have, were left a bare 60 m (ISSUES B29). What the patch
+// has there (its buildings, gardens, water, roads) stays taken.
+const patchStrips = [];
+{
+  const inside = (P, x, y) => Math.abs(x - P.nc[0]) < P.half[0] * P.k && Math.abs(y - P.nc[1]) < P.half[1] * P.k;
+  const opened = new Map();
+  for (const L of profiled) {
+    if (L.prof.frontage === false || L.prof.walk) continue;
+    for (const r of L.axis.own) {
+      if (r.b || r.u) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+        const len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len, h = r.w / 2;
+        for (const side of [1, -1]) {
+          const P = W.patches.find((Q) => inside(Q, (ax + bx) / 2 + nx * side * (h + 8), (ay + by) / 2 + ny * side * (h + 8)));
+          if (!P) continue;
+          const at = (t, o) => [ax + (bx - ax) * t + nx * side * o, ay + (by - ay) * t + ny * side * o];
+          const strip = [...at(0, h + 0.3), ...at(1, h + 0.3), ...at(1, h + 20), ...at(0, h + 20)];
+          occ.fill([strip], 0);
+          patchStrips.push(strip);
+          opened.set(P, (opened.get(P) ?? 0) + len);
+        }
+      }
+    }
+  }
+  for (const P of opened.keys()) {
+    const reach = Math.max(P.half[0], P.half[1]) * P.k + 30;
+    const near = (p) => { for (let j = 0; j < p.length; j += 2) if (Math.hypot(p[j] - P.nc[0], p[j + 1] - P.nc[1]) < reach) return true; return false; };
+    for (const r of kept) if (near(r.p)) occ.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.3 : frontOf(r) - 0.2));
+    for (const w of waterPolys) if (near(w.p)) occ.fill([w.p, ...(w.hl ?? [])], 1, 1.2);
+    for (const g of green) if (near(g.p)) occ.fill([g.p, ...(g.hl ?? [])], 1, 0.8);
+    for (const p of plazas) if (near(p.p)) occ.fill([p.p, ...(p.hl ?? [])], 1, 0.8);
+    for (const b of outBuildings) if (near(b.p)) occ.fill([b.p], 1, 0.8);
+    for (const [cx, cy, ang, hl, hw] of outHouses) if (Math.hypot(cx - P.nc[0], cy - P.nc[1]) < reach) occ.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.8);
+  }
+  log(`[mini] patches opened for profiled frontages: ${[...opened].map(([P, m]) => `${P.name} ${Math.round(m)} m`).join(', ') || 'none'}`);
+}
+
 // The profiled streets (人民路) get the frontages they really have, section by
 // section: malls, office blocks, white walk-ups, 仿古 rows, temple walls. They go
 // in before the real buildings and houses, which fill in round them.
@@ -2293,6 +2440,9 @@ let frontage;
   });
   for (const b of frontage.buildings) outBuildings.push(b);
   frontage.walls.push(...gqWalls);
+  // The strips go back to their patches: the shophouse rows and the houses that fill in later stay out
+  // (behind 北寺塔's and 文庙's walls).
+  for (const strip of patchStrips) occ.fill([strip]);
   log(`[mini] profiled frontages: ${frontage.buildings.length} buildings, ${frontage.walls.length / 5} wall pieces (m: ${JSON.stringify(frontage.stats)}), malls ${frontage.malls.map((m) => m.name).join(' ')}`);
 }
 

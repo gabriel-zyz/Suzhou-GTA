@@ -936,7 +936,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const traditional = b.s === BuildingStyle.Traditional;
   const modern = b.s === BuildingStyle.Modern;
   // Variety from house to house: timber upper floors, bare brick side walls, newer white-tiled flats, shuttered shops.
-  const timber = traditional && (b.tm === 1 || rand(index, 1) < 0.4);
+  // (Whitewashed frontages, b.wt, keep their white walls: 人民路's 仿古 rows, 观前街's arcades. ISSUES B29.)
+  const timber = traditional && (b.tm === 1 || (!b.wt && rand(index, 1) < 0.4));
   const brick = traditional && rand(index, 2) < 0.22;
   const newFlats = modern && rand(index, 3) < 0.45;
   // (Not on the pedestrian streets, where every shop is open: b.op.)
@@ -945,6 +946,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     const front = fronts.get(edge) ?? Front.None;
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
+    if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;
     if (kind === Facade.TradHouse && timber) return Facade.TradTimber;
     if (kind === Facade.TradSide && brick) return Facade.BrickSide;
     if (kind === Facade.Residential && newFlats) return Facade.ResidentialNew;
@@ -1116,7 +1118,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             float patches = facadeNoise(vec2(xm, fy) * 0.22, seed + 3.0) + 0.5 * facadeNoise(vec2(xm, fy) * 0.6, seed + 5.0);
             // Whitewash and plain walls show damp the most; shopfronts and glass less.
             bool plain = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.TempleSide}
-              || facadeKind == ${Facade.BrickSide} || facadeKind == ${Facade.TradTimber} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.Xincun};
+              || facadeKind == ${Facade.BrickSide} || facadeKind == ${Facade.TradTimber} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.Xincun}
+              || facadeKind == ${Facade.WallPlain};
             // The damp creeps up unevenly over the brick plinth: 0.4-1.4 m more on whitewash, along the wall.
             float footH = plain ? 0.4 + facadeNoise(vec2(xm * 0.8, 0.0), seed + 11.0) : 0.7;
             vec3 foot = plain

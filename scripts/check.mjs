@@ -19,8 +19,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'vite';
-import { BANNED } from './lib/shopfronts.mjs';
-import { NOT_SUZHOU } from './lib/shopNames.mjs';
+import { BANNED, SOFTENED } from './lib/shopfronts.mjs';
+import { NOT_SUZHOU, REPEATABLE, MAX_REPEAT } from './lib/shopNames.mjs';
 import { walkOf } from './lib/roadStandard.mjs';
 
 const args = process.argv.slice(2);
@@ -104,13 +104,19 @@ if (!only || only.includes('typecheck')) {
 
 if (!only || only.includes('shop-names')) {
   const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
-  const used = new Set();
-  for (let i = 7; i < world.signs.length; i += 8) used.add(world.signTexts[world.signs[i]]);
+  const counts = new Map();
+  for (let i = 7; i < world.signs.length; i += 8) {
+    const t = world.signTexts[world.signs[i]];
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  const used = new Set(counts.keys());
   const bad = [];
   for (const t of used) {
     if (!t) continue;
     if (BANNED.test(t) || /[()（）【】[\]]/.test(t)) bad.push(t);
     else if (NOT_SUZHOU.some((w) => t.replace(/吴侬/g, '').includes(w))) bad.push(`${t}（上海话）`);
+    else if (SOFTENED[t]) bad.push(`${t}（损真店的旧名，B30）`);
+    else if (REPEATABLE.includes(t) && counts.get(t) > MAX_REPEAT) bad.push(`${t}（${counts.get(t)} 次）`);
   }
   record('shop-names', bad.length, [`用上的店名 ${used.size} 种`, ...bad.slice(0, 10)]);
 }

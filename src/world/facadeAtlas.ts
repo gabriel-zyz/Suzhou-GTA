@@ -33,9 +33,11 @@ export const Facade = {
   Hedge: 22, // clipped hedge (绿篱, 红叶石楠): leaves in light and shade over the vertex colour
   Granite: 23, // fine-grained granite without joints: the stone balls (石球)
   Herringbone: 24, // 人字纹砖: grey concrete pavers laid herringbone, a lane's carriageway (定慧寺巷)
+  TradShopWhite: 25, // whitewashed 仿古 shop row (人民路, 观前街's arcades): the shophouse's ground floor, lattice windows in white walls above
+  WallPlain: 26, // garden, yard and temple walls: plaster over a plinth, no doors or windows (their 漏窗 are modelled)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 25;
+export const FACADE_KINDS = 27;
 
 const TILE = 256;
 const COLS = 4;
@@ -69,8 +71,10 @@ const Row = {
   Hedge: 26,
   Granite: 27,
   Herringbone: 28,
+  WallGround: 29,
+  WallUpper: 30,
 } as const;
-export const FACADE_ROWS = 29;
+export const FACADE_ROWS = 31;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -107,6 +111,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Hedge]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Hedge, rowUpper: Row.Hedge },
   [Facade.Granite]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Granite, rowUpper: Row.Granite },
   [Facade.Herringbone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Herringbone, rowUpper: Row.Herringbone },
+  [Facade.TradShopWhite]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradShopGround, rowUpper: Row.TradHouseUpper },
+  [Facade.WallPlain]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.WallGround, rowUpper: Row.WallUpper },
 };
 
 // ---------- painting helpers ----------
@@ -545,6 +551,14 @@ const PAINTERS: Record<number, Painter> = {
       g.fillRect(x + 84, y + 84, 88, 6);
     }
     plinth(g, x, y + S - 44, S, 44, rng);
+  },
+  // A wall's plain bays: the blank house wall's whitewash and plinth without its doors, windows and AC units.
+  [Row.WallGround]: (g, x, y, v, rng) => {
+    plaster(g, x, y, S, S, rng, [0.4, 0.9, 0.5, 0.65][v]);
+    plinth(g, x, y + S - 44, S, 44, rng);
+  },
+  [Row.WallUpper]: (g, x, y, v, rng) => {
+    plaster(g, x, y, S, S, rng, [0.3, 0.8, 0.45, 0.6][v]);
   },
   [Row.TradHouseGround]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, 0.35);

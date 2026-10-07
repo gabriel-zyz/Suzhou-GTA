@@ -175,36 +175,39 @@ export const PROFILES = {
   // the metro in 2022): one carriageway either side of a double yellow line, two motor lanes each way. East
   // of 相王路 the non-motor lanes are only painted off, plane trees in the pavements; west of it a low hedge
   // (about 1.5 m, kerbed) keeps them apart, the big trees still in the pavements. Road only (ISSUES R29).
+  // Frontages (全景 2017-2022, ISSUES B31): four- to six-storey white walk-ups with shops under them most of the
+  // way; 竹辉饭店's long white compound walls, then white three- and four-storey blocks at 带城桥路. Left is south.
   竹辉路: {
     from: '东',
-    frontage: false,
     sections: [
-      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6 },
-      { name: '相王路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true },
+      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, left: ['midrise'], right: ['midrise'] },
+      { name: '相王路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
     ],
   },
   // 凤凰街, from 干将路 south to 十全街 (百度全景 2022-01, 2022-09): one yellow line down the middle, a kerbed
   // belt of hedge (green and red-leaved) each side, and outside it a wide non-motor lane where cars park.
   // North of 十梓街 two motor lanes each way and young ginkgos in the belts; south of it one lane each way,
   // the plane trees in the pavements. Road only (ISSUES R29).
+  // Frontages (全景 2017-2022, B31): three- and four-storey white shop rows under grey eaves and five-storey white
+  // blocks; south of 十梓街 three-storey 仿古 rows too. Left is west.
   凤凰街: {
     from: '北',
-    frontage: false,
     sections: [
-      { name: '干将路—十梓街', until: '十梓街', median: 'paint', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.GINKGO, treeScale: 0.7 },
-      { name: '十梓街—十全街', median: 'paint', split: 'belt', belt: 1.6, motor: 3.8, lane: 3.5, tree: null, walkTrees: true },
+      { name: '干将路—十梓街', until: '十梓街', median: 'paint', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.GINKGO, treeScale: 0.7, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      { name: '十梓街—十全街', median: 'paint', split: 'belt', belt: 1.6, motor: 3.8, lane: 3.5, tree: null, walkTrees: true, left: ['fanggu', 'suzhou'], right: ['suzhou', 'fanggu', 'midrise'] },
     ],
   },
   // 新市路, from 新市桥 (the west end, over the moat) east to 人民路 (百度全景 2021-04): one carriageway,
   // double yellow line. To 东大街 two motor lanes each way running to the kerb, no non-motor lane, a hedge of
   // red-leaved shrubs along the kerb and plane trees in the pavements; east of 东大街 one lane each way.
   // Road only (ISSUES R29).
+  // Frontages (全景 2021-22, B31): new 苏式 two- and three-storey white houses under grey roofs and white
+  // blocks to 东大街; east of it the six-storey walk-ups of the 1980s. Left is north.
   新市路: {
     from: '西',
-    frontage: false,
     sections: [
-      { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
-      { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, join: true },
+      { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, join: true, left: ['midrise'], right: ['midrise'] },
     ],
   },
   // 养育巷, from 景德路 south to 道前街 (百度全景 2020-03, 2022-09): one motor lane each way either side of a
@@ -212,13 +215,14 @@ export const PROFILES = {
   // park and bikes ride; 2.5 m belts north of 干将路, about 1.8 m south of it. For some 50 m either side of
   // 干将路 the street opens out to two lanes each way with railings at the kerbs and no belts. The map has it
   // as one two-way way: build-mini divides it first (as 临顿路). Road only (ISSUES R29).
+  // Frontages (全景 2015-2022, B31): three- and four-storey white shop rows, six-storey office blocks by 干将路,
+  // new 苏式 two- and three-storey houses towards 道前街. Left is east.
   养育巷: {
     from: '北',
-    frontage: false,
     sections: [
-      { name: '景德路—吴直殿巷', until: ['吴直殿巷', '干将西路', 0.4], median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.CAMPHOR },
-      { name: '干将路口', until: '花街巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0 },
-      { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR },
+      { name: '景德路—吴直殿巷', until: ['吴直殿巷', '干将西路', 0.4], median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      { name: '干将路口', until: '花街巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['office', 'midrise'], right: ['office', 'midrise'] },
+      { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
     ],
   },
   // Four more streets laid out like 养育巷 (三块板), each divided by build-mini first. Road only (ISSUES R29).
@@ -322,8 +326,8 @@ export const PROFILES = {
  * `white`: whitewashed whatever the style; `timber`: timber balconies on every upper floor;
  * `least`: never narrower than this (no slivers of a big building). 'mall' department
  * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
- * and six-storey blocks of the 1990s with shops under them; 'suzhou' white two- and
- * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey 仿古 rows.
+ * and six-storey blocks of the 1990s under grey hipped roofs, shops under them; 'suzhou' white two- and
+ * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey white 仿古 rows.
  * The pedestrian streets' kinds (观前街): 'store' the department and brand stores, 'shop' the
  * three- and four-storey shops with big boards, 'arcade' two-storey white 苏式 rows under grey
  * tiles with a pent roof over the shopfronts, 'loft' their 仿古 cousins with timber balconies
@@ -333,9 +337,9 @@ export const PROFILES = {
 export const FRONTAGE = {
   mall: { style: 'commercial', storeys: [5, 7], width: [26, 46], depth: [18, 30], level: 4.2 },
   office: { style: 'commercial', storeys: [5, 7], width: [16, 28], depth: [12, 18], level: 3.6 },
-  midrise: { style: 'modern', storeys: [5, 6], width: [18, 36], depth: [10, 13], level: 3.0 },
+  midrise: { style: 'modern', storeys: [5, 6], width: [18, 36], depth: [10, 13], level: 3.0, roof: true, hip: true, white: true },
   suzhou: { style: 'traditional', storeys: [2, 3], width: [12, 24], depth: [9, 13], level: 3.4, roof: true },
-  fanggu: { style: 'traditional', storeys: [3, 3], width: [16, 34], depth: [10, 14], level: 3.4, roof: true },
+  fanggu: { style: 'traditional', storeys: [3, 3], width: [16, 34], depth: [10, 14], level: 3.4, roof: true, white: true },
   // 干将路's white blocks of the 1990s: four to six storeys, whitewashed, under a grey hipped roof.
   ganjiang: { style: 'modern', storeys: [4, 6], width: [20, 40], depth: [11, 15], level: 3.0, roof: true, hip: true, white: true },
   // 乐乡饭店 at 乐桥: cream walls, seven storeys of brown timber balconies, a grey hipped roof.

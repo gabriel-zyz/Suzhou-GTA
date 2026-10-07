@@ -40,7 +40,7 @@ interface Frame { ox: number; oy: number; ux: number; uy: number }
 const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
 const normal = (f: Frame, du: number, dw: number) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw).normalize();
 const plaster = (u0: number, u1: number, v0: number, v1: number, seed: number): Surface => ({
-  kind: Facade.TradSide, seed, uv: [[u0 / WALL_BAY, v0], [u1 / WALL_BAY, v0], [u1 / WALL_BAY, v1], [u0 / WALL_BAY, v1]],
+  kind: Facade.WallPlain, seed, uv: [[u0 / WALL_BAY, v0], [u1 / WALL_BAY, v0], [u1 / WALL_BAY, v1], [u0 / WALL_BAY, v1]],
 });
 
 /** Rectangle of both wall faces between u0..u1 and v0..v1. */

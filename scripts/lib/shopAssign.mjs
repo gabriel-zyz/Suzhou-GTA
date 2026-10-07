@@ -13,11 +13,12 @@
 //    independent.
 //
 // Independents take the hand-written names first, each once (the user's funny
-// ones in REPEATABLE up to three times), the main streets first so the names
+// ones in REPEATABLE up to MAX_REPEAT times), the main streets first so the names
 // are where people go; when a trade's run out, plain names from its patterns
 // and the usual Suzhou forms (陆记面馆, 老顾理发店, 十梓街面馆), each once too.
+// A name with a Suzhou place in it (虎丘, 拙政, 观前) only goes near that place (PLACES).
 import { CATEGORIES, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, NAME_PARTS, allShopfronts } from './shopfronts.mjs';
-import { LOCAL_NAMES, TYPES, REPEATABLE, MAX_REPEAT } from './shopNames.mjs';
+import { LOCAL_NAMES, TYPES, REPEATABLE, MAX_REPEAT, placesIn } from './shopNames.mjs';
 import { BoxGrid, hash01 } from './geometry.mjs';
 
 /** Signboard looks 0-9: the plain boards of the old styles, still used for the malls', museum's and station's names. */
@@ -84,6 +85,8 @@ const TIER_RULES = {
   C: { zones: new Set(['观前街', '大马路', '十全街', '凤凰街']), cap: 6, apart: 500, perKm: 0.5 },
   D: { zones: new Set(['观前街', '大马路']), cap: 2, apart: 800, perKm: 0.5 },
 };
+/** How near one of its streets a shop named after a street-place (观前, 十全) stands. */
+const STREET_NEAR = 150;
 /** How far apart the copies of a repeatable name stay. */
 const REPEAT_APART = 350;
 /** Share of the slots on ordinary streets left without a sign (shut, or between tenants). */
@@ -192,6 +195,34 @@ export function assignShops(slots, ctx) {
   }
   const free = (it) => !it.shop;
 
+  // Where a name with a place in it may go: near the place's point, or its streets.
+  const segsOf = new Map();
+  for (const r of roads) {
+    const n = streetName(r);
+    if (!n) continue;
+    if (!segsOf.has(n)) segsOf.set(n, []);
+    for (let i = 0; i + 3 < r.p.length; i += 2) segsOf.get(n).push([r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]]);
+  }
+  const segDist = (x, y, [ax, ay, bx, by]) => {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    return Math.hypot(ax + t * dx - x, ay + t * dy - y);
+  };
+  const placeAt = new Map();
+  const nearPlace = (p, it) => {
+    if (!placeAt.has(p)) placeAt.set(p, p.at ? locate(p.at) : null);
+    const pt = placeAt.get(p);
+    if (pt && Math.hypot(pt[0] - it.x, pt[1] - it.y) < p.r * scale) return true;
+    if (!p.streets) return false;
+    if (p.streets.includes(it.street)) return true;
+    return p.streets.some((n) => (segsOf.get(n) ?? []).some((sg) => segDist(it.x, it.y, sg) < STREET_NEAR * scale));
+  };
+  const placesOf = new Map();
+  const fitsHere = (n, it) => {
+    if (!placesOf.has(n)) placesOf.set(n, placesIn(n));
+    return placesOf.get(n).every((p) => nearPlace(p, it));
+  };
+
   // Chains placed so far, to keep each apart from its own kind.
   const placed = new Map();
   const placeChain = (it, d) => {
@@ -243,10 +274,10 @@ export function assignShops(slots, ctx) {
     // The hand-written names, each once; the repeatable ones up to MAX_REPEAT times, well apart.
     for (const n of LOCAL_NAMES[trade] ?? []) {
       const k = used.get(n) ?? 0;
-      if (k === 0) { used.set(n, 1); repeatAt.set(n, [[it.x, it.y]]); stats.pool++; return n; }
+      if (k === 0 && fitsHere(n, it)) { used.set(n, 1); repeatAt.set(n, [[it.x, it.y]]); stats.pool++; return n; }
     }
     for (const n of LOCAL_NAMES[trade] ?? []) {
-      if (!REPEATABLE.includes(n) || used.get(n) >= MAX_REPEAT) continue;
+      if (!REPEATABLE.includes(n) || !used.has(n) || used.get(n) >= MAX_REPEAT) continue;
       if (repeatAt.get(n).some(([x, y]) => Math.hypot(x - it.x, y - it.y) < REPEAT_APART * scale)) continue;
       used.set(n, used.get(n) + 1);
       repeatAt.get(n).push([it.x, it.y]);
@@ -259,17 +290,19 @@ export function assignShops(slots, ctx) {
       const n = `${it.street}${types[Math.floor(rnd(it.s.seed, 'type') * types.length)]}`;
       if (!used.has(n) && !reserved.has(n) && !BANNED.test(n)) { used.set(n, 1); stats.streetNamed++; return n; }
     }
+    // In their shuffled order, passing over (not using up) the ones whose place is elsewhere.
     const state = plainNames(trade);
-    while (state.next < state.list.length) {
-      const n = state.list[state.next++];
-      if (!used.has(n)) { used.set(n, 1); stats.plain++; return n; }
+    while (state.next < state.list.length && used.has(state.list[state.next])) state.next++;
+    for (let i = state.next; i < state.list.length; i++) {
+      const n = state.list[i];
+      if (!used.has(n) && fitsHere(n, it)) { used.set(n, 1); stats.plain++; return n; }
     }
     return null;
   };
   const independent = (it, trade) => {
     const text = nameFor(it, trade);
     if (!text) return false;
-    it.shop = { text, look: tradeLook(trade) };
+    it.shop = { text, look: tradeLook(trade), plain: !LOCAL_NAMES[trade]?.includes(text) };
     return true;
   };
 
@@ -374,6 +407,24 @@ export function assignShops(slots, ctx) {
       if (!options.length) continue;
       const trade = weighted(options, (t) => Math.max(1, (LOCAL_NAMES[t] ?? []).length), rnd(seed, `trade${attempt}`));
       independent(it, trade);
+    }
+  }
+
+  // ----- 5. the user's funny names up to MAX_REPEAT each -----
+  // A trade with few shops (彩票, 卫浴) runs out of slots before its funny name has its copies:
+  // they take over plain-named shops on the ordinary streets, well apart.
+  const tradeOfName = new Map(Object.entries(LOCAL_NAMES).flatMap(([t, ns]) => ns.map((n) => [n, t])));
+  const plainSlots = info.filter((it) => it.shop?.plain && !it.named && !it.realTrade).sort((a, b) => hash01(a.s.seed * 7 + 3) - hash01(b.s.seed * 7 + 3));
+  for (const n of REPEATABLE) {
+    const trade = tradeOfName.get(n);
+    if (!trade || !used.has(n)) continue;
+    for (const it of plainSlots) {
+      if (used.get(n) >= MAX_REPEAT) break;
+      if (!it.shop.plain || repeatAt.get(n).some(([x, y]) => Math.hypot(x - it.x, y - it.y) < REPEAT_APART * scale)) continue;
+      it.shop = { text: n, look: tradeLook(trade) };
+      used.set(n, used.get(n) + 1);
+      repeatAt.get(n).push([it.x, it.y]);
+      stats.repeats++;
     }
   }
 

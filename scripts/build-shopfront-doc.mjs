@@ -4,8 +4,8 @@
 //
 //   node scripts/build-shopfront-doc.mjs
 import { writeFileSync } from 'node:fs';
-import { CATEGORIES, GROUPS, EXCLUDED, REMOVED, RENAMED, NAME_PARTS, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, allShopfronts } from './lib/shopfronts.mjs';
-import { LOCAL_NAMES, TYPES, SUZHOU_FOOD, DIALECT_MARKS, REPEATABLE, MAX_REPEAT, USER_NAMES, DIALECT, NOT_SUZHOU } from './lib/shopNames.mjs';
+import { CATEGORIES, GROUPS, EXCLUDED, REMOVED, RENAMED, SOFTENED, NAME_PARTS, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, allShopfronts } from './lib/shopfronts.mjs';
+import { LOCAL_NAMES, TYPES, SUZHOU_FOOD, DIALECT_MARKS, REPEATABLE, MAX_REPEAT, USER_NAMES, DIALECT, NOT_SUZHOU, PLACES } from './lib/shopNames.mjs';
 
 const OUT = new URL('../docs/shopfront-standard.html', import.meta.url);
 
@@ -444,6 +444,7 @@ const tierRows = TIERS.filter((t) => t.key !== 'E').map((t) => {
 const oldRows = Object.entries(OLD_BRANDS).map(([b, [n, where]]) => `<tr><td>${esc(parodyOf.get(b) ?? b)} <span class="meta">(${esc(b)})</span></td><td class="num">${n}</td><td>${esc(where)}</td></tr>`).join('');
 const dialect = DIALECT.map(([w, m]) => `<div><b>${esc(w)}</b> ${esc(m)}</div>`).join('');
 
+const softened = Object.entries(SOFTENED).map(([a, b]) => `${esc(a)} → <b>${esc(b)}</b>`).join('、');
 const renamed = Object.entries(RENAMED).map(([a, b]) => `<li>${esc(a)} → ${b ? `<b>${esc(b)}</b>` : '删掉 (和「恒富银楼」重复)'}</li>`).join('');
 
 const html = `<!doctype html>
@@ -539,7 +540,8 @@ ${GROUPS.map(([g], i) => `<a href="#g${i}">${esc(g)}</a>`).join('')}
 <h2 id="rules">规则与把关</h2>
 <div class="rules">
 <div class="box"><h3>店名</h3><ul>
-<li>连锁: 谐音或改一个字, 可以带梗、带黄腔, 但<b>不加括号后缀</b>。</li>
+<li>连锁: 谐音或改一个字, 可以带梗, 但<b>不加括号后缀</b>; 现实里有的店<b>不改成说它坏的名字</b>, 改同义词或近义的字 (平安银行 → 如意银行, 不是不平安银行; 稻香村 → 米香村, 不是盗香村)。</li>
+<li>店名带苏州本地地名 (${PLACES.map((p) => esc(p.w)).join('、')}) 的, 店只开在那个地方附近: 带路名的在那条路 150 m 以内, 带园林、城门的在几百米以内; 虎丘、枫桥、石路、园区在古城外, 古城里不出现。苏州、姑苏、吴门、东吴这类全城的叫法和藏书羊肉、太湖、东山、碧螺春这类土产产地不算。</li>
 <li>非连锁: 先用小类的<b>店名库</b> (手写, 共 ${nNames} 个), 格式是<b>「店名 + 店类型」</b>, 如乡屋宁 + 烧烤, 店类型限本小类的几个词; <b>每个名字全城只用一次</b>, 用户挑的 ${REPEATABLE.length} 个好笑名字 (标 ×${MAX_REPEAT}) 最多出现 ${MAX_REPEAT} 次。店名库用完再按模板生成 ({姓} 姓氏, {地} 苏州地名, {字} 吉利字眼), 生成的也不重名。</li>
 <li>苏州话只用在苏州本地的店: 餐饮里只有苏州菜 (苏帮菜、苏式汤面、生煎汤包、馄饨、早点、卤菜熟食、糕团、糖粥、羊肉汤、冬酿酒、茶馆、书场) 用苏州话起名, 其他菜系和咖啡奶茶西餐用普通话, 一样无厘头; 零售、服务、住宿、文娱都用苏州话。苏州话不是上海话: 用「伲、倷、俚」, 不用「阿拉、侬、伊」, 见 <a href="#dialect">苏州话</a> 一节。</li>
 <li>真实品牌的标志不照搬, 只学配色、版式和字体感觉; 标志里的图形换成一个字。</li>
@@ -563,6 +565,7 @@ ${GROUPS.map(([g], i) => `<a href="#g${i}">${esc(g)}</a>`).join('')}
 <div class="rules">
 <div class="box"><h3>游戏里这次删掉的店名</h3><ul>${removed}</ul></div>
 <div class="box"><h3>去掉括号后缀改名</h3><ul>${renamed}</ul></div>
+<div class="box"><h3>说真店坏话的连锁名改掉 (2026-10-07)</h3><p>${softened}</p></div>
 </div>
 
 <h2 id="zones">店铺分布和连锁比例</h2>
