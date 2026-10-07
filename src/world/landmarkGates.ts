@@ -32,7 +32,7 @@ export const CITY_WALL = { height: 8.2, foot: 5.4, top: 4.6, merlon: 1.0, parape
  * A gate's base (墩台): half length along the wall, half depth across it, height; its gateways, each
  * [u along the base, half width, springing height]; how high the granite courses at its foot go (0: none).
  */
-interface GateBase { half: number; W: number; H: number; doors: [number, number, number][]; plinth: number }
+interface GateBase { half: number; W: number; H: number; doors: [number, number, number][]; plinth: number; tower?: false }
 /** 相门: on the wall, standing out 3 m from it each side, one gateway for people. */
 const XIANG_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 3, H: CITY_WALL.height, doors: [[0, 2.6, 4.4]], plinth: 0 };
 /**
@@ -41,7 +41,14 @@ const XIANG_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 3, H: CITY_WALL.hei
  * 2.6 m and grey brick above, about 9 m high.
  */
 const CHANG_BASE: GateBase = { half: 17, W: 7, H: 9, doors: [[-8.8, 2.2, 3.0], [0, 3.3, 3.9], [8.8, 2.2, 3.0]], plinth: 2.6 };
-const baseOf = (name: string): GateBase => (name === '阊门' ? CHANG_BASE : XIANG_BASE);
+/** 金门 (1931, 百度全景 2022-09): across 金门路, a big arch for the street and a small one either side, grey stone, no tower (ISSUES B39). */
+const JIN_BASE: GateBase = { half: 13, W: 5, H: 9.5, doors: [[-7.6, 1.5, 2.6], [0, 4.3, 3.6], [7.6, 1.5, 2.6]], plinth: 0, tower: false };
+/** 平门 (rebuilt 2012, 百度全景 2020-03): three arches, the middle one higher, under a tower like 相门's. */
+const PING_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 1.5, H: CITY_WALL.height + 0.8, doors: [[-6.8, 1.9, 2.6], [0, 2.6, 3.4], [6.8, 1.9, 2.6]], plinth: 0 };
+/** 胥门 (Ming, 百度全景 2017-05): one arch through the old wall, no tower. */
+const XU_BASE: GateBase = { half: 7, W: CITY_WALL.foot + 0.6, H: CITY_WALL.height, doors: [[0, 2.2, 3.2]], plinth: 0, tower: false };
+const BASES: Record<string, GateBase> = { 阊门: CHANG_BASE, 金门: JIN_BASE, 平门: PING_BASE, 胥门: XU_BASE };
+const baseOf = (name: string): GateBase => BASES[name] ?? XIANG_BASE;
 /** The tower: half length and depth of the lower storey, its height; the upper storey's. */
 const TOWER = { hl: 9, hw: 5.3, low: 4.3, upHl: 7.4, upHw: 3.9, up: 3.3, plinth: 0.45 };
 
@@ -243,6 +250,7 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void 
     box(b, f, u0, u1, -W + 0.6, -foot + 0.6, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
     box(b, f, u0, u1, foot - 0.45, W - 0.45, H, H + inner, BRICK, Facade.Stone, seed + 3);
   }
+  if (base.tower === false) return;
   const { hl, hw, low, upHl, upHw, up, plinth } = TOWER;
   const v0 = H, v1 = H + plinth, v2 = v1 + low, v3_ = v2 + up;
   box(b, f, -hl - 1.2, hl + 1.2, -hw - 1.2, hw + 1.2, v0, v1, GREY_GRANITE);
@@ -495,7 +503,7 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
 
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
 /** The names as the gates carry them: the university's in its traditional characters. */
-const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 阊门: '閶門', 玄妙观: '玄妙觀' };
+const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 阊门: '閶門', 玄妙观: '玄妙觀', 金门: '金門', 平门: '平門', 胥门: '胥門' };
 
 /** The gold name on 苏州大学's granite wall and the plaque under 相门's eaves. */
 export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Group {
@@ -521,6 +529,7 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
     });
   }
   for (const t of towersOf(world)) {
+    if (t.base.tower === false) continue;
     const name = CARVED[t.name] ?? t.name;
     const v = t.base.H + TOWER.plinth + TOWER.low + 0.75;
     // Outside, facing the moat, and inside, facing the town.
@@ -543,8 +552,9 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
     }
   }
   // 阊门's stone plaque over the middle gateway, both faces: dark characters cut in grey stone.
+  // (金门 and 胥门, with no tower, carry theirs the same way.)
   for (const t of towersOf(world)) {
-    if (t.base.plinth === 0) continue;
+    if (t.base.plinth === 0 && t.base.tower !== false) continue;
     const name = CARVED[t.name] ?? t.name;
     const mid = t.base.doors.reduce((a, d) => (d[1] > a[1] ? d : a));
     for (const sg of [-1, 1]) {

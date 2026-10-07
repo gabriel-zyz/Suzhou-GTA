@@ -14,7 +14,9 @@ const [name, from] = process.argv.slice(2);
 const PITCH = +(process.env.PITCH ?? 8), FOV = +(process.env.FOV ?? 90);
 const SHOTS = ROOT + '/data/cache/shots/';
 const n = core.names.indexOf(name);
-const poi = core.pois.find((p) => p.n === n);
+// A named POI, else a named building (方塔, 双塔（东塔）): its pagoda's centre or its first corner.
+const named = core.buildings.find((b) => b.n === n);
+const poi = core.pois.find((p) => p.n === n) ?? (named && { x: named.pg?.[0] ?? named.p[0], y: named.pg?.[1] ?? named.p[1] });
 if (!poi) throw new Error(`没有地标「${name}」`);
 // Where to look from: the nearest point on a street or lane (Baidu's cars stay on them).
 function nearestStreet(x, y, k) {
@@ -61,4 +63,4 @@ const shot = `地标-${name}-游戏`;
 execFileSync('node', [ROOT + '/scripts/shot.mjs', shot, [mx, my, 2.2].map((q) => q.toFixed(1)).join(','), at.map((q) => q.toFixed(1)).join(',')], { stdio: 'inherit', env: { ...process.env, SIZE: '1280x720', FOV: String(FOV === 90 ? 58.7 : FOV) } });
 const out = `${SHOTS}地标-${name}.jpg`;
 execFileSync('montage', ['-label', `全景 ${p.date} ${p.road} 朝 ${heading.toFixed(0)}°，离地标 ${Math.hypot(poi.x - cx, poi.y - cy).toFixed(0)} m`, pano, '-label', `游戏 (${mx.toFixed(0)},${my.toFixed(0)}) 离地标 ${d.toFixed(0)} m`, `${SHOTS}${shot}.png`, '-tile', '1x2', '-geometry', '960x540+4+4', '-pointsize', '22', '-font', '/System/Library/Fonts/STHeiti Medium.ttc', out]);
-console.log(`${name}: ${p.date} ${p.road} -> ${out}`);
+console.log(`${name}: ${p.date} ${p.road} 全景在 (${cx.toFixed(0)},${cy.toFixed(0)}) 朝 ${heading.toFixed(0)}° -> ${out}`);

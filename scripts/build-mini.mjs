@@ -1942,11 +1942,18 @@ const gateGround = new Raster(gridBounds, 0.5);
 // like 相门's. North of it the wall runs on a little way along the moat, under ivy. OSM has the tower's
 // footprint as a building standing across the street; the gate takes its place, its middle gateway on
 // the street's centre line and its outer face (the frame's -w) to the moat.
-const CHANGMEN = { name: '阊门', street: '西中市', half: 17, depth: 7, wall: 24 };
-{
+// 金门 (1931, 百度全景 2022-09, ISSUES B39) the same way across 金门路: a big arch for the street, a small one either
+// side for people, grey stone under ivy, no tower; the wall runs on a little way beside it.
+const STREET_GATES = [
+  { name: '阊门', street: '西中市', half: 17, depth: 7, wall: 24 },
+  { name: '金门', street: '金门路', half: 13, depth: 5, wall: 15 },
+];
+for (const CHANGMEN of STREET_GATES) {
   const bi = outBuildings.findIndex((b) => nameOf(b.n) === CHANGMEN.name);
-  if (bi >= 0) {
-    const [cx, cy] = ringCentre(outBuildings[bi].p);
+  // (金门's footprint stood across the street and was dropped with the other buildings on streets: the real one, carried over.)
+  const real = bi < 0 && core.buildings.find((b) => core.names[b.n] === CHANGMEN.name);
+  if (bi >= 0 || real) {
+    const [cx, cy] = bi >= 0 ? ringCentre(outBuildings[bi].p) : warp(...ringCentre(real.p));
     // The street's nearest point and its heading there, into the town (away from the moat, east).
     let best = null;
     for (const r of kept) {
@@ -1989,7 +1996,7 @@ const CHANGMEN = { name: '阊门', street: '西中市', half: 17, depth: 7, wall
     best.x = (pa[0] + pb[0]) / 2; best.y = (pa[1] + pb[1]) / 2;
     // Along the gate (u) is w turned clockwise, so w, its left, points into the town.
     const ux = wy, uy = -wx, ang = Math.atan2(uy, ux);
-    outBuildings.splice(bi, 1);
+    if (bi >= 0) outBuildings.splice(bi, 1);
     const base = boxRing(best.x, best.y, ang, CHANGMEN.half, CHANGMEN.depth);
     gateGround.fill([base], 1, 0.5);
     occ.fill([base], 1, 0.5);
@@ -2015,8 +2022,49 @@ const CHANGMEN = { name: '阊门', street: '西中市', half: 17, depth: 7, wall
       const [hx, hy, ha, hl, hw] = outHouses[i];
       if (gateGround.hits([boxRing(hx, hy, ha, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
     }
-    log(`[mini] 阊门: gate across ${CHANGMEN.street} at ${r1(best.x)},${r1(best.y)} (${best.d.toFixed(1)} m from the old footprint's centre), ${CHANGMEN.wall} m of wall north, ${cleared} buildings cleared`);
-  } else log(`[mini] 阊门: no building of that name`);
+    log(`[mini] ${CHANGMEN.name}: gate across ${CHANGMEN.street} at ${r1(best.x)},${r1(best.y)} (${best.d.toFixed(1)} m from the old footprint's centre), ${CHANGMEN.wall} m of wall north, ${cleared} buildings cleared`);
+  } else log(`[mini] ${CHANGMEN.name}: no building of that name`);
+}
+
+// 平门 (rebuilt 2012) and 胥门 (Ming, the old wall either side) stand on the wall's line beside the streets, not
+// across them (百度全景 2017-2020, ISSUES B39): 平门 three arches under a two-storey tower like 相门's, a long stretch
+// of wall along 平四路; 胥门 one arch through a stretch of old wall, no tower. Each from OSM's footprint in the
+// real town, turned along its long side; whatever the patch or the infill put there gives way.
+const WALL_GATES = [
+  { name: '平门', wall: [30, 30] },
+  { name: '胥门', wall: [18, 18] },
+];
+for (const G of WALL_GATES) {
+  const real = core.buildings.find((b) => core.names[b.n] === G.name);
+  if (!real) { log(`[mini] ${G.name}: no building of that name`); continue; }
+  // The footprint's long axis, through the warp.
+  let la = 0, ll = 0;
+  for (let k = 0; k + 3 < real.p.length; k += 2) {
+    const l = Math.hypot(real.p[k + 2] - real.p[k], real.p[k + 3] - real.p[k + 1]);
+    if (l > ll) { ll = l; la = Math.atan2(real.p[k + 3] - real.p[k + 1], real.p[k + 2] - real.p[k]); }
+  }
+  const [rx, ry] = ringCentre(real.p);
+  const [cx, cy] = warp(rx, ry), [ex, ey] = warp(rx + Math.cos(la) * 20, ry + Math.sin(la) * 20);
+  const ang = Math.atan2(ey - cy, ex - cx), ux = Math.cos(ang), uy = Math.sin(ang);
+  const line = [cx - ux * G.wall[0], cy - uy * G.wall[0], cx + ux * G.wall[1], cy + uy * G.wall[1]].map(r1);
+  cityWalls.push(line);
+  gateGround.strokeLine(line, XIANGMEN.half + 0.5);
+  occ.strokeLine(line, XIANGMEN.half + 0.5);
+  let n = names.indexOf(G.name);
+  if (n < 0) { n = names.length; names.push(G.name); }
+  cityGates.push(r1(cx), r1(cy), Math.round(ang * 1000) / 1000, n);
+  let cleared = 0;
+  for (let i = outBuildings.length - 1; i >= 0; i--) {
+    const b = outBuildings[i];
+    if (!(nameOf(b.n) === G.name || (b.n == null && gateGround.hits([b.p])))) continue;
+    outBuildings.splice(i, 1);
+    cleared++;
+  }
+  for (let i = outHouses.length - 1; i >= 0; i--) {
+    const [hx, hy, ha, hl, hw] = outHouses[i];
+    if (gateGround.hits([boxRing(hx, hy, ha, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
+  }
+  log(`[mini] ${G.name}: gate on the wall at ${r1(cx)},${r1(cy)}, ${G.wall[0] + G.wall[1]} m of wall, ${cleared} buildings cleared`);
 }
 
 // 相门广场 (仁恒仓街, opened 2023-09; aerial photos at the opening, ISSUES R36): between 干将东路 and the
@@ -3347,12 +3395,15 @@ log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => {
 // ---------- serialise ----------
 
 const FRONT_NONE = 0;
+/** Pagoda looks (src/world/buildings.ts addPagoda): 0 plain (light walls, dark eaves), 1 red with timber galleries. */
+const PAGODA_LOOK = { PLAIN: 0, RED: 1 };
 const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   const o = { p: out.p, h: out.h, s: style };
   if (out.hl?.length) o.hl = out.hl;
   if (out.n != null) o.n = out.n;
   if (out.g) o.g = out.g;
-  if (out.pg) o.pg = out.pg;
+  // 北寺塔 is red: ochre-red walls and a red timber gallery round every storey (百度全景 2022-09, ISSUES B38).
+  if (out.pg) o.pg = nameOf(out.n) === '北寺塔' ? [...out.pg.slice(0, 4), PAGODA_LOOK.RED] : out.pg;
   if (out.wt) o.wt = 1;
   if (out.tm) o.tm = 1;
   if (out.op) o.op = 1;

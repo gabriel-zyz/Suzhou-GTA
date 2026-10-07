@@ -53,8 +53,8 @@ export interface BuildingData extends PolygonData {
   n?: number;
   /** Pitched roof over the oriented bounding box: [cx, cy, angle, halfLength, halfWidth, kind]. */
   g?: [number, number, number, number, number, RoofKind];
-  /** Pagoda: [cx, cy, radius, tiers]. */
-  pg?: [number, number, number, number];
+  /** Pagoda: [cx, cy, radius, tiers, look?]; look 1: red walls and a red timber gallery round each storey (北寺塔). */
+  pg?: [number, number, number, number, number?];
   /** Street-facing walls of the outer ring as [edgeIndex, Front] pairs. */
   fr?: number[];
   /** Whitewashed (干将路's blocks), whatever the style would pick. */

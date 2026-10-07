@@ -27,6 +27,10 @@ const COLOR = {
   pagodaBody: new THREE.Color('#d2c2a2'),
   pagodaEave: new THREE.Color('#3b3632'),
   pagodaBase: new THREE.Color('#8f8a80'),
+  /** 北寺塔 (百度全景 2022-09): ochre-red walls, red timber galleries, a white band under each gallery. */
+  pagodaRedBody: new THREE.Color('#9a5a3e'),
+  pagodaRail: new THREE.Color('#8e3a2a'),
+  pagodaBand: new THREE.Color('#e6e0d4'),
   spire: new THREE.Color('#5c4b30'),
   plinth: new THREE.Color('#8e8a80'),
   museumWall: new THREE.Color('#f3f2ee'),
@@ -483,7 +487,8 @@ function addOctFrustum(builder: MeshBuilder, cx: number, cy: number, r0: number,
 
 /** Tiered octagonal pagoda (北寺塔, 瑞光塔, 双塔...). */
 function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, height: number): void {
-  const [cx, cy, footprintR, tiers] = pg;
+  const [cx, cy, footprintR, tiers, look = 0] = pg;
+  const red = look === 1;
   const r = THREE.MathUtils.clamp(footprintR * 0.6, 1.6, 8);
   const plinth = Math.min(1.2, height * 0.08);
   addOctFrustum(builder, cx, cy, r * 1.3, 0, r * 1.3, plinth, COLOR.pagodaBase, true);
@@ -493,9 +498,16 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
     const ri = r * (1 - (0.38 * i) / tiers);
     const y0 = plinth + i * tierH;
     const eaveY = y0 + tierH * 0.74;
-    addOctFrustum(builder, cx, cy, ri, y0, ri, eaveY, COLOR.pagodaBody, false);
+    addOctFrustum(builder, cx, cy, ri, y0, ri, eaveY, red ? COLOR.pagodaRedBody : COLOR.pagodaBody, false);
     // Flared eave: wide at the bottom, sloping back to the next storey.
     const eaveOut = ri + Math.max(0.5, r * 0.3);
+    if (red && i > 0) {
+      // The timber gallery standing out on the eave below: a white floor edge, then a red railing.
+      const gr = ri + Math.max(0.4, r * 0.22), floor = y0 + 0.05;
+      addOctFrustum(builder, cx, cy, gr, floor - 0.35, gr, floor, COLOR.pagodaBand, false);
+      addOctFrustum(builder, cx, cy, ri, floor, gr, floor, COLOR.pagodaBand, false);
+      addOctFrustum(builder, cx, cy, gr, floor, gr, floor + 1.1, COLOR.pagodaRail, false);
+    }
     addOctFrustum(builder, cx, cy, ri, eaveY, eaveOut, eaveY, COLOR.pagodaEave, false);
     addOctFrustum(builder, cx, cy, eaveOut, eaveY, ri * 0.86, y0 + tierH, COLOR.pagodaEave, i === tiers - 1);
   }

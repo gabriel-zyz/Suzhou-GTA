@@ -7,7 +7,7 @@
 //     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -91,4 +91,7 @@ try {
 } finally {
   chrome.kill();
   await server.close();
+  // The throwaway profile (some 170 MB each run) goes with it, as check.mjs does (ISSUES T16).
+  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
