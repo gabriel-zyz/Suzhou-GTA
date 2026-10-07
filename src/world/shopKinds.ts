@@ -56,7 +56,8 @@ const RULES: [RegExp, ShopKind][] = [
   [/干洗/, 'laundry'],
   [/美甲/, 'nails'],
   [/理发|美发|发廊|发型|造型|长发及腰/, 'salon'],
-  [/足浴|推拿|按摩|足够爽/, 'massage'],
+  // (A tattoo parlour's red couch: the massage room's bed, B45.)
+  [/足浴|推拿|按摩|足够爽|纹身/, 'massage'],
   [/口腔|诊所|牙/, 'clinic'],
   [/地产|律所|婚介|典当/, 'office'],
   [/快递|驿站/, 'parcel'],

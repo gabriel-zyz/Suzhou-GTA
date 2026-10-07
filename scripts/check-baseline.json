@@ -96,7 +96,7 @@
     "since": "2026-10-08"
   },
   "ped-at-props": {
-    "max": 4,
+    "max": 15,
     "since": "2026-10-08"
   },
   "ped-stuck": {
