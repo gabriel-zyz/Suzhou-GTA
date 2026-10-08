@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { BUS_STOP_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
+import { AD_BOXES, paintAd } from './adPaint';
+import { chainLooks } from './billboards';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
 // upturned ridge ends on dark posts, a lattice (花窗) back panel between a
@@ -161,36 +163,31 @@ function routeAtlas(stops: { name: string; routes: string[] }[], anisotropy: num
   };
 }
 
-/** Four light-box adverts side by side (parody brands, as on the shop signs). */
-const ADS: [string, string, string, string][] = [
-  ['啃得鸡', '疯狂星期四 V我50', '#c8102e', '#fff'],
-  ['睡醒咖啡', '生椰拿铁 第二杯半价', '#1d3f8f', '#fff'],
-  ['滑润万家', '润滑你的生活', '#e4572e', '#fff'],
-  ['蜜雪冰橙', '你爱我 我爱你', '#e60012', '#fff'],
-];
-function adTexture(anisotropy: number): THREE.CanvasTexture {
+/**
+ * The light-box adverts (art-style「大屏、海报、灯箱的画面」, ISSUES B49): the chains in town, each
+ * with its own shops' signboard, in an atlas 5 x 2; each shelter shows one.
+ */
+const AD_W = 192, AD_H = 280, AD_COLS = 5, AD_ROWS = Math.ceil(AD_BOXES.length / AD_COLS);
+function adTexture(world: WorldData, anisotropy: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 384;
+  c.width = AD_W * AD_COLS;
+  c.height = AD_H * AD_ROWS;
   const g = c.getContext('2d')!;
-  ADS.forEach(([brand, line, bg, ink], i) => {
-    const x = i * 256;
-    g.fillStyle = bg;
-    g.fillRect(x, 0, 256, 384);
-    g.fillStyle = 'rgba(255,255,255,0.14)';
-    g.beginPath();
-    g.arc(x + 128, 150, 92, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = ink;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = `800 ${brand.length > 3 ? 44 : 52}px ${HEI}`;
-    g.fillText(brand, x + 128, 150);
-    g.font = `600 22px ${HEI}`;
-    g.fillText(line, x + 128, 300, 236);
+  const one = document.createElement('canvas');
+  one.width = AD_W;
+  one.height = AD_H;
+  const og = one.getContext('2d', { willReadFrequently: true })!;
+  const looks = chainLooks(world);
+  AD_BOXES.forEach((ad, i) => {
+    paintAd(og, AD_W, AD_H, ad, 'box', ad.n ? looks.get(ad.n) : undefined);
+    g.drawImage(one, (i % AD_COLS) * AD_W, Math.floor(i / AD_COLS) * AD_H);
   });
   return canvasTexture(c, anisotropy);
 }
+const adRect = (i: number): [number, number, number, number] => {
+  const k = i % AD_BOXES.length, col = k % AD_COLS, row = Math.floor(k / AD_COLS);
+  return [col / AD_COLS, 1 - (row + 1) / AD_ROWS, (col + 1) / AD_COLS, 1 - row / AD_ROWS];
+};
 
 /** Every stop's name, gold on dark lacquer, one row each; a second, smaller line where the stop has one. */
 function nameAtlas(names: { name: string; sub: string }[], anisotropy: number): { texture: THREE.CanvasTexture; rect: (i: number) => [number, number, number, number] } {
@@ -288,7 +285,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     solid.add(box(L - 0.5, 0.35, 0.06), at(0, 0.18, backZ), WHITE);
     boards.add(plane(1.3, 1.9), at(-L / 2 + 1.05, 1.35, backZ + 0.04), undefined, routeBoards.rect(i));
     lattice.add(plane(3.6, 1.9), at(-0.15, 1.35, backZ));
-    ads.add(plane(1.3, 1.9), at(L / 2 - 1.05, 1.35, backZ + 0.04), undefined, [(i % 4) / 4, 0, (i % 4 + 1) / 4, 1]);
+    ads.add(plane(1.3, 1.9), at(L / 2 - 1.05, 1.35, backZ + 0.04), undefined, adRect(i));
     // Stone bench.
     solid.add(box(3.2, 0.08, 0.42), at(-0.15, 0.46, backZ + 0.36), STONE);
     for (const px of [-1.35, 1.05]) solid.add(box(0.12, 0.42, 0.36), at(px, 0.21, backZ + 0.36), STONE);
@@ -306,7 +303,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   add(lattice, new THREE.MeshStandardMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }));
   add(boards, new THREE.MeshStandardMaterial({ map: routeBoards.texture, roughness: 0.6, side: THREE.DoubleSide }), false);
   // Light boxes glow a little.
-  const adMap = adTexture(anisotropy);
+  const adMap = adTexture(world, anisotropy);
   add(ads, new THREE.MeshStandardMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide }), false);
   add(plates, new THREE.MeshStandardMaterial({ map: atlas.texture, roughness: 0.5, side: THREE.DoubleSide }), false);
   console.info(`[busStops] ${count} shelters`);

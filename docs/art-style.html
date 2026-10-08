@@ -100,6 +100,11 @@ figure img { width: 100%; display: block; border-radius: 6px; aspect-ratio: 16 /
 @media (max-width: 760px) { .hero-split { grid-template-columns: 1fr; } }
 .graf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 8px 0 16px; }
 .graf-grid canvas { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--line); }
+.ad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+.ad-grid.tall { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.ad-grid figure { margin: 0; min-width: 0; }
+.ad-grid canvas { width: 100%; height: auto; display: block; border-radius: 4px; border: 1px solid var(--line); background: #111; }
+.ad-grid figcaption { font-size: 12px; line-height: 1.4; color: var(--soft); margin-top: 4px; }
 .atlas { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .atlas canvas { width: 100%; height: auto; display: block; border-radius: 4px; aspect-ratio: 1; }
 .atlas-pair { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; align-items: start; }
@@ -420,12 +425,20 @@ dl.spec dd { margin: 0; }
 <div class="view wide" data-view="ads"><div class="wait">正在亮灯箱…</div></div>
 <div class="bar"><button type="button" data-cam="ads:0" aria-pressed="true">街上</button><button type="button" data-cam="ads:1">路名灯箱</button><button type="button" data-cam="ads:2">LED 大屏</button></div>
 <div class="grid g3">
-  <div class="card"><h3>楼面 LED 大屏</h3><p>商场、大楼正面挂一块十几米宽的屏，黑边框（察院场 2021、凤凰街 2022 年全景）。画面画在贴图上、带一层点阵，自发光；放城市夜景、评弹、园林这些，不放真实品牌。</p></div>
-  <div class="card"><h3>墙面海报</h3><p>楼侧面一大块喷绘海报（察院场 2021 年全景），红底居多。</p></div>
+  <div class="card"><h3>楼面 LED 大屏</h3><p>商场、大楼正面挂一块十几米宽的屏，黑边框（察院场 2021、凤凰街 2022 年全景）。画面画在贴图上、带一层点阵，自发光；放的东西见下面「画面」，几秒换一张。</p></div>
+  <div class="card"><h3>墙面海报</h3><p>楼侧面一大块喷绘海报（察院场 2021 年全景），画连锁店的广告，日晒褪色、有折痕。</p></div>
   <div class="card"><h3>路名灯箱</h3><p>人行道上，深蓝框，顶上一条写路名和拼音，下面两面广告画亮着，和垃圾桶、公交站牌站在一起（十全街 2022 年全景）。</p></div>
   <div class="card"><h3>立式海报灯箱</h3><p>细长的红框灯箱，两条短腿，立在人行道外沿（景德路 2020 年全景）。</p></div>
   <div class="card"><h3>灯杆道旗</h3><p>一根灯杆两面竖条旗，蓝底画小桥流水、写「姑苏」（十全街 2022、观前街 2016 年全景）。不挂国旗（风格要点里定过）。</p></div>
 </div>
+<h3>大屏、海报、灯箱的画面 <span class="badge new">10-08 补</span></h3>
+<p>用户 10-08 定：大屏上一条调侃苏州没机场的倒计时（数字一直在跳，<b>只往上加</b>，游戏里 1 分钟加 1 天），加用户写的「Make Suzhou Great Again!」「上有天堂，下有苏州」；其余全是<b>城里现有的连锁店</b>的广告，店名和招牌直接取店面规范里这家的门头（<code>scripts/lib/shopfronts.mjs</code>），和街上那家店一模一样。广告词自编，好笑为主；不抄真实品牌的口号和吉祥物，苏州老字号只说好话。下面的倒计时在跳，和游戏里一样。</p>
+<p><b>楼面 LED 大屏</b>：13 张，每块屏从不同的一张开始，几秒换一张。</p>
+<div class="ad-grid" data-ads="screen"></div>
+<p><b>墙面海报</b>：「比原版多一点」系列，店名本身就是笑点。</p>
+<div class="ad-grid tall" data-ads="poster"></div>
+<p><b>路名灯箱、公交站、立式海报灯箱</b>：小幅，字多一点。</p>
+<div class="ad-grid tall" data-ads="box"></div>
 
 <h3>垃圾桶和小设施</h3>
 <div class="view" data-view="bits"><div class="wait">正在摆东西…</div></div>
@@ -682,7 +695,7 @@ dl.spec dd { margin: 0; }
 <table>
   <thead><tr><th>样板</th><th>阶段（ROADMAP）</th><th>游戏里现在</th></tr></thead>
   <tbody>
-    <tr><td>老新村、楼面 LED 大屏、墙面海报</td><td class="num">3 建筑和店面</td><td>没有老新村的样子；没有大屏</td></tr>
+    <tr><td>老新村、楼面 LED 大屏、墙面海报</td><td class="num">3 建筑和店面</td><td>已做（B43 老新村，B49 大屏和海报：人民路观前街口、南门两个商圈）</td></tr>
     <tr><td>路灯（宫灯双灯、挑臂挂灯、高杆灯）、红绿灯杆和监控、电线杆和架空线、指路牌、景点牌、圆牌、路名牌、停车诱导屏、路名灯箱、立式灯箱、道旗、垃圾桶、配电柜、消防栓、公共自行车桩、护栏、花箱</td><td class="num">4 街道设施和绿化</td><td>只有人民路方宫灯、普通单臂灯、简单的红绿灯杆、灰护栏、店门口的小灯箱；其余没有</td></tr>
     <tr><td>两厢、SUV、MPV、圆头小电动车、出租车、无人车、面包车、城市配送小货车、观光车、代步车、三轮车、两种电瓶车</td><td class="num">5 活物和物理</td><td>只有一种三厢车、一种电瓶车、公交和共享单车</td></tr>
     <tr><td>路人分类和联动（五类 45 组）</td><td class="num">5 活物和物理</td><td>有大部分人的样子，没有分组联动，没有按地点、时段、季节刷人</td></tr>
@@ -4181,14 +4194,9 @@ function armLamp() {
 // ---------- 公交站（新中式：木柱、小青瓦、花格） ----------
 function adPosterMat() {
   return once('adPoster', () => {
-    const [c, g] = cv(128, 224), r = rng(301);
-    vgrad(g, 0, 0, 128, 224, [[0, '#2f5d73'], [1, '#183444']]);
-    g.fillStyle = '#e9d9b0'; g.beginPath(); g.arc(64, 84, 34, 0, TAU); g.fill();
-    g.fillStyle = '#9b2c2c'; g.fillRect(36, 120, 56, 40);
-    fitText(g, '苏州评弹', 64, 178, 110, 26, { color: '#f4ecd8', font: SERIF });
-    fitText(g, '周末书场 · 每晚七点', 64, 202, 110, 14, { color: '#cfd8dc', weight: 'normal' });
-    grain(g, 128, 224, r, 6);
-    return new THREE.MeshLambertMaterial({ map: tex(c, { wrap: false, name: '公交站灯箱广告', note: '128×224 · 不放真实品牌' }), emissive: new THREE.Color('#3a3a3a'), emissiveMap: null });
+    const [c, g] = cv(128, 224);
+    paintAd(g, 128, 224, AD_BOXES[0], 'box');
+    return new THREE.MeshLambertMaterial({ map: tex(c, { wrap: false, name: '公交站灯箱广告', note: '128×224 · 城里连锁店的广告，店名和门头一致' }), emissive: new THREE.Color('#3a3a3a') });
   });
 }
 function latticeMat() {
@@ -5888,27 +5896,19 @@ function parkingGuide() {
 /** 楼面 LED 大屏的画面：夜景里的北寺塔和一行字，画在贴图上，材质自发光（察院场 2021 年全景）。 */
 function ledScreenMat() {
   return once('ledScreen', () => {
-    const W = 512, H = 288, [c, g] = cv(W, H), r = rng(161);
-    vgrad(g, 0, 0, W, H, [[0, '#0e1b3a'], [0.6, '#27306a'], [1, '#5b3a78']]);
-    for (let i = 0; i < 40; i++) { const x = r() * W, w = 10 + r() * 30, h = 30 + r() * 110; g.fillStyle = 'rgba(10,12,30,0.85)'; g.fillRect(x, H - h, w, h); for (let k = 0; k < 12; k++) { g.fillStyle = rgba(['#ffd77a', '#9fd7ff', '#ffffff'][(r() * 3) | 0], 0.7); g.fillRect(x + 2 + r() * (w - 4), H - h + 4 + r() * (h - 8), 2, 2); } }
-    // 北寺塔的剪影
-    g.fillStyle = '#0a0c1e'; for (let k = 0; k < 9; k++) { const w = 46 - k * 4, y = 250 - k * 22; g.fillRect(380 - w / 2, y - 16, w, 16); g.fillRect(380 - w / 2 - 8, y - 18, w + 16, 4); } g.fillRect(377, 40, 6, 30);
-    fitText(g, '姑苏夜色', 170, 90, 260, 70, { color: '#ffe9a8', font: SERIF });
-    fitText(g, '平江 · 观前 · 山塘', 170, 150, 220, 26, { color: '#d6e6ff', weight: 'normal' });
-    // LED 的点阵：每 3 像素一条暗缝
-    g.fillStyle = 'rgba(0,0,0,0.22)'; for (let x = 0; x < W; x += 3) g.fillRect(x, 0, 1, H); for (let y = 0; y < H; y += 3) g.fillRect(0, y, W, 1);
-    return lam(tex(c, { wrap: false, name: '楼面 LED 大屏', note: '512×288 · 画面和点阵画在贴图上，自发光' }), { color: '#000000', emissive: '#ffffff', key: 'ledScreenM' });
+    const W = 512, H = 288, [c, g] = cv(W, H);
+    paintAd(g, W, H, AD_SCREENS[0], 'screen', AD_DAYS0);
+    const t = tex(c, { wrap: false, name: '楼面 LED 大屏', note: '512×288 · 画面和点阵画在贴图上，自发光；13 张轮流放' });
+    const m = lam(t, { color: '#000000', emissive: '#ffffff', key: 'ledScreenM' });
+    m.userData.show = (ad, days) => { paintAd(g, W, H, ad, 'screen', days); t.needsUpdate = true; };
+    return m;
   });
 }
+/** 墙面海报：「比原版多一点」系列的第一张。 */
 function posterBoardMat() {
   return once('posterBoard', () => {
-    const [c, g] = cv(160, 256), r = rng(163);
-    vgrad(g, 0, 0, 160, 256, [[0, '#c8302c'], [1, '#8e1b1f']]);
-    g.fillStyle = 'rgba(255,240,220,0.9)'; for (let k = 0; k < 6; k++) { const x = 20 + k * 22, h = 40 + (k % 3) * 30; g.fillRect(x, 180 - h, 16, h); }
-    fitText(g, '苏州评弹', 80, 48, 130, 40, { color: '#fff1d6', font: SERIF });
-    fitText(g, '艺术节', 80, 90, 90, 30, { color: '#fff1d6', font: SERIF });
-    fitText(g, '十月 · 光裕书厅', 80, 220, 130, 18, { color: '#ffe0b0', weight: 'normal' });
-    grain(g, 160, 256, r, 6);
+    const [c, g] = cv(160, 256);
+    paintAd(g, 160, 256, AD_POSTERS[0], 'poster');
     return lam(tex(c, { wrap: false }), { key: 'posterBoardM' });
   });
 }
@@ -5926,7 +5926,7 @@ function roadNameLightbox(name = '十全街', py = 'SHIQUAN ST.') {
 /** 人行道上的立式海报灯箱（景德路 2020 年全景）：红框，两条短腿。 */
 function posterLightbox() {
   const grp = new THREE.Group(), frame = flatMat('#9e2a26');
-  const lit = once('posterLit', () => { const m = posterBoardMat().clone(); m.emissive = new THREE.Color('#ffffff'); m.emissiveMap = m.map; m.color = new THREE.Color('#000000'); return m; });
+  const lit = once('posterLit', () => { const [c, g] = cv(160, 256); paintAd(g, 160, 256, AD_BOXES[5], 'box'); return lam(tex(c, { wrap: false }), { color: '#000000', emissive: '#ffffff' }); });
   const P = [0, 0, 160, 256];
   grp.add(mesh(box(1.05, 1.7, 0.18, { faces: [null, null, null, null, P, P], atlas: [160, 256] }), [frame, frame, frame, frame, lit, lit], 0, 1.2, 0));
   for (const s of [-1, 1]) grp.add(mesh(box(0.06, 0.36, 0.06), frame, s * 0.4, 0.18, 0));
@@ -6262,6 +6262,12 @@ function sceneAds() {
   ]);
   const S = [0, 0, 512, 288], dark = flatMat('#26282b');
   scene.add(mesh(box(13, 7.3, 0.45, { faces: [null, null, null, null, S, null], atlas: [512, 288] }), [dark, dark, dark, dark, ledScreenMat(), dark], 8.75, 14.2, 0, { ry: -Math.PI / 2 }));
+  // 大屏几秒换一张；倒计时那张数字一秒加一天（游戏里 1 分钟）
+  const led = ledScreenMat(); let shown = '';
+  scene.userData.tick.push((t) => {
+    const i = Math.floor(t / 4) % AD_SCREENS.length, key = i ? String(i) : '0:' + Math.floor(t);
+    if (key !== shown) { shown = key; led.userData.show(AD_SCREENS[i], AD_DAYS0 + Math.floor(t)); }
+  });
   rowOfBuildings(scene, -1, -9, 14, [
     { w: 18, d: 12, h: 16, seed: 303, front: paintModern({ w: 18, h: 16, floors: 4, wall: '#e2ded4', seed: 303, shops: [{ text: '阿福面馆', bg: '#a8322c', fg: '#fff' }, { text: '吴侬眼镜', bg: '#1d4f8f', fg: '#fff' }] }), side: paintSide({ w: 12, h: 16, wall: '#e2ded4', seed: 303 }), wall: '#e2ded4' },
   ]);
@@ -9228,7 +9234,441 @@ async function start() {
   fillSwatches();
   document.documentElement.dataset.built = '1';
 }
+// ===================================================================
+// 楼面大屏、墙面海报、灯箱的画面（10-08 补）：用户定的三条，其余是城里连锁店的广告。
+// 店名和招牌从 chaindata 取（和街上那家店的门头一样），广告词是 10-08 用户定的。
+// ===================================================================
+const AD_DAYS0 = 893621;
+const AD_SCREENS = [
+  { art: 'airport' },
+  { art: 'msga' },
+  { art: 'heaven' },
+  { n: '睡醒咖啡', head: '睡醒了吗？\n没睡醒，就再来一杯。', icon: 'cup' },
+  { n: '裤迪咖啡', head: '9.9 一杯', sub: '比隔壁睡醒的便宜', icon: 'cup' },
+  { n: '猩巴克咖啡', head: '一杯坐一下午', sub: '插座随便用', icon: 'cup' },
+  { n: '啃得鸡', head: '疯狂星期八', sub: '一周多出来一天，专门吃鸡', icon: 'drum' },
+  { n: '麦当捞', head: '24 小时营业', sub: '苏州人的深夜食堂', icon: 'burger' },
+  { n: '湖底捞', head: '过生日来', sub: '服务员给你唱歌，全店一起看', icon: 'pot' },
+  { n: '蜜雪冰橙', head: '柠檬水 4 块', sub: '苏州最便宜的避暑胜地', icon: 'lemon' },
+  { n: '平果旗舰店', head: '新机发布', sub: '跟去年差不多，就是贵一点', icon: 'phone' },
+  { n: '周大幅珠宝', head: '金价又涨了', sub: '早买早心疼', icon: 'ring' },
+  { n: '连家地产', head: '古城学区房', sub: '一平米够买一辆小电驴，再加一辆', icon: 'house' },
+];
+const AD_POSTERS = [
+  { n: '八匹狼', head: '比隔壁多一匹', icon: 'wolves' },
+  { n: '362°', head: '比别人多一度', icon: 'angle' },
+  { n: '四只松鼠', head: '多一只，多一份', icon: 'squirrels' },
+  { n: '86度C', head: '再热一度，刚刚好', icon: 'thermo' },
+  { n: '8-12便利店', head: '营业时间 8 点到 12 点', sub: '哪个 12 点自己猜', icon: 'clock' },
+];
+const AD_BOXES = [
+  { n: '全家桶便利', head: '关东煮第二串半价', sub: '第三串请自觉', icon: 'oden' },
+  { n: '小鸟驿站', head: '您的快递已到', sub: '取件码 3-2-8817，请排队', icon: 'parcel' },
+  { n: '瞬丰速运', head: '瞬间送达', sub: '（以实际到达时间为准）', icon: 'snail' },
+  { n: '老百姓大要房', head: '本店不卖房', sub: '卖药', icon: 'pill' },
+  { n: '宝屿眼镜', head: '看清楚苏州', sub: '从配一副眼镜开始', icon: 'glasses' },
+  { n: '米香村', head: '鲜肉月饼', sub: '排队 40 分钟，咬一口就值了', icon: 'mooncake' },
+  { n: '黄天圆糕团', head: '青团上市', sub: '绿得刚刚好', icon: 'qingtuan' },
+  { n: '哈根大师', head: '一个球的价钱', sub: '够吃一碗头汤面', icon: 'scoop' },
+  { n: '找钱银行', head: '缺钱？', sub: '来找钱', icon: 'coins' },
+  { n: '7日酒店', head: '住满 7 日', sub: '送第 8 日', icon: 'bed' },
+];
+const AD_ART_LABEL = { airport: '苏州机场快要来啦！倒计时 893621 天（只往上加）', msga: 'Make Suzhou Great Again!', heaven: '上有天堂，下有苏州' };
+const AD_OUT = '#2a211a';
+
+const adBg = (d) => (d.bg?.[0] === '#' ? d.bg : d.bg === 'lacquer' ? '#1a1511' : d.bg === 'wood' ? '#a87a45' : '#efe9dc');
+/** t > 0 往白里调，t < 0 往黑里调。 */
+const adMix = (hex, t) => `rgb(${rgbOf(hex).map((v) => Math.round(t >= 0 ? v + (255 - v) * t : v * (1 + t)))})`;
+function adText(g, str, x, y, maxW, size, { font = FONT, weight = '800', color = '#fff', align = 'left', edge } = {}) {
+  g.font = `${weight} ${size}px ${font}`;
+  const w = g.measureText(str).width;
+  if (w > maxW) { size *= maxW / w; g.font = `${weight} ${size}px ${font}`; }
+  g.textAlign = align; g.textBaseline = 'middle';
+  if (edge) { g.strokeStyle = edge; g.lineWidth = size * 0.14; g.lineJoin = 'round'; g.strokeText(str, x, y); }
+  g.fillStyle = color; g.fillText(str, x, y);
+}
+function adCirc(g, x, y, rad, c) { g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fillStyle = c; g.fill(); }
+function adRect(g, x, y, w, h, rad, c) { g.beginPath(); g.roundRect(x, y, w, h, rad); g.fillStyle = c; g.fill(); }
+function adLine(g, c, w) { g.strokeStyle = c; g.lineWidth = w; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
+function adPoly(g, pts, c) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fillStyle = c; g.fill(); }
+function adStar(g, x, y, R, c) { const p = []; for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, q = k % 2 ? R * 0.42 : R; p.push([x + Math.cos(a) * q, y + Math.sin(a) * q]); } adPoly(g, p, c); }
+/** 一个小标签：圆角底、白字。 */
+function adTag(g, str, x, y, size, bg = '#d8302a', fg = '#fff') {
+  g.font = `800 ${size}px ${FONT}`; const w = g.measureText(str).width + size * 0.7;
+  adRect(g, x - w / 2, y - size * 0.7, w, size * 1.4, size * 0.4, bg); adText(g, str, x, y + size * 0.05, w, size, { color: fg, align: 'center' });
+}
+
+/** 广告上的画：(cx, cy) 为中心，大约画在 ±s 里。 */
+function adIcon(g, kind, cx, cy, s, c, r) {
+  const O = AD_OUT, lw = Math.max(1, s * 0.035);
+  switch (kind) {
+    case 'cup': { // 外带杯：杯盖、杯套、热气
+      adPoly(g, [[cx - s * 0.38, cy - s * 0.45], [cx + s * 0.38, cy - s * 0.45], [cx + s * 0.28, cy + s * 0.78], [cx - s * 0.28, cy + s * 0.78]], '#f4f1ea'); adLine(g, O, lw);
+      adPoly(g, [[cx - s * 0.355, cy - s * 0.12], [cx + s * 0.355, cy - s * 0.12], [cx + s * 0.315, cy + s * 0.4], [cx - s * 0.315, cy + s * 0.4]], adMix(c.bg, -0.1)); adLine(g, O, lw);
+      if (c.d.logo) cfLogo(g, c.d.logo, cx, cy + s * 0.14, s * 0.16, c.bg);
+      adRect(g, cx - s * 0.46, cy - s * 0.62, s * 0.92, s * 0.18, s * 0.06, '#e6e0d4'); adLine(g, O, lw);
+      for (const k of [-1, 0, 1]) { const x = cx + k * s * 0.22; g.beginPath(); g.moveTo(x, cy - s * 0.72); g.bezierCurveTo(x - s * 0.14, cy - s * 0.84, x + s * 0.14, cy - s * 0.94, x, cy - s * 1.06); adLine(g, c.steam, lw * 1.6); }
+      break;
+    }
+    case 'drum': { // 鸡腿
+      g.translate(cx, cy); g.rotate(-0.6);
+      adRect(g, s * 0.2, -s * 0.1, s * 0.65, s * 0.2, s * 0.1, '#f3ead8');
+      adCirc(g, s * 0.86, -s * 0.12, s * 0.14, '#f3ead8'); adCirc(g, s * 0.86, s * 0.12, s * 0.14, '#f3ead8');
+      g.beginPath(); g.ellipse(-s * 0.15, 0, s * 0.58, s * 0.44, 0, 0, TAU); g.fillStyle = '#d38a34'; g.fill(); adLine(g, O, lw);
+      for (let k = 0; k < 40; k++) { const a = r() * TAU, q = Math.sqrt(r()) * 0.88; adCirc(g, -s * 0.15 + Math.cos(a) * s * 0.55 * q, Math.sin(a) * s * 0.41 * q, s * (0.025 + r() * 0.04), r() < 0.5 ? '#a85e1c' : '#ecb15a'); }
+      break;
+    }
+    case 'burger': {
+      const w = s * 0.88;
+      adRect(g, cx - w, cy + s * 0.3, 2 * w, s * 0.3, s * 0.14, '#d99a48'); adLine(g, O, lw);
+      adRect(g, cx - w * 1.03, cy + s * 0.1, 2.06 * w, s * 0.22, s * 0.1, '#5a3420');
+      adPoly(g, [[cx - w * 0.9, cy + s * 0.08], [cx + w * 0.95, cy + s * 0.08], [cx + w * 0.25, cy + s * 0.3]], '#f2c230');
+      for (let k = 0; k <= 9; k++) adCirc(g, cx - w * 1.02 + (k * 2.04 * w) / 9, cy + s * 0.06, s * 0.1, '#5aa13a');
+      g.beginPath(); g.moveTo(cx - w, cy + s * 0.04); g.quadraticCurveTo(cx - w, cy - s * 0.72, cx, cy - s * 0.72); g.quadraticCurveTo(cx + w, cy - s * 0.72, cx + w, cy + s * 0.04); g.closePath(); g.fillStyle = '#e0a04e'; g.fill(); adLine(g, O, lw);
+      for (let k = 0; k < 14; k++) { g.beginPath(); g.ellipse(cx + (r() - 0.5) * w * 1.4, cy - s * (0.15 + r() * 0.42), s * 0.045, s * 0.025, r(), 0, TAU); g.fillStyle = '#fbefd2'; g.fill(); }
+      break;
+    }
+    case 'pot': { // 鸳鸯锅，旁边一块插蜡烛的蛋糕
+      const y = cy + s * 0.05;
+      adCirc(g, cx, y, s * 0.82, '#3b3b3b'); adCirc(g, cx, y, s * 0.7, '#c8301e');
+      g.beginPath(); g.moveTo(cx, y - s * 0.7); g.arc(cx, y, s * 0.7, -Math.PI / 2, Math.PI / 2); g.closePath(); g.fillStyle = '#e9c35a'; g.fill();
+      g.beginPath(); g.moveTo(cx, y - s * 0.7); g.lineTo(cx, y + s * 0.7); adLine(g, '#cfd3d6', lw * 1.6);
+      for (let k = 0; k < 16; k++) adCirc(g, cx - s * (0.1 + r() * 0.5), y + (r() - 0.5) * s * 0.9, s * 0.04, '#7a1208');
+      for (let k = 0; k < 6; k++) adCirc(g, cx + s * (0.15 + r() * 0.45), y + (r() - 0.5) * s * 0.8, s * 0.05, '#7aa84a');
+      adRect(g, cx - s * 1.0, cy + s * 0.5, s * 0.5, s * 0.36, s * 0.04, '#f6d9e4'); adLine(g, O, lw);
+      adRect(g, cx - s * 1.0, cy + s * 0.5, s * 0.5, s * 0.1, s * 0.04, '#fff');
+      adRect(g, cx - s * 0.77, cy + s * 0.3, s * 0.05, s * 0.2, 1, '#4aa3df'); adCirc(g, cx - s * 0.745, cy + s * 0.26, s * 0.05, '#ffb02e');
+      break;
+    }
+    case 'lemon': { // 柠檬水
+      adPoly(g, [[cx - s * 0.42, cy - s * 0.55], [cx + s * 0.42, cy - s * 0.55], [cx + s * 0.32, cy + s * 0.85], [cx - s * 0.32, cy + s * 0.85]], 'rgba(255,255,255,0.88)'); adLine(g, O, lw);
+      adPoly(g, [[cx - s * 0.4, cy - s * 0.3], [cx + s * 0.4, cy - s * 0.3], [cx + s * 0.32, cy + s * 0.82], [cx - s * 0.32, cy + s * 0.82]], '#f4d23c');
+      for (const [x, y] of [[-0.15, 0.0], [0.17, 0.25], [-0.1, 0.5]]) { adCirc(g, cx + x * s, cy + y * s, s * 0.15, '#e3b812'); adCirc(g, cx + x * s, cy + y * s, s * 0.12, '#fff3a0'); }
+      g.beginPath(); g.moveTo(cx + s * 0.1, cy - s * 0.4); g.lineTo(cx + s * 0.3, cy - s * 1.0); adLine(g, '#e4002b', lw * 3);
+      g.beginPath(); g.ellipse(cx, cy - s * 0.55, s * 0.44, s * 0.1, 0, Math.PI, TAU); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fill(); adLine(g, O, lw);
+      break;
+    }
+    case 'phone': { // 去年、今年两台，长得一样
+      for (const [k, lab, price] of [[-1, '去年', '¥5999'], [1, '今年', '¥6999']]) {
+        const x = cx + k * s * 0.45;
+        adRect(g, x - s * 0.3, cy - s * 0.66, s * 0.6, s * 1.12, s * 0.1, '#26282b');
+        const gr = g.createLinearGradient(0, cy - s * 0.6, 0, cy + s * 0.4); gr.addColorStop(0, '#4b7bd8'); gr.addColorStop(1, '#a35bc9');
+        adRect(g, x - s * 0.26, cy - s * 0.6, s * 0.52, s * 1.0, s * 0.07, gr);
+        adRect(g, x - s * 0.08, cy - s * 0.58, s * 0.16, s * 0.05, s * 0.025, '#26282b');
+        adText(g, lab, x, cy + s * 0.62, s * 0.6, s * 0.17, { color: c.ink, align: 'center' });
+        adText(g, price, x, cy + s * 0.84, s * 0.7, s * 0.15, { color: c.ink, align: 'center', weight: '600' });
+      }
+      adTag(g, '+¥1000', cx + s * 0.6, cy - s * 0.8, s * 0.16);
+      break;
+    }
+    case 'ring': { // 金价往上的折线，前面一枚金戒指
+      const pts = [[-0.95, 0.55], [-0.6, 0.3], [-0.35, 0.42], [0, -0.05], [0.3, 0.05], [0.8, -0.7]];
+      g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(cx + x * s, cy + y * s) : g.moveTo(cx + x * s, cy + y * s))); adLine(g, '#d8302a', lw * 3);
+      adPoly(g, [[cx + s * 0.95, cy - s * 0.9], [cx + s * 0.62, cy - s * 0.82], [cx + s * 0.88, cy - s * 0.55]], '#d8302a');
+      const gr = g.createLinearGradient(cx - s * 0.4, 0, cx + s * 0.4, 0); gr.addColorStop(0, '#b8892f'); gr.addColorStop(0.5, '#f6df98'); gr.addColorStop(1, '#a67a26');
+      g.beginPath(); g.ellipse(cx - s * 0.1, cy + s * 0.38, s * 0.4, s * 0.4, 0, 0, TAU); adLine(g, gr, s * 0.13);
+      adPoly(g, [[cx - s * 0.3, cy - s * 0.12], [cx + s * 0.1, cy - s * 0.12], [cx + s * 0.18, cy - s * 0.02], [cx - s * 0.1, cy + s * 0.12], [cx - s * 0.38, cy - s * 0.02]], '#dff3ff'); adLine(g, '#6d8ea8', lw);
+      break;
+    }
+    case 'house': { // 学区房，旁边两辆小电驴
+      const x0 = cx - s * 0.95, y0 = cy - s * 0.05;
+      adRect(g, x0, y0, s * 0.85, s * 0.75, 0, '#ece6d8'); adLine(g, O, lw);
+      adPoly(g, [[x0 - s * 0.1, y0 + s * 0.02], [x0 + s * 0.425, y0 - s * 0.45], [x0 + s * 0.95, y0 + s * 0.02]], '#4a4d52');
+      adRect(g, x0 + s * 0.32, y0 + s * 0.35, s * 0.22, s * 0.4, 0, '#6a4a32');
+      adRect(g, x0 + s * 0.24, y0 + s * 0.08, s * 0.38, s * 0.18, s * 0.03, '#1d4f8f'); adText(g, '学区', x0 + s * 0.43, y0 + s * 0.17, s * 0.34, s * 0.13, { align: 'center' });
+      for (const [x, y] of [[0.48, 0.25], [0.55, 0.62]]) {
+        const bx = cx + x * s, by = cy + y * s;
+        adCirc(g, bx - s * 0.2, by, s * 0.1, '#222'); adCirc(g, bx + s * 0.2, by, s * 0.1, '#222');
+        adPoly(g, [[bx - s * 0.22, by - s * 0.05], [bx + s * 0.1, by - s * 0.05], [bx + s * 0.18, by - s * 0.3], [bx + s * 0.25, by - s * 0.3], [bx + s * 0.25, by - s * 0.05], [bx - s * 0.05, by + s * 0.03], [bx - s * 0.28, by + s * 0.0]], '#3a7bd5');
+        adRect(g, bx - s * 0.25, by - s * 0.14, s * 0.24, s * 0.06, s * 0.03, '#222');
+      }
+      break;
+    }
+    case 'wolves': { // 八只狼头，最后一只是多出来的
+      const u = s * 0.2;
+      for (let i = 0; i < 8; i++) {
+        const x = cx + ((i % 4) - 1.5) * s * 0.5, y = cy + (Math.floor(i / 4) - 0.5) * s * 0.85, col = i === 7 ? c.acc : '#7c7f86';
+        adPoly(g, [[x - u, y - u * 0.5], [x - u * 0.7, y - u * 1.3], [x - u * 0.25, y - u * 0.7], [x + u * 0.25, y - u * 0.7], [x + u * 0.7, y - u * 1.3], [x + u, y - u * 0.5], [x + u * 0.6, y + u * 0.4], [x, y + u], [x - u * 0.6, y + u * 0.4]], col); adLine(g, O, lw * 0.8);
+        adPoly(g, [[x - u * 0.35, y + u * 0.2], [x + u * 0.35, y + u * 0.2], [x, y + u * 0.95]], '#e6e2d8');
+        adCirc(g, x - u * 0.38, y - u * 0.15, u * 0.11, '#f5d24a'); adCirc(g, x + u * 0.38, y - u * 0.15, u * 0.11, '#f5d24a'); adCirc(g, x, y + u * 0.78, u * 0.13, '#1a1a1a');
+      }
+      adTag(g, '+1', cx + s * 0.86, cy + s * 0.05, s * 0.2);
+      break;
+    }
+    case 'angle': { // 量角器转了一圈多一度
+      g.beginPath(); g.arc(cx, cy, s * 0.8, 0, TAU); g.fillStyle = 'rgba(255,255,255,0.85)'; g.fill(); adLine(g, O, lw);
+      for (let k = 0; k < 36; k++) { const a = (k / 36) * TAU, q = k % 9 ? 0.9 : 0.82; g.beginPath(); g.moveTo(cx + Math.cos(a) * s * 0.8, cy + Math.sin(a) * s * 0.8); g.lineTo(cx + Math.cos(a) * s * 0.8 * q, cy + Math.sin(a) * s * 0.8 * q); adLine(g, O, lw * 0.6); }
+      const a0 = -Math.PI / 2, a1 = a0 + TAU * (362 / 360);
+      g.beginPath(); for (let k = 0; k <= 80; k++) { const t = k / 80, a = a0 + (a1 - a0) * t, q = s * (0.45 + 0.13 * t); k ? g.lineTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q) : g.moveTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q); } adLine(g, '#d8302a', lw * 2.2);
+      const q = s * 0.58, ex = cx + Math.cos(a1) * q, ey = cy + Math.sin(a1) * q;
+      adPoly(g, [[ex + s * 0.12, ey], [ex - s * 0.04, ey - s * 0.1], [ex - s * 0.04, ey + s * 0.1]], '#d8302a');
+      adText(g, '362°', cx, cy + s * 0.05, s * 0.6, s * 0.3, { color: O, align: 'center' });
+      adTag(g, '+1°', cx + s * 0.62, cy - s * 0.78, s * 0.2);
+      break;
+    }
+    case 'squirrels': {
+      const one = (x, y, u) => {
+        g.beginPath(); g.moveTo(x + u * 0.3, y + u * 0.45); g.bezierCurveTo(x + u * 1.25, y + u * 0.3, x + u * 1.15, y - u * 0.95, x + u * 0.45, y - u * 0.75); adLine(g, '#8f5222', u * 0.42);
+        g.beginPath(); g.ellipse(x, y + u * 0.15, u * 0.38, u * 0.5, 0, 0, TAU); g.fillStyle = '#b06a2e'; g.fill();
+        g.beginPath(); g.ellipse(x - u * 0.08, y + u * 0.25, u * 0.2, u * 0.32, 0, 0, TAU); g.fillStyle = '#f1d9b0'; g.fill();
+        adCirc(g, x - u * 0.12, y - u * 0.42, u * 0.28, '#b06a2e'); adPoly(g, [[x - u * 0.05, y - u * 0.62], [x + u * 0.05, y - u * 0.92], [x + u * 0.12, y - u * 0.58]], '#b06a2e');
+        adCirc(g, x - u * 0.22, y - u * 0.45, u * 0.05, '#1a1a1a'); adCirc(g, x - u * 0.3, y + u * 0.05, u * 0.13, '#7a4a1e');
+      };
+      const u = s * 0.42;
+      [[-0.5, -0.45], [0.35, -0.45], [-0.5, 0.5], [0.35, 0.5]].forEach(([x, y]) => one(cx + x * s, cy + y * s, u));
+      adTag(g, '+1', cx + s * 0.8, cy + s * 0.05, s * 0.2);
+      break;
+    }
+    case 'thermo': { // 温度计停在 86，旁边一块蛋糕
+      const x = cx - s * 0.45;
+      adRect(g, x - s * 0.12, cy - s * 0.9, s * 0.24, s * 1.4, s * 0.12, '#f4f1ea'); adLine(g, O, lw);
+      adCirc(g, x, cy + s * 0.6, s * 0.22, '#d8302a'); adRect(g, x - s * 0.06, cy - s * 0.55, s * 0.12, s * 1.15, s * 0.06, '#d8302a');
+      for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(x + s * 0.12, cy - s * 0.75 + k * s * 0.22); g.lineTo(x + s * 0.22, cy - s * 0.75 + k * s * 0.22); adLine(g, O, lw * 0.7); }
+      adTag(g, '86°C', x + s * 0.5, cy - s * 0.55, s * 0.18);
+      adPoly(g, [[cx + s * 0.05, cy + s * 0.75], [cx + s * 0.95, cy + s * 0.75], [cx + s * 0.95, cy + s * 0.15], [cx + s * 0.05, cy + s * 0.5]], '#f3d9a4');
+      adPoly(g, [[cx + s * 0.05, cy + s * 0.5], [cx + s * 0.95, cy + s * 0.15], [cx + s * 0.95, cy + s * 0.05], [cx + s * 0.05, cy + s * 0.4]], '#fff');
+      g.beginPath(); g.moveTo(cx + s * 0.05, cy + s * 0.75); g.lineTo(cx + s * 0.95, cy + s * 0.75); g.lineTo(cx + s * 0.95, cy + s * 0.05); g.lineTo(cx + s * 0.05, cy + s * 0.4); g.closePath(); adLine(g, O, lw);
+      adCirc(g, cx + s * 0.7, cy + s * 0.03, s * 0.1, '#d8302a');
+      break;
+    }
+    case 'clock': { // 指针都在 12，看不出白天还是半夜
+      adCirc(g, cx, cy, s * 0.82, '#1f1d1a'); adCirc(g, cx, cy, s * 0.72, '#f6f3ec');
+      for (let k = 0; k < 12; k++) { const a = (k / 12) * TAU; adCirc(g, cx + Math.cos(a) * s * 0.62, cy + Math.sin(a) * s * 0.62, s * 0.025, '#1f1d1a'); }
+      adText(g, '12', cx, cy - s * 0.48, s * 0.4, s * 0.24, { color: '#d8302a', align: 'center' });
+      const a8 = (8 / 12) * TAU - Math.PI / 2;
+      adText(g, '8', cx + Math.cos(a8) * s * 0.48, cy + Math.sin(a8) * s * 0.48, s * 0.3, s * 0.24, { color: '#d8302a', align: 'center' });
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx, cy - s * 0.32); adLine(g, '#1f1d1a', lw * 3);
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + s * 0.02, cy - s * 0.52); adLine(g, '#1f1d1a', lw * 1.8);
+      adCirc(g, cx, cy, s * 0.05, '#1f1d1a');
+      adText(g, '？', cx + s * 0.85, cy - s * 0.65, s * 0.5, s * 0.45, { color: c.acc, align: 'center' });
+      break;
+    }
+    case 'oden': { // 纸杯关东煮，三串：原价、半价、自觉
+      [[-0.32, '原价', -0.12], [0, '半价', 0], [0.32, '自觉', 0.12]].forEach(([x, lab, tilt], i) => {
+        const bx = cx + x * s, top = cy - s * 0.95;
+        g.beginPath(); g.moveTo(bx, cy + s * 0.2); g.lineTo(bx + tilt * s, top); adLine(g, '#d9b98a', lw * 1.4);
+        const at = (t) => [bx + tilt * s * t, cy + s * 0.2 - (cy + s * 0.2 - top) * t];
+        const [ax, ay] = at(0.55), [bx2, by2] = at(0.8);
+        if (i === 0) { adPoly(g, [[ax - s * 0.13, ay + s * 0.1], [ax + s * 0.13, ay + s * 0.1], [ax, ay - s * 0.14]], '#7d7a72'); adCirc(g, bx2, by2, s * 0.1, '#e8dcc0'); }
+        if (i === 1) { adRect(g, ax - s * 0.11, ay - s * 0.11, s * 0.22, s * 0.22, s * 0.03, '#e9c27a'); adCirc(g, bx2, by2, s * 0.1, '#e8dcc0'); }
+        if (i === 2) { adCirc(g, ax, ay, s * 0.1, '#e8dcc0'); adCirc(g, bx2, by2, s * 0.1, '#e8dcc0'); }
+        adTag(g, lab, bx + tilt * s, top - s * 0.1, s * 0.13, i === 2 ? '#d8302a' : '#1f1d1a');
+      });
+      adPoly(g, [[cx - s * 0.6, cy + s * 0.05], [cx + s * 0.6, cy + s * 0.05], [cx + s * 0.45, cy + s * 0.85], [cx - s * 0.45, cy + s * 0.85]], '#f4f1ea'); adLine(g, O, lw);
+      g.beginPath(); g.ellipse(cx, cy + s * 0.05, s * 0.6, s * 0.09, 0, 0, TAU); g.fillStyle = '#b78a4a'; g.fill(); adLine(g, O, lw);
+      adRect(g, cx - s * 0.52, cy + s * 0.35, s * 1.04, s * 0.14, 0, c.acc);
+      break;
+    }
+    case 'parcel': { // 快递箱，贴着取件码
+      adPoly(g, [[cx - s * 0.75, cy - s * 0.25], [cx + s * 0.35, cy - s * 0.25], [cx + s * 0.35, cy + s * 0.75], [cx - s * 0.75, cy + s * 0.75]], '#c99a5e');
+      adPoly(g, [[cx - s * 0.75, cy - s * 0.25], [cx - s * 0.4, cy - s * 0.6], [cx + s * 0.7, cy - s * 0.6], [cx + s * 0.35, cy - s * 0.25]], '#ddb27a');
+      adPoly(g, [[cx + s * 0.35, cy - s * 0.25], [cx + s * 0.7, cy - s * 0.6], [cx + s * 0.7, cy + s * 0.4], [cx + s * 0.35, cy + s * 0.75]], '#a97d45');
+      adPoly(g, [[cx - s * 0.6, cy - s * 0.25], [cx - s * 0.25, cy - s * 0.6], [cx - s * 0.05, cy - s * 0.6], [cx - s * 0.4, cy - s * 0.25]], '#e8d9a8');
+      adRect(g, cx - s * 0.62, cy + s * 0.05, s * 0.84, s * 0.42, s * 0.03, '#fff'); adLine(g, O, lw * 0.6);
+      adText(g, '3-2-8817', cx - s * 0.2, cy + s * 0.26, s * 0.76, s * 0.2, { color: '#1f1d1a', align: 'center' });
+      break;
+    }
+    case 'snail': { // 蜗牛驮着快递，后面画几道速度线
+      for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(cx - s * 1.0, cy + s * (0.1 + k * 0.2)); g.lineTo(cx - s * 0.6, cy + s * (0.1 + k * 0.2)); adLine(g, c.steam, lw * 1.4); }
+      g.beginPath(); g.moveTo(cx - s * 0.55, cy + s * 0.72); g.quadraticCurveTo(cx + s * 0.3, cy + s * 0.78, cx + s * 0.7, cy + s * 0.6); g.lineTo(cx + s * 0.8, cy + s * 0.15); g.quadraticCurveTo(cx + s * 0.62, cy + s * 0.05, cx + s * 0.5, cy + s * 0.5); g.lineTo(cx - s * 0.5, cy + s * 0.55); g.closePath(); g.fillStyle = '#c9b48a'; g.fill(); adLine(g, O, lw);
+      for (const dx of [0.68, 0.82]) { g.beginPath(); g.moveTo(cx + s * 0.72, cy + s * 0.15); g.lineTo(cx + s * dx, cy - s * 0.12); adLine(g, O, lw); adCirc(g, cx + s * dx, cy - s * 0.12, s * 0.04, O); }
+      adCirc(g, cx, cy + s * 0.3, s * 0.38, '#9a6a3a'); g.beginPath(); for (let k = 0; k < 60; k++) { const a = k * 0.22, q = s * 0.34 * (1 - k / 66); k ? g.lineTo(cx + Math.cos(a) * q, cy + s * 0.3 + Math.sin(a) * q) : g.moveTo(cx + q, cy + s * 0.3); } adLine(g, '#6a4422', lw);
+      adPoly(g, [[cx - s * 0.3, cy - s * 0.05], [cx + s * 0.25, cy - s * 0.05], [cx + s * 0.25, cy - s * 0.45], [cx - s * 0.3, cy - s * 0.45]], '#c99a5e'); adLine(g, O, lw);
+      adRect(g, cx - s * 0.06, cy - s * 0.45, s * 0.08, s * 0.4, 0, '#e8d9a8');
+      break;
+    }
+    case 'pill': { // 一栋房子打叉，旁边一粒胶囊
+      const x0 = cx - s * 0.95, y0 = cy - s * 0.1;
+      adRect(g, x0, y0, s * 0.7, s * 0.6, 0, '#ece6d8'); adPoly(g, [[x0 - s * 0.08, y0], [x0 + s * 0.35, y0 - s * 0.38], [x0 + s * 0.78, y0]], '#4a4d52');
+      for (const sgn of [1, -1]) { g.beginPath(); g.moveTo(x0 - s * 0.05, y0 + (sgn > 0 ? -s * 0.3 : s * 0.62)); g.lineTo(x0 + s * 0.75, y0 + (sgn > 0 ? s * 0.62 : -s * 0.3)); adLine(g, '#d8302a', lw * 3); }
+      g.save(); g.translate(cx + s * 0.4, cy + s * 0.1); g.rotate(-0.7);
+      adRect(g, -s * 0.5, -s * 0.2, s * 1.0, s * 0.4, s * 0.2, '#f4f1ea'); g.beginPath(); g.roundRect(-s * 0.5, -s * 0.2, s * 0.5, s * 0.4, [s * 0.2, 0, 0, s * 0.2]); g.fillStyle = '#d8302a'; g.fill();
+      g.beginPath(); g.roundRect(-s * 0.5, -s * 0.2, s * 1.0, s * 0.4, s * 0.2); adLine(g, O, lw);
+      g.restore();
+      break;
+    }
+    case 'glasses': { // 一副圆眼镜，镜片里一座塔、一座桥
+      for (const k of [-1, 1]) { g.beginPath(); g.arc(cx + k * s * 0.45, cy, s * 0.36, 0, TAU); g.fillStyle = 'rgba(200,228,245,0.85)'; g.fill(); }
+      const lx = cx - s * 0.45; for (let k = 0; k < 5; k++) { const w = s * (0.16 - k * 0.025); adRect(g, lx - w / 2, cy + s * 0.2 - k * s * 0.1, w, s * 0.08, 0, '#9a5a3e'); }
+      const rx = cx + s * 0.45; g.beginPath(); g.arc(rx, cy + s * 0.2, s * 0.18, Math.PI, TAU); adLine(g, '#8a857a', lw * 2.2); g.beginPath(); g.moveTo(rx - s * 0.3, cy + s * 0.2); g.lineTo(rx + s * 0.3, cy + s * 0.2); adLine(g, '#5d7f8c', lw * 2);
+      for (const k of [-1, 1]) { g.beginPath(); g.arc(cx + k * s * 0.45, cy, s * 0.36, 0, TAU); adLine(g, '#1f1d1a', lw * 2.4); }
+      g.beginPath(); g.moveTo(cx - s * 0.1, cy - s * 0.05); g.quadraticCurveTo(cx, cy - s * 0.15, cx + s * 0.1, cy - s * 0.05); adLine(g, '#1f1d1a', lw * 2);
+      for (const k of [-1, 1]) { g.beginPath(); g.moveTo(cx + k * s * 0.8, cy - s * 0.05); g.lineTo(cx + k * s * 0.98, cy - s * 0.15); adLine(g, '#1f1d1a', lw * 2); }
+      break;
+    }
+    case 'mooncake': { // 苏式鲜肉月饼：起酥的层、红印子，前面一只咬了一口
+      for (const [x, y, rad] of [[0.3, -0.25, 0.48], [-0.2, 0.2, 0.55]]) {
+        const X = cx + x * s, Y = cy + y * s, R = rad * s;
+        adCirc(g, X, Y, R, '#e8c27a'); g.beginPath(); g.arc(X, Y, R, 0, TAU); adLine(g, '#b8893e', lw);
+        for (let k = 1; k < 4; k++) { g.beginPath(); g.arc(X, Y, R * (1 - k * 0.18), 0, TAU); adLine(g, 'rgba(184,137,62,0.5)', lw * 0.7); }
+        adCirc(g, X, Y, R * 0.14, '#c8301e');
+      }
+      for (let k = 0; k < 4; k++) adCirc(g, cx - s * 0.62 + k * s * 0.07, cy + s * 0.55 + (k % 2) * s * 0.06, s * 0.12, c.bgFill);
+      break;
+    }
+    case 'qingtuan': { // 箬叶上三个青团
+      g.beginPath(); g.ellipse(cx, cy + s * 0.42, s * 0.95, s * 0.3, -0.1, 0, TAU); g.fillStyle = '#6f9a3a'; g.fill(); adLine(g, '#3f5a22', lw);
+      g.beginPath(); g.moveTo(cx - s * 0.9, cy + s * 0.5); g.lineTo(cx + s * 0.9, cy + s * 0.32); adLine(g, '#a8c46a', lw);
+      for (const [x, y] of [[-0.42, 0.18], [0.42, 0.18], [0, -0.2]]) {
+        const X = cx + x * s, Y = cy + y * s, gr = g.createRadialGradient(X - s * 0.1, Y - s * 0.12, s * 0.03, X, Y, s * 0.36);
+        gr.addColorStop(0, '#7fbe5c'); gr.addColorStop(1, '#2f6a24'); adCirc(g, X, Y, s * 0.34, gr);
+      }
+      break;
+    }
+    case 'scoop': { // 一个冰淇淋球 = 一碗面
+      adPoly(g, [[cx - s * 0.95, cy - s * 0.05], [cx - s * 0.55, cy - s * 0.05], [cx - s * 0.75, cy + s * 0.65]], '#d9a35a'); adLine(g, O, lw);
+      adCirc(g, cx - s * 0.75, cy - s * 0.18, s * 0.24, '#f3e2c0'); g.beginPath(); g.arc(cx - s * 0.75, cy - s * 0.18, s * 0.24, 0, TAU); adLine(g, O, lw);
+      adText(g, '=', cx - s * 0.25, cy + s * 0.05, s * 0.4, s * 0.5, { color: c.ink, align: 'center' });
+      g.beginPath(); g.moveTo(cx + s * 0.05, cy - s * 0.1); g.lineTo(cx + s * 1.0, cy - s * 0.1); g.quadraticCurveTo(cx + s * 0.95, cy + s * 0.6, cx + s * 0.525, cy + s * 0.62); g.quadraticCurveTo(cx + s * 0.1, cy + s * 0.6, cx + s * 0.05, cy - s * 0.1); g.closePath(); g.fillStyle = '#f4f1ea'; g.fill(); adLine(g, O, lw);
+      g.beginPath(); g.moveTo(cx + s * 0.08, cy + s * 0.02); g.lineTo(cx + s * 0.97, cy + s * 0.02); adLine(g, '#3b6fb6', lw * 1.5);
+      g.beginPath(); g.ellipse(cx + s * 0.525, cy - s * 0.1, s * 0.475, s * 0.1, 0, 0, TAU); g.fillStyle = '#8a5a2a'; g.fill();
+      for (let k = 0; k < 6; k++) adCirc(g, cx + s * (0.25 + r() * 0.55), cy - s * (0.08 + r() * 0.06), s * 0.025, '#5aa13a');
+      break;
+    }
+    case 'coins': { // 一摞硬币，前面一枚立着
+      for (let k = 0; k < 6; k++) { const y = cy + s * 0.6 - k * s * 0.13; g.beginPath(); g.ellipse(cx - s * 0.35, y, s * 0.42, s * 0.13, 0, 0, TAU); g.fillStyle = k % 2 ? '#e3b23c' : '#d4a12e'; g.fill(); adLine(g, '#8a6418', lw); }
+      adCirc(g, cx + s * 0.4, cy + s * 0.15, s * 0.5, '#e3b23c'); g.beginPath(); g.arc(cx + s * 0.4, cy + s * 0.15, s * 0.5, 0, TAU); adLine(g, '#8a6418', lw * 1.5);
+      g.beginPath(); g.arc(cx + s * 0.4, cy + s * 0.15, s * 0.4, 0, TAU); adLine(g, '#b8892f', lw);
+      adText(g, '¥', cx + s * 0.4, cy + s * 0.17, s * 0.5, s * 0.55, { color: '#8a6418', align: 'center' });
+      break;
+    }
+    case 'bed': { // 床，旁边一页日历写着 8
+      adRect(g, cx - s * 0.95, cy + s * 0.05, s * 1.3, s * 0.4, s * 0.04, '#f4f1ea');
+      adRect(g, cx - s * 0.6, cy + s * 0.05, s * 0.95, s * 0.4, s * 0.04, c.acc);
+      adRect(g, cx - s * 0.9, cy - s * 0.08, s * 0.32, s * 0.16, s * 0.06, '#fff'); adLine(g, O, lw * 0.6);
+      adRect(g, cx - s * 1.0, cy - s * 0.3, s * 0.08, s * 0.95, 0, '#8a6a48'); adRect(g, cx - s * 1.0, cy + s * 0.45, s * 1.42, s * 0.1, 0, '#8a6a48');
+      adRect(g, cx + s * 0.34, cy + s * 0.4, s * 0.08, s * 0.25, 0, '#8a6a48');
+      adRect(g, cx + s * 0.45, cy - s * 0.8, s * 0.5, s * 0.6, s * 0.04, '#fff'); adLine(g, O, lw);
+      adRect(g, cx + s * 0.45, cy - s * 0.8, s * 0.5, s * 0.15, 0, '#d8302a');
+      adText(g, '8', cx + s * 0.7, cy - s * 0.43, s * 0.4, s * 0.38, { color: '#1f1d1a', align: 'center' });
+      break;
+    }
+  }
+}
+
+/** 连锁店广告：上面一块和门头一样的招牌，中间画，旁边或下面写广告词。 */
+function paintChainAd(g, W, H, ad, r) {
+  const d = CF.chains.find((x) => x.n === ad.n);
+  if (!d) { g.fillStyle = '#444'; g.fillRect(0, 0, W, H); adText(g, ad.n + '：店名池里没有', W / 2, H / 2, W * 0.9, H * 0.08, { align: 'center' }); return; }
+  const bg = adBg(d), light = cfLum(bg) > 0.62, ink = light ? '#1f1d1a' : '#ffffff';
+  const acc = d.ink?.[0] === '#' && Math.abs(cfLum(d.ink) - cfLum(bg)) > 0.3 ? d.ink : ink;
+  vgrad(g, 0, 0, W, H, [[0, adMix(bg, 0.14)], [1, adMix(bg, -0.22)]]);
+  const wide = W > H;
+  const sw = wide ? W * 0.46 : W * 0.86, sh = sw / (wide ? 4.4 : 3.4), sx = wide ? W * 0.05 : (W - sw) / 2, sy = wide ? H * 0.08 : W * 0.07;
+  g.save(); g.translate(sx, sy); cfBoard(g, sw, sh, d, d.n); g.restore();
+  const icx = wide ? W * 0.77 : W / 2, icy = wide ? H * 0.54 : H * 0.455, s = wide ? H * 0.33 : W * 0.36;
+  adCirc(g, icx, icy, s * 1.15, light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.12)');
+  g.save(); adIcon(g, ad.icon, icx, icy, s, { bg, acc, ink, d, bgFill: adMix(bg, 0.02), steam: light ? 'rgba(0,0,0,0.28)' : 'rgba(255,255,255,0.7)' }, r); g.restore();
+  const lines = ad.head.split('\n');
+  if (wide) {
+    const x = W * 0.06, mw = W * 0.5, hs = H * (lines.length > 1 ? 0.11 : 0.16);
+    let y = H * (lines.length > 1 ? 0.48 : 0.53);
+    for (const l of lines) { adText(g, l, x, y, mw, hs, { color: acc }); y += hs * 1.25; }
+    if (ad.sub) adText(g, ad.sub, x, y + H * 0.01, mw, H * 0.075, { color: ink, weight: '600' });
+  } else {
+    let y = H * (ad.sub ? 0.77 : 0.82); const hs = W * 0.12;
+    for (const l of lines) { adText(g, l, W / 2, y, W * 0.88, hs, { color: acc, align: 'center' }); y += hs * 1.25; }
+    if (ad.sub) adText(g, ad.sub, W / 2, y + W * 0.01, W * 0.88, W * 0.07, { color: ink, weight: '600', align: 'center' });
+  }
+}
+
+/** 机场倒计时：夜里一块空草地，插一根风向袋；数字只往上加。 */
+function paintAirport(g, W, H, days, r) {
+  vgrad(g, 0, 0, W, H * 0.72, [[0, '#0b1734'], [0.8, '#2b4a86'], [1, '#6a7fa6']]);
+  vgrad(g, 0, H * 0.72, W, H * 0.28, [[0, '#3e5a2c'], [1, '#22351a']]);
+  for (let k = 0; k < 50; k++) adCirc(g, r() * W, r() * H * 0.6, W * 0.002 * (1 + r()), `rgba(255,255,255,${0.3 + r() * 0.6})`);
+  for (let x = 0; x < W; x += W * (0.02 + r() * 0.04)) { const h = H * (0.02 + r() * 0.06); g.fillStyle = '#1a2440'; g.fillRect(x, H * 0.72 - h, W * 0.03, h); }
+  for (let k = 0; k < 30; k++) { const x = r() * W, y = H * (0.74 + r() * 0.24); g.beginPath(); g.moveTo(x, y); g.lineTo(x + W * 0.006, y - H * 0.03); adLine(g, '#5a7a3a', 1.2); }
+  const px = W * 0.88, py = H * 0.36;
+  g.beginPath(); g.moveTo(px, H * 0.8); g.lineTo(px, py); adLine(g, '#c9ccd0', W * 0.006);
+  for (let k = 0; k < 4; k++) { const x0 = px + k * W * 0.022, x1 = x0 + W * 0.022, h0 = H * (0.05 - k * 0.008), h1 = h0 - H * 0.008, dy = k * H * 0.012; adPoly(g, [[x0, py + dy - h0 / 2], [x1, py + dy + H * 0.012 - h1 / 2], [x1, py + dy + H * 0.012 + h1 / 2], [x0, py + dy + h0 / 2]], k % 2 ? '#f4f1ea' : '#f07a1a'); }
+  g.save(); g.translate(W * 0.8, H * 0.15); g.rotate(-0.2); g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.beginPath(); g.ellipse(0, 0, W * 0.045, H * 0.012, 0, 0, TAU); g.fill();
+  adPoly(g, [[-W * 0.005, 0], [W * 0.01, -H * 0.05], [W * 0.018, 0], [W * 0.01, H * 0.05]], 'rgba(255,255,255,0.85)');
+  adPoly(g, [[-W * 0.04, 0], [-W * 0.034, -H * 0.022], [-W * 0.028, 0]], 'rgba(255,255,255,0.85)'); g.restore();
+  adText(g, '苏州机场快要来啦！', W * 0.06, H * 0.17, W * 0.66, H * 0.13);
+  adText(g, '倒计时', W * 0.06, H * 0.39, W * 0.2, H * 0.08, { color: '#cfe0ff', weight: '600' });
+  const str = String(days), bw = W * 0.075, bh = H * 0.22, y0 = H * 0.46;
+  [...str].forEach((ch, i) => {
+    const x = W * 0.06 + i * bw * 1.1;
+    adRect(g, x, y0, bw, bh, bw * 0.12, '#120d06');
+    g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(x, y0 + bh / 2 - 0.5, bw, 1);
+    adText(g, ch, x + bw / 2, y0 + bh * 0.53, bw * 0.9, bh * 0.85, { font: CF_FONTS.latin, color: '#ffb02e', align: 'center' });
+  });
+  adText(g, '天', W * 0.06 + str.length * bw * 1.1 + W * 0.01, y0 + bh / 2, W * 0.1, H * 0.12);
+}
+/** Make Suzhou Great Again：红底白字，一排星，底下一溜古城的剪影。 */
+function paintMsga(g, W, H, r) {
+  vgrad(g, 0, 0, W, H, [[0, '#c9222b'], [1, '#8e1219']]);
+  for (let k = 0; k < 9; k++) adStar(g, W * (0.18 + k * 0.08), H * 0.15, H * 0.035, '#fff');
+  adText(g, 'MAKE SUZHOU', W / 2, H * 0.4, W * 0.86, H * 0.22, { font: CF_FONTS.latin, weight: '900', align: 'center' });
+  adText(g, 'GREAT AGAIN!', W / 2, H * 0.64, W * 0.86, H * 0.22, { font: CF_FONTS.latin, weight: '900', align: 'center' });
+  g.fillStyle = 'rgba(255,255,255,0.22)';
+  let x = 0; while (x < W) { const w = W * (0.04 + r() * 0.06), h = H * (0.04 + r() * 0.04); g.fillRect(x, H - h, w, h); adPoly(g, [[x - W * 0.008, H - h], [x + w / 2, H - h - H * 0.04], [x + w + W * 0.008, H - h]], 'rgba(255,255,255,0.22)'); x += w + W * 0.01; }
+  for (let k = 0; k < 7; k++) { const w = W * (0.045 - k * 0.005); g.fillRect(W * 0.12 - w / 2, H * (0.94 - k * 0.04), w, H * 0.03); }
+}
+/** 上有天堂，下有苏州：上半是天和云，下半是粉墙黛瓦和河。 */
+function paintHeaven(g, W, H, r) {
+  vgrad(g, 0, 0, W, H * 0.6, [[0, '#6fa5db'], [1, '#eef3f2']]);
+  g.save(); g.globalAlpha = 0.18; for (let k = 0; k < 9; k++) { const a = Math.PI * (0.15 + k * 0.088); adPoly(g, [[W / 2, -H * 0.1], [W / 2 + Math.cos(a) * W, -H * 0.1 + Math.sin(a) * W], [W / 2 + Math.cos(a + 0.04) * W, -H * 0.1 + Math.sin(a + 0.04) * W]], '#ffe7a0'); } g.restore();
+  for (let k = 0; k < 6; k++) { const x = r() * W, y = H * (0.3 + r() * 0.15); for (let j = 0; j < 5; j++) adCirc(g, x + (j - 2) * W * 0.03, y - (j % 2) * H * 0.03, W * (0.03 + r() * 0.02), 'rgba(255,255,255,0.9)'); }
+  const base = H * 0.66;
+  let x = -W * 0.02;
+  while (x < W) {
+    const w = W * (0.07 + r() * 0.08), h = H * (0.08 + r() * 0.07);
+    g.fillStyle = '#f0ece2'; g.fillRect(x, base - h, w, h);
+    adPoly(g, [[x - W * 0.012, base - h], [x - W * 0.016, base - h - H * 0.02], [x + w * 0.15, base - h - H * 0.045], [x + w * 0.85, base - h - H * 0.045], [x + w + W * 0.016, base - h - H * 0.02], [x + w + W * 0.012, base - h]], '#3d4145');
+    if (r() < 0.7) { g.fillStyle = '#4a4440'; g.fillRect(x + w * 0.35, base - h * 0.6, w * 0.22, h * 0.3); }
+    x += w + W * 0.004;
+  }
+  vgrad(g, 0, base, W, H - base, [[0, '#7a98a0'], [1, '#4d6a74']]);
+  for (let k = 0; k < 40; k++) { g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(r() * W, base + r() * (H - base), W * (0.02 + r() * 0.05), 1.5); }
+  g.beginPath(); g.moveTo(W * 0.62, base + H * 0.02); g.quadraticCurveTo(W * 0.72, base - H * 0.14, W * 0.82, base + H * 0.02); adLine(g, '#9a958a', H * 0.03);
+  adText(g, '上有天堂', W / 2, H * 0.2, W * 0.7, H * 0.2, { font: SERIF, weight: '900', color: '#6a3e0c', align: 'center', edge: 'rgba(255,255,255,0.8)' });
+  adText(g, '下有苏州', W / 2, H * 0.84, W * 0.7, H * 0.2, { font: SERIF, weight: '900', color: '#ffffff', align: 'center', edge: 'rgba(30,40,50,0.55)' });
+}
+/** 画一张广告。kind：screen 大屏（加点阵）、poster 墙面海报（褪色、折痕）、box 灯箱。 */
+function paintAd(g, W, H, ad, kind, days = AD_DAYS0) {
+  const r = rng(cfHash((ad.n ?? ad.art) + kind));
+  g.save(); g.clearRect(0, 0, W, H);
+  if (ad.art === 'airport') paintAirport(g, W, H, days, r);
+  else if (ad.art === 'msga') paintMsga(g, W, H, r);
+  else if (ad.art === 'heaven') paintHeaven(g, W, H, r);
+  else paintChainAd(g, W, H, ad, r);
+  g.restore();
+  if (kind === 'screen') {
+    const step = Math.max(3, W / 170);
+    g.fillStyle = 'rgba(0,0,0,0.13)'; for (let x = 0; x < W; x += step) g.fillRect(x, 0, 1, H); for (let y = 0; y < H; y += step) g.fillRect(0, y, W, 1);
+  } else {
+    if (kind === 'poster') {
+      g.fillStyle = 'rgba(255,250,235,0.1)'; g.fillRect(0, 0, W, H);
+      for (const t of [1 / 3, 2 / 3]) { g.fillStyle = 'rgba(0,0,0,0.08)'; g.fillRect(0, H * t, W, 1); g.fillStyle = 'rgba(255,255,255,0.1)'; g.fillRect(0, H * t + 1, W, 1); }
+      vgrad(g, 0, H * 0.8, W, H * 0.2, [[0, 'rgba(60,40,20,0)'], [1, 'rgba(60,40,20,0.18)']]);
+    }
+    grain(g, W, H, r, 6);
+  }
+}
+/** 设计稿里的样张：每张一个画框，倒计时一秒跳一次。 */
+function fillAds() {
+  const sets = { screen: [AD_SCREENS, 512, 288], poster: [AD_POSTERS, 240, 384], box: [AD_BOXES, 224, 392] }, live = [];
+  document.querySelectorAll('[data-ads]').forEach((box) => {
+    const kind = box.dataset.ads, [list, W, H] = sets[kind];
+    for (const ad of list) {
+      const fig = document.createElement('figure'), c = document.createElement('canvas'), cap = document.createElement('figcaption');
+      c.width = W; c.height = H;
+      const label = ad.art ? AD_ART_LABEL[ad.art] : `${ad.n}：${ad.head.replace('\n', '')}${ad.sub ? ' ' + ad.sub : ''}`;
+      c.setAttribute('role', 'img'); c.setAttribute('aria-label', label); cap.textContent = label;
+      fig.append(c, cap); box.append(fig);
+      const g = c.getContext('2d'), paint = (days) => paintAd(g, W, H, ad, kind, days);
+      paint(AD_DAYS0);
+      if (ad.art === 'airport') live.push(paint);
+    }
+  });
+  if (live.length) { let days = AD_DAYS0; setInterval(() => { days += 1; for (const p of live) p(days); }, 1000); }
+}
+
 try { fillGraffiti(); } catch (err) { console.error('graffiti', err); }
+try { fillAds(); } catch (err) { console.error('ads', err); }
 start();
 </script>
 </body>

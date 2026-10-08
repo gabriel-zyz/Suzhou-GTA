@@ -19,6 +19,7 @@ import { buildBusStops } from './world/busStops';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
 import { buildStreetMarks } from './world/streetMarks';
+import { buildBillboards } from './world/billboards';
 import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
@@ -250,6 +251,9 @@ async function main(): Promise<void> {
   // Graffiti, tags and small ads on the walls (art-style「街头和破旧」, ISSUES B46).
   const marks = buildStreetMarks(world, anisotropy);
   if (marks) scene.add(marks);
+  // LED screens and posters on the malls of 人民路's two shopping districts (art-style「广告」, ISSUES B49).
+  const billboards = buildBillboards(world, anisotropy);
+  if (billboards) scene.add(billboards.group);
   if (boundary) scene.add(buildBarricades(boundary, world, terrain));
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
@@ -694,6 +698,7 @@ async function main(): Promise<void> {
     camera.updateMatrixWorld();
     cull.update(dt, camera);
     signs.update(dt, camera);
+    billboards?.update(timer.getElapsed());
     // Only when some water is in view: most street views have none.
     waterTimer -= dt;
     if (waterTimer <= 0) {

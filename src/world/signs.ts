@@ -96,7 +96,7 @@ function line(g: CanvasRenderingContext2D, str: string, x: number, y: number, si
   g.restore();
 }
 
-function logo(g: CanvasRenderingContext2D, l: NonNullable<SignLook['logo']>, cx: number, cy: number, s: number, boardFill: string | null): void {
+export function logo(g: CanvasRenderingContext2D, l: NonNullable<SignLook['logo']>, cx: number, cy: number, s: number, boardFill: string | null): void {
   const [shape, fill, ink, glyph] = l;
   const lw = Math.max(1, s * 0.09);
   // A logo the colour of its board gets an outline in its ink.
@@ -235,7 +235,7 @@ function drawVertical(g: CanvasRenderingContext2D, w: number, h: number, look: S
 }
 
 /** Draws one board, w x h px, as the shopfront standard's elevations draw it. */
-function drawBoard(g: CanvasRenderingContext2D, w: number, h: number, look: SignLook, text: string): void {
+export function drawBoard(g: CanvasRenderingContext2D, w: number, h: number, look: SignLook, text: string): void {
   if (look.lay === 'vertical') {
     drawVertical(g, w, h, look, text);
     return;
