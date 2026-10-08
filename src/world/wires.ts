@@ -39,7 +39,7 @@ export function buildWires(world: WorldData): THREE.Group | null {
   // House walls to hang from, by 10 m cell: walls of houses at least a storey high (not gardens, temples, museums, pagodas).
   const cells = new Map<string, Edge[]>();
   const key = (cx: number, cy: number) => `${cx},${cy}`;
-  const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda, BuildingStyle.Pavilion];
+  const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda, BuildingStyle.Pavilion, BuildingStyle.Civic];
   for (const b of world.buildings) {
     if (skip.includes(b.s) || b.h < 3.4) continue;
     const n = b.p.length / 2;

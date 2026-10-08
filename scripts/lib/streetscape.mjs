@@ -6,7 +6,7 @@ import { BANNED } from './shopfronts.mjs';
 import { assignShops } from './shopAssign.mjs';
 
 /** Building styles, mirrored in src/world/types.ts (the last four only in the compact map). */
-export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4, MUSEUM: 5, STATION: 6, GARDEN: 7, PAVILION: 8 };
+export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4, MUSEUM: 5, STATION: 6, GARDEN: 7, PAVILION: 8, CIVIC: 9 };
 /** Front codes per wall: none, faces a street, shopfront. */
 export const FRONT = { NONE: 0, STREET: 1, SHOP: 2 };
 /** Parked vehicle types, mirrored in src/vehicles/models.ts. */

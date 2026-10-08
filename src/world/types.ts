@@ -2,8 +2,11 @@
 // Coordinates are local meters: x = east, y = north. In the 3D scene the
 // north axis maps to -z.
 
-/** The last four appear in the compact map only: Suzhou Museum, the station, garden halls and garden pavilions. */
-export const BuildingStyle = { Traditional: 0, Modern: 1, Temple: 2, Pagoda: 3, Commercial: 4, Museum: 5, Station: 6, Garden: 7, Pavilion: 8 } as const;
+/**
+ * The last five appear in the compact map only: Suzhou Museum, the station, garden halls, garden pavilions, and
+ * the landmarks drawn each in its own way (Civic, with `lm`: the library, the stadium, 东吴大学's halls, ISSUES B60).
+ */
+export const BuildingStyle = { Traditional: 0, Modern: 1, Temple: 2, Pagoda: 3, Commercial: 4, Museum: 5, Station: 6, Garden: 7, Pavilion: 8, Civic: 9 } as const;
 export type BuildingStyle = (typeof BuildingStyle)[keyof typeof BuildingStyle];
 
 /** How a wall meets the street: not at all, faces a street, or is a shopfront. */
@@ -53,7 +56,10 @@ export interface BuildingData extends PolygonData {
   n?: number;
   /** Pitched roof over the oriented bounding box: [cx, cy, angle, halfLength, halfWidth, kind]. */
   g?: [number, number, number, number, number, RoofKind];
-  /** Pagoda: [cx, cy, radius, tiers, look?]; look 1: red walls and a red timber gallery round each storey (北寺塔). */
+  /**
+   * Pagoda: [cx, cy, radius, tiers, look?]; look 1: red walls and a red timber gallery round each storey (北寺塔);
+   * 4: a small one of bare grey brick, corbelled brick eaves, a stone finial (甲辰巷砖塔, ISSUES B60).
+   */
   pg?: [number, number, number, number, number?];
   /** Street-facing walls of the outer ring as [edgeIndex, Front] pairs. */
   fr?: number[];
@@ -71,6 +77,40 @@ export interface BuildingData extends PolygonData {
   tm?: 1;
   /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */
   op?: 1;
+  /** A Civic landmark's look (ISSUES B60): see CivicLook. */
+  lm?: CivicLook;
+  /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down. */
+  lmf?: number;
+}
+
+/**
+ * How a Civic building is drawn (buildings.ts addCivic, ISSUES B60): Stone, light stone panels under a flat roof
+ * with a thin projecting slab and a set-back top storey (苏州图书馆); White, whitewash and grey window frames under a
+ * grey tiled roof `g` (the library's wings, 吴宫's blocks, 十中); Colonial, grey brick with red-brick arches under a
+ * hipped roof (东吴大学); Clock, its clock tower; Stand, a grandstand, seats stepping down to the field from `lmf`;
+ * Ashlar, rough granite blocks with deep barred windows (吴宫泛太平洋's podium, the park's gate piers).
+ */
+export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6 } as const;
+export type CivicLook = (typeof CivicLook)[keyof typeof CivicLook];
+
+/**
+ * The landmarks' own pieces that aren't buildings (ISSUES B60, civic.ts). Map metres throughout.
+ * - stadium: [cx, cy, angle of the long axis, half length, half width, track band, colour (0 red, 1 blue)]: the
+ *   running track's outer edge, straights joined by half circles of radius `half width`; inside it the pitch and,
+ *   in the ends, courts.
+ * - courts: hard courts, [cx, cy, angle, half length, half width, kind] each (0: blue).
+ * - fences: iron railings, [x0, y0, x1, y1] each.
+ * - gates: a park gate, [x, y, angle along the street, half width, nameIndex] each: granite piers with a name, iron gates.
+ * - peaks: single tall Taihu stones on a stone base (瑞云峰), [x, y, height, heading] each.
+ * - steps: granite steps up to a door, [x, y, angle down the flight, half width, depth, height] each.
+ */
+export interface CivicData {
+  stadium?: number[];
+  courts?: number[];
+  fences?: number[];
+  gates?: number[];
+  peaks?: number[];
+  steps?: number[];
 }
 
 /**
@@ -276,6 +316,8 @@ export interface WorldData {
    * `tp`: its trees stand in low square granite planters (相门广场).
    */
   plazas: (PolygonData & { pv?: 1; tp?: 1 })[];
+  /** The landmarks' own pieces that aren't buildings (ISSUES B60). */
+  civic?: CivicData;
   water: { polys: PolygonData[]; lines: WaterLineData[] };
   green: GreenData[];
   pois: PoiData[];

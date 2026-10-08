@@ -40,9 +40,15 @@ export const Facade = {
   Renheng: 29, // 仁恒仓街 (2023): full-height glass shopfronts in dark steel below, white ceramic louvres woven in diamonds above
   GlassBrick: 30, // 狮子口遗址馆's curving walls of white glass brick
   MetalRoof: 31, // dark grey standing-seam metal roof (仁恒仓街)
+  // The landmarks drawn each in its own way (ISSUES B60, buildings.ts addCivic):
+  CivicStone: 32, // 苏州图书馆: light stone panels, square windows in dark frames, the glass entrance below
+  CivicWhite: 33, // whitewashed public buildings under grey roofs: grey aluminium windows, a grey plinth (图书馆's wings, 吴宫, 十中)
+  Colonial: 34, // 东吴大学 (1903-): grey brick, red-brick arches and quoins, white keystones and sills, arcades
+  Ashlar: 35, // rough granite blocks with deep barred windows (吴宫泛太平洋's podium, 苏州公园's gate piers)
+  Stand: 36, // 苏州市体育场's stands from the street: dark grey brick and glass below a red band, white above with slit windows
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 32;
+export const FACADE_KINDS = 37;
 
 const TILE = 256;
 const COLS = 4;
@@ -86,10 +92,19 @@ const Row = {
   RenhengUpper: 35,
   GlassBrick: 36,
   MetalRoof: 37,
+  CivicStoneGround: 38,
+  CivicStoneUpper: 39,
+  CivicWhiteGround: 40,
+  CivicWhiteUpper: 41,
+  ColonialGround: 42,
+  ColonialUpper: 43,
+  Ashlar: 44,
+  StandGround: 45,
+  StandUpper: 46,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 7;
+export const FACADE_ROWS2 = 16;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -133,6 +148,11 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Renheng]: { bay: 4.0, ground: 5.0, upper: 4.6, rowGround: Row.RenhengGround, rowUpper: Row.RenhengUpper },
   [Facade.GlassBrick]: { bay: 2.4, ground: 2.4, upper: 2.4, rowGround: Row.GlassBrick, rowUpper: Row.GlassBrick },
   [Facade.MetalRoof]: { bay: 2.4, ground: 2.4, upper: 2.4, rowGround: Row.MetalRoof, rowUpper: Row.MetalRoof },
+  [Facade.CivicStone]: { bay: 4.2, ground: 5.0, upper: 4.0, rowGround: Row.CivicStoneGround, rowUpper: Row.CivicStoneUpper },
+  [Facade.CivicWhite]: { bay: 3.6, ground: 3.6, upper: 3.3, rowGround: Row.CivicWhiteGround, rowUpper: Row.CivicWhiteUpper },
+  [Facade.Colonial]: { bay: 3.8, ground: 4.2, upper: 4.0, rowGround: Row.ColonialGround, rowUpper: Row.ColonialUpper },
+  [Facade.Ashlar]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Ashlar, rowUpper: Row.Ashlar },
+  [Facade.Stand]: { bay: 4.0, ground: 4.0, upper: 3.6, rowGround: Row.StandGround, rowUpper: Row.StandUpper },
 };
 
 // ---------- painting helpers ----------
@@ -1663,6 +1683,238 @@ function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
   streetWear(g, x, y, S, S, rng, v === 2 ? 4 : 0);
 }
 Object.assign(PAINTERS, { [Row.Herringbone]: herringbone } satisfies Record<number, Painter>);
+
+// ---------- the landmarks drawn each in its own way (ISSUES B60) ----------
+
+/** Light stone cladding in 1 m panels (苏州图书馆, Commons 2015 and 百度全景 2022-09): joints, a little weathering. */
+function stonePanels(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, pw = 64, ph = 51): void {
+  g.fillStyle = '#d9d6ce';
+  g.fillRect(x, y, w, h);
+  for (let r = 0; r * ph < h; r++) for (let c = 0; c * pw < w; c++) {
+    const k = 0.96 + rng() * 0.06;
+    g.fillStyle = `rgba(${Math.round(217 * k)},${Math.round(214 * k)},${Math.round(206 * k)},1)`;
+    g.fillRect(x + c * pw + 1, y + r * ph + 1, pw - 2, ph - 2);
+  }
+  g.fillStyle = 'rgba(110,104,94,0.35)';
+  for (let c = 0; c * pw <= w; c++) g.fillRect(x + c * pw - 1, y, 2, h);
+  for (let r = 0; r * ph <= h; r++) g.fillRect(x, y + r * ph - 1, w, 2);
+  speckle(g, x, y, w, h, rng, 0.05, 500);
+}
+
+/** Old brick laid in courses, the mortar lighter: grey (东吴大学's walls) or dark (the stadium's base). */
+function brickWall(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, base: [number, number, number], mortar: string): void {
+  g.fillStyle = mortar;
+  g.fillRect(x, y, w, h);
+  const bh = 7, bw = 22;
+  for (let row = 0; row * bh < h; row++) {
+    const off = row % 2 ? bw / 2 : 0;
+    for (let bx = -off; bx < w; bx += bw) {
+      const k = 0.88 + rng() * 0.2;
+      g.fillStyle = `rgb(${Math.round(base[0] * k)},${Math.round(base[1] * k)},${Math.round(base[2] * k)})`;
+      g.fillRect(x + bx + 1, y + row * bh + 1, bw - 2, bh - 1.5);
+    }
+  }
+  speckle(g, x, y, w, h, rng, 0.08, 300);
+}
+
+/** A round-headed opening ringed in red brick with a white keystone: dark inside (an arcade) or a white-framed sash. */
+function brickArch(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, open: boolean): void {
+  const r = w / 2, cx = x + r, spring = y + r;
+  const shape = (pad: number) => {
+    g.beginPath();
+    g.moveTo(x - pad, y + h);
+    g.lineTo(x - pad, spring);
+    g.arc(cx, spring, r + pad, Math.PI, 0);
+    g.lineTo(x + w + pad, y + h);
+    g.closePath();
+  };
+  // The red-brick ring (voussoirs) and jambs.
+  g.fillStyle = '#8b3f2f';
+  shape(9);
+  g.fill();
+  g.strokeStyle = 'rgba(40,20,15,0.35)';
+  g.lineWidth = 1;
+  for (let a = Math.PI; a <= 2 * Math.PI + 0.01; a += Math.PI / 9) {
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * r, spring + Math.sin(a) * r); g.lineTo(cx + Math.cos(a) * (r + 9), spring + Math.sin(a) * (r + 9)); g.stroke();
+  }
+  if (open) {
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, '#2c2b29');
+    grad.addColorStop(1, '#4a4743');
+    g.fillStyle = grad;
+    shape(0);
+    g.fill();
+    // The wall at the back of the veranda: a door and a window, faintly lit.
+    g.fillStyle = 'rgba(120,96,70,0.5)';
+    g.fillRect(cx - w * 0.18, y + h * 0.42, w * 0.36, h * 0.58);
+    lightUp(cx - w * 0.18, y + h * 0.42, w * 0.36, h * 0.3, 'window');
+  } else {
+    g.fillStyle = '#f0ede6';
+    shape(0);
+    g.fill();
+    g.save();
+    shape(-6);
+    g.clip();
+    glassPane(g, x, y, w, h, ['#7f97a3', '#3f5560', '#283842']);
+    g.restore();
+    g.fillStyle = '#f0ede6';
+    g.fillRect(cx - 2, y + 6, 4, h - 6);
+    for (let k = 1; k < 4; k++) g.fillRect(x + 4, spring + ((h - r) * k) / 4, w - 8, 3);
+  }
+  // Keystone and imposts.
+  g.fillStyle = '#e9e5dc';
+  g.fillRect(cx - 7, y - 10, 14, 16);
+  g.fillRect(x - 12, spring - 3, 12, 7);
+  g.fillRect(x + w, spring - 3, 12, 7);
+  speckle(g, x - 10, y - 10, w + 20, h + 10, rng, 0.06, 120);
+}
+
+Object.assign(PAINTERS, {
+  // 苏州图书馆 (2001): the ground floor is glass between stone piers, the entrance hall lit behind (books on its
+  // shelves), a plain stone base; granite steps run up to it (modelled).
+  [Row.CivicStoneGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    stonePanels(g, x, y, S, S, rng);
+    if (v === 0 || v === 3) {
+      interior(g, x + 10, y + 50, S - 20, S - 66, rng, false);
+      glassPane(g, x + 10, y + 50, S - 20, S - 66, ['rgba(150,170,180,0.55)', 'rgba(70,90,100,0.45)', 'rgba(40,52,60,0.5)']);
+      g.fillStyle = '#3a3f45';
+      for (const mx of [10, 70, 128, 186, S - 16]) g.fillRect(x + mx, y + 50, 6, S - 66);
+      g.fillRect(x + 10, y + 118, S - 20, 5);
+      if (v === 3) { g.fillStyle = '#c9c4b6'; g.fillRect(x + 122, y + 150, 3, 30); g.fillRect(x + 133, y + 150, 3, 30); }
+    } else if (v === 1) {
+      greyWindow(g, x + 64, y + 70, 128, 110, 3, rng);
+    }
+    g.fillStyle = '#b9b6ae';
+    g.fillRect(x, y + S - 16, S, 16);
+  },
+  [Row.CivicStoneUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    stonePanels(g, x, y, S, S, rng);
+    if (v === 0 || v === 3) greyWindow(g, x + 62, y + 60, 132, 118, 3, rng);
+    else if (v === 1) greyWindow(g, x + 104, y + 34, 48, 186, 1, rng);
+    // The floor line: a shadowed joint.
+    g.fillStyle = 'rgba(80,76,70,0.4)';
+    g.fillRect(x, y + S - 4, S, 4);
+  },
+  // Whitewashed public buildings under grey tiled roofs (the library's wings, 吴宫泛太平洋, 十中; 百度全景 2017-22):
+  // grey aluminium windows, a grey band at each floor, a grey brick plinth; now and then a lattice window or a door.
+  [Row.CivicWhiteGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.25);
+    g.fillStyle = '#5d6166';
+    g.fillRect(x, y, S, 8);
+    plinth(g, x, y + S - 36, S, 36, rng);
+    if (v === 0) greyWindow(g, x + 58, y + 62, 140, 112, 2, rng);
+    else if (v === 1) {
+      g.fillStyle = '#4a4f55';
+      g.fillRect(x + 76, y + 70, 104, S - 106);
+      glassPane(g, x + 82, y + 76, 92, S - 112, ['#879fac', '#455b67', '#2b3a43']);
+      g.fillStyle = '#4a4f55';
+      g.fillRect(x + 126, y + 76, 4, S - 112);
+      // A little grey tiled hood over the door.
+      g.fillStyle = '#3c4046';
+      g.fillRect(x + 64, y + 56, 128, 12);
+    } else if (v === 2) greyWindow(g, x + 34, y + 70, 188, 100, 3, rng);
+    else downpipe(g, x + 200, y, S - 36);
+  },
+  [Row.CivicWhiteUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.25);
+    g.fillStyle = '#5d6166';
+    g.fillRect(x, y, S, 7);
+    if (v === 0 || v === 2) greyWindow(g, x + 58, y + 56, 140, 120, v === 2 ? 3 : 2, rng);
+    else if (v === 1) latticeWindow(g, x + 64, y + 60, 128, 110, rng, 'grid');
+    else downpipe(g, x + 200, y, S);
+  },
+  // 东吴大学 (林堂 1903, 百度全景 2016 and Commons): grey brick, red-brick arches and string courses, white keystones,
+  // the arcaded verandas (外廊) of the main front, arched sash windows elsewhere, a granite base course.
+  [Row.ColonialGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    brickWall(g, x, y, S, S, rng, [112, 108, 102], '#8d8a84');
+    if (v === 3) {
+      // A pilaster of red brick.
+      brickWall(g, x + 108, y, 40, S, rng, [140, 64, 48], '#6d3a2e');
+    } else brickArch(g, x + 58, y + 40, 140, S - 66, rng, v !== 2);
+    g.fillStyle = '#9c3f2d';
+    g.fillRect(x, y, S, 10);
+    g.fillStyle = '#b4b0a6';
+    g.fillRect(x, y + S - 22, S, 22);
+    speckle(g, x, y + S - 22, S, 22, rng, 0.12, 120);
+  },
+  [Row.ColonialUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    brickWall(g, x, y, S, S, rng, [112, 108, 102], '#8d8a84');
+    if (v === 3) brickWall(g, x + 108, y, 40, S, rng, [140, 64, 48], '#6d3a2e');
+    else {
+      brickArch(g, x + 62, y + 36, 132, S - 54, rng, v !== 2);
+      if (v !== 2) {
+        // The veranda's balustrade across the arch.
+        g.fillStyle = '#e4e0d6';
+        g.fillRect(x + 56, y + S - 70, 144, 10);
+        for (let k = 0; k < 9; k++) g.fillRect(x + 62 + k * 16, y + S - 60, 7, 42);
+        g.fillRect(x + 56, y + S - 20, 144, 6);
+      }
+    }
+    g.fillStyle = '#9c3f2d';
+    g.fillRect(x, y, S, 10);
+  },
+  // 吴宫泛太平洋's podium on 新市路 (百度全景 2017-05): big rough-cut granite blocks, warm grey-brown, in courses of
+  // about 50 cm; now and then a deep window in a smooth granite surround, a black lozenge grille in it.
+  [Row.Ashlar]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    g.fillStyle = '#7d6f62';
+    g.fillRect(x, y, S, S);
+    const ch = 42;
+    for (let r = 0; r * ch < S; r++) {
+      let bx = -rng() * 60;
+      while (bx < S) {
+        const bw = 70 + rng() * 80, k = 0.86 + rng() * 0.22;
+        g.fillStyle = `rgb(${Math.round(168 * k)},${Math.round(148 * k)},${Math.round(126 * k)})`;
+        g.fillRect(x + bx + 2, y + r * ch + 2, bw - 4, ch - 4);
+        // The rough face: lighter knobs and darker pits.
+        for (let i = 0; i < 26; i++) {
+          g.fillStyle = rng() < 0.5 ? 'rgba(255,245,230,0.12)' : 'rgba(40,30,20,0.14)';
+          g.fillRect(x + bx + 4 + rng() * (bw - 10), y + r * ch + 4 + rng() * (ch - 10), 3 + rng() * 6, 2 + rng() * 4);
+        }
+        bx += bw;
+      }
+    }
+    if (v === 1) {
+      g.fillStyle = '#c9bba8';
+      g.fillRect(x + 72, y + 54, 112, 150);
+      g.fillStyle = '#1f2022';
+      g.fillRect(x + 88, y + 70, 80, 118);
+      g.strokeStyle = '#3a3c3f';
+      g.lineWidth = 2;
+      for (let k = -6; k < 12; k++) {
+        g.beginPath(); g.moveTo(x + 88 + k * 14, y + 70); g.lineTo(x + 88 + k * 14 + 118, y + 188); g.stroke();
+        g.beginPath(); g.moveTo(x + 88 + k * 14, y + 188); g.lineTo(x + 88 + k * 14 + 118, y + 70); g.stroke();
+      }
+      g.fillStyle = 'rgba(0,0,0,0.3)';
+      g.fillRect(x + 88, y + 70, 80, 10);
+    }
+  },
+  // 苏州市体育场's stands from 环体路 (百度全景 2019-04): the ground floor dark grey brick with glass shopfronts and
+  // offices, a red band over them, the floor above white with a few small and slit windows.
+  [Row.StandGround]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    brickWall(g, x, y, S, S, rng, [66, 68, 72], '#55575b');
+    if (v === 0 || v === 1) {
+      interior(g, x + 22, y + 60, S - 44, S - 84, rng, true);
+      glassPane(g, x + 22, y + 60, S - 44, S - 84, ['rgba(120,150,175,0.6)', 'rgba(60,85,110,0.5)', 'rgba(35,50,65,0.55)']);
+      g.fillStyle = '#2b2e32';
+      g.fillRect(x + 18, y + 56, S - 36, 5);
+      g.fillRect(x + S / 2 - 2, y + 60, 4, S - 84);
+      g.fillStyle = '#2f6fb3';
+      g.fillRect(x + 22, y + S - 60, S - 44, 5);
+    } else if (v === 2) {
+      g.fillStyle = '#c7c8c6';
+      g.fillRect(x + 70, y + 70, 116, S - 94);
+      for (let k = 0; k < 18; k++) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x + 70, y + 72 + k * 9, 116, 2); }
+    }
+    g.fillStyle = '#9b3b2e';
+    g.fillRect(x, y, S, 14);
+  },
+  [Row.StandUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.3, '#eceae4');
+    if (v === 0) greyWindow(g, x + 84, y + 80, 88, 80, 2, rng);
+    else if (v === 1) { greyWindow(g, x + 96, y + 60, 18, 120, 1, rng); greyWindow(g, x + 140, y + 60, 18, 120, 1, rng); }
+    else if (v === 3) greyWindow(g, x + 70, y + 84, 116, 72, 2, rng);
+  },
+} satisfies Record<number, Painter>);
 
 /** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
 const GRAIN = { paving: 0.55, other: 0.4 };

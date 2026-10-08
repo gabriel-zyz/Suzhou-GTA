@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
+import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
 import { NIGHT } from './night';
@@ -40,6 +40,10 @@ const COLOR = {
   whitePagoda: new THREE.Color('#ebe8e1'),
   whitePagodaEave: new THREE.Color('#8e8a84'),
   spire: new THREE.Color('#5c4b30'),
+  /** 甲辰巷砖塔 (Commons 2012, 2023): bare grey-black brick, corbelled brick eaves, a bluestone finial (ISSUES B60). */
+  brickPagoda: new THREE.Color('#5f5d59'),
+  brickPagodaEave: new THREE.Color('#4a4845'),
+  stoneFinial: new THREE.Color('#6f716f'),
   plinth: new THREE.Color('#8e8a80'),
   museumWall: new THREE.Color('#f3f2ee'),
   museumTrim: new THREE.Color('#4a4e54'),
@@ -505,11 +509,12 @@ function addOctFrustum(builder: MeshBuilder, cx: number, cy: number, r0: number,
 /** Tiered octagonal pagoda (北寺塔, 瑞光塔, 双塔...). */
 function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, height: number): void {
   const [cx, cy, footprintR, tiers, look = 0] = pg;
-  // look: 0 plain, 1 北寺塔, 2 瑞光塔, 3 方塔 (scripts/build-mini.mjs PAGODA_LOOK).
-  const red = look === 1 || look === 2, ruiguang = look === 2, white = look === 3;
-  const body = ruiguang ? COLOR.ruiguangBody : red ? COLOR.pagodaRedBody : white ? COLOR.whitePagoda : COLOR.pagodaBody;
-  const r = THREE.MathUtils.clamp(footprintR * 0.6, 1.6, 8);
-  const plinth = Math.min(1.2, height * 0.08);
+  // look: 0 plain, 1 北寺塔, 2 瑞光塔, 3 方塔, 4 甲辰巷砖塔 (scripts/build-mini.mjs PAGODA_LOOK).
+  const red = look === 1 || look === 2, ruiguang = look === 2, white = look === 3, brick = look === 4;
+  const body = ruiguang ? COLOR.ruiguangBody : red ? COLOR.pagodaRedBody : white ? COLOR.whitePagoda : brick ? COLOR.brickPagoda : COLOR.pagodaBody;
+  // (甲辰巷砖塔 is only 1.2 m across: 6.8 m high, 5 storeys.)
+  const r = brick ? footprintR : THREE.MathUtils.clamp(footprintR * 0.6, 1.6, 8);
+  const plinth = brick ? 0.35 : Math.min(1.2, height * 0.08);
   addOctFrustum(builder, cx, cy, r * 1.3, 0, r * 1.3, plinth, COLOR.pagodaBase, true);
   const bodyHeight = height * 0.84 - plinth;
   const tierH = bodyHeight / tiers;
@@ -519,7 +524,7 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
     const eaveY = y0 + tierH * 0.74;
     addOctFrustum(builder, cx, cy, ri, y0, ri, eaveY, body, false);
     // Flared eave: wide at the bottom, sloping back to the next storey (瑞光塔's wider, 方塔's narrow).
-    const eaveOut = ri + Math.max(0.5, r * (ruiguang ? 0.4 : white ? 0.14 : 0.3));
+    const eaveOut = ri + (brick ? r * 0.32 : Math.max(0.5, r * (ruiguang ? 0.4 : white ? 0.14 : 0.3)));
     if (red && i > 0) {
       // The timber gallery standing out on the eave below: a floor edge (white on 北寺塔, dark timber on 瑞光塔), then a red railing.
       const gr = ri + Math.max(0.4, r * 0.22), floor = y0 + 0.05, edge = ruiguang ? COLOR.ruiguangFloor : COLOR.pagodaBand;
@@ -527,12 +532,12 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
       addOctFrustum(builder, cx, cy, ri, floor, gr, floor, edge, false);
       addOctFrustum(builder, cx, cy, gr, floor, gr, floor + 1.1, ruiguang ? COLOR.ruiguangRail : COLOR.pagodaRail, false);
     }
-    const eave = white ? COLOR.whitePagodaEave : COLOR.pagodaEave;
+    const eave = white ? COLOR.whitePagodaEave : brick ? COLOR.brickPagodaEave : COLOR.pagodaEave;
     addOctFrustum(builder, cx, cy, ri, eaveY, eaveOut, eaveY, eave, false);
     addOctFrustum(builder, cx, cy, eaveOut, eaveY, ri * 0.86, y0 + tierH, eave, i === tiers - 1);
   }
   const top = plinth + bodyHeight;
-  addOctFrustum(builder, cx, cy, r * 0.3, top, 0.05, height, COLOR.spire, false);
+  addOctFrustum(builder, cx, cy, r * 0.3, top, 0.05, height, brick ? COLOR.stoneFinial : COLOR.spire, false);
 }
 
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
@@ -1051,6 +1056,10 @@ function awningColor(c: string): THREE.Color {
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
 /** `xincun`: a walk-up of the old town's estates (老新村), repainted white with grey trim and roofed over. */
 function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined): void {
+  if (b.lm) {
+    addCivic(builder, detail, b, index % 4093);
+    return;
+  }
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     addPagoda(builder, b.pg, b.h);
     return;
@@ -1252,6 +1261,205 @@ function addRenheng(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, 
     const n = v0 === v1 ? axisV.clone().multiplyScalar(Math.sign(v0)) : axisU.clone().multiplyScalar(Math.sign(u0));
     detail.quad(P(u0, v0, eave - 0.28), P(u1, v1, eave - 0.28), P(u1, v1, eave + 0.02), P(u0, v0, eave + 0.02), RENHENG.edge, n);
   }
+}
+
+const CIVIC = {
+  /** 苏州图书馆's thin roof slabs, grey, standing out over the stone walls; their undersides pale. */
+  slab: new THREE.Color('#8e9094'),
+  slabUnder: new THREE.Color('#d5d2ca'),
+  /** 东吴大学: the clock faces, white with black hands; the flag on the tower (Commons). */
+  clockFace: new THREE.Color('#f1eee6'),
+  clockRim: new THREE.Color('#2a2c30'),
+  flagPole: new THREE.Color('#c8cacc'),
+  flag: new THREE.Color('#c8281e'),
+  /** The stand's concrete steps and blue seats, its steel roof (dark trusses under grey sheeting). */
+  concrete: new THREE.Color('#bdb9b1'),
+  seat: new THREE.Color('#2f62a8'),
+  seatPale: new THREE.Color('#dcdcd8'),
+  truss: new THREE.Color('#33363b'),
+  /** The granite podium's coping, and the planting on it (the parks' lawn green). */
+  ashlarTop: new THREE.Color('#9c8b78'),
+  podiumGreen: new THREE.Color('#5f7d48'),
+};
+const CIVIC_KIND: Record<number, number> = {
+  [CivicLook.Stone]: Facade.CivicStone, [CivicLook.White]: Facade.CivicWhite, [CivicLook.Colonial]: Facade.Colonial,
+  [CivicLook.Clock]: Facade.Colonial, [CivicLook.Stand]: Facade.Stand, [CivicLook.Ashlar]: Facade.Ashlar,
+};
+
+/** A flat slab (box) over an oriented rectangle, its underside drawn too. */
+function addSlab(builder: MeshBuilder, x: number, y: number, ang: number, hl: number, hw: number, y0: number, y1: number, color: THREE.Color, under: THREE.Color): void {
+  addRoofBox(builder, x, y, ang, hl, hw, y0, y1, color);
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const P = (u: number, v: number) => v3(x + u * c - v * s, y + u * s + v * c, y0);
+  builder.quad(P(-hl, hw), P(hl, hw), P(hl, -hw), P(-hl, -hw), under, UP.clone().negate());
+}
+
+/**
+ * The landmarks drawn each in its own way (ISSUES B60; b.lm, CivicLook):
+ * - Stone, 苏州图书馆 (2001; Commons 2015, 百度全景 2022-09): light stone panels, the entrance glass between stone
+ *   piers; a thin grey slab standing out over the flat roof, and on it a top storey set back under a slab of its own.
+ * - White: whitewash, grey aluminium windows, a grey plinth, under the grey tiled roof `g` (or a flat roof with a tiled coping).
+ * - Colonial, 东吴大学 (林堂 1903): grey brick with red-brick arches and arcades under a grey hipped roof.
+ * - Clock, 林堂's square tower: the same brick, a clock on each face near the top, a crenellated parapet, the flag.
+ * - Stand, 苏州市体育场's grandstand: the street sides its offices and shops (Facade.Stand), on the side facing the
+ *   field (edge `lmf`) concrete steps of blue seats down to a low wall, a steel roof over them on two masts.
+ * - Ashlar, 吴宫泛太平洋's podium on 新市路 and 苏州公园's gate piers: rough granite blocks, a coping, planting on top.
+ */
+function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number): void {
+  const look = b.lm!, kind = CIVIC_KIND[look] ?? Facade.CivicWhite;
+  const o = orientedBox(b.p);
+  if (look === CivicLook.Stand) {
+    addStand(builder, detail, b, seed);
+    return;
+  }
+  addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
+  if (look === CivicLook.Stone) {
+    addFlatPolygon(builder, b.p, b.hl, b.h, COLOR.concreteRoof);
+    addSlab(builder, o.cx, o.cy, o.ang, o.hl + 1.2, o.hw + 1.2, b.h - 0.05, b.h + 0.35, CIVIC.slab, CIVIC.slabUnder);
+    // The top storey, set back 3-4 m, under its own slab.
+    const inset = Math.min(4, o.hw * 0.3), top = b.h + 0.35 + 3.6;
+    const c = Math.cos(o.ang), s = Math.sin(o.ang), hl = o.hl - inset, hw = o.hw - inset;
+    if (hl > 2 && hw > 2) {
+      const ring: number[] = [];
+      for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) ring.push(o.cx + u * c - v * s, o.cy + u * s + v * c);
+      addRing(builder, ring, b.h + 0.35, top, TINT.neutral, () => Facade.CivicStone, seed + 1);
+      addSlab(builder, o.cx, o.cy, o.ang, hl + 0.9, hw + 0.9, top - 0.05, top + 0.3, CIVIC.slab, CIVIC.slabUnder);
+    }
+    return;
+  }
+  if (look === CivicLook.Ashlar) {
+    addRing(builder, b.p, b.h, b.h + 0.3, CIVIC.ashlarTop, () => Facade.None, seed);
+    // A podium is planted on top; a gate pier is capped with stone.
+    addFlatPolygon(builder, b.p, b.hl, b.h + 0.3, o.hl * o.hw > 30 ? CIVIC.podiumGreen : CIVIC.ashlarTop);
+    return;
+  }
+  if (look === CivicLook.Clock) {
+    addFlatPolygon(builder, b.p, b.hl, b.h, COLOR.concreteRoof);
+    // A cornice of red brick, the parapet's merlons round the top.
+    addSlab(detail, o.cx, o.cy, o.ang, o.hl + 0.25, o.hw + 0.25, b.h - 0.45, b.h - 0.15, new THREE.Color('#8b3f2f'), new THREE.Color('#6d3a2e'));
+    const c = Math.cos(o.ang), s = Math.sin(o.ang);
+    const at = (u: number, v: number): [number, number] => [o.cx + u * c - v * s, o.cy + u * s + v * c];
+    for (const [hl, hw, along] of [[o.hl, o.hw, true], [o.hw, o.hl, false]] as [number, number, boolean][]) {
+      const n = Math.max(2, Math.round((2 * hl) / 1.1));
+      for (const sv of [1, -1]) for (let k = 0; k <= n; k += 2) {
+        const t = -hl + (2 * hl * k) / n;
+        const [mx, my] = along ? at(t, sv * (hw - 0.2)) : at(sv * (hw - 0.2), t);
+        addRoofBox(detail, mx, my, o.ang, 0.28, 0.2, b.h, b.h + 0.9, new THREE.Color('#77746e'));
+      }
+    }
+    // A clock face high on each side: a white disc in a dark rim, the hands at ten past ten.
+    const r = Math.min(1.3, Math.min(o.hl, o.hw) * 0.42), cy = b.h - 2.4;
+    for (const [du, dv] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      const off = du ? o.hl + 0.06 : o.hw + 0.06;
+      const [fx, fy] = at(du * off, dv * off);
+      const nx = du * c - dv * s, ny = du * s + dv * c, tx = -ny, ty = nx;
+      const out = v3(nx, ny);
+      const pt = (a: number, rr: number, d = 0) => v3(fx + tx * Math.cos(a) * rr + nx * d, fy + ty * Math.cos(a) * rr + ny * d, cy + Math.sin(a) * rr);
+      for (let k = 0; k < 16; k++) {
+        const a0 = (k / 16) * Math.PI * 2, a1 = ((k + 1) / 16) * Math.PI * 2;
+        detail.tri(pt(0, 0, 0.01), pt(a0, r + 0.14, 0.01), pt(a1, r + 0.14, 0.01), CIVIC.clockRim, out);
+        detail.tri(pt(0, 0, 0.03), pt(a0, r, 0.03), pt(a1, r, 0.03), CIVIC.clockFace, out);
+      }
+      for (const [a, len, w] of [[Math.PI * 0.83, r * 0.55, 0.09], [Math.PI * 0.17, r * 0.85, 0.06]] as [number, number, number][]) {
+        const ex = Math.cos(a), ey = Math.sin(a);
+        const q = (sx: number, sy: number) => v3(fx + tx * sx + nx * 0.05, fy + ty * sx + ny * 0.05, cy + sy);
+        detail.quad(q(-ey * w, ex * w), q(ex * len - ey * w, ey * len + ex * w), q(ex * len + ey * w, ey * len - ex * w), q(ey * w, -ex * w), CIVIC.clockRim, out);
+      }
+    }
+    // The flag on its pole.
+    addRoofBox(detail, o.cx, o.cy, o.ang, 0.05, 0.05, b.h, b.h + 6, CIVIC.flagPole);
+    const [px, py] = [o.cx, o.cy], fl = 2.2;
+    detail.quad(v3(px, py, b.h + 5.9), v3(px + c * fl, py + s * fl, b.h + 5.8), v3(px + c * fl, py + s * fl, b.h + 4.5), v3(px, py, b.h + 4.4), CIVIC.flag, v3(-s, c));
+    detail.quad(v3(px + c * fl, py + s * fl, b.h + 5.8), v3(px, py, b.h + 5.9), v3(px, py, b.h + 4.4), v3(px + c * fl, py + s * fl, b.h + 4.5), CIVIC.flag, v3(s, -c));
+    return;
+  }
+  // White and Colonial: a tiled roof over `g`, or a flat roof behind a tiled coping.
+  if (b.g) {
+    const style: RoofStyle = look === CivicLook.Colonial ? { pitch: 0.42, plainRidge: true } : { pitch: 0.5 };
+    addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, pick(TINT.roof, seed), seed, style, detail);
+    return;
+  }
+  addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
+  addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);
+}
+
+/**
+ * 苏州市体育场's grandstand (百度全景 环体路 2019-04, satellite): its back to the street, two storeys of offices and
+ * shops (Facade.Stand); facing the field, concrete steps of blue seats rising from a low wall at the track to the
+ * top of the back, the end walls cut to the slope; over the seats a cantilevered steel roof, dark trusses under grey
+ * sheeting, rising toward the field, hung from two masts at the back.
+ */
+function addStand(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number): void {
+  const n = b.p.length / 2, f = b.lmf ?? 0;
+  const ax = b.p[f * 2], ay = b.p[f * 2 + 1], bx = b.p[((f + 1) % n) * 2], by = b.p[((f + 1) % n) * 2 + 1];
+  const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+  // The ring is counter-clockwise: the inside is to the left of the field edge.
+  const ix = -uy, iy = ux;
+  let depth = 0;
+  for (let i = 0; i < n; i++) depth = Math.max(depth, (b.p[i * 2] - ax) * ix + (b.p[i * 2 + 1] - ay) * iy);
+  const front = 1.1, back = 2.6, rows = Math.max(3, Math.floor((depth - back) / 0.85));
+  const tread = (depth - back) / rows, riser = (b.h - 0.6 - front) / rows;
+  const P = (t: number, d: number, h: number) => v3(ax + ux * t + ix * d, ay + uy * t + iy * d, h);
+  // The height of the seating at a depth d from the field edge.
+  const slope = (d: number) => (d >= depth - back ? b.h : front + Math.min(rows, Math.ceil(d / tread)) * riser);
+  // Street sides: walls to the full height, but the two ends, which follow the slope of the seats.
+  for (let i = 0; i < n; i++) {
+    if (i === f) continue;
+    const j = (i + 1) % n;
+    const x0 = b.p[i * 2], y0 = b.p[i * 2 + 1], x1 = b.p[j * 2], y1 = b.p[j * 2 + 1];
+    const d0 = (x0 - ax) * ix + (y0 - ay) * iy, d1 = (x1 - ax) * ix + (y1 - ay) * iy;
+    const h0 = Math.abs(d0 - d1) > 1 ? slope(d0) : b.h, h1 = Math.abs(d0 - d1) > 1 ? slope(d1) : b.h;
+    const L = Math.hypot(x1 - x0, y1 - y0), bays = Math.max(1, Math.round(L / FACADE_LAYOUT[Facade.Stand].bay));
+    const out = v3(y1 - y0, -(x1 - x0)).normalize();
+    if (Math.abs(h0 - h1) < 0.01) builder.quad(v3(x0, y0, 0), v3(x1, y1, 0), v3(x1, y1, h1), v3(x0, y0, h0), TINT.neutral, out, { kind: Facade.Stand, seed, uv: [[0, 0], [bays, 0], [bays, h1], [0, h0]] });
+    else {
+      // Stepped down the end: one quad per row, so the top follows the seats.
+      const steps = 12;
+      for (let k = 0; k < steps; k++) {
+        const ta = k / steps, tb = (k + 1) / steps;
+        const da = d0 + (d1 - d0) * ta, db = d0 + (d1 - d0) * tb, h = Math.max(slope(da), slope(db));
+        builder.quad(v3(x0 + (x1 - x0) * ta, y0 + (y1 - y0) * ta, 0), v3(x0 + (x1 - x0) * tb, y0 + (y1 - y0) * tb, 0), v3(x0 + (x1 - x0) * tb, y0 + (y1 - y0) * tb, h), v3(x0 + (x1 - x0) * ta, y0 + (y1 - y0) * ta, h), TINT.neutral, out,
+          { kind: Facade.Stand, seed, uv: [[bays * ta, 0], [bays * tb, 0], [bays * tb, h], [bays * ta, h]] });
+      }
+    }
+  }
+  // The low wall at the track, the steps and seats, the walkway at the back.
+  builder.quad(P(0, 0, 0), P(len, 0, 0), P(len, 0, front), P(0, 0, front), CIVIC.concrete, v3(-ix, -iy));
+  for (let k = 0; k < rows; k++) {
+    const d0 = k * tread, d1 = (k + 1) * tread, h = front + k * riser, h2 = front + (k + 1) * riser;
+    builder.quad(P(0, d0, h), P(len, d0, h), P(len, d1, h), P(0, d1, h), CIVIC.concrete, UP);
+    builder.quad(P(0, d1, h), P(len, d1, h), P(len, d1, h2), P(0, d1, h2), CIVIC.concrete, v3(-ix, -iy));
+    // A row of seats along the back of each step: blue, the aisles left pale.
+    for (let t = 0.6; t < len - 0.6; t += 9) {
+      const t1 = Math.min(t + 7.6, len - 0.6);
+      detail.quad(P(t, d1 - 0.35, h), P(t1, d1 - 0.35, h), P(t1, d1 - 0.12, h + 0.42), P(t, d1 - 0.12, h + 0.42), CIVIC.seat, v3(-ix, -iy).add(UP));
+    }
+  }
+  builder.quad(P(0, depth - back, b.h), P(len, depth - back, b.h), P(len, depth, b.h), P(0, depth, b.h), COLOR.concreteRoof, UP);
+  // The roof: from over the back of the stand out past the front, rising toward the field.
+  const r0 = depth + 0.5, r1 = -1.5, y0 = b.h + 2.4, y1 = b.h + 4.6;
+  const sheet = (u: number, d: number, y: number) => P(u, d, y);
+  const roofUv = (a: number, c: number, e: number, g: number): Surface => ({ kind: Facade.MetalRoof, seed, uv: [[a, c], [e, c], [e, g], [a, g]] });
+  const bay = FACADE_LAYOUT[Facade.MetalRoof].bay;
+  builder.quad(sheet(0, r0, y0 + 0.5), sheet(len, r0, y0 + 0.5), sheet(len, r1, y1 + 0.5), sheet(0, r1, y1 + 0.5), TINT.neutral, UP, roofUv(0, 0, len / bay, (r0 - r1) / bay));
+  builder.quad(sheet(0, r1, y1), sheet(len, r1, y1), sheet(len, r0, y0), sheet(0, r0, y0), CIVIC.truss, UP.clone().negate());
+  builder.quad(sheet(0, r1, y1), sheet(len, r1, y1), sheet(len, r1, y1 + 0.5), sheet(0, r1, y1 + 0.5), CIVIC.truss, v3(-ix, -iy));
+  builder.quad(sheet(len, r0, y0), sheet(0, r0, y0), sheet(0, r0, y0 + 0.5), sheet(len, r0, y0 + 0.5), CIVIC.truss, v3(ix, iy));
+  // Trusses across under the sheeting, and the posts and masts holding it up at the back.
+  for (let t = 0; t <= len + 0.01; t += len / Math.max(2, Math.round(len / 6))) {
+    detail.quad(sheet(t - 0.12, r1, y1), sheet(t + 0.12, r1, y1), sheet(t + 0.12, r0, y0), sheet(t - 0.12, r0, y0), CIVIC.truss, UP.clone().negate());
+    detail.quad(sheet(t, r1, y1 - 0.9), sheet(t, r0, y0 - 0.6), sheet(t, r0, y0), sheet(t, r1, y1), CIVIC.truss, v3(ux, uy));
+  }
+  for (const t of [len * 0.22, len * 0.78]) {
+    const [mx, my] = [ax + ux * t + ix * (depth - 0.6), ay + uy * t + iy * (depth - 0.6)];
+    addRoofBox(detail, mx, my, Math.atan2(uy, ux), 0.25, 0.25, b.h, b.h + 11, CIVIC.truss);
+    // Stays from the mast head down to the roof's front edge and to its back.
+    for (const [d, y] of [[r1, y1 + 0.5], [r0 - 1, y0 + 0.5]]) {
+      const tx = ax + ux * t + ix * d, ty = ay + uy * t + iy * d;
+      detail.quad(v3(mx, my, b.h + 10.8), v3(mx + ux * 0.06, my + uy * 0.06, b.h + 10.8), v3(tx + ux * 0.06, ty + uy * 0.06, y), v3(tx, ty, y), CIVIC.truss, v3(ix, iy));
+    }
+  }
+  void seed;
 }
 
 /** Patches MeshStandardMaterial to sample the facade atlas on surfaces with a facade kind. */

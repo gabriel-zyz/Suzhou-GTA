@@ -252,7 +252,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
     gardens.some((g) => x > g.x0 - g.m && x < g.x1 + g.m && y > g.y0 - g.m && y < g.y1 + g.m && nearRing(g.p, x, y, g.m));
 
   const walls: Wall[] = [];
-  const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda];
+  const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda, BuildingStyle.Civic];
   for (const b of world.buildings) {
     if (b.n != null || skip.includes(b.s) || b.h < 3) continue;
     const fronts = new Map<number, number>();

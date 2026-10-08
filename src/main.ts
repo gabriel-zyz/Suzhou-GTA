@@ -23,6 +23,7 @@ import { buildBillboards } from './world/billboards';
 import { buildWires } from './world/wires';
 import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
+import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
   walls.addSolid(paved.colliders());
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
+  walls.addSolid(civicColliders(world));
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
@@ -218,6 +220,7 @@ async function main(): Promise<void> {
       addCampusGates(world, chunkAt);
       addArchways(world, chunkAt);
       addTempleHalls(world, chunkAt);
+      addCivic(world, chunkAt);
       addCorridors(world, terrain, chunkAt);
       pavements.addTo(chunkAt);
       paved.addTo(chunkAt);

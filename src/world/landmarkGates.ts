@@ -19,10 +19,10 @@ import { polyline, sampleAt } from './terrain';
 // side of a two-storey gateway passage through it, its wings under grey hips.
 
 /** A local frame on the map: origin, unit vector along (u), and its left normal (w); heights are v. */
-interface Frame { ox: number; oy: number; ux: number; uy: number }
-const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
-const dir = (f: Frame, du: number, dw: number, dv = 0) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw, dv).normalize();
-const at = (f: Frame, u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+export interface Frame { ox: number; oy: number; ux: number; uy: number }
+export const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
+export const dir = (f: Frame, du: number, dw: number, dv = 0) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw, dv).normalize();
+export const at = (f: Frame, u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
@@ -90,7 +90,7 @@ const HEDGE = new THREE.Color('#47702c');
 const FLOWERS = [new THREE.Color('#d9b23a'), ...BLOOMS];
 
 const bayOf = (kind: number) => FACADE_LAYOUT[kind]?.bay ?? 3.6;
-const surf = (kind: number, u0: number, u1: number, v0: number, v1: number, seed: number): Surface => {
+export const surf = (kind: number, u0: number, u1: number, v0: number, v1: number, seed: number): Surface => {
   const bay = bayOf(kind);
   // (Stone courses are laid from below the ground, so their v starts a metre down.)
   const lift = kind === Facade.Stone ? 1 : 0;
@@ -98,7 +98,7 @@ const surf = (kind: number, u0: number, u1: number, v0: number, v1: number, seed
 };
 
 /** An upright box in frame f: u0..u1 along, w0..w1 across, v0..v1 high; sides with facade `kind` (or plain), a top. */
-function box(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number, color: THREE.Color, kind = 0, seed = 0, top = true): void {
+export function box(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number, color: THREE.Color, kind = 0, seed = 0, top = true): void {
   const s = (a0: number, a1: number) => (kind ? surf(kind, a0, a1, v0, v1, seed) : undefined);
   b.quad(P(f, u0, w0, v0), P(f, u1, w0, v0), P(f, u1, w0, v1), P(f, u0, w0, v1), color, dir(f, 0, -1), s(u0, u1));
   b.quad(P(f, u1, w1, v0), P(f, u0, w1, v0), P(f, u0, w1, v1), P(f, u1, w1, v1), color, dir(f, 0, 1), s(-u1, -u0));

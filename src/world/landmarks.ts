@@ -253,6 +253,21 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
     }
   }
 
+  // ----- Single named peaks (瑞云峰 in 织造署's garden, ISSUES B60): one tall water-worn stone, its waist narrow
+  // and its head broad, on a heap of squat stones by the water. -----
+  const pk = world.civic?.peaks ?? [];
+  for (let i = 0; i + 3 < pk.length; i += 4) {
+    const [x, y, H, head] = pk.slice(i, i + 4);
+    seed = 5000 + i * 13;
+    const z = Math.min(terrain.heightAt(x, y, 0), 0.05);
+    for (let k = 0; k < 5; k++) {
+      const b = (k / 5) * Math.PI * 2 + rnd() * 0.6, d = 0.9 + rnd() * 0.5;
+      stones.push({ x: x + Math.cos(b) * d, y: y + Math.sin(b) * d, z: z - 0.3, w: 1.4 + rnd() * 0.8, h: 0.8 + rnd() * 0.5, d: 1.2 + rnd() * 0.6, r: rnd() * Math.PI * 2, v: 5, shade: 0.8 + rnd() * 0.2 });
+    }
+    stones.push({ x, y, z: z + 0.3, w: 1.5, h: H * 0.55, d: 1.1, r: head, v: 2, shade: 0.95 });
+    stones.push({ x: x + 0.15, y: y - 0.1, z: z + 0.3 + H * 0.48, w: 2.0, h: H * 0.5, d: 1.3, r: head + 0.4, v: 4, shade: 1.0 });
+  }
+
   // Instanced by shape and by 160 m tile, so distant tiles can be culled.
   const rocks = new THREE.Group();
   rocks.name = 'garden-rocks';

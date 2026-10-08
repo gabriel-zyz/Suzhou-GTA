@@ -3124,6 +3124,509 @@ const RENHENG = {
   renhengGrove = { at: warp(...toWorld(42, 32)), r: 13 };
   log(`[mini] 仁恒仓街: ${cleared} old buildings and houses cleared, ${placed} blocks (${trimmed} trimmed off the lanes, ${dropped} dropped), 狮子口遗址馆, a square`);
 }
+// ---------- 补做的地标 (ISSUES B60) ----------
+// The landmarks the compact map had left as generic houses (ISSUES B59; the user, 10-08: 苏州图书馆, 苏州市体育场,
+// 甲辰巷砖塔, 苏州大学's old campus (东吴大学旧址), 织造署旧址 (十中), 苏州公园, 定慧寺, 吴宫泛太平洋), made as
+// 仁恒仓街 was: each site cleared where it stands (marked, taken out once numbered, so the rest of the town keeps its
+// shops and parked cars), the landmark laid out in a frame set on the streets round it. The compact map's blocks are
+// about half size, and so are these, but for their heights, steps and doors.
+const CIVIC_LOOK = { STONE: 1, WHITE: 2, COLONIAL: 3, CLOCK: 4, STAND: 5, ASHLAR: 6 };
+/** Roof kinds (src/world/types.ts RoofKind). */
+const ROOF = { GABLE: 0, HIP: 1, HIP_GABLE: 3, DOUBLE_HIP_GABLE: 5 };
+const civic = { stadium: [], courts: [], fences: [], gates: [], peaks: [], steps: [] };
+/** Trees the landmarks bring ([x, y, scale, kind] each, planted after the streetscape), and the rings the streetscape's trees, lamps and parked cars keep out of. */
+const civicTrees = [];
+const civicKeepOut = [];
+/** The cleared sites themselves: no courtyard walls or yard trees go up in them afterwards. */
+const civicSites = [];
+{
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  /** The point on a named road (any carriageway) nearest (x, y): where, its direction, and its reach (half width and pavement). */
+  const nearestOn = (name, x, y, filter = () => true) => {
+    let best = null;
+    for (const r of kept) {
+      if (nameOf(r.n) !== name || !filter(r)) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+        const [px, py, d] = closestOnSegment(x, y, ax, ay, bx, by);
+        if (best && d >= best.d) continue;
+        const L = Math.hypot(bx - ax, by - ay) || 1;
+        best = { x: px, y: py, d, ux: (bx - ax) / L, uy: (by - ay) / L, reach: r.w / 2 + frontOf(r) };
+      }
+    }
+    return best;
+  };
+  /** A frame: origin, unit u, and w to its left; `at` gives map points. Turned so +w points at (tx, ty). */
+  const frame = (ox, oy, ux, uy, tx, ty) => {
+    if (tx !== undefined && (tx - ox) * -uy + (ty - oy) * ux < 0) { ux = -ux; uy = -uy; }
+    return { ox, oy, ux, uy, ang: Math.atan2(uy, ux), at: (u, w) => [ox + ux * u - uy * w, oy + uy * u + ux * w], uw: (x, y) => [(x - ox) * ux + (y - oy) * uy, -(x - ox) * uy + (y - oy) * ux] };
+  };
+  const rectRing = (F, u0, u1, w0, w1) => [F.at(u0, w0), F.at(u1, w0), F.at(u1, w1), F.at(u0, w1)].flat().map(r1);
+  const roofOf = (F, u0, u1, w0, w1, kind) => {
+    const [cx, cy] = F.at((u0 + u1) / 2, (w0 + w1) / 2), hl = (u1 - u0) / 2, hw = (w1 - w0) / 2;
+    return hl >= hw ? [r1(cx), r1(cy), r3(F.ang), r2(hl), r2(hw), kind] : [r1(cx), r1(cy), r3(F.ang + Math.PI / 2), r2(hw), r2(hl), kind];
+  };
+  /** A road's near edge (its reach in) across frame F at u: the w of its polyline there, toward the frame's origin side. */
+  const edgeW = (F, name, u, side = -1) => {
+    const pts = kept.filter((r) => nameOf(r.n) === name).flatMap((r) => unflat(r.p).map(([x, y]) => [...F.uw(x, y), r.w / 2 + frontOf(r)]));
+    let best = null;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ua, wa, ra] = pts[i], [ub, wb] = pts[i + 1];
+      if ((ua - u) * (ub - u) > 0 || ua === ub) continue;
+      const w = wa + ((wb - wa) * (u - ua)) / (ub - ua) + side * ra;
+      if (!best || Math.abs(w) < Math.abs(best)) best = w;
+    }
+    return best;
+  };
+  const KEEP = new Set([STYLE.PAGODA, STYLE.MUSEUM, STYLE.GARDEN, STYLE.PAVILION, STYLE.STATION]);
+  /** Clears a site (a compact-map ring): the buildings and houses whose centres are in it, the street walls along it. */
+  const clearSite = (ring, keep = () => false) => {
+    civicSites.push(ring);
+    const R = unflat(ring);
+    let n = 0;
+    for (const b of outBuildings) {
+      if (b === station || b.gone || b.civic || KEEP.has(b.s) || keep(b)) continue;
+      if (pointInRing(ringCentre(b.p), R)) { b.gone = true; n++; }
+    }
+    for (const h of outHouses) if (!h.gone && !keep(h) && pointInRing([h[0], h[1]], R)) { h.gone = true; n++; }
+    const w = frontage.walls;
+    for (let i = w.length - 5; i >= 0; i -= 5) if (pointInRing([(w[i] + w[i + 2]) / 2, (w[i + 1] + w[i + 3]) / 2], R)) { w.splice(i, 5); n++; }
+    return n;
+  };
+  /**
+   * Puts down a building in frame F (u0..u1 × w0..w1), shrinking it a metre all round at a time while it reaches onto
+   * a street; `roof`: a pitched roof of that kind over it. Returns the record (null if it never fitted).
+   */
+  const placeBox = (F, [u0, u1, w0, w1], h, extra, roof, quiet = false, slide = 0) => {
+    let why = '';
+    // Where the real place is taken by a street: slid up to `slide` metres, nearest first; then shrunk.
+    const shifts = [[0, 0]];
+    for (let r = 1.5; r <= slide; r += 1.5) for (let k = 0; k < 8; k++) shifts.push([Math.round(Math.cos((k * Math.PI) / 4) * r * 10) / 10, Math.round(Math.sin((k * Math.PI) / 4) * r * 10) / 10]);
+    for (let k = 0; k < 6; k++) {
+      for (const [su, sw] of k ? [[0, 0]] : shifts) {
+        const a = u0 + k + su, b = u1 - k + su, c = w0 + k + sw, d = w1 - k + sw;
+        if (b - a < 2 || d - c < 2) break;
+        const p = rectRing(F, a, b, c, d);
+        const hit = intrusion(p);
+        if (hit.d > STREET_TOL) { why = `压路 ${hit.d.toFixed(1)} m`; continue; }
+        const R = unflat(p);
+        // (A clock tower stands in its hall.)
+        if (extra.lm !== CIVIC_LOOK.CLOCK && outBuildings.some((q) => q.civic && !q.gone && (unflat(q.p).some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, unflat(q.p)))))) { why = '和别的楼重叠'; continue; }
+        const o = { p, h, ns: 1, civic: true, ...extra };
+        if (roof !== undefined) o.g = roofOf(F, a, b, c, d, roof);
+        outBuildings.push(o);
+        return o;
+      }
+    }
+    if (!quiet) log(`[mini] 补做的地标: ${extra.n != null ? nameOf(extra.n) : '一栋'} 放不下（${why || '太小'}，${u0.toFixed(1)}..${u1.toFixed(1)} × ${w0.toFixed(1)}..${w1.toFixed(1)}）`);
+    return null;
+  };
+  const civicBox = (F, box, h, lm, name, roof, extra = {}, quiet = false, slide = 0) => placeBox(F, box, h, { s: STYLE.CIVIC, lm, ...(name ? { n: nameIndex(name) } : {}), ...extra }, roof, quiet, slide);
+  /** Street wall pieces (2 m, as along 竹辉路, B37) from (u0, w) to (u1, w) in F, colour as WALL_COLOR (1 yellow, 2 white). */
+  const wallAlong = (F, u0, u1, w, color, gaps = []) => {
+    for (let u = u0; u < u1 - 0.3; u += 2) {
+      const e = Math.min(u + 2, u1);
+      if (gaps.some(([g0, g1]) => e > g0 && u < g1)) continue;
+      const [ax, ay] = F.at(u, w), [bx, by] = F.at(e, w);
+      frontage.walls.push(r1(ax), r1(ay), r1(bx), r1(by), color);
+    }
+  };
+  const tree = (F, u, w, scale, kind) => { const [x, y] = F.at(u, w); civicTrees.push(r1(x), r1(y), r2(scale), kind); };
+  const pond = (F, u0, u1, w0, w1, n = 12) => {
+    // An irregular oval pond.
+    const p = [], cu = (u0 + u1) / 2, cw = (w0 + w1) / 2, ru = (u1 - u0) / 2, rw = (w1 - w0) / 2;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2, j = 0.85 + hash01(k * 7 + u0 * 3 + w0) * 0.25;
+      p.push(...F.at(cu + Math.cos(a) * ru * j, cw + Math.sin(a) * rw * j));
+    }
+    const ring = p.map(r1);
+    waterPolys.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat() });
+    return ring;
+  };
+  const lawn = (ring, k = 0, name) => green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k, ...(name ? { n: nameIndex(name) } : {}) });
+  const fromReal = (x, y) => warp(x, y);
+  const stats = [];
+
+  // ----- 苏州图书馆 (人民路 858 号, 2001): Commons 2015, 百度全景 人民路 2022-09, satellite. -----
+  // North: the main building, light stone, four storeys and a set-back top under thin grey slabs, its glass entrance
+  // up wide granite steps from a forecourt on 人民路. In the middle 天香小筑, a garden of halls and a pond. Along
+  // 人民路 there, a white wall with grey coping. South: the paved 知识广场, a white wing on its east side (lecture
+  // hall, children's library) and one along its south edge. Trees round the square.
+  {
+    const SITE = [[-129, -934], [-103, -1128], [-19, -1124], [-27, -933]];
+    const site = warpFlat(SITE.flat(), true, 3);
+    const [cx, cy] = ringCentre(site);
+    const R = nearestOn('人民路', cx, cy);
+    const F = frame(R.x, R.y, R.ux, R.uy, cx, cy);
+    let uMin = Infinity, uMax = -Infinity;
+    for (let i = 0; i < site.length; i += 2) { const [u] = F.uw(site[i], site[i + 1]); uMin = Math.min(uMin, u); uMax = Math.max(uMax, u); }
+    // u runs along 人民路; which end is north?
+    const northSign = F.at(1, 0)[1] > F.oy ? 1 : -1;
+    const uN = northSign > 0 ? uMax - 1 : uMin + 1, uS = northSign > 0 ? uMin + 1 : uMax - 1, du = -northSign;
+    const along = (a, b) => [uN + du * a, uN + du * b].sort((p, q) => p - q);
+    const w0 = R.reach + 0.4;
+    const far = (a, b) => Math.min(...[a, (a + b) / 2, b].map((t) => (edgeW(F, '张思良巷', uN + du * t, -1) ?? w0 + 44) - 0.8));
+    const len = Math.abs(uS - uN);
+    const cleared = clearSite(rectRing(F, Math.min(uN, uS) - 1, Math.max(uN, uS) + 1, w0 - 1, far(0, len) + 1));
+    // The main building and its steps.
+    const mainB = [0, Math.min(30, len * 0.32)], wm0 = w0 + 8, wm1 = Math.min(far(...mainB) - 1, wm0 + 34);
+    const main = civicBox(F, [...along(...mainB), wm0, wm1], 16, CIVIC_LOOK.STONE, '苏州图书馆');
+    if (main) {
+      const [sx, sy] = F.at(uN + du * (mainB[0] + mainB[1]) / 2, wm0 - 0.05);
+      civic.steps.push(r1(sx), r1(sy), r3(F.ang - Math.PI / 2), 6.5, 4.5, 1.35);
+      plazas.push({ p: rectRing(F, ...along(...mainB), w0, wm0), pv: 1 });
+      civicKeepOut.push(rectRing(F, ...along(...mainB), w0 - 0.2, wm0));
+    }
+    // 天香小筑.
+    const g0 = mainB[1] + 3, g1 = Math.min(g0 + 18, len * 0.55);
+    const gw0 = w0 + 9, gw1 = far(g0, g1) - 1;
+    lawn(rectRing(F, ...along(g0, g1), w0 + 2, gw1), 1, '天香小筑');
+    pond(F, ...along(g0 + 6, g1 - 3), gw0 + 4, gw0 + 14);
+    placeBox(F, [...along(g0 + 1, g0 + 6.5), gw1 - 13, gw1 - 2], 4.6, { s: STYLE.GARDEN, n: nameIndex('天香小筑') }, 3);
+    placeBox(F, [...along(g1 - 4.5, g1 - 1.5), gw1 - 6, gw1 - 3], 3.6, { s: STYLE.PAVILION });
+    { const [rx, ry] = F.at(uN + du * (g0 + 4), gw0 + 1); rockeries.push(r1(rx), r1(ry), 2, 2.4, 511); }
+    for (const [t, w, k] of [[g0 + 2, gw0 - 4, TREE.OSMANTHUS], [g1 - 2, gw0 - 4, TREE.CAMPHOR], [g0 + 9, gw1 - 3, TREE.MAPLE], [g1 - 1, gw0 + 18, TREE.OSMANTHUS], [g0 + 1, gw1 - 16, TREE.PINE]]) tree(F, uN + du * t, w, 0.75, k);
+    wallAlong(F, ...along(g0 - 1, g1 + 1), w0 + 0.8, 2);
+    // The square, its wings, its trees.
+    const s0 = g1 + 2, s1 = len;
+    const eastW = Math.max(w0 + 26, far(s0, s1) - 16);
+    plazas.push({ p: rectRing(F, ...along(s0, s1 - 9), w0, eastW - 2), pv: 1 });
+    civicKeepOut.push(rectRing(F, ...along(s0, s1 - 9), w0 - 0.2, eastW - 2));
+    civicBox(F, [...along(s0, s1 - 1), eastW, far(s0, s1) - 0.5], 10, CIVIC_LOOK.WHITE, null, ROOF.HIP);
+    civicBox(F, [...along(s1 - 8.5, s1 - 0.5), w0 + 3, eastW - 3], 8, CIVIC_LOOK.WHITE, null, ROOF.GABLE);
+    for (let t = s0 + 3; t < s1 - 11; t += 7) tree(F, uN + du * t, eastW - 4, 0.8, TREE.CAMPHOR);
+    for (let w = w0 + 4; w < eastW - 6; w += 7) tree(F, uN + du * (s1 - 11), w, 0.8, TREE.CAMPHOR);
+    stats.push(`图书馆 ${cleared} 栋清掉`);
+  }
+
+  // ----- 苏州市体育场 (五卅路, inside 环体路): satellite, 百度全景 环体路 2019-04, 五卅路 2022-11. -----
+  // The ring road's inside, less the shops along 五卅路 (the east stand's back): the main stand on the west, its
+  // offices and shops to the street, blue seats under a steel roof to the field; a red track round the pitch.
+  {
+    const ring = kept.filter((r) => nameOf(r.n) === '环体路').flatMap((r) => unflat(r.p));
+    if (ring.length) {
+      const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+      const yN = Math.max(...ys), yS = Math.min(...ys), xW = Math.min(...xs);
+      const ym = (yN + yS) / 2;
+      const W5 = nearestOn('五卅路', xW + 60, ym);
+      // North along 五卅路, +w west.
+      const F = frame(W5.x, W5.y, W5.uy > 0 ? W5.ux : -W5.ux, W5.uy > 0 ? W5.uy : -W5.uy, xW, ym);
+      const reach = 3 + 1.2;
+      const [, wWest] = F.uw(xW + reach, ym), [uNorth] = F.uw(W5.x, yN - reach), [uSouth] = F.uw(W5.x, yS + reach);
+      const wEast = W5.reach + 13;
+      const cleared = clearSite(rectRing(F, uSouth, uNorth, wEast, wWest), (b) => !Array.isArray(b) && (b.n != null));
+      const standD = 8.5, gap = 1.2, hw = Math.min(19, (wWest - wEast - standD - gap) / 2), hl = (uNorth - uSouth) / 2 - 0.8;
+      const cu = (uNorth + uSouth) / 2, cw = wEast + hw;
+      const [scx, scy] = F.at(cu, cw);
+      civic.stadium.push(r1(scx), r1(scy), r3(F.ang), r2(hl), r2(hw), 4.9, 0);
+      civicKeepOut.push(rectRing(F, cu - hl - 1, cu + hl + 1, cw - hw - 1, cw + hw + 1));
+      // The main stand on the west, along the straight, as long as the ring road's corners let it be; its field
+      // edge is the first (east) side.
+      let st = null;
+      for (let sl = Math.min(hl - hw + 6, hl - 3); sl >= 14 && !st; sl -= 2) st = civicBox(F, [cu - sl, cu + sl, cw + hw + gap, cw + hw + gap + standD], 9, CIVIC_LOOK.STAND, '苏州市体育场', undefined, {}, sl > 15);
+      if (st) st.lmf = 0;
+      stats.push(`体育场 ${cleared} 栋清掉，跑道 ${Math.round(2 * hl)}×${Math.round(2 * hw)} m`);
+    }
+  }
+
+  // ----- 甲辰巷砖塔 (国保, Commons 2012 and 2023): a little octagonal brick pagoda, five storeys, 6.8 m, 1.2 m across, in
+  // its own paved yard behind an iron railing among the houses off 甲辰巷. -----
+  {
+    let [x, y] = fromReal(1344, -117);
+    const L = nearestOn('甲辰巷', x, y);
+    if (L && L.d < 8) {
+      const nx = L.d > 0.5 ? (x - L.x) / L.d : -L.uy, ny = L.d > 0.5 ? (y - L.y) / L.d : L.ux;
+      x = L.x + nx * 8; y = L.y + ny * 8;
+    }
+    const F = frame(x, y, L ? L.ux : 1, L ? L.uy : 0);
+    const yard = rectRing(F, -4.5, 4.5, -4.5, 4.5);
+    const cleared = clearSite(rectRing(F, -5.5, 5.5, -5.5, 5.5));
+    plazas.push({ p: yard, pv: 1 });
+    civicKeepOut.push(yard);
+    const oct = [];
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + Math.PI / 8; oct.push(r1(x + Math.cos(a) * 0.85), r1(y + Math.sin(a) * 0.85)); }
+    outBuildings.push({ p: oct, h: 6.8, s: STYLE.PAGODA, pg: [r1(x), r1(y), 0.6, 5, 4], n: nameIndex('甲辰巷砖塔'), civic: true });
+    // The railing round the yard, the gate on the lane's side left open.
+    const side = L ? F.uw(L.x, L.y)[1] : -10;
+    for (const [a, b] of [[[-4.5, -4.5], [4.5, -4.5]], [[4.5, -4.5], [4.5, 4.5]], [[4.5, 4.5], [-4.5, 4.5]], [[-4.5, 4.5], [-4.5, -4.5]]]) {
+      const mid = (a[1] + b[1]) / 2;
+      if ((side < 0 && mid < -4) || (side > 0 && mid > 4)) {
+        // Two short runs either side of a 2 m gate.
+        for (const [p, q] of [[a, [(a[0] + b[0]) / 2 - 1, (a[1] + b[1]) / 2]], [[(a[0] + b[0]) / 2 + 1, (a[1] + b[1]) / 2], b]]) civic.fences.push(...F.at(...p).map(r1), ...F.at(...q).map(r1));
+      } else civic.fences.push(...F.at(...a).map(r1), ...F.at(...b).map(r1));
+    }
+    for (const [u, w] of [[-3.2, 3.2], [3.2, 3.2]]) tree(F, u, w, 0.45, TREE.OSMANTHUS);
+    stats.push(`甲辰巷砖塔 ${cleared} 栋清掉`);
+  }
+
+  // ----- 东吴大学旧址 (苏州大学天赐庄校区): Commons (林堂), 百度全景 十梓街 2016, satellite. -----
+  // 林堂 (1903, the clock tower) on the north side of the big lawn, between 钟楼西路 and 钟楼东路: three storeys of
+  // grey brick with red-brick arcades, the square tower in the middle of the lawn front; tall conifers either side.
+  // The old halls round the lawn as the satellite has them: 精蕴楼 and 维格堂 on the west, 维正楼, 子实堂 and 精正楼 on the east.
+  {
+    const [tx, ty] = fromReal(1575, -790);
+    const Wr = nearestOn('钟楼西路', tx, ty), Er = nearestOn('钟楼东路', tx, ty);
+    if (Wr && Er) {
+      // u east along the line between the two lanes, w north.
+      const ex = Er.x - Wr.x, ey = Er.y - Wr.y, L = Math.hypot(ex, ey);
+      const F = frame(Wr.x, Wr.y, ex / L, ey / L, Wr.x, Wr.y + 10);
+      const [, wT] = F.uw(tx, ty);
+      const u0 = Wr.reach + 0.6, u1 = L - Er.reach - 0.6;
+      const lawnGreen = green.find((g) => g.k === 0 && pointInRing(F.at((u0 + u1) / 2, wT - 25), unflat(g.p)));
+      let lawnTop = wT - 14;
+      if (lawnGreen) for (let i = 0; i < lawnGreen.p.length; i += 2) lawnTop = Math.max(lawnTop, Math.min(wT - 6, F.uw(lawnGreen.p[i], lawnGreen.p[i + 1])[1]));
+      const front = lawnTop + 4, depth = 12;
+      const cleared = clearSite(rectRing(F, u0 - 0.5, u1 + 0.5, lawnTop + 0.5, (edgeW(F, '东吴路', (u0 + u1) / 2, -1) ?? front + 34) - 0.5));
+      const mid = (u0 + u1) / 2, half = Math.min(15, (u1 - u0) / 2 - 0.5);
+      civicBox(F, [mid - half, mid + half, front, front + depth], 13, CIVIC_LOOK.COLONIAL, '林堂', ROOF.HIP);
+      civicBox(F, [mid - 2.6, mid + 2.6, front - 1.2, front + 4], 23, CIVIC_LOOK.CLOCK, '钟楼');
+      lawn(rectRing(F, u0, u1, lawnTop - 1, front - 0.5), 0);
+      // The lawn stays open (Commons: 大草坪), but for the conifers before 林堂.
+      civicKeepOut.push(rectRing(F, u0, u1, lawnTop - 1, front - 0.5));
+      if (lawnGreen) civicKeepOut.push(lawnGreen.p);
+      plazas.push({ p: rectRing(F, mid - 4, mid + 4, lawnTop - 0.6, front - 1.2) });
+      for (const s of [-1, 1]) {
+        tree(F, mid + s * 6.5, front - 2.5, 1.25, TREE.PINE);
+        tree(F, mid + s * (half - 1.5), front - 2.5, 1.1, TREE.PINE);
+      }
+      for (let w = front + depth + 4; w < front + depth + 20; w += 7) for (const u of [u0 + 3, mid - 6, mid + 6, u1 - 3]) tree(F, u, w, 0.95, TREE.CAMPHOR);
+      // The halls round the lawn, each at its own place in the real town, turned square with 林堂.
+      const halls = [['精蕴楼', 1494, -790, 16, 13, 12], ['维格堂', 1530, -881, 14, 10, 10], ['维正楼', 1638, -820, 17, 11, 13], ['子实堂', 1640, -858, 15, 10, 10], ['精正楼', 1675, -846, 10, 10, 10]];
+      let n = 0;
+      for (const [name, rx, ry, a, b, h] of halls) {
+        const [hx, hy] = fromReal(rx, ry), [hu, hw] = F.uw(hx, hy);
+        const box = [hu - a / 2, hu + a / 2, hw - b / 2, hw + b / 2];
+        n += clearSite(rectRing(F, box[0] - 2, box[1] + 2, box[2] - 2, box[3] + 2), (q) => !Array.isArray(q) && q.civic);
+        if (civicBox(F, box, h, CIVIC_LOOK.COLONIAL, name, ROOF.HIP, {}, false, 6)) {
+          for (const s of [-1, 1]) tree(F, hu + s * (a / 2 + 2.5), hw - b / 2 - 2, 0.9, TREE.CAMPHOR);
+          lawn(rectRing(F, box[0] - 2, box[1] + 2, box[2] - 2, box[3] + 2), 0);
+        }
+      }
+      stats.push(`东吴大学 ${cleared + n} 栋清掉`);
+    }
+  }
+
+  // ----- 织造署旧址 (苏州十中, 带城桥下塘 18 号): OSM's outline of the school, satellite; 瑞云峰 from Commons. -----
+  // In the west, the old palace garden (西花园): trees close round a pond with 瑞云峰, 5 m of Taihu stone, on its
+  // bank, a rockery, a pavilion. 振华堂 of the 振华 girls' school, a long dark-roofed hall east of the garden, and a
+  // red-roofed one beyond; a white teaching block on 孔付司巷; in the east part the sports ground, a blue track round
+  // the pitch, a blue court south of it.
+  {
+    const CAMPUS = [[809, -1019], [821, -1123], [956, -1118], [948, -1064], [1003, -1053], [1009, -1046], [1006, -1027], [1051, -1018], [1056, -1057], [1099, -1052], [1103, -1093], [1142, -1089], [1136, -1023], [1196, -1018], [1191, -931], [1073, -941], [986, -967], [928, -962], [817, -984]];
+    const site = warpFlat(CAMPUS.flat(), true, 3);
+    // A frame square with 孔付司巷 (u east, w north), set at the warped corner of the garden.
+    const [ax, ay] = fromReal(830, -1000), [bx, by] = fromReal(900, -1000);
+    const L = Math.hypot(bx - ax, by - ay);
+    const F = frame(ax, ay, (bx - ax) / L, (by - ay) / L, ax, ay + 10);
+    const cleared = clearSite(site);
+    const at = (x, y) => F.uw(...fromReal(x, y));
+    // The garden: real 822-900 × -985..-1062.
+    const [gu0, gw1] = at(822, -985), [gu1, gw0] = at(900, -1062);
+    lawn(rectRing(F, gu0, gu1, gw0, gw1), 1, '织造署旧址');
+    // The rest of the campus grassed between its buildings and courts (the garden's ground cut out of it).
+    green.push({ p: signedArea(unflat(site)) > 0 ? site : unflat(site).reverse().flat(), k: 0, hl: [(() => { const h = rectRing(F, gu0, gu1, gw0, gw1); return signedArea(unflat(h)) > 0 ? unflat(h).reverse().flat() : h; })()] });
+    const pu0 = gu0 + (gu1 - gu0) * 0.18, pu1 = gu0 + (gu1 - gu0) * 0.7, pw0 = gw0 + (gw1 - gw0) * 0.3, pw1 = gw0 + (gw1 - gw0) * 0.62;
+    pond(F, pu0, pu1, pw0, pw1, 14);
+    const [px, py] = F.at(pu0 + (pu1 - pu0) * 0.35, pw1 + 1.6);
+    civic.peaks.push(r1(px), r1(py), 5.1, r3(F.ang + 0.3));
+    // (Nothing planted right round the stone: it is seen across the pond.)
+    { const ring = []; for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; ring.push(r1(px + Math.cos(a) * 4.5), r1(py + Math.sin(a) * 4.5)); } civicKeepOut.push(ring); }
+    { const [rx, ry] = F.at(gu1 - 5, gw1 - 6); rockeries.push(r1(rx), r1(ry), 2.6, 2.8, 733); }
+    placeBox(F, [pu1 + 1, pu1 + 4.5, pw0 - 1, pw0 + 2.5], 3.6, { s: STYLE.PAVILION });
+    for (let u = gu0 + 2; u < gu1 - 1; u += 5.5) for (let w = gw0 + 2; w < gw1 - 1; w += 5.5) {
+      const j = hash01(Math.round(u * 31 + w * 17));
+      if (u > pu0 - 2.5 && u < pu1 + 5 && w > pw0 - 2.5 && w < pw1 + 3.5) continue;
+      tree(F, u + (j - 0.5) * 2, w + (hash01(j * 1e4) - 0.5) * 2, 0.8 + j * 0.3, j < 0.4 ? TREE.CAMPHOR : j < 0.6 ? TREE.PINE : j < 0.8 ? TREE.OSMANTHUS : TREE.MAPLE);
+    }
+    // 振华堂 and the red-roofed hall (real 900-920 × -1030..-1055, 965-1020 × -1000..-1015), the teaching block on 孔付司巷.
+    const hall = (x0, y0, x1, y1, h, look, name, roof) => { const [a0, c0] = at(x0, y1), [a1, c1] = at(x1, y0); return civicBox(F, [Math.min(a0, a1), Math.max(a0, a1), Math.min(c0, c1), Math.max(c0, c1)], h, look, name, roof, {}, false, 9); };
+    const zhen = hall(900, -1056, 921, -1028, 9, CIVIC_LOOK.COLONIAL, '振华堂', ROOF.HIP);
+    // The lane through the school (a service road in the data, a street in the compact map): from 孔付司巷 south,
+    // west, then south again to 带城桥下塘. The other buildings go where it leaves room, as near their real places as that.
+    const laneR = kept.find((r) => nameOf(r.n) === '' && r.k === 2 && unflat(r.p).some(([x, y]) => Math.hypot(...[x - fromReal(1004, -1040)[0], y - fromReal(1004, -1040)[1]]) < 12));
+    if (laneR) {
+      const lp = unflat(laneR.p).map(([x, y]) => F.uw(x, y)), lr = laneR.w / 2 + frontOf(laneR) + 0.6;
+      // The north-south run's u (its first two points), the bend's w, the south stub's u.
+      const uLaneN = Math.min(lp[0][0], lp[1][0]) - lr, wBend = Math.max(lp[1][1], lp[2][1]) + lr, uStub = Math.min(lp[2][0], lp[3]?.[0] ?? lp[2][0]) - lr;
+      const [, wKong] = F.uw(...fromReal(950, -968));
+      const zu1 = zhen ? Math.max(...unflat(zhen.p).map(([x, y]) => F.uw(x, y)[0])) + 3 : gu1 + 14;
+      civicBox(F, [zu1, uLaneN, wKong - 13, wKong - 3], 14, CIVIC_LOOK.WHITE, '苏州市第十中学', ROOF.HIP, {}, false, 4);
+      civicBox(F, [uLaneN + 2 * lr + 1.5, uLaneN + 2 * lr + 24, wKong - 22, wKong - 6], 9, CIVIC_LOOK.COLONIAL, null, ROOF.HIP, {}, false, 4);
+      const [, wDai] = F.uw(...fromReal(900, -1112));
+      civicBox(F, [gu0 + 2, uStub, wDai + 1, Math.min(wDai + 10, wBend - 2 * lr - 6)], 11, CIVIC_LOOK.WHITE, null, ROOF.GABLE, {}, false, 4);
+    }
+    // The sports ground (real: the pitch 1085-1192 × -952..-1004, a blue court 1100-1135 × -1030..-1070).
+    {
+      const [cx, cy] = fromReal(1138, -978), [ex] = F.uw(...fromReal(1192, -978)), [wx] = F.uw(...fromReal(1085, -978));
+      const [, nw] = F.uw(...fromReal(1138, -951)), [, sw] = F.uw(...fromReal(1138, -1005));
+      const hl = Math.abs(ex - wx) / 2, hw = Math.min(Math.abs(nw - sw) / 2, hl - 2);
+      civic.stadium.push(r1(cx), r1(cy), r3(F.ang), r2(hl), r2(hw), 3.6, 1);
+      const [cu, cw] = F.uw(cx, cy);
+      civicKeepOut.push(rectRing(F, cu - hl - 1, cu + hl + 1, cw - hw - 1, cw + hw + 1));
+      const [kx, ky] = fromReal(1117, -1050), [k0] = F.uw(...fromReal(1100, -1050)), [k1] = F.uw(...fromReal(1135, -1050)), [, kn] = F.uw(...fromReal(1117, -1030)), [, ks] = F.uw(...fromReal(1117, -1070));
+      civic.courts.push(r1(kx), r1(ky), r3(F.ang), r2(Math.abs(k1 - k0) / 2), r2(Math.abs(kn - ks) / 2), 0);
+    }
+    stats.push(`十中 ${cleared} 栋清掉`);
+  }
+
+  // ----- 苏州公园 (大公园, 1927): satellite, 百度全景 公园路 2019-22. -----
+  // Big plane trees and camphors close together over the whole park, a pond in its south half, a round flowerbed
+  // in a paved circle south of it; the gate on 公园路 between granite piers with a long granite name wall, black iron
+  // railings on a granite plinth along the rest of 公园路; a tea house by the pond, a pavilion.
+  {
+    const parkG = green.find((g) => nameOf(g.n) === '苏州公园');
+    if (parkG) {
+      const PR = unflat(parkG.p), inPark = (x, y) => pointInRing([x, y], PR);
+      // The gate, on 公园路 where the real one is.
+      const [gx, gy] = fromReal(391, -450);
+      const G = nearestOn('公园路', gx, gy);
+      const [pcx, pcy] = ringCentre(parkG.p);
+      const F = frame(G.x, G.y, G.ux, G.uy, pcx, pcy);
+      const wG = G.reach + 0.6;
+      const [gax, gay] = F.at(0, wG);
+      civic.gates.push(r1(gax), r1(gay), r3(F.ang), 3.2, nameIndex('苏州公园'));
+      // Railings along 公园路 where it runs past the park, clear of the gate and its wall.
+      let uA = Infinity, uB = -Infinity;
+      for (const [x, y] of PR) { const [u, w] = F.uw(x, y); if (w < wG + 25) { uA = Math.min(uA, u); uB = Math.max(uB, u); } }
+      for (const [a, b] of [[uA + 2, -4.8], [3.2 + 10.2, uB - 2]]) {
+        for (let u = a; u < b - 0.5; u += 6) {
+          const e = Math.min(u + 6, b);
+          const p = F.at(u, wG), q = F.at(e, wG);
+          if (inPark(...F.at((u + e) / 2, wG + 6))) civic.fences.push(r1(p[0]), r1(p[1]), r1(q[0]), r1(q[1]));
+        }
+      }
+      // The pond and the circle, where the real ones are.
+      const [qx, qy] = fromReal(320, -505), [cx2, cy2] = fromReal(293, -538);
+      const Q = frame(qx, qy, F.ux, F.uy);
+      pond(Q, -11, 11, -6, 6, 16);
+      const circle = [];
+      for (let k = 0; k < 20; k++) { const a = (k / 20) * Math.PI * 2; circle.push(r1(cx2 + Math.cos(a) * 9), r1(cy2 + Math.sin(a) * 9)); }
+      plazas.push({ p: circle, pv: 1 });
+      const bed = [];
+      for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; bed.push(r1(cx2 + Math.cos(a) * 3.5), r1(cy2 + Math.sin(a) * 3.5)); }
+      lawn(bed, 1, '苏州公园');
+      civicKeepOut.push(circle);
+      // A path from the gate to the circle.
+      {
+        const [ex, ey] = [cx2, cy2], [sx, sy] = F.at(0, wG + 1);
+        const L = Math.hypot(ex - sx, ey - sy), nx = -(ey - sy) / L * 1.6, ny = (ex - sx) / L * 1.6;
+        plazas.push({ p: [sx + nx, sy + ny, sx - nx, sy - ny, ex - nx, ey - ny, ex + nx, ey + ny].map(r1) });
+      }
+      // The tea house by the pond and a pavilion.
+      placeBox(Q, [-6, 4, 8, 15], 4.6, { s: STYLE.GARDEN, n: nameIndex('苏州公园') }, 3);
+      placeBox(Q, [12.5, 15.5, -1.5, 1.5], 3.6, { s: STYLE.PAVILION });
+      // Trees over the whole park, close set: planes and camphors, off the pond, the circle, the paths and the buildings.
+      const wet = (x, y) => waterPolys.slice(-6).some((w) => pointInRing([x, y], unflat(w.p)));
+      const onPaving = (x, y) => plazas.slice(-4).some((p) => pointInRing([x, y], unflat(p.p)));
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of PR) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      let n = 0;
+      for (let x = x0 + 3; x < x1; x += 6.5) for (let y = y0 + 3; y < y1; y += 6.5) {
+        const j = hash01(Math.round(x * 13 + y * 7)), px = x + (j - 0.5) * 3, py = y + (hash01(j * 1e5) - 0.5) * 3;
+        if (!inPark(px, py) || wet(px, py) || onPaving(px, py)) continue;
+        if (outBuildings.some((b) => !b.gone && Math.abs(b.p[0] - px) < 30 && pointInRing([px, py], unflat(b.p)))) continue;
+        civicTrees.push(r1(px), r1(py), r2(0.85 + j * 0.35), j < 0.55 ? TREE.PLANE : TREE.CAMPHOR);
+        n++;
+      }
+      stats.push(`苏州公园 ${n} 棵树`);
+    }
+  }
+
+  // ----- 定慧寺 (定慧寺巷, 百度全景 苏公弄 2019-04, Commons 2024): yellow walls under grey tile copings, the gate
+  // hall 不二法门 on 定慧寺巷, 天王殿 and the great hall behind it, ginkgos in the courtyards. In the real town it
+  // stands west of 苏公弄; in the compact map 凤凰街 leaves only 10 m there, so it stands on the lane's east side,
+  // on the open ground of 双塔's patch short of the towers' lawn (ISSUES B60). -----
+  {
+    const [rx, ry] = fromReal(778, -290);
+    const Sg = nearestOn('苏公弄', rx + 15, ry + 20);
+    if (!Sg) log('[mini] 定慧寺: 没找到苏公弄');
+    if (Sg) {
+      // u south along 苏公弄, w east of it (to the left of south).
+      const ux = Sg.uy < 0 ? Sg.ux : -Sg.ux, uy = Sg.uy < 0 ? Sg.uy : -Sg.uy;
+      const F0 = frame(Sg.x, Sg.y, ux, uy);
+      const wW = Sg.reach + 0.4;
+      // 定慧寺巷's north edge: going south, the first place the lane's ground starts a little east of 苏公弄.
+      let uLane = null;
+      for (let t = -30; t < 160 && uLane === null; t += 0.5) { const [x, y] = F0.at(t, wW + 8); const q = nearestOn('定慧寺巷', x, y); if (q && q.d < q.reach + 0.6) uLane = t; }
+      if (uLane === null) log(`[mini] 定慧寺: 没找到定慧寺巷 (苏公弄 ${Sg.x.toFixed(1)},${Sg.y.toFixed(1)})`);
+      if (uLane !== null) {
+        // From the lane's edge the temple runs north (negative u), clear of 双塔's towers to the east.
+        const F = frame(...F0.at(uLane - 0.6, 0), ux, uy);
+        let wE = wW + 40;
+        for (const b of outBuildings) if (b.s === STYLE.PAGODA && /双塔/.test(nameOf(b.n))) wE = Math.min(wE, F.uw(...ringCentre(b.p))[1] - 9);
+        const L = 78, midW = (wW + wE) / 2, hw = (wE - wW) / 2;
+        const cleared = clearSite(rectRing(F, -L, 0, wW, wE));
+        for (const [name, a, b, h, kind, half] of [['不二法门', -10, -3, 6.5, 3, 7], ['天王殿', -34, -25, 7.5, 3, Math.min(10, hw - 3)], ['大雄宝殿', -66, -51, 10, 5, Math.min(12, hw - 2)]]) {
+          placeBox(F, [a, b, midW - half, midW + half], h, { s: STYLE.TEMPLE, n: nameIndex(name) }, kind);
+        }
+        // Its yellow walls, the gate's opening left in the south one; the courtyards paved; ginkgos.
+        wallAlong(F, -L, 0, wW + 0.3, 1);
+        wallAlong(F, -L, 0, wE - 0.3, 1);
+        const crossWall = (u, gap) => {
+          for (let w = wW + 0.3; w < wE - 0.3; w += 2) {
+            const e = Math.min(w + 2, wE - 0.3);
+            if (gap && e > midW - 2.5 && w < midW + 2.5) continue;
+            const [ax2, ay2] = F.at(u, w), [bx2, by2] = F.at(u, e);
+            frontage.walls.push(r1(ax2), r1(ay2), r1(bx2), r1(by2), 1);
+          }
+        };
+        crossWall(-0.3, true);
+        crossWall(-L + 0.3, false);
+        plazas.push({ p: rectRing(F, -50.5, -10.5, wW + 1.5, wE - 1.5), pv: 1 });
+        civicKeepOut.push(rectRing(F, -L, 0, wW, wE));
+        for (const [u, w] of [[-18, midW - hw + 4], [-18, midW + hw - 4], [-44, midW - hw + 4], [-44, midW + hw - 4]]) tree(F, u, w, 0.9, TREE.GINKGO);
+        stats.push(`定慧寺 ${cleared} 栋清掉`);
+      }
+    }
+  }
+
+  // ----- 苏州吴宫泛太平洋酒店 (新市路, 百度全景 2017-05): along 新市路 a long podium of rough granite blocks with deep
+  // barred windows, a gate tower with double eaves at its west end; over it the hotel's white blocks under grey
+  // tiled roofs. -----
+  {
+    const [ax, ay] = fromReal(-850, -2063), [bx, by] = fromReal(-645, -2045);
+    const N = nearestOn('新市路', (ax + bx) / 2, (ay + by) / 2 - 20);
+    if (N) {
+      const F = frame(N.x, N.y, N.ux, N.uy, N.x, N.y - 10);
+      const [ua] = F.uw(ax, ay), [ub] = F.uw(bx, by);
+      const u0 = Math.min(ua, ub), u1 = Math.max(ua, ub), w0 = N.reach + 0.5;
+      const cleared = clearSite(rectRing(F, u0, u1, w0, w0 + 40));
+      civicBox(F, [u0 + 1, u1 - 1, w0, w0 + 4], 6.5, CIVIC_LOOK.ASHLAR, '苏州吴宫泛太平洋酒店');
+      // The gate tower at the west end, its roof over the podium.
+      const west = F.at(u0, 0)[0] < F.at(u1, 0)[0] ? u0 : u1, sgn = west === u0 ? 1 : -1;
+      placeBox(F, [...[west + sgn * 4, west + sgn * 12].sort((p, q) => p - q), w0 + 4.5, w0 + 11], 12.5, { s: STYLE.GARDEN, n: nameIndex('吴宫') }, 5);
+      // The hotel's blocks, a row behind the podium, a second row behind that.
+      const span = u1 - u0;
+      for (const [a, b, c, d, h] of [[0.12, 0.4, 12.5, 24, 14], [0.44, 0.7, 12.5, 24, 17], [0.74, 0.97, 12.5, 24, 14], [0.2, 0.5, 27, 38, 11], [0.56, 0.88, 27, 38, 11]]) {
+        civicBox(F, [u0 + span * a, u0 + span * b, w0 + c, w0 + d], h, CIVIC_LOOK.WHITE, null, d - c > (b - a) * span ? ROOF.GABLE : ROOF.HIP);
+      }
+      for (let u = u0 + 6; u < u1 - 4; u += 9) tree(F, u, w0 + 5.2, 0.6, TREE.OSMANTHUS);
+      stats.push(`吴宫 ${cleared} 栋清掉`);
+    }
+  }
+  // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
+  for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {
+    if (pois.some((q) => nameOf(q.n) === name)) continue;
+    const b = at ? outBuildings.find((q) => q.civic && nameOf(q.n) === at) : null;
+    const g = !at ? green.find((q) => nameOf(q.n) === name && q.k === 0) : null;
+    const c = b ? ringCentre(b.p) : g ? ringCentre(g.p) : null;
+    if (c) pois.push({ n: nameIndex(name), x: r1(c[0]), y: r1(c[1]), k });
+  }
+  // None of the trees on a street or its pavement.
+  {
+    const kept2 = [];
+    for (let i = 0; i + 3 < civicTrees.length; i += 4) {
+      const [x, y] = [civicTrees[i], civicTrees[i + 1]];
+      let onStreet = false;
+      for (const sg of fronts.near(x, y, 0)) if (closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 0.5) { onStreet = true; break; }
+      if (!onStreet) kept2.push(...civicTrees.slice(i, i + 4));
+    }
+    stats.push(`树 ${kept2.length / 4} 棵（${(civicTrees.length - kept2.length) / 4} 棵在路上去掉）`);
+    civicTrees.length = 0;
+    civicTrees.push(...kept2);
+  }
+  log(`[mini] 补做的地标 (B60): ${stats.join('，')}`);
+}
 // Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
 // there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
 {
@@ -3327,6 +3830,14 @@ let lanterns = [];
     }
     log(`[mini] 仁恒仓街 square: ${n} trees in the grove`);
   }
+  // The landmarks made again (B60): nothing of the streetscape's on their squares, tracks and courtyards; their own trees.
+  if (civicKeepOut.length) {
+    const rings = civicKeepOut.map(unflat), inside = (x, y) => rings.some((R) => pointInRing([x, y], R));
+    street.trees = street.trees.filter((_, i, arr) => !inside(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
+    street.lamps = street.lamps.filter((_, i, arr) => !inside(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
+    street.vehicles = street.vehicles.filter((_, i, arr) => !inside(arr[i - (i % 5)], arr[i - (i % 5) + 1]));
+  }
+  street.trees.push(...civicTrees);
   // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.
   const offGates = (arr, stride) => arr.filter((_, i) => !gateGround.get(arr[i - (i % stride)], arr[i - (i % stride) + 1]));
   street.trees = offGates(street.trees, TREE_STRIDE);
@@ -3507,6 +4018,8 @@ let yardTrees = 0;
   for (const pz of plazas) blocked.fill([pz.p, ...(pz.hl ?? [])], 1, 0.3);
   for (const st of stopList) blocked.fill([st.ring], 1, 0.5);
   for (const w of gardenWalls) blocked.strokeLine(w, 1.5);
+  // (The landmarks made again keep their own planting and walls, B60.)
+  for (const ring of civicSites) blocked.fill([ring], 1, 0.5);
   const walled = new Raster(gridBounds, 0.5);
   for (const r of kept) {
     if (r.k === 0 || r.b || r.u) continue;
@@ -3585,6 +4098,7 @@ let yardTrees = 0;
   for (const w of gardenWalls) busy.strokeLine(w, 2);
   for (let i = 0; i + 3 < yardWalls.length; i += 4) busy.strokeLine(yardWalls.slice(i, i + 4), 1.2);
   for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) { const [x, y] = [street.trees[i], street.trees[i + 1]]; busy.strokeLine([x, y, x, y], 2.5); }
+  for (const ring of civicSites) busy.fill([ring], 1, 0.5);
   const YARD_TREES = [TREE.CAMPHOR, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.MAPLE, TREE.PLANE];
   let tseed = 0;
   for (let gx = bounds.minX + 3; gx < bounds.maxX; gx += 6)
@@ -3647,6 +4161,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.tm) o.tm = 1;
   if (out.op) o.op = 1;
   if (out.rh) o.rh = out.rh;
+  if (out.lm) { o.lm = out.lm; if (out.lmf != null) o.lmf = out.lmf; }
   if ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });
@@ -3763,6 +4278,7 @@ const world = {
   plantedBeds,
   cityWalls,
   cityGates,
+  civic,
   campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
   moatBridges,
   archways,
