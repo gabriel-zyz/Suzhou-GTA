@@ -1,4 +1,5 @@
 import { BuildingStyle, Front, type SignLook, type WorldData } from './types';
+import { SURFACE_Y } from './surfaceLevels';
 import { CLOSED_NAMES, SHOP_KINDS, classify, maxDepth, type ShopKind } from './shopKinds';
 
 // Every shopfront in the town as a shop with a room behind it. The world
@@ -69,6 +70,11 @@ export interface Shop {
   mall?: boolean;
   /** The signboard over the opening: its bottom and top, and half its width (m). */
   board?: { bottom: number; top: number; half: number };
+  /**
+   * How far above the floor the room's floor is drawn: over a park or a plaza that runs under the house
+   * (双塔's green under the row on 定慧寺巷), clear of that surface; 0 elsewhere (ISSUES B54).
+   */
+  lift?: number;
   seed: number;
   /** Floor height: level with the pavement outside the door (set once pavements exist). */
   floor: number;
@@ -160,8 +166,35 @@ export class Shops {
         }
       }
     });
+    this.liftOverSurfaces(world);
     const open = this.list.filter((s) => !s.closed).length;
     console.info(`[shops] ${this.list.length} shopfronts, ${open} open with a room`);
+  }
+
+  /** Rooms standing on a park's or a plaza's surface get their floor drawn just over it. */
+  private liftOverSurfaces(world: WorldData): void {
+    const layers: [number[], number[][] | undefined, number][] = [
+      ...world.green.map((g): [number[], number[][] | undefined, number] => [g.p, g.hl, SURFACE_Y.green]),
+      ...world.plazas.map((g): [number[], number[][] | undefined, number] => [g.p, g.hl, SURFACE_Y.plaza]),
+    ];
+    for (const [ring, holes, y] of layers) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i + 1 < ring.length; i += 2) {
+        x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]);
+        y0 = Math.min(y0, ring[i + 1]); y1 = Math.max(y1, ring[i + 1]);
+      }
+      this.near((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0) / 2 + 12, (s) => {
+        if (s.closed || (s.lift ?? 0) >= y + 0.03) return;
+        for (const t of [0.15, 0.5, 0.9]) {
+          const px = s.cx - s.nx * s.depth * t, py = s.cy - s.ny * s.depth * t;
+          if (inRing(ring, px, py) && !holes?.some((h) => inRing(h, px, py))) {
+            // (A hair over it is not enough: the ground's layers are drawn pulled toward the camera.)
+            s.lift = y + 0.03;
+            return;
+          }
+        }
+      });
+    }
   }
 
   /** The shops along one wall of a building (in order along it), or undefined. */
@@ -192,6 +225,15 @@ export class Shops {
     });
     return found;
   }
+}
+
+function inRing(p: number[], x: number, y: number): boolean {
+  let c = false;
+  for (let i = 0, j = p.length / 2 - 1; i < p.length / 2; j = i++) {
+    const xi = p[i * 2], yi = p[i * 2 + 1], xj = p[j * 2], yj = p[j * 2 + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
 }
 
 function cellKey(cx: number, cy: number): number {

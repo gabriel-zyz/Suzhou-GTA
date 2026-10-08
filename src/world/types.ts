@@ -121,6 +121,8 @@ export interface ChainFace {
   s?: string;
   /** What is on the glass: poster | film | listings | menu | dress | stained | comic | arches. */
   g?: string;
+  /** The room's own colour, where the chain has one (a colour). */
+  o?: string;
 }
 
 export interface RoadData {

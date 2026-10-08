@@ -218,6 +218,20 @@ interface Finish {
 
 /** Floor, walls and ceiling by kind; old houses get timber and stone where the trade is an old one. */
 function finish(s: Shop): Finish {
+  const f = tradeFinish(s);
+  // A chain with a room colour of its own paints its plain walls in it (chainFaces.mjs tone, ISSUES B54).
+  const tone = s.look?.face?.o;
+  if (tone && (f.wall === Tile.WallPlaster || f.wall === Tile.WallPaper)) f.wallTint = mixTint(parseInt(tone.slice(1, 7), 16), 0xffffff, 0.55);
+  return f;
+}
+
+/** a mixed with b, k of a. */
+function mixTint(a: number, b: number, k: number): number {
+  const m = (sh: number) => Math.round(((a >> sh) & 255) * k + ((b >> sh) & 255) * (1 - k));
+  return (m(16) << 16) | (m(8) << 8) | m(0);
+}
+
+function tradeFinish(s: Shop): Finish {
   const trad = s.style === BuildingStyle.Traditional;
   const r = hash(s.seed * 3 + 1);
   const base: Finish = { floor: Tile.FloorTile, wall: Tile.WallPlaster, ceiling: Tile.Ceiling, floorTint: 0xffffff, wallTint: 0xffffff };
@@ -258,6 +272,14 @@ function finish(s: Shop): Finish {
   }
 }
 
+/** Rooms lit low or warm, without tube lights on the ceiling. */
+const DIM_ROOMS = new Set<ShopKind>(['bar', 'ktv', 'netcafe', 'cafe', 'massage', 'hotel', 'jewelry']);
+
+/** A tint darkened by k (0..1 of the colour kept). */
+function shadeTint(c: number, k: number): number {
+  return (Math.round(((c >> 16) & 255) * k) << 16) | (Math.round(((c >> 8) & 255) * k) << 8) | Math.round((c & 255) * k);
+}
+
 const WOOD = 0x8a5a36, DARK_WOOD = 0x5a3826, LIGHT_WOOD = 0xc49a6a, WHITE = 0xf2f0ea, STEEL = 0xb8bec2, BLACK = 0x2a2a2a, RED = 0xb3211d;
 const TIMBER = 0x6a4430;
 
@@ -278,8 +300,23 @@ export function shell(k: Kit, s: Shop, floor: number): void {
   const x0 = s.room0, x1 = s.room1, z0 = WALL_T, z1 = s.depth, h = s.ceiling - floor, top = s.openTop - floor;
   const o0 = s.open0, o1 = s.open1, w = x1 - x0, d = z1 - z0;
   const FT = 2.4;
-  k.quad([x0, 0.005, 0], [x1, 0.005, 0], [x1, 0.005, z1], [x0, 0.005, z1], [0, 1, 0], f.floorTint, [f.floor, w / FT, z1 / FT]);
+  const fy = (s.lift ?? 0) + 0.005;
+  // The floor; inside the door a band trodden darker (art-style「店里面」: 门口一片磨亮发暗).
+  const worn = Math.min(1.4, z1 * 0.4);
+  k.quad([x0, fy, 0], [x1, fy, 0], [x1, fy, worn], [x0, fy, worn], [0, 1, 0], shadeTint(f.floorTint, 0.86), [f.floor, w / FT, worn / FT]);
+  k.quad([x0, fy, worn], [x1, fy, worn], [x1, fy, z1], [x0, fy, z1], [0, 1, 0], f.floorTint, [f.floor, w / FT, (z1 - worn) / FT], 0, worn / FT);
   k.quad([x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0], [0, -1, 0], 0xffffff, [f.ceiling, w / FT, d / FT]);
+  // 吸顶日光灯管 every 2 m in two rows, lit (not in the dim rooms: bars, KTV, net cafés, cafés, massage, hotels, jewellers' spotlights).
+  if (!DIM_ROOMS.has(s.kind) && d > 1.6) {
+    for (let x = x0 + Math.min(1.2, w / 2); x < x1 - 0.5; x += 2) {
+      for (const z of d > 3.2 ? [z0 + d / 4, z0 + (d * 3) / 4] : [z0 + d / 2]) {
+        const a = x - 0.6, b = Math.min(x1 - 0.1, x + 0.6), y = h - 0.06;
+        k.quad([a, y, z + 0.08], [b, y, z + 0.08], [b, y, z - 0.08], [a, y, z - 0.08], [0, -1, 0], 0xffffff, Tile.Tube);
+        k.quad([a, y, z - 0.08], [b, y, z - 0.08], [b, h, z - 0.08], [a, h, z - 0.08], [0, 0, -1], 0xffffff, Tile.Tube);
+        k.quad([b, y, z + 0.08], [a, y, z + 0.08], [a, h, z + 0.08], [b, h, z + 0.08], [0, 0, 1], 0xffffff, Tile.Tube);
+      }
+    }
+  }
   const across = Math.max(1, Math.round(w / 2.6)), deep = Math.max(1, Math.round(d / 2.6));
   k.quad([x0, 0, z1], [x1, 0, z1], [x1, h, z1], [x0, h, z1], [0, 0, -1], f.wallTint, [f.wall, across, 1]);
   k.quad([x0, 0, z0], [x0, 0, z1], [x0, h, z1], [x0, h, z0], [1, 0, 0], f.wallTint, [f.wall, deep, 1]);
@@ -469,6 +506,8 @@ class Room {
   register(x: number, y: number, z: number, ry: number): void {
     this.k.box(x, z, 0.36, 0.3, y, y + 0.12, BLACK, {}, ry);
     this.k.box(x, z + 0.05, 0.3, 0.04, y + 0.12, y + 0.32, 0x3a4048, { front: Tile.Screen }, ry);
+    // 扫码牌 beside it, toward the customers.
+    this.k.box(x + Math.cos(ry) * 0.32, z - Math.sin(ry) * 0.32, 0.16, 0.02, y, y + 0.22, 0xffffff, { back: Tile.QrStand, front: Tile.QrStand }, ry);
   }
 
   table(x: number, z: number, w: number, d: number, color = WOOD, top: TileSpec = Tile.White, h = 0.76, ry = 0): void {
@@ -684,6 +723,7 @@ function cases(m: Room, o: { back: number; top: number; staff: string[]; at?: 'f
 function eatery(m: Room, o: {
   tables: 'square' | 'round' | 'hotpot' | 'small' | 'low' | 'tea'; back: 'kitchen' | 'counter' | 'stage' | 'none'; menu?: number;
   staff: string[]; cook?: string[]; seat?: 'chair' | 'stool'; color?: number; cloth?: number; lanterns?: boolean; tank?: boolean; act?: Act;
+  condiments?: boolean;
 }): void {
   const { x0, x1, z0, z1 } = m;
   let backZ = z1;
@@ -713,6 +753,8 @@ function eatery(m: Room, o: {
     m.item((x0 + x1) / 2, z1 - 0.65, m.w - 0.4, 1.2, 0, 0.3, DARK_WOOD, {});
     const mid = (x0 + x1) / 2;
     m.k.box(mid, z1 - 0.7, 0.6, 0.45, 0.3, 1.05, RED);
+    // 书场: black lacquer, gilt letters, over the backdrop.
+    if (m.h > 2.4) m.k.panel('back', mid - 0.8, mid + 0.8, m.h - 0.72, m.h - 0.12, z1 - 0.04, 0xffffff, Tile.Shuchang);
     for (const side of [-1, 1]) {
       m.chair(mid + side * 0.75, z1 - 0.7, Math.PI, DARK_WOOD, 0.76);
       m.add(mid + side * 0.75, z1 - 0.7, Math.PI, 'perform', side < 0 ? lookOf('pingtan') : m.staff('hanfuBoy', 'qipaoLady'), 0.76);
@@ -764,6 +806,15 @@ function eatery(m: Room, o: {
         default:
           m.table(tx, z, 0.78, 0.78, color);
           m.seatsRound(tx, z, 0.62, 4, 0, o.seat ?? 'stool', o.seat === 'chair' ? color : RED, o.act ?? 'eat', fill);
+          if (o.condiments) {
+            // A noodle shop's table: a chopstick pot, a bottle of vinegar, a bowl or two (art-style noodleTable).
+            m.k.cyl(tx + 0.26, z + 0.26, 0.04, 0.76, 0.9, 0xc9a26a, 8);
+            m.k.cyl(tx + 0.17, z + 0.29, 0.03, 0.76, 0.94, 0x3a2418, 8);
+            for (const bz of m.chance(0.6) ? [-0.2, 0.2] : [0.2]) {
+              m.k.cyl(tx - 0.05, z + bz, 0.06, 0.76, 0.84, 0xf2f0ea, 10, Tile.White, 0.11);
+              m.k.cyl(tx - 0.05, z + bz, 0.1, 0.84, 0.845, 0x8a5a2a, 10);
+            }
+          }
       }
     }
   }
@@ -864,7 +915,7 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     if (m.chance(0.6)) m.add((x0 + x1) / 2 - 0.4, z0 + 0.8, 0, 'browse', m.customer());
   },
 
-  noodle: (m) => eatery(m, { tables: 'square', back: 'kitchen', menu: Tile.MenuNoodle, staff: ['auntie', 'shopGirl'], cook: ['chef', 'chef', 'bellyUncle'] }),
+  noodle: (m) => eatery(m, { tables: 'square', back: 'kitchen', menu: Tile.MenuNoodle, staff: ['auntie', 'shopGirl'], cook: ['chef', 'chef', 'bellyUncle'], condiments: true }),
   restaurant: (m) => eatery(m, { tables: m.w > 4.6 && m.d > 4.6 ? 'round' : 'square', seat: 'chair', back: m.d > 6 ? 'kitchen' : 'none', menu: Tile.MenuRed, staff: ['qipaoLady', 'shopGirl'], color: DARK_WOOD, cloth: m.chance(0.5) ? 0xf4f1ea : 0xb8231c, lanterns: m.trad, tank: true }),
   hotpot: (m) => eatery(m, { tables: 'hotpot', back: 'none', staff: ['shopGirl', 'youngMan'], color: 0x3a2a24 }),
   bbq: (m) => {

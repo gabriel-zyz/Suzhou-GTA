@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TILE_ROWS, interiorAtlas } from './interiorAtlas';
+import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
 import { toLocal, toMap, type Shop, type Shops } from './shops';
 import { buildInfill, type ShopFronts } from './shopfronts';
@@ -56,15 +56,22 @@ function cellKey(cx: number, cy: number): number {
   return (cx + 32768) * 65536 + (cy + 32768);
 }
 
+/** Tiles that light themselves at full strength: the tube lights, lit fridges, screens, neon (atlas column, row). */
+const LIT_TILES: [number, number][] = [[Tile.Tube % 8, Math.floor(Tile.Tube / 8)], [Tile.Fridge % 8, Math.floor(Tile.Fridge / 8)], [Tile.Screen % 8, Math.floor(Tile.Screen / 8)], [Tile.Neon % 8, Math.floor(Tile.Neon / 8)]];
+
 /**
  * The interior material: the atlas tile per vertex (`aTile`) repeated over
  * the face's uv, lit a little from within (shops have their lights on), but
- * not the shopfronts outside (an unlit kit's, marked in the tile row). The
- * far variant drops the plugs near the camera, where the rooms are.
+ * not the shopfronts outside (an unlit kit's, marked in the tile row). Lambert,
+ * as everything but car paint (art-style 定稿规则); by day a room glows less than
+ * the street is lit, so it reads darker from outside (art-style「店里面」灯), while
+ * its tube lights, fridges and screens shine full. The far variant drops the plugs
+ * near the camera, where the rooms are.
  */
-function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: atlas, roughness: 0.85, metalness: 0 });
-  const uniforms = { uGlow: { value: 0.42 }, uNear: { value: PLUG_NEAR } };
+function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
+  const uniforms = { uGlow: { value: 0.3 }, uNear: { value: PLUG_NEAR } };
+  const lit = LIT_TILES.map(([x, y]) => `(abs(tile.x - ${x.toFixed(1)}) < 0.5 && abs(tile.y - ${y.toFixed(1)}) < 0.5)`).join(' || ');
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -81,8 +88,12 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshStandar
         vec2 tileF = 0.006 + fract(vTUv) * 0.988;
         vec2 atlasUv = vec2((tile.x + tileF.x) / 8.0, 1.0 - (tile.y + 1.0 - tileF.y) / ${TILE_ROWS.toFixed(1)});
         vec4 texel = textureGrad(map, atlasUv, dFdx(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}), dFdy(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}));
-        diffuseColor *= texel;`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += texel.rgb * vColor.rgb * uGlow * (1.0 - unlit);');
+        diffuseColor *= texel;
+        // By day a room gets less light than the street outside (art-style「店里面」灯).
+        diffuseColor.rgb *= mix(0.78, 1.0, unlit);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float glow = (${lit}) ? 0.95 : uGlow;
+        totalEmissiveRadiance += texel.rgb * vColor.rgb * glow * (1.0 - unlit);`);
   };
   m.customProgramCacheKey = () => (far ? 'interior-far' : 'interior');
   return m;
@@ -93,9 +104,9 @@ export class Interiors {
   readonly far = new THREE.Group();
   /** Rooms and fittings near the camera, built and dropped as it moves. */
   readonly near = new THREE.Group();
-  private readonly material: THREE.MeshStandardMaterial;
+  private readonly material: THREE.MeshLambertMaterial;
   /** The shopfronts' glass. */
-  private readonly glass: THREE.MeshStandardMaterial;
+  private readonly glass: THREE.MeshLambertMaterial;
   private readonly shellCells = new Map<number, Shop[]>();
   private readonly furnCells = new Map<number, Shop[]>();
   private readonly shells = new Map<number, THREE.Mesh[]>();
@@ -115,7 +126,8 @@ export class Interiors {
     this.near.name = 'shop-interiors';
     const atlas = interiorAtlas(anisotropy);
     this.material = interiorMaterial(atlas, false);
-    this.glass = new THREE.MeshStandardMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.35, side: THREE.DoubleSide, depthWrite: false });
+    // (Lambert too: no highlight on the glass; the sky's sheen on it is the facade's business.)
+    this.glass = new THREE.MeshLambertMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
     const wall = new Kit(true);

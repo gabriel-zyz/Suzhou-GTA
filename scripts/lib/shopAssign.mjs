@@ -20,7 +20,7 @@
 import { CATEGORIES, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, NAME_PARTS, allShopfronts } from './shopfronts.mjs';
 import { LOCAL_NAMES, TYPES, REPEATABLE, MAX_REPEAT, placesIn } from './shopNames.mjs';
 import { BoxGrid, hash01 } from './geometry.mjs';
-import { faceOf } from './chainFaces.mjs';
+import { FACES, faceOf } from './chainFaces.mjs';
 
 /** Signboard looks 0-9: the plain boards of the old styles, still used for the malls', museum's and station's names. */
 export const LEGACY_LOOKS = [
@@ -139,7 +139,7 @@ const FACE_PROPS = { aframe: 'menu', seats: 'tables', banner: 'flag', lanterns: 
  * A chain's whole shopfront after the real shop (chainFaces.mjs, art-style「连锁店门面」, ISSUES B34): the
  * cladding and frames in the look's wall and frame, the door its form takes, the things outside in its
  * props, and in `face` what the game draws only for chains: f the form, t the strip above the board,
- * p the piers' stripes, s the sill under the glass, g what is on the glass.
+ * p the piers' stripes, s the sill under the glass, g what is on the glass, o the room's colour.
  */
 function chainFace(look, d) {
   const f = faceOf(d);
@@ -156,6 +156,8 @@ function chainFace(look, d) {
   if (f.piers) face.p = f.piers;
   if (f.sill) face.s = f.sill;
   if (f.glass && f.glass !== 'clear') face.g = f.glass;
+  // The room's own colour where the chain has one (超级猩猩's yellow, 费大厨's green); else its trade's room.
+  if (FACES[d.real]?.tone) face.o = FACES[d.real].tone;
   look.face = face;
   return look;
 }

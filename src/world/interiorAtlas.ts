@@ -8,8 +8,8 @@ import { releaseCanvasAfterUpload } from './meshBuilder';
 // repeat it.
 
 export const TILE_COLS = 8;
-/** Rows of tiles: the eight of the shop insides, and a ninth for the shopfronts (door panels, posters). */
-export const TILE_ROWS = 9;
+/** Rows of tiles: the eight of the shop insides, a ninth for the shopfronts (door panels, posters), a tenth for the lights and later additions. */
+export const TILE_ROWS = 10;
 const S = 256;
 
 export const Tile = {
@@ -21,7 +21,8 @@ export const Tile = {
   Fruit: 40, Flowers: 41, GoldCase: 42, PhoneCase: 43, Mahjong: 44, Screen: 45, Whiteboard: 46, Listings: 47,
   Lottery: 48, FishTank: 49, StageScreen: 50, GymWall: 51, ClinicWall: 52, Deli: 53, Fans: 54, Neon: 55,
   ShutterRent: 56, MenuRed: 57, CounterWood: 58, GlassCase: 59, PetWall: 60, Bagua: 61, Jars: 62, Plug: 63,
-  Lattice: 64, Posters: 65, PosterPink: 66, FoodPoster: 67, Stained: 68, Comic: 69, Atm: 70,
+  Lattice: 64, Posters: 65, PosterPink: 66, FoodPoster: 67, Stained: 68, Comic: 69, Atm: 70, Tube: 71,
+  Shuchang: 72, QrStand: 73,
 } as const;
 export type Tile = (typeof Tile)[keyof typeof Tile];
 
@@ -72,6 +73,27 @@ function vgrad(g: Ctx, x: number, y: number, w: number, h: number, a: string, b:
   g.fillRect(x, y, w, h);
 }
 
+/** Soft dark patches: dirt trodden in, damp, grease (art-style「店里面」blotch). */
+function blotch(g: Ctx, r: Rng, count: number, color: string, size: [number, number], alpha: [number, number]): void {
+  for (let i = 0; i < count; i++) {
+    const x = r() * S, y = r() * S, rad = size[0] + r() * (size[1] - size[0]);
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, color.replace('A', String(alpha[0] + r() * (alpha[1] - alpha[0]))));
+    gr.addColorStop(1, color.replace('A', '0'));
+    g.fillStyle = gr;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+}
+
+/** Smoke and years yellowing a wall from the ceiling down (art-style shopWallMat). */
+function smoke(g: Ctx, r: Rng, depth = 0.24): void {
+  vgrad(g, 0, 0, S, S * depth, 'rgba(160,130,80,0.25)', 'rgba(160,130,80,0)');
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(168,154,128,${0.1 + r() * 0.12})`;
+    g.fillRect(r() * S, r() * S, 1 + r() * 2, 1 + r() * 2);
+  }
+}
+
 function tiles(g: Ctx, n: number, base: [number, number, number], vary: number, grout: string, lw: number, r: Rng): void {
   const s = S / n;
   for (let i = 0; i < n; i++) {
@@ -115,7 +137,8 @@ type Painter = (g: Ctx, r: Rng) => void;
 
 const PAINT: Record<number, Painter> = {
   [Tile.White]: (g) => fill(g, '#ffffff'),
-  [Tile.FloorTile]: (g, r) => { tiles(g, 4, [232, 229, 222], 10, '#c4beb2', 2.5, r); noise(g, r, 0.04, 300); },
+  // 60 cm tiles, grey-beige, the joints gone dark, trodden dirt in patches (art-style floorTileMat).
+  [Tile.FloorTile]: (g, r) => { tiles(g, 4, [217, 212, 200], 8, 'rgba(60,56,48,0.45)', 2.5, r); noise(g, r, 0.06, 500); blotch(g, r, 7, 'rgba(122,116,104,A)', [20, 60], [0.06, 0.14]); },
   [Tile.FloorWood]: (g, r) => {
     const rows = 8, h = S / rows;
     for (let i = 0; i < rows; i++) {
@@ -143,20 +166,17 @@ const PAINT: Record<number, Painter> = {
     g.strokeRect(1, 1, S - 2, S - 2);
     g.beginPath(); g.moveTo(S / 2, 0); g.lineTo(S / 2, S); g.moveTo(0, S / 2); g.lineTo(S, S / 2); g.stroke();
   },
-  [Tile.FloorStone]: (g, r) => { tiles(g, 4, [118, 115, 108], 16, '#4c4943', 3, r); noise(g, r, 0.08, 900); },
+  [Tile.FloorStone]: (g, r) => { tiles(g, 4, [118, 115, 108], 16, '#4c4943', 3, r); noise(g, r, 0.08, 900); blotch(g, r, 6, 'rgba(50,46,40,A)', [20, 60], [0.08, 0.16]); },
   [Tile.FloorCheck]: (g) => {
     for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) fill(g, (i + j) % 2 ? '#1f1f22' : '#efece4', i * 32, j * 32, 32, 32);
   },
-  [Tile.FloorRed]: (g, r) => { tiles(g, 4, [150, 72, 48], 18, '#5e2c1c', 3, r); noise(g, r, 0.07, 600); },
+  [Tile.FloorRed]: (g, r) => { tiles(g, 4, [150, 72, 48], 18, '#5e2c1c', 3, r); noise(g, r, 0.07, 600); blotch(g, r, 6, 'rgba(60,30,20,A)', [20, 60], [0.08, 0.16]); },
+  // A plain plastered ceiling, greyed and stained (the tube lights are their own boxes: shopLayouts.ts shell).
   [Tile.Ceiling]: (g, r) => {
-    tiles(g, 4, [238, 238, 234], 4, '#cfcfca', 1.5, r);
-    for (const [x, y] of [[32, 96], [160, 96]]) {
-      fill(g, 'rgba(255,255,240,0.9)', x - 6, y - 6, 76, 76);
-      fill(g, '#fffff8', x, y, 64, 64);
-      fill(g, '#e9eef0', x + 30, y, 4, 64);
-    }
+    fill(g, '#e8e6e0'); noise(g, r, 0.05, 500);
+    blotch(g, r, 5, 'rgba(150,130,90,A)', [24, 70], [0.06, 0.14]);
   },
-  [Tile.WallPlaster]: (g, r) => { fill(g, '#f1eee7'); noise(g, r, 0.05, 600); vgrad(g, 0, S * 0.94, S, S * 0.06, '#8d877c', '#6e695f'); },
+  [Tile.WallPlaster]: (g, r) => { fill(g, '#efece4'); noise(g, r, 0.05, 600); smoke(g, r); vgrad(g, 0, S * 0.94, S, S * 0.06, '#8d877c', '#6e695f'); },
   [Tile.WallWood]: (g, r) => {
     fill(g, '#f0ece2'); noise(g, r, 0.04, 400, 0, 0, S, S * 0.45);
     // Dado of framed timber panels below a rail.
@@ -168,7 +188,17 @@ const PAINT: Record<number, Painter> = {
     }
     fill(g, '#3c2216', 0, S * 0.43, S, 9);
   },
-  [Tile.WallKitchen]: (g, r) => { tiles(g, 10, [240, 241, 238], 6, '#c9cbc6', 1.5, r); },
+  // 面馆、小吃店: white tiles 1.2 m up to a blue-grey trim, whitewash above yellowed by the steam and smoke.
+  [Tile.WallKitchen]: (g, r) => {
+    fill(g, '#efece4'); smoke(g, r, 0.35);
+    const y0 = Math.round(S * (1 - 1.2 / 3.2));
+    fill(g, '#f6f6f2', 0, y0, S, S - y0);
+    g.strokeStyle = 'rgba(120,120,110,0.4)'; g.lineWidth = 1.5;
+    for (let y = y0; y < S; y += 16) { g.beginPath(); g.moveTo(0, y); g.lineTo(S, y); g.stroke(); }
+    for (let x = 0; x < S; x += 16) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x, S); g.stroke(); }
+    fill(g, '#7a8a9a', 0, y0 - 4, S, 4);
+    blotch(g, r, 4, 'rgba(150,120,70,A)', [10, 30], [0.05, 0.12]);
+  },
   [Tile.WallBrick]: (g, r) => {
     fill(g, '#9a9184');
     const bh = 16, bw = 48;
@@ -188,6 +218,7 @@ const PAINT: Record<number, Painter> = {
       g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 6, y); g.lineTo(x, y + 6); g.lineTo(x - 6, y); g.fill();
     }
     noise(g, r, 0.03, 300);
+    smoke(g, r, 0.18);
     vgrad(g, 0, S * 0.94, S, S * 0.06, '#7a6a52', '#5a4c38');
   },
   [Tile.WallRed]: (g) => {
@@ -280,15 +311,16 @@ const PAINT: Record<number, Painter> = {
     text(g, `${Math.floor(r() * 9)}-${Math.floor(r() * 99)}`, x + 10, y - hh + 9, 6, '#222', HEI, '700');
     return w;
   }),
+  // 价目牌 over the till, red with white letters: the toppings and their prices (art-style menuBoard).
   [Tile.MenuNoodle]: (g, r) => {
     fill(g, '#efe9dc'); noise(g, r, 0.04, 300);
-    fill(g, '#2a1d14', 16, 20, S - 32, 190);
-    g.strokeStyle = '#a47a3c'; g.lineWidth = 4; g.strokeRect(16, 20, S - 32, 190);
-    text(g, '本店面点', S / 2, 42, 22, '#f2c84b', KAI, '800');
+    fill(g, '#a8262a', 16, 20, S - 32, 190);
+    fill(g, 'rgba(0,0,0,0.12)', 16, 196, S - 32, 14);
+    text(g, '本店面点', S / 2, 42, 22, '#f6f0e0', KAI, '800');
     MENUS.noodle.slice(0, 6).forEach(([n, p], i) => {
       const x = i < 3 ? 36 : 140, y = 80 + (i % 3) * 40;
-      text(g, n, x, y, 19, '#f4efe2', HEI, '700', 'left');
-      text(g, p, x + 92, y, 17, '#ff6a4a', HEI, '800', 'right');
+      text(g, n, x, y, 19, '#f6f0e0', HEI, '700', 'left');
+      text(g, p, x + 92, y, 17, '#f6f0e0', HEI, '800', 'right');
     });
     vgrad(g, 0, S * 0.92, S, S * 0.08, '#8d877c', '#6e695f');
   },
@@ -582,8 +614,6 @@ const PAINT: Record<number, Painter> = {
     vgrad(g, 0, 0, S, S, '#8a1418', '#5a0a0c');
     for (let x = 0; x < S; x += 18) fill(g, 'rgba(0,0,0,0.18)', x, 0, 7, S);
     fill(g, '#e2b84a', 0, 0, S, 18);
-    fill(g, '#f3ead2', 58, 36, 140, 52);
-    text(g, '评弹', S / 2, 62, 34, '#8a1418', KAI, '900');
   },
   [Tile.GymWall]: (g) => {
     vgrad(g, 0, 0, S, 170, '#cfdde4', '#97aab3');
@@ -782,6 +812,23 @@ const PAINT: Record<number, Painter> = {
     text(g, pick(['酸菜比鱼好吃', '不加位', '超过四人不接待'], r), 170, 40, 15, '#111111', HEI, '900');
     g.beginPath(); g.ellipse(100, 220, 46, 18, 0, 0, 7); g.moveTo(146, 220); g.lineTo(170, 204); g.lineTo(170, 236); g.closePath(); g.stroke();
     text(g, '鱼', 210, 210, 40, '#111111', HEI, '900');
+  },
+  // 日光灯管: a white diffuser, lit (the interior shader lets it glow at full strength).
+  [Tile.Tube]: (g) => { fill(g, '#f4f6ff'); vgrad(g, 0, S * 0.8, S, S * 0.2, '#f4f6ff', '#d8dce6'); },
+  // 书场 plaque over the stage: black lacquer, gilt letters and edge.
+  [Tile.Shuchang]: (g, r) => {
+    fill(g, '#1a1511'); noise(g, r, 0.05, 200);
+    g.strokeStyle = '#d6a72b'; g.lineWidth = 8; g.strokeRect(8, 60, S - 16, S - 120);
+    text(g, '书 场', S / 2, S / 2, 78, '#e8c25a', KAI, '900');
+  },
+  // 扫码牌 on the till: a stand, a QR code, the two pay apps' colours.
+  [Tile.QrStand]: (g, r) => {
+    fill(g, '#ffffff');
+    fill(g, '#1aad19', 0, 0, S / 2, 40); fill(g, '#1677ff', S / 2, 0, S / 2, 40);
+    text(g, '扫码付款', S / 2, 20, 22, '#ffffff');
+    fill(g, '#f4f4f4', 48, 56, 160, 160);
+    for (let i = 0; i < 21; i++) for (let j = 0; j < 21; j++) if (r() < 0.5) fill(g, '#111111', 54 + i * 7.1, 62 + j * 7.1, 7, 7);
+    for (const [x, y] of [[54, 62], [160, 62], [54, 168]]) { fill(g, '#111111', x, y, 42, 42); fill(g, '#ffffff', x + 6, y + 6, 30, 30); fill(g, '#111111', x + 12, y + 12, 18, 18); }
   },
   // 自动取款机: a steel fascia, a lit screen, the keypad and card slot below.
   [Tile.Atm]: (g, r) => {
