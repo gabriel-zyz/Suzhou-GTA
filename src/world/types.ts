@@ -61,6 +61,8 @@ export interface BuildingData extends PolygonData {
   wt?: 1;
   /** The old wear grade (houses on the lanes): plain walls peeling to the brick, cracked, small ads painted out (ISSUES B44). */
   od?: 1;
+  /** An empty old house on a lane (空关老宅): its front's windows and side doors bricked up, an iron sheet on the door, a 危房 sign (ISSUES B50). */
+  vc?: 1;
   /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick. */
   bk?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */
@@ -277,6 +279,8 @@ export interface WorldData {
   gardenGates?: number[];
   /** Courtyard walls (院墙) closing yards off the lanes, 4 numbers each: [x0, y0, x1, y1]. */
   yardWalls?: number[];
+  /** Indexes (run numbers, not offsets) of the yardWalls that are bare cement render, not whitewash (ISSUES B50). */
+  yardCement?: number[];
   /**
    * Temple walls along a street front, 5 numbers each: [x0, y0, x1, y1, color]; color 0 the ochre
    * red of 文庙, 1 the yellow of a Buddhist temple (报恩寺 at 北寺塔).

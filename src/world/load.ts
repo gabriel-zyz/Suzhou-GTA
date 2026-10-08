@@ -39,6 +39,8 @@ function expandInfill(world: WorldData): void {
     if (fronts & 256) b.wt = 1;
     // (512: the old wear grade, B44.)
     if (fronts & 512) b.od = 1;
+    // (1024: an empty old house, B50.)
+    if (fronts & 1024) b.vc = 1;
     const fr: number[] = [];
     for (let e = 0; e < 4; e++) {
       const code = (fronts >> (e * 2)) & 3;

@@ -3304,11 +3304,24 @@ if (station) {
 // house stands there but a house stands behind. Whatever open ground is left
 // inside the blocks is yards and gardens, so it gets trees.
 const yardWalls = [];
+const yardCement = [];
 let yardTrees = 0;
 {
   const solid = new Raster(gridBounds, 0.5);
   for (const b of outBuildings) solid.fill([b.p], 1, 0.2);
   for (const [cx, cy, ang, hl, hw] of outHouses) solid.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.2);
+  // What never gets a yard wall in front (user 10-08: short walls standing in front of shops; 长春巷, 百度全景 2017):
+  // a walk-up or block set back from the lane has open ground before it (bikes, planters, a vegetable bed), and a
+  // shopfront faces the street with nothing in front. Whole modern and commercial buildings, and the shopfront walls.
+  const openFront = new Raster(gridBounds, 0.5);
+  for (const b of [...streetBuildings, ...streetHouses]) {
+    if (b.style === STYLE.MODERN || b.style === STYLE.COMMERCIAL) { openFront.fill([b.ring.flat()], 1, 0.7); continue; }
+    b.fronts?.forEach((f, e) => {
+      if (f !== 2) return;
+      const p = b.ring[e], q = b.ring[(e + 1) % b.ring.length];
+      openFront.strokeLine([p[0], p[1], q[0], q[1]], 0.7);
+    });
+  }
   const blocked = new Raster(gridBounds, 0.5);
   for (const r of kept) blocked.strokeLine(r.p, r.w / 2 + 0.35);
   for (const w of waterPolys) blocked.fill([w.p, ...(w.hl ?? [])], 1, 0.6);
@@ -3336,15 +3349,35 @@ let yardTrees = 0;
           // Nothing at the frontage, nor a street just behind (a corner)...
           for (let d = 0.5; ok && d <= 3; d += 0.5) { const [px, py] = at(t, d); if (solid.get(px, py) || blocked.get(px, py)) ok = false; }
           // ...but a house further back, whose yard this is.
-          if (ok) { let behind = false; for (let d = 3.5; d <= 14 && !behind; d += 1) { const [px, py] = at(t, d); behind = !!solid.get(px, py); } ok = behind; }
+          if (ok) {
+            let behind = false, front = false;
+            for (let d = 3.5; d <= 14 && !behind; d += 0.5) { const [px, py] = at(t, d); behind = !!solid.get(px, py); front = behind && !!openFront.get(px, py); }
+            ok = behind && !front;
+          }
           open.push(ok);
         }
         for (let i = 0; i < open.length;) {
           if (!open[i]) { i++; continue; }
           let k = i;
           while (k < open.length && open[k]) k++;
-          if (k - i >= 2.5) {
+          // A yard wall closes a gap between houses: each end against a house or another wall (or running on into
+          // the next stretch of the street). A short piece standing free at both ends, or a long one at one end, isn't
+          // one (user 10-08, 长春巷: a stub of wall alone in the open ground before a set-back house).
+          const anchored = (t0, dir) => {
+            for (let s = 0.5; s <= 2; s += 0.5) {
+              const t = t0 + dir * s;
+              if (t < 0 || t > L) return true;
+              for (let d = -0.5; d <= 1.5; d += 0.5) { const [px, py] = at(t, d); if (solid.get(px, py) || walled.get(px, py)) return true; }
+            }
+            return false;
+          };
+          const ends = (anchored(i + 0.5, -1) ? 1 : 0) + (anchored(k - 0.5, 1) ? 1 : 0);
+          if (k - i >= 2.5 && (ends === 2 || (ends === 1 && k - i >= 8))) {
             const p0 = at(i, 0), p1 = at(Math.min(L, k), 0);
+            // Some are a compound's bare cement render, its whitewash long gone (平家巷, 百度全景 2016; ISSUES B50):
+            // about one run in five along the lanes, one in fifteen on the side streets, none on the renovated paved streets.
+            const bare = r.s === STD.LANE || r.s === STD.OLD_LANE ? 0.2 : r.s === STD.STREET ? 0.07 : 0;
+            if (hash01(Math.round(p0[0] * 7) * 7919 + Math.round(p0[1] * 7)) < bare) yardCement.push(yardWalls.length / 4);
             yardWalls.push(r1(p0[0]), r1(p0[1]), r1(p1[0]), r1(p1[1]));
             walled.strokeLine([...p0, ...p1], 1.2);
           }
@@ -3406,17 +3439,19 @@ for (const r of kept) {
   if (r.b || r.u || r.k === 4) continue;
   for (let j = 0; j + 3 < r.p.length; j += 2) {
     const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-    gradeRoads.add(Math.min(ax, bx) - 25, Math.min(ay, by) - 25, Math.max(ax, bx) + 25, Math.max(ay, by) + 25, { ax, ay, bx, by, half: r.w / 2, s: r.s });
+    gradeRoads.add(Math.min(ax, bx) - 25, Math.min(ay, by) - 25, Math.max(ax, bx) + 25, Math.max(ay, by) + 25, { ax, ay, bx, by, half: r.w / 2, s: r.s, n: r.n ?? -1 });
   }
 }
-const oldGrade = (x, y) => {
+/** The lane an old-grade house stands on (its nearest street, a lane or old lane within 20 m), or null. */
+const gradeLane = (x, y) => {
   let best = null;
   for (const q of gradeRoads.near(x, y, 0)) {
     const g = closestOnSegment(x, y, q.ax, q.ay, q.bx, q.by)[2] - q.half;
-    if (!best || g < best.g) best = { g, s: q.s };
+    if (!best || g < best.g) best = { g, s: q.s, n: q.n };
   }
-  return !!best && best.g < 20 && OLD_GRADE.has(best.s);
+  return best && best.g < 20 && OLD_GRADE.has(best.s) ? best : null;
 };
+const oldGrade = (x, y) => !!gradeLane(x, y);
 let oldWalls = 0;
 const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   const o = { p: out.p, h: out.h, s: style };
@@ -3460,6 +3495,40 @@ for (const hsh of streetHouses) {
   // (512: the old wear grade, B44.)
   else if (oldGrade(cx, cy)) { bits |= 512; oldWalls++; }
   infill.push(...hsh.obb, hsh.h, bits);
+}
+// Empty old houses (空关老宅, art-style「街头和破旧」, ISSUES B50): on the old grade's lanes a few houses stand empty,
+// windows and side doors bricked up, a rusty sheet nailed over the door, a 危房 sign. Old houses facing the lane with
+// no shop in them; three lanes in five have one to three, by length (the design: a few stretches in each old lane).
+{
+  const FRONT_STREET = 1, FRONT_SHOP = 2, VACANT_BIT = 1024;
+  const byLane = new Map();
+  const add = (lane, x, y, mark) => { if (!byLane.has(lane)) byLane.set(lane, []); byLane.get(lane).push({ x, y, mark }); };
+  buildingsOut.forEach((o) => {
+    if (!o.od || o.s !== STYLE.TRADITIONAL || !o.fr) return;
+    const codes = o.fr.filter((_, i) => i % 2);
+    if (!codes.includes(FRONT_STREET) || codes.includes(FRONT_SHOP)) return;
+    const [x, y] = ringCentre(o.p), lane = gradeLane(x, y);
+    if (lane && lane.n >= 0) add(lane.n, x, y, () => { o.vc = 1; });
+  });
+  for (let i = 0; i + 6 < infill.length; i += 7) {
+    const bits = infill[i + 6];
+    if (!(bits & 512)) continue;
+    const codes = [0, 1, 2, 3].map((e) => (bits >> (e * 2)) & 3);
+    if (!codes.includes(FRONT_STREET) || codes.includes(FRONT_SHOP)) continue;
+    const lane = gradeLane(infill[i], infill[i + 1]);
+    if (lane && lane.n >= 0) add(lane.n, infill[i], infill[i + 1], () => { infill[i + 6] |= VACANT_BIT; });
+  }
+  let vacant = 0, lanes = 0;
+  for (const [n, list] of byLane) {
+    const h = hash01(n * 31 + 7);
+    if (h < 0.4) continue;
+    list.sort((a, b) => hash01(Math.round(a.x * 10) * 131 + Math.round(a.y * 10)) - hash01(Math.round(b.x * 10) * 131 + Math.round(b.y * 10)));
+    const k = Math.min(list.length, 1 + Math.floor(((h - 0.4) / 0.6) * 3 * Math.min(1, list.length / 12)));
+    for (let j = 0; j < k; j++) list[j].mark();
+    vacant += k;
+    lanes++;
+  }
+  log(`[mini] empty old houses: ${vacant} on ${lanes} lanes (of ${byLane.size} old-grade lanes with houses facing them)`);
 }
 log(`[mini] infill houses along the streets whitewashed: ${whiteHouses}`);
 log(`[mini] old wear grade (lanes): ${oldWalls} buildings and houses`);
@@ -3505,6 +3574,7 @@ const world = {
   gardenWalls,
   gardenGates,
   yardWalls,
+  yardCement,
   streetWalls: frontage.walls,
   compoundGates: frontage.gates,
   rockeries,

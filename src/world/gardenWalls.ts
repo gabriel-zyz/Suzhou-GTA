@@ -43,11 +43,17 @@ const plaster = (u0: number, u1: number, v0: number, v1: number, seed: number): 
   kind: Facade.WallPlain, seed, uv: [[u0 / WALL_BAY, v0], [u1 / WALL_BAY, v0], [u1 / WALL_BAY, v1], [u0 / WALL_BAY, v1]],
 });
 
+const CEMENT_BAY = FACADE_LAYOUT[Facade.WallCement].bay;
+/** Bare cement render, a joint every 3 m (ISSUES B50). */
+const cementRender = (u0: number, u1: number, v0: number, v1: number, seed: number): Surface => ({
+  kind: Facade.WallCement, seed, uv: [[u0 / CEMENT_BAY, v0], [u1 / CEMENT_BAY, v0], [u1 / CEMENT_BAY, v1], [u0 / CEMENT_BAY, v1]],
+});
+
 /** Rectangle of both wall faces between u0..u1 and v0..v1. */
-function faces(b: MeshBuilder, f: Frame, u0: number, u1: number, v0: number, v1: number, seed: number): void {
+function faces(b: MeshBuilder, f: Frame, u0: number, u1: number, v0: number, v1: number, seed: number, cement = false): void {
   for (const s of [1, -1]) {
     const w = (s * THICK) / 2;
-    b.quad(P(f, u0, w, v0), P(f, u1, w, v0), P(f, u1, w, v1), P(f, u0, w, v1), WHITE, normal(f, 0, s), plaster(u0, u1, v0, v1, seed));
+    b.quad(P(f, u0, w, v0), P(f, u1, w, v0), P(f, u1, w, v1), P(f, u0, w, v1), WHITE, normal(f, 0, s), cement ? cementRender(u0, u1, v0, v1, seed) : plaster(u0, u1, v0, v1, seed));
   }
 }
 
@@ -163,10 +169,12 @@ const YARD_DOOR_RUN = 6;
 /**
  * Courtyard walls (院墙) along the lanes: the same whitewash and grey-tiled
  * coping as the garden walls, lower and plain, the longer ones with a black
- * wooden door (and a step) into the yard.
+ * wooden door (and a step) into the yard. Some are a compound's bare cement
+ * render (world.yardCement, ISSUES B50).
  */
 export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
   const yw = world.yardWalls ?? [];
+  const cement = new Set(world.yardCement ?? []);
   const H = YARD_WALL_HEIGHT, t = THICK / 2;
   for (let i = 0; i + 3 < yw.length; i += 4) {
     const [ax, ay, bx, by] = yw.slice(i, i + 4);
@@ -175,8 +183,9 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
     const f: Frame = { ox: ax, oy: ay, ux: (bx - ax) / len, uy: (by - ay) / len };
     const b = chunkAt(ax, ay);
     const seed = 11 + (i % 7);
-    faces(b, f, 0, len, -0.05, H, seed);
-    for (const [u, s] of [[0, -1], [len, 1]] as const) b.quad(P(f, u, -t, -0.05), P(f, u, t, -0.05), P(f, u, t, H), P(f, u, -t, H), WHITE, normal(f, s, 0), plaster(0, THICK, -0.05, H, seed));
+    const bare = cement.has(i / 4);
+    faces(b, f, 0, len, -0.05, H, seed, bare);
+    for (const [u, s] of [[0, -1], [len, 1]] as const) b.quad(P(f, u, -t, -0.05), P(f, u, t, -0.05), P(f, u, t, H), P(f, u, -t, H), WHITE, normal(f, s, 0), (bare ? cementRender : plaster)(0, THICK, -0.05, H, seed));
     coping(b, f, -0.12, len + 0.12, H);
     if (len >= YARD_DOOR_RUN) {
       // A door a little off centre, on both faces, in a grey stone frame.

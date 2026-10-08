@@ -20,6 +20,7 @@ import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGa
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
 import { buildStreetMarks } from './world/streetMarks';
 import { buildBillboards } from './world/billboards';
+import { buildWires } from './world/wires';
 import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
 import { loadWorld } from './world/load';
@@ -254,6 +255,9 @@ async function main(): Promise<void> {
   // LED screens and posters on the malls of 人民路's two shopping districts (art-style「广告」, ISSUES B49).
   const billboards = buildBillboards(world, anisotropy);
   if (billboards) scene.add(billboards.group);
+  // Wires strung across the lanes and along their walls, meter boxes (art-style「街头和破旧」, ISSUES B50).
+  const wires = buildWires(world);
+  if (wires) scene.add(wires);
   if (boundary) scene.add(buildBarricades(boundary, world, terrain));
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
@@ -321,6 +325,7 @@ async function main(): Promise<void> {
   cull.add(fleet.plain, 900, VEHICLE_DETAIL_DISTANCE);
   cull.add(boats.group, 1200);
   cull.add(fences.group, 700);
+  if (wires) cull.add(wires, 160);
   scene.add(traffic.group, figures.group, signals.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 

@@ -35,9 +35,11 @@ export const Facade = {
   Herringbone: 24, // 人字纹砖: grey concrete pavers laid herringbone, a lane's carriageway (定慧寺巷)
   TradShopWhite: 25, // whitewashed 仿古 shop row (人民路, 观前街's arcades): the shophouse's ground floor, lattice windows in white walls above
   WallPlain: 26, // garden, yard and temple walls: plaster over a plinth, no doors or windows (their 漏窗 are modelled)
+  WallCement: 27, // bare cement render of a compound wall along the lanes (平家巷): roughcast, a joint every 3 m, a darker skirting
+  TradVacant: 28, // an empty old house (空关老宅): windows and side doors bricked up, a rusty iron sheet on the door, 危房 sign
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 27;
+export const FACADE_KINDS = 29;
 
 const TILE = 256;
 const COLS = 4;
@@ -73,8 +75,14 @@ const Row = {
   Herringbone: 28,
   WallGround: 29,
   WallUpper: 30,
+  // The second page (a texture of its own: the first is 7936 px tall, near the 8192 most GPUs take).
+  VacantGround: 31,
+  VacantUpper: 32,
+  Cement: 33,
 } as const;
+/** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
+export const FACADE_ROWS2 = 3;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -113,6 +121,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Herringbone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Herringbone, rowUpper: Row.Herringbone },
   [Facade.TradShopWhite]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradShopGround, rowUpper: Row.TradHouseUpper },
   [Facade.WallPlain]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.WallGround, rowUpper: Row.WallUpper },
+  [Facade.WallCement]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Cement, rowUpper: Row.Cement },
+  [Facade.TradVacant]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.VacantGround, rowUpper: Row.VacantUpper },
 };
 
 // ---------- painting helpers ----------
@@ -526,6 +536,103 @@ function downpipe(g: Ctx, x: number, y: number, h: number): void {
   g.fillRect(x + 7, y, 3, h);
 }
 
+/** Bricked up (封死) in new brick that doesn't match the wall, the mortar smeared thick, a dark line round it. */
+function bricked(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, color: string): void {
+  g.fillStyle = '#b8b3a6';
+  g.fillRect(x, y, w, h);
+  const bh = 5, bw = 17;
+  const [r0, g0, b0] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  for (let row = 0; row * bh < h; row++) {
+    const off = row % 2 ? bw / 2 : 0;
+    for (let bx = -off; bx < w; bx += bw) {
+      const k = 0.88 + rng() * 0.24;
+      g.fillStyle = `rgb(${Math.round(r0 * k)},${Math.round(g0 * k)},${Math.round(b0 * k)})`;
+      const x0 = Math.max(x, x + bx + 1);
+      g.fillRect(x0, y + row * bh + 1, Math.min(bw - 2, x + w - x0), bh - 1.5);
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = 'rgba(200,196,182,0.5)';
+    g.fillRect(x + rng() * w * 0.8, y + rng() * h * 0.8, 6 + rng() * 14, 3 + rng() * 6);
+  }
+  g.strokeStyle = 'rgba(30,28,24,0.55)';
+  g.lineWidth = 2;
+  g.strokeRect(x, y, w, h);
+}
+
+/** A rusty iron sheet nailed over a door, corrugated, rust running down; `sign`: the red 危房 请勿靠近 board on it. */
+function rustSheet(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, sign: boolean): void {
+  g.fillStyle = '#4a3a2e';
+  g.fillRect(x - 4, y - 4, w + 8, h + 4);
+  g.fillStyle = '#7c7f7c';
+  g.fillRect(x, y, w, h);
+  for (let xx = x; xx < x + w; xx += 6) {
+    g.fillStyle = 'rgba(0,0,0,0.18)';
+    g.fillRect(xx, y, 2, h);
+  }
+  for (let i = 0; i < 9; i++) {
+    g.fillStyle = `rgba(${130 + rng() * 20},${66 + rng() * 14},${28 + rng() * 10},${0.3 + rng() * 0.3})`;
+    g.beginPath();
+    g.ellipse(x + rng() * w, y + rng() * h, 5 + rng() * 14, 4 + rng() * 10, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  drips(g, x, y + h * 0.3, w, h * 0.6, rng, 0.25);
+  if (!sign) return;
+  const sx = x + w * 0.1, sy = y + h * 0.16, sw = w * 0.8, sh = h * 0.3;
+  g.fillStyle = '#f3f1ea';
+  g.fillRect(sx, sy, sw, sh);
+  g.strokeStyle = '#c8352e';
+  g.lineWidth = 2;
+  g.strokeRect(sx + 2, sy + 2, sw - 4, sh - 4);
+  g.fillStyle = '#c8352e';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `700 ${Math.round(sh * 0.42)}px "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif`;
+  g.fillText('危房', sx + sw / 2, sy + sh * 0.36);
+  g.font = `700 ${Math.round(sh * 0.22)}px "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif`;
+  g.fillText('请勿靠近', sx + sw / 2, sy + sh * 0.76);
+}
+
+/** A broken window: black inside, a few lattice bars left, a shard of glass catching the sky. */
+function brokenWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng): void {
+  g.fillStyle = '#3e3128';
+  g.fillRect(x - 5, y - 5, w + 10, h + 10);
+  g.fillStyle = '#16130f';
+  g.fillRect(x, y, w, h);
+  g.strokeStyle = '#4a3a2e';
+  g.lineWidth = 2;
+  for (let k = 1; k < 4; k++) {
+    if (rng() < 0.3) continue;
+    g.beginPath();
+    g.moveTo(x + (k * w) / 4, y);
+    g.lineTo(x + (k * w) / 4 + (rng() - 0.5) * 8, y + h * (0.5 + rng() * 0.5));
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(200,210,215,0.35)';
+  g.beginPath();
+  g.moveTo(x, y);
+  g.lineTo(x + w * 0.3, y);
+  g.lineTo(x, y + h * 0.4);
+  g.fill();
+}
+
+/** A window boarded over with grey planks nailed across. */
+function boarded(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng): void {
+  g.fillStyle = '#16130f';
+  g.fillRect(x, y, w, h);
+  for (let i = 0; i < 5; i++) {
+    g.save();
+    g.translate(x + w / 2, y + 10 + (i * (h - 20)) / 4);
+    g.rotate((rng() - 0.5) * 0.25);
+    const shade = 120 + Math.floor(rng() * 30);
+    g.fillStyle = `rgb(${shade},${shade - 8},${shade - 18})`;
+    g.fillRect(-w * 0.58, -9, w * 1.16, 18);
+    g.fillStyle = 'rgba(0,0,0,0.3)';
+    g.fillRect(-w * 0.58, 7, w * 1.16, 2);
+    g.restore();
+  }
+}
+
 // ---------- rows ----------
 
 type Painter = (g: Ctx, x: number, y: number, v: number, rng: Rng) => void;
@@ -559,6 +666,81 @@ const PAINTERS: Record<number, Painter> = {
   },
   [Row.WallUpper]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, [0.3, 0.8, 0.45, 0.6][v]);
+  },
+  // An empty old house (空关老宅, art-style「街头和破旧」paintRuin): the house front's openings in the same places,
+  // bricked up in new brick that doesn't match the wall, or broken and black inside; the door under a rusty
+  // iron sheet with the 危房 sign. The shader peels and cracks the whitewash round them (old wear grade).
+  [Row.VacantGround]: (g, x, y, v, rng) => {
+    plaster(g, x, y, S, S, rng, 0.8);
+    g.fillStyle = '#3c4046';
+    g.fillRect(x, y, S, 10);
+    g.fillStyle = 'rgba(0,0,0,0.16)';
+    g.fillRect(x, y + 10, S, 8);
+    plinth(g, x, y + S - 40, S, 40, rng);
+    if (v === 0) bricked(g, x + 78, y + 76, 100, 140, rng, '#8a7e72');
+    if (v === 1) bricked(g, x + 50, y + 70, 156, 90, rng, '#97938a');
+    if (v === 2) rustSheet(g, x + 78, y + 76, 100, 140, rng, true);
+    if (v === 3) {
+      rustSheet(g, x + 26, y + 90, 70, 126, rng, false);
+      brokenWindow(g, x + 140, y + 82, 80, 76, rng);
+    }
+    drips(g, x + 40, y + 160, 170, 50, rng, 0.2);
+  },
+  [Row.VacantUpper]: (g, x, y, v, rng) => {
+    plaster(g, x, y, S, S, rng, 0.8);
+    if (v === 0) bricked(g, x + 42, y + 50, 172, 118, rng, '#8f8b84');
+    if (v === 1) {
+      brokenWindow(g, x + 28, y + 56, 76, 104, rng);
+      bricked(g, x + 152, y + 56, 76, 104, rng, '#97938a');
+    }
+    if (v === 2) brokenWindow(g, x + 50, y + 44, 156, 100, rng);
+    if (v === 3) boarded(g, x + 60, y + 60, 136, 104, rng);
+    drips(g, x + 30, y + 170, 190, 70, rng, 0.22);
+  },
+  // Bare cement render (平家巷's compound wall, 百度全景 2016): a warm pale grey, darker than whitewash, roughcast,
+  // trowel marks, a joint at each tile's edge (3 m), a dark cement skirting; now and then a scrap of old whitewash,
+  // a rust run from the coping or a painted-out block.
+  [Row.Cement]: (g, x, y, v, rng) => {
+    g.fillStyle = '#d2cbbf';
+    g.fillRect(x, y, S, S);
+    for (let i = 0; i < 3000; i++) {
+      const r = rng();
+      g.fillStyle = r < 0.5 ? `rgba(70,66,58,${0.12 + rng() * 0.2})` : `rgba(255,252,244,${0.12 + rng() * 0.2})`;
+      g.fillRect(x + rng() * S, y + rng() * S, 1 + rng(), 1 + rng());
+    }
+    for (let i = 0; i < 14; i++) {
+      g.fillStyle = `rgba(${rng() < 0.5 ? '90,86,78' : '240,236,228'},${0.05 + rng() * 0.06})`;
+      g.beginPath();
+      g.ellipse(x + rng() * S, y + rng() * S, 20 + rng() * 40, 4 + rng() * 8, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+      g.fill();
+    }
+    drips(g, x, y, S, 90, rng, 0.22);
+    if (v === 1) for (let i = 0; i < 3; i++) {
+      g.fillStyle = 'rgba(244,242,236,0.85)';
+      g.beginPath();
+      const cx = x + 30 + rng() * 190, cy = y + 40 + rng() * 120;
+      for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2, q = 10 + rng() * 22; g.lineTo(cx + Math.cos(a) * q * 1.6, cy + Math.sin(a) * q); }
+      g.fill();
+    }
+    if (v === 2) {
+      const rx = x + 40 + rng() * 170, grad = g.createLinearGradient(0, y, 0, y + 150);
+      grad.addColorStop(0, 'rgba(130,72,32,0.45)');
+      grad.addColorStop(1, 'rgba(130,72,32,0)');
+      g.fillStyle = grad;
+      g.fillRect(rx, y, 6, 150);
+    }
+    if (v === 3) {
+      g.fillStyle = 'rgba(120,116,108,0.55)';
+      g.fillRect(x + 70 + rng() * 60, y + 120 + rng() * 30, 50 + rng() * 40, 26 + rng() * 20);
+    }
+    // The joint, and the skirting: darker cement, splashed.
+    g.fillStyle = 'rgba(50,48,44,0.55)';
+    g.fillRect(x, y, 2, S);
+    g.fillStyle = '#a49e93';
+    g.fillRect(x, y + S - 30, S, 30);
+    g.fillStyle = 'rgba(40,38,34,0.35)';
+    g.fillRect(x, y + S - 31, S, 2);
+    speckle(g, x, y + S - 60, S, 60, rng, 0.12, 400);
   },
   [Row.TradHouseGround]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, 0.35);
@@ -1370,14 +1552,16 @@ Object.assign(PAINTERS, {
   },
 } satisfies Record<number, Painter>);
 
-export function createFacadeAtlas(anisotropy: number): THREE.CanvasTexture {
+/** The atlas's pages: `page` 0 the first FACADE_ROWS rows, 1 the FACADE_ROWS2 after them. */
+export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
+  const first = page ? FACADE_ROWS : 0, rows = page ? FACADE_ROWS2 : FACADE_ROWS;
   canvas.width = TILE * COLS;
-  canvas.height = TILE * FACADE_ROWS;
+  canvas.height = TILE * rows;
   const g = canvas.getContext('2d')!, grain = grainTile();
-  for (let row = 0; row < FACADE_ROWS; row++) {
+  for (let row = first; row < first + rows; row++) {
     for (let v = 0; v < COLS; v++) {
-      const x = v * TILE, y = row * TILE;
+      const x = v * TILE, y = (row - first) * TILE;
       g.save();
       g.beginPath();
       g.rect(x, y, TILE, TILE);

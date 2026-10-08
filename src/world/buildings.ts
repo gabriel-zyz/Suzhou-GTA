@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
 import { WATER_LEVEL } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1023,6 +1023,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
     if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;
+    // (An empty old house, b.vc: its front bricked up and nailed shut, ISSUES B50.)
+    if (kind === Facade.TradHouse && b.vc) return Facade.TradVacant;
     if (kind === Facade.TradHouse && timber) return Facade.TradTimber;
     if (kind === Facade.TradSide && brick) return Facade.BrickSide;
     if (kind === Facade.Residential && newFlats) return Facade.ResidentialNew;
@@ -1133,9 +1135,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
 }
 
 /** Patches MeshStandardMaterial to sample the facade atlas on surfaces with a facade kind. */
-function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Texture): void {
+function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Texture, atlas2: THREE.Texture): void {
   const uniforms = {
     uFacadeMap: { value: atlas },
+    uFacadeMap2: { value: atlas2 },
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -1149,6 +1152,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         '#include <common>',
         `#include <common>
         uniform sampler2D uFacadeMap;
+        uniform sampler2D uFacadeMap2;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         varying vec2 vFacade;
@@ -1174,14 +1178,18 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           bool oldWear = vFacade.y >= ${OLD_WEAR.toFixed(1)};
           float fseed = mod(vFacade.y, ${OLD_WEAR.toFixed(1)});
           float variant = floor(facadeHash(vec3(bay, storey, fseed)) * ${FACADE_COLS.toFixed(1)});
-          const vec2 grid = vec2(${FACADE_COLS.toFixed(1)}, ${FACADE_ROWS.toFixed(1)});
+          // (Rows past the first page's are on the second texture.)
+          bool page2 = row >= ${FACADE_ROWS.toFixed(1)} - 0.5;
+          if (page2) row -= ${FACADE_ROWS.toFixed(1)};
+          vec2 grid = vec2(${FACADE_COLS.toFixed(1)}, page2 ? ${FACADE_ROWS2.toFixed(1)} : ${FACADE_ROWS.toFixed(1)});
           vec2 cell = vec2(variant, grid.y - 1.0 - row);
           // Kept half a pixel inside the cell, so the filtering never takes in the cell next to it (a pale
           // line where herringbone pavers wrap, from the granite row above them).
           const float inset = ${(0.5 / FACADE_TILE).toFixed(6)};
           vec2 auv = (cell + clamp(vec2(fract(vFUV.x), lv), inset, 1.0 - inset)) / grid;
           vec2 cont = vec2(vFUV.x, fy / L.y);
-          vec4 facadeTex = textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
+          vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid)
+            : textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
           diffuseColor.rgb *= facadeTex.rgb;
           // Weathering over the whole wall, so the repeated bays and storeys don't all look alike
           // (docs/art-style.html, step 3): rain streaks running down from the top, broad dirty
@@ -1201,7 +1209,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             // Whitewash and plain walls show damp the most; shopfronts and glass less.
             bool plain = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.TempleSide}
               || facadeKind == ${Facade.BrickSide} || facadeKind == ${Facade.TradTimber} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.Xincun}
-              || facadeKind == ${Facade.WallPlain};
+              || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.WallCement} || facadeKind == ${Facade.TradVacant};
             // The damp creeps up unevenly over the brick plinth: 0.4-1.4 m more on whitewash, along the wall.
             float footH = plain ? 0.4 + facadeNoise(vec2(xm * 0.8, 0.0), seed + 11.0) : 0.7;
             vec3 foot = plain
@@ -1218,7 +1226,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             // a light lifted edge round them; a few cracks; and within reach of the ground, the darker grey
             // blocks where the small ads were painted out.
             bool render = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.XincunSide}
-              || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.TradShopWhite};
+              || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.TradShopWhite}
+              || facadeKind == ${Facade.TradVacant};
             if (oldWear && render) {
               float pn = facadeNoise(vec2(xm, fy) * 0.8, seed + 21.0) + 0.45 * facadeNoise(vec2(xm, fy) * 2.2, seed + 23.0);
               float peel = smoothstep(1.0, 1.02, pn), brick = smoothstep(1.12, 1.15, pn);
@@ -1268,7 +1277,7 @@ export function getFacadeMaterial(anisotropy: number): THREE.MeshStandardMateria
     metalness: 0,
     side: THREE.DoubleSide,
   });
-  applyFacadeShader(facadeMaterial, createFacadeAtlas(anisotropy));
+  applyFacadeShader(facadeMaterial, createFacadeAtlas(anisotropy), createFacadeAtlas(anisotropy, 1));
   return facadeMaterial;
 }
 

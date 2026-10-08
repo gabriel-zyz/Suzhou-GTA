@@ -4,7 +4,8 @@
 //
 //   node scripts/shot.mjs <name> <x,y,h> <tx,ty,th> [<name> <x,y,h> <tx,ty,th> ...]
 //     -> data/cache/shots/<name>.png. Map metres: x east, y north, h up; the camera at (x,y,h)
-//     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800.
+//     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800;
+//     EVAL: a JS expression to evaluate in the game once it is up, its value printed (window.__game is the game).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -74,6 +75,8 @@ try {
   for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
   // The camera stays where it is put: the view's own update is switched off.
   await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = ${FOV}; g.camera.updateProjectionMatrix(); document.querySelectorAll('body > div').forEach((d) => { if (!d.querySelector('canvas')) d.style.display = 'none'; }); })()`);
+  // EVAL (env): an expression evaluated once the town is up, its value printed (counts of things, positions).
+  if (process.env.EVAL) console.log(JSON.stringify(await evaluate(process.env.EVAL)));
   for (const s of shots) {
     const [x, y, h] = s.eye, [tx, ty, th] = s.at;
     await evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); g.traffic.reset?.(); g.crowd.reset?.(); })()`);
