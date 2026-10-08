@@ -1130,6 +1130,18 @@ export class Terrain {
       const t = l2 > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1) : 0;
       return Math.hypot(x - ax - dx * t, y - ay - dy * t);
     };
+    // Past a road's own end (the round end of its width, beyond the centre of the junction it ends in) is not its
+    // roadway: a lane ending in 平江路 doesn't open the riverside parapet across the street from it (ISSUES B57).
+    const pastEnd = (x: number, y: number, s: number[], i: number, r: WorldData['roads'][number]) => {
+      const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3], t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1);
+      const n = r.p.length;
+      return (t < 0 && ax === r.p[0] && ay === r.p[1]) || (t > 1 && bx === r.p[n - 2] && by === r.p[n - 1]);
+    };
+    // The deck's own street runs under its centre and along it: a lane meeting it at the bridge's foot crosses it.
+    const along = (s: number[], i: number, tx: number, ty: number) => {
+      const dx = s[i + 2] - s[i], dy = s[i + 3] - s[i + 1], l = Math.hypot(dx, dy) || 1;
+      return Math.abs((dx * tx + dy * ty) / l) > 0.7;
+    };
     for (const d of this.decks) {
       d.rails.forEach((spans, side) => {
         if (!spans.length) return;
@@ -1144,9 +1156,8 @@ export class Terrain {
           into.clear();
           grid.forEachNear(x - 8, y - 8, x + 8, y + 8, (i, seg) => {
             const ri = seg[i + 4], r = roads[ri];
-            // The deck's own street runs under its centre.
-            if (dist(cx, cy, seg, i) < Math.min(1, r.w / 2)) own.add(ri);
-            if (dist(x, y, seg, i) < r.w / 2 + 0.25) into.add(ri);
+            if (dist(cx, cy, seg, i) < Math.min(1, r.w / 2) && along(seg, i, p[2], p[3])) own.add(ri);
+            if (dist(x, y, seg, i) < r.w / 2 + 0.25 && !pastEnd(x, y, seg, i, r)) into.add(ri);
           });
           let hit = false;
           for (const ri of into) if (!own.has(ri)) hit = true;

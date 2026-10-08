@@ -544,7 +544,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         for (let i = 0; i + 1 < spans.length; i += 2) {
           for (let s = spans[i]; s <= spans[i + 1]; s += 1) {
             sampleSide(d.line, s, (side ? 1 : -1) * d.hw, out);
-            const e = carriagewayAt(out[0], out[1], 0.1, (o) => world.roads[o.road]?.b === 1 || o.w < 4.5);
+            // (Past the end of a street, beyond the middle of the junction it ends in, is not its roadway: B57.)
+            let e = false;
+            graph.forEachNear(out[0], out[1], 16, (o: GraphEdge, at: number, dd: number) => {
+              if (e || !carEdge(o) || world.roads[o.road]?.b === 1 || o.w < 4.5 || dd >= o.w / 2 - 0.1) return;
+              if (at > 0.01 && at < o.line.length - 0.01) e = true;
+            });
             if (e) bad.push([out[0], out[1]]);
           }
         }
@@ -645,7 +650,16 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       ends++;
       const l = Math.hypot(nx, ny), ux = -nx / l, uy = -ny / l;
       const a = { x: xi + ux * (BALL_RADIUS + 0.05), y: yi + uy * (BALL_RADIUS + 0.05) };
-      const hit = walls.raycast(a.x, a.y, 0.3, a.x + ux * 8, a.y + uy * 8, 0.3, true);
+      // A car's width wide: along the row and 0.9 m either side of it (a house front close beside the row
+      // closes the way as well as one across its end, B57).
+      // (Open ground along the row itself stays open ground: nothing to close off.)
+      let hit = walls.raycast(a.x, a.y, 0.3, a.x + ux * 8, a.y + uy * 8, 0.3, true);
+      if (hit < 1) {
+        for (const o of [0.9, -0.9]) {
+          const ox = -uy * o, oy = ux * o;
+          hit = Math.min(hit, walls.raycast(a.x + ox, a.y + oy, 0.3, a.x + ox + ux * 8, a.y + oy + uy * 8, 0.3, true));
+        }
+      }
       if (hit < 1 && hit * 8 >= 1.8) bad.push(`排头到墙 ${(hit * 8).toFixed(2)} m ${fmt(xi, yi)}`);
     }
     return { value: bad.length, detail: [`相邻 ${pairs} 对、排头 ${ends} 个`, ...bad.slice(0, 80)] };

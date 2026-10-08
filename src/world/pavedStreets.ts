@@ -61,6 +61,8 @@ export const BALL_RADIUS = BALL;
 const GAP = 1.4, GAP_MAX = 1.7;
 /** Room a car needs to slip past the end of a row, between the last ball and a wall. */
 const CAR_ROOM = 1.75;
+/** The least gap an e-bike (collision radius 0.38 m) gets through, with a little to spare. */
+const BIKE_GAP = 0.85;
 /** A row carries on past the street's edge only to a wall within REACH m, with at most MAX_BEYOND more balls. */
 const REACH = 8, MAX_BEYOND = 4;
 /** The square planters of 相门广场 (照片 2023): half the outer side, the kerb's width and height (m). */
@@ -196,13 +198,35 @@ export class PavedStreets {
       for (const [gate, t] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN], [r.gate1, r.t1 - THRESHOLD - BALL_IN]] as const) {
         if (!gate) continue;
         const offsets = ballOffsets(r.e.w);
-        for (const l of offsets) {
+        const extra = this.carryOn(leg, t, offsets);
+        const row: number[][] = [];
+        for (const l of [...extra[-1].slice().reverse(), ...offsets, ...extra[1]]) {
           this.graph.point(leg, t, l, p);
-          if (!this.terrain.inWater(p[0], p[1])) this.balls.push(p[0], p[1]);
+          if (!this.terrain.inWater(p[0], p[1])) row.push([p[0], p[1]]);
         }
-        this.carryOn(leg, t, offsets);
+        for (const [x, y] of this.trimRow(row)) this.balls.push(x, y);
       }
     }
+  }
+
+  /**
+   * A row's ends trimmed where they jam against a wall: an end ball in one, or with no e-bike's way between
+   * it and the next (a house front close beside the row, 观成巷: B57).
+   */
+  private trimRow(row: number[][]): number[][] {
+    if (!this.walls) return row;
+    const jammed = (a: number[], b: number[]) => {
+      for (const q of [{ x: a[0], y: a[1], r: BALL }, { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, r: BIKE_GAP / 2 }]) {
+        const c = { x: q.x, y: q.y };
+        this.walls!.resolveCircle(c, q.r, 0, true);
+        if (Math.hypot(c.x - q.x, c.y - q.y) > 0.01) return true;
+      }
+      return false;
+    };
+    let i = 0, j = row.length - 1;
+    while (j - i >= 1 && jammed(row[i], row[i + 1])) i++;
+    while (j - i >= 1 && jammed(row[j], row[j - 1])) j--;
+    return row.slice(i, j + 1);
   }
 
   /**
@@ -211,8 +235,9 @@ export class PavedStreets {
    * wall; never onto a carriageway or into water (then the row stops there), nor out into open
    * ground with no wall within REACH.
    */
-  private carryOn(leg: Leg, t: number, offsets: number[]): void {
-    if (!this.walls) return;
+  private carryOn(leg: Leg, t: number, offsets: number[]): { [side: number]: number[] } {
+    const extra: { [side: number]: number[] } = { [-1]: [], [1]: [] };
+    if (!this.walls) return extra;
     const pitch = offsets.length > 1 ? offsets[1] - offsets[0] : 2 * BALL + GAP;
     const a = [0, 0, 0, 0], b = [0, 0, 0, 0], p = [0, 0, 0, 0];
     for (const side of [1, -1]) {
@@ -226,18 +251,22 @@ export class PavedStreets {
         if (k === 0 && hit === 1) break;
         const room = hit * REACH - BALL;
         if (room < CAR_ROOM) break;
-        // The next ball, or one in the middle of what's left if the wall is nearer than the spacing.
-        const next = last + side * Math.min(pitch, BALL + room / 2);
+        // The next ball, or one in the middle of what's left if the wall is nearer than the spacing; where the
+        // middle would leave too little either side for an e-bike, an e-bike's gap from the last ball and
+        // the narrower one against the wall (B57: the wall a car's width off).
+        const step = Math.max(Math.min(pitch, BALL + room / 2), 2 * BALL + BIKE_GAP);
+        const next = last + side * step;
         this.graph.point(leg, t, next, p);
         let road = false;
         this.graph.forEachNear(p[0], p[1], 12, (e, _s, d) => {
           if (e !== leg.edge && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 + 0.3) road = true;
         });
         if (road || this.terrain.inWater(p[0], p[1])) break;
-        this.balls.push(p[0], p[1]);
+        extra[side].push(next);
         last = next;
       }
     }
+    return extra;
   }
 
   /** Whether a paved street's paving covers the map point (out to the walls, APRON past its edges), or a brick carriageway (between its kerbs): the regression checks. */
