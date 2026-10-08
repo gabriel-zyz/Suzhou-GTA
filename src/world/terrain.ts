@@ -263,6 +263,8 @@ export interface Deck {
   rise: number;
   crest: number;
   arches: Arch[];
+  /** How many arches, when the bridge says (RoadData.ar). */
+  archCount?: number;
   /** Parapet height above the deck (0 = none). */
   rail: number;
   /** Stretches with a parapet on the left (0) and right (1) side, as [from, to] pairs. */
@@ -1086,7 +1088,7 @@ export class Terrain {
       // between the cuttings too, as 人民路 does.
       const line = polyline(pts), first = this.decks.length;
       const walk = this.cuts.length && this.crossesCut(line) ? walkWidth(r) : 0;
-      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1);
+      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0);
       if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
       for (let d = first; d < this.decks.length; d++) {
         this.decks[d].tone = toneOf(r);
@@ -1281,8 +1283,11 @@ export class Terrain {
     }
   }
 
-  /** Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump). */
-  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false): void {
+  /**
+   * Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump;
+   * `arches`: always one, on that many arches).
+   */
+  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0): void {
     hw = Math.max(hw, 1.2);
     const center = this.wetIntervals(line, 0, 0.5);
     if (!center.length) return;
@@ -1315,14 +1320,15 @@ export class Terrain {
       // 干将路 and 人民路 do; the stone humps are for lanes only people and e-bikes use (平江路),
       // and for the bridges out of town over the moat.
       let arched = false;
-      if (bridge && crossing && span <= MAX_ARCH_SPAN && !flat) {
+      if (arches) arched = crossing && span <= MAX_ARCH_SPAN;
+      else if (bridge && crossing && span <= MAX_ARCH_SPAN && !flat) {
         const drivable = k <= RoadClass.Minor && hw * 2 >= CAR_ROAD_WIDTH;
         const ends = [sampleAt(line, Math.max(0, s0 - 3), [0, 0, 0, 0]), sampleAt(line, Math.min(line.length, s1 + 3), [0, 0, 0, 0])];
         const inTown = !this.townRing || ends.every((e) => inFlatRing(e[0], e[1], this.townRing!));
         arched = drivable ? !inTown : k <= RoadClass.Pedestrian || (span <= 16 && this.straight(line, s0, s1));
       }
       if (!arched && !bridge && span > (k === RoadClass.Footway ? 20 : MAX_CULVERT)) continue;
-      this.addDeck(line, s0, s1, hw, k, arched);
+      this.addDeck(line, s0, s1, hw, k, arched, arches);
     }
   }
 
@@ -1336,11 +1342,12 @@ export class Terrain {
     return true;
   }
 
-  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean): void {
+  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0): void {
     const span = s1 - s0;
     let rise = 0, ramp = 0.5;
     if (arched) {
-      rise = archRise(k, span);
+      // The moat's footbridges stand higher than a canal hump: boats pass under (吴门桥, 万年桥).
+      rise = arches ? Math.min(Math.max(span * 0.12, 2.5), 5) : archRise(k, span);
       ramp = Math.min(Math.max(rise * 1.4, 1.5), 4);
     }
     const a = Math.max(0, s0 - ramp), b = Math.min(line.length, s1 + ramp);
@@ -1349,6 +1356,7 @@ export class Terrain {
     const d: Deck = {
       line: sub, hw, s0: s0 - a, s1: s1 - a, arched, rise, crest: (s0 + s1) / 2 - a, arches: [],
       rail: arched ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
+      ...(arches ? { archCount: arches } : {}),
     };
     if (arched) {
       // Keep the approach ramps drivable.
@@ -1387,7 +1395,7 @@ export class Terrain {
   /** One arch for a canal, an odd number of arches on piers for wide water; each as tall as the deck allows. */
   private addArches(d: Deck): void {
     const span = d.s1 - d.s0;
-    const n = span <= 18 ? 1 : 2 * Math.round((span / 14 - 1) / 2) + 1;
+    const n = d.archCount ?? (span <= 18 ? 1 : 2 * Math.round((span / 14 - 1) / 2) + 1);
     const pier = n > 1 ? 1.4 : 0;
     const width = (span - pier * (n - 1)) / n;
     for (let i = 0; i < n; i++) {

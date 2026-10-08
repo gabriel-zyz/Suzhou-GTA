@@ -100,7 +100,19 @@ export class RoadGraph {
         start = i;
       }
     });
+    // A moat bridge's way, left out above, still counts as a street at the nodes it ends on: the street on land
+    // past it and one meeting it there make a junction (南新路 at 景德桥, ISSUES R40).
+    for (const r of world.roads) {
+      if (!r.bx || r.p.length < 4) continue;
+      for (const j of [0, r.p.length - 2]) {
+        const id = nodeIds.get(key(r.p[j], r.p[j + 1]));
+        if (id !== undefined && r.k <= RoadClass.Pedestrian) this.bridgeEnds.add(id);
+      }
+    }
   }
+
+  /** Nodes a moat bridge's way ends on (it isn't an edge): one more street meeting there, the way out of town. */
+  readonly bridgeEnds = new Set<number>();
 
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
@@ -150,7 +162,7 @@ export class RoadGraph {
   isJunction(node: number): boolean {
     let j = this.junctionCache.get(node);
     if (j === undefined) {
-      j = this.nodes[node].edges.filter((id) => this.edges[id].k <= RoadClass.Pedestrian).length >= 3;
+      j = this.nodes[node].edges.filter((id) => this.edges[id].k <= RoadClass.Pedestrian).length + (this.bridgeEnds.has(node) ? 1 : 0) >= 3;
       this.junctionCache.set(node, j);
     }
     return j;

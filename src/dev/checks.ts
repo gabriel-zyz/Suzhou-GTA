@@ -128,12 +128,14 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       // A dead end: traffic turns round, or (one way, or off the edge of the town) vanishes,
       // and new traffic comes in at the ends: all of them meet at one point outside (the last one).
       if (!out.length) { const back = index.get(e.id * 2 + (dir > 0 ? 0 : 1)); out.push(back !== undefined ? back : legs.length); }
+      // A moat bridge goes on out of town from here (RoadGraph.bridgeEnds, ISSUES R40).
+      else if (graph.bridgeEnds.has(node)) out.push(legs.length);
       return out;
     });
     const outside: number[] = [];
     legs.forEach(({ e, dir }, i) => {
       const from = dir > 0 ? e.a : e.b;
-      if (!graph.nodes[from].edges.some((id: number) => id !== e.id && traffic.canDrive(VehicleType.Car, graph.edges[id]))) outside.push(i);
+      if (graph.bridgeEnds.has(from) || !graph.nodes[from].edges.some((id: number) => id !== e.id && traffic.canDrive(VehicleType.Car, graph.edges[id]))) outside.push(i);
     });
     next.push(outside);
     // Tarjan, iteratively.

@@ -398,6 +398,44 @@ const waterPolys = core.water.polys.map((w) => warpPoly(w, 4)).filter((w) => w.p
 const waterLines = core.water.lines.map((l) => ({ ...l, p: warpFlat(l.p, false, 6) })).filter((l) => l.p.length >= 4);
 const green = core.green.map((g) => ({ ...warpPoly(g, 6), k: g.k, ...(g.n !== undefined ? { n: g.n } : {}) })).filter((g) => g.p.length >= 6);
 const plazas = core.plazas.map((p) => warpPoly(p, 6)).filter((p) => p.p.length >= 6);
+// The green belt along both banks of the moat (环古城风貌带, ISSUES B61), as scripts/moat-band.mjs measured it on
+// the satellite: every 10 m round the moat, from the water's edge out to where the trees and lawns stop at a
+// street, a building or other water. Runs of 3 m and more become lawns (trees planted like any park's), so no
+// house is put down on them; stretches an OSM park already covers are left to it.
+const moatBelts = [];
+{
+  const MB = JSON.parse(readFileSync('data/moat-band.json', 'utf8'));
+  const parks = core.green.filter((g) => g.k === 0).map((g) => unflat(g.p));
+  const inPark = (x, y) => parks.some((r) => pointInRing([x, y], r));
+  const n = MB.stations.length;
+  for (const bank of ['inner', 'outer']) {
+    const at = (i, f) => {
+      const [x, y, tx, ty, inSide] = MB.stations[i], side = bank === 'inner' ? inSide : -inSide;
+      const [d, w] = MB[bank][i], o = d + w * f;
+      return [x - ty * side * o, y + tx * side * o];
+    };
+    const open = (i) => MB[bank][i][1] >= 3 && !inPark(...at(i, 0.5));
+    // Start the walk round where a run ends, so no run is cut in two at the ring's seam.
+    let start = 0;
+    while (start < n && open(start)) start++;
+    let run = [];
+    const flush = () => {
+      if (run.length >= 3) {
+        const ring = [...run.map((i) => at(i, 0)), ...run.slice().reverse().map((i) => at(i, 1))];
+        moatBelts.push({ p: warpFlat(ring.flat(), true, 6, 0.3, corridorWarp), bank });
+      }
+      run = [];
+    };
+    for (let k = 1; k <= n; k++) {
+      const i = (start + k) % n;
+      if (open(i)) run.push(i);
+      else flush();
+    }
+    flush();
+  }
+  for (const b of moatBelts) if (b.p.length >= 6) green.push({ p: signedArea(unflat(b.p)) > 0 ? b.p : unflat(b.p).reverse().flat(), k: 0 });
+  log(`[mini] moat belts: ${moatBelts.filter((b) => b.bank === 'inner').length} inner, ${moatBelts.filter((b) => b.bank === 'outer').length} outer`);
+}
 const wet = new Raster(bounds, 1);
 for (const w of waterPolys) wet.fill([w.p, ...(w.hl ?? [])]);
 log(`[mini] water ${waterPolys.length} polys, ${waterLines.length} lines; green ${green.length}; plazas ${plazas.length}`);
@@ -411,13 +449,57 @@ log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(
 
 const kept = [];
 const candidates = [];
+// The footbridges over the moat with no name in OSM, named where they are (ISSUES B61): 吴门桥 from 盘门 to the
+// south bank, a single stone arch; 蟠龙桥 between it and 人民桥, three arches (枣市桥's stones moved here in 2003).
+// Each footbridge's stone arches and real width (ar, w): 万年桥 three arches (rebuilt 2004), 吴门桥 one high arch
+// about 5 m wide, 蟠龙桥 three, about 4 m (枣市桥 was).
+const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w: 5 }], ['蟠龙桥', { ar: 3, w: 4 }]]);
+{
+  const NAMED = [['吴门桥', -764, -2515], ['蟠龙桥', -468, -2462]];
+  for (const r of core.roads) {
+    if (!r.b) continue;
+    if (r.k === 4 && r.p.length === 4) {
+      const mx = (r.p[0] + r.p[2]) / 2, my = (r.p[1] + r.p[3]) / 2;
+      const hit = NAMED.find(([, x, y]) => Math.hypot(mx - x, my - y) < 30);
+      if (hit) {
+        r.n = names.indexOf(hit[0]);
+        if (r.n < 0) { r.n = names.length; names.push(hit[0]); }
+      }
+    }
+    const F = FOOT_BRIDGES.get(nameOf(r.n));
+    if (F) Object.assign(r, F);
+  }
+}
 log(`[mini] footpaths that are really lanes: ${fixMappedLanes(core.roads, nameOf)}`);
 const midInTown = (r) => { const m = Math.floor(r.p.length / 4) * 2; return pointInRing([r.p[m], r.p[m + 1]], moatRing); };
 log(`[mini] named footpaths in the town walked and ridden as lanes: ${walkedLanes(core.roads, nameOf, midInTown).join(' ')}`);
 log(`[mini] pedestrian stretches of paved car streets driven through: ${driveThroughPaved(core.roads, nameOf)}`);
+// The footpaths of the moat belt (ISSUES B61): most of their length within 90 m of the moat's centre line,
+// either bank, and the footbridges over it. Kept whole, not thinned.
+const ringDist = (x, y) => {
+  let d = Infinity;
+  for (const s of ringSegs.near(x, y, 120)) d = Math.min(d, closestOnSegment(x, y, s[0], s[1], s[2], s[3])[2]);
+  return d;
+};
+const moatPath = (r) => {
+  if (r.k !== 4) return false;
+  let near = 0;
+  for (let i = 0; i < r.p.length; i += 2) if (ringDist(r.p[i], r.p[i + 1]) < 90) near++;
+  return near / (r.p.length / 2) >= 0.7;
+};
+// (Added after the other roads are settled, so the streets keep their numbers and what is seeded by them.)
+const moatPaths = [];
 core.roads.forEach((r, i) => {
+  // 东吴桥 is a concrete footbridge from 苏州大学 over the moat and 莫邪路, a spiral ramp at the campus end (百度全景
+  // 莫邪路 2020); the bridge code would make it a stone hump, so it waits (ISSUES B61, 待办).
+  if (nameOf(r.n) === '东吴桥') return;
   const inside = allInPatch(r.p);
-  if (r.k === 4 && !inside) return;
+  if (r.k === 4 && !inside && !moatPath(r)) return;
+  if (r.k === 4 && !inside) {
+    const p = warpFlat(r.p, false, 8);
+    if (p.length >= 4) moatPaths.push({ ...r, p, mp: 1 });
+    return;
+  }
   const p = warpFlat(r.p, false, 8);
   if (p.length < 4) return;
   const road = { ...r, p };
@@ -606,7 +688,8 @@ for (let pass = 0; pass < 4; pass++) {
   const before = kept.length;
   for (let i = kept.length - 1; i >= 0; i--) {
     const r = kept[i];
-    if (r.k <= 1 || r.k === 3 || allInPatch(r.p)) continue;
+    // (The moat belt's footpaths and footbridges stay: they join paths across the open ground.)
+    if (r.k <= 1 || r.k === 3 || r.mp || allInPatch(r.p)) continue;
     const n = r.p.length;
     const a = uses.get(vkey(r.p[0], r.p[1])) > 1, b = uses.get(vkey(r.p[n - 2], r.p[n - 1])) > 1;
     let len = 0;
@@ -615,6 +698,8 @@ for (let pass = 0; pass < 4; pass++) {
   }
   if (kept.length === before) break;
 }
+kept.push(...moatPaths);
+log(`[mini] moat belt footpaths kept: ${moatPaths.length}`);
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up, ${named} named lanes in the town, ${reconnected} to join cut-off lanes to the network: ${rejoinedNames.join(' ')})`);
 // 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
 // two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
@@ -887,6 +972,44 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
   log(`[mini] 干将路: railings along the kerb of ${planterRails} carriageway ways`);
 }
 
+// Streets that really end at another but run on across it in OSM (ISSUES R40): 南新路 comes down the moat's
+// east bank to 景德路 by 景德桥 and stops (百度全景 景德桥 2022, 卫星图: the moat belt south of it); OSM carries
+// it on across both carriageways into the bank. Cut where it first meets the street (a point they share, or
+// else where it crosses, which goes into the street too), keeping the longer side: a T junction, which the
+// next step links across the median.
+{
+  const ENDS = [['南新路', '景德路']];
+  const lengthOf = (p) => { let s = 0; for (let k = 0; k + 3 < p.length; k += 2) s += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]); return s; };
+  for (const [aName, bName] of ENDS) {
+    const bs = kept.filter((r) => nameOf(r.n) === bName);
+    const shared = new Set(bs.flatMap((b) => b.p.flatMap((v, k) => (k % 2 ? [] : [vkey(v, b.p[k + 1])]))));
+    for (const a of kept.filter((r) => nameOf(r.n) === aName)) {
+      let at = -1;
+      for (let i = 2; i + 2 < a.p.length && at < 0; i += 2) if (shared.has(vkey(a.p[i], a.p[i + 1]))) at = i;
+      if (at < 0) {
+        for (let i = 0; i + 3 < a.p.length && at < 0; i += 2) {
+          let best = null;
+          for (const b of bs) for (let j = 0; j + 3 < b.p.length; j += 2) {
+            const [ax, ay, bx, by] = a.p.slice(i, i + 4), [cx, cy, dx, dy] = b.p.slice(j, j + 4);
+            const den = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+            if (!den) continue;
+            const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / den, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / den;
+            if (t <= 0 || t >= 1 || u <= 0 || u >= 1) continue;
+            if (!best || t < best.t) best = { t, b, j, x: r1(ax + (bx - ax) * t), y: r1(ay + (by - ay) * t) };
+          }
+          if (!best) continue;
+          a.p.splice(i + 2, 0, best.x, best.y);
+          best.b.p.splice(best.j + 2, 0, best.x, best.y);
+          at = i + 2;
+        }
+      }
+      if (at < 0) continue;
+      const before = a.p.slice(0, at + 2), after = a.p.slice(at);
+      a.p = lengthOf(before) >= lengthOf(after) ? before : after;
+      log(`[mini] ${aName} ends at ${bName} (${a.p[at] ?? a.p[0]}, ${a.p[at + 1] ?? a.p[1]})`);
+    }
+  }
+}
 // ---------- junctions: every turn possible ----------
 // Divided roads in the data often lack the short links across the median: a
 // side street meets only the near carriageway, or the link across is one-way,
@@ -1357,6 +1480,50 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
     done.push(`${B.bridge ?? B.road} ${ways.length}×${B.road} ${r1(w)} m`);
   }
   log(`[mini] moat bridges: ${done.join(', ')}; ${moatLamps.length / 3} lamps, ${moatLanterns.length / 3} lanterns${missing.length ? `; not found: ${missing.join(' ')}` : ''}`);
+{
+  // A footpath of the belt mapped as a bridge alongside a street bridge (the pavement over 阊门's 吊桥) would be a
+  // second deck beside it: the street bridge's own walkway is the one.
+  const alongside = (r) => {
+    const m = Math.floor(r.p.length / 4) * 2, mx = r.p[m], my = r.p[m + 1];
+    return kept.some((q) => q.bx && unflat(q.p).some((a, j, qs) => j + 1 < qs.length && closestOnSegment(mx, my, ...a, ...qs[j + 1])[2] < q.w / 2 + 6));
+  };
+  for (let i = kept.length - 1; i >= 0; i--) if (kept[i].mp && kept[i].b && alongside(kept[i])) { log(`[mini] belt footbridge beside a street bridge dropped at ${kept[i].p.slice(0, 2)}`); kept.splice(i, 1); }
+}
+// A moat bridge's way runs on past the water in OSM, and the game's road network leaves bridge ways out (their
+// deck carries them): a street meeting one on land met nothing, and its pavements ran on into the bridge
+// street (南新路 at 景德路, ISSUES R40). Such ways are cut at every point another road ends on; the pieces
+// that don't cross the town's edge are ordinary street again. (New pieces go last: the others keep their numbers.)
+{
+  const ring = [...boundary, boundary[0], boundary[1]];
+  const endsAt = new Set();
+  for (const r of kept) if (!r.bx) for (const j of [0, r.p.length - 2]) endsAt.add(vkey(r.p[j], r.p[j + 1]));
+  let cut = 0;
+  const pieces = [], where = [];
+  for (const r of kept) {
+    if (!r.bx) continue;
+    const at = [];
+    for (let j = 2; j + 2 < r.p.length; j += 2) if (endsAt.has(vkey(r.p[j], r.p[j + 1]))) at.push(j);
+    if (!at.length) continue;
+    const parts = [];
+    let s = 0;
+    for (const j of at) { parts.push(r.p.slice(s, j + 2)); s = j; }
+    parts.push(r.p.slice(s));
+    const own = parts.findIndex((p) => segsCross(p, ring));
+    if (own < 0) continue;
+    r.p = parts[own];
+    parts.forEach((p, k) => {
+      if (k === own) return;
+      const q = { ...r, p };
+      delete q.bx;
+      delete q.b;
+      pieces.push(q);
+    });
+    cut += at.length;
+    where.push(...at.map(() => nameOf(r.n)));
+  }
+  kept.push(...pieces);
+  log(`[mini] moat bridge ways cut where streets meet them on land: ${cut} (${where.join(' ')})`);
+}
 }
 /** On a moat bridge's deck (for the street lamps the streetscape put there). */
 const onMoatDeck = (x, y) => moatBridges.some((m) => {
@@ -4241,6 +4408,53 @@ if (spawnRoad) {
 // The moat bridges' own lamps, in place of any the streetscape set on their decks.
 street.lamps = street.lamps.filter((_, i, arr) => !onMoatDeck(arr[i - (i % 3)], arr[i - (i % 3) + 1])).concat(moatLamps);
 lanterns = lanterns.filter((_, i, arr) => !onMoatDeck(arr[i - (i % 3)], arr[i - (i % 3) + 1])).concat(moatLanterns);
+// The footbridges over the moat (万年桥, 吴门桥 ...) are walked all the way across (ISSUES B61): the edge of the
+// town runs out along each one to just past its far end, so the barrier stands at the far bridgehead, not
+// on the hump in the middle. The player still can't step off onto the far bank.
+const boundaryOut = [...boundary];
+{
+  const notches = [];
+  const ring = unflat(boundary), n = ring.length;
+  for (const r of kept) {
+    // (Not the covered walkways along 人民桥, 平门桥 and 阊门吊桥: they go with their streets, barred at the middle.)
+    if (!r.b || !((r.k === 4 && !nameOf(r.n)) || FOOT_BRIDGES.has(nameOf(r.n)))) continue;
+    const pts = unflat(r.p);
+    for (let j = 0; j + 1 < pts.length; j++) {
+      const [ax, ay] = pts[j], [bx, by] = pts[j + 1];
+      for (let i = 0; i < n; i++) {
+        const [cx, cy] = ring[i], [dx, dy] = ring[(i + 1) % n];
+        const den = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+        if (!den) continue;
+        const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / den, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+        // Outward along the bridge: from the crossing toward whichever end is outside the town.
+        const X = ax + (bx - ax) * t, Y = ay + (by - ay) * t;
+        const outward = inTownNew(ax, ay) ? 1 : -1;
+        const L = Math.hypot(bx - ax, by - ay) || 1, ux = ((bx - ax) / L) * outward, uy = ((by - ay) / L) * outward;
+        let reach = 0;
+        for (let s = 1, dry = 0; s < 120 && dry < 2; s++) { dry = wet.get(X + ux * s, Y + uy * s) ? 0 : dry + 1; reach = s; }
+        reach += 2;
+        const hw = r.w / 2 + 0.6, nx = -uy, ny = ux;
+        // The notch's first side is the one toward the edge's start, so the ring doesn't cross itself.
+        const sd = (nx * (dx - cx) + ny * (dy - cy)) > 0 ? -1 : 1;
+        notches.push({ i, u, pts: [
+          [X + nx * hw * sd, Y + ny * hw * sd], [X + ux * reach + nx * hw * sd, Y + uy * reach + ny * hw * sd],
+          [X + ux * reach - nx * hw * sd, Y + uy * reach - ny * hw * sd], [X - nx * hw * sd, Y - ny * hw * sd],
+        ], name: nameOf(r.n) || '(无名)', reach, X, Y, hw });
+      }
+    }
+  }
+  notches.sort((a, b) => b.i - a.i || b.u - a.u);
+  // (A bend of the centre line inside a notch's mouth would cross it: those points go.)
+  const mouth = (x, y) => notches.some((c) => Math.hypot(x - c.X, y - c.Y) < c.hw + 0.5);
+  const out = ring.map((q) => (mouth(q[0], q[1]) ? null : q));
+  for (const c of notches) out.splice(c.i + 1, 0, ...c.pts);
+  for (let k = out.length - 1; k >= 0; k--) if (!out[k]) out.splice(k, 1);
+  boundaryOut.length = 0;
+  for (const [x, y] of out) boundaryOut.push(r1(x), r1(y));
+  log(`[mini] footbridges walked across: ${notches.map((c) => `${c.name} ${c.reach.toFixed(0)} m`).join(', ')}`);
+}
+for (const r of kept) delete r.mp;
 const world = {
   meta: {
     ...core.meta,
@@ -4251,7 +4465,7 @@ const world = {
   },
   bounds,
   spawn,
-  boundary,
+  boundary: boundaryOut,
   names,
   buildings: buildingsOut,
   infill,
