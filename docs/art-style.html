@@ -98,6 +98,8 @@ figure img { width: 100%; display: block; border-radius: 6px; aspect-ratio: 16 /
 
 .hero-split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; margin: 12px 0; }
 @media (max-width: 760px) { .hero-split { grid-template-columns: 1fr; } }
+.graf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 8px 0 16px; }
+.graf-grid canvas { width: 100%; height: auto; display: block; border-radius: 6px; border: 1px solid var(--line); }
 .atlas { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .atlas canvas { width: 100%; height: auto; display: block; border-radius: 4px; aspect-ratio: 1; }
 .atlas-pair { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; align-items: start; }
@@ -505,7 +507,7 @@ dl.spec dd { margin: 0; }
 
 <section id="grit">
 <h2>街头和破旧 <span class="badge new">10-07 补</span></h2>
-<p>用户 10-07 提出：城里看起来太完美了。圣安地列斯好看，靠的是街上脏、乱、有人在过日子。这一节的东西分两类：<b>破旧</b>的（剥落的墙、水泥墙、空关的老宅、小广告、工地）照现实画，<b>位置照全景</b>，脏旧档旧的街多、新的街少；<b>街头</b>的（彩色涂鸦、纹身馆、球鞋店、电玩城、台球、玩滑板的人）是用户定的，为了 GTA 的味道，<b>零星地放</b>，大小和多少照下表，不要满街都是。样板为了一起看，把这些都摆在一条背街上；游戏里照下表分开放。</p>
+<p>用户 10-07 提出：城里看起来太完美了。圣安地列斯好看，靠的是街上脏、乱、有人在过日子。这一节的东西分两类：<b>破旧</b>的（剥落的墙、水泥墙、空关的老宅、小广告、工地）照现实画，<b>位置照全景</b>，脏旧档旧的街多、新的街少；<b>街头</b>的（黑白涂鸦、纹身馆、球鞋店、电玩城、台球、玩滑板的人）是用户定的，为了 GTA 的味道，<b>零星地放</b>，大小和多少照下表，不要满街都是。样板为了一起看，把这些都摆在一条背街上；游戏里照下表分开放。</p>
 <div class="view wide" data-view="grit"><div class="wait">正在刷墙…</div></div>
 <div class="bar"><button type="button" data-cam="grit:0" aria-pressed="true">全景</button><button type="button" data-cam="grit:1">空关的老宅</button><button type="button" data-cam="grit:2">水泥墙和小广告</button><button type="button" data-cam="grit:3">贴满纸的墙</button><button type="button" data-cam="grit:4">街头小店</button><button type="button" data-cam="grit:5">工地</button><button type="button" data-cam="grit:6">滑板</button><span class="hint">拖动旋转 · Shift+拖动平移 · 双击复位</span></div>
 <h3>破旧：照现实</h3>
@@ -519,12 +521,21 @@ dl.spec dd { margin: 0; }
 </div>
 <h3>街头：GTA 的味道</h3>
 <div class="grid g3">
-  <div class="card"><h3>彩色涂鸦</h3><p>GTA 式的粗圆字：黑外圈加一圈白边，上亮下暗，几滴漆往下淌。<b>不大</b>，宽 0.5–2.5 m、高不过 1.2 m；喷在卷帘门、配电柜、围挡、桥洞下、背街的水泥围墙上；约三成右边被城管刷掉一截。字是自编的（GUSU、SZ512、MOAT、ZAN 这类），不用真实团体的名字。做成透明贴片贴上去，同一张图可以换地方用。</p></div>
-  <div class="card"><h3>签名</h3><p>记号笔、喷漆一笔连下来的签名，巴掌大到一臂宽，比彩色涂鸦多一些，配电柜、电线杆、楼道口、站牌背面都有。</p></div>
+  <div class="card"><h3>黑白涂鸦 <span class="badge new">10-08 改</span></h3><p>用户 10-08 改定：<b>只用黑、白、灰</b>，手写的喷漆字，<b>看不出是哪几个英文字母</b>。字不用字体打：每个「字」是两三笔随机的竖、弯、勾、圈、斜拼起来的，一幅三到六个，挤在一起互相压住、上下错开、往右斜，拼不出单词。四种：泡泡字（白芯粗黑边、右下黑影）、反白泡泡字（黑芯白边）、线描野字（细边、箭头、切口、星）、手写长签名。几滴漆往下淌。<b>不大</b>，宽 0.5–2.5 m、高不过 1.2 m；喷在卷帘门、配电柜、围挡、桥洞下、背街的水泥围墙上；约三成右边被城管刷掉一截。做成透明贴片，同一张图可以换地方用。样张见下面。</p></div>
+  <div class="card"><h3>签名</h3><p>黑色记号笔、喷漆一笔连下来的签名，和手写那种一样是假字母，巴掌大到一臂宽，比涂鸦多一些，配电柜、电线杆、楼道口、站牌背面都有。</p></div>
   <div class="card"><h3>纹身馆</h3><p>黑底门头，白色店名，下面一行红色 <b>TATTOO</b>，一圈霓虹边；店里黑墙，墙上一排纹身图样，一张红色纹身床。多开在二楼或巷子口。</p></div>
   <div class="card"><h3>二手球鞋店</h3><p>水泥灰门头，黑字加 <b>SNEAKERS</b>；店里一整面墙的鞋架，一格一双。鞋上不画真实品牌的标。</p></div>
   <div class="card"><h3>电玩城、台球</h3><p>电玩城粉红底白字、霓虹，店里黑、一排发亮的机台；台球墨绿底白字 <b>BILLIARDS</b>，店里暗，球台上面一排吊灯。观前街一带的多在商场楼上、地下，门口一块灯箱指路。</p></div>
   <div class="card"><h3>玩滑板、轮滑、骑电动滑板车的人</h3><p>二三十岁的年轻人（全是成年人），卫衣、帽子、球鞋；滑板上侧着站、微蹲、手张开。傍晚和夜里出来，一两个、两三个一起。归「路人分类」，第 5 阶段做；滑板、轮滑、滑板车都有质量和惯性，撞了会摔、板子会飞出去（物理规律照开发须知）。</p></div>
+</div>
+<h3>黑白涂鸦样张 <span class="badge new">10-08 已定</span></h3>
+<p>每张是一面 3 m × 1.4 m 的水泥墙，字是程序随机拼的，刷新不变；游戏里每幅换一个种子，长得都不一样。左上起：泡泡字两张、反白泡泡字两张、线描野字两张、手写签名两张，最后一排是被城管刷掉一截的和小的签名。</p>
+<div class="graf-grid">
+  <canvas data-graf="throw:11" width="384" height="180"></canvas><canvas data-graf="throw:23" width="384" height="180"></canvas>
+  <canvas data-graf="block:5" width="384" height="180"></canvas><canvas data-graf="block:42" width="384" height="180"></canvas>
+  <canvas data-graf="wild:7" width="384" height="180"></canvas><canvas data-graf="wild:31" width="384" height="180"></canvas>
+  <canvas data-graf="hand:3" width="384" height="180"></canvas><canvas data-graf="hand:19" width="384" height="180"></canvas>
+  <canvas data-graf="throw:57:buff" width="384" height="180"></canvas><canvas data-graf="tags:9" width="384" height="180"></canvas>
 </div>
 <h3>放多少、放在哪</h3>
 <div class="scroll">
@@ -536,8 +547,8 @@ dl.spec dd { margin: 0; }
     <tr><td>小广告、刷掉的灰块</td><td>人够得着的墙、配电柜、电线杆、楼道口</td><td>旧档每 50 m 一两处；一般档偶尔；新档只剩刷掉的灰块</td></tr>
     <tr><td>贴在墙上的纸</td><td>巷口、livehouse 和酒吧门口、老新村楼道口</td><td>零星</td></tr>
     <tr><td>工地（脚手架、绿网、围挡）</td><td>老新村和沿街多层楼</td><td>全城同时 3–5 处</td></tr>
-    <tr><td>彩色涂鸦</td><td>卷帘门、配电柜、围挡、桥洞、背街围墙</td><td><b>十全街、五卅路</b>每公里 3–5 幅；别的街每公里 0–1 幅，有的街一幅没有；园林、地标、文保老宅不画</td></tr>
-    <tr><td>签名</td><td>同上，加电线杆、站牌背面</td><td>彩色涂鸦的两三倍</td></tr>
+    <tr><td>黑白涂鸦</td><td>卷帘门、配电柜、围挡、桥洞、背街围墙</td><td><b>十全街、五卅路</b>每公里 3–5 幅；别的街每公里 0–1 幅，有的街一幅没有；<b>景区</b>（景点、城门、博物馆、纪念地周围，园林和盘门景区这类景区的墙外一圈）、园林、地标、文保老宅不画（10-08 用户定）</td></tr>
+    <tr><td>签名</td><td>同上，加电线杆、站牌背面</td><td>涂鸦的两三倍</td></tr>
     <tr><td>纹身馆</td><td>十全街、凤凰街、五卅路和背街小巷，二楼或巷口</td><td>全城 5–8 家</td></tr>
     <tr><td>二手球鞋店</td><td><b>五卅路</b>，挨着小金刚潮牌、花瓣联盟潮牌</td><td>2–3 家</td></tr>
     <tr><td>电玩城、台球</td><td><b>观前街</b>一带（商场楼上、地下、二楼）</td><td>各 2–3 家；别处照店面规范原来的分布</td></tr>
@@ -678,7 +689,7 @@ dl.spec dd { margin: 0; }
     <tr><td>河道：条石驳岸（青苔水渍）、石栏杆、河埠头、平桥、石拱桥、水面画法、游船</td><td class="num">1 定河道和桥的位置；2 桥面；4 驳岸、栏杆、船</td><td>有驳岸、桥、船，水面带高光，没有河埠头</td></tr>
     <tr><td>地标：北寺塔、玄妙观山门、园林外墙（漏窗、月洞门、门楼）、石牌坊；双塔、瑞光塔、城门照同样办法</td><td class="num">3 建筑和店面</td><td>有相门、玄妙观、牌坊、园林墙，北寺塔等塔还没有照全景做</td></tr>
     <tr><td>路面小东西：井盖、篦子、排水沟、补丁、地上的字、停放区、减速带、路桩、施工围挡</td><td class="num">2 路面和高度（围挡、路桩归 4）</td><td>有标线和斑马线，其余没有</td></tr>
-    <tr><td>街头和破旧（10-07）：斑驳的墙、空关的老宅、水泥墙、小广告和刷掉的灰块、墙上的纸、彩色涂鸦和签名；纹身馆、二手球鞋店进店名池，电玩城、台球往观前街集中</td><td class="num">3 建筑和店面</td><td>墙只有三档脏旧，没有剥落露砖、封窗、涂鸦、小广告；没有纹身馆、球鞋店</td></tr>
+    <tr><td>街头和破旧（10-07）：斑驳的墙、空关的老宅、水泥墙、小广告和刷掉的灰块、墙上的纸、黑白涂鸦和签名（10-08 由彩色改黑白）；纹身馆、二手球鞋店进店名池，电玩城、台球往观前街集中</td><td class="num">3 建筑和店面</td><td>墙只有三档脏旧，没有剥落露砖、封窗、涂鸦、小广告；没有纹身馆、球鞋店</td></tr>
     <tr><td>工地：脚手架、密目安全网、工程概况牌、堆料、泥脚印</td><td class="num">4 街道设施和绿化</td><td>没有</td></tr>
     <tr><td>玩滑板、轮滑、骑电动滑板车的人</td><td class="num">5 活物和物理</td><td>没有</td></tr>
     <tr><td>店里面：面馆、便利店、书场的画法，其他店照着各画一张图集</td><td class="num">3 建筑和店面</td><td>能进店，店里的东西按种类摆好了，材质和灯照这里改</td></tr>
@@ -698,7 +709,7 @@ dl.spec dd { margin: 0; }
   <li>调色强度：<b>已定 75%</b>（10-05）。</li>
   <li>雾的远近：<b>已定取最小浓度</b>，保持游戏原来的 220–2200 m，只换成蓝灰色（10-05）。</li>
   <li>这份规范定稿：已确认，10-06 锁住（连同街道设施、老新村、车型、人和车、路人分类、河道、地标、路面小东西、店里面、昼夜天气季节）。</li>
-  <li>街头和破旧（10-07）：彩色涂鸦<b>已定</b>零星、不大，十全街和五卅路稍多；纹身馆、二手球鞋店、电玩城、台球<b>已定</b>进店名池，球鞋店集中在五卅路，电玩城和台球集中在观前街。</li>
+  <li>街头和破旧（10-07）：涂鸦<b>已定</b>零星、不大，十全街和五卅路稍多；10-08 用户要求改成黑白、手写、看不出英文的假字母（四种样式见「街头和破旧」的样张，用户 10-08 <b>已定</b>，已做进游戏）；纹身馆、二手球鞋店、电玩城、台球<b>已定</b>进店名池，球鞋店集中在五卅路，电玩城和台球集中在观前街。</li>
   <li>游戏时间：已定现实 1 秒 = 游戏 1 分钟（10-06）。</li>
   <li>主角的名字。想了几个苏州味的，供参考：<b>陆阿川</b>（陆是苏州大姓，老兄弟喊他「阿川」）、<b>顾三</b>（家里排行老三，道上就叫「三哥」）、<b>沈阿根</b>（老苏州小名的叫法）。也可以你自己起。</li>
   <li>从第几步开始做：<b>已定先做第 1、2 步</b>，10-05 已做进游戏（ISSUES B20）；第 3 步（B21）、第 4 步（G6）、第 5 步（ISSUES P6，主角照用户的照片重做）、第 6 步（V6，车辆磨损和共享单车）也已做进游戏，六步全部完成。</li>
@@ -7084,38 +7095,153 @@ function wallPiece(len, h, front, { thick = 0.24, cap = PAL.cement } = {}) {
 }
 
 // ---------- 画在墙上的东西 ----------
-/** 自编的涂鸦字（不用真实团体的名字）：字、主色、亮色。 */
-const TAGS = { gusu: ['GUSU', '#e2453a', '#f6c445'], sz512: ['SZ512', '#2f95d2', '#a8e6f4'], moat: ['MOAT', '#72b83c', '#e6f29a'], zan: ['ZAN', '#c9c9c4', '#ffffff'] };
 /**
- * GTA 式的彩色喷漆：粗圆的字，黑外圈加一圈白边，上亮下暗，几滴往下淌的漆。
+ * 黑白涂鸦（用户 10-08 改定）：只用黑、白、灰，手写的喷漆字，看不出是哪几个英文字母。
+ * 字母不是用字体打的：每个「字」由 2–3 笔随机的竖、弯、勾、圈、斜拼成，一幅 3–6 个，
+ * 挤在一起、互相压住、上下错开，整幅往右斜，所以拼不出任何单词，也不会撞上真实团体的名字。
+ */
+function glyphStrokes(r) {
+  const P = (x, y) => [x + (r() - 0.5) * 0.08, y + (r() - 0.5) * 0.08];
+  const arc = (cx, cy, rx, ry, a0, span, n = 7) => Array.from({ length: n }, (_, i) => { const a = a0 + (span * i) / (n - 1); return P(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry); });
+  const parts = [
+    () => [P(0.15 + r() * 0.2, 0.05), P(0.2 + r() * 0.2, 0.5), P(0.1 + r() * 0.25, 0.95)], // 竖
+    () => arc(0.45, 0.5, 0.3 + r() * 0.12, 0.4, -Math.PI / 2 + (r() - 0.5), Math.PI * (0.9 + r() * 0.7)), // 右弯
+    () => arc(0.55, 0.5, 0.3, 0.38 + r() * 0.1, Math.PI / 2 + (r() - 0.5), Math.PI * (0.9 + r() * 0.6)), // 左弯
+    () => [P(0.1, 0.1 + r() * 0.2), P(0.5, 0.5), P(0.9, 0.85 + r() * 0.1)], // 斜
+    () => [P(0.1, 0.9), P(0.45 + r() * 0.1, 0.1), P(0.85, 0.9)], // 尖顶
+    () => [P(0.6, 0.05), P(0.6, 0.75), ...arc(0.4, 0.75, 0.2, 0.2, 0, Math.PI, 5)], // 勾
+    () => arc(0.5, 0.35 + r() * 0.3, 0.22, 0.2, r() * TAU, TAU * 0.92, 9), // 圈
+    () => [P(0.05, 0.4 + r() * 0.2), P(0.95, 0.35 + r() * 0.2)], // 横
+    () => [P(0.1, 0.15), P(0.35, 0.85), P(0.6, 0.2), P(0.9, 0.8)], // 折
+  ];
+  const n = 2 + (r() < 0.45 ? 1 : 0), out = [];
+  for (let i = 0; i < n; i++) out.push(parts[(r() * parts.length) | 0]());
+  return out;
+}
+/** 一笔：过中点的二次曲线，喷漆一样圆头圆角。 */
+function strokePath(g, pts) {
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length - 1; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+  const e = pts[pts.length - 1]; g.lineTo(e[0], e[1]);
+}
+/** 一串假字母，换成画布坐标：x、y 是左上角，w、h 是整幅大小。 */
+function graffitiWord(r, x, y, w, h, { count = 3 + ((r() * 4) | 0), overlap = 0.68, bounce = 0.12, slant = 0.25 } = {}) {
+  const gw = w / (1 + (count - 1) * overlap), word = [];
+  for (let k = 0; k < count; k++) {
+    const s = 0.85 + r() * 0.3, ox = x + k * gw * overlap, oy = y + (r() - 0.5) * h * bounce + (1 - s) * h * 0.5;
+    word.push(glyphStrokes(r).map((st) => st.map(([u, v]) => [ox + (u * gw + (1 - v) * h * slant * 0.4) * s, oy + v * h * s])));
+  }
+  return word;
+}
+const INK = '#141414', PAINT = '#f1efe8';
+/** 箭头：顺着一笔的末端往外戳。 */
+function arrowHead(g, pts, size) {
+  const a = pts[pts.length - 2], b = pts[pts.length - 1], ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  g.save(); g.translate(b[0], b[1]); g.rotate(ang);
+  g.beginPath(); g.moveTo(size, 0); g.lineTo(-size * 0.3, -size * 0.75); g.lineTo(-size * 0.3, size * 0.75); g.closePath(); g.restore();
+}
+/** 往下淌的漆。 */
+function drip(g, x, y, len, wid, color) {
+  g.fillStyle = color; g.fillRect(x - wid / 2, y, wid, len);
+  g.beginPath(); g.arc(x, y + len, wid * 0.85, 0, TAU); g.fill();
+}
+/**
+ * 黑白喷漆涂鸦，四种：
+ *  throw 泡泡字：白芯粗黑边，右下一道黑的立体影，左上一点灰的反光；
+ *  block 反白泡泡字：黑芯白边，外面再一圈细黑线，芯里几道白的高光；
+ *  wild  线描野字：细一点的黑边白芯，笔画末端戳出箭头，横着几刀黑线切断，旁边几颗星；
+ *  hand  手写：黑色一笔连到底的长签名，两行，下面一道甩出去的横线。
  * buff：城管刷掉的比例（0–1），用一块对不上色的灰盖住右边。
  */
-function graffiti(g, x, y, w, h, kind, r, { drips = 5, buff = 0, wall = '#9a968d' } = {}) {
-  const [word, c1, c2] = TAGS[kind];
-  g.save();
-  g.translate(x + w / 2, y + h / 2); g.rotate((r() - 0.5) * 0.14);
-  const size = h * 0.8;
-  g.font = `900 ${size}px "Arial Black", Impact, "Helvetica Neue", sans-serif`;
-  const tw = g.measureText(word).width, k = Math.min(1.25, (w * 0.9) / tw);
-  g.scale(k, 1);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-  g.lineWidth = size * 0.24; g.strokeStyle = '#151515'; g.strokeText(word, 0, size * 0.04);
-  g.lineWidth = size * 0.11; g.strokeStyle = '#f2f0e8'; g.strokeText(word, 0, 0);
-  const gr = g.createLinearGradient(0, -size / 2, 0, size / 2);
-  gr.addColorStop(0, c2); gr.addColorStop(0.5, c1); gr.addColorStop(1, mixHex(c1, '#000000', 0.35));
-  g.fillStyle = gr; g.fillText(word, 0, 0);
-  g.fillStyle = 'rgba(255,255,255,0.85)';
-  for (let i = 0; i < 4; i++) { g.beginPath(); g.arc((r() - 0.5) * tw * 0.8, -size * 0.18, size * 0.035, 0, TAU); g.fill(); }
+function graffiti(g, x, y, w, h, kind, r, { drips = 4, buff = 0, wall = '#9a968d' } = {}) {
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.translate(x + w / 2, y + h / 2); g.rotate((r() - 0.5) * 0.1); g.translate(-x - w / 2, -y - h / 2);
+  const ends = [];
+  if (kind === 'hand') {
+    // 手写：一笔连下来的草字，窄而高、往右斜，上下来回折，偶尔打个小圈；末了一道横线甩回去垫在字底下。
+    const lines = r() < 0.5 ? 2 : 1, lh = h / (lines + 0.25), lw = Math.max(1.5, lh * 0.075);
+    g.strokeStyle = INK; g.lineWidth = lw;
+    for (let l = 0; l < lines; l++) {
+      const top = y + l * lh * 1.1 + lh * 0.1, base = top + lh * (0.75 - l * 0.12), xh = (base - top) * (0.45 + r() * 0.15);
+      const sl = (base - top) * 0.32, X = (u, v) => u + (base - v) / (base - top) * sl;
+      // 连笔的几种字形（横 u、竖 v 按字高算，v=1 在底线上，大于 1 往下伸）：驼峰、双峰、高圈、碗、下伸的钩、尖、S。
+      const SHAPES = [
+        [[0.1, 0.45], [0.35, 0.4], [0.45, 1]],
+        [[0.08, 0.45], [0.25, 0.42], [0.32, 1], [0.42, 0.45], [0.6, 0.42], [0.68, 1]],
+        [[0.3, 0.3], [0.28, 0], [0.1, 0.25], [0.2, 1]],
+        [[0.05, 0.55], [0.3, 0.45], [0.38, 0.75], [0.2, 1], [0.05, 0.8], [0.3, 0.5], [0.45, 1]],
+        [[0.12, 1], [0.28, 0.5], [0.3, 1.3], [0.1, 1.38], [0.18, 1.1], [0.45, 1]],
+        [[0.15, 1], [0.3, 0.42], [0.36, 1]],
+        [[0.32, 0.45], [0.05, 0.62], [0.36, 0.95], [0.4, 1]],
+      ];
+      const H = base - top, start = x + l * w * 0.06 + lw, end = x + w * (l ? 0.85 : 0.95) - H * 0.4;
+      let px = start, pts = [[X(px, base), base]], first = null;
+      const strokes = [];
+      while (px < end) {
+        const sh = SHAPES[(r() * SHAPES.length) | 0], k = 0.8 + r() * 0.5, jy = (r() - 0.5) * 0.08;
+        for (const [u, v] of sh) { const vy = base - (1 - v) * H * (v < 0.35 ? 1 : 0.8 + jy); pts.push([X(px + u * H * k, vy), vy]); }
+        if (!first) first = pts[2];
+        px += sh.at(-1)[0] * H * k;
+        if (r() < 0.14 && px < end - H) { strokes.push(pts); px += H * 0.18; pts = [[X(px, base), base]]; }
+      }
+      strokes.push(pts);
+      for (const st of strokes) { strokePath(g, st); g.stroke(); }
+      if (r() < 0.6) { // 一道横穿的「t」划
+        const tx = start + (end - start) * (0.3 + r() * 0.5), ty = base - H * 0.62;
+        g.beginPath(); g.moveTo(X(tx - H * 0.15, ty), ty); g.lineTo(X(tx + H * 0.35, ty - H * 0.05), ty - H * 0.05); g.stroke();
+      }
+      pts = strokes.flat();
+      // 甩回去的横线
+      const last = pts[pts.length - 1];
+      g.beginPath(); g.moveTo(last[0], last[1]); g.quadraticCurveTo(last[0] + lh * 0.25, base + lh * 0.12, x + l * w * 0.06 + (end - x) * 0.25, base + lh * 0.1); g.stroke();
+      ends.push([last[0], last[1] + lw]);
+      if (!l && r() < 0.5) { // 头一个字上面一个小王冠
+        const cx = first[0], cy = top - lh * 0.06, s2 = lh * 0.14;
+        g.beginPath(); g.moveTo(cx - s2, cy); g.lineTo(cx - s2, cy - s2); g.lineTo(cx - s2 / 2, cy - s2 * 0.5); g.lineTo(cx, cy - s2 * 1.2); g.lineTo(cx + s2 / 2, cy - s2 * 0.5); g.lineTo(cx + s2, cy - s2); g.lineTo(cx + s2, cy); g.closePath(); g.stroke();
+      }
+    }
+  } else {
+    const thin = kind === 'wild', core = h * (thin ? 0.12 : 0.2), edge = h * (thin ? 0.035 : 0.05);
+    const word = graffitiWord(r, x + core, y + core + edge, w - core * 2.6, h - core * 2.2 - edge * 2, { overlap: thin ? 0.72 : 0.62, slant: 0.2 });
+    const fill = kind === 'block' ? INK : PAINT, rim = kind === 'block' ? PAINT : INK;
+    // 立体影：整串往右下错一点，黑的
+    if (kind !== 'block') {
+      g.save(); g.translate(core * 0.35, core * 0.3); g.strokeStyle = INK; g.lineWidth = core + edge * 2;
+      for (const gl of word) for (const st of gl) { strokePath(g, st); g.stroke(); }
+      g.restore();
+    }
+    // 一个字一个字画：先粗的边，再细的芯，后一个字压住前一个
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, kind === 'block' ? '#2a2a2a' : '#ffffff'); grad.addColorStop(1, kind === 'block' ? '#050505' : '#c9c7c0');
+    word.forEach((gl, k) => {
+      if (kind === 'block') { g.strokeStyle = INK; g.lineWidth = core + edge * 4; for (const st of gl) { strokePath(g, st); g.stroke(); } }
+      g.strokeStyle = rim; g.lineWidth = core + edge * 2; for (const st of gl) { strokePath(g, st); g.stroke(); }
+      if (thin && r() < 0.6) { const st = gl[(r() * gl.length) | 0]; g.fillStyle = INK; arrowHead(g, st, core * 1.6); g.fill(); }
+      g.strokeStyle = kind === 'block' ? fill : grad; g.lineWidth = core; for (const st of gl) { strokePath(g, st); g.stroke(); }
+      if (thin && k % 2) { // 切口
+        const st = gl[0], m = st[(st.length / 2) | 0];
+        g.strokeStyle = INK; g.lineWidth = Math.max(1, edge * 0.8); g.beginPath(); g.moveTo(m[0] - core * 0.7, m[1] - core * 0.2); g.lineTo(m[0] + core * 0.7, m[1] + core * 0.2); g.stroke();
+      }
+      for (const st of gl) if (r() < 0.5) { const p = st.reduce((a, b) => (b[1] > a[1] ? b : a)); ends.push([p[0], p[1] + core / 2 + edge * (kind === 'block' ? 2 : 1)]); }
+    });
+    // 反光、星
+    g.fillStyle = kind === 'block' ? 'rgba(245,243,236,0.9)' : 'rgba(140,140,136,0.55)';
+    for (let i = 0; i < 3 + ((r() * 3) | 0); i++) { const gl = word[(r() * word.length) | 0], st = gl[0], p = st[(r() * st.length) | 0]; g.beginPath(); g.ellipse(p[0] - core * 0.15, p[1] - core * 0.15, core * 0.18, core * 0.07, -0.6, 0, TAU); g.fill(); }
+    if (kind !== 'block') for (let i = 0; i < 1 + ((r() * 2) | 0); i++) { // 四角的闪光，白芯黑边
+      const sx = x + w * (r() < 0.5 ? 0.04 + r() * 0.1 : 0.86 + r() * 0.1), sy = y + h * (0.05 + r() * 0.2), s = core * (0.6 + r() * 0.4), q = s * 0.22;
+      g.beginPath(); g.moveTo(sx, sy - s); g.lineTo(sx + q, sy - q); g.lineTo(sx + s, sy); g.lineTo(sx + q, sy + q); g.lineTo(sx, sy + s); g.lineTo(sx - q, sy + q); g.lineTo(sx - s, sy); g.lineTo(sx - q, sy - q); g.closePath();
+      g.fillStyle = PAINT; g.fill(); g.strokeStyle = INK; g.lineWidth = Math.max(1, edge * 0.7); g.stroke();
+    }
+  }
   g.restore();
-  for (let i = 0; i < drips; i++) streak(g, x + w * (0.15 + r() * 0.7), y + h * 0.78, 1.6, h * (0.15 + r() * 0.4), c1, 0.7);
+  for (let i = 0; i < drips && ends.length; i++) { const [ex, ey] = ends[(r() * ends.length) | 0]; drip(g, ex + (r() - 0.5) * 4, ey, h * (0.08 + r() * 0.3), Math.max(1, h * 0.012), rgba(INK, 0.85)); }
   if (buff) { g.fillStyle = jitter(mixHex(wall, '#808080', 0.25), r, 0.03); g.fillRect(x + w * (1 - buff), y - h * 0.12, w * buff + 8, h * 1.3); }
 }
-/** 记号笔、喷漆的签名：一笔连下来的弯弯绕绕。 */
+/** 记号笔、喷漆的签名：一笔连下来的假字母，黑的。 */
 function scrawl(g, x, y, s, color, r) {
-  g.save(); g.strokeStyle = color; g.lineWidth = Math.max(1.5, s * 0.07); g.lineCap = 'round'; g.lineJoin = 'round';
-  g.beginPath(); let px = x; g.moveTo(px, y);
-  for (let i = 0; i < 8; i++) { const nx = px + s * (0.12 + r() * 0.16); g.quadraticCurveTo(px + s * 0.05, y - s * (0.2 + r() * 0.5), nx, y + (r() - 0.5) * s * 0.5); px = nx; }
-  g.moveTo(x, y + s * 0.35); g.lineTo(px + s * 0.1, y + s * 0.25); g.stroke(); g.restore();
+  g.save(); g.filter = 'none';
+  graffiti(g, x, y - s * 0.55, s * 1.6, s * 0.55, 'hand', r, { drips: r() < 0.5 ? 1 : 0 });
+  g.restore();
 }
 /** 喷在墙上的小广告：一行字加一个手机号。号码中间几位糊掉、被刷掉，不出现完整的真号码。 */
 function sprayAd(g, x, y, s, text, color, r, wall = '#9a968d') {
@@ -7255,7 +7381,7 @@ function paintRuin(w, h) {
 }
 /**
  * 水泥围墙：水泥砂浆抹面，3 m 一道分格缝，顶上一道压顶；雨水印、墙根发黑。
- * 墙上：喷的小广告、城管刷掉的灰块、一幅彩色涂鸦（右边被刷掉一截）、几个签名。
+ * 墙上：喷的小广告、城管刷掉的灰块、一幅黑白涂鸦（右边被刷掉一截）、几个签名。
  */
 function paintCementWall(len, h) {
   const F = wallCanvas(len, h), { g } = F, r = rng(808), wall = PAL.cement;
@@ -7269,9 +7395,9 @@ function paintCementWall(len, h) {
   for (const [x, y, w, hh] of [[0.4, 1.0, 1.4, 0.7], [2.1, 1.5, 1.0, 0.5], [7.4, 0.9, 1.2, 0.8]]) buffBlock(g, F.X(x), F.Y(y + hh), F.S(w), F.S(hh), wall, r);
   sprayAd(g, F.X(1.2), F.Y(1.55), F.S(0.3), '疏通下水道', '#b02a24', r, wall);
   sprayAd(g, F.X(7.9), F.Y(1.45), F.S(0.28), '收旧空调', '#1e1e1e', r, wall);
-  graffiti(g, F.X(3.8), F.Y(2.05), F.S(2.4), F.S(1.0), 'gusu', r, { buff: 0.22, wall });
+  graffiti(g, F.X(3.6), F.Y(2.15), F.S(2.6), F.S(1.1), 'throw', r, { buff: 0.22, wall });
   scrawl(g, F.X(6.2), F.Y(1.2), F.S(0.6), '#1d1d1d', r);
-  scrawl(g, F.X(0.3), F.Y(0.5), F.S(0.4), '#3155a5', r);
+  scrawl(g, F.X(0.3), F.Y(0.5), F.S(0.4), '#1d1d1d', r);
   // 墙根：返潮发黑、溅上去的泥
   vgrad(g, 0, F.Y(0.6), F.W, F.S(0.6), [[0, 'rgba(40,40,34,0)'], [1, 'rgba(40,40,34,0.45)']]);
   speckle(g, F.W, F.S(0.3), r, F.W * 2, ['#4a3f30'], [1, 2.5], [0.2, 0.45], 0, F.Y(0.3));
@@ -7297,7 +7423,7 @@ function paintPosterWall(len, h) {
   P(3.3, 0.65, 0.3, 0.38, { title: '招工', titleColor: '#2b5aa0', lines: 2 });
   P(4.2, 1.3, 0.38, 0.5, { torn: 0.5, title: '转让', titleColor: '#c8352e' });
   P(4.7, 0.95, 0.6, 0.85, { poster: gigPoster('#2f7a4a', '#f2f0e8', '吴语说唱', '五卅路 · 小剧场'), torn: 0.2 });
-  scrawl(g, F.X(2.9), F.Y(2.4), F.S(0.5), '#c8352e', r);
+  scrawl(g, F.X(2.9), F.Y(2.4), F.S(0.5), '#1d1d1d', r);
   // 墙根
   g.fillStyle = '#77736a'; g.fillRect(0, F.Y(0.35), F.W, F.S(0.35));
   vgrad(g, 0, F.Y(1.1), F.W, F.S(0.75), [[0, 'rgba(70,82,64,0)'], [1, 'rgba(70,82,64,0.45)']]);
@@ -7307,7 +7433,7 @@ function paintPosterWall(len, h) {
 /** 透明底的涂鸦贴片（卷帘门、配电柜、围挡上用）。 */
 function graffitiDecal(kind, w = 2.6, h = 1.2, buff = 0) {
   return once('graf' + kind + w + buff, () => {
-    const [c, g] = cv(Math.round(w * GPM), Math.round(h * GPM)), r = rng(kind.length * 31 + 5);
+    const [c, g] = cv(Math.round(w * GPM), Math.round(h * GPM)), r = rng([...kind].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7) + w * 10);
     graffiti(g, c.width * 0.06, c.height * 0.1, c.width * 0.88, c.height * 0.6, kind, r, { buff });
     return lam(tex(c, { wrap: false }), { alpha: 0.3, key: 'grafM' + kind + w + buff });
   });
@@ -7466,7 +7592,7 @@ function sceneGrit() {
   // 水泥围墙（z 10–19），墙前一个配电柜，柜上也被签了名
   add(scene, wallPiece(9, 2.6, paintCementWall(9, 2.6)), FX, K, 14.5, face);
   add(scene, cabinet(), FX - 0.4, K, 12.9, face);
-  { const d = mesh(new THREE.PlaneGeometry(0.9, 0.45), graffitiDecal('zan', 1.6, 0.8), 0, 0, 0, { cast: false }); d.position.set(FX - 0.66, K + 1.1, 12.9); d.rotation.y = face; scene.add(d); }
+  { const d = mesh(new THREE.PlaneGeometry(0.9, 0.45), graffitiDecal('hand', 1.6, 0.8), 0, 0, 0, { cast: false }); d.position.set(FX - 0.66, K + 1.1, 12.9); d.rotation.y = face; scene.add(d); }
   add(scene, treeOf('camphor', 7), FX + 3, K, 15);
   // 贴满纸的旧墙（z 3.5–9.5）
   add(scene, wallPiece(6, 3.0, paintPosterWall(6, 3.0), { cap: '#3a3c3f' }), FX, K, 6.5, face);
@@ -7482,7 +7608,7 @@ function sceneGrit() {
   const row = building({ w: 18, d: 10, h: 10.6, front, side: paintSide({ w: 10, h: 10.6, wall: '#d6d1c6', seed: 33 }), wall: '#d8d4cb', seed: 33 });
   add(scene, row, FX, K, -6, face);
   { // 卷帘门上的涂鸦、柱子上的签名
-    const d = mesh(new THREE.PlaneGeometry(2.8, 1.3), graffitiDecal('sz512', 2.8, 1.3), 0, 0, 0, { cast: false });
+    const d = mesh(new THREE.PlaneGeometry(2.8, 1.3), graffitiDecal('wild', 2.8, 1.3), 0, 0, 0, { cast: false });
     d.position.set(FX - 0.03, K + 1.5, -6); d.rotation.y = face; scene.add(d);
   }
   // 工地（z -32–-18）：楼外面搭脚手架罩绿网，人行道上围一段、堆料、立概况牌
@@ -7490,7 +7616,7 @@ function sceneGrit() {
   add(scene, site, FX, K, -25, face);
   add(scene, scaffold(14, 15.6), FX, K, -25, face);
   add(scene, hoarding(8), 5.6, K, -28, face);
-  { const d = mesh(new THREE.PlaneGeometry(1.6, 0.75), graffitiDecal('moat', 1.6, 0.75), 0, 0, 0, { cast: false }); d.position.set(5.57, K + 1.2, -26.5); d.rotation.y = face; scene.add(d); }
+  { const d = mesh(new THREE.PlaneGeometry(1.6, 0.75), graffitiDecal('block', 1.6, 0.75), 0, 0, 0, { cast: false }); d.position.set(5.57, K + 1.2, -26.5); d.rotation.y = face; scene.add(d); }
   add(scene, siteBoard(), 5.6, K, -22.6, face);
   add(scene, sitePile(), 2.0, 0, -33, 0);
   add(scene, cordon(3), 3.2, 0, -30.5, 0);
@@ -7871,6 +7997,20 @@ function wireButtons() {
   }));
   const range = document.getElementById('grade'), out = document.getElementById('grade-val');
   range.addEventListener('input', () => { grade.amount = range.value / 100; out.textContent = range.value + '%'; for (const v of views) v.dirty = true; });
+}
+/** 黑白涂鸦样张：一面水泥墙上一幅。 */
+function fillGraffiti() {
+  document.querySelectorAll('canvas[data-graf]').forEach((c) => {
+    const [kind, seed, opt] = c.dataset.graf.split(':'), g = c.getContext('2d'), r = rng(+seed), W = c.width, H = c.height, wall = PAL.cement;
+    g.fillStyle = wall; g.fillRect(0, 0, W, H);
+    speckle(g, W, H, r, W * H * 0.2, ['#6c6962', '#bcb8ae'], [1, 1.6], [0.12, 0.3]);
+    modulate(g, W, H, fbm(W, H, r, 4, 3), 0.1);
+    for (let x = 0; x < W; x += 6 + r() * 16) streak(g, x, 0, 2 + r() * 5, H * (0.2 + r() * 0.5), '#4a4740', 0.18);
+    vgrad(g, 0, H * 0.75, W, H * 0.25, [[0, 'rgba(40,40,34,0)'], [1, 'rgba(40,40,34,0.4)']]);
+    if (kind === 'tags') for (let k = 0; k < 4; k++) scrawl(g, W * (0.05 + (k % 2) * 0.5), H * (0.4 + Math.floor(k / 2) * 0.42), W * (0.18 + r() * 0.08), '#1d1d1d', r);
+    else graffiti(g, W * 0.06, H * 0.1, W * 0.88, H * 0.72, kind, r, { buff: opt === 'buff' ? 0.3 : 0, wall });
+    grain(g, W, H, r, 6);
+  });
 }
 function fillSwatches() {
   const box = document.getElementById('swatches');
@@ -9088,6 +9228,7 @@ async function start() {
   fillSwatches();
   document.documentElement.dataset.built = '1';
 }
+try { fillGraffiti(); } catch (err) { console.error('graffiti', err); }
 start();
 </script>
 </body>

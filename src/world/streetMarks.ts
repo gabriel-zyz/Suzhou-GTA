@@ -1,84 +1,46 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, type WorldData } from './types';
 import { releaseCanvasAfterUpload, v3 } from './meshBuilder';
+import { paintGraffiti, type GraffitiKind } from './graffitiPaint';
 
-// What people have put on the walls (docs/art-style.html「街头和破旧」, ISSUES B46): coloured
-// graffiti pieces in GTA's fat round letters, marker tags, and the sprayed small ads (疏通下水道,
+// What people have put on the walls (docs/art-style.html「街头和破旧」, ISSUES B46, B48): black-and-white
+// graffiti pieces in made-up letters nobody can read (graffitiPaint.ts), black hand-written tags, and the sprayed small ads (疏通下水道,
 // 收旧空调 and a phone number, its middle digits smudged) with the grey blocks where 城管 painted
 // earlier ones out. Transparent quads a hair off the wall, from one atlas painted when the game loads.
 //
 // How many and where, as the design has it: graffiti 3-5 a kilometre on 十全街 and 五卅路, 0-1 on the
 // other streets (some none); tags two or three times as many; small ads on the old grade's walls (the
 // lanes, b.od) one or two every 50 m, now and then on the other streets. Never on gardens, temples,
-// landmarks or named buildings, nor on the paved pedestrian and stone streets. The words are made up;
-// nothing rude, no gangs, no real numbers.
+// landmarks or named buildings, nor on the paved pedestrian and stone streets. The letters spell
+// nothing; no gangs, no real numbers.
 
-const ATLAS = 1024;
-/** Atlas regions: 4 pieces 512 x 256, then 8 tags and 8 ads 256 x 128. */
-const PIECES = ['GUSU', 'SZ512', 'MOAT', 'ZAN'];
-const TAGS = ['zk', 'Rio', 'AH7', 'lu', 'Moe', 'K2', 'tofu', 'Sb'];
+const ATLAS_W = 1024, ATLAS_H = 1536;
+/** Atlas regions: 8 pieces 512 x 256 (rows 0-1023), then 8 tags (1024-1279) and 8 ads (1280-1535) 256 x 128. */
+const PIECES: GraffitiKind[] = ['throw', 'throw', 'throw', 'block', 'block', 'wild', 'wild', 'hand'];
+const TAG_COUNT = 8, TAGS_Y = 1024, ADS_Y = 1280;
 const ADS = ['疏通下水道', '收旧空调', '管道疏通', '回收旧家电', '修水电', '搬家', '开锁换锁', '高价回收'];
 /** The streets with the most graffiti (art-style: 十全街, 五卅路 3-5 a km). */
 const BUSY = new Set(['十全街', '五卅路']);
 
 function paintAtlas(): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  c.width = c.height = ATLAS;
+  c.width = ATLAS_W;
+  c.height = ATLAS_H;
   const g = c.getContext('2d')!;
   const rnd = mulberry(7);
-  // Graffiti pieces: fat letters, a light-to-dark fill, a black outline and a white rim, a few drips.
-  const fills = [['#ffe14d', '#ff7a1a'], ['#7cf0ff', '#2b6cff'], ['#ff8be0', '#b0179a'], ['#b6ff6b', '#2a9a3a']];
-  PIECES.forEach((word, i) => {
+  // Pieces, each from its own seed, in the box the design's samples use.
+  PIECES.forEach((kind, i) => {
     const x0 = (i % 2) * 512, y0 = Math.floor(i / 2) * 256;
-    g.save();
-    g.translate(x0 + 256, y0 + 128);
-    g.rotate((rnd() - 0.5) * 0.12);
-    g.font = `900 ${word.length > 4 ? 120 : 150}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.lineJoin = 'round';
-    g.lineWidth = 34; g.strokeStyle = '#ffffff'; g.strokeText(word, 0, 0);
-    g.lineWidth = 20; g.strokeStyle = '#111111'; g.strokeText(word, 0, 0);
-    const grad = g.createLinearGradient(0, -70, 0, 70);
-    grad.addColorStop(0, fills[i][0]);
-    grad.addColorStop(1, fills[i][1]);
-    g.fillStyle = grad;
-    g.fillText(word, 0, 0);
-    // Shine on the upper half of the letters.
-    g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = 'rgba(255,255,255,0.25)';
-    g.fillRect(-256, -70, 512, 30);
-    g.globalCompositeOperation = 'source-over';
-    // Drips from the bottom edge.
-    g.fillStyle = fills[i][1];
-    for (let k = 0; k < 6; k++) {
-      const x = -180 + rnd() * 360, len = 18 + rnd() * 50;
-      g.fillRect(x, 52, 5, len);
-      g.beginPath(); g.arc(x + 2.5, 52 + len, 4, 0, Math.PI * 2); g.fill();
-    }
-    g.restore();
+    paintGraffiti(g, x0 + 512 * 0.06, y0 + 256 * 0.1, 512 * 0.88, 256 * 0.72, kind, mulberry(101 + i * 37));
   });
-  // Tags: one quick stroke of marker or spray, black or a single colour.
-  const inks = ['#111111', '#111111', '#c0262b', '#1d3fa8', '#111111', '#3b3b3b', '#7a1fa2', '#111111'];
-  TAGS.forEach((t, i) => {
-    const x0 = (i % 4) * 256, y0 = 512 + Math.floor(i / 4) * 128;
-    g.save();
-    g.translate(x0 + 128, y0 + 64);
-    g.rotate(-0.15 + rnd() * 0.2);
-    g.font = `italic 700 ${64 + rnd() * 20}px "Marker Felt", "Brush Script MT", "Comic Sans MS", cursive`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = inks[i];
-    g.fillText(t, 0, 0);
-    // The flourish underneath.
-    g.strokeStyle = inks[i];
-    g.lineWidth = 5;
-    g.beginPath(); g.moveTo(-70, 34); g.quadraticCurveTo(0, 50 + rnd() * 10, 80, 26); g.stroke();
-    g.restore();
-  });
+  // Tags: the hand-written kind, small, one or two lines, now and then a drip.
+  for (let i = 0; i < TAG_COUNT; i++) {
+    const x0 = (i % 4) * 256, y0 = TAGS_Y + Math.floor(i / 4) * 128;
+    paintGraffiti(g, x0 + 10, y0 + 12, 236, 96, 'hand', mulberry(501 + i * 53), rnd() < 0.5 ? 1 : 0);
+  }
   // Small ads: sprayed characters and a number with its middle smudged, red or black, soft-edged.
   ADS.forEach((text, i) => {
-    const x0 = (i % 4) * 256, y0 = 768 + Math.floor(i / 4) * 128;
+    const x0 = (i % 4) * 256, y0 = ADS_Y + Math.floor(i / 4) * 128;
     const ink = i % 3 === 0 ? '#b3121b' : '#1a1a1a';
     g.save();
     g.translate(x0 + 128, y0 + 64);
@@ -113,7 +75,7 @@ function mulberry(seed: number): () => number {
 }
 
 /** A wall a mark could go on: from (ax, ay) to (bx, by), its face to the left of that direction, how high. */
-interface Wall { ax: number; ay: number; bx: number; by: number; h: number; street: string; old: boolean }
+interface Wall { ax: number; ay: number; bx: number; by: number; h: number; street: string; old: boolean; off: number; scenic: boolean }
 
 /** The marks on the walls, one mesh. */
 export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Mesh | null {
@@ -153,6 +115,41 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
     return best && bd < 8 ? best : null;
   };
 
+  // The scenic areas (景区, user 10-08): round the attractions, city gates, monuments and museums in the
+  // map's points of interest, and the classical gardens' and scenic parks' grounds and a strip outside their walls. Radii in
+  // the shrunken map's metres; 盘门景区 is a big walled park. (观前街 and "Old Town" are whole districts.)
+  const DISTRICTS = new Set(['苏州观前街', '观前街', 'Old Town']);
+  const RADIUS: Record<string, number> = { attraction: 60, city_gate: 60, viewpoint: 60, monument: 45, memorial: 45, museum: 35 };
+  const spots: [number, number, number][] = [];
+  for (const p of world.pois ?? []) {
+    const name = world.names[p.n] ?? '';
+    if (DISTRICTS.has(name) || !RADIUS[p.k]) continue;
+    spots.push([p.x, p.y, name === '盘门景区' ? 140 : RADIUS[p.k]]);
+  }
+  // Gardens, and the parks named after a scenic spot (盘门景区's grounds).
+  const spotNames = new Set((world.pois ?? []).filter((p) => RADIUS[p.k] && !DISTRICTS.has(world.names[p.n] ?? '')).map((p) => world.names[p.n]));
+  const isScenicGreen = (g: { k: number; n?: number }) => g.k === 1 || (g.n != null && (spotNames.has(world.names[g.n]) || /景区/.test(world.names[g.n] ?? '')));
+  const gardens = (world.green ?? []).filter(isScenicGreen).map((g) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < g.p.length; i += 2) { x0 = Math.min(x0, g.p[i]); x1 = Math.max(x1, g.p[i]); y0 = Math.min(y0, g.p[i + 1]); y1 = Math.max(y1, g.p[i + 1]); }
+    // A strip outside: 25 m round a garden; 70 m round a scenic park, whose gatehouses and ticket
+    // offices stand outside the mapped grounds (盘门景区's along 新市路).
+    return { p: g.p, x0, y0, x1, y1, m: g.k === 1 ? 25 : 70 };
+  });
+  const nearRing = (p: number[], x: number, y: number, margin: number) => {
+    let inside = false;
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+      const dx = xi - xj, dy = yi - yj, t = Math.max(0, Math.min(1, ((x - xj) * dx + (y - yj) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(x - xj - dx * t, y - yj - dy * t) < margin) return true;
+    }
+    return inside;
+  };
+  const scenic = (x: number, y: number) =>
+    spots.some(([sx, sy, r]) => (x - sx) ** 2 + (y - sy) ** 2 < r * r) ||
+    gardens.some((g) => x > g.x0 - g.m && x < g.x1 + g.m && y > g.y0 - g.m && y < g.y1 + g.m && nearRing(g.p, x, y, g.m));
+
   const walls: Wall[] = [];
   const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda];
   for (const b of world.buildings) {
@@ -170,25 +167,28 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
       const nx = (by - ay) / len, ny = -(bx - ax) / len;
       const s = facing((ax + bx) / 2 + nx * 0.5, (ay + by) / 2 + ny * 0.5, nx, ny);
       if (!s || !s.ok) continue;
-      walls.push({ ax: bx, ay: by, bx: ax, by: ay, h: b.h, street: s.name, old: b.od === 1 });
+      walls.push({ ax: bx, ay: by, bx: ax, by: ay, h: b.h, street: s.name, old: b.od === 1, off: 0.03, scenic: scenic((ax + bx) / 2, (ay + by) / 2) });
     }
   }
   // The white compound walls along the streets and the yard walls along the lanes: the side facing the street.
-  const addLine = (ax: number, ay: number, bx: number, by: number, h: number) => {
+  // Their data are the wall's centre line: the face is half the thickness out (gardenWalls.ts THICK 0.32),
+  // a street wall's stone plinth 4 cm further (ISSUES B48: at 3 cm the marks were inside the wall).
+  const addLine = (ax: number, ay: number, bx: number, by: number, h: number, off: number) => {
     const len = Math.hypot(bx - ax, by - ay);
     if (len < 3) return;
     const nx = (by - ay) / len, ny = -(bx - ax) / len;
     for (const sg of [1, -1]) {
       const s = facing((ax + bx) / 2 + nx * sg * 0.4, (ay + by) / 2 + ny * sg * 0.4, nx * sg, ny * sg);
       if (!s || !s.ok) continue;
-      walls.push(sg > 0 ? { ax: bx, ay: by, bx: ax, by: ay, h, street: s.name, old: false } : { ax, ay, bx, by, h, street: s.name, old: false });
+      const sc = scenic((ax + bx) / 2, (ay + by) / 2);
+      walls.push(sg > 0 ? { ax: bx, ay: by, bx: ax, by: ay, h, street: s.name, old: false, off, scenic: sc } : { ax, ay, bx, by, h, street: s.name, old: false, off, scenic: sc });
       return;
     }
   };
   const sw = world.streetWalls ?? [];
-  for (let i = 0; i + 4 < sw.length; i += 5) if (sw[i + 4] === 2) addLine(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], 3.8);
+  for (let i = 0; i + 4 < sw.length; i += 5) if (sw[i + 4] === 2) addLine(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], 3.8, 0.24);
   const yw = world.yardWalls ?? [];
-  for (let i = 0; i + 3 < yw.length; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2);
+  for (let i = 0; i + 3 < yw.length; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2, 0.19);
   if (!walls.length) return null;
 
   // Street lengths, for graffiti per kilometre; each street's own rate (some streets have none).
@@ -202,7 +202,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
   const quad = (w: Wall, t: number, z0: number, width: number, height: number, u0: number, v0: number, u1: number, v1: number) => {
     const len = Math.hypot(w.bx - w.ax, w.by - w.ay), ux = (w.bx - w.ax) / len, uy = (w.by - w.ay) / len;
     // Face to the left of a->b (the street side), a hair off the wall.
-    const nx = -uy, ny = ux, off = 0.03;
+    const nx = -uy, ny = ux, off = w.off;
     const base = pos.length / 3;
     // (Seen from the street the wall's a->b runs right to left, so the picture's left edge is at t + width.)
     for (const [s, z, u, v] of [[t + width, z0, u0, v1], [t, z0, u1, v1], [t, z0 + height, u1, v0], [t + width, z0 + height, u0, v0]]) {
@@ -210,15 +210,16 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
       pos.push(p.x, p.y, p.z);
       const n = v3(nx, ny, 0);
       nor.push(n.x, n.y, n.z);
-      uv.push(u / ATLAS, 1 - v / ATLAS);
+      uv.push(u / ATLAS_W, 1 - v / ATLAS_H);
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
   const rnd = mulberry(4242);
+  // Graffiti and tags keep off the scenic areas' walls (the small ads don't: the lanes round them have those too).
   const pickWall = (list: Wall[], need: number) => {
     for (let k = 0; k < 8; k++) {
       const w = list[Math.floor(rnd() * list.length)];
-      if (Math.hypot(w.bx - w.ax, w.by - w.ay) >= need + 0.6) return w;
+      if (!w.scenic && Math.hypot(w.bx - w.ax, w.by - w.ay) >= need + 0.6) return w;
     }
     return null;
   };
@@ -246,7 +247,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
       const w = pickWall(list, width);
       if (!w) continue;
       const len = Math.hypot(w.bx - w.ax, w.by - w.ay), t = 0.3 + rnd() * (len - width - 0.6);
-      const i = Math.floor(rnd() * TAGS.length), u0 = (i % 4) * 256, v0 = 512 + Math.floor(i / 4) * 128;
+      const i = Math.floor(rnd() * TAG_COUNT), u0 = (i % 4) * 256, v0 = TAGS_Y + Math.floor(i / 4) * 128;
       quad(w, t, 0.8 + rnd() * 1.0, width, width / 2, u0, v0, u0 + 256, v0 + 128);
       tags++;
     }
@@ -259,7 +260,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
       const width = 0.8 + rnd() * 0.4;
       if (len < width + 0.6) continue;
       const t = 0.3 + rnd() * (len - width - 0.6);
-      const i = Math.floor(rnd() * ADS.length), u0 = (i % 4) * 256, v0 = 768 + Math.floor(i / 4) * 128;
+      const i = Math.floor(rnd() * ADS.length), u0 = (i % 4) * 256, v0 = ADS_Y + Math.floor(i / 4) * 128;
       quad(w, t, 1.0 + rnd() * 0.6, width, width / 2, u0, v0, u0 + 256, v0 + 128);
       ads++;
     }
