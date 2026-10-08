@@ -20,6 +20,7 @@
 import { CATEGORIES, FIXED_SHOPS, ZONES, TIERS, OLD_BRANDS, BANNED, NAME_PARTS, allShopfronts } from './shopfronts.mjs';
 import { LOCAL_NAMES, TYPES, REPEATABLE, MAX_REPEAT, placesIn } from './shopNames.mjs';
 import { BoxGrid, hash01 } from './geometry.mjs';
+import { faceOf } from './chainFaces.mjs';
 
 /** Signboard looks 0-9: the plain boards of the old styles, still used for the malls', museum's and station's names. */
 export const LEGACY_LOOKS = [
@@ -124,6 +125,41 @@ function lookOf(d, extra = {}) {
   return Object.assign(out, extra);
 }
 
+/** What clads a chain's front (chainFaces.mjs `clad`) as a colour. */
+const CLAD = { wood: '#4a2e1e', stone: '#8e8b85', concrete: '#a29f99' };
+/** The door each form of front takes, unless the signboard's door already fits it. */
+const FORM_DOORS = {
+  glass: ['glass', 'fold'], box: ['glass'], bank: ['glass'], hotel: ['glass'], shop: ['glass', 'fold'],
+  kiosk: ['window', 'open'], open: ['open', 'shutter'], trad: ['lattice', 'fold', 'open'], wall: ['wall'],
+};
+/** chainFaces.mjs's things outside, as the game's props (shopfronts.ts). */
+const FACE_PROPS = { aframe: 'menu', seats: 'tables', banner: 'flag', lanterns: 'lanterns', plants: 'plants', crates: 'crates', stools: 'stools', bikes: 'bikes', cross: 'cross', grill: 'grill', steamer: 'steamer', pole: 'pole', neon: 'neon', atm: 'atm', screens: 'screens', carts: 'carts', queue: 'queue', statue: 'statue' };
+
+/**
+ * A chain's whole shopfront after the real shop (chainFaces.mjs, art-style「连锁店门面」, ISSUES B34): the
+ * cladding and frames in the look's wall and frame, the door its form takes, the things outside in its
+ * props, and in `face` what the game draws only for chains: f the form, t the strip above the board,
+ * p the piers' stripes, s the sill under the glass, g what is on the glass.
+ */
+function chainFace(look, d) {
+  const f = faceOf(d);
+  look.wall = CLAD[f.clad] ?? f.clad;
+  look.frame = f.mull;
+  const doors = FORM_DOORS[f.form];
+  if (doors && !doors.includes(look.door)) look.door = doors[0];
+  const props = new Set(look.props ?? []);
+  for (const x of f.x) if (FACE_PROPS[x]) props.add(FACE_PROPS[x]);
+  if (props.has('umbrella')) props.delete('tables');
+  if (props.size) look.props = [...props];
+  const face = { f: f.form };
+  if (f.top) face.t = f.top;
+  if (f.piers) face.p = f.piers;
+  if (f.sill) face.s = f.sill;
+  if (f.glass && f.glass !== 'clear') face.g = f.glass;
+  look.face = face;
+  return look;
+}
+
 /**
  * @param slots  shopfront slots from buildStreetscape: { x0, y0, x1, y1, seed, ri, real }
  * @param ctx    { roads, streetName(road) → name or null, locate([lon, lat]) → [x, y], scale? (of distances, the compact map's < 1),
@@ -165,7 +201,7 @@ export function assignShops(slots, ctx) {
     if (!lookIds.has(key)) { lookIds.set(key, looks.length); looks.push(make()); }
     return lookIds.get(key);
   };
-  const chainLook = (d) => lookFor(`chain:${d.real}`, () => lookOf(d, { real: d.real }));
+  const chainLook = (d) => lookFor(`chain:${d.real}`, () => chainFace(lookOf(d, { real: d.real }), d));
   const tradeLook = (trade) => lookFor(`trade:${trade}`, () => lookOf(trades.get(trade).generic));
 
   // ----- the slots, with their street and area -----

@@ -105,6 +105,22 @@ export interface SignLook {
   wall?: string;
   frame?: string;
   props?: string[];
+  /** A chain's shopfront after the real shop (scripts/lib/shopAssign.mjs chainFace, ISSUES B34); chains only. */
+  face?: ChainFace;
+}
+
+/** What the game draws only for a chain's shopfront (scripts/lib/chainFaces.mjs). */
+export interface ChainFace {
+  /** glass | kiosk | shop | open | trad | wall | box | bank | hotel | arcade */
+  f: string;
+  /** The strip above the board: ['stripes', c1, c2] | ['band', c] | ['check', c] | ['eave']. */
+  t?: string[];
+  /** Upright stripes on the piers: ['stripes', c1, c2]. */
+  p?: string[];
+  /** The sill under the glass (a colour). */
+  s?: string;
+  /** What is on the glass: poster | film | listings | menu | dress | stained | comic | arches. */
+  g?: string;
 }
 
 export interface RoadData {

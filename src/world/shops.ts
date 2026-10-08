@@ -67,6 +67,8 @@ export interface Shop {
   closed: boolean;
   /** In 仁恒仓街's glass-fronted blocks (b.rh): an empty unit there stands bare behind its glass, no shutter (ISSUES B52). */
   mall?: boolean;
+  /** The signboard over the opening: its bottom and top, and half its width (m). */
+  board?: { bottom: number; top: number; half: number };
   seed: number;
   /** Floor height: level with the pavement outside the door (set once pavements exist). */
   floor: number;
@@ -120,6 +122,7 @@ export class Shops {
             depth: 0, openTop, ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
           };
           if (b.rh === 1) shop.mall = true;
+          if (sign) shop.board = sign.board;
           if (!closed) {
             // As deep as the footprint allows (sampled across the room), less a back wall.
             let room = Infinity;
@@ -207,7 +210,7 @@ export function toMap(s: Shop, lx: number, lz: number): [number, number] {
 }
 
 /** Looks up the signboard hanging on the wall at a point (its text and look), within 0.6 m. */
-function signIndex(world: WorldData): (x: number, y: number) => { text: string; look?: SignLook } | null {
+function signIndex(world: WorldData): (x: number, y: number) => { text: string; look?: SignLook; board: { bottom: number; top: number; half: number } } | null {
   const s = world.signs ?? [];
   const grid = new Map<number, number[]>();
   const G = 8;
@@ -229,7 +232,8 @@ function signIndex(world: WorldData): (x: number, y: number) => { text: string; 
       }
     }
     if (best < 0) return null;
-    return { text: world.signTexts[s[best + 7]] ?? '', look: world.signLooks?.[s[best + 6]] };
+    const half = Math.hypot(s[best + 2] - s[best], s[best + 3] - s[best + 1]) / 2;
+    return { text: world.signTexts[s[best + 7]] ?? '', look: world.signLooks?.[s[best + 6]], board: { bottom: s[best + 4], top: s[best + 4] + s[best + 5], half } };
   };
 }
 

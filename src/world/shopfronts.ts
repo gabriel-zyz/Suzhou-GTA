@@ -15,7 +15,7 @@ import type { WallCollider } from './collision';
 // takeaway window's, a stair door's) at every distance. People walk only through the doors
 // (collision.ts), and round what stands outside, which keeps clear of where they walk.
 
-export type Door = 'glass' | 'fold' | 'shutter' | 'lattice' | 'window' | 'open' | 'stairs' | 'none';
+export type Door = 'glass' | 'fold' | 'shutter' | 'lattice' | 'window' | 'open' | 'stairs' | 'wall' | 'none';
 
 /** How a shop's opening is closed: where the door is (local x), a takeaway's window, an open shop's counter. */
 export interface Opening {
@@ -72,6 +72,13 @@ export function opening(s: Shop): Opening {
       // Open front with a counter across it, a way in at the right end.
       if (W < 2.2) return all();
       return { door, gaps: [[o1 - 0.95, o1]], d0: o1 - 0.95, d1: o1, w0: o0 + 0.05, w1: o1 - 0.95 };
+    }
+    case 'wall': {
+      // 实墙小门 (a chain's jeweller, KTV, cinema: chainFaces.mjs): a clad wall, one door to the right,
+      // a lit display window to the left of it.
+      const dw = clamp(W * 0.22, 0.95, 1.2), d1 = o1 - Math.max(0.3, W * 0.08), d0 = d1 - dw;
+      const w0 = o0 + Math.max(0.4, W * 0.12), w1 = Math.min(d0 - 0.5, w0 + 2.4);
+      return { door, gaps: [[d0, d1]], d0, d1, ...(w1 - w0 >= 0.8 ? { w0, w1 } : {}) };
     }
     case 'stairs': {
       // A narrow doorway in a wall, stairs going straight up behind it.
@@ -134,12 +141,15 @@ function frameColor(s: Shop): number {
 
 /** The wall a takeaway window or a stair door is set in: the shop's own front, a shade darker. */
 function infillColor(s: Shop, o: Opening): number {
-  return shade(hex(s.look?.wall, 0xd9d4cb), o.door === 'window' ? -0.12 : -0.05);
+  return shade(hex(s.look?.wall, 0xd9d4cb), o.door === 'window' ? -0.12 : o.door === 'wall' ? 0 : -0.05);
 }
 
 const SILL = 0.95;
 /** The window's head: low enough to leave a band of lit menus above it under the lintel. */
 const windowTop = (top: number) => (top >= 2.6 ? Math.min(top - 0.6, 2.0) : Math.max(SILL + 0.55, top - 0.5));
+/** A wall front's display window: from knee height to a little under the lintel. */
+const SHOW_SILL = 0.6;
+const showTop = (top: number) => Math.min(top - 0.3, 2.1);
 const doorHead = (top: number) => Math.min(top, 2.15);
 
 /**
@@ -148,7 +158,7 @@ const doorHead = (top: number) => Math.min(top, 2.15);
  */
 export function buildInfill(k: Kit, s: Shop, floor: number): void {
   const o = opening(s);
-  if (o.door !== 'window' && o.door !== 'stairs') return;
+  if (o.door !== 'window' && o.door !== 'stairs' && o.door !== 'wall') return;
   k.frame(s, floor);
   const top = s.openTop - floor, color = infillColor(s, o), inner = 0xe8e4dc;
   const piece = (x0: number, x1: number, y0: number, y1: number) => {
@@ -158,10 +168,10 @@ export function buildInfill(k: Kit, s: Shop, floor: number): void {
   };
   piece(o.d0, o.d1, doorHead(top), top);
   piece(o.d1, s.open1, 0, top);
-  if (o.door === 'window' && o.w0 !== undefined) {
-    const wtop = windowTop(top);
+  if (o.door !== 'stairs' && o.w0 !== undefined) {
+    const wall = o.door === 'wall', wtop = wall ? showTop(top) : windowTop(top);
     piece(s.open0, o.w0, 0, top);
-    piece(o.w0, o.w1!, 0, SILL);
+    piece(o.w0, o.w1!, 0, wall ? SHOW_SILL : SILL);
     piece(o.w0, o.w1!, wtop, top);
     piece(o.w1!, o.d0, 0, top);
   } else piece(s.open0, o.d0, 0, top);
@@ -204,17 +214,21 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
   switch (o.door) {
     case 'glass': {
       const head = top > 2.6 ? 2.2 : top;
+      // A chain's windows on a low sill in its own colour (chainFaces.mjs `sill`), else down to the floor.
+      const sill = s.look?.face?.s, foot = sill ? 0.6 : 0.1;
       bar(o0 + 0.03, 0, top);
       bar(o1 - 0.03, 0, top);
       rail(o0, o1, top - 0.06, top);
       if (o.d0 > o0 + 0.1) {
         for (const [a, b] of [[o0 + 0.06, o.d0], [o.d1, o1 - 0.06]]) {
-          rail(a, b, 0, 0.1);
+          if (sill) ext.box((a + b) / 2, 0.06, b - a, 0.14, 0, foot, hex(sill, 0xd9d4cb));
+          else rail(a, b, 0, 0.1);
           bar(a === o0 + 0.06 ? b : a, 0, top);
           // Wide panes get a mullion.
-          if (b - a > 1.6) bar((a + b) / 2, 0, head);
-          pane(a, b, 0.1, head - 0.03);
+          if (b - a > 1.6) bar((a + b) / 2, foot, head);
+          pane(a, b, foot, head - 0.03);
         }
+        dressGlass(k, ext, s, [[o0 + 0.06, o.d0], [o.d1, o1 - 0.06]], foot, head);
       }
       if (head < top - 0.15) {
         rail(o0, o1, head - 0.06, head);
@@ -248,6 +262,11 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       for (let i = 0; i < n; i++) {
         if (i === n / 2 - 1 || i === n / 2) continue;
         ext.box(o0 + pw * (i + 0.5), 0.1, pw - 0.015, 0.05, 0, top - 0.02, TIMBER, { front: Tile.Lattice, back: Tile.Lattice });
+        // 满洲窗: coloured panes over the lattice's upper half (陶陶居, 点都德).
+        if (s.look?.face?.g === 'stained') {
+          const a = o0 + pw * i + 0.06, b = o0 + pw * (i + 1) - 0.06, y0 = top * 0.4, y1 = top * 0.92;
+          ext.quad([a, y0, 0.07], [b, y0, 0.07], [b, y1, 0.07], [a, y1, 0.07], [0, 0, -1], 0xffffff, Tile.Stained);
+        }
       }
       for (const x of [o.d0, o.d1]) ext.box(x, 0.1, 0.08, 0.1, 0, top, DARK_TIMBER);
       break;
@@ -287,6 +306,24 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       ext.box((w0 + w1) / 2, -0.08, w1 - w0 + 0.04, 0.58, 0.9, 0.95, 0xd9d4cb, { top: [goodsTile(s), Math.max(1, Math.round((w1 - w0) / 1.0)), 1] });
       break;
     }
+    case 'wall': {
+      // The door standing open in its frame; the display window lit from inside (gold, a KTV's neon, posters).
+      const head = doorHead(top);
+      bar(o.d0, 0, head);
+      bar(o.d1, 0, head);
+      rail(o.d0, o.d1, head - 0.06, head);
+      if (o.w0 !== undefined) {
+        const w0 = o.w0, w1 = o.w1!, wtop = showTop(top);
+        rail(w0 - 0.03, w1 + 0.03, wtop - 0.06, wtop);
+        rail(w0 - 0.03, w1 + 0.03, SHOW_SILL, SHOW_SILL + 0.06);
+        bar(w0, SHOW_SILL, wtop);
+        bar(w1, SHOW_SILL, wtop);
+        pane(w0 + 0.03, w1 - 0.03, SHOW_SILL + 0.06, wtop - 0.06);
+        const tile = s.kind === 'jewelry' ? Tile.GoldCase : s.look?.kind === 'ktv' || s.look?.kind === 'netcafe' ? Tile.Neon : Tile.Posters;
+        k.quad([w0 + 0.03, SHOW_SILL + 0.06, 0.3], [w1 - 0.03, SHOW_SILL + 0.06, 0.3], [w1 - 0.03, wtop - 0.06, 0.3], [w0 + 0.03, wtop - 0.06, 0.3], [0, 0, -1], 0xffffff, [tile, Math.max(1, Math.round((w1 - w0) / 1.2)), 1]);
+      }
+      break;
+    }
     case 'stairs': {
       const h = s.ceiling - floor, head = doorHead(top), end = Math.max(WALL_T + 0.6, s.depth - 0.1);
       // The passage: dark walls and ceiling, steps going up into the dark.
@@ -316,6 +353,61 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
   }
 }
 
+/**
+ * What a chain has on its side windows (chainFaces.mjs `glass`, art-style「连锁店门面」): new-product
+ * posters, a frosted band, sheets of flats for sale, lit menus high up inside, mannequins, coloured panes.
+ * `spans` are the panes (local x) either side of the door, from `foot` up to `head`.
+ */
+function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, head: number): void {
+  const g = s.look?.face?.g;
+  if (!g) return;
+  const sheet = (a: number, b: number, y0: number, y1: number, z: number, tile: number, kit = ext, rep = 1) => {
+    if (b - a > 0.1 && y1 - y0 > 0.1) kit.quad([a, y0, z], [b, y0, z], [b, y1, z], [a, y1, z], [0, 0, -1], 0xffffff, [tile, rep, 1]);
+  };
+  for (const [a, b] of spans) {
+    const w = b - a, m = (a + b) / 2;
+    if (w < 0.5) continue;
+    switch (g) {
+      case 'poster': {
+        // Two big posters a pane, stuck on the inside of the glass.
+        const pw = Math.min(1.0, w - 0.2);
+        sheet(m - pw / 2, m + pw / 2, Math.max(foot + 0.1, 0.5), Math.min(head - 0.15, 0.5 + pw * 1.0 + 0.4), 0.12, Tile.FoodPoster);
+        break;
+      }
+      case 'listings':
+        // 房源: rows of sheets across the glass.
+        sheet(a + 0.08, b - 0.08, 0.8, Math.min(head - 0.1, 2.0), 0.12, Tile.Listings, ext, Math.max(1, Math.round((w - 0.16) / 0.7)));
+        break;
+      case 'film':
+        // A frosted band at eye height, the brand's name too small to read.
+        ext.quad([a, 0.95, 0.09], [b, 0.95, 0.09], [b, 1.65, 0.09], [a, 1.65, 0.09], [0, 0, -1], 0xdfe5e6);
+        ext.quad([a, 1.22, 0.088], [b, 1.22, 0.088], [b, 1.3, 0.088], [a, 1.3, 0.088], [0, 0, -1], hex(s.look?.bg, 0x3a3a3a));
+        break;
+      case 'menu':
+        // Lit menu boxes hung high inside, over the counter.
+        if (head > 1.9) sheet(a + 0.1, b - 0.1, head - 0.62, head - 0.12, 0.45, s.kind === 'teadrink' || s.kind === 'cafe' ? Tile.MenuTea : Tile.MenuFast, k, Math.max(1, Math.round((w - 0.2) / 0.8)));
+        break;
+      case 'dress': {
+        // Mannequins in the window: a stand, legs, a coloured top, a head.
+        const n = w > 1.7 ? 2 : 1;
+        for (let i = 0; i < n; i++) {
+          const x = a + (w * (i + 0.5)) / n, z = 0.55, c = [0x2a2a2a, 0xc8b89a, 0x3a5a8a, 0x8a2a2a, 0xe8e4dc][(s.seed + i) % 5];
+          ext.cyl(x, z, 0.16, 0, 0.03, 0x666666, 8);
+          ext.cyl(x, z, 0.02, 0.03, 0.75, 0x666666, 4);
+          ext.box(x, z, 0.3, 0.16, 0.75, 1.0, 0x3a3a40);
+          ext.box(x, z, 0.38, 0.22, 1.0, 1.48, c);
+          ext.cyl(x, z, 0.05, 1.48, 1.56, 0xe9e2d6, 6);
+          ext.cyl(x, z, 0.1, 1.56, 1.76, 0xe9e2d6, 8);
+        }
+        break;
+      }
+      case 'stained':
+        sheet(a, b, head - Math.min(0.7, head * 0.3), head - 0.03, 0.095, Tile.Stained, ext, Math.max(1, Math.round(w / 0.7)));
+        break;
+    }
+  }
+}
+
 // ---------- what stands outside ----------
 
 /** One thing outside a shop, in its local frame (z < 0 is outside). */
@@ -340,9 +432,12 @@ const STAND: Record<string, { w: number; d: number; h: number }> = {
   stools: { w: 1.25, d: 1.1, h: 0.75 },
   tables: { w: 1.3, d: 1.1, h: 0.8 },
   umbrella: { w: 2.0, d: 2.0, h: 2.3 },
+  queue: { w: 2.0, d: 0.45, h: 1.0 },
+  carts: { w: 1.3, d: 0.6, h: 1.0 },
+  statue: { w: 0.7, d: 0.7, h: 1.7 },
 };
 /** In the order they get the room in front of a shop (the biggest first). */
-const ORDER = ['umbrella', 'stools', 'tables', 'tank', 'fridge', 'steamer', 'grill', 'lightbox', 'menu'];
+const ORDER = ['umbrella', 'stools', 'tables', 'queue', 'tank', 'fridge', 'steamer', 'grill', 'carts', 'statue', 'lightbox', 'menu'];
 
 /** Something in the way of a prop: point and radius (m). */
 interface Obstacle {
@@ -509,12 +604,19 @@ export class ShopFronts {
       const topY = traditional ? (s.openTop >= 2.7 ? 2.85 : 2.62) : s.style === BuildingStyle.Commercial ? 3.45 : 0;
       if (topY > 2.5) out.push({ type: 'flag', x: Math.max(-s.half + 0.1, s.open0 - 0.05), z: -0.36, w: 0.04, d: 0.42, y: topY - s.floor });
     }
-    if (props.has('posters') && o.door === 'glass' && o.d0 > s.open0 + 0.75) {
+    // (A chain's own posters are on its glass already: dressGlass.)
+    if (props.has('posters') && !s.look?.face?.g && o.door === 'glass' && o.d0 > s.open0 + 0.75) {
       for (const [a, b] of [[s.open0 + 0.06, o.d0], [o.d1, s.open1 - 0.06]]) {
         const w = Math.min(0.6, b - a - 0.15);
         out.push({ type: 'poster', x: (a + b) / 2, z: 0.06, w, d: 0 });
       }
     }
+    // A chain's: neon tubes round the board; an ATM through the wall beside a bank's door; menu screens
+    // hung inside over the counter; 太二's comics drawn over the front (chainFaces.mjs).
+    if (props.has('neon') && s.board) out.push({ type: 'neon', x: 0, z: -0.15, w: s.board.half * 2 + 0.16, d: 0, y: s.board.bottom - s.floor });
+    if (props.has('atm') && o.door === 'glass' && s.open1 - 0.06 - o.d1 >= 0.85) out.push({ type: 'atm', x: (o.d1 + s.open1 - 0.06) / 2, z: 0.05, w: Math.min(0.9, s.open1 - 0.06 - o.d1), d: 0 });
+    if (props.has('screens') && s.depth > 2.5 && floorTop > 2.0) out.push({ type: 'screens', x: 0, z: Math.min(1.6, s.depth - 0.6), w: Math.min(3.2, s.room1 - s.room0 - 0.6), d: 0 });
+    if (s.look?.face?.g === 'comic') out.push({ type: 'comic', x: 0, z: -0.012, w: s.half * 2, d: 0 });
     if (props.has('balloons') && o.d1 - o.d0 >= 0.9) out.push({ type: 'balloons', x: (o.d0 + o.d1) / 2, z: -0.25, w: o.d1 - o.d0 + 0.5, d: 0.3 });
     // ----- standing out on the pavement -----
     const room = this.room(s);
@@ -754,6 +856,72 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
         ext.box(x + a, z, 0.36, 0.36, 0.42, 0.45, 0x6b4f3a);
         for (const [e, f] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) ext.box(x + a + e * 0.15, z + f * 0.15, 0.025, 0.025, 0, 0.42, 0x6b4f3a);
       }
+      break;
+    }
+    case 'neon': {
+      // 霓虹: a lit tube round the board, a hand's breadth out from it.
+      const c = [0xff3a8a, 0x3ad8ff, 0xff4a3a, 0xffd04a][s.seed % 4], y0 = p.y! - 0.08, y1 = p.y! + (s.board!.top - s.board!.bottom) + 0.08, t = 0.035;
+      k.box(x, z, w, t, y0, y0 + t, c);
+      k.box(x, z, w, t, y1 - t, y1, c);
+      k.box(x - w / 2, z, t, t, y0, y1, c);
+      k.box(x + w / 2, z, t, t, y0, y1, c);
+      break;
+    }
+    case 'atm': {
+      // 自助取款机 through the wall: a steel panel over the pane, the machine's face lit, a little hood over it.
+      const top = Math.min(s.openTop - s.floor, 2.2);
+      ext.quad([x - w / 2, 0, z], [x + w / 2, 0, z], [x + w / 2, top - 0.06, z], [x - w / 2, top - 0.06, z], [0, 0, -1], 0x9ea3a8);
+      k.quad([x - 0.32, 0.85, z - 0.01], [x + 0.32, 0.85, z - 0.01], [x + 0.32, 1.75, z - 0.01], [x - 0.32, 1.75, z - 0.01], [0, 0, -1], 0xffffff, Tile.Atm);
+      ext.box(x, z - 0.1, 0.72, 0.2, 1.75, 1.82, 0x6a6e72);
+      break;
+    }
+    case 'screens': {
+      // 点餐屏: a row of lit menu screens on a bar from the ceiling.
+      const ceil = s.ceiling - s.floor, n = Math.max(2, Math.min(4, Math.round(w / 0.9))), sw = w / n;
+      ext.box(x, z, w, 0.04, ceil - 0.2, ceil - 0.16, BLACK);
+      for (let i = 0; i < n; i++) {
+        const a = x - w / 2 + i * sw + 0.04, b = a + sw - 0.08;
+        ext.box((a + b) / 2, z + 0.03, b - a + 0.04, 0.04, ceil - 0.7, ceil - 0.18, BLACK);
+        k.quad([a, ceil - 0.68, z], [b, ceil - 0.68, z], [b, ceil - 0.2, z], [a, ceil - 0.2, z], [0, 0, -1], 0xffffff, menuTile(s));
+      }
+      break;
+    }
+    case 'comic': {
+      // 太二: the front round the opening drawn over in black on white, behind the board.
+      const band = s.band - s.floor, top = s.openTop - s.floor, h = s.half;
+      for (const [a, b, y0, y1] of [[-h, s.open0, 0, band], [s.open1, h, 0, band], [s.open0, s.open1, top, band]]) {
+        if (b - a > 0.05 && y1 - y0 > 0.05) ext.quad([a, y0, z], [b, y0, z], [b, y1, z], [a, y1, z], [0, 0, -1], 0xffffff, [Tile.Comic, Math.max(1, Math.round((b - a) / 1.2)), Math.max(1, Math.round((y1 - y0) / 1.2))]);
+      }
+      break;
+    }
+    case 'queue': {
+      // 排队栏杆: steel posts with a belt between them, along the front.
+      for (const px of [x - w / 2 + 0.1, x, x + w / 2 - 0.1]) {
+        ext.cyl(px, z, 0.13, 0, 0.03, 0x555555, 8);
+        ext.cyl(px, z, 0.025, 0.03, 0.95, 0xb8bcc0, 6);
+      }
+      ext.box(x, z, w - 0.2, 0.01, 0.82, 0.9, 0xb3211d);
+      break;
+    }
+    case 'carts': {
+      // 购物车: a row nested together, wire baskets on castors, red handles.
+      const n = 3;
+      for (let i = 0; i < n; i++) {
+        const cx = x - w / 2 + 0.3 + i * 0.35;
+        ext.box(cx, z, 0.5, 0.5, 0.45, 0.9, 0xa8adb2, { front: Tile.Pegboard, left: Tile.Pegboard, right: Tile.Pegboard });
+        ext.box(cx, z, 0.48, 0.48, 0.1, 0.14, 0x8a8e92);
+        ext.box(cx - 0.27, z, 0.04, 0.5, 0.95, 1.0, 0xd7141f);
+        for (const dz of [-0.2, 0.2]) ext.cyl(cx + 0.2, z + dz, 0.04, 0, 0.1, BLACK, 6);
+      }
+      break;
+    }
+    case 'statue': {
+      // A fat white figure by the door with a red crown (our own, not the real chain's mascot).
+      ext.cyl(x, z, 0.3, 0, 0.12, 0x9a9a9a, 10);
+      ext.cyl(x, z, 0.32, 0.12, 0.95, 0xffffff, 10, Tile.White, 0.26);
+      ext.cyl(x, z, 0.26, 0.95, 1.4, 0xffffff, 10, Tile.White, 0.18);
+      ext.cyl(x, z, 0.14, 1.4, 1.62, 0xd7141f, 6, Tile.White, 0.1);
+      ext.box(x, z - 0.24, 0.16, 0.04, 1.12, 1.18, BLACK);
       break;
     }
     case 'crates': {

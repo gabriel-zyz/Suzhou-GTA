@@ -45,6 +45,9 @@ const COLOR = {
   fascia: new THREE.Color('#3b3029'),
   soffit: new THREE.Color('#5a4d42'),
   baseStone: new THREE.Color('#77746c'),
+  /** A hotel canopy's underside, lit (B53); an arcade's white columns. */
+  canopyUnder: new THREE.Color('#efe6cf'),
+  arcade: new THREE.Color('#ece8df'),
   ac: new THREE.Color('#e4e4df'),
   acGrille: new THREE.Color('#9fa19d'),
   slab: new THREE.Color('#cfcac0'),
@@ -95,7 +98,9 @@ const shopWalls = new Map<string, THREE.Color>();
  */
 function shopFrame(s: Shop, fallback: THREE.Color): THREE.Color {
   const wall = s.look?.wall;
-  if (s.style === BuildingStyle.Traditional || !wall) return SHOPFRONT_FRAME[s.style] ?? fallback;
+  // (A chain fits out its own front in an old house too, unless it is an old-style timber one: ISSUES B53.)
+  const own = s.look?.face && s.look.face.f !== 'trad';
+  if ((s.style === BuildingStyle.Traditional && !own) || !wall) return SHOPFRONT_FRAME[s.style] ?? fallback;
   let c = shopWalls.get(wall);
   if (!c) shopWalls.set(wall, (c = new THREE.Color(wall)));
   return c;
@@ -971,6 +976,60 @@ function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy:
   }
 }
 
+/**
+ * What a chain's shopfront (chainFaces.mjs, art-style「连锁店门面」, ISSUES B53) shows from afar: the strip
+ * above its board (brand stripes, a band, a check), upright stripes on its piers, a hotel's canopy over the
+ * door, the square white columns of an arcade. The board itself is signs.ts's, the door shopfronts.ts's.
+ */
+function addChainFront(builder: MeshBuilder, s: Shop, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, h: number): void {
+  const face = s.look!.face!;
+  const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * (tc + t) + nx * d, ay + uy * (tc + t) + ny * d, z);
+  const out = v3(nx, ny);
+  const flat = (t0: number, t1: number, z0: number, z1: number, c: THREE.Color, d = 0.012) => {
+    if (t1 - t0 > 0.01 && z1 - z0 > 0.01) builder.quad(P(t0, d, z0), P(t1, d, z0), P(t1, d, z1), P(t0, d, z1), c, out);
+  };
+  const at = (t: number) => ({ x: ax + ux * (tc + t), y: ay + uy * (tc + t) });
+  const [kind, c1, c2] = face.t ?? [];
+  if (kind === 'stripes' || kind === 'band' || kind === 'check') {
+    // Just over the board, across the shop's frontage, below the next floor's sills.
+    const y0 = (s.board?.top ?? s.band - 0.4) + 0.06, y1 = Math.min(y0 + 0.3, h - 0.15);
+    const a = -s.half + 0.08, b = s.half - 0.08;
+    if (y1 - y0 > 0.1) {
+      const m = at((a + b) / 2);
+      addWallBox(builder, m.x, m.y, ux, uy, nx, ny, y0, y1, (b - a) / 2, 0.05, awningColor(kind === 'stripes' ? c2 ?? '#ffffff' : kind === 'check' ? '#ffffff' : c1));
+      if (kind === 'stripes') for (let t = a; t < b - 0.05; t += 0.6) flat(t, Math.min(b, t + 0.3), y0, y1, awningColor(c1), 0.062);
+      if (kind === 'check') {
+        const sq = (y1 - y0) / 2;
+        for (let r = 0; r < 2; r++) for (let t = a + (r ? sq : 0); t < b - 0.02; t += sq * 2) flat(t, Math.min(b, t + sq), y0 + r * sq, y0 + (r + 1) * sq, awningColor(c1), 0.062);
+      }
+    }
+  }
+  const [pk, p1, p2] = face.p ?? [];
+  if (pk === 'stripes') {
+    // Upright stripes up the piers either side of the opening (丝芙兰).
+    for (const [a, b] of [[-s.half + 0.02, s.open0], [s.open1, s.half - 0.02]]) {
+      for (let t = a, i = 0; t < b - 0.01; t += 0.12, i++) flat(t, Math.min(b, t + 0.12), 0, s.openTop + 0.1, awningColor(i % 2 ? p2 : p1));
+    }
+  }
+  if (face.f === 'hotel') {
+    // 门廊: a flat canopy cantilevered out over the door, lit from below.
+    // Under the board, over the door's head; high enough to walk under.
+    const w = Math.min(3.4, s.open1 - s.open0) / 2, m = at((s.open0 + s.open1) / 2);
+    const top = Math.min((s.board?.bottom ?? s.band) - 0.03, s.band - 0.05), y = Math.max(2.12, top - 0.25);
+    const clad = awningColor(s.look!.wall ?? '#3a3a3a');
+    addWallBox(builder, m.x, m.y, ux, uy, nx, ny, y, top, w, 1.7, clad, COLOR.fascia);
+    builder.quad(P((s.open0 + s.open1) / 2 - w, 0, y - 0.005), P((s.open0 + s.open1) / 2 + w, 0, y - 0.005), P((s.open0 + s.open1) / 2 + w, 1.7, y - 0.005), P((s.open0 + s.open1) / 2 - w, 1.7, y - 0.005), COLOR.canopyUnder, UP.clone().negate());
+  }
+  if (face.f === 'arcade') {
+    // 骑楼: square white columns standing on the piers, under the tiled eave.
+    for (const t of [-s.half + 0.2, s.open0 - 0.05, s.open1 + 0.05, s.half - 0.2]) {
+      const m = at(t);
+      addWallBox(builder, m.x, m.y, ux, uy, nx, ny, 0, Math.min(s.band, 2.4), 0.16, 0.12, COLOR.arcade);
+    }
+  }
+}
+
 const awningColors = new Map<string, THREE.Color>();
 function awningColor(c: string): THREE.Color {
   let col = awningColors.get(c);
@@ -1069,10 +1128,11 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
         if (plain) addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, color);
       } else {
         for (const s of list) {
-          const awn = s.look?.awn;
-          if (s.look?.door === 'stairs') continue;
+          const awn = s.look?.awn, form = s.look?.face?.f;
+          if (s.look?.door === 'stairs' || form === 'hotel') continue;
           const tc = (s.cx - ax) * ux + (s.cy - ay) * uy, t0 = tc + s.open0 - 0.15, t1 = tc + s.open1 + 0.15;
-          if (awn === 'tile') addPentRoof(detail, ax + ux * (t0 - 0.15), ay + uy * (t0 - 0.15), ux, uy, nx, ny, t1 - t0 + 0.3, 2.36, 0.6, pick(TINT.roof, index), seed);
+          // (A chain's tiled eave over its board, 仿古 or 骑楼: chainFaces.mjs.)
+          if (awn === 'tile' || s.look?.face?.t?.[0] === 'eave' || form === 'arcade') addPentRoof(detail, ax + ux * (t0 - 0.15), ay + uy * (t0 - 0.15), ux, uy, nx, ny, t1 - t0 + 0.3, 2.36, 0.6, pick(TINT.roof, index), seed);
           else if (Array.isArray(awn)) addAwning(detail, ax + ux * (t0 - 0.3), ay + uy * (t0 - 0.3), ux, uy, nx, ny, t1 - t0 + 0.6, 2.32, awningColor(awn[0]), awn[1] ? awningColor(awn[1]) : undefined);
           else if (plain) addAwning(detail, ax + ux * (t0 - 0.3), ay + uy * (t0 - 0.3), ux, uy, nx, ny, t1 - t0 + 0.6, 2.32, color);
         }
@@ -1085,6 +1145,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
         addWallBox(detail, ax + ux * tc, ay + uy * tc, ux, uy, nx, ny, s.openTop, s.openTop + 0.12, (s.open1 - s.open0) / 2, 0.1, COLOR.ac);
       }
     }
+    if (front === Front.Shop) for (const s of shopsOn?.(i) ?? []) if (s.look?.face) addChainFront(detail, s, ax, ay, ux, uy, nx, ny, b.h);
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
     if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);

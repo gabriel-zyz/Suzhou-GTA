@@ -21,7 +21,7 @@ export const Tile = {
   Fruit: 40, Flowers: 41, GoldCase: 42, PhoneCase: 43, Mahjong: 44, Screen: 45, Whiteboard: 46, Listings: 47,
   Lottery: 48, FishTank: 49, StageScreen: 50, GymWall: 51, ClinicWall: 52, Deli: 53, Fans: 54, Neon: 55,
   ShutterRent: 56, MenuRed: 57, CounterWood: 58, GlassCase: 59, PetWall: 60, Bagua: 61, Jars: 62, Plug: 63,
-  Lattice: 64, Posters: 65, PosterPink: 66,
+  Lattice: 64, Posters: 65, PosterPink: 66, FoodPoster: 67, Stained: 68, Comic: 69, Atm: 70,
 } as const;
 export type Tile = (typeof Tile)[keyof typeof Tile];
 
@@ -739,6 +739,62 @@ const PAINT: Record<number, Painter> = {
     }
     noise(g, r, 0.03, 120);
     text(g, '每晚 19:00', S / 2, 224, 20, '#c2185b');
+  },
+  // A chain's new-product posters on its glass (art-style「连锁店门面」cfPoster): a bright ground, the food in the middle, one line of big letters.
+  [Tile.FoodPoster]: (g, r) => {
+    const grounds = ['#d7141f', '#f2a81d', '#1f6fb2', '#2a8a3e', '#e8541e'];
+    for (let i = 0; i < 2; i++) {
+      const x = i * 128, c = grounds[Math.floor(r() * grounds.length)];
+      fill(g, '#f2f0ea', x, 0, 128, S);
+      fill(g, c, x + 6, 6, 116, S - 12);
+      fill(g, 'rgba(255,255,255,0.14)', x + 6, 6, 116, 90);
+      g.fillStyle = pick(['#e8a640', '#c8742a', '#f2d46a', '#a8522a'], r);
+      g.beginPath(); g.ellipse(x + 64, 140, 42, 30, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath(); g.ellipse(x + 52, 130, 14, 7, -0.3, 0, 7); g.fill();
+      text(g, pick(['新品', '超值', '尝鲜', '限时', '人气'], r), x + 64, 52, 34, '#ffffff', HEI, '900');
+      fill(g, '#ffffff', x + 24, 196, 80, 12);
+      text(g, pick(['¥19.9', '¥9.9', '¥29', '第二份半价'], r), x + 64, 228, 20, '#ffffff');
+    }
+  },
+  // 满洲窗: coloured panes in a dark timber grid (陶陶居, 点都德).
+  [Tile.Stained]: (g, r) => {
+    fill(g, '#3a2414');
+    const colors = ['#c8402a', '#2f7a4a', '#2a5a9a', '#e0b030', '#e8e0c8', '#8a3a7a'];
+    const n = 4, cell = S / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      fill(g, colors[(i * 3 + j * 5 + Math.floor(r() * 2)) % colors.length], i * cell + 6, j * cell + 6, cell - 12, cell - 12);
+      fill(g, 'rgba(255,255,255,0.18)', i * cell + 6, j * cell + 6, cell - 12, 10);
+    }
+    g.strokeStyle = '#d6a72b'; g.lineWidth = 3; g.strokeRect(S / 2 - 30, S / 2 - 30, 60, 60);
+  },
+  // 太二's white wall drawn over in black: faces, speech bubbles, a fish, slogans in rough letters.
+  [Tile.Comic]: (g, r) => {
+    fill(g, '#f2f0ea');
+    g.strokeStyle = '#111111'; g.fillStyle = '#111111'; g.lineWidth = 5;
+    for (let k = 0; k < 3; k++) {
+      const x = 40 + k * 88, y = 70 + (k % 2) * 90;
+      g.beginPath(); g.arc(x, y, 26, 0, 7); g.stroke();
+      g.fillRect(x - 12, y - 6, 6, 6); g.fillRect(x + 6, y - 6, 6, 6);
+      g.beginPath(); g.arc(x, y + 6, 12, 0.2, Math.PI - 0.2); g.stroke();
+    }
+    g.beginPath(); g.ellipse(170, 40, 60, 26, 0, 0, 7); g.stroke();
+    g.beginPath(); g.moveTo(140, 62); g.lineTo(128, 84); g.lineTo(156, 64); g.stroke();
+    text(g, pick(['酸菜比鱼好吃', '不加位', '超过四人不接待'], r), 170, 40, 15, '#111111', HEI, '900');
+    g.beginPath(); g.ellipse(100, 220, 46, 18, 0, 0, 7); g.moveTo(146, 220); g.lineTo(170, 204); g.lineTo(170, 236); g.closePath(); g.stroke();
+    text(g, '鱼', 210, 210, 40, '#111111', HEI, '900');
+  },
+  // 自动取款机: a steel fascia, a lit screen, the keypad and card slot below.
+  [Tile.Atm]: (g, r) => {
+    fill(g, '#b8bcc0');
+    fill(g, '#2a6aa8', 0, 0, S, 46);
+    text(g, '24小时自助服务', S / 2, 23, 22, '#ffffff');
+    fill(g, '#404448', 52, 66, 152, 104);
+    fill(g, '#5aa0d8', 60, 74, 136, 88);
+    text(g, '请插卡', 128, 118, 22, '#ffffff');
+    fill(g, '#8a8e92', 70, 184, 116, 56);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) fill(g, '#e8e8e8', 80 + j * 30, 190 + i * 12, 22, 8);
+    fill(g, '#2a2a2a', 196, 196, 40, 6);
+    noise(g, r, 0.04, 200);
   },
 };
 
