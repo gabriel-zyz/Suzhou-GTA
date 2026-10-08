@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
+import { NIGHT } from './night';
 import { WATER_LEVEL } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1248,6 +1249,10 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
   const uniforms = {
     uFacadeMap: { value: atlas },
     uFacadeMap2: { value: atlas2 },
+    // The night glow painted with each page (ISSUES B55).
+    uGlowMap: { value: facadeGlow(0) },
+    uGlowMap2: { value: facadeGlow(1) },
+    uNight: NIGHT,
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -1262,6 +1267,9 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         `#include <common>
         uniform sampler2D uFacadeMap;
         uniform sampler2D uFacadeMap2;
+        uniform sampler2D uGlowMap;
+        uniform sampler2D uGlowMap2;
+        uniform float uNight;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         varying vec2 vFacade;
@@ -1276,6 +1284,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        vec3 facadeGlow = vec3(0.0);
         int facadeKind = int(vFacade.x + 0.5);
         if (facadeKind > 0) {
           vec4 L = uFacadeLayout[facadeKind];
@@ -1308,6 +1317,16 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
             || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone}
             || facadeKind == ${Facade.MetalRoof};
+          // At night (art-style「昼夜」): the shopfronts' ground floor lit right across; about six windows in
+          // ten lit, one storey of one bay at a time; an empty old house dark.
+          if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
+            vec3 lightTex = page2 ? textureGrad(uGlowMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
+              : textureGrad(uGlowMap, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
+            bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
+              || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng});
+            float lit = shopFloor ? 1.0 : step(facadeHash(vec3(bay, storey, fseed + 57.0)), 0.6);
+            facadeGlow = lightTex * lit;
+          }
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;
@@ -1366,7 +1385,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             }
           }
         }`,
-      );
+      )
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += facadeGlow * uNight;');
   };
 }
 

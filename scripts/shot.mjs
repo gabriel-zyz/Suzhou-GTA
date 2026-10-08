@@ -5,7 +5,8 @@
 //   node scripts/shot.mjs <name> <x,y,h> <tx,ty,th> [<name> <x,y,h> <tx,ty,th> ...]
 //     -> data/cache/shots/<name>.png. Map metres: x east, y north, h up; the camera at (x,y,h)
 //     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800;
-//     EVAL: a JS expression to evaluate in the game once it is up, its value printed (window.__game is the game).
+//     EVAL: a JS expression to evaluate in the game once it is up, its value printed (window.__game is the game);
+//     QUERY: more URL parameters for the game, e.g. QUERY=night=1 (ISSUES B55).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ try {
   const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `${base}?force` });
+  await send('Page.navigate', { url: `${base}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}` });
   for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
   // The camera stays where it is put: the view's own update is switched off.
   await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = ${FOV}; g.camera.updateProjectionMatrix(); document.querySelectorAll('body > div').forEach((d) => { if (!d.querySelector('canvas')) d.style.display = 'none'; }); })()`);

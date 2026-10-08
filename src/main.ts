@@ -38,6 +38,7 @@ import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
+import { setNight } from './world/night';
 import { Fleet, type Vehicle } from './vehicles/fleet';
 import { Driver } from './vehicles/drive';
 import { BIKE, VehicleType } from './vehicles/models';
@@ -74,11 +75,11 @@ const VEHICLE_DETAIL_DISTANCE = 240;
 
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) } },
+    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') } },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     // Thin streaks of cloud low over the horizon, drawn from value noise on a plane over the town.
-    fragmentShader: `uniform vec3 top; uniform vec3 horizon; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 cloud; varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -89,8 +90,8 @@ function createSky(): THREE.Mesh {
         vec3 c = mix(horizon, top, pow(up, 0.55));
         vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9);
         float n = noise(p) * 0.5 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.2;
-        float cloud = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.18, 0.5, up));
-        gl_FragColor = vec4(mix(c, vec3(1.0), cloud * 0.35), 1.0);
+        float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.18, 0.5, up));
+        gl_FragColor = vec4(mix(c, cloud, streak * 0.35), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -330,7 +331,8 @@ async function main(): Promise<void> {
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
-  scene.add(new THREE.HemisphereLight('#c9d6e2', '#8a826f', 2.2));
+  const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 2.2);
+  scene.add(skyLight);
   // Late-afternoon sun from the south-west.
   const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
   const sun = new THREE.DirectionalLight('#fff0d6', 2.7);
@@ -343,6 +345,21 @@ async function main(): Promise<void> {
   sun.shadow.intensity = 0.6;
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
+  // ?night=1: the night, for checking what lights up after dark (ISSUES B55): moonlight and a little cold
+  // sky light, a deep blue sky and fog. The clock and the change of light over the day are ROADMAP phase 8.
+  if (params.get('night') === '1') {
+    setNight(1);
+    skyLight.color.set('#3a4a6a');
+    skyLight.groundColor.set('#1a1814');
+    skyLight.intensity = 0.55;
+    sun.color.set('#9ab0d8');
+    sun.intensity = 0.3;
+    (scene.fog as THREE.Fog).color.set('#141c2c');
+    const u = (sky.material as THREE.ShaderMaterial).uniforms;
+    u.top.value.set('#05080f');
+    u.horizon.value.set('#1a2236');
+    u.cloud.value.set('#2e3850');
+  }
 
   // Far enough for the skyline beyond the old town (the Industrial Park towers are 5-9 km out).
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 16000);

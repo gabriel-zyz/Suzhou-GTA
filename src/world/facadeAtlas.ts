@@ -138,6 +138,82 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
 // ---------- painting helpers ----------
 
 type Ctx = CanvasRenderingContext2D;
+
+// ---------- the night glow (art-style「昼夜、天气、季节」: 每张立面多一张发光图, ISSUES B55) ----------
+//
+// While the atlas is painted, a second, half-size canvas gets the light that shows at night: each
+// window's glass and each shop's lit inside, painted where the helpers paint them (lightUp). Everything
+// the painters draw after that (glazing bars, frames, cages, a translucent film) is drawn again on the
+// glow canvas in black at its own opacity (mirrored), so the bars stay dark against the lit glass.
+
+/** The glow canvas being painted alongside the atlas, or null. */
+let glowCtx: Ctx | null = null;
+
+const MIRRORED = new Set(['beginPath', 'moveTo', 'lineTo', 'arc', 'ellipse', 'rect', 'closePath', 'quadraticCurveTo', 'bezierCurveTo', 'save', 'restore', 'clip', 'translate', 'rotate', 'scale']);
+const MIRRORED_PROPS = new Set(['globalAlpha', 'lineCap', 'lineJoin', 'font', 'textAlign', 'textBaseline']);
+
+/** Black at the opacity of a canvas style (gradients and patterns count as opaque). */
+function blackOf(style: string | CanvasGradient | CanvasPattern): string {
+  if (typeof style !== 'string') return '#000';
+  const m = /rgba\([^)]*,\s*([\d.]+)\)/.exec(style);
+  return m ? `rgba(0,0,0,${m[1]})` : '#000';
+}
+
+/** The painter's context, every shape also drawn in black on the glow canvas. */
+function mirrored(g: Ctx, glow: Ctx): Ctx {
+  return new Proxy(g, {
+    get(t, p) {
+      const v = (t as unknown as Record<string | symbol, unknown>)[p];
+      if (typeof v !== 'function') return v;
+      const fn = v as (...a: unknown[]) => unknown;
+      const gl = glow as unknown as Record<string, (...a: unknown[]) => unknown>;
+      if (p === 'fill' || p === 'fillRect' || p === 'fillText') return (...a: unknown[]) => { glow.fillStyle = blackOf(t.fillStyle); gl[p](...a); return fn.apply(t, a); };
+      if (p === 'stroke' || p === 'strokeRect') return (...a: unknown[]) => { glow.strokeStyle = blackOf(t.strokeStyle); glow.lineWidth = t.lineWidth; gl[p](...a); return fn.apply(t, a); };
+      if (typeof p === 'string' && MIRRORED.has(p)) return (...a: unknown[]) => { gl[p](...a); return fn.apply(t, a); };
+      return fn.bind(t);
+    },
+    set(t, p, value) {
+      (t as unknown as Record<string | symbol, unknown>)[p] = value;
+      if (typeof p === 'string' && MIRRORED_PROPS.has(p)) (glow as unknown as Record<string, unknown>)[p] = value;
+      return true;
+    },
+  });
+}
+
+/**
+ * Lights a window's glass or a shop's inside on the glow canvas: a shop warm and full; a window warm
+ * (a lamp) or cool white (a tube, a screen), sometimes half behind a drawn curtain. Brighter where it
+ * already was (a shop's inside seen through its glass stays the shop's light).
+ */
+function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 'shop'): void {
+  const g = glowCtx;
+  if (!g) return;
+  g.save();
+  g.globalCompositeOperation = 'lighten';
+  const r = mulberry32(Math.round(x * 7 + y * 13));
+  if (kind === 'shop') {
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, '#fff2d0');
+    grad.addColorStop(1, '#e8b878');
+    g.fillStyle = grad;
+    g.fillRect(x, y, w, h);
+  } else {
+    const warm = r() < 0.62;
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, warm ? '#f2c47e' : '#c8d4e8');
+    grad.addColorStop(1, warm ? '#b87a3c' : '#8494ac');
+    g.fillStyle = grad;
+    g.fillRect(x, y, w, h);
+    if (r() < 0.35) {
+      // A curtain drawn across part of it, the light coming through dim and warm.
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = warm ? 'rgba(120,70,30,0.75)' : 'rgba(70,80,100,0.7)';
+      const cw = w * (0.3 + r() * 0.3);
+      g.fillRect(r() < 0.5 ? x : x + w - cw, y, cw, h);
+    }
+  }
+  g.restore();
+}
 type Rng = () => number;
 
 function mulberry32(seed: number): Rng {
@@ -260,6 +336,7 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   glass.addColorStop(1, '#262c31');
   g.fillStyle = glass;
   g.fillRect(x, y, w, h);
+  lightUp(x, y, w, h, 'window');
   g.strokeStyle = '#8c6445';
   g.lineWidth = 3.2;
   g.beginPath();
@@ -319,6 +396,7 @@ function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['
   grad.addColorStop(1, tint[2]);
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  lightUp(x, y, w, h, 'window');
   g.fillStyle = 'rgba(255,255,255,0.12)';
   g.beginPath();
   g.moveTo(x + w * 0.1, y);
@@ -336,6 +414,7 @@ function interior(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, 
   grad.addColorStop(1, warm ? '#9c6a3a' : '#9aa6aa');
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  lightUp(x, y, w, h, 'shop');
   // Shelves with goods.
   for (let sy = y + h * 0.18; sy < y + h * 0.75; sy += h * 0.17) {
     g.fillStyle = 'rgba(60,40,25,0.55)';
@@ -356,6 +435,7 @@ function eateryInterior(g: Ctx, x: number, y: number, w: number, h: number, rng:
   grad.addColorStop(1, '#8e5f33');
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  lightUp(x, y, w, h, 'shop');
   // Menu plaques (水牌) with dark lettering strokes.
   const plaques = Math.max(2, Math.floor(w / 40));
   for (let i = 0; i < plaques; i++) {
@@ -1663,15 +1743,27 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   canvas.width = TILE * COLS;
   canvas.height = TILE * rows;
   const g = canvas.getContext('2d')!, grain = grainTile();
+  // The night glow, at half the size (ISSUES B55).
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = (TILE * COLS) / 2;
+  glowCanvas.height = (TILE * rows) / 2;
+  const glow = glowCanvas.getContext('2d')!;
+  glow.fillStyle = '#000';
+  glow.fillRect(0, 0, glowCanvas.width, glowCanvas.height);
+  glow.scale(0.5, 0.5);
+  const both = mirrored(g, glow);
   for (let row = first; row < first + rows; row++) {
     for (let v = 0; v < COLS; v++) {
       const x = v * TILE, y = (row - first) * TILE;
-      g.save();
-      g.beginPath();
-      g.rect(x, y, TILE, TILE);
-      g.clip();
-      PAINTERS[row](g, x, y, v, mulberry32(row * 131 + v * 17 + 7));
-      g.restore();
+      both.save();
+      both.beginPath();
+      both.rect(x, y, TILE, TILE);
+      both.clip();
+      glowCtx = glow;
+      // (Paving and roofs never light up: painted without the glow.)
+      PAINTERS[row](PAVING_ROWS.has(row) ? g : both, x, y, v, mulberry32(row * 131 + v * 17 + 7));
+      glowCtx = null;
+      both.restore();
       g.globalCompositeOperation = 'overlay';
       g.globalAlpha = PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
       g.drawImage(grain, x, y);
@@ -1684,7 +1776,20 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   texture.anisotropy = anisotropy;
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
+  const glowTexture = releaseCanvasAfterUpload(new THREE.CanvasTexture(glowCanvas));
+  glowTexture.colorSpace = THREE.SRGBColorSpace;
+  glowTexture.generateMipmaps = true;
+  glowTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  glowPages[page] = glowTexture;
   return texture;
+}
+
+const glowPages: THREE.CanvasTexture[] = [];
+/** The night glow of an atlas page (painted with it by createFacadeAtlas): lit windows and shops on black. */
+export function facadeGlow(page = 0): THREE.CanvasTexture {
+  const t = glowPages[page];
+  if (!t) throw new Error(`facade atlas page ${page} not painted yet`);
+  return t;
 }
 
 /** Shader uniform table: per facade kind [groundHeight, upperHeight, rowGround, rowUpper]. */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SignLook, WorldData } from './types';
 import { releaseCanvasAfterUpload } from './meshBuilder';
+import { NIGHT } from './night';
 
 // Shop signboards, drawn after the 店面规范 (scripts/lib/shopfronts.mjs, docs/shopfront-standard.html):
 // each sign's look gives the board colour, the letters' colour and face, a second line in Chinese or
@@ -439,6 +440,7 @@ export class Signs {
     }
     this.cells = [...cells.values()];
     const farMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    litAtNight(farMaterial, true);
     for (const tile of tiles.values()) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(tile.pos, 3));
@@ -570,10 +572,27 @@ export class Signs {
     const material = this.nearMaterial.clone();
     material.map = texture;
     material.emissiveMap = texture;
+    litAtNight(material, false);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     this.group.add(mesh);
     c.mesh = mesh;
   }
+}
+
+/**
+ * Signboards light up after dark (art-style「昼夜」: 招牌字亮, ISSUES B55): a near board's glow (its own
+ * picture) about three times as strong; a far one, a flat colour, glows in that colour.
+ */
+function litAtNight(material: THREE.MeshStandardMaterial, far: boolean): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uNight = NIGHT;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <emissivemap_fragment>', far
+        ? '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uNight * 0.8;'
+        : '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 + uNight * 2.2;');
+  };
+  material.customProgramCacheKey = () => (far ? 'sign-far-night' : 'sign-near-night');
 }

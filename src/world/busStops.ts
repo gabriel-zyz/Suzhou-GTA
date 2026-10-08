@@ -4,6 +4,7 @@ import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 import { AD_BOXES, paintAd } from './adPaint';
 import { chainLooks } from './billboards';
+import { onNight } from './night';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
 // upturned ridge ends on dark posts, a lattice (花窗) back panel between a
@@ -304,7 +305,10 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   add(boards, new THREE.MeshStandardMaterial({ map: routeBoards.texture, roughness: 0.6, side: THREE.DoubleSide }), false);
   // Light boxes glow a little.
   const adMap = adTexture(world, anisotropy);
-  add(ads, new THREE.MeshStandardMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide }), false);
+  const adMat = new THREE.MeshStandardMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide });
+  // Lit up properly after dark (ISSUES B55).
+  onNight((n) => { adMat.emissiveIntensity = 0.35 + 0.55 * n; });
+  add(ads, adMat, false);
   add(plates, new THREE.MeshStandardMaterial({ map: atlas.texture, roughness: 0.5, side: THREE.DoubleSide }), false);
   console.info(`[busStops] ${count} shelters`);
   return group;
