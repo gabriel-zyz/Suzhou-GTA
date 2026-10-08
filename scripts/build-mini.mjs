@@ -2067,6 +2067,54 @@ for (const G of WALL_GATES) {
   log(`[mini] ${G.name}: gate on the wall at ${r1(cx)},${r1(cy)}, ${G.wall[0] + G.wall[1]} m of wall, ${cleared} buildings cleared`);
 }
 
+// 盘门 (ISSUES B56): no panorama inside the scenic area; the satellite and OSM's wall outlines, and zh.wikipedia: the
+// land gate faces east 10° south, two gates, inner and outer, with a square barbican (瓮城, 180 m round) between
+// them; the water gate south of it, two gates 24 m apart, the two in an L. In the compact map the paths through
+// the scenic area set where the walls open: the outer land gate (with the tower) on the barbican's east side where
+// the path from the square comes in, the inner one on its north side, the water gates across the canal west and
+// south of it. Pieces placed from the real gate building's spot through the warp; each a wall base (landmarkGates.ts
+// BASES) [name, dx, dy, angle] from it. The long wall east along the inner canal is left out: OSM's footpaths run
+// on its top, which the game can't walk.
+const PANMEN = [
+  ['盘门', 2.3, 3.6, Math.PI / 2],
+  ['盘门瓮城北', -11.7, 11.6, Math.PI],
+  ['盘门瓮城西', -19.7, 3.6, -Math.PI / 2],
+  ['盘门瓮城南', -11.7, -4.4, 0],
+  ['盘门水门外', -27.7, -12.4, -Math.PI / 2],
+  ['盘门水门内', -11.7, -15.4, -Math.PI / 2],
+];
+/** Each piece's half length and half depth (landmarkGates.ts BASES), for clearing the ground. */
+const PANMEN_SIZE = { 盘门: [11, 3], 盘门瓮城北: [11, 3], 盘门瓮城西: [11, 3], 盘门瓮城南: [11, 3], 盘门水门外: [8, 3], 盘门水门内: [8, 3] };
+{
+  const real = core.buildings.find((b) => core.names[b.n] === '盘门');
+  if (!real) log('[mini] 盘门: no building of that name');
+  else {
+    const [ax, ay] = warp(...ringCentre(real.p));
+    const ground = new Raster(gridBounds, 0.5);
+    for (const [name, dx, dy, ang] of PANMEN) {
+      const [hl, hw] = PANMEN_SIZE[name], x = ax + dx, y = ay + dy;
+      ground.fill([boxRing(x, y, ang, hl + 0.5, hw + 0.5)], 1, 0.5);
+      // (The street trees and lamps keep off it, as off the other gates.)
+      gateGround.fill([boxRing(x, y, ang, hl + 0.5, hw + 0.5)], 1, 0.5);
+      occ.fill([boxRing(x, y, ang, hl, hw)], 1, 0.5);
+      let n = names.indexOf(name);
+      if (n < 0) { n = names.length; names.push(name); }
+      cityGates.push(r1(x), r1(y), Math.round(ang * 1000) / 1000, n);
+    }
+    // The barbican's courtyard is bare sand in the satellite: no trees in it either.
+    gateGround.fill([boxRing(ax - 8.7, ay + 3.6, 0, 9, 7)], 1, 0.5);
+    // Nor in front of the outer gate, where the way comes in from the square.
+    gateGround.fill([boxRing(ax + 13, ay - 0.9, 0, 5, 3.5)], 1, 0.5);
+    ground.fill([boxRing(ax - 8.7, ay + 3.6, 0, 9, 7)], 1, 0.5);
+    // (Marked, and taken out once everything is numbered, as 仁恒仓街's: taking them out of the middle of the
+    // lists now would renumber the town after them and move every parked car, B52.)
+    let cleared = 0;
+    for (const b of outBuildings) if (nameOf(b.n) === '盘门' || (b.n == null && ground.hits([b.p]))) { b.gone = true; cleared++; }
+    for (const h of outHouses) if (ground.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; cleared++; }
+    log(`[mini] 盘门: barbican and water gates round ${r1(ax)},${r1(ay)}, ${cleared} buildings cleared`);
+  }
+}
+
 // 相门广场 (仁恒仓街, opened 2023-09; aerial photos at the opening, ISSUES R36): between 干将东路 and the
 // south end of 相门's wall, from 仁恒仓街's lanes to the moat, the riverside lawn is a square of light granite
 // with young trees in planters in rows. The lawn's south end, cut square to the wall where it starts, is paved.
@@ -3538,7 +3586,9 @@ log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => {
 
 const FRONT_NONE = 0;
 /** Pagoda looks (src/world/buildings.ts addPagoda): 0 plain (light walls, dark eaves), 1 red with timber galleries. */
-const PAGODA_LOOK = { PLAIN: 0, RED: 1 };
+// RED 北寺塔 (B38); RUIGUANG 瑞光塔, dark red-brown with red galleries; WHITE 方塔 (文星阁), whitewashed, narrow eaves (B56).
+const PAGODA_LOOK = { PLAIN: 0, RED: 1, RUIGUANG: 2, WHITE: 3 };
+const PAGODA_LOOKS = { 北寺塔: PAGODA_LOOK.RED, 瑞光塔: PAGODA_LOOK.RUIGUANG, 方塔: PAGODA_LOOK.WHITE };
 // Wear grade (art-style「街头和破旧」, ISSUES B44): houses whose nearest street is a lane or an old lane are the
 // old grade, their plain walls peeling down to the brick, cracked, with the grey blocks where small ads were
 // painted out. Not the renovated stone and pedestrian streets (平江路, 观前街), which are the new grade.
@@ -3568,7 +3618,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.n != null) o.n = out.n;
   if (out.g) o.g = out.g;
   // 北寺塔 is red: ochre-red walls and a red timber gallery round every storey (百度全景 2022-09, ISSUES B38).
-  if (out.pg) o.pg = nameOf(out.n) === '北寺塔' ? [...out.pg.slice(0, 4), PAGODA_LOOK.RED] : out.pg;
+  if (out.pg) o.pg = PAGODA_LOOKS[nameOf(out.n)] ? [...out.pg.slice(0, 4), PAGODA_LOOKS[nameOf(out.n)]] : out.pg;
   if (out.wt) o.wt = 1;
   // 开元寺无梁殿 (百度全景 2017-05, ISSUES B40): two storeys of bare grey brick, some 19 m to the ridge, under a
   // grey hip-and-gable roof with turned-up corners; not a yellow temple hall.

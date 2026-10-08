@@ -355,7 +355,7 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
 
 /**
  * What a chain has on its side windows (chainFaces.mjs `glass`, art-style「连锁店门面」): new-product
- * posters, a frosted band, sheets of flats for sale, lit menus high up inside, mannequins, coloured panes.
+ * posters, a frosted band, sheets of flats for sale, lit menus high up inside, mannequins, coloured panes, arched heads.
  * `spans` are the panes (local x) either side of the door, from `foot` up to `head`.
  */
 function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, head: number): void {
@@ -404,6 +404,18 @@ function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, 
       case 'stained':
         sheet(a, b, head - Math.min(0.7, head * 0.3), head - 0.03, 0.095, Tile.Stained, ext, Math.max(1, Math.round(w / 0.7)));
         break;
+      case 'arches': {
+        // 拱形窗头 (西西弗): the pane's top corners filled in the front's colour down to a round arch.
+        const r = w / 2, spring = head - r, clad = hex(s.look?.wall, 0x3a1015);
+        if (spring < foot + 0.4) break;
+        const n = 10;
+        for (let k = 0; k < n; k++) {
+          const a0 = Math.PI - (k / n) * Math.PI, a1 = Math.PI - ((k + 1) / n) * Math.PI;
+          const x0 = m + r * Math.cos(a0), x1 = m + r * Math.cos(a1), y0 = spring + r * Math.sin(a0), y1 = spring + r * Math.sin(a1);
+          ext.quad([x0, y0, 0.085], [x1, y1, 0.085], [x1, head, 0.085], [x0, head, 0.085], [0, 0, -1], clad);
+        }
+        break;
+      }
     }
   }
 }

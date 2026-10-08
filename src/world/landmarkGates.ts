@@ -32,7 +32,13 @@ export const CITY_WALL = { height: 8.2, foot: 5.4, top: 4.6, merlon: 1.0, parape
  * A gate's base (墩台): half length along the wall, half depth across it, height; its gateways, each
  * [u along the base, half width, springing height]; how high the granite courses at its foot go (0: none).
  */
-interface GateBase { half: number; W: number; H: number; doors: [number, number, number][]; plinth: number; tower?: false }
+interface GateBase {
+  half: number; W: number; H: number; doors: [number, number, number][]; plinth: number; tower?: false;
+  /** Where the faces start (default just under the ground): below the water for a wall standing in a canal (盘门). */
+  bottom?: number;
+  /** No name plaque (the pieces of 盘门's barbican and water gates other than the gate itself). */
+  plaque?: false;
+}
 /** 相门: on the wall, standing out 3 m from it each side, one gateway for people. */
 const XIANG_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 3, H: CITY_WALL.height, doors: [[0, 2.6, 4.4]], plinth: 0 };
 /**
@@ -47,7 +53,21 @@ const JIN_BASE: GateBase = { half: 13, W: 5, H: 9.5, doors: [[-7.6, 1.5, 2.6], [
 const PING_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 1.5, H: CITY_WALL.height + 0.8, doors: [[-6.8, 1.9, 2.6], [0, 2.6, 3.4], [6.8, 1.9, 2.6]], plinth: 0 };
 /** 胥门 (Ming, 百度全景 2017-05): one arch through the old wall, no tower. */
 const XU_BASE: GateBase = { half: 7, W: CITY_WALL.foot + 0.6, H: CITY_WALL.height, doors: [[0, 2.2, 3.2]], plinth: 0, tower: false };
-const BASES: Record<string, GateBase> = { 阊门: CHANG_BASE, 金门: JIN_BASE, 平门: PING_BASE, 胥门: XU_BASE };
+/**
+ * 盘门 (ISSUES B56; satellite, OSM and zh.wikipedia, no panorama inside the scenic area): a square barbican, its
+ * outer land gate on the east side under the tower, the inner one on the north side; two water gates 16 m apart
+ * across the canal, low arches springing just above the ground, the walls down into the water.
+ */
+const PAN_PIECE = { half: 11, W: 3, H: CITY_WALL.height, plinth: 0, bottom: -1.6, tower: false, plaque: false } as const;
+const PAN_BASES: Record<string, GateBase> = {
+  盘门: { half: 11, W: 6.5, H: CITY_WALL.height, doors: [[-4.5, 2.6, 4.4]], plinth: 0, bottom: -1.6 },
+  盘门瓮城北: { ...PAN_PIECE, doors: [[-5.8, 2.2, 3.2]] },
+  盘门瓮城西: { ...PAN_PIECE, doors: [] },
+  盘门瓮城南: { ...PAN_PIECE, doors: [] },
+  盘门水门外: { ...PAN_PIECE, half: 8, doors: [[-3, 3.0, 0.4]] },
+  盘门水门内: { ...PAN_PIECE, half: 8, doors: [[-4, 3.0, 0.4]] },
+};
+const BASES: Record<string, GateBase> = { 阊门: CHANG_BASE, 金门: JIN_BASE, 平门: PING_BASE, 胥门: XU_BASE, ...PAN_BASES };
 const baseOf = (name: string): GateBase => BASES[name] ?? XIANG_BASE;
 /** The tower: half length and depth of the lower storey, its height; the upper storey's. */
 const TOWER = { hl: 9, hw: 5.3, low: 4.3, upHl: 7.4, upHw: 3.9, up: 3.3, plinth: 0.45 };
@@ -200,6 +220,7 @@ function archOf([u, half, spring]: [number, number, number]): [number, number][]
 function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void {
   const { foot, inner } = CITY_WALL;
   const { half, W, H, doors, plinth: courses } = base;
+  const bot = base.bottom ?? -0.1;
   const arcs = doors.map(archOf);
   // The solid stretches of each face between the gateways.
   const solid: [number, number][] = [];
@@ -210,7 +231,7 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void 
     const w = sg * W, n = dir(f, 0, sg);
     const s = (a0: number, a1: number, v0: number, v1: number) => surf(Facade.Stone, sg * a0, sg * a1, v0, v1, seed);
     // The face either side of the gateways, and over each round its arch.
-    for (const [u0, u1] of solid) b.quad(P(f, u0, w, -0.1), P(f, u1, w, -0.1), P(f, u1, w, H), P(f, u0, w, H), BRICK, n, s(u0, u1, -0.1, H));
+    for (const [u0, u1] of solid) b.quad(P(f, u0, w, bot), P(f, u1, w, bot), P(f, u1, w, H), P(f, u0, w, H), BRICK, n, s(u0, u1, bot, H));
     for (const [i, arc] of arcs.entries()) {
       for (let k = 0; k + 1 < arc.length; k++) {
         const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
@@ -226,15 +247,15 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void 
     // The granite courses at the foot, a little proud of the brick.
     if (courses > 0) {
       const wc = w + sg * 0.04;
-      for (const [u0, u1] of solid) b.quad(P(f, u0, wc, -0.1), P(f, u1, wc, -0.1), P(f, u1, wc, courses), P(f, u0, wc, courses), ASHLAR, n, surf(Facade.Stone, sg * u0, sg * u1, -0.1, courses, seed + 9));
-      b.quad(P(f, sg * half, -W, -0.1), P(f, sg * half, W, -0.1), P(f, sg * half, W, courses), P(f, sg * half, -W, courses), ASHLAR, dir(f, sg, 0), surf(Facade.Stone, -W, W, -0.1, courses, seed + 9));
+      for (const [u0, u1] of solid) b.quad(P(f, u0, wc, bot), P(f, u1, wc, bot), P(f, u1, wc, courses), P(f, u0, wc, courses), ASHLAR, n, surf(Facade.Stone, sg * u0, sg * u1, bot, courses, seed + 9));
+      b.quad(P(f, sg * half, -W, bot), P(f, sg * half, W, bot), P(f, sg * half, W, courses), P(f, sg * half, -W, courses), ASHLAR, dir(f, sg, 0), surf(Facade.Stone, -W, W, bot, courses, seed + 9));
     }
     // Ends of the base, past the wall's own faces.
-    b.quad(P(f, sg * half, -W, -0.1), P(f, sg * half, W, -0.1), P(f, sg * half, W, H), P(f, sg * half, -W, H), BRICK, dir(f, sg, 0), surf(Facade.Stone, -W, W, -0.1, H, seed));
+    b.quad(P(f, sg * half, -W, bot), P(f, sg * half, W, bot), P(f, sg * half, W, H), P(f, sg * half, -W, H), BRICK, dir(f, sg, 0), surf(Facade.Stone, -W, W, bot, H, seed));
   }
   // Each gateway's jambs and its vault.
   for (const [i, [u, dh, spring]] of doors.entries()) {
-    for (const sg of [-1, 1]) b.quad(P(f, u + sg * dh, -W, -0.1), P(f, u + sg * dh, W, -0.1), P(f, u + sg * dh, W, spring), P(f, u + sg * dh, -W, spring), courses > 0 ? ASHLAR : BRICK, dir(f, -sg, 0), surf(Facade.Stone, -W, W, -0.1, spring, seed));
+    for (const sg of [-1, 1]) b.quad(P(f, u + sg * dh, -W, bot), P(f, u + sg * dh, W, bot), P(f, u + sg * dh, W, spring), P(f, u + sg * dh, -W, spring), courses > 0 ? ASHLAR : BRICK, dir(f, -sg, 0), surf(Facade.Stone, -W, W, bot, spring, seed));
     const arc = arcs[i];
     for (let k = 0; k + 1 < arc.length; k++) {
       const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
@@ -503,7 +524,7 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
 
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
 /** The names as the gates carry them: the university's in its traditional characters. */
-const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 阊门: '閶門', 玄妙观: '玄妙觀', 金门: '金門', 平门: '平門', 胥门: '胥門' };
+const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 阊门: '閶門', 玄妙观: '玄妙觀', 金门: '金門', 平门: '平門', 胥门: '胥門', 盘门: '盤門' };
 
 /** The gold name on 苏州大学's granite wall and the plaque under 相门's eaves. */
 export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Group {
@@ -529,7 +550,7 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
     });
   }
   for (const t of towersOf(world)) {
-    if (t.base.tower === false) continue;
+    if (t.base.tower === false || t.base.plaque === false) continue;
     const name = CARVED[t.name] ?? t.name;
     const v = t.base.H + TOWER.plinth + TOWER.low + 0.75;
     // Outside, facing the moat, and inside, facing the town.
@@ -554,7 +575,7 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
   // 阊门's stone plaque over the middle gateway, both faces: dark characters cut in grey stone.
   // (金门 and 胥门, with no tower, carry theirs the same way.)
   for (const t of towersOf(world)) {
-    if (t.base.plinth === 0 && t.base.tower !== false) continue;
+    if ((t.base.plinth === 0 && t.base.tower !== false) || t.base.plaque === false) continue;
     const name = CARVED[t.name] ?? t.name;
     const mid = t.base.doors.reduce((a, d) => (d[1] > a[1] ? d : a));
     for (const sg of [-1, 1]) {

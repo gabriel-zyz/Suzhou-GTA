@@ -32,6 +32,13 @@ const COLOR = {
   pagodaRedBody: new THREE.Color('#9a5a3e'),
   pagodaRail: new THREE.Color('#8e3a2a'),
   pagodaBand: new THREE.Color('#e6e0d4'),
+  /** 瑞光塔 (百度全景 西二路 2022-01): dark red-brown storeys and galleries, wide grey eaves (B56). */
+  ruiguangBody: new THREE.Color('#6e3a2c'),
+  ruiguangRail: new THREE.Color('#7a3024'),
+  ruiguangFloor: new THREE.Color('#4e2a20'),
+  /** 方塔 (文星阁, 百度全景 苏大校园 2017-05): whitewashed, small arched windows, thin bands at the storeys (B56). */
+  whitePagoda: new THREE.Color('#ebe8e1'),
+  whitePagodaEave: new THREE.Color('#8e8a84'),
   spire: new THREE.Color('#5c4b30'),
   plinth: new THREE.Color('#8e8a80'),
   museumWall: new THREE.Color('#f3f2ee'),
@@ -498,7 +505,9 @@ function addOctFrustum(builder: MeshBuilder, cx: number, cy: number, r0: number,
 /** Tiered octagonal pagoda (北寺塔, 瑞光塔, 双塔...). */
 function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, height: number): void {
   const [cx, cy, footprintR, tiers, look = 0] = pg;
-  const red = look === 1;
+  // look: 0 plain, 1 北寺塔, 2 瑞光塔, 3 方塔 (scripts/build-mini.mjs PAGODA_LOOK).
+  const red = look === 1 || look === 2, ruiguang = look === 2, white = look === 3;
+  const body = ruiguang ? COLOR.ruiguangBody : red ? COLOR.pagodaRedBody : white ? COLOR.whitePagoda : COLOR.pagodaBody;
   const r = THREE.MathUtils.clamp(footprintR * 0.6, 1.6, 8);
   const plinth = Math.min(1.2, height * 0.08);
   addOctFrustum(builder, cx, cy, r * 1.3, 0, r * 1.3, plinth, COLOR.pagodaBase, true);
@@ -508,18 +517,19 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
     const ri = r * (1 - (0.38 * i) / tiers);
     const y0 = plinth + i * tierH;
     const eaveY = y0 + tierH * 0.74;
-    addOctFrustum(builder, cx, cy, ri, y0, ri, eaveY, red ? COLOR.pagodaRedBody : COLOR.pagodaBody, false);
-    // Flared eave: wide at the bottom, sloping back to the next storey.
-    const eaveOut = ri + Math.max(0.5, r * 0.3);
+    addOctFrustum(builder, cx, cy, ri, y0, ri, eaveY, body, false);
+    // Flared eave: wide at the bottom, sloping back to the next storey (瑞光塔's wider, 方塔's narrow).
+    const eaveOut = ri + Math.max(0.5, r * (ruiguang ? 0.4 : white ? 0.14 : 0.3));
     if (red && i > 0) {
-      // The timber gallery standing out on the eave below: a white floor edge, then a red railing.
-      const gr = ri + Math.max(0.4, r * 0.22), floor = y0 + 0.05;
-      addOctFrustum(builder, cx, cy, gr, floor - 0.35, gr, floor, COLOR.pagodaBand, false);
-      addOctFrustum(builder, cx, cy, ri, floor, gr, floor, COLOR.pagodaBand, false);
-      addOctFrustum(builder, cx, cy, gr, floor, gr, floor + 1.1, COLOR.pagodaRail, false);
+      // The timber gallery standing out on the eave below: a floor edge (white on 北寺塔, dark timber on 瑞光塔), then a red railing.
+      const gr = ri + Math.max(0.4, r * 0.22), floor = y0 + 0.05, edge = ruiguang ? COLOR.ruiguangFloor : COLOR.pagodaBand;
+      addOctFrustum(builder, cx, cy, gr, floor - 0.35, gr, floor, edge, false);
+      addOctFrustum(builder, cx, cy, ri, floor, gr, floor, edge, false);
+      addOctFrustum(builder, cx, cy, gr, floor, gr, floor + 1.1, ruiguang ? COLOR.ruiguangRail : COLOR.pagodaRail, false);
     }
-    addOctFrustum(builder, cx, cy, ri, eaveY, eaveOut, eaveY, COLOR.pagodaEave, false);
-    addOctFrustum(builder, cx, cy, eaveOut, eaveY, ri * 0.86, y0 + tierH, COLOR.pagodaEave, i === tiers - 1);
+    const eave = white ? COLOR.whitePagodaEave : COLOR.pagodaEave;
+    addOctFrustum(builder, cx, cy, ri, eaveY, eaveOut, eaveY, eave, false);
+    addOctFrustum(builder, cx, cy, eaveOut, eaveY, ri * 0.86, y0 + tierH, eave, i === tiers - 1);
   }
   const top = plinth + bodyHeight;
   addOctFrustum(builder, cx, cy, r * 0.3, top, 0.05, height, COLOR.spire, false);

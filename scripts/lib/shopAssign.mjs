@@ -132,6 +132,16 @@ const FORM_DOORS = {
   glass: ['glass', 'fold'], box: ['glass'], bank: ['glass'], hotel: ['glass'], shop: ['glass', 'fold'],
   kiosk: ['window', 'open'], open: ['open', 'shutter'], trad: ['lattice', 'fold', 'open'], wall: ['wall'],
 };
+/**
+ * The room a chain really has, where its trade's room (the game's ShopKind) is a different one (chainFaces.mjs
+ * `room`, ISSUES B56): takeaway coffee counters, 必胜客's sit-down room, the steamed-bun counters, dessert
+ * cafés, sports shops' clothes rails. By `${kind}>${room}`.
+ */
+const ROOM_KINDS = {
+  'bakery>cafe': 'cafe', 'bakery>shelves': 'snacks', 'bbq>fast': 'fastfood', 'cafe>tea': 'teadrink',
+  'fastfood>diner': 'restaurant', 'noodle>bakery': 'deli', 'noodle>fast': 'fastfood', 'restaurant>fast': 'fastfood',
+  'teadrink>cafe': 'cafe', 'shoes>clothes': 'clothing',
+};
 /** chainFaces.mjs's things outside, as the game's props (shopfronts.ts). */
 const FACE_PROPS = { aframe: 'menu', seats: 'tables', banner: 'flag', lanterns: 'lanterns', plants: 'plants', crates: 'crates', stools: 'stools', bikes: 'bikes', cross: 'cross', grill: 'grill', steamer: 'steamer', pole: 'pole', neon: 'neon', atm: 'atm', screens: 'screens', carts: 'carts', queue: 'queue', statue: 'statue' };
 
@@ -145,6 +155,9 @@ function chainFace(look, d) {
   const f = faceOf(d);
   look.wall = CLAD[f.clad] ?? f.clad;
   look.frame = f.mull;
+  look.kind = ROOM_KINDS[`${d.kind}>${f.room}`] ?? look.kind;
+  // A glass box (苹果, %Arabica) has no signboard, only its mark on the wall over the glass.
+  if (f.form === 'box' && look.logo) { look.lay = 'logo'; look.bg = 'none'; }
   const doors = FORM_DOORS[f.form];
   if (doors && !doors.includes(look.door)) look.door = doors[0];
   const props = new Set(look.props ?? []);
