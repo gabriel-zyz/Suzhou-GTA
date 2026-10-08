@@ -872,8 +872,26 @@ function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, u
   for (const t of [a, b]) builder.tri(P(t, 0, y), P(t, depth, y - drop), P(t, 0, y - 0.2), COLOR.fascia, v3(t === a ? -ux : ux, t === a ? -uy : uy));
 }
 
+/**
+ * Where a walk-up's shop signboards hang on an edge, as streetscape.mjs puts them: [t0, t1, bottom, top]
+ * along the wall. Over the door, or up on the floor of a shop up the stairs. A balcony may not stand out
+ * over one: seen from the street, from above, its slab and parapet hide the board (ISSUES B47).
+ */
+type SignBand = [number, number, number, number];
+function signBands(list: Shop[] | undefined, ax: number, ay: number, ux: number, uy: number, h: number): SignBand[] {
+  const out: SignBand[] = [];
+  for (const s of list ?? []) {
+    const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
+    const [bottom, top] = s.look?.door === 'stairs' ? (h >= 9.6 ? [6.75, 7.75] : h >= 6.6 ? [3.55, 4.35] : [2.38, 3.2]) : [2.38, 3.2];
+    out.push([tc - s.half - 0.4, tc + s.half + 0.4, bottom, top]);
+  }
+  return out;
+}
+/** Whether a balcony from t=a to b along the wall, floor at z, would hide a signboard: on it, or just over it. */
+const hidesSign = (bands: SignBand[], a: number, b: number, z: number) => bands.some(([t0, t1, bottom, top]) => a < t1 && b > t0 && z < top + 0.8 && z + 1.1 > bottom);
+
 /** A run of balconies (阳台) on the upper floors of a walk-up's street side: slab, and a solid parapet or a railing. */
-function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, ground: number, upper: number, index: number): void {
+function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, ground: number, upper: number, index: number, bands: SignBand[]): void {
   const floors = Math.floor((h - ground) / upper);
   if (floors < 1 || len < 6) return;
   const share = 0.35 + rand(index, 31) * 0.4;
@@ -885,6 +903,7 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
     const z = ground + f * upper;
     if (z + 1.2 > h) break;
     const a = t0, b = t0 + w;
+    if (hidesSign(bands, a, b, z)) continue;
     builder.quad(P(a, 0, z + 0.14), P(b, 0, z + 0.14), P(b, depth, z + 0.14), P(a, depth, z + 0.14), COLOR.slab, UP);
     builder.quad(P(a, 0, z), P(b, 0, z), P(b, depth, z), P(a, depth, z), COLOR.slab, UP.clone().negate());
     const top = z + 1.05;
@@ -900,7 +919,7 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
  * floor a box standing out 1.1 m, its lower half a white parapet striped grey, its upper half aluminium
  * glazing (some of it blue); the ground floor stays clear for the shops or the garages.
  */
-function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, index: number): void {
+function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, index: number, bands: SignBand[]): void {
   const { bay, ground, upper } = FACADE_LAYOUT[Facade.Xincun];
   const bays = Math.floor(len / bay);
   if (bays < 2) return;
@@ -911,7 +930,7 @@ function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: 
     if (k % 3 === 2 || rand(index, 90 + k) < 0.12) continue;
     const a = t0 + k * bay + 0.25, b = t0 + (k + 1) * bay - 0.25;
     for (let z = ground; z + upper <= h - 0.2; z += upper) {
-      if (rand(index, 200 + k * 7 + Math.round(z)) < 0.15) continue;
+      if (rand(index, 200 + k * 7 + Math.round(z)) < 0.15 || hidesSign(bands, a, b, z)) continue;
       const mid = z + 1.0, top = z + upper - 0.35;
       const glass = rand(index, 300 + k * 7 + Math.round(z)) < 0.35 ? COLOR.balconyBlue : COLOR.balconyGlass;
       // Floor and roof of the box.
@@ -1061,9 +1080,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
       }
     }
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
-    if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i);
+    const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
+    if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
     if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
-      addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i);
+      addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the upper floors of old and newer houses alike.
     if ((traditional || modern) && b.h >= 5.5 && len > 3 && rand(index, 40 + i) < (front !== Front.None ? 0.35 : 0.15)) {
