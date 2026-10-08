@@ -2984,6 +2984,96 @@ const ccw = (p) => {
   for (let i = 0, j = n - 1; i < n; j = i++) s += (p[2 * j] - p[2 * i]) * (p[2 * j + 1] + p[2 * i + 1]);
   return s > 0 ? p : unflat(p).reverse().flat();
 };
+// ---------- 仁恒仓街 ----------
+// The shopping quarter built 2019-23 on the 狮子口 prison site between 仓街, 干将东路 and the moat (ISSUES B52). OSM
+// still has the prison-era blocks in its south half and only some of the new ones; the infill filled the rest with
+// small houses. As the satellite (Esri, traced on a 10 m grid) and the opening photos have it: two-storey blocks laid
+// square to its lanes (狮子口, 戴家弄, 三官弄, 塔巷, turned some 11° from east), 30-60 m long, a 6 m passage between
+// two rows; a courtyard ringed by four wings between 戴家弄 and 三官弄 (叠翠庭院); in the south-west corner on 仓街
+// a square with a grove and 狮子口遗址馆's curving glass-brick pavilion. The houses along 仓街 itself stay.
+// Blocks in a local frame of real metres: u along the lanes from (1300, 75), v across; each band's v limits follow
+// its lanes where the block stands.
+let renhengSquare = null, renhengGrove = null;
+const RENHENG = {
+  origin: [1300, 75], ang: (11 * Math.PI) / 180, h: 10, margin: 6, passage: 6,
+  // [south lane, north lane, rows: [[u0, u1], ...] for one row, or { south: [...], north: [...] } for two]
+  bands: [
+    ['狮子口', '戴家弄', { south: [[74, 104], [108, 166], [170, 196]], north: [[74, 104], [132, 160], [164, 196]] }],
+    ['戴家弄', '三官弄', { whole: [[40, 66]], south: [[70, 116]], north: [[70, 116]], court: [121, 196] }],
+    ['三官弄', '塔巷', { south: [[40, 66], [70, 100], [104, 140], [144, 192]], north: [[40, 66], [70, 100], [104, 140], [144, 192]] }],
+    ['塔巷', null, { whole: [[40, 70], [74, 110], [114, 150], [154, 185]] }],
+  ],
+  // The footway along the north side (unnamed in OSM); 狮子口遗址馆 (u, v, radii); the square. West of u 34 the
+  // houses along 仓街 and the lane behind them stay (the satellite: a row of old roofs, then a passage).
+  northRoad: [[1275, 395], [1423, 427]], museum: [57, 21, 12, 11], square: [18, 72, -12, 62], clear: { u0: 34, u1: 200, v0: -15 },
+};
+{
+  const R = RENHENG, c = Math.cos(R.ang), sn = Math.sin(R.ang), [ox, oy] = R.origin;
+  const toWorld = (u, v) => [ox + u * c - v * sn, oy + u * sn + v * c];
+  const toLocal = (x, y) => [(x - ox) * c + (y - oy) * sn, -(x - ox) * sn + (y - oy) * c];
+  // A lane's v where it passes u (its real polyline, in the local frame).
+  const laneV = (name, u) => {
+    const pts = (name ? core.roads.filter((r) => core.names[r.n] === name).flatMap((r) => unflat(r.p)) : R.northRoad).map(([x, y]) => toLocal(x, y)).sort((a, b) => a[0] - b[0]);
+    if (u <= pts[0][0]) return pts[0][1];
+    for (let i = 0; i + 1 < pts.length; i++) if (u <= pts[i + 1][0]) return pts[i][1] + ((pts[i + 1][1] - pts[i][1]) * (u - pts[i][0])) / (pts[i + 1][0] - pts[i][0] || 1);
+    return pts[pts.length - 1][1];
+  };
+  const quad = (u0, u1, v0s, v0e, v1s, v1e) => [toWorld(u0, v0s), toWorld(u1, v0e), toWorld(u1, v1e), toWorld(u0, v1s)];
+  const blocks = [];
+  for (const [south, north, rows] of R.bands) {
+    // v limits of the band at u: inside the lanes by the margin; the two rows split by the passage.
+    const lo = (u) => laneV(south, u) + R.margin, hi = (u) => laneV(north, u) - R.margin;
+    const mid = (u) => (lo(u) + hi(u)) / 2;
+    for (const [u0, u1] of rows.whole ?? []) blocks.push(quad(u0, u1, lo(u0), lo(u1), hi(u0), hi(u1)));
+    for (const [u0, u1] of rows.south ?? []) blocks.push(quad(u0, u1, lo(u0), lo(u1), mid(u0) - R.passage / 2, mid(u1) - R.passage / 2));
+    for (const [u0, u1] of rows.north ?? []) blocks.push(quad(u0, u1, mid(u0) + R.passage / 2, mid(u1) + R.passage / 2, hi(u0), hi(u1)));
+    if (rows.court) {
+      // Four wings 12 m deep round an open court.
+      const [u0, u1] = rows.court, d = 12;
+      blocks.push(quad(u0, u1, lo(u0), lo(u1), lo(u0) + d, lo(u1) + d));
+      blocks.push(quad(u0, u1, hi(u0) - d, hi(u1) - d, hi(u0), hi(u1)));
+      blocks.push(quad(u0, u0 + d, lo(u0) + d + 0.5, lo(u0 + d) + d + 0.5, hi(u0) - d - 0.5, hi(u0 + d) - d - 0.5));
+      blocks.push(quad(u1 - d, u1, lo(u1 - d) + d + 0.5, lo(u1) + d + 0.5, hi(u1 - d) - d - 0.5, hi(u1) - d - 0.5));
+    }
+  }
+  // Clear the site: everything whose centre is inside it (from 26 m east of 仓街's line, the square's corner from 18 m),
+  // the site drawn round in real metres and warped.
+  const { u0: cu0, u1: cu1, v0: cv0 } = R.clear, [sq0, , , sq3] = R.square;
+  const outline = [[sq0, cv0], [cu1, cv0], [cu1, laneV(null, cu1)], [cu0, laneV(null, cu0)], [cu0, sq3], [sq0, sq3]].map(([u, v]) => toWorld(u, v));
+  const site = unflat(warpFlat(outline.flat(), true, 3));
+  const inSite = ([x, y]) => pointInRing([x, y], site);
+  // (Marked, not taken out yet: the streetscape seeds each building's shops by its place in the list, so the rest of
+  // the town keeps its shops and parked cars only if every other building keeps its place. Taken out once numbered.)
+  let cleared = 0;
+  for (const b of outBuildings) {
+    if (b.n != null || b === station) continue;
+    if (inSite(ringCentre(b.p))) { b.gone = true; cleared++; }
+  }
+  for (const h of outHouses) if (inSite([h[0], h[1]])) { h.gone = true; cleared++; }
+  // The new blocks, warped; a block reaching onto a lane after the warp is trimmed back a metre at a time.
+  let placed = 0, trimmed = 0, dropped = 0;
+  for (const q of blocks) {
+    let ring = q, ok = false;
+    for (let k = 0; k < 6 && !ok; k++) {
+      const p = warpFlat(ring.flat(), true, 4);
+      if (intrusion(p).d <= STREET_TOL) { outBuildings.push({ p, h: R.h, s: STYLE.COMMERCIAL, rh: 1 }); ok = true; if (k) trimmed++; break; }
+      // Shrink 1 m towards the centre all round.
+      const cx = ring.reduce((a, p2) => a + p2[0], 0) / 4, cy = ring.reduce((a, p2) => a + p2[1], 0) / 4;
+      ring = ring.map(([x, y]) => { const L = Math.hypot(x - cx, y - cy); return [x - ((x - cx) / L) * 1.4, y - ((y - cy) / L) * 1.4]; });
+    }
+    if (ok) placed++; else dropped++;
+  }
+  // 狮子口遗址馆: an oval pavilion of glass brick, 8 m.
+  const [mu, mv, ra, rb] = R.museum, oval = [];
+  for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; oval.push(toWorld(mu + Math.cos(a) * ra, mv + Math.sin(a) * rb)); }
+  outBuildings.push({ p: warpFlat(oval.flat(), true, 4), h: 8, s: STYLE.COMMERCIAL, rh: 2, ns: 1 });
+  // The square on 仓街: paved, a grove in it (planted after the streetscape).
+  const [su0, su1, sv0, sv1] = R.square;
+  renhengSquare = warpFlat([toWorld(su0, sv0), toWorld(su1, sv0), toWorld(su1, sv1), toWorld(su0, sv1)].flat(), true, 4);
+  plazas.push({ p: renhengSquare, pv: 1 });
+  renhengGrove = { at: warp(...toWorld(42, 32)), r: 13 };
+  log(`[mini] 仁恒仓街: ${cleared} old buildings and houses cleared, ${placed} blocks (${trimmed} trimmed off the lanes, ${dropped} dropped), 狮子口遗址馆, a square`);
+}
 // Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
 // there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
 {
@@ -3002,10 +3092,12 @@ const ccw = (p) => {
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
   return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b };
-});
+}).filter((sb) => !sb.out.gone);
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
-  id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw],
-}));
+  id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone,
+})).filter((sh) => !sh.gone);
+// (仁恒仓街's cleared buildings and houses go now they're numbered.)
+for (const list of [outBuildings, outHouses]) for (let i = list.length - 1; i >= 0; i--) if (list[i].gone) list.splice(i, 1);
 // The real shops (OSM), moved to where their walls went, keep their places as in the full-size
 // map; the other shops are drawn again here from each area's mix (lib/shopAssign.mjs). Places
 // given by longitude and latitude go through the full-size map's projection (build-world.mjs).
@@ -3167,6 +3259,23 @@ let lanterns = [];
       n++;
     }
     log(`[mini] 相门广场: ${n} trees in planters`);
+  }
+  // 仁恒仓街's square: its grove of camphors, close set (the satellite); nothing else of the streetscape's on it.
+  if (renhengSquare) {
+    const sq = unflat(renhengSquare), inSq = (x, y) => pointInRing([x, y], sq);
+    street.trees = street.trees.filter((_, i, arr) => !inSq(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
+    street.lamps = street.lamps.filter((_, i, arr) => !inSq(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
+    street.vehicles = street.vehicles.filter((_, i, arr) => !inSq(arr[i - (i % 5)], arr[i - (i % 5) + 1]));
+    const { at: [gx, gy], r } = renhengGrove;
+    let n = 0;
+    for (let dx = -r; dx <= r; dx += 4) for (let dy = -r; dy <= r; dy += 4) {
+      const j = hash01(Math.round((gx + dx) * 7) * 131 + Math.round((gy + dy) * 7));
+      const x = gx + dx + (j - 0.5) * 1.6, y = gy + dy + (hash01(j * 1e6) - 0.5) * 1.6;
+      if (Math.hypot(x - gx, y - gy) > r || !inSq(x, y) || traffic.get(x, y)) continue;
+      street.trees.push(r1(x), r1(y), Math.round((0.75 + j * 0.25) * 100) / 100, TREE.CAMPHOR);
+      n++;
+    }
+    log(`[mini] 仁恒仓街 square: ${n} trees in the grove`);
   }
   // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.
   const offGates = (arr, stride) => arr.filter((_, i) => !gateGround.get(arr[i - (i % stride)], arr[i - (i % stride) + 1]));
@@ -3466,6 +3575,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (nameOf(out.n) === '开元寺无梁殿') { o.bk = 1; o.h = 12; if (o.g) o.g = [...o.g.slice(0, 5), 3]; }
   if (out.tm) o.tm = 1;
   if (out.op) o.op = 1;
+  if (out.rh) o.rh = out.rh;
   if ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });

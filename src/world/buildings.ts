@@ -999,6 +999,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   }
   // (8192 marks the old wear grade for the facade shader, B44: OLD_WEAR.)
   const seed = (index % 4093) + (b.od ? OLD_WEAR : 0);
+  if (b.rh) {
+    addRenheng(builder, detail, b, seed, shopsOn);
+    return;
+  }
   // Pavilions (水榭) standing in a pond sit on a stone plinth down to below the water line.
   if (base < 0) addRing(builder, b.p, base, 0, COLOR.plinth, () => Facade.None, seed);
   const fronts = new Map<number, number>();
@@ -1134,6 +1138,50 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index);
 }
 
+const RENHENG = {
+  soffit: new THREE.Color('#e9e8e3'),
+  edge: new THREE.Color('#dcdbd6'),
+  roof: new THREE.Color('#ffffff'),
+  museumTop: new THREE.Color('#bfc3c2'),
+};
+/**
+ * 仁恒仓街 (2023, ISSUES B52), as the opening photos and the satellite have it: two-storey blocks, glass shopfronts
+ * below and white ceramic louvres woven in diamonds above (Facade.Renheng), under low hipped roofs of dark standing-seam
+ * metal that overhang 1.4 m on white soffits, a thin white fascia round the eaves. `rh` 2 is 狮子口遗址馆: curving
+ * walls of white glass brick under a flat roof.
+ */
+function addRenheng(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number, shopsOn?: (edge: number) => Shop[] | undefined): void {
+  if (b.rh === 2) {
+    addRing(builder, b.p, 0, b.h, TINT.neutral, () => Facade.GlassBrick, seed);
+    addFlatPolygon(builder, b.p, undefined, b.h, RENHENG.museumTop);
+    return;
+  }
+  addRing(builder, b.p, 0, b.h, TINT.neutral, () => Facade.Renheng, seed, shopsOn);
+  addFlatPolygon(builder, b.p, undefined, b.h - 0.02, RENHENG.soffit);
+  const o = orientedBox(b.p);
+  const c = Math.cos(o.ang), s = Math.sin(o.ang);
+  const P = (u: number, v: number, y: number) => v3(o.cx + u * c - v * s, o.cy + u * s + v * c, y);
+  const out = 1.4, L = o.hl + out, W = o.hw + out, eave = b.h + 0.15, rise = Math.min(W * 0.2, 3), ridge = eave + rise;
+  const half = Math.max(0, L - W);
+  const bay = FACADE_LAYOUT[Facade.MetalRoof].bay;
+  const roofUv = (us: number[], vs: number[]): Surface => ({ kind: Facade.MetalRoof, seed, uv: us.map((u, i) => [u / bay, vs[i] / bay]) });
+  const slant = Math.hypot(W, rise), endSlant = Math.hypot(L - half, rise);
+  const axisU = v3(c, s), axisV = v3(-s, c);
+  // Long slopes and hipped ends.
+  builder.quad(P(-L, W, eave), P(L, W, eave), P(half, 0, ridge), P(-half, 0, ridge), RENHENG.roof, axisV.clone().add(UP), roofUv([-L, L, half, -half], [0, 0, slant, slant]));
+  builder.quad(P(L, -W, eave), P(-L, -W, eave), P(-half, 0, ridge), P(half, 0, ridge), RENHENG.roof, axisV.clone().negate().add(UP), roofUv([L, -L, -half, half], [0, 0, slant, slant]));
+  builder.tri(P(L, W, eave), P(L, -W, eave), P(half, 0, ridge), RENHENG.roof, axisU.clone().add(UP), roofUv([W, -W, 0], [0, 0, endSlant]));
+  builder.tri(P(-L, -W, eave), P(-L, W, eave), P(-half, 0, ridge), RENHENG.roof, axisU.clone().negate().add(UP), roofUv([W, -W, 0], [0, 0, endSlant]));
+  // The white soffit under the overhang and a thin fascia round the eaves.
+  builder.quad(P(-L, -W, eave - 0.01), P(L, -W, eave - 0.01), P(L, W, eave - 0.01), P(-L, W, eave - 0.01), RENHENG.soffit, UP.clone().negate());
+  const corners: [number, number][] = [[-L, -W], [L, -W], [L, W], [-L, W]];
+  for (let i = 0; i < 4; i++) {
+    const [u0, v0] = corners[i], [u1, v1] = corners[(i + 1) % 4];
+    const n = v0 === v1 ? axisV.clone().multiplyScalar(Math.sign(v0)) : axisU.clone().multiplyScalar(Math.sign(u0));
+    detail.quad(P(u0, v0, eave - 0.28), P(u1, v1, eave - 0.28), P(u1, v1, eave + 0.02), P(u0, v0, eave + 0.02), RENHENG.edge, n);
+  }
+}
+
 /** Patches MeshStandardMaterial to sample the facade atlas on surfaces with a facade kind. */
 function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Texture, atlas2: THREE.Texture): void {
   const uniforms = {
@@ -1197,7 +1245,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
           // roofs and the paving that share the atlas.
           bool paving = facadeKind == ${Facade.Roof} || facadeKind == ${Facade.Stone} || facadeKind == ${Facade.Paving}
             || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
-            || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone};
+            || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone}
+            || facadeKind == ${Facade.MetalRoof};
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;

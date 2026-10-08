@@ -37,9 +37,12 @@ export const Facade = {
   WallPlain: 26, // garden, yard and temple walls: plaster over a plinth, no doors or windows (their 漏窗 are modelled)
   WallCement: 27, // bare cement render of a compound wall along the lanes (平家巷): roughcast, a joint every 3 m, a darker skirting
   TradVacant: 28, // an empty old house (空关老宅): windows and side doors bricked up, a rusty iron sheet on the door, 危房 sign
+  Renheng: 29, // 仁恒仓街 (2023): full-height glass shopfronts in dark steel below, white ceramic louvres woven in diamonds above
+  GlassBrick: 30, // 狮子口遗址馆's curving walls of white glass brick
+  MetalRoof: 31, // dark grey standing-seam metal roof (仁恒仓街)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 29;
+export const FACADE_KINDS = 32;
 
 const TILE = 256;
 const COLS = 4;
@@ -79,10 +82,14 @@ const Row = {
   VacantGround: 31,
   VacantUpper: 32,
   Cement: 33,
+  RenhengGround: 34,
+  RenhengUpper: 35,
+  GlassBrick: 36,
+  MetalRoof: 37,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 3;
+export const FACADE_ROWS2 = 7;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -123,6 +130,9 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.WallPlain]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.WallGround, rowUpper: Row.WallUpper },
   [Facade.WallCement]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Cement, rowUpper: Row.Cement },
   [Facade.TradVacant]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.VacantGround, rowUpper: Row.VacantUpper },
+  [Facade.Renheng]: { bay: 4.0, ground: 5.0, upper: 4.6, rowGround: Row.RenhengGround, rowUpper: Row.RenhengUpper },
+  [Facade.GlassBrick]: { bay: 2.4, ground: 2.4, upper: 2.4, rowGround: Row.GlassBrick, rowUpper: Row.GlassBrick },
+  [Facade.MetalRoof]: { bay: 2.4, ground: 2.4, upper: 2.4, rowGround: Row.MetalRoof, rowUpper: Row.MetalRoof },
 };
 
 // ---------- painting helpers ----------
@@ -741,6 +751,100 @@ const PAINTERS: Record<number, Painter> = {
     g.fillStyle = 'rgba(40,38,34,0.35)';
     g.fillRect(x, y + S - 31, S, 2);
     speckle(g, x, y + S - 60, S, 60, rng, 0.12, 400);
+  },
+  // 仁恒仓街 (开业实拍 2023-10, 华丽志; ISSUES B52): the shop floor all glass from the paving to the fascia, in dark
+  // steel frames, lit warm inside; the floor above clad in white ceramic louvres set in a diamond weave (苏州丝绸的
+  // 经纬织纹, as the developer has it) over pale grey, here and there a tall window or a band of timber slats.
+  [Row.RenhengGround]: (g, x, y, v, rng) => {
+    g.fillStyle = '#3b3f45';
+    g.fillRect(x, y, S, S);
+    if (v === 3) {
+      g.fillStyle = '#e8e6e0';
+      g.fillRect(x, y + 34, S, S - 34);
+      speckle(g, x, y + 34, S, S - 34, rng, 0.04);
+      for (let k = 0; k < 16; k++) { g.fillStyle = k % 2 ? '#9a7653' : '#8a6848'; g.fillRect(x + 24 + k * 13, y + 60, 9, S - 90); }
+    } else {
+      interior(g, x + 6, y + 40, S - 12, S - 46, rng, true);
+      glassPane(g, x + 6, y + 40, S - 12, S - 46, ['rgba(150,170,180,0.55)', 'rgba(70,90,100,0.45)', 'rgba(40,52,60,0.5)']);
+      g.fillStyle = '#2f3338';
+      for (const mx of v === 2 ? [6, 96, 160, S - 12] : [6, S / 2 - 3, S - 12]) g.fillRect(x + mx, y + 34, 6, S - 34);
+      if (v === 2) { g.fillRect(x + 96, y + 120, 64, 5); g.fillStyle = '#c9c4b6'; g.fillRect(x + 125, y + 160, 3, 26); }
+    }
+    // Fascia under the floor above, a little lighter, and the granite step.
+    g.fillStyle = '#4a4f55';
+    g.fillRect(x, y, S, 34);
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.fillRect(x, y + 30, S, 4);
+    g.fillStyle = '#b9b6ae';
+    g.fillRect(x, y + S - 6, S, 6);
+  },
+  [Row.RenhengUpper]: (g, x, y, v) => {
+    g.fillStyle = '#d9d8d3';
+    g.fillRect(x, y, S, S);
+    const weave = (x0: number, w: number) => {
+      // Diamonds 32 px across: white louvres catching the light on their upper edges, grey shadow under.
+      g.save();
+      g.beginPath();
+      g.rect(x0, y + 10, w, S - 22);
+      g.clip();
+      for (let k = -8; k < 16; k++) {
+        for (const dir of [1, -1]) {
+          const ox = x0 + k * 32;
+          g.strokeStyle = 'rgba(90,92,94,0.45)';
+          g.lineWidth = 7;
+          g.beginPath(); g.moveTo(ox, y + 14); g.lineTo(ox + dir * S, y + 14 + S); g.stroke();
+          g.strokeStyle = '#f6f5f1';
+          g.lineWidth = 5;
+          g.beginPath(); g.moveTo(ox, y + 10); g.lineTo(ox + dir * S, y + 10 + S); g.stroke();
+        }
+      }
+      g.restore();
+    };
+    if (v === 1) {
+      weave(x, 60); weave(x + S - 60, 60);
+      glassPane(g, x + 66, y + 14, S - 132, S - 30);
+      g.fillStyle = '#3b3f45';
+      g.fillRect(x + 62, y + 10, 4, S - 22); g.fillRect(x + S - 66, y + 10, 4, S - 22); g.fillRect(x + S / 2 - 2, y + 10, 4, S - 22);
+    } else if (v === 2) {
+      weave(x, S);
+      g.fillStyle = 'rgba(0,0,0,0.1)';
+      g.fillRect(x, y + S - 60, S, 4);
+    } else if (v === 3) {
+      for (let k = 0; k < 20; k++) { g.fillStyle = k % 2 ? '#a17b55' : '#8f6b49'; g.fillRect(x + 4 + k * 12.6, y + 12, 8, S - 24); }
+    } else weave(x, S);
+    // The floor edge above (white) and the cornice band under the roof's soffit.
+    g.fillStyle = '#f1f0ec';
+    g.fillRect(x, y, S, 10);
+    g.fillStyle = '#c4c3be';
+    g.fillRect(x, y + S - 12, S, 12);
+  },
+  // 狮子口遗址馆 (日清设计, 2020): curving walls of white glass brick, 20 cm blocks, faintly green in their depth.
+  [Row.GlassBrick]: (g, x, y, v, rng) => {
+    g.fillStyle = '#cfd6d4';
+    g.fillRect(x, y, S, S);
+    for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) {
+      const k = 0.92 + rng() * 0.1;
+      g.fillStyle = `rgb(${Math.round(232 * k)},${Math.round(240 * k)},${Math.round(238 * k)})`;
+      g.fillRect(x + c * 21.3 + 1.5, y + r * 21.3 + 1.5, 18.3, 18.3);
+      g.fillStyle = 'rgba(255,255,255,0.5)';
+      g.fillRect(x + c * 21.3 + 3, y + r * 21.3 + 3, 7, 3);
+    }
+    if (v === 1) { g.fillStyle = 'rgba(60,72,76,0.18)'; g.fillRect(x, y + S * 0.4, S, S * 0.3); }
+  },
+  // Standing-seam metal roof: dark slate grey sheets 40 cm wide, a light seam on each, a few streaks.
+  [Row.MetalRoof]: (g, x, y, _v, rng) => {
+    g.fillStyle = '#585d63';
+    g.fillRect(x, y, S, S);
+    for (let k = 0; k < 6; k++) {
+      const sx = x + k * (S / 6);
+      g.fillStyle = `rgba(${rng() < 0.5 ? '255,255,255' : '0,0,0'},0.04)`;
+      g.fillRect(sx, y, S / 6, S);
+      g.fillStyle = '#787d83';
+      g.fillRect(sx, y, 3, S);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(sx + 3, y, 2, S);
+    }
+    drips(g, x, y, S, S * 0.8, rng, 0.08);
   },
   [Row.TradHouseGround]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, 0.35);
@@ -1482,7 +1586,7 @@ Object.assign(PAINTERS, { [Row.Herringbone]: herringbone } satisfies Record<numb
 
 /** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
 const GRAIN = { paving: 0.55, other: 0.4 };
-const PAVING_ROWS = new Set<number>([Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
+const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
 
 /**
  * A tile of mid-grey noise, laid over each cell in 'overlay' mode (grey leaves the colour as it is).

@@ -65,6 +65,8 @@ export interface Shop {
   kind: ShopKind;
   /** Shutter down: no opening, no room. */
   closed: boolean;
+  /** In 仁恒仓街's glass-fronted blocks (b.rh): an empty unit there stands bare behind its glass, no shutter (ISSUES B52). */
+  mall?: boolean;
   seed: number;
   /** Floor height: level with the pavement outside the door (set once pavements exist). */
   floor: number;
@@ -117,6 +119,7 @@ export class Shops {
             id: this.list.length, building: bi, edge, cx, cy, ux, uy, nx, ny, half, open0, open1, room0, room1,
             depth: 0, openTop, ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
           };
+          if (b.rh === 1) shop.mall = true;
           if (!closed) {
             // As deep as the footprint allows (sampled across the room), less a back wall.
             let room = Infinity;

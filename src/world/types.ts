@@ -63,6 +63,8 @@ export interface BuildingData extends PolygonData {
   od?: 1;
   /** An empty old house on a lane (空关老宅): its front's windows and side doors bricked up, an iron sheet on the door, a 危房 sign (ISSUES B50). */
   vc?: 1;
+  /** 仁恒仓街 (ISSUES B52): 1 a block of the shopping quarter (glass below, white ceramic weave above, dark metal hipped roof), 2 狮子口遗址馆 (white glass brick). */
+  rh?: 1 | 2;
   /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick. */
   bk?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */
