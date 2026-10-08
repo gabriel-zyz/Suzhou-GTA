@@ -159,8 +159,11 @@ export interface RoadData {
   fb?: 1;
   /** A covered walkway (廊) runs along this footway: pillars and a tiled roof, pavilions along it (人民桥). */
   cv?: 1;
-  /** A black steel railing with flower boxes (花箱护栏) along the kerb side of a one-way carriageway (干将路). */
-  kp?: 1;
+  /**
+   * A railing along the kerb side of a one-way carriageway: 1 black steel with flower boxes (花箱护栏, 干将西路),
+   * 2 plain grey steel (干将东路; ISSUES B58).
+   */
+  kp?: 1 | 2;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
   s?: RoadStandard;
   /** The carriageway is paved in grey concrete pavers laid herringbone (人字纹砖), not asphalt (定慧寺巷). */
@@ -177,6 +180,13 @@ export interface RoadData {
   rv?: 1;
   /** Fallen ginkgo leaves lie on its non-motor lane and pavement (道前街 by 饮马桥, 落叶缓扫; leafLitter.ts). */
   lf?: 1;
+  /**
+   * A kerbed strip of clipped shrubs along the kerb on its pavement, the street trees and lamps standing in it:
+   * 1 a green hedge, 2 red-leaved shrubs (新市路, 百度全景 2021; greenBelts.ts, ISSUES B58).
+   */
+  kh?: 1 | 2;
+  /** Its kerb lamps are lantern lamps (宫灯), not the plain street lamp (人民路, 道前街; build-mini puts them with the lanterns). */
+  kl?: 1;
 }
 
 /** Parapets of the moat bridges: granite posts with carved panels between (栏板望柱), or with black iron lattice. */

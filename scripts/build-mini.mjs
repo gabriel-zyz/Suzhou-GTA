@@ -871,7 +871,8 @@ const boundaryRing = unflat(boundary);
 const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
 
 // 干将路 has no railed-off non-motor lane: its three lanes run to the kerb, and along the kerb
-// stands a black steel railing with flower boxes (花箱护栏) between its panels (百度全景, 2022).
+// stands a railing: west of 乐桥 a black steel one with flower boxes (花箱护栏) between its panels,
+// east of it a plain grey steel one (百度全景 2019-22, ISSUES B58). Big camphors in the pavements.
 // (Inside the moat: beyond it the road is another.)
 {
   let planterRails = 0;
@@ -879,10 +880,11 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
     if (!GANJIANG.has(nameOf(r.n)) || !r.o || r.b || r.u || r.k > 0) continue;
     const mid = Math.floor(r.p.length / 4) * 2;
     if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
-    r.kp = 1;
+    r.kp = nameOf(r.n) === '干将东路' ? 2 : 1;
+    r.pt = TREE.CAMPHOR;
     planterRails++;
   }
-  log(`[mini] 干将路: planter railings along the kerb of ${planterRails} carriageway ways`);
+  log(`[mini] 干将路: railings along the kerb of ${planterRails} carriageway ways`);
 }
 
 // ---------- junctions: every turn possible ----------
@@ -3353,6 +3355,25 @@ let lanterns = [];
   street.vehicles = offWalls(street.vehicles, 5);
   // Along the planted belts the trees and lamps stand in the belt (planted by the game, greenBelts.ts),
   // not on the pavement; some stretches have none at all.
+  // The streets whose kerb lamps are lantern lamps (kl: 人民路, 道前街, 百度全景 2021-22; ISSUES B58) have
+  // them in place of the plain lamps, bare pavements notwithstanding (where there are belts, the lamps are in them).
+  const kerbLamps = new Raster(gridBounds, 0.5);
+  for (const r of kept) if (r.kl && !r.v) kerbLamps.strokeLine(r.p, r.w / 2 + 1.2);
+  const plainLamps = [];
+  let kerbLanterns = 0;
+  for (let i = 0; i + 2 < street.lamps.length; i += 3) {
+    const lamp = street.lamps.slice(i, i + 3);
+    if (kerbLamps.get(lamp[0], lamp[1])) { lanterns.push(...lamp); kerbLanterns++; } else plainLamps.push(...lamp);
+  }
+  street.lamps = plainLamps;
+  log(`[mini] ${kerbLanterns} lantern lamps at the kerbs`);
+  // Nothing parked in a kerb hedge (kh: 新市路), where the shared bikes' rows would stand on other streets.
+  const hedgeStrip = new Raster(gridBounds, 0.5), hedgeStreet = new Raster(gridBounds, 0.5);
+  for (const r of kept) if (r.kh) { hedgeStrip.strokeLine(r.p, r.w / 2 + 1.8); hedgeStreet.strokeLine(r.p, r.w / 2); }
+  street.vehicles = street.vehicles.filter((_, i, arr) => {
+    const j = i - (i % 5), x = arr[j], y = arr[j + 1];
+    return !hedgeStrip.get(x, y) || hedgeStreet.get(x, y);
+  });
   const pave = new Raster(gridBounds, 0.5), carriage = new Raster(gridBounds, 0.5);
   for (const r of roadProfiles.bare) { pave.strokeLine(r.p, r.w / 2 + 4.5); carriage.strokeLine(r.p, r.w / 2 - 0.3); }
   // (Potted plants by the shop doors stay.)

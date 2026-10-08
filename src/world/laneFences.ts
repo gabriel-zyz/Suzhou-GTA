@@ -220,7 +220,7 @@ export class LaneFences {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
       const tx = Math.sin(face), ty = -Math.cos(face);
       graph.forEachNear(x, y, 14, (edge, s, d) => {
-        if (!((edge.fence && !edge.painted && !edge.belt) || edge.planters) || d > edge.w / 2 + 4) return;
+        if (!((edge.fence && !edge.painted && !edge.belt) || edge.planters || edge.kerbRail) || d > edge.w / 2 + 4) return;
         graph.point({ edge, dir: 1 }, s, 0, tmp);
         const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
         if (dir !== edge.oneway) return;
@@ -230,20 +230,22 @@ export class LaneFences {
     }
     const pieces: { a: [number, number]; b: [number, number]; z: number; run: number; kind: Kind }[] = [];
     let runId = 0;
-    const lines: { e: GraphEdge; off: number; kind: Kind; centre?: boolean }[] = [];
+    const lines: { e: GraphEdge; off: number; kind: Kind; centre?: boolean; kerb?: boolean }[] = [];
     for (const e of graph.edges) {
       if (e.elevated || !e.oneway) continue;
       // Beside the non-motor lane, unless that is only painted off or has a belt instead.
       if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
       // Along the kerb, just up on the pavement.
-      if (e.planters) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Planter });
+      if (e.planters) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Planter, kerb: true });
+      // (干将东路's is the plain steel railing of the centre lines.)
+      if (e.kerbRail) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Median, kerb: true });
       // Down the centre line, a railing or flower boxes (干将桥): put up from one carriageway of the pair (the one heading north or east).
       if (e.median === 1 || e.median === 3) {
         graph.point({ edge: e, dir: e.oneway }, e.line.length / 2, 0, tmp);
         if (tmp[2] * 0.6 + tmp[3] * 0.8 > 0) lines.push({ e, off: -e.w / 2 - 0.15, kind: e.median === 1 ? Kind.Median : Kind.Planter, centre: true });
       }
     }
-    for (const { e, off, kind, centre } of lines) {
+    for (const { e, off, kind, centre, kerb } of lines) {
       const leg: Leg = { edge: e, dir: e.oneway as 1 | -1 };
       const L = e.line.length;
       const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
@@ -299,7 +301,7 @@ export class LaneFences {
             const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
             // A kerb railing stops where the kerb is a river bank, or where another carriageway comes
             // up to it (a slip road's corner where it runs into 人民路).
-            if (kind === Kind.Planter && !centre && (terrain.inWater(mx, my) || onOtherCarriageway(e, mx, my))) { runId++; last = o; continue; }
+            if (kerb && (terrain.inWater(mx, my) || onOtherCarriageway(e, mx, my))) { runId++; last = o; continue; }
             pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
           } else if (o === null) runId++;
           last = o;

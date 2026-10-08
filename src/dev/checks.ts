@@ -594,6 +594,26 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return { value: bad.length, detail: [`桥面上 ${onDeck} 棵（不画）`, ...(bad.length ? [places(bad)] : [])] };
   });
 
+  // B58：有绿化带的路（断面 split: 'belt'）两个路口之间够长的，中段要画出绿化带（以前一处判断写宽了，大半没画）。
+  // 斑马线、水上、公交站岛（铺装的也算绿化带）让开的不算。
+  await check('belts-drawn', () => {
+    const bad: [number, number][] = [];
+    let n = 0;
+    const p = [0, 0, 0, 0];
+    for (const e of graph.edges as GraphEdge[]) {
+      if (!e.belt || e.elevated || !e.oneway || e.line.length < 60) continue;
+      n++;
+      const leg = { edge: e, dir: e.oneway };
+      let missing = 0;
+      for (const f of [0.4, 0.5, 0.6]) {
+        graph.point(leg, e.line.length * f, e.w / 2 - e.fence - e.belt / 2, p);
+        if (!belts.contains(p[0], p[1]) && !signals.onCrosswalk(p[0], p[1]) && !terrain.inWater(p[0], p[1]) && !terrain.deckAt(p[0], p[1])) missing++;
+      }
+      if (missing >= 2) bad.push([p[0], p[1]]);
+    }
+    return { value: bad.length, detail: [`够长的绿化带路段 ${n} 段`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
   // R38：路灯和灯笼路灯不立在车行道上，也不立在步行街路面中间（离两边都超过 1.7 m；步行街的灯在边上往里 1.2 m）。
   await check('lamps-in-streets', () => {
     const bad: [number, number][] = [];

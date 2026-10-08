@@ -58,6 +58,7 @@ const CHECKS = {
   'planter-rails': ['花箱护栏不伸进车行道', 'R11 R17 R20', 4],
   'median-rails': ['中央护栏不伸进别的车道', 'R17', 4],
   'trees-on-carriageways': ['树不长在车道上', 'G4 R11 R17', 4],
+  'belts-drawn': ['绿化带画出来了（路口间中段没有的段数）', 'B58', 4],
   'lamps-in-streets': ['路灯不立在路中间', 'R38', 4],
   'balls-on-carriageways': ['石球不挡车行道', 'R14 B12 R19', 4],
   'ball-gaps': ['电动车钻得过石球，汽车过不去', 'R19', 4],

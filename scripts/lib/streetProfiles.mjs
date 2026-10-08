@@ -28,6 +28,8 @@ import { TREE } from './streetscape.mjs';
  *   the motor lanes run to the kerb).
  * - join: the two carriageways are drawn together to the median's width, over whatever the map leaves
  *   between them (新市路 east of 东大街: one plain road, the map's two ways some 9 m apart).
+ * - kerbHedge: 'red' or 'green', a kerbed strip of shrubs along the kerb on the pavement, the street trees
+ *   and lamps standing in it (新市路; greenBelts.ts, ISSUES B58).
  * - tree: what grows in the belt (null: only the hedge), treeScale how big; hedge 'red'
  *   for red-leaved shrubs instead of a green hedge. Belts carry the two-lantern lamps (宫灯),
  *   and the pavements beside them have no trees or lamps of their own (`walkTrees`: they keep
@@ -39,6 +41,9 @@ import { TREE } from './streetscape.mjs';
  * - gates: a walled compound's gate on one side, `at` that far through the section (0..1):
  *   the opening `width` (m), whitewashed walls `wall` m either side running back `depth` m
  *   round a yard, and a hall at the back of it. The name goes on the gate's plaque.
+ *
+ * A street (or a section) with `lamps: 'lantern'` has the two-lantern lamps (宫灯) along its kerbs, not the
+ * plain street lamp, and keeps them where its pavements are otherwise bare (人民路, 道前街: ISSUES B58).
  *
  * A street with `frontage: false` takes only the road part: its houses stay the generic rows (ROADMAP
  * phase 2 checks cross-sections; the frontages are phase 3's).
@@ -57,8 +62,9 @@ import { TREE } from './streetscape.mjs';
  */
 export const PROFILES = {
   人民路: {
-    // From 南门 north to 平门.
+    // From 南门 north to 平门. Lantern lamps all the way, in the belts or at the kerb (全景 2021-22).
     from: '南',
+    lamps: 'lantern',
     sections: [
       // 南门商圈: big malls both sides, a steel railing down the middle, no trees to speak of.
       { name: '南门商圈', until: '竹辉路', median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, bare: true, left: ['mall'], right: ['mall', 'mall', 'office'],
@@ -81,10 +87,12 @@ export const PROFILES = {
         malls: ['慌金大厦', '汇进大厦'] },
       // A green tunnel of camphors and planes, double yellow line, white blocks with grey eaves.
       { name: '因果巷—白塔西路', until: '白塔西路', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['midrise', 'fanggu'], right: ['midrise', 'fanggu'] },
-      // 白塔西路 to 桃花坞: railing, flower beds for belts, six-storey flats giving way to new three-storey 仿古 rows.
-      { name: '白塔西路—桃花坞', until: '西北街', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: null, hedge: 'red', left: ['midrise', 'fanggu', 'fanggu'], right: ['midrise', 'fanggu', 'fanggu'] },
-      // 北寺塔: the temple's yellow wall on the east, 仿古 houses and the silk museum on the west; no belts.
-      { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, bare: true, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 110, side: 'right', color: 'yellow' }] },
+      // 白塔西路 to 桃花坞: railing, belts of green hedge with young plane trees in them (全景 2022-09, ISSUES B58;
+      // the red-leaved flower beds were before), six-storey flats giving way to new three-storey 仿古 rows.
+      { name: '白塔西路—桃花坞', until: '西北街', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.PLANE, treeScale: 0.75, left: ['midrise', 'fanggu', 'fanggu'], right: ['midrise', 'fanggu', 'fanggu'] },
+      // 北寺塔: the temple's yellow wall on the east, 仿古 houses and the silk museum on the west; no belts. Whitewashed
+      // plane trees in the pavements, in front of the wall too (全景 2016, 2022; ISSUES B29 B58).
+      { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, walkTree: TREE.PLANE, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 110, side: 'right', color: 'yellow' }] },
       // On to 平门: plane trees again, double yellow line, two- and three-storey 仿古 rows.
       { name: '北寺塔—平门', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['fanggu', 'suzhou'], right: ['fanggu', 'suzhou', 'midrise'] },
     ],
@@ -178,17 +186,18 @@ export const PROFILES = {
   },
   // 竹辉路, from 相王路 (the east end, over the moat) west to 人民路 (百度全景 2020-03, 2021-04; dug up for
   // the metro in 2022): one carriageway either side of a double yellow line, two motor lanes each way. East
-  // of 相王路 the non-motor lanes are only painted off, plane trees in the pavements; west of it a low hedge
-  // (about 1.5 m, kerbed) keeps them apart, the big trees still in the pavements. Road only (ISSUES R29).
+  // of 相王路 the non-motor lanes are only painted off; west of it a low hedge (about 1.5 m, kerbed; red-leaved
+  // as far as 带城桥路) keeps them apart. Big camphors in the pavements all the way, their crowns meeting
+  // over the road (in full leaf in April, when the plane trees elsewhere are bare: ISSUES B58). Road only (R29).
   // Frontages (全景 2017-2022, ISSUES B31): four- to six-storey white walk-ups with shops under them most of the
   // way; 竹辉饭店's long white compound walls, then white three- and four-storey blocks at 带城桥路. Left is south.
   竹辉路: {
     from: '东',
     sections: [
-      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, left: ['midrise'], right: ['midrise'] },
+      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, walkTree: TREE.CAMPHOR, left: ['midrise'], right: ['midrise'] },
       // 竹辉饭店's long white wall along the north side (全景 2017-05, B37).
-      { name: '相王路—带城桥路', until: '带城桥路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['wall', 'wall', 'midrise'] },
-      { name: '带城桥路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
+      { name: '相王路—带城桥路', until: '带城桥路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, hedge: 'red', walkTrees: true, walkTree: TREE.CAMPHOR, left: ['midrise', 'suzhou'], right: ['wall', 'wall', 'midrise'] },
+      { name: '带城桥路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, walkTree: TREE.CAMPHOR, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
     ],
   },
   // 凤凰街, from 干将路 south to 十全街 (百度全景 2022-01, 2022-09): one yellow line down the middle, a kerbed
@@ -206,14 +215,14 @@ export const PROFILES = {
   },
   // 新市路, from 新市桥 (the west end, over the moat) east to 人民路 (百度全景 2021-04): one carriageway,
   // double yellow line. To 东大街 two motor lanes each way running to the kerb, no non-motor lane, a hedge of
-  // red-leaved shrubs along the kerb and plane trees in the pavements; east of 东大街 one lane each way.
-  // Road only (ISSUES R29).
+  // red-leaved shrubs along the kerb with the pollarded plane trees and the tall grey lamps in it (B58); east
+  // of 东大街 one lane each way, no trees, hoardings round a building site. Road only (ISSUES R29).
   // Frontages (全景 2021-22, B31): new 苏式 two- and three-storey white houses under grey roofs and white
   // blocks to 东大街; east of it the six-storey walk-ups of the 1980s. Left is north.
   新市路: {
     from: '西',
     sections: [
-      { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0, kerbHedge: 'red', walkTree: TREE.PLANE, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
       { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, join: true, left: ['midrise'], right: ['midrise'] },
     ],
   },
@@ -302,6 +311,7 @@ export const PROFILES = {
   // in the landscape strip by 饮马桥. Left is the south side.
   道前街: {
     from: '东',
+    lamps: 'lantern',
     sections: [
       // 饮马桥: the ginkgo landscape strip along the river; white five-storey blocks with shops and offices opposite.
       { name: '饮马桥', until: '金狮河沿', median: 'planters', split: 'paint', motor: 7.0, lane: 3.0, tree: null,
@@ -589,7 +599,8 @@ function splitAtSections(roads, L) {
  * (fp) or neither (a railing), and what divides the two directions (m: 1 railing,
  * 2 paint, 3 flower boxes). Bridges keep the painted line: a belt can't be planted
  * on a deck. Per carriageway also: pt, the pavement trees' kind; rv, a riverside
- * strip behind the pavement; lf, fallen leaves left lying.
+ * strip behind the pavement; lf, fallen leaves left lying; kl, its kerb lamps are lantern lamps;
+ * kh, a hedge along its kerb on the pavement.
  */
 export function applyRoadProfiles(roads, located) {
   const stats = {};
@@ -609,7 +620,7 @@ export function applyRoadProfiles(roads, located) {
       const s = wayOf(L.sectionAt(x, y), ahead >= 0 ? 'right' : 'left');
       // (Slip roads keep their own width, unless the section is that narrow itself: 新市路 east of 东大街.)
       if (r.w < 6 && s.motor >= 6) continue;
-      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf', 'jn']) delete r[k];
+      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf', 'jn', 'kl', 'kh']) delete r[k];
       const belt = s.split === 'belt' && !r.b ? s.belt : 0;
       const lane = s.split === 'belt' && r.b ? s.lane + s.belt : s.lane;
       r.w = r1(s.motor + belt + lane);
@@ -623,6 +634,8 @@ export function applyRoadProfiles(roads, located) {
       r.m = s.median === 'rail' ? 1 : s.median === 'planters' ? 3 : 2;
       if (s.join) r.jn = 1;
       if (s.walkTree != null) r.pt = s.walkTree;
+      if ((s.lamps ?? L.prof.lamps) === 'lantern') r.kl = 1;
+      if (s.kerbHedge && !r.b) r.kh = s.kerbHedge === 'red' ? 2 : 1;
       if (s.riverside && !r.b) r.rv = 1;
       if (s.litter && !r.b) r.lf = 1;
       if ((belt && !s.walkTrees) || s.bare || r.rv) bare.add(r);

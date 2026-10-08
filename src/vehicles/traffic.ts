@@ -1086,12 +1086,14 @@ export class Traffic {
     const cycle = isCycle(a.type);
     const e = current.leg.edge;
     const room = e.w / 2 - spec.hw - 0.2 + (e.oneway ? 0 : 0.2);
-    // Motor traffic stays on its side of a lane fence or belt.
+    // Motor traffic stays on its side of a lane fence or belt, e-bikes on theirs (a painted line they
+    // may cross; ISSUES B58).
     const right = cycle ? room : room - e.fence - e.belt;
+    const left = cycle && e.fence && !e.painted ? -(e.w / 2 - e.fence + spec.hw + 0.2) : room;
     const past = hit.dist + 2 * hit.r + 2 * spec.hl + 3;
     const step = cycle ? 0.2 : 0.35;
     const options: number[] = [];
-    for (let n = -room - current.offset; n <= right - current.offset; n += step) {
+    for (let n = -left - current.offset; n <= right - current.offset; n += step) {
       if (Math.abs(n) <= 3.5 && Math.abs(n - a.bias) > step * 0.5) options.push(n);
     }
     // Smallest swerve first; cars pass on the left (the overtaking side) when it's the same either way.
