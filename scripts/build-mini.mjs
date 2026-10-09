@@ -17,6 +17,7 @@ import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
+import { pinyin } from 'pinyin-pro';
 
 const SRC = 'data/suzhou-core.json';
 /** The OpenStreetMap download the full-size map was built from (scripts/fetch-osm.mjs), for its real shops. */
@@ -4437,6 +4438,8 @@ const yardWalls = [];
 const yardCement = [];
 /** The estates' fixtures (B65): [x, y, face, kind, n] each; and their footprints. */
 const estateFix = [];
+/** Texts of the street signs (G14): kinds 20-24 in estateFix point here. */
+const kitTexts = [];
 const fixRings = [];
 /** Concrete utility poles (B67): [x, y, angle along the street, run] each. */
 const poles = [];
@@ -4802,6 +4805,358 @@ let yardTrees = 0;
     log(`[mini] 灯箱 (B68): ${n} 个`);
   }
 
+  // ----- 街道设施 (ISSUES G14; art-style.html「街道设施」, B23) -----
+  // What stands on the streets' pavements besides trees, lamps and the light boxes, by the design's cards (each from
+  // the 百度全景 it names) and the rules the city keeps: pairs of sorting bins (十全街 2022, 临顿路 2019) and the
+  // wooden ones of 观前街 (2016); fire hydrants (one every 120 m at most, the fire code); grey switch cabinets (十全街,
+  // 东北街) at the back of the pavement; a green road-name sign before each junction (临顿路 2019); the blue cantilever
+  // direction signs with the 回纹 border on the approaches where two main roads cross (东北街 2019); brown signs to the
+  // sights near them (耦园 870m); speed limits (40 on the main roads, 30 on the streets: 干将东路 2021, 凤凰街 2022) and
+  // no lorries where a road comes in over the moat; car-park guidance screens (凤凰街 2022); two public bike docks
+  // (东北街 2019, 景德路 2020: fewer since 2022). The plain lamps of 景德路 west of 学士街 and 带城桥路 become hanging
+  // lanterns on a scrolled arm (2020, 2022), 干将路's tall twin LED lamps (2021); 十全街's lamp posts carry the 姑苏
+  // banners (2022). Records in `amenities` (kinds 16-28, amenities.ts); texts in `kitTexts`.
+  {
+    const KIT = { BINS: 16, WOODBIN: 17, HYDRANT: 18, CABINET: 19, NAME: 20, GUIDE: 21, BROWN: 22, ROUND: 23, PARK: 24, DOCK: 25, HANG: 26, TALL: 27, FLAG: 28 };
+    const ROUND = { LIMIT30: 0, LIMIT40: 1, NO_LORRY: 2 };
+    const text = (t) => { let i = kitTexts.indexOf(t); if (i < 0) { i = kitTexts.length; kitTexts.push(t); } return i; };
+    const py = (name) => {
+      // Road signs' pinyin: the proper part run together, the generic word apart (临顿路 LINDUN LU, 干将东路 GANJIANG DONGLU).
+      const syl = pinyin(name, { toneType: 'none', type: 'array' }).map((s) => s.toUpperCase());
+      const generic = /[路街巷弄坊桥]$/.test(name) ? 1 + (/[东西南北中][路街]$/.test(name) ? 1 : 0) : 0;
+      return generic ? `${syl.slice(0, syl.length - generic).join('')} ${syl.slice(syl.length - generic).join('')}` : syl.join('');
+    };
+    const obst = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) obst.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 1.0);
+    for (let i = 0; i + 2 < street.lamps.length; i += 3) obst.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 0.8);
+    for (let i = 0; i + 2 < lanterns.length; i += 3) obst.strokeLine([lanterns[i], lanterns[i + 1], lanterns[i], lanterns[i + 1]], 0.8);
+    for (let i = 0; i + 3 < poles.length; i += 4) obst.strokeLine([poles[i], poles[i + 1], poles[i], poles[i + 1]], 1.0);
+    for (let i = 0; i + 4 < street.vehicles.length; i += 5) obst.strokeLine([street.vehicles[i], street.vehicles[i + 1], street.vehicles[i], street.vehicles[i + 1]], 1.2);
+    for (const st of stopList) obst.fill([st.ring], 1, 3);
+    for (const ring of fixRings) obst.fill([ring], 1, 0.5);
+    // The mouths of the paved streets cars don't use, where the stone balls stand across (pavedStreets.ts): 12 m clear,
+    // so nothing solid stands in the gap between the row's end and the next wall (the ball-gaps check, R19).
+    {
+      const uses = new Map();
+      for (const r of kept) for (let j = 0; j < r.p.length; j += 2) { const k = vkey(r.p[j], r.p[j + 1]); uses.set(k, (uses.get(k) ?? 0) + 1); }
+      for (const r of kept) {
+        if (!((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) continue;
+        for (const j of [0, r.p.length - 2]) if ((uses.get(vkey(r.p[j], r.p[j + 1])) ?? 0) > 1) obst.strokeLine([r.p[j], r.p[j + 1], r.p[j], r.p[j + 1]], 12);
+      }
+    }
+    const nearJunction = (x, y, r, d) => {
+      for (const sg of fronts.near(x, y, d)) if (sg.r !== r && nameOf(sg.r.n) !== nameOf(r.n) && closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + d) return true;
+      return false;
+    };
+    const counts = {};
+    const put = (x, y, face, kind, n, ring) => {
+      estateFix.push(r1(x), r1(y), Math.round(face * 1000) / 1000, kind, n);
+      obst.fill([ring], 1, 0.6);
+      fixRings.push(ring);
+      counts[kind] = (counts[kind] ?? 0) + 1;
+    };
+    /** A footprint ha along the street × hc across it, centred `off` m out from the line. */
+    const footprint = (x, y, ux, uy, nx, ny, ha, hc) => [x - ux * ha - nx * hc, y - uy * ha - ny * hc, x + ux * ha - nx * hc, y + uy * ha - ny * hc, x + ux * ha + nx * hc, y + uy * ha + ny * hc, x - ux * ha + nx * hc, y - uy * ha + ny * hc];
+    // Off every carriageway with half a metre to spare (a sign 9 m short of a corner can reach into the cross street or a
+    // slip road), and off the paved streets' walking lines.
+    const roadsAt = new Raster(gridBounds, 0.5);
+    for (const r of kept) if (r.k <= 3 && !r.u && !((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) roadsAt.strokeLine(r.p, r.w / 2 + 0.5);
+    const free = (ring, x, y) => !obst.hits([ring]) && !solid.hits([ring], 0.3) && !roadsAt.hits([ring]) && inTownNew(x, y);
+    /**
+     * Walks a street's carriageways at `spacing`, trying spots `off(r)` m out from the line (both sides of a two-way
+     * road in turn; the kerb side of a one-way one), and calls place(x, y, ux, uy, nx, ny, r) until it says yes.
+     */
+    const along = (filter, spacing, off, place, start = 0.5) => {
+      for (const r of kept) {
+        if (r.k > 3 || r.b || r.u || !filter(r)) continue;
+        let side = r.o ? -r.o : 1, next = spacing * start;
+        for (let j = 0; j + 3 < r.p.length; j += 2) {
+          const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+          if (L < 1e-3) continue;
+          const ux = (bx - ax) / L, uy = (by - ay) / L;
+          for (; next < L; next += 3) {
+            const nx = -uy * side, ny = ux * side, o = off(r);
+            const x = ax + ux * next + nx * o, y = ay + uy * next + ny * o;
+            if (!place(x, y, ux, uy, nx, ny, r)) continue;
+            if (!r.o) side = -side;
+            next += spacing - 3;
+          }
+          next -= L;
+        }
+      }
+    };
+    const streetWay = (r) => (r.s === STD.MAIN || r.s === STD.STREET) && frontOf(r) >= 2 && !!nameOf(r.n) && nameOf(r.n) !== '无名';
+
+    // Sorting bins, a pair every 80 m, at the kerb (the furniture strip), alternating sides.
+    along(streetWay, 80, (r) => r.w / 2 + 0.75, (x, y, ux, uy, nx, ny, r) => {
+      const ring = footprint(x, y, ux, uy, nx, ny, 0.75, 0.35);
+      if (nearJunction(x, y, r, 6) || !free(ring, x, y)) return false;
+      put(x, y, Math.atan2(-ny, -nx), KIT.BINS, 0, ring);
+      return true;
+    });
+    // The wooden box bins of 观前街 and the streets off it (pedestrian streets round 玄妙观), every 50 m down each side.
+    const GUANQIAN = new Set(['观前街', '太监弄', '宫巷', '大成坊', '北局', '东脚门', '西脚门', '第一天门', '碧凤坊']);
+    for (const r of kept) {
+      if (r.s !== STD.PEDESTRIAN || r.b || !GUANQIAN.has(nameOf(r.n)) || r.w < 5) continue;
+      let next = 18, side = 1;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+        if (L < 1e-3) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L;
+        for (; next < L; next += 3) {
+          const nx = -uy * side, ny = ux * side, o = r.w / 2 - 1.0;
+          const x = ax + ux * next + nx * o, y = ay + uy * next + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 0.4, 0.35);
+          if (!free(ring, x, y)) continue;
+          put(x, y, Math.atan2(-ny, -nx), KIT.WOODBIN, 0, ring);
+          side = -side;
+          next += 50 - 3;
+        }
+        next -= L;
+      }
+    }
+    // Fire hydrants, one every 120 m, half a metre in from the kerb.
+    along((r) => streetWay(r) || (r.s === STD.LANE && r.w >= 5.5), 120, (r) => r.w / 2 + (frontOf(r) >= 1 ? 0.45 : 0.5), (x, y, ux, uy, nx, ny, r) => {
+      const ring = footprint(x, y, ux, uy, nx, ny, 0.25, 0.25);
+      if (nearJunction(x, y, r, 3) || !free(ring, x, y)) return false;
+      put(x, y, Math.atan2(-ny, -nx), KIT.HYDRANT, 0, ring);
+      return true;
+    }, 0.3);
+    // Switch cabinets at the back of the pavement, against a wall or a fence, every 250 m.
+    along(streetWay, 250, (r) => r.w / 2 + frontOf(r) - 0.45, (x, y, ux, uy, nx, ny, r) => {
+      const ring = footprint(x, y, ux, uy, nx, ny, 0.6, 0.3);
+      if (nearJunction(x, y, r, 4) || !free(ring, x, y) || openFront.get(x + nx * 0.6, y + ny * 0.6)) return false;
+      put(x, y, Math.atan2(-ny, -nx), KIT.CABINET, 0, ring);
+      return true;
+    }, 0.7);
+
+    // Junctions of named car roads: where a way's vertex is shared with a way of another name.
+    const ends = new Map();
+    for (const r of kept) {
+      // (Car roads only: a paved street cars don't use is closed off with stone balls, not signed.)
+      if (r.k > 3 || r.u || nameOf(r.n) === '无名' || ((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) continue;
+      for (let j = 0; j < r.p.length; j += 2) {
+        const k = vkey(r.p[j], r.p[j + 1]);
+        if (!ends.has(k)) ends.set(k, []);
+        ends.get(k).push({ r, j });
+      }
+    }
+    /** From vertex j of r, d metres along it in steps of dir (±2): the point and the unit direction of the walk, or null past its end. */
+    const walk = (r, j, dir, d) => {
+      let left = d, k = j;
+      while (k + dir >= 0 && k + dir + 1 < r.p.length) {
+        const ax = r.p[k], ay = r.p[k + 1], bx = r.p[k + dir], by = r.p[k + dir + 1], L = Math.hypot(bx - ax, by - ay);
+        if (L >= left && L > 1e-3) return { x: ax + ((bx - ax) * left) / L, y: ay + ((by - ay) * left) / L, ux: (bx - ax) / L, uy: (by - ay) / L };
+        left -= L;
+        k += dir;
+      }
+      return null;
+    };
+    /**
+     * The named car road that heads off from a junction (jx, jy) most nearly in direction (ux, uy): of the ways with a
+     * vertex within 20 m of it, the one whose run 20-70 m out lies that way (a divided road's two carriageways leave
+     * from different points). `prefer`: the road arrived on, for straight on.
+     */
+    const towards = (jx, jy, ux, uy, prefer) => {
+      let best = null, bestDot = 0.75;
+      for (const r of kept) {
+        if (r.k > 3 || r.u || !nameOf(r.n) || nameOf(r.n) === '无名') continue;
+        let near = false, far = null;
+        for (let k = 0; k < r.p.length; k += 2) {
+          const d = Math.hypot(r.p[k] - jx, r.p[k + 1] - jy);
+          if (d < 20) near = true;
+          if (d > 20 && d < 70 && (!far || d > far.d)) far = { d, x: r.p[k], y: r.p[k + 1] };
+        }
+        if (!near || !far) continue;
+        const dot = ((far.x - jx) * ux + (far.y - jy) * uy) / far.d + (nameOf(r.n) === prefer ? 0.05 : 0);
+        if (dot > bestDot) { bestDot = dot; best = nameOf(r.n); }
+      }
+      return best;
+    };
+    const signed = [];
+    const tooClose = (x, y, name, d) => signed.some((s) => s.name === name && Math.hypot(s.x - x, s.y - y) < d);
+    /** The way leaving a junction vertex in direction (ux, uy) most nearly, and its unit vector. */
+    const leaving = (list, ux, uy) => {
+      let best = null, bestDot = 0.7;
+      for (const { r, j } of list) {
+        for (const dj of [2, -2]) {
+          const k = j + dj;
+          if (k < 0 || k + 1 >= r.p.length) continue;
+          if (r.o && (dj > 0 ? r.o < 0 : r.o > 0)) continue;
+          const vx = r.p[k] - r.p[j], vy = r.p[k + 1] - r.p[j + 1], L = Math.hypot(vx, vy) || 1;
+          const dot = (vx * ux + vy * uy) / L;
+          if (dot > bestDot) { bestDot = dot; best = { r, ux: vx / L, uy: vy / L }; }
+        }
+      }
+      return best;
+    };
+    for (const list of ends.values()) {
+      const named = new Set(list.map(({ r }) => nameOf(r.n)));
+      if (named.size < 2) continue;
+      for (const { r, j } of list) {
+        if (!streetWay(r) || r.b) continue;
+        // Arriving along r from the side of dj (one-way: only in its direction of travel); the kerb on the right.
+        for (const dj of [-2, 2]) {
+          if (r.o && (dj < 0 ? r.o < 0 : r.o > 0)) continue;
+          const name = nameOf(r.n);
+          const sign = (back, o, ha, hc) => {
+            const w = walk(r, j, dj, back);
+            if (!w) return null;
+            // w.ux, w.uy point away from the junction: travel is the other way.
+            const ux = -w.ux, uy = -w.uy, nx = uy, ny = -ux, x = w.x + nx * o, y = w.y + ny * o;
+            return { x, y, ux, uy, ring: footprint(x, y, ux, uy, nx, ny, ha, hc) };
+          };
+          // The road-name sign, 9 m short of the junction on the right-hand corner, facing the traffic.
+          const s9 = sign(9, r.w / 2 + 0.6, 0.5, 0.3);
+          if (s9 && !tooClose(s9.x, s9.y, name, 25) && free(s9.ring, s9.x, s9.y)) {
+            put(s9.x, s9.y, Math.atan2(-s9.uy, -s9.ux), KIT.NAME, text(`${name}|${py(name)}`), s9.ring);
+            signed.push({ x: s9.x, y: s9.y, name });
+          }
+          // Where two main roads cross: the direction sign 35 m before, over the right-hand lanes.
+          const cross = list.find((o) => o.r !== r && o.r.s === STD.MAIN && nameOf(o.r.n) !== name);
+          if (r.s !== STD.MAIN || !cross) continue;
+          const s35 = sign(35, r.w / 2 + 0.7, 0.35, 0.35);
+          if (!s35) continue;
+          const { ux, uy } = s35;
+          const jx = r.p[j], jy = r.p[j + 1];
+          const left = towards(jx, jy, -uy, ux), right = towards(jx, jy, uy, -ux), ahead = towards(jx, jy, ux, uy, name);
+          if (left && right && free(s35.ring, s35.x, s35.y) && !tooClose(s35.x, s35.y, '指路' + name, 60)) {
+            put(s35.x, s35.y, Math.atan2(-uy, -ux), KIT.GUIDE, text(`${left}|${ahead || name}|${right}`), s35.ring);
+            signed.push({ x: s35.x, y: s35.y, name: '指路' + name });
+          }
+        }
+      }
+    }
+    // Brown signs to the sights, at junctions within 700 m of them: name, arrow (which way, as the traffic sees it),
+    // distance in tens of metres. One per sight per 250 m.
+    const SIGHTS = { 拙政园: 'Humble Administrator\'s Garden', 狮子林: 'Lion Grove Garden', 网师园: 'Master of Nets Garden', 沧浪亭: 'Canglang Pavilion', 耦园: 'Couple\'s Garden', 北寺塔: 'North Temple Pagoda', 苏州博物馆: 'Suzhou Museum', 观前街: 'Guanqian Street', 盘门景区: 'Panmen Scenic Area', 双塔: 'Twin Pagodas', 怡园: 'Garden of Pleasance', 苏州文庙: 'Confucian Temple' };
+    const brown = [];
+    for (const list of ends.values()) {
+      if (new Set(list.map(({ r }) => nameOf(r.n))).size < 2) continue;
+      for (const { r, j } of list) {
+        if (!streetWay(r) || r.b || r.o) continue;
+        const k = j >= 2 ? j - 2 : j + 2;
+        const jx = r.p[j], jy = r.p[j + 1], L = Math.hypot(r.p[k] - jx, r.p[k + 1] - jy);
+        if (L < 30) continue;
+        const ux = (jx - r.p[k]) / L, uy = (jy - r.p[k + 1]) / L, nx = uy, ny = -ux;
+        for (const p of pois) {
+          const sight = nameOf(p.n);
+          if (!SIGHTS[sight]) continue;
+          const d = Math.hypot(p.x - jx, p.y - jy);
+          if (d < 120 || d > 700 || brown.some((b) => b.sight === sight && Math.hypot(b.x - jx, b.y - jy) < 250)) continue;
+          const o = r.w / 2 + 0.6, x = jx - ux * 16 + nx * o, y = jy - uy * 16 + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 0.45, 0.3);
+          if (!free(ring, x, y)) continue;
+          const vx = (p.x - jx) / d, vy = (p.y - jy) / d, fwd = vx * ux + vy * uy, lat = vx * nx + vy * ny;
+          const arrow = fwd > 0.7 ? '↑' : lat > 0 ? '→' : '←';
+          put(x, y, Math.atan2(-uy, -ux), KIT.BROWN, text(`${sight}|${SIGHTS[sight]}|${arrow}|${Math.round(d / 10) * 10}m`), ring);
+          brown.push({ sight, x: jx, y: jy });
+          break;
+        }
+      }
+    }
+    // Speed limits, 40 m past a junction where the way runs on: 40 on the main roads, 30 on the streets; 150 m apart.
+    const limits = [];
+    for (const list of ends.values()) {
+      if (new Set(list.map(({ r }) => nameOf(r.n))).size < 2) continue;
+      for (const { r, j } of list) {
+        if (!streetWay(r) || r.b) continue;
+        for (const dj of [2, -2]) {
+          if (r.o && (dj > 0 ? r.o < 0 : r.o > 0)) continue;
+          if (!walk(r, j, dj, 120)) continue;
+          const w = walk(r, j, dj, 40);
+          const ux = w.ux, uy = w.uy, nx = uy, ny = -ux, o = r.w / 2 + 0.6, x = w.x + nx * o, y = w.y + ny * o;
+          const ring = footprint(x, y, ux, uy, nx, ny, 0.3, 0.3);
+          if (limits.some((l) => Math.hypot(l[0] - x, l[1] - y) < 150) || nearJunction(x, y, r, 4) || !free(ring, x, y)) continue;
+          put(x, y, Math.atan2(-uy, -ux), KIT.ROUND, r.s === STD.MAIN ? ROUND.LIMIT40 : ROUND.LIMIT30, ring);
+          limits.push([x, y]);
+        }
+      }
+    }
+    // No lorries where a car road comes in over the moat: 25 m inside the town line, on the right of the way in.
+    const townLine = [...boundary, boundary[0], boundary[1]];
+    for (const r of kept) {
+      if (r.k > 3 || r.u) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const seg = r.p.slice(j, j + 4);
+        if (!segsCross(seg, townLine)) continue;
+        const [ax, ay, bx, by] = seg, L = Math.hypot(bx - ax, by - ay) || 1;
+        // Inward: toward the end of the segment that lies in town.
+        const inward = inTownNew(bx, by) ? 1 : -1;
+        if (r.o && r.o !== inward) continue;
+        const ux = ((bx - ax) / L) * inward, uy = ((by - ay) / L) * inward, nx = uy, ny = -ux;
+        const [sx, sy] = inward > 0 ? [ax, ay] : [bx, by];
+        for (const d of [30, 38, 46, 54]) {
+          const o = r.w / 2 + 0.6, x = sx + ux * d + nx * o, y = sy + uy * d + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 0.3, 0.3);
+          if (!free(ring, x, y) || wet.get(x, y)) continue;
+          put(x, y, Math.atan2(-uy, -ux), KIT.ROUND, ROUND.NO_LORRY, ring);
+          break;
+        }
+      }
+    }
+    // Car-park guidance screens: one on each of these main roads, 30-150 m before its junction with the cross street
+    // the car park is named after (凤凰街 2022: the screen before 西大街's car parks).
+    for (const [road, crossRoad, label] of [['凤凰街', '十全街', '十全街停车场'], ['人民路', '景德路', '察院场停车场'], ['干将东路', '临顿路', '临顿路停车场'], ['临顿路', '干将东路', '观前街停车场'], ['竹辉路', '凤凰街', '竹辉路停车场']]) {
+      let target = null;
+      for (const list of ends.values()) {
+        const names = new Set(list.map(({ r }) => nameOf(r.n)));
+        if (names.has(road) && names.has(crossRoad)) { const { r, j } = list[0]; target = [r.p[j], r.p[j + 1]]; break; }
+      }
+      if (!target) { log(`[mini] 停车诱导屏: ${road} 和 ${crossRoad} 不相交`); continue; }
+      let best = null;
+      along((r) => nameOf(r.n) === road && r.s === STD.MAIN, 12, (r) => r.w / 2 + 0.7, (x, y, ux, uy, nx, ny, r) => {
+        const d = Math.hypot(x - target[0], y - target[1]);
+        if (d < 30 || d > 150) return false;
+        const ring = footprint(x, y, ux, uy, nx, ny, 0.9, 0.3);
+        if (nearJunction(x, y, r, 10) || !free(ring, x, y)) return false;
+        // Facing the traffic that comes on toward the junction.
+        const toward = (target[0] - x) * ux + (target[1] - y) * uy > 0 ? 1 : -1;
+        if (!best || d < best.d) best = { d, x, y, face: Math.atan2(-uy * toward, -ux * toward), ring };
+        return false;
+      }, 0.2);
+      if (best) put(best.x, best.y, best.face, KIT.PARK, text(`${label}|${20 + Math.floor(hash01(best.x * 7 + best.y) * 180)}`), best.ring);
+    }
+    // Public bike docks: one row of eight on each street the panoramas still show them on.
+    for (const road of ['东北街', '景德路']) {
+      let done = false;
+      along((r) => nameOf(r.n) === road && frontOf(r) >= 2.4, 60, (r) => r.w / 2 + 1.1, (x, y, ux, uy, nx, ny, r) => {
+        if (done) return false;
+        const ring = footprint(x, y, ux, uy, nx, ny, 3.6, 0.6);
+        if (nearJunction(x, y, r, 8) || !free(ring, x, y)) return false;
+        put(x, y, Math.atan2(uy, ux), KIT.DOCK, 8, ring);
+        done = true;
+        return true;
+      });
+    }
+    // Lamps by the street: hanging lanterns on 景德路 west of 学士街 and 带城桥路; tall twin LED lamps on 干将路.
+    const HANG = new Set(['景德路', '带城桥路']), TALL = new Set(['干将东路', '干将西路']);
+    const lampWay = new Map();
+    for (const r of kept) {
+      const n = nameOf(r.n);
+      if (HANG.has(n) || TALL.has(n) || n === '十全街') for (let j = 0; j + 3 < r.p.length; j += 2) lampWay.set(r, n);
+    }
+    const nearestWay = (x, y) => {
+      let best = null, bd = 12;
+      for (const sg of fronts.near(x, y, 6)) {
+        const d = closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2];
+        if (d < bd) { bd = d; best = sg.r; }
+      }
+      return best;
+    };
+    const plain = [];
+    let flags = 0;
+    for (let i = 0; i + 2 < street.lamps.length; i += 3) {
+      const [x, y, a] = street.lamps.slice(i, i + 3);
+      const r = nearestWay(x, y), n = r ? nameOf(r.n) : '';
+      // (景德路: only the stretch without belts, west of 学士街; the belts carry the 宫灯.)
+      if (HANG.has(n) && !(n === '景德路' && r.v)) { estateFix.push(x, y, a, KIT.HANG, 0); counts[KIT.HANG] = (counts[KIT.HANG] ?? 0) + 1; continue; }
+      if (TALL.has(n) && inTownNew(x, y)) { estateFix.push(x, y, a, KIT.TALL, 0); counts[KIT.TALL] = (counts[KIT.TALL] ?? 0) + 1; continue; }
+      if (n === '十全街' && flags++ % 2 === 0) { estateFix.push(x, y, a, KIT.FLAG, 0); counts[KIT.FLAG] = (counts[KIT.FLAG] ?? 0) + 1; }
+      plain.push(x, y, a);
+    }
+    street.lamps = plain;
+    const label = Object.fromEntries(Object.entries(KIT).map(([k, v]) => [v, k]));
+    log(`[mini] 街道设施 (G14): ${Object.entries(counts).map(([k, n]) => `${label[k]} ${n}`).join('，')}`);
+  }
+
   // ----- 工地：外墙出新 (ISSUES B69; art-style.html「工地：外墙出新」, B27) -----
   // Four walk-ups (4-6 storeys, on a street or in an estate) having their walls done up at once, far apart: steel
   // tube scaffolding up a long side (the street front if it has room) under green safety netting, a hoarding round the ground before it (dark
@@ -5158,6 +5513,7 @@ const world = {
   yardWalls,
   yardCement,
   amenities: estateFix,
+  kitTexts,
   poles,
   sites,
   streetWalls: frontage.walls,

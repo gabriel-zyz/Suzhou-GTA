@@ -13,7 +13,11 @@ import { onNight } from './night';
 // fitness machines (南浩街 2017: wood-grain twister and leg bars; the estates' yellow walkers). Low polygons, the
 // boards and fronts painted on one canvas, everything else flat colours (the canvas's white cell); Lambert.
 
-export const Amenity = { Waste: 0, Shed: 1, Locker: 2, Bench: 3, Twister: 5, LegBars: 6, Walker: 7, NameBox: 8, PosterBox: 9, Cats: 10, Vase: 11, Magpies: 12, Stall: 13, SlimLamp: 14, GardenLamp: 15 } as const;
+export const Amenity = {
+  Waste: 0, Shed: 1, Locker: 2, Bench: 3, Twister: 5, LegBars: 6, Walker: 7, NameBox: 8, PosterBox: 9, Cats: 10, Vase: 11, Magpies: 12, Stall: 13, SlimLamp: 14, GardenLamp: 15,
+  // Street furniture (ISSUES G14): n is an index into world.kitTexts for the signs, a sign kind for Round, docks for Dock.
+  Bins: 16, WoodBin: 17, Hydrant: 18, Cabinet: 19, NameSign: 20, Guide: 21, Brown: 22, Round: 23, Park: 24, Dock: 25, HangLamp: 26, TallLamp: 27, Flag: 28,
+} as const;
 
 /** Pinyin under a road's name on its light box (only 十全街 has them). */
 const PINYIN: Record<string, string> = { 十全街: 'SHIQUAN ST.' };
@@ -276,6 +280,135 @@ function piercedGold(anisotropy: number): THREE.CanvasTexture {
   return t;
 }
 
+/**
+ * The street signs' faces (ISSUES G14), on one 2048 x 2048 canvas: road names (256 x 64, top 512 px: 8 x 8), the blue
+ * direction signs with the 回纹 border (512 x 192, next 768 px: 4 x 4), and 256 x 96 cells under them (8 x 8) for
+ * the brown signs, the parking screens, the round signs, the banner, the cabinet's front, the bins' labels.
+ */
+function kitAtlas(texts: string[], used: Map<number, number>, anisotropy: number): { texture: THREE.CanvasTexture; cell: (kind: number, n: number) => Rect; small: (key: string) => Rect } {
+  const SZ = 2048;
+  const c = document.createElement('canvas');
+  c.width = c.height = SZ;
+  const g = c.getContext('2d')!;
+  const rect = (x: number, y: number, w: number, h: number): Rect => [x / SZ, 1 - (y + h) / SZ, (x + w) / SZ, 1 - y / SZ];
+  const slots = new Map<string, Rect>();
+  let nName = 0, nGuide = 0, nSmall = 0;
+  const smallCell = (): [number, number] => { const k = nSmall++; return [(k % 8) * 256, 1280 + Math.floor(k / 8) * 96]; };
+  const border = (x: number, y: number, w: number, h: number, color: string, inset: number) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset); };
+  const fret = (x: number, y: number, w: number, h: number) => {
+    // The 回纹 (fret) border of the old town's direction signs: a silver band of hooked squares.
+    g.fillStyle = '#c9ccce'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#1f4f8f'; g.fillRect(x + 12, y + 12, w - 24, h - 24);
+    g.strokeStyle = '#7d8286'; g.lineWidth = 2;
+    for (const [sx, sy, len, horiz] of [[x, y + 1, w, true], [x, y + h - 11, w, true], [x + 1, y, h, false], [x + w - 11, y, h, false]] as [number, number, number, boolean][]) {
+      for (let t = 0; t + 10 <= len; t += 12) {
+        const px = horiz ? sx + t : sx, py = horiz ? sy : sy + t;
+        g.beginPath(); g.moveTo(px + 1, py + 9); g.lineTo(px + 1, py + 1); g.lineTo(px + 9, py + 1); g.lineTo(px + 9, py + 6); g.lineTo(px + 5, py + 6); g.stroke();
+      }
+    }
+  };
+  const smudge = (x: number, y: number, w: number, h: number, seed: number) => {
+    let q = seed * 7919 + 13;
+    const r = () => ((q = (q * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(40,40,30,${0.03 + r() * 0.05})`; g.fillRect(x + r() * w, y + r() * h, 2 + r() * 8, 1 + r() * 3); }
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(50,45,35,0.18)');
+    g.fillStyle = grad; g.fillRect(x, y, w, h);
+  };
+  for (const [kind, n] of [...used.entries()].map(([key]) => [Math.floor(key / 100000), key % 100000])) {
+    const t = (texts[n] ?? '').split('|');
+    const key = `${kind}:${n}`;
+    if (kind === Amenity.NameSign && nName < 64) {
+      const x = (nName % 8) * 256, y = Math.floor(nName / 8) * 64; nName++;
+      g.fillStyle = '#1d6b43'; g.fillRect(x, y, 256, 64);
+      border(x, y, 256, 64, '#eef2ee', 4);
+      fit(g, t[0], x + 128, y + 26, 220, 30, '#ffffff');
+      fit(g, t[1] ?? '', x + 128, y + 51, 220, 14, '#e8efe9', 600);
+      smudge(x, y, 256, 64, n);
+      slots.set(key, rect(x, y, 256, 64));
+    } else if (kind === Amenity.Guide && nGuide < 16) {
+      const x = (nGuide % 4) * 512, y = 512 + Math.floor(nGuide / 4) * 192; nGuide++;
+      fret(x, y, 512, 192);
+      const [left, ahead, right] = t;
+      // Straight on at the top with an up arrow; the cross road left and right under it.
+      g.fillStyle = '#ffffff';
+      g.fillRect(x + 250, y + 70, 12, 70);
+      g.beginPath(); g.moveTo(x + 256, y + 40); g.lineTo(x + 236, y + 72); g.lineTo(x + 276, y + 72); g.fill();
+      g.fillRect(x + 60, y + 128, 392, 12);
+      g.beginPath(); g.moveTo(x + 36, y + 134); g.lineTo(x + 66, y + 116); g.lineTo(x + 66, y + 152); g.fill();
+      g.beginPath(); g.moveTo(x + 476, y + 134); g.lineTo(x + 446, y + 116); g.lineTo(x + 446, y + 152); g.fill();
+      fit(g, ahead, x + 256, y + 30, 200, 26, '#ffffff');
+      fit(g, left, x + 130, y + 104, 170, 28, '#ffffff');
+      fit(g, right, x + 382, y + 104, 170, 28, '#ffffff');
+      smudge(x, y, 512, 192, n + 50);
+      slots.set(key, rect(x, y, 512, 192));
+    } else if (kind === Amenity.Brown || kind === Amenity.Park) {
+      const [x, y] = smallCell();
+      if (kind === Amenity.Brown) {
+        const [name, en, arrow, dist] = t;
+        g.fillStyle = '#6b3d1f'; g.fillRect(x, y, 256, 96);
+        border(x, y, 256, 96, '#f1e6d6', 4);
+        fit(g, name, x + 112, y + 32, 180, 30, '#ffffff');
+        fit(g, en, x + 112, y + 60, 190, 13, '#f1e6d6', 600);
+        fit(g, dist, x + 112, y + 80, 120, 15, '#ffffff', 600);
+        fit(g, arrow, x + 226, y + 48, 40, 44, '#ffffff');
+      } else {
+        const [name, spaces] = t;
+        g.fillStyle = '#18478a'; g.fillRect(x, y, 256, 96);
+        g.fillStyle = '#ffffff'; g.fillRect(x + 10, y + 14, 56, 56);
+        fit(g, 'P', x + 38, y + 43, 48, 46, '#18478a', 800);
+        fit(g, name, x + 160, y + 30, 170, 22, '#ffffff');
+        g.fillStyle = '#0b1220'; g.fillRect(x + 100, y + 50, 120, 32);
+        fit(g, `空位 ${spaces}`, x + 160, y + 67, 112, 22, '#4cff7a', 700);
+      }
+      smudge(x, y, 256, 96, n + 99);
+      slots.set(key, rect(x, y, 256, 96));
+    }
+  }
+  // Fixed small cells: the round signs, the banner, the cabinet's front, the bins' labels.
+  const small = (key: string, paint: (x: number, y: number) => void) => { const [x, y] = smallCell(); paint(x, y); slots.set(key, rect(x, y, 256, 96)); };
+  const disc = (x: number, y: number, inner: (cx: number, cy: number) => void) => {
+    g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96);
+    g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#c8281e'; g.fill();
+    g.beginPath(); g.arc(x + 48, y + 48, 36, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill();
+    inner(x + 48, y + 48);
+  };
+  small('round0', (x, y) => disc(x, y, (cx, cy) => fit(g, '30', cx, cy + 2, 56, 40, '#111111', 800)));
+  small('round1', (x, y) => disc(x, y, (cx, cy) => fit(g, '40', cx, cy + 2, 56, 40, '#111111', 800)));
+  small('round2', (x, y) => disc(x, y, (cx, cy) => {
+    // No lorries: a lorry in black, struck through.
+    g.fillStyle = '#111111'; g.fillRect(cx - 24, cy - 12, 30, 20); g.fillRect(cx + 6, cy - 4, 16, 12);
+    g.beginPath(); g.arc(cx - 14, cy + 12, 5, 0, Math.PI * 2); g.arc(cx + 14, cy + 12, 5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#c8281e'; g.lineWidth = 8; g.beginPath(); g.moveTo(cx - 26, cy - 26); g.lineTo(cx + 26, cy + 26); g.stroke();
+  }));
+  small('banner', (x, y) => {
+    // The 姑苏 banner (十全街 2022): blue, a little bridge over water and a roof, the name down it.
+    g.fillStyle = '#2a5a9a'; g.fillRect(x, y, 96, 96);
+    g.fillStyle = '#e9eef5'; g.beginPath(); g.arc(x + 48, y + 78, 22, Math.PI, 0); g.lineWidth = 4; g.strokeStyle = '#e9eef5'; g.stroke();
+    g.fillRect(x + 20, y + 84, 56, 3);
+    fit(g, '姑苏', x + 48, y + 34, 80, 30, '#ffffff', 800);
+  });
+  small('cabinet', (x, y) => {
+    g.fillStyle = '#9ea3a6'; g.fillRect(x, y, 256, 96);
+    g.fillStyle = 'rgba(40,44,48,0.35)';
+    for (let k = 0; k < 6; k++) g.fillRect(x + 20, y + 14 + k * 5, 70, 2);
+    for (let k = 0; k < 6; k++) g.fillRect(x + 166, y + 14 + k * 5, 70, 2);
+    g.fillStyle = '#e6c21f'; g.beginPath(); g.moveTo(x + 128, y + 30); g.lineTo(x + 112, y + 58); g.lineTo(x + 144, y + 58); g.fill();
+    g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.moveTo(x + 130, y + 37); g.lineTo(x + 124, y + 47); g.lineTo(x + 132, y + 47); g.lineTo(x + 126, y + 56); g.stroke();
+    g.fillStyle = '#5a5f63'; g.fillRect(x + 127, y + 6, 2, 84);
+    // Sprayed small ads and a strip of paper, as on every cabinet.
+    g.fillStyle = 'rgba(30,30,30,0.7)'; g.font = `600 9px ${HEI}`; g.textAlign = 'left'; g.fillText('疏通下水道 138****', x + 24, y + 78);
+    g.fillStyle = '#f2efe6'; g.fillRect(x + 176, y + 62, 40, 22);
+    smudge(x, y, 256, 96, 7);
+  });
+  small('binBlue', (x, y) => { g.fillStyle = '#1f5fa0'; g.fillRect(x, y, 256, 96); fit(g, '可回收物', x + 128, y + 48, 230, 52, '#ffffff', 800); });
+  small('binGrey', (x, y) => { g.fillStyle = '#52575c'; g.fillRect(x, y, 256, 96); fit(g, '其他垃圾', x + 128, y + 48, 230, 52, '#ffffff', 800); });
+  const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(c));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = anisotropy;
+  return { texture, cell: (kind, n) => slots.get(`${kind}:${n}`) ?? slots.get('cabinet')!, small: (k) => slots.get(k)! };
+}
+
 /** Transformed copies of template geometries, merged; each with a colour and the atlas cell its uvs go to. */
 class Merger {
   private pos: number[] = [];
@@ -392,6 +525,137 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   for (let i = 0; i + S - 1 < data.length; i += S) if (data[i + 3] === Amenity.NameBox && !heads.includes(world.names[data[i + 4]])) heads.push(world.names[data[i + 4]]);
   const lit = new Merger(), gold = new Merger(), glow = new Merger();
   const litFaces = data.some((_, i) => i % S === 3 && (data[i] === Amenity.NameBox || data[i] === Amenity.PosterBox)) ? litAtlas(world, heads, anisotropy) : null;
+  // The street signs' faces (G14), each text once.
+  const kitUsed = new Map<number, number>();
+  for (let i = 0; i + S - 1 < data.length; i += S) {
+    const k = data[i + 3];
+    if (k === Amenity.NameSign || k === Amenity.Guide || k === Amenity.Brown || k === Amenity.Park) kitUsed.set(k * 100000 + data[i + 4], 1);
+  }
+  const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
+  const kitFaces = hasKit ? kitAtlas(world.kitTexts ?? [], kitUsed, anisotropy) : null;
+  const kit = new Merger();
+  /** Street furniture (ISSUES G14; art-style.html「街道设施」): local +z is `face`, x across it, y up. */
+  const addKit = (kind: number, n: number) => {
+    const K = kitFaces!;
+    const face2 = (w: number, h: number, y0: number, z: number, cell: Rect, back: Rect | null = cell) => {
+      kit.add(plane(w, h), at(0, y0, z), COLOR.white, cell);
+      if (back) kit.add(plane(w, h).rotateY(Math.PI), at(0, y0, -z), COLOR.white, back);
+    };
+    if (kind === Amenity.Bins) {
+      // A pair of sorting bins: dark grey frames, brown slatted sides, a slot under the sloping top, the labels.
+      for (const [bx, label] of [[-0.3, 'binBlue'], [0.3, 'binGrey']] as [number, string][]) {
+        add(box(0.52, 0.85, 0.42), at(bx, 0.45, 0), COLOR.wood);
+        for (const cx of [-0.25, 0.25]) for (const cz of [-0.2, 0.2]) add(box(0.04, 0.95, 0.04), at(bx + cx, 0.475, cz), COLOR.steel);
+        add(box(0.56, 0.06, 0.46), at(bx, 0.94, 0, 0.12), COLOR.steel);
+        add(box(0.3, 0.03, 0.02), at(bx, 0.8, 0.215), COLOR.iron);
+        kit.add(plane(0.4, 0.14), at(bx, 0.66, 0.215), COLOR.white, K.small(label));
+      }
+      solid(-0.6, 0.6, -0.23, 0.23, 1.0);
+    } else if (kind === Amenity.WoodBin) {
+      // 观前街's wooden box bin with a lid on four short legs.
+      add(box(0.6, 0.72, 0.48), at(0, 0.5, 0), COLOR.wood);
+      add(box(0.66, 0.06, 0.54), at(0, 0.89, 0), C('#5e3b22'));
+      for (const cx of [-0.26, 0.26]) for (const cz of [-0.2, 0.2]) add(box(0.06, 0.16, 0.06), at(cx, 0.08, cz), C('#3b2616'));
+      add(box(0.3, 0.06, 0.02), at(0, 0.72, 0.245), C('#2a1a10'));
+      solid(-0.33, 0.33, -0.27, 0.27, 0.92);
+    } else if (kind === Amenity.Hydrant) {
+      const red = C('#b3241c');
+      add(cyl(0.11, 0.62, 10), at(0, 0.31, 0), red);
+      add(cyl(0.16, 0.08, 10), at(0, 0.04, 0), C('#7d1c16'));
+      add(new THREE.SphereGeometry(0.12, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), at(0, 0.62, 0), red);
+      for (const sx of [-1, 1]) add(cyl(0.05, 0.12, 8).rotateZ(Math.PI / 2), at(sx * 0.15, 0.42, 0), red);
+      add(cyl(0.06, 0.1, 8).rotateX(Math.PI / 2), at(0, 0.36, 0.14), red);
+      solid(-0.17, 0.17, -0.17, 0.17, 0.75);
+    } else if (kind === Amenity.Cabinet) {
+      add(box(1.0, 1.35, 0.42), at(0, 0.775, 0), C('#9ea3a6'));
+      add(box(1.06, 0.1, 0.48), at(0, 0.05, 0), COLOR.concrete);
+      add(box(1.08, 0.05, 0.5), at(0, 1.475, 0), C('#8a8f92'));
+      kit.add(plane(0.96, 1.25), at(0, 0.775, 0.215), COLOR.white, K.small('cabinet'));
+      solid(-0.53, 0.53, -0.24, 0.24, 1.5);
+    } else if (kind === Amenity.NameSign) {
+      // The road-name sign: a grey pole, the green plate across the top, both faces.
+      add(cyl(0.04, 2.9, 8), at(0, 1.45, 0), C('#8a8f92'));
+      add(box(1.12, 0.38, 0.04), at(0, 2.7, 0), C('#1d6b43'));
+      face2(1.1, 0.36, 2.7, 0.022, K.cell(kind, n));
+      solid(-0.06, 0.06, -0.06, 0.06, 2.9);
+    } else if (kind === Amenity.Guide) {
+      // The cantilever direction sign: an octagonal grey pole at the kerb, the arm out over the lanes (local -x), the
+      // fret-bordered blue board hanging from it facing the traffic.
+      const grey = C('#7f8589');
+      add(new THREE.CylinderGeometry(0.13, 0.17, 6.6, 8), at(0, 3.3, 0), grey);
+      add(box(4.6, 0.16, 0.16), at(-2.2, 6.3, 0), grey);
+      add(box(3.4, 0.08, 0.08).rotateZ(0.32), at(-1.2, 5.75, 0), grey);
+      add(box(3.36, 1.3, 0.08), at(-3.0, 5.35, -0.05), C('#c9ccce'));
+      kit.add(plane(3.3, 1.24), at(-3.0, 5.35, 0.0), COLOR.white, K.cell(kind, n));
+      add(cyl(0.3, 0.3, 8), at(0, 0.15, 0), grey);
+      solid(-0.18, 0.18, -0.18, 0.18, 6.6);
+    } else if (kind === Amenity.Brown) {
+      add(cyl(0.045, 3.0, 8), at(0, 1.5, 0), C('#5d4a3a'));
+      add(box(1.24, 0.48, 0.04), at(0, 2.65, 0), C('#6b3d1f'));
+      face2(1.2, 0.45, 2.65, 0.022, K.cell(kind, n), null);
+      solid(-0.06, 0.06, -0.06, 0.06, 3.0);
+    } else if (kind === Amenity.Round) {
+      const key = `round${Math.min(2, Math.max(0, n))}`;
+      add(cyl(0.04, 2.6, 8), at(0, 1.3, 0), C('#e8e8e4'));
+      add(cyl(0.31, 0.03, 16).rotateX(Math.PI / 2), at(0, 2.35, 0), C('#9a9ea1'));
+      const [u0, v0, u1, v1] = K.small(key);
+      // (Only the left 96 px of the 256-wide cell hold the disc.)
+      kit.add(new THREE.CircleGeometry(0.3, 16), at(0, 2.35, 0.017), COLOR.white, [u0, v0, u0 + (u1 - u0) * (96 / 256), v1]);
+      solid(-0.06, 0.06, -0.06, 0.06, 2.6);
+    } else if (kind === Amenity.Park) {
+      // The car-park guidance screen on two legs: blue, a white P, the car park, the free spaces in green.
+      for (const sx of [-0.7, 0.7]) add(box(0.1, 2.6, 0.1), at(sx, 1.3, 0), C('#5a5f63'));
+      add(box(1.7, 1.05, 0.12), at(0, 2.05, 0), C('#18478a'));
+      face2(1.62, 0.98, 2.05, 0.065, K.cell(kind, n), null);
+      solid(-0.8, 0.8, -0.1, 0.1, 2.6);
+    } else if (kind === Amenity.Dock) {
+      // A row of public bike docks along the street (local z), the yellow-green bikes in them across it, the light
+      // green service kiosk at one end (东北街 2019, 景德路 2020).
+      const len = n * 0.8;
+      add(box(0.12, 0.12, len + 0.4), at(-0.55, 0.06, 0), C('#8a8f92'));
+      for (let k = 0; k < n; k++) {
+        const z = -len / 2 + 0.4 + k * 0.8;
+        add(box(0.16, 0.7, 0.16), at(-0.55, 0.35, z), C('#9aa0a4'));
+        // The bike: two wheels, a frame, a basket.
+        for (const wx of [-0.15, 0.85]) add(new THREE.TorusGeometry(0.3, 0.025, 4, 12).rotateY(Math.PI / 2), at(wx, 0.32, z), C('#222426'));
+        add(box(0.9, 0.06, 0.06), at(0.35, 0.55, z, 0, 0.25), C('#c8d23a'));
+        add(box(0.06, 0.5, 0.06), at(0.55, 0.6, z), C('#c8d23a'));
+        add(box(0.28, 0.2, 0.3), at(-0.2, 0.8, z), C('#c8d23a'));
+      }
+      add(box(0.7, 2.0, 0.6), at(-0.4, 1.0, len / 2 + 0.6), C('#9fd3a8'));
+      add(box(0.75, 0.08, 0.65), at(-0.4, 2.04, len / 2 + 0.6), C('#5a5f63'));
+      solid(-0.65, 1.2, -len / 2 - 0.1, len / 2 + 0.95, 1.0);
+    } else if (kind === Amenity.HangLamp) {
+      // Black post with a scrolled arm out toward the road (local +z), a lantern hanging from it (景德路 2020, 带城桥路 2022).
+      const black = C('#232527');
+      add(new THREE.CylinderGeometry(0.06, 0.09, 4.7, 8), at(0, 2.35, 0), black);
+      add(box(0.06, 0.06, 1.2), at(0, 4.55, 0.55), black);
+      add(new THREE.TorusGeometry(0.22, 0.025, 4, 10, Math.PI * 1.5).rotateY(Math.PI / 2), at(0, 4.28, 0.35), black);
+      add(cyl(0.015, 0.25, 4), at(0, 4.4, 1.1), black);
+      add(new THREE.ConeGeometry(0.26, 0.18, 6), at(0, 4.2, 1.1), black);
+      glow.add(new THREE.CylinderGeometry(0.2, 0.17, 0.42, 6), at(0, 3.9, 1.1), COLOR.white);
+      add(new THREE.CylinderGeometry(0.12, 0.18, 0.08, 6), at(0, 3.65, 1.1), black);
+      solid(-0.08, 0.08, -0.08, 0.08, 4.7);
+    } else if (kind === Amenity.TallLamp) {
+      // 10 m grey pole, two raking arms either way (over the road, local +z, and back over the pavement), flat LED heads.
+      const grey = C('#7f8589');
+      add(new THREE.CylinderGeometry(0.08, 0.14, 10, 8), at(0, 5, 0), grey);
+      for (const sz of [1, -1]) {
+        add(box(0.07, 0.07, 1.9), at(0, 9.65, sz * 0.9, sz * -0.25), grey);
+        add(box(0.34, 0.08, 0.7), at(0, 9.85, sz * 1.95), grey);
+        glow.add(box(0.28, 0.02, 0.6), at(0, 9.8, sz * 1.95), COLOR.white);
+      }
+      solid(-0.15, 0.15, -0.15, 0.15, 10);
+    } else if (kind === Amenity.Flag) {
+      // The 姑苏 banners either side of a lamp post on 十全街 (the post is the plain lamp's).
+      for (const sx of [-1, 1]) {
+        add(box(0.03, 0.03, 0.62), at(sx * 0.0, 4.55, sx * 0.34), C('#3d4145'));
+        add(box(0.03, 0.03, 0.62), at(sx * 0.0, 3.05, sx * 0.34), C('#3d4145'));
+        kit.add(plane(0.55, 1.45).rotateY(Math.PI / 2), at(0.0, 3.8, sx * 0.36), COLOR.white, K.small('banner'));
+        kit.add(plane(0.55, 1.45).rotateY(-Math.PI / 2), at(-0.005, 3.8, sx * 0.36), COLOR.white, K.small('banner'));
+      }
+    }
+  };
   for (let i = 0; i + S - 1 < data.length; i += S) {
     const [x, y, face, kind, n] = data.slice(i, i + S);
     const key = `${Math.floor(x / TILE)},${Math.floor(y / TILE)}`;
@@ -576,6 +840,8 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
         add(box(0.16, 0.03, 0.3), at(px, 1.4 - 1.17 * Math.cos(a), 1.17 * Math.sin(a) + 0.06, a), COLOR.tread);
       }
       solid(-0.5, 0.5, -0.6, 0.6, 1.5);
+    } else if (kind >= Amenity.Bins && kitFaces) {
+      addKit(kind, n);
     }
   }
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: paintAtlas(anisotropy), side: THREE.DoubleSide });
@@ -598,6 +864,12 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     // Lit up properly after dark (ISSUES B55).
     onNight((night) => { litMat.emissiveIntensity = 0.35 + 0.55 * night; });
     group.add(new THREE.Mesh(lit.build(), litMat));
+  }
+  if (kitFaces && !kit.empty) {
+    const kitMesh = new THREE.Mesh(kit.build(), new THREE.MeshLambertMaterial({ map: kitFaces.texture, side: THREE.DoubleSide }));
+    kitMesh.castShadow = true;
+    kitMesh.receiveShadow = true;
+    group.add(kitMesh);
   }
   console.info(`[amenities] ${data.length / S} fixtures in ${tiles.size} tiles`);
   return { group, colliders };

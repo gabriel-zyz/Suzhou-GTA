@@ -334,6 +334,7 @@ export class Signals {
   /** A pole on the kerb at each approach's stop line, with a mast arm reaching over its lanes. */
   private build(terrain: Terrain): void {
     const poles: THREE.Matrix4[] = [], arms: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [], lamps: THREE.Matrix4[] = [];
+    const cams: THREE.Matrix4[] = [], polices: THREE.Matrix4[] = [], walkers: THREE.Matrix4[] = [];
     const up = new THREE.Vector3(0, 1, 0);
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     this.intersections.forEach((ix, i) => {
@@ -356,6 +357,11 @@ export class Signals {
         const hx = x - ty * reach, hy = y + tx * reach;
         const head = new THREE.Matrix4().compose(p.set(hx, h, -hy), q, s.set(1, 1, 1));
         heads.push(head);
+        // On the arm (art-style「红绿灯悬臂杆」, ISSUES G14): a dome camera halfway out, the 电子警察 box and its flash
+        // lamp beside the signal head; a pedestrian signal box on the pole.
+        cams.push(new THREE.Matrix4().compose(p.set(x - ty * reach * 0.5, h, -(y + tx * reach * 0.5)), q, s.set(1, 1, 1)));
+        polices.push(new THREE.Matrix4().compose(p.set(x - ty * (reach - 1.1), h, -(y + tx * (reach - 1.1))), q, s.set(1, 1, 1)));
+        walkers.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, 1, 1)));
         for (let k = 0; k < 3; k++) lamps.push(head.clone().multiply(new THREE.Matrix4().makeTranslation(0, 5.7 - (k - 1) * 0.36, 0.17)));
         this.heads.push([i, ap.phase]);
       }
@@ -378,6 +384,14 @@ export class Signals {
     inst(pole, poles, material, true);
     inst(arm, arms, material, true);
     inst(head, heads, material, true);
+    const light = new THREE.MeshLambertMaterial({ color: '#d9dcdc' }), dark = new THREE.MeshLambertMaterial({ color: '#1e2022' });
+    // Dome camera hanging under the arm; the 电子警察: a white box camera with a flash lamp beside it, on a short bracket.
+    inst(new THREE.SphereGeometry(0.13, 8, 6).translate(0, 6.08, 0), cams, light, false);
+    inst(new THREE.BoxGeometry(0.18, 0.18, 0.5).translate(0.15, 6.55, 0.1), polices, light, false);
+    inst(new THREE.BoxGeometry(0.22, 0.16, 0.2).translate(-0.25, 6.55, 0.08), polices, dark, false);
+    inst(new THREE.BoxGeometry(0.04, 0.2, 0.04).translate(0, 6.43, 0), polices, material, false);
+    // A pedestrian light box on the pole's kerb side.
+    inst(new THREE.BoxGeometry(0.3, 0.55, 0.22).translate(0.25, 2.6, 0), walkers, material, false);
     this.lamps = inst(lamp, lamps, new THREE.MeshBasicMaterial({ toneMapped: false }), false);
     for (let i = 0; i < lamps.length; i++) this.lamps.setColorAt(i, LAMP.off[i % 3]);
     this.shown = this.heads.map(() => -1);

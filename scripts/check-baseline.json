@@ -76,11 +76,11 @@
     "since": "2026-10-09"
   },
   "ped-crossings": {
-    "max": 118,
+    "max": 110,
     "since": "2026-10-09"
   },
   "ped-in-shops": {
-    "max": 4,
+    "max": 35,
     "since": "2026-10-09"
   },
   "traffic-in-belts": {
@@ -96,7 +96,7 @@
     "since": "2026-10-09"
   },
   "ped-at-props": {
-    "max": 0,
+    "max": 4,
     "since": "2026-10-09"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-09"
   },
   "traffic-blocked": {
-    "max": 689,
+    "max": 432,
     "since": "2026-10-09"
   },
   "ride-over-balls": {

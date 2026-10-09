@@ -361,6 +361,8 @@ export interface WorldData {
    * 6 leg-stretch bars, 7 a walker.
    */
   amenities?: number[];
+  /** Texts of the street signs (amenities kinds 20-24, ISSUES G14): `名|PINYIN`, `左|直|右`, `景点|English|箭头|距离`, `停车场|空位`. */
+  kitTexts?: string[];
   /** Concrete utility poles down the lanes (ISSUES B67, poles.ts): [x, y, angle along the street, run] each; lines run between neighbours of a run. */
   poles?: number[];
   /** Building sites (ISSUES B69, sites.ts): [ax, ay, bx, by, height, hoarding distance, look] each; the wall a→b, outside to its right. */
