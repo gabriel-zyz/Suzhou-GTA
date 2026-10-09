@@ -166,7 +166,8 @@ for (const el of raw.elements) {
   if (el.type !== 'way' || !t.highway || !el.geometry) continue;
   const cls = ROADS[t.highway];
   if (!cls) continue;
-  if (t.tunnel && t.tunnel !== 'no') continue;
+  // A passage through a building is a street at grade: under 金门 and 阊门 the gateways (ISSUES R41).
+  if (t.tunnel && t.tunnel !== 'no' && t.tunnel !== 'building_passage') continue;
   if (num(t.layer) < 0 || t.indoor === 'yes') continue;
   if (t.area === 'yes') {
     for (const { outer, holes } of polygonsOf(el)) plazas.push({ ring: outer, holes });

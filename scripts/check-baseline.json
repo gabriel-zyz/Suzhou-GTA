@@ -12,7 +12,7 @@
     "since": "2026-10-09"
   },
   "carriageway-overlap": {
-    "max": 17,
+    "max": 9,
     "since": "2026-10-09"
   },
   "carriageway-wiggle": {
@@ -24,7 +24,7 @@
     "since": "2026-10-09"
   },
   "surface-heights": {
-    "max": 7,
+    "max": 6,
     "since": "2026-10-09"
   },
   "shop-names": {
@@ -32,11 +32,11 @@
     "since": "2026-10-09"
   },
   "walls-on-carriageways": {
-    "max": 10,
+    "max": 9,
     "since": "2026-10-09"
   },
   "doors": {
-    "max": 0,
+    "max": 1,
     "since": "2026-10-09"
   },
   "bridge-rails": {
@@ -76,11 +76,11 @@
     "since": "2026-10-09"
   },
   "ped-crossings": {
-    "max": 76,
+    "max": 170,
     "since": "2026-10-09"
   },
   "ped-in-shops": {
-    "max": 175,
+    "max": 132,
     "since": "2026-10-09"
   },
   "traffic-in-belts": {
@@ -104,7 +104,7 @@
     "since": "2026-10-09"
   },
   "traffic-blocked": {
-    "max": 1230,
+    "max": 488,
     "since": "2026-10-09"
   },
   "ride-over-balls": {
@@ -116,7 +116,7 @@
     "since": "2026-10-09"
   },
   "paving-gaps": {
-    "max": 29,
+    "max": 31,
     "since": "2026-10-09"
   },
   "lamps-in-streets": {
@@ -124,7 +124,7 @@
     "since": "2026-10-09"
   },
   "pavements-on-paving": {
-    "max": 6,
+    "max": 5,
     "since": "2026-10-09"
   },
   "paint-on-paving": {

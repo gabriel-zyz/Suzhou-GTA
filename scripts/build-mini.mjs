@@ -2742,6 +2742,8 @@ for (const f of fabric) {
     const na = Math.round((ang + rotation(cx, cy)) * 1000) / 1000;
     const ring = boxRing(nx, ny, na, hl, hw);
     if (occ.hits([ring], GAP)) continue;
+    // (Measured on the streets too: the 1 m raster lets a corner onto a pavement, ISSUES R41.)
+    if (intrusion(ring).d > STREET_TOL) continue;
     outHouses.push([r1(nx), r1(ny), na, hl, hw, h]);
     occ.fill([ring], 1, GAP);
     keptHouses++;
@@ -2783,6 +2785,8 @@ for (const r of kept) {
           const cx = ax + dx * (t + w / 2) + nx * off, cy = ay + dy * (t + w / 2) + ny * off;
           const ring = boxRing(cx, cy, ang, w / 2 - 0.1, depth / 2);
           if (occ.hits([ring], 0.1)) continue;
+          // (Nor onto another street's pavement at a bend or a corner: the raster misses half a metre, ISSUES R41.)
+          if (intrusion(ring).d > STREET_TOL) continue;
           const levels = hash01(rowSeed * 5 + 3) < 0.55 ? 2 : 3;
           outHouses.push([r1(cx), r1(cy), ang, r1(w / 2 - 0.1), r1(depth / 2), r1(levels * LEVEL_HEIGHT + 0.4)]);
           occ.fill([ring], 1, 0.25);
@@ -2831,6 +2835,8 @@ const infillPass = ({ spacing, gap, reach, sizes, length, width, onlyInTown }) =
         if (hw < 1.6) break;
         const ring = boxRing(cx, cy, ang, hl, hw);
         if (occ.hits([ring], gap)) continue;
+        // (The 1 m raster lets a corner slip half a metre onto a pavement: measured on the streets themselves, ISSUES R41.)
+        if (intrusion(ring).d > STREET_TOL) continue;
         const levels = rB < 0.25 || k < 0.7 ? 1 : rB < 0.85 ? 2 : 3;
         outHouses.push([r1(cx), r1(cy), ang, hl, hw, r1(levels * LEVEL_HEIGHT + 0.4)]);
         occ.fill([ring], 1, gap);
@@ -3796,16 +3802,38 @@ const civicSites = [];
 }
 // Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
 // there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
+// The bridges over the canals count here too, their pavements carried across (五龙堂, 中街路: ISSUES R41).
 {
   let dropped = 0;
+  const bridgeFronts = new BoxGrid(20);
+  for (const r of kept) {
+    if (r.k > 3 || !r.b || r.u || r.bx) continue;
+    const reach = r.w / 2 + frontOf(r) - 0.2;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      bridgeFronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+    }
+  }
+  const onBridge = (p) => {
+    const n = p.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, L = Math.hypot(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.5));
+      for (let k = 0; k < steps; k++) {
+        const x = p[2 * i] + ((p[2 * j] - p[2 * i]) * k) / steps, y = p[2 * i + 1] + ((p[2 * j + 1] - p[2 * i + 1]) * k) / steps;
+        for (const sg of bridgeFronts.near(x, y, 0)) if (sg.reach - closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] > STREET_TOL) return true;
+      }
+    }
+    return false;
+  };
   for (let i = outBuildings.length - 1; i >= 0; i--) {
     const b = outBuildings[i];
     if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
-    if (intrusion(b.p).d > STREET_TOL) { outBuildings.splice(i, 1); dropped++; }
+    if (intrusion(b.p).d > STREET_TOL || onBridge(b.p)) { outBuildings.splice(i, 1); dropped++; }
   }
   for (let i = outHouses.length - 1; i >= 0; i--) {
     const [cx, cy, ang, hl, hw] = outHouses[i];
-    if (intrusion(boxRing(cx, cy, ang, hl, hw)).d > STREET_TOL) { outHouses.splice(i, 1); dropped++; }
+    const ring = boxRing(cx, cy, ang, hl, hw);
+    if (intrusion(ring).d > STREET_TOL || onBridge(ring)) { outHouses.splice(i, 1); dropped++; }
   }
   log(`[mini] buildings still on a street or its pavement dropped: ${dropped}`);
 }
