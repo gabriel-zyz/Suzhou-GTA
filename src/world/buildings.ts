@@ -3,7 +3,7 @@ import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type Worl
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
 import { NIGHT } from './night';
-import { WATER_LEVEL } from './terrain';
+import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
@@ -1721,8 +1721,16 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     let base = 0;
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
     const xincun = b.s === BuildingStyle.Modern && b.h <= 21 && inTown(b.p[0], b.p[1]);
+    // On a garden hill (沧浪亭's pavilion): the whole building stands at the lowest of its corners' heights.
+    let onHill = 0;
+    if (world.mounds?.length) {
+      onHill = Infinity;
+      for (let k = 0; k < b.p.length; k += 2) onHill = Math.min(onHill, moundHeight(world.mounds, b.p[k], b.p[k + 1]));
+    }
+    const fineB = fine.at(b.p[0], b.p[1]), mark = builder.mark, fineMark = fineB.mark;
     try {
-      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fine.at(b.p[0], b.p[1]), xincun, shops && ((edge) => shops.onWall(i, edge)));
+      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fineB, xincun, shops && ((edge) => shops.onWall(i, edge)));
+      if (onHill > 0.05) { builder.lift(mark, onHill); fineB.lift(fineMark, onHill); }
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
     }

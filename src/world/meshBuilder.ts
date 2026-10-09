@@ -96,6 +96,16 @@ export class MeshBuilder {
     return this.pos.n / 9;
   }
 
+  /** Number of position floats so far: a mark for `lift`. */
+  get mark(): number {
+    return this.pos.n;
+  }
+
+  /** Raises everything added since `mark` by `dy` (a building standing on a garden hill, ISSUES G13). */
+  lift(mark: number, dy: number): void {
+    for (let i = mark + 1; i < this.pos.n; i += 3) this.pos.a[i] += dy;
+  }
+
   /**
    * Adds a triangle. When `facing` is given the winding is flipped if needed
    * so the face normal points along it. `surface.uv` holds the 3 vertices' uvs.

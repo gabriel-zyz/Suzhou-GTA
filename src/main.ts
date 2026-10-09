@@ -154,6 +154,7 @@ async function main(): Promise<void> {
 
   const t0 = performance.now();
   const terrain = new Terrain(world);
+  if (world.mounds?.length) terrain.setMounds(world.mounds);
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.

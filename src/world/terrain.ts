@@ -425,6 +425,21 @@ export interface BankRun {
 
 const key = (x: number, y: number) => `${x},${y}`;
 
+/**
+ * Height of the garden hills (WorldData.mounds, [cx, cy, rx, ry, angle, height] each) at a point: a smooth dome,
+ * level with the ground at its foot (ISSUES G13). Shared by Terrain (where feet stand) and ground.ts (what is drawn).
+ */
+export function moundHeight(mounds: readonly number[], x: number, y: number): number {
+  let h = 0;
+  for (let i = 0; i + 5 < mounds.length; i += 6) {
+    const cx = mounds[i], cy = mounds[i + 1], rx = mounds[i + 2], ry = mounds[i + 3], a = mounds[i + 4], top = mounds[i + 5];
+    const dx = x - cx, dy = y - cy, c = Math.cos(a), s = Math.sin(a);
+    const u = (dx * c + dy * s) / rx, v = (-dx * s + dy * c) / ry, d2 = u * u + v * v;
+    if (d2 < 1) h = Math.max(h, top * (1 - d2) * (1 - d2));
+  }
+  return h;
+}
+
 export class Terrain {
   readonly decks: Deck[] = [];
   readonly banks: BankRun[] = [];
@@ -457,6 +472,18 @@ export class Terrain {
   private kerb = 0;
 
   private floors: ((x: number, y: number) => number | null) | null = null;
+  /** Garden hills (WorldData.mounds): [cx, cy, rx, ry, angle, height] each. */
+  private mounds: number[] = [];
+
+  /** Garden hills: the ground rises over them (ISSUES G13). */
+  setMounds(mounds: number[]): void {
+    this.mounds = mounds;
+  }
+
+  /** How far a garden hill lifts the ground here (0 off every hill). */
+  moundAt(x: number, y: number): number {
+    return moundHeight(this.mounds, x, y);
+  }
 
   /** Shop floors: inside a shop's room (see shops.ts) the ground is its floor. */
   setFloors(floors: (x: number, y: number) => number | null): void {
@@ -556,6 +583,7 @@ export class Terrain {
       if (floor !== null) h = floor < this.kerb && this.pavements?.contains(x, y) ? this.kerb : floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
       else h = this.roadSurfaceAt(x, y);
+      if (this.mounds.length) h += this.moundAt(x, y);
     }
     if (this.cuts.length) {
       // Over an underpass the street is gone: down in the cutting, unless up on a deck across it.

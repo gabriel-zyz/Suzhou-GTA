@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, standardOf, type RoadData, type WorldData } from './types';
-import { MeshBuilder, addFlatPolygon, addRibbon } from './meshBuilder';
+import { MeshBuilder, addFlatPolygon, addRibbon, v3 } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
+import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
 import { APRON, PLANTER_GAP, SURFACE_Y as Y } from './surfaceLevels';
 
 export { APRON };
 
+const UP = new THREE.Vector3(0, 1, 0);
+
 const COLORS = {
   ground: new THREE.Color('#9d9788'),
   park: new THREE.Color('#7c9763'),
-  garden: new THREE.Color('#6a8c58'),
+  /** The walled gardens' ground under the trees: earth and 书带草, no lawns (卫星图, ISSUES G13). */
+  garden: new THREE.Color('#6d7253'),
   plaza: new THREE.Color('#b3ab99'),
   /** Asphalt by road standard: 大马路, 小马路, 小巷 (docs/road-standard.md). */
   asphalt: [new THREE.Color('#3d3f43'), new THREE.Color('#46484c'), new THREE.Color('#57585b')],
@@ -61,6 +65,20 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // Three layers, each with its own grain (surfaceDetail.ts): lawns, concrete and flags, asphalt.
   const surface = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder();
   for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
+  // Garden hills (沧浪亭's 土山): a 1 m grid of the dome over each, in the gardens' ground colour; the paths running
+  // into it go under (people walk over the top, Terrain.heightAt).
+  const mounds = world.mounds ?? [];
+  for (let i = 0; i + 5 < mounds.length; i += 6) {
+    const cx = mounds[i], cy = mounds[i + 1], r = Math.max(mounds[i + 2], mounds[i + 3]), STEP = 1;
+    const at = (x: number, y: number) => v3(x, y, Y.green + 0.06 + moundHeight(mounds, x, y));
+    const inside = (x: number, y: number) => moundHeight(mounds, x, y) > 0;
+    for (let x = cx - r; x < cx + r; x += STEP) {
+      for (let y = cy - r; y < cy + r; y += STEP) {
+        if (![[x, y], [x + STEP, y], [x, y + STEP], [x + STEP, y + STEP]].some(([px, py]) => inside(px, py))) continue;
+        surface.quad(at(x, y), at(x + STEP, y), at(x + STEP, y + STEP), at(x, y + STEP), COLORS.garden, UP);
+      }
+    }
+  }
   // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
   for (const p of world.plazas) if (!p.pv) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
   const trimAt = asphaltTrims(world.roads);

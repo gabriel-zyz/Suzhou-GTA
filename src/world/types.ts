@@ -380,6 +380,8 @@ export interface WorldData {
   compoundGates?: number[];
   /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
   rockeries?: number[];
+  /** Earth hills in the gardens (沧浪亭's 土山), [cx, cy, rx, ry, angle, height] each: Terrain.moundAt (ISSUES G13). */
+  mounds?: number[];
   /** Lantern lamps outside the planted belts (干将河's banks, the 乐桥 cutting): [x, y, armAngle] each. */
   lanterns?: number[];
   /**

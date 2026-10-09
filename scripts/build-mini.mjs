@@ -3214,6 +3214,33 @@ for (const G of gardens) {
 }
 log(`[mini] garden walls: ${gardens.length} gardens, ${gardenWalls.length} runs (${Math.round(gardenWalls.reduce((s, p) => { for (let i = 0; i + 3 < p.length; i += 2) s += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return s; }, 0))} m), ${gardenGates.length / 6} gates`);
 
+// ---------- garden paths and hills ----------
+// The paths in the gardens are narrow stone ways (花街小径) under the trees, not lanes: 1.4 m, their bridges as they
+// were (ISSUES G13). And 沧浪亭's earth hill (土山, its pavilion on top, old trees all over it; the satellite, the
+// garden's own plan): a smooth mound inside the ring of paths round the pavilion, clear of the pond to the west and
+// the halls (面水轩 north, 清香馆 and 明道堂 south). [cx, cy, rx, ry, angle, height] each (Terrain.setMounds).
+const GARDEN_PATH = 1.4;
+const mounds = [];
+{
+  let narrowed = 0;
+  for (const r of kept) {
+    if (r.k !== 4 || r.b || r.w <= GARDEN_PATH) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    if (!gardenAt(r.p[mid], r.p[mid + 1])) continue;
+    r.w = GARDEN_PATH;
+    narrowed++;
+  }
+  log(`[mini] garden paths narrowed to ${GARDEN_PATH} m: ${narrowed}`);
+  const pavilion = outBuildings.find((b) => b.n != null && nameOf(b.n) === '沧浪亭');
+  const G = gardens.find((g) => g.name === '沧浪亭');
+  if (pavilion && G) {
+    const [px, py] = ringCentre(pavilion.p);
+    // Its long axis east-west like the garden's middle; the pavilion on its east shoulder, as it stands.
+    mounds.push(r1(px - 4), r1(py + 0.5), 17, 10, 0.12, 4.5);
+    log(`[mini] 沧浪亭 hill at ${r1(px - 4)},${r1(py + 0.5)}`);
+  } else log('[mini] 沧浪亭 hill: pavilion or garden not found');
+}
+
 // ---------- garden planting and rockeries ----------
 // The classical gardens are densely planted: bamboo along the white walls,
 // pines, maples and osmanthus between the halls, willows and maples by the
@@ -5136,6 +5163,7 @@ const world = {
   streetWalls: frontage.walls,
   compoundGates: frontage.gates,
   rockeries,
+  mounds,
   lanterns,
   plantedBeds,
   cityWalls,
