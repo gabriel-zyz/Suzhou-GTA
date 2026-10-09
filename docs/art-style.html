@@ -157,7 +157,7 @@ dl.spec dd { margin: 0; }
 <main>
 <h1>姑苏狂飙美术风格设计稿</h1>
 <p class="meta">2026-10-05 · 参考：用户给的圣安地列斯画风图（主角骑黄色共享单车上班） · 只改画风：街道布局、地图、路宽、房子位置、店名一律不动</p>
-<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）。</p>
+<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）；10-09 补了公厕和小区里的设施、执勤和环卫的车、银杏和桂花（ISSUES B62）。</p>
 <p class="lead">画风学《圣安地列斯》：模型面数低、棱角看得出来，细节全靠贴图；贴图像照片又像手绘，明暗和脏旧都画在上面；白天的光柔和，远处有一层蓝灰色的雾。下面的样板都是本页实时渲染的 3D，可以拖动转着看。</p>
 
 <nav class="toc" aria-label="目录">
@@ -379,6 +379,17 @@ dl.spec dd { margin: 0; }
   <div class="card"><h3>快递三轮、拉货三轮</h3><p>前半截是电瓶车，后面一个封闭货箱（写「快递」，不印公司）或一个红色敞口车斗堆着纸箱（东北街、临顿路全景）。</p></div>
   <div class="card"><h3>新国标小电驴、圆润踏板车</h3><p>小电驴车架细、带脚踏、后货架；踏板车是一体的圆壳子和一圈 LED 圆前灯，哑光灰、红。和原来的方踏板车混着出现。</p></div>
 </div>
+<h3>执勤和环卫的车 <span class="badge new">10-09 补</span></h3>
+<p>路人里有巡逻民警、急救员、消防员、环卫工，这里补上他们的车。保洁三轮照全景；警车、救护车、消防车、扫路车古城全景里没拍到停着的，照全国统一的涂装画，做进游戏前找苏州的实拍照片再核。消防车是「不做大卡车」的唯一例外：因果巷消防救援站就在古城里。</p>
+<div class="view wide" data-view="duty"><div class="wait">正在出警…</div></div>
+<div class="bar"><button type="button" data-cam="duty:0" aria-pressed="true">一排</button><button type="button" data-cam="duty:1">警车</button><button type="button" data-cam="duty:2">救护车</button><button type="button" data-cam="duty:3">消防车</button><button type="button" data-cam="duty:4">环卫</button><span class="hint">拖动旋转 · Shift+拖动平移 · 双击复位</span></div>
+<div class="grid g3">
+  <div class="card"><h3>警车</h3><p>白色三厢车，腰下一道藏蓝宽带、上面一条亮蓝细线；前门「公安」、后门「POLICE」、后翼子板「110」；车顶红蓝警灯。前门的盾形是简化的，不照真警徽画。白底黑字的牌，尾巴上一个红「警」，号码照样全是字母。</p></div>
+  <div class="card"><h3>救护车</h3><p>白色高顶厢式车，腰线一道红带，侧面红字「急救」「120」、蓝色生命之星，后厢上半截磨砂窗、侧滑门，车顶前沿红蓝警灯。停在医院门口，急救员从后门推担架（路人「医院门口」那组）。</p></div>
+  <div class="card"><h3>消防车 <span class="badge">例外</span></h3><p>中型水罐车约 6.4 m：红色平头驾驶室，后面器材厢两边各三扇银灰卷帘门，腰线一道白带，写「消防救援　119」；车顶铝梯、驾驶室顶红色警灯；白底黑字加红「应急」的牌。</p></div>
+  <div class="card"><h3>环卫保洁三轮</h3><p>白色电动三轮，驾驶座上一个白顶棚加前挡风；后斗前头一只白工具箱写「道路保洁」，后面两只蓝色垃圾桶，插着竹扫帚和长柄夹子（十全街 2022 年全景）。保洁员骑着它沿街收垃圾。</p></div>
+  <div class="card"><h3>小型扫路车</h3><p>白色平头小驾驶室，后面白箱体一道绿带写「环卫」，前轮前面两只黑色圆盘扫刷，绿牌。清早在大马路、小马路上扫。</p></div>
+</div>
 </section>
 
 <section id="plants">
@@ -391,6 +402,16 @@ dl.spec dd { margin: 0; }
   <div class="card"><h3>香樟</h3><p>树干深灰有纵纹，树冠圆而密，叶子深绿发亮。</p></div>
   <div class="card"><h3>垂柳</h3><p>河边。树干短而歪，枝条一缕缕垂下来，用竖着的长插片。</p></div>
   <div class="card"><h3>绿篱、红叶石楠</h3><p>机非绿化带里的绿篱，顶上一圈毛边；临顿路的是红叶石楠，顶上红、下面绿。</p></div>
+</div>
+<h3>银杏、桂花 <span class="badge new">10-09 补</span></h3>
+<p>季节一节里说到银杏变黄、桂花常绿，道前街也已经种了银杏（ISSUES R20），这里补上两种树的样张。左边两棵银杏是夏天和秋天，右边两棵桂花是平时和九十月开花。</p>
+<div class="view wide" data-view="plants2"><div class="wait">正在种树…</div></div>
+<div class="bar"><button type="button" data-cam="plants2:0" aria-pressed="true">四棵</button><button type="button" data-cam="plants2:1">银杏秋天</button><button type="button" data-cam="plants2:2">桂花开花</button><span class="hint">拖动旋转 · Shift+拖动平移 · 双击复位</span></div>
+<div class="grid g4">
+  <div class="card"><h3>银杏</h3><p>一根直的主干，侧枝斜着往上，树冠窄、上尖下宽的塔形，扇形小叶。行道树照样下 1.2 m 刷白。道前街饮马桥一段、北寺塔和寺庙里多。</p></div>
+  <div class="card"><h3>银杏秋天</h3><p>十一月整树金黄，叶子掉得快，树下和慢车道上铺一层黄叶（道前街南侧，R20 已做进游戏）。冬天只剩枝。</p></div>
+  <div class="card"><h3>桂花</h3><p>苏州市花。小区、园林、公园、河边多，几根矮主干，树冠圆而密、一直垂到离地半米多，深绿小叶，四季常绿。</p></div>
+  <div class="card"><h3>桂花开花</h3><p>九、十月叶腋里一簇簇金黄、橙黄的小花，远看树冠上星星点点。游戏里这时候路人多一个闻花香、摘桂花的动作（第 5 阶段）。</p></div>
 </div>
 </section>
 
@@ -460,6 +481,18 @@ dl.spec dd { margin: 0; }
   <div class="card"><h3>白色方花箱</h3><p>白箱子里一丛绿植，人行道上隔几米一个（你给的照片）。</p></div>
   <div class="card"><h3>木纹方花箱</h3><p>1.2 m 见方的红棕色木板条箱，种一棵小树（带城桥路 2022 年全景）。</p></div>
   <div class="card"><h3>深棕长花槽</h3><p>矮长槽里种红黄的花，几个之间用矮铁栏连起来，挡在店门口和路缘之间（十全街 2022 年全景）。</p></div>
+</div>
+<h3>公厕和小区里的设施 <span class="badge new">10-09 补</span></h3>
+<p>用户 10-09 指出漏了公厕，扫了一遍同类后补这六样。公厕照 OSM 标的古城 51 处公厕附近的全景（学士街、百步街几处新修的都是同一种苏式小房子）；垃圾投放点和河边的健身器材照全景；车棚、充电桩、快递柜在小区里面，全景车开不进去，照通用式样画，做进游戏前找实拍照片再核。</p>
+<div class="view wide" data-view="amenity"><div class="wait">正在盖公厕…</div></div>
+<div class="bar"><button type="button" data-cam="amenity:0" aria-pressed="true">一排</button><button type="button" data-cam="amenity:1">公厕</button><button type="button" data-cam="amenity:2">垃圾投放点</button><button type="button" data-cam="amenity:3">车棚和快递柜</button><button type="button" data-cam="amenity:4">长椅和健身器材</button><span class="hint">拖动旋转 · Shift+拖动平移 · 双击复位</span></div>
+<div class="grid g3">
+  <div class="card"><h3>公厕</h3><p>一层小房子，白粉墙、小青瓦两坡顶，屋脊顺着街；墙根 0.6 m 深灰面砖勒脚；门洞米黄门套、不装门，看得见里面的白瓷砖；门窗上各挑一个小瓦檐，两头白底黑回纹；窗是磨砂玻璃加竖铁栅；门边一块深棕框竖牌「公共卫生间」、一块绿色管理公示牌；侧墙挂空调外机（学士街 2020、百步街 2019 年全景）。老巷里还有更旧的：一间刷白的平房，小青瓦顶，墙上挂一块小牌（东北街 2017、悬桥巷 2015 年全景），照「破旧：照现实」的旧档画。</p></div>
+  <div class="card"><h3>垃圾分类投放点</h3><p>贴着墙的深灰钢架小棚，顶上一块钢板，蓝色背板写「生活垃圾分类投放点」和投放时间，四只 240 L 带轮桶排在一道水泥台上：厨余垃圾绿、其他垃圾灰、可回收物蓝、有害垃圾红；旁边一个不锈钢洗手池。棚子照大王家巷 2017 年全景（那时桶还全是蓝的），桶照 2020 年起的四分类。</p></div>
+  <div class="card"><h3>非机动车棚和充电桩</h3><p>老新村楼下：钢柱、往前低的蓝色彩钢瓦顶，后梁上隔一个车位一只白色扫码充电盒，线垂到电瓶车座下；前梁挂蓝牌「非机动车停放充电区」，一头挂红色灭火器箱。电瓶车车头朝里停。</p></div>
+  <div class="card"><h3>快递柜</h3><p>小区门口、楼道口：四列格子柜，第二列一块屏幕和扫码口，顶上一块挡雨板；白灰柜身，绿顶条写「智能快递柜」，不印牌子。柜门上贴着取件码的小纸条。</p></div>
+  <div class="card"><h3>长椅</h3><p>环古城河步道、公园、广场：深灰铸铁腿、木条坐面和靠背的长椅；步行街、广场边：花岗岩条凳上铺一层木条。都晒得发白、木条有裂。</p></div>
+  <div class="card"><h3>健身器材</h3><p>河边、公园里是木纹色的：扭腰器（中间一根柱，顶上圆把手，地上三个转盘）、高低三道的压腿杠（南浩街河边 2017 年全景）；老新村空地上是黄色钢管配蓝色的漫步机、扭腰器，漆掉得斑斑驳驳。</p></div>
 </div>
 </section>
 
@@ -705,6 +738,9 @@ dl.spec dd { margin: 0; }
     <tr><td>街头和破旧（10-07）：斑驳的墙、空关的老宅、水泥墙、小广告和刷掉的灰块、墙上的纸、黑白涂鸦和签名（10-08 由彩色改黑白）；纹身馆、二手球鞋店进店名池，电玩城、台球往观前街集中</td><td class="num">3 建筑和店面</td><td>墙只有三档脏旧，没有剥落露砖、封窗、涂鸦、小广告；没有纹身馆、球鞋店</td></tr>
     <tr><td>工地：脚手架、密目安全网、工程概况牌、堆料、泥脚印</td><td class="num">4 街道设施和绿化</td><td>没有</td></tr>
     <tr><td>玩滑板、轮滑、骑电动滑板车的人</td><td class="num">5 活物和物理</td><td>没有</td></tr>
+    <tr><td>公厕和小区里的设施（10-09）：苏式公厕、垃圾分类投放点、非机动车棚和充电桩、快递柜、长椅、健身器材</td><td class="num">4 街道设施和绿化（公厕照 OSM 的位置放，其余放进老新村、河边步道、公园）</td><td>没有</td></tr>
+    <tr><td>执勤和环卫的车（10-09）：警车、救护车、消防车、保洁三轮、小型扫路车</td><td class="num">5 活物和物理（和路人「执勤和公共服务」一起联动）</td><td>没有</td></tr>
+    <tr><td>银杏、桂花（10-09）</td><td class="num">4 街道设施和绿化</td><td>道前街有银杏和落叶（R20）；桂花只在花盆里</td></tr>
     <tr><td>店里面：面馆、便利店、书场的画法，其他店照着各画一张图集</td><td class="num">3 建筑和店面</td><td>能进店，店里的东西按种类摆好了，材质和灯照这里改</td></tr>
     <tr><td>昼夜、天气、季节：四个时段的光、窗户和招牌夜里发光、雨（湿路面、积水、倒影）、雾、四季的树和落叶</td><td class="num">立面发光图归 3，路灯归 4，路人按时段刷归 5，光和天气的切换归 8</td><td>只有白天、晴天</td></tr>
   </tbody>
@@ -723,6 +759,7 @@ dl.spec dd { margin: 0; }
   <li>雾的远近：<b>已定取最小浓度</b>，保持游戏原来的 220–2200 m，只换成蓝灰色（10-05）。</li>
   <li>这份规范定稿：已确认，10-06 锁住（连同街道设施、老新村、车型、人和车、路人分类、河道、地标、路面小东西、店里面、昼夜天气季节）。</li>
   <li>街头和破旧（10-07）：涂鸦<b>已定</b>零星、不大，十全街和五卅路稍多；10-08 用户要求改成黑白、手写、看不出英文的假字母（四种样式见「街头和破旧」的样张，用户 10-08 <b>已定</b>，已做进游戏）；纹身馆、二手球鞋店、电玩城、台球<b>已定</b>进店名池，球鞋店集中在五卅路，电玩城和台球集中在观前街。</li>
+  <li>环卫工的衣服（10-09 发现）：「路人」里画的是橘色反光马甲罩灰色长袖；十全街 2022 年全景里骑保洁三轮的是深绿上衣加黄绿反光马甲。要不要照全景改，等你定。</li>
   <li>游戏时间：已定现实 1 秒 = 游戏 1 分钟（10-06）。</li>
   <li>主角的名字。想了几个苏州味的，供参考：<b>陆阿川</b>（陆是苏州大姓，老兄弟喊他「阿川」）、<b>顾三</b>（家里排行老三，道上就叫「三哥」）、<b>沈阿根</b>（老苏州小名的叫法）。也可以你自己起。</li>
   <li>从第几步开始做：<b>已定先做第 1、2 步</b>，10-05 已做进游戏（ISSUES B20）；第 3 步（B21）、第 4 步（G6）、第 5 步（ISSUES P6，主角照用户的照片重做）、第 6 步（V6，车辆磨损和共享单车）也已做进游戏，六步全部完成。</li>
@@ -5381,7 +5418,7 @@ function carBody(S) {
   }
   if (S.grille !== false) stick(badge(rectPts(half * 0.95, 0.17, 0.04), 0.03, grilleMat()), 0, ly - 0.14, 1, 0.008);
   if (S.plate !== null) {
-    const pm = plateMat(S.plate ?? '苏E·KMAZG', S.green);
+    const pm = S.plateM ?? plateMat(S.plate ?? '苏E·KMAZG', S.green);
     stick(badge(rectPts(0.44, 0.14), 0.02, pm), 0, (S.plateY ?? 0.5) - 0.055, 1, S.bumper !== false && Math.abs((S.plateY ?? 0.5) - 0.055 - (S.bumperY ?? wr + 0.02) - 0.08) < 0.12 ? 0.05 : 0.015);
     if (S.rear !== false) stick(badge(rectPts(0.44, 0.14), 0.02, pm), 0, (S.rearPlateY ?? 0.66) - 0.055, -1, 0.015);
   }
@@ -9160,6 +9197,597 @@ function sceneChains() {
   return scene;
 }
 
+// ===================================================================
+// 10-09 补（用户：「设计稿漏了公厕，还有什么类似的遗漏」，定先补十项）：公厕、垃圾分类投放点、
+// 非机动车棚和充电桩、快递柜、长椅、健身器材；警车、救护车、消防车、环卫车；银杏、桂花。
+// 公厕、投放点、健身器材、保洁三轮照百度全景（出处写在卡片上）；小区里面、执勤的车全景拍不到，
+// 照通用式样画，卡片上写明，做进游戏前找实拍照片再核。
+// ===================================================================
+
+// ---------- 公厕（学士街 2020、百步街 2019 年全景） ----------
+/** 门罩、窗罩两头的回纹头：白方块上一个黑色回字。 */
+function huiwenMat() {
+  return propMat('huiwen', (g, w, h) => { g.fillStyle = '#ecebe5'; g.fillRect(0, 0, w, h); g.strokeStyle = '#2a2c2e'; g.lineWidth = 5; g.beginPath(); g.moveTo(10, 54); g.lineTo(10, 10); g.lineTo(54, 10); g.lineTo(54, 54); g.lineTo(22, 54); g.lineTo(22, 22); g.lineTo(42, 22); g.lineTo(42, 42); g.lineTo(32, 42); g.stroke(); });
+}
+/** 贴墙挑出的小瓦檐（门罩、窗罩）：一片往外低的小青瓦，靠墙一道脊，两头回纹头，前面一道深色檐板。朝 +z，墙面在 z = 0。 */
+function tileHood(w, d = 0.62) {
+  const grp = new THREE.Group(), dark = flatMat('#2a2c2e');
+  grp.add(mesh(box(w, 0.07, d + 0.1), eaveTileMat(), 0, 0.14, d / 2, { rx: 0.4 }));
+  grp.add(mesh(box(w + 0.1, 0.12, 0.14), dark, 0, 0.3, 0.07));
+  for (const s of [-1, 1]) grp.add(mesh(box(0.2, 0.2, 0.05, { faces: [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), huiwenMat(), s * (w / 2 - 0.02), 0.44, 0.08));
+  grp.add(mesh(box(w, 0.1, 0.06), flatMat('#2f2a26'), 0, -0.02, d - 0.02));
+  return grp;
+}
+/** 公厕门边的竖牌：深棕木框，白底黑字「公共卫生间」，上面男女小人，下面 TOILET。 */
+function toiletPlaqueMat() {
+  return once('wcPlaque', () => {
+    const [c, g] = cv(64, 208);
+    g.fillStyle = '#5a3324'; g.fillRect(0, 0, 64, 208);
+    g.fillStyle = '#f2f0e8'; roundRect(g, 7, 7, 50, 194, 4); g.fill();
+    g.strokeStyle = '#8a7a66'; g.lineWidth = 1; roundRect(g, 10, 10, 44, 188, 3); g.stroke();
+    g.fillStyle = '#1d1e20';
+    // 男：圆头、方身；女：圆头、三角裙
+    g.beginPath(); g.arc(22, 20, 3.2, 0, TAU); g.fill(); g.fillRect(19, 25, 6, 12);
+    g.beginPath(); g.arc(42, 20, 3.2, 0, TAU); g.fill(); g.beginPath(); g.moveTo(42, 24); g.lineTo(47, 36); g.lineTo(37, 36); g.fill();
+    g.fillRect(31.5, 17, 1, 22);
+    fitText(g, '公共卫生间', 32, 112, 40, 132, { vertical: true, color: '#1d1e20', font: SERIF });
+    fitText(g, 'TOILET', 32, 190, 38, 9, { color: '#3a3b3d', weight: 'normal' });
+    return lam(tex(c, { wrap: false, name: '公厕竖牌', note: '64×208 · 学士街、百步街全景里的样子' }), { key: 'wcPlaqueM' });
+  });
+}
+/**
+ * 苏式公厕（学士街 2020、百步街 2019 年全景）：一层小房子，白粉墙、小青瓦两坡顶，屋脊顺着街；
+ * 墙根 0.6 m 深灰面砖勒脚；门洞米黄门套、没有门，看得见里面的白瓷砖；门窗上各挑一个小瓦檐，两头回纹头；
+ * 窗是磨砂玻璃加竖铁栅；门边一块竖牌「公共卫生间」、一块绿色管理公示牌；侧墙挂空调外机。朝 +z。
+ */
+function publicToilet() {
+  const grp = new THREE.Group();
+  const W = 7.2, D = 4.2, H = 3.4, PX = 80;
+  const win = (g, X, Y, x0, x1, y0, y1) => {
+    g.fillStyle = '#2b2d2f'; g.fillRect(X(x0) - 4, Y(y1) - 4, X(x1) - X(x0) + 8, Y(y0) - Y(y1) + 8);
+    vgrad(g, X(x0), Y(y1), X(x1) - X(x0), Y(y0) - Y(y1), [[0, '#e6e8e6'], [1, '#bfc4c2']]);
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(X((x0 + x1) / 2) - 1, Y(y1), 2, Y(y0) - Y(y1));
+    g.fillStyle = '#3a3c3e';
+    for (let x = X(x0) + 6; x < X(x1) - 2; x += 10) g.fillRect(x, Y(y1) - 2, 2.5, Y(y0) - Y(y1) + 4);
+    g.fillRect(X(x0) - 2, Y((y0 + y1) / 2) - 1, X(x1) - X(x0) + 4, 3);
+    streak(g, X(x0), Y(y0) + 4, X(x1) - X(x0), 44, '#6d7466', 0.2);
+  };
+  const wall = (key, w, paint) => once('wc' + key, () => {
+    const [c, g] = cv(Math.round(w * PX), H * PX), r = rng(key.length * 17 + 3), cw = c.width, ch = c.height;
+    const X = (m) => m * PX, Y = (m) => ch - m * PX;
+    g.fillStyle = '#ecebe5'; g.fillRect(0, 0, cw, ch);
+    modulate(g, cw, ch, fbm(cw, ch, r, 4, 3), 0.06);
+    for (let x = 0; x < cw; x += 6 + r() * 18) streak(g, x, 0, 2 + r() * 6, 20 + r() * 70, '#6d7466', 0.1);
+    const pl = 0.62;
+    vgrad(g, 0, Y(pl) - 30, cw, 30, [[0, 'rgba(90,96,80,0)'], [1, 'rgba(90,96,80,0.28)']]);
+    g.fillStyle = '#505355'; g.fillRect(0, Y(pl), cw, pl * PX);
+    for (let y = Y(pl), i = 0; y < ch; y += 9, i++) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(0, y, cw, 1); for (let x = (i % 2) * 12; x < cw; x += 24) g.fillRect(x, y, 1, 9); }
+    speckle(g, cw, pl * PX, r, 300, ['#6a6d6f', '#3a3c3e'], [1, 2], [0.3, 0.6], 0, Y(pl));
+    g.fillStyle = '#7a7d7f'; g.fillRect(0, Y(pl) - 3, cw, 3);
+    paint?.(g, X, Y, r);
+    grain(g, cw, ch, r, 5);
+    return lam(tex(c, { wrap: false, name: key === 'front' ? '苏式公厕正面' : undefined, note: '576×272 · 白墙、灰勒脚、门洞、铁栅窗、公示牌画在贴图上', show: key === 'front' }), { key: 'wcM' + key });
+  });
+  const front = wall('front', W, (g, X, Y) => {
+    win(g, X, Y, 0.9, 2.5, 1.15, 2.25);
+    win(g, X, Y, 5.5, 6.4, 1.15, 2.25);
+    const dx0 = 3.0, dx1 = 4.3, dy1 = 2.3;
+    g.fillStyle = '#cdbb8e'; g.fillRect(X(dx0 - 0.13), Y(dy1 + 0.13), X(dx1 + 0.13) - X(dx0 - 0.13), Y(0) - Y(dy1 + 0.13));
+    g.strokeStyle = 'rgba(80,64,40,0.35)'; g.lineWidth = 1; g.strokeRect(X(dx0 - 0.13), Y(dy1 + 0.13), X(dx1 + 0.13) - X(dx0 - 0.13), Y(0) - Y(dy1 + 0.13));
+    vgrad(g, X(dx0), Y(dy1), X(dx1) - X(dx0), Y(0) - Y(dy1), [[0, '#2a2622'], [1, '#4a443c']]);
+    g.fillStyle = 'rgba(222,222,214,0.4)'; g.fillRect(X(dx0 + 0.25), Y(dy1 - 0.25), X(dx1 - 0.25) - X(dx0 + 0.25), Y(0.9) - Y(dy1 - 0.25));
+    g.strokeStyle = 'rgba(60,60,60,0.35)'; for (let y = Y(dy1 - 0.25); y < Y(0.9); y += 8) { g.beginPath(); g.moveTo(X(dx0 + 0.25), y); g.lineTo(X(dx1 - 0.25), y); g.stroke(); }
+    g.fillStyle = '#b8342c'; g.fillRect(X(3.4), Y(1.95), 24, 14);
+    g.fillStyle = '#2f7a4c'; g.fillRect(X(4.75), Y(1.85), 0.42 * PX, 0.55 * PX);
+    g.fillStyle = '#f2f2ea'; g.fillRect(X(4.79), Y(1.7), 0.34 * PX, 0.36 * PX);
+    g.fillStyle = 'rgba(40,40,40,0.6)'; for (let k = 0; k < 6; k++) g.fillRect(X(4.82), Y(1.68) + k * 4.5, 0.26 * PX - (k % 3) * 4, 1.5);
+    fitText(g, '管理公示', X(4.96), Y(1.78), 0.36 * PX, 7, { color: '#f2f2ea' });
+  });
+  const side = wall('side', D, (g, X, Y) => win(g, X, Y, 1.6, 2.6, 2.05, 2.55));
+  const back = wall('back', W);
+  const F = [0, 0, 1, 1], top = flatMat('#3a3c3f');
+  grp.add(mesh(box(W, H, D, { faces: [F, F, null, null, F, F] }), [side, side, top, top, front, back], 0, H / 2, 0));
+  // 两坡顶：屋脊顺着街，檐口挑出 0.45 m
+  const ridgeH = 1.45, half = D / 2 + 0.45, ang = Math.atan2(ridgeH, D / 2), L = half / Math.cos(ang);
+  const roofM = lam(roofTex(), { tile: [2, 2], key: 'roofTile' });
+  for (const s of [1, -1]) {
+    grp.add(mesh(box(W + 0.5, 0.1, L), roofM, 0, H + ridgeH - (Math.tan(ang) * half) / 2 + 0.05, (s * half) / 2, { rx: s * ang }));
+    grp.add(mesh(box(W + 0.5, 0.12, 0.14), flatMat('#2a2c2f'), 0, H + ridgeH - Math.tan(ang) * half + 0.03, s * (half - 0.06)));
+  }
+  grp.add(mesh(box(W + 0.6, 0.26, 0.3), flatMat('#2c2f33'), 0, H + ridgeH + 0.1, 0));
+  for (const s of [-1, 1]) grp.add(mesh(box(0.5, 0.36, 0.3), flatMat('#2c2f33'), s * (W / 2 + 0.05), H + ridgeH + 0.2, 0, { rz: s * 0.35 }));
+  // 山墙：白粉墙三角
+  const gableM = lam(plasterTex('#ecebe5'), { tile: [2, 2], key: 'gablePlaster' });
+  for (const s of [-1, 1]) {
+    const gg = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-D / 2, 0), new THREE.Vector2(D / 2, 0), new THREE.Vector2(0, ridgeH)]), { depth: 0.24, bevelEnabled: false });
+    gg.rotateY(Math.PI / 2).translate(s * (W / 2 - 0.12) - 0.12, H, 0);
+    grp.add(mesh(gg, gableM));
+  }
+  // 门罩、窗罩、竖牌、台阶、空调
+  const put = (o, x, y, z) => { o.position.set(x, y, z); grp.add(o); return o; };
+  put(tileHood(1.95), 3.65 - W / 2, 2.52, D / 2);
+  put(tileHood(1.95), 1.7 - W / 2, 2.38, D / 2);
+  put(tileHood(1.2), 5.95 - W / 2, 2.38, D / 2);
+  grp.add(mesh(box(0.3, 0.98, 0.04, { faces: [null, null, null, null, [0, 0, 1, 1], null] }), [flatMat('#5a3324'), flatMat('#5a3324'), flatMat('#5a3324'), flatMat('#5a3324'), toiletPlaqueMat(), flatMat('#5a3324')], 2.7 - W / 2, 1.55, D / 2 + 0.03, { cast: false }));
+  grp.add(mesh(box(2.2, 0.12, 0.9), lam(kerbTex(), { tile: [1, 1], key: 'wcStep' }), 3.65 - W / 2, 0.06, D / 2 + 0.45));
+  const ac = propMat('acUnit', (g, w, h) => { g.fillStyle = '#e8e8e2'; g.fillRect(0, 0, w, h); g.fillStyle = '#9a9c98'; g.beginPath(); g.arc(w * 0.38, h / 2, h * 0.36, 0, TAU); g.fill(); g.strokeStyle = '#6a6c68'; g.lineWidth = 1.5; for (let k = 4; k < h * 0.36; k += 4) { g.beginPath(); g.arc(w * 0.38, h / 2, k, 0, TAU); g.stroke(); } vgrad(g, 0, h * 0.8, w, h * 0.2, [[0, 'rgba(80,70,50,0)'], [1, 'rgba(80,70,50,0.3)']]); }, [96, 64]);
+  grp.add(mesh(box(0.3, 0.55, 0.8, { faces: [[0, 0, 1, 1], null, null, null, null, null] }), [ac, flatMat('#d9d9d3'), flatMat('#d9d9d3'), flatMat('#d9d9d3'), flatMat('#d9d9d3'), flatMat('#d9d9d3')], W / 2 + 0.17, 0.95, 0.9));
+  grp.add(blobShadow(W + 1.2, D + 1.2, 0.3));
+  return grp;
+}
+
+// ---------- 垃圾分类投放点（大王家巷 2017 年全景的棚子；桶照 2020 年起的四分类） ----------
+/** 240 L 带轮垃圾桶的正面：桶身颜色、白标签写分类名、下半截脏。 */
+function wheelieBinMat(txt, col) {
+  return once('bin240' + txt + col, () => {
+    const [c, g] = cv(64, 96), r = rng(txt.length * 7 + col.length * 3);
+    vgrad(g, 0, 0, 64, 96, [[0, tone(col, 1.1)], [1, tone(col, 0.8)]]);
+    if (txt) { g.fillStyle = '#f4f4ee'; roundRect(g, 8, 26, 48, 22, 3); g.fill(); fitText(g, txt, 32, 37, 42, 15, { color: col }); }
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (const y of [14, 58, 74]) g.fillRect(4, y, 56, 2);
+    stains(g, 4, 66, 56, 30, r, 0.2);
+    grain(g, 64, 96, r, 6);
+    return lam(tex(c, { wrap: false }), { key: 'bin240M' + txt + col });
+  });
+}
+/** 240 L 带轮垃圾桶：桶身略往下收，盖子朝后翻，后面两个轮子、一根把手。朝 +z。 */
+function wheelieBin(txt, col, open = false) {
+  const grp = new THREE.Group(), m = wheelieBinMat(txt, col), body = flatMat(mixHex(col, '#000000', 0.08)), dark = flatMat(mixHex(col, '#000000', 0.3));
+  const F = [0, 0, 1, 1];
+  const g = box(0.58, 0.92, 0.7, { faces: [null, null, null, null, F, null] });
+  const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) < 0) { p.setX(i, p.getX(i) * 0.9); p.setZ(i, p.getZ(i) * 0.9); }
+  g.computeVertexNormals();
+  grp.add(mesh(g, [body, body, body, body, m, body], 0, 0.56, 0));
+  if (open) grp.add(mesh(box(0.62, 0.06, 0.76), dark, 0, 1.32, -0.42, { rx: -1.35 }));
+  else grp.add(mesh(box(0.62, 0.06, 0.78), dark, 0, 1.05, -0.02));
+  grp.add(mesh(box(0.6, 0.06, 0.06), dark, 0, 1.0, -0.39));
+  for (const s of [-1, 1]) grp.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.06, 10).rotateZ(Math.PI / 2), flatMat('#1e1f21'), s * 0.27, 0.1, -0.3));
+  return grp;
+}
+/**
+ * 小区的垃圾分类投放点（大王家巷 2017 年全景：贴墙的深灰钢架小棚，蓝色背板，桶排在一道水泥台上）。
+ * 2020 年起苏州四分类，桶照国标的颜色：厨余垃圾绿、其他垃圾灰、可回收物蓝、有害垃圾红；
+ * 背板写「生活垃圾分类投放点」和投放时间；旁边一个洗手池。棚背靠墙，朝 +z。
+ */
+function wasteStation() {
+  const grp = new THREE.Group(), steel = flatMat('#3c3f42'), L = 3.4, D = 1.3, H = 2.35;
+  grp.add(mesh(box(L + 0.2, 0.15, D + 0.2), lam(kerbTex(), { tile: [1, 1], key: 'wsBase' }), 0, 0.075, 0));
+  for (const x of [-L / 2, L / 2]) for (const z of [-D / 2 + 0.05, D / 2]) grp.add(mesh(box(0.08, H, 0.08), steel, x, H / 2, z));
+  grp.add(mesh(box(L + 0.4, 0.07, D + 0.5), flatMat('#3f4446'), 0, H + 0.04, 0.05, { rx: -0.08 }));
+  grp.add(mesh(box(L + 0.1, 0.14, 0.06), steel, 0, H - 0.08, D / 2));
+  const board = once('wsBoard', () => {
+    const [c, g] = cv(512, 208), r = rng(301);
+    g.fillStyle = '#2f6fb3'; g.fillRect(0, 0, 512, 208);
+    g.fillStyle = '#f4f6f8'; g.fillRect(8, 44, 496, 128);
+    fitText(g, '生活垃圾分类投放点', 256, 24, 400, 30, { color: '#ffffff' });
+    [['厨余垃圾', '#2f7d43'], ['其他垃圾', '#52575c'], ['可回收物', '#1f5fa0'], ['有害垃圾', '#c0392b']].forEach(([t, col], i) => {
+      const x = 16 + i * 124;
+      g.fillStyle = col; g.fillRect(x, 52, 112, 24); fitText(g, t, x + 56, 64, 100, 18, { color: '#fff' });
+      g.fillStyle = tone(col, 1.5); roundRect(g, x + 30, 86, 52, 62, 6); g.fill();
+      g.fillStyle = col; g.fillRect(x + 26, 82, 60, 8);
+      g.fillStyle = 'rgba(40,40,40,0.55)'; for (let k = 0; k < 2; k++) g.fillRect(x + 8, 154 + k * 7, 96 - k * 20, 2);
+    });
+    fitText(g, '投放时间 7:00–9:00　18:00–20:00', 256, 190, 440, 22, { color: '#ffffff' });
+    stains(g, 0, 180, 512, 28, r, 0.15);
+    grain(g, 512, 208, r, 5);
+    return lam(tex(c, { wrap: false, name: '投放点背板', note: '512×208 · 四分类、投放时间' }), { key: 'wsBoardM' });
+  });
+  const B = [0, 0, 1, 1];
+  grp.add(mesh(box(L, 1.4, 0.04, { faces: [null, null, null, null, B, null] }), [steel, steel, steel, steel, board, steel], 0, 1.55, -D / 2 + 0.05));
+  grp.add(mesh(box(L, 0.7, 0.03), flatMat('#2f6fb3'), 0, 0.5, -D / 2 + 0.05));
+  [['厨余垃圾', '#2f7d43', true], ['其他垃圾', '#52575c'], ['可回收物', '#1f5fa0'], ['有害垃圾', '#c0392b']].forEach(([t, col, open], i) => { const b = wheelieBin(t, col, open); b.position.set(-1.2 + i * 0.8, 0.15, 0.05); grp.add(b); });
+  // 洗手池：不锈钢小柜，上面一个龙头
+  const ss = flatMat('#b9bdc0');
+  grp.add(mesh(box(0.5, 0.8, 0.42), ss, L / 2 + 0.5, 0.4, 0.1));
+  grp.add(mesh(box(0.46, 0.06, 0.38), flatMat('#8d9194'), L / 2 + 0.5, 0.81, 0.1));
+  grp.add(tube([[L / 2 + 0.5, 0.82, -0.08], [L / 2 + 0.5, 1.02, -0.08], [L / 2 + 0.5, 1.02, 0.06]], 0.015, ss));
+  grp.add(blobShadow(L + 1.6, D + 0.8, 0.3));
+  return grp;
+}
+
+// ---------- 非机动车棚和充电桩、快递柜（小区里，全景拍不到，照通用式样） ----------
+/** 老新村楼下的非机动车棚：钢柱、往前低的蓝色彩钢瓦顶，后梁上一排扫码充电盒，线垂到车上；一头挂灭火器箱。朝 +z。 */
+function bikeShed(n = 6) {
+  const grp = new THREE.Group(), steel = flatMat('#5a5f63'), L = n * 1.1 + 0.4, D = 2.6, H0 = 2.5, H1 = 2.2;
+  for (let i = 0; i <= Math.ceil(n / 2); i++) {
+    const x = -L / 2 + 0.1 + i * ((L - 0.2) / Math.ceil(n / 2));
+    grp.add(mesh(box(0.1, H0, 0.1), steel, x, H0 / 2, -D / 2));
+    grp.add(mesh(box(0.1, H1, 0.1), steel, x, H1 / 2, D / 2));
+  }
+  grp.add(mesh(box(L, 0.1, 0.12), steel, 0, H1 - 0.05, D / 2));
+  grp.add(mesh(box(L, 0.1, 0.12), steel, 0, H0 - 0.05, -D / 2));
+  grp.add(mesh(box(L, 0.06, 0.06), steel, 0, 1.1, -D / 2));
+  const roof = lam(once('shedRoof', () => {
+    const [c, g] = cv(64, 64), r = rng(303);
+    for (let x = 0; x < 64; x += 8) { const gr = g.createLinearGradient(x, 0, x + 8, 0); gr.addColorStop(0, '#2c5a90'); gr.addColorStop(0.5, '#5a8ac2'); gr.addColorStop(1, '#2c5a90'); g.fillStyle = gr; g.fillRect(x, 0, 8, 64); }
+    blotch(g, 64, 64, r, 4, '#3a3a30', [6, 14], [0.08, 0.16]);
+    grain(g, 64, 64, r, 6);
+    return tex(c, { name: '蓝色彩钢瓦', note: '64×64 · 0.8 m 一张，瓦楞顺着坡' });
+  }), { tile: [0.8, 0.8], key: 'shedRoofM', double: true });
+  const ang = Math.atan2(H0 - H1, D);
+  grp.add(mesh(box(L + 0.3, 0.05, D + 0.5), roof, 0, (H0 + H1) / 2 + 0.06, 0, { rx: ang }));
+  const box2 = propMat('chargeBox', (g, w, h) => {
+    g.fillStyle = '#e4e6e6'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1f8a5a'; g.fillRect(0, 0, w, 16); fitText(g, '扫码充电', w / 2, 8, w - 6, 12, { color: '#fff' });
+    g.fillStyle = '#111'; g.fillRect(14, 22, 36, 36); g.fillStyle = '#fff'; for (let k = 0; k < 40; k++) g.fillRect(16 + ((k * 7) % 32), 24 + ((k * 13) % 32), 3, 3);
+    for (const [x, y] of [[20, 74], [44, 74]]) { g.fillStyle = '#3a3c3e'; g.beginPath(); g.arc(x, y, 8, 0, TAU); g.fill(); g.fillStyle = '#111'; g.fillRect(x - 4, y - 1, 2, 4); g.fillRect(x + 2, y - 1, 2, 4); }
+    g.fillStyle = '#56e07a'; g.fillRect(28, 88, 8, 4);
+  }, [64, 96]);
+  const ebikes = [() => ebike('#f2b8c6'), () => lightEbike('#f2f1ec'), () => roundScooter('#8d9aa3'), () => ebike('#2a6fc9'), () => lightEbike('#9fd4c7'), () => roundScooter('#c8433a'), () => ebike('#3a3c40')];
+  const cable = flatMat('#1b1c1e');
+  for (let i = 0; i < n; i++) {
+    const x = -L / 2 + 0.75 + i * 1.1;
+    if (i % 2 === 0) grp.add(mesh(box(0.3, 0.45, 0.14, { faces: [null, null, null, null, [0, 0, 1, 1], null] }), [flatMat('#cfd2d2'), flatMat('#cfd2d2'), flatMat('#cfd2d2'), flatMat('#cfd2d2'), box2, flatMat('#cfd2d2')], x + 0.55, 1.35, -D / 2 + 0.1));
+    if (i === 3) continue;
+    const b = ebikes[i % ebikes.length](); b.position.set(x, 0, 0.15); b.rotation.y = Math.PI + (i % 3 - 1) * 0.05; grp.add(b);
+    if (i !== 1) grp.add(tube([[x + (i % 2 ? -0.55 : 0.55), 1.15, -D / 2 + 0.18], [x + 0.1, 0.7, -0.6], [x, 0.55, 0.05]], 0.012, cable));
+  }
+  const sign = propMat('shedSign', (g, w, h) => { g.fillStyle = '#1f5fa0'; g.fillRect(0, 0, w, h); fitText(g, '非机动车停放充电区', w / 2, h * 0.4, w * 0.9, h * 0.5, { color: '#fff' }); fitText(g, '禁止私拉电线　禁止电瓶上楼', w / 2, h * 0.8, w * 0.85, h * 0.25, { color: '#f2d27a', weight: 'normal' }); }, [256, 56]);
+  grp.add(mesh(box(1.8, 0.4, 0.03, { faces: [null, null, null, null, [0, 0, 1, 1], [0, 0, 1, 1]] }), sign, 0, H1 - 0.32, D / 2 + 0.07, { cast: false }));
+  const ext = propMat('extBox', (g, w, h) => { g.fillStyle = '#c0281f'; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(6, 10, w - 12, 18); fitText(g, '灭火器', w / 2, 19, w - 16, 14, { color: '#c0281f' }); g.strokeStyle = 'rgba(0,0,0,0.35)'; g.strokeRect(3, 3, w - 6, h - 6); }, [48, 96]);
+  grp.add(mesh(box(0.3, 0.6, 0.18, { faces: [null, null, null, null, [0, 0, 1, 1], null] }), [flatMat('#a8221b'), flatMat('#a8221b'), flatMat('#a8221b'), flatMat('#a8221b'), ext, flatMat('#a8221b')], -L / 2 + 0.1, 1.05, D / 2 + 0.15));
+  grp.add(blobShadow(L + 0.8, D + 0.8, 0.35));
+  return grp;
+}
+/** 快递柜：四列格子柜，第二列有屏幕和扫码口，顶上一块挡雨板；白灰柜身、绿顶条写「智能快递柜」，不印牌子。朝 +z。 */
+function parcelLocker() {
+  const grp = new THREE.Group(), W = 2.4, H = 1.9, D = 0.5;
+  const front = once('lockerFront', () => {
+    const [c, g] = cv(320, 256), r = rng(307);
+    g.fillStyle = '#e6e9eb'; g.fillRect(0, 0, 320, 256);
+    g.fillStyle = '#1f8a70'; g.fillRect(0, 0, 320, 22); fitText(g, '智能快递柜　24 小时取件', 160, 11, 280, 15, { color: '#fff' });
+    const rows = [[6, 5, 4, 7], [7, 0, 5, 6]];
+    for (let col = 0; col < 4; col++) {
+      const x0 = col * 80 + 3, n = col === 1 ? 4 : rows[col % 2][col];
+      g.strokeStyle = '#9ea4a8'; g.lineWidth = 2;
+      if (col === 1) {
+        g.fillStyle = '#1d2226'; g.fillRect(x0 + 10, 40, 56, 44); g.fillStyle = '#3e8fd0'; g.fillRect(x0 + 13, 43, 50, 38); fitText(g, '取件', x0 + 38, 62, 40, 14, { color: '#fff' });
+        g.fillStyle = '#2a2d30'; g.fillRect(x0 + 28, 92, 20, 14); g.fillStyle = '#c23b2e'; g.fillRect(x0 + 34, 96, 8, 6);
+        for (let k = 0; k < 4; k++) g.strokeRect(x0 + 2, 118 + k * 34, 72, 34);
+      } else for (let k = 0; k < n; k++) { const h = (230 / n); g.strokeRect(x0 + 2, 24 + k * h, 72, h); g.fillStyle = '#7e8488'; g.fillRect(x0 + 62, 24 + k * h + h / 2 - 4, 6, 8); }
+      g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x0 + 76, 22, 2, 234);
+    }
+    for (let k = 0; k < 5; k++) { g.fillStyle = '#f4f0dc'; g.fillRect(10 + r() * 290, 120 + r() * 120, 10, 8); }
+    vgrad(g, 0, 210, 320, 46, [[0, 'rgba(70,60,40,0)'], [1, 'rgba(70,60,40,0.3)']]);
+    grain(g, 320, 256, r, 5);
+    return lam(tex(c, { wrap: false, name: '快递柜正面', note: '320×256 · 格子门、屏幕、扫码口画上去' }), { key: 'lockerFrontM' });
+  });
+  const side = flatMat('#d6d9db'), F = [0, 0, 1, 1];
+  grp.add(mesh(box(W, 0.1, D), flatMat('#6a6e70'), 0, 0.05, 0));
+  grp.add(mesh(box(W, H, D, { faces: [null, null, null, null, F, null] }), [side, side, side, side, front, side], 0, 0.1 + H / 2, 0));
+  grp.add(mesh(box(W + 0.3, 0.06, D + 0.5), flatMat('#4a4e52'), 0, H + 0.32, 0.15, { rx: 0.08 }));
+  for (const s of [-1, 1]) grp.add(mesh(box(0.05, 0.3, 0.05), flatMat('#4a4e52'), s * (W / 2 + 0.05), H + 0.17, -0.15));
+  grp.add(blobShadow(W + 0.6, D + 0.8, 0.35));
+  return grp;
+}
+
+// ---------- 长椅、健身器材 ----------
+function woodSlatMat() {
+  return propMat('benchWood', (g, w, h, r) => { g.fillStyle = '#8a5a36'; g.fillRect(0, 0, w, h); for (let k = 0; k < 18; k++) { g.fillStyle = r() < 0.5 ? 'rgba(60,35,20,0.35)' : 'rgba(200,150,100,0.15)'; g.fillRect(0, r() * h, w, 1); } speckle(g, w, h, r, 60, ['#3a2214'], [1, 2], [0.2, 0.4]); vgrad(g, 0, h * 0.7, w, h * 0.3, [[0, 'rgba(0,0,0,0)'], [1, 'rgba(40,30,20,0.25)']]); });
+}
+/** 步道、公园里的长椅：两片深灰铸铁腿，木条坐面和靠背，1.8 m。朝 +z。 */
+function benchWood() {
+  const grp = new THREE.Group(), iron = flatMat('#34373a'), wood = woodSlatMat();
+  for (const s of [-1, 1]) {
+    grp.add(mesh(box(0.06, 0.44, 0.06), iron, s * 0.8, 0.22, 0.2));
+    grp.add(mesh(box(0.06, 0.82, 0.06), iron, s * 0.8, 0.41, -0.22, { rx: 0.12 }));
+    grp.add(mesh(box(0.06, 0.06, 0.52), iron, s * 0.8, 0.42, 0));
+    grp.add(mesh(box(0.06, 0.05, 0.42), iron, s * 0.8, 0.66, 0.05));
+    grp.add(mesh(box(0.06, 0.24, 0.05), iron, s * 0.8, 0.55, 0.24));
+  }
+  for (let k = 0; k < 4; k++) grp.add(mesh(box(1.8, 0.035, 0.09), wood, 0, 0.455, 0.2 - k * 0.12));
+  for (let k = 0; k < 3; k++) grp.add(mesh(box(1.8, 0.09, 0.03), wood, 0, 0.58 + k * 0.12, -0.25 - k * 0.015, { rx: 0.12 }));
+  grp.add(blobShadow(2.0, 0.8, 0.3));
+  return grp;
+}
+/** 步行街、广场上的花岗岩条凳，顶上铺一层木条。朝 +z。 */
+function benchStone() {
+  const grp = new THREE.Group();
+  grp.add(mesh(box(2.0, 0.4, 0.45), lam(kerbTex(), { tile: [1, 0.5], key: 'benchStone' }), 0, 0.2, 0));
+  for (let k = 0; k < 4; k++) grp.add(mesh(box(2.0, 0.04, 0.1), woodSlatMat(), 0, 0.42, -0.165 + k * 0.11));
+  grp.add(blobShadow(2.3, 0.8, 0.3));
+  return grp;
+}
+function fitWoodMat() {
+  return lam(once('fitWood', () => { const [c, g] = cv(32, 128), r = rng(309); g.fillStyle = '#7a4e2e'; g.fillRect(0, 0, 32, 128); for (let k = 0; k < 14; k++) { g.fillStyle = r() < 0.5 ? 'rgba(40,24,12,0.4)' : 'rgba(190,140,90,0.18)'; g.fillRect(r() * 32, 0, 1 + r() * 2, 128); } grain(g, 32, 128, r, 8); return tex(c, { name: '木纹健身器材', note: '32×128 · 南浩街河边 2017 年全景' }); }), { tile: [0.4, 1.2], key: 'fitWoodM' });
+}
+/** 河边、公园里的木纹扭腰器（南浩街 2017 年全景）：中间一根木纹柱，顶上一个圆把手盘，地上三个转盘。 */
+function waistTwister() {
+  const grp = new THREE.Group(), wood = fitWoodMat(), steel = flatMat('#8d9196');
+  grp.add(mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.25, 8), wood, 0, 0.625, 0));
+  grp.add(mesh(new THREE.TorusGeometry(0.34, 0.03, 5, 16).rotateX(Math.PI / 2), wood, 0, 1.22, 0));
+  for (let k = 0; k < 3; k++) { const a = (k / 3) * TAU; grp.add(tube([[0, 1.22, 0], [Math.cos(a) * 0.34, 1.22, Math.sin(a) * 0.34]], 0.02, wood)); grp.add(mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.05, 14), steel, Math.cos(a + 0.5) * 0.55, 0.12, Math.sin(a + 0.5) * 0.55)); grp.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 6), wood, Math.cos(a + 0.5) * 0.55, 0.05, Math.sin(a + 0.5) * 0.55)); }
+  grp.add(blobShadow(1.6, 1.6, 0.25));
+  return grp;
+}
+/** 木纹压腿杠：三根柱，高低三道横杠。 */
+function legBars() {
+  const grp = new THREE.Group(), wood = fitWoodMat();
+  for (const [x, h] of [[-0.9, 1.0], [0, 1.25], [0.9, 1.5]]) grp.add(mesh(new THREE.CylinderGeometry(0.07, 0.08, h, 8), wood, x, h / 2, 0));
+  for (const [x, y] of [[-0.45, 0.75], [0.45, 1.05]]) grp.add(mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.9, 8).rotateZ(Math.PI / 2), wood, x, y, 0));
+  grp.add(blobShadow(2.2, 0.6, 0.25));
+  return grp;
+}
+/** 老新村空地上的漫步机：黄色钢管 A 字架，两条蓝色摆腿带踏板，前面一道扶手。朝 +z。 */
+function walkerMachine() {
+  const grp = new THREE.Group(), yel = flatMat('#e8b82a'), blue = flatMat('#2a64b8');
+  for (const s of [-1, 1]) grp.add(tube([[s * 0.45, 0, 0.55], [s * 0.45, 1.45, 0], [s * 0.45, 0, -0.55]], 0.045, yel, { tubular: 6 }));
+  grp.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 8).rotateZ(Math.PI / 2), yel, 0, 1.45, 0));
+  grp.add(tube([[-0.45, 1.15, 0.12], [-0.25, 1.15, 0.35], [0.25, 1.15, 0.35], [0.45, 1.15, 0.12]], 0.025, yel));
+  for (const [x, a] of [[-0.15, 0.25], [0.15, -0.2]]) {
+    const leg = new THREE.Group(); leg.position.set(x, 1.4, 0); leg.rotation.x = a; grp.add(leg);
+    leg.add(mesh(box(0.05, 1.15, 0.05), blue, 0, -0.58, 0));
+    leg.add(mesh(box(0.16, 0.03, 0.3), flatMat('#2a2c2e'), 0, -1.17, 0.06));
+  }
+  grp.add(blobShadow(1.4, 1.5, 0.25));
+  return grp;
+}
+
+// ---------- 执勤和环卫的车 ----------
+/** 白底黑字、尾巴上一个红字的牌：警车「警」、消防车「应急」。号码照样全用字母。 */
+function specialPlateMat(text, tail) {
+  return once('splate' + text + tail, () => {
+    const [c, g] = cv(256, 82);
+    g.fillStyle = '#f6f6f2'; g.fillRect(0, 0, 256, 82);
+    g.strokeStyle = '#2a2a2a'; g.lineWidth = 3; g.strokeRect(5, 5, 246, 72);
+    const tw = tail.length * 34;
+    fitText(g, text, (256 - tw) / 2 + 4, 43, 228 - tw, 60, { color: '#141414' });
+    fitText(g, tail, 256 - tw / 2 - 12, 43, tw, 52, { color: '#c8201e' });
+    return lam(tex(c, { wrap: false }), { key: 'splateM' + text + tail });
+  });
+}
+/** 车顶警灯：一条黑底长灯，左红右蓝（消防只亮红），自发光。 */
+function lightBar(len = 1.1, redOnly = false) {
+  const m = once('lightBar' + redOnly, () => {
+    const [c, g] = cv(128, 16);
+    g.fillStyle = '#1b1c1e'; g.fillRect(0, 0, 128, 16);
+    for (let k = 0; k < 8; k++) { g.fillStyle = redOnly || k < 4 ? '#ff3a30' : '#2f6dff'; g.fillRect(3 + k * 15.6, 3, 12, 10); }
+    return lam(tex(c, { wrap: false }), { color: '#000000', emissive: '#ffffff', key: 'lightBarM' + redOnly });
+  });
+  const F = [0, 0, 1, 1], dark = flatMat('#1b1c1e');
+  return mesh(box(len, 0.12, 0.26, { faces: [null, null, null, null, F, F] }), [dark, dark, dark, dark, m, m], 0, 0, 0);
+}
+const SEDAN = { len: 4.64, wid: 1.78, h: 1.45, wr: 0.33, wheels: [-1.35, 1.35], belt: 0.98,
+  profile: [[-2.3, 0.3], [-2.33, 0.62], [-2.28, 0.86], [-2.1, 0.97], [-1.62, 1.0], [-0.95, 1.38], [0.38, 1.4], [1.15, 1.02], [1.95, 0.92], [2.3, 0.76], [2.33, 0.5], [2.27, 0.3]],
+  glass: [[-1.6, 1.0], [-0.95, 1.37], [0.36, 1.39], [1.12, 1.02]], pillars: [-0.26], doors: [-1.2, -0.26, 0.95], tumble: 0.09, taper: 0.07 };
+/**
+ * 警车：白色三厢车，腰下一道藏蓝宽带、上面一条亮蓝细线；前门「公安」、后门「POLICE」、后翼子板「110」，
+ * 前门一个蓝色盾形（简化，不照真警徽画）；车顶红蓝警灯；白底黑字加红「警」的牌。照全国统一的警车涂装，
+ * 古城全景里没拍到停着的警车，做进游戏前对照片。
+ */
+function policeCar() {
+  const grp = carBody({ ...SEDAN, key: 'police', swatch: '警车车身', color: '#f4f4f2', rim: '#c9ccd0', rimStyle: 'cover', plateM: specialPlateMat('苏E·KQZM', '警'),
+    paintSide: (g, X, Y) => {
+      g.fillStyle = '#1d3f8f'; g.fillRect(X(-2.33), Y(0.66), X(2.33) - X(-2.33), Y(0.4) - Y(0.66));
+      g.fillStyle = '#3f86e0'; g.fillRect(X(-2.33), Y(0.73), X(2.33) - X(-2.33), Y(0.69) - Y(0.73));
+      fitText(g, '公安', X(0.42), Y(0.84), X(0.95) - X(-0.1), Y(0.76) - Y(0.94), { color: '#1d3f8f', spacing: 8 });
+      fitText(g, 'POLICE', X(-0.75), Y(0.84), X(-0.3) - X(-1.15), Y(0.77) - Y(0.92), { color: '#1d3f8f' });
+      fitText(g, '110', X(-1.85), Y(0.84), X(-1.5) - X(-2.2), Y(0.76) - Y(0.94), { color: '#1d3f8f' });
+      const cx = X(0.8), cy = Y(0.53);
+      g.fillStyle = '#f4f4f2'; g.beginPath(); g.moveTo(cx - 9, cy - 11); g.lineTo(cx + 9, cy - 11); g.lineTo(cx + 9, cy + 2); g.quadraticCurveTo(cx, cy + 12, cx - 9, cy + 2); g.closePath(); g.fill();
+      g.fillStyle = '#c8a640'; g.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k / 10) * TAU, rr = k % 2 ? 2.4 : 5.5; g.lineTo(cx + Math.cos(a) * rr, cy - 3 + Math.sin(a) * rr); } g.fill();
+    } });
+  const bar = lightBar(1.1); bar.position.set(0, 1.47, -0.3); grp.add(bar);
+  return grp;
+}
+/**
+ * 救护车：白色高顶厢式车，腰线一道红带，侧面「急救」「120」红字和蓝色生命之星，后厢上半截磨砂窗，
+ * 车顶前沿红蓝警灯。照全国通用的 120 救护车画，做进游戏前对苏州 120 的照片。
+ */
+function ambulance() {
+  const grp = carBody({ key: 'ambulance', swatch: '救护车车身', color: '#f4f4f2', len: 5.4, wid: 1.98, h: 2.5, wr: 0.36, wheels: [-1.7, 1.75], belt: 1.25, sill: 0.48,
+    profile: [[-2.68, 0.38], [-2.7, 2.3], [-2.6, 2.5], [1.15, 2.5], [1.45, 2.15], [2.3, 1.3], [2.62, 1.05], [2.7, 0.62], [2.62, 0.38]],
+    glass: [[0.95, 1.3], [0.95, 2.02], [1.42, 2.08], [2.22, 1.3]], pillars: [], doors: [0.85, 2.2], tumble: 0.04, taper: 0.05, lamps: 'square', lampY: 0.95, tailY: 1.3, rearPlateY: 0.7, plateY: 0.55, mirrorZ: 2.0, rimStyle: 'steel', corner: 0.08, crown: 0.02, plate: '苏E·QAMZR',
+    paintSide: (g, X, Y) => {
+      g.fillStyle = '#c8282c'; g.fillRect(X(-2.7), Y(1.2), X(2.7) - X(-2.7), Y(1.02) - Y(1.2));
+      vgrad(g, X(-2.4), Y(2.2), X(0.6) - X(-2.4), Y(1.75) - Y(2.2), [[0, '#dfe3e5'], [1, '#c6cbce']]);
+      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1.2; g.strokeRect(X(-2.4), Y(2.2), X(0.6) - X(-2.4), Y(1.75) - Y(2.2));
+      g.beginPath(); g.moveTo(X(-0.4), Y(2.25)); g.lineTo(X(-0.4), Y(0.5)); g.moveTo(X(0.6), Y(2.25)); g.lineTo(X(0.6), Y(0.5)); g.stroke();
+      fitText(g, '急救', X(-1.1), Y(1.45), X(-0.5) - X(-1.7), Y(1.28) - Y(1.62), { color: '#c8282c', spacing: 6 });
+      fitText(g, '120', X(-1.1), Y(0.82), X(-0.6) - X(-1.6), Y(0.65) - Y(0.98), { color: '#c8282c' });
+      const cx = X(0.15), cy = Y(1.45), R = 15;
+      g.fillStyle = '#2a5fc0'; for (let k = 0; k < 3; k++) { g.save(); g.translate(cx, cy); g.rotate((k / 3) * Math.PI); g.fillRect(-R, -4, 2 * R, 8); g.restore(); }
+      g.fillStyle = '#f4f4f2'; g.fillRect(cx - 1, cy - 10, 2, 20);
+    } });
+  const bar = lightBar(1.3); bar.position.set(0, 2.57, 0.9); grp.add(bar);
+  return grp;
+}
+/**
+ * 中型水罐消防车（因果巷消防救援站在古城里）：红色平头驾驶室，后面红色器材厢，两边各三扇银灰卷帘门，
+ * 腰线一道白带，写「消防救援」「119」；车顶铝梯，驾驶室顶红色警灯；白底黑字加红「应急」的牌。
+ * 古城不进大卡车，这是唯一的例外，约 6.4 m。全景里没拍到，照全国统一的消防车涂装。
+ */
+function fireEngine() {
+  const grp = new THREE.Group(), red = '#c4201c';
+  const cab = carBody({ key: 'fireCab', color: red, len: 2.3, wid: 2.3, h: 2.75, wr: 0.45, wheels: [0.45], belt: 1.7, sill: 0.75, blob: false,
+    profile: [[-1.15, 0.75], [-1.15, 2.68], [-1.06, 2.75], [0.94, 2.75], [1.06, 2.5], [1.13, 1.72], [1.16, 1.05], [1.13, 0.6]],
+    glass: [[-1.0, 1.8], [-1.0, 2.45], [0.9, 2.5], [1.05, 1.8]], pillars: [-0.1], doors: [-1.05, -0.1, 1.08], tumble: 0.03, taper: 0.04, lamps: 'square', lampY: 1.05, plateY: 0.66, mirrorZ: 0.8, tyre: 0.3, rimStyle: 'steel', corner: 0.05, crown: 0.015, rear: false, bumperY: 0.5,
+    plateM: specialPlateMat('苏E·KZQM', '应急'),
+    paintSide: (g, X, Y) => {
+      // 驾驶室短、贴图横竖比例差得多，轮拱的暗弧被拉成一座黑塔：轮拱以上补回车漆和后窗
+      vgrad(g, X(-0.12), Y(1.8), X(1.17) - X(-0.12), Y(0.98) - Y(1.8), [[0, tone(red, 1.0)], [1, tone(red, 0.86)]]);
+      g.save(); g.beginPath(); g.moveTo(X(-0.05), Y(2.45)); g.lineTo(X(0.9), Y(2.5)); g.lineTo(X(1.05), Y(1.8)); g.lineTo(X(-0.05), Y(1.8)); g.closePath(); g.clip(); glassFill(g, X(-0.05), Y(2.5), X(1.05) - X(-0.05), Y(1.8) - Y(2.5)); g.restore();
+      g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(X(1.08), Y(2.4), 2, Y(0.8) - Y(2.4));
+      g.fillStyle = '#f4f4f0'; g.fillRect(X(-1.15), Y(1.32), X(1.16) - X(-1.15), Y(1.2) - Y(1.32)); fitText(g, '119', X(0.5), Y(1.0), X(0.9) - X(0.1), Y(0.85) - Y(1.15), { color: '#f4f4f0' }); } });
+  cab.position.z = 2.8; grp.add(cab);
+  const bar = lightBar(1.4, true); bar.position.set(0, 2.82, 2.6); grp.add(bar);
+  grp.add(mesh(box(1.3, 0.35, 6.0), flatMat('#1d1e20'), 0, 0.85, 0.2));
+  const side = once('fireBody', () => {
+    const [c, g] = cv(512, 256), r = rng(311);
+    vgrad(g, 0, 0, 512, 256, [[0, '#d42a24'], [1, '#a81a16']]);
+    for (let k = 0; k < 3; k++) {
+      const x = 18 + k * 166;
+      g.fillStyle = '#8e1612'; g.fillRect(x - 4, 36, 150, 166);
+      vgrad(g, x, 40, 142, 158, [[0, '#c9cdd1'], [1, '#9ca1a6']]);
+      g.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 46; y < 198; y += 7) g.fillRect(x, y, 142, 1.5);
+      g.fillStyle = '#5d6166'; g.fillRect(x + 56, 186, 30, 8);
+    }
+    g.fillStyle = '#f4f4f0'; g.fillRect(0, 208, 512, 14);
+    fitText(g, '消防救援　119', 256, 20, 300, 26, { color: '#f4f4f0' });
+    stains(g, 0, 224, 512, 32, r, 0.2);
+    grain(g, 512, 256, r, 6);
+    return lam(tex(c, { wrap: false, name: '消防车器材厢', note: '512×256 · 卷帘门、白带、字画上去' }), { key: 'fireBodyM' });
+  });
+  const back = propMat('fireBack', (g, w, h) => { g.fillStyle = '#b81e1a'; g.fillRect(0, 0, w, h); g.fillStyle = '#9ca1a6'; g.fillRect(16, 14, w - 32, h - 50); g.fillStyle = 'rgba(0,0,0,0.2)'; for (let y = 18; y < h - 36; y += 6) g.fillRect(16, y, w - 32, 1.5); for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? '#f4f4f0' : '#c8201e'; g.fillRect(k * w / 6, h - 18, w / 6, 18); } }, [128, 128]);
+  const U = [0, 0, 1, 1];
+  grp.add(mesh(box(2.35, 2.2, 4.3, { faces: [U, U, null, null, null, U] }), [side, side, flatMat('#8d9196'), flatMat('#333'), flatMat(red), back], 0, 2.12, -0.6));
+  const alu = flatMat('#c4c8cc');
+  for (const s of [-1, 1]) grp.add(mesh(box(0.06, 0.08, 4.0), alu, s * 0.35, 3.3, -0.6));
+  for (let z = -2.5; z <= 1.3; z += 0.35) grp.add(mesh(box(0.7, 0.04, 0.04), alu, 0, 3.3, z));
+  for (const s of [-1, 1]) grp.add(mesh(box(0.08, 0.25, 0.08), flatMat('#555'), s * 0.35, 3.15, -0.6));
+  wheelsOn(grp, [-1.9], 0.45, 0.95, 0.42, undefined, 'steel');
+  grp.add(blobShadow(2.8, 7.0, 0.5));
+  grp.traverse((o) => { if (o.isMesh && o.castShadow !== false) o.castShadow = true; });
+  return grp;
+}
+/**
+ * 环卫保洁三轮（十全街 2022 年全景）：白色电动三轮，驾驶座上一个白顶棚加前挡风；后斗前头一只白色工具箱，
+ * 后面两只蓝色垃圾桶，插着竹扫帚、长柄夹子。保洁员骑着它沿街收垃圾。
+ */
+function cleanTrike() {
+  const grp = new THREE.Group(), white = flatMat('#ecebe6');
+  trikeFront(grp, '#e9e9e6');
+  for (const [x, z] of [[-0.3, 0.86], [0.3, 0.86], [-0.32, -0.12], [0.32, -0.12]]) grp.add(mesh(box(0.04, 1.0, 0.04), white, x, 1.3, z));
+  grp.add(mesh(box(0.78, 0.05, 1.25), white, 0, 1.82, 0.38, { rx: -0.04 }));
+  grp.add(mesh(box(0.66, 0.6, 0.02), once('trikeShield', () => new THREE.MeshLambertMaterial({ color: '#8fa3ae', transparent: true, opacity: 0.45 })), 0, 1.45, 0.9, { rx: -0.12, cast: false }));
+  grp.add(mesh(box(1.15, 0.06, 1.3), flatMat('#8d9194'), 0, 0.5, -0.9));
+  grp.add(mesh(box(1.1, 0.45, 0.45, { faces: [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), propMat('trikeToolbox', (g, w, h) => { g.fillStyle = '#f0f0ec'; g.fillRect(0, 0, w, h); g.fillStyle = '#2f7a4c'; g.fillRect(0, h * 0.62, w, h * 0.1); fitText(g, '道路保洁', w / 2, h * 0.36, w * 0.6, h * 0.3, { color: '#2f7a4c' }); vgrad(g, 0, h * 0.75, w, h * 0.25, [[0, 'rgba(60,50,30,0)'], [1, 'rgba(60,50,30,0.3)']]); }, [128, 64]), 0, 0.76, -0.45));
+  for (const x of [-0.29, 0.29]) { const b = wheelieBin('', '#2a68b8', x > 0); b.scale.setScalar(0.72); b.position.set(x, 0.53, -1.15); grp.add(b); }
+  const bamboo = flatMat('#b49a5e');
+  grp.add(tube([[0.3, 0.9, -1.0], [0.25, 2.1, -0.4]], 0.02, bamboo));
+  grp.add(tube([[-0.3, 0.9, -1.1], [-0.5, 1.9, -0.25]], 0.018, bamboo));
+  grp.add(mesh(new THREE.ConeGeometry(0.16, 0.5, 6), flatMat('#c9b47a'), 0.31, 0.75, -1.02, { rx: 0.5 }));
+  grp.add(blobShadow(1.5, 2.8, 0.4));
+  grp.traverse((o) => { if (o.isMesh && o.castShadow !== false) o.castShadow = true; });
+  return grp;
+}
+/** 小型电动扫路车：白色平头小驾驶室，后面白色箱体一道绿带写「环卫」，前轮前面两只圆盘扫刷。全景里没拍到，照通用式样。 */
+function streetSweeper() {
+  const grp = new THREE.Group();
+  const cab = carBody({ key: 'sweepCab', color: '#f2f2ef', len: 1.4, wid: 1.45, h: 2.05, wr: 0.3, wheels: [0.15], belt: 1.2, sill: 0.5, blob: false, plate: '苏E·DQHWN', green: true,
+    profile: [[-0.7, 0.5], [-0.7, 2.0], [-0.62, 2.05], [0.5, 2.05], [0.62, 1.85], [0.7, 1.2], [0.72, 0.7], [0.68, 0.42]],
+    glass: [[-0.3, 1.22], [-0.3, 1.88], [0.48, 1.9], [0.64, 1.22]], pillars: [], doors: [-0.36, 0.66], tumble: 0.04, taper: 0.05, lamps: 'round', lampY: 0.85, plateY: 0.5, mirrorZ: 0.55, tyre: 0.2, rimStyle: 'steel', corner: 0.06, crown: 0.015, rear: false, grille: false,
+    paintSide: (g, X, Y) => { g.fillStyle = '#2f7a4c'; g.fillRect(X(-0.7), Y(1.0), X(0.72) - X(-0.7), Y(0.9) - Y(1.0)); } });
+  cab.position.z = 1.2; grp.add(cab);
+  const side = propMat('sweepBody', (g, w, h, r) => { vgrad(g, 0, 0, w, h, [[0, '#f4f4f0'], [1, '#d4d6d2']]); g.fillStyle = '#2f7a4c'; g.fillRect(0, h * 0.62, w, h * 0.1); fitText(g, '环卫', w * 0.45, h * 0.38, w * 0.4, h * 0.3, { color: '#2f7a4c' }); stains(g, 0, h * 0.8, w, h * 0.2, r, 0.2); }, [256, 128]);
+  grp.add(mesh(box(1.4, 1.35, 1.9, { faces: [[0, 0, 1, 1], [0, 0, 1, 1], null, null, null, null] }), [side, side, flatMat('#d8dad6'), flatMat('#444'), flatMat('#e0e2de'), flatMat('#cfd1cd')], 0, 1.2, -0.45));
+  grp.add(mesh(box(0.9, 0.3, 1.6), flatMat('#2a2c2e'), 0, 0.4, -0.3));
+  for (const s of [-1, 1]) {
+    grp.add(mesh(new THREE.CylinderGeometry(0.3, 0.32, 0.06, 12), propMat('broomDisc', (g, w, h) => { g.fillStyle = '#2a2c2e'; g.fillRect(0, 0, w, h); g.strokeStyle = '#4a4c4e'; for (let k = 0; k < 40; k++) { g.beginPath(); g.moveTo(w / 2, h / 2); g.lineTo(w / 2 + Math.cos(k) * w, h / 2 + Math.sin(k) * h); g.stroke(); } }), s * 0.55, 0.04, 1.95));
+    grp.add(mesh(box(0.06, 0.3, 0.06), flatMat('#3a3c40'), s * 0.55, 0.2, 1.95));
+  }
+  wheelsOn(grp, [-0.9], 0.3, 0.6, 0.2, undefined, 'steel');
+  grp.add(blobShadow(1.8, 3.6, 0.45));
+  grp.traverse((o) => { if (o.isMesh && o.castShadow !== false) o.castShadow = true; });
+  return grp;
+}
+
+// ---------- 银杏、桂花 ----------
+/** 银杏树冠插片：扇形小叶，夏天黄绿、秋天金黄。 */
+function ginkgoTex(autumn = false) {
+  return once('ginkgoLeaf' + autumn, () => {
+    const S = 256, [c, g] = cv(S, S), r = rng(autumn ? 53 : 51);
+    const pal = autumn ? ['#8a6a12', '#a8841a', '#c9a024', '#ddb630', '#eccb48', '#f6df78'] : ['#3c5822', '#4e6f2a', '#628733', '#78a03d', '#90b64a', '#adcb63'];
+    const blobs = []; for (let i = 0; i < 9; i++) { const a = r() * TAU, d = r() * 70; blobs.push([128 + Math.cos(a) * d, 128 + Math.sin(a) * d * 0.85, 30 + r() * 30]); }
+    const inside = (x, y) => blobs.some(([bx, by, br]) => (x - bx) ** 2 + (y - by) ** 2 < br * br);
+    g.strokeStyle = 'rgba(80,66,46,0.9)'; g.lineWidth = 1.4;
+    for (let i = 0; i < 10; i++) { const [bx, by] = blobs[i % blobs.length]; g.beginPath(); g.moveTo(128, 210); g.quadraticCurveTo(lerp(128, bx, 0.5) + (r() - 0.5) * 30, lerp(210, by, 0.5), bx, by); g.stroke(); }
+    const leaves = [];
+    while (leaves.length < (autumn ? 900 : 1100)) { const x = 8 + r() * (S - 16), y = 8 + r() * (S - 16); if (!inside(x, y)) continue; leaves.push([x, y, clamp(0.62 * (1 - y / S) + 0.25 * (1 - x / S) + (r() - 0.5) * 0.55, 0, 0.999)]); }
+    leaves.sort((a, b) => a[2] - b[2]);
+    for (const [x, y, lit] of leaves) {
+      const s = 4 + r() * 2.5, a = -Math.PI / 2 + (r() - 0.5) * 2.4;
+      g.fillStyle = pal[Math.floor(lit * pal.length)];
+      g.beginPath(); g.moveTo(x, y); g.arc(x, y, s, a - 0.75, a + 0.75); g.closePath(); g.fill();
+      if (r() < 0.5) { g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); g.stroke(); }
+    }
+    return tex(c, { name: autumn ? '银杏秋叶插片' : '银杏树冠插片', note: '256×256 · 扇形小叶 · 透明裁切', wrap: false });
+  });
+}
+/** 银杏（道前街饮马桥一段，ISSUES R20）：一根直的主干，侧枝斜着往上，树冠窄、上尖下宽的塔形；行道树下 1.2 m 刷白。秋天整树金黄，地上一层落叶。 */
+function ginkgoTree(seed = 5, { autumn = false, lime = true } = {}) {
+  const r = rng(seed), grp = new THREE.Group(), bark = barkMat(darkBarkTex(), 'dark');
+  if (lime) grp.add(mesh(trunk(0, 1.2, 0.17, 0.16), barkMat(limeTex(), 'lime')));
+  grp.add(mesh(trunk(lime ? 1.2 : 0, 8.4, lime ? 0.16 : 0.18, 0.06, [0.05, 0]), bark));
+  for (let i = 0; i < 9; i++) {
+    const y = 2.6 + i * 0.6, az = i * 2.4 + r(), len = lerp(2.0, 0.9, i / 8);
+    grp.add(mesh(branch(V3(0.05 * (y / 8.4), y, 0), az, 0.75 + r() * 0.2, len, 0.06, 0.025), bark));
+  }
+  const leaves = leafMat(ginkgoTex(autumn));
+  for (const [y, rx, ry, n] of [[3.9, 2.2, 1.0, 16], [5.3, 1.9, 1.0, 14], [6.6, 1.4, 0.9, 11], [7.8, 0.9, 0.7, 7], [8.7, 0.5, 0.5, 3]]) grp.add(mesh(crownCards(0.05, y, 0, rx, ry, n, r, [1.6, 2.2]), leaves));
+  if (autumn) {
+    const m = lam(once('ginkgoLitter', () => { const [c, g] = cv(32, 32); g.fillStyle = '#e8c23e'; g.beginPath(); g.moveTo(16, 26); g.arc(16, 26, 18, -Math.PI / 2 - 0.75, -Math.PI / 2 + 0.75); g.closePath(); g.fill(); return tex(c, { show: false, wrap: false }); }), { alpha: 0.5, key: 'ginkgoLitterM', double: true });
+    for (let i = 0; i < 320; i++) { const a = r() * TAU, d = Math.sqrt(r()) * 3.4; grp.add(mesh(new THREE.PlaneGeometry(0.24, 0.24).rotateX(-Math.PI / 2), m, Math.cos(a) * d, 0.015, Math.sin(a) * d, { ry: r() * 3, cast: false })); }
+  }
+  return grp;
+}
+/** 开花的桂花插片：常绿的桂花叶上，叶腋里一簇簇金黄、橙黄的小花（9–10 月）。 */
+function osmanBloomTex() {
+  return once('osmanBloom', () => {
+    const base = crownTex('osman').image, [c, g] = cv(base.width, base.height), r = rng(57);
+    g.drawImage(base, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 0; i < 700; i++) { const x = (r() * c.width) | 0, y = (r() * c.height) | 0; if (d[(y * c.width + x) * 4 + 3] < 128) continue; g.fillStyle = r() < 0.7 ? '#f0c445' : '#e2913a'; g.fillRect(x, y, 2, 2); g.fillRect(x + 2, y + 1, 1.5, 1.5); g.fillRect(x - 1, y + 2, 1.5, 1.5); }
+    return tex(c, { name: '桂花开花插片', note: '256×256 · 9–10 月叶腋里的小花', wrap: false });
+  });
+}
+/** 桂花（苏州市花）：小区、园林、公园里多，低矮的几根主干，树冠圆而密、一直垂到离地半米多；深绿小叶，9–10 月开花。 */
+function osmanthusTree(seed = 7, { bloom = false } = {}) {
+  const r = rng(seed), grp = new THREE.Group(), bark = barkMat(darkBarkTex(), 'dark');
+  for (let k = 0; k < 3; k++) { const a = (k / 3) * TAU + r(); grp.add(mesh(trunk(0, 1.3, 0.07, 0.05, [Math.cos(a) * 0.35, Math.sin(a) * 0.35]), bark)); }
+  const leaves = leafMat(bloom ? osmanBloomTex() : crownTex('osman'));
+  grp.add(mesh(crownCards(0, 2.0, 0, 1.6, 1.25, 40, r, [1.3, 1.8]), leaves));
+  grp.add(mesh(crownCards(0, 3.0, 0, 1.05, 0.7, 12, r, [1.2, 1.6]), leaves));
+  return grp;
+}
+
+// ---------- 三个样板 ----------
+/** 公厕和小区里的设施：一条小巷边排开，公厕、投放点、车棚、快递柜，后面一道小区围墙；右头长椅和健身器材。 */
+function sceneAmenity() {
+  const scene = baseScene({ focus: V3(4, 1, -3), shadow: 34, sun: [-14, 22, 16] });
+  ground(scene, -60, 60, -40, 40, 0, slabMat());
+  ground(scene, -60, 60, 1.2, 5.6, 0.004, asphaltMat(PAL.asphaltLane));
+  const wallM = lam(plasterTex('#ecebe5'), { tile: [2, 2], key: 'amWall' });
+  scene.add(mesh(box(32, 2.6, 0.3), wallM, 10.5, 1.3, -5.6));
+  for (const s of [-1, 1]) scene.add(mesh(box(32.2, 0.05, 0.42), eaveTileMat(), 10.5, 2.72, -5.6 + s * 0.17, { rx: -s * 0.4 }));
+  scene.add(mesh(box(32.2, 0.14, 0.14), flatMat('#2a2c2e'), 10.5, 2.84, -5.6));
+  add(scene, publicToilet(), -10, 0, -2.6);
+  add(scene, wasteStation(), -2.4, 0, -4.7);
+  add(scene, bikeShed(6), 5.0, 0, -4.1);
+  add(scene, parcelLocker(), 11.0, 0, -5.1);
+  add(scene, benchWood(), 14.6, 0, -1.6);
+  add(scene, benchStone(), 17.4, 0, -1.6);
+  add(scene, waistTwister(), 20.6, 0, -2.4);
+  add(scene, legBars(), 23.0, 0, -3.4);
+  add(scene, walkerMachine(), 25.8, 0, -2.6);
+  add(scene, camphorTree(23), 16.0, 0, -4.2);
+  add(scene, osmanthusTree(29), 27.8, 0, -4.4);
+  return scene;
+}
+/** 执勤和环卫的车：路边一排停着，车头朝 +z。 */
+function sceneDuty() {
+  const scene = baseScene({ focus: V3(-1, 1, 0), shadow: 26, sun: [-14, 20, 16] });
+  ground(scene, -70, 70, -50, 50, 0, asphaltMat(PAL.asphaltStreet));
+  scene.add(mesh(box(80, 0.12, 0.15), flatMat('#e8c33a'), 0, 0.005, -2.6, { cast: false }));
+  const ry = Math.PI / 2 - 0.12;
+  add(scene, policeCar(), -13, 0, 0, ry);
+  add(scene, ambulance(), -7.3, 0, 0, ry);
+  add(scene, fireEngine(), -0.6, 0, -0.2, ry);
+  add(scene, cleanTrike(), 5.2, 0, 0.3, ry);
+  add(scene, streetSweeper(), 9.2, 0, 0, ry);
+  return scene;
+}
+/** 银杏（夏、秋）和桂花（平时、开花）。 */
+function scenePlants2() {
+  const scene = baseScene({ focus: V3(0, 3, 0), shadow: 18, sun: [-14, 20, 14] });
+  ground(scene, -70, 70, -50, 50, 0, slabMat());
+  ground(scene, -15, 15, -2.5, 2.5, 0.002, lam(soilTex(), { tile: [1, 1], key: 'soil' }));
+  add(scene, ginkgoTree(5), -8, 0, 0);
+  add(scene, ginkgoTree(5, { autumn: true }), -2.5, 0, 0);
+  add(scene, osmanthusTree(7), 3.2, 0, 0);
+  add(scene, osmanthusTree(9, { bloom: true }), 7.8, 0, 0);
+  return scene;
+}
+
 async function start() {
   // ?only=s3：只显示、只搭某一个样板（检查用）
   fillCrowd();
@@ -9183,6 +9811,9 @@ async function start() {
     ...CATS.map((c) => ['crowd-' + c.key, () => sceneCrowd(c.key), { presets: crowdPresets(c.key), fov: 40 }]),
     ['vehicles', () => sceneVehicles(), { presets: [[[-1.2, 2.3, 9.0], [1.4, 1.1, -0.5]], [[3.9, 1.25, 4.8], [2.2, 0.65, 1.6]], [[-0.6, 0.9, 2.6], [0.8, 0.5, 1.6]], [[-0.6, 1.3, -2.0], [1.1, 0.7, -0.3]], [[11.0, 1.8, 4.5], [8.6, 1.2, -1.0]]], fov: 44 }],
     ['plants', () => scenePlants(), { presets: [[[0.6, 2.8, 12.5], [0.8, 3.5, 0]]], fov: 54 }],
+    ['plants2', () => scenePlants2(), { presets: [[[0, 3.6, 17], [0, 4.2, 0]], [[-5, 1.2, 7], [-3, 3.5, 0]], [[5.5, 1.6, 7], [5.5, 2.2, 0]]], fov: 54 }],
+    ['duty', () => sceneDuty(), { presets: [[[-2, 4, 19], [-2, 1, 0]], [[-11.5, 1.5, 6.5], [-13, 0.9, 0]], [[-5.6, 1.9, 8], [-7.3, 1.3, 0]], [[1.6, 2.4, 10.5], [-0.6, 1.6, 0]], [[7.2, 1.7, 7.5], [7.2, 0.8, 0]]], fov: 50 }],
+    ['amenity', () => sceneAmenity(), { presets: [[[5, 5.5, 19], [7, 1.2, -3]], [[-9.5, 1.7, 8], [-10, 2.2, -2.6]], [[-2.0, 1.6, 2.6], [-2.2, 1.0, -4.7]], [[6.5, 1.8, 3.2], [7.5, 1.0, -4.5]], [[20, 1.8, 5], [20.5, 0.6, -2.4]]], fov: 50 }],
     ['fleet', () => sceneFleet(), { presets: [[[-1, 4.2, 18], [-1.5, 0.6, 1.5]], [[-4.5, 1.6, 15.5], [-3.5, 0.6, 9.5]], [[6.5, 2.6, 13], [3, 1, 1]]], fov: 46 }],
     ['poles', () => scenePoles(), { presets: [[[0, 3.6, 24], [0, 4.2, -1]], [[-9.5, 2.2, 10], [-9, 4.6, 1]], [[3, 2.8, 14], [12, 5.6, 3]], [[0, 5, 6], [13, 8, -9.5]]], fov: 50 }],
     ['signs', () => sceneSigns(), { presets: [[[1.5, 1.7, 15], [0, 3, -20]], [[-1.5, 2.2, 5], [-4.2, 5.4, -6]], [[3.2, 1.7, 9], [6.8, 2.2, 1]]], fov: 52 }],
