@@ -182,13 +182,21 @@ function willow(): THREE.BufferGeometry {
   ]);
 }
 
-/** 桂花 (osmanthus): a small tree with a dense oval crown from low down. */
+/**
+ * 桂花 (osmanthus, art-style「银杏、桂花」, ISSUES G7): three thin stems from the ground under a round, dense, dark
+ * crown hanging down to half a metre or so off it, a smaller dome on top. (Not in flower: the town has no seasons yet.)
+ */
 function osmanthus(): THREE.BufferGeometry {
   const rnd = rng(37);
+  const stems = [0, 1, 2].map((k) => {
+    const a = (k / 3) * Math.PI * 2 + 0.4;
+    return bark(0.07, 0.05, V(0, 0, 0), V(Math.cos(a) * 0.35, 1.3, Math.sin(a) * 0.35), Leaf.DarkBark, 5);
+  });
   return mergeGeometries([
-    bark(0.1, 0.07, V(0, 0, 0), V(0, 1.1, 0), Leaf.DarkBark, 5),
-    blob(0.65, 0, 1.9, 0, 1.0, '#36552a', rnd),
-    cards(0, 1.95, 0, 1.15, 1.05, 18, rnd, [1.1, 1.5], Leaf.Dense),
+    ...stems,
+    blob(0.95, 0, 2.0, 0, 0.85, '#36552a', rnd),
+    cards(0, 2.0, 0, 1.6, 1.25, 34, rnd, [1.3, 1.8], Leaf.Dense),
+    cards(0, 3.0, 0, 1.05, 0.7, 10, rnd, [1.2, 1.6], Leaf.Dense),
   ]);
 }
 
@@ -241,14 +249,22 @@ function maple(): THREE.BufferGeometry {
   ]);
 }
 
-/** 银杏 (ginkgo): an upright, roughly conical crown, bright yellow-green. */
+/**
+ * 银杏 (ginkgo, art-style「银杏、桂花」, ISSUES G7) in summer green: the same tree as 道前街's (goldGinkgo), a straight
+ * trunk, side branches climbing steeply, a narrow crown broad at the foot and pointed at the top, fan leaves.
+ */
 function ginkgo(): THREE.BufferGeometry {
   const rnd = rng(71);
   return mergeGeometries([
-    bark(0.2, 0.11, V(0, 0, 0), V(0, 4.8, 0), Leaf.DarkBark),
-    cards(0, 3.6, 0, 1.6, 1.0, 14, rnd, [1.5, 2.0], Leaf.Ginkgo),
-    cards(0, 5.1, 0, 1.25, 0.9, 10, rnd, [1.3, 1.8], Leaf.Ginkgo),
-    cards(0, 6.4, 0, 0.8, 0.7, 6, rnd, [1.1, 1.4], Leaf.Ginkgo),
+    bark(0.2, 0.08, V(0, 0, 0), V(0.05, 8.2, 0), Leaf.DarkBark),
+    bark(0.09, 0.04, V(0, 2.8, 0), V(1.4, 4.9, 0.3), Leaf.DarkBark, 5),
+    bark(0.09, 0.04, V(0, 3.4, 0), V(-1.2, 5.5, -0.5), Leaf.DarkBark, 5),
+    bark(0.08, 0.04, V(0, 4.2, 0), V(0.3, 6.2, 1.1), Leaf.DarkBark, 5),
+    cards(0, 3.9, 0, 2.1, 1.0, 15, rnd, [1.6, 2.2], Leaf.Ginkgo),
+    cards(0, 5.3, 0, 1.8, 1.0, 13, rnd, [1.5, 2.0], Leaf.Ginkgo),
+    cards(0.05, 6.6, 0, 1.3, 0.9, 10, rnd, [1.3, 1.8], Leaf.Ginkgo),
+    cards(0.05, 7.8, 0, 0.85, 0.7, 6, rnd, [1.1, 1.5], Leaf.Ginkgo),
+    cards(0.05, 8.7, 0, 0.5, 0.5, 3, rnd, [0.9, 1.2], Leaf.Ginkgo),
   ]);
 }
 
@@ -329,11 +345,11 @@ const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
     colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#86a442'),
     colored(new THREE.ConeGeometry(1.45, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#8aa845'),
   ]),
-  [TreeKind.Osmanthus]: far(1.0, [1.45, 2.0, 1.05, '#3f5e30']),
+  [TreeKind.Osmanthus]: far(1.0, [1.7, 2.1, 0.8, '#3f5e30']),
   [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#304b2d']),
   [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#678f3e'),
   [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#b4462b']),
-  [TreeKind.Ginkgo]: far(3.0, [1.7, 4.7, 1.5, '#a0af44']),
+  [TreeKind.Ginkgo]: far(3.6, [1.9, 5.8, 1.75, '#8fa040']),
   [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#d8ab2c']),
   [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#d8ab2c'], [paintedFoot()])(),
 };

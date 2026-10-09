@@ -879,9 +879,10 @@ function addWallBox(builder: MeshBuilder, x: number, y: number, ux: number, uy: 
 }
 
 /** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
-function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number): void {
+/** (`shortest`: the least length worth a roof.) */
+function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number, shortest = 1.5): void {
   const a = 0.15, b = len - 0.15;
-  if (b - a < 1.5) return;
+  if (b - a < shortest) return;
   const drop = depth * 0.45;
   const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
   const bay = FACADE_LAYOUT[Facade.Roof].bay, slant = Math.hypot(depth, drop);
@@ -1308,6 +1309,17 @@ function addSlab(builder: MeshBuilder, x: number, y: number, ang: number, hl: nu
 function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number): void {
   const look = b.lm!, kind = CIVIC_KIND[look] ?? Facade.CivicWhite;
   const o = orientedBox(b.p);
+  if (look === CivicLook.Toilet || look === CivicLook.ToiletOld) {
+    addToilet(builder, detail, b, seed);
+    return;
+  }
+  if (look === CivicLook.Substation) {
+    // 配电房 (B67): bare brick, the door's face on `lmf`, a flat roof behind a concrete coping.
+    addRing(builder, b.p, 0, b.h, TINT.neutral, (e) => (e === (b.lmf ?? 0) ? Facade.Substation : Facade.BrickSide), seed);
+    addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
+    addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);
+    return;
+  }
   if (look === CivicLook.Stand) {
     addStand(builder, detail, b, seed);
     return;
@@ -1382,6 +1394,36 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
   addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);
 }
+
+/**
+ * A public toilet (ISSUES B64), its door on edge `lmf`: the front one tile of Facade.Toilet (or ToiletOld) across, so
+ * the modelled pieces stand where that tile paints the door and windows. The new 苏式 one (学士街, 百步街, 十全街):
+ * white ends and back, a tiled gable roof, small tiled hoods over the door and the two windows, a granite step. The
+ * older one: whitewashed ends, a lower roof, a cement step.
+ */
+function addToilet(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number): void {
+  const old = b.lm === CivicLook.ToiletOld, n = b.p.length / 2, f = b.lmf ?? 0;
+  addRing(builder, b.p, 0, b.h, TINT.neutral, (e) => (e === f ? (old ? Facade.ToiletOld : Facade.Toilet) : old ? Facade.TradSide : Facade.ToiletSide), seed);
+  // (The gables plain whitewash: the side tile's plinth would come again up there.)
+  if (b.g) addPitchedRoof(builder, b.g, b.h, TINT.neutral, Facade.TradSide, pick(TINT.roof, seed), seed, { pitch: old ? 0.42 : 0.55, plainRidge: old }, detail);
+  else addFlatPolygon(builder, b.p, b.hl, b.h, COLOR.concreteRoof);
+  const ax = b.p[f * 2], ay = b.p[f * 2 + 1], bx = b.p[((f + 1) % n) * 2], by = b.p[((f + 1) % n) * 2 + 1];
+  const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len, nx = uy, ny = -ux;
+  // Metres along the painted front (6.4 or 5.0 m) to metres along this edge.
+  const k = len / (old ? 5.0 : 6.4);
+  const at = (t: number) => [ax + ux * t * k, ay + uy * t * k] as const;
+  if (!old) {
+    // Hoods: over the door (2.75..3.95 m on the tile), the windows (0.55..2.05, 4.85..5.85).
+    const tint = pick(TINT.roof, seed + 1);
+    for (const [t0, t1, y] of [[2.45, 4.25, 2.62], [0.3, 2.3, 2.52], [4.6, 6.1, 2.52]]) {
+      const [hx, hy] = at(t0);
+      addPentRoof(detail, hx, hy, ux, uy, nx, ny, (t1 - t0) * k, y, 0.42, tint, seed, 0.8);
+    }
+  }
+  const [sx, sy] = at(old ? 2.5 : 3.35);
+  addWallBox(detail, sx, sy, ux, uy, nx, ny, 0, 0.12, (old ? 2.2 : 1.0) * k, old ? 0.5 : 0.85, old ? TOILET.cement : TOILET.step);
+}
+const TOILET = { step: new THREE.Color('#b9b5ac'), cement: new THREE.Color('#9a978f') };
 
 /**
  * 苏州市体育场's grandstand (百度全景 环体路 2019-04, satellite): its back to the street, two storeys of offices and

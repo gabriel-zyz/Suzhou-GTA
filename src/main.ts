@@ -16,6 +16,9 @@ import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { Signs } from './world/signs';
 import { ShopFronts } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
+import { buildAmenities } from './world/amenities';
+import { buildPoles } from './world/poles';
+import { buildSites } from './world/sites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
 import { buildStreetMarks } from './world/streetMarks';
@@ -176,6 +179,15 @@ async function main(): Promise<void> {
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
   walls.addSolid(civicColliders(world));
+  // The old estates' bike sheds, waste points, parcel lockers and fitness machines (ISSUES B65).
+  const amenities = buildAmenities(world, terrain, anisotropy);
+  walls.addSolid(amenities.colliders);
+  // Concrete utility poles and their lines down the lanes (ISSUES B67).
+  const poles = buildPoles(world, terrain, anisotropy);
+  walls.addSolid(poles.colliders);
+  // Walk-ups having their walls done up: scaffolding, netting, a hoarding (ISSUES B69).
+  const sites = buildSites(world, terrain, anisotropy);
+  walls.addSolid(sites.colliders);
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
@@ -246,6 +258,10 @@ async function main(): Promise<void> {
     props.far,
     props.small,
     buildBusStops(world, terrain, anisotropy, (x, y) => belts.islandAt(x, y)),
+    amenities.group,
+    poles.poles,
+    poles.cables,
+    sites.group,
     buildGardenDetails(world, anisotropy),
     buildGateSigns(world, anisotropy),
     landmarks,
@@ -330,6 +346,8 @@ async function main(): Promise<void> {
   cull.add(boats.group, 1200);
   cull.add(fences.group, 700);
   if (wires) cull.add(wires, 160);
+  cull.add(poles.cables, 220);
+  cull.add(poles.poles, 600);
   scene.add(traffic.group, figures.group, signals.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 

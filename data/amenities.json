@@ -1,0 +1,881 @@
+{
+ "source": "https://overpass-api.de/api/interpreter",
+ "retrievedAt": "2026-10-09T02:30:50.176Z",
+ "attribution": "© OpenStreetMap contributors",
+ "items": [
+  {
+   "id": "n11162437826",
+   "lat": 31.2978662,
+   "lon": 120.6179098,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11162437827",
+   "lat": 31.2978461,
+   "lon": 120.6179113,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11162437828",
+   "lat": 31.2978241,
+   "lon": 120.617912,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11162437829",
+   "lat": 31.2978008,
+   "lon": 120.6179128,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11745183078",
+   "lat": 31.3142834,
+   "lon": 120.6166585,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11771983421",
+   "lat": 31.3018727,
+   "lon": 120.6257715,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n11771983446",
+   "lat": 31.3000519,
+   "lon": 120.6287854,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6489661485",
+   "lat": 31.2982322,
+   "lon": 120.6188631,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench",
+    "seats": "3"
+   }
+  },
+  {
+   "id": "n6523360591",
+   "lat": 31.2981575,
+   "lon": 120.6189344,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360592",
+   "lat": 31.2981537,
+   "lon": 120.6188838,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360593",
+   "lat": 31.2982052,
+   "lon": 120.6189295,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360594",
+   "lat": 31.2982023,
+   "lon": 120.6188799,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360595",
+   "lat": 31.2983252,
+   "lon": 120.6188702,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360596",
+   "lat": 31.2983655,
+   "lon": 120.6188661,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360597",
+   "lat": 31.2983673,
+   "lon": 120.6189018,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360598",
+   "lat": 31.2983279,
+   "lon": 120.618906,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360599",
+   "lat": 31.2982861,
+   "lon": 120.6188532,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360600",
+   "lat": 31.2982918,
+   "lon": 120.6189288,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6523360601",
+   "lat": 31.2982371,
+   "lon": 120.6189361,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6524125571",
+   "lat": 31.2968858,
+   "lon": 120.6187289,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6524125572",
+   "lat": 31.2969793,
+   "lon": 120.6187245,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6524125573",
+   "lat": 31.2970727,
+   "lon": 120.6187188,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6524125574",
+   "lat": 31.2972596,
+   "lon": 120.6186698,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "n6524125575",
+   "lat": 31.2971966,
+   "lon": 120.6187111,
+   "kind": "bench",
+   "tags": {
+    "amenity": "bench"
+   }
+  },
+  {
+   "id": "w541640224",
+   "lat": 31.2993832,
+   "lon": 120.6193728,
+   "kind": "bicycle_parking",
+   "tags": {
+    "access": "permissive",
+    "amenity": "bicycle_parking",
+    "bicycle_parking": "shed",
+    "building": "yes",
+    "covered": "yes",
+    "fee": "no",
+    "lit": "yes",
+    "opening_hours": "24/7",
+    "smoothness": "excellent",
+    "supervised": "no",
+    "surface": "concrete"
+   }
+  },
+  {
+   "id": "w694622576",
+   "lat": 31.29605,
+   "lon": 120.6193983,
+   "kind": "bicycle_parking",
+   "tags": {
+    "amenity": "bicycle_parking"
+   }
+  },
+  {
+   "id": "n13352685307",
+   "lat": 31.3080168,
+   "lon": 120.6026176,
+   "kind": "charging_station",
+   "tags": {
+    "amenity": "charging_station",
+    "brand": "特来电",
+    "brand:en": "Teld",
+    "brand:wikidata": "Q118487238",
+    "brand:zh": "特来电",
+    "name": "特来电",
+    "name:en": "Teld",
+    "name:zh": "特来电"
+   }
+  },
+  {
+   "id": "n12949025801",
+   "lat": 31.2891244,
+   "lon": 120.6137462,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n12949045101",
+   "lat": 31.2924461,
+   "lon": 120.6095712,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n6395120452",
+   "lat": 31.2984234,
+   "lon": 120.617469,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n6541263900",
+   "lat": 31.2977224,
+   "lon": 120.6173275,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n9107467631",
+   "lat": 31.3129485,
+   "lon": 120.6303369,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n9107487040",
+   "lat": 31.3268677,
+   "lon": 120.6047075,
+   "kind": "drinking_water",
+   "tags": {
+    "amenity": "drinking_water"
+   }
+  },
+  {
+   "id": "n6413894889",
+   "lat": 31.3053028,
+   "lon": 120.6049354,
+   "kind": "fitness_station",
+   "tags": {
+    "leisure": "fitness_station",
+    "sport": "fitness"
+   }
+  },
+  {
+   "id": "n9107443780",
+   "lat": 31.3272155,
+   "lon": 120.6048966,
+   "kind": "fitness_station",
+   "tags": {
+    "leisure": "fitness_station",
+    "sport": "fitness"
+   }
+  },
+  {
+   "id": "n6606768985",
+   "lat": 31.3139169,
+   "lon": 120.6255366,
+   "kind": "post_box",
+   "tags": {
+    "amenity": "post_box",
+    "brand": "中国邮政",
+    "brand:en": "China Post",
+    "brand:wikidata": "Q1066476",
+    "brand:zh": "中国邮政",
+    "name:en": "China Post",
+    "name:zh": "中国邮政",
+    "operator": "中国邮政",
+    "operator:wikidata": "Q1066476"
+   }
+  },
+  {
+   "id": "n6608776885",
+   "lat": 31.3149168,
+   "lon": 120.6298464,
+   "kind": "post_box",
+   "tags": {
+    "amenity": "post_box",
+    "brand": "中国邮政",
+    "brand:en": "China Post",
+    "brand:wikidata": "Q1066476",
+    "brand:zh": "中国邮政",
+    "name": "邮筒",
+    "name:en": "China Post",
+    "name:zh": "中国邮政",
+    "name:zh-Hans": "邮筒",
+    "name:zh-Hant": "郵筒",
+    "operator": "中国邮政",
+    "operator:wikidata": "Q1066476"
+   }
+  },
+  {
+   "id": "n11597504061",
+   "lat": 31.3219698,
+   "lon": 120.617601,
+   "kind": "recycling",
+   "tags": {
+    "amenity": "recycling",
+    "recycling_type": "container"
+   }
+  },
+  {
+   "id": "n11736761301",
+   "lat": 31.3164193,
+   "lon": 120.6207782,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11736761302",
+   "lat": 31.3157513,
+   "lon": 120.6231728,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11736761330",
+   "lat": 31.3142317,
+   "lon": 120.6165989,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11771983445",
+   "lat": 31.3001203,
+   "lon": 120.628893,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11780299103",
+   "lat": 31.3060693,
+   "lon": 120.6060504,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11954127527",
+   "lat": 31.3020726,
+   "lon": 120.6408425,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n11954127529",
+   "lat": 31.3020661,
+   "lon": 120.5994523,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n12094543076",
+   "lat": 31.2973424,
+   "lon": 120.6204056,
+   "kind": "toilets",
+   "tags": {
+    "addr:state": "JS",
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n12949024401",
+   "lat": 31.2893055,
+   "lon": 120.6139605,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n12949047001",
+   "lat": 31.2925535,
+   "lon": 120.6099611,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n13721155274",
+   "lat": 31.298249,
+   "lon": 120.6140736,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n14052573402",
+   "lat": 31.3269097,
+   "lon": 120.625071,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n14067644001",
+   "lat": 31.3225484,
+   "lon": 120.625285,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n3485525916",
+   "lat": 31.2999964,
+   "lon": 120.629624,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n3485525921",
+   "lat": 31.3003292,
+   "lon": 120.6301466,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n4397588766",
+   "lat": 31.3251605,
+   "lon": 120.6150434,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "fee": "no"
+   }
+  },
+  {
+   "id": "n4655276789",
+   "lat": 31.3291059,
+   "lon": 120.6306189,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "opening_hours": "24/7"
+   }
+  },
+  {
+   "id": "n4774919187",
+   "lat": 31.3231564,
+   "lon": 120.627994,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n4774938640",
+   "lat": 31.3252575,
+   "lon": 120.6273054,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n4778548581",
+   "lat": 31.326053,
+   "lon": 120.6251898,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n4778549253",
+   "lat": 31.3268961,
+   "lon": 120.6242278,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n5236285211",
+   "lat": 31.2976995,
+   "lon": 120.6172546,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n5866058315",
+   "lat": 31.2902985,
+   "lon": 120.6316209,
+   "kind": "toilets",
+   "tags": {
+    "access": "yes",
+    "amenity": "toilets",
+    "female": "yes",
+    "male": "yes"
+   }
+  },
+  {
+   "id": "n5866058320",
+   "lat": 31.2912267,
+   "lon": 120.6409027,
+   "kind": "toilets",
+   "tags": {
+    "access": "yes",
+    "amenity": "toilets",
+    "female": "yes",
+    "male": "yes",
+    "unisex": "no"
+   }
+  },
+  {
+   "id": "n5867517602",
+   "lat": 31.3046297,
+   "lon": 120.6081073,
+   "kind": "toilets",
+   "tags": {
+    "access": "yes",
+    "amenity": "toilets",
+    "female": "yes",
+    "male": "yes"
+   }
+  },
+  {
+   "id": "n6417882988",
+   "lat": 31.2900466,
+   "lon": 120.6121719,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6417883336",
+   "lat": 31.3265784,
+   "lon": 120.6230085,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6417883351",
+   "lat": 31.3246433,
+   "lon": 120.6252313,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6419193607",
+   "lat": 31.316958,
+   "lon": 120.6274604,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "fee": "no"
+   }
+  },
+  {
+   "id": "n6419194162",
+   "lat": 31.3195727,
+   "lon": 120.6286029,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6419194366",
+   "lat": 31.312815,
+   "lon": 120.6301012,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6778970111",
+   "lat": 31.3264871,
+   "lon": 120.6126506,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "level": "0"
+   }
+  },
+  {
+   "id": "n6779010133",
+   "lat": 31.3012909,
+   "lon": 120.6308377,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6779014693",
+   "lat": 31.3006883,
+   "lon": 120.6219147,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "wheelchair": "yes"
+   }
+  },
+  {
+   "id": "n6779369080",
+   "lat": 31.3012996,
+   "lon": 120.6309861,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6779393519",
+   "lat": 31.3054173,
+   "lon": 120.6283929,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6780271314",
+   "lat": 31.312987,
+   "lon": 120.6184198,
+   "kind": "toilets",
+   "tags": {
+    "access": "yes",
+    "amenity": "toilets",
+    "unisex": "yes",
+    "wheelchair": "limited"
+   }
+  },
+  {
+   "id": "n6882885326",
+   "lat": 31.3233333,
+   "lon": 120.6278954,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n6882889616",
+   "lat": 31.3271502,
+   "lon": 120.6263045,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n7996503209",
+   "lat": 31.3018621,
+   "lon": 120.6370236,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n8001657670",
+   "lat": 31.3116544,
+   "lon": 120.6072195,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "wheelchair": "no"
+   }
+  },
+  {
+   "id": "n8105202249",
+   "lat": 31.3323276,
+   "lon": 120.63743,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107439397",
+   "lat": 31.313395,
+   "lon": 120.6286757,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107464708",
+   "lat": 31.3176846,
+   "lon": 120.6212049,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107473286",
+   "lat": 31.3279902,
+   "lon": 120.6055298,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107483331",
+   "lat": 31.3297145,
+   "lon": 120.6082244,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107484025",
+   "lat": 31.3136948,
+   "lon": 120.6260921,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "n9107487039",
+   "lat": 31.3156937,
+   "lon": 120.628945,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets"
+   }
+  },
+  {
+   "id": "w1267727734",
+   "lat": 31.3149489,
+   "lon": 120.6312891,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "building": "yes"
+   }
+  },
+  {
+   "id": "w485084821",
+   "lat": 31.3271584,
+   "lon": 120.6263142,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "building": "yes"
+   }
+  },
+  {
+   "id": "w508172283",
+   "lat": 31.3230476,
+   "lon": 120.6244052,
+   "kind": "toilets",
+   "tags": {
+    "amenity": "toilets",
+    "building": "yes"
+   }
+  },
+  {
+   "id": "n8001657656",
+   "lat": 31.2985795,
+   "lon": 120.6052738,
+   "kind": "vending_machine",
+   "tags": {
+    "amenity": "vending_machine",
+    "vending": "condoms"
+   }
+  }
+ ]
+}

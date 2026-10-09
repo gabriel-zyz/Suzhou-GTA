@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildWarp } from './lib/warp.mjs';
-import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from './lib/streetscape.mjs';
+import { SIGN, STYLE, TREE, TREE_STRIDE, VEHICLE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, wayOf } from './lib/streetProfiles.mjs';
@@ -2037,7 +2037,7 @@ for (const r of kept) {
   const reach = r.w / 2 + frontOf(r) - 0.2;
   for (let j = 0; j + 3 < r.p.length; j += 2) {
     const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-    fronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+    fronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach, r });
   }
 }
 /** How far the ring reaches into a street's ground at most, and the way out of it there (a unit vector). */
@@ -3263,6 +3263,8 @@ const ccw = (p) => {
 // Blocks in a local frame of real metres: u along the lanes from (1300, 75), v across; each band's v limits follow
 // its lanes where the block stands.
 let renhengSquare = null, renhengGrove = null;
+/** 仁恒仓街's site (compact map), and its local frame (real metres along and across its lanes) to the compact map, for its fixtures (B70). */
+let renhengSite = null, renhengAt = null;
 const RENHENG = {
   origin: [1300, 75], ang: (11 * Math.PI) / 180, h: 10, margin: 6, passage: 6,
   // [south lane, north lane, rows: [[u0, u1], ...] for one row, or { south: [...], north: [...] } for two]
@@ -3311,6 +3313,10 @@ const RENHENG = {
   const outline = [[sq0, cv0], [cu1, cv0], [cu1, laneV(null, cu1)], [cu0, laneV(null, cu0)], [cu0, sq3], [sq0, sq3]].map(([u, v]) => toWorld(u, v));
   const site = unflat(warpFlat(outline.flat(), true, 3));
   const inSite = ([x, y]) => pointInRing([x, y], site);
+  // (Its fixtures' reach: to the lane along the inner canal, past the cleared site.)
+  renhengSite = unflat(warpFlat([[sq0, cv0 - 4], [cu1 + 18, cv0 - 4], [cu1 + 18, laneV(null, cu1) + 4], [cu0, laneV(null, cu0) + 4], [cu0, sq3], [sq0, sq3]].map(([u, v]) => toWorld(u, v)).flat(), true, 3));
+  renhengAt = (u, v) => warp(...toWorld(u, v));
+  renhengAt.laneV = laneV;
   // (Marked, not taken out yet: the streetscape seeds each building's shops by its place in the list, so the rest of
   // the town keeps its shops and parked cars only if every other building keeps its place. Taken out once numbered.)
   let cleared = 0;
@@ -3349,7 +3355,7 @@ const RENHENG = {
 // 仁恒仓街 was: each site cleared where it stands (marked, taken out once numbered, so the rest of the town keeps its
 // shops and parked cars), the landmark laid out in a frame set on the streets round it. The compact map's blocks are
 // about half size, and so are these, but for their heights, steps and doors.
-const CIVIC_LOOK = { STONE: 1, WHITE: 2, COLONIAL: 3, CLOCK: 4, STAND: 5, ASHLAR: 6 };
+const CIVIC_LOOK = { STONE: 1, WHITE: 2, COLONIAL: 3, CLOCK: 4, STAND: 5, ASHLAR: 6, TOILET: 7, TOILET_OLD: 8, SUBSTATION: 9 };
 /** Roof kinds (src/world/types.ts RoofKind). */
 const ROOF = { GABLE: 0, HIP: 1, HIP_GABLE: 3, DOUBLE_HIP_GABLE: 5 };
 const civic = { stadium: [], courts: [], fences: [], gates: [], peaks: [], steps: [] };
@@ -3823,6 +3829,101 @@ const civicSites = [];
       stats.push(`吴宫 ${cleared} 栋清掉`);
     }
   }
+  // ----- 公厕 (ISSUES B64): the public toilets OSM has in the old town (data/amenities.json), each looked at on 百度全景. -----
+  // Two looks: the new 苏式 ones (2017-20; 学士街, 百步街, 十全街: white walls, grey plinth, small tiled hoods over the
+  // door and windows, a brown plaque, a tiled gable roof, art-style.html publicToilet) and the older whitewashed huts
+  // on the lanes (曹胡徐巷, 悬桥巷, 大新巷, 东北街: peeling whitewash, a cement plinth, two doorways, a low tiled roof).
+  // Each stands at the nearest street to where it really is, its door to it; slid along up to 18 m to where it
+  // clears the fewest houses (never a named one, a temple, a garden). Not in the gardens or the parks (they're
+  // inside), nor more than 20 m off a street in reality (in a courtyard).
+  {
+    const OLD = new Set(['n6417883351', 'n6419194162', 'n11736761301', 'n4655276789', 'n13721155274', 'n6419193607', 'n9107464708', 'n9107484025']);
+    // 观前街's is the ground floor of a two-storey house with a moon gate, 钮家巷's a block in a grey brick screen,
+    // 洙泗巷's in a row of houses: not these two looks (B64).
+    const SKIP = new Set(['n6780271314', 'n6419194366', 'n11736761302']);
+    const SIZE = { new: { hl: 3.2, hw: 1.9, h: 3.2, lm: CIVIC_LOOK.TOILET }, old: { hl: 2.5, hw: 1.7, h: 2.9, lm: CIVIC_LOOK.TOILET_OLD } };
+    const phi = (core.meta.origin.lat * Math.PI) / 180;
+    const mLat = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi), mLon = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
+    const gardens = core.green.filter((g) => g.n != null).map((g) => unflat(g.p));
+    const realStreets = core.roads.filter((r) => r.k <= 3);
+    const offStreet = (x, y) => {
+      let d = Infinity;
+      for (const r of realStreets) for (let j = 0; j + 3 < r.p.length; j += 2) d = Math.min(d, closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] - r.w / 2);
+      return d;
+    };
+    const segsCross = (a, b, c, d) => {
+      const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+      return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+    };
+    const touch = (A, B) => A.some((p) => pointInRing(p, B)) || B.some((p) => pointInRing(p, A)) || A.some((p, i) => B.some((q, j) => segsCross(p, A[(i + 1) % A.length], q, B[(j + 1) % B.length])));
+    const placed = [];
+    let skipped = 0;
+    const amenities = JSON.parse(readFileSync('data/amenities.json', 'utf8')).items.filter((e) => e.kind === 'toilets');
+    for (const e of amenities) {
+      const rx = (e.lon - core.meta.origin.lon) * mLon, ry = (e.lat - core.meta.origin.lat) * mLat;
+      if (SKIP.has(e.id) || gardens.some((R) => pointInRing([rx, ry], R)) || offStreet(rx, ry) > 20) { skipped++; continue; }
+      const [x, y] = fromReal(rx, ry);
+      if (!pointInRing([rx, ry], moatRing) || placed.some((q) => Math.hypot(q.rx - rx, q.ry - ry) < 30)) { skipped++; continue; }
+      // The nearest street's edge (any carriageway, not a bridge or the cutting under 人民路).
+      let N = null;
+      for (const r of kept) {
+        if (r.k > 3 || r.b || r.u) continue;
+        for (let j = 0; j + 3 < r.p.length; j += 2) {
+          const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+          const [px, py, d] = closestOnSegment(x, y, ax, ay, bx, by);
+          const reach = r.w / 2 + frontOf(r);
+          if (N && d - reach >= N.gap) continue;
+          const L = Math.hypot(bx - ax, by - ay) || 1;
+          N = { x: px, y: py, gap: d - reach, ux: (bx - ax) / L, uy: (by - ay) / L, reach, name: nameOf(r.n) };
+        }
+      }
+      if (!N) { skipped++; continue; }
+      const S = OLD.has(e.id) ? SIZE.old : SIZE.new;
+      // +w from the street toward where the toilet really is; where that side is all water or garden, across the street.
+      const toward = frame(N.x, N.y, N.ux, N.uy, x + (x === N.x && y === N.y ? -N.uy : 0), y + (x === N.x && y === N.y ? N.ux : 0));
+      const w0 = N.reach + 0.4;
+      let best = null;
+      for (let k = 0; k <= 49; k++) {
+        if (k === 25 && best) break;
+        const F = k < 25 ? toward : frame(N.x, N.y, -toward.ux, -toward.uy);
+        const su = (k % 2 ? 1 : -1) * Math.ceil((k % 25) / 2) * 1.5;
+        const p = rectRing(F, su - S.hl, su + S.hl, w0, w0 + 2 * S.hw);
+        const R = unflat(p);
+        const why = (t) => { if (process.env.WC_DEBUG === e.id) log(`  ${e.id} su ${su}: ${t}`); };
+        if (intrusion(p).d > STREET_TOL) { why('street'); continue; }
+        if (waterPolys.some((wp) => touch(R, unflat(wp.p)))) { why('water'); continue; }
+        if (civicSites.some((c) => touch(R, unflat(c)))) { why('site'); continue; }
+        const w = frontage.walls;
+        let wall = false;
+        for (let i = 0; i + 4 < w.length && !wall; i += 5) wall = R.some((q, j) => segsCross([w[i], w[i + 1]], [w[i + 2], w[i + 3]], q, R[(j + 1) % 4]));
+        if (wall) { why('wall'); continue; }
+        let cost = Math.abs(su) * 2, ok = true;
+        const hits = [];
+        for (const b of outBuildings) {
+          if (b.gone || !touch(R, unflat(b.p))) continue;
+          if (b === station || b.civic || b.n != null || KEEP.has(b.s) || b.s === STYLE.TEMPLE) { why(`building ${nameOf(b.n)} ${b.s}`); ok = false; break; }
+          cost += Math.abs(signedArea(unflat(b.p)));
+          hits.push(b);
+        }
+        if (!ok) continue;
+        for (const hs of outHouses) {
+          if (hs.gone || !touch(R, unflat(boxRing(hs[0], hs[1], hs[2], hs[3], hs[4])))) continue;
+          cost += 4 * hs[3] * hs[4];
+          hits.push(hs);
+        }
+        if (!best || cost < best.cost) best = { cost, p, su, hits, F };
+      }
+      if (!best) { log(`[mini] 公厕 ${e.id} 在 ${N.name || '无名路'} 边放不下`); skipped++; continue; }
+      for (const b of best.hits) b.gone = true;
+      const F = best.F;
+      outBuildings.push({ p: best.p, h: S.h, ns: 1, civic: true, s: STYLE.CIVIC, lm: S.lm, lmf: 0, g: roofOf(F, best.su - S.hl, best.su + S.hl, w0, w0 + 2 * S.hw, ROOF.GABLE) });
+      civicSites.push(best.p);
+      // A metre clear in front of the door, and round it.
+      civicKeepOut.push(rectRing(F, best.su - S.hl - 0.8, best.su + S.hl + 0.8, w0 - 1.2, w0 + 2 * S.hw + 0.8));
+      placed.push({ rx, ry, id: e.id, street: N.name, cleared: best.hits.length, old: S === SIZE.old });
+    }
+    stats.push(`公厕 ${placed.length} 座（老式 ${placed.filter((q) => q.old).length}，清掉 ${placed.reduce((n, q) => n + q.cleared, 0)} 栋；${skipped} 处不放）`);
+  }
   // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
   for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {
     if (pois.some((q) => nameOf(q.n) === name)) continue;
@@ -4235,6 +4336,13 @@ if (station) {
 // inside the blocks is yards and gardens, so it gets trees.
 const yardWalls = [];
 const yardCement = [];
+/** The estates' fixtures (B65): [x, y, face, kind, n] each; and their footprints. */
+const estateFix = [];
+const fixRings = [];
+/** Concrete utility poles (B67): [x, y, angle along the street, run] each. */
+const poles = [];
+/** Building sites (B69): [ax, ay, bx, by, height, hoarding distance, look] each. */
+const sites = [];
 let yardTrees = 0;
 {
   const solid = new Raster(gridBounds, 0.5);
@@ -4328,8 +4436,396 @@ let yardTrees = 0;
   street.lamps = clear(street.lamps, 3);
   lanterns = clear(lanterns, 3);
 
+  // ----- 小区里的设施 (ISSUES B65; art-style.html「公厕和小区里的设施」, B62) -----
+  // The old estates (老新村: walk-ups of four to six storeys, three or more together) get, in the open ground between
+  // the blocks: a covered bike shed along a block's long side with e-bikes on charge in it (about one for two
+  // blocks), a waste point (投放点) against a gable end, a parcel locker against another, and, in the bigger ones,
+  // a few fitness machines and a bench. The benches OSM has (sz 文庙 square, 南园) stand where they are. Each keeps
+  // to free ground with a way in front of it. Records: [x, y, face, kind, n], face the map angle its front looks
+  // to; kind as src/world/amenities.ts (0 waste point, 1 bike shed of n bays, 2 parcel locker, 3 bench,
+  // 5 waist twister, 6 leg-stretch bars, 7 walker).
+  // (The estates' ground, where the yard trees are mostly osmanthus, G7.)
+  const estateGround = new Raster(gridBounds, 1);
+  {
+    const FIX = { WASTE: 0, SHED: 1, LOCKER: 2, BENCH: 3, TWISTER: 5, LEGBARS: 6, WALKER: 7 };
+    const things = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) things.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 0.9);
+    for (let i = 0; i + 4 < street.vehicles.length; i += 5) things.strokeLine([street.vehicles[i], street.vehicles[i + 1], street.vehicles[i], street.vehicles[i + 1]], 1.2);
+    for (let i = 0; i + 2 < street.lamps.length; i += 3) things.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 0.6);
+    const taken = new Raster(gridBounds, 0.5);
+    /** A fixture's footprint: local x across its front (to the left of the way it faces), z out of its front. */
+    const ringAt = (x, y, face, x0, x1, z0, z1) => {
+      const fx = Math.cos(face), fy = Math.sin(face), lx = -fy, ly = fx;
+      return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([a, b]) => [x + lx * a + fx * b, y + ly * a + fy * b]);
+    };
+    const free = (ring, pad) => !solid.hits([ring], pad) && !blocked.hits([ring], pad) && !wallLine.hits([ring], pad) && !things.hits([ring], 0) && !taken.hits([ring], 0.4) && unflat(ring).every(([x, y]) => inTownNew(x, y)) && intrusion(ring).d <= 0;
+    const put = (x, y, face, kind, n, ring) => {
+      estateFix.push(r1(x), r1(y), Math.round(face * 1000) / 1000, kind, n);
+      taken.fill([ring], 1, 0.3);
+      fixRings.push(ring);
+    };
+    // A fixture against a block: its back `gap` from the wall at (u, side) of the block's box, facing out; slid along
+    // up to 4 m; with `aisle` metres free in front. Returns whether it went down.
+    const against = (o, onGable, side, size, gap, aisle, kind, n, extra) => {
+      const c = Math.cos(o.ang), s = Math.sin(o.ang);
+      const face = o.ang + (onGable ? (side > 0 ? 0 : Math.PI) : side * Math.PI / 2);
+      const reach = onGable ? o.hl : o.hw, room = onGable ? o.hw : o.hl;
+      for (const slide of [0, 1.5, -1.5, 3, -3, 4.5, -4.5]) {
+        if (Math.abs(slide) + size.half > room + 1) continue;
+        const d = reach + gap + size.depth / 2, u = onGable ? side * d : slide, w = onGable ? slide : side * d;
+        const x = o.cx + u * c - w * s, y = o.cy + u * s + w * c;
+        const ring = ringAt(x, y, face, -size.half, size.half, -size.depth / 2, size.depth / 2);
+        const front = ringAt(x, y, face, -size.half, size.half, size.depth / 2, size.depth / 2 + aisle);
+        if (!free(ring, 0.25) || !free(front, 0)) continue;
+        put(x, y, face, kind, n, ring);
+        extra?.(x, y, face);
+        return true;
+      }
+      return false;
+    };
+    const walkUps = outBuildings.filter((b) => b.s === STYLE.MODERN && b.h >= 10 && b.h <= 21 && !b.civic && b.n == null && inTownNew(...ringCentre(b.p)));
+    const centres = walkUps.map((b) => ringCentre(b.p));
+    const parent = walkUps.map((_, i) => i), root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+    for (let i = 0; i < walkUps.length; i++) for (let j = i + 1; j < walkUps.length; j++) if (Math.hypot(centres[i][0] - centres[j][0], centres[i][1] - centres[j][1]) < 30) parent[root(i)] = root(j);
+    const groups = new Map();
+    walkUps.forEach((_, i) => { const r = root(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(i); });
+    const estates = [...groups.values()].filter((g) => g.length >= 3);
+    for (const g of estates) estateGround.fill(g.map((i) => walkUps[i].p), 1, 12);
+    const tally = { estates: estates.length, sheds: 0, ebikes: 0, waste: 0, lockers: 0, fitness: 0, benches: 0, substations: 0 };
+    estates.forEach((g, ei) => {
+      const boxes = g.map((i) => orientedBox(unflat(walkUps[i].p)));
+      const h = (k) => hash01(ei * 131 + k * 17 + 5);
+      // Bike sheds: along the long sides, about one for two blocks.
+      let sheds = 0;
+      boxes.forEach((o, bi) => {
+        if (sheds >= Math.ceil(g.length / 2) || h(bi) > 0.75) return;
+        const n = Math.max(3, Math.min(7, Math.floor((2 * o.hl - 2) / 1.1)));
+        const L = n * 1.1 + 0.4;
+        for (const side of h(bi + 50) < 0.5 ? [1, -1] : [-1, 1]) {
+          if (against(o, false, side, { half: L / 2, depth: 2.6 }, 1.0, 1.6, FIX.SHED, n, (x, y, face) => {
+            // E-bikes in it on charge, noses to the back; a bay or two empty.
+            const fx = Math.cos(face), fy = Math.sin(face), lx = -fy, ly = fx;
+            for (let k = 0; k < n; k++) {
+              if (h(bi * 7 + k + 100) < 0.25) continue;
+              const a = -L / 2 + 0.75 + k * 1.1;
+              street.vehicles.push(r1(x + lx * a + fx * 0.15), r1(y + ly * a + fy * 0.15), Math.round((face + Math.PI + (h(k + bi) - 0.5) * 0.1) * 1000) / 1000, VEHICLE.EBIKE, Math.floor(h(bi * 3 + k + 200) * 8));
+              tally.ebikes++;
+            }
+          })) { sheds++; break; }
+        }
+      });
+      tally.sheds += sheds;
+      // A waste point and a parcel locker against gable ends (a second waste point in a big estate).
+      const ends = boxes.flatMap((o, bi) => [[o, 1, bi], [o, -1, bi]]).sort((p, q) => h(p[2] * 2 + (p[1] > 0 ? 1 : 0) + 300) - h(q[2] * 2 + (q[1] > 0 ? 1 : 0) + 300));
+      let waste = 0, lockers = 0;
+      for (const [o, side] of ends) {
+        if (waste < (g.length >= 10 ? 2 : 1) && against(o, true, side, { half: 2.5, depth: 1.6 }, 0.4, 1.5, FIX.WASTE, 0)) { waste++; continue; }
+        if (lockers < (g.length >= 4 ? 1 : 0) && against(o, true, side, { half: 1.4, depth: 1.0 }, 0.3, 1.5, FIX.LOCKER, 0)) lockers++;
+      }
+      // A transformer room (配电房, B67) in an estate of five blocks or more: a small brick building of its own
+      // against a gable end, its door facing out.
+      if (g.length >= 5) {
+        for (const [o, side] of ends.slice().reverse()) {
+          if (against(o, true, side, { half: 1.8, depth: 2.8 }, 1.2, 1.5, -1, 0, (x, y, face) => {
+            estateFix.length -= 5;
+            // Counter-clockwise (as the serialiser keeps it); the door on the edge facing out.
+            let ring = ringAt(x, y, face, -1.8, 1.8, -1.4, 1.4).map(r1);
+            if (signedArea(unflat(ring)) < 0) ring = unflat(ring).reverse().flat();
+            let lmf = 0, far = -Infinity;
+            for (let e = 0; e < 4; e++) {
+              const mx = (ring[e * 2] + ring[((e + 1) % 4) * 2]) / 2 - x, my = (ring[e * 2 + 1] + ring[((e + 1) % 4) * 2 + 1]) / 2 - y;
+              if (mx * Math.cos(face) + my * Math.sin(face) > far) { far = mx * Math.cos(face) + my * Math.sin(face); lmf = e; }
+            }
+            const sub = { p: ring, h: 3.0, ns: 1, civic: true, s: STYLE.CIVIC, lm: CIVIC_LOOK.SUBSTATION, lmf };
+            // (The streetscape is laid out already: written out with the street buildings.)
+            outBuildings.push(sub);
+            streetBuildings.push({ id: 2e6 + tally.substations, ring: unflat(ring), holes: [], style: STYLE.CIVIC, h: 3.0, out: sub });
+            solid.fill([ring], 1, 0.2);
+            tally.substations++;
+          })) break;
+        }
+      }
+      // Waste points also go against a long side where no gable end has room.
+      for (const [o, side] of ends) if (!waste && against(o, false, side, { half: 2.5, depth: 1.6 }, 0.4, 1.5, FIX.WASTE, 0)) waste++;
+      tally.waste += waste;
+      tally.lockers += lockers;
+      // Fitness machines and a bench in the open ground near the estate's middle.
+      if (g.length >= 6) {
+        const cx = g.reduce((t, i) => t + centres[i][0], 0) / g.length, cy = g.reduce((t, i) => t + centres[i][1], 0) / g.length;
+        const face = boxes[0].ang + Math.PI / 2;
+        let spot = null;
+        for (let r = 0; r <= 40 && !spot; r += 2) {
+          for (let k = 0; k < Math.max(1, r * 2); k++) {
+            const a = (k / Math.max(1, r * 2)) * Math.PI * 2, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+            const ring = ringAt(x, y, face, -3.6, 3.6, -1.8, 1.4);
+            if (free(ring, 0.6)) { spot = [x, y, ring]; break; }
+          }
+        }
+        if (spot) {
+          const [x, y, ring] = spot, fx = Math.cos(face), fy = Math.sin(face), lx = -fy, ly = fx;
+          const at = (a, b) => [x + lx * a + fx * b, y + ly * a + fy * b];
+          for (const [a, b, kind] of [[-2.4, 0.3, FIX.WALKER], [0.2, 0.3, FIX.TWISTER], [2.4, 0.3, FIX.LEGBARS]]) estateFix.push(...at(a, b).map(r1), Math.round(face * 1000) / 1000, kind, 0);
+          estateFix.push(...at(0, -1.3).map(r1), Math.round(face * 1000) / 1000, FIX.BENCH, 0);
+          taken.fill([ring], 1, 0.3);
+          fixRings.push(ring);
+          tally.fitness++;
+        }
+      }
+    });
+    // The benches OSM has, facing the nearest street (warped; where there's room).
+    const phi = (core.meta.origin.lat * Math.PI) / 180;
+    const mLat = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi), mLon = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
+    for (const e of JSON.parse(readFileSync('data/amenities.json', 'utf8')).items) {
+      if (e.kind !== 'bench') continue;
+      const [x, y] = warp((e.lon - core.meta.origin.lon) * mLon, (e.lat - core.meta.origin.lat) * mLat);
+      let best = null;
+      for (const sg of fronts.near(x, y, 30)) {
+        const [px, py, d] = closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by);
+        if (!best || d < best.d) best = { d, face: Math.atan2(py - y, px - x) };
+      }
+      const face = best ? best.face : 0, ring = ringAt(x, y, face, -1.0, 1.0, -0.45, 0.45);
+      if (!free(ring, 0.2)) continue;
+      put(x, y, face, FIX.BENCH, 0, ring);
+      tally.benches++;
+    }
+    log(`[mini] 小区设施 (B65): ${JSON.stringify(tally)}`);
+  }
+
+  // ----- 水泥电线杆 (ISSUES B67; art-style.html「水泥电线杆和架空线」) -----
+  // The streets whose panorama (百度全景 2014-22, one mid-street view each, 10-09) shows concrete poles and
+  // overhead lines: most of the lanes that haven't been done up, a few side streets. The renovated old lanes, the
+  // shopping lanes and most side streets have their lines underground. Down one side, every 24 m or so, on the
+  // pavement by the kerb (or at a lane's edge by the walls); not in a junction, a wall, a house. Records
+  // [x, y, angle along the street, run]: a run's poles in order, the lines strung pole to pole.
+  {
+    const POLE_STREETS = new Set([
+      '北园路', '白塔东路', '西北街', '乌鹊桥路', '吉庆街', '相王路', '北仓街', '园林路', '民治路', '东二路', '西二路', '阊门西街',
+      '专诸巷', '南石皮弄', '汤家巷', '吴趋坊', '星桥巷', '新春巷', '宝城桥街', '普福寺路', '带城桥下塘', '钮家巷', '古吴路', '前庙巷',
+      '新桥巷', '建新巷', '阊门横街', '河沿街', '曹家巷', '侍其巷', '西善长巷', '曹胡徐巷', '史家巷', '庙堂巷', '瓣莲巷', '富郎中巷',
+      '梵门桥弄', '盛家带', '潘儒巷', '宝林寺前', '天薇巷', '大石头巷', '长洲路', '马医科', '地方弄', '仓米巷', '包衙前', '闾邱坊巷',
+      '西百花巷', '三茅观巷', '装驾桥巷', '养蚕里西弄', '宋仙洲巷', '大王家巷', '刘家浜', '传芳巷', '望星桥北堍', '养蚕里中弄', '桥湾街',
+      '张思良巷', '韩衙庄', '由巷', '施林巷', '狮林寺巷', '元和路', '体育场路', '甲辰巷', '骆驼桥浜', '皇宫后', '高师巷', '沧浪亭街',
+      '混堂巷', '马大箓巷', '寿宁弄', '东小桥弄', '张家巷', '东百花巷', '百步街', '小教场', '莲目巷', '幽兰巷', '大新巷', '花驳巷',
+      '殿基巷', '桑叶弄', '巷门里', '长春巷', '狮子林巷', '花街巷', '皇废基', '洋环路', '西瓦爿弄',
+    ]);
+    const SPACING = 24;
+    const others = kept.filter((r) => r.k <= 3 && !r.b && !r.u);
+    const inJunction = (x, y, self) => {
+      for (const sg of fronts.near(x, y, 4)) {
+        if (sg.r === self) continue;
+        if (closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 2.5) return true;
+      }
+      return false;
+    };
+    // Not before a shop: walkers going round a pole along the house fronts would be pushed in at its door.
+    const shopFront = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 7 < street.signs.length; i += 8) shopFront.strokeLine(street.signs.slice(i, i + 4), 3);
+    let run = 0;
+    const streets = new Set();
+    for (const r of others) {
+      const name = nameOf(r.n);
+      if (!POLE_STREETS.has(name) || !inTownNew(r.p[0], r.p[1])) continue;
+      const side = hash01(r.n * 977 + 3) < 0.5 ? 1 : -1;
+      // (Off the carriageway: cars get by. Real ones often stand a little into the lane.)
+      const off = r.w / 2 + 0.3;
+      let next = SPACING * 0.4, last = null;
+      run++;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+        const L = Math.hypot(bx - ax, by - ay);
+        if (L < 1e-3) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * side, ny = ux * side;
+        for (; next < L; next += 3) {
+          const x = ax + ux * next + nx * off, y = ay + uy * next + ny * off;
+          const ring = [x - 0.25, y - 0.25, x + 0.25, y - 0.25, x + 0.25, y + 0.25, x - 0.25, y + 0.25];
+          if (solid.hits([ring], 0.05) || wallLine.hits([ring], 0.1) || shopFront.get(x, y) || inJunction(x, y, r) || !inTownNew(x, y)) continue;
+          // A long gap (a junction, a wall in the way) starts a new run: no line strung across it.
+          if (last && Math.hypot(x - last[0], y - last[1]) > SPACING * 1.8) run++;
+          poles.push(r1(x), r1(y), Math.round(Math.atan2(uy, ux) * 1000) / 1000, run);
+          last = [x, y];
+          streets.add(name);
+          next += SPACING - 3;
+        }
+        next -= L;
+      }
+    }
+    // Nothing parked, planted or lit where a pole stands.
+    const at = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 3 < poles.length; i += 4) at.strokeLine([poles[i], poles[i + 1], poles[i], poles[i + 1]], 1.0);
+    const keep = (arr, stride, pad) => { const out = []; for (let i = 0; i + stride - 1 < arr.length; i += stride) if (!at.hits([[arr[i] - pad, arr[i + 1] - pad, arr[i] + pad, arr[i + 1] - pad, arr[i] + pad, arr[i + 1] + pad, arr[i] - pad, arr[i + 1] + pad]])) out.push(...arr.slice(i, i + stride)); return out; };
+    street.vehicles = keep(street.vehicles, 5, 0.9);
+    street.trees = keep(street.trees, TREE_STRIDE, 0.3);
+    street.lamps = keep(street.lamps, 3, 0.3);
+    log(`[mini] 电线杆 (B67): ${poles.length / 4} 根，${streets.size} 条街（名单 ${POLE_STREETS.size} 条）；没有的：${[...POLE_STREETS].filter((n) => !streets.has(n)).join(' ')}`);
+  }
+
+  // ----- 路名灯箱、立式海报灯箱 (ISSUES B68; art-style.html「广告」, B49) -----
+  // On the pavement by the kerb, faces along the street: the road-name light boxes of 十全街 (百度全景 2022: dark
+  // blue, the name and pinyin on top, two lit adverts under it), the tall red poster boxes on two short legs of
+  // 景德路 (2020) and 凤凰街 (2022). Clear of junctions, bus stops, trees, lamps, poles. Records in `amenities`:
+  // kind 8 a road-name box (n: the name's index), 9 a poster box (n: which advert).
+  {
+    const LIGHTBOXES = [['十全街', 8, 85], ['景德路', 9, 55], ['凤凰街', 9, 55]];
+    const obst = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) obst.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 1.2);
+    for (let i = 0; i + 2 < street.lamps.length; i += 3) obst.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 1.0);
+    for (let i = 0; i + 3 < poles.length; i += 4) obst.strokeLine([poles[i], poles[i + 1], poles[i], poles[i + 1]], 1.0);
+    for (const st of stopList) obst.fill([st.ring], 1, 3);
+    for (const ring of fixRings) obst.fill([ring], 1, 0.5);
+    let n = 0, ad = 0;
+    for (const [name, kind, spacing] of LIGHTBOXES) {
+      for (const r of kept) {
+        if (nameOf(r.n) !== name || r.k > 3 || r.b || r.u || frontOf(r) < 1.5) continue;
+        let side = 1, next = spacing * 0.5;
+        for (let j = 0; j + 3 < r.p.length; j += 2) {
+          const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+          if (L < 1e-3) continue;
+          const ux = (bx - ax) / L, uy = (by - ay) / L;
+          for (; next < L; next += 4) {
+            const nx = -uy * side, ny = ux * side, off = r.w / 2 + 0.7;
+            const x = ax + ux * next + nx * off, y = ay + uy * next + ny * off;
+            const ring = [x - ux * 0.8 - nx * 0.3, y - uy * 0.8 - ny * 0.3, x + ux * 0.8 - nx * 0.3, y + uy * 0.8 - ny * 0.3, x + ux * 0.8 + nx * 0.3, y + uy * 0.8 + ny * 0.3, x - ux * 0.8 + nx * 0.3, y - uy * 0.8 + ny * 0.3];
+            let junction = false;
+            for (const sg of fronts.near(x, y, 4)) if (sg.r !== r && closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 4) junction = true;
+            if (junction || obst.hits([ring]) || solid.hits([ring], 0.3) || !inTownNew(x, y)) continue;
+            // Faces along the street (local +z along it).
+            estateFix.push(r1(x), r1(y), Math.round(Math.atan2(uy, ux) * 1000) / 1000, kind, kind === 8 ? nameIndex(name) : ad++ % 10);
+            obst.fill([ring], 1, 0.5);
+            fixRings.push(ring);
+            n++;
+            side = -side;
+            next += spacing - 4;
+          }
+          next -= L;
+        }
+      }
+    }
+    log(`[mini] 灯箱 (B68): ${n} 个`);
+  }
+
+  // ----- 工地：外墙出新 (ISSUES B69; art-style.html「工地：外墙出新」, B27) -----
+  // Four walk-ups (4-6 storeys, on a street or in an estate) having their walls done up at once, far apart: steel
+  // tube scaffolding up a long side (the street front if it has room) under green safety netting, a hoarding round the ground before it (dark
+  // green panels with a white top band over a yellow-and-black striped foot, 西大营门 2022; or blue profiled sheet,
+  // 东二路 2020), a gap in it for the gate, the blue 工程概况牌 by the gate, sand, bricks, cement and rubble in bags
+  // (东一路 2020), mud trodden out. Only where the building stands back from the street enough for all that to be off
+  // the pavement. Records [ax, ay, bx, by, height, hoarding distance, look]: the front a→b (outside to the right).
+  {
+    const SITES = 4, GAP = 320, OUT = 3.2;
+    const fixed = new Raster(gridBounds, 0.5);
+    for (const ring of fixRings) fixed.fill([ring], 1, 0.5);
+    const cands = [];
+    for (const b of streetBuildings) {
+      if (b.style !== STYLE.MODERN || b.h < 10 || b.h > 21 || b.out?.civic) continue;
+      const R = b.ring;
+      R.forEach((_, e) => {
+        // (A street front first; else a long side on the estate's open ground.)
+        const front = b.fronts?.[e] === 1;
+        const [ax, ay] = R[e], [bx, by] = R[(e + 1) % R.length], L = Math.hypot(bx - ax, by - ay);
+        if (L < 12 || L > 34) return;
+        const ux = (bx - ax) / L, uy = (by - ay) / L, nx = uy, ny = -ux;
+        // The ground before it, to the hoarding and a metre past: clear of streets, houses, walls, trees.
+        const yard = [ax - ux * 0.8 + nx * 0.2, ay - uy * 0.8 + ny * 0.2, bx + ux * 0.8 + nx * 0.2, by + uy * 0.8 + ny * 0.2, bx + ux * 0.8 + nx * (OUT + 1), by + uy * 0.8 + ny * (OUT + 1), ax - ux * 0.8 + nx * (OUT + 1), ay - uy * 0.8 + ny * (OUT + 1)];
+        if (intrusion(yard).d > 0 || blocked.hits([yard]) || wallLine.hits([yard]) || fixed.hits([yard]) || !inTownNew(ax, ay)) return;
+        // And open ground past the hoarding (not a slot between two blocks): no house within 3 m of it.
+        const beyond = [ax + nx * (OUT + 1), ay + ny * (OUT + 1), bx + nx * (OUT + 1), by + ny * (OUT + 1), bx + nx * (OUT + 4), by + ny * (OUT + 4), ax + nx * (OUT + 4), ay + ny * (OUT + 4)];
+        if (solid.hits([beyond])) return;
+        let clear = true;
+        for (const q of streetBuildings) if (q !== b && Math.hypot(q.ring[0][0] - ax, q.ring[0][1] - ay) < 60 && pointInRing(q.ring[0], unflat(yard))) clear = false;
+        if (clear && !solid.hits([[ax + ux * 0.5 + nx * 0.6, ay + uy * 0.5 + ny * 0.6, bx - ux * 0.5 + nx * 0.6, by - uy * 0.5 + ny * 0.6, bx - ux * 0.5 + nx * OUT, by - uy * 0.5 + ny * OUT, ax + ux * 0.5 + nx * OUT, ay + uy * 0.5 + ny * OUT]])) cands.push({ ax, ay, bx, by, h: b.h, yard, score: hash01(Math.round(ax * 13) + Math.round(ay * 7)) - (front ? 1 : 0) });
+      });
+    }
+    cands.sort((p, q) => p.score - q.score);
+    const picked = [];
+    for (const c of cands) {
+      if (picked.length >= SITES || picked.some((p) => Math.hypot(p.ax - c.ax, p.ay - c.ay) < GAP)) continue;
+      picked.push(c);
+      sites.push(r1(c.ax), r1(c.ay), r1(c.bx), r1(c.by), c.h, OUT, picked.length % 2);
+      fixRings.push(c.yard);
+    }
+    // Nothing of the street's in the yard.
+    const yards = picked.map((c) => unflat(c.yard)), inYard = (x, y) => yards.some((R) => pointInRing([x, y], R));
+    street.trees = street.trees.filter((_, i, a) => !inYard(a[i - (i % TREE_STRIDE)], a[i - (i % TREE_STRIDE) + 1]));
+    street.vehicles = street.vehicles.filter((_, i, a) => !inYard(a[i - (i % 5)], a[i - (i % 5) + 1]));
+    log(`[mini] 工地 (B69): ${picked.length} 处（候选 ${cands.length}）：${picked.map((c) => `(${Math.round(c.ax)},${Math.round(c.ay)})`).join(' ')}`);
+  }
+
+  // ----- 仁恒仓街的设施 (ISSUES B70; B52's leftovers) -----
+  // No panorama inside; the opening reports (腾讯新闻、搜狐 2023-24) and the satellite: in 叠翠庭院 李尚秀's cats,
+  // abstract line drawings in metal sitting on the steps; on 枕河广场 by the inner canal 大卷伸嗣's「重力与恩宠」, a
+  // 7 m vase of pierced gold metal; on the square at 仓街 Florentijn Hofman's two stainless magpies「喜上眉梢」; down
+  // the canal a row of small white-roofed stalls (the satellite); slim modern lamps in place of the pedestrian
+  // streets' palace lanterns. Records in `amenities`: 10 the cats on their steps, 11 the vase, 12 the magpies,
+  // 13 a white stall, 14 a slim lamp.
+  if (renhengSite) {
+    const inSite = (x, y) => pointInRing([x, y], renhengSite);
+    let lamps = 0;
+    const kept2 = [];
+    for (let i = 0; i + 2 < lanterns.length; i += 3) {
+      if (inSite(lanterns[i], lanterns[i + 1])) { estateFix.push(lanterns[i], lanterns[i + 1], lanterns[i + 2], 14, 0); lamps++; } else kept2.push(...lanterns.slice(i, i + 3));
+    }
+    lanterns = kept2;
+    const at = renhengAt, lv = at.laneV, ang = (u, v) => { const [x0, y0] = at(u, v), [x1, y1] = at(u + 1, v); return Math.atan2(y1 - y0, x1 - x0); };
+    const room = (x, y, r) => { const ring = [x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r]; return !solid.hits([ring], 0.2) && intrusion(ring).d <= 0; };
+    const put = (u, v, kind, r, faceOff = 0) => {
+      const [x, y] = at(u, v);
+      if (!room(x, y, r)) return false;
+      estateFix.push(r1(x), r1(y), Math.round((ang(u, v) + faceOff) * 1000) / 1000, kind, 0);
+      fixRings.push([x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r]);
+      return true;
+    };
+    const court = (lv('戴家弄', 158) + lv('三官弄', 158)) / 2;
+    const done = { cats: put(158, court, 10, 3, Math.PI / 2), vase: put(201, (lv('戴家弄', 201) + lv('三官弄', 201)) / 2, 11, 2) };
+    // The magpies on the square by 仓街 (wherever on it there's room, nearest the corner first).
+    done.magpies = [[26, 6], [30, 14], [24, 20], [34, 8], [30, 50], [24, 44]].some(([u, v]) => put(u, v, 12, 2.5, Math.PI / 2));
+    // The stalls between the blocks and the lane by the canal: at each step along, the first place across with room.
+    let stalls = 0;
+    for (let v = lv('狮子口', 200) + 6; v < lv('塔巷', 200) - 4; v += 7) if ([190, 193, 196, 199, 202].some((u) => put(u, v, 13, 1.8, -Math.PI / 2))) stalls++;
+    log(`[mini] 仁恒仓街设施 (B70): 现代路灯 ${lamps}，小猫 ${done.cats ? 1 : 0}，宝瓶 ${done.vase ? 1 : 0}，喜鹊 ${done.magpies ? 1 : 0}，白棚 ${stalls}`);
+  }
+
+  // ----- 环古城风貌带的灯和坐凳 (ISSUES B71; B61's leftovers) -----
+  // Along the moat walk (the footpaths kept in the belts, `mp`): a small 仿古 garden lamp every 30 m on the land side,
+  // a bench every 60 m on the water side looking out over the moat. Where there's room (the belts' trees, walls).
+  // Records in `amenities`: 15 a garden lamp, 3 a bench.
+  {
+    const near = new Raster(gridBounds, 0.5);
+    for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) near.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 0.9);
+    for (const ring of fixRings) near.fill([ring], 1, 0.5);
+    let lamps = 0, benches = 0;
+    for (const r of kept) {
+      if (!r.mp || r.b) continue;
+      let next = 10;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+        if (L < 1e-3) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L;
+        for (; next < L; next += 30) {
+          const cx = ax + ux * next, cy = ay + uy * next;
+          // Which side the water is: the one wet a few metres out.
+          let water = 0;
+          for (const sd of [1, -1]) for (let d = 2; d <= 12 && !water; d += 1) if (wet.get(cx - uy * sd * d, cy + ux * sd * d)) water = sd;
+          const land = water ? -water : 1;
+          const off = r.w / 2 + 0.5;
+          const lx = cx - uy * land * off, ly = cy + ux * land * off;
+          const ok = (x, y, rad) => { const ring = [x - rad, y - rad, x + rad, y - rad, x + rad, y + rad, x - rad, y + rad]; return !solid.hits([ring], 0.1) && !wallLine.hits([ring], 0.1) && !near.hits([ring]) && !wet.get(x, y) && intrusion(ring).d <= 0; };
+          if (ok(lx, ly, 0.3)) { estateFix.push(r1(lx), r1(ly), Math.round(Math.atan2(uy, ux) * 1000) / 1000, 15, 0); near.strokeLine([lx, ly, lx, ly], 0.6); lamps++; }
+          if (water && Math.round(next / 30) % 2 === 0) {
+            const bx2 = cx - uy * water * (r.w / 2 + 0.8), by2 = cy + ux * water * (r.w / 2 + 0.8);
+            // Facing the water: its back to the path.
+            const face = Math.atan2(ux * water, -uy * water);
+            if (ok(bx2, by2, 0.9)) { estateFix.push(r1(bx2), r1(by2), Math.round(face * 1000) / 1000, 3, 0); near.strokeLine([bx2, by2, bx2, by2], 1.2); benches++; }
+          }
+        }
+        next -= L;
+      }
+    }
+    log(`[mini] 风貌带灯和坐凳 (B71): 庭院灯 ${lamps}，长椅 ${benches}`);
+  }
+
   // Trees in the yards: open ground well clear of houses, walls, streets and water.
   const busy = new Raster(gridBounds, 1);
+  for (const ring of fixRings) busy.fill([ring], 1, 1);
   for (const b of outBuildings) busy.fill([b.p], 1, 1.2);
   for (const [cx, cy, ang, hl, hw] of outHouses) busy.fill([boxRing(cx, cy, ang, hl, hw)], 1, 1.2);
   for (const r of kept) busy.strokeLine(r.p, r.w / 2 + 1.5);
@@ -4341,6 +4837,7 @@ let yardTrees = 0;
   for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) { const [x, y] = [street.trees[i], street.trees[i + 1]]; busy.strokeLine([x, y, x, y], 2.5); }
   for (const ring of civicSites) busy.fill([ring], 1, 0.5);
   const YARD_TREES = [TREE.CAMPHOR, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.MAPLE, TREE.PLANE];
+  const ESTATE_TREES = [TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.OSMANTHUS, TREE.CAMPHOR];
   let tseed = 0;
   for (let gx = bounds.minX + 3; gx < bounds.maxX; gx += 6)
     for (let gy = bounds.minY + 3; gy < bounds.maxY; gy += 6) {
@@ -4350,7 +4847,9 @@ let yardTrees = 0;
       let free = true;
       for (const [dx, dy] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) if (busy.get(x + dx, y + dy)) { free = false; break; }
       if (!free) continue;
-      const kind = YARD_TREES[Math.floor(hash01(tseed * 7 + 4) * YARD_TREES.length)];
+      // In the estates (老新村) mostly osmanthus, the town's flower, as in any 小区 (art-style「银杏、桂花」, G7).
+      const pool = estateGround.get(x, y) ? ESTATE_TREES : YARD_TREES;
+      const kind = pool[Math.floor(hash01(tseed * 7 + 4) * pool.length)];
       street.trees.push(r1(x), r1(y), Math.round((0.6 + hash01(tseed * 7 + 5) * 0.35) * 100) / 100, kind);
       busy.strokeLine([x, y, x, y], 3);
       yardTrees++;
@@ -4559,6 +5058,9 @@ const world = {
   gardenGates,
   yardWalls,
   yardCement,
+  amenities: estateFix,
+  poles,
+  sites,
   streetWalls: frontage.walls,
   compoundGates: frontage.gates,
   rockeries,

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, Front, RoadStandard, standardOf, type SignLook, type WorldData } from './types';
 import { releaseCanvasAfterUpload, v3 } from './meshBuilder';
-import { AD_DAYS0, AD_POSTERS, AD_SCREENS, paintAd } from './adPaint';
+import { AD_BOXES, AD_DAYS0, AD_POSTERS, AD_SCREENS, paintAd, type Ad } from './adPaint';
 
 // LED screens high on the malls and big printed posters on their walls (docs/art-style.html「广告」and
 // 「大屏、海报、灯箱的画面」, ISSUES B49). Where, after the street views: the two shopping districts on
@@ -31,6 +31,16 @@ export function chainLooks(world: WorldData): Map<string, SignLook> {
     if (look?.real && text && !out.has(text)) out.set(text, look);
   }
   return out;
+}
+
+/**
+ * The light-box adverts (AD_BOXES) as the town can show them: one for a chain with no shop in town (its board can't be
+ * drawn, B63 renamed or dropped some) gives way to another that has one, in turn (ISSUES B68).
+ */
+export function boxesInTown(world: WorldData): Ad[] {
+  const looks = chainLooks(world), ok = AD_BOXES.filter((ad) => !ad.n || looks.has(ad.n));
+  let k = 0;
+  return AD_BOXES.map((ad) => (!ad.n || looks.has(ad.n) ? ad : ok[k++ % ok.length]));
 }
 
 /** A rectangle on a wall: left-bottom corner at a + u * t0 (u along the wall, n out of it), w x h, from height z0. */

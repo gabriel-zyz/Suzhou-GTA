@@ -3,7 +3,7 @@ import { BUS_STOP_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 import { AD_BOXES, paintAd } from './adPaint';
-import { chainLooks } from './billboards';
+import { boxesInTown, chainLooks } from './billboards';
 import { onNight } from './night';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
@@ -179,7 +179,7 @@ function adTexture(world: WorldData, anisotropy: number): THREE.CanvasTexture {
   one.height = AD_H;
   const og = one.getContext('2d', { willReadFrequently: true })!;
   const looks = chainLooks(world);
-  AD_BOXES.forEach((ad, i) => {
+  boxesInTown(world).forEach((ad, i) => {
     paintAd(og, AD_W, AD_H, ad, 'box', ad.n ? looks.get(ad.n) : undefined);
     g.drawImage(one, (i % AD_COLS) * AD_W, Math.floor(i / AD_COLS) * AD_H);
   });

@@ -79,7 +79,7 @@ export interface BuildingData extends PolygonData {
   op?: 1;
   /** A Civic landmark's look (ISSUES B60): see CivicLook. */
   lm?: CivicLook;
-  /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down. */
+  /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down; a toilet's: the edge with its door. */
   lmf?: number;
 }
 
@@ -88,9 +88,11 @@ export interface BuildingData extends PolygonData {
  * with a thin projecting slab and a set-back top storey (苏州图书馆); White, whitewash and grey window frames under a
  * grey tiled roof `g` (the library's wings, 吴宫's blocks, 十中); Colonial, grey brick with red-brick arches under a
  * hipped roof (东吴大学); Clock, its clock tower; Stand, a grandstand, seats stepping down to the field from `lmf`;
- * Ashlar, rough granite blocks with deep barred windows (吴宫泛太平洋's podium, the park's gate piers).
+ * Ashlar, rough granite blocks with deep barred windows (吴宫泛太平洋's podium, the park's gate piers);
+ * Toilet, a new 苏式 public toilet, ToiletOld an older whitewashed one on a lane (ISSUES B64): their door on edge `lmf`;
+ * Substation, a grey brick transformer room in an estate (配电房, B67), its door on `lmf`.
  */
-export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6 } as const;
+export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6, Toilet: 7, ToiletOld: 8, Substation: 9 } as const;
 export type CivicLook = (typeof CivicLook)[keyof typeof CivicLook];
 
 /**
@@ -353,6 +355,16 @@ export interface WorldData {
   gardenGates?: number[];
   /** Courtyard walls (院墙) closing yards off the lanes, 4 numbers each: [x0, y0, x1, y1]. */
   yardWalls?: number[];
+  /**
+   * The old estates' fixtures (ISSUES B65, amenities.ts), 5 numbers each: [x, y, face, kind, n]; face the map angle its
+   * front looks to; kind 0 a waste point, 1 a bike shed of n bays, 2 a parcel locker, 3 a bench, 5 a waist twister,
+   * 6 leg-stretch bars, 7 a walker.
+   */
+  amenities?: number[];
+  /** Concrete utility poles down the lanes (ISSUES B67, poles.ts): [x, y, angle along the street, run] each; lines run between neighbours of a run. */
+  poles?: number[];
+  /** Building sites (ISSUES B69, sites.ts): [ax, ay, bx, by, height, hoarding distance, look] each; the wall a→b, outside to its right. */
+  sites?: number[];
   /** Indexes (run numbers, not offsets) of the yardWalls that are bare cement render, not whitewash (ISSUES B50). */
   yardCement?: number[];
   /**
@@ -415,3 +427,9 @@ export const ROCKERY_STRIDE = 5;
 
 /** Numbers per bus stop in WorldData.busStops. */
 export const BUS_STOP_STRIDE = 6;
+/** Numbers per fixture in WorldData.amenities. */
+export const AMENITY_STRIDE = 5;
+/** Numbers per pole in WorldData.poles. */
+export const POLE_STRIDE = 4;
+/** Numbers per building site in WorldData.sites. */
+export const SITE_STRIDE = 7;

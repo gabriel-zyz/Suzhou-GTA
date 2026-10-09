@@ -46,9 +46,14 @@ export const Facade = {
   Colonial: 34, // 东吴大学 (1903-): grey brick, red-brick arches and quoins, white keystones and sills, arcades
   Ashlar: 35, // rough granite blocks with deep barred windows (吴宫泛太平洋's podium, 苏州公园's gate piers)
   Stand: 36, // 苏州市体育场's stands from the street: dark grey brick and glass below a red band, white above with slit windows
+  // Public toilets (ISSUES B64, buildings.ts addCivic): each front one tile across.
+  Toilet: 37, // a new 苏式 one's front: white walls over a grey plinth, barred frosted windows, the door in a cream surround, the plaque
+  ToiletOld: 38, // an older one on a lane: peeling whitewash, a cement plinth, two doorways under 女 and 男, a barred window
+  ToiletSide: 39, // the new one's ends and back: the same wall and plinth, a small high window
+  Substation: 40, // a transformer room's front (配电房, 平家巷): grey brick, a rusty steel double door, louvres, the 高压危险 sign
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 37;
+export const FACADE_KINDS = 41;
 
 const TILE = 256;
 const COLS = 4;
@@ -101,10 +106,14 @@ const Row = {
   Ashlar: 44,
   StandGround: 45,
   StandUpper: 46,
+  Toilet: 47,
+  ToiletOld: 48,
+  ToiletSide: 49,
+  Substation: 50,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 16;
+export const FACADE_ROWS2 = 20;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -153,6 +162,11 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Colonial]: { bay: 3.8, ground: 4.2, upper: 4.0, rowGround: Row.ColonialGround, rowUpper: Row.ColonialUpper },
   [Facade.Ashlar]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Ashlar, rowUpper: Row.Ashlar },
   [Facade.Stand]: { bay: 4.0, ground: 4.0, upper: 3.6, rowGround: Row.StandGround, rowUpper: Row.StandUpper },
+  // (The toilets' sizes are build-mini.mjs's: 6.4 x 3.2 m and 5.0 x 2.9 m fronts.)
+  [Facade.Toilet]: { bay: 6.4, ground: 3.2, upper: 3.2, rowGround: Row.Toilet, rowUpper: Row.Toilet },
+  [Facade.ToiletOld]: { bay: 5.0, ground: 2.9, upper: 2.9, rowGround: Row.ToiletOld, rowUpper: Row.ToiletOld },
+  [Facade.ToiletSide]: { bay: 3.8, ground: 3.2, upper: 3.2, rowGround: Row.ToiletSide, rowUpper: Row.ToiletSide },
+  [Facade.Substation]: { bay: 3.6, ground: 3.0, upper: 3.0, rowGround: Row.Substation, rowUpper: Row.Substation },
 };
 
 // ---------- painting helpers ----------
@@ -1504,6 +1518,25 @@ Object.assign(PAINTERS, {
       g.fillStyle = '#f2f2f2';
       g.fillRect(x + 202, y + 88, 18, 3);
       g.fillRect(x + 202, y + 94, 12, 3);
+      // Papers stuck round the door (art-style「街头和破旧」, ISSUES B67): small ads for locksmiths and drain clearing
+      // on the jambs, a printed notice from the residents' committee, older ones torn off leaving a pale patch.
+      const slips = ['#f2f0e8', '#f4e7a8', '#e9e9e4', '#f6d6d0'];
+      for (let k = 0; k < 7; k++) {
+        const left = k % 2 === 0, sx = left ? x + 36 + rng() * 26 : x + 186 + rng() * 34, sy = y + 120 + rng() * 80;
+        const sw = 12 + rng() * 10, sh = 8 + rng() * 8;
+        g.fillStyle = slips[k % 4];
+        g.fillRect(sx, sy, sw, sh);
+        g.fillStyle = k % 3 ? 'rgba(30,30,30,0.6)' : 'rgba(170,30,30,0.7)';
+        for (let l = 0; l < 3; l++) g.fillRect(sx + 2, sy + 2 + l * 3, sw - 4 - l * 2, 1);
+      }
+      g.fillStyle = 'rgba(230,226,214,0.9)';
+      g.fillRect(x + 192, y + 112, 40, 52);
+      g.fillStyle = '#b8262b';
+      g.fillRect(x + 196, y + 116, 32, 5);
+      g.fillStyle = 'rgba(40,40,40,0.55)';
+      for (let l = 0; l < 7; l++) g.fillRect(x + 196, y + 126 + l * 5, 32 - (l % 3) * 5, 1.5);
+      g.fillStyle = 'rgba(200,196,186,0.5)';
+      g.fillRect(x + 40, y + 96, 22, 16);
     } else if (v === 2) {
       // Store rooms: two small high windows behind bars.
       for (const wx of [x + 34, x + 146]) {
@@ -1913,6 +1946,185 @@ Object.assign(PAINTERS, {
     if (v === 0) greyWindow(g, x + 84, y + 80, 88, 80, 2, rng);
     else if (v === 1) { greyWindow(g, x + 96, y + 60, 18, 120, 1, rng); greyWindow(g, x + 140, y + 60, 18, 120, 1, rng); }
     else if (v === 3) greyWindow(g, x + 70, y + 84, 116, 72, 2, rng);
+  },
+  // A new 苏式 public toilet (学士街 2020, 百步街 2019, 十全街 2022 on 百度全景; art-style.html publicToilet), 6.4 x 3.2 m:
+  // white walls, a grey brick plinth, two windows of frosted glass behind dark bars, the door in a cream surround with
+  // a frosted pane, the brown plaque 公共卫生间 beside it, a green notice board. The tiled hoods over the door and
+  // windows are modelled (addCivic), so every variant has them in the same places: only cleaner or dirtier.
+  [Row.Toilet]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    const X = (m: number) => x + m * 40, Y = (m: number) => y + S - m * 80;
+    const span = (a: number, b: number): [number, number] => { const p = X(a), q = X(b); return [Math.min(p, q), Math.abs(q - p)]; };
+    plaster(g, x, y, S, S, rng, v < 2 ? 0.15 : 0.35, '#eeede7');
+    plinth(g, x, Y(0.6), S, 0.6 * 80, rng);
+    g.fillStyle = '#8a8c88';
+    g.fillRect(x, Y(0.6) - 3, S, 3);
+    const win = (a: number, b: number) => {
+      const [wx, ww] = span(a, b), wy = Y(2.2), wh = Y(1.1) - Y(2.2);
+      g.fillStyle = '#2b2d2f';
+      g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+      const grad = g.createLinearGradient(0, wy, 0, wy + wh);
+      grad.addColorStop(0, '#e6e8e6');
+      grad.addColorStop(1, '#bfc4c2');
+      g.fillStyle = grad;
+      g.fillRect(wx, wy, ww, wh);
+      lightUp(wx, wy, ww, wh, 'window');
+      g.fillStyle = '#3a3c3e';
+      for (let k = wx + 5; k < wx + ww - 2; k += 8) g.fillRect(k, wy - 2, 2, wh + 4);
+      g.fillRect(wx - 2, wy + wh / 2 - 1, ww + 4, 3);
+      drips(g, wx, wy + wh + 3, ww, 40, rng, 0.14);
+    };
+    win(0.55, 2.05);
+    win(4.85, 5.85);
+    // The door: a cream surround, a dark leaf with a frosted pane, the step's shadow.
+    const [dx, dw] = span(2.75, 3.95), top = Y(2.25);
+    g.fillStyle = '#cdbb8e';
+    g.fillRect(dx - 6, top - 6, dw + 12, Y(0) - top + 6);
+    const dg = g.createLinearGradient(0, top, 0, Y(0));
+    dg.addColorStop(0, '#2a2622');
+    dg.addColorStop(1, '#4a443c');
+    g.fillStyle = dg;
+    g.fillRect(dx, top, dw, Y(0) - top);
+    g.fillStyle = 'rgba(222,222,214,0.45)';
+    g.fillRect(dx + 8, top + 10, dw - 16, Y(1.0) - top - 10);
+    lightUp(dx + 8, top + 10, dw - 16, Y(1.0) - top - 10, 'window');
+    g.fillStyle = '#b8342c';
+    g.fillRect(dx + dw / 2 - 6, Y(1.95), 12, 8);
+    // The plaque: dark brown, 公共卫生间 down it in pale gold.
+    const [px, pw] = span(2.22, 2.52), py = Y(2.05), ph = Y(0.95) - py;
+    g.fillStyle = '#5a3324';
+    g.fillRect(px, py, pw, ph);
+    g.fillStyle = '#e8d9a8';
+    g.font = `700 ${Math.round(ph / 5.6)}px "Kaiti SC", "STKaiti", "PingFang SC", serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    [...'公共卫生间'].forEach((ch, i) => g.fillText(ch, px + pw / 2, py + (ph * (i + 0.55)) / 5.1));
+    // The notice board (管理公示) on the other side of the door.
+    const [nx, nw] = span(4.1, 4.55), ny = Y(1.8);
+    g.fillStyle = '#2f7a4c';
+    g.fillRect(nx, ny, nw, Y(1.2) - ny);
+    g.fillStyle = '#f2f2ea';
+    g.fillRect(nx + 2, ny + 8, nw - 4, Y(1.2) - ny - 12);
+    g.fillStyle = 'rgba(40,40,40,0.55)';
+    for (let k = 0; k < 6; k++) g.fillRect(nx + 4, ny + 12 + k * 5, nw - 10 - (k % 3) * 3, 1.5);
+  },
+  // An older public toilet on a lane (曹胡徐巷 2014, 悬桥巷 2015, 大新巷 2014, 东北街 2017 on 百度全景), 5.0 x 2.9 m:
+  // whitewash gone grey and peeling to the brick, a rough cement plinth, the women's doorway and the men's under red
+  // 女 and 男, a small barred window between them under a blue enamel 公共厕所 plate.
+  [Row.ToiletOld]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    const X = (m: number) => x + m * 51.2, Y = (m: number) => y + S - m * 88.3;
+    plaster(g, x, y, S, S, rng, 0.75, '#e6e3da');
+    // Peeling: patches of the brick showing through, a ragged edge of whitewash round them.
+    for (let k = 0; k < 3 + (v % 2); k++) {
+      const px = x + 10 + rng() * (S - 60), py = y + 20 + rng() * (S - 110), pw = 18 + rng() * 34, ph = 10 + rng() * 22;
+      g.fillStyle = 'rgba(150,146,138,0.9)';
+      g.fillRect(px - 2, py - 2, pw + 4, ph + 4);
+      brickWall(g, px, py, pw, ph, rng, [120, 116, 108], '#8d8a84');
+    }
+    g.fillStyle = '#8f8c84';
+    g.fillRect(x, Y(0.45), S, Y(0) - Y(0.45));
+    speckle(g, x, Y(0.45), S, Y(0) - Y(0.45), rng, 0.3, 300);
+    const doorway = (a: number, b: number, sign: string) => {
+      const dx = X(a), dw = X(b) - X(a), top = Y(2.05);
+      g.fillStyle = '#c9c5bb';
+      g.fillRect(dx - 5, top - 5, dw + 10, Y(0) - top + 5);
+      g.fillStyle = '#1f1d1b';
+      g.fillRect(dx, top, dw, Y(0) - top);
+      // The screen wall inside (白瓷砖) a step in, in the dark of the doorway: a strip of grimy tile down one side.
+      const sx = dx + dw * 0.55, sw = dw * 0.45 - 4, sy = top + 30;
+      g.fillStyle = '#6e726e';
+      g.fillRect(sx, sy, sw, Y(0) - sy);
+      g.strokeStyle = 'rgba(30,32,30,0.45)';
+      g.lineWidth = 1;
+      for (let k = sy + 6; k < Y(0); k += 9) { g.beginPath(); g.moveTo(sx, k); g.lineTo(sx + sw, k); g.stroke(); }
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.fillRect(sx, sy, 5, Y(0) - sy);
+      lightUp(sx, sy, sw, Y(0) - sy, 'window');
+      g.fillStyle = '#f2f0ea';
+      g.fillRect(dx + dw / 2 - 13, Y(2.55), 26, 26);
+      g.fillStyle = '#b52a22';
+      g.font = `700 22px "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(sign, dx + dw / 2, Y(2.55) + 14);
+    };
+    doorway(0.45, 1.45, v % 2 ? '男' : '女');
+    doorway(3.55, 4.55, v % 2 ? '女' : '男');
+    const wx = X(2.0), ww = X(3.0) - X(2.0), wy = Y(2.2), wh = Y(1.55) - Y(2.2);
+    g.fillStyle = '#3f3d3a';
+    g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+    glassPane(g, wx, wy, ww, wh, ['#9aa29f', '#6b7370', '#4a504e']);
+    lightUp(wx, wy, ww, wh, 'window');
+    grille(g, wx, wy, ww, wh);
+    g.fillStyle = '#1d4f9a';
+    g.fillRect(X(1.85), Y(2.6), X(3.15) - X(1.85), 26);
+    g.fillStyle = '#f4f4f0';
+    g.font = `700 16px "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif`;
+    g.fillText('公共厕所', X(2.5), Y(2.6) + 13);
+    drips(g, x, y, S, 60, rng, 0.2);
+  },
+  // A transformer room (配电房, 平家巷 2016 on 百度全景; ISSUES B67), 3.6 x 3.0 m: bare grey brick, a steel double
+  // door gone to rust under flaking grey paint, louvres over it, the yellow 高压危险 triangle and a 配电房 plate.
+  [Row.Substation]: (g: Ctx, x: number, y: number, _v: number, rng: Rng) => {
+    const X = (m: number) => x + m * (S / 3.6), Y = (m: number) => y + S - m * (S / 3.0);
+    brickWall(g, x, y, S, S, rng, [118, 116, 110], '#8d8b85');
+    g.fillStyle = '#6f6e69';
+    g.fillRect(x, y, S, 10);
+    const dx = X(0.95), dw = X(2.65) - dx, top = Y(2.3);
+    g.fillStyle = '#5c5f60';
+    g.fillRect(dx - 4, top - 4, dw + 8, Y(0) - top + 4);
+    g.fillStyle = '#7b7f80';
+    g.fillRect(dx, top, dw, Y(0) - top);
+    // Rust coming through the paint, worst at the foot.
+    for (let k = 0; k < 40; k++) {
+      const rx = dx + rng() * dw, ry = top + Math.pow(rng(), 0.6) * (Y(0) - top);
+      g.fillStyle = `rgba(${130 + rng() * 40},${60 + rng() * 20},${30 + rng() * 10},${0.35 + rng() * 0.4})`;
+      g.fillRect(rx, ry, 3 + rng() * 8, 2 + rng() * 6);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillRect(dx + dw / 2 - 1, top, 2, Y(0) - top);
+    for (let ly = top + 10; ly < top + 46; ly += 6) g.fillRect(dx + 8, ly, dw - 16, 2.5);
+    g.fillStyle = '#3a3c3c';
+    g.fillRect(dx + dw / 2 - 10, Y(1.1), 6, 12);
+    g.fillRect(dx + dw / 2 + 4, Y(1.1), 6, 12);
+    // 高压危险: a yellow triangle with a black bolt, the words under it.
+    const tx = X(0.45), ty = Y(1.9);
+    g.fillStyle = '#f2c21b';
+    g.beginPath(); g.moveTo(tx, ty - 22); g.lineTo(tx + 20, ty + 12); g.lineTo(tx - 20, ty + 12); g.closePath(); g.fill();
+    g.strokeStyle = '#1b1b1b'; g.lineWidth = 2; g.stroke();
+    g.fillStyle = '#1b1b1b';
+    g.beginPath(); g.moveTo(tx + 3, ty - 12); g.lineTo(tx - 5, ty + 2); g.lineTo(tx + 1, ty + 1); g.lineTo(tx - 3, ty + 10); g.lineTo(tx + 6, ty - 3); g.lineTo(tx, ty - 2); g.closePath(); g.fill();
+    g.fillStyle = '#f4f2ea';
+    g.fillRect(tx - 22, ty + 16, 44, 16);
+    g.fillStyle = '#c4161c';
+    g.font = `700 11px "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('高压危险', tx, ty + 24);
+    g.fillStyle = '#e9e9e4';
+    g.fillRect(X(2.85), Y(1.8), 40, 20);
+    g.fillStyle = '#1d4f9a';
+    g.fillText('配电房', X(2.85) + 20, Y(1.8) + 10);
+    drips(g, x, y + 10, S, 60, rng, 0.2);
+  },
+  // The new toilet's ends and back: the same white wall and grey plinth; a small high window, a downpipe, an AC unit.
+  [Row.ToiletSide]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    const Y = (m: number) => y + S - m * 80;
+    plaster(g, x, y, S, S, rng, 0.3, '#eeede7');
+    plinth(g, x, Y(0.6), S, 0.6 * 80, rng);
+    g.fillStyle = '#8a8c88';
+    g.fillRect(x, Y(0.6) - 3, S, 3);
+    if (v === 0 || v === 2) {
+      const wx = x + 90, ww = 76, wy = Y(2.55), wh = Y(2.05) - Y(2.55);
+      g.fillStyle = '#2b2d2f';
+      g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+      g.fillStyle = '#d4d8d6';
+      g.fillRect(wx, wy, ww, wh);
+      lightUp(wx, wy, ww, wh, 'window');
+      g.fillStyle = '#3a3c3e';
+      for (let k = wx + 5; k < wx + ww - 2; k += 8) g.fillRect(k, wy - 2, 2, wh + 4);
+      drips(g, wx, wy + wh + 3, ww, 50, rng, 0.14);
+    } else if (v === 1) downpipe(g, x + 220, y, Y(0.6) - y);
+    else acUnit(g, x + 70, Y(1.5), 70, 48, rng);
   },
 } satisfies Record<number, Painter>);
 
