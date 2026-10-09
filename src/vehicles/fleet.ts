@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial, BIKE } from './models';
+import { BODY_COLORS, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial, wheelGeometry, BIKE } from './models';
+import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -113,6 +114,9 @@ export interface Vehicle {
   knocked?: Knock;
   /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
   box?: THREE.Color;
+  /** A standalone vehicle's body on its springs, its wheels turning (suspension.ts), and the wheels. */
+  sway?: Sway;
+  wheels?: THREE.Object3D[];
 }
 
 /** An e-bike sent flying: velocity, spin, and how it ends up lying. */
@@ -158,6 +162,9 @@ export class Fleet {
   private readonly free: Vehicle[] = [];
   private readonly flying: Vehicle[] = [];
   private readonly shoved = new Map<Vehicle, Shove>();
+  private readonly body = new THREE.Matrix4();
+  private readonly unbody = new THREE.Matrix4();
+  private readonly wheel = new THREE.Matrix4();
 
   /** `keep` can turn away parked vehicles (those in the way of traffic at a junction); `angle` is the map angle of the nose. */
   constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType, angle: number) => boolean = () => true) {
@@ -263,7 +270,16 @@ export class Fleet {
     }
     const material = vehicleMaterial(v.color);
     const bike = v.type === VehicleType.Bike;
-    const object = new THREE.Mesh(bike ? riddenBikeGeometry() : vehicleGeometry(v.type), material);
+    // The body; the wheels turn and steer as parts of their own, set by sync.
+    const object = new THREE.Mesh(bike ? riddenBikeGeometry(false) : vehicleGeometry(v.type, false), material);
+    v.sway = newSway();
+    v.wheels = WHEELS[v.type].map(() => {
+      const wheel = new THREE.Mesh(wheelGeometry(v.type), material);
+      wheel.matrixAutoUpdate = false;
+      wheel.castShadow = true;
+      object.add(wheel);
+      return wheel;
+    });
     if (bike) {
       // The cranks turn as it's pedalled (Driver sets their angle).
       const cranks = new THREE.Mesh(bikeCranksGeometry(), material);
@@ -305,6 +321,16 @@ export class Fleet {
     v.object.rotation.y = v.heading;
     v.object.rotation.x = -pitch;
     v.object.rotation.z = lean;
+    if (v.sway && v.wheels) {
+      // The body on its springs; the wheels, children of the body, undo that to stay on the ground.
+      const body = bodyMatrix(this.body, v.sway, v.type);
+      const object = v.object;
+      object.updateMatrix();
+      object.matrix.multiply(body);
+      object.matrix.decompose(object.position, object.quaternion, object.scale);
+      this.unbody.copy(body).invert();
+      v.wheels.forEach((w, i) => w.matrix.multiplyMatrices(this.unbody, wheelMatrix(this.wheel, v.sway!, WHEELS[v.type][i])));
+    }
   }
 
   /** Calls fn for every parked or standalone vehicle near a map point. */

@@ -4,6 +4,7 @@ import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import type { Fleet, Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle } from './models';
+import { swayStep } from './suspension';
 
 interface Handling {
   maxSpeed: number; // m/s
@@ -185,6 +186,8 @@ export class Driver {
     const targetLean = isCycle(v.type) ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, dt * 6);
     const jolt = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
+    // The body on its springs, the wheels rolling and steered as the player steers.
+    if (v.sway) swayStep(v.sway, v.type, dt, this.speed, v.heading, this.terrain.heightAt(v.x, v.y, v.z), this.steer);
     this.fleet.sync(v, this.lean + jolt * 0.07, Math.abs(jolt) * 0.08);
     // The cranks follow the back wheel while pedalling (freewheeling, they stop).
     if (v.type === VehicleType.Bike) {

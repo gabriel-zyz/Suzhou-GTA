@@ -4,7 +4,8 @@ import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
-import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleMaterial } from './models';
+import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleMaterial, wheelGeometry } from './models';
+import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, VEHICLE_SIZE, contact, groundPose, impulse, spinFrom, type Fleet, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
@@ -139,6 +140,8 @@ interface Agent {
   dwell: number;
   /** Bus pulling in to (or waiting at) a stop. */
   pulling: boolean;
+  /** The body on its springs and the wheels turning (suspension.ts). */
+  sway: Sway;
 }
 
 /** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
@@ -287,6 +290,10 @@ export class Traffic {
   private readonly boxes: THREE.InstancedMesh;
   /** The shared bikes' cranks, turning with the riders' feet (the bikes are drawn without them). */
   private readonly cranks: THREE.InstancedMesh;
+  /** Each kind's wheels, turning and steering apart from the body. */
+  private readonly wheels: Record<VehicleType, THREE.InstancedMesh>;
+  private readonly body = new THREE.Matrix4();
+  private readonly wheel = new THREE.Matrix4();
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
   private readonly curveOk = new Map<string, boolean>();
@@ -331,8 +338,9 @@ export class Traffic {
   ) {
     this.group.name = 'traffic';
     const material = vehicleMaterial();
-    const mesh = (type: VehicleType) => {
-      const m = new THREE.InstancedMesh(type === VehicleType.Bike ? riddenBikeGeometry() : vehicleGeometry(type), material, TARGET[type] + 12);
+    const mesh = (type: VehicleType, wheels = false) => {
+      const geometry = wheels ? wheelGeometry(type) : type === VehicleType.Bike ? riddenBikeGeometry(false) : vehicleGeometry(type, false);
+      const m = new THREE.InstancedMesh(geometry, material, (TARGET[type] + 12) * (wheels ? WHEELS[type].length : 1));
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
       m.count = 0;
@@ -343,6 +351,7 @@ export class Traffic {
       return m;
     };
     this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus), [VehicleType.Bike]: mesh(VehicleType.Bike) };
+    this.wheels = { [VehicleType.Car]: mesh(VehicleType.Car, true), [VehicleType.Ebike]: mesh(VehicleType.Ebike, true), [VehicleType.Bus]: mesh(VehicleType.Bus, true), [VehicleType.Bike]: mesh(VehicleType.Bike, true) };
     this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boxes.setColorAt(0, new THREE.Color());
@@ -718,7 +727,7 @@ export class Traffic {
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
-      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false,
+      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, sway: newSway(),
     };
     const plan: Planned = { leg, offset, limit: this.limitOf(type, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
@@ -1236,6 +1245,7 @@ export class Traffic {
       this.drive(a, dt, byId);
       this.pose(a, dt);
       a.z = this.terrain.heightAt(a.x, a.y, a.z);
+      swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
       const dist = Math.hypot(a.x - player.x, a.y - player.y);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
@@ -1425,8 +1435,19 @@ export class Traffic {
   }
 
   private render(): void {
-    const counts = [0, 0, 0, 0];
+    const counts = [0, 0, 0, 0], wheelCounts = [0, 0, 0, 0];
     let boxes = 0, cranks = 0;
+    // A vehicle's wheels, under `m` (on the ground) as `sway` has them.
+    const wheelsAt = (type: VehicleType, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color) => {
+      const mesh = this.wheels[type];
+      for (const w of WHEELS[type]) {
+        const i = wheelCounts[type];
+        if (i >= mesh.instanceMatrix.count) return;
+        mesh.setMatrixAt(i, this.wheel.multiplyMatrices(m, sway ? wheelMatrix(this.body, sway, w) : this.body.makeTranslation(w.x, w.y, w.z)));
+        mesh.setColorAt(i, color);
+        wheelCounts[type]++;
+      }
+    };
     const crankAt = (m: THREE.Matrix4, color: THREE.Color, angle: number) => {
       if (cranks >= this.cranks.instanceMatrix.count) return;
       this.crankFrame.makeRotationX(angle).setPosition(0, BIKE.bb[0], BIKE.bb[1]);
@@ -1446,8 +1467,10 @@ export class Traffic {
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
       const i = counts[a.type]++;
       if (i >= mesh.instanceMatrix.count) continue;
-      mesh.setMatrixAt(i, this.m);
+      // The body on its springs; the wheels, rider and box go with the vehicle on the ground.
+      mesh.setMatrixAt(i, this.wheel.multiplyMatrices(this.m, bodyMatrix(this.body, a.sway, a.type)));
       mesh.setColorAt(i, a.color);
+      wheelsAt(a.type, this.m, a.sway, a.color);
       if (a.rider) {
         box(a.rider, this.m);
         if (a.type === VehicleType.Bike) {
@@ -1469,6 +1492,7 @@ export class Traffic {
         this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : 0.26 * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
+        wheelsAt(w.type, this.m, null, w.color);
         if (w.type === VehicleType.Bike) crankAt(this.m, w.color, 0);
         // The box stays strapped to the scooter.
         box(w.rider, this.m);
@@ -1493,6 +1517,10 @@ export class Traffic {
       mesh.count = Math.min(counts[type], mesh.instanceMatrix.count);
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      const wheels = this.wheels[type];
+      wheels.count = wheelCounts[type];
+      wheels.instanceMatrix.needsUpdate = true;
+      if (wheels.instanceColor) wheels.instanceColor.needsUpdate = true;
     }
     this.boxes.count = boxes;
     this.boxes.instanceMatrix.needsUpdate = true;

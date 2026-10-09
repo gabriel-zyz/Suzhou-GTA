@@ -88,16 +88,6 @@ function profile(points: [number, number][], width: number, color: string, x = 0
   return part(g, color, x + width / 2 - bevel, 0, 0);
 }
 
-/** Tyre with its axle along x, a rim set into it and a hub cap. */
-function wheel(r: number, width: number, x: number, y: number, z: number, rim = RIM, segments = 16): THREE.BufferGeometry[] {
-  const out = Math.sign(x) || 1;
-  return [
-    part(new THREE.CylinderGeometry(r, r, width, segments).rotateZ(Math.PI / 2), RUBBER, x, y, z),
-    part(new THREE.CylinderGeometry(r * 0.66, r * 0.66, 0.02, segments).rotateZ(Math.PI / 2), rim, x + out * (width / 2), y, z),
-    part(new THREE.CylinderGeometry(r * 0.22, r * 0.22, 0.03, 8).rotateZ(Math.PI / 2), TRIM, x + out * (width / 2 + 0.01), y, z),
-  ];
-}
-
 function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = new THREE.BufferGeometry();
   for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['aPaint', 1], ['aKind', 1]] as const) {
@@ -133,7 +123,7 @@ const CAR_WHEELBASE = 1.38;
  * a grille between swept headlamps, wide tail lamps, blue plates front and
  * back, and wheels with alloy rims.
  */
-function carGeometry(): THREE.BufferGeometry {
+function carGeometry(wheels: boolean): THREE.BufferGeometry {
   const W = 1.8, R = 0.33, arch = 0.4;
   const archPts = (zc: number): [number, number][] => {
     const pts: [number, number][] = [];
@@ -193,7 +183,7 @@ function carGeometry(): THREE.BufferGeometry {
     box(0.2, 0.12, 0.1, BODY, s * 1.0, 1.01, 0.88),
     box(0.16, 0.08, 0.01, GLASS, s * 1.01, 1.01, 0.825),
   ]));
-  for (const x of [0.79, -0.79]) for (const z of [CAR_WHEELBASE, -CAR_WHEELBASE]) parts.push(...wheel(R, 0.22, x, R, z));
+  if (wheels) parts.push(...placedWheels(VehicleType.Car));
   return merge(parts);
 }
 
@@ -221,11 +211,10 @@ function carCoarse(): THREE.BufferGeometry {
  * footboard, long saddle, chrome rear rack with a backrest pad, tail lamp and
  * plate, telescopic fork, and a hub motor in the back wheel.
  */
-function ebikeGeometry(): THREE.BufferGeometry {
+function ebikeGeometry(wheels: boolean): THREE.BufferGeometry {
   const steel = '#80868c';
   const parts: THREE.BufferGeometry[] = [
-    ...wheel(0.23, 0.09, 0, 0.23, 0.6, RIM, 14),
-    ...wheel(0.23, 0.1, 0, 0.23, -0.6, RIM, 14),
+    ...(wheels ? placedWheels(VehicleType.Ebike) : []),
     // Hub motor.
     part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
     // Fork legs and the steering head.
@@ -294,7 +283,7 @@ const LED = '#ff9a1f';
  * frames, a destination sign by the front door, rabbit-ear mirrors, wheel
  * arches, battery and air-con pods on the roof, lamps and bumpers.
  */
-function busGeometry(): THREE.BufferGeometry {
+function busGeometry(wheels: boolean): THREE.BufferGeometry {
   const L = 12, H = 3.0, Wd = 2.5, r = 0.3, floor = 0.42;
   const shape = new THREE.Shape();
   shape.moveTo(-Wd / 2, floor);
@@ -354,9 +343,9 @@ function busGeometry(): THREE.BufferGeometry {
     beam([s * 1.2, 2.7, 5.9], [s * 1.45, 2.65, 6.35], 0.05, 0.05, DARK),
     box(0.1, 0.42, 0.22, DARK, s * 1.47, 2.38, 6.38),
   ]));
+  if (wheels) parts.push(...placedWheels(VehicleType.Bus));
   for (const x of [1.05, -1.05]) {
     for (const z of [3.9, -3.4]) {
-      parts.push(...wheel(0.5, 0.32, x, 0.5, z, RIM, 16));
       parts.push(box(0.06, 0.12, 1.3, DARK, Math.sign(x) * 1.265, 1.05, z));
     }
   }
@@ -405,19 +394,11 @@ export function bikeCranksGeometry(): THREE.BufferGeometry {
  * mudguard with a code plate, no brand anywhere. `cranks`: include the cranks (parked and AI
  * bikes); the player's own bike turns them as a separate part.
  */
-function bikeGeometry(cranks = true): THREE.BufferGeometry {
+function bikeGeometry(cranks: boolean, wheels: boolean): THREE.BufferGeometry {
   const steel = '#9b9ea2', R = BIKE.wheel;
   const [by, bz] = BIKE.bb;
   const parts: THREE.BufferGeometry[] = [];
-  for (const z of [BIKE.front, BIKE.rear]) {
-    parts.push(part(new THREE.TorusGeometry(R - 0.03, 0.032, 6, 18).rotateY(Math.PI / 2), RUBBER, 0, R, z));
-    parts.push(part(new THREE.TorusGeometry(R - 0.06, 0.013, 4, 18).rotateY(Math.PI / 2), BODY, 0, R, z));
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI * 2 + 0.4;
-      parts.push(beam([0, R, z], [0, R + Math.sin(a) * (R - 0.06), z + Math.cos(a) * (R - 0.06)], 0.012, 0.035, BODY));
-    }
-    parts.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.11, 8).rotateZ(Math.PI / 2), steel, 0, R, z));
-  }
+  if (wheels) parts.push(...placedWheels(VehicleType.Bike));
   // Frame: the low curved down tube, seat tube, stays, head tube and fork.
   const tube = (pts: number[][], w = 0.045) => { for (let i = 0; i + 1 < pts.length; i++) parts.push(beam(pts[i], pts[i + 1], w, w, BODY)); };
   tube([[0, 0.81, 0.38], [0, 0.71, 0.4], [0, 0.5, 0.27], [0, 0.34, 0.1], [0, by, bz]], 0.05);
@@ -497,18 +478,119 @@ export function deliveryBoxGeometry(): THREE.BufferGeometry {
   return boxGeometry;
 }
 
-let cache: Record<VehicleType, THREE.BufferGeometry> | null = null;
+const cache: (Record<VehicleType, THREE.BufferGeometry> | undefined)[] = [];
 let coarse: Record<VehicleType, THREE.BufferGeometry> | null = null;
-let riddenBike: THREE.BufferGeometry | null = null;
+const riddenBike: (THREE.BufferGeometry | undefined)[] = [];
 
-export function vehicleGeometry(type: VehicleType): THREE.BufferGeometry {
-  cache ??= { [VehicleType.Car]: carGeometry(), [VehicleType.Ebike]: ebikeGeometry(), [VehicleType.Bus]: busGeometry(), [VehicleType.Bike]: bikeGeometry() };
-  return cache[type];
+// ---------- wheels ----------
+
+/** Where a wheel's axle is on a vehicle (nose along +z, m), its radius, and whether it steers. */
+export interface WheelSpot {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  steer: boolean;
+}
+
+const spot = (x: number, y: number, z: number, steer: boolean): WheelSpot => ({ x, y, z, r: y, steer });
+
+/** Each kind of vehicle's wheels, front ones first. */
+export const WHEELS: Record<VehicleType, WheelSpot[]> = {
+  [VehicleType.Car]: [spot(0.79, 0.33, CAR_WHEELBASE, true), spot(-0.79, 0.33, CAR_WHEELBASE, true), spot(0.79, 0.33, -CAR_WHEELBASE, false), spot(-0.79, 0.33, -CAR_WHEELBASE, false)],
+  [VehicleType.Ebike]: [spot(0, 0.23, 0.6, true), spot(0, 0.23, -0.6, false)],
+  [VehicleType.Bus]: [spot(1.05, 0.5, 3.9, true), spot(-1.05, 0.5, 3.9, true), spot(1.05, 0.5, -3.4, false), spot(-1.05, 0.5, -3.4, false)],
+  [VehicleType.Bike]: [spot(0, BIKE.wheel, BIKE.front, true), spot(0, BIKE.wheel, BIKE.rear, false)],
+};
+
+/**
+ * Spokes from the hub out to radius `out`, each one block through the wheel (the axle along x) so it
+ * shows on both faces, `t` across the wheel and `w` wide. Spokes or holes on every wheel, so it can
+ * be seen turning; kept to a couple of hundred triangles a wheel, as every parked car has four.
+ */
+function spokes(n: number, out: number, t: number, w: number, color: string, from = 0, turn = 0): THREE.BufferGeometry[] {
+  return Array.from({ length: n }, (_, k) => {
+    const a = (k / n) * Math.PI * 2 + turn;
+    return beam([0, Math.sin(a) * from, Math.cos(a) * from], [0, Math.sin(a) * out, Math.cos(a) * out], t, w, color);
+  });
+}
+
+function buildWheel(type: VehicleType): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // A disc through the wheel, `t` across: its two ends are the faces on either side.
+  const disc = (r: number, t: number, color: string, segments: number) =>
+    part(new THREE.CylinderGeometry(r, r, t, segments).rotateZ(Math.PI / 2), color);
+  switch (type) {
+    case VehicleType.Car: {
+      // Five-spoke alloys, as on most saloons in town: bright spokes against the dark behind them, a hub cap.
+      const R = 0.33, W = 0.22;
+      parts.push(disc(R, W, RUBBER, 14), disc(R * 0.66, W + 0.01, DARK, 12));
+      parts.push(...spokes(5, R * 0.64, W + 0.03, 0.05, RIM, 0));
+      parts.push(disc(R * 0.17, W + 0.04, TRIM, 8));
+      break;
+    }
+    case VehicleType.Bus: {
+      // Steel wheels: a painted disc with a ring of holes, a dark hub.
+      const R = 0.5, W = 0.32;
+      parts.push(disc(R, W, RUBBER, 14), disc(R * 0.64, W + 0.01, RIM, 12));
+      parts.push(...Array.from({ length: 6 }, (_, k) => {
+        const a = (k / 6) * Math.PI * 2;
+        return box(W + 0.03, 0.08, 0.08, DARK, 0, Math.sin(a) * R * 0.46, Math.cos(a) * R * 0.46);
+      }));
+      parts.push(disc(R * 0.26, W + 0.04, DARK, 8));
+      break;
+    }
+    case VehicleType.Ebike: {
+      // Cast alloy rims with five spokes.
+      const R = 0.23, W = 0.095;
+      parts.push(disc(R, W, RUBBER, 12), disc(R * 0.7, W + 0.008, DARK, 10));
+      parts.push(...spokes(5, R * 0.68, W + 0.02, 0.03, RIM, 0));
+      parts.push(disc(0.04, W + 0.03, TRIM, 8));
+      break;
+    }
+    case VehicleType.Bike: {
+      // Solid tyres on painted three-spoke rims.
+      const R = BIKE.wheel;
+      parts.push(part(new THREE.TorusGeometry(R - 0.03, 0.032, 6, 18).rotateY(Math.PI / 2), RUBBER));
+      parts.push(part(new THREE.TorusGeometry(R - 0.06, 0.013, 4, 18).rotateY(Math.PI / 2), BODY));
+      parts.push(...spokes(3, R - 0.06, 0.012, 0.035, BODY, 0, 0.4));
+      parts.push(disc(0.035, 0.11, '#9b9ea2', 8));
+      break;
+    }
+  }
+  const g = merge(parts);
+  // Low on the vehicle, for the road dirt (vehicleMaterial): not the wheel's own height.
+  (g.getAttribute('aHy').array as Float32Array).fill(0.12);
+  return g;
+}
+
+const wheelCache = new Map<VehicleType, THREE.BufferGeometry>();
+
+/** One of a vehicle's wheels, the axle along x through the origin (placed and turned at WHEELS). */
+export function wheelGeometry(type: VehicleType): THREE.BufferGeometry {
+  let g = wheelCache.get(type);
+  if (!g) wheelCache.set(type, (g = buildWheel(type)));
+  return g;
+}
+
+/** A vehicle's wheels in place, for the parts of the whole vehicle in one geometry. */
+function placedWheels(type: VehicleType): THREE.BufferGeometry[] {
+  return WHEELS[type].map((w) => wheelGeometry(type).clone().translate(w.x, w.y, w.z));
+}
+
+/**
+ * A vehicle as one geometry. `wheels` false leaves the wheels off, for vehicles that move: their
+ * wheels turn and steer as parts of their own (wheelGeometry at WHEELS).
+ */
+export function vehicleGeometry(type: VehicleType, wheels = true): THREE.BufferGeometry {
+  const k = wheels ? 1 : 0;
+  const c = (cache[k] ??= { [VehicleType.Car]: carGeometry(wheels), [VehicleType.Ebike]: ebikeGeometry(wheels), [VehicleType.Bus]: busGeometry(wheels), [VehicleType.Bike]: bikeGeometry(true, wheels) });
+  return c[type];
 }
 
 /** The player's own shared bike: without the cranks, which turn as a part of their own (bikeCranksGeometry). */
-export function riddenBikeGeometry(): THREE.BufferGeometry {
-  return (riddenBike ??= bikeGeometry(false));
+export function riddenBikeGeometry(wheels = true): THREE.BufferGeometry {
+  return (riddenBike[wheels ? 1 : 0] ??= bikeGeometry(false, wheels));
 }
 
 /** Low-detail stand-ins, for vehicles seen from afar. */
