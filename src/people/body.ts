@@ -337,6 +337,56 @@ export function soleGeometry(kind: ShoeKind): THREE.BufferGeometry | null {
 export type HairKind = 'crew' | 'short' | 'sidepart' | 'undercut' | 'buzz' | 'slick' | 'perm' | 'bun' | 'ponytail' | 'pigtails' | 'long' | 'bob' | 'bald' | 'none';
 export const HAIR_KINDS: HairKind[] = ['crew', 'short', 'sidepart', 'undercut', 'buzz', 'slick', 'perm', 'bun', 'ponytail', 'pigtails', 'long', 'bob', 'bald'];
 
+/**
+ * The texture on every head of hair (docs/art-style.html paintHairTex, B24), as data rather than
+ * colour: red is how light each strand is (the hair's own colour times this), green a band of
+ * sheen across the crown, alpha cut into pointed clumps along the bottom edge (v near 0), so a
+ * cap of hair ends in ragged tips rather than a hard line. Strands run down the texture (along v);
+ * it repeats round the head.
+ */
+export function hairTexture(): THREE.DataTexture {
+  const W = 256, H = 256;
+  const data = new Uint8Array(W * H * 4);
+  let seed = 12345;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  // Each column a strand of its own lightness, smoothed a little so they read as locks.
+  const col = Array.from({ length: W }, () => 0.62 + rnd() * 0.38);
+  const lock = col.map((_, x) => (col[(x + W - 1) % W] + 2 * col[x] + col[(x + 1) % W]) / 4);
+  // Clumps along the bottom: where each pointed tip ends (rows from the bottom edge, 0 = the edge).
+  const cut = new Float32Array(W);
+  for (let x = 0; x < W; ) {
+    const w = 4 + Math.floor(rnd() * 6), deep = 0.025 + rnd() * 0.06, base = 0.07 + rnd() * 0.03;
+    for (let i = 0; i < w && x + i < W; i++) {
+      const t = Math.abs(i - (w - 1) / 2) / (w / 2);
+      // Above `base` all hair; the tip comes to a point `deep` below it.
+      cut[x + i] = (base - deep * (1 - t * t)) * H;
+    }
+    x += w;
+  }
+  for (let y = 0; y < H; y++) {
+    // Data rows go up the texture: row 0 is v = 0, the bottom edge.
+    const v = y / (H - 1);
+    const sheen = Math.exp(-(((v - 0.72) / 0.09) ** 2));
+    for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 4;
+      const n = lock[x] * (0.92 + rnd() * 0.08);
+      data[o] = Math.round(255 * n);
+      data[o + 1] = Math.round(255 * sheen * (0.35 + 0.65 * (lock[x] - 0.62) / 0.38));
+      data[o + 2] = 0;
+      data[o + 3] = y < cut[x] ? 0 : 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  t.wrapS = THREE.RepeatWrapping;
+  t.repeat.set(3, 1);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+
 /** Hair a shade lighter on top and darker underneath and at the nape (baked into vertex colours). */
 export function hairGeometry(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
   const g = hairShape(kind, d);
@@ -352,10 +402,36 @@ export function hairGeometry(kind: HairKind, d: Detail): THREE.BufferGeometry | 
   return g;
 }
 
+/** How far a cap of hair's lower edge comes down (rad of the head's sphere) at the sides, the back and the front. */
+interface Hairline { sides: number; back: number; front: number }
+/** Short men's hair: down to the sideburns in front of the ears, tapering to the nape. */
+const SHORT_LINE: Hairline = { sides: 0.32, back: 0.12, front: 0 };
+
+/** Moves the lower rows of a sphere cap (made down to polar angle `len`) down or up round the head. */
+function hairline(g: THREE.SphereGeometry, len: number, edge?: Hairline): THREE.SphereGeometry {
+  if (!edge) return g;
+  const p = g.getAttribute('position');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const r = v.length(), theta = Math.acos(THREE.MathUtils.clamp(v.y / r, -1, 1));
+    // Round from the front (+z): 0 at the forehead, ±π/2 over the ears, π at the back.
+    const a = Math.abs(Math.atan2(v.x, v.z));
+    const by = edge.front * Math.exp(-((a / 0.6) ** 2)) + edge.sides * Math.exp(-(((a - 1.45) / 0.35) ** 2)) + edge.back * THREE.MathUtils.smoothstep(a, 1.8, 2.8);
+    const t = theta + by * (theta / len) ** 3;
+    const sr = Math.sin(t) / (Math.sin(theta) || 1);
+    p.setXYZ(i, v.x * sr, r * Math.cos(t), v.z * sr);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function hairShape(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
   const seg = d.head[0], rows = (len: number) => Math.max(3, Math.round((d.head[1] * len) / Math.PI) + 1);
-  const cap = (len: number, tilt: number, k: number, y = 0) =>
-    new THREE.SphereGeometry(R * k, seg, rows(len), 0, TAU, 0, len).scale(HS[0], HS[1], HS[2]).rotateX(tilt).translate(0, y, 0);
+  // A cap of hair down to `len` from the crown, tilted back; `edge` brings its lower edge down at
+  // the sideburns and the nape and up at the forehead (rad), so it isn't cut straight round like a bowl.
+  const cap = (len: number, tilt: number, k: number, y = 0, edge?: Hairline) =>
+    hairline(new THREE.SphereGeometry(R * k, seg, rows(len), 0, TAU, 0, len), len, edge).scale(HS[0], HS[1], HS[2]).rotateX(tilt).translate(0, y, 0);
   const blob = (r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) =>
     new THREE.SphereGeometry(r, Math.max(6, seg >> 1), Math.max(4, d.head[1] >> 1)).scale(sx, sy, sz).translate(x, y, z);
   const P = Math.PI;
@@ -363,11 +439,12 @@ function hairShape(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
     // 板寸: short at the back and sides, a little standing up on top and at the front.
     // The cap stops at the painted hairline; the clipped sides are painted on the scalp.
     case 'crew': return merge([cap(0.4 * P, -0.5, 1.03), blob(R * 0.62, 0, R * 0.92, R * 0.05, 1.4, 0.5, 1.0)]);
-    case 'short': return cap(0.56 * P, -0.42, 1.07);
-    case 'sidepart': return merge([cap(0.56 * P, -0.45, 1.07), blob(R * 0.45, R * 0.3, R * 0.8, R * 0.48, 1.4, 0.45, 0.9)]);
+    case 'short': return cap(0.56 * P, -0.42, 1.07, 0, SHORT_LINE);
+    case 'sidepart': return merge([cap(0.56 * P, -0.45, 1.07, 0, { ...SHORT_LINE, front: -0.14 }), blob(R * 0.45, R * 0.3, R * 0.8, R * 0.48, 1.4, 0.45, 0.9)]);
     case 'undercut': return merge([cap(0.36 * P, -0.32, 1.1, R * 0.05), blob(R * 0.42, 0, R * 0.95, R * 0.42, 1.35, 0.5, 1)]);
-    case 'buzz': return cap(0.5 * P, -0.42, 1.02);
-    case 'slick': return merge([cap(0.55 * P, -0.5, 1.07), blob(R * 0.5, -R * 0.12, R * 0.8, R * 0.38, 1.3, 0.55, 1)]);
+    // Clear of the low-poly head's corners, which would show through as bare patches.
+    case 'buzz': return cap(0.5 * P, -0.42, 1.045, 0, SHORT_LINE);
+    case 'slick': return merge([cap(0.55 * P, -0.5, 1.07, 0, { ...SHORT_LINE, front: -0.3 }), blob(R * 0.5, -R * 0.12, R * 0.8, R * 0.38, 1.3, 0.55, 1)]);
     case 'perm': {
       const parts = [cap(0.5 * P, -0.3, 1.06)];
       const n = d.fine ? 20 : 8;

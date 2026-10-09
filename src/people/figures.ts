@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import {
   BODY, CARRIED, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH,
-  elbowGeometry, forearmGeometry, hairGeometry, handGeometry, hatGeometry, headGeometry, kneeGeometry, neckGeometry, propGeometry,
+  elbowGeometry, forearmGeometry, hairGeometry, hairTexture, handGeometry, hatGeometry, headGeometry, kneeGeometry, neckGeometry, propGeometry,
   shinGeometry, shortSleeveGeometry, shoeGeometry, shoulderGeometry, skirtGeometry, soleGeometry, thighGeometry, torsoGeometry,
   upperArmGeometry, wideSleeveGeometry,
   type Detail, type Frame, type PropKind, type ShoeKind,
 } from './body';
-import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
+import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, paintFaces, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
 import { BONE, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
@@ -241,6 +241,21 @@ mat4 figureSkin() {
 }`)
     .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = (figureSkin() * vec4(transformed, 1.0)).xyz;');
   if (normals) shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = mat3(figureSkin()) * objectNormal;');
+}
+
+/**
+ * Hair: the strands of hairTexture darken the hair's colour lock by lock, a sheen of light across
+ * the crown is added on top (so black hair shows it too), and the tips are cut out along the edges.
+ */
+function hairMaterial(): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: hairTexture(), alphaTest: 0.5 });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <map_fragment>', 'vec4 hairTex = texture2D(map, vMapUv);\ndiffuseColor.rgb *= hairTex.r;\ndiffuseColor.a *= hairTex.a;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb += hairTex.g * vec3(0.075, 0.07, 0.065);');
+  };
+  material.customProgramCacheKey = () => 'figure-hair';
+  return material;
 }
 
 type MaterialKey = 'torso' | 'face' | 'fabric' | 'fabric2' | 'plain' | 'hair' | 'prop' | 'gloss';
@@ -694,18 +709,19 @@ export class FigureBatch {
     const atlases = paintAtlases();
     const shared = {
       plain: new THREE.MeshLambertMaterial(),
-      hair: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+      hair: hairMaterial(),
       prop: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
       gloss: new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: '#9a9a9a', side: THREE.DoubleSide }),
     };
-    const materials = (a: typeof atlases) => (skin: THREE.Texture): Record<MaterialKey, THREE.Material> => ({
+    const materials = (a: typeof atlases, face = a.face) => (skin: THREE.Texture): Record<MaterialKey, THREE.Material> => ({
       torso: atlasMaterial(a.torso, THREE.FrontSide, skin),
-      face: atlasMaterial(a.face),
+      face: atlasMaterial(face),
       fabric: atlasMaterial(a.fabric, THREE.FrontSide, skin),
       fabric2: atlasMaterial(a.fabric, THREE.DoubleSide, skin),
       ...shared,
     });
-    this.near = new PartSet(NEAR, this.group, materials(atlases), capacity);
+    // Faces near the camera at twice the resolution (the eyes and mouth stay crisp a couple of metres off).
+    this.near = new PartSet(NEAR, this.group, materials(atlases, paintFaces(CHARACTERS, 2)), capacity);
     this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
     // The player is seen from a couple of metres all game: up close they get atlases of their own

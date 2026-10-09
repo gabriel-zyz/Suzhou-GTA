@@ -9,7 +9,7 @@ import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapCli
 // (dev/people.html). ?pose=stand|walk|run|sprint|jump|getup|sit|ride|pedal (sat on a chair, a
 // scooter, a shared bike; nothing under them), ?speed=<m/s> for walk and run,
 // ?gait=phone|folded|carry, ?t=<s> freezes the clock (same frame before and after a change),
-// ?view=front|side|close, ?ids=hero,auntie,... Figures move by the motion-captured clips
+// ?view=front|side|close|face, ?ids=hero,auntie,... Figures move by the motion-captured clips
 // (people/mocap.ts) as in the game; ?mocap=0 for the made-up swing instead. ?n=N lines up N
 // figures (a crowd, to time with __lineup.bench in the console).
 
@@ -67,6 +67,10 @@ const fit = (width / 2 + 0.9) / Math.tan(Math.atan(Math.tan(THREE.MathUtils.degT
 if (view === 'close') {
   camera.position.set(-width / 2 + GAP, 1.55, 2.6);
   camera.lookAt(-width / 2 + GAP, 1.2, 0);
+} else if (view === 'face') {
+  // Heads and shoulders, two metres away.
+  camera.position.set(0, 1.58, 2.0);
+  camera.lookAt(0, 1.5, 0);
 } else if (view === 'side') {
   camera.position.set(fit * 0.25, 1.4, fit * 0.97);
   camera.lookAt(0, 0.95, 0);

@@ -58,7 +58,10 @@ export interface Face {
   liner?: boolean;
   /** Red in the face (had a few). */
   flush?: boolean;
+  /** How they look (docs/art-style.html EXPR); by default picked from the id. */
+  expr?: Expr;
 }
+export type Expr = 'calm' | 'smile' | 'talk' | 'frown' | 'tired' | 'smirk';
 
 export interface Character {
   id: string;
@@ -118,7 +121,7 @@ const BLACK = '#25272b', NAVY = '#2b3a54', GREY = '#767b80', KHAKI = '#a39478';
  */
 export const HERO: Character = {
   id: 'hero', name: '主角', sex: 'm', age: 'adult', scale: 1.0, wide: 1.05, skin: '#d8a67f', hair: 'crew', hairColor: HAIR.black,
-  face: { brows: 'thick' },
+  face: { brows: 'thick', expr: 'smirk' },
   top: { p: 'tropical', c: '#141517' }, sleeve: 'short', sleeveColor: '#ffffff', sleeveFabric: { k: 'tropical' },
   bottom: 'pants', bottomColor: '#cdc6b3', shoe: 'sneaker', shoeColor: '#e9e7e1', props: ['aviators'], roles: { walk: 0 },
 };
@@ -1102,42 +1105,7 @@ function paintFace(g: G, ch: Character): void {
       g.globalAlpha = 1;
     }
   }
-  const E = (kid ? 29 : 27) + (R() - 0.5) * 3, EY = kid ? 130 : 124, eyeK = (kid ? 1.15 : 1) * (0.92 + R() * 0.16);
-  const brow = old && ch.hairColor !== HAIR.black ? shade(ch.hairColor, 0.15) : '#1f1915';
-  const browW = f.brows === 'thick' ? 6 : f.brows === 'thin' || fem ? 3 : 5;
-  const iris = f.eyes ?? '#2c1e16';
-  for (const s of [-1, 1]) {
-    const x = 128 + s * E;
-    soft(g, x, EY - 3, 22, 13, shade(skin, 0.18), 0.45);
-    ell(g, x, EY, 10 * eyeK, 4.2 * eyeK, '#f2ede7');
-    ell(g, x, EY, 4.4 * eyeK, 4.4 * eyeK, iris);
-    ell(g, x, EY, 2 * eyeK, 2 * eyeK, '#0c0907');
-    ell(g, x - 1.5, EY - 1.6, 1.2, 1.2, '#ffffff');
-    line(g, f.liner ? 3.2 : fem ? 2.6 : 2.2, '#2a1e18', () => g.ellipse(x, EY, 10.5 * eyeK, 4.6 * eyeK, 0, Math.PI * 1.04, Math.PI * 1.96));
-    if (f.liner) line(g, 2.4, '#2a1e18', () => { g.moveTo(x + s * 10, EY - 1); g.lineTo(x + s * 14, EY - 4); });
-    const lift = (R() - 0.5) * 4;
-    line(g, browW, brow, () => { g.moveTo(x - s * 13, EY - 17); g.quadraticCurveTo(x + s * 2, EY - (fem ? 26 : 23) - lift, x + s * 17, EY - 18 + lift * 0.5); });
-    if (f.blush || kid) soft(g, 128 + s * 44, 164, 16, 10, '#e58a8a', kid ? 0.25 : 0.16);
-    if (old || f.wrinkles) {
-      g.globalAlpha = 0.3;
-      line(g, 1.4, shade(skin, 0.4), () => { g.moveTo(x + s * 14, EY + 2); g.lineTo(x + s * 22, EY - 2); g.moveTo(x + s * 14, EY + 5); g.lineTo(x + s * 22, EY + 5); });
-      g.globalAlpha = 1;
-    }
-  }
-  const noseK = f.eyes ? 1.3 : 1;
-  soft(g, 134, 146, 6 * noseK, 15 * noseK, shade(skin, 0.16), 0.5);
-  soft(g, 128, 151, 5, 4, shade(skin, -0.3), 0.35);
-  if (!kid) {
-    g.globalAlpha = 0.55;
-    ell(g, 122, 156, 3, 1.6, shade(skin, 0.45));
-    ell(g, 134, 156, 3, 1.6, shade(skin, 0.45));
-    g.globalAlpha = 1;
-  }
-  const mw = (kid ? 8 : 10) + (R() - 0.5) * 3;
-  g.globalAlpha = f.lips ? 0.8 : 0.45;
-  ell(g, 128, 178, mw, 4, f.lips ?? shade(skin, 0.28));
-  g.globalAlpha = 1;
-  line(g, 2, shade(f.lips ?? skin, 0.45), () => { g.moveTo(128 - mw - 4, 174); g.quadraticCurveTo(128, 171, 128 + mw + 4, 174); });
+  paintFeatures(g, ch, R);
   if (f.wrinkles || old) {
     g.globalAlpha = 0.3;
     line(g, 1.6, shade(skin, 0.4), () => { g.moveTo(114, 160); g.quadraticCurveTo(108, 172, 111, 184); g.moveTo(142, 160); g.quadraticCurveTo(148, 172, 145, 184); });
@@ -1161,6 +1129,165 @@ function paintFace(g: G, ch: Character): void {
   }
   soft(g, 128, 224, 34, 8, shade(skin, 0.14), 0.18);
   grain(g, 512, 256, R, 0.018);
+}
+
+/**
+ * Expressions (docs/art-style.html EXPR, B24). brow: how far the inner and outer ends of the brows
+ * come down (up if negative), browR only the brow on the picture's right; eye: how wide the eyes
+ * open, lid: the upper lid lowered, lift: the lower lid pushed up; mouth: the corners down (left,
+ * right), w: the mouth's half width, talk: how far open.
+ */
+const EXPR: Record<Expr, { brow: [number, number]; browR?: [number, number]; eye: number; lid: number; lift: number; mouth: [number, number]; w: number; talk?: number; cheeks?: boolean; crow?: boolean; crease?: boolean; bags?: boolean }> = {
+  calm: { brow: [0, 0], eye: 1, lid: 0, lift: 0, mouth: [0, 0], w: 9 },
+  smile: { brow: [-0.6, -0.4], eye: 0.9, lid: 0, lift: 1.6, mouth: [-2.6, -2.6], w: 10, cheeks: true, crow: true },
+  talk: { brow: [-1.4, -0.8], eye: 1.08, lid: 0, lift: 0, mouth: [0.3, 0.3], w: 8, talk: 2.6 },
+  frown: { brow: [2.4, -0.8], eye: 0.82, lid: 0.3, lift: 0.6, mouth: [2.0, 2.0], w: 8.4, crease: true },
+  tired: { brow: [-1.6, 1.0], eye: 0.95, lid: 1.6, lift: 0, mouth: [1.0, 1.0], w: 8.6, bags: true },
+  smirk: { brow: [0.4, 0], browR: [-1.6, -1.8], eye: 0.92, lid: 0.5, lift: 0.6, mouth: [0.6, -3.0], w: 9.4 },
+};
+/** Passers-by look calm or pleased mostly, some talking, a few tired or cross. */
+const CROWD_EXPR: Expr[] = ['calm', 'calm', 'calm', 'smile', 'smile', 'talk', 'tired', 'frown'];
+export const exprOf = (ch: Character): Expr => ch.face?.expr ?? CROWD_EXPR[hash(ch.id + ':expr') % CROWD_EXPR.length];
+
+/** A colour lighter (k > 1) or darker (k < 1), as the design doc's tone(). */
+function tone(hex: string, k: number): string {
+  const c = new THREE.Color(hex);
+  const f = (v: number) => (k <= 1 ? v * k : v + (1 - v) * (k - 1));
+  return '#' + c.setRGB(f(c.r), f(c.g), f(c.b)).getHexString();
+}
+const mix = (a: string, b: string, t: number) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+
+/**
+ * The eyes, brows, nose and mouth (docs/art-style.html paintHead, B24): almond eyes with big dark
+ * irises under a heavy upper lid, solid brows with hairs, the wings of the nose, the upper lip in
+ * shadow and the lower one lit, all set by the expression. Drawn in the design doc's units round
+ * the middle of the eyes, stretched to this head's layout (eyes on y = 124, the mouth on 178).
+ */
+function paintFeatures(g: G, ch: Character, R: () => number): void {
+  const f = ch.face ?? {}, skin = ch.skin, fem = ch.sex === 'f';
+  const E = EXPR[exprOf(ch)];
+  const e = 15.9, yBrow = -16.4, yNose = 23.9, yMouth = 46.3;
+  g.save();
+  g.translate(128, 124);
+  g.scale(1.8, 1.17);
+  // Sockets, the bridge of the nose, the cheekbones, and the brow's shadow.
+  for (const s of [-1, 1]) {
+    soft(g, s * e, 1, 9, 5, tone(skin, 0.7), 0.3);
+    soft(g, s * e * 1.3, 12, 9, 6, tone(skin, 1.12), 0.3);
+  }
+  soft(g, 0, 8, 3, 10, tone(skin, 1.25), 0.4);
+  soft(g, 0, yBrow + 5, 21, 4, tone(skin, 0.62), 0.35);
+  if (E.cheeks) for (const s of [-1, 1]) { soft(g, s * e * 1.2, 15, 10, 7, tone(skin, 1.16), 0.45); soft(g, s * e * 1.25, 24, 9, 3, tone(skin, 0.68), 0.3); }
+  if (f.blush) for (const s of [-1, 1]) soft(g, s * e * 1.25, 30, 8, 5, '#e07a7a', 0.3);
+  if (E.crease) for (const s of [-1, 1]) { g.globalAlpha = 0.55; line(g, 0.9, tone(skin, 0.58), () => { g.moveTo(s * 2.4, yBrow - 3); g.quadraticCurveTo(s * 1.6, yBrow, s * 2.0, yBrow + 3.5); }); g.globalAlpha = 1; }
+  // Brows: solid, with hairs drawn over them.
+  const browC = ch.age === 'old' && ch.hairColor !== HAIR.black ? shade(ch.hairColor, 0.15) : ch.hair === 'bald' || ch.hairColor === HAIR.grey ? '#5a5650' : ch.hairColor === HAIR.black ? '#1f1915' : shade(ch.hairColor, 0.25);
+  const th = f.brows === 'thin' ? 2.2 : f.brows === 'thick' ? 5.0 : fem ? 2.8 : 4.0;
+  for (const s of [-1, 1]) {
+    const [bi, bo] = s > 0 && E.browR ? E.browR : E.brow;
+    g.save();
+    g.translate(s * e, yBrow);
+    g.scale(s, 1);
+    g.globalAlpha = 0.95;
+    g.fillStyle = browC;
+    g.beginPath();
+    g.moveTo(-7.5, 1.5 + bi);
+    g.quadraticCurveTo(1.5, -th * 0.6 - 1.5 + (bi + bo) / 2, 10.5, 0.8 + bo);
+    g.quadraticCurveTo(2, 1.2 + (bi + bo) / 2 + th * 0.35, -7.5, 1.5 + bi + th);
+    g.closePath();
+    g.fill();
+    g.globalAlpha = 0.7;
+    for (let k = 0; k < 16; k++) {
+      const t = k / 15, x = -7 + 16.5 * t, y = 1.5 + bi + th * 0.8 + (0.9 + bo - 1.5 - bi - th * 0.8) * t - th * 0.35 * Math.sin(t * Math.PI);
+      line(g, 0.6, shade(browC, 0.3), () => { g.moveTo(x, y + 0.6); g.lineTo(x + 1.6, y - th * 0.45 * (1 - t * 0.5)); });
+    }
+    g.restore();
+  }
+  // Eyes: almond shaped, the inner corner low and the outer a little up; a big dark iris (drawn
+  // tall: across, this texture's units are longer than down); a heavy line along the upper lid.
+  const lidC = f.liner ? '#0c0806' : '#1c120c';
+  for (const s of [-1, 1]) {
+    const x = s * e, rx = 7.8;
+    const top = 5.6 * E.eye - E.lid, bot = 4.2 * E.eye - E.lift;
+    const xi = x - s * rx, xo = x + s * rx, yi = 0.6, yo = -0.5;
+    const upper = () => { g.moveTo(xi, yi); g.bezierCurveTo(x - s * rx * 0.45, -top, x + s * rx * 0.5, -top, xo, yo); };
+    const lower = () => g.bezierCurveTo(x + s * rx * 0.45, bot, x - s * rx * 0.5, bot, xi, yi);
+    const almond = () => { g.beginPath(); upper(); lower(); g.closePath(); };
+    if (f.wrinkles || ch.age === 'old' || E.bags) { soft(g, x + s, 5.5, 8, 3, '#5a3a3a', 0.22); g.globalAlpha = 0.35; line(g, 0.7, tone(skin, 0.62), () => { g.moveTo(x - s * 5, 5.5); g.quadraticCurveTo(x, 7.5, x + s * 6, 5); }); g.globalAlpha = 1; }
+    soft(g, x, -top * 0.85, 9, 2.6, tone(skin, 0.6), 0.4);
+    g.fillStyle = '#e6ded2';
+    almond();
+    g.fill();
+    g.save();
+    almond();
+    g.clip();
+    const ix = x + s * 0.3, iy = 0.3;
+    ell(g, ix, iy, 3.1, 5.4, '#1e140d');
+    ell(g, ix, iy + 0.5, 2.4, 4.2, f.eyes ?? '#3b2618');
+    ell(g, ix, iy, 1.1, 2.0, '#0a0604');
+    const shadow = g.createLinearGradient(0, -top, 0, -top * 0.1);
+    shadow.addColorStop(0, 'rgba(25,15,10,0.6)');
+    shadow.addColorStop(1, 'rgba(25,15,10,0)');
+    g.fillStyle = shadow;
+    g.fillRect(x - rx, -top, rx * 2, top * 0.9);
+    ell(g, ix + 1.0, iy - 1.8, 0.7, 1.2, 'rgba(255,255,255,0.9)');
+    g.restore();
+    line(g, f.liner ? 2.0 : 1.6, lidC, upper);
+    poly(g, [[xo, yo], [xo + s * (f.liner ? 2.2 : 1.0), yo - 1.1], [x + s * rx * 0.55, -top * 0.72]], lidC);
+    g.globalAlpha = 0.65;
+    line(g, 0.8, tone(skin, 0.5), () => { g.moveTo(xo, yo); g.bezierCurveTo(x + s * rx * 0.45, bot, x - s * rx * 0.5, bot, xi, yi); });
+    g.globalAlpha = 0.6;
+    if (E.lid > 0.6) line(g, 0.9, tone(skin, 0.6), () => { g.moveTo(xi + s, yi - 2); g.quadraticCurveTo(x, -top - 2.2, xo - s * 0.5, yo - 1.6); });
+    if (E.crow || f.wrinkles || ch.age === 'old') for (let k = 0; k < 3; k++) line(g, 0.8, tone(skin, 0.64), () => { g.moveTo(xo + s * 1.2, yo + (k - 1) * 1.6); g.lineTo(xo + s * 4.4, yo + (k - 1) * 2.8); });
+    g.globalAlpha = 1;
+  }
+  // Nose: the wings, a shadow under the tip, the nostrils.
+  soft(g, 0, yNose + 3, 6, 2.2, tone(skin, 0.6), 0.45);
+  g.globalAlpha = 0.3;
+  for (const s of [-1, 1]) line(g, 0.8, tone(skin, 0.55), () => { g.moveTo(s * 3.6, yNose - 3.5); g.quadraticCurveTo(s * 6.2, yNose - 0.5, s * 3.4, yNose + 1.6); });
+  g.globalAlpha = 0.7;
+  ell(g, -2.4, yNose + 0.6, 1.4, 0.9, tone(skin, 0.42));
+  ell(g, 2.4, yNose + 0.6, 1.4, 0.9, tone(skin, 0.42));
+  g.globalAlpha = 1;
+  // Mouth: the upper lip darker, the lower lit with a little shine; the corners set by the expression.
+  const lip = f.lips ?? mix(skin, '#9a4f48', fem ? 0.62 : 0.45);
+  const w = E.w, [cl, cr] = E.mouth, open = E.talk ?? 0;
+  const xl = -w, xr = w, yl = yMouth + cl, yr = yMouth + cr, ctl = yMouth + 1.0 - (cl + cr) * 0.3;
+  const seam = () => { g.moveTo(xl, yl); g.quadraticCurveTo(0, ctl, xr, yr); };
+  g.fillStyle = shade(lip, 0.2);
+  g.beginPath();
+  g.moveTo(xl, yl);
+  g.bezierCurveTo(-w * 0.6, yMouth - 2.2 + cl * 0.5, -3.4, yMouth - 4.4, -2.0, yMouth - 4.2);
+  g.lineTo(0, yMouth - 3.4);
+  g.lineTo(2.0, yMouth - 4.2);
+  g.bezierCurveTo(3.4, yMouth - 4.4, w * 0.6, yMouth - 2.2 + cr * 0.5, xr, yr);
+  g.quadraticCurveTo(0, ctl, xl, yl);
+  g.fill();
+  if (open) {
+    const inside = () => { g.beginPath(); seam(); g.quadraticCurveTo(0, ctl + open * 2.4, xl, yl); };
+    inside();
+    g.fillStyle = '#331310';
+    g.fill();
+    g.save();
+    inside();
+    g.clip();
+    rect(g, -w * 0.62, ctl - 3, w * 1.24, 3.6, '#e8e2d6');
+    g.restore();
+  }
+  const lo = open * 1.6;
+  g.fillStyle = lip;
+  g.beginPath();
+  g.moveTo(xl + 0.8, yl + 0.4 + lo * 0.5);
+  g.quadraticCurveTo(0, ctl + 0.4 + lo, xr - 0.8, yr + 0.4 + lo * 0.5);
+  g.bezierCurveTo(w * 0.55, yMouth + 6.2 + lo, -w * 0.55, yMouth + 6.2 + lo, xl + 0.8, yl + 0.4 + lo * 0.5);
+  g.fill();
+  soft(g, 0, yMouth + 3.2 + lo, 3.6, 1.2, '#ffffff', 0.28);
+  soft(g, 0, yMouth + 8.5 + lo, 7, 2.2, tone(skin, 0.7), 0.25);
+  line(g, 1.2, 'rgba(42,16,12,0.95)', seam);
+  soft(g, xl - 0.6, yl, 1.8, 1.6, '#3a1a14', 0.45);
+  soft(g, xr + 0.6, yr, 1.8, 1.6, '#3a1a14', 0.45);
+  g.restore();
+  void R;
 }
 
 // ---------- atlases ----------
@@ -1208,8 +1335,12 @@ export class Atlas {
     return [(i % this.cols) / this.cols, 1 - (Math.floor(i / this.cols) + 1) / this.rows];
   }
 
+  private tex: THREE.CanvasTexture | null = null;
+
+  /** The atlas as a texture, one for all the materials that use it. */
   texture(): THREE.CanvasTexture {
-    const t = new THREE.CanvasTexture(this.canvas);
+    if (this.tex) return this.tex;
+    const t = (this.tex = new THREE.CanvasTexture(this.canvas));
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     return t;
@@ -1226,17 +1357,28 @@ export interface Atlases {
   fabricTile: (f: Fabric | undefined) => number;
 }
 
+/**
+ * The faces of these people in an atlas of their own (`res` as for paintAtlases), tiles in the
+ * same places as paintAtlases puts them: people near the camera get them twice as sharp.
+ */
+export function paintFaces(list: Character[] = CHARACTERS, res = 1): Atlas {
+  const n = list.length, cols = Math.min(8, n), rows = Math.ceil(n / cols);
+  const face = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
+  for (const ch of list) face.add(ch.id, (g) => paintFace(g, ch));
+  return face;
+}
+
 /** Paints the atlases for these people (`res`: tile resolution, 1 for the crowd, more for the player up close). */
 export function paintAtlases(list: Character[] = CHARACTERS, res = 1): Atlases {
   const n = list.length, cols = Math.min(8, n), rows = Math.ceil(n / cols);
   const torso = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
-  const face = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
+  const face = paintFaces(list, res);
   const fabric = new Atlas(128 * res, 128 * res, n > 1 ? 8 : 2, n > 1 ? 8 : 2, 256, 256);
   fabric.add('plain', (g) => paintFabric(g, { k: 'plain' }));
   const fabricTile = (f: Fabric | undefined) => (f ? fabric.add(`${f.k}:${f.c ?? ''}:${f.c2 ?? ''}`, (g) => paintFabric(g, f)) : 0);
   fabricTile(SKIN_FABRIC);
   const torsoTile = list.map((ch) => torso.add(ch.id, (g) => paintTorso(g, ch)));
-  const faceTile = list.map((ch) => face.add(ch.id, (g) => paintFace(g, ch)));
+  const faceTile = list.map((ch) => face.add(ch.id, () => undefined));
   for (const ch of list) {
     fabricTile(ch.sleeveFabric);
     fabricTile(ch.bottomFabric);
