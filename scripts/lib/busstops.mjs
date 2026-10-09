@@ -72,7 +72,7 @@ export function placeBusStops(roads, opts) {
     // On a three-panel road the stop is an island in the planted belt (r.v) between the
     // motor lanes and the non-motor lane, as on 人民路; elsewhere it stands on the pavement.
     const island = !!r.v;
-    const off = island ? r.w / 2 - r.f - r.v / 2 : r.w / 2 + kerbGap + D / 2;
+    const off = island ? r.w / 2 - (r.f ?? 0) - r.v / 2 : r.w / 2 + kerbGap + D / 2;
     const x = cx + rx * off, y = cy + ry * off;
     if (!inTown(x, y)) { why.town++; return null; }
     if (nearJunction(cx, cy, clearOfJunction)) { why.junction++; return null; }
@@ -161,7 +161,7 @@ export function placeBusStops(roads, opts) {
               const d = Math.hypot(cx - a[0], cy - a[1]);
               if (d >= bestD) continue;
               // Real stops often stand just past a junction.
-              const s = shelterAt(r, side, i, t, 12);
+              const s = shelterAt(r, side, i, t, def.clear ?? 12);
               if (s) { best = s; bestD = d; }
             }
           }

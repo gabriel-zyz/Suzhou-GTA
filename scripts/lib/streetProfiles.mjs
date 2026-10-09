@@ -272,14 +272,14 @@ export const PROFILES = {
     ],
   },
   // 齐门路, from 临顿路 north to 齐门 (2019-04): two lanes each way either side of a yellow line, hedge belts
-  // with trees and non-motor lanes outside them as far as 北园路; north of it no belts. (Between 临顿路 and
-  // 平家巷 the squeezed map has the corner houses too close: the street keeps the 11 m it is mapped at there,
-  // one wide lane each way, build-mini's NARROW_END; R30.)
+  // with trees as far as 北园路, a side lane where cars park outside the west belt, only the pavement outside
+  // the east one (苏州博物馆's wall, shops); north of 北园路 no belts. It carries straight on from 临顿路, and
+  // moves west past the museum in the squeezed map: build-mini divides the two together (R30, R42).
   齐门路: {
     from: '南',
     sections: [
-      { name: '临顿路—平家巷', until: '平家巷', median: 'paint', split: 'paint', motor: 5.5, lane: 0, left: ['wall', 'suzhou'], right: ['wall', 'suzhou'] },
-      { name: '平家巷—北园路', until: '北园路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['wall'], right: ['wall'] },
+      { name: '临顿路—北园路', until: '北园路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.0, tree: TREE.CAMPHOR,
+        ways: { right: { lane: 0 } }, left: ['wall', 'suzhou'], right: ['wall'] },
       { name: '北园路—齐门', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['wall', 'walkup'], right: ['wall', 'walkup'] },
     ],
   },

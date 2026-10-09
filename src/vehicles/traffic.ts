@@ -422,7 +422,8 @@ export class Traffic {
       // E-bikes (and bicycles) keep to the kerb; on pedestrian streets they weave down the right half.
       if (e.k === RoadClass.Pedestrian || e.s === RoadStandard.Pedestrian) return [e.oneway ? 0 : e.w / 4];
       if (e.fence) return [e.w / 2 - e.fence / 2];
-      return [e.w / 2 - 0.7];
+      // (A belt right at the kerb, no non-motor lane outside it: 齐门路's east side, ISSUES R42.)
+      return [e.w / 2 - e.belt - 0.7];
     }
     // A paved street that takes cars (宫巷: ISSUES R24) has one lane down the middle; scooters and
     // the odd parked car stand along the shopfronts either side.

@@ -84,6 +84,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
     addRibbon(asphalt, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
   }
+  // Where one carriageway carries on into another at a bend (临顿路 into 齐门路, ISSUES R42), their square
+  // ends leave a wedge of ground on the outside of the bend: the corners are joined up.
+  for (const j of carryJoints(roads.filter((r) => !(r.b === 1 && r.k >= RoadClass.Minor)), trimAt)) addFlatPolygon(asphalt, j.ring, undefined, j.y, j.color);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
@@ -148,6 +151,16 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
     const against = paved.length ? paved : others.every((o) => o.k > RoadClass.Minor) ? others : [];
     if (!against.length) return 0;
     const [tx, ty] = dirAt(r, i);
+    // A street carrying on into another for cars (bending 30° at most), where one paved street ends against it from the side
+    // (临顿路 into 齐门路, 东北街 ending there: ISSUES R42): a crossing, not an end; the paving stops at its edge.
+    const endsHere = (o: RoadData) => (o.p[0] === r.p[i] && o.p[1] === r.p[i + 1]) || (o.p[o.p.length - 2] === r.p[i] && o.p[o.p.length - 1] === r.p[i + 1]);
+    const carriesOn = others.some((o) => {
+      if (o.k > RoadClass.Minor || isPaved(standardOf(o)) || !endsHere(o)) return false;
+      const j = o.p[0] === r.p[i] && o.p[1] === r.p[i + 1] ? 0 : o.p.length - 2;
+      const [ox, oy] = dirAt(o, j);
+      return Math.abs(tx * oy - ty * ox) < 0.5;
+    });
+    if (carriesOn && paved.length === 1 && endsHere(paved[0])) return past;
     let trim = 0;
     for (const o of against) {
       const j = o.p.findIndex((_v, k) => k % 2 === 0 && `${o.p[k]},${o.p[k + 1]}` === key);
@@ -161,6 +174,49 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
     }
     return trim + past;
   };
+}
+
+/**
+ * Joints between asphalt carriageways that end at the same point and carry on into each other at an angle
+ * (more than 5°, less than 60°): the convex hull of their four end corners, under the ribbons' own surface.
+ */
+function carryJoints(roads: RoadData[], trimAt: (r: RoadData, i: number) => number): { ring: number[]; y: number; color: THREE.Color }[] {
+  const ends = new Map<string, { r: RoadData; x: number; y: number; ox: number; oy: number }[]>();
+  for (const r of roads) {
+    const s = standardOf(r);
+    if (s === null || isPaved(s) || r.hb || r.k > RoadClass.Minor || r.p.length < 4) continue;
+    for (const i of [0, r.p.length - 2]) {
+      if (trimAt(r, i) > 0) continue;
+      const j = i === 0 ? 2 : i - 2, x = r.p[i], y = r.p[i + 1];
+      const dx = r.p[j] - x, dy = r.p[j + 1] - y, l = Math.hypot(dx, dy) || 1;
+      const key = `${x},${y}`;
+      if (!ends.has(key)) ends.set(key, []);
+      ends.get(key)!.push({ r, x, y, ox: dx / l, oy: dy / l });
+    }
+  }
+  const out: { ring: number[]; y: number; color: THREE.Color }[] = [];
+  for (const list of ends.values()) {
+    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+      const A = list[a], B = list[b], dot = A.ox * B.ox + A.oy * B.oy;
+      if (dot > -Math.cos(Math.PI / 36) || dot < -1 + 0.5) continue;
+      const pts: [number, number][] = [];
+      for (const E of [A, B]) for (const sg of [1, -1]) pts.push([E.x - E.oy * sg * E.r.w / 2, E.y + E.ox * sg * E.r.w / 2]);
+      // Monotone-chain hull, counter-clockwise.
+      pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+      const cross = (o: number[], p: number[], q: number[]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+      const half = (ps: [number, number][]) => {
+        const h: [number, number][] = [];
+        for (const p of ps) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); }
+        h.pop();
+        return h;
+      };
+      const hull = [...half(pts), ...half(pts.slice().reverse())];
+      if (hull.length < 3) continue;
+      const k = Math.min(A.r.k, B.r.k), s = Math.min(standardOf(A.r)!, standardOf(B.r)!, RoadStandard.Lane);
+      out.push({ ring: hull.flat(), y: Y.road[k] - 0.002, color: COLORS.asphalt[s] });
+    }
+  }
+  return out;
 }
 
 /** The polyline with `a` metres cut off its start and `b` off its end (empty if nothing is left). */

@@ -16,7 +16,7 @@
     "since": "2026-10-09"
   },
   "carriageway-wiggle": {
-    "max": 40,
+    "max": 39,
     "since": "2026-10-09"
   },
   "car-road-into-paved": {
@@ -76,11 +76,11 @@
     "since": "2026-10-09"
   },
   "ped-crossings": {
-    "max": 170,
+    "max": 112,
     "since": "2026-10-09"
   },
   "ped-in-shops": {
-    "max": 132,
+    "max": 9,
     "since": "2026-10-09"
   },
   "traffic-in-belts": {
@@ -104,7 +104,7 @@
     "since": "2026-10-09"
   },
   "traffic-blocked": {
-    "max": 488,
+    "max": 593,
     "since": "2026-10-09"
   },
   "ride-over-balls": {

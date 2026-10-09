@@ -14,7 +14,7 @@ import { buildWarp } from './lib/warp.mjs';
 import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
-import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles } from './lib/streetProfiles.mjs';
+import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 
@@ -706,39 +706,80 @@ log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${
 // just behind its west pavement, closer in the squeezed map than the street is wide, so the
 // carriageways move east where the canal comes near (the southbound one keeps its pavement
 // and a bank's width clear of the water).
+// North of the 西北街/东北街 crossing the same boulevard carries straight on as 齐门路 (全景 2019-04, ISSUES
+// R42): the two streets' carriageways meet end to end there, an open crossroads, rather than each closing
+// up to the one point the map has (which left a knot of tapers and pavement in the middle).
+const plainWay = (r) => r.k <= 1 && !r.o && !r.u && r.p.length >= 4;
+const endKeys = (name) => new Set(kept.filter((r) => names[r.n] === name && plainWay(r)).flatMap((r) => [vkey(r.p[0], r.p[1]), vkey(r.p.at(-2), r.p.at(-1))]));
+const qmStart = [...endKeys('临顿路')].find((k) => endKeys('齐门路').has(k));
+const ldSplit = {};
+/** 齐门路 south of this (北园路 and the way back to its line): laid out here, past 苏州博物馆, and left so. */
+let qmLaidBelow = -Infinity;
 {
   const width = carriagewayWidth('临顿路'), apart = width + 0.3, walk = 3.4, bank = 1.2;
-  const room = (x, y, nx, ny) => { for (let d = 1; d < 30; d += 0.5) if (wet.get(x - nx * d, y - ny * d)) return d; return Infinity; };
+  // (Not by its own bridges: the canal crossing under it there isn't one along its bank. The one by 西北街
+  // pushed the street's north end 6 m east, off 齐门路's line, R42.)
+  const bridges = kept.filter((r) => names[r.n] === '临顿路' && r.b).flatMap((r) => r.p.slice(0, -2).flatMap((_v, i) => (i % 2 ? [] : [r.p.slice(i, i + 4)])));
+  const byBridge = (x, y) => bridges.some((q) => closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 12);
+  const room = (x, y, nx, ny) => {
+    if (byBridge(x, y)) return Infinity;
+    for (let d = 1; d < 30; d += 0.5) if (wet.get(x - nx * d, y - ny * d)) return d;
+    return Infinity;
+  };
   const stats = divideStreet(kept, names, '临顿路', [0, 1], (x, y, nx, ny) => {
     // The least room nearby, so the offset doesn't swing from vertex to vertex.
     let least = Infinity;
     for (const t of [-24, -12, 0, 12, 24]) least = Math.min(least, room(x - ny * t, y + nx * t, nx, ny));
     const left = Math.min(apart / 2, Math.max(0.5, least - width / 2 - walk - bank));
     return [apart - left, left];
+  }, {
+    through: qmStart ? [qmStart] : [], out: ldSplit, leave: kept.filter((r) => names[r.n] === '齐门路'),
+    // Toward 齐门路 the shift for the canal is evened out over no more than the way left, so the street
+    // comes back toward its line as the canal turns away, not carrying the canal's shift on into the crossing.
+    reach: qmStart ? (x, y) => Math.min(60, Math.max(12, Math.hypot(x - +qmStart.split(',')[0], y - +qmStart.split(',')[1]))) : undefined,
   });
-  log(`[mini] 临顿路 divided: ${JSON.stringify(stats)}`);
+  log(`[mini] 临顿路 divided: ${JSON.stringify(stats)}${qmStart ? `, carries on into 齐门路 at ${qmStart}` : ''}`);
+}
+// 齐门路 from there to 北园路 (全景 2019-04): two lanes each way, a hedge belt with trees either side; outside
+// the west belt a side lane where cars park, outside the east one only the pavement and 苏州博物馆's wall.
+// The squeezed map has the museum's west range 8.5 m from the street's line (13 m really), so the street
+// moves west past it, as far as 平家巷; at the crossing it starts where 临顿路's carriageways end.
+{
+  const sec = PROFILES.齐门路.sections[0], wide = (side) => { const s = wayOf(sec, side); return s.motor + s.belt + s.lane; };
+  // (A little more than the painted median's 0.3 m between them: the bend past the museum brings them closer.)
+  const east = wide('right') / 2 + 0.25, west = wide('left') / 2 + 0.25, north = carriagewayWidth('齐门路') / 2 + 0.15;
+  const crossAt = (cross) => {
+    const mine = new Set(kept.filter((r) => names[r.n] === '齐门路').flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [vkey(v, r.p[i + 1])]))));
+    for (const r of kept) if (names[r.n] === cross) for (let i = 0; i < r.p.length; i += 2) if (mine.has(vkey(r.p[i], r.p[i + 1]))) return r.p[i + 1];
+    return null;
+  };
+  const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  const q = qmStart && ldSplit.split?.get(qmStart);
+  const [jx, jy] = qmStart ? qmStart.split(',').map(Number) : [0, -Infinity];
+  const r0 = q ? (q.right[0] - jx) * q.nx + (q.right[1] - jy) * q.ny : east, l0 = q ? -((q.left[0] - jx) * q.nx + (q.left[1] - jy) * q.ny) : west;
+  const pj = crossAt('平家巷'), by = crossAt('北园路');
+  qmLaidBelow = by + 25;
+  /** How far west the street moves past the museum, easing back to its line north of 平家巷. */
+  const MUSEUM_SHIFT = 4.5;
+  const stats = divideStreet(kept, names, '齐门路', [0, 1], (x, y) => {
+    // North of 北园路: no belts, the carriageways as far apart as before (R30).
+    const s = MUSEUM_SHIFT * (1 - ease((y - pj + 23) / 48));
+    const toNorth = ease((y - by) / 20);
+    let right = east - s + (north - east + s) * toNorth, left = west + s + (north - west - s) * toNorth;
+    // Out of the crossing the median eases over from where 临顿路's ends; the carriageways close up to each
+    // other at once (临顿路's are wider), so no strip of ground opens between them.
+    const t = ease((y - jy) / 15), mid = (r0 - l0) / 2 + ((right - left) / 2 - (r0 - l0) / 2) * t, half = (right + left) / 2;
+    return [half + mid, half - mid];
+  }, { fixed: q ? new Map([[qmStart, q]]) : undefined, smooth: false });
+  log(`[mini] 齐门路 divided: ${JSON.stringify(stats)}, from 临顿路 [${r0.toFixed(1)}, ${l0.toFixed(1)}]`);
 }
 // Other streets with belts of hedge and trees each side and side lanes outside them (三块板: 养育巷,
-// 中街路, 司前街, 东大街, 齐门路, 景德路; 百度全景 2019-2022, ISSUES R29), mapped as one two-way line. No
+// 中街路, 司前街, 东大街, 景德路; 百度全景 2019-2022, ISSUES R29), mapped as one two-way line. No
 // canal close by: the carriageways sit evenly either side of it.
-// (齐门路 south of 平家巷 keeps within the 11 m the map has there: the squeezed corner houses stand too close
-// for more, R30.)
-const NARROW_END = { 齐门路: { cross: '平家巷', apart: 5.8 } };
-for (const name of ['养育巷', '中街路', '司前街', '东大街', '齐门路', '景德路']) {
-  const apart = carriagewayWidth(name) + 0.3, narrow = NARROW_END[name];
-  // Where the narrow stretch ends: the street's vertex shared with the cross street, and which way is the narrow side.
-  let at = null;
-  if (narrow) {
-    const n = names.indexOf(name), c = names.indexOf(narrow.cross);
-    const mine = new Set(kept.filter((r) => r.n === n).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
-    for (const r of kept) if (r.n === c) for (let i = 0; i < r.p.length; i += 2) if (mine.has(`${r.p[i]},${r.p[i + 1]}`)) at = r.p[i + 1];
-  }
-  // 齐门路 runs north from 临顿路: the narrow stretch is south of the cross street.
-  const stats = divideStreet(kept, names, name, [0, 1], (x, y) => {
-    const w = at !== null && y < at ? narrow.apart : apart;
-    return [w / 2, w / 2];
-  });
-  log(`[mini] ${name} divided: ${JSON.stringify(stats)}${at !== null ? `, narrow south of ${narrow.cross}` : ''}`);
+for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路']) {
+  const apart = carriagewayWidth(name) + 0.3;
+  const stats = divideStreet(kept, names, name, [0, 1], () => [apart / 2, apart / 2]);
+  log(`[mini] ${name} divided: ${JSON.stringify(stats)}`);
 }
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
 // the carriageways are pushed apart, since what divides them decides how close they come.
@@ -746,7 +787,9 @@ const profiled = locateProfiles(kept, names, log);
 const roadProfiles = applyRoadProfiles(kept, profiled);
 log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway ways laid out`);
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
-log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept))}`);
+// (齐门路 up to 北园路 is laid out as it should be already, its bend past 苏州博物馆 and all: R42.)
+const qmLaid = (r) => names[r.n] === '齐门路' && r.p.every((v, i) => i % 2 === 0 || v <= qmLaidBelow);
+log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept, { keep: qmLaid }))}`);
 // (The profiles' marker for pairs drawn together has done its work.)
 for (const r of kept) delete r.jn;
 
@@ -2026,13 +2069,16 @@ const STREET_TOL = 0.3;
     if (b === station) continue;
     let hit = intrusion(b.p);
     if (hit.d <= TOL) continue;
-    if (b.n == null && b.s !== STYLE.PAGODA && b.s !== STYLE.TEMPLE) { outBuildings.splice(i, 1); dropped++; continue; }
+    // (A museum's wings step back too, as one with its named halls: 苏州博物馆's corner on 齐门路, ISSUES R42.)
+    const wing = b.s === STYLE.MUSEUM;
+    if (b.n == null && !wing && b.s !== STYLE.PAGODA && b.s !== STYLE.TEMPLE) { outBuildings.splice(i, 1); dropped++; continue; }
     // A named one steps back, a few times over (a corner can stand on two streets).
     let tx = 0, ty = 0;
     for (let round = 0; round < 4 && hit.d > 0.05; round++) {
       tx += hit.ux * (hit.d + 0.05); ty += hit.uy * (hit.d + 0.05);
       hit = intrusion(b.p.map((v, k) => v + (k % 2 ? ty : tx)));
     }
+    if ((Math.hypot(tx, ty) > MAX_MOVE || hit.d > TOL) && b.n == null && wing) { outBuildings.splice(i, 1); dropped++; continue; }
     if (Math.hypot(tx, ty) > MAX_MOVE || hit.d > TOL) { stuck.push(`${nameOf(b.n) || '塔寺'} ${hit.d.toFixed(1)} m`); continue; }
     b.p = b.p.map((v, k) => r1(v + (k % 2 ? ty : tx)));
     if (b.hl) b.hl = b.hl.map((h) => h.map((v, k) => r1(v + (k % 2 ? ty : tx))));

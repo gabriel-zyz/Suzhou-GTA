@@ -29,7 +29,7 @@ export interface GraphEdge {
   elevated: boolean;
   /** Width of the non-motor lane kept apart on the right of travel (0: none). */
   fence: number;
-  /** Width of the planted belt between the motor lanes and that non-motor lane (0: a railing or a line instead). */
+  /** Width of the planted belt between the motor lanes and that non-motor lane (0: a railing or a line instead), or the kerb where there is none (齐门路's east side). */
   belt: number;
   /** The non-motor lane is only painted off (no railing, no belt). */
   painted: boolean;
@@ -141,7 +141,7 @@ export class RoadGraph {
     const id = this.edges.length;
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
-      belt: oneway && fence ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
+      belt: oneway ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
       kerbHedge: oneway ? kerbHedge : 0, kerbRail: kerbRail && oneway !== 0,
     });
     this.nodes[a].edges.push(id);

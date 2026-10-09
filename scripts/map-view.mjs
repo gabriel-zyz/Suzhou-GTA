@@ -4,6 +4,7 @@
 // labelled, garden and yard walls dark, water blue. Coordinates in map metres.
 //
 //   node scripts/map-view.mjs -994,352 [R=80] [mark x,y ...]   -> data/cache/compare/view_-994_352.png
+//   (env MINI: another copy of the map to draw, e.g. one saved before a change)
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { execSync, spawn } from 'node:child_process';
@@ -13,7 +14,7 @@ import { walkOf } from './lib/roadStandard.mjs';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const DIR = ROOT + '/data/cache/compare/';
 mkdirSync(DIR, { recursive: true });
-const w = JSON.parse(readFileSync(ROOT + '/public/data/suzhou-mini.json', 'utf8'));
+const w = JSON.parse(readFileSync(process.env.MINI ?? ROOT + '/public/data/suzhou-mini.json', 'utf8'));
 const [at, rArg, ...marks] = process.argv.slice(2);
 const [cx, cy] = at.split(',').map(Number);
 const R = +(rArg ?? 80);

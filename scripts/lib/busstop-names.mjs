@@ -13,7 +13,8 @@
 // nearest place on that street where a shelter fits (one per direction).
 //
 // `at` forms: { poi }, { cross } (junction with that street), { end: 'N'|'S'|'E'|'W', inset },
-// { from, to, t } (a fraction of the way between two other anchors).
+// { from, to, t } (a fraction of the way between two other anchors). `reach`: how far from it the shelter may
+// stand (default 90 m); `clear`: how far it keeps from junctions (default 12 m).
 
 const 南端 = { end: 'S', inset: 70 };
 const 北端 = { end: 'N', inset: 60 };
@@ -47,7 +48,8 @@ export const REAL_STOPS = [
   { name: '醋坊桥观前街东', street: '临顿路', at: { cross: '观前街' }, routes: ['游2', '游5'] },
   { name: '市立医院东区东', street: '临顿路', at: { from: { cross: '观前街' }, to: { cross: '东北街' }, t: 0.65 }, routes: ['游1', '游2', '游5'] },
   // 东北街 is pedestrian in front of the museum and 拙政园; the stop is round the corner on 齐门路.
-  { name: '苏州博物馆', sub: '拙政园 狮子林', street: '齐门路', at: { cross: '东北街' }, reach: 120, routes: ['游1', '游2', '游5'] },
+  // (Clear of the crossing, which is wide where 临顿路 carries on into 齐门路: ISSUES R42.)
+  { name: '苏州博物馆', sub: '拙政园 狮子林', street: '齐门路', at: { cross: '东北街' }, reach: 120, clear: 30, routes: ['游1', '游2', '游5'] },
   { name: '齐门', street: '齐门路', at: { end: 'N', inset: 50 }, routes: ['游2', '游5'] },
   { name: '平门东', street: '平齐路', at: { end: 'W', inset: 60 }, routes: ['游1'] },
   { name: '平齐花苑', street: '平齐路', at: { from: { end: 'W', inset: 0 }, to: { end: 'E', inset: 0 }, t: 0.55 }, routes: ['游1'] },

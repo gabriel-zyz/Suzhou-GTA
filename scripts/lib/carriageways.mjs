@@ -52,10 +52,11 @@ const medianOf = (a, b) => (a.m === 3 || b.m === 3 ? PLANTER_MEDIAN : a.m && b.m
  * Lays out the divided roads of `roads` (in place): each pair of same-named
  * one-way ways running side by side in opposite directions ends up straight
  * and parallel, its carriageways edge to edge with their median between.
+ * `keep(r)`: ways already laid out as they should be (齐门路's bend past the museum), left alone.
  * Returns stats.
  */
-export function separateCarriageways(roads, { maxClass = 1 } = {}) {
-  const ways = roads.filter((r) => r.o && r.k <= maxClass && r.n >= 0 && r.p.length >= 4);
+export function separateCarriageways(roads, { maxClass = 1, keep = () => false } = {}) {
+  const ways = roads.filter((r) => r.o && r.k <= maxClass && r.n >= 0 && r.p.length >= 4 && !keep(r));
   // Extra vertices let the move vary along long segments; the original ones are remembered.
   const original = new Map();
   for (const r of ways) {
@@ -100,8 +101,18 @@ const DIVIDE_SMOOTH = 60;
  * meets the network at one point. A street that met the centre line at a
  * vertex now meets both carriageways: that vertex becomes two, the near
  * carriageway's and the far one's. Changes `roads` in place; returns stats.
+ *
+ * `opts.through`: vertices (keys) where the street carries straight on into another divided street
+ * (临顿路 into 齐门路): no taper there, the carriageways run on at full width. `opts.fixed`: a Map from
+ * such a vertex to where the carriageways cross it (the other street's split there, `opts.out.split`
+ * of its own division), so the two streets' carriageways meet end to end. `opts.smooth: false` takes
+ * the offsets as they are, for a caller that eases them itself; `opts.reach(x, y)` how far along
+ * the shift is evened out there (default DIVIDE_SMOOTH). `opts.leave`: ways not to rewire (the street
+ * it carries on into, divided next).
  */
-export function divideStreet(roads, names, name, axis, offsets) {
+export function divideStreet(roads, names, name, axis, offsets, opts = {}) {
+  const fixed = opts.fixed ?? new Map(), through = new Set([...(opts.through ?? []), ...fixed.keys()]);
+  const leave = new Set(opts.leave ?? []);
   const own = roads.filter((r) => names[r.n] === name && r.k <= 1 && !r.o && !r.u && r.p.length >= 4);
   if (!own.length) return null;
   for (const r of own) r.p = densify(r.p).p;
@@ -115,7 +126,7 @@ export function divideStreet(roads, names, name, axis, offsets) {
     if (j + 2 < r.p.length) nbrs.get(k).add(vkey(r.p[j + 2], r.p[j + 3]));
   }
   const fromEnd = new Map();
-  const queue = [...nbrs.keys()].filter((k) => nbrs.get(k).size === 1);
+  const queue = [...nbrs.keys()].filter((k) => nbrs.get(k).size === 1 && !through.has(k));
   for (const k of queue) fromEnd.set(k, 0);
   while (queue.length) {
     queue.sort((a, b) => fromEnd.get(a) - fromEnd.get(b));
@@ -131,6 +142,7 @@ export function divideStreet(roads, names, name, axis, offsets) {
   const [ax, ay] = axis;
   const raw = [];
   for (const [k, list] of nbrs) {
+    if (fixed.has(k)) continue;
     const [x, y] = at.get(k);
     let tx = 0, ty = 0;
     for (const m of list) {
@@ -147,16 +159,19 @@ export function divideStreet(roads, names, name, axis, offsets) {
   // The sideways shift varies smoothly along the street: the most needed nearby, then averaged,
   // so the carriageways bend gently rather than kink from one vertex to the next.
   const near = (v, reach) => raw.filter((u) => Math.abs(u.along - v.along) <= reach);
-  const most = raw.map((v) => Math.max(...near(v, DIVIDE_SMOOTH).map((u) => u.shift)));
+  const reach = (v) => (opts.reach ? opts.reach(v.x, v.y) : DIVIDE_SMOOTH);
+  const most = raw.map((v) => Math.max(...near(v, reach(v)).map((u) => u.shift)));
   const split = new Map();
   raw.forEach((v, i) => {
-    const around = near(v, DIVIDE_SMOOTH / 2).map((u) => most[raw.indexOf(u)]);
-    const shift = around.reduce((a, b) => a + b, 0) / around.length || most[i];
+    const around = near(v, reach(v) / 2).map((u) => most[raw.indexOf(u)]);
+    const shift = opts.smooth === false ? v.shift : around.reduce((a, b) => a + b, 0) / around.length || most[i];
     const t = Math.min(1, (fromEnd.get(v.k) ?? 0) / DIVIDE_TAPER), fade = t * t * (3 - 2 * t);
     if (fade <= 0) return;
     const dr = (v.apart / 2 + shift) * fade, dl = (v.apart / 2 - shift) * fade;
     split.set(v.k, { nx: v.nx, ny: v.ny, right: [r1(v.x + v.nx * dr), r1(v.y + v.ny * dr)], left: [r1(v.x - v.nx * dl), r1(v.y - v.ny * dl)] });
   });
+  for (const [k, q] of fixed) if (at.has(k)) split.set(k, q);
+  if (opts.out) opts.out.split = split;
   // The two carriageways of each way.
   const pairs = [];
   for (const r of own) {
@@ -174,10 +189,11 @@ export function divideStreet(roads, names, name, axis, offsets) {
   let rewired = 0, folded = 0;
   const ownSet = new Set(own);
   // Streets ending at a vertex reach on across to the far carriageway, so traffic can turn both ways
-  // and go straight over; one link per junction (a street through it, or the first to end there).
+  // and go straight over; one link per junction (a street through it, or the first to end there, streets for
+  // cars before footways and paved streets: 东北街 ends where 西北街 crosses 临顿路, ISSUES R42).
   const linked = new Set();
   for (const x of roads) {
-    if (ownSet.has(x)) continue;
+    if (ownSet.has(x) || leave.has(x)) continue;
     for (let j = 2; j + 2 < x.p.length; j += 2) {
       const k = vkey(x.p[j], x.p[j + 1]), q = split.get(k);
       if (!q) continue;
@@ -185,8 +201,8 @@ export function divideStreet(roads, names, name, axis, offsets) {
       if (side(j - 2) * side(j + 2) < 0) linked.add(k);
     }
   }
-  for (const x of roads) {
-    if (ownSet.has(x)) continue;
+  for (const x of [...roads].sort((a, b) => (a.k > 2) - (b.k > 2))) {
+    if (ownSet.has(x) || leave.has(x)) continue;
     for (let j = 0; j < x.p.length; j += 2) {
       const key = vkey(x.p[j], x.p[j + 1]), q = split.get(key);
       if (!q) continue;
