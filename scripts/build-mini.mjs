@@ -1026,6 +1026,8 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
     东中市: TREE.GINKGO,
     北园路: NO_TREES, 西中市: NO_TREES, 廖家巷: NO_TREES, 南新路: NO_TREES, 星桥巷: NO_TREES, 东二路: NO_TREES, 东一路: NO_TREES,
     庭园路: NO_TREES, 校场桥路: NO_TREES, 庆元坊: NO_TREES, 丁家巷: NO_TREES, 三山街: NO_TREES,
+    // (ISSUES G10) 宫巷 a pedestrian street under big whitewashed camphors; 桃花坞大街's and 建新巷's street stretches have none.
+    宫巷: TREE.CAMPHOR, 桃花坞大街: NO_TREES, 建新巷: NO_TREES,
   };
   let set = 0;
   for (const r of kept) {
@@ -4096,9 +4098,11 @@ let lanterns = [];
     if (!banks.get(x, y) && !inLeqiao(x, y)) offBanks.push(...street.trees.slice(i, i + TREE_STRIDE));
   }
   street.trees = filter([...offBanks, ...bankTrees, ...bankPlants, ...gardenTrees], TREE_STRIDE);
-  // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road).
+  // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road). A pedestrian street
+  // with a row of its own (宫巷, STREET_TREES) keeps it where no cars go: the trees stand in its paving (ISSUES G10;
+  // 宫巷 south of 碧凤坊 is one-way for cars over the whole paving, so none there for now).
   const decks = new Raster(gridBounds, 0.5);
-  for (const r of kept) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
+  for (const r of kept) if (!(r.s === STD.PEDESTRIAN && r.pt >= 0 && !r.b && !r.o)) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
   street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]) && !onMoatDeck(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = filter(street.lamps, 3).filter((_, i, arr) => !inLeqiao(arr[i - (i % 3)], arr[i - (i % 3) + 1]) && !banks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
   // Lantern lamps along the top of the 乐桥 cutting's outer walls, between the balustrade and the slip road.

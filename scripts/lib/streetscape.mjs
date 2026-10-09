@@ -308,6 +308,8 @@ export function buildStreetscape(buildings, ctx) {
     // Wide lanes whose pavements really carry a row of one kind (build-mini's LANE_TREES, ISSUES G9): that row.
     else if (s === 2 && r.w >= 5.5 && r.pt != null) alongLine(r.p, r.w / 2 + 0.5, 8, 0.85, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
+    // A pedestrian street with a real row of street trees (宫巷, build-mini's STREET_TREES): that row, set in from its edges.
+    else if (s === 3 && r.pt != null) alongLine(r.p, r.w / 2 - 1.2, 9, 0.9, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     if (s === 0 || s === 1) {
       // One side of the street; on a one-way carriageway the kerb side, right of travel (side 1 is left
