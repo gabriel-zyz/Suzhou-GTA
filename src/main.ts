@@ -3,7 +3,7 @@ import './style.css';
 import { ColourGrade } from './grade';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
-import { WaterReflection, addCanalStone, buildCanals } from './world/canals';
+import { WaterReflection, addCanalStone, addRiverSteps, buildCanals } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline } from './world/skyline';
 import { buildMarkings } from './world/markings';
@@ -204,6 +204,7 @@ async function main(): Promise<void> {
   walls.addSolid(fronts.colliders);
   const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
+  let riverSteps: { x: number; y: number; r: number }[] = [];
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
     shops,
     inWater: (x, y) => terrain.inWater(x, y),
@@ -222,7 +223,28 @@ async function main(): Promise<void> {
         }
         return inside;
       });
-      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y), detailAt);
+      // River steps where houses stand on the bank (ISSUES G11): houses looked up on an 8 m grid of their boxes.
+      const houseGrid = new Map<string, number[][]>();
+      for (const h of world.buildings) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < h.p.length; i += 2) { minX = Math.min(minX, h.p[i]); maxX = Math.max(maxX, h.p[i]); minY = Math.min(minY, h.p[i + 1]); maxY = Math.max(maxY, h.p[i + 1]); }
+        for (let cx = Math.floor(minX / 8); cx <= Math.floor(maxX / 8); cx++) for (let cy = Math.floor(minY / 8); cy <= Math.floor(maxY / 8); cy++) {
+          const k = `${cx},${cy}`;
+          if (!houseGrid.has(k)) houseGrid.set(k, []);
+          houseGrid.get(k)!.push(h.p);
+        }
+      }
+      const houseAt = (x: number, y: number) => (houseGrid.get(`${Math.floor(x / 8)},${Math.floor(y / 8)}`) ?? []).some((p) => {
+        let inside = false;
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+          if (p[i + 1] > y !== p[j + 1] > y && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+        }
+        return inside;
+      });
+      riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt);
+      // The bank railing opens over each flight of river steps.
+      const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
+      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y), detailAt);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);
@@ -326,7 +348,7 @@ async function main(): Promise<void> {
   traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null);
   const animals = new Animals(figures.animals, crowd, terrain, walls);
-  const boats = new Boats(world, terrain, figures);
+  const boats = new Boats(world, terrain, figures, riverSteps);
   scene.add(boats.group);
   // Past the city fog, chunks would only be drawn in the horizon colour.
   const cull = new DistanceCull();
@@ -575,7 +597,7 @@ async function main(): Promise<void> {
   });
 
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves,
+    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
     pavements, fronts, signs,
     get driver() { return driver; },
     get riding() { return riding; },

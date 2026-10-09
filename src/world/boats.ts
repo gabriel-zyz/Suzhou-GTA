@@ -97,9 +97,10 @@ export class Boats {
   private time = 0;
   private refill = 0;
 
-  constructor(world: WorldData, private readonly terrain: Terrain, private readonly figures: FigureBatch) {
+  constructor(world: WorldData, private readonly terrain: Terrain, private readonly figures: FigureBatch, steps: { x: number; y: number; r: number }[] = []) {
     this.group.name = 'boats';
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, flatShading: true, side: THREE.DoubleSide });
+    // Lambert, no highlight (art-style 定稿规则; ISSUES G11).
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
     const geometry = boatGeometry();
     // Wide enough canals, clear of the edges, carry the moving boats.
     for (const l of world.water.lines) if (l.w >= 6 && l.p.length >= 4) this.lines.push(polyline(l.p));
@@ -125,6 +126,8 @@ export class Boats {
           const x = r.ax + ux * t + r.nx * (BEAM / 2 + 0.35), y = r.ay + uy * t + r.ny * (BEAM / 2 + 0.35);
           // Room left in the canal, and nothing (a deck) overhead.
           if (!terrain.inWater(x + r.nx * 2.5, y + r.ny * 2.5) || terrain.heightAt(x, y) !== WATER_LEVEL) continue;
+          // Not over a flight of river steps (moored beside it, not on it).
+          if (steps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r + LENGTH / 2)) continue;
           const heading = Math.atan2(ux, -uy) + (rand() < 0.5 ? Math.PI : 0);
           this.e.set(0, heading, (rand() - 0.5) * 0.03);
           moored.push(new THREE.Matrix4().compose(this.p.set(x, WATER_LEVEL - DRAFT, -y), this.q.setFromEuler(this.e), this.one));

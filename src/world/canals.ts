@@ -429,9 +429,12 @@ function addTiedArches(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, 
   }
 }
 
-/** Water surface with a gentle animated ripple in its normals, mirroring the scene (see WaterReflection). */
-function waterMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: '#3a6563', roughness: 0.16, metalness: 0.08 });
+/**
+ * Water surface with a gentle animated ripple in its normals, mirroring the scene (see WaterReflection). Lambert,
+ * no highlight (art-style 定稿规则 5, the canal frame's canalWaterMat; ISSUES G11): the shine is the mirror image.
+ */
+function waterMaterial(): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ color: '#3a6563' });
   const uniforms = {
     uTime: { value: 0 },
     uReflection: { value: null as THREE.Texture | null },
@@ -758,4 +761,66 @@ export function addCanalStone(
   for (const [b, n] of before) triangles += b.triangleCount - n;
   const arched = terrain.decks.filter((d) => d.arched).length;
   console.info(`[canals] ${terrain.banks.length} bank runs, ${railCount} railing panels, ${arched} arch bridges, ${terrain.decks.length - arched} flat decks, ${triangles} triangles`);
+}
+
+/** River steps (河埠头): every this far along a bank that houses stand right on (m). */
+const STEPS_EVERY = 45;
+const STEP = { n: 5, along: 0.36, out: 1.2, landing: 1.4 };
+const BACKED = 7;
+
+/**
+ * River steps (河埠头) where houses stand right on the bank, as down 平江河 and 中张家巷河 (art-style 河道和桥's
+ * riverSteps; ISSUES G11): a flight of granite steps along the bank face from the coping to just above the water,
+ * 1.2 m out from the wall, and a slab at its foot to wash things and step into a boat from. One every
+ * STEPS_EVERY m along such banks, none under or beside a bridge. Returns the steps' footprints (centre, along-bank
+ * unit vector, outward normal) for the moored boats to keep clear of.
+ */
+export function addRiverSteps(
+  terrain: Terrain, houseAt: (x: number, y: number) => boolean, chunkAt: (x: number, y: number) => MeshBuilder,
+): { x: number; y: number; r: number }[] {
+  const placed: { x: number; y: number; r: number }[] = [];
+  // Houses back on to the bank: one within BACKED m of it on the land side. (The squeezed map leaves most of them a
+  // few metres off the water where they really stand on it, ISSUES G11; the steps still go down from that strip.)
+  const backs = (x: number, y: number, r: BankRun) => [1, 2.5, 4, 5.5, BACKED].some((d) => houseAt(x - r.nx * d, y - r.ny * d));
+  let run = STEPS_EVERY / 3, prevEnd: [number, number] | null = null;
+  terrain.banks.forEach((r, i) => {
+    const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
+    if (len < 0.05) return;
+    // A run that doesn't carry on from the last starts the count again.
+    if (!prevEnd || Math.hypot(prevEnd[0] - r.ax, prevEnd[1] - r.ay) > 0.1) run = STEPS_EVERY / 3;
+    prevEnd = [r.bx, r.by];
+    const tx = (r.bx - r.ax) / len, ty = (r.by - r.ay) / len;
+    for (let s = 0; s < len; s += 1) {
+      const x = r.ax + tx * s, y = r.ay + ty * s;
+      const backed = !r.underDeck && !r.passable && backs(x, y, r);
+      // (Counted over the backed stretches only: the lanes and gaps between the houses don't start it again.)
+      if (!backed) continue;
+      run += 1;
+      // The whole flight and its landing on this run, by houses, clear of bridges.
+      const span = STEP.n * STEP.along + STEP.landing;
+      // (The bank is kept in pieces of a couple of metres: the flight runs on straight past this one's end, and
+      // the checks below make sure the bank and the houses carry on along it.)
+      if (run < STEPS_EVERY) continue;
+      const clear = [0, span / 2, span].every((d) => {
+        const px = x + tx * d, py = y + ty * d;
+        return terrain.inWater(px + r.nx * 0.6, py + r.ny * 0.6) && !terrain.inWater(px - r.nx * 0.4, py - r.ny * 0.4) && backs(px, py, r) && !terrain.deckAt(px + r.nx * 0.6, py + r.ny * 0.6)
+          && !terrain.deckAt(px + r.nx * 0.6 + tx * 6, py + r.ny * 0.6 + ty * 6) && !terrain.deckAt(px + r.nx * 0.6 - tx * 6, py + r.ny * 0.6 - ty * 6);
+      });
+      if (!clear) continue;
+      run = 0;
+      const seed = (i * 131 + Math.round(s)) % 4093;
+      const drop = BANK_TOP - (WATER_LEVEL + 0.12);
+      for (let k = 0; k < STEP.n; k++) {
+        const a = s + (k + 0.5) * STEP.along, top = BANK_TOP - (k + 1) * (drop / STEP.n);
+        const cx = r.ax + tx * a + r.nx * (STEP.out / 2), cy = r.ay + ty * a + r.ny * (STEP.out / 2);
+        addBox(chunkAt(cx, cy), cx, cy, tx, ty, STEP.along / 2, STEP.out / 2, WATER_LEVEL - 0.3, top, TINT.coping, seed + k);
+      }
+      const a = s + STEP.n * STEP.along + STEP.landing / 2;
+      const lx = r.ax + tx * a + r.nx * 0.75, ly = r.ay + ty * a + r.ny * 0.75;
+      addBox(chunkAt(lx, ly), lx, ly, tx, ty, STEP.landing / 2, 0.75, WATER_LEVEL - 0.3, WATER_LEVEL + 0.12, TINT.coping, seed + 9);
+      placed.push({ x: r.ax + tx * (s + span / 2) + r.nx * 0.8, y: r.ay + ty * (s + span / 2) + r.ny * 0.8, r: span / 2 + 1 });
+    }
+  });
+  console.info(`[canals] ${placed.length} river steps`);
+  return placed;
 }
