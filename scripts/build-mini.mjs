@@ -3240,8 +3240,12 @@ const rockeries = [];
   };
   const pickFrom = (list, u) => list[Math.min(list.length - 1, Math.floor(u * list.length))];
   const WALLSIDE = [TREE.BAMBOO, TREE.BAMBOO, TREE.BAMBOO, TREE.SHRUB, TREE.SHRUB, TREE.OSMANTHUS];
-  const POND = [TREE.WILLOW, TREE.MAPLE, TREE.MAPLE, TREE.PINE, TREE.SHRUB, TREE.SHRUB];
-  const OPEN = [TREE.PINE, TREE.PINE, TREE.MAPLE, TREE.MAPLE, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.GINKGO, TREE.SHRUB, TREE.SHRUB, TREE.SHRUB, TREE.BAMBOO];
+  // (Maples a few only: from above the real gardens are green all over in summer, ISSUES G12.)
+  const POND = [TREE.WILLOW, TREE.WILLOW, TREE.MAPLE, TREE.PINE, TREE.OSMANTHUS, TREE.SHRUB, TREE.SHRUB];
+  const OPEN = [TREE.PINE, TREE.MAPLE, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.OSMANTHUS, TREE.SHRUB, TREE.SHRUB, TREE.SHRUB, TREE.SHRUB, TREE.BAMBOO, TREE.BAMBOO];
+  // Over them the old trees whose crowns close over the gardens (the satellite: one canopy from wall to wall but for
+  // the ponds and the halls' roofs; 香樟, 白皮松, 银杏, 榉树 and 朴树 in the gardens' own lists, ISSUES G12).
+  const CANOPY = [TREE.CAMPHOR, TREE.CAMPHOR, TREE.CAMPHOR, TREE.CAMPHOR, TREE.PINE, TREE.PINE, TREE.GINKGO];
   let gi = 0;
   for (const G of gardens) {
     gi++;
@@ -3277,9 +3281,24 @@ const rockeries = [];
       for (let k = 0; k < 12; k++) disc.push(c.x + Math.cos((k / 12) * Math.PI * 2) * (c.r + 0.6), c.y + Math.sin((k / 12) * Math.PI * 2) * (c.r + 0.6));
       taken.fill([disc]);
     }
-    // Then the planting, on a jittered lattice.
-    const STEP_G = 3.1;
+    // The big trees first, on a coarse jittered lattice, clear of the halls, water, walls and paths (their crowns
+    // reach over them); the smaller planting keeps off their trunks.
+    const STEP_C = 5.5;
     let seed = gi * 100003;
+    for (let x = minX + STEP_C / 2; x < maxX; x += STEP_C) {
+      for (let y = minY + STEP_C / 2; y < maxY; y += STEP_C) {
+        seed++;
+        if (hash01(seed) > 0.9) continue;
+        const px = x + (hash01(seed + 0.1) - 0.5) * 3.5, py = y + (hash01(seed + 0.2) - 0.5) * 3.5;
+        if (!pointInRing([px, py], ring) || distToRing(px, py, ring) < 2.0 || !clearDisc(px, py, 0.5)) continue;
+        gardenTrees.push(r1(px), r1(py), Math.round((1.4 + hash01(seed + 0.4) * 0.6) * 100) / 100, pickFrom(CANOPY, hash01(seed + 0.3)));
+        const disc = [];
+        for (let k = 0; k < 8; k++) disc.push(px + Math.cos((k / 8) * Math.PI * 2) * 1.6, py + Math.sin((k / 8) * Math.PI * 2) * 1.6);
+        taken.fill([disc]);
+      }
+    }
+    // Then the planting under them, on a finer jittered lattice.
+    const STEP_G = 3.1;
     for (let x = minX + STEP_G / 2; x < maxX; x += STEP_G) {
       for (let y = minY + STEP_G / 2; y < maxY; y += STEP_G) {
         seed++;
