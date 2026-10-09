@@ -82,6 +82,51 @@ function limb(len: number, r0: number, r1: number, seg: number, open = false): T
   return new THREE.CylinderGeometry(r0, r1, len, seg, 1, open).translate(0, -len / 2, 0);
 }
 
+/** A ring of a shaped limb: where it is (0 the joint at the top .. 1 the far joint), and its girth across, at the front and at the back (times the limb's radius). */
+type Ring = [t: number, across: number, front: number, back: number];
+
+/**
+ * A tube hanging from its top (the joint) whose girth changes down its length (muscles, a cuff, a
+ * trouser leg over the shoe): one ring of vertices per entry of `rings`; far away only the first,
+ * middle and last. Texture v runs 1 at the top to 0 at t = 1, as on a cylinder; the front (+z) is
+ * u = 0.
+ */
+function shapedLimb(len: number, r: number, rings: Ring[], d: Detail): THREE.BufferGeometry {
+  const list = d.fine ? rings : [rings[0], rings[rings.length >> 1], rings[rings.length - 1]];
+  const n = list.length;
+  const g = new THREE.CylinderGeometry(1, 1, 1, d.limb, n - 1);
+  const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), uv = g.getAttribute('uv');
+  for (let i = 0; i < pos.count; i++) {
+    const ring = list[Math.round((0.5 - pos.getY(i)) * (n - 1))];
+    const z = pos.getZ(i);
+    pos.setXYZ(i, pos.getX(i) * r * ring[1], -ring[0] * len, z * r * (z > 0 ? ring[2] : ring[3]));
+    // The sides (the caps' normals point along the tube).
+    if (Math.abs(nor.getY(i)) < 0.5) uv.setY(i, 1 - ring[0]);
+  }
+  return smoothNormals(g);
+}
+
+/** Vertex normals with the seams of a closed tube smoothed over (the caps left flat). */
+function smoothNormals(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const cap = Array.from({ length: g.getAttribute('normal').count }, (_, i) => Math.abs(g.getAttribute('normal').getY(i)) > 0.9);
+  g.computeVertexNormals();
+  const pos = g.getAttribute('position'), nor = g.getAttribute('normal');
+  const sum = new Map<string, THREE.Vector3>();
+  const key = (i: number) => `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)},${pos.getZ(i).toFixed(4)}`;
+  for (let i = 0; i < pos.count; i++) {
+    if (cap[i]) continue;
+    const k = key(i);
+    const v = sum.get(k) ?? sum.set(k, new THREE.Vector3()).get(k)!;
+    v.x += nor.getX(i); v.y += nor.getY(i); v.z += nor.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    if (cap[i]) continue;
+    const v = sum.get(key(i))!.clone().normalize();
+    nor.setXYZ(i, v.x, v.y, v.z);
+  }
+  return g;
+}
+
 const sphere = (r: number, a: number, b: number) => new THREE.SphereGeometry(r, a, b);
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 
@@ -111,6 +156,12 @@ export function torsoGeometry(kind: TorsoKind, d: Detail): THREE.BufferGeometry 
   g.scale(1, 1, depth);
   const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
   for (let i = 0; i < pos.count; i++) {
+    // A rounded box rather than an ellipse in cross-section: fuller at the four corners, as a
+    // chest and back are.
+    const a = Math.atan2(pos.getZ(i) / depth, pos.getX(i)), n = 2.6;
+    const box = (Math.abs(Math.cos(a)) ** n + Math.abs(Math.sin(a)) ** n) ** (-1 / n);
+    pos.setX(i, pos.getX(i) * box);
+    pos.setZ(i, pos.getZ(i) * box);
     const y = pos.getY(i), z = pos.getZ(i);
     // A beer belly, or a bust, pushed out at the front only.
     if (kind === 'b' && z > 0) pos.setZ(i, z + 0.04 * Math.exp(-(((y - T * 0.33) / 0.13) ** 2)) * (z / (waist * depth)));
@@ -183,31 +234,58 @@ export const neckGeometry = (d: Detail) => {
 };
 
 const A = BODY.armR, L = BODY.legR;
-export const upperArmGeometry = (d: Detail) => limb(BODY.upLen, A, A * 0.84, d.limb);
-export const forearmGeometry = (d: Detail) => limb(BODY.foLen, A * 0.84, A * 0.66, d.limb);
-export const shortSleeveGeometry = (d: Detail) => limb(BODY.upLen * 0.6, A * 1.32, A * 1.24, d.limb);
+// The limbs' girth down their length (docs/art-style.html: the shape in a few rings, the rest painted):
+// bare arms and legs have a shoulder, biceps, the forearm's muscle, a slim wrist, a calf behind the
+// shin and a slim ankle; sleeves and trouser legs hang straighter and a little fuller, the cuff over
+// the wrist and the hem over the top of the shoe.
+const UPPER: Ring[] = [[0, 1.12, 1.1, 1.1], [0.14, 1.22, 1.1, 1.1], [0.42, 1.04, 1.16, 1.08], [0.75, 0.95, 1.02, 0.98], [1, 0.88, 0.94, 0.92]];
+const UPPER_SLEEVE: Ring[] = [[0, 1.26, 1.24, 1.24], [0.2, 1.3, 1.26, 1.26], [0.6, 1.2, 1.22, 1.2], [1, 1.1, 1.14, 1.14]];
+const FORE: Ring[] = [[0, 0.94, 0.96, 0.96], [0.22, 1.0, 1.02, 1.04], [0.6, 0.8, 0.88, 0.86], [1, 0.6, 0.78, 0.78]];
+const FORE_SLEEVE: Ring[] = [[0, 1.1, 1.12, 1.12], [0.35, 1.08, 1.1, 1.1], [0.85, 0.94, 1.0, 1.0], [0.97, 0.98, 1.06, 1.06], [1.05, 0.98, 1.06, 1.06]];
+const SHORT_SLEEVE: Ring[] = [[0, 1.42, 1.42, 1.42], [0.5, 1.42, 1.44, 1.42], [1, 1.46, 1.5, 1.48]];
+const THIGH_BARE: Ring[] = [[0, 1, 1, 1], [0.25, 0.98, 1.04, 1.0], [0.65, 0.84, 0.9, 0.82], [1, 0.72, 0.76, 0.74]];
+const THIGH_TROUSERS: Ring[] = [[0, 1.04, 1.04, 1.04], [0.3, 1.0, 1.02, 1.0], [0.7, 0.86, 0.88, 0.86], [1, 0.78, 0.8, 0.8]];
+const SHIN_BARE: Ring[] = [[0, 0.74, 0.78, 0.78], [0.22, 0.78, 0.76, 1.08], [0.5, 0.64, 0.66, 0.8], [0.85, 0.46, 0.5, 0.5], [1, 0.48, 0.56, 0.52]];
+const SHIN_TROUSERS: Ring[] = [[0, 0.78, 0.8, 0.8], [0.5, 0.72, 0.72, 0.74], [0.97, 0.66, 0.7, 0.7], [1.06, 0.7, 0.76, 0.74]];
+
+export const upperArmGeometry = (d: Detail, sleeve = false) => shapedLimb(BODY.upLen, A, sleeve ? UPPER_SLEEVE : UPPER, d);
+export const forearmGeometry = (d: Detail, sleeve = false) => shapedLimb(BODY.foLen, A, sleeve ? FORE_SLEEVE : FORE, d);
+export const shortSleeveGeometry = (d: Detail) => shapedLimb(BODY.upLen * 0.6, A, SHORT_SLEEVE, d);
 export const wideSleeveGeometry = (d: Detail) => limb(BODY.foLen * 1.05, A * 1.3, A * 2.3, d.limb, true);
-export const elbowGeometry = (d: Detail) => sphere(A * 0.84, d.limb, Math.max(4, d.limb >> 1));
-export const shoulderGeometry = (d: Detail) => sphere(A * 1.02, d.limb, Math.max(4, d.limb >> 1));
-/** A mitten of a hand, a little big (the San Andreas look): palm towards the thigh, the thumb in front. */
-export function handGeometry(d: Detail): THREE.BufferGeometry {
+export const elbowGeometry = (d: Detail) => sphere(A * 0.94, d.limb, Math.max(4, d.limb >> 1));
+export const shoulderGeometry = (d: Detail) => sphere(A * 1.14, d.limb, Math.max(4, d.limb >> 1));
+/**
+ * A hand, a little big (the San Andreas look): palm towards the thigh, the thumb in front, the
+ * fingers in two blocks curled a little towards the palm. `side` 1 is the left hand (on +x, so the
+ * palm faces -x), -1 the right.
+ */
+export function handGeometry(d: Detail, side = 1): THREE.BufferGeometry {
   const L = 0.15;
-  const palm = box(0.034, L, 0.068).translate(0, -L / 2, 0);
-  if (!d.fine) return palm;
-  const g = new THREE.BoxGeometry(0.034, L, 0.068, 1, 2, 1).translate(0, -L / 2, 0);
-  const p = g.getAttribute('position');
-  for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i);
-    // Fingers taper and curl in a little.
-    if (y < -L * 0.75) { p.setX(i, p.getX(i) * 0.75); p.setZ(i, p.getZ(i) * 0.8 - 0.004); }
-    else if (y < -L * 0.25) p.setZ(i, p.getZ(i) * 0.97);
-  }
+  if (!d.fine) return box(0.034, L, 0.068).translate(0, -L / 2, 0);
+  const P = 0.078;
+  const palm = new THREE.BoxGeometry(0.036, P, 0.07, 1, 1, 1).translate(0, -P / 2, 0);
+  // The palm a little narrower at the wrist.
+  const p = palm.getAttribute('position');
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > -0.01) p.setZ(i, p.getZ(i) * 0.86);
+  const finger = (z: number, len: number, w: number) => {
+    const g = new THREE.BoxGeometry(0.026, len, w, 1, 2, 1).translate(0, -len / 2, 0);
+    const q = g.getAttribute('position');
+    // Tapered to the tips, the end joint bent further.
+    for (let i = 0; i < q.count; i++) {
+      const y = q.getY(i);
+      if (y < -len * 0.45) { q.setX(i, q.getX(i) * 0.82 - side * 0.007 * ((-y - len * 0.45) / (len * 0.55))); q.setZ(i, q.getZ(i) * 0.88); }
+    }
+    return g.rotateZ(-side * 0.32).translate(-side * 0.002, -P + 0.004, z);
+  };
+  const thumb = box(0.022, 0.062, 0.024).rotateX(-0.45).translate(-side * 0.004, -0.045, 0.036);
+  const g = merge([palm, finger(0.018, 0.07, 0.033), finger(-0.017, 0.062, 0.031), thumb]);
   g.computeVertexNormals();
-  const thumb = box(0.022, 0.062, 0.024).rotateX(-0.45).translate(0, -0.045, 0.036);
-  return merge([g, thumb]);
+  return g;
 }
-export const thighGeometry = (d: Detail, wide: boolean) => limb(THIGH, L * (wide ? 1.28 : 1), L * 0.74 * (wide ? 1.36 : 1), d.limb);
-export const shinGeometry = (d: Detail, wide: boolean) => limb(SHIN, L * 0.72 * (wide ? 1.4 : 1), L * 0.5 * (wide ? 1.7 : 1), d.limb);
+export const thighGeometry = (d: Detail, wide: boolean, bare = false) =>
+  wide ? limb(THIGH, L * 1.28, L * 0.74 * 1.36, d.limb) : shapedLimb(THIGH, L, bare ? THIGH_BARE : THIGH_TROUSERS, d);
+export const shinGeometry = (d: Detail, wide: boolean, bare = false) =>
+  wide ? limb(SHIN, L * 0.72 * 1.4, L * 0.5 * 1.7, d.limb) : shapedLimb(SHIN, L, bare ? SHIN_BARE : SHIN_TROUSERS, d);
 export const kneeGeometry = (d: Detail, wide: boolean) => sphere(L * 0.74 * (wide ? 1.38 : 1), d.limb, Math.max(4, d.limb >> 1));
 
 export type SkirtKind = 'short' | 'long' | 'pencil';
@@ -390,6 +468,15 @@ export type PropKind =
   | 'phone' | 'fan' | 'umbrella' | 'basket' | 'briefcase' | 'handbag' | 'shopping' | 'cane' | 'coffee' | 'tea' | 'tanghulu'
   | 'flowers' | 'broom' | 'parcel' | 'rod' | 'foldfan' | 'flag' | 'birdcage' | 'clutch' | 'ball' | 'beer' | 'melon'
   | 'glasses' | 'sunglasses' | 'aviators' | 'backpack' | 'tote' | 'satchel' | 'chain' | 'camera' | 'guitar' | 'takeout';
+
+/**
+ * Things carried in both arms in front (on the spine frame, propGeometry): their centre and half
+ * their height, so a clip's hands can hold them from underneath (figures.ts).
+ */
+export const CARRIED: Partial<Record<PropKind, [x: number, y: number, z: number, half: number]>> = {
+  parcel: [0, BODY.torso * 0.46, 0.205 * 0.86 * 0.58 + 0.16, 0.12],
+  melon: [0, BODY.torso * 0.28, 0.205 * 0.86 * 0.58 + 0.18, 0.138],
+};
 
 export const PROP_FRAME: Record<PropKind, Frame> = {
   phone: 'rHand', fan: 'rHand', umbrella: 'spine', basket: 'lHand', briefcase: 'rHand', handbag: 'rHand', shopping: 'rHand',

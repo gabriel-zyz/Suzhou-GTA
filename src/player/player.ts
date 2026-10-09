@@ -3,6 +3,7 @@ import type { Input } from './input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
+import { WALKING, blendMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
@@ -20,6 +21,8 @@ const MAX_STEP = 0.25;
 const STEP_DOWN = 0.35;
 /** How quickly the feet catch up with ground that rises under them (1/s): steps and ramps without a jolt. */
 const CLIMB_RATE = 25;
+/** The player stands a little less straight than people in the street (mocap.ts calmMocap). */
+const GAIT: Gait = { ...WALKING, calm: 0.3 };
 
 export class Player {
   /** Where the player is drawn (an empty transform; the figure itself goes in the shared FigureBatch). */
@@ -33,6 +36,12 @@ export class Player {
   private vy = 0;
   private grounded = true;
   private phase = 0;
+  /** By the clips: seconds standing about, seconds off the ground and how far into the jump pose. */
+  private readonly mocap = newMocapPose();
+  private readonly jump = newMocapPose();
+  private idle = 0;
+  private airTime = 0;
+  private air = 0;
   private readonly move = new THREE.Vector3();
   private readonly mapPos = { x: 0, y: 0 };
 
@@ -120,6 +129,7 @@ export class Player {
     this.object.position.set(0, seatY, seatZ);
     this.object.rotation.set(0, 0, 0);
     if (pose !== this.pose) Object.assign(this.pose, pose);
+    this.pose.mocap = undefined;
   }
 
   /** Puts the player back on foot at a map-space point, on the level of height z. */
@@ -130,12 +140,24 @@ export class Player {
   }
 
   private animate(dt: number): void {
-    this.phase += dt * (4 + this.speed * 1.6);
+    // By the clips the steps keep pace with the ground covered.
+    this.phase = mocapClip(GAIT.walk) ? stepPhase(this.phase, this.speed, dt, GAIT) : this.phase + dt * (4 + this.speed * 1.6);
     walkPose(this.pose, this.phase, Math.min(1, this.speed / 1.5), THREE.MathUtils.clamp((this.speed - 1.5) / (SPRINT_SPEED - 1.5), 0, 1));
     if (!this.grounded) {
       // Knees up in a jump.
       this.pose.kneeL = this.pose.kneeR = 0.9;
       this.pose.legL = this.pose.legR = -0.45;
+    }
+    this.idle += dt;
+    this.airTime = this.grounded ? 0 : this.airTime + dt;
+    // Into the jump pose quickly on leaving the ground, and out of it as quickly on landing.
+    this.air = THREE.MathUtils.clamp(this.air + (this.grounded ? -dt * 6 : dt * 8), 0, 1);
+    const jump = mocapClip('Jump_Loop');
+    if (gaitPose(this.mocap, this.speed, this.phase, this.idle, GAIT)) {
+      if (jump && this.air > 0) blendMocap(this.mocap, jump.sample(this.airTime, this.jump), this.air);
+      this.pose.mocap = this.mocap;
+    } else {
+      this.pose.mocap = undefined;
     }
   }
 

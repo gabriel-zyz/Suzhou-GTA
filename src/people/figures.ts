@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BODY, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH,
+  BODY, CARRIED, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH,
   elbowGeometry, forearmGeometry, hairGeometry, handGeometry, hatGeometry, headGeometry, kneeGeometry, neckGeometry, propGeometry,
   shinGeometry, shortSleeveGeometry, shoeGeometry, shoulderGeometry, skirtGeometry, soleGeometry, thighGeometry, torsoGeometry,
   upperArmGeometry, wideSleeveGeometry,
@@ -8,6 +8,7 @@ import {
 } from './body';
 import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
+import { BONE, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
 
 // People in the street-realistic style: every figure is drawn from shared
@@ -50,6 +51,21 @@ export interface Pose {
   /** Feet pointed down from flat (rad; toes on a pedal). */
   footL?: number;
   footR?: number;
+  /**
+   * Joints from a motion-captured clip (mocap.ts), in place of the angles above for the body, legs
+   * and the arms not busy with what this person holds. Not used while knocked down.
+   */
+  mocap?: MocapPose;
+  /**
+   * With a clip, where the arms come from: 'clip' even while holding something (a phone at the ear,
+   * a box carried in both arms), 'angles' always (working at a counter); by default the clip except
+   * for an arm busy with what's held.
+   */
+  arms?: 'clip' | 'angles';
+  /** With a clip, an extra forward bend of the upper body (rad), as `tilt` is without one. */
+  bend?: number;
+  /** With a clip, the right hand up at the ear (on the phone), whatever the figure's arm length. */
+  phoneAtEar?: boolean;
 }
 
 export const STANDING: Pose = { legL: 0, legR: 0, kneeL: 0.02, kneeR: 0.02, armL: 0, armR: 0, elbowL: -0.15, elbowR: -0.15, tilt: 0, bob: 0, down: 0, head: 0, hold: true, phase: 0, gait: 0, footL: 0, footR: 0 };
@@ -99,6 +115,7 @@ function twoBone(dy: number, dz: number, l1: number, l2: number, knee: boolean):
  */
 export function pedalPose(out: Pose, crank: number, scale = 1): Pose {
   Object.assign(out, RIDING);
+  out.mocap = undefined;
   out.tilt = 0.3;
   const hip = RIDE.hip / scale;
   out.bob = hip - BODY.hipY;
@@ -163,7 +180,7 @@ export function walkPose(out: Pose, phase: number, amount: number, run = 0): Pos
   out.elbowL = -0.15 - amount * (0.2 + run * 0.9 + 0.25 * Math.max(0, -s));
   out.elbowR = -0.15 - amount * (0.2 + run * 0.9 + 0.25 * Math.max(0, s));
   out.bob = Math.abs(c) * (0.03 + run * 0.03) * amount;
-  out.tilt = amount * (0.04 + run * 0.1);
+  out.tilt = amount * (0.04 + run * 0.16);
   out.down = 0;
   out.head = 0;
   out.hold = true;
@@ -213,8 +230,11 @@ interface Rig {
   hipX: number;
   skin: THREE.Color;
   upper: Paint;
+  /** In a sleeve (fuller, hanging straighter) or bare (muscles, a slim wrist). */
+  upperKey: string;
   elbow: Paint;
   fore: Paint;
+  foreKey: string;
   shortSleeve: Paint | null;
   wideSleeve: Paint | null;
   thigh: { key: string; paint: Paint } | null;
@@ -266,6 +286,8 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   if (ch.sleeve === 'short') { upper = bare; fore = bare; shortSleeve = sleeve; }
   if (ch.sleeve === 'none') { upper = bare; fore = bare; }
   if (ch.sleeve === 'wide') { fore = bare; wideSleeve = sleeve; }
+  const upperKey = upper === sleeve ? 'upperSleeve' : 'upper';
+  const foreKey = fore === sleeve ? 'foreSleeve' : 'fore';
   if (ch.forearm) fore = fabric(ch.forearm.color, ch.forearm.fabric);
   const elbow = ch.sleeve === 'long' || ch.sleeve === 'wide' ? sleeve : bare;
 
@@ -276,10 +298,10 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   let skirt: Rig['skirt'] = null, stride = 1;
   switch (ch.bottom) {
     case 'wide': thigh = { key: 'thighWide', paint: cloth }; knee = { key: 'kneeWide', paint: cloth }; shin = { key: 'shinWide', paint: cloth }; break;
-    case 'shorts': thigh = { key: 'thighWide', paint: cloth }; knee = { key: 'knee', paint: leg }; shin = { key: 'shin', paint: leg }; break;
-    case 'skirt': thigh = { key: 'thigh', paint: leg }; knee = { key: 'knee', paint: leg }; shin = { key: 'shin', paint: leg }; skirt = { key: 'skirt_short', paint: cloth }; stride = 0.9; break;
-    case 'longskirt': thigh = null; knee = { key: 'knee', paint: leg }; shin = { key: 'shin', paint: leg }; skirt = { key: 'skirt_long', paint: cloth }; stride = 0.55; break;
-    case 'pencil': thigh = null; knee = { key: 'knee', paint: leg }; shin = { key: 'shin', paint: leg }; skirt = { key: 'skirt_pencil', paint: cloth }; stride = 0.45; break;
+    case 'shorts': thigh = { key: 'thighWide', paint: cloth }; knee = { key: 'knee', paint: leg }; shin = { key: 'shinBare', paint: leg }; break;
+    case 'skirt': thigh = { key: 'thighBare', paint: leg }; knee = { key: 'knee', paint: leg }; shin = { key: 'shinBare', paint: leg }; skirt = { key: 'skirt_short', paint: cloth }; stride = 0.9; break;
+    case 'longskirt': thigh = null; knee = { key: 'knee', paint: leg }; shin = { key: 'shinBare', paint: leg }; skirt = { key: 'skirt_long', paint: cloth }; stride = 0.55; break;
+    case 'pencil': thigh = null; knee = { key: 'knee', paint: leg }; shin = { key: 'shinBare', paint: leg }; skirt = { key: 'skirt_pencil', paint: cloth }; stride = 0.45; break;
   }
 
   const kinds = new Set<PropKind>(ch.props ?? []);
@@ -296,7 +318,7 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
     shoulderX: shoulder * 0.9 * w,
     hipX: hip * 0.52 * w,
     skin: color(ch.skin),
-    upper, elbow, fore, shortSleeve, wideSleeve, thigh, knee, shin, skirt, stride,
+    upper, upperKey, elbow, fore, foreKey, shortSleeve, wideSleeve, thigh, knee, shin, skirt, stride,
     shoe: `shoe_${ch.shoe}`,
     shoeColor: color(ch.shoeColor),
     sole: ch.shoe === 'sneaker' || ch.shoe === 'cloth' ? `sole_${ch.shoe}` : null,
@@ -324,8 +346,8 @@ interface Part {
 }
 
 // Glasses would only blot the face with shadow-map speckle.
-const NO_SHADOW = ['hand', 'shoulder', 'elbow', 'knee', 'kneeWide', 'sole_sneaker', 'sole_cloth', 'prop_sunglasses', 'prop_aviators', ...NEAR_ONLY.map((k) => `prop_${k}`)];
-const FAR_SHADOW = ['torso_m', 'torso_f', 'torso_b', 'head', 'thigh', 'thighWide', 'shin', 'shinWide', 'skirt_short', 'skirt_long', 'skirt_pencil'];
+const NO_SHADOW = ['handL', 'handR', 'shoulder', 'elbow', 'knee', 'kneeWide', 'sole_sneaker', 'sole_cloth', 'prop_sunglasses', 'prop_aviators', ...NEAR_ONLY.map((k) => `prop_${k}`)];
+const FAR_SHADOW = ['torso_m', 'torso_f', 'torso_b', 'head', 'thigh', 'thighBare', 'thighWide', 'shin', 'shinBare', 'shinWide', 'skirt_short', 'skirt_long', 'skirt_pencil'];
 const SHOES: ShoeKind[] = ['sneaker', 'leather', 'cloth', 'heel', 'sandal', 'boot'];
 const PROPS = Object.keys(PROP_FRAME) as PropKind[];
 
@@ -338,18 +360,23 @@ function partList(): [string, MaterialKey, number, (d: Detail) => THREE.BufferGe
     ['torso_b', 'torso', 1, (d) => torsoGeometry('b', d)],
     ['head', 'face', 1, headGeometry],
     ['neck', 'plain', 1, neckGeometry],
-    ['upper', 'fabric', 2, upperArmGeometry],
-    ['fore', 'fabric', 2, forearmGeometry],
+    ['upper', 'fabric', 2, (d) => upperArmGeometry(d)],
+    ['upperSleeve', 'fabric', 2, (d) => upperArmGeometry(d, true)],
+    ['fore', 'fabric', 2, (d) => forearmGeometry(d)],
+    ['foreSleeve', 'fabric', 2, (d) => forearmGeometry(d, true)],
     ['sleeveShort', 'fabric', 2, shortSleeveGeometry],
     ['sleeveWide', 'fabric2', 2, wideSleeveGeometry],
     ['shoulder', 'fabric', 2, (d) => (d.fine ? shoulderGeometry(d) : null)],
     ['elbow', 'fabric', 2, (d) => (d.fine ? elbowGeometry(d) : null)],
-    ['hand', 'plain', 2, handGeometry],
+    ['handL', 'plain', 1, (d) => handGeometry(d, 1)],
+    ['handR', 'plain', 1, (d) => handGeometry(d, -1)],
     ['thigh', 'fabric', 2, (d) => thighGeometry(d, false)],
+    ['thighBare', 'fabric', 2, (d) => thighGeometry(d, false, true)],
     ['thighWide', 'fabric', 2, (d) => thighGeometry(d, true)],
     ['knee', 'fabric', 2, (d) => (d.fine ? kneeGeometry(d, false) : null)],
     ['kneeWide', 'fabric', 2, (d) => (d.fine ? kneeGeometry(d, true) : null)],
     ['shin', 'fabric', 2, (d) => shinGeometry(d, false)],
+    ['shinBare', 'fabric', 2, (d) => shinGeometry(d, false, true)],
     ['shinWide', 'fabric', 2, (d) => shinGeometry(d, true)],
     ['skirt_short', 'fabric2', 1, (d) => skirtGeometry('short', d)],
     ['skirt_long', 'fabric2', 1, (d) => skirtGeometry('long', d)],
@@ -421,6 +448,31 @@ class PartSet {
   }
 }
 
+/** What's held at the side, the arm swinging as it walks: a clip moves these arms too. */
+const SWINGING: Hold[] = ['briefcase', 'handbag', 'shopping', 'takeout', 'beer', 'basket', 'flowers', 'birdcage'];
+const ONE = new THREE.Vector3(1, 1, 1);
+/** Where the right wrist goes for a phone at the ear, in the head's frame. */
+const EAR = new THREE.Vector3(-0.13, -0.11, 0.03);
+
+/** How far above the ground the soft shadow under a figure lies (m). */
+const BLOB_LIFT = 0.02;
+
+/** A soft dark spot, darkest in the middle (for the shadow under each figure). */
+function blobTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0,0,0,0.42)');
+  grad.addColorStop(0.45, 'rgba(0,0,0,0.3)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // ---------- the batch ----------
 
 export class FigureBatch {
@@ -449,11 +501,17 @@ export class FigureBatch {
   private readonly leg = new THREE.Matrix4();
   private readonly knee = new THREE.Matrix4();
   private readonly ankle = new THREE.Matrix4();
+  /** A figure's joints about its feet, when they come from a clip. */
+  private readonly mc = { hips: new THREE.Matrix4(), chest: new THREE.Matrix4(), arm: new THREE.Matrix4(), elbow: new THREE.Matrix4(), leg: new THREE.Matrix4(), knee: new THREE.Matrix4() };
+  private readonly mv = new THREE.Vector3();
   private readonly m = new THREE.Matrix4();
   private readonly t = new THREE.Matrix4();
   private readonly r = new THREE.Matrix4();
   private readonly wide = new THREE.Matrix4();
   private readonly dog = new THREE.Matrix4();
+  private readonly blob: THREE.InstancedMesh;
+  private readonly blobM = new THREE.Matrix4();
+  private blobCount = 0;
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
   private readonly quat = new THREE.Quaternion();
@@ -484,6 +542,16 @@ export class FigureBatch {
     const heroAtlases = paintAtlases([HERO], 4);
     this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2);
     this.heroRig = rig(HERO, heroAtlases, 0);
+    this.blob = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#000000', map: blobTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      capacity,
+    );
+    this.blob.name = 'figure-blob';
+    this.blob.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.blob.frustumCulled = false;
+    this.blob.count = 0;
+    this.group.add(this.blob);
   }
 
   /** Starts a frame: `eye` (the camera) decides who gets the detailed parts. */
@@ -491,14 +559,18 @@ export class FigureBatch {
     if (eye) this.eye.copy(eye);
     this.time = time;
     this.count = 0;
+    this.blobCount = 0;
     this.near.begin();
     this.far.begin();
     this.heroNear.begin();
     this.animals.begin();
   }
 
-  /** Adds a figure standing on `feet` (a transform at ground level, facing +z). */
-  add(feet: THREE.Matrix4, look: Look, pose: Pose): void {
+  /**
+   * Adds a figure standing on `feet` (a transform at ground level, facing +z). `ground`: the height
+   * of the ground under it when the feet may be off it (the player jumping), for the soft shadow.
+   */
+  add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number): void {
     if (this.count >= this.capacity) return;
     this.count++;
     const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
@@ -517,7 +589,8 @@ export class FigureBatch {
     }
     // Arms: how far out from the body (outward positive) and turned in about their length.
     let outL = 0, outR = 0, twistL = 0, twistR = 0;
-    if (holding && rg.hold) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
+    const armL0 = q.armL, armR0 = q.armR, elbowL0 = q.elbowL, elbowR0 = q.elbowR;
+    if (holding && rg.hold && !(pose.mocap && pose.arms === 'clip')) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
     // Whole-body sway (a drunk), and a twist and lean of the upper body (a drunk, or dancing on a scooter).
     let roll = 0, yaw = 0, lean = 0, turn = 0;
     const seed = look.scale * 977;
@@ -543,9 +616,46 @@ export class FigureBatch {
       lean = 0.12 * Math.sin(t * 5);
       q.head = 0.18 * Math.sin(t * 10);
     }
+    // On their feet (not sitting, riding or knocked down): walking, the hips turn with the legs and
+    // the shoulders against them, the weight goes over the foot on the ground and the head keeps
+    // looking ahead; standing, they breathe, shift their weight from foot to foot and glance about.
+    // Turns are about the vertical, in the body's frame: hips, chest and head each relative to the feet.
+    let hipYaw = 0, chestYaw = 0, headYaw = 0, sway = 0, breath = 0;
+    if (q.down === 0 && Math.abs(q.legL + q.legR) < 0.3) {
+      const g = THREE.MathUtils.clamp(pose.gait ?? 0, 0, 1), sn = Math.sin(pose.phase), cs = Math.cos(pose.phase);
+      hipYaw = -0.13 * g * sn;
+      chestYaw = 0.09 * g * sn;
+      // Over the right foot as the left swings through (its knee bent at phase 0), and back.
+      sway = -0.02 * g * cs;
+      const idle = 1 - THREE.MathUtils.smoothstep(g, 0, 0.15);
+      if (idle > 0) {
+        const k = look.type * 12.9898 + seed, tm = this.time;
+        breath = idle * 0.004 * Math.sin(tm * 1.6 + k);
+        const shift = Math.sin(tm * 0.31 + k);
+        const onto = THREE.MathUtils.smoothstep(Math.abs(shift), 0.3, 0.9) * Math.sign(shift);
+        sway += idle * 0.025 * onto;
+        // The other knee eases.
+        if (onto > 0) q.kneeR += idle * 0.1 * onto; else q.kneeL -= idle * 0.1 * onto;
+        const glance = Math.sin(tm * 0.23 + k * 1.7) * Math.sin(tm * 0.57 + k);
+        headYaw = idle * 0.55 * THREE.MathUtils.smoothstep(Math.abs(glance), 0.3, 0.6) * Math.sign(glance);
+        chestYaw += headYaw * 0.2;
+      }
+    }
+
     const { base, hips, spine, head, arm, elbow, wrist, leg, knee, ankle, m, t, r } = this;
     const s = look.scale * rg.ch.scale, w = rg.w;
     const widen = this.wide.makeScale(w, 1, w);
+
+    // A soft shadow on the ground under the feet (stretched out under someone knocked flat), smaller
+    // the higher they are off it.
+    const blob = this.blobM.copy(feet);
+    let lift = 1;
+    if (ground !== undefined) {
+      lift = THREE.MathUtils.clamp(1 - (blob.elements[13] - ground) / 1.5, 0.35, 1);
+      blob.elements[13] = Math.min(blob.elements[13], ground);
+    }
+    blob.multiply(t.makeTranslation(0, BLOB_LIFT, -0.85 * q.down * s)).multiply(r.makeScale(0.62 * w * s * lift, 1, (0.5 + 1.1 * q.down) * s * lift));
+    if (this.blobCount < this.capacity) this.blob.setMatrixAt(this.blobCount++, blob);
 
     base.copy(feet);
     // Walking backwards for exercise: facing the other way.
@@ -557,37 +667,82 @@ export class FigureBatch {
       // Tip over backwards about the heels.
       base.multiply(t.makeTranslation(0, 0.14 * q.down, -0.1 * q.down)).multiply(r.makeRotationX(-q.down * Math.PI * 0.5));
     }
-    hips.copy(base).multiply(t.makeTranslation(0, BODY.hipY + q.bob, 0));
-    spine.copy(hips).multiply(r.makeRotationX(q.tilt));
-    if (lean) spine.multiply(r.makeRotationZ(lean));
-    if (turn) spine.multiply(r.makeRotationY(turn));
+    // From a clip: each joint is placed at the end of its parent with the figure's own lengths, and
+    // takes the clip's turn (mocap.ts); the frames are first made about the feet (`mc`), then put
+    // on the base. The arms busy holding something keep their poses from holdPose.
+    const mp = q.down === 0 ? pose.mocap : undefined;
+    const mc = this.mc, v = this.mv;
+    const held = (arm: number, arm0: number, el: number, el0: number, out: number, twist: number) =>
+      holding && rg.hold !== null && !SWINGING.includes(rg.hold) && (arm !== arm0 || el !== el0 || out !== 0 || twist !== 0);
+    const angles = !mp || pose.arms === 'angles', clipArms = pose.arms === 'clip';
+    const busyL = angles || (!clipArms && (held(q.armL, armL0, q.elbowL, elbowL0, outL, twistL) || rg.ch.gait === 'drunk'));
+    const busyR = angles || (!clipArms && held(q.armR, armR0, q.elbowR, elbowR0, outR, twistR));
+    if (mp) {
+      v.set(mp.hip.x, BODY.hipY + mp.hip.y, mp.hip.z);
+      mc.hips.compose(v, mp.q[BONE.hips], ONE);
+      mc.chest.compose(v, mp.q[BONE.chest], ONE);
+      // Bending, swaying and twisting at the waist carry the shoulders and head along.
+      if (pose.bend) mc.chest.multiply(r.makeRotationX(pose.bend));
+      if (lean) mc.chest.multiply(r.makeRotationZ(lean));
+      if (turn) mc.chest.multiply(r.makeRotationY(turn));
+      hips.copy(base).multiply(mc.hips);
+      spine.copy(base).multiply(mc.chest);
+    } else {
+      hips.copy(base).multiply(t.makeTranslation(sway, BODY.hipY + q.bob, 0));
+      if (hipYaw) hips.multiply(r.makeRotationY(hipYaw));
+      spine.copy(hips);
+      if (chestYaw !== hipYaw) spine.multiply(r.makeRotationY(chestYaw - hipYaw));
+      spine.multiply(r.makeRotationX(q.tilt));
+      if (lean) spine.multiply(r.makeRotationZ(lean));
+      if (turn) spine.multiply(r.makeRotationY(turn));
+      if (breath) spine.multiply(t.makeTranslation(0, breath, 0));
+    }
     set.put(rg.torso, m.copy(spine).multiply(widen), WHITE, rg.torsoTile);
     set.put('neck', m.copy(spine).multiply(widen), rg.skin);
-    head.copy(spine).multiply(t.makeTranslation(0, rg.headY, 0.008)).multiply(r.makeRotationX(q.head)).multiply(t.makeScale(rg.headK, rg.headK, rg.headK));
+    if (mp) {
+      v.set(0, rg.headY, 0.008).applyMatrix4(mc.chest);
+      head.copy(base).multiply(t.compose(v, mp.q[BONE.head], ONE));
+    } else {
+      head.copy(spine).multiply(t.makeTranslation(0, rg.headY, 0.008));
+      if (headYaw !== chestYaw) head.multiply(r.makeRotationY(headYaw - chestYaw));
+    }
+    head.multiply(r.makeRotationX(q.head)).multiply(t.makeScale(rg.headK, rg.headK, rg.headK));
     set.put('head', head, WHITE, rg.faceTile);
     if (rg.hair) set.put(rg.hair, head, rg.hairColor);
     if (rg.hat) set.put(rg.hat, head, rg.hatColor);
 
     for (const side of [1, -1]) {
       const left = side > 0;
-      arm.copy(spine)
-        .multiply(t.makeTranslation(side * rg.shoulderX, SHOULDER_Y, 0))
-        .multiply(r.makeRotationZ(side * (0.07 + (left ? outL : outR))))
-        .multiply(t.makeRotationX(left ? q.armL : q.armR));
-      const twist = left ? twistL : twistR;
-      if (twist) arm.multiply(r.makeRotationY(twist));
+      if (mp && !(left ? busyL : busyR)) {
+        v.set(side * rg.shoulderX, SHOULDER_Y, 0).applyMatrix4(mc.chest);
+        if (!left && pose.phoneAtEar) this.toEar(mp, rg, v);
+        mc.arm.compose(v, mp.q[left ? BONE.upperL : BONE.upperR], ONE);
+        arm.copy(base).multiply(mc.arm);
+        v.set(0, -BODY.upLen, 0).applyMatrix4(mc.arm);
+        mc.elbow.compose(v, mp.q[left ? BONE.foreL : BONE.foreR], ONE);
+        elbow.copy(base).multiply(mc.elbow);
+        v.set(0, -BODY.foLen, 0).applyMatrix4(mc.elbow);
+        wrist.copy(base).multiply(t.compose(v, mp.q[left ? BONE.handL : BONE.handR], ONE));
+      } else {
+        arm.copy(spine)
+          .multiply(t.makeTranslation(side * rg.shoulderX, SHOULDER_Y, 0))
+          .multiply(r.makeRotationZ(side * (0.07 + (left ? outL : outR))))
+          .multiply(t.makeRotationX(left ? q.armL : q.armR));
+        const twist = left ? twistL : twistR;
+        if (twist) arm.multiply(r.makeRotationY(twist));
+        elbow.copy(arm).multiply(t.makeTranslation(0, -BODY.upLen, 0)).multiply(r.makeRotationX(left ? q.elbowL : q.elbowR));
+        wrist.copy(elbow).multiply(t.makeTranslation(0, -BODY.foLen, 0));
+      }
       m.copy(arm).multiply(widen);
-      set.put('upper', m, rg.upper.color, rg.upper.tile);
+      set.put(rg.upperKey, m, rg.upper.color, rg.upper.tile);
       if (rg.shortSleeve) set.put('sleeveShort', m, rg.shortSleeve.color, rg.shortSleeve.tile);
       const top = rg.shortSleeve ?? rg.upper;
       if (set.fine) set.put('shoulder', m, top.color, top.tile);
-      elbow.copy(arm).multiply(t.makeTranslation(0, -BODY.upLen, 0)).multiply(r.makeRotationX(left ? q.elbowL : q.elbowR));
       m.copy(elbow).multiply(widen);
       if (set.fine) set.put('elbow', m, rg.elbow.color, rg.elbow.tile);
-      set.put('fore', m, rg.fore.color, rg.fore.tile);
+      set.put(rg.foreKey, m, rg.fore.color, rg.fore.tile);
       if (rg.wideSleeve) set.put('sleeveWide', m, rg.wideSleeve.color, rg.wideSleeve.tile);
-      wrist.copy(elbow).multiply(t.makeTranslation(0, -BODY.foLen, 0));
-      set.put('hand', m.copy(wrist).multiply(widen), rg.skin);
+      set.put(left ? 'handL' : 'handR', m.copy(wrist).multiply(widen), rg.skin);
       (left ? this.lHand : this.rHand).copy(wrist);
     }
 
@@ -595,13 +750,27 @@ export class FigureBatch {
     for (const side of [1, -1]) {
       const left = side > 0;
       const kneeAngle = left ? q.kneeL : q.kneeR, legAngle = left ? q.legL : q.legR;
-      leg.copy(hips).multiply(t.makeTranslation(side * rg.hipX, 0, 0)).multiply(r.makeRotationX(legAngle));
+      if (mp) {
+        v.set(side * rg.hipX, 0, 0).applyMatrix4(mc.hips);
+        mc.leg.compose(v, mp.q[left ? BONE.thighL : BONE.thighR], ONE);
+        leg.copy(base).multiply(mc.leg);
+        v.set(0, -THIGH, 0).applyMatrix4(mc.leg);
+        mc.knee.compose(v, mp.q[left ? BONE.shinL : BONE.shinR], ONE);
+        knee.copy(base).multiply(mc.knee);
+        v.set(0, -SHIN, 0).applyMatrix4(mc.knee);
+        ankle.copy(base).multiply(t.compose(v, mp.q[left ? BONE.footL : BONE.footR], ONE));
+      } else {
+        leg.copy(hips).multiply(t.makeTranslation(side * rg.hipX, 0, 0));
+        if (hipYaw) leg.multiply(r.makeRotationY(-hipYaw));
+        if (sway) leg.multiply(r.makeRotationZ(-sway / (THIGH + SHIN)));
+        leg.multiply(r.makeRotationX(legAngle));
+        knee.copy(leg).multiply(t.makeTranslation(0, -THIGH, 0)).multiply(r.makeRotationX(kneeAngle));
+        ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat + ((left ? q.footL : q.footR) ?? 0)));
+      }
       if (rg.thigh) set.put(rg.thigh.key, m.copy(leg).multiply(widen), rg.thigh.paint.color, rg.thigh.paint.tile);
-      knee.copy(leg).multiply(t.makeTranslation(0, -THIGH, 0)).multiply(r.makeRotationX(kneeAngle));
       m.copy(knee).multiply(widen);
       if (set.fine) set.put(rg.knee.key, m, rg.knee.paint.color, rg.knee.paint.tile);
       set.put(rg.shin.key, m, rg.shin.paint.color, rg.shin.paint.tile);
-      ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat + ((left ? q.footL : q.footR) ?? 0)));
       set.put(rg.shoe, ankle, rg.shoeColor);
       if (rg.sole && set.fine) set.put(rg.sole, ankle, SOLE);
     }
@@ -618,7 +787,21 @@ export class FigureBatch {
           // A broom swept from side to side.
           frame = m.copy(hips).multiply(r.makeRotationY(Math.sin(this.time * 2.4) * 0.35));
           break;
-        default: frame = spine;
+        default: {
+          frame = spine;
+          // Carried in both arms: sat on the hands where the clip has them.
+          const c = CARRIED[p.kind];
+          if (c && mp && !busyL && !busyR) {
+            this.a.set(c[0], c[1], c[2]).applyMatrix4(spine);
+            this.b.set(0, -HAND_GRIP, 0).applyMatrix4(this.lHand);
+            this.b.add(this.mv.set(0, -HAND_GRIP, 0).applyMatrix4(this.rHand)).multiplyScalar(0.5);
+            this.b.y += (c[3] + 0.03) * s;
+            frame = m.copy(spine);
+            frame.elements[12] += this.b.x - this.a.x;
+            frame.elements[13] += this.b.y - this.a.y;
+            frame.elements[14] += this.b.z - this.a.z;
+          }
+        }
       }
       set.put(p.key, frame, p.color);
     }
@@ -638,6 +821,23 @@ export class FigureBatch {
         set.put('leash', m, rg.ch.dog === 'shiba' ? LEASH_RED : LEASH_BLUE);
       }
     }
+  }
+
+  /**
+   * Swings the right arm of a clip pose about the shoulder (at `shoulder`, about the feet) so the
+   * wrist comes up beside the ear, the phone in the hand reaching it: the figures' upper arms are
+   * longer than the clips', which leaves the hand short of the head.
+   */
+  private toEar(mp: MocapPose, rg: Rig, shoulder: THREE.Vector3): void {
+    const mc = this.mc, v = this.a, w = this.b;
+    // Where the wrist is: down the upper arm, then down the forearm.
+    v.set(0, -BODY.upLen, 0).applyQuaternion(mp.q[BONE.upperR]).add(shoulder);
+    v.add(w.set(0, -BODY.foLen, 0).applyQuaternion(mp.q[BONE.foreR]));
+    // Where it should be: beside the right ear (the head's -x side), a little below and forward.
+    mc.leg.compose(w.set(0, rg.headY, 0.008).applyMatrix4(mc.chest), mp.q[BONE.head], ONE);
+    w.copy(EAR).applyMatrix4(mc.leg);
+    const swing = this.quat.setFromUnitVectors(v.sub(shoulder).normalize(), w.sub(shoulder).normalize());
+    for (const b of [BONE.upperR, BONE.foreR, BONE.handR]) mp.q[b].premultiply(swing);
   }
 
   /** Arm angles for what the hands are doing; returns [outL, outR, twistL, twistR]. */
@@ -679,6 +879,9 @@ export class FigureBatch {
   }
 
   end(): void {
+    this.blob.count = this.blobCount;
+    this.blob.visible = this.blobCount > 0;
+    this.blob.instanceMatrix.needsUpdate = true;
     this.near.end();
     this.far.end();
     this.heroNear.end();

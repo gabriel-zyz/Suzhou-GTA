@@ -7,6 +7,7 @@ import { buildInfill, type ShopFronts } from './shopfronts';
 import { BODY } from '../people/body';
 import { CHARACTERS } from '../people/characters';
 import { STANDING, walkPose, type FigureBatch, type Pose } from '../people/figures';
+import { ARMS_FOLDED, WALKING, gaitPose, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 
 // Draws the shops' insides. Every opening is closed far off by a flat
 // glimpse of a lit room (a "plug"), and shut shops by their shutter. Nearer
@@ -27,6 +28,8 @@ const FURN_DROP = 90;
 /** People are drawn in shops this close to the camera. */
 const PEOPLE_RANGE = 34;
 const MAX_PEOPLE = 120;
+/** How fast people walk about a shop, and run on a treadmill (m/s). */
+const WALK = 0.8, TREADMILL = 2.8;
 /** Plugs give way to the rooms nearer than this (rooms load before then). */
 const PLUG_NEAR = 138;
 /** Milliseconds of building per frame. */
@@ -118,6 +121,8 @@ export class Interiors {
   private timer = 0;
   private inside: Shop | null = null;
   private readonly pose: Pose = { ...STANDING };
+  /** Everyone's pose from the clips in turn (FigureBatch.add takes it straight away). */
+  private readonly mocap = newMocapPose();
   private readonly m = new THREE.Matrix4();
   private readonly dir = new THREE.Vector3();
   private readonly candidates: { d: number; f: Fitted }[] = [];
@@ -287,7 +292,19 @@ export class Interiors {
   /** Sets this.pose and this.m for someone in a shop at this moment. */
   private posePerson(o: Occupant, s: Shop, time: number): void {
     const p = Object.assign(this.pose, STANDING);
+    p.mocap = p.arms = p.bend = undefined;
     const T = time + o.phase;
+    // On their feet by the clips: shifting their weight, breathing, looking about. `atWork`: the
+    // arms keep the angles set below (at the counter, the stove, the board); `bend` over the work.
+    const stand = (gait: Gait, atWork: boolean, bend = 0): void => {
+      if (!gaitPose(this.mocap, 0, 0, T, gait)) return;
+      p.mocap = this.mocap;
+      if (atWork) p.arms = 'angles';
+      p.bend = bend;
+    };
+    const move = (speed: number): void => {
+      if (gaitPose(this.mocap, speed, stepPhase(0, speed, T), T)) p.mocap = this.mocap;
+    };
     const sin = (f: number) => Math.sin(T * f);
     const pulse = (f: number, k = 2) => Math.max(0, Math.sin(T * f)) ** k;
     let x = o.x, z = o.z, rot = o.rot, y = 0;
@@ -303,27 +320,33 @@ export class Interiors {
       case 'stand':
         p.armL = p.armR = 0.03 + 0.03 * sin(1.1);
         rot += 0.2 * Math.sin(T * 0.3);
+        // Some stand with their arms folded.
+        stand((o.phase * 7.13) % 1 < 0.3 ? ARMS_FOLDED : WALKING, false);
         break;
       case 'counter':
         p.armL = p.armR = -0.5; p.elbowL = p.elbowR = -0.75; p.tilt = 0.06;
         p.head = 0.1 + 0.15 * pulse(0.5);
         rot += 0.15 * Math.sin(T * 0.4);
+        stand(WALKING, true, p.tilt);
         break;
       case 'browse': {
         const reach = pulse(0.8, 4);
         p.head = 0.2 + 0.1 * sin(0.6);
         p.armR = -0.3 - 0.9 * reach; p.elbowR = -0.5;
         rot += 0.35 * Math.sin(T * 0.25);
+        stand(WALKING, true);
         break;
       }
       case 'cook':
         p.armL = -0.8; p.elbowL = -0.7;
         p.armR = -0.85 + 0.3 * sin(7); p.elbowR = -0.6 + 0.2 * sin(7);
         p.tilt = 0.12; p.head = 0.3; p.bob = 0.01 * sin(14);
+        stand(WALKING, true, p.tilt);
         break;
       case 'cut':
         p.armR = -1.45 + 0.08 * sin(9); p.elbowR = -1.3;
         p.armL = -1.0; p.elbowL = -1.2; p.tilt = 0.1; p.head = 0.25;
+        stand(WALKING, true, p.tilt);
         break;
       case 'knead':
         // Bent over the couch, working on someone's back.
@@ -337,10 +360,11 @@ export class Interiors {
         // Turns to write on the board now and then.
         if (Math.sin(T * 0.45) > 0.3) { rot += Math.PI; p.armR = -1.9; p.elbowR = -0.3 + 0.1 * sin(6); }
         else { p.armR = -0.6 + 0.3 * sin(1.3); p.elbowR = -0.8; }
+        stand(WALKING, true);
         break;
       case 'walk': {
         const [bx, bz] = o.to ?? [o.x, o.z];
-        const len = Math.hypot(bx - o.x, bz - o.z), go = len / 0.8, wait = 2.5, cycle = 2 * (go + wait);
+        const len = Math.hypot(bx - o.x, bz - o.z), go = len / WALK, wait = 2.5, cycle = 2 * (go + wait);
         const tau = ((T % cycle) + cycle) % cycle;
         let f: number, moving = false, back = false;
         if (tau < wait) f = 0;
@@ -350,29 +374,36 @@ export class Interiors {
         x = o.x + (bx - o.x) * f;
         z = o.z + (bz - o.z) * f;
         rot = Math.atan2(bx - o.x, bz - o.z) + (back ? Math.PI : 0);
-        if (moving) { walkPose(p, T * 5.2, 1, 0); p.hold = false; }
+        if (moving) { walkPose(p, T * 5.2, 1, 0); p.hold = false; move(WALK); }
+        else stand(WALKING, false);
         break;
       }
       case 'run':
+        // On a treadmill.
         walkPose(p, T * 9.5, 1, 1);
         p.hold = false;
         y = o.seat;
+        move(TREADMILL);
         break;
       case 'lift': {
         const c = 0.5 + 0.5 * Math.sin(T * 2.2);
         p.armL = p.armR = 0.1; p.elbowL = p.elbowR = -0.25 - 1.7 * c;
+        stand(WALKING, true);
         break;
       }
       case 'pose':
         if (Math.sin(T * 0.8) > 0) { p.armR = -2.3; p.elbowR = -1.4; }
         else { p.armL = p.armR = -2.8; p.elbowL = p.elbowR = -1.2; }
+        stand(WALKING, true);
         break;
       case 'photo':
         p.armL = p.armR = -1.25; p.elbowL = p.elbowR = -1.65; p.tilt = 0.1;
+        stand(WALKING, true, p.tilt);
         break;
       case 'watch':
         p.head = -0.3; p.armL = p.armR = 0.12;
         rot += 0.1 * Math.sin(T * 0.3);
+        stand(WALKING, false);
         break;
       case 'lie':
         p.down = 1; p.armL = p.armR = 0.05; p.elbowL = p.elbowR = -0.1; p.legL = p.legR = 0; p.kneeL = p.kneeR = 0.05;

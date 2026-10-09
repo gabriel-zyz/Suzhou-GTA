@@ -12,6 +12,8 @@ import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
+import { BODY } from './body';
+import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from './mocap';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -67,6 +69,14 @@ interface Ped {
   stuck: number;
   lastGap: number;
   pose: Pose;
+  /** How they get about by the motion-captured clips (mocap.ts), and their pose from them. */
+  gait: Gait;
+  mocap: MocapPose;
+  /** Speed eased for the steps (m/s), and seconds into their standing clip. */
+  gaitSpeed: number;
+  idle: number;
+  /** Seconds into getting up off the ground by the clip (-1: not lying there by it). */
+  rise: number;
   /**
    * Points to walk to before carrying on along the leg: round a street
    * corner, or to the end of a zebra crossing, waiting there for the lights.
@@ -87,6 +97,24 @@ interface Waypoint {
 }
 
 const tmp = [0, 0, 0, 0];
+
+/** Getting up off the ground (UAL2), lying on the back to start with. */
+const GET_UP = 'LayToIdle';
+/** Walking turns into running about here (m/s; mocap.ts): someone carrying something lets go with one arm. */
+const CARRY_RUN = 2;
+
+/**
+ * How someone gets about by the clips, from the kind of person and a number 0..1: carrying a box or
+ * a melon, some phone holders talking on it rather than reading it, some standing with their arms
+ * folded (more of the old).
+ */
+function gaitFor(look: Look, u: number): Gait {
+  const ch = CHARACTERS[look.type];
+  if (ch?.hold === 'parcel' || ch?.hold === 'melon') return CARRYING;
+  if (ch?.hold === 'phone') return u < 0.4 ? ON_PHONE : WALKING;
+  if (!ch?.hold && u < (ch?.age === 'old' ? 0.45 : 0.2)) return ARMS_FOLDED;
+  return WALKING;
+}
 
 export class Crowd {
   readonly peds: Ped[] = [];
@@ -544,7 +572,11 @@ export class Crowd {
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : 1.1 + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
       pose: { ...STANDING }, route: [], waited: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1,
     };
+    // From the phase already drawn at random, so the town's other random draws stay as they were.
+    p.gait = gaitFor(look, (p.phase * 7.13) % 1);
+    p.idle = p.phase * 3;
     this.graph.point(leg, p.t, offset, tmp);
     p.heading = Math.atan2(tmp[0] - x, -(tmp[1] - y));
     this.peds.push(p);
@@ -698,8 +730,26 @@ export class Crowd {
       p.vy *= slow;
       p.timer -= dt;
       p.down = Math.min(1, p.down + dt * 5);
-      if (p.timer <= 0) {
+      const getUp = mocapClip(GET_UP);
+      if (getUp && p.down >= 1 && p.rise < 0) {
+        // Flat on the ground: from here they lie, and get up, by the clip. It lies with the hips
+        // nearer the feet than the tipped-over figure does, so the feet move back to leave the body
+        // where it fell.
+        p.rise = 0;
+        const s = p.look.scale * (CHARACTERS[p.look.type]?.scale ?? 1);
+        const back = s * (0.1 + BODY.hipY + getUp.sample(0, p.mocap).hip.z);
+        mx -= Math.sin(p.heading) * back;
+        my += Math.cos(p.heading) * back;
+      }
+      if (p.timer <= 0 && getUp && p.rise >= 0 && p.rise < getUp.duration) {
+        p.rise += dt;
+      } else if (p.timer <= 0) {
         p.state = State.Walk;
+        if (p.rise >= 0) {
+          // Already up.
+          p.rise = -1;
+          p.down = 0;
+        }
         this.flee(p, player.x, player.y, 8);
       }
       speed = 0;
@@ -839,8 +889,10 @@ export class Crowd {
     } else {
       p.speed = 0;
     }
-    // Walk cycle, or tumbling over.
-    p.phase += dt * (3 + p.speed * 2.2);
+    // Walk cycle, or tumbling over. By the clips the steps keep pace with the ground covered.
+    p.gaitSpeed += (p.speed - p.gaitSpeed) * Math.min(1, dt * 6);
+    p.idle += dt;
+    p.phase = mocapClip(p.gait.walk) ? stepPhase(p.phase, p.gaitSpeed, dt, p.gait) : p.phase + dt * (3 + p.speed * 2.2);
     walkPose(p.pose, p.phase, Math.min(1, p.speed / 1.2), Math.min(1, Math.max(0, (p.speed - 1.8) / 2)));
     p.pose.down = p.down;
     if (p.down > 0) {
@@ -848,6 +900,22 @@ export class Crowd {
       p.pose.legL = 0.3 * p.down;
       p.pose.legR = -0.2 * p.down;
     }
+    const rise = p.rise >= 0 ? mocapClip(GET_UP) : undefined;
+    let clip = false;
+    if (rise) {
+      // Lying there, then getting up, by the clip; what was in their hands is dropped meanwhile.
+      rise.sample(p.rise, p.mocap);
+      p.pose.down = 0;
+      p.pose.hold = false;
+      clip = true;
+    } else if (p.down === 0) {
+      // Walking backwards for exercise (the figure is turned round): the steps run backwards.
+      const backwards = CHARACTERS[p.look.type]?.gait === 'backward';
+      clip = gaitPose(p.mocap, p.gaitSpeed, backwards ? -p.phase : p.phase, p.idle, p.gait);
+    }
+    p.pose.mocap = clip ? p.mocap : undefined;
+    p.pose.arms = p.gait === ON_PHONE || (p.gait === CARRYING && p.gaitSpeed < CARRY_RUN) ? 'clip' : undefined;
+    p.pose.phoneAtEar = p.gait === ON_PHONE && !rise;
   }
 
   /** Keeps people from walking through each other. */

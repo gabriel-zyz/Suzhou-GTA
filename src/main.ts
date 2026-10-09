@@ -28,6 +28,7 @@ import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
+import { loadMocap } from './people/mocap';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
@@ -131,7 +132,11 @@ async function main(): Promise<void> {
     await hud.ask('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', '仍然尝试载入');
   }
 
+  // The motion-captured clips (people/mocap.ts) load alongside the town and are in before anyone
+  // moves, so every run starts the same; without them people move by the made-up swing.
+  const clips = loadMocap().catch((e) => console.warn('mocap: clips not loaded, moving by the swing', e));
   const world = await loadWorld(REGION, (t) => hud.setLoading(t));
+  await clips;
   hud.setLoading('正在生成街区…');
   await nextFrame();
 
@@ -755,7 +760,7 @@ async function main(): Promise<void> {
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
     if (player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);
-      figures.add(player.object.matrixWorld, player.look, player.pose);
+      figures.add(player.object.matrixWorld, player.look, player.pose, driver ? undefined : terrain.heightAt(player.position.x, -player.position.z, player.position.y));
     }
     figures.end();
     // Bowling people over costs a little speed.
