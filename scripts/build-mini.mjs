@@ -1039,6 +1039,7 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
   log(`[mini] street trees as in the panoramas: ${set} ways`);
 }
 
+
 // Streets that really end at another but run on across it in OSM (ISSUES R40): 南新路 comes down the moat's
 // east bank to 景德路 by 景德桥 and stops (百度全景 景德桥 2022, 卫星图: the moat belt south of it); OSM carries
 // it on across both carriageways into the bank. Cut where it first meets the street (a point they share, or
@@ -1400,6 +1401,30 @@ const pois = core.pois
 // The kind decides how far back the buildings stand: behind the pavement, or right at the edge of a
 // lane, pedestrian or stone street, whose paving runs on to the walls.
 log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
+
+// Lanes (小巷) inside the moat: most have no trees of their own, houses and compound walls to the road edge, poles,
+// shops (百度全景 2014-22, ISSUES G9); the streetscape put a camphor or an osmanthus at the kerb of every wide one.
+// None, but in the lanes below: a row of one kind, or MIXED, the old odd tree (a strip of shrubs and young trees
+// along one side).
+{
+  const MIXED = null;
+  const LANE_TREES = {
+    菉葭巷: TREE.PLANE, 普福寺路: TREE.PLANE, 大儒巷: TREE.PLANE, 旧学前: TREE.PLANE, 百家巷: TREE.PLANE, 因果巷: TREE.PLANE, 东小桥弄: TREE.PLANE,
+    邵磨针巷: TREE.CAMPHOR, 定慧寺巷: TREE.CAMPHOR, 胥门路: TREE.CAMPHOR, 甫桥下塘: TREE.CAMPHOR, 平家巷: TREE.CAMPHOR,
+    乔司空巷: TREE.GINKGO,
+    晴岚路: MIXED, 曹家巷: MIXED, 金狮河沿: MIXED, 温家岸: MIXED,
+  };
+  let none = 0, row = 0;
+  for (const r of kept) {
+    if (r.s !== STD.LANE || r.pt != null || r.b || r.u) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
+    const kind = LANE_TREES[nameOf(r.n)];
+    if (kind === MIXED) continue;
+    if (kind === undefined) { r.pt = -1; none++; } else { r.pt = kind; row++; }
+  }
+  log(`[mini] lane trees: ${row} ways with a row, ${none} with none`);
+}
 
 // ---------- the moat bridges ----------
 // The streets leave the town over the moat (外城河) on modern bridges, not stone humps: a flat

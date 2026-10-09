@@ -305,6 +305,8 @@ export function buildStreetscape(buildings, ctx) {
     const kind = r.pt ?? streetTree(r, idx), s = std(r);
     if (kind < 0) { /* no street trees */ } else if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
     else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
+    // Wide lanes whose pavements really carry a row of one kind (build-mini's LANE_TREES, ISSUES G9): that row.
+    else if (s === 2 && r.w >= 5.5 && r.pt != null) alongLine(r.p, r.w / 2 + 0.5, 8, 0.85, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     if (s === 0 || s === 1) {
