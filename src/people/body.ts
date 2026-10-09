@@ -77,10 +77,12 @@ export function paint(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometr
   return g;
 }
 
-/** A tapered tube hanging from its top (the joint) down to -len. */
-function limb(len: number, r0: number, r1: number, seg: number, open = false): THREE.BufferGeometry {
-  return new THREE.CylinderGeometry(r0, r1, len, seg, 1, open).translate(0, -len / 2, 0);
+/** A tapered tube hanging from its top (the joint) down to -len, in `rows` rings (more to bend it). */
+function limb(len: number, r0: number, r1: number, seg: number, open = false, rows = 1): THREE.BufferGeometry {
+  return new THREE.CylinderGeometry(r0, r1, len, seg, rows, open).translate(0, -len / 2, 0);
 }
+/** Rings down a wide sleeve, trouser leg or skirt, for it to bend with the joints (figures.ts skins them). */
+const bendRows = (d: Detail) => (d.fine ? 4 : 2);
 
 /** A ring of a shaped limb: where it is (0 the joint at the top .. 1 the far joint), and its girth across, at the front and at the back (times the limb's radius). */
 type Ring = [t: number, across: number, front: number, back: number];
@@ -149,7 +151,8 @@ export function torsoGeometry(kind: TorsoKind, d: Detail): THREE.BufferGeometry 
   const waist = hip * waistK, chest = sh * chestK;
   const top = T + 0.035, bottom = -0.1;
   const profile = [
-    [hip * 0.5, bottom], [hip * 0.92, bottom + 0.035], [hip, 0], [waist, T * 0.42], [chest, T * 0.7],
+    // A ring between the hips and the waist, where the body bends.
+    [hip * 0.5, bottom], [hip * 0.92, bottom + 0.035], [hip, 0], [(hip + waist) / 2, T * 0.21], [waist, T * 0.42], [chest, T * 0.7],
     [sh * 0.97, T * 0.88], [sh * 0.74, T * 0.975], [R * 0.7, top - 0.008], [R * 0.45, top],
   ].map(([r, y]) => new THREE.Vector2(r, y));
   const g = new THREE.LatheGeometry(profile, d.torso, Math.PI, TAU);
@@ -251,7 +254,7 @@ const SHIN_TROUSERS: Ring[] = [[0, 0.78, 0.8, 0.8], [0.5, 0.72, 0.72, 0.74], [0.
 export const upperArmGeometry = (d: Detail, sleeve = false) => shapedLimb(BODY.upLen, A, sleeve ? UPPER_SLEEVE : UPPER, d);
 export const forearmGeometry = (d: Detail, sleeve = false) => shapedLimb(BODY.foLen, A, sleeve ? FORE_SLEEVE : FORE, d);
 export const shortSleeveGeometry = (d: Detail) => shapedLimb(BODY.upLen * 0.6, A, SHORT_SLEEVE, d);
-export const wideSleeveGeometry = (d: Detail) => limb(BODY.foLen * 1.05, A * 1.3, A * 2.3, d.limb, true);
+export const wideSleeveGeometry = (d: Detail) => limb(BODY.foLen * 1.05, A * 1.3, A * 2.3, d.limb, true, bendRows(d));
 export const elbowGeometry = (d: Detail) => sphere(A * 0.94, d.limb, Math.max(4, d.limb >> 1));
 export const shoulderGeometry = (d: Detail) => sphere(A * 1.14, d.limb, Math.max(4, d.limb >> 1));
 /**
@@ -283,18 +286,18 @@ export function handGeometry(d: Detail, side = 1): THREE.BufferGeometry {
   return g;
 }
 export const thighGeometry = (d: Detail, wide: boolean, bare = false) =>
-  wide ? limb(THIGH, L * 1.28, L * 0.74 * 1.36, d.limb) : shapedLimb(THIGH, L, bare ? THIGH_BARE : THIGH_TROUSERS, d);
+  wide ? limb(THIGH, L * 1.28, L * 0.74 * 1.36, d.limb, false, bendRows(d)) : shapedLimb(THIGH, L, bare ? THIGH_BARE : THIGH_TROUSERS, d);
 export const shinGeometry = (d: Detail, wide: boolean, bare = false) =>
-  wide ? limb(SHIN, L * 0.72 * 1.4, L * 0.5 * 1.7, d.limb) : shapedLimb(SHIN, L, bare ? SHIN_BARE : SHIN_TROUSERS, d);
+  wide ? limb(SHIN, L * 0.72 * 1.4, L * 0.5 * 1.7, d.limb, false, bendRows(d)) : shapedLimb(SHIN, L, bare ? SHIN_BARE : SHIN_TROUSERS, d);
 export const kneeGeometry = (d: Detail, wide: boolean) => sphere(L * 0.74 * (wide ? 1.38 : 1), d.limb, Math.max(4, d.limb >> 1));
 
 export type SkirtKind = 'short' | 'long' | 'pencil';
-/** Skirts hang from the hips; open, so drawn double-sided. */
+/** Skirts hang from the hips; open, so drawn double-sided. In rings, to swing with the legs. */
 export function skirtGeometry(kind: SkirtKind, d: Detail): THREE.BufferGeometry {
   const hip = BODY.hip;
   const [r1, bottom] = { short: [hip * 1.62, -0.44], long: [hip * 2.0, -(BODY.hipY - 0.04)], pencil: [hip * 1.18, -0.66] }[kind];
   const h = 0.06 - bottom;
-  return new THREE.CylinderGeometry(hip * 1.02, r1, h, d.torso, 1, true).scale(1, 1, 0.82).translate(0, 0.06 - h / 2, 0);
+  return new THREE.CylinderGeometry(hip * 1.02, r1, h, d.torso, bendRows(d) + 1, true).scale(1, 1, 0.82).translate(0, 0.06 - h / 2, 0);
 }
 
 export type ShoeKind = 'sneaker' | 'leather' | 'cloth' | 'heel' | 'sandal' | 'boot';

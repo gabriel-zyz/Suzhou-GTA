@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
 import { CHARACTERS } from '../people/characters';
-import { FigureBatch, STANDING, walkPose, type Look, type Pose } from '../people/figures';
+import { FigureBatch, RIDING, STANDING, pedalPose, walkPose, type Look, type Pose } from '../people/figures';
+import { BODY } from '../people/body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 
 // A row of people under the game's lights, for comparing changes to the figures
-// (dev/people.html). ?pose=stand|walk|run|sprint|jump|getup, ?speed=<m/s> for walk and run,
+// (dev/people.html). ?pose=stand|walk|run|sprint|jump|getup|sit|ride|pedal (sat on a chair, a
+// scooter, a shared bike; nothing under them), ?speed=<m/s> for walk and run,
 // ?gait=phone|folded|carry, ?t=<s> freezes the clock (same frame before and after a change),
 // ?view=front|side|close, ?ids=hero,auntie,... Figures move by the motion-captured clips
 // (people/mocap.ts) as in the game; ?mocap=0 for the made-up swing instead. ?n=N lines up N
@@ -111,7 +113,16 @@ function frame(): void {
       posed = gaitPose(p.mocap, speed, p.phase, T + i * 0.83, gait);
     }
     if (!MOCAP || !posed) p.mocap = undefined;
-    feet.makeRotationY(rot).setPosition(x, 0, 0);
+    // Sat as in a shop (interiors.ts), on a scooter, or pedalling a bike: the hips at seat height.
+    let y = 0;
+    if (mode === 'sit') {
+      Object.assign(p, STANDING, { legL: -1.5, legR: -1.5, kneeL: 1.5, kneeR: 1.5, armL: -0.35, armR: -0.35, elbowL: -0.9, elbowR: -0.9, mocap: undefined });
+      y = 0.45 - BODY.hipY;
+    } else if (mode === 'ride') {
+      Object.assign(p, RIDING, { mocap: undefined });
+      y = 0.62 - BODY.hipY;
+    } else if (mode === 'pedal') pedalPose(p, T * 6);
+    feet.makeRotationY(rot).setPosition(x, y, 0);
     figures.add(feet, look, p);
   });
   figures.end();
