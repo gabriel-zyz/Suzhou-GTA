@@ -49,15 +49,15 @@ export const AD_SCREENS: Ad[] = [
   { art: 'airport' },
   { art: 'msga' },
   { art: 'heaven' },
-  { n: '睡醒咖啡', head: '睡醒了吗？\n没睡醒，就再来一杯。', icon: 'cup' },
-  { n: '裤迪咖啡', head: '9.9 一杯', sub: '比隔壁睡醒的便宜', icon: 'cup' },
+  { n: '瑞星咖啡', head: '一杯下肚\n瑞星高照', sub: '照不照，看你睡没睡', icon: 'cup' },
+  { n: '裤底咖啡', head: '9.9 一杯', sub: '比隔壁瑞星的便宜', icon: 'cup' },
   { n: '猩巴克咖啡', head: '一杯坐一下午', sub: '插座随便用', icon: 'cup' },
   { n: '啃得鸡', head: '疯狂星期八', sub: '一周多出来一天，专门吃鸡', icon: 'drum' },
   { n: '麦当捞', head: '24 小时营业', sub: '苏州人的深夜食堂', icon: 'burger' },
   { n: '湖底捞', head: '过生日来', sub: '服务员给你唱歌，全店一起看', icon: 'pot' },
   { n: '蜜雪冰橙', head: '柠檬水 4 块', sub: '苏州最便宜的避暑胜地', icon: 'lemon' },
-  { n: '平果旗舰店', head: '新机发布', sub: '跟去年差不多，就是贵一点', icon: 'phone' },
-  { n: '周大幅珠宝', head: '金价又涨了', sub: '早买早心疼', icon: 'ring' },
+  { n: '梨子旗舰店', head: '新机发布', sub: '跟去年差不多，就是贵一点', icon: 'phone' },
+  { n: '周大富珠宝', head: '金价又涨了', sub: '早买早心疼', icon: 'ring' },
   { n: '连家地产', head: '古城学区房', sub: '一平米够买一辆小电驴，再加一辆', icon: 'house' },
 ];
 export const AD_POSTERS: Ad[] = [
@@ -68,10 +68,10 @@ export const AD_POSTERS: Ad[] = [
   { n: '8-12便利店', head: '营业时间 8 点到 12 点', sub: '哪个 12 点自己猜', icon: 'clock' },
 ];
 export const AD_BOXES: Ad[] = [
-  { n: '全家桶便利', head: '关东煮第二串半价', sub: '第三串请自觉', icon: 'oden' },
+  { n: '一家门便利店', head: '关东煮第二串半价', sub: '第三串请自觉', icon: 'oden' },
   { n: '小鸟驿站', head: '您的快递已到', sub: '取件码 3-2-8817，请排队', icon: 'parcel' },
-  { n: '瞬丰速运', head: '瞬间送达', sub: '（以实际到达时间为准）', icon: 'snail' },
-  { n: '老百姓大要房', head: '本店不卖房', sub: '卖药', icon: 'pill' },
+  { n: '迅丰速运', head: '迅速送达', sub: '（以实际到达时间为准）', icon: 'snail' },
+  { n: '老百姓大药铺', head: '本铺只卖药', sub: '不卖后悔药', icon: 'pill' },
   { n: '宝屿眼镜', head: '看清楚苏州', sub: '从配一副眼镜开始', icon: 'glasses' },
   { n: '米香村', head: '鲜肉月饼', sub: '排队 40 分钟，咬一口就值了', icon: 'mooncake' },
   { n: '黄天圆糕团', head: '青团上市', sub: '绿得刚刚好', icon: 'qingtuan' },
