@@ -245,11 +245,12 @@ export const PROFILES = {
 // (全景 2017-2022, ISSUES B32): two- and three-storey white 苏式 shop rows and white walk-ups of three to five
 // storeys, shops under them; 齐门路 is white compound walls and trees (B37).
   // 中街路, from 景德路 north to 桃花坞大街 (百度全景 2020-03, 2022-09): south of 西墙角 a yellow line, one lane
-  // each way, kerbed hedge belts with camphors and side lanes where cars park; north of it a plain wide road.
+  // each way, kerbed hedge belts with whitewashed plane trees (a camphor here and there) and side lanes where cars
+  // park; north of it a plain wide road (trees: 2020-03, ISSUES G8).
   中街路: {
     from: '南',
     sections: [
-      { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.CAMPHOR, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
+      { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
       { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
     ],
   },
@@ -262,12 +263,13 @@ export const PROFILES = {
       { name: '西善长巷—书院巷', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, hedge: 'red', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
     ],
   },
-  // 东大街, from 书院巷 south to 新市路 between hedge belts with camphors and side lanes (2020-03, 2022);
+  // 东大街, from 书院巷 south to 新市路 between belts of red-leaved hedge with whitewashed plane trees and side
+  // lanes (2020-03, 2022; trees ISSUES G8);
   // south of 新市路 a plain two-way road to 西二路, then a lane (not divided: 小巷).
   东大街: {
     from: '北',
     sections: [
-      { name: '书院巷—新市路', until: '新市路', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.CAMPHOR, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] },
+      { name: '书院巷—新市路', until: '新市路', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.0, tree: TREE.PLANE, hedge: 'red', left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] },
       { name: '新市路—西二路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, left: ['suzhou'], right: ['suzhou'] },
     ],
   },
@@ -297,7 +299,7 @@ export const PROFILES = {
   // three and four storeys and new 苏式 compounds (B32).
   带城桥路: {
     from: '南',
-    sections: [{ name: '竹辉路—十梓街', median: 'rail', split: 'paint', motor: 3.8, lane: 2.5, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }],
+    sections: [{ name: '竹辉路—十梓街', median: 'rail', split: 'paint', motor: 3.8, lane: 2.5, walkTree: TREE.PLANE, left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }],
   },
   // (Last, so the streets before it keep the frontages their seeds gave them.)
   // 道前街, from 饮马桥 (人民路) west to 胥门 (百度全景 2022-09; 2021-04 while the belt was being

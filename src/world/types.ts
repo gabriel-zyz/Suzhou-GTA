@@ -218,7 +218,7 @@ export interface RoadData {
   bx?: 1;
   /** A footbridge over the moat on this many stone arches, whatever the span (万年桥 3, 吴门桥 1; ISSUES B61). */
   ar?: number;
-  /** Kind of tree (TreeKind) in the pavement's pits, in place of the street's usual one (道前街's north side: camphors). */
+  /** Kind of tree (TreeKind) in the pavement's pits, in place of the street's usual one (道前街's north side: camphors); -1 none (ISSUES G8). */
   pt?: number;
   /** Its pavement is backed by a strip of lawn and ginkgos down to a river, not by houses (道前街's south side; build-mini lays it out). */
   rv?: 1;

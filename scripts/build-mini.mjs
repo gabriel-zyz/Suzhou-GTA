@@ -1015,6 +1015,30 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
   log(`[mini] 干将路: railings along the kerb of ${planterRails} carriageway ways`);
 }
 
+// The trees in the pavements of the streets (小马路) inside the moat, as the 百度全景 shows them (2019-22, ISSUES G8),
+// where the kind the streetscape picks from the name is wrong; NO_TREES where the pavements have none (compound walls,
+// shops to the kerb, poles and stone balls). Streets laid out in streetProfiles.mjs keep their `walkTree`.
+{
+  const NO_TREES = -1;
+  const STREET_TREES = {
+    十梓街: TREE.PLANE, 平齐路: TREE.PLANE, 白塔东路: TREE.PLANE, 西北街: TREE.PLANE, 公园路: TREE.PLANE, 北仓街: TREE.PLANE, 民治路: TREE.PLANE,
+    学士街: TREE.CAMPHOR, 吉庆街: TREE.CAMPHOR, 平桥直街: TREE.CAMPHOR,
+    东中市: TREE.GINKGO,
+    北园路: NO_TREES, 西中市: NO_TREES, 廖家巷: NO_TREES, 南新路: NO_TREES, 星桥巷: NO_TREES, 东二路: NO_TREES, 东一路: NO_TREES,
+    庭园路: NO_TREES, 校场桥路: NO_TREES, 庆元坊: NO_TREES, 丁家巷: NO_TREES, 三山街: NO_TREES,
+  };
+  let set = 0;
+  for (const r of kept) {
+    const kind = STREET_TREES[nameOf(r.n)];
+    if (kind === undefined || r.pt != null || r.b || r.u) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
+    r.pt = kind;
+    set++;
+  }
+  log(`[mini] street trees as in the panoramas: ${set} ways`);
+}
+
 // Streets that really end at another but run on across it in OSM (ISSUES R40): 南新路 comes down the moat's
 // east bank to 景德路 by 景德桥 and stops (百度全景 景德桥 2022, 卫星图: the moat belt south of it); OSM carries
 // it on across both carriageways into the bank. Cut where it first meets the street (a point they share, or
