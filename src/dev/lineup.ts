@@ -75,9 +75,10 @@ if (view === 'close') {
   camera.position.set(0, 1.58, 2.0);
   camera.lookAt(0, 1.5, 0);
 } else if (view === 'head') {
-  // One head close up (the hair, ISSUES P17); ?turn= turns the figures (rad).
-  camera.position.set(0, 1.66, 0.85);
-  camera.lookAt(0, 1.6, 0);
+  // One head close up (the hair, ISSUES P17), at height ?hy= (m); ?turn= turns the figures (rad).
+  const hy = Number(params.get('hy') ?? 1.6);
+  camera.position.set(0, hy + 0.06, 0.85);
+  camera.lookAt(0, hy, 0);
 } else if (view === 'side') {
   camera.position.set(fit * 0.25, 1.4, fit * 0.97);
   camera.lookAt(0, 0.95, 0);

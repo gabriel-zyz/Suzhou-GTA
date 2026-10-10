@@ -399,7 +399,38 @@ export function hairGeometry(kind: HairKind, d: Detail): THREE.BufferGeometry | 
     col.set([k, k, k], i * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aFlex', new THREE.BufferAttribute(hairFlex(kind, pos), 1));
   return g;
+}
+
+/**
+ * How freely each vertex of a head of hair moves (figures.ts swings the hair by this times the
+ * figure's sway): nothing where it lies on the scalp; a ponytail, pigtails, long hair down the back
+ * and a bob below the ears more the further they hang; a bun, curls and a fringe a little.
+ */
+function hairFlex(kind: HairKind, pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array {
+  const out = new Float32Array(pos.count);
+  const clamp01 = (v: number) => THREE.MathUtils.clamp(v, 0, 1);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    let f = 0;
+    switch (kind) {
+      // The tail from the tie down (hairShape: tied at y 0.15R, z -1.02R, 2.3R long).
+      case 'ponytail': if (z < -R * 0.98 && y < R * 0.25) f = 2.2 * clamp01((R * 0.2 - y) / (R * 2.3)) ** 1.2; break;
+      case 'pigtails': if (Math.abs(x) > R * 0.8 && y < R * 0.35) f = 2 * clamp01((R * 0.3 - y) / (R * 1.6)) ** 1.2; break;
+      // Down the back from about the ears.
+      case 'long': f = 1.6 * clamp01((R * 0.1 - y) / (R * 1.6)) ** 1.3; break;
+      case 'bob': f = 0.9 * clamp01((-y - R * 0.05) / (R * 0.8)); break;
+      case 'bun': if (Math.hypot(x, y - R * 0.78, z + R * 0.62) < R * 0.46) f = 0.35; break;
+      // The curls standing off the cap.
+      case 'perm': f = 0.3 * clamp01((Math.hypot(x / HS[0], y / HS[1], z / HS[2]) - R * 1.08) / (R * 0.25)); break;
+      // A fringe or quiff off the front of the cap.
+      case 'sidepart': case 'undercut': case 'slick': if (z > R * 0.3 && y > R * 0.55) f = 0.3 * clamp01((z - R * 0.3) / (R * 0.4)); break;
+      default: break;
+    }
+    out[i] = f;
+  }
+  return out;
 }
 
 /** How far a cap of hair's lower edge comes down (rad of the head's sphere) at the sides, the back and the front. */

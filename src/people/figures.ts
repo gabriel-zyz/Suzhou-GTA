@@ -450,7 +450,20 @@ const WHITE = new THREE.Color('#ffffff');
 interface HairSpring { t: number; p: THREE.Vector3; v: THREE.Vector3; last: THREE.Vector3; vel: THREE.Vector3; seed: number }
 /** The hair's spring (1/s²) and damping (1/s); how much of its lag shows, the air's push (s) and the most the ends move (m). */
 const TAU_F = Math.PI * 2;
-const HAIR_K = 220, HAIR_C = 16, HAIR_LAG = 0.5, HAIR_DRAG = 0.008, HAIR_MAX = 0.025;
+/**
+ * The hair's spring by how long it is: k (1/s²) and damping c (1/s), how much of its lag shows, the
+ * air's push (s) and the most its ends move (m, times each vertex's aFlex). Short hair springs back
+ * quickly (2.4 Hz, quicker than the steps so they don't swing it up); a ponytail, pigtails and long
+ * hair swing like a pendulum their length (about 1 Hz), a bob in between.
+ */
+interface HairSwing { k: number; c: number; lag: number; drag: number; max: number }
+const SHORT_SWING: HairSwing = { k: 220, c: 16, lag: 0.5, drag: 0.008, max: 0.025 };
+const HAIR_SWING: Partial<Record<string, HairSwing>> = {
+  hair_ponytail: { k: 42, c: 5, lag: 0.8, drag: 0.01, max: 0.026 },
+  hair_pigtails: { k: 42, c: 5, lag: 0.8, drag: 0.01, max: 0.026 },
+  hair_long: { k: 55, c: 6.5, lag: 0.6, drag: 0.009, max: 0.02 },
+  hair_bob: { k: 100, c: 9, lag: 0.6, drag: 0.008, max: 0.022 },
+};
 const LEASH_RED = new THREE.Color('#b8323a');
 const LEASH_BLUE = new THREE.Color('#3d6fb5');
 const SOLE = new THREE.Color('#efede6');
@@ -1342,6 +1355,7 @@ export class FigureBatch {
   private putHair(set: PartSet, rg: Rig, head: THREE.Matrix4, pose: Pose): void {
     set.put(rg.hair!, head, rg.hairColor);
     if (set === this.far) return;
+    const sw = HAIR_SWING[rg.hair!] ?? SHORT_SWING;
     const anchor = this.hairV[0].set(0, 0.09, -0.01).applyMatrix4(head);
     let s = this.hairSprings.get(pose);
     const dt = s ? this.time - s.t : 0;
@@ -1357,12 +1371,12 @@ export class FigureBatch {
       // The head's velocity, smoothed over a few frames.
       const vel = this.hairV[1].subVectors(anchor, s.last).divideScalar(dt);
       s.vel.lerp(vel, Math.min(1, dt * 12));
-      // A damped spring toward the head (about 2.4 Hz, quicker than the steps so they don't swing it up), in sub-steps for stability.
+      // A damped spring toward the head (HAIR_SWING), in sub-steps for stability.
       const n = Math.ceil(dt / 0.016), h = dt / n;
       for (let i = 0; i < n; i++) {
-        const ax = HAIR_K * (anchor.x - s.p.x) - HAIR_C * (s.v.x - s.vel.x);
-        const ay = HAIR_K * (anchor.y - s.p.y) - HAIR_C * (s.v.y - s.vel.y);
-        const az = HAIR_K * (anchor.z - s.p.z) - HAIR_C * (s.v.z - s.vel.z);
+        const ax = sw.k * (anchor.x - s.p.x) - sw.c * (s.v.x - s.vel.x);
+        const ay = sw.k * (anchor.y - s.p.y) - sw.c * (s.v.y - s.vel.y);
+        const az = sw.k * (anchor.z - s.p.z) - sw.c * (s.v.z - s.vel.z);
         s.v.x += ax * h; s.v.y += ay * h; s.v.z += az * h;
         s.p.addScaledVector(s.v, h);
       }
@@ -1370,13 +1384,13 @@ export class FigureBatch {
     s.t = this.time;
     s.last.copy(anchor);
     // How far the ends hang behind: the spring's lag and the air going past, kept within a few centimetres.
-    const by = this.hairV[2].subVectors(s.p, anchor).multiplyScalar(HAIR_LAG).addScaledVector(s.vel, -HAIR_DRAG);
+    const by = this.hairV[2].subVectors(s.p, anchor).multiplyScalar(sw.lag).addScaledVector(s.vel, -sw.drag);
     const breeze = 0.0025 * Math.sin(this.time * 1.3 + s.seed) + 0.0015 * Math.sin(this.time * 3.1 + s.seed * 2);
     by.x += breeze;
     by.z += breeze * 0.5;
     // Up and down less: hair lying on the head can't drop into it.
     by.y *= 0.5;
-    if (by.length() > HAIR_MAX) by.setLength(HAIR_MAX);
+    if (by.length() > sw.max) by.setLength(sw.max);
     // Into the hair's own frame.
     by.applyMatrix3(this.m3.setFromMatrix4(this.hairM.copy(head).invert()));
     set.sway(rg.hair!, by);
