@@ -74,6 +74,10 @@ if (view === 'close') {
   // Heads and shoulders, two metres away.
   camera.position.set(0, 1.58, 2.0);
   camera.lookAt(0, 1.5, 0);
+} else if (view === 'head') {
+  // One head close up (the hair, ISSUES P17); ?turn= turns the figures (rad).
+  camera.position.set(0, 1.66, 0.85);
+  camera.lookAt(0, 1.6, 0);
 } else if (view === 'side') {
   camera.position.set(fit * 0.25, 1.4, fit * 0.97);
   camera.lookAt(0, 0.95, 0);
@@ -103,7 +107,7 @@ function frame(): void {
     const p = poses[i];
     const x = -width / 2 + i * GAP;
     // Walkers turned three-quarters to the camera, each a little out of step with the last.
-    const rot = mode === 'stand' || mode === 'getup' ? 0 : -1.0;
+    const rot = params.has('turn') ? Number(params.get('turn')) : mode === 'stand' || mode === 'getup' ? 0 : -1.0;
     const T = t + i * 0.37;
     if (speed > 0) walkPose(p, T * (3 + speed * 2.2), Math.min(1, speed / 1.2), THREE.MathUtils.clamp((speed - 1.8) / 2, 0, 1));
     else Object.assign(p, STANDING);

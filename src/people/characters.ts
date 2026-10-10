@@ -1060,7 +1060,8 @@ function paintFace(g: G, ch: Character): void {
     rect(g, 244, 100, 12, 44, hairC);
     g.globalAlpha = 1;
   } else if (ch.hair !== 'none') {
-    g.globalAlpha = ch.hair === 'undercut' || ch.hair === 'buzz' ? 0.6 : ch.hair === 'crew' ? 0.8 : 1;
+    // The player's hair is grown on the skull and covers it (heroHair.ts): only a shadow of stubble below its edge.
+    g.globalAlpha = ch === HERO ? 0.3 : ch.hair === 'undercut' || ch.hair === 'buzz' ? 0.6 : ch.hair === 'crew' ? 0.8 : 1;
     const top = fem ? 66 : ch.hair === 'crew' ? 64 : 58, nape = fem ? 200 : 160;
     g.beginPath();
     g.moveTo(0, 0);

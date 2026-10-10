@@ -11,6 +11,7 @@ import { AnimalBatch } from './animals';
 import { BONE, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
 import { REGION, REGIONS, bodyShapes, type BodyShape } from './bodyMesh';
+import { heroHairGeometry } from './heroHair';
 
 // People in the street-realistic style: every figure is drawn from shared
 // body parts, one InstancedMesh per part, so a whole crowd costs a few dozen
@@ -355,6 +356,10 @@ if (vTile.z > 0.5 && vTile.z < 1.5 && vBodyUv.y > 1.0) diffuseColor.rgb = vSkinP
 function hairMaterial(): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: hairTexture(), alphaTest: 0.5 });
   material.onBeforeCompile = (shader) => {
+    // The locks lag behind the head (FigureBatch.swayOf): each vertex as far as it's free to.
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aFlex;\nattribute vec3 aSway;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += aSway * aFlex;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_fragment>', 'vec4 hairTex = texture2D(map, vMapUv);\ndiffuseColor.rgb *= hairTex.r;\ndiffuseColor.a *= hairTex.a;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb += hairTex.g * vec3(0.075, 0.07, 0.065);');
@@ -420,6 +425,8 @@ interface Rig {
   shoeColor: THREE.Color;
   sole: string | null;
   hair: string | null;
+  /** The hair is made for the body's own skull (heroHair.ts), put with the head's unscaled frame. */
+  hairFitted?: boolean;
   hairColor: THREE.Color;
   hat: string | null;
   hatColor: THREE.Color;
@@ -438,6 +445,12 @@ const DOG_AT = new THREE.Vector3(0.4, 0, 0.95);
 const COLLAR = { shiba: new THREE.Vector3(0, 0.4, 0.22), bichon: new THREE.Vector3(0, 0.27, 0.13) };
 
 const WHITE = new THREE.Color('#ffffff');
+
+/** A figure's hair: where its free ends are and how fast they go (world), the head's smoothed velocity, a phase for the breeze. */
+interface HairSpring { t: number; p: THREE.Vector3; v: THREE.Vector3; last: THREE.Vector3; vel: THREE.Vector3; seed: number }
+/** The hair's spring (1/s²) and damping (1/s); how much of its lag shows, the air's push (s) and the most the ends move (m). */
+const TAU_F = Math.PI * 2;
+const HAIR_K = 220, HAIR_C = 16, HAIR_LAG = 0.5, HAIR_DRAG = 0.008, HAIR_MAX = 0.025;
 const LEASH_RED = new THREE.Color('#b8323a');
 const LEASH_BLUE = new THREE.Color('#3d6fb5');
 const SOLE = new THREE.Color('#efede6');
@@ -562,6 +575,8 @@ interface Part {
   tile: THREE.InstancedBufferAttribute | null;
   /** Skinned parts: the figure's row in the skin texture and the two neighbouring joints' entries. */
   ref: THREE.InstancedBufferAttribute | null;
+  /** Hair: how far its free ends are swung, in its own frame. */
+  sway: THREE.InstancedBufferAttribute | null;
   count: number;
 }
 
@@ -676,6 +691,8 @@ function partList(): [string, MaterialKey, number, (d: Detail) => THREE.BufferGe
     ...SHOES.map((k) => [`shoe_${k}`, 'plain', 2, (d: Detail) => shoeGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...(['sneaker', 'cloth'] as ShoeKind[]).map((k) => [`sole_${k}`, 'plain', 2, (d: Detail) => (d.fine ? soleGeometry(k) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...HAIR_KINDS.map((k) => [`hair_${k}`, 'hair', 1, (d: Detail) => hairGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
+    // The player's, grown on the real skull (heroHair.ts): near only.
+    ['hair_hero', 'hair', 1, (d) => (d.fine ? heroHairGeometry(bodyShapes()?.m) : null)],
     ...HAT_KINDS.map((k) => [`hat_${k}`, 'prop', 1, (d: Detail) => hatGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...PROPS.map((k) => [`prop_${k}`, k === 'aviators' ? 'gloss' : 'prop', 1, (d: Detail) => (d.fine || !NEAR_ONLY.includes(k) ? propGeometry(k, d) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
   ];
@@ -727,6 +744,13 @@ class PartSet {
         if (kind) skinWeights(geometry, kind, key);
         else geometry.setAttribute('aSkin', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
       }
+      let sway: THREE.InstancedBufferAttribute | null = null;
+      if (mat === 'hair') {
+        sway = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+        sway.setUsage(THREE.DynamicDrawUsage);
+        geometry.setAttribute('aSway', sway);
+        if (!geometry.getAttribute('aFlex')) geometry.setAttribute('aFlex', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1));
+      }
       const mesh = new THREE.InstancedMesh(geometry, mats[mat], n);
       if (skinned) mesh.customDepthMaterial = depth;
       mesh.name = `figure-${key}`;
@@ -740,7 +764,7 @@ class PartSet {
       // Figures move every frame; they stay near the player anyway.
       mesh.frustumCulled = false;
       group.add(mesh);
-      this.parts.set(key, { mesh, tile, ref, count: 0 });
+      this.parts.set(key, { mesh, tile, ref, sway, count: 0 });
     }
     // The continuous bodies, each skinned in the shader from the figure's row.
     const shapes = bodyShapes();
@@ -839,7 +863,14 @@ class PartSet {
     p.mesh.setColorAt(p.count, color);
     if (p.tile && tile) p.tile.setXY(p.count, tile[0], tile[1]);
     if (p.ref) p.ref.setXYZ(p.count, this.row, a, b);
+    if (p.sway) p.sway.setXYZ(p.count, 0, 0, 0);
     p.count++;
+  }
+
+  /** Swings the free ends of the hair just put (its own frame, m). */
+  sway(key: string, by: THREE.Vector3): void {
+    const p = this.parts.get(key);
+    if (p?.sway && p.count) p.sway.setXYZ(p.count - 1, by.x, by.y, by.z);
   }
 
   begin(): void {
@@ -863,6 +894,7 @@ class PartSet {
       if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true;
       if (p.tile) p.tile.needsUpdate = true;
       if (p.ref) p.ref.needsUpdate = true;
+      if (p.sway) p.sway.needsUpdate = true;
     }
   }
 }
@@ -935,6 +967,13 @@ export class FigureBatch {
   private readonly b = new THREE.Vector3();
   private readonly quat = new THREE.Quaternion();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly m3 = new THREE.Matrix3();
+  private readonly hairV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  private readonly hairM = new THREE.Matrix4();
+  /** Each figure's hair spring (putHair), by its pose (every figure keeps its own). */
+  private readonly hairSprings = new WeakMap<Pose, HairSpring>();
+  /** Spreads the breeze's phase from one head to the next (not Math.random: the checks replay a seeded stream). */
+  private hairSeeds = 0;
 
   constructor(private readonly capacity: number) {
     this.group.name = 'figures';
@@ -963,6 +1002,7 @@ export class FigureBatch {
     const heroAtlases = paintAtlases([HERO], 4);
     this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2);
     this.heroRig = rig(HERO, heroAtlases, 0);
+    if (this.heroRig.body && this.heroRig.bodyKind === 'm') Object.assign(this.heroRig, { hair: 'hair_hero', hairFitted: true });
     this.blob = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#000000', map: blobTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
@@ -1142,11 +1182,12 @@ export class FigureBatch {
     }
     head.multiply(r.makeRotationX(q.head));
     if (inv) set.bone(BONE.head, head, 1, inv[BONE.head]);
+    if (rg.hair && rg.hairFitted) this.putHair(set, rg, head, pose);
     // What's worn on the head, made for one skull, sized to this one.
     const hk = rg.headK, hf = rg.headFit;
     head.multiply(t.makeScale(hk * hf.x, hk * hf.y, hk * hf.z));
     if (!body) set.put('head', head, WHITE, rg.faceTile);
-    if (rg.hair) set.put(rg.hair, head, rg.hairColor);
+    if (rg.hair && !rg.hairFitted) this.putHair(set, rg, head, pose);
     if (rg.hat) set.put(rg.hat, head, rg.hatColor);
 
     for (const side of [1, -1]) {
@@ -1293,6 +1334,54 @@ export class FigureBatch {
    * wrist comes up beside the ear, the phone in the hand reaching it: the figures' upper arms are
    * longer than the clips', which leaves the hand short of the head.
    */
+  /**
+   * Puts the figure's hair on `head`, its free ends swung by a spring that follows the top of the
+   * head (near figures only): they lag as the head bobs, turns and stops, and stream back a little
+   * in the air as the figure goes along, with a faint breeze standing still.
+   */
+  private putHair(set: PartSet, rg: Rig, head: THREE.Matrix4, pose: Pose): void {
+    set.put(rg.hair!, head, rg.hairColor);
+    if (set === this.far) return;
+    const anchor = this.hairV[0].set(0, 0.09, -0.01).applyMatrix4(head);
+    let s = this.hairSprings.get(pose);
+    const dt = s ? this.time - s.t : 0;
+    if (!s || dt <= 0 || dt > 0.25) {
+      if (!s) {
+        s = { t: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), last: new THREE.Vector3(), vel: new THREE.Vector3(), seed: (this.hairSeeds++ * 2.39996) % TAU_F };
+        this.hairSprings.set(pose, s);
+      }
+      s.p.copy(anchor);
+      s.v.set(0, 0, 0);
+      s.vel.set(0, 0, 0);
+    } else {
+      // The head's velocity, smoothed over a few frames.
+      const vel = this.hairV[1].subVectors(anchor, s.last).divideScalar(dt);
+      s.vel.lerp(vel, Math.min(1, dt * 12));
+      // A damped spring toward the head (about 2.4 Hz, quicker than the steps so they don't swing it up), in sub-steps for stability.
+      const n = Math.ceil(dt / 0.016), h = dt / n;
+      for (let i = 0; i < n; i++) {
+        const ax = HAIR_K * (anchor.x - s.p.x) - HAIR_C * (s.v.x - s.vel.x);
+        const ay = HAIR_K * (anchor.y - s.p.y) - HAIR_C * (s.v.y - s.vel.y);
+        const az = HAIR_K * (anchor.z - s.p.z) - HAIR_C * (s.v.z - s.vel.z);
+        s.v.x += ax * h; s.v.y += ay * h; s.v.z += az * h;
+        s.p.addScaledVector(s.v, h);
+      }
+    }
+    s.t = this.time;
+    s.last.copy(anchor);
+    // How far the ends hang behind: the spring's lag and the air going past, kept within a few centimetres.
+    const by = this.hairV[2].subVectors(s.p, anchor).multiplyScalar(HAIR_LAG).addScaledVector(s.vel, -HAIR_DRAG);
+    const breeze = 0.0025 * Math.sin(this.time * 1.3 + s.seed) + 0.0015 * Math.sin(this.time * 3.1 + s.seed * 2);
+    by.x += breeze;
+    by.z += breeze * 0.5;
+    // Up and down less: hair lying on the head can't drop into it.
+    by.y *= 0.5;
+    if (by.length() > HAIR_MAX) by.setLength(HAIR_MAX);
+    // Into the hair's own frame.
+    by.applyMatrix3(this.m3.setFromMatrix4(this.hairM.copy(head).invert()));
+    set.sway(rg.hair!, by);
+  }
+
   private toEar(mp: MocapPose, rg: Rig, shoulder: THREE.Vector3): void {
     const mc = this.mc, v = this.a, w = this.b;
     // Where the wrist is: down the upper arm, then down the forearm.

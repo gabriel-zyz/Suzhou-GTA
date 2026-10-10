@@ -10,8 +10,13 @@ export interface Obstacles {
   resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
 }
 
+/** Walking as people in the street do; Shift held jogs, and held on (or pressed twice) sprints. */
+const WALK_SPEED = 1.4;
 const JOG_SPEED = 4.2;
 const SPRINT_SPEED = 7.5;
+/** Shift held this long (s), or pressed again within DOUBLE_TAP of letting go, sprints until let go. */
+const SPRINT_HOLD = 1;
+const DOUBLE_TAP = 0.3;
 const ACCEL = 18;
 const GRAVITY = 22;
 const JUMP_SPEED = 6.5;
@@ -44,6 +49,10 @@ export class Player {
   private air = 0;
   private readonly move = new THREE.Vector3();
   private readonly mapPos = { x: 0, y: 0 };
+  /** Seconds Shift has been held (0 when up), since it was let go, and whether this hold sprints. */
+  private shiftHeld = 0;
+  private shiftUp = Infinity;
+  private sprinting = false;
 
   constructor(
     private readonly walls: WallCollider,
@@ -71,7 +80,7 @@ export class Player {
     // Camera forward is (-sin, -cos) on the ground; right is (cos, -sin).
     this.move.set(-sin * fwd + cos * side, 0, -cos * fwd - sin * side);
     const moving = this.move.lengthSq() > 0;
-    const target = moving ? (input.isDown('ShiftLeft', 'ShiftRight') ? SPRINT_SPEED : JOG_SPEED) : 0;
+    const target = moving ? this.pace(dt, input.isDown('ShiftLeft', 'ShiftRight')) : 0;
     this.speed += THREE.MathUtils.clamp(target - this.speed, -ACCEL * dt, ACCEL * dt);
 
     if (moving) {
@@ -137,6 +146,21 @@ export class Player {
     scene.add(this.object);
     this.object.visible = true;
     this.teleport(x, north, heading, z);
+  }
+
+  /** How fast the player means to go, by how Shift is held. */
+  private pace(dt: number, shift: boolean): number {
+    if (shift) {
+      if (this.shiftHeld === 0 && this.shiftUp < DOUBLE_TAP) this.sprinting = true;
+      this.shiftHeld += dt;
+      if (this.shiftHeld >= SPRINT_HOLD) this.sprinting = true;
+      return this.sprinting ? SPRINT_SPEED : JOG_SPEED;
+    }
+    if (this.shiftHeld > 0) this.shiftUp = 0;
+    this.shiftUp += dt;
+    this.shiftHeld = 0;
+    this.sprinting = false;
+    return WALK_SPEED;
   }
 
   private animate(dt: number): void {
