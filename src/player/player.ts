@@ -133,9 +133,9 @@ export class Player {
   }
 
   /** Sits the player on a scooter or a bike (feet origin at seatY, seatZ): parents the model to it in a riding pose. */
-  mount(parent: THREE.Object3D, seatZ: number, seatY = -0.08, pose: Pose = RIDING): void {
+  mount(parent: THREE.Object3D, seatZ: number, seatY = -0.08, pose: Pose = RIDING, seatX = 0): void {
     parent.add(this.object);
-    this.object.position.set(0, seatY, seatZ);
+    this.object.position.set(seatX, seatY, seatZ);
     this.object.rotation.set(0, 0, 0);
     if (pose !== this.pose) Object.assign(this.pose, pose);
     this.pose.mocap = undefined;

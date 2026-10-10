@@ -18,6 +18,7 @@ import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import type { GraphEdge } from '../world/roadGraph';
+import { CARS } from '../vehicles/cars';
 
 /** One check's outcome: `value` is what scripts/check.mjs compares with the baseline. */
 export interface CheckResult {
@@ -794,7 +795,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           for (const a of g.traffic.agents) {
             sim.cars++;
             if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) sim.carInBelt.push([a.x, a.y]);
-            if (a.type === VehicleType.Car) {
+            // The sightseeing carts (V11) are meant to be down the pedestrian streets.
+            if (a.type === VehicleType.Car && CARS[a.model]?.lane !== 'walk') {
               // On a pedestrian or stone street (老巷 carries cars: R15), and on no street cars may use.
               // A paved street mapped as a car road (宫巷: R24) takes cars.
               let onPaved = false, onRoad = false;

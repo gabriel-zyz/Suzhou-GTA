@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
-import { BODY_COLORS, VehicleType, WHEELS, riddenBikeGeometry, vehicleGeometry, vehicleMaterial, wheelGeometry } from '../vehicles/models';
+import { BODY_COLORS, VEHICLE_TIME, VehicleType, WHEELS, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry } from '../vehicles/models';
+import { setNight } from '../world/night';
+import { CHARACTERS } from '../people/characters';
+import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, type Look, type Pose } from '../people/figures';
+import { BODY } from '../people/body';
+import { loadBodies } from '../people/bodyMesh';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from '../vehicles/suspension';
+import { CARS, carGeometry, carLayout } from '../vehicles/cars';
+import { Headlights } from '../vehicles/headlights';
+import { WAITING } from '../vehicles/traffic';
 
 // Vehicles under the game's lights, for checking their wheels and springs (dev/vehicles.html).
 // They stay where they are while the road runs under them: ?drive=brake (speed up, cruise, brake
@@ -74,6 +82,64 @@ const cars: Car[] = ids.map((k) => {
   return { type, root, body, wheels, sway: newSway() };
 });
 
+// ?cars=sedan,suv,… (or all): the kinds of car standing still in a row, the camera at ?cam=x,y,z
+// looking at ?at=x,y,z; &solid=1 the parked version (glass you can't see through).
+const showroom = params.get('cars');
+/** &driver=<character id> (or 1): someone behind the wheel of each car. */
+const drivers: { root: THREE.Group; seat: THREE.Vector3; look: Look; pose: Pose; ride: boolean }[] = [];
+/** After dark (&night=1), the pools of light the cars' headlamps throw on the ground. */
+const pools: { root: THREE.Group; nose: number; width: number }[] = [];
+const headlights = new Headlights();
+scene.add(headlights.mesh);
+let figures: FigureBatch | null = null;
+if (showroom && params.get('driver')) {
+  await loadBodies().catch((e) => console.warn(e));
+  figures = new FigureBatch(16);
+  scene.add(figures.group);
+}
+if (showroom) {
+  const models = (showroom === 'all' ? CARS.map((c) => c.id) : showroom.split(',')).map((id) => CARS.findIndex((c) => c.id === id)).filter((i) => i >= 0);
+  const glassMat = vehicleGlassMaterial();
+  // &lamps=x,y,z,w as vehicleMaterial's Lamps; &night=1 after dark.
+  const lamps = new THREE.Vector4(...((params.get('lamps') ?? '0.5,0,0,-1').split(',').map(Number) as [number, number, number, number]));
+  if (params.get('night') === '1') {
+    setNight(1);
+    scene.background = new THREE.Color('#0d1420');
+    scene.children.forEach((o) => { if (o instanceof THREE.HemisphereLight) o.intensity = 0.25; if (o instanceof THREE.DirectionalLight) o.intensity = 0.15; });
+  }
+  // &rows=n: in n rows, front to back.
+  const rows = Math.max(1, Number(params.get('rows') ?? 1)), perRow = Math.ceil(models.length / rows);
+  models.forEach((model, n) => {
+    const def = CARS[model], g = carGeometry(model), lay = carLayout(model);
+    const root = new THREE.Group();
+    const col = n % perRow, row = Math.floor(n / perRow);
+    root.position.set((col - (perRow - 1) / 2) * 2.9, 0, -row * 7.5);
+    // Each its own plate number, its plates as built.
+    const own = lamps.clone();
+    if (own.w < -0.5) own.w = n * 4 + 2;
+    const material = vehicleMaterial(new THREE.Color(def.colors[Number(params.get('color') ?? 0) % def.colors.length]), { lamps: own });
+    const body = new THREE.Mesh(params.get('solid') === '1' ? g.solid : g.body, material);
+    body.castShadow = true;
+    root.add(body);
+    if (params.get('solid') !== '1') root.add(new THREE.Mesh(g.glass, glassMat));
+    for (const [x, z] of lay.spots) {
+      const w = new THREE.Mesh(wheelGeometry(VehicleType.Car), material);
+      w.scale.setScalar(lay.wr / 0.33);
+      w.position.set(x, lay.wr, z);
+      root.add(w);
+    }
+    scene.add(root);
+    if (lamps.x > 0.75) pools.push({ root, nose: lay.hl, width: lay.hw / 0.9 });
+    if (figures) {
+      const id = params.get('driver')!;
+      const type = Math.max(0, CHARACTERS.findIndex((c) => c.id === (id === '1' ? 'officeMan' : id)));
+      // &pose=waiting: sat waiting in a parked car.
+      drivers.push({ root, seat: lay.seat, look: { type, scale: 1 }, pose: lay.ride ? RIDING : def.cab ? DRIVING_CAB : params.get('pose') === 'waiting' ? WAITING : DRIVING, ride: lay.ride });
+    }
+  });
+  for (const c of cars) c.root.visible = false;
+}
+
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 300);
 const grade = new ColourGrade(0.75);
 const resize = (): void => {
@@ -84,6 +150,9 @@ const resize = (): void => {
   else if (view === 'close') camera.position.set(cars[0].root.position.x - 1, 1.0, 4.2);
   else camera.position.set(0, 2.2, fit);
   camera.lookAt(view === 'close' ? cars[0].root.position.x : 0, 0.7, 0);
+  const cam = params.get('cam')?.split(',').map(Number), at = params.get('at')?.split(',').map(Number);
+  if (cam?.length === 3) camera.position.set(cam[0], cam[1], cam[2]);
+  if (cam?.length === 3) camera.lookAt(at?.length === 3 ? new THREE.Vector3(at[0], at[1], at[2]) : new THREE.Vector3(0, 0.8, 0));
   camera.updateProjectionMatrix();
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   grade.setSize(size.x, size.y);
@@ -125,6 +194,22 @@ function frame(): void {
     c.root.position.y = course(t, c.type)[2];
     c.body.matrix.copy(bodyMatrix(m, c.sway, c.type));
     c.wheels.forEach((w, i) => w.matrix.copy(wheelMatrix(m, c.sway, WHEELS[c.type][i])));
+  }
+  VEHICLE_TIME.value = t;
+  headlights.begin(camera.position);
+  for (const p of pools) {
+    p.root.updateMatrixWorld();
+    headlights.add(p.root.matrixWorld, p.nose, p.width);
+  }
+  headlights.end();
+  if (figures) {
+    figures.begin(camera.position, t);
+    for (const d of drivers) {
+      d.root.updateMatrixWorld();
+      m.makeTranslation(d.seat.x, d.seat.y - (d.ride ? 0 : BODY.hipY), d.seat.z).premultiply(d.root.matrixWorld);
+      figures.add(m, d.look, d.pose);
+    }
+    figures.end();
   }
   grade.render(renderer, scene, camera);
   requestAnimationFrame(frame);

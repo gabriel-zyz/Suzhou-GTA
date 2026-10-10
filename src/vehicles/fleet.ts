@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleMaterial, wheelGeometry, BIKE } from './models';
+import { BODY_COLORS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE } from './models';
+import { CARS, carGeometry, carLayout, isGreen, parkedModel } from './cars';
+import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 
 const CHUNK_SIZE = 200;
@@ -15,6 +17,16 @@ export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
   [VehicleType.Bus]: [1.25, 6.0],
   [VehicleType.Bike]: [0.3, 0.9],
 };
+
+/** A vehicle's footprint half extents: a car's by its model. */
+export function sizeOf(v: { type: VehicleType; model?: number }): [number, number] {
+  if (v.type !== VehicleType.Car) return VEHICLE_SIZE[v.type];
+  const l = carLayout(v.model ?? 0);
+  return [l.hw, l.hl];
+}
+
+/** A vehicle's Lamps w: its plate number and colour (models.ts Lamps). */
+export const plateLamp = (v: { plate?: number; green: boolean }): number => (v.plate ?? 0) * 4 + (v.green ? 1 : 0);
 
 /** Two things this far apart in height are on different levels (a viaduct and the street under it). */
 export const LEVEL_GAP = 2.5;
@@ -100,14 +112,28 @@ export function groundPose(terrain: Terrain, x: number, y: number, heading: numb
  */
 export interface Vehicle {
   type: VehicleType;
+  /** Which kind of car (cars.ts CARS); 0 for the rest. */
+  model: number;
+  /** Green plates: a new-energy car, no exhaust. */
+  green: boolean;
+  /** Its plate number (plates.ts: which lettering in the atlas). */
+  plate?: number;
+  /** A parked car with someone sat in it, waiting (they get out and run when it's taken or shoved). */
+  occupied?: boolean;
   color: THREE.Color;
   x: number;
   y: number;
   /** Height of the surface it stands on (0 on the street, more on a bridge or viaduct). */
   z: number;
   heading: number;
-  /** Set while parked as part of an instanced batch. */
-  instance?: { meshes: THREE.InstancedMesh[]; index: number };
+  /**
+   * Set while parked as part of an instanced or batched batch. A parked car is drawn up close in
+   * full (`near`), further off plainer (`far`), a long way off as boxes (`distant`): the batch's
+   * geometry ids; `lod` which it is now (3: too far to draw).
+   */
+  instance?: { meshes: (THREE.InstancedMesh | THREE.BatchedMesh)[]; index: number; near?: number; far?: number; distant?: number; lod?: number };
+  /** A standalone car's lamps (vehicleMaterial's Lamps), set by whoever drives it. */
+  lamps?: THREE.Vector4;
   /** Set once the player has taken the vehicle; it stays a standalone object afterwards. */
   object?: THREE.Mesh;
   /** Knocked over by a car: flying or tumbling (`moving`), or lying on its side, where it can be driven over. */
@@ -165,6 +191,14 @@ export class Fleet {
   private readonly body = new THREE.Matrix4();
   private readonly unbody = new THREE.Matrix4();
   private readonly wheel = new THREE.Matrix4();
+  /** The parked cars, for switching them between full and plain by distance (lodUpdate). */
+  private readonly parkedCars: Vehicle[] = [];
+  private lodTimer = 0;
+  /** The parked cars drawn in full now (within the first LOD), and their windows, a mesh per model. */
+  readonly nearParked: Vehicle[] = [];
+  private readonly parkedGlass: (THREE.InstancedMesh | null)[] = [];
+  /** Parked cars just taken or shoved with someone in them: main.ts has them get out and run. */
+  readonly evicted: Vehicle[] = [];
 
   /** `keep` can turn away parked vehicles (those in the way of traffic at a junction); `angle` is the map angle of the nose. */
   constructor(world: WorldData, private readonly terrain: Terrain, keep: (x: number, y: number, type: VehicleType, angle: number) => boolean = () => true) {
@@ -174,15 +208,22 @@ export class Fleet {
     for (let i = 0; i + 4 < v.length; i += 5) {
       const type = v[i + 3] as VehicleType;
       if (terrain.inWater(v[i], v[i + 1]) || !keep(v[i], v[i + 1], type, v[i + 2])) continue;
+      // A car's model and plates by where it is, the same each time; its paint from the model's own.
+      const model = type === VehicleType.Car ? parkedModel(v[i], v[i + 1]) : 0;
+      const colors = type === VehicleType.Car ? CARS[model].colors : null;
       const vehicle: Vehicle = {
         type,
-        color: BODY_COLORS[type][v[i + 4] % BODY_COLORS[type].length],
+        model,
+        green: type === VehicleType.Car && isGreen(model, ((v[i + 4] * 7919) % 100) / 100),
+        color: colors ? new THREE.Color(colors[v[i + 4] % colors.length]) : BODY_COLORS[type][v[i + 4] % BODY_COLORS[type].length],
         x: v[i],
         y: v[i + 1],
         // On the street, or a kerb up on the pavement.
         z: terrain.heightAt(v[i], v[i + 1]),
         // Map angle of the nose -> scene heading.
         heading: Math.PI / 2 + v[i + 2],
+        // One parked car in fourteen or so has someone sat in it (the same ones every time).
+        occupied: type === VehicleType.Car && !CARS[model].trike && ((Math.imul(Math.round(v[i] * 7) | 0, 2654435761) ^ Math.imul(Math.round(v[i + 1] * 7) | 0, 40503)) >>> 0) % 1000 < 70,
       };
       this.vehicles.push(vehicle);
       this.index(vehicle);
@@ -211,13 +252,15 @@ export class Fleet {
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const up = new THREE.Vector3(0, 1, 0);
+    const place = (v: Vehicle) => m.compose(p.set(v.x, v.z, -v.y), q.setFromAxisAngle(up, v.heading), one);
+    this.buildCars(material, place);
     for (const list of batches.values()) {
+      if (list[0].type === VehicleType.Car) continue;
       // A detailed batch for up close and a plain one for afar (see DistanceCull).
       const meshes = [vehicleGeometry(list[0].type), vehicleGeometryFar(list[0].type)].map((geometry, lod) => {
         const mesh = new THREE.InstancedMesh(geometry, material, list.length);
         list.forEach((v, i) => {
-          m.compose(p.set(v.x, v.z, -v.y), q.setFromAxisAngle(up, v.heading), one);
-          mesh.setMatrixAt(i, m);
+          mesh.setMatrixAt(i, place(v));
           mesh.setColorAt(i, v.color);
         });
         mesh.castShadow = lod === 0;
@@ -230,8 +273,94 @@ export class Fleet {
     }
   }
 
+  /**
+   * All the parked cars in one batch: each model's geometries once, every car drawn in full up
+   * close, plainer further off, as a box or two a long way off, and not at all beyond that
+   * (lodUpdate), each culled to the view on its own.
+   */
+  private buildCars(material: THREE.Material, place: (v: Vehicle) => THREE.Matrix4): void {
+    const list = this.vehicles.filter((v) => v.type === VehicleType.Car);
+    if (!list.length) return;
+    const shapes = (v: Vehicle) => [parkedCarGeometry(v.model, v.green), carGeometry(v.model).far, carGeometry(v.model).distant];
+    const geometries = [...new Set(list.flatMap(shapes))];
+    const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
+    const mesh = new THREE.BatchedMesh(list.length, verts, 0, material);
+    const ids = new Map(geometries.map((g) => [g, mesh.addGeometry(g)]));
+    for (const v of list) {
+      const [near, far, distant] = shapes(v).map((g) => ids.get(g)!);
+      const index = mesh.addInstance(far);
+      mesh.setMatrixAt(index, place(v));
+      mesh.setColorAt(index, v.color);
+      v.instance = { meshes: [mesh], index, near, far, distant, lod: 1 };
+      // The number the shader gives it from its place in the batch, kept if it's taken.
+      v.plate = batchPlate(index);
+      this.parkedCars.push(v);
+    }
+    // The windows of the cars drawn in full, to see in through: a mesh for each model, filled with
+    // the near ones (lodUpdate).
+    const glassMaterial = vehicleGlassMaterial();
+    CARS.forEach((_, model) => {
+      const n = list.filter((v) => v.model === model).length, g = carGeometry(model).glass;
+      if (!n || !g.getAttribute('position').count) { this.parkedGlass.push(null); return; }
+      const glass = new THREE.InstancedMesh(g, glassMaterial, n);
+      glass.count = 0;
+      glass.frustumCulled = false;
+      glass.renderOrder = 1;
+      glass.name = 'parked-glass';
+      this.parkedGlass.push(glass);
+      this.group.add(glass);
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.perObjectFrustumCulled = true;
+    mesh.sortObjects = false;
+    mesh.name = 'parked-cars';
+    this.group.add(mesh);
+  }
+
   get count(): number {
     return this.vehicles.length;
+  }
+
+  /** Parked cars within these distances (m) of the camera are drawn in full, plain, as boxes; beyond the last not at all. */
+  static readonly LODS = [50, 240, 900];
+
+  /** Switches each parked car to the version for its distance from the camera at `eye`, a few times a second. */
+  lodUpdate(dt: number, eye: THREE.Vector3): void {
+    this.lodTimer -= dt;
+    if (this.lodTimer > 0) return;
+    this.lodTimer = 0.25;
+    const [n, f, d] = Fleet.LODS.map((r) => r * r);
+    this.nearParked.length = 0;
+    for (const g of this.parkedGlass) if (g) g.count = 0;
+    const m = new THREE.Matrix4();
+    for (const v of this.parkedCars) {
+      const inst = v.instance;
+      if (!inst || inst.near === undefined) continue;
+      const dx = v.x - eye.x, dy = v.y + eye.z, r2 = dx * dx + dy * dy;
+      const lod = r2 < n ? 0 : r2 < f ? 1 : r2 < d ? 2 : 3;
+      if (lod === 0) {
+        this.nearParked.push(v);
+        const glass = this.parkedGlass[v.model];
+        if (glass) {
+          (inst.meshes[0] as THREE.BatchedMesh).getMatrixAt(inst.index, m);
+          glass.setMatrixAt(glass.count++, m);
+        }
+      }
+      if (lod === inst.lod) continue;
+      const mesh = inst.meshes[0] as THREE.BatchedMesh;
+      if (lod === 3) mesh.setVisibleAt(inst.index, false);
+      else {
+        if (inst.lod === 3) mesh.setVisibleAt(inst.index, true);
+        mesh.setGeometryIdAt(inst.index, [inst.near, inst.far!, inst.distant!][lod]);
+      }
+      inst.lod = lod;
+    }
+    for (const g of this.parkedGlass) {
+      if (!g) continue;
+      g.visible = g.count > 0;
+      g.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private forEachNear(x: number, y: number, r: number, fn: (v: Vehicle) => void): void {
@@ -263,17 +392,37 @@ export class Fleet {
     }
     if (v.instance) {
       for (const mesh of v.instance.meshes) {
-        mesh.setMatrixAt(v.instance.index, HIDDEN);
-        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh instanceof THREE.BatchedMesh) mesh.setVisibleAt(v.instance.index, false);
+        else {
+          mesh.setMatrixAt(v.instance.index, HIDDEN);
+          mesh.instanceMatrix.needsUpdate = true;
+        }
       }
       v.instance = undefined;
+      const i = this.nearParked.indexOf(v);
+      if (i >= 0) this.nearParked.splice(i, 1);
+      // Its window glass goes with it next time round (lodUpdate); hide it now.
+      this.hideParkedGlass(v);
     }
-    const material = vehicleMaterial(v.color);
+    if (v.occupied) {
+      v.occupied = false;
+      this.evicted.push(v);
+    }
+    const car = v.type === VehicleType.Car;
+    v.lamps ??= new THREE.Vector4(0, 0, 0, plateLamp(v));
+    const material = vehicleMaterial(v.color, { lamps: v.lamps });
     const bike = v.type === VehicleType.Bike;
-    // The body; the wheels turn and steer as parts of their own, set by sync.
-    const object = new THREE.Mesh(bike ? riddenBikeGeometry(false) : vehicleGeometry(v.type, false), material);
-    v.sway = newSway();
-    v.wheels = WHEELS[v.type].map(() => {
+    // The body; the wheels turn and steer as parts of their own, set by sync. A car has its cabin
+    // and glass to see it through.
+    const object = new THREE.Mesh(bike ? riddenBikeGeometry(false) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
+    if (car && carGeometry(v.model).glass.getAttribute('position').count) {
+      const glass = new THREE.Mesh(carGeometry(v.model).glass, vehicleGlassMaterial());
+      glass.renderOrder = 1;
+      object.add(glass);
+    }
+    const spots = wheelSpots(v.type, v.model);
+    v.sway = newSway(spots);
+    v.wheels = spots.map(() => {
       const wheel = new THREE.Mesh(wheelGeometry(v.type), material);
       wheel.matrixAutoUpdate = false;
       wheel.castShadow = true;
@@ -303,10 +452,25 @@ export class Fleet {
     return object;
   }
 
-  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z, with its delivery `box`). */
-  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string): Vehicle {
+  /** Rebuilds the parked windows without a car just taken. */
+  private hideParkedGlass(v: Vehicle): void {
+    const glass = this.parkedGlass[v.model];
+    if (!glass || !glass.count) return;
+    const m = new THREE.Matrix4();
+    let k = 0;
+    for (const o of this.nearParked) {
+      if (o.model !== v.model || !o.instance) continue;
+      (o.instance.meshes[0] as THREE.BatchedMesh).getMatrixAt(o.instance.index, m);
+      glass.setMatrixAt(k++, m);
+    }
+    glass.count = k;
+    glass.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z, with its delivery `box` and `plate` number). */
+  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string, model = 0, green = false, plate?: number): Vehicle {
     const c = typeof color === 'number' ? BODY_COLORS[type][color % BODY_COLORS[type].length] : color;
-    const v: Vehicle = { type, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined };
+    const v: Vehicle = { type, model, green, plate, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined };
     this.vehicles.push(v);
     this.take(v);
     return v;
@@ -316,7 +480,7 @@ export class Fleet {
   sync(v: Vehicle, lean = 0, bob = 0): void {
     if (!v.object || v.knocked) return;
     v.z = this.terrain.heightAt(v.x, v.y, v.z);
-    const [y, pitch] = groundPose(this.terrain, v.x, v.y, v.heading, VEHICLE_SIZE[v.type][1] * 0.6, v.z);
+    const [y, pitch] = groundPose(this.terrain, v.x, v.y, v.heading, sizeOf(v)[1] * 0.6, v.z);
     v.object.position.set(v.x, y + bob, -v.y);
     v.object.rotation.y = v.heading;
     v.object.rotation.x = -pitch;
@@ -329,7 +493,8 @@ export class Fleet {
       object.matrix.multiply(body);
       object.matrix.decompose(object.position, object.quaternion, object.scale);
       this.unbody.copy(body).invert();
-      v.wheels.forEach((w, i) => w.matrix.multiplyMatrices(this.unbody, wheelMatrix(this.wheel, v.sway!, WHEELS[v.type][i])));
+      const spots = wheelSpots(v.type, v.model);
+      v.wheels.forEach((w, i) => w.matrix.multiplyMatrices(this.unbody, wheelMatrix(this.wheel, v.sway!, spots[i])));
     }
   }
 
@@ -340,7 +505,7 @@ export class Fleet {
 
   /** Distance from a point to the vehicle's footprint rectangle (0 inside). */
   distanceToBody(v: Vehicle, x: number, y: number): number {
-    const [hw, hl] = VEHICLE_SIZE[v.type];
+    const [hw, hl] = sizeOf(v);
     const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
     const dx = x - v.x, dy = y - v.y;
     const lf = dx * fx + dy * fy, lr = dx * -fy + dy * fx;
@@ -352,7 +517,7 @@ export class Fleet {
   resolveCircle(pos: { x: number; y: number }, radius: number, ignore?: Vehicle, z = 0): void {
     this.forEachNear(pos.x, pos.y, radius + 3, (v) => {
       if (v === ignore || v.knocked || Math.abs(v.z - z) > LEVEL_GAP) return;
-      const [hw, hl] = VEHICLE_SIZE[v.type];
+      const [hw, hl] = sizeOf(v);
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       // Lateral axis on the map (the footprint is symmetric, so its sign doesn't matter).
       const rx = -fy, ry = fx;
@@ -388,7 +553,7 @@ export class Fleet {
     // Parked cars and buses take a share of the momentum and slide off: the harder the hit, the further.
     this.forEachNear(pos.x, pos.y, radius + 7, (v) => {
       if (v === self || isCycle(v.type) || v.knocked || Math.abs(v.z - z) > LEVEL_GAP || sp * keep < 0.1) return;
-      const [hw, hl] = VEHICLE_SIZE[v.type];
+      const [hw, hl] = sizeOf(v);
       if (!contact(pos.x, pos.y, radius, v.x, v.y, v.heading, hw, hl, tmp)) return;
       const s = this.shoved.get(v);
       const nx = tmp[2], ny = tmp[3];
@@ -452,7 +617,7 @@ export class Fleet {
       v.y += s.vy * dt;
       v.heading += s.spin * dt;
       // Off walls, other parked cars and into any e-bikes in the way.
-      const [hw, hl] = VEHICLE_SIZE[v.type];
+      const [hw, hl] = sizeOf(v);
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       for (const off of [-(hl - hw), 0, hl - hw]) {
         pos.x = v.x + fx * off;

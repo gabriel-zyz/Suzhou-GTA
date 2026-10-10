@@ -5,6 +5,8 @@ import { STEP, type Terrain } from '../world/terrain';
 import type { Fleet, Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle } from './models';
 import { swayStep } from './suspension';
+import { CARS, carLayout } from './cars';
+import { NIGHT } from '../world/night';
 
 interface Handling {
   maxSpeed: number; // m/s
@@ -88,8 +90,22 @@ export class Driver {
     private readonly others: Collidable[] = [],
     private readonly rough: Rough | null = null,
   ) {
-    this.handling = HANDLING[vehicle.type];
+    const h = HANDLING[vehicle.type];
+    if (vehicle.type === VehicleType.Car) {
+      // A car's wheelbase and bulk by its model.
+      const l = carLayout(vehicle.model), off = l.hl - l.hw, def = CARS[vehicle.model];
+      const n = Math.max(3, Math.ceil((2 * off) / 1.5) + 1);
+      this.handling = { ...h, wheelbase: l.axles[0] - l.axles[l.axles.length - 1], circles: Array.from({ length: n }, (_, i) => -off + (2 * off * i) / (n - 1)), radius: l.hw };
+      // The slow ones (three-wheelers, runabouts, the sightseeing cart): their own top speed and
+      // pull, and the camera as far back as their size wants.
+      if (def?.top) Object.assign(this.handling, { maxSpeed: def.top, accel: def.accel ?? h.accel, maxReverse: 3, cameraDistance: Math.max(5.5, 1.7 * l.hl + 1.3), cameraHeight: def.trike ? 1.5 : h.cameraHeight + Math.max(0, def.h - 1.6) });
+    } else this.handling = h;
   }
+
+  /** Seconds the throttle has been down, and the speed a moment ago (for the exhaust). */
+  private lastSpeed = 0;
+  /** How hard the car is speeding up (m/s², smoothed). */
+  accel = 0;
 
   update(dt: number, input: Input): void {
     const h = this.handling;
@@ -186,6 +202,16 @@ export class Driver {
     const targetLean = isCycle(v.type) ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
     this.lean += (targetLean - this.lean) * Math.min(1, dt * 6);
     const jolt = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
+    // The lamps: running lights (headlamps after dark), the brake lamps braking or held at a stop,
+    // the reversing lamps going backwards.
+    if (v.lamps) {
+      v.lamps.x = NIGHT.value > 0.3 ? 1 : 0.5;
+      const braking = (reverse && this.speed > 0.3) || (throttle && this.speed < -0.3) || handbrake || (Math.abs(this.speed) < 0.3 && !throttle && !reverse);
+      v.lamps.y += ((braking ? 1 : 0) - v.lamps.y) * Math.min(1, dt * 12);
+      v.lamps.z = this.speed < -0.2 ? 4 : 0;
+    }
+    if (dt > 0) this.accel += ((this.speed - this.lastSpeed) / dt - this.accel) * Math.min(1, dt * 5);
+    this.lastSpeed = this.speed;
     // The body on its springs, the wheels rolling and steered as the player steers.
     if (v.sway) swayStep(v.sway, v.type, dt, this.speed, v.heading, this.terrain.heightAt(v.x, v.y, v.z), this.steer);
     this.fleet.sync(v, this.lean + jolt * 0.07, Math.abs(jolt) * 0.08);

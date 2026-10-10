@@ -6,7 +6,7 @@ import { KERB_HEDGE } from '../world/greenBelts';
 import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Vehicle } from '../vehicles/fleet';
-import { LEVEL_GAP, VEHICLE_SIZE } from '../vehicles/fleet';
+import { LEVEL_GAP, sizeOf } from '../vehicles/fleet';
 import { isCycle } from '../vehicles/models';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
@@ -675,7 +675,7 @@ export class Crowd {
     const sp = Math.abs(speed);
     const bike = isCycle(v.type);
     if (sp < (bike ? 4 : 3)) return;
-    const [hw, hl] = VEHICLE_SIZE[v.type];
+    const [hw, hl] = sizeOf(v);
     // Forward is the way it's moving (backwards when reversing).
     const s = Math.sign(speed);
     const fx = Math.sin(v.heading) * s, fy = -Math.cos(v.heading) * s;
@@ -702,7 +702,7 @@ export class Crowd {
 
   /** Knocks a pedestrian over if the player's vehicle is touching them. */
   private hitBy(p: Ped, v: Vehicle, speed: number): boolean {
-    const [hw, hl] = VEHICLE_SIZE[v.type];
+    const [hw, hl] = sizeOf(v);
     const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
     const dx = p.x - v.x, dy = p.y - v.y;
     if (Math.abs(dx) > hl + 1 || Math.abs(dy) > hl + 1) return false;

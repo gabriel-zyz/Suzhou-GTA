@@ -44,14 +44,18 @@ import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
-import { setNight } from './world/night';
-import { Fleet, type Vehicle } from './vehicles/fleet';
+import { NIGHT, setNight } from './world/night';
+import { Fleet, plateLamp, sizeOf, type Vehicle } from './vehicles/fleet';
+import { Headlights } from './vehicles/headlights';
 import { Driver } from './vehicles/drive';
 import { BIKE, VehicleType } from './vehicles/models';
 import { Traffic } from './vehicles/traffic';
+import { Exhaust } from './vehicles/exhaust';
+import { CARS, carLayout } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
-import { FigureBatch, pedalPose, randomLook } from './people/figures';
+import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, pedalPose, randomLook } from './people/figures';
+import { BODY } from './people/body';
 import { Animals } from './people/animals';
 import { Crowd } from './people/crowd';
 import { CHARACTERS } from './people/characters';
@@ -380,7 +384,13 @@ async function main(): Promise<void> {
   if (wires) cull.add(wires, 160);
   cull.add(poles.cables, 220);
   cull.add(poles.poles, 600);
-  scene.add(traffic.group, figures.group, signals.group);
+  // Puffs from the tailpipes of the cars that burn petrol.
+  const exhaust = new Exhaust();
+  traffic.exhaust = exhaust;
+  // After dark, the headlamps light the road ahead.
+  const headlights = new Headlights();
+  traffic.headlights = headlights;
+  scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
@@ -479,7 +489,12 @@ async function main(): Promise<void> {
     });
     if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
     else if (v.type === VehicleType.Bike) player.mount(object, BIKE.saddle[1], 0, pedalPose(player.pose, 0));
-    else player.object.visible = false;
+    else if (v.type === VehicleType.Car) {
+      // Behind the wheel, seen through the glass; astride a three-wheeler.
+      const l = carLayout(v.model), seat = l.seat;
+      if (l.ride) player.mount(object, seat.z, seat.y, RIDING, seat.x);
+      else player.mount(object, seat.z, seat.y - BODY.hipY, CARS[v.model]?.cab ? DRIVING_CAB : DRIVING, seat.x);
+    } else player.object.visible = false;
     walkDistance = view.distance;
     view.distance = driver.handling.cameraDistance;
     view.targetHeight = driver.handling.cameraHeight;
@@ -501,6 +516,8 @@ async function main(): Promise<void> {
     });
     const { spot } = spots[0].moved <= spots[1].moved ? spots[0] : spots[1];
     player.dismount(scene, spot.x, spot.y, v.heading, v.z);
+    // Engine off: the lamps go out.
+    v.lamps?.set(0, 0, 0, plateLamp(v));
     fleet.sync(v);
     driver = null;
     view.distance = walkDistance;
@@ -512,7 +529,7 @@ async function main(): Promise<void> {
     const px = player.position.x, py = -player.position.z;
     const taken = traffic.hijack(px, py, only ? 1e9 : ENTER_REACH, player.position.y, only);
     if (!taken) return false;
-    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined);
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, taken.type !== VehicleType.Car && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate);
     // Out on the far side from the player.
     const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
     const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
@@ -751,6 +768,14 @@ async function main(): Promise<void> {
     animals.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
+    fleet.lodUpdate(dt, camera.position);
+    // Anyone sat in a parked car that's been taken or shoved gets out and runs.
+    for (const v of fleet.evicted.splice(0)) {
+      const lx = Math.cos(v.heading), ly = Math.sin(v.heading), s = carLayout(v.model).seat.x > 0 ? 1 : -1;
+      const spot = { x: v.x + lx * 1.4 * s, y: v.y + ly * 1.4 * s };
+      walls.resolveCircle(spot, 0.35, v.z);
+      crowd.spawnFleeing(spot.x, spot.y, traffic.occupantOf(v) ?? randomLook(), player.position.x, -player.position.z);
+    }
     // Fallen leaves swirl up behind whatever the player drives over them, and a few round running feet.
     if (driver && Math.abs(driver.speed) > 1.5 && litter.at(driver.vehicle.x, driver.vehicle.y)) {
       const v = driver.vehicle;
@@ -759,6 +784,21 @@ async function main(): Promise<void> {
       leaves.emit(mapX, mapY, player.position.y, Math.sin(player.heading) * player.speed, -Math.cos(player.heading) * player.speed, dt * 0.3, 'gold');
     }
     leaves.update(dt, (x, y) => terrain.heightAt(x, y));
+    // The player's own car puffs too, if it burns petrol.
+    if (driver && driver.vehicle.type === VehicleType.Car && !driver.vehicle.green) {
+      const v = driver.vehicle, e = carLayout(v.model).exhaust;
+      const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), lx = Math.cos(v.heading), ly = Math.sin(v.heading);
+      exhaust.emit(v.x + lx * e.x + fx * e.z, v.y + ly * e.x + fy * e.z, v.z + e.y, fx * driver.speed, fy * driver.speed, -fx, -fy, Math.max(0, driver.accel), dt);
+    }
+    exhaust.update(dt, camera);
+    // The player's own headlamps on the road (traffic has put down everyone else's).
+    if (driver?.vehicle.object && (driver.vehicle.lamps?.x ?? (NIGHT.value > 0.3 ? 1 : 0)) >= 0.75 && driver.vehicle.type !== VehicleType.Bike) {
+      const v = driver.vehicle, o = v.object!;
+      o.updateMatrixWorld();
+      const [hw, hl] = sizeOf(v);
+      headlights.add(o.matrixWorld, hl, v.type === VehicleType.Ebike ? 0.45 : hw / 0.9, v.type === VehicleType.Ebike ? 0.55 : 1);
+    }
+    headlights.end();
     fences.update(dt, mapX, mapY);
     interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).

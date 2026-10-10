@@ -48,9 +48,11 @@ export interface Sway {
   heading: number;
   ground: number;
   fresh: boolean;
+  /** Its wheels, where they aren't its type's (a car's are its model's: models.wheelSpots). */
+  spots?: WheelSpot[];
 }
 
-export const newSway = (): Sway => ({ pitch: 0, pitchV: 0, roll: 0, rollV: 0, lift: 0, liftV: 0, spin: 0, steer: 0, speed: 0, heading: 0, ground: 0, fresh: true });
+export const newSway = (spots?: WheelSpot[]): Sway => ({ pitch: 0, pitchV: 0, roll: 0, rollV: 0, lift: 0, liftV: 0, spin: 0, steer: 0, speed: 0, heading: 0, ground: 0, fresh: true, spots });
 
 /** Speeding up of a damped spring at x moving at v, pulled towards `target` (w: 2π × its frequency). */
 const pull = (x: number, v: number, target: number, w: number, damping: number) => w * w * (target - x) - 2 * damping * w * v;
@@ -68,7 +70,7 @@ export function swayStep(s: Sway, type: VehicleType, dt: number, speed: number, 
     s.ground = ground;
     s.fresh = false;
   }
-  const wheels = WHEELS[type];
+  const wheels = s.spots ?? WHEELS[type];
   const accel = THREE.MathUtils.clamp((speed - s.speed) / dt, -15, 15);
   const turn = Math.atan2(Math.sin(heading - s.heading), Math.cos(heading - s.heading)) / dt;
   s.spin = (s.spin + (speed * dt) / wheels[0].r) % (Math.PI * 2);
@@ -103,6 +105,7 @@ export function swayStep(s: Sway, type: VehicleType, dt: number, speed: number, 
 
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const pivot = new THREE.Vector3();
+const scale = new THREE.Vector3();
 
 /**
  * The body on its springs, in the vehicle's frame (on the ground, nose along +z): pitched and
@@ -110,7 +113,7 @@ const pivot = new THREE.Vector3();
  */
 export function bodyMatrix(out: THREE.Matrix4, s: Sway, type: VehicleType): THREE.Matrix4 {
   if (!SPRINGS[type]) return out.identity();
-  const w = WHEELS[type];
+  const w = s.spots ?? WHEELS[type];
   pivot.set(0, w[0].r, (w[0].z + w[w.length - 1].z) / 2);
   out.makeRotationFromEuler(euler.set(-s.pitch, 0, s.roll));
   // Turn about the pivot: p + lift - R p.
@@ -124,5 +127,6 @@ export function bodyMatrix(out: THREE.Matrix4, s: Sway, type: VehicleType): THRE
 /** A wheel in the vehicle's frame: at its place, steered if it's a front one, turned as far as it has rolled. */
 export function wheelMatrix(out: THREE.Matrix4, s: Sway, w: WheelSpot): THREE.Matrix4 {
   out.makeRotationFromEuler(euler.set(s.spin, w.steer ? s.steer : 0, 0));
+  if (w.k && w.k !== 1) out.scale(scale.setScalar(w.k));
   return out.setPosition(w.x, w.y, w.z);
 }

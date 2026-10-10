@@ -81,6 +81,15 @@ export const STANDING: Pose = { legL: 0, legR: 0, kneeL: 0.02, kneeR: 0.02, armL
 /** Sitting on a scooter: thighs forward, shins down to the footboard, hands on the bars. */
 export const RIDING: Pose = { legL: -1.3, legR: -1.3, kneeL: 1.45, kneeR: 1.45, armL: -1.15, armR: -1.15, elbowL: -0.35, elbowR: -0.35, tilt: 0.18, bob: 0, down: 0, head: 0, hold: false, phase: 0, footL: 0, footR: 0 };
 
+/**
+ * Behind the wheel of a car: leaning back in the seat, the legs out forward into the footwell (the
+ * feet stay inside the body, above its underside), the hands up on the wheel.
+ */
+export const DRIVING: Pose = { legL: -1.55, legR: -1.55, kneeL: 0.35, kneeR: 0.35, armL: -0.62, armR: -0.62, elbowL: -1.05, elbowR: -1.05, tilt: -0.38, bob: 0, down: 0, head: 0.3, hold: false, phase: 0, footL: 0.4, footR: 0.4 };
+
+/** Up in a truck's cab: sat upright, the shins down to the pedals, the hands on a wheel set more upright. */
+export const DRIVING_CAB: Pose = { legL: -1.5, legR: -1.5, kneeL: 1.35, kneeR: 1.35, armL: -0.85, armR: -0.85, elbowL: -0.75, elbowR: -0.75, tilt: -0.1, bob: 0, down: 0, head: 0.08, hold: false, phase: 0, footL: 0, footR: 0 };
+
 export const HERO_LOOK: Look = { type: CHARACTERS.indexOf(HERO), scale: 1 };
 
 /**

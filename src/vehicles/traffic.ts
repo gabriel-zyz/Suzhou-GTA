@@ -3,11 +3,16 @@ import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
-import { BIKE, BODY_COLORS, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleMaterial, wheelGeometry } from './models';
+import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
+import { BODY } from '../people/body';
+import { NIGHT } from '../world/night';
+import { CARS, carGeometry, carLayout, isGreen, trafficModel } from './cars';
+import type { Exhaust } from './exhaust';
+import type { Headlights } from './headlights';
+import { BIKE, BODY_COLORS, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { CHARACTERS } from '../people/characters';
-import { LEVEL_GAP, MASS, VEHICLE_SIZE, contact, groundPose, impulse, spinFrom, type Fleet, type Vehicle } from './fleet';
+import { LEVEL_GAP, MASS, contact, groundPose, impulse, sizeOf, spinFrom, type Fleet, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
@@ -63,8 +68,49 @@ const SPEC: Record<VehicleType, Spec> = {
   [VehicleType.Bike]: { hw: 0.3, hl: 0.9, circles: [-0.45, 0.45], radius: 0.34, accel: 1.1, brake: 4, gap: 1.2 },
 };
 
+const carSpecs: Spec[] = [];
+
+/** A car's spec by its model: its footprint, and a delivery truck slower to get going and to stop. */
+function carSpec(model: number): Spec {
+  return (carSpecs[model] ??= (() => {
+    const l = carLayout(model), base = SPEC[VehicleType.Car];
+    const off = l.hl - l.hw, n = Math.max(3, Math.ceil((2 * off) / 1.5) + 1);
+    const circles = Array.from({ length: n }, (_, i) => -off + (2 * off * i) / (n - 1));
+    const truck = CARS[model]?.extra === 'truck';
+    return { ...base, hw: l.hw, hl: l.hl, circles, radius: l.hw + 0.03, accel: truck ? 1.8 : base.accel, brake: truck ? 5.5 : base.brake, gap: truck ? 2.6 : base.gap };
+  })());
+}
+
+/** Cars this close to the camera (m) are drawn in full, glass, cabin and spoked wheels; further off plain. */
+const CAR_NEAR = 50;
+/** Drivers can be seen in the cars this close to the camera (m). */
+const DRIVER_DISTANCE = 45;
+/** Exhaust is drawn from the cars this close (m). */
+const EXHAUST_DISTANCE = 70;
+
+/**
+ * Which lanes a vehicle keeps to and how fast it goes there: its type's, except the slow cars
+ * (cars.ts CarDef lane): the three-wheelers and the old folks' runabouts (SLOW) at an e-bike's pace
+ * in the kerb-side lane where cars go and down the lanes too narrow for them, but not on the
+ * pedestrian and stone-paved streets; the sightseeing carts (WALK) down the pedestrian streets and
+ * nowhere else.
+ */
+const WALK = 4;
+const SLOW = 5;
+const laneClass = (type: VehicleType, model: number): number => {
+  if (type !== VehicleType.Car) return type;
+  const lane = CARS[model]?.lane;
+  return lane === 'cycle' ? SLOW : lane === 'walk' ? WALK : type;
+};
+/** Paved for people on foot: no motor traffic but the sightseeing carts (as checks.ts counts it). */
+const walkOnly = (e: GraphEdge) => (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor;
+
 /** Speed limits (m/s) by road class. */
-const LIMIT: Record<VehicleType, number[]> = {
+const LIMIT: Record<number, number[]> = {
+  // The sightseeing carts: about 10 km/h among the crowds.
+  [WALK]: [2.8],
+  // Three-wheelers and runabouts: an e-bike's pace.
+  [SLOW]: [7, 6.5, 6, 4.5],
   [VehicleType.Car]: [13, 11, 7.5],
   [VehicleType.Ebike]: [7, 6.5, 6, 3.2],
   [VehicleType.Bus]: [11, 9.5],
@@ -91,9 +137,20 @@ interface Planned {
 interface Agent {
   id: number;
   type: VehicleType;
+  /** A car's model (cars.ts), green plates (no exhaust), and who is driving it. */
+  model: number;
+  green: boolean;
+  /** Its plate number (plates.ts), and the lanes it keeps to (laneClass). */
+  plate: number;
+  cls: number;
+  driver: Look | null;
   spec: Spec;
   color: THREE.Color;
   rider: Look | null;
+  /** The lamps (vehicleMaterial's Lamps) and what they go by: last speed, seconds to the next look ahead for a turn. */
+  lamps: THREE.Vector4;
+  lastSpeed: number;
+  signal: number;
   path: Path;
   legs: Planned[];
   d: number;
@@ -199,6 +256,43 @@ function cyclist(): Look {
   return look;
 }
 
+/**
+ * Random draws for how the cars look (model, plates, driver, paint): a stream of their own, so
+ * choosing them doesn't shift Math.random, which the regression checks replay seeded.
+ */
+let looksSeed = 0x2f6b9a1;
+const looks = (): number => {
+  looksSeed = (looksSeed + 0x6d2b79f5) | 0;
+  let t = Math.imul(looksSeed ^ (looksSeed >>> 15), 1 | looksSeed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** Hats that keep their own height (the rest would come through a car's roof). */
+const DRIVER_HATS = new Set([undefined, 'cap', 'flatcap', 'visor', 'headband']);
+
+/**
+ * Someone from the street to drive a car: bareheaded or in a cap, and not so tall their head is in
+ * the roof. By the car: an old one in a runabout, a courier on a parcel three-wheeler, a working
+ * man on a goods one (open to the sky, any hat will do).
+ */
+function driverLook(model = 0): Look {
+  const id = CARS[model]?.id;
+  if (id === 'express') return { type: Math.max(0, CHARACTERS.findIndex((c) => c.id === 'courier')), scale: 0.97 + looks() * 0.05 };
+  const fits = (ch: (typeof CHARACTERS)[number] | undefined, scale: number) => {
+    if (!ch) return false;
+    if (id === 'cargo') return ch.sex === 'm' && (ch.age === 'adult' || ch.age === 'old') && !ch.hold;
+    if (!(DRIVER_HATS.has(ch.hat) && ch.hair !== 'bun' && scale * (ch.scale ?? 1) <= 1.02)) return false;
+    return id !== 'mobility' || ch.age === 'old';
+  };
+  let look = randomLook(looks, 'walk');
+  for (let i = 0; i < (id === 'mobility' || id === 'cargo' ? 40 : 12) && !fits(CHARACTERS[look.type], look.scale); i++) look = randomLook(looks, 'walk');
+  return look;
+}
+
+/** Sat in a parked car, waiting: back in the seat, the hands up in front of the chest over a phone, looking down at it a little. */
+export const WAITING: Pose = { ...DRIVING, armL: -0.5, armR: -0.5, elbowL: -1.65, elbowR: -1.65, head: 0.35 };
+
 /** Grid cell (STATIC_CELL m square) of the fixed obstacles' index. */
 const STATIC_CELL = 8;
 const staticCell = (x: number, y: number) => (Math.floor(x / STATIC_CELL) + 4096) * 8192 + Math.floor(y / STATIC_CELL) + 4096;
@@ -251,6 +345,9 @@ export interface BusInfo {
 /** What a hijacked vehicle was, so it can carry on as a player vehicle. */
 export interface Hijacked {
   type: VehicleType;
+  model: number;
+  green: boolean;
+  plate: number;
   color: THREE.Color;
   x: number;
   y: number;
@@ -292,13 +389,26 @@ export class Traffic {
   private readonly cranks: THREE.InstancedMesh;
   /** Each kind's wheels, turning and steering apart from the body. */
   private readonly wheels: Record<VehicleType, THREE.InstancedMesh>;
+  /** Each car model's bodies, glass and lamps. */
+  private readonly cars: { body: THREE.InstancedMesh; glass: THREE.InstancedMesh; lamps: THREE.InstancedBufferAttribute; count: number; far: THREE.InstancedMesh; farLamps: THREE.InstancedBufferAttribute; farCount: number }[] = [];
+  /** Puffs of exhaust from the cars that burn petrol (main.ts sets it). */
+  exhaust: Exhaust | null = null;
+  /** The pools of light the headlamps throw on the road after dark (main.ts sets it, and ends each frame's). */
+  headlights: Headlights | null = null;
+  /** The e-bikes', buses' and bikes' material: their lamps on after dark. */
+  private readonly sharedLamps: THREE.Vector4;
+  private readonly eye = new THREE.Vector3();
+  private readonly carBody = new THREE.Matrix4();
+  private readonly seat = new THREE.Matrix4();
   private readonly body = new THREE.Matrix4();
   private readonly wheel = new THREE.Matrix4();
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
+  /** Who sits in each parked car with someone in it (Fleet occupied), chosen when first seen. */
+  private readonly occupants = new WeakMap<Vehicle, Look>();
   private readonly curveOk = new Map<string, boolean>();
   /** Per vehicle type, streets around the player: the stretch [from, to] of each inside the spawn radius. */
-  private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], []];
+  private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], [], [], [], []];
   private candidateTimer = 0;
   private nextId = 1;
   private readonly frustum = new THREE.Frustum();
@@ -338,6 +448,7 @@ export class Traffic {
   ) {
     this.group.name = 'traffic';
     const material = vehicleMaterial();
+    this.sharedLamps = material.userData.lamps.value;
     const mesh = (type: VehicleType, wheels = false) => {
       const geometry = wheels ? wheelGeometry(type) : type === VehicleType.Bike ? riddenBikeGeometry(false) : vehicleGeometry(type, false);
       const m = new THREE.InstancedMesh(geometry, material, (TARGET[type] + 12) * (wheels ? WHEELS[type].length : 1));
@@ -350,7 +461,45 @@ export class Traffic {
       this.group.add(m);
       return m;
     };
+    // The cars, a set of meshes for each model: the body (its cabin inside), its windows to see the
+    // driver through, and the lamps lit per car.
+    const carMaterial = vehicleMaterial(undefined, { instanced: true }), glassMaterial = vehicleGlassMaterial();
+    const perModel = TARGET[VehicleType.Car] + 12;
+    CARS.forEach((_, model) => {
+      const g = carGeometry(model);
+      const body = g.body.clone();
+      const lamps = new THREE.InstancedBufferAttribute(new Float32Array(perModel * 4), 4);
+      lamps.setUsage(THREE.DynamicDrawUsage);
+      body.setAttribute('aLamp', lamps);
+      const m = new THREE.InstancedMesh(body, carMaterial, perModel);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, new THREE.Color());
+      m.count = 0;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      const glass = new THREE.InstancedMesh(g.glass, glassMaterial, perModel);
+      glass.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      glass.count = 0;
+      glass.frustumCulled = false;
+      glass.renderOrder = 1;
+      // Further off, the plain version with its wheels on.
+      const farGeometry = g.far.clone();
+      const farLamps = new THREE.InstancedBufferAttribute(new Float32Array(perModel * 4), 4);
+      farLamps.setUsage(THREE.DynamicDrawUsage);
+      farGeometry.setAttribute('aLamp', farLamps);
+      const far = new THREE.InstancedMesh(farGeometry, carMaterial, perModel);
+      far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      far.setColorAt(0, new THREE.Color());
+      far.count = 0;
+      far.castShadow = true;
+      far.frustumCulled = false;
+      this.group.add(m, glass, far);
+      this.cars.push({ body: m, glass, lamps, count: 0, far, farLamps, farCount: 0 });
+    });
     this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus), [VehicleType.Bike]: mesh(VehicleType.Bike) };
+    // The cars are drawn by model (above); only their wheels from here.
+    this.meshes[VehicleType.Car].visible = false;
     this.wheels = { [VehicleType.Car]: mesh(VehicleType.Car, true), [VehicleType.Ebike]: mesh(VehicleType.Ebike, true), [VehicleType.Bus]: mesh(VehicleType.Bus, true), [VehicleType.Bike]: mesh(VehicleType.Bike, true) };
     this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -415,9 +564,12 @@ export class Traffic {
 
   // ---------- network ----------
 
-  private allows(type: VehicleType, e: GraphEdge): boolean {
+  private allows(type: number, e: GraphEdge): boolean {
+    // The sightseeing carts: the pedestrian streets only.
+    if (type === WALK) return (e.k === RoadClass.Pedestrian || e.s === RoadStandard.Pedestrian) && !e.elevated && e.w >= 4;
+    if (type === SLOW) return !e.gated && !e.elevated && e.k <= RoadClass.Pedestrian && !walkOnly(e) && e.w >= 2.6;
     // No e-bikes on the expressways; buses keep to the main roads; no town traffic behind a barrier gate.
-    if (e.gated && !isCycle(type)) return false;
+    if (e.gated && !isCycle(type as VehicleType)) return false;
     if (type === VehicleType.Bus) return e.k <= RoadClass.Medium && e.w >= 6 && !e.elevated;
     return type === VehicleType.Car ? e.k <= RoadClass.Minor && e.w >= 4.5 : e.k <= RoadClass.Pedestrian && !e.elevated;
   }
@@ -426,8 +578,11 @@ export class Traffic {
    * Lane centre offsets (m, right of travel) on an edge. Behind a lane fence
    * motor traffic keeps to its side of the railing and e-bikes to theirs.
    */
-  private lanes(type: VehicleType, e: GraphEdge): number[] {
-    if (isCycle(type)) {
+  private lanes(type: number, e: GraphEdge): number[] {
+    if (type === WALK) return [e.oneway ? 0 : e.w / 4];
+    // The slow ones: the kerb-side motor lane where cars go, the middle of a lane too narrow for cars.
+    if (type === SLOW) return this.allows(VehicleType.Car, e) ? this.lanes(VehicleType.Car, e).slice(-1) : [e.oneway || e.w < 5 ? 0 : e.w / 4];
+    if (isCycle(type as VehicleType)) {
       // E-bikes (and bicycles) keep to the kerb; on pedestrian streets they weave down the right half.
       if (e.k === RoadClass.Pedestrian || e.s === RoadStandard.Pedestrian) return [e.oneway ? 0 : e.w / 4];
       if (e.fence) return [e.w / 2 - e.fence / 2];
@@ -471,13 +626,14 @@ export class Traffic {
   }
 
   /** Whether vehicles of this type can use an edge without clipping buildings (cached). */
-  private canDrive(type: VehicleType, e: GraphEdge): boolean {
+  private canDrive(type: number, e: GraphEdge, hw = SPEC[type as VehicleType]?.hw ?? 0.95): boolean {
     if (!this.allows(type, e)) return false;
-    const key = e.id * 2 + type;
+    // By lane class and how wide (an e-bike and a three-wheeler share lanes, not clearances).
+    const key = (e.id * 8 + type) * 4 + (hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3);
     let ok = this.drivable.get(key);
     if (ok !== undefined) return ok;
     ok = true;
-    const hw = SPEC[type].hw - 0.15;
+    hw -= 0.15;
     const dirs: (1 | -1)[] = e.oneway ? [e.oneway] : [1, -1];
     for (const dir of dirs) {
       for (const lane of this.lanes(type, e)) {
@@ -509,7 +665,7 @@ export class Traffic {
     return leg.dir > 0 ? leg.edge.a : leg.edge.b;
   }
 
-  private limitOf(type: VehicleType, e: GraphEdge): number {
+  private limitOf(type: number, e: GraphEdge): number {
     return LIMIT[type][Math.min(e.k, LIMIT[type].length - 1)];
   }
 
@@ -596,9 +752,9 @@ export class Traffic {
     const endX = tmp[2], endY = tmp[3];
     const options: { plan: Planned; curve: number[]; weight: number }[] = [];
     const tryLeg = (leg: Leg, uTurn: boolean, weight: number) => {
-      const lanes = this.lanes(a.type, leg.edge);
+      const lanes = this.lanes(a.cls, leg.edge);
       const offset = lanes[Math.floor(Math.random() * lanes.length)];
-      const plan: Planned = { leg, offset, limit: this.limitOf(a.type, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+      const plan: Planned = { leg, offset, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
       const curve = this.curve(last, plan, uTurn);
       if (!this.curveClear(a, last, plan, curve)) return;
       options.push({ plan, curve, weight });
@@ -607,7 +763,7 @@ export class Traffic {
       const e = this.graph.edges[id];
       if (e === last.leg.edge) continue;
       const dir: 1 | -1 = e.a === node ? 1 : -1;
-      if (e.a === e.b || (e.oneway && e.oneway !== dir) || !this.canDrive(a.type, e)) continue;
+      if (e.a === e.b || (e.oneway && e.oneway !== dir) || !this.canDrive(a.cls, e, a.spec.hw)) continue;
       const leg: Leg = { edge: e, dir };
       this.graph.point(leg, 0, 0, tmp2);
       const turn = endX * tmp2[2] + endY * tmp2[3];
@@ -659,7 +815,7 @@ export class Traffic {
   // ---------- spawning ----------
 
   private refreshCandidates(): void {
-    const lists: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], [], []];
+    const lists: { edge: GraphEdge; from: number; to: number; weight: number }[][] = [[], [], [], [], [], []];
     this.graph.forEachNear(this.player.x, this.player.y, SPAWN_RADIUS, (edge, s, d) => {
       if (edge.line.length < 6) return;
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
@@ -671,6 +827,8 @@ export class Traffic {
         lists[VehicleType.Bike].push({ edge, from, to, weight: (to - from) * [1, 1.5, 1.5, 1.5][edge.k] });
       }
       if (this.allows(VehicleType.Bus, edge)) lists[VehicleType.Bus].push({ edge, from, to, weight: to - from });
+      if (this.allows(WALK, edge)) lists[WALK].push({ edge, from, to, weight: to - from });
+      if (this.allows(SLOW, edge)) lists[SLOW].push({ edge, from, to, weight: (to - from) * [1.2, 2, 2, 1.5][edge.k] });
     });
     this.candidates = lists;
   }
@@ -681,7 +839,11 @@ export class Traffic {
 
   /** Tries once to add a vehicle of the given type somewhere on the streets around the player. */
   private trySpawn(type: VehicleType, anywhere: boolean): void {
-    const list = this.candidates[type];
+    // A car's model first: the slow ones go where the e-bikes go, the sightseeing carts down the pedestrian streets.
+    const model = type === VehicleType.Car ? trafficModel(looks()) : 0;
+    const cls = laneClass(type, model);
+    const spec = type === VehicleType.Car ? carSpec(model) : SPEC[type];
+    const list = this.candidates[cls];
     if (!list.length) return;
     let total = 0;
     for (const c of list) total += c.weight;
@@ -692,7 +854,7 @@ export class Traffic {
       if (r <= 0) { pick = c; break; }
     }
     const edge = pick.edge;
-    if (!this.canDrive(type, edge)) return;
+    if (!this.canDrive(cls, edge, spec.hw)) return;
     const dir: 1 | -1 = edge.oneway ? edge.oneway : Math.random() < 0.5 ? 1 : -1;
     const leg: Leg = { edge, dir };
     const L = edge.line.length;
@@ -700,7 +862,7 @@ export class Traffic {
     if (t1 - t0 < 3) return;
     const s = pick.from + Math.random() * (pick.to - pick.from);
     const t = Math.min(Math.max(dir > 0 ? s : L - s, t0 + 1), t1 - 1);
-    const lanes = this.lanes(type, edge);
+    const lanes = this.lanes(cls, edge);
     const offset = lanes[Math.floor(Math.random() * lanes.length)];
     this.graph.point(leg, t, offset, tmp);
     const x = tmp[0], y = tmp[1];
@@ -715,21 +877,24 @@ export class Traffic {
       if (Math.hypot(v.x - x, v.y - y) < 3.5 && Math.abs(v.z - z) < LEVEL_GAP) parked = true;
     });
     if (parked) return;
-    const spec = SPEC[type];
     // Not on top of a stone ball or a post.
     const near = this.statics.get(staticCell(x, y));
     for (let i = 0; near && i < near.length; i += 3) if (Math.hypot(near[i] - x, near[i + 1] - y) < spec.hl + near[i + 2] + 0.5) return;
-    const colors = BODY_COLORS[type];
+    const colors = type === VehicleType.Car ? CARS[model].colors.map((c) => new THREE.Color(c)) : BODY_COLORS[type];
+    const green = type === VehicleType.Car && isGreen(model, looks());
+    const plate = Math.floor(looks() * 251);
     const a: Agent = {
-      id: this.nextId++, type, spec, color: colors[Math.floor(Math.random() * colors.length)],
+      id: this.nextId++, type, model, green, plate, cls, spec, color: colors[Math.floor(Math.random() * colors.length)],
+      driver: type === VehicleType.Car ? driverLook(model) : null,
+      lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
       rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? cyclist() : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
-      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, sway: newSway(),
+      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : undefined),
     };
-    const plan: Planned = { leg, offset, limit: this.limitOf(type, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+    const plan: Planned = { leg, offset, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
     this.appendLane(a, plan, t);
     a.legs.push(plan);
@@ -892,7 +1057,7 @@ export class Traffic {
     if (!p.vehicle && !p.riding && Math.abs(p.x - cx) < r && Math.abs(p.y - cy) < r && Math.abs(p.z - a.z) < LEVEL_GAP) obs.push(p.x, p.y, 0.4, p.speed, -1, p.speed < 0.3 ? 1 : 0);
     this.fleet.near(cx, cy, r, (v) => {
       if (Math.abs(v.z - a.z) > LEVEL_GAP || (a.ghost > 0 && v !== p.vehicle)) return;
-      const [hw, hl] = VEHICLE_SIZE[v.type];
+      const [hw, hl] = sizeOf(v);
       const vx = Math.sin(v.heading), vy = -Math.cos(v.heading);
       const moving = v === p.vehicle && Math.abs(p.speed) > 0.3;
       const offs = v.type === VehicleType.Car ? [-1.45, 0, 1.45] : [-0.45, 0.45];
@@ -1221,6 +1386,8 @@ export class Traffic {
 
   update(dt: number, camera: THREE.Camera, player: PlayerState): void {
     this.player = player;
+    this.eye.setFromMatrixPosition(camera.matrixWorld);
+    VEHICLE_TIME.value += dt;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
 
@@ -1246,6 +1413,7 @@ export class Traffic {
       this.pose(a, dt);
       a.z = this.terrain.heightAt(a.x, a.y, a.z);
       swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
+      if (a.type === VehicleType.Car) this.lampsOf(a, dt);
       const dist = Math.hypot(a.x - player.x, a.y - player.y);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
@@ -1259,6 +1427,42 @@ export class Traffic {
     this.chainCrashes();
     this.updateWrecks(dt, player);
     this.render();
+  }
+
+  /**
+   * A car's lamps: running lights by day and headlamps after dark; the brake lamps while it slows
+   * and while it waits (foot on the brake); an indicator a little before a turn, hazards when it
+   * has been hit; and a puff of exhaust, more pulling away.
+   */
+  private lampsOf(a: Agent, dt: number): void {
+    const l = a.lamps;
+    const decel = dt > 0 ? (a.lastSpeed - a.speed) / dt : 0;
+    l.x = NIGHT.value > 0.3 ? 1 : 0.5;
+    const braking = decel > 0.6 || (a.speed < 0.3 && (a.red || a.blocker !== 0 || a.wait > 0.3));
+    l.y += ((braking ? 1 : 0) - l.y) * Math.min(1, dt * 12);
+    a.signal -= dt;
+    if (a.stunned > 0) l.z = 3;
+    else if (a.signal <= 0) {
+      a.signal = 0.3;
+      // Where the road heads 30 m on, against now: a turn of more than about 35° gets an indicator.
+      const at = a.path.sample(a.d, tmp);
+      const t0x = at[2], t0y = at[3];
+      const end = Math.min(a.d + 30, a.path.length);
+      const ahead = a.path.sample(end, tmp2);
+      const cross = t0x * ahead[3] - t0y * ahead[2], dot = t0x * ahead[2] + t0y * ahead[3];
+      const turn = Math.atan2(cross, dot);
+      l.z = Math.abs(turn) > 0.6 && end - a.d > 4 ? (turn > 0 ? 1 : 2) : 0;
+    }
+    if (this.exhaust && !a.green) {
+      const accel = dt > 0 ? (a.speed - a.lastSpeed) / dt : 0;
+      const dx = a.x - this.eye.x, dy = a.y + this.eye.z;
+      if (dx * dx + dy * dy < EXHAUST_DISTANCE * EXHAUST_DISTANCE) {
+        const e = carLayout(a.model).exhaust;
+        const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), lx = Math.cos(a.heading), ly = Math.sin(a.heading);
+        this.exhaust.emit(a.x + lx * e.x + fx * e.z, a.y + ly * e.x + fy * e.z, a.z + e.y, fx * a.speed, fy * a.speed, -fx, -fy, Math.max(0, accel), dt);
+      }
+    }
+    a.lastSpeed = a.speed;
   }
 
   /** Map velocity of an agent: driving along its path plus any shove. */
@@ -1436,11 +1640,16 @@ export class Traffic {
 
   private render(): void {
     const counts = [0, 0, 0, 0], wheelCounts = [0, 0, 0, 0];
+    const pools = NIGHT.value > 0.05 ? this.headlights : null;
+    this.headlights?.begin(this.eye);
+    // Everything but the cars (which have their own) lit after dark, running lights by day.
+    this.sharedLamps.x = NIGHT.value > 0.3 ? 1 : 0.5;
     let boxes = 0, cranks = 0;
     // A vehicle's wheels, under `m` (on the ground) as `sway` has them.
-    const wheelsAt = (type: VehicleType, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color) => {
+    for (const c of this.cars) c.count = c.farCount = 0;
+    const wheelsAt = (type: VehicleType, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color, spots: WheelSpot[] = WHEELS[type]) => {
       const mesh = this.wheels[type];
-      for (const w of WHEELS[type]) {
+      for (const w of spots) {
         const i = wheelCounts[type];
         if (i >= mesh.instanceMatrix.count) return;
         mesh.setMatrixAt(i, this.wheel.multiplyMatrices(m, sway ? wheelMatrix(this.body, sway, w) : this.body.makeTranslation(w.x, w.y, w.z)));
@@ -1465,6 +1674,37 @@ export class Traffic {
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
       this.e.set(-pitch, a.heading, a.lean);
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
+      if (pools && (a.type !== VehicleType.Car || a.lamps.x > 0.75) && a.type !== VehicleType.Bike) {
+        pools.add(this.m, a.spec.hl, a.type === VehicleType.Ebike ? 0.45 : a.spec.hw / 0.9, a.type === VehicleType.Ebike ? 0.55 : a.type === VehicleType.Bus ? 1.15 : 1);
+      }
+      if (a.type === VehicleType.Car) {
+        const c = this.cars[a.model];
+        this.carBody.multiplyMatrices(this.m, bodyMatrix(this.body, a.sway, a.type));
+        if (this.eye.distanceToSquared(this.p) > CAR_NEAR * CAR_NEAR) {
+          // Afar: the plain car, wheels and all.
+          const j = c.farCount++;
+          if (j >= c.far.instanceMatrix.count) continue;
+          c.far.setMatrixAt(j, this.carBody);
+          c.far.setColorAt(j, a.color);
+          c.farLamps.setXYZW(j, a.lamps.x, a.lamps.y, a.lamps.z, a.lamps.w);
+          continue;
+        }
+        const i = c.count++;
+        if (i >= c.body.instanceMatrix.count) continue;
+        c.body.setMatrixAt(i, this.carBody);
+        c.body.setColorAt(i, a.color);
+        c.glass.setMatrixAt(i, this.carBody);
+        c.lamps.setXYZW(i, a.lamps.x, a.lamps.y, a.lamps.z, a.lamps.w);
+        wheelsAt(a.type, this.m, a.sway, a.color, a.sway.spots);
+        // The driver, sat behind the wheel, where they can be seen.
+        if (a.driver && this.eye.distanceToSquared(this.p) < DRIVER_DISTANCE * DRIVER_DISTANCE) {
+          const l = carLayout(a.model), s = l.seat;
+          // Astride a three-wheeler as on an e-bike; in a car's seat by the hip.
+          this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
+          this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, l.ride ? RIDING : CARS[a.model].cab ? DRIVING_CAB : DRIVING);
+        }
+        continue;
+      }
       const i = counts[a.type]++;
       if (i >= mesh.instanceMatrix.count) continue;
       // The body on its springs; the wheels, rider and box go with the vehicle on the ground.
@@ -1481,6 +1721,18 @@ export class Traffic {
           this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s));
         } else this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
       }
+    }
+    // Whoever sits waiting in a parked car near enough to be seen.
+    for (const v of this.fleet.nearParked) {
+      if (!v.occupied) continue;
+      const dx = v.x - this.eye.x, dy = v.y + this.eye.z;
+      if (dx * dx + dy * dy > DRIVER_DISTANCE * DRIVER_DISTANCE) continue;
+      let look = this.occupants.get(v);
+      if (!look) this.occupants.set(v, (look = driverLook(v.model)));
+      const s = carLayout(v.model).seat;
+      this.m.makeRotationY(v.heading).setPosition(v.x, v.z, -v.y);
+      this.seat.makeTranslation(s.x, s.y - BODY.hipY, s.z);
+      this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), look, CARS[v.model].cab ? DRIVING_CAB : WAITING);
     }
     for (const w of this.wrecks) {
       const bikes = this.meshes[w.type];
@@ -1511,6 +1763,21 @@ export class Traffic {
       }
       this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz + w.rAir, -w.ry);
       this.figures.add(this.m, w.rider, pose);
+    }
+    for (const c of this.cars) {
+      const nf = Math.min(c.farCount, c.far.instanceMatrix.count);
+      c.far.count = nf;
+      c.far.visible = nf > 0;
+      if (nf) {
+        c.far.instanceMatrix.needsUpdate = c.farLamps.needsUpdate = true;
+        if (c.far.instanceColor) c.far.instanceColor.needsUpdate = true;
+      }
+      const n = Math.min(c.count, c.body.instanceMatrix.count);
+      c.body.count = c.glass.count = n;
+      c.body.visible = c.glass.visible = n > 0;
+      if (!n) continue;
+      c.body.instanceMatrix.needsUpdate = c.glass.instanceMatrix.needsUpdate = c.lamps.needsUpdate = true;
+      if (c.body.instanceColor) c.body.instanceColor.needsUpdate = true;
     }
     for (const type of VEHICLE_TYPES) {
       const mesh = this.meshes[type];
@@ -1590,12 +1857,17 @@ export class Traffic {
   }
 
   /** Takes the closest AI vehicle (or the bus with id `only`) out of traffic for the player to drive (hijacking). */
+  /** Who was sat in a parked car (to get out and run when it's taken), if anyone was drawn in it. */
+  occupantOf(v: Vehicle): Look | undefined {
+    return this.occupants.get(v);
+  }
+
   hijack(x: number, y: number, reach: number, z = 0, only = 0): Hijacked | null {
     const a = only ? this.agents.find((o) => o.id === only) ?? null : this.closest(x, y, reach, z);
     if (!a) return null;
     this.releaseAll(a);
     this.agents.splice(this.agents.indexOf(a), 1);
-    return { type: a.type, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider };
+    return { type: a.type, model: a.model, green: a.green, plate: a.plate, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver };
   }
 
   private busInfo(a: Agent, x: number, y: number): BusInfo {

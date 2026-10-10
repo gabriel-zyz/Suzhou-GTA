@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { NIGHT } from '../world/night';
+import { carGeometry, carLayout, withPlates } from './cars';
+import { AMBER, BODY, CHROME, DARK, DRL, GLASS, LED, LIGHT, PLATE_EDGE, RIM, RUBBER, TAIL, TRIM, beam, box, merge, mirrored, part, plateFace, profile } from './parts';
+import { PLATE_GLSL, PLATE_STYLE, plateAtlas, plateCode } from './plates';
 
 /** Vehicle types, mirrored in scripts/lib/streetscape.mjs (buses only run in traffic, never parked). */
 export const VehicleType = { Car: 0, Ebike: 1, Bus: 2, Bike: 3 } as const;
@@ -19,188 +23,9 @@ export const BODY_COLORS: Record<VehicleType, THREE.Color[]> = {
   [VehicleType.Bike]: ['#f2c21b', '#f2c21b', '#2d7fd2', '#36b37e'].map((c) => new THREE.Color(c)),
 };
 
-/** Painted panels: the only colour the paint multiplies. */
-const BODY = '#ffffff';
-const GLASS = '#1b2126';
-const DARK = '#191919';
-const RUBBER = '#141414';
-const TRIM = '#3a3c40';
-const CHROME = '#c4c8cc';
-const RIM = '#aeb3b9';
-const LIGHT = '#f2eedd';
-const DRL = '#fbfaf2';
-const TAIL = '#b3141b';
-const AMBER = '#e8902a';
-/** Blue number plates (蓝牌), white lettering suggested by a lighter border. */
-const PLATE = '#1f4ea3';
-const PLATE_EDGE = '#e9edf2';
-
-/** What a part is made of, for the painted wear in vehicleMaterial: 0 trim, 1 paint, 2 glass, 3 rubber, 4 lamp. */
-function kindOf(color: string): number {
-  if (color === BODY) return 1;
-  if (color === GLASS) return 2;
-  if (color === RUBBER) return 3;
-  return [LIGHT, DRL, TAIL, AMBER, LED].includes(color) ? 4 : 0;
-}
-
-function part(geometry: THREE.BufferGeometry, color: string, x = 0, y = 0, z = 0): THREE.BufferGeometry {
-  const g = geometry.index ? geometry.toNonIndexed() : geometry;
-  g.translate(x, y, z);
-  for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
-  if (!g.getAttribute('normal')) g.computeVertexNormals();
-  const c = new THREE.Color(color);
-  const n = g.getAttribute('position').count;
-  const colors = new Float32Array(n * 3);
-  for (let i = 0; i < colors.length; i += 3) colors.set([c.r, c.g, c.b], i);
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  g.setAttribute('aPaint', new THREE.BufferAttribute(new Float32Array(n).fill(color === BODY ? 1 : 0), 1));
-  g.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(n).fill(kindOf(color)), 1));
-  return g;
-}
-
-const box = (w: number, h: number, d: number, color: string, x: number, y: number, z: number) => part(new THREE.BoxGeometry(w, h, d), color, x, y, z);
-
-/** A bar of section w × h from a to b ([x, y, z]); its h side stays as upright as the direction allows. */
-function beam(a: number[], b: number[], w: number, h: number, color: string): THREE.BufferGeometry {
-  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
-  const len = A.distanceTo(B);
-  const g = new THREE.BoxGeometry(w, h, len);
-  const m = new THREE.Matrix4().lookAt(A, B, Math.abs(B.y - A.y) > 0.98 * len ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0));
-  // lookAt points -z at the target; the box spans z, so either way round is fine.
-  g.applyMatrix4(m);
-  const mid = A.add(B).multiplyScalar(0.5);
-  return part(g, color, mid.x, mid.y, mid.z);
-}
-
-/** A side profile ([z, y] points, counter-clockwise) extruded across the width, centred on x. */
-function profile(points: [number, number][], width: number, color: string, x = 0, bevel = 0): THREE.BufferGeometry {
-  const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
-  const g = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.01, width - 2 * bevel),
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 4,
-  });
-  // Shape x -> z, shape y -> y, extrusion -> x.
-  g.rotateY(-Math.PI / 2);
-  return part(g, color, x + width / 2 - bevel, 0, 0);
-}
-
-function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const merged = new THREE.BufferGeometry();
-  for (const [name, size] of [['position', 3], ['normal', 3], ['color', 3], ['aPaint', 1], ['aKind', 1]] as const) {
-    const arrays = parts.map((p) => p.getAttribute(name).array as Float32Array);
-    const out = new Float32Array(arrays.reduce((n, a) => n + a.length, 0));
-    let offset = 0;
-    for (const a of arrays) {
-      out.set(a, offset);
-      offset += a.length;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(out, size));
-  }
-  // Height up the body (0 at the bottom, 1 at the top), for the painted light and road dirt.
-  merged.computeBoundingBox();
-  const { min, max } = merged.boundingBox!, pos = merged.getAttribute('position');
-  const hy = new Float32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) hy[i] = (pos.getY(i) - min.y) / Math.max(0.01, max.y - min.y);
-  merged.setAttribute('aHy', new THREE.BufferAttribute(hy, 1));
-  merged.computeBoundingSphere();
-  return merged;
-}
-
-const mirrored = (fn: (s: number) => THREE.BufferGeometry | THREE.BufferGeometry[]) => [1, -1].flatMap((s) => fn(s));
-
 // ---------- car ----------
 
-const CAR_WHEELBASE = 1.38;
-
-/**
- * Four-door saloon, nose along +z, 4.5 m long: a shaped body with cut-out
- * wheel arches, a glasshouse with painted A and C pillars and a black B
- * pillar, chrome window line and handles, door shut lines, mirrors, wipers,
- * a grille between swept headlamps, wide tail lamps, blue plates front and
- * back, and wheels with alloy rims.
- */
-function carGeometry(wheels: boolean): THREE.BufferGeometry {
-  const W = 1.8, R = 0.33, arch = 0.4;
-  const archPts = (zc: number): [number, number][] => {
-    const pts: [number, number][] = [];
-    for (let k = 0; k <= 8; k++) {
-      const a = Math.PI - (Math.PI * k) / 8;
-      pts.push([zc + Math.cos(a) * arch, R + Math.sin(a) * arch]);
-    }
-    return pts;
-  };
-  const body: [number, number][] = [
-    [-2.18, 0.3], [-CAR_WHEELBASE - arch, 0.3], ...archPts(-CAR_WHEELBASE), [CAR_WHEELBASE - arch, 0.3], ...archPts(CAR_WHEELBASE), [2.12, 0.3],
-    [2.24, 0.4], [2.26, 0.62], [2.18, 0.76], [1.9, 0.85], [1.12, 0.94], [-1.55, 0.98], [-2.04, 0.98], [-2.2, 0.9], [-2.26, 0.62], [-2.24, 0.4],
-  ];
-  const parts: THREE.BufferGeometry[] = [
-    profile(body, W, BODY, 0, 0.05),
-    // Glasshouse, a little narrower (tumblehome), and the roof skin over it.
-    profile([[-1.56, 0.96], [1.1, 0.93], [0.32, 1.37], [-0.76, 1.41], [-1.6, 1.01]], 1.58, GLASS),
-    profile([[0.4, 1.355], [-0.82, 1.39], [-0.8, 1.45], [0.32, 1.425]], 1.5, BODY, 0, 0.03),
-    // Underside, so nothing shows through between the wheels.
-    box(1.6, 0.12, 3.9, DARK, 0, 0.3, 0),
-    // Grille, lower intake, bumper lips, plates.
-    box(0.96, 0.17, 0.05, DARK, 0, 0.58, 2.295),
-    box(0.9, 0.025, 0.05, CHROME, 0, 0.675, 2.29),
-    box(1.2, 0.09, 0.06, DARK, 0, 0.38, 2.27),
-    box(0.46, 0.15, 0.02, PLATE_EDGE, 0, 0.47, 2.3),
-    box(0.42, 0.12, 0.02, PLATE, 0, 0.47, 2.315),
-    box(1.5, 0.09, 0.07, DARK, 0, 0.37, -2.27),
-    box(0.46, 0.15, 0.02, PLATE_EDGE, 0, 0.6, -2.305),
-    box(0.42, 0.12, 0.02, PLATE, 0, 0.6, -2.32),
-    box(0.3, 0.04, 0.03, TAIL, 0, 1.0, -1.58),
-    // Wipers on the scuttle, a shark-fin aerial on the roof.
-    beam([-0.6, 0.955, 1.06], [0.02, 0.97, 1.0], 0.025, 0.02, DARK),
-    beam([0.06, 0.955, 1.06], [0.62, 0.97, 1.0], 0.025, 0.02, DARK),
-    beam([0, 1.45, -0.62], [0, 1.5, -0.72], 0.05, 0.06, DARK),
-  ];
-  parts.push(...mirrored((s) => [
-    // Headlamps with a daytime-running strip, fog lamps, tail lamps and their inner halves on the boot lid.
-    box(0.44, 0.13, 0.1, LIGHT, s * 0.58, 0.735, 2.215),
-    box(0.42, 0.03, 0.03, DRL, s * 0.58, 0.655, 2.29),
-    box(0.12, 0.06, 0.03, LIGHT, s * 0.66, 0.41, 2.285),
-    box(0.42, 0.14, 0.06, TAIL, s * 0.6, 0.84, -2.245),
-    box(0.22, 0.08, 0.04, TAIL, s * 0.28, 0.87, -2.255),
-    box(0.1, 0.04, 0.03, AMBER, s * 0.78, 0.76, -2.275),
-    box(0.04, 0.05, 0.12, AMBER, s * 0.9, 0.7, 1.95),
-    // Pillars: A and C painted, B black.
-    beam([s * 0.78, 0.94, 1.1], [s * 0.72, 1.37, 0.33], 0.06, 0.09, BODY),
-    beam([s * 0.79, 0.96, -0.3], [s * 0.745, 1.4, -0.3], 0.05, 0.12, DARK),
-    beam([s * 0.785, 0.98, -1.5], [s * 0.735, 1.4, -0.8], 0.06, 0.26, BODY),
-    // Chrome along the window sills, door handles, shut lines and the sill below the doors.
-    beam([s * 0.885, 0.955, 1.05], [s * 0.885, 0.975, -1.52], 0.02, 0.025, CHROME),
-    box(0.03, 0.03, 0.14, CHROME, s * 0.905, 0.82, 0.2),
-    box(0.03, 0.03, 0.14, CHROME, s * 0.905, 0.84, -0.92),
-    ...[0.98, -0.3, -1.3].map((z) => beam([s * 0.902, 0.36, z], [s * 0.902, 0.93, z + (z > 0 ? -0.06 : 0.02)], 0.012, 0.015, DARK)),
-    box(0.04, 0.07, 1.9, DARK, s * 0.89, 0.33, -0.18),
-    // Door mirrors on short black arms.
-    box(0.08, 0.05, 0.08, DARK, s * 0.9, 0.98, 0.9),
-    box(0.2, 0.12, 0.1, BODY, s * 1.0, 1.01, 0.88),
-    box(0.16, 0.08, 0.01, GLASS, s * 1.01, 1.01, 0.825),
-  ]));
-  if (wheels) parts.push(...placedWheels(VehicleType.Car));
-  return merge(parts);
-}
-
-/** Far stand-in for the saloon. */
-function carCoarse(): THREE.BufferGeometry {
-  const parts = [
-    box(1.78, 0.62, 4.4, BODY, 0, 0.6, 0),
-    box(1.58, 0.46, 2.1, GLASS, 0, 1.13, -0.25),
-    box(1.5, 0.07, 1.4, BODY, 0, 1.39, -0.2),
-    box(0.4, 0.12, 0.05, LIGHT, 0.6, 0.74, 2.21),
-    box(0.4, 0.12, 0.05, LIGHT, -0.6, 0.74, 2.21),
-    box(0.4, 0.12, 0.05, TAIL, 0.62, 0.84, -2.21),
-    box(0.4, 0.12, 0.05, TAIL, -0.62, 0.84, -2.21),
-  ];
-  for (const x of [0.8, -0.8]) for (const z of [1.38, -1.38]) parts.push(part(new THREE.CylinderGeometry(0.33, 0.33, 0.24, 8).rotateZ(Math.PI / 2), RUBBER, x, 0.33, z));
-  return merge(parts);
-}
+// The cars are built by cars.ts, a model at a time (Vehicle.model); VehicleType.Car alone means the saloon.
 
 // ---------- e-bike ----------
 
@@ -274,7 +99,6 @@ function ebikeCoarse(): THREE.BufferGeometry {
 // ---------- bus ----------
 
 const LIVERY = '#14866d';
-const LED = '#ff9a1f';
 
 /**
  * 12 m city bus, nose along +z: a white body with rounded roof edges over a
@@ -319,8 +143,11 @@ function busGeometry(wheels: boolean): THREE.BufferGeometry {
     box(0.3, 0.3, 0.06, TAIL, -0.95, 1.0, -6.02),
     box(2.52, 0.28, 0.16, TRIM, 0, 0.5, 6.0),
     box(2.52, 0.28, 0.16, TRIM, 0, 0.5, -6.0),
-    box(0.5, 0.16, 0.03, PLATE, 0, 0.5, 6.09),
-    box(0.5, 0.16, 0.03, PLATE, 0, 0.5, -6.09),
+    // The big new-energy vehicles' yellow-and-green plates, lettered.
+    box(0.5, 0.16, 0.03, PLATE_EDGE, 0, 0.5, 6.09),
+    plateFace(0.46, 0.13, 0.02, plateCode(PLATE_STYLE.big), 0, 0.5, 6.1),
+    box(0.5, 0.16, 0.03, PLATE_EDGE, 0, 0.5, -6.09),
+    plateFace(0.46, 0.13, 0.02, plateCode(PLATE_STYLE.big)).rotateY(Math.PI).translate(0, 0.5, -6.1),
     // Wipers.
     beam([-0.9, 0.98, 6.04], [0.05, 1.5, 6.04], 0.03, 0.03, DARK),
     beam([0.15, 0.98, 6.04], [1.0, 1.5, 6.04], 0.03, 0.03, DARK),
@@ -480,6 +307,20 @@ export function deliveryBoxGeometry(): THREE.BufferGeometry {
 
 const cache: (Record<VehicleType, THREE.BufferGeometry> | undefined)[] = [];
 let coarse: Record<VehicleType, THREE.BufferGeometry> | null = null;
+const parkedCars = new Map<number, THREE.BufferGeometry>();
+
+/** A parked car of `model` (blue or `green` plates) up close: the windows open onto the cabin (Fleet puts the glass in), the wheels on. */
+export function parkedCarGeometry(model: number, green: boolean): THREE.BufferGeometry {
+  const key = model * 2 + (green ? 1 : 0);
+  let g = parkedCars.get(key);
+  if (!g) {
+    const car = carGeometry(model);
+    const wheels = wheelSpots(VehicleType.Car, model).map((w) => wheelGeometry(VehicleType.Car).clone().scale(w.k ?? 1, w.k ?? 1, w.k ?? 1).translate(w.x, w.y, w.z));
+    g = merge([withPlates(car.body, green), ...wheels]);
+    parkedCars.set(key, g);
+  }
+  return g;
+}
 const riddenBike: (THREE.BufferGeometry | undefined)[] = [];
 
 // ---------- wheels ----------
@@ -491,13 +332,31 @@ export interface WheelSpot {
   z: number;
   r: number;
   steer: boolean;
+  /** How much bigger than wheelGeometry's this wheel is (the cars' wheels differ by model). */
+  k?: number;
 }
 
 const spot = (x: number, y: number, z: number, steer: boolean): WheelSpot => ({ x, y, z, r: y, steer });
 
+/** The radius of wheelGeometry(Car); each model's wheels are this scaled. */
+const CAR_WHEEL = 0.33;
+
+/** A car model's wheels, front ones first (a three-wheeler's one in front). */
+function carSpots(model: number): WheelSpot[] {
+  const l = carLayout(model);
+  return l.spots.map(([x, z]) => ({ x, y: l.wr, z, r: l.wr, steer: z === l.axles[0], k: l.wr / CAR_WHEEL }));
+}
+
+const spotCache: WheelSpot[][] = [];
+
+/** The wheels of a vehicle of `type` (and, for a car, `model`). */
+export function wheelSpots(type: VehicleType, model = 0): WheelSpot[] {
+  return type === VehicleType.Car ? (spotCache[model] ??= carSpots(model)) : WHEELS[type];
+}
+
 /** Each kind of vehicle's wheels, front ones first. */
 export const WHEELS: Record<VehicleType, WheelSpot[]> = {
-  [VehicleType.Car]: [spot(0.79, 0.33, CAR_WHEELBASE, true), spot(-0.79, 0.33, CAR_WHEELBASE, true), spot(0.79, 0.33, -CAR_WHEELBASE, false), spot(-0.79, 0.33, -CAR_WHEELBASE, false)],
+  [VehicleType.Car]: carSpots(0),
   [VehicleType.Ebike]: [spot(0, 0.23, 0.6, true), spot(0, 0.23, -0.6, false)],
   [VehicleType.Bus]: [spot(1.05, 0.5, 3.9, true), spot(-1.05, 0.5, 3.9, true), spot(1.05, 0.5, -3.4, false), spot(-1.05, 0.5, -3.4, false)],
   [VehicleType.Bike]: [spot(0, BIKE.wheel, BIKE.front, true), spot(0, BIKE.wheel, BIKE.rear, false)],
@@ -523,7 +382,7 @@ function buildWheel(type: VehicleType): THREE.BufferGeometry {
   switch (type) {
     case VehicleType.Car: {
       // Five-spoke alloys, as on most saloons in town: bright spokes against the dark behind them, a hub cap.
-      const R = 0.33, W = 0.22;
+      const R = CAR_WHEEL, W = 0.22;
       parts.push(disc(R, W, RUBBER, 14), disc(R * 0.66, W + 0.01, DARK, 12));
       parts.push(...spokes(5, R * 0.64, W + 0.03, 0.05, RIM, 0));
       parts.push(disc(R * 0.17, W + 0.04, TRIM, 8));
@@ -584,7 +443,7 @@ function placedWheels(type: VehicleType): THREE.BufferGeometry[] {
  */
 export function vehicleGeometry(type: VehicleType, wheels = true): THREE.BufferGeometry {
   const k = wheels ? 1 : 0;
-  const c = (cache[k] ??= { [VehicleType.Car]: carGeometry(wheels), [VehicleType.Ebike]: ebikeGeometry(wheels), [VehicleType.Bus]: busGeometry(wheels), [VehicleType.Bike]: bikeGeometry(true, wheels) });
+  const c = (cache[k] ??= { [VehicleType.Car]: wheels ? parkedCarGeometry(0, false) : carGeometry(0).body, [VehicleType.Ebike]: ebikeGeometry(wheels), [VehicleType.Bus]: busGeometry(wheels), [VehicleType.Bike]: bikeGeometry(true, wheels) });
   return c[type];
 }
 
@@ -595,7 +454,7 @@ export function riddenBikeGeometry(wheels = true): THREE.BufferGeometry {
 
 /** Low-detail stand-ins, for vehicles seen from afar. */
 export function vehicleGeometryFar(type: VehicleType): THREE.BufferGeometry {
-  coarse ??= { [VehicleType.Car]: carCoarse(), [VehicleType.Ebike]: ebikeCoarse(), [VehicleType.Bus]: busCoarse(), [VehicleType.Bike]: bikeCoarse() };
+  coarse ??= { [VehicleType.Car]: carGeometry(0).far, [VehicleType.Ebike]: ebikeCoarse(), [VehicleType.Bus]: busCoarse(), [VehicleType.Bike]: bikeCoarse() };
   return coarse[type];
 }
 
@@ -653,6 +512,17 @@ function grimeTexture(): THREE.DataTexture {
   return grime;
 }
 
+/** The clock the indicators blink by (s); traffic moves it on every frame. */
+export const VEHICLE_TIME = { value: 0 };
+
+/**
+ * A vehicle's lamps (vehicleMaterial): x the lights (0 off, 0.5 running: the daytime running lamps,
+ * 1 headlamps and tail lamps on), y the brakes (0..1), z the indicators (0 none, 1 left, 2 right, 3
+ * hazards; + 4 reversing), w the plates: -1 as the geometry has them (the number from a parked
+ * car's place in its batch, plates.ts batchPlate), else number × 4 + 0 blue, 1 green, 2 as built.
+ */
+export type Lamps = THREE.Vector4;
+
 /**
  * Material for vehicle geometry: the paint (the instance colour, or `paint`
  * for a single vehicle) tints only the painted panels, so lamps, glass,
@@ -662,17 +532,44 @@ function grimeTexture(): THREE.DataTexture {
  * up top and darker at the sills, grime and rain streaks, road dirt splashed up the lower body,
  * glass that shows a sky reflection with a diagonal glint instead of flat black, dusty tyres.
  * The vehicles' paint keeps a little gloss: the only shiny material in the game.
+ *
+ * The lamps (parts.ts KIND) light up as the vehicle's Lamps say: `lamps` for a single vehicle, or
+ * per instance from the attribute aLamp with `instanced` (traffic). They are brighter at night.
  */
-export function vehicleMaterial(paint?: THREE.Color): THREE.MeshStandardMaterial {
+export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false }: { lamps?: Lamps; instanced?: boolean } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12 });
   const uPaint = { value: paint ? paint.clone() : new THREE.Color(1, 1, 1) };
   const uGrime = { value: grimeTexture() };
+  const uLamp = { value: lamps ?? new THREE.Vector4(0, 0, 0, -1) };
+  const uPlates = { value: plateAtlas() };
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlates = uPlates;
     shader.uniforms.uPaint = uPaint;
     shader.uniforms.uGrime = uGrime;
+    shader.uniforms.uLamp = uLamp;
+    shader.uniforms.uNight = NIGHT;
+    shader.uniforms.uTime = VEHICLE_TIME;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aPaint;\nattribute float aKind;\nattribute float aHy;\nuniform vec3 uPaint;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal; vKind = aKind; vHy = aHy;')
+      .replace('#include <common>', `#include <common>
+        attribute float aPaint;
+        attribute float aKind;
+        attribute float aHy;
+        ${instanced ? 'attribute vec4 aLamp;' : 'uniform vec4 uLamp;'}
+        uniform vec3 uPaint;
+        varying vec3 vObj;
+        varying vec3 vObjN;
+        varying float vKind;
+        varying float vHy;
+        varying vec4 vLamp;
+        varying float vPlate;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObj = position; vObjN = normal; vKind = aKind; vHy = aHy; vLamp = ${instanced ? 'aLamp' : 'uLamp'};
+        // The plate's number: the vehicle's own, or a parked car's from its place in the batch.
+        vPlate = 0.0;
+        #ifdef USE_BATCHING
+          vPlate = mod(getIndirectIndex(gl_DrawID) * 37.0 + 11.0, 251.0);
+        #endif
+        if (vLamp.w > -0.5) vPlate = floor(vLamp.w / 4.0 + 0.01);`)
       .replace(
         '#include <color_vertex>',
         `vColor = vColor * 0.0 + 1.0;
@@ -683,10 +580,13 @@ export function vehicleMaterial(paint?: THREE.Color): THREE.MeshStandardMaterial
         #ifdef USE_INSTANCING_COLOR
           paint *= instanceColor.xyz;
         #endif
+        #ifdef USE_BATCHING_COLOR
+          paint *= getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
+        #endif
         vColor.rgb *= mix(vec3(1.0), paint, aPaint);`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;')
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nuniform sampler2D uPlates;\nuniform float uNight;\nuniform float uTime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;\nvarying vec4 vLamp;\nvarying float vPlate;\n' + PLATE_GLSL)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -700,7 +600,12 @@ export function vehicleMaterial(paint?: THREE.Color): THREE.MeshStandardMaterial
           // Paint and trim: the light painted on (lighter up top, darker at the sills), grime, road dirt.
           diffuseColor.rgb *= mix(0.8, 1.05, smoothstep(0.08, 0.8, vHy));
           diffuseColor.rgb *= mix(1.0, wear.r * 2.0, kind > 0.5 ? 0.5 : 0.3);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.26, 0.23, 0.2), low * wear.g * 0.75);
+          // Road dirt: a dusty film, which shows far less on dark paint than the full brown it was
+          // (ISSUES V11): thinner, and greyer, the darker the paint.
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          float dark = 1.0 - smoothstep(0.02, 0.35, lum);
+          vec3 dirt = mix(vec3(0.26, 0.23, 0.2), vec3(0.11, 0.105, 0.1), dark);
+          diffuseColor.rgb = mix(diffuseColor.rgb, dirt, low * wear.g * mix(0.75, 0.4, dark));
         } else if (kind < 2.5) {
           // Glass: the sky reflected, light at the top fading to dark, a diagonal glint.
           float up = clamp(vObjN.y * 0.7 + 0.3, 0.0, 1.0);
@@ -712,16 +617,72 @@ export function vehicleMaterial(paint?: THREE.Color): THREE.MeshStandardMaterial
         } else if (kind < 3.5) {
           // Tyres: grey road dust, more towards the tread.
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), 0.35 * wear.g + 0.1);
+        } else if (kind > 10.5) {
+          // Number plates, lettered (blue, or green on a new-energy car), and words painted on: the
+          // vertex colour says where on the plate (r, g) and which kind (b).
+          float code = floor(vColor.b * 64.0 + 0.5);
+          float choose = vLamp.w > -0.5 ? mod(floor(vLamp.w + 0.01), 4.0) : 2.0;
+          diffuseColor.rgb = texture2D(uPlates, plateUv(vColor.rg, code, vPlate, choose)).rgb;
+          // A painted word wears with the panel it's on.
+          if (code > 47.5) diffuseColor.rgb *= mix(0.8, 1.05, smoothstep(0.08, 0.8, vHy)) * mix(1.0, wear.r * 2.0, 0.3);
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          // The lamps, lit as the vehicle's state says.
+          float k = floor(vKind + 0.5), glow = 0.0;
+          float lights = vLamp.x, code = mod(vLamp.z, 4.0);
+          if (k > 3.5 && k < 4.5) glow = step(0.75, lights) * mix(0.7, 1.8, uNight);
+          else if (k > 7.5 && k < 8.5) glow = step(0.25, lights) * mix(0.8, 1.4, uNight);
+          else if (k > 4.5 && k < 5.5) glow = max(step(0.75, lights) * mix(0.25, 0.6, uNight), vLamp.y * 1.4);
+          else if (k > 5.5 && k < 6.5) {
+            float side = vObj.x > 0.0 ? 1.0 : 2.0;
+            glow = (code > 2.5 || abs(code - side) < 0.5) ? step(0.5, fract(uTime * 1.5)) * 1.6 : 0.0;
+          }
+          else if (k > 6.5 && k < 7.5) glow = step(3.5, vLamp.z) * 1.4;
+          else if (k > 9.5 && k < 10.5) glow = mix(0.25, 1.0, uNight);
+          // The rear plate's little lamp, with the lights on after dark.
+          else if (k > 10.5 && vObj.z < 0.0 && vColor.b < 0.74) glow = step(0.75, lights) * 0.45 * uNight;
+          totalEmissiveRadiance += diffuseColor.rgb * glow;
         }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         float rk = floor(vKind + 0.5);
-        roughnessFactor = rk > 1.5 && rk < 2.5 ? 0.12 : rk > 2.5 && rk < 3.5 ? 0.9 : rk > 0.5 && rk < 1.5 ? 0.34 + 0.4 * low * wear.g : 0.6;`,
+        roughnessFactor = rk > 1.5 && rk < 2.5 ? 0.12 : rk > 2.5 && rk < 3.5 ? 0.9 : rk > 0.5 && rk < 1.5 ? 0.34 + 0.4 * low * wear.g : rk > 8.5 && rk < 9.5 ? 0.9 : 0.6;`,
       );
   };
-  material.customProgramCacheKey = () => 'vehicle-paint-worn';
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates' : 'vehicle-paint-worn-plates');
   material.userData.paint = uPaint;
+  material.userData.lamps = uLamp;
+  return material;
+}
+
+/**
+ * Car windows to see through: the sky reflected (lighter at the top and at a glancing angle, where
+ * glass mirrors most), and the cabin and the driver behind it; a little glint from the sun.
+ */
+export function vehicleGlassMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, roughness: 0.08, metalness: 0.0, depthWrite: false });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aHy;\nvarying float vHy;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHy = aHy;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vHy;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+        float fres = pow(1.0 - facing, 2.0);
+        float up = clamp(normalize(vNormal).y * 0.5 + 0.5, 0.0, 1.0);
+        diffuseColor.rgb = mix(vec3(0.07, 0.09, 0.11), vec3(0.45, 0.53, 0.6), clamp(vHy * 0.6 + up * 0.3 + fres * 0.5, 0.0, 1.0));
+        diffuseColor.a = mix(0.32, 0.9, fres);`,
+      );
+  };
+  material.customProgramCacheKey = () => 'vehicle-glass';
   return material;
 }
