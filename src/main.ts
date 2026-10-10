@@ -29,6 +29,7 @@ import { buildLandmarks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
 import { loadMocap } from './people/mocap';
+import { loadBodies } from './people/bodyMesh';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
@@ -135,8 +136,11 @@ async function main(): Promise<void> {
   // The motion-captured clips (people/mocap.ts) load alongside the town and are in before anyone
   // moves, so every run starts the same; without them people move by the made-up swing.
   const clips = loadMocap().catch((e) => console.warn('mocap: clips not loaded, moving by the swing', e));
+  // The people's bodies (people/bodyMesh.ts); without them they're drawn from the old parts.
+  const shapes = loadBodies().catch((e) => console.warn('body: bodies not loaded, drawing the parts', e));
   const world = await loadWorld(REGION, (t) => hud.setLoading(t));
   await clips;
+  await shapes;
   hud.setLoading('正在生成街区…');
   await nextFrame();
 

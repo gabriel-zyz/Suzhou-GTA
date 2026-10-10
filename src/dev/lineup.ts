@@ -3,6 +3,7 @@ import { ColourGrade } from '../grade';
 import { CHARACTERS } from '../people/characters';
 import { FigureBatch, RIDING, STANDING, pedalPose, walkPose, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
+import { loadBodies } from '../people/bodyMesh';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 
 // A row of people under the game's lights, for comparing changes to the figures
@@ -51,6 +52,8 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI /
 ground.receiveShadow = true;
 scene.add(ground);
 
+// The continuous bodies (people/bodyMesh.ts) before the figures are made; ?body=0 for the old parts.
+if (params.get('body') !== '0') await loadBodies().catch((e) => console.warn(e));
 const figures = new FigureBatch(IDS.length + 4);
 scene.add(figures.group);
 

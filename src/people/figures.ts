@@ -10,6 +10,7 @@ import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases
 import { AnimalBatch } from './animals';
 import { BONE, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
+import { REGION, REGIONS, bodyShapes, type BodyShape } from './bodyMesh';
 
 // People in the street-realistic style: every figure is drawn from shared
 // body parts, one InstancedMesh per part, so a whole crowd costs a few dozen
@@ -243,6 +244,110 @@ mat4 figureSkin() {
   if (normals) shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = mat3(figureSkin()) * objectNormal;');
 }
 
+/** The parts' skin entries in a figure's row (SK). */
+const SKIN_ENTRIES = 19;
+/** Where in a figure's row of the skin texture its body's joints start (three texels each), and its paint (two per region). */
+const BONE_AT = SKIN_ENTRIES * 3;
+const PAINT_AT = BONE_AT + 15 * 3;
+
+/**
+ * The body's skinning (bodyMesh.ts): each vertex follows up to four of the figure's joints by its
+ * weights; a joint's matrix (its frame now, times its bind frame inverted) is read from the
+ * figure's row (aFig). `normals`: the normals too (not for the shadow pass). Also reads the
+ * vertex's region's paint, and stands clothes off the skin by it.
+ */
+function bodySkinShader(shader: THREE.WebGLProgramParametersWithUniforms, skin: THREE.Texture, normals: boolean): void {
+  shader.uniforms.uSkin = { value: skin };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+attribute vec4 aBones;
+attribute vec4 aWeights;
+attribute float aRegion;
+attribute float aFig;
+uniform highp sampler2D uSkin;
+varying vec2 vBodyUv;
+varying vec4 vPaint;
+varying vec3 vTile;
+varying vec3 vPaint2;
+varying vec3 vTile2;
+varying vec3 vSkinPaint;
+mat4 bodyBone(int row, float b) {
+  int c = ${BONE_AT} + int(b + 0.5) * 3;
+  return transpose(mat4(texelFetch(uSkin, ivec2(c, row), 0), texelFetch(uSkin, ivec2(c + 1, row), 0), texelFetch(uSkin, ivec2(c + 2, row), 0), vec4(0.0, 0.0, 0.0, 1.0)));
+}
+mat4 bodySkin(int row) {
+  mat4 m = aWeights.x * bodyBone(row, aBones.x);
+  if (aWeights.y > 0.0) m += aWeights.y * bodyBone(row, aBones.y);
+  if (aWeights.z > 0.0) m += aWeights.z * bodyBone(row, aBones.z);
+  if (aWeights.w > 0.0) m += aWeights.w * bodyBone(row, aBones.w);
+  return m;
+}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+int bodyRow = int(aFig + 0.5);
+int bodyAt = ${PAINT_AT} + int(aRegion + 0.5) * 4;
+vec4 bodyP0 = texelFetch(uSkin, ivec2(bodyAt, bodyRow), 0);
+vec4 bodyP1 = texelFetch(uSkin, ivec2(bodyAt + 1, bodyRow), 0);
+vec4 bodyP2 = texelFetch(uSkin, ivec2(bodyAt + 2, bodyRow), 0);
+transformed += normal * (uv.y < bodyP1.w ? bodyP2.w : bodyP0.w);
+${normals ? '' : 'mat4 bodyM = bodySkin(bodyRow);'}
+transformed = (bodyM * vec4(transformed, 1.0)).xyz;
+vBodyUv = uv;
+vTile = bodyP0.xyz;
+vPaint = bodyP1;
+vTile2 = bodyP2.xyz;
+vPaint2 = texelFetch(uSkin, ivec2(bodyAt + 3, bodyRow), 0).rgb;
+vSkinPaint = texelFetch(uSkin, ivec2(${PAINT_AT} + ${REGION.neck * 4 + 1}, bodyRow), 0).rgb;`);
+  if (normals) shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+mat4 bodyM = bodySkin(int(aFig + 0.5));
+objectNormal = normalize(mat3(bodyM) * objectNormal);`);
+}
+
+/**
+ * The body's material: its regions painted from the figures' atlases (cloth, torso, face), each
+ * from the tile its paint names, tinted by the paint's colour.
+ */
+function bodyMaterial(fabric: Atlas, torso: Atlas, face: Atlas, skin: THREE.Texture): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ map: fabric.texture() });
+  const tile = (a: Atlas) => new THREE.Vector4(1 / a.cols, 1 / a.rows, 2 / a.canvas.width, 2 / a.canvas.height);
+  material.onBeforeCompile = (shader) => {
+    bodySkinShader(shader, skin, true);
+    Object.assign(shader.uniforms, {
+      uTorsoMap: { value: torso.texture() }, uFaceMap: { value: face.texture() },
+      uTileF: { value: tile(fabric) }, uTileT: { value: tile(torso) }, uTileH: { value: tile(face) },
+    });
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uTorsoMap;
+uniform sampler2D uFaceMap;
+uniform vec4 uTileF;
+uniform vec4 uTileT;
+uniform vec4 uTileH;
+varying vec2 vBodyUv;
+varying vec4 vPaint;
+varying vec3 vTile;
+varying vec3 vPaint2;
+varying vec3 vTile2;
+varying vec3 vSkinPaint;`)
+      .replace('#include <map_fragment>', `
+// Round the body the texture repeats; along it, it stops at the tile's edges.
+vec2 bodyUv = vec2(fract(vBodyUv.x), clamp(vBodyUv.y, 0.0, 1.0));
+// Below the cut, the second paint.
+bool second = vBodyUv.y < vPaint.w;
+vec3 tileAt = second ? vTile2 : vTile;
+vec4 ti = tileAt.z < 0.5 ? uTileF : tileAt.z < 1.5 ? uTileT : uTileH;
+vec2 span = ti.xy - 2.0 * ti.zw;
+vec2 at = tileAt.xy + ti.zw + bodyUv * span;
+vec2 gx = dFdx(vBodyUv) * span, gy = dFdy(vBodyUv) * span;
+vec4 bodyTex = tileAt.z < 0.5 ? textureGrad(map, at, gx, gy) : tileAt.z < 1.5 ? textureGrad(uTorsoMap, at, gx, gy) : textureGrad(uFaceMap, at, gx, gy);
+diffuseColor *= bodyTex;
+diffuseColor.rgb *= second ? vPaint2 : vPaint.rgb;
+// Above the torso's texture, the neck: plain skin.
+if (vTile.z > 0.5 && vTile.z < 1.5 && vBodyUv.y > 1.0) diffuseColor.rgb = vSkinPaint * 0.93;`);
+  };
+  material.customProgramCacheKey = () => 'figure-body';
+  return material;
+}
+
 /**
  * Hair: the strands of hairTexture darken the hair's colour lock by lock, a sheen of light across
  * the crown is added on top (so black hair shows it too), and the tips are cut out along the edges.
@@ -258,7 +363,7 @@ function hairMaterial(): THREE.MeshLambertMaterial {
   return material;
 }
 
-type MaterialKey = 'torso' | 'face' | 'fabric' | 'fabric2' | 'plain' | 'hair' | 'prop' | 'gloss';
+type MaterialKey = 'torso' | 'face' | 'fabric' | 'fabric2' | 'plain' | 'hair' | 'prop' | 'gloss' | 'body';
 
 // ---------- one kind of person, ready to draw ----------
 
@@ -274,9 +379,28 @@ interface Rig {
   /** Sideways scale of the body for build. */
   w: number;
   headK: number;
+  /** The middle of the head above the hip joint, and forward of it. */
   headY: number;
+  headZ: number;
+  /** The left shoulder joint from the hip joint (x out, widened for build), the arm's two lengths. */
   shoulderX: number;
+  shoulderY: number;
+  shoulderZ: number;
+  upLen: number;
+  foLen: number;
   hipX: number;
+  /** One continuous body (bodyMesh.ts; null: the old parts), which of them, and how what's worn on the head is sized to its skull. */
+  body: BodyShape | null;
+  bodyKind: string;
+  /** Sideways scale of the body's joints for build. */
+  bw: number;
+  headFit: THREE.Vector3;
+  /**
+   * Each region of the body's paint, 16 floats: tile corner (u, v), atlas (0 cloth, 1 torso, 2 face),
+   * how far it stands off the skin (m), colour (r, g, b), the texture v below which the second paint
+   * goes on (-1: none); then the second paint the same way.
+   */
+  paint: Float32Array;
   skin: THREE.Color;
   upper: Paint;
   /** In a sleeve (fuller, hanging straighter) or bare (muscles, a slim wrist). */
@@ -302,6 +426,12 @@ interface Rig {
   props: { kind: PropKind; key: string; frame: Frame; color: THREE.Color; held: boolean }[];
   hold: Hold | null;
 }
+
+/** The skull the hair, hats and glasses are made for (body.ts R and HS): what's worn on the head is scaled from it to each body's. */
+const SKULL = new THREE.Vector3(BODY.head * BODY.headScale[0], BODY.head * BODY.headScale[1], BODY.head * BODY.headScale[2]);
+
+/** How much bigger than the skull what's worn on it is: a real skull is squarer than the ellipsoid, its forehead most. */
+const HAIR_FIT = new THREE.Vector3(1.1, 1.06, 1.14);
 
 /** Where a dog walks beside its owner (feet space: to the left and ahead), and where its lead is clipped on. */
 const DOG_AT = new THREE.Vector3(0.4, 0, 0.95);
@@ -356,16 +486,55 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   const kinds = new Set<PropKind>(ch.props ?? []);
   const held = ch.hold ? HOLD_PROP[ch.hold] : null;
   if (held) kinds.add(held);
+
+  // One continuous body when they're loaded: a woman's, a man's, or a man's with a belly; it has its
+  // own proportions (a woman's narrower already, so not narrowed again).
+  const bodyKind = fem ? 'f' : ch.build === 'belly' ? 'b' : 'm';
+  const body = bodyShapes()?.[bodyKind] ?? null;
+  const wb = body && fem ? w / 0.95 : w;
+  const torsoTile = off(atlases.torso, atlases.torsoTile[index]), faceTile = off(atlases.face, atlases.faceTile[index]);
+  const paint = new Float32Array(REGIONS * 16);
+  /** A region's paint, and below `cut` (texture v) another (a short sleeve, then the bare arm). */
+  const region = (r: number, tile: [number, number], atlas: number, color: THREE.Color, stand = 0, cut = -1, below: Paint | null = null) => {
+    const b = below ?? { tile, color };
+    paint.set([tile[0], tile[1], atlas, stand, color.r, color.g, color.b, cut, b.tile[0], b.tile[1], atlas, 0, b.color.r, b.color.g, b.color.b, 1], r * 16);
+  };
+  const plain = off(atlases.fabric, atlases.fabricTile(undefined));
+  // Clothes are painted on tight: standing them off the skin would open cracks where the regions meet.
+  region(REGION.torso, torsoTile, 1, WHITE);
+  // A short sleeve is painted on the upper arm, down to a little above the elbow.
+  if (shortSleeve) region(REGION.upper, shortSleeve.tile, 0, shortSleeve.color, 0, 0.42, bare);
+  else region(REGION.upper, upper.tile, 0, upper.color);
+  region(REGION.fore, fore.tile, 0, fore.color);
+  region(REGION.hand, bare.tile, 0, bare.color);
+  const th = thigh ?? knee;
+  region(REGION.thigh, th.paint.tile, 0, th.paint.color);
+  region(REGION.shin, shin.paint.tile, 0, shin.paint.color);
+  region(REGION.foot, ch.shoe === 'sandal' ? leg.tile : plain, 0, ch.shoe === 'sandal' ? leg.color : color(ch.shoeColor));
+  region(REGION.neck, bare.tile, 0, bare.color);
+  region(REGION.head, faceTile, 2, WHITE);
+  const d = body?.dims;
   return {
     ch,
     torso,
-    torsoTile: off(atlases.torso, atlases.torsoTile[index]),
-    faceTile: off(atlases.face, atlases.faceTile[index]),
+    torsoTile,
+    faceTile,
     w,
     headK,
-    headY: HEAD_Y + BODY.head * BODY.headScale[1] * (headK - 1),
-    shoulderX: shoulder * 0.9 * w,
-    hipX: hip * 0.52 * w,
+    headY: d ? d.head.y : HEAD_Y + BODY.head * BODY.headScale[1] * (headK - 1),
+    headZ: d ? d.head.z : 0.008,
+    shoulderX: d ? d.shoulder.x * wb : shoulder * 0.9 * w,
+    shoulderY: d ? d.shoulder.y : SHOULDER_Y,
+    shoulderZ: d ? d.shoulder.z : 0,
+    upLen: d ? d.upLen : BODY.upLen,
+    foLen: d ? d.foLen : BODY.foLen,
+    hipX: d ? d.hipX * wb : hip * 0.52 * w,
+    body,
+    bodyKind,
+    bw: wb,
+    // A little bigger than the skull: a real one is squarer than the ellipsoid they were made for.
+    headFit: d ? new THREE.Vector3(d.skull.x / SKULL.x, d.skull.y / SKULL.y, d.skull.z / SKULL.z).multiply(HAIR_FIT) : new THREE.Vector3(1, 1, 1),
+    paint,
     skin: color(ch.skin),
     upper, upperKey, elbow, fore, foreKey, shortSleeve, wideSleeve, thigh, knee, shin, skirt, stride,
     shoe: `shoe_${ch.shoe}`,
@@ -416,9 +585,8 @@ const SK = {
   /** Skirt: each leg about the hips. */
   skirt: 17,
 };
-const SKIN_ENTRIES = 19;
-/** Texels in a figure's row: three per entry. */
-const SKIN_W = SKIN_ENTRIES * 3;
+/** Texels in a figure's row: three per entry, then the body's joints and paint. */
+const SKIN_W = PAINT_AT + REGIONS * 4;
 
 type SkinKind = 'torso' | 'upper' | 'fore' | 'thigh' | 'shin' | 'skirt';
 /** Which joints a part bends with, by its key (null: rigid). */
@@ -513,8 +681,16 @@ function partList(): [string, MaterialKey, number, (d: Detail) => THREE.BufferGe
   ];
 }
 
+/** One kind of body drawn for a set: the figures wearing it this frame, by their rows. */
+interface BodyPart {
+  mesh: THREE.InstancedMesh;
+  fig: THREE.InstancedBufferAttribute;
+  count: number;
+}
+
 class PartSet {
   private readonly parts = new Map<string, Part>();
+  private readonly bodies = new Map<string, BodyPart>();
   /** Each figure's joints for skinning: a row of SKIN_W texels per figure (PartSet.skin). */
   private readonly skinData: Float32Array;
   readonly skinTexture: THREE.DataTexture;
@@ -566,7 +742,58 @@ class PartSet {
       group.add(mesh);
       this.parts.set(key, { mesh, tile, ref, count: 0 });
     }
+    // The continuous bodies, each skinned in the shader from the figure's row.
+    const shapes = bodyShapes();
+    if (shapes) {
+      const bodyDepth = new THREE.MeshDepthMaterial();
+      bodyDepth.onBeforeCompile = (shader) => bodySkinShader(shader, this.skinTexture, false);
+      bodyDepth.customProgramCacheKey = () => 'figure-body-depth';
+      for (const [kind, shape] of Object.entries(shapes)) {
+        const geometry = shape.lods[detail.fine ? 0 : 1].clone();
+        const fig = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+        fig.setUsage(THREE.DynamicDrawUsage);
+        geometry.setAttribute('aFig', fig);
+        const mesh = new THREE.InstancedMesh(geometry, mats.body, capacity);
+        // The joints place it: the instances stay where they are.
+        mesh.customDepthMaterial = bodyDepth;
+        mesh.name = `figure-body-${kind}`;
+        mesh.count = 0;
+        mesh.visible = false;
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        group.add(mesh);
+        this.bodies.set(kind, { mesh, fig, count: 0 });
+      }
+    }
   }
+
+  /** Adds the figure being added's body (its joints and paint already in its row). */
+  putBody(kind: string): void {
+    const b = this.bodies.get(kind);
+    if (!b || b.count >= b.fig.count) return;
+    b.fig.setX(b.count++, this.row);
+  }
+
+  /** Sets the figure's body joint `bone`: its frame `frame` (widened `w` across, or not), times its bind frame inverted. */
+  bone(bone: number, frame: THREE.Matrix4, w: number, bindInverse: THREE.Matrix4): void {
+    const m = this.boneM.copy(frame);
+    if (w !== 1) m.multiply(this.wideM.makeScale(w, 1, w));
+    m.multiply(bindInverse);
+    const e = m.elements, d = this.skinData;
+    const o = (this.row * SKIN_W + BONE_AT + bone * 3) * 4;
+    // The rows of the affine matrix.
+    d[o] = e[0]; d[o + 1] = e[4]; d[o + 2] = e[8]; d[o + 3] = e[12];
+    d[o + 4] = e[1]; d[o + 5] = e[5]; d[o + 6] = e[9]; d[o + 7] = e[13];
+    d[o + 8] = e[2]; d[o + 9] = e[6]; d[o + 10] = e[10]; d[o + 11] = e[14];
+  }
+
+  /** Sets the figure's body paint (Rig.paint). */
+  paint(paint: Float32Array): void {
+    this.skinData.set(paint, (this.row * SKIN_W + PAINT_AT) * 4);
+  }
+
+  private readonly boneM = new THREE.Matrix4();
+  private readonly wideM = new THREE.Matrix4();
 
   /** Starts a figure: its row of joints in the skin texture. */
   figure(): void {
@@ -617,11 +844,17 @@ class PartSet {
 
   begin(): void {
     for (const p of this.parts.values()) p.count = 0;
+    for (const b of this.bodies.values()) b.count = 0;
     this.rows = 0;
   }
 
   end(): void {
     if (this.rows) this.skinTexture.needsUpdate = true;
+    for (const b of this.bodies.values()) {
+      b.mesh.count = b.count;
+      b.mesh.visible = b.count > 0;
+      if (b.count) b.fig.needsUpdate = true;
+    }
     for (const p of this.parts.values()) {
       p.mesh.count = p.count;
       p.mesh.visible = p.count > 0;
@@ -716,6 +949,7 @@ export class FigureBatch {
     const materials = (a: typeof atlases, face = a.face) => (skin: THREE.Texture): Record<MaterialKey, THREE.Material> => ({
       torso: atlasMaterial(a.torso, THREE.FrontSide, skin),
       face: atlasMaterial(face),
+      body: bodyMaterial(a.fabric, a.torso, face, skin),
       fabric: atlasMaterial(a.fabric, THREE.FrontSide, skin),
       fabric2: atlasMaterial(a.fabric, THREE.DoubleSide, skin),
       ...shared,
@@ -885,60 +1119,81 @@ export class FigureBatch {
       if (turn) spine.multiply(r.makeRotationY(turn));
       if (breath) spine.multiply(t.makeTranslation(0, breath, 0));
     }
+    // One continuous body: each joint's frame goes into the figure's row and the body follows them
+    // (bodyMesh.ts); otherwise the old parts, one per bone.
+    const body = rg.body, inv = body?.bindInverse;
+    if (inv) {
+      set.paint(rg.paint);
+      set.putBody(rg.bodyKind);
+      set.bone(BONE.hips, hips, rg.bw, inv[BONE.hips]);
+      set.bone(BONE.chest, spine, rg.bw, inv[BONE.chest]);
+    }
     set.skin(SK.hips, spine, hips, 0, 0, 0, w);
-    set.put(rg.torso, m.copy(spine).multiply(widen), WHITE, rg.torsoTile, SK.hips);
-    set.put('neck', m.copy(spine).multiply(widen), rg.skin);
+    if (!body) {
+      set.put(rg.torso, m.copy(spine).multiply(widen), WHITE, rg.torsoTile, SK.hips);
+      set.put('neck', m.copy(spine).multiply(widen), rg.skin);
+    }
     if (mp) {
-      v.set(0, rg.headY, 0.008).applyMatrix4(mc.chest);
+      v.set(0, rg.headY, rg.headZ).applyMatrix4(mc.chest);
       head.copy(base).multiply(t.compose(v, mp.q[BONE.head], ONE));
     } else {
-      head.copy(spine).multiply(t.makeTranslation(0, rg.headY, 0.008));
+      head.copy(spine).multiply(t.makeTranslation(0, rg.headY, rg.headZ));
       if (headYaw !== chestYaw) head.multiply(r.makeRotationY(headYaw - chestYaw));
     }
-    head.multiply(r.makeRotationX(q.head)).multiply(t.makeScale(rg.headK, rg.headK, rg.headK));
-    set.put('head', head, WHITE, rg.faceTile);
+    head.multiply(r.makeRotationX(q.head));
+    if (inv) set.bone(BONE.head, head, 1, inv[BONE.head]);
+    // What's worn on the head, made for one skull, sized to this one.
+    const hk = rg.headK, hf = rg.headFit;
+    head.multiply(t.makeScale(hk * hf.x, hk * hf.y, hk * hf.z));
+    if (!body) set.put('head', head, WHITE, rg.faceTile);
     if (rg.hair) set.put(rg.hair, head, rg.hairColor);
     if (rg.hat) set.put(rg.hat, head, rg.hatColor);
 
     for (const side of [1, -1]) {
       const left = side > 0;
       if (mp && !(left ? busyL : busyR)) {
-        v.set(side * rg.shoulderX, SHOULDER_Y, 0).applyMatrix4(mc.chest);
+        v.set(side * rg.shoulderX, rg.shoulderY, rg.shoulderZ).applyMatrix4(mc.chest);
         if (!left && pose.phoneAtEar) this.toEar(mp, rg, v);
         mc.arm.compose(v, mp.q[left ? BONE.upperL : BONE.upperR], ONE);
         arm.copy(base).multiply(mc.arm);
-        v.set(0, -BODY.upLen, 0).applyMatrix4(mc.arm);
+        v.set(0, -rg.upLen, 0).applyMatrix4(mc.arm);
         mc.elbow.compose(v, mp.q[left ? BONE.foreL : BONE.foreR], ONE);
         elbow.copy(base).multiply(mc.elbow);
-        v.set(0, -BODY.foLen, 0).applyMatrix4(mc.elbow);
+        v.set(0, -rg.foLen, 0).applyMatrix4(mc.elbow);
         wrist.copy(base).multiply(t.compose(v, mp.q[left ? BONE.handL : BONE.handR], ONE));
       } else {
         arm.copy(spine)
-          .multiply(t.makeTranslation(side * rg.shoulderX, SHOULDER_Y, 0))
+          .multiply(t.makeTranslation(side * rg.shoulderX, rg.shoulderY, rg.shoulderZ))
           .multiply(r.makeRotationZ(side * (0.07 + (left ? outL : outR))))
           .multiply(t.makeRotationX(left ? q.armL : q.armR));
         const twist = left ? twistL : twistR;
         if (twist) arm.multiply(r.makeRotationY(twist));
-        elbow.copy(arm).multiply(t.makeTranslation(0, -BODY.upLen, 0)).multiply(r.makeRotationX(left ? q.elbowL : q.elbowR));
-        wrist.copy(elbow).multiply(t.makeTranslation(0, -BODY.foLen, 0));
+        elbow.copy(arm).multiply(t.makeTranslation(0, -rg.upLen, 0)).multiply(r.makeRotationX(left ? q.elbowL : q.elbowR));
+        wrist.copy(elbow).multiply(t.makeTranslation(0, -rg.foLen, 0));
+      }
+      if (inv) {
+        set.bone(left ? BONE.upperL : BONE.upperR, arm, rg.bw, inv[left ? BONE.upperL : BONE.upperR]);
+        set.bone(left ? BONE.foreL : BONE.foreR, elbow, rg.bw, inv[left ? BONE.foreL : BONE.foreR]);
+        set.bone(left ? BONE.handL : BONE.handR, wrist, rg.bw, inv[left ? BONE.handL : BONE.handR]);
       }
       // The arm bends into the shoulder, the upper arm and forearm into each other, the cuff with the hand.
       const k = left ? 0 : 1;
-      set.skin(SK.shoulder + k, arm, spine, side * rg.shoulderX, SHOULDER_Y, 0, w);
-      set.skin(SK.elbowUp + k, arm, elbow, 0, BODY.upLen, 0, w);
-      set.skin(SK.armFore + k, elbow, arm, 0, -BODY.upLen, 0, w);
-      set.skin(SK.hand + k, elbow, wrist, 0, BODY.foLen, 0, w);
+      set.skin(SK.shoulder + k, arm, spine, side * rg.shoulderX, rg.shoulderY, rg.shoulderZ, w);
+      set.skin(SK.elbowUp + k, arm, elbow, 0, rg.upLen, 0, w);
+      set.skin(SK.armFore + k, elbow, arm, 0, -rg.upLen, 0, w);
+      set.skin(SK.hand + k, elbow, wrist, 0, rg.foLen, 0, w);
       const ua = SK.shoulder + k, ub = SK.elbowUp + k, fa = SK.armFore + k, fb = SK.hand + k;
       m.copy(arm).multiply(widen);
-      set.put(rg.upperKey, m, rg.upper.color, rg.upper.tile, ua, ub);
-      if (rg.shortSleeve) set.put('sleeveShort', m, rg.shortSleeve.color, rg.shortSleeve.tile, ua, ub);
+      // With a body, only what's worn over it: a wide sleeve (a short one is painted on).
+      if (!body) set.put(rg.upperKey, m, rg.upper.color, rg.upper.tile, ua, ub);
+      if (rg.shortSleeve && !body) set.put('sleeveShort', m, rg.shortSleeve.color, rg.shortSleeve.tile, ua, ub);
       const top = rg.shortSleeve ?? rg.upper;
-      if (set.fine) set.put('shoulder', m, top.color, top.tile, ua, ub);
+      if (set.fine && !body) set.put('shoulder', m, top.color, top.tile, ua, ub);
       m.copy(elbow).multiply(widen);
-      if (set.fine) set.put('elbow', m, rg.elbow.color, rg.elbow.tile, fa, fb);
-      set.put(rg.foreKey, m, rg.fore.color, rg.fore.tile, fa, fb);
+      if (set.fine && !body) set.put('elbow', m, rg.elbow.color, rg.elbow.tile, fa, fb);
+      if (!body) set.put(rg.foreKey, m, rg.fore.color, rg.fore.tile, fa, fb);
       if (rg.wideSleeve) set.put('sleeveWide', m, rg.wideSleeve.color, rg.wideSleeve.tile, fa, fb);
-      set.put(left ? 'handL' : 'handR', m.copy(wrist).multiply(widen), rg.skin);
+      if (!body) set.put(left ? 'handL' : 'handR', m.copy(wrist).multiply(widen), rg.skin);
       (left ? this.lHand : this.rHand).copy(wrist);
     }
 
@@ -970,10 +1225,17 @@ export class FigureBatch {
       set.skin(SK.legShin + k, knee, leg, 0, -THIGH, 0, w);
       set.skin(SK.ankle + k, knee, ankle, 0, SHIN, 0, w);
       if (rg.skirt) set.skin(SK.skirt + k, hips, leg, -side * rg.hipX, 0, 0, w);
-      if (rg.thigh) set.put(rg.thigh.key, m.copy(leg).multiply(widen), rg.thigh.paint.color, rg.thigh.paint.tile, SK.hipLeg + k, SK.kneeUp + k);
+      if (inv) {
+        set.bone(left ? BONE.thighL : BONE.thighR, leg, rg.bw, inv[left ? BONE.thighL : BONE.thighR]);
+        set.bone(left ? BONE.shinL : BONE.shinR, knee, rg.bw, inv[left ? BONE.shinL : BONE.shinR]);
+        set.bone(left ? BONE.footL : BONE.footR, ankle, 1, inv[left ? BONE.footL : BONE.footR]);
+      }
+      // With a body, only wide trouser legs and shorts go over it.
+      const over = (key: string) => !body || key.endsWith('Wide');
+      if (rg.thigh && over(rg.thigh.key)) set.put(rg.thigh.key, m.copy(leg).multiply(widen), rg.thigh.paint.color, rg.thigh.paint.tile, SK.hipLeg + k, SK.kneeUp + k);
       m.copy(knee).multiply(widen);
-      if (set.fine) set.put(rg.knee.key, m, rg.knee.paint.color, rg.knee.paint.tile, SK.legShin + k, SK.ankle + k);
-      set.put(rg.shin.key, m, rg.shin.paint.color, rg.shin.paint.tile, SK.legShin + k, SK.ankle + k);
+      if (set.fine && over(rg.knee.key)) set.put(rg.knee.key, m, rg.knee.paint.color, rg.knee.paint.tile, SK.legShin + k, SK.ankle + k);
+      if (over(rg.shin.key)) set.put(rg.shin.key, m, rg.shin.paint.color, rg.shin.paint.tile, SK.legShin + k, SK.ankle + k);
       set.put(rg.shoe, ankle, rg.shoeColor);
       if (rg.sole && set.fine) set.put(rg.sole, ankle, SOLE);
     }
@@ -1034,10 +1296,10 @@ export class FigureBatch {
   private toEar(mp: MocapPose, rg: Rig, shoulder: THREE.Vector3): void {
     const mc = this.mc, v = this.a, w = this.b;
     // Where the wrist is: down the upper arm, then down the forearm.
-    v.set(0, -BODY.upLen, 0).applyQuaternion(mp.q[BONE.upperR]).add(shoulder);
-    v.add(w.set(0, -BODY.foLen, 0).applyQuaternion(mp.q[BONE.foreR]));
+    v.set(0, -rg.upLen, 0).applyQuaternion(mp.q[BONE.upperR]).add(shoulder);
+    v.add(w.set(0, -rg.foLen, 0).applyQuaternion(mp.q[BONE.foreR]));
     // Where it should be: beside the right ear (the head's -x side), a little below and forward.
-    mc.leg.compose(w.set(0, rg.headY, 0.008).applyMatrix4(mc.chest), mp.q[BONE.head], ONE);
+    mc.leg.compose(w.set(0, rg.headY, rg.headZ).applyMatrix4(mc.chest), mp.q[BONE.head], ONE);
     w.copy(EAR).applyMatrix4(mc.leg);
     const swing = this.quat.setFromUnitVectors(v.sub(shoulder).normalize(), w.sub(shoulder).normalize());
     for (const b of [BONE.upperR, BONE.foreR, BONE.handR]) mp.q[b].premultiply(swing);

@@ -1,0 +1,295 @@
+import * as THREE from 'three';
+import { BODY, SHIN, THIGH } from './body';
+
+// The people's bodies as one continuous, skinned mesh each (ISSUES P15): the shape of a man and a
+// woman from the Rocketbox avatars, baked small by scripts/bake-body.mjs into public/data/body.bin.
+// Here each is fitted to the figures (their legs, as long as the figures' so they ride, sit and
+// walk as before; the rest at 0.96 of the avatar's size), split into the regions the figures'
+// painted textures cover (torso, upper arm, forearm, hand, thigh, shin, foot, neck, head), each
+// with texture coordinates laid out as the old parts had them, so the clothes and faces painted
+// for those parts go on the body as they are. figures.ts draws them, skinned to the 15 joints.
+
+/** The regions of a body, each painted from its own tile (figures.ts writes a figure's paint per region). */
+export const REGION = { torso: 0, upper: 1, fore: 2, hand: 3, thigh: 4, shin: 5, foot: 6, neck: 7, head: 8 } as const;
+export const REGIONS = 9;
+
+/** The figures' joints (mocap.ts order). */
+const JOINTS = ['hips', 'chest', 'head', 'upperL', 'foreL', 'handL', 'upperR', 'foreR', 'handR', 'thighL', 'shinL', 'footL', 'thighR', 'shinR', 'footR'];
+const J = Object.fromEntries(JOINTS.map((j, i) => [j, i])) as Record<string, number>;
+
+/** The avatars' size in the game. */
+const FIT = 0.96;
+
+type V = [number, number, number];
+
+/** Where a body's joints are once fitted, about the feet (m), as the figures' rig needs them. */
+export interface BodyDims {
+  /** The left shoulder joint relative to the hip joint (x out, y up, z forward). */
+  shoulder: THREE.Vector3;
+  upLen: number;
+  foLen: number;
+  hipX: number;
+  /** The middle of the skull relative to the hip joint, and its half size (x across, y up, z front to back). */
+  head: THREE.Vector3;
+  skull: THREE.Vector3;
+  /** Top of the torso's texture (the base of the neck), above the hip joint. */
+  neckTop: number;
+}
+
+export interface BodyShape {
+  dims: BodyDims;
+  /** Near and far. */
+  lods: THREE.BufferGeometry[];
+  /** Each joint's bind frame, inverted: a figure's joint frame times this moves the body's vertices. */
+  bindInverse: THREE.Matrix4[];
+}
+
+interface Lod { verts: number; tris: number; pos: number; nor: number; bones: number; weights: number; index: number }
+interface Raw { name: string; joints: Record<string, V>; lods: Lod[] }
+
+let bodies: Record<string, BodyShape> | null = null;
+
+/** The bodies, once loaded (null before, or if the file is missing). */
+export const bodyShapes = (): Record<string, BodyShape> | null => bodies;
+
+/** Loads public/data/body.bin and fits the bodies (man 'm', woman 'f', man with a belly 'b'). */
+export async function loadBodies(url = `${import.meta.env.BASE_URL}data/body.bin`): Promise<void> {
+  const buf = await (await fetch(url)).arrayBuffer();
+  const view = new DataView(buf);
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'BODY') throw new Error('body: not a body file');
+  const len = view.getUint32(4, true);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as { bodies: Raw[] };
+  const base = 8 + len + ((4 - ((8 + len) % 4)) % 4);
+  const out: Record<string, BodyShape> = {};
+  for (const raw of header.bodies) {
+    out[raw.name] = fit(raw, buf, base, false);
+    if (raw.name === 'm') out.b = fit(raw, buf, base, true);
+  }
+  bodies = out;
+}
+
+const v3 = (a: V) => new THREE.Vector3(a[0], a[1], a[2]);
+
+function fit(raw: Raw, buf: ArrayBuffer, base: number, belly: boolean): BodyShape {
+  const j = raw.joints;
+  // The upper body scaled and lifted so its hips are at the figures' hip height.
+  const lift = BODY.hipY - j.hips[1] * FIT;
+  const up = (a: V) => v3(a).multiplyScalar(FIT).add(new THREE.Vector3(0, lift, 0));
+  const hips = up(j.hips);
+  // Legs: the avatar's hip joints, the thigh and shin as long as the figures', in the avatar's directions.
+  const legs = (['L', 'R'] as const).map((s) => {
+    const hip = up(j['thigh' + s]);
+    hip.y = BODY.hipY;
+    const k0 = v3(j['thigh' + s]).multiplyScalar(FIT), k1 = v3(j['shin' + s]).multiplyScalar(FIT), k2 = v3(j['foot' + s]).multiplyScalar(FIT);
+    const dThigh = k1.clone().sub(k0), lThigh = dThigh.length();
+    const dShin = k2.clone().sub(k1), lShin = dShin.length();
+    dThigh.divideScalar(lThigh);
+    dShin.divideScalar(lShin);
+    const knee = hip.clone().addScaledVector(dThigh, THIGH);
+    const ankle = knee.clone().addScaledVector(dShin, SHIN);
+    return { hip, knee, ankle, k0, k1, k2, dThigh, dShin, lThigh, lShin };
+  });
+  // Where each joint is in the bind pose, and which way its bone points (down its -y).
+  const at: THREE.Vector3[] = [];
+  const dir: (THREE.Vector3 | null)[] = [];
+  at[J.hips] = hips.clone(); at[J.chest] = hips.clone(); dir[J.hips] = dir[J.chest] = null;
+  // The head joint at the middle of the skull.
+  const crown = up(j.crown), chin = up(j.chin), back = up(j.back), front = up(j.front), side = up(j.side);
+  const head = new THREE.Vector3(0, (crown.y + chin.y) / 2, (back.z + front.z) / 2);
+  at[J.head] = head; dir[J.head] = null;
+  for (const s of ['L', 'R']) {
+    const sh = up(j['upper' + s]), el = up(j['fore' + s]), wr = up(j['hand' + s]), fi = up(j['fingers' + s]);
+    at[J['upper' + s]] = sh; dir[J['upper' + s]] = el.clone().sub(sh).normalize();
+    at[J['fore' + s]] = el; dir[J['fore' + s]] = wr.clone().sub(el).normalize();
+    at[J['hand' + s]] = wr; dir[J['hand' + s]] = fi.clone().sub(wr).normalize();
+  }
+  legs.forEach((l, i) => {
+    const s = i ? 'R' : 'L';
+    at[J['thigh' + s]] = l.hip; dir[J['thigh' + s]] = l.dThigh;
+    at[J['shin' + s]] = l.knee; dir[J['shin' + s]] = l.dShin;
+    at[J['foot' + s]] = l.ankle; dir[J['foot' + s]] = null;
+  });
+  const down = new THREE.Vector3(0, -1, 0);
+  const bind = at.map((p, b) => {
+    const q = dir[b] ? new THREE.Quaternion().setFromUnitVectors(down, dir[b]!) : new THREE.Quaternion();
+    return new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1));
+  });
+  const bindInverse = bind.map((m) => m.clone().invert());
+
+  const shL = at[J.upperL].clone().sub(hips);
+  const skull = new THREE.Vector3(side.x, (crown.y - chin.y) / 2, (front.z - back.z) / 2);
+  const dims: BodyDims = {
+    shoulder: shL,
+    upLen: at[J.foreL].distanceTo(at[J.upperL]),
+    foLen: at[J.handL].distanceTo(at[J.foreL]),
+    hipX: Math.abs(legs[0].hip.x),
+    head: head.clone().sub(hips),
+    skull,
+    neckTop: up(j.neck).y - hips.y + 0.02,
+  };
+
+  /** A vertex of the avatar moved to the fitted body, by its weight on each joint. */
+  const move = (p: THREE.Vector3, b: number, out: THREE.Vector3) => {
+    const name = JOINTS[b];
+    const leg = legs[name.endsWith('R') ? 1 : 0];
+    const s = p.clone().multiplyScalar(FIT);
+    if (name.startsWith('thigh')) {
+      const local = s.sub(leg.k0), a = local.dot(leg.dThigh);
+      return out.copy(leg.hip).add(local).addScaledVector(leg.dThigh, a * (THIGH / leg.lThigh - 1));
+    }
+    if (name.startsWith('shin')) {
+      const local = s.sub(leg.k1), a = local.dot(leg.dShin);
+      return out.copy(leg.knee).add(local).addScaledVector(leg.dShin, a * (SHIN / leg.lShin - 1));
+    }
+    if (name.startsWith('foot')) {
+      // Squashed to the figures' ankle height, the sole kept on the ground.
+      const k = leg.ankle.y / leg.k2.y;
+      return out.set(s.x - leg.k2.x + leg.ankle.x, s.y * k, s.z - leg.k2.z + leg.ankle.z);
+    }
+    return out.copy(s).add(new THREE.Vector3(0, lift, 0));
+  };
+
+  const lods = raw.lods.map((l) => build(l, buf, base, move, bindInverse, at, dir, dims, legs, belly));
+  return { dims, lods, bindInverse };
+}
+
+type Mover = (p: THREE.Vector3, b: number, out: THREE.Vector3) => THREE.Vector3;
+
+function build(l: Lod, buf: ArrayBuffer, base: number, move: Mover, bindInverse: THREE.Matrix4[], at: THREE.Vector3[], dir: (THREE.Vector3 | null)[], dims: BodyDims, legs: { hip: THREE.Vector3 }[], belly: boolean): THREE.BufferGeometry {
+  const pos = new Float32Array(buf, base + l.pos, l.verts * 3);
+  const nor = new Int8Array(buf, base + l.nor, l.verts * 4);
+  const bi = new Uint8Array(buf, base + l.bones, l.verts * 4);
+  const bw = new Uint8Array(buf, base + l.weights, l.verts * 4);
+  const idx = new Uint16Array(buf, base + l.index, l.tris * 3);
+  // Fitted positions.
+  const fitted = new Float32Array(l.verts * 3);
+  const p = new THREE.Vector3(), o = new THREE.Vector3(), sum = new THREE.Vector3();
+  for (let i = 0; i < l.verts; i++) {
+    p.fromArray(pos, i * 3);
+    sum.set(0, 0, 0);
+    for (let k = 0; k < 4; k++) {
+      const w = bw[i * 4 + k] / 255;
+      if (w > 0) sum.addScaledVector(move(p, bi[i * 4 + k], o), w);
+    }
+    fitted.set([sum.x, sum.y, sum.z], i * 3);
+  }
+  const hips = at[J.hips];
+  if (belly) {
+    // A beer belly (as the old torso_b): the front of the belly pushed out.
+    for (let i = 0; i < l.verts; i++) {
+      const y = fitted[i * 3 + 1] - hips.y, z = fitted[i * 3 + 2] - hips.z;
+      const onTrunk = bw[i * 4] > 0 && (bi[i * 4] === J.hips || bi[i * 4] === J.chest);
+      if (onTrunk && z > 0) fitted[i * 3 + 2] += 0.045 * Math.exp(-(((y - 0.2) / 0.13) ** 2)) * Math.min(1, z / 0.1);
+    }
+  }
+  // Each triangle's region: the joint most of its weight is on.
+  const regionOf = (b: number): number => {
+    const name = JOINTS[b];
+    // The neck too: above the torso's texture the shader paints skin (a clean line at the collar).
+    if (name === 'hips' || name === 'chest') return REGION.torso;
+    if (name === 'head') return REGION.head;
+    return REGION[name.slice(0, -1) as keyof typeof REGION];
+  };
+  const tri = new Float32Array(JOINTS.length);
+  // Texture coordinates for a vertex in a region (u round, v along, as the old parts had them).
+  const local = new THREE.Vector3(), q = new THREE.Quaternion(), down = new THREE.Vector3(0, -1, 0);
+  const uvOf = (i: number, region: number, b: number): [number, number] => {
+    p.fromArray(fitted, i * 3);
+    switch (region) {
+      case REGION.torso: {
+        // As torsoGeometry: u 0.5 at the chest, round from the back; v from 0.1 m below the hip joint to the base of the neck.
+        local.copy(p).sub(hips);
+        return [(Math.atan2(local.x, local.z) + Math.PI) / (Math.PI * 2), (local.y + 0.1) / (dims.neckTop + 0.1)];
+      }
+      case REGION.head: {
+        // As headGeometry's sphere: the face at u 0.25, v down from the crown; stretched across so the
+        // painted features (laid out for the old, wider head) land on the eyes, nose and mouth.
+        local.copy(p).sub(at[J.head]);
+        const X = local.x / (dims.skull.x * HEAD_U), Y = local.y / dims.skull.y, Z = local.z / dims.skull.z;
+        const r = Math.hypot(X, Y, Z) || 1;
+        let u = Math.atan2(Z, -X) / (Math.PI * 2);
+        if (u < 0) u += 1;
+        return [u, 1 - Math.acos(THREE.MathUtils.clamp(Y / r, -1, 1)) / Math.PI];
+      }
+      case REGION.upper: case REGION.fore: case REGION.thigh: case REGION.shin: {
+        // As a limb hanging from its joint: u round from the front, v 1 at the joint to 0 at the next.
+        const d = dir[b]!;
+        q.setFromUnitVectors(d, down);
+        local.copy(p).sub(at[b]).applyQuaternion(q);
+        const len = region === REGION.upper ? dims.upLen : region === REGION.fore ? dims.foLen : region === REGION.thigh ? THIGH : SHIN;
+        let u = Math.atan2(local.x, local.z) / (Math.PI * 2);
+        if (u < 0) u += 1;
+        return [u, 1 + local.y / len];
+      }
+      default: return [0.5, 0.5];
+    }
+  };
+  // Split vertices where regions meet and where the texture wraps round.
+  const keys = new Map<string, number>();
+  const oPos: number[] = [], oNor: number[] = [], oUv: number[] = [], oReg: number[] = [], oBi: number[] = [], oBw: number[] = [], oIdx: number[] = [];
+  for (let t = 0; t < l.tris; t++) {
+    tri.fill(0);
+    for (let k = 0; k < 3; k++) {
+      const i = idx[t * 3 + k];
+      for (let m = 0; m < 4; m++) tri[bi[i * 4 + m]] += bw[i * 4 + m];
+    }
+    let b = 0;
+    for (let m = 1; m < JOINTS.length; m++) if (tri[m] > tri[b]) b = m;
+    // Round the hips the torso's texture goes on down to the tops of the thighs, so the waistband
+    // and the shirt's hem are its straight lines rather than the triangles' edges.
+    const total = tri.reduce((a, x) => a + x, 0);
+    if ((b === J.thighL || b === J.thighR) && (tri[J.hips] + tri[J.chest]) / total >= 0.15) b = J.hips;
+    const region = regionOf(b);
+    const uvs = [0, 1, 2].map((k) => uvOf(idx[t * 3 + k], region, b));
+    const us = uvs.map((uv) => uv[0]);
+    const wrap = Math.max(...us) - Math.min(...us) > 0.5;
+    for (let k = 0; k < 3; k++) {
+      const i = idx[t * 3 + k];
+      const lift = wrap && uvs[k][0] < 0.5 ? 1 : 0;
+      const key = `${i}:${region}:${b}:${lift}`;
+      let n = keys.get(key);
+      if (n === undefined) {
+        n = oPos.length / 3;
+        keys.set(key, n);
+        oPos.push(fitted[i * 3], fitted[i * 3 + 1], fitted[i * 3 + 2]);
+        oNor.push(nor[i * 4] / 127, nor[i * 4 + 1] / 127, nor[i * 4 + 2] / 127);
+        oUv.push(uvs[k][0] + lift, uvs[k][1]);
+        oReg.push(region);
+        for (let m = 0; m < 4; m++) { oBi.push(bi[i * 4 + m]); oBw.push(bw[i * 4 + m] / 255); }
+      }
+      oIdx.push(n);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(oPos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(oNor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(oUv, 2));
+  g.setAttribute('aRegion', new THREE.Float32BufferAttribute(oReg, 1));
+  g.setAttribute('aBones', new THREE.Float32BufferAttribute(oBi, 4));
+  g.setAttribute('aWeights', new THREE.Float32BufferAttribute(oBw, 4));
+  g.setIndex(oIdx);
+  // The belly moved the vertices: their normals again (smoothly, over the split seams).
+  if (belly) recomputeNormals(g);
+  void bindInverse; void legs;
+  return g;
+}
+
+/** How much wider than the skull the face texture is spread, so features painted for the old head fit. */
+const HEAD_U = 1.35;
+
+/** Smooth normals, averaged over vertices at the same place. */
+function recomputeNormals(g: THREE.BufferGeometry): void {
+  g.computeVertexNormals();
+  const pos = g.getAttribute('position'), nor = g.getAttribute('normal');
+  const sum = new Map<string, THREE.Vector3>();
+  const key = (i: number) => `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)},${pos.getZ(i).toFixed(4)}`;
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i);
+    const v = sum.get(k) ?? sum.set(k, new THREE.Vector3()).get(k)!;
+    v.x += nor.getX(i); v.y += nor.getY(i); v.z += nor.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const v = sum.get(key(i))!.clone().normalize();
+    nor.setXYZ(i, v.x, v.y, v.z);
+  }
+}

@@ -1082,7 +1082,7 @@ function paintFace(g: G, ch: Character): void {
   // Painted light and shade: the face lit from the front, the sides and back of the head darker,
   // shadow under the brow, the cheekbones, the jaw, the lower lip and the chin.
   wrapShade(g, 512, 256, [[0, 0.8], [0.13, 0.9], [0.25, 1], [0.37, 0.9], [0.5, 0.8], [0.75, 0.76], [1, 0.8]], true);
-  bandShade(g, 512, 206, 256, 1, 0.66, true);
+  bandShade(g, 512, 206, 256, 1, 0.84, true);
   g.save();
   g.globalCompositeOperation = 'multiply';
   for (const s of [-1, 1]) {
