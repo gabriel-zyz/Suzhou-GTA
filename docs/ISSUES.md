@@ -2735,7 +2735,7 @@
   - 贴图源数据：人物占大头。真人模型拼成的大图 3072×5120 和遮罩是 ImageBitmap，上传后还在；手绘人物的 7 张画布（脸 4096×2560 等，约 70 MB）在换成真人模型后一个部件都不画了，却还在。
 - **修法**：`src/people/bodyMesh.ts` `makeSheet`：拼图用的画布建完 ImageBitmap 就缩成 1×1，ImageBitmap 上传到显卡后关掉（换成 1×1 的空图）。`src/people/figures.ts` `FigureBatch` 构造：每种人和主角都有真人模型时，手绘的衣服、脸画布（`Atlas.release`，`characters.ts`）缩成 1×1；真人模型没载入时照旧保留，手绘的人还能画。
 - **结果**：渲染进程 1548 → 1495 MB（各测一次，有波动）；人物外观不变（截图看店里、街上的人）。`npm run check` 全部不比基线差，`heap-mb` 613。
-- **没做**：房屋细节按区块在玩家附近才生成（能省约 190 MB），要把 `buildings.ts` 里房子和细节分开生成、细节可以重复生成，改动大，等用户定。
+- **没做**：房屋细节按区块在玩家附近才生成（能省约 190 MB），要把 `buildings.ts` 里房子和细节分开生成、细节可以重复生成，改动大；10-11 用户定先不做。
 - **检查**：`Runtime.getHeapUsage` 看 `usedSize` 和 `backingStorageSize`；进程内存同 T18 的 `top` 命令。
 
 ## 七、部署与平台
