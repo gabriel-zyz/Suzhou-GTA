@@ -193,7 +193,10 @@ export class Fleet {
   private readonly wheel = new THREE.Matrix4();
   /** The parked cars, for switching them between full and plain by distance (lodUpdate). */
   private readonly parkedCars: Vehicle[] = [];
+  /** The parked e-bikes and bikes, likewise. */
+  private readonly parkedCycles: Vehicle[] = [];
   private lodTimer = 0;
+  private readonly lodMatrix = new THREE.Matrix4();
   /** The parked cars drawn in full now (within the first LOD), and their windows, a mesh per model. */
   readonly nearParked: Vehicle[] = [];
   private readonly parkedGlass: (THREE.InstancedMesh | null)[] = [];
@@ -254,8 +257,9 @@ export class Fleet {
     const up = new THREE.Vector3(0, 1, 0);
     const place = (v: Vehicle) => m.compose(p.set(v.x, v.z, -v.y), q.setFromAxisAngle(up, v.heading), one);
     this.buildCars(material, place);
+    this.buildCycles(material, place);
     for (const list of batches.values()) {
-      if (list[0].type === VehicleType.Car) continue;
+      if (list[0].type === VehicleType.Car || isCycle(list[0].type)) continue;
       // A detailed batch for up close and a plain one for afar (see DistanceCull).
       const meshes = [vehicleGeometry(list[0].type), vehicleGeometryFar(list[0].type)].map((geometry, lod) => {
         const mesh = new THREE.InstancedMesh(geometry, material, list.length);
@@ -318,28 +322,72 @@ export class Fleet {
     this.group.add(mesh);
   }
 
+  /**
+   * All the parked e-bikes and bikes in one batch, as the cars: in full up close, plain further off
+   * (lodUpdate), each culled to the view on its own. Thousands stand along the pavements, and a
+   * full one is some 1,800 triangles: only those within a few dozen metres are drawn so.
+   */
+  private buildCycles(material: THREE.Material, place: (v: Vehicle) => THREE.Matrix4): void {
+    const list = this.vehicles.filter((v) => isCycle(v.type));
+    if (!list.length) return;
+    const types = [...new Set(list.map((v) => v.type))];
+    // One way of storing for all of them: the batch takes indexed or unindexed, not both.
+    const shapes = new Map(types.map((t) => [t, [vehicleGeometry(t), vehicleGeometryFar(t)].map((g) => (g.index ? g.toNonIndexed() : g))]));
+    const geometries = [...shapes.values()].flat();
+    const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
+    const mesh = new THREE.BatchedMesh(list.length, verts, 0, material);
+    const ids = new Map(geometries.map((g) => [g, mesh.addGeometry(g)]));
+    for (const v of list) {
+      const [near, far] = shapes.get(v.type)!.map((g) => ids.get(g)!);
+      const index = mesh.addInstance(far);
+      mesh.setMatrixAt(index, place(v));
+      mesh.setColorAt(index, v.color);
+      v.instance = { meshes: [mesh], index, near, far, distant: far, lod: 1 };
+      this.parkedCycles.push(v);
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.perObjectFrustumCulled = true;
+    mesh.sortObjects = false;
+    mesh.name = 'parked-cycles';
+    this.group.add(mesh);
+  }
+
   get count(): number {
     return this.vehicles.length;
   }
 
   /** Parked cars within these distances (m) of the camera are drawn in full, plain, as boxes; beyond the last not at all. */
   static readonly LODS = [50, 240, 900];
+  /** Parked e-bikes and bikes: in full, plain; beyond the last not at all. */
+  static readonly CYCLE_LODS = [40, 900, 900];
 
-  /** Switches each parked car to the version for its distance from the camera at `eye`, a few times a second. */
+  /** Switches each parked car, e-bike and bike to the version for its distance from the camera at `eye`, a few times a second. */
   lodUpdate(dt: number, eye: THREE.Vector3): void {
     this.lodTimer -= dt;
     if (this.lodTimer > 0) return;
     this.lodTimer = 0.25;
-    const [n, f, d] = Fleet.LODS.map((r) => r * r);
     this.nearParked.length = 0;
     for (const g of this.parkedGlass) if (g) g.count = 0;
-    const m = new THREE.Matrix4();
-    for (const v of this.parkedCars) {
+    this.switchLods(this.parkedCars, Fleet.LODS, eye, true);
+    this.switchLods(this.parkedCycles, Fleet.CYCLE_LODS, eye, false);
+    for (const g of this.parkedGlass) {
+      if (!g) continue;
+      g.visible = g.count > 0;
+      g.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Each of `list` drawn as the version for its distance (`lods`, m); the cars in full get their windows. */
+  private switchLods(list: Vehicle[], lods: number[], eye: THREE.Vector3, cars: boolean): void {
+    const [n, f, d] = lods.map((r) => r * r);
+    const m = this.lodMatrix;
+    for (const v of list) {
       const inst = v.instance;
       if (!inst || inst.near === undefined) continue;
       const dx = v.x - eye.x, dy = v.y + eye.z, r2 = dx * dx + dy * dy;
       const lod = r2 < n ? 0 : r2 < f ? 1 : r2 < d ? 2 : 3;
-      if (lod === 0) {
+      if (lod === 0 && cars) {
         this.nearParked.push(v);
         const glass = this.parkedGlass[v.model];
         if (glass) {
@@ -355,11 +403,6 @@ export class Fleet {
         mesh.setGeometryIdAt(inst.index, [inst.near, inst.far!, inst.distant!][lod]);
       }
       inst.lod = lod;
-    }
-    for (const g of this.parkedGlass) {
-      if (!g) continue;
-      g.visible = g.count > 0;
-      g.instanceMatrix.needsUpdate = true;
     }
   }
 

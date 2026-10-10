@@ -1338,6 +1338,11 @@ export class Atlas {
 
   private tex: THREE.CanvasTexture | null = null;
 
+  /** Lets the canvas go, for an atlas that will never be drawn (figures.ts): what is painted after is lost. */
+  release(): void {
+    this.canvas.width = this.canvas.height = 1;
+  }
+
   /** The atlas as a texture, one for all the materials that use it. */
   texture(): THREE.CanvasTexture {
     if (this.tex) return this.tex;

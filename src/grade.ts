@@ -6,16 +6,19 @@ import * as THREE from 'three';
 // old game on a television. `amount` blends between the plain picture (0) and the full grade (1).
 
 const fragmentShader = `
-  uniform sampler2D tDiffuse; uniform vec2 texel; uniform float amount;
+  uniform sampler2D tDiffuse; uniform vec2 texel; uniform float amount; uniform vec2 drawn;
   varying vec2 vUv;
-  vec3 tap(vec2 uv) { return texture2D(tDiffuse, clamp(uv, texel, 1.0 - texel)).rgb; }
+  // The scene fills the corner \`drawn\` of the buffer (resolution.ts): read only from there.
+  vec3 tap(vec2 uv) { return texture2D(tDiffuse, clamp(uv, texel, drawn - texel)).rgb; }
   void main() {
-    vec3 c = tap(vUv);
+    vec2 at = vUv * drawn;
+    vec3 c = tap(at);
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       float a = float(i) * 0.7853982;
-      vec2 o = vec2(cos(a), sin(a)) * texel * 7.0;
-      glow += max(tap(vUv + o) - 0.62, 0.0) + max(tap(vUv + o * 2.2) - 0.62, 0.0);
+      // Seven screen pixels whatever share of the buffer the scene was drawn at.
+      vec2 o = vec2(cos(a), sin(a)) * texel * 7.0 * drawn;
+      glow += max(tap(at + o) - 0.62, 0.0) + max(tap(at + o * 2.2) - 0.62, 0.0);
     }
     glow /= 16.0;
     vec3 g = c + glow * 0.55;
@@ -37,7 +40,7 @@ export class ColourGrade {
   constructor(amount: number) {
     this.target = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true });
     this.material = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: this.target.texture }, texel: { value: new THREE.Vector2(1, 1) }, amount: { value: amount } },
+      uniforms: { tDiffuse: { value: this.target.texture }, texel: { value: new THREE.Vector2(1, 1) }, amount: { value: amount }, drawn: { value: new THREE.Vector2(1, 1) } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader,
       depthTest: false,
@@ -56,7 +59,23 @@ export class ColourGrade {
     (this.material.uniforms.texel.value as THREE.Vector2).set(1 / width, 1 / height);
   }
 
+  /**
+   * How much of the buffer each way the scene is drawn at (0.3..1), the rest left out and the
+   * picture stretched over the screen: fewer pixels to fill without reallocating anything, so it
+   * can change from one frame to the next without a hitch (resolution.ts).
+   */
+  setScale(k: number): void {
+    this.scale = THREE.MathUtils.clamp(k, 0.3, 1);
+  }
+
+  private scale = 1;
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    const w = Math.max(1, Math.round(this.target.width * this.scale)), h = Math.max(1, Math.round(this.target.height * this.scale));
+    this.target.viewport.set(0, 0, w, h);
+    this.target.scissor.set(0, 0, w, h);
+    this.target.scissorTest = this.scale < 1;
+    (this.material.uniforms.drawn.value as THREE.Vector2).set(w / this.target.width, h / this.target.height);
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);

@@ -440,6 +440,7 @@ function waterMaterial(): THREE.MeshLambertMaterial {
     uReflection: { value: null as THREE.Texture | null },
     uReflMatrix: { value: new THREE.Matrix4() },
     uReflOn: { value: 0 },
+    uReflDrawn: { value: new THREE.Vector2(1, 1) },
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -455,7 +456,7 @@ function waterMaterial(): THREE.MeshLambertMaterial {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uTime;\nuniform sampler2D uReflection;\nuniform float uReflOn;\nvarying vec2 vWaterXZ;\nvarying vec4 vReflCoord;',
+        '#include <common>\nuniform float uTime;\nuniform sampler2D uReflection;\nuniform float uReflOn;\nuniform vec2 uReflDrawn;\nvarying vec2 vWaterXZ;\nvarying vec4 vReflCoord;',
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -470,7 +471,8 @@ function waterMaterial(): THREE.MeshLambertMaterial {
         '#include <opaque_fragment>',
         `if (uReflOn > 0.5) {
           // Mirror image, wobbled by the ripples; stronger at grazing angles (Fresnel).
-          vec2 ruv = vReflCoord.xy / vReflCoord.w + waterSlope * 0.012;
+          // (Drawn into the corner uReflDrawn of its buffer, as the scene is: WaterReflection.setScale.)
+          vec2 ruv = clamp(vReflCoord.xy / vReflCoord.w + waterSlope * 0.012, 0.0, 0.997) * uReflDrawn;
           vec3 mirrored = texture2D(uReflection, ruv).rgb;
           float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
           float fresnel = 0.22 + 0.78 * pow(1.0 - facing, 4.0);
@@ -496,7 +498,7 @@ const REFLECTION_FAR = 900;
 export class WaterReflection {
   readonly target: THREE.WebGLRenderTarget;
   private readonly mirror = new THREE.PerspectiveCamera();
-  private readonly uniforms: { uReflection: { value: THREE.Texture | null }; uReflMatrix: { value: THREE.Matrix4 }; uReflOn: { value: number } };
+  private readonly uniforms: { uReflection: { value: THREE.Texture | null }; uReflMatrix: { value: THREE.Matrix4 }; uReflOn: { value: number }; uReflDrawn: { value: THREE.Vector2 } };
   private readonly v = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private readonly camPos = new THREE.Vector3();
@@ -505,13 +507,15 @@ export class WaterReflection {
   private readonly clip = new THREE.Vector4();
   private readonly q = new THREE.Vector4();
   private primed = false;
+  /** How far the reflection reaches (m). */
+  far = REFLECTION_FAR;
   private static readonly BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
   constructor(
     private readonly water: THREE.Mesh,
     /** Left out of the reflection pass. */
-    private readonly skip: THREE.Object3D[],
-    private readonly scale = 0.5,
+    readonly skip: THREE.Object3D[],
+    public scale = 0.5,
   ) {
     this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
     this.target.texture.generateMipmaps = false;
@@ -522,6 +526,13 @@ export class WaterReflection {
   setSize(width: number, height: number): void {
     this.target.setSize(Math.max(1, Math.round(width * this.scale)), Math.max(1, Math.round(height * this.scale)));
   }
+
+  /** As ColourGrade.setScale: drawn into that share of the buffer each way, nothing reallocated. */
+  setScale(k: number): void {
+    this.drawn = THREE.MathUtils.clamp(k, 0.3, 1);
+  }
+
+  private drawn = 1;
 
   /** `active`: false skips the pass (no water in view), saving a whole render of the scene. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, active = true): void {
@@ -551,7 +562,7 @@ export class WaterReflection {
     m.fov = camera.fov;
     m.aspect = camera.aspect;
     m.near = camera.near;
-    m.far = Math.min(camera.far, REFLECTION_FAR);
+    m.far = Math.min(camera.far, this.far);
     m.updateMatrixWorld();
     m.updateProjectionMatrix();
     this.uniforms.uReflMatrix.value.copy(WaterReflection.BIAS).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
@@ -572,7 +583,12 @@ export class WaterReflection {
     const shadows = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
     const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.target);
+    const t = this.target, w = Math.max(1, Math.round(t.width * this.drawn)), h = Math.max(1, Math.round(t.height * this.drawn));
+    t.viewport.set(0, 0, w, h);
+    t.scissor.set(0, 0, w, h);
+    t.scissorTest = this.drawn < 1;
+    this.uniforms.uReflDrawn.value.set(w / t.width, h / t.height);
+    renderer.setRenderTarget(t);
     renderer.clear();
     renderer.render(scene, m);
     renderer.setRenderTarget(before);

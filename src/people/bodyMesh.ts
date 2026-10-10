@@ -44,13 +44,121 @@ export interface BodyShape {
   bindInverse: THREE.Matrix4[];
 }
 
-interface Lod { verts: number; tris: number; pos: number; nor: number; bones: number; weights: number; index: number }
+/** A baked level of detail; `uv`, an avatar's own texture coordinates (bake-avatars.mjs). */
+interface Lod { verts: number; tris: number; pos: number; nor: number; bones: number; weights: number; index: number; uv?: number; flex?: number }
 interface Raw { name: string; joints: Record<string, V>; lods: Lod[] }
 
 let bodies: Record<string, BodyShape> | null = null;
 
 /** The bodies, once loaded (null before, or if the file is missing). */
 export const bodyShapes = (): Record<string, BodyShape> | null => bodies;
+
+/** A Rocketbox avatar in its own clothes, face and hair (bake-avatars.mjs), fitted as the bodies are. */
+export interface AvatarShape extends BodyShape {
+  id: string;
+  /** The Rocketbox avatar whose head (face and hair) it has. */
+  head: string;
+  /** Its texture (body, head and hair side by side), and the mask of what's worn where (bake-avatars.mjs). */
+  atlas: THREE.Texture;
+  mask: THREE.Texture;
+  /** The average colour (linear) of the top, the bottom, the shoes and the hair, which they're recoloured about. */
+  average: Record<'top' | 'bottom' | 'shoes' | 'hair', [number, number, number]>;
+}
+
+let avatars: Record<string, AvatarShape> | null = null;
+
+/** The avatars, once loaded (null before, or if they're missing). */
+export const avatarShapes = (): Record<string, AvatarShape> | null => avatars;
+
+/**
+ * Every avatar's texture and mask on one sheet (COLS across), and each avatar's levels of detail
+ * with their texture coordinates moved onto it and the avatar's place (`aAvatar`), so a crowd of
+ * all kinds is one draw call (figures.ts AvatarBatch, ISSUES F9).
+ */
+export interface AvatarSheet {
+  atlas: THREE.Texture;
+  mask: THREE.Texture;
+  cols: number;
+  /** Each avatar's place on the sheet, and its levels of detail moved onto it. */
+  order: string[];
+  lods: Record<string, THREE.BufferGeometry[]>;
+  /** Each avatar's average colours (avatarMaterial's uAvg), four per avatar in sheet order. */
+  average: THREE.Vector4[];
+}
+
+let sheet: AvatarSheet | null = null;
+
+/** The avatars' sheet, once loaded. */
+export const avatarSheet = (): AvatarSheet | null => sheet;
+
+const SHEET_COLS = 2;
+
+/** Lays the avatars' textures and masks out on a sheet, `cell` px a texture (three across). */
+async function makeSheet(shapes: AvatarShape[]): Promise<AvatarSheet> {
+  const cols = SHEET_COLS, rows = Math.ceil(shapes.length / cols);
+  const draw = async (pick: (s: AvatarShape) => THREE.Texture, w: number, h: number, colour: boolean) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w * cols;
+    canvas.height = h * rows;
+    const g = canvas.getContext('2d')!;
+    shapes.forEach((s, i) => g.drawImage(pick(s).image as CanvasImageSource, (i % cols) * w, Math.floor(i / cols) * h, w, h));
+    // Kept as a bitmap (not the canvas, which would hold another copy in memory), upside down as WebGL wants it.
+    const bitmap = await createImageBitmap(canvas, { imageOrientation: 'flipY' });
+    canvas.width = canvas.height = 1;
+    const t = new THREE.Texture(bitmap);
+    t.flipY = false;
+    // Once on the graphics card the pixels aren't needed here (some 75 MB for the two, ISSUES F10).
+    t.onUpdate = () => {
+      (t as { image: unknown }).image = { width: 1, height: 1, data: new Uint8Array(4) };
+      bitmap.close();
+      t.onUpdate = null;
+    };
+    if (colour) {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+    }
+    t.needsUpdate = true;
+    return t;
+  };
+  const [atlas, mask] = await Promise.all([draw((s) => s.atlas, 1536, 512, true), draw((s) => s.mask, 768, 256, false)]);
+  const lods: Record<string, THREE.BufferGeometry[]> = {};
+  const average: THREE.Vector4[] = [];
+  shapes.forEach((s, i) => {
+    const col = i % cols, row = Math.floor(i / cols);
+    lods[s.id] = s.lods.map((g0) => {
+      const g = g0.clone();
+      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, (col + uv.getX(k)) / cols, 1 - (row + 1 - uv.getY(k)) / rows);
+      g.setAttribute('aAvatar', new THREE.Float32BufferAttribute(new Float32Array(uv.count).fill(i), 1));
+      return g;
+    });
+    for (const k of ['top', 'bottom', 'shoes', 'hair'] as const) {
+      const [r, gg, b] = s.average[k];
+      average.push(new THREE.Vector4(r, gg, b, 0.2126 * r + 0.7152 * gg + 0.0722 * b));
+    }
+  });
+  return { atlas, mask, cols, order: shapes.map((s) => s.id), lods, average };
+}
+
+/** Loads public/data/avatars.bin and the avatars' textures, and fits them to the figures as the bodies are. */
+export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`): Promise<void> {
+  const buf = await (await fetch(`${base}avatars.bin`)).arrayBuffer();
+  const view = new DataView(buf);
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AVTR') throw new Error('avatars: not an avatar file');
+  const len = view.getUint32(4, true);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as { avatars: (Raw & { id: string; head: string; atlas: string; mask: string; average: AvatarShape['average'] })[] };
+  const start = 8 + len + ((4 - ((8 + len) % 4)) % 4);
+  const loader = new THREE.TextureLoader();
+  const out: Record<string, AvatarShape> = {};
+  await Promise.all(header.avatars.map(async (raw) => {
+    const [atlas, mask] = await Promise.all([loader.loadAsync(`${base}${raw.atlas}`), loader.loadAsync(`${base}${raw.mask}`)]);
+    atlas.colorSpace = THREE.SRGBColorSpace;
+    atlas.anisotropy = 4;
+    out[raw.id] = { ...fit({ ...raw, name: raw.id }, buf, start, false, true), id: raw.id, head: raw.head, atlas, mask, average: raw.average };
+  }));
+  avatars = out;
+  sheet = await makeSheet(header.avatars.map((a) => out[a.id]));
+}
 
 /** Loads public/data/body.bin and fits the bodies (man 'm', woman 'f', man with a belly 'b'). */
 export async function loadBodies(url = `${import.meta.env.BASE_URL}data/body.bin`): Promise<void> {
@@ -70,7 +178,7 @@ export async function loadBodies(url = `${import.meta.env.BASE_URL}data/body.bin
 
 const v3 = (a: V) => new THREE.Vector3(a[0], a[1], a[2]);
 
-function fit(raw: Raw, buf: ArrayBuffer, base: number, belly: boolean): BodyShape {
+function fit(raw: Raw, buf: ArrayBuffer, base: number, belly: boolean, textured = false): BodyShape {
   const j = raw.joints;
   // The upper body scaled and lifted so its hips are at the figures' hip height.
   const lift = BODY.hipY - j.hips[1] * FIT;
@@ -149,20 +257,18 @@ function fit(raw: Raw, buf: ArrayBuffer, base: number, belly: boolean): BodyShap
     return out.copy(s).add(new THREE.Vector3(0, lift, 0));
   };
 
-  const lods = raw.lods.map((l) => build(l, buf, base, move, bindInverse, at, dir, dims, legs, belly));
+  const lods = raw.lods.map((l) => (textured ? buildTextured(l, buf, base, move) : build(l, buf, base, move, bindInverse, at, dir, dims, legs, belly)));
   return { dims, lods, bindInverse };
 }
 
 type Mover = (p: THREE.Vector3, b: number, out: THREE.Vector3) => THREE.Vector3;
 
-function build(l: Lod, buf: ArrayBuffer, base: number, move: Mover, bindInverse: THREE.Matrix4[], at: THREE.Vector3[], dir: (THREE.Vector3 | null)[], dims: BodyDims, legs: { hip: THREE.Vector3 }[], belly: boolean): THREE.BufferGeometry {
+/** Fitted vertices of a baked level of detail. */
+function fittedPositions(l: Lod, buf: ArrayBuffer, base: number, move: Mover): Float32Array {
   const pos = new Float32Array(buf, base + l.pos, l.verts * 3);
-  const nor = new Int8Array(buf, base + l.nor, l.verts * 4);
   const bi = new Uint8Array(buf, base + l.bones, l.verts * 4);
   const bw = new Uint8Array(buf, base + l.weights, l.verts * 4);
-  const idx = new Uint16Array(buf, base + l.index, l.tris * 3);
-  // Fitted positions.
-  const fitted = new Float32Array(l.verts * 3);
+  const out = new Float32Array(l.verts * 3);
   const p = new THREE.Vector3(), o = new THREE.Vector3(), sum = new THREE.Vector3();
   for (let i = 0; i < l.verts; i++) {
     p.fromArray(pos, i * 3);
@@ -171,8 +277,45 @@ function build(l: Lod, buf: ArrayBuffer, base: number, move: Mover, bindInverse:
       const w = bw[i * 4 + k] / 255;
       if (w > 0) sum.addScaledVector(move(p, bi[i * 4 + k], o), w);
     }
-    fitted.set([sum.x, sum.y, sum.z], i * 3);
+    out.set([sum.x, sum.y, sum.z], i * 3);
   }
+  return out;
+}
+
+/** An avatar's level of detail as it is: fitted, with its own texture coordinates. */
+function buildTextured(l: Lod, buf: ArrayBuffer, base: number, move: Mover): THREE.BufferGeometry {
+  const nor = new Int8Array(buf, base + l.nor, l.verts * 4);
+  const uv = new Uint16Array(buf, base + l.uv!, l.verts * 2);
+  const bi = new Uint8Array(buf, base + l.bones, l.verts * 4);
+  const bw = new Uint8Array(buf, base + l.weights, l.verts * 4);
+  const normals = new Float32Array(l.verts * 3), uvs = new Float32Array(l.verts * 2), bones = new Float32Array(l.verts * 4), weights = new Float32Array(l.verts * 4);
+  for (let i = 0; i < l.verts; i++) {
+    for (let k = 0; k < 3; k++) normals[i * 3 + k] = nor[i * 4 + k] / 127;
+    uvs[i * 2] = uv[i * 2] / 65535;
+    uvs[i * 2 + 1] = uv[i * 2 + 1] / 65535;
+    for (let k = 0; k < 4; k++) { bones[i * 4 + k] = bi[i * 4 + k]; weights[i * 4 + k] = bw[i * 4 + k] / 255; }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(fittedPositions(l, buf, base, move), 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('aBones', new THREE.Float32BufferAttribute(bones, 4));
+  g.setAttribute('aWeights', new THREE.Float32BufferAttribute(weights, 4));
+  // How freely the hair swings (figures.ts sways it).
+  const flex = new Float32Array(l.verts);
+  if (l.flex !== undefined) new Uint8Array(buf, base + l.flex, l.verts).forEach((f, i) => (flex[i] = f / 255));
+  g.setAttribute('aFlex', new THREE.Float32BufferAttribute(flex, 1));
+  g.setIndex(new THREE.Uint16BufferAttribute(new Uint16Array(buf, base + l.index, l.tris * 3), 1));
+  return g;
+}
+
+function build(l: Lod, buf: ArrayBuffer, base: number, move: Mover, bindInverse: THREE.Matrix4[], at: THREE.Vector3[], dir: (THREE.Vector3 | null)[], dims: BodyDims, legs: { hip: THREE.Vector3 }[], belly: boolean): THREE.BufferGeometry {
+  const nor = new Int8Array(buf, base + l.nor, l.verts * 4);
+  const bi = new Uint8Array(buf, base + l.bones, l.verts * 4);
+  const bw = new Uint8Array(buf, base + l.weights, l.verts * 4);
+  const idx = new Uint16Array(buf, base + l.index, l.tris * 3);
+  const p = new THREE.Vector3();
+  const fitted = fittedPositions(l, buf, base, move);
   const hips = at[J.hips];
   if (belly) {
     // A beer belly (as the old torso_b): the front of the belly pushed out.

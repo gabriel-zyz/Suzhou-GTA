@@ -1,0 +1,8 @@
+public/data/mocap-cmu.bin 里的走、跑、站动作取自卡内基梅隆大学动作捕捉库（CMU Graphics Lab Motion Capture Database，http://mocap.cs.cmu.edu），用的是 Bruce Hahne 转成 BVH 的版本（cgspeed.com；镜像 https://github.com/una-dinosauria/cmu-mocap），由 scripts/bake-cmu.mjs 切成循环、对到人物的 15 个关节后保存。
+
+The walking, running and standing clips in public/data/mocap-cmu.bin come from the CMU Graphics Lab Motion Capture Database (BVH conversion by Bruce Hahne), cut into loops and retargeted by scripts/bake-cmu.mjs.
+
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+
+Usage (from the database's own terms): free for use in research projects; may be included in commercially-sold products, but may not be resold directly, even in converted form.

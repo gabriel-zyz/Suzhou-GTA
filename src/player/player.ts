@@ -4,6 +4,7 @@ import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
 import { WALKING, blendMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
+import { BRISK, Carriage } from '../people/motion';
 
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
@@ -17,17 +18,33 @@ const SPRINT_SPEED = 7.5;
 /** Shift held this long (s), or pressed again within DOUBLE_TAP of letting go, sprints until let go. */
 const SPRINT_HOLD = 1;
 const DOUBLE_TAP = 0.3;
-const ACCEL = 18;
+/**
+ * Speeding up (m/s², by how fast already): quick off the mark, slower to wind up into a sprint.
+ * Slowing down: to a walk, and to a stop. In the air the feet have nothing to push on.
+ */
+const START = 11, PICK_UP = 15, STRIDE_OUT = 11, WIND_UP = 7.5, EASE_OFF = 9, STOP = 8, AIR = 2.5;
+/**
+ * Turning at most (rad/s): round on the spot at a walk, a wide arc at a sprint. Turning right round
+ * at a run means slowing nearly to a stop first.
+ */
+const TURN_WALK = 12.5, TURN_JOG = 7.5, TURN_SPRINT = 3.6;
+/** How quickly sideways sliding dies away when the facing changes under way (1/s). */
+const GRIP = 16;
 const GRAVITY = 22;
 const JUMP_SPEED = 6.5;
+/** A jump still goes off this long after running off an edge, or pressed this long before landing (s). */
+const COYOTE = 0.12;
+const JUMP_BUFFER = 0.15;
 const RADIUS = 0.35;
 const MAX_STEP = 0.25;
 /** Walking down a slope (a bridge) sticks to it rather than hopping off. */
 const STEP_DOWN = 0.35;
 /** How quickly the feet catch up with ground that rises under them (1/s): steps and ramps without a jolt. */
 const CLIMB_RATE = 25;
-/** The player stands a little less straight than people in the street (mocap.ts calmMocap). */
-const GAIT: Gait = { ...WALKING, calm: 0.3 };
+/** The player gets about as people in the street do (mocap.ts). */
+const GAIT: Gait = WALKING;
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Player {
   /** Where the player is drawn (an empty transform; the figure itself goes in the shared FigureBatch). */
@@ -37,9 +54,20 @@ export class Player {
   /** Scene-space position of the feet. */
   readonly position = new THREE.Vector3();
   heading = 0;
+  /** Speed over the ground (m/s), and the velocity it makes (scene x and z). */
   speed = 0;
+  private readonly velocity = new THREE.Vector2();
+  /** How far into a sprint (0..1), for the camera. */
+  sprint = 0;
+  /** The hips' bob up and down in the step (m), for the camera. */
+  bob = 0;
+  /** How hard the last landing was (m/s down), until read. */
+  landed = 0;
   private vy = 0;
   private grounded = true;
+  private coyote = 0;
+  private jumpBuffer = 0;
+  private readonly carriage = new Carriage(BRISK);
   private phase = 0;
   /** By the clips: seconds standing about, seconds off the ground and how far into the jump pose. */
   private readonly mocap = newMocapPose();
@@ -69,7 +97,9 @@ export class Player {
     this.vy = 0;
     this.grounded = true;
     this.speed = 0;
+    this.velocity.set(0, 0);
     if (heading !== undefined) this.heading = heading;
+    this.carriage.reset();
     this.syncObject();
   }
 
@@ -80,26 +110,48 @@ export class Player {
     // Camera forward is (-sin, -cos) on the ground; right is (cos, -sin).
     this.move.set(-sin * fwd + cos * side, 0, -cos * fwd - sin * side);
     const moving = this.move.lengthSq() > 0;
-    const target = moving ? this.pace(dt, input.isDown('ShiftLeft', 'ShiftRight')) : 0;
-    this.speed += THREE.MathUtils.clamp(target - this.speed, -ACCEL * dt, ACCEL * dt);
+    let target = moving ? this.pace(dt, input.isDown('ShiftLeft', 'ShiftRight')) : 0;
 
+    // Turn towards the way wanted, no quicker than the feet can at this speed; turning right round
+    // at a run, slow down first and turn on the spot.
     if (moving) {
       this.move.normalize();
       const want = Math.atan2(this.move.x, this.move.z);
-      let delta = want - this.heading;
-      delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      this.heading += delta * Math.min(1, dt * 12);
+      const off = wrap(want - this.heading);
+      const v = this.speed;
+      let rate = !this.grounded ? 3
+        : v < 2 ? TURN_WALK
+        : v < JOG_SPEED ? THREE.MathUtils.lerp(TURN_WALK, TURN_JOG, (v - 2) / (JOG_SPEED - 2))
+        : THREE.MathUtils.lerp(TURN_JOG, TURN_SPRINT, THREE.MathUtils.clamp((v - JOG_SPEED) / (SPRINT_SPEED - JOG_SPEED), 0, 1));
+      if (Math.abs(off) > 2.5 && v > 4 && this.grounded) {
+        target *= 0.2;
+        rate = 9;
+      }
+      this.heading = wrap(this.heading + THREE.MathUtils.clamp(off * (1 - Math.exp(-18 * dt)), -rate * dt, rate * dt));
+      // Still facing well off the way wanted: no full speed until round.
+      target *= Math.max(0.2, Math.cos(Math.min(Math.abs(wrap(want - this.heading)), Math.PI / 2)));
     }
 
-    // Move along the facing direction in sub-steps so we can't tunnel through walls.
-    const dist = this.speed * dt;
-    const steps = Math.max(1, Math.ceil(dist / MAX_STEP));
-    const dx = (Math.sin(this.heading) * dist) / steps;
-    const dz = (Math.cos(this.heading) * dist) / steps;
+    // Along the facing the feet push towards the speed wanted; sideways the grip takes out any slide.
+    const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
+    let along = this.velocity.x * fx + this.velocity.y * fz;
+    const sx = this.velocity.x - fx * along, sz = this.velocity.y - fz * along;
+    const rate = !this.grounded ? AIR
+      : target > along + 0.05 ? (along < 0.8 ? START : along < 1.6 ? PICK_UP : target > 4.8 ? WIND_UP : STRIDE_OUT)
+      : target > 0.5 ? EASE_OFF : STOP;
+    along += THREE.MathUtils.clamp(target - along, -rate * dt, rate * dt);
+    along = Math.max(0, along);
+    const grip = this.grounded ? Math.exp(-GRIP * dt) : 1;
+    this.velocity.set(fx * along + sx * grip, fz * along + sz * grip);
+
+    // Move in sub-steps so we can't tunnel through walls.
+    const ox = this.position.x, oz = this.position.z;
+    const mx = this.velocity.x * dt, mz = this.velocity.y * dt;
+    const steps = Math.max(1, Math.ceil(Math.hypot(mx, mz) / MAX_STEP));
     const feet = this.position.y;
     for (let i = 0; i < steps; i++) {
-      this.mapPos.x = this.position.x + dx;
-      this.mapPos.y = -(this.position.z + dz);
+      this.mapPos.x = this.position.x + mx / steps;
+      this.mapPos.y = -(this.position.z + mz / steps);
       this.walls.resolveCircle(this.mapPos, RADIUS, feet);
       this.obstacles?.resolveCircle(this.mapPos, RADIUS, feet);
       this.mapPos.x = THREE.MathUtils.clamp(this.mapPos.x, this.bounds.minX, this.bounds.maxX);
@@ -110,15 +162,31 @@ export class Player {
       this.position.x = this.mapPos.x;
       this.position.z = -this.mapPos.y;
     }
+    // Held up by a wall (or sliding along it): only what was actually covered carries on, so the
+    // player doesn't run on the spot against it.
+    // Never quicker than before, though: over a very short frame a push out of a wall is a fling (ISSUES P24).
+    if (dt > 0) {
+      const gx = (this.position.x - ox) / dt, gz = (this.position.z - oz) / dt;
+      if (Math.hypot(gx - this.velocity.x, gz - this.velocity.y) > 0.3) {
+        const k = Math.min(1, Math.hypot(this.velocity.x, this.velocity.y) / (Math.hypot(gx, gz) || 1));
+        this.velocity.set(gx * k, gz * k);
+      }
+    }
+    this.speed = Math.hypot(this.velocity.x, this.velocity.y);
 
     const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
-    if (this.grounded && input.consume('Space')) {
-      this.vy = JUMP_SPEED;
+    this.coyote = this.grounded ? COYOTE : this.coyote - dt;
+    this.jumpBuffer = input.consume('Space') ? JUMP_BUFFER : this.jumpBuffer - dt;
+    if (this.jumpBuffer > 0 && this.coyote > 0) {
+      // A run-up jumps a little higher.
+      this.vy = JUMP_SPEED + Math.min(1, this.speed / SPRINT_SPEED) * 0.7;
       this.grounded = false;
+      this.coyote = this.jumpBuffer = 0;
     }
     this.vy -= GRAVITY * dt;
     let y = feet + this.vy * dt;
     if (y <= ground || (this.grounded && this.vy <= 0 && y - ground < STEP_DOWN)) {
+      if (!this.grounded) this.landed = Math.max(this.landed, -this.vy);
       // Ease up onto a step or up a ramp rather than popping up in one frame.
       y = this.grounded && ground > feet ? ground - (ground - feet) * Math.exp(-dt * CLIMB_RATE) : ground;
       this.vy = 0;
@@ -128,6 +196,8 @@ export class Player {
     }
     this.position.y = y;
 
+    this.carriage.update(dt, this.heading, this.speed, this.grounded);
+    this.sprint += ((this.sprinting && this.speed > 5 ? 1 : 0) - this.sprint) * Math.min(1, dt * 3);
     this.animate(dt);
     this.syncObject();
   }
@@ -139,6 +209,7 @@ export class Player {
     this.object.rotation.set(0, 0, 0);
     if (pose !== this.pose) Object.assign(this.pose, pose);
     this.pose.mocap = undefined;
+    this.pose.bend = undefined;
   }
 
   /** Puts the player back on foot at a map-space point, on the level of height z. */
@@ -164,8 +235,9 @@ export class Player {
   }
 
   private animate(dt: number): void {
-    // By the clips the steps keep pace with the ground covered.
-    this.phase = mocapClip(GAIT.walk) ? stepPhase(this.phase, this.speed, dt, GAIT) : this.phase + dt * (4 + this.speed * 1.6);
+    // By the clips the steps keep pace with the ground covered; turning on the spot, the feet shuffle round.
+    const steps = this.grounded ? this.carriage.shuffle(this.speed) : this.speed;
+    this.phase = mocapClip(GAIT.walk) ? stepPhase(this.phase, steps, dt, GAIT) : this.phase + dt * (4 + this.speed * 1.6);
     walkPose(this.pose, this.phase, Math.min(1, this.speed / 1.5), THREE.MathUtils.clamp((this.speed - 1.5) / (SPRINT_SPEED - 1.5), 0, 1));
     if (!this.grounded) {
       // Knees up in a jump.
@@ -177,10 +249,14 @@ export class Player {
     // Into the jump pose quickly on leaving the ground, and out of it as quickly on landing.
     this.air = THREE.MathUtils.clamp(this.air + (this.grounded ? -dt * 6 : dt * 8), 0, 1);
     const jump = mocapClip('Jump_Loop');
-    if (gaitPose(this.mocap, this.speed, this.phase, this.idle, GAIT)) {
+    if (gaitPose(this.mocap, steps, this.phase, this.idle, GAIT)) {
       if (jump && this.air > 0) blendMocap(this.mocap, jump.sample(this.airTime, this.jump), this.air);
+      this.bob = this.mocap.hip.y;
+      this.pose.bend = this.carriage.apply(this.mocap);
       this.pose.mocap = this.mocap;
     } else {
+      this.bob = 0;
+      this.pose.bend = undefined;
       this.pose.mocap = undefined;
     }
   }

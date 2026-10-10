@@ -19,7 +19,7 @@ export class DistanceCull {
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const sphere = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).boundingSphere : mesh.geometry.boundingSphere;
+      const sphere = (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as unknown as THREE.BatchedMesh).isBatchedMesh ? (mesh as THREE.InstancedMesh).boundingSphere : mesh.geometry.boundingSphere;
       if (!sphere) return;
       const s = sphere.clone().applyMatrix4(mesh.matrixWorld);
       this.items.push({ mesh, center: s.center, radius: s.radius, min, max });

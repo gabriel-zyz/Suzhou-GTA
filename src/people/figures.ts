@@ -10,7 +10,8 @@ import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases
 import { AnimalBatch } from './animals';
 import { BONE, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
-import { REGION, REGIONS, bodyShapes, type BodyShape } from './bodyMesh';
+import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
+import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
 
 // People in the street-realistic style: every figure is drawn from shared
@@ -359,6 +360,186 @@ if (vTile.z > 0.5 && vTile.z < 1.5 && vBodyUv.y > 1.0) diffuseColor.rgb = vSkinP
 }
 
 /**
+ * An avatar's skinning (bodyMesh.ts AvatarShape): as the body's, each vertex following up to four
+ * of the figure's joints read from its row, without the painted regions. The row is the instance's
+ * `aFig`, or, `batched` (an AvatarBatch: every kind of avatar in one BatchedMesh), the x of its batch
+ * matrix, which then moves nothing. `normals`: the normals too (not for the shadow pass).
+ */
+function avatarSkinShader(shader: THREE.WebGLProgramParametersWithUniforms, skin: THREE.Texture, normals: boolean, batched = false): void {
+  const row = batched ? 'figRow' : 'int(aFig + 0.5)';
+  shader.uniforms.uSkin = { value: skin };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+attribute vec4 aBones;
+attribute vec4 aWeights;
+attribute float aFig;
+attribute float aFlex;
+uniform highp sampler2D uSkin;
+mat4 bodyBone(int row, float b) {
+  int c = ${BONE_AT} + int(b + 0.5) * 3;
+  return transpose(mat4(texelFetch(uSkin, ivec2(c, row), 0), texelFetch(uSkin, ivec2(c + 1, row), 0), texelFetch(uSkin, ivec2(c + 2, row), 0), vec4(0.0, 0.0, 0.0, 1.0)));
+}
+mat4 bodySkin(int row) {
+  mat4 m = aWeights.x * bodyBone(row, aBones.x);
+  if (aWeights.y > 0.0) m += aWeights.y * bodyBone(row, aBones.y);
+  if (aWeights.z > 0.0) m += aWeights.z * bodyBone(row, aBones.z);
+  if (aWeights.w > 0.0) m += aWeights.w * bodyBone(row, aBones.w);
+  return m;
+}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+${normals ? '' : `mat4 bodyM = bodySkin(${row});`}
+// The hair's free ends swung (FigureBatch.swayOf), in the head's frame, before it turns with the head.
+if (aFlex > 0.0) transformed += aFlex * texelFetch(uSkin, ivec2(${PAINT_AT + 4}, ${row}), 0).xyz;
+transformed = (bodyM * vec4(transformed, 1.0)).xyz;
+${normals ? `int tintRow = ${row};
+vTintTop = texelFetch(uSkin, ivec2(${PAINT_AT}, tintRow), 0);
+vTintBottom = texelFetch(uSkin, ivec2(${PAINT_AT + 1}, tintRow), 0);
+vTintShoes = texelFetch(uSkin, ivec2(${PAINT_AT + 2}, tintRow), 0);
+vTintHair = texelFetch(uSkin, ivec2(${PAINT_AT + 3}, tintRow), 0);` : ''}`);
+  if (batched) {
+    shader.vertexShader = shader.vertexShader.replace('#include <batching_vertex>', `#include <batching_vertex>
+int figRow = int(batchingMatrix[3][0] + 0.5);
+batchingMatrix = mat4(1.0);`);
+  }
+  if (normals) {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec4 vTintTop;\nvarying vec4 vTintBottom;\nvarying vec4 vTintShoes;\nvarying vec4 vTintHair;')
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+mat4 bodyM = bodySkin(${row});
+objectNormal = normalize(mat3(bodyM) * objectNormal);`);
+  }
+}
+
+/** What an avatar material is drawn from: one avatar's texture and mask, or the sheet of all of them (`cols` across, `aAvatar` saying whose). */
+interface AvatarLook {
+  map: THREE.Texture;
+  mask: THREE.Texture;
+  /** Four average colours per avatar (top, bottom, shoes, hair; linear, luminance in w). */
+  average: THREE.Vector4[];
+  cols: number;
+  batched: boolean;
+}
+
+const avgOf = (shape: AvatarShape) => (['top', 'bottom', 'shoes', 'hair'] as const).map((k) => {
+  const [r, g, b] = shape.average[k];
+  return new THREE.Vector4(r, g, b, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+});
+
+/**
+ * An avatar's material: its own photographed clothes, face and hair, the hair cut out by its alpha.
+ * What's worn is recoloured to the figure's own colours (its row of the skin texture: top, bottom,
+ * shoes, hair, linear, the strength in alpha) about the avatar's own average colour, keeping the
+ * photograph's folds, light and shade; the mask (bake-avatars.mjs) says what's where.
+ */
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ map: look.map, alphaTest: 0.5, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    avatarSkinShader(shader, skin, true, look.batched);
+    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols } });
+    if (look.batched) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aAvatar;\nflat varying int vAvatar;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAvatar = int(aAvatar + 0.5);');
+    }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform sampler2D uMask;
+uniform vec4 uAvg[${look.average.length}];
+uniform float uCols;
+${look.batched ? 'flat varying int vAvatar;' : ''}
+varying vec4 vTintTop;
+varying vec4 vTintBottom;
+varying vec4 vTintShoes;
+varying vec4 vTintHair;
+vec3 recolour(vec3 c, float l, float m, vec4 tint, vec4 avg) {
+  if (m <= 0.0 || tint.a <= 0.0) return c;
+  // Lighter and darker than the garment's average as the photograph is, a little evened out.
+  float k = clamp(pow(l / max(avg.w, 1e-3), 0.8), 0.15, 2.5);
+  // No brighter than white: the grade would make a glow of it.
+  return mix(c, min(tint.rgb * k, vec3(0.92)), m * tint.a);
+}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+vec3 worn = texture2D(uMask, vMapUv).rgb;
+float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+int avg0 = ${look.batched ? 'vAvatar * 4' : '0'};
+// Body, head and hair side by side in each avatar's part of the texture.
+if (fract(vMapUv.x * uCols) < 0.3333) {
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0]);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1]);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2]);
+} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3]);`);
+  };
+  material.customProgramCacheKey = () => (look.batched ? 'figure-avatar-batch' : 'figure-avatar');
+  return material;
+}
+
+/**
+ * Every kind of avatar in one BatchedMesh (bodyMesh.ts AvatarSheet): the crowd in one draw call
+ * whatever they're dressed as (ISSUES F9). Each figure is an instance whose geometry is its avatar
+ * and whose matrix carries its row of the skin texture (the joints place it).
+ */
+class AvatarBatch {
+  readonly mesh: THREE.BatchedMesh;
+  private readonly geometryOf = new Map<string, number>();
+  private readonly current: number[] = [];
+  private count = 0;
+  private shown = 0;
+  private readonly m = new THREE.Matrix4();
+
+  constructor(sheet: AvatarSheet, fine: boolean, private readonly capacity: number, skin: THREE.Texture) {
+    const geometries = sheet.order.map((id) => sheet.lods[id][fine ? 0 : 1]);
+    const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
+    const index = geometries.reduce((n, g) => n + (g.index?.count ?? 0), 0);
+    const look: AvatarLook = { map: sheet.atlas, mask: sheet.mask, average: sheet.average, cols: sheet.cols, batched: true };
+    this.mesh = new THREE.BatchedMesh(capacity, verts, index, avatarMaterial(look, skin));
+    sheet.order.forEach((id, k) => this.geometryOf.set(id, this.mesh.addGeometry(geometries[k])));
+    const first = this.geometryOf.get(sheet.order[0])!;
+    for (let i = 0; i < capacity; i++) {
+      this.mesh.addInstance(first);
+      this.mesh.setVisibleAt(i, false);
+      this.current.push(first);
+    }
+    const depth = new THREE.MeshDepthMaterial({ map: sheet.atlas, alphaTest: 0.5 });
+    depth.onBeforeCompile = (shader) => avatarSkinShader(shader, skin, false, true);
+    depth.customProgramCacheKey = () => 'figure-avatar-batch-depth';
+    this.mesh.customDepthMaterial = depth;
+    this.mesh.name = 'figure-avatars';
+    this.mesh.perObjectFrustumCulled = false;
+    this.mesh.sortObjects = false;
+    this.mesh.frustumCulled = false;
+    // Beyond the near figures their sun shadow is a few pixels: the soft spot under their feet does.
+    this.mesh.castShadow = fine;
+    this.mesh.visible = false;
+  }
+
+  begin(): void {
+    this.count = 0;
+  }
+
+  /** Adds a figure dressed as avatar `id`, its joints in skin texture row `row`; false if it isn't on the sheet. */
+  put(id: string, row: number): boolean {
+    const geometry = this.geometryOf.get(id);
+    if (geometry === undefined) return false;
+    const k = this.count;
+    if (k >= this.capacity) return true;
+    this.count++;
+    if (this.current[k] !== geometry) {
+      this.mesh.setGeometryIdAt(k, geometry);
+      this.current[k] = geometry;
+    }
+    this.mesh.setMatrixAt(k, this.m.makeTranslation(row, 0, 0));
+    if (k >= this.shown) this.mesh.setVisibleAt(k, true);
+    return true;
+  }
+
+  end(): void {
+    for (let k = this.count; k < this.shown; k++) this.mesh.setVisibleAt(k, false);
+    this.shown = this.count;
+    this.mesh.visible = this.count > 0;
+  }
+}
+
+/**
  * Hair: the strands of hairTexture darken the hair's colour lock by lock, a sheen of light across
  * the crown is added on top (so black hair shows it too), and the tips are cut out along the edges.
  */
@@ -405,6 +586,10 @@ interface Rig {
   hipX: number;
   /** One continuous body (bodyMesh.ts; null: the old parts), which of them, and how what's worn on the head is sized to its skull. */
   body: BodyShape | null;
+  /** The body is a Rocketbox avatar in its own clothes, face and hair (avatars.ts): none of the painted clothes, hair or shoes go on it. */
+  avatar: boolean;
+  /** How an avatar's hair swings, by its head's hairstyle. */
+  avatarSwing: HairSwing | null;
   bodyKind: string;
   /** Sideways scale of the body's joints for build. */
   bw: number;
@@ -473,6 +658,11 @@ const HAIR_SWING: Partial<Record<string, HairSwing>> = {
   hair_long: { k: 55, c: 6.5, lag: 0.6, drag: 0.009, max: 0.02 },
   hair_bob: { k: 100, c: 9, lag: 0.6, drag: 0.008, max: 0.022 },
 };
+/** The avatars' heads' hairstyles (bake-avatars.mjs), for how their hair swings; the rest are short. */
+const AVATAR_HAIR: Partial<Record<string, string>> = {
+  Male_Adult_09: 'hair_ponytail', Female_Adult_12: 'hair_ponytail', Sports_Female_02: 'hair_ponytail',
+  Female_Adult_03: 'hair_long', Business_Female_03: 'hair_bob', Medical_Female_01: 'hair_bob',
+};
 const LEASH_RED = new THREE.Color('#b8323a');
 const LEASH_BLUE = new THREE.Color('#3d6fb5');
 const SOLE = new THREE.Color('#efede6');
@@ -524,9 +714,11 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
 
   // One continuous body when they're loaded: a woman's, a man's, or a man's with a belly; it has its
   // own proportions (a woman's narrower already, so not narrowed again).
-  const bodyKind = fem ? 'f' : ch.build === 'belly' ? 'b' : 'm';
-  const body = bodyShapes()?.[bodyKind] ?? null;
-  const wb = body && fem ? w / 0.95 : w;
+  // Or an avatar in its own clothes, which keeps its own build.
+  const avatarId = avatarFor(ch), avatar = avatarId ? avatarShapes()?.[avatarId] ?? null : null;
+  const bodyKind = avatar ? `avatar:${avatarId}` : fem ? 'f' : ch.build === 'belly' ? 'b' : 'm';
+  const body = avatar ?? bodyShapes()?.[bodyKind] ?? null;
+  const wb = avatar ? 1 : body && fem ? w / 0.95 : w;
   const torsoTile = off(atlases.torso, atlases.torsoTile[index]), faceTile = off(atlases.face, atlases.faceTile[index]);
   const paint = new Float32Array(REGIONS * 16);
   /** A region's paint, and below `cut` (texture v) another (a short sleeve, then the bare arm). */
@@ -548,6 +740,14 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   region(REGION.foot, ch.shoe === 'sandal' ? leg.tile : plain, 0, ch.shoe === 'sandal' ? leg.color : color(ch.shoeColor));
   region(REGION.neck, bare.tile, 0, bare.color);
   region(REGION.head, faceTile, 2, WHITE);
+  if (avatar) {
+    // On an avatar the paint is its colours (avatarMaterial): top, bottom, shoes and hair, at full strength.
+    paint.fill(0);
+    avatarColours(ch).forEach((c, k) => {
+      const v = color(c);
+      paint.set([v.r, v.g, v.b, 1], k * 4);
+    });
+  }
   const d = body?.dims;
   return {
     ch,
@@ -565,17 +765,19 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
     foLen: d ? d.foLen : BODY.foLen,
     hipX: d ? d.hipX * wb : hip * 0.52 * w,
     body,
+    avatar: !!avatar,
+    avatarSwing: avatar ? HAIR_SWING[AVATAR_HAIR[avatar.head] ?? ''] ?? SHORT_SWING : null,
     bodyKind,
     bw: wb,
     // A little bigger than the skull: a real one is squarer than the ellipsoid they were made for.
     headFit: d ? new THREE.Vector3(d.skull.x / SKULL.x, d.skull.y / SKULL.y, d.skull.z / SKULL.z).multiply(HAIR_FIT) : new THREE.Vector3(1, 1, 1),
     paint,
     skin: color(ch.skin),
-    upper, upperKey, elbow, fore, foreKey, shortSleeve, wideSleeve, thigh, knee, shin, skirt, stride,
+    upper, upperKey, elbow, fore, foreKey, shortSleeve, wideSleeve: avatar ? null : wideSleeve, thigh, knee, shin, skirt: avatar ? null : skirt, stride: avatar ? 1 : stride,
     shoe: `shoe_${ch.shoe}`,
     shoeColor: color(ch.shoeColor),
-    sole: ch.shoe === 'sneaker' || ch.shoe === 'cloth' ? `sole_${ch.shoe}` : null,
-    hair: ch.hair === 'none' ? null : `hair_${ch.hair}`,
+    sole: !avatar && (ch.shoe === 'sneaker' || ch.shoe === 'cloth') ? `sole_${ch.shoe}` : null,
+    hair: avatar || ch.hair === 'none' ? null : `hair_${ch.hair}`,
     hairColor: color(ch.hairColor),
     hat: ch.hat ? `hat_${ch.hat}` : null,
     hatColor: color(ch.hatColor ?? '#ffffff'),
@@ -737,7 +939,10 @@ class PartSet {
   /** The row of the figure being added. */
   private row = 0;
 
-  constructor(readonly detail: Detail, group: THREE.Group, materials: (skin: THREE.Texture) => Record<MaterialKey, THREE.Material>, capacity: number) {
+  /** All the avatars in one batch (not for the player's own set). */
+  private avatarBatch: AvatarBatch | null = null;
+
+  constructor(readonly detail: Detail, group: THREE.Group, materials: (skin: THREE.Texture) => Record<MaterialKey, THREE.Material>, capacity: number, batchAvatars = true) {
     this.skinData = new Float32Array(SKIN_W * capacity * 4);
     this.skinTexture = new THREE.DataTexture(this.skinData, SKIN_W, capacity, THREE.RGBAFormat, THREE.FloatType);
     this.skinTexture.needsUpdate = true;
@@ -811,10 +1016,41 @@ class PartSet {
         this.bodies.set(kind, { mesh, fig, count: 0 });
       }
     }
+    // The avatars in their own clothes (avatars.ts): all of them in one batch off the sheet, or
+    // (the player up close, at a sharper texture of their own) each with its own texture.
+    const sheet = avatarSheet();
+    if (sheet && batchAvatars) {
+      this.avatarBatch = new AvatarBatch(sheet, detail.fine, capacity, this.skinTexture);
+      group.add(this.avatarBatch.mesh);
+    }
+    const avatars = avatarShapes();
+    if (avatars && !this.avatarBatch) {
+      for (const [id, shape] of Object.entries(avatars)) {
+        // The shadow cut out round the locks of hair as the hair is.
+        const depth = new THREE.MeshDepthMaterial({ map: shape.atlas, alphaTest: 0.5 });
+        depth.onBeforeCompile = (shader) => avatarSkinShader(shader, this.skinTexture, false);
+        depth.customProgramCacheKey = () => 'figure-avatar-depth';
+        const geometry = shape.lods[detail.fine ? 0 : 1].clone();
+        const fig = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
+        fig.setUsage(THREE.DynamicDrawUsage);
+        geometry.setAttribute('aFig', fig);
+        const mesh = new THREE.InstancedMesh(geometry, avatarMaterial({ map: shape.atlas, mask: shape.mask, average: avgOf(shape), cols: 1, batched: false }, this.skinTexture), capacity);
+        mesh.customDepthMaterial = depth;
+        mesh.name = `figure-avatar-${id}`;
+        mesh.count = 0;
+        mesh.visible = false;
+        // Beyond the near figures their sun shadow is a few pixels: the soft spot under their feet does.
+        mesh.castShadow = detail.fine;
+        mesh.frustumCulled = false;
+        group.add(mesh);
+        this.bodies.set(`avatar:${id}`, { mesh, fig, count: 0 });
+      }
+    }
   }
 
   /** Adds the figure being added's body (its joints and paint already in its row). */
   putBody(kind: string): void {
+    if (this.avatarBatch && kind.startsWith('avatar:') && this.avatarBatch.put(kind.slice(7), this.row)) return;
     const b = this.bodies.get(kind);
     if (!b || b.count >= b.fig.count) return;
     b.fig.setX(b.count++, this.row);
@@ -836,6 +1072,14 @@ class PartSet {
   /** Sets the figure's body paint (Rig.paint). */
   paint(paint: Float32Array): void {
     this.skinData.set(paint, (this.row * SKIN_W + PAINT_AT) * 4);
+  }
+
+  /** Swings an avatar's hair (in its head's frame, m; after paint, which clears it). */
+  hairSway(by: THREE.Vector3): void {
+    const o = (this.row * SKIN_W + PAINT_AT + 4) * 4;
+    this.skinData[o] = by.x;
+    this.skinData[o + 1] = by.y;
+    this.skinData[o + 2] = by.z;
   }
 
   private readonly boneM = new THREE.Matrix4();
@@ -898,11 +1142,13 @@ class PartSet {
   begin(): void {
     for (const p of this.parts.values()) p.count = 0;
     for (const b of this.bodies.values()) b.count = 0;
+    this.avatarBatch?.begin();
     this.rows = 0;
   }
 
   end(): void {
     if (this.rows) this.skinTexture.needsUpdate = true;
+    this.avatarBatch?.end();
     for (const b of this.bodies.values()) {
       b.mesh.count = b.count;
       b.mesh.visible = b.count > 0;
@@ -1016,15 +1262,22 @@ export class FigureBatch {
       ...shared,
     });
     // Faces near the camera at twice the resolution (the eyes and mouth stay crisp a couple of metres off).
-    this.near = new PartSet(NEAR, this.group, materials(atlases, paintFaces(CHARACTERS, 2)), capacity);
+    const nearFaces = paintFaces(CHARACTERS, 2);
+    this.near = new PartSet(NEAR, this.group, materials(atlases, nearFaces), capacity);
     this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
     // The player is seen from a couple of metres all game: up close they get atlases of their own
     // at four times the resolution (and the same parts).
     const heroAtlases = paintAtlases([HERO], 4);
-    this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2);
+    this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2, false);
     this.heroRig = rig(HERO, heroAtlases, 0);
     if (this.heroRig.body && this.heroRig.bodyKind === 'm') Object.assign(this.heroRig, { hair: 'hair_hero', hairFitted: true });
+    // Everyone drawn as their avatar (avatars.ts), the painted clothes and faces never show: their
+    // canvases (some 70 MB) are let go (ISSUES F10). Without the avatars they stay, for the painted people.
+    const shapes = avatarShapes();
+    if (shapes && [HERO, ...CHARACTERS].every((ch) => shapes[avatarFor(ch) ?? ''])) {
+      for (const a of [atlases.torso, atlases.face, atlases.fabric, nearFaces, heroAtlases.torso, heroAtlases.face, heroAtlases.fabric]) a.release();
+    }
     this.blob = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: '#000000', map: blobTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
@@ -1205,6 +1458,7 @@ export class FigureBatch {
     head.multiply(r.makeRotationX(q.head));
     if (inv) set.bone(BONE.head, head, 1, inv[BONE.head]);
     if (rg.hair && rg.hairFitted) this.putHair(set, rg, head, pose);
+    if (rg.avatarSwing && set !== this.far) set.hairSway(this.swayOf(rg.avatarSwing, head, pose));
     // What's worn on the head, made for one skull, sized to this one.
     const hk = rg.headK, hf = rg.headFit;
     head.multiply(t.makeScale(hk * hf.x, hk * hf.y, hk * hf.z));
@@ -1293,13 +1547,13 @@ export class FigureBatch {
         set.bone(left ? BONE.shinL : BONE.shinR, knee, rg.bw, inv[left ? BONE.shinL : BONE.shinR]);
         set.bone(left ? BONE.footL : BONE.footR, ankle, 1, inv[left ? BONE.footL : BONE.footR]);
       }
-      // With a body, only wide trouser legs and shorts go over it.
-      const over = (key: string) => !body || key.endsWith('Wide');
+      // With a body, only wide trouser legs and shorts go over it; nothing over an avatar's own clothes.
+      const over = (key: string) => !rg.avatar && (!body || key.endsWith('Wide'));
       if (rg.thigh && over(rg.thigh.key)) set.put(rg.thigh.key, m.copy(leg).multiply(widen), rg.thigh.paint.color, rg.thigh.paint.tile, SK.hipLeg + k, SK.kneeUp + k);
       m.copy(knee).multiply(widen);
       if (set.fine && over(rg.knee.key)) set.put(rg.knee.key, m, rg.knee.paint.color, rg.knee.paint.tile, SK.legShin + k, SK.ankle + k);
       if (over(rg.shin.key)) set.put(rg.shin.key, m, rg.shin.paint.color, rg.shin.paint.tile, SK.legShin + k, SK.ankle + k);
-      set.put(rg.shoe, ankle, rg.shoeColor);
+      if (!rg.avatar) set.put(rg.shoe, ankle, rg.shoeColor);
       if (rg.sole && set.fine) set.put(rg.sole, ankle, SOLE);
     }
     if (rg.skirt) set.put(rg.skirt.key, m.copy(hips).multiply(widen), rg.skirt.paint.color, rg.skirt.paint.tile, SK.skirt, SK.skirt + 1);
@@ -1364,7 +1618,15 @@ export class FigureBatch {
   private putHair(set: PartSet, rg: Rig, head: THREE.Matrix4, pose: Pose): void {
     set.put(rg.hair!, head, rg.hairColor);
     if (set === this.far) return;
-    const sw = HAIR_SWING[rg.hair!] ?? SHORT_SWING;
+    set.sway(rg.hair!, this.swayOf(HAIR_SWING[rg.hair!] ?? SHORT_SWING, head, pose));
+  }
+
+  /**
+   * How far the free ends of a figure's hair are swung (in the frame of `head`, m), by a spring
+   * that follows the top of the head: they lag as the head bobs, turns and stops, and stream back a
+   * little in the air as the figure goes along, with a faint breeze standing still.
+   */
+  private swayOf(sw: HairSwing, head: THREE.Matrix4, pose: Pose): THREE.Vector3 {
     const anchor = this.hairV[0].set(0, 0.09, -0.01).applyMatrix4(head);
     let s = this.hairSprings.get(pose);
     const dt = s ? this.time - s.t : 0;
@@ -1402,7 +1664,7 @@ export class FigureBatch {
     if (by.length() > sw.max) by.setLength(sw.max);
     // Into the hair's own frame.
     by.applyMatrix3(this.m3.setFromMatrix4(this.hairM.copy(head).invert()));
-    set.sway(rg.hair!, by);
+    return by;
   }
 
   private toEar(mp: MocapPose, rg: Rig, shoulder: THREE.Vector3): void {

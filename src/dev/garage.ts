@@ -5,7 +5,7 @@ import { setNight } from '../world/night';
 import { CHARACTERS } from '../people/characters';
 import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
-import { loadBodies } from '../people/bodyMesh';
+import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from '../vehicles/suspension';
 import { CARS, carGeometry, carLayout } from '../vehicles/cars';
 import { Headlights } from '../vehicles/headlights';
@@ -94,6 +94,7 @@ scene.add(headlights.mesh);
 let figures: FigureBatch | null = null;
 if (showroom && params.get('driver')) {
   await loadBodies().catch((e) => console.warn(e));
+  await loadAvatars().catch((e) => console.warn(e));
   figures = new FigureBatch(16);
   scene.add(figures.group);
 }

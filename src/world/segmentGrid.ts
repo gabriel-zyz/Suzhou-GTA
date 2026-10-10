@@ -3,6 +3,9 @@
  * Each segment carries a scalar payload: wall height for building walls,
  * name index for roads.
  */
+/** Metres: further out than any of the town, and wider than any query of it. */
+const LIMIT = 1e5;
+
 export class SegmentGrid {
   private readonly cells = new Map<number, number[]>();
   private segs: number[] = []; // ax, ay, bx, by, payload
@@ -37,6 +40,8 @@ export class SegmentGrid {
 
   /** Calls fn once for every segment whose cells overlap the box. */
   forEachNear(minX: number, minY: number, maxX: number, maxY: number, fn: (i: number, segs: number[]) => void): void {
+    // Nothing out there, and a box flung far off (or wider than the town) would loop on for ever (ISSUES P24).
+    if (!(maxX - minX < LIMIT && maxY - minY < LIMIT && Math.abs(minX) < LIMIT && Math.abs(minY) < LIMIT)) return;
     if (this.stamp.length < this.count) this.stamp = new Uint32Array(this.count);
     const q = ++this.query;
     const s = this.cellSize;

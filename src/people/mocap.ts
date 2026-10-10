@@ -138,10 +138,9 @@ export function calmMocap(out: MocapPose, k: number, arms = true): MocapPose {
 
 let clips: Map<string, MocapClip> | null = null;
 
-/** Loads the baked clips; figures move by them from then on. */
-export async function loadMocap(url = `${import.meta.env.BASE_URL}data/mocap.bin`): Promise<void> {
+async function readClips(url: string, into: Map<string, MocapClip>): Promise<void> {
   const buf = await (await fetch(url)).arrayBuffer();
-  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'MOCP') throw new Error('mocap: not a baked clip file');
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'MOCP') throw new Error(`mocap: ${url} is not a baked clip file`);
   const len = new DataView(buf).getUint32(4, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as {
     bones: string[];
@@ -150,9 +149,20 @@ export async function loadMocap(url = `${import.meta.env.BASE_URL}data/mocap.bin
   };
   if (header.bones.join() !== MOCAP_BONES.join()) throw new Error("mocap: the file's joints aren't the figures'");
   const data = new Int16Array(buf, 8 + len);
+  for (const c of header.clips) into.set(c.name, new MocapClip(c.name, c.duration, c.loop, c.leftForward, c.speed, c.frames, data, c.offset, header.hipUnit));
+}
+
+/**
+ * Loads the baked clips; figures move by them from then on: Quaternius' (bake-mocap.mjs) and the
+ * CMU database's real walkers (bake-cmu.mjs). Without the CMU file people still move, by the others.
+ */
+export async function loadMocap(base = `${import.meta.env.BASE_URL}data/`): Promise<void> {
   const out = new Map<string, MocapClip>();
-  for (const c of header.clips) out.set(c.name, new MocapClip(c.name, c.duration, c.loop, c.leftForward, c.speed, c.frames, data, c.offset, header.hipUnit));
+  const cmu = readClips(`${base}mocap-cmu.bin`, out).catch((e) => console.warn('mocap: CMU clips not loaded', e));
+  await readClips(`${base}mocap.bin`, out);
+  await cmu;
   clips = out;
+  paces.clear();
 }
 
 /** A clip by name, once loaded. */
@@ -162,19 +172,21 @@ export function mocapClip(name: string): MocapClip | undefined {
 
 // ---------- getting about ----------
 
-/** Walking turns into running between these speeds (m/s). */
-const RUN_FROM = 2.0, RUN_TO = 2.8;
 /** Standing turns into walking up to this speed (m/s). */
 const STAND_TO = 0.3;
+/** Past the fastest clip the steps lengthen up to this much, and quicken for the rest. */
+const MAX_REACH = 1.35;
 
-/** How someone gets about: the clips for standing, walking and running. */
+/** How someone gets about: the clips for standing, and for each pace from a stroll to a sprint. */
 export interface Gait {
+  /** What sort: an everyday walk, or one that keeps its arms (phone, folded) or carries something. */
+  kind?: 'phone' | 'folded' | 'carry';
   /** Standing still (null: as the walk's mean, as someone carrying something stands). */
   idle: string | null;
+  /** Their own walk, the slowest pace. */
   walk: string;
-  /** Running and sprinting (none: they only walk). */
-  run?: string;
-  sprint?: string;
+  /** Quicker paces, in order (a brisk walk, a jog, a run, a sprint): blended between by speed. */
+  faster?: string[];
   /** How far the standing clip is toned down (calmMocap), and whether its arms are kept. */
   calm?: number;
   calmArms?: boolean;
@@ -182,47 +194,88 @@ export interface Gait {
   armR?: string;
 }
 
-export const WALKING: Gait = { idle: 'Idle_Loop', walk: 'Walk_Loop', run: 'Jog_Fwd_Loop', sprint: 'Sprint_Loop', calm: 0.5 };
+/** One man's walk to sprint (CMU subject 16, as Taipei Rush), and a sprint off a track. */
+const PACES = ['cmu_walk_fast', 'cmu_jog', 'cmu_run', 'Sprint_Loop'];
+export const WALKING: Gait = { idle: 'cmu_wait', walk: 'cmu_walk', faster: PACES, calm: 0 };
 /** On the phone, held to the ear standing and walking. */
-export const ON_PHONE: Gait = { ...WALKING, idle: 'Idle_TalkingPhone_Loop', calmArms: false, armR: 'Idle_TalkingPhone_Loop' };
+export const ON_PHONE: Gait = { ...WALKING, kind: 'phone', idle: 'Idle_TalkingPhone_Loop', calm: 0.5, calmArms: false, armR: 'Idle_TalkingPhone_Loop' };
 /** Standing with the arms folded. */
-export const ARMS_FOLDED: Gait = { ...WALKING, idle: 'Idle_FoldArms_Loop', calmArms: false };
+export const ARMS_FOLDED: Gait = { ...WALKING, kind: 'folded', idle: 'Idle_FoldArms_Loop', calm: 0.5, calmArms: false };
 /** Carrying something in both arms in front (a parcel, a watermelon): no clip of their own for standing. */
-export const CARRYING: Gait = { ...WALKING, idle: null, walk: 'Walk_Carry_Loop' };
+export const CARRYING: Gait = { kind: 'carry', idle: null, walk: 'Walk_Carry_Loop', faster: ['cmu_jog', 'cmu_run'] };
 
-/**
- * For a walk or run clip at `speed`: how much quicker the steps and how much longer. Stride times
- * cadence is the speed, so a planted foot stays put; away from the clip's own speed people change
- * the length of their steps a little more than how fast they take them.
- */
-function fit(clip: MocapClip, speed: number): [cadence: number, reach: number] {
-  const r = Math.max(0.05, speed / clip.speed);
-  return [r ** 0.4, Math.min(1.35, r ** 0.6)];
-}
-
-/** Cycles a second of the step cycle at `speed` (m/s). */
-function cadence(speed: number, walk: MocapClip, run?: MocapClip, sprint?: MocapClip): number {
-  const w = fit(walk, speed)[0] / walk.duration;
-  if (!run) return w;
-  let r = fit(run, speed)[0] / run.duration;
-  if (sprint && speed > run.speed) {
-    r = speed >= sprint.speed
-      ? fit(sprint, speed)[0] / sprint.duration
-      : speed / THREE.MathUtils.lerp(run.stride, sprint.stride, (speed - run.speed) / (sprint.speed - run.speed));
+const styled = new Map<string, Gait>();
+/** A gait walked and stood in someone's own way (CMU clips): the same object for the same style. */
+export function ownStyle(base: Gait, walk: string, idle?: string): Gait {
+  if (base.kind === 'carry') return base;
+  const key = `${base.kind ?? ''}|${walk}|${idle ?? ''}`;
+  let g = styled.get(key);
+  if (!g) {
+    g = { ...base, walk, idle: base.kind ? base.idle : idle ?? base.idle };
+    styled.set(key, g);
   }
-  return THREE.MathUtils.lerp(w, r, THREE.MathUtils.smoothstep(speed, RUN_FROM, RUN_TO));
+  return g;
 }
 
-const clipsOf = (g: Gait) => [mocapClip(g.walk), g.run ? mocapClip(g.run) : undefined, g.sprint ? mocapClip(g.sprint) : undefined] as const;
+/** A gait's clips that are loaded, slowest first. */
+const paces = new Map<Gait, MocapClip[]>();
+function pacesOf(g: Gait): MocapClip[] {
+  let list = paces.get(g);
+  if (!list) {
+    list = [g.walk, ...(g.faster ?? [])].map((n) => mocapClip(n)).filter((c): c is MocapClip => !!c && c.speed > 0);
+    // Someone's own walk can be quicker than the brisk walk that follows it: those it outpaces are left out.
+    list = list.filter((c, i) => i === 0 || c.speed > list![0].speed + 0.1);
+    list.sort((a, b) => a.speed - b.speed);
+    if (clips) paces.set(g, list);
+  }
+  return list;
+}
+
+/** Which two clips (by index) and how much of the second for `speed`, and past either end how much longer the steps. */
+interface Mix { i: number; j: number; w: number; reach: number; cadence: number }
+const mix: Mix = { i: 0, j: 0, w: 0, reach: 1, cadence: 1 };
+
+function mixFor(list: MocapClip[], speed: number): Mix {
+  const n = list.length, v = Math.max(speed, 1e-3);
+  mix.reach = 1;
+  if (v <= list[0].speed || n === 1) {
+    // Slower than the slowest (or quicker than the only one): shorter and slower steps, about evenly.
+    const c = list[0], r = v / c.speed;
+    mix.i = mix.j = 0;
+    mix.w = 0;
+    mix.reach = Math.min(MAX_REACH, r ** 0.6);
+    mix.cadence = r / mix.reach / c.duration;
+    return mix;
+  }
+  const last = list[n - 1];
+  if (v >= last.speed) {
+    const r = v / last.speed;
+    mix.i = mix.j = n - 1;
+    mix.w = 0;
+    mix.reach = Math.min(MAX_REACH, r ** 0.6);
+    mix.cadence = r / mix.reach / last.duration;
+    return mix;
+  }
+  let i = 0;
+  while (list[i + 1].speed < v) i++;
+  const a = list[i], b = list[i + 1];
+  mix.i = i;
+  mix.j = i + 1;
+  mix.w = (v - a.speed) / (b.speed - a.speed);
+  // A cycle covers the blended stride: the steps keep pace with the ground.
+  const stride = THREE.MathUtils.lerp(a.stride, b.stride, mix.w), cycle = THREE.MathUtils.lerp(a.duration, b.duration, mix.w);
+  mix.cadence = THREE.MathUtils.clamp(v / stride, 0.5 / cycle, 1.5 / cycle);
+  return mix;
+}
 
 /**
  * Advances a step cycle `phase` (radians, 2π a cycle) by `dt` at `speed` (m/s), so the steps keep
  * pace with the ground covered. Returns the old phase if the clips aren't loaded.
  */
 export function stepPhase(phase: number, speed: number, dt: number, gait: Gait = WALKING): number {
-  const [walk, run, sprint] = clipsOf(gait);
-  if (!walk || speed <= 0) return phase;
-  return phase + dt * Math.PI * 2 * cadence(speed, walk, run, sprint);
+  const list = pacesOf(gait);
+  if (!list.length || speed <= 0) return phase;
+  return phase + dt * Math.PI * 2 * mixFor(list, speed).cadence;
 }
 
 const tmpRun = newMocapPose(), tmpOther = newMocapPose();
@@ -232,25 +285,17 @@ const tmpRun = newMocapPose(), tmpOther = newMocapPose();
  * `time` seconds in when still. Returns false (leaving `out` alone) if the clips aren't loaded.
  */
 export function gaitPose(out: MocapPose, speed: number, phase: number, time: number, gait: Gait = WALKING): boolean {
-  const [walk, run, sprint] = clipsOf(gait);
-  if (!walk) return false;
-  scaleMocap(walk.atPhase(phase, out), walk.mean, fit(walk, Math.max(speed, 1e-3))[1]);
-  const toRun = run ? THREE.MathUtils.smoothstep(speed, RUN_FROM, RUN_TO) : 0;
-  if (run && toRun > 0) {
-    run.atPhase(phase, tmpRun);
-    if (sprint && speed > run.speed) {
-      blendMocap(tmpRun, sprint.atPhase(phase, tmpOther), Math.min(1, (speed - run.speed) / (sprint.speed - run.speed)));
-      if (speed > sprint.speed) scaleMocap(tmpRun, sprint.mean, fit(sprint, speed)[1]);
-    } else {
-      scaleMocap(tmpRun, run.mean, fit(run, speed)[1]);
-    }
-    blendMocap(out, tmpRun, toRun);
-  }
+  const list = pacesOf(gait);
+  if (!list.length) return false;
+  const m = mixFor(list, speed);
+  list[m.i].atPhase(phase, out);
+  if (m.w > 0) blendMocap(out, list[m.j].atPhase(phase, tmpRun), m.w);
+  else if (m.reach !== 1) scaleMocap(out, list[m.i].mean, m.reach);
   const still = 1 - THREE.MathUtils.smoothstep(speed, 0, STAND_TO);
   if (still > 0) {
     const idle = gait.idle ? mocapClip(gait.idle) : undefined;
     if (idle) calmMocap(idle.sample(time, tmpOther), gait.calm ?? 0, gait.calmArms ?? true);
-    else copyMocap(tmpOther, walk.mean);
+    else copyMocap(tmpOther, list[0].mean);
     blendMocap(out, tmpOther, still);
   }
   const arm = gait.armR ? mocapClip(gait.armR) : undefined;

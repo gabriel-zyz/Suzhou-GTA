@@ -410,6 +410,104 @@ const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
 /** Small things: they cast no shadow and are drawn only up close. */
 const SMALL = new Set<TreeKind>([TreeKind.Shrub, TreeKind.Pot]);
 
+interface TreeSet {
+  starts: number[];
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  /** This kind's trees in full, by tile (`instanced` tags them). */
+  near: Map<string, THREE.InstancedMesh>;
+}
+
+/**
+ * The trees' stand-ins: one InstancedMesh per kind for the whole town, holding the trees of the
+ * tiles in view whose trees in full are hidden (DistanceCull), out to FAR_TREES. When a tile comes
+ * into view or goes, the kind's shown tiles are copied in again, one after another; otherwise
+ * nothing is done. So each kind is a single instanced draw, however many trees. A BatchedMesh per
+ * material, tried first, drew each tree as a draw of its own inside one call, some 3,000 a frame,
+ * and again for the canals' reflection: 2 ms a frame (ISSUES F9). Not shadow-casting (they never
+ * were).
+ */
+class TreeStandIns {
+  readonly meshes: THREE.InstancedMesh[] = [];
+  /** Each kind's tile: its trees in full, the stand-ins' matrices and colours, and whether they're shown. */
+  private readonly groups: { near: THREE.InstancedMesh; kind: number; matrices: Float32Array; colours: Float32Array; shown: boolean }[] = [];
+  private readonly at = new THREE.Vector3();
+  private readonly frustum = new THREE.Frustum();
+  private readonly view = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
+  private readonly dirty = new Set<number>();
+
+  constructor(sets: TreeSet[], place: (i: number, m: THREE.Matrix4, c: THREE.Color) => void, xy: (i: number) => [number, number], tile: number) {
+    const m = new THREE.Matrix4();
+    const c = new THREE.Color();
+    sets.forEach((set, kind) => {
+      const byTile = new Map<string, number[]>();
+      for (const i of set.starts) {
+        const [x, y] = xy(i);
+        const key = `${Math.floor(x / tile)},${Math.floor(y / tile)}`;
+        if (!byTile.has(key)) byTile.set(key, []);
+        byTile.get(key)!.push(i);
+      }
+      for (const [key, list] of byTile) {
+        const near = set.near.get(key);
+        if (!near) continue;
+        const matrices = new Float32Array(list.length * 16), colours = new Float32Array(list.length * 3);
+        list.forEach((i, k) => {
+          c.setRGB(1, 1, 1);
+          place(i, m, c);
+          m.toArray(matrices, k * 16);
+          c.toArray(colours, k * 3);
+        });
+        this.groups.push({ near, kind, matrices, colours, shown: false });
+      }
+      const mesh = new THREE.InstancedMesh(set.geometry, set.material, set.starts.length);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(set.starts.length * 3), 3).setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.visible = false;
+      // Culled by tile in update, not as a whole.
+      mesh.frustumCulled = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      this.meshes.push(mesh);
+    });
+  }
+
+  /** Shows the stand-ins of the tiles in view, out to FAR_TREES, where the trees in full aren't. */
+  update(camera: THREE.Camera): void {
+    const eye = camera.position;
+    this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const g of this.groups) {
+      const s = g.near.boundingSphere!;
+      // (A little wider than the tile's trees in full: the stand-ins are rounder.)
+      const shown = !g.near.visible && this.at.copy(s.center).distanceTo(eye) - s.radius < FAR_TREES && this.frustum.intersectsSphere(this.sphere.set(s.center, s.radius + 12));
+      if (shown === g.shown) continue;
+      g.shown = shown;
+      this.dirty.add(g.kind);
+    }
+    if (!this.dirty.size) return;
+    for (const kind of this.dirty) {
+      const mesh = this.meshes[kind], matrices = mesh.instanceMatrix, colours = mesh.instanceColor!;
+      let n = 0;
+      for (const g of this.groups) {
+        if (g.kind !== kind || !g.shown) continue;
+        (matrices.array as Float32Array).set(g.matrices, n * 16);
+        (colours.array as Float32Array).set(g.colours, n * 3);
+        n += g.matrices.length / 16;
+      }
+      mesh.count = n;
+      mesh.visible = n > 0;
+      matrices.clearUpdateRanges();
+      matrices.addUpdateRange(0, n * 16);
+      matrices.needsUpdate = true;
+      colours.clearUpdateRanges();
+      colours.addUpdateRange(0, n * 3);
+      colours.needsUpdate = true;
+    }
+    this.dirty.clear();
+  }
+}
+
 /**
  * Builds chunked InstancedMeshes: one per tile, so frustum culling and the
  * shadow pass skip distant ones.
@@ -428,8 +526,9 @@ function instanced(
   }
   const m = new THREE.Matrix4();
   const c = new THREE.Color();
-  for (const indices of chunks.values()) {
+  for (const [key, indices] of chunks) {
     const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
+    mesh.userData.tile = key;
     indices.forEach((i, k) => {
       c.setRGB(1, 1, 1);
       place(i, m, c);
@@ -482,11 +581,16 @@ export interface PropOptions {
 export interface Props {
   /** Trees in full, for the tiles near the camera. */
   near: THREE.Group;
-  /** The same trees as stand-ins, for the rest. */
+  /** The same trees as stand-ins, for the rest (updateFar switches them). */
   far: THREE.Group;
   /** Shrubs, pots and street lamps: drawn only up close. */
   small: THREE.Group;
+  /** Shows the stand-ins of every tile in view whose trees in full DistanceCull has hidden, out to FAR_TREES; call after it. */
+  updateFar(camera: THREE.Camera): void;
 }
+
+/** Stand-ins are drawn out to this far from the edge of their tile (m). */
+const FAR_TREES = 1100;
 
 /** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
 export function buildProps(world: WorldData, { keep = () => true, keepLamp = keep, heightAt = () => 0, lanterns = [], anisotropy = 1 }: PropOptions = {}): Props {
@@ -523,17 +627,26 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   };
   const counts: string[] = [];
   const xy = (i: number): [number, number] => [trees[i], trees[i + 1]];
+  const farSets: TreeSet[] = [];
   for (const [kind, starts] of byKind) {
     const shape = SHAPES[kind] ?? camphor;
     if (SMALL.has(kind)) small.add(instanced(starts, shape(), leaves, placeTree, xy, SMALL_TILE, false));
     else {
-      near.add(instanced(starts, shape(), leaves, placeTree, xy, TREE_TILE, true));
+      const full = instanced(starts, shape(), leaves, placeTree, xy, TREE_TILE, true);
+      near.add(full);
       // Willow curtains and bamboo plumes are open cones, seen from inside and out.
       const coarse = COARSE[kind];
-      farGroup.add(instanced(starts, coarse ? coarse() : shape(), coarse ? (kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material) : leaves, placeTree, xy, TREE_TILE, false));
+      farSets.push({
+        starts, geometry: coarse ? coarse() : shape(), material: coarse ? (kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material) : leaves,
+        near: new Map(full.children.map((m) => [m.userData.tile as string, m as THREE.InstancedMesh])),
+      });
     }
     counts.push(`${starts.length} ${Object.keys(TreeKind)[kind]?.toLowerCase()}`);
   }
+  // The stand-ins of the whole town, an instanced draw per kind (ISSUES F9), each tile's shown
+  // where its trees in full aren't.
+  const standIns = new TreeStandIns(farSets, placeTree, xy, TREE_TILE);
+  for (const m of standIns.meshes) farGroup.add(m);
 
   const lamps = world.lamps ?? [];
   const lampStarts: number[] = [];
@@ -557,5 +670,5 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     );
   }
   console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
-  return { near, far: farGroup, small };
+  return { near, far: farGroup, small, updateFar: (camera) => standIns.update(camera) };
 }

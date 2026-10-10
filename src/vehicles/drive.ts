@@ -26,7 +26,12 @@ interface Handling {
   /** Coasting: rolling resistance (m/s²) and air drag (per m/s, squared). */
   roll?: number;
   drag?: number;
+  /** How quickly the tyres take out a sideways slide (1/s); the handbrake leaves the back wheels much less. */
+  grip?: number;
 }
+
+/** How quickly the pedals go down and come up (1/s): power and braking build over a moment. */
+const PEDAL = 6;
 
 export const HANDLING: Record<VehicleType, Handling> = {
   [VehicleType.Car]: {
@@ -72,8 +77,13 @@ export interface Rough {
 
 /** Arcade driving model for the vehicle the player is in. */
 export class Driver {
+  /** Speed along the heading (m/s, negative reversing), and sideways, right of it, while sliding. */
   speed = 0;
+  slip = 0;
   private steer = 0;
+  /** How far the accelerator and the brake (or reverse) are down (0..1). */
+  private gas = 0;
+  private back = 0;
   lean = 0;
   /** Crank angle of a pedalled bike (rad, see pedalPose). */
   crank = 0;
@@ -114,14 +124,19 @@ export class Driver {
     const handbrake = input.isDown('Space');
     const steerInput = (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0) - (input.isDown('KeyD', 'ArrowRight') ? 1 : 0);
 
-    // Longitudinal: throttle, brake-then-reverse, rolling resistance and drag.
-    if (throttle) {
-      this.speed += this.speed < 0 ? h.brake * dt : h.accel * (1 - Math.max(this.speed, 0) / h.maxSpeed) * dt;
-    } else if (reverse) {
-      this.speed -= this.speed > 0.5 ? h.brake * dt : h.accel * 0.6 * dt;
+    // Longitudinal: throttle, brake-then-reverse, rolling resistance and drag; the pedals go down
+    // and come up over a moment rather than at once.
+    this.gas += ((throttle ? 1 : 0) - this.gas) * Math.min(1, dt * PEDAL);
+    this.back += ((reverse ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
+    if (this.gas > 0.01) {
+      this.speed += (this.speed < 0 ? h.brake : h.accel * (1 - Math.max(this.speed, 0) / h.maxSpeed)) * this.gas * dt;
+    }
+    if (this.back > 0.01) {
+      this.speed -= (this.speed > 0.5 ? h.brake : h.accel * 0.6) * this.back * dt;
       this.speed = Math.max(this.speed, -h.maxReverse);
-    } else {
-      const drag = ((h.roll ?? 1.2) + (h.drag ?? 0.02) * this.speed * this.speed) * dt;
+    }
+    if (this.gas + this.back < 0.5) {
+      const drag = ((h.roll ?? 1.2) + (h.drag ?? 0.02) * this.speed * this.speed) * (1 - this.gas - this.back) * dt;
       this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
     }
     if (handbrake) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), 9 * dt);
@@ -132,16 +147,24 @@ export class Driver {
     let yawRate = (this.speed / h.wheelbase) * Math.tan(this.steer);
     if (handbrake && Math.abs(this.speed) > 3) yawRate *= 1.6;
     const v = this.vehicle;
-    v.heading += yawRate * dt;
+    // The body turns but keeps going the way it was: turned under it, the motion is part forward,
+    // part sideways, and the tyres' grip takes the sideways part out (the handbrake much less: a slide).
+    const turn = yawRate * dt, c = Math.cos(turn), sn = Math.sin(turn);
+    [this.speed, this.slip] = [this.speed * c - this.slip * sn, this.slip * c + this.speed * sn];
+    v.heading += turn;
+    const grip = (h.grip ?? 10) * (handbrake && Math.abs(this.speed) > 3 ? 0.18 : 1);
+    this.slip *= Math.exp(-grip * dt);
+    if (Math.abs(this.slip) < 0.01) this.slip = 0;
 
     // Move in sub-steps, resolving walls and other vehicles at each.
-    const dist = this.speed * dt;
-    const steps = Math.max(1, Math.ceil(Math.abs(dist) / MAX_STEP));
+    const dist = this.speed * dt, side = this.slip * dt;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dist, side) / MAX_STEP));
     for (let i = 0; i < steps; i++) {
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       const x0 = v.x, y0 = v.y;
-      v.x += (fx * dist) / steps;
-      v.y += (fy * dist) / steps;
+      // Right of the heading is (fy, -fx) on the map.
+      v.x += (fx * dist + fy * side) / steps;
+      v.y += (fy * dist - fx * side) / steps;
       let px = 0, py = 0, hx = 0, hy = 0;
       for (const off of h.circles) {
         const c = this.circle;
@@ -174,6 +197,8 @@ export class Driver {
           if (impact > 0.8 && Math.abs(this.speed) > 6) this.speed *= -0.25;
           else this.speed *= 1 - 0.9 * impact;
         }
+        // Into a wall sideways: the slide stops against it.
+        if (((fy * hx - fx * hy) / push) * Math.sign(this.slip) < -0.3) this.slip *= 0.3;
       }
       // The bank walls should already stop us; never drive off into a canal, nor up a wall-high step.
       if (this.terrain.isOpenWater(v.x, v.y, v.z) || this.terrain.heightAt(v.x, v.y, v.z) > v.z + STEP) {

@@ -81,6 +81,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     camera.lookAt(px, 2, pz);
     camera.updateMatrixWorld();
     g.cull?.update?.(0, camera);
+    g.props?.updateFar?.(camera);
     // Signs come in a few cells a frame; keep going until none are waiting.
     g.signs?.update(1, camera);
     for (let i = 0; i < 500 && g.signs?.queue?.length; i++) g.signs.update(0, camera);

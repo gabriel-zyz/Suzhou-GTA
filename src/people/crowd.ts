@@ -13,7 +13,8 @@ import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
 import { BODY } from './body';
-import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from './mocap';
+import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
+import { CALM, Carriage } from './motion';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -35,6 +36,22 @@ const RADIUS = 0.3;
 const RUN_SPEED = 4.2;
 /** Quick steps out of a vehicle's way. */
 const DODGE_SPEED = 3.4;
+/** The quickest a shove sends someone off (m/s, ISSUES P24). */
+const SHOVED = 3;
+/**
+ * How quickly people change pace (m/s²) and the way they're going (rad/s): walking they ease into
+ * their pace and slow to a stop rather than at once, and turn a corner in a step or two; jumping
+ * out of the way or running off, quicker.
+ */
+const WALK_ACCEL = 2.5;
+const RUN_ACCEL = 8;
+const WALK_TURN = 8;
+const RUN_TURN = 12;
+/** Posed and drawn within this of the camera whatever the view (m), and out to this beyond its edges (m, for their shadows). */
+const SEEN_NEAR = 12;
+const SEEN_MARGIN = 3.5;
+/** Turning to face the way they go, at most (rad/s). */
+const TURN = 6;
 /** How far ahead (m) people look for something in their way, and how often (s). */
 const LOOK_AHEAD = 2.6;
 const LOOK_EVERY = 0.25;
@@ -87,6 +104,13 @@ interface Ped {
   /** Turn (rad, + = left) off the way to the walked-toward point, round something in the way; seconds until it's looked at again. */
   veer: number;
   veerTimer: number;
+  /** Their velocity on their feet (m/s, map x and y), which changes no quicker than a body can. */
+  mvx: number;
+  mvy: number;
+  /** Leaning into turns, forward and back as they speed up and slow down. */
+  carriage: Carriage;
+  /** In view (or near the camera) this frame: only then are they posed and drawn (ISSUES F9). */
+  seen: boolean;
 }
 
 /** A point on the way; `cross`: wait here until people may set off over this crossing. */
@@ -110,11 +134,23 @@ const CARRY_RUN = 2;
  */
 function gaitFor(look: Look, u: number): Gait {
   const ch = CHARACTERS[look.type];
-  if (ch?.hold === 'parcel' || ch?.hold === 'melon') return CARRYING;
-  if (ch?.hold === 'phone') return u < 0.4 ? ON_PHONE : WALKING;
-  if (!ch?.hold && u < (ch?.age === 'old' ? 0.45 : 0.2)) return ARMS_FOLDED;
-  return WALKING;
+  let g = WALKING;
+  if (ch?.hold === 'parcel' || ch?.hold === 'melon') g = CARRYING;
+  else if (ch?.hold === 'phone') g = u < 0.4 ? ON_PHONE : WALKING;
+  else if (!ch?.hold && u < (ch?.age === 'old' ? 0.45 : 0.2)) g = ARMS_FOLDED;
+  // Each walks and stands in their own way: the CMU database's different people (bake-cmu.mjs).
+  const who = STYLES[ch?.age === 'old' ? (ch.sex === 'f' ? 'oldF' : 'oldM') : ch?.sex === 'f' ? 'f' : 'm'];
+  const v = (u * 7.31) % 1;
+  return ownStyle(g, who.walk[Math.floor(v * who.walk.length)], who.idle[Math.floor(((u * 3.17) % 1) * who.idle.length)]);
 }
+
+/** Walks and ways of standing about, by who someone is (clip names in mocap-cmu.bin): the old walk steadily, no quicker. */
+const STYLES = {
+  m: { walk: ['cmu_walk', 'cmu_walk_b', 'cmu_walk_d', 'cmu_walk_e', 'cmu_walk_f', 'cmu_walk_g', 'cmu_walk_quick'], idle: ['cmu_wait', 'cmu_wait_bus'] },
+  f: { walk: ['cmu_walk_woman', 'cmu_walk_woman_b', 'cmu_walk_c'], idle: ['cmu_stand_woman', 'cmu_stand_woman_b'] },
+  oldM: { walk: ['cmu_walk_e', 'cmu_walk_c'], idle: ['cmu_wait'] },
+  oldF: { walk: ['cmu_walk_woman_b'], idle: ['cmu_stand_woman_b'] },
+};
 
 export class Crowd {
   readonly peds: Ped[] = [];
@@ -125,6 +161,7 @@ export class Crowd {
   private candidateTimer = 0;
   private readonly frustum = new THREE.Frustum();
   private readonly projScreen = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
   private readonly m = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
   private readonly pos = { x: 0, y: 0 };
@@ -569,16 +606,20 @@ export class Crowd {
     const p: Ped = {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset,
       // Delivery riders on foot run with the order.
-      pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : 1.1 + Math.random() * 0.5,
+      pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
       pose: { ...STANDING }, route: [], waited: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
-      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1,
+      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
     p.gait = gaitFor(look, (p.phase * 7.13) % 1);
     p.idle = p.phase * 3;
     this.graph.point(leg, p.t, offset, tmp);
     p.heading = Math.atan2(tmp[0] - x, -(tmp[1] - y));
+    // Already on their way at their pace.
+    p.mvx = Math.sin(p.heading) * p.pace;
+    p.mvy = -Math.cos(p.heading) * p.pace;
+    p.gaitSpeed = p.pace;
     this.peds.push(p);
     return p;
   }
@@ -643,8 +684,13 @@ export class Crowd {
 
     let hits = 0;
     const v = player.vehicle;
+    const eye = this.v.setFromMatrixPosition(camera.matrixWorld), ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
+      // Out of view and not close by: they walk on, but aren't posed or drawn. A margin round the
+      // view for the shadows they cast into it.
+      const dx = p.x - ex, dy = p.z + 0.9 - ey, dz = -p.y - ez;
+      p.seen = dx * dx + dy * dy + dz * dz < SEEN_NEAR * SEEN_NEAR || this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(p.x, p.z + 0.9, -p.y), SEEN_MARGIN));
       if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
         hits++;
         // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
@@ -658,6 +704,7 @@ export class Crowd {
     this.separate();
     for (const p of this.peds) {
       p.z = this.terrain.heightAt(p.x, p.y, p.z);
+      if (!p.seen) continue;
       this.m.makeRotationY(p.heading).setPosition(p.x, p.z, -p.y);
       this.figures.add(this.m, p.look, p.pose);
     }
@@ -721,6 +768,7 @@ export class Crowd {
   private step(p: Ped, dt: number, player: PlayerState): void {
     let mx = 0, my = 0, speed = 0;
     if (p.state === State.Down) {
+      p.mvx = p.mvy = 0;
       // Slide to a stop, lie there a moment, get up and run.
       mx = p.vx * dt;
       my = p.vy * dt;
@@ -858,14 +906,30 @@ export class Crowd {
         dx = ux + sx;
         dy = uy + sy;
       }
-      const dl = Math.hypot(dx, dy);
+      // Their pace goes towards the one wanted no quicker than a body can change it, easing into it
+      // and slowing to a stop; the way they go swings round to the way wanted at a walker's turn rate.
+      const dl = Math.hypot(dx, dy), walk = p.state === State.Walk;
+      const cur = Math.hypot(p.mvx, p.mvy);
+      const pace = cur + THREE.MathUtils.clamp(speed - cur, -(walk ? WALK_ACCEL : RUN_ACCEL) * dt, (walk ? WALK_ACCEL : RUN_ACCEL) * dt);
       if (dl > 1e-3) {
-        mx = (dx / dl) * speed * dt;
-        my = (dy / dl) * speed * dt;
-        const want = Math.atan2(dx, -dy);
-        let dh = want - p.heading;
-        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-        p.heading += dh * Math.min(1, dt * 8);
+        const want = Math.atan2(dx, dy);
+        let way = cur > 0.05 ? Math.atan2(p.mvx, p.mvy) : want;
+        const turn = (walk ? WALK_TURN : RUN_TURN) * dt;
+        way += THREE.MathUtils.clamp(Math.atan2(Math.sin(want - way), Math.cos(want - way)), -turn, turn);
+        p.mvx = Math.sin(way) * pace;
+        p.mvy = Math.cos(way) * pace;
+      } else if (cur > 1e-3) {
+        p.mvx *= pace / cur;
+        p.mvy *= pace / cur;
+      }
+      mx = p.mvx * dt;
+      my = p.mvy * dt;
+      // Facing the way they go (nearly still, the way they mean to), turned at a person's pace.
+      const going = Math.hypot(p.mvx, p.mvy) > 0.25;
+      const fx = going ? p.mvx : dx, fy = going ? p.mvy : dy;
+      if (Math.hypot(fx, fy) > 1e-3) {
+        const dh = Math.atan2(Math.sin(Math.atan2(fx, -fy) - p.heading), Math.cos(Math.atan2(fx, -fy) - p.heading));
+        p.heading += THREE.MathUtils.clamp(dh * Math.min(1, dt * 8), -TURN * dt, TURN * dt);
       }
     }
     const pos = this.pos;
@@ -883,16 +947,32 @@ export class Crowd {
       }
     }
     if (!this.terrain.isOpenWater(pos.x, pos.y)) {
-      p.speed = dt > 0 ? Math.hypot(pos.x - p.x, pos.y - p.y) / dt : 0;
+      // (No faster than anyone runs: a push aside over a very short frame would read as a sprint.)
+      p.speed = dt > 0 ? Math.min(Math.hypot(pos.x - p.x, pos.y - p.y) / dt, RUN_SPEED * 1.5) : 0;
+      // Held up by a wall or a parked bike: only what they covered carries on; shoved aside by a
+      // car or the player, they stagger off with it, but no quicker than SHOVED: a push over a frame
+      // of a fraction of a millisecond made a speed of hundreds of m/s that flung them off further
+      // each frame, until the town froze (ISSUES P24).
+      if (dt > 0 && p.state !== State.Down && Math.hypot(pos.x - p.x - mx, pos.y - p.y - my) > 0.3 * dt) {
+        const gx = (pos.x - p.x) / dt, gy = (pos.y - p.y) / dt;
+        const k = Math.min(1, Math.max(Math.hypot(p.mvx, p.mvy), SHOVED) / (Math.hypot(gx, gy) || 1));
+        p.mvx = gx * k;
+        p.mvy = gy * k;
+      }
       p.x = pos.x;
       p.y = pos.y;
     } else {
       p.speed = 0;
+      p.mvx = p.mvy = 0;
     }
     // Walk cycle, or tumbling over. By the clips the steps keep pace with the ground covered.
     p.gaitSpeed += (p.speed - p.gaitSpeed) * Math.min(1, dt * 6);
     p.idle += dt;
-    p.phase = mocapClip(p.gait.walk) ? stepPhase(p.phase, p.gaitSpeed, dt, p.gait) : p.phase + dt * (3 + p.speed * 2.2);
+    p.carriage.update(dt, p.heading, p.gaitSpeed, p.down === 0);
+    // Turning on the spot, the feet shuffle round.
+    const steps = p.down === 0 ? p.carriage.shuffle(p.gaitSpeed) : p.gaitSpeed;
+    p.phase = mocapClip(p.gait.walk) ? stepPhase(p.phase, steps, dt, p.gait) : p.phase + dt * (3 + p.speed * 2.2);
+    if (!p.seen) return;
     walkPose(p.pose, p.phase, Math.min(1, p.speed / 1.2), Math.min(1, Math.max(0, (p.speed - 1.8) / 2)));
     p.pose.down = p.down;
     if (p.down > 0) {
@@ -911,11 +991,12 @@ export class Crowd {
     } else if (p.down === 0) {
       // Walking backwards for exercise (the figure is turned round): the steps run backwards.
       const backwards = CHARACTERS[p.look.type]?.gait === 'backward';
-      clip = gaitPose(p.mocap, p.gaitSpeed, backwards ? -p.phase : p.phase, p.idle, p.gait);
+      clip = gaitPose(p.mocap, steps, backwards ? -p.phase : p.phase, p.idle, p.gait);
     }
+    p.pose.bend = clip && !rise ? p.carriage.apply(p.mocap) : undefined;
     p.pose.mocap = clip ? p.mocap : undefined;
-    p.pose.arms = p.gait === ON_PHONE || (p.gait === CARRYING && p.gaitSpeed < CARRY_RUN) ? 'clip' : undefined;
-    p.pose.phoneAtEar = p.gait === ON_PHONE && !rise;
+    p.pose.arms = p.gait.kind === 'phone' || (p.gait.kind === 'carry' && p.gaitSpeed < CARRY_RUN) ? 'clip' : undefined;
+    p.pose.phoneAtEar = p.gait.kind === 'phone' && !rise;
   }
 
   /** Keeps people from walking through each other. */

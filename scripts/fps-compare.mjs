@@ -1,0 +1,163 @@
+// How smoothly the game runs next to Taipei Rush, under the same conditions: each opened in the same
+// headless Chrome on the real GPU, at the same window size and pixel density, the player walking and
+// then sprinting while the time between animation frames is recorded (ISSUES F9, T18).
+//
+//   node scripts/fps-compare.mjs [ours|taipei|both] [runs]
+//     SIZE (env): default 1280x800; DPR: default 2 (a Retina screen); DURATION: default 12;
+//     QUERY: more URL parameters for this game (prof: where its frame time goes, ?prof in main.ts).
+//
+// Prints for each: frames a second, the 50th / 95th / 99th percentile and the longest frame (ms), and
+// how many frames took over 33 ms (a visible hitch).
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'vite';
+
+const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
+const DPR = Number(process.env.DPR ?? 2);
+const SECONDS = Number(process.env.DURATION ?? 12);
+const which = process.argv[2] ?? 'both';
+const runs = Number(process.argv[3] ?? 1);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function cdp(url) {
+  const ws = new WebSocket(url);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.method === 'Inspector.targetCrashed') console.error('页面崩溃了');
+    if (msg.id && pending.has(msg.id)) {
+      const { res, rej } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
+    }
+  };
+  return {
+    send: (method, params = {}, sessionId) => new Promise((res, rej) => {
+      pending.set(++id, { res, rej });
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    }),
+    close: () => ws.close(),
+  };
+}
+
+/** Starts collecting frame times in the page; `stop()` there returns them. */
+const RECORD = `(() => {
+  const times = []; let last = performance.now(), on = true;
+  const f = (t) => { const now = performance.now(); times.push(now - last); last = now; if (on) requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+  window.__stopFrames = () => { on = false; return times; };
+  return true;
+})()`;
+
+function summary(times) {
+  const t = times.slice(5).sort((a, b) => a - b);
+  const total = times.slice(5).reduce((s, x) => s + x, 0);
+  const q = (p) => t[Math.min(t.length - 1, Math.floor(t.length * p))];
+  return { fps: +(t.length / (total / 1000)).toFixed(1), p50: +q(0.5).toFixed(1), p95: +q(0.95).toFixed(1), p99: +q(0.99).toFixed(1), max: +t[t.length - 1].toFixed(1), hitches: t.filter((x) => x > 33.4).length, frames: t.length };
+}
+
+async function measure(browser, name, url, start) {
+  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  const send = (m, p) => browser.send(m, p, sessionId);
+  // Given up on after 30 s (a page reloading under it would otherwise leave it waiting for good).
+  const evaluate = async (expression) => {
+    const r = await Promise.race([send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }), sleep(30000).then(() => null)]);
+    if (r) return r.result.value;
+    // Frozen, or only this call lost? A screenshot and the simplest sum tell.
+    const shot = await Promise.race([send('Page.captureScreenshot', { format: 'jpeg', quality: 50 }).then(() => 'screenshot ok'), sleep(10000).then(() => 'screenshot timed out')]);
+    const sum = await Promise.race([send('Runtime.evaluate', { expression: '1+1', returnByValue: true }).then((x) => `1+1 = ${x.result.value}`), sleep(10000).then(() => '1+1 timed out')]);
+    throw new Error(`页面没有回应：${expression.slice(0, 60)}; ${shot}; ${sum}`);
+  };
+  const key = (code, k, vk, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  await send('Page.enable');
+  await send('Inspector.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: false });
+  await send('Page.navigate', { url });
+  await start(evaluate);
+  // Settle: shaders compiled, what streams in near the start loaded, the resolution found.
+  await sleep(6000);
+  const canvas = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c ? [c.width, c.height] : null; })()`);
+  await evaluate(RECORD);
+  await evaluate('window.__prof?.read()');
+  const heap0 = await evaluate('Math.round(performance.memory.usedJSHeapSize / 1048576)');
+  // Walk, then sprint, then turn while sprinting.
+  await key('KeyW', 'w', 87, true);
+  await sleep(SECONDS * 400);
+  await key('ShiftLeft', 'Shift', 16, true);
+  await sleep(SECONDS * 400);
+  await key('KeyD', 'd', 68, true);
+  await sleep(SECONDS * 200);
+  for (const [c, k, vk] of [['KeyD', 'd', 68], ['ShiftLeft', 'Shift', 16], ['KeyW', 'w', 87]]) await key(c, k, vk, false);
+  const times = await evaluate('window.__stopFrames()');
+  const heap1 = await evaluate('Math.round(performance.memory.usedJSHeapSize / 1048576)');
+  // (The slow frames first: reading the averages starts both afresh.)
+  const slow = await evaluate('window.__prof?.slow.slice() ?? null');
+  const parts = await evaluate('window.__prof?.read() ?? null');
+  // And what the dynamic resolution decided along the way (resolution.ts).
+  const res = parts ? await evaluate('window.__game?.resolution?.log.slice(-25) ?? null') : null;
+  // With ?prof, which groups the draw calls of one frame go to (the main view, and the sun's shadow).
+  const calls = parts ? await evaluate(`(() => {
+    const g = window.__game, r = g.renderer, orig = r.renderBufferDirect.bind(r), counts = {};
+    const top = (o) => { let p = o; while (p.parent && p.parent !== g.scene) p = p.parent; return p.name || p.type; };
+    r.renderBufferDirect = (camera, scene, geometry, material, object, group) => {
+      const t = top(object), k = (camera.isOrthographicCamera ? 'shadow ' : '') + (t === 'figures' ? object.name : t);
+      counts[k] = (counts[k] || 0) + 1;
+      return orig(camera, scene, geometry, material, object, group);
+    };
+    r.render(g.scene, g.camera);
+    r.renderBufferDirect = orig;
+    return Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 30));
+  })()`) : null;
+  await browser.send('Target.closeTarget', { targetId });
+  return { name, canvas, ...summary(times), heapMB: [heap0, heap1], ...(parts ? { parts, calls, slow, res } : {}) };
+}
+
+const server = which === 'taipei' ? null : await createServer({ root: ROOT, server: { port: 5194, strictPort: false }, logLevel: 'error', clearScreen: false });
+await server?.listen();
+const profile = mkdtempSync(join(tmpdir(), 'suzhou-fps-'));
+const chrome = spawn(CHROME, [
+  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${W},${H}`, 'about:blank',
+], { stdio: 'ignore' });
+try {
+  let port;
+  for (let i = 0; i < 100 && !port; i++) {
+    await sleep(100);
+    const f = join(profile, 'DevToolsActivePort');
+    if (existsSync(f)) port = readFileSync(f, 'utf8').split('\n')[0];
+  }
+  if (!port) throw new Error('Chrome 没有打开调试端口');
+  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const browser = await cdp(webSocketDebuggerUrl);
+  const ours = async (evaluate) => {
+    for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
+  };
+  const taipei = async (evaluate) => {
+    await sleep(5000);
+    // The title screen: press 開始遊戲, then wait for the street.
+    for (let i = 0; i < 40; i++) {
+      const clicked = await evaluate(`(() => { const b = [...document.querySelectorAll('button, a, div, span')].find((e) => e.textContent.trim().startsWith('開始遊戲') && e.offsetParent); if (b) { b.click(); return true; } return false; })()`).catch(() => false);
+      if (clicked) break;
+      await sleep(500);
+    }
+    await sleep(12000);
+  };
+  for (let r = 0; r < runs; r++) {
+    if (which !== 'taipei') console.log(JSON.stringify(await measure(browser, '姑苏狂飙', `${server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}`, ours)));
+    if (which !== 'ours') console.log(JSON.stringify(await measure(browser, '臺北狂飆', 'https://www.taipei-rush.app/', taipei)));
+  }
+  browser.close();
+} finally {
+  chrome.kill();
+  await server?.close();
+  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

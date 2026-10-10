@@ -43,6 +43,11 @@ const GIVE_UP = 20;
 const KNOCK_SPEED = 3;
 const MAX_WRECKS = 8;
 const GRAVITY = 13;
+/** Drawn within this of the camera whatever the view (m), and out to this beyond its edges (m, for their shadows). */
+const SEEN_NEAR = 15;
+const SEEN_MARGIN = 4;
+/** How quickly a vehicle's sideways speed can change, steering across a lane (m/s²). */
+const SIDLE = 3;
 /** Deceleration (m/s²) of a vehicle shoved by a crash, scrubbing along on its tyres. */
 const SCRUB = 6;
 /** Furthest a shove carries a vehicle sideways off its lane (m). */
@@ -164,9 +169,12 @@ interface Agent {
   /** Scene heading (see Vehicle). */
   heading: number;
   lean: number;
-  /** Sideways dodge around a stopped obstacle (m, + = right). */
+  /** Sideways dodge around a stopped obstacle (m, + = right), and how fast it is moving across (m/s). */
   bias: number;
   targetBias: number;
+  biasV: number;
+  /** Speeding up or slowing down (m/s²): the pedals are pressed and let off over a moment, not at once. */
+  acc: number;
   /** Seconds spent (nearly) stopped, not counting waits at a red light. */
   wait: number;
   /** Stopped (or queued behind someone stopped) at a red light. */
@@ -413,6 +421,7 @@ export class Traffic {
   private nextId = 1;
   private readonly frustum = new THREE.Frustum();
   private readonly projScreen = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -890,7 +899,7 @@ export class Traffic {
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
       rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? cyclist() : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
-      x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
+      x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : undefined),
     };
@@ -1163,18 +1172,20 @@ export class Traffic {
     if (a.ending) target = Math.min(target, Math.sqrt(2 * 3 * Math.max(0, a.path.length - a.d - 0.5)));
     if (!Number.isFinite(target)) target = 5;
 
-    if (a.speed < target) a.speed = Math.min(target, a.speed + spec.accel * dt);
-    else a.speed = Math.max(target, a.speed - spec.brake * dt);
+    // Onto the pedals and off them over a moment (a hard stop at once), so the speed and the body's
+    // nod on its springs change smoothly; at a standstill it stays put.
+    const want = THREE.MathUtils.clamp((target - a.speed) / 0.5, -spec.brake, spec.accel);
+    a.acc += (want - a.acc) * Math.min(1, dt * (want < -spec.brake * 0.6 ? 14 : 5));
+    a.speed = Math.max(0, a.speed + a.acc * dt);
+    if (target <= 0.05 && a.speed < 0.15) a.speed = a.acc = 0;
     if (hit.dist < spec.gap * 0.5 && hit.id !== -2) a.speed = Math.min(a.speed, hit.speed * 0.5);
     // In the queue at a red light: waiting, but not stuck.
     a.red = red || (hit.id > 0 && hit.dist < 12 && byId.get(hit.id)?.red === true);
     // Creeping through a crowd still counts as waiting, so the creep continues.
     a.wait = a.red ? 0 : a.speed < 0.3 || (hit.id === -2 && a.speed < 1.5) ? a.wait + dt : 0;
 
-    if (a.pulling) {
-      const rate = 1.2 * dt;
-      a.bias += Math.max(-rate, Math.min(rate, a.targetBias - a.bias));
-    } else this.dodge(a, hit, dt);
+    if (a.pulling) this.sidle(a, 1.2, dt);
+    else this.dodge(a, hit, dt);
     a.d = Math.min(a.d + a.speed * dt, a.path.length);
     for (let i = a.held.length - 1; i >= 0; i--) {
       if (a.d > a.held[i].release) {
@@ -1251,8 +1262,23 @@ export class Traffic {
       if (check.dist === Infinity) a.targetBias = 0;
     }
     // Sideways at up to a quarter of the speed (a firm swerve at speed, a gentle one slowly).
-    const rate = THREE.MathUtils.clamp(a.speed * 0.3, 1.2, 2.5) * dt;
-    a.bias += Math.max(-rate, Math.min(rate, a.targetBias - a.bias));
+    this.sidle(a, THREE.MathUtils.clamp(a.speed * 0.3, 1.2, 2.5), dt);
+  }
+
+  /**
+   * Moves across towards targetBias as a car steering over does: easing into the swerve and out of
+   * it again, no quicker across than `most` (m/s). pose() turns the nose the way it is going.
+   */
+  private sidle(a: Agent, most: number, dt: number): void {
+    const gap = a.targetBias - a.bias;
+    const want = THREE.MathUtils.clamp(gap * 1.8, -most, most);
+    a.biasV += THREE.MathUtils.clamp(want - a.biasV, -SIDLE * dt, SIDLE * dt);
+    a.bias += a.biasV * dt;
+    // Got there (or just past): straight again.
+    if ((a.targetBias - a.bias) * gap <= 0 && Math.abs(a.biasV) < 0.6) {
+      a.bias = a.targetBias;
+      a.biasV = 0;
+    }
   }
 
   /** The nearest sideways offset (bias) at which the path is clear well past `hit`, or null. */
@@ -1359,11 +1385,13 @@ export class Traffic {
     const fl = Math.hypot(fx, fy);
     if (fl > 1e-3) { fx /= fl; fy /= fl; } else { fx = tmp2[2]; fy = tmp2[3]; }
     a.path.sample(a.d, tmp);
-    const heading = Math.atan2(fx, -fy);
+    // Moving across the lane, the nose points the way it is going (right of travel turns it right).
+    const heading = Math.atan2(fx, -fy) - Math.atan2(a.biasV, Math.max(a.speed, 1.5));
     if (dt > 0 && isCycle(a.type)) {
+      // A rider leans into the turn as far as balance needs (tan lean = v ω / g).
       let dh = heading - (a.heading - a.yaw);
       dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      const target = THREE.MathUtils.clamp(-(dh / dt) * a.speed * 0.05, -0.35, 0.35);
+      const target = THREE.MathUtils.clamp(-Math.atan(((dh / dt) * a.speed) / 9.81) * 0.9, -0.45, 0.45);
       a.lean += (target - a.lean) * Math.min(1, dt * 5);
     }
     // Spun round by a crash, then steered straight again.
@@ -1671,6 +1699,10 @@ export class Traffic {
     };
     for (const a of this.agents) {
       const mesh = this.meshes[a.type];
+      // Out of view and not close by (nor lighting the road in view after dark): not drawn (ISSUES F9).
+      // A margin round the view for the shadows they cast into it.
+      const ex = a.x - this.eye.x, ey = a.z + 1 - this.eye.y, ez = -a.y - this.eye.z, d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 > SEEN_NEAR * SEEN_NEAR && !(pools && d2 < 40 * 40) && !this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(a.x, a.z + 1, -a.y), a.spec.hl + SEEN_MARGIN))) continue;
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
       this.e.set(-pitch, a.heading, a.lean);
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);

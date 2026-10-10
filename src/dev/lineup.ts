@@ -3,8 +3,8 @@ import { ColourGrade } from '../grade';
 import { CHARACTERS } from '../people/characters';
 import { FigureBatch, RIDING, STANDING, pedalPose, walkPose, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
-import { loadBodies } from '../people/bodyMesh';
-import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
+import { loadAvatars, loadBodies } from '../people/bodyMesh';
+import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait } from '../people/mocap';
 
 // A row of people under the game's lights, for comparing changes to the figures
 // (dev/people.html). ?pose=stand|walk|run|sprint|jump|getup|sit|ride|pedal (sat on a chair, a
@@ -19,10 +19,18 @@ const IDS0 = (params.get('ids') ?? 'hero,auntie,officeMan,officeWoman,gymGuy,tou
 const IDS = params.has('n') ? Array.from({ length: Number(params.get('n')) }, (_, i) => IDS0[i % IDS0.length]) : IDS0;
 const MOCAP = params.get('mocap') !== '0';
 const GAITS: Record<string, Gait> = { phone: ON_PHONE, folded: ARMS_FOLDED, carry: CARRYING };
-const gait = GAITS[params.get('gait') ?? ''] ?? WALKING;
+/** ?set=ual: the Quaternius clips the figures moved by before the CMU ones, to compare. */
+const UAL: Gait = { idle: 'Idle_Loop', walk: 'Walk_Loop', faster: ['Jog_Fwd_Loop', 'Sprint_Loop'], calm: 0.5 };
+const gait = GAITS[params.get('gait') ?? ''] ?? (params.get('set') === 'ual' ? UAL : WALKING);
+/** ?walk=a,b&idle=c,d: each figure in turn walks and stands by its own clips. */
+const WALKS = params.get('walk')?.split(','), IDLES = params.get('idle')?.split(',');
+const gaitOf = (i: number): Gait => {
+  const base = SETS ? (SETS[i % SETS.length] === 'ual' ? UAL : WALKING) : gait;
+  return WALKS || IDLES ? ownStyle(base, WALKS?.[i % WALKS.length] ?? base.walk, IDLES?.[i % IDLES.length]) : base;
+};
 const mode = params.get('pose') ?? 'stand';
 const view = params.get('view') ?? 'front';
-const frozen = params.has('t') ? Number(params.get('t')) : null;
+let frozen = params.has('t') ? Number(params.get('t')) : null;
 const GAP = 0.95;
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: true, preserveDrawingBuffer: true });
@@ -54,6 +62,8 @@ scene.add(ground);
 
 // The continuous bodies (people/bodyMesh.ts) before the figures are made; ?body=0 for the old parts.
 if (params.get('body') !== '0') await loadBodies().catch((e) => console.warn(e));
+/** ?avatars=0: the painted bodies only, to compare. */
+if (params.get('avatars') !== '0') await loadAvatars().catch((e) => console.warn(e));
 const figures = new FigureBatch(IDS.length + 4);
 scene.add(figures.group);
 
@@ -62,7 +72,9 @@ const poses: Pose[] = looks.map(() => ({ ...STANDING }));
 const width = (looks.length - 1) * GAP;
 if (MOCAP) loadMocap();
 const SPEED: Record<string, number> = { stand: 0, walk: 1.3, run: 4.2, sprint: 7.5 };
-const speed = Number(params.get('speed') ?? SPEED[mode] ?? 0);
+const speed0 = Number(params.get('speed') ?? SPEED[mode] ?? 0);
+/** ?speeds=1.4,4.2,7.5 and ?sets=ual,cmu: each figure in turn at its own speed, by the old clips or the new. */
+const SPEEDS = params.get('speeds')?.split(',').map(Number), SETS = params.get('sets')?.split(',');
 
 const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 200);
 // Far enough back that the row fills the width.
@@ -101,6 +113,10 @@ window.addEventListener('resize', resize);
 const feet = new THREE.Matrix4();
 const clock = new THREE.Timer();
 function frame(): void {
+  draw();
+  requestAnimationFrame(frame);
+}
+function draw(): void {
   clock.update();
   const t = frozen ?? clock.getElapsed();
   figures.begin(camera.position, t);
@@ -110,19 +126,20 @@ function frame(): void {
     // Walkers turned three-quarters to the camera, each a little out of step with the last.
     const rot = params.has('turn') ? Number(params.get('turn')) : mode === 'stand' || mode === 'getup' ? 0 : -1.0;
     const T = t + i * 0.37;
+    const speed = SPEEDS ? SPEEDS[i % SPEEDS.length] : speed0;
     if (speed > 0) walkPose(p, T * (3 + speed * 2.2), Math.min(1, speed / 1.2), THREE.MathUtils.clamp((speed - 1.8) / 2, 0, 1));
     else Object.assign(p, STANDING);
     p.mocap ??= newMocapPose();
-    p.arms = gait === WALKING ? undefined : 'clip';
-    p.phoneAtEar = gait === ON_PHONE;
+    p.arms = gait.kind ? 'clip' : undefined;
+    p.phoneAtEar = gait.kind === 'phone';
     let posed = false;
     if (mode === 'jump') posed = !!mocapClip('Jump_Loop')?.sample(T, p.mocap);
     else if (mode === 'getup') {
       const lay = mocapClip('LayToIdle');
       posed = !!lay?.sample((T % (lay.duration + 1.5)) - 0.5, p.mocap);
     } else {
-      p.phase = stepPhase(0, speed, T, gait);
-      posed = gaitPose(p.mocap, speed, p.phase, T + i * 0.83, gait);
+      p.phase = stepPhase(0, speed, T, gaitOf(i));
+      posed = gaitPose(p.mocap, speed, p.phase, T + i * 0.83, gaitOf(i));
     }
     if (!MOCAP || !posed) p.mocap = undefined;
     // Sat as in a shop (interiors.ts), on a scooter, or pedalling a bike: the hips at seat height.
@@ -139,9 +156,13 @@ function frame(): void {
   });
   figures.end();
   grade.render(renderer, scene, camera);
-  requestAnimationFrame(frame);
 }
 frame();
+/** For scripts/clip-gif.mjs: holds the figures at `t` seconds in and draws them now. */
+function at(t: number): void {
+  frozen = t;
+  draw();
+}
 /**
  * For the console: the time (ms a frame) to pose and add `n` walking figures, by the made-up swing
  * and by the clips, over `frames` frames (?n= at least `n`).
@@ -167,4 +188,4 @@ function bench(n = looks.length, frames = 120): Record<string, number> {
   }
   return out;
 }
-(window as unknown as { __lineup: unknown }).__lineup = { figures, renderer, scene, camera, bench };
+(window as unknown as { __lineup: unknown }).__lineup = { figures, renderer, scene, camera, bench, at };

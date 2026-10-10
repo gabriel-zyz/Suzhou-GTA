@@ -29,7 +29,7 @@ import { buildLandmarks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
 import { loadMocap } from './people/mocap';
-import { loadBodies } from './people/bodyMesh';
+import { loadAvatars, loadBodies } from './people/bodyMesh';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
@@ -40,6 +40,8 @@ import { LeafLitter } from './world/leafLitter';
 import { addCorridors } from './world/corridors';
 import { Input } from './player/input';
 import { Player } from './player/player';
+import { FrameProfile } from './dev/frameProfile';
+import { Resolution } from './resolution';
 import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { Shops } from './world/shops';
@@ -142,9 +144,12 @@ async function main(): Promise<void> {
   const clips = loadMocap().catch((e) => console.warn('mocap: clips not loaded, moving by the swing', e));
   // The people's bodies (people/bodyMesh.ts); without them they're drawn from the old parts.
   const shapes = loadBodies().catch((e) => console.warn('body: bodies not loaded, drawing the parts', e));
+  // The Rocketbox avatars people are drawn as (people/avatars.ts); without them, the painted bodies.
+  const dressed = loadAvatars().catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
   const world = await loadWorld(REGION, (t) => hud.setLoading(t));
   await clips;
   await shapes;
+  await dressed;
   hud.setLoading('正在生成街区…');
   await nextFrame();
 
@@ -152,7 +157,9 @@ async function main(): Promise<void> {
   // With the colour grade on, the scene is antialiased in its off-screen buffer (grade.ts), not on screen.
   const gradeParam = params.get('grade');
   const renderer = new THREE.WebGLRenderer({ antialias: gradeParam === '0', powerPreference: 'high-performance', stencil: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // Drawing pixels per CSS pixel: as Resolution (resolution.ts) sets it, from 1 to start with.
+  const resParam = params.has('res') ? Number(params.get('res')) : params.has('check') ? 1 : undefined;
+  renderer.setPixelRatio(resParam ?? Math.min(window.devicePixelRatio, 1));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -371,7 +378,6 @@ async function main(): Promise<void> {
   cull.add(buildingDetails, 220);
   // Trees in full near the camera, as stand-ins further out.
   cull.add(props.near, TREE_DETAIL_DISTANCE);
-  cull.add(props.far, 1100, TREE_DETAIL_DISTANCE);
   cull.add(props.small, 260);
   cull.add(fringes, 160);
   cull.add(litter.group, 260);
@@ -427,9 +433,13 @@ async function main(): Promise<void> {
   // Far enough for the skyline beyond the old town (the Industrial Park towers are 5-9 km out).
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 16000);
   // Mirror image for the canals, without the busy small things and the street surface (unseen from below anyway).
+  // The street furniture, shop signs, poles and wires barely show in it either, broken up by the
+  // ripples, and each is a draw call more (ISSUES F9).
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
     ground, markings, fleet.group, traffic.group, figures.group, signals.group, fences.group, canals.getObjectByName('water-mask')!,
     buildingDetails, props.small, interiors.near, interiors.far,
+    signs.group, amenities.group, poles.poles, poles.cables, sites.group, ...(wires ? [wires] : []),
+    ...['busStops', 'landmarkGateSigns', 'barricades'].map((n) => scene.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o),
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
@@ -446,8 +456,24 @@ async function main(): Promise<void> {
     },
   });
   scene.add(player.object);
+  // Built once and never moved (ISSUES F9): some 6,600 objects whose matrices three.js would
+  // otherwise work out again every frame. Worked out now, and left; what's streamed in and out
+  // (signs, shop rooms) and what moves or gets knocked about isn't in the list.
+  const STATIC = new Set(['trees', 'trees-far', 'building-details', 'buildings', 'small-props', 'wires', 'poles', 'poleCables', 'garden-rocks', 'hedge-fringes', 'amenities', 'landmarks', 'landmarkGateSigns', 'busStops', 'ground', 'skyline', 'gardenWalls', 'sites', 'markings', 'streetMarks', 'shop-plugs']);
+  for (const o of scene.children) {
+    if (!STATIC.has(o.name)) continue;
+    o.updateMatrixWorld(true);
+    o.traverse((c) => { c.matrixAutoUpdate = false; });
+    o.matrixWorldAutoUpdate = false;
+    // three.js still walks every one of them on each update; nothing in there moves, so it needn't.
+    o.updateMatrixWorld = () => {};
+  }
+  // And the scene is brought up to date once a frame (in the loop), not again for each view drawn
+  // (the water's reflection, the main view).
+  scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? null;
+  view.ground = (x, y, ref) => terrain.heightAt(x, y, ref);
   const minimap = new Minimap(world, hud.minimapCanvas);
 
   // ---------- tour / teleport ----------
@@ -587,7 +613,7 @@ async function main(): Promise<void> {
     if (driver) {
       // Bring the vehicle along.
       Object.assign(driver.vehicle, spot);
-      driver.speed = 0;
+      driver.speed = driver.slip = 0;
       fleet.sync(driver.vehicle);
     } else {
       player.teleport(spot.x, spot.y);
@@ -597,6 +623,7 @@ async function main(): Promise<void> {
     crowd.reset();
     animals.reset();
     boats.reset();
+    view.cut();
     hud.flash(`传送到 ${name}`);
     return true;
   };
@@ -615,16 +642,34 @@ async function main(): Promise<void> {
     fleet.spawn(VehicleType.Ebike, bike.x, bike.y, h, 2);
   }
 
-  window.addEventListener('resize', () => {
+  const fit = () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
     grade?.setSize(drawSize.x, drawSize.y);
-  });
+  };
+  window.addEventListener('resize', fit);
+  // Fewer pixels when frames run long, more when there's room. The scene and its reflection are
+  // drawn into part of their buffers (grade.ts setScale), which only ever grow: resizing them took
+  // a 40 ms frame each time (ISSUES F8).
+  let buffer = renderer.getPixelRatio();
+  const resolution = new Resolution((scale) => {
+    if (!grade || scale > buffer + 1e-3) {
+      if (Math.abs(renderer.getPixelRatio() - scale) >= 1e-3) {
+        renderer.setPixelRatio(scale);
+        fit();
+      }
+      buffer = scale;
+    }
+    grade?.setScale(scale / buffer);
+    reflection?.setScale(scale / buffer);
+  }, resParam);
 
+  /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
+  const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
+    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
     pavements, fronts, signs,
     get driver() { return driver; },
     get riding() { return riding; },
@@ -650,12 +695,19 @@ async function main(): Promise<void> {
   let waterTimer = 0, waterInView = true;
   const viewDir = new THREE.Vector3();
 
+  // ?prof: how long each part of a frame takes (ms a frame, averaged since the last read of
+  // window.__prof.read()), and the graphics card's time for the drawing where it can tell (ISSUES F9).
+  const prof = params.has('prof') ? new FrameProfile(renderer) : null;
+  (window as unknown as { __prof: unknown }).__prof = prof;
   renderer.setAnimationLoop(() => {
+    prof?.start();
     // performance.now() rather than the rAF timestamp: a frame queued while
     // the page was hidden can carry a stale timestamp, giving a negative delta
     // that would run the simulation backwards.
     timer.update();
-    const dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 0.05);
+    const raw = timer.getDelta();
+    resolution.tick(raw);
+    const dt = THREE.MathUtils.clamp(raw, 0, 0.05);
 
     if (input.consume('KeyT') && tour.length) {
       if (riding) alight();
@@ -714,6 +766,10 @@ async function main(): Promise<void> {
       hud.setPrompt(Math.abs(driver.speed) < 1 ? '按 F 下车' : '');
     } else {
       player.update(dt, input, view.yaw);
+      view.onFoot(player.heading, player.speed, player.bob, player.sprint);
+      // A hard landing jolts the view.
+      if (player.landed > 9) view.shake(Math.min(0.5, (player.landed - 9) * 0.05));
+      player.landed = 0;
       view.update(dt, player.position);
       heading = player.heading;
       hud.setSpeed(null);
@@ -731,7 +787,7 @@ async function main(): Promise<void> {
       if (inTown(x, y)) Object.assign(lastInside, { x, y });
       else if (driver) {
         Object.assign(driver.vehicle, lastInside);
-        driver.speed = 0;
+        driver.speed = driver.slip = 0;
         fleet.sync(driver.vehicle);
         player.position.set(lastInside.x, player.position.y, -lastInside.y);
       } else player.teleport(lastInside.x, lastInside.y, player.heading);
@@ -743,6 +799,7 @@ async function main(): Promise<void> {
     sky.position.copy(camera.position);
 
     const mapX = p.x, mapY = -p.z;
+    prof?.lap('player, camera');
     locationTimer -= dt;
     if (locationTimer <= 0) {
       locationTimer = 0.25;
@@ -756,19 +813,25 @@ async function main(): Promise<void> {
       const shop = driver || riding ? null : interiors.shopAt(mapX, mapY);
       hud.setLocation(street >= 0 ? world.names[street] : '', shop?.name ?? landmark);
     }
+    prof?.lap('place name');
     minimap.draw(mapX, mapY, view.yaw, heading);
+    prof?.lap('minimap');
 
+    prof?.lap('signals');
     signals.update(dt);
     figures.begin(camera.position, timer.getElapsed());
     const who = ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
     traffic.update(dt, camera, who);
+    prof?.lap('traffic');
     const knocked = crowd.update(dt, camera, who);
+    prof?.lap('crowd');
     animals.update(dt, camera, who);
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
+    prof?.lap('animals, boats, fleet');
     // Anyone sat in a parked car that's been taken or shoved gets out and runs.
     for (const v of fleet.evicted.splice(0)) {
       const lx = Math.cos(v.heading), ly = Math.sin(v.heading), s = carLayout(v.model).seat.x > 0 ? 1 : -1;
@@ -800,19 +863,29 @@ async function main(): Promise<void> {
     }
     headlights.end();
     fences.update(dt, mapX, mapY);
+    prof?.lap('leaves, exhaust, fences');
     interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });
+    prof?.lap('interiors');
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
     if (player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);
       figures.add(player.object.matrixWorld, player.look, player.pose, driver ? undefined : terrain.heightAt(player.position.x, -player.position.z, player.position.y));
     }
     figures.end();
+    prof?.lap('figures');
     // Bowling people over costs a little speed.
-    if (knocked && driver) driver.speed *= 0.85;
+    if (knocked && driver) {
+      driver.speed *= 0.85;
+      view.shake(0.15 * knocked);
+    }
 
     camera.updateMatrixWorld();
     cull.update(dt, camera);
+    prof?.lap('cull');
+    props.updateFar(camera);
+    prof?.lap('far trees');
     signs.update(dt, camera);
+    prof?.lap('signs');
     billboards?.update(timer.getElapsed());
     // Only when some water is in view: most street views have none.
     waterTimer -= dt;
@@ -830,10 +903,16 @@ async function main(): Promise<void> {
         if (waterInView) break;
       }
     }
-    reflection?.render(renderer, scene, camera, waterInView);
-    if (grade) grade.render(renderer, scene, camera);
+    // Everything moved this frame (and whatever was streamed in) in place, once, for both views.
+    scene.updateMatrixWorld();
+    prof?.gpuBegin();
+    if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
+    prof?.lap('reflection');
+    if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);
-    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
+    prof?.gpuEnd();
+    prof?.lap('render');
+    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
     input.endFrame();
   });
 }
