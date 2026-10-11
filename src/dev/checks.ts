@@ -847,6 +847,259 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await list('ride-over-balls', sim.rideOverBall);
   }
 
+  // ---------- 第 5 阶段：碰撞和动量（ISSUES V13 V14 P25 P26） ----------
+
+  // Crashes driven by hand, frame by frame, at the same streets as above: into big trees and lone
+  // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars. Each check
+  // counts the runs that went wrong.
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover'];
+  if (!only || physIds.some((id) => only.includes(id))) {
+    const random = Math.random;
+    Math.random = seeded(3);
+    const fleet = g.fleet, posts = g.posts, player = g.player, ragdolls = g.ragdolls;
+    const DT = 1 / 60;
+    try {
+      /** Moves the physics on n frames (no traffic or crowd about), calling fn after each. */
+      const step = (n: number, fn?: (i: number) => boolean | void) => {
+        for (let i = 0; i < n; i++) {
+          g.driver?.update(DT, null);
+          for (const d of [...g.loose]) d.update(DT, null);
+          fleet.update(DT, walls);
+          ragdolls.update(DT, g.ragWorld, g.ragNear);
+          if (!g.driver) player.update(DT, g.input, g.view.yaw);
+          const p = player.position;
+          posts.update(DT, p.x, -p.z);
+          if (fn?.(i)) return;
+        }
+      };
+      /** Back as before: out of the car, everything stood up and tidied away. */
+      const tidy = () => {
+        if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(); }
+        for (const d of [...g.loose]) d.release();
+        g.loose.length = 0;
+        player.recover();
+        ragdolls.clear();
+        posts.standUp();
+        for (const v of fleet.standalone) v.transient = true;
+        fleet.prune(1e7, 1e7, 0);
+      };
+      /** A straight, clear run of `dist` m on the level up to map point t (nothing in the way but t itself). */
+      const runUp = (t: { x: number; y: number }, dist: number, it = -1, target?: unknown) => {
+        for (let a = 0; a < 24; a++) {
+          const ang = (a / 24) * Math.PI * 2, ux = Math.cos(ang), uy = Math.sin(ang);
+          const sx = t.x - ux * dist, sy = t.y - uy * dist, z = terrain.heightAt(sx, sy);
+          if (Math.abs(z - terrain.heightAt(t.x, t.y)) > 0.25 || terrain.isOpenWater(sx, sy, z)) continue;
+          let ok = true;
+          // Walls a car's width either side, all the way to it.
+          // (Low ones too: a planter's knee-high wall stops a car as surely as a house's.)
+          // (Every 30 cm across: a concrete utility pole is only 36 cm.)
+          for (let off = -1.2; off <= 1.21; off += 0.3) {
+            for (const hh of [0.05, 0.4]) if (walls.raycast(sx - uy * off, sy + ux * off, z + hh, t.x - ux * 0.6 - uy * off, t.y - uy * 0.6 + ux * off, z + hh, true) < 0.999) ok = false;
+          }
+          for (let s = 0; ok && s < dist - 1; s += 0.8) {
+            const x = sx + ux * s, y = sy + uy * s;
+            const post = posts.nearest(x, y, 1.5, ['trunk', 'lamp', 'fixture', 'sapling']);
+            if (post && post.it !== it) ok = false;
+            const v = fleet.nearest(x, y, 2.2, z);
+            if (v && v !== target) ok = false;
+          }
+          if (ok) return { sx, sy, ang, z, ux, uy };
+        }
+        return null;
+      };
+      /** Clear runs of `len` m on the level near the streets checked, nothing at their end (for jumping out). */
+      const openRuns = (len: number, n: number) => {
+        const out: { sx: number; sy: number; ang: number; z: number; ux: number; uy: number }[] = [];
+        for (const [, x0, y0] of SPOTS) {
+          for (let k = 0; k < 16 && out.length < n; k++) {
+            const r = 5 + k * 4, a0 = k * 2.4;
+            const sx = x0 + Math.cos(a0) * r, sy = y0 + Math.sin(a0) * r;
+            const run = runUp({ x: sx + Math.cos(a0 + 1.3) * len, y: sy + Math.sin(a0 + 1.3) * len }, len);
+            if (run) { out.push(run); break; }
+          }
+        }
+        return out;
+      };
+      /** At the wheel of a new car at the start of a run, going `speed` along it. */
+      const drive = (run: { sx: number; sy: number; ang: number; z: number }, speed: number) => {
+        const h = Math.atan2(Math.cos(run.ang), -Math.sin(run.ang));
+        player.teleport(run.sx, run.sy);
+        const v = fleet.spawn(VehicleType.Car, run.sx, run.sy, h, 3, run.z, undefined, 0);
+        v.transient = true;
+        g.enter(v);
+        g.driver.speed = speed;
+        return v;
+      };
+      /** Posts of the kinds asked, standing alone (nothing else within 2.5 m), round the streets checked. */
+      const lone = (kinds: ('trunk' | 'lamp' | 'fixture' | 'sapling')[], n: number) => {
+        const found = new Map<number, { it: number; x: number; y: number; r: number }>();
+        for (const [, x0, y0] of SPOTS) {
+          for (let r = 10; r < 320 && found.size < n * 3; r += 12) {
+            for (let a = 0; a < 10; a++) {
+              const t = posts.nearest(x0 + Math.cos(a * 0.628) * r, y0 + Math.sin(a * 0.628) * r, 12, kinds);
+              if (!t || found.has(t.it)) continue;
+              if (!posts.others(t.x, t.y, 2.5, t.it)) found.set(t.it, t);
+            }
+          }
+        }
+        return [...found.values()];
+      };
+      tidy();
+
+      // V14：汽车 13 m/s 撞大树：撞上停住，不穿过去。
+      const trunks: [number, number][] = [];
+      let trunkRuns = 0;
+      for (const t of lone(['trunk'], 12)) {
+        if (trunkRuns >= 12) break;
+        const run = runUp(t, 16, t.it);
+        if (!run) continue;
+        trunkRuns++;
+        const v = drive(run, 13);
+        let through = false;
+        step(150, () => { if (fleet.distanceToBody(v, t.x, t.y) < 0.02) through = true; return through; });
+        if (through) trunks.push([t.x, t.y]);
+        tidy();
+      }
+      await check('crash-trunks', () => ({ value: trunks.length, detail: [`${trunkRuns} 次撞大树`, ...(trunks.length ? [`穿过去：${places(trunks)}`] : [])] }));
+
+      // V14：汽车 13 m/s 撞路灯：灯杆撞断倒下，车只损失断它的那一点速度（剩一半以上）。
+      const lamps: [number, number][] = [];
+      let lampRuns = 0, kept = 0;
+      for (const t of lone(['lamp'], 12)) {
+        if (lampRuns >= 12) break;
+        const run = runUp(t, 16, t.it);
+        if (!run) continue;
+        lampRuns++;
+        drive(run, 13);
+        let before = 0, after = -1;
+        step(150, (i) => {
+          if (posts.standing(t.it)) before = Math.abs(g.driver.speed);
+          else if (after < 0 && i > 0) after = Math.abs(g.driver.speed);
+          return after >= 0;
+        });
+        if (after < 0 || after < before * 0.5) lamps.push([t.x, t.y]);
+        else kept += after / before;
+        tidy();
+      }
+      await check('crash-lamps', () => ({ value: lamps.length, detail: [`${lampRuns} 次撞路灯，撞断后车速平均剩 ${Math.round((kept / Math.max(1, lampRuns - lamps.length)) * 100)}%`, ...(lamps.length ? [`没撞断或车停住：${places(lamps)}`] : [])] }));
+
+      // P25：路人被 9 m/s 撞倒：软下来、落地、12 秒内爬起来，不落水、不卡在墙里、不陷进地面。
+      const stuck: [number, number][] = [], reasons: string[] = [];
+      let knocked = 0;
+      const crowd = g.crowd;
+      for (const [, x0, y0] of SPOTS) {
+        for (let k = 0; k < 2; k++) {
+          const a = k * Math.PI;
+          // A place to stand off the carriageway near the street (crowd.free), facing round the compass.
+          let spot: { x: number; y: number; heading: number } | null = null;
+          for (let r = 2; r < 40 && !spot; r += 1.5) {
+            const x = x0 + Math.cos(r * 1.7 + k) * r, y = y0 + Math.sin(r * 1.7 + k) * r;
+            if (crowd.free(x, y)) spot = { x, y, heading: r * 0.9 };
+          }
+          if (!spot) continue;
+          const near = crowd.nearestLeg(spot.x, spot.y);
+          if (!near) continue;
+          const p = crowd.add(spot.x, spot.y, near.leg, near.t, near.offset, randomLook(Math.random, 'walk'));
+          knocked++;
+          crowd.knockDown(p, Math.cos(a + spot.heading) * 9, Math.sin(a + spot.heading) * 9, 0.55, 1.5);
+          const rag = p.rag;
+          step(720, () => rag.phase === 'done');
+          const fx = rag.feet.x, fy = -rag.feet.z, ground = terrain.heightAt(fx, fy, rag.feet.y);
+          const pos = { x: fx, y: fy };
+          walls.resolveCircle(pos, 0.2, ground);
+          const why = rag.phase !== 'done' ? '没起来' : terrain.isOpenWater(fx, fy, ground) ? '落水' : Math.hypot(pos.x - fx, pos.y - fy) > 0.1 ? '卡墙' : Math.abs(rag.feet.y - ground) > 0.4 ? `高差 ${(rag.feet.y - ground).toFixed(2)}` : '';
+          if (why) { stuck.push([fx, fy]); reasons.push(why); }
+          crowd.peds.splice(crowd.peds.indexOf(p), 1);
+          tidy();
+        }
+      }
+      await check('ragdolls-up', () => ({ value: stuck.length, detail: [`${knocked} 人被撞倒`, ...(stuck.length ? [`没爬起来、落水、卡墙或陷地：${places(stuck)}（${reasons.join('、')}）`] : [])] }));
+
+      // P26：14 m/s 跳车：主角倒地后爬起来，车没人开继续往前溜。
+      const bails: [number, number][] = [];
+      let bailRuns = 0;
+      for (const run of openRuns(40, 8)) {
+        if (bailRuns >= 6) break;
+        bailRuns++;
+        const v = drive(run, 14);
+        step(20);
+        const x0 = v.x, y0 = v.y;
+        g.exit();
+        const limp = !!player.rag;
+        step(90);
+        const rolled = Math.hypot(v.x - x0, v.y - y0);
+        step(720, () => !player.rag);
+        if (!limp || rolled < 8 || player.rag) bails.push([run.sx, run.sy]);
+        tidy();
+      }
+      await check('bail-out', () => ({ value: bails.length, detail: [`${bailRuns} 次跳车`, ...(bails.length ? [`没摔倒、车没溜或没爬起来：${places(bails)}`] : [])] }));
+
+      // V13：汽车 10 m/s 撞停着的车：撞后一帧两车的动量和撞前差不到两成。
+      const pushes: [number, number][] = [];
+      let pushRuns = 0, worst = 0;
+      const parked: { x: number; y: number }[] = [];
+      for (const [, x0, y0] of SPOTS) fleet.near(x0, y0, 120, (v: { type: number; x: number; y: number }) => { if (v.type === VehicleType.Car && parked.length < 80) parked.push(v); });
+      for (const target of parked) {
+        if (pushRuns >= 8) break;
+        const run = runUp(target, 14, -1, target);
+        if (!run) continue;
+        pushRuns++;
+        const car = drive(run, 10);
+        let p0x = 0, p0y = 0, done = false;
+        step(150, () => {
+          const s = fleet.shoved.get(target);
+          if (!s) { p0x = g.driver.vx; p0y = g.driver.vy; return false; }
+          const err = Math.hypot(g.driver.vx + s.vx - p0x, g.driver.vy + s.vy - p0y) / (Math.hypot(p0x, p0y) || 1);
+          worst = Math.max(worst, err);
+          if (err > 0.2) pushes.push([target.x, target.y]);
+          done = true;
+          return true;
+        });
+        if (!done) pushes.push([target.x, target.y]);
+        void car;
+        tidy();
+      }
+      await check('crash-momentum', () => ({ value: pushes.length, detail: [`${pushRuns} 次撞停着的车，动量差最多 ${Math.round(worst * 100)}%`, ...(pushes.length ? [`没撞上或动量差两成以上：${places(pushes)}`] : [])] }));
+
+      // V15：横着滑向路缘：12 m/s 绊到路缘翻车，4 m/s 不翻。
+      const rolls: [number, number][] = [];
+      let rollRuns = 0;
+      const lampsData = world.lamps ?? [];
+      for (let i = 0; i + 2 < lampsData.length && rollRuns < 12; i += 3 * 7) {
+        const [x, y, a] = [lampsData[i], lampsData[i + 1], lampsData[i + 2]];
+        // Open road beside a lamp's kerb, level, nothing about.
+        const nx = Math.cos(a), ny = Math.sin(a), cx = x + nx * 3.2, cy = y + ny * 3.2;
+        const zc = terrain.heightAt(cx, cy), zl = terrain.heightAt(x, y);
+        if (zl - zc < 0.14 || zl - zc > 0.3 || terrain.isOpenWater(cx, cy, zc)) continue;
+        let ok = true;
+        for (let k = -7; k <= 7 && ok; k++) {
+          const qx = cx - ny * k, qy = cy + nx * k;
+          if (Math.abs(terrain.heightAt(qx, qy) - zc) > 0.05 || fleet.nearest(qx, qy, 3, zc) || posts.nearest(qx, qy, 2.6, ['trunk', 'lamp', 'fixture', 'sapling'])) ok = false;
+          const wp = { x: qx, y: qy };
+          walls.resolveCircle(wp, 1.5, zc, true);
+          if (Math.hypot(wp.x - qx, wp.y - qy) > 0.01) ok = false;
+        }
+        if (!ok) continue;
+        const fast = rollRuns % 2 === 0;
+        rollRuns++;
+        const h = Math.atan2(-ny, -nx);
+        player.teleport(cx, cy);
+        const v = fleet.spawn(VehicleType.Car, cx, cy, h, 3, zc, undefined, 0);
+        v.transient = true;
+        g.enter(v);
+        g.driver.speed = 3;
+        g.driver.slip = fast ? -12 : -4;
+        let tipped = false;
+        step(300, () => { if (g.driver.rolling) tipped = true; return false; });
+        if (fast ? !tipped : tipped) rolls.push([cx, cy]);
+        tidy();
+      }
+      await check('rollover', () => ({ value: rolls.length, detail: [`${rollRuns} 次横滑撞路缘（一半 12 m/s、一半 4 m/s）`, ...(rolls.length ? [`快的没翻或慢的翻了：${places(rolls)}`] : [])] }));
+    } finally {
+      Math.random = random;
+    }
+  }
+
   // ---------- 第 8 阶段：性能 ----------
 
   // F4 F7：出生点单帧耗时（渲染 30 帧取平均，读回一个像素让显卡做完）。只记录。

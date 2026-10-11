@@ -488,13 +488,68 @@ const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
 const plane = (x: number, y: number) => new THREE.PlaneGeometry(x, y);
 const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, h, seg);
 
+/**
+ * What a car can knock down along the street (ISSUES V14): bins, hydrants, sign posts, the small
+ * lamps and banners. They aren't walls but posts (world/posts.ts), which snap off when hit hard.
+ */
+const BREAKABLE = new Set<number>([Amenity.Bins, Amenity.WoodBin, Amenity.Hydrant, Amenity.NameSign, Amenity.Brown, Amenity.Round, Amenity.SlimLamp, Amenity.GardenLamp]);
+/** How hard a hit (impulse, a car's mass × m/s) snaps each off: a hydrant is cast iron bolted down, a bin just goes over. */
+const STRENGTH: Partial<Record<number, number>> = {
+  [Amenity.Bins]: 0.15, [Amenity.WoodBin]: 0.2, [Amenity.Hydrant]: 2.2, [Amenity.NameSign]: 1.1, [Amenity.Brown]: 1.3, [Amenity.Round]: 1.0,
+  [Amenity.SlimLamp]: 1.6, [Amenity.GardenLamp]: 0.9,
+};
+/** How far each reaches out from its foot (m): the plate of a sign is wider than its post. */
+const REACH: Partial<Record<number, number>> = {
+  [Amenity.Bins]: 0.72, [Amenity.WoodBin]: 0.45, [Amenity.Hydrant]: 0.3, [Amenity.NameSign]: 0.66, [Amenity.Brown]: 0.7, [Amenity.Round]: 0.36,
+  [Amenity.SlimLamp]: 0.2, [Amenity.GardenLamp]: 0.36,
+};
+
+/** A fixture that can be knocked down: where it stands, which way it faces, its round footprint, height and strength. */
+export interface Breakable {
+  /** Its start in world.amenities. */
+  start: number;
+  x: number;
+  y: number;
+  z: number;
+  face: number;
+  /** Circles in the map: [x, y, r] each. */
+  circles: number[];
+  top: number;
+  strength: number;
+  /** Its bounding radius about (x, y), for hiding it where it stood. */
+  reach: number;
+}
+
+/** Fixtures hidden at once where they stood (knocked down): the rest stand up again. */
+export const MAX_HIDDEN = 16;
+
+export interface Amenities {
+  group: THREE.Group;
+  /** The solid sides of the fixtures that can't be knocked down ([x0, y0, x1, y1, top] each), for walls.addSolid. */
+  colliders: number[];
+  breakables: Breakable[];
+  /** A fixture built on its own about its foot (local frame: the scene's, turned to face it), to fall over. */
+  debris(b: Breakable): THREE.Group;
+  /** Hides whatever stands within `r` of map point (x, y) below height `top`, in slot k (0..MAX_HIDDEN-1); r = 0 shows it again. */
+  hide(k: number, x: number, y: number, r: number, top: number): void;
+}
+
 /** The fixtures, merged in tiles; `colliders` gives their solid sides ([x0, y0, x1, y1, top] each) for walls.addSolid. */
-export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: number): { group: THREE.Group; colliders: number[] } {
+export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: number): Amenities {
   const group = new THREE.Group();
   group.name = 'amenities';
   const data = world.amenities ?? [];
   const colliders: number[] = [];
-  if (!data.length) return { group, colliders };
+  const breakables: Breakable[] = [];
+  const hidden = { value: Array.from({ length: MAX_HIDDEN }, () => new THREE.Vector4()) };
+  const hiddenN = { value: 0 };
+  const hide = (k: number, x: number, y: number, r: number, top: number) => {
+    hidden.value[k].set(x, -y, r, top);
+    let n = 0;
+    hidden.value.forEach((h, i) => { if (h.z > 0) n = i + 1; });
+    hiddenN.value = n;
+  };
+  if (!data.length) return { group, colliders, breakables, debris: () => new THREE.Group(), hide };
   const tiles = new Map<string, Merger>();
   const base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4(), r = new THREE.Matrix4();
   const up = new THREE.Vector3(0, 1, 0);
@@ -508,10 +563,26 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   };
   const add = (g: THREE.BufferGeometry, mat: THREE.Matrix4, color: THREE.Color, cell: Cell = 'white') => merger.add(g, mat, color, cell);
   let fx = 0, fy = 0, ox = 0, oy = 0;
+  /** The fixture being built if it can be knocked down (its footprint goes there as circles), or null; `local`: built on its own (debris). */
+  let breakable: Breakable | null = null, local = false;
   /** A solid local rectangle x0..x1 × z0..z1 for the colliders: all four sides, or just those named. */
   const solid = (x0: number, x1: number, z0: number, z1: number, top: number, sides = 'nesw') => {
     const lx = -fy, ly = fx;
     const P = (a: number, b: number) => [ox + lx * a + fx * b, oy + ly * a + fy * b];
+    if (local) return;
+    if (breakable) {
+      // A row of circles down its long side.
+      const w = x1 - x0, d = z1 - z0, long = Math.max(w, d), short = Math.min(w, d), n = Math.max(1, Math.round(long / Math.max(short, 0.3)));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        const [cx, cy] = w >= d ? P(x0 + w * t, (z0 + z1) / 2) : P((x0 + x1) / 2, z0 + d * t);
+        const r = Math.max(short / 2, Math.min(long / (2 * n), 0.35)) * 1.05;
+        breakable.circles.push(cx, cy, r);
+        breakable.reach = Math.max(breakable.reach, Math.hypot(cx - ox, cy - oy) + r + 0.1);
+      }
+      breakable.top = Math.max(breakable.top, top);
+      return;
+    }
     const [a, b, c, d] = [P(x0, z1), P(x1, z1), P(x1, z0), P(x0, z0)];
     if (sides.includes('n')) colliders.push(...a, ...b, top);
     if (sides.includes('e')) colliders.push(...b, ...c, top);
@@ -523,7 +594,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   // The light boxes' road names, each once.
   const heads: string[] = [];
   for (let i = 0; i + S - 1 < data.length; i += S) if (data[i + 3] === Amenity.NameBox && !heads.includes(world.names[data[i + 4]])) heads.push(world.names[data[i + 4]]);
-  const lit = new Merger(), gold = new Merger(), glow = new Merger();
+  let lit = new Merger(), gold = new Merger(), glow = new Merger();
   const litFaces = data.some((_, i) => i % S === 3 && (data[i] === Amenity.NameBox || data[i] === Amenity.PosterBox)) ? litAtlas(world, heads, anisotropy) : null;
   // The street signs' faces (G14), each text once.
   const kitUsed = new Map<number, number>();
@@ -533,7 +604,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   }
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
   const kitFaces = hasKit ? kitAtlas(world.kitTexts ?? [], kitUsed, anisotropy) : null;
-  const kit = new Merger();
+  let kit = new Merger();
   /** Street furniture (ISSUES G14; art-style.html「街道设施」): local +z is `face`, x across it, y up. */
   const addKit = (kind: number, n: number) => {
     const K = kitFaces!;
@@ -656,14 +727,19 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       }
     }
   };
-  for (let i = 0; i + S - 1 < data.length; i += S) {
+  /** Builds fixture i into the mergers: in its tile, or (debris) on its own about its foot. */
+  const one = (i: number) => {
     const [x, y, face, kind, n] = data.slice(i, i + S);
-    const key = `${Math.floor(x / TILE)},${Math.floor(y / TILE)}`;
-    merger = tiles.get(key) ?? new Merger();
-    tiles.set(key, merger);
+    if (!local) {
+      const key = `${Math.floor(x / TILE)},${Math.floor(y / TILE)}`;
+      merger = tiles.get(key) ?? new Merger();
+      tiles.set(key, merger);
+    }
     const z = terrain.heightAt(x, y, 0);
-    base.makeRotationAxis(up, Math.PI / 2 + face).setPosition(x, z, -y);
+    base.makeRotationAxis(up, Math.PI / 2 + face);
+    if (!local) base.setPosition(x, z, -y);
     fx = Math.cos(face); fy = Math.sin(face); ox = x; oy = y;
+    breakable = !local && BREAKABLE.has(kind) ? { start: i, x, y, z, face, circles: [], top: 0, strength: STRENGTH[kind] ?? 1, reach: REACH[kind] ?? 0 } : null;
     if (kind === Amenity.Waste) {
       // The shed (3.4 x 1.3 m) to the left, the sink to the right.
       const L = 3.4, D = 1.3, Hs = 2.35, sx = -0.45;
@@ -843,34 +919,96 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     } else if (kind >= Amenity.Bins && kitFaces) {
       addKit(kind, n);
     }
-  }
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: paintAtlas(anisotropy), side: THREE.DoubleSide });
-  for (const mg of tiles.values()) {
-    if (mg.empty) continue;
-    const mesh = new THREE.Mesh(mg.build(), mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  }
-  if (!gold.empty) group.add(new THREE.Mesh(gold.build(), new THREE.MeshLambertMaterial({ map: piercedGold(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide })));
-  if (!glow.empty) {
+    if (breakable?.circles.length) breakables.push(breakable);
+  };
+  for (let i = 0; i + S - 1 < data.length; i += S) one(i);
+  /**
+   * Knocked-down fixtures are hidden where they stood (and stood up again) in the vertex shader:
+   * whatever is within a hidden circle collapses to its foot. Nothing more is kept per fixture.
+   */
+  const hiding = (m: THREE.Material) => {
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uHidden = hidden;
+      shader.uniforms.uHiddenN = hiddenN;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nuniform vec4 uHidden[${MAX_HIDDEN}];\nuniform int uHiddenN;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          {
+            vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            for (int i = 0; i < ${MAX_HIDDEN}; i++) {
+              if (i >= uHiddenN) break;
+              vec4 h = uHidden[i];
+              if (h.z > 0.0 && distance(wp.xz, h.xy) < h.z && wp.y < h.w) transformed = vec3(h.x, -50.0, h.y);
+            }
+          }`);
+    };
+    const key = m.customProgramCacheKey.bind(m);
+    m.customProgramCacheKey = () => `${key()}|hidden`;
+    return m;
+  };
+  // The materials: one set for the town (hiding what is knocked down), one for the pieces knocked down.
+  const materials = () => {
     const glowMat = new THREE.MeshLambertMaterial({ color: '#f4efe2', emissive: new THREE.Color('#ffe2a8'), emissiveIntensity: 0.1 });
     onNight((night) => { glowMat.emissiveIntensity = 0.1 + 0.9 * night; });
-    group.add(new THREE.Mesh(glow.build(), glowMat));
-  }
-  if (litFaces && !lit.empty) {
-    const map = litFaces.texture;
+    const map = litFaces?.texture;
     const litMat = new THREE.MeshLambertMaterial({ map, emissiveMap: map, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35 });
     // Lit up properly after dark (ISSUES B55).
     onNight((night) => { litMat.emissiveIntensity = 0.35 + 0.55 * night; });
-    group.add(new THREE.Mesh(lit.build(), litMat));
-  }
-  if (kitFaces && !kit.empty) {
-    const kitMesh = new THREE.Mesh(kit.build(), new THREE.MeshLambertMaterial({ map: kitFaces.texture, side: THREE.DoubleSide }));
-    kitMesh.castShadow = true;
-    kitMesh.receiveShadow = true;
-    group.add(kitMesh);
-  }
-  console.info(`[amenities] ${data.length / S} fixtures in ${tiles.size} tiles`);
-  return { group, colliders };
+    return {
+      paint: new THREE.MeshLambertMaterial({ vertexColors: true, map: paintAtlas(anisotropy), side: THREE.DoubleSide }),
+      gold: new THREE.MeshLambertMaterial({ map: piercedGold(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }),
+      glow: glowMat,
+      lit: litMat,
+      kit: new THREE.MeshLambertMaterial({ map: kitFaces?.texture, side: THREE.DoubleSide }),
+    };
+  };
+  type Mats = ReturnType<typeof materials>;
+  const town = materials();
+  for (const m of Object.values(town)) hiding(m);
+  let loose: Mats | null = null;
+  /** The meshes of what's in the mergers, into `into`. */
+  const meshes = (into: THREE.Group, tileMergers: Iterable<Merger>, mats: Mats) => {
+    for (const mg of tileMergers) {
+      if (mg.empty) continue;
+      const mesh = new THREE.Mesh(mg.build(), mats.paint);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      into.add(mesh);
+    }
+    if (!gold.empty) into.add(new THREE.Mesh(gold.build(), mats.gold));
+    if (!glow.empty) into.add(new THREE.Mesh(glow.build(), mats.glow));
+    if (litFaces && !lit.empty) into.add(new THREE.Mesh(lit.build(), mats.lit));
+    if (kitFaces && !kit.empty) {
+      const kitMesh = new THREE.Mesh(kit.build(), mats.kit);
+      kitMesh.castShadow = true;
+      kitMesh.receiveShadow = true;
+      into.add(kitMesh);
+    }
+  };
+  meshes(group, tiles.values(), town);
+  // Built: let go of the vertices gathered for it (a knocked-down fixture is built again on its own).
+  const tileCount = tiles.size;
+  tiles.clear();
+  merger = gold = glow = lit = kit = new Merger();
+  const debris = (b: Breakable): THREE.Group => {
+    const piece = new THREE.Group();
+    loose ??= materials();
+    const keep = [merger, gold, glow, lit, kit] as const;
+    merger = new Merger();
+    gold = new Merger();
+    glow = new Merger();
+    lit = new Merger();
+    kit = new Merger();
+    local = true;
+    try {
+      one(b.start);
+      meshes(piece, [merger], loose);
+    } finally {
+      local = false;
+      [merger, gold, glow, lit, kit] = keep;
+    }
+    return piece;
+  };
+  console.info(`[amenities] ${data.length / S} fixtures in ${tileCount} tiles, ${breakables.length} can be knocked down`);
+  return { group, colliders, breakables, debris, hide };
 }

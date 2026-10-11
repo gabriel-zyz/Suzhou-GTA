@@ -84,6 +84,8 @@ export class Signals {
   private readonly approachOf = new Map<number, [number, 0 | 1]>();
   /** Zebra crossings of every intersection, and each intersection's sorted by angle round it. */
   readonly crosswalks: Crosswalk[] = [];
+  /** Where the signal poles stand: [x, y] each (map), solid to people and vehicles (world/posts.ts). */
+  readonly poles: number[] = [];
   private readonly crosswalksOf = new Map<number, Crosswalk[]>();
   /** Per approach leg: how far before the end of its lane (the junction's curves) traffic stops for a red. */
   private readonly stopBacks = new Map<number, number>();
@@ -333,6 +335,7 @@ export class Signals {
 
   /** A pole on the kerb at each approach's stop line, with a mast arm reaching over its lanes. */
   private build(terrain: Terrain): void {
+    this.poles.length = 0;
     const poles: THREE.Matrix4[] = [], arms: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [], lamps: THREE.Matrix4[] = [];
     const cams: THREE.Matrix4[] = [], polices: THREE.Matrix4[] = [], walkers: THREE.Matrix4[] = [];
     const up = new THREE.Vector3(0, 1, 0);
@@ -350,6 +353,7 @@ export class Signals {
         // Facing the oncoming traffic: local +z toward (-tx, -ty) on the map, i.e. (-tx, ty) in the scene.
         q.setFromAxisAngle(up, Math.atan2(-tx, ty));
         poles.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, 1, 1)));
+        this.poles.push(x, y);
         // The arm reaches left of travel, over the lanes.
         const reach = Math.min(Math.max(e.w * 0.55, 2.5), 7);
         arms.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(reach, 1, 1)));

@@ -345,6 +345,26 @@ export function carLayout(model: number): CarLayout {
   return (layouts[model] ??= layoutOf(CARS[model] ?? CARS[0]));
 }
 
+const tops: Float32Array[] = [];
+/** Samples along a car in carTops. */
+export const TOP_SAMPLES = 12;
+
+/**
+ * The top of a car's body along its length, for what lands on it (people/ragdoll.ts): TOP_SAMPLES
+ * heights (m, as built) from the tail to the nose: the boot, the roof, the bonnet. A truck's box
+ * stands as tall as it is behind the cab.
+ */
+export function carTops(model: number): Float32Array {
+  return (tops[model] ??= (() => {
+    const S = CARS[model] ?? CARS[0], k = scaleOf(S), out = new Float32Array(TOP_SAMPLES);
+    for (let i = 0; i < TOP_SAMPLES; i++) {
+      const z = -S.len / 2 + (S.len * (i + 0.5)) / TOP_SAMPLES;
+      out[i] = (S.extra === 'truck' && i < TOP_SAMPLES * 0.7 ? S.h : roofAt(S, z)) * k;
+    }
+    return out;
+  })());
+}
+
 /** The roof's height over z (the profile's top there). */
 function roofAt(S: CarDef, z: number): number {
   let y = S.belt;

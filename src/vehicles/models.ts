@@ -204,10 +204,13 @@ export const BIKE = {
   saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27,
 };
 
-/** Cranks and pedals, turning about the bottom bracket (x axis through it). */
+let cranksGeometry: THREE.BufferGeometry | null = null;
+
+/** Cranks and pedals, turning about the bottom bracket (x axis through it); built once, every bike shares them. */
 export function bikeCranksGeometry(): THREE.BufferGeometry {
+  if (cranksGeometry) return cranksGeometry;
   const [by, bz] = BIKE.bb, c = BIKE.crank;
-  return merge([
+  return cranksGeometry = merge([
     ...[1, -1].flatMap((s) => {
       const a = s > 0 ? 0 : Math.PI, py = by + Math.sin(a) * c, pz = bz + Math.cos(a) * c;
       return [beam([s * 0.1, by, bz], [s * 0.12, py, pz], 0.02, 0.012, DARK), box(0.1, 0.022, 0.055, DARK, s * 0.17, py, pz)];
@@ -523,6 +526,26 @@ export const VEHICLE_TIME = { value: 0 };
  */
 export type Lamps = THREE.Vector4;
 
+/** How many dents a single vehicle keeps (vehicleMaterial `dents`: 4 numbers each). */
+export const MAX_DENTS = 4;
+
+/**
+ * Crash damage pushed into the body (ISSUES V13): each dent is a point on the body in the vehicle's
+ * frame (x across, y up, z forward) and a depth (m). The panels within reach of it are pushed in
+ * towards the middle of the car, the most at the point and none from about half a metre plus three
+ * times the depth away, and the bonnet or roof above it sags a little. Done in the vertex shader:
+ * nothing more is kept per car but the numbers.
+ */
+const DENT_GLSL = `
+vec3 dentOf(vec3 p, vec4 k) {
+  if (k.w <= 0.0) return vec3(0.0);
+  float r = 0.45 + k.w * 3.0;
+  float f = 1.0 - clamp(length((p - k.xyz) * vec3(1.0, 1.4, 1.0)) / r, 0.0, 1.0);
+  f *= f;
+  vec2 inward = -normalize(vec2(k.x, k.z * 0.42) + vec2(1e-4));
+  return vec3(inward.x, -0.35 * step(0.55, p.y), inward.y) * k.w * f;
+}`;
+
 /**
  * Material for vehicle geometry: the paint (the instance colour, or `paint`
  * for a single vehicle) tints only the painted panels, so lamps, glass,
@@ -536,8 +559,10 @@ export type Lamps = THREE.Vector4;
  * The lamps (parts.ts KIND) light up as the vehicle's Lamps say: `lamps` for a single vehicle, or
  * per instance from the attribute aLamp with `instanced` (traffic). They are brighter at night.
  */
-export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false }: { lamps?: Lamps; instanced?: boolean } = {}): THREE.MeshStandardMaterial {
+export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false, dents }: { lamps?: Lamps; instanced?: boolean; dents?: THREE.Vector4[] } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12 });
+  // Crash dents: a single vehicle's own (up to MAX_DENTS), or traffic's one per car from aDent.
+  const uDent = { value: dents ?? Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0)) };
   const uPaint = { value: paint ? paint.clone() : new THREE.Color(1, 1, 1) };
   const uGrime = { value: grimeTexture() };
   const uLamp = { value: lamps ?? new THREE.Vector4(0, 0, 0, -1) };
@@ -549,8 +574,11 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false 
     shader.uniforms.uLamp = uLamp;
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uTime = VEHICLE_TIME;
+    shader.uniforms.uDent = uDent;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
+        ${instanced ? 'attribute vec4 aDent;' : `uniform vec4 uDent[${MAX_DENTS}];`}
+        ${DENT_GLSL}
         attribute float aPaint;
         attribute float aKind;
         attribute float aHy;
@@ -563,6 +591,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false 
         varying vec4 vLamp;
         varying float vPlate;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+        ${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}
         vObj = position; vObjN = normal; vKind = aKind; vHy = aHy; vLamp = ${instanced ? 'aLamp' : 'uLamp'};
         // The plate's number: the vehicle's own, or a parked car's from its place in the batch.
         vPlate = 0.0;
@@ -658,6 +687,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false 
   material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates' : 'vehicle-paint-worn-plates');
   material.userData.paint = uPaint;
   material.userData.lamps = uLamp;
+  material.userData.dents = uDent;
   return material;
 }
 
@@ -665,12 +695,15 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false 
  * Car windows to see through: the sky reflected (lighter at the top and at a glancing angle, where
  * glass mirrors most), and the cabin and the driver behind it; a little glint from the sun.
  */
-export function vehicleGlassMaterial(): THREE.MeshStandardMaterial {
+export function vehicleGlassMaterial({ instanced = false, dents }: { instanced?: boolean; dents?: THREE.Vector4[] } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, roughness: 0.08, metalness: 0.0, depthWrite: false });
+  // The windows go in with the dents round them (vehicleMaterial).
+  const uDent = { value: dents ?? Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0)) };
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uDent = uDent;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aHy;\nvarying float vHy;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHy = aHy;');
+      .replace('#include <common>', `#include <common>\nattribute float aHy;\nvarying float vHy;\n${instanced ? 'attribute vec4 aDent;' : `uniform vec4 uDent[${MAX_DENTS}];`}\n${DENT_GLSL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHy = aHy;\n${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vHy;')
       .replace(
@@ -683,6 +716,6 @@ export function vehicleGlassMaterial(): THREE.MeshStandardMaterial {
         diffuseColor.a = mix(0.32, 0.9, fres);`,
       );
   };
-  material.customProgramCacheKey = () => 'vehicle-glass';
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-glass-dent1' : 'vehicle-glass');
   return material;
 }

@@ -5,8 +5,8 @@ import { walkWidth } from '../world/pavements';
 import { KERB_HEDGE } from '../world/greenBelts';
 import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
-import type { Fleet, Vehicle } from '../vehicles/fleet';
-import { LEVEL_GAP, sizeOf } from '../vehicles/fleet';
+import type { Fleet, Mover, Vehicle } from '../vehicles/fleet';
+import { LEVEL_GAP, contact, sizeOf } from '../vehicles/fleet';
 import { isCycle } from '../vehicles/models';
 import type { PlayerState, Traffic } from '../vehicles/traffic';
 import type { Crosswalk, Signals } from '../vehicles/signals';
@@ -15,6 +15,7 @@ import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } fro
 import { BODY } from './body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
 import { CALM, Carriage } from './motion';
+import type { Ragdoll, Ragdolls } from './ragdoll';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -38,6 +39,13 @@ const RUN_SPEED = 4.2;
 const DODGE_SPEED = 3.4;
 /** The quickest a shove sends someone off (m/s, ISSUES P24). */
 const SHOVED = 3;
+/** A person's mass, a car's being 1 (about 70 kg). */
+export const PERSON_MASS = 0.055;
+/**
+ * Hit by something closing at more than this (m/s), someone is knocked off their feet (ISSUES P25);
+ * slower, they're pushed and stagger.
+ */
+const KNOCK_DOWN = 2.2;
 /**
  * How quickly people change pace (m/s²) and the way they're going (rad/s): walking they ease into
  * their pace and slow to a stop rather than at once, and turn a corner in a step or two; jumping
@@ -111,6 +119,8 @@ interface Ped {
   carriage: Carriage;
   /** In view (or near the camera) this frame: only then are they posed and drawn (ISSUES F9). */
   seen: boolean;
+  /** Knocked down: limp (ragdoll.ts) until back on their feet. */
+  rag: Ragdoll | null;
 }
 
 /** A point on the way; `cross`: wait here until people may set off over this crossing. */
@@ -165,6 +175,11 @@ export class Crowd {
   private readonly m = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
   private readonly pos = { x: 0, y: 0 };
+  private readonly c4 = [0, 0, 0, 0];
+  /** Bodies go limp here when knocked down (main.ts sets it); without, they slide over as before. */
+  ragdolls: Ragdolls | null = null;
+  /** The trunks, lamp posts and street furniture (world/posts.ts): walked round (main.ts sets it). */
+  posts: { resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void } | null = null;
 
   constructor(
     private readonly graph: RoadGraph,
@@ -188,6 +203,7 @@ export class Crowd {
     p.x = x;
     p.y = y;
     this.walls.resolveCircle(p, 0.35);
+    this.posts?.resolveCircle(p, 0.35, this.terrain.heightAt(x, y));
     if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y) || this.indoors(x, y)) return false;
     let road = false;
     this.graph.forEachNear(x, y, 12, (e, _s, d) => {
@@ -215,6 +231,7 @@ export class Crowd {
     p.x = x;
     p.y = y;
     this.walls.resolveCircle(p, RADIUS - 0.03, z);
+    this.posts?.resolveCircle(p, RADIUS - 0.03, z);
     this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z);
     return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
   }
@@ -609,7 +626,7 @@ export class Crowd {
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
       pose: { ...STANDING }, route: [], waited: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
-      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true,
+      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
     p.gait = gaitFor(look, (p.phase * 7.13) % 1);
@@ -660,6 +677,7 @@ export class Crowd {
   }
 
   reset(): void {
+    for (const p of this.peds) if (p.rag) this.ragdolls?.remove(p.rag);
     this.peds.length = 0;
     this.candidateTimer = 0;
   }
@@ -667,10 +685,12 @@ export class Crowd {
   // ---------- per frame ----------
 
   /**
-   * `player` is the player on foot or at the wheel (`vehicle` set, with its
-   * speed). Returns how many people the player's vehicle knocked over.
+   * `player` is the player on foot or at the wheel (`vehicle` set, with its speed); `movers` every
+   * vehicle on the move that can run someone down (the player's, one rolling on without them,
+   * cars sliding after a crash). Returns how hard the player's vehicle hit people (the speed they
+   * were sent off at, summed).
    */
-  update(dt: number, camera: THREE.Camera, player: PlayerState): number {
+  update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): number {
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
     this.candidateTimer -= dt;
@@ -691,24 +711,114 @@ export class Crowd {
       // view for the shadows they cast into it.
       const dx = p.x - ex, dy = p.z + 0.9 - ey, dz = -p.y - ez;
       p.seen = dx * dx + dy * dy + dz * dz < SEEN_NEAR * SEEN_NEAR || this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(p.x, p.z + 0.9, -p.y), SEEN_MARGIN));
-      if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
-        hits++;
+      if (this.ragdolls) {
+        for (const m of movers) {
+          if (p.state === State.Down || Math.abs(m.z - p.z) > LEVEL_GAP || Math.hypot(m.vx, m.vy) < 1 && Math.abs(m.spin) < 0.3) continue;
+          const sent = this.struck(p, m);
+          if (sent <= 0) continue;
+          if (m.player) hits += sent;
+          // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
+          const scare = isCycle(m.type) ? 6 : 15;
+          for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, m.x, m.y, 6);
+        }
+      } else if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
+        hits += Math.abs(player.speed);
         // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
         const scare = isCycle(v.type) ? 6 : 15;
         for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, v.x, v.y, 6);
       }
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
       this.step(p, dt, player);
-      if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) this.peds.splice(i, 1);
+      if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) {
+        if (p.rag) this.ragdolls?.remove(p.rag);
+        this.peds.splice(i, 1);
+      }
     }
     this.separate();
     for (const p of this.peds) {
+      if (p.rag) {
+        // Limp: drawn as the body lies (ragdoll.ts).
+        if (p.seen) this.figures.add(p.rag.matrix(this.m), p.look, p.rag.pose, p.rag.floor);
+        continue;
+      }
       p.z = this.terrain.heightAt(p.x, p.y, p.z);
       if (!p.seen) continue;
       this.m.makeRotationY(p.heading).setPosition(p.x, p.z, -p.y);
       this.figures.add(this.m, p.look, p.pose);
     }
     return hits;
+  }
+
+  /**
+   * Someone touching a moving vehicle `m` (ISSUES P25): they trade momentum along where they touch,
+   * a person weighing a twentieth of a car: the car hardly slows, they're sent off nearly at its
+   * speed. Slowly, that's a shove; faster, they go limp, the legs taken by the bumper, the body
+   * folding over the bonnet. Returns the speed they were sent off at (0: not touched).
+   */
+  private struck(p: Ped, m: Mover): number {
+    const c = this.c4;
+    if (Math.abs(p.x - m.x) > m.hl + 1 || Math.abs(p.y - m.y) > m.hl + 1) return 0;
+    if (!contact(p.x, p.y, RADIUS, m.x, m.y, m.heading, m.hw, m.hl, c)) return 0;
+    // The vehicle's velocity where it touches, against theirs; along the normal out of it, towards them.
+    const nx = -c[2], ny = -c[3];
+    const wx = m.vx - m.spin * (c[1] - m.y), wy = m.vy + m.spin * (c[0] - m.x);
+    const closing = (wx - p.mvx) * nx + (wy - p.mvy) * ny;
+    if (closing <= 0.3) return 0;
+    const j = (1.1 * closing) / (1 / m.mass + 1 / PERSON_MASS);
+    m.kick(-nx * j, -ny * j, c[0], c[1]);
+    const dv = j / PERSON_MASS;
+    if (dv < KNOCK_DOWN || !this.ragdolls) {
+      // A nudge: they stagger off with it.
+      p.mvx += nx * dv;
+      p.mvy += ny * dv;
+      if (p.state === State.Walk) {
+        p.state = State.Dodge;
+        p.timer = 0.4;
+        p.vx = nx;
+        p.vy = ny;
+      }
+      return dv;
+    }
+    this.knockDown(p, nx * dv + p.mvx, ny * dv + p.mvy, isCycle(m.type) ? 0.35 : m.type === 2 ? 1.6 : 0.55, isCycle(m.type) ? 1.0 : 1.5, dv);
+    return dv;
+  }
+
+  /**
+   * Knocks someone off their feet, going limp: sent off at (vx, vy) map m/s, all of it to their
+   * legs up to `low` m and less above, to `high` (ragdoll.ts hit).
+   */
+  knockDown(p: Ped, vx: number, vy: number, low: number, high: number, dv = Math.hypot(vx, vy)): void {
+    if (!this.ragdolls) return;
+    if (p.rag) {
+      p.rag.hit(vx, Math.min(3, dv * 0.12), -vy, low, high, 0.45);
+      return;
+    }
+    const rag = this.ragdolls.spawn(p.look, true);
+    this.v.set(p.x, p.z, -p.y);
+    rag.start(this.v, p.heading, p.pose.mocap ?? null, p.mvx, 0, -p.mvy);
+    // A little up with it, harder the harder the knock: over the bonnet.
+    rag.hit(vx - p.mvx, Math.min(3, dv * 0.12), -(vy - p.mvy), low, high, 0.4);
+    p.rag = rag;
+    p.state = State.Down;
+    p.route = [];
+    p.mvx = p.mvy = 0;
+    p.speed = 0;
+  }
+
+  /** Someone at (x, y) shouldered by the player sprinting at (vx, vy): knocked over if hard enough. */
+  shoulder(x: number, y: number, vx: number, vy: number, z: number): number {
+    let hit = 0;
+    for (const p of this.peds) {
+      if (p.state === State.Down || Math.abs(p.z - z) > LEVEL_GAP || Math.hypot(p.x - x, p.y - y) > RADIUS + 0.4) continue;
+      const d = Math.hypot(p.x - x, p.y - y) || 1, nx = (p.x - x) / d, ny = (p.y - y) / d;
+      const closing = (vx - p.mvx) * nx + (vy - p.mvy) * ny;
+      if (closing < 4.5) continue;
+      // Two people much of a weight: they take about half of it.
+      this.knockDown(p, nx * closing * 0.6 + p.mvx * 0.4, ny * closing * 0.6 + p.mvy * 0.4, 1.4, 1.6);
+      for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < 8) this.flee(o, x, y, 5);
+      hit += closing;
+    }
+    return hit;
   }
 
   /**
@@ -767,6 +877,27 @@ export class Crowd {
 
   private step(p: Ped, dt: number, player: PlayerState): void {
     let mx = 0, my = 0, speed = 0;
+    if (p.rag) {
+      // Limp, then getting up (ragdoll.ts): where the body is is where they are.
+      const r = p.rag;
+      p.x = r.feet.x;
+      p.y = -r.feet.z;
+      p.z = r.floor;
+      p.speed = 0;
+      if (r.phase !== 'done') return;
+      this.ragdolls?.remove(r);
+      p.rag = null;
+      p.heading = r.heading;
+      p.z = this.terrain.heightAt(p.x, p.y, r.feet.y);
+      p.state = State.Walk;
+      p.down = 0;
+      p.rise = -1;
+      p.gaitSpeed = 0;
+      p.idle = 0;
+      // Back up, away from whoever did it.
+      this.flee(p, player.x, player.y, 8);
+      return;
+    }
     if (p.state === State.Down) {
       p.mvx = p.mvy = 0;
       // Slide to a stop, lie there a moment, get up and run.
@@ -935,6 +1066,8 @@ export class Crowd {
     const pos = this.pos;
     pos.x = p.x + mx;
     pos.y = p.y + my;
+    // Round the trunks and posts first: the walls (and what stands outside the shops) have the last word.
+    this.posts?.resolveCircle(pos, RADIUS, p.z);
     this.walls.resolveCircle(pos, RADIUS, p.z);
     this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined, p.z);
     this.traffic.resolveCircle(pos, RADIUS, false, p.z);
@@ -945,6 +1078,11 @@ export class Crowd {
         pos.x += (ox / od) * (RADIUS + 0.35 - od);
         pos.y += (oy / od) * (RADIUS + 0.35 - od);
       }
+    }
+    // Nor shoved through a shop's door from the street (round a tree by its door, ISSUES P5): they stay outside.
+    if (this.indoors(pos.x, pos.y) && !this.indoors(p.x, p.y)) {
+      pos.x = p.x;
+      pos.y = p.y;
     }
     if (!this.terrain.isOpenWater(pos.x, pos.y)) {
       // (No faster than anyone runs: a push aside over a very short frame would read as a sprint.)
@@ -999,6 +1137,11 @@ export class Crowd {
     p.pose.phoneAtEar = p.gait.kind === 'phone' && !rise;
   }
 
+  /** Whether someone may be moved to (x, y): not into a canal, nor from the street into a shop. */
+  private mayStep(p: Ped, x: number, y: number): boolean {
+    return !this.terrain.isOpenWater(x, y) && (!this.indoors(x, y) || this.indoors(p.x, p.y));
+  }
+
   /** Keeps people from walking through each other. */
   private separate(): void {
     const peds = this.peds;
@@ -1011,11 +1154,12 @@ export class Crowd {
         const d = Math.hypot(dx, dy);
         if (d >= 0.65 || d < 1e-4) continue;
         const push = (0.65 - d) / 2 / d;
-        if (!this.terrain.isOpenWater(a.x - dx * push, a.y - dy * push)) {
+        // Not into a canal, nor jostled from the street through a shop's door.
+        if (!a.rag && this.mayStep(a, a.x - dx * push, a.y - dy * push)) {
           a.x -= dx * push;
           a.y -= dy * push;
         }
-        if (!this.terrain.isOpenWater(b.x + dx * push, b.y + dy * push)) {
+        if (!b.rag && this.mayStep(b, b.x + dx * push, b.y + dy * push)) {
           b.x += dx * push;
           b.y += dy * push;
         }

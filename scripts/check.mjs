@@ -74,6 +74,12 @@ const CHECKS = {
   'ped-stuck': ['行人卡住（人次）', 'P8', 5],
   'traffic-blocked': ['车被障碍挡停（车次）', 'V7', 5],
   'ride-over-balls': ['骑车的压石球（车次）', 'V7 R19', 5],
+  'crash-trunks': ['撞大树不穿过去（次）', 'V14', 5],
+  'crash-lamps': ['撞路灯撞得断、车不停死（次）', 'V14', 5],
+  'ragdolls-up': ['被撞倒的人爬得起来、不落水卡墙（人）', 'P25', 5],
+  'bail-out': ['跳车摔倒再爬起、车继续溜（次）', 'P26', 5],
+  'crash-momentum': ['撞停着的车动量守恒（次）', 'V13', 5],
+  'rollover': ['横滑撞路缘快的翻、慢的不翻（次）', 'V15', 5],
   'frame-ms': ['帧率（出生点单帧 ms）', 'F4 F7', 8, 'info'],
   'heap-mb': ['内存（JS 堆 MB，跑完检查后）', 'F5 F6', 8, 'info'],
 };

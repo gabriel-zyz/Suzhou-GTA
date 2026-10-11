@@ -5,6 +5,7 @@ import { STEP, type Terrain } from '../world/terrain';
 import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
 import { WALKING, blendMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 import { BRISK, Carriage } from '../people/motion';
+import type { Ragdoll, Ragdolls } from '../people/ragdoll';
 
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
@@ -81,6 +82,10 @@ export class Player {
   private shiftHeld = 0;
   private shiftUp = Infinity;
   private sprinting = false;
+  /** Knocked off their feet: limp (people/ragdoll.ts) until up again; no control meanwhile. */
+  rag: Ragdoll | null = null;
+  private ragdolls: Ragdolls | null = null;
+  private readonly ragFeet = new THREE.Matrix4();
 
   constructor(
     private readonly walls: WallCollider,
@@ -103,7 +108,75 @@ export class Player {
     this.syncObject();
   }
 
+  /** Map velocity (m/s, x east, y north). */
+  get mapVx(): number { return this.velocity.x; }
+  get mapVy(): number { return -this.velocity.y; }
+
+  /**
+   * Knocks the player off their feet (ISSUES P25): they go limp, sent off at (vx, vy, vz) (map m/s;
+   * z up), the legs taking all of it up to `low` m and the body less (ragdoll.ts hit). `at`: from
+   * somewhere else than where they stand (a car's seat), at map point and heading; `dive`: the way
+   * they throw themselves out (map m/s), the shoulders leading.
+   */
+  knockDown(ragdolls: Ragdolls, vx: number, vy: number, vz: number, low = 0.6, high = 1.6, at?: { x: number; y: number; z: number; heading: number }, dive?: { x: number; y: number }): void {
+    if (this.rag) {
+      this.rag.hit(vx, vz, -vy, low, high, 0.45);
+      return;
+    }
+    this.ragdolls = ragdolls;
+    const rag = ragdolls.spawn(this.look, true);
+    const from = new THREE.Vector3();
+    if (at) from.set(at.x, at.z, -at.y);
+    else from.copy(this.position);
+    rag.start(from, at?.heading ?? this.heading, at ? null : this.pose.mocap ?? null, at ? 0 : this.velocity.x, 0, at ? 0 : this.velocity.y);
+    rag.hit(vx - (at ? 0 : this.velocity.x), vz, -vy - (at ? 0 : this.velocity.y), low, high, at ? 1 : 0.45);
+    // Out of a seat they dive: already going over, the shoulders first, so the body rolls.
+    if (at && dive) {
+      rag.tilt(dive.x, dive.y, 1.1);
+      rag.hit(dive.x, 0.6, -dive.y, 0.3, 1.4, 3);
+    }
+    this.rag = rag;
+    this.speed = 0;
+    this.velocity.set(0, 0);
+    this.grounded = true;
+    this.vy = 0;
+  }
+
+  /** Up at once, wherever the body lies (moved elsewhere: a teleport). */
+  recover(): void {
+    if (!this.rag) return;
+    this.rag.phase = 'done';
+    this.limp();
+  }
+
+  /** Lying (or getting up) limp: where the body is, the player is, until on their feet again. */
+  private limp(): void {
+    const r = this.rag!;
+    if (r.phase === 'done') {
+      this.ragdolls?.remove(r);
+      this.rag = null;
+      this.position.copy(r.feet);
+      this.heading = r.heading;
+      this.carriage.reset();
+      this.idle = 0;
+      Object.assign(this.pose, STANDING);
+      this.pose.mocap = undefined;
+      this.pose.bend = undefined;
+      this.syncObject();
+      return;
+    }
+    this.position.copy(r.feet);
+    Object.assign(this.pose, r.pose);
+    this.bob = 0;
+    this.sprint = 0;
+    r.matrix(this.ragFeet).decompose(this.object.position, this.object.quaternion, this.object.scale);
+  }
+
   update(dt: number, input: Input, cameraYaw: number): void {
+    if (this.rag) {
+      this.limp();
+      return;
+    }
     const fwd = (input.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (input.isDown('KeyS', 'ArrowDown') ? 1 : 0);
     const side = (input.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
     const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);

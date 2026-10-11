@@ -216,14 +216,25 @@ export class Shops {
 
   /** The open shop whose room (or doorway) contains the map point, if any. */
   roomAt(x: number, y: number): Shop | null {
-    let found: Shop | null = null;
-    this.near(x, y, 12, (s) => {
-      if (found || s.closed) return;
-      const [lx, lz] = toLocal(s, x, y);
-      if (lz < -0.05 || lz > s.depth) return;
-      if (lz < WALL_T ? lx >= s.open0 && lx <= s.open1 : lx >= s.room0 && lx <= s.room1) found = s;
-    });
-    return found;
+    // Asked for everyone walking about, every frame (people/crowd.ts): nothing made while looking.
+    const r = 12;
+    for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++) {
+      for (let cy = Math.floor((y - r) / CELL); cy <= Math.floor((y + r) / CELL); cy++) {
+        const list = this.cells.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          if (s.closed) continue;
+          const dx = x - s.cx, dy = y - s.cy;
+          if (dx * dx + dy * dy > r * r) continue;
+          // (toLocal, unrolled.)
+          const lx = dx * s.ux + dy * s.uy, lz = -(dx * s.nx + dy * s.ny);
+          if (lz < -0.05 || lz > s.depth) continue;
+          if (lz < WALL_T ? lx >= s.open0 && lx <= s.open1 : lx >= s.room0 && lx <= s.room1) return s;
+        }
+      }
+    }
+    return null;
   }
 }
 

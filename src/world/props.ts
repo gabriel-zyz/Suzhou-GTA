@@ -473,6 +473,14 @@ class TreeStandIns {
     });
   }
 
+  /** Moves the stand-in of instance `index` of the tile drawn in full by `near` (a tree knocked over). */
+  move(near: THREE.InstancedMesh, index: number, m: THREE.Matrix4): void {
+    const g = this.groups.find((g) => g.near === near);
+    if (!g) return;
+    m.toArray(g.matrices, index * 16);
+    if (g.shown) this.dirty.add(g.kind);
+  }
+
   /** Shows the stand-ins of the tiles in view, out to FAR_TREES, where the trees in full aren't. */
   update(camera: THREE.Camera): void {
     const eye = camera.position;
@@ -529,6 +537,8 @@ function instanced(
   for (const [key, indices] of chunks) {
     const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
     mesh.userData.tile = key;
+    // Which prop each instance is (its start in the data), to knock one over (world/posts.ts).
+    mesh.userData.starts = indices;
     indices.forEach((i, k) => {
       c.setRGB(1, 1, 1);
       place(i, m, c);
@@ -578,7 +588,20 @@ export interface PropOptions {
   anisotropy?: number;
 }
 
+/** One prop's instance: the mesh drawing it and its index there. */
+export interface PropInstance {
+  mesh: THREE.InstancedMesh;
+  index: number;
+}
+
 export interface Props {
+  /**
+   * The instance drawing a tree, a street lamp or a lantern lamp (by its start in world.trees,
+   * world.lamps or the lanterns), to knock it over (world/posts.ts); null if it isn't drawn.
+   */
+  instance(kind: 'tree' | 'lamp' | 'lantern', start: number): PropInstance | null;
+  /** Moves a tree to `m` (the instance and its far stand-in), or back where it grew (null). */
+  moveTree(start: number, m: THREE.Matrix4 | null): void;
   /** Trees in full, for the tiles near the camera. */
   near: THREE.Group;
   /** The same trees as stand-ins, for the rest (updateFar switches them). */
@@ -624,16 +647,22 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(s, s * (0.9 + r * 0.25), s));
     // Brightness/hue jitter; multiplies the baked trunk and canopy colours.
     c.setRGB(0.84 + r * 0.28, 0.88 + r * 0.2, 0.8 + (1 - r) * 0.18);
+    return m;
   };
   const counts: string[] = [];
   const xy = (i: number): [number, number] => [trees[i], trees[i + 1]];
   const farSets: TreeSet[] = [];
+  const treeGroups = new Map<TreeKind, THREE.Group[]>();
   for (const [kind, starts] of byKind) {
     const shape = SHAPES[kind] ?? camphor;
-    if (SMALL.has(kind)) small.add(instanced(starts, shape(), leaves, placeTree, xy, SMALL_TILE, false));
-    else {
+    if (SMALL.has(kind)) {
+      const g = instanced(starts, shape(), leaves, placeTree, xy, SMALL_TILE, false);
+      small.add(g);
+      treeGroups.set(kind, [g]);
+    } else {
       const full = instanced(starts, shape(), leaves, placeTree, xy, TREE_TILE, true);
       near.add(full);
+      treeGroups.set(kind, [full]);
       // Willow curtains and bamboo plumes are open cones, seen from inside and out.
       const coarse = COARSE[kind];
       farSets.push({
@@ -651,24 +680,47 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const lamps = world.lamps ?? [];
   const lampStarts: number[] = [];
   for (let i = 0; i + 2 < lamps.length; i += 3) if (keepLamp(lamps[i], lamps[i + 1])) lampStarts.push(i);
-  small.add(
-    instanced(lampStarts, lampGeometry(), material, (i, m) => {
+  const lampGroup = instanced(lampStarts, lampGeometry(), material, (i, m) => {
       const [x, y, angle] = lamps.slice(i, i + 3);
       q.setFromAxisAngle(up, angle);
       m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
-    }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE),
-  );
+    }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE);
+  small.add(lampGroup);
   const lanternStarts: number[] = [];
   for (let i = 0; i + 2 < lanterns.length; i += 3) lanternStarts.push(i);
-  if (lanternStarts.length) {
-    small.add(
-      instanced(lanternStarts, lanternLampGeometry(), material, (i, m) => {
-        const [x, y, angle] = lanterns.slice(i, i + 3);
-        q.setFromAxisAngle(up, angle);
-        m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
-      }, (i) => [lanterns[i], lanterns[i + 1]], SMALL_TILE),
-    );
-  }
+  const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), material, (i, m) => {
+    const [x, y, angle] = lanterns.slice(i, i + 3);
+    q.setFromAxisAngle(up, angle);
+    m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
+  }, (i) => [lanterns[i], lanterns[i + 1]], SMALL_TILE) : new THREE.Group();
+  small.add(lanternGroup);
+  /** A prop's instance in `groups` (a group of tiles each, `tile` m square), by its start and where it stands. */
+  const find = (groups: THREE.Group[], tile: number, start: number, x: number, y: number): PropInstance | null => {
+    const key = `${Math.floor(x / tile)},${Math.floor(y / tile)}`;
+    for (const g of groups) {
+      for (const c of g.children) {
+        const mesh = c as THREE.InstancedMesh;
+        if (mesh.userData.tile !== key) continue;
+        const index = (mesh.userData.starts as number[]).indexOf(start);
+        if (index >= 0) return { mesh, index };
+      }
+    }
+    return null;
+  };
+  const instance = (kind: 'tree' | 'lamp' | 'lantern', start: number): PropInstance | null => {
+    if (kind === 'lamp') return find([lampGroup], SMALL_TILE, start, lamps[start], lamps[start + 1]);
+    if (kind === 'lantern') return find([lanternGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
+    const k = (trees[start + 3] ?? TreeKind.Camphor) as TreeKind;
+    return find(treeGroups.get(k) ?? [], SMALL.has(k) ? SMALL_TILE : TREE_TILE, start, trees[start], trees[start + 1]);
+  };
+  const moveTree = (start: number, m: THREE.Matrix4 | null) => {
+    const at = instance('tree', start);
+    if (!at) return;
+    const mm = m ?? placeTree(start, new THREE.Matrix4(), new THREE.Color());
+    at.mesh.setMatrixAt(at.index, mm);
+    at.mesh.instanceMatrix.needsUpdate = true;
+    standIns.move(at.mesh, at.index, mm);
+  };
   console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
-  return { near, far: farGroup, small, updateFar: (camera) => standIns.update(camera) };
+  return { near, far: farGroup, small, updateFar: (camera) => standIns.update(camera), instance, moveTree };
 }

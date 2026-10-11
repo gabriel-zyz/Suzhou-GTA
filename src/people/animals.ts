@@ -4,6 +4,7 @@ import type { Crowd } from './crowd';
 import type { PlayerState } from '../vehicles/traffic';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
+import { contact, type Mover } from '../vehicles/fleet';
 
 // A few animals about town: stray cats on the pavements, dogs out with their
 // owners (drawn by FigureBatch), pigeons on the pedestrian streets that fly
@@ -272,6 +273,12 @@ interface Cat {
   state: 'loaf' | 'sit' | 'walk' | 'run';
   timer: number;
   phase: number;
+  /** Bowled over by a vehicle (ISSUES P25): flying at (vx, vy, vz), `air` m up, tumbling, until it lands on its feet and bolts. */
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  air?: number;
+  roll?: number;
 }
 interface Pigeon {
   x: number;
@@ -318,6 +325,7 @@ export class Animals {
   private readonly p = new THREE.Vector3();
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly pos = { x: 0, y: 0 };
+  private readonly c4 = [0, 0, 0, 0];
 
   constructor(
     private readonly batch: AnimalBatch,
@@ -332,7 +340,8 @@ export class Animals {
     this.sky.length = 0;
   }
 
-  update(dt: number, camera: THREE.Camera, player: PlayerState): void {
+  /** `movers`: the vehicles on the move (crowd.ts), which bowl over a cat too slow to get out of the way. */
+  update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): void {
     this.time += dt;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
@@ -361,6 +370,43 @@ export class Animals {
         if (c.state === 'run' || c.state === 'walk') { c.state = r < 0.5 ? 'sit' : 'loaf'; c.timer = 8 + Math.random() * 14; }
         else if (r < 0.35) { c.state = 'walk'; c.timer = 2 + Math.random() * 4; c.heading += (Math.random() - 0.5) * 2.5; }
         else { c.state = r < 0.65 ? 'sit' : 'loaf'; c.timer = 6 + Math.random() * 12; }
+      }
+      // Clipped by a vehicle: off it flies, a few kilos against a tonne, and comes down on its feet running.
+      if (c.air === undefined) {
+        for (const m of movers) {
+          if (Math.abs(m.z - c.z) > 2 || !contact(c.x, c.y, 0.18, m.x, m.y, m.heading, m.hw, m.hl, this.c4)) continue;
+          const wx = m.vx - m.spin * (this.c4[1] - m.y), wy = m.vy + m.spin * (this.c4[0] - m.x);
+          const closing = -(wx * this.c4[2] + wy * this.c4[3]);
+          if (closing < 1.2) continue;
+          c.vx = -this.c4[2] * closing * 1.1 + wx * 0.3;
+          c.vy = -this.c4[3] * closing * 1.1 + wy * 0.3;
+          c.vz = 1 + closing * 0.18;
+          c.air = 0.01;
+          c.roll = 0;
+          break;
+        }
+      }
+      if (c.air !== undefined) {
+        c.vz! -= 9.81 * dt;
+        c.air += c.vz! * dt;
+        c.roll! += dt * 9;
+        this.pos.x = c.x + c.vx! * dt;
+        this.pos.y = c.y + c.vy! * dt;
+        this.walls.resolveCircle(this.pos, 0.15, c.z);
+        if (!this.terrain.isOpenWater(this.pos.x, this.pos.y, c.z)) { c.x = this.pos.x; c.y = this.pos.y; }
+        c.z = this.terrain.heightAt(c.x, c.y, c.z);
+        if (c.air <= 0) {
+          // Down on its feet (a cat), and away.
+          c.air = c.vx = c.vy = c.vz = c.roll = undefined;
+          c.state = 'run';
+          c.timer = 3;
+          c.heading = Math.atan2(c.x - px, -(c.y - py)) + (Math.random() - 0.5);
+        } else {
+          this.e.set(c.roll!, c.heading, 0);
+          this.m.compose(this.p.set(c.x, c.z + c.air, -c.y), this.q.setFromEuler(this.e), this.one);
+          this.batch.quad(c.kind, this.m, c.phase, 1, 'walk');
+          continue;
+        }
       }
       const speed = c.state === 'run' ? 4.5 : c.state === 'walk' ? 0.5 : 0;
       if (speed) {

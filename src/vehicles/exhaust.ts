@@ -27,6 +27,10 @@ interface Puff {
   grow: number;
   /** How thick it starts. */
   dense: number;
+  /** 0 exhaust; 1 smoke from a wrecked engine (darker, bigger, rising); 2 water from a burst hydrant (falls). */
+  kind: number;
+  /** The ground under water from a hydrant. */
+  floor?: number;
 }
 
 /** A soft round blot, white in the middle fading out, for the puffs. */
@@ -56,6 +60,7 @@ export class Exhaust {
   readonly mesh: THREE.InstancedMesh;
   private readonly puffs: Puff[] = [];
   private readonly alpha: THREE.InstancedBufferAttribute;
+  private readonly shade: THREE.InstancedBufferAttribute;
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly p = new THREE.Vector3();
@@ -68,16 +73,23 @@ export class Exhaust {
     this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
     this.alpha.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aAlpha', this.alpha);
+    this.shade = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
+    this.shade.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('aShade', this.shade);
     const material = new THREE.MeshBasicMaterial({ color: '#d6d5cf', map: puffTexture(), transparent: true, depthWrite: false, fog: true });
     const uNight = NIGHT;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uNight = uNight;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nvarying float vAlpha;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
+        .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nattribute float aShade;\nvarying float vAlpha;\nvarying float vShade;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;\nvShade = aShade;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying float vAlpha;')
-        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= vAlpha;\ndiffuseColor.rgb *= mix(1.0, 0.3, uNight);');
+        .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying float vAlpha;\nvarying float vShade;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.a *= vAlpha;
+          // Smoke greyer and darker the more of it; water a pale blue-white.
+          diffuseColor.rgb = vShade > 1.5 ? vec3(0.82, 0.9, 0.96) : mix(diffuseColor.rgb, vec3(0.16, 0.155, 0.15), vShade);
+          diffuseColor.rgb *= mix(1.0, 0.3, uNight);`);
     };
     material.customProgramCacheKey = () => 'exhaust';
     this.mesh = new THREE.InstancedMesh(geometry, material, MAX);
@@ -104,7 +116,44 @@ export class Exhaust {
         x, y: h, z: -y,
         vx: vx * 0.35 + bx * out + jitter(), vy: 0.12 + rnd() * 0.15, vz: -(vy * 0.35 + by * out) + jitter(),
         age: 0, life: 1.4 + rnd() * 1.0, size: 0.08, grow: 0.35 + rnd() * 0.2,
-        dense: 0.16 + Math.min(accel, 3) * 0.05,
+        dense: 0.16 + Math.min(accel, 3) * 0.05, kind: 0,
+      });
+    }
+  }
+
+  private owedSmoke = 0;
+  private owedWater = 0;
+
+  /**
+   * Smoke from a knocked-about engine at map point (x, y), height h, for `dt` s, the car going at
+   * (vx, vy): `wreck` 0 a wisp of steam-grey .. 1 thick dark smoke (ISSUES V13).
+   */
+  smoke(x: number, y: number, h: number, vx: number, vy: number, wreck: number, dt: number): void {
+    this.owedSmoke += (5 + wreck * 9) * dt;
+    while (this.owedSmoke >= 1) {
+      this.owedSmoke -= 1;
+      if (this.puffs.length >= MAX) this.puffs.shift();
+      this.puffs.push({
+        x: x + (rnd() - 0.5) * 0.5, y: h, z: -y + (rnd() - 0.5) * 0.5,
+        vx: vx * 0.25 + (rnd() - 0.5) * 0.3, vy: 0.6 + rnd() * 0.5, vz: -vy * 0.25 + (rnd() - 0.5) * 0.3,
+        age: 0, life: 2 + rnd() * 1.5, size: 0.5, grow: 0.7 + wreck * 0.5,
+        dense: 0.7 + wreck * 0.3, kind: 1,
+      });
+    }
+  }
+
+  /** Water from a burst hydrant at map point (x, y), its top at height h, for `dt` s: `strength` 0..1 as it dies down. */
+  water(x: number, y: number, h: number, strength: number, dt: number): void {
+    this.owedWater += 60 * strength * dt;
+    while (this.owedWater >= 1) {
+      this.owedWater -= 1;
+      if (this.puffs.length >= MAX) this.puffs.shift();
+      const a = rnd() * Math.PI * 2, out = 0.4 + rnd() * 0.6;
+      this.puffs.push({
+        x, y: h, z: -y,
+        vx: Math.cos(a) * out, vy: (7 + rnd() * 2.5) * (0.5 + 0.5 * strength), vz: Math.sin(a) * out,
+        age: 0, life: 1.8 + rnd() * 0.4, size: 0.22, grow: 0.45,
+        dense: 0.9, kind: 2, floor: h - 0.75,
       });
     }
   }
@@ -116,11 +165,17 @@ export class Exhaust {
       const p = this.puffs[i];
       p.age += dt;
       if (p.age >= p.life) { this.puffs.splice(i, 1); continue; }
-      // The air slows it; warm, it rises a little.
-      const drag = Math.exp(-dt * 2.2);
-      p.vx *= drag;
-      p.vz *= drag;
-      p.vy = p.vy * drag + 0.08 * dt;
+      if (p.kind === 2) {
+        // Water falls, and splashes out where it lands.
+        p.vy -= 9.81 * dt;
+        if (p.y < (p.floor ?? 0) && p.vy < 0) { p.y = p.floor ?? 0; p.vy = 0; p.vx *= 0.9; p.vz *= 0.9; }
+      } else {
+        // The air slows it; warm, it rises a little (smoke from a hot engine, more).
+        const drag = Math.exp(-dt * (p.kind ? 1.2 : 2.2));
+        p.vx *= drag;
+        p.vz *= drag;
+        p.vy = p.vy * drag + (p.kind ? 0.35 : 0.08) * dt;
+      }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -132,6 +187,7 @@ export class Exhaust {
       this.m.compose(this.p.set(p.x, p.y, p.z), this.q, this.s.setScalar(p.size));
       this.mesh.setMatrixAt(n, this.m);
       this.alpha.setX(n, p.dense * Math.min(1, p.age / 0.12) * (1 - t) ** 1.5);
+      this.shade.setX(n, p.kind === 2 ? 2 : p.kind === 1 ? Math.min(1, (p.dense - 0.6) * 2.5) : 0);
       n++;
     }
     this.mesh.count = n;
@@ -139,6 +195,7 @@ export class Exhaust {
     if (n) {
       this.mesh.instanceMatrix.needsUpdate = true;
       this.alpha.needsUpdate = true;
+      this.shade.needsUpdate = true;
     }
   }
 }

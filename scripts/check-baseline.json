@@ -76,11 +76,11 @@
     "since": "2026-10-11"
   },
   "ped-crossings": {
-    "max": 178,
+    "max": 127,
     "since": "2026-10-11"
   },
   "ped-in-shops": {
-    "max": 111,
+    "max": 0,
     "since": "2026-10-11"
   },
   "traffic-in-belts": {
@@ -96,7 +96,7 @@
     "since": "2026-10-11"
   },
   "ped-at-props": {
-    "max": 1,
+    "max": 0,
     "since": "2026-10-11"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-11"
   },
   "traffic-blocked": {
-    "max": 942,
+    "max": 936,
     "since": "2026-10-11"
   },
   "ride-over-balls": {
@@ -136,6 +136,30 @@
     "since": "2026-10-11"
   },
   "belts-drawn": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "crash-trunks": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "crash-lamps": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "ragdolls-up": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "bail-out": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "crash-momentum": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "rollover": {
     "max": 0,
     "since": "2026-10-11"
   }
