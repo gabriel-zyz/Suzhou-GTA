@@ -5,7 +5,9 @@ import { STEP, type Terrain } from '../world/terrain';
 import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle, wheelSpots } from './models';
 import { swayStep } from './suspension';
-import { CARS, carLayout, carTops } from './cars';
+import { CARS, carLayout, carTops, handlingOf, isElectric } from './cars';
+import { cycleKind } from './cycles';
+import { BUS } from './bus';
 import { Tumble } from './tumble';
 import { burst, shatter } from './wreck';
 import { NIGHT } from '../world/night';
@@ -87,8 +89,8 @@ export const HANDLING: Record<VehicleType, Handling> = {
     circles: [-0.5, 0.5], radius: 0.38, cameraHeight: 1.5, cameraDistance: 5, corner: 9.5, mass: MASS[VehicleType.Ebike], hw: 0.25, hl: 0.85,
   },
   [VehicleType.Bus]: {
-    maxSpeed: 17, accel: 3.2, brake: 9, maxReverse: 4, maxSteer: 0.55, steerFalloff: 8, wheelbase: 6.2,
-    circles: [-4.75, -1.6, 1.6, 4.75], radius: 1.3, cameraHeight: 3, cameraDistance: 15, corner: 6, mass: MASS[VehicleType.Bus], hw: 1.25, hl: 6,
+    maxSpeed: 17, accel: 3.2, brake: 9, maxReverse: 4, maxSteer: 0.55, steerFalloff: 8, wheelbase: BUS.axles[0] - BUS.axles[1],
+    circles: [-4.25, -1.42, 1.42, 4.25], radius: 1.17, cameraHeight: 2.7, cameraDistance: 13.5, corner: 6, mass: MASS[VehicleType.Bus], hw: BUS.hw, hl: BUS.hl,
   },
   // A shared bike under leg power: slow to get going, about 23 km/h flat out, and it freewheels a
   // long way. Backwards it's only pushed, at a shuffle.
@@ -136,6 +138,10 @@ interface Controls {
 }
 
 const nobody: Controls = { throttle: false, reverse: false, handbrake: false, steer: 0 };
+
+/** Its own random stream (a misfiring engine), so the regression checks' Math.random is left alone. */
+let driveSeed = 0x51ed27;
+const driveRandom = (): number => ((driveSeed = (Math.imul(driveSeed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
 /**
  * Shuffling a bike or scooter back (ISSUES P30), one push of the left foot at a time: down, push,
@@ -226,6 +232,8 @@ export class Driver implements Driven {
   private readonly shuffle = new Shuffle();
   /** Asked to stop (getting off at a crawl): the brakes on, whatever the keys, until it stands. */
   halt = false;
+  /** A duty vehicle's beacons going (E). */
+  sirens = false;
   /** How hard the body is being shaken (0..1), driving through hedges. */
   private shake = 0;
   readonly handling: Handling;
@@ -261,6 +269,18 @@ export class Driver implements Driven {
   loose: 'brake' | 'coast' | null = null;
   /** Seconds it has stood still with nobody at the wheel. */
   still = 0;
+  /**
+   * How it drives beyond the handling numbers (ISSUES V21): how readily the back steps out (0..1),
+   * how high its weight sits (m: tipping over), electric (all its pull from a standstill).
+   */
+  private readonly drift: number = 0.3;
+  private readonly com: number = 0.5;
+  private readonly electric: boolean = false;
+  /** A worn engine missing (s left of a cut-out), and the wait to the next. */
+  private misfire = 0;
+  private nextMisfire = 1;
+  /** How hard the tyres are scrubbing this frame (0..1): skid marks and tyre smoke (main.ts). */
+  skid = 0;
 
   constructor(
     readonly vehicle: Vehicle,
@@ -274,13 +294,27 @@ export class Driver implements Driven {
   ) {
     const h = HANDLING[vehicle.type];
     if (vehicle.type === VehicleType.Car) {
-      // A car's wheelbase and bulk by its model.
-      const l = carLayout(vehicle.model), off = l.hl - l.hw, def = CARS[vehicle.model];
+      // A car's wheelbase and bulk by its model, and how it drives by its kind (ISSUES V21): its pull,
+      // top speed, brakes, grip, weight; the drifters' tyres let go sooner sideways.
+      const l = carLayout(vehicle.model), off = l.hl - l.hw, def = CARS[vehicle.model], H = handlingOf(vehicle.model);
       const n = Math.max(3, Math.ceil((2 * off) / 1.5) + 1);
-      this.handling = { ...h, wheelbase: l.axles[0] - l.axles[l.axles.length - 1], circles: Array.from({ length: n }, (_, i) => -off + (2 * off * i) / (n - 1)), radius: l.hw, hw: l.hw, hl: l.hl };
+      this.handling = {
+        ...h, wheelbase: l.axles[0] - l.axles[l.axles.length - 1], circles: Array.from({ length: n }, (_, i) => -off + (2 * off * i) / (n - 1)), radius: l.hw, hw: l.hw, hl: l.hl,
+        maxSpeed: H.top, accel: H.accel, brake: H.brake, corner: H.corner, mass: H.mass, maxReverse: H.reverse, grip: 10 * (1 - 0.45 * (H.drift - 0.3)),
+        cameraDistance: Math.max(h.cameraDistance, 1.6 * l.hl + 0.8), cameraHeight: h.cameraHeight + Math.max(0, (def?.h ?? 1.45) - 1.6) * 0.8,
+      };
+      this.drift = H.drift;
+      this.com = H.com;
+      this.electric = isElectric(vehicle.model);
       // The slow ones (three-wheelers, runabouts, the sightseeing cart): their own top speed and
       // pull, and the camera as far back as their size wants; they grip and weigh less.
-      if (def?.top) Object.assign(this.handling, { maxSpeed: def.top, accel: def.accel ?? h.accel, maxReverse: 3, cameraDistance: Math.max(5.5, 1.7 * l.hl + 1.3), cameraHeight: def.trike ? 1.5 : h.cameraHeight + Math.max(0, def.h - 1.6), corner: 9, mass: def.trike ? 0.4 : 0.7 });
+      if (def?.top) Object.assign(this.handling, { maxSpeed: def.top, accel: def.accel ?? h.accel, maxReverse: 3, cameraDistance: Math.max(5.5, 1.7 * l.hl + 1.3), cameraHeight: def.trike ? 1.5 : h.cameraHeight + Math.max(0, def.h - 1.6), corner: def.drive?.corner ?? 9, mass: def.drive?.mass ?? (def.trike ? 0.4 : 0.7) });
+    } else if (isCycle(vehicle.type) && vehicle.variant) {
+      // A kick scooter, a balance scooter, a town bicycle (cycles.ts): its own pull, top speed and weight; a balance scooter turns on the spot.
+      const k = cycleKind(vehicle.type, vehicle.variant);
+      this.handling = { ...h, maxSpeed: k.top, accel: k.accel, mass: k.mass, hw: k.hw, hl: k.hl, circles: [-k.hl * 0.5, k.hl * 0.5], radius: Math.max(0.22, k.hw), maxReverse: k.ride === 'board' ? 1.2 : h.maxReverse, corner: k.ride === 'board' ? 5 : h.corner };
+      if (k.ride === 'board') Object.assign(this.handling, { maxSteer: 1.1, wheelbase: 0.35, steerFalloff: 3, cameraDistance: 4.2 });
+      if (k.ride === 'kick') Object.assign(this.handling, { wheelbase: 0.88, cameraDistance: 4.4 });
     } else this.handling = h;
     this.inertia = inertiaOf(this.handling.mass, this.handling.hw, this.handling.hl);
     this.y = vehicle.z;
@@ -407,9 +441,18 @@ export class Driver implements Driven {
       if (v.lamps) v.lamps.set(0, 0, 0, v.lamps.w);
       return;
     }
-    // A worn-out engine pulls less and tops out lower (ISSUES V13).
+    // A worn-out engine pulls less and tops out lower (ISSUES V13), more so the worse it is, and
+    // once badly knocked about it misfires: the power cuts out for a moment now and then (V21).
     const health = v.health ?? 1;
-    const engine = health > 0.35 ? 1 : 0.35 + health * 1.85;
+    let engine = 0.3 + 0.7 * THREE.MathUtils.smoothstep(health, 0.08, 0.7);
+    if (health < 0.45 && v.type === VehicleType.Car) {
+      this.nextMisfire -= dt;
+      if (this.nextMisfire <= 0) {
+        this.misfire = 0.12 + driveRandom() * 0.25;
+        this.nextMisfire = 0.4 + driveRandom() * 2.5 * health;
+      }
+    }
+    if (this.misfire > 0) { this.misfire -= dt; engine *= 0.12; }
     const grounded = !this.air;
     // Burst tyres (ISSUES V16): on the rims it grips and corners worse, drags, tops out lower, and
     // pulls to the side they're on.
@@ -431,7 +474,10 @@ export class Driver implements Driven {
     this.back += ((c.reverse && !scooting ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
     if (grounded) {
       if (this.gas > 0.01) {
-        this.speed += (this.speed < 0 ? h.brake : h.accel * engine * (1 - Math.max(this.speed, 0) / (h.maxSpeed * (0.6 + 0.4 * engine) * worn))) * this.gas * dt;
+        // Petrol: the pull falls away steadily with speed; electric: nearly all of it until well up (V21).
+        const top = h.maxSpeed * (0.6 + 0.4 * engine) * worn, f = Math.max(this.speed, 0) / top;
+        const pull = this.electric ? 1 - f ** 2.4 : 1 - f;
+        this.speed += (this.speed < 0 ? h.brake : h.accel * engine * pull) * this.gas * dt;
       }
       if (this.back > 0.01) {
         this.speed -= (this.speed > 0.5 || cycle ? h.brake : h.accel * 0.6) * this.back * dt;
@@ -462,8 +508,11 @@ export class Driver implements Driven {
     const limit = h.maxSteer / (1 + Math.abs(this.speed) / h.steerFalloff);
     this.steer += (c.steer * limit - this.steer) * Math.min(1, dt * 8);
     let yawRate = grounded ? (this.speed / h.wheelbase) * Math.tan(this.steer) : 0;
+    // The handbrake locks the back wheels: they slide, the nose comes round (the drifters more).
     const sliding = c.handbrake && Math.abs(this.speed) > 3;
-    if (sliding) yawRate *= 1.6;
+    if (sliding) yawRate *= 1.6 + 0.6 * (this.drift - 0.3);
+    // Power on in a bend: a car that drifts steps its tail out (V21).
+    if (!sliding && grounded && this.drift > 0.4 && this.gas > 0.6 && Math.abs(this.steer) > 0.15 && this.speed > 6) yawRate *= 1 + (this.drift - 0.4) * 0.6 * this.gas;
     const most = ((sliding ? 1.6 : 1.25) * h.corner * worn) / Math.max(Math.abs(this.speed), 1);
     yawRate = THREE.MathUtils.clamp(yawRate, -most, most);
     if (pull && grounded) yawRate += pull * 0.008 * this.speed;
@@ -478,13 +527,16 @@ export class Driver implements Driven {
     this.spin *= Math.exp(-dt * (grounded ? 2.5 : 0.3));
     if (Math.abs(this.spin) < 0.01) this.spin = 0;
     if (grounded) {
-      const grip = (h.grip ?? 10) * (sliding ? 0.18 : 1) * worn;
+      const grip = (h.grip ?? 10) * (sliding ? 0.18 + 0.12 * (0.3 - this.drift) : 1) * worn;
       const take = this.slip * (1 - Math.exp(-grip * dt)), most = h.corner * 1.2 * worn * dt;
       this.slip -= THREE.MathUtils.clamp(take, -most, most);
       // Sideways the tyres also scrub speed.
       this.slip -= Math.sign(this.slip) * Math.min(Math.abs(this.slip), 1.5 * dt);
       if (Math.abs(this.slip) < 0.01) this.slip = 0;
     }
+    // Scrubbing: sliding sideways, locked up under the handbrake, or braking or pulling away flat out (V21).
+    const hardBrake = grounded && this.back > 0.8 && this.speed > 8, launch = grounded && this.gas > 0.9 && this.speed < 5 && this.speed > 0.3 && h.accel > 7.5;
+    this.skid = !grounded || isCycle(v.type) ? 0 : Math.min(1, Math.max(THREE.MathUtils.smoothstep(Math.abs(this.slip), 1.8, 5), sliding ? 0.8 : 0, hardBrake ? 0.6 : 0, launch ? 0.5 : 0));
 
     // Move in sub-steps, resolving walls and other vehicles at each; what is hit pushes back.
     const feet = this.air ? this.y : v.z;
@@ -635,7 +687,7 @@ export class Driver implements Driven {
       v.lamps.x = this.loose ? 0 : NIGHT.value > 0.3 ? 1 : 0.5;
       const braking = (c.reverse && this.speed > 0.3) || (c.throttle && this.speed < -0.3) || c.handbrake || (Math.abs(this.speed) < 0.3 && !c.throttle && !c.reverse && !this.loose);
       v.lamps.y += ((braking ? 1 : 0) - v.lamps.y) * Math.min(1, dt * 12);
-      v.lamps.z = this.speed < -0.2 && !this.loose ? 4 : 0;
+      v.lamps.z = (this.speed < -0.2 && !this.loose ? 4 : 0) + (this.sirens ? 8 : 0);
     }
     if (dt > 0) this.accel += ((this.speed - this.lastSpeed) / dt - this.accel) * Math.min(1, dt * 5);
     this.lastSpeed = this.speed;
@@ -645,8 +697,8 @@ export class Driver implements Driven {
     // Ridden, the kickstand is up (getting on flicks it up, main.ts stepBoarding; got straight on, it's kicked up now).
     if (v.type === VehicleType.Bike && (v.stand ?? 0) < 1) v.stand = Math.min(1, (v.stand ?? 0) + dt * 4);
     this.fleet.sync(v, this.lean + jolt * 0.07 + this.footing.roll, Math.abs(jolt) * 0.08, this.air ? [this.y, this.pitch] : undefined);
-    // The cranks follow the back wheel while pedalling (freewheeling, they stop).
-    if (v.type === VehicleType.Bike) {
+    // The cranks follow the back wheel while pedalling (freewheeling, they stop); a pedicab's too.
+    if (v.type === VehicleType.Bike || (v.type === VehicleType.Car && CARS[v.model]?.trike === 'pedicab')) {
       if (c.throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
       // Stopped with a foot down, the other pedal is brought round to push off on.
       else if (this.footing.down > 0.5) this.crank += Math.atan2(Math.sin(READY_CRANK - this.crank), Math.cos(READY_CRANK - this.crank)) * Math.min(1, dt * 4);
@@ -657,7 +709,9 @@ export class Driver implements Driven {
     const moving = Math.abs(this.speed) > 0.05 || Math.abs(this.slip) > 0.05 || Math.abs(this.spin) > 0.02 || this.air;
     this.still = moving ? 0 : this.still + dt;
     // Sliding sideways fast into a kerb: the tyres catch on it and it trips over.
-    if (!this.air && !this.tip && Math.abs(this.slip) > TRIP_SLIP && v.type === VehicleType.Car) {
+    // A tall car (its weight high up) trips at a lower sideways speed and goes over harder (V21).
+    const tall = this.com / 0.5;
+    if (!this.air && !this.tip && Math.abs(this.slip) > TRIP_SLIP / tall && v.type === VehicleType.Car) {
       const side = Math.sign(this.slip), fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       let kerb = 0;
       for (const along of [-h.hl * 0.5, 0, h.hl * 0.5]) {
@@ -665,7 +719,7 @@ export class Driver implements Driven {
         kerb = Math.max(kerb, this.terrain.heightAt(x, y, v.z) - v.z);
       }
       if (kerb > TRIP_KERB && kerb < STEP + 0.1) {
-        this.tip = this.slip * TRIP_ROLL;
+        this.tip = this.slip * TRIP_ROLL * Math.sqrt(tall);
         // Into the kerb sideways, hard: the tyres on that side burst (right of it: the odd ones).
         if (Math.abs(this.slip) > 7) for (const i of side > 0 ? [1, 3] : [0, 2]) burst(v, i);
       }

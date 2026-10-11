@@ -16,7 +16,7 @@ const AVATAR_OF: Record<string, string> = {
   collegeBoy: 'mhood', dogGuy: 'mhood',
   coder: 'mrider', riderY: 'mrider', riderB: 'mrider', deliveryWalker: 'mrider', dancer: 'mrider',
   courier: 'mwork', worker: 'mwork', photographer: 'mwork',
-  guard: 'mguard', warden: 'mguard',
+  guard: 'mguard', warden: 'mguard', police: 'mguard',
   gymGuy: 'msport', baller: 'msport', shirtless: 'msport',
   grandpa: 'mshorts', touristMan: 'mshorts', foreigner: 'mshorts', bellyUncle: 'mshorts',
   taichi: 'mold', cadre: 'mold', fisher: 'mold', boatman: 'mold', monk: 'mold', teaUncle: 'mold', birdUncle: 'mold', longJohns: 'mold', backwards: 'mold',

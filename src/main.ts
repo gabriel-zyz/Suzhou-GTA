@@ -22,7 +22,8 @@ import { buildSites } from './world/sites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
 import { buildStreetMarks } from './world/streetMarks';
-import { buildBillboards } from './world/billboards';
+import { boxesInTown, buildBillboards, chainLooks } from './world/billboards';
+import { AD_SCREENS, paintBusAd } from './world/adPaint';
 import { buildWires } from './world/wires';
 import { addArchways, archwayColliders } from './world/archways';
 import { buildLandmarks } from './world/landmarks';
@@ -50,15 +51,19 @@ import { NIGHT, setNight } from './world/night';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
-import { BIKE, VehicleType, isCycle, lieLift } from './vehicles/models';
+import { BIKE, VehicleType, isCycle, lieLift, wheelSpots } from './vehicles/models';
+import { BUS, BUS_ADS, paintBusAds } from './vehicles/bus';
 import { Traffic, WAITING } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
+import { Skids } from './vehicles/skids';
+import { Undershadows } from './vehicles/undershadow';
 import { Bits, Flames } from './vehicles/fire';
 import { Wrecks, holdDoor } from './vehicles/wreck';
-import { CARS, carLayout, carShape } from './vehicles/cars';
+import { CARS, PEDICAB_SHIFT, carLayout, carShape } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
-import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, type Footing, type Look, type Pose } from './people/figures';
+import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Footing, type Look, type Pose } from './people/figures';
+import { cycleKind } from './vehicles/cycles';
 import { DOOR_OPEN, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
 import { copyMocap, newMocapPose } from './people/mocap';
 import { BODY } from './people/body';
@@ -324,6 +329,12 @@ async function main(): Promise<void> {
   const fringes = belts.fringes();
   // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
   const litter = new LeafLitter(graph, terrain, world);
+  {
+    // The buses' adverts (ISSUES V27): chains with shops in town, as their screens and light boxes show them.
+    const looks = chainLooks(world), seen = new Set<string>();
+    const ads = [...AD_SCREENS, ...boxesInTown(world)].filter((ad) => ad.n && ad.head && looks.has(ad.n) && !seen.has(ad.n) && seen.add(ad.n)).slice(0, BUS_ADS);
+    if (ads.length) paintBusAds((g, i, w, h) => paintBusAd(g, w, h, ads[i % ads.length], looks.get(ads[i % ads.length].n!)));
+  }
   scene.add(
     fringes,
     litter.group,
@@ -438,6 +449,12 @@ async function main(): Promise<void> {
   // Puffs from the tailpipes of the cars that burn petrol.
   const exhaust = new Exhaust();
   traffic.exhaust = exhaust;
+  // Skid marks where the player's tyres scrub the road; the dark under every vehicle near (ISSUES V21).
+  const skids = new Skids();
+  scene.add(skids.mesh);
+  const undershadows = new Undershadows();
+  scene.add(undershadows.mesh);
+  traffic.undershadows = undershadows;
   // After dark, the headlamps light the road ahead.
   const headlights = new Headlights();
   traffic.headlights = headlights;
@@ -578,12 +595,16 @@ async function main(): Promise<void> {
       loose.splice(rolling, 1);
       driver.loose = null;
     } else driver = new Driver(v, walls, fleet, terrain, others, hedges, posts);
-    if (v.type === VehicleType.Ebike) player.mount(object, EBIKE_SEAT.z, EBIKE_SEAT.y);
+    const stood = standOn(v);
+    if (stood) player.mount(object, 0, stood.deck ?? 0.12, standPoseOf(stood, player.pose));
+    else if (v.type === VehicleType.Ebike) player.mount(object, EBIKE_SEAT.z, EBIKE_SEAT.y);
     else if (v.type === VehicleType.Bike) player.mount(object, BIKE.saddle[1], 0, pedalPose(player.pose, 0));
     else if (v.type === VehicleType.Car) {
       // Behind the wheel, seen through the glass; astride a three-wheeler.
       const l = carLayout(v.model), seat = l.seat;
-      if (l.ride) player.mount(object, seat.z, seat.y, RIDING, seat.x);
+      // A pedicab pedalled as a bike, on BIKE's numbers PEDICAB_SHIFT forward.
+      if (CARS[v.model]?.trike === 'pedicab') player.mount(object, PEDICAB_SHIFT + BIKE.saddle[1], 0, pedalPose(player.pose, 0));
+      else if (l.ride) player.mount(object, seat.z, seat.y, RIDING, seat.x);
       else player.mount(object, seat.z, seat.y - BODY.hipY, CARS[v.model]?.cab ? DRIVING_CAB : DRIVING, seat.x);
     } else player.object.visible = false;
     walkDistance = view.distance;
@@ -617,7 +638,7 @@ async function main(): Promise<void> {
       bail(d);
       return;
     }
-    const side = v.type === VehicleType.Bus ? 1.9 : v.type === VehicleType.Car ? 1.5 : 0.8;
+    const side = v.type === VehicleType.Bus ? 1.75 : v.type === VehicleType.Car ? 1.5 : 0.8;
     // Step out on the left of the nose if there's room, otherwise the right.
     const lx = Math.cos(v.heading), ly = Math.sin(v.heading);
     const spots = [1, -1].map((s) => {
@@ -770,6 +791,15 @@ async function main(): Promise<void> {
     }
     return DOOR_OPEN;
   };
+  /** A kick scooter or a balance scooter (cycles.ts): stood on, not sat on. */
+  const standOn = (v: Vehicle) => {
+    if (!isCycle(v.type) || !v.variant) return null;
+    const k = cycleKind(v.type, v.variant);
+    return k.ride === 'kick' || k.ride === 'board' ? k : null;
+  };
+  /** Stood on one: the feet on its deck, the hands on its grips (from the deck). */
+  const standPoseOf = (k: ReturnType<typeof cycleKind>, out: Pose, scale = 1, lean = 0) =>
+    standPose(out, k.feet!, k.grips ? [k.grips[0], k.grips[1] - (k.deck ?? 0), k.grips[2]] : null, scale, lean);
   const kindOf = (v: Vehicle): 'car' | CycleKind | null =>
     v.type === VehicleType.Bike ? 'bike' : v.type === VehicleType.Ebike ? 'ebike' : v.type === VehicleType.Car ? (carLayout(v.model).ride ? 'trike' : 'car') : null;
   /** A stopped rider's footing: the left foot down, the bike leant onto it (Driver's footwork at rest). */
@@ -779,6 +809,8 @@ async function main(): Promise<void> {
     const kind = kindOf(v), scale = Ragdoll.scaleOf(look);
     const pose: Pose = { ...DRIVING };
     if (kind === 'bike') return { look, scale, pose: pedalPose(pose, BIKE.ready, scale, stoppedFooting()), origin: [0, 0, BIKE.saddle[1]] };
+    const stood = standOn(v);
+    if (stood) return { look, scale, pose: standPoseOf(stood, pose, scale), origin: [0, stood.deck ?? 0.12, 0] };
     if (kind === 'ebike') return { look, scale, pose: ridePose(pose, scale, stoppedFooting()), origin: [0, EBIKE_SEAT.y, EBIKE_SEAT.z] };
     const l = carLayout(v.model), seat = l.seat;
     if (kind === 'trike') return { look, scale, pose: ridePose(pose, scale), origin: [seat.x, seat.y, seat.z] };
@@ -793,6 +825,8 @@ async function main(): Promise<void> {
   const getIn = (v: Vehicle, victim: Boarding['victim'] = null, tip = 0): boolean => {
     const kind = kindOf(v);
     if (!kind) return false;
+    // A kick or balance scooter standing: just stepped onto (no seat to swing a leg over).
+    if (standOn(v) && !fleet.lying(v)) { enter(v); return true; }
     // Still rolling (left to roll on after jumping out): in as it goes, no stopping to open the door.
     const rolling = loose.find((d) => d.vehicle === v);
     if (rolling && Math.hypot(rolling.vx, rolling.vy) > 0.4) return false;
@@ -1031,7 +1065,7 @@ async function main(): Promise<void> {
   const pickUp = (index: number) => {
     const f = traffic.takeFallen(index);
     if (!f) return;
-    const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z);
+    const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z, undefined, 0, false, undefined, undefined, f.variant);
     v.transient = true;
     // It was being ridden: the kickstand up.
     if (f.type === VehicleType.Bike) v.stand = 1;
@@ -1064,11 +1098,18 @@ async function main(): Promise<void> {
     }
     const taken = traffic.hijack(px, py, only ? 1e9 : ENTER_REACH, player.position.y, only);
     if (!taken) return false;
-    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, taken.type !== VehicleType.Car && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate);
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, isCycle(taken.type) && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate, taken.traits, taken.variant);
     v.transient = true;
     v.health = taken.health;
     if (taken.type === VehicleType.Bike) v.stand = 1;
     if (v.dents && taken.dent.w > 0) v.dents[0].copy(taken.dent);
+    // A car's passengers get out of the far side and run (a bus's below).
+    if (taken.type !== VehicleType.Bus) taken.passengers.forEach((look, k) => {
+      const fx = Math.sin(taken.heading), fy = -Math.cos(taken.heading), lx2 = Math.cos(taken.heading), ly2 = Math.sin(taken.heading);
+      const q = { x: taken.x - lx2 * 1.5 + fx * (0.4 - k * 0.9), y: taken.y - ly2 * 1.5 + fy * (0.4 - k * 0.9) };
+      walls.resolveCircle(q, 0.35, taken.z);
+      crowd.spawnFleeing(q.x, q.y, look, player.position.x, -player.position.z);
+    });
     // Stopped (at the lights): held up, the player walks to the door and pulls them out (ISSUES P29).
     if (Math.abs(near.speed) < JACK_STILL && taken.type !== VehicleType.Bus) {
       const look = taken.rider ?? randomLook();
@@ -1087,15 +1128,15 @@ async function main(): Promise<void> {
     // Yanked out by the collar: the shoulders go first and they land on their back.
     rag.tilt(lx * side, ly * side, 0.9);
     rag.hit(lx * side * 0.9, 0.3, -ly * side * 0.9, 0.3, 1.4, 3);
-    // A bus empties: the passengers pile out of the doors and run for it.
+    // A bus empties: the passengers that were in it pile out of the two doors and run for it.
     if (taken.type === VehicleType.Bus) {
       const fx = Math.sin(taken.heading), fy = -Math.cos(taken.heading);
-      for (let k = 0; k < 5; k++) {
-        const along = k < 3 ? 4.6 : -0.4, out = 2 + Math.random();
+      taken.passengers.forEach((look, k) => {
+        const along = (k % 2 ? BUS.middleDoor : BUS.frontDoor) + (Math.random() - 0.5) * 0.8, out = 1.8 + Math.random();
         const q = { x: taken.x + fx * along + fy * out, y: taken.y + fy * along - fx * out };
         walls.resolveCircle(q, 0.35, taken.z);
-        crowd.spawnFleeing(q.x, q.y, randomLook(), taken.x, taken.y);
-      }
+        crowd.spawnFleeing(q.x, q.y, look, taken.x, taken.y);
+      });
     }
     enter(v);
     // On at the speed it was going.
@@ -1134,6 +1175,8 @@ async function main(): Promise<void> {
     if (!hijack(id)) alight();
   };
   const tour = TOUR.map((name) => ({ name, at: findPlace(name) })).filter((s) => s.at) as { name: string; at: { x: number; y: number } }[];
+  // The town bicycles keep to round the sights (ISSUES V21).
+  traffic.sights = tour.map((t) => t.at);
   let tourIndex = 0;
   const teleportTo = (name: string): boolean => {
     const at = findPlace(name);
@@ -1156,6 +1199,7 @@ async function main(): Promise<void> {
     crowd.reset();
     ragdolls.clear();
     wrecks.reset();
+    skids.reset();
     bits.reset();
     flames.reset();
     animals.reset();
@@ -1353,6 +1397,11 @@ async function main(): Promise<void> {
       teleportTo(stop.name);
     }
     if (input.consume('KeyH')) hud.toggleHelp();
+    // E: a duty vehicle's beacons and sirens on or off (ISSUES V21).
+    if (input.consume('KeyE') && driver && driver.vehicle.type === VehicleType.Car && CARS[driver.vehicle.model]?.beacons) {
+      driver.sirens = !driver.sirens;
+      hud.flash(driver.sirens ? '警灯开了' : '警灯关了');
+    }
 
     const ridden = riding ? traffic.bus(riding) : null;
     if (riding && !ridden) alight();
@@ -1419,8 +1468,11 @@ async function main(): Promise<void> {
       heading = v.heading;
       if (driver && !boarding) {
         // Riding: the feet on the pedals or the footboard, or down on the road at a stop (ISSUES P29 P30).
-        if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank, 1, driver.footing);
+        const stood = standOn(v);
+        if (stood) standPoseOf(stood, player.pose, 1, THREE.MathUtils.clamp(driver.accel * 0.03, -0.1, 0.15));
+        else if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank, 1, driver.footing);
         else if (v.type === VehicleType.Ebike) ridePose(player.pose, 1, driver.footing);
+        else if (v.type === VehicleType.Car && CARS[v.model]?.trike === 'pedicab') pedalPose(player.pose, driver.crank, 1, driver.footing);
         else if (v.type === VehicleType.Car && carLayout(v.model).ride) ridePose(player.pose, 1);
         // The player's position tracks the vehicle for the sun, map and labels.
         player.position.set(v.x, v.object?.position.y ?? 0, -v.y);
@@ -1547,10 +1599,28 @@ async function main(): Promise<void> {
     // Anyone sat in a parked car that's been taken or shoved gets out and runs.
     for (const v of fleet.evicted.splice(0)) {
       const lx = Math.cos(v.heading), ly = Math.sin(v.heading), s = carLayout(v.model).seat.x > 0 ? 1 : -1;
+      if (v.type === VehicleType.Bus) {
+        // Off a bus by its doors, on the right: the driver by the front one, the rest by either.
+        const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), out = BUS.hw + 0.7;
+        [v.occupant ?? randomLook(), ...(v.passengers?.splice(0) ?? [])].forEach((look, k) => {
+          const along = (k % 2 ? BUS.middleDoor : BUS.frontDoor) + (k > 1 ? (Math.random() - 0.5) * 0.8 : 0);
+          const q = { x: v.x + fx * along - lx * out, y: v.y + fy * along - ly * out };
+          walls.resolveCircle(q, 0.35, v.z);
+          crowd.spawnFleeing(q.x, q.y, look, player.position.x, -player.position.z);
+        });
+        v.occupant = undefined;
+        continue;
+      }
       const spot = { x: v.x + lx * 1.4 * s, y: v.y + ly * 1.4 * s };
       walls.resolveCircle(spot, 0.35, v.z);
       crowd.spawnFleeing(spot.x, spot.y, v.occupant ?? traffic.occupantOf(v) ?? randomLook(), player.position.x, -player.position.z);
       v.occupant = undefined;
+      // Whoever rode with them gets out of the other side.
+      for (const look of v.passengers?.splice(0) ?? []) {
+        const q = { x: v.x - lx * 1.4 * s, y: v.y - ly * 1.4 * s };
+        walls.resolveCircle(q, 0.35, v.z);
+        crowd.spawnFleeing(q.x, q.y, look, player.position.x, -player.position.z);
+      }
     }
     // Done-with cars out of traffic go once far off; a few a second is plenty.
     pruneTimer -= dt;
@@ -1572,13 +1642,28 @@ async function main(): Promise<void> {
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), lx = Math.cos(v.heading), ly = Math.sin(v.heading);
       exhaust.emit(v.x + lx * e.x + fx * e.z, v.y + ly * e.x + fy * e.z, v.z + e.y, fx * driver.speed, fy * driver.speed, -fx, -fy, Math.max(0, driver.accel), dt);
     }
+    // Skid marks and tyre smoke where the player's tyres scrub (ISSUES V21): behind the back wheels,
+    // and the front ones too when it's sliding or braking hard.
+    if (driver && driver.vehicle.type === VehicleType.Car && driver.skid > 0) {
+      const v = driver.vehicle, spots = wheelSpots(v.type, v.model);
+      const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), lx = Math.cos(v.heading), ly = Math.sin(v.heading);
+      spots.forEach((w, i) => {
+        const front = i < spots.length / 2;
+        const amount = front ? driver!.skid * (Math.abs(driver!.slip) > 2 ? 0.8 : 0.4) : driver!.skid;
+        const x = v.x + lx * w.x + fx * w.z, y = v.y + ly * w.x + fy * w.z;
+        skids.wheel(i, x, y, v.z, amount);
+        if (!front && amount > 0.3) exhaust.tyre(x, y, v.z, driver!.vx, driver!.vy, amount, dt);
+      });
+    } else if (driver) for (let i = 0; i < 4; i++) skids.wheel(i, 0, 0, 0, 0);
+    skids.update(dt);
     // Smoke from engines knocked about (ISSUES V13), from the bonnet; water from burst hydrants.
     for (const v of fleet.standalone) {
       const health = v.health ?? 1;
-      if (health > 0.5 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120 || !Wrecks.smokes(v)) continue;
+      if (health > 0.78 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120 || !Wrecks.smokes(v)) continue;
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), [, hl] = sizeOf(v);
       const d = v.driven;
-      exhaust.smoke(v.x + fx * hl * 0.7, v.y + fy * hl * 0.7, v.z + 1.0, d?.vx ?? 0, d?.vy ?? 0, Math.min(1, (0.5 - health) * 2.5), dt);
+      // First a wisp of steam, then grey smoke, then black, as the engine gets worse (ISSUES V21).
+      exhaust.smoke(v.x + fx * hl * 0.7, v.y + fy * hl * 0.7, v.z + 1.0, d?.vx ?? 0, d?.vy ?? 0, 1 - THREE.MathUtils.smoothstep(health, 0.05, 0.78), dt);
     }
     for (let i = fountains.length - 1; i >= 0; i--) {
       const f = fountains[i];

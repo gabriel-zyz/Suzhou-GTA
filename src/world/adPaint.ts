@@ -377,6 +377,41 @@ function paintChainAd(g: Ctx, W: number, H: number, ad: Ad, d: SignLook | undefi
   }
 }
 
+/**
+ * A chain's advert wrapped round a bus's lower side (ISSUES V27): long and low (W about 6.5 H, the
+ * left side) or shorter (about 4.4 H, the right side, ahead of the middle door). The chain's
+ * signboard, its line, its picture, as on its light boxes, laid out along the bus.
+ */
+export function paintBusAd(g: Ctx, W: number, H: number, ad: Ad, d?: SignLook): void {
+  const r = rng(hash((ad.n ?? '') + 'bus'));
+  g.save();
+  g.clearRect(0, 0, W, H);
+  if (!d || !ad.n || !ad.head) { g.fillStyle = '#c8ccd0'; g.fillRect(0, 0, W, H); g.restore(); return; }
+  const bg = adBg(d), light = lum(bg) > 0.62, ink = light ? '#1f1d1a' : '#ffffff';
+  const acc = d.ink?.[0] === '#' && Math.abs(lum(d.ink) - lum(bg)) > 0.3 ? d.ink : ink;
+  vgrad(g, 0, 0, W, H, [[0, adMix(bg, 0.12)], [1, adMix(bg, -0.25)]]);
+  // A sweep of a lighter tone along it, as the wraps have.
+  g.beginPath(); g.moveTo(0, H * 0.78); g.bezierCurveTo(W * 0.3, H * 0.55, W * 0.6, H * 1.05, W, H * 0.62); g.lineTo(W, H); g.lineTo(0, H); g.closePath();
+  g.fillStyle = light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)'; g.fill();
+  const wide = W / H > 5;
+  const sh = H * (wide ? 0.46 : 0.36), sw = sh * 4.4, sx = H * 0.14, sy = wide ? (H - sh) / 2 : H * 0.1;
+  g.save(); g.translate(sx, sy); drawBoard(g, sw, sh, d, ad.n); g.restore();
+  const icx = W - H * 0.62, icy = H * 0.52, s = H * 0.36;
+  adCirc(g, icx, icy, s * 1.15, light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.12)');
+  g.save(); adIcon(g, ad.icon ?? '', icx, icy, s, { bg, acc, ink, look: d, bgFill: adMix(bg, 0.02), steam: light ? 'rgba(0,0,0,0.28)' : 'rgba(255,255,255,0.7)' }, r); g.restore();
+  const head = ad.head.replace(/\n/g, ' ');
+  const x = wide ? sx + sw + H * 0.3 : sx, mw = icx - s * 1.3 - x;
+  if (wide) {
+    adText(g, head, x, H * (ad.sub ? 0.4 : 0.52), mw, H * 0.34, { color: acc });
+    if (ad.sub) adText(g, ad.sub, x, H * 0.76, mw, H * 0.15, { color: ink, weight: '600' });
+  } else {
+    adText(g, head, x, H * 0.66, mw, H * 0.24, { color: acc });
+    if (ad.sub) adText(g, ad.sub, x, H * 0.88, mw, H * 0.11, { color: ink, weight: '600' });
+  }
+  g.restore();
+  grain(g, W, H, r, 5);
+}
+
 /** 机场倒计时：夜里一块空草地，插一根风向袋；数字只往上加。 */
 function paintAirport(g: Ctx, W: number, H: number, days: number, r: () => number): void {
   vgrad(g, 0, 0, W, H * 0.72, [[0, '#0b1734'], [0.8, '#2b4a86'], [1, '#6a7fa6']]);

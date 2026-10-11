@@ -14,13 +14,15 @@ import { asphaltTrims, trimEnds } from '../world/ground';
 import { inFlatRing } from '../world/terrain';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
-import { BIKE, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry } from '../vehicles/models';
+import { BIKE, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
 import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import type { GraphEdge } from '../world/roadGraph';
-import { CARS, carShape } from '../vehicles/cars';
+import { CARS, carGeometry, carShape } from '../vehicles/cars';
+import { massOf } from '../vehicles/fleet';
+import { busGeometry, busWheel } from '../vehicles/bus';
 
 /** One check's outcome: `value` is what scripts/check.mjs compares with the baseline. */
 export interface CheckResult {
@@ -855,7 +857,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'cycle-back', 'cycle-bail', 'jack-still'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -1058,10 +1060,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         pushRuns++;
         const car = drive(run, 10);
         let p0x = 0, p0y = 0, done = false;
+        // Each by its own mass (V21: a parked SUV weighs more than the saloon hitting it).
+        const m1 = g.driver.handling.mass, m2 = massOf(target as unknown as Parameters<typeof massOf>[0]);
         step(150, () => {
           const s = fleet.shoved.get(target);
-          if (!s) { p0x = g.driver.vx; p0y = g.driver.vy; return false; }
-          const err = Math.hypot(g.driver.vx + s.vx - p0x, g.driver.vy + s.vy - p0y) / (Math.hypot(p0x, p0y) || 1);
+          if (!s) { p0x = m1 * g.driver.vx; p0y = m1 * g.driver.vy; return false; }
+          const err = Math.hypot(m1 * g.driver.vx + m2 * s.vx - p0x, m1 * g.driver.vy + m2 * s.vy - p0y) / (Math.hypot(p0x, p0y) || 1);
           worst = Math.max(worst, err);
           if (err > 0.2) pushes.push([target.x, target.y]);
           done = true;
@@ -1122,7 +1126,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const smashes: [number, number][] = [];
       let smashRuns = 0, slowRuns = 0;
       const cars: { x: number; y: number; heading: number }[] = [];
-      for (const [, x0, y0] of SPOTS) fleet.near(x0, y0, 220, (v: { type: number; model: number; x: number; y: number; heading: number }) => { if (v.type === VehicleType.Car && carShape(v.model)?.doors && cars.length < 400) cars.push(v); });
+      // An ordinary car (a saloon's weight or so: a heavy one takes a smaller knock, V21).
+      for (const [, x0, y0] of SPOTS) fleet.near(x0, y0, 220, (v: { type: number; model: number; x: number; y: number; heading: number }) => { if (v.type === VehicleType.Car && carShape(v.model)?.doors && massOf(v as Parameters<typeof massOf>[0]) <= 1.2 && cars.length < 400) cars.push(v); });
       for (const target of cars) {
         if (smashRuns + slowRuns >= 10) break;
         const h = target.heading, sides = [Math.atan2(-Math.sin(h), -Math.cos(h)), Math.atan2(Math.sin(h), Math.cos(h))];
@@ -1425,7 +1430,42 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const geo = parkedCarGeometry(m, true), pos = geo.getAttribute('position'), kind = geo.getAttribute('aKind');
         for (let i = 0; i < pos.count; i++) if (kind.getX(i) === KIND.pipe && (pos.getX(i) || pos.getY(i) || pos.getZ(i))) { piped.push(c.name); break; }
       });
-      await check('green-pipe', () => ({ value: piped.length, detail: [`${CARS.length} 种车`, ...(piped.length ? [piped.join('、')] : [])] }));
+      // Parked cars share one geometry a kind (V21): their plates and tailpipe go by the traits in their batch colour.
+      const parkedList = (fleet as unknown as { parkedCars: { green: boolean; traits?: number }[] }).parkedCars;
+      const badTraits = parkedList.filter((v) => !!((v.traits ?? 0) & 8) !== v.green).length;
+      await check('green-pipe', () => ({ value: piped.length + badTraits, detail: [`${CARS.length} 种车`, `停着的车 ${parkedList.length} 辆，绿牌标记不对 ${badTraits} 辆`, ...(piped.length ? [piped.join('、')] : [])] }));
+
+      // V21：每种车的面数不超预算（车身 6000、停着的整车连轮子 9000、轮子 900 个三角形）、没有坏点：管着内存和帧时。
+      const overBudget: string[] = [];
+      const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+      const broken = (g: THREE.BufferGeometry) => { const a = g.getAttribute('position').array as Float32Array; for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return true; return false; };
+      CARS.forEach((c, m) => {
+        const geo = carGeometry(m), near = parkedCarGeometry(m, false);
+        if (tris(geo.body) > 6000 || tris(near) > 9000 || broken(geo.body) || broken(geo.far)) overBudget.push(`${c.name} ${Math.round(tris(geo.body))}/${Math.round(tris(near))}`);
+      });
+      for (const r of ['five', 'twin', 'multi', 'aero', 'steel', 'lux', 'sport', 'spoke'] as const) if (tris(rimGeometry(r)) > 900) overBudget.push(`轮毂 ${r} ${Math.round(tris(rimGeometry(r)))}`);
+      // V27：公交车身连车里 12000、轮子 1200、远处的 800 个三角形以内。
+      const bus = busGeometry();
+      if (tris(bus.body) > 12000 || tris(busWheel()) > 1200 || tris(bus.far) > 800 || broken(bus.body) || broken(bus.glass) || broken(bus.far)) overBudget.push(`公交 ${Math.round(tris(bus.body))}/${Math.round(tris(busWheel()))}/${Math.round(tris(bus.far))}`);
+      await check('car-budget', () => ({ value: overBudget.length, detail: [`${CARS.length} 种车、公交`, ...overBudget.slice(0, 8)] }));
+
+      // V21：轿车追尾 11 m/s：被撞车的后备厢盖弹开（盖子立起来）；4 m/s 碰一下不开。
+      const boots: [number, number][] = [];
+      let bootRuns = 0;
+      for (const run of openRuns(34, 4)) {
+        const fast = bootRuns < 2;
+        bootRuns++;
+        const h = Math.atan2(Math.cos(run.ang), -Math.sin(run.ang));
+        const x = run.sx + run.ux * 14, y = run.sy + run.uy * 14;
+        const target = fleet.spawn(VehicleType.Car, x, y, h, 2, run.z, undefined, 0);
+        target.transient = true;
+        drive(run, fast ? 11 : 4);
+        step(150);
+        const open = !!((target.wreck?.look.x ?? 0) & 32);
+        if (open !== fast) boots.push([x, y]);
+        tidy();
+      }
+      await check('boot-pops', () => ({ value: boots.length, detail: [`${bootRuns} 次追尾停着的轿车（2 次 11 m/s、2 次 4 m/s）`, ...(boots.length ? [`快的没开或慢的开了：${places(boots)}`] : [])] }));
 
       // P30：单车、电动车停着按住 S：一下一下往后挪，3 秒退 0.5–1.5 m、没往前走；推的时候左脚踩在地上（脚踝离地 12 cm 内），头往后看。各 2 次。
       const backs: [number, number][] = [], backWhy: string[] = [];

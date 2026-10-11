@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
-import { BODY_COLORS, VEHICLE_TIME, VehicleType, WHEELS, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry } from '../vehicles/models';
+import { BODY_COLORS, VEHICLE_TIME, VehicleType, WHEELS, riddenBikeGeometry, rimGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry } from '../vehicles/models';
+import { busProps, packTraits, withDoor } from '../vehicles/traits';
+import { BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, paintBusAds } from '../vehicles/bus';
+import { loadWorld } from '../world/load';
+import { boxesInTown, chainLooks } from '../world/billboards';
+import { AD_SCREENS, paintBusAd } from '../world/adPaint';
+import { STANDING } from '../people/figures';
 import { setNight } from '../world/night';
 import { CHARACTERS } from '../people/characters';
 import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
 import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from '../vehicles/suspension';
-import { CARS, carGeometry, carLayout } from '../vehicles/cars';
+import { CARS, carGeometry, carLayout, rimOf } from '../vehicles/cars';
 import { Headlights } from '../vehicles/headlights';
 import { WAITING } from '../vehicles/traffic';
 
@@ -48,7 +54,7 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // In a row along x, noses along +x, the camera on their right.
-const LENGTH: Record<VehicleType, number> = { [VehicleType.Car]: 4.6, [VehicleType.Bus]: 12.4, [VehicleType.Ebike]: 1.8, [VehicleType.Bike]: 1.8 };
+const LENGTH: Record<VehicleType, number> = { [VehicleType.Car]: 4.6, [VehicleType.Bus]: 11.2, [VehicleType.Ebike]: 1.8, [VehicleType.Bike]: 1.8 };
 const GAP = 1.2;
 const total = ids.reduce((s, k) => s + LENGTH[NAMES[k]], 0) + GAP * (ids.length - 1);
 
@@ -100,7 +106,9 @@ if (showroom && params.get('driver')) {
 }
 if (showroom) {
   const models = (showroom === 'all' ? CARS.map((c) => c.id) : showroom.split(',')).map((id) => CARS.findIndex((c) => c.id === id)).filter((i) => i >= 0);
-  const glassMat = vehicleGlassMaterial();
+  // &age=0..7, &tint=0..3, &props=0..255 (bits, shell.ts slots): the cars' traits (traits.ts).
+  const traits = { value: packTraits({ age: Number(params.get('age') ?? 0), green: false, tint: Number(params.get('tint') ?? 0), props: Number(params.get('props') ?? 0) }) };
+  const glassMat = vehicleGlassMaterial({ traits });
   // &lamps=x,y,z,w as vehicleMaterial's Lamps; &night=1 after dark.
   const lamps = new THREE.Vector4(...((params.get('lamps') ?? '0.5,0,0,-1').split(',').map(Number) as [number, number, number, number]));
   if (params.get('night') === '1') {
@@ -118,13 +126,13 @@ if (showroom) {
     // Each its own plate number, its plates as built.
     const own = lamps.clone();
     if (own.w < -0.5) own.w = n * 4 + 2;
-    const material = vehicleMaterial(new THREE.Color(def.colors[Number(params.get('color') ?? 0) % def.colors.length]), { lamps: own });
+    const material = vehicleMaterial(new THREE.Color(def.colors[Number(params.get('color') ?? 0) % def.colors.length]), { lamps: own, traits });
     const body = new THREE.Mesh(params.get('solid') === '1' ? g.solid : g.body, material);
     body.castShadow = true;
     root.add(body);
     if (params.get('solid') !== '1') root.add(new THREE.Mesh(g.glass, glassMat));
     for (const [x, z] of lay.spots) {
-      const w = new THREE.Mesh(wheelGeometry(VehicleType.Car), material);
+      const w = new THREE.Mesh(rimGeometry(rimOf(model)), material);
       w.scale.setScalar(lay.wr / 0.33);
       w.position.set(x, lay.wr, z);
       root.add(w);
@@ -139,6 +147,55 @@ if (showroom) {
     }
   });
   for (const c of cars) c.root.visible = false;
+}
+
+// ?bus=1: the bus standing (bus.ts, ISSUES V27), nose along +z. &ad=0..4 (0 the plain livery),
+// &route=0..11, &age=0..7, &door=0..1, &far=1 the plain one for afar, &people=1 its driver and
+// passengers, &night=1 and &lamps=x,y,z,w as for the cars; the adverts from the town's chains.
+const busShow = params.get('bus');
+const people: { root: THREE.Object3D; m: THREE.Matrix4; look: Look; pose: Pose }[] = [];
+if (busShow) {
+  for (const c of cars) c.root.visible = false;
+  const world = await loadWorld('suzhou-mini', () => {});
+  const looks = chainLooks(world), seen = new Set<string>();
+  const ads = [...AD_SCREENS, ...boxesInTown(world)].filter((ad) => ad.n && ad.head && looks.has(ad.n) && !seen.has(ad.n) && seen.add(ad.n));
+  paintBusAds((g, i, w, h) => paintBusAd(g, w, h, ads[i % ads.length], looks.get(ads[i % ads.length].n!)));
+  const traits = { value: withDoor(packTraits({ age: Number(params.get('age') ?? 1), green: false, tint: 1, props: busProps(Number(params.get('ad') ?? 0), Number(params.get('route') ?? 7)) }), Number(params.get('door') ?? 0)) };
+  const lamps = new THREE.Vector4(...((params.get('lamps') ?? '0.5,0,0,8').split(',').map(Number) as [number, number, number, number]));
+  if (params.get('night') === '1') {
+    setNight(1);
+    scene.background = new THREE.Color('#0d1420');
+    scene.children.forEach((o) => { if (o instanceof THREE.HemisphereLight) o.intensity = 0.25; if (o instanceof THREE.DirectionalLight) o.intensity = 0.15; });
+  }
+  const material = vehicleMaterial(BODY_COLORS[VehicleType.Bus][0], { lamps, traits });
+  const g = busGeometry(), root = new THREE.Group();
+  const far = params.get('far') === '1';
+  const body = new THREE.Mesh(far ? g.far : g.body, material);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  root.add(body);
+  if (!far) {
+    const glass = new THREE.Mesh(g.glass, vehicleGlassMaterial({ traits }));
+    glass.renderOrder = 1;
+    root.add(glass);
+    for (const w of WHEELS[VehicleType.Bus]) {
+      const wheel = new THREE.Mesh(wheelGeometry(VehicleType.Bus), material);
+      wheel.position.set(w.x, w.y, w.z);
+      wheel.castShadow = true;
+      root.add(wheel);
+    }
+  }
+  scene.add(root);
+  if (params.get('people') === '1') {
+    await loadBodies().catch((e) => console.warn(e));
+    await loadAvatars().catch((e) => console.warn(e));
+    figures = new FigureBatch(40);
+    scene.add(figures.group);
+    const t = (x: number, y: number, z: number, face = 0) => new THREE.Matrix4().makeRotationY(face).setPosition(x, y, z);
+    people.push({ root, m: t(BUS_DRIVER.x, BUS_DRIVER.y - BODY.hipY, BUS_DRIVER.z), look: { type: 3, scale: 1 }, pose: DRIVING_CAB });
+    BUS_SEATS.forEach((h, i) => { if (i % 3 === 0) people.push({ root, m: t(h.x, h.y - BODY.hipY, h.z), look: { type: (i * 7) % CHARACTERS.length, scale: 1 }, pose: { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.12 } }); });
+    BUS_STANDS.forEach((st, i) => { if (i % 2 === 0) people.push({ root, m: t(st.at.x, st.at.y, st.at.z, st.face), look: { type: (i * 11 + 5) % CHARACTERS.length, scale: 1 }, pose: { ...STANDING, armR: -2.75, elbowR: -0.25, hold: false } }); });
+  }
 }
 
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 300);
@@ -209,6 +266,10 @@ function frame(): void {
       d.root.updateMatrixWorld();
       m.makeTranslation(d.seat.x, d.seat.y - (d.ride ? 0 : BODY.hipY), d.seat.z).premultiply(d.root.matrixWorld);
       figures.add(m, d.look, d.pose);
+    }
+    for (const p of people) {
+      p.root.updateMatrixWorld();
+      figures.add(m.copy(p.m).premultiply(p.root.matrixWorld), p.look, p.pose);
     }
     figures.end();
   }

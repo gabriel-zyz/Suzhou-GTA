@@ -33,6 +33,8 @@ const SCRAPE = 0.02;
 const CLEARANCE = 0.3;
 /** Lain still this long (s), they start to get up. */
 const LIE = 0.9;
+/** Seconds the trunk alone must lie still for, when a limb won't. */
+const SETTLED = 2.2;
 /** Blending from where they lie into the first frame of getting up (s). */
 const BLEND = 0.35;
 const HIP_X = BODY.hip * 0.55;
@@ -107,8 +109,9 @@ export class Ragdoll {
   private readonly fold = new Float32Array(FOLD.length);
   private readonly ground = new Float32Array(N);
   phase: RagdollPhase = 'fly';
-  /** Seconds lying still, and into getting up. */
+  /** Seconds lying still (all of it, or the trunk alone), and into getting up. */
   private still = 0;
+  private settled = 0;
   private time = 0;
   private riseT = 0;
   /** Where the figure stands, as drawn: the feet (scene) and heading; and its pose. */
@@ -187,7 +190,7 @@ export class Ragdoll {
     }
     this.lastDt = 1 / 60;
     this.phase = 'fly';
-    this.still = this.time = this.riseT = 0;
+    this.still = this.settled = this.time = this.riseT = 0;
     this.topSpeed = Math.hypot(vx, vy, vz);
     this.hardest = 0;
     this.feet.copy(feet);
@@ -216,7 +219,7 @@ export class Ragdoll {
     }
     if (this.phase !== 'fly') {
       this.phase = 'fly';
-      this.still = 0;
+      this.still = this.settled = 0;
     }
   }
 
@@ -295,14 +298,20 @@ export class Ragdoll {
     }
     for (let i = 0; i < N; i++) if (!CORE.includes(i)) this.wall(i, world);
     this.links();
+    let core = 0;
     for (let i = 0; i < N; i++) {
-      const j = i * 3;
-      fastest = Math.max(fastest, Math.hypot(p[j] - prev[j], p[j + 1] - prev[j + 1], p[j + 2] - prev[j + 2]) / h);
+      const j = i * 3, v = Math.hypot(p[j] - prev[j], p[j + 1] - prev[j + 1], p[j + 2] - prev[j + 2]) / h;
+      fastest = Math.max(fastest, v);
+      if (i === PELVIS || i === NECK) core = Math.max(core, v);
     }
     this.topSpeed = Math.max(this.topSpeed, fastest);
     this.still = fastest < 0.45 * s + 0.1 ? this.still + dt : 0;
+    // The trunk (hips and neck) lying still on the ground though the head or a limb may still twitch
+    // (a joint the solver can't settle, ISSUES P33): that's lying still too, a little longer.
+    const down = p[PELVIS * 3 + 1] - this.ground[PELVIS] < 0.45 * s;
+    this.settled = core < 0.3 * s + 0.05 && down ? this.settled + dt : 0;
     // Lain still long enough (or a long time anyway, wedged somewhere): up they get.
-    if (this.still > LIE || this.time > 12) this.beginRise(world);
+    if (this.still > LIE || this.settled > SETTLED || this.time > 12) this.beginRise(world);
   }
 
   /** Keeps the bones their length and the trunk its shape. */
@@ -407,7 +416,7 @@ export class Ragdoll {
         const lf = dx * fx + dz * fz, lr = dx * rx + dz * rz;
         if (Math.abs(lf) > b.hl + r || Math.abs(lr) > b.hw + r) continue;
         const k = tops ? Math.min(TOP_SAMPLES - 1, Math.max(0, Math.floor(((lf + b.hl) / (2 * b.hl)) * TOP_SAMPLES))) : 0;
-        const top = (tops ? tops[k] : b.type === VehicleType.Bus ? 3 : 1.5) + b.z;
+        const top = (tops ? tops[k] : b.type === VehicleType.Bus ? 2.7 : 1.5) + b.z;
         const above = p[j + 1] - top;
         // Under the bumper there's clearance: someone lying in the road is run over, not shoved along.
         if (above > r || p[j + 1] < b.z + CLEARANCE) continue;

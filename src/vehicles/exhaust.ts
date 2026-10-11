@@ -126,18 +126,37 @@ export class Exhaust {
 
   /**
    * Smoke from a knocked-about engine at map point (x, y), height h, for `dt` s, the car going at
-   * (vx, vy): `wreck` 0 a wisp of steam-grey .. 1 thick dark smoke (ISSUES V13).
+   * (vx, vy): `level` 0 the first thin white wisps of steam (a cracked radiator) .. 0.5 grey smoke
+   * .. 1 thick black smoke (ISSUES V13, V21: it builds up as the engine gets worse).
    */
-  smoke(x: number, y: number, h: number, vx: number, vy: number, wreck: number, dt: number): void {
-    this.owedSmoke += (5 + wreck * 9) * dt;
+  smoke(x: number, y: number, h: number, vx: number, vy: number, level: number, dt: number): void {
+    this.owedSmoke += (1.2 + level * 13) * dt;
     while (this.owedSmoke >= 1) {
       this.owedSmoke -= 1;
       if (this.puffs.length >= MAX) this.puffs.shift();
       this.puffs.push({
         x: x + (rnd() - 0.5) * 0.5, y: h, z: -y + (rnd() - 0.5) * 0.5,
-        vx: vx * 0.25 + (rnd() - 0.5) * 0.3, vy: 0.6 + rnd() * 0.5, vz: -vy * 0.25 + (rnd() - 0.5) * 0.3,
-        age: 0, life: 2 + rnd() * 1.5, size: 0.5, grow: 0.7 + wreck * 0.5,
-        dense: 0.7 + wreck * 0.3, kind: 1,
+        vx: vx * 0.25 + (rnd() - 0.5) * 0.3, vy: 0.6 + rnd() * 0.5 + (1 - level) * 0.4, vz: -vy * 0.25 + (rnd() - 0.5) * 0.3,
+        age: 0, life: 1.2 + level * 2 + rnd() * 1.2, size: 0.25 + level * 0.3, grow: 0.5 + level * 0.7,
+        // How thick (and so how dark) it is: from a pale wisp to black.
+        dense: 0.6 + level * 0.4, kind: 1,
+      });
+    }
+  }
+
+  private owedTyre = 0;
+
+  /** Tyre smoke where a wheel scrubs at map point (x, y), the road at height h, `amount` 0..1 (ISSUES V21): pale, low, hanging behind. */
+  tyre(x: number, y: number, h: number, vx: number, vy: number, amount: number, dt: number): void {
+    this.owedTyre += amount * 22 * dt;
+    while (this.owedTyre >= 1) {
+      this.owedTyre -= 1;
+      if (this.puffs.length >= MAX) this.puffs.shift();
+      this.puffs.push({
+        x: x + (rnd() - 0.5) * 0.3, y: h + 0.15, z: -y + (rnd() - 0.5) * 0.3,
+        vx: vx * 0.15 + (rnd() - 0.5) * 0.6, vy: 0.25 + rnd() * 0.3, vz: -vy * 0.15 + (rnd() - 0.5) * 0.6,
+        age: 0, life: 1.2 + rnd() * 1.0, size: 0.3, grow: 1.1 + rnd() * 0.4,
+        dense: 0.52 + amount * 0.08, kind: 1,
       });
     }
   }
@@ -187,7 +206,7 @@ export class Exhaust {
       this.m.compose(this.p.set(p.x, p.y, p.z), this.q, this.s.setScalar(p.size));
       this.mesh.setMatrixAt(n, this.m);
       this.alpha.setX(n, p.dense * Math.min(1, p.age / 0.12) * (1 - t) ** 1.5);
-      this.shade.setX(n, p.kind === 2 ? 2 : p.kind === 1 ? Math.min(1, (p.dense - 0.6) * 2.5) : 0);
+      this.shade.setX(n, p.kind === 2 ? 2 : p.kind === 1 ? Math.max(0, Math.min(1, (p.dense - 0.68) * 3)) : 0);
       n++;
     }
     this.mesh.count = n;

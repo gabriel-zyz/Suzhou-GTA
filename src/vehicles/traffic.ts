@@ -3,19 +3,24 @@ import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, type Look, type Pose } from '../people/figures';
+import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Look, type Pose } from '../people/figures';
+import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { BODY } from '../people/body';
 import { NIGHT } from '../world/night';
-import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, trafficModel } from './cars';
+import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, rimOf, springsOf, trafficModel } from './cars';
+import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
 import type { Headlights } from './headlights';
-import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
+import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { CHARACTERS } from '../people/characters';
-import { LEVEL_GAP, MASS, addDent, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
+import { LEVEL_GAP, MASS, addDent, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
 import type { Ragdolls } from '../people/ragdoll';
 import { harm } from './wreck';
+import type { Undershadows } from './undershadow';
+import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, setBusRoutes } from './bus';
+import { busProps, packTraits, withDoor } from './traits';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
 // player. Buses keep to the main roads, pull in at the bus stops on their
@@ -25,13 +30,14 @@ import { harm } from './wreck';
 // signalled crossroads it stops for red (right turns may go), and a queue
 // held by a red light doesn't count as stuck.
 
-const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 36, [VehicleType.Bus]: 5, [VehicleType.Bike]: 14 };
+const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 42, [VehicleType.Bus]: 5, [VehicleType.Bike]: 14 };
 /** Real Suzhou route numbers shown on the buses (they wander rather than follow them). */
 const ROUTES = ['1', '2', '5', '9', '55', '60', '112', '202', '900', '游1', '游2', '游5'];
+setBusRoutes(ROUTES);
 /** Seconds a bus waits at a stop, at least, and how much longer it may. */
 const DWELL = [6, 5];
 /** The bus's centre stops this far short of the shelter's middle, so its front door is level with the shelter. */
-const DOOR_AHEAD = 3.2;
+const DOOR_AHEAD = 2.7;
 const SPAWN_RADIUS = 260;
 const DESPAWN_RADIUS = 310;
 /** Vehicles may appear in view only beyond this distance. */
@@ -75,7 +81,7 @@ interface Spec {
 const SPEC: Record<VehicleType, Spec> = {
   [VehicleType.Car]: { hw: 0.92, hl: 2.25, circles: [-1.45, 0, 1.45], radius: 0.95, accel: 2.6, brake: 7, gap: 2.2 },
   [VehicleType.Ebike]: { hw: 0.25, hl: 0.85, circles: [-0.45, 0.45], radius: 0.38, accel: 2.2, brake: 6, gap: 1.3 },
-  [VehicleType.Bus]: { hw: 1.25, hl: 6.0, circles: [-4.6, -2.3, 0, 2.3, 4.6], radius: 1.3, accel: 1.3, brake: 5, gap: 2.6 },
+  [VehicleType.Bus]: { hw: BUS.hw, hl: BUS.hl, circles: [-4.2, -2.1, 0, 2.1, 4.2], radius: 1.17, accel: 1.3, brake: 5, gap: 2.6 },
   // Pedalled: gentle to get going, and brakes that only rub the rims.
   [VehicleType.Bike]: { hw: 0.3, hl: 0.9, circles: [-0.45, 0.45], radius: 0.34, accel: 1.1, brake: 4, gap: 1.2 },
 };
@@ -88,13 +94,16 @@ function carSpec(model: number): Spec {
     const l = carLayout(model), base = SPEC[VehicleType.Car];
     const off = l.hl - l.hw, n = Math.max(3, Math.ceil((2 * off) / 1.5) + 1);
     const circles = Array.from({ length: n }, (_, i) => -off + (2 * off * i) / (n - 1));
-    const truck = CARS[model]?.extra === 'truck';
-    return { ...base, hw: l.hw, hl: l.hl, circles, radius: l.hw + 0.03, accel: truck ? 1.8 : base.accel, brake: truck ? 5.5 : base.brake, gap: truck ? 2.6 : base.gap };
+    const truck = CARS[model]?.extra === 'truck', H = handlingOf(model);
+    // Pulling away and braking as its kind does: an electric car or a sports car off the line quicker, a fire engine slower (V21).
+    const k = THREE.MathUtils.clamp(H.accel / 7, 0.55, 1.3);
+    return { ...base, hw: l.hw, hl: l.hl, circles, radius: l.hw + 0.03, accel: truck ? 1.8 : base.accel * k, brake: truck ? 5.5 : base.brake * THREE.MathUtils.clamp(H.brake / 14, 0.6, 1.1), gap: truck ? 2.6 : base.gap };
   })());
 }
 
-/** Cars this close to the camera (m) are drawn in full, glass, cabin and spoked wheels; further off plain. */
+/** Cars this close to the camera (m) are drawn in full, glass, cabin and spoked wheels; further off plain. Buses this close. */
 const CAR_NEAR = 50;
+const BUS_NEAR = 90;
 /** Drivers can be seen in the cars this close to the camera (m). */
 const DRIVER_DISTANCE = 45;
 /** Exhaust is drawn from the cars this close (m). */
@@ -146,6 +155,9 @@ interface Planned {
   curveSpeed: number;
 }
 
+/** A model's meshes in traffic: its body, its glass, the lamps, dents and traits per instance; the plain one for afar. */
+interface ModelSet { body: THREE.InstancedMesh; glass: THREE.InstancedMesh; lamps: THREE.InstancedBufferAttribute; dents: THREE.InstancedBufferAttribute; glassDents: THREE.InstancedBufferAttribute; traits: THREE.InstancedBufferAttribute; glassTraits: THREE.InstancedBufferAttribute; count: number; far: THREE.InstancedMesh; farLamps: THREE.InstancedBufferAttribute; farDents: THREE.InstancedBufferAttribute; farTraits: THREE.InstancedBufferAttribute; farCount: number; dented: number; wasDented: number }
+
 interface Agent {
   id: number;
   type: VehicleType;
@@ -154,6 +166,14 @@ interface Agent {
   green: boolean;
   /** Its plate number (plates.ts), and the lanes it keeps to (laneClass). */
   plate: number;
+  /** How it differs from others of its kind (traits.ts): wear, window film, what it carries. */
+  traits: number;
+  /** Which kind of e-bike or bike (cycles.ts; 0 for the rest). */
+  variant: number;
+  /** Who else is in it: beside the driver (seat 0) or behind them on the right (1, a taxi's fare). */
+  passengers: { look: Look; seat: number }[];
+  /** A duty vehicle's beacons going (and its sirens). */
+  sirens: boolean;
   cls: number;
   driver: Look | null;
   spec: Spec;
@@ -210,8 +230,9 @@ interface Agent {
   route: string;
   stops: { d: number; stop: number; pull: number }[];
   dwell: number;
-  /** Bus pulling in to (or waiting at) a stop. */
+  /** Bus pulling in to (or waiting at) a stop, and how far open its doors are (0..1). */
   pulling: boolean;
+  doors: number;
   /** The body on its springs and the wheels turning (suspension.ts). */
   sway: Sway;
   /** Its one dent (models.ts dentOf: x, height, z, depth) and how worn it is (1 new). */
@@ -224,6 +245,7 @@ interface Agent {
 /** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
 interface Wreck {
   type: VehicleType;
+  variant: number;
   color: THREE.Color;
   x: number;
   y: number;
@@ -298,20 +320,92 @@ const DRIVER_HATS = new Set([undefined, 'cap', 'flatcap', 'visor', 'headband']);
  */
 function driverLook(model = 0): Look {
   const id = CARS[model]?.id;
-  if (id === 'express') return { type: Math.max(0, CHARACTERS.findIndex((c) => c.id === 'courier')), scale: 0.97 + looks() * 0.05 };
+  // The ones on duty by their work: a courier, a cleaner, the police in uniform, a doctor in the ambulance, a worker on the fire engine.
+  const by: Record<string, string> = { express: 'courier', cleaner: 'sweeper', sweeper: 'sweeper', police: 'police', ambulance: 'doctor', fire: 'worker' };
+  if (id && by[id]) return { type: Math.max(0, CHARACTERS.findIndex((c) => c.id === by[id])), scale: 0.97 + looks() * 0.05 };
   const fits = (ch: (typeof CHARACTERS)[number] | undefined, scale: number) => {
     if (!ch) return false;
-    if (id === 'cargo') return ch.sex === 'm' && (ch.age === 'adult' || ch.age === 'old') && !ch.hold;
+    if (id === 'cargo' || id === 'pedicab') return ch.sex === 'm' && (ch.age === 'adult' || ch.age === 'old') && !ch.hold;
     if (!(DRIVER_HATS.has(ch.hat) && ch.hair !== 'bun' && scale * (ch.scale ?? 1) <= 1.02)) return false;
     return id !== 'mobility' || ch.age === 'old';
   };
   let look = randomLook(looks, 'walk');
-  for (let i = 0; i < (id === 'mobility' || id === 'cargo' ? 40 : 12) && !fits(CHARACTERS[look.type], look.scale); i++) look = randomLook(looks, 'walk');
+  for (let i = 0; i < (id === 'mobility' || id === 'cargo' || id === 'pedicab' ? 40 : 12) && !fits(CHARACTERS[look.type], look.scale); i++) look = randomLook(looks, 'walk');
   return look;
+}
+
+/**
+ * A bus's own looks (ISSUES V27), from its id so the other traffic's draws stay as they were: the
+ * plain livery or one of the adverts, its route on the LEDs, light film on its windows; a driver
+ * (an adult, bareheaded or in a cap), and the passengers in its seats and standing in the aisle.
+ */
+function dressBus(a: Agent, route: number): void {
+  let seed = (a.id * 2654435761) >>> 0;
+  const rng = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const ad = rng() < 0.45 ? 0 : 1 + Math.floor(rng() * BUS_ADS);
+  a.traits = packTraits({ age: a.traits & 7, green: false, tint: 1, props: busProps(ad, Math.max(0, route)) });
+  let driver = randomLook(rng, 'walk');
+  for (let i = 0; i < 30; i++) {
+    const ch = CHARACTERS[driver.type];
+    if (ch && ch.age === 'adult' && DRIVER_HATS.has(ch.hat) && ch.hair !== 'bun' && !ch.hold && driver.scale * (ch.scale ?? 1) <= 1.02) break;
+    driver = randomLook(rng, 'walk');
+  }
+  a.driver = driver;
+  // Sat: a few to most of the seats; standing in the aisle now and then.
+  const seats = BUS_SEATS.map((_, i) => i);
+  const sat = Math.floor(rng() * 11);
+  for (let k = 0; k < sat && seats.length; k++) a.passengers.push({ look: randomLook(rng, 'walk'), seat: seats.splice(Math.floor(rng() * seats.length), 1)[0] });
+  if (rng() < 0.35) {
+    const stands = BUS_STANDS.map((_, i) => i);
+    for (let k = 1 + Math.floor(rng() * 2); k > 0 && stands.length; k--) a.passengers.push({ look: randomLook(rng, 'walk'), seat: 100 + stands.splice(Math.floor(rng() * stands.length), 1)[0] });
+  }
+}
+
+/** How near the sights (m) the town bicycles go about. */
+const SIGHT_RADIUS = 280;
+
+/** Who rides a kick scooter or a balance scooter: young people in the evening (docs/art-style.html B27), never a child. */
+const SCOOTER_RIDERS = ['youngMan', 'collegeBoy', 'collegeGirl', 'influencer', 'coder', 'gymGuy', 'baller', 'singer', 'artStudent', 'runner'];
+function scooterRider(): Look {
+  const id = SCOOTER_RIDERS[Math.floor(looks() * SCOOTER_RIDERS.length)];
+  return { type: Math.max(0, CHARACTERS.findIndex((c) => c.id === id)), scale: 0.97 + looks() * 0.06 };
 }
 
 /** Sat in a parked car, waiting: back in the seat, the hands up in front of the chest over a phone, looking down at it a little. */
 export const WAITING: Pose = { ...DRIVING, armL: -0.5, armR: -0.5, elbowL: -1.65, elbowR: -1.65, head: 0.35 };
+/** A passenger: back in the seat, hands in the lap, looking ahead. */
+export const PASSENGER: Pose = { ...DRIVING, armL: -0.3, armR: -0.3, elbowL: -1.15, elbowR: -1.15, head: 0.05 };
+/** On a bus: sat upright, the feet on the floor, hands in the lap; or standing, a hand up on the rail. */
+const BUS_SEATED: Pose = { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.12 };
+const HOLDING: Pose = { ...STANDING, armR: -2.75, elbowR: -0.25, hold: false };
+
+/**
+ * Who rides with a car's driver (ISSUES V21): a taxi often has a fare in the back (and its roof sign
+ * shows an advert, not 空车: the traits' `hired`), a police car often two officers, a few cars someone
+ * beside the driver; the little ones and the working ones nobody.
+ */
+function passengersOf(model: number): { look: Look; seat: number }[] {
+  const S = CARS[model];
+  // A pedicab often has a tourist or two on its bench.
+  if (S?.trike === 'pedicab') {
+    const r = looks(), tourist = () => ({ type: Math.max(0, CHARACTERS.findIndex((c) => c.id === (looks() < 0.5 ? 'touristMan' : 'touristWoman'))), scale: 0.96 + looks() * 0.06 });
+    return r < 0.35 ? [{ look: tourist(), seat: 0 }, { look: tourist(), seat: 1 }] : r < 0.7 ? [{ look: tourist(), seat: 0 }] : [];
+  }
+  if (!S || S.trike || S.lane || S.extra === 'truck' || S.id === 'ambulance' || S.len < 3.5) return [];
+  const taxi = S.extra === 'taxi';
+  const r = looks();
+  if (taxi) return r < 0.55 ? [{ look: driverLook(), seat: 1 }] : [];
+  if (S.id === 'police') return r < 0.6 ? [{ look: { type: Math.max(0, CHARACTERS.findIndex((c) => c.id === 'police')), scale: 0.98 + looks() * 0.04 }, seat: 0 }] : [];
+  const out: { look: Look; seat: number }[] = [];
+  if (r < 0.28) out.push({ look: driverLook(), seat: 0 });
+  if (looks() < 0.08) out.push({ look: driverLook(), seat: 1 });
+  return out;
+}
 
 /** Grid cell (STATIC_CELL m square) of the fixed obstacles' index. */
 const STATIC_CELL = 8;
@@ -365,15 +459,19 @@ export interface BusInfo {
 /** What a hijacked vehicle was, so it can carry on as a player vehicle. */
 export interface Hijacked {
   type: VehicleType;
+  variant: number;
   model: number;
   green: boolean;
   plate: number;
+  traits: number;
   color: THREE.Color;
   x: number;
   y: number;
   z: number;
   heading: number;
   rider: Look | null;
+  /** Its passengers (they get out and run). */
+  passengers: Look[];
   /** How it was going (map m/s), and its dent and wear (it keeps them). */
   vx: number;
   vy: number;
@@ -414,12 +512,29 @@ export class Traffic {
   private readonly cranks: THREE.InstancedMesh;
   /** Each kind's wheels, turning and steering apart from the body. */
   private readonly wheels: Record<VehicleType, THREE.InstancedMesh>;
+  /** The e-bikes and bikes by kind (cycles.ts): bodies and wheels, and how many of each this frame. */
+  private readonly cycleMeshes: THREE.InstancedMesh[][] = [];
+  private readonly cycleWheels: THREE.InstancedMesh[][] = [];
+  private readonly cycleCounts: number[][] = [];
+  private readonly cycleWheelCounts: number[][] = [];
+  /** Where the sights are (main.ts): the town bicycles keep to round them. */
+  sights: { x: number; y: number }[] = [];
+  private readonly stand: Pose = { ...STANDING };
+  private readonly pedicabBase = new THREE.Matrix4();
+  private readonly shift = new THREE.Matrix4().makeTranslation(0, 0, PEDICAB_SHIFT);
   /** Each car model's bodies, glass and lamps. */
-  private readonly cars: { body: THREE.InstancedMesh; glass: THREE.InstancedMesh; lamps: THREE.InstancedBufferAttribute; dents: THREE.InstancedBufferAttribute; glassDents: THREE.InstancedBufferAttribute; count: number; far: THREE.InstancedMesh; farLamps: THREE.InstancedBufferAttribute; farDents: THREE.InstancedBufferAttribute; farCount: number; dented: number; wasDented: number }[] = [];
+  private readonly cars: ModelSet[] = [];
+  /** The buses' (bus.ts), drawn as a car model's are. */
+  private readonly buses: ModelSet;
+  /** The cars' wheels, a mesh for each style of rim. */
+  private readonly carWheels = new Map<Rim, THREE.InstancedMesh>();
+  private readonly carWheelCounts = new Map<Rim, number>();
   /** Puffs of exhaust from the cars that burn petrol (main.ts sets it). */
   exhaust: Exhaust | null = null;
   /** The pools of light the headlamps throw on the road after dark (main.ts sets it, and ends each frame's). */
   headlights: Headlights | null = null;
+  /** The dark under each vehicle near the camera (main.ts sets it): traffic's, the parked ones' drawn in full, the loose ones'. */
+  undershadows: Undershadows | null = null;
   /** The e-bikes', buses' and bikes' material: their lamps on after dark. */
   private readonly sharedLamps: THREE.Vector4;
   private readonly eye = new THREE.Vector3();
@@ -505,52 +620,94 @@ export class Traffic {
     const carMaterial = vehicleMaterial(undefined, { instanced: true }), glassMaterial = vehicleGlassMaterial({ instanced: true });
     const perModel = TARGET[VehicleType.Car] + 12;
     /** Each car's dent (models.ts dentOf), per instance. */
-    const dentsOf = (g: THREE.BufferGeometry) => {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(perModel * 4), 4);
+    const dentsOf = (g: THREE.BufferGeometry, n: number) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
       a.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aDent', a);
       return a;
     };
-    CARS.forEach((_, model) => {
-      const g = carGeometry(model);
-      const body = g.body.clone();
-      const lamps = new THREE.InstancedBufferAttribute(new Float32Array(perModel * 4), 4);
+    /** Each car's traits (traits.ts), per instance. */
+    const traitsOf = (g: THREE.BufferGeometry, n: number) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(n), 1);
+      a.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('aTrait', a);
+      return a;
+    };
+    const modelSet = (g: { body: THREE.BufferGeometry; glass: THREE.BufferGeometry; far: THREE.BufferGeometry }, n: number): ModelSet => {
+      // Over the model's own attributes (no copy): its per-instance ones on top.
+      const body = shareGeometry(g.body);
+      const lamps = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
       lamps.setUsage(THREE.DynamicDrawUsage);
       body.setAttribute('aLamp', lamps);
-      const dents = dentsOf(body);
-      const m = new THREE.InstancedMesh(body, carMaterial, perModel);
+      const dents = dentsOf(body, n), traits = traitsOf(body, n);
+      const m = new THREE.InstancedMesh(body, carMaterial, n);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
       m.count = 0;
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
-      const glassGeometry = g.glass.clone();
-      const glassDents = dentsOf(glassGeometry);
-      const glass = new THREE.InstancedMesh(glassGeometry, glassMaterial, perModel);
+      const glassGeometry = shareGeometry(g.glass);
+      const glassDents = dentsOf(glassGeometry, n), glassTraits = traitsOf(glassGeometry, n);
+      const glass = new THREE.InstancedMesh(glassGeometry, glassMaterial, n);
       glass.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       glass.count = 0;
       glass.frustumCulled = false;
       glass.renderOrder = 1;
       // Further off, the plain version with its wheels on.
-      const farGeometry = g.far.clone();
-      const farLamps = new THREE.InstancedBufferAttribute(new Float32Array(perModel * 4), 4);
+      const farGeometry = shareGeometry(g.far);
+      const farLamps = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
       farLamps.setUsage(THREE.DynamicDrawUsage);
       farGeometry.setAttribute('aLamp', farLamps);
-      const farDents = dentsOf(farGeometry);
-      const far = new THREE.InstancedMesh(farGeometry, carMaterial, perModel);
+      const farDents = dentsOf(farGeometry, n), farTraits = traitsOf(farGeometry, n);
+      const far = new THREE.InstancedMesh(farGeometry, carMaterial, n);
       far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       far.setColorAt(0, new THREE.Color());
       far.count = 0;
       far.castShadow = true;
       far.frustumCulled = false;
       this.group.add(m, glass, far);
-      this.cars.push({ body: m, glass, lamps, dents, glassDents, count: 0, far, farLamps, farDents, farCount: 0, dented: 0, wasDented: 0 });
+      return { body: m, glass, lamps, dents, glassDents, traits, glassTraits, count: 0, far, farLamps, farDents, farTraits, farCount: 0, dented: 0, wasDented: 0 };
+    };
+    this.buses = modelSet(busGeometry(), TARGET[VehicleType.Bus] + 4);
+    CARS.forEach((_, model) => {
+      this.cars.push(modelSet(carGeometry(model), perModel));
+      // Its rims' mesh, if no other model has made it.
+      const rim = rimOf(model);
+      if (!this.carWheels.has(rim)) {
+        const w = new THREE.InstancedMesh(rimGeometry(rim), material, (TARGET[VehicleType.Car] + 12) * 4);
+        w.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        w.setColorAt(0, new THREE.Color());
+        w.count = 0;
+        w.castShadow = true;
+        w.frustumCulled = false;
+        this.group.add(w);
+        this.carWheels.set(rim, w);
+      }
     });
     this.meshes = { [VehicleType.Car]: mesh(VehicleType.Car), [VehicleType.Ebike]: mesh(VehicleType.Ebike), [VehicleType.Bus]: mesh(VehicleType.Bus), [VehicleType.Bike]: mesh(VehicleType.Bike) };
-    // The cars are drawn by model (above); only their wheels from here.
-    this.meshes[VehicleType.Car].visible = false;
+    // The cars and buses are drawn by model (above); only their wheels from here.
+    this.meshes[VehicleType.Car].visible = this.meshes[VehicleType.Bus].visible = false;
     this.wheels = { [VehicleType.Car]: mesh(VehicleType.Car, true), [VehicleType.Ebike]: mesh(VehicleType.Ebike, true), [VehicleType.Bus]: mesh(VehicleType.Bus, true), [VehicleType.Bike]: mesh(VehicleType.Bike, true) };
+    // The e-bikes and bikes, a mesh for each kind (the type's own above stay empty).
+    for (const type of [VehicleType.Ebike, VehicleType.Bike]) {
+      const many = (geometry: THREE.BufferGeometry, n: number) => {
+        const m = new THREE.InstancedMesh(geometry, material, n);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.setColorAt(0, new THREE.Color());
+        m.count = 0;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        m.frustumCulled = false;
+        this.group.add(m);
+        return m;
+      };
+      this.cycleMeshes[type] = CYCLES[type].map((_, variant) => many(cycleGeometry(type, variant, false), TARGET[type] + 12));
+      this.cycleWheels[type] = CYCLES[type].map((k, variant) => many(cycleWheel(type, variant), (TARGET[type] + 12) * k.wheels.length));
+      this.cycleCounts[type] = CYCLES[type].map(() => 0);
+      this.cycleWheelCounts[type] = CYCLES[type].map(() => 0);
+      this.meshes[type].visible = this.wheels[type].visible = false;
+    }
     this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boxes.setColorAt(0, new THREE.Color());
@@ -911,7 +1068,19 @@ export class Traffic {
     // A car's model first: the slow ones go where the e-bikes go, the sightseeing carts down the pedestrian streets.
     const model = type === VehicleType.Car ? trafficModel(looks()) : 0;
     const cls = laneClass(type, model);
-    const spec = type === VehicleType.Car ? carSpec(model) : SPEC[type];
+    // An e-bike's kind (cycles.ts): mostly the seated ones; in the evening a few kick and balance scooters.
+    let variant = 0;
+    if (type === VehicleType.Ebike) {
+      if (looks() < 0.035 + 0.08 * NIGHT.value) variant = looks() < 0.6 ? 3 : 4;
+      else {
+        const ks = CYCLES[VehicleType.Ebike];
+        let r = looks() * ks.reduce((t, k) => t + k.weight, 0);
+        variant = ks.findIndex((k) => (r -= k.weight) < 0);
+        if (variant < 0) variant = 0;
+      }
+    }
+    const kind = isCycle(type) ? cycleKind(type, variant) : null;
+    const spec = type === VehicleType.Car ? carSpec(model) : variant ? { ...SPEC[type], hw: kind!.hw, hl: kind!.hl, circles: [-kind!.hl * 0.5, kind!.hl * 0.5], radius: Math.max(0.22, kind!.hw) } : SPEC[type];
     const list = this.candidates[cls];
     if (!list.length) return;
     let total = 0;
@@ -949,26 +1118,36 @@ export class Traffic {
     // Not on top of a stone ball or a post.
     const near = this.statics.get(staticCell(x, y));
     for (let i = 0; near && i < near.length; i += 3) if (Math.hypot(near[i] - x, near[i + 1] - y) < spec.hl + near[i + 2] + 0.5) return;
-    const colors = type === VehicleType.Car ? CARS[model].colors.map((c) => new THREE.Color(c)) : BODY_COLORS[type];
+    // A pedicab only about the sights.
+    if (type === VehicleType.Car && CARS[model].scenic && !this.sights.some((p) => Math.hypot(p.x - x, p.y - y) < SIGHT_RADIUS)) return;
+    // A town bicycle about the sights, now and then, in place of a shared one.
+    if (type === VehicleType.Bike && looks() < 0.5 && this.sights.some((p) => Math.hypot(p.x - x, p.y - y) < SIGHT_RADIUS)) variant = 1;
+    const colors = type === VehicleType.Car ? CARS[model].colors.map((c) => new THREE.Color(c)) : variant ? cycleKind(type, variant).colors.map((c) => new THREE.Color(c)) : BODY_COLORS[type];
     const green = type === VehicleType.Car && isGreen(model, looks());
     const plate = Math.floor(looks() * 251);
+    const passengers = type === VehicleType.Car ? passengersOf(model) : [];
+    // A taxi with a fare: hired (its roof sign shows an advert).
+    const traits = type === VehicleType.Car ? carTraits(model, looks, green) | (passengers.some((p) => p.seat === 1) && (CARS[model].extra === 'taxi') ? 1 << 14 : 0) : Math.floor(looks() * 8);
+    const sirens = type === VehicleType.Car && !!CARS[model].beacons && looks() < 0.4;
     const a: Agent = {
-      id: this.nextId++, type, model, green, plate, cls, spec, color: colors[Math.floor(Math.random() * colors.length)],
+      id: this.nextId++, type, model, variant, green, plate, traits, passengers, sirens, cls, spec, color: colors[Math.floor(Math.random() * colors.length)],
       driver: type === VehicleType.Car ? driverLook(model) : null,
       lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
-      rider: type === VehicleType.Ebike ? randomLook(Math.random, 'rider') : type === VehicleType.Bike ? cyclist() : null,
+      rider: type === VehicleType.Ebike ? (variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')) : type === VehicleType.Bike ? cyclist() : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
-      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : undefined),
+      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, doors: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
       dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false,
     };
+    if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
     const plan: Planned = { leg, offset, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
     this.appendLane(a, plan, t);
     a.legs.push(plan);
     this.plan(a);
+    if (kind) a.pace *= kind.pace;
     a.speed = plan.limit * a.pace * 0.6;
     this.pose(a, 0);
     this.agents.push(a);
@@ -1397,7 +1576,7 @@ export class Traffic {
       // Walls stop it; trunks and posts stop it or snap.
       const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
       const c = { x: 0, y: 0 };
-      const m = MASS[a.type];
+      const m = massOf(a);
       for (const off of a.spec.circles) {
         c.x = a.x + fx * off + a.kvx * dt;
         c.y = a.y + fy * off + a.kvy * dt;
@@ -1519,7 +1698,7 @@ export class Traffic {
       }
       a.z = this.terrain.heightAt(a.x, a.y, a.z);
       swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
-      if (a.type === VehicleType.Car) this.lampsOf(a, dt);
+      if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
       const dist = Math.hypot(a.x - player.x, a.y - player.y);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
@@ -1536,9 +1715,11 @@ export class Traffic {
   }
 
   /**
-   * A car's lamps: running lights by day and headlamps after dark; the brake lamps while it slows
-   * and while it waits (foot on the brake); an indicator a little before a turn, hazards when it
-   * has been hit; and a puff of exhaust, more pulling away.
+   * A car's or bus's lamps: running lights by day and headlamps after dark; the brake lamps while
+   * it slows and while it waits (foot on the brake); an indicator a little before a turn, hazards
+   * when it has been hit; and a puff of exhaust, more pulling away. A bus signals right pulling in
+   * to a stop and left pulling out, and opens its doors once it has stopped there, shutting them a
+   * moment before it goes (ISSUES V27).
    */
   private lampsOf(a: Agent, dt: number): void {
     const l = a.lamps;
@@ -1559,7 +1740,14 @@ export class Traffic {
       const turn = Math.atan2(cross, dot);
       l.z = Math.abs(turn) > 0.6 && end - a.d > 4 ? (turn > 0 ? 1 : 2) : 0;
     }
-    if (this.exhaust && !a.green) {
+    // A duty vehicle out on a call: its beacons flashing.
+    if (a.sirens && l.z < 8) l.z += 8;
+    if (a.type === VehicleType.Bus) {
+      if (a.stunned <= 0 && a.pulling) l.z = a.dwell > 0 && a.dwell < 1.6 ? 1 : a.dwell > 0 ? 0 : 2;
+      const open = a.dwell > 1.3 && Math.abs(a.speed) < 0.2;
+      a.doors = THREE.MathUtils.clamp(a.doors + (open ? dt : -dt) / 1.1, 0, 1);
+    }
+    if (this.exhaust && !a.green && a.type === VehicleType.Car) {
       const accel = dt > 0 ? (a.speed - a.lastSpeed) / dt : 0;
       const dx = a.x - this.eye.x, dy = a.y + this.eye.z;
       if (dx * dx + dy * dy < EXHAUST_DISTANCE * EXHAUST_DISTANCE) {
@@ -1589,7 +1777,7 @@ export class Traffic {
     const u = this.velocity(a, [0, 0]);
     this.releaseAll(a);
     this.agents.splice(i, 1);
-    const v = this.fleet.spawn(a.type, a.x, a.y, a.heading, a.color, a.z, undefined, a.model, a.green, a.plate);
+    const v = this.fleet.spawn(a.type, a.x, a.y, a.heading, a.color, a.z, undefined, a.model, a.green, a.plate, a.traits);
     v.transient = true;
     v.health = a.health;
     if (v.dents && a.dent.w > 0) v.dents[0].copy(a.dent);
@@ -1598,6 +1786,7 @@ export class Traffic {
     if (a.driver) {
       v.occupant = a.driver;
       v.occupied = true;
+      v.passengers = a.passengers.map((p) => p.look);
     }
     this.fleet.push(v, u[0], u[1], a.spin);
   }
@@ -1615,9 +1804,9 @@ export class Traffic {
       if (sliding && Math.hypot(a.kvx, a.kvy) < 1) continue;
       const u = this.velocity(a, [0, 0]);
       out.push({
-        x: a.x, y: a.y, z: a.z, heading: a.heading, hw: a.spec.hw, hl: a.spec.hl, vx: u[0], vy: u[1], spin: a.spin, mass: MASS[a.type], type: a.type, model: a.model,
+        x: a.x, y: a.y, z: a.z, heading: a.heading, hw: a.spec.hw, hl: a.spec.hl, vx: u[0], vy: u[1], spin: a.spin, mass: massOf(a), type: a.type, model: a.model,
         kick: (jx, jy, px, py) => {
-          const m = MASS[a.type];
+          const m = massOf(a);
           a.kvx += jx / m;
           a.kvy += jy / m;
           a.spin += spinFrom(px - a.x, py - a.y, jx, jy, m, a.spec.hw, a.spec.hl);
@@ -1642,7 +1831,7 @@ export class Traffic {
           if (!contact(a.x + fx * off, a.y + fy * off, a.spec.radius, b.x, b.y, b.heading, b.spec.hw, b.spec.hl, c)) continue;
           this.velocity(a, va);
           this.velocity(b, vb);
-          const ma = MASS[a.type], mb = MASS[b.type];
+          const ma = massOf(a), mb = massOf(b);
           const j = impulse(va[0], va[1], vb[0], vb[1], c[2], c[3], ma, mb);
           if (j <= 0) break;
           a.kvx -= (c[2] * j) / ma;
@@ -1662,7 +1851,7 @@ export class Traffic {
         }
       }
       // Into parked cars, and the player's own: they take the knock, and give it back.
-      const m = MASS[a.type];
+      const m = massOf(a);
       const c2 = { x: 0, y: 0 };
       for (const off of a.spec.circles) {
         c2.x = a.x + fx * off;
@@ -1752,7 +1941,7 @@ export class Traffic {
       if (!contact(pos.x, pos.y, radius, a.x, a.y, a.heading, a.spec.hw, a.spec.hl, c)) continue;
       if (vx * vx + vy * vy < 0.01) break;
       this.velocity(a, u, c[0], c[1]);
-      const m2 = MASS[a.type];
+      const m2 = massOf(a);
       const j = impulse(vx, vy, u[0], u[1], c[2], c[3], mass, m2);
       if (j <= 0) continue;
       a.kvx += (c[2] * j) / m2;
@@ -1775,7 +1964,7 @@ export class Traffic {
       const rx = vx - u[0], ry = vy - u[1], closing = Math.hypot(rx, ry);
       if (closing < KNOCK_SPEED || (isCycle(type) && closing < KNOCK_SPEED + 1.5)) continue;
       // Along the way the striker comes at it, it and its rider take their share of the momentum.
-      const nx = rx / closing, ny = ry / closing, m2 = MASS[a.type];
+      const nx = rx / closing, ny = ry / closing, m2 = massOf(a);
       const j = impulse(vx, vy, u[0], u[1], nx, ny, mass, m2);
       this.knockOver(i, u[0] + (nx * j) / m2, u[1] + (ny * j) / m2, pos.x, pos.y);
       addKick(kick, -nx * j, -ny * j, pos.x, pos.y);
@@ -1802,7 +1991,7 @@ export class Traffic {
         this.knockOver(i, ux * go, uy * go, x, y);
         continue;
       }
-      const m = MASS[a.type], dv = (power * 10 * f) / Math.sqrt(m);
+      const m = massOf(a), dv = (power * 10 * f) / Math.sqrt(m);
       contact(x, y, 0.01, a.x, a.y, a.heading, a.spec.hw, a.spec.hl, c);
       const px = c[0] || a.x, py = c[1] || a.y;
       a.kvx += ux * dv;
@@ -1837,7 +2026,7 @@ export class Traffic {
       const tops = carTops(a.model), k = Math.min(TOP_SAMPLES - 1, Math.max(0, Math.floor(((lf + a.spec.hl) / (2 * a.spec.hl)) * TOP_SAMPLES)));
       return a.z + tops[k];
     }
-    return a.z + (a.type === VehicleType.Bus ? 3.1 : 1.5);
+    return a.z + (a.type === VehicleType.Bus ? BUS.roof + 0.05 : 1.5);
   }
 
   crush(x: number, y: number, z: number, dv: number): boolean {
@@ -1875,7 +2064,7 @@ export class Traffic {
     const launch = s > 5 ? 1 + (s - 5) * 0.32 : 0;
     const bvx = ux * s * 0.85 + rx * side * push, bvy = uy * s * 0.85 + ry * side * push;
     this.wrecks.push({
-      type: a.type, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
+      type: a.type, variant: a.variant, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
       vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
       side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
       rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
@@ -1901,24 +2090,42 @@ export class Traffic {
     const counts = [0, 0, 0, 0], wheelCounts = [0, 0, 0, 0];
     const pools = NIGHT.value > 0.05 ? this.headlights : null;
     this.headlights?.begin(this.eye);
+    const under = this.undershadows;
+    under?.begin();
     // Everything but the cars (which have their own) lit after dark, running lights by day.
     this.sharedLamps.x = NIGHT.value > 0.3 ? 1 : 0.5;
     let boxes = 0, cranks = 0;
     // A vehicle's wheels, under `m` (on the ground) as `sway` has them.
-    for (const c of this.cars) {
+    for (const c of [...this.cars, this.buses]) {
       c.wasDented = c.dented;
       c.count = c.farCount = c.dented = 0;
     }
-    const wheelsAt = (type: VehicleType, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color, spots: WheelSpot[] = WHEELS[type]) => {
-      const mesh = this.wheels[type];
+    for (const rim of this.carWheels.keys()) this.carWheelCounts.set(rim, 0);
+    const wheelsAt = (type: VehicleType, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color, spots: WheelSpot[] = WHEELS[type], model = 0) => {
+      // A car's by its rims' style.
+      const rim = type === VehicleType.Car ? rimOf(model) : null;
+      const mesh = rim ? this.carWheels.get(rim)! : this.wheels[type];
       for (const w of spots) {
-        const i = wheelCounts[type];
+        const i = rim ? this.carWheelCounts.get(rim)! : wheelCounts[type];
         if (i >= mesh.instanceMatrix.count) return;
         mesh.setMatrixAt(i, this.wheel.multiplyMatrices(m, sway ? wheelMatrix(this.body, sway, w) : this.body.makeTranslation(w.x, w.y, w.z)));
         mesh.setColorAt(i, color);
-        wheelCounts[type]++;
+        if (rim) this.carWheelCounts.set(rim, i + 1);
+        else wheelCounts[type]++;
       }
     };
+    /** An e-bike's or bike's wheels by its kind. */
+    const cycleWheelsAt = (type: VehicleType, variant: number, m: THREE.Matrix4, sway: Sway | null, color: THREE.Color) => {
+      const mesh = this.cycleWheels[type][variant], spots = cycleKind(type, variant).wheels;
+      for (const w of spots) {
+        const i = this.cycleWheelCounts[type][variant];
+        if (i >= mesh.instanceMatrix.count) return;
+        mesh.setMatrixAt(i, this.wheel.multiplyMatrices(m, sway ? wheelMatrix(this.body, sway, w) : this.body.makeTranslation(w.x, w.y, w.z)));
+        mesh.setColorAt(i, color);
+        this.cycleWheelCounts[type][variant]++;
+      }
+    };
+    for (const type of [VehicleType.Ebike, VehicleType.Bike]) { this.cycleCounts[type].fill(0); this.cycleWheelCounts[type].fill(0); }
     const crankAt = (m: THREE.Matrix4, color: THREE.Color, angle: number) => {
       if (cranks >= this.cranks.instanceMatrix.count) return;
       this.crankFrame.makeRotationX(angle).setPosition(0, BIKE.bb[0], BIKE.bb[1]);
@@ -1932,12 +2139,14 @@ export class Traffic {
       this.boxes.setColorAt(boxes++, color);
     };
     for (const a of this.agents) {
-      const mesh = this.meshes[a.type];
+      const cyc = isCycle(a.type);
+      const mesh = cyc ? this.cycleMeshes[a.type][a.variant] : this.meshes[a.type];
       // Out of view and not close by (nor lighting the road in view after dark): not drawn (ISSUES F9).
       // A margin round the view for the shadows they cast into it.
       const ex = a.x - this.eye.x, ey = a.z + 1 - this.eye.y, ez = -a.y - this.eye.z, d2 = ex * ex + ey * ey + ez * ez;
       if (d2 > SEEN_NEAR * SEEN_NEAR && !(pools && d2 < 40 * 40) && !this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(a.x, a.z + 1, -a.y), a.spec.hl + SEEN_MARGIN))) continue;
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
+      if (under && d2 < 70 * 70) under.add(a.x, a.y, y, a.heading, a.spec.hw, a.spec.hl);
       // Stopped on a bike or scooter, the rider puts the left foot down and it leans onto it (ISSUES P30).
       const footDown = a.rider && isCycle(a.type) ? 1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 0.15, 0.9) : 0;
       this.e.set(-pitch, a.heading, a.lean + FOOT_LEAN * footDown);
@@ -1945,16 +2154,19 @@ export class Traffic {
       if (pools && (a.type !== VehicleType.Car || a.lamps.x > 0.75) && a.type !== VehicleType.Bike) {
         pools.add(this.m, a.spec.hl, a.type === VehicleType.Ebike ? 0.45 : a.spec.hw / 0.9, a.type === VehicleType.Ebike ? 0.55 : a.type === VehicleType.Bus ? 1.15 : 1);
       }
-      if (a.type === VehicleType.Car) {
-        const c = this.cars[a.model];
+      if (a.type === VehicleType.Car || a.type === VehicleType.Bus) {
+        const bus = a.type === VehicleType.Bus, c = bus ? this.buses : this.cars[a.model], near = bus ? BUS_NEAR : CAR_NEAR;
+        // A bus's doors, open as far as they are, go in with its traits.
+        const traits = bus ? withDoor(a.traits, a.doors) : a.traits;
         this.carBody.multiplyMatrices(this.m, bodyMatrix(this.body, a.sway, a.type));
-        if (this.eye.distanceToSquared(this.p) > CAR_NEAR * CAR_NEAR) {
+        if (this.eye.distanceToSquared(this.p) > near * near) {
           // Afar: the plain car, wheels and all.
           const j = c.farCount++;
           if (j >= c.far.instanceMatrix.count) continue;
           c.far.setMatrixAt(j, this.carBody);
           c.far.setColorAt(j, a.color);
           c.farLamps.setXYZW(j, a.lamps.x, a.lamps.y, a.lamps.z, a.lamps.w);
+          c.farTraits.setX(j, traits);
           c.farDents.setXYZW(j, a.dent.x, a.dent.y, a.dent.z, a.dent.w);
           if (a.dent.w > 0) c.dented++;
           continue;
@@ -1967,26 +2179,78 @@ export class Traffic {
         c.lamps.setXYZW(i, a.lamps.x, a.lamps.y, a.lamps.z, a.lamps.w);
         c.dents.setXYZW(i, a.dent.x, a.dent.y, a.dent.z, a.dent.w);
         c.glassDents.setXYZW(i, a.dent.x, a.dent.y, a.dent.z, a.dent.w);
+        c.traits.setX(i, traits);
+        c.glassTraits.setX(i, traits);
         if (a.dent.w > 0) c.dented++;
-        wheelsAt(a.type, this.m, a.sway, a.color, a.sway.spots);
+        wheelsAt(a.type, this.m, a.sway, a.color, a.sway.spots, a.model);
+        if (bus) {
+          // The driver at the wheel, the passengers in their seats and standing in the aisle (ISSUES V27).
+          if (this.eye.distanceToSquared(this.p) > DRIVER_DISTANCE * DRIVER_DISTANCE) continue;
+          if (a.driver) {
+            this.seat.makeTranslation(BUS_DRIVER.x, BUS_DRIVER.y - BODY.hipY, BUS_DRIVER.z);
+            this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, DRIVING_CAB);
+          }
+          for (const p of a.passengers) {
+            if (p.seat < 100) {
+              const h = BUS_SEATS[p.seat];
+              this.seat.makeTranslation(h.x, h.y - BODY.hipY, h.z);
+              this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), p.look, BUS_SEATED);
+            } else {
+              const st = BUS_STANDS[p.seat - 100];
+              this.seat.makeRotationY(st.face).setPosition(st.at);
+              this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), p.look, HOLDING);
+            }
+          }
+          continue;
+        }
         // The driver, sat behind the wheel, where they can be seen.
+        if (CARS[a.model].trike === 'pedicab') {
+          // A pedicab is pedalled: its cranks turn with the rider's feet as on a bike (its front on
+          // BIKE's numbers, PEDICAB_SHIFT forward); tourists sit on the bench behind.
+          const base = this.pedicabBase.multiplyMatrices(this.carBody, this.shift);
+          const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
+          crankAt(base, a.color, crank);
+          if (a.driver && this.eye.distanceToSquared(this.p) < DRIVER_DISTANCE * DRIVER_DISTANCE) {
+            const sc = a.driver.scale * (CHARACTERS[a.driver.type]?.scale ?? 1);
+            this.footing.down = 1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 0.15, 0.9);
+            this.footing.roll = 0;
+            this.figures.add(this.rider.multiplyMatrices(base, this.bikeOffset), a.driver, pedalPose(this.pedal, crank, sc, this.footing));
+            for (const p of a.passengers) {
+              this.seat.makeTranslation(p.seat ? -0.24 : 0.24, 0.86 - BODY.hipY, CARS[a.model].wheels[1] + 0.06);
+              this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), p.look, PASSENGER);
+            }
+          }
+          continue;
+        }
         if (a.driver && this.eye.distanceToSquared(this.p) < DRIVER_DISTANCE * DRIVER_DISTANCE) {
           const l = carLayout(a.model), s = l.seat;
           // Astride a three-wheeler as on an e-bike; in a car's seat by the hip.
           this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
           // (Astride a three-wheeler the hands round its grips and the feet on its footboard, as on an e-bike: ISSUES P29.)
           this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, l.ride ? ridePose(this.ride, a.driver.scale * (CHARACTERS[a.driver.type]?.scale ?? 1)) : CARS[a.model].cab ? DRIVING_CAB : DRIVING);
+          // Whoever rides with them: beside the driver, or behind on the right.
+          for (const p of a.passengers) {
+            this.seat.makeTranslation(-s.x, s.y - BODY.hipY + (p.seat ? 0.02 : 0), s.z - (p.seat ? 0.9 * CAR_SCALE : 0));
+            this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), p.look, PASSENGER);
+          }
         }
         continue;
       }
-      const i = counts[a.type]++;
+      const i = cyc ? this.cycleCounts[a.type][a.variant]++ : counts[a.type]++;
       if (i >= mesh.instanceMatrix.count) continue;
       // The body on its springs; the wheels, rider and box go with the vehicle on the ground.
       mesh.setMatrixAt(i, this.wheel.multiplyMatrices(this.m, bodyMatrix(this.body, a.sway, a.type)));
       mesh.setColorAt(i, a.color);
-      wheelsAt(a.type, this.m, a.sway, a.color);
-      if (a.rider) {
-        box(a.rider, this.m);
+      if (cyc) cycleWheelsAt(a.type, a.variant, this.m, a.sway, a.color);
+      else wheelsAt(a.type, this.m, a.sway, a.color);
+      const kind = cyc ? cycleKind(a.type, a.variant) : null;
+      if (a.rider && kind && (kind.ride === 'kick' || kind.ride === 'board')) {
+        // Stood on it, leaning into the pull.
+        const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
+        this.seat.makeTranslation(0, kind.deck ?? 0.12, 0);
+        this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), a.rider, standPose(this.stand, kind.feet!, kind.grips ? [kind.grips[0], kind.grips[1] - (kind.deck ?? 0), kind.grips[2]] : null, s, THREE.MathUtils.clamp(a.acc * 0.03, -0.1, 0.15)));
+      } else if (a.rider) {
+        if (!kind || kind.rack) box(a.rider, this.m);
         if (a.type === VehicleType.Bike) {
           // Pedalling: the cranks turn once for every two turns of the wheel (BIKE.gear), the feet with them.
           const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
@@ -2003,6 +2267,18 @@ export class Traffic {
         }
       }
     }
+    // The dark under the parked cars drawn in full, and under the ones loose in the street.
+    if (under) {
+      for (const v of this.fleet.nearParked) { const [hw, hl] = sizeOf(v); under.add(v.x, v.y, v.z, v.heading, hw, hl); }
+      for (const v of this.fleet.standalone) {
+        if (v.overturned || v.knocked || !v.object) continue;
+        const dx = v.x - this.eye.x, dy = v.y + this.eye.z;
+        if (dx * dx + dy * dy > 70 * 70) continue;
+        const [hw, hl] = sizeOf(v);
+        under.add(v.x, v.y, v.z, v.heading, hw, hl);
+      }
+      under.end();
+    }
     // Whoever sits waiting in a parked car near enough to be seen.
     for (const v of this.fleet.nearParked) {
       if (!v.occupied) continue;
@@ -2018,17 +2294,32 @@ export class Traffic {
     // Drivers still sat in their cars after a crash knocked them out of traffic, until they get out.
     for (const v of this.fleet.standalone) {
       const o = v.object;
-      if (!v.occupant || !o || v.driven || v.type !== VehicleType.Car) continue;
+      if (!v.occupant || !o || v.driven || (v.type !== VehicleType.Car && v.type !== VehicleType.Bus)) continue;
       const dx = v.x - this.eye.x, dy = v.y + this.eye.z;
       if (dx * dx + dy * dy > DRIVER_DISTANCE * DRIVER_DISTANCE) continue;
-      const l = carLayout(v.model), s = l.seat;
       this.m.compose(o.position, o.quaternion, this.one);
+      if (v.type === VehicleType.Bus) {
+        // A bus's driver at the wheel and its passengers sat (in every other seat), until they get out.
+        this.seat.makeTranslation(BUS_DRIVER.x, BUS_DRIVER.y - BODY.hipY, BUS_DRIVER.z);
+        this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), v.occupant, DRIVING_CAB);
+        (v.passengers ?? []).forEach((look, k) => {
+          const h = BUS_SEATS[(k * 2) % BUS_SEATS.length];
+          this.seat.makeTranslation(h.x, h.y - BODY.hipY, h.z);
+          this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), look, BUS_SEATED);
+        });
+        continue;
+      }
+      const l = carLayout(v.model), s = l.seat;
       this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
       this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), v.occupant, l.ride ? ridePose(this.ride, v.occupant.scale * (CHARACTERS[v.occupant.type]?.scale ?? 1)) : CARS[v.model].cab ? DRIVING_CAB : DRIVING);
+      (v.passengers ?? []).forEach((look, k) => {
+        this.seat.makeTranslation(-s.x, s.y - BODY.hipY + (k ? 0.02 : 0), s.z - (k ? 0.9 * CAR_SCALE : 0));
+        this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), look, PASSENGER);
+      });
     }
     for (const w of this.wrecks) {
-      const bikes = this.meshes[w.type];
-      const i = counts[w.type]++;
+      const bikes = this.cycleMeshes[w.type]?.[w.variant] ?? this.meshes[w.type];
+      const i = this.cycleCounts[w.type] ? this.cycleCounts[w.type][w.variant]++ : counts[w.type]++;
       if (i < bikes.instanceMatrix.count) {
         const airborne = w.air > 0 || w.vz > 0;
         this.e.set(w.flip, w.heading, airborne ? w.side * 0.6 * w.tip : w.side * LIE_ROLL * w.tip);
@@ -2036,10 +2327,11 @@ export class Traffic {
         this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : LIE_LIFT * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
-        wheelsAt(w.type, this.m, null, w.color);
+        if (this.cycleWheels[w.type]) cycleWheelsAt(w.type, w.variant, this.m, null, w.color);
+        else wheelsAt(w.type, this.m, null, w.color);
         if (w.type === VehicleType.Bike) crankAt(this.m, w.color, 0);
         // The box stays strapped to the scooter.
-        box(w.rider, this.m);
+        if (cycleKind(w.type, w.variant).rack) box(w.rider, this.m);
       }
       if (!w.rider) continue;
       const pose = this.wreckPose;
@@ -2056,21 +2348,21 @@ export class Traffic {
       this.m.makeRotationY(w.rHeading).setPosition(w.rx, w.rz + w.rAir, -w.ry);
       this.figures.add(this.m, w.rider, pose);
     }
-    for (const c of this.cars) {
+    for (const c of [...this.cars, this.buses]) {
       // The dents only go up while some car of the model has one (or just had).
       if (c.dented || c.wasDented) c.dents.needsUpdate = c.glassDents.needsUpdate = c.farDents.needsUpdate = true;
       const nf = Math.min(c.farCount, c.far.instanceMatrix.count);
       c.far.count = nf;
       c.far.visible = nf > 0;
       if (nf) {
-        c.far.instanceMatrix.needsUpdate = c.farLamps.needsUpdate = true;
+        c.far.instanceMatrix.needsUpdate = c.farLamps.needsUpdate = c.farTraits.needsUpdate = true;
         if (c.far.instanceColor) c.far.instanceColor.needsUpdate = true;
       }
       const n = Math.min(c.count, c.body.instanceMatrix.count);
       c.body.count = c.glass.count = n;
       c.body.visible = c.glass.visible = n > 0;
       if (!n) continue;
-      c.body.instanceMatrix.needsUpdate = c.glass.instanceMatrix.needsUpdate = c.lamps.needsUpdate = true;
+      c.body.instanceMatrix.needsUpdate = c.glass.instanceMatrix.needsUpdate = c.lamps.needsUpdate = c.traits.needsUpdate = c.glassTraits.needsUpdate = true;
       if (c.body.instanceColor) c.body.instanceColor.needsUpdate = true;
     }
     for (const type of VEHICLE_TYPES) {
@@ -2082,6 +2374,26 @@ export class Traffic {
       wheels.count = wheelCounts[type];
       wheels.instanceMatrix.needsUpdate = true;
       if (wheels.instanceColor) wheels.instanceColor.needsUpdate = true;
+    }
+    for (const type of [VehicleType.Ebike, VehicleType.Bike]) {
+      this.cycleMeshes[type].forEach((m, k) => {
+        m.count = Math.min(this.cycleCounts[type][k], m.instanceMatrix.count);
+        m.visible = m.count > 0;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      });
+      this.cycleWheels[type].forEach((m, k) => {
+        m.count = Math.min(this.cycleWheelCounts[type][k], m.instanceMatrix.count);
+        m.visible = m.count > 0;
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      });
+    }
+    for (const [rim, w] of this.carWheels) {
+      w.count = this.carWheelCounts.get(rim) ?? 0;
+      w.visible = w.count > 0;
+      w.instanceMatrix.needsUpdate = true;
+      if (w.instanceColor) w.instanceColor.needsUpdate = true;
     }
     this.boxes.count = boxes;
     this.boxes.instanceMatrix.needsUpdate = true;
@@ -2169,12 +2481,12 @@ export class Traffic {
    * which way (its heading, and `side`: +1 lying over to its right). One landed upside down after a
    * somersault lies as one turned round, over to its other side.
    */
-  takeFallen(index: number): { type: VehicleType; color: THREE.Color; x: number; y: number; z: number; heading: number; side: number } | null {
+  takeFallen(index: number): { type: VehicleType; variant: number; color: THREE.Color; x: number; y: number; z: number; heading: number; side: number } | null {
     const w = this.wrecks[index];
     if (!w) return null;
     this.wrecks.splice(index, 1);
     const over = Math.cos(w.flip) < 0;
-    return { type: w.type, color: w.color, x: w.x, y: w.y, z: w.z, heading: over ? w.heading + Math.PI : w.heading, side: over ? -w.side : w.side };
+    return { type: w.type, variant: w.variant, color: w.color, x: w.x, y: w.y, z: w.z, heading: over ? w.heading + Math.PI : w.heading, side: over ? -w.side : w.side };
   }
 
   /** Takes the closest AI vehicle (or the bus with id `only`) out of traffic for the player to drive (hijacking). */
@@ -2189,7 +2501,7 @@ export class Traffic {
     this.releaseAll(a);
     this.agents.splice(this.agents.indexOf(a), 1);
     const [vx, vy] = this.velocity(a, [0, 0]);
-    return { type: a.type, model: a.model, green: a.green, plate: a.plate, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, vx, vy, dent: a.dent, health: a.health };
+    return { type: a.type, variant: a.variant, model: a.model, green: a.green, plate: a.plate, traits: a.traits, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, passengers: a.passengers.map((p) => p.look), vx, vy, dent: a.dent, health: a.health };
   }
 
   private busInfo(a: Agent, x: number, y: number): BusInfo {
@@ -2224,7 +2536,7 @@ export class Traffic {
     if (!a) return null;
     const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
     // Right of travel is (fy, -fx) on the map.
-    return { x: a.x + fx * 4.6 + fy * (a.spec.hw + 0.7), y: a.y + fy * 4.6 - fx * (a.spec.hw + 0.7), z: a.z };
+    return { x: a.x + fx * BUS.frontDoor + fy * (a.spec.hw + 0.7), y: a.y + fy * BUS.frontDoor - fx * (a.spec.hw + 0.7), z: a.z };
   }
 
   /** Calls fn for each AI vehicle on the level of height z near a point, with its footprint as a centre, heading and half extents. */

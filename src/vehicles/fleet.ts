@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, ownBikeGeometry, parkedCarGeometry, bikeStandGeometry, placeStand, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
-import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, parkedModel } from './cars';
+import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
+import { CARS, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, parkedModel, placeRandom, rimOf, springsOf } from './cars';
+import { packTraits } from './traits';
+import { BUS, busGeometry } from './bus';
+import { cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { harm, newWreck, type Wreck } from './wreck';
@@ -16,12 +19,13 @@ const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 export const VEHICLE_SIZE: Record<VehicleType, [number, number]> = {
   [VehicleType.Car]: [0.92, 2.25],
   [VehicleType.Ebike]: [0.22, 0.85],
-  [VehicleType.Bus]: [1.25, 6.0],
+  [VehicleType.Bus]: [BUS.hw, BUS.hl],
   [VehicleType.Bike]: [0.3, 0.9],
 };
 
 /** A vehicle's footprint half extents: a car's by its model. */
-export function sizeOf(v: { type: VehicleType; model?: number }): [number, number] {
+export function sizeOf(v: { type: VehicleType; model?: number; variant?: number }): [number, number] {
+  if (v.variant && isCycle(v.type)) { const k = cycleKind(v.type, v.variant); return [k.hw, k.hl]; }
   if (v.type !== VehicleType.Car) return VEHICLE_SIZE[v.type];
   const l = carLayout(v.model ?? 0);
   return [l.hw, l.hl];
@@ -41,6 +45,16 @@ export const MASS: Record<VehicleType, number> = {
   // A 20 kg bike and its rider.
   [VehicleType.Bike]: 0.1,
 };
+
+/**
+ * A vehicle's own mass (ISSUES V21): a car's by its kind (an SUV heavier, a fire engine five times a
+ * saloon: cars.ts handlingOf), a scooter's by its kind, the rest by their type.
+ */
+export const massOf = (v: { type: VehicleType; model?: number; variant?: number }): number =>
+  v.type === VehicleType.Car ? handlingOf(v.model ?? 0).mass : v.variant && isCycle(v.type) ? cycleKind(v.type, v.variant).mass : MASS[v.type];
+
+/** A vehicle's wheels: its model's (a car), its kind's (a scooter), its type's. */
+export const spotsOf = (v: { type: VehicleType; model?: number; variant?: number }) => (v.variant && isCycle(v.type) ? cycleKind(v.type, v.variant).wheels : wheelSpots(v.type, v.model ?? 0));
 
 /** How much of the closing speed bounces back in a crash (0: they stick together). */
 const RESTITUTION = 0.25;
@@ -201,6 +215,10 @@ export interface Vehicle {
   plate?: number;
   /** A parked car with someone sat in it, waiting (they get out and run when it's taken or shoved). */
   occupied?: boolean;
+  /** How it differs from others of its kind: wear, window film, what it carries (traits.ts). */
+  traits?: number;
+  /** Which kind of e-bike or bike it is (cycles.ts; 0 or none: the first). */
+  variant?: number;
   color: THREE.Color;
   x: number;
   y: number;
@@ -233,8 +251,9 @@ export interface Vehicle {
   driven?: Driven;
   /** Rolled over onto its side or roof (drive.ts, tumble.ts): it lies as it is and can't be driven. */
   overturned?: boolean;
-  /** Who sits in it (a driver from traffic whose car was knocked out of it): they get out once it stops. */
+  /** Who sits in it (a driver from traffic whose car was knocked out of it): they get out once it stops; and who rode with them. */
   occupant?: Look;
+  passengers?: Look[];
   /** Broken windows, panels loose or gone, burst tyres, fire (wreck.ts, ISSUES V16): a standalone vehicle's. */
   wreck?: Wreck;
   /** Out of traffic or taken from it: done with, it goes once far enough away (Fleet.prune). */
@@ -362,6 +381,15 @@ export class Fleet {
         // One parked car in fourteen or so has someone sat in it (the same ones every time).
         occupied: type === VehicleType.Car && !CARS[model].trike && ((Math.imul(Math.round(v[i] * 7) | 0, 2654435761) ^ Math.imul(Math.round(v[i + 1] * 7) | 0, 40503)) >>> 0) % 1000 < 70,
       };
+      // Its looks, the same every time (ISSUES V21): a car's wear, glass and what's in it; a bike's or e-bike's wear.
+      const rnd = placeRandom(v[i], v[i + 1], 3);
+      vehicle.traits = type === VehicleType.Car ? carTraits(model, rnd, vehicle.green) : packTraits({ age: Math.floor(rnd() * 8), green: false, tint: 0, props: 0 });
+      // The parked e-bikes of every seated kind (the step-through, the 新国标 ones, the rounded scooters), their paint of that kind's.
+      if (type === VehicleType.Ebike) {
+        const r = rnd();
+        vehicle.variant = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
+        if (vehicle.variant) { const cs = cycleKind(type, vehicle.variant).colors; vehicle.color = new THREE.Color(cs[v[i + 4] % cs.length]); }
+      }
       this.vehicles.push(vehicle);
       this.index(vehicle);
     }
@@ -419,28 +447,37 @@ export class Fleet {
   private buildCars(material: THREE.Material, place: (v: Vehicle) => THREE.Matrix4): void {
     const list = this.vehicles.filter((v) => v.type === VehicleType.Car);
     if (!list.length) return;
-    const shapes = (v: Vehicle) => [parkedCarGeometry(v.model, v.green), carGeometry(v.model).far, carGeometry(v.model).distant];
+    // One near geometry a model: blue plates or green (and the tailpipe or none) by each car's traits, in the shader.
+    const shapes = (v: Vehicle) => [parkedCarGeometry(v.model, false), carGeometry(v.model).far, carGeometry(v.model).distant];
     const geometries = [...new Set(list.flatMap(shapes))];
     const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
-    const mesh = new THREE.BatchedMesh(list.length, verts, 0, material);
+    const indices = geometries.reduce((n, g) => n + (g.index?.count ?? 0), 0);
+    const mesh = new THREE.BatchedMesh(list.length, verts, indices, material);
     const ids = new Map(geometries.map((g) => [g, mesh.addGeometry(g)]));
+    const col = new THREE.Vector4();
     for (const v of list) {
       const [near, far, distant] = shapes(v).map((g) => ids.get(g)!);
       const index = mesh.addInstance(far);
       mesh.setMatrixAt(index, place(v));
-      mesh.setColorAt(index, v.color);
+      // The paint, and the car's traits in the alpha (models.ts vehicleMaterial).
+      mesh.setColorAt(index, col.set(v.color.r, v.color.g, v.color.b, v.traits ?? 0) as unknown as THREE.Color);
       v.instance = { meshes: [mesh], index, near, far, distant, lod: 1 };
       // The number the shader gives it from its place in the batch, kept if it's taken.
       v.plate = batchPlate(index);
       this.parkedCars.push(v);
     }
+    // The batch has its own copy now.
+    releaseParkedGeometry();
     // The windows of the cars drawn in full, to see in through: a mesh for each model, filled with
-    // the near ones (lodUpdate).
-    const glassMaterial = vehicleGlassMaterial();
+    // the near ones (lodUpdate), each with its car's traits (its film).
+    const glassMaterial = vehicleGlassMaterial({ instanced: true });
     CARS.forEach((_, model) => {
       const n = list.filter((v) => v.model === model).length, g = carGeometry(model).glass;
       if (!n || !g.getAttribute('position').count) { this.parkedGlass.push(null); return; }
-      const glass = new THREE.InstancedMesh(g, glassMaterial, n);
+      const geometry = shareGeometry(g);
+      geometry.setAttribute('aTrait', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+      geometry.setAttribute('aDent', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
+      const glass = new THREE.InstancedMesh(geometry, glassMaterial, n);
       glass.count = 0;
       glass.frustumCulled = false;
       glass.renderOrder = 1;
@@ -464,18 +501,21 @@ export class Fleet {
   private buildCycles(material: THREE.Material, place: (v: Vehicle) => THREE.Matrix4): void {
     const list = this.vehicles.filter((v) => isCycle(v.type));
     if (!list.length) return;
-    const types = [...new Set(list.map((v) => v.type))];
+    const kinds = [...new Set(list.map((v) => `${v.type}:${v.variant ?? 0}`))];
     // One way of storing for all of them: the batch takes indexed or unindexed, not both.
-    const shapes = new Map(types.map((t) => [t, [vehicleGeometry(t), vehicleGeometryFar(t)].map((g) => (g.index ? g.toNonIndexed() : g))]));
+    const shapes = new Map(kinds.map((key) => {
+      const [t, k] = key.split(':').map(Number) as [VehicleType, number];
+      return [key, [cycleGeometry(t, k, true), cycleFar(t, k)].map((g) => (g.index ? g.toNonIndexed() : g))];
+    }));
     const geometries = [...shapes.values()].flat();
     const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
     const mesh = new THREE.BatchedMesh(list.length, verts, 0, material);
     const ids = new Map(geometries.map((g) => [g, mesh.addGeometry(g)]));
     for (const v of list) {
-      const [near, far] = shapes.get(v.type)!.map((g) => ids.get(g)!);
+      const [near, far] = shapes.get(`${v.type}:${v.variant ?? 0}`)!.map((g) => ids.get(g)!);
       const index = mesh.addInstance(far);
       mesh.setMatrixAt(index, place(v));
-      mesh.setColorAt(index, v.color);
+      mesh.setColorAt(index, new THREE.Vector4(v.color.r, v.color.g, v.color.b, v.traits ?? 0) as unknown as THREE.Color);
       v.instance = { meshes: [mesh], index, near, far, distant: far, lod: 1 };
       this.parkedCycles.push(v);
     }
@@ -514,6 +554,7 @@ export class Fleet {
       if (!g) continue;
       g.visible = g.count > 0;
       g.instanceMatrix.needsUpdate = true;
+      g.geometry.getAttribute('aTrait').needsUpdate = true;
     }
   }
 
@@ -531,6 +572,7 @@ export class Fleet {
         const glass = this.parkedGlass[v.model];
         if (glass) {
           (inst.meshes[0] as THREE.BatchedMesh).getMatrixAt(inst.index, m);
+          (glass.geometry.getAttribute('aTrait') as THREE.InstancedBufferAttribute).setX(glass.count, v.traits ?? 0);
           glass.setMatrixAt(glass.count++, m);
         }
       }
@@ -590,29 +632,39 @@ export class Fleet {
       v.occupied = false;
       this.evicted.push(v);
     }
-    const car = v.type === VehicleType.Car;
+    const car = v.type === VehicleType.Car, bus = v.type === VehicleType.Bus;
     v.lamps ??= new THREE.Vector4(0, 0, 0, plateLamp(v));
-    if (car) v.dents ??= Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0));
+    if (car || bus) v.dents ??= Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0));
     v.wreck ??= newWreck(v);
-    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents, wreck: v.wreck });
+    const traits = { value: v.traits ?? 0 };
+    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents, wreck: v.wreck, traits });
     const bike = v.type === VehicleType.Bike;
-    // The body; the wheels turn and steer as parts of their own, set by sync. A car has its cabin
-    // and glass to see it through.
-    const object = new THREE.Mesh(bike ? ownBikeGeometry() : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
-    if (car && carGeometry(v.model).glass.getAttribute('position').count) {
-      const glass = new THREE.Mesh(carGeometry(v.model).glass, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck }));
+    // The body; the wheels turn and steer as parts of their own, set by sync. A car or a bus has its
+    // cabin and glass to see it through.
+    const object = new THREE.Mesh(isCycle(v.type) ? cycleGeometry(v.type, v.variant ?? 0, false, bike) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
+    const glassGeometry = car ? carGeometry(v.model).glass : bus ? busGeometry().glass : null;
+    if (glassGeometry?.getAttribute('position').count) {
+      const glass = new THREE.Mesh(glassGeometry, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck, traits }));
       glass.renderOrder = 1;
       object.add(glass);
     }
-    const spots = wheelSpots(v.type, v.model);
-    v.sway = newSway(spots);
+    const spots = spotsOf(v);
+    v.sway = newSway(spots, car ? springsOf(v.model) : undefined);
     v.wheels = spots.map(() => {
-      const wheel = new THREE.Mesh(wheelGeometry(v.type), material);
+      const wheel = new THREE.Mesh(car ? rimGeometry(rimOf(v.model)) : isCycle(v.type) ? cycleWheel(v.type, v.variant ?? 0) : wheelGeometry(v.type), material);
       wheel.matrixAutoUpdate = false;
       wheel.castShadow = true;
       object.add(wheel);
       return wheel;
     });
+    if (car && CARS[v.model]?.trike === 'pedicab') {
+      // A pedicab's cranks turn as it's pedalled, on its bicycle front.
+      const cranks = new THREE.Mesh(bikeCranksGeometry(), material);
+      cranks.name = 'cranks';
+      cranks.position.set(0, BIKE.bb[0], PEDICAB_SHIFT + BIKE.bb[1]);
+      cranks.castShadow = true;
+      object.add(cranks);
+    }
     if (bike) {
       // The cranks turn as it's pedalled (Driver sets their angle).
       const cranks = new THREE.Mesh(bikeCranksGeometry(), material);
@@ -651,16 +703,18 @@ export class Fleet {
     for (const o of this.nearParked) {
       if (o.model !== v.model || !o.instance) continue;
       (o.instance.meshes[0] as THREE.BatchedMesh).getMatrixAt(o.instance.index, m);
+      (glass.geometry.getAttribute('aTrait') as THREE.InstancedBufferAttribute).setX(k, o.traits ?? 0);
       glass.setMatrixAt(k++, m);
     }
+    glass.geometry.getAttribute('aTrait').needsUpdate = true;
     glass.count = k;
     glass.instanceMatrix.needsUpdate = true;
   }
 
   /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z, with its delivery `box` and `plate` number). */
-  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string, model = 0, green = false, plate?: number): Vehicle {
+  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string, model = 0, green = false, plate?: number, traits?: number, variant = 0): Vehicle {
     const c = typeof color === 'number' ? BODY_COLORS[type][color % BODY_COLORS[type].length] : color;
-    const v: Vehicle = { type, model, green, plate, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined };
+    const v: Vehicle = { type, model, green, plate, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined, traits: traits ?? (type === VehicleType.Car ? carTraits(model, placeRandom(x, y, 7), green) : 0), variant };
     this.vehicles.push(v);
     this.take(v);
     return v;
@@ -696,7 +750,7 @@ export class Fleet {
       object.matrix.multiply(body);
       object.matrix.decompose(object.position, object.quaternion, object.scale);
       this.unbody.copy(body).invert();
-      const spots = wheelSpots(v.type, v.model);
+      const spots = spotsOf(v);
       v.wheels.forEach((w, i) => w.matrix.multiplyMatrices(this.unbody, wheelMatrix(this.wheel, v.sway!, spots[i])));
       const flat = v.wreck?.tyres ?? 0;
       if (flat) this.flatten(v, flat, spots);
@@ -807,7 +861,7 @@ export class Fleet {
       if (v === self || isCycle(v.type) || v.knocked || Math.abs(v.z - z) > LEVEL_GAP || vx * vx + vy * vy < 0.01) return;
       const [hw, hl] = sizeOf(v);
       if (!contact(pos.x, pos.y, radius, v.x, v.y, v.heading, hw, hl, tmp)) return;
-      const cx = tmp[0], cy = tmp[1], nx = tmp[2], ny = tmp[3], m = MASS[v.type];
+      const cx = tmp[0], cy = tmp[1], nx = tmp[2], ny = tmp[3], m = massOf(v);
       // Its own velocity where they touch: driven, sliding and turning, or standing.
       const d = v.driven, own = d ?? this.shoved.get(v);
       const w = own?.spin ?? 0;
@@ -933,7 +987,7 @@ export class Fleet {
         this.fling(v, ux * go, uy * go, 2 + power * 6 * f, 4 + go * 0.6);
         return;
       }
-      const m = MASS[v.type], dv = (power * 10 * f) / Math.sqrt(m);
+      const m = massOf(v), dv = (power * 10 * f) / Math.sqrt(m);
       // Where it is struck: the side of its body nearest the blast.
       const [hw, hl] = sizeOf(v);
       contact(x, y, 0.01, v.x, v.y, v.heading, hw, hl, tmp);
@@ -977,7 +1031,7 @@ export class Fleet {
       const tops = carTops(v.model), k = Math.min(TOP_SAMPLES - 1, Math.max(0, Math.floor(((lf + hl) / (2 * hl)) * TOP_SAMPLES)));
       return v.z + tops[k];
     }
-    return v.z + (v.type === VehicleType.Bus ? 3.1 : 1.1);
+    return v.z + (v.type === VehicleType.Bus ? BUS.roof + 0.05 : 1.1);
   }
 
   crush(x: number, y: number, z: number, dv: number): boolean {
@@ -1006,11 +1060,11 @@ export class Fleet {
       if (Math.hypot(s.vx, s.vy) < 0.8) continue;
       const [hw, hl] = sizeOf(v);
       out.push({
-        x: v.x, y: v.y, z: v.z, heading: v.heading, hw, hl, vx: s.vx, vy: s.vy, spin: s.spin, mass: MASS[v.type], type: v.type, model: v.model,
+        x: v.x, y: v.y, z: v.z, heading: v.heading, hw, hl, vx: s.vx, vy: s.vy, spin: s.spin, mass: massOf(v), type: v.type, model: v.model,
         kick: (jx, jy, px, py) => {
-          s.vx += jx / MASS[v.type];
-          s.vy += jy / MASS[v.type];
-          s.spin += spinFrom(px - v.x, py - v.y, jx, jy, MASS[v.type], hw, hl);
+          s.vx += jx / massOf(v);
+          s.vy += jy / massOf(v);
+          s.spin += spinFrom(px - v.x, py - v.y, jx, jy, massOf(v), hw, hl);
         },
       });
     }
@@ -1058,7 +1112,7 @@ export class Fleet {
       // Into other vehicles (passing the knock on), off walls and the trunks and posts along the
       // street, and into any e-bikes in the way.
       const [hw, hl] = sizeOf(v);
-      const m = MASS[v.type], inertia = inertiaOf(m, hw, hl);
+      const m = massOf(v), inertia = inertiaOf(m, hw, hl);
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       for (const off of [-(hl - hw), 0, hl - hw]) {
         pos.x = v.x + fx * off;

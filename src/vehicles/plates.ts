@@ -14,25 +14,56 @@ import * as THREE from 'three';
 const COLS = 8;
 const CELL_W = 168;
 const CELL_H = 48;
-/** Cells of each kind, row after row: blue, green, big, then the painted words. */
-export const PLATE_COUNT = { blue: 48, green: 32, big: 8 } as const;
-const ROWS = (PLATE_COUNT.blue + PLATE_COUNT.green + PLATE_COUNT.big) / COLS + 1;
+/** Cells of each kind, row after row: blue, green, big, police, emergency, then the painted words (two rows). */
+export const PLATE_COUNT = { blue: 48, green: 32, big: 8, police: 8, emergency: 8 } as const;
+const SIGN_ROWS = 4;
+const ROWS = (PLATE_COUNT.blue + PLATE_COUNT.green + PLATE_COUNT.big + PLATE_COUNT.police + PLATE_COUNT.emergency) / COLS + SIGN_ROWS;
 
-/** The painted words, in the last row: the text, its colours, and how wide it is for its height on the vehicle. */
+/**
+ * The painted words, in the last rows: the text, its colours, and how wide it is for its height on
+ * the vehicle (at most 16). `glow`: lit (a taxi's LED advert). The duty vehicles' words after
+ * docs/art-style.html (B62, V21): 公安 / POLICE / 110 in navy on a police car's white; an ambulance's
+ * as on Suzhou's 120 vans (V23): 苏州市急救中心 in blue down the sides, 江苏 120急救 in red over the
+ * windscreen, AMBULANCE on the bonnet, the blue star of life; 消防救援 119 on a fire engine's white band,
+ * 道路保洁 and 环卫 on the sanitation vehicles; a learner's 实习 sign; a taxi's roof advert.
+ */
 export const SIGNS = {
   robo: { text: '自动驾驶测试', color: '#2f63a8', back: '#f4f4f2', aspect: 6.5 },
   tour: { text: '观光车', color: '#3a1d55', back: '#f2c230', aspect: 3.2 },
   express: { text: '快递', color: '#2f6d4f', back: '#ebebe8', aspect: 2.0 },
   delivery: { text: '城市配送', color: '#7a3d12', back: '#f4c22c', aspect: 3.6 },
   green: { text: '新能源 · 古城通行', color: '#3b4a8a', back: '#f4c22c', aspect: 8.5 },
+  taxiAd: { text: '平江路 · 来白相', color: '#ff6a3c', back: '#0b0c0e', aspect: 3.4, glow: true },
+  learner: { text: '实习', color: '#151515', back: '#f2cf1d', aspect: 2.2 },
+  police: { text: '公安', color: '#1c2f6e', back: '#f6f7f5', aspect: 2.0 },
+  policeEn: { text: 'POLICE', color: '#1c2f6e', back: '#f6f7f5', aspect: 3.4 },
+  police110: { text: '110', color: '#1c2f6e', back: '#f6f7f5', aspect: 1.8 },
+  ambulance: { text: '苏州市急救中心', color: '#2350a8', back: '#f6f6f4', aspect: 6.5 },
+  ambulance120: { text: '江苏 120急救', color: '#c8161d', back: '#f6f6f4', aspect: 5.2 },
+  fire: { text: '消防救援  119', color: '#c8161d', back: '#f4f4f2', aspect: 6.0 },
+  sweep: { text: '道路保洁', color: '#2f7a46', back: '#f4f4f2', aspect: 4.0 },
+  sanitation: { text: '环卫', color: '#2f7a46', back: '#f4f4f2', aspect: 2.0 },
+  star: { text: '✱', color: '#1f5fbf', back: '#f6f6f4', aspect: 1.0 },
+  taxiLed: { text: '空车', color: '#38e070', back: '#0b0c0e', aspect: 2.0, glow: true },
+  taxiBox: { text: '出租', color: '#f4f6f8', back: '#2459b8', aspect: 2.0, glow: true },
+  taxiDoor: { text: 'TAXI 苏州出租', color: '#2f8a4a', back: '#ecebe8', aspect: 5.0 },
+  taxiEvDoor: { text: '苏州出租车', color: '#2b3a55', back: '#f2f2ef', aspect: 4.2 },
+  badge: { text: '⛉', color: '#1c2f6e', back: '#f6f7f5', aspect: 0.8 },
+  policeNo: { text: '3577', color: '#1c2f6e', back: '#f6f7f5', aspect: 2.2 },
+  fireDoor: { text: '消防救援', color: '#f4f4f2', back: '#c3141b', aspect: 3.6 },
+  rescue: { text: '救 RESCUE 援', color: '#f4f4f2', back: '#c3141b', aspect: 5.5 },
+  ambulanceEn: { text: 'AMBULANCE', color: '#2350a8', back: '#f6f6f4', aspect: 4.4 },
 } as const;
 export type Sign = keyof typeof SIGNS;
 const SIGN_ORDER = Object.keys(SIGNS) as Sign[];
 
-/** Kinds of plate as a vertex's b: blue 0, green 1, big 2, a painted word 3 (+ which). */
-export const PLATE_STYLE = { blue: 0, green: 1, big: 2, sign: 3 } as const;
+/** Kinds of plate as a vertex's b: blue 0, green 1, big 2, a painted word 3 (+ which), police 4 (white, a red 警), emergency 5 (white, a red 应急). */
+export const PLATE_STYLE = { blue: 0, green: 1, big: 2, sign: 3, police: 4, emergency: 5 } as const;
 export const plateCode = (style: number, sub = 0): number => (style * 16 + sub) / 64;
-export const signCode = (sign: Sign): number => plateCode(PLATE_STYLE.sign, SIGN_ORDER.indexOf(sign));
+/** A painted word's code: the first sixteen are kind 3, the next sixteen kind 6. */
+export const signCode = (sign: Sign): number => { const i = SIGN_ORDER.indexOf(sign); return i < 16 ? plateCode(PLATE_STYLE.sign, i) : plateCode(6, i - 16); };
+/** The same as the shader decodes it (floor(b × 64 + 0.5)). */
+export const signNumber = (sign: Sign): number => Math.round(signCode(sign) * 64);
 
 /** Letters on Chinese plates: no I or O (they read as 1 and 0). */
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -54,9 +85,10 @@ function numbers(n: number, len: number, seed: number, first = ''): string[] {
 const SANS = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
 
 /** A plate's lettering in the cell at (x, y): each character in its own slot, narrow and tall as on the real ones. */
-function letter(g: CanvasRenderingContext2D, text: string, x: number, y: number, color: string): void {
+function letter(g: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, red = ''): void {
   const [head, tail] = text.split('·');
-  const chars = [...head, ...tail];
+  const chars = [...head, ...tail, ...red];
+  const redFrom = chars.length - [...red].length;
   const slots = chars.length + 0.35;
   const pad = 9, w = (CELL_W - pad * 2) / slots;
   g.fillStyle = color;
@@ -67,7 +99,8 @@ function letter(g: CanvasRenderingContext2D, text: string, x: number, y: number,
     g.save();
     g.translate(cx, y + CELL_H / 2 + 1);
     g.scale(0.62, 1);
-    g.font = `${i === 0 ? 600 : 700} ${i === 0 ? 30 : 33}px ${SANS}`;
+    g.font = `${i === 0 || i >= redFrom ? 600 : 700} ${i === 0 || i >= redFrom ? 30 : 33}px ${SANS}`;
+    if (i >= redFrom) g.fillStyle = '#c8161d';
     g.fillText(c, 0, 0);
     g.restore();
     cx += w;
@@ -91,17 +124,20 @@ function plateCell(g: CanvasRenderingContext2D, x: number, y: number, text: stri
     gr.addColorStop(1, '#58b977');
     g.fillStyle = gr;
     g.fillRect(x, y, CELL_W, CELL_H);
-  } else {
+  } else if (style === PLATE_STYLE.big) {
     g.fillStyle = '#e8c12c';
     g.fillRect(x, y, CELL_W * 0.27, CELL_H);
     g.fillStyle = '#4fae6c';
     g.fillRect(x + CELL_W * 0.27, y, CELL_W * 0.73, CELL_H);
+  } else {
+    g.fillStyle = '#f4f5f2';
+    g.fillRect(x, y, CELL_W, CELL_H);
   }
   const ink = style === PLATE_STYLE.blue ? '#f2f5f8' : '#151515';
   g.strokeStyle = ink;
   g.lineWidth = 1.6;
   g.strokeRect(x + 3.5, y + 3.5, CELL_W - 7, CELL_H - 7);
-  letter(g, text, x, y, ink);
+  letter(g, text, x, y, ink, style === PLATE_STYLE.police ? '警' : style === PLATE_STYLE.emergency ? '应急' : '');
   // Two screw heads in the top corners, inside the border.
   g.fillStyle = 'rgba(0,0,0,0.3)';
   for (const sx of [x + 9, x + CELL_W - 9]) {
@@ -115,6 +151,39 @@ function plateCell(g: CanvasRenderingContext2D, x: number, y: number, text: stri
 function signCell(g: CanvasRenderingContext2D, x: number, y: number, s: (typeof SIGNS)[Sign]): void {
   g.fillStyle = s.back;
   g.fillRect(x, y, CELL_W, CELL_H);
+  if (s.text === '⛉') {
+    // A police shield, simplified: navy with a gold star and a white rim.
+    g.save();
+    g.translate(x + CELL_W / 2, y + CELL_H / 2);
+    g.scale(CELL_W / CELL_H / s.aspect, 1);
+    g.fillStyle = '#f2f2f0';
+    g.beginPath(); g.moveTo(-17, -21); g.lineTo(17, -21); g.lineTo(17, 4); g.quadraticCurveTo(0, 22, 0, 23); g.quadraticCurveTo(0, 22, -17, 4); g.closePath(); g.fill();
+    g.fillStyle = s.color;
+    g.beginPath(); g.moveTo(-14, -18); g.lineTo(14, -18); g.lineTo(14, 3); g.quadraticCurveTo(0, 18, 0, 19); g.quadraticCurveTo(0, 18, -14, 3); g.closePath(); g.fill();
+    g.fillStyle = '#e2b334';
+    g.beginPath();
+    for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? 4 : 9; g.lineTo(Math.cos(a) * r, -3 + Math.sin(a) * r); }
+    g.fill();
+    g.restore();
+    return;
+  }
+  if (s.text === '✱') {
+    // The star of life: six blue arms, a white staff and snake up the middle.
+    g.save();
+    g.translate(x + CELL_W / 2, y + CELL_H / 2);
+    g.scale(CELL_W / CELL_H, 1);
+    g.fillStyle = s.color;
+    for (let k = 0; k < 3; k++) { g.save(); g.rotate((k * Math.PI) / 3); g.fillRect(-4.5, -21, 9, 42); g.restore(); }
+    g.fillStyle = '#ffffff';
+    g.fillRect(-1, -15, 2, 30);
+    g.strokeStyle = '#ffffff';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    for (let t = 0; t <= 1; t += 0.05) g.lineTo(Math.sin(t * 9) * 3, -13 + t * 26);
+    g.stroke();
+    g.restore();
+    return;
+  }
   g.save();
   g.translate(x + CELL_W / 2, y + CELL_H / 2 + 1);
   g.scale(CELL_W / CELL_H / s.aspect, 1);
@@ -142,6 +211,8 @@ export function plateAtlas(): THREE.Texture {
     [numbers(PLATE_COUNT.blue, 5, 17), PLATE_STYLE.blue],
     [numbers(PLATE_COUNT.green, 6, 29, 'D'), PLATE_STYLE.green],
     [numbers(PLATE_COUNT.big, 6, 41, 'D'), PLATE_STYLE.big],
+    [numbers(PLATE_COUNT.police, 4, 53), PLATE_STYLE.police],
+    [numbers(PLATE_COUNT.emergency, 4, 67), PLATE_STYLE.emergency],
   ];
   let cell = 0;
   for (const [texts, style] of lists) {
@@ -150,7 +221,7 @@ export function plateAtlas(): THREE.Texture {
       cell++;
     }
   }
-  SIGN_ORDER.forEach((k, i) => signCell(g, i * CELL_W, (ROWS - 1) * CELL_H, SIGNS[k]));
+  SIGN_ORDER.forEach((k, i) => signCell(g, (i % COLS) * CELL_W, (ROWS - SIGN_ROWS + Math.floor(i / COLS)) * CELL_H, SIGNS[k]));
   atlas = new THREE.CanvasTexture(canvas);
   atlas.colorSpace = THREE.SRGBColorSpace;
   atlas.anisotropy = 4;
@@ -168,12 +239,18 @@ export const PLATE_GLSL = `
     if (style < 0.5) cell = mod(number, ${PLATE_COUNT.blue}.0);
     else if (style < 1.5) cell = ${PLATE_COUNT.blue}.0 + mod(number, ${PLATE_COUNT.green}.0);
     else if (style < 2.5) cell = ${PLATE_COUNT.blue + PLATE_COUNT.green}.0 + mod(number, ${PLATE_COUNT.big}.0);
-    else cell = ${(ROWS - 1) * COLS}.0 + sub;
+    else if (style < 3.5) cell = ${(ROWS - SIGN_ROWS) * COLS}.0 + sub;
+    else if (style > 5.5) cell = ${(ROWS - SIGN_ROWS) * COLS + 16}.0 + sub;
+    else if (style < 4.5) cell = ${PLATE_COUNT.blue + PLATE_COUNT.green + PLATE_COUNT.big}.0 + mod(number, ${PLATE_COUNT.police}.0);
+    else cell = ${PLATE_COUNT.blue + PLATE_COUNT.green + PLATE_COUNT.big + PLATE_COUNT.police}.0 + mod(number, ${PLATE_COUNT.emergency}.0);
     float col = mod(cell, ${COLS}.0), row = floor(cell / ${COLS}.0);
     uv = clamp(uv, vec2(0.015, 0.03), vec2(0.985, 0.97));
     return vec2((col + uv.x) / ${COLS}.0, 1.0 - (row + 1.0 - uv.y) / ${ROWS}.0);
   }
 `;
+
+/** The sign codes (as the shader decodes them: floor(b × 64 + 0.5)) of the words that glow. */
+export const GLOW_SIGNS = SIGN_ORDER.filter((k) => 'glow' in SIGNS[k]).map((k) => signNumber(k));
 
 /** A plate number for a parked car, from its place in the batch (the shader works out the same). */
 export const batchPlate = (index: number): number => (index * 37 + 11) % 251;

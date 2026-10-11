@@ -340,6 +340,47 @@ export function ridePose(out: Pose, scale = 1, footing?: Footing): Pose {
   return out;
 }
 
+let standing: MocapPose | null = null;
+
+/**
+ * Stood on a kick scooter or a balance scooter (ISSUES V21), about the rider's feet origin on its
+ * deck: upright, the knees a little bent, the feet where `feet` says (x, z each, the front one
+ * first), the hands round the grips (x either side, y, z from the deck; none: down by the sides on a
+ * balance scooter), leaning `lean` (rad) forward as it speeds up.
+ */
+export function standPose(out: Pose, feet: [[number, number], [number, number]], grips: [number, number, number] | null, scale = 1, lean = 0): Pose {
+  Object.assign(out, STANDING);
+  out.hold = false;
+  const mp = (out.mocap ??= newMocapPose());
+  const reach = (out.reach ??= newReach()) as FullReach;
+  out.arms = 'clip';
+  out.bend = undefined;
+  out.phoneAtEar = false;
+  standing ??= mocapOf(STANDING, newMocapPose());
+  mp.hip.copy(standing.hip);
+  for (let i = 0; i < mp.q.length; i++) mp.q[i].copy(standing.q[i]);
+  // Knees a touch bent, the body over the front foot, leaning into the pull.
+  mp.hip.y -= 0.035 / scale;
+  turn(mp.q[BONE.chest], 0, 0.06 + lean);
+  const s = scale;
+  for (const left of [true, false]) {
+    const side = left ? 1 : -1;
+    const [fx, fz] = feet[left ? 0 : 1];
+    const foot = left ? reach.footL : reach.footR;
+    foot.at.set(fx / s + side * 0.0, BODY.footH / s, fz / s);
+    foot.pole.set(side * 0.1, 0.2, 1);
+    foot.w = 1;
+    mp.q[left ? BONE.footL : BONE.footR].identity();
+    const hand = left ? reach.handL : reach.handR;
+    if (grips) {
+      hand.at.set((side * grips[0]) / s, grips[1] / s, grips[2] / s);
+      hand.pole.set(side * 0.5, -0.7, -0.5);
+      hand.w = 1;
+    } else hand.w = 0;
+  }
+  return out;
+}
+
 function copyRiding(out: MocapPose): void {
   riding ??= mocapOf(RIDING, newMocapPose());
   out.hip.copy(riding.hip);

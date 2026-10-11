@@ -1,7 +1,21 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The pieces every vehicle model is put together from (models.ts, cars.ts): parts of one colour, each
 // tagged with what it's made of for the shader (vehicleMaterial), merged into one geometry.
+
+/**
+ * Shared bike dimensions: wheel centres, the bottom bracket, crank length, how far out the pedals
+ * are (their middles), saddle (its middle, and how far its top is above that) and grips (nose
+ * along +z). The saddle is set for a rider of average height (figures.ts pedalPose): the leg not
+ * quite straight at the bottom of the stroke. `gear`: turns of the cranks for one of the back wheel
+ * (a single low gear: about 3.8 m a turn of the pedals, some 70 a minute at 16 km/h). `ready`: the
+ * crank angle a rider stops with (the right pedal up and forward, to push off on; figures.ts pedalPose).
+ */
+export const BIKE = {
+  wheel: 0.3, front: 0.55, rear: -0.52, bb: [0.27, -0.05] as const, crank: 0.16, pedalX: 0.14,
+  saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27, gear: 0.5, ready: Math.PI - 0.6,
+};
 
 /** Painted panels: the only colour the paint multiplies. */
 export const BODY = '#ffffff';
@@ -30,9 +44,13 @@ export const CABIN = '#2b2c2f';
  * right by which side of the car it's on), 7 a reversing lamp, 8 a daytime running lamp, 9 the
  * inside of a car, 10 a sign that glows (a taxi's roof light), 11 a number plate (lettered from
  * plates.ts's atlas, see plateFace) or a word painted on, 12 the tailpipe (trim, gone on a car with
- * green plates: a new-energy car has none).
+ * green plates: a new-energy car has none), 13 chrome or gloss black (it mirrors the street: V21),
+ * 14 a screen in the dashboard (lit while the car is), 15 and 16 the red and blue of a beacon (they
+ * flash while the sirens are on), 17 a wheel's rim (polished metal), from 18 the eight things a car may or
+ * may not carry (prop slots: shown by the car's traits, cars.ts carTraits), and 26 the inside of a
+ * bus, lit after dark while it runs (bus.ts).
  */
-export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11, pipe: 12 } as const;
+export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11, pipe: 12, chrome: 13, screen: 14, beaconRed: 15, beaconBlue: 16, rim: 17, prop0: 18, litCabin: 26 } as const;
 
 export function kindOf(color: string): number {
   if (color === BODY) return KIND.paint;
@@ -105,6 +123,7 @@ const ATTRIBUTES = [['position', 3], ['normal', 3], ['color', 3], ['aPaint', 1],
 
 /** Parts into one geometry, with the height up the body (aHy) for the painted light and road dirt. */
 export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  parts = parts.map((p) => (p.index ? p.toNonIndexed() : p));
   const merged = new THREE.BufferGeometry();
   for (const [name, size] of ATTRIBUTES) {
     const arrays = parts.map((p) => p.getAttribute(name).array as Float32Array);
@@ -124,6 +143,18 @@ export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   merged.setAttribute('aHy', new THREE.BufferAttribute(hy, 1));
   merged.computeBoundingSphere();
   return merged;
+}
+
+/**
+ * The same geometry with its corners that are alike stored once (ISSUES V21): a car's smooth panels
+ * share most of theirs, so it takes about a third of the memory, here and on the GPU.
+ */
+export function indexed(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const out = mergeVertices(g, 1e-5);
+  out.boundingBox = g.boundingBox;
+  out.boundingSphere = g.boundingSphere;
+  if (!out.boundingSphere) out.computeBoundingSphere();
+  return out;
 }
 
 export const mirrored = (fn: (s: number) => THREE.BufferGeometry | THREE.BufferGeometry[]) => [1, -1].flatMap((s) => fn(s));

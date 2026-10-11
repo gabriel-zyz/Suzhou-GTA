@@ -134,10 +134,10 @@ export const PEOPLE: Character[] = [
     top: { p: 'tank', c: '#eeebe2' }, sleeve: 'none', sleeveColor: SKIN.tan, bottom: 'shorts', bottomColor: GREY, shoe: 'cloth', shoeColor: '#1e1e1e', hold: 'fan', tints: { fan: '#d8c08a' }, roles: { walk: 2 } },
   { id: 'riderY', name: '外卖骑手', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.warm, hair: 'short', hairColor: HAIR.black, hat: 'helmet', hatColor: '#e2b224', face: { stubble: true },
     top: { p: 'rider', c: '#e2b224' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#e2b224' }, bottom: 'pants', bottomColor: BLACK, shoe: 'sneaker', shoeColor: '#2a2b2e',
-    hold: 'takeout', tints: { takeout: '#f0c22e' }, gait: 'run', box: '#f2c230', roles: { walk: 1.2, rider: 8 } },
+    hold: 'takeout', tints: { takeout: '#f0c22e' }, gait: 'run', box: '#f2c230', roles: { walk: 1.2, rider: 12 } },
   { id: 'riderB', name: '外卖骑手（蓝）', sex: 'm', age: 'young', scale: 1.02, skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'helmet', hatColor: '#2f78c8',
     top: { p: 'rider', c: '#2f78c8' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'band', c: '#2f78c8' }, bottom: 'pants', bottomColor: NAVY, shoe: 'sneaker', shoeColor: '#2a2b2e',
-    hold: 'takeout', tints: { takeout: '#3d86d6' }, gait: 'run', box: '#2f78c8', roles: { walk: 1, rider: 6 } },
+    hold: 'takeout', tints: { takeout: '#3d86d6' }, gait: 'run', box: '#2f78c8', roles: { walk: 1, rider: 10 } },
   { id: 'hanfuGirl', name: '汉服游客', sex: 'f', age: 'young', scale: 0.94, skin: SKIN.fair, hair: 'bun', hairColor: HAIR.black, face: { lips: '#b23b3f', blush: true, liner: true },
     top: { p: 'hanfu', c: '#ece7dc', c2: '#7d9bab', c3: '#a84e5a' }, sleeve: 'wide', sleeveColor: '#ffffff', sleeveFabric: { k: 'cuff', c: '#ece7dc', c2: '#7d9bab' },
     bottom: 'longskirt', bottomColor: '#ffffff', bottomFabric: { k: 'hanfuSkirt', c: '#7d9bab', c2: '#a84e5a' }, shoe: 'cloth', shoeColor: '#efe9e0', hold: 'umbrella', tints: { umbrella: '#b5463a' }, roles: { walk: 1.2 } },
@@ -294,6 +294,10 @@ export const PEOPLE: Character[] = [
     top: { p: 'cardigan', c: '#8fa7c4', c2: '#f4f2ee' }, sleeve: 'long', sleeveColor: '#8fa7c4', bottom: 'pants', bottomColor: '#3a3a3e', shoe: 'sneaker', shoeColor: '#f2f2f0', hold: 'leash', dog: 'bichon', roles: { walk: 1.2 } },
   { id: 'dogGuy', name: '遛柴犬的小伙', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.light, hair: 'short', hairColor: HAIR.dark,
     top: { p: 'hoodie', c: '#4f5b4a', c2: '#e8e2d0' }, sleeve: 'long', sleeveColor: '#4f5b4a', bottom: 'pants', bottomColor: '#2a2c30', shoe: 'sneaker', shoeColor: '#e8e6e0', hold: 'leash', dog: 'shiba', roles: { walk: 1 } },
+  // On duty: the police in their cars (V23), the summer uniform (light blue shirt, navy trousers, the
+  // peaked cap); not out walking (no weight), so the crowd's draws stay as they were.
+  { id: 'police', name: '民警', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'guard', hatColor: '#1b2233',
+    top: { p: 'security', c: '#b3c8de', c2: '#1d2740', tucked: true }, sleeve: 'short', sleeveColor: '#b3c8de', bottom: 'pants', bottomColor: '#1c2436', shoe: 'leather', shoeColor: '#121214', roles: { walk: 0 } },
 ];
 
 export const CHARACTERS: Character[] = [HERO, ...PEOPLE];

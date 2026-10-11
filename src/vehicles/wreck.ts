@@ -24,7 +24,7 @@ let seed = 0x6a09e6;
 const rnd = (): number => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
 /** The panels, as bits of WreckLook.look x: the bonnet, the left front and rear doors, the right front and rear. */
-const BONNET = 1, LEFT_FRONT = 2, LEFT_REAR = 4, RIGHT_FRONT = 8, RIGHT_REAR = 16;
+const BONNET = 1, LEFT_FRONT = 2, LEFT_REAR = 4, RIGHT_FRONT = 8, RIGHT_REAR = 16, BOOT = 32;
 /** At most this many panels lie about at once (the oldest goes first). */
 const MAX_PIECES = 14;
 /** Seconds a car burns before it goes up (and a few more by chance). */
@@ -91,6 +91,7 @@ export function newWreck(v: { type: VehicleType; model: number }): Wreck {
   if (s) {
     w.shape.set(s.half, s.sill, s.belt, s.top);
     w.doors.set(s.doors?.[0] ?? 0, s.doors?.[1] ?? 0, s.doors?.[2] ?? 0, s.bonnet?.[0] ?? 100);
+    w.boot.set(s.boot?.[0] ?? -100, 0, 0, 0);
   }
   return w;
 }
@@ -211,6 +212,29 @@ function bonnetGeometry(model: number): THREE.BufferGeometry {
   return g;
 }
 
+/** A saloon's boot lid, flat, built about its hinge at the foot of the rear window: back along -z, its top at y 0 (ISSUES V21). */
+function bootGeometry(model: number): THREE.BufferGeometry {
+  const key = `boot${model}`;
+  let g = geometries.get(key);
+  if (g) return g;
+  const sh = carShape(model)!, [z0, y0, z1, y1] = sh.boot!;
+  const L = Math.hypot(z1 - z0, y0 - y1), W = 2 * (sh.half - 0.06);
+  g = bodyHeights(merge([box(W, 0.04, L, BODY, 0, -0.02, -L / 2), box(W * 0.9, 0.012, L * 0.9, TRIM, 0, -0.046, -L / 2)]), model, y0);
+  geometries.set(key, g);
+  return g;
+}
+
+/** The empty boot under the lid: its floor and the spare wheel's well, dark. */
+function bootWellGeometry(model: number): THREE.BufferGeometry {
+  const key = `well${model}`;
+  let g = geometries.get(key);
+  if (g) return g;
+  const sh = carShape(model)!, [z0, , z1] = sh.boot!;
+  g = merge([box(sh.half * 1.7, 0.03, z0 - z1 - 0.1, '#1a1a1c', 0, sh.belt - 0.42, (z0 + z1) / 2), box(sh.half * 1.7, 0.36, 0.03, '#1a1a1c', 0, sh.belt - 0.24, z0 - 0.04)]);
+  geometries.set(key, g);
+  return g;
+}
+
 /** What's under a bonnet, for when it's gone: the engine block, its cover, the battery; low enough to stay drawn. */
 function engineGeometry(model: number): THREE.BufferGeometry {
   const key = `engine${model}`;
@@ -305,8 +329,9 @@ export class Wrecks {
       const pf = z > s.doors[1] || s.doors[0] === s.doors[1];
       this.loosen(v, side > 0 ? (pf ? LEFT_FRONT : LEFT_REAR) : pf ? RIGHT_FRONT : RIGHT_REAR, dv, side);
     }
-    // The bonnet: hit in the front.
+    // The bonnet: hit in the front; a saloon's boot lid: hit from behind, it pops open (V21).
     if (front && s.bonnet && dv > 6.5) this.loosen(v, BONNET, dv, 0);
+    if (rear && s.boot && dv > 4.8) this.loosen(v, BOOT, dv, 0);
     // A tyre: a knock right at a wheel.
     if (dv > 7.5) {
       const spots = wheelSpots(v.type, v.model);
@@ -383,7 +408,16 @@ export class Wrecks {
     const own = newWreckLook();
     const material = vehicleMaterial(v.color, { wreck: own });
     let mesh: THREE.Mesh, side = 0, len = 0;
-    if (bit === BONNET) {
+    if (bit === BOOT) {
+      if (!s.boot) return null;
+      const [z0, y0, z1, y1] = s.boot;
+      mesh = new THREE.Mesh(bootGeometry(v.model), material);
+      mesh.position.set(0, y0, z0);
+      len = Math.hypot(z1 - z0, y0 - y1);
+      const well = new THREE.Mesh(bootWellGeometry(v.model), v.object.material as THREE.Material);
+      well.name = 'boot-well';
+      v.object.add(well);
+    } else if (bit === BONNET) {
       if (!s.bonnet) return null;
       const [z0, y0, z1, y1] = s.bonnet;
       mesh = new THREE.Mesh(bonnetGeometry(v.model), material);
@@ -410,15 +444,19 @@ export class Wrecks {
     w.look.x |= bit;
     const h: Hinge = { bit, angle: bit === BONNET ? 0.1 : 0.05, rate: 0, mesh, look: own.look, side, len, since: 0 };
     w.hinges.push(h);
-    this.pose(h, s.bonnet);
+    this.pose(h, s);
     return h;
   }
 
   /** Turns a hinged panel to its angle. */
-  private pose(h: Hinge, bonnet: [number, number, number, number] | null): void {
-    if (h.bit === BONNET && bonnet) {
-      const [z0, y0, z1, y1] = bonnet;
+  private pose(h: Hinge, s: { bonnet: [number, number, number, number] | null; boot: [number, number, number, number] | null } | null): void {
+    if (h.bit === BONNET && s?.bonnet) {
+      const [z0, y0, z1, y1] = s.bonnet;
       h.mesh.rotation.x = Math.atan2(y0 - y1, z1 - z0) - h.angle;
+    } else if (h.bit === BOOT && s?.boot) {
+      // Back from its hinge: lying on the deck's slope, up it swings about the hinge.
+      const [z0, y0, z1, y1] = s.boot;
+      h.mesh.rotation.x = Math.atan2(y1 - y0, z0 - z1) + h.angle;
     } else h.mesh.rotation.y = -h.side * h.angle;
   }
 
@@ -435,7 +473,7 @@ export class Wrecks {
     const p = centre.clone().applyMatrix4(h.mesh.matrixWorld);
     h.mesh.matrixWorld.decompose(s3, q4, v3);
     const size = bb.getSize(v3);
-    const mass = h.bit === BONNET ? 0.018 : 0.025;
+    const mass = h.bit === BONNET || h.bit === BOOT ? 0.018 : 0.025;
     const t = new Tumble(Math.max(0.03, size.x / 2), Math.max(0.05, size.z / 2), Math.max(0.03, size.y), mass, { centre: Math.max(0.03, size.y) / 2, roof: [1, 1] });
     t.p.copy(p);
     t.q.copy(q4);
@@ -454,7 +492,7 @@ export class Wrecks {
     h.look.y = burnt;
     t.place(group);
     this.group.add(group);
-    this.pieces.push({ group, mesh: h.mesh, tumble: t, resting: false, age: 0, thin: h.bit === BONNET ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0) });
+    this.pieces.push({ group, mesh: h.mesh, tumble: t, resting: false, age: 0, thin: h.bit === BONNET || h.bit === BOOT ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0) });
     if (this.pieces.length > MAX_PIECES) this.drop(this.pieces[0]);
   }
 
@@ -482,7 +520,7 @@ export class Wrecks {
   private enginePoint(v: Vehicle, out: THREE.Vector3): THREE.Vector3 {
     const s = v.type === VehicleType.Car ? carShape(v.model) : null;
     if (s?.bonnet) return out.set(0, s.belt - 0.15, (s.bonnet[0] + s.bonnet[2]) / 2);
-    if (v.type === VehicleType.Bus) return out.set(0, 1.0, -5);
+    if (v.type === VehicleType.Bus) return out.set(0, 0.9, -4.5);
     return out.set(0, (s?.belt ?? 0.8) - 0.1, carLayout(v.model).hl * 0.55);
   }
 
@@ -506,7 +544,7 @@ export class Wrecks {
     // The bonnet and a door or two blown off; what hangs on goes too.
     const s = v.type === VehicleType.Car ? carShape(v.model) : null;
     if (s) {
-      const bits = [BONNET, LEFT_FRONT, LEFT_REAR, RIGHT_FRONT, RIGHT_REAR];
+      const bits = [BONNET, LEFT_FRONT, LEFT_REAR, RIGHT_FRONT, RIGHT_REAR, ...(s.boot ? [BOOT] : [])];
       for (const bit of bits) {
         if ((w.look.x & bit) && !w.hinges.some((h) => h.bit === bit)) continue;
         if (bit !== BONNET && rnd() < 0.5 && !w.hinges.some((h) => h.bit === bit)) continue;
@@ -604,7 +642,12 @@ export class Wrecks {
       h.since += dt;
       if (h.held) continue;
       let alpha: number, most: number;
-      if (h.bit === BONNET) {
+      if (h.bit === BOOT) {
+        // Its latch gone, the gas struts push it up; it bounces on them as the car brakes and pulls away,
+        // and the wind at speed pushes it back down.
+        alpha = 16 * (1.0 - h.angle) + 0.9 * af - 0.025 * speed * speed * Math.sin(h.angle);
+        most = 1.3;
+      } else if (h.bit === BONNET) {
         // Gravity holds it down; the air rushing under its edge lifts it at speed.
         alpha = (3 / (2 * h.len)) * (-GRAVITY * Math.cos(h.angle) - af * Math.sin(h.angle)) + 0.09 * speed * speed * (0.5 + Math.sin(h.angle)) * Math.cos(h.angle);
         most = 1.05;
@@ -619,7 +662,7 @@ export class Wrecks {
       h.rate = (h.rate + alpha * dt) * Math.exp(-dt * 1.2);
       h.angle += h.rate * dt;
       // Shut as far as it goes: a door all the way; a bonnet onto its bent catch, which holds it up off its seat.
-      const least = h.bit === BONNET ? BONNET_AJAR : 0;
+      const least = h.bit === BONNET ? BONNET_AJAR : h.bit === BOOT ? 0.2 : 0;
       if (h.angle < least) { h.angle = least; h.rate = h.rate < 0 ? -h.rate * 0.25 : h.rate; }
       if (h.angle > most) {
         // Against its stop: it bangs, and may come away.
@@ -629,7 +672,7 @@ export class Wrecks {
       }
       // At speed the wind tears off what flaps open.
       if (speed > (h.bit === BONNET ? 22 : 13) && h.angle > (h.bit === BONNET ? 0.8 : 0.45) && rnd() < dt * 0.6) { this.detach(v, h, h.side * 2, 2); continue; }
-      this.pose(h, s?.bonnet ?? null);
+      this.pose(h, s);
     }
   }
 

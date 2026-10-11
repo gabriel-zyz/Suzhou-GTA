@@ -8,7 +8,7 @@ import { VehicleType, WHEELS, type WheelSpot } from './models';
 // doing, so the body overshoots a little and settles, as a real one does. Scooters and bikes lean
 // into turns instead (traffic.ts, drive.ts), so only their wheels turn here.
 
-interface Springs {
+export interface Springs {
   /** Body pitch for each m/s² of speeding up or braking (rad). */
   pitch: number;
   /** Body roll for each m/s² sideways, going round a bend (rad). */
@@ -50,9 +50,11 @@ export interface Sway {
   fresh: boolean;
   /** Its wheels, where they aren't its type's (a car's are its model's: models.wheelSpots). */
   spots?: WheelSpot[];
+  /** Its springs, where they aren't its type's (a car's are its kind's: an SUV rolls more, a van pitches more; ISSUES V21). */
+  springs?: Springs;
 }
 
-export const newSway = (spots?: WheelSpot[]): Sway => ({ pitch: 0, pitchV: 0, roll: 0, rollV: 0, lift: 0, liftV: 0, spin: 0, steer: 0, speed: 0, heading: 0, ground: 0, fresh: true, spots });
+export const newSway = (spots?: WheelSpot[], springs?: Springs): Sway => ({ pitch: 0, pitchV: 0, roll: 0, rollV: 0, lift: 0, liftV: 0, spin: 0, steer: 0, speed: 0, heading: 0, ground: 0, fresh: true, spots, springs });
 
 /** Speeding up of a damped spring at x moving at v, pulled towards `target` (w: 2π × its frequency). */
 const pull = (x: number, v: number, target: number, w: number, damping: number) => w * w * (target - x) - 2 * damping * w * v;
@@ -78,7 +80,7 @@ export function swayStep(s: Sway, type: VehicleType, dt: number, speed: number, 
   const base = wheels[0].z - wheels[wheels.length - 1].z;
   const want = steer ?? Math.atan((base * turn) / Math.max(Math.abs(speed), 1.5)) * Math.sign(speed || 1);
   s.steer += (THREE.MathUtils.clamp(want, -MAX_STEER, MAX_STEER) - s.steer) * Math.min(1, dt * 8);
-  const k = SPRINGS[type];
+  const k = s.springs ?? SPRINGS[type];
   if (k) {
     // Over a kerb or onto a step the body is left behind by the wheels, then catches up.
     const rise = ground - s.ground;
@@ -112,7 +114,7 @@ const scale = new THREE.Vector3();
  * rolled about the middle of the wheelbase at axle height, and lifted.
  */
 export function bodyMatrix(out: THREE.Matrix4, s: Sway, type: VehicleType): THREE.Matrix4 {
-  if (!SPRINGS[type]) return out.identity();
+  if (!SPRINGS[type] && !s.springs) return out.identity();
   const w = s.spots ?? WHEELS[type];
   pivot.set(0, w[0].r, (w[0].z + w[w.length - 1].z) / 2);
   out.makeRotationFromEuler(euler.set(-s.pitch, 0, s.roll));
