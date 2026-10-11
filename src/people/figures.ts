@@ -8,7 +8,7 @@ import {
 } from './body';
 import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, paintFaces, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
-import { BONE, type MocapPose } from './mocap';
+import { BONE, newMocapPose, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
 import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
 import { avatarColours, avatarFor } from './avatars';
@@ -76,7 +76,36 @@ export interface Pose {
   bend?: number;
   /** With a clip, the right hand up at the ear (on the phone), whatever the figure's arm length. */
   phoneAtEar?: boolean;
+  /**
+   * With a clip, limbs placed by where their ends go (ISSUES P29): a hand on a grip or a door
+   * handle, a foot on a pedal or the ground, whatever the figure's arm length.
+   */
+  reach?: Reach;
 }
+
+/**
+ * One limb placed by its end: the middle of the hand (a hand) or the ankle (a foot) at `at`, in the
+ * figure's frame about its feet and in its own units (m at scale 1, as MocapPose.hip), the elbow or
+ * knee pointing towards `pole`; `w` how far (0 as the clip has it .. 1 there).
+ */
+export interface LimbReach {
+  at: THREE.Vector3;
+  pole: THREE.Vector3;
+  w: number;
+}
+
+export interface Reach {
+  handL?: LimbReach | null;
+  handR?: LimbReach | null;
+  footL?: LimbReach | null;
+  footR?: LimbReach | null;
+}
+
+/** All four limbs. */
+export type FullReach = { handL: LimbReach; handR: LimbReach; footL: LimbReach; footR: LimbReach };
+
+export const newLimb = (): LimbReach => ({ at: new THREE.Vector3(), pole: new THREE.Vector3(0, 0, 1), w: 0 });
+export const newReach = (): FullReach => ({ handL: newLimb(), handR: newLimb(), footL: newLimb(), footR: newLimb() });
 
 export const STANDING: Pose = { legL: 0, legR: 0, kneeL: 0.02, kneeR: 0.02, armL: 0, armR: 0, elbowL: -0.15, elbowR: -0.15, tilt: 0, bob: 0, down: 0, head: 0, hold: true, phase: 0, gait: 0, footL: 0, footR: 0 };
 /** Sitting on a scooter: thighs forward, shins down to the footboard, hands on the bars. */
@@ -92,6 +121,35 @@ export const DRIVING: Pose = { legL: -1.55, legR: -1.55, kneeL: 0.35, kneeR: 0.3
 export const DRIVING_CAB: Pose = { legL: -1.5, legR: -1.5, kneeL: 1.35, kneeR: 1.35, armL: -0.85, armR: -0.85, elbowL: -0.75, elbowR: -0.75, tilt: -0.1, bob: 0, down: 0, head: 0.08, hold: false, phase: 0, footL: 0, footR: 0 };
 
 export const HERO_LOOK: Look = { type: CHARACTERS.indexOf(HERO), scale: 1 };
+
+const qx = new THREE.Quaternion(), qz = new THREE.Quaternion();
+const X_AXIS = new THREE.Vector3(1, 0, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+/**
+ * A pose of joint angles (sat on a scooter, at the wheel) as a clip's joints (MocapPose), drawn the
+ * same: what a move into or out of the seat (people/boarding.ts) blends from and to. Only the body,
+ * arms and legs; the head's nod stays `pose.head`.
+ */
+export function mocapOf(pose: Pose, out: MocapPose): MocapPose {
+  out.hip.set(0, pose.bob, 0);
+  out.q[BONE.hips].identity();
+  out.q[BONE.chest].setFromAxisAngle(X_AXIS, pose.tilt);
+  out.q[BONE.head].copy(out.q[BONE.chest]);
+  const flat = pose.down > 0 ? 0 : pose.hold ? 0.7 : 1;
+  for (const left of [true, false]) {
+    const side = left ? 1 : -1;
+    const up = out.q[left ? BONE.upperL : BONE.upperR], fo = out.q[left ? BONE.foreL : BONE.foreR];
+    up.copy(out.q[BONE.chest]).multiply(qz.setFromAxisAngle(Z_AXIS, side * 0.07)).multiply(qx.setFromAxisAngle(X_AXIS, left ? pose.armL : pose.armR));
+    fo.copy(up).multiply(qx.setFromAxisAngle(X_AXIS, left ? pose.elbowL : pose.elbowR));
+    out.q[left ? BONE.handL : BONE.handR].copy(fo);
+    const leg = left ? pose.legL : pose.legR, knee = left ? pose.kneeL : pose.kneeR;
+    const th = out.q[left ? BONE.thighL : BONE.thighR], sh = out.q[left ? BONE.shinL : BONE.shinR];
+    th.setFromAxisAngle(X_AXIS, leg);
+    sh.copy(th).multiply(qx.setFromAxisAngle(X_AXIS, knee));
+    out.q[left ? BONE.footL : BONE.footR].copy(sh).multiply(qx.setFromAxisAngle(X_AXIS, -(leg + knee) * flat + ((left ? pose.footL : pose.footR) ?? 0)));
+  }
+  return out;
+}
 
 /**
  * A shared bike's saddle, bottom bracket, crank and grips (vehicles/models BIKE), relative to the
@@ -110,58 +168,182 @@ const FOOT_Y = 0.076, FOOT_Z = 0.08;
 /** From the wrist to the middle of the hand round a grip. */
 const HAND_GRIP = 0.07;
 
+/** How far out from the middle the ankle is over a shared bike's pedal (m): the foot square on it. */
+const ANKLE_X = BIKE.pedalX - 0.01;
+
 /**
- * Two bones from a joint at the origin to a target (dy up, dz forward) in the joint's frame, as the
- * rig's X rotations (negative swings forward): the root bone's angle and the bend at the middle
- * joint. `knee`: the middle joint points forward and bends back (a knee); otherwise it points back
- * and bends forward (an elbow).
+ * At a stop, or shuffling a bike or scooter backwards (ISSUES P30), as Driver works it out: how far
+ * the left foot is down on the ground (0 on its pedal or the footboard .. 1 down), the vehicle's
+ * lean (its roll, rad: negative over to the left, onto that foot), and shuffling back: how far
+ * ahead of where it was put down the planted foot now is along the vehicle (m: the vehicle has
+ * gone back that far under it), how far it's lifted for the next push (0..1), and how far round the
+ * rider has turned to look back over the left shoulder (0..1).
  */
-function twoBone(dy: number, dz: number, l1: number, l2: number, knee: boolean): [number, number] {
-  const d = THREE.MathUtils.clamp(Math.hypot(dy, dz), Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.999);
-  const toward = Math.atan2(-dz, -dy);
-  const a = Math.acos(THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1));
-  const bend = Math.PI - Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
-  return knee ? [toward - a, bend] : [toward + a, -bend];
+export interface Footing {
+  down: number;
+  roll: number;
+  along: number;
+  lift: number;
+  look: number;
+}
+
+export const newFooting = (): Footing => ({ down: 0, roll: 0, along: 0, lift: 0, look: 0 });
+
+/** How far a bike or scooter leans onto its rider's foot at a stop (rad, its roll: over to the left). */
+export const FOOT_LEAN = -0.08;
+
+/** Where the left foot goes down beside a bike or scooter, about the rider's feet origin (m: across, forward). */
+const DOWN_X = 0.34, DOWN_Z = 0.1;
+
+const pq = new THREE.Quaternion(), pe = new THREE.Euler();
+const pv = new THREE.Vector3();
+
+/** A clip pose's joint as an absolute turn: yaw (to its left +), pitch (forward +) and roll (over to its right +), applied in that order. */
+export function turn(out: THREE.Quaternion, yaw: number, pitch: number, roll = 0): THREE.Quaternion {
+  return out.setFromEuler(pe.set(pitch, yaw, roll, 'YXZ'));
+}
+
+/**
+ * The left foot down on the ground at a stop, or pushing the vehicle back (ISSUES P30): blends the
+ * left ankle from where it rides (`ride`, already in reach.footL.at) to the ground beside the
+ * vehicle, lifted over in an arc; the foot turns flat and a little out. `ground` is the height of
+ * the ground under the rider's feet origin (figure units); `s` the figure's size.
+ */
+function footDown(mp: MocapPose, reach: FullReach, f: Footing, ground: number, s: number): void {
+  const d = THREE.MathUtils.smoothstep(f.down, 0, 1);
+  if (d <= 0) return;
+  const foot = reach.footL;
+  // The ground beside it, where the lean puts it (leaning left it comes up to meet the foot).
+  const x = DOWN_X / s, z = (DOWN_Z + f.along) / s;
+  const y = ground - x * Math.tan(f.roll) + (BODY.footH + 0.075 * f.lift) / s;
+  pv.set(x, y, z);
+  foot.at.lerp(pv, d);
+  // Over in an arc: up off the pedal and out, then down.
+  foot.at.y += Math.sin(Math.PI * d) * 0.08 / s;
+  foot.pole.set(0.6, 0.1, 1);
+  const q = mp.q[BONE.footL];
+  q.slerp(turn(pq, 0.3, -0.1 * f.lift), d);
+}
+
+/** Looking back over the left shoulder (shuffling back): the chest turns a little, the head most of the way. */
+function lookBack(mp: MocapPose, look: number): void {
+  if (look <= 0) return;
+  const k = THREE.MathUtils.smoothstep(look, 0, 1);
+  mp.q[BONE.chest].premultiply(pq.setFromAxisAngle(pv.set(0, 1, 0), 0.45 * k));
+  mp.q[BONE.head].premultiply(pq.setFromAxisAngle(pv.set(0, 1, 0), 1.45 * k));
 }
 
 /**
  * Riding a shared bike, the feet on the pedals at crank angle `crank` (rad, growing as one pedals;
- * the left pedal forward and level at 0, the right one opposite): sat on the saddle, the hips
- * where it puts them whatever the rider's size; each leg is solved from the hip to the ball of its
- * foot on the pedal, the knee forward, the foot flat or pointed down as far as a shorter rider
- * needs to reach the bottom of the stroke; leaning forward, the arms solved to the grips. `scale`
- * is the figure's size. Matches the cranks the bike draws (Driver.crank, Traffic's crank instances).
+ * the left pedal forward and level at 0, the right one opposite), about the rider's feet origin on
+ * the ground under the middle of the saddle: sat on the saddle, the hips where it puts them
+ * whatever the rider's size, leaning forward to the bars. Each ankle is placed over its pedal, out
+ * where the pedal is (ISSUES P29: the legs were solved straight down from the hips, the feet a
+ * pedal's width inside the pedals), the toes pointed down as far as a shorter rider needs to reach
+ * the bottom of the stroke; the knees forward and a little out; the hands on the grips. `scale` is
+ * the figure's size; `footing`: at a stop, the left foot down and the bike leant onto it, or
+ * shuffling it back (ISSUES P30). Matches the cranks the bike draws (Driver.crank, Traffic's crank
+ * instances).
  */
-export function pedalPose(out: Pose, crank: number, scale = 1): Pose {
+export function pedalPose(out: Pose, crank: number, scale = 1, footing?: Footing): Pose {
   Object.assign(out, RIDING);
-  out.mocap = undefined;
-  out.tilt = 0.3;
-  const hip = RIDE.hip / scale;
-  out.bob = hip - BODY.hipY;
-  const reach = (THIGH + SHIN) * 0.995;
+  const mp = (out.mocap ??= newMocapPose());
+  const reach = (out.reach ??= newReach()) as FullReach;
+  out.arms = 'clip';
+  out.bend = undefined;
+  out.phoneAtEar = false;
+  out.head = -0.12;
+  const s = scale, hip = RIDE.hip / s;
+  mp.hip.set(0, hip - BODY.hipY, 0);
+  turn(mp.q[BONE.hips], 0, 0.22);
+  turn(mp.q[BONE.chest], 0, 0.3);
+  mp.q[BONE.head].copy(mp.q[BONE.chest]);
+  const reachLeg = (THIGH + SHIN) * 0.995;
   for (const left of [true, false]) {
+    const side = left ? 1 : -1;
     // Pedalling forward: over the top towards the front, so the angle from forward-and-level falls.
     const a = -crank + (left ? 0 : Math.PI);
-    const py = (RIDE.bbY + Math.sin(a) * RIDE.crank) / scale, pz = (RIDE.bbZ + Math.cos(a) * RIDE.crank) / scale;
+    const py = (RIDE.bbY + Math.sin(a) * RIDE.crank) / s, pz = (RIDE.bbZ + Math.cos(a) * RIDE.crank) / s;
+    const ax = (side * ANKLE_X) / s;
     let foot = 0, ay = 0, az = 0;
     for (let i = 0; i <= 10; i++) {
       foot = i * 0.1;
       ay = py + FOOT_Y * Math.cos(foot) + FOOT_Z * Math.sin(foot);
       az = pz + FOOT_Y * Math.sin(foot) - FOOT_Z * Math.cos(foot);
-      if (Math.hypot(ay - hip, az) <= reach) break;
+      if (Math.hypot(ax - side * 0.09, ay - hip, az) <= reachLeg) break;
     }
-    const [leg, knee] = twoBone(ay - hip, az, THIGH, SHIN, true);
-    if (left) { out.legL = leg; out.kneeL = knee; out.footL = foot; }
-    else { out.legR = leg; out.kneeR = knee; out.footR = foot; }
+    const limb = left ? reach.footL : reach.footR;
+    limb.at.set(ax, ay, az);
+    limb.pole.set(side * 0.25, 0.1, 1);
+    limb.w = 1;
+    turn(mp.q[left ? BONE.footL : BONE.footR], 0, foot);
+    // The legs as the clip would have them, for anything that blends from them.
+    turn(mp.q[left ? BONE.thighL : BONE.thighR], 0, -1.2);
+    turn(mp.q[left ? BONE.shinL : BONE.shinR], 0, -0.2);
+    // Hands round the grips, the elbows down and a little out.
+    const hand = left ? reach.handL : reach.handR;
+    hand.at.set((side * (BIKE.gripX - 0.02)) / s, RIDE.gripY / s, RIDE.gripZ / s);
+    hand.pole.set(side * 0.5, -0.7, -0.5);
+    hand.w = 1;
+    for (const b of left ? [BONE.upperL, BONE.foreL, BONE.handL] : [BONE.upperR, BONE.foreR, BONE.handR]) turn(mp.q[b], 0, -1.1);
   }
-  // Hands on the grips, solved in the frame of the leaning upper body (from the shoulder).
-  const gy = RIDE.gripY / scale - hip, gz = RIDE.gripZ / scale;
-  const c = Math.cos(out.tilt), s = Math.sin(out.tilt);
-  const [arm, elbow] = twoBone(gy * c + gz * s - SHOULDER_Y, -gy * s + gz * c, BODY.upLen, BODY.foLen + HAND_GRIP, false);
-  out.armL = out.armR = arm;
-  out.elbowL = out.elbowR = elbow;
+  if (footing) {
+    footDown(mp, reach, footing, 0, s);
+    lookBack(mp, footing.look);
+  }
   out.phase = crank;
   return out;
+}
+
+/**
+ * The rider's feet origin on an e-bike (vehicles/models ebikeGeometry), relative to the scooter's
+ * own (m: up, forward): a little below the ground, the hips over the saddle.
+ */
+export const EBIKE_SEAT = { y: -0.08, z: -0.32 };
+/** An e-bike's grips and footboard about the rider's feet origin (m: across, up, forward). */
+const EBIKE = { gripX: 0.3, gripY: 1.17 - EBIKE_SEAT.y, gripZ: 0.38 - EBIKE_SEAT.z, boardY: 0.34 - EBIKE_SEAT.y, boardZ: 0.02 - EBIKE_SEAT.z };
+
+let riding: MocapPose | null = null;
+
+/**
+ * Sat on an e-bike (or astride a three-wheeler, whose saddle, bars and footboard stand to the
+ * rider as on an e-bike), about the rider's feet origin (EBIKE_SEAT): the body as RIDING has it,
+ * the hands round the grips and the feet flat on the footboard (ISSUES P29); `footing` at a stop
+ * or shuffling back as on a bike (ISSUES P30).
+ */
+export function ridePose(out: Pose, scale = 1, footing?: Footing): Pose {
+  Object.assign(out, RIDING);
+  const mp = (out.mocap ??= newMocapPose());
+  const reach = (out.reach ??= newReach()) as FullReach;
+  out.arms = 'clip';
+  out.bend = undefined;
+  out.phoneAtEar = false;
+  const s = scale;
+  copyRiding(mp);
+  for (const left of [true, false]) {
+    const side = left ? 1 : -1;
+    const foot = left ? reach.footL : reach.footR;
+    foot.at.set((side * 0.11) / s, (EBIKE.boardY + BODY.footH) / s, EBIKE.boardZ / s);
+    foot.pole.set(side * 0.15, 0.2, 1);
+    foot.w = 1;
+    mp.q[left ? BONE.footL : BONE.footR].identity();
+    const hand = left ? reach.handL : reach.handR;
+    hand.at.set((side * EBIKE.gripX) / s, EBIKE.gripY / s, EBIKE.gripZ / s);
+    hand.pole.set(side * 0.5, -0.7, -0.5);
+    hand.w = 1;
+  }
+  if (footing) {
+    // The ground is a little above the rider's feet origin here.
+    footDown(mp, reach, footing, -EBIKE_SEAT.y / s, s);
+    lookBack(mp, footing.look);
+  }
+  return out;
+}
+
+function copyRiding(out: MocapPose): void {
+  riding ??= mocapOf(RIDING, newMocapPose());
+  out.hip.copy(riding.hip);
+  for (let i = 0; i < out.q.length; i++) out.q[i].copy(riding.q[i]);
 }
 
 /** Beyond this distance from the camera figures use the coarse parts (m). */
@@ -1234,10 +1416,18 @@ export class FigureBatch {
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
   private readonly quat = new THREE.Quaternion();
+  /** A limb placed by its end (solve): its bones' turns, and the wrist's. */
+  private readonly qa = new THREE.Quaternion();
+  private readonly qb = new THREE.Quaternion();
+  private readonly qc = new THREE.Quaternion();
+  private readonly qx = new THREE.Quaternion();
+  private readonly ik = { dir: new THREE.Vector3(), pole: new THREE.Vector3(), mid: new THREE.Vector3(), tip: new THREE.Vector3(), x: new THREE.Vector3(), y: new THREE.Vector3(), z: new THREE.Vector3(), basis: new THREE.Matrix4() };
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly m3 = new THREE.Matrix3();
   private readonly hairV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private readonly hairM = new THREE.Matrix4();
+  /** For the regression checks (ISSUES P29): where the last figure added has its ankles (world; left, right), if set. */
+  probe: { ankles: [THREE.Vector3, THREE.Vector3] } | null = null;
   /** Each figure's hair spring (putHair), by its pose (every figure keeps its own). */
   private readonly hairSprings = new WeakMap<Pose, HairSpring>();
   /** Spreads the breeze's phase from one head to the next (not Math.random: the checks replay a seeded stream). */
@@ -1471,13 +1661,29 @@ export class FigureBatch {
       if (mp && !(left ? busyL : busyR)) {
         v.set(side * rg.shoulderX, rg.shoulderY, rg.shoulderZ).applyMatrix4(mc.chest);
         if (!left && pose.phoneAtEar) this.toEar(mp, rg, v);
-        mc.arm.compose(v, mp.q[left ? BONE.upperL : BONE.upperR], ONE);
+        let qu = mp.q[left ? BONE.upperL : BONE.upperR], qf = mp.q[left ? BONE.foreL : BONE.foreR], qh = mp.q[left ? BONE.handL : BONE.handR];
+        const ik = left ? pose.reach?.handL : pose.reach?.handR;
+        if (ik && ik.w > 0) {
+          // The middle of the hand where it's wanted, by this figure's own arm; the wrist keeps
+          // the clip's turn from the forearm.
+          this.solve(v, ik.at, rg.upLen, rg.foLen + HAND_GRIP, ik.pole, true, this.qa, this.qb);
+          if (ik.w < 1) {
+            // (From the clip's towards the solution: slerpQuaternions would copy the clip's over the solution first.)
+            this.qa.copy(this.qx.copy(qu).slerp(this.qa, ik.w));
+            this.qb.copy(this.qx.copy(qf).slerp(this.qb, ik.w));
+          }
+          this.qc.copy(qf).invert().multiply(qh).premultiply(this.qb);
+          qu = this.qa;
+          qf = this.qb;
+          qh = this.qc;
+        }
+        mc.arm.compose(v, qu, ONE);
         arm.copy(base).multiply(mc.arm);
         v.set(0, -rg.upLen, 0).applyMatrix4(mc.arm);
-        mc.elbow.compose(v, mp.q[left ? BONE.foreL : BONE.foreR], ONE);
+        mc.elbow.compose(v, qf, ONE);
         elbow.copy(base).multiply(mc.elbow);
         v.set(0, -rg.foLen, 0).applyMatrix4(mc.elbow);
-        wrist.copy(base).multiply(t.compose(v, mp.q[left ? BONE.handL : BONE.handR], ONE));
+        wrist.copy(base).multiply(t.compose(v, qh, ONE));
       } else {
         arm.copy(spine)
           .multiply(t.makeTranslation(side * rg.shoulderX, rg.shoulderY, rg.shoulderZ))
@@ -1520,10 +1726,22 @@ export class FigureBatch {
       const kneeAngle = left ? q.kneeL : q.kneeR, legAngle = left ? q.legL : q.legR;
       if (mp) {
         v.set(side * rg.hipX, 0, 0).applyMatrix4(mc.hips);
-        mc.leg.compose(v, mp.q[left ? BONE.thighL : BONE.thighR], ONE);
+        let qt = mp.q[left ? BONE.thighL : BONE.thighR], qs = mp.q[left ? BONE.shinL : BONE.shinR];
+        const ik = left ? pose.reach?.footL : pose.reach?.footR;
+        if (ik && ik.w > 0) {
+          // The ankle where it's wanted (on a pedal, on the ground); the foot keeps its own turn.
+          this.solve(v, ik.at, THIGH, SHIN, ik.pole, false, this.qa, this.qb);
+          if (ik.w < 1) {
+            this.qa.copy(this.qx.copy(qt).slerp(this.qa, ik.w));
+            this.qb.copy(this.qx.copy(qs).slerp(this.qb, ik.w));
+          }
+          qt = this.qa;
+          qs = this.qb;
+        }
+        mc.leg.compose(v, qt, ONE);
         leg.copy(base).multiply(mc.leg);
         v.set(0, -THIGH, 0).applyMatrix4(mc.leg);
-        mc.knee.compose(v, mp.q[left ? BONE.shinL : BONE.shinR], ONE);
+        mc.knee.compose(v, qs, ONE);
         knee.copy(base).multiply(mc.knee);
         v.set(0, -SHIN, 0).applyMatrix4(mc.knee);
         ankle.copy(base).multiply(t.compose(v, mp.q[left ? BONE.footL : BONE.footR], ONE));
@@ -1535,6 +1753,7 @@ export class FigureBatch {
         knee.copy(leg).multiply(t.makeTranslation(0, -THIGH, 0)).multiply(r.makeRotationX(kneeAngle));
         ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat + ((left ? q.footL : q.footR) ?? 0)));
       }
+      if (this.probe) this.probe.ankles[left ? 0 : 1].setFromMatrixPosition(ankle);
       // The thigh bends into the hips, thigh and shin into each other, the hem with the foot; a skirt swings with each leg.
       const k = left ? 0 : 1;
       set.skin(SK.hipLeg + k, leg, hips, side * rg.hipX, 0, 0, w);
@@ -1665,6 +1884,48 @@ export class FigureBatch {
     // Into the hair's own frame.
     by.applyMatrix3(this.m3.setFromMatrix4(this.hairM.copy(head).invert()));
     return by;
+  }
+
+  /**
+   * Two bones from `root` reaching for `end` (lengths a and b; short of it if it's too far), the
+   * middle joint towards `pole` (ISSUES P29): their turns into qa and qb as a clip has them (each
+   * bone's y up from its far end; z the way the limb folds: an arm's to the inside of the elbow, a
+   * leg's to the front of the knee, as the figures' own swing makes them). `arm`: an elbow, which
+   * points at the pole while the forearm folds away from it; else a knee, which does the same with
+   * the shin.
+   */
+  private solve(root: THREE.Vector3, end: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, arm: boolean, qa: THREE.Quaternion, qb: THREE.Quaternion): void {
+    const { dir, pole: p, mid, tip, x, y, z, basis } = this.ik;
+    dir.subVectors(end, root);
+    let len = dir.length();
+    if (len > 1e-6) dir.divideScalar(len);
+    else dir.set(0, -1, 0);
+    len = THREE.MathUtils.clamp(len, Math.abs(a - b) + 1e-3, (a + b) * 0.999);
+    const along = (a * a - b * b + len * len) / (2 * len), out = Math.sqrt(Math.max(0, a * a - along * along));
+    p.copy(pole).addScaledVector(dir, -pole.dot(dir));
+    if (p.lengthSq() < 1e-8) p.set(0, 0, arm ? -1 : 1).addScaledVector(dir, -dir.z);
+    p.normalize();
+    mid.copy(root).addScaledVector(dir, along).addScaledVector(p, out);
+    tip.copy(root).addScaledVector(dir, len);
+    // The upper bone: z the way the lower one folds (an arm's), or against it (a leg's).
+    y.subVectors(root, mid).normalize();
+    z.subVectors(tip, mid);
+    z.addScaledVector(y, -z.dot(y));
+    if (z.lengthSq() < 1e-8) z.copy(p).negate().addScaledVector(y, p.dot(y));
+    z.normalize();
+    if (!arm) z.negate();
+    x.crossVectors(y, z);
+    qa.setFromRotationMatrix(basis.makeBasis(x, y, z));
+    // The lower bone: z towards the upper one (an arm's), or away from it (a leg's).
+    const z0x = z.x, z0y = z.y, z0z = z.z;
+    y.subVectors(mid, tip).normalize();
+    z.subVectors(root, mid);
+    z.addScaledVector(y, -z.dot(y));
+    if (z.lengthSq() < 1e-8) z.set(z0x, z0y, z0z).addScaledVector(y, -(z0x * y.x + z0y * y.y + z0z * y.z));
+    else if (!arm) z.negate();
+    z.normalize();
+    x.crossVectors(y, z);
+    qb.setFromRotationMatrix(basis.makeBasis(x, y, z));
   }
 
   private toEar(mp: MocapPose, rg: Rig, shoulder: THREE.Vector3): void {

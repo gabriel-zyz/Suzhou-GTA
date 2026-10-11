@@ -178,5 +178,25 @@
   "body-bowls": {
     "max": 0,
     "since": "2026-10-11"
+  },
+  "pedal-feet": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "board-in-out": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "jack-still": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "cycle-back": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "cycle-bail": {
+    "max": 0,
+    "since": "2026-10-11"
   }
 }

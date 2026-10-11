@@ -9,6 +9,7 @@ import { CARS, carLayout, carTops } from './cars';
 import { Tumble } from './tumble';
 import { burst, shatter } from './wreck';
 import { NIGHT } from '../world/night';
+import { FOOT_LEAN, newFooting, type Footing } from '../people/figures';
 
 interface Handling {
   maxSpeed: number; // m/s
@@ -63,6 +64,18 @@ const TIP_KNOCK = 6;
 const TRIP_SLIP = 5;
 const TRIP_KERB = 0.12;
 const TRIP_ROLL = 0.32;
+/**
+ * A bike or scooter has no reverse (ISSUES P30): held at a stop, S has the rider shuffle it back
+ * with the left foot, a push at a time. One push takes SCOOT s: the foot comes down by SCOOT_PLANT
+ * of the way through, pushes it back (up to SCOOT_SPEED m/s, at SCOOT_PUSH m/s²) until SCOOT_LIFT,
+ * then lifts and swings forward again while it rolls to a stop (SCOOT_STOP m/s²): about a quarter
+ * of a metre a push.
+ */
+const SCOOT = 0.95, SCOOT_PLANT = 0.15, SCOOT_LIFT = 0.6, SCOOT_SPEED = 0.55, SCOOT_PUSH = 3, SCOOT_STOP = 2.2;
+/** Slower than this (m/s) and not pedalling, the rider puts a foot down; and the bike leans onto it (rad). */
+const FOOT_DOWN_SPEED = 0.45;
+/** The cranks at a stop: the right pedal up and forward, ready to push off on (see pedalPose). */
+const READY_CRANK = BIKE.ready;
 
 export const HANDLING: Record<VehicleType, Handling> = {
   [VehicleType.Car]: {
@@ -125,6 +138,69 @@ interface Controls {
 const nobody: Controls = { throttle: false, reverse: false, handbrake: false, steer: 0 };
 
 /**
+ * Shuffling a bike or scooter back (ISSUES P30), one push of the left foot at a time: down, push,
+ * then up and forward again while it rolls to a stop. Where the planted foot is goes into a Footing
+ * (figures.ts), for the pose.
+ */
+export class Shuffle {
+  /** How far through a push (0..1; -1 not shuffling), and how far along the foot was when it lifted. */
+  private phase = -1;
+  private liftedAt = 0;
+
+  stop(): void {
+    this.phase = -1;
+  }
+
+  /** One step of `dt` s going at `speed` (m/s along the bike, negative back): the speed after it. */
+  step(dt: number, speed: number, f: Footing): number {
+    // From a stop the foot is down already: straight into the push.
+    if (this.phase < 0) {
+      this.phase = SCOOT_PLANT;
+      f.along = 0;
+    }
+    this.phase += dt / SCOOT;
+    if (this.phase >= 1) {
+      this.phase -= 1;
+      f.along = 0;
+    }
+    const p = this.phase;
+    if (p < SCOOT_PLANT) {
+      // Coming down where it'll push from.
+      f.lift = 1 - p / SCOOT_PLANT;
+      f.along = 0;
+      return Math.min(0, speed + SCOOT_STOP * dt);
+    }
+    if (p < SCOOT_LIFT) {
+      // Pushing: the foot stays on the ground while the bike goes back past it.
+      f.lift = 0;
+      speed = Math.max(-SCOOT_SPEED, speed - SCOOT_PUSH * dt);
+      f.along += -speed * dt;
+      this.liftedAt = f.along;
+      return speed;
+    }
+    // Up off the ground and forward again for the next push, the brakes on.
+    const k = (p - SCOOT_LIFT) / (1 - SCOOT_LIFT);
+    f.lift = Math.min(1, k * 3);
+    f.along = this.liftedAt * (1 - THREE.MathUtils.smoothstep(k, 0.15, 0.9));
+    return Math.min(0, speed + SCOOT_STOP * dt);
+  }
+}
+
+/**
+ * A rider's footing over `dt` s (ISSUES P30): the left foot going down when `stopped` (and up again
+ * when not), the bike leaning onto it, the head turning back while `scooting`.
+ */
+export function footwork(f: Footing, dt: number, stopped: boolean, scooting: boolean): void {
+  f.down = THREE.MathUtils.clamp(f.down + (stopped ? dt / 0.35 : -dt / 0.25), 0, 1);
+  if (!scooting) {
+    f.lift *= Math.exp(-dt * 10);
+    f.along *= Math.exp(-dt * 8);
+  }
+  f.look += ((scooting ? 1 : 0) - f.look) * Math.min(1, dt * 3.5);
+  f.roll += (FOOT_LEAN * THREE.MathUtils.smoothstep(f.down, 0, 1) - f.roll) * Math.min(1, dt * 8);
+}
+
+/**
  * The vehicle the player is in (and, once they have got out, rolling on until it stops): an arcade
  * bicycle model on a rigid body (ISSUES V12 V13). The tyres turn it as the wheel says, up to what
  * they can grip; whatever they can't becomes a slide. What it hits pushes back on it as an impulse
@@ -145,6 +221,11 @@ export class Driver implements Driven {
   lean = 0;
   /** Crank angle of a pedalled bike (rad, see pedalPose). */
   crank = 0;
+  /** On a bike or scooter (ISSUES P30): the left foot down at a stop, and shuffling it back (figures.ts pedalPose, ridePose). */
+  readonly footing: Footing = newFooting();
+  private readonly shuffle = new Shuffle();
+  /** Asked to stop (getting off at a crawl): the brakes on, whatever the keys, until it stands. */
+  halt = false;
   /** How hard the body is being shaken (0..1), driving through hedges. */
   private shake = 0;
   readonly handling: Handling;
@@ -342,17 +423,28 @@ export class Driver implements Driven {
 
     // Longitudinal: throttle, brake-then-reverse, rolling resistance and drag; the pedals go down
     // and come up over a moment rather than at once. Off the ground the wheels push on nothing.
+    if (this.halt) c.throttle = c.reverse = false;
+    const cycle = isCycle(v.type);
+    // A bike or scooter backs up only as the rider shuffles it (ISSUES P30).
+    const scooting = cycle && c.reverse && this.speed < 0.3 && grounded && !this.halt;
     this.gas += ((c.throttle ? 1 : 0) - this.gas) * Math.min(1, dt * PEDAL);
-    this.back += ((c.reverse ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
+    this.back += ((c.reverse && !scooting ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
     if (grounded) {
       if (this.gas > 0.01) {
         this.speed += (this.speed < 0 ? h.brake : h.accel * engine * (1 - Math.max(this.speed, 0) / (h.maxSpeed * (0.6 + 0.4 * engine) * worn))) * this.gas * dt;
       }
       if (this.back > 0.01) {
-        this.speed -= (this.speed > 0.5 ? h.brake : h.accel * 0.6) * this.back * dt;
-        this.speed = Math.max(this.speed, -h.maxReverse);
+        this.speed -= (this.speed > 0.5 || cycle ? h.brake : h.accel * 0.6) * this.back * dt;
+        this.speed = Math.max(this.speed, cycle ? 0 : -h.maxReverse);
       }
-      if (this.gas + this.back < 0.5) {
+      if (scooting) this.speed = this.shuffle.step(dt, this.speed, this.footing);
+      else {
+        this.shuffle.stop();
+        // Rolling back off a shuffle, or stopping on purpose: the brakes on.
+        if (cycle && this.speed < 0 && !c.throttle) this.speed = Math.min(0, this.speed + SCOOT_STOP * dt);
+        if (this.halt) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), h.brake * dt);
+      }
+      if (this.gas + this.back < 0.5 && !scooting) {
         // Off the pedals the engine holds it back; with nobody at the wheel it rolls on freely, out of gear.
         const free = this.loose === 'coast';
         const drag = ((free ? 0.35 : h.roll ?? 1.2) + (free ? 0.004 : h.drag ?? 0.02) * this.speed * this.speed) * (1 - this.gas - this.back) * dt;
@@ -549,10 +641,13 @@ export class Driver implements Driven {
     this.lastSpeed = this.speed;
     // The body on its springs, the wheels rolling and steered as the player steers.
     if (v.sway) swayStep(v.sway, v.type, dt, this.speed, v.heading, this.air ? this.y : ground, this.steer);
-    this.fleet.sync(v, this.lean + jolt * 0.07, Math.abs(jolt) * 0.08, this.air ? [this.y, this.pitch] : undefined);
+    if (cycle) this.footwork(dt, c, scooting);
+    this.fleet.sync(v, this.lean + jolt * 0.07 + this.footing.roll, Math.abs(jolt) * 0.08, this.air ? [this.y, this.pitch] : undefined);
     // The cranks follow the back wheel while pedalling (freewheeling, they stop).
     if (v.type === VehicleType.Bike) {
-      if (c.throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
+      if (c.throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
+      // Stopped with a foot down, the other pedal is brought round to push off on.
+      else if (this.footing.down > 0.5) this.crank += Math.atan2(Math.sin(READY_CRANK - this.crank), Math.cos(READY_CRANK - this.crank)) * Math.min(1, dt * 4);
       const cranks = v.object?.getObjectByName('cranks');
       // About +x: the front pedal goes down, as the feet push it (pedalPose).
       if (cranks) cranks.rotation.x = this.crank;
@@ -575,6 +670,12 @@ export class Driver implements Driven {
     }
     if (this.tip) this.rollOver(this.tip);
     this.tip = 0;
+  }
+
+  /** At a stop the rider puts the left foot down and the bike leans onto it; shuffling back they look back over their shoulder. */
+  private footwork(dt: number, c: Controls, scooting: boolean): void {
+    const stopped = scooting || (Math.abs(this.speed) < FOOT_DOWN_SPEED && !c.throttle && !this.air && !this.tumble);
+    footwork(this.footing, dt, stopped, scooting);
   }
 
   /** Sets it rolling over at `rate` rad/s about its length (+: over to its right), as it was going. */

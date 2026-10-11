@@ -195,13 +195,16 @@ function busCoarse(): THREE.BufferGeometry {
 // ---------- shared bike ----------
 
 /**
- * Shared bike dimensions: wheel centres, the bottom bracket, crank length, saddle (its middle, and
- * how far its top is above that) and grips (nose along +z). The saddle is set for a rider of
- * average height (figures.ts pedalPose): the leg not quite straight at the bottom of the stroke.
+ * Shared bike dimensions: wheel centres, the bottom bracket, crank length, how far out the pedals
+ * are (their middles), saddle (its middle, and how far its top is above that) and grips (nose
+ * along +z). The saddle is set for a rider of average height (figures.ts pedalPose): the leg not
+ * quite straight at the bottom of the stroke. `gear`: turns of the cranks for one of the back wheel
+ * (a single low gear: about 3.8 m a turn of the pedals, some 70 a minute at 16 km/h). `ready`: the
+ * crank angle a rider stops with (the right pedal up and forward, to push off on; figures.ts pedalPose).
  */
 export const BIKE = {
-  wheel: 0.3, front: 0.55, rear: -0.52, bb: [0.27, -0.05] as const, crank: 0.16,
-  saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27,
+  wheel: 0.3, front: 0.55, rear: -0.52, bb: [0.27, -0.05] as const, crank: 0.16, pedalX: 0.14,
+  saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27, gear: 0.5, ready: Math.PI - 0.6,
 };
 
 let cranksGeometry: THREE.BufferGeometry | null = null;
@@ -213,7 +216,7 @@ export function bikeCranksGeometry(): THREE.BufferGeometry {
   return cranksGeometry = merge([
     ...[1, -1].flatMap((s) => {
       const a = s > 0 ? 0 : Math.PI, py = by + Math.sin(a) * c, pz = bz + Math.cos(a) * c;
-      return [beam([s * 0.1, by, bz], [s * 0.12, py, pz], 0.02, 0.012, DARK), box(0.1, 0.022, 0.055, DARK, s * 0.17, py, pz)];
+      return [beam([s * 0.1, by, bz], [s * 0.11, py, pz], 0.02, 0.012, DARK), box(0.09, 0.022, 0.06, DARK, s * BIKE.pedalX, py, pz)];
     }),
   ]).translate(0, -by, -bz);
 }
@@ -248,9 +251,9 @@ function bikeGeometry(cranks: boolean, wheels: boolean): THREE.BufferGeometry {
   const [sy, sz] = BIKE.saddle;
   parts.push(beam([0, 0.74, -0.215], [0, sy - 0.02, sz + 0.01], 0.028, 0.028, steel));
   parts.push(profile([[sz - 0.13, sy - 0.03], [sz + 0.12, sy - 0.02], [sz + 0.15, sy + 0.01], [sz + 0.08, sy + 0.035], [sz - 0.12, sy + 0.035], [sz - 0.15, sy]], 0.15, DARK, 0, 0.02));
-  // Chain case, chainring cover, kickstand.
-  parts.push(box(0.025, 0.1, 0.48, BODY, 0.075, 0.285, -0.285));
-  parts.push(part(new THREE.CylinderGeometry(0.105, 0.105, 0.035, 14).rotateZ(Math.PI / 2), BODY, 0.078, by, bz));
+  // Chain case and chainring cover on the right (its -x), the kickstand on the left.
+  parts.push(box(0.025, 0.1, 0.48, BODY, -0.075, 0.285, -0.285));
+  parts.push(part(new THREE.CylinderGeometry(0.105, 0.105, 0.035, 14).rotateZ(Math.PI / 2), BODY, -0.078, by, bz));
   parts.push(beam([0.06, by, -0.16], [0.14, 0.02, -0.3], 0.02, 0.02, steel));
   // Mudguards over both wheels, the lock box on the rear one with its code plate.
   const guard = (z: number, a0: number, len: number) => part(new THREE.TorusGeometry(R + 0.025, 0.03, 3, 10, len).rotateY(Math.PI / 2).rotateX(-a0).scale(1.6, 1, 1), BODY, 0, R, z);
@@ -656,13 +659,15 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         `#include <color_fragment>
         #ifdef WRECK
         {
-          // Panels knocked off (ISSUES V16): the bonnet's top from the windscreen's foot forward,
-          // a door from its sill to the top of its window (and the mirror on the front one).
+          // Panels knocked off (ISSUES V16) or a door opened (P29): the bonnet's top from the
+          // windscreen's foot forward, a door from its sill to the top of its window (and the mirror
+          // on the front one). The roof's edge over the door stays: cut up to the window's very top,
+          // its rounded rim went too and left a hole in the roof.
           float lost = uLook.x;
           if (lost > 0.5) {
             vec3 o = vObj;
             if (mod(lost, 2.0) > 0.5 && o.z > uDoorZ.w + 0.02 && o.y > uShape.z - 0.3 && abs(o.x) < uShape.x - 0.06 && vObjN.y > 0.3) discard;
-            if (abs(o.x) > uShape.x - 0.13 && o.y > uShape.y - 0.02 && o.y < uShape.w) {
+            if (abs(o.x) > uShape.x - 0.13 && o.y > uShape.y - 0.02 && o.y < uShape.w - 0.04) {
               float fb = o.x > 0.0 ? 2.0 : 8.0;
               float fz = o.y > uShape.z ? uDoorZ.z + 0.14 : uDoorZ.z;
               bool fd = o.z > uDoorZ.y && o.z < fz && mod(floor(lost / fb), 2.0) > 0.5;

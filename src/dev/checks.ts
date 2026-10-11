@@ -13,7 +13,8 @@ import { BALL_RADIUS } from '../world/pavedStreets';
 import { asphaltTrims, trimEnds } from '../world/ground';
 import { inFlatRing } from '../world/terrain';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
-import { randomLook } from '../people/figures';
+import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
+import { BIKE } from '../vehicles/models';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
@@ -853,7 +854,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'pedal-feet', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -875,7 +876,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       };
       /** Back as before: out of the car, everything stood up and tidied away. */
       const tidy = () => {
-        if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(); }
+        g.abortBoarding();
+        if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
         for (const d of [...g.loose]) d.release();
         g.loose.length = 0;
         player.recover();
@@ -1234,6 +1236,215 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         tidy();
       }
       await check('body-bowls', () => ({ value: bowls.length, detail: [`${bowlRuns} 次人撞人`, ...(bowls.length ? [`前面的人没倒：${places(bowls)}（最近 ${misses.join('、')}）`] : [])] }));
+
+      // ---------- 上下车、骑车（ISSUES P29 P30） ----------
+
+      /** Keys held, for the vehicle and the walk (the checks hold them themselves). */
+      const keys = (down: string[]) => ({ isDown: (...codes: string[]) => codes.some((c) => down.includes(c)), consume: () => false, endFrame: () => {} });
+      const none = keys([]);
+      /** One frame of what getting in and out goes with: the walk up and the move (main.ts stepBoarding), the vehicle, bodies. */
+      const tick = (input = none) => {
+        if (g.boarding) g.stepBoarding(DT);
+        else if (g.driver) g.driver.update(DT, input);
+        // (Limp, the player is still updated: that's where they get up.)
+        else player.update(DT, input, g.view.yaw);
+        for (const d of [...g.loose]) d.update(DT, null);
+        fleet.update(DT, walls);
+        ragdolls.update(DT, g.ragWorld, g.ragNear);
+      };
+      /** Frames until `done` (at most n; -1 if never). */
+      const until = (n: number, done: () => boolean, input = none) => {
+        for (let i = 0; i < n; i++) {
+          tick(input);
+          if (done()) return i + 1;
+        }
+        return -1;
+      };
+      /** Map point `side` m to the left of a vehicle's middle and `ahead` m along it. */
+      const beside = (v: { x: number; y: number; heading: number }, side: number, ahead = 0) => ({
+        x: v.x + Math.cos(v.heading) * side + Math.sin(v.heading) * ahead,
+        y: v.y + Math.sin(v.heading) * side - Math.cos(v.heading) * ahead,
+      });
+      /** Nothing in the way at a map point (walls, posts, other vehicles). */
+      const open = (x: number, y: number, z: number, r: number) => {
+        const p = { x, y };
+        walls.resolveCircle(p, r, z);
+        posts.resolveCircle(p, r, z);
+        return Math.hypot(p.x - x, p.y - y) < 0.02 && !fleet.nearest(x, y, r, z);
+      };
+      /** A bike or scooter of `type` stood on open ground at the start of a run, the player beside it on its left. */
+      const cycleAt = (run: { sx: number; sy: number; ang: number; z: number }, type: number) => {
+        const h = Math.atan2(Math.cos(run.ang), -Math.sin(run.ang));
+        const v = fleet.spawn(type, run.sx, run.sy, h, 1, run.z);
+        v.transient = true;
+        const at = beside(v, 1.1);
+        player.teleport(at.x, at.y, h, run.z);
+        return v;
+      };
+      const doorHeld = (v: { wreck?: { hinges: { held?: unknown }[] } }) => !!v.wreck?.hinges.some((h: { held?: unknown }) => h.held);
+      /** Free of walls where the player stands. */
+      const clearOfWalls = () => {
+        const x = player.position.x, y = -player.position.z, p = { x, y };
+        walls.resolveCircle(p, 0.3, player.position.y);
+        return Math.hypot(p.x - x, p.y - y) < 0.06;
+      };
+
+      // P29：停着的车上下车：走到车门、开门、坐进去、关门（10 秒内坐到驾驶座，门关上）；再下车（8 秒内站在车外，门关上，不在墙里）。汽车 6 次，单车、电动车各 2 次。
+      const boards: [number, number][] = [], boardWhy: string[] = [];
+      let carRuns = 0, cycleRuns = 0;
+      const doorCars: { type: number; model: number; x: number; y: number; z: number; heading: number }[] = [];
+      for (const [, x0, y0] of SPOTS) fleet.near(x0, y0, 160, (v: { type: number; model: number; x: number; y: number; z: number; heading: number; occupied?: boolean }) => { if (v.type === VehicleType.Car && carShape(v.model)?.doors && !v.occupied && doorCars.length < 300) doorCars.push(v); });
+      const ride = (v: { x: number; y: number; wreck?: { hinges: { held?: unknown }[] } }, label: string) => {
+        if (until(600, () => !!g.driver && !g.boarding) < 0) { boards.push([v.x, v.y]); boardWhy.push(`${label}没坐上`); return; }
+        if (doorHeld(v)) { boards.push([v.x, v.y]); boardWhy.push(`${label}门没关`); return; }
+        g.exit();
+        if (until(480, () => !g.driver && !g.boarding) < 0 || doorHeld(v) || !clearOfWalls()) { boards.push([v.x, v.y]); boardWhy.push(`${label}没下来、门没关或卡墙`); }
+      };
+      for (const v of doorCars) {
+        if (carRuns >= 6) break;
+        const sh = carShape(v.model)!, at = beside(v, sh.half + 0.9, -0.6);
+        if (!open(at.x, at.y, v.z, 0.4)) continue;
+        player.teleport(at.x, at.y, v.heading, v.z);
+        if (!g.getIn(v)) { tidy(); continue; }
+        carRuns++;
+        ride(v, '汽车');
+        tidy();
+      }
+      for (const run of openRuns(12, 4)) {
+        if (cycleRuns >= 4) break;
+        const v = cycleAt(run, cycleRuns % 2 ? VehicleType.EBike : VehicleType.Bike);
+        if (!g.getIn(v)) { tidy(); continue; }
+        cycleRuns++;
+        ride(v, cycleRuns % 2 ? '单车' : '电动车');
+        tidy();
+      }
+      await check('board-in-out', () => ({ value: boards.length, detail: [`${carRuns} 次汽车、${cycleRuns} 次单车电动车上下车`, ...(boards.length ? [`${places(boards)}（${boardWhy.join('、')}）`] : [])] }));
+
+      // P29：骑单车脚踩在踏板上：曲柄转一圈 24 个角度，两只脚的脚踝都在踏板正上方一点（离踏板中心 7–15 cm、左右差 3 cm 内）；主角和三种高矮的路人。
+      const figs = g.figures, probe = { ankles: [new THREE.Vector3(), new THREE.Vector3()] as [THREE.Vector3, THREE.Vector3] };
+      figs.probe = probe;
+      let pedalSamples = 0, pedalOff = 0, worstPedal = 0;
+      const riders = [{ look: HERO_LOOK, s: 1 }, ...[0.93, 1.0, 1.06].map((k) => ({ look: { type: CHARACTERS.findIndex((c) => c.id === 'officeMan'), scale: k / 1.02 }, s: k }))];
+      const seat = new THREE.Matrix4().makeTranslation(0, 0, BIKE.saddle[1]);
+      for (const r of riders) {
+        for (let k = 0; k < 24; k++) {
+          const crank = (k / 24) * Math.PI * 2;
+          const pose = pedalPose({ ...RIDING }, crank, r.s);
+          figs.begin(new THREE.Vector3(0, 1, 2), 0);
+          figs.add(seat, r.look, pose);
+          figs.end();
+          for (const left of [true, false]) {
+            const a = -crank + (left ? 0 : Math.PI);
+            const px = (left ? 1 : -1) * BIKE.pedalX, py = BIKE.bb[0] + Math.sin(a) * BIKE.crank, pz = BIKE.bb[1] + Math.cos(a) * BIKE.crank;
+            const an = probe.ankles[left ? 0 : 1];
+            const across = Math.abs(an.x - px), d = Math.hypot(an.y - py, an.z - pz);
+            pedalSamples++;
+            worstPedal = Math.max(worstPedal, across, Math.abs(d - 0.11));
+            if (across > 0.03 || d < 0.07 || d > 0.15) pedalOff++;
+          }
+        }
+      }
+      figs.probe = null;
+      await check('pedal-feet', () => ({ value: pedalOff, detail: [`${pedalSamples} 个脚和踏板（${riders.length} 个人 × 24 个曲柄角 × 2 只脚），最差差 ${Math.round(worstPedal * 100)} cm`] }));
+
+      // P30：单车、电动车停着按住 S：一下一下往后挪，3 秒退 0.5–1.5 m、没往前走；推的时候左脚踩在地上（脚踝离地 12 cm 内），头往后看。各 2 次。
+      const backs: [number, number][] = [], backWhy: string[] = [];
+      let backRuns = 0;
+      figs.probe = probe;
+      for (const run of openRuns(12, 4)) {
+        if (backRuns >= 4) break;
+        const type = backRuns % 2 ? VehicleType.EBike : VehicleType.Bike;
+        const v = cycleAt(run, type);
+        g.enter(v);
+        Object.assign(g.driver.footing, newFooting(), { down: 1, roll: FOOT_LEAN });
+        backRuns++;
+        const x0 = v.x, y0 = v.y, fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
+        let ahead = 0, high = 0, pushes = 0;
+        until(180, () => {
+          ahead = Math.max(ahead, (v.x - x0) * fx + (v.y - y0) * fy);
+          const f = g.driver.footing;
+          if (f.lift === 0 && f.down > 0.95) {
+            // Drawn as main.ts draws the rider: the left ankle on the ground.
+            if (type === VehicleType.Bike) pedalPose(player.pose, g.driver.crank, 1, f);
+            else ridePose(player.pose, 1, f);
+            player.object.updateWorldMatrix(true, false);
+            figs.begin(player.position, 0);
+            figs.add(player.object.matrixWorld, player.look, player.pose);
+            figs.end();
+            const an = probe.ankles[0];
+            high = Math.max(high, an.y - terrain.heightAt(an.x, -an.z, v.z) - 0.07);
+            pushes++;
+          }
+          return false;
+        }, keys(['KeyS']));
+        const back = -((v.x - x0) * fx + (v.y - y0) * fy);
+        if (back < 0.5 || back > 1.5 || ahead > 0.02 || high > 0.12 || g.driver.footing.look < 0.8) {
+          backs.push([x0, y0]);
+          backWhy.push(`${type === VehicleType.Bike ? '单车' : '电动车'}退 ${back.toFixed(2)} m，脚踝离地 ${high.toFixed(2)}`);
+        }
+        tidy();
+      }
+      figs.probe = null;
+      await check('cycle-back', () => ({ value: backs.length, detail: [`${backRuns} 次按住 S 往后挪`, ...(backs.length ? [`${places(backs)}（${backWhy.join('、')}）`] : [])] }));
+
+      // P30：骑单车 4.5 m/s 按 F：跳下来跑几步，不倒，2 秒内停下、跑出 1.5 m 以上；骑电动车 10 m/s 按 F：脚先着地绊倒，12 秒内爬起来。各 3 次。
+      const hops: [number, number][] = [], hopWhy: string[] = [];
+      let hopRuns = 0;
+      for (const run of openRuns(40, 8)) {
+        if (hopRuns >= 6) break;
+        const fast = hopRuns % 2 === 1;
+        const v = cycleAt(run, fast ? VehicleType.EBike : VehicleType.Bike);
+        player.teleport(v.x, v.y, v.heading, v.z);
+        g.enter(v);
+        g.driver.speed = fast ? 10 : 4.5;
+        hopRuns++;
+        tick(keys(['KeyW']));
+        const x0 = player.position.x, z0 = player.position.z;
+        g.exit();
+        if (fast) {
+          const limp = !!player.rag;
+          const up = until(720, () => !player.rag);
+          if (!limp || up < 0) { hops.push([run.sx, run.sy]); hopWhy.push(limp ? '电动车摔了没起来' : '电动车 10 m/s 没摔'); }
+        } else {
+          let fell = false;
+          const stop = until(120, () => { if (player.rag) fell = true; return player.speed < 0.05; });
+          const ran = Math.hypot(player.position.x - x0, player.position.z - z0);
+          if (fell || stop < 0 || ran < 1.5) { hops.push([run.sx, run.sy]); hopWhy.push(`单车${fell ? '摔倒了' : stop < 0 ? '没停下' : `只跑了 ${ran.toFixed(1)} m`}`); }
+        }
+        tidy();
+      }
+      await check('cycle-bail', () => ({ value: hops.length, detail: [`${hopRuns} 次骑车跳车`, ...(hops.length ? [`${places(hops)}（${hopWhy.join('、')}）`] : [])] }));
+
+      // P29：抢停着的车：走到车门边、开门把坐着的人拽出来摔在地上，自己坐进去（10 秒内）；被拽出来的人 15 秒内爬起来跑开。汽车 3 次，电动车、单车各 1 次。
+      const jacks: [number, number][] = [], jackWhy: string[] = [];
+      let jackRuns = 0;
+      const tryJack = (v: { x: number; y: number }, victim: unknown, tip: number, label: string) => {
+        const peds = crowd.peds.length;
+        if (!g.getIn(v, victim, tip)) return false;
+        jackRuns++;
+        if (until(600, () => !!g.driver && !g.boarding) < 0) { jacks.push([v.x, v.y]); jackWhy.push(`${label}没坐上`); return true; }
+        if (until(900, () => crowd.peds.length > peds) < 0) { jacks.push([v.x, v.y]); jackWhy.push(`${label}被拽出来的人没起来跑开`); }
+        return true;
+      };
+      for (const v of doorCars) {
+        if (jackRuns >= 3) break;
+        const sh = carShape(v.model)!, at = beside(v, sh.half + 0.9, -0.6);
+        if (!open(at.x, at.y, v.z, 0.4)) continue;
+        player.teleport(at.x, at.y, v.heading, v.z);
+        (v as { occupied?: boolean }).occupied = true;
+        if (!tryJack(v, g.seatedIn(v, randomLook(Math.random, 'walk'), true), 0, '汽车')) (v as { occupied?: boolean }).occupied = false;
+        dropPeople();
+        tidy();
+      }
+      for (const run of openRuns(12, 6)) {
+        if (jackRuns >= 5) break;
+        const type = jackRuns === 3 ? VehicleType.EBike : VehicleType.Bike;
+        const v = cycleAt(run, type);
+        tryJack(v, g.seatedIn(v, randomLook(Math.random, type === VehicleType.EBike ? 'rider' : 'walk')), FOOT_LEAN, type === VehicleType.EBike ? '电动车' : '单车');
+        dropPeople();
+        tidy();
+      }
+      await check('jack-still', () => ({ value: jacks.length, detail: [`${jackRuns} 次抢停着的车`, ...(jacks.length ? [`${places(jacks)}（${jackWhy.join('、')}）`] : [])] }));
     } finally {
       Math.random = random;
     }

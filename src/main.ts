@@ -51,18 +51,20 @@ import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } 
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
 import { BIKE, VehicleType, isCycle } from './vehicles/models';
-import { Traffic } from './vehicles/traffic';
+import { Traffic, WAITING } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
 import { Bits, Flames } from './vehicles/fire';
-import { Wrecks } from './vehicles/wreck';
-import { CARS, carLayout } from './vehicles/cars';
+import { Wrecks, holdDoor } from './vehicles/wreck';
+import { CARS, carLayout, carShape } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
-import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, pedalPose, randomLook } from './people/figures';
+import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, type Footing, type Look, type Pose } from './people/figures';
+import { DOOR_OPEN, carIn, carOut, cycleOff, cycleOn, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
+import { copyMocap, newMocapPose } from './people/mocap';
 import { BODY } from './people/body';
 import { Animals } from './people/animals';
 import { Crowd, PERSON_MASS } from './people/crowd';
-import { Ragdolls, type Ragdoll } from './people/ragdoll';
+import { Ragdoll, Ragdolls } from './people/ragdoll';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
@@ -84,6 +86,18 @@ const BAIL_SPEED = 2.5;
 /** Drivers can be pulled out of cars and buses going no faster than this (m/s), riders off scooters and bikes this. */
 const JACK_SPEED = 3.5;
 const JACK_RIDER_SPEED = 6;
+/**
+ * Traffic going slower than this (m/s: stopped at the lights) is held up: the player walks to the
+ * door and pulls the driver out by the collar, or a rider off sideways (ISSUES P29); moving, they're
+ * yanked out on the spot as before.
+ */
+const JACK_STILL = 0.8;
+/** Off a bike or scooter faster than this (m/s) the legs can't run it out: down they go (ISSUES P30). */
+const RUN_OFF = 6;
+/** Walking up to a vehicle to get in (ISSUES P29): how fast (m/s), and how long before setting off on the move from wherever they've got to (s). */
+const APPROACH_PACE = 1.6, APPROACH_TIME = 4;
+/** A car door with less room to open than this (rad: a wall, a car alongside) can't be got in or out of. */
+const DOOR_ROOM = 0.75;
 /** What the fare box says as you get on. */
 const FARES = ['嘀——苏州市民卡', '投币2元，不设找零', '嘀——学生卡', '嘀——老年卡？您看着不像啊', '扫码乘车，嘀'];
 const WALK_CAMERA_HEIGHT = 1.6;
@@ -560,7 +574,7 @@ async function main(): Promise<void> {
       loose.splice(rolling, 1);
       driver.loose = null;
     } else driver = new Driver(v, walls, fleet, terrain, others, hedges, posts);
-    if (v.type === VehicleType.Ebike) player.mount(object, -0.32);
+    if (v.type === VehicleType.Ebike) player.mount(object, EBIKE_SEAT.z, EBIKE_SEAT.y);
     else if (v.type === VehicleType.Bike) player.mount(object, BIKE.saddle[1], 0, pedalPose(player.pose, 0));
     else if (v.type === VehicleType.Car) {
       // Behind the wheel, seen through the glass; astride a three-wheeler.
@@ -578,11 +592,27 @@ async function main(): Promise<void> {
    * handbrake on); going faster, they jump: out of the door at the speed it was going, rolling over
    * the road (ragdoll), while a car runs on with nobody at the wheel until it stops or hits
    * something, and a scooter or bike, let go, topples over. `thrown`: thrown off a bike or scooter in
-   * a crash, going at (vx, vy) (map m/s) when it hit.
+   * a crash, going at (vx, vy) (map m/s) when it hit. `now`: out on the spot, no getting out (the
+   * regression checks tidying up).
    */
-  const exit = (thrown?: { vx: number; vy: number }) => {
+  const exit = (thrown?: { vx: number; vy: number }, now = false) => {
     if (!driver) return;
     const d = driver, v = d.vehicle;
+    const speed = Math.hypot(d.vx, d.vy);
+    // At a stop or a crawl, out properly (ISSUES P29): brought to a stop first (a foot down off a
+    // bike), then the door opened and out, or off over the frame.
+    if (!thrown && !now && speed <= BAIL_SPEED && v.type !== VehicleType.Bus && !v.overturned && !d.rolling) {
+      if (Math.abs(d.speed) > 0.08 || (isCycle(v.type) && d.footing.down < 0.95)) {
+        d.halt = true;
+        return;
+      }
+      if (beginExit(d)) return;
+    }
+    // Off a bike or scooter on the move: a hop off and a run, or too fast for that, a fall (ISSUES P30).
+    if (!thrown && !now && speed > BAIL_SPEED && isCycle(v.type)) {
+      bail(d);
+      return;
+    }
     const side = v.type === VehicleType.Bus ? 1.9 : v.type === VehicleType.Car ? 1.5 : 0.8;
     // Step out on the left of the nose if there's room, otherwise the right.
     const lx = Math.cos(v.heading), ly = Math.sin(v.heading);
@@ -625,6 +655,332 @@ async function main(): Promise<void> {
     }
   };
 
+  /**
+   * Off a bike or scooter on the move (ISSUES P30): hopped off to its left and run out, or, faster
+   * than legs can run it out, feet first onto the road and over; the bike runs on and falls.
+   */
+  const bail = (d: Driver) => {
+    const v = d.vehicle, h = v.heading;
+    const lx = Math.cos(h), ly = Math.sin(h);
+    const spot = { x: v.x + lx * 0.45, y: v.y + ly * 0.45 };
+    walls.resolveCircle(spot, 0.35, v.z);
+    posts.resolveCircle(spot, 0.35, v.z);
+    const vx = d.vx * 0.95, vy = d.vy * 0.95, sp = Math.hypot(vx, vy);
+    // The body as it sat, about where the feet come down: it comes out of that into the run.
+    const seated = player.pose.mocap ? copyMocap(newMocapPose(), player.pose.mocap) : null;
+    if (seated) {
+      const o = v.type === VehicleType.Bike ? [0, 0, BIKE.saddle[1]] : [0, EBIKE_SEAT.y, EBIKE_SEAT.z];
+      seated.hip.x += o[0] - 0.45;
+      seated.hip.y += o[1];
+      seated.hip.z += o[2];
+    }
+    player.dismount(scene, spot.x, spot.y, h, v.z);
+    v.lamps?.set(0, 0, 0, plateLamp(v));
+    driver = null;
+    view.distance = walkDistance;
+    view.targetHeight = WALK_CAMERA_HEIGHT;
+    d.release();
+    fleet.topple(v, d.vx, d.vy);
+    if (sp <= RUN_OFF) {
+      player.runOff(vx, vy, h, seated);
+      hud.flash('跳下车！');
+    } else {
+      player.stumble(ragdolls, vx, vy, { x: spot.x, y: spot.y, z: v.z, heading: h });
+      hud.flash('跳车！');
+    }
+  };
+
+  // ---------- getting in and out at a stop (ISSUES P29) ----------
+
+  /**
+   * Getting into or out of a vehicle that stands still: walking up to its door (or a bike's left)
+   * first, then the move (people/boarding.ts), and anyone sat in it pulled out.
+   */
+  interface Boarding {
+    v: Vehicle;
+    kind: 'car' | CycleKind;
+    side: number;
+    /** Getting in: the walk up to where the move starts (map points, the last that place), and for how long. */
+    path: { x: number; y: number }[];
+    walk: number;
+    move: Move | null;
+    t: number;
+    /** How far its door can open (rad). */
+    room: number;
+    /** Someone sat in it, pulled out: who, sat how about where (m, the vehicle's frame), and limp once let go. */
+    victim: { look: Look; pose: Pose; origin: [number, number, number]; scale: number } | null;
+    victimDown: boolean;
+    /** The vehicle's lean as it stood (a bike leant onto a stopped rider's foot). */
+    tip: number;
+    /** Getting out: the Driver it was driven by, let go at the end. */
+    driver: Driver | null;
+  }
+  let boarding: Boarding | null = null;
+  const victimPose: Pose = { ...DRIVING };
+  const boardRoot = new THREE.Vector3(), boardAt = { door: 0, tip: 0 };
+  const level = new THREE.Matrix4(), seatM = new THREE.Matrix4();
+
+  /** A map point in a vehicle's frame (m: to its left, ahead), and back. */
+  const toLocal = (v: Vehicle, x: number, y: number) => {
+    const dx = x - v.x, dy = y - v.y, c = Math.cos(v.heading), s = Math.sin(v.heading);
+    return { x: dx * c + dy * s, z: dx * s - dy * c };
+  };
+  const toMap = (v: Vehicle, lx: number, lz: number) => {
+    const c = Math.cos(v.heading), s = Math.sin(v.heading);
+    return { x: v.x + lx * c + lz * s, y: v.y + lx * s - lz * c };
+  };
+  /** Whether a circle of radius r at a map point is clear of walls, posts and other vehicles. */
+  const clear = (x: number, y: number, z: number, r: number, self: Vehicle) => {
+    const p = { x, y };
+    walls.resolveCircle(p, r, z);
+    posts.resolveCircle(p, r, z);
+    fleet.resolveCircle(p, r, self, z);
+    traffic.resolveCircle(p, r, false, z);
+    return Math.hypot(p.x - x, p.y - y) < 0.03;
+  };
+  /** How far the front door on `side` can swing open before it meets something (rad). */
+  const doorRoom = (v: Vehicle, side: number): number => {
+    const sh = carShape(v.model);
+    if (!sh?.doors) return DOOR_OPEN;
+    const half = sh.half, z2 = sh.doors[2], len = z2 - sh.doors[1];
+    let room = 0;
+    for (let a = 0.15; a <= DOOR_OPEN + 1e-3; a += 0.1) {
+      for (const k of [0.55, 1]) {
+        const p = toMap(v, side * (half + len * k * Math.sin(a)), z2 - len * k * Math.cos(a));
+        if (!clear(p.x, p.y, v.z, 0.1, v)) return room;
+      }
+      room = Math.min(a, DOOR_OPEN);
+    }
+    return DOOR_OPEN;
+  };
+  const kindOf = (v: Vehicle): 'car' | CycleKind | null =>
+    v.type === VehicleType.Bike ? 'bike' : v.type === VehicleType.Ebike ? 'ebike' : v.type === VehicleType.Car ? (carLayout(v.model).ride ? 'trike' : 'car') : null;
+  /** A stopped rider's footing: the left foot down, the bike leant onto it (Driver's footwork at rest). */
+  const stoppedFooting = (): Footing => ({ ...newFooting(), down: 1, roll: FOOT_LEAN });
+  /** How someone sits in a vehicle (for being pulled out of it): the pose, about where (vehicle frame). */
+  const seatedIn = (v: Vehicle, look: Look, waiting = false): Boarding['victim'] => {
+    const kind = kindOf(v), scale = Ragdoll.scaleOf(look);
+    const pose: Pose = { ...DRIVING };
+    if (kind === 'bike') return { look, scale, pose: pedalPose(pose, BIKE.ready, scale, stoppedFooting()), origin: [0, 0, BIKE.saddle[1]] };
+    if (kind === 'ebike') return { look, scale, pose: ridePose(pose, scale, stoppedFooting()), origin: [0, EBIKE_SEAT.y, EBIKE_SEAT.z] };
+    const l = carLayout(v.model), seat = l.seat;
+    if (kind === 'trike') return { look, scale, pose: ridePose(pose, scale), origin: [seat.x, seat.y, seat.z] };
+    Object.assign(pose, CARS[v.model]?.cab ? DRIVING_CAB : waiting ? WAITING : DRIVING);
+    return { look, scale, pose, origin: [seat.x, seat.y - BODY.hipY, seat.z] };
+  };
+
+  /**
+   * Starts getting into a vehicle that stands still (ISSUES P29), `victim` sat at its wheel (pulled
+   * out first); false if there's no way in (its doors blocked), and nothing has changed.
+   */
+  const getIn = (v: Vehicle, victim: Boarding['victim'] = null, tip = 0): boolean => {
+    const kind = kindOf(v);
+    if (!kind) return false;
+    // Still rolling (left to roll on after jumping out): in as it goes, no stopping to open the door.
+    const rolling = loose.find((d) => d.vehicle === v);
+    if (rolling && Math.hypot(rolling.vx, rolling.vy) > 0.4) return false;
+    const px = player.position.x, py = -player.position.z;
+    let side = 1, room = DOOR_OPEN;
+    if (kind === 'car') {
+      // The door on the player's side, unless it's blocked; pulling a driver out, theirs.
+      const sides = victim ? [1] : toLocal(v, px, py).x >= 0 ? [1, -1] : [-1, 1];
+      const free = sides.find((sd) => {
+        const at = startSpot('car', v.model, sd), p = toMap(v, at.x, at.z);
+        return (room = doorRoom(v, sd)) >= DOOR_ROOM && clear(p.x, p.y, v.z, 0.3, v);
+      });
+      if (free === undefined) return false;
+      side = free;
+    } else {
+      const at = startSpot(kind, v.model, 1, kind === 'trike' ? carLayout(v.model).seat : undefined), p = toMap(v, at.x, at.z);
+      if (!clear(p.x, p.y, v.z, 0.25, v)) return false;
+    }
+    // Round the front or the back to the door, if the way there goes through the vehicle.
+    const at = startSpot(kind, v.model, side, kind === 'trike' ? carLayout(v.model).seat : undefined);
+    const [hw, hl] = sizeOf(v);
+    const here = toLocal(v, px, py), path: { x: number; y: number }[] = [];
+    const crosses = (ax: number, az: number, bx: number, bz: number) => {
+      for (let k = 1; k < 10; k++) {
+        const x = ax + ((bx - ax) * k) / 10, z = az + ((bz - az) * k) / 10;
+        if (Math.abs(x) < hw + 0.25 && Math.abs(z) < hl + 0.25) return true;
+      }
+      return false;
+    };
+    if (crosses(here.x, here.z, at.x, at.z)) {
+      const cz = here.z >= 0 ? hl + 0.55 : -hl - 0.55, cx = side * (hw + 0.55);
+      if (Math.sign(here.x) !== side && crosses(here.x, here.z, cx, cz)) path.push(toMap(v, -cx, cz));
+      path.push(toMap(v, cx, cz));
+    }
+    path.push(toMap(v, at.x, at.z));
+    const object = fleet.take(v);
+    // Whoever was waiting in it is pulled out (not sent running from the far door).
+    const evicted = fleet.evicted.indexOf(v);
+    if (evicted >= 0) fleet.evicted.splice(evicted, 1);
+    void object;
+    boarding = { v, kind, side, path, walk: 0, move: null, t: 0, room, victim, victimDown: false, tip, driver: null };
+    if (kind !== 'car') fleet.sync(v, tip);
+    return true;
+  };
+
+  /** Starts getting out of a vehicle stopped with the player at the wheel (ISSUES P29); false if there's no way out that way. */
+  const beginExit = (d: Driver): boolean => {
+    const v = d.vehicle, kind = kindOf(v);
+    if (!kind) return false;
+    let side = 1, room = DOOR_OPEN;
+    if (kind === 'car') {
+      // The driver's door, or (blocked) across the passenger's seat and out of theirs.
+      const free = [1, -1].find((sd) => {
+        const at = startSpot('car', v.model, sd), p = toMap(v, at.x, at.z);
+        return (room = doorRoom(v, sd)) >= DOOR_ROOM && clear(p.x, p.y, v.z, 0.3, v);
+      });
+      if (free === undefined) return false;
+      side = free;
+    } else {
+      const at = startSpot(kind, v.model, 1, kind === 'trike' ? carLayout(v.model).seat : undefined), p = toMap(v, at.x, at.z);
+      if (!clear(p.x, p.y, v.z, 0.25, v)) return false;
+    }
+    const trikeSeat = kind === 'trike' ? carLayout(v.model).seat : undefined;
+    const move = kind === 'car' ? carOut(v.model, side, 1, room) : cycleOff(kind, 1, kind === 'trike' ? null : { ...d.footing }, trikeSeat);
+    // Engine off, the lamps out; the camera back to walking.
+    v.lamps?.set(0, 0, 0, plateLamp(v));
+    d.halt = false;
+    driver = null;
+    view.distance = walkDistance;
+    view.targetHeight = WALK_CAMERA_HEIGHT;
+    boarding = { v, kind, side, path: [], walk: 0, move, t: 0, room, victim: null, victimDown: false, tip: d.footing.roll, driver: d };
+    return true;
+  };
+
+  /** One frame of getting in or out: the walk up, then the move; done, the player is at the wheel or on foot. */
+  const stepBoarding = (dt: number) => {
+    const b = boarding!, v = b.v;
+    level.makeRotationY(v.heading).setPosition(v.x, v.z, -v.y);
+    if (!b.move) {
+      // Walking up to it.
+      b.walk += dt;
+      const px = player.position.x, py = -player.position.z;
+      const to = b.path[0], dx = to.x - px, dy = to.y - py, d = Math.hypot(dx, dy), last = b.path.length === 1;
+      if (d < (last ? 0.1 : 0.35)) b.path.shift();
+      // Held up on the way (a post, a wall, someone's bike): no getting in from here.
+      if (b.walk >= APPROACH_TIME && b.path.length && Math.hypot(b.path[b.path.length - 1].x - px, b.path[b.path.length - 1].y - py) > 0.6) {
+        abortBoarding();
+        hud.flash('过不去');
+        return;
+      }
+      if (b.path.length && b.walk < APPROACH_TIME) {
+        player.update(dt, input, view.yaw, { x: dx / (d || 1), y: dy / (d || 1), pace: last ? Math.min(APPROACH_PACE, Math.max(0.6, d * 2.2)) : APPROACH_PACE });
+        if (player.rag) { abortBoarding(); return; }
+        view.onFoot(player.heading, player.speed, player.bob, 0);
+        view.update(dt, player.position);
+        hud.setPrompt('');
+        return;
+      }
+      // There: the move, from just as they stand.
+      const here = toLocal(v, player.position.x, -player.position.z);
+      const walker: Walker = player.pose.mocap
+        ? { mp: copyMocap(newMocapPose(), player.pose.mocap), bend: player.pose.bend ?? 0, nod: player.pose.head, x: here.x, z: here.z, yaw: player.heading - v.heading, tip: b.tip }
+        : { ...standing(here.x, here.z, player.heading - v.heading), tip: b.tip };
+      const victim = b.victim ? { pose: b.victim.pose, scale: b.victim.scale } : undefined;
+      const trikeSeat = b.kind === 'trike' ? carLayout(v.model).seat : undefined;
+      b.move = b.kind === 'car' ? carIn(v.model, b.side, walker, 1, b.room, victim) : cycleOn(b.kind, walker, 1, b.kind === 'trike' ? null : stoppedFooting(), trikeSeat, victim);
+      b.t = 0;
+    }
+    b.t += dt;
+    const move = b.move, t = Math.min(b.t, move.duration);
+    move.pose(t, player.pose, boardRoot, boardAt);
+    // The figure in the vehicle's level frame, about the ground under its hips.
+    if (player.object.parent !== scene) scene.add(player.object);
+    player.object.position.copy(boardRoot).applyMatrix4(level);
+    player.object.rotation.set(0, v.heading, 0);
+    player.object.scale.setScalar(1);
+    player.object.visible = true;
+    player.position.copy(player.object.position);
+    if (move.door) holdDoor(v, move.door, boardAt.door);
+    if (b.kind !== 'car') fleet.sync(v, boardAt.tip);
+    // Someone pulled out: drawn as the move has them until let go, then limp, and up and away.
+    if (b.victim && move.victim && !b.victimDown && b.t >= move.victim.letGo) {
+      b.victimDown = true;
+      move.victimAt(move.victim.letGo, victimPose);
+      const look = b.victim.look;
+      const rag = ragdolls.spawn(look, false, (r) => crowd.spawnFleeing(r.feet.x, -r.feet.z, look, player.position.x, -player.position.z));
+      const f = move.victim.fling, c = Math.cos(v.heading), sn = Math.sin(v.heading);
+      // (The vehicle's frame into the scene: its left is (cos h, 0, -sin h), ahead (sin h, 0, cos h).)
+      rag.start(new THREE.Vector3(v.x, v.z, -v.y), v.heading, victimPose.mocap, f.x * c + f.z * sn, f.y, -f.x * sn + f.z * c);
+    }
+    view.onFoot(v.heading, 0, 0, 0);
+    view.update(dt, player.position);
+    hud.setPrompt('');
+    if (b.t >= move.duration) finishBoarding();
+  };
+
+  /** The one being pulled out, drawn as they sit (walking up) or as the move has them; and the player at the end. */
+  const drawBoarding = () => {
+    const b = boarding;
+    if (!b?.victim || b.victimDown) return;
+    if (b.move?.victim) {
+      b.move.victimAt(b.t, victimPose);
+      figures.add(level, b.victim.look, victimPose, b.v.z);
+    } else {
+      // Still sat, as they were drawn in traffic: about their seat, leant with the bike.
+      const o = b.victim.origin;
+      if (b.v.object && b.kind !== 'car') {
+        b.v.object.updateWorldMatrix(true, false);
+        seatM.copy(b.v.object.matrixWorld);
+      } else seatM.copy(level);
+      seatM.multiply(new THREE.Matrix4().makeTranslation(o[0], o[1], o[2]));
+      figures.add(seatM, b.victim.look, b.victim.pose);
+    }
+  };
+
+  const finishBoarding = () => {
+    const b = boarding!, v = b.v;
+    boarding = null;
+    if (b.move?.door) holdDoor(v, b.move.door, 0);
+    if (b.move?.kind === 'car-out' || b.move?.kind === 'cycle-off') {
+      const end = b.move.end!, at = toMap(v, end.x, end.z);
+      player.dismount(scene, at.x, at.y, v.heading + end.yaw, v.z);
+      const d = b.driver!;
+      if (isCycle(v.type)) {
+        d.release();
+        fleet.sync(v);
+      } else {
+        d.loose = 'brake';
+        loose.push(d);
+        fleet.sync(v);
+      }
+      return;
+    }
+    // In: at the wheel, sat as the move left them (a bike's rider with a foot down, the pedals set).
+    enter(v);
+    if (b.victim) hud.flash(b.kind === 'car' ? '抢到一辆车！' : b.kind === 'bike' ? '抢到一辆单车！' : b.kind === 'ebike' ? '抢到一辆电动车！' : '抢到一辆三轮车！');
+    if (driver && isCycle(v.type)) {
+      Object.assign(driver.footing, stoppedFooting());
+      driver.crank = BIKE.ready;
+      fleet.sync(v, driver.footing.roll);
+    }
+  };
+
+  /** Getting in or out cut short (knocked down, a teleport): the door shut, the vehicle left as it is, anyone held let go. */
+  const abortBoarding = () => {
+    const b = boarding;
+    if (!b) return;
+    boarding = null;
+    if (b.move?.door) holdDoor(b.v, b.move.door, 0);
+    if (b.kind !== 'car') fleet.sync(b.v);
+    if (b.driver) {
+      if (isCycle(b.v.type)) b.driver.release();
+      else {
+        b.driver.loose = 'brake';
+        loose.push(b.driver);
+      }
+    }
+    if (b.victim && !b.victimDown) {
+      const p = toMap(b.v, b.v.type === VehicleType.Car ? 1.4 : 0.6, 0);
+      crowd.spawnFleeing(p.x, p.y, b.victim.look, player.position.x, -player.position.z);
+    }
+    if (player.object.parent !== scene) scene.add(player.object);
+    if (!player.rag && b.move) player.dismount(scene, player.position.x, -player.position.z, player.heading, player.position.y);
+  };
+
   /** Lets go of a vehicle nobody drives any more (rolled to a stop): parked where it is. */
   const settle = (d: Driver) => {
     d.release();
@@ -654,6 +1010,11 @@ async function main(): Promise<void> {
     v.transient = true;
     v.health = taken.health;
     if (v.dents && taken.dent.w > 0) v.dents[0].copy(taken.dent);
+    // Stopped (at the lights): held up, the player walks to the door and pulls them out (ISSUES P29).
+    if (Math.abs(near.speed) < JACK_STILL && taken.type !== VehicleType.Bus) {
+      const look = taken.rider ?? randomLook();
+      if (getIn(v, seatedIn(v, look), isCycle(taken.type) ? FOOT_LEAN : 0)) return true;
+    }
     // Pulled out on the far side from the player (a rider pushed off it), falling.
     const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
     const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
@@ -719,7 +1080,8 @@ async function main(): Promise<void> {
     const at = findPlace(name);
     if (!at) return false;
     const spot = roads.snap(at.x, at.y) ?? at;
-    // Up off the ground, and whatever was rolling on left where it stopped.
+    // Up off the ground, and whatever was rolling on left where it stopped; getting in or out cut short.
+    abortBoarding();
     player.recover();
     for (const d of [...loose]) settle(d);
     if (driver) {
@@ -880,6 +1242,8 @@ async function main(): Promise<void> {
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
+    getIn, seatedIn, stepBoarding, abortBoarding,
+    get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -940,6 +1304,9 @@ async function main(): Promise<void> {
         if (Math.abs(ridden.speed) < 0.6) alight();
         else hud.flash('车还没停稳，师傅不开门');
       }
+    } else if (boarding) {
+      // Walking up to a vehicle: F again and they think better of it.
+      if (fPressed && !boarding.move) abortBoarding();
     } else if ((fPressed || gPressed) && !player.rag) {
       if (driver) { if (fPressed && !driver.rolling) exit(); }
       else {
@@ -955,13 +1322,19 @@ async function main(): Promise<void> {
           if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
           else if (parked?.wreck?.blown) hud.flash('车烧没了，开不了');
           else if (parked?.overturned) hud.flash('车翻了，开不了');
-          else if (parked) enter(parked);
+          // Up to its door and in, the way people do (ISSUES P29); whoever sits waiting in it is pulled out.
+          else if (parked && !getIn(parked, parked.occupied ? seatedIn(parked, traffic.occupantOf(parked) ?? randomLook(), true) : null)) enter(parked);
         }
       }
     }
 
     let heading: number;
-    if (ridden && riding) {
+    if (boarding) {
+      if (player.rag) abortBoarding();
+      else stepBoarding(dt);
+      heading = boarding?.v.heading ?? player.heading;
+      hud.setSpeed(null);
+    } else if (ridden && riding) {
       // A passenger: the view rides along with the bus.
       player.position.set(ridden.x, ridden.z, -ridden.y);
       heading = ridden.heading;
@@ -971,21 +1344,29 @@ async function main(): Promise<void> {
       const where = ridden.atStop ? `${ridden.atStop}站到了` : ridden.nextStop ? `下一站：${ridden.nextStop}` : '';
       hud.setPrompt(`乘坐 ${ridden.route} 路${where ? ` · ${where}` : ''}　按 F 下车 · G 抢方向盘`);
     } else if (driver) {
+      // Stopping to get out: the throttle again and they think better of it.
+      if (driver.halt && input.isDown('KeyW', 'ArrowUp')) driver.halt = false;
       driver.update(dt, input);
       const v = driver.vehicle;
       // A crash shakes the view; a hard one on a bike or scooter throws the rider off (ISSUES P25).
       if (driver.knock > 3) view.shake(Math.min(0.7, (driver.knock - 3) * 0.06));
       if (driver.landed > 3) view.shake(Math.min(0.5, (driver.landed - 3) * 0.06));
       if (driver.thrown) exit(driver.thrown);
+      // Getting out at a crawl: brought to a stop (a foot down off a bike), then out (ISSUES P29).
+      else if (driver.halt && Math.abs(driver.speed) < 0.08 && (!isCycle(v.type) || driver.footing.down > 0.95)) exit();
       heading = v.heading;
-      if (driver) {
-        if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank);
+      if (driver && !boarding) {
+        // Riding: the feet on the pedals or the footboard, or down on the road at a stop (ISSUES P29 P30).
+        if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank, 1, driver.footing);
+        else if (v.type === VehicleType.Ebike) ridePose(player.pose, 1, driver.footing);
+        else if (v.type === VehicleType.Car && carLayout(v.model).ride) ridePose(player.pose, 1);
         // The player's position tracks the vehicle for the sun, map and labels.
         player.position.set(v.x, v.object?.position.y ?? 0, -v.y);
         view.follow(dt, v.heading, driver.speed);
         view.update(dt, player.position);
         hud.setSpeed(driver.speed);
-        hud.setPrompt(driver.rolling ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? '车翻了：按 F 爬出来' : Math.abs(driver.speed) < 1 ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
+        const still = Math.abs(driver.speed) < 1;
+        hud.setPrompt(driver.rolling || driver.halt ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? '车翻了：按 F 爬出来' : still && isCycle(v.type) ? '按 F 下车 · 按住 S 往后挪' : still ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
       }
     } else {
       player.update(dt, input, view.yaw);
@@ -1156,6 +1537,8 @@ async function main(): Promise<void> {
     prof?.lap('leaves, exhaust, fences');
     interiors.update(dt, camera, figures, timer.getElapsed(), { x: mapX, y: mapY });
     prof?.lap('interiors');
+    // Someone being pulled out of their seat (ISSUES P29).
+    drawBoarding();
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
     if (player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);

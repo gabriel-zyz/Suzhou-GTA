@@ -3,7 +3,7 @@ import type { Input } from './input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
-import { WALKING, blendMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait } from '../people/mocap';
+import { WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
 import { BRISK, Carriage } from '../people/motion';
 import type { Ragdoll, Ragdolls } from '../people/ragdoll';
 
@@ -44,6 +44,12 @@ const STEP_DOWN = 0.35;
 const CLIMB_RATE = 25;
 /** The player gets about as people in the street do (mocap.ts). */
 const GAIT: Gait = WALKING;
+/**
+ * Off a bike or scooter going at a run (ISSUES P30): the legs carry on running for this long (s),
+ * slowing no harder than RUN_OUT m/s² whatever the keys say, while the body comes out of the
+ * seated pose over HOP_OFF s.
+ */
+const COAST = 1.3, RUN_OUT = 3.5, HOP_OFF = 0.32;
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -82,6 +88,10 @@ export class Player {
   private shiftHeld = 0;
   private shiftUp = Infinity;
   private sprinting = false;
+  /** Running on off a bike (s left), and the seated pose the body comes out of (its own frame), how far still in it. */
+  private coast = 0;
+  private readonly hopFrom = newMocapPose();
+  private hop = 0;
   /** Knocked off their feet: limp (people/ragdoll.ts) until up again; no control meanwhile. */
   rag: Ragdoll | null = null;
   private ragdolls: Ragdolls | null = null;
@@ -142,6 +152,46 @@ export class Player {
     this.vy = 0;
   }
 
+  /**
+   * Off a bike or scooter too fast to run it out (ISSUES P30): feet first onto the road at `at`
+   * (map, heading as it was going), going (vx, vy) map m/s; the feet catch on the road and lose most
+   * of that while the body goes on, so they pitch forward and go down, rolling, rather than diving.
+   */
+  stumble(ragdolls: Ragdolls, vx: number, vy: number, at: { x: number; y: number; z: number; heading: number }): void {
+    if (this.rag) return;
+    this.ragdolls = ragdolls;
+    const rag = ragdolls.spawn(this.look, true);
+    const from = new THREE.Vector3(at.x, at.z, -at.y);
+    rag.start(from, at.heading, null, vx, 0.4, -vy);
+    // Leaning into it already, and the feet dragged back by the road.
+    rag.tilt(vx, vy, 0.3);
+    rag.hit(-vx * 0.65, 0, vy * 0.65, 0.25, 0.75, 0);
+    this.rag = rag;
+    this.speed = 0;
+    this.velocity.set(0, 0);
+    this.grounded = true;
+    this.vy = 0;
+  }
+
+  /**
+   * Off a bike or scooter at a run (ISSUES P30): on foot at once, going (vx, vy) map m/s and facing
+   * `heading`, the body coming out of `seated` (the riding pose, in this frame: about the feet where
+   * they land) into the run; the legs run it out for a moment before the keys take over again.
+   */
+  runOff(vx: number, vy: number, heading: number, seated: MocapPose | null): void {
+    this.heading = heading;
+    this.velocity.set(vx, -vy);
+    this.speed = Math.hypot(vx, vy);
+    this.coast = COAST;
+    this.idle = 0;
+    this.carriage.reset();
+    if (seated) {
+      copyMocap(this.hopFrom, seated);
+      this.hop = 1;
+    }
+    this.syncObject();
+  }
+
   /** Up at once, wherever the body lies (moved elsewhere: a teleport). */
   recover(): void {
     if (!this.rag) return;
@@ -172,18 +222,36 @@ export class Player {
     r.matrix(this.ragFeet).decompose(this.object.position, this.object.quaternion, this.object.scale);
   }
 
-  update(dt: number, input: Input, cameraYaw: number): void {
+  /**
+   * One frame on foot, by the keys (forward as the camera faces), or `steer`: walking itself
+   * somewhere (to a car's door, ISSUES P29), the way to go (map x east, y north) at `pace` m/s.
+   */
+  update(dt: number, input: Input, cameraYaw: number, steer?: { x: number; y: number; pace: number }): void {
     if (this.rag) {
       this.limp();
       return;
     }
-    const fwd = (input.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (input.isDown('KeyS', 'ArrowDown') ? 1 : 0);
-    const side = (input.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
-    const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);
-    // Camera forward is (-sin, -cos) on the ground; right is (cos, -sin).
-    this.move.set(-sin * fwd + cos * side, 0, -cos * fwd - sin * side);
+    let target: number;
+    if (steer) {
+      this.move.set(steer.x, 0, -steer.y);
+      target = this.move.lengthSq() > 0 ? steer.pace : 0;
+    } else {
+      const fwd = (input.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (input.isDown('KeyS', 'ArrowDown') ? 1 : 0);
+      const side = (input.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
+      const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);
+      // Camera forward is (-sin, -cos) on the ground; right is (cos, -sin).
+      this.move.set(-sin * fwd + cos * side, 0, -cos * fwd - sin * side);
+      target = this.move.lengthSq() > 0 ? this.pace(dt, input.isDown('ShiftLeft', 'ShiftRight')) : 0;
+    }
+    // Running it out off a bike: on the way it was going, no quicker to stop than the legs can.
+    if (this.coast > 0) {
+      this.coast -= dt;
+      if (this.move.lengthSq() === 0) {
+        this.move.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+        target = 0;
+      }
+    }
     const moving = this.move.lengthSq() > 0;
-    let target = moving ? this.pace(dt, input.isDown('ShiftLeft', 'ShiftRight')) : 0;
 
     // Turn towards the way wanted, no quicker than the feet can at this speed; turning right round
     // at a run, slow down first and turn on the spot.
@@ -211,7 +279,7 @@ export class Player {
     const sx = this.velocity.x - fx * along, sz = this.velocity.y - fz * along;
     const rate = !this.grounded ? AIR
       : target > along + 0.05 ? (along < 0.8 ? START : along < 1.6 ? PICK_UP : target > 4.8 ? WIND_UP : STRIDE_OUT)
-      : target > 0.5 ? EASE_OFF : STOP;
+      : this.coast > 0 ? RUN_OUT : target > 0.5 ? EASE_OFF : STOP;
     along += THREE.MathUtils.clamp(target - along, -rate * dt, rate * dt);
     along = Math.max(0, along);
     const grip = this.grounded ? Math.exp(-GRIP * dt) : 1;
@@ -290,6 +358,14 @@ export class Player {
     scene.add(this.object);
     this.object.visible = true;
     this.teleport(x, north, heading, z);
+    // Whatever the seat or a move set (a nod, the hands on the bars) goes; standing at ease from the start.
+    Object.assign(this.pose, STANDING);
+    this.pose.reach = undefined;
+    this.pose.arms = undefined;
+    this.pose.mocap = undefined;
+    this.idle = 0;
+    this.coast = 0;
+    this.hop = 0;
   }
 
   /** How fast the player means to go, by how Shift is held. */
@@ -322,8 +398,13 @@ export class Player {
     // Into the jump pose quickly on leaving the ground, and out of it as quickly on landing.
     this.air = THREE.MathUtils.clamp(this.air + (this.grounded ? -dt * 6 : dt * 8), 0, 1);
     const jump = mocapClip('Jump_Loop');
+    this.pose.reach = undefined;
+    this.pose.arms = undefined;
+    this.hop = Math.max(0, this.hop - dt / HOP_OFF);
     if (gaitPose(this.mocap, steps, this.phase, this.idle, GAIT)) {
       if (jump && this.air > 0) blendMocap(this.mocap, jump.sample(this.airTime, this.jump), this.air);
+      // Coming out of the saddle into the run.
+      if (this.hop > 0) blendMocap(this.mocap, this.hopFrom, this.hop * this.hop * (3 - 2 * this.hop));
       this.bob = this.mocap.hip.y;
       this.pose.bend = this.carriage.apply(this.mocap);
       this.pose.mocap = this.mocap;

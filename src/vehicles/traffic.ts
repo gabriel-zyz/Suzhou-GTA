@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
+import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
 import { NIGHT } from '../world/night';
 import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, trafficModel } from './cars';
@@ -448,6 +448,9 @@ export class Traffic {
   /** On a shared bike: feet origin under the saddle (see pedalPose). */
   private readonly bikeOffset = new THREE.Matrix4().makeTranslation(0, 0, BIKE.saddle[1]);
   private readonly pedal: Pose = { ...RIDING };
+  private readonly ride: Pose = { ...RIDING };
+  /** A rider's footing at a stop (the left foot down, the bike leant onto it; ISSUES P30), set for each as drawn. */
+  private readonly footing = newFooting();
   private readonly crankFrame = new THREE.Matrix4();
   private readonly crank = new THREE.Matrix4();
   private readonly rider = new THREE.Matrix4();
@@ -1935,7 +1938,9 @@ export class Traffic {
       const ex = a.x - this.eye.x, ey = a.z + 1 - this.eye.y, ez = -a.y - this.eye.z, d2 = ex * ex + ey * ey + ez * ez;
       if (d2 > SEEN_NEAR * SEEN_NEAR && !(pools && d2 < 40 * 40) && !this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(a.x, a.z + 1, -a.y), a.spec.hl + SEEN_MARGIN))) continue;
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
-      this.e.set(-pitch, a.heading, a.lean);
+      // Stopped on a bike or scooter, the rider puts the left foot down and it leans onto it (ISSUES P30).
+      const footDown = a.rider && isCycle(a.type) ? 1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 0.15, 0.9) : 0;
+      this.e.set(-pitch, a.heading, a.lean + FOOT_LEAN * footDown);
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
       if (pools && (a.type !== VehicleType.Car || a.lamps.x > 0.75) && a.type !== VehicleType.Bike) {
         pools.add(this.m, a.spec.hl, a.type === VehicleType.Ebike ? 0.45 : a.spec.hw / 0.9, a.type === VehicleType.Ebike ? 0.55 : a.type === VehicleType.Bus ? 1.15 : 1);
@@ -1969,7 +1974,8 @@ export class Traffic {
           const l = carLayout(a.model), s = l.seat;
           // Astride a three-wheeler as on an e-bike; in a car's seat by the hip.
           this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
-          this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, l.ride ? RIDING : CARS[a.model].cab ? DRIVING_CAB : DRIVING);
+          // (Astride a three-wheeler the hands round its grips and the feet on its footboard, as on an e-bike: ISSUES P29.)
+          this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, l.ride ? ridePose(this.ride, a.driver.scale * (CHARACTERS[a.driver.type]?.scale ?? 1)) : CARS[a.model].cab ? DRIVING_CAB : DRIVING);
         }
         continue;
       }
@@ -1982,12 +1988,19 @@ export class Traffic {
       if (a.rider) {
         box(a.rider, this.m);
         if (a.type === VehicleType.Bike) {
-          // Pedalling: the cranks turn about twice for every three turns of the wheel, the feet with them.
-          const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * (2 / 3) * Math.PI * 2;
+          // Pedalling: the cranks turn once for every two turns of the wheel (BIKE.gear), the feet with them.
+          const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
           const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
           crankAt(this.m, a.color, crank);
-          this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s));
-        } else this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, RIDING);
+          this.footing.down = footDown;
+          this.footing.roll = a.lean + FOOT_LEAN * footDown;
+          this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s, this.footing));
+        } else {
+          const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
+          this.footing.down = footDown;
+          this.footing.roll = a.lean + FOOT_LEAN * footDown;
+          this.figures.add(this.rider.multiplyMatrices(this.m, this.riderOffset), a.rider, ridePose(this.ride, s, this.footing));
+        }
       }
     }
     // Whoever sits waiting in a parked car near enough to be seen.
@@ -2011,7 +2024,7 @@ export class Traffic {
       const l = carLayout(v.model), s = l.seat;
       this.m.compose(o.position, o.quaternion, this.one);
       this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
-      this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), v.occupant, l.ride ? RIDING : CARS[v.model].cab ? DRIVING_CAB : DRIVING);
+      this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), v.occupant, l.ride ? ridePose(this.ride, v.occupant.scale * (CHARACTERS[v.occupant.type]?.scale ?? 1)) : CARS[v.model].cab ? DRIVING_CAB : DRIVING);
     }
     for (const w of this.wrecks) {
       const bikes = this.meshes[w.type];

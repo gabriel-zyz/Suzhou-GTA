@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { carGeometry, carLayout, carShape } from './cars';
-import { MAX_DENTS, VehicleType, newWreckLook, vehicleMaterial, wheelSpots, type WreckLook } from './models';
+import { MAX_DENTS, VehicleType, newWreckLook, vehicleGlassMaterial, vehicleMaterial, wheelSpots, type WreckLook } from './models';
 import { BODY, CABIN, DARK, TRIM, box, merge } from './parts';
 import { Tumble } from './tumble';
 import type { Bits, Flames } from './fire';
@@ -52,6 +52,11 @@ interface Hinge {
   len: number;
   /** Seconds since it came loose. */
   since: number;
+  /**
+   * Held by someone getting in or out (holdDoor, ISSUES P29) rather than hanging loose: it goes
+   * where they swing it, and back into the body when shut; its window's state to put back then.
+   */
+  held?: { pane: number };
 }
 
 /** A car's damage besides its dents, its fire, and what the shaders read of it (WreckLook). */
@@ -91,6 +96,59 @@ export function newWreck(v: { type: VehicleType; model: number }): Wreck {
 }
 
 let active: Wrecks | null = null;
+
+let doorGlass: THREE.Material | null = null;
+
+/**
+ * Opens or shuts the front door on side `side` (+1 the left, the driver's) of a car by hand, to
+ * `angle` rad (ISSUES P29): cut out of the body and hung on its hinge with its window in it, as a
+ * door knocked loose is drawn (hang), but going only where it's swung; shut (angle 0) it goes back
+ * into the body, its window as it was. A door knocked loose or off already is left to itself.
+ */
+export function holdDoor(v: Vehicle, side: number, angle: number): void {
+  const w = v.wreck, s = carShape(v.model);
+  if (!w || !s?.doors || !v.object || v.type !== VehicleType.Car) return;
+  // Its window: the left front (panes.z) or the right front (panesB.x), as pane() numbers them.
+  const bit = side > 0 ? LEFT_FRONT : RIGHT_FRONT, panes = side > 0 ? w.panes : w.panesB, pane = side > 0 ? 2 : 0;
+  let h = w.hinges.find((o) => o.bit === bit);
+  if (h && !h.held) return;
+  if (!h && w.look.x & bit) return;
+  if (angle <= 1e-3) {
+    if (!h) return;
+    // Shut: back into the body.
+    w.hinges.splice(w.hinges.indexOf(h), 1);
+    v.object.remove(h.mesh);
+    (h.mesh.material as THREE.Material).dispose();
+    w.look.x &= ~bit;
+    panes.setComponent(pane, h.held!.pane);
+    return;
+  }
+  if (!h) {
+    const own = newWreckLook();
+    const [, z1, z2] = s.doors, len = z2 - z1;
+    const mesh = new THREE.Mesh(doorGeometry(v.model, side, true), vehicleMaterial(v.color, { wreck: own }));
+    mesh.position.set(side * s.half, 0, z2);
+    mesh.castShadow = true;
+    // Its window goes with it, unless it's broken; the body's own pane hides meanwhile.
+    const was = panes.getComponent(pane);
+    if (was < 2) {
+      const pane = new THREE.BoxGeometry(0.008, s.top - s.belt - 0.06, len - 0.1);
+      // Lit as the body's own glass is, up its height (aHy).
+      pane.setAttribute('aHy', new THREE.Float32BufferAttribute(new Float32Array(pane.getAttribute('position').count).fill(0.75), 1));
+      const glass = new THREE.Mesh(pane, (doorGlass ??= vehicleGlassMaterial()));
+      glass.position.set(-side * 0.022, (s.belt + s.top) / 2 - 0.01, -len / 2);
+      glass.renderOrder = 1;
+      mesh.add(glass);
+    }
+    panes.setComponent(pane, 2);
+    v.object.add(mesh);
+    w.look.x |= bit;
+    h = { bit, angle, rate: 0, mesh, look: own.look, side, len, since: 0, held: { pane: was } };
+    w.hinges.push(h);
+  }
+  h.angle = angle;
+  h.mesh.rotation.y = -side * angle;
+}
 
 /** A knock on vehicle v (fleet.ts damage): at map point (px, py), `h` m up, changing its speed by dv m/s. */
 export function harm(v: Vehicle, px: number, py: number, h: number, dv: number): void {
@@ -387,6 +445,8 @@ export class Wrecks {
     t.v.set(w.lvx + ox + (rnd() - 0.5), up + rnd(), -(w.lvy + oy) + (rnd() - 0.5));
     t.w.set((rnd() - 0.5) * 6, (rnd() - 0.5) * 6, (rnd() - 0.5) * 6);
     h.mesh.parent?.remove(h.mesh);
+    // A door held open has its window in it; off it comes, the glass goes.
+    if (h.held) for (const c of [...h.mesh.children]) h.mesh.remove(c);
     const group = new THREE.Group();
     h.mesh.position.set(-centre.x, -bb.min.y, -centre.z);
     h.mesh.rotation.set(0, 0, 0);
@@ -542,6 +602,7 @@ export class Wrecks {
     for (let k = w.hinges.length - 1; k >= 0; k--) {
       const h = w.hinges[k];
       h.since += dt;
+      if (h.held) continue;
       let alpha: number, most: number;
       if (h.bit === BONNET) {
         // Gravity holds it down; the air rushing under its edge lifts it at speed.

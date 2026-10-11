@@ -5,6 +5,9 @@
 //   node scripts/clip-gif.mjs <name> "<query>" [seconds] [fps]
 //     -> data/cache/mocap/<name>.gif. <query>: the page's URL parameters, e.g.
 //        "pose=walk&view=side&ids=hero,hero&walk=Walk_Loop,cmu_walk". SIZE (env): default 720x420.
+//     PAGE (env): another page with the same window.__lineup.at, e.g. PAGE=boarding (dev/boarding.html,
+//     getting in and out of vehicles, ISSUES P29). SHEET=4x3 (env): instead of a GIF, that many frames
+//     spread over the seconds, tiled into one picture (<name>.png), for looking a move over at a glance.
 
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -68,20 +71,28 @@ try {
   const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `${base}dev/people.html?${query}&t=0` });
+  await send('Page.navigate', { url: `${base}dev/${process.env.PAGE ?? 'people'}.html?${query}&t=0` });
   for (let i = 0; i < 120 && !(await evaluate('!!window.__lineup').catch(() => false)); i++) await sleep(250);
   await sleep(1500);
-  const n = Math.round(Number(seconds) * Number(fps));
+  const sheet = process.env.SHEET?.split('x').map(Number);
+  const n = sheet ? sheet[0] * sheet[1] : Math.round(Number(seconds) * Number(fps));
   for (let i = 0; i < n; i++) {
-    await evaluate(`window.__lineup.at(${(i / Number(fps)).toFixed(4)})`);
+    await evaluate(`window.__lineup.at(${(sheet ? (i / Math.max(1, n - 1)) * Number(seconds) : i / Number(fps)).toFixed(4)})`);
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(frames, `f${String(i).padStart(4, '0')}.png`), Buffer.from(data, 'base64'));
   }
   browser.close();
-  const gif = join(OUT, `${name}.gif`);
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', fps, '-i', join(frames, 'f%04d.png'),
-    '-vf', 'split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', gif]);
-  console.log(gif);
+  if (sheet) {
+    const png = join(OUT, `${name}.png`);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '1', '-i', join(frames, 'f%04d.png'),
+      '-vf', `scale=${Math.round(W / 2)}:-1,tile=${sheet[0]}x${sheet[1]}:padding=4:color=white`, '-frames:v', '1', png]);
+    console.log(png);
+  } else {
+    const gif = join(OUT, `${name}.gif`);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', fps, '-i', join(frames, 'f%04d.png'),
+      '-vf', 'split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', gif]);
+    console.log(gif);
+  }
 } finally {
   chrome.kill();
   await server.close();
