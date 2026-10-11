@@ -17,6 +17,8 @@ export const Amenity = {
   Waste: 0, Shed: 1, Locker: 2, Bench: 3, Twister: 5, LegBars: 6, Walker: 7, NameBox: 8, PosterBox: 9, Cats: 10, Vase: 11, Magpies: 12, Stall: 13, SlimLamp: 14, GardenLamp: 15,
   // Street furniture (ISSUES G14): n is an index into world.kitTexts for the signs, a sign kind for Round, docks for Dock.
   Bins: 16, WoodBin: 17, Hydrant: 18, Cabinet: 19, NameSign: 20, Guide: 21, Brown: 22, Round: 23, Park: 24, Dock: 25, HangLamp: 26, TallLamp: 27, Flag: 28,
+  // Railings and planters (art-style.html「护栏和花箱」): n is a railing panel's length in dm, or 1 for a trough joined to the next.
+  Lattice: 29, BlueRail: 30, WhiteBox: 31, WoodBox: 32, Trough: 33,
 } as const;
 
 /** Pinyin under a road's name on its light box (only 十全街 has them). */
@@ -605,6 +607,12 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
   const kitFaces = hasKit ? kitAtlas(world.kitTexts ?? [], kitUsed, anisotropy) : null;
   let kit = new Merger();
+  /** Little flowers over a planter's top: `count` four-sided heads within hx × hz, at about height y. */
+  const blooms = (hx: number, hz: number, y: number, seed: number, colours: string[], count = 8) => {
+    let s = (seed * 2654435761) >>> 0;
+    const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    for (let k = 0; k < count; k++) add(new THREE.OctahedronGeometry(0.07), at((rnd() * 2 - 1) * hx, y + rnd() * 0.08, (rnd() * 2 - 1) * hz), C(colours[k % colours.length]));
+  };
   /** Street furniture (ISSUES G14; art-style.html「街道设施」): local +z is `face`, x across it, y up. */
   const addKit = (kind: number, n: number) => {
     const K = kitFaces!;
@@ -717,6 +725,67 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
         glow.add(box(0.28, 0.02, 0.6), at(0, 9.8, sz * 1.95), COLOR.white);
       }
       solid(-0.15, 0.15, -0.15, 0.15, 10);
+    } else if (kind === Amenity.Lattice) {
+      // One panel of the brown lattice railing (干将东路 2021): a post with a pointed cap, top and bottom rails, and the
+      // classical lattice between them, a framed cell with a cross in it every 0.4 m.
+      const L = n / 10, brown = C('#4b3326');
+      add(box(0.08, 1.05, 0.08), at(-L / 2, 0.525, 0), brown);
+      add(new THREE.ConeGeometry(0.07, 0.12, 4), at(-L / 2, 1.11, 0), brown);
+      for (const [y, t] of [[1.0, 0.06], [0.14, 0.05], [0.9, 0.03], [0.24, 0.03]]) add(box(L, t, 0.04), at(0, y, 0), brown);
+      const cells = Math.max(1, Math.round(L / 0.4)), cw = L / cells;
+      for (let k = 0; k < cells; k++) {
+        const cx = -L / 2 + cw * (k + 0.5);
+        add(box(0.025, 0.66, 0.03), at(cx - cw / 2 + 0.02, 0.57, 0), brown);
+        for (const y of [0.4, 0.74]) add(box(cw * 0.6, 0.022, 0.03), at(cx, y, 0), brown);
+        for (const sx of [-1, 1]) add(box(0.022, 0.34, 0.03), at(cx + sx * cw * 0.3, 0.57, 0), brown);
+        add(box(0.022, 0.34, 0.03), at(cx, 0.57, 0), brown);
+        add(box(cw * 0.6, 0.022, 0.03), at(cx, 0.57, 0), brown);
+      }
+      solid(-L / 2, L / 2, -0.05, 0.05, 1.1);
+    } else if (kind === Amenity.BlueRail) {
+      // One panel of 景德路's railing (2020): a light blue post with a ball on top on a white concrete foot, light blue
+      // top and bottom rails, close white bars.
+      const L = n / 10, blue = C('#9db7cc'), white = C('#e4ebf0');
+      add(cyl(0.05, 1.0, 8), at(-L / 2, 0.55, 0), blue);
+      add(new THREE.SphereGeometry(0.06, 6, 4), at(-L / 2, 1.08, 0), blue);
+      add(box(0.22, 0.14, 0.4), at(-L / 2, 0.07, 0), C('#e6e3dc'));
+      for (const y of [1.0, 0.2]) add(box(L, 0.05, 0.04), at(0, y, 0), blue);
+      for (let x = -L / 2 + 0.125; x < L / 2 - 0.05; x += 0.125) add(box(0.025, 0.78, 0.025), at(x, 0.6, 0), white);
+      solid(-L / 2, L / 2, -0.05, 0.05, 1.05);
+    } else if (kind === Amenity.WhiteBox) {
+      // A white square planter (相门 2021): the box, a pale rim, soil; the green clump is a shrub among the trees,
+      // and flowers stand in it (red and purple, as the row by 相门 had).
+      add(box(0.7, 0.5, 0.7), at(0, 0.25, 0), C('#ecebe5'));
+      add(box(0.76, 0.05, 0.76), at(0, 0.52, 0), C('#d9d7d0'));
+      add(box(0.62, 0.02, 0.62), at(0, 0.53, 0), C('#4a3c2c'));
+      blooms(0.24, 0.62, 0.86, n + Math.round(ox * 7 + oy * 3), ['#c8324a', '#8a4fa8', '#e05a7a']);
+      solid(-0.38, 0.38, -0.38, 0.38, 0.55);
+    } else if (kind === Amenity.WoodBox) {
+      // A red-brown planter of wooden slats, 1.2 m square (带城桥路 2022); its young tree is among the trees.
+      const wood = C('#8b4a33'), seam = C('#5e3022');
+      add(box(1.2, 0.8, 1.2), at(0, 0.4, 0), wood);
+      add(box(1.1, 0.02, 1.1), at(0, 0.79, 0), C('#4a3c2c'));
+      for (let k = -2; k <= 2; k++) {
+        const d = k * 0.22;
+        for (const s of [-1, 1]) {
+          add(box(0.02, 0.78, 0.01), at(d, 0.4, s * 0.605), seam);
+          add(box(0.01, 0.78, 0.02), at(s * 0.605, 0.4, d), seam);
+        }
+      }
+      add(box(1.24, 0.05, 1.24), at(0, 0.025, 0), C('#4e2a1d'));
+      solid(-0.62, 0.62, -0.62, 0.62, 0.8);
+    } else if (kind === Amenity.Trough) {
+      // A low dark brown trough of red and yellow flowers (十全街 2022), a short iron rail on to the next one.
+      add(box(1.1, 0.45, 0.48), at(0, 0.225, 0), C('#3f2c22'));
+      add(box(1.14, 0.04, 0.52), at(0, 0.46, 0), C('#2e2019'));
+      add(box(1.0, 0.1, 0.4), at(0, 0.5, 0), C('#3f6a2c'));
+      blooms(0.45, 0.17, 0.6, Math.round(ox * 7 + oy * 3), ['#d8322c', '#f2c230', '#e0402c'], 12);
+      if (n) {
+        const iron = C('#2b2c2e');
+        for (const y of [0.22, 0.4]) add(box(0.6, 0.025, 0.025), at(0.85, y, 0), iron);
+        add(box(0.04, 0.44, 0.04), at(0.85, 0.22, 0), iron);
+      }
+      solid(-0.57, n ? 1.15 : 0.57, -0.26, 0.26, 0.5);
     } else if (kind === Amenity.Flag) {
       // The 姑苏 banners either side of a lamp post on 十全街 (the post is the plain lamp's).
       for (const sx of [-1, 1]) {

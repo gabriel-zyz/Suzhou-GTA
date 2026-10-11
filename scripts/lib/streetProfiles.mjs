@@ -68,7 +68,7 @@ export const PROFILES = {
     sections: [
       // 南门商圈: big malls both sides, a steel railing down the middle, no trees to speak of.
       { name: '南门商圈', until: '竹辉路', median: 'rail', split: 'paint', motor: 7.3, lane: 2.6, tree: null, bare: true, left: ['mall'], right: ['mall', 'mall', 'office'],
-        malls: ['太滑商城', '南门商业广场', '太滑东楼', '宜必撕酒店'] },
+        malls: [null, null, null, '宜必撕酒店'] },
       // 三元坊: the plane-tree boulevard, double yellow line, belts both sides; 文庙's ochre wall on the west.
       { name: '三元坊', until: '十全街', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE,
         left: ['suzhou', 'suzhou', 'midrise'], right: ['suzhou', 'suzhou', 'suzhou', 'midrise'], walls: [{ near: '苏州文庙', reach: 95, side: 'left', color: 'ochre' }],
@@ -81,10 +81,9 @@ export const PROFILES = {
       // 乐桥 to 察院场: the shopping stretch, malls and 仿古 blocks with wooden balconies; low hedges with young trees.
       { name: '乐桥—察院场', until: '景德路', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.8, tree: TREE.PLANE, treeScale: 0.62, left: ['fanggu', 'mall', 'fanggu'], right: ['fanggu', 'mall', 'mall'],
         // (人民商场 itself stands back at 北局, east of the road: build-mini's 观前街 section.)
-        malls: ['第一百祸', '新世纪大厦', '美啰百货'] },
+        },
       // 察院场 north: 黄金大厦 and the banks, a railing, young camphors in the belts.
-      { name: '察院场—因果巷', until: '因果巷', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 4.0, tree: TREE.CAMPHOR, treeScale: 0.8, left: ['office', 'midrise'], right: ['mall', 'midrise', 'office'],
-        malls: ['慌金大厦', '汇进大厦'] },
+      { name: '察院场—因果巷', until: '因果巷', median: 'rail', split: 'belt', belt: 2.0, motor: 7.0, lane: 4.0, tree: TREE.CAMPHOR, treeScale: 0.8, left: ['office', 'midrise'], right: ['mall', 'midrise', 'office'] },
       // A green tunnel of camphors and planes, double yellow line, white blocks with grey eaves.
       { name: '因果巷—白塔西路', until: '白塔西路', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['midrise', 'fanggu'], right: ['midrise', 'fanggu'] },
       // 白塔西路 to 桃花坞: railing, belts of green hedge with young plane trees in them (全景 2022-09, ISSUES B58;
@@ -900,10 +899,11 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         buildings.push(b);
         occ.fill([placed.ring], 1, 0.3);
         if (kind === 'mall') {
-          // The section's malls by name, in order along the street.
+          // The section's malls by name, in order along the street; a null leaves that mall without a name.
           const pool = sec.malls ?? [];
           const used = mallNames.get(sec) ?? 0;
-          if (used < pool.length) { malls.push({ building: b, name: pool[used] }); mallNames.set(sec, used + 1); }
+          if (used < pool.length && pool[used]) malls.push({ building: b, name: pool[used], slot: used });
+          mallNames.set(sec, used + 1);
         }
         s = nextFree(s + width);
       }

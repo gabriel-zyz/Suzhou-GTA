@@ -2667,16 +2667,9 @@ const gqTrees = [];
     const area = Math.abs(signedArea(ring));
     if (area > 300 && area < 3000) {
       const p = ring.flat();
-      outBuildings.push({ p, h: 21.6, s: STYLE.COMMERCIAL, n: nameIndex('人民商场') });
+      outBuildings.push({ p, h: 21.6, s: STYLE.COMMERCIAL });
       occ.fill([p], 1, 0.3);
-      // Its name in red over the square and along 太监弄 (left to right seen from outside, CCW ring).
-      const ccwRing = signedArea(ring) > 0 ? ring : ring.slice().reverse();
-      for (let i = 0; i < 4; i++) {
-        const a = ccwRing[i], b = ccwRing[(i + 1) % 4], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const n = [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
-        const m = [(a[0] + b[0]) / 2 + n[0] * 3, (a[1] + b[1]) / 2 + n[1] * 3];
-        if (nearest(pass, ...m).d < 4 || nearest(tj, ...m).d < 6) gqNames.push({ a, b, n, name: '人民商场', style: SIGN.RED_LETTERS, bottom: 21.6 - 4.4 });
-      }
+      // No name on it: the user had the department stores' names taken out (B72).
       stats.push(`人民商场 ${Math.round(area)} m²`);
     }
   }
@@ -4367,7 +4360,7 @@ if (museumGate) {
   log(`[mini] museum gate sign and forecourt`);
 }
 
-// The big names on 人民商场 and 开明大戏院: red letters high on the sides facing the square and 第一天门.
+// The big name on 开明大戏院: red letters high on the sides facing the square and 第一天门.
 // (玄妙观's plaque is landmarkGates.ts's.)
 {
   const sign = (a, b, n, name, bottom, height, style) => {
@@ -4413,7 +4406,7 @@ if (station) {
 // real ones have them (太滑商城's in steel, the next in red, and so on).
 {
   const MALL_SIGN = [SIGN.STEEL, SIGN.RED_LETTERS, SIGN.STEEL, SIGN.RED];
-  frontage.malls.forEach(({ building: b, name }, i) => {
+  frontage.malls.forEach(({ building: b, name, slot }) => {
     // boxRing's third edge, from (hl, hw) to (-hl, hw), faces the street.
     const [ax, ay, bx, by] = [b.p[4], b.p[5], b.p[6], b.p[7]];
     const len = Math.hypot(bx - ax, by - ay);
@@ -4423,7 +4416,7 @@ if (station) {
     const cx = (ax + bx) / 2 + nx * 0.3, cy = (ay + by) / 2 + ny * 0.3;
     let t = street.signTexts.indexOf(name);
     if (t < 0) { t = street.signTexts.length; street.signTexts.push(name); }
-    street.signs.push(r1(cx - (ux * width) / 2), r1(cy - (uy * width) / 2), r1(cx + (ux * width) / 2), r1(cy + (uy * width) / 2), r1(b.h - height - 1.2), height, MALL_SIGN[i % MALL_SIGN.length], t);
+    street.signs.push(r1(cx - (ux * width) / 2), r1(cy - (uy * width) / 2), r1(cx + (ux * width) / 2), r1(cy + (uy * width) / 2), r1(b.h - height - 1.2), height, MALL_SIGN[slot % MALL_SIGN.length], t);
   });
 }
 
@@ -5125,6 +5118,91 @@ let yardTrees = 0;
         done = true;
         return true;
       });
+    }
+    // Railings and planters (art-style.html「护栏和花箱」), only where 百度全景 shows them, each a stretch of a named
+    // street round a real spot (suzhou-core metres, warped here), on one side (a compass direction):
+    //  - the brown lattice railing between the non-motor lane and the pavement, in front of the shops of 干将东路's
+    //    north side by 唐家巷 and 百润家 (2021; none by 仓街, 苏公弄, 官太尉桥). The game has no non-motor lane there,
+    //    so it stands just behind the grey kerb railing, panels of 1.6 m.
+    //  - the light blue and white railing at 景德路's kerb, short runs where the kerb hedges stop (学士街, 养育巷, 2020).
+    //  - white square planters in a row along the kerb of 干将东路's south side inside 相门 (2021, 2022).
+    //  - red-brown wooden planters with a young tree, along the west pavement of 带城桥路 north of 竹辉路 (2020, 2022).
+    //  - dark brown flower troughs joined by low iron rails, in front of the shops at 十全街's west end (2022).
+    // Kinds 29-33 (amenities.ts); a railing panel's n is its length in dm, a trough's n is 1 when a rail joins it to the
+    // next. The planters' greenery is a tree record (a shrub in the white box, a young osmanthus in the wooden one).
+    {
+      const RAIL = { LATTICE: 29, BLUE: 30, WHITE: 31, WOOD: 32, TROUGH: 33 };
+      const N = [0, 1], S = [0, -1], W = [-1, 0];
+      // [street, real x, real y, half length (m), side, kind, spacing (m), offset from the kerb (m), half depth across]
+      const RUNS = [
+        ['干将东路', 728, -97, 32, N, RAIL.LATTICE, 1.6, 0.95, 0.06],
+        ['干将东路', 1136, 17, 32, N, RAIL.LATTICE, 1.6, 0.95, 0.06],
+        ['景德路', -1335, 20, 8, S, RAIL.BLUE, 2.0, 0.3, 0.12],
+        ['景德路', -1145, 58, 8, N, RAIL.BLUE, 2.0, 0.3, 0.12],
+        ['景德路', -1040, 72, 8, S, RAIL.BLUE, 2.0, 0.3, 0.12],
+        ['景德路', -858, 108, 6, N, RAIL.BLUE, 2.0, 0.3, 0.12],
+        ['干将东路', 1506, 90, 24, S, RAIL.WHITE, 3.0, 0.6, 0.38],
+        ['带城桥路', 757, -1640, 6, W, RAIL.WOOD, 5.0, 1.3, 0.62],
+        ['带城桥路', 760, -1555, 40, W, RAIL.WOOD, 5.5, 1.3, 0.62],
+        ['带城桥路', 762, -1422, 22, W, RAIL.WOOD, 5.5, 1.3, 0.62],
+        ['十全街', 30, -1205, 7, N, RAIL.TROUGH, 1.7, 0.55, 0.26],
+      ];
+      // Narrow keep-outs: the railing may pass a street tree's trunk or a lamp at arm's length, not go through it.
+      const hard = new Raster(gridBounds, 0.25);
+      for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) hard.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 0.35);
+      for (let i = 0; i + 2 < street.lamps.length; i += 3) hard.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 0.3);
+      for (let i = 0; i + 2 < lanterns.length; i += 3) hard.strokeLine([lanterns[i], lanterns[i + 1], lanterns[i], lanterns[i + 1]], 0.3);
+      for (let i = 0; i + 3 < poles.length; i += 4) hard.strokeLine([poles[i], poles[i + 1], poles[i], poles[i + 1]], 0.3);
+      for (const st of stopList) hard.fill([st.ring], 1, 1);
+      for (const ring of fixRings) hard.fill([ring], 1, 0.2);
+      // (The kerb railings stand just up on the pavement: off the carriageways, with no half metre to spare.)
+      const kerbs = new Raster(gridBounds, 0.25);
+      for (const r of kept) if (r.k <= 3 && !r.u && !((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) kerbs.strokeLine(r.p, r.w / 2 + 0.05);
+      const missing = [];
+      for (const [name, rx, ry, half, [dx, dy], kind, step, off, depth] of RUNS) {
+        const [cx, cy] = warp(rx, ry);
+        const placed = [], why = { near: 0, side: 0, junction: 0, hard: 0, solid: 0, road: 0, town: 0 };
+        let best = 1e9;
+        for (const r of kept) {
+          if (nameOf(r.n) !== name || r.k > 3 || r.b || r.u) continue;
+          for (const side of r.o ? [-r.o] : [1, -1]) {
+            let next = 0;
+            for (let j = 0; j + 3 < r.p.length; j += 2) {
+              const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+              if (L < 1e-3) continue;
+              const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * side, ny = ux * side;
+              if (nx * dx + ny * dy < 0.5) { why.side++; next = 0; continue; }
+              // (A spot that's taken moves on half a metre; a placed one a full step.)
+              for (; next < L; next += 0.5) {
+                const px = ax + ux * next, py = ay + uy * next;
+                best = Math.min(best, Math.hypot(px - cx, py - cy));
+                if (Math.hypot(px - cx, py - cy) > half) continue;
+                why.near++;
+                const x = px + nx * (r.w / 2 + off), y = py + ny * (r.w / 2 + off);
+                const ring = footprint(x, y, ux, uy, nx, ny, step / 2 - 0.05, depth);
+                if (nearJunction(x, y, r, 3)) { why.junction++; continue; }
+                if (hard.hits([ring])) { why.hard++; continue; }
+                if (solid.hits([ring], 0.2)) { why.solid++; continue; }
+                if (kerbs.hits([ring])) { why.road++; continue; }
+                if (!inTownNew(x, y)) { why.town++; continue; }
+                next += step - 0.5;
+                placed.push([x, y, Math.atan2(-ny, -nx), kind, kind === RAIL.LATTICE || kind === RAIL.BLUE ? Math.round(step * 10) : 0, ring]);
+              }
+              next -= L;
+            }
+          }
+        }
+        if (!placed.length) { missing.push(`${name}(${rx},${ry})→(${cx.toFixed(0)},${cy.toFixed(0)}) 最近 ${best.toFixed(0)} m ${JSON.stringify(why)}`); continue; }
+        // A trough joins the next one along when it stands a step away.
+        if (kind === RAIL.TROUGH) for (const p of placed) p[4] = placed.some((q) => q !== p && Math.abs(Math.hypot(q[0] - p[0], q[1] - p[1]) - step) < 0.2 && (q[0] - p[0]) * Math.cos(p[2] + Math.PI / 2) + (q[1] - p[1]) * Math.sin(p[2] + Math.PI / 2) > 0) ? 1 : 0;
+        for (const [x, y, face, k, n, ring] of placed) {
+          put(x, y, face, k, n, ring);
+          if (k === RAIL.WHITE) street.trees.push(r1(x), r1(y), 0.8, TREE.SHRUB);
+          if (k === RAIL.WOOD) street.trees.push(r1(x), r1(y), Math.round((0.75 + hash01(Math.round(x * 13 + y * 7)) * 0.1) * 100) / 100, TREE.OSMANTHUS);
+        }
+      }
+      if (missing.length) log(`[mini] 护栏和花箱：这些地方没放上 ${missing.join(' ')}`);
+      Object.assign(KIT, { LATTICE: 29, BLUE: 30, WHITE: 31, WOOD: 32, TROUGH: 33 });
     }
     // Lamps by the street: hanging lanterns on 景德路 west of 学士街 and 带城桥路; tall twin LED lamps on 干将路.
     const HANG = new Set(['景德路', '带城桥路']), TALL = new Set(['干将东路', '干将西路']);
