@@ -33,14 +33,22 @@ export class Tumble {
   /** Turning inertia about its own axes (a uniform box). */
   private readonly inertia: THREE.Vector3;
 
-  constructor(hw: number, hl: number, height: number, private readonly mass: number) {
-    const top = height - CENTRE, bottom = -CENTRE;
+  /** Height of the centre of mass above the bottom. */
+  private readonly centre: number;
+
+  /**
+   * A body hw × hl in plan, `height` tall, of `mass` (a car = 1). A car's centre of mass is half a
+   * metre up and its roof narrower and shorter than its body (the defaults); a panel knocked off one
+   * (wreck.ts) is a plain box, its centre in its middle (`centre`, `roof` [1, 1]).
+   */
+  constructor(hw: number, hl: number, height: number, private readonly mass: number, { centre = CENTRE, roof = [0.78, 0.55] }: { centre?: number; roof?: [number, number] } = {}) {
+    this.centre = centre;
+    const top = height - centre, bottom = -centre;
     this.corners = [];
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         this.corners.push(new THREE.Vector3(sx * hw, bottom, sz * hl));
-        // The roof narrower and shorter than the body.
-        this.corners.push(new THREE.Vector3(sx * hw * 0.78, top, sz * hl * 0.55));
+        this.corners.push(new THREE.Vector3(sx * hw * roof[0], top, sz * hl * roof[1]));
       }
     }
     const W = 2 * hw, L = 2 * hl, H = height;
@@ -53,7 +61,7 @@ export class Tumble {
    */
   start(x: number, y: number, z: number, heading: number, vx: number, vy: number, vz: number, w: THREE.Vector3): void {
     this.q.setFromAxisAngle(up, heading);
-    this.p.set(x, z + CENTRE + 0.02, -y);
+    this.p.set(x, z + this.centre + 0.02, -y);
     this.v.set(vx, vz, -vy);
     this.w.copy(w);
     this.still = 0;
@@ -90,7 +98,7 @@ export class Tumble {
       this.w.multiplyScalar(Math.exp(-h * 0.15));
       // Corners in the ground: pushed out, bounced and scraped.
       let lift = 0;
-      const g0 = ground(this.p.x, -this.p.z, this.p.y - CENTRE);
+      const g0 = ground(this.p.x, -this.p.z, this.p.y - this.centre);
       for (const c of this.corners) {
         r.copy(c).applyQuaternion(this.q);
         const cx = this.p.x + r.x, cy = this.p.y + r.y, cz = this.p.z + r.z;
@@ -137,6 +145,12 @@ export class Tumble {
     return this.still > 0.6;
   }
 
+  /** Takes the place and turn an object is drawn at (its frame at its bottom, as place puts it). */
+  fromObject(object: THREE.Object3D): void {
+    this.q.copy(object.quaternion);
+    this.p.copy(tmp.set(0, this.centre, 0).applyQuaternion(this.q).add(object.position));
+  }
+
   /** Whether it is the right way up (wheels down). */
   upright(): boolean {
     return tmp.set(0, 1, 0).applyQuaternion(this.q).y > 0.75;
@@ -151,11 +165,11 @@ export class Tumble {
   /** Where the car's own frame is (at its tyres, under its centre): position and turn for its object. */
   place(object: THREE.Object3D): void {
     object.quaternion.copy(this.q);
-    object.position.copy(tmp.set(0, -CENTRE, 0).applyQuaternion(this.q).add(this.p));
+    object.position.copy(tmp.set(0, -this.centre, 0).applyQuaternion(this.q).add(this.p));
   }
 
   /** The map position of its centre, and the ground height under it. */
   get x(): number { return this.p.x; }
   get y(): number { return -this.p.z; }
-  get base(): number { return this.p.y - CENTRE; }
+  get base(): number { return this.p.y - this.centre; }
 }

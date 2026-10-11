@@ -336,6 +336,10 @@ export class Player {
 
   private syncObject(): void {
     this.object.position.copy(this.position);
-    this.object.rotation.y = this.heading;
+    // All three: lying limp the body's matrix was decomposed into the object, and a heading past a
+    // right angle comes out as (π, π − h, π), which with only y set again draws the figure facing
+    // π − heading: walking backwards (ISSUES P28).
+    this.object.rotation.set(0, this.heading, 0);
+    this.object.scale.setScalar(1);
   }
 }

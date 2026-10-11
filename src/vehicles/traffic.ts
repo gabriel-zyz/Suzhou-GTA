@@ -6,7 +6,7 @@ import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGra
 import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, STANDING, pedalPose, randomLook, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
 import { NIGHT } from '../world/night';
-import { CARS, carGeometry, carLayout, isGreen, trafficModel } from './cars';
+import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, trafficModel } from './cars';
 import type { Exhaust } from './exhaust';
 import type { Headlights } from './headlights';
 import { BIKE, BODY_COLORS, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
@@ -15,6 +15,7 @@ import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
 import type { Ragdolls } from '../people/ragdoll';
+import { harm } from './wreck';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
 // player. Buses keep to the main roads, pull in at the bus stops on their
@@ -1580,7 +1581,7 @@ export class Traffic {
    * turning as a vehicle on its own (Fleet.push), dented as it was, its driver still in it until it
    * stops; then they get out (main.ts, fleet.evicted).
    */
-  private leave(i: number): void {
+  private leave(i: number, px?: number, py?: number, dv = 0): void {
     const a = this.agents[i];
     const u = this.velocity(a, [0, 0]);
     this.releaseAll(a);
@@ -1589,6 +1590,8 @@ export class Traffic {
     v.transient = true;
     v.health = a.health;
     if (v.dents && a.dent.w > 0) v.dents[0].copy(a.dent);
+    // The knock that put it out of traffic breaks what it breaks (ISSUES V16).
+    if (dv > 0 && px !== undefined && py !== undefined) harm(v, px, py, 0.55, dv);
     if (a.driver) {
       v.occupant = a.driver;
       v.occupied = true;
@@ -1758,7 +1761,7 @@ export class Traffic {
       addKick(kick, -c[2] * j, -c[3] * j, c[0], c[1]);
       vx -= (c[2] * j) / mass;
       vy -= (c[3] * j) / mass;
-      if (j / m2 > LEAVE_KNOCK) this.leave(i);
+      if (j / m2 > LEAVE_KNOCK) this.leave(i, c[0], c[1], j / m2);
     }
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
@@ -1776,6 +1779,77 @@ export class Traffic {
       vx -= (nx * j) / mass;
       vy -= (ny * j) / mass;
     }
+  }
+
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): traffic within `radius` m is shoved
+   * away, the nearer the harder (`power` 1: a car's blast), dented and worn; knocked hard, a car
+   * slides out of traffic (leave); riders are thrown off.
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number): void {
+    const c = [0, 0, 0, 0];
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const a = this.agents[i];
+      if (Math.abs(a.z - z) > LEVEL_GAP) continue;
+      const d = this.bodyDistance(a, x, y), f = 1 - d / radius;
+      if (f <= 0) continue;
+      const dx = a.x - x, dy = a.y - y, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+      if (isCycle(a.type)) {
+        const go = Math.min(16, power * 14 * f);
+        this.knockOver(i, ux * go, uy * go, x, y);
+        continue;
+      }
+      const m = MASS[a.type], dv = (power * 10 * f) / Math.sqrt(m);
+      contact(x, y, 0.01, a.x, a.y, a.heading, a.spec.hw, a.spec.hl, c);
+      const px = c[0] || a.x, py = c[1] || a.y;
+      a.kvx += ux * dv;
+      a.kvy += uy * dv;
+      a.spin += spinFrom(px - a.x, py - a.y, ux * dv * m, uy * dv * m, m, a.spec.hw, a.spec.hl);
+      a.stunned = Math.max(a.stunned, 3);
+      addDent(a.dent, a, px, py, 0.7, dv);
+      a.health = Math.max(0, a.health - Math.max(0, dv - 2) ** 2 * 0.004 - (d < 4 ? 0.5 * (1 - d / 4) * power : 0));
+      if (dv > LEAVE_KNOCK * 0.8) this.leave(i, px, py, dv);
+    }
+  }
+
+  /**
+   * The top of any traffic's body over map point (x, y) on the level of z (-Infinity: none), for
+   * what falls on it (world/posts.ts); `crush` it there, coming down at dv m/s: dented, and it stops.
+   */
+  topAt(x: number, y: number, z: number): number {
+    let top = -Infinity;
+    for (const a of this.agents) {
+      if (Math.abs(a.z - z) > LEVEL_GAP || Math.abs(a.x - x) > a.spec.hl + 1 || Math.abs(a.y - y) > a.spec.hl + 1) continue;
+      const t = this.topOf(a, x, y);
+      if (t > top) top = t;
+    }
+    return top;
+  }
+
+  private topOf(a: Agent, x: number, y: number): number {
+    const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), dx = x - a.x, dy = y - a.y;
+    const lf = dx * fx + dy * fy, lr = dx * -fy + dy * fx;
+    if (Math.abs(lf) > a.spec.hl || Math.abs(lr) > a.spec.hw) return -Infinity;
+    if (a.type === VehicleType.Car) {
+      const tops = carTops(a.model), k = Math.min(TOP_SAMPLES - 1, Math.max(0, Math.floor(((lf + a.spec.hl) / (2 * a.spec.hl)) * TOP_SAMPLES)));
+      return a.z + tops[k];
+    }
+    return a.z + (a.type === VehicleType.Bus ? 3.1 : 1.5);
+  }
+
+  crush(x: number, y: number, z: number, dv: number): boolean {
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const a = this.agents[i];
+      if (Math.abs(a.z - z) > LEVEL_GAP) continue;
+      const top = this.topOf(a, x, y);
+      if (top === -Infinity) continue;
+      if (isCycle(a.type)) { this.knockOver(i, 0, 0, x, y); return true; }
+      addDent(a.dent, a, x, y, top - a.z, dv);
+      a.health = Math.max(0, a.health - Math.max(0, dv - 2) ** 2 * 0.004);
+      a.stunned = Math.max(a.stunned, 5);
+      return true;
+    }
+    return false;
   }
 
   /**

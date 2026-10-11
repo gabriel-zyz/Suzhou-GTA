@@ -162,5 +162,21 @@
   "rollover": {
     "max": 0,
     "since": "2026-10-11"
+  },
+  "glass-doors": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "explosion": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "post-falls-on": {
+    "max": 0,
+    "since": "2026-10-11"
+  },
+  "body-bowls": {
+    "max": 0,
+    "since": "2026-10-11"
   }
 }

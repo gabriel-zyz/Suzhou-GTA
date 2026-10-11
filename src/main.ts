@@ -53,6 +53,8 @@ import { Driver, type Collidable } from './vehicles/drive';
 import { BIKE, VehicleType, isCycle } from './vehicles/models';
 import { Traffic } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
+import { Bits, Flames } from './vehicles/fire';
+import { Wrecks } from './vehicles/wreck';
 import { CARS, carLayout } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
@@ -60,7 +62,7 @@ import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, pedalPose, randomLook } from
 import { BODY } from './people/body';
 import { Animals } from './people/animals';
 import { Crowd, PERSON_MASS } from './people/crowd';
-import { Ragdolls } from './people/ragdoll';
+import { Ragdolls, type Ragdoll } from './people/ragdoll';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
@@ -421,7 +423,11 @@ async function main(): Promise<void> {
   // After dark, the headlamps light the road ahead.
   const headlights = new Headlights();
   traffic.headlights = headlights;
-  scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh);
+  // Crashes beyond the dents (ISSUES V16): windows, panels, tyres, fire; the flames and bits they throw.
+  const flames = new Flames();
+  const bits = new Bits();
+  const wrecks = new Wrecks(() => fleet.standalone, terrain, walls, flames, bits);
+  scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh, flames.group, bits.mesh, wrecks.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
@@ -463,7 +469,7 @@ async function main(): Promise<void> {
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
     ground, markings, fleet.group, traffic.group, figures.group, signals.group, fences.group, canals.getObjectByName('water-mask')!,
     buildingDetails, props.small, interiors.near, interiors.far,
-    signs.group, amenities.group, poles.poles, poles.cables, sites.group, ...(wires ? [wires] : []),
+    signs.group, amenities.group, poles.poles, poles.cables, sites.group, bits.mesh, wrecks.group, ...(wires ? [wires] : []),
     ...['busStops', 'landmarkGateSigns', 'barricades'].map((n) => scene.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o),
   ]);
   const drawSize = new THREE.Vector2();
@@ -728,6 +734,9 @@ async function main(): Promise<void> {
     traffic.reset();
     crowd.reset();
     ragdolls.clear();
+    wrecks.reset();
+    bits.reset();
+    flames.reset();
     animals.reset();
     boats.reset();
     view.cut();
@@ -782,6 +791,79 @@ async function main(): Promise<void> {
       walls.resolveCircle(pos, radius, z);
       posts.resolveCircle(pos, radius, z);
     },
+    bowl: (rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number) => ragBowl(rag, x, y, z, vx, vy),
+  };
+  // A body flying into people bowls them over (ISSUES P27): the crowd, and the player on foot.
+  const ragBowl = (rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number): number => {
+    let lost = crowd.bowl(rag, x, y, z, vx, vy);
+    if (!driver && !riding && !player.rag) {
+      const px = player.position.x, py = -player.position.z, pz = player.position.y, d = Math.hypot(px - x, py - y);
+      if (d < 0.65 && z > pz - 0.2 && z < pz + 1.9) {
+        const sp = Math.hypot(vx, vy), nx = d > 1e-3 ? (px - x) / d : vx / (sp || 1), ny = d > 1e-3 ? (py - y) / d : vy / (sp || 1);
+        const closing = (vx - player.mapVx) * nx + (vy - player.mapVy) * ny;
+        if (closing > 1.5) {
+          const dv = closing * 0.55;
+          if (dv > 2.2) player.knockDown(ragdolls, player.mapVx + nx * dv, player.mapVy + ny * dv, 0.5, 1.2, 1.8);
+          lost += dv / (sp || 1);
+        }
+      }
+    }
+    return lost;
+  };
+  // What a post going over comes down on: vehicles' roofs and bonnets, people (ISSUES V17 P27).
+  posts.under = {
+    top: (x, y, z) => Math.max(fleet.topAt(x, y, z), traffic.topAt(x, y, z)),
+    crush: (x, y, z, dv) => { if (!fleet.crush(x, y, z, dv)) traffic.crush(x, y, z, dv); },
+    people: (x, y, z, r, vx, vy, vz) => {
+      let any = crowd.crushed(x, y, z, r, vx, vy, vz);
+      if (!driver && !riding && !player.rag) {
+        const px = player.position.x, py = -player.position.z, pz = player.position.y;
+        if (Math.hypot(px - x, py - y) < r + 0.35 && z > pz && z < pz + 1.8) {
+          player.knockDown(ragdolls, vx, vy, vz, 1.8, 2);
+          view.shake(0.3);
+          any = true;
+        }
+      }
+      return any;
+    },
+  };
+  /** How far a car's blast reaches (m). */
+  const BLAST = 9;
+  /** A car going up at map point (x, y), height z (ISSUES V16): everything near it thrown, the view shaken. */
+  const blast = (x: number, y: number, z: number, v: Vehicle) => {
+    crowd.blast(x, y, z, BLAST, 1);
+    ragdolls.blast(x, y, z, BLAST, 1);
+    fleet.blast(x, y, z, BLAST, 1, v);
+    traffic.blast(x, y, z, BLAST, 1);
+    posts.blast(x, y, z, BLAST, 1);
+    animals.blast(x, y, z, BLAST, 1);
+    const px = player.position.x, py = -player.position.z, d = Math.hypot(px - x, py - y);
+    // The player on foot near it: off their feet.
+    if (!driver && !riding && !player.rag && d < BLAST && Math.abs(player.position.y - z) < 3) {
+      const f = 1 - d / BLAST, go = 12 * f;
+      player.knockDown(ragdolls, ((px - x) / (d || 1)) * go, ((py - y) / (d || 1)) * go, 2 + 4 * f, 5, 6);
+    }
+    view.shake(Math.max(0, Math.min(1, 1.2 * (1 - d / 60))));
+  };
+  wrecks.onExplode = (v) => {
+    const x = v.x, y = v.y, z = v.z;
+    // Still at the wheel: blown out of the door (knocked down, ISSUES V16).
+    if (driver?.vehicle === v) {
+      const out = Math.cos(v.heading), side = Math.sin(v.heading);
+      exit({ vx: driver.vx + out * 6, vy: driver.vy + side * 6 });
+    }
+    // Up it goes, as a box tumbling (it lands on its wheels, its side or its roof).
+    let d = loose.find((o) => o.vehicle === v);
+    if (!d) {
+      fleet.unshove(v);
+      d = new Driver(v, walls, fleet, terrain, others, hedges, posts);
+      d.loose = 'coast';
+      loose.push(d);
+    }
+    const r = () => Math.random() - 0.5;
+    d.blast(d.vx + r() * 2, d.vy + r() * 2, 5.5 + Math.random() * 2, new THREE.Vector3(r() * 4, r() * 1.5, r() * 4));
+    blast(x, y, z, v);
+    if (Math.hypot(x - player.position.x, y + player.position.z) < 80) hud.flash('轰！');
   };
   /** The vehicles near a body thrown about (ragdoll.ts): traffic, whatever is on the move, and the parked cars. */
   const ragNear = (x: number, y: number, z: number, out: Mover[]) => {
@@ -797,7 +879,7 @@ async function main(): Promise<void> {
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
-    pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear,
+    pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
     get driver() { return driver; },
     get riding() { return riding; },
   };
@@ -871,6 +953,7 @@ async function main(): Promise<void> {
           const parked = fleet.nearest(px, py, ENTER_REACH, pz);
           const moving = traffic.nearest(px, py, ENTER_REACH, pz);
           if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
+          else if (parked?.wreck?.blown) hud.flash('车烧没了，开不了');
           else if (parked?.overturned) hud.flash('车翻了，开不了');
           else if (parked) enter(parked);
         }
@@ -902,7 +985,7 @@ async function main(): Promise<void> {
         view.follow(dt, v.heading, driver.speed);
         view.update(dt, player.position);
         hud.setSpeed(driver.speed);
-        hud.setPrompt(driver.rolling ? '' : driver.overturned ? '车翻了：按 F 爬出来' : Math.abs(driver.speed) < 1 ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
+        hud.setPrompt(driver.rolling ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? '车翻了：按 F 爬出来' : Math.abs(driver.speed) < 1 ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
       }
     } else {
       player.update(dt, input, view.yaw);
@@ -921,7 +1004,7 @@ async function main(): Promise<void> {
       if (player.rag) hud.setPrompt('');
       else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
       else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
-      else hud.setPrompt(near ? (near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
+      else hud.setPrompt(near ? (near.wreck?.blown ? '车烧没了' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
     }
 
     if (boundary) {
@@ -1013,6 +1096,8 @@ async function main(): Promise<void> {
     boats.update(dt, mapX, mapY);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
+    // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).
+    wrecks.update(dt, mapX, mapY);
     prof?.lap('animals, boats, fleet');
     // Anyone sat in a parked car that's been taken or shoved gets out and runs.
     for (const v of fleet.evicted.splice(0)) {
@@ -1045,7 +1130,7 @@ async function main(): Promise<void> {
     // Smoke from engines knocked about (ISSUES V13), from the bonnet; water from burst hydrants.
     for (const v of fleet.standalone) {
       const health = v.health ?? 1;
-      if (health > 0.5 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120) continue;
+      if (health > 0.5 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120 || !Wrecks.smokes(v)) continue;
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), [, hl] = sizeOf(v);
       const d = v.driven;
       exhaust.smoke(v.x + fx * hl * 0.7, v.y + fy * hl * 0.7, v.z + 1.0, d?.vx ?? 0, d?.vy ?? 0, Math.min(1, (0.5 - health) * 2.5), dt);
@@ -1057,6 +1142,8 @@ async function main(): Promise<void> {
       if (Math.hypot(f.x - mapX, f.y - mapY) < 150) exhaust.water(f.x, f.y, f.z + 0.7, Math.min(1, f.t / 6), dt);
     }
     exhaust.update(dt, camera);
+    flames.update(dt, camera);
+    bits.update(dt);
     // The player's own headlamps on the road (traffic has put down everyone else's).
     if (driver?.vehicle.object && (driver.vehicle.lamps?.x ?? (NIGHT.value > 0.3 ? 1 : 0)) >= 0.75 && driver.vehicle.type !== VehicleType.Bike) {
       const v = driver.vehicle, o = v.object!;

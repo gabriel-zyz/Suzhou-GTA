@@ -340,6 +340,34 @@ export class Animals {
     this.sky.length = 0;
   }
 
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): cats within `radius` m are thrown
+   * clear, the nearer the harder, and every pigeon for a good way round takes off.
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number): void {
+    for (const c of this.cats) {
+      if (c.air !== undefined || Math.abs(c.z - z) > 3) continue;
+      const dx = c.x - x, dy = c.y - y, d = Math.hypot(dx, dy), f = 1 - d / radius;
+      if (f <= 0) continue;
+      const go = power * 10 * f;
+      c.vx = (dx / (d || 1)) * go;
+      c.vy = (dy / (d || 1)) * go;
+      c.vz = 2 + power * 4 * f;
+      c.air = 0.01;
+      c.roll = 0;
+    }
+    for (const f of this.flocks) {
+      if (f.flying || Math.hypot(f.x - x, f.y - y) > radius * 6) continue;
+      f.flying = 0.001;
+      f.birds.forEach((b, k) => {
+        const a = Math.atan2(b.x - x, b.y - y) + ((k % 5) - 2) * 0.25, sp = 4.5 + (k % 3);
+        b.vx = Math.sin(a) * sp;
+        b.vy = Math.cos(a) * sp;
+        b.vz = 2.5 + (k % 4) * 0.4;
+      });
+    }
+  }
+
   /** `movers`: the vehicles on the move (crowd.ts), which bowl over a cat too slow to get out of the way. */
   update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): void {
     this.time += dt;

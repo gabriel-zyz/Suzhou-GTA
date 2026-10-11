@@ -805,6 +805,70 @@ export class Crowd {
     p.speed = 0;
   }
 
+  /**
+   * A body flying limp at (vx, vy) map m/s, its hips at (x, y) and height z, into people standing
+   * (ISSUES P27): someone it touches takes a share of its momentum (much of a weight: about half
+   * the closing speed) and goes over if that's enough, or staggers. Returns the share of its speed
+   * the body lost to them.
+   */
+  bowl(_rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number): number {
+    const sp = Math.hypot(vx, vy);
+    let lost = 0;
+    for (const p of this.peds) {
+      if (p.rag || p.state === State.Down || z < p.z - 0.2 || z > p.z + 1.9) continue;
+      const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
+      if (d > RADIUS + 0.3) continue;
+      const nx = d > 1e-3 ? dx / d : vx / (sp || 1), ny = d > 1e-3 ? dy / d : vy / (sp || 1);
+      const closing = (vx - p.mvx) * nx + (vy - p.mvy) * ny;
+      if (closing < 1.5) continue;
+      const dv = closing * 0.55;
+      if (dv > KNOCK_DOWN) this.knockDown(p, p.mvx + nx * dv, p.mvy + ny * dv, 1.2, 1.8, dv);
+      else {
+        p.mvx += nx * dv;
+        p.mvy += ny * dv;
+      }
+      for (const o of this.peds) if (o !== p && !o.rag && Math.hypot(o.x - p.x, o.y - p.y) < 8) this.flee(o, x, y, 5);
+      lost += dv / (sp || 1);
+    }
+    return Math.min(0.8, lost);
+  }
+
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): everyone standing within `radius` m
+   * is thrown off their feet, away from it and up, the nearer the harder (`power` 1: a car's blast);
+   * those further off run.
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number): void {
+    for (const p of this.peds) {
+      if (p.rag || Math.abs(p.z - z) > 3) continue;
+      const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy), f = 1 - d / radius;
+      if (f <= 0) {
+        if (d < radius * 3) this.flee(p, x, y, 8);
+        continue;
+      }
+      const go = power * 12 * f, ux = dx / (d || 1), uy = dy / (d || 1);
+      this.knockDown(p, p.mvx + ux * go, p.mvy + uy * go, 1.2, 1.8, go);
+      (p.rag as Ragdoll | null)?.hit(0, 2 + power * 4 * f, 0, 5, 6, 1);
+    }
+  }
+
+  /**
+   * Something coming down through map point (x, y) at height z (a post going over, ISSUES V17 P27):
+   * anyone standing within r there whose body reaches that high is knocked over, going at
+   * (vx, vy, vz) map m/s. Whether anyone was.
+   */
+  crushed(x: number, y: number, z: number, r: number, vx: number, vy: number, vz: number): boolean {
+    let any = false;
+    for (const p of this.peds) {
+      if (p.rag || p.state === State.Down || z < p.z || z > p.z + 1.8 || Math.hypot(p.x - x, p.y - y) > r + RADIUS) continue;
+      this.knockDown(p, p.mvx + vx, p.mvy + vy, 1.8, 2, Math.hypot(vx, vy, vz));
+      (p.rag as Ragdoll | null)?.hit(0, vz, 0, 5, 6, 1);
+      for (const o of this.peds) if (o !== p && !o.rag && Math.hypot(o.x - p.x, o.y - p.y) < 10) this.flee(o, x, y, 5);
+      any = true;
+    }
+    return any;
+  }
+
   /** Someone at (x, y) shouldered by the player sprinting at (vx, vy): knocked over if hard enough. */
   shoulder(x: number, y: number, vx: number, vy: number, z: number): number {
     let hit = 0;

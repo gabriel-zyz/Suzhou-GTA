@@ -365,6 +365,48 @@ export function carTops(model: number): Float32Array {
   })());
 }
 
+/**
+ * Where a car's panels are, for crash damage (ISSUES V16), scaled as built (x across, y up, z
+ * forward): its half width, the sill and window line, the top of the side windows; the doors' shut
+ * lines from the back of the rear door to the front of the front one (one door a side: the first
+ * two the same); the bonnet from the foot of the windscreen (z, y) to the nose (z, y). No doors or
+ * bonnet: null (a three-wheeler, the sightseeing cart's open sides, a cab-over's flat front).
+ */
+export interface CarShape {
+  half: number;
+  sill: number;
+  belt: number;
+  top: number;
+  doors: [number, number, number] | null;
+  bonnet: [number, number, number, number] | null;
+  /** The middle of the windscreen and of the rear window (z, y; none: null). */
+  screen: [number, number];
+  back: [number, number] | null;
+}
+
+const shapes: (CarShape | null)[] = [];
+
+export function carShape(model: number): CarShape | null {
+  if (shapes[model] !== undefined) return shapes[model];
+  const S = CARS[model] ?? CARS[0];
+  if (S.trike) return (shapes[model] = null);
+  const k = scaleOf(S), dz = S.extra === 'truck' ? TRUCK_CAB_Z : 0;
+  const d = S.doors;
+  const doors: [number, number, number] | null = d.length >= 3 ? [d[d.length - 3], d[d.length - 2], d[d.length - 1]] : d.length === 2 ? [d[0], d[0], d[1]] : null;
+  const z0 = S.glass[3][0], z1 = S.len / 2 - 0.12;
+  const bonnet: [number, number, number, number] | null = z1 - z0 > 0.5 && S.extra !== 'truck' ? [(z0 + dz) * k, S.glass[3][1] * k, (z1 + dz) * k, roofAt(S, z1) * k] : null;
+  return (shapes[model] = {
+    half: (S.wid / 2) * k,
+    sill: Math.max(S.wr + 0.05, S.profile[0][1] + 0.08) * k,
+    belt: S.belt * k,
+    top: (Math.min(S.glass[1][1], S.glass[2][1]) - 0.02) * k,
+    doors: doors ? (doors.map((z) => (z + dz) * k) as [number, number, number]) : null,
+    bonnet,
+    screen: [((S.glass[2][0] + S.glass[3][0]) / 2 + dz) * k, ((S.glass[2][1] + S.glass[3][1]) / 2) * k],
+    back: S.rearGlass === false ? null : [((S.glass[0][0] + S.glass[1][0]) / 2 + dz) * k, ((S.glass[0][1] + S.glass[1][1]) / 2) * k],
+  });
+}
+
 /** The roof's height over z (the profile's top there). */
 function roofAt(S: CarDef, z: number): number {
   let y = S.belt;

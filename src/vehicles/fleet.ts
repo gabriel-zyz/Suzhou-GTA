@@ -3,9 +3,10 @@ import type { WorldData } from '../world/types';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
 import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE } from './models';
-import { CARS, carGeometry, carLayout, isGreen, parkedModel } from './cars';
+import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, parkedModel } from './cars';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
+import { harm, newWreck, type Wreck } from './wreck';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -100,6 +101,8 @@ export function damage(v: Vehicle, px: number, py: number, h: number, dv: number
   if (dv < 1.5) return;
   v.health = Math.max(0, (v.health ?? 1) - Math.max(0, dv - 2) ** 2 * 0.004);
   if (v.dents) addDent(v.dents, v, px, py, h, dv);
+  // Windows, panels, tyres, fire (ISSUES V16).
+  harm(v, px, py, h, dv);
 }
 
 /** Pushes in a dent (as damage) into `list` (or the one dent kept), for a body at (v.x, v.y) facing v.heading. */
@@ -230,6 +233,8 @@ export interface Vehicle {
   overturned?: boolean;
   /** Who sits in it (a driver from traffic whose car was knocked out of it): they get out once it stops. */
   occupant?: Look;
+  /** Broken windows, panels loose or gone, burst tyres, fire (wreck.ts, ISSUES V16): a standalone vehicle's. */
+  wreck?: Wreck;
   /** Out of traffic or taken from it: done with, it goes once far enough away (Fleet.prune). */
   transient?: boolean;
 }
@@ -586,13 +591,14 @@ export class Fleet {
     const car = v.type === VehicleType.Car;
     v.lamps ??= new THREE.Vector4(0, 0, 0, plateLamp(v));
     if (car) v.dents ??= Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0));
-    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents });
+    v.wreck ??= newWreck(v);
+    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents, wreck: v.wreck });
     const bike = v.type === VehicleType.Bike;
     // The body; the wheels turn and steer as parts of their own, set by sync. A car has its cabin
     // and glass to see it through.
     const object = new THREE.Mesh(bike ? riddenBikeGeometry(false) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
     if (car && carGeometry(v.model).glass.getAttribute('position').count) {
-      const glass = new THREE.Mesh(carGeometry(v.model).glass, vehicleGlassMaterial({ dents: v.dents }));
+      const glass = new THREE.Mesh(carGeometry(v.model).glass, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck }));
       glass.renderOrder = 1;
       object.add(glass);
     }
@@ -680,8 +686,34 @@ export class Fleet {
       this.unbody.copy(body).invert();
       const spots = wheelSpots(v.type, v.model);
       v.wheels.forEach((w, i) => w.matrix.multiplyMatrices(this.unbody, wheelMatrix(this.wheel, v.sway!, spots[i])));
+      const flat = v.wreck?.tyres ?? 0;
+      if (flat) this.flatten(v, flat, spots);
     }
   }
+
+  /**
+   * Burst tyres (ISSUES V16): each squashed down onto its rim, and the body sitting down on that
+   * corner (to that side, nose or tail down) by what it lost.
+   */
+  private flatten(v: Vehicle, flat: number, spots: { x: number; y: number; z: number; r: number }[]): void {
+    const object = v.object!, wheels = v.wheels!;
+    let roll = 0, pitch = 0, drop = 0;
+    for (let i = 0; i < wheels.length && i < 4; i++) {
+      if (!(flat & (1 << i))) continue;
+      const s = spots[i], m = wheels[i].matrix;
+      // Squashed upright about where it meets the road: its top comes down a third.
+      const cx = m.elements[12], cy = m.elements[13] - s.r, cz = m.elements[14];
+      this.wheel.makeTranslation(cx, cy, cz).multiply(this.flatScale).multiply(this.body.makeTranslation(-cx, -cy, -cz));
+      m.premultiply(this.wheel);
+      roll += Math.sign(s.x) * s.r * 0.09;
+      pitch += Math.sign(s.z) * s.r * 0.05;
+      drop += s.r * 0.06;
+    }
+    object.rotateZ(-roll);
+    object.rotateX(pitch);
+    object.position.y -= drop;
+  }
+  private readonly flatScale = new THREE.Matrix4().makeScale(1, 0.68, 1);
 
   /** Calls fn for every parked or standalone vehicle near a map point. */
   near(x: number, y: number, r: number, fn: (v: Vehicle) => void): void {
@@ -827,6 +859,96 @@ export class Fleet {
     v.driven = undefined;
     const sp = Math.hypot(vx, vy);
     this.fling(v, vx * 0.9, vy * 0.9, sp > 6 ? 0.8 : 0.2, 0.6 + sp * 0.25);
+  }
+
+  /** Stops a vehicle sliding (something else moves it now: a Driver, blown into the air). */
+  unshove(v: Vehicle): void {
+    this.shoved.delete(v);
+    if (this.waiting.delete(v)) this.evicted.push(v);
+  }
+
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): everything within `radius` m is
+   * shoved away from it, the harder the nearer (`power` 1: a car's own blast); e-bikes and bikes
+   * fly. Close by, the heat sets the worst knocked-about ones alight too. `except`: the one going up.
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number, except?: Vehicle): void {
+    this.forEachNear(x, y, radius + 3, (v) => {
+      if (v === except || Math.abs(v.z - z) > LEVEL_GAP || v.knocked?.sunk) return;
+      const d = this.distanceToBody(v, x, y), f = 1 - d / radius;
+      if (f <= 0) return;
+      const dx = v.x - x, dy = v.y - y, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+      if (isCycle(v.type)) {
+        if (v.driven) return;
+        const go = Math.min(16, power * 14 * f);
+        this.fling(v, ux * go, uy * go, 2 + power * 6 * f, 4 + go * 0.6);
+        return;
+      }
+      const m = MASS[v.type], dv = (power * 10 * f) / Math.sqrt(m);
+      // Where it is struck: the side of its body nearest the blast.
+      const [hw, hl] = sizeOf(v);
+      contact(x, y, 0.01, v.x, v.y, v.heading, hw, hl, tmp);
+      const px = tmp[0] || v.x, py = tmp[1] || v.y;
+      if (v.driven) v.driven.kick(ux * dv * m, uy * dv * m, px, py, 0.7);
+      else {
+        const s = this.shoveOf(v);
+        s.vx += ux * dv;
+        s.vy += uy * dv;
+        s.spin += spinFrom(px - v.x, py - v.y, ux * dv * m, uy * dv * m, m, hw, hl);
+        damage(v, px, py, 0.7, dv);
+      }
+      // The heat close by.
+      if (d < 4) v.health = Math.max(0, (v.health ?? 1) - 0.5 * (1 - d / 4) * power);
+    });
+  }
+
+  /**
+   * The top of a vehicle's body over map point (x, y) on the level of z (-Infinity: none), for what
+   * falls on it (world/posts.ts): the bonnet, roof or boot of a car, as built; and `crush` it there,
+   * coming down at dv m/s (dented, its windscreen cracked, ISSUES V17).
+   */
+  topAt(x: number, y: number, z: number): number {
+    let top = -Infinity;
+    this.forEachNear(x, y, 4, (v) => {
+      if (Math.abs(v.z - z) > LEVEL_GAP || v.knocked?.sunk) return;
+      const t = this.topOf(v, x, y);
+      if (t > top) top = t;
+    });
+    return top;
+  }
+
+  private topOf(v: Vehicle, x: number, y: number): number {
+    const [hw, hl] = sizeOf(v);
+    const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), dx = x - v.x, dy = y - v.y;
+    const lf = dx * fx + dy * fy, lr = dx * -fy + dy * fx;
+    if (Math.abs(lf) > hl || Math.abs(lr) > hw) return -Infinity;
+    if (v.knocked) return v.z + 0.5;
+    if (v.overturned) return v.z + 1.1;
+    if (v.type === VehicleType.Car) {
+      const tops = carTops(v.model), k = Math.min(TOP_SAMPLES - 1, Math.max(0, Math.floor(((lf + hl) / (2 * hl)) * TOP_SAMPLES)));
+      return v.z + tops[k];
+    }
+    return v.z + (v.type === VehicleType.Bus ? 3.1 : 1.1);
+  }
+
+  crush(x: number, y: number, z: number, dv: number): boolean {
+    let hit: Vehicle | null = null, top = -Infinity;
+    this.forEachNear(x, y, 4, (v) => {
+      if (Math.abs(v.z - z) > LEVEL_GAP || v.knocked?.sunk) return;
+      const t = this.topOf(v, x, y);
+      if (t > top) { top = t; hit = v; }
+    });
+    const v = hit as Vehicle | null;
+    if (!v) return false;
+    if (isCycle(v.type)) {
+      if (!v.driven && !v.knocked) this.fling(v, 0, 0, 0.3, 2);
+      return true;
+    }
+    // Out of its batch, to show the dent; down on its springs.
+    this.take(v);
+    damage(v, x, y, top - v.z, dv);
+    if (v.sway) v.sway.liftV -= Math.min(dv, 8) * 0.12;
+    return true;
   }
 
   /** Every vehicle sliding after a knock, as a body that can hit people (crowd.ts, ragdoll.ts). */

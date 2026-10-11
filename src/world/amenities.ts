@@ -1015,7 +1015,9 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     m.customProgramCacheKey = () => `${key()}|hidden`;
     return m;
   };
-  // The materials: one set for the town (hiding what is knocked down), one for the pieces knocked down.
+  // The materials: one set for the town (hiding what is knocked down), one for the pieces knocked
+  // down, both on the same textures (a second paint atlas was some 15 MB, ISSUES F12).
+  const paintMap = paintAtlas(anisotropy), goldMap = piercedGold(anisotropy);
   const materials = () => {
     const glowMat = new THREE.MeshLambertMaterial({ color: '#f4efe2', emissive: new THREE.Color('#ffe2a8'), emissiveIntensity: 0.1 });
     onNight((night) => { glowMat.emissiveIntensity = 0.1 + 0.9 * night; });
@@ -1024,8 +1026,8 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     // Lit up properly after dark (ISSUES B55).
     onNight((night) => { litMat.emissiveIntensity = 0.35 + 0.55 * night; });
     return {
-      paint: new THREE.MeshLambertMaterial({ vertexColors: true, map: paintAtlas(anisotropy), side: THREE.DoubleSide }),
-      gold: new THREE.MeshLambertMaterial({ map: piercedGold(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }),
+      paint: new THREE.MeshLambertMaterial({ vertexColors: true, map: paintMap, side: THREE.DoubleSide }),
+      gold: new THREE.MeshLambertMaterial({ map: goldMap, alphaTest: 0.5, side: THREE.DoubleSide }),
       glow: glowMat,
       lit: litMat,
       kit: new THREE.MeshLambertMaterial({ map: kitFaces?.texture, side: THREE.DoubleSide }),

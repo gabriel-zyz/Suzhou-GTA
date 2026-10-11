@@ -77,6 +77,12 @@ export interface RagdollWorld {
   solid(pos: { x: number; y: number }, radius: number, z: number): void;
   /** Vehicles near a map point, moving or not: what bodies hit and land on. */
   bodies: Mover[];
+  /**
+   * People in the way of a body flying at (vx, vy) map m/s, its hips at map (x, y) and height z
+   * (ISSUES P27): knocked over (or staggered) with what they take of its momentum; returns the
+   * share of its speed it lost to them (0: nobody there).
+   */
+  bowl?(rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number): number;
 }
 
 const v3 = new THREE.Vector3(), w3 = new THREE.Vector3(), u3 = new THREE.Vector3();
@@ -238,6 +244,12 @@ export class Ragdoll {
   get x(): number { return this.p[PELVIS * 3]; }
   get y(): number { return -this.p[PELVIS * 3 + 2]; }
   get z(): number { return this.p[PELVIS * 3 + 1]; }
+
+  /** How fast the hips are going, into out: scene x, y (up), z. */
+  velocity(out: THREE.Vector3): THREE.Vector3 {
+    const i = PELVIS * 3;
+    return out.set(this.p[i] - this.prev[i], this.p[i + 1] - this.prev[i + 1], this.p[i + 2] - this.prev[i + 2]).divideScalar(this.lastDt);
+  }
 
   /** How fast the hips are going (m/s). */
   speed(): number {
@@ -568,6 +580,7 @@ export class Ragdolls {
   private readonly m = new THREE.Matrix4();
   private readonly bodies: Mover[] = [];
   private readonly world: RagdollWorld = { ground: () => 0, solid: () => {}, bodies: this.bodies };
+  private readonly vel = new THREE.Vector3();
 
   constructor(private readonly max = 24) {}
 
@@ -615,10 +628,33 @@ export class Ragdolls {
       this.bodies.length = 0;
       if (r.phase === 'fly') near(r.x, r.y, r.z, this.bodies);
       r.update(dt, this.world);
+      // Flying into someone standing: they go over too, and take some of its speed (ISSUES P27).
+      if (r.phase === 'fly' && world.bowl) {
+        const u = r.velocity(this.vel);
+        if (u.x * u.x + u.z * u.z > 9) {
+          const lost = world.bowl(r, r.x, r.y, r.z, u.x, -u.z);
+          if (lost > 0) r.hit(-u.x * lost, 0, -u.z * lost, 5, 6, 1);
+        }
+      }
       if (r.phase === 'done' && !e.own) {
         this.list.splice(i, 1);
         e.onUp?.(r);
       }
+    }
+  }
+
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): bodies already down within `radius`
+   * m are thrown again, away from it and up, the nearer the harder (`power` 1: a car's blast).
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number): void {
+    for (const e of this.list) {
+      const r = e.rag;
+      if (r.phase === 'done' || Math.abs(r.z - z) > 3) continue;
+      const dx = r.x - x, dy = r.y - y, d = Math.hypot(dx, dy), f = 1 - d / radius;
+      if (f <= 0) continue;
+      const go = power * 12 * f, ux = dx / (d || 1), uy = dy / (d || 1);
+      r.hit(ux * go, 2 + power * 5 * f, -uy * go, 5, 6, 1);
     }
   }
 

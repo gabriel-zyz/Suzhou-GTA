@@ -69,10 +69,24 @@ interface Falling {
   slot: number;
   /** Where it lies, as obstacles the traffic steers round. */
   blocks: number[] | null;
+  /** Held up by a vehicle's roof or bonnet under it. */
+  leaning: boolean;
 }
 
 /** What breaking a post gives: a callback for leaves off a tree, sparks, a burst hydrant (main.ts). */
 export type BreakListener = (kind: 'tree' | 'lamp' | 'hydrant' | 'fixture', x: number, y: number, z: number, vx: number, vy: number) => void;
+
+/**
+ * What a post going over can come down on (main.ts sets it, ISSUES V17): the top of any vehicle's
+ * body over a map point on the level of z (-Infinity: none), crushing it there coming down at dv
+ * m/s; and the people at a point it passes through (height z, within r), knocked over going at
+ * (vx, vy, vz) map m/s: whether anyone was.
+ */
+export interface Underneath {
+  top(x: number, y: number, z: number): number;
+  crush(x: number, y: number, z: number, dv: number): void;
+  people(x: number, y: number, z: number, r: number, vx: number, vy: number, vz: number): boolean;
+}
 
 /** Traffic as the posts see it: what lies across a road is in its way. */
 export interface Obstructed {
@@ -114,6 +128,8 @@ export class StreetPosts {
   onBreak: BreakListener | null = null;
   /** The traffic, steering round what lies across its roads (main.ts sets it). */
   traffic: Obstructed | null = null;
+  /** The vehicles and people a post can come down on (main.ts sets it). */
+  under: Underneath | null = null;
 
   /**
    * `keep`: trees and lamps are left where they stand by props (in a canal, on a bridge: not);
@@ -331,7 +347,7 @@ export class StreetPosts {
       rate: Math.min(4, (sp * 0.9) / Math.max(1, h * 0.5)),
       q: new THREE.Quaternion(),
       w: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(3 + sp * 0.6),
-      rest: 0, inst: null, m0: new THREE.Matrix4(), piece: null, slot: -1, blocks: null,
+      rest: 0, inst: null, m0: new THREE.Matrix4(), piece: null, slot: -1, blocks: null, leaning: false,
     };
     if (kind === Kind.Fixture) {
       const b = this.fixtures.get(it)!;
@@ -440,7 +456,8 @@ export class StreetPosts {
           f.rate = f.rate > 0.6 ? -f.rate * 0.2 : 0;
         }
         f.z = ground;
-        moving ||= Math.abs(f.rate) > 0.02 || f.angle < most - 0.01;
+        if (this.under && h > 1.4) this.comeDown(f, h);
+        moving ||= Math.abs(f.rate) > 0.02 || f.angle < most - 0.01 || f.leaning;
       } else {
         // Thrown: flies, bounces, tumbles, ends lying on its side.
         f.vz -= GRAVITY * dt;
@@ -467,6 +484,62 @@ export class StreetPosts {
         for (let s = 0.5; s < h * 0.95; s += 1.2) f.blocks.push(f.x + f.dx * s, f.y + f.dy * s, 0.4);
         this.traffic.addObstacles(f.blocks);
       }
+    }
+  }
+
+  /**
+   * A tall post going over (ISSUES V17): on a vehicle under it, it comes down on the roof or bonnet
+   * and rests there at the angle it meets it (denting it, the harder the faster it fell), and goes
+   * on over once the vehicle moves out from under it; anyone it falls through is knocked over.
+   */
+  private comeDown(f: Falling, h: number): void {
+    const under = this.under!;
+    const sinA = Math.sin(f.angle), cosA = Math.cos(f.angle);
+    // Where along it a vehicle holds it up, and how far over that lets it go.
+    let most = Math.PI / 2, at = 0;
+    for (let k = 0; k < 6; k++) {
+      const s = h * (0.35 + k * 0.13);
+      const x = f.x + f.dx * s * sinA, y = f.y + f.dy * s * sinA;
+      const t = under.top(x, y, f.z);
+      if (t < f.z + 0.3 || t > f.z + s - 0.05) continue;
+      const a = Math.acos(Math.min(1, (t + 0.05 - f.z) / s));
+      if (a < most) { most = a; at = s; }
+    }
+    if (f.angle >= most) {
+      if (f.rate > 0.4) {
+        // Down on it: the faster at that point, the harder.
+        under.crush(f.x + f.dx * at * Math.sin(most), f.y + f.dy * at * Math.sin(most), f.z, Math.min(14, f.rate * at * 1.2));
+        f.rate = f.rate > 1.5 ? -f.rate * 0.12 : 0;
+      } else f.rate = Math.min(f.rate, 0);
+      f.angle = most;
+      f.leaning = true;
+    } else f.leaning = false;
+    // Through anyone in the way as it comes over.
+    if (f.rate > 1 && f.angle < Math.PI / 2 - 0.1) {
+      for (let k = 0; k < 4; k++) {
+        const s = h * (0.3 + k * 0.2), x = f.x + f.dx * s * sinA, y = f.y + f.dy * s * sinA, z = f.z + s * cosA;
+        const tip = f.rate * s;
+        if (under.people(x, y, z, 0.35, f.dx * tip * cosA * 0.7, f.dy * tip * cosA * 0.7, -tip * sinA * 0.5)) f.rate *= 0.85;
+      }
+    }
+  }
+
+  /**
+   * A car going up at map point (x, y), height z (ISSUES V16): what can be knocked down within
+   * `radius` m goes over, away from it, the nearer the more surely (`power` 1: a car's blast).
+   */
+  blast(x: number, y: number, z: number, radius: number, power: number): void {
+    const hit: number[] = [];
+    this.forEachNear(x, y, radius, (c) => {
+      const it = this.item[c];
+      if (hit.includes(it) || this.strength[it] >= SOLID || this.down[it] || Math.abs(this.z[it] - z) > LEVEL_GAP) return;
+      hit.push(it);
+    });
+    for (const it of hit) {
+      const dx = this.x[it] - x, dy = this.y[it] - y, d = Math.hypot(dx, dy), f = 1 - d / radius;
+      if (f <= 0 || power * 9 * f < this.strength[it]) continue;
+      const go = Math.min(12, power * 10 * f), ux = dx / (d || 1), uy = dy / (d || 1);
+      this.fell(it, ux * go, uy * go);
     }
   }
 

@@ -3,10 +3,11 @@ import type { Input } from '../player/input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
 import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
-import { BIKE, VehicleType, isCycle } from './models';
+import { BIKE, VehicleType, isCycle, wheelSpots } from './models';
 import { swayStep } from './suspension';
 import { CARS, carLayout, carTops } from './cars';
 import { Tumble } from './tumble';
+import { burst, shatter } from './wreck';
 import { NIGHT } from '../world/night';
 
 interface Handling {
@@ -329,6 +330,15 @@ export class Driver implements Driven {
     const health = v.health ?? 1;
     const engine = health > 0.35 ? 1 : 0.35 + health * 1.85;
     const grounded = !this.air;
+    // Burst tyres (ISSUES V16): on the rims it grips and corners worse, drags, tops out lower, and
+    // pulls to the side they're on.
+    const tyres = v.wreck?.tyres ?? 0;
+    let flats = 0, pull = 0;
+    if (tyres) {
+      const spots = wheelSpots(v.type, v.model);
+      for (let i = 0; i < spots.length && i < 4; i++) if (tyres & (1 << i)) { flats++; pull += Math.sign(spots[i].x); }
+    }
+    const worn = 1 - 0.16 * flats;
 
     // Longitudinal: throttle, brake-then-reverse, rolling resistance and drag; the pedals go down
     // and come up over a moment rather than at once. Off the ground the wheels push on nothing.
@@ -336,7 +346,7 @@ export class Driver implements Driven {
     this.back += ((c.reverse ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
     if (grounded) {
       if (this.gas > 0.01) {
-        this.speed += (this.speed < 0 ? h.brake : h.accel * engine * (1 - Math.max(this.speed, 0) / (h.maxSpeed * (0.6 + 0.4 * engine)))) * this.gas * dt;
+        this.speed += (this.speed < 0 ? h.brake : h.accel * engine * (1 - Math.max(this.speed, 0) / (h.maxSpeed * (0.6 + 0.4 * engine) * worn))) * this.gas * dt;
       }
       if (this.back > 0.01) {
         this.speed -= (this.speed > 0.5 ? h.brake : h.accel * 0.6) * this.back * dt;
@@ -349,6 +359,8 @@ export class Driver implements Driven {
         this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), drag);
       }
       if (c.handbrake) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), 9 * dt);
+      // Rims grinding on the road.
+      if (flats) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), flats * 0.9 * dt);
       // Up a slope gravity holds it back, down one it runs on (a bridge's hump, a ramp).
       this.speed -= GRAVITY * Math.sin(this.slope) * dt;
     }
@@ -360,8 +372,9 @@ export class Driver implements Driven {
     let yawRate = grounded ? (this.speed / h.wheelbase) * Math.tan(this.steer) : 0;
     const sliding = c.handbrake && Math.abs(this.speed) > 3;
     if (sliding) yawRate *= 1.6;
-    const most = ((sliding ? 1.6 : 1.25) * h.corner) / Math.max(Math.abs(this.speed), 1);
+    const most = ((sliding ? 1.6 : 1.25) * h.corner * worn) / Math.max(Math.abs(this.speed), 1);
     yawRate = THREE.MathUtils.clamp(yawRate, -most, most);
+    if (pull && grounded) yawRate += pull * 0.008 * this.speed;
     this.yawRate = yawRate;
     // The body turns but keeps going the way it was: turned under it, the motion is part forward,
     // part sideways, and the tyres' grip takes the sideways part out (the handbrake much less: a
@@ -373,8 +386,8 @@ export class Driver implements Driven {
     this.spin *= Math.exp(-dt * (grounded ? 2.5 : 0.3));
     if (Math.abs(this.spin) < 0.01) this.spin = 0;
     if (grounded) {
-      const grip = (h.grip ?? 10) * (sliding ? 0.18 : 1);
-      const take = this.slip * (1 - Math.exp(-grip * dt)), most = h.corner * 1.2 * dt;
+      const grip = (h.grip ?? 10) * (sliding ? 0.18 : 1) * worn;
+      const take = this.slip * (1 - Math.exp(-grip * dt)), most = h.corner * 1.2 * worn * dt;
       this.slip -= THREE.MathUtils.clamp(take, -most, most);
       // Sideways the tyres also scrub speed.
       this.slip -= Math.sign(this.slip) * Math.min(Math.abs(this.slip), 1.5 * dt);
@@ -481,8 +494,10 @@ export class Driver implements Driven {
         this.y = ground;
         this.climb = Math.sin(slope) * this.speed;
         if (v.sway) v.sway.liftV -= Math.min(hit, 8) * 0.35;
-        // A hard landing jars the body like a knock.
+        // A hard landing jars the body like a knock, and bursts the front tyres.
         if (hit > 7) damage(v, v.x, v.y, 0.2, hit - 5);
+        if (hit > 9 && v.type === VehicleType.Car) burst(v, 0);
+        if (hit > 11 && v.type === VehicleType.Car) burst(v, 1);
       }
     } else {
       // Over a crest the road turns down under the wheels; turning down quicker than gravity can
@@ -552,7 +567,11 @@ export class Driver implements Driven {
         const x = v.x + fx * along + fy * side * (h.hw + 0.25), y = v.y + fy * along - fx * side * (h.hw + 0.25);
         kerb = Math.max(kerb, this.terrain.heightAt(x, y, v.z) - v.z);
       }
-      if (kerb > TRIP_KERB && kerb < STEP + 0.1) this.tip = this.slip * TRIP_ROLL;
+      if (kerb > TRIP_KERB && kerb < STEP + 0.1) {
+        this.tip = this.slip * TRIP_ROLL;
+        // Into the kerb sideways, hard: the tyres on that side burst (right of it: the odd ones).
+        if (Math.abs(this.slip) > 7) for (const i of side > 0 ? [1, 3] : [0, 2]) burst(v, i);
+      }
     }
     if (this.tip) this.rollOver(this.tip);
     this.tip = 0;
@@ -582,6 +601,35 @@ export class Driver implements Driven {
     this.air = false;
   }
 
+  /**
+   * Thrown by an explosion (its own, or one next to it, ISSUES V16): going (vx, vy, vz) map m/s and
+   * turning at `w` (scene axis × rad/s), it tumbles as a box and lands as it lands. A bus or a
+   * scooter only takes the shove.
+   */
+  blast(vx: number, vy: number, vz: number, w: THREE.Vector3): void {
+    const v = this.vehicle, h = this.handling;
+    if (v.type !== VehicleType.Car || h.mass > 1.5) {
+      this.kick((vx - this.vx) * h.mass, (vy - this.vy) * h.mass, v.x, v.y, 0.5);
+      return;
+    }
+    if (this.tumble) {
+      this.tumble.v.x += vx;
+      this.tumble.v.y += vz;
+      this.tumble.v.z -= vy;
+      this.tumble.w.add(w);
+      return;
+    }
+    const tops = carTops(v.model);
+    let height = 0;
+    for (const t of tops) height = Math.max(height, t);
+    const t = (this.tumble = new Tumble(h.hw, h.hl, height || 1.5, h.mass));
+    t.start(v.x, v.y, v.z, v.heading, vx, vy, vz, w);
+    // Lying on its side or roof already: from as it lies.
+    if (v.overturned && v.object) t.fromObject(v.object);
+    v.overturned = false;
+    this.air = false;
+  }
+
   /** Rolling over: the box tumbles on, and comes to rest the right way up (it drives on) or not (it's done for). */
   private rollOn(dt: number): void {
     const v = this.vehicle, h = this.handling, t = this.tumble!;
@@ -592,8 +640,11 @@ export class Driver implements Driven {
     v.z = this.terrain.heightAt(v.x, v.y, t.base);
     v.heading = t.heading();
     if (v.object) t.place(v.object);
-    // Coming down on its roof or side crumples it.
-    if (t.hardest > hard && t.hardest > 4) damage(v, v.x, v.y, 1.2, t.hardest);
+    // Coming down on its roof or side crumples it, and breaks windows.
+    if (t.hardest > hard && t.hardest > 4) {
+      damage(v, v.x, v.y, 1.2, t.hardest);
+      if (t.hardest > 5) shatter(v, 1);
+    }
     this.knock = Math.max(this.knock, t.hardest - hard);
     this.speed = Math.hypot(t.v.x, t.v.z);
     this.slip = this.spin = 0;
