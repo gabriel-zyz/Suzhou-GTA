@@ -29,9 +29,10 @@ export const CABIN = '#2b2c2f';
  * and the buses'), 5 a tail lamp (dim with the lights, bright braking), 6 an indicator (left or
  * right by which side of the car it's on), 7 a reversing lamp, 8 a daytime running lamp, 9 the
  * inside of a car, 10 a sign that glows (a taxi's roof light), 11 a number plate (lettered from
- * plates.ts's atlas, see plateFace) or a word painted on.
+ * plates.ts's atlas, see plateFace) or a word painted on, 12 the tailpipe (trim, gone on a car with
+ * green plates: a new-energy car has none).
  */
-export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11 } as const;
+export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11, pipe: 12 } as const;
 
 export function kindOf(color: string): number {
   if (color === BODY) return KIND.paint;

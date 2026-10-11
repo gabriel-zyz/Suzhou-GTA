@@ -50,7 +50,7 @@ import { NIGHT, setNight } from './world/night';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
-import { BIKE, VehicleType, isCycle } from './vehicles/models';
+import { BIKE, VehicleType, isCycle, lieLift } from './vehicles/models';
 import { Traffic, WAITING } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
 import { Bits, Flames } from './vehicles/fire';
@@ -59,7 +59,7 @@ import { CARS, carLayout, carShape } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph } from './world/roadGraph';
 import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, type Footing, type Look, type Pose } from './people/figures';
-import { DOOR_OPEN, carIn, carOut, cycleOff, cycleOn, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
+import { DOOR_OPEN, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
 import { copyMocap, newMocapPose } from './people/mocap';
 import { BODY } from './people/body';
 import { Animals } from './people/animals';
@@ -77,6 +77,8 @@ const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江�
 const LANDMARK_RADIUS = 80;
 /** How close (m) to a vehicle's body the player must be to get in. */
 const ENTER_REACH = 1.6;
+/** How near the middle of a bike or scooter lying in the road (it lies a metre to one side of it) F picks it up from (m). */
+const FALLEN_REACH = 2.4;
 /** How close to a bus the player must be to board it or take it. */
 const BUS_REACH = 2.6;
 /** Landing harder than this (m/s, off something high) the player's legs give (ISSUES P25). */
@@ -96,6 +98,8 @@ const JACK_STILL = 0.8;
 const RUN_OFF = 6;
 /** Walking up to a vehicle to get in (ISSUES P29): how fast (m/s), and how long before setting off on the move from wherever they've got to (s). */
 const APPROACH_PACE = 1.6, APPROACH_TIME = 4;
+/** Getting no nearer the spot to get on from than this (m) for this long (s): start the move from there. */
+const STALL_NEAR = 0.4, STALL_TIME = 0.12;
 /** A car door with less room to open than this (rad: a wall, a car alongside) can't be got in or out of. */
 const DOOR_ROOM = 0.75;
 /** What the fare box says as you get on. */
@@ -637,7 +641,11 @@ async function main(): Promise<void> {
       d.release();
       // Let go of at speed it runs on and falls over; at a stop it stands where it was left.
       if (fast) fleet.topple(v, d.vx, d.vy);
-      else fleet.sync(v);
+      else {
+        // Left standing (no room to get off properly): on its kickstand.
+        if (v.type === VehicleType.Bike) v.stand = 0;
+        fleet.sync(v);
+      }
     } else {
       d.loose = fast ? 'coast' : 'brake';
       loose.push(d);
@@ -703,6 +711,11 @@ async function main(): Promise<void> {
     /** Getting in: the walk up to where the move starts (map points, the last that place), and for how long. */
     path: { x: number; y: number }[];
     walk: number;
+    /** How long the walk up may take before giving up (s): longer the further round it goes. */
+    limit: number;
+    /** On the last leg: the nearest it has come, and for how long it has come no nearer (held off by the vehicle itself). */
+    closest: number;
+    stall: number;
     move: Move | null;
     t: number;
     /** How far its door can open (rad). */
@@ -712,6 +725,10 @@ async function main(): Promise<void> {
     victimDown: boolean;
     /** The vehicle's lean as it stood (a bike leant onto a stopped rider's foot). */
     tip: number;
+    /** A fallen bike or scooter, picked up first: how it lies (its roll, rad; 0 standing). */
+    lie: number;
+    /** A shared bike's kickstand as the move found it (0 down .. 1 up), swung as the move says (ISSUES V20). */
+    stand: number;
     /** Getting out: the Driver it was driven by, let go at the end. */
     driver: Driver | null;
   }
@@ -780,8 +797,14 @@ async function main(): Promise<void> {
     const rolling = loose.find((d) => d.vehicle === v);
     if (rolling && Math.hypot(rolling.vx, rolling.vy) > 0.4) return false;
     const px = player.position.x, py = -player.position.z;
+    // Lying on its side: picked up first, from where its saddle and bars point (ISSUES P32).
+    const lie = kind === 'bike' || kind === 'ebike' ? fleet.lying(v) : 0;
     let side = 1, room = DOOR_OPEN;
-    if (kind === 'car') {
+    if (lie && (kind === 'bike' || kind === 'ebike')) {
+      const at = liftSpot(kind, lie), p = toMap(v, at.x, at.z);
+      if (!clear(p.x, p.y, v.z, 0.25, v)) return false;
+      side = Math.sign(at.x);
+    } else if (kind === 'car') {
       // The door on the player's side, unless it's blocked; pulling a driver out, theirs.
       const sides = victim ? [1] : toLocal(v, px, py).x >= 0 ? [1, -1] : [-1, 1];
       const free = sides.find((sd) => {
@@ -794,30 +817,35 @@ async function main(): Promise<void> {
       const at = startSpot(kind, v.model, 1, kind === 'trike' ? carLayout(v.model).seat : undefined), p = toMap(v, at.x, at.z);
       if (!clear(p.x, p.y, v.z, 0.25, v)) return false;
     }
-    // Round the front or the back to the door, if the way there goes through the vehicle.
-    const at = startSpot(kind, v.model, side, kind === 'trike' ? carLayout(v.model).seat : undefined);
+    // Round the front or the back to the door, if the way there goes through the vehicle (lying
+    // down, the way it lies: from just short of where it's lifted from to its tyres).
+    const at = lie && (kind === 'bike' || kind === 'ebike') ? liftSpot(kind, lie) : startSpot(kind, v.model, side, kind === 'trike' ? carLayout(v.model).seat : undefined);
     const [hw, hl] = sizeOf(v);
+    const lo = !lie ? -hw - 0.25 : side > 0 ? -0.35 : at.x + 0.15, hi = !lie ? hw + 0.25 : side > 0 ? at.x - 0.15 : 0.35;
     const here = toLocal(v, px, py), path: { x: number; y: number }[] = [];
     const crosses = (ax: number, az: number, bx: number, bz: number) => {
       for (let k = 1; k < 10; k++) {
         const x = ax + ((bx - ax) * k) / 10, z = az + ((bz - az) * k) / 10;
-        if (Math.abs(x) < hw + 0.25 && Math.abs(z) < hl + 0.25) return true;
+        if (x > lo && x < hi && Math.abs(z) < hl + 0.25) return true;
       }
       return false;
     };
     if (crosses(here.x, here.z, at.x, at.z)) {
-      const cz = here.z >= 0 ? hl + 0.55 : -hl - 0.55, cx = side * (hw + 0.55);
-      if (Math.sign(here.x) !== side && crosses(here.x, here.z, cx, cz)) path.push(toMap(v, -cx, cz));
-      path.push(toMap(v, cx, cz));
+      const cz = here.z >= 0 ? hl + 0.55 : -hl - 0.55, near = side > 0 ? hi + 0.3 : lo - 0.3, far = side > 0 ? lo - 0.3 : hi + 0.3;
+      if (Math.sign(here.x) !== side && crosses(here.x, here.z, near, cz)) path.push(toMap(v, far, cz));
+      path.push(toMap(v, near, cz));
     }
     path.push(toMap(v, at.x, at.z));
-    const object = fleet.take(v);
+    let way = 0;
+    path.forEach((q, i) => { way += i ? Math.hypot(q.x - path[i - 1].x, q.y - path[i - 1].y) : Math.hypot(q.x - px, q.y - py); });
+    const limit = Math.max(APPROACH_TIME, way / APPROACH_PACE + 1.5);
+    // (A fallen one stays down until it's taken hold of.)
+    if (!lie) fleet.take(v);
     // Whoever was waiting in it is pulled out (not sent running from the far door).
     const evicted = fleet.evicted.indexOf(v);
     if (evicted >= 0) fleet.evicted.splice(evicted, 1);
-    void object;
-    boarding = { v, kind, side, path, walk: 0, move: null, t: 0, room, victim, victimDown: false, tip, driver: null };
-    if (kind !== 'car') fleet.sync(v, tip);
+    boarding = { v, kind, side, path, walk: 0, limit, closest: Infinity, stall: 0, move: null, t: 0, room, victim, victimDown: false, tip: lie || tip, lie, stand: v.stand ?? 0, driver: null };
+    if (kind !== 'car' && !lie) fleet.sync(v, tip);
     return true;
   };
 
@@ -846,7 +874,7 @@ async function main(): Promise<void> {
     driver = null;
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
-    boarding = { v, kind, side, path: [], walk: 0, move, t: 0, room, victim: null, victimDown: false, tip: d.footing.roll, driver: d };
+    boarding = { v, kind, side, path: [], walk: 0, limit: APPROACH_TIME, closest: Infinity, stall: 0, move, t: 0, room, victim: null, victimDown: false, tip: d.footing.roll, lie: 0, stand: v.stand ?? 1, driver: d };
     return true;
   };
 
@@ -859,14 +887,20 @@ async function main(): Promise<void> {
       b.walk += dt;
       const px = player.position.x, py = -player.position.z;
       const to = b.path[0], dx = to.x - px, dy = to.y - py, d = Math.hypot(dx, dy), last = b.path.length === 1;
-      if (d < (last ? 0.1 : 0.35)) b.path.shift();
+      // Near enough, or as near as it gets: a bike's or a car's own bulk keeps the feet some 10–20 cm
+      // off the spot, and the move steps in from wherever they stand (no waiting out the clock, ISSUES P31).
+      if (last) {
+        if (d < b.closest - 0.01) { b.closest = d; b.stall = 0; }
+        else b.stall += dt;
+      }
+      if (d < (last ? 0.1 : 0.35) || (last && d < STALL_NEAR && b.stall > STALL_TIME)) b.path.shift();
       // Held up on the way (a post, a wall, someone's bike): no getting in from here.
-      if (b.walk >= APPROACH_TIME && b.path.length && Math.hypot(b.path[b.path.length - 1].x - px, b.path[b.path.length - 1].y - py) > 0.6) {
+      if (b.walk >= b.limit && b.path.length && Math.hypot(b.path[b.path.length - 1].x - px, b.path[b.path.length - 1].y - py) > 0.6) {
         abortBoarding();
         hud.flash('过不去');
         return;
       }
-      if (b.path.length && b.walk < APPROACH_TIME) {
+      if (b.path.length && b.walk < b.limit) {
         player.update(dt, input, view.yaw, { x: dx / (d || 1), y: dy / (d || 1), pace: last ? Math.min(APPROACH_PACE, Math.max(0.6, d * 2.2)) : APPROACH_PACE });
         if (player.rag) { abortBoarding(); return; }
         view.onFoot(player.heading, player.speed, player.bob, 0);
@@ -881,7 +915,11 @@ async function main(): Promise<void> {
         : { ...standing(here.x, here.z, player.heading - v.heading), tip: b.tip };
       const victim = b.victim ? { pose: b.victim.pose, scale: b.victim.scale } : undefined;
       const trikeSeat = b.kind === 'trike' ? carLayout(v.model).seat : undefined;
-      b.move = b.kind === 'car' ? carIn(v.model, b.side, walker, 1, b.room, victim) : cycleOn(b.kind, walker, 1, b.kind === 'trike' ? null : stoppedFooting(), trikeSeat, victim);
+      if (b.lie && (b.kind === 'bike' || b.kind === 'ebike')) {
+        // Taken hold of: up off the ground as they lift it.
+        b.move = cycleLift(b.kind, walker, 1, stoppedFooting(), b.lie);
+        fleet.raise(v);
+      } else b.move = b.kind === 'car' ? carIn(v.model, b.side, walker, 1, b.room, victim) : cycleOn(b.kind, walker, 1, b.kind === 'trike' ? null : stoppedFooting(), trikeSeat, victim);
       b.t = 0;
     }
     b.t += dt;
@@ -895,7 +933,13 @@ async function main(): Promise<void> {
     player.object.visible = true;
     player.position.copy(player.object.position);
     if (move.door) holdDoor(v, move.door, boardAt.door);
-    if (b.kind !== 'car') fleet.sync(v, boardAt.tip);
+    // A shared bike's kickstand flicked up getting on, kicked down getting off.
+    if (move.stand && v.type === VehicleType.Bike) {
+      const k = THREE.MathUtils.smoothstep(t, move.stand.t0, move.stand.t1);
+      v.stand = b.stand + (move.stand.to - b.stand) * k;
+    }
+    // (Lifted off its side, it comes up off its bars onto its tyres: lieLift.)
+    if (b.kind !== 'car') fleet.sync(v, boardAt.tip, lieLift(boardAt.tip));
     // Someone pulled out: drawn as the move has them until let go, then limp, and up and away.
     if (b.victim && move.victim && !b.victimDown && b.t >= move.victim.letGo) {
       b.victimDown = true;
@@ -965,7 +1009,9 @@ async function main(): Promise<void> {
     if (!b) return;
     boarding = null;
     if (b.move?.door) holdDoor(b.v, b.move.door, 0);
-    if (b.kind !== 'car') fleet.sync(b.v);
+    // A fallen one let go of on the way up falls back down; nearly up, it's left standing.
+    if (b.lie && b.move && Math.abs(boardAt.tip) > 0.35) fleet.drop(b.v, boardAt.tip);
+    else if (b.kind !== 'car') fleet.sync(b.v);
     if (b.driver) {
       if (isCycle(b.v.type)) b.driver.release();
       else {
@@ -979,6 +1025,18 @@ async function main(): Promise<void> {
     }
     if (player.object.parent !== scene) scene.add(player.object);
     if (!player.rag && b.move) player.dismount(scene, player.position.x, -player.position.z, player.heading, player.position.y);
+  };
+
+  /** A bike or scooter lying where it fell in traffic (Traffic.fallenNear): the player's to pick up and ride (ISSUES P32). */
+  const pickUp = (index: number) => {
+    const f = traffic.takeFallen(index);
+    if (!f) return;
+    const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z);
+    v.transient = true;
+    // It was being ridden: the kickstand up.
+    if (f.type === VehicleType.Bike) v.stand = 1;
+    fleet.lay(v, f.side);
+    if (!getIn(v)) hud.flash('过不去');
   };
 
   /** Lets go of a vehicle nobody drives any more (rolled to a stop): parked where it is. */
@@ -1009,6 +1067,7 @@ async function main(): Promise<void> {
     const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, taken.type !== VehicleType.Car && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate);
     v.transient = true;
     v.health = taken.health;
+    if (taken.type === VehicleType.Bike) v.stand = 1;
     if (v.dents && taken.dent.w > 0) v.dents[0].copy(taken.dent);
     // Stopped (at the lights): held up, the player walks to the door and pulls them out (ISSUES P29).
     if (Math.abs(near.speed) < JACK_STILL && taken.type !== VehicleType.Bus) {
@@ -1242,7 +1301,7 @@ async function main(): Promise<void> {
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
-    getIn, seatedIn, stepBoarding, abortBoarding,
+    getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
@@ -1319,7 +1378,10 @@ async function main(): Promise<void> {
         } else if (fPressed) {
           const parked = fleet.nearest(px, py, ENTER_REACH, pz);
           const moving = traffic.nearest(px, py, ENTER_REACH, pz);
+          const fallen = traffic.fallenNear(px, py, FALLEN_REACH, pz);
           if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
+          // A bike or scooter knocked over in traffic, its rider gone: picked up and ridden (ISSUES P32).
+          else if (fallen && (!parked || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(parked, px, py))) pickUp(fallen.index);
           else if (parked?.wreck?.blown) hud.flash('车烧没了，开不了');
           else if (parked?.overturned) hud.flash('车翻了，开不了');
           // Up to its door and in, the way people do (ISSUES P29); whoever sits waiting in it is pulled out.
@@ -1382,10 +1444,12 @@ async function main(): Promise<void> {
       const near = fleet.nearest(px, py, ENTER_REACH, pz);
       const bus = traffic.busNear(px, py, BUS_REACH, pz);
       const moving = traffic.nearest(px, py, ENTER_REACH, pz);
+      const fallen = traffic.fallenNear(px, py, FALLEN_REACH, pz);
       if (player.rag) hud.setPrompt('');
       else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
       else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
-      else hud.setPrompt(near ? (near.wreck?.blown ? '车烧没了' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
+      else if (fallen && (!near || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(near, px, py))) hud.setPrompt('按 F 扶起来骑');
+      else hud.setPrompt(near ? (near.wreck?.blown ? '车烧没了' : fleet.lying(near) ? '按 F 扶起来骑' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
     }
 
     if (boundary) {

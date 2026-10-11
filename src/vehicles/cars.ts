@@ -498,8 +498,9 @@ function buildCar(S: CarDef): CarGeometry {
   const plates = (green: boolean) => shell.plates.map((p) => recolor(p.clone(), green));
   const greenDefault = S.green >= 0.5;
   const solid = scale(merge([...parts, ...shell.glassSolid, ...plates(false)]));
-  const solidGreen = scale(merge([...parts, ...shell.glassSolid, ...plates(true)]));
+  const solidGreen = dropPipe(scale(merge([...parts, ...shell.glassSolid, ...plates(true)])));
   const body = scale(merge([...parts, ...shell.cabin, ...plates(greenDefault)]));
+  if (greenDefault) dropPipe(body);
   const glass = scale(merge(shell.glass));
   // Afar: the simple shell, plain wheels.
   const thin = carShell(S, S.extra === 'truck' ? TRUCK_CAB_Z : 0, true);
@@ -510,8 +511,19 @@ function buildCar(S: CarDef): CarGeometry {
   return { solid, solidGreen, body, glass, far, distant: coarse(S) };
 }
 
-/** A copy of a car's geometry with its plates blue or green (for the parked cars, all in one batch). */
-export const withPlates = (g: THREE.BufferGeometry, green: boolean): THREE.BufferGeometry => recolor(g.clone(), green);
+/** A copy of a car's geometry with its plates blue or green (for the parked cars, all in one batch); green, no tailpipe. */
+export const withPlates = (g: THREE.BufferGeometry, green: boolean): THREE.BufferGeometry => {
+  const out = recolor(g.clone(), green);
+  return green ? dropPipe(out) : out;
+};
+
+/** A car's tailpipe taken off (a new-energy car: green plates): its triangles shrunk to nothing, in place. */
+function dropPipe(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = g.getAttribute('position'), kind = g.getAttribute('aKind');
+  for (let i = 0; i < pos.count; i++) if (kind.getX(i) === KIND.pipe) pos.setXYZ(i, 0, 0, 0);
+  pos.needsUpdate = true;
+  return g;
+}
 
 /** Plates (KIND.plate): blue or green as built; the shader can switch them per car (vehicleMaterial). */
 function recolor(g: THREE.BufferGeometry, green: boolean): THREE.BufferGeometry {
@@ -869,8 +881,9 @@ function carShell(S: CarDef, dz: number, simple = false) {
   }
   for (const sg of simple ? [] : S.signs ?? []) for (const s of [-1, 1]) parts.push(sideSign(sg.sign, s, sideX(sg.y, sg.z), sg.y, sg.z + dz, sg.w, sg.h));
   if (!truck && S.green < 1 && !simple) {
-    // The tailpipe, for the cars that burn petrol (the electric ones have none).
-    parts.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 8).rotateX(Math.PI / 2), TRIM, -half * 0.55, S.profile[0][1] - 0.03, -L + 0.12 + dz));
+    // The tailpipe, for the cars that burn petrol (the electric ones have none, nor does one of
+    // these with green plates: dropPipe, and the shader by the plates, vehicleMaterial).
+    parts.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.16, 8).rotateX(Math.PI / 2), TRIM, -half * 0.55, S.profile[0][1] - 0.03, -L + 0.12 + dz, KIND.pipe));
   }
 
   // ---------- the cabin ----------

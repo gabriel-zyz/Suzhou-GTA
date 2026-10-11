@@ -14,7 +14,8 @@ import { asphaltTrims, trimEnds } from '../world/ground';
 import { inFlatRing } from '../world/terrain';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
-import { BIKE } from '../vehicles/models';
+import { BIKE, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry } from '../vehicles/models';
+import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
@@ -854,7 +855,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'pedal-feet', 'cycle-back', 'cycle-bail', 'jack-still'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -1295,6 +1296,16 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const doorCars: { type: number; model: number; x: number; y: number; z: number; heading: number }[] = [];
       for (const [, x0, y0] of SPOTS) fleet.near(x0, y0, 160, (v: { type: number; model: number; x: number; y: number; z: number; heading: number; occupied?: boolean }) => { if (v.type === VehicleType.Car && carShape(v.model)?.doors && !v.occupied && doorCars.length < 300) doorCars.push(v); });
       const ride = (v: { x: number; y: number; wreck?: { hinges: { held?: unknown }[] } }, label: string) => {
+        // Walking up: never standing about by the door or the handlebars waiting for the clock (ISSUES P31).
+        let idle = 0, worstIdle = 0;
+        for (let i = 0; i < 300 && g.boarding && !g.boarding.move; i++) {
+          const wx = player.position.x, wz = player.position.z;
+          tick();
+          // (Pressing against the vehicle the legs still go: how far the feet got, not the speed.)
+          idle = Math.hypot(player.position.x - wx, player.position.z - wz) < 0.1 * DT && i > 20 ? idle + DT : 0;
+          worstIdle = Math.max(worstIdle, idle);
+        }
+        if (worstIdle > 0.3) { boards.push([v.x, v.y]); boardWhy.push(`${label}走到跟前站着等了 ${worstIdle.toFixed(1)} 秒`); }
         if (until(600, () => !!g.driver && !g.boarding) < 0) { boards.push([v.x, v.y]); boardWhy.push(`${label}没坐上`); return; }
         if (doorHeld(v)) { boards.push([v.x, v.y]); boardWhy.push(`${label}门没关`); return; }
         g.exit();
@@ -1318,6 +1329,63 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         ride(v, cycleRuns % 2 ? '单车' : '电动车');
         tidy();
       }
+      // P32：倒在地上的单车、电动车扶起来骑：走到车座车把指着的那边（中途不站着等）、扶起来、骑上去（12 秒内坐上，车立直、不再算倒着）。单车、电动车，倒向左右各一次，人从车的另一边走过来。
+      const lifts: [number, number][] = [], liftWhy: string[] = [];
+      let liftRuns = 0;
+      const liftCases = [[VehicleType.Bike, 1], [VehicleType.Bike, -1], [VehicleType.EBike, 1], [VehicleType.EBike, -1]];
+      for (const run of openRuns(12, 12)) {
+        if (liftRuns >= liftCases.length) break;
+        const [type, side] = liftCases[liftRuns];
+        const h = Math.atan2(Math.cos(run.ang), -Math.sin(run.ang));
+        const v = fleet.spawn(type, run.sx, run.sy, h, 1, run.z);
+        v.transient = true;
+        fleet.lay(v, side);
+        // From the side its tyres point to: round its end to the saddle's side.
+        const at = beside(v, side * 1.6, 0.4);
+        if (!open(at.x, at.y, run.z, 0.4)) { tidy(); continue; }
+        player.teleport(at.x, at.y, h, run.z);
+        if (!g.getIn(v)) { tidy(); continue; }
+        liftRuns++;
+        const label = `${type === VehicleType.Bike ? '单车' : '电动车'}倒向${side > 0 ? '右' : '左'}`;
+        let idle = 0, worstIdle = 0, walked = 0;
+        for (let i = 0; i < 720 && g.boarding && !g.boarding.move; i++, walked++) {
+          const wx = player.position.x, wz = player.position.z;
+          tick();
+          idle = Math.hypot(player.position.x - wx, player.position.z - wz) < 0.1 * DT && i > 20 ? idle + DT : 0;
+          worstIdle = Math.max(worstIdle, idle);
+        }
+        if (worstIdle > 0.3) { lifts.push([v.x, v.y]); liftWhy.push(`${label}走到跟前站着等了 ${worstIdle.toFixed(1)} 秒`); }
+        if (until(720 - walked, () => !!g.driver && !g.boarding) < 0) { lifts.push([v.x, v.y]); liftWhy.push(`${label}没骑上`); }
+        else if (v.knocked || Math.abs((v.object?.rotation.z ?? 0) - FOOT_LEAN) > 0.05) { lifts.push([v.x, v.y]); liftWhy.push(`${label}车没立直`); }
+        tidy();
+      }
+      await check('lift-fallen', () => ({ value: lifts.length + (liftRuns < liftCases.length ? 1 : 0), detail: [`${liftRuns} 次扶起来骑`, ...(lifts.length ? [`${places(lifts)}（${liftWhy.join('、')}）`] : [])] }));
+
+      // V20：单车骑着时脚撑收起来：上车时踢起来、骑着一直收着、下车时踢下去；车流里骑着的单车脚撑收着（车身最低点离地 5 cm 以上，不算轮子）。
+      const stands: string[] = [];
+      const riddenLow = new THREE.Box3().setFromBufferAttribute(riddenBikeGeometry(false).getAttribute('position') as THREE.BufferAttribute).min.y;
+      if (riddenLow < 0.05) stands.push(`车流里的单车脚撑放着（最低 ${Math.round(riddenLow * 100)} cm）`);
+      let standRuns = 0;
+      for (const run of openRuns(12, 6)) {
+        if (standRuns >= 2) break;
+        const v = cycleAt(run, VehicleType.Bike);
+        if ((v.stand ?? 0) > 0.01 || !g.getIn(v)) { tidy(); continue; }
+        standRuns++;
+        if (until(600, () => !!g.driver && !g.boarding) < 0) { stands.push('没骑上'); tidy(); continue; }
+        if ((v.stand ?? 0) < 0.99) stands.push(`坐上后脚撑 ${(v.stand ?? 0).toFixed(2)}`);
+        until(60, () => false, keys(['KeyW']));
+        if ((v.stand ?? 0) < 0.99) stands.push(`骑着脚撑 ${(v.stand ?? 0).toFixed(2)}`);
+        // Brought to a stop, a foot down (as F does at a crawl), then off.
+        g.driver.halt = true;
+        until(300, () => Math.abs(g.driver.speed) < 0.08 && g.driver.footing.down > 0.95);
+        g.exit();
+        if (until(600, () => !g.driver && !g.boarding) < 0) stands.push('没下来');
+        else if ((v.stand ?? 1) > 0.01) stands.push(`下车后脚撑 ${(v.stand ?? 1).toFixed(2)}`);
+        tidy();
+      }
+      if (standRuns < 2) stands.push(`只跑了 ${standRuns} 次`);
+      await check('kickstand', () => ({ value: stands.length, detail: [`${standRuns} 次上下单车`, ...stands] }));
+
       await check('board-in-out', () => ({ value: boards.length, detail: [`${carRuns} 次汽车、${cycleRuns} 次单车电动车上下车`, ...(boards.length ? [`${places(boards)}（${boardWhy.join('、')}）`] : [])] }));
 
       // P29：骑单车脚踩在踏板上：曲柄转一圈 24 个角度，两只脚的脚踝都在踏板正上方一点（离踏板中心 7–15 cm、左右差 3 cm 内）；主角和三种高矮的路人。
@@ -1345,7 +1413,19 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
       }
       figs.probe = null;
-      await check('pedal-feet', () => ({ value: pedalOff, detail: [`${pedalSamples} 个脚和踏板（${riders.length} 个人 × 24 个曲柄角 × 2 只脚），最差差 ${Math.round(worstPedal * 100)} cm`] }));
+      // And the cranks that are drawn turning (the player's, traffic's) turn about the bottom bracket:
+      // their shared geometry centred on it, not moved by whatever else was built from it (ISSUES V8).
+      const crankBox = new THREE.Box3().setFromBufferAttribute(bikeCranksGeometry().getAttribute('position') as THREE.BufferAttribute);
+      const crankMid = crankBox.getCenter(new THREE.Vector3()), crankOff = crankMid.length() > 0.01 ? 1 : 0;
+      await check('pedal-feet', () => ({ value: pedalOff + crankOff, detail: [`${pedalSamples} 个脚和踏板（${riders.length} 个人 × 24 个曲柄角 × 2 只脚），最差差 ${Math.round(worstPedal * 100)} cm`, `曲柄中心离中轴 ${Math.round(crankMid.length() * 100)} cm`] }));
+
+      // V19：绿牌车（新能源）没有排气管：每种车停着的绿牌样子里，排气管的点都缩没了（开着的、车流里的由着色器按车牌去掉）。
+      const piped: string[] = [];
+      CARS.forEach((c, m) => {
+        const geo = parkedCarGeometry(m, true), pos = geo.getAttribute('position'), kind = geo.getAttribute('aKind');
+        for (let i = 0; i < pos.count; i++) if (kind.getX(i) === KIND.pipe && (pos.getX(i) || pos.getY(i) || pos.getZ(i))) { piped.push(c.name); break; }
+      });
+      await check('green-pipe', () => ({ value: piped.length, detail: [`${CARS.length} 种车`, ...(piped.length ? [piped.join('、')] : [])] }));
 
       // P30：单车、电动车停着按住 S：一下一下往后挪，3 秒退 0.5–1.5 m、没往前走；推的时候左脚踩在地上（脚踝离地 12 cm 内），头往后看。各 2 次。
       const backs: [number, number][] = [], backWhy: string[] = [];

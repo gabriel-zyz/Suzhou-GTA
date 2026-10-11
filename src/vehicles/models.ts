@@ -209,6 +209,14 @@ export const BIKE = {
 
 let cranksGeometry: THREE.BufferGeometry | null = null;
 
+/**
+ * A bike or scooter knocked over lies on its side, rolled this far (rad) and held up this far off
+ * the ground (m) on its bars and pedal. `lieLift`: how far up it is at a roll on the way (being
+ * lifted, ISSUES P32): standing, none; most of the way over, all of it.
+ */
+export const LIE_ROLL = 1.38, LIE_LIFT = 0.26;
+export const lieLift = (roll: number): number => LIE_LIFT * THREE.MathUtils.smoothstep(Math.abs(roll), 0.7, LIE_ROLL);
+
 /** Cranks and pedals, turning about the bottom bracket (x axis through it); built once, every bike shares them. */
 export function bikeCranksGeometry(): THREE.BufferGeometry {
   if (cranksGeometry) return cranksGeometry;
@@ -222,12 +230,37 @@ export function bikeCranksGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * The shared bike's kickstand, on its left behind the bottom bracket (ISSUES V20): its pivot, and
+ * from there to its foot standing on the road (`down`) or swung back and up along the chain stay
+ * as it's ridden (`up`); `swing` turns the one into the other. A Vehicle's `stand`: 0 down .. 1 up.
+ */
+export const STAND = (() => {
+  const pivot = new THREE.Vector3(0.06, BIKE.bb[0], -0.16);
+  const down = new THREE.Vector3(0.14, 0.02, -0.3).sub(pivot);
+  const up = new THREE.Vector3(0.03, 0.05, -1).normalize().multiplyScalar(down.length());
+  return { pivot, down, up, swing: new THREE.Quaternion().setFromUnitVectors(down.clone().normalize(), up.clone().normalize()) };
+})();
+
+let standGeometry: THREE.BufferGeometry | null = null;
+
+/** The kickstand on its own, down, from its pivot (turned up about it by STAND.swing). */
+export function bikeStandGeometry(): THREE.BufferGeometry {
+  return standGeometry ??= beam([0, 0, 0], STAND.down.toArray(), 0.02, 0.02, '#9b9ea2');
+}
+
+/** The kickstand where `stand` puts it (0 down .. 1 up), into `out` (an object about the bike's own origin). */
+export function placeStand(out: THREE.Object3D, stand: number): void {
+  out.position.copy(STAND.pivot);
+  out.quaternion.identity().slerp(STAND.swing, THREE.MathUtils.clamp(stand, 0, 1));
+}
+
+/**
  * 共享单车 (docs/art-style.html): 24-inch solid tyres on painted three-spoke rims, a low
  * step-through frame, an enclosed chain case, a black wire basket, a lock box on the rear
  * mudguard with a code plate, no brand anywhere. `cranks`: include the cranks (parked and AI
  * bikes); the player's own bike turns them as a separate part.
  */
-function bikeGeometry(cranks: boolean, wheels: boolean): THREE.BufferGeometry {
+function bikeGeometry(cranks: boolean, wheels: boolean, stand: 'down' | 'up' | 'none' = cranks ? 'down' : 'up'): THREE.BufferGeometry {
   const steel = '#9b9ea2', R = BIKE.wheel;
   const [by, bz] = BIKE.bb;
   const parts: THREE.BufferGeometry[] = [];
@@ -251,10 +284,11 @@ function bikeGeometry(cranks: boolean, wheels: boolean): THREE.BufferGeometry {
   const [sy, sz] = BIKE.saddle;
   parts.push(beam([0, 0.74, -0.215], [0, sy - 0.02, sz + 0.01], 0.028, 0.028, steel));
   parts.push(profile([[sz - 0.13, sy - 0.03], [sz + 0.12, sy - 0.02], [sz + 0.15, sy + 0.01], [sz + 0.08, sy + 0.035], [sz - 0.12, sy + 0.035], [sz - 0.15, sy]], 0.15, DARK, 0, 0.02));
-  // Chain case and chainring cover on the right (its -x), the kickstand on the left.
+  // Chain case and chainring cover on the right (its -x), the kickstand on the left: down parked,
+  // swung up ridden, or a part of its own that swings (STAND).
   parts.push(box(0.025, 0.1, 0.48, BODY, -0.075, 0.285, -0.285));
   parts.push(part(new THREE.CylinderGeometry(0.105, 0.105, 0.035, 14).rotateZ(Math.PI / 2), BODY, -0.078, by, bz));
-  parts.push(beam([0.06, by, -0.16], [0.14, 0.02, -0.3], 0.02, 0.02, steel));
+  if (stand !== 'none') parts.push(beam(STAND.pivot.toArray(), STAND.pivot.clone().add(stand === 'down' ? STAND.down : STAND.up).toArray(), 0.02, 0.02, steel));
   // Mudguards over both wheels, the lock box on the rear one with its code plate.
   const guard = (z: number, a0: number, len: number) => part(new THREE.TorusGeometry(R + 0.025, 0.03, 3, 10, len).rotateY(Math.PI / 2).rotateX(-a0).scale(1.6, 1, 1), BODY, 0, R, z);
   parts.push(guard(BIKE.rear, 0.35, 2.3), guard(BIKE.front, -1.2, 1.5));
@@ -276,7 +310,8 @@ function bikeGeometry(cranks: boolean, wheels: boolean): THREE.BufferGeometry {
   }
   parts.push(box(bw, 0.01, bd, DARK, bx, byc - bh / 2, bzc));
   parts.push(beam([0, byc - bh / 2, bzc], [0, 0.55, 0.52], 0.012, 0.012, DARK));
-  if (cranks) parts.push(bikeCranksGeometry().translate(0, by, bz));
+  // (A copy: translating the shared one would move the cranks that turn about the bottom bracket, ISSUES V8.)
+  if (cranks) parts.push(bikeCranksGeometry().clone().translate(0, by, bz));
   return merge(parts);
 }
 
@@ -453,9 +488,16 @@ export function vehicleGeometry(type: VehicleType, wheels = true): THREE.BufferG
   return c[type];
 }
 
-/** The player's own shared bike: without the cranks, which turn as a part of their own (bikeCranksGeometry). */
+/** A shared bike being ridden (traffic's): without the cranks, which turn as a part of their own (bikeCranksGeometry), the kickstand up. */
 export function riddenBikeGeometry(wheels = true): THREE.BufferGeometry {
   return (riddenBike[wheels ? 1 : 0] ??= bikeGeometry(false, wheels));
+}
+
+let ownBike: THREE.BufferGeometry | null = null;
+
+/** The player's own shared bike, without its wheels: the cranks and the kickstand are parts of their own (bikeStandGeometry). */
+export function ownBikeGeometry(): THREE.BufferGeometry {
+  return ownBike ??= bikeGeometry(false, false, 'none');
 }
 
 /** Low-detail stand-ins, for vehicles seen from afar. */
@@ -636,7 +678,9 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         #ifdef USE_BATCHING
           vPlate = mod(getIndirectIndex(gl_DrawID) * 37.0 + 11.0, 251.0);
         #endif
-        if (vLamp.w > -0.5) vPlate = floor(vLamp.w / 4.0 + 0.01);`)
+        if (vLamp.w > -0.5) vPlate = floor(vLamp.w / 4.0 + 0.01);
+        // A tailpipe on a car with green plates (new energy, ISSUES V19): none, its triangles shrunk to nothing.
+        if (aKind > 11.5 && aKind < 12.5 && vLamp.w > -0.5 && abs(mod(floor(vLamp.w + 0.01), 4.0) - 1.0) < 0.5) transformed = vec3(0.0);`)
       .replace(
         '#include <color_vertex>',
         `vColor = vColor * 0.0 + 1.0;
@@ -685,10 +729,10 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         vec4 wear = texture2D(uGrime, puv * 0.45);
         float low = 1.0 - smoothstep(0.06, 0.5, vHy);
         float kind = floor(vKind + 0.5);
-        if (kind < 1.5) {
-          // Paint and trim: the light painted on (lighter up top, darker at the sills), grime, road dirt.
+        if (kind < 1.5 || kind > 11.5) {
+          // Paint and trim (the tailpipe too): the light painted on (lighter up top, darker at the sills), grime, road dirt.
           diffuseColor.rgb *= mix(0.8, 1.05, smoothstep(0.08, 0.8, vHy));
-          diffuseColor.rgb *= mix(1.0, wear.r * 2.0, kind > 0.5 ? 0.5 : 0.3);
+          diffuseColor.rgb *= mix(1.0, wear.r * 2.0, kind > 0.5 && kind < 1.5 ? 0.5 : 0.3);
           // Road dirt: a dusty film, which shows far less on dark paint than the full brown it was
           // (ISSUES V11): thinner, and greyer, the darker the paint.
           float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
@@ -706,7 +750,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         } else if (kind < 3.5) {
           // Tyres: grey road dust, more towards the tread.
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), 0.35 * wear.g + 0.1);
-        } else if (kind > 10.5) {
+        } else if (kind > 10.5 && kind < 11.5) {
           // Number plates, lettered (blue, or green on a new-energy car), and words painted on: the
           // vertex colour says where on the plate (r, g) and which kind (b).
           float code = floor(vColor.b * 64.0 + 0.5);
@@ -743,7 +787,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
           else if (k > 6.5 && k < 7.5) glow = step(3.5, vLamp.z) * 1.4;
           else if (k > 9.5 && k < 10.5) glow = mix(0.25, 1.0, uNight);
           // The rear plate's little lamp, with the lights on after dark.
-          else if (k > 10.5 && vObj.z < 0.0 && vColor.b < 0.74) glow = step(0.75, lights) * 0.45 * uNight;
+          else if (k > 10.5 && k < 11.5 && vObj.z < 0.0 && vColor.b < 0.74) glow = step(0.75, lights) * 0.45 * uNight;
           #ifdef WRECK
           glow *= 1.0 - uLook.y;
           #endif

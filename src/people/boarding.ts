@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BODY, SHOULDER_Y } from './body';
 import { BONE, MOCAP_BONES, mocapClip, newMocapPose, type MocapPose } from './mocap';
 import { DRIVING, DRIVING_CAB, EBIKE_SEAT, mocapOf, newReach, pedalPose, ridePose, turn, type Footing, type Pose } from './figures';
-import { BIKE } from '../vehicles/models';
+import { BIKE, STAND, lieLift } from '../vehicles/models';
 import { CARS, carLayout, carShape } from '../vehicles/cars';
 
 // Getting into and out of a vehicle that stands still, and pulling someone out of theirs (ISSUES
@@ -301,8 +301,8 @@ function shoulder(mp: MocapPose, side: number, out: THREE.Vector3): THREE.Vector
 
 // ---------- a move ----------
 
-/** What the hands hold at a moment (m, the vehicle's frame): a door handle as the door swings, someone's collar. */
-type Holds = (hand: 0 | 1, t: number, door: number, victim: Pose | null, out: THREE.Vector3) => boolean;
+/** What the hands hold at a moment (m, the vehicle's frame): a door handle as the door swings, someone's collar, a fallen bike's bars as it comes up (`tip` its lean). */
+type Holds = (hand: 0 | 1, t: number, door: number, victim: Pose | null, out: THREE.Vector3, tip: number) => boolean;
 
 /** Someone pulled out of their seat: their own moments, until they're let go limp. */
 export interface Victim {
@@ -326,6 +326,8 @@ export class Move {
   private readonly held = new THREE.Vector3();
   /** The victim as they are this frame (sample), for the hands that hold them. */
   readonly victimPose: Pose | null;
+  /** A shared bike's kickstand swung from wherever it was to `to` (0 down, 1 up) between t0 and t1 (s; ISSUES V20). */
+  stand: { t0: number; t1: number; to: number } | null = null;
 
   constructor(
     readonly kind: MoveKind,
@@ -357,7 +359,7 @@ export class Move {
     // The hands holding on: the target eased onto what they hold.
     for (const i of [0, 1] as const) {
       const o = C_LIMB + i * LIMB_N, g = THREE.MathUtils.clamp(f[o + L_GRIP], 0, 1);
-      if (g <= 0 || !this.holds?.(i, t, f[C_DOOR], this.victimPose, this.held)) continue;
+      if (g <= 0 || !this.holds?.(i, t, f[C_DOOR], this.victimPose, this.held, f[C_TIP])) continue;
       for (let k = 0; k < 3; k++) f[o + k] += (this.held.getComponent(k) / s - f[o + k]) * g;
       f[o + L_W] = Math.max(f[o + L_W], g);
     }
@@ -849,12 +851,12 @@ function cycleSpot(kind: CycleKind, trikeSeat?: THREE.Vector3): CycleSpot {
   };
 }
 
-/** The seated pose (stopped, the left foot down: as Driver's footing has it once on), and the lean that goes with it. */
-function cycleSeated(kind: CycleKind, s: number, footing: Footing | null): Pose {
+/** The seated pose (stopped, the left foot down: as Driver's footing has it once on; the pedals at `crank`), and the lean that goes with it. */
+function cycleSeated(kind: CycleKind, s: number, footing: Footing | null, crank: number = BIKE.ready): Pose {
   const pose = { ...DRIVING };
   pose.mocap = undefined;
   pose.reach = undefined;
-  if (kind === 'bike') pedalPose(pose, BIKE.ready, s, footing ?? undefined);
+  if (kind === 'bike') pedalPose(pose, crank, s, footing ?? undefined);
   else ridePose(pose, s, footing ?? undefined);
   return pose;
 }
@@ -870,7 +872,6 @@ export function cycleOn(kind: CycleKind, from: Walker, s: number, footing: Footi
   const hipH = BODY.hipY * s, ank = BODY.footH * s;
   const g = (x: number, z: number): V => [x, ank, z];
   const lean = (a: number) => (c.leans ? a : 0);
-  const grips: [Hand, Hand] = [{ at: c.grip, pole: [0.5, -0.6, -0.4] }, { at: [-c.grip[0], c.grip[1], c.grip[2]], pole: [-0.2, -0.8, -0.5] }];
   const frames: Frame[] = [walkerFrame(0, from, s)];
   let t = 0;
   const v = victim ? cycleVictim(kind, c, victim.pose, victim.scale) : null;
@@ -896,6 +897,24 @@ export function cycleOn(kind: CycleKind, from: Walker, s: number, footing: Footi
   }
   // Hands on the grips, turned to it, the bike tipped towards the rider.
   t += 0.36;
+  const on = mount(frames, t, kind, c, s, footing);
+  const move = new Move('cycle-on', new Track(frames), s, v ? cycleHolds(v) : null, v, 0, null, 1);
+  move.stand = on.stand;
+  return move;
+}
+
+/**
+ * Getting on from standing at the left of the bars (`t`: when they have hold of them): the bike
+ * tipped towards the rider, the right leg up and through the frame or over the footboard, down on
+ * the far side, a shared bike's kickstand flicked up with the left heel (`flick`; without, it
+ * swings up as they sit), sat with the left foot still down (`footing`). Returns when they're sat,
+ * and when the kickstand goes up (a shared bike).
+ */
+function mount(frames: Frame[], t: number, kind: CycleKind, c: CycleSpot, s: number, footing: Footing | null, crank: number = BIKE.ready, flick = true): { end: number; stand: Move['stand'] } {
+  const O = c.origin, hipH = BODY.hipY * s, ank = BODY.footH * s;
+  const g = (x: number, z: number): V => [x, ank, z];
+  const lean = (a: number) => (c.leans ? a : 0);
+  const grips = cycleGrips(c);
   frames.push(body(t, s, {
     hip: [0.4, hipH - 0.04, O[2] + 0.06], yaw: -0.35, bend: 0.3, nod: 0.1,
     hands: grips, tip: lean(-0.1),
@@ -910,17 +929,30 @@ export function cycleOn(kind: CycleKind, from: Walker, s: number, footing: Footi
   }));
   // Down on the far side, standing over the frame.
   t += 0.26;
-  frames.push(body(t, s, {
+  const over = (at: number, left: Foot) => body(at, s, {
     hip: [0.12, Math.max(hipH - 0.05, c.far[1] + 0.72 * s), O[2] + 0.04], yaw: -0.05, bend: 0.25,
     hands: grips, tip: lean(-0.06),
-    feet: [{ at: g(0.4, O[2] + 0.02) }, { at: c.far }],
-  }));
+    feet: [left, { at: c.far }],
+  });
+  frames.push(over(t, { at: g(0.4, O[2] + 0.02) }));
+  let stand: Move['stand'] = null;
+  if (kind === 'bike' && flick) {
+    // The left heel back against the kickstand's foot, and a flick back and up: it swings up.
+    t += 0.16;
+    frames.push(over(t, { at: [STAND.pivot.x + STAND.down.x + 0.05, ank + 0.02, STAND.pivot.z + STAND.down.z + 0.05], pole: [0.3, 0.4, 1] }));
+    stand = { t0: t, t1: t + 0.14, to: 1 };
+    t += 0.16;
+    frames.push(over(t, { at: [STAND.pivot.x + 0.12, ank + 0.1, STAND.pivot.z + STAND.up.z * 0.6], pole: [0.3, 0.2, 1], toe: 0.3 }));
+  } else if (kind === 'bike') stand = { t0: t, t1: t + 0.3, to: 1 };
   // Sat, the left foot still down.
   t += 0.32;
-  const seat = cycleSeated(kind, s, footing);
+  const seat = cycleSeated(kind, s, footing, crank);
   frames.push(seatFrame(t, seat, O, s, lean(footing?.roll ?? 0)));
-  return new Move('cycle-on', new Track(frames), s, v ? cycleHolds(v) : null, v, 0, null, 1);
+  return { end: t, stand };
 }
+
+/** Both hands round the grips (the left one's elbow out, the right's down). */
+const cycleGrips = (c: CycleSpot): [Hand, Hand] => [{ at: c.grip, pole: [0.5, -0.6, -0.4] }, { at: [-c.grip[0], c.grip[1], c.grip[2]], pole: [-0.2, -0.8, -0.5] }];
 
 /** The hands on the rider being pulled off: the near shoulder and upper arm. */
 function cycleHolds(v: Victim): Holds {
@@ -959,7 +991,7 @@ export function cycleOff(kind: CycleKind, s: number, footing: Footing | null, tr
   const hipH = BODY.hipY * s, ank = BODY.footH * s;
   const g = (x: number, z: number): V => [x, ank, z];
   const lean = (a: number) => (c.leans ? a : 0);
-  const grips: [Hand, Hand] = [{ at: c.grip, pole: [0.5, -0.6, -0.4] }, { at: [-c.grip[0], c.grip[1], c.grip[2]], pole: [-0.2, -0.8, -0.5] }];
+  const grips = cycleGrips(c);
   const seat = cycleSeated(kind, s, footing);
   const frames: Frame[] = [seatFrame(0, seat, O, s, lean(footing?.roll ?? 0))];
   // Up off the seat onto the left foot, the right foot down on the far side.
@@ -975,23 +1007,164 @@ export function cycleOff(kind: CycleKind, s: number, footing: Footing | null, tr
     feet: [{ at: g(0.4, O[2] + 0.06) }, { at: c.over, pole: [-0.2, 0.3, 1] }],
   }));
   // Beside it on both feet, the bars still held, the bike stood up.
-  frames.push(body(0.92, s, {
+  const beside = (at: number, left: Foot) => body(at, s, {
     hip: [0.42, hipH - 0.03, O[2] + 0.02], yaw: -0.3, bend: 0.25,
     hands: grips, tip: lean(-0.04),
-    feet: [{ at: g(0.44, O[2] - 0.02) }, { at: g(0.26, O[2] + 0.14) }],
-  }));
+    feet: [left, { at: g(0.26, O[2] + 0.14) }],
+  });
+  frames.push(beside(0.92, { at: g(0.44, O[2] - 0.02) }));
+  // A shared bike: the left foot back onto the kickstand's tab, and it's pushed down to the road.
+  const bike = kind === 'bike', k = bike ? 0.34 : 0;
+  if (bike) {
+    const tab = STAND.pivot.clone().addScaledVector(STAND.up, 0.55);
+    frames.push(beside(1.06, { at: [tab.x + 0.06, tab.y + ank * 0.6, tab.z + 0.02], pole: [0.6, 0.3, 1], toe: 0.2 }));
+    frames.push(beside(1.24, { at: [STAND.pivot.x + STAND.down.x + 0.08, ank, STAND.pivot.z + STAND.down.z + 0.06], pole: [0.6, 0.4, 1] }));
+  }
   // Letting go, and standing back from it.
   const endX = 0.55, endZ = O[2] + 0.02;
-  frames.push(body(1.15, s, {
+  frames.push(body(1.15 + k, s, {
     hip: [0.48, hipH - 0.02, O[2] + 0.02], yaw: -0.15, bend: 0.08,
     hands: [grips[0], null], tip: 0,
     feet: [{ at: g(0.6, O[2] - 0.05) }, { at: g(0.4, O[2] + 0.12) }],
   }));
-  frames.push(standFrame(1.45, endX, endZ, 0, s));
-  return new Move('cycle-off', new Track(frames), s, null, null, 0, { x: endX, z: endZ, yaw: 0 }, 1);
+  frames.push(standFrame(1.45 + k, endX, endZ, 0, s));
+  const move = new Move('cycle-off', new Track(frames), s, null, null, 0, { x: endX, z: endZ, yaw: 0 }, 1);
+  if (bike) move.stand = { t0: 1.08, t1: 1.24, to: 0 };
+  return move;
 }
 
 
+// ---------- picking a fallen bike or scooter up ----------
+
+/**
+ * What the hands take hold of to lift a fallen bike or scooter (m, its frame stood up): the grip
+ * that's uppermost (its right, lying over to its left) and the saddle (a scooter: the rack behind
+ * it), and how long the lift takes (a scooter weighs five times what a bike does).
+ */
+const LIFT: Record<'bike' | 'ebike', { bar: V; seat: V; time: number }> = {
+  bike: { bar: [-(BIKE.gripX - 0.02), BIKE.grip[0], BIKE.grip[1]], seat: [0, BIKE.saddle[0] + 0.02, BIKE.saddle[1] - 0.06], time: 1 },
+  ebike: { bar: [-0.3, 1.17, 0.38], seat: [0, 0.88, -0.66], time: 1.45 },
+};
+
+/** A point on a bike or scooter (its frame, stood up) where it is leant over by `tip` (lying down: lieLift raises it off its bars). */
+function tipped(p: V, tip: number, out: THREE.Vector3): THREE.Vector3 {
+  const c = Math.cos(tip), sn = Math.sin(tip);
+  return out.set(p[0] * c - p[1] * sn, p[0] * sn + p[1] * c + lieLift(tip), p[2]);
+}
+
+/** The joints swapped left for right (MOCAP_BONES). */
+const PAIRS = [[BONE.upperL, BONE.upperR], [BONE.foreL, BONE.foreR], [BONE.handL, BONE.handR], [BONE.thighL, BONE.thighR], [BONE.shinL, BONE.shinR], [BONE.footL, BONE.footR]];
+
+/** A moment mirrored left for right (the vehicle's x): the body, its reach, its holds and the lean. */
+function mirror(f: Frame): Frame {
+  const mp = f.mp;
+  mp.hip.x = -mp.hip.x;
+  // Each joint's turn reflected in the vehicle's middle (it's an absolute turn): (x, y, z, w) to (x, -y, -z, w).
+  for (const q of mp.q) q.set(q.x, -q.y, -q.z, q.w);
+  for (const [a, b] of PAIRS) {
+    qa.copy(mp.q[a]);
+    mp.q[a].copy(mp.q[b]);
+    mp.q[b].copy(qa);
+  }
+  for (const k of LIMBS) {
+    const l = f.reach[k];
+    l.at.x = -l.at.x;
+    l.pole.x = -l.pole.x;
+  }
+  for (const [a, b] of [['handL', 'handR'], ['footL', 'footR']] as const) {
+    const ra = f.reach[a], rb = f.reach[b];
+    va.copy(ra.at); ra.at.copy(rb.at); rb.at.copy(va);
+    va.copy(ra.pole); ra.pole.copy(rb.pole); rb.pole.copy(va);
+    const w = ra.w; ra.w = rb.w; rb.w = w;
+  }
+  const g = f.grip[0];
+  f.grip[0] = f.grip[1];
+  f.grip[1] = g;
+  f.tip = -f.tip;
+  return f;
+}
+
+/**
+ * Where someone stands to lift a fallen bike or scooter lying over by `lie` (rad, its roll: +
+ * over to its right; m, its frame): on the side its saddle and bars point to, just beyond them,
+ * between the two, facing it.
+ */
+export function liftSpot(kind: 'bike' | 'ebike', lie: number): { x: number; z: number; yaw: number } {
+  const L = LIFT[kind], T = -Math.abs(lie), S = lie > 0 ? -1 : 1;
+  const x = Math.max(tipped(L.bar, T, va).x, tipped(L.seat, T, vb).x) + 0.45;
+  return { x: S * x, z: (L.bar[2] + L.seat[2]) / 2, yaw: -S * Math.PI / 2 };
+}
+
+/**
+ * Picking up a bike or scooter that lies on its side (`lie`: its roll, + over to its right; ISSUES
+ * P32), and getting on: walk round to where the saddle and bars point, crouch and take hold of the
+ * uppermost grip and the saddle (a scooter: its rack), take the weight and lift it on its tyres,
+ * stepping in under it as it comes up (a scooter slower, the back kept straighter), turn to the bars
+ * and get on as cycleOn does. Lying over to its right, it's lifted from that side the same way
+ * mirrored, the rider getting on from the right and then putting the left foot down.
+ */
+export function cycleLift(kind: 'bike' | 'ebike', from: Walker, s: number, footing: Footing | null, lie: number): Move {
+  const c = cycleSpot(kind), O = c.origin, L = LIFT[kind], T = -Math.abs(lie), right = lie > 0;
+  const hipH = BODY.hipY * s, ank = BODY.footH * s;
+  const g = (x: number, z: number): V => [x, ank, z];
+  const spot = liftSpot(kind, -Math.abs(lie)), xs = spot.x, zm = spot.z, k = L.time;
+  const heavy = kind === 'ebike';
+  const at = (p: V, tip: number): V => tipped(p, tip, va).toArray() as V;
+  // Facing the bike across it (to its right): the left hand to the front, on the bars.
+  const across = -Math.PI / 2;
+  const frames: Frame[] = [];
+  // Crouched beside it, reaching for the bars and the saddle.
+  let t = 0.42;
+  frames.push(body(t, s, {
+    hip: [xs + 0.1, hipH * (heavy ? 0.74 : 0.7), zm], yaw: across, bend: heavy ? 0.7 : 0.85, nod: 0.3,
+    hands: [{ at: at(L.bar, T), pole: [0.3, -0.5, 0.6] }, { at: at(L.seat, T), pole: [0.3, -0.5, -0.6] }], grip: [0.6, 0.6], tip: T,
+    feet: [{ at: g(xs + 0.1, zm + 0.17), pole: [-1, 0.6, 0.3] }, { at: g(xs + 0.14, zm - 0.18), pole: [-1, 0.6, -0.3] }],
+  }));
+  // Hold of it, the weight taken.
+  t += 0.22 * k;
+  frames.push(body(t, s, {
+    hip: [xs + 0.12, hipH * (heavy ? 0.71 : 0.68), zm], yaw: across, bend: heavy ? 0.65 : 0.8, nod: 0.2,
+    hands: [{ at: at(L.bar, T) }, { at: at(L.seat, T) }], grip: [1, 1], tip: T,
+    feet: [{ at: g(xs + 0.1, zm + 0.17), pole: [-1, 0.6, 0.3] }, { at: g(xs + 0.14, zm - 0.18), pole: [-1, 0.6, -0.3] }],
+  }));
+  // Halfway up, a step in under it.
+  const T1 = T * 0.55, x1 = Math.max(tipped(L.bar, T1, va).x, tipped(L.seat, T1, vb).x) + 0.42;
+  t += 0.42 * k;
+  frames.push(body(t, s, {
+    hip: [x1 + 0.06, hipH * 0.86, zm], yaw: across + 0.15, bend: heavy ? 0.42 : 0.5, nod: 0.1,
+    hands: [{ at: at(L.bar, T1) }, { at: at(L.seat, T1) }], grip: [1, 1], tip: T1,
+    feet: [{ at: g(x1 + 0.02, zm + 0.2), pole: [-1, 0.5, 0.4] }, { at: g(xs + 0.12, zm - 0.18), pole: [-1, 0.6, -0.3] }],
+  }));
+  // Nearly up, standing beside it, turning to the bars.
+  const T2 = T * 0.16;
+  t += 0.36 * k;
+  frames.push(body(t, s, {
+    hip: [0.56, hipH * 0.97, zm + 0.04], yaw: -1.05, bend: 0.3,
+    hands: [{ at: at(L.bar, T2) }, { at: at(L.seat, T2) }], grip: [1, 1], tip: T2,
+    feet: [{ at: g(0.6, zm + 0.2) }, { at: g(0.66, zm - 0.18) }],
+  }));
+  // The right hand from the saddle to its grip, and on as getting on. (Mirrored, sat with both
+  // feet up, on the pedals as they stand: the cranks half a turn round, mirrored, are where they are.)
+  t += 0.34;
+  // (Mirrored, the left heel would be on the wrong side for the kickstand: it just goes up.)
+  const on = mount(frames, t, kind, c, s, right ? null : footing, right ? BIKE.ready + Math.PI : BIKE.ready, !right), end = on.end;
+  const holds: Holds = (h, _time, _door, _vp, out, tip) => {
+    // (Mirrored, the hands are swapped and the lean turned the other way.)
+    const hand = right ? 1 - h : h, lean = right ? -tip : tip;
+    tipped(hand === 0 ? L.bar : L.seat, lean, out);
+    if (right) out.x = -out.x;
+    return true;
+  };
+  if (right) {
+    frames.forEach(mirror);
+    // Sat from the right, the right foot down: over onto the left one, as the rider stops with.
+    frames.push(seatFrame(end + 0.42, cycleSeated(kind, s, footing), O, s, footing?.roll ?? 0));
+  }
+  frames.unshift(walkerFrame(0, from, s));
+  const move = new Move('cycle-on', new Track(frames), s, holds, null, 0, null, 1);
+  move.stand = on.stand;
+  return move;
+}
 
 // ---------- where a move starts ----------
 

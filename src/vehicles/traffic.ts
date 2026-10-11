@@ -9,7 +9,7 @@ import { NIGHT } from '../world/night';
 import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, trafficModel } from './cars';
 import type { Exhaust } from './exhaust';
 import type { Headlights } from './headlights';
-import { BIKE, BODY_COLORS, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
+import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
@@ -2031,9 +2031,9 @@ export class Traffic {
       const i = counts[w.type]++;
       if (i < bikes.instanceMatrix.count) {
         const airborne = w.air > 0 || w.vz > 0;
-        this.e.set(w.flip, w.heading, airborne ? w.side * 0.6 * w.tip : w.side * 1.38 * w.tip);
+        this.e.set(w.flip, w.heading, airborne ? w.side * 0.6 * w.tip : w.side * LIE_ROLL * w.tip);
         // Around its middle while it flips; lying on its side once down.
-        this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : 0.26 * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
+        this.m.compose(this.p.set(w.x, w.z + w.air + (airborne ? 0.5 : LIE_LIFT * w.tip), -w.y), this.q.setFromEuler(this.e), this.one);
         bikes.setMatrixAt(i, this.m);
         bikes.setColorAt(i, w.color);
         wheelsAt(w.type, this.m, null, w.color);
@@ -2148,6 +2148,33 @@ export class Traffic {
       if (d < bestD) { bestD = d; best = a; }
     }
     return best;
+  }
+
+  /**
+   * The nearest bike or scooter knocked over in traffic that lies still on its side, its rider gone
+   * (for picking up, ISSUES P32): its index and how far its middle is; null if none within `reach`.
+   */
+  fallenNear(x: number, y: number, reach: number, z = 0): { index: number; distance: number } | null {
+    let best: { index: number; distance: number } | null = null;
+    this.wrecks.forEach((w, index) => {
+      if (w.rider || w.air > 0 || w.vz > 0 || w.tip < 1 || Math.hypot(w.vx, w.vy) > 0.2 || Math.abs(w.z - z) > LEVEL_GAP) return;
+      const distance = Math.hypot(w.x - x, w.y - y);
+      if (distance < reach && (!best || distance < best.distance)) best = { index, distance };
+    });
+    return best;
+  }
+
+  /**
+   * Takes a fallen bike or scooter (fallenNear) off the road for the player: where it lies, and
+   * which way (its heading, and `side`: +1 lying over to its right). One landed upside down after a
+   * somersault lies as one turned round, over to its other side.
+   */
+  takeFallen(index: number): { type: VehicleType; color: THREE.Color; x: number; y: number; z: number; heading: number; side: number } | null {
+    const w = this.wrecks[index];
+    if (!w) return null;
+    this.wrecks.splice(index, 1);
+    const over = Math.cos(w.flip) < 0;
+    return { type: w.type, color: w.color, x: w.x, y: w.y, z: w.z, heading: over ? w.heading + Math.PI : w.heading, side: over ? -w.side : w.side };
   }
 
   /** Takes the closest AI vehicle (or the bus with id `only`) out of traffic for the player to drive (hijacking). */

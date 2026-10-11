@@ -5,8 +5,8 @@ import { DRIVING, FOOT_LEAN, FigureBatch, HERO_LOOK, newFooting, pedalPose, ride
 import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { loadMocap } from '../people/mocap';
 import { Ragdoll, Ragdolls } from '../people/ragdoll';
-import { carIn, carOut, cycleOff, cycleOn, standing, startSpot, type CycleKind, type Move } from '../people/boarding';
-import { BIKE, BODY_COLORS, VehicleType, bikeCranksGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots } from '../vehicles/models';
+import { carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type CycleKind, type Move } from '../people/boarding';
+import { BIKE, BODY_COLORS, LIE_ROLL, VehicleType, bikeCranksGeometry, bikeStandGeometry, lieLift, ownBikeGeometry, placeStand, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots } from '../vehicles/models';
 import { CARS, carGeometry, carLayout } from '../vehicles/cars';
 import { newWreck, holdDoor } from '../vehicles/wreck';
 import { Shuffle, footwork } from '../vehicles/drive';
@@ -15,7 +15,7 @@ import type { Vehicle } from '../vehicles/fleet';
 // Getting in and out of vehicles, pulling people out, pedalling and shuffling a bike back
 // (dev/boarding.html, ISSUES P29 P30), under the game's lights, for checking the moves frame by frame.
 // ?act=car-in|car-out|car-jack|bike-on|bike-off|bike-jack|ebike-on|ebike-off|ebike-jack|trike-on|
-//      trike-off|pedal|reverse; &side=-1 the passenger's side; &model=<car id>; &t=<s> holds that
+//      trike-off|bike-lift|ebike-lift|pedal|reverse; &side=-1 the passenger's side (lift: lying over to its right); &model=<car id>; &t=<s> holds that
 // moment; &view=side|front|back|top|close|far (or &cam=x,y,z&at=x,y,z); &slow=<k> plays it slower.
 
 const params = new URLSearchParams(location.search);
@@ -65,7 +65,7 @@ v.lamps = new THREE.Vector4(0, 0, 0, 0);
 const material = vehicleMaterial(v.color, { lamps: v.lamps, wreck: v.wreck });
 // &ghost=1: the vehicle see-through, to look at the body inside it.
 if (params.get('ghost') === '1') Object.assign(material, { transparent: true, opacity: 0.3, depthWrite: false });
-const object = new THREE.Mesh(type === VehicleType.Bike ? riddenBikeGeometry(false) : type === VehicleType.Car ? carGeometry(v.model).body : vehicleGeometry(type, false), material);
+const object = new THREE.Mesh(type === VehicleType.Bike ? ownBikeGeometry() : type === VehicleType.Car ? carGeometry(v.model).body : vehicleGeometry(type, false), material);
 object.castShadow = true;
 object.rotation.order = 'YXZ';
 v.object = object;
@@ -87,6 +87,14 @@ if (cranks) {
   cranks.castShadow = true;
   object.add(cranks);
 }
+// The kickstand: down as it stood, up as it's ridden (ISSUES V20).
+const stand = type === VehicleType.Bike ? new THREE.Mesh(bikeStandGeometry(), material) : null;
+if (stand) {
+  stand.castShadow = true;
+  object.add(stand);
+}
+/** Where the kickstand starts: up on a bike being got off or ridden or fallen, down on one stood parked. */
+const stand0 = act.endsWith('-off') || act.endsWith('-jack') || act.endsWith('-lift') || act === 'pedal' || act === 'reverse' ? 1 : 0;
 scene.add(object);
 
 const hero: Look = HERO_LOOK;
@@ -110,6 +118,11 @@ function build(): Move | null {
   const from = standing(start.x, start.z, start.yaw);
   const foot = kind === 'trike' ? null : stopped();
   if (act.endsWith('-off')) return cycleOff(kind, s, foot, trikeSeat);
+  if (act.endsWith('-lift') && kind !== 'trike') {
+    // Lying on its side, picked up (ISSUES P32): from a step short of where it's lifted from.
+    const lie = side < 0 ? LIE_ROLL : -LIE_ROLL, spot = liftSpot(kind, lie);
+    return cycleLift(kind, { ...standing(spot.x + Math.sign(spot.x) * 0.25, spot.z - 0.3, spot.yaw), tip: lie }, s, foot, lie);
+  }
   if (act.endsWith('-jack')) {
     const pose = { ...DRIVING };
     pose.mocap = undefined;
@@ -179,6 +192,8 @@ function draw(t: number): void {
     move.pose(mt, pose, root, at);
     if (type === VehicleType.Car && move.door) holdDoor(v, move.door, at.door);
     object.rotation.z = at.tip;
+    object.position.y = lieLift(at.tip);
+    if (stand) placeStand(stand, move.stand ? stand0 + (move.stand.to - stand0) * THREE.MathUtils.smoothstep(mt, move.stand.t0, move.stand.t1) : stand0);
     m.copy(level).multiply(new THREE.Matrix4().makeTranslation(root.x, 0, root.z));
     figures.add(m, hero, pose, 0);
     if (move.victim) {
@@ -223,6 +238,7 @@ function draw(t: number): void {
     }
     object.rotation.z = footing.roll;
     if (cranks) cranks.rotation.x = crank;
+    if (stand) placeStand(stand, stand0);
     object.updateMatrixWorld();
     m.copy(object.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(0, 0, BIKE.saddle[1]));
     pedalPose(pose, crank, 1, footing);

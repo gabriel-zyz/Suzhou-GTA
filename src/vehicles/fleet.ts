@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { WorldData } from '../world/types';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE } from './models';
+import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, ownBikeGeometry, parkedCarGeometry, bikeStandGeometry, placeStand, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
 import { CARS, TOP_SAMPLES, carGeometry, carLayout, carTops, isGreen, parkedModel } from './cars';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
@@ -219,6 +219,8 @@ export interface Vehicle {
   object?: THREE.Mesh;
   /** Knocked over by a car: flying or tumbling (`moving`), or lying on its side, where it can be driven over. */
   knocked?: Knock;
+  /** A shared bike's kickstand: 0 down (parked) .. 1 swung up (ridden; ISSUES V20). */
+  stand?: number;
   /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
   box?: THREE.Color;
   /** A standalone vehicle's body on its springs, its wheels turning (suspension.ts), and the wheels. */
@@ -596,7 +598,7 @@ export class Fleet {
     const bike = v.type === VehicleType.Bike;
     // The body; the wheels turn and steer as parts of their own, set by sync. A car has its cabin
     // and glass to see it through.
-    const object = new THREE.Mesh(bike ? riddenBikeGeometry(false) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
+    const object = new THREE.Mesh(bike ? ownBikeGeometry() : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
     if (car && carGeometry(v.model).glass.getAttribute('position').count) {
       const glass = new THREE.Mesh(carGeometry(v.model).glass, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck }));
       glass.renderOrder = 1;
@@ -618,6 +620,12 @@ export class Fleet {
       cranks.position.set(0, BIKE.bb[0], BIKE.bb[1]);
       cranks.castShadow = true;
       object.add(cranks);
+      // And the kickstand, down as it was parked, up as it's ridden (sync).
+      const stand = new THREE.Mesh(bikeStandGeometry(), material);
+      stand.name = 'stand';
+      stand.castShadow = true;
+      placeStand(stand, v.stand ?? 0);
+      object.add(stand);
     }
     object.castShadow = true;
     object.receiveShadow = true;
@@ -664,6 +672,10 @@ export class Fleet {
    */
   sync(v: Vehicle, lean = 0, bob = 0, air?: [number, number]): void {
     if (!v.object || v.knocked) return;
+    if (v.type === VehicleType.Bike) {
+      const stand = v.object.getObjectByName('stand');
+      if (stand) placeStand(stand, v.stand ?? 0);
+    }
     if (v.overturned) {
       // On its side or roof it keeps the turn it came to rest in; shoved, it slides along so.
       v.object.position.x = v.x;
@@ -859,6 +871,43 @@ export class Fleet {
     v.driven = undefined;
     const sp = Math.hypot(vx, vy);
     this.fling(v, vx * 0.9, vy * 0.9, sp > 6 ? 0.8 : 0.2, 0.6 + sp * 0.25);
+  }
+
+  /** How a bike or scooter lies on its side, knocked over and come to rest: its roll (rad, + over to its right), or 0 if it isn't lying there. */
+  lying(v: Vehicle): number {
+    const k = v.knocked;
+    return k && !k.moving && !k.sunk ? k.side * LIE_ROLL : 0;
+  }
+
+  /** Lays a bike or scooter down on its `side` (+1 its right), at rest (one fallen in traffic, taken over: Traffic.takeFallen). */
+  lay(v: Vehicle, side: number): void {
+    const object = this.take(v);
+    v.knocked = { vx: 0, vy: 0, vz: 0, air: 0, spin: new THREE.Vector3(), quat: new THREE.Quaternion(), moving: false, side, rest: 0, sunk: false };
+    object.rotation.order = 'YXZ';
+    v.knocked.quat.setFromEuler(new THREE.Euler(0, v.heading, side * LIE_ROLL, 'YXZ'));
+    if (!this.flying.includes(v)) this.flying.push(v);
+    v.knocked.rest = 1;
+    object.quaternion.copy(v.knocked.quat);
+    object.position.set(v.x, v.z + LIE_LIFT, -v.y);
+    const stand = object.getObjectByName('stand');
+    if (stand) placeStand(stand, v.stand ?? 0);
+  }
+
+  /** Someone takes hold of a fallen bike or scooter to lift it (ISSUES P32): no longer lying; it stands as they move it (sync). */
+  raise(v: Vehicle): void {
+    v.knocked = undefined;
+    const i = this.flying.indexOf(v);
+    if (i >= 0) this.flying.splice(i, 1);
+    if (v.object) v.object.rotation.order = 'YXZ';
+  }
+
+  /** Let go of halfway up (ISSUES P32): it falls back onto the side it leans to. */
+  drop(v: Vehicle, roll: number): void {
+    if (!v.object) return;
+    // (Settling from as high as it is held now: settle's height goes with rest.)
+    const rest = lieLift(roll) / LIE_LIFT / 3;
+    v.knocked = { vx: 0, vy: 0, vz: 0, air: 0, spin: new THREE.Vector3(), quat: v.object.quaternion.clone(), moving: false, side: roll < 0 ? -1 : 1, rest, sunk: false };
+    if (!this.flying.includes(v)) this.flying.push(v);
   }
 
   /** Stops a vehicle sliding (something else moves it now: a Driver, blown into the air). */
@@ -1098,14 +1147,14 @@ export class Fleet {
       } else if (!k.sunk) {
         // Settle onto its side.
         k.rest += dt;
-        rest.setFromEuler(euler.set(0, v.heading, k.side * 1.38, 'YXZ'));
+        rest.setFromEuler(euler.set(0, v.heading, k.side * LIE_ROLL, 'YXZ'));
         k.quat.slerp(rest, Math.min(1, dt * 6));
         if (k.rest > 1.5) this.flying.splice(i, 1);
       } else {
         this.flying.splice(i, 1);
       }
       const settled = !k.moving && !k.sunk ? Math.min(1, k.rest * 3) : 0;
-      v.object.position.set(v.x, v.z + k.air + (k.moving ? 0.45 : 0.26 * settled), -v.y);
+      v.object.position.set(v.x, v.z + k.air + (k.moving ? 0.45 : LIE_LIFT * settled), -v.y);
       v.object.quaternion.copy(k.quat);
     }
   }
