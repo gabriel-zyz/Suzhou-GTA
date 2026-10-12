@@ -5,7 +5,7 @@ import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
 import { WaterReflection, addCanalStone, addRiverSteps, buildCanals } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline } from './world/skyline';
+import { buildSkyline, loadSkylineData } from './world/skyline';
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
@@ -180,6 +180,8 @@ async function main(): Promise<void> {
   const shapes = loadBodies().catch((e) => console.warn('body: bodies not loaded, drawing the parts', e));
   // The Rocketbox avatars people are drawn as (people/avatars.ts); without them, the painted bodies.
   const dressed = loadAvatars().catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
+  // The Industrial Park's real towers for the skyline (world/skyline.ts); without them, generated ones.
+  const park = loadSkylineData();
   const world = await loadWorld(REGION, (t) => hud.setLoading(t));
   await clips;
   await shapes;
@@ -358,7 +360,7 @@ async function main(): Promise<void> {
     landmarks,
     rocks,
     // Towers beyond the moat, faded by their own haze rather than the city fog.
-    buildSkyline(world, (scene.fog as THREE.Fog).color),
+    buildSkyline(world, (scene.fog as THREE.Fog).color, await park),
   );
   // Graffiti, tags and small ads on the walls (art-style「街头和破旧」, ISSUES B46).
   const marks = buildStreetMarks(world, anisotropy);
@@ -498,7 +500,7 @@ async function main(): Promise<void> {
     u.cloud.value.set('#2e3850');
   }
 
-  // Far enough for the skyline beyond the old town (the Industrial Park towers are 5-9 km out).
+  // Far enough for the skyline beyond the old town (the Industrial Park's towers are 2-11 km out).
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 16000);
   // Mirror image for the canals, without the busy small things and the street surface (unseen from below anyway).
   // The street furniture, shop signs, poles and wires barely show in it either, broken up by the
