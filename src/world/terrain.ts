@@ -34,6 +34,8 @@ export const SKIRT = 0.9;
 const RAIL_FROM = 0.3;
 /** Street to full height along a viaduct ramp (m). */
 const RAMP_LENGTH = 170;
+/** How far along a town bridge on piers (东吴桥) its deck takes to come down to the street: its spiral at 苏州大学. */
+const TOWN_BRIDGE_RAMP = 55;
 /** Spacing of the piers under a viaduct (m). */
 const PIER_SPACING = 30;
 /** Street to full depth along an underpass (下穿) ramp (m). */
@@ -265,6 +267,8 @@ export interface Deck {
   arches: Arch[];
   /** How many arches, when the bridge says (RoadData.ar). */
   archCount?: number;
+  /** Level at `rise` all across the water, the approaches on land rising to it (RoadData.bf: 阊门 north). */
+  plateau?: boolean;
   /** Parapet height above the deck (0 = none). */
   rail: number;
   /** Stretches with a parapet on the left (0) and right (1) side, as [from, to] pairs. */
@@ -297,6 +301,10 @@ export const MOAT_PARAPET = 1.1;
 export function deckHeight(d: Deck, s: number): number {
   if (!d.arched && !d.rise) return DECK_BASE;
   const L = d.line.length;
+  if (d.plateau) {
+    const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
+    return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(g, 0), 1)))) / 2;
+  }
   const f = s <= d.crest ? s / d.crest : (L - s) / (L - d.crest);
   return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(f, 0), 1)))) / 2;
 }
@@ -330,6 +338,8 @@ export interface Viaduct {
   h: number[];
   hw: number;
   k: RoadClass;
+  /** A town bridge on piers (东吴桥, RoadData.vd), not an expressway: a balustrade and lamps, a yellow centre line. */
+  town?: boolean;
 }
 
 /** Walking height on a viaduct at distance s along it. */
@@ -813,7 +823,7 @@ export class Terrain {
         if (list[list.length - 1] !== i) list.push(i);
       }
     });
-    const bridge = (i: number) => roads[i].b === 1 && roads[i].k <= RoadClass.Medium && roads[i].p.length >= 4;
+    const bridge = (i: number) => roads[i].b === 1 && (roads[i].k <= RoadClass.Medium || !!roads[i].vd) && roads[i].p.length >= 4;
     const parent = new Map<number, number>();
     const find = (i: number): number => {
       while (parent.get(i) !== i) i = parent.get(i)!;
@@ -832,13 +842,16 @@ export class Terrain {
       list.push(i);
     }
     for (const comp of comps.values()) {
-      let length = 0, major = false, named = false;
+      let length = 0, major = false, named = false, town = 0;
       for (const i of comp) {
         length += polyline(roads[i].p).length;
         major ||= roads[i].k === RoadClass.Major;
         named ||= /快速|高架/.test(world.names[roads[i].n] ?? '');
+        town = Math.max(town, roads[i].vd ?? 0);
       }
-      if (major && length >= (named ? 150 : 400) * (world.meta.scale ?? 1)) this.addViaducts(world, comp, uses);
+      // (A town bridge on piers, 东吴桥: its own height, ramping down over its spiral or its long approach.)
+      if (town) this.addViaducts(world, comp, uses, { height: town, ramp: TOWN_BRIDGE_RAMP, town: true });
+      else if (major && length >= (named ? 150 : 400) * (world.meta.scale ?? 1)) this.addViaducts(world, comp, uses);
     }
   }
 
@@ -883,7 +896,7 @@ export class Terrain {
   }
 
   /** Heights along one connected viaduct system: ramps up from wherever it meets the street. */
-  private addViaducts(world: WorldData, comp: number[], uses: Map<string, number[]>, opts?: { height: number; ramp: number; cut: true }): void {
+  private addViaducts(world: WorldData, comp: number[], uses: Map<string, number[]>, opts?: { height: number; ramp: number; cut?: true; town?: true }): void {
     const roads = world.roads;
     const inComp = new Set(comp);
     const { minX, minY, maxX, maxY } = world.bounds;
@@ -963,6 +976,7 @@ export class Terrain {
       const r = roads[road];
       const v: Viaduct = {
         road, line: polyline(pts), h: ids.map((id) => target * smoothstep(dist[id] / ramp)), hw: Math.max(r.w / 2, 2), k: r.k,
+        ...(opts?.town ? { town: true } : {}),
       };
       this.elevated.add(road);
       if (opts?.cut) {
@@ -1103,20 +1117,22 @@ export class Terrain {
       used.add(i);
       let pts = r.p.slice();
       const isBridge = (j: number) => roads[j].b === 1 && !roads[j].bx && roads[j].k === r.k && !this.elevated.has(j);
+      // (A tall footbridge's flights run on further over land: 吴门桥, R43.)
+      const extend = r.bh ? Math.max(EXTEND, r.bh * 2.2 + 2) : EXTEND;
       for (let pass = 0; pass < 2; pass++) {
         for (let next = continuation(pts, used, isBridge, 0.7); next; next = continuation(pts, used, isBridge, 0.7)) {
           used.add(next.i);
           pts = pts.concat(next.pts.slice(2));
         }
         const street = continuation(pts, used, (j) => !roads[j].b, 0.5);
-        if (street) pts = pts.concat(head(street.pts, EXTEND).slice(2));
+        if (street) pts = pts.concat(head(street.pts, extend).slice(2));
         pts = reversed(pts);
       }
       // A bridge over the 乐桥 cutting carries the street's pavements across, over the river
       // between the cuttings too, as 人民路 does.
       const line = polyline(pts), first = this.decks.length;
       const walk = this.cuts.length && this.crossesCut(line) ? walkWidth(r) : 0;
-      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0);
+      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0, r.bh, r.bf === 1);
       if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
       for (let d = first; d < this.decks.length; d++) {
         this.decks[d].tone = toneOf(r);
@@ -1315,7 +1331,7 @@ export class Terrain {
    * Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump;
    * `arches`: always one, on that many arches).
    */
-  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0): void {
+  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0, height?: number, plateau = false): void {
     hw = Math.max(hw, 1.2);
     const center = this.wetIntervals(line, 0, 0.5);
     if (!center.length) return;
@@ -1356,7 +1372,8 @@ export class Terrain {
         arched = drivable ? !inTown : k <= RoadClass.Pedestrian || (span <= 16 && this.straight(line, s0, s1));
       }
       if (!arched && !bridge && span > (k === RoadClass.Footway ? 20 : MAX_CULVERT)) continue;
-      this.addDeck(line, s0, s1, hw, k, arched, arches);
+      if (plateau) arched = false;
+      this.addDeck(line, s0, s1, hw, k, arched, arches, height, plateau);
     }
   }
 
@@ -1370,27 +1387,33 @@ export class Terrain {
     return true;
   }
 
-  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0): void {
+  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0, height?: number, plateau = false): void {
     const span = s1 - s0;
     let rise = 0, ramp = 0.5;
     if (arched) {
       // The moat's footbridges stand higher than a canal hump: boats pass under (吴门桥, 万年桥).
-      rise = arches ? Math.min(Math.max(span * 0.12, 2.5), 5) : archRise(k, span);
-      ramp = Math.min(Math.max(rise * 1.4, 1.5), 4);
+      rise = height ?? (arches ? Math.min(Math.max(span * 0.12, 2.5), 5) : archRise(k, span));
+      // (A footbridge as tall as it really is comes down in long flights of steps, 吴门桥's about twice its height: R43.)
+      ramp = height ? height * 2 : Math.min(Math.max(rise * 1.4, 1.5), 4);
+    } else if (plateau && height) {
+      // Level across the water on piers, a straight flight up at either end (阊门 north, R43).
+      rise = height;
+      ramp = height * 2;
     }
     const a = Math.max(0, s0 - ramp), b = Math.min(line.length, s1 + ramp);
     const sub = subPolyline(line, a, b);
     if (sub.length < 0.5) return;
     const d: Deck = {
       line: sub, hw, s0: s0 - a, s1: s1 - a, arched, rise, crest: (s0 + s1) / 2 - a, arches: [],
-      rail: arched ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
+      rail: arched || (plateau && rise) ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
       ...(arches ? { archCount: arches } : {}),
+      ...(plateau && rise ? { plateau: true } : {}),
     };
-    if (arched) {
-      // Keep the approach ramps drivable.
+    if (arched || d.plateau) {
+      // Keep the approach ramps drivable (a footbridge given its height is climbed on steps).
       const shortest = Math.min(d.crest, sub.length - d.crest);
-      d.rise = Math.min(d.rise, (MAX_SLOPE * 2 * shortest) / Math.PI);
-      this.addArches(d);
+      if (!height) d.rise = Math.min(d.rise, (MAX_SLOPE * 2 * shortest) / Math.PI);
+      if (arched) this.addArches(d);
       // Parapets run down the ramps too, as far as the deck stands a step above the street,
       // so the hump can only be walked onto from its ends.
       let from = d.s0 - 0.5, to = d.s1 + 0.5;

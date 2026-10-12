@@ -72,6 +72,14 @@ export function buildStreetscape(buildings, ctx) {
     }
   });
 
+  // The street walls (ctx.streetWalls: [x0, y0, x1, y1, colour] each), which no shop may open behind.
+  const wallGrid = new BoxGrid(20);
+  const sw = ctx.streetWalls ?? [];
+  for (let i = 0; i + 4 < sw.length; i += 5) wallGrid.add(Math.min(sw[i], sw[i + 2]), Math.min(sw[i + 1], sw[i + 3]), Math.max(sw[i], sw[i + 2]), Math.max(sw[i + 1], sw[i + 3]), sw.slice(i, i + 4));
+  // City walls (ctx.cityWalls: { p: line, reach } each): their thick foot.
+  for (const { p, reach } of ctx.cityWalls ?? []) for (let i = 0; i + 3 < p.length; i += 2) wallGrid.add(Math.min(p[i], p[i + 2]) - reach, Math.min(p[i + 1], p[i + 3]) - reach, Math.max(p[i], p[i + 2]) + reach, Math.max(p[i + 1], p[i + 3]) + reach, [p[i], p[i + 1], p[i + 2], p[i + 3], reach]);
+  const nearWall = (x, y, r) => [...wallGrid.near(x, y, r)].some(([ax, ay, bx, by, reach]) => closestOnSegment(x, y, ax, ay, bx, by)[2] < (reach ?? r));
+
   const buildingGrid = new BoxGrid(40);
   for (const b of buildings) {
     const bx = boxed(b.ring, { b });
@@ -136,9 +144,18 @@ export function buildStreetscape(buildings, ctx) {
   }
   const nearMouth = (x, y) => [...mouthGrid.near(x, y, laneMouth)].some(([mx, my]) => Math.hypot(mx - x, my - y) <= laneMouth);
 
+  // Water, for the walls that look over a canal at the street beyond it (平江河's west bank facing 平江路: R43).
+  const wetRings = waterPolys.map((w) => boxed(w.ring));
+  const wetGrid = new BoxGrid(60);
+  for (const w of wetRings) wetGrid.add(w.minX, w.minY, w.maxX, w.maxY, w);
+  const wetAt = (x, y) => {
+    for (const w of wetGrid.near(x, y, 0)) if (x >= w.minX && x <= w.maxX && y >= w.minY && y <= w.maxY && pointInRing([x, y], w.ring)) return true;
+    return false;
+  };
+
   // ----- street-facing walls -----
   const slots = [];
-  let frontCount = 0, shopEdgeCount = 0;
+  let frontCount = 0, shopEdgeCount = 0, slotsBlocked = 0;
   for (const b of buildings) {
     const ring = b.ring;
     const n = ring.length;
@@ -177,13 +194,31 @@ export function buildStreetscape(buildings, ctx) {
 
       const count = Math.max(1, Math.round(len / SLOT_LENGTH));
       const slotLen = len / count;
+      // A shop only where one can walk up to it: no other house, or the back of a house, within a stride and a half
+      // of its front (48 shops in town had a neighbour's wall standing in their doorway: ISSUES R41 R43).
+      // Nor where the water comes between it and the street: its back is on a canal (平江河's west bank, R43).
+      const blocked = (t0, t1) => {
+        for (let t = t0 + 0.4; t <= t1 - 0.4; t += 0.7) {
+          for (const o of [0.5, 1.0, 1.5]) {
+            const x = ax + dx * t + nx * o, y = ay + dy * t + ny * o;
+            if (insideBuilding(x, y, b, 0.3) || nearWall(x, y, 0.35) || ctx.blockedAt?.(x, y)) return true;
+          }
+          for (let o = 0.5; o < best.gap + 0.5; o += 0.75) if (wetAt(ax + dx * t + nx * o, ay + dy * t + ny * o)) return true;
+        }
+        return false;
+      };
+      let open = 0;
       for (let k = 0; k < count; k++) {
         const t0 = k * slotLen, t1 = (k + 1) * slotLen;
+        if (blocked(t0, t1)) { slotsBlocked++; continue; }
+        open++;
         slots.push({
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri,
+          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
         });
       }
+      // (None left on this wall: a plain street front.)
+      if (!open) { b.fronts[i] = FRONT.STREET; shopEdgeCount--; }
     }
   }
 
@@ -457,7 +492,7 @@ export function buildStreetscape(buildings, ctx) {
   return {
     signs, signTexts, signLooks: shops.looks, trees, lamps, vehicles,
     stats: {
-      shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, signs: signs.length / 8,
+      shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, slotsBlocked, signs: signs.length / 8,
       trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, bikes: vehicles.length / 5 - ebikeEnd,
     },
   };

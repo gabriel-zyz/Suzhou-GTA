@@ -75,7 +75,7 @@ const MORE = {
 };
 const PLAIN_FORMS = [(s, t) => `${s}记${t}`, (s, t) => `老${s}${t}`, (s, t) => `小${s}${t}`, (s, t) => `${s}师傅${t}`, (s, t) => `${s}家${t}`];
 
-const TIER_WEIGHT = { A: 8, B: 4, C: 2, D: 1 };
+const TIER_WEIGHT = { A: 8, B: 4, C: 2, D: 1, F: 4 };
 /**
  * Where a tier's chains may open, how many each at most, how far from another of the same
  * chain, and how many on one street per km of it (at least one).
@@ -85,6 +85,8 @@ const TIER_RULES = {
   B: { zones: null, cap: Infinity, apart: 350, perKm: 0.6 },
   C: { zones: new Set(['观前街', '大马路', '十全街', '凤凰街']), cap: 6, apart: 500, perKm: 0.5 },
   D: { zones: new Set(['观前街', '大马路']), cap: 2, apart: 800, perKm: 0.5 },
+  // 仁恒仓街's houses: each brand one shop there and nowhere else (ISSUES R43).
+  F: { zones: new Set(['仁恒仓街']), cap: 1, apart: 0, perKm: Infinity },
 };
 /** How near one of its streets a shop named after a street-place (观前, 十全) stands. */
 const STREET_NEAR = 150;
@@ -93,7 +95,7 @@ const REPEAT_APART = 350;
 /** Share of the slots on ordinary streets left without a sign (shut, or between tenants). */
 const UNSIGNED = 0.12;
 /** Named areas first: the hand-written names go where people go. */
-const RANK = { 观前街: 0, 太监弄: 0, 平江路: 0, 十全街: 0, 凤凰街: 0, 山塘街: 0, '五卅路·公园路': 0, 葑门横街: 0, 苏大周边: 0, 医院周边: 0, 大马路: 1, 老城生活街: 2 };
+const RANK = { 仁恒仓街: 0, 观前街: 0, 太监弄: 0, 平江路: 0, 十全街: 0, 凤凰街: 0, 山塘街: 0, '五卅路·公园路': 0, 葑门横街: 0, 苏大周边: 0, 医院周边: 0, 大马路: 1, 老城生活街: 2 };
 
 function hashText(str) {
   let h = 2166136261;
@@ -224,7 +226,8 @@ export function assignShops(slots, ctx) {
     const x = (s.x0 + s.x1) / 2, y = (s.y0 + s.y1) / 2;
     const road = roads[s.ri];
     const street = streetName(road) ?? null;
-    let zone = zones.find((z) => z.circles.some(([cx, cy, r]) => Math.hypot(cx - x, cy - y) < r)) ?? zoneByRoad.get(street);
+    // (A slot can say its area: 仁恒仓街's houses, whatever lane they face.)
+    let zone = (s.zone && zoneByName.get(s.zone)) || zones.find((z) => z.circles.some(([cx, cy, r]) => Math.hypot(cx - x, cy - y) < r)) || zoneByRoad.get(street);
     const named = !!zone;
     if (!zone) zone = zoneByName.get((road.s ?? (road.k === 0 ? 0 : 1)) === 0 ? '大马路' : '老城生活街');
     return { s, x, y, street, zone, named, shop: null };

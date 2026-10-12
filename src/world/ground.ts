@@ -93,7 +93,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
     if (p.length < 4) continue;
     if (bridge) { addRibbon(hard, p, r.w, Y.bridge, COLORS.bridge); continue; }
-    if (s === null) { addRibbon(hard, p, r.w, Y.road[r.k], COLORS.footway); continue; }
+    // (The moat belt's footpath is tarmac, as a lane's; its 盘门 stretch porous concrete, the footway colour: R43.)
+    if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, Y.road[r.k], COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, Y.road[r.k], COLORS.footway); continue; }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
     if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little

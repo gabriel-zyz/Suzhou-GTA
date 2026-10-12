@@ -231,6 +231,17 @@ export interface RoadData {
   kh?: 1 | 2;
   /** Its kerb lamps are lantern lamps (宫灯), not the plain street lamp (人民路, 道前街; build-mini puts them with the lanterns). */
   kl?: 1;
+  /**
+   * A footbridge's deck this high above the street at its crown (m): 吴门桥 (about 10 m over the water), the flat-topped
+   * one north of 阊门 (ISSUES R43). Its approaches run out as far as the height asks, as stone flights.
+   */
+  bh?: number;
+  /** That footbridge is level across the water on stone piers, a straight flight up to it at either end (阊门 north). */
+  bf?: 1;
+  /** An elevated road bridge, its deck this high (m) over what it crosses, ramping down to the street (东吴桥; ISSUES R43). */
+  vd?: number;
+  /** A footpath's surface where it is known: 1 tarmac, 2 porous concrete (the moat belt's 步道; ISSUES R43). Else the pale footway band. */
+  ws?: 1 | 2;
 }
 
 /** Parapets of the moat bridges: granite posts with carved panels between (栏板望柱), or with black iron lattice. */

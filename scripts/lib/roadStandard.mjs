@@ -42,8 +42,8 @@ const CAR_FREE_PARTS = { 宫巷: { northOf: '富仁坊巷' } };
  */
 const BEHIND_CAR_FREE = new Set(['碧凤坊', '珍珠弄', '第一天门', '观巷']);
 /** Bridges ending at a barrier gate, behind which the town's traffic stays out (`nt`, as the campus lanes, R36):
- * 开泰桥 leads only to 苏州大学's north gate (B11). ISSUES R39. */
-const BARRIER_BRIDGES = new Set(['开泰桥']);
+ * 开泰桥 leads only to 苏州大学's north gate (B11), ISSUES R39; 东吴桥 comes down its spiral inside the campus (R43). */
+const BARRIER_BRIDGES = new Set(['开泰桥', '东吴桥']);
 /** 仓街 (above) is paving from wall to wall its whole length, no kerbs or markings, cars both ways (百度全景 2019,
  * ISSUES R31). 桃花坞大街 is paved so only east of 中街路, with planters along the shops (全景 2020-22); west of it
  * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of

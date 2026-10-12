@@ -454,7 +454,13 @@ const candidates = [];
 // south bank, a single stone arch; 蟠龙桥 between it and 人民桥, three arches (枣市桥's stones moved here in 2003).
 // Each footbridge's stone arches and real width (ar, w): 万年桥 three arches (rebuilt 2004), 吴门桥 one high arch
 // about 5 m wide, 蟠龙桥 three, about 4 m (枣市桥 was).
-const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w: 5 }], ['蟠龙桥', { ar: 3, w: 4 }]]);
+// 吴门桥 really stands about 10 m over the water, 66 m long with flights of steps either side (盘门景区, ISSUES R43): its
+// deck's crown height over the street, `bh`.
+const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w: 5, bh: 8 }], ['蟠龙桥', { ar: 3, w: 4 }]]);
+// The footbridge over the moat north of 阊门 (北码头) has no name anywhere we could find; it is level across the water on
+// stone piers, a straight granite flight with granite balustrades up to it at either end, some 4.5 m (全景 2017-05 from
+// the east bank, 卫星图: a narrow straight deck; ISSUES R43).
+const UNNAMED_FOOT_BRIDGES = [[-1891, 785, { bh: 4.5, bf: 1, w: 3 }]];
 {
   const NAMED = [['吴门桥', -764, -2515], ['蟠龙桥', -468, -2462]];
   for (const r of core.roads) {
@@ -466,6 +472,8 @@ const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w
         r.n = names.indexOf(hit[0]);
         if (r.n < 0) { r.n = names.length; names.push(hit[0]); }
       }
+      const plain = UNNAMED_FOOT_BRIDGES.find(([x, y]) => Math.hypot(mx - x, my - y) < 20);
+      if (plain) Object.assign(r, plain[2]);
     }
     const F = FOOT_BRIDGES.get(nameOf(r.n));
     if (F) Object.assign(r, F);
@@ -490,10 +498,19 @@ const moatPath = (r) => {
 };
 // (Added after the other roads are settled, so the streets keep their numbers and what is seeded by them.)
 const moatPaths = [];
+// 东吴桥: a concrete bridge on columns from 苏州大学 over the moat and on east past the old blocks, about 6 m up, a 7 m
+// deck with a dashed yellow line between pale green balustrades with ball-topped posts and black lamps; at the campus
+// end it comes down round a spiral (全景 2017-05 on the deck; ISSUES R43). Cars from the campus use it, the town's
+// traffic doesn't (`nt`, roadStandard.mjs BARRIER_BRIDGES). Kept whole, with the moat paths; Terrain lays it out as a
+// town viaduct (`vd`).
+const DONGWU = { w: 7, vd: 6 };
+const dongwu = [];
 core.roads.forEach((r, i) => {
-  // 东吴桥 is a concrete footbridge from 苏州大学 over the moat and 莫邪路, a spiral ramp at the campus end (百度全景
-  // 莫邪路 2020); the bridge code would make it a stone hump, so it waits (ISSUES B61, 待办).
-  if (nameOf(r.n) === '东吴桥') return;
+  if (nameOf(r.n) === '东吴桥') {
+    const p = warpFlat(r.p, false, 8);
+    if (p.length >= 4) dongwu.push({ ...r, ...DONGWU, p });
+    return;
+  }
   const inside = allInPatch(r.p);
   if (r.k === 4 && !inside && !moatPath(r)) return;
   if (r.k === 4 && !inside) {
@@ -701,6 +718,8 @@ for (let pass = 0; pass < 4; pass++) {
 }
 kept.push(...moatPaths);
 log(`[mini] moat belt footpaths kept: ${moatPaths.length}`);
+kept.push(...dongwu);
+log(`[mini] 东吴桥 kept: ${dongwu.length} ways, ${dongwu.reduce((n, r) => n + r.p.length / 2, 0)} points`);
 log(`[mini] roads kept ${kept.length} of ${core.roads.length} (lanes dropped: ${droppedCrowded} crowded, ${droppedWet} in water; ${rejoined} crowded pieces kept to join their lanes up, ${named} named lanes in the town, ${reconnected} to join cut-off lanes to the network: ${rejoinedNames.join(' ')})`);
 // 临顿路 is a boulevard of two carriageways with planted belts (百度全景, 2019), mapped as one
 // two-way line: it is divided here, so its profile can lay it out as 人民路's is. 临顿河 runs
@@ -775,11 +794,22 @@ let qmLaidBelow = -Infinity;
   log(`[mini] 齐门路 divided: ${JSON.stringify(stats)}, from 临顿路 [${r0.toFixed(1)}, ${l0.toFixed(1)}]`);
 }
 // Other streets with belts of hedge and trees each side and side lanes outside them (三块板: 养育巷,
-// 中街路, 司前街, 东大街, 景德路; 百度全景 2019-2022, ISSUES R29), mapped as one two-way line. No
-// canal close by: the carriageways sit evenly either side of it.
-for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路']) {
+// 中街路, 司前街, 东大街, 景德路; 百度全景 2019-2022, ISSUES R29; 白塔东路 from 临顿路 to 平江路, R43), mapped as
+// one two-way line. No canal close by: the carriageways sit evenly either side of it.
+// (白塔东路 only as far as its bridge over 平江河: east of it a plain two-way road.)
+const btWest = new Set();
+{
+  const own = kept.filter((r) => names[r.n] === '白塔东路' && !r.o && !r.u && r.p.length >= 4);
+  const ends = (r) => [vkey(r.p[0], r.p[1]), vkey(r.p.at(-2), r.p.at(-1))];
+  const reached = new Set(kept.filter((r) => names[r.n] === '临顿路').flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [vkey(v, r.p[i + 1])]))));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const r of own) if (!r.b && !btWest.has(r) && ends(r).some((k) => reached.has(k))) { btWest.add(r); ends(r).forEach((k) => reached.add(k)); grew = true; }
+  }
+}
+for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路', '白塔东路']) {
   const apart = carriagewayWidth(name) + 0.3;
-  const stats = divideStreet(kept, names, name, [0, 1], () => [apart / 2, apart / 2]);
+  const stats = divideStreet(kept, names, name, [0, 1], () => [apart / 2, apart / 2], name === '白塔东路' ? { only: (r) => btWest.has(r) } : {});
   log(`[mini] ${name} divided: ${JSON.stringify(stats)}`);
 }
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
@@ -1015,6 +1045,9 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
   }
   log(`[mini] 干将路: railings along the kerb of ${planterRails} carriageway ways`);
 }
+
+/** The lane cars drive down a paved street that takes them one way (宫巷 south of 碧凤坊; m, R43). */
+const PAVED_CAR_LANE = 6;
 
 // The trees in the pavements of the streets (小马路) inside the moat, as the 百度全景 shows them (2019-22, ISSUES G8),
 // where the kind the streetscape picks from the name is wrong; NO_TREES where the pavements have none (compound walls,
@@ -1443,7 +1476,8 @@ log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
 // lamps) or 'lantern' (宫灯); corridor: covered walkways in place of the pavements; arch: tied arches.
 const MOAT_BRIDGES = [
   { road: '景德路', bridge: '景德桥', parapet: 'stone', lamps: 'arm' },
-  { road: '金门路', bridge: '金门桥', parapet: 'stone', lamps: 'lantern' },
+  // (金门路's bridge is 南新桥: OSM, 全景 2022-09; ISSUES R40. Its name goes on the map: `poi`.)
+  { road: '金门路', bridge: '南新桥', parapet: 'stone', lamps: 'lantern', poi: true },
   { road: '西中市', bridge: '阊门吊桥', corridor: true },
   { road: '清塘路', bridge: '惠济桥', parapet: 'stone', median: 'rail', lamps: 'arm' },
   { road: '人民路', north: true, bridge: '平门桥', corridor: true, median: 'rail' },
@@ -1511,10 +1545,16 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
       let edge = -1;
       for (let i = 0; i + 1 < c.length && edge < 0; i++) if (segsCross([...c[i], ...c[i + 1]], ring)) edge = (cum[i] + cum[i + 1]) / 2;
       if (edge >= 0) {
-        let lo = edge, hi = edge;
-        for (let dry = 0; lo > 0 && dry < 4; lo -= 1) dry = wetHere(lo) ? 0 : dry + 1;
-        for (let dry = 0; hi < total && dry < 4; hi += 1) dry = wetHere(hi) ? 0 : dry + 1;
-        const from = Math.max(0, lo - 6), to = Math.min(total, hi + 6);
+        // Out from the edge to the last water under the bridge ways themselves (not the 10 m run on past their ends),
+        // dry stretches and all: 新市桥 crosses the moat and, past 45 m of bank, the 9 m stream on its east, OSM's one
+        // bridge way (全景 2016-02 and 2022-09: the white balustrades run on over it to the junction). The deck stopped
+        // on the bank and left the stream across the road (ISSUES R44).
+        const lastWet = (dir) => {
+          let last = edge;
+          for (let t = edge; t >= 10 && t <= total - 10; t += dir) if (wetHere(t)) last = t;
+          return last;
+        };
+        const from = Math.max(0, lastWet(-1) - 11), to = Math.min(total, lastWet(1) + 11);
         const clipped = [at(from).slice(0, 2)];
         for (let i = 1; i < c.length - 1; i++) if (cum[i] > from && cum[i] < to) clipped.push(c[i]);
         clipped.push(at(to).slice(0, 2));
@@ -1571,6 +1611,12 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
       let n = names.indexOf(B.bridge);
       if (n < 0) { n = names.length; names.push(B.bridge); }
       for (const r of ways) addWalkways(r, n, wetAt, !pair);
+    }
+    if (B.poi) {
+      const d = moatBridges.at(-1).p, mid = Math.floor(d.length / 4) * 2;
+      let n = names.indexOf(B.bridge);
+      if (n < 0) { n = names.length; names.push(B.bridge); }
+      pois.push({ n, x: r1((d[mid - 2 >= 0 ? mid - 2 : 0] + d[mid]) / 2), y: r1((d[mid - 1 >= 0 ? mid - 1 : 1] + d[mid + 1]) / 2), k: 'attraction' });
     }
     done.push(`${B.bridge ?? B.road} ${ways.length}×${B.road} ${r1(w)} m`);
   }
@@ -1635,7 +1681,8 @@ const onMoatDeck = (x, y) => moatBridges.some((m) => {
   const NEED = 0.5;
   const streets = new BoxGrid(30), decks = new BoxGrid(30);
   for (const r of kept) {
-    if (r.u || r.k > 2) continue;
+    // (Paved streets too: 平江路 runs along its river with the water at the edge of the paving, not in it; R43.)
+    if (r.u || r.k > 3) continue;
     for (let j = 0; j + 3 < r.p.length; j += 2) {
       const [ax, ay, bx, by] = r.p.slice(j, j + 4);
       (r.b ? decks : streets).add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), [ax, ay, bx, by, r]);
@@ -1730,6 +1777,25 @@ const onMoatDeck = (x, y) => moatBridges.some((m) => {
     }
   }
   log(`[mini] gardens cut along car streets: ${split.join(', ') || 'none'}`);
+}
+
+// 东吴桥 comes down at 苏州大学 round a spiral with a lawn, shrubs and pines in its middle (全景 2017-05, ISSUES R43):
+// the ground inside the turn is green, so no house is put down there. (The turn: its first points, a few metres apart,
+// up to where the way runs on straight in long steps.)
+{
+  const r = kept.find((q) => q.vd);
+  if (r) {
+    const P = unflat(r.p), loop = [P[0]];
+    for (let i = 1; i < P.length && Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]) < 9; i++) loop.push(P[i]);
+    const cx = loop.reduce((t, q) => t + q[0], 0) / loop.length, cy = loop.reduce((t, q) => t + q[1], 0) / loop.length;
+    const rad = loop.reduce((t, q) => t + Math.hypot(q[0] - cx, q[1] - cy), 0) / loop.length - r.w / 2 - 1;
+    if (rad > 3) {
+      const ring = [];
+      for (let k = 0; k < 20; k++) ring.push(r1(cx + Math.cos((k / 20) * 2 * Math.PI) * rad), r1(cy + Math.sin((k / 20) * 2 * Math.PI) * rad));
+      green.push({ p: ring, k: 0 });
+      log(`[mini] 东吴桥's spiral: a lawn of radius ${rad.toFixed(1)} m in the middle at (${cx.toFixed(0)},${cy.toFixed(0)})`);
+    }
+  }
 }
 
 // ---------- buildings ----------
@@ -2014,7 +2080,15 @@ const stopList = placeBusStops(kept.filter((r) => !r.u), {
   isClear: (ring) => !hard.hits([ring]),
 });
 if (stopList.missing.length) log(`[mini] real bus stops not placed: ${stopList.missing.join(' ')}`);
-for (const st of stopList) occ.fill([st.ring], 1, 0.5);
+// (And a way along the pavement behind each shelter, so no house is built against its back wall and the shop doors
+// behind it stay open: 公交候车亭 stand at the kerb with the pavement going on behind, R43.)
+for (const st of stopList) {
+  occ.fill([st.ring], 1, 0.5);
+  if (st.island) continue;
+  const rx = st.dy, ry = -st.dx, L = 7.2 / 2 + 0.6, D = 1.7 / 2;
+  const back = [[-L, D], [L, D], [L, D + 1.6], [-L, D + 1.6]].flatMap(([u, v]) => [st.x + st.dx * u + rx * v, st.y + st.dy * u + ry * v]);
+  occ.fill([back], 1, 0.3);
+}
 const nameIndex = (str) => {
   let i = names.indexOf(str);
   if (i < 0) { i = names.length; names.push(str); }
@@ -2157,6 +2231,8 @@ for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl
 // lies to the right of it (east).
 const XIANGMEN = { name: '相门', line: [[1529, 192], [1520, 234], [1466, 486]], tower: [1520, 234], half: 5.5, base: [15, 8] };
 const cityWalls = [], cityGates = [];
+/** How far a city wall's foot reaches from its line (as CITY_WALL.foot in src/world/landmarkGates.ts). */
+const CITY_WALL_FOOT = 5.4;
 /** Ground kept clear for 相门's wall and tower and for 苏州大学's gate and forecourt. */
 const gateGround = new Raster(gridBounds, 0.5);
 {
@@ -4015,6 +4091,25 @@ const civicSites = [];
     }
     stats.push(`公厕 ${placed.length} 座（老式 ${placed.filter((q) => q.old).length}，清掉 ${placed.reduce((n, q) => n + q.cleared, 0)} 栋；${skipped} 处不放）`);
   }
+  // 仁恒仓街's two old buildings, kept through the rebuilding (ISSUES R43; 网易 2023-10: 民国时期的故居花园和晚清的凤凰厅):
+  // 故居花园, the 民国 house at 仓街 1号 by 干将路, a gallery now, two storeys of grey brick with red-brick arches under
+  // a hipped roof among a few trees, in the square's corner on 仓街; 凤凰厅, the late-Qing carved hall, on the north side
+  // past 码头广场 where the walk goes on toward 耦园 (效果图解读, 知乎): whitewashed under a 歇山 roof. Their real places
+  // weren't found on the satellite; the frame is the quarter's own (renhengAt), shrunk as the map is.
+  if (renhengAt) {
+    const o = renhengAt(0, 0), e = renhengAt(10, 0), k = Math.hypot(e[0] - o[0], e[1] - o[1]) / 10;
+    const F = frame(o[0], o[1], (e[0] - o[0]) / (10 * k), (e[1] - o[1]) / (10 * k));
+    const box = (u0, u1, v0, v1) => [u0 * k, u1 * k, v0 * k, v1 * k];
+    const villa = civicBox(F, box(21, 37, -1, 13), 9, CIVIC_LOOK.COLONIAL, '故居花园', ROOF.HIP, {}, false, 3);
+    if (villa) {
+      civicKeepOut.push(rectRing(F, ...box(19, 39, -3, 15)));
+      for (const [u, v] of [[19, 16], [39, 15], [40, -2]]) tree(F, u * k, v * k, 0.8, TREE.OSMANTHUS);
+    }
+    const v0 = renhengAt.laneV('塔巷', 193) + 6, v1 = renhengAt.laneV(null, 193) - 6;
+    const hall = civicBox(F, box(187, 199, v0, Math.min(v1, v0 + 12)), 8, CIVIC_LOOK.WHITE, '凤凰厅', ROOF.HIP_GABLE, {}, false, 3);
+    if (hall) civicKeepOut.push(rectRing(F, ...box(186, 200, v0 - 1, Math.min(v1, v0 + 12) + 1)));
+    stats.push(`仁恒仓街老房子: 故居花园${villa ? '' : '放不下'}、凤凰厅${hall ? '' : '放不下'}`);
+  }
   // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
   for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {
     if (pois.some((q) => nameOf(q.n) === name)) continue;
@@ -4041,28 +4136,28 @@ const civicSites = [];
 // Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
 // there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
 // The bridges over the canals count here too, their pavements carried across (五龙堂, 中街路: ISSUES R41).
-{
-  let dropped = 0;
-  const bridgeFronts = new BoxGrid(20);
-  for (const r of kept) {
-    if (r.k > 3 || !r.b || r.u || r.bx) continue;
-    const reach = r.w / 2 + frontOf(r) - 0.2;
-    for (let j = 0; j + 3 < r.p.length; j += 2) {
-      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
-      bridgeFronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+const bridgeFronts = new BoxGrid(20);
+for (const r of kept) {
+  if (r.k > 3 || !r.b || r.u || r.bx) continue;
+  const reach = r.w / 2 + frontOf(r) - 0.2;
+  for (let j = 0; j + 3 < r.p.length; j += 2) {
+    const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+    bridgeFronts.add(Math.min(ax, bx) - reach, Math.min(ay, by) - reach, Math.max(ax, bx) + reach, Math.max(ay, by) + reach, { ax, ay, bx, by, reach });
+  }
+}
+const onBridge = (p) => {
+  const n = p.length / 2;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, L = Math.hypot(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.5));
+    for (let k = 0; k < steps; k++) {
+      const x = p[2 * i] + ((p[2 * j] - p[2 * i]) * k) / steps, y = p[2 * i + 1] + ((p[2 * j + 1] - p[2 * i + 1]) * k) / steps;
+      for (const sg of bridgeFronts.near(x, y, 0)) if (sg.reach - closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] > STREET_TOL) return true;
     }
   }
-  const onBridge = (p) => {
-    const n = p.length / 2;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, L = Math.hypot(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.5));
-      for (let k = 0; k < steps; k++) {
-        const x = p[2 * i] + ((p[2 * j] - p[2 * i]) * k) / steps, y = p[2 * i + 1] + ((p[2 * j + 1] - p[2 * i + 1]) * k) / steps;
-        for (const sg of bridgeFronts.near(x, y, 0)) if (sg.reach - closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] > STREET_TOL) return true;
-      }
-    }
-    return false;
-  };
+  return false;
+};
+{
+  let dropped = 0;
   for (let i = outBuildings.length - 1; i >= 0; i--) {
     const b = outBuildings[i];
     if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
@@ -4075,9 +4170,95 @@ const civicSites = [];
   }
   log(`[mini] buildings still on a street or its pavement dropped: ${dropped}`);
 }
+// Houses that back on to a canal stand on its bank, their walls going straight down into the water (平江河, 中张家巷河:
+// 卫星图 and 全景; ISSUES G11 R43). The squeezed map leaves most of them 2-8 m off the water with a strip of ground
+// behind. Where nothing comes between (no street, footpath or other house), the back wall is moved out to the water,
+// a hand's breadth short of it; its pitched roof grows with it. The street fronts stay where they are, so do the shops.
+{
+  const water = new Raster(gridBounds, 0.5), ways = new Raster(gridBounds, 0.5), built = new Raster(gridBounds, 0.5);
+  for (const w of waterPolys) water.fill([w.p, ...(w.hl ?? [])]);
+  // (A street's pavement too, as far as the houses keep back from it: frontOf.)
+  for (const r of kept) ways.strokeLine(r.p, r.w / 2 + (r.k === 4 ? 0.6 : frontOf(r) + 0.3));
+  // (Nor across a garden, a park, the moat belt or a square to a pond or the moat.)
+  for (const g of green) ways.fill([g.p]);
+  for (const q of plazas) ways.fill([q.p]);
+  for (const b of outBuildings) if (!b.gone) built.fill([b.p]);
+  for (const h of outHouses) if (!h.gone) built.fill([boxRing(h[0], h[1], h[2], h[3], h[4])]);
+  const REACH = 8, GAP = 0.3;
+  /** How far out from (x, y) along (nx, ny) the water starts; null when a way or another house comes first, or none near. */
+  const toWater = (x, y, nx, ny) => {
+    for (let d = 0.4; d <= REACH; d += 0.25) {
+      const px = x + nx * d, py = y + ny * d;
+      if (water.get(px, py)) return d;
+      if (ways.get(px, py) || (d > 0.9 && built.get(px, py))) return null;
+    }
+    return null;
+  };
+  /** How far an edge (a to b, outward normal n) can move out to the water: the least of three probes along it, or 0. */
+  const reach = (ax, ay, bx, by, nx, ny) => {
+    let least = Infinity;
+    for (const t of [0.15, 0.5, 0.85]) {
+      const d = toWater(ax + (bx - ax) * t, ay + (by - ay) * t, nx, ny);
+      if (d === null) return 0;
+      least = Math.min(least, d);
+    }
+    return least - GAP >= 0.5 ? least - GAP : 0;
+  };
+  let walls = 0, houses = 0, metres = 0, held = 0;
+  for (const b of outBuildings) {
+    if (b.gone || b.n != null || b.civic || b.rh || (b.s !== STYLE.TRADITIONAL && b.s !== STYLE.MODERN)) continue;
+    const P = unflat(b.p), sgn = signedArea(P) > 0 ? 1 : -1, n = P.length;
+    for (let i = 0; i < n; i++) {
+      const [ax, ay] = P[i], [bx, by] = P[(i + 1) % n], L = Math.hypot(bx - ax, by - ay);
+      if (L < 2) continue;
+      // Outward normal: right of the edge for a counter-clockwise ring.
+      const nx = ((by - ay) / L) * sgn, ny = (-(bx - ax) / L) * sgn;
+      const d = reach(ax, ay, bx, by, nx, ny);
+      if (!d) continue;
+      P[i] = [ax + nx * d, ay + ny * d];
+      P[(i + 1) % n] = [bx + nx * d, by + ny * d];
+      // (The probes look straight out from the wall; its corners, carried along, can still cut into a street or a bridge
+      // beside it: 白塔东路 over 平江河 at (404,560). Then the wall stays.)
+      if (intrusion(P.flat()).d > STREET_TOL || onBridge(P.flat())) {
+        held++;
+        P[i] = [ax, ay];
+        P[(i + 1) % n] = [bx, by];
+        continue;
+      }
+      // The roof's box, where the wall is one of its ends or sides.
+      if (b.g) {
+        const [cx, cy, ang, hl, hw, kind] = b.g, ux = Math.cos(ang), uy = Math.sin(ang), along = nx * ux + ny * uy;
+        if (Math.abs(along) > 0.9) b.g = [r1(cx + nx * d / 2), r1(cy + ny * d / 2), ang, r2(hl + d / 2), hw, kind];
+        else if (Math.abs(along) < 0.45) b.g = [r1(cx + nx * d / 2), r1(cy + ny * d / 2), ang, hl, r2(hw + d / 2), kind];
+      }
+      walls++;
+      metres += d;
+    }
+    b.p = P.flat().map(r1);
+  }
+  for (const h of outHouses) {
+    if (h.gone) continue;
+    const [cx, cy, ang, hl, hw] = h, ux = Math.cos(ang), uy = Math.sin(ang);
+    // Its four sides: (normal, half extent across it).
+    for (const [nx, ny, key] of [[ux, uy, 3], [-ux, -uy, 3], [-uy, ux, 4], [uy, -ux, 4]]) {
+      const half = key === 3 ? h[3] : h[4], along = key === 3 ? h[4] : h[3], px = h[0] + nx * half, py = h[1] + ny * half;
+      const tx = -ny, ty = nx;
+      const d = reach(px - tx * along, py - ty * along, px + tx * along, py + ty * along, nx, ny);
+      if (!d) continue;
+      const grown = key === 3 ? [h[0] + nx * d / 2, h[1] + ny * d / 2, ang, h[3] + d / 2, h[4]] : [h[0] + nx * d / 2, h[1] + ny * d / 2, ang, h[3], h[4] + d / 2];
+      if (intrusion(boxRing(...grown)).d > STREET_TOL || onBridge(boxRing(...grown))) { held++; continue; }
+      h[key] = r2(h[key] + d / 2);
+      h[0] = r1(h[0] + nx * d / 2);
+      h[1] = r1(h[1] + ny * d / 2);
+      houses++;
+      metres += d;
+    }
+  }
+  log(`[mini] walls moved out to the canal they back on to: ${walls} on buildings, ${houses} on houses, ${metres.toFixed(0)} m in all; ${held} kept where a corner would cut into a street`);
+}
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
-  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b };
+  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
 }).filter((sb) => !sb.out.gone);
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
   id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone,
@@ -4104,6 +4285,12 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   streetName: (r) => nameOf(r.n) || null,
   locate: ([lon, lat]) => fromLonLat(lon, lat),
   playable: inTownNew,
+  // (The street walls along the fronts, 2 m pieces: no shop opens behind one, R43.)
+  streetWalls: frontage.walls,
+  // (And the city walls, 阊门's and 相门's: half as thick as CITY_WALL.foot in landmarkGates.ts, and a stride; the gates'
+  // bases and towers (gateGround); the garden walls.)
+  cityWalls: [...cityWalls.map((l) => ({ p: l, reach: CITY_WALL_FOOT + 0.35 })), ...gardenWalls.map((l) => ({ p: l, reach: 0.5 }))],
+  blockedAt: (x, y) => gateGround.get(x, y) !== 0,
   scale: 0.6,
   laneMouth: 30,
   // Lanes lined with shops all the way (百度全景 2014-2022, ISSUES B36): round 观前街, 人民路 and 十全街.
@@ -4139,10 +4326,15 @@ let lanterns = [];
   }
   street.trees = filter([...offBanks, ...bankTrees, ...bankPlants, ...gardenTrees], TREE_STRIDE);
   // No tree stands on a carriageway, and none on a bridge (whose deck is wider than its road). A pedestrian street
-  // with a row of its own (宫巷, STREET_TREES) keeps it where no cars go: the trees stand in its paving (ISSUES G10;
-  // 宫巷 south of 碧凤坊 is one-way for cars over the whole paving, so none there for now).
+  // with a row of its own (宫巷, STREET_TREES) keeps it where no cars go: the trees stand in its paving (ISSUES G10).
+  // South of 碧凤坊 cars drive one way down 宫巷, in a lane about 6 m wide in the middle of the paving with cars parked
+  // either side (全景 2016-19): only that lane is kept clear (PAVED_CAR_LANE, as src/dev/checks.ts; R43).
   const decks = new Raster(gridBounds, 0.5);
-  for (const r of kept) if (!(r.s === STD.PEDESTRIAN && r.pt >= 0 && !r.b && !r.o)) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
+  for (const r of kept) {
+    const paved = r.s === STD.PEDESTRIAN && r.pt >= 0 && !r.b;
+    if (paved && r.o) decks.strokeLine(r.p, Math.min(r.w / 2, PAVED_CAR_LANE / 2) + 0.2);
+    else if (!paved) decks.strokeLine(r.p, r.w / 2 + (r.b ? 1.6 : 0.2));
+  }
   street.trees = street.trees.filter((_, i, arr) => !decks.get(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]) && !onMoatDeck(arr[i - (i % TREE_STRIDE)], arr[i - (i % TREE_STRIDE) + 1]));
   street.lamps = filter(street.lamps, 3).filter((_, i, arr) => !inLeqiao(arr[i - (i % 3)], arr[i - (i % 3) + 1]) && !banks.get(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
   // Lantern lamps along the top of the 乐桥 cutting's outer walls, between the balustrade and the slip road.
@@ -4547,6 +4739,8 @@ let yardTrees = 0;
     for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) things.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 0.9);
     for (let i = 0; i + 4 < street.vehicles.length; i += 5) things.strokeLine([street.vehicles[i], street.vehicles[i + 1], street.vehicles[i], street.vehicles[i + 1]], 1.2);
     for (let i = 0; i + 2 < street.lamps.length; i += 3) things.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 0.6);
+    // (Nor in front of a shop's door: a waste point or a bike shed stood in the way of some, R43.)
+    for (let i = 0; i + 7 < street.signs.length; i += 8) things.strokeLine(street.signs.slice(i, i + 4), 1.8);
     const taken = new Raster(gridBounds, 0.5);
     /** A fixture's footprint: local x across its front (to the left of the way it faces), z out of its front. */
     const ringAt = (x, y, face, x0, x1, z0, z1) => {
@@ -5522,7 +5716,7 @@ const boundaryOut = [...boundary];
   const ring = unflat(boundary), n = ring.length;
   for (const r of kept) {
     // (Not the covered walkways along 人民桥, 平门桥 and 阊门吊桥: they go with their streets, barred at the middle.)
-    if (!r.b || !((r.k === 4 && !nameOf(r.n)) || FOOT_BRIDGES.has(nameOf(r.n)))) continue;
+    if (!r.b || !((r.k === 4 && !nameOf(r.n)) || FOOT_BRIDGES.has(nameOf(r.n)) || r.vd)) continue;
     const pts = unflat(r.p);
     for (let j = 0; j + 1 < pts.length; j++) {
       const [ax, ay] = pts[j], [bx, by] = pts[j + 1];
@@ -5558,6 +5752,21 @@ const boundaryOut = [...boundary];
   boundaryOut.length = 0;
   for (const [x, y] of out) boundaryOut.push(r1(x), r1(y));
   log(`[mini] footbridges walked across: ${notches.map((c) => `${c.name} ${c.reach.toFixed(0)} m`).join(', ')}`);
+}
+// The moat belt's footpath (环古城河健身步道) is tarmac (步道 全景 2017, north side; ISSUES R43), but for the 盘门 stretch
+// from 新市桥 round to 蟠龙桥, relaid in porous concrete (透水混凝土: 江苏网络电视台 2015-10), which keeps the pale
+// footway colour. Its bridges keep their stone.
+{
+  let tar = 0, concrete = 0;
+  for (const r of kept) {
+    if (!r.mp || r.b) continue;
+    const xs = r.p.filter((_, i) => i % 2 === 0), ys = r.p.filter((_, i) => i % 2 === 1);
+    const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    const panmen = mx > -700 && mx < -195 && my < -1080;
+    r.ws = panmen ? 2 : 1;
+    if (panmen) concrete++; else tar++;
+  }
+  log(`[mini] moat belt footpaths: ${tar} tarmac, ${concrete} porous concrete (盘门)`);
 }
 for (const r of kept) delete r.mp;
 const world = {

@@ -113,7 +113,7 @@ const DIVIDE_SMOOTH = 60;
 export function divideStreet(roads, names, name, axis, offsets, opts = {}) {
   const fixed = opts.fixed ?? new Map(), through = new Set([...(opts.through ?? []), ...fixed.keys()]);
   const leave = new Set(opts.leave ?? []);
-  const own = roads.filter((r) => names[r.n] === name && r.k <= 1 && !r.o && !r.u && r.p.length >= 4);
+  const own = roads.filter((r) => names[r.n] === name && r.k <= 1 && !r.o && !r.u && r.p.length >= 4 && (!opts.only || opts.only(r)));
   if (!own.length) return null;
   for (const r of own) r.p = densify(r.p).p;
   // The street as a graph of its vertices: neighbours, and how far each vertex is from an end.

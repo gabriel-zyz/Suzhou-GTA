@@ -26,7 +26,15 @@ const COLOR = {
   pier: new THREE.Color('#bebab1'),
   cap: new THREE.Color('#b3afa6'),
   paint: new THREE.Color('#e4e4dc'),
+  /** 东吴桥 (R43, 全景 2017-05): pale green balustrade, a yellow centre line, black lamps, a pale kerb strip. */
+  balustrade: new THREE.Color('#a9bfa3'),
+  yellow: new THREE.Color('#d8b23a'),
+  lamp: new THREE.Color('#26282a'),
+  glass: new THREE.Color('#e9e2c6'),
+  kerb: new THREE.Color('#a8a49b'),
 };
+/** 东吴桥's balustrade: posts this far apart, so tall, the balusters between them this far apart; its kerb strip. */
+const TOWN = { post: 2.4, height: 1.05, baluster: 0.32, kerb: 0.55, kerbUp: 0.15, lamps: 26 };
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
@@ -84,8 +92,21 @@ function addViaduct(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Ter
       const out = v3(-ty[i] * sg, tx[i] * sg);
       const mx = (px[i] + px[j]) / 2 - ((ty[i] + ty[j]) / 2) * sg * hw, my = (py[i] + py[j]) / 2 + ((tx[i] + tx[j]) / 2) * sg * hw;
       const barrier = Math.max(h[i], h[j]) >= 0.35 && !terrain.barrierOpen(vi, mx, my, hm);
-      const ra = ta + (barrier ? BARRIER : 0), rb = tb + (barrier ? BARRIER : 0);
-      if (barrier) {
+      const ra = ta + (barrier && !v.town ? BARRIER : 0), rb = tb + (barrier && !v.town ? BARRIER : 0);
+      if (v.town) {
+        // A pale kerb strip along the edge, the balustrade's rails on it (posts and balusters below).
+        const k0 = sg * (hw - TOWN.kerb), up = TOWN.kerbUp;
+        b.quad(P(i, k0, ta), P(j, k0, tb), P(j, k0, tb + up), P(i, k0, ta + up), COLOR.kerb, out.clone().negate());
+        b.quad(P(i, k0, ta + up), P(j, k0, tb + up), P(j, sg * edge, tb + up), P(i, sg * edge, ta + up), COLOR.kerb, UP);
+        if (barrier) {
+          const lat = sg * (edge - 0.12);
+          for (const [y0, y1] of [[TOWN.height - 0.1, TOWN.height], [up + 0.12, up + 0.22]]) {
+            b.quad(P(i, lat - sg * 0.08, ta + y0), P(j, lat - sg * 0.08, tb + y0), P(j, lat - sg * 0.08, tb + y1), P(i, lat - sg * 0.08, ta + y1), COLOR.balustrade, out.clone().negate());
+            b.quad(P(i, lat + sg * 0.08, ta + y0), P(j, lat + sg * 0.08, tb + y0), P(j, lat + sg * 0.08, tb + y1), P(i, lat + sg * 0.08, ta + y1), COLOR.balustrade, out);
+            b.quad(P(i, lat - sg * 0.08, ta + y1), P(j, lat - sg * 0.08, tb + y1), P(j, lat + sg * 0.08, tb + y1), P(i, lat + sg * 0.08, ta + y1), COLOR.balustrade, UP);
+          }
+        }
+      } else if (barrier) {
         // Crash barrier: inner face, top.
         b.quad(P(i, sg * hw, ta), P(j, sg * hw, tb), P(j, sg * hw, rb), P(i, sg * hw, ra), COLOR.barrier, out.clone().negate());
         b.quad(P(i, sg * hw, ra), P(j, sg * hw, rb), P(j, sg * edge, rb), P(i, sg * edge, ra), COLOR.barrier, UP);
@@ -108,24 +129,66 @@ function addViaduct(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Ter
       chunkAt(px[k], py[k]).quad(P(k, edge, -0.3), P(k, -edge, -0.3), P(k, -edge, h[k] - GIRDER), P(k, edge, h[k] - GIRDER), COLOR.side, toward);
     }
   }
-  // Lane markings: dashed white lane lines and solid edge lines.
+  // Lane markings: dashed white lane lines and solid edge lines (a town bridge: a dashed yellow centre line).
   const lanes = Math.max(1, Math.floor((2 * hw) / 3.5));
-  const paint = (s0: number, s1: number, lat: number) => {
+  const paint = (s0: number, s1: number, lat: number, color = COLOR.paint) => {
     sampleAt(v.line, s0, t0);
     sampleAt(v.line, s1, t1);
     const h0 = viaductHeight(v, s0) + SKIN + 0.015, h1 = viaductHeight(v, s1) + SKIN + 0.015;
     const q = (t: number[], l: number, y: number) => v3(t[0] - t[3] * l, t[1] + t[2] * l, y);
-    chunkAt(t0[0], t0[1]).quad(q(t0, lat - 0.075, h0), q(t0, lat + 0.075, h0), q(t1, lat + 0.075, h1), q(t1, lat - 0.075, h1), COLOR.paint, UP);
+    chunkAt(t0[0], t0[1]).quad(q(t0, lat - 0.075, h0), q(t0, lat + 0.075, h0), q(t1, lat + 0.075, h1), q(t1, lat - 0.075, h1), color, UP);
   };
-  for (let s = 1; s + 1 < L; s += 10) {
-    for (let i = 1; i < lanes; i++) paint(s, Math.min(s + 4, L), -hw + (i * 2 * hw) / lanes);
-    for (const side of [1, -1]) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35));
+  if (v.town) {
+    for (let s = 1; s + 1 < L; s += 6) paint(s, Math.min(s + 2, L), 0, COLOR.yellow);
+    addTownRail(chunkAt, terrain, v, vi);
+  } else {
+    for (let s = 1; s + 1 < L; s += 10) {
+      for (let i = 1; i < lanes; i++) paint(s, Math.min(s + 4, L), -hw + (i * 2 * hw) / lanes);
+      for (const side of [1, -1]) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35));
+    }
   }
 
   // Ends of the deck (seen where a viaduct stops at the edge of the map, or meets the street).
   for (const [i, dir] of [[0, -1], [n - 1, 1]]) {
     const bottom = h[i] < CLEARANCE ? -0.3 : h[i] - GIRDER;
     chunkAt(px[i], py[i]).quad(P(i, edge, bottom), P(i, -edge, bottom), P(i, -edge, h[i] + SKIN), P(i, edge, h[i] + SKIN), COLOR.side, v3(tx[i] * dir, ty[i] * dir));
+  }
+}
+
+/**
+ * 东吴桥's balustrade posts (a square shaft, a cap and a ball on top), the vase balusters between them (thin square
+ * bars at this size), and its black lamps with a pale lantern head every TOWN.lamps metres either side, staggered.
+ */
+function addTownRail(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain, v: Viaduct, vi: number): void {
+  const L = v.line.length, edge = v.hw + BW, t = [0, 0, 0, 0];
+  for (const sg of [1, -1]) {
+    const lat = sg * (edge - 0.12);
+    const at = (s: number) => {
+      sampleAt(v.line, s, t);
+      const x = t[0] - t[3] * lat, y = t[1] + t[2] * lat;
+      const h = viaductHeight(v, s);
+      return h >= 0.35 && !terrain.barrierOpen(vi, x, y, h) ? { x, y, tx: t[2], ty: t[3], h: h + SKIN + TOWN.kerbUp } : null;
+    };
+    for (let s = 0.3; s < L - 0.3; s += TOWN.baluster) {
+      const q = at(s);
+      if (!q) continue;
+      addBox(chunkAt(q.x, q.y), q.x, q.y, q.tx, q.ty, 0.045, 0.045, q.h + 0.2, q.h + TOWN.height - 0.12, COLOR.balustrade);
+    }
+    for (let s = 0.2; s < L - 0.2; s += TOWN.post) {
+      const q = at(s);
+      if (!q) continue;
+      const b = chunkAt(q.x, q.y);
+      addBox(b, q.x, q.y, q.tx, q.ty, 0.13, 0.13, q.h, q.h + TOWN.height + 0.08, COLOR.balustrade);
+      addBox(b, q.x, q.y, q.tx, q.ty, 0.09, 0.09, q.h + TOWN.height + 0.08, q.h + TOWN.height + 0.24, COLOR.balustrade);
+    }
+    for (let s = sg > 0 ? 6 : 6 + TOWN.lamps / 2; s < L - 4; s += TOWN.lamps) {
+      const q = at(s);
+      if (!q) continue;
+      const b = chunkAt(q.x, q.y), lx = q.x + q.ty * sg * 0.25, ly = q.y - q.tx * sg * 0.25;
+      addBox(b, lx, ly, q.tx, q.ty, 0.07, 0.07, q.h, q.h + 3.3, COLOR.lamp);
+      addBox(b, lx, ly, q.tx, q.ty, 0.2, 0.2, q.h + 3.3, q.h + 3.75, COLOR.glass);
+      addBox(b, lx, ly, q.tx, q.ty, 0.26, 0.26, q.h + 3.75, q.h + 3.9, COLOR.lamp);
+    }
   }
 }
 

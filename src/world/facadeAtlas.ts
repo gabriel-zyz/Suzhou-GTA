@@ -1140,19 +1140,35 @@ const PAINTERS: Record<number, Painter> = {
     g.fillStyle = '#8e8b85';
     g.fillRect(x, bottom, S, 8);
   },
+  // The town's shopping blocks as street view shows them (人民路 南门、察院场, 观前街: 泰华、第一百货、美罗; 全景 2021-22,
+  // ISSUES B29 R43): white stone and silver-grey aluminium panels, big panes of grey-blue glass in silver frames.
+  // (Before: cream walls and bands of green glass.)
   [Row.CommercialUpper]: (g, x, y, v, rng) => {
-    if (v === 1 || v === 3) {
-      g.fillStyle = '#d8d0c2';
+    if (v === 1) {
+      // White stone, a tall window in a grey aluminium surround.
+      g.fillStyle = '#dedbd4';
       g.fillRect(x, y, S, S);
-      speckle(g, x, y, S, S, rng, 0.08, 600);
-      g.strokeStyle = 'rgba(0,0,0,0.1)';
-      g.strokeRect(x + 0.5, y + 0.5, S / 2, S / 2);
-      g.strokeRect(x + S / 2 + 0.5, y + S / 2 + 0.5, S / 2 - 1, S / 2 - 1);
-      if (v === 1) glassPane(g, x + 96, y + 20, 64, 216);
-      else glassPane(g, x + 56, y + 60, 144, 120);
+      speckle(g, x, y, S, S, rng, 0.07, 600);
+      g.strokeStyle = 'rgba(0,0,0,0.09)';
+      for (let ly = 64; ly < S; ly += 64) { g.beginPath(); g.moveTo(x, y + ly + 0.5); g.lineTo(x + S, y + ly + 0.5); g.stroke(); }
+      g.fillStyle = '#8f9397';
+      g.fillRect(x + 86, y + 12, 84, 232);
+      glassPane(g, x + 96, y + 20, 64, 216, ['#a8b7c0', '#5e6f79', '#39454d']);
+    } else if (v === 3) {
+      // Silver-grey aluminium panels in a grid of dark joints, a band of glass across.
+      g.fillStyle = '#aeb1b4';
+      g.fillRect(x, y, S, S);
+      speckle(g, x, y, S, S, rng, 0.05, 500);
+      g.fillStyle = 'rgba(40,44,48,0.35)';
+      for (let lx = 0; lx <= S; lx += 64) g.fillRect(x + lx - 1, y, 2, S);
+      for (let ly = 0; ly <= S; ly += 48) g.fillRect(x, y + ly - 1, S, 2);
+      glassPane(g, x + 10, y + 88, S - 20, 92, ['#a8b7c0', '#5e6f79', '#39454d']);
+      g.fillStyle = '#9da2a6';
+      for (let lx = 10; lx <= S - 10; lx += 59) g.fillRect(x + lx - 2, y + 88, 4, 92);
     } else {
-      glassPane(g, x, y, S, S, v === 0 ? ['#9fb6c4', '#56707f', '#34454f'] : ['#9fc1b9', '#517368', '#34504a']);
-      g.fillStyle = '#6b7378';
+      // A glass curtain wall: grey-blue panes between silver mullions and transoms.
+      glassPane(g, x, y, S, S, v === 0 ? ['#a8b7c0', '#5e6f79', '#39454d'] : ['#b3bec4', '#68767e', '#414b52']);
+      g.fillStyle = '#9da2a6';
       for (let lx = 0; lx <= S; lx += 64) g.fillRect(x + lx - 2, y, 4, S);
       g.fillRect(x, y + S - 12, S, 12);
     }

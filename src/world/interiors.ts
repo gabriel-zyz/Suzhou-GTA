@@ -3,7 +3,7 @@ import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { NIGHT } from './night';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
 import { toLocal, toMap, type Shop, type Shops } from './shops';
-import { buildInfill, type ShopFronts } from './shopfronts';
+import { buildInfill, opening, type ShopFronts } from './shopfronts';
 import { BODY } from '../people/body';
 import { CHARACTERS } from '../people/characters';
 import { STANDING, walkPose, type FigureBatch, type Pose } from '../people/figures';
@@ -232,7 +232,7 @@ export class Interiors {
       const task = this.queue[0];
       const s = task.shops[task.next++];
       if (s) {
-        if (task.furn) task.fitted.push({ shop: s, ...furnish(task.kit, s, s.floor) });
+        if (task.furn) task.fitted.push({ shop: s, ...furnish(task.kit, s, s.floor, opening(s).gaps) });
         else {
           shell(task.kit, s, s.floor);
           this.fronts?.build(task.kit, task.ext, task.glass, s, s.floor);

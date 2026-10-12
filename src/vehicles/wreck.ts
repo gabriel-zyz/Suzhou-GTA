@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { carGeometry, carLayout, carShape } from './cars';
+import { carGeometry, carLayout, carShape, handlingOf } from './cars';
 import { MAX_DENTS, VehicleType, newWreckLook, vehicleGlassMaterial, vehicleMaterial, wheelSpots, type WreckLook } from './models';
 import { BODY, CABIN, DARK, TRIM, box, merge } from './parts';
 import { Tumble } from './tumble';
@@ -316,18 +316,21 @@ export class Wrecks {
     const [x, z] = this.local(v, px, py), hl = carLayout(v.model).hl;
     const side = Math.abs(x) > s.half * 0.55 ? Math.sign(x) : 0;
     const front = z > hl * 0.55, rear = z < -hl * 0.55, top = h > s.belt + 0.1;
+    // How hard the side is pushed in: the knock times the car's weight (a saloon's: 1), the impulse on it. A heavier car
+    // is moved less by the same crash, but its door takes as much (a 1.15 fastback hit at 13 m/s: dv 5.4 m/s; ISSUES V28).
+    const push = dv * handlingOf(v.model).mass;
     // The windows: the windscreen cracks, then goes; the side windows burst (they're toughened).
     // (A cracked windscreen goes in a crash after the one that cracked it.)
     if (front || top) this.pane(v, 0, dv > 13 || (dv > 7 && fresh && w.panes.x > 0.5) ? 2 : 1);
     if (rear && s.back) this.pane(v, 1, dv > 11 || (dv > 7 && fresh && w.panes.y > 0.5) ? 2 : 1);
-    if (side && s.doors && dv > 6) {
+    if (side && s.doors && push > 6) {
       const pf = z > s.doors[1];
       this.pane(v, side > 0 ? (pf ? 2 : 3) : pf ? 4 : 5, 2);
     }
     // The doors: hit in the side, one comes loose (or off, hit harder, or loose already).
-    if (side && s.doors && dv > 5.5 && z > s.doors[0] - 0.3 && z < s.doors[2] + 0.3) {
+    if (side && s.doors && push > 5.5 && z > s.doors[0] - 0.3 && z < s.doors[2] + 0.3) {
       const pf = z > s.doors[1] || s.doors[0] === s.doors[1];
-      this.loosen(v, side > 0 ? (pf ? LEFT_FRONT : LEFT_REAR) : pf ? RIGHT_FRONT : RIGHT_REAR, dv, side);
+      this.loosen(v, side > 0 ? (pf ? LEFT_FRONT : LEFT_REAR) : pf ? RIGHT_FRONT : RIGHT_REAR, push, side);
     }
     // The bonnet: hit in the front; a saloon's boot lid: hit from behind, it pops open (V21).
     if (front && s.bonnet && dv > 6.5) this.loosen(v, BONNET, dv, 0);

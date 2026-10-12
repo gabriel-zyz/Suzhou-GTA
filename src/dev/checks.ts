@@ -67,11 +67,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const nameOf = (e: GraphEdge) => (world.roads[e.road]?.n ?? -1) >= 0 ? names[world.roads[e.road].n] : '无名路';
   // A paved street mapped as a medium road (宫巷: R24) takes cars too.
   const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian));
+  /** Half the width cars drive on: a paved street one way for cars has a 6 m lane down its middle (宫巷: build-mini PAVED_CAR_LANE, R43). */
+  const driveHalf = (e: GraphEdge) => (e.s === RoadStandard.Pedestrian && e.oneway ? Math.min(e.w / 2, 3) : e.w / 2);
   /** The carriageway (of a street for cars) that (x, y) is on, at least `margin` in from its edge. */
   const carriagewayAt = (x: number, y: number, margin = 0.1, skip?: (e: GraphEdge) => boolean): GraphEdge | null => {
     let hit: GraphEdge | null = null;
     graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => {
-      if (!hit && carEdge(e) && !skip?.(e) && d < e.w / 2 - margin) hit = e;
+      if (!hit && carEdge(e) && !skip?.(e) && d < driveHalf(e) - margin) hit = e;
     });
     return hit;
   };

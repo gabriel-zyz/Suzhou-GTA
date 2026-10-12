@@ -429,6 +429,8 @@ class Room {
   readonly trad: boolean;
   readonly people: Occupant[] = [];
   readonly blocks: Block[] = [];
+  /** The doors' openings ([x0, x1], shop-local): the way in from each is kept clear (R43). */
+  doors: [number, number][] = [];
   /** Busier streets, busier shops: a 0..1 draw per shop. */
   readonly busy: number;
 
@@ -442,6 +444,15 @@ class Room {
 
   chance(p: number): boolean {
     return this.r() < p;
+  }
+
+  /** True where a box of half sizes (hx, hz) at (x, z) would stand in the way in from a door (ISSUES R43). */
+  inDoorway(x: number, z: number, hx: number, hz: number): boolean {
+    for (const [g0, g1] of this.doors) {
+      const c = (g0 + g1) / 2;
+      if (x + hx > c - DOOR_LANE.half && x - hx < c + DOOR_LANE.half && z - hz < WALL_T + DOOR_LANE.deep) return true;
+    }
+    return false;
   }
 
   between(a: number, b: number): number {
@@ -774,9 +785,10 @@ function eatery(m: Room, o: {
     const z = za + rI * pitchZ;
     if (z > zb + 0.01) break;
     for (const x of xs) {
-      // Keep a way in from the door down the middle of narrow rooms.
+      // Keep a way in from the door down the middle of narrow rooms, and in from the door wherever it is (R43).
       if (cols === 1 && m.w < 3.6) continue;
       const tx = cols === 1 ? (m.chance(0.5) ? x0 + 0.85 : x1 - 0.85) : x;
+      if (m.inDoorway(tx, z, pitchX / 2 - 0.1, 0.85)) continue;
       switch (o.tables) {
         case 'round':
           m.roundTable(tx, z, 0.72, o.cloth ?? 0xf4f1ea, Tile.White);
@@ -944,9 +956,18 @@ const LAYOUTS: Record<ShopKind, Layout> = {
     m.wallShelf('back', x0 + 0.1, x1 - 0.1, 0.55, 0.95, Tile.CounterWood, STEEL);
     for (let x = x0 + 0.4; x < x1 - 0.4; x += 0.6) m.k.box(x, z1 - 0.3, 0.3, 0.3, 0.95, 1.3, m.chance(0.5) ? STEEL : WHITE);
     const cz = Math.min(z0 + 0.8, z1 - 1.6);
-    m.counter((x0 + x1) / 2 + 0.4, cz, m.w - 1.0, 0.55, 0, Tile.MenuTea, WHITE);
-    m.register(x1 - 1.0, 1.0, cz, Math.PI);
-    m.add(x1 - 1.0, cz + 0.6, Math.PI, 'counter', m.staff('barista', 'shopGirl', 'collegeGirl'));
+    // The counter across the front, but for the way in from a door: then on the wider side of it (R43).
+    let ca = x0 + 0.9, cb = x1 - 0.1;
+    for (const [g0, g1] of m.doors) {
+      const l0 = (g0 + g1) / 2 - DOOR_LANE.half - 0.1, l1 = (g0 + g1) / 2 + DOOR_LANE.half + 0.1;
+      if (cb <= l0 || ca >= l1) continue;
+      if (l0 - ca >= cb - l1) cb = l0; else ca = l1;
+    }
+    if (cb - ca >= 0.9) {
+      m.counter((ca + cb) / 2, cz, cb - ca, 0.55, 0, Tile.MenuTea, WHITE);
+      m.register(Math.max(ca + 0.3, cb - 0.9), 1.0, cz, Math.PI);
+      m.add(Math.max(ca + 0.3, cb - 0.9), cz + 0.6, Math.PI, 'counter', m.staff('barista', 'shopGirl', 'collegeGirl'));
+    }
     if (m.w > 3.6) m.add(m.between(x0 + 0.5, x1 - 1.6), z1 - 0.75, 0, 'cook', m.staff('barista', 'shopGirl', 'collegeBoy'));
     const n = m.count(1, 4);
     for (let i = 0; i < n; i++) m.add(m.between(x0 + 0.4, x1 - 0.4), cz - 0.6 - (i % 2) * 0.55 - m.r() * 0.2, 0, i === 0 ? 'stand' : 'browse', m.customer());
@@ -1129,7 +1150,9 @@ const LAYOUTS: Record<ShopKind, Layout> = {
   clinic: (m) => {
     const { x0, x1, z0, z1 } = m;
     m.k.panel('back', x0 + 0.4, x1 - 0.4, 0.3, Math.min(m.h - 0.1, 2.4), z1 - 0.02, 0xffffff, [Tile.ClinicWall, Math.max(1, Math.round((m.w - 0.8) / 2.2)), 1]);
-    const x = (x0 + x1) / 2, z = z1 - 1.5;
+    const z = z1 - 1.5;
+    // (Out of the way in from the door: R43.)
+    const x = [(x0 + x1) / 2, x0 + 0.9, x1 - 1.4].find((cx) => !m.inDoorway(cx, z, 0.45, 0.95)) ?? (x0 + x1) / 2;
     // The dental chair, the patient laid back in it.
     m.item(x, z, 0.65, 1.7, 0.3, 0.62, 0x5ab0d8, {});
     m.k.cyl(x, z, 0.12, 0, 0.3, WHITE, 8);
@@ -1324,12 +1347,55 @@ const LAYOUTS: Record<ShopKind, Layout> = {
   },
 };
 
-/** Fits out one shop: furniture into `k`; returns who is in it and what's solid. */
-export function furnish(k: Kit, s: Shop, floor: number): { people: Occupant[]; blocks: Block[] } {
+/** A Kit that draws nothing: a layout tried out first, to see where its fittings and people stand. */
+class DryKit extends Kit {
+  override box(): void {}
+  override cyl(): void {}
+  override quad(): void {}
+  override quadUV(): void {}
+  override panel(): void {}
+}
+const DRY = new DryKit();
+/** The way in from each door, kept clear of fittings and people: this far either side of the door's middle, this deep (ISSUES R43). */
+const DOOR_LANE = { half: 0.42, deep: 1.3 };
+/** Tries at a layout that leaves the doors' ways in clear. */
+const LAYOUT_TRIES = 6;
+
+/** True where a fitting or a person stands in the way in from a door (`doors`: [x0, x1] of each, shop-local). */
+function blocksDoor(m: Room, doors: [number, number][]): boolean {
+  for (const [g0, g1] of doors) {
+    const c = (g0 + g1) / 2, x0 = c - DOOR_LANE.half, x1 = c + DOOR_LANE.half, z1 = WALL_T + DOOR_LANE.deep;
+    for (const b of m.blocks) {
+      const ca = Math.abs(Math.cos(b.ry)), sa = Math.abs(Math.sin(b.ry));
+      const hx = (b.w * ca + b.d * sa) / 2, hz = (b.w * sa + b.d * ca) / 2;
+      if (b.x + hx > x0 && b.x - hx < x1 && b.z - hz < z1) return true;
+    }
+    for (const o of m.people) if (o.x > x0 - 0.3 && o.x < x1 + 0.3 && o.z < z1 + 0.3) return true;
+  }
+  return false;
+}
+
+/**
+ * Fits out one shop: furniture into `k`; returns who is in it and what's solid. With its doors given, a layout that
+ * puts a counter, a shelf or a customer in the way in is drawn again with another throw of the dice (48 shops in
+ * town couldn't be walked into: ISSUES R41 R43).
+ */
+export function furnish(k: Kit, s: Shop, floor: number, doors: [number, number][] = []): { people: Occupant[]; blocks: Block[] } {
   k.frame(s, floor);
   // Up the stairs (an old dance hall): nothing at street level but the stairs (shopfronts.ts).
   if (s.look?.door === 'stairs') return { people: [], blocks: [] };
-  const m = new Room(s, k, mulberry(s.seed * 7 + 11), floor);
+  let seed = s.seed * 7 + 11;
+  if (doors.length) {
+    for (let t = 0; t < LAYOUT_TRIES; t++) {
+      const trial = s.seed * 7 + 11 + t * 7919;
+      const dry = new Room(s, DRY, mulberry(trial), floor);
+      dry.doors = doors;
+      LAYOUTS[s.kind](dry);
+      if (!blocksDoor(dry, doors)) { seed = trial; break; }
+    }
+  }
+  const m = new Room(s, k, mulberry(seed), floor);
+  m.doors = doors;
   LAYOUTS[s.kind](m);
   return { people: m.people, blocks: m.blocks };
 }

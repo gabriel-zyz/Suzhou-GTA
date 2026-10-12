@@ -297,9 +297,11 @@ async function main(): Promise<void> {
         return inside;
       });
       riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt);
-      // The bank railing opens over each flight of river steps.
+      // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
+      // down into the water (ISSUES R43).
       const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
-      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y), detailAt);
+      const walled = (x: number, y: number) => [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseAt(x + dx, y + dy));
+      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y), detailAt);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);

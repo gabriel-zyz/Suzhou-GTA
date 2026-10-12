@@ -101,7 +101,7 @@ function addBox(
 function deckStations(d: Deck): number[] {
   const L = d.line.length;
   const st = [0, L, d.s0, d.s1, ...d.line.cum];
-  const step = d.arched ? Math.min(1.5, L / 12) : 3;
+  const step = d.arched ? Math.min(1.5, L / 12) : d.plateau ? 1 : 3;
   for (let s = step; s < L; s += step) st.push(s);
   // Denser near the springings, where the arch curve is steep.
   for (const a of d.arches) {
@@ -259,10 +259,11 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   if (!d.arched && !d.overpass && d.s1 - d.s0 > 5) {
     const n = style ? Math.max(1, Math.round((d.s1 - d.s0) / MOAT_SPAN)) : 0;
     const at = style ? Array.from({ length: n - 1 }, (_, k) => d.s0 + ((d.s1 - d.s0) * (k + 1)) / n) : [];
-    if (!style) for (let s = d.s0 + 2; s < d.s1 - 1.5; s += 4) at.push(s);
+    // (A tall level footbridge, 阊门 north: stone piers some 8 m apart, R43.)
+    if (!style) for (let s = d.s0 + 2; s < d.s1 - 1.5; s += d.plateau ? 8 : 4) at.push(s);
     for (const s of at) {
       sampleAt(d.line, s, tmp);
-      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], style ? 0.7 : 0.25, outer - (style ? 1.2 : 0.15), ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
+      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], style ? 0.7 : d.plateau ? 0.45 : 0.25, outer - (style ? 1.2 : 0.15), ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
     }
   }
   if (d.tied) addTiedArches(chunkAt, d, seed);

@@ -165,7 +165,8 @@ export const PEOPLE: Character[] = [
   { id: 'courier', name: '快递员', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.warm, hair: 'short', hairColor: HAIR.black, hat: 'cap', hatColor: '#2f3236', face: { stubble: true },
     top: { p: 'workJacket', c: '#34373c', c2: '#c8352e' }, sleeve: 'long', sleeveColor: '#34373c', bottom: 'pants', bottomColor: '#2a2c30', shoe: 'sneaker', shoeColor: '#1f2023', hold: 'parcel', roles: { walk: 1.2, rider: 2 } },
   { id: 'sweeper', name: '环卫工', sex: 'f', age: 'old', scale: 0.92, skin: SKIN.tan, hair: 'short', hairColor: HAIR.dark, hat: 'sunhat', hatColor: '#d8c08a', face: { wrinkles: true },
-    top: { p: 'vest', c: '#e8762b', c2: '#5f6a74' }, sleeve: 'long', sleeveColor: '#5f6a74', bottom: 'pants', bottomColor: '#5f6a74', shoe: 'cloth', shoeColor: '#2a2a2a', hold: 'broom', roles: { walk: 1 } },
+    // (A yellow-green reflective vest over a dark green top, as on the cleaner riding her three-wheeler down 十全街: 全景 2022; ISSUES B62 P35.)
+    top: { p: 'vest', c: '#bfcf3c', c2: '#3c5a42' }, sleeve: 'long', sleeveColor: '#3c5a42', bottom: 'pants', bottomColor: '#3f4a44', shoe: 'cloth', shoeColor: '#2a2a2a', hold: 'broom', roles: { walk: 1 } },
   { id: 'guard', name: '保安', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'guard', hatColor: '#2b3346',
     top: { p: 'security', c: '#2b3346', c2: '#c9ccd2', tucked: true }, sleeve: 'long', sleeveColor: '#2b3346', bottom: 'pants', bottomColor: '#232a3a', shoe: 'leather', shoeColor: '#121214', hold: 'behind', roles: { walk: 1 } },
   { id: 'chef', name: '厨师', sex: 'm', age: 'adult', scale: 1.0, build: 'belly', skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'chef', hatColor: '#f6f5f0',

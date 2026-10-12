@@ -165,6 +165,8 @@ const STYLES = {
 export class Crowd {
   readonly peds: Ped[] = [];
   private readonly sidewalks = new Map<number, number>();
+  /** Each edge's walked stretch from its a end (span), worked out once. */
+  private readonly spans = new Map<number, [number, number]>();
   private readonly walkable = new Map<number, boolean>();
   /** Streets around the player: the stretch [from, to] of each inside the spawn radius, and how busy it should be. */
   private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
@@ -309,11 +311,35 @@ export class Crowd {
     return this.graph.clearance(node, e, e.k <= RoadClass.Minor ? e.w / 2 + 1.1 : e.w / 2);
   }
 
-  /** The stretch [from, to] of a leg people walk along: short of the carriageways at either end. */
+  /**
+   * The stretch [from, to] of a leg people walk along: short of the carriageways at either end, and
+   * short of any other carriageway the pavement line runs into there though it meets at another node
+   * (a dual carriageway's far half: 干将路 into 人民路 at 乐桥, ISSUES P34).
+   */
   private span(leg: Leg): [number, number] {
     const e = leg.edge, L = e.line.length;
-    const start = leg.dir > 0 ? e.a : e.b;
-    return [Math.min(this.clear(start, e), L * 0.45), Math.max(L - this.clear(this.graph.endNode(leg), e), L * 0.55)];
+    let ends = this.spans.get(e.id);
+    if (!ends) {
+      let a = Math.min(this.clear(e.a, e), L * 0.45), b = Math.max(L - this.clear(e.b, e), L * 0.55);
+      if (e.k <= RoadClass.Minor) {
+        // The pavement lines there are (a dual carriageway's median side has none).
+        const offs = ([1, -1] as const).filter((sd) => !this.median(e, sd)).map((sd) => sd * Math.max(0, this.sidewalk(e, sd))).filter((o) => o !== 0);
+        const wet = (t: number) => offs.some((o) => { this.graph.point({ edge: e, dir: 1 }, t, o, tmp); return this.nearCarriageway(tmp[0], tmp[1], e, 0.5); });
+        while (a < L * 0.45 && wet(a)) a += 0.5;
+        while (b > L * 0.55 && wet(b)) b -= 0.5;
+      }
+      this.spans.set(e.id, (ends = [a, b]));
+    }
+    return leg.dir > 0 ? [ends[0], ends[1]] : [L - ends[1], L - ends[0]];
+  }
+
+  /** True within `margin` of the carriageway of a road other than `own` that cars drive on. */
+  private nearCarriageway(x: number, y: number, own: GraphEdge, margin: number): boolean {
+    let road = false;
+    this.graph.forEachNear(x, y, 14, (e, _s, d) => {
+      if (e !== own && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 + margin) road = true;
+    });
+    return road;
   }
 
   /**
