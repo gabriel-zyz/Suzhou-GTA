@@ -668,11 +668,13 @@ export function applyRoadProfiles(roads, located) {
 /**
  * Slip roads beside a street's sunk carriageways (乐桥): unnamed one-way roads at street level
  * running within 16 m of a sunk carriageway for most of their length (they curve away into the
- * cross street at their ends).
+ * cross street at their ends). The stretch of a cutting that stays up where a slip road forks off
+ * it (`lu`, build-mini.mjs) counts as the cutting.
  */
 function slipRoads(roads, names, L) {
   const sunk = [];
-  for (const r of L.axis.own) if (r.u) for (let i = 0; i + 3 < r.p.length; i += 2) sunk.push(r.p.slice(i, i + 4));
+  // (The street's ways are found before the cuttings' ends are lifted, so those stretches are looked up here.)
+  for (const r of [...L.axis.own, ...roads.filter((o) => o.lu && names[o.n] === L.name)]) if (r.u || r.lu) for (let i = 0; i + 3 < r.p.length; i += 2) sunk.push(r.p.slice(i, i + 4));
   if (!sunk.length) return [];
   const near = (x, y) => sunk.some((q) => closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 16);
   return roads.filter((r) => {

@@ -980,6 +980,85 @@ const EXTRA_LANE = 3.3;
   log(`[mini] 干将路: ${widened} carriageway ways widened by a lane, ${verges} with lawn instead of pavement on the river side`);
 }
 
+// 乐桥: where a slip road forks off a sunk carriageway's end (or joins it), the two leave one point
+// at a narrow angle, and a cutting that dropped from that point would stand its wall and flower
+// boxes across the slip road's first twenty metres. On the street the carriageway stays up beside
+// the slip road until they are far enough apart, as 干将东路 does at the south-east corner, where
+// the cutting comes up short of 锦帆路 and the slip road runs on beside it (ISSUES R45). Its first
+// stretch becomes an ordinary carriageway; the cutting begins where the slip road clears the
+// cutting's wall at once and, a few metres on where it is deep enough for them, the flower boxes.
+/**
+ * Those first stretches (`lu`, dropped before the data is written), still the cutting's as far as the
+ * slip roads beside it go; the slip roads lay the frontage there (streetProfiles.mjs).
+ */
+const liftedWays = [];
+{
+  /** CUT_WALL (terrain.ts), the flower boxes along the top (PLANTER.to in viaducts.ts) and a kerb's room. */
+  const WALL = 0.35, BOXES = 2.1, ROOM = 0.3;
+  /** How far down the ramp the balustrade and boxes start (where it is 0.35 m deep, viaducts.ts `railed`). */
+  const RAILED = 3.5;
+  /** A junction vertex this little further on takes the cutting's start instead: no stub of a ramp between. */
+  const SNAP = 15;
+  const uses = new Map();
+  for (const r of kept) for (let i = 0; i < r.p.length; i += 2) {
+    const k = `${r.p[i]},${r.p[i + 1]}`;
+    if (!uses.has(k)) uses.set(k, new Set());
+    uses.get(k).add(r);
+  }
+  let lifted = 0;
+  for (const r of [...kept]) {
+    if (!r.u) continue;
+    for (const atStart of [true, false]) {
+      const pts = unflat(r.p);
+      if (!atStart) pts.reverse();
+      const [nx, ny] = pts[0];
+      const slip = [...uses.get(`${nx},${ny}`)].find((o) => o !== r && !o.u && !o.b && o.o && !nameOf(o.n) && o.k <= 1 && o.p.length >= 4
+        && ((o.p[0] === nx && o.p[1] === ny) || (o.p[o.p.length - 2] === nx && o.p[o.p.length - 1] === ny)));
+      if (!slip) continue;
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const L = cum[cum.length - 1];
+      const at = (s) => {
+        let i = 0;
+        while (i + 2 < pts.length && cum[i + 1] < s) i++;
+        const f = Math.min(1, Math.max(0, (s - cum[i]) / (cum[i + 1] - cum[i] || 1)));
+        return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f];
+      };
+      const apart = (s) => {
+        const [x, y] = at(s);
+        let d = Infinity;
+        for (let j = 0; j + 3 < slip.p.length; j += 2) d = Math.min(d, closestOnSegment(x, y, slip.p[j], slip.p[j + 1], slip.p[j + 2], slip.p[j + 3])[2]);
+        return d;
+      };
+      const wall = r.w / 2 + WALL + slip.w / 2 + ROOM, boxes = wall + BOXES;
+      let s = 0;
+      while (s < Math.min(L - 20, 60) && !(apart(s) >= wall && apart(s + RAILED) >= boxes)) s += 0.5;
+      if (s < 1 || s >= Math.min(L - 20, 60)) continue;
+      // The cutting starts at the vertex there, or at a junction a little further on.
+      let cut = pts.findIndex((_, i) => cum[i] >= s && cum[i] <= s + SNAP && i > 0 && i < pts.length - 1
+        && [...(uses.get(`${pts[i][0]},${pts[i][1]}`) ?? [])].some((o) => o !== r && !o.u));
+      const up0 = cut < 0 ? s : cum[cut];
+      if (cut < 0) {
+        const i = cum.findIndex((c) => c > s);
+        pts.splice(i, 0, at(s).map(r1));
+        cut = i;
+      }
+      // Up on the street a kink of the cutting's line would be an S in the lanes: the stretch runs straight
+      // from junction to junction.
+      const up = pts.slice(0, cut + 1).filter((q, i) => i === 0 || i === cut || [...(uses.get(`${q[0]},${q[1]}`) ?? [])].some((o) => o !== r));
+      const down = pts.slice(cut);
+      const street = { ...r, p: (atStart ? up : up.reverse()).flat(), lu: 1 };
+      delete street.u;
+      kept.push(street);
+      liftedWays.push(street);
+      r.p = (atStart ? down : down.reverse()).flat();
+      lifted++;
+      log(`[mini] 乐桥: ${nameOf(r.n)} at (${Math.round(nx)},${Math.round(ny)}) stays up for ${Math.round(up0)} m beside its slip road`);
+    }
+  }
+  log(`[mini] 乐桥: ${lifted} cutting ends moved clear of the slip roads forking off them`);
+}
+
 // ---------- 乐桥: along the cutting ----------
 // The length of the cutting is all stone: granite walls under balustrades
 // lined with flower boxes, the narrow river between the two cuttings, the
@@ -1013,7 +1092,9 @@ const leqiaoSlips = [];
       for (let t = 0.5; t < L; t += 1) {
         total++;
         const x = ax + ((bx - ax) * t) / L, y = ay + ((by - ay) * t) / L;
-        for (const q of leqiaoSegs.near(x, y, 20)) if (closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 16) { hit++; break; }
+        const near = (q) => closestOnSegment(x, y, q[0], q[1], q[2], q[3])[2] < 16;
+        // Beside the cutting, or beside the stretch of it that stays up where they fork (liftedWays).
+        if ([...leqiaoSegs.near(x, y, 20)].some(near) || liftedWays.some((o) => o.p.some((_, k) => k % 2 === 0 && k + 3 < o.p.length && near(o.p.slice(k, k + 4))))) hit++;
       }
     }
     if (total < 20 || hit < total * 0.55) continue;
@@ -5778,7 +5859,7 @@ const boundaryOut = [...boundary];
   }
   log(`[mini] moat belt footpaths: ${tar} tarmac, ${concrete} porous concrete (盘门)`);
 }
-for (const r of kept) delete r.mp;
+for (const r of kept) { delete r.mp; delete r.lu; }
 const world = {
   meta: {
     ...core.meta,
