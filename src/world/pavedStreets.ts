@@ -3,6 +3,7 @@ import { RoadClass, RoadStandard, TREE_STRIDE, isPaved, type WorldData } from '.
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, GRANITE_GAIN } from './facadeAtlas';
 import { APRON, ROAD_Y } from './ground';
+import { roadLevel } from './surfaceLevels';
 import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
@@ -93,6 +94,8 @@ interface Run {
   gate1: boolean;
   /** A lane's brick carriageway (人字纹砖) rather than a street paved to the walls. */
   brick?: boolean;
+  /** A bridge's way: paved only where it runs over land at each end, its deck carrying it over the water (ISSUES R46). */
+  bridge?: boolean;
 }
 
 /**
@@ -147,7 +150,8 @@ export class PavedStreets {
         if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: true });
         continue;
       }
-      if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
+      if (!isPaved(e.s) || e.elevated) continue;
+      const bridge = world.roads[e.road]?.b === 1;
       const L = e.line.length, probe = [0, 0, 0, 0], da = [0, 0, 0, 0], db = [0, 0, 0, 0];
       const straightOn = (node: number, o: GraphEdge) => {
         // (Round a bend with nothing else meeting there counts too.)
@@ -190,7 +194,8 @@ export class PavedStreets {
       const [t0, gate0] = end(e.a), [b1, gate1] = end(e.b);
       const t1 = L - b1;
       if (t1 - t0 < 1) continue;
-      this.runs.push({ e, t0, t1, gate0: gate0 && t1 - t0 > 6, gate1: gate1 && t1 - t0 > 6 });
+      // (No threshold and stone balls at a bridge's foot: its steps.)
+      this.runs.push({ e, t0, t1, gate0: gate0 && t1 - t0 > 6 && !bridge, gate1: gate1 && t1 - t0 > 6 && !bridge, bridge });
     }
     const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 }, p = [0, 0, 0, 0];
     for (const r of this.runs) {
@@ -274,7 +279,7 @@ export class PavedStreets {
     let hit = false;
     this.graph.forEachNear(x, y, 16, (e, s, d) => {
       // `pastEnds` false: not past either end of the street's line, where the distance is to its end point.
-      if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= e.w / 2 + (r.brick ? 0 : APRON - 0.1));
+      if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= e.w / 2 + (r.brick ? 0 : APRON - 0.1) && !(r.bridge && (this.terrain.deckAt(x, y) || this.terrain.inWater(x, y))));
     });
     return hit;
   }
@@ -315,7 +320,7 @@ export class PavedStreets {
       leg.edge = e;
       if (r.brick) {
         // Over the asphalt, between the kerbs, in pieces every 3 m.
-        const half = e.w / 2, h = ROAD_Y[e.k] + 0.003;
+        const half = e.w / 2, h = roadLevel(e.s, e.k) + 0.003;
         for (let sa = r.t0; sa < r.t1 - 0.01; sa += 3) {
           const sb = Math.min(sa + 3, r.t1);
           this.graph.point(leg, sa, -half, pa);
@@ -360,6 +365,10 @@ export class PavedStreets {
       for (let i = 0; i + 1 < st.length; i++) {
         const sa = st[i], sb = st[i + 1];
         const nextL = reach(sb, 1), nextR = reach(sb, -1);
+        if (r.bridge) {
+          this.graph.point(leg, (sa + sb) / 2, 0, q);
+          if (this.terrain.deckAt(q[0], q[1]) || this.terrain.inWater(q[0], q[1])) { prevL = nextL; prevR = nextR; continue; }
+        }
         quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, kind);
         if (tiles && e.w >= WIDE) quad(sa, sb, -half * 0.4, half * 0.4, -half * 0.4, half * 0.4, Y + 0.002, TINT.centre, kind);
         pieces++;

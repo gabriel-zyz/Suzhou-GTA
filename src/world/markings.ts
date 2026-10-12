@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
-import { ROAD_Y, cutByWater } from './ground';
+import { cutByWater } from './ground';
+import { roadLevel } from './surfaceLevels';
 import { wornPaint } from './surfaceDetail';
 import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
@@ -141,6 +142,16 @@ function clearOfOpposite(graph: RoadGraph, e: GraphEdge): Keep | undefined {
 export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, anisotropy = 1): THREE.Group {
   const lines = new MeshBuilder(), deckLines = new MeshBuilder();
   const paint: Paint = { lines, deckLines, onDeck: null };
+  // No line runs on across a zebra crossing laid past where the lines stop (two carriageways parting,
+  // a slip road crossed with its street: 临顿路 by 状元博物馆, ISSUES R46). Only edges near a crossing look.
+  const zebraAt = new Map<string, true>();
+  for (const cw of signals.crosswalks) {
+    const x = cw.ox + cw.ux * cw.far, y = cw.oy + cw.uy * cw.far;
+    for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) zebraAt.set(`${Math.floor(x / 40) + gx},${Math.floor(y / 40) + gy}`, true);
+  }
+  const offZebra: Keep = (x, y) => !signals.onCrosswalk(x, y);
+  const nearZebra = (e: GraphEdge) => [0, e.line.pts.length - 2].some((i) => zebraAt.has(`${Math.floor(e.line.pts[i] / 40)},${Math.floor(e.line.pts[i + 1] / 40)}`));
+  const both = (p?: Keep, q?: Keep): Keep | undefined => (p && q ? (x, y, s) => p(x, y, s) && q(x, y, s) : p ?? q);
   const onDeck = (x: number, y: number) => terrain.flatDeckAt(x, y);
   const leg0: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
 
@@ -158,7 +169,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     // Painted lines stop where the junction's turning curves begin.
     const j0 = graph.isJunction(e.a), j1 = graph.isJunction(e.b);
     const t0 = j0 ? graph.cut(e.a, L) : 0, t1 = L - (j1 ? graph.cut(e.b, L) : 0);
-    const y = ROAD_Y[e.k] + PAINT;
+    const y = roadLevel(e.s, e.k) + PAINT;
 
     if (e.noParking && e.s > RoadStandard.Street) {
       // A lane's no-parking lines: a double yellow line just in from each kerb (苏州大学, 百度全景 2017).
@@ -166,7 +177,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       continue;
     }
     if (t1 - t0 < 2 || e.w < 6) continue;
-    const keep = clearOfOpposite(graph, e);
+    const zebra = nearZebra(e) ? offZebra : undefined;
+    const keep = both(clearOfOpposite(graph, e), zebra);
     // Edge lines. Next to the opposite carriageway (a railing or nothing between) the line is yellow:
     // either side of the railing, or the two halves of a double yellow line.
     for (const side of [1, -1]) {
@@ -182,18 +194,18 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       for (let i = 1; i < n; i++) dashes(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP, keep);
       if (e.fence) {
         const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
-        band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white);
+        band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
       }
     } else {
       // Yellow centre line: double on wide roads.
-      if (e.w >= 12) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow);
-      else band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow);
+      if (e.w >= 12) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow, zebra);
+      else band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow, zebra);
       if (e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM) {
         // One motor lane each way, and a non-motor lane along each kerb behind a solid line.
-        for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white);
+        for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white, zebra);
       } else {
         const n = Math.max(1, Math.floor(half / 3.2));
-        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(paint, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP);
+        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(paint, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP, zebra);
       }
     }
   }
@@ -207,7 +219,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     for (let l = cw.lo + 0.35; l + STRIPE <= cw.hi - 0.25; l += 1.0) {
       const lane = cw.lanes.find((ln) => l >= ln.lo + 0.2 && l + STRIPE <= ln.hi - 0.2);
       if (!lane) continue;
-      const y = ROAD_Y[lane.edge.k] + PAINT;
+      const y = roadLevel(lane.edge.s, lane.edge.k) + PAINT;
       lines.quad(P(cw.near, l + STRIPE, y), P(cw.near, l, y), P(cw.far, l, y), P(cw.far, l + STRIPE, y), COLOR.white, UP);
     }
   }
@@ -215,15 +227,15 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   for (const ix of signals.intersections) {
     for (const ap of ix.approaches) {
       const e = ap.leg.edge;
-      // (None on a paved street cars use: 宫巷 at 干将路, R38.)
-      if (e.elevated || e.k > RoadClass.Minor || isPaved(e.s)) continue;
+      // (None on a paved street cars use: 宫巷 at 干将路, R38; nor at a lane's mouth, R46.)
+      if (e.elevated || e.k > RoadClass.Minor || isPaved(e.s) || e.s === RoadStandard.Lane) continue;
       const L = e.line.length;
       const n = graph.endNode(ap.leg);
       const back = graph.cut(n, L) + signals.stopBack(ap.leg);
       if (L < back + 0.5) continue;
       // Distances measured from the junction end of the edge, in its a→b frame.
       const at = (s: number) => (e.a === n ? s : L - s);
-      const y = ROAD_Y[e.k] + PAINT;
+      const y = roadLevel(e.s, e.k) + PAINT;
       const half = e.w / 2;
       const s0 = at(back - 0.4), s1 = at(back);
       // Right of travel toward the node is right of a→b when inbound is +1.

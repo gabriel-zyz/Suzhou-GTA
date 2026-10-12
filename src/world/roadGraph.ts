@@ -208,14 +208,21 @@ export class RoadGraph {
     return paved.filter((o) => paved.some((q) => q !== o && (q.road === o.road || (o.name >= 0 && q.name === o.name))));
   }
 
-  /** `paved`: also keep clear of a paved street the lane meets that carries on across (pavedAcross). */
-  clearance(node: number, e: GraphEdge, offset: number, straight = 0.2, paved = false): number {
-    const key = `${node}|${e.id}|${offset.toFixed(1)}|${straight}|${paved}`;
+  /**
+   * `paved`: also keep clear of a paved street the lane meets that carries on across (pavedAcross).
+   * `side` (1 right, -1 left of e's a→b direction): only the band on that side, from `inner` out to `offset`
+   * metres, and only of the carriageways that run across it there: a pavement goes on past a side street
+   * on the far side of a T, and along the outside of a dual carriageway parting at a slant (临顿路 by
+   * the river, ISSUES R46). Without it, both sides at once, as far as the furthest crossing.
+   */
+  clearance(node: number, e: GraphEdge, offset: number, straight = 0.2, paved = false, side: 0 | 1 | -1 = 0, inner = offset): number {
+    const key = `${node}|${e.id}|${offset.toFixed(1)}|${straight}|${paved}|${side}|${inner.toFixed(1)}`;
     let c = this.clearCache.get(key);
     if (c === undefined) {
       c = 0;
       const d = [0, 0, 0, 0], o = [0, 0, 0, 0];
-      this.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, d);
+      const away = e.a === node ? 1 : -1;
+      this.point({ edge: e, dir: away }, 0, 0, d);
       const across = paved ? this.pavedAcross(node, e) : [];
       for (const id of this.nodes[node].edges) {
         const other = this.edges[id];
@@ -224,8 +231,30 @@ export class RoadGraph {
         const cos = d[2] * o[2] + d[3] * o[3], sin = Math.abs(d[2] * o[3] - d[3] * o[2]);
         // The line t·d + offset·n lies inside the other carriageway while |t·sin − offset·cos| < w/2.
         // A street carrying straight on (within asin(straight)) only takes its half width.
-        const reach = sin > straight ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
-        c = Math.max(c, Math.min(reach, 20) + 1);
+        if (!side) {
+          const reach = sin > straight ? (other.w / 2 + Math.abs(offset * cos)) / sin : other.w / 2;
+          c = Math.max(c, Math.min(reach, 20) + 1);
+          continue;
+        }
+        // One side: the lines t·d + f·r (r right of d, f across the band) against the other's arm, lateral
+        // |cross(o, p)| < w/2 and along it dot(o, p) ≥ 0. The furthest t (up to 20 m) any of them is inside it.
+        // (A street carrying straight on stays beside the band: the pavement runs on into its own.)
+        const rx = d[3], ry = -d[2], W = other.w / 2;
+        const A = o[2] * d[3] - o[3] * d[2], C = o[2] * d[2] + o[3] * d[3];
+        let reach = -1;
+        // (The kerb line a hair in from the kerb: a street carrying on, the same width, lies edge to edge with it.)
+        for (const f of [inner + 0.05, (inner + offset) / 2, offset]) {
+          const off = side * away * f;
+          const B = off * (o[2] * ry - o[3] * rx), D = off * (o[2] * rx + o[3] * ry);
+          let lo = 0, hi = 20;
+          if (Math.abs(A) < 1e-6) { if (Math.abs(B) >= W) continue; }
+          else { const t1 = (-W - B) / A, t2 = (W - B) / A; lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2)); }
+          if (Math.abs(C) < 1e-6) { if (D < 0) continue; }
+          else if (C > 0) lo = Math.max(lo, -D / C);
+          else hi = Math.min(hi, -D / C);
+          if (hi > lo) reach = Math.max(reach, hi);
+        }
+        if (reach >= 0) c = Math.max(c, reach + 1);
       }
       this.clearCache.set(key, c);
     }

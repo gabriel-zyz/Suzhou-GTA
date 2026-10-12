@@ -1635,7 +1635,25 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
           for (let t = edge; t >= 10 && t <= total - 10; t += dir) if (wetHere(t)) last = t;
           return last;
         };
-        const from = Math.max(0, lastWet(-1) - 11), to = Math.min(total, lastWet(1) + 11);
+        // On land, only as far as the carriageways stay within the deck (齐门大桥's part on the bank: R46).
+        const fits = (t) => {
+          const [x, y] = at(t);
+          return ways.every((r) => {
+            let d = Infinity;
+            for (let j = 0; j + 3 < r.p.length; j += 2) d = Math.min(d, closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2]);
+            return d + r.w / 2 <= half + 0.6;
+          });
+        };
+        const past = (t0, dir) => {
+          let t = t0;
+          while (Math.abs(t - t0) < 11 && t + dir >= 0 && t + dir <= total && fits(t + dir)) t += dir;
+          return t;
+        };
+        const from = Math.max(0, past(lastWet(-1), -1)), to = Math.min(total, past(lastWet(1), 1));
+        // Where the deck comes down on the town's side: the bridge ways are cut there below, and on from it they are
+        // the street, with its pavements and lines (ISSUES R46).
+        const townEnd = [at(from), at(to)].find(([x, y]) => pointInRing([x, y], unflat(boundary)));
+        if (townEnd) for (const r of ways) r.deckEnd = townEnd.slice(0, 2);
         const clipped = [at(from).slice(0, 2)];
         for (let i = 1; i < c.length - 1; i++) if (cum[i] > from && cum[i] < to) clipped.push(c[i]);
         clipped.push(at(to).slice(0, 2));
@@ -1721,8 +1739,27 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
   for (const r of kept) if (!r.bx) for (const j of [0, r.p.length - 2]) endsAt.add(vkey(r.p[j], r.p[j + 1]));
   let cut = 0;
   const pieces = [], where = [];
+  let decked = 0;
   for (const r of kept) {
     if (!r.bx) continue;
+    // Also where its deck comes down on the town's side, more than 3 m short of its end (R46): a point put in there.
+    if (r.deckEnd) {
+      const [ex, ey] = r.deckEnd;
+      let best = null;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const q = closestOnSegment(ex, ey, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3]);
+        if (!best || q[2] < best.q[2]) best = { q, j };
+      }
+      const [qx, qy] = best.q.map(r1);
+      const ends = [[r.p[0], r.p[1]], [r.p[r.p.length - 2], r.p[r.p.length - 1]]];
+      const inner = pointInRing([r.p[0], r.p[1]], unflat(boundary)) ? 0 : 1;
+      if (best.q[2] < 8 && Math.hypot(qx - ends[inner][0], qy - ends[inner][1]) > 3 && !(qx === r.p[best.j] && qy === r.p[best.j + 1]) && !(qx === r.p[best.j + 2] && qy === r.p[best.j + 3])) {
+        r.p.splice(best.j + 2, 0, qx, qy);
+        endsAt.add(vkey(qx, qy));
+        decked++;
+      }
+      delete r.deckEnd;
+    }
     const at = [];
     for (let j = 2; j + 2 < r.p.length; j += 2) if (endsAt.has(vkey(r.p[j], r.p[j + 1]))) at.push(j);
     if (!at.length) continue;
@@ -1744,7 +1781,7 @@ const moatBridges = [], moatLamps = [], moatLanterns = [];
     where.push(...at.map(() => nameOf(r.n)));
   }
   kept.push(...pieces);
-  log(`[mini] moat bridge ways cut where streets meet them on land: ${cut} (${where.join(' ')})`);
+  log(`[mini] moat bridge ways cut where streets meet them on land: ${cut} (${where.join(' ')}); ${decked} where their decks come down in town`);
 }
 }
 /** On a moat bridge's deck (for the street lamps the streetscape put there). */
@@ -5858,6 +5895,54 @@ const boundaryOut = [...boundary];
     if (panmen) concrete++; else tar++;
   }
   log(`[mini] moat belt footpaths: ${tar} tarmac, ${concrete} porous concrete (盘门)`);
+}
+// 干将河's banks once more, at the very end (ISSUES R46): lawn from the kerb on each carriageway's river side (no
+// pavement there, `g`) out to the water, or to the other carriageway where the two run side by side with the river
+// beyond both (仓街 at 干将东路). The strips above drop a stretch where the far bank is out of their reach, and leave
+// slivers between segments; bare ground showed between the kerb and the lawn. Drawn only: nothing after this looks
+// at them, so no house, tree or wall elsewhere moves for them.
+{
+  const water = new Raster(gridBounds, 0.5), cars = new Raster(gridBounds, 0.5), built = new Raster(gridBounds, 0.5);
+  for (const w of waterPolys) water.fill([w.p, ...(w.hl ?? [])]);
+  for (const r of kept) if (r.k <= 2 && !r.u) cars.strokeLine(r.p, r.w / 2);
+  for (const b of buildingsOut) built.fill([b.p]);
+  for (let i = 0; i + 6 < infill.length; i += 7) built.fill([boxRing(infill[i], infill[i + 1], infill[i + 2], infill[i + 3], infill[i + 4])]);
+  let lawns = 0;
+  for (const r of kept) {
+    if (!GANJIANG.has(nameOf(r.n)) || r.k !== 0 || r.u || r.g !== 1 || !r.o) continue;
+    const near = r.w / 2 + 0.3;
+    let run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        const ring = [...run.map((q) => [r1(q.x + q.nx * near), r1(q.y + q.ny * near)]), ...run.slice().reverse().map((q) => [r1(q.x + q.nx * q.far), r1(q.y + q.ny * q.far)])];
+        green.push({ p: (signedArea(ring) > 0 ? ring : ring.reverse()).flat(), k: 0 });
+        lawns++;
+      }
+      run = [];
+    };
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+      if (L < 0.5) continue;
+      // The river side: left of travel.
+      const nx = (-(by - ay) / L) * r.o, ny = ((bx - ax) / L) * r.o;
+      const step = L / Math.max(1, Math.ceil(L / 2));
+      for (let t = 0; t <= L + 1e-6; t += step) {
+        const x = ax + ((bx - ax) * t) / L, y = ay + ((by - ay) * t) / L;
+        let far = null;
+        if (!inLeqiao(x, y)) {
+          for (let d = near + 0.5; d <= 45; d += 0.5) {
+            const px = x + nx * d, py = y + ny * d;
+            if (water.get(px, py)) { far = d; break; }
+            if (cars.get(px, py) || built.get(px, py)) { far = d - 0.4; break; }
+          }
+        }
+        if (far === null || far - near < 0.6) { flush(); continue; }
+        run.push({ x, y, nx, ny, far });
+      }
+    }
+    flush();
+  }
+  log(`[mini] 干将河 bank lawns down to the kerb: ${lawns}`);
 }
 for (const r of kept) { delete r.mp; delete r.lu; }
 const world = {

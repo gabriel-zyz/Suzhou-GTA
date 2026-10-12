@@ -51,6 +51,7 @@ const CHECKS = {
   'paving-gaps': ['步行街、石板路的铺装不断（缺口点数）', 'R38', 2],
   'pavements-on-paving': ['人行道不伸进步行街、石板路的铺装（段数）', 'R38', 2],
   'paint-on-paving': ['铺装街上不画斑马线、停止线', 'R38', 2],
+  'zebra-square': ['斑马线和所过的路垂直、不横在小巷口（段数）', 'R46 R8', 2],
   'walls-on-carriageways': ['车行道上没有房子（汽车走不了的路段）', 'R5', 3],
   'doors': ['门只在门洞能进', 'B18', 3],
   'sign-cells': ['招牌贴图（出生点格数）', 'B17', 3, 'info'],

@@ -7,9 +7,19 @@ export const SURFACE_Y = {
   plaza: 0.05,
   /** Road ribbons by road class (higher classes on top). */
   road: [0.13, 0.11, 0.09, 0.08, 0.07] as const,
-  /** Small bridges drawn as a plain ribbon (no deck of their own). */
-  bridge: 0.15,
 };
+
+/**
+ * Drawn height of a road's ribbon, by its kind (docs/road-standard.md): 大马路 over 小马路 over 小巷 over
+ * the paved streets over footpaths, so at a junction the higher kind runs on across in its own colour
+ * whatever the map's class (a 次干道 lane, 谢衙前, no longer drawn over 皮市街: ISSUES R46). `s`: the road
+ * standard (types.ts RoadStandard; null for a footpath, undefined on maps without standards: by class).
+ */
+export function roadLevel(s: number | null | undefined, k: number): number {
+  const Y = SURFACE_Y.road;
+  if (s === undefined) return Y[Math.min(k, Y.length - 1)];
+  return s === null ? Y[4] : Y[Math.min(s, 3)];
+}
 
 /** How far past its edge a narrow lane's surface (and a paved street's paving) runs, to the walls (lib/roadStandard.mjs APRON). */
 export const APRON = 1.1;

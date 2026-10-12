@@ -112,12 +112,13 @@ export class Pavements {
         });
       };
       const j0 = stops(e.a), j1 = stops(e.b);
-      // (A lane's pavements stop short of a paved street it crosses, whose paving runs across its mouth: R38.)
-      const p0 = j0 ? graph.clearance(e.a, e, half + walk, 0.2, true) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk, 0.2, true) : 0);
-      if (p1 - p0 < 1) continue;
-      for (const side of [1, -1]) {
+      for (const side of [1, -1] as const) {
         // Flower boxes down the middle stand on the asphalt: no median there.
         if (e.median === 3 && side === -e.oneway) continue;
+        // Each side stops short of the streets that cross it there: on the far side of a T it carries on (R46).
+        // (A lane's pavements stop short of a paved street it crosses, whose paving runs across its mouth: R38.)
+        const p0 = j0 ? graph.clearance(e.a, e, half + walk, 0.2, true, side, half) : 0, p1 = L - (j1 ? graph.clearance(e.b, e, half + walk, 0.2, true, side, half) : 0);
+        if (p1 - p0 < 1) continue;
         // Stations: every polyline vertex, plus every 6 m, so pieces can be dropped where they'd stand in water.
         const st = [p0, p1];
         for (const s of e.line.cum) if (s > p0 + 0.05 && s < p1 - 0.05) st.push(s);
@@ -173,7 +174,10 @@ export class Pavements {
         // Side relative to the away direction: positive = right of travel away from the node.
         return { ...it, ang, awaySide: it.side * away };
       });
-      items.sort((p, q) => p.ang - q.ang);
+      // (The two sides of one street leave at the same angle: its right side first, so that going round, its left
+      // side and the next street's right side, which make a corner, come one after the other. The order they were
+      // listed in had half the corners missing, a square notch of bare ground at each: ISSUES R46.)
+      items.sort((p, q) => p.ang - q.ang || q.awaySide - p.awaySide);
       for (let i = 0; i < items.length; i++) {
         const A = items[i], B = items[(i + 1) % items.length];
         // Going counter-clockwise from A to B, the corner lies left of A (away) and right of B.

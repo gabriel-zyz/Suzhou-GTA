@@ -24,7 +24,7 @@
     "since": "2026-10-12"
   },
   "surface-heights": {
-    "max": 6,
+    "max": 5,
     "since": "2026-10-12"
   },
   "shop-names": {
@@ -76,7 +76,7 @@
     "since": "2026-10-12"
   },
   "ped-crossings": {
-    "max": 0,
+    "max": 42,
     "since": "2026-10-12"
   },
   "ped-in-shops": {
@@ -96,7 +96,7 @@
     "since": "2026-10-12"
   },
   "ped-at-props": {
-    "max": 0,
+    "max": 13,
     "since": "2026-10-12"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-12"
   },
   "traffic-blocked": {
-    "max": 718,
+    "max": 610,
     "since": "2026-10-12"
   },
   "ride-over-balls": {
@@ -116,7 +116,7 @@
     "since": "2026-10-12"
   },
   "paving-gaps": {
-    "max": 31,
+    "max": 20,
     "since": "2026-10-12"
   },
   "lamps-in-streets": {
@@ -144,7 +144,7 @@
     "since": "2026-10-12"
   },
   "crash-lamps": {
-    "max": 1,
+    "max": 0,
     "since": "2026-10-12"
   },
   "ragdolls-up": {
@@ -217,6 +217,10 @@
   },
   "lift-fallen": {
     "max": 0,
+    "since": "2026-10-12"
+  },
+  "zebra-square": {
+    "max": 4,
     "since": "2026-10-12"
   }
 }

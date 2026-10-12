@@ -432,7 +432,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   });
 
   // R38：步行街、石板路、老巷的铺装不断。沿每条（桥除外）中线和两边往里 1 m 每米取点，不在铺装、车行道、
-  // 人行道、水面或桥面上的算缺口（巷口铺装断开、露出底下的地）。
+  // 人行道、水面或桥面上的算缺口（巷口铺装断开、露出底下的地）。R46 起路口下面的补底沥青也算铺了。
   await check('paving-gaps', () => {
     const pv = g.pavements, p = [0, 0, 0, 0], bad: [number, number][] = [];
     let n = 0;
@@ -445,7 +445,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           graph.point(leg, t, off, p);
           n++;
           const [x, y] = p;
-          if (!paved.paves(x, y) && !onCar(x, y) && !terrain.inWater(x, y) && !terrain.deckAt(x, y) && !pv.contains(x, y)) bad.push([x, y]);
+          if (!paved.paves(x, y) && !onCar(x, y) && !terrain.inWater(x, y) && !terrain.deckAt(x, y) && !pv.contains(x, y) && !terrain.junctionFillAt(x, y)) bad.push([x, y]);
         }
       }
     }
@@ -473,6 +473,27 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     let arms = 0;
     for (const ix of signals.intersections) for (const ap of ix.approaches) if (isPaved(ap.leg.edge.s)) arms++;
     return { value: bad.length, detail: [`红绿灯路口进来的铺装街 ${arms} 个方向`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  // R46：斑马线和它横过的路垂直，不横在小巷口。每条斑马线的每一段车道，取斑马线中点在那条路上最近的一点，
+  // 路的走向和斑马线条纹的方向差 20° 以上算一处；横在小巷（s 2）上的也算。乐桥两条斜着分出去的辅道并进
+  // 人民路的斑马线一起过，斜穿是对的，和城外两处弯路一起留在基线里（4）。
+  await check('zebra-square', () => {
+    const bad: [number, number][] = [], t = [0, 0, 0, 0];
+    let n = 0, lanes = 0;
+    for (const cw of signals.crosswalks) {
+      for (const ln of cw.lanes as { edge: GraphEdge; lo: number; hi: number }[]) {
+        n++;
+        const e = ln.edge, sm = (cw.near + cw.far) / 2, lm = (ln.lo + ln.hi) / 2;
+        const x = cw.ox + cw.ux * sm - cw.uy * lm, y = cw.oy + cw.uy * sm + cw.ux * lm;
+        if (e.s === RoadStandard.Lane) { lanes++; bad.push([x, y]); continue; }
+        let best = Infinity, bt = 0;
+        for (let s = 0; s <= e.line.length; s += 0.5) { graph.point({ edge: e, dir: 1 }, s, 0, t); const d = Math.hypot(t[0] - x, t[1] - y); if (d < best) { best = d; bt = s; } }
+        graph.point({ edge: e, dir: 1 }, bt, 0, t);
+        if (Math.abs(t[2] * cw.ux + t[3] * cw.uy) < Math.cos(Math.PI / 9)) bad.push([x, y]);
+      }
+    }
+    return { value: bad.length, detail: [`斑马线 ${signals.crosswalks.length} 条、${n} 段车道，横在小巷上的 ${lanes} 段`, ...(bad.length ? [places(bad)] : [])] };
   });
 
   // ---------- 第 3 阶段：建筑 ----------

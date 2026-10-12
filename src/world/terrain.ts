@@ -2,7 +2,8 @@ import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData }
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
-import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN } from './surfaceLevels';
+import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
+import { inRing, junctionFills, type JunctionFill } from './junctionFills';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -475,6 +476,9 @@ export class Terrain {
   private readonly roadHw = new Map<number, number>();
   private readonly roadY = new Map<number, number>();
   private maxRoadHw = 0;
+  /** The asphalt under junctions (junctionFills.ts): rings and heights, by their boxes in fillGrid. */
+  private readonly fills: JunctionFill[] = [];
+  private readonly fillGrid = new SegmentGrid(16);
 
   /** The old town's edge (the moat), when the map has one. */
   private townRing: number[] | null = null;
@@ -536,10 +540,8 @@ export class Terrain {
     world.roads.forEach((r, i) => {
       if (this.elevated.has(i) || r.p.length < 4) return;
       const s = standardOf(r);
-      const bridge = r.b === 1 && r.k >= RoadClass.Minor;
-      let hw = r.w / 2, y: number = SURFACE_Y.road[r.k] ?? SURFACE_Y.road[SURFACE_Y.road.length - 1];
-      if (bridge) y = SURFACE_Y.bridge;
-      else if (isPaved(s)) { hw += APRON; y = SURFACE_Y.road[RoadClass.Pedestrian]; }
+      let hw = r.w / 2, y = roadLevel(r.s, r.k);
+      if (isPaved(s)) { hw += APRON; y = SURFACE_Y.road[RoadClass.Pedestrian]; }
       else if (s === RoadStandard.Lane && r.w < 5.5) hw += APRON;
       else if (s !== null && r.m) hw += r.m === 3 ? PLANTER_GAP / 2 + 0.05 : 0.2;
       this.roadHw.set(i, hw);
@@ -547,6 +549,12 @@ export class Terrain {
       this.maxRoadHw = Math.max(this.maxRoadHw, hw);
       for (let j = 0; j + 3 < r.p.length; j += 2) this.roadGrid.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
     });
+    for (const f of junctionFills(world.roads, this.elevated)) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < f.ring.length; i += 2) { x0 = Math.min(x0, f.ring[i]); x1 = Math.max(x1, f.ring[i]); y0 = Math.min(y0, f.ring[i + 1]); y1 = Math.max(y1, f.ring[i + 1]); }
+      this.fillGrid.add(x0, y0, x1, y1, this.fills.length);
+      this.fills.push(f);
+    }
   }
 
   /** Drawn height of the street surface at a point: the top road ribbon over it, or 0 on bare ground. */
@@ -561,7 +569,18 @@ export class Terrain {
       const t = len2 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / len2, 0), 1) : 0;
       if (Math.hypot(x - ax - dx * t, y - ay - dy * t) <= this.roadHw.get(road)!) top = h;
     });
+    this.fillGrid.forEachNear(x, y, x, y, (i, s) => {
+      const f = this.fills[s[i + 4]];
+      if (f.y > top && x >= Math.min(s[i], s[i + 2]) && x <= Math.max(s[i], s[i + 2]) && y >= Math.min(s[i + 1], s[i + 3]) && y <= Math.max(s[i + 1], s[i + 3]) && inRing(x, y, f.ring)) top = f.y;
+    });
     return top;
+  }
+
+  /** On the asphalt under a junction (junctionFills.ts), drawn where no street's own surface is. */
+  junctionFillAt(x: number, y: number): boolean {
+    let hit = false;
+    this.fillGrid.forEachNear(x, y, x, y, (i, s) => { if (!hit && inRing(x, y, this.fills[s[i + 4]].ring)) hit = true; });
+    return hit;
   }
 
   /** True inside a canal, river or pond (bridges don't count: see heightAt). */
@@ -1089,10 +1108,14 @@ export class Terrain {
       return out;
     };
 
-    // The moat bridges: one flat deck each, over every carriageway crossing there (their roads make none).
+    // The moat bridges: one flat deck each, over every carriageway crossing there (their roads make none), the
+    // length of its line (build-mini cut it to 11 m past the water at each end): over the moat, a stream beyond
+    // it and the bank between (新市桥), on to where the street begins, its lines and pavements with it (ISSUES
+    // R44, R46). Its parapets stand only where it overhangs water.
     for (const m of world.moatBridges ?? []) {
       const first = this.decks.length;
-      this.addCrossings(polyline(m.p), m.w / 2, m.k, true, true);
+      const line = polyline(m.p);
+      if (this.wetIntervals(line, 0, 0.5).length) this.addDeck(line, 0.5, line.length - 0.5, Math.max(m.w / 2, 1.2), m.k, false);
       for (let d = first; d < this.decks.length; d++) {
         const deck = this.decks[d];
         deck.tone = toneOf(m);

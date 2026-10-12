@@ -4,7 +4,8 @@ import { MeshBuilder, addFlatPolygon, addRibbon, v3 } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
-import { APRON, PLANTER_GAP, SURFACE_Y as Y } from './surfaceLevels';
+import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
+import { junctionFills } from './junctionFills';
 
 export { APRON };
 
@@ -21,7 +22,6 @@ const COLORS = {
   /** The concrete band a narrow lane's asphalt meets the walls with. */
   edge: new THREE.Color('#8c8982'),
   footway: new THREE.Color('#b7af9f'),
-  bridge: new THREE.Color('#a59d8e'),
 };
 
 /** Asphalt colour of a road standard (大马路, 小马路, 小巷). */
@@ -29,7 +29,7 @@ export const ASPHALT = COLORS.asphalt;
 /** Width of the concrete band at the outer edge of that. */
 export const EDGE_BAND = 0.3;
 
-/** Height of each road class's ribbon (markings sit on top). */
+/** Height of each road class's ribbon (markings sit on top); a road's own is roadLevel (by its standard). */
 export const ROAD_Y = Y.road;
 
 /** Street-level surfaces leave holes over the canals (see canals.ts). */
@@ -85,27 +85,29 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // Draw minor roads first; higher classes sit slightly above them anyway.
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
-    const bridge = r.b === 1 && r.k >= RoadClass.Minor;
     const s = standardOf(r);
-    // Pedestrian and stone streets are paved in tiles and slabs (pavedStreets.ts), but on their bridges.
+    // Pedestrian and stone streets are paved in tiles and slabs (pavedStreets.ts), their bridges' ends too.
     // So are brick carriageways (人字纹砖, 定慧寺巷), from the edge of each street they meet.
-    if ((isPaved(s) || r.hb) && !bridge) continue;
+    // A bridge's way runs on over land at each end (OSM): there it is its street, in the street's own
+    // surface, under the streets above it; over the water its deck (terrain.ts) carries it (ISSUES R46).
+    if (isPaved(s) || r.hb) continue;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
     if (p.length < 4) continue;
-    if (bridge) { addRibbon(hard, p, r.w, Y.bridge, COLORS.bridge); continue; }
     // (The moat belt's footpath is tarmac, as a lane's; its 盘门 stretch porous concrete, the footway colour: R43.)
-    if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, Y.road[r.k], COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, Y.road[r.k], COLORS.footway); continue; }
+    const y = roadLevel(r.s, r.k);
+    if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, y, COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, y, COLORS.footway); continue; }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
-    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, Y.road[r.k] - 0.004, COLORS.edge);
+    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
     // wider, so no ground shows in the hand's breadth between them; with flower boxes between them
     // (道前街) the asphalt runs on under the boxes.
     const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
-    addRibbon(asphalt, p, r.w + wide, Y.road[r.k], COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
+    addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
   }
-  // Where one carriageway carries on into another at a bend (临顿路 into 齐门路, ISSUES R42), their square
-  // ends leave a wedge of ground on the outside of the bend: the corners are joined up.
-  for (const j of carryJoints(roads.filter((r) => !(r.b === 1 && r.k >= RoadClass.Minor)), trimAt)) addFlatPolygon(asphalt, j.ring, undefined, j.y, j.color);
+  // Under each junction where a street ends, asphalt out to its reach, below every street there: no bare ground
+  // left where ribbons end square at a slant or round a bend (临顿路 into 齐门路, R42), or stop short of a paved
+  // street that begins behind them (ISSUES R46).
+  for (const j of junctionFills(world.roads, elevated)) addFlatPolygon(asphalt, j.ring, undefined, j.y, COLORS.asphalt[j.s]);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
@@ -179,7 +181,11 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
       const [ox, oy] = dirAt(o, j);
       return Math.abs(tx * oy - ty * ox) < 0.5;
     });
-    if (carriesOn && paved.length === 1 && endsHere(paved[0])) return past;
+    // A 大马路 or 小马路 carrying on runs straight across a paved street that crosses it too (平江路 over
+    // 干将东路): the higher class goes on through, the paving stops at its kerbs (road-standard「相接」, ISSUES R46).
+    if (carriesOn && (!lane || (paved.length === 1 && endsHere(paved[0])))) return past;
+    // Another street for cars meeting here: the junction is theirs, in asphalt (a fill under it, junctionFills.ts).
+    const cars = others.some((o) => o.k <= RoadClass.Minor && !isPaved(standardOf(o)) && standardOf(o) !== null);
     let trim = 0;
     for (const o of against) {
       const j = o.p.findIndex((_v, k) => k % 2 === 0 && `${o.p[k]},${o.p[k + 1]}` === key);
@@ -189,53 +195,14 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
       // round a bend with nothing else there: they meet end to end (R38).
       const ends = j === 0 || j === o.p.length - 2;
       if ((sin < 0.3 || (others.length === 1 && ends)) && isPaved(standardOf(o))) continue;
+      // A paved street ending here too, with other streets for cars: its paving starts at their edges
+      // (pavedStreets.ts); only one going on across stops the asphalt at its edge (东脚门 at 观成巷, ISSUES R46).
+      const through = !ends || paved.some((q) => q !== o && (q.n === o.n && o.n !== undefined && o.n >= 0));
+      if (isPaved(standardOf(o)) && !through && cars) continue;
       trim = Math.max(trim, o.w / 2 / Math.max(sin, 0.4));
     }
     return trim + past;
   };
-}
-
-/**
- * Joints between asphalt carriageways that end at the same point and carry on into each other at an angle
- * (more than 5°, less than 60°): the convex hull of their four end corners, under the ribbons' own surface.
- */
-function carryJoints(roads: RoadData[], trimAt: (r: RoadData, i: number) => number): { ring: number[]; y: number; color: THREE.Color }[] {
-  const ends = new Map<string, { r: RoadData; x: number; y: number; ox: number; oy: number }[]>();
-  for (const r of roads) {
-    const s = standardOf(r);
-    if (s === null || isPaved(s) || r.hb || r.k > RoadClass.Minor || r.p.length < 4) continue;
-    for (const i of [0, r.p.length - 2]) {
-      if (trimAt(r, i) > 0) continue;
-      const j = i === 0 ? 2 : i - 2, x = r.p[i], y = r.p[i + 1];
-      const dx = r.p[j] - x, dy = r.p[j + 1] - y, l = Math.hypot(dx, dy) || 1;
-      const key = `${x},${y}`;
-      if (!ends.has(key)) ends.set(key, []);
-      ends.get(key)!.push({ r, x, y, ox: dx / l, oy: dy / l });
-    }
-  }
-  const out: { ring: number[]; y: number; color: THREE.Color }[] = [];
-  for (const list of ends.values()) {
-    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
-      const A = list[a], B = list[b], dot = A.ox * B.ox + A.oy * B.oy;
-      if (dot > -Math.cos(Math.PI / 36) || dot < -1 + 0.5) continue;
-      const pts: [number, number][] = [];
-      for (const E of [A, B]) for (const sg of [1, -1]) pts.push([E.x - E.oy * sg * E.r.w / 2, E.y + E.ox * sg * E.r.w / 2]);
-      // Monotone-chain hull, counter-clockwise.
-      pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-      const cross = (o: number[], p: number[], q: number[]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
-      const half = (ps: [number, number][]) => {
-        const h: [number, number][] = [];
-        for (const p of ps) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); }
-        h.pop();
-        return h;
-      };
-      const hull = [...half(pts), ...half(pts.slice().reverse())];
-      if (hull.length < 3) continue;
-      const k = Math.min(A.r.k, B.r.k), s = Math.min(standardOf(A.r)!, standardOf(B.r)!, RoadStandard.Lane);
-      out.push({ ring: hull.flat(), y: Y.road[k] - 0.002, color: COLORS.asphalt[s] });
-    }
-  }
-  return out;
 }
 
 /** The polyline with `a` metres cut off its start and `b` off its end (empty if nothing is left). */

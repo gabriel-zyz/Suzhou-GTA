@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass, isPaved } from '../world/types';
+import { RoadClass, RoadStandard, isPaved } from '../world/types';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Terrain } from '../world/terrain';
 
@@ -182,28 +182,53 @@ export class Signals {
     const { nodes, edges } = this.graph;
     this.intersections.forEach((ix, i) => {
       const inside = new Set(ix.nodes);
-      const arms: { ux: number; uy: number; name: number; list: { e: GraphEdge; n: number; out: Leg }[] }[] = [];
+      type Member = { e: GraphEdge; n: number; out: Leg; x: number; y: number; ux: number; uy: number; zx: number; zy: number };
+      const arms: { ux: number; uy: number; sx: number; sy: number; name: number; list: Member[] }[] = [];
+      const members: Member[] = [];
       for (const n of ix.nodes) {
         for (const id of nodes[n].edges) {
           const e = edges[id];
           if (e.elevated || e.k > RoadClass.Minor || e.a === e.b || inside.has(e.a === n ? e.b : e.a)) continue;
           const out: Leg = { edge: e, dir: e.a === n ? 1 : -1 };
-          const L = e.line.length;
-          this.graph.point(out, Math.min(L, this.graph.cut(n, L) + 2), 0, tmp);
-          let ux = tmp[0] - ix.x, uy = tmp[1] - ix.y;
+          const L = e.line.length, c0 = Math.min(L, this.graph.cut(n, L));
+          // Square to the street where it is crossed: along its own line over the crossing's stretch, not
+          // from the junction's centre, which is a slant where the junction is several nodes tens of metres
+          // apart (干将东路 at 顾亭桥: stripes lying along the road, ISSUES R46).
+          this.graph.point(out, c0, 0, tmp);
+          const x = tmp[0], y = tmp[1];
+          this.graph.point(out, Math.min(L, c0 + ZEBRA + 2), 0, tmp);
+          let ux = tmp[0] - x, uy = tmp[1] - y;
           const d = Math.hypot(ux, uy);
           if (d < 0.5) { ux = tmp[2]; uy = tmp[3]; } else { ux /= d; uy /= d; }
-          // The two halves of a dual carriageway leave in about the same direction (splaying a little
-          // where they part round the junction): one arm.
-          let arm = arms.find((a) => a.ux * ux + a.uy * uy > 0.82 || (e.name >= 0 && a.name === e.name && a.ux * ux + a.uy * uy > 0.35));
-          if (!arm) arms.push((arm = { ux: 0, uy: 0, name: e.name, list: [] }));
-          arm.ux += ux;
-          arm.uy += uy;
-          const al = Math.hypot(arm.ux, arm.uy) || 1;
-          arm.ux /= al;
-          arm.uy /= al;
-          arm.list.push({ e, n, out });
+          // Where its stripes would lie.
+          this.graph.point(out, Math.min(L, c0 + 0.4 + STRIPES / 2), 0, tmp);
+          members.push({ e, n, out, x, y, ux, uy, zx: tmp[0], zy: tmp[1] });
         }
+      }
+      // The widest streets first: each arm is square to its widest carriageway.
+      members.sort((p, q) => p.e.k - q.e.k || q.e.w - p.e.w);
+      for (const m of members) {
+        const { e, x, y, ux, uy } = m;
+        // The two halves of a dual carriageway leave in about the same direction (splaying a little
+        // where they part round the junction): one arm. Two different streets leaving the same way
+        // side by side are two arms, each crossed on its own.
+        const beside = (a: (typeof arms)[number]) => a.list.some((o) => Math.abs((o.x - x) * -uy + (o.y - y) * ux) < (o.e.w + e.w) / 2 + 4);
+        let arm = arms.find((a) => (a.ux * ux + a.uy * uy > 0.82 && (beside(a) || (e.name >= 0 && a.name === e.name))) || (e.name >= 0 && a.name === e.name && a.ux * ux + a.uy * uy > 0.35));
+        if (arm) {
+          // (Weighted by width: the direction of the carriageways it crosses.)
+          arm.sx += ux * e.w;
+          arm.sy += uy * e.w;
+          const al = Math.hypot(arm.sx, arm.sy) || 1;
+          arm.ux = arm.sx / al;
+          arm.uy = arm.sy / al;
+        } else {
+          // A slip road splaying off beside a wider street (乐桥's): its crossing would lie on top of that
+          // street's, so it is crossed with it, square to the wider one.
+          arm = arms.find((a) => a.ux * ux + a.uy * uy > 0.65 && a.list.some((o) =>
+            Math.abs((m.zx - o.zx) * a.ux + (m.zy - o.zy) * a.uy) < STRIPES && Math.abs((m.zx - o.zx) * -a.uy + (m.zy - o.zy) * a.ux) < (o.e.w + e.w) / 2));
+          if (!arm) arms.push((arm = { ux, uy, sx: ux * e.w, sy: uy * e.w, name: e.name, list: [] }));
+        }
+        arm.list.push(m);
       }
       const list: Crosswalk[] = [];
       for (const arm of arms) {
@@ -231,22 +256,25 @@ export class Signals {
         for (const m of arm.list) {
           const e = m.out.edge;
           // No paint on a paved street cars use (宫巷 at 干将路): its granite runs on to the junction (R38).
-          if (isPaved(e.s)) continue;
+          // Nor across a lane's mouth: lanes have no markings, no stop line (road-standard 小巷, ISSUES R46).
+          if (isPaved(e.s) || e.s === RoadStandard.Lane) continue;
           const tf = reach(m, far), tm = reach(m, (near + far) / 2);
           if (tf < 0 || tm < 0 || e.line.length < tf + 0.5) continue;
           this.graph.point(m.out, tm, 0, tmp);
           const l = across(tmp[0], tmp[1]);
           lanes.push({ edge: e, lo: l - e.w / 2, hi: l + e.w / 2 });
-          // Traffic coming in on this carriageway stops just short of the stripes.
+          // Traffic coming in on this carriageway stops just short of the stripes; on a slip road crossed
+          // at a slant, the whole of its stop line short of them (R46).
+          const cos = Math.abs(tmp[2] * ux + tmp[3] * uy), slant = (e.w / 2) * Math.sqrt(Math.max(0, 1 - cos * cos)) / Math.max(cos, 0.3);
           const cut = this.graph.cut(m.n, e.line.length);
-          this.stopBacks.set(e.id * 2 + (m.out.dir > 0 ? 0 : 1), tf - cut + 0.5);
+          this.stopBacks.set(e.id * 2 + (m.out.dir > 0 ? 0 : 1), tf - cut + 0.5 + slant);
         }
         if (!lanes.length) continue;
         const phase: 0 | 1 = Math.abs(ux * ix.axis[0] + uy * ix.axis[1]) > Math.SQRT1_2 ? 0 : 1;
-        list.push({
-          ix: i, phase, ox: ix.x, oy: ix.y, ux, uy, near, far,
-          lo: Math.min(...lanes.map((l) => l.lo)), hi: Math.max(...lanes.map((l) => l.hi)), lanes, angle: Math.atan2(uy, ux),
-        });
+        const lo = Math.min(...lanes.map((l) => l.lo)), hi = Math.max(...lanes.map((l) => l.hi));
+        // Its bearing from the junction's centre, by where it lies (the corners people walk round, crowd.ts).
+        const sm = (near + far) / 2, lm = (lo + hi) / 2;
+        list.push({ ix: i, phase, ox: ix.x, oy: ix.y, ux, uy, near, far, lo, hi, lanes, angle: Math.atan2(uy * sm + ux * lm, ux * sm - uy * lm) });
       }
       list.sort((a, b) => a.angle - b.angle);
       this.crosswalks.push(...list);
