@@ -321,8 +321,10 @@ function kitAtlas(texts: string[], used: Map<number, number>, anisotropy: number
     const t = (texts[n] ?? '').split('|');
     const key = `${kind}:${n}`;
     if (kind === Amenity.NameSign && nName < 64) {
+      // The name strip on top of the corner light box: blue for a road running east-west, green north-south
+      // (GB 17733, which Suzhou follows; 十梓街 blue, 凤凰街 green in the 2022 panoramas).
       const x = (nName % 8) * 256, y = Math.floor(nName / 8) * 64; nName++;
-      g.fillStyle = '#1d6b43'; g.fillRect(x, y, 256, 64);
+      g.fillStyle = t[2] === 'ew' ? '#1f4f8f' : '#1d6b4f'; g.fillRect(x, y, 256, 64);
       border(x, y, 256, 64, '#eef2ee', 4);
       fit(g, t[0], x + 128, y + 26, 220, 30, '#ffffff');
       fit(g, t[1] ?? '', x + 128, y + 51, 220, 14, '#e8efe9', 600);
@@ -497,7 +499,7 @@ const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, 
 const BREAKABLE = new Set<number>([Amenity.Bins, Amenity.WoodBin, Amenity.Hydrant, Amenity.NameSign, Amenity.Brown, Amenity.Round, Amenity.SlimLamp, Amenity.GardenLamp]);
 /** How hard a hit (impulse, a car's mass × m/s) snaps each off: a hydrant is cast iron bolted down, a bin just goes over. */
 const STRENGTH: Partial<Record<number, number>> = {
-  [Amenity.Bins]: 0.15, [Amenity.WoodBin]: 0.2, [Amenity.Hydrant]: 2.2, [Amenity.NameSign]: 1.1, [Amenity.Brown]: 1.3, [Amenity.Round]: 1.0,
+  [Amenity.Bins]: 0.15, [Amenity.WoodBin]: 0.2, [Amenity.Hydrant]: 2.2, [Amenity.NameSign]: 1.8, [Amenity.Brown]: 1.3, [Amenity.Round]: 1.0,
   [Amenity.SlimLamp]: 1.6, [Amenity.GardenLamp]: 0.9,
 };
 /** How far each reaches out from its foot (m): the plate of a sign is wider than its post. */
@@ -597,7 +599,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   const heads: string[] = [];
   for (let i = 0; i + S - 1 < data.length; i += S) if (data[i + 3] === Amenity.NameBox && !heads.includes(world.names[data[i + 4]])) heads.push(world.names[data[i + 4]]);
   let lit = new Merger(), gold = new Merger(), glow = new Merger();
-  const litFaces = data.some((_, i) => i % S === 3 && (data[i] === Amenity.NameBox || data[i] === Amenity.PosterBox)) ? litAtlas(world, heads, anisotropy) : null;
+  const litFaces = data.some((_, i) => i % S === 3 && (data[i] === Amenity.NameBox || data[i] === Amenity.PosterBox || data[i] === Amenity.NameSign)) ? litAtlas(world, heads, anisotropy) : null;
   // The street signs' faces (G14), each text once.
   const kitUsed = new Map<number, number>();
   for (let i = 0; i + S - 1 < data.length; i += S) {
@@ -614,7 +616,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     for (let k = 0; k < count; k++) add(new THREE.OctahedronGeometry(0.07), at((rnd() * 2 - 1) * hx, y + rnd() * 0.08, (rnd() * 2 - 1) * hz), C(colours[k % colours.length]));
   };
   /** Street furniture (ISSUES G14; art-style.html「街道设施」): local +z is `face`, x across it, y up. */
-  const addKit = (kind: number, n: number) => {
+  const addKit = (kind: number, n: number, i: number) => {
     const K = kitFaces!;
     const face2 = (w: number, h: number, y0: number, z: number, cell: Rect, back: Rect | null = cell) => {
       kit.add(plane(w, h), at(0, y0, z), COLOR.white, cell);
@@ -652,11 +654,19 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       kit.add(plane(0.96, 1.25), at(0, 0.775, 0.215), COLOR.white, K.small('cabinet'));
       solid(-0.53, 0.53, -0.24, 0.24, 1.5);
     } else if (kind === Amenity.NameSign) {
-      // The road-name sign: a grey pole, the green plate across the top, both faces.
-      add(cyl(0.04, 2.9, 8), at(0, 1.45, 0), C('#8a8f92'));
-      add(box(1.12, 0.38, 0.04), at(0, 2.7, 0), C('#1d6b43'));
-      face2(1.1, 0.36, 2.7, 0.022, K.cell(kind, n));
-      solid(-0.06, 0.06, -0.06, 0.06, 2.9);
+      // Suzhou's corner road-name light box (凤凰街 at 十全街, 十梓街 at 五卅路, 2022 panoramas): a charcoal box on a
+      // low plinth, a lit advert in each face, the name strip across the top; it stands along the road it names
+      // (local x along the kerb), both faces read from the carriageway and the shops. No pole.
+      const frame = C('#3a3d40'), cell = K.cell(kind, n);
+      add(box(0.86, 0.12, 0.3), at(0, 0.06, 0), C('#2c2e30'));
+      add(box(0.8, 1.72, 0.24), at(0, 0.98, 0), frame);
+      add(box(0.94, 0.32, 0.1), at(0, 2.0, 0), frame);
+      face2(0.92, 0.3, 2.0, 0.052, cell);
+      if (litFaces) {
+        const ad = litFaces.ad(i / S + 3);
+        for (const sz of [1, -1]) lit.add(plane(0.66, 1.46).rotateY(sz > 0 ? 0 : Math.PI), at(0, 1.0, sz * 0.122), COLOR.white, ad);
+      }
+      solid(-0.43, 0.43, -0.15, 0.15, 2.15);
     } else if (kind === Amenity.Guide) {
       // The cantilever direction sign: an octagonal grey pole at the kerb, the arm out over the lanes (local -x), the
       // fret-bordered blue board hanging from it facing the traffic.
@@ -669,17 +679,19 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       add(cyl(0.3, 0.3, 8), at(0, 0.15, 0), grey);
       solid(-0.18, 0.18, -0.18, 0.18, 6.6);
     } else if (kind === Amenity.Brown) {
+      // The plate clamped on the front of its post, not run through by it.
       add(cyl(0.045, 3.0, 8), at(0, 1.5, 0), C('#5d4a3a'));
-      add(box(1.24, 0.48, 0.04), at(0, 2.65, 0), C('#6b3d1f'));
-      face2(1.2, 0.45, 2.65, 0.022, K.cell(kind, n), null);
+      add(box(1.24, 0.48, 0.04), at(0, 2.65, 0.07), C('#6b3d1f'));
+      face2(1.2, 0.45, 2.65, 0.092, K.cell(kind, n), null);
       solid(-0.06, 0.06, -0.06, 0.06, 3.0);
     } else if (kind === Amenity.Round) {
       const key = `round${Math.min(2, Math.max(0, n))}`;
       add(cyl(0.04, 2.6, 8), at(0, 1.3, 0), C('#e8e8e4'));
-      add(cyl(0.31, 0.03, 16).rotateX(Math.PI / 2), at(0, 2.35, 0), C('#9a9ea1'));
+      // The disc clamped on the front of its post, not run through by it.
+      add(cyl(0.31, 0.03, 16).rotateX(Math.PI / 2), at(0, 2.35, 0.06), C('#9a9ea1'));
       const [u0, v0, u1, v1] = K.small(key);
       // (Only the left 96 px of the 256-wide cell hold the disc.)
-      kit.add(new THREE.CircleGeometry(0.3, 16), at(0, 2.35, 0.017), COLOR.white, [u0, v0, u0 + (u1 - u0) * (96 / 256), v1]);
+      kit.add(new THREE.CircleGeometry(0.3, 16), at(0, 2.35, 0.077), COLOR.white, [u0, v0, u0 + (u1 - u0) * (96 / 256), v1]);
       solid(-0.06, 0.06, -0.06, 0.06, 2.6);
     } else if (kind === Amenity.Park) {
       // The car-park guidance screen on two legs: blue, a white P, the car park, the free spaces in green.
@@ -986,7 +998,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       }
       solid(-0.5, 0.5, -0.6, 0.6, 1.5);
     } else if (kind >= Amenity.Bins && kitFaces) {
-      addKit(kind, n);
+      addKit(kind, n, i);
     }
     if (breakable?.circles.length) breakables.push(breakable);
   };

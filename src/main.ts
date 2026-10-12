@@ -1658,14 +1658,14 @@ async function main(): Promise<void> {
       });
     } else if (driver) for (let i = 0; i < 4; i++) skids.wheel(i, 0, 0, 0, 0);
     skids.update(dt);
-    // Smoke from engines knocked about (ISSUES V13), from the bonnet; water from burst hydrants.
+    // Smoke from engines knocked about (ISSUES V13; from 0.6 down since V30), from the bonnet; water from burst hydrants.
     for (const v of fleet.standalone) {
       const health = v.health ?? 1;
-      if (health > 0.78 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120 || !Wrecks.smokes(v)) continue;
+      if (health > 0.6 || v.type !== VehicleType.Car || Math.abs(v.x - mapX) > 120 || Math.abs(v.y - mapY) > 120 || !Wrecks.smokes(v)) continue;
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), [, hl] = sizeOf(v);
       const d = v.driven;
       // First a wisp of steam, then grey smoke, then black, as the engine gets worse (ISSUES V21).
-      exhaust.smoke(v.x + fx * hl * 0.7, v.y + fy * hl * 0.7, v.z + 1.0, d?.vx ?? 0, d?.vy ?? 0, 1 - THREE.MathUtils.smoothstep(health, 0.05, 0.78), dt);
+      exhaust.smoke(v.x + fx * hl * 0.7, v.y + fy * hl * 0.7, v.z + 1.0, d?.vx ?? 0, d?.vy ?? 0, 1 - THREE.MathUtils.smoothstep(health, 0.05, 0.6), dt);
     }
     for (let i = fountains.length - 1; i >= 0; i--) {
       const f = fountains[i];

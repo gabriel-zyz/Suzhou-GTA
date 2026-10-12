@@ -5013,6 +5013,15 @@ let yardTrees = 0;
       const generic = /[路街巷弄坊桥]$/.test(name) ? 1 + (/[东西南北中][路街]$/.test(name) ? 1 : 0) : 0;
       return generic ? `${syl.slice(0, syl.length - generic).join('')} ${syl.slice(syl.length - generic).join('')}` : syl.join('');
     };
+    /** Whether the named road as a whole runs more east-west than north-south (its name strip blue, else green). */
+    const runsEastWest = (name) => {
+      let ew = 0, ns = 0;
+      for (const r of kept) {
+        if (nameOf(r.n) !== name) continue;
+        for (let j = 0; j + 3 < r.p.length; j += 2) { ew += Math.abs(r.p[j + 2] - r.p[j]); ns += Math.abs(r.p[j + 3] - r.p[j + 1]); }
+      }
+      return ew > ns;
+    };
     const obst = new Raster(gridBounds, 0.5);
     for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) obst.strokeLine([street.trees[i], street.trees[i + 1], street.trees[i], street.trees[i + 1]], 1.0);
     for (let i = 0; i + 2 < street.lamps.length; i += 3) obst.strokeLine([street.lamps[i], street.lamps[i + 1], street.lamps[i], street.lamps[i + 1]], 0.8);
@@ -5192,10 +5201,11 @@ let yardTrees = 0;
             const ux = -w.ux, uy = -w.uy, nx = uy, ny = -ux, x = w.x + nx * o, y = w.y + ny * o;
             return { x, y, ux, uy, ring: footprint(x, y, ux, uy, nx, ny, ha, hc) };
           };
-          // The road-name sign, 9 m short of the junction on the right-hand corner, facing the traffic.
-          const s9 = sign(9, r.w / 2 + 0.6, 0.5, 0.3);
+          // The road-name light box, 9 m short of the junction on the right-hand corner, standing along the road it
+          // names (its faces to the carriageway and the shops, as Suzhou's are); blue strip east-west, green north-south.
+          const s9 = sign(9, r.w / 2 + 0.6, 0.5, 0.2);
           if (s9 && !tooClose(s9.x, s9.y, name, 25) && free(s9.ring, s9.x, s9.y)) {
-            put(s9.x, s9.y, Math.atan2(-s9.uy, -s9.ux), KIT.NAME, text(`${name}|${py(name)}`), s9.ring);
+            put(s9.x, s9.y, Math.atan2(s9.ux, -s9.uy), KIT.NAME, text(`${name}|${py(name)}|${runsEastWest(name) ? 'ew' : 'ns'}`), s9.ring);
             signed.push({ x: s9.x, y: s9.y, name });
           }
           // Where two main roads cross: the direction sign 35 m before, over the right-hand lanes.

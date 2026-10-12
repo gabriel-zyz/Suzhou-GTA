@@ -14,7 +14,7 @@ import type { Headlights } from './headlights';
 import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { CHARACTERS } from '../people/characters';
-import { LEVEL_GAP, MASS, addDent, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
+import { LEVEL_GAP, MASS, addDent, wear, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
 import type { Ragdolls } from '../people/ragdoll';
 import { harm } from './wreck';
@@ -1949,7 +1949,7 @@ export class Traffic {
       a.spin += spinFrom(c[0] - a.x, c[1] - a.y, c[2] * j, c[3] * j, m2, a.spec.hw, a.spec.hl);
       a.stunned = Math.max(a.stunned, 2.5);
       addDent(a.dent, a, c[0], c[1], 0.55, j / m2);
-      a.health = Math.max(0, a.health - Math.max(0, j / m2 - 2) ** 2 * 0.004);
+      a.health = Math.max(0, a.health - wear(j / m2));
       addKick(kick, -c[2] * j, -c[3] * j, c[0], c[1]);
       vx -= (c[2] * j) / mass;
       vy -= (c[3] * j) / mass;
@@ -1999,7 +1999,7 @@ export class Traffic {
       a.spin += spinFrom(px - a.x, py - a.y, ux * dv * m, uy * dv * m, m, a.spec.hw, a.spec.hl);
       a.stunned = Math.max(a.stunned, 3);
       addDent(a.dent, a, px, py, 0.7, dv);
-      a.health = Math.max(0, a.health - Math.max(0, dv - 2) ** 2 * 0.004 - (d < 4 ? 0.5 * (1 - d / 4) * power : 0));
+      a.health = Math.max(0, a.health - wear(dv) - (d < 4 ? 0.5 * (1 - d / 4) * power : 0));
       if (dv > LEAVE_KNOCK * 0.8) this.leave(i, px, py, dv);
     }
   }
@@ -2037,7 +2037,7 @@ export class Traffic {
       if (top === -Infinity) continue;
       if (isCycle(a.type)) { this.knockOver(i, 0, 0, x, y); return true; }
       addDent(a.dent, a, x, y, top - a.z, dv);
-      a.health = Math.max(0, a.health - Math.max(0, dv - 2) ** 2 * 0.004);
+      a.health = Math.max(0, a.health - wear(dv));
       a.stunned = Math.max(a.stunned, 5);
       return true;
     }

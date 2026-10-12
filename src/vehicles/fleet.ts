@@ -111,9 +111,16 @@ export const inertiaOf = (m: number, hw: number, hl: number) => (m * (4 * hl * h
  * the ground: its health goes down (ISSUES V13), and a car's panels there are pushed in (models.ts
  * dentOf), deeper on a harder knock, deepening a dent already there.
  */
+/**
+ * How much of a vehicle's health a knock that changed its speed by `dv` (m/s) takes (ISSUES V13, V30): nothing
+ * under 3 m/s, then growing as dv^1.5, so it takes several hard crashes to smoke and burn: 36 km/h into a wall
+ * about 0.06, 60 km/h 0.15, 100 km/h 0.37. (It was (dv - 2)² × 0.004: 60 km/h took 0.86, a car burnt after one.)
+ */
+export const wear = (dv: number): number => 0.003 * Math.max(0, dv - 3) ** 1.5;
+
 export function damage(v: Vehicle, px: number, py: number, h: number, dv: number): void {
   if (dv < 1.5) return;
-  v.health = Math.max(0, (v.health ?? 1) - Math.max(0, dv - 2) ** 2 * 0.004);
+  v.health = Math.max(0, (v.health ?? 1) - wear(dv));
   if (v.dents) addDent(v.dents, v, px, py, h, dv);
   // Windows, panels, tyres, fire (ISSUES V16).
   harm(v, px, py, h, dv);

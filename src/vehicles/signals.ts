@@ -333,13 +333,27 @@ export class Signals {
     if (changed && lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
   }
 
-  /** A pole on the kerb at each approach's stop line, with a mast arm reaching over its lanes. */
+  /**
+   * A pole on the kerb at each approach's stop line, with a mast arm reaching over its lanes and a head at its end; and
+   * lamps on the back of the head of the traffic coming the other way, which the first car at the stop line sees
+   * across the junction (its own head is above and behind its windscreen by then).
+   */
   private build(terrain: Terrain): void {
     this.poles.length = 0;
     const poles: THREE.Matrix4[] = [], arms: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [], lamps: THREE.Matrix4[] = [];
     const cams: THREE.Matrix4[] = [], polices: THREE.Matrix4[] = [], walkers: THREE.Matrix4[] = [];
     const up = new THREE.Vector3(0, 1, 0);
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const turn = new THREE.Matrix4().makeRotationY(Math.PI);
+    /** Three lamps on a head's front (or its back), red on top, showing the light of `phase`. */
+    const addLamps = (head: THREE.Matrix4, i: number, phase: 0 | 1, back: boolean) => {
+      for (let k = 0; k < 3; k++) {
+        const lamp = head.clone().multiply(new THREE.Matrix4().makeTranslation(0, 5.7 + (k - 1) * 0.36, back ? -0.17 : 0.17));
+        lamps.push(back ? lamp.multiply(turn) : lamp);
+      }
+      this.heads.push([i, phase]);
+    };
+    const stands: { i: number; ap: Approach; x: number; y: number; tx: number; ty: number; head: THREE.Matrix4 }[] = [];
     this.intersections.forEach((ix, i) => {
       for (const ap of ix.approaches) {
         const e = ap.leg.edge;
@@ -361,15 +375,29 @@ export class Signals {
         const hx = x - ty * reach, hy = y + tx * reach;
         const head = new THREE.Matrix4().compose(p.set(hx, h, -hy), q, s.set(1, 1, 1));
         heads.push(head);
+        addLamps(head, i, ap.phase, false);
+        stands.push({ i, ap, x, y, tx, ty, head });
         // On the arm (art-style「红绿灯悬臂杆」, ISSUES G14): a dome camera halfway out, the 电子警察 box and its flash
         // lamp beside the signal head; a pedestrian signal box on the pole.
         cams.push(new THREE.Matrix4().compose(p.set(x - ty * reach * 0.5, h, -(y + tx * reach * 0.5)), q, s.set(1, 1, 1)));
         polices.push(new THREE.Matrix4().compose(p.set(x - ty * (reach - 1.1), h, -(y + tx * (reach - 1.1))), q, s.set(1, 1, 1)));
         walkers.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, 1, 1)));
-        for (let k = 0; k < 3; k++) lamps.push(head.clone().multiply(new THREE.Matrix4().makeTranslation(0, 5.7 - (k - 1) * 0.36, 0.17)));
-        this.heads.push([i, ap.phase]);
       }
     });
+    // The far-side lamps (ISSUES V29): on the back of the head of the approach coming the other way across the
+    // junction (the nearest one ahead), so they face this approach. A T or a one-way street leaving has none.
+    let backs = 0;
+    for (const a of stands) {
+      let best: (typeof stands)[number] | null = null, bestAhead = Infinity;
+      for (const b of stands) {
+        if (b.i !== a.i || b === a || a.tx * b.tx + a.ty * b.ty > -0.8) continue;
+        const ahead = (b.x - a.x) * a.tx + (b.y - a.y) * a.ty;
+        if (ahead > 0 && ahead < bestAhead) { bestAhead = ahead; best = b; }
+      }
+      if (!best) continue;
+      addLamps(best.head, a.i, a.ap.phase, true);
+      backs++;
+    }
     const material = new THREE.MeshStandardMaterial({ color: '#2f3336', roughness: 0.6, metalness: 0.4 });
     const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 6, 1, true).translate(0, 3.2, 0);
     // Facing oncoming traffic, the travel direction's left is local -x: the arm reaches that way.
@@ -400,6 +428,6 @@ export class Signals {
     for (let i = 0; i < lamps.length; i++) this.lamps.setColorAt(i, LAMP.off[i % 3]);
     this.shown = this.heads.map(() => -1);
     this.update(0);
-    console.info(`[signals] ${this.intersections.length} signalled intersections, ${this.heads.length} signal heads`);
+    console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too`);
   }
 }

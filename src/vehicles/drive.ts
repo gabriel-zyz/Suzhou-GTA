@@ -444,8 +444,8 @@ export class Driver implements Driven {
     // A worn-out engine pulls less and tops out lower (ISSUES V13), more so the worse it is, and
     // once badly knocked about it misfires: the power cuts out for a moment now and then (V21).
     const health = v.health ?? 1;
-    let engine = 0.3 + 0.7 * THREE.MathUtils.smoothstep(health, 0.08, 0.7);
-    if (health < 0.45 && v.type === VehicleType.Car) {
+    let engine = 0.3 + 0.7 * THREE.MathUtils.smoothstep(health, 0.05, 0.55);
+    if (health < 0.35 && v.type === VehicleType.Car) {
       this.nextMisfire -= dt;
       if (this.nextMisfire <= 0) {
         this.misfire = 0.12 + driveRandom() * 0.25;
