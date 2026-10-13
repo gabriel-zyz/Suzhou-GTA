@@ -5,6 +5,8 @@ export class Hud {
   private readonly loader = $('loader');
   private readonly loaderText = $('loader-text');
   private readonly street = $('street');
+  private readonly area = $('area');
+  private readonly town = this.area?.textContent ?? '';
   private readonly landmark = $('landmark');
   private readonly help = $('help');
   private readonly toast = $('toast');
@@ -56,7 +58,9 @@ export class Hud {
     setTimeout(() => (this.loader.hidden = true), 600);
   }
 
-  setLocation(street: string, landmark: string): void {
+  setLocation(street: string, landmark: string, area?: string): void {
+    const a = area ?? this.town;
+    if (this.area && this.area.textContent !== a) this.area.textContent = a;
     if (street !== this.lastStreet) {
       this.lastStreet = street;
       this.street.textContent = street || '街巷';

@@ -51,6 +51,8 @@ export interface GraphEdge {
   kerbHedge: 0 | 1 | 2;
   /** Road standard (null: a footway). */
   s: RoadStandard | null;
+  /** A footway over an open square (苏州站南广场, ISSUES B74): walked spread across it, like a pedestrian street. */
+  plaza?: boolean;
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -78,17 +80,8 @@ export class RoadGraph {
         uses.set(k, (uses.get(k) ?? 0) + (i === 0 || i === r.p.length - 2 ? 2 : 1));
       }
     }
-    const nodeIds = new Map<string, number>();
-    const nodeAt = (x: number, y: number) => {
-      const k = key(x, y);
-      let id = nodeIds.get(k);
-      if (id === undefined) {
-        id = this.nodes.length;
-        nodeIds.set(k, id);
-        this.nodes.push({ x, y, edges: [] });
-      }
-      return id;
-    };
+    const nodeIds = this.nodeIds;
+    const nodeAt = (x: number, y: number) => this.nodeAt(x, y);
     world.roads.forEach((r, ri) => {
       if (r.p.length < 4 || r.bx) return;
       let start = 0;
@@ -113,6 +106,33 @@ export class RoadGraph {
 
   /** Nodes a moat bridge's way ends on (it isn't an edge): one more street meeting there, the way out of town. */
   readonly bridgeEnds = new Set<number>();
+
+  private readonly nodeIds = new Map<string, number>();
+
+  private nodeAt(x: number, y: number): number {
+    const k = `${x},${y}`;
+    let id = this.nodeIds.get(k);
+    if (id === undefined) {
+      id = this.nodes.length;
+      this.nodeIds.set(k, id);
+      this.nodes.push({ x, y, edges: [] });
+    }
+    return id;
+  }
+
+  /**
+   * Footways over an open square (苏州站南广场, ISSUES B74), each a straight piece [ax, ay, bx, by] with its width:
+   * walked spread across like a pedestrian street, never driven or ridden (footways), not part of any road.
+   */
+  addPaths(paths: { p: number[]; w: number }[]): void {
+    for (const { p, w } of paths) {
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const n0 = this.edges.length;
+        this.addEdge(p.slice(i, i + 4), this.nodeAt(p[i], p[i + 1]), this.nodeAt(p[i + 2], p[i + 3]), RoadClass.Footway, w, 0, -1, false, 0, false, 0, false, 0, -1, false, null);
+        if (this.edges.length > n0) this.edges[n0].plaza = true;
+      }
+    }
+  }
 
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,

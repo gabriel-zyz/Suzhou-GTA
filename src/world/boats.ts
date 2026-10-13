@@ -97,7 +97,11 @@ export class Boats {
   private time = 0;
   private refill = 0;
 
-  constructor(world: WorldData, private readonly terrain: Terrain, private readonly figures: FigureBatch, steps: { x: number; y: number; r: number }[] = []) {
+  constructor(
+    world: WorldData, private readonly terrain: Terrain, private readonly figures: FigureBatch, steps: { x: number; y: number; r: number }[] = [],
+    /** Where no boat ties up (the station's quay and the ferry's landings, ISSUES B74). */
+    keepOut: (x: number, y: number) => boolean = () => false,
+  ) {
     this.group.name = 'boats';
     // Lambert, no highlight (art-style 定稿规则; ISSUES G11).
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
@@ -128,6 +132,7 @@ export class Boats {
           if (!terrain.inWater(x + r.nx * 2.5, y + r.ny * 2.5) || terrain.heightAt(x, y) !== WATER_LEVEL) continue;
           // Not over a flight of river steps (moored beside it, not on it).
           if (steps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r + LENGTH / 2)) continue;
+          if (keepOut(x, y)) continue;
           const heading = Math.atan2(ux, -uy) + (rand() < 0.5 ? Math.PI : 0);
           this.e.set(0, heading, (rand() - 0.5) * 0.03);
           moored.push(new THREE.Matrix4().compose(this.p.set(x, WATER_LEVEL - DRAFT, -y), this.q.setFromEuler(this.e), this.one));
@@ -162,6 +167,11 @@ export class Boats {
     this.oars.frustumCulled = false;
     this.group.add(this.moving, this.oars);
     console.info(`[boats] ${moored.length} moored boats, ${this.lines.length} canals for boats under way`);
+  }
+
+  /** Where the rowed boats under way are (the ferry gives way to them). */
+  positions(): { x: number; y: number }[] {
+    return this.movers;
   }
 
   /** Clears the boats under way (after a teleport) so they refill around the new spot. */

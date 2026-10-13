@@ -429,8 +429,9 @@ export class Crowd {
     }
     // No sidewalk either side (shouldn't be walked; canWalk rules it out): keep to the kerb.
     if (off < 0) off = leg.edge.w / 2 + 0.25;
-    // Spread out across pedestrian streets.
+    // Spread out across pedestrian streets and open squares.
     if (leg.edge.k === RoadClass.Pedestrian) off *= 0.35 + Math.random() * 0.65;
+    else if (leg.edge.plaza) off = (leg.edge.w / 2) * (Math.random() * 0.9);
     return off * side;
   }
 
@@ -584,8 +585,8 @@ export class Crowd {
       // The chord of the street inside the radius, around its closest point.
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
-      // Pedestrian streets are where the crowds are.
-      list.push({ edge, from, to, weight: (to - from) * [1, 1.2, 1, 7, 0.8][edge.k] });
+      // Pedestrian streets are where the crowds are, and the station's square (ISSUES B74).
+      list.push({ edge, from, to, weight: (to - from) * (edge.plaza ? 6 : [1, 1.2, 1, 7, 0.8][edge.k]) });
     });
     this.candidates = list;
   }

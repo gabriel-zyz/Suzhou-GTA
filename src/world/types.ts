@@ -249,6 +249,27 @@ export const Parapet = { Stone: 0, Lattice: 1 } as const;
 export type Parapet = (typeof Parapet)[keyof typeof Parapet];
 
 /**
+ * 苏州站南广场 and the ferry to 平门 (ISSUES B74; scripts/lib/stationSquare.mjs). The square is laid out in its own
+ * frame: u along the station front (east-north-east), v toward the station, the origin at 范仲淹's statue.
+ */
+export interface StationData {
+  /** The frame's origin (the statue) and the angle of its u axis. */
+  o: [number, number];
+  a: number;
+  /** v of the water's edge in front of the square; the viewing platform on the axis: [half width, how far out]. */
+  quay: number;
+  platform: [number, number];
+  /**
+   * The landings: 南广场码头 (the ferry's), 平门码头, and the other boats' in front of the west pavilion (no name).
+   * Each a pontoon centred at (x, y), its long side along angle a, l long and w wide, and the gangway down to it
+   * [land x, y, pontoon x, y].
+   */
+  docks: { n: string; x: number; y: number; a: number; l: number; w: number; g: [number, number, number, number] }[];
+  /** The ferry's round: 南广场码头 to 平门码头, and back, each from berth to berth (flat x, y). */
+  routes: [FlatPoints, FlatPoints];
+}
+
+/**
  * A bridge over the moat (护城河) as they really are: a modern concrete deck on piers, flat, from
  * parapet to parapet over every carriageway that crosses there, with a raised pavement along each
  * side (百度全景, 2019-22). The roads it carries are marked `bx`.
@@ -333,6 +354,8 @@ export interface WorldData {
   plazas: (PolygonData & { pv?: 1; tp?: 1 })[];
   /** The landmarks' own pieces that aren't buildings (ISSUES B60). */
   civic?: CivicData;
+  /** 苏州站南广场 and the ferry's landings (ISSUES B74). */
+  station?: StationData;
   water: { polys: PolygonData[]; lines: WaterLineData[] };
   green: GreenData[];
   pois: PoiData[];

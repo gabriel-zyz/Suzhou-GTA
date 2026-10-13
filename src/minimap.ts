@@ -11,7 +11,11 @@ const COLORS = {
   building: '#3b4148',
   road: ['#cfd3d8', '#aeb3b9', '#858a91', '#8a8173', '#5b5a55'],
   poi: '#e8b64c',
+  ferry: '#8fd0e8',
 };
+
+/** What the map draws besides the world's own data: the station's square, its buildings, the ferry's round (ISSUES B74). */
+export interface MapExtras { plazas: number[][]; buildings: number[][]; routes: number[][] }
 
 /** North-up map pre-rendered once, shown as a rotating radar around the player. */
 export class Minimap {
@@ -20,7 +24,7 @@ export class Minimap {
   private readonly scale: number; // map px per meter
   private readonly size: number;
 
-  constructor(private readonly world: WorldData, canvas: HTMLCanvasElement) {
+  constructor(private readonly world: WorldData, canvas: HTMLCanvasElement, private readonly extras?: MapExtras) {
     const { minX, minY, maxX, maxY } = world.bounds;
     this.scale = MAP_PX / Math.max(maxX - minX, maxY - minY);
     this.map.width = Math.ceil((maxX - minX) * this.scale);
@@ -73,6 +77,19 @@ export class Minimap {
     }
     this.fillPolys(ctx, this.world.plazas, COLORS.plaza);
     this.fillPolys(ctx, this.world.buildings, COLORS.building);
+    if (this.extras) {
+      this.fillPolys(ctx, this.extras.plazas.map((p) => ({ p })), COLORS.plaza);
+      this.fillPolys(ctx, this.extras.buildings.map((p) => ({ p })), COLORS.building);
+      ctx.strokeStyle = COLORS.ferry;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      for (const r of this.extras.routes) {
+        ctx.beginPath();
+        this.tracePath(ctx, r, false);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
     for (let k = RoadClass.Footway; k >= RoadClass.Major; k--) {
       ctx.strokeStyle = COLORS.road[k];
       for (const r of this.world.roads) {

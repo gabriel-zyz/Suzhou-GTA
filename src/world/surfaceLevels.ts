@@ -35,3 +35,10 @@ export const VIADUCT_SKIN = 0.12;
  * boxes, no kerbed median (scripts/lib/carriageways.mjs PLANTER_MEDIAN).
  */
 export const PLANTER_GAP = 1.0;
+
+/**
+ * 苏州站南广场 (ISSUES B74, stationLayout.ts): the square stands a metre above the waterfront walk, steps down to it
+ * along its front; the floating landings' decks ride 0.35 m above the water (WATER_LEVEL -1.5).
+ */
+export const STATION_Y = { plaza: 1.0, walk: 0.06, pontoon: -1.15 };
+

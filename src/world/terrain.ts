@@ -4,6 +4,7 @@ import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
 import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
 import { inRing, junctionFills, type JunctionFill } from './junctionFills';
+import { StationLayout, platformHeight, type Platform } from './stationLayout';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -462,6 +463,9 @@ export class Terrain {
   readonly elevated = new Set<number>();
   /** Water areas as rings with the water on their left (polygon outers, holes, canal ribbons). */
   readonly waterRings: number[][] = [];
+  /** 苏州站南广场 (ISSUES B74): its layout, and the landings' pontoons and gangways people stand on over the water. */
+  readonly station: StationLayout | null;
+  readonly platforms: Platform[];
   private readonly mask: WaterMask;
   private readonly deckGrid = new SegmentGrid(32);
   private maxHw = 0;
@@ -526,6 +530,8 @@ export class Terrain {
     this.buildViaducts(world);
     this.buildCuts(world);
     this.buildDecks(world);
+    this.station = StationLayout.of(world);
+    this.platforms = this.station?.platforms ?? [];
     this.buildBanks();
     this.buildPiers(world);
     this.buildRoadSurfaces(world);
@@ -598,12 +604,14 @@ export class Terrain {
     // Every surface is drawn a skin above its walking line (so coplanar layers don't z-fight); feet
     // and tyres stand on what is drawn, not on the line under it, or they sink in (ISSUES R18).
     const deck = this.deckHeightAt(x, y);
+    const landing = deck === null ? this.platformAt(x, y) : null;
     let h: number;
     if (deck !== null) {
       h = deck + DECK_SKIN;
       // A pavement carried across on the deck (人民路 over 乐桥): a kerb above its tarmac.
       if (this.pavements?.contains(x, y) && this.walkwayAt(x, y)) h += this.kerb - SURFACE_Y.road[0];
-    } else if (this.mask.contains(x, y)) h = WATER_LEVEL;
+    } else if (landing !== null) h = landing;
+    else if (this.mask.contains(x, y)) h = WATER_LEVEL;
     else {
       // Shop floors, raised pavements, road ribbons.
       const floor = this.floors?.(x, y) ?? null;
@@ -625,7 +633,7 @@ export class Terrain {
 
   /** True where an entity at height `ref` would drop into the water (no deck under it). */
   isOpenWater(x: number, y: number, ref = 0): boolean {
-    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y) && this.viaductHeightAt(x, y, ref) === -Infinity && this.cutHeightAt(x, y) === null;
+    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y) && this.platformAt(x, y) === null && this.viaductHeightAt(x, y, ref) === -Infinity && this.cutHeightAt(x, y) === null;
   }
 
   /** Floor height of the underpass cutting under a point (walls included), or null outside every cutting. */
@@ -648,6 +656,16 @@ export class Terrain {
       bestD = d;
       best = v.h[seg] + (v.h[seg + 1] - v.h[seg]) * t;
     });
+    return best;
+  }
+
+  /** Deck height of a landing's pontoon or gangway at a point (ISSUES B74), or null off them. */
+  platformAt(x: number, y: number, pad = 0): number | null {
+    let best: number | null = null;
+    for (const p of this.platforms) {
+      const h = platformHeight(p, x, y, pad);
+      if (h !== null && (best === null || h > best)) best = h;
+    }
     return best;
   }
 
@@ -1502,7 +1520,8 @@ export class Terrain {
         if (len < 0.01) continue;
         const ux = (bx - ax) / len, uy = (by - ay) / len;
         const near = decksNear(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by));
-        const pieces = Math.max(1, Math.ceil(len / (near ? 0.25 : 2)));
+        const landing = this.platforms.some((p) => Math.abs((ax + bx) / 2 - p.cx) < p.hl + len / 2 + 2 && Math.abs((ay + by) / 2 - p.cy) < p.hl + len / 2 + 2);
+        const pieces = Math.max(1, Math.ceil(len / (near || landing ? 0.25 : 2)));
         let side = 0, under = false, pass = false, t0 = 0;
         const emit = (t1: number) => {
           if (!side) return;
@@ -1524,6 +1543,8 @@ export class Terrain {
             u = e < 0.35;
             ps = e < -0.05;
           }
+          // Under a landing's gangway: walked across, no coping on top (ISSUES B74).
+          if (s && this.platforms.length && this.platformAt(mx, my, -0.05) !== null) u = ps = true;
           if (p === 0) { side = s; under = u; pass = ps; continue; }
           if (s !== side || u !== under || ps !== pass) {
             emit(p / pieces);

@@ -1593,6 +1593,103 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     }
   }
 
+  // ---------- 苏州站南广场和摆渡船（ISSUES B74） ----------
+
+  // B74：南广场站得上、出不去：广场、台阶、岸边步道、浮码头和跳板的高度对；跳板过岸不被岸墙挡；浮码头外是水；
+  // 只有广场和它这边的码头算「在南广场」；广场上给行人走的步道不穿墙。不对的处数。
+  await check('station-square', () => {
+    const st = g.station, f = st?.frame;
+    if (!st || !f) return { value: 1, detail: ['没有南广场（数据里没有 station）'] };
+    const bad: string[] = [];
+    const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+    const at = (u: number, v: number) => f.at(u, v) as [number, number];
+    const heights: [string, number, number, number][] = [
+      ['广场', 30, 30, 1.0], ['范仲淹像南', 0, -10, 1.0], ['台阶中', 20, -28, 0.53], ['岸边步道', 50, -34, 0.06], ['观景平台', 0, -46, 0.06], ['连廊里', -107, 40, 1.0],
+    ];
+    for (const [name, u, v, h] of heights) {
+      const [x, y] = at(u, v), z = terrain.heightAt(x, y, 2);
+      if (!near(z, h, 0.13)) bad.push(`${name}高 ${z.toFixed(2)}，应为 ${h}`);
+      if (!st.contains(x, y)) bad.push(`${name}不算在南广场里`);
+    }
+    for (const [name, u, v] of [['车站里', 0, 100], ['连廊后面', -120, 30], ['东头铁门外', 150, -34], ['水里', 40, -60]] as [string, number, number][]) {
+      const [x, y] = at(u, v);
+      if (st.contains(x, y)) bad.push(`${name}算在南广场里`);
+    }
+    st.data.docks.forEach((d: { n: string; x: number; y: number; g: number[]; a: number; w: number }) => {
+      const label = d.n || '西边码头';
+      if (!near(terrain.heightAt(d.x, d.y, -1), -1.15, 0.05)) bad.push(`${label}浮码头高 ${terrain.heightAt(d.x, d.y, -1).toFixed(2)}`);
+      const ox = d.x - Math.sin(d.a) * (d.w / 2 + 1.5), oy = d.y + Math.cos(d.a) * (d.w / 2 + 1.5), qx = d.x + Math.sin(d.a) * (d.w / 2 + 1.5), qy = d.y - Math.cos(d.a) * (d.w / 2 + 1.5);
+      if (!terrain.isOpenWater(ox, oy, -1) && !terrain.isOpenWater(qx, qy, -1)) bad.push(`${label}两边都不是水`);
+      // Down the gangway from the land: nothing pushes a walker back.
+      const [x0, y0, x1, y1] = d.g;
+      for (let t = 0; t <= 1.001; t += 0.05) {
+        const p = { x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t };
+        const z = terrain.heightAt(p.x, p.y, 0), qx0 = p.x, qy0 = p.y;
+        walls.resolveCircle(p, 0.3, z);
+        if (Math.hypot(p.x - qx0, p.y - qy0) > 0.05 || terrain.isOpenWater(qx0, qy0, z)) { bad.push(`${label}跳板 ${Math.round(t * 100)}% 处走不过去 ${fmt(qx0, qy0)}`); break; }
+      }
+    });
+    let plazaEdges = 0;
+    for (const e of graph.edges as GraphEdge[]) {
+      if (!e.plaza) continue;
+      plazaEdges++;
+      const p = e.line.pts;
+      if (walls.raycast(p[0], p[1], 2, p[2], p[3], 2) < 1) bad.push(`广场步道穿墙 ${fmt(p[0], p[1])}→${fmt(p[2], p[3])}`);
+    }
+    return { value: bad.length, detail: [`广场步道 ${plazaEdges} 段`, ...bad.slice(0, 12)] };
+  });
+
+  // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，
+  // 坐到南广场码头下船，人在南广场的浮码头上。用自己的随机数跑 420 秒，跑完照原样放回。不对的次数。
+  await check('ferry-round', () => {
+    const ferry = g.ferry, st = g.station;
+    if (!ferry || !st) return { value: 1, detail: ['没有摆渡船'] };
+    const random = Math.random;
+    Math.random = seeded(74);
+    const saved = JSON.parse(JSON.stringify(ferry.boats.map((b: Record<string, unknown>) => ({ ...b, aboard: undefined, captain: undefined }))));
+    const bad: string[] = [];
+    try {
+      const arrivals = ferry.boats.map(() => new Set<number>());
+      let minGap = Infinity, maxAccel = 0, rode = '';
+      const speeds = ferry.boats.map((b: { speed: number }) => b.speed);
+      const dt = 0.1;
+      let boarded = -1;
+      for (let k = 0; k < 4200; k++) {
+        g.figures.begin(g.camera.position, k * dt);
+        // Aboard the first boat to lie at 平门码头 with time to spare.
+        if (boarded < 0 && ferry.riding < 0) {
+          const i = ferry.boats.findIndex((b: { docked: boolean; route: number; wait: number }) => b.docked && b.route === 1 && b.wait > 3);
+          if (i >= 0) { ferry.board(i); boarded = i; }
+        }
+        const was = ferry.boats.map((b: { docked: boolean }) => b.docked);
+        ferry.update(dt, g.camera.position);
+        ferry.boats.forEach((b: { docked: boolean; route: number; speed: number; x: number; y: number }, i: number) => {
+          if (b.docked && !was[i]) arrivals[i].add(b.route);
+          // (Not the moment it touches the fenders, coming in at a crawl.)
+          if (b.docked === was[i]) maxAccel = Math.max(maxAccel, Math.abs(b.speed - speeds[i]) / dt);
+          speeds[i] = b.speed;
+          if (!b.docked && !terrain.inWater(b.x, b.y)) bad.push(`船 ${i} 开上了岸 ${fmt(b.x, b.y)}`);
+        });
+        const [a, b] = ferry.boats;
+        minGap = Math.min(minGap, Math.hypot(a.x - b.x, a.y - b.y));
+        // Off once it lies at 南广场码头.
+        if (boarded >= 0 && ferry.riding === boarded && ferry.boats[boarded].docked && ferry.boats[boarded].route === 0 && !rode) {
+          const off = ferry.alight();
+          rode = off ? (st.contains(off.x, off.y) && Math.abs(terrain.heightAt(off.x, off.y, -1) + 1.15) < 0.05 ? 'ok' : `下船的地方不对 ${fmt(off.x, off.y)}`) : '下不了船';
+        }
+      }
+      arrivals.forEach((set: Set<number>, i: number) => { if (set.size < 2) bad.push(`船 ${i} 只靠了 ${set.size} 个码头`); });
+      if (minGap < 8) bad.push(`两条船相距只有 ${minGap.toFixed(1)} m`);
+      if (maxAccel > 0.45) bad.push(`加减速 ${maxAccel.toFixed(2)} m/s²，太猛`);
+      if (rode !== 'ok') bad.push(rode || '在平门码头上了船，没到南广场码头');
+      return { value: bad.length, detail: [`420 秒：两船相距最近 ${minGap.toFixed(1)} m，加减速最大 ${maxAccel.toFixed(2)} m/s²，平门上船到南广场下船 ${rode === 'ok' ? '对' : '不对'}`, ...bad.slice(0, 8)] };
+    } finally {
+      Math.random = random;
+      ferry.riding = -1;
+      ferry.boats.forEach((b: Record<string, unknown>, i: number) => Object.assign(b, { ...saved[i], aboard: b.aboard, captain: b.captain }));
+    }
+  });
+
   // ---------- 第 8 阶段：性能 ----------
 
   // F4 F7：出生点单帧耗时（渲染 30 帧取平均，读回一个像素让显卡做完）。只记录。

@@ -17,6 +17,7 @@ import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
+import { buildStationSquare } from './lib/stationSquare.mjs';
 import { pinyin } from 'pinyin-pro';
 
 const SRC = 'data/suzhou-core.json';
@@ -5944,6 +5945,13 @@ const boundaryOut = [...boundary];
   }
   log(`[mini] 干将河 bank lawns down to the kerb: ${lawns}`);
 }
+// ---------- 苏州站南广场 and the ferry to 平门 (ISSUES B74) ----------
+// Last of all, so the town's houses, shops, trees and cars stay as they were: the square's ground is cleared, the
+// moat's bank along it made a straight quay, the landings and the ferry's round laid out (scripts/lib/stationSquare.mjs).
+const stationSquare = buildStationSquare({
+  names, cityGates, waterPolys, buildings: buildingsOut, infill, roads: kept, trees: street.trees, lamps: street.lamps, lanterns,
+  vehicles: street.vehicles, signs: street.signs, amenities: estateFix, poles, sites, streetWalls: frontage.walls, busStops, green, plazas, pois, yardWalls,
+}, log);
 for (const r of kept) { delete r.mp; delete r.lu; }
 const world = {
   meta: {
@@ -5992,6 +6000,7 @@ const world = {
   moatBridges,
   archways,
   templeHalls,
+  ...(stationSquare ? { station: stationSquare } : {}),
 };
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);
