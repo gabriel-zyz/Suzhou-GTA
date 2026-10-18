@@ -5,6 +5,7 @@ import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight,
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
 import { opening, openingSolids } from './shopfronts';
 import { landmarkGateColliders } from './landmarkGates';
+import { CITY_WALL, STAIR, at, flightsOf } from './ramparts';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
@@ -100,6 +101,13 @@ export class WallCollider {
     const lg = landmarkGateColliders(world);
     for (const [x0, y0, x1, y1, h] of lg.walls) this.grid.add(x0, y0, x1, y1, h);
     for (const [x0, y0, x1, y1] of lg.drives) this.gates.add(x0, y0, x1, y1, 3);
+    for (const [x0, y0, x1, y1, bottom, top] of lg.raised) this.addRaised(x0, y0, x1, y1, bottom, top);
+    // The foot of each flight up a city wall: people go up, nothing on wheels (ISSUES B75).
+    for (const fl of flightsOf(world)) {
+      const w0 = fl.ws * (CITY_WALL.foot - 0.3), w1 = fl.ws * (CITY_WALL.foot + STAIR.width + 0.3), u1 = STAIR.run + 0.3, u0 = STAIR.run - 4;
+      const c = [at(fl.f, u0, w1), at(fl.f, u1, w1), at(fl.f, u1, w0)];
+      for (let k = 0; k + 1 < c.length; k++) this.gates.add(...c[k], ...c[k + 1], 3);
+    }
     const gates = world.gardenGates ?? [];
     for (let i = 0; i + 5 < gates.length; i += 6) {
       const [x, y, ang, width, main] = gates.slice(i, i + 5);

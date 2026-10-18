@@ -5,6 +5,7 @@ import { walkWidth } from './pavements';
 import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
 import { inRing, junctionFills, type JunctionFill } from './junctionFills';
 import { StationLayout, platformHeight, type Platform } from './stationLayout';
+import type { RampartIndex } from './ramparts';
 
 // Street level is y = 0. Canals sit in stone-walled channels below it, and
 // bridges hump over them; everything that stands on the ground asks
@@ -493,6 +494,14 @@ export class Terrain {
   /** Garden hills (WorldData.mounds): [cx, cy, rx, ry, angle, height] each. */
   private mounds: number[] = [];
 
+  /** Up on the city walls (ISSUES B75): their walkways, the gates' bases and the stairs. */
+  private ramparts: RampartIndex | null = null;
+
+  /** The city walls' walkable tops and stairs (ramparts.ts): someone stands on them once up there. */
+  setRamparts(index: RampartIndex): void {
+    this.ramparts = index;
+  }
+
   /** Garden hills: the ground rises over them (ISSUES G13). */
   setMounds(mounds: number[]): void {
     this.mounds = mounds;
@@ -628,12 +637,15 @@ export class Terrain {
       if (cut !== null) h = deck !== null && ref >= deck - STEP - 0.5 ? h : cut + VIADUCT_SKIN;
     }
     if (this.viaducts.length) h = Math.max(h, this.viaductHeightAt(x, y, ref) + VIADUCT_SKIN);
+    // Up on a city wall, or on its stairs: what is under the feet, not the ground below.
+    if (this.ramparts) h = Math.max(h, this.ramparts.heightAt(x, y, ref, STEP));
     return h;
   }
 
   /** True where an entity at height `ref` would drop into the water (no deck under it). */
   isOpenWater(x: number, y: number, ref = 0): boolean {
-    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y) && this.platformAt(x, y) === null && this.viaductHeightAt(x, y, ref) === -Infinity && this.cutHeightAt(x, y) === null;
+    return this.deckHeightAt(x, y) === null && this.mask.contains(x, y) && this.platformAt(x, y) === null && this.viaductHeightAt(x, y, ref) === -Infinity && this.cutHeightAt(x, y) === null
+      && !(this.ramparts && this.ramparts.heightAt(x, y, ref, STEP) > -Infinity);
   }
 
   /** Floor height of the underpass cutting under a point (walls included), or null outside every cutting. */

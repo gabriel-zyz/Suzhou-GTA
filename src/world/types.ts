@@ -426,8 +426,14 @@ export interface WorldData {
    * the slip road. Kerbed and planted like the belts (GreenBelts): a hedge along the kerb, lawn behind.
    */
   plantedBeds?: number[][];
-  /** City walls (相门): centre lines, the moat (outside) to the right of each line's direction. */
+  /** City walls: centre lines, the moat (outside) to the right of each line's direction. */
   cityWalls?: FlatPoints[];
+  /**
+   * Stairs up the city walls (ISSUES B75), 4 numbers each: the wall (index into cityWalls), the distance along it
+   * where the flight starts down from its landing, the way it goes down along the wall (+1 with the line, -1
+   * against), and the side of the wall it stands on (+1 left of the line, the town side).
+   */
+  cityWallStairs?: number[];
   /** Gate towers on the city walls, 4 numbers each: [x, y, the wall's angle there, nameIndex]. */
   cityGates?: number[];
   /**

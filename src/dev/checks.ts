@@ -11,7 +11,8 @@ import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type Wo
 import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
 import { asphaltTrims, trimEnds } from '../world/ground';
-import { inFlatRing } from '../world/terrain';
+import { inFlatRing, polyline, sampleAt } from '../world/terrain';
+import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
 import { BIKE, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
@@ -1637,6 +1638,65 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (walls.raycast(p[0], p[1], 2, p[2], p[3], 2) < 1) bad.push(`广场步道穿墙 ${fmt(p[0], p[1])}→${fmt(p[2], p[3])}`);
     }
     return { value: bad.length, detail: [`广场步道 ${plazaEdges} 段`, ...bad.slice(0, 12)] };
+  });
+
+  // B75：城墙走得上去：从每道马道的脚下走上去、上城墙，顺着墙往两头走到头（城楼当路的就从城楼两边绕过去），
+  // 一路不掉下来；在墙上往两边撞垛墙、女墙也不掉下去；车开不上马道。不对的次数。
+  await check('city-walls', () => {
+    const player = g.player, input = g.input, H = CITY_WALL.height;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    let low = Infinity;
+    const walk = (tx: number, ty: number, maxT = 20, pace = 2.5) => {
+      for (let t = 0; t < maxT; t += 1 / 60) {
+        const x = player.position.x, y = -player.position.z, d = Math.hypot(tx - x, ty - y);
+        if (d < 0.4) return true;
+        player.update(1 / 60, input, 0, { x: (tx - x) / d, y: (ty - y) / d, pace });
+        low = Math.min(low, player.position.y);
+      }
+      return false;
+    };
+    const flights = flightsOf(world), q = [0, 0, 0, 0];
+    const towers = towersOf(world);
+    for (const fl of flights) {
+      const mid = fl.ws * (CITY_WALL.foot + STAIR.width / 2 - 0.2);
+      player.teleport(...at(fl.f, STAIR.run + 2, mid), 0, 0);
+      if (!walk(...at(fl.f, -1.2, mid)) || Math.abs(player.position.y - H) > 0.1) { bad.push(`马道走不上去 ${fmt(fl.f.ox, fl.f.oy)}`); continue; }
+      if (!walk(...at(fl.f, -1.2, 0))) { bad.push(`马道上不了墙 ${fmt(fl.f.ox, fl.f.oy)}`); continue; }
+      const line = polyline(world.cityWalls![fl.wall]);
+      for (const dir of [-1, 1]) {
+        player.teleport(...at(fl.f, -1.2, 0), 0, H);
+        low = Infinity;
+        let s = (fl.s0 + fl.s1) / 2, reached = true;
+        while (reached && s + dir * 3 >= 0 && s + dir * 3 <= line.length) {
+          s += dir * 3;
+          sampleAt(line, s, q);
+          // A tower in the way: round it on the base, by its town side.
+          const tw = towers.find((t) => t.base.tower !== false && Math.hypot(q[0] - t.f.ox, q[1] - t.f.oy) < TOWER.hl + 2);
+          if (tw) {
+            const x = player.position.x - tw.f.ox, y = -player.position.z - tw.f.oy, u0 = x * tw.f.ux + y * tw.f.uy, side = TOWER.hw + 0.5;
+            const u1 = -Math.sign(u0) * (tw.base.half - 1);
+            walk(...at(tw.f, Math.sign(u0) * (tw.base.half - 1), 0)); walk(...at(tw.f, Math.sign(u0) * (tw.base.half - 1), side));
+            walk(...at(tw.f, u1, side)); reached = walk(...at(tw.f, u1, 0));
+            // Carry on from where the wall leaves the far side of the base.
+            for (let k = 0; k < 80 && s >= 0 && s <= line.length && Math.hypot(q[0] - tw.f.ox, q[1] - tw.f.oy) < tw.base.half + 2; k++) { s += dir; sampleAt(line, s, q); }
+            if (s < 0 || s > line.length) break;
+            continue;
+          }
+          reached = walk(q[0], q[1], 6);
+        }
+        // Into the parapets either way: they hold.
+        sampleAt(line, Math.min(Math.max(s, 0), line.length), q);
+        walk(q[0] - q[3] * 10, q[1] + q[2] * 10, 2); walk(q[0] + q[3] * 10, q[1] - q[2] * 10, 2);
+        if (low < H - 0.15) bad.push(`墙上掉下来 ${fmt(fl.f.ox, fl.f.oy)} 往${dir > 0 ? '前' : '后'}（最低 ${low.toFixed(2)}）`);
+        if (!reached && s > 6 && s < line.length - 6) bad.push(`墙上走不到头 ${fmt(q[0], q[1])}（${s.toFixed(0)} / ${line.length.toFixed(0)} m）`);
+      }
+      // Nothing on wheels gets on: driving in at the foot meets the bar there.
+      const w = fl.ws * (CITY_WALL.foot + STAIR.width / 2), [ax, ay] = at(fl.f, STAIR.run + 3, w), [bx, by] = at(fl.f, STAIR.run - 2, w);
+      if (walls.raycast(ax, ay, 0.3, bx, by, 0.3, true) >= 1) bad.push(`车开得上马道 ${fmt(ax, ay)}`);
+    }
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [`马道 ${flights.length} 道、城墙 ${world.cityWalls?.length ?? 0} 段`, ...bad.slice(0, 20)] };
   });
 
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，

@@ -3,7 +3,8 @@ import { RoofKind, type WorldData } from './types';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { addPitchedRoof, addSkirt } from './buildings';
-import { polyline, sampleAt } from './terrain';
+import { sampleAt } from './terrain';
+import { CITY_WALL, PARAPET_T, RampartIndex, STAIR, STEP_UP, TOWER, TOWER_PLINTH_PAD, at, flightsOf, rampartEdges, rampartPads, stations, towersOf, wallRuns, type Flight, type Frame, type GateBase } from './ramparts';
 
 // The two gates at the east end of 干将路, as street view shows them.
 //
@@ -18,59 +19,15 @@ import { polyline, sampleAt } from './terrain';
 // forecourt the white main building, two towers with double-eaved roofs either
 // side of a two-storey gateway passage through it, its wings under grey hips.
 
-/** A local frame on the map: origin, unit vector along (u), and its left normal (w); heights are v. */
-export interface Frame { ox: number; oy: number; ux: number; uy: number }
+/** A local frame on the map (ramparts.ts): origin, unit vector along (u), and its left normal (w); heights are v. */
+export type { Frame };
 export const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
 export const dir = (f: Frame, du: number, dw: number, dv = 0) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw, dv).normalize();
-export const at = (f: Frame, u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+export { at };
 const UP = new THREE.Vector3(0, 1, 0);
+/** How far under its walkway a wall's or a base's solid body stops for the colliders. */
+const BODY_DROP = 0.45;
 const DOWN = new THREE.Vector3(0, -1, 0);
-
-/** The city wall: walkway height, half thickness at the foot and at the top (it is battered), the parapets. */
-export const CITY_WALL = { height: 8.2, foot: 5.4, top: 4.6, merlon: 1.0, parapet: 1.0, inner: 0.9 };
-/**
- * A gate's base (墩台): half length along the wall, half depth across it, height; its gateways, each
- * [u along the base, half width, springing height]; how high the granite courses at its foot go (0: none).
- */
-interface GateBase {
-  half: number; W: number; H: number; doors: [number, number, number][]; plinth: number; tower?: false;
-  /** Where the faces start (default just under the ground): below the water for a wall standing in a canal (盘门). */
-  bottom?: number;
-  /** No name plaque (the pieces of 盘门's barbican and water gates other than the gate itself). */
-  plaque?: false;
-}
-/** 相门: on the wall, standing out 3 m from it each side, one gateway for people. */
-const XIANG_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 3, H: CITY_WALL.height, doors: [[0, 2.6, 4.4]], plinth: 0 };
-/**
- * 阊门 (rebuilt 2006, 百度全景 2022): across 西中市, three gateways, the middle one about 6.5 m wide and
- * 7 m to the crown for the street's traffic, the side ones 4.4 m for people and bikes; granite courses to
- * 2.6 m and grey brick above, about 9 m high.
- */
-const CHANG_BASE: GateBase = { half: 17, W: 7, H: 9, doors: [[-8.8, 2.2, 3.0], [0, 3.3, 3.9], [8.8, 2.2, 3.0]], plinth: 2.6 };
-/** 金门 (1931, 百度全景 2022-09): across 金门路, a big arch for the street and a small one either side, grey stone, no tower (ISSUES B39). */
-const JIN_BASE: GateBase = { half: 13, W: 5, H: 9.5, doors: [[-7.6, 1.5, 2.6], [0, 4.3, 3.6], [7.6, 1.5, 2.6]], plinth: 0, tower: false };
-/** 平门 (rebuilt 2012, 百度全景 2020-03): three arches, the middle one higher, under a tower like 相门's. */
-const PING_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 1.5, H: CITY_WALL.height + 0.8, doors: [[-6.8, 1.9, 2.6], [0, 2.6, 3.4], [6.8, 1.9, 2.6]], plinth: 0 };
-/** 胥门 (Ming, 百度全景 2017-05): one arch through the old wall, no tower. */
-const XU_BASE: GateBase = { half: 7, W: CITY_WALL.foot + 0.6, H: CITY_WALL.height, doors: [[0, 2.2, 3.2]], plinth: 0, tower: false };
-/**
- * 盘门 (ISSUES B56; satellite, OSM and zh.wikipedia, no panorama inside the scenic area): a square barbican, its
- * outer land gate on the east side under the tower, the inner one on the north side; two water gates 16 m apart
- * across the canal, low arches springing just above the ground, the walls down into the water.
- */
-const PAN_PIECE = { half: 11, W: 3, H: CITY_WALL.height, plinth: 0, bottom: -1.6, tower: false, plaque: false } as const;
-const PAN_BASES: Record<string, GateBase> = {
-  盘门: { half: 11, W: 6.5, H: CITY_WALL.height, doors: [[-4.5, 2.6, 4.4]], plinth: 0, bottom: -1.6 },
-  盘门瓮城北: { ...PAN_PIECE, doors: [[-5.8, 2.2, 3.2]] },
-  盘门瓮城西: { ...PAN_PIECE, doors: [] },
-  盘门瓮城南: { ...PAN_PIECE, doors: [] },
-  盘门水门外: { ...PAN_PIECE, half: 8, doors: [[-3, 3.0, 0.4]] },
-  盘门水门内: { ...PAN_PIECE, half: 8, doors: [[-4, 3.0, 0.4]] },
-};
-const BASES: Record<string, GateBase> = { 阊门: CHANG_BASE, 金门: JIN_BASE, 平门: PING_BASE, 胥门: XU_BASE, ...PAN_BASES };
-const baseOf = (name: string): GateBase => BASES[name] ?? XIANG_BASE;
-/** The tower: half length and depth of the lower storey, its height; the upper storey's. */
-const TOWER = { hl: 9, hw: 5.3, low: 4.3, upHl: 7.4, upHw: 3.9, up: 3.3, plinth: 0.45 };
 
 /** The wall's big grey bricks (城砖): the canals' ashlar courses, tinted grey. */
 const BRICK = new THREE.Color('#c2c2bd');
@@ -120,62 +77,19 @@ function crenels(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w
   }
 }
 
-/** Stations along a polyline: every few metres, and at the given distances. */
-function stations(L: number, extra: number[]): number[] {
-  const st = [0, L, ...extra];
-  for (let s = 3; s < L; s += 3) st.push(s);
-  st.sort((a, b) => a - b);
-  return st.filter((s, i) => s >= 0 && s <= L && (i === 0 || s - st[i - 1] > 0.05));
-}
-
-interface Tower { f: Frame; name: string; base: GateBase }
-
-function towersOf(world: WorldData): Tower[] {
-  const g = world.cityGates ?? [];
-  const out: Tower[] = [];
-  for (let i = 0; i + 3 < g.length; i += 4) {
-    const name = world.names[g[i + 3]] ?? '';
-    out.push({ f: { ox: g[i], oy: g[i + 1], ux: Math.cos(g[i + 2]), uy: Math.sin(g[i + 2]) }, name, base: baseOf(name) });
-  }
-  return out;
-}
-
-/** Where each wall runs (and where the towers' bases take over), for drawing and for the colliders. */
-function wallRuns(world: WorldData): { line: ReturnType<typeof polyline>; runs: [number, number][] }[] {
-  const towers = towersOf(world);
-  return (world.cityWalls ?? []).map((pts) => {
-    const line = polyline(pts);
-    const cuts: [number, number][] = [];
-    for (const t of towers) {
-      // The tower's distance along this wall, if it stands on it.
-      let best = Infinity, sAt = 0;
-      for (let s = 0; s <= line.length; s += 0.5) {
-        const p = sampleAt(line, s, [0, 0, 0, 0]);
-        const d = Math.hypot(p[0] - t.f.ox, p[1] - t.f.oy);
-        if (d < best) { best = d; sAt = s; }
-      }
-      if (best < 2) cuts.push([sAt - t.base.half, sAt + t.base.half]);
-    }
-    cuts.sort((a, b) => a[0] - b[0]);
-    const runs: [number, number][] = [];
-    let from = 0;
-    for (const [a, b] of cuts) {
-      if (a > from) runs.push([from, a]);
-      from = Math.max(from, b);
-    }
-    if (from < line.length) runs.push([from, line.length]);
-    return { line, runs };
-  });
-}
-
 /** The city walls and the gate towers on them, written into the building chunks. */
 export function addCityWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
-  const { height: H, foot, top, inner } = CITY_WALL;
+  const { height: H, foot, top, inner, parapet } = CITY_WALL;
   const t0 = [0, 0, 0, 0], t1 = [0, 0, 0, 0];
-  wallRuns(world).forEach(({ line, runs }, wi) => {
+  const flights = flightsOf(world), towers = towersOf(world);
+  const index = new RampartIndex(rampartPads(world));
+  // (Down below the water, where a wall crosses a canal.)
+  const BOT = -1.7;
+  wallRuns(world).forEach(({ line, runs, free }, wi) => {
     const seed = 31 + wi;
-    for (const [r0, r1] of runs) {
-      const st = stations(line.length, [r0, r1]).filter((s) => s >= r0 - 0.01 && s <= r1 + 0.01);
+    const gaps = flights.filter((fl) => fl.wall === wi);
+    runs.forEach(([r0, r1], ri) => {
+      const st = stations(line.length, [r0, r1, ...gaps.flatMap((g) => [g.s0, g.s1])]).filter((s) => s >= r0 - 0.01 && s <= r1 + 0.01);
       for (let i = 0; i + 1 < st.length; i++) {
         const sa = st[i], sb = st[i + 1];
         sampleAt(line, sa, t0);
@@ -189,21 +103,67 @@ export function addCityWalls(world: WorldData, chunkAt: (x: number, y: number) =
         // The battered faces, outside and in, and the walkway on top.
         for (const sg of [-1, 1]) {
           const [a0, a1] = sg < 0 ? [sa, sb] : [-sb, -sa];
-          b.quad(P(f, u0, sg * foot, -0.1), P(f, u1, sg * foot, -0.1), P(f, u1, sg * top, H), P(f, u0, sg * top, H), BRICK, dir(f, 0, sg, 0.1), surf(Facade.Stone, a0, a1, -0.1, H, seed));
+          b.quad(P(f, u0, sg * foot, BOT), P(f, u1, sg * foot, BOT), P(f, u1, sg * top, H), P(f, u0, sg * top, H), BRICK, dir(f, 0, sg, 0.1), surf(Facade.Stone, a0, a1, BOT, H, seed));
         }
-        b.quad(P(f, u0, -top, H), P(f, u1, -top, H), P(f, u1, top, H), P(f, u0, top, H), PAVING, UP, surf(Facade.Paving, sa, sb, -top, top, seed + 1));
-        // The crenellated parapet outside, a low one inside.
-        crenels(b, f, u0, u1, -top, -top + 0.6, H, seed + 2);
-        box(b, f, u0, u1, top - 0.45, top, H, H + inner, BRICK, Facade.Stone, seed + 3);
-        // Closed ends where the wall stops short of nothing (its two ends).
+        b.quad(P(f, u0, -top, H), P(f, u1, -top, H), P(f, u1, top, H), P(f, u0, top, H), PAVING, UP, surf(Facade.Paving, sa, sb, 0, 2 * top, seed + 1));
+        // The crenellated parapet outside, a low one inside; open where stairs come up.
+        const mid = (sa + sb) / 2, gap = (side: number) => gaps.some((g) => g.side === side && mid > g.s0 && mid < g.s1);
+        if (!gap(-1)) crenels(b, f, u0, u1, -top, -top + PARAPET_T.outer, H, seed + 2);
+        if (!gap(1)) box(b, f, u0, u1, top - PARAPET_T.inner, top, H, H + inner, BRICK, Facade.Stone, seed + 3);
         for (const [s, k, du] of [[sa, 0, -1], [sb, u1, 1]] as const) {
-          if (Math.abs(s) > 0.01 && Math.abs(s - line.length) > 0.01) continue;
-          b.quad(P(f, k, -foot, -0.1), P(f, k, foot, -0.1), P(f, k, top, H), P(f, k, -top, H), BRICK, dir(f, du, 0), surf(Facade.Stone, -foot, foot, -0.1, H, seed));
+          // Closed ends where the line stops; a parapet across where nothing carries on from it.
+          if (Math.abs(s - line.length) < 0.01 || Math.abs(s) < 0.01) b.quad(P(f, k, -foot, BOT), P(f, k, foot, BOT), P(f, k, top, H), P(f, k, -top, H), BRICK, dir(f, du, 0), surf(Facade.Stone, -foot, foot, BOT, H, seed));
+          if ((Math.abs(s - r0) < 0.01 && free[ri][0]) || (Math.abs(s - r1) < 0.01 && free[ri][1])) {
+            const [a, c] = du < 0 ? [k, k + PARAPET_T.outer] : [k - PARAPET_T.outer, k];
+            box(b, f, a, c, -top + PARAPET_T.outer, top - PARAPET_T.inner, H, H + parapet, BRICK, Facade.Stone, seed + 3);
+          }
         }
       }
-    }
+      // Steps up onto a gate's base standing higher than the walkway.
+      for (const [k, s] of [[0, r0], [1, r1]] as const) {
+        if (free[ri][k]) continue;
+        sampleAt(line, s, t0);
+        const out = k ? 1 : -1;
+        const tw = towers.find((t) => {
+          const dx = t0[0] + t0[2] * out - t.f.ox, dy = t0[1] + t0[3] * out - t.f.oy;
+          return Math.abs(dx * t.f.ux + dy * t.f.uy) <= t.base.half + 0.3 && Math.abs(-dx * t.f.uy + dy * t.f.ux) <= t.base.W + 0.3;
+        });
+        if (!tw || tw.base.H - H < 0.25) continue;
+        const f: Frame = { ox: t0[0], oy: t0[1], ux: -t0[2] * out, uy: -t0[3] * out };
+        const n = Math.max(2, Math.round((tw.base.H - H) / 0.2)), b = chunkAt(t0[0], t0[1]);
+        for (let j = 1; j <= n; j++) {
+          const v = H + ((tw.base.H - H) * j) / n, u = (STEP_UP * (n - j + 1)) / n;
+          box(b, f, -0.3, u, -top + PARAPET_T.outer, top - PARAPET_T.inner, H, v, PAVING, 0, seed + 5);
+        }
+      }
+    });
   });
-  towersOf(world).forEach((t, ti) => addTower(chunkAt(t.f.ox, t.f.oy), t.f, t.base, 61 + ti));
+  // The towers' bases: closed off at an end where no wall or other base carries on from it.
+  towers.forEach((t, ti) => {
+    const closed = [-1, 1].map((sg) => {
+      const [x, y] = at(t.f, sg * (t.base.half + 0.5), 0);
+      return !index.coversNear(x, y, t.base.H, 0.9);
+    }) as [boolean, boolean];
+    addTower(chunkAt(t.f.ox, t.f.oy), t.f, t.base, 61 + ti, closed);
+  });
+  flights.forEach((fl, i) => addFlight(chunkAt(fl.f.ox, fl.f.oy), fl, 81 + i));
+}
+
+/** Stairs up a wall (马道): a landing, the flight down along the wall's foot in steps of grey stone, a stepped parapet outside. */
+function addFlight(b: MeshBuilder, fl: Flight, seed: number): void {
+  const { landing, run, width, rail, railHeight } = STAIR;
+  const { height: H, foot, top } = CITY_WALL;
+  const f = fl.f;
+  const span = (a: number, c: number): [number, number] => (fl.ws > 0 ? [a, c] : [-c, -a]);
+  const [w0, w1] = span(top, foot + width), [r0, r1] = span(foot + width - rail, foot + width);
+  const n = Math.max(2, Math.round(H / STAIR.rise)), d = run / n;
+  const step = (ua: number, ub: number, v: number) => {
+    box(b, f, ua, ub, w0, w1, -0.1, v, BRICK, Facade.Stone, seed, false);
+    b.quad(P(f, ua, w0, v), P(f, ub, w0, v), P(f, ub, w1, v), P(f, ua, w1, v), PAVING, UP, surf(Facade.Paving, ua, ub, 0, w1 - w0, seed + 1));
+    box(b, f, ua, ub, r0, r1, v, v + railHeight, BRICK, Facade.Stone, seed + 2);
+  };
+  step(-landing, 0, H);
+  for (let k = 0; k < n; k++) step(k * d, (k + 1) * d, (H * (n - k)) / n);
 }
 
 /** The arch over a gateway: points along the semicircle from one jamb to the other, [u, v]. */
@@ -217,7 +177,7 @@ function archOf([u, half, spring]: [number, number, number]): [number, number][]
 }
 
 /** The base with its gateways, the parapets on it, and the two-storey tower on top. */
-function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void {
+function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number, closed: [boolean, boolean] = [false, false]): void {
   const { foot, inner } = CITY_WALL;
   const { half, W, H, doors, plinth: courses } = base;
   const bot = base.bottom ?? -0.1;
@@ -263,18 +223,22 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number): void 
     }
   }
   // The paving on top, the parapets round it (crenellated outside), and the stone plinth of the tower.
-  b.quad(P(f, -half, -W, H), P(f, half, -W, H), P(f, half, W, H), P(f, -half, W, H), PAVING, UP, surf(Facade.Paving, -half, half, -W, W, seed + 1));
+  b.quad(P(f, -half, -W, H), P(f, half, -W, H), P(f, half, W, H), P(f, -half, W, H), PAVING, UP, surf(Facade.Paving, -half, half, 0, 2 * W, seed + 1));
   crenels(b, f, -half, half, -W, -W + 0.6, H, seed + 2);
   box(b, f, -half, half, W - 0.45, W, H, H + inner, BRICK, Facade.Stone, seed + 3);
   for (const sg of [-1, 1]) {
     const [u0, u1] = sg < 0 ? [-half, -half + 0.6] : [half - 0.6, half];
-    box(b, f, u0, u1, -W + 0.6, -foot + 0.6, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
-    box(b, f, u0, u1, foot - 0.45, W - 0.45, H, H + inner, BRICK, Facade.Stone, seed + 3);
+    // Outside the wall's width the base's own parapet; across it too where no wall carries on.
+    if (closed[sg < 0 ? 0 : 1]) box(b, f, u0, u1, -W + 0.6, W - 0.45, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
+    else {
+      box(b, f, u0, u1, -W + 0.6, -foot + 0.6, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
+      box(b, f, u0, u1, foot - 0.45, W - 0.45, H, H + inner, BRICK, Facade.Stone, seed + 3);
+    }
   }
   if (base.tower === false) return;
   const { hl, hw, low, upHl, upHw, up, plinth } = TOWER;
   const v0 = H, v1 = H + plinth, v2 = v1 + low, v3_ = v2 + up;
-  box(b, f, -hl - 1.2, hl + 1.2, -hw - 1.2, hw + 1.2, v0, v1, GREY_GRANITE);
+  box(b, f, -hl - TOWER_PLINTH_PAD, hl + TOWER_PLINTH_PAD, -hw - TOWER_PLINTH_PAD, hw + TOWER_PLINTH_PAD, v0, v1, GREY_GRANITE);
   // Lower storey: lattice walls behind a colonnade.
   box(b, f, -hl + 0.6, hl - 0.6, -hw + 0.6, hw - 0.6, v1, v2, PLASTER, Facade.GardenFront, seed + 4, false);
   for (let u = -hl; u <= hl + 0.01; u += (2 * hl) / 5) for (const w of [-hw, hw]) box(b, f, u - 0.18, u + 0.18, w - 0.18, w + 0.18, v1, v2, TIMBER);
@@ -392,7 +356,7 @@ export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number)
     b.quad(P(f, m0, mw0, PASSAGE), P(f, m1, mw0, PASSAGE), P(f, m1, mw1, PASSAGE), P(f, m0, mw1, PASSAGE), new THREE.Color('#d9d6cf'), DOWN);
     roofOver(middle, RoofKind.Hip, mh);
     // The passage's floor, paved on through.
-    b.quad(P(f, m0, mw1, 0.03), P(f, m1, mw1, 0.03), P(f, m1, mw0, 0.03), P(f, m0, mw0, 0.03), PAVING, UP, surf(Facade.Sidewalk, m0, m1, mw0, mw1, seed));
+    b.quad(P(f, m0, mw1, 0.03), P(f, m1, mw1, 0.03), P(f, m1, mw0, 0.03), P(f, m0, mw0, 0.03), PAVING, UP, surf(Facade.Sidewalk, m0, m1, 0, mw1 - mw0, seed));
   });
 }
 
@@ -470,9 +434,10 @@ export function addTempleHalls(world: WorldData, chunkAt: (x: number, y: number)
   }
 }
 
-export function landmarkGateColliders(world: WorldData): { walls: number[][]; drives: number[][] } {
+export function landmarkGateColliders(world: WorldData): { walls: number[][]; drives: number[][]; raised: number[][] } {
   const walls: number[][] = [], drives: number[][] = [];
-  const { height: H, foot } = CITY_WALL;
+  // (The masonry's tops a little under the walkways, so that people up there are clear of them: ISSUES B75.)
+  const { foot } = CITY_WALL, H = CITY_WALL.height - BODY_DROP;
   const p = [0, 0, 0, 0];
   for (const { line, runs } of wallRuns(world)) {
     for (const [r0, r1] of runs) {
@@ -488,7 +453,7 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
     }
   }
   for (const t of towersOf(world)) {
-    const f = t.f, { half, W, H: top, doors } = t.base;
+    const f = t.f, { half, W, doors } = t.base, top = Math.min(t.base.H, CITY_WALL.height) - BODY_DROP;
     // The base's faces either side of the gateways, its ends, and the gateways' sides: people (and
     // through 阊门's middle one, traffic) pass.
     let from = -half;
@@ -507,6 +472,17 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
       for (let k = 0; k < 4; k++) walls.push([...c[k], ...c[(k + 1) % 4], HALL.low]);
     }
   }
+  // Up on the walls: their parapets and the drops at the ends and round the stairs, the towers on the bases;
+  // the stairs' sides, solid from the ground (ramparts.ts).
+  const edges = rampartEdges(new RampartIndex(rampartPads(world)));
+  const raised = edges.raised;
+  walls.push(...edges.ground);
+  for (const t of towersOf(world)) {
+    if (t.base.tower === false) continue;
+    const c = [at(t.f, -TOWER.hl, -TOWER.hw), at(t.f, TOWER.hl, -TOWER.hw), at(t.f, TOWER.hl, TOWER.hw), at(t.f, -TOWER.hl, TOWER.hw)];
+    const v = t.base.H + TOWER.plinth;
+    for (let k = 0; k < 4; k++) raised.push([...c[k], ...c[(k + 1) % 4], v - 0.6, v + TOWER.low + TOWER.up]);
+  }
   for (const g of campusGatesOf(world)) {
     const f = g.f, d = g.drive / 2;
     const rect = (u0: number, u1: number, w0: number, w1: number, h: number) => {
@@ -519,7 +495,7 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
     for (const q of [...wings, ...towers]) rect(q[0], q[1], q[2], q[3], q[4]);
     drives.push([...at(f, -d, 0), ...at(f, d, 0)]);
   }
-  return { walls, drives };
+  return { walls, drives, raised };
 }
 
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';

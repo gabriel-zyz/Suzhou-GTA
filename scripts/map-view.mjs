@@ -45,6 +45,17 @@ for (let i = 0; i + 6 < f.length; i += 7) {
   out += `<path d="${path(p, true)}" fill="#b07040" fill-opacity="0.75" stroke="#603010" stroke-width="0.6"/>`;
 }
 for (const gw of w.gardenWalls) if (near(gw)) out += `<path d="${path(gw)}" fill="none" stroke="#202020" stroke-width="2.5"/>`;
+// City walls (their foot, 10.8 m wide) and the stairs up them (ISSUES B75).
+for (const cw of w.cityWalls ?? []) if (near(cw)) out += `<path d="${path(cw)}" fill="none" stroke="#8a8a84" stroke-opacity="0.75" stroke-width="${(10.8 * s).toFixed(1)}" stroke-linejoin="round"/><path d="${path(cw)}" fill="none" stroke="#303030" stroke-width="1"/>`;
+const ws = w.cityWallStairs ?? [];
+for (let i = 0; i + 3 < ws.length; i += 4) {
+  const p = w.cityWalls[ws[i]], cum = [0];
+  for (let k = 2; k < p.length; k += 2) cum.push(cum.at(-1) + Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]));
+  const at = (d) => { let k = 1; while (k < cum.length - 1 && cum[k] < d) k++; const t = (d - cum[k - 1]) / (cum[k] - cum[k - 1] || 1); return [p[2 * k - 2] + (p[2 * k] - p[2 * k - 2]) * t, p[2 * k - 1] + (p[2 * k + 1] - p[2 * k - 1]) * t, (p[2 * k] - p[2 * k - 2]) / (cum[k] - cum[k - 1] || 1), (p[2 * k + 1] - p[2 * k - 1]) / (cum[k] - cum[k - 1] || 1)]; };
+  const [ox, oy, tx, ty] = at(ws[i + 1]), dir = ws[i + 2], side = ws[i + 3], nx = -ty * side, ny = tx * side;
+  const q = (u, v) => [ox + tx * dir * u + nx * v, oy + ty * dir * u + ny * v];
+  out += `<path d="${path([...q(-2.4, 5.4), ...q(15, 5.4), ...q(15, 8), ...q(-2.4, 8)], true)}" fill="#e0a030" stroke="#603000" stroke-width="1"/>`;
+}
 const yw = w.yardWalls;
 let yp = '';
 for (let i = 0; i + 3 < yw.length; i += 4) if (Math.abs(yw[i] - cx) < R * 1.3 && Math.abs(yw[i + 1] - cy) < R * 1.3) yp += `M${X(yw[i])},${Y(yw[i + 1])}L${X(yw[i + 2])},${Y(yw[i + 3])}`;

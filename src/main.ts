@@ -21,6 +21,7 @@ import { buildPoles } from './world/poles';
 import { buildSites } from './world/sites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
+import { RampartIndex, rampartPads } from './world/ramparts';
 import { buildStreetMarks } from './world/streetMarks';
 import { boxesInTown, buildBillboards, chainLooks } from './world/billboards';
 import { AD_SCREENS, paintBusAd } from './world/adPaint';
@@ -213,6 +214,7 @@ async function main(): Promise<void> {
   const t0 = performance.now();
   const terrain = new Terrain(world);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
+  terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.

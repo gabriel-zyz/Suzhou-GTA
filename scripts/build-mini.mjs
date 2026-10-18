@@ -18,6 +18,7 @@ import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROF
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
+import { joinedCentre } from './lib/cityWalls.mjs';
 import { pinyin } from 'pinyin-pro';
 
 const SRC = 'data/suzhou-core.json';
@@ -133,6 +134,13 @@ const W = buildWarp(core, {
 });
 log(`[mini] warp ${JSON.stringify(W.stats)}`);
 const { warp, rotation, patchAt } = W;
+// Places given by longitude and latitude go through the full-size map's projection (build-world.mjs), then the warp.
+const raw = JSON.parse(readFileSync(RAW, 'utf8'));
+const { lat: lat0, lon: lon0 } = core.meta.origin;
+const phi0 = (lat0 * Math.PI) / 180;
+const M_LAT = 111132.92 - 559.82 * Math.cos(2 * phi0) + 1.175 * Math.cos(4 * phi0);
+const M_LON = 111412.84 * Math.cos(phi0) - 93.5 * Math.cos(3 * phi0);
+const fromLonLat = (lon, lat) => warp((lon - lon0) * M_LON, (lat - lat0) * M_LAT);
 
 /**
  * Warps a polyline or ring: points every `step` metres are mapped, then the
@@ -768,7 +776,10 @@ let qmLaidBelow = -Infinity;
 {
   const sec = PROFILES.齐门路.sections[0], wide = (side) => { const s = wayOf(sec, side); return s.motor + s.belt + s.lane; };
   // (A little more than the painted median's 0.3 m between them: the bend past the museum brings them closer.)
-  const east = wide('right') / 2 + 0.25, west = wide('left') / 2 + 0.25, north = carriagewayWidth('齐门路') / 2 + 0.15;
+  // North of 北园路 one carriageway each way either side of the double yellow line, nothing between them (全景 2019-04;
+  // carriagewayWidth is the widest section's, the belted one south of 北园路, which left a 5 m strip down the middle).
+  const sec1 = PROFILES.齐门路.sections[1];
+  const east = wide('right') / 2 + 0.25, west = wide('left') / 2 + 0.25, north = wayOf(sec1, 'right').motor / 2 + 0.15;
   const crossAt = (cross) => {
     const mine = new Set(kept.filter((r) => names[r.n] === '齐门路').flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [vkey(v, r.p[i + 1])]))));
     for (const r of kept) if (names[r.n] === cross) for (let i = 0; i < r.p.length; i += 2) if (mine.has(vkey(r.p[i], r.p[i + 1]))) return r.p[i + 1];
@@ -785,7 +796,8 @@ let qmLaidBelow = -Infinity;
   const stats = divideStreet(kept, names, '齐门路', [0, 1], (x, y) => {
     // North of 北园路: no belts, the carriageways as far apart as before (R30).
     const s = MUSEUM_SHIFT * (1 - ease((y - pj + 23) / 48));
-    const toNorth = ease((y - by) / 20);
+    // (Closing up over the first few metres past the crossing: a longer taper left a planted nose in the road.)
+    const toNorth = ease((y - by) / 8);
     let right = east - s + (north - east + s) * toNorth, left = west + s + (north - west - s) * toNorth;
     // Out of the crossing the median eases over from where 临顿路's ends; the carriageways close up to each
     // other at once (临顿路's are wider), so no strip of ground opens between them.
@@ -2407,7 +2419,8 @@ const gateGround = new Raster(gridBounds, 0.5);
 // 金门 (1931, 百度全景 2022-09, ISSUES B39) the same way across 金门路: a big arch for the street, a small one either
 // side for people, grey stone under ivy, no tower; the wall runs on a little way beside it.
 const STREET_GATES = [
-  { name: '阊门', street: '西中市', half: 17, depth: 7, wall: 24 },
+  // (阊门's wall north along the moat comes from OSM with the others, below.)
+  { name: '阊门', street: '西中市', half: 17, depth: 7, wall: 0 },
   { name: '金门', street: '金门路', half: 13, depth: 5, wall: 15 },
 ];
 for (const CHANGMEN of STREET_GATES) {
@@ -2471,9 +2484,11 @@ for (const CHANGMEN of STREET_GATES) {
     const end = [best.x + ux * nu * (CHANGMEN.half - 0.3), best.y + uy * nu * (CHANGMEN.half - 0.3)];
     const far = [end[0] + ux * nu * CHANGMEN.wall, end[1] + uy * nu * CHANGMEN.wall];
     const line = nu > 0 ? [...end, ...far] : [...far, ...end];
-    cityWalls.push(line.map(r1));
-    gateGround.strokeLine(line, XIANGMEN.half + 0.5);
-    occ.strokeLine(line, XIANGMEN.half + 0.5);
+    if (CHANGMEN.wall) {
+      cityWalls.push(line.map(r1));
+      gateGround.strokeLine(line, XIANGMEN.half + 0.5);
+      occ.strokeLine(line, XIANGMEN.half + 0.5);
+    }
     let cleared = 0;
     for (let i = outBuildings.length - 1; i >= 0; i--) {
       if (outBuildings[i].n != null || !gateGround.hits([outBuildings[i].p])) continue;
@@ -2484,7 +2499,7 @@ for (const CHANGMEN of STREET_GATES) {
       const [hx, hy, ha, hl, hw] = outHouses[i];
       if (gateGround.hits([boxRing(hx, hy, ha, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
     }
-    log(`[mini] ${CHANGMEN.name}: gate across ${CHANGMEN.street} at ${r1(best.x)},${r1(best.y)} (${best.d.toFixed(1)} m from the old footprint's centre), ${CHANGMEN.wall} m of wall north, ${cleared} buildings cleared`);
+    log(`[mini] ${CHANGMEN.name}: gate across ${CHANGMEN.street} at ${r1(best.x)},${r1(best.y)} (${best.d.toFixed(1)} m from the old footprint's centre), ${CHANGMEN.wall} m of wall north (from OSM if 0), ${cleared} buildings cleared`);
   } else log(`[mini] ${CHANGMEN.name}: no building of that name`);
 }
 
@@ -2492,9 +2507,10 @@ for (const CHANGMEN of STREET_GATES) {
 // across them (百度全景 2017-2020, ISSUES B39): 平门 three arches under a two-storey tower like 相门's, a long stretch
 // of wall along 平四路; 胥门 one arch through a stretch of old wall, no tower. Each from OSM's footprint in the
 // real town, turned along its long side; whatever the patch or the infill put there gives way.
+// Their walls either side come from OSM with the others (below); `wall` here is just the base's ground.
 const WALL_GATES = [
-  { name: '平门', wall: [30, 30] },
-  { name: '胥门', wall: [18, 18] },
+  { name: '平门', wall: [15, 15] },
+  { name: '胥门', wall: [7, 7] },
 ];
 for (const G of WALL_GATES) {
   const real = core.buildings.find((b) => core.names[b.n] === G.name);
@@ -2509,7 +2525,6 @@ for (const G of WALL_GATES) {
   const [cx, cy] = warp(rx, ry), [ex, ey] = warp(rx + Math.cos(la) * 20, ry + Math.sin(la) * 20);
   const ang = Math.atan2(ey - cy, ex - cx), ux = Math.cos(ang), uy = Math.sin(ang);
   const line = [cx - ux * G.wall[0], cy - uy * G.wall[0], cx + ux * G.wall[1], cy + uy * G.wall[1]].map(r1);
-  cityWalls.push(line);
   gateGround.strokeLine(line, XIANGMEN.half + 0.5);
   occ.strokeLine(line, XIANGMEN.half + 0.5);
   let n = names.indexOf(G.name);
@@ -2526,7 +2541,7 @@ for (const G of WALL_GATES) {
     const [hx, hy, ha, hl, hw] = outHouses[i];
     if (gateGround.hits([boxRing(hx, hy, ha, hl, hw)])) { outHouses.splice(i, 1); cleared++; }
   }
-  log(`[mini] ${G.name}: gate on the wall at ${r1(cx)},${r1(cy)}, ${G.wall[0] + G.wall[1]} m of wall, ${cleared} buildings cleared`);
+  log(`[mini] ${G.name}: gate on the wall at ${r1(cx)},${r1(cy)}, ${cleared} buildings cleared`);
 }
 
 // 盘门 (ISSUES B56): no panorama inside the scenic area; the satellite and OSM's wall outlines, and zh.wikipedia: the
@@ -2574,6 +2589,358 @@ const PANMEN_SIZE = { 盘门: [11, 3], 盘门瓮城北: [11, 3], 盘门瓮城西
     for (const b of outBuildings) if (nameOf(b.n) === '盘门' || (b.n == null && ground.hits([b.p]))) { b.gone = true; cleared++; }
     for (const h of outHouses) if (ground.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; cleared++; }
     log(`[mini] 盘门: barbican and water gates round ${r1(ax)},${r1(ay)}, ${cleared} buildings cleared`);
+  }
+}
+
+// ---------- the rest of the city walls, from OSM (ISSUES B75) ----------
+// What still stands of the walls, as OSM draws it (barrier=city_wall, each checked on the satellite): north of 阊门
+// along the moat; 胥门 either side of the gate; 平门 west and round the corner, and a little way east; north of 娄门,
+// whose gate tower stands at its south end (百度全景 2019-04 from 娄门桥); the long stretch west of 齐门 with its
+// bastions (马面); east from 盘门's barbican along the inner canal; the south-east corner. Each is its outline's centre
+// line through the warp, carried through its gate's base, and cut where it would stand on a street. People climb
+// them by stairs (马道) against the town side (WALL_STAIR, as STAIR in src/world/ramparts.ts).
+const OSM_WALLS = [
+  { name: '阊门', ways: [783426392], gate: '阊门' },
+  { name: '胥门', ways: [802089957, 802089956], gate: '胥门' },
+  { name: '平门', ways: [1145006308], gate: '平门' },
+  { name: '娄门', ways: [1145006306], gate: '娄门', newGate: 15 },
+  { name: '齐门西', ways: [1145006307] },
+  { name: '盘门', ways: [454323098], barbican: true },
+  { name: '东南城角', ways: [1145006305] },
+];
+/** Half lengths of the gate bases the walls run through (as in src/world/ramparts.ts BASES; 娄门 like 相门). */
+const GATE_HALF = { 阊门: 17, 金门: 13, 平门: 15, 胥门: 7, 娄门: 15, 相门: 15 };
+/** The stairs up: a landing level with the walkway, a flight down along the wall, its width out from the wall's foot. */
+const WALL_STAIR = { landing: 2.4, run: 15, width: 2.6 };
+/** All the city walls' feet, the gates' bases and the stairs: no building stands on them (checked again at the end). */
+const wallGround = new Raster(gridBounds, 0.5);
+const cityWallStairs = [];
+/** The stairs' centre lines, which shop doors keep clear of as of the walls. */
+const wallStairLines = [];
+{
+  const projectLonLat = ({ lat, lon }) => [(lon - lon0) * M_LON, (lat - lat0) * M_LAT];
+  const gateOf = (name) => {
+    for (let i = 0; i + 3 < cityGates.length; i += 4) if (names[cityGates[i + 3]] === name) return { x: cityGates[i], y: cityGates[i + 1], ang: cityGates[i + 2] };
+    return null;
+  };
+  const lineLength = (pts) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
+  // Where the wall must not stand: a street's ground (carriageway and pavement), as the houses keep off it.
+  const onStreet = (x, y, pad) => {
+    for (const sg of fronts.near(x, y, pad)) if (closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + pad) return sg.r;
+    return null;
+  };
+  const wet = new Raster(gridBounds, 1);
+  for (const w of waterPolys) wet.fill([w.p, ...(w.hl ?? [])], 1, 0);
+  for (const l of waterLines) wet.strokeLine(l.p, l.w / 2);
+  /** The line carried through a gate's base: the points inside it dropped, the base's ends put in instead. */
+  const throughGate = (pts, g, half) => {
+    const ux = Math.cos(g.ang), uy = Math.sin(g.ang);
+    const u = (p) => (p[0] - g.x) * ux + (p[1] - g.y) * uy, w = (p) => -(p[0] - g.x) * uy + (p[1] - g.y) * ux;
+    let k = 0;
+    pts.forEach((p, i) => { if (Math.hypot(p[0] - g.x, p[1] - g.y) < Math.hypot(pts[k][0] - g.x, pts[k][1] - g.y)) k = i; });
+    const off = (p) => Math.abs(u(p)) > half + 3 || Math.abs(w(p)) > 18;
+    const pre = pts.slice(0, k + 1).filter(off), post = pts.slice(k).filter(off);
+    const end = (p, inset = 0) => { const sg = Math.sign(u(p)) || 1; return [g.x + ux * sg * (half - inset), g.y + uy * sg * (half - inset)]; };
+    if (pre.length && post.length) return [...pre, end(pre.at(-1)), end(post[0]), ...post];
+    // At one end of the wall: it starts just inside the base, its end face hidden in it.
+    if (post.length) return [end(post[0], 0.3), ...post];
+    if (pre.length) return [...pre, end(pre.at(-1), 0.3)];
+    return [];
+  };
+  // Where streets end: a lane whose end is near the wall gets shortened rather than the wall cut.
+  const degree = new Map();
+  for (const r of kept) for (const j of [0, r.p.length - 2]) { const key = vkey(r.p[j], r.p[j + 1]); degree.set(key, (degree.get(key) ?? 0) + 1); }
+  const deadEnds = (r) => [0, r.p.length - 2].filter((j) => degree.get(vkey(r.p[j], r.p[j + 1])) === 1);
+  const deadEndNear = (r, x, y) => r.k >= 2 && deadEnds(r).some((j) => Math.hypot(r.p[j] - x, r.p[j + 1] - y) < r.w / 2 + CITY_WALL_FOOT + 25);
+  const trims = new Set();
+  const trimToWall = (r, line, name) => {
+    const clear = (x, y) => {
+      let d = Infinity;
+      for (let i = 0; i + 1 < line.length; i++) d = Math.min(d, closestOnSegment(x, y, line[i][0], line[i][1], line[i + 1][0], line[i + 1][1])[2]);
+      return d >= r.w / 2 + CITY_WALL_FOOT + 2;
+    };
+    const before = lineLength(unflat(r.p));
+    for (const j of deadEnds(r)) {
+      // Walk in from that end to the first point clear of the wall, and end the lane there.
+      let pts = unflat(r.p);
+      if (j) pts.reverse();
+      let cutAt = null;
+      for (let i = 0; i + 1 < pts.length && !cutAt; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
+        for (let k = 0; k <= n; k++) {
+          const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
+          if (clear(x, y)) { cutAt = { i, x: r1(x), y: r1(y) }; break; }
+        }
+      }
+      if (!cutAt) continue;
+      pts = [[cutAt.x, cutAt.y], ...pts.slice(cutAt.i + 1)];
+      if (j) pts.reverse();
+      r.p = pts.flat();
+    }
+    log(`[mini] city wall ${name}: ${nameOf(r.n) || '无名'} stops short of it, ${(before - lineLength(unflat(r.p))).toFixed(1)} m off its end`);
+  };
+  /** No points closer than 2 m (the easing off streets leaves some), and no short hook at either end. */
+  const tidyWall = (run) => {
+    const out = [];
+    run.forEach((p, i) => {
+      if (out.length && i < run.length - 1 && Math.hypot(p[0] - out.at(-1)[0], p[1] - out.at(-1)[1]) < 2) return;
+      if (out.length > 1 && i === run.length - 1 && Math.hypot(p[0] - out.at(-1)[0], p[1] - out.at(-1)[1]) < 2) out.pop();
+      out.push(p);
+    });
+    const turn = (a, b, c) => {
+      const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+      return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1))));
+    };
+    const hook = (a, b, c) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]), k = turn(a, b, c); return (l < 3 && k > 0.15) || (l < 8 && k > 0.35); };
+    while (out.length > 2 && hook(out[0], out[1], out[2])) out.shift();
+    while (out.length > 2 && hook(out.at(-1), out.at(-2), out.at(-3))) out.pop();
+    return out;
+  };
+  const pieces = [];
+  for (const Wl of OSM_WALLS) {
+    const full = joinedCentre(raw, Wl.ways, projectLonLat);
+    if (!full) { log(`[mini] city wall ${Wl.name}: not in the OSM data`); continue; }
+    let pts = full.map(([x, y]) => warp(x, y));
+    {
+      // Straightened: the outline's bastions and the warp's ripples would set the centre line wobbling.
+      const keep = pts.map((_, i) => i === 0 || i === pts.length - 1);
+      thin(pts, keep, 0, pts.length - 1, 1.2);
+      pts = pts.filter((_, i) => keep[i]);
+      // A short hook at an end, where the outline's tip pulled the line off sideways, goes.
+      const turn = (a, b, c) => {
+        const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+        return Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1))));
+      };
+      while (pts.length > 2 && Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) < 8 && turn(pts[0], pts[1], pts[2]) > 0.6) pts.shift();
+      while (pts.length > 2 && Math.hypot(pts.at(-1)[0] - pts.at(-2)[0], pts.at(-1)[1] - pts.at(-2)[1]) < 8 && turn(pts.at(-3), pts.at(-2), pts.at(-1)) > 0.6) pts.pop();
+    }
+    let g = Wl.gate ? gateOf(Wl.gate) : null;
+    if (Wl.newGate) {
+      // A gate tower over the wall's end (娄门): its base along the line, from the end.
+      if (pts[0][1] > pts.at(-1)[1]) pts.reverse();
+      let s = 0, i = 1;
+      while (i < pts.length - 1 && s + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) < Wl.newGate) { s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); i++; }
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i], t = (Wl.newGate - s) / (Math.hypot(bx - ax, by - ay) || 1);
+      const ang = Math.atan2(by - ay, bx - ax);
+      g = { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, ang };
+      cityGates.push(r1(g.x), r1(g.y), Math.round(ang * 1000) / 1000, nameIndex(Wl.gate));
+      const base = boxRing(g.x, g.y, ang, GATE_HALF[Wl.gate], CITY_WALL_FOOT + 3);
+      gateGround.fill([base], 1, 0.5);
+      occ.fill([base], 1, 0.5);
+    }
+    if (g) pts = throughGate(pts, g, GATE_HALF[Wl.gate]);
+    if (Wl.barbican) {
+      // 盘门: the wall leaves the barbican's north-east corner (the outer gate's base, 盘门 in PANMEN) going east;
+      // the outline's own corner pieces round the barbican are left to PANMEN's.
+      const pg = gateOf('盘门');
+      if (pg) {
+        if (pts[0][0] < pts.at(-1)[0]) pts.reverse();
+        pts = pts.filter((p) => p[0] > pg.x + 20);
+        // (In the strip of the outer gate's base north of its tower, where the barbican's north wall meets it.)
+        pts.push([pg.x + 6.2, pg.y + 10]);
+      }
+    }
+    // Cut where it would stand on a street (not inside a gate's base, which the street goes through).
+    const inBase = (x, y) => {
+      for (let i = 0; i + 3 < cityGates.length; i += 4) {
+        const h = GATE_HALF[names[cityGates[i + 3]]];
+        if (!h) continue;
+        const a = cityGates[i + 2], dx = x - cityGates[i], dy = y - cityGates[i + 1];
+        if (Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) < h && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) < 12) return true;
+      }
+      return false;
+    };
+    const runs = [];
+    let cur = [];
+    const cuts = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1], L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L));
+      for (let k = i ? 1 : 0; k <= n; k++) {
+        let x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
+        if (!inBase(x, y)) {
+          // Squeezed by the warp against a street running alongside (齐门西): eased off it, a few metres at most.
+          for (let it = 0; it < 3; it++) {
+            let worst = null;
+            for (const sg of fronts.near(x, y, CITY_WALL_FOOT + 0.3)) {
+              const [cx, cy, d] = closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by), over = sg.reach + CITY_WALL_FOOT + 0.3 - d;
+              if (over > 0 && (!worst || over > worst.over)) worst = { over, ux: (x - cx) / (d || 1), uy: (y - cy) / (d || 1) };
+            }
+            if (!worst || worst.over > 3.5) break;
+            x += worst.ux * (worst.over + 0.1); y += worst.uy * (worst.over + 0.1);
+          }
+        }
+        const st = !inBase(x, y) && onStreet(x, y, CITY_WALL_FOOT + 0.3);
+        // A lane that just runs up to the wall stops short of it instead (the wall goes on, as it does).
+        if (st && deadEndNear(st, x, y)) { trims.add(st); if (k === 0 || k === n || k % 4 === 0) cur.push([x, y]); continue; }
+        if (st) { if (cur.length) { runs.push(cur); cuts.push(`${nameOf(st.n) || '无名'} k${st.k} (${r1(x)},${r1(y)})`); } cur = []; continue; }
+        // (Keeping the line's own corners, and a point every few metres between them.)
+        if (k === 0 || k === n || k % 4 === 0) cur.push([x, y]);
+      }
+    }
+    if (cur.length) runs.push(cur);
+    for (const r of trims) trimToWall(r, pts, Wl.name);
+    trims.clear();
+    for (let run of runs) {
+      run = tidyWall(run);
+      const L = lineLength(run);
+      if (L < 12) { if (L > 0) log(`[mini] city wall ${Wl.name}: ${L.toFixed(0)} m left between streets, dropped`); continue; }
+      const flat = [];
+      run.forEach(([x, y], i) => {
+        if (i && i < run.length - 1) {
+          // Thin out points in a straight line.
+          const [px, py] = run[i - 1], [nx, ny] = run[i + 1];
+          if (Math.abs((nx - px) * (py - y) - (px - x) * (ny - py)) / (Math.hypot(nx - px, ny - py) || 1) < 0.15 && Math.hypot(x - px, y - py) < 8) return;
+        }
+        flat.push(r1(x), r1(y));
+      });
+      pieces.push({ name: Wl.name, line: flat, length: L });
+    }
+    log(`[mini] city wall ${Wl.name}: ${lineLength(pts).toFixed(0)} m from OSM, ${runs.length} piece(s)${cuts.length ? `, cut at ${cuts.join(', ')}` : ''}`);
+  }
+
+  // Clear their ground: the buildings and houses on it go (named ones are reported), the footpaths on it end at it.
+  const ground = new Raster(gridBounds, 0.5);
+  for (const pc of pieces) {
+    ground.strokeLine(pc.line, CITY_WALL_FOOT + 0.3);
+    gateGround.strokeLine(pc.line, XIANGMEN.half + 0.5);
+    occ.strokeLine(pc.line, XIANGMEN.half + 0.5);
+  }
+  let cleared = 0;
+  const named = [];
+  for (const b of outBuildings) if (!b.gone && ground.hits([b.p])) { b.gone = true; cleared++; if (b.n != null) named.push(nameOf(b.n)); }
+  for (const h of outHouses) if (!h.gone && ground.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; cleared++; }
+  let paths = 0;
+  for (let ri = kept.length - 1; ri >= 0; ri--) {
+    const r = kept[ri];
+    if (r.k < 4 || r.b) continue;
+    const parts = [];
+    let cur = [], last = null, cut = false;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
+      for (let k = j ? 1 : 0; k <= n; k++) {
+        const x = r1(ax + ((bx - ax) * k) / n), y = r1(ay + ((by - ay) * k) / n);
+        if (ground.get(x, y)) {
+          // The path stops at the wall's foot.
+          cut = true;
+          if (last && cur.length && (cur.at(-2) !== last[0] || cur.at(-1) !== last[1])) cur.push(...last);
+          if (cur.length >= 4) parts.push(cur);
+          cur = [];
+          last = null;
+          continue;
+        }
+        if (!cur.length || k === n) cur.push(x, y);
+        last = [x, y];
+      }
+    }
+    if (cur.length >= 4) parts.push(cur);
+    if (!cut) continue;
+    paths++;
+    const keepParts = parts.filter((p) => lineLength(unflat(p)) >= 3);
+    kept.splice(ri, 1, ...keepParts.map((p) => ({ ...r, p })));
+  }
+  log(`[mini] city walls from OSM: ${pieces.length} pieces, ${pieces.reduce((s, p) => s + p.length, 0).toFixed(0)} m; ${cleared} buildings and houses cleared${named.length ? ` (named: ${named.join(' ')})` : ''}, ${paths} footpaths cut`);
+
+  // The stairs: against the town side (away from the water) where the ground is free, near each end of a piece
+  // (one on a short piece), the flight going down towards the middle.
+  const all = [...cityWalls, ...pieces.map((p) => p.line)];
+  const others = new Raster(gridBounds, 0.5);
+  for (const l of all) others.strokeLine(l, CITY_WALL_FOOT);
+  for (let i = 0; i + 3 < cityGates.length; i += 4) {
+    const h = GATE_HALF[names[cityGates[i + 3]]] ?? 11;
+    others.fill([boxRing(cityGates[i], cityGates[i + 1], cityGates[i + 2], h + 0.5, 9)], 1, 0);
+  }
+  const roadNear = (x, y, pad) => kept.some((r) => {
+    for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2] < r.w / 2 + pad) return true;
+    return false;
+  });
+  const { landing, run, width } = WALL_STAIR;
+  let placed = 0;
+  // (相门's wall, made above, gets its stairs here too.)
+  [{ name: '相门', line: cityWalls[0], length: lineLength(unflat(cityWalls[0])), index: 0 }, ...pieces].forEach((pc) => {
+    const wi = pc.index ?? cityWalls.length;
+    let pts = unflat(pc.line), cum;
+    const measure = () => {
+      cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    };
+    measure();
+    let L = cum.at(-1);
+    const sample = (s) => {
+      let i = 1;
+      while (i < pts.length - 1 && cum[i] < s) i++;
+      const t = (s - cum[i - 1]) / (cum[i] - cum[i - 1] || 1), [ax, ay] = pts[i - 1], [bx, by] = pts[i], l = cum[i] - cum[i - 1] || 1;
+      return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, tx: (bx - ax) / l, ty: (by - ay) / l };
+    };
+    // The water side: whichever side has water nearer.
+    const waterSide = (() => {
+      let left = 0, right = 0;
+      for (let s = 0; s <= L; s += 5) {
+        const p = sample(s);
+        for (let d = CITY_WALL_FOOT; d < 40; d += 1) { if (wet.get(p.x - p.ty * d, p.y + p.tx * d)) { left += 40 - d; break; } }
+        for (let d = CITY_WALL_FOOT; d < 40; d += 1) { if (wet.get(p.x + p.ty * d, p.y - p.tx * d)) { right += 40 - d; break; } }
+      }
+      return left > right ? 1 : -1;
+    })();
+    // Drawn with the water on the right, as the others (the crenellated parapet faces it).
+    if (pc.index == null) {
+      if (waterSide > 0) { pts.reverse(); measure(); L = cum.at(-1); pc.line = pts.flat(); }
+      cityWalls.push(pc.line);
+    }
+    const fits = (sTop, dir, side) => {
+      const s0 = sTop - dir * landing, s1 = sTop + dir * run;
+      if (Math.min(s0, s1) < 0.5 || Math.max(s0, s1) > L - 0.5) return null;
+      const o = sample(sTop), ux = o.tx * dir, uy = o.ty * dir, nx = -o.ty * side, ny = o.tx * side;
+      // Straight enough here for a straight flight.
+      for (let s = Math.min(s0, s1); s <= Math.max(s0, s1); s += 1) {
+        const p = sample(s);
+        if (Math.abs((p.x - o.x) * nx + (p.y - o.y) * ny) > 0.6) return null;
+      }
+      const at = (u, w) => [o.x + ux * u + nx * w, o.y + uy * u + ny * w];
+      for (let u = -landing; u <= run + 3; u += 1) for (let w = CITY_WALL_FOOT + 0.6; w <= CITY_WALL_FOOT + width + 0.6; w += 0.6) {
+        const [x, y] = at(u, w);
+        const why = wet.get(x, y) ? 'water' : others.get(x, y) ? 'wall' : !inTownNew(x, y) ? 'out' : onStreet(x, y, 0.3) ? 'street' : roadNear(x, y, 0.4) ? 'path' : null;
+        if (why) { fails[why] = (fails[why] ?? 0) + 1; return null; }
+      }
+      // How far from the stairs' foot to a way people walk.
+      const [fx, fy] = at(run + 2, CITY_WALL_FOOT + width / 2);
+      let reach = 40;
+      for (const r of kept) for (let j = 0; j + 3 < r.p.length; j += 2) reach = Math.min(reach, closestOnSegment(fx, fy, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2] - r.w / 2);
+      return { sTop, dir, side, reach, at };
+    };
+    const found = [], fails = {};
+    for (const dir of [1, -1]) {
+      let best = null;
+      for (let k = 0; k * 2 < L / 2 && !best; k++) {
+        const sTop = dir > 0 ? 1 + landing + k * 2 : L - 1 - landing - k * 2;
+        for (const side of [1, -1]) {
+          const f = fits(sTop, dir, side);
+          if (f && f.reach < 35) { best = f; break; }
+        }
+      }
+      if (best) found.push(best);
+    }
+    // A short piece gets one flight, the one nearer a path; long ones one at each end.
+    if (found.length === 2 && (L < 90 || Math.abs(found[0].sTop - found[1].sTop) < Math.max(run * 2, L / 2))) found.splice(found[0].reach <= found[1].reach ? 1 : 0, 1);
+    for (const f of found) {
+      cityWallStairs.push(wi, r1(f.sTop), f.dir, f.side);
+      const ring = [f.at(-landing, CITY_WALL_FOOT - 0.5), f.at(run + 1, CITY_WALL_FOOT - 0.5), f.at(run + 1, CITY_WALL_FOOT + width + 0.3), f.at(-landing, CITY_WALL_FOOT + width + 0.3)].flat();
+      gateGround.fill([ring], 1, 0.5);
+      occ.fill([ring], 1, 0.5);
+      const st = new Raster(gridBounds, 0.5);
+      st.fill([ring], 1, 0.3);
+      wallGround.fill([ring], 1, 0.3);
+      for (const b of outBuildings) if (!b.gone && st.hits([b.p])) b.gone = true;
+      for (const h of outHouses) if (!h.gone && st.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) h.gone = true;
+      wallStairLines.push([...f.at(0, CITY_WALL_FOOT + width / 2), ...f.at(run, CITY_WALL_FOOT + width / 2)].map(r1));
+      placed++;
+    }
+    log(`[mini] city wall ${pc.name} (${pc.length.toFixed(0)} m): ${found.length ? found.map((f) => `stairs at ${f.sTop.toFixed(0)} m going ${f.dir > 0 ? 'on' : 'back'}, ${f.reach.toFixed(0)} m from a path`).join('; ') : `no room for stairs ${JSON.stringify(fails)}`}`);
+  });
+  log(`[mini] city wall stairs: ${placed}`);
+  for (const l of cityWalls) wallGround.strokeLine(l, CITY_WALL_FOOT + 0.3);
+  for (let i = 0; i + 3 < cityGates.length; i += 4) {
+    const h = GATE_HALF[names[cityGates[i + 3]]];
+    if (h) wallGround.fill([boxRing(cityGates[i], cityGates[i + 1], cityGates[i + 2], h, CITY_WALL_FOOT + 1.5)], 1, 0.3);
   }
 }
 
@@ -4375,6 +4742,13 @@ const onBridge = (p) => {
   }
   log(`[mini] walls moved out to the canal they back on to: ${walls} on buildings, ${houses} on houses, ${metres.toFixed(0)} m in all; ${held} kept where a corner would cut into a street`);
 }
+// Nothing on the city walls, their gates and stairs, whatever was moved since (the walls to the canals above).
+{
+  let n = 0;
+  for (const b of outBuildings) if (!b.gone && b.n == null && wallGround.hits([b.p])) { b.gone = true; n++; }
+  for (const h of outHouses) if (!h.gone && wallGround.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; n++; }
+  log(`[mini] city walls: ${n} buildings and houses on them taken away`);
+}
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
   return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
@@ -4385,14 +4759,7 @@ const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
 // (仁恒仓街's cleared buildings and houses go now they're numbered.)
 for (const list of [outBuildings, outHouses]) for (let i = list.length - 1; i >= 0; i--) if (list[i].gone) list.splice(i, 1);
 // The real shops (OSM), moved to where their walls went, keep their places as in the full-size
-// map; the other shops are drawn again here from each area's mix (lib/shopAssign.mjs). Places
-// given by longitude and latitude go through the full-size map's projection (build-world.mjs).
-const raw = JSON.parse(readFileSync(RAW, 'utf8'));
-const { lat: lat0, lon: lon0 } = core.meta.origin;
-const phi0 = (lat0 * Math.PI) / 180;
-const M_LAT = 111132.92 - 559.82 * Math.cos(2 * phi0) + 1.175 * Math.cos(4 * phi0);
-const M_LON = 111412.84 * Math.cos(phi0) - 93.5 * Math.cos(3 * phi0);
-const fromLonLat = (lon, lat) => warp((lon - lon0) * M_LON, (lat - lat0) * M_LAT);
+// map; the other shops are drawn again here from each area's mix (lib/shopAssign.mjs).
 const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   roads: kept,
   waterPolys: waterPolys.map((w) => ({ ring: unflat(w.p) })),
@@ -4408,7 +4775,7 @@ const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   streetWalls: frontage.walls,
   // (And the city walls, 阊门's and 相门's: half as thick as CITY_WALL.foot in landmarkGates.ts, and a stride; the gates'
   // bases and towers (gateGround); the garden walls.)
-  cityWalls: [...cityWalls.map((l) => ({ p: l, reach: CITY_WALL_FOOT + 0.35 })), ...gardenWalls.map((l) => ({ p: l, reach: 0.5 }))],
+  cityWalls: [...cityWalls.map((l) => ({ p: l, reach: CITY_WALL_FOOT + 0.35 })), ...wallStairLines.map((l) => ({ p: l, reach: WALL_STAIR.width / 2 + 0.35 })), ...gardenWalls.map((l) => ({ p: l, reach: 0.5 }))],
   blockedAt: (x, y) => gateGround.get(x, y) !== 0,
   scale: 0.6,
   laneMouth: 30,
@@ -5994,6 +6361,7 @@ const world = {
   lanterns,
   plantedBeds,
   cityWalls,
+  cityWallStairs,
   cityGates,
   civic,
   campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
