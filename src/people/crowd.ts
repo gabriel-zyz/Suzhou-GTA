@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadClass } from '../world/types';
+import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import { walkWidth } from '../world/pavements';
 import { KERB_HEDGE } from '../world/greenBelts';
@@ -66,6 +66,10 @@ const LOOK_EVERY = 0.25;
 /** Turns (rad) tried, either way, to get round something in the way. */
 const VEERS = [0.35, 0.7, 1.05, 1.4, 1.75];
 
+/** How far clear (m, to a person's middle) of what stands outside a shop people pass when bearing off round it. */
+const PROP_BERTH = 0.55;
+const cellKey = (i: number, j: number) => i * 100003 + j;
+
 const State = { Walk: 0, Down: 1, Flee: 2, Dodge: 3 } as const;
 type State = (typeof State)[keyof typeof State];
 
@@ -109,6 +113,8 @@ interface Ped {
   route: Waypoint[];
   /** Seconds waited at the kerb for the lights. */
   waited: number;
+  /** The route goes over a street's carriageway (at a corner, or a zebra crossing): off the kerb is allowed until it's walked (ISSUES P36). */
+  crossing: boolean;
   /** Turn (rad, + = left) off the way to the walked-toward point, round something in the way; seconds until it's looked at again. */
   veer: number;
   veerTimer: number;
@@ -180,6 +186,33 @@ export class Crowd {
   private readonly c4 = [0, 0, 0, 0];
   /** Bodies go limp here when knocked down (main.ts sets it); without, they slide over as before. */
   ragdolls: Ragdolls | null = null;
+  /**
+   * What stands outside the shops (ShopFronts.colliders: x1, y1, x2, y2, height per wall), in 4 m
+   * cells: people bearing off round something keep PROP_BERTH clear of it, not just out of it (ISSUES P36).
+   */
+  private readonly propCells = new Map<number, number[]>();
+  private props: number[] = [];
+  setProps(colliders: number[]): void {
+    this.props = colliders;
+    this.propCells.clear();
+    for (let i = 0; i + 4 < colliders.length; i += 5) {
+      const k = cellKey(Math.floor((colliders[i] + colliders[i + 2]) / 8), Math.floor((colliders[i + 1] + colliders[i + 3]) / 8));
+      let list = this.propCells.get(k);
+      if (!list) this.propCells.set(k, (list = []));
+      list.push(i);
+    }
+  }
+  private nearProp(x: number, y: number): boolean {
+    const props = this.props, cx = Math.floor(x / 4), cy = Math.floor(y / 4);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      for (const n of this.propCells.get(cellKey(cx + i, cy + j)) ?? []) {
+        const ax = props[n], ay = props[n + 1], dx = props[n + 2] - ax, dy = props[n + 3] - ay, l2 = dx * dx + dy * dy || 1;
+        const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < PROP_BERTH) return true;
+      }
+    }
+    return false;
+  }
   /** The trunks, lamp posts and street furniture (world/posts.ts): walked round (main.ts sets it). */
   posts: { resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void } | null = null;
 
@@ -238,12 +271,25 @@ export class Crowd {
     return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
   }
 
-  /** How far (up to `reach`) someone can walk from where they are, turned `angle` (rad, + = left) from (ux, uy). */
-  private clearAhead(ped: Ped, ux: number, uy: number, angle: number, reach: number, player: PlayerState): number {
+  /** On the carriageway (non-motor lane included) of a street with pavements: a 大马路 or 小马路. */
+  private offKerb(x: number, y: number): boolean {
+    let hit = false;
+    this.graph.forEachNear(x, y, 12, (e, _s, d) => {
+      if (!hit && e.k <= RoadClass.Minor && !e.elevated && e.s !== null && e.s <= RoadStandard.Street && d < e.w / 2 - 0.1) hit = true;
+    });
+    return hit;
+  }
+
+  /**
+   * How far (up to `reach`) someone can walk from where they are, turned `angle` (rad, + = left) from (ux, uy).
+   * `kerb`: the kerb of a street's carriageway stops them too (walking along a pavement, ISSUES P36).
+   */
+  private clearAhead(ped: Ped, ux: number, uy: number, angle: number, reach: number, player: PlayerState, kerb = false): number {
     const c = Math.cos(angle), s = Math.sin(angle);
     const dx = ux * c - uy * s, dy = ux * s + uy * c;
     for (let d = 0.5; d <= reach; d += 0.5) {
-      if (this.blockedAt(ped.x + dx * d, ped.y + dy * d, ped.z, player)) return d - 0.5;
+      const x = ped.x + dx * d, y = ped.y + dy * d;
+      if (this.blockedAt(x, y, ped.z, player) || (kerb && this.offKerb(x, y)) || this.nearProp(x, y)) return d - 0.5;
     }
     return reach;
   }
@@ -256,10 +302,13 @@ export class Crowd {
   private veerAround(ped: Ped, ux: number, uy: number, gap: number, player: PlayerState): number {
     const reach = Math.min(LOOK_AHEAD, Math.max(1, gap));
     if (this.clearAhead(ped, ux, uy, 0, reach, player) >= reach) return 0;
+    // Round something on the pavement, not out into the road: crossing at a corner (a route) or
+    // already on the carriageway, the kerb doesn't count.
+    const kerb = !ped.route.length && !this.offKerb(ped.x, ped.y);
     let side = Math.sign(ped.veer);
-    if (!side) side = this.clearAhead(ped, ux, uy, VEERS[1], reach, player) >= this.clearAhead(ped, ux, uy, -VEERS[1], reach, player) ? 1 : -1;
+    if (!side) side = this.clearAhead(ped, ux, uy, VEERS[1], reach, player, kerb) >= this.clearAhead(ped, ux, uy, -VEERS[1], reach, player, kerb) ? 1 : -1;
     for (const a of VEERS) {
-      for (const s of [side, -side]) if (this.clearAhead(ped, ux, uy, s * a, reach, player) >= reach) return s * a;
+      for (const s of [side, -side]) if (this.clearAhead(ped, ux, uy, s * a, reach, player, kerb) >= reach) return s * a;
     }
     // Hemmed in: keep on (sliding along the walls) and turn back if it gets nowhere.
     return 0;
@@ -485,6 +534,7 @@ export class Crowd {
       p.t = t0;
       p.route = route;
       p.waited = 0;
+      p.crossing = route.length > 0 && this.crossesRoad(path, RoadClass.Minor);
       return;
     }
     // Every way on means crossing a main road away from the lights: go back instead.
@@ -574,6 +624,7 @@ export class Crowd {
     p.t = Math.min(Math.max(L - p.t, t0), t1);
     p.offset = this.offsetFor(p.leg, -side as 1 | -1);
     p.route = [];
+    p.crossing = false;
   }
 
   // ---------- spawning ----------
@@ -652,7 +703,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
@@ -828,6 +879,7 @@ export class Crowd {
     p.rag = rag;
     p.state = State.Down;
     p.route = [];
+    p.crossing = false;
     p.mvx = p.mvy = 0;
     p.speed = 0;
   }
@@ -1050,6 +1102,7 @@ export class Crowd {
           if (near) Object.assign(p, near);
           p.state = State.Walk;
           p.route = [];
+          p.crossing = false;
         }
       } else {
         // Walk toward a point moving along the street (round the corner first, if turning).
@@ -1062,6 +1115,7 @@ export class Crowd {
             p.waited += dt;
           } else {
             p.route.shift();
+            if (!p.route.length) p.crossing = false;
             p.waited = 0;
           }
         }
@@ -1169,6 +1223,14 @@ export class Crowd {
         pos.x += (ox / od) * (RADIUS + 0.35 - od);
         pos.y += (oy / od) * (RADIUS + 0.35 - od);
       }
+    }
+    // Walking along a pavement, nobody steps off the kerb onto a carriageway (ISSUES P36): the step
+    // goes along the kerb instead, or not at all. Crossing over, or pushed out there already, they may.
+    if (p.state === State.Walk && !p.crossing && this.offKerb(pos.x, pos.y) && !this.offKerb(p.x, p.y)) {
+      const nx = pos.x, ny = pos.y;
+      if (!this.offKerb(nx, p.y)) pos.y = p.y;
+      else if (!this.offKerb(p.x, ny)) pos.x = p.x;
+      else { pos.x = p.x; pos.y = p.y; }
     }
     // Nor shoved through a shop's door from the street (round a tree by its door, ISSUES P5): they stay outside.
     if (this.indoors(pos.x, pos.y) && !this.indoors(p.x, p.y)) {

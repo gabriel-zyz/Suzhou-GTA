@@ -410,12 +410,40 @@ async function main(): Promise<void> {
     }
     return false;
   };
+  // Nor on a sharp bend (more than 45°) of a street cars use, within 8 m of it: a car parked on the
+  // corner of a narrow lane leaves nobody a way round they can see past (ISSUES V31).
+  const bends: { x: number; y: number }[] = [];
+  const turnAt = (ax: number, ay: number, vx: number, vy: number, bx: number, by: number) => {
+    const a1 = Math.atan2(vy - ay, vx - ax), a2 = Math.atan2(by - vy, bx - vx);
+    return Math.abs(Math.atan2(Math.sin(a2 - a1), Math.cos(a2 - a1)));
+  };
+  const carStreet = (e: (typeof graph.edges)[number]) => e.k <= RoadClass.Minor && !e.elevated;
+  for (const e of graph.edges) {
+    if (!carStreet(e)) continue;
+    const P = e.line.pts;
+    for (let i = 2; i + 3 < P.length; i += 2) if (turnAt(P[i - 2], P[i - 1], P[i], P[i + 1], P[i + 2], P[i + 3]) > Math.PI / 4) bends.push({ x: P[i], y: P[i + 1] });
+  }
+  // Where just two streets meet end to end at a corner.
+  for (const [id, n] of graph.nodes.entries()) {
+    const two = n.edges.map((id) => graph.edges[id]).filter(carStreet);
+    if (two.length !== 2 || n.edges.length !== 2) continue;
+    const beside = two.map((e) => { const P = e.line.pts, end = e.a === id; return end ? [P[2], P[3]] : [P[P.length - 4], P[P.length - 3]]; });
+    if (turnAt(beside[0][0], beside[0][1], n.x, n.y, beside[1][0], beside[1][1]) > Math.PI / 4) bends.push(n);
+  }
+  const bendCells = new Map<string, { x: number; y: number }[]>();
+  for (const b of bends) { const k = cell(b.x, b.y); if (!bendCells.has(k)) bendCells.set(k, []); bendCells.get(k)!.push(b); }
+  const nearBend = (x: number, y: number) => {
+    for (let cx = -1; cx <= 1; cx++) for (let cy = -1; cy <= 1; cy++) {
+      for (const b of bendCells.get(cell(x + cx * 25, y + cy * 25)) ?? []) if (Math.hypot(b.x - x, b.y - y) < 8) return true;
+    }
+    return false;
+  };
   // Shared bikes only where the whole bike stands on a pavement (the data can't see where the
   // pavements are cut back at corners and crossings).
   const onPaving = (x: number, y: number) => terrain.heightAt(x, y) >= PAVEMENT_TOP - 0.01;
   const fleet = new Fleet(world, terrain, (x, y, type, a) => type === VehicleType.Bike
     ? onPaving(x, y) && onPaving(x + Math.cos(a) * 0.85, y + Math.sin(a) * 0.85) && onPaving(x - Math.cos(a) * 0.85, y - Math.sin(a) * 0.85)
-    : type !== VehicleType.Car || !nearJunction(x, y, 22));
+    : type !== VehicleType.Car || (!nearJunction(x, y, 22) && !nearBend(x, y)));
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(320);
@@ -442,6 +470,7 @@ async function main(): Promise<void> {
   const ragdolls = new Ragdolls();
   crowd.ragdolls = ragdolls;
   crowd.posts = posts;
+  crowd.setProps(fronts.colliders);
   traffic.ragdolls = ragdolls;
   traffic.onRiderUp = (look, x, y) => crowd.spawnFleeing(x, y, look, player.position.x, -player.position.z);
   // What slides into the trunks and posts stops or snaps them; what lies across a road traffic steers round.

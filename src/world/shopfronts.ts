@@ -459,6 +459,8 @@ interface Obstacle {
 }
 
 const CELL = 8;
+/** Kept clear (m) at the end of a shopfront that turns a street corner. */
+const CORNER_GAP = 1.2;
 
 export class ShopFronts {
   /** Walls round what stands outside, as WallCollider.addSolid takes them. */
@@ -547,9 +549,16 @@ export class ShopFronts {
         }
       }
     }
+    // Nor in the last CORNER_GAP of a front that ends at a street corner (nothing built on past its
+    // end): people turn the corner there, and a box in it wedges them against the wall (ISSUES P36).
+    for (const side of [-1, 1]) {
+      if (side * x + w / 2 <= s.half - CORNER_GAP) continue;
+      const [ax, ay] = toMap(s, side * (s.half + 0.5), -0.6), [bx, by] = toMap(s, side * (s.half + 0.5), 2.5);
+      if (this.walls.raycast(ax, ay, 1, bx, by, 1) >= 1 && this.crossStreetBy(s, bx, by)) return false;
+    }
+    const p = { x: 0, y: 0 };
     // Walls (a garden wall, a bus shelter, the next house standing forward): circles along the box.
     const r = Math.min(w, d) / 2, n = Math.max(1, Math.ceil(Math.max(w, d) / Math.max(0.2, Math.min(w, d))));
-    const p = { x: 0, y: 0 };
     for (let i = 0; i < n; i++) {
       const t = n === 1 ? 0 : i / (n - 1) - 0.5;
       const [px, py] = w >= d ? toMap(s, x + t * (w - 2 * r), z) : toMap(s, x, z + t * (d - 2 * r));
@@ -559,6 +568,21 @@ export class ShopFronts {
       if (Math.hypot(p.x - px, p.y - py) > 0.02) return false;
     }
     return true;
+  }
+
+  /** A street running across the shop's front (not along it) passes by (x, y): its kerb or edge within 5 m. */
+  private crossStreetBy(s: Shop, x: number, y: number): boolean {
+    let found = false;
+    const P = [0, 0], Q = [0, 0];
+    this.graph.forEachNear(x, y, 14, (e, along, d) => {
+      if (found || e.elevated || d > e.w / 2 + 5) return;
+      const leg = { edge: e, dir: 1 as const };
+      this.graph.point(leg, Math.min(e.line.length, along + 1), 0, P);
+      this.graph.point(leg, Math.max(0, along - 1), 0, Q);
+      const tx = P[0] - Q[0], ty = P[1] - Q[1], tl = Math.hypot(tx, ty) || 1;
+      if (Math.abs((tx * s.ux + ty * s.uy) / tl) < 0.7) found = true;
+    });
+    return found;
   }
 
   /**
