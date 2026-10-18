@@ -338,8 +338,15 @@ export function buildStreetscape(buildings, ctx) {
   roads.forEach((r, idx) => {
     // (pt -1: no trees in its pavements, build-mini's STREET_TREES; the lamps stand all the same.)
     const kind = r.pt ?? streetTree(r, idx), s = std(r);
-    if (kind < 0) { /* no street trees */ } else if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
-    else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, (x, y, sd) => plant(x, y, sd, kind));
+    // On a one-way carriageway, none on its median side (left of travel: side r.o) where the carriageway the other
+    // way runs within a few metres: a kerbed strip there carries a hedge at most, never a row of street trees
+    // (南园北路, 带城桥路 at 十全街, 百度全景 2021-22; ISSUES R48). Wide medians (a river between) keep theirs.
+    const street = (x, y, sd, side, dx, dy) => {
+      if (r.o && side === r.o && onRoad(x - dy * side * 4, y + dx * side * 4, 0)) return;
+      plant(x, y, sd, kind);
+    };
+    if (kind < 0) { /* no street trees */ } else if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, street);
+    else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, street);
     // Wide lanes whose pavements really carry a row of one kind (build-mini's LANE_TREES, ISSUES G9): that row.
     else if (s === 2 && r.w >= 5.5 && r.pt != null) alongLine(r.p, r.w / 2 + 0.5, 8, 0.85, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));

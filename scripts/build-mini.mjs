@@ -14,7 +14,7 @@ import { buildWarp } from './lib/warp.mjs';
 import { SIGN, STYLE, TREE, TREE_STRIDE, VEHICLE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
-import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, wayOf } from './lib/streetProfiles.mjs';
+import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
@@ -682,8 +682,9 @@ for (const carsOnly of [true, false]) for (let pass = 0; pass < 100; pass++) {
 // no car could reach (R27). Only where the same lane runs one-way into or out of the piece's end.
 /** Lanes one-way their whole length though the data has a stretch two-way: 碧凤坊 west from 临顿路 to 宫巷 (全景 2019). */
 /** Streets two-way though the data has them one-way: 白塔西路, a yellow line down the middle and traffic both
- * ways at every point from 温家岸 to 长康里 (百度全景 2019, ISSUES R31). */
-const TWO_WAY_STREETS = new Set(['白塔西路']);
+ * ways at every point from 温家岸 to 长康里 (百度全景 2019, ISSUES R31); 东中市 west of 中街路, a steel railing
+ * down the middle and traffic either side of it (全景 2022-01, ISSUES R48; divided below). */
+const TWO_WAY_STREETS = new Set(['白塔西路', '东中市']);
 let twoWay = 0;
 for (const r of kept) if (r.o && TWO_WAY_STREETS.has(nameOf(r.n))) { delete r.o; twoWay++; }
 log(`[mini] made two-way: ${twoWay} ways`);
@@ -820,19 +821,107 @@ const btWest = new Set();
     for (const r of own) if (!r.b && !btWest.has(r) && ends(r).some((k) => reached.has(k))) { btWest.add(r); ends(r).forEach((k) => reached.add(k)); grew = true; }
   }
 }
+// Each section sets its carriageways off the line by its own width, so they meet at the yellow line all the way:
+// spaced by the widest section's (the belted one), the narrower sections left a 2-4.5 m strip down the middle that
+// was paved and planted with street trees (景德路 west of 学士街, 中街路 north of 西墙角, 东大街 south of 新市路,
+// 养育巷 by 干将路: ISSUES R48, as 齐门路 in R47). At a section's end, where the ways change width, they are spaced
+// for the narrower section and ease out to the wider one's spacing over SECTION_EASE into it: the wider pair overlaps
+// a little at the yellow line there, rather than the narrower pair leaving a wedge of kerbed ground between them.
+const SECTION_EASE = 5;
+/** Joins a two-way street's ways end to end where they meet at a vertex no other road uses (R48). */
+function joinBreaks(name) {
+  const plain = (r) => names[r.n] === name && r.k <= 1 && !r.o && !r.u && !r.b && r.p.length >= 4;
+  for (let joined = true; joined; ) {
+    joined = false;
+    const uses = new Map();
+    for (const r of kept) for (let i = 0; i < r.p.length; i += 2) { const k = vkey(r.p[i], r.p[i + 1]); uses.set(k, (uses.get(k) ?? 0) + 1); }
+    const own = kept.filter(plain);
+    for (const a of own) {
+      const ka = vkey(a.p.at(-2), a.p.at(-1));
+      if (uses.get(ka) !== 2) continue;
+      const b = own.find((o) => o !== a && o.k === a.k && o.w === a.w && (vkey(o.p[0], o.p[1]) === ka || vkey(o.p.at(-2), o.p.at(-1)) === ka));
+      if (!b) continue;
+      const bp = vkey(b.p[0], b.p[1]) === ka ? b.p : reversed(b.p);
+      a.p = a.p.concat(bp.slice(2));
+      kept.splice(kept.indexOf(b), 1);
+      joined = true;
+      break;
+    }
+  }
+}
+function reversed(p) { const q = []; for (let i = p.length - 2; i >= 0; i -= 2) q.push(p[i], p[i + 1]); return q; }
 for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路', '白塔东路']) {
-  const apart = carriagewayWidth(name) + 0.3;
-  const stats = divideStreet(kept, names, name, [0, 1], () => [apart / 2, apart / 2], name === '白塔东路' ? { only: (r) => btWest.has(r) } : {});
-  log(`[mini] ${name} divided: ${JSON.stringify(stats)}`);
+  if (name !== '白塔东路') joinBreaks(name); // (白塔东路's ways are picked out by object: btWest.)
+  const prof = PROFILES[name], axis = streetAxis(kept, names, name, prof.from);
+  // (Where the ways' width will step: applyRoadProfiles keeps a way's end at a junction within 25 m of the section's
+  // end for the cut (中街路's ways end 6 m short of oblique 西墙角, where a path comes in), else cuts at the junction with
+  // the cross street. The cross street's middle near the street, sectionEnd, can be metres off either. Plain breaks in
+  // the street, a vertex only its two ways share, are joined up first: joinBreaks.)
+  const uses = new Map();
+  for (const r of kept) for (let i = 0; i < r.p.length; i += 2) { const k = vkey(r.p[i], r.p[i + 1]); uses.set(k, (uses.get(k) ?? 0) + 1); }
+  const wayEnds = axis.own.flatMap((r) => [[r.p[0], r.p[1]], [r.p.at(-2), r.p.at(-1)]]).filter(([x, y]) => uses.get(vkey(x, y)) > 1);
+  const ownKeys = new Set(axis.own.flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [vkey(v, r.p[i + 1])]))));
+  const nearest = (e, pts) => { let best = null, d = 25; for (const [x, y] of pts) { const a = axis.along(x, y); if (Math.abs(a - e) < d) { d = Math.abs(a - e); best = a; } } return best; };
+  const ends = prof.sections.map((sec) => {
+    const e = sectionEnd(axis, sec.until);
+    if (!Number.isFinite(e)) return e;
+    const cross = typeof sec.until === 'string' ? kept.filter((r) => names[r.n] === sec.until).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && ownKeys.has(vkey(v, r.p[i + 1])) ? [[v, r.p[i + 1]]] : []))) : [];
+    return nearest(e, wayEnds) ?? nearest(e, cross) ?? e;
+  });
+  const half = (sec, side) => { const w = wayOf(sec, side); return (w.motor + (w.split === 'belt' ? w.belt : 0) + w.lane) / 2 + 0.15; };
+  const halves = prof.sections.map((sec) => [half(sec, 'right'), half(sec, 'left')]);
+  const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  const offsets = (x, y) => {
+    const at = axis.along(x, y);
+    let [r, l] = halves[0];
+    for (let i = 0; i + 1 < halves.length; i++) {
+      if (!Number.isFinite(ends[i])) continue;
+      const narrower = halves[i + 1][0] + halves[i + 1][1] < halves[i][0] + halves[i][1];
+      const t = ease((at - ends[i]) / SECTION_EASE + (narrower ? 0 : 1));
+      r += (halves[i + 1][0] - r) * t; l += (halves[i + 1][1] - l) * t;
+    }
+    return [r, l];
+  };
+  const stats = divideStreet(kept, names, name, [0, 1], offsets, { smooth: false, ...(name === '白塔东路' ? { only: (r) => btWest.has(r) } : {}) });
+  log(`[mini] ${name} divided by section: ${JSON.stringify(stats)}`);
+}
+// 东中市 west of 中街路 (全景 2022-01, ISSUES R48): some 13 m, a steel railing down the middle, one lane each way and
+// a non-motor lane by the kerb where cars park; no street trees. The map has a 6.6 m one-way lane there.
+{
+  const at = new Set(kept.filter((r) => names[r.n] === '中街路').flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [vkey(v, r.p[i + 1])]))));
+  const xs = kept.filter((r) => names[r.n] === '东中市').flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && at.has(vkey(v, r.p[i + 1])) ? [v] : [])));
+  const x0 = xs.length ? Math.min(...xs) : -Infinity;
+  const west = (r) => (r.p[0] + r.p.at(-2)) / 2 < x0 - 1;
+  const half = 6.5 / 2 + 0.15;
+  const stats = divideStreet(kept, names, '东中市', [1, 0], () => [half, half], { only: west });
+  let n = 0;
+  for (const r of kept) if (names[r.n] === '东中市' && r.o && west(r)) { r.m = 1; r.pt = -1; n++; }
+  log(`[mini] 东中市 west of 中街路 divided: ${JSON.stringify(stats)}, ${n} carriageways railed`);
 }
 // Streets laid out section by section as they really are (人民路: lib/streetProfiles.mjs), before
 // the carriageways are pushed apart, since what divides them decides how close they come.
 const profiled = locateProfiles(kept, names, log);
 const roadProfiles = applyRoadProfiles(kept, profiled);
 log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway ways laid out`);
+// 十梓街 east of 凤凰街 (全景 2022-09; the 2020-21 ones are of the metro works, hoardings down half the road): some
+// 14 m, a green steel railing down the middle, one lane each way and a painted non-motor lane by the kerb where cars
+// park. The map has two 4.8 m one-way ways some 6-8 m apart; left so, a strip of grass with plane trees ran between
+// them (ISSUES R48).
+{
+  const fh = kept.filter((r) => names[r.n] === '凤凰街').flatMap((r) => r.p.filter((_v, i) => i % 2 === 0));
+  const east = fh.length ? Math.max(...fh) : Infinity;
+  let n = 0;
+  for (const r of kept) {
+    if (names[r.n] !== '十梓街' || !r.o || r.k > 1 || r.b) continue;
+    if ((r.p[0] + r.p.at(-2)) / 2 < east - 10) continue;
+    r.w = 7; r.f = 3; r.fp = 1; r.m = 1; r.jn = 1;
+    n++;
+  }
+  log(`[mini] 十梓街 east of 凤凰街: ${n} one-way ways railed and drawn together`);
+}
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
 // (齐门路 up to 北园路 is laid out as it should be already, its bend past 苏州博物馆 and all: R42.)
-const qmLaid = (r) => names[r.n] === '齐门路' && r.p.every((v, i) => i % 2 === 0 || v <= qmLaidBelow);
+const qmLaid = (r) => (names[r.n] === '齐门路' && r.p.every((v, i) => i % 2 === 0 || v <= qmLaidBelow));
 log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept, { keep: qmLaid }))}`);
 // (The profiles' marker for pairs drawn together has done its work.)
 for (const r of kept) delete r.jn;

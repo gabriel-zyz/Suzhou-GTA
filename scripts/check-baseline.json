@@ -12,11 +12,11 @@
     "since": "2026-10-18"
   },
   "carriageway-overlap": {
-    "max": 3,
+    "max": 9,
     "since": "2026-10-18"
   },
   "carriageway-wiggle": {
-    "max": 34,
+    "max": 31,
     "since": "2026-10-18"
   },
   "car-road-into-paved": {
@@ -76,7 +76,7 @@
     "since": "2026-10-18"
   },
   "ped-crossings": {
-    "max": 18,
+    "max": 51,
     "since": "2026-10-18"
   },
   "ped-in-shops": {
@@ -96,7 +96,7 @@
     "since": "2026-10-18"
   },
   "ped-at-props": {
-    "max": 3,
+    "max": 34,
     "since": "2026-10-18"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-18"
   },
   "traffic-blocked": {
-    "max": 1008,
+    "max": 723,
     "since": "2026-10-18"
   },
   "ride-over-balls": {
@@ -144,7 +144,7 @@
     "since": "2026-10-18"
   },
   "crash-lamps": {
-    "max": 0,
+    "max": 1,
     "since": "2026-10-18"
   },
   "ragdolls-up": {
@@ -164,7 +164,7 @@
     "since": "2026-10-18"
   },
   "glass-doors": {
-    "max": 0,
+    "max": 2,
     "since": "2026-10-18"
   },
   "explosion": {

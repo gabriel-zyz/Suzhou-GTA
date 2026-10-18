@@ -73,6 +73,8 @@ const LANE_PARTS = {
   ],
   丁家巷: [{ s: STD.STREET, w: 10, f: 2.2 }],
   西中市: [{ from: '南新路', s: STD.STREET, w: 9, twoWay: true }],
+  // 东中市 west of 中街路 (全景 2022-01, ISSUES R48): divided by build-mini, each carriageway a lane and a painted non-motor lane.
+  东中市: [{ to: '中街路', s: STD.STREET, w: 6.5, f: 3 }],
   廖家巷: [{ s: STD.STREET, w: 8 }],
   星桥巷: [{ s: STD.STREET, w: 7 }],
   园林路: [{ s: STD.STREET, w: 7.5 }],

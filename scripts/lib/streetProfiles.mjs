@@ -194,7 +194,7 @@ export const PROFILES = {
   竹辉路: {
     from: '东',
     sections: [
-      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, walkTree: TREE.CAMPHOR, left: ['midrise'], right: ['midrise'] },
+      { name: '相王路以东', until: '相王路', median: 'paint', split: 'paint', motor: 7.0, lane: 2.6, join: true, walkTree: TREE.CAMPHOR, left: ['midrise'], right: ['midrise'] },
       // 竹辉饭店's long white wall along the north side (全景 2017-05, B37).
       { name: '相王路—带城桥路', until: '带城桥路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, hedge: 'red', walkTrees: true, walkTree: TREE.CAMPHOR, left: ['midrise', 'suzhou'], right: ['wall', 'wall', 'midrise'] },
       { name: '带城桥路—人民路', median: 'paint', split: 'belt', belt: 1.5, motor: 7.0, lane: 2.6, tree: null, walkTrees: true, walkTree: TREE.CAMPHOR, left: ['midrise', 'suzhou'], right: ['midrise', 'suzhou', 'office'] },
@@ -224,7 +224,9 @@ export const PROFILES = {
     sections: [
       // (One carriageway, no island between the directions: the map's two ways are drawn together, R43.)
       { name: '新市桥—东大街', until: '东大街', median: 'paint', split: 'paint', motor: 7.0, lane: 0, join: true, kerbHedge: 'red', walkTree: TREE.PLANE, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
-      { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, join: true, left: ['midrise'], right: ['midrise'] },
+      // (Two lanes and cars parked along both kerbs, some 12 m in all, no trees: 全景 2021-04, ISSUES R48. Just under
+      // 6 m a carriageway, or applyRoadProfiles would take the map's narrower ways here for slip roads.)
+      { name: '东大街—人民路', median: 'paint', split: 'paint', motor: 5.8, lane: 0, join: true, walkTree: -1, left: ['midrise'], right: ['midrise'] },
     ],
   },
   // 养育巷, from 景德路 south to 道前街 (百度全景 2020-03, 2022-09): one motor lane each way either side of a
@@ -348,7 +350,9 @@ export const PROFILES = {
   // 2020-22: two- and three-storey white 苏式 shop rows.
   学士街: { fronts: true, sections: [{ name: '学士街', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
   // 2021-22: six- to eight-storey blocks and offices.
-  南园北路: { fronts: true, sections: [{ name: '南园北路', left: ['midrise', 'office'], right: ['midrise', 'office'] }] },
+  // 南园北路 (全景 2021-04, ISSUES R48): two lanes each way to the kerb, a low kerbed hedge with lamps down the middle
+  // (no `median`: the kerbed strip the map's two ways leave stays, and grows no street trees: streetscape.mjs).
+  南园北路: { fronts: true, road: true, sections: [{ name: '南园北路', median: null, split: 'paint', motor: 7.5, lane: 0, left: ['midrise', 'office'], right: ['midrise', 'office'] }] },
   // 2017-22: white three- and four-storey houses by 阊门.
   金门路: { fronts: true, sections: [{ name: '金门路', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
   // 2019: white walls, new 苏式 compounds and white walk-ups.
@@ -527,7 +531,7 @@ export function streetAxis(roads, names, name, from, walk = false) {
 }
 
 /** Position along the axis where a section ends (Infinity for the last one, NaN if its street is missing). */
-function sectionEnd(axis, until) {
+export function sectionEnd(axis, until) {
   if (until == null) return Infinity;
   if (Array.isArray(until)) {
     const [a, b, f] = until;
