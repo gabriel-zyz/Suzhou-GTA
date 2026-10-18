@@ -834,7 +834,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
               sim.peds++;
               if (p.state !== 0) continue;
               const main = carriagewayAt(p.x, p.y, 0.3, (e) => e.s !== RoadStandard.Main);
-              if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y)) hit(sim.pedOnMain, p, p.x, p.y);
+              // (Off a bus at an island stop, over the cycle lane at the island's end: their way crosses on purpose, V32.)
+            if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y) && !(p.crossing && p.route.length)) hit(sim.pedOnMain, p, p.x, p.y);
               if (g.shops.roomAt(p.x, p.y)) hit(sim.pedInShop, p, p.x, p.y);
               if (pillars.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 0.25)) hit(sim.pedAtPost, p, p.x, p.y);
               if (nearProp(p.x, p.y)) hit(sim.pedAtProps, p, p.x, p.y);
@@ -902,6 +903,86 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
     // V7：骑车的压到石球。
     await list('ride-over-balls', sim.rideOverBall, ' 辆');
+  }
+
+  // ---------- 第 5 阶段：公交到站上下客（ISSUES V32） ----------
+
+  // At a few stops, traffic and the crowd stepped by hand until buses have come and gone: people wait
+  // at the stop, get on by the front door, off by the middle one, and the bus doesn't stand there for
+  // ever. Counts what went wrong: a bus standing more than 35 s, someone waiting or just off a bus
+  // standing in a motor lane, and no bus served at all.
+  if (!only || only.includes('bus-riders')) {
+    await check('bus-riders', () => {
+      const random = Math.random;
+      const shelters: ({ x: number; y: number; nx: number; ny: number } | null)[] = g.crowd.shelters;
+      const STOPS = [20, 74, 8].filter((i) => shelters[i]);
+      const camera: THREE.PerspectiveCamera = g.camera;
+      /** In a lane motor traffic uses (not a cycle lane, not a planted island). */
+      const inMotorLane = (x: number, y: number) => {
+        let hit = false;
+        graph.forEachNear(x, y, 12, (e: GraphEdge, _s: number, d: number) => {
+          if (!hit && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 - e.fence - e.belt - 0.1) hit = true;
+        });
+        return hit;
+      };
+      let served = 0, on = 0, off = 0;
+      const bad: string[] = [];
+      try {
+        for (let n = 0; n < STOPS.length; n++) {
+          const idx = STOPS[n], sh = shelters[idx]!;
+          Math.random = seeded(500 + n);
+          const px = sh.x - sh.nx * 4, py = sh.y - sh.ny * 4;
+          g.player.teleport(px, py);
+          g.traffic.reset();
+          g.crowd.reset();
+          signals.time = 0;
+          camera.position.set(px, 30, -py + 30);
+          camera.lookAt(px, 0, -py);
+          camera.updateMatrixWorld();
+          const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
+          const stood = new Map<number, [number, number]>();
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const stepped = new Map<any, number>();
+          let time = 0;
+          for (let step = 0; step < 30 * 150; step++) {
+            time += DT;
+            const waiting = new Set(g.crowd.peds.filter((p: { bus: { stop: number } | null }) => p.bus?.stop === idx));
+            const before = new Set(g.crowd.peds);
+            signals.update(DT);
+            g.figures.begin(camera.position, time);
+            g.traffic.update(DT, camera, who);
+            g.crowd.update(DT, camera, who);
+            g.figures.end();
+            const buses = g.traffic.servingBuses().filter((b: { stop: number }) => b.stop === idx);
+            for (const b of buses) {
+              const t = stood.get(b.id);
+              stood.set(b.id, [t?.[0] ?? time, time]);
+            }
+            const now = new Set(g.crowd.peds);
+            for (const p of waiting) if (!now.has(p) && buses.length) on++;
+            for (const p of g.crowd.peds) {
+              if (before.has(p) || p.bus) continue;
+              if (buses.some((b: { x: number; y: number }) => Math.hypot(p.x - b.x, p.y - b.y) < 6)) { off++; stepped.set(p, time); }
+            }
+            if (step % 30) continue;
+            for (const [p, t] of stepped) {
+              if (time - t < 3) continue;
+              stepped.delete(p);
+              if (now.has(p) && p.state === 0 && inMotorLane(p.x, p.y)) bad.push(`下车 3 秒还在车道上 ${fmt(p.x, p.y)}`);
+            }
+            for (const p of g.crowd.peds) if (p.bus?.stop === idx && !p.bus.boarding && inMotorLane(p.x, p.y)) bad.push(`等车的站在车道上 ${fmt(p.x, p.y)}`);
+          }
+          for (const [, [t0, t1]] of stood) {
+            served++;
+            if (t1 - t0 > 35) bad.push(`第 ${idx} 站停了 ${Math.round(t1 - t0)} 秒`);
+          }
+        }
+      } finally {
+        Math.random = random;
+      }
+      if (!served) bad.push('没有公交到站');
+      return { value: bad.length, detail: [`${STOPS.length} 个站各 150 秒：到站 ${served} 辆、上车 ${on} 人、下车 ${off} 人`, ...bad.slice(0, 6)] };
+    });
   }
 
   // ---------- 第 5 阶段：碰撞和动量（ISSUES V13 V14 P25 P26） ----------

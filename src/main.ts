@@ -77,7 +77,7 @@ import { Ragdoll, Ragdolls } from './people/ragdoll';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
-import { RoadClass } from './world/types';
+import { BUS_STOP_STRIDE, RoadClass } from './world/types';
 
 /** The compact old town, the only map the game loads (docs/ROADMAP.md). */
 const REGION = 'suzhou-mini';
@@ -471,6 +471,7 @@ async function main(): Promise<void> {
   crowd.ragdolls = ragdolls;
   crowd.posts = posts;
   crowd.setProps(fronts.colliders);
+  crowd.setBusStops(world.busStops ?? [], BUS_STOP_STRIDE, (x, y) => belts.islandAt(x, y));
   traffic.ragdolls = ragdolls;
   traffic.onRiderUp = (look, x, y) => crowd.spawnFleeing(x, y, look, player.position.x, -player.position.z);
   // What slides into the trunks and posts stops or snaps them; what lies across a road traffic steers round.

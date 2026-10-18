@@ -8,7 +8,8 @@ import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Mover, Vehicle } from '../vehicles/fleet';
 import { LEVEL_GAP, contact, sizeOf } from '../vehicles/fleet';
 import { isCycle } from '../vehicles/models';
-import type { PlayerState, Traffic } from '../vehicles/traffic';
+import type { PlayerState, ServingBus, Traffic } from '../vehicles/traffic';
+import { BUS } from '../vehicles/bus';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
@@ -127,13 +128,44 @@ interface Ped {
   seen: boolean;
   /** Knocked down: limp (ragdoll.ts) until back on their feet. */
   rag: Ragdoll | null;
+  /** Waiting at a bus stop (ISSUES V32): where they stand and face, and the bus they're getting on (its id, 0 none). */
+  bus: { stop: number; x: number; y: number; face: number; boarding: number } | null;
 }
+
+/** A bus stop as people wait at it: the front of its shelter, along the kerb (ux, uy) and toward the road (nx, ny). */
+interface Shelter {
+  x: number;
+  y: number;
+  ux: number;
+  uy: number;
+  nx: number;
+  ny: number;
+  /** On a planted island between the bus lane and the cycle lane (岛式车站), not the pavement. */
+  island: boolean;
+}
+
+/** How many wait at a stop (at most), how near the player (m) stops get people waiting, and how often they're topped up (s). */
+const STOP_CROWD = 5;
+/** Half a bus shelter's length (busStops.ts L). */
+const SHELTER_HALF = 3.6;
+const STOP_RADIUS = 85;
+const STOP_EVERY = 1.5;
+/** Out from the bus's side (m) where people get on and off, and how close (m) to the door they step up. */
+const DOOR_OUT = BUS.hw + 0.55;
+const STEP_UP = 0.5;
+/** Seconds between people getting off by the middle door. */
+const ALIGHT_EVERY = 0.9;
+/** Seconds after the doors open that those waiting set off for them, and the longest a bus waits for people getting on and off. */
+const BOARD_WITHIN = 8;
+const MAX_HOLD = 25;
 
 /** A point on the way; `cross`: wait here until people may set off over this crossing. */
 interface Waypoint {
   x: number;
   y: number;
   cross?: Crosswalk;
+  /** Reached within this (m; 1.2 if not set): close round something in the way. */
+  near?: number;
 }
 
 const tmp = [0, 0, 0, 0];
@@ -192,6 +224,30 @@ export class Crowd {
    */
   private readonly propCells = new Map<number, number[]>();
   private props: number[] = [];
+  /** Bus stops (WorldData.busStops order) and the state of each bus being got on and off (by its id). */
+  private shelters: (Shelter | null)[] = [];
+  private stopTimer = 0;
+  private readonly serving = new Map<number, { off: number; next: number; seen: number }>();
+  private islandAt: (x: number, y: number) => boolean = () => false;
+  setBusStops(data: number[], stride: number, islandAt: (x: number, y: number) => boolean): void {
+    this.shelters = [];
+    this.islandAt = islandAt;
+    const P = [0, 0, 0, 0];
+    for (let i = 0; i + stride - 1 < data.length; i += stride) {
+      const x = data[i], y = data[i + 1], face = data[i + 2];
+      if (!this.traffic.servedStops.has(this.shelters.length)) { this.shelters.push(null); continue; }
+      // Along the kerb as traffic reads it; toward the road is toward the street it stands beside.
+      const ux = Math.sin(face), uy = -Math.cos(face);
+      let nx = uy, ny = -ux, best = Infinity;
+      this.graph.forEachNear(x, y, 14, (e, along, d) => {
+        if (e.k > RoadClass.Minor || e.elevated || d >= best) return;
+        best = d;
+        this.graph.point({ edge: e, dir: 1 }, along, 0, P);
+        if ((P[0] - x) * nx + (P[1] - y) * ny < 0) { nx = -nx; ny = -ny; }
+      });
+      this.shelters.push({ x, y, ux, uy, nx, ny, island: islandAt(x, y) });
+    }
+  }
   setProps(colliders: number[]): void {
     this.props = colliders;
     this.propCells.clear();
@@ -703,7 +759,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
@@ -717,6 +773,158 @@ export class Crowd {
     p.gaitSpeed = p.pace;
     this.peds.push(p);
     return p;
+  }
+
+  /** Where people step up to a bus's door from the kerb (`middle`: the one they get off by), or null once it has gone. */
+  private doorOf(id: number, middle = false): { x: number; y: number } | null {
+    const b = this.buses.find((o) => o.id === id);
+    if (!b) return null;
+    const fx = Math.sin(b.heading), fy = -Math.cos(b.heading), along = middle ? BUS.middleDoor : BUS.frontDoor;
+    // Right of travel is (fy, -fx) on the map.
+    return { x: b.x + fx * along + fy * DOOR_OUT, y: b.y + fy * along - fx * DOOR_OUT };
+  }
+  private buses: ServingBus[] = [];
+
+  /**
+   * People waiting at the stops near the player (ISSUES V32): a few at each, more at some (the same
+   * stops each time), topped up where nobody sees them turn up; stood along the front of the shelter.
+   */
+  private fillStops(px: number, py: number, anywhere: boolean): void {
+    const waiting = new Map<number, number>();
+    for (const p of this.peds) if (p.bus) waiting.set(p.bus.stop, (waiting.get(p.bus.stop) ?? 0) + 1);
+    for (let i = 0; i < this.shelters.length; i++) {
+      const sh = this.shelters[i];
+      if (!sh) continue;
+      const dist = Math.hypot(sh.x - px, sh.y - py);
+      if (dist > STOP_RADIUS || this.peds.length >= TARGET + 12) continue;
+      const busy = ((Math.imul(i + 1, 2654435761) >>> 0) % 1000) / 1000;
+      const want = Math.round(1 + busy * (STOP_CROWD - 1));
+      if ((waiting.get(i) ?? 0) >= want || this.buses.some((b) => b.stop === i)) continue;
+      // In view: someone walking by goes over to wait instead, now and then, if it's on their side of the street.
+      const seen = !anywhere && dist < VISIBLE_SPAWN && this.visible(sh.x, sh.y);
+      for (let tries = 0; tries < 8; tries++) {
+        // Under the shelter's roof or along the kerb either side of it, kept back from the road.
+        const u = (Math.random() - 0.5) * 9, out = -0.3 + Math.random() * 1;
+        const x = sh.x + sh.ux * u + sh.nx * out, y = sh.y + sh.uy * u + sh.ny * out;
+        if (!this.standable(sh, x, y) || !this.standable(sh, x + sh.nx * 0.35, y + sh.ny * 0.35)) continue;
+        if (this.housed(x, y) || this.peds.some((o) => Math.abs(o.x - x) < 0.8 && Math.abs(o.y - y) < 0.8)) continue;
+        let p: Ped | undefined;
+        if (seen) {
+          if (Math.random() > 0.35) break;
+          p = this.peds.find((o) => !o.bus && o.state === State.Walk && !o.route.length && !o.crossing && Math.hypot(o.x - x, o.y - y) < 16 && !this.crossesRoad([o.x, o.y, x, y], RoadClass.Minor));
+          if (!p) break;
+        } else {
+          const near = this.nearestLeg(x, y);
+          if (!near) break;
+          p = this.add(x, y, near.leg, near.t, near.offset, randomLook());
+          p.mvx = p.mvy = 0;
+          p.gaitSpeed = 0;
+        }
+        // Facing the road, turned a little up it to where the bus comes from (it runs along +u).
+        const turn = 0.35 + Math.random() * 0.6;
+        const fx = sh.nx * Math.cos(turn) - sh.ux * Math.sin(turn), fy = sh.ny * Math.cos(turn) - sh.uy * Math.sin(turn);
+        p.bus = { stop: i, x, y, face: Math.atan2(fx, -fy), boarding: 0 };
+        if (!seen) p.heading = p.bus.face;
+        break;
+      }
+    }
+  }
+
+  /**
+   * The way off a bus stop's island (岛式车站): along it to the end ahead, where the cycle lane is
+   * crossed, then straight over to the pavement. Empty if there's no way found.
+   */
+  private offIsland(sh: Shelter): Waypoint[] {
+    // The island's end ahead of the shelter, then halfway between the shelter's end and it (the
+    // shelter's back panel shuts the way over the cycle lane beside it, the next bed's hedge the end).
+    let k = 0;
+    while (k < 30 && this.islandAt(sh.x + sh.ux * (k + 0.25), sh.y + sh.uy * (k + 0.25))) k += 0.25;
+    const u = (SHELTER_HALF + k) / 2;
+    if (k - SHELTER_HALF < 0.7) return [];
+    const ex = sh.x + sh.ux * u + sh.nx * 0.2, ey = sh.y + sh.uy * u + sh.ny * 0.2;
+    // The pavement is on the far side from the road.
+    for (let d = 1; d <= 9; d += 0.5) {
+      const ax = ex - sh.nx * d, ay = ey - sh.ny * d;
+      if (!this.islandAt(ax, ay) && !this.offKerb(ax, ay) && this.free(ax, ay)) return [{ x: ex, y: ey, near: 0.4 }, { x: ex - sh.nx * 1.2, y: ey - sh.ny * 1.2, near: 0.5 }, { x: ax - sh.nx * 0.6, y: ay - sh.ny * 0.6 }];
+    }
+    return [];
+  }
+
+  /** Somewhere to stand at a stop: on its island, or on the pavement (not the road), clear of the shelter's posts and bench. */
+  private standable(sh: Shelter, x: number, y: number): boolean {
+    if (sh.island ? !this.islandAt(x, y) : this.offKerb(x, y)) return false;
+    const p = this.pos;
+    p.x = x;
+    p.y = y;
+    this.walls.resolveCircle(p, 0.33);
+    this.posts?.resolveCircle(p, 0.33, this.terrain.heightAt(x, y));
+    return Math.hypot(p.x - x, p.y - y) < 0.05;
+  }
+
+  /**
+   * A bus at a stop with its doors open: a few get off by the middle door, one after another, and walk
+   * off; those waiting there walk to the front door and get on (standing when the seats are taken).
+   * It stays until they're off and on.
+   */
+  private serveBuses(dt: number): void {
+    this.buses = this.traffic.servingBuses();
+    for (const id of this.serving.keys()) if (!this.buses.some((b) => b.id === id)) this.serving.delete(id);
+    for (const b of this.buses) {
+      const sh = this.shelters[b.stop];
+      if (!sh || Math.hypot(sh.x - b.x, sh.y - b.y) > 20) continue;
+      let st = this.serving.get(b.id);
+      if (!st) {
+        // Some of those aboard get off here: none to a few.
+        const n = b.passengers.length;
+        st = { off: Math.min(n, Math.floor(Math.random() * Math.min(4, 1 + n * 0.4))), next: 0.3, seen: 0 };
+        this.serving.set(b.id, st);
+      }
+      st.seen += dt;
+      st.next -= dt;
+      const front0 = this.doorOf(b.id)!;
+      if (st.off > 0 && st.next <= 0 && b.passengers.length) {
+        st.next = ALIGHT_EVERY * (0.8 + Math.random() * 0.5);
+        st.off--;
+        // By the middle door, or the front one where the middle one opens over the road (a short island).
+        const door = [this.doorOf(b.id, true)!, front0].find((d) => this.standable(sh, d.x, d.y));
+        const near = door && this.nearestLeg(door.x, door.y);
+        if (door && near) {
+          const [rider] = b.passengers.splice(Math.floor(Math.random() * b.passengers.length), 1);
+          const p = this.add(door.x, door.y, near.leg, near.t, near.offset, rider.look);
+          // Stepping down from the door, away from the bus.
+          const fx = Math.sin(b.heading), fy = -Math.cos(b.heading);
+          p.heading = Math.atan2(fy, fx);
+          p.mvx = fy * 0.6;
+          p.mvy = -fx * 0.6;
+          p.crossing = true;
+          // Off an island: along it to its end, then straight over the cycle lane to the pavement.
+          if (sh.island) p.route = this.offIsland(sh);
+        } else st.off = 0;
+      }
+      let boarding = false;
+      const front = this.doorOf(b.id)!;
+      for (let i = this.peds.length - 1; i >= 0; i--) {
+        const p = this.peds[i];
+        if (!p.bus || p.bus.stop !== b.stop || p.state !== State.Walk) continue;
+        // Off to the door once the doors are open, those nearer first.
+        if (!p.bus.boarding && st.seen < BOARD_WITHIN && st.seen > 0.4 + Math.hypot(p.x - front.x, p.y - front.y) * 0.25) {
+          p.bus.boarding = b.id;
+          p.crossing = true;
+        }
+        if (p.bus.boarding !== b.id) continue;
+        boarding = true;
+        if (Math.hypot(p.x - front.x, p.y - front.y) > STEP_UP) continue;
+        const seat = b.place();
+        if (seat === null) {
+          // Full: back to wait for the next one.
+          p.bus.boarding = 0;
+          continue;
+        }
+        b.passengers.push({ look: p.look, seat });
+        this.peds.splice(i, 1);
+      }
+      if ((boarding || st.off > 0) && st.seen < MAX_HOLD) b.hold(1.2);
+    }
   }
 
   /** Someone thrown out of a hijacked vehicle, running away from (fromX, fromY). */
@@ -738,13 +946,22 @@ export class Crowd {
       best = { leg, t: Math.min(Math.max(dir > 0 ? s : edge.line.length - s, t0), t1), offset: 0 };
     });
     if (best) {
+      // The pavement on their side of the street, not the far one across the road.
       const b = best as { leg: Leg; t: number; offset: number };
-      b.offset = this.offsetFor(b.leg, Math.random() < 0.5 ? 1 : -1);
+      const P = [0, 0, 0, 0];
+      let near = Infinity;
+      for (const side of [1, -1] as const) {
+        const off = this.offsetFor(b.leg, side);
+        this.graph.point(b.leg, b.t, off, P);
+        const d = Math.hypot(P[0] - x, P[1] - y);
+        if (d < near) { near = d; b.offset = off; }
+      }
     }
     return best;
   }
 
   private flee(p: Ped, fromX: number, fromY: number, seconds: number): void {
+    p.bus = null;
     if (p.state === State.Down) return;
     p.state = State.Flee;
     p.timer = seconds * (0.8 + Math.random() * 0.4);
@@ -758,6 +975,8 @@ export class Crowd {
     for (const p of this.peds) if (p.rag) this.ragdolls?.remove(p.rag);
     this.peds.length = 0;
     this.candidateTimer = 0;
+    this.stopTimer = 0;
+    this.serving.clear();
   }
 
   // ---------- per frame ----------
@@ -779,6 +998,12 @@ export class Crowd {
     }
     const tries = empty ? TARGET * 8 : Math.min(TARGET - this.peds.length, 3) * 3;
     for (let i = 0; i < tries && this.peds.length < TARGET; i++) this.trySpawn(player.x, player.y, empty);
+    this.stopTimer -= dt;
+    if (this.stopTimer <= 0) {
+      this.stopTimer = STOP_EVERY;
+      this.fillStops(player.x, player.y, empty);
+    }
+    this.serveBuses(dt);
 
     let hits = 0;
     const v = player.vehicle;
@@ -877,6 +1102,7 @@ export class Crowd {
     // A little up with it, harder the harder the knock: over the bonnet.
     rag.hit(vx - p.mvx, Math.min(3, dv * 0.12), -(vy - p.mvy), low, high, 0.4);
     p.rag = rag;
+    p.bus = null;
     p.state = State.Down;
     p.route = [];
     p.crossing = false;
@@ -1104,11 +1330,24 @@ export class Crowd {
           p.route = [];
           p.crossing = false;
         }
+      } else if (p.bus) {
+        // At a bus stop: stood in front of the shelter facing the road, or off to the front door of the bus that's come.
+        const b = p.bus, door = b.boarding ? this.doorOf(b.boarding) : null;
+        if (b.boarding && !door) b.boarding = 0;
+        const gx = door?.x ?? b.x, gy = door?.y ?? b.y;
+        dx = gx - p.x;
+        dy = gy - p.y;
+        const gap = Math.hypot(dx, dy);
+        speed = door ? Math.min(p.pace * 1.15, 1.6) : gap > 0.35 ? Math.min(p.pace, gap * 1.5) : 0;
+        if (!door && gap <= 0.35) {
+          dx = Math.sin(b.face);
+          dy = -Math.cos(b.face);
+        }
       } else {
         // Walk toward a point moving along the street (round the corner first, if turning).
         let waiting = false;
         const w = p.route[0];
-        if (w && Math.hypot(w.x - p.x, w.y - p.y) < 1.2) {
+        if (w && Math.hypot(w.x - p.x, w.y - p.y) < (w.near ?? 1.2)) {
           // At the kerb by a zebra crossing: wait for the green man.
           if (w.cross && p.waited < 70 && !this.signals!.walkAcross(w.cross)) {
             waiting = true;
@@ -1224,6 +1463,8 @@ export class Crowd {
         pos.y += (oy / od) * (RADIUS + 0.35 - od);
       }
     }
+    // Off a bus at an island stop, over the cycle lane: back to keeping to the kerb once on the pavement.
+    if (p.crossing && !p.route.length && !p.bus && !this.offKerb(p.x, p.y)) p.crossing = false;
     // Walking along a pavement, nobody steps off the kerb onto a carriageway (ISSUES P36): the step
     // goes along the kerb instead, or not at all. Crossing over, or pushed out there already, they may.
     if (p.state === State.Walk && !p.crossing && this.offKerb(pos.x, pos.y) && !this.offKerb(p.x, p.y)) {

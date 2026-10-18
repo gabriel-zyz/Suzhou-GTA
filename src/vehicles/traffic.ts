@@ -230,9 +230,10 @@ interface Agent {
   route: string;
   stops: { d: number; stop: number; pull: number }[];
   dwell: number;
-  /** Bus pulling in to (or waiting at) a stop, and how far open its doors are (0..1). */
+  /** Bus pulling in to (or waiting at) a stop, how far open its doors are (0..1), and how long they've been wide open (s). */
   pulling: boolean;
   doors: number;
+  doorsOpen: number;
   /** The body on its springs and the wheels turning (suspension.ts). */
   sway: Sway;
   /** Its one dent (models.ts dentOf: x, height, z, depth) and how worn it is (1 new). */
@@ -439,6 +440,26 @@ export interface PlayerState {
   riding?: number;
 }
 
+/**
+ * A bus waiting at a stop with its doors open, for the people getting on and off (crowd.ts, ISSUES V32):
+ * where it stands, which stop, who is aboard (taken off and added to), and a way to keep it there.
+ */
+export interface ServingBus {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  stop: number;
+  /** Seconds it has stood there with its doors open. */
+  open: number;
+  passengers: { look: Look; seat: number }[];
+  /** A free seat, or a place to stand holding the rail (100 + n), or null when it's full. */
+  place(): number | null;
+  /** Keeps its doors open at least this much longer (s). */
+  hold(seconds: number): void;
+}
+
 /** A bus as the player sees it: for getting on, riding along and the HUD. */
 export interface BusInfo {
   id: number;
@@ -588,6 +609,8 @@ export class Traffic {
   /** Bus stops by the leg they stand beside (edge id * 2 + 1 for a→b, + 0 for b→a): distance along the leg. */
   private readonly stopsOn = new Map<number, { t: number; stop: number }[]>();
   private readonly stopNames: string[] = [];
+  /** The stops (WorldData.busStops order) some bus pulls in at: people wait only at these (ISSUES V32). */
+  readonly servedStops = new Set<number>();
 
   /** `busStops`: WorldData.busStops (6 numbers each), `names`: WorldData.names. */
   constructor(
@@ -742,6 +765,7 @@ export class Traffic {
       const key = edge.id * 2 + (dir > 0 ? 1 : 0);
       if (!this.stopsOn.has(key)) this.stopsOn.set(key, []);
       this.stopsOn.get(key)!.push({ t, stop });
+      this.servedStops.add(stop);
     }
   }
 
@@ -1138,7 +1162,7 @@ export class Traffic {
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
-      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, doors: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
+      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
       dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false,
     };
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
@@ -1746,6 +1770,7 @@ export class Traffic {
       if (a.stunned <= 0 && a.pulling) l.z = a.dwell > 0 && a.dwell < 1.6 ? 1 : a.dwell > 0 ? 0 : 2;
       const open = a.dwell > 1.3 && Math.abs(a.speed) < 0.2;
       a.doors = THREE.MathUtils.clamp(a.doors + (open ? dt : -dt) / 1.1, 0, 1);
+      a.doorsOpen = a.doors >= 0.9 ? a.doorsOpen + dt : 0;
     }
     if (this.exhaust && !a.green && a.type === VehicleType.Car) {
       const accel = dt > 0 ? (a.speed - a.lastSpeed) / dt : 0;
@@ -2528,6 +2553,26 @@ export class Traffic {
   bus(id: number): BusInfo | null {
     const a = this.agents.find((o) => o.id === id && o.type === VehicleType.Bus);
     return a ? this.busInfo(a, a.x, a.y) : null;
+  }
+
+  /** Each bus in the traffic waiting at a stop with its doors open (ISSUES V32), nearest the camera first. */
+  servingBuses(): ServingBus[] {
+    const out: ServingBus[] = [];
+    for (const a of this.agents) {
+      if (a.type !== VehicleType.Bus || a.dwell <= 0 || !a.stops.length || a.doors < 0.9 || a.stunned > 0) continue;
+      out.push({
+        id: a.id, x: a.x, y: a.y, z: a.z, heading: a.heading, stop: a.stops[0].stop, open: a.doorsOpen, passengers: a.passengers,
+        place: () => {
+          const used = new Set(a.passengers.map((p) => p.seat));
+          const seat = BUS_SEATS.findIndex((_, i) => !used.has(i));
+          if (seat >= 0) return seat;
+          const stand = BUS_STANDS.findIndex((_, i) => !used.has(100 + i));
+          return stand >= 0 ? 100 + stand : null;
+        },
+        hold: (seconds) => { a.dwell = Math.max(a.dwell, 1.3 + seconds); },
+      });
+    }
+    return out;
   }
 
   /** Where a passenger steps down: beside the front door, on the kerb side. */
