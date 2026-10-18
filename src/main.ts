@@ -19,6 +19,7 @@ import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
 import { buildPoles } from './world/poles';
 import { buildSites } from './world/sites';
+import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
 import { RampartIndex, rampartPads } from './world/ramparts';
@@ -260,6 +261,9 @@ async function main(): Promise<void> {
   // Walk-ups having their walls done up: scaffolding, netting, a hoarding (ISSUES B69).
   const sites = buildSites(world, terrain, anisotropy);
   walls.addSolid(sites.colliders);
+  // Hospitals, police and fire stations: their signs, bands and canopies (ISSUES B76).
+  const dutySites = buildDutySites(world, terrain, anisotropy);
+  walls.addSolid(dutySites.colliders);
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
@@ -370,6 +374,7 @@ async function main(): Promise<void> {
     poles.poles,
     poles.cables,
     sites.group,
+    dutySites.group,
     buildGardenDetails(world, anisotropy),
     buildGateSigns(world, anisotropy),
     landmarks,
@@ -533,7 +538,7 @@ async function main(): Promise<void> {
   const reflection = params.has('noreflect') ? null : new WaterReflection(canals.getObjectByName('water') as THREE.Mesh, [
     ground, markings, fleet.group, traffic.group, figures.group, signals.group, fences.group, canals.getObjectByName('water-mask')!,
     buildingDetails, props.small, interiors.near, interiors.far,
-    signs.group, amenities.group, poles.poles, poles.cables, sites.group, bits.mesh, wrecks.group, ...(wires ? [wires] : []),
+    signs.group, amenities.group, poles.poles, poles.cables, sites.group, dutySites.group, bits.mesh, wrecks.group, ...(wires ? [wires] : []),
     ...['busStops', 'landmarkGateSigns', 'barricades'].map((n) => scene.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o),
   ]);
   const drawSize = new THREE.Vector2();
@@ -555,7 +560,7 @@ async function main(): Promise<void> {
   // Built once and never moved (ISSUES F9): some 6,600 objects whose matrices three.js would
   // otherwise work out again every frame. Worked out now, and left; what's streamed in and out
   // (signs, shop rooms) and what moves or gets knocked about isn't in the list.
-  const STATIC = new Set(['station', 'trees', 'trees-far', 'building-details', 'buildings', 'small-props', 'wires', 'poles', 'poleCables', 'garden-rocks', 'hedge-fringes', 'amenities', 'landmarks', 'landmarkGateSigns', 'busStops', 'ground', 'skyline', 'gardenWalls', 'sites', 'markings', 'streetMarks', 'shop-plugs']);
+  const STATIC = new Set(['station', 'trees', 'trees-far', 'building-details', 'buildings', 'small-props', 'wires', 'poles', 'poleCables', 'garden-rocks', 'hedge-fringes', 'amenities', 'landmarks', 'landmarkGateSigns', 'busStops', 'ground', 'skyline', 'gardenWalls', 'sites', 'dutySites', 'markings', 'streetMarks', 'shop-plugs']);
   for (const o of scene.children) {
     if (!STATIC.has(o.name)) continue;
     o.updateMatrixWorld(true);

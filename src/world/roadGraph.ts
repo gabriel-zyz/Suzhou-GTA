@@ -162,7 +162,7 @@ export class RoadGraph {
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
       belt: oneway ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
-      kerbHedge: oneway ? kerbHedge : 0, kerbRail: kerbRail && oneway !== 0,
+      kerbHedge: oneway ? kerbHedge : 0, kerbRail,
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

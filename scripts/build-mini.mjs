@@ -1257,6 +1257,18 @@ const PAVED_CAR_LANE = 6;
   }
   log(`[mini] street trees as in the panoramas: ${set} ways`);
 }
+// Plain grey steel railings along both kerbs (ISSUES B77, G8): 东中市 (全景 2022-01) and 三山街 (2020-03).
+{
+  let n = 0;
+  for (const r of kept) {
+    if (!['东中市', '三山街'].includes(nameOf(r.n)) || r.b || r.u || r.k > 1) continue;
+    const mid = Math.floor(r.p.length / 4) * 2;
+    if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
+    r.kp = 2;
+    n++;
+  }
+  log(`[mini] kerb railings on 东中市, 三山街: ${n} ways`);
+}
 
 
 // Streets that really end at another but run on across it in OSM (ISSUES R40): 南新路 comes down the moat's
@@ -4838,6 +4850,107 @@ const onBridge = (p) => {
   for (const h of outHouses) if (!h.gone && wallGround.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; n++; }
   log(`[mini] city walls: ${n} buildings and houses on them taken away`);
 }
+// ---------- 医院、派出所、消防站 (ISSUES B76) ----------
+// Their own buildings as the 百度全景 shows them, outside only (the user, 10-18; what goes on inside is phase 7). The
+// compact map's frontages stand on the back of the pavement, so each is put up as the landmarks were (B60): a stretch of
+// the street's frontage at the real place cleared, the building set back behind a forecourt where the duty vehicles
+// park; no shops in it, white. What marks it out is drawn by dutySites.ts along the wall that faces the street (a
+// hospital's name on the roof in red, a red cross and 急诊; a police station's blue band with 公安 POLICE; the fire
+// station's blue canopy over red engine doors). `at`: the real place (full-size map metres), `street` the one it faces;
+// `size`: [along the street, deep, high, forecourt] (half size or so, as the blocks are). Police `look`: 1 the 观前 band
+// with the words, 2 blue bands only (大石头巷: no sign seen from the street).
+const DUTY_SITES = [
+  // 十梓街 2020-03: a long white block behind a forecourt, the name in red characters along the roof, a red name wall.
+  { k: 0, name: '苏州大学附属第一医院', at: [931, -745], street: '十梓街', size: [40, 16, 16, 11], cars: [0, 0], wall: true },
+  // 道前街 2022-09: white and blue glass behind the camphors.
+  { k: 0, name: '苏州市立医院', at: [-300, -895], street: '道前街', size: [30, 14, 19, 9], cars: [0] },
+  // 白塔西路 2019-04: white with blue glass curtain walls above, railings, rows of e-bikes.
+  { k: 0, name: '苏州市立医院东区', at: [186, 975], street: '白塔西路', size: [28, 14, 16, 8], cars: [0] },
+  // 景德路 2020-03: low white blocks behind the trees and railings.
+  { k: 0, name: '苏州大学附属儿童医院', at: [-1106, 45], street: '景德路', size: [28, 13, 15, 8], cars: [0] },
+  // 西二路 2022-01: a tiled gatehouse, white blocks behind.
+  { k: 0, name: '苏州市第五人民医院', at: [-368, -2248], street: '西二路', size: [26, 13, 15, 8], cars: [0] },
+  // 皮市街 2019-04, by 白塔西路: three storeys of white, a blue band along the top of the ground floor, 公安, the badge, POLICE.
+  { k: 1, name: '观前派出所', at: [-18, 872], street: '皮市街', size: [16, 10, 11, 5], cars: [1, 1], look: 1 },
+  // 大石头巷 at 三山巷 2014, 2019: three storeys of white with blue bands at the floors (大石头巷21号, the city's list).
+  { k: 1, name: '沧浪派出所', at: [-322, -580], street: '大石头巷', size: [14, 9, 10, 4.5], cars: [1], look: 2 },
+  // 因果巷 2016-19: a five-storey white block, along its foot a blue canopy with 人民消防为人民 in red and the badge.
+  { k: 2, name: '因果巷消防站', at: [-200, 446], street: '因果巷', size: [26, 12, 17, 8], cars: [2, 2] },
+];
+const duty = [], dutyCars = [];
+{
+  const KEEP = new Set([STYLE.PAGODA, STYLE.MUSEUM, STYLE.GARDEN, STYLE.PAVILION, STYLE.STATION]);
+  const out = [];
+  const rectOf = (o, u, r, u0, u1, w0, w1) => [[u0, w0], [u1, w0], [u1, w1], [u0, w1]].flatMap(([a, b]) => [o[0] + u[0] * a + r[0] * b, o[1] + u[1] * a + r[1] * b]).map(r1);
+  for (const site of DUTY_SITES) {
+    const [mx, my] = warp(...site.at);
+    let st = null;
+    for (const r of kept) {
+      if (nameOf(r.n) !== site.street || r.k > 2 || r.b) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), [px, py, d] = closestOnSegment(mx, my, ax, ay, bx, by);
+        if (!st || d < st.d) { const L = Math.hypot(bx - ax, by - ay) || 1; st = { x: px, y: py, d, ux: (bx - ax) / L, uy: (by - ay) / L, reach: r.w / 2 + frontOf(r) }; }
+      }
+    }
+    if (!st) { out.push(`${site.name} 找不到${site.street}`); continue; }
+    // Frame: u along the street, r away from it toward the site (the street then on the facade's right, looking along u... set below).
+    let u = [st.ux, st.uy], r = [-st.uy, st.ux];
+    if ((mx - st.x) * r[0] + (my - st.y) * r[1] < 0) r = [-r[0], -r[1]];
+    let o = [st.x, st.y];
+    let [W, D, H, F] = site.size, placed = null;
+    // Shrink till it fits, sliding along the street up to 9 m first: the plot off every street, the building clear of
+    // what is kept (landmarks, other sites).
+    for (let k = 0; k < 8 && !placed; k++) for (const slide of [0, 3, -3, 6, -6, 9, -9]) {
+      if (placed) break;
+      const w0 = st.reach + 0.3, wb = w0 + F, w1 = wb + D;
+      o = [st.x + u[0] * slide, st.y + u[1] * slide];
+      const plot = rectOf(o, u, r, -W / 2, W / 2, w0, w1), body = rectOf(o, u, r, -W / 2 + 0.5, W / 2 - 0.5, wb, w1);
+      const R = unflat(plot);
+      const clash = outBuildings.some((q) => !q.gone && (KEEP.has(q.s) || q.civic) && unflat(q.p).some((pt) => pointInRing(pt, R)));
+      if (intrusion(body).d <= STREET_TOL && intrusion(plot).d <= 1.0 && !clash) placed = { plot, body, wb, w1, w0 };
+      else if (slide === -9) { W -= 3; D = Math.max(8, D - 1); F = Math.max(site.k === 1 ? 4 : 6, F - 1); }
+    }
+    if (!placed) { out.push(`${site.name} 放不下`); continue; }
+    // Clear the plot: buildings and houses whose centres are in it, the frontage's street walls.
+    const R = unflat(placed.plot);
+    let cleared = 0;
+    for (const b of outBuildings) if (!b.gone && !KEEP.has(b.s) && !b.civic && pointInRing(ringCentre(b.p), R)) { b.gone = true; cleared++; }
+    for (const h of outHouses) if (!h.gone && pointInRing([h[0], h[1]], R)) { h.gone = true; cleared++; }
+    const fw = frontage.walls;
+    for (let i = fw.length - 5; i >= 0; i -= 5) if (pointInRing([(fw[i] + fw[i + 2]) / 2, (fw[i + 1] + fw[i + 3]) / 2], R)) fw.splice(i, 5);
+    civicSites.push(placed.plot);
+    outBuildings.push({ p: placed.body, h: H, s: STYLE.MODERN, ns: 1, wt: 1, civic: true });
+    // The facade: the body's street side, a→b with the street on its right.
+    const half = W / 2 - 0.5;
+    let a = [o[0] + u[0] * -half + r[0] * placed.wb, o[1] + u[1] * -half + r[1] * placed.wb], c = [o[0] + u[0] * half + r[0] * placed.wb, o[1] + u[1] * half + r[1] * placed.wb];
+    // Right of a→b is (dy, -dx): that must point back to the street (-r).
+    if ((c[1] - a[1]) * -r[0] + -(c[0] - a[0]) * -r[1] < 0) [a, c] = [c, a];
+    const rec = { k: site.k, n: nameIndex(site.name), f: [...a, ...c].map(r1), h: H, d: r1(F + 0.3) };
+    if (site.look) rec.l = site.look;
+    if (site.wall) rec.w = 1;
+    duty.push(rec);
+    // The duty vehicles in the forecourt, nose along the street, side by side from the middle.
+    const fu = [(c[0] - a[0]) / (2 * half), (c[1] - a[1]) / (2 * half)];
+    let parked = 0;
+    const slots = site.cars.length === 1 ? [0] : [-4, 4, -11, 11];
+    site.cars.forEach((kind, i) => {
+      const su = slots[i], hl = kind === 1 ? 2.5 : 3.2;
+      if (Math.abs(su) + hl > half) return;
+      // (A forecourt under 5 m leaves no room to get in at the door beside the wall: none parked there, 大石头巷.)
+      const wc = placed.wb - (kind === 1 ? 2.4 : 2.7);
+      if (placed.wb - placed.w0 < 5 || wc - 1.3 < placed.w0) return;
+      const cx = o[0] + u[0] * su + r[0] * wc, cy = o[1] + u[1] * su + r[1] * wc;
+      dutyCars.push(r1(cx), r1(cy), Math.round(Math.atan2(fu[1], fu[0]) * 1000) / 1000, kind);
+      parked++;
+    });
+    // On the minimap and in the corner's place name when near (not on the T tour).
+    pois.push({ n: rec.n, x: r1((a[0] + c[0]) / 2 - r[0] * 2), y: r1((a[1] + c[1]) / 2 - r[1] * 2), k: 'duty' });
+    // Nothing of the streetscape's in the forecourt (trees, lamps, parked bikes and cars).
+    civicKeepOut.push(rectOf(o, u, r, -W / 2, W / 2, placed.w0 - 0.2, placed.wb));
+    out.push(`${site.name} ${Math.round(W)}×${Math.round(D)} m、${H} m 高、门前 ${F} m、清掉 ${cleared}、停车 ${parked}/${site.cars.length}`);
+  }
+  log(`[mini] 医院派出所消防站 (B76): ${out.join('；')}`);
+}
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
   return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
@@ -6453,6 +6566,8 @@ const world = {
   cityWallStairs,
   cityGates,
   civic,
+  duty,
+  dutyCars,
   campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
   moatBridges,
   archways,

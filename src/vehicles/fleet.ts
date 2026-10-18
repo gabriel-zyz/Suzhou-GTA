@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WorldData } from '../world/types';
+import { DUTY_CAR_MODELS, type WorldData } from '../world/types';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
 import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
@@ -397,6 +397,20 @@ export class Fleet {
         vehicle.variant = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
         if (vehicle.variant) { const cs = cycleKind(type, vehicle.variant).colors; vehicle.color = new THREE.Color(cs[v[i + 4] % cs.length]); }
       }
+      this.vehicles.push(vehicle);
+      this.index(vehicle);
+    }
+    // The duty vehicles parked before the hospitals, police and fire stations (ISSUES B76): that model, its own paint.
+    const d = world.dutyCars ?? [];
+    for (let i = 0; i + 3 < d.length; i += 4) {
+      const model = CARS.findIndex((c) => c.id === DUTY_CAR_MODELS[d[i + 3]]);
+      if (model < 0) continue;
+      const rnd = placeRandom(d[i], d[i + 1], 3);
+      const vehicle: Vehicle = {
+        type: VehicleType.Car, model, green: false, color: new THREE.Color(CARS[model].colors[0]),
+        x: d[i], y: d[i + 1], z: terrain.heightAt(d[i], d[i + 1]), heading: Math.PI / 2 + d[i + 2], occupied: false,
+      };
+      vehicle.traits = carTraits(model, rnd, false);
       this.vehicles.push(vehicle);
       this.index(vehicle);
     }

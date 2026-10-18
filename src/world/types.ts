@@ -92,6 +92,21 @@ export interface BuildingData extends PolygonData {
  * Toilet, a new 苏式 public toilet, ToiletOld an older whitewashed one on a lane (ISSUES B64): their door on edge `lmf`;
  * Substation, a grey brick transformer room in an estate (配电房, B67), its door on `lmf`.
  */
+/** What a duty site is (ISSUES B76): a hospital, a police station, a fire station. */
+export const DutyKind = { Hospital: 0, Police: 1, Fire: 2 } as const;
+export type DutyKind = (typeof DutyKind)[keyof typeof DutyKind];
+/** The duty vehicles parked at them, by the cars.ts model ids: 0 ambulance, 1 police, 2 fire. */
+export const DUTY_CAR_MODELS = ['ambulance', 'police', 'fire'] as const;
+
+/**
+ * A hospital, police station or fire station (ISSUES B76): its building stands among the buildings (white, no shops);
+ * this is what marks it out, drawn along its street wall `f` [ax, ay, bx, by] (the street on the right of a→b) by
+ * dutySites.ts. `h` the building's height, `d` the forecourt's depth before the wall, `n` its name (names index).
+ * `l`: a police station's look, 1 a blue band over the ground floor with 公安 POLICE, 2 blue bands at the floors only.
+ * `w`: a red name wall in the forecourt (苏州大学附属第一医院).
+ */
+export interface DutySite { k: DutyKind; n: number; f: [number, number, number, number]; h: number; d: number; l?: 1 | 2; w?: 1 }
+
 export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6, Toilet: 7, ToiletOld: 8, Substation: 9 } as const;
 export type CivicLook = (typeof CivicLook)[keyof typeof CivicLook];
 
@@ -354,6 +369,10 @@ export interface WorldData {
   plazas: (PolygonData & { pv?: 1; tp?: 1 })[];
   /** The landmarks' own pieces that aren't buildings (ISSUES B60). */
   civic?: CivicData;
+  /** Hospitals, police and fire stations, outside only (ISSUES B76, dutySites.ts). */
+  duty?: DutySite[];
+  /** Duty vehicles parked before them: [x, y, map angle of the nose, kind (DutyCar)] each. */
+  dutyCars?: number[];
   /** 苏州站南广场 and the ferry's landings (ISSUES B74). */
   station?: StationData;
   water: { polys: PolygonData[]; lines: WaterLineData[] };

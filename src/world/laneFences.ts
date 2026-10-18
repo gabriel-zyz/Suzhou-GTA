@@ -223,16 +223,22 @@ export class LaneFences {
         if (!((edge.fence && !edge.painted && !edge.belt) || edge.planters || edge.kerbRail) || d > edge.w / 2 + 4) return;
         graph.point({ edge, dir: 1 }, s, 0, tmp);
         const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
-        if (dir !== edge.oneway) return;
+        // (A two-way street's kerb railings both stop for it: ISSUES B77.)
+        if (edge.oneway && dir !== edge.oneway) return;
         if (!stopsOn.has(edge.id)) stopsOn.set(edge.id, []);
-        stopsOn.get(edge.id)!.push(dir > 0 ? s : edge.line.length - s);
+        stopsOn.get(edge.id)!.push(dir > 0 || !edge.oneway ? s : edge.line.length - s);
       });
     }
     const pieces: { a: [number, number]; b: [number, number]; z: number; run: number; kind: Kind }[] = [];
     let runId = 0;
     const lines: { e: GraphEdge; off: number; kind: Kind; centre?: boolean; kerb?: boolean }[] = [];
     for (const e of graph.edges) {
-      if (e.elevated || !e.oneway) continue;
+      if (e.elevated) continue;
+      // A two-way street with steel railings along both kerbs (东中市, 三山街, 百度全景 2020-22; ISSUES B77).
+      if (!e.oneway) {
+        if (e.kerbRail) for (const sd of [1, -1]) lines.push({ e, off: sd * (e.w / 2 + 0.35), kind: Kind.Median, kerb: true });
+        continue;
+      }
       // Beside the non-motor lane, unless that is only painted off or has a belt instead.
       if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
       // Along the kerb, just up on the pavement.
@@ -246,9 +252,10 @@ export class LaneFences {
       }
     }
     for (const { e, off, kind, centre, kerb } of lines) {
-      const leg: Leg = { edge: e, dir: e.oneway as 1 | -1 };
+      const dir = (e.oneway || 1) as 1 | -1;
+      const leg: Leg = { edge: e, dir };
       const L = e.line.length;
-      const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
+      const start = dir > 0 ? e.a : e.b, end = dir > 0 ? e.b : e.a;
       // Open across the junctions, where traffic turns and people cross.
       const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
       const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
