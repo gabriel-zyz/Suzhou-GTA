@@ -76,7 +76,7 @@
     "since": "2026-10-18"
   },
   "ped-crossings": {
-    "max": 51,
+    "max": 14,
     "since": "2026-10-18"
   },
   "ped-in-shops": {
@@ -96,7 +96,7 @@
     "since": "2026-10-18"
   },
   "ped-at-props": {
-    "max": 34,
+    "max": 8,
     "since": "2026-10-18"
   },
   "ped-stuck": {
@@ -104,7 +104,7 @@
     "since": "2026-10-18"
   },
   "traffic-blocked": {
-    "max": 785,
+    "max": 77,
     "since": "2026-10-18"
   },
   "ride-over-balls": {
@@ -164,7 +164,7 @@
     "since": "2026-10-18"
   },
   "glass-doors": {
-    "max": 2,
+    "max": 1,
     "since": "2026-10-18"
   },
   "explosion": {

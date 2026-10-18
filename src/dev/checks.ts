@@ -761,15 +761,30 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   });
 
   // 手动步进车流和行人（ISSUES T10），在几个街口各跑一段，统计各种不该有的情况。
-  // Fixed places, so every run samples the same streets (map x, y).
+  // Fixed places, so every run samples the same streets (map x, y). Each street is run once per seed,
+  // each run from its own seed, so a change at one street (or in a check before this one) doesn't
+  // reshuffle the others. The numbers are people and cars, not samples: one person stuck on a
+  // carriageway for ten seconds is one, not a hundred (T20). `?check&seeds=5,6,7,8` runs other seeds,
+  // for telling noise from a real change.
   const SPOTS: [string, number, number][] = [['观前街', -16, 75], ['乐桥', -112, -216], ['察院场', -150, 53], ['平江路', 522, 121], ['十全街', 676, -607], ['养育巷', -409, -107], ['临顿路', 158, 679], ['道前街', -519, -543]];
+  const SEEDS = new URLSearchParams(location.search).get('seeds')?.split(',').map(Number).filter((n) => n > 0) ?? [1, 2, 3, 4];
   const STEPS = 600, DT = 1 / 30;
-  const sim = { peds: 0, cars: 0, pedOnMain: [] as [number, number][], pedInShop: [] as [number, number][], carInBelt: [] as [number, number][], carOnPaved: [] as [number, number][],
-    pedAtPost: [] as [number, number][], pedAtProps: [] as [number, number][], pedStuck: 0, carBlocked: 0, blockedAt: new Map<string, number>(), rideOverBall: [] as [number, number][], spots: [] as string[] };
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
+  /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
+  const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0) });
+  type Tally = ReturnType<typeof tally>;
+  let seedIndex = 0;
+  const hit = (t: Tally, who: unknown, x: number, y: number) => {
+    t.samples++;
+    if (t.who.has(who)) return;
+    t.who.add(who);
+    t.at.push([x, y]);
+    t.bySeed[seedIndex]++;
+  };
+  const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>() };
+  const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall];
   if (!only || simIds.some((id) => only.includes(id))) {
     const random = Math.random;
-    Math.random = seeded(1);
     try {
       const camera: THREE.PerspectiveCamera = g.camera;
       const props: number[] = g.fronts?.colliders ?? [];
@@ -790,61 +805,67 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         return false;
       };
       const balls: number[] = paved.balls;
-      let time = 0;
-      for (const [spot, px, py] of SPOTS) {
-        sim.spots.push(spot);
-        g.player.teleport(px, py);
-        g.traffic.reset();
-        g.crowd.reset();
-        // The lights from the start of their cycle, whatever the game did before.
-        signals.time = 0;
-        camera.position.set(px, 30, -py + 30);
-        camera.lookAt(px, 0, -py);
-        camera.updateMatrixWorld();
-        const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
-        for (let step = 0; step < STEPS; step++) {
-          time += DT;
-          signals.update(DT);
-          g.figures.begin(camera.position, time);
-          g.traffic.update(DT, camera, who);
-          g.crowd.update(DT, camera, who);
-          g.figures.end();
-          // Sample every third frame after the first five seconds (the crowd settling in).
-          if (step < 150 || step % 3) continue;
-          for (const p of g.crowd.peds) {
-            sim.peds++;
-            if (p.state !== 0) continue;
-            const main = carriagewayAt(p.x, p.y, 0.3, (e) => e.s !== RoadStandard.Main);
-            if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y)) sim.pedOnMain.push([p.x, p.y]);
-            if (g.shops.roomAt(p.x, p.y)) sim.pedInShop.push([p.x, p.y]);
-            if (pillars.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 0.25)) sim.pedAtPost.push([p.x, p.y]);
-            if (nearProp(p.x, p.y)) sim.pedAtProps.push([p.x, p.y]);
-            if (p.stuck > 3) sim.pedStuck++;
-          }
-          for (const a of g.traffic.agents) {
-            sim.cars++;
-            if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) sim.carInBelt.push([a.x, a.y]);
-            // The sightseeing carts (V11) are meant to be down the pedestrian streets.
-            if (a.type === VehicleType.Car && CARS[a.model]?.lane !== 'walk') {
-              // On a pedestrian or stone street (老巷 carries cars: R15), and on no street cars may use.
-              // A paved street mapped as a car road (宫巷: R24) takes cars.
-              let onPaved = false, onRoad = false;
-              graph.forEachNear(a.x, a.y, 12, (e: GraphEdge, _s: number, d: number) => {
-                const walkOnly = (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor;
-                if (walkOnly && d < e.w / 2) onPaved = true;
-                if (!walkOnly && e.k <= RoadClass.Minor && d < e.w / 2 + 0.5) onRoad = true;
-              });
-              if (onPaved && !onRoad) sim.carOnPaved.push([a.x, a.y]);
+      for (seedIndex = 0; seedIndex < SEEDS.length; seedIndex++) {
+        for (let si = 0; si < SPOTS.length; si++) {
+          const [, px, py] = SPOTS[si];
+          Math.random = seeded(SEEDS[seedIndex] * 1000 + si);
+          // People and cars are told apart per run (a car's id is new each run; the people are new objects).
+          for (const t of tallies) t.who.clear();
+          g.player.teleport(px, py);
+          g.traffic.reset();
+          g.crowd.reset();
+          // The lights from the start of their cycle, whatever the game did before.
+          signals.time = 0;
+          camera.position.set(px, 30, -py + 30);
+          camera.lookAt(px, 0, -py);
+          camera.updateMatrixWorld();
+          const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
+          let time = 0;
+          for (let step = 0; step < STEPS; step++) {
+            time += DT;
+            signals.update(DT);
+            g.figures.begin(camera.position, time);
+            g.traffic.update(DT, camera, who);
+            g.crowd.update(DT, camera, who);
+            g.figures.end();
+            // Sample every third frame after the first five seconds (the crowd settling in).
+            if (step < 150 || step % 3) continue;
+            for (const p of g.crowd.peds) {
+              sim.peds++;
+              if (p.state !== 0) continue;
+              const main = carriagewayAt(p.x, p.y, 0.3, (e) => e.s !== RoadStandard.Main);
+              if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y)) hit(sim.pedOnMain, p, p.x, p.y);
+              if (g.shops.roomAt(p.x, p.y)) hit(sim.pedInShop, p, p.x, p.y);
+              if (pillars.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 0.25)) hit(sim.pedAtPost, p, p.x, p.y);
+              if (nearProp(p.x, p.y)) hit(sim.pedAtProps, p, p.x, p.y);
+              if (p.stuck > 3) hit(sim.pedStuck, p, p.x, p.y);
             }
-            if (a.wait > 0.5 && (a.blocker === -3 || a.blocker === -4)) {
-              sim.carBlocked++;
-              // Where, to 10 m, and by what (-3 a parked vehicle, -4 a fixed obstacle).
-              const k = `${a.blocker === -3 ? '停着的车' : '固定障碍'} ${fmt(Math.round(a.x / 10) * 10, Math.round(a.y / 10) * 10)}`;
-              sim.blockedAt.set(k, (sim.blockedAt.get(k) ?? 0) + 1);
-            }
-            if (a.type === VehicleType.EBike || a.type === VehicleType.Bike) {
-              for (let i = 0; i + 1 < balls.length; i += 2) {
-                if (Math.abs(balls[i] - a.x) < 1 && Math.abs(balls[i + 1] - a.y) < 1 && Math.hypot(balls[i] - a.x, balls[i + 1] - a.y) < BALL_RADIUS + 0.1) { sim.rideOverBall.push([a.x, a.y]); break; }
+            for (const a of g.traffic.agents) {
+              sim.cars++;
+              if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) hit(sim.carInBelt, a.id, a.x, a.y);
+              // The sightseeing carts (V11) are meant to be down the pedestrian streets.
+              if (a.type === VehicleType.Car && CARS[a.model]?.lane !== 'walk') {
+                // On a pedestrian or stone street (老巷 carries cars: R15), and on no street cars may use.
+                // A paved street mapped as a car road (宫巷: R24) takes cars.
+                let onPaved = false, onRoad = false;
+                graph.forEachNear(a.x, a.y, 12, (e: GraphEdge, _s: number, d: number) => {
+                  const walkOnly = (e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor;
+                  if (walkOnly && d < e.w / 2) onPaved = true;
+                  if (!walkOnly && e.k <= RoadClass.Minor && d < e.w / 2 + 0.5) onRoad = true;
+                });
+                if (onPaved && !onRoad) hit(sim.carOnPaved, a.id, a.x, a.y);
+              }
+              if (a.wait > 0.5 && (a.blocker === -3 || a.blocker === -4)) {
+                const first = !sim.carBlocked.who.has(a.id);
+                hit(sim.carBlocked, a.id, a.x, a.y);
+                // Where, to 10 m, and by what (-3 a parked vehicle, -4 a fixed obstacle): cars held there.
+                const k = `${a.blocker === -3 ? '停着的车' : '固定障碍'} ${fmt(Math.round(a.x / 10) * 10, Math.round(a.y / 10) * 10)}`;
+                if (first) sim.blockedAt.set(k, (sim.blockedAt.get(k) ?? 0) + 1);
+              }
+              if (a.type === VehicleType.EBike || a.type === VehicleType.Bike) {
+                for (let i = 0; i + 1 < balls.length; i += 2) {
+                  if (Math.abs(balls[i] - a.x) < 1 && Math.abs(balls[i + 1] - a.y) < 1 && Math.hypot(balls[i] - a.x, balls[i + 1] - a.y) < BALL_RADIUS + 0.1) { hit(sim.rideOverBall, a.id, a.x, a.y); break; }
+                }
               }
             }
           }
@@ -853,26 +874,34 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     } finally {
       Math.random = random;
     }
-    const where = `${sim.spots.join('、')} 各 ${STEPS} 步：行人 ${sim.peds} 人次、车 ${sim.cars} 车次`;
-    const list = (id: string, l: [number, number][]) => check(id, () => ({ value: l.length, detail: [where, ...(l.length ? [places(l)] : [])] }));
+    const where = `${SPOTS.map((s) => s[0]).join('、')} 各 ${STEPS} 步 × 种子 ${SEEDS.join(' / ')}：行人 ${sim.peds} 人次、车 ${sim.cars} 车次`;
+    const spread = (t: Tally, unit: string) => `各种子 ${t.bySeed.join(' / ')}${unit}，采样 ${t.samples} 次`;
+    /** The places, to the metre, most-hit first, with how many people or cars when more than one. */
+    const spots = (t: Tally) => {
+      const n = new Map<string, number>();
+      for (const [x, y] of t.at) n.set(fmt(x, y), (n.get(fmt(x, y)) ?? 0) + 1);
+      const s = [...n].sort((a, b) => b[1] - a[1]);
+      return s.slice(0, 8).map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)).join(' ') + (s.length > 8 ? ` … 共 ${s.length} 处` : '');
+    };
+    const list = (id: string, t: Tally, unit = ' 人') => check(id, () => ({ value: t.at.length, detail: [where, spread(t, unit), ...(t.at.length ? [spots(t)] : [])] }));
     // R8：行人只从斑马线过大马路。
     await list('ped-crossings', sim.pedOnMain);
     // P5：行人不走进店里。
     await list('ped-in-shops', sim.pedInShop);
     // R10 R12 R13：车不开进绿化带。
-    await list('traffic-in-belts', sim.carInBelt);
+    await list('traffic-in-belts', sim.carInBelt, ' 辆');
     // R14 R15：汽车不开上步行街、石板路、老巷。
-    await list('cars-on-paved', sim.carOnPaved);
+    await list('cars-on-paved', sim.carOnPaved, ' 辆');
     // B12：行人不穿牌坊立柱。
     await list('ped-at-posts', sim.pedAtPost);
     // B18：行人不碰门口摆设。
     await list('ped-at-props', sim.pedAtProps);
-    // P8：行人卡住（3 秒以上没走近目标）的人次。
-    await check('ped-stuck', () => ({ value: sim.pedStuck, detail: [where] }));
-    // V7：车被停着的车或固定障碍挡停的车次。
-    await check('traffic-blocked', () => ({ value: sim.carBlocked, detail: [where, [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
+    // P8：行人卡住（3 秒以上没走近目标）。
+    await list('ped-stuck', sim.pedStuck);
+    // V7：车被停着的车或固定障碍挡停（停了半秒以上）。
+    await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
     // V7：骑车的压到石球。
-    await list('ride-over-balls', sim.rideOverBall);
+    await list('ride-over-balls', sim.rideOverBall, ' 辆');
   }
 
   // ---------- 第 5 阶段：碰撞和动量（ISSUES V13 V14 P25 P26） ----------

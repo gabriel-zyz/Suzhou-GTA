@@ -10,7 +10,9 @@
 //
 // Options: --quick skips the build; --only=id,id runs just those checks; --update writes the
 // current numbers into the baseline (do this only after looking at why they changed, and say so
-// in ISSUES); --headed shows the browser; --detail prints every check's places, passing ones too.
+// in ISSUES); --headed shows the browser; --detail prints every check's places, passing ones too;
+// --seeds=5,6,7,8 runs the traffic and crowd simulation from other seeds than 1–4 (telling noise
+// from a real change, T20; don't --update from it).
 
 import { spawnSync } from 'node:child_process';
 import { spawn } from 'node:child_process';
@@ -29,6 +31,7 @@ const update = args.includes('--update');
 const headed = args.includes('--headed');
 const detailAll = args.includes('--detail');
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
+const seeds = args.find((a) => a.startsWith('--seeds='))?.slice(8);
 const BASELINE = 'scripts/check-baseline.json';
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
@@ -66,15 +69,15 @@ const CHECKS = {
   'archway-posts': ['牌坊立柱不挡车行道', 'B12', 4],
   'bikes-parked': ['单车只停在人行道上', 'V6', 4],
   'no-minors': ['没有未成年人', 'P7', 5],
-  'ped-crossings': ['行人只走斑马线过大路（人次）', 'R8 R16 B12 R20', 5],
-  'ped-in-shops': ['行人不进店（人次）', 'B9 R14 P5 B12', 5],
-  'traffic-in-belts': ['车不开进绿化带（车次）', 'R10 R12 R13 R16 R20', 5],
-  'cars-on-paved': ['汽车不开上步行街、石板路（车次）', 'R14 R15 B12', 5],
-  'ped-at-posts': ['行人不穿牌坊立柱（人次）', 'B12', 5],
-  'ped-at-props': ['行人不碰门口摆设（人次）', 'B18', 5],
-  'ped-stuck': ['行人卡住（人次）', 'P8', 5],
-  'traffic-blocked': ['车被障碍挡停（车次）', 'V7', 5],
-  'ride-over-balls': ['骑车的压石球（车次）', 'V7 R19', 5],
+  'ped-crossings': ['行人只走斑马线过大路（人）', 'R8 R16 B12 R20', 5],
+  'ped-in-shops': ['行人不进店（人）', 'B9 R14 P5 B12', 5],
+  'traffic-in-belts': ['车不开进绿化带（辆）', 'R10 R12 R13 R16 R20', 5],
+  'cars-on-paved': ['汽车不开上步行街、石板路（辆）', 'R14 R15 B12', 5],
+  'ped-at-posts': ['行人不穿牌坊立柱（人）', 'B12', 5],
+  'ped-at-props': ['行人不碰门口摆设（人）', 'B18', 5],
+  'ped-stuck': ['行人卡住（人）', 'P8', 5],
+  'traffic-blocked': ['车被障碍挡停（辆）', 'V7', 5],
+  'ride-over-balls': ['骑车的压石球（辆）', 'V7 R19', 5],
   'crash-trunks': ['撞大树不穿过去（次）', 'V14', 5],
   'crash-lamps': ['撞路灯撞得断、车不停死（次）', 'V14', 5],
   'ragdolls-up': ['被撞倒的人爬得起来、不落水卡墙（人）', 'P25', 5],
@@ -101,6 +104,9 @@ const CHECKS = {
   'frame-ms': ['帧率（出生点单帧 ms）', 'F4 F7', 8, 'info'],
   'heap-mb': ['内存（JS 堆 MB，跑完检查后）', 'F5 F6', 8, 'info'],
 };
+
+/** The traffic and crowd simulation (checks.ts SPOTS × SEEDS): people and cars, summed over seeds 1–4. */
+const SIM = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
 
 /** Checks a person still has to look at (screenshots, feel). */
 const MANUAL = [
@@ -292,7 +298,7 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     }
 
     const want = only ? only.filter((id) => pageIds.includes(id) && !['load-errors', 'phone-notice', 'heap-mb'].includes(id)) : [];
-    const page = await openPage(`${base}?force&check${want.length ? `=${want.join(',')}` : ''}`);
+    const page = await openPage(`${base}?force&check${want.length ? `=${want.join(',')}` : ''}${seeds ? `&seeds=${seeds}` : ''}`);
     const t0 = Date.now();
     let out = null;
     process.stdout.write('游戏载入、跑检查');
@@ -364,5 +370,6 @@ if (update) {
   console.log(`基线已更新：${BASELINE}`);
 } else if (failed) {
   console.log(`${failed} 项变差或出错。变差的要么修好，要么查明原因后用 --update 改基线，并在 ISSUES 里写明。`);
+  if (rows.some((r) => r.status === '变差' && SIM.includes(r.id))) console.log('车流人流几项：先用 --seeds=5,6,7,8、--seeds=9,10,11,12 再跑，几组都高才是真变差（T20）。');
   process.exit(1);
 } else console.log('全部不比基线差。');
