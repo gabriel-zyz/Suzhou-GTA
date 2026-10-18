@@ -14,7 +14,7 @@ import { buildWarp } from './lib/warp.mjs';
 import { SIGN, STYLE, TREE, TREE_STRIDE, VEHICLE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
-import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, wayOf } from './lib/streetProfiles.mjs';
+import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
@@ -4381,6 +4381,9 @@ const civicSites = [];
           lawn(rectRing(F, box[0] - 2, box[1] + 2, box[2] - 2, box[3] + 2), 0);
         }
       }
+      // 东吴大学's old gate (老校门, Commons): a granite gateway of three openings on the axis at the lawn's south end,
+      // where the old drive came in from 十梓街 (ISSUES B78).
+      { const [gx, gy] = F.at(mid, lawnTop - 2.5); archways.push(r1(gx), r1(gy), Math.round(F.ang * 1000) / 1000, 9, 0); }
       stats.push(`东吴大学 ${cleared + n} 栋清掉`);
     }
   }
@@ -4696,6 +4699,260 @@ const civicSites = [];
     const hall = civicBox(F, box(187, 199, v0, Math.min(v1, v0 + 12)), 8, CIVIC_LOOK.WHITE, '凤凰厅', ROOF.HIP_GABLE, {}, false, 3);
     if (hall) civicKeepOut.push(rectRing(F, ...box(186, 200, v0 - 1, Math.min(v1, v0 + 12) + 1)));
     stats.push(`仁恒仓街老房子: 故居花园${villa ? '' : '放不下'}、凤凰厅${hall ? '' : '放不下'}`);
+  }
+  // ----- 补做的地标（二）(ISSUES B78; the user, 10-18: all the rest of B59's list) -----
+  // Churches, 城隍庙, 全晋会馆 and 评弹博物馆, 巡抚衙门, 苏州中学, the museums on 人民路 and 西北街. Where OSM has the real
+  // buildings' outlines (the churches, 全晋会馆's halls, 苏州中学) they are carried over through the warp, each cleared
+  // round, shrunk about its middle while it reaches onto a street; where it has only a point or a site, the place is
+  // laid out from the street it fronts, as 百度全景 shows it (2014-22).
+  {
+    /** wallAlong, without the pieces that would stand on a street or its pavement (a site's edge can run across one). */
+    const wallSafe = (...args) => {
+      const before = frontage.walls.length;
+      wallAlong(...args);
+      const w = frontage.walls;
+      for (let i = w.length - 5; i >= before; i -= 5) if (intrusion([w[i], w[i + 1], w[i + 2], w[i + 3]]).d > STREET_TOL) w.splice(i, 5);
+    };
+    const L2 = { CHURCH_GREY: 10, CHURCH_PINK: 11, CHURCH_RED: 12, TOWER: 13, SILK: 14, RED_BRICK: 15 };
+    const coreB = (name) => core.buildings.find((b) => core.names[b.n] === name);
+    const scaleRing = (ring, k) => { const [cx, cy] = ringCentre(ring); return ring.map((v, i) => r1(i % 2 ? cy + (v - cy) * k : cx + (v - cx) * k)); };
+    const rectOfBox = (o, grow = 0) => { const c = Math.cos(o.ang), s = Math.sin(o.ang), hl = o.hl + grow, hw = o.hw + grow; return [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].flatMap(([u, v]) => [o.cx + u * c - v * s, o.cy + u * s + v * c]).map(r1); };
+    const touchesCivic = (ring, group) => { const R = unflat(ring); return outBuildings.some((q) => q.civic && !q.gone && (!group || q.grp !== group) && (unflat(q.p).some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, unflat(q.p))))); };
+    /**
+     * A compound's real buildings ([name, extra, roof, h] each) carried over together at one scale about their middle,
+     * keeping their real layout (the warp crushes small ones unevenly): the largest of SCALES at which, moved off the
+     * streets as a whole by up to 6 m, none reaches onto a street or another landmark. Cleared round.
+     */
+    const SCALES = [0.62, 0.56, 0.5, 0.45, 0.4, 0.35];
+    const fromCoreGroup = (list, grp) => {
+      const items = list.map(([name, extra, roof, h]) => ({ name, extra, roof, h, b: coreB(name) })).filter((it) => it.b);
+      if (!items.length) return 0;
+      const cs = items.map((it) => ringCentre(it.b.p));
+      const cx = cs.reduce((a, c) => a + c[0], 0) / cs.length, cy = cs.reduce((a, c) => a + c[1], 0) / cs.length;
+      const [mx, my] = warp(cx, cy);
+      const boxes0 = items.map((it) => orientedBox(unflat(it.b.p)));
+      // Offsets tried nearest first: a grid out to 12 m.
+      const offsets = [];
+      for (let ix = -8; ix <= 8; ix++) for (let iy = -8; iy <= 8; iy++) offsets.push([ix * 1.5, iy * 1.5]);
+      offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+      for (const k of SCALES) {
+        let ok = false, rings = [];
+        for (const [dx, dy] of offsets) {
+          const os = boxes0.map((o) => ({ ...o, cx: mx + dx + (o.cx - cx) * k, cy: my + dy + (o.cy - cy) * k, hl: o.hl * k, hw: o.hw * k }));
+          rings = os.map((o) => ({ o, ring: rectOfBox(o) }));
+          if (rings.some(({ ring }) => intrusion(ring).d > STREET_TOL) || rings.some(({ ring }) => touchesCivic(ring, grp))) continue;
+          ok = true;
+          break;
+        }
+        if (!ok) continue;
+        rings.forEach(({ o, ring }, i) => {
+          clearSite(rectOfBox(o, 0.8));
+          const it = items[i];
+          const rec = { p: ring, h: it.h ?? it.b.h, ns: 1, civic: true, n: nameIndex(it.name), grp, ...it.extra };
+          if (it.roof !== undefined) rec.g = [r1(o.cx), r1(o.cy), Math.round(o.ang * 1000) / 1000, r2(o.hl), r2(o.hw), it.roof];
+          outBuildings.push(rec);
+        });
+        return { n: items.length, k, recs: outBuildings.slice(-items.length), boxes: rings.map((r) => r.o) };
+      }
+      stats.push(`${grp} 放不下`);
+      return 0;
+    };
+    const NEAR_OFFSETS = [];
+    for (let ix = -6; ix <= 6; ix++) for (let iy = -6; iy <= 6; iy++) NEAR_OFFSETS.push([ix * 1.5, iy * 1.5]);
+    NEAR_OFFSETS.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+    /** A box (u0..u1 × w0..w1 in F) put down at the nearest offset, then smaller, where it keeps off streets and landmarks. */
+    const fitBlock = (F, [u0, u1, w0, w1], h, extra, roof) => {
+      const [bcx, bcy] = F.at((u0 + u1) / 2, (w0 + w1) / 2);
+      for (const k of [1, 0.85, 0.7, 0.55]) {
+        for (const [dx, dy] of NEAR_OFFSETS) {
+          const o = { cx: bcx + dx, cy: bcy + dy, ang: F.ang, hl: ((u1 - u0) / 2) * k, hw: ((w1 - w0) / 2) * k };
+          const ring = rectOfBox(o);
+          if (intrusion(ring).d > STREET_TOL || touchesCivic(ring)) continue;
+          const rec = { p: ring, h, ns: 1, civic: true, ...extra };
+          if (roof !== undefined) rec.g = o.hl >= o.hw ? [r1(o.cx), r1(o.cy), Math.round(o.ang * 1000) / 1000, r2(o.hl), r2(o.hw), roof] : [r1(o.cx), r1(o.cy), Math.round((o.ang + Math.PI / 2) * 1000) / 1000, r2(o.hw), r2(o.hl), roof];
+          outBuildings.push(rec);
+          return rec;
+        }
+      }
+      return null;
+    };
+    /** A frame on the street nearest a real point: u along the street, w away from it toward the place; w0 its reach. */
+    const streetFrame = (street, realX, realY) => {
+      const [mx, my] = warp(realX, realY);
+      const R = nearestOn(street, mx, my);
+      if (!R) return null;
+      const F = frame(R.x, R.y, R.ux, R.uy, mx, my);
+      F.w0 = R.reach + 0.4;
+      return F;
+    };
+    /** The edge of a ring nearest a point (index), for a church's front. */
+    const edgeNear = (ring, x, y) => { let best = 0, bd = Infinity; const n = ring.length / 2; for (let i = 0; i < n; i++) { const j = (i + 1) % n, d = Math.hypot((ring[2 * i] + ring[2 * j]) / 2 - x, (ring[2 * i + 1] + ring[2 * j + 1]) / 2 - y); if (d < bd) { bd = d; best = i; } } return best; };
+    const lookToward = (street, b) => { const [cx, cy] = ringCentre(b.p); const R = nearestOn(street, cx, cy); return R ? edgeNear(b.p, R.x, R.y) : 0; };
+    /** A bell tower at the corner of a church nearest its street: `side` m square, `h` high, walls `wall` (0 grey, 1 pink, 2 red). */
+    const towerAt = (church, street, side, h, wall) => {
+      const { o } = church, c = Math.cos(o.ang), s = Math.sin(o.ang);
+      const R = nearestOn(street, o.cx, o.cy);
+      let best = null;
+      for (const [su, sv] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const u = su * (o.hl - side / 2), v = sv * (o.hw - side / 2), x = o.cx + u * c - v * s, y = o.cy + u * s + v * c;
+        const d = R ? Math.hypot(x - R.x, y - R.y) : 0;
+        if (!best || d < best.d) best = { x, y, d };
+      }
+      const t = { cx: best.x, cy: best.y, ang: o.ang, hl: side / 2, hw: side / 2 };
+      outBuildings.push({ p: rectOfBox(t), h, ns: 1, civic: true, s: STYLE.CIVIC, lm: L2.TOWER, lmf: wall });
+    };
+    const done = [];
+
+    // Churches (OSM outlines; 百度全景): 乐群社会堂 on 宫巷 (2019-04) pink-buff render, pointed windows, a square bell
+    // tower on the corner with a red cross; 圣约翰堂 on 十梓街 (2019-04) grey brick with red-brick trim, a corner tower;
+    // 使徒堂 on 养育巷 (2022-09) grey brick behind the camphors; 救世堂 off 养育巷 (2017-05) red brick, a gabled front;
+    // 天主堂 off 大新巷 (2014-05) behind its iron gate, grey brick, a front tower.
+    for (const [name, look, street, tower] of [
+      ['宫巷基督教堂', L2.CHURCH_PINK, '宫巷', [4.4, 17, 1]], ['苏州圣约翰堂', L2.CHURCH_GREY, '十梓街', [4.6, 18, 0]],
+      ['使徒堂', L2.CHURCH_GREY, '养育巷', null], ['救世堂', L2.CHURCH_RED, '养育巷', null], ['天主堂', L2.CHURCH_GREY, '大新巷', [4.2, 16, 0]],
+    ]) {
+      const g = fromCoreGroup([[name, { s: STYLE.CIVIC, lm: look }, ROOF.GABLE, 9]], name);
+      if (!g) continue;
+      const ch = { rec: g.recs[0], o: g.boxes[0] };
+      ch.rec.lmf = lookToward(street, ch.rec);
+      if (tower && Math.min(ch.o.hl, ch.o.hw) > tower[0]) towerAt(ch, street, ...tower);
+      done.push(name);
+    }
+
+    // 全晋会馆 (中国昆曲博物馆, 中张家巷 14 号; OSM halls, Commons): the gate (头门) on the lane with its two drum towers, the
+    // inner gate (仪门), the stage (戏台) facing the great hall (灵鹫寺大殿) across the court, galleries down both sides,
+    // 楠木厅 and 桂花厅 to the west, the museum's office behind.
+    {
+      const g = fromCoreGroup([
+        ['头门', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 7], ['西鼓吹楼', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 6.5], ['东鼓吹楼', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 6.5],
+        ['仪门', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 6.5], ['全晋会馆戏台', { s: STYLE.PAVILION }, ROOF.DOUBLE_HIP_GABLE, 7.5], ['原灵鹫寺大殿', { s: STYLE.TEMPLE }, ROOF.DOUBLE_HIP_GABLE, 10],
+        ['西庑廊', { s: STYLE.GARDEN }, ROOF.GABLE, 4], ['东庑廊', { s: STYLE.GARDEN }, ROOF.GABLE, 4], ['楠木厅', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 7],
+        ['桂花厅', { s: STYLE.GARDEN }, ROOF.HIP_GABLE, 6.5], ['苏州戏曲博物馆办公楼', { s: STYLE.GARDEN }, ROOF.GABLE, 7],
+      ], 'qj');
+      if (g) done.push(`全晋会馆 ${g.n} 座（缩到 ${g.k}）`);
+    }
+
+    // 苏州中学 (人民路 699 号, 书院巷 2016-02; OSM): the two 红楼 (1930s, red brick under hipped roofs), the two white
+    // 紫阳楼 behind them, the gate 智德之门.
+    {
+      const g = fromCoreGroup([['西红楼', { s: STYLE.CIVIC, lm: L2.RED_BRICK }, ROOF.HIP, 8], ['东红楼', { s: STYLE.CIVIC, lm: L2.RED_BRICK }, ROOF.HIP, 8], ['西紫阳楼', { s: STYLE.CIVIC, lm: CIVIC_LOOK.WHITE }, ROOF.HIP, 14], ['东紫阳楼', { s: STYLE.CIVIC, lm: CIVIC_LOOK.WHITE }, ROOF.HIP, 14], ['智德之门', { s: STYLE.CIVIC, lm: CIVIC_LOOK.WHITE }, ROOF.HIP_GABLE, 6]], 'szzx');
+      if (g) done.push(`苏州中学 ${g.n} 座（缩到 ${g.k}）`);
+    }
+
+    // Laid out from the street. `bx(F, u0, u1, d0, d1)`: a box u0..u1 along the street, d0..d1 back from its reach.
+    const bx = (F, u0, u1, d0, d1) => [u0, u1, F.w0 + d0, F.w0 + d1];
+    const site = (F, u0, u1, d0, d1) => clearSite(rectRing(F, u0, u1, F.w0 - 0.2, F.w0 + d1));
+
+    // 城隍庙 (景德路 94 号; 百度全景 2017-05 at the gate, Commons): yellow walls along 景德路, the gate hall on the street,
+    // the 工字殿 behind a court with two ginkgos, side halls, the rear hall (寝宫). The real temple runs some 120 m back;
+    // here about half.
+    {
+      const F = streetFrame('景德路', -505, 200);
+      if (F) {
+        site(F, -15, 15, 0, 58);
+        wallSafe(F, -15, 15, F.w0 + 0.2, WALL_COLOR.yellow, [[-6.5, 6.5]]);
+        const gate = placeBox(F, bx(F, -6, 6, 0.3, 7.5), 7, { s: STYLE.TEMPLE, n: nameIndex('城隍庙') }, ROOF.HIP_GABLE, false, 3);
+        const hall = placeBox(F, bx(F, -9, 9, 20, 32), 10.5, { s: STYLE.TEMPLE, n: nameIndex('工字殿') }, ROOF.DOUBLE_HIP_GABLE, false, 3);
+        for (const sg of [-1, 1]) placeBox(F, bx(F, sg > 0 ? 10.5 : -14, sg > 0 ? 14 : -10.5, 11, 36), 5, { s: STYLE.TEMPLE }, ROOF.GABLE, true, 2);
+        placeBox(F, bx(F, -8, 8, 42, 52), 8.5, { s: STYLE.TEMPLE, n: nameIndex('寝宫') }, ROOF.HIP_GABLE, true, 3);
+        for (const u of [-5, 5]) tree(F, u, F.w0 + 14, 1.2, TREE.GINKGO);
+        civicKeepOut.push(rectRing(F, -9, 9, F.w0 + 8, F.w0 + 19.5));
+        done.push(`城隍庙${gate && hall ? '' : '（部分）'}`);
+      }
+    }
+
+    // 江苏巡抚衙门旧址 (书院巷 north side; 百度全景 2022-09): a dark timber gate hall under a grey roof on the lane, its
+    // lattice front behind columns, white walls either side; the great hall (大堂) behind a court.
+    {
+      const F = streetFrame('书院巷', -263, -1290);
+      if (F) {
+        site(F, -12, 12, 0, 30);
+        wallSafe(F, -12, 12, F.w0 + 0.2, WALL_COLOR.white, [[-7.5, 7.5]]);
+        const gate = placeBox(F, bx(F, -7, 7, 0.3, 7), 6.5, { s: STYLE.GARDEN, n: nameIndex('江苏巡抚衙门旧址') }, ROOF.HIP_GABLE, false, 3);
+        placeBox(F, bx(F, -10, 10, 15, 26), 8, { s: STYLE.GARDEN, n: nameIndex('大堂') }, ROOF.HIP_GABLE, true, 3);
+        civicKeepOut.push(rectRing(F, -8, 8, F.w0 + 7.5, F.w0 + 14.5));
+        done.push(`巡抚衙门${gate ? '' : '（门放不下）'}`);
+      }
+    }
+
+    // 评弹博物馆 (中张家巷, next door to 全晋会馆): a small 苏式 house, a gate on the lane, a hall behind.
+    {
+      const F = streetFrame('中张家巷', 960, 372);
+      if (F) {
+        site(F, -8, 8, 0, 20);
+        wallSafe(F, -8, 8, F.w0 + 0.2, WALL_COLOR.white, [[-3, 3]]);
+        placeBox(F, bx(F, -3.5, 3.5, 0.3, 5), 5.5, { s: STYLE.GARDEN, n: nameIndex('评弹博物馆') }, ROOF.HIP_GABLE, true, 2);
+        placeBox(F, bx(F, -7, 7, 9, 18), 7, { s: STYLE.GARDEN }, ROOF.HIP_GABLE, true, 2);
+        done.push('评弹博物馆');
+      }
+    }
+
+    // 苏州市工人文化宫 (人民路 east side north of 南门, reopened 2025; 百度全景 2022-09): white 苏式 blocks of two and three
+    // storeys under grey hipped roofs, glass entrances, set back behind a paved forecourt.
+    {
+      const F = streetFrame('人民路', 25, -1815);
+      if (F) {
+        site(F, -22, 22, 0, 30);
+        const main = fitBlock(F, bx(F, -12, 10, 9, 23), 13, { s: STYLE.CIVIC, lm: CIVIC_LOOK.WHITE, n: nameIndex('苏州市工人文化宫') }, ROOF.HIP_GABLE);
+        fitBlock(F, bx(F, 12, 21, 5, 19), 9, { s: STYLE.CIVIC, lm: CIVIC_LOOK.WHITE }, ROOF.HIP);
+        const court = rectRing(F, -12, 10, F.w0 + 0.2, F.w0 + 8.5);
+        plazas.push({ p: court, pv: 1 });
+        civicKeepOut.push(court);
+        if (main && !pois.some((q) => nameOf(q.n) === '苏州市工人文化宫')) { const [px, py] = ringCentre(main.p); pois.push({ n: nameIndex('苏州市工人文化宫'), x: r1(px), y: r1(py), k: 'attraction' }); }
+        done.push(`工人文化宫${main ? '' : '（放不下）'}`);
+      }
+    }
+
+    // The museums from their OSM sites. 苏州公共文化中心 (美术馆, 校场桥路 2019-04): long white walls and white blocks of
+    // two and three storeys under dark grey roofs, narrow dark window bands. 苏州丝绸博物馆 (人民路 2022-09): pale banded
+    // stone, angular, two storeys and three. 苏州工艺美术博物馆 (西北街): an old house of white walls and grey roofs.
+    const osmSite = (name) => {
+      const e = raw.elements.find((q) => q.type === 'way' && q.tags?.name === name && q.geometry);
+      return e ? warpFlat(e.geometry.flatMap((q) => [(q.lon - lon0) * M_LON, (q.lat - lat0) * M_LAT]), true, 3) : null;
+    };
+    for (const [name, street, blocks] of [
+      ['苏州公共文化中心', '校场桥路', [[0.08, 0.92, 0.08, 0.3, 11, CIVIC_LOOK.WHITE, ROOF.GABLE], [0.08, 0.45, 0.42, 0.9, 14, CIVIC_LOOK.WHITE, ROOF.GABLE], [0.55, 0.92, 0.42, 0.9, 9, CIVIC_LOOK.WHITE, ROOF.HIP_GABLE]]],
+      ['苏州丝绸博物馆', '人民路', [[0.1, 0.55, 0.12, 0.85, 12, L2.SILK], [0.6, 0.9, 0.2, 0.75, 8, L2.SILK]]],
+      ['苏州工艺美术博物馆', '西北街', [[0.15, 0.85, 0.1, 0.3, 6, CIVIC_LOOK.WHITE, ROOF.HIP_GABLE], [0.1, 0.9, 0.45, 0.68, 7.5, CIVIC_LOOK.WHITE, ROOF.HIP_GABLE], [0.15, 0.85, 0.78, 0.95, 7, CIVIC_LOOK.WHITE, ROOF.HIP_GABLE]]],
+    ]) {
+      const ring = osmSite(name);
+      if (!ring) { stats.push(`${name} 没有地块`); continue; }
+      const [cx, cy] = ringCentre(ring);
+      const R = nearestOn(street, cx, cy);
+      if (!R) continue;
+      const F = frame(R.x, R.y, R.ux, R.uy, cx, cy);
+      let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+      for (let i = 0; i < ring.length; i += 2) { const [u, w] = F.uw(ring[i], ring[i + 1]); u0 = Math.min(u0, u); u1 = Math.max(u1, u); w0 = Math.min(w0, w); w1 = Math.max(w1, w); }
+      w0 = Math.max(w0, R.reach + 0.4);
+      if (w1 - w0 < 8 || u1 - u0 < 10) { stats.push(`${name} 地块太小`); continue; }
+      clearSite(rectRing(F, u0, u1, w0 - 0.2, w1));
+      let n = 0;
+      blocks.forEach(([a, b, c, d, h, look, roof], i) => {
+        // Each block as an oriented box, moved off and shrunk away from the lanes through the site.
+        const pu0 = u0 + (u1 - u0) * a, pu1 = u0 + (u1 - u0) * b, pw0 = w0 + (w1 - w0) * c, pw1 = w0 + (w1 - w0) * d;
+        const [bcx, bcy] = F.at((pu0 + pu1) / 2, (pw0 + pw1) / 2);
+        const o0 = { cx: bcx, cy: bcy, ang: F.ang, hl: (pu1 - pu0) / 2, hw: (pw1 - pw0) / 2 };
+        for (const k of [1, 0.85, 0.7, 0.55, 0.45]) {
+          const o = { ...o0, hl: o0.hl * k, hw: o0.hw * k };
+          let ring = rectOfBox(o);
+          // Nearest offset (out to 9 m) where it keeps off the lanes through the site and the other blocks.
+          for (const [dx, dy] of NEAR_OFFSETS) {
+            const q = { ...o, cx: o0.cx + dx, cy: o0.cy + dy }, rq = rectOfBox(q);
+            if (intrusion(rq).d <= STREET_TOL && !touchesCivic(rq)) { o.cx = q.cx; o.cy = q.cy; ring = rq; break; }
+          }
+          if (intrusion(ring).d > STREET_TOL || touchesCivic(ring)) { if (process.env.DBG === name) log(`[dbg] ${name} ${i} k${k} 压路 ${intrusion(ring).d.toFixed(1)} 碰 ${touchesCivic(ring)} at ${o.cx.toFixed(0)},${o.cy.toFixed(0)} ${o.hl.toFixed(0)}x${o.hw.toFixed(0)}`); continue; }
+          const rec = { p: ring, h, ns: 1, civic: true, s: STYLE.CIVIC, lm: look, ...(i === 0 ? { n: nameIndex(name) } : {}) };
+          if (roof !== undefined) rec.g = [r1(o.cx), r1(o.cy), Math.round(o.ang * 1000) / 1000, r2(Math.max(o.hl, o.hw)), r2(Math.min(o.hl, o.hw)), roof];
+          if (o.hw > o.hl && rec.g) rec.g[2] = Math.round((o.ang + Math.PI / 2) * 1000) / 1000;
+          outBuildings.push(rec);
+          n++;
+          break;
+        }
+      });
+      wallSafe(F, u0 + 1, u1 - 1, w0 + 0.2, WALL_COLOR.white, [[(u0 + u1) / 2 - 4, (u0 + u1) / 2 + 4]]);
+      done.push(`${name} ${n}/${blocks.length}`);
+    }
+    stats.push(`B78：${done.join('、')}`);
   }
   // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
   for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {

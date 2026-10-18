@@ -83,15 +83,6 @@ export interface BuildingData extends PolygonData {
   lmf?: number;
 }
 
-/**
- * How a Civic building is drawn (buildings.ts addCivic, ISSUES B60): Stone, light stone panels under a flat roof
- * with a thin projecting slab and a set-back top storey (苏州图书馆); White, whitewash and grey window frames under a
- * grey tiled roof `g` (the library's wings, 吴宫's blocks, 十中); Colonial, grey brick with red-brick arches under a
- * hipped roof (东吴大学); Clock, its clock tower; Stand, a grandstand, seats stepping down to the field from `lmf`;
- * Ashlar, rough granite blocks with deep barred windows (吴宫泛太平洋's podium, the park's gate piers);
- * Toilet, a new 苏式 public toilet, ToiletOld an older whitewashed one on a lane (ISSUES B64): their door on edge `lmf`;
- * Substation, a grey brick transformer room in an estate (配电房, B67), its door on `lmf`.
- */
 /** What a duty site is (ISSUES B76): a hospital, a police station, a fire station. */
 export const DutyKind = { Hospital: 0, Police: 1, Fire: 2 } as const;
 export type DutyKind = (typeof DutyKind)[keyof typeof DutyKind];
@@ -107,7 +98,20 @@ export const DUTY_CAR_MODELS = ['ambulance', 'police', 'fire'] as const;
  */
 export interface DutySite { k: DutyKind; n: number; f: [number, number, number, number]; h: number; d: number; l?: 1 | 2; w?: 1 }
 
-export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6, Toilet: 7, ToiletOld: 8, Substation: 9 } as const;
+/**
+ * How a Civic building is drawn (buildings.ts addCivic, ISSUES B60): Stone, light stone panels under a flat roof
+ * with a thin projecting slab and a set-back top storey (苏州图书馆); White, whitewash and grey window frames under a
+ * grey tiled roof `g` (the library's wings, 吴宫's blocks, 十中); Colonial, grey brick with red-brick arches under a
+ * hipped roof (东吴大学); Clock, its clock tower; Stand, a grandstand, seats stepping down to the field from `lmf`;
+ * Ashlar, rough granite blocks with deep barred windows (吴宫泛太平洋's podium, the park's gate piers);
+ * Toilet, a new 苏式 public toilet, ToiletOld an older whitewashed one on a lane (ISSUES B64): their door on edge `lmf`;
+ * Substation, a grey brick transformer room in an estate (配电房, B67), its door on `lmf`.
+ * ChurchGrey, ChurchPink, ChurchRed: a church's hall (ISSUES B78) under a steep gable roof `g`, a cross on its front gable
+ * (the end of the ridge nearest edge `lmf`); Tower, its bell tower, square, a pyramid spire and a cross, its walls as
+ * the church's (`lmf`: 0 grey brick, 1 pink render, 2 red brick); Silk, 苏州丝绸博物馆's banded grey stone under a flat
+ * roof; RedBrick, a red-brick hall under a hipped roof (苏州中学's 红楼).
+ */
+export const CivicLook = { Stone: 1, White: 2, Colonial: 3, Clock: 4, Stand: 5, Ashlar: 6, Toilet: 7, ToiletOld: 8, Substation: 9, ChurchGrey: 10, ChurchPink: 11, ChurchRed: 12, Tower: 13, Silk: 14, RedBrick: 15 } as const;
 export type CivicLook = (typeof CivicLook)[keyof typeof CivicLook];
 
 /**

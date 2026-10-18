@@ -1285,7 +1285,17 @@ const CIVIC = {
 const CIVIC_KIND: Record<number, number> = {
   [CivicLook.Stone]: Facade.CivicStone, [CivicLook.White]: Facade.CivicWhite, [CivicLook.Colonial]: Facade.Colonial,
   [CivicLook.Clock]: Facade.Colonial, [CivicLook.Stand]: Facade.Stand, [CivicLook.Ashlar]: Facade.Ashlar,
+  [CivicLook.ChurchGrey]: Facade.ChurchGrey, [CivicLook.ChurchPink]: Facade.ChurchPink, [CivicLook.ChurchRed]: Facade.ChurchRed,
+  [CivicLook.Silk]: Facade.SilkStone, [CivicLook.RedBrick]: Facade.ChurchRed,
 };
+const CHURCH_WALLS = [Facade.ChurchGrey, Facade.ChurchPink, Facade.ChurchRed];
+const CHURCH = { roof: new THREE.Color('#4a4c50'), spire: new THREE.Color('#3f4246'), cross: new THREE.Color('#e9e6de'), crossRed: new THREE.Color('#c62a2a') };
+
+/** A cross standing at (x, y, z), its arms across `ang` (map angle), `h` tall. */
+function addCross(builder: MeshBuilder, x: number, y: number, z: number, ang: number, h: number, color: THREE.Color): void {
+  addRoofBox(builder, x, y, ang, 0.08, 0.08, z, z + h, color);
+  addRoofBox(builder, x, y, ang, h * 0.32, 0.08, z + h * 0.58, z + h * 0.72, color);
+}
 
 /** A flat slab (box) over an oriented rectangle, its underside drawn too. */
 function addSlab(builder: MeshBuilder, x: number, y: number, ang: number, hl: number, hw: number, y0: number, y1: number, color: THREE.Color, under: THREE.Color): void {
@@ -1322,6 +1332,44 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
   }
   if (look === CivicLook.Stand) {
     addStand(builder, detail, b, seed);
+    return;
+  }
+  if (look === CivicLook.Tower) {
+    // A bell tower: its walls as the church's, a cornice, a steep pyramid spire, a cross on the point (ISSUES B78).
+    const wall = CHURCH_WALLS[b.lmf ?? 0] ?? Facade.ChurchGrey;
+    addRing(builder, b.p, 0, b.h, TINT.neutral, () => wall, seed);
+    addSlab(detail, o.cx, o.cy, o.ang, o.hl + 0.3, o.hw + 0.3, b.h, b.h + 0.4, CIVIC.slab, CIVIC.slabUnder);
+    const c = Math.cos(o.ang), s = Math.sin(o.ang), top = b.h + 0.4, apex = top + Math.max(o.hl, o.hw) * 2.2;
+    const at = (u: number, v: number, z: number) => v3(o.cx + u * c - v * s, o.cy + u * s + v * c, z);
+    const tip = at(0, 0, apex);
+    const corners: [number, number][] = [[-o.hl, -o.hw], [o.hl, -o.hw], [o.hl, o.hw], [-o.hl, o.hw]];
+    for (let k = 0; k < 4; k++) {
+      const [u0, v0] = corners[k], [u1, v1] = corners[(k + 1) % 4];
+      const mu = (u0 + u1) / 2, mv = (v0 + v1) / 2;
+      builder.tri(at(u0, v0, top), at(u1, v1, top), tip, CHURCH.spire, v3(mu * c - mv * s, mu * s + mv * c, Math.max(o.hl, o.hw) * 0.5).normalize());
+    }
+    addCross(detail, o.cx, o.cy, apex - 0.1, o.ang, 2.2, b.lmf === 1 ? CHURCH.crossRed : CHURCH.cross);
+    return;
+  }
+  if (look === CivicLook.ChurchGrey || look === CivicLook.ChurchPink || look === CivicLook.ChurchRed) {
+    addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
+    if (b.g) {
+      addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, CHURCH.roof, seed, { pitch: 0.95, plainRidge: true }, detail);
+      // The cross on the front gable: the end of the ridge nearest the front edge's middle.
+      const [gx, gy, ga, ghl, ghw] = b.g;
+      const e = (b.lmf ?? 0) * 2, n = b.p.length;
+      const fx = (b.p[e % n] + b.p[(e + 2) % n]) / 2, fy = (b.p[(e + 1) % n] + b.p[(e + 3) % n]) / 2;
+      const sg = (fx - gx) * Math.cos(ga) + (fy - gy) * Math.sin(ga) >= 0 ? 1 : -1;
+      addCross(detail, gx + Math.cos(ga) * ghl * sg, gy + Math.sin(ga) * ghl * sg, b.h + ghw * 0.95, ga + Math.PI / 2, 2.0, look === CivicLook.ChurchPink ? CHURCH.crossRed : CHURCH.cross);
+    } else {
+      addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
+      addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);
+    }
+    return;
+  }
+  if (look === CivicLook.Silk) {
+    addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
+    addSlab(builder, o.cx, o.cy, o.ang, o.hl + 0.4, o.hw + 0.4, b.h - 0.05, b.h + 0.3, CIVIC.slab, CIVIC.slabUnder);
     return;
   }
   addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
@@ -1385,9 +1433,9 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
     detail.quad(v3(px + c * fl, py + s * fl, b.h + 5.8), v3(px, py, b.h + 5.9), v3(px, py, b.h + 4.4), v3(px + c * fl, py + s * fl, b.h + 4.5), CIVIC.flag, v3(s, -c));
     return;
   }
-  // White and Colonial: a tiled roof over `g`, or a flat roof behind a tiled coping.
+  // White, Colonial and RedBrick: a tiled roof over `g`, or a flat roof behind a tiled coping.
   if (b.g) {
-    const style: RoofStyle = look === CivicLook.Colonial ? { pitch: 0.42, plainRidge: true } : { pitch: 0.5 };
+    const style: RoofStyle = look === CivicLook.Colonial || look === CivicLook.RedBrick ? { pitch: 0.42, plainRidge: true } : { pitch: 0.5 };
     addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, pick(TINT.roof, seed), seed, style, detail);
     return;
   }

@@ -51,9 +51,13 @@ export const Facade = {
   ToiletOld: 38, // an older one on a lane: peeling whitewash, a cement plinth, two doorways under 女 and 男, a barred window
   ToiletSide: 39, // the new one's ends and back: the same wall and plinth, a small high window
   Substation: 40, // a transformer room's front (配电房, 平家巷): grey brick, a rusty steel double door, louvres, the 高压危险 sign
+  ChurchGrey: 41, // the old churches of grey brick (圣约翰堂, 使徒堂, 天主堂): tall round-headed windows of coloured glass ringed in red brick, buttresses
+  ChurchPink: 42, // 乐群社会堂 on 宫巷: pink-buff render, pointed lancet windows in white surrounds
+  ChurchRed: 43, // red brick (救世堂, 苏州中学's 红楼): round-headed windows with white keystones and sills
+  SilkStone: 44, // 苏州丝绸博物馆: pale grey stone in horizontal bands of light and dark, narrow vertical slits of glass
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 41;
+export const FACADE_KINDS = 45;
 
 const TILE = 256;
 const COLS = 4;
@@ -110,10 +114,14 @@ const Row = {
   ToiletOld: 48,
   ToiletSide: 49,
   Substation: 50,
+  ChurchGrey: 51,
+  ChurchPink: 52,
+  ChurchRed: 53,
+  SilkStone: 54,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 20;
+export const FACADE_ROWS2 = 24;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -167,6 +175,10 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.ToiletOld]: { bay: 5.0, ground: 2.9, upper: 2.9, rowGround: Row.ToiletOld, rowUpper: Row.ToiletOld },
   [Facade.ToiletSide]: { bay: 3.8, ground: 3.2, upper: 3.2, rowGround: Row.ToiletSide, rowUpper: Row.ToiletSide },
   [Facade.Substation]: { bay: 3.6, ground: 3.0, upper: 3.0, rowGround: Row.Substation, rowUpper: Row.Substation },
+  [Facade.ChurchGrey]: { bay: 3.6, ground: 4.6, upper: 4.2, rowGround: Row.ChurchGrey, rowUpper: Row.ChurchGrey },
+  [Facade.ChurchPink]: { bay: 3.4, ground: 4.6, upper: 4.2, rowGround: Row.ChurchPink, rowUpper: Row.ChurchPink },
+  [Facade.ChurchRed]: { bay: 3.4, ground: 3.8, upper: 3.6, rowGround: Row.ChurchRed, rowUpper: Row.ChurchRed },
+  [Facade.SilkStone]: { bay: 4.0, ground: 4.0, upper: 4.0, rowGround: Row.SilkStone, rowUpper: Row.SilkStone },
 };
 
 // ---------- painting helpers ----------
@@ -1766,6 +1778,54 @@ function brickWall(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng,
   speckle(g, x, y, w, h, rng, 0.08, 300);
 }
 
+/** A church's tall window: round-headed (or pointed, a lancet) in a surround of `frame`, coloured glass in lead cames. */
+function churchWindow(g: Ctx, x: number, y: number, w: number, h: number, pointed: boolean, frame: string, rng: Rng, sash = false): void {
+  const r = w / 2, cx = x + r, spring = y + (pointed ? w * 0.8 : r);
+  const shape = (pad: number) => {
+    g.beginPath();
+    g.moveTo(x - pad, y + h);
+    g.lineTo(x - pad, spring);
+    if (pointed) {
+      g.quadraticCurveTo(x - pad, y - pad * 0.5 + w * 0.15, cx, y - pad);
+      g.quadraticCurveTo(x + w + pad, y - pad * 0.5 + w * 0.15, x + w + pad, spring);
+    } else g.arc(cx, spring, r + pad, Math.PI, 0);
+    g.lineTo(x + w + pad, y + h);
+    g.closePath();
+  };
+  g.fillStyle = frame;
+  shape(8);
+  g.fill();
+  if (sash) {
+    glassPane(g, x, y, w, h);
+    g.fillStyle = frame;
+    shape(0); g.globalAlpha = 0; g.fill(); g.globalAlpha = 1;
+    g.save(); shape(0); g.clip();
+    glassPane(g, x, y, w, h);
+    g.fillStyle = '#efe9dd';
+    g.fillRect(cx - 2, y, 4, h);
+    for (let k = 1; k < 4; k++) g.fillRect(x, y + (h * k) / 4, w, 3);
+    g.restore();
+  } else {
+    g.save(); shape(0); g.clip();
+    // Seen from the street by day the glass reads dark, the colours only a tint (百度全景 宫巷, 十梓街).
+    g.fillStyle = '#2c3036';
+    g.fillRect(x, y, w, h);
+    const cols = ['#4a6a90', '#8a4a44', '#9c8448', '#4a7058', '#6a5a80'];
+    for (let yy = y; yy < y + h; yy += 12) for (let xx = x; xx < x + w; xx += 12) {
+      g.fillStyle = cols[Math.floor(rng() * cols.length)];
+      g.globalAlpha = 0.18 + rng() * 0.2;
+      g.fillRect(xx, yy, 12, 12);
+    }
+    g.globalAlpha = 1;
+    g.strokeStyle = 'rgba(20,20,20,0.7)';
+    g.lineWidth = 1.5;
+    for (let yy = y; yy < y + h; yy += 12) { g.beginPath(); g.moveTo(x, yy); g.lineTo(x + w, yy); g.stroke(); }
+    for (let xx = x; xx < x + w; xx += 12) { g.beginPath(); g.moveTo(xx, y); g.lineTo(xx, y + h); g.stroke(); }
+    g.restore();
+  }
+  lightUp(x, y + h * 0.2, w, h * 0.8, 'window');
+}
+
 /** A round-headed opening ringed in red brick with a white keystone: dark inside (an arcade) or a white-framed sash. */
 function brickArch(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, open: boolean): void {
   const r = w / 2, cx = x + r, spring = y + r;
@@ -2121,6 +2181,48 @@ Object.assign(PAINTERS, {
     g.fillStyle = '#1d4f9a';
     g.fillText('配电房', X(2.85) + 20, Y(1.8) + 10);
     drips(g, x, y + 10, S, 60, rng, 0.2);
+  },
+  // Church walls (ISSUES B78). Variant 3 a buttress; the others a tall window, coloured glass in lead.
+  [Row.ChurchGrey]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    brickWall(g, x, y, S, S, rng, [116, 114, 110], '#8e8c87');
+    if (v === 3) { brickWall(g, x + 104, y, 48, S, rng, [102, 100, 96], '#7d7b76'); g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x + 150, y, 4, S); }
+    else churchWindow(g, x + 92, y + 34, 72, S - 70, false, '#8b3f2f', rng);
+    g.fillStyle = '#9a9792';
+    g.fillRect(x, y + S - 16, S, 16);
+  },
+  [Row.ChurchPink]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.25, '#e2bfae');
+    if (v === 3) { g.fillStyle = '#d6ad9b'; g.fillRect(x + 108, y, 40, S); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x + 146, y, 3, S); }
+    else churchWindow(g, x + 96, y + 30, 64, S - 66, true, '#f1ece2', rng);
+    g.fillStyle = '#c9a493';
+    g.fillRect(x, y + S - 18, S, 18);
+  },
+  [Row.ChurchRed]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    brickWall(g, x, y, S, S, rng, [150, 66, 50], '#7a4a3e');
+    if (v === 3) { brickWall(g, x + 106, y, 44, S, rng, [132, 58, 44], '#6d3a2e'); }
+    else {
+      churchWindow(g, x + 86, y + 50, 84, S - 96, false, '#e8e2d6', rng, true);
+      g.fillStyle = '#e8e2d6';
+      g.fillRect(x + 78, y + S - 48, 100, 8);
+    }
+    g.fillStyle = '#e4ded2';
+    g.fillRect(x, y, S, 8);
+  },
+  // 苏州丝绸博物馆 (人民路 2022-09): pale grey stone laid in bands of light and darker courses, a few narrow slits.
+  [Row.SilkStone]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    for (let r = 0; r * 16 < S; r++) {
+      const k = r % 3 === 0 ? 0.82 : 0.96 + rng() * 0.04;
+      g.fillStyle = `rgb(${Math.round(206 * k)},${Math.round(206 * k)},${Math.round(200 * k)})`;
+      g.fillRect(x, y + r * 16, S, 16);
+      g.fillStyle = 'rgba(0,0,0,0.08)';
+      g.fillRect(x, y + r * 16 + 15, S, 1);
+    }
+    speckle(g, x, y, S, S, rng, 0.05, 400);
+    if (v === 1 || v === 2) {
+      const sx = x + (v === 1 ? 60 : 160);
+      glassPane(g, sx, y + 20, 18, S - 40, ['#9fb3bd', '#5c7280', '#33424c']);
+      lightUp(sx, y + 20, 18, S - 40, 'window');
+    }
   },
   // The new toilet's ends and back: the same white wall and grey plinth; a small high window, a downpipe, an AC unit.
   [Row.ToiletSide]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
