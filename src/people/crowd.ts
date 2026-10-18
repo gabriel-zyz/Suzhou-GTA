@@ -12,11 +12,12 @@ import type { PlayerState, ServingBus, Traffic } from '../vehicles/traffic';
 import { BUS } from '../vehicles/bus';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
+import { carLayout } from '../vehicles/cars';
 import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
 import { BODY } from './body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
 import { CALM, Carriage } from './motion';
-import type { Ragdoll, Ragdolls } from './ragdoll';
+import { tooHurt, type Ragdoll, type Ragdolls } from './ragdoll';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -130,7 +131,23 @@ interface Ped {
   rag: Ragdoll | null;
   /** Waiting at a bus stop (ISSUES V32): where they stand and face, and the bus they're getting on (its id, 0 none). */
   bus: { stop: number; x: number; y: number; face: number; boarding: number } | null;
+  /** Knocked down or shoved by the player (ISSUES P39): once up again they go and have it out with them. */
+  wronged: boolean;
+  /**
+   * Having it out with the player: walking up to them (to the driver's door), standing there arguing,
+   * or shouting after them as they drive off; seconds left at it and at arguing, and their own way of
+   * getting about to go back to.
+   */
+  argue: { mode: 'go' | 'talk' | 'shout'; timer: number; talk: number; shout: number; gait: Gait } | null;
 }
+
+/** Arguing (ISSUES P39): their own walk, stood talking with their hands, the gestures made bigger. */
+function arguing(g: Gait): Gait {
+  return { ...g, kind: undefined, idle: 'Idle_Talking_Loop', calm: 0, calmArms: true, armR: undefined, idleScale: 1.45 };
+}
+/** How near (m) the one they're arguing with they stop, on foot; and how far off they give up on them. */
+const ARGUE_NEAR = 1.3;
+const ARGUE_FAR = 30;
 
 /** A bus stop as people wait at it: the front of its shelter, along the kerb (ux, uy) and toward the road (nx, ny). */
 interface Shelter {
@@ -759,7 +776,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
@@ -927,6 +944,59 @@ export class Crowd {
     }
   }
 
+  /**
+   * Back on their feet after a knock or a shove (ISSUES P39): if the player did it and is still about,
+   * they go and have it out with them; otherwise they carry on, back to the pavement.
+   */
+  private afterKnock(p: Ped, player: PlayerState): void {
+    const wronged = p.wronged;
+    p.wronged = false;
+    if (wronged && Math.hypot(player.x - p.x, player.y - p.y) < ARGUE_FAR) {
+      p.argue = { mode: 'go', timer: 30, talk: 6 + Math.random() * 6, shout: 2 + Math.random() * 1.5, gait: p.gait };
+      p.gait = arguing(p.gait);
+      p.stuck = 0;
+      p.lastGap = Infinity;
+      p.route = [];
+      p.bus = null;
+      // Out into the road to the car if need be.
+      p.crossing = true;
+      return;
+    }
+    this.backToPavement(p);
+  }
+
+  private stopArguing(p: Ped): void {
+    if (!p.argue) return;
+    p.gait = p.argue.gait;
+    p.argue = null;
+    this.backToPavement(p);
+  }
+
+  /** Walking on from where they are, by the nearest street (off the road first if they're on it). */
+  private backToPavement(p: Ped): void {
+    const near = this.nearestLeg(p.x, p.y);
+    if (near) Object.assign(p, near);
+    p.route = [];
+    p.crossing = this.offKerb(p.x, p.y);
+    p.stuck = 0;
+    p.lastGap = Infinity;
+  }
+
+  /** A rider back on their feet after being knocked off (traffic.ts): has it out with the player if they did it. */
+  spawnRider(x: number, y: number, look: Look, heading: number, byPlayer: boolean): void {
+    const player = this.lastPlayer;
+    const near = this.nearestLeg(x, y);
+    if (!near) return;
+    const p = this.add(x, y, near.leg, near.t, near.offset, look);
+    p.heading = heading;
+    p.mvx = p.mvy = 0;
+    p.gaitSpeed = 0;
+    p.wronged = byPlayer;
+    if (player) this.afterKnock(p, player);
+  }
+  /** The player as at the last update (riders handed over between updates go by it). */
+  private lastPlayer: PlayerState | null = null;
+
   /** Someone thrown out of a hijacked vehicle, running away from (fromX, fromY). */
   spawnFleeing(x: number, y: number, look: Look, fromX: number, fromY: number): void {
     const near = this.nearestLeg(x, y);
@@ -988,6 +1058,7 @@ export class Crowd {
    * were sent off at, summed).
    */
   update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): number {
+    this.lastPlayer = player;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
     this.candidateTimer -= dt;
@@ -1071,9 +1142,10 @@ export class Crowd {
     m.kick(-nx * j, -ny * j, c[0], c[1]);
     const dv = j / PERSON_MASS;
     if (dv < KNOCK_DOWN || !this.ragdolls) {
-      // A nudge: they stagger off with it.
+      // A nudge: they stagger off with it (and give the player a piece of their mind after).
       p.mvx += nx * dv;
       p.mvy += ny * dv;
+      if (m.player && dv > 0.8) p.wronged = true;
       if (p.state === State.Walk) {
         p.state = State.Dodge;
         p.timer = 0.4;
@@ -1082,7 +1154,7 @@ export class Crowd {
       }
       return dv;
     }
-    this.knockDown(p, nx * dv + p.mvx, ny * dv + p.mvy, isCycle(m.type) ? 0.35 : m.type === 2 ? 1.6 : 0.55, isCycle(m.type) ? 1.0 : 1.5, dv);
+    this.knockDown(p, nx * dv + p.mvx, ny * dv + p.mvy, isCycle(m.type) ? 0.35 : m.type === 2 ? 1.6 : 0.55, isCycle(m.type) ? 1.0 : 1.5, dv, !!m.player);
     return dv;
   }
 
@@ -1090,10 +1162,12 @@ export class Crowd {
    * Knocks someone off their feet, going limp: sent off at (vx, vy) map m/s, all of it to their
    * legs up to `low` m and less above, to `high` (ragdoll.ts hit).
    */
-  knockDown(p: Ped, vx: number, vy: number, low: number, high: number, dv = Math.hypot(vx, vy)): void {
+  knockDown(p: Ped, vx: number, vy: number, low: number, high: number, dv = Math.hypot(vx, vy), byPlayer = false): void {
     if (!this.ragdolls) return;
+    p.wronged ||= byPlayer;
     if (p.rag) {
       p.rag.hit(vx, Math.min(3, dv * 0.12), -vy, low, high, 0.45);
+      p.rag.out ||= tooHurt(dv);
       return;
     }
     const rag = this.ragdolls.spawn(p.look, true);
@@ -1102,6 +1176,9 @@ export class Crowd {
     // A little up with it, harder the harder the knock: over the bonnet.
     rag.hit(vx - p.mvx, Math.min(3, dv * 0.12), -(vy - p.mvy), low, high, 0.4);
     p.rag = rag;
+    // Hit hard, they lie there (ISSUES P39).
+    rag.out = tooHurt(dv);
+    if (p.argue) this.stopArguing(p);
     p.bus = null;
     p.state = State.Down;
     p.route = [];
@@ -1263,8 +1340,8 @@ export class Crowd {
       p.rise = -1;
       p.gaitSpeed = 0;
       p.idle = 0;
-      // Back up, away from whoever did it.
-      this.flee(p, player.x, player.y, 8);
+      // Back up: at whoever did it, if it was the player and they're still about (ISSUES P39).
+      this.afterKnock(p, player);
       return;
     }
     if (p.state === State.Down) {
@@ -1298,7 +1375,7 @@ export class Crowd {
           p.rise = -1;
           p.down = 0;
         }
-        this.flee(p, player.x, player.y, 8);
+        this.afterKnock(p, player);
       }
       speed = 0;
     } else {
@@ -1313,6 +1390,7 @@ export class Crowd {
           p.state = State.Walk;
           p.stuck = 0;
           p.lastGap = Infinity;
+          if (p.wronged) this.afterKnock(p, player);
         }
       } else if (p.state === State.Flee) {
         // Keep running away from the player.
@@ -1330,6 +1408,53 @@ export class Crowd {
           p.route = [];
           p.crossing = false;
         }
+      } else if (p.argue) {
+        // Having it out with the player (ISSUES P39).
+        const a = p.argue, v = player.vehicle;
+        a.timer -= dt;
+        let gx = player.x, gy = player.y, near = ARGUE_NEAR;
+        if (v) {
+          // At the driver's door (the left in a car; beside a bike or scooter's rider).
+          const [hw] = sizeOf(v), lx = Math.cos(v.heading), ly = Math.sin(v.heading);
+          const side = v.type === 0 && carLayout(v.model).seat.x < 0 ? -1 : 1;
+          gx = v.x + lx * side * (hw + 0.75);
+          gy = v.y + ly * side * (hw + 0.75);
+          near = 0.6;
+        }
+        dx = gx - p.x;
+        dy = gy - p.y;
+        const gap = Math.hypot(dx, dy);
+        speed = 0;
+        if (gap > ARGUE_FAR || a.timer <= 0) this.stopArguing(p);
+        else if (v && Math.abs(player.speed) > 3) {
+          // Off they drive: stood shouting after them, then that's that.
+          a.mode = 'shout';
+          a.shout -= dt;
+          if (a.shout <= 0) this.stopArguing(p);
+        } else if (a.mode === 'talk' && gap < near + 2.5) {
+          // Stood there giving them a piece of their mind, facing them.
+          a.talk -= dt;
+          dx = player.x - p.x;
+          dy = player.y - p.y;
+          if (a.talk <= 0) this.stopArguing(p);
+        } else if (gap > near + 0.6) {
+          // (Slowing to a stop takes most of a stride: they start to stop that much short.)
+          a.mode = 'go';
+          speed = Math.min(p.pace * 1.3, 1.9);
+          // Round what's in the way, as anyone walking; getting nowhere (the river between), they give up.
+          p.veerTimer -= dt;
+          if (p.veerTimer <= 0) {
+            p.veerTimer = LOOK_EVERY;
+            p.veer = this.veerAround(p, dx / gap, dy / gap, gap, player);
+          }
+          if (p.veer) {
+            const c = Math.cos(p.veer), sn = Math.sin(p.veer);
+            [dx, dy] = [dx * c - dy * sn, dx * sn + dy * c];
+          }
+          p.stuck = gap > p.lastGap - 0.05 * dt ? p.stuck + dt : 0;
+          p.lastGap = gap;
+          if (p.stuck > 5) this.stopArguing(p);
+        } else a.mode = 'talk';
       } else if (p.bus) {
         // At a bus stop: stood in front of the shelter facing the road, or off to the front door of the bus that's come.
         const b = p.bus, door = b.boarding ? this.doorOf(b.boarding) : null;
@@ -1461,6 +1586,16 @@ export class Crowd {
       if (od < RADIUS + 0.35 && od > 1e-4) {
         pos.x += (ox / od) * (RADIUS + 0.35 - od);
         pos.y += (oy / od) * (RADIUS + 0.35 - od);
+      }
+    }
+    // Round the player's car or scooter, not through it (traffic and parked ones are walls already; the
+    // player's own is left out of those, its knocks are struck(); stood still it's in the way like any).
+    const own = player.vehicle;
+    if (own) {
+      const [hw, hl] = sizeOf(own), depth = contact(pos.x, pos.y, RADIUS, own.x, own.y, own.heading, hw, hl, this.c4);
+      if (depth > 0) {
+        pos.x -= this.c4[2] * depth;
+        pos.y -= this.c4[3] * depth;
       }
     }
     // Off a bus at an island stop, over the cycle lane: back to keeping to the kerb once on the pavement.

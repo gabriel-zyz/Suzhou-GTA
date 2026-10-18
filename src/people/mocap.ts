@@ -192,6 +192,8 @@ export interface Gait {
   calmArms?: boolean;
   /** A clip whose right arm is kept whatever the rest does (a phone held to the ear). */
   armR?: string;
+  /** The standing clip's movement made bigger by this (an argument's gestures, ISSUES P39). */
+  idleScale?: number;
 }
 
 /** One man's walk to sprint (CMU subject 16, as Taipei Rush), and a sprint off a track. */
@@ -294,7 +296,10 @@ export function gaitPose(out: MocapPose, speed: number, phase: number, time: num
   const still = 1 - THREE.MathUtils.smoothstep(speed, 0, STAND_TO);
   if (still > 0) {
     const idle = gait.idle ? mocapClip(gait.idle) : undefined;
-    if (idle) calmMocap(idle.sample(time, tmpOther), gait.calm ?? 0, gait.calmArms ?? true);
+    if (idle) {
+      calmMocap(idle.sample(time, tmpOther), gait.calm ?? 0, gait.calmArms ?? true);
+      if (gait.idleScale) scaleMocap(tmpOther, idle.mean, gait.idleScale);
+    }
     else copyMocap(tmpOther, list[0].mean);
     blendMocap(out, tmpOther, still);
   }

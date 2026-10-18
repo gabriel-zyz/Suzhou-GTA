@@ -991,7 +991,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'hurt-or-argue', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'bodies-apart', 'rider-tumble', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -1157,6 +1157,59 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
       }
       await check('ragdolls-up', () => ({ value: stuck.length, detail: [`${knocked} 人被撞倒`, ...(stuck.length ? [`没爬起来、落水、卡墙或陷地：${places(stuck)}（${reasons.join('、')}）`] : [])] }));
+
+      // P39：被主角撞，14 m/s 重的倒地不起（15 秒还躺着）；5 m/s 轻的爬起来走到主角跟前（主角步行、在 6 m 外）理论，主角在 100 m 外就不去。
+      const wrong: [number, number][] = [], wrongWhy: string[] = [];
+      let hurtRuns = 0;
+      const cam: THREE.PerspectiveCamera = g.camera;
+      for (const [, x0, y0] of SPOTS.slice(0, 4)) {
+        let spot: { x: number; y: number } | null = null, mine: { x: number; y: number } | null = null;
+        for (let r = 2; r < 40 && !spot; r += 1.5) {
+          const x = x0 + Math.cos(r * 1.7) * r, y = y0 + Math.sin(r * 1.7) * r;
+          if (!crowd.free(x, y)) continue;
+          // Where the player stands, 6 m off along the pavement.
+          for (const a of [0, 1, 2, 3, 4, 5]) {
+            const px = x + Math.cos(a) * 6, py = y + Math.sin(a) * 6;
+            if (crowd.free(px, py) && walls.raycast(x, y, 1, px, py, 1) >= 1) { mine = { x: px, y: py }; break; }
+          }
+          if (mine) spot = { x, y };
+        }
+        if (!spot || !mine) continue;
+        const sp = spot;
+        for (const [kind, speed, playerAt] of [['重', 14, mine], ['轻', 5, mine], ['轻、主角走远', 5, { x: sp.x + 100, y: sp.y }]] as const) {
+          hurtRuns++;
+          player.teleport(playerAt.x, playerAt.y);
+          const who = { x: playerAt.x, y: playerAt.y, z: terrain.heightAt(playerAt.x, playerAt.y), speed: 0, vehicle: null };
+          cam.position.set(sp.x, 30, -sp.y + 30);
+          cam.lookAt(sp.x, 0, -sp.y);
+          cam.updateMatrixWorld();
+          const near = crowd.nearestLeg(sp.x, sp.y);
+          if (!near) continue;
+          const p = crowd.add(sp.x, sp.y, near.leg, near.t, near.offset, randomLook(Math.random, 'walk'));
+          const a = Math.atan2(sp.y - mine.y, sp.x - mine.x);
+          crowd.knockDown(p, Math.cos(a) * speed, Math.sin(a) * speed, 0.55, 1.5, speed, true);
+          let argued = false, closest = Infinity;
+          const trail: [string, string][] = [];
+          for (let k = 0; k < 60 * 25; k++) {
+            ragdolls.update(DT, g.ragWorld, g.ragNear);
+            crowd.update(DT, cam, who);
+            if (!crowd.peds.includes(p)) break;
+            if (!p.rag) closest = Math.min(closest, Math.hypot(p.x - who.x, p.y - who.y));
+            if (p.argue?.mode === 'talk') argued = true;
+            const m = p.rag ? 'down' : p.argue ? p.argue.mode : `walk${p.state}`;
+            if (trail[trail.length - 1]?.[0] !== m) trail.push([m, `${(k / 60).toFixed(1)}s ${Math.hypot(p.x - who.x, p.y - who.y).toFixed(1)}m`]);
+            if (kind === '重' && k === 60 * 15) break;
+          }
+          const why = kind === '重' ? (!p.rag || p.rag.phase === 'done' ? '重伤爬起来了' : '')
+            // (Setting off for them and giving up where there's no way across, the river between, counts.)
+            : kind === '轻' ? (p.rag ? '轻伤没起来' : !argued && !trail.some((t) => t[0] === 'go') ? `没去理论（最近 ${closest.toFixed(1)} m，${crowd.peds.includes(p) ? `状态 ${p.state}、${p.argue?.mode ?? '没在理论'}` : '人没了'}；${trail.map((t) => t.join(' ')).join(' → ')}）` : '')
+            : argued ? '主角走远了还去理论' : '';
+          if (why) { wrong.push([sp.x, sp.y]); wrongWhy.push(why); }
+          crowd.reset();
+          tidy();
+        }
+      }
+      await check('hurt-or-argue', () => ({ value: wrong.length, detail: [`${hurtRuns} 次（重伤、轻伤、轻伤主角走远各一次 × 街口）`, ...(wrong.length ? [`${places(wrong)}（${wrongWhy.join('、')}）`] : [])] }));
 
       // P26：14 m/s 跳车：主角倒地后爬起来，车没人开继续往前溜。
       const bails: [number, number][] = [];
@@ -1376,6 +1429,79 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         tidy();
       }
       await check('body-bowls', () => ({ value: bowls.length, detail: [`${bowlRuns} 次人撞人`, ...(bowls.length ? [`前面的人没倒：${places(bowls)}（最近 ${misses.join('、')}）`] : [])] }));
+
+      // P37：被撞飞的人（9 m/s）撞上前面 2.5 m 刚倒在地上的人：不穿过去（两人躯干始终隔开 0.2 m 以上），把他推动 0.2 m 以上。
+      const through: [number, number][] = [], throughWhy: string[] = [];
+      let pileRuns = 0;
+      /** Nearest two bodies' trunks come (m): hips, neck and the waist between, each against each. */
+      const trunkGap = (a: { p: Float32Array }, b: { p: Float32Array }) => {
+        const pts = (p: Float32Array) => [[p[0], p[1], p[2]], [p[3], p[4], p[5]], [(p[0] + p[3]) / 2, (p[1] + p[4]) / 2, (p[2] + p[5]) / 2]];
+        let best = Infinity;
+        for (const u of pts(a.p)) for (const v of pts(b.p)) best = Math.min(best, Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]));
+        return best;
+      };
+      for (const run of openRuns(20, 8)) {
+        if (pileRuns >= 6) break;
+        const ax = run.sx + run.ux * 8, ay = run.sy + run.uy * 8;
+        if ([0.5, 1, 1.5, 2, 2.5, 3].some((k) => Math.abs(terrain.heightAt(ax + run.ux * k, ay + run.uy * k) - terrain.heightAt(ax, ay)) > 0.05)) continue;
+        const A = stand(ax, ay), B = stand(ax + run.ux * 2.5, ay + run.uy * 2.5);
+        if (!A || !B) { dropPeople(); continue; }
+        A.checkMade = B.checkMade = true;
+        pileRuns++;
+        // B over first, gently, onto the ground; then A thrown along at them.
+        crowd.knockDown(B, run.ux * 2.5, run.uy * 2.5, 0.6, 1.6, 2.5);
+        step(15);
+        if (!B.rag) { dropPeople(); tidy(); continue; }
+        const bx0 = B.rag.x, by0 = B.rag.y;
+        crowd.knockDown(A, run.ux * 9, run.uy * 9, 0.6, 1.6, 9);
+        let gap = 9;
+        step(60, () => { if (A.rag && B.rag && A.rag.phase === 'fly' && B.rag.phase === 'fly') gap = Math.min(gap, trunkGap(A.rag, B.rag)); return false; });
+        const pushed = B.rag ? Math.hypot(B.rag.x - bx0, B.rag.y - by0) : 9;
+        if (gap < 0.2 || pushed < 0.2) {
+          through.push([ax, ay]);
+          throughWhy.push(`躯干最近 ${gap.toFixed(2)} m、推动 ${pushed.toFixed(2)} m`);
+        }
+        dropPeople();
+        tidy();
+      }
+      await check('bodies-apart', () => ({ value: through.length, detail: [`${pileRuns} 次飞起的人撞倒地的人`, ...(through.length ? [`穿过去或没推动：${places(through)}（${throughWhy.join('、')}）`] : [])] }));
+
+      // P38：车流里骑电动车的人被汽车从侧面 10 m/s 撞：0.5 秒内身子翻倒（躯干和竖直的夹角过 60°），不是直挺挺地往上飞（骨盆不比坐着时高出 0.6 m 以上）。
+      const upright: [number, number][] = [], uprightWhy: string[] = [];
+      let tumbleRuns = 0;
+      const camera: THREE.PerspectiveCamera = g.camera;
+      for (const [, sx, sy] of SPOTS) {
+        if (tumbleRuns >= 6) break;
+        player.teleport(sx, sy);
+        g.traffic.reset();
+        camera.position.set(sx, 30, -sy + 30);
+        camera.lookAt(sx, 0, -sy);
+        camera.updateMatrixWorld();
+        const who = { x: sx, y: sy, z: 0, speed: 0, vehicle: null };
+        for (let k = 0; k < 90; k++) g.traffic.update(DT, camera, who);
+        const a = g.traffic.agents.find((o: { type: number; rider: unknown; speed: number }) => o.type === VehicleType.EBike && o.rider && o.speed > 3);
+        if (!a) continue;
+        tumbleRuns++;
+        const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), rx = fy, ry = -fx, ax = a.x, ay = a.y;
+        const before = ragdolls.count;
+        g.traffic.knockOver(g.traffic.agents.indexOf(a), -rx * 10, -ry * 10, ax + rx * 2, ay + ry * 2);
+        const rag = ragdolls.count > before ? ragdolls.list[ragdolls.list.length - 1].rag : null;
+        if (!rag) continue;
+        const seat = rag.z;
+        let tilt = 0, rise = 0;
+        step(30, () => {
+          const q = rag.p, tx = q[3] - q[0], ty = q[4] - q[1], tz = q[5] - q[2];
+          tilt = Math.max(tilt, Math.acos(ty / Math.hypot(tx, ty, tz)));
+          rise = Math.max(rise, rag.z - seat);
+        });
+        if (tilt < Math.PI / 3 || rise > 0.6) {
+          upright.push([ax, ay]);
+          uprightWhy.push(`最多倒 ${Math.round((tilt * 180) / Math.PI)}°、骨盆升高 ${rise.toFixed(2)} m`);
+        }
+        tidy();
+      }
+      g.traffic.reset();
+      await check('rider-tumble', () => ({ value: upright.length, detail: [`${tumbleRuns} 次侧撞骑电动车的人`, ...(upright.length ? [`直着飞出去：${places(upright)}（${uprightWhy.join('、')}）`] : [])] }));
 
       // ---------- 上下车、骑车（ISSUES P29 P30） ----------
 

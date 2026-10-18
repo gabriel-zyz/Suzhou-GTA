@@ -17,11 +17,27 @@ import type { Mover } from '../vehicles/fleet';
 // getting up off the ground (mocap.ts), and stands. The joints' turns for the figure (MocapPose)
 // come from the points, so the body bends exactly as they lie.
 
+/**
+ * Whether a knock at `dv` m/s (the speed it sends someone off at) leaves them lying there, too hurt to
+ * get up (ISSUES P39): never under 9 m/s (about 32 km/h), more and more likely to 12 m/s (43 km/h),
+ * always over that.
+ */
+export function tooHurt(dv: number, u = Math.random()): boolean {
+  return dv >= 12 || (dv >= 9 && u < (dv - 9) / 3);
+}
+
 /** The points, and the bones between them. */
 const PELVIS = 0, NECK = 1, HEAD = 2, SH_L = 3, EL_L = 4, HD_L = 5, SH_R = 6, EL_R = 7, HD_R = 8, HIP_L = 9, KN_L = 10, FT_L = 11, HIP_R = 12, KN_R = 13, FT_R = 14;
 const N = 15;
 /** How big each point is (m, at full size): how far it keeps off the ground, walls and cars. */
 const RADIUS = [0.13, 0.11, 0.11, 0.08, 0.05, 0.05, 0.08, 0.05, 0.05, 0.09, 0.06, 0.06, 0.09, 0.06, 0.06];
+/**
+ * How thick the body is round each point (m, at full size), for bodies thrown against each other
+ * (ISSUES P37): rounder than RADIUS, which keeps the bones off the ground.
+ */
+const FLESH = [0.17, 0.14, 0.11, 0.12, 0.07, 0.06, 0.12, 0.07, 0.06, 0.12, 0.08, 0.06, 0.12, 0.08, 0.06];
+/** The waist, halfway up the trunk (pelvis to neck), and how thick. */
+const WAIST = 0.17;
 /** The ones heavy enough to be kept out of walls every sub-step (the rest once a frame). */
 const CORE = [PELVIS, NECK, HEAD];
 /** Getting up off the ground (UAL2), lying on the back to start with. */
@@ -58,6 +74,33 @@ const REST: number[] = (() => {
   }
   return p;
 })();
+
+/**
+ * Sat astride a scooter or bike (figure frame, feet origin on the ground, facing +z, full size), as
+ * riders are drawn (figures.ts ridePose): the hips at `seat` m, leant forward a little, the thighs
+ * forward and the feet down on the footboard or pedals, the hands out to the bars (ISSUES P38).
+ */
+export function seatedRest(seat: number): number[] {
+  const p = new Array(N * 3).fill(0);
+  const set = (i: number, x: number, y: number, z: number) => { p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z; };
+  const dir = (y: number, z: number, len: number) => { const l = Math.hypot(y, z); return [(y / l) * len, (z / l) * len]; };
+  const lean = 0.25;
+  const [ny, nz] = dir(Math.cos(lean), Math.sin(lean), SHOULDER_Y), [hy, hz] = dir(Math.cos(lean), Math.sin(lean), HEAD_Y);
+  set(PELVIS, 0, seat, 0);
+  set(NECK, 0, seat + ny, nz);
+  set(HEAD, 0, seat + hy, hz);
+  for (const [s, sh, el, hd, hip, kn, ft] of [[1, SH_L, EL_L, HD_L, HIP_L, KN_L, FT_L], [-1, SH_R, EL_R, HD_R, HIP_R, KN_R, FT_R]]) {
+    set(sh, s * SH_X, seat + ny, nz);
+    const [ey, ez] = dir(-0.55, 0.85, BODY.upLen), [wy, wz] = dir(0.1, 1, BODY.foLen);
+    set(el, s * SH_X, seat + ny + ey, nz + ez);
+    set(hd, s * SH_X * 0.95, seat + ny + ey + wy, nz + ez + wz);
+    set(hip, s * HIP_X, seat, 0);
+    const [ty, tz] = dir(-0.3, 1, THIGH), [sy, sz] = dir(-1, -0.12, SHIN);
+    set(kn, s * HIP_X, seat + ty, tz);
+    set(ft, s * HIP_X, seat + ty + sy, tz + sz);
+  }
+  return p;
+}
 
 /** Fixed lengths: the bones, and the trunk braced corner to corner so it keeps its shape. */
 const LINKS: [number, number][] = [
@@ -127,6 +170,11 @@ export class Ragdoll {
   /** The fastest it has gone since thrown (m/s), and the hardest it has hit the ground. */
   topSpeed = 0;
   hardest = 0;
+  /**
+   * Hurt too badly to get up (ISSUES P39): they lie where they came to rest, and once still the body
+   * sleeps (isn't stepped) until something moving comes near or it's knocked again.
+   */
+  out = false;
 
   constructor(readonly look: Look | null, scale: number) {
     this.scale = scale;
@@ -150,7 +198,7 @@ export class Ragdoll {
    * Lays the points out as the figure stands: feet at scene point `feet`, facing `heading`, in its
    * pose by the clips `mp` (or standing), all moving at (vx, vy, vz) (scene m/s).
    */
-  start(feet: THREE.Vector3, heading: number, mp: MocapPose | null | undefined, vx: number, vy: number, vz: number): void {
+  start(feet: THREE.Vector3, heading: number, mp: MocapPose | null | undefined, vx: number, vy: number, vz: number, rest: ArrayLike<number> = REST): void {
     const s = this.scale, p = this.p;
     if (mp) {
       // The figure's own way of placing its joints (figures.ts), with the plain body's lengths.
@@ -175,7 +223,7 @@ export class Ragdoll {
         const knee = at(kn, joint, mp.q[th], 0, -THIGH, 0).clone();
         at(ft, knee, mp.q[sn], 0, -SHIN, 0);
       }
-    } else p.set(REST);
+    } else p.set(rest);
     // Into the scene: sized, turned and set on the feet.
     qy.setFromAxisAngle(up, heading);
     for (let i = 0; i < N; i++) {
@@ -244,6 +292,43 @@ export class Ragdoll {
   }
 
   /** The hips' place on the map and height. */
+  /**
+   * Two bodies down at once kept out of each other (ISSUES P37): every point of each (and the waist)
+   * against every point of the other, pushed apart along the line between them, each moved by the
+   * other's share of the weight. The step before is left where it was, so the push is a change of
+   * velocity: one flying into one lying hands it on some of its speed. Returns how far they were in (m).
+   */
+  static collide(a: Ragdoll, b: Ragdoll): number {
+    const pa = a.p, pb = b.p, sa = a.scale, sb = b.scale;
+    const ma = sa * sa * sa, mb = sb * sb * sb, wa = mb / (ma + mb), wb = ma / (ma + mb);
+    let deepest = 0;
+    // Points 0..14, and 15: the waist (moved by moving the pelvis and neck alike).
+    const at = (p: Float32Array, i: number, k: number) => (i < N ? p[i * 3 + k] : (p[PELVIS * 3 + k] + p[NECK * 3 + k]) / 2);
+    const move = (p: Float32Array, i: number, dx: number, dy: number, dz: number) => {
+      for (const j of i < N ? [i] : [PELVIS, NECK]) { p[j * 3] += dx; p[j * 3 + 1] += dy; p[j * 3 + 2] += dz; }
+    };
+    for (let i = 0; i <= N; i++) {
+      const ra = (i < N ? FLESH[i] : WAIST) * sa;
+      for (let j = 0; j <= N; j++) {
+        const r = ra + (j < N ? FLESH[j] : WAIST) * sb;
+        const dx = at(pb, j, 0) - at(pa, i, 0), dy = at(pb, j, 1) - at(pa, i, 1), dz = at(pb, j, 2) - at(pa, i, 2);
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= r * r) continue;
+        const d = Math.sqrt(d2) || 1e-4, over = r - d;
+        deepest = Math.max(deepest, over);
+        const ux = d2 > 1e-8 ? dx / d : 1, uy = d2 > 1e-8 ? dy / d : 0, uz = d2 > 1e-8 ? dz / d : 0;
+        move(pa, i, -ux * over * wa, -uy * over * wa, -uz * over * wa);
+        move(pb, j, ux * over * wb, uy * over * wb, uz * over * wb);
+      }
+    }
+    if (deepest > 0.02) {
+      // Knocked about again: not lying still yet.
+      a.still = b.still = 0;
+      a.settled = b.settled = 0;
+    }
+    return deepest;
+  }
+
   get x(): number { return this.p[PELVIS * 3]; }
   get y(): number { return -this.p[PELVIS * 3 + 2]; }
   get z(): number { return this.p[PELVIS * 3 + 1]; }
@@ -269,6 +354,7 @@ export class Ragdoll {
   }
 
   private fly(dt: number, world: RagdollWorld): void {
+    if (this.out && this.still > 3 && !world.bodies.some((b) => Math.hypot(b.vx, b.vy) > 0.3)) return;
     const p = this.p, prev = this.prev, s = this.scale;
     // The ground under each point, once a frame (on the level it is on).
     for (let i = 0; i < N; i++) this.ground[i] = world.ground(p[i * 3], -p[i * 3 + 2], p[i * 3 + 1]);
@@ -311,7 +397,7 @@ export class Ragdoll {
     const down = p[PELVIS * 3 + 1] - this.ground[PELVIS] < 0.45 * s;
     this.settled = core < 0.3 * s + 0.05 && down ? this.settled + dt : 0;
     // Lain still long enough (or a long time anyway, wedged somewhere): up they get.
-    if (this.still > LIE || this.settled > SETTLED || this.time > 12) this.beginRise(world);
+    if (!this.out && (this.still > LIE || this.settled > SETTLED || this.time > 12)) this.beginRise(world);
   }
 
   /** Keeps the bones their length and the trunk its shape. */
@@ -596,14 +682,23 @@ export class Ragdolls {
   /** A new limp body for `look` (`own`: drawn and handed on by whoever asked). */
   spawn(look: Look | null, own: boolean, onUp?: (rag: Ragdoll) => void): Ragdoll {
     if (this.list.length >= this.max) {
-      // The one down longest gets up at once.
-      const old = this.list.shift()!;
+      // The one down longest gets up at once (one who could, before one lying there hurt).
+      const k = Math.max(0, this.list.findIndex((e) => !e.rag.out));
+      const [old] = this.list.splice(k, 1);
       old.rag.phase = 'done';
-      old.onUp?.(old.rag);
+      if (!old.rag.out) old.onUp?.(old.rag);
     }
     const rag = new Ragdoll(look, Ragdoll.scaleOf(look));
     this.list.push({ rag, own, onUp });
     return rag;
+  }
+
+  /** Lets go of the hurt ones nobody owns lying farther than r from (x, y) (map): left behind. */
+  prune(x: number, y: number, r: number): void {
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const e = this.list[i];
+      if (!e.own && e.rag.out && Math.hypot(e.rag.x - x, e.rag.y - y) > r) this.list.splice(i, 1);
+    }
   }
 
   /** Lets go of one (its owner is done with it). */
@@ -631,6 +726,28 @@ export class Ragdolls {
   update(dt: number, world: Omit<RagdollWorld, 'bodies'>, near: (x: number, y: number, z: number, out: Mover[]) => void): void {
     this.world.ground = world.ground;
     this.world.solid = world.solid;
+    // Bodies down near each other: the frame cut finer, so one thrown hard doesn't pass through
+    // another between frames (ISSUES P37).
+    const pairs: [Ragdoll, Ragdoll][] = [];
+    let fastest = 0;
+    for (let i = 0; i < this.list.length; i++) {
+      const a = this.list[i].rag;
+      if (a.phase !== 'fly') continue;
+      for (let j = i + 1; j < this.list.length; j++) {
+        const b = this.list[j].rag;
+        if (b.phase !== 'fly' || Math.abs(a.x - b.x) > 3 || Math.abs(a.y - b.y) > 3 || Math.abs(a.z - b.z) > 3) continue;
+        pairs.push([a, b]);
+        fastest = Math.max(fastest, a.speed(), b.speed());
+      }
+    }
+    const n = pairs.length ? Math.min(6, Math.max(1, Math.ceil((fastest * dt) / 0.12))) : 1;
+    for (let k = 0; k < n; k++) {
+      this.step(dt / n, world, near);
+      for (const [a, b] of pairs) if (a.phase === 'fly' && b.phase === 'fly') this.contact = Math.max(this.contact, Ragdoll.collide(a, b));
+    }
+  }
+
+  private step(dt: number, world: Omit<RagdollWorld, 'bodies'>, near: (x: number, y: number, z: number, out: Mover[]) => void): void {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const e = this.list[i];
       const r = e.rag;
@@ -651,6 +768,9 @@ export class Ragdolls {
       }
     }
   }
+
+  /** The deepest two bodies have been in each other (m), for the checks. */
+  contact = 0;
 
   /**
    * A car going up at map point (x, y), height z (ISSUES V16): bodies already down within `radius`

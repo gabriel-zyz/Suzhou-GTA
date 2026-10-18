@@ -16,7 +16,7 @@ import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspens
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, wear, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
-import type { Ragdolls } from '../people/ragdoll';
+import { seatedRest, tooHurt, type Ragdolls } from '../people/ragdoll';
 import { harm } from './wreck';
 import type { Undershadows } from './undershadow';
 import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, setBusRoutes } from './bus';
@@ -598,7 +598,9 @@ export class Traffic {
   private readonly at = new THREE.Vector3();
   /** Riders knocked off go limp here (main.ts sets it), and are handed to the crowd once up again (onRiderUp). */
   ragdolls: Ragdolls | null = null;
-  onRiderUp: ((look: Look, x: number, y: number, heading: number) => void) | null = null;
+  onRiderUp: ((look: Look, x: number, y: number, heading: number, byPlayer: boolean) => void) | null = null;
+  /** The player as at the last update: who struck what (a rider knocked off by the player argues with them, ISSUES P39). */
+  private who: PlayerState | null = null;
   /** The trunks and posts along the streets (world/posts.ts): what a car shoved off its lane runs into. main.ts sets it. */
   posts: {
     resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
@@ -1690,6 +1692,7 @@ export class Traffic {
   // ---------- per frame ----------
 
   update(dt: number, camera: THREE.Camera, player: PlayerState): void {
+    this.who = player;
     this.player = player;
     this.eye.setFromMatrixPosition(camera.matrixWorld);
     VEHICLE_TIME.value += dt;
@@ -1862,7 +1865,7 @@ export class Traffic {
           a.kvx -= (c[2] * j) / ma;
           a.kvy -= (c[3] * j) / ma;
           if (isCycle(b.type) && j / mb > KNOCK_SPEED) {
-            this.knockOver(i, va[0], va[1], a.x + fx * off, a.y + fy * off);
+            this.knockOver(i, va[0], va[1], a.x + fx * off, a.y + fy * off, false);
           } else {
             b.kvx += (c[2] * j) / mb;
             b.kvy += (c[3] * j) / mb;
@@ -1991,7 +1994,9 @@ export class Traffic {
       // Along the way the striker comes at it, it and its rider take their share of the momentum.
       const nx = rx / closing, ny = ry / closing, m2 = massOf(a);
       const j = impulse(vx, vy, u[0], u[1], nx, ny, mass, m2);
-      this.knockOver(i, u[0] + (nx * j) / m2, u[1] + (ny * j) / m2, pos.x, pos.y);
+      // (The player's own vehicle doing it, or something else loose.)
+      const byPlayer = !!this.who?.vehicle && Math.hypot(pos.x - this.who.x, pos.y - this.who.y) < 6;
+      this.knockOver(i, u[0] + (nx * j) / m2, u[1] + (ny * j) / m2, pos.x, pos.y, byPlayer);
       addKick(kick, -nx * j, -ny * j, pos.x, pos.y);
       vx -= (nx * j) / mass;
       vy -= (ny * j) / mass;
@@ -2073,7 +2078,7 @@ export class Traffic {
    * Turns e-bike agent i into a wreck, knocked from (fromX, fromY) so that it now goes at (vx, vy)
    * (map m/s, the scooter and its rider together).
    */
-  private knockOver(i: number, vx: number, vy: number, fromX: number, fromY: number): void {
+  private knockOver(i: number, vx: number, vy: number, fromX: number, fromY: number, byPlayer = false): void {
     const a = this.agents[i];
     const sp = Math.hypot(vx, vy) || 1;
     const ux = vx / sp, uy = vy / sp;
@@ -2102,10 +2107,18 @@ export class Traffic {
     const w = this.wrecks[this.wrecks.length - 1];
     if (this.ragdolls && w.rider) {
       const rider = w.rider;
-      const rag = this.ragdolls.spawn(rider, false, (r) => this.onRiderUp?.(rider, r.feet.x, -r.feet.z, r.heading));
-      this.at.set(a.x, a.z + (a.type === VehicleType.Bike ? 0.35 : 0.3), -a.y);
-      rag.start(this.at, a.heading, null, w.rvx, 0, -w.rvy);
-      rag.hit(0, 0.6 + launch * 0.8, 0, 0, 2, 1);
+      const rag = this.ragdolls.spawn(rider, false, (r) => this.onRiderUp?.(rider, r.feet.x, -r.feet.z, r.heading, byPlayer));
+      // Hit hard, they lie there (ISSUES P39).
+      rag.out = tooHurt(Math.hypot(w.rvx - fx * a.speed, w.rvy - fy * a.speed));
+      // Sat on it as they rode, going at its speed (ISSUES P38); the knock comes in through the
+      // scooter and the legs: the hips and legs take all of it, the shoulders and head a third, so
+      // the body turns over (towards what hit it, or over the bars), not up and off like a post.
+      const back = 0.3;
+      this.at.set(a.x - fx * back, a.z, -(a.y - fy * back));
+      const go = a.speed;
+      rag.start(this.at, a.heading, null, fx * go, 0, -fy * go, seatedRest(a.type === VehicleType.Bike ? 0.92 : 0.8));
+      rag.hit(w.rvx - fx * go, 0, -(w.rvy - fy * go), 0.95, 1.6, 0.3);
+      rag.hit(0, 0.8 + launch * 0.9, 0, 0.6, 1.4, 0.15);
       w.rider = null;
     }
     if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();

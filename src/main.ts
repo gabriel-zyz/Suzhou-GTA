@@ -73,7 +73,7 @@ import { copyMocap, newMocapPose } from './people/mocap';
 import { BODY } from './people/body';
 import { Animals } from './people/animals';
 import { Crowd, PERSON_MASS } from './people/crowd';
-import { Ragdoll, Ragdolls } from './people/ragdoll';
+import { Ragdoll, Ragdolls, seatedRest } from './people/ragdoll';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
@@ -473,7 +473,8 @@ async function main(): Promise<void> {
   crowd.setProps(fronts.colliders);
   crowd.setBusStops(world.busStops ?? [], BUS_STOP_STRIDE, (x, y) => belts.islandAt(x, y));
   traffic.ragdolls = ragdolls;
-  traffic.onRiderUp = (look, x, y) => crowd.spawnFleeing(x, y, look, player.position.x, -player.position.z);
+  // Riders knocked off and up again: at the player if they did it (ISSUES P39).
+  traffic.onRiderUp = (look, x, y, heading, byPlayer) => crowd.spawnRider(x, y, look, heading, byPlayer);
   // What slides into the trunks and posts stops or snaps them; what lies across a road traffic steers round.
   fleet.posts = posts;
   traffic.posts = posts;
@@ -1187,7 +1188,9 @@ async function main(): Promise<void> {
     walls.resolveCircle(spot, 0.35, taken.z);
     const look = taken.rider ?? randomLook();
     const rag = ragdolls.spawn(look, false, (r) => crowd.spawnFleeing(r.feet.x, -r.feet.z, look, player.position.x, -player.position.z));
-    rag.start(new THREE.Vector3(spot.x, taken.z + 0.25, -spot.y), taken.heading, null, 0, 0, 0);
+    // Off a bike or scooter from where they sat on it (ISSUES P38), out of a car from standing up out of the door.
+    if (isCycle(taken.type)) rag.start(new THREE.Vector3(spot.x, taken.z, -spot.y), taken.heading, null, 0, 0, 0, seatedRest(taken.type === VehicleType.Bike ? 0.92 : 0.8));
+    else rag.start(new THREE.Vector3(spot.x, taken.z + 0.25, -spot.y), taken.heading, null, 0, 0, 0);
     rag.hit(taken.vx * 0.8 + lx * side * 1.6, 1, -(taken.vy * 0.8 + ly * side * 1.6), 0, 2, 1);
     // Yanked out by the collar: the shoulders go first and they land on their back.
     rag.tilt(lx * side, ly * side, 0.9);
@@ -1705,6 +1708,8 @@ async function main(): Promise<void> {
     prof?.lap('crowd');
     // Bodies thrown about: the ground, walls and posts, and the vehicles near them.
     ragdolls.update(dt, ragWorld, ragNear);
+    // Riders lying hurt far behind (ISSUES P39) are left there.
+    ragdolls.prune(mapX, mapY, 150);
     ragdolls.draw((m, look, pose, ground) => figures.add(m, look, pose, ground));
     posts.update(dt, mapX, mapY);
     prof?.lap('ragdolls, posts');
