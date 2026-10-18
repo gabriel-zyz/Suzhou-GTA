@@ -39,10 +39,11 @@ export const BODY_COLORS: Record<VehicleType, THREE.Color[]> = {
  * footboard, long saddle, chrome rear rack with a backrest pad, tail lamp and
  * plate, telescopic fork, and a hub motor in the back wheel.
  */
-function ebikeGeometry(wheels: boolean): THREE.BufferGeometry {
+export function ebikeGeometry(wheels: boolean, stand: 'down' | 'up' | 'none' = wheels ? 'down' : 'up'): THREE.BufferGeometry {
   const steel = '#80868c';
   const parts: THREE.BufferGeometry[] = [
     ...(wheels ? placedWheels(VehicleType.Ebike) : []),
+    ...(stand !== 'none' ? [centreStandPart(CENTRE_TOP.low, stand)] : []),
     // Hub motor.
     part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
     // Fork legs and the steering head.
@@ -83,6 +84,54 @@ function ebikeGeometry(wheels: boolean): THREE.BufferGeometry {
     box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.55, -0.82),
   ];
   return merge(parts);
+}
+
+/**
+ * An e-bike's centre stand (中撑, ISSUES V33): a steel U hinged under the back of the footboard
+ * (`top`: the pivot's height), its two legs down to the road a little ahead of the pivot with a bar
+ * across their feet and a tab on the left to tread it down by; swung back and up under the body as
+ * it's ridden. Parked, an e-bike stands upright on it. `swing` turns down into up; a Vehicle's
+ * `stand`: 0 down .. 1 up.
+ */
+export function centreStand(top: number): { pivot: THREE.Vector3; down: THREE.Vector3; up: THREE.Vector3; swing: THREE.Quaternion } {
+  const pivot = new THREE.Vector3(0, top, -0.2);
+  const down = new THREE.Vector3(0, 0.012 - top, 0.09);
+  const up = new THREE.Vector3(0, -0.035, -1).normalize().multiplyScalar(down.length());
+  return { pivot, down, up, swing: new THREE.Quaternion().setFromUnitVectors(down.clone().normalize(), up.clone().normalize()) };
+}
+/** Where the e-bikes' centre stands hang: under the step-through's and the rounded one's footboard, the 新国标 one's frame. */
+export const CENTRE_TOP = { low: 0.22, gb: 0.28 };
+
+const centreGeometries = new Map<number, THREE.BufferGeometry>();
+/** The centre stand on its own, down, about its pivot (turned up about it by its swing). */
+export function centreStandGeometry(top: number): THREE.BufferGeometry {
+  let g = centreGeometries.get(top);
+  if (!g) {
+    const c = centreStand(top), steel = '#5f6469', d = c.down;
+    g = merge([
+      ...mirrored((s) => beam([s * 0.1, 0, 0], [s * 0.12, d.y, d.z], 0.022, 0.022, steel)),
+      beam([-0.13, d.y + 0.01, d.z], [0.13, d.y + 0.01, d.z], 0.02, 0.02, steel),
+      // The tab trodden on, out on the left.
+      beam([0.12, d.y * 0.75, d.z * 0.75], [0.21, d.y * 0.72, d.z * 0.72], 0.018, 0.012, steel),
+      box(0.06, 0.012, 0.04, RUBBER, 0.22, d.y * 0.72, d.z * 0.72),
+    ]);
+    centreGeometries.set(top, g);
+  }
+  return g;
+}
+
+/** The centre stand where `stand` puts it (0 down .. 1 up), into `out` (an object about the e-bike's own origin). */
+export function placeCentreStand(out: THREE.Object3D, top: number, stand: number): void {
+  const c = centreStand(top);
+  out.position.copy(c.pivot);
+  out.quaternion.identity().slerp(c.swing, THREE.MathUtils.clamp(stand, 0, 1));
+}
+
+/** The centre stand as part of a body's geometry: down (parked) or up (ridden). */
+export function centreStandPart(top: number, way: 'down' | 'up'): THREE.BufferGeometry {
+  const c = centreStand(top), g = centreStandGeometry(top).clone();
+  if (way === 'up') g.applyQuaternion(c.swing);
+  return g.translate(c.pivot.x, c.pivot.y, c.pivot.z);
 }
 
 /** Far stand-in for the scooter. */
@@ -140,6 +189,12 @@ export const STAND = (() => {
   const up = new THREE.Vector3(0.03, 0.05, -1).normalize().multiplyScalar(down.length());
   return { pivot, down, up, swing: new THREE.Quaternion().setFromUnitVectors(down.clone().normalize(), up.clone().normalize()) };
 })();
+
+/**
+ * How far a shared bike leans over onto its kickstand standing on it (rad, about where the tyres
+ * meet the road; negative: over to its left, where the stand is): the stand's foot just on the road.
+ */
+export const STAND_LEAN = -0.1;
 
 let standGeometry: THREE.BufferGeometry | null = null;
 

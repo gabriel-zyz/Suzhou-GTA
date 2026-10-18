@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BIKE, VehicleType, WHEELS, bikeCranksGeometry, ownBikeGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, wheelGeometry,
+  BIKE, CENTRE_TOP, VehicleType, WHEELS, bikeCranksGeometry, centreStandPart, ebikeGeometry, ownBikeGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, wheelGeometry,
   type WheelSpot,
 } from './models';
 import { AMBER, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, merge, mirrored, part, profile } from './parts';
@@ -122,14 +122,24 @@ const placed = (type: VehicleType, variant: number) => cycleKind(type, variant).
 export function cycleGeometry(type: VehicleType, variant = 0, wheels = true, own = false): THREE.BufferGeometry {
   if (!variant) {
     if (type === VehicleType.Bike) return own ? ownBikeGeometry() : wheels ? vehicleGeometry(type, true) : riddenBikeGeometry(false);
-    return vehicleGeometry(type, wheels);
+    return own ? cached('g-own-scooter', () => ebikeGeometry(false, 'none')) : vehicleGeometry(type, wheels);
   }
   return cached(`g${type}:${variant}:${wheels ? 1 : 0}:${own ? 1 : 0}`, () => {
     const id = cycleKind(type, variant).id;
     const parts = id === 'gb' ? gbEbike() : id === 'round' ? roundEbike() : id === 'kick' ? kickScooter() : id === 'board' ? balanceScooter() : cityBike(!own && wheels);
+    // An e-bike's centre stand: down standing, up ridden; the player's turns as a part of its own (ISSUES V33).
+    const top = centreTopOf(type, variant);
+    if (top !== null && !own) parts.push(centreStandPart(top, wheels ? 'down' : 'up'));
     if (wheels) parts.push(...placed(type, variant));
     return merge(parts);
   });
+}
+
+/** The pivot height of the centre stand an e-bike of variant v stands on (models.ts centreStand), or null: none (a kick scooter, a balance board, a bicycle). */
+export function centreTopOf(type: VehicleType, variant = 0): number | null {
+  if (type !== VehicleType.Ebike) return null;
+  const id = cycleKind(type, variant).id;
+  return id === 'gb' ? CENTRE_TOP.gb : id === 'scooter' || id === 'round' ? CENTRE_TOP.low : null;
 }
 
 /** Variant v afar: a few boxes. */

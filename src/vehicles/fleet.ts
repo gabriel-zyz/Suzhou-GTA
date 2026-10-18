@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { DUTY_CAR_MODELS, type WorldData } from '../world/types';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, MAX_DENTS, VehicleType, bikeCranksGeometry, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
+import { BODY_COLORS, MAX_DENTS, STAND_LEAN, VehicleType, bikeCranksGeometry, centreStandGeometry, placeCentreStand, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
 import { CARS, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, parkedModel, placeRandom, rimOf, springsOf } from './cars';
 import { packTraits } from './traits';
 import { BUS, busGeometry } from './bus';
-import { cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
+import { centreTopOf, cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { harm, newWreck, type Wreck } from './wreck';
@@ -246,6 +246,8 @@ export interface Vehicle {
   knocked?: Knock;
   /** A shared bike's kickstand: 0 down (parked) .. 1 swung up (ridden; ISSUES V20). */
   stand?: number;
+  /** The lean a standalone bike stands at, left alone (rad, as sync's `lean`): over onto its kickstand (STAND_LEAN, ISSUES V33). */
+  roll?: number;
   /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
   box?: THREE.Color;
   /** A standalone vehicle's body on its springs, its wheels turning (suspension.ts), and the wheels. */
@@ -266,6 +268,9 @@ export interface Vehicle {
   /** Out of traffic or taken from it: done with, it goes once far enough away (Fleet.prune). */
   transient?: boolean;
 }
+
+/** A shared bike with its kickstand down (V20): it leans over onto it (STAND_LEAN, ISSUES V33). The other bicycles stand on a centre stand. */
+const onStand = (v: Vehicle) => v.type === VehicleType.Bike && !v.variant && (v.stand ?? 0) < 0.5 && !v.driven;
 
 /** Someone at the wheel of a standalone vehicle (drive.ts Driver): how it moves, and taking a knock as it drives. */
 export interface Driven {
@@ -438,7 +443,9 @@ export class Fleet {
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const up = new THREE.Vector3(0, 1, 0);
-    const place = (v: Vehicle) => m.compose(p.set(v.x, v.z, -v.y), q.setFromAxisAngle(up, v.heading), one);
+    // (A shared bike stands leant over onto its kickstand, ISSUES V33.)
+    const lean = new THREE.Euler(0, 0, 0, 'YXZ');
+    const place = (v: Vehicle) => m.compose(p.set(v.x, v.z, -v.y), onStand(v) ? q.setFromEuler(lean.set(0, v.heading, STAND_LEAN)) : q.setFromAxisAngle(up, v.heading), one);
     this.buildCars(material, place);
     this.buildCycles(material, place);
     for (const list of batches.values()) {
@@ -653,6 +660,8 @@ export class Fleet {
       v.occupied = false;
       this.evicted.push(v);
     }
+    // A shared bike left on its kickstand leans on it.
+    if (onStand(v)) v.roll ??= STAND_LEAN;
     const car = v.type === VehicleType.Car, bus = v.type === VehicleType.Bus;
     v.lamps ??= new THREE.Vector4(0, 0, 0, plateLamp(v));
     if (car || bus) v.dents ??= Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0));
@@ -662,7 +671,8 @@ export class Fleet {
     const bike = v.type === VehicleType.Bike;
     // The body; the wheels turn and steer as parts of their own, set by sync. A car or a bus has its
     // cabin and glass to see it through.
-    const object = new THREE.Mesh(isCycle(v.type) ? cycleGeometry(v.type, v.variant ?? 0, false, bike) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
+    const centre = centreTopOf(v.type, v.variant ?? 0);
+    const object = new THREE.Mesh(isCycle(v.type) ? cycleGeometry(v.type, v.variant ?? 0, false, bike || centre !== null) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
     const glassGeometry = car ? carGeometry(v.model).glass : bus ? busGeometry().glass : null;
     if (glassGeometry?.getAttribute('position').count) {
       const glass = new THREE.Mesh(glassGeometry, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck, traits }));
@@ -698,6 +708,14 @@ export class Fleet {
       stand.name = 'stand';
       stand.castShadow = true;
       placeStand(stand, v.stand ?? 0);
+      object.add(stand);
+    }
+    if (centre !== null) {
+      // An e-bike's centre stand: down parked, up ridden (sync; ISSUES V33).
+      const stand = new THREE.Mesh(centreStandGeometry(centre), material);
+      stand.name = 'stand';
+      stand.castShadow = true;
+      placeCentreStand(stand, centre, v.stand ?? 0);
       object.add(stand);
     }
     object.castShadow = true;
@@ -743,14 +761,12 @@ export class Fleet {
 
   /**
    * Copies a standalone vehicle's map position/heading onto its object, riding the ground's slope
-   * (`bob` m above it); or, off the ground (`air`: its height and nose-up pitch), where it is.
+   * (`bob` m above it), leant over by `lean` (left alone: as it stands, `roll`); or, off the ground
+   * (`air`: its height and nose-up pitch), where it is.
    */
-  sync(v: Vehicle, lean = 0, bob = 0, air?: [number, number]): void {
+  sync(v: Vehicle, lean = v.roll ?? 0, bob = 0, air?: [number, number]): void {
     if (!v.object || v.knocked) return;
-    if (v.type === VehicleType.Bike) {
-      const stand = v.object.getObjectByName('stand');
-      if (stand) placeStand(stand, v.stand ?? 0);
-    }
+    this.placeStands(v);
     if (v.overturned) {
       // On its side or roof it keeps the turn it came to rest in; shoved, it slides along so.
       v.object.position.x = v.x;
@@ -964,13 +980,22 @@ export class Fleet {
     v.knocked.rest = 1;
     object.quaternion.copy(v.knocked.quat);
     object.position.set(v.x, v.z + LIE_LIFT, -v.y);
-    const stand = object.getObjectByName('stand');
-    if (stand) placeStand(stand, v.stand ?? 0);
+    this.placeStands(v);
+  }
+
+  /** A shared bike's kickstand or an e-bike's centre stand where `stand` has it. */
+  private placeStands(v: Vehicle): void {
+    const stand = v.object?.getObjectByName('stand');
+    if (!stand) return;
+    const centre = centreTopOf(v.type, v.variant ?? 0);
+    if (centre !== null) placeCentreStand(stand, centre, v.stand ?? 0);
+    else placeStand(stand, v.stand ?? 0);
   }
 
   /** Someone takes hold of a fallen bike or scooter to lift it (ISSUES P32): no longer lying; it stands as they move it (sync). */
   raise(v: Vehicle): void {
     v.knocked = undefined;
+    v.roll = 0;
     const i = this.flying.indexOf(v);
     if (i >= 0) this.flying.splice(i, 1);
     if (v.object) v.object.rotation.order = 'YXZ';
@@ -984,6 +1009,17 @@ export class Fleet {
     v.knocked = { vx: 0, vy: 0, vz: 0, air: 0, spin: new THREE.Vector3(), quat: v.object.quaternion.clone(), moving: false, side: roll < 0 ? -1 : 1, rest, sunk: false };
     if (!this.flying.includes(v)) this.flying.push(v);
   }
+
+  /**
+   * A shared bike just left standing with its kickstand down (ISSUES V33): from the lean it was let
+   * go at, it falls over onto the stand under its own weight, a pendulum about where the tyres meet
+   * the road, and comes to rest on it (Fleet.update). An e-bike: its centre stand goes down.
+   */
+  settle(v: Vehicle, from: number): void {
+    v.roll = from;
+    this.settling.set(v, from > STAND_LEAN * 0.2 ? -0.15 : 0);
+  }
+  private readonly settling = new Map<Vehicle, number>();
 
   /** Stops a vehicle sliding (something else moves it now: a Driver, blown into the air). */
   unshove(v: Vehicle): void {
@@ -1121,6 +1157,27 @@ export class Fleet {
   /** Moves the e-bikes that have been knocked flying and the cars shoved along. `walls` keeps them out of buildings. */
   update(dt: number, walls?: { resolveCircle(pos: { x: number; y: number }, radius: number, y?: number, vehicle?: boolean): void }): void {
     const pos = { x: 0, y: 0 }, kick = this.kick;
+    for (const [v, w] of this.settling) {
+      if (!v.object || v.driven || v.knocked) { this.settling.delete(v); continue; }
+      if (v.type === VehicleType.Ebike) {
+        // Its centre stand trodden down and the scooter pulled back up onto it.
+        v.stand = Math.max(0, (v.stand ?? 0) - dt * 3.5);
+        if (v.stand <= 0) this.settling.delete(v);
+        this.sync(v);
+        continue;
+      }
+      if ((v.stand ?? 0) > 0.01) { this.settling.delete(v); continue; }
+      // Its weight (the middle some 0.6 m up) pulling it on over the further it leans.
+      const roll = (v.roll ?? 0) + w * dt, nw = w + (9.81 / 0.6) * Math.sin(roll) * dt;
+      if (roll <= STAND_LEAN) {
+        v.roll = STAND_LEAN;
+        this.settling.delete(v);
+      } else {
+        v.roll = roll;
+        this.settling.set(v, nw);
+      }
+      this.sync(v);
+    }
     for (const [v, s] of this.shoved) {
       const sp = Math.hypot(s.vx, s.vy);
       const k = sp > 0 ? Math.max(0, sp - SCRUB * dt) / sp : 0;

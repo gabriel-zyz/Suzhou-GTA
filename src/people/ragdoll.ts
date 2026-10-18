@@ -51,6 +51,12 @@ const CLEARANCE = 0.3;
 const LIE = 0.9;
 /** Seconds the trunk alone must lie still for, when a limb won't. */
 const SETTLED = 2.2;
+/**
+ * Seconds the hips may stay within PARKED (× the figure's size, m) of one place, whatever twitches
+ * (a hand wedged against a wall, the body draped on a kerb or another's legs, ISSUES P33): lying there.
+ */
+const PARKED_FOR = 2.5;
+const PARKED = 0.15;
 /** Blending from where they lie into the first frame of getting up (s). */
 const BLEND = 0.35;
 const HIP_X = BODY.hip * 0.55;
@@ -155,6 +161,9 @@ export class Ragdoll {
   /** Seconds lying still (all of it, or the trunk alone), and into getting up. */
   private still = 0;
   private settled = 0;
+  /** Where the hips have stayed near (scene), and how long (PARKED_FOR). */
+  private readonly anchor = new THREE.Vector3();
+  private parked = 0;
   private time = 0;
   private riseT = 0;
   /** Where the figure stands, as drawn: the feet (scene) and heading; and its pose. */
@@ -238,7 +247,8 @@ export class Ragdoll {
     }
     this.lastDt = 1 / 60;
     this.phase = 'fly';
-    this.still = this.settled = this.time = this.riseT = 0;
+    this.still = this.settled = this.time = this.riseT = this.parked = 0;
+    this.anchor.set(p[PELVIS * 3], p[PELVIS * 3 + 1], p[PELVIS * 3 + 2]);
     this.topSpeed = Math.hypot(vx, vy, vz);
     this.hardest = 0;
     this.feet.copy(feet);
@@ -324,7 +334,7 @@ export class Ragdoll {
     if (deepest > 0.02) {
       // Knocked about again: not lying still yet.
       a.still = b.still = 0;
-      a.settled = b.settled = 0;
+      a.settled = b.settled = a.parked = b.parked = 0;
     }
     return deepest;
   }
@@ -396,8 +406,14 @@ export class Ragdoll {
     // (a joint the solver can't settle, ISSUES P33): that's lying still too, a little longer.
     const down = p[PELVIS * 3 + 1] - this.ground[PELVIS] < 0.45 * s;
     this.settled = core < 0.3 * s + 0.05 && down ? this.settled + dt : 0;
+    // The hips going nowhere, however the rest twitches or whatever they lie on: lying there too.
+    const pi = PELVIS * 3;
+    if (Math.hypot(p[pi] - this.anchor.x, p[pi + 1] - this.anchor.y, p[pi + 2] - this.anchor.z) > PARKED * s) {
+      this.anchor.set(p[pi], p[pi + 1], p[pi + 2]);
+      this.parked = 0;
+    } else this.parked += dt;
     // Lain still long enough (or a long time anyway, wedged somewhere): up they get.
-    if (!this.out && (this.still > LIE || this.settled > SETTLED || this.time > 12)) this.beginRise(world);
+    if (!this.out && (this.still > LIE || this.settled > SETTLED || this.parked > PARKED_FOR || this.time > 12)) this.beginRise(world);
   }
 
   /** Keeps the bones their length and the trunk its shape. */
@@ -450,13 +466,15 @@ export class Ragdoll {
     }
   }
 
-  /** A point kept out of walls and posts (map), at the height of the ground under it so a low wall still stops it. */
+  /** A point kept out of walls and posts (map), at its own height (and no lower than the ground under it). */
   private wall(i: number, world: RagdollWorld): void {
-    const p = this.p, j = i * 3;
-    if (p[j + 1] - this.ground[i] > 1.4) return;
+    const p = this.p, j = i * 3, r = RADIUS[i] * this.scale;
     pos2.x = p[j];
     pos2.y = -p[j + 2];
-    world.solid(pos2, RADIUS[i] * this.scale, this.ground[i]);
+    // Met by a wall whose top is above the bottom of the point (thrown high, it goes over a low one).
+    // Not by the ground under it: over the drop into the 乐桥 underpass that's the road down there,
+    // and the railing at the top went unmet (ISSUES P33).
+    world.solid(pos2, r, Math.max(this.ground[i], p[j + 1] - r));
     const dx = pos2.x - p[j], dz = -pos2.y - p[j + 2];
     if (dx === 0 && dz === 0) return;
     p[j] = pos2.x;
@@ -562,7 +580,13 @@ export class Ragdoll {
     this.heading = lyWay - clipWay;
     qy.setFromAxisAngle(up, this.heading);
     v3.set(first.hip.x, 0, first.hip.z).multiplyScalar(this.scale).applyQuaternion(qy);
-    this.feet.set(p[PELVIS * 3] - v3.x, this.ground[PELVIS], p[PELVIS * 3 + 2] - v3.z);
+    // Where the clip puts the feet; lying at the edge of a drop (the 乐桥 underpass, a canal bank) or a
+    // step, that may be over it: drawn in towards the hips until the ground there is where they lie.
+    const g0 = this.ground[PELVIS];
+    for (const f of [1, 0.6, 0.3, 0]) {
+      this.feet.set(p[PELVIS * 3] - v3.x * f, g0, p[PELVIS * 3 + 2] - v3.z * f);
+      if (Math.abs(world.ground(this.feet.x, -this.feet.z, g0) - g0) < 0.4) break;
+    }
     // Lying by a wall, the feet the clip puts them on may be in it: up clear of it.
     pos2.x = this.feet.x;
     pos2.y = -this.feet.z;

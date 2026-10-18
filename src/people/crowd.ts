@@ -139,7 +139,31 @@ interface Ped {
    * getting about to go back to.
    */
   argue: { mode: 'go' | 'talk' | 'shout'; timer: number; talk: number; shout: number; gait: Gait } | null;
+  /** Stood round someone knocked down, watching (ISSUES P40). */
+  watch: Watch | null;
 }
+
+/**
+ * Watching someone knocked down (ISSUES P40): where they are (null: gone), and whether they're up
+ * again; how far off this one stands and a little round from straight towards them; seconds left at
+ * it in all and once they're up; the spot stood at (picked again every so often as the body slides
+ * or they get up and go); and their own way of getting about to go back to.
+ */
+interface Watch {
+  at: () => { x: number; y: number; up: boolean } | null;
+  ring: number;
+  round: number;
+  timer: number;
+  after: number;
+  sx: number;
+  sy: number;
+  every: number;
+  gait: Gait;
+}
+/** Who comes to watch: within this of the one knocked down (m; knocked off a bike or scooter, less), and how many of them. */
+const WATCH_FROM = 16;
+const WATCH_FROM_CYCLE = 9;
+const WATCH_SHARE = 0.7;
 
 /** Arguing (ISSUES P39): their own walk, stood talking with their hands, the gestures made bigger. */
 function arguing(g: Gait): Gait {
@@ -776,7 +800,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
@@ -1033,12 +1057,78 @@ export class Crowd {
   private flee(p: Ped, fromX: number, fromY: number, seconds: number): void {
     p.bus = null;
     if (p.state === State.Down) return;
+    if (p.watch) this.stopWatching(p, false);
     p.state = State.Flee;
     p.timer = seconds * (0.8 + Math.random() * 0.4);
     const dx = p.x - fromX, dy = p.y - fromY;
     const d = Math.hypot(dx, dy) || 1;
     p.vx = dx / d;
     p.vy = dy / d;
+  }
+
+  /**
+   * Someone knocked down (ISSUES P40): most of those about within `from` m come over and stand
+   * round them on the pavement, watching, until a while after they're up again. Those already
+   * running from something (a car going up) keep running.
+   */
+  private gather(down: Ped, from: number): void {
+    this.gatherAt(down.x, down.y, from, () => !this.peds.includes(down) ? null : down.rag ? { x: down.rag.x, y: down.rag.y, up: false } : { x: down.x, y: down.y, up: down.state !== State.Down }, down);
+  }
+
+  /** The same round a rider knocked off in the traffic (traffic.ts), lying limp till they're handed over as one of us. */
+  gatherRound(rag: Ragdoll, from = WATCH_FROM): void {
+    let gone = false;
+    this.gatherAt(rag.x, rag.y, from, () => {
+      gone ||= rag.phase === 'done';
+      return gone ? { x: rag.feet.x, y: -rag.feet.z, up: true } : { x: rag.x, y: rag.y, up: false };
+    });
+  }
+
+  private gatherAt(x: number, y: number, from: number, at: Watch['at'], down?: Ped): void {
+    for (const o of this.peds) {
+      if (o === down || o.rag || o.state !== State.Walk || o.argue || o.watch || Math.hypot(o.x - x, o.y - y) > from) continue;
+      // Not everyone: some only look round and walk on.
+      if (Math.random() > WATCH_SHARE) continue;
+      o.bus = null;
+      o.watch = {
+        at, ring: 2.4 + Math.random() * 2.2, round: (Math.random() - 0.5) * 1.2,
+        timer: 40 + Math.random() * 20, after: 4 + Math.random() * 8, sx: o.x, sy: o.y, every: Math.random() * 0.3, gait: o.gait,
+      };
+      // A few get their phone out (calling for help), the rest stand as they stand.
+      if (o.gait.kind !== 'carry' && o.gait.kind !== 'phone' && Math.random() < 0.25) o.gait = ownStyle(ON_PHONE, o.gait.walk);
+      o.route = [];
+      o.stuck = 0;
+      o.lastGap = Infinity;
+    }
+  }
+
+  private stopWatching(p: Ped, walkOn = true): void {
+    if (!p.watch) return;
+    p.gait = p.watch.gait;
+    p.watch = null;
+    if (walkOn) this.backToPavement(p);
+  }
+
+  /**
+   * Where a watcher stands: `ring` m out from the one down, towards the watcher and a little round,
+   * on the pavement; where that's the road, as near it as the pavement goes.
+   */
+  private watchSpot(p: Ped, w: Watch, cx: number, cy: number): void {
+    const a0 = Math.atan2(p.y - cy, p.x - cx) + w.round * 0.15;
+    const kerb = !this.offKerb(p.x, p.y);
+    // Out to `ring` and on as far as needed for the pavement; failing that, a little further round.
+    for (const da of [0, 0.5, -0.5, 1, -1]) {
+      const ux = Math.cos(a0 + da), uy = Math.sin(a0 + da);
+      for (let r = w.ring; r < w.ring + 4; r += 0.4) {
+        const x = cx + ux * r, y = cy + uy * r;
+        if (kerb && this.offKerb(x, y) || !this.free(x, y)) continue;
+        w.sx = x;
+        w.sy = y;
+        return;
+      }
+    }
+    w.sx = p.x;
+    w.sy = p.y;
   }
 
   reset(): void {
@@ -1091,15 +1181,13 @@ export class Crowd {
           const sent = this.struck(p, m);
           if (sent <= 0) continue;
           if (m.player) hits += sent;
-          // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
-          const scare = isCycle(m.type) ? 6 : 15;
-          for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, m.x, m.y, 6);
+          // Bystanders come to see (ISSUES P40).
+          if (p.rag) this.gather(p, isCycle(m.type) ? WATCH_FROM_CYCLE : WATCH_FROM);
         }
       } else if (v && Math.abs(player.speed) > 1.5 && p.state !== State.Down && Math.abs(v.z - p.z) < LEVEL_GAP && this.hitBy(p, v, player.speed)) {
         hits += Math.abs(player.speed);
-        // Bystanders run off; knocking someone off their feet with an e-bike only scares those close by.
-        const scare = isCycle(v.type) ? 6 : 15;
-        for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < scare) this.flee(o, v.x, v.y, 6);
+        // Bystanders come to see (ISSUES P40).
+        this.gather(p, isCycle(v.type) ? WATCH_FROM_CYCLE : WATCH_FROM);
       }
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
       this.step(p, dt, player);
@@ -1179,6 +1267,7 @@ export class Crowd {
     // Hit hard, they lie there (ISSUES P39).
     rag.out = tooHurt(dv);
     if (p.argue) this.stopArguing(p);
+    if (p.watch) this.stopWatching(p, false);
     p.bus = null;
     p.state = State.Down;
     p.route = [];
@@ -1209,7 +1298,7 @@ export class Crowd {
         p.mvx += nx * dv;
         p.mvy += ny * dv;
       }
-      for (const o of this.peds) if (o !== p && !o.rag && Math.hypot(o.x - p.x, o.y - p.y) < 8) this.flee(o, x, y, 5);
+      if (p.rag) this.gather(p, WATCH_FROM);
       lost += dv / (sp || 1);
     }
     return Math.min(0.8, lost);
@@ -1245,7 +1334,7 @@ export class Crowd {
       if (p.rag || p.state === State.Down || z < p.z || z > p.z + 1.8 || Math.hypot(p.x - x, p.y - y) > r + RADIUS) continue;
       this.knockDown(p, p.mvx + vx, p.mvy + vy, 1.8, 2, Math.hypot(vx, vy, vz));
       (p.rag as Ragdoll | null)?.hit(0, vz, 0, 5, 6, 1);
-      for (const o of this.peds) if (o !== p && !o.rag && Math.hypot(o.x - p.x, o.y - p.y) < 10) this.flee(o, x, y, 5);
+      this.gather(p, WATCH_FROM);
       any = true;
     }
     return any;
@@ -1261,7 +1350,7 @@ export class Crowd {
       if (closing < 4.5) continue;
       // Two people much of a weight: they take about half of it.
       this.knockDown(p, nx * closing * 0.6 + p.mvx * 0.4, ny * closing * 0.6 + p.mvy * 0.4, 1.4, 1.6);
-      for (const o of this.peds) if (o !== p && Math.hypot(o.x - p.x, o.y - p.y) < 8) this.flee(o, x, y, 5);
+      this.gather(p, WATCH_FROM_CYCLE);
       hit += closing;
     }
     return hit;
@@ -1455,6 +1544,36 @@ export class Crowd {
           p.lastGap = gap;
           if (p.stuck > 5) this.stopArguing(p);
         } else a.mode = 'talk';
+      } else if (p.watch) {
+        // Stood round someone knocked down, watching (ISSUES P40).
+        const w = p.watch, c = w.at();
+        w.timer -= dt;
+        if (c?.up) w.after -= dt;
+        dx = 0;
+        dy = 0;
+        speed = 0;
+        if (!c || w.timer <= 0 || w.after <= 0 || Math.hypot(c.x - p.x, c.y - p.y) > WATCH_FROM + 10) this.stopWatching(p);
+        else {
+          // (Once they're up, the watchers stay put, turning to see them go.)
+          w.every -= dt;
+          if (w.every <= 0 && !c.up) {
+            w.every = 1;
+            this.watchSpot(p, w, c.x, c.y);
+          }
+          dx = w.sx - p.x;
+          dy = w.sy - p.y;
+          const gap = Math.hypot(dx, dy);
+          // A brisk few steps over; there, turned to look.
+          speed = gap > 0.4 ? Math.min(p.pace * 1.25, 1.8, gap * 1.5) : 0;
+          if (gap <= 0.4) {
+            dx = c.x - p.x;
+            dy = c.y - p.y;
+          }
+          // Held up on the way (a wall, the crowd): they watch from where they've got to.
+          p.stuck = gap > 0.4 && gap > p.lastGap - 0.05 * dt ? p.stuck + dt : 0;
+          p.lastGap = gap;
+          if (p.stuck > 2) { w.sx = p.x; w.sy = p.y; p.stuck = 0; }
+        }
       } else if (p.bus) {
         // At a bus stop: stood in front of the shelter facing the road, or off to the front door of the bus that's come.
         const b = p.bus, door = b.boarding ? this.doorOf(b.boarding) : null;

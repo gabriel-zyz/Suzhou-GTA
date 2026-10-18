@@ -475,6 +475,7 @@ async function main(): Promise<void> {
   traffic.ragdolls = ragdolls;
   // Riders knocked off and up again: at the player if they did it (ISSUES P39).
   traffic.onRiderUp = (look, x, y, heading, byPlayer) => crowd.spawnRider(x, y, look, heading, byPlayer);
+  traffic.onRiderDown = (rag) => crowd.gatherRound(rag);
   // What slides into the trunks and posts stops or snaps them; what lies across a road traffic steers round.
   fleet.posts = posts;
   traffic.posts = posts;
@@ -728,9 +729,10 @@ async function main(): Promise<void> {
       // Let go of at speed it runs on and falls over; at a stop it stands where it was left.
       if (fast) fleet.topple(v, d.vx, d.vy);
       else {
-        // Left standing (no room to get off properly): on its kickstand.
+        // Left standing (no room to get off properly): on its kickstand, falling over onto it (ISSUES V33).
         if (v.type === VehicleType.Bike) v.stand = 0;
-        fleet.sync(v);
+        fleet.sync(v, 0);
+        if (isCycle(v.type)) fleet.settle(v, 0);
       }
     } else {
       d.loose = fast ? 'coast' : 'brake';
@@ -943,8 +945,10 @@ async function main(): Promise<void> {
     // Whoever was waiting in it is pulled out (not sent running from the far door).
     const evicted = fleet.evicted.indexOf(v);
     if (evicted >= 0) fleet.evicted.splice(evicted, 1);
-    boarding = { v, kind, side, path, walk: 0, limit, closest: Infinity, stall: 0, move: null, t: 0, room, victim, victimDown: false, tip: lie || tip, lie, stand: v.stand ?? 0, driver: null };
-    if (kind !== 'car' && !lie) fleet.sync(v, tip);
+    // (Stood on its kickstand it leans on it, ISSUES V33: the move takes it from there.)
+    const stood = tip || (v.roll ?? 0);
+    boarding = { v, kind, side, path, walk: 0, limit, closest: Infinity, stall: 0, move: null, t: 0, room, victim, victimDown: false, tip: lie || stood, lie, stand: v.stand ?? 0, driver: null };
+    if (kind !== 'car' && !lie) fleet.sync(v, stood);
     return true;
   };
 
@@ -1084,7 +1088,12 @@ async function main(): Promise<void> {
       const d = b.driver!;
       if (isCycle(v.type)) {
         d.release();
+        // Let go of with its kickstand down: over onto it (ISSUES V33).
+        v.roll = boardAt.tip;
         fleet.sync(v);
+        if (v.type === VehicleType.Bike && (v.stand ?? 1) < 0.01) fleet.settle(v, boardAt.tip);
+        // An e-bike pulled back up onto its centre stand.
+        if (v.type === VehicleType.Ebike) fleet.settle(v, 0);
       } else {
         d.loose = 'brake';
         loose.push(d);
@@ -1133,7 +1142,7 @@ async function main(): Promise<void> {
     const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z, undefined, 0, false, undefined, undefined, f.variant);
     v.transient = true;
     // It was being ridden: the kickstand up.
-    if (f.type === VehicleType.Bike) v.stand = 1;
+    if (isCycle(f.type)) { v.stand = 1; v.roll = 0; }
     fleet.lay(v, f.side);
     if (!getIn(v)) hud.flash('过不去');
   };
@@ -1166,7 +1175,7 @@ async function main(): Promise<void> {
     const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, isCycle(taken.type) && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate, taken.traits, taken.variant);
     v.transient = true;
     v.health = taken.health;
-    if (taken.type === VehicleType.Bike) v.stand = 1;
+    if (isCycle(taken.type)) { v.stand = 1; v.roll = 0; }
     if (v.dents && taken.dent.w > 0) v.dents[0].copy(taken.dent);
     // A car's passengers get out of the far side and run (a bus's below).
     if (taken.type !== VehicleType.Bus) taken.passengers.forEach((look, k) => {

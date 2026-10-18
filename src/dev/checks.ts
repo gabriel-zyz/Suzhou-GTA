@@ -15,7 +15,8 @@ import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
 import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
-import { BIKE, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
+import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
+import { centreTopOf } from '../vehicles/cycles';
 import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
@@ -991,7 +992,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'hurt-or-argue', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'explosion', 'post-falls-on', 'body-bowls', 'bodies-apart', 'rider-tumble', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'hurt-or-argue', 'crowd-watch', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'traffic-knocks', 'explosion', 'post-falls-on', 'body-bowls', 'bodies-apart', 'rider-tumble', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -1211,6 +1212,67 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       }
       await check('hurt-or-argue', () => ({ value: wrong.length, detail: [`${hurtRuns} 次（重伤、轻伤、轻伤主角走远各一次 × 街口）`, ...(wrong.length ? [`${places(wrong)}（${wrongWhy.join('、')}）`] : [])] }));
 
+      // P40：有人被撞倒，旁边 12 m 内的路人走过来围着看（倒着时有人站定在离身体 1.5–7 m、人行道上，不跑开、不下车道、不站到离骨盆 0.9 m 以内），
+      // 人起来后 30 秒内散开。轻伤、主角在 100 m 外（不去理论），一个街口 8 个路人。
+      const badWatch: [number, number][] = [], badWatchWhy: string[] = [];
+      let watchRuns = 0, watchers = 0;
+      for (const [, x0, y0] of SPOTS) {
+        let sp: { x: number; y: number } | null = null;
+        for (let r = 2; r < 40 && !sp; r += 1.5) {
+          const x = x0 + Math.cos(r * 1.7) * r, y = y0 + Math.sin(r * 1.7) * r;
+          if (crowd.free(x, y) && !crowd.offKerb(x, y)) sp = { x, y };
+        }
+        if (!sp) continue;
+        watchRuns++;
+        const far = { x: sp.x + 100, y: sp.y, z: terrain.heightAt(sp.x + 100, sp.y), speed: 0, vehicle: null };
+        player.teleport(far.x, far.y);
+        cam.position.set(sp.x, 30, -sp.y + 30);
+        cam.lookAt(sp.x, 0, -sp.y);
+        cam.updateMatrixWorld();
+        const near = crowd.nearestLeg(sp.x, sp.y);
+        if (!near) continue;
+        const others: { p: any; kerb: boolean }[] = [];
+        for (let i = 0; i < 24 && others.length < 8; i++) {
+          const a = i * 2.4, r = 4 + (i % 4) * 2.5, x = sp.x + Math.cos(a) * r, y = sp.y + Math.sin(a) * r;
+          if (!crowd.free(x, y) || crowd.offKerb(x, y)) continue;
+          const n = crowd.nearestLeg(x, y);
+          if (n) others.push({ p: crowd.add(x, y, n.leg, n.t, n.offset, randomLook(Math.random, 'walk')), kerb: true });
+        }
+        const p = crowd.add(sp.x, sp.y, near.leg, near.t, near.offset, randomLook(Math.random, 'walk'));
+        crowd.knockDown(p, 5, 0, 0.55, 1.5, 5);
+        (crowd as any).gather(p, 16);
+        let upWhere = '', came = 0, fled = 0, offKerb = 0, upAt = -1, left = -1, closeMin = Infinity;
+        const at10 = new Set<any>();
+        for (let k = 0; k < 60 * 60; k++) {
+          ragdolls.update(DT, g.ragWorld, g.ragNear);
+          crowd.update(DT, cam, far);
+          for (const o of others) {
+            if (!crowd.peds.includes(o.p)) continue;
+            if (o.p.state === 2) fled++;
+            if (o.p.watch && crowd.offKerb(o.p.x, o.p.y)) offKerb++;
+            if (o.p.watch && p.rag && o.p.speed < 0.3 && p.rag.speed() < 0.5) closeMin = Math.min(closeMin, Math.hypot(o.p.x - p.rag.x, o.p.y - p.rag.y));
+          }
+          // Stood still watching, the body down or them just up.
+          for (const o of others) {
+            const d = p.rag ? Math.hypot(o.p.x - p.rag.x, o.p.y - p.rag.y) : Math.hypot(o.p.x - p.x, o.p.y - p.y);
+            if (o.p.watch && o.p.speed < 0.3 && d > 1.5 && d < 7) at10.add(o.p);
+          }
+          if (upAt < 0 && !p.rag && p.state !== 1) {
+            upAt = k;
+            upWhere = others.map((o) => `${o.p.watch ? '看' : o.p.state}${Math.hypot(o.p.x - p.x, o.p.y - p.y).toFixed(1)}${crowd.offKerb(p.x, p.y) ? '车道' : ''}`).join('/');
+          }
+          if (upAt >= 0 && left < 0 && others.every((o) => !o.p.watch)) left = k;
+          if (left >= 0) break;
+        }
+        came = at10.size;
+        watchers += came;
+        const why = came < 2 ? `只有 ${came}/${others.length} 人围过来，倒地 ${upAt < 0 ? '没起' : (upAt / 60).toFixed(1) + ' 秒'}，起来时 ${upWhere}` : fled ? '有人跑开' : offKerb ? `围观的人站上车道（${(offKerb / 60).toFixed(1)} 人秒）` : closeMin < 0.9 ? `站到身上 ${closeMin.toFixed(1)} m` : upAt < 0 ? '倒地的人没起来' : left < 0 || (left - upAt) / 60 > 30 ? '起来后围观的人不散' : '';
+        if (why) { badWatch.push([sp.x, sp.y]); badWatchWhy.push(why); }
+        crowd.reset();
+        tidy();
+      }
+      await check('crowd-watch', () => ({ value: badWatch.length, detail: [`${watchRuns} 个街口，站定围着看的 ${watchers} 人`, ...(badWatch.length ? [`${places(badWatch)}（${badWatchWhy.join('、')}）`] : [])] }));
+
       // P26：14 m/s 跳车：主角倒地后爬起来，车没人开继续往前溜。
       const bails: [number, number][] = [];
       let bailRuns = 0;
@@ -1330,6 +1392,49 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         tidy();
       }
       await check('glass-doors', () => ({ value: smashes.length, detail: [`${smashRuns} 次 13 m/s、${slowRuns} 次 4 m/s 撞车侧面`, ...(smashes.length ? [`快的没碎没松或慢的坏了：${places(smashes)}`] : [])] }));
+
+      // V33：车流里的车侧面被追着连撞几下（每下都不到出车流的 4.5 m/s）：合起来够了就出车流，照单独的车碎窗松门；
+      // 只挨一下，留在车流里什么都不坏。
+      const knocksBad: string[] = [];
+      let knockRuns = 0;
+      {
+        const traffic = g.traffic, cam: THREE.PerspectiveCamera = g.camera;
+        for (const [name, px, py] of SPOTS) {
+          if (knockRuns >= 6) break;
+          Math.random = seeded(11 + knockRuns);
+          player.teleport(px, py);
+          traffic.reset();
+          cam.position.set(px, 30, -py + 30);
+          cam.lookAt(px, 0, -py);
+          cam.updateMatrixWorld();
+          const who = { x: px, y: py, z: terrain.heightAt(px, py), speed: 0, vehicle: null };
+          for (let k = 0; k < 120; k++) traffic.update(DT, cam, who);
+          const a = traffic.agents.find((o: any) => o.type === VehicleType.Car && carShape(o.model)?.doors && massOf(o) <= 1.2 && CARS[o.model]?.lane !== 'walk');
+          if (!a) continue;
+          const many = knockRuns % 2 === 0;
+          knockRuns++;
+          // From its left side, square on, at the middle of the doors.
+          const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), lx = -fy, ly = fx;
+          const hits = many ? 3 : 1, seen: string[] = [], had = new Set(fleet.standalone);
+          for (let k = 0; k < hits; k++) {
+            if (!traffic.agents.includes(a)) break;
+            const pos = { x: a.x + lx * (a.spec.hw + 0.3), y: a.y + ly * (a.spec.hw + 0.3) };
+            const before = a.jolt;
+            // (Coming on at it again as it's shoved off: 6.5 m/s faster than it goes, each time.)
+            traffic.strike(pos, 0.45, a.z, -lx * 6.5 + fx * a.speed + a.kvx, -ly * 6.5 + fy * a.speed + a.kvy, VehicleType.Car);
+            seen.push((a.jolt - before).toFixed(1));
+            traffic.update(DT, cam, who);
+          }
+          const left = !traffic.agents.includes(a);
+          let broke = false;
+          for (const v of fleet.standalone as any[]) if (!had.has(v) && v.wreck && (Math.max(v.wreck.panes.z, v.wreck.panes.w, v.wreck.panesB.x, v.wreck.panesB.y) >= 2 || (v.wreck.look.x & 30))) broke = true;
+          if (many && (!left || !broke)) knocksBad.push(`${name} 连挨三下${left ? '出了车流没坏' : '还在车流里'}（每下 ${seen.join('/')}）`);
+          if (!many && (left || broke)) knocksBad.push(`${name} 挨一下（${seen.join('/')}）就${left ? '出了车流' : '坏了'}`);
+          traffic.reset();
+          tidy();
+        }
+      }
+      await check('traffic-knocks', () => ({ value: knocksBad.length + (knockRuns < 4 ? 1 : 0), detail: [`${knockRuns} 次（一半连挨三下、一半挨一下，每下约 3.9 m/s）`, ...knocksBad] }));
 
       // V16：车况到零：着火，十二秒内爆炸，车被掀起来，旁边 4 m 的人被冲倒，前面 6.5 m 的车被推开。
       const booms: [number, number][] = [];
@@ -1646,10 +1751,30 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         g.exit();
         if (until(600, () => !g.driver && !g.boarding) < 0) stands.push('没下来');
         else if ((v.stand ?? 1) > 0.01) stands.push(`下车后脚撑 ${(v.stand ?? 1).toFixed(2)}`);
+        // V33：放下脚撑后 2 秒内往脚撑那边斜到 STAND_LEAN。
+        else if (until(120, () => Math.abs((v.roll ?? 0) - STAND_LEAN) < 0.005) < 0) stands.push(`下车后没斜到脚撑上（${(v.roll ?? 0).toFixed(3)}）`);
         tidy();
       }
       if (standRuns < 2) stands.push(`只跑了 ${standRuns} 次`);
-      await check('kickstand', () => ({ value: stands.length, detail: [`${standRuns} 次上下单车`, ...stands] }));
+      // V33：电动车停着中撑放下，骑着收起，下车后 1 秒内放下。
+      let centreRuns = 0;
+      for (const run of openRuns(12, 6)) {
+        if (centreRuns >= 2) break;
+        const v = cycleAt(run, VehicleType.EBike);
+        if (centreTopOf(v.type, v.variant ?? 0) === null || (v.stand ?? 0) > 0.01 || !g.getIn(v)) { tidy(); continue; }
+        centreRuns++;
+        if (until(600, () => !!g.driver && !g.boarding) < 0) { stands.push('电动车没骑上'); tidy(); continue; }
+        until(60, () => false, keys(['KeyW']));
+        if ((v.stand ?? 0) < 0.99) stands.push(`电动车骑着中撑 ${(v.stand ?? 0).toFixed(2)}`);
+        g.driver.halt = true;
+        until(300, () => Math.abs(g.driver.speed) < 0.08 && g.driver.footing.down > 0.95);
+        g.exit();
+        if (until(600, () => !g.driver && !g.boarding) < 0) stands.push('电动车没下来');
+        else if (until(60, () => (v.stand ?? 1) <= 0) < 0) stands.push(`电动车下车后中撑 ${(v.stand ?? 1).toFixed(2)}`);
+        tidy();
+      }
+      if (centreRuns < 2) stands.push(`电动车只跑了 ${centreRuns} 次`);
+      await check('kickstand', () => ({ value: stands.length, detail: [`${standRuns} 次上下单车，${centreRuns} 次上下电动车`, ...stands] }));
 
       await check('board-in-out', () => ({ value: boards.length, detail: [`${carRuns} 次汽车、${cycleRuns} 次单车电动车上下车`, ...(boards.length ? [`${places(boards)}（${boardWhy.join('、')}）`] : [])] }));
 

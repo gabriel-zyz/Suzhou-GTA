@@ -695,7 +695,9 @@ export class Driver implements Driven {
     if (v.sway) swayStep(v.sway, v.type, dt, this.speed, v.heading, this.air ? this.y : ground, this.steer);
     if (cycle) this.footwork(dt, c, scooting);
     // Ridden, the kickstand is up (getting on flicks it up, main.ts stepBoarding; got straight on, it's kicked up now).
-    if (v.type === VehicleType.Bike && (v.stand ?? 0) < 1) v.stand = Math.min(1, (v.stand ?? 0) + dt * 4);
+    // (An e-bike's centre stand swings up as it's rocked forward off it, ISSUES V33.)
+    if (isCycle(v.type) && (v.stand ?? 0) < 1) v.stand = Math.min(1, (v.stand ?? 0) + dt * 4);
+    v.roll = 0;
     this.fleet.sync(v, this.lean + jolt * 0.07 + this.footing.roll, Math.abs(jolt) * 0.08, this.air ? [this.y, this.pitch] : undefined);
     // The cranks follow the back wheel while pedalling (freewheeling, they stop); a pedicab's too.
     if (v.type === VehicleType.Bike || (v.type === VehicleType.Car && CARS[v.model]?.trike === 'pedicab')) {

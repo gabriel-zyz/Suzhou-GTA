@@ -16,7 +16,7 @@ import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspens
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, wear, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
-import { seatedRest, tooHurt, type Ragdolls } from '../people/ragdoll';
+import { seatedRest, tooHurt, type Ragdoll, type Ragdolls } from '../people/ragdoll';
 import { harm } from './wreck';
 import type { Undershadows } from './undershadow';
 import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, setBusRoutes } from './bus';
@@ -241,6 +241,14 @@ interface Agent {
   health: number;
   /** Knocked too hard to drive on: taken out of traffic at the end of the frame (leave). */
   out: boolean;
+  /**
+   * This knock and those just before it (m/s, dying away in a sixth of a second, as wreck.ts's
+   * `jolt`): a crash often comes as a few knocks, a scrape as many; and where the last one was.
+   * Enough of it together puts a car out of traffic, breaking what it breaks (ISSUES V33).
+   */
+  jolt: number;
+  hitX: number;
+  hitY: number;
 }
 
 /** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
@@ -599,6 +607,8 @@ export class Traffic {
   /** Riders knocked off go limp here (main.ts sets it), and are handed to the crowd once up again (onRiderUp). */
   ragdolls: Ragdolls | null = null;
   onRiderUp: ((look: Look, x: number, y: number, heading: number, byPlayer: boolean) => void) | null = null;
+  /** A rider just knocked off, lying limp (main.ts sets it: people about come over to look, ISSUES P40). */
+  onRiderDown: ((rag: Ragdoll) => void) | null = null;
   /** The player as at the last update: who struck what (a rider knocked off by the player argues with them, ISSUES P39). */
   private who: PlayerState | null = null;
   /** The trunks and posts along the streets (world/posts.ts): what a car shoved off its lane runs into. main.ts sets it. */
@@ -1165,7 +1175,7 @@ export class Traffic {
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
-      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false,
+      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0,
     };
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
     const plan: Planned = { leg, offset, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
@@ -1720,9 +1730,11 @@ export class Traffic {
       this.drive(a, dt, byId);
       this.pose(a, dt);
       if (a.out) {
-        this.leave(i);
+        if (a.jolt > 0) this.leave(i, a.hitX, a.hitY, a.jolt);
+        else this.leave(i);
         continue;
       }
+      a.jolt *= Math.exp(-dt * 6);
       a.z = this.terrain.heightAt(a.x, a.y, a.z);
       swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
@@ -1873,7 +1885,10 @@ export class Traffic {
             b.stunned = Math.max(b.stunned, 2);
             addDent(b.dent, b, c[0], c[1], 0.55, j / mb);
             // Knocked off its lane altogether: out of traffic at the end of the frame.
-            if (j / mb > LEAVE_KNOCK) b.out = true;
+            b.jolt += j / mb;
+            b.hitX = c[0];
+            b.hitY = c[1];
+            if (b.jolt > LEAVE_KNOCK) b.out = true;
           }
           break;
         }
@@ -1981,7 +1996,9 @@ export class Traffic {
       addKick(kick, -c[2] * j, -c[3] * j, c[0], c[1]);
       vx -= (c[2] * j) / mass;
       vy -= (c[3] * j) / mass;
-      if (j / m2 > LEAVE_KNOCK) this.leave(i, c[0], c[1], j / m2);
+      // (A few knocks together count as one crash, as a car on its own takes them: wreck.ts harm.)
+      a.jolt += j / m2;
+      if (a.jolt > LEAVE_KNOCK) this.leave(i, c[0], c[1], a.jolt);
     }
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
@@ -2120,6 +2137,7 @@ export class Traffic {
       rag.hit(w.rvx - fx * go, 0, -(w.rvy - fy * go), 0.95, 1.6, 0.3);
       rag.hit(0, 0.8 + launch * 0.9, 0, 0.6, 1.4, 0.15);
       w.rider = null;
+      this.onRiderDown?.(rag);
     }
     if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
   }
