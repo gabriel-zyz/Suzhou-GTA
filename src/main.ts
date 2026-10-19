@@ -3,7 +3,7 @@ import './style.css';
 import { ColourGrade } from './grade';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
-import { WaterReflection, addCanalStone, addRiverSteps, buildCanals, type RiverStep } from './world/canals';
+import { WaterReflection, addBankLadders, addCanalStone, addRiverSteps, buildCanals, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline, loadSkylineData } from './world/skyline';
 import { buildMarkings } from './world/markings';
@@ -282,6 +282,7 @@ async function main(): Promise<void> {
   const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
   let riverSteps: RiverStep[] = [];
+  let ladders: BankLadder[] = [];
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
     shops,
     inWater: (x, y) => terrain.inWater(x, y),
@@ -323,7 +324,10 @@ async function main(): Promise<void> {
       // down into the water (ISSUES R43).
       const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
       const walled = (x: number, y: number) => [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseAt(x + dx, y + dy));
-      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && (stationBanks?.railed(x, y) ?? true), detailAt);
+      // Ladders up the open banks (ISSUES P42); the railing opens over them too.
+      ladders = addBankLadders(terrain, (x, y) => houseAt(x, y) || inGarden(x, y) || !(stationBanks?.railed(x, y) ?? true), riverSteps, detailAt);
+      const onLadder = (x: number, y: number) => ladders.some((l) => Math.hypot(l.x - x, l.y - y) < 1.4);
+      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !onLadder(x, y) && !walled(x, y) && (stationBanks?.railed(x, y) ?? true), detailAt);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);
@@ -1366,6 +1370,8 @@ async function main(): Promise<void> {
   const waterExits: WaterExits = {
     terrain,
     steps: riverSteps,
+    ladders,
+    splash: (x, y, speed) => { if (Math.abs(x - player.position.x) < 80 && Math.abs(y + player.position.z) < 80) exhaust.splash(x, y, WATER_LEVEL, speed); },
     clear: (fx, fy, x, y, z) => {
       for (let k = 1; k <= 4; k++) {
         const q = { x: fx + ((x - fx) * k) / 4, y: fy + ((y - fy) * k) / 4 };
@@ -1488,7 +1494,7 @@ async function main(): Promise<void> {
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ferry, station, boardFerry, alightFerry,
+    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     get boarding() { return boarding; },
@@ -1667,7 +1673,7 @@ async function main(): Promise<void> {
       const boat = ferry?.boardable(px, py, pz) ?? null;
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
       if (player.rag) hud.setPrompt('');
-      else if (player.swim) hud.setPrompt(player.afloat ? '在水里：游到河埠头，或往没栏杆的岸边游，就能爬上去' : '');
+      else if (player.swim) hud.setPrompt(player.afloat ? '在水里：游到河埠头或岸边的爬梯，就能上岸' : '');
       else if (boat) hud.setPrompt(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
       else if (landing === 0 || landing === 1) {
         const lying = ferry?.waitingAt(landing as 0 | 1);

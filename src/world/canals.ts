@@ -861,3 +861,104 @@ export function addRiverSteps(
   console.info(`[canals] ${placed.length} river steps`);
   return placed;
 }
+
+/**
+ * A ladder up the bank (ISSUES P42): where it stands on the bank's edge (map), the bank's normal
+ * into the water and its direction along, the point in the water to swim to, the foot of the
+ * ladder (a little under the water) and the coping at its top (heights).
+ */
+export interface BankLadder {
+  x: number;
+  y: number;
+  nx: number;
+  ny: number;
+  tx: number;
+  ty: number;
+  water: [number, number];
+  foot: number;
+  top: number;
+}
+
+/** Bank ladders: how far apart along the open banks (m, more or less at random), how far off river steps, the rungs' spacing. */
+const LADDER = { every: [150, 300] as const, offSteps: 25, rung: 0.3, width: 0.44, out: 0.13, bar: 0.035, rail: 0.85 };
+const STEEL = new THREE.Color('#9aa1a6');
+const STEEL_DARK = new THREE.Color('#6f767b');
+
+/**
+ * Stainless rescue ladders (救生爬梯) set into the stone banks of the canals and the moat, as on
+ * Suzhou's embankments: two stiles standing off the wall on brackets, from under the water up to
+ * the coping, U-shaped rungs every 30 cm, and the stiles carried on over the coping as grab rails
+ * that bend down into the bank behind it. One every 150–300 m (at random) along banks that are open
+ * behind (no house, no bridge, no garden pond), clear of the river steps. Returns where they are,
+ * for the railing to open over and for anyone in the water to climb out by.
+ */
+export function addBankLadders(
+  terrain: Terrain, blocked: (x: number, y: number) => boolean, steps: readonly RiverStep[], chunkAt: (x: number, y: number) => MeshBuilder,
+): BankLadder[] {
+  const placed: BankLadder[] = [];
+  // Its own random stream, so the rest of the town stays as it was.
+  let seed = 0x51ad;
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  let next = LADDER.every[0] * (0.3 + rnd()), prevEnd: [number, number] | null = null;
+  for (const r of terrain.banks) {
+    const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
+    if (len < 0.05) continue;
+    if (prevEnd && Math.hypot(prevEnd[0] - r.ax, prevEnd[1] - r.ay) > 0.1) next = Math.min(next, LADDER.every[0] * (0.3 + rnd()));
+    prevEnd = [r.bx, r.by];
+    if (r.underDeck || r.passable) continue;
+    const tx = (r.bx - r.ax) / len, ty = (r.by - r.ay) / len;
+    for (let s = 0.5; s < len - 0.5; s += 1) {
+      next -= 1;
+      if (next > 0) continue;
+      const x = r.ax + tx * s, y = r.ay + ty * s;
+      const lx = x - r.nx * 0.8, ly = y - r.ny * 0.8, top = terrain.heightAt(lx, ly);
+      const ok = terrain.inWater(x + r.nx * 1.2, y + r.ny * 1.2) && !terrain.inWater(lx, ly) && Math.abs(top - BANK_TOP) < 0.35
+        && !terrain.deckAt(x, y) && [-6, 0, 6].every((d) => !terrain.deckAt(x + tx * d + r.nx, y + ty * d + r.ny))
+        && ![0.6, 1.5].some((d) => blocked(x - r.nx * d, y - r.ny * d)) && !steps.some((p) => Math.hypot(p.x - x, p.y - y) < LADDER.offSteps)
+        && !placed.some((p) => Math.hypot(p.x - x, p.y - y) < LADDER.every[0] * 0.6);
+      if (!ok) continue;
+      next = LADDER.every[0] + rnd() * (LADDER.every[1] - LADDER.every[0]);
+      const foot = WATER_LEVEL - 0.9;
+      placed.push({ x, y, nx: r.nx, ny: r.ny, tx, ty, water: [x + r.nx * 0.75, y + r.ny * 0.75], foot, top: BANK_TOP });
+      ladder(chunkAt(x, y), x, y, r.nx, r.ny, tx, ty, foot);
+    }
+  }
+  console.info(`[canals] ${placed.length} bank ladders`);
+  return placed;
+}
+
+/** One ladder's bars, at bank point (x, y). */
+function ladder(b: MeshBuilder, x: number, y: number, nx: number, ny: number, tx: number, ty: number, foot: number): void {
+  const L = LADDER, h = L.bar / 2;
+  /** A square bar from a to b (map x, y, height), its sides square to the bank. */
+  const bar = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, color: THREE.Color) => {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz);
+    if (l < 1e-3) return;
+    // Two directions across it: along the bank (or up, for a bar along the bank) and the rest.
+    const u = Math.abs(dx * tx + dy * ty) / l > 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(tx, ty, 0);
+    const d = new THREE.Vector3(dx / l, dy / l, dz / l);
+    const w = new THREE.Vector3().crossVectors(d, u).normalize();
+    u.crossVectors(w, d).normalize();
+    const P = (px: number, py: number, pz: number, su: number, sw: number) => v3(px + (u.x * su + w.x * sw) * h, py + (u.y * su + w.y * sw) * h, pz + (u.z * su + w.z * sw) * h);
+    const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+    for (let k = 0; k < 4; k++) {
+      const [s0, w0] = corners[k], [s1, w1] = corners[(k + 1) % 4];
+      const f = v3(u.x * (s0 + s1) + w.x * (w0 + w1), u.y * (s0 + s1) + w.y * (w0 + w1), u.z * (s0 + s1) + w.z * (w0 + w1));
+      b.quad(P(ax, ay, az, s0, w0), P(bx, by, bz, s0, w0), P(bx, by, bz, s1, w1), P(ax, ay, az, s1, w1), color, f);
+    }
+  };
+  const top = BANK_TOP, ox = nx * L.out, oy = ny * L.out;
+  for (const side of [-1, 1]) {
+    const sx = x + tx * side * (L.width / 2), sy = y + ty * side * (L.width / 2);
+    // The stile, off the wall, and on over the coping as a grab rail bending back into the bank.
+    bar(sx + ox, sy + oy, foot, sx + ox, sy + oy, top + L.rail, STEEL);
+    bar(sx + ox, sy + oy, top + L.rail, sx - nx * 0.45, sy - ny * 0.45, top + L.rail, STEEL);
+    bar(sx - nx * 0.45, sy - ny * 0.45, top + L.rail, sx - nx * 0.45, sy - ny * 0.45, top, STEEL);
+    // Brackets back to the wall.
+    for (let z = foot + 0.4; z < top; z += 0.9) bar(sx + ox, sy + oy, z, sx, sy, z, STEEL_DARK);
+  }
+  // The rungs, the last a step below the coping.
+  for (let z = foot + 0.15; z < top - 0.1; z += L.rung) {
+    bar(x - tx * (L.width / 2) + ox, y - ty * (L.width / 2) + oy, z, x + tx * (L.width / 2) + ox, y + ty * (L.width / 2) + oy, z, STEEL);
+  }
+}

@@ -1606,7 +1606,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       // P41：掉进河里的人浮起来、游到河埠头走上岸，附近没有河埠头的爬上岸边，上岸后接着走；
       // 90 秒内都上岸，脚站在地面上。
       const swimBad: string[] = [];
-      let swimRuns = 0, swimSteps = 0, swimHauls = 0;
+      let swimRuns = 0, swimSteps = 0, swimHauls = 0, swimLadders = 0;
       {
         const cam: THREE.PerspectiveCamera = g.camera;
         const steps: { water: [number, number]; climb: [number, number, number][] }[] = g.riverSteps;
@@ -1619,13 +1619,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             if (terrain.isOpenWater(s.water[0] + dx, s.water[1] + dy)) { spots.push({ x: s.water[0] + dx, y: s.water[1] + dy }); break; }
           }
         }
-        const banks = (terrain.banks as { ax: number; ay: number; bx: number; by: number; nx: number; ny: number; passable: boolean; underDeck: boolean }[]).filter((r) => !r.passable && !r.underDeck);
-        let hauls = 0;
-        for (let i = 0; i < banks.length && hauls < 3; i += 997) {
-          const r = banks[i], x = (r.ax + r.bx) / 2 + r.nx * 2.5, y = (r.ay + r.by) / 2 + r.ny * 2.5;
-          if (!terrain.isOpenWater(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < 90)) continue;
+        // Off some of the bank ladders (5 m out along the water, away from any steps).
+        const ladders: { x: number; y: number; nx: number; ny: number; tx: number; ty: number }[] = g.ladders;
+        for (let i = 0, n = 0; i < ladders.length && n < 3; i += Math.max(1, Math.floor(ladders.length / 3))) {
+          const l = ladders[i], x = l.x + l.nx * 2 + l.tx * 5, y = l.y + l.ny * 2 + l.ty * 5;
+          if (!terrain.isOpenWater(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
           spots.push({ x, y });
-          hauls++;
+          n++;
         }
         for (const sp of spots) {
           swimRuns++;
@@ -1639,15 +1639,15 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           const p = crowd.add(sp.x, sp.y, near.leg, near.t, near.offset, randomLook(Math.random, 'walk'));
           p.z = 0.2;
           crowd.knockDown(p, 1, 0, 0.55, 1.5, 3);
-          let swam = false, hauled = false, outAt = -1;
+          let swam = false, hauled = false, laddered = false, outAt = -1;
           for (let k = 0; k < 60 * 90; k++) {
             ragdolls.update(DT, g.ragWorld, g.ragNear);
             crowd.update(DT, cam, who);
             if (!crowd.peds.includes(p)) break;
-            if (p.swim) { swam = true; hauled ||= !!p.swim.way?.haul; }
+            if (p.swim) { swam = true; hauled ||= p.swim.way?.kind === "haul"; laddered ||= p.swim.way?.kind === "ladder"; }
             if (swam && !p.swim && !p.rag) { outAt = k * DT; break; }
           }
-          if (hauled) swimHauls++; else if (outAt >= 0) swimSteps++;
+          if (hauled) swimHauls++; else if (laddered && outAt >= 0) swimLadders++; else if (outAt >= 0) swimSteps++;
           const ground = terrain.heightAt(p.x, p.y, p.z);
           const why = !crowd.peds.includes(p) ? '人没了' : !swam ? (p.rag ? `没游（${p.rag.phase}）` : '没下水') : outAt < 0 ? `90 秒没上岸（${p.swim?.mode ?? '?'}）` : terrain.isOpenWater(p.x, p.y, p.z) ? '上岸站在水上' : Math.abs(p.z - ground) > 0.3 ? `上岸脚高差 ${(p.z - ground).toFixed(2)}` : '';
           if (why) swimBad.push(`${fmt(sp.x, sp.y)} ${why}`);
@@ -1655,7 +1655,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           tidy();
         }
       }
-      await check('swim-out', () => ({ value: swimBad.length + (swimRuns < 5 ? 1 : 0), detail: [`${swimRuns} 人落水：从河埠头上岸 ${swimSteps}、爬岸 ${swimHauls}`, ...swimBad] }));
+      await check('swim-out', () => ({ value: swimBad.length + (swimRuns < 5 ? 1 : 0) + (swimLadders < 2 ? 1 : 0), detail: [`${swimRuns} 人落水：从河埠头上岸 ${swimSteps}、爬梯子 ${swimLadders}、爬岸 ${swimHauls}`, ...swimBad, ...(swimLadders < 2 ? ['爬梯子上岸的不到 2 人'] : [])] }));
 
       // V17 P27：路灯朝停着的车倒下，架在车上、车顶凹下去；朝路人倒下，把人砸倒。
       const falls: [number, number][] = [], whys: string[] = [];
