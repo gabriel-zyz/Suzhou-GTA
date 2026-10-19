@@ -2301,6 +2301,99 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     }
   });
 
+  // ---------- 第 5 阶段：按导向箭头选车道（ISSUES R49） ----------
+
+  // Run last of the traffic checks, as it leaves traffic and the fleet changed for whatever follows.
+  // At the signalled crossroads with the most lanes coming in, traffic stepped by hand: each car or bus
+  // that reaches the start of the curve through the junction from an approach with arrows is looked at
+  // once, where it actually is across the road, against the arrows of the lane it is in. Counts those
+  // in a lane whose arrows don't go its way, and approaches where some way on has no lane.
+  if (!only || only.includes('lane-turns')) {
+    await check('lane-turns', () => {
+      const random = Math.random;
+      const turns = g.turns;
+      const bad: string[] = [];
+      let seen = 0, noLane = 0, painted = 0;
+      const tmp = [0, 0, 0, 0];
+      // Every way on has a lane with its arrow.
+      const ixs: { i: number; lanes: number }[] = [];
+      signals.intersections.forEach((ix: { approaches: { leg: { edge: GraphEdge; dir: 1 | -1 } }[] }, i: number) => {
+        let lanes = 0;
+        for (const ap of ix.approaches) {
+          const t = turns.approach(ap.leg);
+          if (!t.painted) continue;
+          painted++;
+          lanes += t.offsets.length;
+          let present = 0;
+          for (const r of turns.routes(ap.leg)) present |= r.move;
+          let covered = 0;
+          for (const m of t.masks) covered |= m;
+          if ((present & ~covered) !== 0) { noLane++; bad.push(`没车道的方向 ${fmt(ix.approaches[0] ? signals.intersections[i].x : 0, signals.intersections[i].y)}`); }
+        }
+        ixs.push({ i, lanes });
+      });
+      ixs.sort((a, b) => b.lanes - a.lanes || a.i - b.i);
+      const camera: THREE.PerspectiveCamera = g.camera;
+      try {
+        for (let n = 0; n < 6 && n < ixs.length; n++) {
+          const ix = signals.intersections[ixs[n].i];
+          const inside = new Set<number>(ix.nodes);
+          for (const seed of [1, 2]) {
+            Math.random = seeded(700 + n * 10 + seed);
+            g.player.teleport(ix.x + 40, ix.y + 40);
+            g.traffic.reset();
+            g.crowd.reset();
+            signals.time = 0;
+            camera.position.set(ix.x, 30, -ix.y + 30);
+            camera.lookAt(ix.x, 0, -ix.y);
+            camera.updateMatrixWorld();
+            const who = { x: ix.x + 40, y: ix.y + 40, z: 0, speed: 0, vehicle: null };
+            const done = new Set<string>();
+            let time = 0;
+            for (let step = 0; step < 1200; step++) {
+              time += DT;
+              signals.update(DT);
+              g.figures.begin(camera.position, time);
+              g.traffic.update(DT, camera, who);
+              g.crowd.update(DT, camera, who);
+              g.figures.end();
+              for (const a of g.traffic.agents) {
+                if ((a.type !== VehicleType.Car && a.type !== VehicleType.Bus) || CARS[a.model]?.lane || a.out || Math.abs(a.bias) > 0.4) continue;
+                const k = a.legs.findIndex((p: { d1: number; d2: number }) => a.d >= p.d1 - 0.5 && a.d < p.d1 + 0.5);
+                if (k < 0) continue;
+                const p = a.legs[k];
+                const node = graph.endNode(p.leg);
+                if (!inside.has(node) || inside.has(p.leg.dir > 0 ? p.leg.edge.a : p.leg.edge.b)) continue;
+                const t = turns.approach(p.leg);
+                const key = `${a.id}|${p.leg.edge.id}`;
+                if (!t.painted || done.has(key)) continue;
+                // Where it leaves the junction.
+                let j = k + 1;
+                while (j < a.legs.length && inside.has(graph.endNode(a.legs[j].leg))) j++;
+                if (j >= a.legs.length) continue;
+                done.add(key);
+                seen++;
+                const move = turns.moveOf(p.leg, a.legs[j].leg).move;
+                // Across the road from the leg's centre line, right of travel.
+                const L = p.leg.edge.line.length;
+                graph.point(p.leg, L - graph.cut(node, L), 0, tmp);
+                const lat = (a.x - tmp[0]) * tmp[3] - (a.y - tmp[1]) * tmp[2];
+                let lane = 0;
+                t.offsets.forEach((o: number, i: number) => { if (Math.abs(o - lat) < Math.abs(t.offsets[lane] - lat)) lane = i; });
+                if (!(t.masks[lane] & move)) bad.push(`${fmt(a.x, a.y)} 第 ${lane + 1}/${t.offsets.length} 道（${t.masks[lane]}）走 ${move}`);
+              }
+            }
+          }
+        }
+      } finally {
+        Math.random = random;
+        g.traffic.reset();
+      }
+      const wrong = bad.length - noLane;
+      return { value: bad.length, detail: [`画了箭头的进口道 ${painted} 个；车道最多的 6 个路口各 1200 步 × 种子 1 / 2，到停止线的车 ${seen} 辆，走错道 ${wrong} 辆，没车道的方向 ${noLane} 处`, ...bad.slice(0, 12)] };
+    });
+  }
+
   // ---------- 第 8 阶段：性能 ----------
 
   // F4 F7：出生点单帧耗时（渲染 30 帧取平均，读回一个像素让显卡做完）。只记录。

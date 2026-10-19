@@ -21,6 +21,7 @@ import { harm } from './wreck';
 import type { Undershadows } from './undershadow';
 import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, setBusRoutes } from './bus';
 import { busProps, packTraits, withDoor } from './traits';
+import { Move, carLanes, type Route, type TurnLanes } from '../world/turnLanes';
 
 // AI traffic: cars, e-bikes (电动车) and buses driving on the right around the
 // player. Buses keep to the main roads, pull in at the bus stops on their
@@ -147,7 +148,15 @@ const LIMIT: Record<number, number[]> = {
 /** One leg of a planned route and where it lies along the agent's path. */
 interface Planned {
   leg: Leg;
+  /** Lane offset coming in, and going out (m, right of travel); it moves over between leg distances c0 and c1. */
   offset: number;
+  exit: number;
+  c0: number;
+  c1: number;
+  /** Leg distance where its lane starts on the path (the curve in ends there). */
+  from: number;
+  /** The rest of the way through the junction at its end, chosen as the leg was laid (turnLanes routes). */
+  ahead?: { legs: Leg[]; move: number };
   limit: number;
   /** Path distances: lane start, lane end (the curve through the next node starts), curve end. */
   d0: number;
@@ -162,6 +171,24 @@ interface Planned {
 
 /** A model's meshes in traffic: its body, its glass, the lamps, dents and traits per instance; the plain one for afar. */
 interface ModelSet { body: THREE.InstancedMesh; glass: THREE.InstancedMesh; lamps: THREE.InstancedBufferAttribute; dents: THREE.InstancedBufferAttribute; glassDents: THREE.InstancedBufferAttribute; traits: THREE.InstancedBufferAttribute; glassTraits: THREE.InstancedBufferAttribute; count: number; far: THREE.InstancedMesh; farLamps: THREE.InstancedBufferAttribute; farDents: THREE.InstancedBufferAttribute; farTraits: THREE.InstancedBufferAttribute; farCount: number; dented: number; wasDented: number }
+
+/** Lane offset at leg distance s: moving over smoothly between c0 and c1. */
+function offsetAt(p: Planned, s: number): number {
+  if (p.c1 <= p.c0 || s <= p.c0) return s >= p.c1 && p.c1 > p.c0 ? p.exit : p.offset;
+  if (s >= p.c1) return p.exit;
+  const t = (s - p.c0) / (p.c1 - p.c0);
+  return p.offset + (p.exit - p.offset) * t * t * (3 - 2 * t);
+}
+
+/** Index of the lane nearest an offset. */
+function nearest(lanes: number[], offset: number): number {
+  let best = 0;
+  for (let i = 1; i < lanes.length; i++) if (Math.abs(lanes[i] - offset) < Math.abs(lanes[best] - offset)) best = i;
+  return best;
+}
+
+/** Least distance to move over one lane (m): a turn needing more lanes crossed than its leg has room for is avoided. */
+const LANE_CHANGE = 12;
 
 interface Agent {
   id: number;
@@ -637,6 +664,7 @@ export class Traffic {
     private readonly fleet: Fleet,
     private readonly figures: FigureBatch,
     private readonly signals: Signals | null = null,
+    private readonly turns: TurnLanes | null = null,
     busStops: number[] = [],
     names: string[] = [],
   ) {
@@ -859,16 +887,8 @@ export class Traffic {
     // A paved street that takes cars (宫巷: ISSUES R24) has one lane down the middle; scooters and
     // the odd parked car stand along the shopfronts either side.
     if (e.s === RoadStandard.Pedestrian && e.oneway) return [0];
-    const out: number[] = [];
-    if (e.oneway) {
-      // The motor lanes: left of the non-motor lane and the belt (or railing) beside it.
-      const left = -e.w / 2, width = e.w - e.fence - e.belt;
-      const n = Math.max(1, Math.floor(width / 3.2));
-      for (let i = 0; i < n; i++) out.push(left + ((i + 0.5) * width) / n);
-    } else {
-      const half = e.w / 2, n = Math.max(1, Math.floor(half / 3.2));
-      for (let i = 0; i < n; i++) out.push(((i + 0.5) * half) / n);
-    }
+    // The motor lanes as painted (turnLanes.ts): left of the non-motor lane and the belt (or railing) beside it.
+    const out = carLanes(e);
     // Buses keep to the kerb-side lane, for the stops.
     return type === VehicleType.Bus ? [out[out.length - 1]] : out;
   }
@@ -942,24 +962,28 @@ export class Traffic {
     const L = e.line.length;
     const to = L - this.cut(this.graph.endNode(plan.leg), L);
     plan.d0 = a.path.length;
-    this.graph.point(plan.leg, from, plan.offset, tmp);
-    a.path.push(tmp[0], tmp[1]);
-    // Interior vertices of the polyline, in travel order.
+    plan.from = from;
+    // The polyline's vertices in travel order, and every 2 m while moving over a lane.
+    const at: number[] = [from];
     const cum = e.line.cum;
     const n = cum.length;
-    for (let k = 1; k < n - 1; k++) {
-      const s = plan.leg.dir > 0 ? cum[k] : L - cum[n - 1 - k];
-      if (s > from + 0.05 && s < to - 0.05) {
-        this.graph.point(plan.leg, s, plan.offset, tmp);
-        a.path.push(tmp[0], tmp[1]);
-      }
+    for (let k = 1; k < n - 1; k++) at.push(plan.leg.dir > 0 ? cum[k] : L - cum[n - 1 - k]);
+    if (plan.c1 > plan.c0) for (let s = plan.c0; s <= plan.c1; s += 2) at.push(s);
+    at.push(plan.c1);
+    at.sort((p, q) => p - q);
+    let last = -Infinity;
+    for (const s of at) {
+      if (s < from || s > to - 0.05 || s - last < 0.3) continue;
+      this.graph.point(plan.leg, s, offsetAt(plan, s), tmp);
+      a.path.push(tmp[0], tmp[1]);
+      last = s;
     }
-    this.graph.point(plan.leg, Math.max(to, from), plan.offset, tmp);
+    this.graph.point(plan.leg, Math.max(to, from), plan.exit, tmp);
     a.path.push(tmp[0], tmp[1]);
     plan.d1 = plan.d2 = a.path.length;
     if (a.type === VehicleType.Bus) {
       for (const st of this.stopsOn.get(e.id * 2 + (plan.leg.dir > 0 ? 1 : 0)) ?? []) {
-        if (st.t > from + 4 && st.t < to) a.stops.push({ d: plan.d0 + (st.t - from), stop: st.stop, pull: this.pullIn(e, plan.offset) });
+        if (st.t > from + 4 && st.t < to) a.stops.push({ d: plan.d0 + (st.t - from), stop: st.stop, pull: this.pullIn(e, offsetAt(plan, st.t)) });
       }
     }
   }
@@ -969,7 +993,7 @@ export class Traffic {
     const eA = from.leg.edge, eB = to.leg.edge;
     const LA = eA.line.length, LB = eB.line.length;
     const node = this.graph.endNode(from.leg);
-    const p0 = this.graph.point(from.leg, LA - this.cut(node, LA), from.offset, [0, 0, 0, 0]);
+    const p0 = this.graph.point(from.leg, LA - this.cut(node, LA), from.exit, [0, 0, 0, 0]);
     const p2 = this.graph.point(to.leg, this.cut(node, LB), to.offset, [0, 0, 0, 0]);
     const span = Math.hypot(p2[0] - p0[0], p2[1] - p0[1]);
     const h = uTurn ? Math.max(span * 0.8, 2.5) : span * 0.4;
@@ -988,7 +1012,7 @@ export class Traffic {
   }
 
   private curveClear(a: Agent, from: Planned, to: Planned, pts: number[]): boolean {
-    const key = `${from.leg.edge.id * from.leg.dir}|${to.leg.edge.id * to.leg.dir}|${a.type}|${from.offset.toFixed(1)}|${to.offset.toFixed(1)}`;
+    const key = `${from.leg.edge.id * from.leg.dir}|${to.leg.edge.id * to.leg.dir}|${a.type}|${from.exit.toFixed(1)}|${to.offset.toFixed(1)}`;
     let ok = this.curveOk.get(key);
     if (ok === undefined) {
       const h = from.leg.edge.elevated || to.leg.edge.elevated ? 30 : 2;
@@ -1011,49 +1035,159 @@ export class Traffic {
     return ok;
   }
 
+  /** Whether a vehicle keeps to the lanes for its turns (turnLanes.ts): the cars and buses. */
+  private keepsLanes(a: Agent): boolean {
+    return !!this.turns && (a.cls === VehicleType.Car || a.cls === VehicleType.Bus);
+  }
+
+  /** The lanes it may be in on an edge: a bus moves out of the kerb lane to turn left. */
+  private laneSet(a: Agent, e: GraphEdge): number[] {
+    return a.cls === VehicleType.Bus && this.keepsLanes(a) ? this.lanes(VehicleType.Car, e) : this.lanes(a.cls, e);
+  }
+
+  /**
+   * Chooses the way on at the end of `plan`'s leg and the lane to be in for it (plan.ahead, plan.exit), and
+   * where along the leg to move over to that lane: before the solid lines at a signal, after the curve in.
+   * A turn that needs more lanes crossed than there is room for is taken only when nothing else is open.
+   */
+  private layLeg(a: Agent, plan: Planned, from: number): void {
+    const e = plan.leg.edge, L = e.line.length;
+    plan.exit = plan.offset;
+    plan.c0 = plan.c1 = 0;
+    const routes = this.routesFor(a, plan.leg);
+    if (!routes.length) return;
+    const keep = this.keepsLanes(a);
+    const lanes = this.laneSet(a, e);
+    const ap = keep ? this.turns!.approach(plan.leg) : null;
+    const masks = ap && ap.offsets.length === lanes.length ? ap.masks : null;
+    const now = nearest(lanes, plan.offset);
+    const to = L - this.cut(this.graph.endNode(plan.leg), L);
+    const end = ap?.painted ? Math.min(to, L - ap.stop - ap.guide) : to - 2;
+    const room = end - from - 3;
+    const options = routes.map((r) => {
+      let ok: number[] = [];
+      if (masks) masks.forEach((m, i) => m & r.move && ok.push(i));
+      if (!ok.length) ok = lanes.map((_, i) => i);
+      const need = Math.min(...ok.map((i) => Math.abs(i - now)));
+      // A random turn at every intersection, with a mild preference for going straight on; buses like streets with stops on them.
+      const last = r.legs[r.legs.length - 1];
+      const stops = a.type === VehicleType.Bus && this.stopsOn.has(last.edge.id * 2 + (last.dir > 0 ? 1 : 0)) ? 3 : 1;
+      let weight = (r.cos > 0.85 ? 2.5 : r.cos > -0.2 ? 1.2 : 0.3) * stops;
+      if (need * LANE_CHANGE > room) weight *= 0.001;
+      return { r, ok, weight };
+    });
+    let total = 0;
+    for (const o of options) total += o.weight;
+    let x = Math.random() * total;
+    let pick = options[0];
+    for (const o of options) {
+      x -= o.weight;
+      if (x <= 0) { pick = o; break; }
+    }
+    plan.ahead = { legs: pick.r.legs, move: pick.r.move };
+    if (!keep) return;
+    // The lane for it: stay if it will do (a bus keeps to the kerb but to turn left), else the nearest that does.
+    let lane = pick.ok.includes(now) ? now : pick.ok.reduce((b, i) => (Math.abs(i - now) < Math.abs(b - now) ? i : b), pick.ok[0]);
+    if (a.type === VehicleType.Bus) lane = pick.r.move & (Move.Left | Move.U) ? pick.ok[0] : pick.ok[pick.ok.length - 1];
+    else if (lane === now && pick.ok.length > 1 && Math.random() < 0.15) {
+      // Now and then over to another lane that goes the same way.
+      const other = pick.ok[Math.floor(Math.random() * pick.ok.length)];
+      if (Math.abs(other - now) * LANE_CHANGE <= room) lane = other;
+    }
+    plan.exit = lanes[lane];
+    const steps = Math.abs(lane - now);
+    if (!steps) return;
+    // Over a lane in about 25 m, sooner if there isn't room; somewhere in the first half of what room there is.
+    const len = Math.max(6, Math.min(steps * 25, room));
+    plan.c0 = from + 3 + Math.random() * Math.max(0, room - len) * 0.5;
+    plan.c1 = plan.c0 + len;
+  }
+
+  /** The ways on at the end of a leg that this vehicle can drive (through a junction's inner edges too). */
+  private routesFor(a: Agent, leg: Leg): Route[] {
+    if (!this.turns) {
+      // (No lane table: the edges at the node.)
+      const node = this.graph.endNode(leg), out: Route[] = [];
+      this.graph.point(leg, leg.edge.line.length, 0, tmp);
+      const ex = tmp[2], ey = tmp[3];
+      for (const id of this.graph.nodes[node].edges) {
+        const e = this.graph.edges[id];
+        if (e === leg.edge) continue;
+        const dir: 1 | -1 = e.a === node ? 1 : -1;
+        if (e.a === e.b || (e.oneway && e.oneway !== dir)) continue;
+        const next: Leg = { edge: e, dir };
+        this.graph.point(next, 0, 0, tmp2);
+        const cos = ex * tmp2[2] + ey * tmp2[3];
+        out.push({ legs: [next], move: cos > 0.7 ? Move.Straight : ex * tmp2[3] - ey * tmp2[2] > 0 ? Move.Left : Move.Right, cos });
+      }
+      return out.filter((r) => this.canDrive(a.cls, r.legs[0].edge, a.spec.hw));
+    }
+    return this.turns.routes(leg).filter((r) => r.legs.every((l) => this.canDrive(a.cls, l.edge, a.spec.hw)));
+  }
+
+  /** The lane on the next leg as the curve leaves it: the left one after a left turn, the kerb one after a right, the same one on. */
+  private entryLane(a: Agent, last: Planned, leg: Leg, move: number): number {
+    const lanes = this.laneSet(a, leg.edge);
+    if (!this.keepsLanes(a)) {
+      const own = this.lanes(a.cls, leg.edge);
+      return own[Math.floor(Math.random() * own.length)];
+    }
+    const before = this.laneSet(a, last.leg.edge), i = nearest(before, last.exit);
+    // Counted from the left, or for a bus from the kerb.
+    const k = move & (Move.Left | Move.U) ? 0 : move & Move.Right ? lanes.length - 1 : a.type === VehicleType.Bus ? lanes.length - 1 - Math.min(lanes.length - 1, before.length - 1 - i) : Math.min(i, lanes.length - 1);
+    return lanes[k];
+  }
+
   /** Picks where to go at the end of the last planned leg, and extends the path through it. */
   private planNext(a: Agent): boolean {
     const last = a.legs[a.legs.length - 1];
     const node = this.graph.endNode(last.leg);
     this.graph.point(last.leg, last.leg.edge.line.length, 0, tmp);
     const endX = tmp[2], endY = tmp[3];
-    const options: { plan: Planned; curve: number[]; weight: number }[] = [];
-    const tryLeg = (leg: Leg, uTurn: boolean, weight: number) => {
-      const lanes = this.lanes(a.cls, leg.edge);
-      const offset = lanes[Math.floor(Math.random() * lanes.length)];
-      const plan: Planned = { leg, offset, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
-      const curve = this.curve(last, plan, uTurn);
-      if (!this.curveClear(a, last, plan, curve)) return;
-      options.push({ plan, curve, weight });
-    };
-    for (const id of this.graph.nodes[node].edges) {
-      const e = this.graph.edges[id];
-      if (e === last.leg.edge) continue;
-      const dir: 1 | -1 = e.a === node ? 1 : -1;
-      if (e.a === e.b || (e.oneway && e.oneway !== dir) || !this.canDrive(a.cls, e, a.spec.hw)) continue;
-      const leg: Leg = { edge: e, dir };
-      this.graph.point(leg, 0, 0, tmp2);
-      const turn = endX * tmp2[2] + endY * tmp2[3];
-      // A random turn at every intersection, with a mild preference for going straight on;
-      // buses like streets with stops on them.
-      const stops = a.type === VehicleType.Bus && this.stopsOn.has(e.id * 2 + (dir > 0 ? 1 : 0)) ? 3 : 1;
-      tryLeg(leg, false, (turn > 0.85 ? 2.5 : turn > -0.2 ? 1.2 : 0.3) * stops);
+    // The way chosen when the leg was laid, else any other open one (the curve into it can be blocked).
+    const ways: { legs: Leg[]; move: number }[] = [];
+    if (last.ahead) ways.push(last.ahead);
+    for (const r of this.routesFor(a, last.leg)) if (!ways.some((w) => w.legs[0].edge === r.legs[0].edge && w.legs[0].dir === r.legs[0].dir)) ways.push(r);
+    if (ways.length > 1) {
+      // (The rest in random order, those its lane's arrows allow first.)
+      for (let i = ways.length - 1; i > 1; i--) {
+        const j = 1 + Math.floor(Math.random() * i);
+        [ways[i], ways[j]] = [ways[j], ways[i]];
+      }
+      const ap = this.keepsLanes(a) ? this.turns!.approach(last.leg) : null, lanes = this.laneSet(a, last.leg.edge);
+      if (ap && ap.offsets.length === lanes.length) {
+        const mask = ap.masks[nearest(lanes, last.exit)];
+        const rest = ways.slice(1);
+        ways.splice(1, rest.length, ...rest.filter((w) => w.move & mask), ...rest.filter((w) => !(w.move & mask)));
+      }
     }
-    if (!options.length) {
+    let pick: { plan: Planned; curve: number[] } | null = null;
+    for (const w of ways) {
+      const leg = w.legs[0];
+      const lanes = this.laneSet(a, leg.edge);
+      const first = this.entryLane(a, last, leg, w.move);
+      // The lane it comes out in first, then the others.
+      for (const offset of [first, ...lanes.filter((o) => o !== first)]) {
+        const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+        if (w.legs.length > 1) plan.ahead = { legs: w.legs.slice(1), move: w.move };
+        const curve = this.curve(last, plan, false);
+        if (!this.curveClear(a, last, plan, curve)) continue;
+        pick = { plan, curve };
+        break;
+      }
+      if (pick) break;
+    }
+    if (!pick) {
       // Dead end: turn round where the player might see; quietly vanish elsewhere.
       const e = last.leg.edge;
       const back: Leg = { edge: e, dir: (-last.leg.dir) as 1 | -1 };
       const near = Math.hypot(a.x - this.player.x, a.y - this.player.y) < 120;
-      if (near && (!e.oneway || e.oneway === back.dir)) tryLeg(back, true, 1);
-      if (!options.length) return false;
-    }
-    let total = 0;
-    for (const o of options) total += o.weight;
-    let r = Math.random() * total;
-    let pick = options[0];
-    for (const o of options) {
-      r -= o.weight;
-      if (r <= 0) { pick = o; break; }
+      if (!near || (e.oneway && e.oneway !== back.dir)) return false;
+      const lanes = this.laneSet(a, e);
+      const plan: Planned = { leg: back, offset: lanes[0], exit: lanes[0], c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, e), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+      const curve = this.curve(last, plan, true);
+      if (!this.curveClear(a, last, plan, curve)) return false;
+      pick = { plan, curve };
     }
     // The curve through the node.
     for (let i = 2; i < pick.curve.length; i += 2) a.path.push(pick.curve[i], pick.curve[i + 1]);
@@ -1064,8 +1198,10 @@ export class Traffic {
     this.graph.point(pick.plan.leg, 0, 0, tmp2);
     const cos = endX * tmp2[2] + endY * tmp2[3];
     last.curveSpeed = Math.min(last.limit, pick.plan.limit, 3 + 9 * Math.max(0, cos) ** 2);
-    const L = pick.plan.leg.edge.line.length;
-    this.appendLane(a, pick.plan, this.cut(node, L));
+    const L = pick.plan.leg.edge.line.length, from = this.cut(node, L);
+    // Inside a junction the lane is kept for the way already chosen; past it, the next way is chosen now.
+    if (!pick.plan.ahead) this.layLeg(a, pick.plan, from);
+    this.appendLane(a, pick.plan, from);
     a.legs.push(pick.plan);
     return true;
   }
@@ -1183,8 +1319,9 @@ export class Traffic {
       dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0,
     };
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
-    const plan: Planned = { leg, offset, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+    const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: t, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
+    this.layLeg(a, plan, t);
     this.appendLane(a, plan, t);
     a.legs.push(plan);
     this.plan(a);
@@ -1575,7 +1712,8 @@ export class Traffic {
     const past = hit.dist + 2 * hit.r + 2 * spec.hl + 3;
     const step = cycle ? 0.2 : 0.35;
     const options: number[] = [];
-    for (let n = -left - current.offset; n <= right - current.offset; n += step) {
+    const offset = offsetAt(current, current.from + (a.d - current.d0));
+    for (let n = -left - offset; n <= right - offset; n += step) {
       if (Math.abs(n) <= 3.5 && Math.abs(n - a.bias) > step * 0.5) options.push(n);
     }
     // Smallest swerve first; cars pass on the left (the overtaking side) when it's the same either way.

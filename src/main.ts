@@ -18,6 +18,8 @@ import { ShopFronts } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
 import { buildPoles } from './world/poles';
+import { TurnLanes } from './world/turnLanes';
+import { buildLaneSigns } from './world/laneSigns';
 import { buildSites } from './world/sites';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
@@ -243,6 +245,10 @@ async function main(): Promise<void> {
   terrain.setPavements(pavements, PAVEMENT_TOP);
   // Traffic lights, and the zebra crossings through the medians at them.
   const signals = new Signals(graph, terrain);
+  // Which way each lane into a junction goes: the arrows, the lane signs and the traffic all go by it (ISSUES R49).
+  const turns = new TurnLanes(graph, signals);
+  const laneSigns = buildLaneSigns(graph, signals, turns, terrain, anisotropy);
+  scene.add(laneSigns.group);
   pavements.setGaps((x, y) => signals.onCrosswalk(x, y));
   // The planted belts between the motor lanes and the non-motor lanes (人民路), with their trees and lamps.
   const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
@@ -454,11 +460,11 @@ async function main(): Promise<void> {
   const figures = new FigureBatch(320);
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
-  const markings = buildMarkings(graph, signals, terrain, anisotropy);
+  const markings = buildMarkings(graph, signals, terrain, turns, anisotropy);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);
-  const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, world.busStops ?? [], world.names);
+  const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, turns, world.busStops ?? [], world.names);
   // What traffic steers round (it doesn't collide with walls): the stone balls, the archways' posts, what stands outside the shops.
   const obstacles: number[] = [];
   for (let i = 0; i + 1 < paved.balls.length; i += 2) obstacles.push(paved.balls[i], paved.balls[i + 1], BALL_RADIUS);
@@ -1494,7 +1500,7 @@ async function main(): Promise<void> {
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
+    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     get boarding() { return boarding; },

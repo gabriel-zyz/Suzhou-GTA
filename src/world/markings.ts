@@ -7,11 +7,14 @@ import { wornPaint } from './surfaceDetail';
 import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
+import { ARROW, BIKE_LANE, BIKE_LANES_FROM, arrowGlyph, type TurnLanes } from './turnLanes';
 
 // Lane markings on the 大马路 and 小马路 (yellow centre lines, dashed white
 // lane lines, edge lines, the line marking off a 小马路's non-motor lanes);
 // lanes, pedestrian and stone streets have none (docs/road-standard.md).
-// At signalled crossroads a stop line and a zebra crossing (斑马线) on every arm. Everything stops short of the junctions,
+// At signalled crossroads a stop line and a zebra crossing (斑马线) on every arm, and before the stop line the lane
+// lines run solid (导向车道线) with an arrow in each lane for where it goes (导向箭头, turnLanes.ts, ISSUES R49).
+// Everything stops short of the junctions,
 // where the cross streets' carriageways begin. The lines run on over the flat road bridges, up on
 // their decks. The kerbs and pavements are in pavements.ts.
 
@@ -96,8 +99,6 @@ function band(
 
 /** Lane lines: 2 m painted, 4 m gap, as on the old town's roads (百度全景). */
 const DASH = 2, GAP = 4;
-/** A 小马路's non-motor lane, painted off along each kerb when its carriageway is this wide. */
-const BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
 
 /** Dashes (`on` metres painted, `off` gap) of a line along an edge. */
 function dashes(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, on: number, off: number, keep?: Keep): void {
@@ -139,7 +140,23 @@ function clearOfOpposite(graph: RoadGraph, e: GraphEdge): Keep | undefined {
   };
 }
 
-export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, anisotropy = 1): THREE.Group {
+/**
+ * A lane line from t0 to t1 (a→b), dashed, but solid over [s0, s1] (the stretch before a stop line where
+ * lanes are kept, when s1 > s0).
+ */
+function laneLine(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, offset: number, y: number, s0: number, s1: number, keep?: Keep): void {
+  if (s1 - s0 < 1) {
+    dashes(paint, graph, e, t0, t1, offset, y, DASH, GAP, keep);
+    return;
+  }
+  s0 = Math.max(s0, t0);
+  s1 = Math.min(s1, t1);
+  if (s0 - t0 > DASH) dashes(paint, graph, e, t0, s0, offset, y, DASH, GAP, keep);
+  band(paint, graph, e, s0, s1, offset - LINE / 2, offset + LINE / 2, y, COLOR.white, keep);
+  if (t1 - s1 > DASH) dashes(paint, graph, e, s1, t1, offset, y, DASH, GAP, keep);
+}
+
+export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, turns: TurnLanes, anisotropy = 1): THREE.Group {
   const lines = new MeshBuilder(), deckLines = new MeshBuilder();
   const paint: Paint = { lines, deckLines, onDeck: null };
   // No line runs on across a zebra crossing laid past where the lines stop (two carriageways parting,
@@ -179,6 +196,12 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     if (t1 - t0 < 2 || e.w < 6) continue;
     const zebra = nearZebra(e) ? offZebra : undefined;
     const keep = both(clearOfOpposite(graph, e), zebra);
+    // The solid stretch before a signal's stop line for the lanes going each way (a→b frame).
+    const guideOf = (dir: 1 | -1): [number, number] => {
+      const ap = turns.approach({ edge: e, dir });
+      if (!ap.painted || ap.guide <= 0) return [0, 0];
+      return dir > 0 ? [L - ap.stop - ap.guide, L - ap.stop] : [ap.stop, ap.stop + ap.guide];
+    };
     // Edge lines. Next to the opposite carriageway (a railing or nothing between) the line is yellow:
     // either side of the railing, or the two halves of a double yellow line.
     for (const side of [1, -1]) {
@@ -191,7 +214,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
       const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
-      for (let i = 1; i < n; i++) dashes(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, DASH, GAP, keep);
+      const [g0, g1] = guideOf(e.oneway);
+      for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, g0, g1, keep);
       if (e.fence) {
         const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
         band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
@@ -205,7 +229,10 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
         for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white, zebra);
       } else {
         const n = Math.max(1, Math.floor(half / 3.2));
-        for (let i = 1; i < n; i++) for (const side of [1, -1]) dashes(paint, graph, e, t0, t1, side * ((i * half) / n), y, DASH, GAP, zebra);
+        for (const side of [1, -1] as const) {
+          const [g0, g1] = n > 1 ? guideOf(side) : [0, 0];
+          for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, side * ((i * half) / n), y, g0, g1, zebra);
+        }
       }
     }
   }
@@ -245,6 +272,42 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     }
   }
 
+  // The arrows in each lane coming in to a signal: just short of the stop line, again 20 m back while the
+  // lines are solid, and once more on the dashed stretch before (GB 5768.3: repeated, at least twice).
+  let arrows = 0;
+  const pt = [0, 0, 0, 0];
+  for (const ix of signals.intersections) {
+    for (const sap of ix.approaches) {
+      const leg = sap.leg, e = leg.edge, ap = turns.approach(leg);
+      if (!ap.painted) continue;
+      const L = e.line.length, y = roadLevel(e.s, e.k) + PAINT;
+      const tips = [ap.stop + 3, ap.stop + 23, ap.stop + 48].filter((d) => d + ARROW + 4 < L);
+      ap.offsets.forEach((offset, i) => {
+        const glyph = arrowGlyph(ap.masks[i]);
+        if (!glyph) return;
+        for (const d of tips) {
+          // Along travel at distance d from the junction end; the arrow is short enough to lie straight.
+          graph.point(leg, L - d - ARROW / 2, offset, pt);
+          const cx = pt[0], cy = pt[1], tx = pt[2], ty = pt[3];
+          if (signals.onCrosswalk(cx, cy)) continue;
+          const up = terrain.flatDeckAt(cx, cy);
+          const builder = up ? deckLines : lines, h = up ? DECK_TOP + PAINT : y;
+          // u along travel from the tail, v right of travel: right is (ty, -tx) on the map.
+          const P = (u: number, v: number) => v3(cx + tx * (u - ARROW / 2) + ty * v, cy + ty * (u - ARROW / 2) - tx * v, h);
+          for (const [u0, v0, u1, v1, w] of glyph.segs) {
+            const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv) || 1, nu = (-dv / l) * (w / 2), nv = (du / l) * (w / 2);
+            builder.quad(P(u0 - nu, v0 - nv), P(u1 - nu, v1 - nv), P(u1 + nu, v1 + nv), P(u0 + nu, v0 + nv), COLOR.white, UP);
+          }
+          for (const [u, v, du, dv, len, w] of glyph.heads) {
+            const l = Math.hypot(du, dv), fu = du / l, fv = dv / l;
+            builder.tri(P(u - fv * (w / 2), v + fu * (w / 2)), P(u + fv * (w / 2), v - fu * (w / 2)), P(u + fu * len, v + fv * len), COLOR.white, UP);
+          }
+          arrows++;
+        }
+      });
+    }
+  }
+
   const group = new THREE.Group();
   group.name = 'markings';
   const paintMaterial = () => wornPaint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }), anisotropy);
@@ -263,6 +326,6 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     onDecks.matrixAutoUpdate = false;
     group.add(onDecks);
   }
-  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings`);
+  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings, ${arrows} lane arrows`);
   return group;
 }
