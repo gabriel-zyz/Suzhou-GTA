@@ -177,6 +177,24 @@ export class Exhaust {
     }
   }
 
+  /**
+   * Something going into the water at map point (x, y), the surface at height h, at `speed` m/s
+   * (ISSUES P41): a crown of spray thrown up and out round it, falling back, the harder the bigger.
+   */
+  splash(x: number, y: number, h: number, speed: number): void {
+    const k = Math.min(1, speed / 8), n = Math.round(14 + 40 * k);
+    for (let i = 0; i < n; i++) {
+      if (this.puffs.length >= MAX) this.puffs.shift();
+      const a = rnd() * Math.PI * 2, out = 0.6 + rnd() * (1 + 2 * k);
+      this.puffs.push({
+        x: x + Math.cos(a) * 0.25, y: h + 0.05, z: -y + Math.sin(a) * 0.25,
+        vx: Math.cos(a) * out, vy: 1.5 + rnd() * (2 + 4 * k), vz: Math.sin(a) * out,
+        age: 0, life: 0.8 + rnd() * 0.5, size: 0.18 + 0.12 * k, grow: 0.5,
+        dense: 0.85, kind: 2, floor: h,
+      });
+    }
+  }
+
   update(dt: number, camera: THREE.Camera): void {
     camera.getWorldQuaternion(this.q);
     let n = 0;

@@ -65,6 +65,11 @@ const MAX_SHOVE = 3.5;
  * slides on as a vehicle on its own, and its driver gets out once it stops (ISSUES V13).
  */
 const LEAVE_KNOCK = 4.5;
+/**
+ * A bus is six cars' weight: a knock that moves it 1.1 m/s is a car's 6.6 m/s against its side, enough
+ * to burst a window (wreck.ts harmBus, ISSUES V35), so it stops there and comes out of traffic.
+ */
+const leaveKnock = (a: { type: VehicleType }): number => (a.type === VehicleType.Bus ? 1.1 : LEAVE_KNOCK);
 
 interface Spec {
   hw: number;
@@ -1888,7 +1893,7 @@ export class Traffic {
             b.jolt += j / mb;
             b.hitX = c[0];
             b.hitY = c[1];
-            if (b.jolt > LEAVE_KNOCK) b.out = true;
+            if (b.jolt > leaveKnock(b)) b.out = true;
           }
           break;
         }
@@ -1998,7 +2003,7 @@ export class Traffic {
       vy -= (c[3] * j) / mass;
       // (A few knocks together count as one crash, as a car on its own takes them: wreck.ts harm.)
       a.jolt += j / m2;
-      if (a.jolt > LEAVE_KNOCK) this.leave(i, c[0], c[1], a.jolt);
+      if (a.jolt > leaveKnock(a)) this.leave(i, c[0], c[1], a.jolt);
     }
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
@@ -2047,7 +2052,7 @@ export class Traffic {
       a.stunned = Math.max(a.stunned, 3);
       addDent(a.dent, a, px, py, 0.7, dv);
       a.health = Math.max(0, a.health - wear(dv) - (d < 4 ? 0.5 * (1 - d / 4) * power : 0));
-      if (dv > LEAVE_KNOCK * 0.8) this.leave(i, px, py, dv);
+      if (dv > leaveKnock(a) * 0.8) this.leave(i, px, py, dv);
     }
   }
 

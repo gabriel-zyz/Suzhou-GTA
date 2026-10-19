@@ -18,6 +18,8 @@ import { BODY } from './body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
 import { CALM, Carriage } from './motion';
 import { tooHurt, type Ragdoll, type Ragdolls } from './ragdoll';
+import type { Flames } from '../vehicles/fire';
+import { Swimmer, type WaterExits } from './swim';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -141,7 +143,21 @@ interface Ped {
   argue: { mode: 'go' | 'talk' | 'shout'; timer: number; talk: number; shout: number; gait: Gait } | null;
   /** Stood round someone knocked down, watching (ISSUES P40). */
   watch: Watch | null;
+  /**
+   * Too near a fire (ISSUES V36): the heat soaked up (catching at 1), and seconds left with their
+   * clothes alight; where the fire they run from is.
+   */
+  scorch: number;
+  burn: number;
+  fleeFrom: { x: number; y: number } | null;
+  /** In the water (ISSUES P41): swimming for the way out, and climbing out of it. */
+  swim: Swimmer | null;
 }
+/** Seconds someone's clothes burn: running for the first few, then down and rolling it out. */
+const BURN = 5.5;
+const BURN_RUN = 2.2;
+/** Walking within this of a fire's flames (m), they keep away; within the near reach, it catches them. */
+const FIRE_KEEP = 5;
 
 /**
  * Watching someone knocked down (ISSUES P40): where they are (null: gone), and whether they're up
@@ -259,6 +275,10 @@ export class Crowd {
   private readonly c4 = [0, 0, 0, 0];
   /** Bodies go limp here when knocked down (main.ts sets it); without, they slide over as before. */
   ragdolls: Ragdolls | null = null;
+  /** Where a burning person's flames are drawn (main.ts sets it, ISSUES V36). */
+  flames: Flames | null = null;
+  /** The ways out of the water, for anyone who ends up in it (main.ts sets it, ISSUES P41). */
+  exits: WaterExits | null = null;
   /**
    * What stands outside the shops (ShopFronts.colliders: x1, y1, x2, y2, height per wall), in 4 m
    * cells: people bearing off round something keep PROP_BERTH clear of it, not just out of it (ISSUES P36).
@@ -802,6 +822,7 @@ export class Crowd {
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
       pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
+      scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
     p.gait = gaitFor(look, (p.phase * 7.13) % 1);
@@ -1029,9 +1050,54 @@ export class Crowd {
     this.flee(p, fromX, fromY, 7);
   }
 
-  private nearestLeg(x: number, y: number): { leg: Leg; t: number; offset: number } | null {
+  /** Someone afloat at map (x, y) who wasn't one of the crowd (a rider thrown off a bridge, ISSUES P41): they swim out and walk on. */
+  addSwimmer(x: number, y: number, heading: number, look: Look): void {
+    const near = this.nearestLeg(x, y) ?? this.nearestLeg(x, y, 90);
+    if (!near || !this.exits) return;
+    this.startSwim(this.add(x, y, near.leg, near.t, near.offset, look), x, y, heading);
+  }
+
+  /** From afloat at map (x, y): swimming for the way out (swim.ts). */
+  private startSwim(p: Ped, x: number, y: number, heading: number): void {
+    if (!this.exits) return;
+    p.swim = new Swimmer(x, y, heading, this.exits);
+    p.x = x;
+    p.y = y;
+    p.state = State.Down;
+    p.route = [];
+    p.crossing = false;
+    p.bus = null;
+    p.mvx = p.mvy = 0;
+    p.speed = 0;
+    p.down = 0;
+    p.rise = -1;
+  }
+
+  /** In the water: swimming, then up the steps or the bank; on land again, back to their way. */
+  private swimming(p: Ped, dt: number, player: PlayerState): void {
+    const w = p.swim!;
+    // (The water puts out burning clothes.)
+    p.burn = 0;
+    w.step(dt);
+    p.x = w.x;
+    p.y = w.y;
+    p.z = w.z;
+    p.heading = w.heading;
+    p.speed = 0;
+    if (!w.done) return;
+    p.swim = null;
+    p.z = this.terrain.heightAt(p.x, p.y, w.z);
+    const near = this.nearestLeg(p.x, p.y) ?? this.nearestLeg(p.x, p.y, 90);
+    if (near) Object.assign(p, near);
+    p.state = State.Walk;
+    p.gaitSpeed = 0;
+    p.idle = 0;
+    this.afterKnock(p, player);
+  }
+
+  private nearestLeg(x: number, y: number, within = 30): { leg: Leg; t: number; offset: number } | null {
     let best: { leg: Leg; t: number; offset: number } | null = null, bestD = Infinity;
-    this.graph.forEachNear(x, y, 30, (edge, s, d) => {
+    this.graph.forEachNear(x, y, within, (edge, s, d) => {
       if (d >= bestD || !this.canWalk(edge)) return;
       bestD = d;
       const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
@@ -1054,8 +1120,9 @@ export class Crowd {
     return best;
   }
 
-  private flee(p: Ped, fromX: number, fromY: number, seconds: number): void {
+  private flee(p: Ped, fromX: number, fromY: number, seconds: number, from: { x: number; y: number } | null = null): void {
     p.bus = null;
+    p.fleeFrom = from;
     if (p.state === State.Down) return;
     if (p.watch) this.stopWatching(p, false);
     p.state = State.Flee;
@@ -1191,6 +1258,8 @@ export class Crowd {
       }
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
       this.step(p, dt, player);
+      if (p.burn > 0) this.burning(p, dt);
+      else if (p.scorch > 0) p.scorch = Math.max(0, p.scorch - dt * 0.5);
       if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
@@ -1201,6 +1270,17 @@ export class Crowd {
       if (p.rag) {
         // Limp: drawn as the body lies (ragdoll.ts).
         if (p.seen) this.figures.add(p.rag.matrix(this.m), p.look, p.rag.pose, p.rag.floor);
+        continue;
+      }
+      if (p.swim) {
+        // In the water: by the swimmer's pose, the feet well under the surface.
+        if (!p.seen) continue;
+        p.swim.pose(p.mocap, dt);
+        Object.assign(p.pose, STANDING);
+        p.pose.mocap = p.mocap;
+        p.pose.hold = false;
+        this.m.makeRotationY(p.heading).setPosition(p.x, p.z, -p.y);
+        this.figures.add(this.m, p.look, p.pose);
         continue;
       }
       p.z = this.terrain.heightAt(p.x, p.y, p.z);
@@ -1302,6 +1382,44 @@ export class Crowd {
       lost += dv / (sp || 1);
     }
     return Math.min(0.8, lost);
+  }
+
+  /**
+   * A fire at map point (x, y), height z, `power` 0..1, its flames `reach` m out from there, for dt s
+   * (ISSUES V36): those walking near it keep away from it (they run off and come back to their way
+   * after); anyone right against it soaks up its heat, and their clothes catch.
+   */
+  fire(x: number, y: number, z: number, power: number, reach: number, dt: number): void {
+    for (const p of this.peds) {
+      const px = p.rag ? p.rag.x : p.x, py = p.rag ? p.rag.y : p.y;
+      if (Math.abs(p.z - z) > 2.5 || Math.abs(px - x) > FIRE_KEEP + reach || Math.abs(py - y) > FIRE_KEEP + reach) continue;
+      const d = Math.max(0, Math.hypot(px - x, py - y) - reach);
+      if (d < 0.35 + power * 0.5) {
+        p.scorch += dt * power * 2.5;
+        if (p.scorch > 1 && p.burn <= 0) {
+          p.burn = BURN * (0.8 + Math.random() * 0.4);
+          if (!p.rag) this.flee(p, x, y, 6, { x, y });
+        }
+      } else if (d < FIRE_KEEP && !p.rag && p.state !== State.Flee && p.state !== State.Down && p.burn <= 0) this.flee(p, x, y, 3 + Math.random() * 2, { x, y });
+    }
+  }
+
+  /**
+   * Someone's clothes alight (ISSUES V36): they run a few steps, then drop and roll (knocked down
+   * gently, the ragdoll does the rest) and it goes out; drawn as flames over them all the while.
+   */
+  private burning(p: Ped, dt: number): void {
+    p.burn -= dt * (p.rag ? 1.6 : 1);
+    if (!p.rag && p.burn < BURN - BURN_RUN && p.state !== State.Down) {
+      // Down, and rolling: over onto the ground, sideways.
+      const side = Math.random() < 0.5 ? 1 : -1;
+      this.knockDown(p, p.mvx * 0.4 + Math.cos(p.heading) * side * 1.2, p.mvy * 0.4 + Math.sin(p.heading) * side * 1.2, 0.3, 1.2, 2);
+    }
+    if (p.burn <= 0) { p.burn = 0; p.scorch = 0; return; }
+    if (!this.flames || !p.seen) return;
+    const k = Math.min(1, p.burn / 2);
+    if (p.rag) this.flames.flame(p.rag.x, p.rag.y, p.rag.floor + 0.05, 0.25 * k, dt);
+    else this.flames.flame(p.x, p.y, p.z + 0.55, 0.3 * k, dt);
   }
 
   /**
@@ -1412,6 +1530,7 @@ export class Crowd {
 
   private step(p: Ped, dt: number, player: PlayerState): void {
     let mx = 0, my = 0, speed = 0;
+    if (p.swim) { this.swimming(p, dt, player); return; }
     if (p.rag) {
       // Limp, then getting up (ragdoll.ts): where the body is is where they are.
       const r = p.rag;
@@ -1419,6 +1538,13 @@ export class Crowd {
       p.y = -r.feet.z;
       p.z = r.floor;
       p.speed = 0;
+      if (r.phase === 'swim' && this.exits) {
+        // Afloat: they swim for it (ISSUES P41).
+        this.ragdolls?.remove(r);
+        p.rag = null;
+        this.startSwim(p, r.x, r.y, Math.random() * Math.PI * 2);
+        return;
+      }
       if (r.phase !== 'done') return;
       this.ragdolls?.remove(r);
       p.rag = null;
@@ -1482,8 +1608,9 @@ export class Crowd {
           if (p.wronged) this.afterKnock(p, player);
         }
       } else if (p.state === State.Flee) {
-        // Keep running away from the player.
-        const ax = p.x - player.x, ay = p.y - player.y, ad = Math.hypot(ax, ay) || 1;
+        // Keep running away from the player (or a fire, ISSUES V36).
+        const from = p.fleeFrom ?? player;
+        const ax = p.x - from.x, ay = p.y - from.y, ad = Math.hypot(ax, ay) || 1;
         p.vx += ((ax / ad) - p.vx) * Math.min(1, dt * 2);
         p.vy += ((ay / ad) - p.vy) * Math.min(1, dt * 2);
         dx = p.vx;
@@ -1493,6 +1620,7 @@ export class Crowd {
         if (p.timer <= 0) {
           const near = this.nearestLeg(p.x, p.y);
           if (near) Object.assign(p, near);
+          p.fleeFrom = null;
           p.state = State.Walk;
           p.route = [];
           p.crossing = false;

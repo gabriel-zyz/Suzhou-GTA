@@ -9,7 +9,7 @@ import { BUS, busGeometry } from './bus';
 import { centreTopOf, cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
-import { harm, newWreck, type Wreck } from './wreck';
+import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -119,7 +119,8 @@ export const inertiaOf = (m: number, hw: number, hl: number) => (m * (4 * hl * h
 export const wear = (dv: number): number => 0.003 * Math.max(0, dv - 3) ** 1.5;
 
 export function damage(v: Vehicle, px: number, py: number, h: number, dv: number): void {
-  if (dv < 1.5) return;
+  // (A bus is six cars' weight: a knock that moves it 1 m/s breaks its glass all the same, ISSUES V35.)
+  if (dv < 1.5) { if (v.type === VehicleType.Bus) harm(v, px, py, h, dv); return; }
   v.health = Math.max(0, (v.health ?? 1) - wear(dv));
   if (v.dents) addDent(v.dents, v, px, py, h, dv);
   // Windows, panels, tyres, fire (ISSUES V16).
@@ -316,6 +317,8 @@ interface Knock {
   /** Seconds since it came to rest (settling onto its side). */
   rest: number;
   sunk: boolean;
+  /** Gone into the water (it has splashed), sinking (ISSUES P41). */
+  wet?: boolean;
 }
 
 /** A parked car shoved by the player's: sliding on locked wheels, turning a little. */
@@ -335,6 +338,8 @@ const tmp = [0, 0, 0, 0];
 
 /** All vehicles in the world: parked batches plus the few the player has moved. */
 export class Fleet {
+  /** Something going into a canal at map (x, y) at `speed` m/s (main.ts: a splash, ISSUES P41). */
+  onSplash: ((x: number, y: number, speed: number) => void) | null = null;
   readonly group = new THREE.Group();
   /** Parked batches in full detail, drawn nearby, and their plain stand-ins for afar. */
   readonly detailed = new THREE.Group();
@@ -667,7 +672,7 @@ export class Fleet {
     if (car || bus) v.dents ??= Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0));
     v.wreck ??= newWreck(v);
     const traits = { value: v.traits ?? 0 };
-    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents, wreck: v.wreck, traits });
+    const material = vehicleMaterial(v.color, { lamps: v.lamps, dents: v.dents, wreck: v.wreck, traits, bus });
     const bike = v.type === VehicleType.Bike;
     // The body; the wheels turn and steer as parts of their own, set by sync. A car or a bus has its
     // cabin and glass to see it through.
@@ -675,7 +680,7 @@ export class Fleet {
     const object = new THREE.Mesh(isCycle(v.type) ? cycleGeometry(v.type, v.variant ?? 0, false, bike || centre !== null) : car ? carGeometry(v.model).body : vehicleGeometry(v.type, false), material);
     const glassGeometry = car ? carGeometry(v.model).glass : bus ? busGeometry().glass : null;
     if (glassGeometry?.getAttribute('position').count) {
-      const glass = new THREE.Mesh(glassGeometry, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck, traits }));
+      const glass = new THREE.Mesh(glassGeometry, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck, traits, bus }));
       glass.renderOrder = 1;
       object.add(glass);
     }
@@ -943,6 +948,8 @@ export class Fleet {
    */
   fling(v: Vehicle, vx: number, vy: number, vz: number, spin: number): void {
     const object = this.take(v);
+    // Thrown hard, a scooter's battery may be crushed and catch (ISSUES V36): one in five over 11 m/s.
+    if (v.type === VehicleType.Ebike && Math.hypot(vx, vy, vz) > 11) ignite(v, 0.2);
     v.knocked = {
       vx, vy, vz,
       air: 0.02,
@@ -1039,6 +1046,8 @@ export class Fleet {
       if (f <= 0) return;
       const dx = v.x - x, dy = v.y - y, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
       if (isCycle(v.type)) {
+        // The fireball's heat close by: a scooter's battery may catch (ISSUES V36).
+        if (d < 4 && v.type === VehicleType.Ebike) heat(v, 8 * (1 - d / 4) * power);
         if (v.driven) return;
         const go = Math.min(16, power * 14 * f);
         this.fling(v, ux * go, uy * go, 2 + power * 6 * f, 4 + go * 0.6);
@@ -1245,11 +1254,28 @@ export class Fleet {
         v.y = pos.y;
         const ground = this.terrain.heightAt(v.x, v.y, v.z + k.air);
         if (this.terrain.isOpenWater(v.x, v.y, v.z)) {
-          // Into the canal: it sinks out of sight.
-          k.sunk = true;
-          k.moving = false;
-          v.z = WATER_LEVEL - 1.2;
+          // Over the canal (ISSUES P41): down to the water, in with a splash, and slowly under, the
+          // water holding it back; out of sight, it's gone.
+          let h = v.z + k.air;
+          if (h > WATER_LEVEL) k.vz -= GRAVITY * dt;
+          h += k.vz * dt;
+          if (h <= WATER_LEVEL) {
+            if (!k.wet) {
+              k.wet = true;
+              this.onSplash?.(v.x, v.y, Math.hypot(k.vx, k.vy, k.vz));
+            }
+            const f = Math.exp(-dt * 3);
+            k.vx *= f;
+            k.vy *= f;
+            k.vz = k.vz * f + (-0.7 - k.vz) * (1 - f);
+            k.spin.multiplyScalar(f);
+          }
+          v.z = h;
           k.air = 0;
+          if (h < WATER_LEVEL - 1.2) {
+            k.sunk = true;
+            k.moving = false;
+          }
         } else {
           const h = v.z + k.air;
           k.vz -= GRAVITY * dt;

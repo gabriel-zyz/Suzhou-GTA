@@ -5,7 +5,7 @@ import type { Rim } from './shell';
 import { AMBER, BIKE, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, indexed, merge, mirrored, part, profile } from './parts';
 import { GLOW_SIGNS, PLATE_GLSL, plateAtlas, signNumber } from './plates';
 import { TRAIT_GLSL } from './traits';
-import { BUS, BUS_CODE_NUMBER, BUS_GLSL, busAtlas, busGeometry, busWheel } from './bus';
+import { BUS, BUS_CODE_NUMBER, BUS_GLSL, BUS_PANE_GLSL, busAtlas, busGeometry, busWheel } from './bus';
 
 /** Vehicle types, mirrored in scripts/lib/streetscape.mjs (buses only run in traffic, never parked). */
 export const VehicleType = { Car: 0, Ebike: 1, Bus: 2, Bike: 3 } as const;
@@ -728,9 +728,10 @@ vec3 streetEnv(vec3 r) {
  * `wreck` (a single vehicle): its panels gone and its burns (WreckLook). It is drawn two-sided, so
  * where a door or the bonnet has come off the inside of the body shows, dark.
  */
-export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false, dents, wreck, traits }: { lamps?: Lamps; instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number } } = {}): THREE.MeshStandardMaterial {
+export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false, dents, wreck, traits, bus = false }: { lamps?: Lamps; instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number }; bus?: boolean } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12, side: wreck ? THREE.DoubleSide : THREE.FrontSide });
-  if (wreck) material.defines = { WRECK: '' };
+  // (A bus's doors knocked off, ISSUES V35.)
+  if (wreck) material.defines = bus ? { WRECK: '', BUSWRECK: '' } : { WRECK: '' };
   // Crash dents: a single vehicle's own (up to MAX_DENTS), or traffic's one per car from aDent.
   const uDent = { value: dents ?? Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0)) };
   const uPaint = { value: paint ? paint.clone() : new THREE.Color(1, 1, 1) };
@@ -810,7 +811,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         vColor.rgb *= mix(vec3(1.0), paint, aPaint);`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nuniform sampler2D uPlates;\nuniform sampler2D uBus;\nuniform float uNight;\nuniform float uTime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;\nvarying vec4 vLamp;\nvarying float vPlate;\nvarying float vTrait;\nvarying float vChoose;\n#ifdef WRECK\nuniform vec4 uLook;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\nuniform vec4 uBoot;\n#endif\n' + PLATE_GLSL + TRAIT_GLSL + BUS_GLSL + ENV_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nuniform sampler2D uPlates;\nuniform sampler2D uBus;\nuniform float uNight;\nuniform float uTime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;\nvarying vec4 vLamp;\nvarying float vPlate;\nvarying float vTrait;\nvarying float vChoose;\n#ifdef WRECK\nuniform vec4 uLook;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\nuniform vec4 uBoot;\n#endif\n#ifdef BUSWRECK\n' + BUS_PANE_GLSL + '\n#endif\n' + PLATE_GLSL + TRAIT_GLSL + BUS_GLSL + ENV_GLSL)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -821,6 +822,9 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
           // on the front one). The roof's edge over the door stays: cut up to the window's very top,
           // its rounded rim went too and left a hole in the roof.
           float lost = uLook.x;
+          #ifdef BUSWRECK
+          if (busDoorGone(vObj, lost)) discard;
+          #endif
           if (lost > 0.5) {
             vec3 o = vObj;
             if (mod(lost, 2.0) > 0.5 && o.z > uDoorZ.w + 0.02 && o.y > uShape.z - 0.3 && abs(o.x) < uShape.x - 0.06 && vObjN.y > 0.3) discard;
@@ -993,7 +997,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? 'vehicle-paint-worn-plates-wreck-v27' : 'vehicle-paint-worn-plates-v27');
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? (bus ? 'vehicle-paint-worn-plates-wreck-bus-v35' : 'vehicle-paint-worn-plates-wreck-v27') : 'vehicle-paint-worn-plates-v27');
   material.userData.paint = uPaint;
   material.userData.lamps = uLamp;
   material.userData.dents = uDent;
@@ -1027,9 +1031,10 @@ float crackAt(vec2 q, vec2 c) {
  * all of them) dark, as so many cars here have. `wreck` (a single car): its windows cracked (a star
  * in the windscreen, whiter and harder to see through) or gone (WreckLook panes).
  */
-export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits }: { instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number } } = {}): THREE.MeshStandardMaterial {
+export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, bus = false }: { instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number }; bus?: boolean } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, roughness: 0.2, metalness: 0.0, depthWrite: false });
-  if (wreck) material.defines = { WRECK: '' };
+  // A bus's windows each their own (ISSUES V35): panes x, y the windscreen and the rear window, z the side panes gone (bits, bus.ts BUS_PANES).
+  if (wreck) material.defines = bus ? { WRECK: '', BUSWRECK: '' } : { WRECK: '' };
   // The windows go in with the dents round them (vehicleMaterial).
   const uDent = { value: dents ?? Array.from({ length: MAX_DENTS }, () => new THREE.Vector4(0, 0, 0, 0)) };
   const uTrait = traits ?? { value: 0 };
@@ -1047,7 +1052,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits }
       .replace('#include <common>', `#include <common>\nattribute float aHy;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${instanced ? 'attribute vec4 aDent;\nattribute float aTrait;' : `uniform vec4 uDent[${MAX_DENTS}];\nuniform float uTrait;`}\n${DENT_GLSL}\n${TRAIT_GLSL}\n${BUS_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHy = aHy;\nvGlassObj = position;\nvGlassN = normal;\nvTrait = ${instanced ? 'aTrait' : 'uTrait'};\n${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}\ntransformed += busDoor(position, traitDoor(vTrait));`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif`)
+      .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif\n#ifdef BUSWRECK\n${BUS_PANE_GLSL}\n#endif`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1056,7 +1061,11 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits }
         vec3 go = vGlassObj;
         bool sideways = abs(vGlassN.x) > 0.5;
         bool frontPane = go.z > uDoorZ.y;
+        #ifdef BUSWRECK
+        float pane = sideways ? 2.0 * mod(floor(uPanes.z / exp2(busPaneOf(go)) + 0.001), 2.0) : (go.z > 0.0 ? uPanes.x : uPanes.y);
+        #else
         float pane = sideways ? (go.x > 0.0 ? (frontPane ? uPanes.z : uPanes.w) : (frontPane ? uPanesB.x : uPanesB.y)) : (go.z > 0.0 ? uPanes.x : uPanes.y);
+        #endif
         if (pane > 1.5) discard;
         #endif
         vec3 nn = normalize(vNormal), vv = normalize(vViewPosition);
@@ -1076,6 +1085,9 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits }
           float mid = mix(uShape.z, uShape.w, 0.45);
           vec2 q = sideways ? go.zy : go.xy;
           vec2 c = sideways ? vec2(frontPane ? (uDoorZ.y + uDoorZ.z) * 0.5 : uDoorZ.y - 0.4, mid) : vec2(go.z > 0.0 ? 0.3 : -0.2, mid);
+          #ifdef BUSWRECK
+          c = vec2(go.z > 0.0 ? 0.35 : -0.25, 1.55);
+          #endif
           float k = crackAt(q, c);
           diffuseColor.rgb = mix(diffuseColor.rgb + 0.06, vec3(0.86, 0.88, 0.9), k);
           diffuseColor.a = max(diffuseColor.a, mix(0.5, 0.95, k));
@@ -1083,7 +1095,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits }
         #endif`,
       );
   };
-  material.customProgramCacheKey = () => (instanced ? 'vehicle-glass-dent1-v27' : wreck ? 'vehicle-glass-wreck-v27' : 'vehicle-glass-v27');
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-glass-dent1-v27' : wreck ? (bus ? 'vehicle-glass-wreck-bus-v35' : 'vehicle-glass-wreck-v27') : 'vehicle-glass-v27');
   material.userData.traits = uTrait;
   return material;
 }

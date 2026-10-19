@@ -3,7 +3,7 @@ import './style.css';
 import { ColourGrade } from './grade';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
-import { WaterReflection, addCanalStone, addRiverSteps, buildCanals } from './world/canals';
+import { WaterReflection, addCanalStone, addRiverSteps, buildCanals, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline, loadSkylineData } from './world/skyline';
 import { buildMarkings } from './world/markings';
@@ -11,7 +11,7 @@ import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
 import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
-import { Terrain } from './world/terrain';
+import { Terrain, WATER_LEVEL } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { Signs } from './world/signs';
 import { ShopFronts } from './world/shopfronts';
@@ -74,6 +74,7 @@ import { BODY } from './people/body';
 import { Animals } from './people/animals';
 import { Crowd, PERSON_MASS } from './people/crowd';
 import { Ragdoll, Ragdolls, seatedRest } from './people/ragdoll';
+import type { WaterExits } from './people/swim';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
@@ -280,7 +281,7 @@ async function main(): Promise<void> {
   walls.addSolid(fronts.colliders);
   const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
-  let riverSteps: { x: number; y: number; r: number }[] = [];
+  let riverSteps: RiverStep[] = [];
   const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
     shops,
     inWater: (x, y) => terrain.inWater(x, y),
@@ -1357,7 +1358,29 @@ async function main(): Promise<void> {
       posts.resolveCircle(pos, radius, z);
     },
     bowl: (rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number) => ragBowl(rag, x, y, z, vx, vy),
+    // Into a canal (ISSUES P41): the bodies float and swim out.
+    water: (x: number, y: number, ref: number) => terrain.isOpenWater(x, y, ref),
+    splash: (x: number, y: number, speed: number) => exhaust.splash(x, y, WATER_LEVEL, speed),
   };
+  // The ways out of the water: the river steps, or a bank clear of walls and railings behind its coping.
+  const waterExits: WaterExits = {
+    terrain,
+    steps: riverSteps,
+    clear: (fx, fy, x, y, z) => {
+      for (let k = 1; k <= 4; k++) {
+        const q = { x: fx + ((x - fx) * k) / 4, y: fy + ((y - fy) * k) / 4 };
+        const ox = q.x, oy = q.y;
+        walls.resolveCircle(q, 0.2, z);
+        posts.resolveCircle(q, 0.2, z);
+        if (Math.hypot(q.x - ox, q.y - oy) > 0.02) return false;
+      }
+      return true;
+    },
+  };
+  fleet.onSplash = (x, y, speed) => exhaust.splash(x, y, WATER_LEVEL, speed);
+  crowd.exits = waterExits;
+  player.exits = waterExits;
+  ragdolls.onSwim = (r) => { if (r.look) crowd.addSwimmer(r.x, r.y, 0, r.look); };
   // A body flying into people bowls them over (ISSUES P27): the crowd, and the player on foot.
   const ragBowl = (rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number): number => {
     let lost = crowd.bowl(rag, x, y, z, vx, vy);
@@ -1429,6 +1452,28 @@ async function main(): Promise<void> {
     d.blast(d.vx + r() * 2, d.vy + r() * 2, 5.5 + Math.random() * 2, new THREE.Vector3(r() * 4, r() * 1.5, r() * 4));
     blast(x, y, z, v);
     if (Math.hypot(x - player.position.x, y + player.position.z) < 80) hud.flash('轰！');
+  };
+  // Fires spread (ISSUES V36): into what's parked beside them, onto the people near them. The player's
+  // clothes catch as anyone's do (they burn a few seconds; no health to lose, but the warning).
+  let playerScorch = 0, playerBurn = 0;
+  crowd.flames = flames;
+  wrecks.around = {
+    near: (x, y, r, fn) => fleet.near(x, y, r, fn),
+    distance: (v, x, y) => fleet.distanceToBody(v, x, y),
+    size: (v) => sizeOf(v),
+    take: (v) => { fleet.take(v); },
+    smoke: (x, y, h, level, dt) => exhaust.smoke(x, y, h, 0, 0, level, dt),
+    people: (x, y, z, power, reach, dt) => {
+      crowd.fire(x, y, z, power, reach, dt);
+      if (driver || riding || player.rag) return;
+      const px = player.position.x, py = -player.position.z;
+      if (Math.abs(player.position.y - z) > 2.5 || Math.max(0, Math.hypot(px - x, py - y) - reach) > 0.35 + power * 0.5) return;
+      playerScorch += dt * power * 2.5;
+      if (playerScorch > 1 && playerBurn <= 0) {
+        playerBurn = 4;
+        hud.flash('身上着火了！');
+      }
+    },
   };
   /** The vehicles near a body thrown about (ragdoll.ts): traffic, whatever is on the move, and the parked cars. */
   const ragNear = (x: number, y: number, z: number, out: Mover[]) => {
@@ -1511,7 +1556,7 @@ async function main(): Promise<void> {
 
     const ridden = riding ? traffic.bus(riding) : null;
     if (riding && !ridden) alight();
-    const fPressed = input.consume('KeyF'), gPressed = input.consume('KeyG');
+    const swimming = !!player.swim, fPressed = input.consume('KeyF') && !swimming, gPressed = input.consume('KeyG') && !swimming;
     if (sailing) {
       if (fPressed) {
         if (sailing.docked) { alightFerry(); sailing = null; }
@@ -1622,6 +1667,7 @@ async function main(): Promise<void> {
       const boat = ferry?.boardable(px, py, pz) ?? null;
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
       if (player.rag) hud.setPrompt('');
+      else if (player.swim) hud.setPrompt(player.afloat ? '在水里：游到河埠头，或往没栏杆的岸边游，就能爬上去' : '');
       else if (boat) hud.setPrompt(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
       else if (landing === 0 || landing === 1) {
         const lying = ferry?.waitingAt(landing as 0 | 1);
@@ -1729,6 +1775,12 @@ async function main(): Promise<void> {
     fleet.lodUpdate(dt, camera.position);
     // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).
     wrecks.update(dt, mapX, mapY);
+    if (player.swim) playerBurn = 0;
+    if (playerBurn > 0) {
+      playerBurn -= dt;
+      if (playerBurn <= 0) playerScorch = 0;
+      else flames.flame(player.position.x, -player.position.z, player.position.y + (player.rag ? 0.05 : 0.55), 0.3 * Math.min(1, playerBurn / 1.5), dt);
+    } else playerScorch = Math.max(0, playerScorch - dt * 0.5);
     prof?.lap('animals, boats, fleet');
     // Anyone sat in a parked car that's been taken or shoved gets out and runs.
     for (const v of fleet.evicted.splice(0)) {

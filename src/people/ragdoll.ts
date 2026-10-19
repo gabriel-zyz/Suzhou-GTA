@@ -6,6 +6,7 @@ import { CHARACTERS } from './characters';
 import { carTops, TOP_SAMPLES } from '../vehicles/cars';
 import { VehicleType, isCycle } from '../vehicles/models';
 import type { Mover } from '../vehicles/fleet';
+import { WATER_LEVEL } from '../world/terrain';
 
 // Someone knocked off their feet (ISSUES P25): by a car, thrown off a scooter, pulled out of a car,
 // jumping out of a moving one. The body goes limp, as GTA's do: fifteen points (hips, neck, head,
@@ -45,6 +46,16 @@ const GET_UP = 'LayToIdle';
 const GRAVITY = 9.81;
 /** Sliding on the ground: how much of the speed along it is left after a second (friction). */
 const SCRAPE = 0.02;
+/**
+ * In the water (ISSUES P41): how deep the canals are under the surface (m), and how strongly each
+ * point is held up once under (a share of its weight): the chest, with the air in the lungs, a
+ * little more than all of it, the limbs and head a little less; so a body floats face down or up
+ * with the back of the head and the shoulders at the surface, as one does.
+ */
+const CANAL_DEPTH = 2.2;
+const LIFT = [1.05, 1.12, 0.92, 1.08, 0.94, 0.9, 1.08, 0.94, 0.9, 1.02, 0.95, 0.9, 1.02, 0.95, 0.9];
+/** Afloat this long (s) and settling, they start swimming (swim.ts); thrashing about, sooner or later anyway. */
+const FLOAT_FOR = 1.6;
 /** A car's body starts this far off the ground (m): what lies lower passes under it. */
 const CLEARANCE = 0.3;
 /** Lain still this long (s), they start to get up. */
@@ -134,6 +145,9 @@ export interface RagdollWorld {
    * share of its speed it lost to them (0: nobody there).
    */
   bowl?(rag: Ragdoll, x: number, y: number, z: number, vx: number, vy: number): number;
+  /** Whether map (x, y) at height ref is open water (a canal), and a splash where something goes in at `speed` m/s (ISSUES P41). */
+  water?(x: number, y: number, ref: number): boolean;
+  splash?(x: number, y: number, speed: number): void;
 }
 
 const v3 = new THREE.Vector3(), w3 = new THREE.Vector3(), u3 = new THREE.Vector3();
@@ -148,7 +162,8 @@ function frame(out: THREE.Quaternion, x: THREE.Vector3, y: THREE.Vector3, z: THR
   return out.setFromRotationMatrix(basis);
 }
 
-export type RagdollPhase = 'fly' | 'rise' | 'done';
+/** Flying and lying limp, getting up, up; or afloat and ready to swim (ISSUES P41: whoever owns it takes over, swim.ts). */
+export type RagdollPhase = 'fly' | 'rise' | 'done' | 'swim';
 
 /** One limp body. Scene coordinates throughout (x east, y up, z south); the map's y is -z. */
 export class Ragdoll {
@@ -184,6 +199,10 @@ export class Ragdoll {
    * sleeps (isn't stepped) until something moving comes near or it's knocked again.
    */
   out = false;
+  /** Which points are over open water (ISSUES P41), whether it has splashed in, and seconds afloat. */
+  private readonly wet = new Uint8Array(N);
+  private splashed = false;
+  private afloat = 0;
 
   constructor(readonly look: Look | null, scale: number) {
     this.scale = scale;
@@ -366,8 +385,12 @@ export class Ragdoll {
   private fly(dt: number, world: RagdollWorld): void {
     if (this.out && this.still > 3 && !world.bodies.some((b) => Math.hypot(b.vx, b.vy) > 0.3)) return;
     const p = this.p, prev = this.prev, s = this.scale;
-    // The ground under each point, once a frame (on the level it is on).
-    for (let i = 0; i < N; i++) this.ground[i] = world.ground(p[i * 3], -p[i * 3 + 2], p[i * 3 + 1]);
+    // The ground under each point, once a frame (on the level it is on); over a canal, its bed (ISSUES P41).
+    for (let i = 0; i < N; i++) {
+      const g = world.ground(p[i * 3], -p[i * 3 + 2], p[i * 3 + 1]);
+      this.wet[i] = g <= WATER_LEVEL + 1e-3 && !!world.water?.(p[i * 3], -p[i * 3 + 2], p[i * 3 + 1]) ? 1 : 0;
+      this.ground[i] = this.wet[i] ? WATER_LEVEL - CANAL_DEPTH : g;
+    }
     const steps = Math.max(1, Math.ceil(dt / (1 / 90)));
     const h = dt / steps;
     let fastest = 0;
@@ -376,10 +399,20 @@ export class Ragdoll {
       const k = h / this.lastDt;
       for (let i = 0; i < N; i++) {
         const j = i * 3;
-        const vx = (p[j] - prev[j]) * k, vy = (p[j + 1] - prev[j + 1]) * k, vz = (p[j + 2] - prev[j + 2]) * k;
+        let vx = (p[j] - prev[j]) * k, vy = (p[j + 1] - prev[j + 1]) * k, vz = (p[j + 2] - prev[j + 2]) * k;
         prev[j] = p[j]; prev[j + 1] = p[j + 1]; prev[j + 2] = p[j + 2];
+        let ay = -GRAVITY;
+        if (this.wet[i]) {
+          // Under the surface: held up by the water it pushes aside, and slowed hard by it.
+          const r = RADIUS[i] * s, under = Math.min(1, Math.max(0, (WATER_LEVEL - p[j + 1] + r) / (2 * r)));
+          if (under > 0) {
+            ay += GRAVITY * LIFT[i] * under;
+            const f = Math.exp(-h * 4.5 * under);
+            vx *= f; vy *= f; vz *= f;
+          }
+        }
         p[j] += vx * 0.999;
-        p[j + 1] += vy * 0.999 - GRAVITY * h * h;
+        p[j + 1] += vy * 0.999 + ay * h * h;
         p[j + 2] += vz * 0.999;
       }
       this.lastDt = h;
@@ -401,6 +434,18 @@ export class Ragdoll {
       if (i === PELVIS || i === NECK) core = Math.max(core, v);
     }
     this.topSpeed = Math.max(this.topSpeed, fastest);
+    // Into the water: a splash as it goes in; afloat and settling, they start to swim (the too hurt just float).
+    if (this.wet[PELVIS] && p[PELVIS * 3 + 1] < WATER_LEVEL + 0.25 * s) {
+      if (!this.splashed) {
+        this.splashed = true;
+        world.splash?.(p[PELVIS * 3], -p[PELVIS * 3 + 2], Math.max(this.topSpeed * 0.5, (prev[PELVIS * 3 + 1] - p[PELVIS * 3 + 1]) / h));
+      }
+      this.afloat += dt;
+      this.floor = WATER_LEVEL;
+      if (!this.out && ((this.afloat > FLOAT_FOR && core < 1.2) || this.afloat > 5)) this.phase = 'swim';
+      return;
+    }
+    this.afloat = 0;
     this.still = fastest < 0.45 * s + 0.1 ? this.still + dt : 0;
     // The trunk (hips and neck) lying still on the ground though the head or a limb may still twitch
     // (a joint the solver can't settle, ISSUES P33): that's lying still too, a little longer.
@@ -750,6 +795,8 @@ export class Ragdolls {
   update(dt: number, world: Omit<RagdollWorld, 'bodies'>, near: (x: number, y: number, z: number, out: Mover[]) => void): void {
     this.world.ground = world.ground;
     this.world.solid = world.solid;
+    this.world.water = world.water;
+    this.world.splash = world.splash;
     // Bodies down near each other: the frame cut finer, so one thrown hard doesn't pass through
     // another between frames (ISSUES P37).
     const pairs: [Ragdoll, Ragdoll][] = [];
@@ -789,12 +836,19 @@ export class Ragdolls {
       if (r.phase === 'done' && !e.own) {
         this.list.splice(i, 1);
         e.onUp?.(r);
+      } else if (r.phase === 'swim' && !e.own) {
+        // Afloat, and nobody's own: the crowd takes them on as a swimmer (ISSUES P41).
+        this.list.splice(i, 1);
+        if (this.onSwim) this.onSwim(r);
+        else e.onUp?.(r);
       }
     }
   }
 
   /** The deepest two bodies have been in each other (m), for the checks. */
   contact = 0;
+  /** Someone afloat who isn't the crowd's or the player's (main.ts: the crowd takes them on, ISSUES P41). */
+  onSwim: ((rag: Ragdoll) => void) | null = null;
 
   /**
    * A car going up at map point (x, y), height z (ISSUES V16): bodies already down within `radius`

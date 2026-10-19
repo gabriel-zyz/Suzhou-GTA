@@ -792,10 +792,23 @@ const BACKED = 7;
  * STEPS_EVERY m along such banks, none under or beside a bridge. Returns the steps' footprints (centre, along-bank
  * unit vector, outward normal) for the moored boats to keep clear of.
  */
+/**
+ * A flight of river steps (河埠头, ISSUES G11): where it is and how far it reaches (m), and for anyone
+ * in the water (ISSUES P41) the point off its landing to swim to and the way up from there, onto
+ * the landing, up the flight and onto the bank (map x, y and height).
+ */
+export interface RiverStep {
+  x: number;
+  y: number;
+  r: number;
+  water: [number, number];
+  climb: [number, number, number][];
+}
+
 export function addRiverSteps(
   terrain: Terrain, houseAt: (x: number, y: number) => boolean, chunkAt: (x: number, y: number) => MeshBuilder,
-): { x: number; y: number; r: number }[] {
-  const placed: { x: number; y: number; r: number }[] = [];
+): RiverStep[] {
+  const placed: RiverStep[] = [];
   // Houses back on to the bank: one within BACKED m of it on the land side. (The squeezed map leaves most of them a
   // few metres off the water where they really stand on it, ISSUES G11; the steps still go down from that strip.)
   const backs = (x: number, y: number, r: BankRun) => [1, 2.5, 4, 5.5, BACKED].some((d) => houseAt(x - r.nx * d, y - r.ny * d));
@@ -835,7 +848,14 @@ export function addRiverSteps(
       const a = s + STEP.n * STEP.along + STEP.landing / 2;
       const lx = r.ax + tx * a + r.nx * 0.75, ly = r.ay + ty * a + r.ny * 0.75;
       addBox(chunkAt(lx, ly), lx, ly, tx, ty, STEP.landing / 2, 0.75, WATER_LEVEL - 0.3, WATER_LEVEL + 0.12, TINT.coping, seed + 9);
-      placed.push({ x: r.ax + tx * (s + span / 2) + r.nx * 0.8, y: r.ay + ty * (s + span / 2) + r.ny * 0.8, r: span / 2 + 1 });
+      // The way up out of the water (ISSUES P41): onto the landing, up the flight, onto the bank.
+      const climb: [number, number, number][] = [[lx, ly, WATER_LEVEL + 0.12]];
+      for (let k = STEP.n - 1; k >= 0; k--) {
+        const a = s + (k + 0.5) * STEP.along;
+        climb.push([r.ax + tx * a + r.nx * (STEP.out / 2), r.ay + ty * a + r.ny * (STEP.out / 2), BANK_TOP - (k + 1) * (drop / STEP.n)]);
+      }
+      climb.push([r.ax + tx * (s + 0.1) - r.nx * 0.55, r.ay + ty * (s + 0.1) - r.ny * 0.55, BANK_TOP]);
+      placed.push({ x: r.ax + tx * (s + span / 2) + r.nx * 0.8, y: r.ay + ty * (s + span / 2) + r.ny * 0.8, r: span / 2 + 1, water: [lx + r.nx * 1.1, ly + r.ny * 1.1], climb });
     }
   });
   console.info(`[canals] ${placed.length} river steps`);

@@ -6,6 +6,7 @@ import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../
 import { WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
 import { BRISK, Carriage } from '../people/motion';
 import type { Ragdoll, Ragdolls } from '../people/ragdoll';
+import { Swimmer, type WaterExits } from '../people/swim';
 
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
@@ -95,6 +96,9 @@ export class Player {
   /** Knocked off their feet: limp (people/ragdoll.ts) until up again; no control meanwhile. */
   rag: Ragdoll | null = null;
   private ragdolls: Ragdolls | null = null;
+  /** In the water (ISSUES P41): swimming as steered, and climbing out at steps or a clear bank; the ways out (main.ts sets them). */
+  swim: Swimmer | null = null;
+  exits: WaterExits | null = null;
   private readonly ragFeet = new THREE.Matrix4();
 
   constructor(
@@ -108,6 +112,7 @@ export class Player {
 
   /** Places the player at a map-space point (x = east, y = north), on the level nearest height `ref`. */
   teleport(x: number, north: number, heading?: number, ref = 0): void {
+    this.swim = null;
     this.position.set(x, this.terrain.heightAt(x, north, ref), -north);
     this.vy = 0;
     this.grounded = true;
@@ -134,6 +139,8 @@ export class Player {
       return;
     }
     this.ragdolls = ragdolls;
+    // Out of the water if they were in it (a blast over the canal).
+    this.swim = null;
     const rag = ragdolls.spawn(this.look, true);
     const from = new THREE.Vector3();
     if (at) from.set(at.x, at.z, -at.y);
@@ -202,6 +209,16 @@ export class Player {
   /** Lying (or getting up) limp: where the body is, the player is, until on their feet again. */
   private limp(): void {
     const r = this.rag!;
+    if (r.phase === 'swim' && this.exits) {
+      // Afloat: from here they swim, as steered.
+      this.ragdolls?.remove(r);
+      this.rag = null;
+      this.swim = new Swimmer(r.x, r.y, this.heading, this.exits, false);
+      this.velocity.set(0, 0);
+      this.speed = 0;
+      this.vy = 0;
+      return;
+    }
     if (r.phase === 'done') {
       this.ragdolls?.remove(r);
       this.rag = null;
@@ -229,6 +246,10 @@ export class Player {
   update(dt: number, input: Input, cameraYaw: number, steer?: { x: number; y: number; pace: number }): void {
     if (this.rag) {
       this.limp();
+      return;
+    }
+    if (this.swim) {
+      this.swimming(dt, input, cameraYaw);
       return;
     }
     let target: number;
@@ -366,6 +387,42 @@ export class Player {
     this.idle = 0;
     this.coast = 0;
     this.hop = 0;
+  }
+
+  /** Whether the player is in the water, swimming (not yet climbing out). */
+  get afloat(): boolean {
+    return !!this.swim?.swimming;
+  }
+
+  /** In the water (ISSUES P41): swimming the way the keys say; against a bank with a way up, out they climb. */
+  private swimming(dt: number, input: Input, cameraYaw: number): void {
+    const w = this.swim!;
+    const fwd = (input.isDown('KeyW', 'ArrowUp') ? 1 : 0) - (input.isDown('KeyS', 'ArrowDown') ? 1 : 0);
+    const side = (input.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
+    const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);
+    // Scene (x, z) to map (x, -z).
+    const sx = -sin * fwd + cos * side, sz = -cos * fwd - sin * side;
+    w.step(dt, { x: sx, y: -sz });
+    this.position.set(w.x, w.z, -w.y);
+    this.heading = w.heading;
+    this.speed = w.speed;
+    this.velocity.set(Math.sin(w.heading) * w.speed, Math.cos(w.heading) * w.speed);
+    this.bob = 0;
+    this.sprint = 0;
+    this.grounded = true;
+    w.pose(this.mocap, dt);
+    Object.assign(this.pose, STANDING);
+    this.pose.mocap = this.mocap;
+    this.pose.hold = false;
+    if (w.done) {
+      this.swim = null;
+      this.position.y = this.terrain.heightAt(w.x, w.y, w.z);
+      this.velocity.set(0, 0);
+      this.speed = 0;
+      this.carriage.reset();
+      this.idle = 0;
+    }
+    this.syncObject();
   }
 
   /** How fast the player means to go, by how Shift is held. */

@@ -840,3 +840,75 @@ export const BUS_GLSL = `
     return vec3(0.0);
   }
 `;
+
+/**
+ * The windows that break one at a time (ISSUES V35), each its own toughened pane as on the real bus:
+ * down the left (0–7, back to front), down the right (8–14), and the leaves of the front door (15)
+ * and the middle one (16). z ranges, and which side (+1 left).
+ */
+export const BUS_PANES: { side: number; z0: number; z1: number }[] = [
+  ...windowsOf(1).map(([z0, z1]) => ({ side: 1, z0, z1 })),
+  ...windowsOf(-1).map(([z0, z1]) => ({ side: -1, z0, z1 })),
+  ...DOORS.map(([z0, z1]) => ({ side: -1, z0, z1 })),
+];
+/** The doors' panes (BUS_PANES), front then middle, and their places (z ranges) along the right. */
+export const BUS_DOOR_PANES = [BUS_PANES.length - 2, BUS_PANES.length - 1];
+export const BUS_DOORS = DOORS;
+/** The window band (m up), where the side windows are. */
+export const BUS_WINDOWS = { lo: WIN_LO, hi: WIN_HI, doorTop: DOOR_TOP };
+
+/** The pane of BUS_PANES a point on a bus's side (its own frame) is in: the nearest along that side. */
+export function busPaneAt(x: number, z: number): number {
+  let best = -1, bestD = Infinity;
+  BUS_PANES.forEach((p, i) => {
+    if (p.side !== Math.sign(x || 1)) return;
+    const d = Math.max(0, p.z0 - z, z - p.z1);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+/**
+ * The same in the shaders (ISSUES V35): which pane of BUS_PANES a point on the side glass is in,
+ * split halfway between neighbours; and whether a point of the body is on a door knocked off (look
+ * bit 1 the front door, 2 the middle one).
+ */
+export const BUS_PANE_GLSL = (() => {
+  const split = (side: number) => {
+    const list = BUS_PANES.map((p, i) => ({ ...p, i })).filter((p) => p.side === side).sort((a, b) => a.z0 - b.z0);
+    return list.map((p, k) => (k < list.length - 1 ? `if (p.z < ${((p.z1 + list[k + 1].z0) / 2).toFixed(3)}) return ${p.i}.0;` : `return ${p.i}.0;`)).join('\n      ');
+  };
+  return `
+  float busPaneOf(vec3 p) {
+    if (p.x > 0.0) {
+      ${split(1)}
+    }
+    ${split(-1)}
+  }
+  bool busDoorGone(vec3 p, float lost) {
+    if (lost < 0.5 || p.x > ${(-(HW - 0.06)).toFixed(3)} || p.y < 0.28 || p.y > ${(DOOR_TOP - 0.02).toFixed(3)}) return false;
+    ${DOORS.map(([d0, d1], k) => `if (p.z > ${(d0 + 0.01).toFixed(3)} && p.z < ${(d1 - 0.01).toFixed(3)} && mod(floor(lost / ${k === 0 ? '1.0' : '2.0'}), 2.0) > 0.5) return true;`).join('\n    ')}
+    return false;
+  }
+`;
+})();
+
+/**
+ * A door knocked off (ISSUES V35): its two leaves, frames and the rubber where they meet, in the
+ * bus's own frame where they hang, the glass gone (it bursts as the door goes).
+ */
+export function busDoorGeometry(k: number): THREE.BufferGeometry {
+  const [d0, d1] = DOORS[k], mid = (d0 + d1) / 2, x = -(HW - 0.025);
+  const parts: THREE.BufferGeometry[] = [];
+  for (const [a, b] of [[d0 + 0.012, mid - 0.004], [mid + 0.004, d1 - 0.012]]) {
+    const frame = (za: number, zb: number, ya: number, yb: number, color = DARK) => parts.push(box(0.04, yb - ya, zb - za, color, x, (ya + yb) / 2, (za + zb) / 2, color === DARK ? GLOSS : KIND.trim));
+    frame(a, a + 0.05, 0.3, 2.17);
+    frame(b - 0.05, b, 0.3, 2.17);
+    frame(a, b, 0.3, 0.36);
+    frame(a, b, 2.12, 2.17);
+    frame(a, b, 1.0, 1.05);
+    if (a > mid) frame(a, a + 0.02, 0.3, 2.17, RUBBER);
+    else frame(b - 0.02, b, 0.3, 2.17, RUBBER);
+  }
+  return merge(parts);
+}
