@@ -23,6 +23,23 @@ export const ZEBRA = 4.5;
 /** Signalled nodes joined by an edge shorter than this belong to the same intersection. */
 const JOIN = 45;
 
+/**
+ * Junctions of two main roads by their class in the map that have no lights in town (百度全景 2017–2022,
+ * ISSUES R50): mostly a lane's mouth on a road, some two lanes, a few two roads with give-way signs. A
+ * junction is left without when two of these names both meet there. Lanes that do have lights where they
+ * meet a road (干将路 at 官太尉桥 and 芮桥, 临顿路 at 悬桥巷 and 狮林寺巷, 人民路 at 范庄前 and 通关坊, 北园路
+ * at 百家巷 and 大唐家巷, 干将东路 at 仓街, 干将西路 at 庆元坊) keep theirs.
+ */
+const UNLIT: [string, string][] = [
+  ['书院巷', '金狮河沿'], ['西大街', '新桥巷'], ['吉庆街', '胥门路'], ['相王路', '十全街'], ['王天井巷', '曹家巷'], ['百家巷', '平家巷'],
+  ['桃花桥路', '韩衙庄'], ['北仓街', '张家巷'], ['叶家弄', '定慧寺巷'], ['凤凰街', '定慧寺巷'], ['十梓街', '公园路'], ['庆元坊', '嘉馀坊'],
+  ['西大营门', '大营弄'], ['临顿路', '大儒巷'], ['金门路', '专诸巷'], ['西中市', '专诸巷'], ['景德路', '专诸巷'], ['汤家巷', '宋仙洲巷'],
+  ['星桥巷', '庭园路'], ['齐门路', '平家巷'], ['道前街', '金狮河沿'], ['东大街', '新桥巷'], ['十梓街', '盛家带'], ['凤凰街', '鹅颈湾'],
+  ['道前街', '西美巷'], ['东中市', '河沿街'], ['皮市街', '谢衙前'], ['吉庆街', '侍其巷'], ['仓街', '大新桥巷'], ['仓街', '胡厢使巷'],
+  ['韩衙庄', '大营弄'], ['中街路', '西百花巷'], ['东百花巷', '王天井巷'], ['仓街', '张家巷'], ['临顿路', '史家巷'], ['景德路', '王天井巷'],
+  ['中街路', '宋仙洲巷'], ['锦帆路', '通关坊'], ['临顿路', '钮家巷'], ['桃花坞大街', '西大营门'], ['宝城桥街', '石幢弄'], ['汤家巷', '西百花巷'],
+];
+
 interface Approach {
   leg: Leg;
   phase: 0 | 1;
@@ -65,6 +82,9 @@ export interface Crosswalk {
   angle: number;
 }
 
+/** The pole across a T from its stem (m tall), and the height of the head on it. */
+const FAR_POLE = 4.2, FAR_HEAD = 3.6;
+
 /** Depth of the painted crossing, inside the ZEBRA band. */
 const STRIPES = ZEBRA - 0.8;
 
@@ -95,7 +115,8 @@ export class Signals {
   private heads: [number, 0 | 1][] = [];
   private shown: number[] = [];
 
-  constructor(private readonly graph: RoadGraph, terrain: Terrain) {
+  /** `names`: WorldData.names, to leave the junctions in UNLIT without lights. */
+  constructor(private readonly graph: RoadGraph, terrain: Terrain, private readonly names: string[] = []) {
     this.group.name = 'signals';
     this.find();
     this.findCrosswalks();
@@ -140,7 +161,10 @@ export class Signals {
       if (!g) groups.set(r, (g = []));
       g.push(n);
     }
+    const unlit = UNLIT.map(([a, b]) => [this.names.indexOf(a), this.names.indexOf(b)]).filter(([a, b]) => a >= 0 && b >= 0);
     for (const group of groups.values()) {
+      const met = new Set(group.flatMap((n) => nodes[n].edges.map((id) => edges[id].name)));
+      if (unlit.some(([a, b]) => met.has(a) && met.has(b))) continue;
       const inside = new Set(group);
       const approaches: Approach[] = [];
       let axis: { k: number; w: number; tx: number; ty: number } | null = null;
@@ -414,7 +438,7 @@ export class Signals {
     });
     // The far-side lamps (ISSUES V29): on the back of the head of the approach coming the other way across the
     // junction (the nearest one ahead), so they face this approach. A T or a one-way street leaving has none.
-    let backs = 0;
+    let backs = 0, fars = 0;
     for (const a of stands) {
       let best: (typeof stands)[number] | null = null, bestAhead = Infinity;
       for (const b of stands) {
@@ -422,9 +446,40 @@ export class Signals {
         const ahead = (b.x - a.x) * a.tx + (b.y - a.y) * a.ty;
         if (ahead > 0 && ahead < bestAhead) { bestAhead = ahead; best = b; }
       }
-      if (!best) continue;
-      addLamps(best.head, a.i, a.ap.phase, true);
-      backs++;
+      if (best) {
+        addLamps(best.head, a.i, a.ap.phase, true);
+        backs++;
+        continue;
+      }
+      // Nothing coming the other way (the stem of a T, or a one-way street leaving ahead): a pole on the
+      // far kerb straight ahead with a head facing this approach, as 带城桥路 at 竹辉路 and 桃花坞大街 at
+      // 人民路 have (百度全景 2022, ISSUES R50). Found by going on from the middle of its lanes until off the road.
+      const e = a.ap.leg.edge, L = e.line.length;
+      const back = this.graph.cut(this.graph.endNode(a.ap.leg), L) + this.stopBack(a.ap.leg);
+      if (L < back + 1) continue;
+      this.graph.point(a.ap.leg, L - back, e.oneway ? 0 : e.w / 4, tmp);
+      const sx = tmp[0], sy = tmp[1];
+      let far = -1;
+      for (let d = 4, onRoad = false; d < 60 && far < 0; d += 1) {
+        const x = sx + a.tx * d, y = sy + a.ty * d;
+        let on = false;
+        this.graph.forEachNear(x, y, 20, (f, _s, dist) => {
+          if (!on && !f.elevated && f.k <= RoadClass.Pedestrian && dist < f.w / 2 + 0.3) on = true;
+        });
+        if (on) onRoad = true;
+        else if (onRoad) far = d + 1.2;
+      }
+      if (far < 0) continue;
+      const x = sx + a.tx * far, y = sy + a.ty * far;
+      const h = terrain.heightAt(x, y);
+      q.setFromAxisAngle(up, Math.atan2(-a.tx, a.ty));
+      // A shorter pole than the mast arms', the head on it at about 3.6 m.
+      poles.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, FAR_POLE / 6.4, 1)));
+      const head = new THREE.Matrix4().compose(p.set(x, h - (5.7 - FAR_HEAD), -y), q, s.set(1, 1, 1));
+      heads.push(head);
+      addLamps(head, a.i, a.ap.phase, false);
+      this.poles.push(x, y);
+      fars++;
     }
     const material = new THREE.MeshStandardMaterial({ color: '#2f3336', roughness: 0.6, metalness: 0.4 });
     const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 6, 1, true).translate(0, 3.2, 0);
@@ -456,6 +511,6 @@ export class Signals {
     for (let i = 0; i < lamps.length; i++) this.lamps.setColorAt(i, LAMP.off[i % 3]);
     this.shown = this.heads.map(() => -1);
     this.update(0);
-    console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too`);
+    console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too, ${fars} on poles across a T`);
   }
 }

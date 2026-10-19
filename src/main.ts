@@ -244,7 +244,7 @@ async function main(): Promise<void> {
   const pavements = new Pavements(graph, terrain);
   terrain.setPavements(pavements, PAVEMENT_TOP);
   // Traffic lights, and the zebra crossings through the medians at them.
-  const signals = new Signals(graph, terrain);
+  const signals = new Signals(graph, terrain, world.names);
   // Which way each lane into a junction goes: the arrows, the lane signs and the traffic all go by it (ISSUES R49).
   const turns = new TurnLanes(graph, signals);
   const laneSigns = buildLaneSigns(graph, signals, turns, terrain, anisotropy);
