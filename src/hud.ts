@@ -14,6 +14,9 @@ export class Hud {
   private readonly prompt = $('prompt');
   private readonly speedo = $('speedo');
   private readonly speed = $('speed');
+  private readonly breath = $('stamina');
+  private readonly breathBar = $('stamina-bar');
+  private lastBreath = -1;
   private lastPrompt = '';
   private lastSpeed = -1;
   private toastTimer = 0;
@@ -88,6 +91,18 @@ export class Hud {
     if (kmh !== this.lastSpeed) {
       this.lastSpeed = kmh;
       this.speed.textContent = String(kmh);
+    }
+  }
+
+  /** Breath on foot (0..1, ISSUES P43), shown only while it isn't full; null hides it. */
+  setStamina(k: number | null): void {
+    const v = k === null || k >= 0.999 ? -1 : Math.round(k * 100);
+    if (v === this.lastBreath) return;
+    this.lastBreath = v;
+    this.breath.hidden = v < 0;
+    if (v >= 0) {
+      this.breathBar.style.width = `${v}%`;
+      this.breath.classList.toggle('low', v < 30);
     }
   }
 

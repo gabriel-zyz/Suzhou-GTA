@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import type { Input } from './input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
-import { HERO_LOOK, RIDING, STANDING, walkPose, type Look, type Pose } from '../people/figures';
+import { HERO_LOOK, RIDING, STANDING, newReach, walkPose, type Look, type Pose } from '../people/figures';
+import { CHARACTERS } from '../people/characters';
+import { BODY } from '../people/body';
+import { ROLL_R, crouchPose, rollPose, staggerArms, vaultPose } from '../people/moves';
 import { WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
 import { BRISK, Carriage } from '../people/motion';
 import type { Ragdoll, Ragdolls } from '../people/ragdoll';
@@ -11,6 +14,8 @@ import { Swimmer, type WaterExits } from '../people/swim';
 /** Anything else the player can bump into (parked vehicles), at height z. */
 export interface Obstacles {
   resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void;
+  /** The highest top of what's within `radius` of `pos` in the way of feet at z (railings, posts: to climb over); -Infinity if none. */
+  topAt?(pos: { x: number; y: number }, radius: number, z: number): number;
 }
 
 /** Walking as people in the street do; Shift held jogs, and held on (or pressed twice) sprints. */
@@ -51,6 +56,52 @@ const GAIT: Gait = WALKING;
  * seated pose over HOP_OFF s.
  */
 const COAST = 1.3, RUN_OUT = 3.5, HOP_OFF = 0.32;
+/**
+ * Over a wall, a railing or a flower box (ISSUES P43): jumping at one whose top is this high over the
+ * feet (m) and that has room to stand beyond it within VAULT_ACROSS (m past its near face), the
+ * hands go on it and the body goes over. Lower than VAULT_MIN is a kerb, to step or jump.
+ */
+const VAULT_MIN = 0.3, VAULT_MAX = 1.35, VAULT_ACROSS = 1.8;
+/** The feet go this far over the top (m): walls let past feet 0.2 m over them (collision.ts CLEAR). */
+const VAULT_CLEAR = 0.24;
+/**
+ * Landing (m/s down): over HEAVY the legs can't take it straight; at a run (ROLL_SPEED m/s and up)
+ * they roll it off, up to ROLL_MAX; standing, they go down on their knees, and over BUCKLE the legs
+ * give and they fall. Over HARD, standing or not rolling, they're knocked flat.
+ */
+const HEAVY = 8.5, BUCKLE = 12.5, HARD = 14, ROLL_MAX = 15, ROLL_SPEED = 3.2;
+/** A roll is over once round to upright again (rad): it starts already bent over the knees. */
+const ROLL_END = Math.PI * 2 - 1;
+/** Run into a wall (m/s lost): over STAGGER they reel back off it, over FLOORED they go down. Rebound: this much of it. */
+const STAGGER = 3.2, FLOORED = 6.4, REBOUND = 0.25;
+/** The speed lost to walls is summed over the last moment, fading at this rate (1/s). */
+const BANG_FADE = 8;
+/** Into someone at a sprint (m/s closing): over this they both go down. */
+const FLOORED_BY_PERSON = 8;
+/**
+ * Breath (ISSUES P43): a sprint from full lasts SPRINT_BREATH s; jogging holds it; walking it comes
+ * back in RECOVER s, standing in REST s. Out of it, no sprint until it's back to SECOND_WIND. In the
+ * water a stroke uses it up in SWIM_BREATH s, and spent they swim at SWIM_SPENT of the pace.
+ */
+const SPRINT_BREATH = 13, RECOVER = 9, REST = 6, SECOND_WIND = 0.3, SWIM_BREATH = 45, SWIM_SPENT = 0.5, VAULT_BREATH = 0.04;
+
+/** A move that has the legs instead of the keys (ISSUES P43). */
+type Act =
+  /** Over something: from (x0, y0) (map) along (fx, fy), its near face `face` m on, room to stand `exit` m on; the hands at (hx, hy). */
+  | { kind: 'vault'; t: number; rise: number; x0: number; y0: number; fx: number; fy: number; face: number; exit: number; feet: number; floor: number; top: number; land: number; v0: number; hx: number; hy: number }
+  /** Rolling: `turn` rad round, at v m/s. */
+  | { kind: 'roll'; turn: number; v: number }
+  /** Down on the knees off a hard landing, or reeling off a wall (back) or someone: t of T s. */
+  | { kind: 'crouch' | 'stagger'; t: number; T: number; back?: boolean };
+
+/** Where something goes through a move: keyframes [u, along, height, across] eased between, at u. */
+function track(keys: [number, number, number, number][], u: number): [number, number, number] {
+  let i = 0;
+  while (i < keys.length - 2 && u > keys[i + 1][0]) i++;
+  const [u0, a0, b0, c0] = keys[i], [u1, a1, b1, c1] = keys[i + 1];
+  const k = THREE.MathUtils.smoothstep(u, u0, u1);
+  return [a0 + (a1 - a0) * k, b0 + (b1 - b0) * k, c0 + (c1 - c0) * k];
+}
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -100,6 +151,24 @@ export class Player {
   swim: Swimmer | null = null;
   exits: WaterExits | null = null;
   private readonly ragFeet = new THREE.Matrix4();
+  /** Breath, 0..1 (ISSUES P43), and whether it ran out (no sprint till some is back). */
+  stamina = 1;
+  private winded = false;
+  private act: Act | null = null;
+  /** In the air off a jump of their own: what they come up against on the way may be climbed. */
+  private leap = false;
+  /** Speed lost to walls lately (m/s, fading): a run into one is felt as one knock. */
+  private bang = 0;
+  private bangX = 0;
+  private bangZ = 0;
+  /** Knocked down by their own doing (landing from too high, a wall at a sprint): main.ts puts them down so (map m/s, z up). */
+  fall: { vx: number; vy: number; vz: number; low: number; high: number } | null = null;
+  private readonly moved = newMocapPose();
+  private pant = 0;
+  private readonly reach = newReach();
+  /** The figure's own size: what its frame's units are (m at scale 1). */
+  private readonly size = HERO_LOOK.scale * (CHARACTERS[HERO_LOOK.type]?.scale ?? 1);
+  private readonly probe = { x: 0, y: 0 };
 
   constructor(
     private readonly walls: WallCollider,
@@ -113,6 +182,7 @@ export class Player {
   /** Places the player at a map-space point (x = east, y = north), on the level nearest height `ref`. */
   teleport(x: number, north: number, heading?: number, ref = 0): void {
     this.swim = null;
+    this.act = null;
     this.position.set(x, this.terrain.heightAt(x, north, ref), -north);
     this.vy = 0;
     this.grounded = true;
@@ -139,8 +209,9 @@ export class Player {
       return;
     }
     this.ragdolls = ragdolls;
-    // Out of the water if they were in it (a blast over the canal).
+    // Out of the water if they were in it (a blast over the canal), and out of whatever they were doing.
     this.swim = null;
+    this.act = null;
     const rag = ragdolls.spawn(this.look, true);
     const from = new THREE.Vector3();
     if (at) from.set(at.x, at.z, -at.y);
@@ -167,6 +238,7 @@ export class Player {
   stumble(ragdolls: Ragdolls, vx: number, vy: number, at: { x: number; y: number; z: number; heading: number }): void {
     if (this.rag) return;
     this.ragdolls = ragdolls;
+    this.act = null;
     const rag = ragdolls.spawn(this.look, true);
     const from = new THREE.Vector3(at.x, at.z, -at.y);
     rag.start(from, at.heading, null, vx, 0.4, -vy);
@@ -190,6 +262,7 @@ export class Player {
     this.velocity.set(vx, -vy);
     this.speed = Math.hypot(vx, vy);
     this.coast = COAST;
+    this.act = null;
     this.idle = 0;
     this.carriage.reset();
     if (seated) {
@@ -252,6 +325,17 @@ export class Player {
       this.swimming(dt, input, cameraYaw);
       return;
     }
+    if (this.act?.kind === 'vault') {
+      this.vaulting(dt);
+      return;
+    }
+    if (this.act?.kind === 'roll') {
+      this.rolling(dt);
+      return;
+    }
+    // On the knees or reeling: the keys do nothing till it's over.
+    const held = this.act !== null;
+    if (held) steer = { x: 0, y: 0, pace: 0 };
     let target: number;
     if (steer) {
       this.move.set(steer.x, 0, -steer.y);
@@ -296,21 +380,104 @@ export class Player {
 
     // Along the facing the feet push towards the speed wanted; sideways the grip takes out any slide.
     const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
-    let along = this.velocity.x * fx + this.velocity.y * fz;
-    const sx = this.velocity.x - fx * along, sz = this.velocity.y - fz * along;
-    const rate = !this.grounded ? AIR
-      : target > along + 0.05 ? (along < 0.8 ? START : along < 1.6 ? PICK_UP : target > 4.8 ? WIND_UP : STRIDE_OUT)
-      : this.coast > 0 ? RUN_OUT : target > 0.5 ? EASE_OFF : STOP;
-    along += THREE.MathUtils.clamp(target - along, -rate * dt, rate * dt);
-    along = Math.max(0, along);
-    const grip = this.grounded ? Math.exp(-GRIP * dt) : 1;
-    this.velocity.set(fx * along + sx * grip, fz * along + sz * grip);
+    if (this.act?.kind === 'stagger') {
+      // Reeling: carried on the way the knock sent them, the feet scrabbling to stop it.
+      this.velocity.multiplyScalar(Math.exp(-3.5 * dt));
+    } else {
+      let along = this.velocity.x * fx + this.velocity.y * fz;
+      const sx = this.velocity.x - fx * along, sz = this.velocity.y - fz * along;
+      const rate = !this.grounded ? AIR
+        : target > along + 0.05 ? (along < 0.8 ? START : along < 1.6 ? PICK_UP : target > 4.8 ? WIND_UP : STRIDE_OUT)
+        : this.coast > 0 ? RUN_OUT : target > 0.5 ? EASE_OFF : STOP;
+      along += THREE.MathUtils.clamp(target - along, -rate * dt, rate * dt);
+      along = Math.max(0, along);
+      const grip = this.grounded ? Math.exp(-GRIP * dt) : 1;
+      this.velocity.set(fx * along + sx * grip, fz * along + sz * grip);
+    }
 
-    // Move in sub-steps so we can't tunnel through walls.
     const ox = this.position.x, oz = this.position.z;
-    const mx = this.velocity.x * dt, mz = this.velocity.y * dt;
-    const steps = Math.max(1, Math.ceil(Math.hypot(mx, mz) / MAX_STEP));
     const feet = this.position.y;
+    this.bang *= Math.exp(-BANG_FADE * dt);
+    this.slide(this.velocity.x * dt, this.velocity.y * dt, feet);
+    // Held up by a wall (or sliding along it): only what was actually covered carries on, so the
+    // player doesn't run on the spot against it.
+    // Never quicker than before, though: over a very short frame a push out of a wall is a fling (ISSUES P24).
+    if (dt > 0) {
+      const gx = (this.position.x - ox) / dt, gz = (this.position.z - oz) / dt;
+      const lost = Math.hypot(gx - this.velocity.x, gz - this.velocity.y);
+      if (lost > 0.3) {
+        const k = Math.min(1, Math.hypot(this.velocity.x, this.velocity.y) / (Math.hypot(gx, gz) || 1));
+        const nx = (gx - this.velocity.x) / lost, nz = (gz - this.velocity.y) / lost;
+        this.velocity.set(gx * k, gz * k);
+        // The stop comes over two or three frames as the body meets the wall: summed over a moment.
+        this.bang += lost;
+        this.bangX = nx;
+        this.bangZ = nz;
+      }
+      // Into it at a run (ISSUES P43): too hard and they go down at once; otherwise, once stopped, they reel back off it.
+      const hit = this.bang;
+      if (this.grounded && !held && (hit > FLOORED || (hit > STAGGER && lost <= 0.3))) {
+        this.bang = 0;
+        const bx = this.bangX * hit * REBOUND, bz = this.bangZ * hit * REBOUND;
+        if (hit > FLOORED) this.fall = { vx: bx, vy: -bz, vz: 0.5, low: 0.3, high: 1.4 };
+        else {
+          this.velocity.set(this.velocity.x + bx, this.velocity.y + bz);
+          this.act = { kind: 'stagger', t: 0, T: 0.3 + 0.09 * hit, back: true };
+        }
+      }
+    }
+    this.speed = Math.hypot(this.velocity.x, this.velocity.y);
+
+    const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
+    this.coyote = this.grounded ? COYOTE : this.coyote - dt;
+    this.jumpBuffer = input.consume('Space') ? JUMP_BUFFER : this.jumpBuffer - dt;
+    // Jumping at something low enough, or coming up against it in a jump: over it (ISSUES P43).
+    const vault = (this.jumpBuffer > 0 && this.grounded) || (this.leap && !this.grounded && this.vy > -4);
+    if (vault && !held && this.tryVault()) {
+      this.jumpBuffer = 0;
+      this.leap = false;
+      this.vaulting(0);
+      return;
+    }
+    if (this.jumpBuffer > 0 && this.coyote > 0 && !held) {
+      // A run-up jumps a little higher.
+      this.vy = JUMP_SPEED + Math.min(1, this.speed / SPRINT_SPEED) * 0.7;
+      this.grounded = false;
+      this.leap = true;
+      this.coyote = this.jumpBuffer = 0;
+    }
+    this.vy -= GRAVITY * dt;
+    let y = feet + this.vy * dt;
+    let impact = 0;
+    if (y <= ground || (this.grounded && this.vy <= 0 && y - ground < STEP_DOWN)) {
+      if (!this.grounded) {
+        impact = -this.vy;
+        this.landed = Math.max(this.landed, impact);
+      }
+      // Ease up onto a step or up a ramp rather than popping up in one frame.
+      y = this.grounded && ground > feet ? ground - (ground - feet) * Math.exp(-dt * CLIMB_RATE) : ground;
+      this.vy = 0;
+      this.grounded = true;
+      this.leap = false;
+    } else {
+      this.grounded = false;
+    }
+    this.position.y = y;
+    if (impact > HEAVY) this.land(impact);
+    // (land may just have started a roll: not narrowed by the returns above.)
+    const act = this.act as Act | null;
+    if (act && (act.kind === 'crouch' || act.kind === 'stagger') && (act.t += dt) >= act.T) this.act = null;
+    this.breathe(dt, this.sprinting && this.speed > 5 ? -1 / SPRINT_BREATH : this.speed > 3 ? 0 : this.speed > 0.3 ? 1 / RECOVER : 1 / REST);
+
+    this.carriage.update(dt, this.heading, this.speed, this.grounded);
+    this.sprint += ((this.sprinting && this.speed > 5 ? 1 : 0) - this.sprint) * Math.min(1, dt * 3);
+    this.animate(dt);
+    this.syncObject();
+  }
+
+  /** Moves the feet by (mx, mz) (scene) in sub-steps so as not to tunnel through walls, stopped by walls, kerbs too high and the water's edge. */
+  private slide(mx: number, mz: number, feet: number): void {
+    const steps = Math.max(1, Math.ceil(Math.hypot(mx, mz) / MAX_STEP));
     for (let i = 0; i < steps; i++) {
       this.mapPos.x = this.position.x + mx / steps;
       this.mapPos.y = -(this.position.z + mz / steps);
@@ -324,44 +491,237 @@ export class Player {
       this.position.x = this.mapPos.x;
       this.position.z = -this.mapPos.y;
     }
-    // Held up by a wall (or sliding along it): only what was actually covered carries on, so the
-    // player doesn't run on the spot against it.
-    // Never quicker than before, though: over a very short frame a push out of a wall is a fling (ISSUES P24).
-    if (dt > 0) {
-      const gx = (this.position.x - ox) / dt, gz = (this.position.z - oz) / dt;
-      if (Math.hypot(gx - this.velocity.x, gz - this.velocity.y) > 0.3) {
-        const k = Math.min(1, Math.hypot(this.velocity.x, this.velocity.y) / (Math.hypot(gx, gz) || 1));
-        this.velocity.set(gx * k, gz * k);
+  }
+
+  /**
+   * How high whatever stands at map point (x, y) in the way of feet at z reaches (scene height): a
+   * wall's or railing's top, a ledge the ground steps up to; Infinity for what can't be climbed (a
+   * car, the town's edge, a shop's inside); -Infinity if nothing's there.
+   */
+  private topAt(x: number, y: number, z: number, r = 0.12): number {
+    const p = this.probe;
+    p.x = x;
+    p.y = y;
+    let top = Math.max(this.walls.topAt(p, r, z), this.obstacles?.topAt?.(p, r, z) ?? -Infinity);
+    const ledge = this.terrain.heightAt(x, y, z + VAULT_MAX + 0.1);
+    if (ledge > z + VAULT_MIN && ledge > top) top = ledge;
+    if (top === -Infinity) {
+      // Something pushes, but says no top: a vehicle, a shop's inside, or a wall just past the probe.
+      this.walls.resolveCircle(p, r, z);
+      this.obstacles?.resolveCircle(p, r, z);
+      if (Math.hypot(p.x - x, p.y - y) > 1e-3) {
+        p.x = x;
+        p.y = y;
+        top = Math.max(this.walls.topAt(p, r + 0.1, z), this.obstacles?.topAt?.(p, r + 0.1, z) ?? -Infinity);
+        return top === -Infinity ? Infinity : top;
       }
     }
-    this.speed = Math.hypot(this.velocity.x, this.velocity.y);
+    return top;
+  }
 
-    const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
-    this.coyote = this.grounded ? COYOTE : this.coyote - dt;
-    this.jumpBuffer = input.consume('Space') ? JUMP_BUFFER : this.jumpBuffer - dt;
-    if (this.jumpBuffer > 0 && this.coyote > 0) {
-      // A run-up jumps a little higher.
-      this.vy = JUMP_SPEED + Math.min(1, this.speed / SPRINT_SPEED) * 0.7;
-      this.grounded = false;
-      this.coyote = this.jumpBuffer = 0;
+  /** Whether a body (RADIUS) with its feet at z fits at map point (x, y): nothing pushes it. */
+  private roomAt(x: number, y: number, z: number): boolean {
+    const p = this.probe;
+    p.x = x;
+    p.y = y;
+    this.walls.resolveCircle(p, RADIUS, z);
+    this.obstacles?.resolveCircle(p, RADIUS, z);
+    return Math.hypot(p.x - x, p.y - y) < 0.02;
+  }
+
+  /**
+   * Jumping at something low enough to get over (ISSUES P43): a wall, a railing, a flower box, a
+   * ledge, with nothing taller beyond it and room to stand on the far side (or on top). Starts the
+   * move and says so; otherwise it's an ordinary jump.
+   */
+  private tryVault(): boolean {
+    const feet = this.position.y, x = this.position.x, y = -this.position.z;
+    // In the air, what counts is how high it stands off the ground they took off from.
+    const floor = this.grounded ? feet : Math.min(feet, this.terrain.heightAt(x, y, feet));
+    const fx = Math.sin(this.heading), fy = -Math.cos(this.heading);
+    // The near face: the first thing within reach of the hands that's more than a kerb.
+    let face = -1, top = -Infinity;
+    for (let d = 0.3; d <= 1.0001; d += 0.05) {
+      const t = this.topAt(x + fx * d, y + fy * d, floor);
+      if (t > floor + VAULT_MIN) {
+        face = d;
+        top = t;
+        break;
+      }
     }
-    this.vy -= GRAVITY * dt;
-    let y = feet + this.vy * dt;
-    if (y <= ground || (this.grounded && this.vy <= 0 && y - ground < STEP_DOWN)) {
-      if (!this.grounded) this.landed = Math.max(this.landed, -this.vy);
-      // Ease up onto a step or up a ramp rather than popping up in one frame.
-      y = this.grounded && ground > feet ? ground - (ground - feet) * Math.exp(-dt * CLIMB_RATE) : ground;
+    if (face < 0 || top > floor + VAULT_MAX) return false;
+    // Across it: clear for the body over the top all the way, to where there's room to stand.
+    const over = top + VAULT_CLEAR;
+    let exit = -1, land = 0;
+    for (let d = face; d <= face + VAULT_ACROSS + 0.0001; d += 0.05) {
+      const px = x + fx * d, py = y + fy * d;
+      const t = this.topAt(px, py, over);
+      if (t > -Infinity) return false;
+      if (d < face + 0.15) continue;
+      const g = this.terrain.heightAt(px, py, over);
+      if (g > over || this.terrain.isOpenWater(px, py, g)) return false;
+      if (this.topAt(px, py, g + 0.05, RADIUS) === -Infinity && this.roomAt(px, py, g)) {
+        exit = d;
+        land = g;
+        break;
+      }
+    }
+    if (exit < 0) return false;
+    const h = top - floor, v0 = Math.max(0, this.velocity.x * fx - this.velocity.y * fy);
+    // Up onto it: quicker with a run at it, slower the higher it is.
+    const rise = (0.22 + 0.32 * (h - VAULT_MIN) / (VAULT_MAX - VAULT_MIN)) * (v0 > 3 ? 0.7 : 1);
+    this.act = { kind: 'vault', t: 0, rise, x0: x, y0: y, fx, fy, face, exit, feet, floor, top, land, v0, hx: x + fx * (face + 0.1), hy: y + fy * (face + 0.1) };
+    this.stamina = Math.max(0, this.stamina - VAULT_BREATH);
+    this.idle = 0;
+    return true;
+  }
+
+  /**
+   * Over it (ISSUES P43), stepped over a leg at a time: the hands go on the top, the hips come up
+   * over it, the leading foot goes over and down on the far side while the other still stands, then
+   * the trailing one follows; a run at it goes the same way, quicker. Each foot is put where it goes
+   * (reach), on the ground or up over the top. Off the far side where it drops away, they let go
+   * and fall as anything does.
+   */
+  private vaulting(dt: number): void {
+    const a = this.act as Extract<Act, { kind: 'vault' }>;
+    a.t += dt;
+    const run = a.v0 > 3;
+    const T = a.top - a.floor, G = a.land - a.floor, drop = G < -0.4;
+    // Along the way from the start (m): the near face, the middle of the top, where the feet come down beyond it.
+    const near = Math.max(0, a.face - 0.4), mid = (a.face + a.exit - RADIUS) / 2, far = a.exit - 0.05;
+    // Through the move by time: up onto the hands, across, down onto the feet.
+    const across = Math.max(run ? 2.2 : 1.1, Math.min(a.v0, 6) * 0.9), cross = (far - a.face + 0.3) / across, down = run ? 0.15 : 0.3;
+    const u = a.t < a.rise ? 0.35 * (a.t / a.rise) : a.t < a.rise + cross ? 0.35 + 0.45 * ((a.t - a.rise) / cross) : Math.min(1, 0.8 + 0.2 * ((a.t - a.rise - cross) / down));
+    const lift = Math.max(0.95, T + 0.15), start = a.feet - a.floor + BODY.hipY;
+    const end = drop ? T + 0.1 : G + BODY.hipY;
+    // Where the hips go (along, height over the near ground), and each foot (along, height, out to its side).
+    const [hs, hh] = track([[0, 0, start, 0], [0.18, Math.max(0.02, a.face - 0.3), start - 0.06, 0], [0.35, a.face - 0.05, lift, 0], [0.6, mid + 0.1, lift + 0.03, 0], [0.8, far - 0.15, drop ? end : G + 0.84, 0], [1, a.exit, end, 0]], u);
+    const lead = track([[0, 0, 0, 0.11], [0.08, near / 2, 0.08, 0.11], [0.16, near, 0, 0.11], [0.2, near, 0, 0.11], [0.32, a.face - 0.05, T + 0.25, 0.3], [0.42, mid, T + 0.18, 0.28], [0.5, far, G, 0.13], [1, far, G, 0.13]], u);
+    const trail = track([[0, 0, 0, -0.11], [0.1, near / 2, 0.08, -0.11], [0.18, near, 0, -0.11], [0.5, near, 0, -0.11], [0.58, a.face - 0.1, T * 0.7, -0.3], [0.66, mid, T + 0.2, -0.32], [0.76, far + 0.05, G, -0.14], [1, far + 0.05, G, -0.13]], u);
+    this.position.set(a.x0 + a.fx * hs, a.floor + hh - BODY.hipY * this.size, -(a.y0 + a.fy * hs));
+    this.speed = Math.min(across, Math.max(1, a.v0));
+    this.velocity.set(a.fx * this.speed, -a.fy * this.speed);
+    this.grounded = false;
+    this.vy = 0;
+    // Turned a little to the right as the leading leg comes across, square again coming down.
+    vaultPose(this.mocap, u, -0.45 * Math.max(0, 1 - Math.abs(u - 0.5) / 0.35));
+    const lx = Math.cos(this.heading), ly = Math.sin(this.heading), sx = Math.sin(this.heading), cy = Math.cos(this.heading);
+    // A map point and height into the figure's frame about its feet.
+    const local = (out: THREE.Vector3, px: number, py: number, h: number) => {
+      const dx = px - this.position.x, dy = py + this.position.z;
+      out.set(dx * lx + dy * ly, h - this.position.y, dx * sx - dy * cy).divideScalar(this.size);
+    };
+    // The hands down on the top (where they went on it) till they push off it.
+    const w = u < 0.12 ? u / 0.12 : u < 0.7 ? 1 : Math.max(0, 1 - (u - 0.7) / 0.15);
+    for (const [hand, side] of [[this.reach.handL, 1], [this.reach.handR, -1]] as const) {
+      local(hand.at, a.hx + lx * 0.2 * side, a.hy + ly * 0.2 * side, a.top + 0.04);
+      hand.pole.set(side * 0.6, -0.2, -1);
+      hand.w = w;
+    }
+    // The feet: the ankle a foot's height over where it's put; past the top the far ground counts.
+    for (const [foot, [s, h, x], side] of [[this.reach.footL, lead, 1], [this.reach.footR, trail, -1]] as const) {
+      local(foot.at, a.x0 + a.fx * s + lx * x, a.y0 + a.fy * s + ly * x, a.floor + h + BODY.footH);
+      // Going over, the knee points forward and out; standing, forward.
+      const out = Math.min(1, Math.abs(x) / 0.3);
+      foot.pole.set(side * (0.1 + 0.6 * out), 0.2, 1);
+      foot.w = 1;
+    }
+    this.pose.mocap = this.mocap;
+    this.pose.bend = undefined;
+    this.pose.reach = this.reach;
+    this.bob = 0;
+    this.sprint *= 0.9;
+    if (u >= 1 || (drop && u >= 0.8)) {
+      // Over: on the feet, going on the way they were going, or off the top to fall from it; the pose eases out.
+      this.act = null;
+      const out = run ? across * 0.9 : 1.2;
+      this.velocity.set(a.fx * out, -a.fy * out);
+      this.speed = out;
       this.vy = 0;
-      this.grounded = true;
-    } else {
-      this.grounded = false;
+      if (!drop) {
+        this.position.y = a.land;
+        this.grounded = true;
+      }
+      copyMocap(this.hopFrom, this.mocap);
+      this.hop = 1;
+      this.pose.reach = undefined;
+      this.carriage.reset();
     }
-    this.position.y = y;
-
-    this.carriage.update(dt, this.heading, this.speed, this.grounded);
-    this.sprint += ((this.sprinting && this.speed > 5 ? 1 : 0) - this.sprint) * Math.min(1, dt * 3);
-    this.animate(dt);
     this.syncObject();
+  }
+
+  /**
+   * Landing from high up (ISSUES P43), `impact` m/s down: at a run they roll it off, standing they
+   * drop to their knees; too high, the legs give or they're knocked flat (main.ts, by `fall`).
+   */
+  private land(impact: number): void {
+    const run = this.speed;
+    const flat = () => (this.fall = { vx: this.mapVx * 0.7, vy: this.mapVy * 0.7, vz: -impact * (impact > HARD ? 0.3 : 0.2), low: 0.3, high: impact > HARD ? 1.2 : 0.9 });
+    if (run >= ROLL_SPEED && impact <= ROLL_MAX) {
+      // Into a roll the way they're going: the fall turned into turning over, some of the run kept.
+      this.act = { kind: 'roll', turn: 0, v: Math.min(run, 6.5) * 0.85 };
+      this.heading = Math.atan2(this.velocity.x, this.velocity.y);
+    } else if (impact > BUCKLE) flat();
+    else this.act = { kind: 'crouch', t: 0, T: 0.3 + (impact - HEAVY) * 0.08 };
+  }
+
+  /** Rolling (ISSUES P43): turning over as a ball of ROLL_R would on the ground covered, slowing, then up onto the feet running on. */
+  private rolling(dt: number): void {
+    const a = this.act as Extract<Act, { kind: 'roll' }>;
+    a.v = Math.max(2.2, a.v - 3 * dt);
+    const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
+    const ox = this.position.x, oz = this.position.z, feet = this.position.y;
+    this.slide(fx * a.v * dt, fz * a.v * dt, feet);
+    const covered = Math.hypot(this.position.x - ox, this.position.z - oz);
+    a.turn = Math.min(ROLL_END, a.turn + covered / ROLL_R);
+    const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
+    this.position.y = ground;
+    this.velocity.set(fx * a.v, fz * a.v);
+    this.speed = a.v;
+    this.vy = 0;
+    this.grounded = true;
+    // Curled up through the middle of it, opening out at the end.
+    const curl = Math.min(1, a.turn / 0.8, (ROLL_END - a.turn) / 1.0 + 0.2);
+    rollPose(this.mocap, a.turn, curl);
+    this.pose.mocap = this.mocap;
+    this.pose.bend = undefined;
+    this.pose.reach = undefined;
+    this.bob = 0;
+    // Round, stopped by a wall, or off the edge of something: up on the feet.
+    const stopped = dt > 0 && covered < a.v * dt * 0.4;
+    if (a.turn >= ROLL_END || stopped || ground < feet - STEP_DOWN) {
+      this.act = stopped ? { kind: 'stagger', t: 0, T: 0.5, back: true } : null;
+      if (stopped) this.velocity.set(0, 0);
+      this.speed = Math.hypot(this.velocity.x, this.velocity.y);
+      copyMocap(this.hopFrom, this.mocap);
+      this.hop = 1;
+      this.carriage.reset();
+    }
+    this.syncObject();
+  }
+
+  /**
+   * Into someone at a sprint (ISSUES P43): `closing` m/s between them, of which the other took about
+   * half (crowd.ts shoulder); the player loses as much and reels on, or both go down.
+   */
+  bump(closing: number): void {
+    if (this.rag || this.act?.kind === 'vault' || this.act?.kind === 'roll') return;
+    const keep = Math.max(0.25, 1 - (0.6 * closing) / (this.speed || 1));
+    if (closing > FLOORED_BY_PERSON) {
+      this.fall = { vx: this.mapVx * keep, vy: this.mapVy * keep, vz: 0.3, low: 0.25, high: 1.2 };
+      return;
+    }
+    this.velocity.multiplyScalar(keep);
+    this.speed *= keep;
+    this.act = { kind: 'stagger', t: 0, T: 0.35 + 0.06 * closing, back: false };
+  }
+
+  /** Breath in or out by `rate` a second (ISSUES P43); out of it, winded till some is back. */
+  private breathe(dt: number, rate: number): void {
+    this.stamina = THREE.MathUtils.clamp(this.stamina + rate * dt, 0, 1);
+    if (this.stamina <= 0) this.winded = true;
+    else if (this.stamina >= SECOND_WIND) this.winded = false;
   }
 
   /** Sits the player on a scooter or a bike (feet origin at seatY, seatZ): parents the model to it in a riding pose. */
@@ -401,7 +761,11 @@ export class Player {
     const side = (input.isDown('KeyD', 'ArrowRight') ? 1 : 0) - (input.isDown('KeyA', 'ArrowLeft') ? 1 : 0);
     const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);
     // Scene (x, z) to map (x, -z).
-    const sx = -sin * fwd + cos * side, sz = -cos * fwd - sin * side;
+    const stroke = fwd !== 0 || side !== 0;
+    this.breathe(dt, stroke ? -1 / SWIM_BREATH : 1 / REST);
+    // Out of breath, the strokes come slower and weaker.
+    const k = this.winded ? SWIM_SPENT : 1;
+    const sx = (-sin * fwd + cos * side) * k, sz = (-cos * fwd - sin * side) * k;
     w.step(dt, { x: sx, y: -sz });
     this.position.set(w.x, w.z, -w.y);
     this.heading = w.heading;
@@ -431,6 +795,8 @@ export class Player {
       if (this.shiftHeld === 0 && this.shiftUp < DOUBLE_TAP) this.sprinting = true;
       this.shiftHeld += dt;
       if (this.shiftHeld >= SPRINT_HOLD) this.sprinting = true;
+      // Out of breath: no more than a jog till some is back.
+      if (this.winded) this.sprinting = false;
       return this.sprinting ? SPRINT_SPEED : JOG_SPEED;
     }
     if (this.shiftHeld > 0) this.shiftUp = 0;
@@ -464,11 +830,41 @@ export class Player {
       if (this.hop > 0) blendMocap(this.mocap, this.hopFrom, this.hop * this.hop * (3 - 2 * this.hop));
       this.bob = this.mocap.hip.y;
       this.pose.bend = this.carriage.apply(this.mocap);
+      this.moves(dt);
       this.pose.mocap = this.mocap;
     } else {
       this.bob = 0;
       this.pose.bend = undefined;
       this.pose.mocap = undefined;
+    }
+  }
+
+  /** Over the walk (ISSUES P43): down on the knees off a hard landing, reeling with the arms out, out of breath. */
+  private moves(dt: number): void {
+    const a = this.act;
+    if (a?.kind === 'crouch') {
+      // Down at once as the legs take it, held, and slowly up again.
+      const u = a.t / a.T, k = u < 0.15 ? u / 0.15 : u < 0.55 ? 1 : 1 - (u - 0.55) / 0.45;
+      crouchPose(this.moved, 1);
+      blendMocap(this.mocap, this.moved, k);
+      // The feet stay flat on the ground under the hips, the knees pointing on.
+      for (const [foot, side] of [[this.reach.footL, 1], [this.reach.footR, -1]] as const) {
+        foot.at.set(0.12 * side, BODY.footH, 0.04);
+        foot.pole.set(0.1 * side, 0.3, 1);
+        foot.w = k;
+      }
+      this.reach.handL.w = this.reach.handR.w = 0;
+      this.pose.reach = this.reach;
+      this.bob = this.mocap.hip.y;
+    } else if (a?.kind === 'stagger') {
+      const u = a.t / a.T, k = Math.sin(Math.PI * Math.min(1, u * 1.4)) * (1 - u * 0.3);
+      staggerArms(this.mocap, k, !!a.back, a.t);
+      this.pose.bend = (this.pose.bend ?? 0) + (a.back ? -0.3 : 0.35) * k;
+    } else if (this.stamina < 0.35 && this.speed < 2) {
+      // Winded: bent over a little, heaving.
+      this.pant += dt * 5;
+      const k = 1 - this.stamina / 0.35;
+      this.pose.bend = (this.pose.bend ?? 0) + k * (0.18 + 0.04 * Math.sin(this.pant));
     }
   }
 

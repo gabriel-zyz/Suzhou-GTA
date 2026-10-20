@@ -207,6 +207,30 @@ kbd {
   white-space: nowrap;
 }
 #prompt[hidden],
+/* Breath (ISSUES P43): a thin bar over the minimap, only while it isn't full. */
+#stamina {
+  position: absolute;
+  left: 50px;
+  bottom: 232px;
+  width: 140px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+#stamina[hidden] {
+  display: none;
+}
+#stamina-bar {
+  height: 100%;
+  width: 100%;
+  background: #d9c88a;
+}
+#stamina.low #stamina-bar {
+  background: #c9563c;
+}
+
 #speedo[hidden] {
   display: none;
 }
@@ -263,6 +287,11 @@ kbd {
     height: 140px;
     left: 12px;
     bottom: 12px;
+  }
+  #stamina {
+    left: 32px;
+    bottom: 162px;
+    width: 100px;
   }
   #location {
     left: 164px;

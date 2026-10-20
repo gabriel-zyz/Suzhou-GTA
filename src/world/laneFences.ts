@@ -22,6 +22,8 @@ const PANEL = 2.5;
 const HEIGHT = 1.1;
 /** A planter railing's module: a flower box, then a railing panel. */
 const BOX = 1.4, PLANTER_PANEL = 2.3, MODULE = BOX + PLANTER_PANEL;
+/** How high the flower box's rim and the planter railing's panel reach (m): what's climbed over (ISSUES P43). */
+const BOX_TOP = 0.7, PLANTER_TOP = 1.0;
 /** Closing speed (m/s) that knocks a panel over: by a car or bus, or by an e-bike (a flower box needs more). */
 const KNOCK = { motor: 2.5, ebike: 4.5 };
 const KNOCK_PLANTER = { motor: 5, ebike: 8 };
@@ -476,6 +478,20 @@ export class LaneFences {
       pos.x += ((pos.x - cx) / d) * (r - d);
       pos.y += ((pos.y - cy) / d) * (r - d);
     });
+  }
+
+  /** The highest top of the standing panels within `radius` of map point `pos` in the way of feet at z (to climb over: ISSUES P43); -Infinity if none. */
+  topAt(pos: { x: number; y: number }, radius: number, z = 0): number {
+    let top = -Infinity;
+    this.forEachNear(pos.x, pos.y, radius + 0.1, (i) => {
+      if (this.state[i] !== Standing || Math.abs(this.z[i] - z) > LEVEL_GAP || z > this.z[i] + HEIGHT - 0.2) return;
+      const [cx, cy, d] = this.closest(i, pos.x, pos.y);
+      if (d >= radius + 0.05) return;
+      // A planter module: its flower box (the rim; the flowers give) first, then the lower railing panel.
+      const k = i * 4, along = Math.hypot(cx - this.seg[k], cy - this.seg[k + 1]);
+      top = Math.max(top, this.z[i] + (this.kind[i] !== Kind.Planter ? HEIGHT : along < BOX ? BOX_TOP : PLANTER_TOP));
+    });
+    return top;
   }
 
   /**

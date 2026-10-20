@@ -278,5 +278,13 @@
   "rider-tumble": {
     "max": 0,
     "since": "2026-10-19"
+  },
+  "vault-land": {
+    "max": 0,
+    "since": "2026-10-20"
+  },
+  "stagger-breath": {
+    "max": 0,
+    "since": "2026-10-20"
   }
 }

@@ -322,6 +322,30 @@ export class WallCollider {
   }
 
   /**
+   * The highest top (scene height) of the walls within `radius` of map point `pos` that stand in the
+   * way of feet at height `y` (a low wall, a hedge to climb over: ISSUES P43); -Infinity if none.
+   * The town's edge never counts: it is not to be climbed.
+   */
+  topAt(pos: { x: number; y: number }, radius: number, y: number): number {
+    let top = -Infinity;
+    const x0 = pos.x - radius, y0 = pos.y - radius, x1 = pos.x + radius, y1 = pos.y + radius;
+    const near = (i: number, s: number[]) => closestOnSegment(pos.x, pos.y, s, i)[2] < radius;
+    this.grid.forEachNear(x0, y0, x1, y1, (i, s) => {
+      if (s[i + 4] >= y - CLEAR && near(i, s)) top = Math.max(top, s[i + 4]);
+    });
+    this.raised.forEachNear(x0, y0, x1, y1, (i, s) => {
+      if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY && near(i, s)) top = Math.max(top, s[i + 4]);
+    });
+    this.hedges.forEachNear(x0, y0, x1, y1, (i, s) => {
+      if (s[i + 4] >= y - CLEAR && near(i, s)) top = Math.max(top, s[i + 4]);
+    });
+    this.fence.forEachNear(x0, y0, x1, y1, (i, s) => {
+      if (near(i, s)) top = Infinity;
+    });
+    return top;
+  }
+
+  /**
    * Fraction (0..1) along the ray from (ax, ay, ah) to (bx, by, bh) at which
    * it first passes through a wall taller than the ray. Returns 1 if clear.
    * `vehicles`: the garden gates count as walls (for routing traffic).

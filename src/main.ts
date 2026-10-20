@@ -93,8 +93,6 @@ const ENTER_REACH = 1.6;
 const FALLEN_REACH = 2.4;
 /** How close to a bus the player must be to board it or take it. */
 const BUS_REACH = 2.6;
-/** Landing harder than this (m/s, off something high) the player's legs give (ISSUES P25). */
-const HARD_LANDING = 14;
 /** Getting out going faster than this (m/s) is jumping out (ISSUES P26). */
 const BAIL_SPEED = 2.5;
 /** Drivers can be pulled out of cars and buses going no faster than this (m/s), riders off scooters and bikes this. */
@@ -598,6 +596,8 @@ async function main(): Promise<void> {
       interiors.resolveCircle(pos, radius);
       posts.resolveCircle(pos, radius, z);
     },
+    // What can be climbed over (ISSUES P43): railings, flower boxes and posts; vehicles can't.
+    topAt: (pos, radius, z) => Math.max(fences.topAt(pos, radius, z), posts.topAt(pos, radius, z)),
   });
   scene.add(player.object);
   // Built once and never moved (ISSUES F9): some 6,600 objects whose matrices three.js would
@@ -1609,6 +1609,7 @@ async function main(): Promise<void> {
       }
     }
 
+    hud.setStamina(boarding || sailing || driver || ridden ? null : player.stamina);
     let heading: number;
     if (boarding) {
       if (player.rag) abortBoarding();
@@ -1664,10 +1665,14 @@ async function main(): Promise<void> {
     } else {
       player.update(dt, input, view.yaw);
       view.onFoot(player.heading, player.speed, player.bob, player.sprint);
-      // A hard landing jolts the view; off something high, the legs give and they go down.
+      // A hard landing jolts the view; off something high, or into a wall at a sprint, they go down (ISSUES P43).
       if (player.landed > 9) view.shake(Math.min(0.5, (player.landed - 9) * 0.05));
-      if (player.landed > HARD_LANDING) player.knockDown(ragdolls, player.mapVx, player.mapVy, -player.landed * 0.3, 0.3, 1.2);
       player.landed = 0;
+      if (player.fall) {
+        const f = player.fall;
+        player.fall = null;
+        player.knockDown(ragdolls, f.vx, f.vy, f.vz, f.low, f.high);
+      }
       view.update(dt, player.position);
       heading = player.heading;
       hud.setSpeed(null);
@@ -1768,7 +1773,12 @@ async function main(): Promise<void> {
         break;
       }
       // Sprinting into someone bowls them over.
-      if (player.speed > 5.5 && crowd.shoulder(px, py, player.mapVx, player.mapVy, pz) > 0) view.shake(0.12);
+      // Sprinting into someone bowls them over, and the player reels or goes down too (ISSUES P43).
+      const shouldered = player.speed > 5.5 ? crowd.shoulder(px, py, player.mapVx, player.mapVy, pz) : 0;
+      if (shouldered > 0) {
+        view.shake(0.12);
+        player.bump(shouldered);
+      }
     }
     prof?.lap('movers');
     const knocked = crowd.update(dt, camera, who, movers);

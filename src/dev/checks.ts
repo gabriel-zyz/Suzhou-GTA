@@ -2250,6 +2250,192 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return { value: bad.length, detail: [`马道 ${flights.length} 道、城墙 ${world.cityWalls?.length ?? 0} 段`, ...bad.slice(0, 20)] };
   });
 
+  // P43：翻越和落地：走到护栏、花箱、矮墙跟前按空格翻过去，落到另一边，脚贴地、不陷不悬空，翻的时候脚不穿过顶；
+  // 从 2.5 m 站着落地蹲下、跑着落地翻滚（身体不钻进地里，滚完接着跑），5 m 站着落地摔倒。不对的次数。
+  await check('vault-land', () => {
+    const player = g.player, f = g.fences;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>(), hits = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: (c: string) => hits.delete(c), endFrame: () => hits.clear() };
+    /** One frame, the keys held as given, the camera behind the player's heading. */
+    const tick = (heading: number) => {
+      player.update(1 / 60, input, heading + Math.PI);
+      hits.clear();
+    };
+    const onGround = () => Math.abs(player.position.y - terrain.heightAt(player.position.x, -player.position.z, player.position.y)) < 0.03;
+    // Over the railings and flower boxes, a spread of them round the town.
+    let vaults = 0, tried = 0;
+    const n = f.z.length, stride = Math.max(1, Math.floor(n / 40));
+    for (let i = 0; i < n && tried < 40; i += stride) {
+      if (f.state[i] !== 0) continue;
+      const ax = f.seg[i * 4], ay = f.seg[i * 4 + 1], bx = f.seg[i * 4 + 2], by = f.seg[i * 4 + 3];
+      const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+      for (const s of f.kind[i] === 2 ? [0.7, 2.6] : [len / 2]) {
+        if (s > len - 0.3) continue;
+        const cx = ax + ux * s, cy = ay + uy * s;
+        // From whichever side there's room to start from.
+        const side = [1, -1].find((k) => player.roomAt(cx - uy * 1.6 * k, cy + ux * 1.6 * k, f.z[i]) && !terrain.isOpenWater(cx - uy * 1.6 * k, cy + ux * 1.6 * k, f.z[i]));
+        if (!side) continue;
+        const nx = -uy * side, ny = ux * side, heading = Math.atan2(-nx, ny);
+        player.recover();
+        player.teleport(cx + nx * 1.6, cy + ny * 1.6, heading, f.z[i]);
+        tried++;
+        const top = f.z[i] + (f.kind[i] !== 2 ? 1.1 : s < 1.4 ? 0.7 : 1.0);
+        let vaulted = false, clipped = false, settled = 0;
+        keys.clear();
+        keys.add('KeyW');
+        for (let k = 0; k < 240 && settled < 20; k++) {
+          const d = (player.position.x - cx) * nx + (-player.position.z - cy) * ny;
+          if (!vaulted && d < 0.75 && d > 0) hits.add('Space');
+          tick(heading);
+          if (player.act?.kind === 'vault') vaulted = true;
+          // Crossing the top the hips are over it (the feet go over it one at a time, put there by reach).
+          if (Math.abs(d) < 0.06 && player.position.y + 0.9 < top + 0.05) clipped = true;
+          if (player.fall) { player.fall = null; break; }
+          if (vaulted && !player.act && player.grounded && d < -0.3) {
+            keys.clear();
+            settled++;
+          }
+        }
+        keys.clear();
+        if (!vaulted) continue;
+        vaults++;
+        const d = (player.position.x - cx) * nx + (-player.position.z - cy) * ny;
+        if (clipped) bad.push(`翻的时候身子穿过顶 ${fmt(cx, cy)}`);
+        if (d > -0.3) bad.push(`没翻过去 ${fmt(cx, cy)}`);
+        else if (!onGround()) bad.push(`落地不贴地 ${fmt(cx, cy)}（差 ${(player.position.y - terrain.heightAt(player.position.x, -player.position.z, player.position.y)).toFixed(2)} m）`);
+      }
+    }
+    if (vaults < 20) bad.push(`翻过去的不到 20 处（${vaults} / ${tried}）`);
+    // Landings, where there's 8 m of open ground ahead.
+    const sx = world.spawn.x, sy = world.spawn.y, z0 = terrain.heightAt(sx, sy, 0);
+    const open = [...Array(16).keys()].map((k) => (k * Math.PI) / 8).find((h) => [1, 2, 3, 4, 5, 6, 7, 8].every((d) => player.roomAt(sx + Math.sin(h) * d, sy - Math.cos(h) * d, z0)));
+    if (open === undefined) bad.push('出生点附近找不到 8 m 空地');
+    else {
+      const drop = (height: number, run: boolean) => {
+        player.recover();
+        player.teleport(sx, sy, open, z0);
+        player.position.y += height;
+        player.grounded = false;
+        if (run) player.velocity.set(Math.sin(open) * 5.5, Math.cos(open) * 5.5);
+        keys.clear();
+        if (run) keys.add('KeyW');
+        const seen = new Set<string>();
+        let fell = false, under = 0;
+        for (let k = 0; k < 150; k++) {
+          tick(open);
+          if (player.act) seen.add(player.act.kind);
+          if (player.fall) { fell = true; player.fall = null; break; }
+          const hip = player.pose.mocap ? player.pose.mocap.hip.y + 0.9 : 1;
+          if (player.act?.kind === 'roll' && hip < 0.05) under++;
+        }
+        keys.clear();
+        return { seen, fell, under, ground: onGround(), speed: player.speed };
+      };
+      const crouch = drop(2.5, false);
+      if (!crouch.seen.has('crouch') || crouch.fell || !crouch.ground) bad.push(`2.5 m 站着落地没蹲下缓冲（${[...crouch.seen].join('、') || '无'}${crouch.fell ? '、摔倒' : ''}）`);
+      const roll = drop(2.5, true);
+      if (!roll.seen.has('roll') || roll.fell) bad.push(`2.5 m 跑着落地没翻滚（${[...roll.seen].join('、') || '无'}${roll.fell ? '、摔倒' : ''}）`);
+      if (roll.under) bad.push(`翻滚时身体钻进地里 ${roll.under} 帧`);
+      if (!roll.ground) bad.push('翻滚完不贴地');
+      const flat = drop(5, false);
+      if (!flat.fell) bad.push('5 m 站着落地没摔倒');
+    }
+    player.recover();
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [`${tried} 处护栏花箱试翻，翻过去 ${vaults}`, ...bad.slice(0, 12)] };
+  });
+
+  // P43：踉跄和体力：慢跑撞墙往后踉跄、冲刺撞墙摔倒、走路撞墙没事；冲刺约 13 秒喘不上气只能慢跑，歇一会儿又能冲刺；
+  // 冲刺撞人自己也踉跄或一起倒。不对的次数。
+  await check('stagger-breath', () => {
+    const player = g.player;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: () => false, endFrame: () => {} };
+    // Into the walls of a few buildings near the start, at a walk, a jog and a sprint.
+    const sx = world.spawn.x, sy = world.spawn.y;
+    const sides: [number, number, number, number][] = [];
+    for (const b of world.buildings) {
+      const r = b.p;
+      if (Math.hypot(r[0] - sx, r[1] - sy) > 150 || b.h < 3) continue;
+      for (let i = 0; i + 3 < r.length && sides.length < 6; i += 2) {
+        const ax = r[i], ay = r[i + 1], bx = r[(i + 2) % r.length], by = r[(i + 3) % r.length], l = Math.hypot(bx - ax, by - ay);
+        if (l < 6) continue;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -(by - ay) / l, ny = (bx - ax) / l;
+        for (const k of [1, -1]) {
+          const ox = mx + nx * k * 5, oy = my + ny * k * 5, z = terrain.heightAt(ox, oy, 0);
+          if (player.roomAt(ox, oy, z) && walls.raycast(ox, oy, z + 1, mx - nx * k * 0.3, my - ny * k * 0.3, z + 1) < 1 && [1, 2, 3, 4].every((d) => player.roomAt(ox - nx * k * d, oy - ny * k * d, z))) {
+            sides.push([ox, oy, -nx * k, -ny * k]);
+            break;
+          }
+        }
+      }
+      if (sides.length >= 6) break;
+    }
+    if (sides.length < 3) bad.push(`出生点附近找不到能撞的墙（${sides.length}）`);
+    for (const [ox, oy, dx, dy] of sides) {
+      for (const [pace, want] of [[1.4, ''], [4.2, 'stagger'], [7.5, 'fall']] as const) {
+        player.recover();
+        player.teleport(ox, oy, Math.atan2(dx, -dy), terrain.heightAt(ox, oy, 0));
+        player.velocity.set(dx * pace, -dy * pace);
+        let got = '';
+        for (let k = 0; k < 120 && !got; k++) {
+          player.update(1 / 60, input, 0, { x: dx, y: dy, pace });
+          if (player.fall) { got = 'fall'; player.fall = null; }
+          else if (player.act?.kind === 'stagger') got = 'stagger';
+        }
+        if (got !== want) bad.push(`${pace} m/s 撞墙 ${fmt(ox + dx * 5, oy + dy * 5)}：应${want || '没事'}，结果${got || '没事'}`);
+      }
+    }
+    // Breath: sprinting on (put back at the start whenever something's in the way), then resting.
+    const z0 = terrain.heightAt(sx, sy, 0);
+    const open = [...Array(16).keys()].map((k) => (k * Math.PI) / 8).find((h) => [2, 4, 6, 8, 10].every((d) => player.roomAt(sx + Math.sin(h) * d, sy - Math.cos(h) * d, z0)));
+    if (open === undefined) bad.push('出生点附近找不到 10 m 空地');
+    else {
+      player.recover();
+      player.teleport(sx, sy, open, z0);
+      player.stamina = 1;
+      keys.add('KeyW');
+      keys.add('ShiftLeft');
+      let windedAt = -1, fastWinded = 0;
+      for (let k = 0; k < 60 * 20; k++) {
+        if (Math.hypot(player.position.x - sx, -player.position.z - sy) > 9) {
+          // Back to the start, still going.
+          const v = player.speed;
+          player.teleport(sx, sy, open, z0);
+          player.velocity.set(Math.sin(open) * v, Math.cos(open) * v);
+        }
+        player.update(1 / 60, input, open + Math.PI);
+        if (player.fall) player.fall = null;
+        if (player.winded && windedAt < 0) windedAt = k / 60;
+        if (windedAt >= 0 && k / 60 > windedAt + 1.5 && player.speed > 4.3) fastWinded++;
+      }
+      keys.clear();
+      if (windedAt < 0 || windedAt < 10 || windedAt > 16) bad.push(`冲刺 ${windedAt < 0 ? '20 秒还没累' : `${windedAt.toFixed(1)} 秒就累`}（应 13 秒左右）`);
+      if (fastWinded) bad.push(`累了还冲刺 ${fastWinded} 帧`);
+      for (let k = 0; k < 60 * 8; k++) player.update(1 / 60, input, open + Math.PI);
+      if (player.winded || player.stamina < 0.99) bad.push(`站着歇 8 秒体力只回到 ${player.stamina.toFixed(2)}`);
+    }
+    // Into someone: at a run they reel, head on at a sprint they go down.
+    player.recover();
+    player.teleport(sx, sy, open ?? 0, z0);
+    player.velocity.set(6, 0);
+    player.speed = 6;
+    player.bump(5);
+    if (player.act?.kind !== 'stagger' || player.speed > 4) bad.push(`冲刺撞人没踉跄、没减速（${player.act?.kind ?? '无'}，${player.speed.toFixed(1)} m/s）`);
+    player.recover();
+    player.teleport(sx, sy, open ?? 0, z0);
+    player.bump(9);
+    if (!player.fall) bad.push('对面冲刺撞人自己没倒');
+    player.fall = null;
+    player.recover();
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [`${sides.length} 面墙`, ...bad.slice(0, 12)] };
+  });
+
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，
   // 坐到南广场码头下船，人在南广场的浮码头上。用自己的随机数跑 420 秒，跑完照原样放回。不对的次数。
   await check('ferry-round', () => {

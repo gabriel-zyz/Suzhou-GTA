@@ -271,6 +271,16 @@ export class StreetPosts {
     }
   }
 
+  /** The highest top of the standing posts within `radius` of map point `pos` in the way of feet at z (to climb over: ISSUES P43); -Infinity if none. */
+  topAt(pos: { x: number; y: number }, radius: number, z: number): number {
+    let top = -Infinity;
+    this.forEachNear(pos.x, pos.y, radius, (c) => {
+      const it = this.item[c];
+      if (this.within(it, z) && Math.hypot(pos.x - this.cx[c], pos.y - this.cy[c]) < radius + this.cr[c]) top = Math.max(top, this.z[it] + this.height[it]);
+    });
+    return top;
+  }
+
   /**
    * Each standing post's circle within r of map point (x, y) that stands in the way of something at
    * height z: fn(post, centre x, y, radius, the impulse that snaps it (SOLID: never)).
