@@ -2436,6 +2436,128 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return { value: bad.length, detail: [`${sides.length} 面墙`, ...bad.slice(0, 12)] };
   });
 
+  // P44：推人和挥拳：在出生点附近对路人打组合拳（直拳、勾拳、上勾拳）、站着推、跑着推。直拳打得着，组合拳跟得上；
+  // 上勾拳、跑着推把人打倒，站着推只踉跄；挨打的人跑开、回来理论或还手，还手的拳打得到主角，挨多了主角倒。不对的次数。
+  await check('fists', () => {
+    const player = g.player, crowd = g.crowd, ragdolls = g.ragdolls;
+    const bad: string[] = [];
+    const random = Math.random;
+    Math.random = seeded(44);
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: () => false, endFrame: () => {} };
+    let taken = 0, floored = 0;
+    const hitsOnPlayer = crowd.onPlayerHit;
+    crowd.onPlayerHit = (vx: number, vy: number) => { taken++; player.punched(vx, vy); };
+    const landed: Record<string, number> = {}, thrown: Record<string, number> = {};
+    /** n frames on foot with the crowd about, pressing `press(k)` (a punch or a shove) that frame. */
+    const sim = (n: number, press?: (k: number) => 'punch' | 'shove' | null, toward?: { x: number; y: number }) => {
+      for (let k = 0; k < n; k++) {
+        const pr = press?.(k);
+        if (pr) player.attack(pr);
+        // Running at someone, the keys steer at them (forward as the camera faces).
+        const way = toward ? Math.atan2(toward.x - player.position.x, -(toward.y + player.position.z)) : player.heading;
+        player.update(1 / 60, input, way + Math.PI);
+        if (player.strike) {
+          const st = player.strike;
+          player.strike = null;
+          thrown[st.kind] = (thrown[st.kind] ?? 0) + 1;
+          if (crowd.hitFrom(st.kind, st.x, st.y, st.z, st.fx, st.fy, st.reach, st.dv)) landed[st.kind] = (landed[st.kind] ?? 0) + 1;
+        }
+        if (player.fall) {
+          const f = player.fall;
+          player.fall = null;
+          player.knockDown(ragdolls, f.vx, f.vy, f.vz, f.low, f.high);
+          floored++;
+        }
+        g.figures.begin(g.camera.position, k / 60);
+        crowd.update(1 / 60, g.camera, { x: player.position.x, y: -player.position.z, z: player.position.y, speed: player.speed, vehicle: null }, []);
+        ragdolls.update(1 / 60, g.ragWorld, g.ragNear);
+        g.figures.end();
+      }
+    };
+    /** The nearest person walking, the player stood `d` m in front of them facing them. */
+    const faceSomeone = (d: number) => {
+      const o = crowd.peds.filter((q: Record<string, unknown>) => !q.rag && q.state === 0 && !q.swim && !q.fight && !q.argue)
+        .map((q: { x: number; y: number }) => ({ q, d: Math.hypot(q.x - player.position.x, q.y + player.position.z) }))
+        .sort((a: { d: number }, b: { d: number }) => a.d - b.d)[0]?.q;
+      if (!o) return null;
+      const fx = Math.sin(o.heading), fy = -Math.cos(o.heading);
+      player.recover();
+      player.teleport(o.x + fx * d, o.y + fy * d, Math.atan2(-fx, fy), o.z);
+      return o;
+    };
+    try {
+      player.recover();
+      player.teleport(world.spawn.x, world.spawn.y, world.spawn.heading);
+      sim(30);
+      const ends: Record<string, number> = {};
+      let squared = 0, combos = 0;
+      for (let i = 0; i < 12; i++) {
+        const o = faceSomeone(1);
+        if (!o) { bad.push('出生点附近没有路人'); break; }
+        const before = { ...landed };
+        sim(260, (k) => ([0, 14, 28].includes(k) ? 'punch' : null));
+        if ((landed.jab ?? 0) <= (before.jab ?? 0)) bad.push(`1 m 外的直拳没打着 ${fmt(o.x, o.y)}`);
+        if ((landed.hook ?? 0) > (before.hook ?? 0)) combos++;
+        if (o.fight || o.floored) squared++;
+        const end = o.rag ? '倒地' : o.fight ? '还手' : o.state === 2 ? '跑开' : o.argue ? '理论' : '走开';
+        ends[end] = (ends[end] ?? 0) + 1;
+        // Each on a fresh street: one still squared up would knock the player about in the next.
+        crowd.reset();
+        player.recover();
+        player.teleport(world.spawn.x, world.spawn.y, world.spawn.heading);
+        sim(90);
+      }
+      if (combos < 8) bad.push(`组合拳第二拳跟上的不到 8 / 12（${combos}）`);
+      if (!squared) bad.push('12 人里没有一个还手');
+      if (!taken) bad.push('还手的拳一拳也没打到主角');
+      // A shove standing: they reel, not down. At a run: down. (A fresh street: those still squared up would knock the player about.)
+      crowd.reset();
+      player.recover();
+      player.teleport(world.spawn.x, world.spawn.y, world.spawn.heading);
+      sim(30);
+      let standDown = 0, runUp = 0;
+      for (let i = 0; i < 4; i++) {
+        const o = faceSomeone(1);
+        if (!o) break;
+        sim(20, (k) => (k === 2 ? 'shove' : null));
+        if (o.rag) standDown++;
+        crowd.reset();
+        sim(2);
+        const r = faceSomeone(4);
+        if (!r) break;
+        keys.add('KeyW');
+        keys.add('ShiftLeft');
+        let fired = false;
+        sim(90, () => (!fired && Math.hypot(r.x - player.position.x, r.y + player.position.z) < 1.6 ? ((fired = true), 'shove') : null), r);
+        keys.clear();
+        if (!r.rag) runUp++;
+        crowd.reset();
+        sim(2);
+      }
+      if (standDown) bad.push(`站着推把人推倒 ${standDown} / 4`);
+      if (runUp) bad.push(`跑着推没把人推倒 ${runUp} / 4`);
+      // Hit enough, the player goes down.
+      player.recover();
+      player.teleport(world.spawn.x, world.spawn.y, world.spawn.heading);
+      const was = floored;
+      for (let i = 0; i < 4 && floored === was; i++) player.punched(1.8, 0);
+      if (player.fall) {
+        player.fall = null;
+        floored++;
+      }
+      if (floored === was) bad.push('连挨 4 拳主角没倒');
+      crowd.reset();
+      return { value: bad.length, detail: [`直拳 ${landed.jab ?? 0}/${thrown.jab ?? 0}、勾拳 ${landed.hook ?? 0}/${thrown.hook ?? 0}、上勾拳 ${landed.upper ?? 0}/${thrown.upper ?? 0}、推 ${landed.shove ?? 0}/${thrown.shove ?? 0}；挨打后：${Object.entries(ends).map(([k, v]) => `${k} ${v}`).join('、')}；主角挨了 ${taken} 拳`, ...bad.slice(0, 10)] };
+    } finally {
+      crowd.onPlayerHit = hitsOnPlayer;
+      player.recover();
+      player.teleport(home.x, home.y, home.heading, home.z);
+      Math.random = random;
+    }
+  });
+
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，
   // 坐到南广场码头下船，人在南广场的浮码头上。用自己的随机数跑 420 秒，跑完照原样放回。不对的次数。
   await check('ferry-round', () => {

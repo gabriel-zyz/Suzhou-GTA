@@ -5,7 +5,7 @@ import { STEP, type Terrain } from '../world/terrain';
 import { HERO_LOOK, RIDING, STANDING, newReach, walkPose, type Look, type Pose } from '../people/figures';
 import { CHARACTERS } from '../people/characters';
 import { BODY } from '../people/body';
-import { ROLL_R, crouchPose, rollPose, staggerArms, vaultPose } from '../people/moves';
+import { ROLL_R, STRIKE_LANDS, crouchPose, newHandAims, rollPose, staggerArms, strikePose, vaultPose, type Strike } from '../people/moves';
 import { WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
 import { BRISK, Carriage } from '../people/motion';
 import type { Ragdoll, Ragdolls } from '../people/ragdoll';
@@ -84,6 +84,24 @@ const FLOORED_BY_PERSON = 8;
  * water a stroke uses it up in SWIM_BREATH s, and spent they swim at SWIM_SPENT of the pace.
  */
 const SPRINT_BREATH = 13, RECOVER = 9, REST = 6, SECOND_WIND = 0.3, SWIM_BREATH = 45, SWIM_SPENT = 0.5, VAULT_BREATH = 0.04;
+
+/**
+ * Blows (ISSUES P44): how long each takes (s), and the speed it puts into whoever it lands on (m/s;
+ * over 2.2 they go down, crowd.ts KNOCK_DOWN), and how far in front it reaches (m, past their own
+ * width: people keep about 1.05 m off the player, middle to middle). A shove adds some of the player's own way. Punches
+ * follow on one from another, pressed again before the last is done: a jab, a hook, an uppercut.
+ */
+const BLOW: Record<Strike, { T: number; dv: number; reach: number }> = {
+  jab: { T: 0.42, dv: 1.6, reach: 0.85 },
+  hook: { T: 0.5, dv: 2.0, reach: 0.8 },
+  upper: { T: 0.58, dv: 2.8, reach: 0.75 },
+  shove: { T: 0.5, dv: 1.9, reach: 0.8 },
+};
+const NEXT: Record<Strike, Strike> = { jab: 'hook', hook: 'upper', upper: 'jab', shove: 'shove' };
+/** The fists stay up this long after the last blow (s); hit this hard at once (m/s), or this much in all lately, the player goes down. */
+const GUARD_HOLD = 1.4, FLOORING_BLOW = 2.6, FLOORING_BEATING = 5;
+/** The furthest a blow steps in to whoever it's aimed at (m). */
+const LUNGE = 0.8;
 
 /** A move that has the legs instead of the keys (ISSUES P43). */
 type Act =
@@ -164,11 +182,28 @@ export class Player {
   /** Knocked down by their own doing (landing from too high, a wall at a sprint): main.ts puts them down so (map m/s, z up). */
   fall: { vx: number; vy: number; vz: number; low: number; high: number } | null = null;
   private readonly moved = newMocapPose();
+  /** Which way the hands point and face throwing a blow (ISSUES P44). */
+  private readonly palms = newHandAims();
   private pant = 0;
   private readonly reach = newReach();
   /** The figure's own size: what its frame's units are (m at scale 1). */
   private readonly size = HERO_LOOK.scale * (CHARACTERS[HERO_LOOK.type]?.scale ?? 1);
   private readonly probe = { x: 0, y: 0 };
+  /** The blow being thrown (ISSUES P44): t of T s through, landed yet, the one asked for next, the way to turn to (a heading). */
+  /** (`step`: how far it has lunged in so far, m.) */
+  private blow: { kind: Strike; t: number; T: number; done: boolean; next: Strike | null; aim: number | null; step: number } | null = null;
+  /** Who a blow is aimed at (main.ts: the nearest person in front within `within` m): the way to them and how far. */
+  aimer: ((within: number) => { heading: number; gap: number } | null) | null = null;
+  /** How far the fists are up (0..1), and seconds they stay up. */
+  private guard = 0;
+  private guardHold = 0;
+  /** Blows taken lately (m/s summed, fading). */
+  private beaten = 0;
+  /**
+   * A blow landing this frame, for main.ts to put on whoever is there (crowd.ts hitFrom): from map
+   * (x, y) at height z, along (fx, fy), within `reach` m in front, sending them off at dv m/s.
+   */
+  strike: { kind: Strike; x: number; y: number; z: number; fx: number; fy: number; reach: number; dv: number } | null = null;
 
   constructor(
     private readonly walls: WallCollider,
@@ -335,6 +370,9 @@ export class Player {
     }
     // On the knees or reeling: the keys do nothing till it's over.
     const held = this.act !== null;
+    if (held) this.blow = null;
+    this.blowing(dt);
+    this.beaten = Math.max(0, this.beaten - dt * 0.8);
     if (held) steer = { x: 0, y: 0, pace: 0 };
     let target: number;
     if (steer) {
@@ -353,6 +391,15 @@ export class Player {
       this.coast -= dt;
       if (this.move.lengthSq() === 0) {
         this.move.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+        target = 0;
+      }
+    }
+    // Throwing a punch, no more than a step on (the turn is to whoever it's aimed at, lunging in to
+    // them as the arm goes out); a shove goes with the body's way, at a run all the more.
+    if (this.blow && this.blow.kind !== 'shove') {
+      target = Math.min(target, 1.2);
+      if (this.blow.aim !== null) {
+        this.move.set(0, 0, 0);
         target = 0;
       }
     }
@@ -702,6 +749,86 @@ export class Player {
   }
 
   /**
+   * A punch or a shove (ISSUES P44), turned towards `aim` (a heading: the nearest person in front,
+   * main.ts) if any. Punches pressed while one is still going follow on from it.
+   */
+  attack(kind: 'punch' | 'shove'): void {
+    if (this.rag || this.swim || this.act) return;
+    const b = this.blow;
+    if (b) {
+      // (Pressed again a moment into it, the next is lined up: pressing early isn't lost.)
+      if (kind === 'punch' && b.kind !== 'shove' && b.t > 0.05) b.next = NEXT[b.kind];
+      return;
+    }
+    // A punch soon after the last one goes on from it; otherwise it starts with a jab.
+    const first = kind === 'shove' ? 'shove' : this.lastPunch && this.guardHold > GUARD_HOLD - 0.5 ? NEXT[this.lastPunch] : 'jab';
+    this.throwBlow(first);
+  }
+
+  private lastPunch: Strike | null = null;
+
+  private throwBlow(kind: Strike): void {
+    // At whoever is nearest in front, stepping in to them if they're out of reach (the last blow sent them back).
+    const at = this.aimer?.(kind === 'shove' ? 1.8 : 2.2) ?? null;
+    this.blow = { kind, t: 0, T: BLOW[kind].T, done: false, next: null, aim: at?.heading ?? null, step: 0 };
+    if (kind !== 'shove') this.lastPunch = kind;
+    this.idle = 0;
+  }
+
+  /** Throwing a blow this frame (ISSUES P44): turned to it, and landing it at the moment the arm is out. */
+  private blowing(dt: number): void {
+    const b = this.blow;
+    this.guardHold = Math.max(0, this.guardHold - dt);
+    this.guard = b ? Math.min(1, this.guard + dt * 8) : this.guardHold > 0 ? this.guard : Math.max(0, this.guard - dt * 2.5);
+    if (!b) return;
+    b.t += dt;
+    // Till it lands, kept on whoever it's aimed at, lunging in if they're out of reach (stopped by
+    // what's in the way, LUNGE at most): they may still be reeling from the last one.
+    const left = b.T * STRIKE_LANDS - b.t;
+    if (b.aim !== null && left > 0) {
+      const at = this.aimer?.(2.2);
+      if (at) b.aim = at.heading;
+      const short = at ? at.gap - BLOW[b.kind].reach - 0.1 : 0;
+      if (short > 0 && b.step < LUNGE) {
+        const go = Math.min(short * Math.min(1, dt / left), 3.5 * dt, LUNGE - b.step);
+        b.step += go;
+        this.slide(Math.sin(this.heading) * go, Math.cos(this.heading) * go, this.position.y);
+      }
+    }
+    if (b.aim !== null) this.heading = wrap(this.heading + THREE.MathUtils.clamp(wrap(b.aim - this.heading), -10 * dt, 10 * dt));
+    if (!b.done && b.t >= b.T * STRIKE_LANDS) {
+      b.done = true;
+      const fx = Math.sin(this.heading), fy = -Math.cos(this.heading), w = BLOW[b.kind];
+      // Shoving at a run, the body's own way goes into it.
+      const along = Math.max(0, this.mapVx * fx + this.mapVy * fy);
+      this.strike = { kind: b.kind, x: this.position.x, y: -this.position.z, z: this.position.y, fx, fy, reach: w.reach, dv: w.dv + (b.kind === 'shove' ? 0.6 * along : 0) };
+    }
+    if (b.t >= b.T) {
+      this.blow = null;
+      this.guardHold = GUARD_HOLD;
+      if (b.next) this.throwBlow(b.next);
+    }
+  }
+
+  /**
+   * Hit by someone (ISSUES P44): sent (vx, vy) map m/s. The player reels back off it; a hard one, or
+   * one too many lately, and they go down. Whatever they were throwing is gone.
+   */
+  punched(vx: number, vy: number): void {
+    if (this.rag || this.swim || this.act?.kind === 'vault' || this.act?.kind === 'roll') return;
+    const dv = Math.hypot(vx, vy);
+    this.beaten += dv;
+    this.blow = null;
+    if (dv >= FLOORING_BLOW || this.beaten > FLOORING_BEATING) {
+      this.beaten = 0;
+      this.fall = { vx, vy, vz: 0.4, low: 1.0, high: 1.7 };
+      return;
+    }
+    this.velocity.set(this.velocity.x + vx * 0.6, this.velocity.y - vy * 0.6);
+    this.act = { kind: 'stagger', t: 0, T: 0.3 + 0.12 * dv, back: true };
+  }
+
+  /**
    * Into someone at a sprint (ISSUES P43): `closing` m/s between them, of which the other took about
    * half (crowd.ts shoulder); the player loses as much and reels on, or both go down.
    */
@@ -823,6 +950,8 @@ export class Player {
     const jump = mocapClip('Jump_Loop');
     this.pose.reach = undefined;
     this.pose.arms = undefined;
+    this.pose.fist = undefined;
+    this.pose.palms = undefined;
     this.hop = Math.max(0, this.hop - dt / HOP_OFF);
     if (gaitPose(this.mocap, steps, this.phase, this.idle, GAIT)) {
       if (jump && this.air > 0) blendMocap(this.mocap, jump.sample(this.airTime, this.jump), this.air);
@@ -860,6 +989,17 @@ export class Player {
       const u = a.t / a.T, k = Math.sin(Math.PI * Math.min(1, u * 1.4)) * (1 - u * 0.3);
       staggerArms(this.mocap, k, !!a.back, a.t);
       this.pose.bend = (this.pose.bend ?? 0) + (a.back ? -0.3 : 0.35) * k;
+    } else if (this.blow || this.guard > 0) {
+      // Fists up, and the blow (ISSUES P44): leant into it a little.
+      const b = this.blow, u = b ? b.t / b.T : 0;
+      strikePose(this.mocap, this.guard, b?.kind ?? null, u, this.palms);
+      this.pose.palms = this.palms;
+      // Fists made as they come up; a shove is with the hands open.
+      const f = b?.kind === 'shove' ? 0 : Math.max(this.guard, b ? 1 : 0);
+      this.pose.fist = [f, f];
+      const into = b ? Math.sin(Math.PI * Math.min(1, u / 0.6)) : 0;
+      this.pose.bend = (this.pose.bend ?? 0) + 0.08 * this.guard + (b?.kind === 'shove' ? 0.25 : 0.12) * into;
+      this.pose.arms = 'clip';
     } else if (this.stamina < 0.35 && this.speed < 2) {
       // Winded: bent over a little, heaving.
       this.pant += dt * 5;

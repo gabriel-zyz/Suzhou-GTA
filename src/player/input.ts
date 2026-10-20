@@ -11,6 +11,15 @@ export class Input {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.down.delete(e.code));
+    // Mouse buttons as 'Mouse0' (left), 'Mouse2' (right), once the pointer is locked to the view
+    // (until then a click is what locks it); the right button's menu never comes up over the game.
+    window.addEventListener('mousedown', (e) => {
+      if (!document.pointerLockElement) return;
+      this.down.add(`Mouse${e.button}`);
+      this.pressed.add(`Mouse${e.button}`);
+    });
+    window.addEventListener('mouseup', (e) => this.down.delete(`Mouse${e.button}`));
+    window.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('blur', () => this.down.clear());
   }
 

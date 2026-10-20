@@ -42,6 +42,8 @@ export interface BodyShape {
   lods: THREE.BufferGeometry[];
   /** Each joint's bind frame, inverted: a figure's joint frame times this moves the body's vertices. */
   bindInverse: THREE.Matrix4[];
+  /** Which way each palm faces in its hand joint's own frame (left, right; an avatar's, ISSUES P44). */
+  palm?: [THREE.Vector3, THREE.Vector3];
 }
 
 /** A baked level of detail; `uv`, an avatar's own texture coordinates (bake-avatars.mjs). */
@@ -257,11 +259,91 @@ function fit(raw: Raw, buf: ArrayBuffer, base: number, belly: boolean, textured 
     return out.copy(s).add(new THREE.Vector3(0, lift, 0));
   };
 
-  const lods = raw.lods.map((l) => (textured ? buildTextured(l, buf, base, move) : build(l, buf, base, move, bindInverse, at, dir, dims, legs, belly)));
-  return { dims, lods, bindInverse };
+  // The knuckles (the middle finger's base) of each hand, for curling the fingers into a fist.
+  const hands: Hand[] = (['L', 'R'] as const).map((s) => ({ bone: J['hand' + s], wrist: at[J['hand' + s]], dir: dir[J['hand' + s]]!, knuckle: up(j['fingers' + s]), side: s === 'L' ? 1 : -1, body: hips.x }));
+  const palm: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
+  const lods = raw.lods.map((l) => (textured ? buildTextured(l, buf, base, move, hands, palm) : build(l, buf, base, move, bindInverse, at, dir, dims, legs, belly)));
+  // Into the hand joints' frames.
+  palm.forEach((n, i) => n.transformDirection(bindInverse[hands[i].bone]));
+  return { dims, lods, bindInverse, palm };
 }
 
 type Mover = (p: THREE.Vector3, b: number, out: THREE.Vector3) => THREE.Vector3;
+
+/** A hand as fitted: its joint, the wrist and the way the hand points, the knuckles, which side (1 left), the body's middle (x). */
+interface Hand { bone: number; wrist: THREE.Vector3; dir: THREE.Vector3; knuckle: THREE.Vector3; side: number; body: number }
+
+/** How tight the fingers curl into a fist (m): they roll round a circle this wide past the knuckles. */
+const FIST_R = 0.015;
+
+/**
+ * Each vertex's move into a fist (ISSUES P44): where the fingers past the knuckles go rolled up
+ * towards the palm round a circle of FIST_R, as an offset (xyz, w the hand: 1 left, -1 right, 0
+ * none), and its normal's turn (an offset too). The palm's side is the one the hand's thinnest
+ * across faces nearer the body or down (the bind pose's palms face in or down). `palm` gets which
+ * way each palm faces (the bind pose's frame).
+ */
+function fistOffsets(pos: Float32Array, nor: Float32Array, bones: Float32Array, weights: Float32Array, hands: Hand[], palm: THREE.Vector3[]): { fist: Float32Array; fistN: Float32Array } {
+  const n = pos.length / 3, fist = new Float32Array(n * 4), fistN = new Float32Array(n * 3);
+  const P = new THREE.Vector3(), N = new THREE.Vector3(), rel = new THREE.Vector3();
+  hands.forEach((h, hi) => {
+    const d = h.dir, k = h.knuckle.clone().sub(h.wrist).dot(d), K = h.wrist.clone().addScaledVector(d, k);
+    const handW = (i: number) => {
+      let w = 0;
+      for (let c = 0; c < 4; c++) if (Math.round(bones[i * 4 + c]) === h.bone) w += weights[i * 4 + c];
+      return w;
+    };
+    // The fingers: across the hand they spread widest, through it they're thinnest.
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    e1.set(d.y, -d.x, 0);
+    if (e1.lengthSq() < 1e-4) e1.set(0, d.z, -d.y);
+    e1.normalize();
+    e2.crossVectors(d, e1).normalize();
+    let sxx = 0, sxy = 0, syy = 0, cnt = 0;
+    const fingers: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (handW(i) < 0.5) continue;
+      rel.fromArray(pos, i * 3).sub(K);
+      if (rel.dot(d) <= 0) continue;
+      fingers.push(i);
+      const x = rel.dot(e1), y = rel.dot(e2);
+      sxx += x * x; sxy += x * y; syy += y * y; cnt++;
+    }
+    if (cnt < 4) return;
+    // The thinnest way through: the smaller eigenvector of the spread.
+    const tr = sxx + syy, det = sxx * syy - sxy * sxy, small = tr / 2 - Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+    const nv = Math.abs(sxy) > 1e-9 ? new THREE.Vector3().addScaledVector(e1, sxy).addScaledVector(e2, small - sxx) : sxx < syy ? e1.clone() : e2.clone();
+    nv.normalize();
+    // Towards the palm: in towards the body, or down. (The relaxed fingers of every avatar curl a
+    // little that way: checked over all 80 hands.)
+    if (nv.dot(new THREE.Vector3(-Math.sign(h.wrist.x - h.body) || -h.side, -1, 0)) < 0) nv.negate();
+    const a = new THREE.Vector3().crossVectors(nv, d).normalize();
+    palm[hi].copy(nv);
+    let mid = 0;
+    for (const i of fingers) mid += rel.fromArray(pos, i * 3).sub(K).dot(nv);
+    mid /= fingers.length;
+    for (const i of fingers) {
+      P.fromArray(pos, i * 3);
+      rel.copy(P).sub(K);
+      const s = rel.dot(d), t = rel.dot(nv) - mid, w = rel.dot(a), th = s / FIST_R, c = Math.cos(th), sn = Math.sin(th);
+      // Rolled onto the circle: centred FIST_R on the palm's side of the fingers' middle.
+      const q = K.clone().addScaledVector(nv, mid + FIST_R).addScaledVector(nv, -(FIST_R - t) * c).addScaledVector(d, (FIST_R - t) * sn).addScaledVector(a, w);
+      const hw = Math.min(1, handW(i));
+      fist[i * 4] = (q.x - P.x) * hw;
+      fist[i * 4 + 1] = (q.y - P.y) * hw;
+      fist[i * 4 + 2] = (q.z - P.z) * hw;
+      fist[i * 4 + 3] = h.side;
+      // The normal turned as the finger is: along it towards the palm.
+      N.fromArray(nor, i * 3);
+      const nd = N.dot(d), nn = N.dot(nv), na = N.dot(a);
+      const turned = new THREE.Vector3().addScaledVector(a, na).addScaledVector(d, nd * c - nn * sn).addScaledVector(nv, nd * sn + nn * c);
+      fistN[i * 3] = (turned.x - N.x) * hw;
+      fistN[i * 3 + 1] = (turned.y - N.y) * hw;
+      fistN[i * 3 + 2] = (turned.z - N.z) * hw;
+    }
+  });
+  return { fist, fistN };
+}
 
 /** Fitted vertices of a baked level of detail. */
 function fittedPositions(l: Lod, buf: ArrayBuffer, base: number, move: Mover): Float32Array {
@@ -283,7 +365,7 @@ function fittedPositions(l: Lod, buf: ArrayBuffer, base: number, move: Mover): F
 }
 
 /** An avatar's level of detail as it is: fitted, with its own texture coordinates. */
-function buildTextured(l: Lod, buf: ArrayBuffer, base: number, move: Mover): THREE.BufferGeometry {
+function buildTextured(l: Lod, buf: ArrayBuffer, base: number, move: Mover, hands: Hand[], palm: THREE.Vector3[]): THREE.BufferGeometry {
   const nor = new Int8Array(buf, base + l.nor, l.verts * 4);
   const uv = new Uint16Array(buf, base + l.uv!, l.verts * 2);
   const bi = new Uint8Array(buf, base + l.bones, l.verts * 4);
@@ -296,7 +378,12 @@ function buildTextured(l: Lod, buf: ArrayBuffer, base: number, move: Mover): THR
     for (let k = 0; k < 4; k++) { bones[i * 4 + k] = bi[i * 4 + k]; weights[i * 4 + k] = bw[i * 4 + k] / 255; }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(fittedPositions(l, buf, base, move), 3));
+  const pos = fittedPositions(l, buf, base, move);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  // The fingers curled into a fist, as far as figures.ts says (ISSUES P44).
+  const { fist, fistN } = fistOffsets(pos, normals, bones, weights, hands, palm);
+  g.setAttribute('aFist', new THREE.Float32BufferAttribute(fist, 4));
+  g.setAttribute('aFistN', new THREE.Float32BufferAttribute(fistN, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.setAttribute('aBones', new THREE.Float32BufferAttribute(bones, 4));

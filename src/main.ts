@@ -475,6 +475,12 @@ async function main(): Promise<void> {
   }
   traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null);
+  // Someone fighting back lands one (ISSUES P44): only on foot, out of any vehicle.
+  crowd.onPlayerHit = (vx, vy) => {
+    if (driver || boarding || riding || (ferry && ferry.riding >= 0)) return;
+    player.punched(vx, vy);
+    view.shake(0.1);
+  };
   // People knocked off their feet go limp (ISSUES P25); riders thrown off get up as people in the street.
   const ragdolls = new Ragdolls();
   crowd.ragdolls = ragdolls;
@@ -600,6 +606,8 @@ async function main(): Promise<void> {
     topAt: (pos, radius, z) => Math.max(fences.topAt(pos, radius, z), posts.topAt(pos, radius, z)),
   });
   scene.add(player.object);
+  // Blows aimed at the nearest person in front (ISSUES P44).
+  player.aimer = (within) => crowd.target(player.position.x, -player.position.z, player.position.y, player.heading, within);
   // Built once and never moved (ISSUES F9): some 6,600 objects whose matrices three.js would
   // otherwise work out again every frame. Worked out now, and left; what's streamed in and out
   // (signs, shop rooms) and what moves or gets knocked about isn't in the list.
@@ -1663,7 +1671,15 @@ async function main(): Promise<void> {
         hud.setPrompt(driver.rolling || driver.halt ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? '车翻了：按 F 爬出来' : still && isCycle(v.type) ? '按 F 下车 · 按住 S 往后挪' : still ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
       }
     } else {
+      // Fists (ISSUES P44): a punch (the left button, or R; again for the next of a jab, hook, uppercut) or a shove (the right button, or Q), at whoever is nearest in front.
+      if (input.consume('Mouse0') || input.consume('KeyR')) player.attack('punch');
+      if (input.consume('Mouse2') || input.consume('KeyQ')) player.attack('shove');
       player.update(dt, input, view.yaw);
+      if (player.strike) {
+        const s = player.strike;
+        player.strike = null;
+        if (crowd.hitFrom(s.kind, s.x, s.y, s.z, s.fx, s.fy, s.reach, s.dv)) view.shake(s.kind === 'upper' ? 0.1 : 0.05);
+      }
       view.onFoot(player.heading, player.speed, player.bob, player.sprint);
       // A hard landing jolts the view; off something high, or into a wall at a sprint, they go down (ISSUES P43).
       if (player.landed > 9) view.shake(Math.min(0.5, (player.landed - 9) * 0.05));

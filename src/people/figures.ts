@@ -81,6 +81,17 @@ export interface Pose {
    * handle, a foot on a pedal or the ground, whatever the figure's arm length.
    */
   reach?: Reach;
+  /** How far each hand is curled into a fist, left and right (0 open .. 1; ISSUES P44). */
+  fist?: [number, number];
+  /** Each hand turned at the wrist to point and face as given (left, right; ISSUES P44), whatever the avatar's own hand. */
+  palms?: [HandAim | null, HandAim | null];
+}
+
+/** A hand's aim (figure's frame): which way the fingers (or a fist's knuckles) point, which way the palm faces, `w` how far (0..1). */
+export interface HandAim {
+  point: THREE.Vector3;
+  palm: THREE.Vector3;
+  w: number;
 }
 
 /**
@@ -597,7 +608,15 @@ attribute vec4 aBones;
 attribute vec4 aWeights;
 attribute float aFig;
 attribute float aFlex;
+attribute vec4 aFist;
+attribute vec3 aFistN;
 uniform highp sampler2D uSkin;
+/** How far each hand is curled into a fist (ISSUES P44): the figure's left (x) and right (y). */
+float fistOf(int row) {
+  if (aFist.w == 0.0) return 0.0;
+  vec2 f = texelFetch(uSkin, ivec2(${PAINT_AT + 5}, row), 0).xy;
+  return aFist.w > 0.0 ? f.x : f.y;
+}
 mat4 bodyBone(int row, float b) {
   int c = ${BONE_AT} + int(b + 0.5) * 3;
   return transpose(mat4(texelFetch(uSkin, ivec2(c, row), 0), texelFetch(uSkin, ivec2(c + 1, row), 0), texelFetch(uSkin, ivec2(c + 2, row), 0), vec4(0.0, 0.0, 0.0, 1.0)));
@@ -613,6 +632,8 @@ mat4 bodySkin(int row) {
 ${normals ? '' : `mat4 bodyM = bodySkin(${row});`}
 // The hair's free ends swung (FigureBatch.swayOf), in the head's frame, before it turns with the head.
 if (aFlex > 0.0) transformed += aFlex * texelFetch(uSkin, ivec2(${PAINT_AT + 4}, ${row}), 0).xyz;
+// The fingers curled into a fist, as far as the figure's hand is (bodyMesh.ts fistOffsets).
+transformed += aFist.xyz * fistOf(${row});
 transformed = (bodyM * vec4(transformed, 1.0)).xyz;
 ${normals ? `int tintRow = ${row};
 vTintTop = texelFetch(uSkin, ivec2(${PAINT_AT}, tintRow), 0);
@@ -629,7 +650,7 @@ batchingMatrix = mat4(1.0);`);
       .replace('#include <common>', '#include <common>\nvarying vec4 vTintTop;\nvarying vec4 vTintBottom;\nvarying vec4 vTintShoes;\nvarying vec4 vTintHair;')
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 mat4 bodyM = bodySkin(${row});
-objectNormal = normalize(mat3(bodyM) * objectNormal);`);
+objectNormal = normalize(mat3(bodyM) * normalize(objectNormal + aFistN * fistOf(${row})));`);
   }
 }
 
@@ -1297,6 +1318,13 @@ class PartSet {
     this.skinData.set(paint, (this.row * SKIN_W + PAINT_AT) * 4);
   }
 
+  /** Curls an avatar's hands into fists, the left by `l` and the right by `r` (0 open .. 1; after paint, which clears it). */
+  fist(l: number, r: number): void {
+    const o = (this.row * SKIN_W + PAINT_AT + 5) * 4;
+    this.skinData[o] = l;
+    this.skinData[o + 1] = r;
+  }
+
   /** Swings an avatar's hair (in its head's frame, m; after paint, which clears it). */
   hairSway(by: THREE.Vector3): void {
     const o = (this.row * SKIN_W + PAINT_AT + 4) * 4;
@@ -1670,6 +1698,7 @@ export class FigureBatch {
     const body = rg.body, inv = body?.bindInverse;
     if (inv) {
       set.paint(rg.paint);
+      set.fist(pose.fist?.[0] ?? 0, pose.fist?.[1] ?? 0);
       set.putBody(rg.bodyKind);
       set.bone(BONE.hips, hips, rg.bw, inv[BONE.hips]);
       set.bone(BONE.chest, spine, rg.bw, inv[BONE.chest]);
@@ -1724,6 +1753,9 @@ export class FigureBatch {
         mc.elbow.compose(v, qf, ONE);
         elbow.copy(base).multiply(mc.elbow);
         v.set(0, -rg.foLen, 0).applyMatrix4(mc.elbow);
+        // Turned to point and face as the pose has it (a fist's knuckles on, the palm on a shove).
+        const aim = pose.palms?.[left ? 0 : 1], own = rg.body?.palm?.[left ? 0 : 1];
+        if (aim && aim.w > 0 && own) qh = this.aimHand(qh, aim, own);
         wrist.copy(base).multiply(t.compose(v, qh, ONE));
       } else {
         arm.copy(spine)
@@ -1935,6 +1967,32 @@ export class FigureBatch {
    * points at the pole while the forearm folds away from it; else a knee, which does the same with
    * the shin.
    */
+  private readonly aimQ = new THREE.Quaternion();
+  private readonly aimM = new THREE.Matrix4();
+  private readonly aimN = new THREE.Matrix4();
+  private readonly aimU = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  private readonly aimV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+
+  /**
+   * A hand's turn (figure's frame) eased `aim.w` of the way from `from` to pointing along aim.point
+   * with its palm facing aim.palm, the palm being `own` in the hand joint's frame (the avatar's,
+   * bodyMesh.ts). The joint points down its -y.
+   */
+  private aimHand(from: THREE.Quaternion, aim: HandAim, own: THREE.Vector3): THREE.Quaternion {
+    const [u1, u2, u3] = this.aimU, [v1, v2, v3] = this.aimV;
+    u1.set(0, -1, 0);
+    u2.copy(own).addScaledVector(u1, -own.dot(u1)).normalize();
+    u3.crossVectors(u1, u2);
+    v1.copy(aim.point).normalize();
+    v2.copy(aim.palm).addScaledVector(v1, -aim.palm.dot(v1));
+    if (v2.lengthSq() < 1e-6) return from;
+    v2.normalize();
+    v3.crossVectors(v1, v2);
+    this.aimM.makeBasis(v1, v2, v3).multiply(this.aimN.makeBasis(u1, u2, u3).transpose());
+    this.aimQ.setFromRotationMatrix(this.aimM);
+    return aim.w >= 1 ? this.aimQ : this.aimQ.copy(this.qx.copy(from).slerp(this.aimQ, aim.w));
+  }
+
   private solve(root: THREE.Vector3, end: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, arm: boolean, qa: THREE.Quaternion, qb: THREE.Quaternion): void {
     const { dir, pole: p, mid, tip, x, y, z, basis } = this.ik;
     dir.subVectors(end, root);

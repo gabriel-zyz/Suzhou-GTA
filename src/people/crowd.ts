@@ -20,6 +20,7 @@ import { CALM, Carriage } from './motion';
 import { tooHurt, type Ragdoll, type Ragdolls } from './ragdoll';
 import type { Flames } from '../vehicles/fire';
 import { Swimmer, type WaterExits } from './swim';
+import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from './moves';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -152,6 +153,17 @@ interface Ped {
   fleeFrom: { x: number; y: number } | null;
   /** In the water (ISSUES P41): swimming for the way out, and climbing out of it. */
   swim: Swimmer | null;
+  /** Hit or shoved by the player (ISSUES P44): what they'll do once steady again; seconds left reeling from it. */
+  grudge: 'fight' | 'flee' | 'argue' | null;
+  reel: number;
+  /**
+   * Squaring up to the player (ISSUES P44): seconds left at it, till the next swing, how far through
+   * the swing being thrown (-1 none) and which, whether it has landed, swings thrown; their own way
+   * of getting about to go back to.
+   */
+  fight: { timer: number; wait: number; swing: number; kind: Strike; landed: boolean; swings: number; gait: Gait; palms: ReturnType<typeof newHandAims> } | null;
+  /** Times they've been floored in a fight with the player: once is mostly enough. */
+  floored: number;
 }
 /** Seconds someone's clothes burn: running for the first few, then down and rolling it out. */
 const BURN = 5.5;
@@ -188,6 +200,19 @@ function arguing(g: Gait): Gait {
 /** How near (m) the one they're arguing with they stop, on foot; and how far off they give up on them. */
 const ARGUE_NEAR = 1.3;
 const ARGUE_FAR = 30;
+/**
+ * Fighting back (ISSUES P44): who squares up when hit or shoved by the player (men short of old age
+ * more often than anyone; a share of each), how near they stand to swing (m), how long a swing takes
+ * (s) and what it puts into the player (m/s), and how long they keep at it, how many swings at most,
+ * how far off they let the player go.
+ */
+const FIGHT_SHARE = { punch: { man: 0.45, other: 0.08 }, shove: { man: 0.3, other: 0.04 } };
+const FIGHT_NEAR = 0.95, SWING_T = 0.5, SWING_DV = { jab: 1.4, hook: 1.8 }, FIGHT_TIME = 14, FIGHT_SWINGS = 6, FIGHT_FAR = 14;
+/** Seeing a blow land within this (m), those walking by may run off (this share). */
+const SCARE_FROM = 10, SCARE_SHARE = 0.35;
+/** Reeling back from a blow (m/s), for a quarter of a second plus 0.08 s for each m/s of it. */
+const REEL_SPEED = 1.2;
+const FISTS: [number, number] = [1, 1];
 
 /** A bus stop as people wait at it: the front of its shelter, along the kerb (ux, uy) and toward the road (nx, ny). */
 interface Shelter {
@@ -820,7 +845,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
@@ -994,8 +1019,24 @@ export class Crowd {
    * they go and have it out with them; otherwise they carry on, back to the pavement.
    */
   private afterKnock(p: Ped, player: PlayerState): void {
-    const wronged = p.wronged;
+    const wronged = p.wronged, grudge = p.grudge;
     p.wronged = false;
+    p.grudge = null;
+    // Hit by the player on foot (ISSUES P44): they square up to them, or run.
+    if (grudge === 'flee' && Math.hypot(player.x - p.x, player.y - p.y) < ARGUE_FAR) {
+      this.flee(p, player.x, player.y, 6);
+      return;
+    }
+    if (grudge === 'fight' && !player.vehicle && Math.hypot(player.x - p.x, player.y - p.y) < FIGHT_FAR) {
+      p.fight = { timer: FIGHT_TIME, wait: 0.3 + Math.random() * 0.4, swing: -1, kind: 'jab', landed: false, swings: 0, gait: p.gait, palms: newHandAims() };
+      p.gait = { ...arguing(p.gait), idle: p.gait.idle, idleScale: undefined };
+      p.stuck = 0;
+      p.lastGap = Infinity;
+      p.route = [];
+      p.bus = null;
+      p.crossing = true;
+      return;
+    }
     if (wronged && Math.hypot(player.x - p.x, player.y - p.y) < ARGUE_FAR) {
       p.argue = { mode: 'go', timer: 30, talk: 6 + Math.random() * 6, shout: 2 + Math.random() * 1.5, gait: p.gait };
       p.gait = arguing(p.gait);
@@ -1007,6 +1048,14 @@ export class Crowd {
       p.crossing = true;
       return;
     }
+    this.backToPavement(p);
+  }
+
+  private stopFighting(p: Ped): void {
+    if (!p.fight) return;
+    p.gait = p.fight.gait;
+    p.fight = null;
+    p.pose.hold = true;
     this.backToPavement(p);
   }
 
@@ -1347,6 +1396,10 @@ export class Crowd {
     // Hit hard, they lie there (ISSUES P39).
     rag.out = tooHurt(dv);
     if (p.argue) this.stopArguing(p);
+    if (p.fight) {
+      this.stopFighting(p);
+      p.floored++;
+    }
     if (p.watch) this.stopWatching(p, false);
     p.bus = null;
     p.state = State.Down;
@@ -1458,6 +1511,81 @@ export class Crowd {
     return any;
   }
 
+  /** Hit by someone fighting back (ISSUES P44): sent (vx, vy) map m/s (main.ts gives it to the player). */
+  onPlayerHit: ((vx: number, vy: number) => void) | null = null;
+
+  /**
+   * The way (a heading, as the player's: forward along map (sin, -cos)) to the nearest person
+   * standing within `within` m of map (x, y) and not much off `heading`, and how far: who a punch is aimed at.
+   */
+  target(x: number, y: number, z: number, heading: number, within: number): { heading: number; gap: number } | null {
+    let best: Ped | null = null, bd = within;
+    const fx = Math.sin(heading), fy = -Math.cos(heading);
+    for (const p of this.peds) {
+      if (p.state === State.Down || p.rag || p.swim || Math.abs(p.z - z) > LEVEL_GAP) continue;
+      const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
+      if (d >= bd || d < 1e-3 || (dx * fx + dy * fy) / d < 0.35) continue;
+      best = p;
+      bd = d;
+    }
+    return best ? { heading: Math.atan2(best.x - x, -(best.y - y)), gap: bd } : null;
+  }
+
+  /**
+   * A blow from the player (ISSUES P44) thrown from map (x, y) at height z along (fx, fy), landing on
+   * the nearest person standing within `reach` m in front: sent off at dv m/s, staggering, or knocked
+   * down over KNOCK_DOWN. After, by who they are, they square up to the player, run, or have words.
+   * Those about may run. Returns whether it landed.
+   */
+  hitFrom(kind: Strike, x: number, y: number, z: number, fx: number, fy: number, reach: number, dv: number): boolean {
+    let p: Ped | null = null, bd = reach + RADIUS;
+    for (const o of this.peds) {
+      if (o.state === State.Down || o.rag || o.swim || Math.abs(o.z - z) > LEVEL_GAP) continue;
+      const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy);
+      if (d >= bd || d < 1e-3 || (dx * fx + dy * fy) / d < 0.55) continue;
+      p = o;
+      bd = d;
+    }
+    if (!p) return false;
+    // Square to them along the line between, the way the blow went.
+    const d = Math.hypot(p.x - x, p.y - y), nx = (p.x - x) / d, ny = (p.y - y) / d;
+    const ch = CHARACTERS[p.look.type], man = ch?.sex === 'm' && ch.age !== 'old';
+    const share = FIGHT_SHARE[kind === 'shove' ? 'shove' : 'punch'][man ? 'man' : 'other'];
+    // Floored once already in this, most have had enough.
+    const fights = Math.random() < share * (p.floored ? 0.3 : 1) && !p.fight;
+    if (!p.fight) p.grudge = fights ? 'fight' : kind === 'shove' ? 'argue' : 'flee';
+    p.wronged = true;
+    if (dv >= KNOCK_DOWN && this.ragdolls) {
+      // Over they go: a punch takes them high (back over), a shove at the chest.
+      this.knockDown(p, nx * dv + p.mvx, ny * dv + p.mvy, kind === 'shove' ? 0.8 : 1.15, kind === 'shove' ? 1.5 : 1.8, dv, true);
+      this.gather(p, WATCH_FROM_CYCLE);
+    } else {
+      // Reeling back a step or two with it, the arms out.
+      p.mvx += nx * dv;
+      p.mvy += ny * dv;
+      p.reel = 0.25 + dv * 0.08;
+      if (p.fight) {
+        // In the fight already: the swing they were throwing is lost.
+        p.fight.swing = -1;
+        p.fight.wait = Math.max(p.fight.wait, 0.4);
+      } else {
+        if (p.argue) this.stopArguing(p);
+        if (p.watch) this.stopWatching(p, false);
+        p.bus = null;
+        p.state = State.Dodge;
+        p.timer = p.reel;
+        p.vx = nx;
+        p.vy = ny;
+      }
+    }
+    // Those about who see it: some run.
+    for (const o of this.peds) {
+      if (o === p || o.state !== State.Walk || o.fight || o.argue || Math.hypot(o.x - p.x, o.y - p.y) > SCARE_FROM || Math.random() > SCARE_SHARE) continue;
+      this.flee(o, x, y, 4 + Math.random() * 3);
+    }
+    return true;
+  }
+
   /** Someone at (x, y) shouldered by the player sprinting at (vx, vy): knocked over if hard enough. */
   shoulder(x: number, y: number, vx: number, vy: number, z: number): number {
     let hit = 0;
@@ -1530,6 +1658,7 @@ export class Crowd {
 
   private step(p: Ped, dt: number, player: PlayerState): void {
     let mx = 0, my = 0, speed = 0;
+    p.reel = Math.max(0, p.reel - dt);
     if (p.swim) { this.swimming(p, dt, player); return; }
     if (p.rag) {
       // Limp, then getting up (ragdoll.ts): where the body is is where they are.
@@ -1599,7 +1728,8 @@ export class Crowd {
       if (p.state === State.Dodge) {
         dx = p.vx;
         dy = p.vy;
-        speed = DODGE_SPEED;
+        // Reeling from a blow (ISSUES P44) is a stumbling step or two back, not a jump out of the way.
+        speed = p.reel > 0 ? REEL_SPEED : DODGE_SPEED;
         p.timer -= dt;
         if (p.timer <= 0) {
           p.state = State.Walk;
@@ -1624,6 +1754,60 @@ export class Crowd {
           p.state = State.Walk;
           p.route = [];
           p.crossing = false;
+        }
+      } else if (p.fight) {
+        // Squared up to the player (ISSUES P44): in to arm's length, and swinging.
+        const f = p.fight;
+        f.timer -= dt;
+        dx = player.x - p.x;
+        dy = player.y - p.y;
+        const gap = Math.hypot(dx, dy);
+        speed = 0;
+        if (player.vehicle || player.riding) {
+          // Off in a vehicle: words will have to do.
+          this.stopFighting(p);
+          p.wronged = true;
+          this.afterKnock(p, player);
+        } else if (gap > FIGHT_FAR || f.timer <= 0 || (f.swings >= FIGHT_SWINGS && f.swing < 0)) this.stopFighting(p);
+        else if (f.swing >= 0) {
+          f.swing += dt;
+          const u = f.swing / SWING_T;
+          if (!f.landed && u >= STRIKE_LANDS) {
+            f.landed = true;
+            // Lands if the player is still there in front of them.
+            const fx = Math.sin(p.heading), fy = -Math.cos(p.heading);
+            if (gap < FIGHT_NEAR + 0.35 && (dx * fx + dy * fy) / (gap || 1) > 0.55 && Math.abs(player.z - p.z) < LEVEL_GAP) {
+              const dv = SWING_DV[f.kind === 'hook' ? 'hook' : 'jab'];
+              this.onPlayerHit?.((dx / (gap || 1)) * dv, (dy / (gap || 1)) * dv);
+            }
+          }
+          if (u >= 1) {
+            f.swing = -1;
+            f.wait = 0.5 + Math.random() * 0.8;
+          }
+        } else if (gap > FIGHT_NEAR + 0.2) {
+          // In at them, round what's in the way; getting nowhere, they give up.
+          speed = Math.min(2.6, Math.max(p.pace * 1.4, (gap - FIGHT_NEAR) * 2));
+          p.veerTimer -= dt;
+          if (p.veerTimer <= 0) {
+            p.veerTimer = LOOK_EVERY;
+            p.veer = this.veerAround(p, dx / gap, dy / gap, gap, player);
+          }
+          if (p.veer) {
+            const c = Math.cos(p.veer), sn = Math.sin(p.veer);
+            [dx, dy] = [dx * c - dy * sn, dx * sn + dy * c];
+          }
+          p.stuck = gap > p.lastGap - 0.05 * dt ? p.stuck + dt : 0;
+          p.lastGap = gap;
+          if (p.stuck > 4) this.stopFighting(p);
+        } else {
+          f.wait -= dt;
+          if (f.wait <= 0) {
+            f.swing = 0;
+            f.landed = false;
+            f.swings++;
+            f.kind = Math.random() < 0.6 ? 'jab' : 'hook';
+          }
         }
       } else if (p.argue) {
         // Having it out with the player (ISSUES P39).
@@ -1910,6 +2094,22 @@ export class Crowd {
     p.pose.bend = clip && !rise ? p.carriage.apply(p.mocap) : undefined;
     p.pose.mocap = clip ? p.mocap : undefined;
     p.pose.arms = p.gait.kind === 'phone' || (p.gait.kind === 'carry' && p.gaitSpeed < CARRY_RUN) ? 'clip' : undefined;
+    // Hit (ISSUES P44): reeling with the arms out; squared up, the fists up and swinging.
+    if (clip && !rise && p.reel > 0) {
+      const k = Math.min(1, p.reel * 3);
+      staggerArms(p.mocap, k, true, p.reel);
+      p.pose.bend = (p.pose.bend ?? 0) - 0.3 * k;
+      p.pose.arms = 'clip';
+    } else if (clip && !rise && p.fight) {
+      const f = p.fight;
+      strikePose(p.mocap, 1, f.swing >= 0 ? f.kind : null, f.swing >= 0 ? f.swing / SWING_T : 0, f.palms);
+      p.pose.bend = (p.pose.bend ?? 0) + 0.03;
+      p.pose.arms = 'clip';
+      // Whatever they carry is out of their hands while they fight (stopFighting gives it back); the fists made.
+      p.pose.hold = false;
+    }
+    p.pose.fist = clip && !rise && p.fight ? FISTS : undefined;
+    p.pose.palms = clip && !rise && p.fight ? p.fight.palms : undefined;
     p.pose.phoneAtEar = p.gait.kind === 'phone' && !rise;
   }
 

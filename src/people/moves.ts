@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BODY, SHIN, THIGH } from './body';
 import { BONE, type MocapPose } from './mocap';
 import { along, ease, frameTo, lean, limb, type Dir, type Keys } from './posing';
+import type { HandAim } from './figures';
 
 // The player's moves on foot that no clip has (ISSUES P43): over a low wall or railing, a roll on
 // landing from high up at a run, the knees giving on a hard landing standing, a stagger off a wall.
@@ -135,5 +136,100 @@ export function staggerArms(out: MocapPose, k: number, back: boolean, t: number)
     out.q[U].slerp(qa, k);
     out.q[F].slerp(qb, k);
     out.q[H].copy(out.q[F]);
+  }
+}
+
+// Fists and hands (ISSUES P44): a guard with the fists up by the chin, a jab or a hook or an
+// uppercut thrown from it and back, a shove with both hands. Laid over a standing or walking pose,
+// arms and a twist of the chest into the blow; the legs keep stepping as they were. Directions are
+// for the left arm (x flips for the right).
+export type Strike = 'jab' | 'hook' | 'upper' | 'shove';
+type Arm = [Dir, Dir];
+const GUARD: Arm = [[0.3, -0.7, 0.6], [-0.25, 0.8, 0.5]];
+const THROWN: Record<Exclude<Strike, 'shove'>, Arm> = {
+  jab: [[-0.05, 0.12, 1], [-0.05, 0.1, 1]],
+  hook: [[0.75, 0.25, 0.6], [-0.85, 0.1, 0.5]],
+  upper: [[0.1, -0.25, 0.95], [-0.1, 0.95, 0.3]],
+};
+const SHOVE_FROM: Arm = [[0.25, -0.65, 0.7], [0.05, 0.35, 0.95]];
+const SHOVE_TO: Arm = [[0.22, 0.05, 1], [0.15, 0.1, 1]];
+/** Which hand each blow is thrown with: +1 the left, -1 the right. */
+export const STRIKE_HAND: Record<Strike, number> = { jab: -1, hook: 1, upper: -1, shove: 0 };
+/** Through a blow (0..1) where it lands: the arm straight, the hand on them. */
+export const STRIKE_LANDS = 0.32;
+
+const mixArm = (a: Arm, b: Arm, t: number): Arm => [
+  [a[0][0] + (b[0][0] - a[0][0]) * t, a[0][1] + (b[0][1] - a[0][1]) * t, a[0][2] + (b[0][2] - a[0][2]) * t],
+  [a[1][0] + (b[1][0] - a[1][0]) * t, a[1][1] + (b[1][1] - a[1][1]) * t, a[1][2] + (b[1][2] - a[1][2]) * t],
+];
+
+/** One arm (s +1 left, -1 right) blended `w` of the way to pointing as given. */
+function armTo(out: MocapPose, s: number, [upper, fore]: Arm, w: number): void {
+  if (w <= 0) return;
+  const L = s > 0;
+  limb(qa, [upper[0] * s, upper[1], upper[2]], 0, [0, 0, 1]);
+  limb(qb, [fore[0] * s, fore[1], fore[2]], 0, [0, 1, 0]);
+  out.q[L ? BONE.upperL : BONE.upperR].slerp(qa, w);
+  out.q[L ? BONE.foreL : BONE.foreR].slerp(qb, w);
+  out.q[L ? BONE.handL : BONE.handR].copy(out.q[L ? BONE.foreL : BONE.foreR]);
+}
+
+/**
+ * The fists up (`guard` 0..1 of the way), and a blow `u` (0..1) through, or none: out fast to
+ * STRIKE_LANDS, held a moment, back to the guard; the chest turns into it and leans on a little.
+ */
+export function strikePose(out: MocapPose, guard: number, kind: Strike | null, u: number, palms?: [HandAim, HandAim]): void {
+  const g = ease(Math.min(1, guard));
+  if (!kind) {
+    armTo(out, 1, GUARD, g);
+    armTo(out, -1, GUARD, g);
+    if (palms) strikeHands(out, palms, g, null, 0);
+    return;
+  }
+  const reach = u < STRIKE_LANDS ? ease(u / STRIKE_LANDS) : u < 0.5 ? 1 : 1 - ease((u - 0.5) / 0.5);
+  let twist = 0;
+  if (kind === 'shove') {
+    const arm = mixArm(SHOVE_FROM, SHOVE_TO, reach), w = Math.max(g, Math.min(1, u * 6, (1 - u) * 6));
+    armTo(out, 1, arm, w);
+    armTo(out, -1, arm, w);
+  } else {
+    const hand = STRIKE_HAND[kind];
+    armTo(out, hand, mixArm(GUARD, THROWN[kind], reach), Math.max(g, Math.min(1, u * 8, (1 - u) * 5)));
+    armTo(out, -hand, GUARD, Math.max(g, 0.85));
+    // The shoulder of the hand thrown goes forward: the right's turns the chest left.
+    twist = -hand * (kind === 'hook' ? 0.55 : 0.4) * reach;
+  }
+  if (twist) {
+    qy.setFromAxisAngle(Y, twist);
+    for (const b of [BONE.chest, BONE.head, BONE.upperL, BONE.foreL, BONE.handL, BONE.upperR, BONE.foreR, BONE.handR]) out.q[b].premultiply(qy);
+  }
+  if (palms) strikeHands(out, palms, Math.max(g, Math.min(1, u * 8, (1 - u) * 5)), kind, reach);
+}
+
+export const newHandAims = (): [HandAim, HandAim] => [0, 1].map(() => ({ point: new THREE.Vector3(), palm: new THREE.Vector3(), w: 0 })) as [HandAim, HandAim];
+const fore = new THREE.Vector3(), TO_FACE = new THREE.Vector3(0, 0, -1), DOWN = new THREE.Vector3(0, -1, 0);
+
+/**
+ * Which way the hands point and face for a blow (ISSUES P44), `w` of the way: a fist straight on
+ * from the forearm, knuckles on, the palm in towards the other in the guard and turning down as a
+ * jab or hook goes out (up towards the face for an uppercut); a shove with the fingers up and the
+ * palms flat on whoever is shoved.
+ */
+function strikeHands(out: MocapPose, palms: [HandAim, HandAim], w: number, kind: Strike | null, reach: number): void {
+  for (const [i, s] of [[0, 1], [1, -1]] as const) {
+    const a = palms[i];
+    a.w = w;
+    fore.set(0, -1, 0).applyQuaternion(out.q[s > 0 ? BONE.foreL : BONE.foreR]);
+    if (kind === 'shove') {
+      // Bent back at the wrist, the fingers up and the palm forward: more so as the arms go out.
+      a.point.set(0.1 * s, 0.9, 0.2).normalize();
+      a.palm.set(0, -0.15, 1);
+      a.w = w * (0.5 + 0.5 * reach);
+      continue;
+    }
+    a.point.copy(fore);
+    const out_ = kind && STRIKE_HAND[kind] === s ? reach : 0;
+    // In the guard the palms face in, towards each other; thrown, a jab's and a hook's turn down, an uppercut's to the face.
+    a.palm.set(-s, 0, 0).lerp(kind === 'upper' ? TO_FACE : DOWN, out_);
   }
 }
