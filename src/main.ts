@@ -47,6 +47,7 @@ import { buildStationSquare, ownBanks, stationMap } from './world/station';
 import { Ferry } from './world/ferry';
 import { Input } from './player/input';
 import { Player } from './player/player';
+import { Rescue } from './player/rescue';
 import { FrameProfile } from './dev/frameProfile';
 import { Resolution } from './resolution';
 import { ThirdPersonCamera } from './player/camera';
@@ -650,6 +651,22 @@ async function main(): Promise<void> {
   let riding = 0;
   /** Last position inside the town, to put the player back if anything ever carries them past its edge. */
   const lastInside = { x: world.spawn.x, y: world.spawn.y };
+  // Fallen out of the world, inside a house, boxed in (ISSUES P45): back onto the nearest pavement.
+  const rescue = new Rescue(world, terrain, walls, roads, (pos, radius, z) => {
+    fleet.resolveCircle(pos, radius, undefined, z);
+    fences.resolveCircle(pos, radius, z);
+    interiors.resolveCircle(pos, radius);
+    posts.resolveCircle(pos, radius, z);
+  }, { contains: (x, y) => pavements.contains(x, y) }, (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null, (x, y) => inTown(x, y) || atStation(x, y));
+  const rescueFoot = (trouble: string) => {
+    const x = player.position.x, y = -player.position.z;
+    player.recover();
+    const spot = rescue.placeNear(Number.isFinite(x) ? x : lastInside.x, Number.isFinite(y) ? y : lastInside.y, lastInside);
+    player.teleport(spot.x, spot.y, player.heading, spot.z);
+    rescue.reset();
+    view.cut();
+    hud.flash(trouble === 'trapped' ? '卡住了，送回人行道' : '掉出地图了，送回人行道');
+  };
   let walkDistance = view.distance;
 
   // What the player's vehicle hits besides walls, parked vehicles and posts: traffic (shoved, riders
@@ -1509,7 +1526,7 @@ async function main(): Promise<void> {
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
-    pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits,
+    pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -1650,6 +1667,7 @@ async function main(): Promise<void> {
       // A crash shakes the view; a hard one on a bike or scooter throws the rider off (ISSUES P25).
       if (driver.knock > 3) view.shake(Math.min(0.7, (driver.knock - 3) * 0.06));
       if (driver.landed > 3) view.shake(Math.min(0.5, (driver.landed - 3) * 0.06));
+      if (driver.freed) hud.flash('车卡住了，挪出来');
       if (driver.thrown) exit(driver.thrown);
       // Getting out at a crawl: brought to a stop (a foot down off a bike), then out (ISSUES P29).
       else if (driver.halt && Math.abs(driver.speed) < 0.08 && (!isCycle(v.type) || driver.footing.down > 0.95)) exit();
@@ -1668,7 +1686,7 @@ async function main(): Promise<void> {
         view.update(dt, player.position);
         hud.setSpeed(driver.speed);
         const still = Math.abs(driver.speed) < 1;
-        hud.setPrompt(driver.rolling || driver.halt ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? '车翻了：按 F 爬出来' : still && isCycle(v.type) ? '按 F 下车 · 按住 S 往后挪' : still ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
+        hud.setPrompt(driver.rocking ? '按住 A / D 晃，车会翻回来' : driver.rolling || driver.halt || driver.working ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? (v.type === VehicleType.Car && driver.handling.mass <= 1.5 ? '车翻了：按住 A / D 晃回来 · 按 F 爬出来' : '车翻了：按 F 爬出来') : still && isCycle(v.type) ? '按 F 下车 · 按住 S 往后挪' : still ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
       }
     } else {
       // Fists (ISSUES P44): a punch (the left button, or R; again for the next of a jab, hook, uppercut) or a shove (the right button, or Q), at whoever is nearest in front.
@@ -1722,6 +1740,11 @@ async function main(): Promise<void> {
         player.position.set(lastInside.x, player.position.y, -lastInside.y);
       } else player.teleport(lastInside.x, lastInside.y, player.heading, player.position.y);
     }
+    if (!driver && !boarding && !sailing && !riding && !player.swim) {
+      const pressing = !player.rag && input.isDown('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight');
+      const trouble = rescue.watch(dt, player.position.x, -player.position.z, player.position.y, pressing);
+      if (trouble) rescueFoot(trouble);
+    } else rescue.reset();
 
     const p = player.position;
     sun.position.copy(p).add(sunOffset);

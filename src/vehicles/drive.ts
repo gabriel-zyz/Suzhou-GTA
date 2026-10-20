@@ -78,6 +78,21 @@ const SCOOT = 0.95, SCOOT_PLANT = 0.15, SCOOT_LIFT = 0.6, SCOOT_SPEED = 0.55, SC
 const FOOT_DOWN_SPEED = 0.45;
 /** The cranks at a stop: the right pedal up and forward, ready to push off on (see pedalPose). */
 const READY_CRANK = BIKE.ready;
+/**
+ * Rocking an overturned car back (ISSUES P45): A / D held throws the weight in it that way, a push
+ * every ROCK_GAP s, each turning it ROCK rad/s more about the edge it lies on. From its side one or
+ * two pushes get it over onto its wheels; off its roof, onto its side first. Nearly upright (its
+ * top within ROCK_UP of straight up) it is left to fall back on its wheels.
+ */
+const ROCK = 1, ROCK_GAP = 0.25, ROCK_UP = 0.5;
+/**
+ * Stuck (ISSUES P45): both pedals tried, each for STUCK_TRY s, and it has gone no further than
+ * STUCK_MOVE m: it is worked free over FREE_TIME s to the nearest place within FREE_REACH m where it
+ * stands clear (FREE_MARGIN m off everything), and the player drives on.
+ */
+const STUCK_TRY = 1.2, STUCK_MOVE = 0.5, FREE_TIME = 0.8, FREE_REACH = 6, FREE_MARGIN = 0.15;
+/** Turns it may be worked round by to stand clear, least first (wedged across a lane: a quarter turn). */
+const TURNS = [0, 0.25, -0.25, 0.5, -0.5, 0.9, -0.9, Math.PI / 2, -Math.PI / 2];
 
 export const HANDLING: Record<VehicleType, Handling> = {
   [VehicleType.Car]: {
@@ -265,6 +280,17 @@ export class Driver implements Driven {
   private tip = 0;
   /** Knocks from other vehicles can roll it over (set while they're being traded). */
   private tripping = false;
+  /** Rocking it back onto its wheels (the tumble is the player's own doing), and the wait till the next push. */
+  rocking = false;
+  private rockWait = 0;
+  /** Trying to get it unstuck: where it was when the trying began, seconds on each pedal since. */
+  private stuckAt = { x: 0, y: 0 };
+  private triedOn = 0;
+  private triedBack = 0;
+  /** Being worked free (ISSUES P45): from where to where, how far through. */
+  private freeing: { x0: number; y0: number; h0: number; x1: number; y1: number; h1: number; t: number } | null = null;
+  /** Set the frame it starts to be worked free (main.ts says so). */
+  freed = false;
   /** Nobody at the wheel: 'brake' (got out at a crawl: the handbrake on) or 'coast' (jumped out while it ran on). */
   loose: 'brake' | 'coast' | null = null;
   /** Seconds it has stood still with nobody at the wheel. */
@@ -430,8 +456,14 @@ export class Driver implements Driven {
     const v = this.vehicle;
     this.knock = 0;
     this.landed = 0;
+    this.freed = false;
+    if (input && (v.overturned || (this.tumble && this.rocking))) this.rock(dt, input);
     if (this.tumble) {
       this.rollOn(dt);
+      return;
+    }
+    if (this.freeing) {
+      this.workFree(dt);
       return;
     }
     if (v.overturned) {
@@ -710,6 +742,7 @@ export class Driver implements Driven {
     }
     const moving = Math.abs(this.speed) > 0.05 || Math.abs(this.slip) > 0.05 || Math.abs(this.spin) > 0.02 || this.air;
     this.still = moving ? 0 : this.still + dt;
+    if (input) this.stuck(dt, c);
     // Sliding sideways fast into a kerb: the tyres catch on it and it trips over.
     // A tall car (its weight high up) trips at a lower sideways speed and goes over harder (V21).
     const tall = this.com / 0.5;
@@ -734,6 +767,120 @@ export class Driver implements Driven {
   private footwork(dt: number, c: Controls, scooting: boolean): void {
     const stopped = scooting || (Math.abs(this.speed) < FOOT_DOWN_SPEED && !c.throttle && !this.air && !this.tumble);
     footwork(this.footing, dt, stopped, scooting);
+  }
+
+  /**
+   * On its side or roof, or rocking (ISSUES P45): A or D held throws the weight that way, a push
+   * about its length now and then; the ground and gravity do the rest.
+   */
+  private rock(dt: number, input: Input): void {
+    this.rockWait -= dt;
+    const left = input.isDown('KeyA', 'ArrowLeft'), right = input.isDown('KeyD', 'ArrowRight');
+    if (left === right) this.rockWait = 0;
+    if (left === right || this.rockWait > 0) return;
+    const v = this.vehicle, h = this.handling;
+    if (v.type !== VehicleType.Car || h.mass > 1.5 || !v.object) return;
+    this.rockWait = ROCK_GAP;
+    let t = this.tumble;
+    if (!t) {
+      const tops = carTops(v.model);
+      let height = 0;
+      for (const top of tops) height = Math.max(height, top);
+      t = this.tumble = new Tumble(h.hw, h.hl, height || 1.5, h.mass);
+      t.start(v.x, v.y, v.z, v.heading, 0, 0, 0, new THREE.Vector3());
+      t.fromObject(v.object);
+      v.overturned = false;
+      this.rocking = true;
+    }
+    // About its own length (+: over to its right, as rollOver), whichever way up it lies.
+    if (new THREE.Vector3(0, 1, 0).applyQuaternion(t.q).y > ROCK_UP) return;
+    t.swing(new THREE.Vector3(0, 0, 1).applyQuaternion(t.q), (right ? 1 : -1) * ROCK);
+  }
+
+  /**
+   * Both pedals tried and it hardly moves: wedged (between a wall and a flower box, up against a
+   * step): worked free to the nearest clear place (ISSUES P45).
+   */
+  private stuck(dt: number, c: Controls): void {
+    const v = this.vehicle;
+    if (Math.hypot(v.x - this.stuckAt.x, v.y - this.stuckAt.y) > STUCK_MOVE || (!c.throttle && !c.reverse && Math.abs(this.speed) < 0.05 && this.triedOn + this.triedBack === 0)) {
+      this.stuckAt.x = v.x;
+      this.stuckAt.y = v.y;
+      this.triedOn = this.triedBack = 0;
+      return;
+    }
+    if (c.throttle) this.triedOn += dt;
+    if (c.reverse) this.triedBack += dt;
+    if (this.triedOn < STUCK_TRY || this.triedBack < STUCK_TRY) return;
+    this.triedOn = this.triedBack = 0;
+    const to = this.clearPlace();
+    if (!to) return;
+    this.freeing = { x0: v.x, y0: v.y, h0: v.heading, x1: to.x, y1: to.y, h1: to.heading, t: 0 };
+    this.freed = true;
+  }
+
+  /** Whether the body would stand at (x, y) facing `heading`, `margin` m clear of everything, on ground level with it (height z). */
+  standsClear(x: number, y: number, heading: number, z: number, margin = FREE_MARGIN): boolean {
+    const h = this.handling, v = this.vehicle, c = this.circle;
+    const fx = Math.sin(heading), fy = -Math.cos(heading), r = h.radius + margin;
+    for (const off of h.circles) {
+      const cx = x + fx * off, cy = y + fy * off;
+      for (const side of [-1, 0, 1]) {
+        // Along the middle and out to the corners (a car's body is wider than its circles reach at the ends).
+        const px = cx + fy * side * Math.max(0, h.hw - h.radius), py = cy - fx * side * Math.max(0, h.hw - h.radius);
+        if (this.terrain.isOpenWater(px, py, z) || Math.abs(this.terrain.heightAt(px, py, z) - z) > 0.3) return false;
+      }
+      c.x = cx; c.y = cy;
+      this.walls.resolveCircle(c, r, z, true);
+      for (const o of this.others) if (!o.soft) o.resolveCircle(c, r, z);
+      this.fleet.resolveCircle(c, r, v, z);
+      if (Math.hypot(c.x - cx, c.y - cy) > 1e-3) return false;
+    }
+    let hit = false;
+    this.posts?.near(x, y, h.hl + 1, z, (_it, px, py, pr) => {
+      if (!hit && contact(px, py, pr + margin, x, y, heading, h.hw, h.hl, this.c4)) hit = true;
+    });
+    return !hit;
+  }
+
+  /** The nearest place it stands clear, as it faces or turned (as little as will do), that it can get to without going through a wall. */
+  private clearPlace(): { x: number; y: number; heading: number } | null {
+    const v = this.vehicle, z = v.z;
+    // Near and roomy first; failing that, further and only just clear.
+    for (const [reach, margin] of [[FREE_REACH, FREE_MARGIN], [FREE_REACH * 2, 0.03]]) {
+      for (let r = 0.4; r <= reach; r += 0.4) {
+        const n = Math.max(8, Math.ceil((2 * Math.PI * r) / 0.5));
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2, x = v.x + Math.cos(a) * r, y = v.y + Math.sin(a) * r;
+          if (this.walls.raycast(v.x, v.y, z + 0.5, x, y, z + 0.5, true) < 1) continue;
+          for (const dh of TURNS) if (this.standsClear(x, y, v.heading + dh, z, margin)) return { x, y, heading: v.heading + dh };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Worked free: eased over to the clear place, a shuffle at a time, then it drives on. */
+  private workFree(dt: number): void {
+    const f = this.freeing!, v = this.vehicle;
+    f.t = Math.min(1, f.t + dt / FREE_TIME);
+    const k = THREE.MathUtils.smootherstep(f.t, 0, 1);
+    v.x = f.x0 + (f.x1 - f.x0) * k;
+    v.y = f.y0 + (f.y1 - f.y0) * k;
+    v.heading = f.h0 + Math.atan2(Math.sin(f.h1 - f.h0), Math.cos(f.h1 - f.h0)) * k;
+    this.speed = this.slip = this.spin = 0;
+    this.fleet.sync(v);
+    this.y = v.z;
+    if (f.t >= 1) {
+      this.freeing = null;
+      this.stuckAt.x = v.x;
+      this.stuckAt.y = v.y;
+    }
+  }
+
+  /** Being worked free right now. */
+  get working(): boolean {
+    return !!this.freeing;
   }
 
   /** Sets it rolling over at `rate` rad/s about its length (+: over to its right), as it was going. */
@@ -809,6 +956,7 @@ export class Driver implements Driven {
     this.slip = this.spin = 0;
     if (!done) return;
     this.tumble = null;
+    this.rocking = false;
     if (t.upright()) {
       // Back on its wheels: it drives on.
       this.speed = 0;

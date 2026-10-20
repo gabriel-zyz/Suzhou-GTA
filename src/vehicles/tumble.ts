@@ -13,7 +13,7 @@ const SCRAPE = 0.6;
 /** Height of the centre of mass above the tyres (m). */
 const CENTRE = 0.5;
 
-const tmp = new THREE.Vector3(), r = new THREE.Vector3(), vc = new THREE.Vector3(), rn = new THREE.Vector3(), dw = new THREE.Vector3();
+const tmp = new THREE.Vector3(), r = new THREE.Vector3(), vc = new THREE.Vector3(), rn = new THREE.Vector3(), dw = new THREE.Vector3(), dw2 = new THREE.Vector3();
 const qd = new THREE.Quaternion(), inv = new THREE.Quaternion();
 const up = new THREE.Vector3(0, 1, 0);
 const pos = { x: 0, y: 0 };
@@ -143,6 +143,30 @@ export class Tumble {
     const resting = this.v.length() < 0.3 && this.w.length() < 0.4;
     this.still = resting ? this.still + dt : 0;
     return this.still > 0.6;
+  }
+
+  /**
+   * Turned dw rad/s faster about `axis` (world, unit) through the edge it rests on that way, not its
+   * middle: that edge stays put and the body swings up about it, as weight thrown to one side of a
+   * car lying on the road tips it (rocking it back, ISSUES P45).
+   */
+  swing(axis: THREE.Vector3, dw: number): void {
+    let low = Infinity;
+    for (const c of this.corners) low = Math.min(low, r.copy(c).applyQuaternion(this.q).y);
+    // Its top goes (axis × up) for a turn that way; the edge it swings about is the lowest one furthest that way.
+    const way = rn.crossVectors(axis, up).multiplyScalar(Math.sign(dw));
+    let best = -Infinity;
+    const pivot = vc.set(0, low, 0);
+    for (const c of this.corners) {
+      r.copy(c).applyQuaternion(this.q);
+      if (r.y > low + 0.15) continue;
+      if (r.dot(way) > best) { best = r.dot(way); pivot.copy(r); }
+    }
+    const turn = tmp.copy(axis).multiplyScalar(dw);
+    this.w.add(turn);
+    // The middle swings about the edge: v = ω × (middle − edge).
+    this.v.add(dw2.crossVectors(turn, pivot.negate()));
+    this.still = 0;
   }
 
   /** Takes the place and turn an object is drawn at (its frame at its bottom, as place puts it). */

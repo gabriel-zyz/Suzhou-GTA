@@ -2558,6 +2558,230 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     }
   });
 
+  // P45：卡住复位：车翻在侧面、车顶朝下，按 A / D 跟着晃 12 秒内回到四轮着地；横卡在窄巷里的车前后都开不动，
+  // 挪到巷子里站得开的地方、挪完开得走；人掉到地下 4 m、卡进房子里，送回最近的人行道（或巷子的铺地），站得住、
+  // 在城里、离原处不远；沿人行道走的地方不误判成在房子里、被围住。不对的次数。
+  await check('unstuck', () => {
+    const player = g.player, fleet = g.fleet, rescue = g.rescue;
+    const bad: string[] = [];
+    const random = Math.random;
+    Math.random = seeded(45);
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>(), hits = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: (c: string) => hits.delete(c), endFrame: () => hits.clear() };
+    const DT = 1 / 60;
+    const out = () => {
+      if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+      for (const d of [...g.loose]) d.release();
+      g.loose.length = 0;
+      for (const v of fleet.standalone) v.transient = true;
+      fleet.prune(1e7, 1e7, 0);
+      g.wrecks.reset();
+      g.flames.reset();
+    };
+    const q = [0, 0, 0, 0];
+    try {
+      // Open, level carriageway round the eight spots, room for a car to lie and roll.
+      const open: { x: number; y: number; h: number; z: number }[] = [];
+      for (const e of graph.edges as GraphEdge[]) {
+        if (open.length >= 8) break;
+        if (e.k > RoadClass.Minor || e.elevated || e.w < 9 || e.line.length < 40) continue;
+        sampleAt(e.line, e.line.length / 2, q);
+        const x = q[0], y = q[1];
+        if (!SPOTS.some(([, sx, sy]) => Math.hypot(sx - x, sy - y) < 400) || open.some((o) => Math.hypot(o.x - x, o.y - y) < 150)) continue;
+        open.push({ x, y, h: Math.atan2(q[2], -q[3]), z: terrain.heightAt(x, y) });
+      }
+      let rocks = 0, righted = 0;
+      for (const [i, o] of open.entries()) {
+        player.teleport(o.x, o.y);
+        const v = fleet.spawn(VehicleType.Car, o.x, o.y, o.h, 3, o.z, undefined, 0);
+        v.transient = true;
+        g.enter(v);
+        const d = g.driver;
+        if (!d.standsClear(o.x, o.y, o.h, o.z, 1.2)) { out(); continue; }
+        // On its side (either one) or on its roof, as it would lie.
+        const roof = i % 3 === 2, side = i % 2 ? 1 : -1;
+        const qt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), o.h).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roof ? Math.PI : (side * Math.PI) / 2));
+        const height = 1.45, lift = roof ? height - 0.5 : d.handling.hw;
+        v.object.quaternion.copy(qt);
+        v.object.position.set(o.x, o.z + lift, -o.y).add(new THREE.Vector3(0, -0.5, 0).applyQuaternion(qt));
+        v.overturned = true;
+        rocks++;
+        // Rock it as a player would: holding the key that rights it (off its roof, either).
+        let up = false;
+        for (let k = 0; k < 720 && !up; k++) {
+          const u = new THREE.Vector3(0, 1, 0).applyQuaternion(v.object.quaternion);
+          const s = u.dot(new THREE.Vector3(-Math.cos(v.heading), 0, Math.sin(v.heading)));
+          keys.clear();
+          if (s > 0.2) keys.add('KeyA');
+          else if (s < -0.2 || u.y < 0) keys.add('KeyD');
+          d.update(DT, input);
+          up = !v.overturned && !d.rolling && !d.rocking && k > 5;
+        }
+        keys.clear();
+        if (up) righted++;
+        else bad.push(`${roof ? '车顶朝下' : '侧翻'}晃不回来 ${fmt(o.x, o.y)}`);
+        // Righted, it drives.
+        if (up) {
+          const x0 = v.x, y0 = v.y;
+          keys.add('KeyW');
+          for (let k = 0; k < 60; k++) d.update(DT, input);
+          keys.clear();
+          if (Math.hypot(v.x - x0, v.y - y0) < 1) bad.push(`扶正后开不走 ${fmt(o.x, o.y)}`);
+        }
+        out();
+      }
+      if (rocks < 6) bad.push(`找到的空地不到 6 处（${rocks}）`);
+
+      // Wedged across a narrow lane, a car longer than the lane is wide: both pedals and it goes nowhere.
+      let wedges = 0, freed = 0;
+      const lanes: { x: number; y: number; z: number; nx: number; ny: number; gap: number }[] = [];
+      for (const e of graph.edges as GraphEdge[]) {
+        if (lanes.length >= 40) break;
+        if (e.k > RoadClass.Pedestrian || e.elevated || e.line.length < 20) continue;
+        // Where it pinches between house walls, every 8 m along: the gap and its middle.
+        for (let s = 4; s < e.line.length - 4; s += 8) {
+          sampleAt(e.line, s, q);
+          const z = terrain.heightAt(q[0], q[1]);
+          if (terrain.isOpenWater(q[0], q[1], z) || lanes.some((l) => Math.hypot(l.x - q[0], l.y - q[1]) < 200)) continue;
+          const nx = -q[3], ny = q[2], reach = 2.2;
+          const r1 = walls.raycast(q[0], q[1], z + 0.5, q[0] + nx * reach, q[1] + ny * reach, z + 0.5) * reach;
+          const r2 = walls.raycast(q[0], q[1], z + 0.5, q[0] - nx * reach, q[1] - ny * reach, z + 0.5) * reach;
+          if (r1 >= reach || r2 >= reach || r1 + r2 < 2.6) continue;
+          lanes.push({ x: q[0] + (nx * (r1 - r2)) / 2, y: q[1] + (ny * (r1 - r2)) / 2, z, nx, ny, gap: r1 + r2 });
+          break;
+        }
+      }
+      for (const { x, y, z, nx, ny, gap } of lanes) {
+        if (wedges >= 6) break;
+        player.teleport(x, y);
+        const v = fleet.spawn(VehicleType.Car, x, y, Math.atan2(nx, -ny), 3, z, undefined, 0);
+        v.transient = true;
+        g.enter(v);
+        const d = g.driver;
+        // Too long to fit across, room enough along.
+        if (2 * d.handling.hl < gap + 0.3) { out(); continue; }
+        wedges++;
+        let worked = false;
+        for (let k = 0; k < 600 && !worked; k++) {
+          keys.clear();
+          keys.add(Math.floor(k / 90) % 2 ? 'KeyS' : 'KeyW');
+          d.update(DT, input);
+          if (d.freed) worked = true;
+        }
+        keys.clear();
+        for (let k = 0; k < 60; k++) d.update(DT, input);
+        // (Worked free, or it found its own way out wriggling: either way it must stand clear and drive now.)
+        if (worked && !d.standsClear(v.x, v.y, v.heading, v.z, 0)) bad.push(`挪出来的地方站不开 ${fmt(v.x, v.y)}`);
+        if (worked && Math.hypot(v.x - x, v.y - y) > 13) bad.push(`挪得太远 ${fmt(x, y)}（${Math.hypot(v.x - x, v.y - y).toFixed(1)} m）`);
+        const x0 = v.x, y0 = v.y;
+        let went = 0;
+        keys.add('KeyW');
+        for (let k = 0; k < 60; k++) { d.update(DT, input); went = Math.max(went, Math.hypot(v.x - x0, v.y - y0)); }
+        keys.clear();
+        keys.add('KeyS');
+        for (let k = 0; k < 120; k++) { d.update(DT, input); went = Math.max(went, Math.hypot(v.x - x0, v.y - y0)); }
+        keys.clear();
+        if (went < 0.5) bad.push(`${worked ? '挪出来后' : '没挪，'}前后都开不动 ${fmt(v.x, v.y)}`);
+        else freed++;
+        out();
+      }
+      if (wedges < 4) bad.push(`找到的窄巷不到 4 处（${wedges}）`);
+
+      // On foot: under the ground, and inside houses.
+      const watch = (frames: number) => {
+        let trouble: string | null = null;
+        // (Only the watching: the player's own footing would have them climb straight back.)
+        for (let k = 0; k < frames && !trouble; k++) {
+          trouble = rescue.watch(DT, player.position.x, -player.position.z, player.position.y, false);
+        }
+        return trouble;
+      };
+      const landed = (x0: number, y0: number, what: string) => {
+        const x = player.position.x, y = -player.position.z, z = player.position.y;
+        const ground = terrain.heightAt(x, y, z);
+        if (Math.abs(z - ground) > 0.05) bad.push(`${what}送回后不贴地 ${fmt(x, y)}`);
+        if (!g.boundary?.contains(x, y)) bad.push(`${what}送到城外 ${fmt(x, y)}`);
+        if (rescue.inBuilding(x, y, z)) bad.push(`${what}送进房子里 ${fmt(x, y)}`);
+        if (!g.pavements.contains(x, y)) {
+          // A lane paved to the walls has no pavement: within its paving then.
+          let paved = false;
+          graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, dd: number) => { if (dd < e.w / 2 + 0.3) paved = true; });
+          if (!paved) bad.push(`${what}送回的地方不是人行道 ${fmt(x, y)}`);
+        }
+        if (Math.hypot(x - x0, y - y0) > 45) bad.push(`${what}送得太远 ${fmt(x0, y0)}（${Math.hypot(x - x0, y - y0).toFixed(0)} m）`);
+      };
+      let sinks = 0;
+      for (const [, sx, sy] of SPOTS) {
+        player.recover();
+        player.teleport(sx, sy);
+        rescue.reset();
+        player.position.y -= 4;
+        const t = watch(60);
+        sinks++;
+        if (t !== 'lost') { bad.push(`掉到地下没发现 ${fmt(sx, sy)}`); continue; }
+        g.rescueFoot(t);
+        landed(sx, sy, '掉到地下');
+      }
+      let houses = 0;
+      for (const [, sx, sy] of SPOTS) {
+        // The nearest house with no shop in it, its middle.
+        let best: { x: number; y: number } | null = null, bestD = 200;
+        for (const b of world.buildings) {
+          if (b.h < 4 || b.p.length < 6) continue;
+          let cx = 0, cy = 0;
+          for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cy += b.p[k + 1]; }
+          cx /= b.p.length / 2; cy /= b.p.length / 2;
+          const dd = Math.hypot(cx - sx, cy - sy);
+          if (dd < bestD && rescue.inBuilding(cx, cy, terrain.heightAt(cx, cy))) { best = { x: cx, y: cy }; bestD = dd; }
+        }
+        if (!best) continue;
+        houses++;
+        player.recover();
+        player.teleport(best.x, best.y);
+        rescue.reset();
+        const t = watch(60);
+        if (t !== 'housed') { bad.push(`卡在房子里没发现 ${fmt(best.x, best.y)}`); continue; }
+        g.rescueFoot(t);
+        landed(best.x, best.y, '房子里');
+      }
+      if (houses < 6) bad.push(`找到的房子不到 6 处（${houses}）`);
+
+      // Where people walk (the pavements and lanes round the eight spots) is never taken for in a house or boxed in.
+      let walked = 0;
+      const wrong: [number, number][] = [], boxed: [number, number][] = [];
+      for (const e of graph.edges as GraphEdge[]) {
+        if (e.elevated) continue;
+        sampleAt(e.line, e.line.length / 2, q);
+        if (!SPOTS.some(([, sx, sy]) => Math.hypot(sx - q[0], sy - q[1]) < 250)) continue;
+        for (let s = 2; s < e.line.length - 2; s += 3) {
+          sampleAt(e.line, s, q);
+          for (const off of e.k <= RoadClass.Minor ? [e.w / 2 + 1, -(e.w / 2 + 1)] : e.k === RoadClass.Pedestrian ? [0] : []) {
+            const x = q[0] - q[3] * off, y = q[1] + q[2] * off, z = terrain.heightAt(x, y);
+            if (!g.pavements.contains(x, y) && off !== 0) continue;
+            if (terrain.isOpenWater(x, y, z)) continue;
+            // (Only where someone can stand: a footway drawn through a house isn't walked.)
+            const wp = { x, y };
+            walls.resolveCircle(wp, 0.35, z);
+            if (Math.hypot(wp.x - x, wp.y - y) > 0.01) continue;
+            walked++;
+            if (rescue.inBuilding(x, y, z)) wrong.push([x, y]);
+            else if (rescue.boxedIn(x, y, z)) boxed.push([x, y]);
+          }
+        }
+      }
+      if (wrong.length) bad.push(`走路的地方被当成在房子里：${places(wrong)}`);
+      if (boxed.length) bad.push(`走路的地方被当成被围住：${places(boxed)}`);
+      return { value: bad.length, detail: [`翻车 ${righted}/${rocks} 晃回来；窄巷卡车 ${freed}/${wedges} 挪出来；掉地下 ${sinks} 次、房子里 ${houses} 次；人行道 ${walked} 点`, ...bad.slice(0, 14)] };
+    } finally {
+      out();
+      player.recover();
+      player.teleport(home.x, home.y, home.heading, home.z);
+      rescue.reset();
+      Math.random = random;
+    }
+  });
+
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，
   // 坐到南广场码头下船，人在南广场的浮码头上。用自己的随机数跑 420 秒，跑完照原样放回。不对的次数。
   await check('ferry-round', () => {
