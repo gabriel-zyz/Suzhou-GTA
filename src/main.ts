@@ -53,6 +53,8 @@ import { FrameProfile } from './dev/frameProfile';
 import { Resolution } from './resolution';
 import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
+import { BigMap } from './bigmap';
+import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
 import { NIGHT, setNight } from './world/night';
@@ -69,7 +71,7 @@ import { Bits, Flames } from './vehicles/fire';
 import { Wrecks, holdDoor } from './vehicles/wreck';
 import { CARS, PEDICAB_SHIFT, carLayout, carShape } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
-import { RoadGraph } from './world/roadGraph';
+import { RoadGraph, type GraphEdge } from './world/roadGraph';
 import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Footing, type Look, type Pose } from './people/figures';
 import { cycleKind } from './vehicles/cycles';
 import { DOOR_OPEN, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
@@ -646,6 +648,42 @@ async function main(): Promise<void> {
   // Under the 乐桥 deck, through a gateway, swimming under a bridge: the camera follows in (ISSUES P46).
   view.overhead = new Overhead(terrain, passageVaults(world));
   const minimap = new Minimap(world, hud.minimapCanvas, station ? stationMap(station) : undefined);
+
+  // ---------- waypoint and route (ISSUES P47) ----------
+  const router = new Router(graph);
+  /** Seconds till the route is worked out again (it follows the player as they go, and the vehicle they are in). */
+  let routeTimer = 0;
+  /**
+   * The way from (x, y) to the waypoint: driving along what the vehicle can use, else on foot. Between the
+   * town and the station's square it goes by the ferry (ISSUES B74): to the landing, across, on from the other.
+   */
+  const planRoute = (x: number, y: number) => {
+    const t = minimap.target;
+    if (!t) { minimap.route = []; return; }
+    const v = driver?.vehicle;
+    const drivable = v ? (e: GraphEdge) => traffic.canDrive(v.type, e) : undefined;
+    const fromSquare = atStation(x, y), toSquare = atStation(t.x, t.y);
+    let route: number[] | null;
+    if (ferry && station && fromSquare !== toSquare) {
+      // Landing 0 is 南广场's, 1 平门's; the ferry's first round runs from 南广场 to 平门.
+      const here = ferry.gates[fromSquare ? 0 : 1], there = ferry.gates[fromSquare ? 1 : 0];
+      const across = [...station.data.routes[0]];
+      if (!fromSquare) for (let i = 0, j = across.length - 2; i < j; i += 2, j -= 2) {
+        [across[i], across[j]] = [across[j], across[i]];
+        [across[i + 1], across[j + 1]] = [across[j + 1], across[i + 1]];
+      }
+      const a = router.route(x, y, here.x, here.y), b = router.route(there.x, there.y, t.x, t.y);
+      route = a && b ? [...a, here.x, here.y, ...across, there.x, there.y, ...b] : null;
+    } else route = router.route(x, y, t.x, t.y, drivable);
+    minimap.route = route ?? [];
+    bigMap.draw();
+  };
+  const bigMap = new BigMap(minimap, (at, name) => {
+    minimap.target = at;
+    routeTimer = 0;
+    planRoute(player.position.x, -player.position.z);
+    if (at) hud.flash(name ? `目的地：${name}` : '标好目的地了');
+  });
 
   // ---------- tour / teleport ----------
   const nameToIndex = new Map(world.names.map((n, i) => [n, i]));
@@ -1552,6 +1590,7 @@ async function main(): Promise<void> {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
+    minimap, bigMap, router, planRoute,
     get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
@@ -1596,6 +1635,17 @@ async function main(): Promise<void> {
     const raw = timer.getDelta();
     resolution.tick(raw);
     const dt = THREE.MathUtils.clamp(raw, 0, 0.05);
+
+    // The big map (M, ISSUES P47): while it is open the game stands still.
+    if (input.consume('KeyM') || (bigMap.isOpen && input.consume('Escape'))) {
+      if (bigMap.isOpen) bigMap.close();
+      else bigMap.open(player.position.x, -player.position.z, driver ? driver.vehicle.heading : player.heading);
+    }
+    if (bigMap.isOpen) {
+      input.endFrame();
+      prof?.lap('big map');
+      return;
+    }
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
     let sailing = ferry && ferry.riding >= 0 ? ferry.ride() : null;
@@ -1800,7 +1850,18 @@ async function main(): Promise<void> {
       hud.setLocation(place, shop?.name ?? (place === '苏州站南广场' && landmark === place ? '' : landmark), place === '苏州站南广场' ? '苏州站 · SUZHOU RAILWAY STATION' : undefined);
     }
     prof?.lap('place name');
-    minimap.draw(mapX, mapY, view.yaw, heading);
+    // The route follows the player; there, the waypoint goes.
+    if (minimap.target) {
+      if (Math.hypot(minimap.target.x - mapX, minimap.target.y - mapY) < (driver ? 25 : 12)) {
+        minimap.target = null;
+        minimap.route = [];
+        hud.flash('到达目的地');
+      } else if ((routeTimer -= dt) <= 0) {
+        routeTimer = 1;
+        planRoute(mapX, mapY);
+      }
+    }
+    minimap.draw(mapX, mapY, view.yaw, heading, driver ? driver.speed : ridden && riding ? ridden.speed : sailing ? sailing.speed : player.speed, dt);
     prof?.lap('minimap');
 
     prof?.lap('signals');

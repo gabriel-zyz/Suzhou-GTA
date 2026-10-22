@@ -3026,6 +3026,42 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           if (d < 2.5) { lanesNear++; if (lanesNear <= 4) bad.push(`小巷 ${fmt(x, y)} 镜头离人 ${d.toFixed(1)} m（偏 ${off}）`); }
         }
       }
+      // R51：镜头在下穿坡道上、街面以下河面以上，河面不画进下穿（开着、关掉河面各渲染一次，下半幅不该有差别）。
+      const water = g.scene.getObjectByName('water'), eye = new THREE.PerspectiveCamera(60, 1.6, 0.3, 2000);
+      const rt = new THREE.WebGLRenderTarget(240, 150, { depthBuffer: true, stencilBuffer: true });
+      // (Before the game's first frame nothing has its world matrix yet: the loop brings the scene up to date each frame.)
+      g.scene.updateMatrixWorld();
+      const shot = () => {
+        g.renderer.setRenderTarget(rt);
+        g.renderer.render(g.scene, eye);
+        const px = new Uint8Array(240 * 150 * 4);
+        g.renderer.readRenderTargetPixels(rt, 0, 0, 240, 75, px);
+        g.renderer.setRenderTarget(null);
+        return px.subarray(0, 240 * 75 * 4);
+      };
+      let looks = 0;
+      const diffs: number[] = [];
+      for (const c of terrain.cuts) for (let i = 0; i + 1 < c.h.length; i++) {
+        if (!(c.h[i] > -3.6 && c.h[i] < -2.4)) continue;
+        const ax = c.line.pts[i * 2], ay = c.line.pts[i * 2 + 1], deeper = c.h[i + 1] < c.h[i] ? 1 : -1, j = i + deeper;
+        if (j < 0 || j * 2 + 1 >= c.line.pts.length) continue;
+        const bx = c.line.pts[j * 2], by = c.line.pts[j * 2 + 1];
+        eye.position.set(ax, -1, -ay);
+        eye.lookAt(ax + (bx - ax) * 3, -4.5, -(ay + (by - ay) * 3));
+        eye.updateMatrixWorld();
+        water.visible = true;
+        const a = shot().slice();
+        water.visible = false;
+        const b = shot();
+        water.visible = true;
+        looks++;
+        let differ = 0;
+        for (let k = 0; k < a.length; k += 4) if (Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]) > 30) differ++;
+        diffs.push(Math.round((differ / (a.length / 4)) * 100));
+        if (differ > (a.length / 4) * 0.02) bad.push(`下穿坡道 ${fmt(ax, ay)} 河面画进下穿（${Math.round((differ / (a.length / 4)) * 100)}% 像素）`);
+      }
+      rt.dispose();
+      if (!looks) bad.push('下穿坡道上没找到看河面的位置');
       // 车头视角和往后看：直路上的车，V 换到车头，镜头在车前；按住 C，镜头到车前面看回来。
       const run = terrain.cuts[0], sx = run.line.pts[0], sy = run.line.pts[1];
       const hd = Math.atan2(run.line.pts[2] - sx, -(run.line.pts[3] - sy));
@@ -3056,7 +3092,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       g.loose.length = 0;
       for (const sv of fleet.standalone) sv.transient = true;
       fleet.prune(1e7, 1e7, 0);
-      return { value: bad.length, detail: [`跟着走了 ${frames} 帧（下穿 ${terrain.cuts.length} 条 × 2、门洞、石拱桥底）；小巷 ${laneRuns} 次，离人不到 2.5 m ${lanesNear} 次`, ...bad.slice(0, 12)] };
+      return { value: bad.length, detail: [`跟着走了 ${frames} 帧（下穿 ${terrain.cuts.length} 条 × 2、门洞、石拱桥底），下穿坡道看河面 ${looks} 处（河面开关差 ${diffs.join('/')}%）；小巷 ${laneRuns} 次，离人不到 2.5 m ${lanesNear} 次`, ...bad.slice(0, 12)] };
     } finally {
       view.lookBack = false;
       view.driveView = savedDrive;
@@ -3067,6 +3103,126 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       view.cut();
       Math.random = random;
     }
+  });
+
+  // P47：地图上医院、派出所、消防站、码头、公交站的图标都在；路线连着、贴着路走，开车不逆行单行道、
+  // 不走开不进去的路（步行街、小路），去南广场经摆渡船；开快了小地图拉远、慢下来收回；大地图点图标选中那处。
+  await check('map-route', () => {
+    const minimap = g.minimap, router = g.router, graph = g.graph, traffic = g.traffic, bigMap = g.bigMap;
+    const bad: string[] = [];
+    const count = (k: string) => minimap.icons.filter((i: { kind: string }) => i.kind === k).length;
+    const duty = g.world.duty ?? [];
+    const want: [string, number][] = [
+      ['hospital', duty.filter((d: { k: number }) => d.k === 0).length], ['police', duty.filter((d: { k: number }) => d.k === 1).length],
+      ['fire', duty.filter((d: { k: number }) => d.k === 2).length], ['ferry', 2], ['bus', (g.world.busStops ?? []).length / BUS_STOP_STRIDE],
+    ];
+    for (const [k, n] of want) if (count(k) !== n || !n) bad.push(`${k} 图标 ${count(k)} 个，应有 ${n}`);
+    /** Nearest graph edge to a point within r, with the tangent there (a→b), or null. */
+    const tmp = [0, 0, 0, 0];
+    const edgesAt = (x: number, y: number, r: number) => {
+      const out: { e: GraphEdge; d: number; tx: number; ty: number }[] = [];
+      graph.forEachNear(x, y, r, (e: GraphEdge, s: number, d: number) => {
+        graph.point({ edge: e, dir: 1 }, s, 0, tmp);
+        out.push({ e, d, tx: tmp[2], ty: tmp[3] });
+      });
+      return out;
+    };
+    const random = Math.random;
+    Math.random = seeded(47);
+    let walks = 0, drives = 0, found = 0;
+    try {
+      const roads = (graph.edges as GraphEdge[]).filter((e) => !e.elevated && g.boundary.contains(e.line.pts[0], e.line.pts[1]));
+      const pick = () => {
+        for (;;) {
+          const e = roads[Math.floor(Math.random() * roads.length)];
+          graph.point({ edge: e, dir: 1 }, Math.random() * e.line.length, 0, tmp);
+          if (g.boundary.contains(tmp[0], tmp[1])) return [tmp[0], tmp[1]];
+        }
+      };
+      const car = (e: GraphEdge) => traffic.canDrive(VehicleType.Car, e);
+      for (let k = 0; k < 60; k++) {
+        const driving = k % 2 === 1;
+        const [fx, fy] = pick(), [tx, ty] = pick();
+        const route: number[] | null = router.route(fx, fy, tx, ty, driving ? car : undefined);
+        if (driving) drives++; else walks++;
+        if (!route) {
+          // Driving, a pick on a lane cars can't use has no road near enough: only then is no route all right.
+          if (!driving) bad.push(`走路 ${fmt(fx, fy)} → ${fmt(tx, ty)} 找不到路`);
+          continue;
+        }
+        found++;
+        let length = 0, off = 0, wrong = 0, closed = 0;
+        for (let i = 0; i + 3 < route.length; i += 2) {
+          const ax = route[i], ay = route[i + 1], bx = route[i + 2], by = route[i + 3], L = Math.hypot(bx - ax, by - ay);
+          length += L;
+          if (L < 0.5) continue;
+          const mx = (ax + bx) / 2, my = (ay + by) / 2, ux = (bx - ax) / L, uy = (by - ay) / L;
+          const near = edgesAt(mx, my, 1.5);
+          if (!near.length) { off++; continue; }
+          if (!driving) continue;
+          // On a road it can drive, and along a one-way road the right way.
+          const along = near.filter((n) => Math.abs(n.tx * ux + n.ty * uy) > 0.9);
+          if (!along.some((n) => car(n.e))) closed++;
+          else if (!along.some((n) => car(n.e) && (!n.e.oneway || (n.tx * ux + n.ty * uy) * n.e.oneway > 0))) wrong++;
+        }
+        const crow = Math.hypot(tx - fx, ty - fy);
+        const what = `${driving ? '开车' : '走路'} ${fmt(fx, fy)} → ${fmt(tx, ty)}`;
+        if (off) bad.push(`${what}：${off} 段不在路上`);
+        if (wrong) bad.push(`${what}：${wrong} 段逆行单行道`);
+        if (closed) bad.push(`${what}：${closed} 段走了汽车开不进去的路`);
+        if (crow > 50 && length > crow * (driving ? 4 : 2.5)) bad.push(`${what}：绕了 ${(length / crow).toFixed(1)} 倍`);
+        // Driving, to a lane it can't take: as far as the nearest road it can.
+        // On foot, from one path apart (along the moat) to another: as far as the nearest street.
+        let reach = 2;
+        const nearest = (ok: (e: GraphEdge) => boolean) => { let d = Infinity; graph.forEachNear(tx, ty, 80, (e: GraphEdge, _s: number, dist: number) => { if (ok(e) && !e.elevated) d = Math.min(d, dist); }); return d + 2; };
+        if (driving) reach = nearest(car);
+        else {
+          // (Which piece the route ran in: that of the road at its start.)
+          let p0 = -1, pt = -1, d0 = Infinity, dt = Infinity;
+          graph.forEachNear(route[0], route[1], 3, (e: GraphEdge, _s: number, d: number) => { if (d < d0 && !e.elevated) { d0 = d; p0 = router.piece[e.id]; } });
+          graph.forEachNear(tx, ty, 3, (e: GraphEdge, _s: number, d: number) => { if (d < dt && !e.elevated) { dt = d; pt = router.piece[e.id]; } });
+          if (p0 !== pt) reach = nearest((e) => router.piece[e.id] === p0);
+        }
+        if (Math.hypot(route[route.length - 2] - tx, route[route.length - 1] - ty) > reach) bad.push(`${what}：没走到目的地`);
+      }
+      // To the station's square and back: by the ferry, between its landings.
+      const st = g.station, ferry = g.ferry;
+      if (st && ferry) {
+        const [sx, sy] = st.frame.at(30, 30);
+        const save = minimap.target;
+        for (const [ax, ay, bx, by, what] of [[-12, 77, sx, sy, '去南广场'], [sx, sy, -12, 77, '从南广场回来']] as [number, number, number, number, string][]) {
+          minimap.target = { x: bx, y: by };
+          g.planRoute(ax, ay);
+          const r: number[] = minimap.route;
+          const passes = (p: { x: number; y: number }) => r.some((_, i) => i % 2 === 0 && Math.hypot(r[i] - p.x, r[i + 1] - p.y) < 3);
+          if (!r.length || !passes(ferry.gates[0]) || !passes(ferry.gates[1])) bad.push(`${what}的路线不经过两个码头（${r.length / 2} 点）`);
+        }
+        minimap.target = save;
+        minimap.route = [];
+      }
+      // Speeding, the radar pulls out; slowing down, it comes back in.
+      const r0 = minimap.radius;
+      for (let i = 0; i < 300; i++) minimap.draw(0, 0, 0, 0, 22, 1 / 60);
+      const fast = minimap.radius;
+      for (let i = 0; i < 900; i++) minimap.draw(0, 0, 0, 0, 0, 1 / 60);
+      const slow = minimap.radius;
+      if (fast < 420 || slow > 240) bad.push(`小地图拉远 ${Math.round(fast)} m、收回 ${Math.round(slow)} m（要 ≥ 420、≤ 240）`);
+      minimap.radius = r0;
+      // The big map: a click on a hospital's icon makes it the waypoint, a click on the waypoint takes it off.
+      const hospital = minimap.icons.find((i: { kind: string }) => i.kind === 'hospital');
+      bigMap.open(hospital.x + 40, hospital.y + 20, 0);
+      const [hx, hy] = bigMap.toScreen(hospital.x, hospital.y);
+      bigMap.click(hx + 3, hy - 2);
+      const picked = minimap.target && Math.hypot(minimap.target.x - hospital.x, minimap.target.y - hospital.y) < 0.01;
+      bigMap.click(hx, hy - 10);
+      if (!picked || minimap.target) bad.push(`大地图点医院图标${picked ? '' : '没选中'}${minimap.target ? '，再点没取消' : ''}`);
+      bigMap.close();
+      minimap.target = null;
+      minimap.route = [];
+    } finally {
+      Math.random = random;
+    }
+    return { value: bad.length, detail: [`图标 ${minimap.icons.length} 个；随机路线走路 ${walks}、开车 ${drives}，找到 ${found}`, ...bad.slice(0, 12)] };
   });
 
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，

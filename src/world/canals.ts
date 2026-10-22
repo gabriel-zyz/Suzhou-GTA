@@ -644,6 +644,24 @@ export function buildCanals(world: WorldData, terrain?: Terrain): THREE.Group {
     cutMesh.name = 'cut-mask';
     cutMesh.renderOrder = -0.4;
     group.add(cutMesh);
+    // The same again at the water's level (ISSUES R51): seen from down in the cutting, below the street
+    // (the camera follows in there since P46), the mask at street level is overhead and covers nothing
+    // under it, so the water plane showed across the road. At its own level it covers the water's
+    // every point over the cutting, whatever the eye. Only the cut bit: the street's hole stays as it was.
+    const low = cutGeometry.clone().translate(0, WATER_LEVEL, 0);
+    const lowMesh = new THREE.Mesh(low, new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      stencilWrite: true,
+      stencilRef: CUT_STENCIL,
+      stencilWriteMask: CUT_STENCIL,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilZPass: THREE.ReplaceStencilOp,
+    }));
+    lowMesh.name = 'cut-mask-low';
+    lowMesh.renderOrder = -0.39;
+    group.add(lowMesh);
   }
 
   // One plane under the whole city: it only shows through the holes.

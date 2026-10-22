@@ -913,7 +913,7 @@ export class Traffic {
   }
 
   /** Whether vehicles of this type can use an edge without clipping buildings (cached). */
-  private canDrive(type: number, e: GraphEdge, hw = SPEC[type as VehicleType]?.hw ?? 0.95): boolean {
+  canDrive(type: number, e: GraphEdge, hw = SPEC[type as VehicleType]?.hw ?? 0.95): boolean {
     if (!this.allows(type, e)) return false;
     // By lane class and how wide (an e-bike and a three-wheeler share lanes, not clearances).
     const key = (e.id * 8 + type) * 4 + (hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3);
