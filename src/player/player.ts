@@ -844,6 +844,15 @@ export class Player {
     this.act = { kind: 'stagger', t: 0, T: 0.35 + 0.06 * closing, back: false };
   }
 
+  /**
+   * On a bike (ISSUES V37): stood up on the pedals the breath goes as at a sprint, sat down it comes
+   * back as at a walk. Whether there's breath to stand up.
+   */
+  pedal(dt: number, hard: boolean): boolean {
+    this.breathe(dt, hard ? -1 / SPRINT_BREATH : 1 / RECOVER);
+    return !this.winded;
+  }
+
   /** Breath in or out by `rate` a second (ISSUES P43); out of it, winded till some is back. */
   private breathe(dt: number, rate: number): void {
     this.stamina = THREE.MathUtils.clamp(this.stamina + rate * dt, 0, 1);

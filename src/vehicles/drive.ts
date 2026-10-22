@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Input } from '../player/input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
-import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
+import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, spotsOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle, wheelSpots } from './models';
 import { swayStep } from './suspension';
 import { CARS, carLayout, carTops, handlingOf, isElectric } from './cars';
@@ -78,6 +78,28 @@ const SCOOT = 0.95, SCOOT_PLANT = 0.15, SCOOT_LIFT = 0.6, SCOOT_SPEED = 0.55, SC
 const FOOT_DOWN_SPEED = 0.45;
 /** The cranks at a stop: the right pedal up and forward, ready to push off on (see pedalPose). */
 const READY_CRANK = BIKE.ready;
+/**
+ * Pedalling (ISSUES V37): the push comes as each pedal goes down, strongest with a crank level and
+ * forward, little at the top and bottom: the pull swings PULSE either side of its mean twice a turn.
+ * Up out of the saddle (Shift, while there's breath) it pulls STAND_PULL times as hard and tops out
+ * STAND_TOP times higher, and the bike rocks under the rider, STAND_ROCK rad each way a stroke
+ * (SEAT_ROCK sat down).
+ */
+const PULSE = 0.5, STAND_PULL = 1.7, STAND_TOP = 1.18, STAND_ROCK = 0.07, SEAT_ROCK = 0.012;
+/** A bunny hop (Space on a bike): up at HOP m/s, about a third of a metre; once down, again after HOP_GAP s. */
+const HOP = 2.6, HOP_GAP = 0.45;
+/**
+ * Two wheels lean into a turn as far as balances it (tan lean = sideways pull / g), up to MAX_LEAN,
+ * catching up at LEAN_RATE /s.
+ */
+const MAX_LEAN = 0.7, LEAN_RATE = 6;
+/**
+ * Braking hard on a scooter (ISSUES V37): the front brake pitches it forward about the front tyre;
+ * past g × (front axle to the weight) / (its height) the back wheel comes up. The rider eases off
+ * at ENDO_MAX rad. Weight forward of the back wheel by `ahead` of the wheelbase, `high` m up; k: the
+ * radius it turns with about its weight.
+ */
+const ENDO_MAX = 0.32, ENDO_K = 0.35;
 /**
  * Rocking an overturned car back (ISSUES P45): A / D held throws the weight in it that way, a push
  * every ROCK_GAP s, each turning it ROCK rad/s more about the edge it lies on. From its side one or
@@ -287,6 +309,16 @@ export class Driver implements Driven {
   private stuckAt = { x: 0, y: 0 };
   private triedOn = 0;
   private triedBack = 0;
+  /** How the two-wheeler is ridden (cycles.ts Ride), null for anything else. */
+  private readonly ride: 'sit' | 'pedal' | 'kick' | 'board' | null = null;
+  /** Breath enough to stand on the pedals (main.ts, from the player's). */
+  fresh = true;
+  /** Up out of the saddle (0..1): pedalling standing, or crouched for a hop. */
+  rise = 0;
+  /** Back wheel up off a hard stop (rad, and rad/s); and the wait till the next hop. */
+  endo = 0;
+  private endoV = 0;
+  private hopWait = 0;
   /** Being worked free (ISSUES P45): from where to where, how far through. */
   private freeing: { x0: number; y0: number; h0: number; x1: number; y1: number; h1: number; t: number } | null = null;
   /** Set the frame it starts to be worked free (main.ts says so). */
@@ -338,10 +370,12 @@ export class Driver implements Driven {
     } else if (isCycle(vehicle.type) && vehicle.variant) {
       // A kick scooter, a balance scooter, a town bicycle (cycles.ts): its own pull, top speed and weight; a balance scooter turns on the spot.
       const k = cycleKind(vehicle.type, vehicle.variant);
+      this.ride = k.ride;
       this.handling = { ...h, maxSpeed: k.top, accel: k.accel, mass: k.mass, hw: k.hw, hl: k.hl, circles: [-k.hl * 0.5, k.hl * 0.5], radius: Math.max(0.22, k.hw), maxReverse: k.ride === 'board' ? 1.2 : h.maxReverse, corner: k.ride === 'board' ? 5 : h.corner };
       if (k.ride === 'board') Object.assign(this.handling, { maxSteer: 1.1, wheelbase: 0.35, steerFalloff: 3, cameraDistance: 4.2 });
       if (k.ride === 'kick') Object.assign(this.handling, { wheelbase: 0.88, cameraDistance: 4.4 });
     } else this.handling = h;
+    if (!this.ride && isCycle(vehicle.type)) this.ride = vehicle.type === VehicleType.Bike ? 'pedal' : 'sit';
     this.inertia = inertiaOf(this.handling.mass, this.handling.hw, this.handling.hl);
     this.y = vehicle.z;
     vehicle.health ??= 1;
@@ -500,6 +534,15 @@ export class Driver implements Driven {
     // and come up over a moment rather than at once. Off the ground the wheels push on nothing.
     if (this.halt) c.throttle = c.reverse = false;
     const cycle = isCycle(v.type);
+    // On a bike: Space hops (it has no handbrake to pull); Shift stands up on the pedals while there's breath.
+    const pedals = this.ride === 'pedal';
+    if (pedals) {
+      c.handbrake = false;
+      this.hopWait -= dt;
+      if (input?.consume('Space') && grounded && this.hopWait <= 0) this.hop();
+      const standing = !!input?.isDown('ShiftLeft', 'ShiftRight') && c.throttle && this.fresh && grounded;
+      this.rise += ((standing || this.air ? 1 : 0) - this.rise) * Math.min(1, dt * 5);
+    }
     // A bike or scooter backs up only as the rider shuffles it (ISSUES P30).
     const scooting = cycle && c.reverse && this.speed < 0.3 && grounded && !this.halt;
     this.gas += ((c.throttle ? 1 : 0) - this.gas) * Math.min(1, dt * PEDAL);
@@ -507,8 +550,10 @@ export class Driver implements Driven {
     if (grounded) {
       if (this.gas > 0.01) {
         // Petrol: the pull falls away steadily with speed; electric: nearly all of it until well up (V21).
-        const top = h.maxSpeed * (0.6 + 0.4 * engine) * worn, f = Math.max(this.speed, 0) / top;
-        const pull = this.electric ? 1 - f ** 2.4 : 1 - f;
+        // Legs: a push a stroke, harder stood up (V37).
+        const stood = pedals ? this.rise * (this.air ? 0 : 1) : 0;
+        const top = h.maxSpeed * (0.6 + 0.4 * engine) * worn * (1 + (STAND_TOP - 1) * stood), f = Math.max(this.speed, 0) / top;
+        const pull = (this.electric ? 1 - f ** 2.4 : 1 - f) * (pedals ? (1 + PULSE * Math.cos(2 * this.crank)) * (1 + (STAND_PULL - 1) * stood) : 1);
         this.speed += (this.speed < 0 ? h.brake : h.accel * engine * pull) * this.gas * dt;
       }
       if (this.back > 0.01) {
@@ -709,9 +754,13 @@ export class Driver implements Driven {
     }
     this.shake += ((rough > 0 ? Math.min(1, Math.abs(this.speed) / 8) : 0) - this.shake) * Math.min(1, dt * 10);
 
-    // Scooters lean into turns.
-    const targetLean = isCycle(v.type) ? THREE.MathUtils.clamp(-yawRate * Math.abs(this.speed) * 0.05, -0.45, 0.45) : 0;
-    this.lean += (targetLean - this.lean) * Math.min(1, dt * 6);
+    // Two wheels lean into turns as far as balances the turn (V37); a balance scooter stands up.
+    // Pedalling, the bike rocks under the strokes, much more stood up.
+    const lat = yawRate * Math.abs(this.speed);
+    let targetLean = cycle && this.ride !== 'board' ? THREE.MathUtils.clamp(-Math.atan(lat / GRAVITY), -MAX_LEAN, MAX_LEAN) : 0;
+    if (pedals && c.throttle && this.speed > 0.3 && grounded) targetLean += Math.sin(this.crank) * (SEAT_ROCK + (STAND_ROCK - SEAT_ROCK) * this.rise);
+    this.lean += (targetLean - this.lean) * Math.min(1, dt * LEAN_RATE);
+    if (cycle) this.stoppie(dt, grounded);
     const jolt = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
     // The lamps: running lights (headlamps after dark), the brake lamps braking or held at a stop,
     // the reversing lamps going backwards; out with nobody at the wheel, but for the brakes held on.
@@ -731,6 +780,7 @@ export class Driver implements Driven {
     if (isCycle(v.type) && (v.stand ?? 0) < 1) v.stand = Math.min(1, (v.stand ?? 0) + dt * 4);
     v.roll = 0;
     this.fleet.sync(v, this.lean + jolt * 0.07 + this.footing.roll, Math.abs(jolt) * 0.08, this.air ? [this.y, this.pitch] : undefined);
+    if (this.endo > 0) this.tipForward(this.endo);
     // The cranks follow the back wheel while pedalling (freewheeling, they stop); a pedicab's too.
     if (v.type === VehicleType.Bike || (v.type === VehicleType.Car && CARS[v.model]?.trike === 'pedicab')) {
       if (c.throttle && this.speed > 0) this.crank += (this.speed * dt / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
@@ -762,6 +812,52 @@ export class Driver implements Driven {
     if (this.tip) this.rollOver(this.tip);
     this.tip = 0;
   }
+
+  /** A bunny hop (V37): up off both wheels, the front a moment first, crouched over the bike. */
+  private hop(): void {
+    this.air = true;
+    this.y = this.vehicle.z;
+    this.climb = HOP;
+    this.pitch = this.slope + 0.12;
+    this.hopWait = HOP_GAP;
+  }
+
+  /**
+   * The back wheel coming up under hard braking (V37): it turns about the front tyre's contact, the
+   * braking tipping it over and its weight pulling it back. The rider won't let it past ENDO_MAX.
+   */
+  private stoppie(dt: number, grounded: boolean): void {
+    const h = this.handling;
+    const decel = grounded && this.speed > 0.5 && this.back > 0.01 ? h.brake * this.back : 0;
+    const high = this.ride === 'kick' ? 1 : this.ride === 'pedal' ? 0.95 : 0.8, ahead = this.ride === 'board' ? 0 : 0.5 * h.wheelbase;
+    // (Only a real stop from speed lifts it: easing to a halt at a crawl doesn't.)
+    if (!ahead || (this.endo <= 0 && (decel * high <= GRAVITY * ahead || this.speed < 3))) {
+      this.endo = this.endoV = 0;
+      return;
+    }
+    const r = Math.hypot(ahead, high), phi = Math.atan2(high, ahead) + this.endo;
+    this.endoV += ((decel * Math.sin(phi) - GRAVITY * Math.cos(phi)) * r) / (r * r + ENDO_K * ENDO_K) * dt;
+    this.endo += this.endoV * dt;
+    if (this.endo >= ENDO_MAX) { this.endo = ENDO_MAX; this.endoV = Math.min(this.endoV, 0); }
+    if (this.endo <= 0) {
+      // Down on the back wheel again: a jolt on the springs.
+      if (this.vehicle.sway) this.vehicle.sway.liftV -= Math.min(2, -this.endoV) * 0.3;
+      this.endo = this.endoV = 0;
+    }
+  }
+
+  /** The body pitched forward by `a` rad about where its front tyre meets the road (the rider, sat on it, with it). */
+  private tipForward(a: number): void {
+    const o = this.vehicle.object;
+    if (!o) return;
+    let front = 0;
+    for (const w of spotsOf(this.vehicle)) front = Math.max(front, w.z);
+    const p = this.tipAt.set(0, 0, front).applyQuaternion(o.quaternion);
+    o.position.add(p);
+    o.rotateX(a);
+    o.position.sub(p.set(0, 0, front).applyQuaternion(o.quaternion));
+  }
+  private readonly tipAt = new THREE.Vector3();
 
   /** At a stop the rider puts the left foot down and the bike leans onto it; shuffling back they look back over their shoulder. */
   private footwork(dt: number, c: Controls, scooting: boolean): void {

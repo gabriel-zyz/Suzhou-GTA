@@ -2782,6 +2782,293 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     }
   });
 
+  // V37：两轮车手感：单车蹬一下给一下劲（一圈两下）、按住 Shift 站起来蹬更快、喘不上气就站不起来；电动车急刹
+  // 车尾翘起又落回、慢刹不翘、单车刹车不翘；转弯照离心力压弯；单车按空格跳起约 0.3 m、落回来接着骑。不对的次数。
+  await check('two-wheels', () => {
+    const player = g.player, fleet = g.fleet;
+    const bad: string[] = [];
+    const random = Math.random;
+    Math.random = seeded(37);
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>(), hits = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: (c: string) => hits.delete(c), endFrame: () => hits.clear() };
+    const DT = 1 / 60;
+    const out = () => {
+      if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+      for (const d of [...g.loose]) d.release();
+      g.loose.length = 0;
+      for (const v of fleet.standalone) v.transient = true;
+      fleet.prune(1e7, 1e7, 0);
+      player.recover();
+    };
+    const q = [0, 0, 0, 0];
+    try {
+      // A long straight open stretch of a big road (a hundred metres clear ahead).
+      let spot: { x: number; y: number; h: number; z: number } | null = null;
+      for (const e of graph.edges as GraphEdge[]) {
+        if (e.k > RoadClass.Medium || e.elevated || e.line.length < 160) continue;
+        sampleAt(e.line, 20, q);
+        const x = q[0], y = q[1], z = terrain.heightAt(x, y), ux = q[2], uy = q[3];
+        let ok = true;
+        for (let d = 0; d <= 120 && ok; d += 4) {
+          sampleAt(e.line, 20 + d, q);
+          if (Math.abs(q[2] * ux + q[3] * uy) < 0.995 || Math.abs(terrain.heightAt(q[0], q[1]) - z) > 0.3 || fleet.nearest(q[0], q[1], 3, z)) ok = false;
+        }
+        if (ok) { spot = { x, y, h: Math.atan2(ux, -uy), z }; break; }
+      }
+      if (!spot) return { value: 1, detail: ['找不到 120 m 直路'] };
+      const S = spot;
+      /** On a fresh one of `type` (`variant`) at the start, going `speed` m/s. */
+      const ride = (type: number, variant: number, speed: number) => {
+        out();
+        player.teleport(S.x, S.y);
+        const v = fleet.spawn(type, S.x, S.y, S.h, 0, S.z, undefined, 0, false, undefined, undefined, variant);
+        v.transient = true;
+        g.enter(v);
+        const d = g.driver;
+        d.speed = speed;
+        player.stamina = 1;
+        d.fresh = true;
+        return { v, d };
+      };
+      /** n frames with the keys as held; main.ts's breath on a bike too. */
+      const run = (d: Record<string, any>, n: number, each?: (k: number) => void) => {
+        for (let k = 0; k < n; k++) {
+          d.update(DT, input);
+          if (d.vehicle.type === VehicleType.Bike) d.fresh = player.pedal(DT, d.rise > 0.5 && !d.air && d.speed > 2);
+          hits.clear();
+          each?.(k);
+        }
+      };
+
+      // Pedalling: the push comes and goes, twice a turn of the cranks.
+      {
+        const { d } = ride(VehicleType.Bike, 0, 0);
+        keys.clear(); keys.add('KeyW');
+        const acc: number[] = [];
+        let last = 0;
+        const c0 = d.crank;
+        run(d, 150, () => { acc.push((d.speed - last) / DT); last = d.speed; });
+        const turns = (d.crank - c0) / (Math.PI * 2);
+        let peaks = 0;
+        for (let i = 2; i < acc.length - 1; i++) if (acc[i] > acc[i - 1] && acc[i] >= acc[i + 1] && acc[i] > 0.05) peaks++;
+        const lo = Math.min(...acc.slice(10)), hi = Math.max(...acc.slice(10));
+        if (hi < lo * 2) bad.push(`蹬车的劲不分轻重（${lo.toFixed(2)}–${hi.toFixed(2)} m/s²）`);
+        if (Math.abs(peaks - 2 * turns) > 1.5) bad.push(`蹬一圈不是两下劲（${turns.toFixed(1)} 圈 ${peaks} 下）`);
+        // Sat down flat out, then stood up: quicker; and out of breath, back down in the saddle.
+        run(d, 600);
+        const seated = d.speed;
+        keys.add('ShiftLeft');
+        let stoodFor = 0, fastest = 0, spent = -1, stillUp = 0;
+        run(d, 60 * 18, (k) => {
+          if (d.rise > 0.5 && spent < 0) stoodFor += DT;
+          fastest = Math.max(fastest, d.speed);
+          if (!d.fresh && spent < 0) spent = k;
+          // Out of breath: down in the saddle within half a second.
+          if (spent >= 0 && k - spent > 30 && !d.fresh && d.rise > 0.3) stillUp++;
+        });
+        if (fastest < seated * 1.1) bad.push(`站起来蹬没更快（坐 ${seated.toFixed(1)}、站 ${fastest.toFixed(1)} m/s）`);
+        if (stoodFor > 16 || stoodFor < 8) bad.push(`站着蹬的时间不对（${stoodFor.toFixed(1)} s，该是约 13 s 喘不上气）`);
+        if (spent < 0) bad.push('站着蹬 18 秒还没喘不上气');
+        if (stillUp) bad.push(`喘不上气还站着蹬 ${stillUp} 帧`);
+        keys.clear();
+      }
+
+      // Leaning into a steady turn as far as balances it.
+      {
+        const { v, d } = ride(VehicleType.EBike, 0, 8);
+        keys.clear(); keys.add('KeyW'); keys.add('KeyA');
+        let h0 = v.heading;
+        let worst = 0, most = 0;
+        run(d, 90, (k) => {
+          const w = (v.heading - h0) / DT;
+          h0 = v.heading;
+          if (k > 60) {
+            const want = Math.min(0.7, Math.atan((Math.abs(w) * Math.abs(d.speed)) / 9.81));
+            worst = Math.max(worst, Math.abs(Math.abs(d.lean) - want));
+            most = Math.max(most, Math.abs(d.lean));
+          }
+        });
+        if (worst > 0.06) bad.push(`压弯和离心力对不上（差 ${worst.toFixed(2)} rad）`);
+        if (most < 0.2) bad.push(`电动车转弯压得不够（${most.toFixed(2)} rad）`);
+        keys.clear();
+      }
+
+      // A hard stop on a scooter lifts the back wheel, and it comes down; gently, or on a bike, it doesn't.
+      const stop = (type: number, speed: number) => {
+        const { d } = ride(type, 0, speed);
+        keys.clear(); keys.add('KeyS');
+        let top = 0;
+        run(d, 150, () => { top = Math.max(top, d.endo); });
+        keys.clear();
+        run(d, 60);
+        return { top, after: d.endo };
+      };
+      const hard = stop(VehicleType.EBike, 11);
+      if (hard.top < 0.12) bad.push(`电动车急刹车尾没翘（${hard.top.toFixed(2)} rad）`);
+      if (hard.top > 0.33) bad.push(`电动车急刹翘过头（${hard.top.toFixed(2)} rad）`);
+      if (hard.after > 0) bad.push('电动车刹停后车尾没落回来');
+      const slow = stop(VehicleType.EBike, 2.5);
+      if (slow.top > 0) bad.push(`电动车慢刹也翘尾（${slow.top.toFixed(2)} rad）`);
+      const bike = stop(VehicleType.Bike, 6);
+      if (bike.top > 0) bad.push(`单车刹车翘尾（${bike.top.toFixed(2)} rad）`);
+
+      // A hop: about a third of a metre up, down again, riding on.
+      for (const speed of [0, 4]) {
+        const { v, d } = ride(VehicleType.Bike, 0, speed);
+        keys.clear(); if (speed) keys.add('KeyW');
+        run(d, 10);
+        hits.add('Space');
+        let high = 0, airborne = 0;
+        run(d, 90, () => {
+          if (d.air) airborne += DT;
+          high = Math.max(high, (v.object?.position.y ?? 0) - terrain.heightAt(v.x, v.y, v.z));
+        });
+        if (high < 0.22 || high > 0.5) bad.push(`单车跳得${high < 0.22 ? '太低' : '太高'}（${high.toFixed(2)} m，${speed} m/s）`);
+        if (d.air || airborne > 0.8 || airborne < 0.25) bad.push(`单车跳了没落回来或太快（离地 ${airborne.toFixed(2)} s）`);
+        if (speed && d.speed < 3) bad.push(`跳完骑不动（${d.speed.toFixed(1)} m/s）`);
+        keys.clear();
+      }
+      return { value: bad.length, detail: [`直路 ${fmt(S.x, S.y)}；电动车急刹最多翘 ${hard.top.toFixed(2)} rad`, ...bad.slice(0, 12)] };
+    } finally {
+      keys.clear();
+      out();
+      player.stamina = 1;
+      player.teleport(home.x, home.y, home.heading, home.z);
+      Math.random = random;
+    }
+  });
+
+  // P46：镜头跟进乐桥下穿、城门洞、桥底，不跑到桥面上、不钻进拱里；小巷里镜头偏开也不贴到人身上；
+  // V 车头视角在车前，按住 C 往后看从前面看回来。
+  await check('camera', () => {
+    const view = g.view, player = g.player, terrain = g.terrain, fleet = g.fleet, cam: THREE.PerspectiveCamera = view.camera;
+    const overhead = view.overhead;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const DT = 1 / 60;
+    let frames = 0, lanesNear = 0, laneRuns = 0;
+    /** Wrong this frame: the camera in (or just under, where the near plane cuts in) something spanning overhead, or on top of a deck the player is under. */
+    const wrong = (): string => {
+      const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
+      if (overhead.solid(cx, -cz, cy + 0.3)) return '钻进桥或门洞里';
+      let over = '';
+      terrain.spansAt(cx, -cz, (under: number) => { if (under > player.position.y + 1 && cy > under) over = '跑到桥面上面'; });
+      return over;
+    };
+    /** Walks (or swims, at height z) along a path of points, the camera following; counts the frames it is wrong. */
+    const walk = (what: string, path: number[][], speed: number, z?: number, pitch = 0.28) => {
+      let fails = 0, first = '';
+      const h0 = Math.atan2(path[1][0] - path[0][0], -(path[1][1] - path[0][1]));
+      player.teleport(path[0][0], path[0][1], h0, z ?? path[0][2] ?? 0);
+      view.yaw = h0 + Math.PI;
+      view.pitch = pitch;
+      view.cut();
+      for (let i = 0; i + 1 < path.length; i++) {
+        const [ax, ay] = path[i], [bx, by] = path[i + 1], L = Math.hypot(bx - ax, by - ay), h = Math.atan2(bx - ax, -(by - ay));
+        for (let s = 0; s < L; s += speed * DT) {
+          const x = ax + ((bx - ax) * s) / L, y = ay + ((by - ay) * s) / L;
+          player.teleport(x, y, h, z ?? player.position.y);
+          if (z !== undefined) player.position.y = z;
+          view.onFoot(h, speed);
+          view.update(DT, player.position);
+          frames++;
+          const w = wrong();
+          if (w) { fails++; first ||= `${w} ${fmt(x, y)}`; }
+        }
+      }
+      if (fails) bad.push(`${what}：${fails} 帧，${first}`);
+    };
+    const random = Math.random;
+    Math.random = seeded(46);
+    const savedDrive = view.driveView, savedFoot = view.footView;
+    try {
+      view.footView = 1;
+      // 乐桥下穿：四条下穿道从头走到尾，平视和往下看各一遍。
+      for (const c of terrain.cuts) {
+        const pts: number[][] = [];
+        for (let i = 0; i < c.line.pts.length; i += 2) pts.push([c.line.pts[i], c.line.pts[i + 1], c.h[i / 2]]);
+        for (const pitch of [0.28, 0.9]) walk(`乐桥下穿 ${fmt(pts[0][0], pts[0][1])}`, pts, 6, undefined, pitch);
+      }
+      // 城门洞、寺庙门厅：每个门洞从外面穿过去，往下看。
+      for (const t of towersOf(g.world)) for (const [u, , spring] of t.base.doors) {
+        if (spring < 1.5) continue;
+        const a = at(t.f, u, -t.base.W - 8), b = at(t.f, u, t.base.W + 8);
+        walk(`${t.name}门洞`, [a, b], 3, terrain.heightAt(a[0], a[1], 0), 0.8);
+      }
+      // 桥底游过去：城里的石拱桥，从拱的正中游过去。
+      const arched = terrain.decks.filter((d: { arched: boolean; arches: unknown[]; line: { pts: number[] } }) => d.arched && d.arches.length && g.boundary.contains(d.line.pts[0], d.line.pts[1]));
+      for (const d of arched.slice(0, 10)) {
+        const a = d.arches[Math.floor(d.arches.length / 2)], tmp = [0, 0, 0, 0];
+        sampleAt(d.line, a.m, tmp);
+        const nx = -tmp[3], ny = tmp[2], r = d.hw + 8;
+        if (!terrain.inWater(tmp[0] + nx * r, tmp[1] + ny * r) || !terrain.inWater(tmp[0] - nx * r, tmp[1] - ny * r)) continue;
+        walk(`桥底游 ${fmt(tmp[0], tmp[1])}`, [[tmp[0] + nx * r, tmp[1] + ny * r], [tmp[0] - nx * r, tmp[1] - ny * r]], 1.2, -2.69);
+      }
+      // 小巷：随机 150 处 4 m 以下的巷子，人顺着巷子走，镜头偏开 0.8、1.2 rad 起步，1.5 s 后离人不到 2.5 m 的算一次。
+      const lanes = g.world.roads.filter((r: { w?: number; n: number }) => (r.w ?? 9) <= 4 && r.n >= 0);
+      for (let k = 0, n = 0; n < 150 && k < 4000; k++) {
+        const r = lanes[Math.floor(Math.random() * lanes.length)], p = r.p;
+        const i = Math.floor(Math.random() * (p.length / 2 - 1)) * 2, L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+        if (L < 6) continue;
+        const f = Math.random(), x = p[i] + (p[i + 2] - p[i]) * f, y = p[i + 1] + (p[i + 3] - p[i + 1]) * f;
+        if (!g.boundary.contains(x, y)) continue;
+        n++;
+        const h = Math.atan2((p[i + 2] - p[i]) / L, -(p[i + 3] - p[i + 1]) / L) + (Math.random() < 0.5 ? Math.PI : 0);
+        for (const off of [0.8, -0.8, 1.2, -1.2]) {
+          player.teleport(x, y, h);
+          view.yaw = h + Math.PI + off;
+          view.pitch = 0.28;
+          view.cut();
+          for (let fr = 0; fr < 90; fr++) { view.onFoot(h, 3); view.update(DT, player.position); }
+          laneRuns++;
+          const d = Math.hypot(cam.position.x - player.position.x, cam.position.z - player.position.z, cam.position.y - player.position.y - view.targetHeight);
+          if (d < 2.5) { lanesNear++; if (lanesNear <= 4) bad.push(`小巷 ${fmt(x, y)} 镜头离人 ${d.toFixed(1)} m（偏 ${off}）`); }
+        }
+      }
+      // 车头视角和往后看：直路上的车，V 换到车头，镜头在车前；按住 C，镜头到车前面看回来。
+      const run = terrain.cuts[0], sx = run.line.pts[0], sy = run.line.pts[1];
+      const hd = Math.atan2(run.line.pts[2] - sx, -(run.line.pts[3] - sy));
+      player.teleport(sx, sy, hd, run.h[0]);
+      const v = fleet.spawn(VehicleType.Car, sx, sy, hd, 3, run.h[0], undefined, 0);
+      v.transient = true;
+      g.enter(v);
+      view.follow(DT, v.heading, 0);
+      view.update(DT, player.position);
+      let views = 0;
+      while (view.cycleView() !== '车头' && views++ < 6);
+      const ahead = () => {
+        view.follow(DT, v.heading, 0);
+        for (let fr = 0; fr < 30; fr++) view.update(DT, player.position);
+        const dx = cam.position.x - v.x, dy = -cam.position.z - v.y, look = new THREE.Vector3();
+        cam.getWorldDirection(look);
+        return { along: dx * Math.sin(v.heading) - dy * Math.cos(v.heading), facing: look.x * Math.sin(v.heading) + look.z * Math.cos(v.heading) };
+      };
+      const hood = ahead();
+      if (!view.inHood || hood.along < 0.3 || hood.facing < 0.8) bad.push(`车头视角不在车前或没朝前（${hood.along.toFixed(2)} m，朝向 ${hood.facing.toFixed(2)}）`);
+      view.lookBack = true;
+      const back = ahead();
+      if (back.along < 1 || back.facing > -0.5) bad.push(`往后看没从车前看回来（${back.along.toFixed(2)} m，朝向 ${back.facing.toFixed(2)}）`);
+      view.lookBack = false;
+      g.driver.speed = 0;
+      g.exit(undefined, true);
+      for (const d of [...g.loose]) d.release();
+      g.loose.length = 0;
+      for (const sv of fleet.standalone) sv.transient = true;
+      fleet.prune(1e7, 1e7, 0);
+      return { value: bad.length, detail: [`跟着走了 ${frames} 帧（下穿 ${terrain.cuts.length} 条 × 2、门洞、石拱桥底）；小巷 ${laneRuns} 次，离人不到 2.5 m ${lanesNear} 次`, ...bad.slice(0, 12)] };
+    } finally {
+      view.lookBack = false;
+      view.driveView = savedDrive;
+      view.footView = savedFoot;
+      player.teleport(home.x, home.y, home.heading, home.z);
+      view.yaw = home.heading + Math.PI;
+      view.pitch = 0.28;
+      view.cut();
+      Math.random = random;
+    }
+  });
+
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，
   // 坐到南广场码头下船，人在南广场的浮码头上。用自己的随机数跑 420 秒，跑完照原样放回。不对的次数。
   await check('ferry-round', () => {

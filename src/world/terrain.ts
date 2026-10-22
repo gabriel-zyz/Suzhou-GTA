@@ -294,6 +294,10 @@ export interface Deck {
   median?: number;
 }
 
+/** Depth of a flat deck's slab under its tarmac over the water, and of a moat bridge's girder (canals.ts draws them). */
+export const DECK_SLAB = 0.45;
+export const MOAT_SLAB = 0.95;
+
 /** A moat bridge's pavements stand this far above its tarmac (as KERB_HEIGHT in pavements.ts). */
 export const MOAT_KERB = 0.15;
 
@@ -767,6 +771,27 @@ export class Terrain {
       if (best === null || h > best) best = h;
     }
     return best;
+  }
+
+  /**
+   * What spans over a point, as canals.ts and viaducts.ts draw it: fn(under, top) for each bridge deck
+   * and viaduct covering it, from its underside (an arch's intrados, a slab's or girder's soffit; down
+   * at the street where it is solid, an abutment or a ramp's embankment) to its top.
+   */
+  spansAt(x: number, y: number, fn: (under: number, top: number) => void): void {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw + 0.3)) {
+      const d = this.decks[deck];
+      if (along < 0 || along > d.line.length || dist > d.hw + 0.26) continue;
+      const top = deckHeight(d, along) + DECK_SKIN;
+      let under: number;
+      if (along <= d.s0 || along >= d.s1) under = -0.3;
+      else if (d.arched) {
+        const arch = d.arches.find((a) => Math.abs(along - a.m) < a.half);
+        under = arch ? archUnderside(arch, along) ?? ARCH_SPRING : ARCH_SPRING;
+      } else under = top - (d.parapet !== undefined ? MOAT_SLAB : DECK_SLAB);
+      fn(under, top);
+    }
+    if (this.viaducts.length) this.viaductsAt(x, y, 0.05, (_vi, h) => fn(h < CLEARANCE ? -0.3 : h - GIRDER, h + VIADUCT_SKIN));
   }
 
   /**

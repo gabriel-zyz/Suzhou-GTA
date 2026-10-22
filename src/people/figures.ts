@@ -256,7 +256,10 @@ function lookBack(mp: MocapPose, look: number): void {
  * shuffling it back (ISSUES P30). Matches the cranks the bike draws (Driver.crank, Traffic's crank
  * instances).
  */
-export function pedalPose(out: Pose, crank: number, scale = 1, footing?: Footing): Pose {
+/** How far the hips go up and forward stood on the pedals (m). */
+const RISE = { up: 0.13, forward: 0.12 };
+
+export function pedalPose(out: Pose, crank: number, scale = 1, footing?: Footing, rise = 0): Pose {
   Object.assign(out, RIDING);
   const mp = (out.mocap ??= newMocapPose());
   const reach = (out.reach ??= newReach()) as FullReach;
@@ -264,10 +267,12 @@ export function pedalPose(out: Pose, crank: number, scale = 1, footing?: Footing
   out.bend = undefined;
   out.phoneAtEar = false;
   out.head = -0.12;
-  const s = scale, hip = RIDE.hip / s;
-  mp.hip.set(0, hip - BODY.hipY, 0);
-  turn(mp.q[BONE.hips], 0, 0.22);
-  turn(mp.q[BONE.chest], 0, 0.3);
+  // Up out of the saddle (`rise` 1: standing on the pedals, or crouched over it in a hop, ISSUES
+  // V37): the hips up and forward over the cranks, the body down towards the bars.
+  const s = scale, hip = (RIDE.hip + RISE.up * rise) / s;
+  mp.hip.set(0, hip - BODY.hipY, (RISE.forward * rise) / s);
+  turn(mp.q[BONE.hips], 0, 0.22 + 0.25 * rise);
+  turn(mp.q[BONE.chest], 0, 0.3 + 0.1 * rise);
   mp.q[BONE.head].copy(mp.q[BONE.chest]);
   const reachLeg = (THIGH + SHIN) * 0.995;
   for (const left of [true, false]) {
@@ -281,7 +286,7 @@ export function pedalPose(out: Pose, crank: number, scale = 1, footing?: Footing
       foot = i * 0.1;
       ay = py + FOOT_Y * Math.cos(foot) + FOOT_Z * Math.sin(foot);
       az = pz + FOOT_Y * Math.sin(foot) - FOOT_Z * Math.cos(foot);
-      if (Math.hypot(ax - side * 0.09, ay - hip, az) <= reachLeg) break;
+      if (Math.hypot(ax - side * 0.09, ay - hip, az - (RISE.forward * rise) / s) <= reachLeg) break;
     }
     const limb = left ? reach.footL : reach.footR;
     limb.at.set(ax, ay, az);

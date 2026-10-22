@@ -294,5 +294,13 @@
   "unstuck": {
     "max": 0,
     "since": "2026-10-20"
+  },
+  "two-wheels": {
+    "max": 0,
+    "since": "2026-10-20"
+  },
+  "camera": {
+    "max": 0,
+    "since": "2026-10-22"
   }
 }

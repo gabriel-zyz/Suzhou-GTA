@@ -434,6 +434,35 @@ export function addTempleHalls(world: WorldData, chunkAt: (x: number, y: number)
   }
 }
 
+/**
+ * A block people pass through under a roof: a city gate's base with its gateways (and its tower on top), a
+ * temple's gate hall with its passage. Solid from `bottom` to `top` over the frame's rectangle (|u| <= half,
+ * |w| <= W), but for the passages: [u, half width, springing height] each, under a round arch or a flat
+ * ceiling. The camera keeps out of them (camera.ts `overhead`).
+ */
+export interface Vault { f: Frame; half: number; W: number; bottom: number; top: number; doors: [number, number, number][]; flat?: true }
+
+export function passageVaults(world: WorldData): Vault[] {
+  const out: Vault[] = [];
+  const { plinth, low, up } = TOWER;
+  for (const { f, base } of towersOf(world))
+    out.push({ f, half: base.half, W: base.W, bottom: base.bottom ?? -0.1, top: base.H + (base.tower === false ? 1 : plinth + low + up + 2), doors: base.doors });
+  for (const { f, hl, hw } of templeHallsOf(world)) out.push({ f, half: hl, W: hw, bottom: -0.05, top: HALL.low + HALL.up, doors: [[0, HALL.door / 2, HALL.plinth + HALL.doorH]], flat: true });
+  return out;
+}
+
+/** Height of a vault's ceiling over a point inside its rectangle (its bottom where solid), or null outside it. */
+export function vaultUnder(v: Vault, x: number, y: number): number | null {
+  const dx = x - v.f.ox, dy = y - v.f.oy;
+  const u = dx * v.f.ux + dy * v.f.uy, w = -dx * v.f.uy + dy * v.f.ux;
+  if (Math.abs(u) > v.half || Math.abs(w) > v.W) return null;
+  for (const [cu, r, spring] of v.doors) {
+    const du = u - cu;
+    if (Math.abs(du) < r) return v.flat ? spring : spring + Math.sqrt(r * r - du * du);
+  }
+  return v.bottom;
+}
+
 export function landmarkGateColliders(world: WorldData): { walls: number[][]; drives: number[][]; raised: number[][] } {
   const walls: number[][] = [], drives: number[][] = [];
   // (The masonry's tops a little under the walkways, so that people up there are clear of them: ISSUES B75.)

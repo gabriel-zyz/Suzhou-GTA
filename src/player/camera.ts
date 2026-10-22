@@ -3,28 +3,58 @@ import type { WallCollider } from '../world/collision';
 
 const MIN_PITCH = -0.3;
 const MAX_PITCH = 1.35;
-/** Radians per pixel of mouse movement. */
+/** Radians per pixel of mouse movement, at a sensitivity of 1. */
 const LOOK = 0.0028;
+/** The sensitivities the player can step through ([ and ]), and the default. */
+const SENSITIVITY = { min: 0.35, max: 3, step: 1.15 };
 /** On foot: seconds without mouse input before the camera starts drifting round behind someone on the move. */
 const FOOT_FOLLOW_DELAY = 1.3;
-/** Driving: seconds without mouse input before a look round eases back to straight behind. */
-const DRIVE_RECENTRE_DELAY = 1.1;
+/** On foot, standing: seconds without mouse input before the camera swings slowly round behind them. */
+const FOOT_IDLE_DELAY = 4;
+/** Driving: seconds without mouse input before a look round eases back to straight behind (on the move, and stopped). */
+const DRIVE_RECENTRE_DELAY = 2;
+const DRIVE_IDLE_DELAY = 3.5;
 /** Driving: the camera's own tilt down onto the road, before the player looks up or down. */
 const DRIVE_PITCH = 0.2;
 /** On foot the camera sits this far right of the walker (m), so they stand a little left of the middle. */
 const SHOULDER = 0.25;
 /** A change of velocity this big in one frame (m/s) is a crash, not braking: it shakes the camera. */
 const JOLT = 2;
+/** The views V steps through: how far out, as a share of the base distance (on foot, and in or on a vehicle; the last there is the bonnet). */
+const FOOT_VIEWS = [{ name: '近', scale: 0.62 }, { name: '中', scale: 1 }, { name: '远', scale: 1.55 }];
+const DRIVE_VIEWS = [{ name: '近', scale: 0.72 }, { name: '中', scale: 1 }, { name: '远', scale: 1.45 }, { name: '车头', scale: 1 }];
+const HOOD = 3;
+/** Keep the camera this far (m) from a wall or a ceiling it is pulled in by, and never nearer the pivot than MIN_DISTANCE. */
+const WALL_GAP = 0.4;
+const MIN_DISTANCE = 1.2;
+/**
+ * When something blocks the view (ISSUES P46): the tilts tried, from the one asked for (lower under a deck or
+ * through a gateway, higher between a lane's walls).
+ */
+const TILTS = [-0.18, -0.36, -0.55, 0.2, 0.42];
+/** Hemmed in (less than this share of the distance clear), the camera swings round behind someone on the move sooner and faster, to look along the lane. */
+const CRAMPED = 0.6;
+/** A turn or tilt is taken only when it buys this much more of the distance (a share), so the camera doesn't hunt. */
+const BETTER = 0.12;
+const STORE = 'suzhou-gta.camera';
 
 /** How far an exponential follow at `rate` (1/s) closes in `dt` seconds, whatever the frame rate. */
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
+/** Something spanning overhead the camera keeps out of (world/overhead.ts): bridges, gateways, viaducts. */
+export interface OverheadSolids {
+  near(x: number, y: number, r: number): boolean;
+  solid(x: number, y: number, h: number): boolean;
+}
+
 /**
  * Orbiting third-person camera, eased like a camera operator's rather than bolted to the player:
  * the point it orbits trails the walker or vehicle a little (sideways quicker than up and down), it
  * bobs a little with the walker's hips, widens and pulls back with speed, looks ahead of a moving
- * vehicle, drifts round behind when the mouse is left alone, and shakes in a crash.
+ * vehicle, drifts round behind when the mouse is left alone, and shakes in a crash. Walls and what
+ * spans overhead don't come between it and the player: it dips under a bridge, rises and turns along a
+ * lane (ISSUES P46). V steps through near, middle and far (and the bonnet, driving); C looks back.
  * Click to lock the pointer; wheel to zoom.
  */
 export class ThirdPersonCamera {
@@ -38,12 +68,25 @@ export class ThirdPersonCamera {
   roof: ((x: number, y: number) => number | null) | null = null;
   /** Ground height at a map point near height `ref`: the camera never dips into it. */
   ground: ((x: number, y: number, ref: number) => number) | null = null;
+  /** Bridges, gateways and viaducts overhead: the camera keeps under and out of them. */
+  overhead: OverheadSolids | null = null;
+  /** Driving: where the bonnet view sits, ahead of the vehicle's middle and up from its base (m); null when not at the wheel. */
+  hood: { fwd: number; up: number } | null = null;
+  /** Tilting round what blocks the view and swinging behind in a lane (ISSUES P46); off to compare with the camera before. */
+  assist = true;
+  /** Held (C): looking back past the player. */
+  lookBack = false;
   /** Base field of view (degrees). */
   fov = 60;
+  /** Mouse sensitivity, a multiple of LOOK. */
+  sensitivity = 1;
 
   private mode: 'foot' | 'vehicle' = 'foot';
   /** The mode asked for this frame (onFoot or follow), applied in update. */
   private wanted: 'foot' | 'vehicle' = 'foot';
+  /** The view picked with V, on foot and driving. */
+  private footView = 1;
+  private driveView = 1;
   /** On foot: where the camera looks from. Driving: the chase angle behind the vehicle and the player's look round from it. */
   private footYaw = 0;
   private chase = 0;
@@ -66,6 +109,16 @@ export class ThirdPersonCamera {
   private current = 6;
   private shoulder = SHOULDER;
   private shownFov = 60;
+  /** The tilt taken to see round something in the way, and how far the pivot is lowered under a low roof (eased). */
+  private tilt = 0;
+  private tiltWanted = 0;
+  private dip = 0;
+  /** How much of the distance was clear last frame (0..1). */
+  private cramped = 1;
+  /** The bonnet view's eased heading and climb. */
+  private hoodYaw = 0;
+  private hoodClimb = 0;
+  private wasBack = false;
   /** Shake left from a crash (0..1; the shake goes with its square) and the time, for the wobble. */
   private trauma = 0;
   private time = 0;
@@ -73,6 +126,12 @@ export class ThirdPersonCamera {
   private readonly look = new THREE.Vector3();
 
   constructor(readonly camera: THREE.PerspectiveCamera, dom: HTMLElement, private readonly walls: WallCollider) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}');
+      if (typeof saved.sensitivity === 'number') this.sensitivity = THREE.MathUtils.clamp(saved.sensitivity, SENSITIVITY.min, SENSITIVITY.max);
+      if (FOOT_VIEWS[saved.foot]) this.footView = saved.foot;
+      if (DRIVE_VIEWS[saved.drive]) this.driveView = saved.drive;
+    } catch { /* no storage: the defaults */ }
     dom.addEventListener('click', () => {
       if (document.pointerLockElement !== dom) dom.requestPointerLock?.();
     });
@@ -92,6 +151,12 @@ export class ThirdPersonCamera {
     );
   }
 
+  private save(): void {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ sensitivity: this.sensitivity, foot: this.footView, drive: this.driveView }));
+    } catch { /* not kept */ }
+  }
+
   /** Which way the camera looks from (radians; the walker's heading plus π is straight behind them). */
   get yaw(): number {
     return this.mode === 'vehicle' ? wrap(this.chase + this.userYaw) : this.footYaw;
@@ -102,15 +167,40 @@ export class ThirdPersonCamera {
     this.userYaw = 0;
   }
 
+  /** In the bonnet view (driving, V). */
+  get inHood(): boolean {
+    return this.mode === 'vehicle' && this.driveView === HOOD && this.hood !== null && !this.lookBack;
+  }
+
+  /** The next view (V): near, middle, far (and the bonnet at the wheel); returns its name. */
+  cycleView(): string {
+    const driving = this.wanted === 'vehicle';
+    if (driving) {
+      const n = this.hood ? DRIVE_VIEWS.length : HOOD;
+      this.driveView = (this.driveView + 1) % n;
+    } else this.footView = (this.footView + 1) % FOOT_VIEWS.length;
+    this.save();
+    return driving ? DRIVE_VIEWS[this.driveView].name : FOOT_VIEWS[this.footView].name;
+  }
+
+  /** Steps the mouse sensitivity up or down ([ and ]); returns it as a percentage. */
+  nudgeSensitivity(up: boolean): number {
+    const s = this.sensitivity * (up ? SENSITIVITY.step : 1 / SENSITIVITY.step);
+    this.sensitivity = THREE.MathUtils.clamp(Math.abs(s - 1) < 0.04 ? 1 : s, SENSITIVITY.min, SENSITIVITY.max);
+    this.save();
+    return Math.round(this.sensitivity * 100);
+  }
+
   rotate(dx: number, dy: number): void {
     if (!dx && !dy) return;
     this.sinceLook = 0;
+    const k = LOOK * this.sensitivity;
     if (this.mode === 'vehicle') {
-      this.userYaw = wrap(this.userYaw - dx * LOOK);
-      this.userPitch = THREE.MathUtils.clamp(this.userPitch + dy * LOOK, MIN_PITCH - DRIVE_PITCH, 0.9);
+      this.userYaw = wrap(this.userYaw - dx * k);
+      this.userPitch = THREE.MathUtils.clamp(this.userPitch + dy * k, MIN_PITCH - DRIVE_PITCH, 0.9);
     } else {
-      this.footYaw -= dx * LOOK;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * LOOK, MIN_PITCH, MAX_PITCH);
+      this.footYaw -= dx * k;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * k, MIN_PITCH, MAX_PITCH);
     }
   }
 
@@ -142,6 +232,27 @@ export class ThirdPersonCamera {
     this.sprint = 0;
   }
 
+  /**
+   * How much of the way from (sx, sy, sz) out to `distance` along (yaw, pitch) is clear (0..1): of
+   * walls, and of what spans overhead (marched every half metre, only where something is near).
+   */
+  private clearance(sx: number, sy: number, sz: number, yaw: number, pitch: number, distance: number, overhead: boolean): number {
+    if (!this.collide) return 1;
+    const cp = Math.cos(pitch), ox = Math.sin(yaw) * cp, oy = Math.sin(pitch), oz = Math.cos(yaw) * cp;
+    let clear = this.walls.raycast(sx, -sz, sy, sx + ox * distance, -(sz + oz * distance), sy + oy * distance);
+    if (overhead && this.overhead) {
+      const n = Math.min(30, Math.ceil(distance / 0.5));
+      for (let k = 1; k <= n && k / n < clear; k++) {
+        const t = (k / n) * distance;
+        if (this.overhead.solid(sx + ox * t, -(sz + oz * t), sy + oy * t)) {
+          clear = (k - 1) / n;
+          break;
+        }
+      }
+    }
+    return clear;
+  }
+
   update(dt: number, feet: THREE.Vector3): void {
     this.time += dt;
     this.sinceLook += dt;
@@ -162,6 +273,9 @@ export class ThirdPersonCamera {
       this.lastRaw.set(0, 0, 0);
     }
     const driving = this.mode === 'vehicle';
+    // Looking back, or out of it: straight there, no swinging round.
+    const cutBack = this.lookBack !== this.wasBack;
+    this.wasBack = this.lookBack;
 
     // How fast the target is going (from where it was), and whether it jumped (a teleport): then no easing.
     if (this.snap || feet.distanceToSquared(this.lastFeet) > 400) {
@@ -191,25 +305,38 @@ export class ThirdPersonCamera {
         want += THREE.MathUtils.clamp(wrap(going - want), -0.9, 0.9) * 0.55;
       }
       this.chase = this.snap ? want : this.chase + wrap(want - this.chase) * ease(2.6 + Math.min(flat, 30) * 0.07, dt);
-      // A look round eases back once the mouse is left alone, on the move.
-      if (this.sinceLook > DRIVE_RECENTRE_DELAY && Math.abs(this.speed) > 1) {
-        this.userYaw *= 1 - ease(2.2, dt);
-        this.userPitch *= 1 - ease(2.2, dt);
+      // A look round eases back once the mouse is left alone: soon on the move, a while later stopped.
+      const moving = Math.abs(this.speed) > 1;
+      if (this.sinceLook > (moving ? DRIVE_RECENTRE_DELAY : DRIVE_IDLE_DELAY)) {
+        const k = 1 - ease(moving ? 2.2 : 0.9, dt);
+        this.userYaw *= k;
+        this.userPitch *= k;
       }
-      yaw = this.chase + this.userYaw;
+      yaw = this.chase + this.userYaw + (this.lookBack ? Math.PI : 0);
       pitch = THREE.MathUtils.clamp(DRIVE_PITCH + this.userPitch - Math.min(0.06, flat * 0.0025), MIN_PITCH, MAX_PITCH);
-      distance = this.distance + Math.min(1.2, flat * 0.03);
+      distance = this.distance * DRIVE_VIEWS[this.driveView === HOOD ? 1 : this.driveView].scale + Math.min(1.2, flat * 0.03);
       fov = this.fov + Math.min(9, flat * 0.26);
     } else {
-      // Walking off with the mouse left alone, the camera drifts round behind (only when roughly behind already).
-      if (this.speed > 1.2 && this.sinceLook > FOOT_FOLLOW_DELAY) {
+      if (!this.lookBack && this.sinceLook > (this.cramped < CRAMPED ? 0.6 : FOOT_FOLLOW_DELAY)) {
         const off = wrap(this.heading + Math.PI - this.footYaw), c = Math.cos(off);
-        if (c > 0.5) this.footYaw += off * ease(1.1 * (c - 0.5) * 2 * Math.min(1, this.speed / 5), dt);
-        this.pitch += (0.24 - this.pitch) * ease(0.7, dt);
+        if (this.speed > 1.2 && this.assist && this.cramped < CRAMPED) {
+          // Hemmed in by a lane's walls: round behind them briskly, so it looks along the lane (from anywhere but in front).
+          if (c > -0.3) this.footYaw += off * ease(2.4, dt);
+          this.pitch += (0.24 - this.pitch) * ease(0.7, dt);
+        } else if (this.speed > 1.2) {
+          // Walking off with the mouse left alone, the camera drifts round behind (only when roughly behind already).
+          if (c > 0.5) this.footYaw += off * ease(1.1 * (c - 0.5) * 2 * Math.min(1, this.speed / 5), dt);
+          this.pitch += (0.24 - this.pitch) * ease(0.7, dt);
+        } else if (this.speed < 0.3 && this.sinceLook > FOOT_IDLE_DELAY) {
+          // Standing a while: slowly round behind them, from wherever it is, and level again.
+          this.footYaw += off * ease(0.35, dt);
+          this.pitch += (0.24 - this.pitch) * ease(0.35, dt);
+        }
       }
-      yaw = this.footYaw;
+      // Looking back: from in front of them, past them, the way they came.
+      yaw = this.footYaw + (this.lookBack ? Math.PI : 0);
       pitch = this.pitch;
-      distance = this.distance;
+      distance = this.distance * FOOT_VIEWS[this.footView].scale;
       fov = this.fov + 6 * this.sprint;
     }
 
@@ -227,8 +354,12 @@ export class ThirdPersonCamera {
       this.shownFov += (fov - this.shownFov) * ease(3, dt);
     }
 
-    const cp = Math.cos(pitch);
-    const ox = Math.sin(yaw) * cp, oy = Math.sin(pitch), oz = Math.cos(yaw) * cp;
+    if (this.inHood && this.hood) {
+      this.placeHood(dt, feet);
+      this.finish(dt);
+      return;
+    }
+
     // Over the shoulder on foot, closer in when a wall is beside it.
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
     let side = driving ? 0 : SHOULDER;
@@ -237,35 +368,99 @@ export class ThirdPersonCamera {
       side = Math.max(0, Math.min(side, hit * (side + 0.3) - 0.3));
     }
     this.shoulder += (side - this.shoulder) * (this.snap ? 1 : ease(8, dt));
-    const sx = this.pivot.x + rx * this.shoulder, sy = this.pivot.y, sz = this.pivot.z + rz * this.shoulder;
+    const sx = this.pivot.x + rx * this.shoulder, sz = this.pivot.z + rz * this.shoulder;
 
-    // Pull in when a wall sits between the pivot and the camera.
-    const hit = !this.collide ? 1 : this.walls.raycast(sx, -sz, sy, sx + ox * distance, -(sz + oz * distance), sy + oy * distance);
+    // Under a low roof (a gateway, a bridge over the water), the pivot comes down below it, not lower than the shoulders.
+    const nearOverhead = this.collide && !!this.overhead?.near(sx, -sz, distance + 2);
+    let dipWanted = 0;
+    if (nearOverhead && this.overhead) {
+      for (let d = 0; d <= 1.2 && this.overhead.solid(sx, -sz, this.pivot.y - d + 0.25); d += 0.2) dipWanted = d + 0.2;
+      dipWanted = Math.min(dipWanted, Math.max(0, this.targetHeight - 1));
+    }
+    this.dip += (dipWanted - this.dip) * (this.snap || dipWanted > this.dip ? 1 : ease(3, dt));
+    const sy = this.pivot.y - this.dip;
+
+    // Something in the way: tilt lower (under a deck, through a gateway) or higher (between a lane's walls),
+    // whichever buys back the most distance.
+    const base = this.clearance(sx, sy, sz, yaw, pitch + this.tiltWanted, distance, nearOverhead);
+    if (!this.assist) this.tiltWanted = 0;
+    else if (base < 0.9) {
+      let best = this.tiltWanted, bestClear = base + BETTER;
+      const flatClear = this.tiltWanted ? this.clearance(sx, sy, sz, yaw, pitch, distance, nearOverhead) : base;
+      if (flatClear >= bestClear - BETTER * 0.5) { best = 0; bestClear = flatClear + BETTER; }
+      for (const t of TILTS) {
+        const p = THREE.MathUtils.clamp(pitch + t, MIN_PITCH, MAX_PITCH);
+        if (Math.abs(p - pitch - this.tiltWanted) < 0.02) continue;
+        const c = this.clearance(sx, sy, sz, yaw, p, distance, nearOverhead) - Math.abs(t) * 0.15;
+        if (c > bestClear) { best = p - pitch; bestClear = c; }
+      }
+      this.tiltWanted = best;
+    } else if (this.tiltWanted && this.clearance(sx, sy, sz, yaw, pitch, distance, nearOverhead) >= 0.9) this.tiltWanted = 0;
+    this.tilt += (this.tiltWanted - this.tilt) * (this.snap || cutBack ? 1 : ease(3.5, dt));
+    pitch = THREE.MathUtils.clamp(pitch + this.tilt, MIN_PITCH, MAX_PITCH);
+
+    const cp = Math.cos(pitch);
+    const ox = Math.sin(yaw) * cp, oy = Math.sin(pitch), oz = Math.cos(yaw) * cp;
+    // Pull in when a wall, or something overhead, sits between the pivot and the camera.
+    const hit = this.clearance(sx, sy, sz, yaw, pitch, distance, nearOverhead);
+    this.cramped = hit;
     // Indoors, no further than the ray can go before it meets the ceiling.
     const ceiling = this.roof?.(sx, -sz) ?? null;
     const under = ceiling !== null && oy > 0.01 ? (ceiling - 0.2 - sy) / oy : Infinity;
-    const allowed = Math.max(1.2, Math.min(hit * distance - 0.4, under));
+    const allowed = Math.max(MIN_DISTANCE, Math.min(hit * distance - WALL_GAP, under));
     const wanted = Math.min(distance, allowed);
     // Snap in quickly, ease back out slowly.
-    if (this.snap) this.current = wanted;
+    if (this.snap || cutBack) this.current = wanted;
     else this.current += (wanted - this.current) * ease(wanted < this.current ? 20 : 3, dt);
     this.current = Math.min(this.current, allowed);
 
     const cx = sx + ox * this.current, cz = sz + oz * this.current;
-    let cy = Math.max(0.4, sy + oy * this.current);
+    // Never into the ground: what is under the camera near the pivot's height (down in the 乐桥 cutting its
+    // floor, 5 m below the street, not the street: ISSUES P46).
+    let cy = sy + oy * this.current;
     const floor = this.ground?.(cx, -cz, sy) ?? null;
-    if (floor !== null) cy = Math.max(cy, floor + 0.3);
+    cy = floor !== null ? Math.max(cy, floor + 0.3) : Math.max(cy, 0.4);
     const over = this.roof?.(cx, -cz) ?? null;
     if (over !== null) cy = Math.min(cy, over - 0.15);
+    // Under a vault or a deck, far enough below it that the near plane doesn't cut into it (not into the ground, though).
+    if (nearOverhead && this.overhead) {
+      const low = floor !== null ? floor + 0.3 : -Infinity;
+      // (Tested over the camera and 0.4 m on towards the player, where the near plane is.)
+      const nx = cx - ox * 0.4, nz = cz - oz * 0.4;
+      for (let k = 0; k < 20 && cy > low && (this.overhead.solid(cx, -cz, cy + 0.35) || this.overhead.solid(nx, -nz, cy + 0.35)); k++) cy = Math.max(low, cy - 0.1);
+    }
     this.camera.position.set(cx, cy, cz);
 
-    // Driving, the camera looks a little ahead of the vehicle, more the faster it goes.
-    if (driving) {
+    // Driving, the camera looks a little ahead of the vehicle, more the faster it goes (not looking back).
+    if (driving && !this.lookBack) {
       const ahead = Math.min(3.5, Math.max(0, this.speed) * 0.12);
       this.look.set(sx + Math.sin(this.heading) * ahead, sy + 0.2, sz + Math.cos(this.heading) * ahead);
     } else this.look.set(sx, sy, sz);
     this.camera.lookAt(this.look);
+    this.hoodYaw = this.heading;
+    this.finish(dt);
+  }
 
+  /** The bonnet view: ahead of the seat, looking down the road (tilting with its climb), the mouse looking round. */
+  private placeHood(dt: number, feet: THREE.Vector3): void {
+    const { fwd, up } = this.hood!;
+    this.hoodYaw = this.snap ? this.heading : this.hoodYaw + wrap(this.heading - this.hoodYaw) * ease(14, dt);
+    const fx = Math.sin(this.hoodYaw), fz = Math.cos(this.hoodYaw);
+    const x = feet.x + fx * fwd, z = feet.z + fz * fwd, y = feet.y + up;
+    // How steeply the road climbs ahead (a bridge's hump), from the ground a few metres either side.
+    if (this.ground) {
+      const a = this.ground(x + fx * 3, -(z + fz * 3), feet.y), b = this.ground(x - fx * 3, -(z - fz * 3), feet.y);
+      const climb = Math.atan2(a - b, 6);
+      this.hoodClimb += (climb - this.hoodClimb) * (this.snap ? 1 : ease(6, dt));
+    }
+    this.camera.position.set(x, y, z);
+    const yaw = this.hoodYaw + this.userYaw, pitch = this.hoodClimb - 0.05 - this.userPitch * 0.8, cp = Math.cos(pitch);
+    this.look.set(x + Math.sin(yaw) * cp * 10, y + Math.sin(pitch) * 10, z + Math.cos(yaw) * cp * 10);
+    this.camera.lookAt(this.look);
+  }
+
+  /** The shake and field of view, after the camera is placed. */
+  private finish(dt: number): void {
     // Shake: a wobble that dies away, the size of the jolt left squared.
     this.trauma = Math.max(0, this.trauma - dt * 1.4);
     if (this.trauma > 0) {

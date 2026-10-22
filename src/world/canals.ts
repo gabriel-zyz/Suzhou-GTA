@@ -3,7 +3,7 @@ import { Parapet, RoadClass, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, MOAT_KERB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -152,7 +152,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   const road = !d.arched && !d.paved && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
   const outer = d.hw + thick, inner = d.hw - 0.02;
   // A moat bridge's deck is a deep girder, its face clad in pale stone.
-  const slab = style ? 0.95 : 0.45;
+  const slab = style ? MOAT_SLAB : DECK_SLAB;
   const inRail = (side: number, s: number) => {
     const r = d.rails[side];
     for (let i = 0; i < r.length; i += 2) if (s > r[i] && s < r[i + 1]) return true;

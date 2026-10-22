@@ -23,7 +23,8 @@ import { buildLaneSigns } from './world/laneSigns';
 import { buildSites } from './world/sites';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
-import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns } from './world/landmarkGates';
+import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
+import { Overhead } from './world/overhead';
 import { RampartIndex, rampartPads } from './world/ramparts';
 import { buildStreetMarks } from './world/streetMarks';
 import { boxesInTown, buildBillboards, chainLooks } from './world/billboards';
@@ -116,6 +117,17 @@ const DOOR_ROOM = 0.75;
 /** What the fare box says as you get on. */
 const FARES = ['嘀——苏州市民卡', '投币2元，不设找零', '嘀——学生卡', '嘀——老年卡？您看着不像啊', '扫码乘车，嘀'];
 const WALK_CAMERA_HEIGHT = 1.6;
+/**
+ * Where the bonnet view sits (V, ISSUES P46): over a car's bonnet just ahead of the windscreen; ahead of a
+ * bus's windscreen at the driver's eyes; over the bars of a two- or three-wheeler, at the rider's eyes.
+ */
+function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number } {
+  if (v.type === VehicleType.Bus) return { fwd: handling.hl + 0.05, up: 2.25 };
+  if (v.type !== VehicleType.Car) return { fwd: 0.4, up: 1.45 };
+  const def = CARS[v.model], l = carLayout(v.model);
+  if (l.ride || def?.trike) return { fwd: l.hl * 0.45, up: 1.5 };
+  return { fwd: l.hl * 0.36, up: (def?.h ?? 1.45) * 0.74 };
+}
 // Blue overhead, a blue-grey haze at the horizon (docs/art-style.html).
 const SKY = { top: '#6f9bc9', horizon: '#bcc8d0' };
 /** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
@@ -626,7 +638,13 @@ async function main(): Promise<void> {
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? null;
-  view.ground = (x, y, ref) => terrain.heightAt(x, y, ref);
+  // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
+  view.ground = (x, y, ref) => {
+    const h = terrain.heightAt(x, y, ref);
+    return h > ref + 1 && terrain.inWater(x, y) && terrain.deckAt(x, y) ? WATER_LEVEL : h;
+  };
+  // Under the 乐桥 deck, through a gateway, swimming under a bridge: the camera follows in (ISSUES P46).
+  view.overhead = new Overhead(terrain, passageVaults(world));
   const minimap = new Minimap(world, hud.minimapCanvas, station ? stationMap(station) : undefined);
 
   // ---------- tour / teleport ----------
@@ -712,6 +730,7 @@ async function main(): Promise<void> {
     walkDistance = view.distance;
     view.distance = driver.handling.cameraDistance;
     view.targetHeight = driver.handling.cameraHeight;
+    view.hood = hoodOf(v, driver.handling);
   };
 
   /**
@@ -760,6 +779,7 @@ async function main(): Promise<void> {
     driver = null;
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
     if (isCycle(v.type)) {
       d.release();
       // Let go of at speed it runs on and falls over; at a stop it stands where it was left.
@@ -811,6 +831,7 @@ async function main(): Promise<void> {
     driver = null;
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
     d.release();
     fleet.topple(v, d.vx, d.vy);
     if (sp <= RUN_OFF) {
@@ -1013,6 +1034,7 @@ async function main(): Promise<void> {
     driver = null;
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
     boarding = { v, kind, side, path: [], walk: 0, limit: APPROACH_TIME, closest: Infinity, stall: 0, move, t: 0, room, victim: null, victimDown: false, tip: d.footing.roll, lie: 0, stand: v.stand ?? 1, driver: d };
     return true;
   };
@@ -1278,6 +1300,7 @@ async function main(): Promise<void> {
     player.teleport(door.x, door.y, player.heading);
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
   };
   /** Onto the ferry at its landing (ISSUES B74): sat by a window till it comes alongside the other side. */
   /** The landing the player got on at (to tell waiting to go from having got there). */
@@ -1300,6 +1323,7 @@ async function main(): Promise<void> {
     player.teleport(at.x, at.y, at.heading, at.z);
     view.distance = walkDistance;
     view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
     Object.assign(lastInside, { x: at.x, y: at.y });
     view.yaw = player.heading + Math.PI;
   };
@@ -1585,6 +1609,11 @@ async function main(): Promise<void> {
       }
     }
     if (input.consume('KeyH')) hud.toggleHelp();
+    // The camera (ISSUES P46): V steps through the views, C held looks back, [ and ] the mouse's sensitivity.
+    if (input.consume('KeyV')) hud.flash(`视角：${view.cycleView()}`);
+    view.lookBack = input.isDown('KeyC');
+    if (input.consume('BracketLeft')) hud.flash(`镜头灵敏度 ${view.nudgeSensitivity(false)}%`);
+    if (input.consume('BracketRight')) hud.flash(`镜头灵敏度 ${view.nudgeSensitivity(true)}%`);
     // E: a duty vehicle's beacons and sirens on or off (ISSUES V21).
     if (input.consume('KeyE') && driver && driver.vehicle.type === VehicleType.Car && CARS[driver.vehicle.model]?.beacons) {
       driver.sirens = !driver.sirens;
@@ -1634,7 +1663,9 @@ async function main(): Promise<void> {
       }
     }
 
-    hud.setStamina(boarding || sailing || driver || ridden ? null : player.stamina);
+    // On a bike the legs do the work: standing on the pedals takes breath, sitting gets it back (ISSUES V37).
+    if (driver && !boarding && driver.vehicle.type === VehicleType.Bike) driver.fresh = player.pedal(dt, driver.rise > 0.5 && !driver.air && driver.speed > 2);
+    hud.setStamina(boarding || sailing || ridden || (driver && driver.vehicle.type !== VehicleType.Bike) ? null : player.stamina);
     let heading: number;
     if (boarding) {
       if (player.rag) abortBoarding();
@@ -1676,7 +1707,7 @@ async function main(): Promise<void> {
         // Riding: the feet on the pedals or the footboard, or down on the road at a stop (ISSUES P29 P30).
         const stood = standOn(v);
         if (stood) standPoseOf(stood, player.pose, 1, THREE.MathUtils.clamp(driver.accel * 0.03, -0.1, 0.15));
-        else if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank, 1, driver.footing);
+        else if (v.type === VehicleType.Bike) pedalPose(player.pose, driver.crank, 1, driver.footing, driver.rise);
         else if (v.type === VehicleType.Ebike) ridePose(player.pose, 1, driver.footing);
         else if (v.type === VehicleType.Car && CARS[v.model]?.trike === 'pedicab') pedalPose(player.pose, driver.crank, 1, driver.footing);
         else if (v.type === VehicleType.Car && carLayout(v.model).ride) ridePose(player.pose, 1);
