@@ -5825,6 +5825,31 @@ let yardTrees = 0;
     log(`[mini] 小区设施 (B65): ${JSON.stringify(tally)}`);
   }
 
+  // Whether a footprint reaches onto a carriageway (a street for cars, bridges and all), for the poles and street furniture below.
+  // Measured from the lines themselves along the footprint's edges: a 0.5 m raster sampled at cell centres missed
+  // footprints thinner than a cell (the road-name light box's is 0.4 m), which then stood anywhere, in the middle of
+  // junctions and on the cross streets' lanes too (ISSUES R52).
+  const carLines = new BoxGrid(20);
+  for (const r of kept) {
+    if (r.k > 3 || r.u || ((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) continue;
+    const hw = r.w / 2 + 0.15;
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4);
+      carLines.add(Math.min(ax, bx) - hw, Math.min(ay, by) - hw, Math.max(ax, bx) + hw, Math.max(ay, by) + hw, { ax, ay, bx, by, hw });
+    }
+  }
+  const onCarriageway = (ring) => {
+    const n = ring.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, L = Math.hypot(ring[2 * j] - ring[2 * i], ring[2 * j + 1] - ring[2 * i + 1]), steps = Math.max(1, Math.ceil(L / 0.25));
+      for (let k = 0; k < steps; k++) {
+        const x = ring[2 * i] + ((ring[2 * j] - ring[2 * i]) * k) / steps, y = ring[2 * i + 1] + ((ring[2 * j + 1] - ring[2 * i + 1]) * k) / steps;
+        for (const sg of carLines.near(x, y, 0)) if (closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.hw) return true;
+      }
+    }
+    return false;
+  };
+
   // ----- 水泥电线杆 (ISSUES B67; art-style.html「水泥电线杆和架空线」) -----
   // The streets whose panorama (百度全景 2014-22, one mid-street view each, 10-09) shows concrete poles and
   // overhead lines: most of the lanes that haven't been done up, a few side streets. The renovated old lanes, the
@@ -5873,6 +5898,8 @@ let yardTrees = 0;
           const x = ax + ux * next + nx * off, y = ay + uy * next + ny * off;
           const ring = [x - 0.25, y - 0.25, x + 0.25, y - 0.25, x + 0.25, y + 0.25, x - 0.25, y + 0.25];
           if (solid.hits([ring], 0.05) || wallLine.hits([ring], 0.1) || shopFront.get(x, y) || inJunction(x, y, r) || !inTownNew(x, y)) continue;
+          // (Nor on the lane's own asphalt on the inside of a bend, where inJunction doesn't look: R52.)
+          if (onCarriageway([x - 0.1, y - 0.1, x + 0.1, y - 0.1, x + 0.1, y + 0.1, x - 0.1, y + 0.1])) continue;
           // A long gap (a junction, a wall in the way) starts a new run: no line strung across it.
           if (last && Math.hypot(x - last[0], y - last[1]) > SPACING * 1.8) run++;
           poles.push(r1(x), r1(y), Math.round(Math.atan2(uy, ux) * 1000) / 1000, run);
@@ -5921,7 +5948,7 @@ let yardTrees = 0;
             const ring = [x - ux * 0.8 - nx * 0.3, y - uy * 0.8 - ny * 0.3, x + ux * 0.8 - nx * 0.3, y + uy * 0.8 - ny * 0.3, x + ux * 0.8 + nx * 0.3, y + uy * 0.8 + ny * 0.3, x - ux * 0.8 + nx * 0.3, y - uy * 0.8 + ny * 0.3];
             let junction = false;
             for (const sg of fronts.near(x, y, 4)) if (sg.r !== r && closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 4) junction = true;
-            if (junction || obst.hits([ring]) || solid.hits([ring], 0.3) || !inTownNew(x, y)) continue;
+            if (junction || obst.hits([ring]) || solid.hits([ring], 0.3) || onCarriageway(ring) || !inTownNew(x, y)) continue;
             // Faces along the street (local +z along it).
             estateFix.push(r1(x), r1(y), Math.round(Math.atan2(uy, ux) * 1000) / 1000, kind, kind === 8 ? nameIndex(name) : ad++ % 10);
             obst.fill([ring], 1, 0.5);
@@ -5998,11 +6025,9 @@ let yardTrees = 0;
     };
     /** A footprint ha along the street × hc across it, centred `off` m out from the line. */
     const footprint = (x, y, ux, uy, nx, ny, ha, hc) => [x - ux * ha - nx * hc, y - uy * ha - ny * hc, x + ux * ha - nx * hc, y + uy * ha - ny * hc, x + ux * ha + nx * hc, y + uy * ha + ny * hc, x - ux * ha + nx * hc, y - uy * ha + ny * hc];
-    // Off every carriageway with half a metre to spare (a sign 9 m short of a corner can reach into the cross street or a
-    // slip road), and off the paved streets' walking lines.
-    const roadsAt = new Raster(gridBounds, 0.5);
-    for (const r of kept) if (r.k <= 3 && !r.u && !((r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) && !r.o)) roadsAt.strokeLine(r.p, r.w / 2 + 0.5);
-    const free = (ring, x, y) => !obst.hits([ring]) && !solid.hits([ring], 0.3) && !roadsAt.hits([ring]) && inTownNew(x, y);
+    // Off every carriageway (a sign 9 m short of a corner can reach into the cross street, a slip road or the other
+    // half of a divided road), and off the paved streets' walking lines (onCarriageway, R52).
+    const free = (ring, x, y) => !obst.hits([ring]) && !solid.hits([ring], 0.3) && !onCarriageway(ring) && inTownNew(x, y);
     /**
      * Walks a street's carriageways at `spacing`, trying spots `off(r)` m out from the line (both sides of a two-way
      * road in turn; the kerb side of a one-way one), and calls place(x, y, ux, uy, nx, ny, r) until it says yes.
@@ -6489,7 +6514,7 @@ let yardTrees = 0;
           const land = water ? -water : 1;
           const off = r.w / 2 + 0.5;
           const lx = cx - uy * land * off, ly = cy + ux * land * off;
-          const ok = (x, y, rad) => { const ring = [x - rad, y - rad, x + rad, y - rad, x + rad, y + rad, x - rad, y + rad]; return !solid.hits([ring], 0.1) && !wallLine.hits([ring], 0.1) && !near.hits([ring]) && !wet.get(x, y) && intrusion(ring).d <= 0; };
+          const ok = (x, y, rad) => { const ring = [x - rad, y - rad, x + rad, y - rad, x + rad, y + rad, x - rad, y + rad]; return !solid.hits([ring], 0.1) && !wallLine.hits([ring], 0.1) && !near.hits([ring]) && !wet.get(x, y) && intrusion(ring).d <= 0 && !onCarriageway(ring); };
           if (ok(lx, ly, 0.3)) { estateFix.push(r1(lx), r1(ly), Math.round(Math.atan2(uy, ux) * 1000) / 1000, 15, 0); near.strokeLine([lx, ly, lx, ly], 0.6); lamps++; }
           if (water && Math.round(next / 30) % 2 === 0) {
             const bx2 = cx - uy * water * (r.w / 2 + 0.8), by2 = cy + ux * water * (r.w / 2 + 0.8);

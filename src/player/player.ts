@@ -582,6 +582,26 @@ export class Player {
    * move and says so; otherwise it's an ordinary jump.
    */
   private tryVault(): boolean {
+    const plan = this.planVault();
+    if (!plan) return false;
+    this.act = plan;
+    this.stamina = Math.max(0, this.stamina - VAULT_BREATH);
+    this.idle = 0;
+    return true;
+  }
+
+  /**
+   * What's right ahead could be got over with a jump (ISSUES P43): standing on the ground, free to
+   * move, facing it. For the key hint (ISSUES P48): 'up' onto something higher, 'over' otherwise; null if not.
+   */
+  vaultAhead(): 'over' | 'up' | null {
+    if (!this.grounded || this.rag || this.swim || this.act) return null;
+    const plan = this.planVault();
+    return !plan ? null : plan.land > plan.floor + 0.3 ? 'up' : 'over';
+  }
+
+  /** The vault jumping now would start (see tryVault), worked out without starting it. */
+  private planVault(): Extract<Act, { kind: 'vault' }> | null {
     const feet = this.position.y, x = this.position.x, y = -this.position.z;
     // In the air, what counts is how high it stands off the ground they took off from.
     const floor = this.grounded ? feet : Math.min(feet, this.terrain.heightAt(x, y, feet));
@@ -596,31 +616,28 @@ export class Player {
         break;
       }
     }
-    if (face < 0 || top > floor + VAULT_MAX) return false;
+    if (face < 0 || top > floor + VAULT_MAX) return null;
     // Across it: clear for the body over the top all the way, to where there's room to stand.
     const over = top + VAULT_CLEAR;
     let exit = -1, land = 0;
     for (let d = face; d <= face + VAULT_ACROSS + 0.0001; d += 0.05) {
       const px = x + fx * d, py = y + fy * d;
       const t = this.topAt(px, py, over);
-      if (t > -Infinity) return false;
+      if (t > -Infinity) return null;
       if (d < face + 0.15) continue;
       const g = this.terrain.heightAt(px, py, over);
-      if (g > over || this.terrain.isOpenWater(px, py, g)) return false;
+      if (g > over || this.terrain.isOpenWater(px, py, g)) return null;
       if (this.topAt(px, py, g + 0.05, RADIUS) === -Infinity && this.roomAt(px, py, g)) {
         exit = d;
         land = g;
         break;
       }
     }
-    if (exit < 0) return false;
+    if (exit < 0) return null;
     const h = top - floor, v0 = Math.max(0, this.velocity.x * fx - this.velocity.y * fy);
     // Up onto it: quicker with a run at it, slower the higher it is.
     const rise = (0.22 + 0.32 * (h - VAULT_MIN) / (VAULT_MAX - VAULT_MIN)) * (v0 > 3 ? 0.7 : 1);
-    this.act = { kind: 'vault', t: 0, rise, x0: x, y0: y, fx, fy, face, exit, feet, floor, top, land, v0, hx: x + fx * (face + 0.1), hy: y + fy * (face + 0.1) };
-    this.stamina = Math.max(0, this.stamina - VAULT_BREATH);
-    this.idle = 0;
-    return true;
+    return { kind: 'vault', t: 0, rise, x0: x, y0: y, fx, fy, face, exit, feet, floor, top, land, v0, hx: x + fx * (face + 0.1), hy: y + fy * (face + 0.1) };
   }
 
   /**

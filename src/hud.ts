@@ -1,3 +1,10 @@
+import { CONTROLS, groupHtml, promptHtml, type ControlMode } from './controls';
+
+/** The first hint (H for the keys, Esc to pause) stays this long (s) after the game starts. */
+const FIRST_HINT = 9;
+/** How long the screen takes to go black skipping a ride (s). */
+const FADE = 0.45;
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /** DOM overlay: loader, location label, help panel, toasts. */
@@ -20,6 +27,7 @@ export class Hud {
   private lastPrompt = '';
   private lastSpeed = -1;
   private toastTimer = 0;
+  private helpMode: ControlMode | null = null;
   private lastStreet = '';
   private lastLandmark = '';
   private frames = 0;
@@ -59,6 +67,11 @@ export class Hud {
     this.fps.hidden = !debug;
     this.loader.classList.add('done');
     setTimeout(() => (this.loader.hidden = true), 600);
+    // The keys come up only when asked for (H, ISSUES P48): at the start, a word on where they are.
+    const hint = $('keyhint');
+    hint.innerHTML = '按 <kbd>H</kbd> 看操作说明　<kbd>Esc</kbd> 暂停';
+    hint.hidden = false;
+    setTimeout(() => hint.classList.add('gone'), FIRST_HINT * 1000);
   }
 
   setLocation(street: string, landmark: string, area?: string): void {
@@ -75,12 +88,17 @@ export class Hud {
     }
   }
 
-  /** Contextual key hint, e.g. "按 F 上车"; empty hides it. */
+  /** Contextual key hint, e.g. "按 F 上车" (its keys on key caps, ISSUES P48); empty hides it. */
   setPrompt(text: string): void {
     if (text === this.lastPrompt) return;
     this.lastPrompt = text;
-    this.prompt.textContent = text;
+    this.prompt.innerHTML = promptHtml(text);
     this.prompt.hidden = !text;
+  }
+
+  /** The prompt shown now ('' for none). */
+  get promptText(): string {
+    return this.lastPrompt;
   }
 
   /** Speed in m/s while driving, or null on foot. */
@@ -106,8 +124,34 @@ export class Hud {
     }
   }
 
-  toggleHelp(): void {
+  /** H (ISSUES P48): the keys for what the player is doing now, or away again. */
+  toggleHelp(mode: ControlMode): void {
     this.help.hidden = !this.help.hidden;
+    $('keyhint').classList.add('gone');
+    this.helpMode = null;
+    if (!this.help.hidden) this.setHelpMode(mode);
+  }
+
+  /** While the keys are up, they follow what the player is doing (out of the car, into the water). */
+  setHelpMode(mode: ControlMode): void {
+    if (this.help.hidden || mode === this.helpMode) return;
+    this.helpMode = mode;
+    this.help.innerHTML = CONTROLS.filter((g) => g.modes.includes(mode)).map(groupHtml).join('') + '<div class="keys-foot">完整说明在暂停菜单里（<kbd>Esc</kbd>）· <kbd>H</kbd> 收起</div>';
+  }
+
+  get helpShown(): boolean {
+    return !this.help.hidden;
+  }
+
+  /** To black and back (ISSUES P49), `then` done while it's black: a ride skipped, put down somewhere else. */
+  fade(then: () => void): void {
+    const f = $('fade');
+    if (f.classList.contains('on')) return;
+    f.classList.add('on');
+    window.setTimeout(() => {
+      then();
+      window.setTimeout(() => f.classList.remove('on'), 250);
+    }, FADE * 1000);
   }
 
   flash(text: string): void {

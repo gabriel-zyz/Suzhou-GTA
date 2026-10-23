@@ -27,6 +27,8 @@ export const BUS = {
   wheel: 0.45, track: 0.93, axles: [2.88, -2.47] as const,
   /** The middle of the front and the middle door, along it. */
   frontDoor: 4.15, middleDoor: -1.15,
+  /** The low floor's height, one step up from the road. */
+  floor: 0.34,
 };
 
 const HW = BUS.hw, HL = BUS.hl, H = BUS.roof, R = 0.2, XF = HW - R, ZF = HL - R;
@@ -35,7 +37,7 @@ const Y0 = 0.24, RUB = 0.31, TEAL_LO = 0.975, BAND_LO = 1.0, WIN_LO = 1.07, WIN_
 const WY = BUS.wheel, AR = 0.52;
 const DOOR_TOP = 2.2;
 const DOORS: [number, number][] = [[3.55, 4.75], [-1.75, -0.55]];
-const FLOOR = 0.34, REAR_FLOOR = 0.62, STEP = -1.95;
+const FLOOR = BUS.floor, REAR_FLOOR = 0.62, STEP = -1.95;
 /** How far in the lining is from the skin. */
 const LINE = 0.035;
 const TEAL = '#16a39b';

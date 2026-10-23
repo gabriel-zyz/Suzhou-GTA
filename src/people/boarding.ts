@@ -4,6 +4,7 @@ import { BONE, MOCAP_BONES, mocapClip, newMocapPose, type MocapPose } from './mo
 import { DRIVING, DRIVING_CAB, EBIKE_SEAT, mocapOf, newReach, pedalPose, ridePose, turn, type Footing, type Pose } from './figures';
 import { BIKE, STAND, lieLift } from '../vehicles/models';
 import { CARS, carLayout, carShape } from '../vehicles/cars';
+import { BUS, BUS_DRIVER } from '../vehicles/bus';
 
 // Getting into and out of a vehicle that stands still, and pulling someone out of theirs (ISSUES
 // P29), as people really do it: walk up to the driver's door, pull the handle and swing the door
@@ -260,11 +261,13 @@ function walkerFrame(t: number, w: Walker, s: number): Frame {
 }
 
 /** Standing at ease (the clip people stand by, at its start), feet at (x, z) facing `yaw`: how a move out of a vehicle ends. */
-function standFrame(t: number, x: number, z: number, yaw: number, s: number): Frame {
+function standFrame(t: number, x: number, z: number, yaw: number, s: number, floor = 0): Frame {
   const mp = newMocapPose();
   const idle = mocapClip('cmu_wait');
   if (idle) idle.sample(0, mp);
-  return walkerFrame(t, { mp, bend: 0, nod: 0, x, z, yaw }, s);
+  const f = walkerFrame(t, { mp, bend: 0, nod: 0, x, z, yaw }, s);
+  f.mp.hip.y += floor / s;
+  return f;
 }
 
 /**
@@ -313,7 +316,7 @@ export interface Victim {
   readonly fling: THREE.Vector3;
 }
 
-export type MoveKind = 'car-in' | 'car-out' | 'cycle-on' | 'cycle-off';
+export type MoveKind = 'car-in' | 'car-out' | 'cycle-on' | 'cycle-off' | 'bus-on' | 'bus-off';
 
 /**
  * Getting in or out (or pulling someone out and getting in): sampled each frame for the body, the
@@ -643,20 +646,60 @@ export function carIn(model: number, side: number, from: Walker, s: number, open
   t += 0.25;
   const origin: V = S > 0 ? c.origin : [-c.origin[0], c.origin[1], c.origin[2]];
   frames.push(seatFrame(t, c.pose, origin, s));
-  if (S < 0) {
-    // In from the passenger's side: across to the driver's seat, up over the middle.
-    t += 0.4;
-    frames.push(body(t, s, {
-      hip: [0, H[1] + 0.12, H[2] - 0.02], bend: 0.15, nod: 0.1,
-      hands: [{ at: c.wheel }, { at: [-c.driver[0] * 0.3, H[1] + 0.2, H[2] + 0.1] }],
-      feet: [{ at: [seated.feet[0][0] - 0.25, seated.feet[0][1], seated.feet[0][2] - 0.05] }, { at: [seated.feet[1][0] - 0.3, seated.feet[1][1], seated.feet[1][2] - 0.05] }],
-    }));
-    t += 0.4;
-    frames.push(seatFrame(t, c.pose, c.origin, s));
-  }
+  // In from the passenger's side: across to the driver's seat (ISSUES P49).
+  if (S < 0) t = crossSeats(frames, c, s, t, true);
   // Holding the inside pull from when the far hand reaches it.
   shutFrom -= 0.2;
   return new Move('car-in', new Track(frames), s, c.doors ? holds : null, v, c.doors ? S : 0, null, S);
+}
+
+/**
+ * Clambering across the front seats (ISSUES P49), as in a car with a door blocked: from the
+ * passenger's seat to the driver's (`toWheel`) or back. Weight onto the hands, bent well over under
+ * the roof, the hips lifted just clear over the middle with the near leg already across and the other
+ * lifted over after, then down onto the seat and sat back. Adds the moments to `frames` after `t`;
+ * returns when they end.
+ */
+function crossSeats(frames: Frame[], c: CarSpot, s: number, t: number, toWheel: boolean): number {
+  const D = c.driver, seated = seatedEnds(c, s), dF = seated.feet;
+  const mirror = (v: V): V => [-v[0], v[1], v[2]];
+  // The footwells: the driver's feet as sat, and the same across the car.
+  const passFeet: [V, V] = [mirror(dF[1]), mirror(dF[0])];
+  /** The way across (+1 towards the wheel), so the frames read the same either way. */
+  const w = toWheel ? 1 : -1;
+  const from = toWheel ? -1 : 1;
+  const fromFeet = toWheel ? passFeet : dF, toFeet = toWheel ? dF : passFeet;
+  // The leg nearest the way across goes first: towards the wheel, the left.
+  const lead = toWheel ? 0 : 1, trail = 1 - lead;
+  const pair = (a: Foot, b: Foot): [Foot, Foot] => (lead === 0 ? [a, b] : [b, a]);
+  const hands = (ahead: Hand, behind: Hand): [Hand, Hand] => (lead === 0 ? [ahead, behind] : [behind, ahead]);
+  const seatTop = (k: number, dz = 0): V => [k * D[0] * 0.9, D[1] + 0.06, D[2] + dz];
+  const console: V = [0, D[1] + 0.1, D[2] + 0.18];
+  // Hands out across: the lead hand onto the far seat, the other pushing up off this one; leant over that way, head down.
+  t += 0.3;
+  frames.push(body(t, s, {
+    hip: [from * D[0] * 0.92, D[1] + 0.03, D[2] + 0.02], yaw: w * 0.25, bend: 0.5, lean: -w * 0.3, look: w * 0.35, nod: 0.35,
+    hands: hands({ at: seatTop(-from, 0.08) }, { at: seatTop(from, -0.12) }),
+    feet: pair({ at: fromFeet[lead] }, { at: fromFeet[trail] }),
+  }));
+  // The hips up just clear and over the middle, bent right over under the roof; the lead foot across.
+  t += 0.38;
+  frames.push(body(t, s, {
+    hip: [0, D[1] + 0.07, D[2] + 0.05], yaw: w * 0.45, bend: 0.7, lean: -w * 0.2, look: w * 0.2, nod: 0.45,
+    hands: hands({ at: c.wheel[0] * w > 0 ? c.wheel : seatTop(-from, 0.15) }, { at: console }),
+    feet: pair({ at: [toFeet[lead][0] - w * 0.12, toFeet[lead][1], toFeet[lead][2] - 0.1] }, { at: [w * -0.08, fromFeet[trail][1] + 0.22, fromFeet[trail][2] - 0.12] }),
+  }));
+  // Down onto the far seat's edge, the trailing leg lifted over the middle after.
+  t += 0.34;
+  frames.push(body(t, s, {
+    hip: [-from * D[0] * 0.85, D[1] + 0.03, D[2] + 0.02], yaw: w * 0.2, bend: 0.4, lean: w * 0.1, look: -w * 0.15, nod: 0.3,
+    hands: hands({ at: toWheel ? c.wheel : seatTop(-from, 0.2) }, { at: seatTop(from, 0) }),
+    feet: pair({ at: toFeet[lead] }, { at: [w * 0.06, toFeet[trail][1] + 0.18, toFeet[trail][2] - 0.08] }),
+  }));
+  // Sat back.
+  t += 0.34;
+  frames.push(seatFrame(t, c.pose, toWheel ? c.origin : [-c.origin[0], c.origin[1], c.origin[2]], s));
+  return t;
 }
 
 /** When the hand on the door handle goes over to the collar of the one at the wheel (s into pulling them out). */
@@ -726,17 +769,8 @@ export function carOut(model: number, side: number, s: number, open = DOOR_OPEN)
   const mirror = (v: V): V => [-v[0], v[1], v[2]];
   const seatFeet: [V, V] = S > 0 ? [dF[0], dF[1]] : [mirror(dF[1]), mirror(dF[0])];
   const seatHands: [V, V] = S > 0 ? [dH[0], dH[1]] : [mirror(dH[1]), mirror(dH[0])];
-  if (S < 0) {
-    // Across to the passenger's seat first (the driver's door is blocked).
-    t = 0.4;
-    frames.push(body(t, s, {
-      hip: [0, H[1] + 0.12, H[2] - 0.02], bend: 0.15, nod: 0.1,
-      hands: [{ at: c.wheel }, { at: [H[0] * 0.3, H[1] + 0.2, H[2] + 0.1] }],
-      feet: [{ at: [dF[0][0] - 0.3, dF[0][1], dF[0][2] - 0.05] }, { at: [dF[1][0] - 0.25, dF[1][1], dF[1][2] - 0.05] }],
-    }));
-    t = 0.8;
-    frames.push(seatFrame(t, c.pose, [-c.origin[0], c.origin[1], c.origin[2]], s));
-  }
+  // Across to the passenger's seat first, the driver's door blocked (ISSUES P49).
+  if (S < 0) t = crossSeats(frames, c, s, t, false);
   const t0 = t;
   const pull = (a: number) => toV(doorPoint(c, S, ...innerHandle(c, S), a, new THREE.Vector3()));
   const edge = (a: number) => toV(doorPoint(c, S, ...doorEdge(c, S), a, new THREE.Vector3()));
@@ -1183,4 +1217,146 @@ export function standing(x: number, z: number, yaw: number): Walker {
   const mp = newMocapPose();
   mocapClip('cmu_wait')?.sample(0, mp);
   return { mp, bend: 0, nod: 0, x, z, yaw };
+}
+
+// ---------- a bus (ISSUES P49) ----------
+
+/** In a bus's frame (m): the front door's middle along it, the step up by it (its sill's outer edge), the aisle's line. */
+const DOOR_Z = BUS.frontDoor, SILL_X = -(BUS.hw - 0.12), AISLE_X = -0.12;
+/** Where someone stands in the road to step up into the front door, and faces. */
+export const BUS_DOOR_SPOT = { x: -(BUS.hw + 0.42), z: DOOR_Z, yaw: Math.PI / 2 };
+
+/** Where in a bus someone ends up: sat (hips at `hip`, sat as `pose`), or standing with the feet at `hip` facing `face`. */
+export interface BusPlace { hip: V; pose: Pose | null; face: number }
+
+/** Walking from where the feet are along to (x, z) on a floor at y: a step every 0.55 m or so, the feet either side of the line. Adds frames from `t`, returns the end. */
+function strideTo(frames: Frame[], s: number, t: number, feet: [V, V], x: number, z: number, y: number, lead: 0 | 1, bend = 0.06): { t: number; lead: 0 | 1 } {
+  const mx = (feet[0][0] + feet[1][0]) / 2, mz = (feet[0][2] + feet[1][2]) / 2;
+  const dx = x - mx, dz = z - mz, L = Math.hypot(dx, dz);
+  if (L < 0.05) return { t, lead };
+  const yaw = Math.atan2(dx, dz), lx = Math.cos(yaw), lz = -Math.sin(yaw), hipH = BODY.hipY * s, ank = BODY.footH * s;
+  const n = Math.max(1, Math.ceil(L / 0.55));
+  for (let k = 1; k <= n; k++) {
+    const u = k / n, cx = mx + dx * u, cz = mz + dz * u;
+    // The stepping foot out ahead of the hips, the other where it was.
+    const side = lead === 0 ? 1 : -1, ahead = k === n ? 0 : 0.2;
+    feet[lead] = [cx + (dx / L) * ahead + lx * side * 0.1, y + ank, cz + (dz / L) * ahead + lz * side * 0.1];
+    t += 0.36;
+    frames.push(body(t, s, { hip: [cx - (dx / L) * 0.05, y + hipH - 0.03, cz - (dz / L) * 0.05], yaw, bend, feet: [{ at: feet[0] }, { at: feet[1] }] }));
+    lead = (1 - lead) as 0 | 1;
+  }
+  // The trailing foot brought up beside the other.
+  const side = lead === 0 ? 1 : -1;
+  feet[lead] = [x + lx * side * 0.1, y + ank, z + lz * side * 0.1];
+  t += 0.3;
+  frames.push(body(t, s, { hip: [x, y + hipH - 0.02, z], yaw, bend: bend * 0.5, feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  return { t, lead: (1 - lead) as 0 | 1 };
+}
+
+/** From standing in the aisle beside a seat: turned and sat down in it. */
+function sitInto(frames: Frame[], s: number, t: number, feet: [V, V], place: BusPlace, floor: number): number {
+  const H = place.hip, ank = BODY.footH * s;
+  // Turned to face along the bus beside it, lowered onto its front edge, then sat back.
+  t += 0.35;
+  frames.push(body(t, s, { hip: [(H[0] + AISLE_X) / 2, H[1] + 0.12, H[2] + 0.12], yaw: -0.3 * Math.sign(H[0] - AISLE_X), bend: 0.35, nod: 0.1, feet: [{ at: [H[0] + 0.1, floor + ank, H[2] + 0.38] }, { at: [H[0] - 0.1, floor + ank, H[2] + 0.36] }] }));
+  t += 0.35;
+  frames.push(seatFrame(t, place.pose!, [H[0], H[1] - BODY.hipY, H[2]], s));
+  void feet;
+  return t;
+}
+
+/** The floor's height under a point along a bus (the low floor, the raised one at the back, the pod over the front wheel). */
+const busFloor = (z: number) => (z < -1.95 ? 0.62 : BUS.floor);
+
+/**
+ * Getting on a bus by its front door (ISSUES P49), from as the walker stands by it: a hand on the
+ * door's pole, a step up onto the low floor, in past the fare box, down the aisle, and sat in `place`
+ * (or stood there holding on).
+ */
+export function busOn(from: Walker, s: number, place: BusPlace): Move {
+  const frames: Frame[] = [walkerFrame(0, from, s)];
+  const hipH = BODY.hipY * s, ank = BODY.footH * s, F = BUS.floor;
+  const pole: Hand = { at: [-(BUS.hw - 0.08), 1.25, DOOR_Z - 0.5], pole: [0.3, -0.6, 0.6] };
+  // A hand on the pole, the leading foot up on the step.
+  let feet: [V, V] = [[SILL_X + 0.05, F + ank, DOOR_Z + 0.12], [BUS_DOOR_SPOT.x - 0.05, ank, DOOR_Z - 0.12]];
+  frames.push(body(0.4, s, { hip: [-(BUS.hw + 0.12), hipH + 0.05, DOOR_Z], yaw: Math.PI / 2, bend: 0.18, nod: 0.15, hands: [null, pole], grip: [0, 1], feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  // Up and in, the other foot after.
+  feet = [[SILL_X + 0.05, F + ank, DOOR_Z + 0.12], [SILL_X + 0.4, F + ank, DOOR_Z - 0.1]];
+  frames.push(body(0.8, s, { hip: [SILL_X + 0.28, F + hipH - 0.02, DOOR_Z], yaw: Math.PI / 2 + 0.4, bend: 0.1, hands: [null, pole], grip: [0, 0.6], feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  let t = 0.8, lead: 0 | 1 = 0;
+  const H = place.hip, seated = !!place.pose;
+  // Down the aisle to beside the seat (the seat's row, from the aisle), or to the standing place.
+  const endX = seated ? AISLE_X : H[0], endZ = seated ? H[2] + 0.35 : H[2];
+  ({ t, lead } = strideTo(frames, s, t, feet, AISLE_X, Math.min(DOOR_Z - 0.6, endZ + 0.6), F, lead));
+  ({ t, lead } = strideTo(frames, s, t, feet, endX, endZ, busFloor(endZ), lead));
+  if (seated) t = sitInto(frames, s, t, feet, place, busFloor(H[2]));
+  else {
+    t += 0.4;
+    frames.push(standFrame(t, H[0], H[2], place.face, s, H[1]));
+  }
+  return new Move('bus-on', new Track(frames), s, null, null, 0, null, 1);
+}
+
+/** Getting off by the front door (ISSUES P49): up out of `place`, along the aisle, down the step, a pace out from the bus. */
+export function busOff(s: number, place: BusPlace): Move {
+  const H = place.hip, ank = BODY.footH * s, F = BUS.floor, hipH = BODY.hipY * s;
+  const frames: Frame[] = [];
+  let t = 0;
+  const floor = busFloor(H[2]);
+  let feet: [V, V];
+  if (place.pose) {
+    frames.push(seatFrame(0, place.pose, [H[0], H[1] - BODY.hipY, H[2]], s));
+    // Up out of the seat into the aisle.
+    feet = [[AISLE_X + 0.1, floor + ank, H[2] + 0.35], [AISLE_X - 0.1, floor + ank, H[2] + 0.3]];
+    t = 0.45;
+    frames.push(body(t, s, { hip: [(H[0] + AISLE_X) / 2, H[1] + 0.15, H[2] + 0.15], yaw: 0, bend: 0.4, nod: 0.1, feet: [{ at: feet[0] }, { at: feet[1] }] }));
+    t += 0.35;
+    frames.push(body(t, s, { hip: [AISLE_X, floor + hipH - 0.02, H[2] + 0.3], yaw: 0, bend: 0.05, feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  } else {
+    frames.push(standFrame(0, H[0], H[2], place.face, s, H[1]));
+    feet = [[H[0] + 0.1, H[1] + ank, H[2]], [H[0] - 0.1, H[1] + ank, H[2]]];
+  }
+  let lead: 0 | 1 = 1;
+  ({ t, lead } = strideTo(frames, s, t, feet, AISLE_X, DOOR_Z - 0.55, floor, lead));
+  ({ t, lead } = strideTo(frames, s, t, feet, SILL_X + 0.3, DOOR_Z, F, lead));
+  // A hand on the pole, down the step, and a pace out.
+  const pole: Hand = { at: [-(BUS.hw - 0.08), 1.25, DOOR_Z - 0.5], pole: [0.3, -0.6, 0.6] };
+  t += 0.4;
+  feet = [[BUS_DOOR_SPOT.x - 0.1, ank, DOOR_Z + 0.12], feet[1]];
+  frames.push(body(t, s, { hip: [-(BUS.hw + 0.05), hipH + 0.05, DOOR_Z], yaw: -Math.PI / 2, bend: 0.15, nod: 0.15, hands: [null, pole], grip: [0, 1], feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  // A pace out, turned to go on along the kerb the way the bus faces.
+  t += 0.5;
+  const endX = BUS_DOOR_SPOT.x - 0.4, endYaw = -0.5;
+  frames.push(standFrame(t, endX, DOOR_Z + 0.15, endYaw, s));
+  return new Move('bus-off', new Track(frames), s, null, null, 0, { x: endX, z: DOOR_Z + 0.15, yaw: endYaw }, 1);
+}
+
+/**
+ * Taking a bus (ISSUES P49): up the step by the front door, across to the driver, hauled up out of
+ * the seat by the collar and shoved out of the door, and sat down at the wheel. `victim`: the driver as sat.
+ */
+export function busJack(from: Walker, s: number, victim: { scale: number; pose: Pose }): Move {
+  const frames: Frame[] = [walkerFrame(0, from, s)];
+  const hipH = BODY.hipY * s, ank = BODY.footH * s, F = BUS.floor, D: V = [BUS_DRIVER.x, BUS_DRIVER.y, BUS_DRIVER.z];
+  const pole: Hand = { at: [-(BUS.hw - 0.08), 1.25, DOOR_Z - 0.5], pole: [0.3, -0.6, 0.6] };
+  frames.push(body(0.3, s, { hip: [-(BUS.hw + 0.1), hipH + 0.05, DOOR_Z], yaw: Math.PI / 2, bend: 0.2, nod: 0.15, hands: [null, pole], grip: [0, 1], feet: [{ at: [SILL_X + 0.05, F + ank, DOOR_Z + 0.12] }, { at: [BUS_DOOR_SPOT.x - 0.05, ank, DOOR_Z - 0.12] }] }));
+  // In and straight across at the driver, hands on the collar.
+  const collar = (k: number): V => [D[0] - 0.05 * k, D[1] + 0.48 + 0.1 * k, D[2] + 0.02];
+  frames.push(body(0.62, s, { hip: [SILL_X + 0.35, F + hipH - 0.02, DOOR_Z + 0.05], yaw: Math.PI / 2 + 0.25, bend: 0.2, look: 0.2, feet: [{ at: [SILL_X + 0.45, F + ank, DOOR_Z + 0.2] }, { at: [SILL_X + 0.2, F + ank, DOOR_Z - 0.1] }] }));
+  frames.push(body(0.95, s, { hip: [0.0, F + hipH - 0.05, D[2] - 0.1], yaw: Math.PI / 2 + 0.3, bend: 0.4, nod: 0.15, hands: [{ at: collar(0) }, { at: [D[0] - 0.12, D[1] + 0.35, D[2] - 0.1] }], feet: [{ at: [0.05, F + ank, D[2] + 0.12] }, { at: [-0.25, F + ank, D[2] - 0.3] }] }));
+  // Hauled up and round, and flung out of the door.
+  frames.push(body(1.3, s, { hip: [-0.25, F + hipH - 0.04, D[2] - 0.3], yaw: -Math.PI / 2 + 0.6, bend: 0.2, look: -0.3, hands: [{ at: [0.15, F + 1.15, D[2] - 0.2] }, { at: [0.1, F + 1.0, D[2] - 0.45] }], feet: [{ at: [-0.1, F + ank, D[2] - 0.05] }, { at: [-0.45, F + ank, D[2] - 0.5] }] }));
+  frames.push(body(1.6, s, { hip: [-0.45, F + hipH - 0.06, D[2] - 0.45], yaw: -Math.PI / 2 + 0.2, bend: 0.25, hands: [{ at: [-0.95, F + 1.0, DOOR_Z] }, { at: [-0.9, F + 0.9, DOOR_Z - 0.25] }], feet: [{ at: [-0.3, F + ank, D[2] - 0.25] }, { at: [-0.65, F + ank, DOOR_Z - 0.1] }] }));
+  // Round to the seat and down behind the wheel.
+  frames.push(body(2.0, s, { hip: [0.25, F + hipH - 0.04, D[2] - 0.1], yaw: Math.PI / 2 + 0.8, bend: 0.15, feet: [{ at: [0.35, F + ank, D[2] + 0.1] }, { at: [0.1, F + ank, D[2] - 0.2] }] }));
+  frames.push(body(2.35, s, { hip: [D[0] - 0.12, D[1] + 0.12, D[2] - 0.05], yaw: 0.6, bend: 0.3, feet: [{ at: [D[0] + 0.05, F + ank, D[2] + 0.4] }, { at: [D[0] - 0.25, F + ank, D[2] + 0.25] }] }));
+  frames.push(seatFrame(2.7, DRIVING_CAB, [D[0], D[1] - BODY.hipY, D[2]], s));
+  // The driver: sat, startled, hauled up and round, out of the door.
+  const vs = victim.scale, vh = BODY.hipY * vs, vank = BODY.footH * vs;
+  const vf = [seatFrame(0, victim.pose, [D[0], D[1] - BODY.hipY, D[2]], vs), seatFrame(0.7, victim.pose, [D[0], D[1] - BODY.hipY, D[2]], vs)];
+  vf.push(body(0.95, vs, { hip: [D[0], D[1] + 0.05, D[2]], yaw: -0.5, bend: -0.1, look: -0.5, hands: [{ at: [D[0] + 0.05, D[1] + 0.55, D[2] + 0.25] }, { at: [D[0] - 0.15, D[1] + 0.5, D[2] + 0.3] }], feet: [{ at: [D[0] + 0.1, F + vank, D[2] + 0.45] }, { at: [D[0] - 0.1, F + vank, D[2] + 0.45] }] }));
+  vf.push(body(1.3, vs, { hip: [0.1, F + vh - 0.1, D[2] - 0.2], yaw: -Math.PI / 2 + 0.4, bend: 0.35, nod: 0.3, feet: [{ at: [0.25, F + vank, D[2] - 0.05] }, { at: [-0.1, F + vank, D[2] - 0.3] }] }));
+  vf.push(body(1.6, vs, { hip: [-0.85, F + vh - 0.15, DOOR_Z - 0.05], yaw: -Math.PI / 2, bend: 0.5, nod: 0.3, roll: 0.2, feet: [{ at: [-0.6, F + vank, DOOR_Z] }, { at: [-1.05, F + vank, DOOR_Z - 0.2] }] }));
+  const v: Victim = { track: new Track(vf), scale: vs, letGo: 1.6, fling: new THREE.Vector3(-2.6, 0.6, -0.2) };
+  return new Move('bus-on', new Track(frames), s, null, v, 0, null, 1);
 }

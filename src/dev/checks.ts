@@ -13,16 +13,18 @@ import { BALL_RADIUS } from '../world/pavedStreets';
 import { asphaltTrims, trimEnds } from '../world/ground';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
-import { PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
+import { APRON, PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
 import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
 import { centreTopOf } from '../vehicles/cycles';
 import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
+import { carIn, standing } from '../people/boarding';
+import { BODY } from '../people/body';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import type { GraphEdge } from '../world/roadGraph';
-import { CARS, carGeometry, carShape } from '../vehicles/cars';
+import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
 import { massOf } from '../vehicles/fleet';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
@@ -625,6 +627,30 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (carriagewayAt(x, y, 0.3)) bad.push([x, y]);
     }
     return { value: bad.length, detail: [`桥面上 ${onDeck} 棵（不画）`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  // R52：路名灯箱、指示牌、限速牌、消防栓、垃圾桶这些街道设施（world.amenities）和电线杆不立在车行道上，
+  // 也不立在路口中间的补底沥青上（人行道、铺装、桥面上的不算；窄巷边上铺到墙根的那 1.1 m 也不算，巷口的杆子本来就立在那）。
+  await check('furniture-on-carriageways', () => {
+    const bad: [number, number][] = [];
+    const kinds = new Map<string, number>();
+    const byWall = (x: number, y: number) => {
+      let hit = false;
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      return hit;
+    };
+    const at = (x: number, y: number, what: string) => {
+      const asphalt = !!carriagewayAt(x, y, 0.1)
+        || (terrain.junctionFillAt(x, y) && !g.pavements.contains(x, y) && !paved.paves(x, y) && !terrain.deckAt(x, y) && !byWall(x, y));
+      if (!asphalt) return;
+      bad.push([x, y]);
+      kinds.set(what, (kinds.get(what) ?? 0) + 1);
+    };
+    const a = world.amenities ?? [];
+    for (let i = 0; i + 4 < a.length; i += 5) at(a[i], a[i + 1], `设施种类 ${a[i + 3]}`);
+    const p = world.poles ?? [];
+    for (let i = 0; i + 3 < p.length; i += 4) at(p[i], p[i + 1], '电线杆');
+    return { value: bad.length, detail: [`设施 ${a.length / 5} 个，电线杆 ${p.length / 4} 根`, ...[...kinds].map(([k, n]) => `${k}：${n}`), ...(bad.length ? [places(bad)] : [])] };
   });
 
   // B58：有绿化带的路（断面 split: 'belt'）两个路口之间够长的，中段要画出绿化带（以前一处判断写宽了，大半没画）。
@@ -3223,6 +3249,246 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       Math.random = random;
     }
     return { value: bad.length, detail: [`图标 ${minimap.icons.length} 个；随机路线走路 ${walks}、开车 ${drives}，找到 ${found}`, ...bad.slice(0, 12)] };
+  });
+
+  await check('ride-skip', async () => {
+    const player = g.player, traffic = g.traffic, cam: THREE.PerspectiveCamera = g.camera, ragdolls = g.ragdolls;
+    const DT = 1 / 60;
+    const bad: string[] = [];
+    const info: string[] = [];
+    // Across the front seats from the passenger's door (ISSUES P49): over the middle, bent under the roof.
+    {
+      const model = CARS.findIndex((c) => c.id === 'sedan');
+      const move = carIn(Math.max(0, model), -1, standing(-1.4, 0.3, Math.PI / 2), 1);
+      const out = { mocap: null } as unknown as Parameters<typeof move.pose>[1], root = new THREE.Vector3(), at = { door: 0, tip: 0 };
+      let lowest = Infinity, highest = -Infinity, across = 0;
+      for (let t = move.duration - 1.4; t <= move.duration; t += 0.05) {
+        move.pose(t, out, root, at);
+        const hipY = ((out as { mocap: { hip: THREE.Vector3 } }).mocap.hip.y + BODY.hipY);
+        const hipX = root.x + (out as { mocap: { hip: THREE.Vector3 } }).mocap.hip.x;
+        highest = Math.max(highest, hipY);
+        lowest = Math.min(lowest, hipX);
+        across = Math.max(across, hipX);
+      }
+      info.push(`副驾驶爬过去：髋最高 ${highest.toFixed(2)} m，从 ${lowest.toFixed(2)} 到 ${across.toFixed(2)} m`);
+      if (lowest > -0.2 || across < 0.2) bad.push('副驾驶爬过去没从右边座位挪到左边');
+      // (Up no more than 0.1 m off the seat: sat up straight the head is already close under a saloon's roof.)
+      const seatY = carLayout(Math.max(0, model)).seat.y;
+      if (highest > seatY + 0.1) bad.push(`副驾驶爬过去髋抬到座位上 ${(highest - seatY).toFixed(2)} m，头会顶穿车顶`);
+    }
+    // A bus: walked up to, on by the front door to a seat, on to the next stop, off; another taken.
+    const random = Math.random;
+    Math.random = seeded(49);
+    try {
+      const sx = world.spawn.x, sy = world.spawn.y;
+      player.teleport(sx, sy);
+      traffic.reset();
+      cam.position.set(sx, 40, -sy + 40);
+      cam.lookAt(sx, 0, -sy);
+      cam.updateMatrixWorld();
+      const who = () => ({ x: player.position.x, y: -player.position.z, z: player.position.y, speed: 0, vehicle: null, riding: g.riding });
+      for (let k = 0; k < 240; k++) traffic.update(DT, cam, who());
+      const spot = (a: { x: number; y: number; heading: number }) => { const fx = Math.sin(a.heading), fy = -Math.cos(a.heading); return [a.x + fx * BUS.frontDoor + fy * (BUS.hw + 1.2), a.y + fy * BUS.frontDoor - fx * (BUS.hw + 1.2)]; };
+      const standable = (a: { x: number; y: number; z: number; heading: number }) => { const [x, y] = spot(a); return player.roomAt(x, y, a.z) && Math.abs(terrain.heightAt(x, y, a.z) - a.z) < 0.3 && !terrain.isOpenWater(x, y, a.z); };
+      const buses = () => (traffic.agents as { id: number; type: number; x: number; y: number; z: number; heading: number; speed: number; dwell: number; passengers: { player?: boolean }[] }[]).filter((a) => a.type === VehicleType.Bus);
+      const tick = () => {
+        traffic.update(DT, cam, who());
+        if (g.boarding) g.stepBoarding(DT);
+        ragdolls.update(DT, g.ragWorld, g.ragNear);
+      };
+      const until = (n: number, done: () => boolean) => { for (let i = 0; i < n; i++) { tick(); if (done()) return true; } return false; };
+      /** A bus held where it stands, the player put by its front door. */
+      const pick = (skip = 0) => {
+        const a = buses().filter(standable)[skip] ?? null;
+        if (!a) return null;
+        traffic.holdBus(a.id, 30);
+        until(600, () => Math.abs(a.speed) < 0.05);
+        const [x, y] = spot(a);
+        player.recover();
+        player.teleport(x, y, a.heading - Math.PI / 2, a.z);
+        return a;
+      };
+      const a = pick();
+      if (!a) bad.push(`出生点附近 ${buses().length} 辆公交，车门外都站不住`);
+      else {
+        info.push(`公交 ${a.id}，门外 ${fmt(spot(a)[0], spot(a)[1])}`);
+        if (!g.startBus(a.id, false)) bad.push('上公交没开始');
+        until(1200, () => !g.boarding);
+        const me = a.passengers.find((p) => p.player);
+        if (g.boarding || g.riding !== a.id || !me) bad.push(`没坐上公交（${g.boarding ? '还在上车' : `riding ${g.riding}`}）`);
+        else {
+          // On to the next stop: there, stopped at it with its doors about to open.
+          const got = traffic.skipToStop(a.id);
+          const stops: number[] = world.busStops ?? [];
+          let near = Infinity;
+          for (let i = 0; i + 1 < stops.length; i += BUS_STOP_STRIDE) near = Math.min(near, Math.hypot(stops[i] - a.x, stops[i + 1] - a.y));
+          if (!got) bad.push('跳不到下一站');
+          else {
+            info.push(`跳到 ${got.stop}，${Math.round(got.distance)} m，离站牌 ${near.toFixed(1)} m`);
+            if (near > 12 || a.dwell <= 0) bad.push(`跳站后车不在站上（离站牌 ${near.toFixed(1)} m，停站 ${a.dwell.toFixed(1)} s）`);
+            if (!a.passengers.some((p) => p.player)) bad.push('跳站后主角不在车上');
+          }
+          // (Riding, the player goes along with the bus: main.ts puts them at their seat each frame.)
+          player.teleport(a.x, a.y, a.heading, a.z);
+          // Off: the doors open, up out of the seat, down the step onto the road beside it.
+          until(400, () => traffic.busDoors(a.id) >= 0.8);
+          g.leaveBus();
+          until(900, () => !g.boarding);
+          const px = player.position.x, py = -player.position.z;
+          const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), side = (px - a.x) * fy + (py - a.y) * -fx;
+          const ground = terrain.heightAt(px, py, player.position.y);
+          if (g.boarding || g.riding) bad.push('没下得了车');
+          else if (side < BUS.hw + 0.1) bad.push(`下车后人在车身里（离车中线 ${side.toFixed(2)} m）`);
+          else if (Math.abs(player.position.y - ground) > 0.05) bad.push(`下车后脚不贴地（差 ${(player.position.y - ground).toFixed(2)} m）`);
+          if (a.passengers.some((p) => p.player)) bad.push('下车后主角还在乘客里');
+        }
+      }
+      // Taking one: up the step, the driver hauled out of the door, at the wheel.
+      const b = pick(1) ?? pick(0);
+      if (b) {
+        const rags = ragdolls.count;
+        if (!g.startBus(b.id, true)) bad.push('抢公交没开始');
+        until(1200, () => !g.boarding);
+        if (g.driver?.vehicle.type !== VehicleType.Bus) bad.push('抢公交没坐到方向盘后面');
+        else if (traffic.agents.some((o: { id: number }) => o.id === b.id)) bad.push('抢到的公交还在车流里');
+        if (ragdolls.count <= rags) bad.push('司机没被拽下车');
+        else info.push(`抢公交 ${b.id}：司机拽下车，坐上方向盘`);
+        if (g.driver) g.exit(undefined, true);
+      }
+      // The ferry: straight across, alongside the other landing.
+      const ferry = g.ferry;
+      if (ferry) {
+        const i = ferry.boats.findIndex((x: { docked: boolean }) => x.docked);
+        ferry.board(i);
+        const eye = cam.position;
+        for (let k = 0; k < 6000 && ferry.boats[i].docked; k++) ferry.update(DT, eye);
+        const to = ferry.ride()?.to;
+        // (The other boat lying at the landing it goes to: not till that one has gone.)
+        for (let k = 0; k < 3600 && !ferry.canSkip() && !ferry.boats[i].docked; k++) ferry.update(DT, eye);
+        if (!ferry.canSkip()) info.push('渡船：一直没能跳（对岸有船或已经到了）');
+        else if (!ferry.skip()) bad.push('渡船跳不过去');
+        else {
+          ferry.update(DT, eye);
+          const r = ferry.ride();
+          if (!r?.docked || r.at !== to) bad.push(`渡船跳过去没靠上${to}（${r?.docked ? r.at : '还在开'}）`);
+          else info.push(`渡船：直接到${to}`);
+        }
+        ferry.alight();
+      }
+      // A taxi: to the waypoint, the fare by the way it drives.
+      for (let k = 0; k < 240 && !(traffic.agents as { type: number; model: number; driver: unknown }[]).some((o) => o.type === VehicleType.Car && CARS[o.model]?.extra === 'taxi' && o.driver); k++) tick();
+      const taxi = (traffic.agents as { id: number; type: number; model: number; driver: unknown; x: number; y: number; z: number }[]).find((o) => o.type === VehicleType.Car && CARS[o.model]?.extra === 'taxi' && o.driver);
+      if (!taxi) info.push('附近没有出租车，没试打车');
+      else {
+        player.recover();
+        player.teleport(taxi.x + 3, taxi.y, 0, taxi.z);
+        // A street cars drive, a kilometre or so off.
+        let tx = taxi.x, ty = taxi.y;
+        for (const e of graph.edges as GraphEdge[]) {
+          if (!traffic.canDrive(VehicleType.Car, e) || e.line.length < 40) continue;
+          const m = Math.floor(e.line.pts.length / 4) * 2, ex = e.line.pts[m], ey = e.line.pts[m + 1], d = Math.hypot(ex - taxi.x, ey - taxi.y);
+          if (d > 900 && d < 1400 && g.boundary.contains(ex, ey)) { tx = ex; ty = ey; break; }
+        }
+        const save = g.minimap.target;
+        g.minimap.target = { x: tx, y: ty };
+        const toast = document.getElementById('toast')!;
+        toast.textContent = '';
+        g.hailTaxi(taxi.id);
+        await new Promise((r) => setTimeout(r, 900));
+        const d = Math.hypot(player.position.x - tx, -player.position.z - ty);
+        info.push(`打车：${toast.textContent}，下车离目的地 ${Math.round(d)} m`);
+        if (!/元/.test(toast.textContent ?? '')) bad.push(`打车没到（${toast.textContent}）`);
+        else if (d > 80) bad.push(`打车下车离目的地 ${Math.round(d)} m`);
+        g.minimap.target = save;
+      }
+    } finally {
+      Math.random = random;
+      traffic.reset();
+      player.recover();
+      atSpawn();
+    }
+    return { value: bad.length, detail: [...info, ...bad] };
+  });
+
+  await check('hud-keys', () => {
+    const hud = g.hud, pause = g.pause, view = g.view, player = g.player, f = g.fences;
+    const bad: string[] = [];
+    // The prompt's keys on key caps.
+    const caps = (t: string) => { hud.setPrompt(t); return [...document.querySelectorAll('#prompt kbd')].map((k) => k.textContent).join(','); };
+    for (const [t, want] of [['按 F 上车', 'F'], ['按 空格 翻过去', '空格'], ['车翻了：按住 A / D 晃回来 · 按 F 爬出来', 'A,D,F'], ['乘坐 2 路 · 下一站：察院场　按 F 下车 · G 抢方向盘', 'F,G'], ['南广场只能坐摆渡船回古城', '']] as [string, string][]) {
+      if (caps(t) !== want) bad.push(`提示「${t}」的键帽是 ${caps(t) || '无'}，应为 ${want || '无'}`);
+    }
+    hud.setPrompt('');
+    // H: hidden till asked for, then the groups for what the player is doing, following along.
+    const helpEl = document.getElementById('help')!;
+    const titles = () => [...helpEl.querySelectorAll('section > b')].map((b) => b.textContent).join(',');
+    if (hud.helpShown) bad.push('一开始操作说明就开着');
+    hud.toggleHelp('drive');
+    if (!titles().includes('开车') || titles().includes('走路')) bad.push(`开车时 H 弹出的是 ${titles()}`);
+    hud.setHelpMode('swim');
+    if (!titles().includes('游泳') || titles().includes('开车')) bad.push(`游泳时 H 弹出的是 ${titles()}`);
+    hud.toggleHelp('foot');
+    if (hud.helpShown) bad.push('再按 H 没收起来');
+    // The pause menu: up, the same Esc doesn't shut it, settings take and are kept.
+    pause.open();
+    if (!pause.isOpen || pause.root.hidden) bad.push('暂停菜单没打开');
+    pause.key();
+    if (!pause.isOpen) bad.push('打开暂停的同一下 Esc 把它又关了');
+    const keys = pause.root.querySelectorAll('.pause-keys kbd').length;
+    if (keys < 40) bad.push(`暂停菜单的操作说明只有 ${keys} 个键帽`);
+    const was = { sensitivity: Math.round(view.sensitivity * 100), invertY: view.invertY };
+    view.configure({ sensitivity: 150, invertY: false });
+    // (Driving, the mouse tilts the look round on top of the chase; on foot, the camera's own pitch: whichever this camera is in after the checks before.)
+    const tilt = () => (view.mode === 'vehicle' ? view.userPitch : view.pitch);
+    const saved = { pitch: view.pitch, userPitch: view.userPitch };
+    const p0 = tilt();
+    view.rotate(0, 20);
+    const up = tilt() - p0;
+    view.configure({ invertY: true });
+    const p1 = tilt();
+    view.rotate(0, 20);
+    if (Math.abs(view.sensitivity - 1.5) > 1e-6) bad.push(`灵敏度设 150% 后是 ${view.sensitivity}`);
+    if (Math.sign(tilt() - p1) !== -Math.sign(up) || !up) bad.push('鼠标上下反过来没反');
+    Object.assign(view, saved);
+    view.configure(was);
+    pause.close();
+    if (pause.isOpen || !pause.root.hidden) bad.push('暂停菜单关不掉');
+    // Facing a railing or a flower box, near enough to climb it: the space key hint; turned away, or on open ground, none.
+    let shown = 0, tried = 0, wrong = 0;
+    const n = f.z.length, stride = Math.max(1, Math.floor(n / 40));
+    for (let i = 0; i < n && tried < 40; i += stride) {
+      if (f.state[i] !== 0) continue;
+      const ax = f.seg[i * 4], ay = f.seg[i * 4 + 1], bx = f.seg[i * 4 + 2], by = f.seg[i * 4 + 3];
+      const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+      const cx = ax + ux * len / 2, cy = ay + uy * len / 2;
+      const side = [1, -1].find((k) => player.roomAt(cx - uy * 1.6 * k, cy + ux * 1.6 * k, f.z[i]) && !terrain.isOpenWater(cx - uy * 1.6 * k, cy + ux * 1.6 * k, f.z[i]));
+      if (!side) continue;
+      const nx = -uy * side, ny = ux * side, heading = Math.atan2(-nx, ny);
+      player.recover();
+      player.teleport(cx + nx * 0.7, cy + ny * 0.7, heading, f.z[i]);
+      tried++;
+      if (player.vaultAhead()) shown++;
+      player.teleport(cx + nx * 0.7, cy + ny * 0.7, heading + Math.PI, f.z[i]);
+      if (player.vaultAhead() && [1.1, 1.4, 1.7].every((d) => player.roomAt(cx + nx * d, cy + ny * d, f.z[i]))) wrong++;
+    }
+    if (shown < tried * 0.8 || tried < 20) bad.push(`对着栏杆花箱提示翻过去的只有 ${shown} / ${tried} 处`);
+    const sx = world.spawn.x, sy = world.spawn.y, z0 = terrain.heightAt(sx, sy, 0);
+    let open = 0;
+    for (let k = 0; k < 16; k++) {
+      const h = (k * Math.PI) / 8;
+      if (![0.5, 1, 1.5, 2].every((d) => player.roomAt(sx + Math.sin(h) * d, sy - Math.cos(h) * d, z0))) continue;
+      player.teleport(sx, sy, h, z0);
+      if (player.vaultAhead()) wrong++;
+      open++;
+    }
+    if (wrong) bad.push(`没东西可翻也提示翻过去 ${wrong} 次`);
+    // Swimming near a ladder, near river steps: pointed out.
+    const lad = (g.ladders ?? [])[0], step = (g.riverSteps ?? [])[0];
+    if (lad && !g.swimPrompt(lad.x + lad.nx * 3, lad.y + lad.ny * 3).includes('爬梯')) bad.push(`爬梯 ${fmt(lad.x, lad.y)} 边上游泳没提示`);
+    if (step && !g.swimPrompt(step.x, step.y).includes('河埠头')) bad.push(`河埠头 ${fmt(step.x, step.y)} 边上游泳没提示`);
+    player.recover();
+    atSpawn();
+    return { value: bad.length, detail: [`栏杆花箱 ${shown}/${tried} 处提示，出生点空地 ${open} 个方向`, ...bad.slice(0, 12)] };
   });
 
   // B74：摆渡船来回：两条船都靠得上两个码头，走的时候一直在水里、彼此不撞、加减速不超过船的能耐；在平门码头上船，

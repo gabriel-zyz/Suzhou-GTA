@@ -144,25 +144,69 @@ body {
   display: none;
 }
 
+/* The keys (H, ISSUES P48): only those for what the player is doing now. */
 #help {
   position: absolute;
   right: 18px;
   top: 18px;
+  max-width: 360px;
   padding: 12px 14px;
   font-size: 13px;
-  line-height: 1.9;
-  background: rgba(12, 15, 18, 0.62);
-  border-radius: 6px;
+  line-height: 1.7;
+  background: rgba(12, 15, 18, 0.66);
+  border-left: 3px solid #b8322c;
+  border-radius: 4px;
   backdrop-filter: blur(6px);
 }
-#help[hidden] {
+#help[hidden],
+#keyhint[hidden] {
   display: none;
 }
-#help b {
+#help section + section,
+.pause-keys section {
+  margin-top: 8px;
+}
+#help b,
+.pause-keys b {
   display: block;
   font-size: 12px;
   letter-spacing: 0.2em;
-  opacity: 0.75;
+  color: #e8b64c;
+  margin-bottom: 2px;
+}
+.keys-row {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.keys-caps {
+  flex: none;
+  min-width: 92px;
+  white-space: nowrap;
+}
+.keys-caps i {
+  font-style: normal;
+  opacity: 0.6;
+  margin-right: 4px;
+}
+.keys-foot {
+  margin-top: 10px;
+  font-size: 12px;
+  opacity: 0.7;
+}
+#keyhint {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  padding: 6px 12px;
+  font-size: 13px;
+  background: rgba(12, 15, 18, 0.55);
+  border-radius: 4px;
+  transition: opacity 0.8s ease;
+}
+#keyhint.gone,
+#help:not([hidden]) ~ #keyhint {
+  opacity: 0;
 }
 kbd {
   display: inline-block;
@@ -174,6 +218,18 @@ kbd {
   background: #efeae0;
   border-radius: 3px;
   margin-right: 4px;
+}
+
+/* Skipping a ride (ISSUES P49): to black and back. */
+#fade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+#fade.on {
+  opacity: 1;
 }
 
 #toast {
@@ -203,10 +259,22 @@ kbd {
   font-size: 16px;
   font-weight: 700;
   background: rgba(12, 15, 18, 0.66);
+  border-left: 3px solid #e8b64c;
   border-radius: 4px;
   white-space: nowrap;
 }
-#prompt[hidden],
+#prompt[hidden] {
+  display: none;
+}
+#prompt kbd {
+  margin: 0 2px;
+  vertical-align: 1px;
+}
+#prompt i {
+  font-style: normal;
+  opacity: 0.6;
+  margin-right: 4px;
+}
 /* Breath (ISSUES P43): a thin bar over the minimap, only while it isn't full. */
 #stamina {
   position: absolute;
@@ -300,8 +368,189 @@ kbd {
   #street {
     font-size: 20px;
   }
-  #help {
+  #help,
+  #keyhint {
     display: none;
+  }
+}
+
+/* ---------- pause menu (Esc, ISSUES P48) ---------- */
+#pause {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  background: #101418;
+}
+#pause::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, rgba(16, 20, 24, 0.94) 0%, rgba(16, 20, 24, 0.8) 34%, rgba(16, 20, 24, 0.55) 100%);
+}
+.pause-shot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: blur(3px) saturate(0.7);
+}
+.pause-side,
+.pause-pane {
+  position: relative;
+  z-index: 2;
+}
+#pause[hidden] {
+  display: none;
+}
+.pause-side {
+  flex: none;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: clamp(24px, 6vh, 64px) 28px 28px clamp(24px, 4vw, 56px);
+}
+.pause-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 28px;
+}
+.pause-brand .seal {
+  background: #b8322c;
+  color: #fff;
+  font-weight: 800;
+  font-size: 17px;
+  line-height: 1.15;
+  padding: 8px;
+  border-radius: 4px;
+  text-align: center;
+}
+.pause-title {
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.pause-sub {
+  font-size: 11px;
+  letter-spacing: 0.25em;
+  opacity: 0.65;
+}
+.pause-side button {
+  text-align: left;
+  padding: 8px 12px 8px 14px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: rgba(243, 239, 230, 0.72);
+  font: inherit;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.pause-side button.on {
+  color: #e8b64c;
+  border-left-color: #e8b64c;
+  background: linear-gradient(90deg, rgba(232, 182, 76, 0.14), rgba(232, 182, 76, 0));
+}
+.pause-side button:focus-visible {
+  outline: 1px solid rgba(232, 182, 76, 0.6);
+}
+.pause-foot {
+  margin-top: auto;
+  font-size: 12px;
+  opacity: 0.7;
+  line-height: 2;
+}
+.pause-pane {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: clamp(24px, 6vh, 64px) clamp(16px, 4vw, 56px) 28px;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.pause-pane h2 {
+  margin: 6px 0 18px;
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  color: #e8b64c;
+}
+.pause-keys {
+  columns: 2 300px;
+  column-gap: 40px;
+}
+.pause-keys section {
+  break-inside: avoid;
+  margin: 0 0 16px;
+}
+.pause-note {
+  max-width: 34em;
+  margin-top: 18px;
+  font-size: 13px;
+  opacity: 0.75;
+}
+.pause-set {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 260px) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(243, 239, 230, 0.1);
+  max-width: 640px;
+}
+.pause-set input[type='range'] {
+  width: 100%;
+  accent-color: #e8b64c;
+}
+.pause-set input[type='checkbox'] {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+  accent-color: #e8b64c;
+}
+.pause-set select {
+  justify-self: start;
+  padding: 4px 8px;
+  border: 1px solid rgba(243, 239, 230, 0.3);
+  border-radius: 4px;
+  background: #1a2126;
+  color: inherit;
+  font: inherit;
+}
+.pause-set output {
+  font-size: 13px;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  #pause {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .pause-side {
+    width: auto;
+    padding: 20px 16px 8px;
+  }
+  .pause-brand {
+    margin-bottom: 12px;
+  }
+  .pause-side button {
+    font-size: 18px;
+  }
+  .pause-foot {
+    display: none;
+  }
+  .pause-pane {
+    overflow: visible;
+    padding: 8px 16px 24px;
+  }
+  .pause-set {
+    grid-template-columns: 1fr;
+    gap: 6px;
   }
 }
 

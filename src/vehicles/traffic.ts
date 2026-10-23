@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
-import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Look, type Pose } from '../people/figures';
+import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, HERO_LOOK, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Look, type Pose } from '../people/figures';
 import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { BODY } from '../people/body';
 import { NIGHT } from '../world/night';
@@ -202,8 +202,8 @@ interface Agent {
   traits: number;
   /** Which kind of e-bike or bike (cycles.ts; 0 for the rest). */
   variant: number;
-  /** Who else is in it: beside the driver (seat 0) or behind them on the right (1, a taxi's fare). */
-  passengers: { look: Look; seat: number }[];
+  /** Who else is in it: beside the driver (seat 0) or behind them on the right (1, a taxi's fare); on a bus, the player among them (ISSUES P49). */
+  passengers: { look: Look; seat: number; player?: boolean }[];
   /** A duty vehicle's beacons going (and its sirens). */
   sirens: boolean;
   cls: number;
@@ -260,6 +260,8 @@ interface Agent {
   steer: number;
   /** Buses: route number, stops ahead on the path (path distance of each shelter's middle), seconds left at a stop. */
   route: string;
+  /** A bus held where it stands with its front door open while the player gets on or off (s left, ISSUES P49). */
+  letIn: number;
   stops: { d: number; stop: number; pull: number }[];
   dwell: number;
   /** Bus pulling in to (or waiting at) a stop, how far open its doors are (0..1), and how long they've been wide open (s). */
@@ -422,7 +424,7 @@ export const WAITING: Pose = { ...DRIVING, armL: -0.5, armR: -0.5, elbowL: -1.65
 /** A passenger: back in the seat, hands in the lap, looking ahead. */
 export const PASSENGER: Pose = { ...DRIVING, armL: -0.3, armR: -0.3, elbowL: -1.15, elbowR: -1.15, head: 0.05 };
 /** On a bus: sat upright, the feet on the floor, hands in the lap; or standing, a hand up on the rail. */
-const BUS_SEATED: Pose = { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.12 };
+export const BUS_SEATED: Pose = { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.12 };
 const HOLDING: Pose = { ...STANDING, armR: -2.75, elbowR: -0.25, hold: false };
 
 /**
@@ -493,7 +495,7 @@ export interface ServingBus {
   stop: number;
   /** Seconds it has stood there with its doors open. */
   open: number;
-  passengers: { look: Look; seat: number }[];
+  passengers: { look: Look; seat: number; player?: boolean }[];
   /** A free seat, or a place to stand holding the rail (100 + n), or null when it's full. */
   place(): number | null;
   /** Keeps its doors open at least this much longer (s). */
@@ -1315,7 +1317,7 @@ export class Traffic {
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
-      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
+      route: ROUTES[Math.floor(Math.random() * ROUTES.length)], letIn: 0, stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
       dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0,
     };
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
@@ -1587,6 +1589,11 @@ export class Traffic {
       target = 0;
     }
     if (a.type === VehicleType.Bus) target = Math.min(target, this.serveStops(a, dt));
+    // Waiting for the player to get on or off (ISSUES P49): stopped there, its doors open.
+    if (a.letIn > 0) {
+      a.letIn -= dt;
+      target = 0;
+    }
     if (a.ending) target = Math.min(target, Math.sqrt(2 * 3 * Math.max(0, a.path.length - a.d - 0.5)));
     if (!Number.isFinite(target)) target = 5;
 
@@ -1884,7 +1891,7 @@ export class Traffic {
       const dist = Math.hypot(a.x - player.x, a.y - player.y);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
-      const gone = (a.ending && a.d >= a.path.length - 0.6) || (!riding && (dist > DESPAWN_RADIUS
+      const gone = this.vanishing.delete(a.id) || (a.ending && a.d >= a.path.length - 0.6) || (!riding && (dist > DESPAWN_RADIUS
         || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40)));
       if (gone) {
         this.releaseAll(a);
@@ -1926,7 +1933,7 @@ export class Traffic {
     if (a.sirens && l.z < 8) l.z += 8;
     if (a.type === VehicleType.Bus) {
       if (a.stunned <= 0 && a.pulling) l.z = a.dwell > 0 && a.dwell < 1.6 ? 1 : a.dwell > 0 ? 0 : 2;
-      const open = a.dwell > 1.3 && Math.abs(a.speed) < 0.2;
+      const open = (a.dwell > 1.3 || a.letIn > 0) && Math.abs(a.speed) < 0.2;
       a.doors = THREE.MathUtils.clamp(a.doors + (open ? dt : -dt) / 1.1, 0, 1);
       a.doorsOpen = a.doors >= 0.9 ? a.doorsOpen + dt : 0;
     }
@@ -1969,7 +1976,7 @@ export class Traffic {
     if (a.driver) {
       v.occupant = a.driver;
       v.occupied = true;
-      v.passengers = a.passengers.map((p) => p.look);
+      v.passengers = a.passengers.filter((p) => !p.player).map((p) => p.look);
     }
     this.fleet.push(v, u[0], u[1], a.spin);
   }
@@ -2700,7 +2707,7 @@ export class Traffic {
     this.releaseAll(a);
     this.agents.splice(this.agents.indexOf(a), 1);
     const [vx, vy] = this.velocity(a, [0, 0]);
-    return { type: a.type, variant: a.variant, model: a.model, green: a.green, plate: a.plate, traits: a.traits, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, passengers: a.passengers.map((p) => p.look), vx, vy, dent: a.dent, health: a.health };
+    return { type: a.type, variant: a.variant, model: a.model, green: a.green, plate: a.plate, traits: a.traits, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, passengers: a.passengers.filter((p) => !p.player).map((p) => p.look), vx, vy, dent: a.dent, health: a.health };
   }
 
   private busInfo(a: Agent, x: number, y: number): BusInfo {
@@ -2757,6 +2764,114 @@ export class Traffic {
     // Right of travel is (fy, -fx) on the map.
     return { x: a.x + fx * BUS.frontDoor + fy * (a.spec.hw + 0.7), y: a.y + fy * BUS.frontDoor - fx * (a.spec.hw + 0.7), z: a.z };
   }
+
+  // ---------- the player on a bus, and in a taxi (ISSUES P49) ----------
+
+  /** Holds a bus where it stands, front door open, for `seconds` more (the player walking up to it, stepping on or off); false if it's gone. */
+  holdBus(id: number, seconds: number): boolean {
+    const a = this.agents.find((o) => o.id === id && o.type === VehicleType.Bus);
+    if (!a) return false;
+    a.letIn = Math.max(a.letIn, seconds);
+    return true;
+  }
+
+  /** How far open a bus's doors are (0..1), or -1 if it's gone. */
+  busDoors(id: number): number {
+    return this.agents.find((o) => o.id === id && o.type === VehicleType.Bus)?.doors ?? -1;
+  }
+
+  /** Where the player would go on the bus: a free window seat on the low floor (near the door first), another seat, else a place to stand; null if it's full or gone. */
+  placeFor(id: number): number | null {
+    const a = this.agents.find((o) => o.id === id && o.type === VehicleType.Bus);
+    if (!a) return null;
+    const used = new Set(a.passengers.map((p) => p.seat));
+    // On the low floor (not up over the front wheel, behind the panel between the windows there), by a window, nearest the door.
+    const S = BUS_SEATS, order = S.map((_, i) => i).filter((i) => S[i].z > -1.9 && S[i].z < 2.9)
+      .sort((i, j) => (Math.abs(S[j].x) > 0.6 ? 1 : 0) - (Math.abs(S[i].x) > 0.6 ? 1 : 0) || Math.abs(S[i].z - BUS.frontDoor) - Math.abs(S[j].z - BUS.frontDoor));
+    const seat = order.find((i) => !used.has(i));
+    if (seat !== undefined) return seat;
+    const k = BUS_STANDS.findIndex((_, i) => !used.has(100 + i));
+    return k >= 0 ? 100 + k : null;
+  }
+
+  /** The player sat (or stood) in that place on the bus, drawn there with the rest. */
+  seatPlayer(id: number, seat: number): boolean {
+    const a = this.agents.find((o) => o.id === id && o.type === VehicleType.Bus);
+    if (!a) return false;
+    a.passengers = a.passengers.filter((p) => !p.player && p.seat !== seat);
+    a.passengers.push({ look: HERO_LOOK, seat, player: true });
+    return true;
+  }
+
+  /** The bus's driver, taken out of the seat (pulled out by the player): who they were. */
+  dropDriver(id: number): Look | null {
+    const a = this.agents.find((o) => o.id === id);
+    if (!a) return null;
+    const look = a.driver;
+    a.driver = null;
+    return look;
+  }
+
+  /** The player gets up out of their seat on the bus. */
+  unseatPlayer(id: number): void {
+    const a = this.agents.find((o) => o.id === id);
+    if (a) a.passengers = a.passengers.filter((p) => !p.player);
+  }
+
+  /**
+   * Straight on to the next stop (skipping the ride, ISSUES P49): the bus is put where it stops there,
+   * pulled in with its doors about to open. Plans its way on as far as `reach` m to find one. Returns the
+   * stop's name and how far the bus went (m), or null if there's no stop within reach.
+   */
+  skipToStop(id: number, reach = 2500): { stop: string; distance: number } | null {
+    const a = this.agents.find((o) => o.id === id && o.type === VehicleType.Bus);
+    if (!a || a.stunned > 0 || Math.hypot(a.kvx, a.kvy) > 0.2) return null;
+    // (One it is stopped at now doesn't count: the one after.)
+    if (a.dwell > 0) {
+      a.dwell = 0;
+      a.stops.shift();
+    }
+    while (!a.stops.length || a.stops[0].d - DOOR_AHEAD < a.d + 5) {
+      if (a.stops.length) { a.stops.shift(); continue; }
+      if (a.ending || a.path.length > a.d + reach || !this.planNext(a)) return null;
+    }
+    const next = a.stops[0];
+    const from = a.d;
+    // Let go of any junction it was holding.
+    this.releaseAll(a);
+    a.d = next.d - DOOR_AHEAD;
+    a.speed = a.acc = 0;
+    a.kx = a.ky = a.yaw = 0;
+    a.pulling = true;
+    a.bias = a.targetBias = next.pull;
+    a.dwell = DWELL[0] + Math.random() * DWELL[1];
+    // Whatever was in the way there drives on out of it.
+    const at = a.path.sample(a.d, tmp);
+    a.x = at[0];
+    a.y = at[1];
+    for (const o of this.agents) if (o !== a && Math.hypot(o.x - a.x, o.y - a.y) < a.spec.hl + o.spec.hl + 1) this.vanishing.add(o.id);
+    while (a.legs.length > 1 && a.legs[0].d2 < a.d - 30) a.legs.shift();
+    return { stop: this.stopNames[next.stop], distance: a.d - from };
+  }
+
+  /** A taxi on the road near a point with no fare in it, to hail (its id), or 0. */
+  taxiNear(x: number, y: number, reach: number, z = 0): number {
+    let best = 0, bestD = reach;
+    for (const a of this.agents) {
+      if (a.type !== VehicleType.Car || CARS[a.model]?.extra !== 'taxi' || !a.driver || a.passengers.some((p) => p.seat === 1) || Math.abs(a.z - z) > LEVEL_GAP) continue;
+      const d = this.bodyDistance(a, x, y);
+      if (d < bestD) { bestD = d; best = a.id; }
+    }
+    return best;
+  }
+
+  /** A vehicle taken out of traffic (a taxi gone off with the player in it). */
+  remove(id: number): void {
+    this.vanishing.add(id);
+  }
+
+  /** Vehicles to take out of traffic quietly at the next update (ids). */
+  private readonly vanishing = new Set<number>();
 
   /** Calls fn for each AI vehicle on the level of height z near a point, with its footprint as a centre, heading and half extents. */
   forEachNear(x: number, y: number, r: number, fn: (x: number, y: number, heading: number, hw: number, hl: number, speed: number) => void, z = 0): void {

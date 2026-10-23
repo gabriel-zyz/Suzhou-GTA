@@ -80,6 +80,8 @@ export class ThirdPersonCamera {
   fov = 60;
   /** Mouse sensitivity, a multiple of LOOK. */
   sensitivity = 1;
+  /** Mouse up looks up rather than down (the pause menu's settings, ISSUES P48). */
+  invertY = false;
 
   private mode: 'foot' | 'vehicle' = 'foot';
   /** The mode asked for this frame (onFoot or follow), applied in update. */
@@ -131,6 +133,7 @@ export class ThirdPersonCamera {
       if (typeof saved.sensitivity === 'number') this.sensitivity = THREE.MathUtils.clamp(saved.sensitivity, SENSITIVITY.min, SENSITIVITY.max);
       if (FOOT_VIEWS[saved.foot]) this.footView = saved.foot;
       if (DRIVE_VIEWS[saved.drive]) this.driveView = saved.drive;
+      this.invertY = saved.invertY === true;
     } catch { /* no storage: the defaults */ }
     dom.addEventListener('click', () => {
       if (document.pointerLockElement !== dom) dom.requestPointerLock?.();
@@ -153,7 +156,7 @@ export class ThirdPersonCamera {
 
   private save(): void {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ sensitivity: this.sensitivity, foot: this.footView, drive: this.driveView }));
+      localStorage.setItem(STORE, JSON.stringify({ sensitivity: this.sensitivity, foot: this.footView, drive: this.driveView, invertY: this.invertY }));
     } catch { /* not kept */ }
   }
 
@@ -191,8 +194,26 @@ export class ThirdPersonCamera {
     return Math.round(this.sensitivity * 100);
   }
 
+  /** The views to choose from on foot and driving (the pause menu's settings), and which is chosen. */
+  get views(): { foot: string[]; drive: string[]; footView: number; driveView: number } {
+    return { foot: FOOT_VIEWS.map((v) => v.name), drive: DRIVE_VIEWS.map((v) => v.name), footView: this.footView, driveView: this.driveView };
+  }
+
+  /** The pause menu's settings (ISSUES P48): sensitivity as a percentage, up and down the other way round, the views; kept on this machine. */
+  configure(o: { sensitivity?: number; invertY?: boolean; footView?: number; driveView?: number }): void {
+    if (o.sensitivity !== undefined) this.sensitivity = THREE.MathUtils.clamp(o.sensitivity / 100, SENSITIVITY.min, SENSITIVITY.max);
+    if (o.invertY !== undefined) this.invertY = o.invertY;
+    if (o.footView !== undefined && FOOT_VIEWS[o.footView]) this.footView = o.footView;
+    if (o.driveView !== undefined && DRIVE_VIEWS[o.driveView]) this.driveView = o.driveView;
+    this.save();
+  }
+
+  /** The sensitivity range, as percentages. */
+  static readonly SENSITIVITY_RANGE = { min: Math.round(SENSITIVITY.min * 100), max: Math.round(SENSITIVITY.max * 100) };
+
   rotate(dx: number, dy: number): void {
     if (!dx && !dy) return;
+    if (this.invertY) dy = -dy;
     this.sinceLook = 0;
     const k = LOOK * this.sensitivity;
     if (this.mode === 'vehicle') {

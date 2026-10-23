@@ -54,6 +54,8 @@ import { Resolution } from './resolution';
 import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { BigMap } from './bigmap';
+import { PauseMenu } from './pause';
+import type { ControlMode } from './controls';
 import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
@@ -62,8 +64,8 @@ import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } 
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
 import { BIKE, VehicleType, isCycle, lieLift, wheelSpots } from './vehicles/models';
-import { BUS, BUS_ADS, paintBusAds } from './vehicles/bus';
-import { Traffic, WAITING } from './vehicles/traffic';
+import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, paintBusAds } from './vehicles/bus';
+import { BUS_SEATED, Traffic, WAITING } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
 import { Skids } from './vehicles/skids';
 import { Undershadows } from './vehicles/undershadow';
@@ -74,7 +76,7 @@ import { Signals } from './vehicles/signals';
 import { RoadGraph, type GraphEdge } from './world/roadGraph';
 import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Footing, type Look, type Pose } from './people/figures';
 import { cycleKind } from './vehicles/cycles';
-import { DOOR_OPEN, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type CycleKind, type Move, type Walker } from './people/boarding';
+import { BUS_DOOR_SPOT, DOOR_OPEN, busJack, busOff, busOn, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type BusPlace, type CycleKind, type Move, type Walker } from './people/boarding';
 import { copyMocap, newMocapPose } from './people/mocap';
 import { BODY } from './people/body';
 import { Animals } from './people/animals';
@@ -97,6 +99,18 @@ const ENTER_REACH = 1.6;
 const FALLEN_REACH = 2.4;
 /** How close to a bus the player must be to board it or take it. */
 const BUS_REACH = 2.6;
+/** Within this (m) of a taxi with no fare in it, G hails it (ISSUES P49). */
+const TAXI_REACH = 4;
+/** Riding a bus: the camera this far from the seat (m), this far over the hips, and round to the side they sit on (rad, a little back from square on, clear of the window posts): to see in through the windows (ISSUES P49). */
+const BUS_RIDE_CAMERA = [4.6, 0.25, Math.PI / 2 + 0.3];
+/**
+ * A taxi's fare (元) for a ride of `km`: 10 for the first 3 km, 1.8 a km on, half as much again past
+ * 5 km (the empty run back). From an old guide (本地宝, about 2012): to be checked against today's tariff.
+ */
+const taxiFare = (km: number) => Math.round(10 + Math.max(0, Math.min(km, 5) - 3) * 1.8 + Math.max(0, km - 5) * 2.7);
+/** Seconds between looks at whether there's something ahead to climb over (the key hint, ISSUES P48); within this (m) of river steps or a ladder, swimming, they're pointed out. */
+const VAULT_HINT_EVERY = 0.12;
+const SHORE_HINT = 8;
 /** Getting out going faster than this (m/s) is jumping out (ISSUES P26). */
 const BAIL_SPEED = 2.5;
 /** Drivers can be pulled out of cars and buses going no faster than this (m/s), riders off scooters and bikes this. */
@@ -114,6 +128,8 @@ const RUN_OFF = 6;
 const APPROACH_PACE = 1.6, APPROACH_TIME = 4;
 /** Getting no nearer the spot to get on from than this (m) for this long (s): start the move from there. */
 const STALL_NEAR = 0.4, STALL_TIME = 0.12;
+/** A bus's door can be stepped up into from further off (a flower box or a post on the kerb in the way, ISSUES P49). */
+const BUS_STALL_NEAR = 1.2;
 /** A car door with less room to open than this (rad: a wall, a car alongside) can't be got in or out of. */
 const DOOR_ROOM = 0.75;
 /** What the fare box says as you get on. */
@@ -684,6 +700,25 @@ async function main(): Promise<void> {
     planRoute(player.position.x, -player.position.z);
     if (at) hud.flash(name ? `目的地：${name}` : '标好目的地了');
   });
+  const openMap = () => bigMap.open(player.position.x, -player.position.z, driver ? driver.vehicle.heading : player.heading);
+
+  // ---------- pause (ISSUES P48) ----------
+  const pause = new PauseMenu(view, openMap, () => {
+    // Back to the game: the mouse again (refused if asked for too soon after Esc let it go; a click on the view then).
+    try { void (renderer.domElement.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* a click on the view */ }
+  });
+  /** The game has started (after the loader and the checks): only then does losing the mouse or the tab pause it. */
+  let playing = false;
+  let mouseHeld = false;
+  document.addEventListener('pointerlockchange', () => {
+    const held = document.pointerLockElement === renderer.domElement;
+    // Esc lets go of the mouse (the browser's way, and the key itself may never reach the page); the big map lets go of it itself.
+    if (mouseHeld && !held && playing && !bigMap.isOpen) pause.open();
+    mouseHeld = held;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && playing && !bigMap.isOpen) pause.open();
+  });
 
   // ---------- tour / teleport ----------
   const nameToIndex = new Map(world.names.map((n, i) => [n, i]));
@@ -764,6 +799,9 @@ async function main(): Promise<void> {
       if (CARS[v.model]?.trike === 'pedicab') player.mount(object, PEDICAB_SHIFT + BIKE.saddle[1], 0, pedalPose(player.pose, 0));
       else if (l.ride) player.mount(object, seat.z, seat.y, RIDING, seat.x);
       else player.mount(object, seat.z, seat.y - BODY.hipY, CARS[v.model]?.cab ? DRIVING_CAB : DRIVING, seat.x);
+    } else if (v.type === VehicleType.Bus) {
+      // At a bus's wheel, seen through its windscreen (ISSUES P49).
+      player.mount(object, BUS_DRIVER.z, BUS_DRIVER.y - BODY.hipY, DRIVING_CAB, BUS_DRIVER.x);
     } else player.object.visible = false;
     walkDistance = view.distance;
     view.distance = driver.handling.cameraDistance;
@@ -889,7 +927,9 @@ async function main(): Promise<void> {
    */
   interface Boarding {
     v: Vehicle;
-    kind: 'car' | CycleKind;
+    kind: 'car' | CycleKind | 'bus';
+    /** A bus still in traffic (its id; `v` stands in for it, kept where it is): getting on or off, or taking it (ISSUES P49). */
+    bus?: { id: number; place: number; jack: boolean };
     side: number;
     /** Getting in: the walk up to where the move starts (map points, the last that place), and for how long. */
     path: { x: number; y: number }[];
@@ -1080,19 +1120,26 @@ async function main(): Promise<void> {
   /** One frame of getting in or out: the walk up, then the move; done, the player is at the wheel or on foot. */
   const stepBoarding = (dt: number) => {
     const b = boarding!, v = b.v;
+    if (b.bus) {
+      // The bus stays where it is, its front door open, till they're on (or off).
+      const info = traffic.bus(b.bus.id);
+      if (!info || !traffic.holdBus(b.bus.id, 1.5)) { abortBoarding(); return; }
+      Object.assign(v, { x: info.x, y: info.y, z: info.z, heading: info.heading });
+    }
     level.makeRotationY(v.heading).setPosition(v.x, v.z, -v.y);
     if (!b.move) {
       // Walking up to it.
       b.walk += dt;
       const px = player.position.x, py = -player.position.z;
-      const to = b.path[0], dx = to.x - px, dy = to.y - py, d = Math.hypot(dx, dy), last = b.path.length === 1;
+      // (There already, waiting for a bus's door to open: nothing left to walk.)
+      const to = b.path[0] ?? { x: px, y: py }, dx = to.x - px, dy = to.y - py, d = Math.hypot(dx, dy), last = b.path.length === 1;
       // Near enough, or as near as it gets: a bike's or a car's own bulk keeps the feet some 10–20 cm
       // off the spot, and the move steps in from wherever they stand (no waiting out the clock, ISSUES P31).
       if (last) {
         if (d < b.closest - 0.01) { b.closest = d; b.stall = 0; }
         else b.stall += dt;
       }
-      if (d < (last ? 0.1 : 0.35) || (last && d < STALL_NEAR && b.stall > STALL_TIME)) b.path.shift();
+      if (d < (last ? 0.1 : 0.35) || (last && d < (b.kind === 'bus' ? BUS_STALL_NEAR : STALL_NEAR) && b.stall > STALL_TIME)) b.path.shift();
       // Held up on the way (a post, a wall, someone's bike): no getting in from here.
       if (b.walk >= b.limit && b.path.length && Math.hypot(b.path[b.path.length - 1].x - px, b.path[b.path.length - 1].y - py) > 0.6) {
         abortBoarding();
@@ -1118,6 +1165,15 @@ async function main(): Promise<void> {
         // Taken hold of: up off the ground as they lift it.
         b.move = cycleLift(b.kind, walker, 1, stoppedFooting(), b.lie);
         fleet.raise(v);
+      } else if (b.kind === 'bus') {
+        // Up the step once the door is open (ISSUES P49).
+        if (b.bus && traffic.busDoors(b.bus.id) < 0.8) { view.update(dt, player.position); return; }
+        if (b.bus?.jack && b.victim) {
+          // The driver, out of traffic's hands into the move's.
+          const look = traffic.dropDriver(b.bus.id);
+          if (look) Object.assign(b.victim, { look, scale: Ragdoll.scaleOf(look) });
+        }
+        b.move = b.bus?.jack && b.victim ? busJack(walker, 1, { pose: b.victim.pose, scale: b.victim.scale }) : busOn(walker, 1, busPlace(b.bus!.place));
       } else b.move = b.kind === 'car' ? carIn(v.model, b.side, walker, 1, b.room, victim) : cycleOn(b.kind, walker, 1, b.kind === 'trike' ? null : stoppedFooting(), trikeSeat, victim);
       b.t = 0;
     }
@@ -1138,7 +1194,7 @@ async function main(): Promise<void> {
       v.stand = b.stand + (move.stand.to - b.stand) * k;
     }
     // (Lifted off its side, it comes up off its bars onto its tyres: lieLift.)
-    if (b.kind !== 'car') fleet.sync(v, boardAt.tip, lieLift(boardAt.tip));
+    if (b.kind !== 'car' && b.kind !== 'bus') fleet.sync(v, boardAt.tip, lieLift(boardAt.tip));
     // Someone pulled out: drawn as the move has them until let go, then limp, and up and away.
     if (b.victim && move.victim && !b.victimDown && b.t >= move.victim.letGo) {
       b.victimDown = true;
@@ -1159,6 +1215,8 @@ async function main(): Promise<void> {
   const drawBoarding = () => {
     const b = boarding;
     if (!b?.victim || b.victimDown) return;
+    // A bus's driver is drawn in traffic till they're taken hold of.
+    if (b.kind === 'bus' && !b.move) return;
     if (b.move?.victim) {
       b.move.victimAt(b.t, victimPose);
       figures.add(level, b.victim.look, victimPose, b.v.z);
@@ -1177,6 +1235,22 @@ async function main(): Promise<void> {
   const finishBoarding = () => {
     const b = boarding!, v = b.v;
     boarding = null;
+    if (b.bus) {
+      const id = b.bus.id;
+      if (b.move?.kind === 'bus-off') {
+        const end = b.move.end!, at = toMap(v, end.x, end.z);
+        player.dismount(scene, at.x, at.y, v.heading + end.yaw, v.z);
+        traffic.holdBus(id, 1.2);
+      } else if (b.bus.jack) {
+        // At the wheel: the bus comes out of traffic as the player's, its passengers piling out (ISSUES P49).
+        if (!hijack(id, true)) alight();
+      } else if (traffic.seatPlayer(id, b.bus.place)) {
+        if (player.object.parent !== scene) scene.add(player.object);
+        ridingPlace = b.bus.place;
+        board(id);
+      } else player.dismount(scene, player.position.x, -player.position.z, player.heading, player.position.y);
+      return;
+    }
     if (b.move?.door) holdDoor(v, b.move.door, 0);
     if (b.move?.kind === 'car-out' || b.move?.kind === 'cycle-off') {
       const end = b.move.end!, at = toMap(v, end.x, end.z);
@@ -1215,7 +1289,7 @@ async function main(): Promise<void> {
     if (b.move?.door) holdDoor(b.v, b.move.door, 0);
     // A fallen one let go of on the way up falls back down; nearly up, it's left standing.
     if (b.lie && b.move && Math.abs(boardAt.tip) > 0.35) fleet.drop(b.v, boardAt.tip);
-    else if (b.kind !== 'car') fleet.sync(b.v);
+    else if (b.kind !== 'car' && b.kind !== 'bus') fleet.sync(b.v);
     if (b.driver) {
       if (isCycle(b.v.type)) b.driver.release();
       else {
@@ -1224,7 +1298,7 @@ async function main(): Promise<void> {
       }
     }
     if (b.victim && !b.victimDown) {
-      const p = toMap(b.v, b.v.type === VehicleType.Car ? 1.4 : 0.6, 0);
+      const p = b.kind === 'bus' ? toMap(b.v, BUS_DOOR_SPOT.x - 0.5, BUS_DOOR_SPOT.z) : toMap(b.v, b.v.type === VehicleType.Car ? 1.4 : 0.6, 0);
       crowd.spawnFleeing(p.x, p.y, b.victim.look, player.position.x, -player.position.z);
     }
     if (player.object.parent !== scene) scene.add(player.object);
@@ -1257,7 +1331,8 @@ async function main(): Promise<void> {
    * driver or rider is pulled out on the far side and falls, limp, then gets up and runs; the
    * player drives on from there at the speed it was going.
    */
-  const hijack = (only = 0): boolean => {
+  /** `pulled`: the driver has been pulled out already, by the move (a bus, ISSUES P49). */
+  const hijack = (only = 0, pulled = false): boolean => {
     const px = player.position.x, py = -player.position.z;
     const near = only ? traffic.bus(only) : traffic.nearest(px, py, ENTER_REACH, player.position.y);
     if (!near) return false;
@@ -1287,6 +1362,7 @@ async function main(): Promise<void> {
     }
     // Pulled out on the far side from the player (a rider pushed off it), falling.
     const lx = Math.cos(taken.heading), ly = Math.sin(taken.heading);
+    if (!pulled) {
     const side = (px - taken.x) * lx + (py - taken.y) * ly > 0 ? -1 : 1;
     const reach = taken.type === VehicleType.Bus ? 1.6 : taken.type === VehicleType.Car ? 1.2 : 0.5;
     const spot = { x: taken.x + lx * reach * side, y: taken.y + ly * reach * side };
@@ -1300,6 +1376,7 @@ async function main(): Promise<void> {
     // Yanked out by the collar: the shoulders go first and they land on their back.
     rag.tilt(lx * side, ly * side, 0.9);
     rag.hit(lx * side * 0.9, 0.3, -ly * side * 0.9, 0.3, 1.4, 3);
+    }
     // A bus empties: the passengers that were in it pile out of the two doors and run for it.
     if (taken.type === VehicleType.Bus) {
       const fx = Math.sin(taken.heading), fy = -Math.cos(taken.heading);
@@ -1325,14 +1402,16 @@ async function main(): Promise<void> {
     riding = id;
     player.object.visible = false;
     walkDistance = view.distance;
-    view.distance = 15;
-    view.targetHeight = 3;
+    view.distance = BUS_RIDE_CAMERA[0];
+    view.targetHeight = BUS_RIDE_CAMERA[1];
     hud.flash(FARES[Math.floor(Math.random() * FARES.length)]);
   };
   /** Steps off the bus by its front door (or wherever it was, if it has gone). */
   const alight = (at?: { x: number; y: number; z: number }) => {
     const door = traffic.busDoor(riding) ?? at ?? { x: player.position.x, y: -player.position.z, z: player.position.y };
+    traffic.unseatPlayer(riding);
     riding = 0;
+    wantOff = false;
     walls.resolveCircle(door, 0.35, door.z);
     player.object.visible = true;
     player.teleport(door.x, door.y, player.heading);
@@ -1340,6 +1419,95 @@ async function main(): Promise<void> {
     view.targetHeight = WALK_CAMERA_HEIGHT;
     view.hood = null;
   };
+  // ---------- on and off a bus, by its front door (ISSUES P49) ----------
+  /** Where the player sits (or stands) on the bus they ride, and whether they've asked to get off. */
+  let ridingPlace = -1, wantOff = false;
+  /** A place on a bus (traffic's seat numbers: 100 and up, standing) as the moves take it. */
+  const busPlace = (place: number): BusPlace => {
+    if (place >= 0 && place < 100) { const h = BUS_SEATS[place]; return { hip: [h.x, h.y, h.z], pose: BUS_SEATED, face: 0 }; }
+    const st = BUS_STANDS[Math.max(0, place - 100)] ?? BUS_STANDS[0];
+    return { hip: [st.at.x, st.at.y, st.at.z], pose: null, face: st.face };
+  };
+  /** A bus in traffic as the boarding moves see it: where it stands (kept up to date while they're at it). */
+  const busStandIn = (id: number): Vehicle | null => {
+    const info = traffic.bus(id);
+    return info ? ({ type: VehicleType.Bus, model: 0, x: info.x, y: info.y, z: info.z, heading: info.heading } as unknown as Vehicle) : null;
+  };
+  /**
+   * Off to a bus's front door (round its nose if it's on the far side), held there by the driver, and
+   * up its step: to a seat, or (`jack`) to pull the driver out and take the wheel. False if it can't be.
+   */
+  const startBus = (id: number, jack: boolean): boolean => {
+    const v = busStandIn(id);
+    if (!v) return false;
+    const place = jack ? -1 : traffic.placeFor(id);
+    if (place === null) { hud.flash('车上挤满了，等下一班'); return false; }
+    traffic.holdBus(id, 6);
+    const px = player.position.x, py = -player.position.z, here = toLocal(v, px, py);
+    const path: { x: number; y: number }[] = [];
+    // On the far side (the driver's): round the front.
+    if (here.x > -BUS.hw) {
+      if (here.x > BUS.hw - 0.2) path.push(toMap(v, BUS.hw + 0.7, BUS.hl + 0.7));
+      path.push(toMap(v, -BUS.hw - 0.7, BUS.hl + 0.7));
+    }
+    path.push(toMap(v, BUS_DOOR_SPOT.x, BUS_DOOR_SPOT.z));
+    let way = 0;
+    path.forEach((q, i) => { way += i ? Math.hypot(q.x - path[i - 1].x, q.y - path[i - 1].y) : Math.hypot(q.x - px, q.y - py); });
+    const look = randomLook();
+    const victim = jack ? { look, scale: Ragdoll.scaleOf(look), pose: { ...DRIVING_CAB }, origin: [BUS_DRIVER.x, BUS_DRIVER.y - BODY.hipY, BUS_DRIVER.z] as [number, number, number] } : null;
+    boarding = { v, kind: 'bus', bus: { id, place, jack }, side: -1, path, walk: 0, limit: Math.max(APPROACH_TIME, way / APPROACH_PACE + 1.5), closest: Infinity, stall: 0, move: null, t: 0, room: 0, victim, victimDown: false, tip: 0, lie: 0, stand: 0, driver: null };
+    traffic.holdBus(id, way / APPROACH_PACE + 4);
+    return true;
+  };
+  /** Off the bus the player rides, once it has stopped with its door open: up out of the seat and down the step. */
+  const leaveBus = () => {
+    const id = riding, v = busStandIn(id);
+    if (!v) { alight(); return; }
+    traffic.unseatPlayer(id);
+    riding = 0;
+    wantOff = false;
+    view.distance = walkDistance;
+    view.targetHeight = WALK_CAMERA_HEIGHT;
+    view.hood = null;
+    // Out on the door's side, looking on at it from the pavement.
+    view.yaw = v.heading - Math.PI / 2 - 0.5;
+    view.cut();
+    boarding = { v, kind: 'bus', bus: { id, place: ridingPlace, jack: false }, side: -1, path: [], walk: 0, limit: APPROACH_TIME, closest: Infinity, stall: 0, move: busOff(1, busPlace(ridingPlace)), t: 0, room: 0, victim: null, victimDown: false, tip: 0, lie: 0, stand: 0, driver: null };
+  };
+
+  /**
+   * A taxi (ISSUES P49), hailed with G: to the waypoint, the ride skipped. The fare goes by the way it
+   * would drive (the router, cars' roads, one-ways), and the player is set down on the pavement there.
+   */
+  const hailTaxi = (id: number) => {
+    const t = minimap.target, px = player.position.x, py = -player.position.z;
+    if (!t) { hud.flash('先按 M 在地图上标好目的地，再打车'); return; }
+    if (atStation(t.x, t.y) || atStation(px, py)) { hud.flash('出租车去不了南广场，坐摆渡船'); return; }
+    const route = router.route(px, py, t.x, t.y, (e: GraphEdge) => traffic.canDrive(VehicleType.Car, e));
+    if (!route || route.length < 4) { hud.flash('师傅说那儿开不进去'); return; }
+    let length = 0;
+    for (let i = 2; i < route.length; i += 2) length += Math.hypot(route[i] - route[i - 2], route[i + 1] - route[i - 1]);
+    if (length < 300) { hud.flash('这么近，走过去吧'); return; }
+    const km = length / 1000, fare = taxiFare(km);
+    hud.fade(() => {
+      traffic.remove(id);
+      const ex = route[route.length - 2], ey = route[route.length - 1];
+      const spot = rescue.placeNear(ex, ey, lastInside);
+      player.recover();
+      player.teleport(spot.x, spot.y, player.heading, spot.z);
+      rescue.reset();
+      view.cut();
+      hud.flash(`到了，${km.toFixed(1)} 公里，车费 ${fare} 元`);
+    });
+  };
+
+  /** A taxi to hail within reach (a few times a second; ISSUES P49). */
+  let taxiTimer = 0, taxiSeen = 0;
+  const taxiAhead = (x: number, y: number, z: number) => {
+    if ((taxiTimer -= 1 / 60) <= 0) { taxiTimer = 0.15; taxiSeen = traffic.taxiNear(x, y, TAXI_REACH, z); }
+    return taxiSeen;
+  };
+
   /** Onto the ferry at its landing (ISSUES B74): sat by a window till it comes alongside the other side. */
   /** The landing the player got on at (to tell waiting to go from having got there). */
   let boardedAt = '';
@@ -1368,7 +1536,9 @@ async function main(): Promise<void> {
   /** From a seat on the bus: throw the driver out and take the wheel. */
   const seizeWheel = () => {
     const id = riding;
+    traffic.unseatPlayer(id);
     riding = 0;
+    wantOff = false;
     player.object.visible = true;
     if (!hijack(id)) alight();
   };
@@ -1584,13 +1754,28 @@ async function main(): Promise<void> {
       out.push({ x: v.x, y: v.y, z: v.z, heading: v.heading, hw, hl, vx: 0, vy: 0, spin: 0, mass: 1, type: v.type, model: v.model, kick: () => {} });
     });
   };
+  /** What the player is doing, for the keys H shows (ISSUES P48). */
+  const controlMode = (): ControlMode =>
+    player.swim ? 'swim' : ferry && ferry.riding >= 0 ? 'boat' : riding ? 'ride' : driver ? (isCycle(driver.vehicle.type) ? 'cycle' : 'drive') : 'foot';
+  /** Facing something to climb over (ISSUES P48), looked at a few times a second; and how long they've been in the water. */
+  let vaultHint: 'over' | 'up' | null = null, vaultTimer = 0, swimTime = 0;
+  /** Swimming: the way out when it's near (river steps, a ladder up the bank), and at first where to look for one. */
+  const swimPrompt = (x: number, y: number) => {
+    let ladder = Infinity, steps = Infinity;
+    for (const l of ladders) ladder = Math.min(ladder, Math.hypot(l.x - x, l.y - y));
+    for (const p of riverSteps) steps = Math.min(steps, Math.hypot(p.x - x, p.y - y) - p.r);
+    if (steps < SHORE_HINT && steps <= ladder) return '前面是河埠头：游到台阶上就上岸';
+    if (ladder < SHORE_HINT) return '前面有爬梯：游过去就爬上岸';
+    return swimTime < 6 ? '在水里：游到河埠头或岸边的爬梯，就能上岸' : '';
+  };
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
-    minimap, bigMap, router, planRoute,
+    minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
+    get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
@@ -1609,6 +1794,7 @@ async function main(): Promise<void> {
   }
 
   hud.show(debug);
+  playing = true;
   // Not connected to Page Visibility: dt is clamped below, which already
   // absorbs the jump after a tab switch.
   const timer = new THREE.Timer();
@@ -1636,11 +1822,27 @@ async function main(): Promise<void> {
     resolution.tick(raw);
     const dt = THREE.MathUtils.clamp(raw, 0, 0.05);
 
-    // The big map (M, ISSUES P47): while it is open the game stands still.
-    if (input.consume('KeyM') || (bigMap.isOpen && input.consume('Escape'))) {
-      if (bigMap.isOpen) bigMap.close();
-      else bigMap.open(player.position.x, -player.position.z, driver ? driver.vehicle.heading : player.heading);
+    // Paused (Esc, P, the mouse let go, the tab left; ISSUES P48): the game stands still.
+    const esc = input.consume('Escape'), pKey = input.consume('KeyP');
+    if (pause.isOpen) {
+      // The frame as it stood, once more, copied in behind the menu.
+      if (pause.needsShot) {
+        scene.updateMatrixWorld();
+        if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
+        if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
+        else renderer.render(scene, camera);
+        pause.snap(renderer.domElement);
+      }
+      if (esc || pKey) pause.key();
+      input.endFrame();
+      prof?.lap('paused');
+      return;
     }
+    // The big map (M, ISSUES P47): while it is open the game stands still.
+    if (input.consume('KeyM') || (bigMap.isOpen && esc)) {
+      if (bigMap.isOpen) bigMap.close();
+      else openMap();
+    } else if ((esc || pKey) && !bigMap.isOpen) pause.open();
     if (bigMap.isOpen) {
       input.endFrame();
       prof?.lap('big map');
@@ -1658,7 +1860,8 @@ async function main(): Promise<void> {
         teleportTo(stop.name);
       }
     }
-    if (input.consume('KeyH')) hud.toggleHelp();
+    if (input.consume('KeyH')) hud.toggleHelp(controlMode());
+    else if (hud.helpShown) hud.setHelpMode(controlMode());
     // The camera (ISSUES P46): V steps through the views, C held looks back, [ and ] the mouse's sensitivity.
     if (input.consume('KeyV')) hud.flash(`视角：${view.cycleView()}`);
     view.lookBack = input.isDown('KeyC');
@@ -1673,17 +1876,34 @@ async function main(): Promise<void> {
     const ridden = riding ? traffic.bus(riding) : null;
     if (riding && !ridden) alight();
     const swimming = !!player.swim, fPressed = input.consume('KeyF') && !swimming, gPressed = input.consume('KeyG') && !swimming;
+    // Space on a bus or the ferry: on to the next stop, across to the other side (ISSUES P49).
+    const skip = (sailing || ridden) && !boarding && input.consume('Space');
     if (sailing) {
       if (fPressed) {
         if (sailing.docked) { alightFerry(); sailing = null; }
         else hud.flash('船还在开，坐稳了');
+      } else if (skip && !sailing.docked) {
+        if (!ferry!.canSkip()) hud.flash('对岸码头还靠着一条船，等它开了');
+        else hud.fade(() => {
+          if (ferry!.skip()) { view.cut(); hud.flash(`到${ferry!.ride()?.at || '对岸'}了`); }
+        });
       }
     } else if (ridden) {
       if (gPressed) seizeWheel();
-      else if (fPressed) {
-        if (Math.abs(ridden.speed) < 0.6) alight();
-        else hud.flash('车还没停稳，师傅不开门');
+      else if (fPressed && !wantOff) {
+        // The driver's asked to stop; off once it has, the door open.
+        wantOff = true;
+        traffic.holdBus(ridden.id, 12);
+        if (Math.abs(ridden.speed) > 0.6) hud.flash('师傅，下车！');
+      } else if (skip && !wantOff) {
+        const id = ridden.id;
+        hud.fade(() => {
+          const got = traffic.skipToStop(id);
+          if (got) { view.cut(); hud.flash(`${got.stop}站到了`); }
+          else hud.flash('前面一时没有站');
+        });
       }
+      if (wantOff && Math.abs(ridden.speed) < 0.15 && traffic.busDoors(ridden.id) >= 0.8) leaveBus();
     } else if (boarding) {
       // Walking up to a vehicle: F again and they think better of it.
       if (fPressed && !boarding.move) abortBoarding();
@@ -1694,11 +1914,16 @@ async function main(): Promise<void> {
         const bus = traffic.busNear(px, py, BUS_REACH, pz);
         const boat = fPressed ? ferry?.boardable(px, py, pz) ?? null : null;
         if (boat) boardFerry(boat.boat);
-        else if (bus && gPressed) hijack(bus.id);
-        else if (bus && fPressed) {
-          if (Math.abs(bus.speed) < 0.8) board(bus.id);
+        const taxi = !bus && gPressed ? traffic.taxiNear(px, py, TAXI_REACH, pz) : 0;
+        // A bus: up its front door to a seat, or to pull the driver out (ISSUES P49).
+        if (bus && gPressed) {
+          if (Math.abs(bus.speed) > JACK_SPEED) hud.flash('车开得太快，抢不上');
+          else startBus(bus.id, true);
+        } else if (bus && fPressed) {
+          if (Math.abs(bus.speed) < 0.8) startBus(bus.id, false);
           else hud.flash('车在开，按 G 抢车');
-        } else if (fPressed) {
+        } else if (taxi) hailTaxi(taxi);
+        else if (fPressed) {
           const parked = fleet.nearest(px, py, ENTER_REACH, pz);
           const moving = traffic.nearest(px, py, ENTER_REACH, pz);
           const fallen = traffic.fallenNear(px, py, FALLEN_REACH, pz);
@@ -1729,17 +1954,18 @@ async function main(): Promise<void> {
       view.follow(dt, sailing.heading, sailing.speed);
       view.update(dt, player.position);
       hud.setSpeed(null);
-      hud.setPrompt(!sailing.docked ? `摆渡船开往${sailing.to} · 还有 ${Math.max(0, Math.round(sailing.left))} 米`
+      hud.setPrompt(!sailing.docked ? `摆渡船开往${sailing.to} · 还有 ${Math.max(0, Math.round(sailing.left))} 米　按 空格 直接到对岸`
         : sailing.at === boardedAt ? `${Math.ceil(sailing.wait)} 秒后开往${sailing.to} · 按 F 下船` : `${sailing.at}到了：按 F 下船`);
     } else if (ridden && riding) {
-      // A passenger: the view rides along with the bus.
-      player.position.set(ridden.x, ridden.z, -ridden.y);
+      // A passenger: the view rides along with the bus, round where they sit, to be seen through the windows (ISSUES P49).
+      const hip = busPlace(ridingPlace).hip, at = toMap(ridden as unknown as Vehicle, hip[0], hip[2]);
+      player.position.set(at.x, ridden.z + hip[1], -at.y);
       heading = ridden.heading;
-      view.follow(dt, ridden.heading, ridden.speed);
+      view.follow(dt, ridden.heading - (hip[0] >= 0 ? 1 : -1) * BUS_RIDE_CAMERA[2], ridden.speed);
       view.update(dt, player.position);
       hud.setSpeed(ridden.speed);
       const where = ridden.atStop ? `${ridden.atStop}站到了` : ridden.nextStop ? `下一站：${ridden.nextStop}` : '';
-      hud.setPrompt(`乘坐 ${ridden.route} 路${where ? ` · ${where}` : ''}　按 F 下车 · G 抢方向盘`);
+      hud.setPrompt(wantOff ? '师傅，下车！车停稳开门就下' : `乘坐 ${ridden.route} 路${where ? ` · ${where}` : ''}　按 F 下车 · 空格 直接到下一站 · G 抢方向盘`);
     } else if (driver) {
       // Stopping to get out: the throttle again and they think better of it.
       if (driver.halt && input.isDown('KeyW', 'ArrowUp')) driver.halt = false;
@@ -1799,15 +2025,25 @@ async function main(): Promise<void> {
       const boat = ferry?.boardable(px, py, pz) ?? null;
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
       if (player.rag) hud.setPrompt('');
-      else if (player.swim) hud.setPrompt(player.afloat ? '在水里：游到河埠头或岸边的爬梯，就能上岸' : '');
+      else if (player.swim) hud.setPrompt(player.afloat ? swimPrompt(px, py) : '');
       else if (boat) hud.setPrompt(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
       else if (landing === 0 || landing === 1) {
         const lying = ferry?.waitingAt(landing as 0 | 1);
         hud.setPrompt(lying ? `摆渡船 ${Math.ceil(lying.wait)} 秒后开往${Ferry.to(lying.route)}：走到船的舱门边上船` : '等摆渡船靠岸 · 南广场码头 ⇄ 平门码头 · 免费');
       } else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
+      else if (taxiAhead(px, py, pz)) hud.setPrompt(minimap.target ? '出租车：按 G 打车去目的地 · 按 F 抢车' : '出租车：先按 M 标目的地，再按 G 打车');
       else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
       else if (fallen && (!near || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(near, px, py))) hud.setPrompt('按 F 扶起来骑');
-      else hud.setPrompt(near ? (near.wreck?.blown ? '车烧没了' : fleet.lying(near) ? '按 F 扶起来骑' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车') : '');
+      else if (near) hud.setPrompt(near.wreck?.blown ? '车烧没了' : fleet.lying(near) ? '按 F 扶起来骑' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车');
+      else {
+        // Up to a low wall, a railing, a flower box, facing it (ISSUES P48).
+        if ((vaultTimer -= dt) <= 0) {
+          vaultTimer = VAULT_HINT_EVERY;
+          vaultHint = player.vaultAhead();
+        }
+        hud.setPrompt(vaultHint === 'up' ? '按 空格 爬上去' : vaultHint ? '按 空格 翻过去' : '');
+      }
+      swimTime = player.swim ? swimTime + dt : 0;
     }
 
     if (boundary && !sailing) {

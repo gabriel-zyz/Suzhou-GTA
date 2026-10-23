@@ -962,21 +962,24 @@ export class Crowd {
       let st = this.serving.get(b.id);
       if (!st) {
         // Some of those aboard get off here: none to a few.
-        const n = b.passengers.length;
+        const n = b.passengers.filter((p) => !p.player).length;
         st = { off: Math.min(n, Math.floor(Math.random() * Math.min(4, 1 + n * 0.4))), next: 0.3, seen: 0 };
         this.serving.set(b.id, st);
       }
       st.seen += dt;
       st.next -= dt;
       const front0 = this.doorOf(b.id)!;
-      if (st.off > 0 && st.next <= 0 && b.passengers.length) {
+      // (Never the player, sat among them: they get off when they choose, ISSUES P49.)
+      const others = b.passengers.filter((p) => !p.player);
+      if (st.off > 0 && st.next <= 0 && others.length) {
         st.next = ALIGHT_EVERY * (0.8 + Math.random() * 0.5);
         st.off--;
         // By the middle door, or the front one where the middle one opens over the road (a short island).
         const door = [this.doorOf(b.id, true)!, front0].find((d) => this.standable(sh, d.x, d.y));
         const near = door && this.nearestLeg(door.x, door.y);
         if (door && near) {
-          const [rider] = b.passengers.splice(Math.floor(Math.random() * b.passengers.length), 1);
+          const rider = others[Math.floor(Math.random() * others.length)];
+          b.passengers.splice(b.passengers.indexOf(rider), 1);
           const p = this.add(door.x, door.y, near.leg, near.t, near.offset, rider.look);
           // Stepping down from the door, away from the bus.
           const fx = Math.sin(b.heading), fy = -Math.cos(b.heading);

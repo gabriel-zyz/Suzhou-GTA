@@ -267,6 +267,28 @@ export class Ferry {
     return { x: g.inX, y: g.inY, z: STATION_Y.pontoon, heading: Math.atan2(g.inX - g.x, -(g.inY - g.y)) };
   }
 
+  /** Whether the boat the player is on could be put straight across (ISSUES P49): under way, with the other boat not lying at the landing it's going to. */
+  canSkip(): boolean {
+    const b = this.boats[this.riding];
+    if (!b || b.docked) return false;
+    const o = this.boats[1 - this.riding];
+    return !(o.docked && this.dockOf(o) === 1 - b.route);
+  }
+
+  /**
+   * Straight across to the other side (the crossing skipped, ISSUES P49): both boats run on together
+   * till this one is alongside, so they keep taking turns as they did (putting just this one there would
+   * have it back out early on the same way as the other, catching it up).
+   */
+  skip(): boolean {
+    if (!this.canSkip()) return false;
+    const b = this.boats[this.riding];
+    // (Seen from nowhere: no one drawn while it runs on.)
+    const away = new THREE.Vector3(1e7, 0, 1e7);
+    for (let k = 0; k < 6000 && !b.docked; k++) this.update(0.1, away);
+    return b.docked;
+  }
+
   /** The boat the player rides: where, which way (scene heading) and how fast; where it goes and how long till it does. */
   ride(): { x: number; y: number; z: number; heading: number; speed: number; docked: boolean; at: string; to: string; wait: number; left: number } | null {
     const b = this.boats[this.riding];
