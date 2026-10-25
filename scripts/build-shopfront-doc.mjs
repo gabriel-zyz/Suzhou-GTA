@@ -454,7 +454,7 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>姑苏狂飙店面规范</title>
+<title>地上苏E店面规范</title>
 <style>
 :root { --bg: #f6f4ef; --card: #ffffff; --ink: #24272b; --soft: #5d6168; --line: #e2ded5; --accent: #8a5a2b; --tag: #efe9dd; --warn: #b4441f; --ok: #3f6b35; }
 * { box-sizing: border-box; }
@@ -527,7 +527,7 @@ table.ex th .meta { font-weight: 400; white-space: normal; }
 </head>
 <body>
 <main>
-<h1>姑苏狂飙 · 店面规范</h1>
+<h1>地上苏E · 店面规范</h1>
 <div class="meta">2026-10-04 · ${GROUPS.length} 大类 · ${CATEGORIES.length} 中类 · ${subs} 小类 · 非连锁 ${count((d) => !d.chain)} 套 · 连锁 ${count((d) => d.chain)} 套 (其中按照片核对过 ${count((d) => d.chain && d.chk === 1)} 套) · 非连锁店名库 ${nNames} 个 · 指定位置的店 ${fixed.length} 家 · 数据在 <code>scripts/lib/shopfronts.mjs</code>, 本页由 <code>node scripts/build-shopfront-doc.mjs</code> 生成</div>
 
 <p class="lead">店铺先分大类 (餐饮、零售……), 再分中类 (火锅、烧烤……) 和小类 (川渝火锅、潮汕牛肉火锅……)。每个小类有一套<b>非连锁通用门面</b>, 同类的独立小店都用它, 只换店名; 小类里有名的连锁, 各照真实门头出一套, 店名换成谐音。每张图是一间 6.5 m 宽的店面 (游戏里一块招牌的宽度)。</p>

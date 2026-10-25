@@ -32,6 +32,12 @@ export class Input {
     return this.pressed.delete(code);
   }
 
+  /** Lets go of every key (the title is up, ISSUES P50: the keys are the menu's, not the player's). */
+  clear(): void {
+    this.down.clear();
+    this.pressed.clear();
+  }
+
   /** Call at the end of each frame so stale presses don't linger. */
   endFrame(): void {
     this.pressed.clear();

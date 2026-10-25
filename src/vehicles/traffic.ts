@@ -2874,6 +2874,26 @@ export class Traffic {
   private readonly vanishing = new Set<number>();
 
   /** Calls fn for each AI vehicle on the level of height z near a point, with its footprint as a centre, heading and half extents. */
+  /**
+   * A car on the move on a 大马路 or 小马路 within `r` of (x, y), the nearest, for the title's camera to
+   * follow (ISSUES P50; a lane's too narrow to follow down): its id, or 0.
+   */
+  carToFollow(x: number, y: number, r: number): number {
+    let best = 0, bestD = r;
+    for (const a of this.agents) {
+      if (a.type !== VehicleType.Car || Math.abs(a.speed) < 4 || (a.legs[0]?.leg.edge.k ?? RoadClass.Minor) > RoadClass.Medium) continue;
+      const d = Math.hypot(a.x - x, a.y - y);
+      if (d < bestD) { bestD = d; best = a.id; }
+    }
+    return best;
+  }
+
+  /** Where one of the traffic is, or null once it has gone. */
+  whereIs(id: number): { x: number; y: number; z: number; heading: number } | null {
+    const a = this.agents.find((o) => o.id === id);
+    return a ? { x: a.x, y: a.y, z: a.z, heading: a.heading } : null;
+  }
+
   forEachNear(x: number, y: number, r: number, fn: (x: number, y: number, heading: number, hw: number, hl: number, speed: number) => void, z = 0): void {
     for (const a of this.agents) {
       if (Math.abs(a.x - x) > r || Math.abs(a.y - y) > r || Math.abs(a.z - z) > LEVEL_GAP) continue;

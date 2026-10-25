@@ -3,22 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>姑苏狂飙 · 苏州古城开放世界</title>
-    <meta name="description" content="在浏览器里漫游苏州古城：观前街、平江路、拙政园、北寺塔。" />
+    <title>地上苏E · 苏州古城开放世界</title>
+    <meta name="description" content="天上飞机，地上苏E。在浏览器里开着车、骑着电动车横穿苏州古城：观前街、平江路、拙政园、北寺塔。" />
+    <link rel="preload" href="/fonts/title.woff2" as="font" type="font/woff2" crossorigin />
     <meta name="theme-color" content="#101418" />
   </head>
   <body>
     <div id="app"></div>
 
     <div id="loader">
-      <div class="brand">
-        <div class="seal">姑<br />苏</div>
-        <div>
-          <div class="title">姑苏狂飙</div>
-          <div class="subtitle">SUZHOU · 苏州古城开放世界原型</div>
+      <div id="title-dim"></div>
+      <div class="title-side">
+        <h1 class="logo" aria-label="地上苏E">
+          <span class="logo-ground">地上</span>
+          <span class="plate">苏E</span>
+        </h1>
+        <div class="tagline">天上飞机，地上苏E</div>
+        <div class="title-sub">苏州古城 · 开放世界 · 试玩版</div>
+        <nav id="title-menu" hidden></nav>
+        <div id="loader-status">
+          <div id="loader-bar"><i></i></div>
+          <div id="loader-text">正在加载地图…</div>
+        </div>
+        <div id="loader-tip"></div>
+        <div class="title-foot">
+          <span class="title-keys"><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</span>
+          <span>键盘和鼠标操作 · 请用电脑上的浏览器</span>
         </div>
       </div>
-      <div id="loader-text">正在加载地图…</div>
+      <div id="title-pane" hidden></div>
     </div>
 
     <div id="hud" hidden>

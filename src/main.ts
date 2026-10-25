@@ -86,6 +86,7 @@ import type { WaterExits } from './people/swim';
 import { StreetPosts } from './world/posts';
 import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
+import { TitleCamera, TitleScreen } from './title';
 import { BUS_STOP_STRIDE, RoadClass } from './world/types';
 
 /** The compact old town, the only map the game loads (docs/ROADMAP.md). */
@@ -201,6 +202,7 @@ function isHandheld(): boolean {
 
 async function main(): Promise<void> {
   const hud = new Hud();
+  const title = new TitleScreen();
   const params = new URLSearchParams(location.search);
   const debug = params.has('debug');
   // There are no keys to play with on a phone, and the whole town takes more memory than a phone's
@@ -218,11 +220,15 @@ async function main(): Promise<void> {
   const dressed = loadAvatars().catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
   // The Industrial Park's real towers for the skyline (world/skyline.ts); without them, generated ones.
   const park = loadSkylineData();
-  const world = await loadWorld(REGION, (t) => hud.setLoading(t));
+  const world = await loadWorld(REGION, (t, f) => {
+    hud.setLoading(t);
+    if (f !== undefined) title.progress(f * 0.6);
+  });
   await clips;
   await shapes;
   await dressed;
   hud.setLoading('正在生成街区…');
+  title.progress(null);
   await nextFrame();
 
   // The stencil buffer cuts the canals out of the ground (see world/canals.ts).
@@ -1793,8 +1799,23 @@ async function main(): Promise<void> {
     }
   }
 
-  hud.show(debug);
-  playing = true;
+  // The title (ISSUES P50): the menu over the town till 开始游戏, the view then down to the player.
+  // Straight in with ?play or ?spawn, and for the scripts (?force, ?check); ?title has it all the same.
+  let titleView: TitleCamera | null = null;
+  if (['play', 'spawn', 'force', 'check'].some((k) => params.has(k)) && !params.has('title')) {
+    title.stop();
+    hud.show(debug);
+    playing = true;
+  } else {
+    titleView = new TitleCamera(title.dim, traffic, world.spawn);
+    title.open(view, () => {
+      titleView?.leave(camera);
+      hud.show(debug);
+      playing = true;
+      // From the click or key that chose it, so the browser lets the game have the mouse (else a click on the view).
+      try { void (renderer.domElement.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* a click on the view */ }
+    });
+  }
   // Not connected to Page Visibility: dt is clamped below, which already
   // absorbs the jump after a tab switch.
   const timer = new THREE.Timer();
@@ -1821,6 +1842,8 @@ async function main(): Promise<void> {
     const raw = timer.getDelta();
     resolution.tick(raw);
     const dt = THREE.MathUtils.clamp(raw, 0, 0.05);
+    // Under the title the keys are the menu's (ISSUES P50): the player stands, the town goes on.
+    if (!playing) input.clear();
 
     // Paused (Esc, P, the mouse let go, the tab left; ISSUES P48): the game stands still.
     const esc = input.consume('Escape'), pKey = input.consume('KeyP');
@@ -2062,6 +2085,13 @@ async function main(): Promise<void> {
       const trouble = rescue.watch(dt, player.position.x, -player.position.z, player.position.y, pressing);
       if (trouble) rescueFoot(trouble);
     } else rescue.reset();
+    // The title's shots, and the way down from them to the player once the game starts (ISSUES P50):
+    // before the traffic, the crowd and the rest look at the camera for what's in view.
+    if (titleView) {
+      titleView.place(camera, dt);
+      camera.updateMatrixWorld();
+      if (titleView.done) titleView = null;
+    }
 
     const p = player.position;
     sun.position.copy(p).add(sunOffset);

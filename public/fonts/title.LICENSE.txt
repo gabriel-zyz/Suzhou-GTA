@@ -1,0 +1,5 @@
+title.woff2: Noto Sans SC, Black (900), cut down to the characters of the game's title
+(地上苏E天飞机，·), served by Google Fonts (fonts.googleapis.com, text= subset), 2026-10-25.
+
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org

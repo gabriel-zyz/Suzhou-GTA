@@ -151,7 +151,7 @@ try {
     await sleep(12000);
   };
   for (let r = 0; r < runs; r++) {
-    if (which !== 'taipei') console.log(JSON.stringify(await measure(browser, '姑苏狂飙', `${server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}`, ours)));
+    if (which !== 'taipei') console.log(JSON.stringify(await measure(browser, '地上苏E', `${server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}`, ours)));
     if (which !== 'ours') console.log(JSON.stringify(await measure(browser, '臺北狂飆', 'https://www.taipei-rush.app/', taipei)));
   }
   browser.close();

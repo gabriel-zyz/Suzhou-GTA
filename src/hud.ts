@@ -46,7 +46,7 @@ export class Hud {
     const b = document.createElement('button');
     b.id = 'loader-button';
     b.textContent = button;
-    this.loader.append(b);
+    $('loader-status').append(b);
     return new Promise((resolve) => {
       b.addEventListener('click', () => {
         b.remove();

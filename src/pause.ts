@@ -31,7 +31,7 @@ export class PauseMenu {
     this.root.hidden = true;
     const side = document.createElement('nav');
     side.className = 'pause-side';
-    side.innerHTML = '<div class="pause-brand"><div class="seal">姑<br />苏</div><div><div class="pause-title">暂停</div><div class="pause-sub">姑苏狂飙 · PAUSED</div></div></div>';
+    side.innerHTML = '<div class="pause-brand"><span class="plate">苏E</span><div><div class="pause-title">暂停</div><div class="pause-sub">地上苏E · PAUSED</div></div></div>';
     ITEMS.forEach(([id, label], i) => {
       const b = document.createElement('button');
       b.textContent = label;
@@ -112,31 +112,38 @@ export class PauseMenu {
   private show(page: Page): void {
     if (page === this.page && this.pane.childElementCount) return;
     this.page = page;
-    if (page === 'help') {
-      this.pane.innerHTML = `<h2>操作说明</h2><div class="pause-keys">${CONTROLS.map(groupHtml).join('')}</div><p class="pause-note">玩的时候按 <kbd>H</kbd> 只看眼下用得上的键；走到车门、码头、矮墙边，画面下方会提示按什么键。</p>`;
-      return;
-    }
-    const v = this.view.views, r = ThirdPersonCamera.SENSITIVITY_RANGE;
-    const options = (names: string[], at: number) => names.map((n, i) => `<option value="${i}"${i === at ? ' selected' : ''}>${n}</option>`).join('');
-    this.pane.innerHTML = `<h2>设置</h2>
-      <label class="pause-set"><span>鼠标灵敏度</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(this.view.sensitivity * 100)}"><output>${Math.round(this.view.sensitivity * 100)}%</output></label>
-      <label class="pause-set"><span>鼠标上下反过来</span><input type="checkbox" name="invertY"${this.view.invertY ? ' checked' : ''}><output>${this.view.invertY ? '开：往上推往下看' : '关：往上推往上看'}</output></label>
-      <label class="pause-set"><span>走路视角</span><select name="footView">${options(v.foot, v.footView)}</select></label>
-      <label class="pause-set"><span>开车视角</span><select name="driveView">${options(v.drive, v.driveView)}</select></label>
-      <p class="pause-note">设置存在这台电脑的浏览器里。玩的时候也能按 <kbd>[</kbd> <kbd>]</kbd> 调灵敏度，按 <kbd>V</kbd> 换视角。</p>`;
-    this.pane.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', () => this.apply(el as HTMLInputElement | HTMLSelectElement)));
+    if (page === 'help') this.pane.innerHTML = helpHtml();
+    else settingsPane(this.pane, this.view);
   }
+}
 
-  private apply(el: HTMLInputElement | HTMLSelectElement): void {
+/** Every key, for the pause menu and the title (ISSUES P50). */
+export function helpHtml(): string {
+  return `<h2>操作说明</h2><div class="pause-keys">${CONTROLS.map(groupHtml).join('')}</div><p class="pause-note">玩的时候按 <kbd>H</kbd> 只看眼下用得上的键；走到车门、码头、矮墙边，画面下方会提示按什么键。</p>`;
+}
+
+/** The settings, filled into `pane` and wired to the camera, for the pause menu and the title (ISSUES P50). */
+export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera): void {
+  const v = view.views, r = ThirdPersonCamera.SENSITIVITY_RANGE;
+  const options = (names: string[], at: number) => names.map((n, i) => `<option value="${i}"${i === at ? ' selected' : ''}>${n}</option>`).join('');
+  pane.innerHTML = `<h2>设置</h2>
+    <label class="pause-set"><span>鼠标灵敏度</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(view.sensitivity * 100)}"><output>${Math.round(view.sensitivity * 100)}%</output></label>
+    <label class="pause-set"><span>鼠标上下反过来</span><input type="checkbox" name="invertY"${view.invertY ? ' checked' : ''}><output>${view.invertY ? '开：往上推往下看' : '关：往上推往上看'}</output></label>
+    <label class="pause-set"><span>走路视角</span><select name="footView">${options(v.foot, v.footView)}</select></label>
+    <label class="pause-set"><span>开车视角</span><select name="driveView">${options(v.drive, v.driveView)}</select></label>
+    <p class="pause-note">设置存在这台电脑的浏览器里。玩的时候也能按 <kbd>[</kbd> <kbd>]</kbd> 调灵敏度，按 <kbd>V</kbd> 换视角。</p>`;
+  pane.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', () => apply(el as HTMLInputElement | HTMLSelectElement)));
+
+  function apply(el: HTMLInputElement | HTMLSelectElement): void {
     const out = el.parentElement?.querySelector('output');
     if (el.name === 'sensitivity') {
-      this.view.configure({ sensitivity: Number(el.value) });
+      view.configure({ sensitivity: Number(el.value) });
       if (out) out.textContent = `${el.value}%`;
     } else if (el.name === 'invertY') {
       const on = (el as HTMLInputElement).checked;
-      this.view.configure({ invertY: on });
+      view.configure({ invertY: on });
       if (out) out.textContent = on ? '开：往上推往下看' : '关：往上推往上看';
-    } else if (el.name === 'footView') this.view.configure({ footView: Number(el.value) });
-    else if (el.name === 'driveView') this.view.configure({ driveView: Number(el.value) });
+    } else if (el.name === 'footView') view.configure({ footView: Number(el.value) });
+    else if (el.name === 'driveView') view.configure({ driveView: Number(el.value) });
   }
 }

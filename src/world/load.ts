@@ -1,6 +1,7 @@
 import { BuildingStyle, RoofKind, type BuildingData, type WorldData } from './types';
 
-export async function loadWorld(region: string, onProgress: (text: string) => void): Promise<WorldData> {
+/** `onProgress`: what's happening, and how much of the map is in (0..1) when that's known. */
+export async function loadWorld(region: string, onProgress: (text: string, fraction?: number) => void): Promise<WorldData> {
   const res = await fetch(`${import.meta.env.BASE_URL}data/${region}.json`);
   if (!res.ok || !res.body) throw new Error(`地图数据加载失败（HTTP ${res.status}）`);
   const total = Number(res.headers.get('content-length')) || 0;
@@ -12,7 +13,7 @@ export async function loadWorld(region: string, onProgress: (text: string) => vo
     if (done) break;
     chunks.push(value);
     received += value.length;
-    onProgress(total ? `正在加载地图… ${Math.round((received / total) * 100)}%` : `正在加载地图… ${(received / 1048576).toFixed(1)} MB`);
+    onProgress(total ? `正在加载地图… ${Math.round((received / total) * 100)}%` : `正在加载地图… ${(received / 1048576).toFixed(1)} MB`, total ? received / total : undefined);
   }
   const bytes = new Uint8Array(received);
   let offset = 0;
