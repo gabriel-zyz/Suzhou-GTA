@@ -58,6 +58,24 @@ export function placeBusStops(roads, opts) {
     for (const [ax, ay, bx, by] of segsOf([r])) named.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, n: r.n });
   }
 
+  // Every other street (paved streets too): an island stop stands in its own road's belt, which stops
+  // short of where a street crosses, the corners filled with asphalt (R53: 醋坊桥观前街东 stood in the
+  // gap 观前街 crosses 临顿路 by, 察院场观前街西 on the corner fill at 景德路).
+  const BELT_END = 6;
+  const carriageways = new BoxGrid(30);
+  for (const r of allRoads) {
+    if (r.k > 3) continue;
+    for (const [ax, ay, bx, by] of segsOf([r])) carriageways.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, r });
+  }
+  const crossesStreet = (ring, own) => {
+    const pts = [];
+    for (let k = 0; k < ring.length; k += 2) {
+      const j = (k + 2) % ring.length;
+      pts.push([ring[k], ring[k + 1]], [(ring[k] + ring[j]) / 2, (ring[k + 1] + ring[j + 1]) / 2]);
+    }
+    return pts.some(([x, y]) => [...carriageways.near(x, y, 30)].some((q) => q.r !== own && (q.r.n < 0 || q.r.n !== own.n) && closestOnSegment(x, y, q.ax, q.ay, q.bx, q.by)[2] < q.r.w / 2 + BELT_END));
+  };
+
   const placed = [];
   const why = { town: 0, junction: 0, other: 0, clear: 0 };
   const { length: L, depth: D, kerbGap } = SHELTER;
@@ -83,8 +101,8 @@ export function placeBusStops(roads, opts) {
       // u along travel, v outward from the road.
       ring.push(x + dx * u + rx * v, y + dy * u + ry * v);
     }
-    // (The belt is clear by definition: it belongs to the road.)
-    if (!island && !isClear(ring)) { why.clear++; return null; }
+    // (The belt is clear by definition: it belongs to the road, but not where another street crosses it.)
+    if (island ? crossesStreet(ring, r) : !isClear(ring)) { why.clear++; return null; }
     return { x, y, cx, cy, dx, dy, face: Math.atan2(-ry, -rx), ring, street: nameOf(r.n), island };
   };
 

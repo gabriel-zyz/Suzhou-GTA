@@ -44,8 +44,10 @@ interface Handling {
   hl: number;
 }
 
-/** How quickly the pedals go down and come up (1/s): power and braking build over a moment. */
+/** How quickly the pedals come up (1/s): power and braking ease off over a moment. */
 const PEDAL = 6;
+/** And go down: quicker, so a car moves off within 100 ms of the key (ISSUES P51); a motor's twist grip or pedal quicker still, its pull there at once. */
+const PEDAL_DOWN = 16, PEDAL_DOWN_ELECTRIC = 30;
 const GRAVITY = 9.81;
 /** Bounce and scrape off walls and posts: a crumpling body keeps little of the speed it hits with. */
 const WALL_BOUNCE = 0.15;
@@ -545,8 +547,8 @@ export class Driver implements Driven {
     }
     // A bike or scooter backs up only as the rider shuffles it (ISSUES P30).
     const scooting = cycle && c.reverse && this.speed < 0.3 && grounded && !this.halt;
-    this.gas += ((c.throttle ? 1 : 0) - this.gas) * Math.min(1, dt * PEDAL);
-    this.back += ((c.reverse && !scooting ? 1 : 0) - this.back) * Math.min(1, dt * PEDAL);
+    this.gas += ((c.throttle ? 1 : 0) - this.gas) * Math.min(1, dt * (c.throttle ? (this.electric || v.type === VehicleType.Ebike ? PEDAL_DOWN_ELECTRIC : PEDAL_DOWN) : PEDAL));
+    this.back += ((c.reverse && !scooting ? 1 : 0) - this.back) * Math.min(1, dt * (c.reverse ? PEDAL_DOWN : PEDAL));
     if (grounded) {
       if (this.gas > 0.01) {
         // Petrol: the pull falls away steadily with speed; electric: nearly all of it until well up (V21).
@@ -567,7 +569,8 @@ export class Driver implements Driven {
         if (cycle && this.speed < 0 && !c.throttle) this.speed = Math.min(0, this.speed + SCOOT_STOP * dt);
         if (this.halt) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), h.brake * dt);
       }
-      if (this.gas + this.back < 0.5 && !scooting) {
+      // (Not while a pedal is going down: the engine braking would eat the first moment of the push, ISSUES P51.)
+      if (this.gas + this.back < 0.5 && !scooting && !c.throttle && !c.reverse) {
         // Off the pedals the engine holds it back; with nobody at the wheel it rolls on freely, out of gear.
         const free = this.loose === 'coast';
         const drag = ((free ? 0.35 : h.roll ?? 1.2) + (free ? 0.004 : h.drag ?? 0.02) * this.speed * this.speed) * (1 - this.gas - this.back) * dt;

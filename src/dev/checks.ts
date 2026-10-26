@@ -653,6 +653,23 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return { value: bad.length, detail: [`设施 ${a.length / 5} 个，电线杆 ${p.length / 4} 根`, ...[...kinds].map(([k, n]) => `${k}：${n}`), ...(bad.length ? [places(bad)] : [])] };
   });
 
+  // R53：公交候车亭不立在车行道和路口中间：站在人行道上，或三幅路上铺了站台的隔离带里（岛式站台）。
+  // 量亭子占地的四角和中间，有一点落在沥青上就算。
+  await check('shelters-on-carriageways', () => {
+    const bad: [number, number][] = [];
+    const b = world.busStops ?? [];
+    for (let i = 0; i + BUS_STOP_STRIDE - 1 < b.length; i += BUS_STOP_STRIDE) {
+      const x = b[i], y = b[i + 1], fx = Math.cos(b[i + 2]), fy = Math.sin(b[i + 2]);
+      const hit = [[0, 0], [-3.4, -0.7], [3.4, -0.7], [-3.4, 0.7], [3.4, 0.7]].some(([u, v]) => {
+        const px = x - fy * u + fx * v, py = y + fx * u + fy * v;
+        if (g.pavements.contains(px, py) || belts.contains(px, py)) return false;
+        return !!carriagewayAt(px, py, 0.1) || (terrain.junctionFillAt(px, py) && !paved.paves(px, py));
+      });
+      if (hit) bad.push([x, y]);
+    }
+    return { value: bad.length, detail: [`候车亭 ${b.length / BUS_STOP_STRIDE} 个`, ...(bad.length ? [places(bad, 20)] : [])] };
+  });
+
   // B58：有绿化带的路（断面 split: 'belt'）两个路口之间够长的，中段要画出绿化带（以前一处判断写宽了，大半没画）。
   // 斑马线、水上、公交站岛（铺装的也算绿化带）让开的不算。
   await check('belts-drawn', () => {
@@ -3634,6 +3651,293 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       return { value: bad.length, detail: [`画了箭头的进口道 ${painted} 个；车道最多的 6 个路口各 1200 步 × 种子 1 / 2，到停止线的车 ${seen} 辆，走错道 ${wrong} 辆，没车道的方向 ${noLane} 处`, ...bad.slice(0, 12)] };
     });
   }
+
+  // ---------- 第 6 阶段验收（ROADMAP）：走路、环城开车、按键延迟 ----------
+
+  /** Follows a route: the point `ahead` m past the nearest the mover has come to, and how far along that is. */
+  const chase = (line: ReturnType<typeof polyline>, from: number, x: number, y: number, ahead: number, q: number[]) => {
+    let s = from;
+    sampleAt(line, s, q);
+    while (s < line.length && Math.hypot(q[0] - x, q[1] - y) < ahead) { s = Math.min(line.length, s + 0.5); sampleAt(line, s, q); }
+    return s;
+  };
+
+  // 走路不卡：八对地点之间，照地图的步行路线慢跑过去（3 m/s；顶着东西走不动就往旁边让开再走，像人一样），
+  // 12 秒走不出 2 m 算卡住一次（记下地方，往前挪 15 m 接着走），摔倒、掉进水里也算。不对的次数。
+  await check('walk-routes', () => {
+    const player = g.player, router = g.router, input = g.input;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const PAIRS: [number, number][] = [[0, 2], [1, 5], [3, 6], [4, 7], [7, 1], [6, 0], [5, 2], [3, 0]];
+    const DT = 1 / 60, PACE = 3, q = [0, 0, 0, 0];
+    // Nobody about: the people would stand where the checks before left them, frozen (a person runs round them).
+    // On foot and fresh: not still reeling from the punches of the checks before (fists).
+    g.crowd.reset();
+    if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+    const random = Math.random;
+    Math.random = seeded(61);
+    let metres = 0, seconds = 0;
+    for (const [i, j] of PAIRS) {
+      const [na, fx, fy] = SPOTS[i], [nb, tx, ty] = SPOTS[j];
+      const route: number[] | null = router.route(fx, fy, tx, ty);
+      if (!route) { bad.push(`${na} → ${nb} 找不到路`); continue; }
+      const line = polyline(route);
+      metres += line.length;
+      player.recover();
+      player.teleport(route[0], route[1], undefined, terrain.heightAt(route[0], route[1], 0));
+      player.fall = null;
+      player.beaten = 0;
+      let s = 0, mark = 0, wait = 0, t = 0;
+      while (s < line.length - 1 && t < line.length / PACE * 3 + 30) {
+        const x = player.position.x, y = -player.position.z;
+        s = chase(line, s, x, y, 2.5, q);
+        const d = Math.hypot(q[0] - x, q[1] - y) || 1;
+        let dx = (q[0] - x) / d, dy = (q[1] - y) / d;
+        // Up against something (a stone ball dead ahead, a bus shelter's back): steps aside, as a person
+        // would, further to the left each time, then (that not working) back and further to the right.
+        const tried = Math.floor(wait / 1.5);
+        if (tried > 0 && wait % 1.5 < (tried <= 3 ? 0.4 * tried : 1.2 + 0.4 * (tried - 3))) { const side = tried <= 3 ? 1 : -1; [dx, dy] = [-dy * side, dx * side]; }
+        player.update(DT, input, 0, { x: dx, y: dy, pace: PACE });
+        t += DT;
+        let trouble = '';
+        if (player.fall) { trouble = '摔倒'; player.fall = null; }
+        else if (player.swim) trouble = '掉进水里';
+        else if (s > mark + 2) { mark = s; wait = 0; }
+        else if ((wait += DT) > 12) trouble = '卡住';
+        if (!trouble) continue;
+        bad.push(`${na} → ${nb} ${trouble} ${fmt(x, y)}（第 ${s.toFixed(0)} / ${line.length.toFixed(0)} m）`);
+        s = mark = Math.min(line.length, s + 15);
+        wait = 0;
+        sampleAt(line, s, q);
+        player.recover();
+        player.teleport(q[0], q[1], undefined, terrain.heightAt(q[0], q[1], 0));
+      }
+      seconds += t;
+      if (s < line.length - 1) bad.push(`${na} → ${nb} 超时没走到（${s.toFixed(0)} / ${line.length.toFixed(0)} m）`);
+    }
+    Math.random = random;
+    player.recover();
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [`${PAIRS.length} 条路线共 ${metres.toFixed(0)} m，用时 ${seconds.toFixed(0)} s`, ...bad.slice(0, 16)] };
+  });
+
+  // 环城开车：东南西北和四角八个方向上、城界内最靠外的汽车路连成一圈，自动驾驶（只按 W A S D，拐弯顶住了倒一下再走，
+  // 像人开车一样）开一圈：翻车、卡住（8 秒开不出 3 m，记下地方，往前挪 25 m 接着开）、掉进水里各算一次。不对的次数。
+  await check('ring-drive', () => {
+    const player = g.player, fleet = g.fleet, router = g.router, traffic = g.traffic;
+    const bad: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: () => false, endFrame: () => {} };
+    // On the streets, not down the lanes (百步街 off 十全街 takes backing and filling).
+    const car = (e: GraphEdge) => e.k <= RoadClass.Medium && traffic.canDrive(VehicleType.Car, e);
+    const q = [0, 0, 0, 0], DT = 1 / 60;
+    // No traffic or people: they would stand where the checks before left them, frozen.
+    traffic.reset();
+    g.crowd.reset();
+    const random = Math.random;
+    Math.random = seeded(62);
+    // The outermost point each way of the car roads that can be driven to from the start and back
+    // (not the roads over the water reached only by ferry, nor a one-way stub out of town).
+    const sx = world.spawn.x, sy = world.spawn.y;
+    let first: GraphEdge | null = null;
+    graph.forEachNear(sx, sy, 200, (e: GraphEdge) => { if (!first && car(e) && !e.elevated) first = e; });
+    /** The nodes reachable from the start's, driving the right way (`back`: the nodes it can be reached from). */
+    const reach = (back: boolean) => {
+      const seen = new Uint8Array(graph.nodes.length), stack = [first!.a];
+      seen[first!.a] = 1;
+      while (stack.length) {
+        const i = stack.pop()!;
+        for (const id of graph.nodes[i].edges) {
+          const e: GraphEdge = graph.edges[id], j = e.a === i ? e.b : e.a;
+          if (seen[j] || !car(e) || e.elevated) continue;
+          if (e.oneway && (e.oneway === 1) === (e.a === i) === back) continue;
+          seen[j] = 1;
+          stack.push(j);
+        }
+      }
+      return seen;
+    };
+    const there = reach(false), from = reach(true);
+    const far = [...Array(8).keys()].map(() => ({ x: 0, y: 0, p: -Infinity }));
+    for (const e of graph.edges as GraphEdge[]) {
+      // (On a two-way road: on a one-way carriageway the way round might come to it from the wrong end and turn back.)
+      if (!car(e) || e.elevated || e.oneway || !there[e.a] || !there[e.b] || !from[e.a] || !from[e.b]) continue;
+      for (let s = 0; s <= e.line.length; s += 10) {
+        sampleAt(e.line, s, q);
+        if (!g.boundary.contains(q[0], q[1])) continue;
+        far.forEach((f, k) => {
+          const p = q[0] * Math.cos((k * Math.PI) / 4) + q[1] * Math.sin((k * Math.PI) / 4);
+          if (p > f.p) Object.assign(f, { x: q[0], y: q[1], p });
+        });
+      }
+    }
+    const pts: number[] = [];
+    for (let k = 0; k < 8; k++) {
+      const a = far[k], b = far[(k + 1) % 8];
+      const leg: number[] | null = router.route(a.x, a.y, b.x, b.y, (e: GraphEdge) => car(e) && !!there[e.a] && !!there[e.b] && !!from[e.a] && !!from[e.b]);
+      if (!leg) { bad.push(`${fmt(a.x, a.y)} → ${fmt(b.x, b.y)} 开车找不到路`); continue; }
+      pts.push(...(pts.length ? leg.slice(2) : leg));
+    }
+    // Every 2 m; out and back along the same road (to a waypoint past where the way round turns off) cut out.
+    const whole = polyline(pts), dense: number[] = [];
+    for (let s = 0; s <= whole.length; s += 2) {
+      sampleAt(whole, s, q);
+      const x = q[0], y = q[1];
+      for (let n = dense.length; n >= 4; n = dense.length) {
+        const ux = dense[n - 2] - dense[n - 4], uy = dense[n - 1] - dense[n - 3], vx = x - dense[n - 2], vy = y - dense[n - 1];
+        if (ux * vx + uy * vy < -0.5 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) dense.length -= 2;
+        else break;
+      }
+      const n = dense.length;
+      if (!n || Math.hypot(x - dense[n - 2], y - dense[n - 1]) > 0.5) dense.push(x, y);
+    }
+    // On a road with a planted belt between the motor lanes and the cycle lane, down the middle of the
+    // motor lanes (the carriageway's centre line runs along the belt).
+    const centre = polyline(dense), drive: number[] = [];
+    for (let s = 0; s <= centre.length; s += 2) {
+      sampleAt(centre, s, q);
+      let shift = 0;
+      graph.forEachNear(q[0], q[1], 1.5, (e: GraphEdge, along: number, d: number) => {
+        if (d > 1 || !e.belt || !car(e)) return;
+        const t = [0, 0, 0, 0];
+        sampleAt(e.line, along, t);
+        if ((t[2] * q[2] + t[3] * q[3]) * e.oneway > 0.7) shift = (e.fence + e.belt) / 2;
+      });
+      // To the left of the way it goes.
+      drive.push(q[0] - q[3] * shift, q[1] + q[2] * shift);
+    }
+    const line = polyline(drive);
+    let v: Record<string, any> | null = null, d: Record<string, any> | null = null;
+    const out = () => {
+      if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+      for (const o of fleet.standalone) o.transient = true;
+      fleet.prune(1e7, 1e7, 0);
+      g.wrecks.reset();
+      g.flames.reset();
+    };
+    /** A fresh car at s along the ring, facing along it. */
+    const start = (s: number) => {
+      out();
+      sampleAt(line, s, q);
+      player.recover();
+      player.teleport(q[0], q[1]);
+      v = fleet.spawn(VehicleType.Car, q[0], q[1], Math.atan2(q[2], -q[3]), 3, terrain.heightAt(q[0], q[1], 0), undefined, 0);
+      v!.transient = true;
+      g.enter(v);
+      d = g.driver;
+    };
+    let s = 0, mark = 0, wait = 0, t = 0, top = 0, pressed = 0, backing = 0, backs = 0;
+    start(0);
+    while (s < line.length - 2 && t < line.length / 5 + 60) {
+      const x = v!.x, y = v!.y, speed = d!.speed;
+      const ahead = Math.max(5, Math.abs(speed) * 0.7);
+      s = chase(line, s, x, y, ahead, q);
+      // Pure pursuit to that point; the wheel by the keys towards the angle it wants.
+      const alpha = Math.atan2(Math.sin(Math.atan2(q[0] - x, -(q[1] - y)) - v!.heading), Math.cos(Math.atan2(q[0] - x, -(q[1] - y)) - v!.heading));
+      const want = Math.atan((2 * d!.handling.wheelbase * Math.sin(alpha)) / ahead);
+      // As fast as the bend in the next 35 m lets it.
+      sampleAt(line, s, q);
+      const tx = q[2], ty = q[3];
+      let bend = 0;
+      for (let k = 5; k <= 35; k += 5) { sampleAt(line, Math.min(line.length, s + k), q); bend = Math.max(bend, Math.acos(Math.max(-1, Math.min(1, tx * q[2] + ty * q[3])))); }
+      const pace = bend > 1.2 ? 4 : bend > 0.7 ? 6.5 : bend > 0.35 ? 9 : 13;
+      keys.clear();
+      // Nosed into a corner: back off a little on the other lock, as a driver would, and go again.
+      if (backing > 0) {
+        backing -= DT;
+        keys.add('KeyS').add(want > 0 ? 'KeyD' : 'KeyA');
+      } else {
+        if (want > d!.steer + 0.02) keys.add('KeyA');
+        else if (want < d!.steer - 0.02) keys.add('KeyD');
+        if (speed < pace - 0.5) keys.add('KeyW');
+        else if (speed > pace + 1.5) keys.add('KeyS');
+        pressed = keys.has('KeyW') && Math.abs(speed) < 0.3 ? pressed + DT : 0;
+        if (pressed > 1.5) { backing = 1.5; pressed = 0; backs++; }
+      }
+      d!.update(DT, input);
+      t += DT;
+      top = Math.max(top, speed);
+      let trouble = '';
+      if (v!.overturned || d!.tumble) trouble = '翻车';
+      else if (terrain.isOpenWater(v!.x, v!.y, v!.z)) trouble = '开进水里';
+      else if (s > mark + 3) { mark = s; wait = 0; }
+      else if ((wait += DT) > 8) trouble = '卡住';
+      if (!trouble) continue;
+      bad.push(`${trouble} ${fmt(x, y)}（第 ${s.toFixed(0)} / ${line.length.toFixed(0)} m）`);
+      s = mark = Math.min(line.length - 2, s + 25);
+      wait = 0;
+      start(s);
+    }
+    keys.clear();
+    if (s < line.length - 2) bad.push(`超时没开完（${s.toFixed(0)} / ${line.length.toFixed(0)} m）`);
+    Math.random = random;
+    out();
+    player.recover();
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [`一圈 ${line.length.toFixed(0)} m，用时 ${t.toFixed(0)} s（平均 ${(line.length / 1000 / (t / 3600)).toFixed(0)} km/h，最快 ${(top * 3.6).toFixed(0)}），顶住倒车 ${backs} 次；八个点 ${far.map((f) => fmt(f.x, f.y)).join(' ')}`, ...bad.slice(0, 16)] };
+  });
+
+  // 按键延迟：真的按下键（window 上的 keydown，和玩家按键走同一条路），数要几帧画面才开始动（走路往前挪 1 cm、
+  // 起跳离地 1 cm、车开出 1 cm、方向盘打过 1°），加上画出来那一帧，按 60 帧算，不能超过 100 ms。超的次数。
+  await check('key-latency', () => {
+    const player = g.player, fleet = g.fleet, input = g.input;
+    const bad: string[] = [], got: string[] = [];
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const FRAME = 1000 / 60, LIMIT = 100;
+    const key = (type: 'keydown' | 'keyup', code: string) => window.dispatchEvent(new KeyboardEvent(type, { code }));
+    /** Frames from the key going down till `moved` says it shows, the key let go after. */
+    const frames = (what: string, code: string, step: () => void, moved: () => boolean) => {
+      input.clear();
+      key('keydown', code);
+      if (!input.isDown(code)) bad.push(`${what}：按键没进到游戏`);
+      let n = 0, shown = false;
+      while (n < 30 && !(shown = moved())) { step(); input.endFrame(); n++; }
+      key('keyup', code);
+      for (let k = 0; k < 30; k++) { step(); input.endFrame(); }
+      const ms = (n + 1) * FRAME;
+      got.push(`${what} ${ms.toFixed(0)} ms`);
+      if (!shown || ms > LIMIT) bad.push(`${what}：${n >= 30 ? '半秒还没动' : `${ms.toFixed(0)} ms`}`);
+    };
+    const sx = world.spawn.x, sy = world.spawn.y, z0 = terrain.heightAt(sx, sy, 0);
+    // Facing open ground, as the camera does when the game starts.
+    const open = [...Array(16).keys()].map((k) => (k * Math.PI) / 8).find((h) => [1, 2, 3, 4, 5, 6].every((d) => player.roomAt(sx + Math.sin(h) * d, sy - Math.cos(h) * d, z0))) ?? 0;
+    const foot = () => player.update(1 / 60, input, open + Math.PI);
+    const settle = () => { player.recover(); player.teleport(sx, sy, open, z0); for (let k = 0; k < 30; k++) foot(); };
+    settle();
+    frames('走路 W', 'KeyW', foot, () => Math.hypot(player.position.x - sx, -player.position.z - sy) > 0.01);
+    settle();
+    frames('跳 空格', 'Space', foot, () => player.position.y - z0 > 0.01 || !!player.act);
+    // In a car on a straight bit of road near the start, and on an e-bike.
+    const q = [0, 0, 0, 0];
+    let road: GraphEdge | null = null;
+    graph.forEachNear(sx, sy, 300, (e: GraphEdge) => { if (!road && carEdge(e) && e.w >= 7 && e.line.length > 40) road = e; });
+    if (!road) bad.push('出生点附近找不到能开车的路');
+    else {
+      const e: GraphEdge = road;
+      sampleAt(e.line, e.line.length / 2, q);
+      for (const [name, type] of [['汽车', VehicleType.Car], ['电动车', VehicleType.EBike]] as const) {
+        player.teleport(q[0], q[1]);
+        const v = fleet.spawn(type, q[0], q[1], Math.atan2(q[2], -q[3]), 0, terrain.heightAt(q[0], q[1], 0), undefined, 0);
+        v.transient = true;
+        g.enter(v);
+        const d = g.driver, step = () => d.update(1 / 60, input);
+        for (let k = 0; k < 30; k++) step();
+        const x0 = v.x, y0 = v.y;
+        frames(`${name} W`, 'KeyW', step, () => Math.hypot(v.x - x0, v.y - y0) > 0.01);
+        for (let k = 0; k < 120 && Math.abs(d.speed) > 0.05; k++) { input.clear(); key('keydown', 'KeyS'); step(); key('keyup', 'KeyS'); }
+        frames(`${name} A`, 'KeyA', step, () => Math.abs(d.steer) > Math.PI / 180);
+        d.speed = d.slip = 0;
+        g.exit(undefined, true);
+        for (const o of fleet.standalone) o.transient = true;
+        fleet.prune(1e7, 1e7, 0);
+      }
+    }
+    input.clear();
+    player.recover();
+    player.teleport(home.x, home.y, home.heading, home.z);
+    return { value: bad.length, detail: [got.join('，'), ...bad] };
+  });
 
   // ---------- 第 8 阶段：性能 ----------
 
