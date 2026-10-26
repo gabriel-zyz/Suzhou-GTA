@@ -59,7 +59,9 @@ import type { ControlMode } from './controls';
 import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
-import { NIGHT, setNight } from './world/night';
+import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
+import { Clock, Daylight, dayOfYear, parseTime } from './world/clock';
+import { LampPools } from './world/lampPools';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
@@ -394,6 +396,10 @@ async function main(): Promise<void> {
   // trees and poles stand, the rest snap off.
   const posts = new StreetPosts(world, terrain, props, amenities, { keep: keepProp, keepLamp, lanterns, poles: signals.poles });
   scene.add(posts.group);
+  // The street lamps' light on the ground after dark; a knocked-down lamp's goes out.
+  const lampPools = new LampPools(props.heads);
+  scene.add(lampPools.mesh);
+  posts.onLamp = (kind, start, down) => lampPools.setDown(kind, start, down);
   // The leafy tops of the hedges, in the trees' material (after the props, which make it).
   const fringes = belts.fringes();
   // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
@@ -537,6 +543,7 @@ async function main(): Promise<void> {
   scene.add(boats.group);
   // The ferry between 南广场码头 and 平门码头, its landings (ISSUES B74).
   const ferry = station ? new Ferry(station.data, figures, anisotropy) : null;
+  if (ferry) ferry.clock = () => clock.minutes;
   if (ferry) {
     scene.add(ferry.group);
     walls.addSolid(ferry.colliders);
@@ -598,21 +605,58 @@ async function main(): Promise<void> {
   sun.shadow.intensity = 0.6;
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
-  // ?night=1: the night, for checking what lights up after dark (ISSUES B55): moonlight and a little cold
-  // sky light, a deep blue sky and fog. The clock and the change of light over the day are ROADMAP phase 8.
-  if (params.get('night') === '1') {
-    setNight(1);
-    skyLight.color.set('#3a4a6a');
-    skyLight.groundColor.set('#1a1814');
-    skyLight.intensity = 0.55;
-    sun.color.set('#9ab0d8');
-    sun.intensity = 0.3;
-    (scene.fog as THREE.Fog).color.set('#141c2c');
-    const u = (sky.material as THREE.ShaderMaterial).uniforms;
-    u.top.value.set('#05080f');
-    u.horizon.value.set('#1a2236');
-    u.cloud.value.set('#2e3850');
-  }
+  // The game's clock (ROADMAP phase 8, art-style「昼夜」): a game minute a second, from ten in the morning of
+  // today's date, or ?time=HH:MM (?night=1 is ten at night; ?timestop holds it there). The checks keep the
+  // day's fixed light as it always was, unless given a time.
+  const startAt = parseTime(params.get('time')) ?? (params.get('night') === '1' ? 22 * 60 : null);
+  const clock = new Clock(startAt ?? 10 * 60, dayOfYear(new Date()));
+  const fixedDay = params.has('check') && startAt === null;
+  clock.stopped = fixedDay || params.has('timestop');
+  const daylight = new Daylight();
+  const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
+  /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
+  const lightByClock = () => {
+    const L = daylight.at(clock.day, clock.minutes);
+    sunOffset.copy(L.direction).multiplyScalar(400);
+    sun.color.copy(L.sun);
+    sun.intensity = L.sunI;
+    sun.shadow.intensity = L.shadow;
+    skyLight.color.copy(L.sky);
+    skyLight.groundColor.copy(L.ground);
+    skyLight.intensity = L.skyI;
+    // (The skyline's haze is this same colour, world/skyline.ts.)
+    (scene.fog as THREE.Fog).color.copy(L.fog);
+    skyUniforms.top.value.copy(L.top);
+    skyUniforms.horizon.value.copy(L.horizon);
+    skyUniforms.cloud.value.copy(L.cloud);
+    if (Math.abs(L.night - NIGHT.value) > 0.002 || (L.night === 0) !== (NIGHT.value === 0) || (L.night === 1) !== (NIGHT.value === 1)) setNight(L.night);
+    WINDOWS.value = L.windows;
+    SHOPS_OPEN.value = L.shops;
+    LAMPS.value = L.lamps;
+  };
+  // The day's fixed light as the checks have it, to go back to after trying the clock's (dev/checks.ts day-night).
+  const fixedLight = {
+    offset: sunOffset.clone(), sun: sun.color.clone(), sunI: sun.intensity, shadow: sun.shadow.intensity,
+    sky: skyLight.color.clone(), ground: skyLight.groundColor.clone(), skyI: skyLight.intensity, fog: (scene.fog as THREE.Fog).color.clone(),
+    top: skyUniforms.top.value.clone(), horizon: skyUniforms.horizon.value.clone(), cloud: skyUniforms.cloud.value.clone(),
+    windows: WINDOWS.value, shops: SHOPS_OPEN.value, lamps: LAMPS.value,
+  };
+  const resetLight = () => {
+    const f = fixedLight;
+    sunOffset.copy(f.offset); sun.color.copy(f.sun); sun.intensity = f.sunI; sun.shadow.intensity = f.shadow;
+    skyLight.color.copy(f.sky); skyLight.groundColor.copy(f.ground); skyLight.intensity = f.skyI;
+    (scene.fog as THREE.Fog).color.copy(f.fog);
+    skyUniforms.top.value.copy(f.top); skyUniforms.horizon.value.copy(f.horizon); skyUniforms.cloud.value.copy(f.cloud);
+    WINDOWS.value = f.windows; SHOPS_OPEN.value = f.shops; LAMPS.value = f.lamps;
+    setNight(0);
+  };
+  if (!fixedDay) lightByClock();
+
+  /** The clock time a boat waiting `wait` s (game minutes) at its landing goes, "9:15". */
+  const ferryFirst = (wait: number) => {
+    const m = Math.round(clock.minutes + wait) % 1440;
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  };
 
   // Far enough for the skyline beyond the old town (the Industrial Park's towers are 2-11 km out).
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.3, 16000);
@@ -1781,6 +1825,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
+    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -1871,6 +1916,10 @@ async function main(): Promise<void> {
       prof?.lap('big map');
       return;
     }
+    // The time of day goes on (and with it the light), but not while paused or on the map.
+    clock.tick(dt);
+    if (!fixedDay) lightByClock();
+    hud.setClock(clock.text);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
     let sailing = ferry && ferry.riding >= 0 ? ferry.ride() : null;
@@ -1905,6 +1954,12 @@ async function main(): Promise<void> {
       if (fPressed) {
         if (sailing.docked) { alightFerry(); sailing = null; }
         else hud.flash('船还在开，坐稳了');
+      } else if (skip && sailing.docked && sailing.wait > 20) {
+        // Waiting out the night aboard (the boats run 9:00-17:30): on to the morning's first crossing.
+        hud.fade(() => {
+          const skipped = ferry!.hurry();
+          if (skipped > 0) { clock.advance(skipped); hud.flash(`${clock.text}，开船了`); }
+        });
       } else if (skip && !sailing.docked) {
         if (!ferry!.canSkip()) hud.flash('对岸码头还靠着一条船，等它开了');
         else hud.fade(() => {
@@ -1978,7 +2033,8 @@ async function main(): Promise<void> {
       view.update(dt, player.position);
       hud.setSpeed(null);
       hud.setPrompt(!sailing.docked ? `摆渡船开往${sailing.to} · 还有 ${Math.max(0, Math.round(sailing.left))} 米　按 空格 直接到对岸`
-        : sailing.at === boardedAt ? `${Math.ceil(sailing.wait)} 秒后开往${sailing.to} · 按 F 下船` : `${sailing.at}到了：按 F 下船`);
+        : sailing.at === boardedAt ? (sailing.wait > 60 ? `末班已过，明早 ${ferryFirst(sailing.wait)} 开往${sailing.to} · 按 空格 等到开船　按 F 下船`
+          : `${Math.ceil(sailing.wait)} 秒后开往${sailing.to} · 按 F 下船`) : `${sailing.at}到了：按 F 下船`);
     } else if (ridden && riding) {
       // A passenger: the view rides along with the bus, round where they sit, to be seen through the windows (ISSUES P49).
       const hip = busPlace(ridingPlace).hip, at = toMap(ridden as unknown as Vehicle, hip[0], hip[2]);
@@ -2049,10 +2105,12 @@ async function main(): Promise<void> {
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
       if (player.rag) hud.setPrompt('');
       else if (player.swim) hud.setPrompt(player.afloat ? swimPrompt(px, py) : '');
-      else if (boat) hud.setPrompt(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
+      else if (boat) hud.setPrompt(boat.wait > 60 ? `摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(boat.wait)} 开往${boat.to}：按 F 上船等`
+        : `摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
       else if (landing === 0 || landing === 1) {
         const lying = ferry?.waitingAt(landing as 0 | 1);
-        hud.setPrompt(lying ? `摆渡船 ${Math.ceil(lying.wait)} 秒后开往${Ferry.to(lying.route)}：走到船的舱门边上船` : '等摆渡船靠岸 · 南广场码头 ⇄ 平门码头 · 免费');
+        hud.setPrompt(lying ? (lying.wait > 60 ? `摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(lying.wait)} 开往${Ferry.to(lying.route)}`
+          : `摆渡船 ${Math.ceil(lying.wait)} 秒后开往${Ferry.to(lying.route)}：走到船的舱门边上船`) : '等摆渡船靠岸 · 南广场码头 ⇄ 平门码头 · 免费');
       } else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
       else if (taxiAhead(px, py, pz)) hud.setPrompt(minimap.target ? '出租车：按 G 打车去目的地 · 按 F 抢车' : '出租车：先按 M 标目的地，再按 G 打车');
       else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
@@ -2190,6 +2248,7 @@ async function main(): Promise<void> {
     animals.update(dt, camera, who, movers);
     boats.update(dt, mapX, mapY);
     ferry?.update(dt, camera.position);
+    lampPools.update(camera.position);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
     // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).

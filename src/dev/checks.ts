@@ -23,6 +23,8 @@ import { carIn, standing } from '../people/boarding';
 import { BODY } from '../people/body';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
+import { Daylight, sunAt, sunTimes } from '../world/clock';
+import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
 import { massOf } from '../vehicles/fleet';
@@ -3937,6 +3939,84 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     player.recover();
     player.teleport(home.x, home.y, home.heading, home.z);
     return { value: bad.length, detail: [got.join('，'), ...bad] };
+  });
+
+  // ---------- 第 8 阶段：昼夜 ----------
+
+  // B80：游戏时钟和昼夜。日出日落照设计稿的苏州时刻；正午太阳在南、高度随季节；光一分钟一分钟变、不跳；
+  // 夜里路灯亮、照地，窗户六成亮，十点后店一家家关、便利店不关，后半夜窗户剩一成多；摆渡船 9:00–17:30 开。
+  await check('day-night', () => {
+    const clock = g.clock, bad: string[] = [], info: string[] = [];
+    const hm = (m: number) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+    // Sunrise and sunset as the design doc has them, the sun on the horizon then.
+    for (const [day, rise, set] of [[172, 290, 1145], [355, 410, 1025], [79, 355, 1085]] as [number, number, number][]) {
+      const t = sunTimes(day);
+      if (Math.abs(t.rise - rise) > 1 || Math.abs(t.set - set) > 1) bad.push(`第 ${day} 天日出日落 ${hm(t.rise)} / ${hm(t.set)}，设计稿是 ${hm(rise)} / ${hm(set)}`);
+      for (const m of [t.rise, t.set]) {
+        const e = sunAt(day, m).elevation;
+        if (Math.abs(e) > 0.5) bad.push(`第 ${day} 天 ${hm(m)} 太阳高度 ${e.toFixed(1)}°，应在地平线上`);
+      }
+      const noon = sunAt(day, (t.rise + t.set) / 2);
+      if (Math.abs(noon.azimuth - 180) > 3) bad.push(`第 ${day} 天正午太阳方位 ${noon.azimuth.toFixed(0)}°，应在正南`);
+      info.push(`第 ${day} 天：日出 ${hm(t.rise)}、日落 ${hm(t.set)}，正午太阳高 ${noon.elevation.toFixed(0)}°`);
+    }
+    if (sunAt(172, 720).elevation < 75 || sunAt(355, 720).elevation > 40) bad.push(`正午太阳高度夏至 ${sunAt(172, 720).elevation.toFixed(0)}°、冬至 ${sunAt(355, 720).elevation.toFixed(0)}°，应约 82° 和 35°`);
+    // Minute by minute through a day: no jumps in the light (the moon taking over from the sun is in the dark, both near nothing).
+    const light = new Daylight();
+    let prev: { dir: THREE.Vector3; sunI: number; fog: THREE.Color; top: THREE.Color; night: number } | null = null;
+    let jumps = 0;
+    const where: string[] = [];
+    for (let m = 0; m <= 1440; m++) {
+      const L = light.at(299, m % 1440);
+      const now = { dir: L.direction.clone(), sunI: L.sunI, fog: L.fog.clone(), top: L.top.clone(), night: L.night };
+      if (prev) {
+        const turn = prev.dir.angleTo(now.dir) * Math.min(prev.sunI, now.sunI);
+        const colour = Math.max(Math.abs(prev.fog.r - now.fog.r), Math.abs(prev.fog.g - now.fog.g), Math.abs(prev.top.b - now.top.b));
+        if (turn > 0.02 || colour > 0.03 || Math.abs(prev.night - now.night) > 0.03 || Math.abs(prev.sunI - now.sunI) > 0.08) {
+          jumps++;
+          if (where.length < 4) where.push(hm(m));
+        }
+      }
+      prev = now;
+    }
+    if (jumps) bad.push(`光一分钟里跳变 ${jumps} 次：${where.join(' ')}`);
+    // What lights up when.
+    // (A copy each: `at` hands back the same object every time.)
+    const at = (m: number) => ({ ...light.at(299, m) });
+    const noonL = at(720), duskL = at(sunTimes(299).set), night = at(22 * 60), late = at(23 * 60 + 40), small = at(2 * 60);
+    if (noonL.night > 0 || noonL.lamps > 0) bad.push(`中午夜色 ${noonL.night.toFixed(2)}、路灯 ${noonL.lamps.toFixed(2)}，应都是 0`);
+    if (duskL.lamps < 0.5 || duskL.night <= 0 || duskL.night >= 1) bad.push(`日落时路灯 ${duskL.lamps.toFixed(2)}、夜色 ${duskL.night.toFixed(2)}，应已亮、半暗`);
+    if (night.night < 1 || night.lamps < 1 || Math.abs(night.windows - 0.6) > 0.01 || night.shops < 0.99) bad.push(`22:00 夜色 ${night.night}、路灯 ${night.lamps}、窗户 ${night.windows.toFixed(2)}、店 ${night.shops.toFixed(2)}，应 1、1、0.6、1`);
+    if (late.shops > 0.25) bad.push(`23:40 还开着 ${(late.shops * 100).toFixed(0)}% 的店`);
+    if (small.windows > 0.16) bad.push(`2:00 还有 ${(small.windows * 100).toFixed(0)}% 的窗户亮着`);
+    if (lateness({ kind: 'convenience', seed: 3 } as never) !== 0 || lateness({ kind: 'clothing', seed: 3 } as never) < 0.15) bad.push('便利店会关门，或服装店开到后半夜');
+    // In the game: ten at night, the lamps' pools round the spawn; then the clock's day as it was.
+    const saved = { minutes: clock.minutes, stopped: clock.stopped };
+    try {
+      atSpawn();
+      clock.minutes = 22 * 60;
+      g.lightByClock();
+      g.lampPools.update(g.camera.position);
+      const fog = (g.scene.fog as THREE.Fog).color;
+      if (fog.r + fog.g + fog.b > 0.3) bad.push('22:00 雾色还亮');
+      if (g.lampPools.mesh.count < 5) bad.push(`22:00 出生点附近只有 ${g.lampPools.mesh.count} 个路灯光圈`);
+      info.push(`22:00 出生点附近路灯光圈 ${g.lampPools.mesh.count} 个`);
+      // The ferry: lying alongside out of hours, running in them.
+      const ferry = g.ferry;
+      if (ferry) {
+        clock.minutes = 18 * 60;
+        if (ferry.offHours() <= 0) bad.push('18:00 摆渡船还在开');
+        clock.minutes = 8 * 60 + 50;
+        if (Math.abs(ferry.offHours() - 10) > 0.01) bad.push(`8:50 离首班还有 ${ferry.offHours()} 分钟，应为 10`);
+        clock.minutes = 12 * 60;
+        if (ferry.offHours() !== 0) bad.push('12:00 摆渡船不开');
+      }
+    } finally {
+      Object.assign(clock, saved);
+      g.resetLight();
+      g.lampPools.update(g.camera.position);
+    }
+    return { value: bad.length, detail: [...info, ...bad] };
   });
 
   // ---------- 第 8 阶段：性能 ----------

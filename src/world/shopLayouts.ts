@@ -51,6 +51,10 @@ class Grow {
     if (this.n + 3 > this.a.length) this.grow();
     this.a[this.n++] = x; this.a[this.n++] = y; this.a[this.n++] = z;
   }
+  push1(x: number): void {
+    if (this.n + 1 > this.a.length) this.grow();
+    this.a[this.n++] = x;
+  }
   push2(x: number, y: number): void {
     if (this.n + 2 > this.a.length) this.grow();
     this.a[this.n++] = x; this.a[this.n++] = y;
@@ -70,6 +74,17 @@ class Grow {
  * triangles (the shopfronts outside) don't glow as the lit rooms do: their tile row is
  * marked (+16) for the interior material's shader.
  */
+/** The kinds open into the small hours (art-style「昼夜」: after ten the shops close one by one, but not these). */
+const OPEN_LATE = new Set<ShopKind>(['convenience', 'pharmacy', 'clinic', 'hotpot', 'bbq', 'bar', 'ktv', 'netcafe', 'hotel', 'massage', 'mahjong']);
+
+/**
+ * How late a shop keeps open, 0-1: it is open while night.ts's SHOPS_OPEN is above this. The late kinds
+ * are 0 (always open); the rest close one by one between ten and half past eleven at night.
+ */
+export function lateness(s: Shop): number {
+  return OPEN_LATE.has(s.kind) ? 0 : 0.16 + 0.84 * hash(s.seed * 7 + 11);
+}
+
 export class Kit {
   constructor(private readonly unlit = false) {}
 
@@ -78,6 +93,9 @@ export class Kit {
   private readonly col = new Grow();
   private readonly uv = new Grow();
   private readonly tile = new Grow();
+  private readonly late = new Grow();
+  /** How late the shop being built keeps open (`lateness`). */
+  private lt = 0;
   private ox = 0;
   private oy = 0;
   private ux = 1;
@@ -89,6 +107,7 @@ export class Kit {
   /** Local frame: origin (map), along-wall unit, outward normal, floor height. */
   frame(s: Shop, floor: number): void {
     this.ox = s.cx; this.oy = s.cy; this.ux = s.ux; this.uy = s.uy; this.nx = s.nx; this.ny = s.ny; this.fy = floor;
+    this.lt = lateness(s);
   }
 
   get triangles(): number {
@@ -112,11 +131,12 @@ export class Kit {
     this.col.push3(c.r, c.g, c.b);
     this.uv.push2(u, v);
     this.tile.push2(t % 8, Math.floor(t / 8) + (this.unlit ? UNLIT : 0));
+    this.late.push1(this.lt);
   }
 
   /** Empties the kit for reuse. */
   clear(): void {
-    this.pos.n = this.nor.n = this.col.n = this.uv.n = this.tile.n = 0;
+    this.pos.n = this.nor.n = this.col.n = this.uv.n = this.tile.n = this.late.n = 0;
   }
 
   /** Adds another kit's triangles (built in their own frames) to this one's. */
@@ -126,6 +146,7 @@ export class Kit {
     this.col.append(o.col);
     this.uv.append(o.uv);
     this.tile.append(o.tile);
+    this.late.append(o.late);
   }
 
   /** Quad a-b-c-d (local) facing n; uv (u0,v0) at a, (u1,v1) at c. */
@@ -201,6 +222,7 @@ export class Kit {
     g.setAttribute('color', new THREE.BufferAttribute(this.col.array, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(this.uv.array, 2));
     g.setAttribute('aTile', new THREE.BufferAttribute(this.tile.array, 2));
+    g.setAttribute('aLate', new THREE.BufferAttribute(this.late.array, 1));
     g.computeBoundingSphere();
     return g;
   }

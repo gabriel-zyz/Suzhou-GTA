@@ -1,11 +1,17 @@
 // How far into the night it is, 0 (day) to 1 (night), for everything that lights up after dark: the
 // facades' windows and shopfronts (buildings.ts, facadeAtlas.ts's glow), the shops' insides
 // (interiors.ts), the signboards (signs.ts), the bus shelters' lightboxes (busStops.ts).
-// art-style「昼夜、天气、季节」, ISSUES B55. The clock and the change of light and sky over the day are
-// ROADMAP phase 8; until then the game stays at day, and ?night=1 shows the night for checking (main.ts).
+// art-style「昼夜、天气、季节」, ISSUES B55. Set from the game's clock (world/clock.ts, main.ts).
 
 /** Shared as a shader uniform: materials read `NIGHT.value` each frame. */
 export const NIGHT = { value: 0 };
+
+/** Of the windows, the share lit (0-1); shader uniform. */
+export const WINDOWS = { value: 0.6 };
+/** Of the shops, the share still open (0-1, fewer after ten at night); shader uniform. */
+export const SHOPS_OPEN = { value: 1 };
+/** Street lamps on (0-1); shader uniform. */
+export const LAMPS = { value: 0 };
 
 const listeners: ((night: number) => void)[] = [];
 

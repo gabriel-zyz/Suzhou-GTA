@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
+import type { LampHead } from './lampPools';
+import { LAMPS } from './night';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 
 /** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
@@ -608,6 +610,8 @@ export interface Props {
   far: THREE.Group;
   /** Shrubs, pots and street lamps: drawn only up close. */
   small: THREE.Group;
+  /** Where each street lamp's and lantern lamp's light falls, for their pools after dark (lampPools.ts). */
+  heads: LampHead[];
   /** Shows the stand-ins of every tile in view whose trees in full DistanceCull has hidden, out to FAR_TREES; call after it. */
   updateFar(camera: THREE.Camera): void;
 }
@@ -677,18 +681,42 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const standIns = new TreeStandIns(farSets, placeTree, xy, TREE_TILE);
   for (const m of standIns.meshes) farGroup.add(m);
 
+  // The lamps' heads and lanterns' panels (the pale parts) light up after dark (art-style「昼夜」).
+  const lampMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
+  lampMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uLamps = LAMPS;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLamps;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * 1.3 * uLamps * step(0.5, vColor.g);`);
+  };
+  lampMaterial.customProgramCacheKey = () => 'street-lamp';
+  const heads: LampHead[] = [];
+  /** Where a lamp's light falls: under its head, on the higher of the ground there and at its foot (so the kerb doesn't cut the pool). */
+  const head = (key: string, x: number, y: number, angle: number, out: number, r: number) => {
+    const hx = x + Math.cos(angle) * out, hy = y + Math.sin(angle) * out;
+    const a = heightAt(hx, hy), b = heightAt(x, y);
+    heads.push({ key, x: hx, y: hy, z: (Math.abs(a - b) < 0.4 ? Math.max(a, b) : a) + 0.03, r });
+  };
   const lamps = world.lamps ?? [];
   const lampStarts: number[] = [];
-  for (let i = 0; i + 2 < lamps.length; i += 3) if (keepLamp(lamps[i], lamps[i + 1])) lampStarts.push(i);
-  const lampGroup = instanced(lampStarts, lampGeometry(), material, (i, m) => {
+  for (let i = 0; i + 2 < lamps.length; i += 3) {
+    if (!keepLamp(lamps[i], lamps[i + 1])) continue;
+    lampStarts.push(i);
+    head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], 1.55, 7);
+  }
+  const lampGroup = instanced(lampStarts, lampGeometry(), lampMaterial, (i, m) => {
       const [x, y, angle] = lamps.slice(i, i + 3);
       q.setFromAxisAngle(up, angle);
       m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
     }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE);
   small.add(lampGroup);
   const lanternStarts: number[] = [];
-  for (let i = 0; i + 2 < lanterns.length; i += 3) lanternStarts.push(i);
-  const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), material, (i, m) => {
+  for (let i = 0; i + 2 < lanterns.length; i += 3) {
+    lanternStarts.push(i);
+    head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 6.5);
+  }
+  const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), lampMaterial, (i, m) => {
     const [x, y, angle] = lanterns.slice(i, i + 3);
     q.setFromAxisAngle(up, angle);
     m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
@@ -722,5 +750,5 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     standIns.move(at.mesh, at.index, mm);
   };
   console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
-  return { near, far: farGroup, small, updateFar: (camera) => standIns.update(camera), instance, moveTree };
+  return { near, far: farGroup, small, heads, updateFar: (camera) => standIns.update(camera), instance, moveTree };
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NIGHT, WINDOWS } from './night';
 import type { WorldData } from './types';
 
 // Beyond the old town: the towers of Suzhou Industrial Park round Jinji Lake (金鸡湖) with the Gate
@@ -184,6 +185,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uHaze = { value: haze };
     shader.uniforms.uSkyRef = { value: new THREE.Color('#c4d2dd') };
+    shader.uniforms.uNight = NIGHT;
+    shader.uniforms.uWindows = WINDOWS;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -209,6 +212,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         `#include <common>
         uniform vec3 uHaze;
         uniform vec3 uSkyRef;
+        uniform float uNight;
+        uniform float uWindows;
         varying vec3 vSkyWorld;
         varying vec3 vSkyN;
         varying vec2 vFacade;
@@ -231,6 +236,9 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         vec2 fw = fwidth(vFacade) + 1e-4;
         float mirror = 0.0;
         vec3 darkGlass = vec3(0.17, 0.22, 0.27);
+        // After dark, which window (bay and floor) is lit (art-style「昼夜」: the towers' windows lit as the town's).
+        vec2 cell = vec2(0.0);
+        float pane = 0.0;
         if (onWall < 0.5) {
           diffuseColor.rgb *= kind < 4.5 ? 0.72 : 1.0;
         } else if (kind < 0.5 || (kind > 3.5 && kind < 4.5)) {
@@ -241,11 +249,15 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           diffuseColor.rgb *= 1.0 - 0.22 * span;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.91), mull * (gate ? 0.55 : 0.35));
           mirror = gate ? 0.32 : 0.3;
+          cell = floor(vec2(vFacade.x / 4.5, (vFacade.y + 1.0) / 4.2));
+          pane = (1.0 - mull) * (1.0 - span) * step(4.0, vFacade.y) * step(vFacade.y, top - 3.0);
         } else if (kind < 1.5) {
           // Stone offices: punched windows, 4 m floors.
           float win = pulse(vFacade.x, 3.0, 0.5, fw.x) * pulse(vFacade.y - 1.2, 4.0, 0.55, fw.y) * step(4.5, vFacade.y) * step(vFacade.y, top - 3.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, darkGlass, win * 0.8);
           mirror = 0.15 * win;
+          cell = floor(vec2(vFacade.x / 3.0, (vFacade.y - 1.2) / 4.0));
+          pane = win;
         } else if (kind < 2.5) {
           // Flats: a window and a balcony slab to each 3 m storey; plain ground floor and parapet.
           float rows = step(3.5, vFacade.y) * step(vFacade.y, top - 2.0);
@@ -254,19 +266,28 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           diffuseColor.rgb *= 1.0 - 0.1 * slab;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.38, 0.42), win * 0.75);
           mirror = 0.12 * win;
+          cell = floor(vec2(vFacade.x / 3.6, (vFacade.y - 1.2) / 3.0));
+          pane = win;
         } else if (kind < 3.5) {
           // Low blocks: ribbon windows.
           float win = pulse(vFacade.y - 1.6, 4.5, 0.38, fw.y) * step(vFacade.y, top - 1.5);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.35, 0.4), win * 0.7);
           mirror = 0.1 * win;
-        }`,
+          cell = floor(vec2(vFacade.x / 6.0, (vFacade.y - 1.6) / 4.5));
+          pane = win;
+        }
+        float litHash = fract(sin(dot(vec3(cell, top), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float lit = pane * onWall * step(litHash, uWindows) * uNight;
+        vec3 lamp = fract(litHash * 7.13) < 0.6 ? vec3(1.0, 0.82, 0.55) : vec3(0.85, 0.92, 1.0);`,
       )
       .replace(
         '#include <opaque_fragment>',
         `vec3 toEye = normalize(cameraPosition - vSkyWorld);
         // Glass mirrors the sky, more so seen at a slant.
         float fres = pow(1.0 - max(dot(normalize(vSkyN), toEye), 0.0), 2.0);
-        outgoingLight = mix(outgoingLight, uSkyRef, mirror * (0.45 + 0.55 * fres));
+        // (At night there is no bright sky in it.)
+        outgoingLight = mix(outgoingLight, uSkyRef * (1.0 - 0.9 * uNight), mirror * (0.45 + 0.55 * fres));
+        outgoingLight += lamp * lit * 0.75;
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
         float skyHaze = max(1.0 - exp(-skyDist / 9000.0), 0.9 * (1.0 - smoothstep(0.0, 50.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));

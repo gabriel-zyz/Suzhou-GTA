@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
-import { NIGHT } from './night';
+import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1561,6 +1561,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
     uGlowMap: { value: facadeGlow(0) },
     uGlowMap2: { value: facadeGlow(1) },
     uNight: NIGHT,
+    uWindows: WINDOWS,
+    uShops: SHOPS_OPEN,
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -1578,6 +1580,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         uniform sampler2D uGlowMap;
         uniform sampler2D uGlowMap2;
         uniform float uNight;
+        uniform float uWindows;
+        uniform float uShops;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         varying vec2 vFacade;
@@ -1625,14 +1629,16 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
             || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
             || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone}
             || facadeKind == ${Facade.MetalRoof};
-          // At night (art-style「昼夜」): the shopfronts' ground floor lit right across; about six windows in
-          // ten lit, one storey of one bay at a time; an empty old house dark.
+          // At night (art-style「昼夜」): the shopfronts' ground floor lit right across, going dark three bays
+          // at a time as the shops close after ten; of the windows the clock's share lit (six in ten in the
+          // evening), one storey of one bay at a time; an empty old house dark.
           if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
               || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng});
-            float lit = shopFloor ? 1.0 : step(facadeHash(vec3(bay, storey, fseed + 57.0)), 0.6);
+            float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
+              : step(facadeHash(vec3(bay, storey, fseed + 57.0)), uWindows);
             facadeGlow = lightTex * lit;
           }
           if (!paving) {

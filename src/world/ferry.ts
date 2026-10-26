@@ -29,6 +29,8 @@ const V_MAX = 2.3, ACCEL = 0.22, DECEL = 0.3, A_LAT = 0.22;
 const CREEP = 0.2;
 /** Half an hour at the landing on the game's clock (1 s a minute). */
 const DWELL = 30;
+/** The first and last crossings (minutes since midnight, game time; ISSUES B74). */
+const FIRST = 9 * 60, LAST = 17 * 60 + 30;
 const SEATED: Pose = { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.1 };
 
 interface Route { pts: number[]; cum: number[]; length: number }
@@ -111,6 +113,8 @@ export class Ferry {
   private time = 0;
   /** The boat the player sits in (index), or -1. */
   riding = -1;
+  /** The game's clock (minutes since midnight, world/clock.ts): the boats run 9:00-17:30 by it. */
+  clock: (() => number) | null = null;
   /** Rowed boats under way (world/boats.ts), given way to. */
   others: (() => { x: number; y: number }[]) | null = null;
 
@@ -155,6 +159,27 @@ export class Ferry {
   static from(route: 0 | 1): string { return DOCK_NAMES[route]; }
   static to(route: 0 | 1): string { return DOCK_NAMES[1 - route]; }
 
+  /** Minutes till the first crossing of the morning (`late` minutes after nine) if the boats aren't running now, else 0. */
+  offHours(late = 0): number {
+    const now = this.clock?.();
+    if (now === undefined) return 0;
+    const first = FIRST + late;
+    if (now >= first && now < LAST) return 0;
+    return (first - now + 1440) % 1440;
+  }
+
+  /**
+   * The boat the player sits in, waiting out the night at its landing: put on to a few seconds before it
+   * goes (ISSUES P49's skipping, for the first crossing). The minutes skipped, for the clock; 0 if it isn't.
+   */
+  hurry(): number {
+    const b = this.boats[this.riding];
+    if (!b?.docked || b.wait < 20) return 0;
+    const skipped = b.wait - 3;
+    for (const o of this.boats) if (o.docked) o.wait = Math.max(3, o.wait - skipped);
+    return skipped;
+  }
+
   /** Index of the landing (0 南广场, 1 平门) a docked boat lies at. */
   private dockOf(b: FerryBoat): 0 | 1 { return b.route; }
 
@@ -168,7 +193,13 @@ export class Ferry {
         b.speed = 0;
         b.roll *= Math.exp(-dt);
         b.pitch *= Math.exp(-dt);
-        if (b.wait <= 0) { b.docked = false; b.s = 0; }
+        if (b.wait <= 0) {
+          // Out of hours (ISSUES B74: 9:00-17:30) it lies alongside till the morning's first crossing,
+          // the other boat a quarter of an hour after; a game minute is a second.
+          const off = this.offHours(b.route === 0 ? 0 : 15);
+          if (off > 0) b.wait = off;
+          else { b.docked = false; b.s = 0; }
+        }
       } else {
         const r = this.routes[b.route];
         const left = r.length - b.s;

@@ -23,6 +23,8 @@ export class Hud {
   private readonly speed = $('speed');
   private readonly breath = $('stamina');
   private readonly breathBar = $('stamina-bar');
+  private readonly clock = $('clock');
+  private lastClock = '';
   private lastBreath = -1;
   private lastPrompt = '';
   private lastSpeed = -1;
@@ -110,6 +112,13 @@ export class Hud {
       this.lastSpeed = kmh;
       this.speed.textContent = String(kmh);
     }
+  }
+
+  /** The game's time of day, "HH:MM" (world/clock.ts). */
+  setClock(text: string): void {
+    if (text === this.lastClock) return;
+    this.lastClock = text;
+    this.clock.textContent = text;
   }
 
   /** Breath on foot (0..1, ISSUES P43), shown only while it isn't full; null hides it. */

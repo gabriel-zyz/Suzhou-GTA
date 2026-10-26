@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
-import { NIGHT } from './night';
+import { NIGHT, SHOPS_OPEN } from './night';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
 import { toLocal, toMap, type Shop, type Shops } from './shops';
 import { buildInfill, opening, type ShopFronts } from './shopfronts';
@@ -74,16 +74,16 @@ const LIT_TILES: [number, number][] = [[Tile.Tube % 8, Math.floor(Tile.Tube / 8)
  */
 function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
-  const uniforms = { uGlow: { value: 0.3 }, uNear: { value: PLUG_NEAR }, uNight: NIGHT };
+  const uniforms = { uGlow: { value: 0.3 }, uNear: { value: PLUG_NEAR }, uNight: NIGHT, uShops: SHOPS_OPEN };
   const lit = LIT_TILES.map(([x, y]) => `(abs(tile.x - ${x.toFixed(1)}) < 0.5 && abs(tile.y - ${y.toFixed(1)}) < 0.5)`).join(' || ');
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aTile;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile;\nvTUv = uv;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 aTile;\nattribute float aLate;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile;\nvTUv = uv;\nvLate = aLate;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvIntWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uNight;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;')
+      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uNight;\nuniform float uShops;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         float unlit = vTile.y > ${(UNLIT - 0.5).toFixed(1)} ? 1.0 : 0.0;
         vec2 tile = vec2(vTile.x, vTile.y - unlit * ${UNLIT.toFixed(1)});
@@ -98,6 +98,8 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // At night the room is lit brighter than the street (ISSUES B55).
         float glow = (${lit}) ? 0.95 : mix(uGlow, 0.85, uNight);
+        // Shut for the night (after ten, by the clock; shopLayouts.ts lateness): its lights off.
+        glow = mix(glow, 0.03, step(uShops, vLate) * uNight);
         totalEmissiveRadiance += texel.rgb * vColor.rgb * glow * (1.0 - unlit);`);
   };
   m.customProgramCacheKey = () => (far ? 'interior-far' : 'interior');

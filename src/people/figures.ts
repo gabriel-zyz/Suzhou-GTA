@@ -13,6 +13,7 @@ import { BIKE } from '../vehicles/models';
 import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
 import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
+import { NIGHT } from '../world/night';
 
 // People in the street-realistic style: every figure is drawn from shared
 // body parts, one InstancedMesh per part, so a whole crowd costs a few dozen
@@ -684,7 +685,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLamber
   const material = new THREE.MeshLambertMaterial({ map: look.map, alphaTest: 0.5, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     avatarSkinShader(shader, skin, true, look.batched);
-    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols } });
+    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT });
     if (look.batched) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAvatar;\nflat varying int vAvatar;')
@@ -695,6 +696,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLamber
 uniform sampler2D uMask;
 uniform vec4 uAvg[${look.average.length}];
 uniform float uCols;
+uniform float uNight;
 ${look.batched ? 'flat varying int vAvatar;' : ''}
 varying vec4 vTintTop;
 varying vec4 vTintBottom;
@@ -716,7 +718,10 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0]);
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1]);
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2]);
-} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3]);`);
+} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3]);`)
+      // After dark the shopfronts, lamps and lit rooms light people a little all round, so they aren't black
+      // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.28 * uNight;');
   };
   material.customProgramCacheKey = () => (look.batched ? 'figure-avatar-batch' : 'figure-avatar');
   return material;

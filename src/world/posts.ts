@@ -126,6 +126,8 @@ export class StreetPosts {
   private readonly axis = new THREE.Vector3();
   /** Called as each post snaps (main.ts). */
   onBreak: BreakListener | null = null;
+  /** A street lamp or lantern lamp knocked down (its light out) or stood up again (world/lampPools.ts). */
+  onLamp: ((kind: 'lamp' | 'lantern', start: number, down: boolean) => void) | null = null;
   /** The traffic, steering round what lies across its roads (main.ts sets it). */
   traffic: Obstructed | null = null;
   /** The vehicles and people a post can come down on (main.ts sets it). */
@@ -378,6 +380,7 @@ export class StreetPosts {
     } else {
       f.inst = this.props.instance(kind === Kind.Lamp ? 'lamp' : kind === Kind.Lantern ? 'lantern' : 'tree', this.ref[it]);
       f.inst?.mesh.getMatrixAt(f.inst.index, f.m0);
+      if (kind === Kind.Lamp || kind === Kind.Lantern) this.onLamp?.(kind === Kind.Lamp ? 'lamp' : 'lantern', this.ref[it], true);
     }
     this.down[it] = 1;
     this.fallen.push(f);
@@ -396,6 +399,8 @@ export class StreetPosts {
     const i = this.fallen.indexOf(f);
     if (i >= 0) this.fallen.splice(i, 1);
     this.down[f.it] = 0;
+    const k = this.kind[f.it];
+    if (k === Kind.Lamp || k === Kind.Lantern) this.onLamp?.(k === Kind.Lamp ? 'lamp' : 'lantern', this.ref[f.it], false);
     if (f.inst) {
       if (this.kind[f.it] === Kind.Sapling || this.kind[f.it] === Kind.Pot) this.props.moveTree(this.ref[f.it], null);
       else {
