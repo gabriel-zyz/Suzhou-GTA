@@ -24,6 +24,8 @@ import { BODY } from '../people/body';
 import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import { Daylight, sunAt, sunTimes } from '../world/clock';
+import { CLOUD, FOG, RAIN, WET, Weather, parseWeather } from '../world/weather';
+import { HEADLAMPS } from '../world/night';
 import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
@@ -4015,6 +4017,75 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       Object.assign(clock, saved);
       g.resetLight();
       g.lampPools.update(g.camera.position);
+    }
+    return { value: bad.length, detail: [...info, ...bad] };
+  });
+
+  // B81：天气。晴阴雨雾几个小时换一次、慢慢过渡；雾只在冬天早上、十点前散；梅雨季雨多；下雨路湿、雨停慢慢干；
+  // 阴天没影子，下雨雾拉近、车开灯、有雨丝，大雾几十米外看不见。
+  await check('weather', () => {
+    const bad: string[] = [], info: string[] = [];
+    const saved = { cloud: CLOUD.value, rain: RAIN.value, fog: FOG.value, wet: WET.value };
+    try {
+      if (parseWeather('雨') !== 'rain' || parseWeather('fog') !== 'fog' || parseWeather('snow') !== null) bad.push('?weather= 认不对');
+      // Thirty days on, minute by minute: how it turns, when fog comes, the plum rains' share.
+      const run = (day0: number, days: number) => {
+        const w = new Weather(null, 7 + day0);
+        const kinds: Record<string, number> = { clear: 0, cloudy: 0, rain: 0, fog: 0 };
+        let jumps = 0, fogWrong = 0, prev = CLOUD.value;
+        let wetAfter = -1, dryWet = 0, lastRain = -1e9;
+        for (let m = 0; m < days * 1440; m++) {
+          const day = (day0 + Math.floor(m / 1440)) % 365, minute = m % 1440;
+          w.tick(1, day, minute);
+          kinds[w.kind]++;
+          if (Math.abs(CLOUD.value - prev) > 1 / 30) jumps++;
+          prev = CLOUD.value;
+          if (w.kind === 'fog' && (minute > 10 * 60 + 5 || minute < 4 * 60 || (day >= 59 && day < 305))) fogWrong++;
+          if (w.kind === 'rain') lastRain = m;
+          // An hour after the rain has gone, the ground still damp.
+          if (lastRain > 0 && m - lastRain === 60 && RAIN.value < 0.2) { wetAfter = WET.value; dryWet++; }
+        }
+        const total = days * 1440;
+        return { share: (k: string) => kinds[k] / total, jumps, fogWrong, wetAfter, dryWet };
+      };
+      const plum = run(165, 25), autumn = run(240, 25), winter = run(330, 40);
+      info.push(`梅雨季下雨 ${(plum.share('rain') * 100).toFixed(0)}%，秋天 ${(autumn.share('rain') * 100).toFixed(0)}%；冬天有雾 ${(winter.share('fog') * 100).toFixed(1)}%`);
+      if (plum.share('rain') <= autumn.share('rain')) bad.push('梅雨季雨不比平时多');
+      if (winter.share('fog') <= 0) bad.push('冬天四十天一次雾也没有');
+      if (autumn.share('fog') > 0) bad.push('秋天有雾');
+      for (const [name, r] of [['梅雨', plum], ['秋天', autumn], ['冬天', winter]] as const) {
+        if (r.jumps) bad.push(`${name}天气一分钟里突变 ${r.jumps} 次`);
+        if (r.fogWrong) bad.push(`${name}雾出现在冬天早上以外 ${r.fogWrong} 分钟`);
+      }
+      if (autumn.dryWet && autumn.wetAfter < 0.3) bad.push(`雨停一小时路面已经干了（${autumn.wetAfter.toFixed(2)}）`);
+      // In the game: rain and fog at two in the afternoon, against clear.
+      const g8 = g.weather, clock = g.clock, fog = g.scene.fog as THREE.Fog;
+      const keep = clock.minutes;
+      clock.minutes = 14 * 60;
+      const look = (kind: 'clear' | 'cloudy' | 'rain' | 'fog') => {
+        g8.hold(kind);
+        g8.settle();
+        g.lightByClock();
+        return { sun: g.sun.intensity, shadow: g.sun.shadow.intensity, far: fog.far, lamps: HEADLAMPS.value, wet: WET.value };
+      };
+      const clear = look('clear'), cloudy = look('cloudy'), rain = look('rain');
+      g.rain.update(0.016, g.camera.position);
+      const raining = g.rain.mesh.visible;
+      const thick = look('fog');
+      if (cloudy.shadow > clear.shadow * 0.15) bad.push(`阴天影子还有 ${cloudy.shadow.toFixed(2)}`);
+      if (cloudy.sun > clear.sun * 0.5) bad.push('阴天太阳没变弱');
+      if (rain.far > 800 || !raining || rain.lamps < 0.3 || rain.wet < 0.9) bad.push(`雨天：雾 ${rain.far.toFixed(0)} m、雨丝${raining ? '有' : '没有'}、车灯 ${rain.lamps.toFixed(2)}、路湿 ${rain.wet.toFixed(2)}`);
+      if (thick.far > 150 || thick.lamps < 0.3) bad.push(`大雾能看到 ${thick.far.toFixed(0)} m、车灯 ${thick.lamps.toFixed(2)}`);
+      info.push(`下午两点：晴雾 ${clear.far.toFixed(0)} m，雨 ${rain.far.toFixed(0)} m，大雾 ${thick.far.toFixed(0)} m`);
+      clock.minutes = keep;
+      g8.hold('clear');
+    } finally {
+      Object.assign(CLOUD, { value: saved.cloud });
+      Object.assign(RAIN, { value: saved.rain });
+      Object.assign(FOG, { value: saved.fog });
+      Object.assign(WET, { value: saved.wet });
+      g.rain.update(0, g.camera.position);
+      g.resetLight();
     }
     return { value: bad.length, detail: [...info, ...bad] };
   });

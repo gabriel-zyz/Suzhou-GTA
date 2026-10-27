@@ -13,6 +13,9 @@ export const SHOPS_OPEN = { value: 1 };
 /** Street lamps on (0-1); shader uniform. */
 export const LAMPS = { value: 0 };
 
+/** Vehicles' headlamps on (0-1): after dark, and by day in rain or fog (world/weather.ts). */
+export const HEADLAMPS = { value: 0 };
+
 const listeners: ((night: number) => void)[] = [];
 
 /** Calls fn now and whenever the night changes (for materials that keep a plain number, not the uniform). */

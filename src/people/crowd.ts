@@ -20,6 +20,7 @@ import { CALM, Carriage } from './motion';
 import { tooHurt, type Ragdoll, type Ragdolls } from './ragdoll';
 import type { Flames } from '../vehicles/fire';
 import { Swimmer, type WaterExits } from './swim';
+import { RAIN } from '../world/weather';
 import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from './moves';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
@@ -1937,7 +1938,8 @@ export class Crowd {
           p.stuck = 0;
           p.lastGap = Infinity;
         }
-        speed = waiting ? 0 : p.pace;
+        // A little quicker in the rain (art-style「下雨」: 走快).
+        speed = waiting ? 0 : p.pace * (1 + 0.2 * RAIN.value);
         // Bear off round anything standing in the way.
         const dl = Math.hypot(dx, dy) || 1;
         let ux = dx / dl, uy = dy / dl;

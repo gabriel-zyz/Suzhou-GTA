@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PUDDLE, WET } from './weather';
 
 // Grain on the flat street surfaces (docs/art-style.html, step 2): the asphalt and the concrete keep
 // the colours ground.ts gives them, and a painted detail texture, laid in world metres from above,
@@ -240,14 +241,28 @@ export function groundDetail<T extends THREE.MeshStandardMaterial>(material: T, 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : t.concrete };
     shader.uniforms.uMottle = { value: t.mottle };
-    withGroundXZ(shader, 'uniform sampler2D uDetail;\nuniform sampler2D uMottle;');
+    shader.uniforms.uWet = WET;
+    shader.uniforms.uPuddle = PUDDLE;
+    withGroundXZ(shader, `uniform sampler2D uDetail;
+uniform sampler2D uMottle;
+uniform float uWet;
+uniform vec3 uPuddle;
+float puddleHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float puddleNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(puddleHash(i), puddleHash(i + vec2(1.0, 0.0)), u.x), mix(puddleHash(i + vec2(0.0, 1.0)), puddleHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}`);
     const tile = kind === 'asphalt' ? '4.0' : '2.0';
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
       diffuseColor.rgb *= texture2D(uDetail, vGroundXZ / ${tile}).rgb * 2.0;
-      ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' : ''}`,
-    );
+      ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' : ''}
+      // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
+      // low patches, a flat of the sky's colour (no highlight).
+      float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
+      diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
+    ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;
@@ -260,12 +275,14 @@ export function wornPaint<T extends THREE.MeshStandardMaterial>(material: T, ani
   material.depthWrite = false;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = { value: t.paint };
-    withGroundXZ(shader, 'uniform sampler2D uPaint;');
+    shader.uniforms.uWet = WET;
+    withGroundXZ(shader, 'uniform sampler2D uPaint;\nuniform float uWet;');
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
       vec4 paintWear = texture2D(uPaint, vGroundXZ);
       diffuseColor.rgb *= paintWear.rgb;
+      diffuseColor.rgb *= 1.0 - 0.2 * uWet;
       diffuseColor.a *= paintWear.a;`,
     );
   };

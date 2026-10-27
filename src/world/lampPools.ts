@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { LAMPS } from './night';
+import { WET } from './weather';
 
 // The street lamps' light on the ground after dark (art-style「昼夜」: 路灯照亮脚下一圈), painted the way
 // the headlamps' pools are (vehicles/headlights.ts): a flat quad under each lamp head near the camera,
@@ -8,6 +9,8 @@ import { LAMPS } from './night';
 /** How many pools at most, and how far from the camera they are drawn (fading out before). */
 const MAX = 320;
 const REACH = 170;
+/** A lamp's reflection on the wet road (art-style「下雨」: 夜里映出路灯的竖条倒影): across, and how long toward the eye (m). */
+const STREAK_W = 0.8, STREAK_L = 8;
 /** Grid cell for finding the lamps near the camera (m). */
 const CELL = 50;
 
@@ -29,6 +32,24 @@ function poolTexture(): THREE.DataTexture {
   return t;
 }
 
+/** A streak's brightness: soft either side, brightest near the lamp, fading toward the eye. */
+function streakTexture(): THREE.DataTexture {
+  const W = 16, H = 64, data = new Uint8Array(W * H * 4);
+  for (let j = 0; j < H; j++) {
+    for (let i = 0; i < W; i++) {
+      const x = Math.abs((i + 0.5) / W - 0.5) * 2, t = (j + 0.5) / H;
+      const v = Math.round(255 * (1 - THREE.MathUtils.smoothstep(x, 0.2, 1)) * THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - t) ** 1.4);
+      data.set([v, v, v, 255], (j * W + i) * 4);
+    }
+  }
+  const t = new THREE.DataTexture(data, W, H);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
 export interface LampHead {
   /** Where on the map the light falls (under the head), the ground's height there, the pool's radius (m). */
   x: number; y: number; z: number; r: number;
@@ -38,6 +59,13 @@ export interface LampHead {
 
 export class LampPools {
   readonly mesh: THREE.InstancedMesh;
+  /** The lamps' streaks on the wet road, toward the camera. */
+  readonly streaks: THREE.InstancedMesh;
+  private readonly streakMaterial: THREE.MeshBasicMaterial;
+  private readonly q = new THREE.Quaternion();
+  private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly p = new THREE.Vector3();
+  private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly cells = new Map<string, LampHead[]>();
   private readonly out = new Set<string>();
   private readonly m = new THREE.Matrix4();
@@ -62,6 +90,21 @@ export class LampPools {
     this.mesh.renderOrder = 1;
     this.mesh.name = 'lamp-pools';
     this.mesh.visible = false;
+    // Along +z from the lamp (z 0) to STREAK_L.
+    const streak = new THREE.PlaneGeometry(STREAK_W, STREAK_L).rotateX(-Math.PI / 2).translate(0, 0, STREAK_L / 2);
+    const uv = streak.getAttribute('uv'), pos = streak.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getZ(i) / STREAK_L);
+    this.streakMaterial = new THREE.MeshBasicMaterial({
+      map: streakTexture(), color: '#ffcf8a', transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false,
+    });
+    this.streaks = new THREE.InstancedMesh(streak, this.streakMaterial, MAX);
+    this.streaks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.streaks.count = 0;
+    this.streaks.frustumCulled = false;
+    this.streaks.renderOrder = 1;
+    this.streaks.name = 'lamp-streaks';
+    this.streaks.visible = false;
   }
 
   /** A lamp knocked down (no light) or stood up again. */
@@ -75,7 +118,9 @@ export class LampPools {
   update(eye: THREE.Vector3): void {
     const on = LAMPS.value;
     this.mesh.visible = on > 0.01;
+    this.streaks.visible = this.mesh.visible && WET.value > 0.05;
     if (!this.mesh.visible) return;
+    this.streakMaterial.opacity = 0.55 * on * WET.value;
     // Brighter than the headlamps' (the lamps are high and bright), fading in as they warm up.
     this.material.opacity = 0.34 * on;
     const ex = eye.x, ey = -eye.z, r = Math.ceil(REACH / CELL);
@@ -93,11 +138,20 @@ export class LampPools {
           const s = h.r * (1 - THREE.MathUtils.smoothstep(d, REACH * 0.75, REACH));
           if (s < 0.05) continue;
           this.m.makeScale(s, 1, s).setPosition(h.x, h.z, -h.y);
-          this.mesh.setMatrixAt(n++, this.m);
+          this.mesh.setMatrixAt(n, this.m);
+          if (this.streaks.visible) {
+            // Turned toward the eye about the vertical: its +z (scene) runs from the lamp to the camera.
+            this.q.setFromAxisAngle(this.up, Math.atan2(ex - h.x, h.y - ey));
+            this.m.compose(this.p.set(h.x, h.z + 0.005, -h.y), this.q, this.one.set(s / h.r, 1, s / h.r));
+            this.streaks.setMatrixAt(n, this.m);
+          }
+          n++;
         }
       }
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.streaks.count = this.streaks.visible ? n : 0;
+    this.streaks.instanceMatrix.needsUpdate = true;
   }
 }

@@ -3,6 +3,7 @@ import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type Worl
 import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
 import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
+import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 
@@ -1563,6 +1564,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
     uNight: NIGHT,
     uWindows: WINDOWS,
     uShops: SHOPS_OPEN,
+    uWet: WET,
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -1582,6 +1584,7 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
         uniform float uNight;
         uniform float uWindows;
         uniform float uShops;
+        uniform float uWet;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         varying vec2 vFacade;
@@ -1641,6 +1644,8 @@ function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Te
               : step(facadeHash(vec3(bay, storey, fseed + 57.0)), uWindows);
             facadeGlow = lightTex * lit;
           }
+          // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
+          if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;

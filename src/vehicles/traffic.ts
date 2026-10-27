@@ -6,7 +6,7 @@ import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGra
 import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, HERO_LOOK, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Look, type Pose } from '../people/figures';
 import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { BODY } from '../people/body';
-import { NIGHT } from '../world/night';
+import { HEADLAMPS, NIGHT } from '../world/night';
 import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, rimOf, springsOf, trafficModel } from './cars';
 import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
@@ -1313,7 +1313,8 @@ export class Traffic {
       driver: type === VehicleType.Car ? driverLook(model) : null,
       lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
-      rider: type === VehicleType.Ebike ? (variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')) : type === VehicleType.Bike ? cyclist() : null,
+      // (In the rain they ride in raincoats, ISSUES B81.)
+      rider: type === VehicleType.Ebike ? { ...(variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null,
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
@@ -1913,7 +1914,7 @@ export class Traffic {
   private lampsOf(a: Agent, dt: number): void {
     const l = a.lamps;
     const decel = dt > 0 ? (a.lastSpeed - a.speed) / dt : 0;
-    l.x = NIGHT.value > 0.3 ? 1 : 0.5;
+    l.x = HEADLAMPS.value > 0.3 ? 1 : 0.5;
     const braking = decel > 0.6 || (a.speed < 0.3 && (a.red || a.blocker !== 0 || a.wait > 0.3));
     l.y += ((braking ? 1 : 0) - l.y) * Math.min(1, dt * 12);
     a.signal -= dt;
@@ -2299,7 +2300,7 @@ export class Traffic {
     const under = this.undershadows;
     under?.begin();
     // Everything but the cars (which have their own) lit after dark, running lights by day.
-    this.sharedLamps.x = NIGHT.value > 0.3 ? 1 : 0.5;
+    this.sharedLamps.x = HEADLAMPS.value > 0.3 ? 1 : 0.5;
     let boxes = 0, cranks = 0;
     // A vehicle's wheels, under `m` (on the ground) as `sway` has them.
     for (const c of [...this.cars, this.buses]) {

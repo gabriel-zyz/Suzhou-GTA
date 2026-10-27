@@ -59,7 +59,9 @@ import type { ControlMode } from './controls';
 import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
-import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
+import { HEADLAMPS, LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
+import { CLOUD, FOG, PUDDLE, RAIN, Weather, WEATHER_NAMES, parseWeather } from './world/weather';
+import { RainStreaks } from './world/rain';
 import { Clock, Daylight, dayOfYear, parseTime } from './world/clock';
 import { LampPools } from './world/lampPools';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
@@ -160,11 +162,12 @@ const VEHICLE_DETAIL_DISTANCE = 240;
 
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') } },
+    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') }, cover: { value: 0 } },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     // Thin streaks of cloud low over the horizon, drawn from value noise on a plane over the town.
-    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 cloud; varying vec3 vDir;
+    // Overcast (world/weather.ts): the cloud spread over the whole sky, in heavier and lighter patches.
+    fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 cloud; uniform float cover; varying vec3 vDir;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -176,7 +179,11 @@ function createSky(): THREE.Mesh {
         vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9);
         float n = noise(p) * 0.5 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.2;
         float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.18, 0.5, up));
-        gl_FragColor = vec4(mix(c, cloud, streak * 0.35), 1.0);
+        c = mix(c, cloud, streak * 0.35);
+        vec2 q = vDir.xz / (vDir.y + 0.15) * 0.9;
+        float m = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
+        c = mix(c, cloud * (0.82 + 0.25 * m), cover * smoothstep(-0.05, 0.08, vDir.y));
+        gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -398,7 +405,10 @@ async function main(): Promise<void> {
   scene.add(posts.group);
   // The street lamps' light on the ground after dark; a knocked-down lamp's goes out.
   const lampPools = new LampPools(props.heads);
-  scene.add(lampPools.mesh);
+  scene.add(lampPools.mesh, lampPools.streaks);
+  // Rain round the camera (ISSUES B81).
+  const rain = new RainStreaks();
+  scene.add(rain.mesh);
   posts.onLamp = (kind, start, down) => lampPools.setDown(kind, start, down);
   // The leafy tops of the hedges, in the trees' material (after the props, which make it).
   const fringes = belts.fringes();
@@ -613,6 +623,12 @@ async function main(): Promise<void> {
   const fixedDay = params.has('check') && startAt === null;
   clock.stopped = fixedDay || params.has('timestop');
   const daylight = new Daylight();
+  // The weather (ISSUES B81): changing every few hours, or held by ?weather=晴|阴|雨|雾 (clear, cloudy, rain, fog);
+  // clear for the checks.
+  const weather = new Weather(parseWeather(params.get('weather')) ?? (fixedDay ? 'clear' : null));
+  let weatherAt = clock.minutes;
+  /** The weather's grey, by day and (darker, bluer) by night. */
+  const overcast = new THREE.Color(), GREY = new THREE.Color('#9aa2aa');
   const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
   /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
   const lightByClock = () => {
@@ -629,6 +645,32 @@ async function main(): Promise<void> {
     skyUniforms.top.value.copy(L.top);
     skyUniforms.horizon.value.copy(L.horizon);
     skyUniforms.cloud.value.copy(L.cloud);
+    // Overcast, rain and fog over the time of day's light (art-style「阴天」「下雨」「雾」): the sun weak and its
+    // shadows gone, the sky and the haze grey, the haze drawn in close; by day in rain or fog the lamps and
+    // headlamps on early.
+    const c = CLOUD.value, r = RAIN.value, f = FOG.value;
+    overcast.copy(GREY).lerp(L.fog, 0.15 + 0.7 * L.night);
+    sun.intensity = L.sunI * (1 - 0.62 * c - 0.1 * r);
+    sun.shadow.intensity = L.shadow * (1 - 0.92 * c);
+    skyLight.intensity = L.skyI * (1 + 0.1 * c);
+    skyLight.color.lerp(overcast, 0.35 * c);
+    const fog = scene.fog as THREE.Fog;
+    fog.color.lerp(overcast, 0.6 * c * (1 - 0.6 * L.night));
+    skyUniforms.top.value.lerp(overcast, 0.75 * c);
+    skyUniforms.horizon.value.lerp(overcast, 0.55 * c);
+    skyUniforms.cloud.value.lerp(overcast, c).multiplyScalar(1 + 0.08 * (1 - L.night));
+    skyUniforms.cover.value = c;
+    // In fog the sky is the fog.
+    skyUniforms.top.value.lerp(fog.color, f);
+    skyUniforms.horizon.value.lerp(fog.color, f);
+    skyUniforms.cloud.value.lerp(fog.color, f);
+    fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(220, 40, r), 6, f);
+    fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(FOG_FAR, 650, r), 110, f);
+    // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
+    PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
+    const murk = Math.max(r, f);
+    L.lamps = Math.max(L.lamps, murk * THREE.MathUtils.smoothstep(L.night, 0.02, 0.2));
+    HEADLAMPS.value = Math.max(L.night, 0.6 * r, 0.8 * f);
     if (Math.abs(L.night - NIGHT.value) > 0.002 || (L.night === 0) !== (NIGHT.value === 0) || (L.night === 1) !== (NIGHT.value === 1)) setNight(L.night);
     WINDOWS.value = L.windows;
     SHOPS_OPEN.value = L.shops;
@@ -648,6 +690,8 @@ async function main(): Promise<void> {
     (scene.fog as THREE.Fog).color.copy(f.fog);
     skyUniforms.top.value.copy(f.top); skyUniforms.horizon.value.copy(f.horizon); skyUniforms.cloud.value.copy(f.cloud);
     WINDOWS.value = f.windows; SHOPS_OPEN.value = f.shops; LAMPS.value = f.lamps;
+    (scene.fog as THREE.Fog).near = 220; (scene.fog as THREE.Fog).far = FOG_FAR;
+    skyUniforms.cover.value = 0; HEADLAMPS.value = 0;
     setNight(0);
   };
   if (!fixedDay) lightByClock();
@@ -673,6 +717,7 @@ async function main(): Promise<void> {
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
   const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE);
   grade?.setSize(drawSize.x, drawSize.y);
+  const gradeAmount = grade?.amount ?? 0;
   const input = new Input();
   // On foot the player bumps into parked and moving vehicles alike.
   const player = new Player(walls, terrain, world.bounds, {
@@ -1825,7 +1870,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight,
+    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -1916,10 +1961,14 @@ async function main(): Promise<void> {
       prof?.lap('big map');
       return;
     }
-    // The time of day goes on (and with it the light), but not while paused or on the map.
+    // The time of day goes on (and with it the weather and the light), but not while paused or on the map.
     clock.tick(dt);
+    weather.tick((clock.minutes - weatherAt + 1440) % 1440, clock.day, clock.minutes);
+    weatherAt = clock.minutes;
     if (!fixedDay) lightByClock();
-    hud.setClock(clock.text);
+    // Overcast, the colours a little less saturated.
+    if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);
+    hud.setClock(`${clock.text}　${WEATHER_NAMES[weather.kind]}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
     let sailing = ferry && ferry.riding >= 0 ? ferry.ride() : null;
@@ -2249,6 +2298,7 @@ async function main(): Promise<void> {
     boats.update(dt, mapX, mapY);
     ferry?.update(dt, camera.position);
     lampPools.update(camera.position);
+    rain.update(dt, camera.position);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
     // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).
@@ -2339,7 +2389,7 @@ async function main(): Promise<void> {
     flames.update(dt, camera);
     bits.update(dt);
     // The player's own headlamps on the road (traffic has put down everyone else's).
-    if (driver?.vehicle.object && (driver.vehicle.lamps?.x ?? (NIGHT.value > 0.3 ? 1 : 0)) >= 0.75 && driver.vehicle.type !== VehicleType.Bike) {
+    if (driver?.vehicle.object && (driver.vehicle.lamps?.x ?? (HEADLAMPS.value > 0.3 ? 1 : 0)) >= 0.75 && driver.vehicle.type !== VehicleType.Bike) {
       const v = driver.vehicle, o = v.object!;
       o.updateMatrixWorld();
       const [hw, hl] = sizeOf(v);

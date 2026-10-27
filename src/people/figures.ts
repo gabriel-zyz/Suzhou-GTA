@@ -14,6 +14,7 @@ import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarShee
 import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
 import { NIGHT } from '../world/night';
+import { RAIN } from '../world/weather';
 
 // People in the street-realistic style: every figure is drawn from shared
 // body parts, one InstancedMesh per part, so a whole crowd costs a few dozen
@@ -33,7 +34,17 @@ import { NIGHT } from '../world/night';
 export interface Look {
   type: number;
   scale: number;
+  /** Rides a bike or e-bike in the street: puts on a raincoat in the rain (ISSUES B81). */
+  coat?: boolean;
+  /** Indoors (in a shop): never puts up an umbrella. */
+  indoor?: boolean;
 }
+
+/** Umbrellas and raincoats in the rain (art-style「下雨」: 路人六成打伞，骑电动车的穿雨披). */
+const UMBRELLAS = ['#2b2d33', '#3d5f8f', '#a8423a', '#e9e4da', '#5c3f6e', '#2f6b5a'];
+const COATS = ['#3d6fb8', '#b8423a', '#d9b23a', '#2e3b5e', '#4f8a5a'];
+/** Of the people out walking in the rain, the share under an umbrella (those carrying something else keep it). */
+const UMBRELLA_SHARE = 0.6;
 
 /** Joint angles (radians) of one figure this frame. */
 export interface Pose {
@@ -1464,6 +1475,9 @@ export class FigureBatch {
   private readonly heroNear: PartSet;
   private readonly heroRig: Rig;
   private readonly rigs: Rig[];
+  /** Each character under an umbrella (null for those carrying something already), and in a raincoat. */
+  private readonly umbrellaRigs: (Rig | null)[];
+  private readonly coatRigs: Rig[];
   private readonly eye = new THREE.Vector3();
   private time = 0;
   private count = 0;
@@ -1535,6 +1549,11 @@ export class FigureBatch {
     this.near = new PartSet(NEAR, this.group, materials(atlases, nearFaces), capacity);
     this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
+    this.umbrellaRigs = CHARACTERS.map((ch, i) => (ch.hold ? null : rig({ ...ch, hold: 'umbrella', tints: { ...ch.tints, umbrella: UMBRELLAS[i % UMBRELLAS.length] } }, atlases, i)));
+    this.coatRigs = CHARACTERS.map((ch, i) => {
+      const coat = COATS[i % COATS.length];
+      return rig({ ...ch, top: { ...ch.top, c: coat }, bottomColor: coat }, atlases, i);
+    });
     // The player is seen from a couple of metres all game: up close they get atlases of their own
     // at four times the resolution (and the same parts).
     const heroAtlases = paintAtlases([HERO], 4);
@@ -1580,7 +1599,12 @@ export class FigureBatch {
     this.count++;
     const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
     const hero = close && look.type === HERO_LOOK.type;
-    const rg = hero ? this.heroRig : this.rigs[look.type] ?? this.rigs[1];
+    let rg = hero ? this.heroRig : this.rigs[look.type] ?? this.rigs[1];
+    // In the rain (ISSUES B81): riders in raincoats; six in ten of those out walking with empty hands under umbrellas.
+    if (!hero && RAIN.value > 0.3 && pose.down === 0) {
+      if (look.coat && !pose.hold) rg = this.coatRigs[look.type] ?? rg;
+      else if (pose.hold && !look.indoor && !rg.hold && (look.scale * 7919.3) % 1 < UMBRELLA_SHARE) rg = this.umbrellaRigs[look.type] ?? rg;
+    }
     const set = hero ? this.heroNear : close ? this.near : this.far;
     set.figure();
     const q = Object.assign(this.q, pose);

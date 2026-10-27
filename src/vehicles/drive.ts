@@ -10,7 +10,7 @@ import { cycleKind } from './cycles';
 import { BUS } from './bus';
 import { Tumble } from './tumble';
 import { burst, shatter } from './wreck';
-import { NIGHT } from '../world/night';
+import { HEADLAMPS } from '../world/night';
 import { FOOT_LEAN, newFooting, type Footing } from '../people/figures';
 
 interface Handling {
@@ -768,7 +768,7 @@ export class Driver implements Driven {
     // The lamps: running lights (headlamps after dark), the brake lamps braking or held at a stop,
     // the reversing lamps going backwards; out with nobody at the wheel, but for the brakes held on.
     if (v.lamps) {
-      v.lamps.x = this.loose ? 0 : NIGHT.value > 0.3 ? 1 : 0.5;
+      v.lamps.x = this.loose ? 0 : HEADLAMPS.value > 0.3 ? 1 : 0.5;
       const braking = (c.reverse && this.speed > 0.3) || (c.throttle && this.speed < -0.3) || c.handbrake || (Math.abs(this.speed) < 0.3 && !c.throttle && !c.reverse && !this.loose);
       v.lamps.y += ((braking ? 1 : 0) - v.lamps.y) * Math.min(1, dt * 12);
       v.lamps.z = (this.speed < -0.2 && !this.loose ? 4 : 0) + (this.sirens ? 8 : 0);

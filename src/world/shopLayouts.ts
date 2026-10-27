@@ -410,7 +410,7 @@ export interface Block {
 
 const ids = new Map(CHARACTERS.map((c, i) => [c.id, i]));
 function lookOf(id: string, scale = 1): Look {
-  return { type: ids.get(id) ?? 1, scale };
+  return { type: ids.get(id) ?? 1, scale, indoor: true };
 }
 
 /** People who'd be odd sitting in a shop (a dancing rider, dog walkers, people at work in the street). */
