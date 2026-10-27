@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RAIN } from './weather';
 import { Parapet, RoadClass, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
@@ -442,6 +443,7 @@ function waterMaterial(): THREE.MeshLambertMaterial {
     uReflMatrix: { value: new THREE.Matrix4() },
     uReflOn: { value: 0 },
     uReflDrawn: { value: new THREE.Vector2(1, 1) },
+    uRain: RAIN,
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -457,7 +459,24 @@ function waterMaterial(): THREE.MeshLambertMaterial {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uTime;\nuniform sampler2D uReflection;\nuniform float uReflOn;\nuniform vec2 uReflDrawn;\nvarying vec2 vWaterXZ;\nvarying vec4 vReflCoord;',
+        `#include <common>
+        uniform float uTime;
+        uniform sampler2D uReflection;
+        uniform float uReflOn;
+        uniform vec2 uReflDrawn;
+        uniform float uRain;
+        varying vec2 vWaterXZ;
+        varying vec4 vReflCoord;
+        // Rings spreading where the raindrops land (ISSUES B82): one drop to a 0.9 m cell now and then, at its
+        // own moment; the slope outward through the ring, fading as it widens.
+        vec2 rainRipple(vec2 p, float t) {
+          vec2 g = p / 0.9, id = floor(g), f = fract(g);
+          float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
+          vec2 d = f - (vec2(fract(h * 7.13), fract(h * 3.71)) * 0.6 + 0.2);
+          float ph = fract(t * 0.8 + h), r = length(d);
+          float ring = (1.0 - smoothstep(0.0, 0.05, abs(r - ph * 0.42))) * (1.0 - ph);
+          return ring * d / max(r, 1e-3);
+        }`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -466,6 +485,8 @@ function waterMaterial(): THREE.MeshLambertMaterial {
         vec2 waterSlope = vec2(
           cos(p.x * 1.3 + uTime * 1.1) * 0.6 + cos(p.x * 0.47 + p.y * 0.61 + uTime * 0.7) * 0.4,
           cos(p.y * 1.1 - uTime * 0.9) * 0.6 + cos(p.x * 0.53 - p.y * 0.39 + uTime * 0.8) * 0.4);
+        vec2 drops = uRain > 0.01 ? (rainRipple(p, uTime) + rainRipple(p + 0.43, uTime + 0.37) + rainRipple(p * 1.3 + 2.1, uTime * 1.1)) * uRain : vec2(0.0);
+        waterSlope += drops * 3.0;
         normal = normalize(normal + (viewMatrix * vec4(waterSlope.x * 0.05, 0.0, waterSlope.y * 0.05, 0.0)).xyz);`,
       )
       .replace(
@@ -479,6 +500,8 @@ function waterMaterial(): THREE.MeshLambertMaterial {
           float fresnel = 0.22 + 0.78 * pow(1.0 - facing, 4.0);
           outgoingLight = mix(outgoingLight, mirrored * 0.92, fresnel * 0.88);
         }
+        // The rings catch a little of the sky.
+        outgoingLight += vec3(0.06) * min(1.0, length(drops));
         #include <opaque_fragment>`,
       );
   };

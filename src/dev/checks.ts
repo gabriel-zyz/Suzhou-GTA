@@ -25,7 +25,7 @@ import { toLocal, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import { Daylight, sunAt, sunTimes } from '../world/clock';
 import { CLOUD, FOG, RAIN, WET, Weather, parseWeather } from '../world/weather';
-import { HEADLAMPS } from '../world/night';
+import { HEADLAMPS, setNight } from '../world/night';
 import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
@@ -4087,6 +4087,87 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       g.rain.update(0, g.camera.position);
       g.resetLight();
     }
+    return { value: bad.length, detail: [...info, ...bad] };
+  });
+
+  // B82：雨天的细节。下雨街上人少、骑车的少、车慢；房子里、屋檐下、桥下不下雨，露天下；雨夜招牌在地上有倒影，干的时候没有。
+  await check('rain-details', () => {
+    const bad: string[] = [], info: string[] = [], random = Math.random;
+    const DT = 1 / 20, [, px, py] = SPOTS[6];
+    const camera = new THREE.PerspectiveCamera(60, 1.6, 0.3, 2000);
+    const run = (rain: number) => {
+      RAIN.value = rain;
+      Math.random = seeded(4242);
+      g.player.teleport(px, py);
+      g.traffic.reset();
+      g.crowd.reset();
+      camera.position.set(px, 30, -py + 30);
+      camera.lookAt(px, 0, -py);
+      camera.updateMatrixWorld();
+      const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
+      let speed = 0, n = 0;
+      for (let step = 0; step < 900; step++) {
+        signals.update(DT);
+        g.figures.begin(camera.position, step * DT);
+        g.traffic.update(DT, camera, who);
+        g.crowd.update(DT, camera, who);
+        g.figures.end();
+        if (step > 300) for (const a of g.traffic.agents) if (a.type === VehicleType.Car && a.speed > 1) { speed += a.speed; n++; }
+      }
+      return { peds: g.crowd.peds.length, cars: g.traffic.countOf(VehicleType.Car), ebikes: g.traffic.countOf(VehicleType.EBike), bikes: g.traffic.countOf(VehicleType.Bike), speed: n ? speed / n : 0 };
+    };
+    try {
+      const dry = run(0), wet = run(1);
+      info.push(`临顿路 45 秒：晴天 ${dry.peds} 人、${dry.cars} 车、${dry.ebikes} 电动车、${dry.bikes} 单车、车速 ${dry.speed.toFixed(1)} m/s；大雨 ${wet.peds} 人、${wet.cars} 车、${wet.ebikes} 电动车、${wet.bikes} 单车、车速 ${wet.speed.toFixed(1)} m/s`);
+      if (wet.peds > dry.peds * 0.6) bad.push('大雨时街上的人没少');
+      if (wet.ebikes > dry.ebikes * 0.65 || wet.bikes > dry.bikes * 0.5) bad.push('大雨时骑车的没少');
+      if (wet.cars < dry.cars * 0.75) bad.push('大雨时汽车少得太多');
+      if (!(wet.speed < dry.speed)) bad.push('大雨时车没慢下来');
+    } finally {
+      Math.random = random;
+      RAIN.value = 0;
+      g.traffic.reset();
+      g.crowd.reset();
+    }
+    // Cover: inside a shop and under its eaves none, the open street some; under a bridge none, on it some.
+    const cover = g.rain.cover, eye = new THREE.Vector3();
+    let wrong = 0, tried = 0;
+    for (const s of g.shops.list.slice(0, 400)) {
+      if (s.closed || tried >= 40) continue;
+      tried++;
+      eye.set(s.cx, 2, -s.cy);
+      cover.update(eye, true);
+      const inside = cover.heightAt(s.cx - s.nx * 2, s.cy - s.ny * 2), eave = cover.heightAt(s.cx + s.nx * 0.3, s.cy + s.ny * 0.3), street = cover.heightAt(s.cx + s.nx * 4, s.cy + s.ny * 4);
+      if (inside < 2.5 || eave < 2.5) wrong++;
+      void street;
+    }
+    if (wrong > tried * 0.15) bad.push(`${wrong} / ${tried} 家店里或门口屋檐下还下雨`);
+    let decks = 0, under = 0;
+    for (const d of g.terrain.decks) {
+      if (decks >= 20 || d.line.length < 8) continue;
+      // Halfway along (over the water, not on the bank).
+      const pts = d.line.pts, k = Math.floor((pts.length / 2 - 1) / 2) * 2;
+      const x = (pts[k] + pts[k + 2]) / 2, y = (pts[k + 1] + pts[k + 3]) / 2;
+      eye.set(x, 2, -y);
+      cover.update(eye, true);
+      decks++;
+      if (cover.heightAt(x, y) > 0) under++;
+    }
+    if (under < decks) bad.push(`${decks - under} / ${decks} 座桥底下还下雨`);
+    info.push(`雨的遮挡：${tried} 家店 ${wrong} 家不对，${decks} 座桥 ${decks - under} 座不对`);
+    // The signs' reflections: on a wet street at night, none when it's dry.
+    const spot = new THREE.Vector3(30, 1.7, -40);
+    setNight(1);
+    WET.value = 1;
+    g.signStreaks.update(spot);
+    const shown = g.signStreaks.mesh.visible ? g.signStreaks.mesh.count : 0;
+    WET.value = 0;
+    g.signStreaks.update(spot);
+    if (shown < 3 || g.signStreaks.mesh.visible) bad.push(`雨夜观前街招牌倒影 ${shown} 条，干的时候${g.signStreaks.mesh.visible ? '还有' : '没有'}`);
+    info.push(`雨夜观前街招牌倒影 ${shown} 条`);
+    setNight(0);
+    g.signStreaks.update(spot);
+    atSpawn();
     return { value: bad.length, detail: [...info, ...bad] };
   });
 

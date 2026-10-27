@@ -7,6 +7,7 @@ import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, HERO_LOOK, RIDING, STANDI
 import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { BODY } from '../people/body';
 import { HEADLAMPS, NIGHT } from '../world/night';
+import { RAIN } from '../world/weather';
 import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, rimOf, springsOf, trafficModel } from './cars';
 import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
@@ -32,6 +33,13 @@ import { Move, carLanes, type Route, type TurnLanes } from '../world/turnLanes';
 // held by a red light doesn't count as stuck.
 
 const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 42, [VehicleType.Bus]: 5, [VehicleType.Bike]: 14 };
+/**
+ * In the rain (ISSUES B82): of each kind, the share off the street at full rain (the cyclists and e-bike riders
+ * stay home; the cars and buses run on), and how much slower everyone goes.
+ */
+const RAIN_AWAY: Record<VehicleType, number> = { [VehicleType.Car]: 0.1, [VehicleType.Ebike]: 0.5, [VehicleType.Bus]: 0, [VehicleType.Bike]: 0.75 };
+const RAIN_SLOWER = 0.15;
+const wanted = (type: VehicleType) => Math.round(TARGET[type] * (1 - RAIN_AWAY[type] * RAIN.value));
 /** Real Suzhou route numbers shown on the buses (they wander rather than follow them). */
 const ROUTES = ['1', '2', '5', '9', '55', '60', '112', '202', '900', '游1', '游2', '游5'];
 setBusRoutes(ROUTES);
@@ -567,7 +575,7 @@ export class Traffic {
   readonly group = new THREE.Group();
   /** Pedestrians traffic yields to; set by the crowd. */
   walkers: Walker[] = [];
-  private readonly agents: Agent[] = [];
+  readonly agents: Agent[] = [];
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
   /** Delivery boxes on the delivery riders' scooters. */
   private readonly boxes: THREE.InstancedMesh;
@@ -1545,7 +1553,7 @@ export class Traffic {
     let red = false;
     for (const p of a.legs) {
       if (p.d2 < a.d) continue;
-      if (p.d0 <= a.d + spec.hl) target = Math.min(target, p.limit * a.pace);
+      if (p.d0 <= a.d + spec.hl) target = Math.min(target, p.limit * a.pace * (1 - RAIN_SLOWER * RAIN.value));
       if (p.d1 > a.d + reach + 40) break;
       if (p.curveSpeed > 0) {
         const gap = Math.max(0, p.d1 - a.d - spec.hl);
@@ -1868,13 +1876,17 @@ export class Traffic {
     }
     // Top up: fill the whole area at once after a reset, then a few per frame.
     for (const type of VEHICLE_TYPES) {
-      const missing = TARGET[type] - this.countOf(type);
+      const want = wanted(type);
+      const missing = want - this.countOf(type);
       const tries = empty ? missing * 6 : Math.min(missing, 2) * 3;
-      for (let i = 0; i < tries && this.countOf(type) < TARGET[type]; i++) this.trySpawn(type, empty);
+      for (let i = 0; i < tries && this.countOf(type) < want; i++) this.trySpawn(type, empty);
     }
 
     const byId = new Map<number, Agent>();
     for (const a of this.agents) byId.set(a.id, a);
+    // How many of each kind over what the rain allows: those out of sight go (only while it rains: otherwise
+    // the traffic is left as it always was).
+    const over = new Map<VehicleType, number>(VEHICLE_TYPES.map((t) => [t, RAIN.value > 0.05 ? this.countOf(t) - wanted(t) - 2 : 0]));
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
       this.plan(a);
@@ -1893,7 +1905,9 @@ export class Traffic {
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
       const gone = this.vanishing.delete(a.id) || (a.ending && a.d >= a.path.length - 0.6) || (!riding && (dist > DESPAWN_RADIUS
-        || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40)));
+        || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40)
+        || ((over.get(a.type) ?? 0) > 0 && dist > 80 && !this.visible(a.x, a.y, a.z))));
+      if (gone) over.set(a.type, (over.get(a.type) ?? 0) - 1);
       if (gone) {
         this.releaseAll(a);
         this.agents.splice(i, 1);

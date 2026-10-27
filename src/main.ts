@@ -13,7 +13,7 @@ import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
 import { Terrain, WATER_LEVEL } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
-import { Signs } from './world/signs';
+import { Signs, signGlows } from './world/signs';
 import { ShopFronts } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
@@ -62,8 +62,9 @@ import { Interiors } from './world/interiors';
 import { HEADLAMPS, LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
 import { CLOUD, FOG, PUDDLE, RAIN, Weather, WEATHER_NAMES, parseWeather } from './world/weather';
 import { RainStreaks } from './world/rain';
+import { RainCover } from './world/rainCover';
 import { Clock, Daylight, dayOfYear, parseTime } from './world/clock';
-import { LampPools } from './world/lampPools';
+import { LampPools, SignStreaks } from './world/lampPools';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
@@ -405,10 +406,10 @@ async function main(): Promise<void> {
   scene.add(posts.group);
   // The street lamps' light on the ground after dark; a knocked-down lamp's goes out.
   const lampPools = new LampPools(props.heads);
-  scene.add(lampPools.mesh, lampPools.streaks);
-  // Rain round the camera (ISSUES B81).
-  const rain = new RainStreaks();
-  scene.add(rain.mesh);
+  // On a wet street at night, the shop signs' reflections too (ISSUES B82).
+  const signStreaks = new SignStreaks(signGlows(world), (x, y) => terrain.heightAt(x, y));
+  scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh);
+
   posts.onLamp = (kind, start, down) => lampPools.setDown(kind, start, down);
   // The leafy tops of the hedges, in the trees' material (after the props, which make it).
   const fringes = belts.fringes();
@@ -757,7 +758,11 @@ async function main(): Promise<void> {
     return h > ref + 1 && terrain.inWater(x, y) && terrain.deckAt(x, y) ? WATER_LEVEL : h;
   };
   // Under the 乐桥 deck, through a gateway, swimming under a bridge: the camera follows in (ISSUES P46).
-  view.overhead = new Overhead(terrain, passageVaults(world));
+  const overhead = new Overhead(terrain, passageVaults(world));
+  view.overhead = overhead;
+  // Rain round the camera (ISSUES B81), not under the roofs, eaves, bridges and gateways (B82).
+  const rain = new RainStreaks(new RainCover(world, overhead));
+  scene.add(rain.mesh);
   const minimap = new Minimap(world, hud.minimapCanvas, station ? stationMap(station) : undefined);
 
   // ---------- waypoint and route (ISSUES P47) ----------
@@ -1870,7 +1875,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain,
+    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -2299,6 +2304,7 @@ async function main(): Promise<void> {
     ferry?.update(dt, camera.position);
     lampPools.update(camera.position);
     rain.update(dt, camera.position);
+    signStreaks.update(camera.position);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
     // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).

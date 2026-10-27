@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAMPS } from './night';
+import { LAMPS, NIGHT } from './night';
 import { WET } from './weather';
 
 // The street lamps' light on the ground after dark (art-style「昼夜」: 路灯照亮脚下一圈), painted the way
@@ -153,5 +153,83 @@ export class LampPools {
     this.mesh.instanceMatrix.needsUpdate = true;
     this.streaks.count = this.streaks.visible ? n : 0;
     this.streaks.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/** How far from the camera the signs' reflections are drawn, and how many at most. */
+const SIGN_REACH = 90, SIGN_MAX = 240;
+
+/**
+ * The shop signs' reflections on a wet street at night (art-style「下雨」: 映出招牌的竖条倒影, ISSUES B82):
+ * as the lamps' streaks, a strip in the sign's colour on the ground in front of it, drawn out toward the camera.
+ */
+export class SignStreaks {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly material: THREE.MeshBasicMaterial;
+  private readonly cells = new Map<string, number[]>();
+  private readonly z: Float32Array;
+  private readonly m = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly p = new THREE.Vector3();
+  private readonly s = new THREE.Vector3();
+
+  constructor(private readonly signs: { x: number; y: number; nx: number; ny: number; w: number; color: THREE.Color }[], heightAt: (x: number, y: number) => number) {
+    this.z = new Float32Array(signs.length);
+    signs.forEach((g, i) => {
+      // A metre and a half out from the wall, on the pavement or the road there.
+      const gx = g.x + g.nx * 1.5, gy = g.y + g.ny * 1.5;
+      this.z[i] = heightAt(gx, gy) + 0.03;
+      const k = `${Math.floor(gx / CELL)},${Math.floor(gy / CELL)}`;
+      let list = this.cells.get(k);
+      if (!list) this.cells.set(k, (list = []));
+      list.push(i);
+    });
+    const streak = new THREE.PlaneGeometry(1, STREAK_L).rotateX(-Math.PI / 2).translate(0, 0, STREAK_L / 2);
+    const uv = streak.getAttribute('uv'), pos = streak.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, pos.getZ(i) / STREAK_L);
+    this.material = new THREE.MeshBasicMaterial({
+      map: streakTexture(), transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, fog: false,
+    });
+    this.mesh = new THREE.InstancedMesh(streak, this.material, SIGN_MAX);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.setColorAt(0, new THREE.Color());
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.mesh.name = 'sign-streaks';
+    this.mesh.visible = false;
+  }
+
+  update(eye: THREE.Vector3): void {
+    const k = WET.value * Math.min(1, NIGHT.value * 1.5);
+    this.mesh.visible = k > 0.03;
+    if (!this.mesh.visible) return;
+    this.material.opacity = 0.5 * k;
+    const ex = eye.x, ey = -eye.z, r = Math.ceil(SIGN_REACH / CELL);
+    const cx = Math.floor(ex / CELL), cy = Math.floor(ey / CELL);
+    let n = 0;
+    for (let i = cx - r; i <= cx + r && n < SIGN_MAX; i++) {
+      for (let j = cy - r; j <= cy + r && n < SIGN_MAX; j++) {
+        for (const si of this.cells.get(`${i},${j}`) ?? []) {
+          if (n >= SIGN_MAX) break;
+          const g = this.signs[si];
+          const gx = g.x + g.nx * 1.5, gy = g.y + g.ny * 1.5;
+          const d = Math.hypot(gx - ex, gy - ey);
+          // Only seen from the street side, within reach.
+          if (d > SIGN_REACH || (ex - g.x) * g.nx + (ey - g.y) * g.ny < 0) continue;
+          const fade = 1 - THREE.MathUtils.smoothstep(d, SIGN_REACH * 0.7, SIGN_REACH);
+          this.q.setFromAxisAngle(this.up, Math.atan2(ex - gx, gy - ey));
+          this.m.compose(this.p.set(gx, this.z[si], -gy), this.q, this.s.set(Math.min(g.w, 3) * 0.55, 1, fade));
+          this.mesh.setMatrixAt(n, this.m);
+          this.mesh.setColorAt(n, g.color);
+          n++;
+        }
+      }
+    }
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 }

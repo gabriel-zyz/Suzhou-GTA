@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NIGHT } from '../world/night';
+import { RAIN } from '../world/weather';
 import { carGeometry, carLayout, rimOf, withPlates } from './cars';
 import type { Rim } from './shell';
 import { AMBER, BIKE, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, indexed, merge, mirrored, part, profile } from './parts';
@@ -1031,6 +1032,24 @@ float crackAt(vec2 q, vec2 c) {
  * all of them) dark, as so many cars here have. `wreck` (a single car): its windows cracked (a star
  * in the windscreen, whiter and harder to see through) or gone (WreckLook panes).
  */
+/** Raindrops on a pane (its own plane's coordinates, m): round drops, and on a side window the runs below some. */
+const RAIN_GLASS_GLSL = `
+float rainOnGlass(vec2 q, bool side) {
+  vec2 g = q * 24.0, id = floor(g), f = fract(g) - 0.5;
+  float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
+  vec2 o = (vec2(fract(h * 7.1), fract(h * 3.3)) - 0.5) * 0.5;
+  float r = 0.14 + 0.2 * fract(h * 13.7);
+  float drop = step(0.5, h) * (1.0 - smoothstep(r * 0.55, r, length((f - o) * vec2(1.0, 0.85))));
+  float run = 0.0;
+  if (side) {
+    // A run: a thin line down a column of the 6 cm grid, from a drop toward the sill.
+    vec2 c = vec2(q.x * 16.0, q.y * 2.5);
+    float hc = fract(sin(floor(c.x) * 91.7) * 43758.5453);
+    run = step(0.75, hc) * (1.0 - smoothstep(0.03, 0.09, abs(fract(c.x) - 0.5 - (hc - 0.85) * 0.6))) * step(0.3, fract(c.y + hc));
+  }
+  return max(drop, run * 0.6);
+}`;
+
 export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, bus = false }: { instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number }; bus?: boolean } = {}): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', transparent: true, roughness: 0.2, metalness: 0.0, depthWrite: false });
   // A bus's windows each their own (ISSUES V35): panes x, y the windscreen and the rear window, z the side panes gone (bits, bus.ts BUS_PANES).
@@ -1041,6 +1060,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDent = uDent;
     shader.uniforms.uNight = NIGHT;
+    shader.uniforms.uRain = RAIN;
     shader.uniforms.uTrait = uTrait;
     if (wreck) {
       shader.uniforms.uPanes = { value: wreck.panes };
@@ -1052,7 +1072,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
       .replace('#include <common>', `#include <common>\nattribute float aHy;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${instanced ? 'attribute vec4 aDent;\nattribute float aTrait;' : `uniform vec4 uDent[${MAX_DENTS}];\nuniform float uTrait;`}\n${DENT_GLSL}\n${TRAIT_GLSL}\n${BUS_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHy = aHy;\nvGlassObj = position;\nvGlassN = normal;\nvTrait = ${instanced ? 'aTrait' : 'uTrait'};\n${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}\ntransformed += busDoor(position, traitDoor(vTrait));`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uNight;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif\n#ifdef BUSWRECK\n${BUS_PANE_GLSL}\n#endif`)
+      .replace('#include <common>', `#include <common>\nuniform float uNight;\nuniform float uRain;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n${RAIN_GLASS_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif\n#ifdef BUSWRECK\n${BUS_PANE_GLSL}\n#endif`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1079,6 +1099,13 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
         float film = screenGlass ? 0.0 : frontSide ? (tint > 2.5 ? 0.7 : tint > 0.5 ? 0.35 : 0.0) : (tint > 1.5 ? 0.92 : tint > 0.5 ? 0.45 : 0.0);
         diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
         diffuseColor.a = mix(mix(0.3, 0.88, fres), mix(0.86, 0.97, fres), film);
+        // Rain on the glass (ISSUES B82): drops, and on the side windows the runs down from them.
+        if (uRain > 0.01) {
+          bool side = abs(vGlassN.x) > 0.5;
+          float wetGlass = uRain * rainOnGlass(side ? vGlassObj.zy : vGlassObj.xy, side);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.7 + env * 0.35 + 0.07, wetGlass);
+          diffuseColor.a = mix(diffuseColor.a, max(diffuseColor.a, 0.8), wetGlass);
+        }
         #ifdef WRECK
         if (pane > 0.5) {
           // Cracked: the star where it was struck, the rest of the pane gone milky.

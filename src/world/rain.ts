@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { NIGHT } from './night';
+import type { RainCover } from './rainCover';
 import { RAIN } from './weather';
 
 // Rain falling round the camera (art-style「下雨」: 雨丝是细竖线), ISSUES B81: short thin streaks in a box
 // that goes with the camera, falling and wrapping round in the vertex shader, a little slanted by the
-// wind. As many shown as it rains hard; none in the dry.
+// wind. As many shown as it rains hard; none in the dry; none under a roof, its eaves, a bridge or a
+// gateway (rainCover.ts, ISSUES B82).
 
 /** The box round the camera (m): across, up, and how many streaks at full rain. */
 const SIZE = 36, HIGH = 22, COUNT = 5000;
@@ -15,7 +17,7 @@ export class RainStreaks {
   readonly mesh: THREE.LineSegments;
   private readonly material: THREE.ShaderMaterial;
 
-  constructor() {
+  constructor(readonly cover: RainCover | null = null) {
     const pos = new Float32Array(COUNT * 6), seed = new Float32Array(COUNT * 2), end = new Float32Array(COUNT * 2);
     let a = 12345;
     const r = () => ((a = (a * 16807) % 2147483647) / 2147483647);
@@ -35,8 +37,9 @@ export class RainStreaks {
       uniforms: {
         uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uRain: RAIN, uNight: NIGHT,
         uDay: { value: new THREE.Color('#d6dde4') }, uDark: { value: new THREE.Color('#8f9bb0') },
+        uCover: { value: cover?.texture ?? null }, uCoverAt: { value: cover?.origin ?? new THREE.Vector4(0, 0, 1, 0) },
       },
-      vertexShader: `uniform float uTime; uniform vec3 uEye; uniform float uRain;
+      vertexShader: `uniform float uTime; uniform vec3 uEye; uniform float uRain; uniform sampler2D uCover; uniform vec4 uCoverAt;
         attribute float aSeed; attribute float aEnd; varying float vFade;
         void main() {
           vec3 p = position;
@@ -49,6 +52,11 @@ export class RainStreaks {
           // Slanted by the wind, the bottom end trailing.
           w.x += aEnd * 0.12;
           vFade = shown * (1.0 - smoothstep(${(SIZE * 0.3).toFixed(1)}, ${(SIZE * 0.5).toFixed(1)}, length(w.xz - uEye.xz)));
+          // Under cover: the streak's top below the roof, eaves or deck over it (both ends alike).
+          if (uCoverAt.w > 0.5) {
+            vec2 cuv = (vec2(w.x, -w.z) - uCoverAt.xy) / (uCoverAt.z * uCoverAt.w);
+            if (all(greaterThan(cuv, vec2(0.0))) && all(lessThan(cuv, vec2(1.0))) && w.y + aEnd * ${LONG.toFixed(2)} < texture2D(uCover, cuv).r) vFade = 0.0;
+          }
           gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
         }`,
       fragmentShader: `uniform vec3 uDay; uniform vec3 uDark; uniform float uNight; varying float vFade;
@@ -71,6 +79,7 @@ export class RainStreaks {
     this.mesh.visible = RAIN.value > 0.02;
     if (!this.mesh.visible) return;
     this.material.uniforms.uTime.value += dt;
+    this.cover?.update(eye);
     (this.material.uniforms.uEye.value as THREE.Vector3).copy(eye);
   }
 }

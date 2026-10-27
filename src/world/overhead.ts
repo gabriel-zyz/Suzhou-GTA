@@ -51,6 +51,19 @@ export class Overhead {
     return false;
   }
 
+  /**
+   * The top of whatever spans overhead at the point (a deck, a viaduct, a gate's base), the highest if more
+   * than one; -Infinity where nothing does. Rain falls only above it (world/rainCover.ts).
+   */
+  coverTop(x: number, y: number): number {
+    let top = -Infinity;
+    const k = key(Math.floor(x / CELL), Math.floor(y / CELL));
+    const c = this.vaultCells.get(k);
+    if (c) for (const i of c) if (vaultUnder(this.vaults[i], x, y) !== null) top = Math.max(top, this.vaults[i].top);
+    if (this.spanCells.has(k)) this.terrain.spansAt(x, y, (_under, t) => { top = Math.max(top, t); });
+    return top;
+  }
+
   /** True where the point (map x, y, height h) lies inside something spanning overhead. */
   solid(x: number, y: number, h: number): boolean {
     const k = key(Math.floor(x / CELL), Math.floor(y / CELL));

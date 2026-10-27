@@ -35,6 +35,8 @@ import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from 
 // a dual carriageway, and turning back means turning round on the same side.
 
 const TARGET = 90;
+/** Fewer people out in the rain (ISSUES B82): at full rain, this share of them stays in. */
+const RAIN_AWAY = 0.55;
 const SPAWN_RADIUS = 100;
 const DESPAWN_RADIUS = 130;
 /** People may appear in view only beyond this distance. */
@@ -884,7 +886,7 @@ export class Crowd {
       const sh = this.shelters[i];
       if (!sh) continue;
       const dist = Math.hypot(sh.x - px, sh.y - py);
-      if (dist > STOP_RADIUS || this.peds.length >= TARGET + 12) continue;
+      if (dist > STOP_RADIUS || this.peds.length >= this.wanted() + 12) continue;
       const busy = ((Math.imul(i + 1, 2654435761) >>> 0) % 1000) / 1000;
       const want = Math.round(1 + busy * (STOP_CROWD - 1));
       if ((waiting.get(i) ?? 0) >= want || this.buses.some((b) => b.stop === i)) continue;
@@ -1267,6 +1269,11 @@ export class Crowd {
    * cars sliding after a crash). Returns how hard the player's vehicle hit people (the speed they
    * were sent off at, summed).
    */
+  /** How many people about: fewer in the rain. */
+  private wanted(): number {
+    return Math.round(TARGET * (1 - RAIN_AWAY * RAIN.value));
+  }
+
   update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): number {
     this.lastPlayer = player;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1277,8 +1284,9 @@ export class Crowd {
       this.candidateTimer = 1;
       this.refreshCandidates(player.x, player.y);
     }
-    const tries = empty ? TARGET * 8 : Math.min(TARGET - this.peds.length, 3) * 3;
-    for (let i = 0; i < tries && this.peds.length < TARGET; i++) this.trySpawn(player.x, player.y, empty);
+    const target = this.wanted();
+    const tries = empty ? target * 8 : Math.min(target - this.peds.length, 3) * 3;
+    for (let i = 0; i < tries && this.peds.length < target; i++) this.trySpawn(player.x, player.y, empty);
     this.stopTimer -= dt;
     if (this.stopTimer <= 0) {
       this.stopTimer = STOP_EVERY;
@@ -1313,7 +1321,10 @@ export class Crowd {
       this.step(p, dt, player);
       if (p.burn > 0) this.burning(p, dt);
       else if (p.scorch > 0) p.scorch = Math.max(0, p.scorch - dt * 0.5);
-      if (Math.hypot(p.x - player.x, p.y - player.y) > DESPAWN_RADIUS) {
+      const far = Math.hypot(p.x - player.x, p.y - player.y);
+      // Going indoors as the rain sets in: those out of sight, walking, while there are more about than the rain allows.
+      const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !this.visible(p.x, p.y);
+      if (far > DESPAWN_RADIUS || rainedOff) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
       }

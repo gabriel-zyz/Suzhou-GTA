@@ -387,6 +387,25 @@ interface Cell {
   queued: boolean;
 }
 
+/**
+ * Where each shop sign's light falls on a wet street at night (ISSUES B82), for the reflections
+ * (lampPools.ts SignStreaks): in front of the board's middle, its width, the colour it glows.
+ */
+export function signGlows(world: WorldData): { x: number; y: number; nx: number; ny: number; w: number; color: THREE.Color }[] {
+  const s = world.signs ?? [], looks = world.signLooks?.length ? world.signLooks : LEGACY, out = [];
+  for (let i = 0; i + 7 < s.length; i += 8) {
+    const [xl, yl, xr, yr, , height, look] = s.slice(i, i + 7);
+    const w = Math.hypot(xr - xl, yr - yl);
+    if (w < 0.5 || height >= BIG) continue;
+    const L = looks[look] ?? LEGACY[0];
+    // The board's colour, or the letters' for letters on the wall; gold and steel as their light.
+    const c = boardColor(L) ?? (L.ink === 'gold' ? '#e8c46a' : L.ink === 'steel' ? '#dde3e8' : L.ink);
+    // Facing it, its left end is on the left: the street is to (dy, -dx).
+    out.push({ x: (xl + xr) / 2, y: (yl + yr) / 2, nx: (yr - yl) / w, ny: -(xr - xl) / w, w, color: new THREE.Color(c) });
+  }
+  return out;
+}
+
 export class Signs {
   readonly group = new THREE.Group();
   private readonly s: number[];
