@@ -448,6 +448,8 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
   const material = new THREE.MeshLambertMaterial({
     // (Both sides: the map's north turns over in three.js, so the winding does too.)
     map: texture, transparent: true, alphaTest: 0.35, depthWrite: false, side: THREE.DoubleSide,
+    // Flat on the ground: drawn once, not back then front, which also had three.js look the shader up again every draw (ISSUES F16).
+    forceSinglePass: true,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const mesh = new THREE.Mesh(geometry, material);

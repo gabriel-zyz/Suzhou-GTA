@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
 import { CHARACTERS } from '../people/characters';
-import { FigureBatch, RIDING, STANDING, pedalPose, walkPose, type Look, type Pose } from '../people/figures';
+import { FigureBatch, RIDING, STANDING, pedalPose, uploadSkinRows, walkPose, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
 import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, loadMocap, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait } from '../people/mocap';
@@ -155,6 +155,7 @@ function draw(): void {
     figures.add(feet, look, p);
   });
   figures.end();
+  uploadSkinRows(renderer);
   grade.render(renderer, scene, camera);
 }
 frame();

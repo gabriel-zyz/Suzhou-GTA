@@ -11,8 +11,14 @@ export class SegmentGrid {
   private segs: number[] = []; // ax, ay, bx, by, payload
   private stamp = new Uint32Array(0);
   private query = 0;
+  private readonly found: number[] = [];
 
   constructor(private readonly cellSize: number) {}
+
+  /** The segments' coordinates and payloads, five numbers each (the offsets `within` gives). */
+  get data(): number[] {
+    return this.segs;
+  }
 
   get count(): number {
     return this.segs.length / 5;
@@ -56,5 +62,31 @@ export class SegmentGrid {
         }
       }
     }
+  }
+
+  /**
+   * The offsets into `data` of every segment whose cells overlap the box, as forEachNear without a
+   * callback made for each query (ISSUES F16): the list is reused by the next query of this grid.
+   */
+  within(minX: number, minY: number, maxX: number, maxY: number): number[] {
+    const out = this.found;
+    out.length = 0;
+    if (!(maxX - minX < LIMIT && maxY - minY < LIMIT && Math.abs(minX) < LIMIT && Math.abs(minY) < LIMIT)) return out;
+    if (this.stamp.length < this.count) this.stamp = new Uint32Array(this.count);
+    const q = ++this.query;
+    const s = this.cellSize;
+    for (let cx = Math.floor(minX / s); cx <= Math.floor(maxX / s); cx++) {
+      for (let cy = Math.floor(minY / s); cy <= Math.floor(maxY / s); cy++) {
+        const cell = this.cells.get(this.key(cx, cy));
+        if (!cell) continue;
+        for (let k = 0; k < cell.length; k++) {
+          const id = cell[k];
+          if (this.stamp[id] === q) continue;
+          this.stamp[id] = q;
+          out.push(id * 5);
+        }
+      }
+    }
+    return out;
   }
 }

@@ -52,6 +52,8 @@ const DWELL = [6, 5];
 /** The bus's centre stops this far short of the shelter's middle, so its front door is level with the shelter. */
 const DOOR_AHEAD = 2.7;
 const SPAWN_RADIUS = 260;
+/** Further than this from the player (m), a vehicle's height is asked again only every half metre (ISSUES F16). */
+const FAR_GROUND = 60;
 const DESPAWN_RADIUS = 310;
 /** Vehicles may appear in view only beyond this distance. */
 const VISIBLE_SPAWN = 150;
@@ -1518,28 +1520,53 @@ export class Traffic {
     if (!obs.length) return;
     const step = a.type === VehicleType.Car ? 1.2 : 0.8;
     const lim = a.spec.hw + 0.15;
-    for (let s = from; s <= reach; s += step) {
+    // The points along the path first, then only the obstacles near enough to any of them, by squared
+    // distances: the same answer as trying every obstacle at every point, in a fraction of the time (ISSUES F16).
+    const pts = this.probePts;
+    let n = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let s = from; s <= reach && n < pts.length; s += step) {
       a.path.sample(a.d + a.spec.hl + s, tmp);
       const rx = tmp[3], ry = -tmp[2];
       const px = tmp[0] + rx * bias, py = tmp[1] + ry * bias;
-      for (let i = 0; i < obs.length; i += 6) {
-        if (!walkers && obs[i + 4] === -2) continue;
-        const dx = obs[i] - px, dy = obs[i + 1] - py;
-        const d = Math.hypot(dx, dy);
-        if (d < lim + obs[i + 2]) {
+      pts[n] = s; pts[n + 1] = px; pts[n + 2] = py; pts[n + 3] = tmp[2]; pts[n + 4] = tmp[3];
+      n += 5;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    const near = this.probeNear;
+    near.length = 0;
+    for (let i = 0; i < obs.length; i += 6) {
+      if (!walkers && obs[i + 4] === -2) continue;
+      const m = lim + obs[i + 2];
+      if (obs[i] < minX - m || obs[i] > maxX + m || obs[i + 1] < minY - m || obs[i + 1] > maxY + m) continue;
+      near.push(i);
+    }
+    if (!near.length) return;
+    for (let j = 0; j < n; j += 5) {
+      const s = pts[j], px = pts[j + 1], py = pts[j + 2], tx = pts[j + 3], ty = pts[j + 4];
+      for (let k = 0; k < near.length; k++) {
+        const i = near[k];
+        const dx = obs[i] - px, dy = obs[i + 1] - py, m = lim + obs[i + 2];
+        if (dx * dx + dy * dy < m * m) {
           // At the nose, only what's in front counts; things alongside get brushed past.
-          if (s === from && from === 0 && dx * tmp[2] + dy * tmp[3] < -0.2) continue;
+          if (s === from && from === 0 && dx * tx + dy * ty < -0.2) continue;
           hit.dist = s;
           hit.id = obs[i + 4];
           hit.speed = obs[i + 3];
           hit.still = obs[i + 5] === 1;
-          hit.lat = dx * rx + dy * ry;
+          hit.lat = dx * ty - dy * tx;
           hit.r = obs[i + 2];
           return;
         }
       }
     }
   }
+
+  /** probe's points along the path (s, x, y, tangent) and the obstacles near them. */
+  private readonly probePts = new Float64Array(5 * 200);
+  private readonly probeNear: number[] = [];
 
   private readonly hit = noHit();
 
@@ -1902,10 +1929,11 @@ export class Traffic {
         continue;
       }
       a.jolt *= Math.exp(-dt * 6);
-      a.z = this.terrain.heightAt(a.x, a.y, a.z);
+      const dist = Math.hypot(a.x - player.x, a.y - player.y);
+      // Far off, the ground asked again only every half metre (ISSUES F16).
+      this.terrain.followGround(a, dist > FAR_GROUND ? 0.5 : 0);
       swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
-      const dist = Math.hypot(a.x - player.x, a.y - player.y);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
       const gone = this.vanishing.delete(a.id) || (a.ending && a.d >= a.path.length - 0.6) || (!riding && (dist > DESPAWN_RADIUS

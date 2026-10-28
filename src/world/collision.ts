@@ -8,12 +8,22 @@ import { landmarkGateColliders } from './landmarkGates';
 import { CITY_WALL, STAIR, at, flightsOf } from './ramparts';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
-  const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
-  const dx = bx - ax, dy = by - ay;
+  const d = nearestOnSegment(px, py, s, i);
+  return [NEAREST.x, NEAREST.y, d];
+}
+
+/** Where nearestOnSegment found the nearest point. */
+const NEAREST = { x: 0, y: 0 };
+
+/** Distance from (px, py) to segment i of s, the nearest point left in NEAREST: nothing made, for the hot paths (ISSUES F16). */
+function nearestOnSegment(px: number, py: number, s: number[], i: number): number {
+  const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
   const len2 = dx * dx + dy * dy;
   const t = len2 > 0 ? Math.min(Math.max(((px - ax) * dx + (py - ay) * dy) / len2, 0), 1) : 0;
-  const cx = ax + dx * t, cy = ay + dy * t;
-  return [cx, cy, Math.hypot(px - cx, py - cy)];
+  const cx = ax + dx * t, cy = ay + dy * t, ex = px - cx, ey = py - cy;
+  NEAREST.x = cx;
+  NEAREST.y = cy;
+  return Math.sqrt(ex * ex + ey * ey);
 }
 
 /** Height given to canal banks: solid for walking and driving, low enough for the camera to see over. */
@@ -298,26 +308,28 @@ export class WallCollider {
 
   /** Pushes a circle (map space) out of any wall it overlaps at feet height `y`; `vehicle` meets the garden gates, people the hedges. Mutates pos. */
   resolveCircle(pos: { x: number; y: number }, radius: number, y = 0, vehicle = false): void {
+    // (Called for every walker every frame: plain loops over the grids' lists, nothing made; ISSUES F16.)
     for (let pass = 0; pass < 2; pass++) {
-      const push = (i: number, s: number[]) => {
-        const [cx, cy, d] = closestOnSegment(pos.x, pos.y, s, i);
-        if (d >= radius || d < 1e-6) return;
-        const k = (radius - d) / d;
-        pos.x += (pos.x - cx) * k;
-        pos.y += (pos.y - cy) * k;
-      };
       const x0 = pos.x - radius, y0 = pos.y - radius, x1 = pos.x + radius, y1 = pos.y + radius;
-      this.grid.forEachNear(x0, y0, x1, y1, (i, s) => {
-        if (s[i + 4] >= y - CLEAR) push(i, s);
-      });
-      this.raised.forEachNear(x0, y0, x1, y1, (i, s) => {
-        if (s[i + 4] >= y - CLEAR && this.bottoms[i / 5] <= y + BODY) push(i, s);
-      });
-      this.fence.forEachNear(x0, y0, x1, y1, push);
-      if (vehicle) this.gates.forEachNear(x0, y0, x1, y1, push);
-      else this.hedges.forEachNear(x0, y0, x1, y1, (i, s) => {
-        if (s[i + 4] >= y - CLEAR) push(i, s);
-      });
+      this.pushOut(pos, radius, this.grid, x0, y0, x1, y1, y - CLEAR, null, 0);
+      this.pushOut(pos, radius, this.raised, x0, y0, x1, y1, y - CLEAR, this.bottoms, y + BODY);
+      this.pushOut(pos, radius, this.fence, x0, y0, x1, y1, -Infinity, null, 0);
+      if (vehicle) this.pushOut(pos, radius, this.gates, x0, y0, x1, y1, -Infinity, null, 0);
+      else this.pushOut(pos, radius, this.hedges, x0, y0, x1, y1, y - CLEAR, null, 0);
+    }
+  }
+
+  /** Pushes the circle out of the segments of `grid` in the box whose tops reach `low` (and, with `bottoms`, whose bottoms are below `high`). */
+  private pushOut(pos: { x: number; y: number }, radius: number, grid: SegmentGrid, x0: number, y0: number, x1: number, y1: number, low: number, bottoms: number[] | null, high: number): void {
+    const list = grid.within(x0, y0, x1, y1), s = grid.data;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      if (s[i + 4] < low || (bottoms && bottoms[i / 5] > high)) continue;
+      const d = nearestOnSegment(pos.x, pos.y, s, i);
+      if (d >= radius || d < 1e-6) continue;
+      const f = (radius - d) / d;
+      pos.x += (pos.x - NEAREST.x) * f;
+      pos.y += (pos.y - NEAREST.y) * f;
     }
   }
 
@@ -329,7 +341,7 @@ export class WallCollider {
   topAt(pos: { x: number; y: number }, radius: number, y: number): number {
     let top = -Infinity;
     const x0 = pos.x - radius, y0 = pos.y - radius, x1 = pos.x + radius, y1 = pos.y + radius;
-    const near = (i: number, s: number[]) => closestOnSegment(pos.x, pos.y, s, i)[2] < radius;
+    const near = (i: number, s: number[]) => nearestOnSegment(pos.x, pos.y, s, i) < radius;
     this.grid.forEachNear(x0, y0, x1, y1, (i, s) => {
       if (s[i + 4] >= y - CLEAR && near(i, s)) top = Math.max(top, s[i + 4]);
     });

@@ -1092,6 +1092,42 @@ const SK = {
 /** Texels in a figure's row: three per entry, then the body's joints and paint. */
 const SKIN_W = PAINT_AT + REGIONS * 4;
 
+/** Skin textures and how many of their rows were filled this frame (uploadSkinRows). */
+const filledRows = new Map<THREE.DataTexture, number>();
+
+/**
+ * Sends the rows of the skin textures filled this frame to the graphics card, not the whole texture
+ * (138 × 320 floats, some 700 KB a frame, of which a few dozen rows are used: ISSUES F16). three.js
+ * only updates a single row per range, so it's done here, through its state so its caches stay true;
+ * the first time three.js uploads the whole texture. Call once a frame before drawing.
+ */
+export function uploadSkinRows(renderer: THREE.WebGLRenderer): void {
+  if (!filledRows.size) return;
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const state = renderer.state as unknown as {
+    activeTexture(unit: number): void;
+    bindTexture(target: number, texture: WebGLTexture | null): void;
+    pixelStorei(name: number, value: number | boolean): void;
+  };
+  for (const [t, rows] of filledRows) {
+    const tex = (renderer.properties.get(t) as { __webglTexture?: WebGLTexture }).__webglTexture;
+    if (!tex || t.version === 0) {
+      t.needsUpdate = true;
+      continue;
+    }
+    state.activeTexture(gl.TEXTURE0);
+    state.bindTexture(gl.TEXTURE_2D, tex);
+    state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    state.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+    state.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+    state.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, t.image.width, rows, gl.RGBA, gl.FLOAT, t.image.data as Float32Array);
+  }
+  filledRows.clear();
+}
+
 type SkinKind = 'torso' | 'upper' | 'fore' | 'thigh' | 'shin' | 'skirt';
 /** Which joints a part bends with, by its key (null: rigid). */
 function skinKind(key: string): SkinKind | null {
@@ -1419,7 +1455,8 @@ class PartSet {
   }
 
   end(): void {
-    if (this.rows) this.skinTexture.needsUpdate = true;
+    // (Only the rows filled go to the graphics card, before the next draw: uploadSkinRows.)
+    if (this.rows) filledRows.set(this.skinTexture, Math.min(this.rows, this.skinTexture.image.height));
     this.avatarBatch?.end();
     for (const b of this.bodies.values()) {
       b.mesh.count = b.count;

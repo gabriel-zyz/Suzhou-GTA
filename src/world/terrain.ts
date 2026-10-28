@@ -457,6 +457,16 @@ export function moundHeight(mounds: readonly number[], x: number, y: number): nu
   return h;
 }
 
+/** Something standing on the ground, and where followGround last asked for its height. */
+export interface Grounded {
+  x: number;
+  y: number;
+  z: number;
+  gx?: number;
+  gy?: number;
+  gz?: number;
+}
+
 export class Terrain {
   readonly decks: Deck[] = [];
   readonly banks: BankRun[] = [];
@@ -644,6 +654,19 @@ export class Terrain {
     // Up on a city wall, or on its stairs: what is under the feet, not the ground below.
     if (this.ramparts) h = Math.max(h, this.ramparts.heightAt(x, y, ref, STEP));
     return h;
+  }
+
+  /**
+   * Sets o.z by heightAt, unless o has moved less than `within` m each way since it last did and
+   * nothing else has set its z since: for the people and vehicles out of sight or far off, who
+   * needn't ask every frame (ISSUES F16). `within` 0 asks every time.
+   */
+  followGround(o: Grounded, within: number): void {
+    if (within > 0 && o.gz === o.z && Math.abs(o.x - o.gx!) < within && Math.abs(o.y - o.gy!) < within) return;
+    o.z = this.heightAt(o.x, o.y, o.z);
+    o.gx = o.x;
+    o.gy = o.y;
+    o.gz = o.z;
   }
 
   /** True where an entity at height `ref` would drop into the water (no deck under it). */

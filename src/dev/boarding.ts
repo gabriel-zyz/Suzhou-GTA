@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
 import { CHARACTERS } from '../people/characters';
-import { DRIVING, FOOT_LEAN, FigureBatch, HERO_LOOK, newFooting, pedalPose, ridePose, type Look, type Pose } from '../people/figures';
+import { DRIVING, FOOT_LEAN, FigureBatch, HERO_LOOK, newFooting, pedalPose, ridePose, uploadSkinRows, type Look, type Pose } from '../people/figures';
 import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { loadMocap } from '../people/mocap';
 import { Ragdoll, Ragdolls } from '../people/ragdoll';
@@ -245,6 +245,7 @@ function draw(t: number): void {
     figures.add(m, hero, pose);
   }
   figures.end();
+  uploadSkinRows(renderer);
   grade.render(renderer, scene, camera);
 }
 

@@ -9,7 +9,7 @@ import { AD_SCREENS, paintBusAd } from '../world/adPaint';
 import { STANDING } from '../people/figures';
 import { setNight } from '../world/night';
 import { CHARACTERS } from '../people/characters';
-import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, type Look, type Pose } from '../people/figures';
+import { DRIVING, DRIVING_CAB, FigureBatch, RIDING, uploadSkinRows, type Look, type Pose } from '../people/figures';
 import { BODY } from '../people/body';
 import { loadAvatars, loadBodies } from '../people/bodyMesh';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from '../vehicles/suspension';
@@ -273,6 +273,7 @@ function frame(): void {
     }
     figures.end();
   }
+  uploadSkinRows(renderer);
   grade.render(renderer, scene, camera);
   requestAnimationFrame(frame);
 }

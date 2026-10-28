@@ -5,7 +5,11 @@
 //   node scripts/fps-compare.mjs [ours|taipei|both] [runs]
 //     SIZE (env): default 1280x800; DPR: default 2 (a Retina screen); DURATION: default 12;
 //     QUERY: more URL parameters for this game (prof: where its frame time goes, ?prof in main.ts),
-//     e.g. QUERY=quality=low for a picture tier (quality.ts, ISSUES F15).
+//     e.g. QUERY=quality=low for a picture tier (quality.ts, ISSUES F15);
+//     PROFILE (env): a file to save the CPU profile of the walk to (.cpuprofile, opens in Chrome's
+//     DevTools), and the functions taking the most time printed (ISSUES F16);
+//     HOOK, REPORT (env): JS run in the game before the walk (to count or trace something) and after
+//     it (its value printed as JSON).
 //
 // Prints for each: frames a second, the 50th / 95th / 99th percentile and the longest frame (ms), and
 // how many frames took over 33 ms (a visible hitch); the JS heap before and after, and the resident
@@ -13,7 +17,7 @@
 // in the graphics process).
 
 import { execSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -95,6 +99,12 @@ async function measure(browser, name, url, start) {
   await evaluate(RECORD);
   await evaluate('window.__prof?.read()');
   const heap0 = await evaluate('Math.round(performance.memory.usedJSHeapSize / 1048576)');
+  if (process.env.HOOK) await evaluate(process.env.HOOK);
+  if (process.env.PROFILE) {
+    await send('Profiler.enable');
+    await send('Profiler.setSamplingInterval', { interval: 200 });
+    await send('Profiler.start');
+  }
   // Walk, then sprint, then turn while sprinting.
   await key('KeyW', 'w', 87, true);
   await sleep(SECONDS * 400);
@@ -104,6 +114,12 @@ async function measure(browser, name, url, start) {
   await sleep(SECONDS * 200);
   for (const [c, k, vk] of [['KeyD', 'd', 68], ['ShiftLeft', 'Shift', 16], ['KeyW', 'w', 87]]) await key(c, k, vk, false);
   const times = await evaluate('window.__stopFrames()');
+  if (process.env.REPORT) console.log(JSON.stringify(await evaluate(process.env.REPORT)));
+  if (process.env.PROFILE) {
+    const { profile: cpu } = await send('Profiler.stop');
+    writeFileSync(process.env.PROFILE, JSON.stringify(cpu));
+    printTop(cpu);
+  }
   const heap1 = await evaluate('Math.round(performance.memory.usedJSHeapSize / 1048576)');
   // (The slow frames first: reading the averages starts both afresh.)
   const slow = await evaluate('window.__prof?.slow.slice() ?? null');
@@ -126,6 +142,37 @@ async function measure(browser, name, url, start) {
   const procMB = processMemory();
   await browser.send('Target.closeTarget', { targetId });
   return { name, canvas, ...summary(times), heapMB: [heap0, heap1], procMB, ...(parts ? { parts, calls, slow, res } : {}) };
+}
+
+/** The functions with the most time of their own, and with what they call, in a CPU profile (ms a second). */
+function printTop(cpu) {
+  const byId = new Map(cpu.nodes.map((n) => [n.id, n]));
+  const self = new Map();
+  const dt = cpu.timeDeltas;
+  cpu.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (dt[i] ?? 0)));
+  const seconds = (cpu.endTime - cpu.startTime) / 1e6;
+  const name = (n) => `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').slice(-2).join('/').replace(/\?.*/, '')}:${n.callFrame.lineNumber + 1}`;
+  const own = new Map(), total = new Map();
+  // Total: each sample counted once for every distinct function on its stack.
+  const parent = new Map();
+  for (const n of cpu.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+  for (const [id, us] of self) {
+    const k = name(byId.get(id));
+    own.set(k, (own.get(k) ?? 0) + us);
+    const seen = new Set();
+    for (let p = id; p !== undefined; p = parent.get(p)) {
+      const kp = name(byId.get(p));
+      if (seen.has(kp)) continue;
+      seen.add(kp);
+      total.set(kp, (total.get(kp) ?? 0) + us);
+    }
+  }
+  const show = (m, label) => {
+    console.log(label);
+    for (const [k, us] of [...m].sort((a, b) => b[1] - a[1]).slice(0, 30)) console.log(`  ${(us / 1000 / seconds).toFixed(2).padStart(7)}  ${k}`);
+  };
+  show(own, 'own time (ms a second):');
+  show(total, 'with what it calls (ms a second):');
 }
 
 /** Resident memory (MB) of this Chrome's graphics process and of its pages, from ps. */

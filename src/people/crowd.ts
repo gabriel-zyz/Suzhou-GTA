@@ -1348,7 +1348,8 @@ export class Crowd {
         this.figures.add(this.m, p.look, p.pose);
         continue;
       }
-      p.z = this.terrain.heightAt(p.x, p.y, p.z);
+      // Out of view, the ground asked again only every half metre (ISSUES F16).
+      this.terrain.followGround(p, p.seen ? 0 : 0.5);
       if (!p.seen) continue;
       this.m.makeRotationY(p.heading).setPosition(p.x, p.z, -p.y);
       this.figures.add(this.m, p.look, p.pose);

@@ -135,8 +135,9 @@ export class Interiors {
     this.near.name = 'shop-interiors';
     const atlas = interiorAtlas(anisotropy);
     this.material = interiorMaterial(atlas, false);
-    // (Lambert too: no highlight on the glass; the sky's sheen on it is the facade's business.)
-    this.glass = new THREE.MeshLambertMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+    // (Lambert too: no highlight on the glass; the sky's sheen on it is the facade's business. Flat panes,
+    // drawn once rather than back then front: ISSUES F16.)
+    this.glass = new THREE.MeshLambertMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true });
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
     const wall = new Kit(true);

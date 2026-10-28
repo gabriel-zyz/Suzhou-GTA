@@ -1744,12 +1744,146 @@ export interface BuildingOptions {
 
 /** Detail chunks are smaller: they are only drawn up close. */
 const DETAIL_CHUNK = 100;
+/** House details show this far from the camera (m, from the chunk's edge; times the picture tier's view). */
+export const DETAIL_SHOWN = 220;
+/** They're built this much further out than shown, and let go further out still (m), so walking about doesn't rebuild the same chunk back and forth. */
+const DETAIL_BUILD_MARGIN = 40;
+const DETAIL_DROP_MARGIN = 120;
+/** Milliseconds a frame spent building house details, at most (the nearest chunk first; one always). */
+const DETAIL_BUDGET = 3;
+
+/** A MeshBuilder that keeps nothing: for running a building's generator for its details alone, or its walls alone. */
+class DiscardBuilder extends MeshBuilder {
+  override tri(): void {}
+}
+const DISCARD = new DiscardBuilder();
 
 export interface Buildings {
   /** Walls and roofs (plus canal stone, viaducts, pavements), in 200 m chunks. */
   group: THREE.Group;
   /** Small things on the houses (AC units, balconies, pent roofs, eave boards), drawn only nearby and casting no shadow. */
   details: THREE.Group;
+  /** The houses' details, built near the camera and let go away from it (call update once a frame). */
+  streamer: BuildingDetails;
+}
+
+/** What a building's generator needs besides the building, worked out once at loading. */
+interface BuildingPlace {
+  base: number;
+  xincun: boolean;
+  onHill: number;
+  name: string;
+}
+
+/**
+ * The houses' small details (AC units, balconies, pent roofs, eave boards), built for the 100 m chunks
+ * near the camera and let go as it moves away, rather than all at loading: they were some 190 MB of
+ * the JS heap waiting for their first draw (ISSUES F10, F17). Each is the building generator run
+ * again with its walls thrown away; it draws the same for a building every time (no Math.random).
+ */
+export class BuildingDetails {
+  /** Building indices by chunk key. */
+  private readonly byChunk = new Map<number, number[]>();
+  private readonly live = new Map<number, { mesh: THREE.Mesh; cx: number; cy: number; r: number }>();
+  /** Chunks building, nearest first: refilled when the camera has moved a chunk. */
+  private wanted: number[] = [];
+  private lastCx = NaN;
+  private lastCy = NaN;
+  private lastReach = NaN;
+  /** Every distance times this (the picture tier's view, quality.ts). */
+  scale = 1;
+
+  constructor(
+    private readonly world: WorldData,
+    private readonly places: BuildingPlace[],
+    private readonly material: THREE.Material,
+    readonly group: THREE.Group,
+    private readonly shops?: Shops,
+  ) {
+    world.buildings.forEach((b, i) => {
+      const k = BuildingDetails.key(Math.floor(b.p[0] / DETAIL_CHUNK), Math.floor(b.p[1] / DETAIL_CHUNK));
+      let list = this.byChunk.get(k);
+      if (!list) this.byChunk.set(k, (list = []));
+      list.push(i);
+    });
+  }
+
+  private static key(cx: number, cy: number): number {
+    return (cx + 4096) * 8192 + cy + 4096;
+  }
+
+  /** How many chunks are built now (for scripts). */
+  get count(): number {
+    return this.live.size;
+  }
+
+  /**
+   * Builds the chunks near map point (x, y) still missing, nearest first, for at most `budget` ms
+   * (all of them with Infinity), lets go of those far off, and shows those near enough.
+   */
+  update(x: number, y: number, budget = DETAIL_BUDGET): void {
+    const shown = DETAIL_SHOWN * this.scale, reach = shown + DETAIL_BUILD_MARGIN, drop = reach + DETAIL_DROP_MARGIN;
+    const half = DETAIL_CHUNK / 2, radius = half * Math.SQRT2;
+    for (const [k, c] of this.live) {
+      const d = Math.hypot(c.cx - x, c.cy - y) - radius;
+      if (d > drop) {
+        this.group.remove(c.mesh);
+        c.mesh.geometry.dispose();
+        this.live.delete(k);
+        continue;
+      }
+      c.mesh.visible = Math.hypot(c.cx - x, c.cy - y) - c.r < shown;
+    }
+    const cx = Math.floor(x / DETAIL_CHUNK), cy = Math.floor(y / DETAIL_CHUNK);
+    if (cx !== this.lastCx || cy !== this.lastCy || reach !== this.lastReach) {
+      this.lastCx = cx;
+      this.lastCy = cy;
+      this.lastReach = reach;
+      const n = Math.ceil((reach + radius) / DETAIL_CHUNK);
+      const list: [number, number][] = [];
+      for (let i = cx - n; i <= cx + n; i++) {
+        for (let j = cy - n; j <= cy + n; j++) {
+          const d = Math.hypot((i + 0.5) * DETAIL_CHUNK - x, (j + 0.5) * DETAIL_CHUNK - y) - radius;
+          const k = BuildingDetails.key(i, j);
+          if (d <= reach && this.byChunk.has(k) && !this.live.has(k)) list.push([d, k]);
+        }
+      }
+      list.sort((a, b) => a[0] - b[0]);
+      this.wanted = list.map(([, k]) => k);
+    }
+    const t0 = performance.now();
+    while (this.wanted.length) {
+      const k = this.wanted.shift()!;
+      if (this.live.has(k)) continue;
+      this.buildChunk(k, x, y, shown);
+      if (performance.now() - t0 > budget) break;
+    }
+  }
+
+  private buildChunk(k: number, x: number, y: number, shown: number): void {
+    const builder = new MeshBuilder();
+    const shops = this.shops;
+    for (const i of this.byChunk.get(k)!) {
+      const b = this.world.buildings[i], at = this.places[i], mark = builder.mark;
+      try {
+        addBuilding(DISCARD, b, i, at.base, at.name, builder, at.xincun, shops && ((edge) => shops.onWall(i, edge)));
+        if (at.onHill > 0.05) builder.lift(mark, at.onHill);
+      } catch (err) {
+        console.warn('[buildings] skipped details of building', i, err);
+      }
+    }
+    const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
+    const cx = (i + 0.5) * DETAIL_CHUNK, cy = (j + 0.5) * DETAIL_CHUNK;
+    const mesh = new THREE.Mesh(builder.triangleCount ? builder.build() : new THREE.BufferGeometry(), this.material);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.geometry.computeBoundingSphere();
+    const sphere = mesh.geometry.boundingSphere;
+    const r = sphere ? sphere.radius + Math.hypot(sphere.center.x - cx, -sphere.center.z - cy) : 0;
+    mesh.visible = Math.hypot(cx - x, cy - y) - r < shown;
+    this.group.add(mesh);
+    this.live.set(k, { mesh, cx, cy, r });
+  }
 }
 
 export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
@@ -1775,7 +1909,8 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     }
     return inside;
   };
-  world.buildings.forEach((b, i) => {
+  // The walls and roofs now; the details near the camera as it goes (BuildingDetails).
+  const places: BuildingPlace[] = world.buildings.map((b, i) => {
     const builder = main.at(b.p[0], b.p[1]);
     let base = 0;
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
@@ -1786,13 +1921,15 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
       onHill = Infinity;
       for (let k = 0; k < b.p.length; k += 2) onHill = Math.min(onHill, moundHeight(world.mounds, b.p[k], b.p[k + 1]));
     }
-    const fineB = fine.at(b.p[0], b.p[1]), mark = builder.mark, fineMark = fineB.mark;
+    const name = b.n != null ? world.names[b.n] ?? '' : '';
+    const mark = builder.mark;
     try {
-      addBuilding(builder, b, i, base, b.n != null ? world.names[b.n] ?? '' : '', fineB, xincun, shops && ((edge) => shops.onWall(i, edge)));
-      if (onHill > 0.05) { builder.lift(mark, onHill); fineB.lift(fineMark, onHill); }
+      addBuilding(builder, b, i, base, name, DISCARD, xincun, shops && ((edge) => shops.onWall(i, edge)));
+      if (onHill > 0.05) builder.lift(mark, onHill);
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
     }
+    return { base, xincun, onHill, name };
   });
   extra?.(main.at, fine.at);
   const material = getFacadeMaterial(anisotropy);
@@ -1811,7 +1948,9 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     }
     return { group, triangles };
   };
+  // (The detail chunks built now hold the canals' railings and the like from `extra`, not the houses'.)
   const walls = build(main.map, 'buildings', true), details = build(fine.map, 'building-details', false);
-  console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; details ${details.triangles} triangles`);
-  return { group: walls.group, details: details.group };
+  console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; railings and the like ${details.triangles} triangles, house details built near the camera`);
+  const streamer = new BuildingDetails(world, places, material, details.group, shops);
+  return { group: walls.group, details: details.group, streamer };
 }

@@ -244,7 +244,8 @@ export function buildSites(world: WorldData, terrain: Terrain, anisotropy: numbe
     group.add(mesh);
   };
   add(solid, new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 }), true);
-  add(net, new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide }), false);
+  // (The net is flat: drawn once, ISSUES F16.)
+  add(net, new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), false);
   add(ground, new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), false);
   console.info(`[sites] ${data.length / S} building sites`);
   return { group, colliders };

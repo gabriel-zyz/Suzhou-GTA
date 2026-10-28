@@ -81,7 +81,7 @@ import { Wrecks, holdDoor } from './vehicles/wreck';
 import { CARS, PEDICAB_SHIFT, carLayout, carShape } from './vehicles/cars';
 import { Signals } from './vehicles/signals';
 import { RoadGraph, type GraphEdge } from './world/roadGraph';
-import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Footing, type Look, type Pose } from './people/figures';
+import { DRIVING, DRIVING_CAB, EBIKE_SEAT, FOOT_LEAN, FigureBatch, RIDING, newFooting, pedalPose, randomLook, ridePose, standPose, uploadSkinRows, type Footing, type Look, type Pose } from './people/figures';
 import { cycleKind } from './vehicles/cycles';
 import { BUS_DOOR_SPOT, DOOR_OPEN, busJack, busOff, busOn, carIn, carOut, cycleLift, cycleOff, cycleOn, liftSpot, standing, startSpot, type BusPlace, type CycleKind, type Move, type Walker } from './people/boarding';
 import { copyMocap, newMocapPose } from './people/mocap';
@@ -336,7 +336,7 @@ async function main(): Promise<void> {
   const canals = buildCanals(world, terrain);
   let riverSteps: RiverStep[] = [];
   let ladders: BankLadder[] = [];
-  const { group: buildings, details: buildingDetails } = buildBuildings(world, anisotropy, {
+  const { group: buildings, details: buildingDetails, streamer: houseDetails } = buildBuildings(world, anisotropy, {
     shops,
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
@@ -1736,6 +1736,7 @@ async function main(): Promise<void> {
     Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
     sun.shadow.camera.updateProjectionMatrix();
     cull.scale = q.view;
+    houseDetails.scale = q.view;
     if (fixedDay) resetLight();
   };
   applyQuality();
@@ -1903,7 +1904,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    quality, halved, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -1983,6 +1984,7 @@ async function main(): Promise<void> {
       // The frame as it stood, once more, copied in behind the menu.
       if (pause.needsShot) {
         scene.updateMatrixWorld();
+        uploadSkinRows(renderer);
         if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
         if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
         else renderer.render(scene, camera);
@@ -2457,6 +2459,8 @@ async function main(): Promise<void> {
 
     camera.updateMatrixWorld();
     cull.update(dt, camera);
+    // The houses' details near the camera (ISSUES F17): the first frame all of them, then a few ms a frame.
+    houseDetails.update(camera.position.x, -camera.position.z, houseDetails.count ? undefined : Infinity);
     prof?.lap('cull');
     props.updateFar(camera);
     prof?.lap('far trees');
@@ -2481,6 +2485,7 @@ async function main(): Promise<void> {
     }
     // Everything moved this frame (and whatever was streamed in) in place, once, for both views.
     scene.updateMatrixWorld();
+    uploadSkinRows(renderer);
     prof?.gpuBegin();
     if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
     prof?.lap('reflection');
