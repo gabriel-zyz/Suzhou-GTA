@@ -399,6 +399,8 @@ async function main(): Promise<void> {
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain);
   const signs = new Signs(world, anisotropy);
+  // Lettered off the main thread (ISSUES F18); the checks count the boards drawn at once, so not for them.
+  if (!params.has('check')) signs.paintOffThread();
   const keepProp = (x: number, y: number) => dry(x, y) && !terrain.deckAt(x, y), keepLamp = (x: number, y: number) => dry(x, y) || !!terrain.deckAt(x, y);
   const lanterns = planting.lamps.concat(world.lanterns ?? []);
   const props = buildProps(world, { keep: keepProp, keepLamp, heightAt: (x, y) => terrain.heightAt(x, y), lanterns, anisotropy });

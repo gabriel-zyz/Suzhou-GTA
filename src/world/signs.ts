@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { SignLook, WorldData } from './types';
 import { releaseCanvasAfterUpload } from './meshBuilder';
+import { noteTexture } from './textureSize';
 import { NIGHT } from './night';
+import { LEGACY, boardColor, paintBoards, type BoardJob } from './signPaint';
+
+export { drawBoard, logo } from './signPaint';
 
 // Shop signboards, drawn after the 店面规范 (scripts/lib/shopfronts.mjs, docs/shopfront-standard.html):
 // each sign's look gives the board colour, the letters' colour and face, a second line in Chinese or
@@ -10,358 +14,6 @@ import { NIGHT } from './night';
 // drawn in full, built as the camera comes close and freed as it leaves; further off every board is
 // a plain quad in its colour. The few big names high on buildings (malls, the station) are drawn once
 // and always shown.
-
-const FONTS: Record<string, string> = {
-  hei: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif',
-  song: '"Songti SC", "STSong", "SimSun", "Noto Serif SC", serif',
-  kai: '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", serif',
-  brush: '"Xingkai SC", "STXingkai", "Hannotate SC", "Kaiti SC", "STKaiti", "KaiTi", serif',
-  round: '"Yuanti SC", "STYuanti", "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif',
-  latin: '"Helvetica Neue", Helvetica, Arial, "PingFang SC", sans-serif',
-  serif: 'Didot, "Bodoni 72", "Times New Roman", "Songti SC", serif',
-};
-
-/** The plain looks 0-9, for data built before signLooks (mirrors LEGACY_LOOKS in scripts/lib/shopAssign.mjs). */
-const LEGACY: SignLook[] = [
-  { bg: 'lacquer', ink: 'gold', font: 'kai' },
-  { bg: 'wood', ink: '#3a2110', font: 'song' },
-  { bg: '#b3211d', ink: '#ffe7a3', font: 'hei' },
-  { bg: '#f7f5ef', ink: '#c1262c', font: 'hei' },
-  { bg: '#1d4f9b', ink: '#ffffff', font: 'hei' },
-  { bg: '#1b7a45', ink: '#ffffff', font: 'hei' },
-  { bg: '#25282c', ink: '#f4f1ea', font: 'hei' },
-  { bg: '#f1c232', ink: '#1c1c1c', font: 'hei' },
-  { bg: 'none', ink: 'steel', font: 'hei' },
-  { bg: 'none', ink: '#d42a2c', font: 'hei' },
-];
-
-const CJK = /[⺀-鿿＀-￯]/;
-
-/** A board's flat colour, for the far quads; null for letters straight on the wall. */
-function boardColor(look: SignLook): string | null {
-  if (look.bg === 'none') return null;
-  if (look.bg === 'lacquer') return '#1a1511';
-  if (look.bg === 'wood') return '#bb8d57';
-  return look.bg;
-}
-
-function luminance(hex: string): number {
-  const n = parseInt(hex.slice(1, 7), 16);
-  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-}
-
-function inkStyle(g: CanvasRenderingContext2D, ink: string, y0: number, y1: number): string | CanvasGradient {
-  if (ink === 'gold' || ink === 'steel') {
-    const grad = g.createLinearGradient(0, y0, 0, y1);
-    if (ink === 'gold') {
-      grad.addColorStop(0, '#f6df98');
-      grad.addColorStop(1, '#b8892f');
-    } else {
-      grad.addColorStop(0, '#f4f6f8');
-      grad.addColorStop(0.55, '#c3c9cf');
-      grad.addColorStop(1, '#8d959d');
-    }
-    return grad;
-  }
-  return ink;
-}
-
-/**
- * One line of letters centred at (x, y), `size` px high, no wider than maxW: condensed (down to 60%)
- * then shrunk when too long; a short Chinese name spread out across the room, as signwriters do.
- */
-function line(g: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, font: string, weight: string, maxW: number, edge: string | null): void {
-  g.font = `${weight} ${size}px ${font}`;
-  const natural = g.measureText(str).width;
-  const write = (s: string, px: number, py: number) => {
-    if (edge) g.strokeText(s, px, py);
-    g.fillText(s, px, py);
-  };
-  const chars = [...str];
-  if (chars.length > 1 && chars.length <= 6 && chars.every((c) => CJK.test(c)) && natural < maxW * 0.6) {
-    const span = Math.min(maxW * 0.8, natural * 1.5);
-    const step = span / chars.length;
-    chars.forEach((c, i) => write(c, x - span / 2 + step * (i + 0.5), y));
-    return;
-  }
-  let squeeze = Math.min(1, maxW / natural);
-  if (squeeze < 0.6) {
-    size *= squeeze / 0.6;
-    squeeze = 0.6;
-    g.font = `${weight} ${size}px ${font}`;
-  }
-  g.save();
-  g.translate(x, y);
-  g.scale(squeeze, 1);
-  write(str, 0, 0);
-  g.restore();
-}
-
-export function logo(g: CanvasRenderingContext2D, l: NonNullable<SignLook['logo']>, cx: number, cy: number, s: number, boardFill: string | null): void {
-  const [shape, fill, ink, glyph] = l;
-  const lw = Math.max(1, s * 0.09);
-  // A logo the colour of its board gets an outline in its ink.
-  const outline = fill === boardFill;
-  const finish = () => {
-    g.fillStyle = fill;
-    g.fill();
-    if (outline) {
-      g.strokeStyle = ink;
-      g.lineWidth = lw;
-      g.stroke();
-    }
-  };
-  const rrect = (x: number, y: number, w: number, h: number, r: number) => {
-    g.beginPath();
-    g.roundRect(x, y, w, h, r);
-  };
-  switch (shape) {
-    case 'ring':
-      g.beginPath();
-      g.arc(cx, cy, s, 0, Math.PI * 2);
-      finish();
-      g.beginPath();
-      g.arc(cx, cy, s * 0.8, 0, Math.PI * 2);
-      g.strokeStyle = ink;
-      g.lineWidth = lw;
-      g.stroke();
-      break;
-    case 'square': rrect(cx - s, cy - s, 2 * s, 2 * s, s * 0.12); finish(); break;
-    case 'round': rrect(cx - s * 1.15, cy - s * 0.9, 2.3 * s, 1.8 * s, s * 0.8); finish(); break;
-    case 'pill': rrect(cx - s * 1.35, cy - s * 0.75, 2.7 * s, 1.5 * s, s * 0.75); finish(); break;
-    case 'diamond':
-      g.beginPath();
-      g.moveTo(cx, cy - s);
-      g.lineTo(cx + s, cy);
-      g.lineTo(cx, cy + s);
-      g.lineTo(cx - s, cy);
-      g.closePath();
-      finish();
-      break;
-    case 'shield':
-      g.beginPath();
-      g.moveTo(cx - s, cy - s);
-      g.lineTo(cx + s, cy - s);
-      g.lineTo(cx + s, cy - s * 0.1);
-      g.quadraticCurveTo(cx + s, cy + s * 0.65, cx, cy + s);
-      g.quadraticCurveTo(cx - s, cy + s * 0.65, cx - s, cy - s * 0.1);
-      g.closePath();
-      finish();
-      break;
-    case 'cross':
-      rrect(cx - s, cy - s, 2 * s, 2 * s, s * 0.18);
-      finish();
-      g.fillStyle = ink;
-      g.fillRect(cx - s * 0.25, cy - s * 0.72, s * 0.5, s * 1.44);
-      g.fillRect(cx - s * 0.72, cy - s * 0.25, s * 1.44, s * 0.5);
-      break;
-    case 'clam': {
-      // An open clam hinged on the left, a pearl inside (醉蛤酒吧).
-      const hx = cx - s, hy = cy + s * 0.15, rx = cx + s, ry = cy + s * 0.15, tx = cx + s * 0.7, ty = cy - s * 0.85;
-      const shell = (c1x: number, c1y: number, ex: number, ey: number, c2x: number, c2y: number) => {
-        g.beginPath();
-        g.moveTo(hx, hy);
-        g.quadraticCurveTo(c1x, c1y, ex, ey);
-        g.quadraticCurveTo(c2x, c2y, hx, hy);
-        g.closePath();
-        g.fillStyle = fill;
-        g.fill();
-        g.strokeStyle = ink;
-        g.lineWidth = lw;
-        g.lineJoin = 'round';
-        g.stroke();
-        // Ribs fan out from the hinge to just short of the rim.
-        g.globalAlpha = 0.7;
-        g.lineWidth = lw * 0.65;
-        for (const t of [0.35, 0.55, 0.75]) {
-          const q = (a: number, b: number, c: number) => (1 - t) * (1 - t) * a + 2 * t * (1 - t) * b + t * t * c;
-          const px = q(hx, c1x, ex), py = q(hy, c1y, ey);
-          g.beginPath();
-          g.moveTo(hx, hy);
-          g.lineTo(hx + (px - hx) * 0.88, hy + (py - hy) * 0.88);
-          g.stroke();
-        }
-        g.globalAlpha = 1;
-      };
-      shell(cx, cy + s * 1.3, rx, ry, cx, cy + s * 0.02);
-      shell(cx - s * 0.5, cy - s * 1.05, tx, ty, cx + s * 0.25, cy + s * 0.05);
-      g.beginPath();
-      g.arc(cx + s * 0.12, cy + s * 0.02, s * 0.22, 0, Math.PI * 2);
-      g.fillStyle = '#ffffff';
-      g.fill();
-      g.lineWidth = lw * 0.65;
-      g.stroke();
-      return;
-    }
-    default:
-      g.beginPath();
-      g.arc(cx, cy, s, 0, Math.PI * 2);
-      finish();
-  }
-  if (glyph) {
-    const n = [...glyph].length, cjk = CJK.test(glyph);
-    const size = s * (n === 1 ? (cjk ? 1.15 : 1.3) : n === 2 ? (cjk ? 0.78 : 0.95) : 0.62);
-    g.fillStyle = ink;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = `700 ${size}px ${FONTS.hei}`;
-    g.fillText(glyph, cx, cy + (shape === 'shield' ? -s * 0.1 : 0) + size * 0.04);
-  }
-}
-
-/**
- * A board whose lettering runs down it (a lightbox's, a cloth banner's): drawn lying along the
- * atlas row, `w` px from its top to its foot, each character turned a quarter so it stands
- * upright when the board's texture is turned back (Signs.build).
- */
-function drawVertical(g: CanvasRenderingContext2D, w: number, h: number, look: SignLook, text: string): void {
-  g.fillStyle = boardColor(look) ?? '#d7141f';
-  g.fillRect(0, 0, w, h);
-  g.strokeStyle = 'rgba(0,0,0,0.25)';
-  g.lineWidth = Math.max(1, h * 0.04);
-  g.strokeRect(0, 0, w, h);
-  const chars = [...text], step = w / Math.max(chars.length, 2.2);
-  const size = Math.min(h * 0.78, step * 0.86), start = (w - step * chars.length) / 2;
-  g.fillStyle = inkStyle(g, look.ink, 0, h) as string;
-  g.font = `700 ${size}px ${FONTS[look.font ?? 'hei'] ?? FONTS.hei}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  chars.forEach((c, i) => {
-    g.save();
-    g.translate(start + step * (i + 0.5), h / 2);
-    g.rotate(-Math.PI / 2);
-    g.fillText(c, 0, size * 0.04);
-    g.restore();
-  });
-}
-
-/** Draws one board, w x h px, as the shopfront standard's elevations draw it. */
-export function drawBoard(g: CanvasRenderingContext2D, w: number, h: number, look: SignLook, text: string): void {
-  if (look.lay === 'vertical') {
-    drawVertical(g, w, h, look, text);
-    return;
-  }
-  const flat = boardColor(look);
-  if (look.bg === 'wood') {
-    const grad = g.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#d2a56c');
-    grad.addColorStop(1, '#a87a45');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, w, h);
-    g.strokeStyle = 'rgba(80,45,15,0.2)';
-    g.lineWidth = 1;
-    for (let i = 1; i < 6; i++) {
-      g.beginPath();
-      g.moveTo(0, (h / 6) * i);
-      g.bezierCurveTo(w / 3, (h / 6) * i - 2, (w * 2) / 3, (h / 6) * i + 3, w, (h / 6) * i);
-      g.stroke();
-    }
-  } else if (flat) {
-    g.fillStyle = flat;
-    g.fillRect(0, 0, w, h);
-  }
-  if (look.bg === 'wood' || look.bg === 'lacquer') {
-    g.strokeStyle = look.bg === 'wood' ? '#6b4424' : '#b8923e';
-    g.lineWidth = Math.max(1.5, h * 0.04);
-    g.strokeRect(h * 0.07, h * 0.07, w - h * 0.14, h - h * 0.14);
-  } else if (flat) {
-    g.strokeStyle = 'rgba(0,0,0,0.18)';
-    g.lineWidth = Math.max(1, h * 0.03);
-    g.strokeRect(0, 0, w, h);
-  }
-  // A chain's brand stripes along the board's foot; the lettering keeps to the rest.
-  if (look.band?.length) {
-    const sh = Math.min(0.08, 0.24 / look.band.length) * h;
-    look.band.forEach((c, i) => {
-      g.fillStyle = c;
-      g.fillRect(0, h - sh * (look.band!.length - i), w, sh);
-    });
-    h -= sh * look.band.length;
-  }
-  // Neon round the board (bars, KTV, the dance hall).
-  if (look.props?.includes('neon')) {
-    g.save();
-    const c = look.ink[0] === '#' ? look.ink : '#ffd76a';
-    g.shadowColor = c;
-    g.shadowBlur = h * 0.2;
-    g.strokeStyle = c;
-    g.lineWidth = Math.max(2, h * 0.045);
-    g.strokeRect(h * 0.06, h * 0.06, w - h * 0.12, h - h * 0.12);
-    g.restore();
-  }
-
-  const font = FONTS[look.font ?? 'hei'] ?? FONTS.hei;
-  const weight = look.font === 'song' ? '900' : '700';
-  const ink = inkStyle(g, look.ink, h * 0.15, h * 0.85);
-  const ink2 = look.ink2 ? inkStyle(g, look.ink2, h * 0.6, h) : ink;
-  // Letters straight on the wall get an edge, so they read on any facade.
-  let edge: string | null = null;
-  if (!flat) {
-    edge = look.ink === 'steel' ? '#2f3438' : look.ink[0] === '#' && luminance(look.ink) < 0.55 ? '#fbefe0' : '#2f3438';
-    g.strokeStyle = edge;
-    g.lineWidth = Math.max(2, h * 0.07);
-    g.lineJoin = 'round';
-  }
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  const restoreEdge = () => {
-    if (!edge) return;
-    g.strokeStyle = edge;
-    g.lineWidth = Math.max(2, h * 0.07);
-  };
-  const cx = w / 2, cy = h / 2;
-  const nudge = h * 0.03;
-
-  if (look.lay === 'logo' && look.logo) {
-    logo(g, look.logo, cx, cy, h * 0.36, flat);
-    return;
-  }
-  if (look.lay === 'circles') {
-    const chars = [...text], r = h * 0.34, step = Math.min(r * 2.5, (w - h * 0.35) / chars.length), x0 = cx - (step * (chars.length - 1)) / 2;
-    chars.forEach((c, i) => {
-      g.beginPath();
-      g.arc(x0 + i * step, cy, r, 0, Math.PI * 2);
-      g.fillStyle = '#f4f1ea';
-      g.fill();
-      g.fillStyle = ink;
-      line(g, c, x0 + i * step, cy + nudge, r * 1.15, font, weight, r * 2, null);
-    });
-    return;
-  }
-  let left = h * 0.24;
-  const right = w - h * 0.24;
-  if (look.logo && look.lay !== 'center') {
-    const wide = look.logo[0] === 'round' || look.logo[0] === 'pill';
-    const s = h * (look.logo[0] === 'clam' ? 0.44 : 0.34);
-    logo(g, look.logo, left + s + (wide ? s * 0.35 : 0), cy, s, flat);
-    left += s * 2 + (wide ? s * 0.7 : 0) + h * 0.19;
-    restoreEdge();
-  }
-  const tx = (left + right) / 2, tw = right - left;
-  g.fillStyle = ink;
-  if (look.lay === 'latin' && look.en) {
-    line(g, look.en, tx, h * 0.4, h * 0.44, look.font === 'serif' ? FONTS.serif : FONTS.latin, '700', tw, edge);
-    g.fillStyle = ink2;
-    line(g, text, tx, h * 0.8, h * 0.2, FONTS.hei, '600', tw, edge);
-    return;
-  }
-  if (look.lay === 'center' && look.logo) {
-    // The logo between the halves (沙县 ⊙ 小吃); a longer name keeps its last two characters on the right.
-    const chars = [...text], half = chars.length >= 4 ? chars.length - 2 : Math.ceil(chars.length / 2), s = h * 0.34, size = h * 0.5, room = w / 2 - s - h * 0.45;
-    logo(g, look.logo, cx, cy, s, flat);
-    restoreEdge();
-    g.fillStyle = ink;
-    line(g, chars.slice(0, half).join(''), cx - s - h * 0.19 - Math.min(room, size * half * 0.75), cy + nudge, size, font, weight, room, edge);
-    line(g, chars.slice(half).join(''), cx + s + h * 0.19 + Math.min(room, size * (chars.length - half) * 0.75), cy + nudge, size, font, weight, room, edge);
-    return;
-  }
-  const second = look.sub ?? look.en;
-  if (second) {
-    line(g, text, tx, h * 0.4, h * 0.42, font, weight, tw, edge);
-    g.fillStyle = ink2;
-    line(g, second, tx, h * 0.8, h * 0.19, look.sub ? FONTS.hei : FONTS.latin, '600', tw * 0.9, edge);
-  } else line(g, text, tx, cy + nudge, h * 0.58, font, weight, tw, edge);
-}
 
 /** Pixels per board height in the near atlases, and the atlases' width. */
 const ROW_H = 64;
@@ -385,6 +37,8 @@ interface Cell {
   signs: number[];
   mesh: THREE.Mesh | null;
   queued: boolean;
+  /** The worker's job painting its boards (0: none): a later answer for another job is dropped. */
+  pending?: number;
 }
 
 /**
@@ -471,7 +125,7 @@ export class Signs {
       mesh.receiveShadow = true;
       this.group.add(mesh);
     }
-    if (big.length) this.build({ x0: 0, y0: 0, signs: big, mesh: null, queued: false });
+    if (big.length) this.build({ x0: 0, y0: 0, signs: big, mesh: null, queued: false }, true);
     console.info(`[signs] ${this.s.length / 8} signs (${this.texts.length} names, ${this.looks.length} looks) in ${this.cells.length} cells, ${big.length} big ones always drawn`);
   }
 
@@ -484,10 +138,11 @@ export class Signs {
       for (const c of this.cells) {
         const dx = Math.max(c.x0 - x, 0, x - c.x0 - CELL), dy = Math.max(c.y0 - y, 0, y - c.y0 - CELL);
         const d = Math.hypot(dx, dy);
-        if (d < NEAR && !c.mesh && !c.queued) {
+        if (d < NEAR && !c.mesh && !c.queued && !c.pending) {
           c.queued = true;
           this.queue.push(c);
         } else if (d > FREE && c.mesh) this.free(c);
+        else if (d > FREE && c.pending) c.pending = 0;
       }
       const dist = (c: Cell) => Math.hypot(c.x0 + CELL / 2 - x, c.y0 + CELL / 2 - y);
       this.queue.sort((a, b) => dist(a) - dist(b));
@@ -511,7 +166,8 @@ export class Signs {
     c.mesh = null;
   }
 
-  private build(c: Cell): void {
+  /** Lays out a cell's boards and their quads; letters them in the worker, or here at once if `now`. */
+  private build(c: Cell, now = false): void {
     const s = this.s;
     // Lay the boards out in rows (one per distinct board), then size the atlas to fit.
     const boards = new Map<string, { look: SignLook; text: string; w: number; x: number; y: number }>();
@@ -545,22 +201,10 @@ export class Signs {
       for (const [k, b] of boards) b.w = aspects.get(k)!;
       height = layout();
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = ATLAS_W;
-    canvas.height = Math.ceil(height / 4) * 4;
-    const g = canvas.getContext('2d')!;
-    for (const b of boards.values()) {
-      g.save();
-      g.translate(b.x, b.y);
-      g.beginPath();
-      g.rect(0, 0, b.w, rowH);
-      g.clip();
-      drawBoard(g, b.w, rowH, b.look, b.text);
-      g.restore();
-    }
+    const H = Math.ceil(height / 4) * 4;
+    const job: BoardJob = { id: ++this.jobId, width: ATLAS_W, height: H, rowH, boards: [...boards.values()] };
 
     const pos: number[] = [], nor: number[] = [], uv: number[] = [];
-    const H = canvas.height;
     c.signs.forEach((i, n) => {
       const b = boards.get(of[n])!;
       const [xl, yl, xr, yr, bottom, height] = s.slice(i, i + 6);
@@ -580,14 +224,28 @@ export class Signs {
       else uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
       for (let k = 0; k < 6; k++) nor.push(nx, 0, nz);
     });
-    const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas));
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = this.anisotropy;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geometry.computeBoundingSphere();
+    // Lettered in the worker when there is one (the cell shows its plain far quads till then), or here.
+    if (this.painter && !now) {
+      c.pending = job.id;
+      this.jobs.set(job.id, { c, geometry });
+      this.painter.postMessage(job);
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = ATLAS_W;
+    canvas.height = H;
+    paintBoards(canvas.getContext('2d')!, job);
+    this.attach(c, geometry, releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas)));
+  }
+
+  private attach(c: Cell, geometry: THREE.BufferGeometry, texture: THREE.Texture): void {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = this.anisotropy;
     const material = this.nearMaterial.clone();
     material.map = texture;
     material.emissiveMap = texture;
@@ -597,6 +255,57 @@ export class Signs {
     mesh.matrixAutoUpdate = false;
     this.group.add(mesh);
     c.mesh = mesh;
+  }
+
+  /** The worker painting the boards off the main thread (signWorker.ts), when the browser has one. */
+  private painter: Worker | null = null;
+  private jobId = 0;
+  private readonly jobs = new Map<number, { c: Cell; geometry: THREE.BufferGeometry }>();
+
+  /**
+   * Letters the boards in a worker from now on rather than on the main thread, where it took some
+   * 40 ms a second of walking about (ISSUES F18). Not for the checks, which count the boards drawn
+   * straight away. Should the worker fail, they're lettered here again.
+   */
+  paintOffThread(): void {
+    if (this.painter || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return;
+    try {
+      this.painter = new Worker(new URL('./signWorker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      return;
+    }
+    this.painter.onmessage = (e: MessageEvent<{ id: number; bitmap: ImageBitmap }>) => {
+      const { id, bitmap } = e.data, job = this.jobs.get(id);
+      this.jobs.delete(id);
+      if (!job || job.c.pending !== id) {
+        bitmap.close();
+        job?.geometry.dispose();
+        return;
+      }
+      job.c.pending = 0;
+      const texture = new THREE.Texture(bitmap);
+      // (Upside down already: a bitmap isn't flipped on upload.) Let go of once on the graphics card,
+      // after the low tier has halved it if it does (textureSize.ts).
+      texture.flipY = false;
+      texture.onUpdate = () => {
+        (texture as { image: unknown }).image = { width: 1, height: 1, data: new Uint8Array(4) };
+        bitmap.close();
+        texture.onUpdate = null;
+      };
+      texture.needsUpdate = true;
+      noteTexture(texture);
+      this.attach(job.c, job.geometry, texture);
+    };
+    this.painter.onerror = () => {
+      // Back to lettering here: the cells waiting are taken up again.
+      this.painter?.terminate();
+      this.painter = null;
+      for (const { c, geometry } of this.jobs.values()) {
+        c.pending = 0;
+        geometry.dispose();
+      }
+      this.jobs.clear();
+    };
   }
 }
 

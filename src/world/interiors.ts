@@ -34,8 +34,8 @@ const WALK = 0.8, TREADMILL = 2.8;
 const PLUG_NEAR = 138;
 /** Milliseconds of building per frame. */
 const BUDGET = 3;
-/** Plugs and shutters are static, in large tiles. */
-const STATIC_CHUNK = 200;
+/** Plugs and shutters are static, in large tiles: light, so large enough that there are only a few dozen to walk over each frame (ISSUES F18). */
+const STATIC_CHUNK = 500;
 
 /** One fitted-out shop. */
 interface Fitted {

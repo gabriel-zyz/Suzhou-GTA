@@ -3970,6 +3970,14 @@
 - **结果**：回收后 JS 堆（`heap-mb`）600 → 488 MB；检查会传送到各处，留着的区块比只站一处多，站一处时省得更多。镜头附近约 34 块。一块生成约 1.5 ms，往前走 100 m 补一排 2–5 ms，传送后约 0.25 秒补齐。观前街近景、高空远景和改前截图一样。`npm run check` 和 F16 后一样（同 P51 的四项）。
 - **检查**：`__game.houseDetails.count` 站一处约 30–40；走远后不涨；截图老新村、观前街，空调阳台披檐都在。
 
+### F18 招牌在 Worker 里画；店铺塞子分大块（2026-10-29，ROADMAP 第 8 阶段第 ③ 步；F16 的「没做」）
+- **现象**：走路时进入 110 m 的招牌格子在主线程现画，`measureText`、`fillText` 每秒占二三十毫秒，一格画完才停（每帧限 5 ms，一格可能超）。three.js 每帧遍历和视锥判断约 1170 个可见网格，其中店铺门口的塞子和卷帘门（`shop-plugs`）按 200 m 分块，全城 215 块。
+- **修法**：
+  - 画招牌的函数拆到 `src/world/signPaint.ts`（不碰 three.js 和页面；`signs.ts` 照旧对外给 `drawBoard`、`logo`，广告画也用）。新 `src/world/signWorker.ts`：在 OffscreenCanvas 上画一格的招牌，`createImageBitmap(…, { imageOrientation: 'flipY' })` 翻好传回。`Signs.build` 主线程只排版、算几何，交给 Worker；回来时格子还要（`pending` 对得上）才挂上，贴图上传后放掉位图，低档照样减半（`noteTexture`）。等的那一下格子显示原来的远处色块。`Signs.paintOffThread` 由 `main.ts` 打开；**`?check` 不开**（检查同步推招牌、马上数格子），浏览器没有 Worker 或 OffscreenCanvas、Worker 出错时退回主线程画。高处的大招牌载入时照旧同步画。
+  - `interiors.ts` 的 `STATIC_CHUNK` 200 → 500 m：塞子几何很轻，块大了视锥裁剪粗一点也不费，全城 215 → 42 块。
+- **结果**：观前街可见网格 1172 → 1012；走路采样里主线程没有 `measureText`/`fillText` 了，招牌一项 0.5–2 → 0.02 ms。这次采样主线程一帧 14.8 ms（③ 开工时 27.8，机器状态有起伏，只作参考）。招牌截图字是正的、没镜像；`npm run build` 打出 `signWorker-*.js`。`npm run check` 和 F16 后一样（同 P51 的四项），`sign-cells` 24，`heap-mb` 484。
+- **检查**：`PROFILE` 里没有 `measureText`、`fillText`；`?quality=low` 时招牌也减半；`?check` 的 `sign-cells` 不变。
+
 ## 七、部署与平台
 
 ### X1 Vercel 在中国大陆能不能访问（2026-10-02，用户）
