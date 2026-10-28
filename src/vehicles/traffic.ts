@@ -8,6 +8,7 @@ import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { BODY } from '../people/body';
 import { HEADLAMPS, NIGHT } from '../world/night';
 import { RAIN } from '../world/weather';
+import { TIERS, quality } from '../quality';
 import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, rimOf, springsOf, trafficModel } from './cars';
 import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
@@ -39,7 +40,10 @@ const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleTyp
  */
 const RAIN_AWAY: Record<VehicleType, number> = { [VehicleType.Car]: 0.1, [VehicleType.Ebike]: 0.5, [VehicleType.Bus]: 0, [VehicleType.Bike]: 0.75 };
 const RAIN_SLOWER = 0.15;
-const wanted = (type: VehicleType) => Math.round(TARGET[type] * (1 - RAIN_AWAY[type] * RAIN.value));
+/** How many of each kind about: fewer in the rain, and as the picture tier has it (quality.ts). */
+const wanted = (type: VehicleType) => Math.round(TARGET[type] * quality.settings.traffic * (1 - RAIN_AWAY[type] * RAIN.value));
+/** Room for the most any tier wants. */
+const ROOM = Math.max(...Object.values(TIERS).map((t) => t.traffic));
 /** Real Suzhou route numbers shown on the buses (they wander rather than follow them). */
 const ROUTES = ['1', '2', '5', '9', '55', '60', '112', '202', '900', '游1', '游2', '游5'];
 setBusRoutes(ROUTES);
@@ -683,7 +687,7 @@ export class Traffic {
     this.sharedLamps = material.userData.lamps.value;
     const mesh = (type: VehicleType, wheels = false) => {
       const geometry = wheels ? wheelGeometry(type) : type === VehicleType.Bike ? riddenBikeGeometry(false) : vehicleGeometry(type, false);
-      const m = new THREE.InstancedMesh(geometry, material, (TARGET[type] + 12) * (wheels ? WHEELS[type].length : 1));
+      const m = new THREE.InstancedMesh(geometry, material, (Math.ceil(TARGET[type] * ROOM) + 12) * (wheels ? WHEELS[type].length : 1));
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.setColorAt(0, new THREE.Color());
       m.count = 0;
@@ -696,7 +700,7 @@ export class Traffic {
     // The cars, a set of meshes for each model: the body (its cabin inside), its windows to see the
     // driver through, and the lamps lit per car.
     const carMaterial = vehicleMaterial(undefined, { instanced: true }), glassMaterial = vehicleGlassMaterial({ instanced: true });
-    const perModel = TARGET[VehicleType.Car] + 12;
+    const perModel = Math.ceil(TARGET[VehicleType.Car] * ROOM) + 12;
     /** Each car's dent (models.ts dentOf), per instance. */
     const dentsOf = (g: THREE.BufferGeometry, n: number) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4);
@@ -747,13 +751,13 @@ export class Traffic {
       this.group.add(m, glass, far);
       return { body: m, glass, lamps, dents, glassDents, traits, glassTraits, count: 0, far, farLamps, farDents, farTraits, farCount: 0, dented: 0, wasDented: 0 };
     };
-    this.buses = modelSet(busGeometry(), TARGET[VehicleType.Bus] + 4);
+    this.buses = modelSet(busGeometry(), Math.ceil(TARGET[VehicleType.Bus] * ROOM) + 4);
     CARS.forEach((_, model) => {
       this.cars.push(modelSet(carGeometry(model), perModel));
       // Its rims' mesh, if no other model has made it.
       const rim = rimOf(model);
       if (!this.carWheels.has(rim)) {
-        const w = new THREE.InstancedMesh(rimGeometry(rim), material, (TARGET[VehicleType.Car] + 12) * 4);
+        const w = new THREE.InstancedMesh(rimGeometry(rim), material, (Math.ceil(TARGET[VehicleType.Car] * ROOM) + 12) * 4);
         w.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         w.setColorAt(0, new THREE.Color());
         w.count = 0;
@@ -780,20 +784,20 @@ export class Traffic {
         this.group.add(m);
         return m;
       };
-      this.cycleMeshes[type] = CYCLES[type].map((_, variant) => many(cycleGeometry(type, variant, false), TARGET[type] + 12));
-      this.cycleWheels[type] = CYCLES[type].map((k, variant) => many(cycleWheel(type, variant), (TARGET[type] + 12) * k.wheels.length));
+      this.cycleMeshes[type] = CYCLES[type].map((_, variant) => many(cycleGeometry(type, variant, false), Math.ceil(TARGET[type] * ROOM) + 12));
+      this.cycleWheels[type] = CYCLES[type].map((k, variant) => many(cycleWheel(type, variant), (Math.ceil(TARGET[type] * ROOM) + 12) * k.wheels.length));
       this.cycleCounts[type] = CYCLES[type].map(() => 0);
       this.cycleWheelCounts[type] = CYCLES[type].map(() => 0);
       this.meshes[type].visible = this.wheels[type].visible = false;
     }
-    this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, TARGET[VehicleType.Ebike] + 12);
+    this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, Math.ceil(TARGET[VehicleType.Ebike] * ROOM) + 12);
     this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boxes.setColorAt(0, new THREE.Color());
     this.boxes.count = 0;
     this.boxes.castShadow = true;
     this.boxes.frustumCulled = false;
     this.group.add(this.boxes);
-    this.cranks = new THREE.InstancedMesh(bikeCranksGeometry(), material, TARGET[VehicleType.Bike] + 12);
+    this.cranks = new THREE.InstancedMesh(bikeCranksGeometry(), material, Math.ceil(TARGET[VehicleType.Bike] * ROOM) + 12);
     this.cranks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.cranks.setColorAt(0, new THREE.Color());
     this.cranks.count = 0;

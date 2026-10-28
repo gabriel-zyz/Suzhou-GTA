@@ -37,8 +37,8 @@ export class ColourGrade {
   private readonly quad: THREE.Mesh;
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  constructor(amount: number) {
-    this.target = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true });
+  constructor(amount: number, samples = 4) {
+    this.target = new THREE.WebGLRenderTarget(1, 1, { samples, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true });
     this.material = new THREE.ShaderMaterial({
       uniforms: { tDiffuse: { value: this.target.texture }, texel: { value: new THREE.Vector2(1, 1) }, amount: { value: amount }, drawn: { value: new THREE.Vector2(1, 1) } },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -52,6 +52,13 @@ export class ColourGrade {
 
   get amount(): number { return this.material.uniforms.amount.value as number; }
   set amount(v: number) { this.material.uniforms.amount.value = THREE.MathUtils.clamp(v, 0, 1); }
+
+  /** Multisampling (0 = none; the picture tier, quality.ts): the buffer made again. */
+  setSamples(samples: number): void {
+    if (this.target.samples === samples) return;
+    this.target.samples = samples;
+    this.target.dispose();
+  }
 
   /** In drawing-buffer pixels. */
   setSize(width: number, height: number): void {

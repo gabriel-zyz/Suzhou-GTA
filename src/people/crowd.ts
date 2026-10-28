@@ -21,6 +21,7 @@ import { tooHurt, type Ragdoll, type Ragdolls } from './ragdoll';
 import type { Flames } from '../vehicles/fire';
 import { Swimmer, type WaterExits } from './swim';
 import { RAIN } from '../world/weather';
+import { quality } from '../quality';
 import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from './moves';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
@@ -1269,9 +1270,9 @@ export class Crowd {
    * cars sliding after a crash). Returns how hard the player's vehicle hit people (the speed they
    * were sent off at, summed).
    */
-  /** How many people about: fewer in the rain. */
+  /** How many people about: fewer in the rain, and as the picture tier has it (quality.ts). */
   private wanted(): number {
-    return Math.round(TARGET * (1 - RAIN_AWAY * RAIN.value));
+    return Math.round(TARGET * quality.settings.people * (1 - RAIN_AWAY * RAIN.value));
   }
 
   update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): number {

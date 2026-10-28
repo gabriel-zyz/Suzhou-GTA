@@ -9,6 +9,8 @@ import * as THREE from 'three';
 export class DistanceCull {
   private readonly items: { mesh: THREE.Mesh; center: THREE.Vector3; radius: number; min: number; max: number }[] = [];
   private timer = 0;
+  /** Every distance times this (the picture tier's view, quality.ts). */
+  scale = 1;
 
   /**
    * Registers every mesh under `root` (static, positioned by their geometry) to hide beyond `max`
@@ -34,7 +36,7 @@ export class DistanceCull {
     for (const it of this.items) {
       const d = it.center.distanceTo(p) - it.radius;
       // Inside the bounding sphere d is negative: near things are always shown.
-      it.mesh.visible = d < it.max && (it.min <= 0 || d >= it.min);
+      it.mesh.visible = d < it.max * this.scale && (it.min <= 0 || d >= it.min * this.scale);
     }
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { noteTexture } from './textureSize';
 
 /**
  * Texture mapping for one face: which facade kind to draw (0 = untextured),
@@ -67,6 +68,8 @@ export function releaseAfterUpload(g: THREE.BufferGeometry): THREE.BufferGeometr
  * memory against the page (Safari on phones especially).
  */
 export function releaseCanvasAfterUpload<T extends THREE.Texture>(t: T): T {
+  // (At half size on the low picture tier, before it goes: textureSize.ts.)
+  noteTexture(t);
   t.onUpdate = () => {
     const c = t.image as HTMLCanvasElement | undefined;
     if (c && 'getContext' in c) c.width = c.height = 1;

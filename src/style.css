@@ -762,6 +762,9 @@ kbd {
   font-size: 13px;
   opacity: 0.75;
 }
+.pause-note.pause-tier {
+  margin: 2px 0 4px;
+}
 .pause-set {
   display: grid;
   grid-template-columns: 9em minmax(0, 260px) auto;

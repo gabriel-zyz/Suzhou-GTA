@@ -191,6 +191,8 @@ export function buildBillboards(world: WorldData, anisotropy: number): Billboard
   const cg = clock.getContext('2d', { willReadFrequently: true })!;
   paintAd(cg, SW, SH, AD_SCREENS[0], 'screen', undefined, AD_DAYS0);
   const clockMap = new THREE.CanvasTexture(clock);
+  // Painted again every game day (not halved on the low picture tier, textureSize.ts).
+  clockMap.userData.live = true;
   for (const t of [atlasMap, clockMap]) { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = anisotropy; }
   // Lit from within: the picture is the light (art-style: emissive for LED screens and light boxes only).
   const lit = (map: THREE.Texture) => new THREE.MeshLambertMaterial({ color: '#000000', emissive: '#ffffff', emissiveMap: map, emissiveIntensity: 0.92 });

@@ -1,0 +1,102 @@
+// The picture settings (ROADMAP phase 8 ②, ISSUES F15): three tiers after Taipei Rush's (low, middle,
+// high: drawing pixels, shadows, antialiasing, how far the town is drawn, how many vehicles and people,
+// texture size) and a 30-frames power saver, kept in this browser. Middle is the game as it was tuned
+// before (F9: as smooth as Taipei Rush on an ordinary computer). ?quality=低|中|高 and ?fps=30 for one
+// visit; the checks (?check) always run on middle at full frame rate, whatever is kept.
+
+export type Tier = 'low' | 'mid' | 'high';
+
+export interface TierSettings {
+  label: string;
+  /** Fewest and most drawing pixels per CSS pixel (resolution.ts; never more than the screen has; high never fewer than the screen's CSS pixels, or it'd look worse than middle when slow). */
+  res: [number, number];
+  /** The sun's shadow map (px each way) and how far round the camera it reaches (m). */
+  shadowMap: number;
+  shadowReach: number;
+  /** Multisampling of the scene's buffer (grade.ts): 0 = none. */
+  samples: number;
+  /** The canals mirror the town. */
+  reflection: boolean;
+  /** How far things are drawn, against the middle tier: the city fog and every distance cull. */
+  view: number;
+  /** How many people and vehicles about, against the middle tier. */
+  people: number;
+  traffic: number;
+  /** Textures this big or bigger (px, the longer side) are drawn at half size; 0 = all at full size. */
+  halveFrom: number;
+  /** Anisotropic filtering of the street surface and the signs (at most what the card does). */
+  anisotropy: number;
+}
+
+export const TIERS: Record<Tier, TierSettings> = {
+  low: { label: '低', res: [0.5, 1], shadowMap: 1024, shadowReach: 65, samples: 0, reflection: false, view: 0.75, people: 0.6, traffic: 0.6, halveFrom: 512, anisotropy: 2 },
+  mid: { label: '中', res: [0.6, 1.5], shadowMap: 2048, shadowReach: 90, samples: 4, reflection: true, view: 1, people: 1, traffic: 1, halveFrom: 0, anisotropy: 8 },
+  high: { label: '高', res: [1, 2], shadowMap: 4096, shadowReach: 110, samples: 4, reflection: true, view: 1.3, people: 1.2, traffic: 1.2, halveFrom: 0, anisotropy: 16 },
+};
+
+export const TIER_ORDER: Tier[] = ['low', 'mid', 'high'];
+
+const STORE = 'suzhou-gta-quality';
+const NAMES: Record<string, Tier> = { 低: 'low', low: 'low', 中: 'mid', mid: 'mid', 高: 'high', high: 'high' };
+
+type Listener = (changed: { tier: boolean; fps: boolean }) => void;
+
+class Quality {
+  tier: Tier = 'mid';
+  /** Frames a second: 60 (or what the screen does), or 30 to save power. */
+  saver = false;
+  /** The tier the textures were made at (they're only resized on loading). */
+  readonly loadedTier: Tier;
+  /** The checks: nothing kept. */
+  private readonly checking: boolean;
+  private readonly listeners: Listener[] = [];
+
+  constructor() {
+    const params = new URLSearchParams(location.search);
+    this.checking = params.has('check');
+    if (!this.checking) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}');
+        if (saved.tier in TIERS) this.tier = saved.tier;
+        this.saver = saved.saver === true;
+      } catch { /* no storage: the defaults */ }
+      const q = NAMES[params.get('quality') ?? ''];
+      if (q) this.tier = q;
+      if (params.get('fps') === '30') this.saver = true;
+    }
+    this.loadedTier = this.tier;
+  }
+
+  get settings(): TierSettings {
+    return TIERS[this.tier];
+  }
+
+  /** The textures as loaded (a change of tier resizes them only from the next visit). */
+  get loaded(): TierSettings {
+    return TIERS[this.loadedTier];
+  }
+
+  get fps(): number {
+    return this.saver ? 30 : 60;
+  }
+
+  onChange(fn: Listener): void {
+    this.listeners.push(fn);
+  }
+
+  set(change: { tier?: Tier; saver?: boolean }): void {
+    const tier = change.tier !== undefined && change.tier !== this.tier;
+    const fps = change.saver !== undefined && change.saver !== this.saver;
+    if (!tier && !fps) return;
+    if (change.tier) this.tier = change.tier;
+    if (change.saver !== undefined) this.saver = change.saver;
+    if (!this.checking) {
+      try {
+        localStorage.setItem(STORE, JSON.stringify({ tier: this.tier, saver: this.saver }));
+      } catch { /* not kept */ }
+    }
+    for (const fn of this.listeners) fn({ tier, fps });
+  }
+}
+
+export const quality = new Quality();

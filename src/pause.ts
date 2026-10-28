@@ -1,5 +1,6 @@
 import { CONTROLS, groupHtml } from './controls';
 import { ThirdPersonCamera } from './player/camera';
+import { TIERS, TIER_ORDER, quality, type Tier } from './quality';
 
 type Page = 'resume' | 'map' | 'help' | 'settings';
 const ITEMS: [Page, string][] = [['resume', '继续游戏'], ['map', '地图'], ['help', '操作说明'], ['settings', '设置']];
@@ -122,11 +123,22 @@ export function helpHtml(): string {
   return `<h2>操作说明</h2><div class="pause-keys">${CONTROLS.map(groupHtml).join('')}</div><p class="pause-note">玩的时候按 <kbd>H</kbd> 只看眼下用得上的键；走到车门、码头、矮墙边，画面下方会提示按什么键。</p>`;
 }
 
-/** The settings, filled into `pane` and wired to the camera, for the pause menu and the title (ISSUES P50). */
+/** What each picture tier does, under its menu (quality.ts, ISSUES F15). */
+const TIER_NOTES: Record<Tier, string> = {
+  low: '低配电脑：画面像素少，影子粗，没有抗锯齿和河面倒影，看得近，人和车少四成，贴图减半，最省内存',
+  mid: '一般电脑：照原来的样子',
+  high: '好电脑：像素最多，影子细，看得更远，人和车多两成',
+};
+
+/** The settings, filled into `pane` and wired to the camera and the picture (quality.ts), for the pause menu and the title (ISSUES P50, F15). */
 export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera): void {
   const v = view.views, r = ThirdPersonCamera.SENSITIVITY_RANGE;
   const options = (names: string[], at: number) => names.map((n, i) => `<option value="${i}"${i === at ? ' selected' : ''}>${n}</option>`).join('');
+  const tierNote = () => TIER_NOTES[quality.tier] + (quality.tier !== quality.loadedTier && (TIERS[quality.tier].halveFrom || quality.loaded.halveFrom) ? '。贴图大小重新打开游戏后才变' : '');
   pane.innerHTML = `<h2>设置</h2>
+    <label class="pause-set"><span>画质</span><select name="tier">${TIER_ORDER.map((t) => `<option value="${t}"${t === quality.tier ? ' selected' : ''}>${TIERS[t].label}</option>`).join('')}</select></label>
+    <p class="pause-note pause-tier">${tierNote()}</p>
+    <label class="pause-set"><span>30 帧省电</span><input type="checkbox" name="saver"${quality.saver ? ' checked' : ''}><output>${quality.saver ? '开：每秒 30 帧，笔记本省电' : '关：跟屏幕一样快'}</output></label>
     <label class="pause-set"><span>鼠标灵敏度</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(view.sensitivity * 100)}"><output>${Math.round(view.sensitivity * 100)}%</output></label>
     <label class="pause-set"><span>鼠标上下反过来</span><input type="checkbox" name="invertY"${view.invertY ? ' checked' : ''}><output>${view.invertY ? '开：往上推往下看' : '关：往上推往上看'}</output></label>
     <label class="pause-set"><span>走路视角</span><select name="footView">${options(v.foot, v.footView)}</select></label>
@@ -136,7 +148,15 @@ export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera): void {
 
   function apply(el: HTMLInputElement | HTMLSelectElement): void {
     const out = el.parentElement?.querySelector('output');
-    if (el.name === 'sensitivity') {
+    if (el.name === 'tier') {
+      quality.set({ tier: el.value as Tier });
+      const note = pane.querySelector('.pause-tier');
+      if (note) note.textContent = tierNote();
+    } else if (el.name === 'saver') {
+      const on = (el as HTMLInputElement).checked;
+      quality.set({ saver: on });
+      if (out) out.textContent = on ? '开：每秒 30 帧，笔记本省电' : '关：跟屏幕一样快';
+    } else if (el.name === 'sensitivity') {
       view.configure({ sensitivity: Number(el.value) });
       if (out) out.textContent = `${el.value}%`;
     } else if (el.name === 'invertY') {

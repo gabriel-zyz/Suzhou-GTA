@@ -51,6 +51,8 @@ import { Player } from './player/player';
 import { Rescue } from './player/rescue';
 import { FrameProfile } from './dev/frameProfile';
 import { Resolution } from './resolution';
+import { quality } from './quality';
+import { halveFresh, halveTextures, halved } from './world/textureSize';
 import { ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { BigMap } from './bigmap';
@@ -270,7 +272,7 @@ async function main(): Promise<void> {
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops);
   const roads = new RoadIndex(world, terrain.elevated);
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(quality.loaded.anisotropy, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
   // Traffic and walkers stay on their own side of the town's edge.
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
@@ -608,6 +610,7 @@ async function main(): Promise<void> {
   const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
   const sun = new THREE.DirectionalLight('#fff0d6', 2.7);
   sun.castShadow = true;
+  // The map's size and reach go with the picture tier (applyQuality).
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
   sun.shadow.bias = -0.0005;
@@ -665,8 +668,10 @@ async function main(): Promise<void> {
     skyUniforms.top.value.lerp(fog.color, f);
     skyUniforms.horizon.value.lerp(fog.color, f);
     skyUniforms.cloud.value.lerp(fog.color, f);
-    fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(220, 40, r), 6, f);
-    fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(FOG_FAR, 650, r), 110, f);
+    // (Nearer on the low picture tier, quality.ts: the clear-weather fog only, rain and fog close in as they do.)
+    const view = quality.settings.view;
+    fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(220 * view, 40, r), 6, f);
+    fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(FOG_FAR * view, 650, r), 110, f);
     // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
     PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
     const murk = Math.max(r, f);
@@ -691,7 +696,7 @@ async function main(): Promise<void> {
     (scene.fog as THREE.Fog).color.copy(f.fog);
     skyUniforms.top.value.copy(f.top); skyUniforms.horizon.value.copy(f.horizon); skyUniforms.cloud.value.copy(f.cloud);
     WINDOWS.value = f.windows; SHOPS_OPEN.value = f.shops; LAMPS.value = f.lamps;
-    (scene.fog as THREE.Fog).near = 220; (scene.fog as THREE.Fog).far = FOG_FAR;
+    (scene.fog as THREE.Fog).near = 220 * quality.settings.view; (scene.fog as THREE.Fog).far = FOG_FAR * quality.settings.view;
     skyUniforms.cover.value = 0; HEADLAMPS.value = 0;
     setNight(0);
   };
@@ -716,7 +721,7 @@ async function main(): Promise<void> {
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
-  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE);
+  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE, quality.settings.samples);
   grade?.setSize(drawSize.x, drawSize.y);
   const gradeAmount = grade?.amount ?? 0;
   const input = new Input();
@@ -1713,7 +1718,30 @@ async function main(): Promise<void> {
     }
     grade?.setScale(scale / buffer);
     reflection?.setScale(scale / buffer);
-  }, resParam);
+  }, quality.settings.res, resParam);
+
+  // The picture tier and the power saver (quality.ts, ISSUES F15): all but the texture size change at
+  // once (that from the next visit: textureSize.ts).
+  const applyQuality = () => {
+    const q = quality.settings;
+    resolution.configure(q.res, quality.fps);
+    grade?.setSamples(q.samples);
+    if (reflection) reflection.enabled = q.reflection;
+    if (sun.shadow.mapSize.x !== q.shadowMap) {
+      sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    const r = q.shadowReach;
+    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r });
+    sun.shadow.camera.updateProjectionMatrix();
+    cull.scale = q.view;
+    if (fixedDay) resetLight();
+  };
+  applyQuality();
+  quality.onChange(applyQuality);
+  // Big textures at half size on the low tier, those streamed in later as well (halveFresh in the loop).
+  halveTextures(scene);
 
   // The physics of knocks (ISSUES V13, V14, P25): what's moving this frame, what can hit the player,
   // where bodies are thrown, the hydrants knocked over and spraying, and when to tidy up.
@@ -1875,7 +1903,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -1928,7 +1956,16 @@ async function main(): Promise<void> {
   // window.__prof.read()), and the graphics card's time for the drawing where it can tell (ISSUES F9).
   const prof = params.has('prof') ? new FrameProfile(renderer) : null;
   (window as unknown as { __prof: unknown }).__prof = prof;
+  // The power saver draws every other frame of a 60 Hz screen (or every fourth of 120 Hz); frames left
+  // out run nothing, the time they took going into the next one drawn.
+  let drawnAt = -Infinity;
   renderer.setAnimationLoop(() => {
+    if (quality.saver) {
+      const now = performance.now();
+      if (now - drawnAt < 1000 / 30 - 4) return;
+      drawnAt = now;
+    }
+    halveFresh();
     prof?.start();
     // performance.now() rather than the rAF timestamp: a frame queued while
     // the page was hidden can carry a stale timestamp, giving a negative delta
@@ -2451,7 +2488,7 @@ async function main(): Promise<void> {
     else renderer.render(scene, camera);
     prof?.gpuEnd();
     prof?.lap('render');
-    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
+    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${quality.settings.label}${quality.saver ? ' 30帧' : ''} ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
     input.endFrame();
   });
 }

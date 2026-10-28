@@ -4,12 +4,15 @@
 //
 //   node scripts/fps-compare.mjs [ours|taipei|both] [runs]
 //     SIZE (env): default 1280x800; DPR: default 2 (a Retina screen); DURATION: default 12;
-//     QUERY: more URL parameters for this game (prof: where its frame time goes, ?prof in main.ts).
+//     QUERY: more URL parameters for this game (prof: where its frame time goes, ?prof in main.ts),
+//     e.g. QUERY=quality=low for a picture tier (quality.ts, ISSUES F15).
 //
 // Prints for each: frames a second, the 50th / 95th / 99th percentile and the longest frame (ms), and
-// how many frames took over 33 ms (a visible hitch).
+// how many frames took over 33 ms (a visible hitch); the JS heap before and after, and the resident
+// memory of Chrome's graphics and page processes at the end (procMB, MB; the textures and buffers are
+// in the graphics process).
 
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -81,6 +84,10 @@ async function measure(browser, name, url, start) {
   await send('Inspector.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: false });
   await send('Page.navigate', { url });
+  // In front and focused, or Chrome holds back its animation frames as a background tab once the
+  // keys go in (as soak.mjs, ISSUES F14, F15).
+  await send('Page.bringToFront');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await start(evaluate);
   // Settle: shaders compiled, what streams in near the start loaded, the resolution found.
   await sleep(6000);
@@ -116,8 +123,21 @@ async function measure(browser, name, url, start) {
     r.renderBufferDirect = orig;
     return Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 30));
   })()`) : null;
+  const procMB = processMemory();
   await browser.send('Target.closeTarget', { targetId });
-  return { name, canvas, ...summary(times), heapMB: [heap0, heap1], ...(parts ? { parts, calls, slow, res } : {}) };
+  return { name, canvas, ...summary(times), heapMB: [heap0, heap1], procMB, ...(parts ? { parts, calls, slow, res } : {}) };
+}
+
+/** Resident memory (MB) of this Chrome's graphics process and of its pages, from ps. */
+function processMemory() {
+  const out = { gpu: 0, pages: 0 };
+  for (const line of execSync('ps -axo rss=,command=', { encoding: 'utf8', maxBuffer: 1 << 24 }).split('\n')) {
+    if (!line.includes(profile)) continue;
+    const kb = parseInt(line, 10);
+    if (line.includes('--type=gpu-process')) out.gpu += kb;
+    else if (line.includes('--type=renderer')) out.pages += kb;
+  }
+  return { gpu: Math.round(out.gpu / 1024), pages: Math.round(out.pages / 1024) };
 }
 
 const server = which === 'taipei' ? null : await createServer({ root: ROOT, server: { port: 5194, strictPort: false }, logLevel: 'error', clearScreen: false });
@@ -125,7 +145,8 @@ await server?.listen();
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-fps-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${W},${H}`, 'about:blank',
+  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist',
+  '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 try {
   let port;

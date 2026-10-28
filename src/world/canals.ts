@@ -533,6 +533,8 @@ export class WaterReflection {
   private primed = false;
   /** How far the reflection reaches (m). */
   far = REFLECTION_FAR;
+  /** Off on the low picture tier (quality.ts): the water shows the sky colour, no pass drawn. */
+  enabled = true;
   private static readonly BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
   constructor(
@@ -563,6 +565,10 @@ export class WaterReflection {
     // The pass reuses the main pass's shadow map, which doesn't exist before the first frame.
     if (!this.primed) {
       this.primed = true;
+      return;
+    }
+    if (!this.enabled) {
+      this.uniforms.uReflOn.value = 0;
       return;
     }
     if (!active) return;
