@@ -1,9 +1,10 @@
-import { CONTROLS, groupHtml } from './controls';
+import { controls, groupHtml } from './controls';
+import { L, lang, setLang, type Lang } from './lang';
 import { ThirdPersonCamera } from './player/camera';
-import { TIERS, TIER_ORDER, quality, type Tier } from './quality';
+import { TIERS, TIER_ORDER, quality, tierLabel, type Tier } from './quality';
 
 type Page = 'resume' | 'map' | 'help' | 'settings';
-const ITEMS: [Page, string][] = [['resume', '继续游戏'], ['map', '地图'], ['help', '操作说明'], ['settings', '设置']];
+const ITEMS: [Page, () => string][] = [['resume', () => L('继续游戏', 'Resume')], ['map', () => L('地图', 'Map')], ['help', () => L('操作说明', 'Controls')], ['settings', () => L('设置', 'Settings')]];
 /** An Esc this soon (s) after the menu came up is the same press that let go of the mouse: not a second one. */
 const DEBOUNCE = 0.3;
 
@@ -25,6 +26,7 @@ export class PauseMenu {
   private selected = 0;
   private readonly items: HTMLButtonElement[] = [];
   private readonly pane = document.createElement('div');
+  private side!: HTMLElement;
 
   /** `onMap`: the map was chosen (the menu has closed). `resume`: back to the game (the mouse is asked for again). */
   constructor(private readonly view: ThirdPersonCamera, private readonly onMap: () => void, private readonly resume: () => void) {
@@ -32,10 +34,9 @@ export class PauseMenu {
     this.root.hidden = true;
     const side = document.createElement('nav');
     side.className = 'pause-side';
-    side.innerHTML = '<div class="pause-brand"><span class="plate">苏E</span><div><div class="pause-title">暂停</div><div class="pause-sub">地上苏E · PAUSED</div></div></div>';
-    ITEMS.forEach(([id, label], i) => {
+    side.innerHTML = '<div class="pause-brand"><span class="plate"></span><div><div class="pause-title"></div><div class="pause-sub"></div></div></div>';
+    ITEMS.forEach(([id], i) => {
       const b = document.createElement('button');
-      b.textContent = label;
       b.dataset.page = id;
       b.addEventListener('click', () => this.choose(i));
       b.addEventListener('mouseenter', () => this.select(i));
@@ -44,8 +45,8 @@ export class PauseMenu {
     });
     const foot = document.createElement('div');
     foot.className = 'pause-foot';
-    foot.innerHTML = '<div><kbd>Esc</kbd> 回到游戏</div><div><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</div>';
     side.append(foot);
+    this.side = side;
     this.pane.className = 'pause-pane';
     this.shot.className = 'pause-shot';
     this.root.append(this.shot, side, this.pane);
@@ -64,6 +65,7 @@ export class PauseMenu {
 
   open(): void {
     if (this.isOpen) return;
+    this.label();
     this.isOpen = true;
     this.openedAt = performance.now();
     this.needsShot = true;
@@ -71,6 +73,16 @@ export class PauseMenu {
     this.select(0);
     this.show('help');
     document.exitPointerLock?.();
+  }
+
+  /** The menu's words in the chosen language (lang.ts). */
+  private label(): void {
+    this.side.querySelector('.pause-title')!.textContent = L('暂停', 'Paused');
+    this.side.querySelector('.pause-brand .plate')!.textContent = L('苏E', 'GUSU');
+    this.side.querySelector('.pause-sub')!.textContent = L('地上苏E · PAUSED', 'GUSU RAMPAGE');
+    this.items.forEach((b, i) => (b.textContent = ITEMS[i][1]()));
+    this.side.querySelector('.pause-foot')!.innerHTML = L('<div><kbd>Esc</kbd> 回到游戏</div><div><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</div>',
+      '<div><kbd>Esc</kbd> Back to the game</div><div><kbd>↑</kbd><kbd>↓</kbd> Select　<kbd>Enter</kbd> OK</div>');
   }
 
   /** Copies the game's frame, just drawn (WebGL keeps it only till the frame is over), in behind the menu. */
@@ -114,55 +126,68 @@ export class PauseMenu {
     if (page === this.page && this.pane.childElementCount) return;
     this.page = page;
     if (page === 'help') this.pane.innerHTML = helpHtml();
-    else settingsPane(this.pane, this.view);
+    else settingsPane(this.pane, this.view, () => {
+      this.label();
+      this.show('settings');
+    });
   }
 }
 
 /** Every key, for the pause menu and the title (ISSUES P50). */
 export function helpHtml(): string {
-  return `<h2>操作说明</h2><div class="pause-keys">${CONTROLS.map(groupHtml).join('')}</div><p class="pause-note">玩的时候按 <kbd>H</kbd> 只看眼下用得上的键；走到车门、码头、矮墙边，画面下方会提示按什么键。</p>`;
+  return `<h2>${L('操作说明', 'Controls')}</h2><div class="pause-keys">${controls().map(groupHtml).join('')}</div><p class="pause-note">${L('玩的时候按 <kbd>H</kbd> 只看眼下用得上的键；走到车门、码头、矮墙边，画面下方会提示按什么键。',
+    'While playing, <kbd>H</kbd> shows just the keys you need right now; by a car door, a pier or a low wall, a prompt at the bottom says which key to press.')}</p>`;
 }
 
 /** What each picture tier does, under its menu (quality.ts, ISSUES F15). */
-const TIER_NOTES: Record<Tier, string> = {
-  low: '低配电脑：画面像素少，影子粗，没有抗锯齿和河面倒影，看得近，人和车少四成，贴图减半，最省内存',
-  mid: '一般电脑：照原来的样子',
-  high: '好电脑：像素最多，影子细，看得更远，人和车多两成',
+const TIER_NOTES: Record<Tier, () => string> = {
+  low: () => L('低配电脑：画面像素少，影子粗，没有抗锯齿和河面倒影，看得近，人和车少四成，贴图减半，最省内存',
+    'Low-end computers: fewer pixels, coarse shadows, no anti-aliasing or river reflections, shorter view, 40% fewer people and cars, half-size textures, least memory'),
+  mid: () => L('一般电脑：照原来的样子', 'Ordinary computers: the standard look'),
+  high: () => L('好电脑：像素最多，影子细，看得更远，人和车多两成', 'Fast computers: most pixels, fine shadows, longer view, 20% more people and cars'),
 };
 
-/** The settings, filled into `pane` and wired to the camera and the picture (quality.ts), for the pause menu and the title (ISSUES P50, F15). */
-export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera): void {
+/** The settings, filled into `pane` and wired to the camera and the picture (quality.ts), for the pause menu and the title (ISSUES P50, F15); `relabel` redraws after the language changes (lang.ts, ISSUES P52). */
+export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera, relabel: () => void): void {
   const v = view.views, r = ThirdPersonCamera.SENSITIVITY_RANGE;
   const options = (names: string[], at: number) => names.map((n, i) => `<option value="${i}"${i === at ? ' selected' : ''}>${n}</option>`).join('');
-  const tierNote = () => TIER_NOTES[quality.tier] + (quality.tier !== quality.loadedTier && (TIERS[quality.tier].halveFrom || quality.loaded.halveFrom) ? '。贴图大小重新打开游戏后才变' : '');
-  pane.innerHTML = `<h2>设置</h2>
-    <label class="pause-set"><span>画质</span><select name="tier">${TIER_ORDER.map((t) => `<option value="${t}"${t === quality.tier ? ' selected' : ''}>${TIERS[t].label}</option>`).join('')}</select></label>
+  const tierNote = () => TIER_NOTES[quality.tier]() + (quality.tier !== quality.loadedTier && (TIERS[quality.tier].halveFrom || quality.loaded.halveFrom) ? L('。贴图大小重新打开游戏后才变', '. Texture size changes the next time the game is opened') : '');
+  const saverText = (on: boolean) => on ? L('开：每秒 30 帧，笔记本省电', 'On: 30 frames a second, saves laptop battery') : L('关：跟屏幕一样快', 'Off: as fast as the screen');
+  const invertText = (on: boolean) => on ? L('开：往上推往下看', 'On: push up to look down') : L('关：往上推往上看', 'Off: push up to look up');
+  const langs: [Lang, string][] = [['zh', '中文'], ['en', 'English']];
+  pane.innerHTML = `<h2>${L('设置', 'Settings')}</h2>
+    <label class="pause-set"><span>${L('语言', 'Language')}</span><select name="lang">${langs.map(([l, n]) => `<option value="${l}"${l === lang ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="pause-set"><span>${L('画质', 'Graphics')}</span><select name="tier">${TIER_ORDER.map((t) => `<option value="${t}"${t === quality.tier ? ' selected' : ''}>${tierLabel(t)}</option>`).join('')}</select></label>
     <p class="pause-note pause-tier">${tierNote()}</p>
-    <label class="pause-set"><span>30 帧省电</span><input type="checkbox" name="saver"${quality.saver ? ' checked' : ''}><output>${quality.saver ? '开：每秒 30 帧，笔记本省电' : '关：跟屏幕一样快'}</output></label>
-    <label class="pause-set"><span>鼠标灵敏度</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(view.sensitivity * 100)}"><output>${Math.round(view.sensitivity * 100)}%</output></label>
-    <label class="pause-set"><span>鼠标上下反过来</span><input type="checkbox" name="invertY"${view.invertY ? ' checked' : ''}><output>${view.invertY ? '开：往上推往下看' : '关：往上推往上看'}</output></label>
-    <label class="pause-set"><span>走路视角</span><select name="footView">${options(v.foot, v.footView)}</select></label>
-    <label class="pause-set"><span>开车视角</span><select name="driveView">${options(v.drive, v.driveView)}</select></label>
-    <p class="pause-note">设置存在这台电脑的浏览器里。玩的时候也能按 <kbd>[</kbd> <kbd>]</kbd> 调灵敏度，按 <kbd>V</kbd> 换视角。</p>`;
+    <label class="pause-set"><span>${L('30 帧省电', '30 fps saver')}</span><input type="checkbox" name="saver"${quality.saver ? ' checked' : ''}><output>${saverText(quality.saver)}</output></label>
+    <label class="pause-set"><span>${L('鼠标灵敏度', 'Mouse sensitivity')}</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(view.sensitivity * 100)}"><output>${Math.round(view.sensitivity * 100)}%</output></label>
+    <label class="pause-set"><span>${L('鼠标上下反过来', 'Invert mouse Y')}</span><input type="checkbox" name="invertY"${view.invertY ? ' checked' : ''}><output>${invertText(view.invertY)}</output></label>
+    <label class="pause-set"><span>${L('走路视角', 'View on foot')}</span><select name="footView">${options(v.foot, v.footView)}</select></label>
+    <label class="pause-set"><span>${L('开车视角', 'View driving')}</span><select name="driveView">${options(v.drive, v.driveView)}</select></label>
+    <p class="pause-note">${L('设置存在这台电脑的浏览器里。玩的时候也能按 <kbd>[</kbd> <kbd>]</kbd> 调灵敏度，按 <kbd>V</kbd> 换视角。',
+      'Settings are kept in this browser. While playing, <kbd>[</kbd> <kbd>]</kbd> change the sensitivity and <kbd>V</kbd> changes the view.')}</p>`;
   pane.querySelectorAll('input, select').forEach((el) => el.addEventListener('input', () => apply(el as HTMLInputElement | HTMLSelectElement)));
 
   function apply(el: HTMLInputElement | HTMLSelectElement): void {
     const out = el.parentElement?.querySelector('output');
-    if (el.name === 'tier') {
+    if (el.name === 'lang') {
+      setLang(el.value as Lang);
+      relabel();
+    } else if (el.name === 'tier') {
       quality.set({ tier: el.value as Tier });
       const note = pane.querySelector('.pause-tier');
       if (note) note.textContent = tierNote();
     } else if (el.name === 'saver') {
       const on = (el as HTMLInputElement).checked;
       quality.set({ saver: on });
-      if (out) out.textContent = on ? '开：每秒 30 帧，笔记本省电' : '关：跟屏幕一样快';
+      if (out) out.textContent = saverText(on);
     } else if (el.name === 'sensitivity') {
       view.configure({ sensitivity: Number(el.value) });
       if (out) out.textContent = `${el.value}%`;
     } else if (el.name === 'invertY') {
       const on = (el as HTMLInputElement).checked;
       view.configure({ invertY: on });
-      if (out) out.textContent = on ? '开：往上推往下看' : '关：往上推往上看';
+      if (out) out.textContent = invertText(on);
     } else if (el.name === 'footView') view.configure({ footView: Number(el.value) });
     else if (el.name === 'driveView') view.configure({ driveView: Number(el.value) });
   }

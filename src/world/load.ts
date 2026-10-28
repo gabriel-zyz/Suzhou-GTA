@@ -1,9 +1,10 @@
 import { BuildingStyle, RoofKind, type BuildingData, type WorldData } from './types';
+import { L } from '../lang';
 
 /** `onProgress`: what's happening, and how much of the map is in (0..1) when that's known. */
 export async function loadWorld(region: string, onProgress: (text: string, fraction?: number) => void): Promise<WorldData> {
   const res = await fetch(`${import.meta.env.BASE_URL}data/${region}.json`);
-  if (!res.ok || !res.body) throw new Error(`地图数据加载失败（HTTP ${res.status}）`);
+  if (!res.ok || !res.body) throw new Error(L(`地图数据加载失败（HTTP ${res.status}）`, `Couldn't load the map data (HTTP ${res.status})`));
   const total = Number(res.headers.get('content-length')) || 0;
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -13,7 +14,7 @@ export async function loadWorld(region: string, onProgress: (text: string, fract
     if (done) break;
     chunks.push(value);
     received += value.length;
-    onProgress(total ? `正在加载地图… ${Math.round((received / total) * 100)}%` : `正在加载地图… ${(received / 1048576).toFixed(1)} MB`, total ? received / total : undefined);
+    onProgress(`${L('正在加载地图…', 'Loading the map…')} ${total ? `${Math.round((received / total) * 100)}%` : `${(received / 1048576).toFixed(1)} MB`}`, total ? received / total : undefined);
   }
   const bytes = new Uint8Array(received);
   let offset = 0;

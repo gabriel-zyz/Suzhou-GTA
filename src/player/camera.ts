@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WallCollider } from '../world/collision';
+import { L } from '../lang';
 
 const MIN_PITCH = -0.3;
 const MAX_PITCH = 1.35;
@@ -21,8 +22,10 @@ const SHOULDER = 0.25;
 /** A change of velocity this big in one frame (m/s) is a crash, not braking: it shakes the camera. */
 const JOLT = 2;
 /** The views V steps through: how far out, as a share of the base distance (on foot, and in or on a vehicle; the last there is the bonnet). */
-const FOOT_VIEWS = [{ name: '近', scale: 0.62 }, { name: '中', scale: 1 }, { name: '远', scale: 1.55 }];
-const DRIVE_VIEWS = [{ name: '近', scale: 0.72 }, { name: '中', scale: 1 }, { name: '远', scale: 1.45 }, { name: '车头', scale: 1 }];
+const FOOT_VIEWS = [{ name: ['近', 'Near'], scale: 0.62 }, { name: ['中', 'Mid'], scale: 1 }, { name: ['远', 'Far'], scale: 1.55 }];
+const DRIVE_VIEWS = [{ name: ['近', 'Near'], scale: 0.72 }, { name: ['中', 'Mid'], scale: 1 }, { name: ['远', 'Far'], scale: 1.45 }, { name: ['车头', 'Bonnet'], scale: 1 }];
+/** A view's name in the chosen language (lang.ts). */
+const viewName = (v: { name: string[] }) => L(v.name[0], v.name[1]);
 const HOOD = 3;
 /** Keep the camera this far (m) from a wall or a ceiling it is pulled in by, and never nearer the pivot than MIN_DISTANCE. */
 const WALL_GAP = 0.4;
@@ -183,7 +186,7 @@ export class ThirdPersonCamera {
       this.driveView = (this.driveView + 1) % n;
     } else this.footView = (this.footView + 1) % FOOT_VIEWS.length;
     this.save();
-    return driving ? DRIVE_VIEWS[this.driveView].name : FOOT_VIEWS[this.footView].name;
+    return viewName(driving ? DRIVE_VIEWS[this.driveView] : FOOT_VIEWS[this.footView]);
   }
 
   /** Steps the mouse sensitivity up or down ([ and ]); returns it as a percentage. */
@@ -196,7 +199,7 @@ export class ThirdPersonCamera {
 
   /** The views to choose from on foot and driving (the pause menu's settings), and which is chosen. */
   get views(): { foot: string[]; drive: string[]; footView: number; driveView: number } {
-    return { foot: FOOT_VIEWS.map((v) => v.name), drive: DRIVE_VIEWS.map((v) => v.name), footView: this.footView, driveView: this.driveView };
+    return { foot: FOOT_VIEWS.map(viewName), drive: DRIVE_VIEWS.map(viewName), footView: this.footView, driveView: this.driveView };
   }
 
   /** The pause menu's settings (ISSUES P48): sensitivity as a percentage, up and down the other way round, the views; kept on this machine. */

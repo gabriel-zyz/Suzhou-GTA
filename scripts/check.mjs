@@ -317,7 +317,7 @@ if (!only || only.some((id) => pageIds.includes(id))) {
 
     // The phone notice: a phone gets told up front, with a button to load anyway.
     if (!only || only.includes('phone-notice')) {
-      const phone = await openPage(`${base}`, true);
+      const phone = await openPage(`${base}?lang=zh`, true);
       let text = '';
       for (let i = 0; i < 60 && !text.includes('暂不支持手机'); i++) { await sleep(500); text = (await phone.evaluate('document.body?.innerText ?? ""')) ?? ''; }
       const button = await phone.evaluate('[...document.querySelectorAll("button")].some((b) => b.innerText.includes("仍然尝试载入"))');

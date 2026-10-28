@@ -1,3 +1,5 @@
+import { L } from './lang';
+
 // The picture settings (ROADMAP phase 8 ②, ISSUES F15): three tiers after Taipei Rush's (low, middle,
 // high: drawing pixels, shadows, antialiasing, how far the town is drawn, how many vehicles and people,
 // texture size) and a 30-frames power saver, kept in this browser. Middle is the game as it was tuned
@@ -35,6 +37,9 @@ export const TIERS: Record<Tier, TierSettings> = {
 };
 
 export const TIER_ORDER: Tier[] = ['low', 'mid', 'high'];
+
+/** A tier's name in the chosen language (lang.ts). */
+export const tierLabel = (t: Tier): string => L(TIERS[t].label, { low: 'Low', mid: 'Medium', high: 'High' }[t]);
 
 const STORE = 'suzhou-gta-quality';
 const NAMES: Record<string, Tier> = { 低: 'low', low: 'low', 中: 'mid', mid: 'mid', 高: 'high', high: 'high' };

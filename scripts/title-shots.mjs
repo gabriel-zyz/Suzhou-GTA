@@ -4,6 +4,7 @@
 //
 //   node scripts/title-shots.mjs  ->  data/cache/shots/title/*.jpg
 //     SIZE (env): default 1280x720 (390x844 for a phone's width).
+//     QUERY (env): added to the page's address, e.g. ?lang=en (shots go in a folder of that name).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,8 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const OUT = join(ROOT, 'data/cache/shots/title');
+const QUERY = process.env.QUERY ?? '';
+const OUT = join(ROOT, 'data/cache/shots/title', QUERY.replace(/[^a-z0-9=]+/gi, '_').replace(/^_|_$/g, ''));
 mkdirSync(OUT, { recursive: true });
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const [W, H] = (process.env.SIZE ?? '1280x720').split('x').map(Number);
@@ -72,7 +74,7 @@ try {
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   // (No ?force: that skips the title.)
-  await send('Page.navigate', { url: base });
+  await send('Page.navigate', { url: base + QUERY });
   for (let i = 0; i < 240 && !(await evaluate("document.getElementById('loader')?.classList.contains('ready')").catch(() => false)); i++) await sleep(500);
   // The shots: over the roofs (0–13 s), after a car (13–23 s), down 观前街 (23–34 s).
   let at = 0;

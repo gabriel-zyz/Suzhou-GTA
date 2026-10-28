@@ -31,6 +31,13 @@ body {
   src: url('/fonts/title.woff2') format('woff2');
 }
 
+/* Anton (SIL OFL 1.1), cut down to the English title's letters (public/fonts/title-en.LICENSE.txt, ISSUES P53). */
+@font-face {
+  font-family: 'Title EN';
+  font-display: block;
+  src: url('/fonts/title-en.woff2') format('woff2');
+}
+
 /* The 苏E plate, as the cars carry it (vehicles/plates.ts): blue, a white rule inside the edge, two screws. */
 .plate {
   position: relative;
@@ -143,6 +150,38 @@ body {
   font-size: 0.82em;
   transform: rotate(-4deg) translateY(0.04em);
 }
+/* English (lang.ts): a GUSU plate, then RAMPAGE in tall condensed capitals, leaning forward like 地上, with a gold underscore. */
+html[lang='en'] .logo-zh,
+html:not([lang='en']) .logo-en {
+  display: none;
+}
+.logo-en {
+  gap: 0.16em;
+  font-family: 'Title EN', 'Arial Narrow', Impact, sans-serif;
+  font-weight: 400;
+  font-size: clamp(54px, 8vw, 104px);
+}
+.logo-en .plate {
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 0.5em;
+  padding: 0.16em 0.4em 0.1em;
+  letter-spacing: 0.08em;
+  transform: rotate(-4deg) translateY(-0.02em);
+}
+.logo-word {
+  display: inline-block;
+  color: #f3efe6;
+  letter-spacing: 0.02em;
+  transform: skewX(-10deg);
+  background: linear-gradient(#e8b64c, #e8b64c) 0.06em 100% / calc(100% - 0.06em) 0.07em no-repeat;
+  padding-bottom: 0.06em;
+  text-shadow:
+    0.035em 0.035em 0 #0c0f12,
+    -0.02em 0.02em 0 #0c0f12,
+    0.02em -0.02em 0 #0c0f12,
+    0.06em 0.07em 0 rgba(0, 0, 0, 0.35);
+}
 .tagline {
   display: flex;
   align-items: center;
@@ -166,6 +205,38 @@ body {
   font-size: 13px;
   letter-spacing: 0.3em;
   opacity: 0.7;
+}
+/* English: Latin letters don't want the Chinese spacing. */
+html[lang='en'] .tagline {
+  letter-spacing: 0.04em;
+}
+html[lang='en'] .title-sub {
+  letter-spacing: 0.12em;
+}
+/* 中文 | English (lang.ts, ISSUES P52). */
+#title-lang {
+  display: flex;
+  gap: 0;
+  margin-top: 14px;
+  align-self: flex-start;
+  border: 1px solid rgba(243, 239, 230, 0.35);
+  border-radius: 4px;
+  overflow: hidden;
+}
+#title-lang button {
+  padding: 3px 12px;
+  border: 0;
+  background: transparent;
+  color: rgba(243, 239, 230, 0.7);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+#title-lang button.on {
+  background: #e8b64c;
+  color: #101418;
+  font-weight: 700;
 }
 
 #title-menu {
@@ -696,6 +767,11 @@ kbd {
 }
 .pause-brand .plate {
   font-size: 22px;
+}
+html[lang='en'] .pause-brand .plate {
+  font-family: 'Title EN', 'Arial Narrow', Impact, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0.08em;
 }
 .pause-title {
   font-size: 38px;

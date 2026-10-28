@@ -6,6 +6,7 @@
     <title>地上苏E · 苏州古城开放世界</title>
     <meta name="description" content="天上飞机，地上苏E。在浏览器里开着车、骑着电动车横穿苏州古城：观前街、平江路、拙政园、北寺塔。" />
     <link rel="preload" href="/fonts/title.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/title-en.woff2" as="font" type="font/woff2" crossorigin />
     <meta name="theme-color" content="#101418" />
   </head>
   <body>
@@ -14,21 +15,26 @@
     <div id="loader">
       <div id="title-dim"></div>
       <div class="title-side">
-        <h1 class="logo" aria-label="地上苏E">
+        <h1 class="logo logo-zh" aria-label="地上苏E">
           <span class="logo-ground">地上</span>
           <span class="plate">苏E</span>
         </h1>
-        <div class="tagline">天上飞机，地上苏E</div>
-        <div class="title-sub">苏州古城 · 开放世界 · 试玩版</div>
+        <h1 class="logo logo-en" aria-label="Gusu Rampage">
+          <span class="plate">GUSU</span>
+          <span class="logo-word">RAMPAGE</span>
+        </h1>
+        <div class="tagline" data-zh="天上飞机，地上苏E" data-en="2,500 years of history. No speed limit.">天上飞机，地上苏E</div>
+        <div class="title-sub" data-zh="苏州古城 · 开放世界 · 试玩版" data-en="Suzhou Old Town · Open World · Demo">苏州古城 · 开放世界 · 试玩版</div>
+        <div id="title-lang" role="group" aria-label="语言 / Language"><button data-lang="zh">中文</button><button data-lang="en">English</button></div>
         <nav id="title-menu" hidden></nav>
         <div id="loader-status">
           <div id="loader-bar"><i></i></div>
-          <div id="loader-text">正在加载地图…</div>
+          <div id="loader-text"></div>
         </div>
         <div id="loader-tip"></div>
         <div class="title-foot">
-          <span class="title-keys"><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</span>
-          <span>键盘和鼠标操作 · 请用电脑上的浏览器</span>
+          <span class="title-keys" data-zh="&lt;kbd&gt;↑&lt;/kbd&gt;&lt;kbd&gt;↓&lt;/kbd&gt; 选　&lt;kbd&gt;Enter&lt;/kbd&gt; 确定" data-en="&lt;kbd&gt;↑&lt;/kbd&gt;&lt;kbd&gt;↓&lt;/kbd&gt; Select　&lt;kbd&gt;Enter&lt;/kbd&gt; OK"><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</span>
+          <span data-zh="键盘和鼠标操作 · 请用电脑上的浏览器" data-en="Keyboard and mouse · Please play in a desktop browser">键盘和鼠标操作 · 请用电脑上的浏览器</span>
         </div>
       </div>
       <div id="title-pane" hidden></div>
@@ -40,7 +46,7 @@
         <div id="clock"></div>
         <div id="landmark" hidden></div>
         <div id="street"></div>
-        <div id="area">苏州古城 · SUZHOU OLD TOWN</div>
+        <div id="area"></div>
       </div>
       <div id="help" hidden></div>
       <div id="keyhint" hidden></div>
@@ -52,9 +58,9 @@
       <div id="fps" hidden></div>
       <div id="attribution">
         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
-        · <a href="https://doi.org/10.6084/m9.figshare.27992417" target="_blank" rel="noopener">建筑：CMAB (Zhang et al. 2025), CC BY 4.0</a>
-        · <a href="https://github.com/microsoft/Microsoft-Rocketbox" target="_blank" rel="noopener">人物：Microsoft Rocketbox</a>
-        · <a href="http://mocap.cs.cmu.edu" target="_blank" rel="noopener">动作：CMU mocap</a>
+        · <a href="https://doi.org/10.6084/m9.figshare.27992417" target="_blank" rel="noopener" data-zh="建筑：CMAB (Zhang et al. 2025), CC BY 4.0" data-en="Buildings: CMAB (Zhang et al. 2025), CC BY 4.0">建筑：CMAB (Zhang et al. 2025), CC BY 4.0</a>
+        · <a href="https://github.com/microsoft/Microsoft-Rocketbox" target="_blank" rel="noopener" data-zh="人物：Microsoft Rocketbox" data-en="People: Microsoft Rocketbox">人物：Microsoft Rocketbox</a>
+        · <a href="http://mocap.cs.cmu.edu" target="_blank" rel="noopener" data-zh="动作：CMU mocap" data-en="Motion: CMU mocap">动作：CMU mocap</a>
       </div>
     </div>
 

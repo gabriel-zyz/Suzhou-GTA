@@ -1,4 +1,5 @@
-import { ICON_NAMES, drawArrow, drawIcon, drawPin, strokeRoute, type IconKind, type MapIcon, type Minimap } from './minimap';
+import { ICON_NAMES, iconName, drawArrow, drawIcon, drawPin, strokeRoute, type IconKind, type MapIcon, type Minimap } from './minimap';
+import { L } from './lang';
 
 /** Zoom limits (screen px per metre) and the zoom it opens at. */
 const MIN_PPM = 0.25;
@@ -26,6 +27,9 @@ export class BigMap {
   private ppm = OPEN_PPM;
   private player = { x: 0, y: 0, heading: 0 };
   private targetName = '';
+  /** The key's words and the hint, put in the chosen language each time it opens (lang.ts). */
+  private readonly labels: [HTMLElement, IconKind][] = [];
+  private readonly hint = document.createElement('div');
 
   /** `pick`: a waypoint was set (with the place's name, or '') or taken off (null). */
   constructor(private readonly minimap: Minimap, private readonly pick: (at: { x: number; y: number } | null, name: string) => void) {
@@ -42,13 +46,13 @@ export class BigMap {
       const g = c.getContext('2d')!;
       g.scale(dpr, dpr);
       drawIcon(g, k, 11, 11, 7);
-      row.append(c, ICON_NAMES[k]);
+      const label = document.createElement('span');
+      this.labels.push([label, k]);
+      row.append(c, label);
       key.append(row);
     }
-    const hint = document.createElement('div');
-    hint.className = 'bigmap-hint';
-    hint.innerHTML = '拖动平移 · 滚轮缩放 · 点一下标目的地 · 右键或再点目的地取消 · <kbd>M</kbd> 关闭';
-    this.root.append(this.canvas, this.title, key, hint);
+    this.hint.className = 'bigmap-hint';
+    this.root.append(this.canvas, this.title, key, this.hint);
     document.body.append(this.root);
 
     let down: { x: number; y: number; cx: number; cy: number } | null = null, moved = false;
@@ -95,6 +99,8 @@ export class BigMap {
     this.ppm = OPEN_PPM;
     this.isOpen = true;
     this.root.hidden = false;
+    for (const [label, k] of this.labels) label.textContent = L(...ICON_NAMES[k]);
+    this.hint.innerHTML = L('拖动平移 · 滚轮缩放 · 点一下标目的地 · 右键或再点目的地取消 · <kbd>M</kbd> 关闭', 'Drag to pan · wheel to zoom · click to set a waypoint · right-click or click it again to clear · <kbd>M</kbd> to close');
     document.exitPointerLock?.();
     this.draw();
   }
@@ -132,7 +138,7 @@ export class BigMap {
       if (d < bestD) { bestD = d; best = ic; }
     }
     const [mx, my] = best ? [best.x, best.y] : this.toMap(sx, sy);
-    this.targetName = best?.name ?? '';
+    this.targetName = best ? iconName(best) : '';
     this.pick({ x: mx, y: my }, this.targetName);
   }
 
@@ -175,12 +181,13 @@ export class BigMap {
       if (sx < -20 || sy < -20 || sx > W + 20 || sy > H + 20) continue;
       drawIcon(ctx, ic.kind, sx, sy, ic.kind === 'bus' ? 6 : ic.kind === 'sight' ? 6 : 8);
       const named = ic.kind === 'sight' ? this.ppm > 1.4 : ic.kind !== 'bus' || this.ppm > 2.2;
-      if (named && ic.name) {
+      const name = named ? iconName(ic) : '';
+      if (name) {
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(10, 12, 14, 0.85)';
-        ctx.strokeText(ic.name, sx + 11, sy);
+        ctx.strokeText(name, sx + 11, sy);
         ctx.fillStyle = '#f3efe6';
-        ctx.fillText(ic.name, sx + 11, sy);
+        ctx.fillText(name, sx + 11, sy);
       }
     }
     // The player, and the waypoint.
@@ -194,6 +201,6 @@ export class BigMap {
       const [tx, ty] = this.toScreen(m.target.x, m.target.y);
       drawPin(ctx, tx, ty, 7);
     }
-    this.title.textContent = m.target ? `目的地：${this.targetName || '地图上标的点'}${m.route.length ? '' : '（找不到路）'}` : '苏州古城';
+    this.title.textContent = m.target ? L(`目的地：${this.targetName || '地图上标的点'}${m.route.length ? '' : '（找不到路）'}`, `Waypoint: ${this.targetName || 'marked on the map'}${m.route.length ? '' : ' (no route)'}`) : L('苏州古城', 'Suzhou Old Town');
   }
 }

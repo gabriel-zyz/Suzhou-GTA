@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { L } from '../lang';
 
 // The weather (art-style「昼夜、天气、季节」, ROADMAP phase 8, ISSUES B81): clear, overcast, rain and the
 // winter mornings' thick fog, changing every few game hours, from one to the next gradually. The plum
@@ -17,6 +18,8 @@ export const WET = { value: 0 };
 
 export type WeatherKind = 'clear' | 'cloudy' | 'rain' | 'fog';
 export const WEATHER_NAMES: Record<WeatherKind, string> = { clear: '晴', cloudy: '阴', rain: '雨', fog: '雾' };
+/** The weather's name on the HUD, in the chosen language (lang.ts). */
+export const weatherName = (k: WeatherKind): string => L(WEATHER_NAMES[k], { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', fog: 'Fog' }[k]);
 /** What each kind of weather comes to, once it has set in. */
 const LEVELS: Record<WeatherKind, { cloud: number; rain: number; fog: number }> = {
   clear: { cloud: 0, rain: 0, fog: 0 },

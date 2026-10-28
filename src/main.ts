@@ -62,7 +62,8 @@ import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
 import { HEADLAMPS, LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
-import { CLOUD, FOG, PUDDLE, RAIN, Weather, WEATHER_NAMES, parseWeather } from './world/weather';
+import { CLOUD, FOG, PUDDLE, RAIN, Weather, parseWeather, weatherName } from './world/weather';
+import { L, place as placeName, route as routeName } from './lang';
 import { RainStreaks } from './world/rain';
 import { RainCover } from './world/rainCover';
 import { Clock, Daylight, dayOfYear, parseTime } from './world/clock';
@@ -141,7 +142,7 @@ const BUS_STALL_NEAR = 1.2;
 /** A car door with less room to open than this (rad: a wall, a car alongside) can't be got in or out of. */
 const DOOR_ROOM = 0.75;
 /** What the fare box says as you get on. */
-const FARES = ['嘀——苏州市民卡', '投币2元，不设找零', '嘀——学生卡', '嘀——老年卡？您看着不像啊', '扫码乘车，嘀'];
+const FARES: [string, string][] = [['嘀——苏州市民卡', 'Beep — Suzhou citizen card'], ['投币2元，不设找零', '¥2 in the box, no change given'], ['嘀——学生卡', 'Beep — student card'], ['嘀——老年卡？您看着不像啊', 'Beep — senior card? You don’t look it'], ['扫码乘车，嘀', 'Scan the QR code… beep']];
 const WALK_CAMERA_HEIGHT = 1.6;
 /**
  * Where the bonnet view sits (V, ISSUES P46): over a car's bonnet just ahead of the windscreen; ahead of a
@@ -220,7 +221,7 @@ async function main(): Promise<void> {
   // There are no keys to play with on a phone, and the whole town takes more memory than a phone's
   // browser allows (Safari reloads the page): say so up front, and load only if asked to (or ?force).
   if (isHandheld() && !params.has('force')) {
-    await hud.ask('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', '仍然尝试载入');
+    await hud.ask(L('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', 'Phones and tablets aren’t supported: the game needs a keyboard and mouse, and the whole old town is more than a phone browser’s memory can hold, so the page would be closed. Please open it in a desktop browser.'), L('仍然尝试载入', 'Try loading anyway'));
   }
 
   // The motion-captured clips (people/mocap.ts) load alongside the town and are in before anyone
@@ -239,7 +240,7 @@ async function main(): Promise<void> {
   await clips;
   await shapes;
   await dressed;
-  hud.setLoading('正在生成街区…');
+  hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();
 
@@ -805,7 +806,7 @@ async function main(): Promise<void> {
     minimap.target = at;
     routeTimer = 0;
     planRoute(player.position.x, -player.position.z);
-    if (at) hud.flash(name ? `目的地：${name}` : '标好目的地了');
+    if (at) hud.flash(name ? L(`目的地：${name}`, `Waypoint: ${name}`) : L('标好目的地了', 'Waypoint set'));
   });
   const openMap = () => bigMap.open(player.position.x, -player.position.z, driver ? driver.vehicle.heading : player.heading);
 
@@ -863,7 +864,7 @@ async function main(): Promise<void> {
     player.teleport(spot.x, spot.y, player.heading, spot.z);
     rescue.reset();
     view.cut();
-    hud.flash(trouble === 'trapped' ? '卡住了，送回人行道' : '掉出地图了，送回人行道');
+    hud.flash(trouble === 'trapped' ? L('卡住了，送回人行道', 'Stuck: back to the pavement') : L('掉出地图了，送回人行道', 'Fell off the map: back to the pavement'));
   };
   let walkDistance = view.distance;
 
@@ -986,7 +987,7 @@ async function main(): Promise<void> {
       const dive = thrown ? { x: (vx / (sp || 1)) * 1.2, y: (vy / (sp || 1)) * 1.2 } : { x: lx * spot.s * 0.9, y: ly * spot.s * 0.9 };
       player.knockDown(ragdolls, vx * (thrown ? 0.9 : 0.85) + lx * spot.s * out, vy * (thrown ? 0.9 : 0.85) + ly * spot.s * out, thrown ? 1.5 + sp * 0.08 : 0.8, 0, 2,
         { x: thrown ? v.x : spot.x, y: thrown ? v.y : spot.y, z: v.z + (thrown ? 0.6 : 0.3), heading: v.heading }, dive);
-      hud.flash(thrown ? '摔出去了！' : '跳车！');
+      hud.flash(thrown ? L('摔出去了！', 'Thrown off!') : L('跳车！', 'Bailed out!'));
     }
   };
 
@@ -1019,10 +1020,10 @@ async function main(): Promise<void> {
     fleet.topple(v, d.vx, d.vy);
     if (sp <= RUN_OFF) {
       player.runOff(vx, vy, h, seated);
-      hud.flash('跳下车！');
+      hud.flash(L('跳下车！', 'Jumped off!'));
     } else {
       player.stumble(ragdolls, vx, vy, { x: spot.x, y: spot.y, z: v.z, heading: h });
-      hud.flash('跳车！');
+      hud.flash(L('跳车！', 'Bailed out!'));
     }
   };
 
@@ -1250,7 +1251,7 @@ async function main(): Promise<void> {
       // Held up on the way (a post, a wall, someone's bike): no getting in from here.
       if (b.walk >= b.limit && b.path.length && Math.hypot(b.path[b.path.length - 1].x - px, b.path[b.path.length - 1].y - py) > 0.6) {
         abortBoarding();
-        hud.flash('过不去');
+        hud.flash(L('过不去', 'Can’t get through'));
         return;
       }
       if (b.path.length && b.walk < b.limit) {
@@ -1380,7 +1381,7 @@ async function main(): Promise<void> {
     }
     // In: at the wheel, sat as the move left them (a bike's rider with a foot down, the pedals set).
     enter(v);
-    if (b.victim) hud.flash(b.kind === 'car' ? '抢到一辆车！' : b.kind === 'bike' ? '抢到一辆单车！' : b.kind === 'ebike' ? '抢到一辆电动车！' : '抢到一辆三轮车！');
+    if (b.victim) hud.flash(b.kind === 'car' ? L('抢到一辆车！', 'Car jacked!') : b.kind === 'bike' ? L('抢到一辆单车！', 'Bike nicked!') : b.kind === 'ebike' ? L('抢到一辆电动车！', 'E-bike nicked!') : L('抢到一辆三轮车！', 'Tricycle nicked!'));
     if (driver && isCycle(v.type)) {
       Object.assign(driver.footing, stoppedFooting());
       driver.crank = BIKE.ready;
@@ -1421,7 +1422,7 @@ async function main(): Promise<void> {
     // It was being ridden: the kickstand up.
     if (isCycle(f.type)) { v.stand = 1; v.roll = 0; }
     fleet.lay(v, f.side);
-    if (!getIn(v)) hud.flash('过不去');
+    if (!getIn(v)) hud.flash(L('过不去', 'Can’t get through'));
   };
 
   /** Lets go of a vehicle nobody drives any more (rolled to a stop): parked where it is. */
@@ -1445,7 +1446,7 @@ async function main(): Promise<void> {
     if (!near) return false;
     const limit = isCycle('type' in near ? near.type : VehicleType.Bus) ? JACK_RIDER_SPEED : JACK_SPEED;
     if (Math.abs(near.speed) > limit) {
-      hud.flash('车开得太快，抢不上');
+      hud.flash(L('车开得太快，抢不上', 'Too fast to hijack'));
       return false;
     }
     const taken = traffic.hijack(px, py, only ? 1e9 : ENTER_REACH, player.position.y, only);
@@ -1500,7 +1501,7 @@ async function main(): Promise<void> {
       const fx = Math.sin(taken.heading), fy = -Math.cos(taken.heading);
       driver.speed = taken.vx * fx + taken.vy * fy;
     }
-    hud.flash(taken.type === VehicleType.Car ? '抢到一辆车！' : taken.type === VehicleType.Bus ? '抢到一辆公交车！乘客们在尖叫' : '抢到一辆电动车！');
+    hud.flash(taken.type === VehicleType.Car ? L('抢到一辆车！', 'Car jacked!') : taken.type === VehicleType.Bus ? L('抢到一辆公交车！乘客们在尖叫', 'Bus jacked! The passengers are screaming') : L('抢到一辆电动车！', 'E-bike nicked!'));
     return true;
   };
 
@@ -1511,7 +1512,7 @@ async function main(): Promise<void> {
     walkDistance = view.distance;
     view.distance = BUS_RIDE_CAMERA[0];
     view.targetHeight = BUS_RIDE_CAMERA[1];
-    hud.flash(FARES[Math.floor(Math.random() * FARES.length)]);
+    hud.flash(L(...FARES[Math.floor(Math.random() * FARES.length)]));
   };
   /** Steps off the bus by its front door (or wherever it was, if it has gone). */
   const alight = (at?: { x: number; y: number; z: number }) => {
@@ -1548,7 +1549,7 @@ async function main(): Promise<void> {
     const v = busStandIn(id);
     if (!v) return false;
     const place = jack ? -1 : traffic.placeFor(id);
-    if (place === null) { hud.flash('车上挤满了，等下一班'); return false; }
+    if (place === null) { hud.flash(L('车上挤满了，等下一班', 'The bus is full: wait for the next one')); return false; }
     traffic.holdBus(id, 6);
     const px = player.position.x, py = -player.position.z, here = toLocal(v, px, py);
     const path: { x: number; y: number }[] = [];
@@ -1588,13 +1589,13 @@ async function main(): Promise<void> {
    */
   const hailTaxi = (id: number) => {
     const t = minimap.target, px = player.position.x, py = -player.position.z;
-    if (!t) { hud.flash('先按 M 在地图上标好目的地，再打车'); return; }
-    if (atStation(t.x, t.y) || atStation(px, py)) { hud.flash('出租车去不了南广场，坐摆渡船'); return; }
+    if (!t) { hud.flash(L('先按 M 在地图上标好目的地，再打车', 'Set a waypoint on the map (M) first, then hail a taxi')); return; }
+    if (atStation(t.x, t.y) || atStation(px, py)) { hud.flash(L('出租车去不了南广场，坐摆渡船', 'Taxis can’t get to South Square: take the ferry')); return; }
     const route = router.route(px, py, t.x, t.y, (e: GraphEdge) => traffic.canDrive(VehicleType.Car, e));
-    if (!route || route.length < 4) { hud.flash('师傅说那儿开不进去'); return; }
+    if (!route || route.length < 4) { hud.flash(L('师傅说那儿开不进去', 'The driver says he can’t get in there')); return; }
     let length = 0;
     for (let i = 2; i < route.length; i += 2) length += Math.hypot(route[i] - route[i - 2], route[i + 1] - route[i - 1]);
-    if (length < 300) { hud.flash('这么近，走过去吧'); return; }
+    if (length < 300) { hud.flash(L('这么近，走过去吧', 'It’s that close? Walk')); return; }
     const km = length / 1000, fare = taxiFare(km);
     hud.fade(() => {
       traffic.remove(id);
@@ -1604,7 +1605,7 @@ async function main(): Promise<void> {
       player.teleport(spot.x, spot.y, player.heading, spot.z);
       rescue.reset();
       view.cut();
-      hud.flash(`到了，${km.toFixed(1)} 公里，车费 ${fare} 元`);
+      hud.flash(L(`到了，${km.toFixed(1)} 公里，车费 ${fare} 元`, `Here you are: ${km.toFixed(1)} km, fare ¥${fare}`));
     });
   };
 
@@ -1626,7 +1627,7 @@ async function main(): Promise<void> {
     walkDistance = view.distance;
     view.distance = 17;
     view.targetHeight = 3.2;
-    hud.flash(`上船了，开往${Ferry.to(ferry.boats[i].route)}（免费）`);
+    hud.flash(L(`上船了，开往${Ferry.to(ferry.boats[i].route)}（免费）`, `On board for ${placeName(Ferry.to(ferry.boats[i].route))} (free)`));
   };
   /** Off the ferry by its gate, onto the landing. */
   const alightFerry = () => {
@@ -1680,7 +1681,7 @@ async function main(): Promise<void> {
     animals.reset();
     boats.reset();
     view.cut();
-    hud.flash(`传送到 ${name}`);
+    hud.flash(L(`传送到 ${name}`, `Teleported to ${placeName(name)}`));
     return true;
   };
 
@@ -1851,7 +1852,7 @@ async function main(): Promise<void> {
     const r = () => Math.random() - 0.5;
     d.blast(d.vx + r() * 2, d.vy + r() * 2, 5.5 + Math.random() * 2, new THREE.Vector3(r() * 4, r() * 1.5, r() * 4));
     blast(x, y, z, v);
-    if (Math.hypot(x - player.position.x, y + player.position.z) < 80) hud.flash('轰！');
+    if (Math.hypot(x - player.position.x, y + player.position.z) < 80) hud.flash(L('轰！', 'BOOM!'));
   };
   // Fires spread (ISSUES V36): into what's parked beside them, onto the people near them. The player's
   // clothes catch as anyone's do (they burn a few seconds; no health to lose, but the warning).
@@ -1871,7 +1872,7 @@ async function main(): Promise<void> {
       playerScorch += dt * power * 2.5;
       if (playerScorch > 1 && playerBurn <= 0) {
         playerBurn = 4;
-        hud.flash('身上着火了！');
+        hud.flash(L('身上着火了！', 'You’re on fire!'));
       }
     },
   };
@@ -1895,9 +1896,9 @@ async function main(): Promise<void> {
     let ladder = Infinity, steps = Infinity;
     for (const l of ladders) ladder = Math.min(ladder, Math.hypot(l.x - x, l.y - y));
     for (const p of riverSteps) steps = Math.min(steps, Math.hypot(p.x - x, p.y - y) - p.r);
-    if (steps < SHORE_HINT && steps <= ladder) return '前面是河埠头：游到台阶上就上岸';
-    if (ladder < SHORE_HINT) return '前面有爬梯：游过去就爬上岸';
-    return swimTime < 6 ? '在水里：游到河埠头或岸边的爬梯，就能上岸' : '';
+    if (steps < SHORE_HINT && steps <= ladder) return L('前面是河埠头：游到台阶上就上岸', 'Waterside steps ahead: swim onto them to climb out');
+    if (ladder < SHORE_HINT) return L('前面有爬梯：游过去就爬上岸', 'Ladder ahead: swim to it to climb out');
+    return swimTime < 6 ? L('在水里：游到河埠头或岸边的爬梯，就能上岸', 'In the water: swim to waterside steps or a ladder to climb out') : '';
   };
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
@@ -2014,13 +2015,13 @@ async function main(): Promise<void> {
     if (!fixedDay) lightByClock();
     // Overcast, the colours a little less saturated.
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);
-    hud.setClock(`${clock.text}　${WEATHER_NAMES[weather.kind]}`);
+    hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
     let sailing = ferry && ferry.riding >= 0 ? ferry.ride() : null;
     if (input.consume('KeyT') && tour.length) {
       // From the station's square the ferry is the only way back (ISSUES B74).
-      if (sailing || atStation(player.position.x, -player.position.z)) hud.flash('南广场只能坐摆渡船回古城');
+      if (sailing || atStation(player.position.x, -player.position.z)) hud.flash(L('南广场只能坐摆渡船回古城', 'From South Square the only way back is the ferry'));
       else {
         if (riding) alight();
         const stop = tour[tourIndex++ % tour.length];
@@ -2030,14 +2031,14 @@ async function main(): Promise<void> {
     if (input.consume('KeyH')) hud.toggleHelp(controlMode());
     else if (hud.helpShown) hud.setHelpMode(controlMode());
     // The camera (ISSUES P46): V steps through the views, C held looks back, [ and ] the mouse's sensitivity.
-    if (input.consume('KeyV')) hud.flash(`视角：${view.cycleView()}`);
+    if (input.consume('KeyV')) hud.flash(`${L('视角：', 'View: ')}${view.cycleView()}`);
     view.lookBack = input.isDown('KeyC');
-    if (input.consume('BracketLeft')) hud.flash(`镜头灵敏度 ${view.nudgeSensitivity(false)}%`);
-    if (input.consume('BracketRight')) hud.flash(`镜头灵敏度 ${view.nudgeSensitivity(true)}%`);
+    if (input.consume('BracketLeft')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(false)}%`);
+    if (input.consume('BracketRight')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(true)}%`);
     // E: a duty vehicle's beacons and sirens on or off (ISSUES V21).
     if (input.consume('KeyE') && driver && driver.vehicle.type === VehicleType.Car && CARS[driver.vehicle.model]?.beacons) {
       driver.sirens = !driver.sirens;
-      hud.flash(driver.sirens ? '警灯开了' : '警灯关了');
+      hud.flash(driver.sirens ? L('警灯开了', 'Sirens on') : L('警灯关了', 'Sirens off'));
     }
 
     const ridden = riding ? traffic.bus(riding) : null;
@@ -2048,17 +2049,17 @@ async function main(): Promise<void> {
     if (sailing) {
       if (fPressed) {
         if (sailing.docked) { alightFerry(); sailing = null; }
-        else hud.flash('船还在开，坐稳了');
+        else hud.flash(L('船还在开，坐稳了', 'Still sailing: sit tight'));
       } else if (skip && sailing.docked && sailing.wait > 20) {
         // Waiting out the night aboard (the boats run 9:00-17:30): on to the morning's first crossing.
         hud.fade(() => {
           const skipped = ferry!.hurry();
-          if (skipped > 0) { clock.advance(skipped); hud.flash(`${clock.text}，开船了`); }
+          if (skipped > 0) { clock.advance(skipped); hud.flash(L(`${clock.text}，开船了`, `${clock.text}: casting off`)); }
         });
       } else if (skip && !sailing.docked) {
-        if (!ferry!.canSkip()) hud.flash('对岸码头还靠着一条船，等它开了');
+        if (!ferry!.canSkip()) hud.flash(L('对岸码头还靠着一条船，等它开了', 'A boat is still moored at the far pier: wait for it to leave'));
         else hud.fade(() => {
-          if (ferry!.skip()) { view.cut(); hud.flash(`到${ferry!.ride()?.at || '对岸'}了`); }
+          if (ferry!.skip()) { view.cut(); hud.flash(L(`到${ferry!.ride()?.at || '对岸'}了`, `Arrived at ${placeName(ferry!.ride()?.at || '') || 'the far pier'}`)); }
         });
       }
     } else if (ridden) {
@@ -2067,13 +2068,13 @@ async function main(): Promise<void> {
         // The driver's asked to stop; off once it has, the door open.
         wantOff = true;
         traffic.holdBus(ridden.id, 12);
-        if (Math.abs(ridden.speed) > 0.6) hud.flash('师傅，下车！');
+        if (Math.abs(ridden.speed) > 0.6) hud.flash(L('师傅，下车！', 'Driver, let me off!'));
       } else if (skip && !wantOff) {
         const id = ridden.id;
         hud.fade(() => {
           const got = traffic.skipToStop(id);
-          if (got) { view.cut(); hud.flash(`${got.stop}站到了`); }
-          else hud.flash('前面一时没有站');
+          if (got) { view.cut(); hud.flash(L(`${got.stop}站到了`, `${placeName(got.stop)}: your stop`)); }
+          else hud.flash(L('前面一时没有站', 'No stop ahead for a while'));
         });
       }
       if (wantOff && Math.abs(ridden.speed) < 0.15 && traffic.busDoors(ridden.id) >= 0.8) leaveBus();
@@ -2090,11 +2091,11 @@ async function main(): Promise<void> {
         const taxi = !bus && gPressed ? traffic.taxiNear(px, py, TAXI_REACH, pz) : 0;
         // A bus: up its front door to a seat, or to pull the driver out (ISSUES P49).
         if (bus && gPressed) {
-          if (Math.abs(bus.speed) > JACK_SPEED) hud.flash('车开得太快，抢不上');
+          if (Math.abs(bus.speed) > JACK_SPEED) hud.flash(L('车开得太快，抢不上', 'Too fast to hijack'));
           else startBus(bus.id, true);
         } else if (bus && fPressed) {
           if (Math.abs(bus.speed) < 0.8) startBus(bus.id, false);
-          else hud.flash('车在开，按 G 抢车');
+          else hud.flash(L('车在开，按 G 抢车', 'It’s moving: press G to hijack'));
         } else if (taxi) hailTaxi(taxi);
         else if (fPressed) {
           const parked = fleet.nearest(px, py, ENTER_REACH, pz);
@@ -2103,8 +2104,8 @@ async function main(): Promise<void> {
           if (moving && (!parked || moving.distance < fleet.distanceToBody(parked, px, py))) hijack();
           // A bike or scooter knocked over in traffic, its rider gone: picked up and ridden (ISSUES P32).
           else if (fallen && (!parked || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(parked, px, py))) pickUp(fallen.index);
-          else if (parked?.wreck?.blown) hud.flash('车烧没了，开不了');
-          else if (parked?.overturned) hud.flash('车翻了，开不了');
+          else if (parked?.wreck?.blown) hud.flash(L('车烧没了，开不了', 'Burnt out: it won’t go'));
+          else if (parked?.overturned) hud.flash(L('车翻了，开不了', 'It’s on its roof: it won’t go'));
           // Up to its door and in, the way people do (ISSUES P29); whoever sits waiting in it is pulled out.
           else if (parked && !getIn(parked, parked.occupied ? seatedIn(parked, traffic.occupantOf(parked) ?? randomLook(), true) : null)) enter(parked);
         }
@@ -2127,9 +2128,10 @@ async function main(): Promise<void> {
       view.follow(dt, sailing.heading, sailing.speed);
       view.update(dt, player.position);
       hud.setSpeed(null);
-      hud.setPrompt(!sailing.docked ? `摆渡船开往${sailing.to} · 还有 ${Math.max(0, Math.round(sailing.left))} 米　按 空格 直接到对岸`
-        : sailing.at === boardedAt ? (sailing.wait > 60 ? `末班已过，明早 ${ferryFirst(sailing.wait)} 开往${sailing.to} · 按 空格 等到开船　按 F 下船`
-          : `${Math.ceil(sailing.wait)} 秒后开往${sailing.to} · 按 F 下船`) : `${sailing.at}到了：按 F 下船`);
+      const to = placeName(sailing.to);
+      hud.setPrompt(!sailing.docked ? L(`摆渡船开往${sailing.to} · 还有 ${Math.max(0, Math.round(sailing.left))} 米　按 空格 直接到对岸`, `Ferry to ${to} · ${Math.max(0, Math.round(sailing.left))} m to go　Press Space to skip across`)
+        : sailing.at === boardedAt ? (sailing.wait > 60 ? L(`末班已过，明早 ${ferryFirst(sailing.wait)} 开往${sailing.to} · 按 空格 等到开船　按 F 下船`, `Last boat gone: next to ${to} at ${ferryFirst(sailing.wait)} tomorrow · Press Space to wait for it　Press F to get off`)
+          : L(`${Math.ceil(sailing.wait)} 秒后开往${sailing.to} · 按 F 下船`, `Leaves for ${to} in ${Math.ceil(sailing.wait)} s · Press F to get off`)) : L(`${sailing.at}到了：按 F 下船`, `${placeName(sailing.at)}: Press F to get off`));
     } else if (ridden && riding) {
       // A passenger: the view rides along with the bus, round where they sit, to be seen through the windows (ISSUES P49).
       const hip = busPlace(ridingPlace).hip, at = toMap(ridden as unknown as Vehicle, hip[0], hip[2]);
@@ -2138,8 +2140,9 @@ async function main(): Promise<void> {
       view.follow(dt, ridden.heading - (hip[0] >= 0 ? 1 : -1) * BUS_RIDE_CAMERA[2], ridden.speed);
       view.update(dt, player.position);
       hud.setSpeed(ridden.speed);
-      const where = ridden.atStop ? `${ridden.atStop}站到了` : ridden.nextStop ? `下一站：${ridden.nextStop}` : '';
-      hud.setPrompt(wantOff ? '师傅，下车！车停稳开门就下' : `乘坐 ${ridden.route} 路${where ? ` · ${where}` : ''}　按 F 下车 · 空格 直接到下一站 · G 抢方向盘`);
+      const where = ridden.atStop ? L(`${ridden.atStop}站到了`, `At ${placeName(ridden.atStop)}`) : ridden.nextStop ? L(`下一站：${ridden.nextStop}`, `Next stop: ${placeName(ridden.nextStop)}`) : '';
+      hud.setPrompt(wantOff ? L('师傅，下车！车停稳开门就下', 'Driver, let me off! Out when it stops and the doors open')
+        : L(`乘坐 ${ridden.route} 路${where ? ` · ${where}` : ''}　按 F 下车 · 空格 直接到下一站 · G 抢方向盘`, `On ${routeName(ridden.route)}${where ? ` · ${where}` : ''}　Press F to get off · Space next stop · G grab the wheel`));
     } else if (driver) {
       // Stopping to get out: the throttle again and they think better of it.
       if (driver.halt && input.isDown('KeyW', 'ArrowUp')) driver.halt = false;
@@ -2148,7 +2151,7 @@ async function main(): Promise<void> {
       // A crash shakes the view; a hard one on a bike or scooter throws the rider off (ISSUES P25).
       if (driver.knock > 3) view.shake(Math.min(0.7, (driver.knock - 3) * 0.06));
       if (driver.landed > 3) view.shake(Math.min(0.5, (driver.landed - 3) * 0.06));
-      if (driver.freed) hud.flash('车卡住了，挪出来');
+      if (driver.freed) hud.flash(L('车卡住了，挪出来', 'Stuck: nudged free'));
       if (driver.thrown) exit(driver.thrown);
       // Getting out at a crawl: brought to a stop (a foot down off a bike), then out (ISSUES P29).
       else if (driver.halt && Math.abs(driver.speed) < 0.08 && (!isCycle(v.type) || driver.footing.down > 0.95)) exit();
@@ -2167,7 +2170,7 @@ async function main(): Promise<void> {
         view.update(dt, player.position);
         hud.setSpeed(driver.speed);
         const still = Math.abs(driver.speed) < 1;
-        hud.setPrompt(driver.rocking ? '按住 A / D 晃，车会翻回来' : driver.rolling || driver.halt || driver.working ? '' : (v.wreck?.fire ?? -1) >= 0 ? '着火了！快按 F 下车' : driver.overturned ? (v.type === VehicleType.Car && driver.handling.mass <= 1.5 ? '车翻了：按住 A / D 晃回来 · 按 F 爬出来' : '车翻了：按 F 爬出来') : still && isCycle(v.type) ? '按 F 下车 · 按住 S 往后挪' : still ? '按 F 下车' : Math.abs(driver.speed) > BAIL_SPEED ? '按 F 跳车' : '');
+        hud.setPrompt(driver.rocking ? L('按住 A / D 晃，车会翻回来', 'Hold A / D to rock it back over') : driver.rolling || driver.halt || driver.working ? '' : (v.wreck?.fire ?? -1) >= 0 ? L('着火了！快按 F 下车', 'It’s on fire! Press F to get out') : driver.overturned ? (v.type === VehicleType.Car && driver.handling.mass <= 1.5 ? L('车翻了：按住 A / D 晃回来 · 按 F 爬出来', 'Overturned: Hold A / D to rock it back · Press F to climb out') : L('车翻了：按 F 爬出来', 'Overturned: Press F to climb out')) : still && isCycle(v.type) ? L('按 F 下车 · 按住 S 往后挪', 'Press F to get off · Hold S to shuffle back') : still ? L('按 F 下车', 'Press F to get out') : Math.abs(driver.speed) > BAIL_SPEED ? L('按 F 跳车', 'Press F to bail out') : '');
       }
     } else {
       // Fists (ISSUES P44): a punch (the left button, or R; again for the next of a jab, hook, uppercut) or a shove (the right button, or Q), at whoever is nearest in front.
@@ -2200,24 +2203,25 @@ async function main(): Promise<void> {
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
       if (player.rag) hud.setPrompt('');
       else if (player.swim) hud.setPrompt(player.afloat ? swimPrompt(px, py) : '');
-      else if (boat) hud.setPrompt(boat.wait > 60 ? `摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(boat.wait)} 开往${boat.to}：按 F 上船等`
-        : `摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`);
+      else if (boat) hud.setPrompt(boat.wait > 60 ? L(`摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(boat.wait)} 开往${boat.to}：按 F 上船等`, `Ferry runs 9:00–17:30, last boat gone · next to ${placeName(boat.to)} at ${ferryFirst(boat.wait)} tomorrow: Press F to board and wait`)
+        : L(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`, `Ferry to ${placeName(boat.to)} (free) · leaves in ${Math.ceil(boat.wait)} s: Press F to board`));
       else if (landing === 0 || landing === 1) {
         const lying = ferry?.waitingAt(landing as 0 | 1);
-        hud.setPrompt(lying ? (lying.wait > 60 ? `摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(lying.wait)} 开往${Ferry.to(lying.route)}`
-          : `摆渡船 ${Math.ceil(lying.wait)} 秒后开往${Ferry.to(lying.route)}：走到船的舱门边上船`) : '等摆渡船靠岸 · 南广场码头 ⇄ 平门码头 · 免费');
-      } else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? `${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车` : '按 G 抢公交');
-      else if (taxiAhead(px, py, pz)) hud.setPrompt(minimap.target ? '出租车：按 G 打车去目的地 · 按 F 抢车' : '出租车：先按 M 标目的地，再按 G 打车');
-      else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? '按 F 抢车' : moving.type === VehicleType.Bike ? '按 F 抢单车' : '按 F 抢电动车');
-      else if (fallen && (!near || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(near, px, py))) hud.setPrompt('按 F 扶起来骑');
-      else if (near) hud.setPrompt(near.wreck?.blown ? '车烧没了' : fleet.lying(near) ? '按 F 扶起来骑' : near.type === VehicleType.Car ? '按 F 上车' : near.type === VehicleType.Bike ? '按 F 扫码骑单车' : '按 F 骑电动车');
+        const to = lying ? Ferry.to(lying.route) : '';
+        hud.setPrompt(lying ? (lying.wait > 60 ? L(`摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(lying.wait)} 开往${to}`, `Ferry runs 9:00–17:30, last boat gone · next to ${placeName(to)} at ${ferryFirst(lying.wait)} tomorrow`)
+          : L(`摆渡船 ${Math.ceil(lying.wait)} 秒后开往${to}：走到船的舱门边上船`, `Ferry leaves for ${placeName(to)} in ${Math.ceil(lying.wait)} s: walk to its door to board`)) : L('等摆渡船靠岸 · 南广场码头 ⇄ 平门码头 · 免费', 'Wait for the ferry · South Square Pier ⇄ Ping Gate Pier · free'));
+      } else if (bus) hud.setPrompt(Math.abs(bus.speed) < 0.8 ? L(`${bus.route} 路${bus.atStop ? `（${bus.atStop}）` : ''}：按 F 上车 · 按 G 抢车`, `${routeName(bus.route)}${bus.atStop ? ` (${placeName(bus.atStop)})` : ''}: Press F to board · Press G to hijack`) : L('按 G 抢公交', 'Press G to hijack the bus'));
+      else if (taxiAhead(px, py, pz)) hud.setPrompt(minimap.target ? L('出租车：按 G 打车去目的地 · 按 F 抢车', 'Taxi: Press G to ride to the waypoint · Press F to hijack') : L('出租车：先按 M 标目的地，再按 G 打车', 'Taxi: set a waypoint (M), then Press G to hail'));
+      else if (moving && (!near || moving.distance < fleet.distanceToBody(near, px, py))) hud.setPrompt(moving.type === VehicleType.Car ? L('按 F 抢车', 'Press F to hijack') : moving.type === VehicleType.Bike ? L('按 F 抢单车', 'Press F to grab the bike') : L('按 F 抢电动车', 'Press F to grab the e-bike'));
+      else if (fallen && (!near || fallen.distance - FALLEN_REACH + ENTER_REACH < fleet.distanceToBody(near, px, py))) hud.setPrompt(L('按 F 扶起来骑', 'Press F to pick it up and ride'));
+      else if (near) hud.setPrompt(near.wreck?.blown ? L('车烧没了', 'Burnt out') : fleet.lying(near) ? L('按 F 扶起来骑', 'Press F to pick it up and ride') : near.type === VehicleType.Car ? L('按 F 上车', 'Press F to get in') : near.type === VehicleType.Bike ? L('按 F 扫码骑单车', 'Press F to scan and ride') : L('按 F 骑电动车', 'Press F to ride'));
       else {
         // Up to a low wall, a railing, a flower box, facing it (ISSUES P48).
         if ((vaultTimer -= dt) <= 0) {
           vaultTimer = VAULT_HINT_EVERY;
           vaultHint = player.vaultAhead();
         }
-        hud.setPrompt(vaultHint === 'up' ? '按 空格 爬上去' : vaultHint ? '按 空格 翻过去' : '');
+        hud.setPrompt(vaultHint === 'up' ? L('按 空格 爬上去', 'Press Space to climb up') : vaultHint ? L('按 空格 翻过去', 'Press Space to vault') : '');
       }
       swimTime = player.swim ? swimTime + dt : 0;
     }
@@ -2266,7 +2270,8 @@ async function main(): Promise<void> {
       const shop = driver || riding ? null : interiors.shopAt(mapX, mapY);
       // Across the moat: the station's square, or out on the water on the ferry (ISSUES B74).
       const place = ferry && ferry.riding >= 0 ? '外城河' : atStation(mapX, mapY) ? '苏州站南广场' : street >= 0 ? world.names[street] : '';
-      hud.setLocation(place, shop?.name ?? (place === '苏州站南广场' && landmark === place ? '' : landmark), place === '苏州站南广场' ? '苏州站 · SUZHOU RAILWAY STATION' : undefined);
+      // (A shop's name is its sign's: Chinese either way, ISSUES P52.)
+      hud.setLocation(placeName(place), shop?.name ?? (place === '苏州站南广场' && landmark === place ? '' : placeName(landmark)), place === '苏州站南广场' ? L('苏州站 · SUZHOU RAILWAY STATION', 'SUZHOU RAILWAY STATION') : undefined);
     }
     prof?.lap('place name');
     // The route follows the player; there, the waypoint goes.
@@ -2274,7 +2279,7 @@ async function main(): Promise<void> {
       if (Math.hypot(minimap.target.x - mapX, minimap.target.y - mapY) < (driver ? 25 : 12)) {
         minimap.target = null;
         minimap.route = [];
-        hud.flash('到达目的地');
+        hud.flash(L('到达目的地', 'You have arrived'));
       } else if ((routeTimer -= dt) <= 0) {
         routeTimer = 1;
         planRoute(mapX, mapY);
@@ -2495,7 +2500,7 @@ async function main(): Promise<void> {
     else renderer.render(scene, camera);
     prof?.gpuEnd();
     prof?.lap('render');
-    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${quality.settings.label}${quality.saver ? ' 30帧' : ''} ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
+    hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${quality.settings.label}${quality.saver ? ' 30fps' : ''} ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);
     input.endFrame();
   });
 }

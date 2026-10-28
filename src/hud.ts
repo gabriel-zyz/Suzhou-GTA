@@ -1,4 +1,5 @@
-import { CONTROLS, groupHtml, promptHtml, type ControlMode } from './controls';
+import { controls, groupHtml, promptHtml, type ControlMode } from './controls';
+import { L } from './lang';
 
 /** The first hint (H for the keys, Esc to pause) stays this long (s) after the game starts. */
 const FIRST_HINT = 9;
@@ -13,7 +14,6 @@ export class Hud {
   private readonly loaderText = $('loader-text');
   private readonly street = $('street');
   private readonly area = $('area');
-  private readonly town = this.area?.textContent ?? '';
   private readonly landmark = $('landmark');
   private readonly help = $('help');
   private readonly toast = $('toast');
@@ -53,7 +53,7 @@ export class Hud {
       b.addEventListener('click', () => {
         b.remove();
         this.loader.classList.remove('asking');
-        this.setLoading('正在加载地图…');
+        this.setLoading(L('正在加载地图…', 'Loading the map…'));
         resolve();
       }, { once: true });
     });
@@ -71,22 +71,25 @@ export class Hud {
     setTimeout(() => (this.loader.hidden = true), 600);
     // The keys come up only when asked for (H, ISSUES P48): at the start, a word on where they are.
     const hint = $('keyhint');
-    hint.innerHTML = '按 <kbd>H</kbd> 看操作说明　<kbd>Esc</kbd> 暂停';
+    hint.innerHTML = L('按 <kbd>H</kbd> 看操作说明　<kbd>Esc</kbd> 暂停', 'Press <kbd>H</kbd> for the controls　<kbd>Esc</kbd> to pause');
     hint.hidden = false;
     setTimeout(() => hint.classList.add('gone'), FIRST_HINT * 1000);
   }
 
+  /** Where the player is: the street and landmark (in the chosen language already, lang.ts), the area under them. */
   setLocation(street: string, landmark: string, area?: string): void {
-    const a = area ?? this.town;
+    const a = area ?? L('苏州古城 · SUZHOU OLD TOWN', 'SUZHOU OLD TOWN');
     if (this.area && this.area.textContent !== a) this.area.textContent = a;
-    if (street !== this.lastStreet) {
-      this.lastStreet = street;
-      this.street.textContent = street || '街巷';
+    const s = street || L('街巷', 'Back lanes');
+    if (s !== this.lastStreet) {
+      this.lastStreet = s;
+      this.street.textContent = s;
     }
-    if (landmark !== this.lastLandmark) {
-      this.lastLandmark = landmark;
-      this.landmark.textContent = landmark;
-      this.landmark.hidden = !landmark;
+    const l = landmark;
+    if (l !== this.lastLandmark) {
+      this.lastLandmark = l;
+      this.landmark.textContent = l;
+      this.landmark.hidden = !l;
     }
   }
 
@@ -145,7 +148,7 @@ export class Hud {
   setHelpMode(mode: ControlMode): void {
     if (this.help.hidden || mode === this.helpMode) return;
     this.helpMode = mode;
-    this.help.innerHTML = CONTROLS.filter((g) => g.modes.includes(mode)).map(groupHtml).join('') + '<div class="keys-foot">完整说明在暂停菜单里（<kbd>Esc</kbd>）· <kbd>H</kbd> 收起</div>';
+    this.help.innerHTML = controls().filter((g) => g.modes.includes(mode)).map(groupHtml).join('') + L('<div class="keys-foot">完整说明在暂停菜单里（<kbd>Esc</kbd>）· <kbd>H</kbd> 收起</div>', '<div class="keys-foot">All the keys are in the pause menu (<kbd>Esc</kbd>) · <kbd>H</kbd> to hide</div>');
   }
 
   get helpShown(): boolean {

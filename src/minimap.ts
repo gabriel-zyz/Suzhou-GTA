@@ -1,4 +1,5 @@
 import { BUS_STOP_STRIDE, DutyKind, RoadClass, type PolygonData, type WorldData } from './world/types';
+import { L, place } from './lang';
 
 const MAP_PX = 2560;
 /** How far the radar shows round the player (m): standing, and at full speed (ISSUES P47). */
@@ -26,7 +27,12 @@ export interface MapExtras { plazas: number[][]; buildings: number[][]; routes: 
 export type IconKind = 'hospital' | 'police' | 'fire' | 'bus' | 'ferry' | 'sight';
 export interface MapIcon { kind: IconKind; x: number; y: number; name: string }
 /** What each icon means, for the big map's key. */
-export const ICON_NAMES: Record<IconKind, string> = { hospital: '医院', police: '派出所', fire: '消防站', bus: '公交站', ferry: '码头', sight: '景点' };
+export const ICON_NAMES: Record<IconKind, [string, string]> = {
+  hospital: ['医院', 'Hospital'], police: ['派出所', 'Police'], fire: ['消防站', 'Fire station'], bus: ['公交站', 'Bus stop'], ferry: ['码头', 'Ferry pier'], sight: ['景点', 'Sight'],
+};
+
+/** An icon's place name in the chosen language (lang.ts); a bus stop says so. */
+export const iconName = (ic: MapIcon): string => ic.kind === 'bus' ? (ic.name ? L(`${ic.name}（公交站）`, `${place(ic.name)} (bus stop)`) : '') : place(ic.name);
 
 /** The places marked: hospitals, police and fire stations, the ferry's landings, bus stops, the sights. */
 export function mapIcons(world: WorldData): MapIcon[] {
@@ -42,7 +48,7 @@ export function mapIcons(world: WorldData): MapIcon[] {
   }
   const stops = world.busStops ?? [];
   for (let i = 0; i + BUS_STOP_STRIDE - 1 < stops.length; i += BUS_STOP_STRIDE)
-    out.push({ kind: 'bus', x: stops[i], y: stops[i + 1], name: `${world.names[stops[i + 3]] ?? ''}（公交站）` });
+    out.push({ kind: 'bus', x: stops[i], y: stops[i + 1], name: world.names[stops[i + 3]] ?? '' });
   return out;
 }
 

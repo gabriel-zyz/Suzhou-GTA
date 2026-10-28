@@ -2,23 +2,24 @@ import * as THREE from 'three';
 import type { ThirdPersonCamera } from './player/camera';
 import type { Traffic } from './vehicles/traffic';
 import { helpHtml, settingsPane } from './pause';
+import { L, lang, onLang, setLang, type Lang } from './lang';
 
 type Item = 'start' | 'help' | 'settings';
-const ITEMS: [Item, string][] = [['start', '开始游戏'], ['help', '操作说明'], ['settings', '设置']];
+const ITEMS: [Item, () => string][] = [['start', () => L('开始游戏', 'Start')], ['help', () => L('操作说明', 'Controls')], ['settings', () => L('设置', 'Settings')]];
 
 /** A line at a time under the loading bar, every TIP_EVERY s. */
-const TIPS = [
-  '天上飞机，地上苏E：苏州的车牌是苏E和苏U。',
-  '走到车门边按 F 上车；车开得慢的时候按 F，能把司机拽下来。',
-  '按 M 打开大地图，点一下标目的地，紫色的线带你去。',
-  '坐公交按空格直接到下一站，按 G 打出租车直接到目的地。',
-  '去火车站南广场，只能坐平门码头的摆渡船。',
-  '掉进河里别慌：游到河埠头的台阶或岸边的爬梯就能上岸。',
-  '对着矮墙、栏杆、花箱按空格，翻过去。',
-  '城墙有马道，走得上去。',
-  '游戏里的 1 秒，是苏州的 1 分钟。',
-  '按 V 换视角，按住 C 往后看。',
-  '玩的时候按 H 看操作说明，按 Esc 暂停。',
+const TIPS: [string, string][] = [
+  ['天上飞机，地上苏E：苏州的车牌是苏E和苏U。', "Suzhou's number plates start 苏E or 苏U."],
+  ['走到车门边按 F 上车；车开得慢的时候按 F，能把司机拽下来。', 'Press F by a car door to get in; press F at a slow car to pull the driver out.'],
+  ['按 M 打开大地图，点一下标目的地，紫色的线带你去。', 'Press M for the big map and click to set a waypoint: the purple line takes you there.'],
+  ['坐公交按空格直接到下一站，按 G 打出租车直接到目的地。', 'On a bus, Space skips to the next stop; press G to take a taxi straight to your waypoint.'],
+  ['去火车站南广场，只能坐平门码头的摆渡船。', 'The only way to the railway station’s South Square is the ferry from Ping Gate Pier.'],
+  ['掉进河里别慌：游到河埠头的台阶或岸边的爬梯就能上岸。', 'Fell in the river? Swim to waterside steps or a ladder to climb out.'],
+  ['对着矮墙、栏杆、花箱按空格，翻过去。', 'Press Space at a low wall, railing or planter to vault it.'],
+  ['城墙有马道，走得上去。', 'The city walls have ramps: you can walk along the top.'],
+  ['游戏里的 1 秒，是苏州的 1 分钟。', 'One second in the game is one minute in Suzhou.'],
+  ['按 V 换视角，按住 C 往后看。', 'Press V to change the view; hold C to look behind.'],
+  ['玩的时候按 H 看操作说明，按 Esc 暂停。', 'While playing, press H for the controls and Esc to pause.'],
 ];
 const TIP_EVERY = 5;
 
@@ -66,6 +67,11 @@ export class TitleScreen {
   private go: (() => void) | null = null;
 
   constructor() {
+    const loading = document.getElementById('loader-text')!;
+    if (!loading.textContent) loading.textContent = L('正在加载地图…', 'Loading the map…');
+    this.relabel();
+    document.querySelectorAll<HTMLButtonElement>('#title-lang button').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang as Lang)));
+    onLang(() => this.relabel());
     this.nextTip();
     this.tipTimer = window.setInterval(() => this.nextTip(), TIP_EVERY * 1000);
     window.addEventListener('keydown', (e) => {
@@ -94,7 +100,7 @@ export class TitleScreen {
     this.progress(1);
     ITEMS.forEach(([, label], i) => {
       const b = document.createElement('button');
-      b.textContent = label;
+      b.textContent = label();
       b.addEventListener('click', () => this.choose(i));
       b.addEventListener('mouseenter', () => this.select(i));
       this.buttons.push(b);
@@ -132,9 +138,20 @@ export class TitleScreen {
     this.shown = id;
     this.pane.hidden = false;
     if (id === 'help') this.pane.innerHTML = helpHtml();
-    else if (this.view) settingsPane(this.pane, this.view);
-    this.pane.insertAdjacentHTML('beforeend', '<button class="title-close" aria-label="收起">✕</button>');
+    else if (this.view) settingsPane(this.pane, this.view, () => {});
+    this.pane.insertAdjacentHTML('beforeend', `<button class="title-close" aria-label="${L('收起', 'Close')}">✕</button>`);
     this.pane.querySelector('.title-close')?.addEventListener('click', () => this.close());
+  }
+
+  /** The title's words in the chosen language (lang.ts, ISSUES P52): the page's own (data-zh, data-en), the menu, the page open. */
+  private relabel(): void {
+    document.querySelectorAll<HTMLElement>('[data-zh]').forEach((el) => (el.innerHTML = (lang === 'en' ? el.dataset.en : el.dataset.zh) ?? ''));
+    document.querySelectorAll<HTMLElement>('#title-lang button').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
+    document.title = L('地上苏E · 苏州古城开放世界', 'Gusu Rampage · Suzhou Old Town Open World');
+    this.buttons.forEach((b, i) => (b.textContent = ITEMS[i][1]()));
+    const tip = TIPS[(this.tipAt + TIPS.length - 1) % TIPS.length];
+    if (this.tip.textContent) this.tip.textContent = L(`小贴士　${tip[0]}`, `Tip　${tip[1]}`);
+    if (this.shown) this.show(this.shown);
   }
 
   private close(): void {
@@ -147,7 +164,8 @@ export class TitleScreen {
     this.tip.classList.remove('in');
     // (Out, then the next one in.)
     window.setTimeout(() => {
-      this.tip.textContent = `小贴士　${TIPS[this.tipAt++ % TIPS.length]}`;
+      const tip = TIPS[this.tipAt++ % TIPS.length];
+      this.tip.textContent = L(`小贴士　${tip[0]}`, `Tip　${tip[1]}`);
       this.tip.classList.add('in');
     }, 250);
   }

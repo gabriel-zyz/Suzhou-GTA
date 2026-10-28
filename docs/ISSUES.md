@@ -2455,6 +2455,28 @@
   - `ped-crossings` 1（种子 4 一人），`--seeds=5,6,7,8` 0，噪声（T20）。
   - 基线没动。
 
+### P52 界面英文版：主页中英切换，提示、地名跟着变，招牌不变（2026-10-29，用户）
+- **需求**：界面加英文版，主页上能中英切换，游戏里的提示也变英文；招牌语言不变。
+- **修法**：
+  - 新 `src/lang.ts`：`lang`（`zh` / `en`），`L(中文, 英文)` 按当前语言取一句，`setLang` 切换并存本机（`localStorage` 的 `suzhou-gta-lang`），`onLang` 让开着的界面重画。第一次打开看浏览器语言（中文系统中文，其余英文）；`?lang=zh|en` 只管这一次；`?check` 一律中文（检查按中文提示比对）。
+  - 主页（`index.html`、`title.ts`）：副标题下一个「中文 | English」切换钮，载入中也能点；带 `data-zh` / `data-en` 的字、菜单、小贴士（`TIPS` 两种写法）、开着的操作说明或设置页、网页标题当场换。标志「地上苏E」不翻。设置页（标题页和暂停菜单同一份，`pause.ts` `settingsPane`）最上面加「语言」，改了整个菜单跟着换。
+  - 操作说明（`controls.ts`）：`CONTROLS` 改成函数 `controls()`，中文原文当键查 `EN` 表；键名空格、左键、右键、鼠标、滚轮在英文里写 Space、LMB、RMB、Mouse、Wheel。`promptHtml` 认 `Press` / `Hold` 和 `Space`，英文提示照样画键帽。
+  - 游戏里的提示（`main.ts` 的 `hud.flash`、`hud.setPrompt`，约 60 条）、HUD（`hud.ts`）、大地图（`bigmap.ts` 图例、说明、标题，每次打开时取当前语言）、画质档名（`quality.ts` `tierLabel`）、视角名（`camera.ts`）、天气（`weather.ts` `weatherName`）、载入文字（`world/load.ts`）、手机提示都改成 `L()`。
+  - 地名（`lang.ts` `place`）：中文原样；英文先查 `PLACES` 表（景点、城门、博物馆、医院、码头等有通行英文名的），没有的用拼音加类别：路 Road、街 Street、巷 Lane、弄 Alley、桥 Bridge、门 Gate、浜 Creek…；「干将东路」→ Ganjiang Road East；「网师园西」这种站名 → Master of the Nets Garden West；两条路连写的站名在第一个路名后断开（「竹辉路养蚕里中弄」→ Zhuhui Road / Yangcanlizhong Alley）。只有一个字加类别的连着念（乐桥 Leqiao）。拼音用 `pinyin-pro`，只在英文时动态载入（单独一块 286 KB，主包只多 9 KB）。公交线路 `route`：2 路 → Bus 2，游 1 → Tourist 1。
+  - **不翻的**：招牌、店名（HUD 上店里显示的店名也照招牌是中文）、路名牌、站牌、车牌、公交头牌、地图图标里的「警」「消」「渡」等城里画出来的字。
+- **检查脚本**：`scripts/check.mjs` 的手机提示页改带 `?lang=zh` 打开（无头 Chrome 是英文系统，不带就显示英文提示，`phone-notice` 判成没出现）。
+- **扫全城**：`src` 里玩家看得到的中文串逐个过了一遍（main、hud、title、pause、controls、bigmap、minimap、camera、quality、weather、load）；其余带中文的文件都是画在城里的字（招牌、广告、站牌、车牌、工地牌）或检查脚本，照用户要求不翻。全部 400 多个街名、站名用脚本出了英文看过。
+- **`npm run check -- --quick`（10-29）**：手机提示修后 0。变差的 4 项（`ped-crossings` 1、`glass-doors` 2、`traffic-knocks` 1、`fists` 1）把改动全部暂存、在原代码上跑数字完全一样，和这次无关，同 P51 记的。基线没动。
+- **怎么查有没有复发**：`?lang=en` 打开，标题页、操作说明、设置、按 H、靠近车和公交、按 M 都应是英文，街名是拼音；切回中文全部还原；招牌始终是中文。
+
+### P53 英文名 Gusu Rampage 和英文版首页（2026-10-29，用户）
+- **需求**：游戏取一个英文名，不直译、不用「天上飞机，地上苏E」的梗，要和「狂飙」有关。给了三轮候选，用户定 **Gusu Rampage**（姑苏 + 横冲直撞），并设计英文版首页。
+- **修法**：
+  - 标志（`index.html` 两个 `h1`：`.logo-zh`、`.logo-en`，`style.css` 按 `html[lang]` 只显示一个）：英文是蓝底车牌「GUSU」（同 `.plate`，斜 4°）加大字「RAMPAGE」（往前斜 10°、米白、黑硬边，和「地上」同一种画法），底下一道金黄线。字体 Anton（SIL OFL），只取 A E G M P R S U 八个字母（`public/fonts/title-en.woff2`，1.2 KB，Google Fonts `text=` 子集，许可见 `title-en.LICENSE.txt`），预载。
+  - 英文副标题改成「2,500 years of history. No speed limit.」（苏州建城约 2500 年）；网页标题「Gusu Rampage · Suzhou Old Town Open World」；暂停菜单左上角英文是 GUSU 车牌加「GUSU RAMPAGE」。中文版全部不变。
+  - `scripts/title-shots.mjs` 加 `QUERY` 环境变量（如 `?lang=en`），截图放到同名子文件夹。
+- **检查**：`QUERY='?lang=en' node scripts/title-shots.mjs`，再加 `SIZE=390x844` 看手机宽度（标志放得下，副标题折成两行）；`QUERY='?lang=zh'` 看中文版标志没变。
+
 ## 四、建筑与街景
 
 ### B1 房子都长一个样，看不出是哪里（2026-09-30，用户；2026-10-01 再提）

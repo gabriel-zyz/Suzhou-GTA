@@ -1,0 +1,5 @@
+title-en.woff2: Anton, Regular (400), cut down to the letters of the game's English title
+(GUSU RAMPAGE: A E G M P R S U), served by Google Fonts (fonts.googleapis.com, text= subset), 2026-10-29.
+
+Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont).
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
