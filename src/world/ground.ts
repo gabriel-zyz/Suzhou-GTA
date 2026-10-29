@@ -151,8 +151,34 @@ export function asphaltTrims(roads: RoadData[]): (r: RoadData, i: number) => num
     const dx = r.p[b] - r.p[a], dy = r.p[b + 1] - r.p[a + 1], l = Math.hypot(dx, dy) || 1;
     return [dx / l, dy / l];
   };
+  // A lane lying piece for piece along a paved street, each of its pieces one of the street's (the map's
+  // 颜家巷 jogging 8 m down 宫巷 to 富仁坊巷): the paving is drawn there, the lane's asphalt not at all (ISSUES R54).
+  const vertexOf = (o: RoadData, x: number, y: number) => {
+    for (let k = 0; k < o.p.length; k += 2) if (o.p[k] === x && o.p[k + 1] === y) return k;
+    return -1;
+  };
+  const along = new Map<RoadData, boolean>();
+  const alongPaved = (r: RoadData) => {
+    let a = along.get(r);
+    if (a === undefined) {
+      a = false;
+      if (standardOf(r) === RoadStandard.Lane) {
+        a = true;
+        for (let i = 0; a && i + 3 < r.p.length; i += 2) {
+          a = (users.get(`${r.p[i]},${r.p[i + 1]}`) ?? []).some((o) => {
+            if (o === r || !isPaved(standardOf(o))) return false;
+            const j = vertexOf(o, r.p[i], r.p[i + 1]), k = vertexOf(o, r.p[i + 2], r.p[i + 3]);
+            return j >= 0 && k >= 0 && Math.abs(j - k) === 2;
+          });
+        }
+      }
+      along.set(r, a);
+    }
+    return a;
+  };
   return (r, end) => {
     if (r.k > RoadClass.Minor) return 0;
+    if (alongPaved(r)) return Infinity;
     // The junction: the end itself, or a vertex up to 2 m in from a loose end the map overshoots by (胡厢使巷 at 平江路).
     const step = end === 0 ? 2 : -2;
     let i = end, past = 0;

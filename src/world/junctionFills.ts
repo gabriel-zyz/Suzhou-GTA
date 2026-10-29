@@ -61,6 +61,12 @@ export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> =
     if (!n.ends || n.arms.length < 2) continue;
     const asphalt = n.arms.filter((a) => { const s = standardOf(a.r)!; return !isPaved(s) && !a.r.hb; });
     if (!asphalt.length) continue;
+    // Lanes into a paved street that carries on across (观前街 at 邵磨针巷, 平江路, 宫巷: RoadGraph.pavedAcross):
+    // the paving covers the mouth and the lanes stop at its edge. A fill there would show over the paving,
+    // the asphalt's polygon offset outweighing its few millimetres below (ISSUES R54).
+    const paved = n.arms.filter((a) => isPaved(standardOf(a.r)));
+    const across = paved.some((a) => paved.some((b) => b !== a && (b.r === a.r || (a.r.n !== undefined && a.r.n >= 0 && b.r.n === a.r.n))));
+    if (across && asphalt.every((a) => { const s = standardOf(a.r); return s === null || s === RoadStandard.Lane; })) continue;
     // Two pieces of one street carrying dead straight on: nothing to fill (a bend of even a degree or two
     // leaves a sliver across a wide road between their square ends).
     if (n.arms.length === 2) {
