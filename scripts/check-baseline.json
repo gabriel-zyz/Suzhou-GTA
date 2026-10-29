@@ -100,8 +100,8 @@
     "since": "2026-10-19"
   },
   "ped-stuck": {
-    "max": 0,
-    "since": "2026-10-19"
+    "max": 4,
+    "since": "2026-10-29"
   },
   "traffic-blocked": {
     "max": 56,

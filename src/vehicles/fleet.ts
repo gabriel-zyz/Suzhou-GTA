@@ -838,11 +838,15 @@ export class Fleet {
     return Math.hypot(ef, er);
   }
 
-  /** Pushes a circle (map space) at height z out of every vehicle footprint on that level except `ignore`. Mutates pos. */
-  resolveCircle(pos: { x: number; y: number }, radius: number, ignore?: Vehicle, z = 0): void {
+  /**
+   * Pushes a circle (map space) at height z out of every vehicle footprint on that level except `ignore`. Mutates pos.
+   * `cycles`: a smaller radius against two-wheelers, for someone squeezing out between them (ISSUES P54).
+   */
+  resolveCircle(pos: { x: number; y: number }, radius: number, ignore?: Vehicle, z = 0, cycles = radius): void {
     this.forEachNear(pos.x, pos.y, radius + 3, (v) => {
       if (v === ignore || v.knocked || Math.abs(v.z - z) > LEVEL_GAP) return;
       const [hw, hl] = sizeOf(v);
+      const r = isCycle(v.type) ? cycles : radius;
       const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
       // Lateral axis on the map (the footprint is symmetric, so its sign doesn't matter).
       const rx = -fy, ry = fx;
@@ -851,16 +855,16 @@ export class Fleet {
       const cf = Math.max(-hl, Math.min(hl, lf)), cr = Math.max(-hw, Math.min(hw, lr));
       const ox = lf - cf, or = lr - cr;
       const d = Math.hypot(ox, or);
-      if (d >= radius) return;
+      if (d >= r) return;
       let pf: number, pr: number;
       if (d > 1e-6) {
-        pf = (ox / d) * (radius - d);
-        pr = (or / d) * (radius - d);
+        pf = (ox / d) * (r - d);
+        pr = (or / d) * (r - d);
       } else {
         // Centre inside the footprint: leave along the shallowest axis.
         const df = hl - Math.abs(lf), dr = hw - Math.abs(lr);
-        if (df < dr) { pf = Math.sign(lf || 1) * (df + radius); pr = 0; }
-        else { pr = Math.sign(lr || 1) * (dr + radius); pf = 0; }
+        if (df < dr) { pf = Math.sign(lf || 1) * (df + r); pr = 0; }
+        else { pr = Math.sign(lr || 1) * (dr + r); pf = 0; }
       }
       pos.x += fx * pf + rx * pr;
       pos.y += fy * pf + ry * pr;

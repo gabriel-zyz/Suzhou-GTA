@@ -817,6 +817,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const SPOTS: [string, number, number][] = [['观前街', -16, 75], ['乐桥', -112, -216], ['察院场', -150, 53], ['平江路', 522, 121], ['十全街', 676, -607], ['养育巷', -409, -107], ['临顿路', 158, 679], ['道前街', -519, -543]];
   const SEEDS = new URLSearchParams(location.search).get('seeds')?.split(',').map(Number).filter((n) => n > 0) ?? [1, 2, 3, 4];
   const STEPS = 600, DT = 1 / 30;
+  /** Samples (a tenth of a second apart) someone just walking may spend in the same 1.5 m (ped-stuck, P54). */
+  const STUCK_SAMPLES = 80;
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
   /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
   const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0) });
@@ -868,6 +870,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           camera.lookAt(px, 0, -py);
           camera.updateMatrixWorld();
           const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
+          // Where each walker has been, a sample a tenth of a second, while just walking (ped-stuck).
+          const trail = new Map<unknown, number[]>();
           let time = 0;
           for (let step = 0; step < STEPS; step++) {
             time += DT;
@@ -880,14 +884,30 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             if (step < 150 || step % 3) continue;
             for (const p of g.crowd.peds) {
               sim.peds++;
-              if (p.state !== 0) continue;
+              if (p.state !== 0) { trail.delete(p); continue; }
               const main = carriagewayAt(p.x, p.y, 0.3, (e) => e.s !== RoadStandard.Main);
               // (Off a bus at an island stop, over the cycle lane at the island's end: their way crosses on purpose, V32.)
             if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y) && !(p.crossing && p.route.length)) hit(sim.pedOnMain, p, p.x, p.y);
               if (g.shops.roomAt(p.x, p.y)) hit(sim.pedInShop, p, p.x, p.y);
               if (pillars.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 0.25)) hit(sim.pedAtPost, p, p.x, p.y);
               if (nearProp(p.x, p.y)) hit(sim.pedAtProps, p, p.x, p.y);
-              if (p.stuck > 3) hit(sim.pedStuck, p, p.x, p.y);
+              // Just walking (not at the lights, a bus stop, watching, arguing, fighting, swimming), yet
+              // in the same 1.5 m for 8 s: stuck, standing or turning about on the spot (P54).
+              let tr = trail.get(p);
+              if (!tr) trail.set(p, (tr = []));
+              if (p.waited > 0 || p.argue || p.watch || p.fight || p.bus || p.swim || p.grudge) tr.length = 0;
+              else {
+                tr.push(p.x, p.y);
+                if (tr.length > STUCK_SAMPLES * 2) tr.splice(0, 2);
+                if (tr.length === STUCK_SAMPLES * 2) {
+                  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+                  for (let i = 0; i < tr.length; i += 2) {
+                    x0 = Math.min(x0, tr[i]); x1 = Math.max(x1, tr[i]);
+                    y0 = Math.min(y0, tr[i + 1]); y1 = Math.max(y1, tr[i + 1]);
+                  }
+                  if (x1 - x0 < 1.5 && y1 - y0 < 1.5) hit(sim.pedStuck, p, p.x, p.y);
+                }
+              }
             }
             for (const a of g.traffic.agents) {
               sim.cars++;
@@ -945,7 +965,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await list('ped-at-posts', sim.pedAtPost);
     // B18：行人不碰门口摆设。
     await list('ped-at-props', sim.pedAtProps);
-    // P8：行人卡住（3 秒以上没走近目标）。
+    // P8 P54：行人卡住（不在等灯、等车、围观、理论、打架，却 8 秒走不出 1.5 m：站住或原地打转）。
     await list('ped-stuck', sim.pedStuck);
     // V7：车被停着的车或固定障碍挡停（停了半秒以上）。
     await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));

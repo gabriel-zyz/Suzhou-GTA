@@ -74,6 +74,19 @@ const LOOK_AHEAD = 2.6;
 const LOOK_EVERY = 0.25;
 /** Turns (rad) tried, either way, to get round something in the way. */
 const VEERS = [0.35, 0.7, 1.05, 1.4, 1.75];
+/**
+ * Getting somewhere means getting this much (m) closer to where they're going than they have yet
+ * been, or, walking, this far (m) from where they were: jostled in a crowd, the gap shrinks a hair
+ * now and then without them getting anywhere, and they stood there turning about for good (ISSUES P54).
+ */
+const HEADWAY = 0.3;
+const STRAY = 1.5;
+/**
+ * How far (m, to a person's middle) parked two-wheelers keep someone squeezing out between them, and
+ * for how long (s): the footprints of a row parked close fill the gaps a person edges through sideways.
+ */
+const SQUEEZE = 0;
+const SQUEEZE_TIME = 3;
 
 /** How far clear (m, to a person's middle) of what stands outside a shop people pass when bearing off round it. */
 const PROP_BERTH = 0.55;
@@ -103,9 +116,18 @@ interface Ped {
   vx: number;
   vy: number;
   down: number;
-  /** Seconds without getting closer to where it's walking. */
+  /**
+   * Seconds without getting anywhere: walking, without getting STRAY from where they last were (`fromX`,
+   * `fromY`); otherwise without getting closer to where they're going (by HEADWAY) than `lastGap`.
+   * Times given up walking since (ISSUES P54).
+   */
   stuck: number;
   lastGap: number;
+  fromX: number;
+  fromY: number;
+  giveUps: number;
+  /** Seconds left squeezing out between parked e-bikes and bikes, having got hemmed in by them (ISSUES P54). */
+  squeeze: number;
   pose: Pose;
   /** How they get about by the motion-captured clips (mocap.ts), and their pose from them. */
   gait: Gait;
@@ -379,6 +401,15 @@ export class Crowd {
   // ---------- where people walk ----------
 
   /** A point where someone can stand: not in a wall or a canal, nor on a carriageway other than `own`'s. */
+  /** A parked car or two-wheeler where someone would stand (not to be put down there: hemmed in among them, ISSUES P54). */
+  private parkedAt(x: number, y: number): boolean {
+    const p = this.pos;
+    p.x = x;
+    p.y = y;
+    this.fleet.resolveCircle(p, 0.35, undefined, this.terrain.heightAt(x, y));
+    return Math.hypot(p.x - x, p.y - y) > 0.05;
+  }
+
   private free(x: number, y: number, own?: GraphEdge): boolean {
     const p = this.pos;
     p.x = x;
@@ -407,13 +438,13 @@ export class Crowd {
    * or water where someone would stand at (x, y). Tested a little narrower than a person, so the
    * wall they walk beside doesn't count.
    */
-  private blockedAt(x: number, y: number, z: number, player: PlayerState): boolean {
+  private blockedAt(x: number, y: number, z: number, player: PlayerState, squeeze = false): boolean {
     const p = this.pos;
     p.x = x;
     p.y = y;
     this.walls.resolveCircle(p, RADIUS - 0.03, z);
     this.posts?.resolveCircle(p, RADIUS - 0.03, z);
-    this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z);
+    this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z, squeeze ? SQUEEZE : RADIUS - 0.03);
     return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
   }
 
@@ -435,7 +466,7 @@ export class Crowd {
     const dx = ux * c - uy * s, dy = ux * s + uy * c;
     for (let d = 0.5; d <= reach; d += 0.5) {
       const x = ped.x + dx * d, y = ped.y + dy * d;
-      if (this.blockedAt(x, y, ped.z, player) || (kerb && this.offKerb(x, y)) || this.nearProp(x, y)) return d - 0.5;
+      if (this.blockedAt(x, y, ped.z, player, ped.squeeze > 0) || (kerb && this.offKerb(x, y)) || this.nearProp(x, y)) return d - 0.5;
     }
     return reach;
   }
@@ -761,13 +792,72 @@ export class Crowd {
     return this.free(x, y) ? { x, y } : null;
   }
 
+  /** Seconds without getting HEADWAY nearer than ever to where they're going (`gap` away). */
+  private headway(p: Ped, gap: number, dt: number): void {
+    if (gap < p.lastGap - HEADWAY) {
+      p.lastGap = gap;
+      p.stuck = 0;
+    } else p.stuck += dt;
+  }
+
+  /**
+   * On along the nearest pavement they can walk straight to from where they stand: not over a
+   * carriageway nor through a wall or water (ISSUES P54). False if there's none within 30 m.
+   */
+  private rehome(p: Ped): boolean {
+    const P = [0, 0, 0, 0];
+    let best: { leg: Leg; t: number; offset: number } | null = null, bestD = Infinity;
+    this.graph.forEachNear(p.x, p.y, 30, (edge, s) => {
+      if (!this.canWalk(edge)) return;
+      for (const dir of [1, -1] as const) {
+        const leg = { edge, dir }, [t0, t1] = this.span(leg);
+        const t = Math.min(Math.max(dir > 0 ? s : edge.line.length - s, t0), t1);
+        for (const side of [1, -1] as const) {
+          const offset = this.offsetFor(leg, side);
+          this.graph.point(leg, t, offset, P);
+          const d = Math.hypot(P[0] - p.x, P[1] - p.y);
+          if (d < bestD && this.reachable(p.x, p.y, P[0], P[1], p.z)) {
+            bestD = d;
+            best = { leg, t, offset };
+          }
+        }
+      }
+    });
+    if (!best) return false;
+    Object.assign(p, best);
+    p.route = [];
+    p.crossing = false;
+    return true;
+  }
+
+  /** Whether someone at (x0, y0) can walk straight to (x1, y1): no carriageway, wall, parked vehicle or water between (`wallsOnly`: no wall or water). */
+  private reachable(x0: number, y0: number, x1: number, y1: number, z: number, wallsOnly = false): boolean {
+    if (!wallsOnly && this.crossesRoad([x0, y0, x1, y1], RoadClass.Minor)) return false;
+    const pos = this.pos, len = Math.hypot(x1 - x0, y1 - y0);
+    for (let d = 0.5; d < len + 0.5; d += 0.5) {
+      const k = Math.min(1, d / (len || 1)), x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k;
+      pos.x = x;
+      pos.y = y;
+      this.walls.resolveCircle(pos, RADIUS - 0.03, z);
+      if (!wallsOnly) this.fleet.resolveCircle(pos, RADIUS - 0.03, undefined, z);
+      if (Math.hypot(pos.x - x, pos.y - y) > 0.02 || this.terrain.isOpenWater(x, y)) return false;
+    }
+    return true;
+  }
+
   /** Turns round to walk back the way they came, on the same pavement. */
   private turnRound(p: Ped): void {
     const side = (Math.sign(p.offset) || 1) as 1 | -1;
-    const L = p.leg.edge.line.length;
-    p.leg = { edge: p.leg.edge, dir: (-p.leg.dir) as 1 | -1 };
+    const edge = p.leg.edge, L = edge.line.length;
+    // Back from where they've got to, not from the point they were making for: that may lie past what
+    // stopped them (a wall across the way), and they'd turn round only to make for it again (ISSUES P54).
+    let along = p.leg.dir === 1 ? p.t : L - p.t, near = Infinity;
+    this.graph.forEachNear(p.x, p.y, edge.w / 2 + 4, (e, s, d) => {
+      if (e === edge && d < near) { near = d; along = s; }
+    });
+    p.leg = { edge, dir: (-p.leg.dir) as 1 | -1 };
     const [t0, t1] = this.span(p.leg);
-    p.t = Math.min(Math.max(L - p.t, t0), t1);
+    p.t = Math.min(Math.max((p.leg.dir === 1 ? along : L - along) + 1, t0), t1);
     p.offset = this.offsetFor(p.leg, -side as 1 | -1);
     p.route = [];
     p.crossing = false;
@@ -816,7 +906,7 @@ export class Crowd {
     const dist = Math.hypot(x - px, y - py);
     if (dist > SPAWN_RADIUS || dist < (anywhere ? 12 : 20)) return;
     if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y)) return;
-    if (!this.free(x, y, edge)) return;
+    if (!this.free(x, y, edge) || this.parkedAt(x, y)) return;
     for (const o of this.peds) if (Math.abs(o.x - x) < 1.2 && Math.abs(o.y - y) < 1.2) return;
     this.add(x, y, leg, t, offset, randomLook());
   }
@@ -848,7 +938,7 @@ export class Crowd {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset,
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
-      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity,
+      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0,
       pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
@@ -1888,6 +1978,7 @@ export class Crowd {
           if (w.every <= 0 && !c.up) {
             w.every = 1;
             this.watchSpot(p, w, c.x, c.y);
+            p.lastGap = Infinity;
           }
           dx = w.sx - p.x;
           dy = w.sy - p.y;
@@ -1899,8 +1990,8 @@ export class Crowd {
             dy = c.y - p.y;
           }
           // Held up on the way (a wall, the crowd): they watch from where they've got to.
-          p.stuck = gap > 0.4 && gap > p.lastGap - 0.05 * dt ? p.stuck + dt : 0;
-          p.lastGap = gap;
+          if (gap > 0.4) this.headway(p, gap, dt);
+          else p.stuck = 0;
           if (p.stuck > 2) { w.sx = p.x; w.sy = p.y; p.stuck = 0; }
         }
       } else if (p.bus) {
@@ -1920,7 +2011,9 @@ export class Crowd {
         // Walk toward a point moving along the street (round the corner first, if turning).
         let waiting = false;
         const w = p.route[0];
-        if (w && Math.hypot(w.x - p.x, w.y - p.y) < (w.near ?? 1.2)) {
+        // (A corner inside something, parked e-bikes standing on it: got to once beside it, ISSUES P54.)
+        const wGap = w ? Math.hypot(w.x - p.x, w.y - p.y) : 0;
+        if (w && (wGap < (w.near ?? 1.2) || (!w.cross && wGap < 3.5 && this.blockedAt(w.x, w.y, p.z, player)))) {
           // At the kerb by a zebra crossing: wait for the green man.
           if (w.cross && p.waited < 70 && !this.signals!.walkAcross(w.cross)) {
             waiting = true;
@@ -1942,12 +2035,24 @@ export class Crowd {
         if (!p.route.length && (gap < 1.5 || (gap < 3.5 && this.blockedAt(gx, gy, p.z, player)))) {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
-        }
-        // Getting nowhere (a wall, a crowd): turn back.
-        p.stuck = gap > p.lastGap - 0.02 * dt && gap > 1.5 && !waiting ? p.stuck + dt : 0;
-        p.lastGap = gap;
-        if (p.stuck > 3) {
+        } else if (p.stuck > 1 && !p.route.length && gap < 3.5 && this.span(p.leg)[1] - p.t < 3 && !this.reachable(p.x, p.y, gx, gy, p.z, true)) {
+          // A wall across the way where it ends (a path mapped on through a gateway that isn't there):
+          // back from it, not pressing at it (ISSUES P54). (Held up a moment first: a row of bollards is got through.)
           this.turnRound(p);
+        }
+        // Getting nowhere (a wall, parked e-bikes, a crowd jostling them about on the spot): turn back.
+        if (waiting || Math.hypot(p.x - p.fromX, p.y - p.fromY) > STRAY) {
+          p.fromX = p.x;
+          p.fromY = p.y;
+          p.stuck = 0;
+          p.giveUps = 0;
+        } else p.stuck += dt;
+        if (p.stuck > 3) {
+          // Turned back once and no better: what they make for can't be got to from here (across a
+          // road, past a wall), so on by a pavement they can walk to; then turning back again, and so on (ISSUES P54).
+          if (++p.giveUps % 2 || !this.rehome(p)) this.turnRound(p);
+          // Hemmed in by parked e-bikes (against a wall, or between rows of them): edged out between them.
+          p.squeeze = SQUEEZE_TIME;
           p.stuck = 0;
           p.lastGap = Infinity;
         }
@@ -2027,7 +2132,8 @@ export class Crowd {
     // Round the trunks and posts first: the walls (and what stands outside the shops) have the last word.
     this.posts?.resolveCircle(pos, RADIUS, p.z);
     this.walls.resolveCircle(pos, RADIUS, p.z);
-    this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined, p.z);
+    p.squeeze = Math.max(0, p.squeeze - dt);
+    this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined, p.z, p.squeeze > 0 ? SQUEEZE : RADIUS);
     this.traffic.resolveCircle(pos, RADIUS, false, p.z);
     if (!player.vehicle && !player.riding && Math.abs(player.z - p.z) < LEVEL_GAP) {
       // The player shoulders people aside.
