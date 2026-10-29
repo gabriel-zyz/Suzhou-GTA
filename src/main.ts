@@ -62,7 +62,7 @@ import { Router } from './world/router';
 import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
 import { HEADLAMPS, LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
-import { CLOUD, FOG, PUDDLE, RAIN, Weather, parseWeather, weatherName } from './world/weather';
+import { CLOUD, FOG, MIST, PUDDLE, RAIN, Weather, mistAt, parseWeather, weatherName } from './world/weather';
 import { L, place as placeName, route as routeName } from './lang';
 import { RainStreaks } from './world/rain';
 import { RainCover } from './world/rainCover';
@@ -155,12 +155,19 @@ function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number
   if (l.ride || def?.trike) return { fwd: l.hl * 0.45, up: 1.5 };
   return { fwd: l.hl * 0.36, up: (def?.h ?? 1.45) * 0.74 };
 }
-// Blue overhead, a blue-grey haze at the horizon (docs/art-style.html).
-const SKY = { top: '#6f9bc9', horizon: '#bcc8d0' };
+// Blue overhead, a blue-grey haze at the horizon (docs/art-style.html; world/clock.ts's day look).
+const SKY = { top: '#6f9bc9', horizon: '#b3c2ce', fog: '#a7b8c8' };
 /** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
 const GRADE = 0.75;
-/** Where the city fog turns everything the horizon colour. */
+/** How far the city is drawn (the buildings' cull distance). */
 const FOG_FAR = 2200;
+/**
+ * The clear-weather fog (art-style「远处的简化」, ISSUES B86): the air's blue from 30 m on, everything the haze's
+ * colour by 1900 m, so the far streets go bluer and fainter, layer on layer.
+ */
+const AIR = { near: 30, far: 1900 };
+/** The morning mist (weather.ts MIST): 25 m clear to all mist by 800 m. */
+const MIST_AT = { near: 25, far: 800 };
 /** Parked vehicles nearer than this show in full detail, further off as plain stand-ins. */
 const VEHICLE_DETAIL_DISTANCE = 240;
 
@@ -259,7 +266,7 @@ async function main(): Promise<void> {
   document.getElementById('app')!.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(SKY.horizon, 220, FOG_FAR);
+  scene.fog = new THREE.Fog(SKY.fog, AIR.near, AIR.far);
   const sky = createSky();
   scene.add(sky);
 
@@ -636,6 +643,8 @@ async function main(): Promise<void> {
   let weatherAt = clock.minutes;
   /** The weather's grey, by day and (darker, bluer) by night. */
   const overcast = new THREE.Color(), GREY = new THREE.Color('#9aa2aa');
+  /** The mist's pale grey (lightByClock). */
+  const MIST_WHITE = new THREE.Color('#d3d8db');
   const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
   /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
   const lightByClock = () => {
@@ -672,9 +681,16 @@ async function main(): Promise<void> {
     skyUniforms.horizon.value.lerp(fog.color, f);
     skyUniforms.cloud.value.lerp(fog.color, f);
     // (Nearer on the low picture tier, quality.ts: the clear-weather fog only, rain and fog close in as they do.)
+    // The morning mist (weather.ts MIST) paler than the haze; the dusk's keeps the dusk's warm haze. Under the
+    // rain and the fog.
+    MIST.value = mistAt(clock.day, clock.minutes) * (1 - L.night);
+    const m = MIST.value;
+    if (clock.minutes < 12 * 60) fog.color.lerp(MIST_WHITE, 0.35 * m * (1 - c));
+    skyUniforms.horizon.value.lerp(fog.color, 0.7 * m);
     const view = quality.settings.view;
-    fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(220 * view, 40, r), 6, f);
-    fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(FOG_FAR * view, 650, r), 110, f);
+    const near = THREE.MathUtils.lerp(AIR.near * view, MIST_AT.near, m), far = THREE.MathUtils.lerp(AIR.far * view, MIST_AT.far, m);
+    fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(near, 40, r), 6, f);
+    fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(far, 650, r), 110, f);
     // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
     PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
     const murk = Math.max(r, f);
@@ -699,8 +715,8 @@ async function main(): Promise<void> {
     (scene.fog as THREE.Fog).color.copy(f.fog);
     skyUniforms.top.value.copy(f.top); skyUniforms.horizon.value.copy(f.horizon); skyUniforms.cloud.value.copy(f.cloud);
     WINDOWS.value = f.windows; SHOPS_OPEN.value = f.shops; LAMPS.value = f.lamps;
-    (scene.fog as THREE.Fog).near = 220 * quality.settings.view; (scene.fog as THREE.Fog).far = FOG_FAR * quality.settings.view;
-    skyUniforms.cover.value = 0; HEADLAMPS.value = 0;
+    (scene.fog as THREE.Fog).near = AIR.near * quality.settings.view; (scene.fog as THREE.Fog).far = AIR.far * quality.settings.view;
+    skyUniforms.cover.value = 0; HEADLAMPS.value = 0; MIST.value = 0;
     setNight(0);
   };
   if (!fixedDay) lightByClock();

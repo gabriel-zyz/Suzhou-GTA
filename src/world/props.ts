@@ -327,7 +327,11 @@ function planter(): THREE.BufferGeometry {
   ]);
 }
 
-/** Far-away stand-ins: a bare trunk and one blob for the crown, about a fifth of the triangles. */
+/**
+ * Far-away stand-ins: a bare trunk and one blob for the crown, about a fifth of the triangles. The crowns'
+ * colours are the trees' in full as seen in the town, their gaps and shade and all (ISSUES B86: measured
+ * side by side, the same view drawn all in full and all as stand-ins), so the change to them doesn't show.
+ */
 function far(trunkTop: number, crown: [number, number, number, string] | null, extra: THREE.BufferGeometry[] = []): () => THREE.BufferGeometry {
   return () => {
     const rnd = rng(5);
@@ -338,22 +342,22 @@ function far(trunkTop: number, crown: [number, number, number, string] | null, e
 }
 const paintedFoot = () => colored(new THREE.CylinderGeometry(0.17, 0.21, 1.3, 4, 1, true).translate(0, 0.65, 0), WHITEWASH);
 const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
-  [TreeKind.Camphor]: far(2.6, [2.6, 4.2, 0.72, '#466631']),
-  [TreeKind.Plane]: far(3.8, [3.1, 6.3, 0.55, '#64823e']),
-  [TreeKind.CamphorStreet]: () => far(2.6, [2.6, 4.2, 0.72, '#466631'], [paintedFoot()])(),
-  [TreeKind.PlaneStreet]: () => far(3.8, [3.1, 6.3, 0.55, '#64823e'], [paintedFoot()])(),
+  [TreeKind.Camphor]: far(2.6, [2.6, 4.2, 0.72, '#3f5b29']),
+  [TreeKind.Plane]: far(3.8, [3.1, 6.3, 0.55, '#5b752f']),
+  [TreeKind.CamphorStreet]: () => far(2.6, [2.6, 4.2, 0.72, '#3f5b29'], [paintedFoot()])(),
+  [TreeKind.PlaneStreet]: () => far(3.8, [3.1, 6.3, 0.55, '#5b752f'], [paintedFoot()])(),
   [TreeKind.Willow]: () => mergeGeometries([
     colored(new THREE.CylinderGeometry(0.1, 0.18, 2.8, 4, 1, true).translate(0.15, 1.4, 0), '#5a4a3a'),
-    colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#86a442'),
-    colored(new THREE.ConeGeometry(1.45, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#8aa845'),
+    colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#6c823b'),
+    colored(new THREE.ConeGeometry(1.45, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#6f853d'),
   ]),
-  [TreeKind.Osmanthus]: far(1.0, [1.7, 2.1, 0.8, '#3f5e30']),
-  [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#304b2d']),
-  [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#678f3e'),
-  [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#b4462b']),
-  [TreeKind.Ginkgo]: far(3.6, [1.9, 5.8, 1.75, '#8fa040']),
-  [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#d8ab2c']),
-  [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#d8ab2c'], [paintedFoot()])(),
+  [TreeKind.Osmanthus]: far(1.0, [1.7, 2.1, 0.8, '#3a5628']),
+  [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#284025']),
+  [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#557531'),
+  [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#8d381f']),
+  [TreeKind.Ginkgo]: far(3.6, [1.9, 5.8, 1.75, '#758331']),
+  [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#ab8825']),
+  [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#ab8825'], [paintedFoot()])(),
 };
 
 /** Street lamp with its arm along local +x. */
@@ -627,9 +631,9 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   farGroup.name = 'trees-far';
   const small = new THREE.Group();
   small.name = 'small-props';
-  // Stand-ins and lamps: flat colours.
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
-  const doubleSided = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, side: THREE.DoubleSide });
+  // Stand-ins and lamps: flat colours, Lambert as the leaves are (art-style 全局参数, ISSUES B86).
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const doubleSided = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   const leaves = leafMaterial(anisotropy);
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -682,7 +686,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   for (const m of standIns.meshes) farGroup.add(m);
 
   // The lamps' heads and lanterns' panels (the pale parts) light up after dark (art-style「昼夜」).
-  const lampMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
+  const lampMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   lampMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uLamps = LAMPS;
     shader.fragmentShader = shader.fragmentShader

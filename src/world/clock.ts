@@ -71,7 +71,7 @@ interface Look {
   top: string; horizon: string; cloud: string; fog: string;
 }
 const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
-  day: { sun: '#fff0d6', sunI: 2.7, sky: '#c9d6e2', ground: '#8a826f', skyI: 2.2, top: '#6f9bc9', horizon: '#bcc8d0', cloud: '#ffffff', fog: '#bcc8d0' },
+  day: { sun: '#fff0d6', sunI: 2.7, sky: '#c9d6e2', ground: '#8a826f', skyI: 2.2, top: '#6f9bc9', horizon: '#b3c2ce', cloud: '#ffffff', fog: '#a7b8c8' },
   // Low orange sun, long shadows; a pale pink-grey sky, the haze a little warm.
   dawn: { sun: '#ffcf9e', sunI: 1.5, sky: '#c9d0dc', ground: '#7a7060', skyI: 1.4, top: '#9eabc4', horizon: '#e4cdbc', cloud: '#f6dccb', fog: '#d9cfc6' },
   // The sun on the horizon, orange-red; an orange-pink sky, the haze warm.

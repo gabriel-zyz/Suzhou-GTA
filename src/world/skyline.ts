@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NIGHT, WINDOWS } from './night';
-import { FOG, RAIN } from './weather';
+import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 
 // Beyond the old town: the towers of Suzhou Industrial Park round Jinji Lake (金鸡湖) with the Gate
@@ -190,6 +190,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
     shader.uniforms.uWindows = WINDOWS;
     shader.uniforms.uFogW = FOG;
     shader.uniforms.uRainW = RAIN;
+    shader.uniforms.uMistW = MIST;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -219,6 +220,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         uniform float uWindows;
         uniform float uFogW;
         uniform float uRainW;
+        uniform float uMistW;
         varying vec3 vSkyWorld;
         varying vec3 vSkyN;
         varying vec2 vFacade;
@@ -295,9 +297,10 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         outgoingLight += lamp * lit * 0.75;
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
-        float skyHaze = max(1.0 - exp(-skyDist / 9000.0), 0.9 * (1.0 - smoothstep(0.0, 50.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
+        float skyHaze = max(1.0 - exp(-skyDist / 4500.0), 0.9 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
         // Rain and fog hide the far towers (world/weather.ts).
-        skyHaze = max(skyHaze, max(uFogW, uRainW * 0.75));
+        // The morning mist hides the towers as it does the far streets (ISSUES B86).
+        skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));
         outgoingLight = mix(outgoingLight, uHaze, skyHaze);
         #include <opaque_fragment>`,
       );

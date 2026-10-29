@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { L } from '../lang';
+import { sunTimes } from './clock';
 
 // The weather (art-style「昼夜、天气、季节」, ROADMAP phase 8, ISSUES B81): clear, overcast, rain and the
 // winter mornings' thick fog, changing every few game hours, from one to the next gradually. The plum
@@ -13,6 +14,8 @@ export const CLOUD = { value: 0 };
 export const RAIN = { value: 0 };
 /** How thick the fog (0-1). Shader uniform. */
 export const FOG = { value: 0 };
+/** How thick the clear days' mist (0-1): mornings by the clock, a little at dusk (mistAt). Shader uniform. */
+export const MIST = { value: 0 };
 /** How wet the ground is (0-1): darkened, puddles; it dries slowly after the rain. Shader uniform. */
 export const WET = { value: 0 };
 
@@ -32,6 +35,25 @@ const TURN = 40, WETTING = 12, DRYING = 150;
 
 /** The plum rains (梅雨, day of the year) and the winter (fog on its mornings). */
 const PLUM = [165, 190], WINTER_END = 59, WINTER_START = 305;
+
+const ramp = (x: number, a: number, b: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+const ease = (x: number) => x * x * (3 - 2 * x);
+
+/**
+ * The clear days' mist by the clock (art-style「远处的简化」, ISSUES B86): the water in the air off the canals
+ * and the lakes, thin in the early morning, gone by mid-morning; thicker in the plum rains and the winter;
+ * some mornings more than others; a little again as the sun goes down. (The night's dark takes it over.)
+ */
+export function mistAt(day: number, minute: number): number {
+  const h = Math.sin(day * 12.9898) * 43758.5453;
+  const some = h - Math.floor(h);
+  const thick = (day >= PLUM[0] && day <= PLUM[1]) || day >= WINTER_START || day < WINTER_END;
+  const peak = thick ? 0.75 + 0.25 * some : 0.35 + 0.35 * some;
+  const morning = ease(ramp(minute, 4 * 60, 5.5 * 60)) * (1 - ease(ramp(minute, 8 * 60, 10 * 60)));
+  const set = sunTimes(day).set;
+  const dusk = 0.3 * ease(ramp(minute, set - 60, set)) * (1 - ease(ramp(minute, set + 30, set + 120)));
+  return peak * Math.max(morning, dusk);
+}
 
 export class Weather {
   kind: WeatherKind = 'clear';

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>远景方案对比</title>
+<style>
+/* 版式和 art-style.html、ui-options.html 同一套纸色。图都是游戏实拍（scripts/shot.mjs），每个方案同三个机位。 */
+:root {
+  --bg: #f6f4ef; --card: #ffffff; --ink: #24272b; --soft: #5d6168; --line: #e2ded5;
+  --tag: #efe9dd; --warn: #b4441f; --ok: #3f6b35;
+  --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --tag: #2e2c28; --warn: #e07a55; --ok: #8cbf7a; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --tag: #2e2c28; --warn: #e07a55; --ok: #8cbf7a; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 var(--sans); }
+main { max-width: 1180px; margin: 0 auto; padding: 28px 16px 96px; }
+h1 { font-size: 30px; line-height: 1.3; margin: 0 0 6px; letter-spacing: 1px; }
+h2 { font-size: 21px; margin: 48px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); scroll-margin-top: 60px; }
+h2 small { font-size: 14px; font-weight: 500; color: var(--soft); margin-left: 8px; }
+p { margin: 6px 0; max-width: 48em; }
+.meta { color: var(--soft); font-size: 13px; }
+code { font: 12.5px var(--mono); background: var(--tag); padding: 1px 5px; border-radius: 4px; }
+nav { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; }
+nav a { text-decoration: none; color: var(--ink); background: var(--tag); padding: 3px 10px; border-radius: 14px; font-size: 13px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin: 12px 0; }
+.shots figure { margin: 0; min-width: 0; }
+.shots img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; background: #222; }
+.shots figcaption { font-size: 12px; color: var(--soft); margin-top: 2px; }
+.grid { display: grid; gap: 12px; margin: 12px 0; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h3 { margin: 0 0 4px; font-size: 15px; }
+.card p { margin: 0; font-size: 14px; }
+.card.good { border-left: 4px solid var(--ok); }
+.card.bad { border-left: 4px solid var(--warn); }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: var(--tag); white-space: nowrap; }
+.fix img { display: block; width: 100%; max-width: 680px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+<h1>远景方案对比</h1>
+<p class="meta">2026-10-30 · ROADMAP 第 8 阶段 ④ · ISSUES B85 · 图都是游戏实拍，11:00 晴，中档画质；每个方案同三个机位：人民路上空 45 m 往北看北寺塔（约 1.1 公里外）、观前街西头往东看（约 450 m）、东护城河上空 40 m 往园区看</p>
+<p>界面保持现在的样子（B84 用户定）。远处怎么简化，下面五个方案：A 是现在的；B、C 学 GTA（圣安地列斯、GTA5）；D 用颜色分远近；E 让远处随时段变。B、D、E 可以和别的方案叠着用。不管选哪个，最后都要做「都要修的」那几项。</p>
+
+<nav><a href="#a">A 现在</a><a href="#b">B 圣安地列斯</a><a href="#c">C GTA5</a><a href="#d">D 空气透视</a><a href="#e">E 随时段变</a><a href="#fix">都要修的</a><a href="#cmp">对比</a></nav>
+
+<h2 id="a">A 现在的 <small>雾 220–2200 m，按距离换替身</small></h2>
+<div class="shots">
+  <figure><a href="far-options/now_high.jpg"><img src="far-options/now_high.jpg" alt="A 人民路上空往北"></a><figcaption>人民路上空往北，北寺塔在正中远处</figcaption></figure>
+  <figure><a href="far-options/now_gq.jpg"><img src="far-options/now_gq.jpg" alt="A 观前街往东"></a><figcaption>观前街往东</figcaption></figure>
+  <figure><a href="far-options/now_east.jpg"><img src="far-options/now_east.jpg" alt="A 往东看园区"></a><figcaption>往东看园区</figcaption></figure>
+</div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>设计稿「远处的简化」那张距离表：雾 220 m 开始发灰、2200 m 全成蓝灰；树 70 m 外换团块，房屋细节 220 m，招牌 110 m 外是色块；城外高楼一层自己的淡雾。</p></div>
+  <div class="card good"><h3>好的</h3><p>一公里外的北寺塔、园区高楼都看得清，认路方便；10-05 你定的「雾取最小」就是这个。</p></div>
+  <div class="card bad"><h3>不足</h3><p>远处太清楚，几百米外的房子还是一样亮、一样灰，看不出远近，像模型；替身的毛病（下面「都要修的」）也最容易看到。</p></div>
+</div>
+
+<h2 id="b">B 圣安地列斯式 <small>近处起雾，远处直接没进雾里</small></h2>
+<div class="shots">
+  <figure><a href="far-options/sa_high.jpg"><img src="far-options/sa_high.jpg" alt="B 人民路上空往北"></a><figcaption>人民路上空往北：北寺塔看不见了</figcaption></figure>
+  <figure><a href="far-options/sa_gq.jpg"><img src="far-options/sa_gq.jpg" alt="B 观前街往东"></a><figcaption>观前街往东：街尾淡进雾里</figcaption></figure>
+  <figure><a href="far-options/sa_east.jpg"><img src="far-options/sa_east.jpg" alt="B 往东看园区"></a><figcaption>往东：园区不画</figcaption></figure>
+</div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>圣安地列斯那种视距：雾 60 m 开始、700 m 全白；所有替身距离乘 0.45（树 30 m、房屋细节 100 m 就换）；城外高楼不画。</p></div>
+  <div class="card good"><h3>好的</h3><p>最有老 GTA 的味道，远处朦朦胧胧；画的东西少，低配电脑最省；换替身都发生在雾里，基本看不到。</p></div>
+  <div class="card bad"><h3>不足</h3><p>和 10-05 你定的「雾取最小、远处的塔和城门看得见」相反；北寺塔、园区高楼看不见，认不了方向；晴天中午也雾蒙蒙，不像苏州的晴天。</p></div>
+</div>
+
+<h2 id="c">C GTA5 式 <small>看得更远，细节留得更久</small></h2>
+<div class="shots">
+  <figure><a href="far-options/v5_high.jpg"><img src="far-options/v5_high.jpg" alt="C 人民路上空往北"></a><figcaption>人民路上空往北</figcaption></figure>
+  <figure><a href="far-options/v5_gq.jpg"><img src="far-options/v5_gq.jpg" alt="C 观前街往东"></a><figcaption>观前街往东</figcaption></figure>
+  <figure><a href="far-options/v5_east.jpg"><img src="far-options/v5_east.jpg" alt="C 往东看园区"></a><figcaption>往东看园区</figcaption></figure>
+</div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>所有距离乘 1.6：雾 350–3500 m，树 110 m、房屋细节 350 m、招牌写字 175 m 才换。比高档（乘 1.3）还远。</p></div>
+  <div class="card good"><h3>好的</h3><p>中远处（100–400 m）的房子有空调阳台、树是整棵的，从高处看更细；最清楚。</p></div>
+  <div class="card bad"><h3>不足</h3><p>从图上看和 A 差不多：古城房子矮，一公里外本来就小，多画的东西看不太出来；房屋细节的区块约多两倍半，内存和每帧的时间都涨，一般电脑会掉帧。</p></div>
+</div>
+
+<h2 id="d">D 空气透视 <small>距离不变，越远越蓝越淡</small></h2>
+<div class="shots">
+  <figure><a href="far-options/air_high.jpg"><img src="far-options/air_high.jpg" alt="D 人民路上空往北"></a><figcaption>人民路上空往北</figcaption></figure>
+  <figure><a href="far-options/air_gq.jpg"><img src="far-options/air_gq.jpg" alt="D 观前街往东"></a><figcaption>观前街往东</figcaption></figure>
+  <figure><a href="far-options/air_east.jpg"><img src="far-options/air_east.jpg" alt="D 往东看园区"></a><figcaption>往东看园区</figcaption></figure>
+</div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>视距和替身照 A；雾从 30 m 就开始、到 1900 m 才全满，颜色往蓝灰 <code>#8fa7c2</code> 压：近处清楚，一两百米外开始泛蓝，越远越淡，远景一层层像剪影。参考图背景、设计稿「风格要点」写的那种空气感。</p></div>
+  <div class="card good"><h3>好的</h3><p>看得出远近，画面更有层次；北寺塔、园区还看得见；不多花性能。</p></div>
+  <div class="card bad"><h3>不足</h3><p>晴天中午的效果比较淡（看第三张最明显）；近处 30 m 就开始加一点蓝，整体颜色比现在冷一点，调色要跟着再试。</p></div>
+</div>
+
+<h2 id="e">E 随时段变 <small>清晨起一层薄雾，中午散开</small></h2>
+<div class="shots">
+  <figure><a href="far-options/morn_high.jpg"><img src="far-options/morn_high.jpg" alt="E 人民路上空往北，清晨"></a><figcaption>7:00 人民路上空往北（园区高楼浮在雾上是样图拼的，做的时候一起淡进去）</figcaption></figure>
+  <figure><a href="far-options/morn_gq.jpg"><img src="far-options/morn_gq.jpg" alt="E 观前街往东，清晨"></a><figcaption>7:00 观前街往东</figcaption></figure>
+  <figure><a href="far-options/morn_east.jpg"><img src="far-options/morn_east.jpg" alt="E 往东看园区，清晨"></a><figcaption>7:00 往东看园区</figcaption></figure>
+</div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>雾的远近跟着钟点走：清晨 5–8 点一层薄雾（25–800 m，比天气里的「大雾」轻得多），九点后慢慢散到中午的 A（或 D）；傍晚雾偏暖、稍近一点；夜里照现在。梅雨季、冬天清晨更浓。中午的图就是 A 或 D。</p></div>
+  <div class="card good"><h3>好的</h3><p>苏州清早河边真有这层水汽，一天里看起来不一样；早上像 B 那样有味道，中午照样看得见北寺塔。</p></div>
+  <div class="card bad"><h3>不足</h3><p>只管一部分时间，中午还是要在 A、D 里选一个；城外高楼的淡雾要跟着一起调，不然会浮在雾上（第一张那样）。</p></div>
+</div>
+
+<h2 id="fix">不管选哪个都要修的</h2>
+<div class="grid fix">
+  <div class="card"><a href="far-options/trees.jpg"><img src="far-options/trees.jpg" alt="树的替身颜色比近处的树亮"></a><p class="meta">A 第一张局部放大：整棵的树中间夹着黄绿色的多面体团块</p></div>
+  <div class="card bad"><h3>树的替身跳色</h3><p>银杏（<code>#8fa040</code>）、悬铃木（<code>#64823e</code>）的替身团块比整棵树亮、偏黄，同一片树里一半整棵一半团块时一眼看得出（<code>props.ts</code> <code>COARSE</code>）。违反「替身和本体同一个平均色」。替身颜色改取近处树冠的平均色，整片一起换。</p></div>
+  <div class="card bad"><h3>城外高楼的雾跟着变</h3><p>天际线（<code>skyline.ts</code>）用自己的一层雾，城里的雾变近时它不跟着，高楼浮在雾上。选 B 或 E 都得改成跟城里的雾一起淡。</p></div>
+</div>
+
+<h2 id="cmp">对比</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>方案</th><th>北寺塔、园区看得见</th><th>看得出远近</th><th>老 GTA 味</th><th>性能</th><th>和以前定的</th></tr></thead>
+<tbody>
+<tr><td>A 现在</td><td>清楚</td><td>弱</td><td>一般</td><td>现在这样</td><td>就是 10-05 定的</td></tr>
+<tr><td>B 圣安地列斯</td><td>看不见</td><td>强</td><td>最浓</td><td>最省</td><td>推翻「雾取最小」</td></tr>
+<tr><td>C GTA5</td><td>清楚</td><td>弱</td><td>淡</td><td>最费</td><td>不冲突</td></tr>
+<tr><td>D 空气透视</td><td>看得见，偏蓝</td><td>中</td><td>中</td><td>不变</td><td>不冲突（照「风格要点」的蓝灰空气）</td></tr>
+<tr><td>E 随时段变</td><td>中午看得见，清晨看不见</td><td>清晨强</td><td>清晨浓</td><td>不变</td><td>不冲突，中午选 A 或 D</td></tr>
+</tbody></table></div>
+<p>可以叠着用，比如 <b>D + E</b>：平时是 D 的蓝色远景，清晨起一层薄雾。</p>
+</main>
+</body>
+</html>

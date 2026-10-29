@@ -157,11 +157,11 @@ dl.spec dd { margin: 0; }
 <main>
 <h1>地上苏E美术风格设计稿</h1>
 <p class="meta">2026-10-05 · 参考：用户给的圣安地列斯画风图（主角骑黄色共享单车上班） · 只改画风：街道布局、地图、路宽、房子位置、店名一律不动</p>
-<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）；10-19 第 5 阶段补了「<a href="#motion">动作</a>」「<a href="#animals">动物</a>」「<a href="#damage">撞坏的样子</a>」三节（ISSUES B79），远处的简化、界面到第 8 阶段再补。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）；10-09 补了公厕和小区里的设施、执勤和环卫的车、银杏和桂花（ISSUES B62）。</p>
+<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）；10-19 第 5 阶段补了「<a href="#motion">动作</a>」「<a href="#animals">动物</a>」「<a href="#damage">撞坏的样子</a>」三节（ISSUES B79），10-30 第 8 阶段补了「<a href="#far">远处的简化</a>」「<a href="#ui">界面</a>」两节（ISSUES B83），五项都补齐了。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）；10-09 补了公厕和小区里的设施、执勤和环卫的车、银杏和桂花（ISSUES B62）。</p>
 <p class="lead">画风学《圣安地列斯》：模型面数低、棱角看得出来，细节全靠贴图；贴图像照片又像手绘，明暗和脏旧都画在上面；白天的光柔和，远处有一层蓝灰色的雾。下面的样板都是本页实时渲染的 3D，可以拖动转着看。</p>
 
 <nav class="toc" aria-label="目录">
-  <a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
+  <a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#far">远处的简化</a><a href="#ui">界面</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
 </nav>
 
 <section id="ref">
@@ -293,7 +293,7 @@ dl.spec dd { margin: 0; }
     <tr><td>树</td><td>多面体树冠</td><td>树干七棱柱 + 交叉插片树冠（透明裁切）</td><td>远处换成实心团，避免插片闪烁</td></tr>
     <tr><td>光照</td><td>半球光 1.15 + 太阳 2.3，Neutral 色调映射</td><td>半球光 2.2（天 #c9d6e2、地 #8a826f）+ 偏暖太阳 2.7（#fff0d6），不做色调映射</td><td>太阳高度约 50°，从左前方来</td></tr>
     <tr><td>阴影</td><td>2048 阴影贴图</td><td>保留，变软变淡（强度 0.6，模糊半径 3）</td><td>树冠插片投下斑驳的影子</td></tr>
-    <tr><td>雾</td><td>线性雾 220–2200 m，颜色 #d5dde0</td><td>保持 220–2200 m，颜色换成蓝灰 #bcc8d0</td><td>用户定了雾浓度取最小（10-05），远处的塔和城门照样看得见</td></tr>
+    <tr><td>雾</td><td>线性雾 220–2200 m，颜色 #d5dde0</td><td>30–1900 m 空气透视，颜色蓝灰 #a7b8c8；清晨薄雾 25–800 m（「远处的简化」）</td><td>10-05 定过雾取最小；10-30 用户改选空气透视 + 随时段变，远处的塔和城门照样看得见</td></tr>
     <tr><td>天空</td><td>两色渐变</td><td>渐变 + 薄云贴图</td><td>地平线发白发灰</td></tr>
     <tr><td>调色</td><td>无</td><td>后期一遍：偏暖、降饱和 12%、暗部提亮</td><td>用户定了强度 75%（10-05）；地址加 <code>?grade=0..100</code> 可改</td></tr>
   </tbody>
@@ -735,6 +735,68 @@ dl.spec dd { margin: 0; }
 </div>
 </section>
 
+<section id="far">
+<h2>远处的简化 <span class="badge new">10-30 补</span></h2>
+<p>远处的东西照圣安地列斯的办法：离得越远画得越简单，换替身时看不出来；再加一层空气透视，越远越蓝越淡（用户 10-30 从五个方案里选了「D 空气透视 + E 随时段变」，<code>docs/far-options.html</code>，ISSUES B85、B86）。三条规矩：<b>①</b>换的距离放在细节已经小到两三个像素的地方，或者藏进雾里；<b>②</b>替身和本体同一个轮廓、同一个平均色，换的时候不跳色、不闪；<b>③</b>认路用的东西（塔、城门、桥、园区高楼、大招牌）远处也留着。下面的距离都是中档画质的，低档乘 0.75、高档乘 1.3（<code>quality.ts</code> 的 <code>view</code>，ISSUES F15）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>离镜头</th><th>画成什么样</th></tr></thead>
+<tbody>
+<tr><td>50 m 以内（近）</td><td>什么都是完整的：停着的车全模型带车窗、车里坐人（50 m），停着的单车电动车全模型（40 m）；店里的家具 60 m 内摆、店里的人 34 m 内画；路人都在 100 m 内</td></tr>
+<tr><td>50–250 m（中）</td><td>树 70 m 外换替身：光树干加一团实心树冠，三角形约五分之一，不用插片（远处插片会闪，G6）；停着的车 50–240 m 去掉车窗、车里和小件，轮廓不变；空调、阳台、披檐 220 m 内有（F17）；招牌 110 m 内写字，外面是招牌底色的一块（1.5 m 以上的大招牌一直写字，F18）；店里的房间 150 m；路灯脚下的光圈 170 m；电线 160 m、电缆 220 m；落叶和小设施 260 m</td></tr>
+<tr><td>250–2200 m（远）</td><td>房子只剩墙和屋顶，窗格在着色器里画，小到两三个像素就淡成平均色、不闪（B73）；停着的车 240–900 m 是一个车身色的方块；电线杆 600 m、护栏 700 m、地标的小件 1000 m、树的替身 1100 m、船 1200 m；城市的雾 30 m 就开始一点点泛蓝，一两百米外看得出，到 1900 m 全成雾的蓝灰 #a7b8c8（地平线 #b3c2ce）；远处一层层像剪影；塔、城门、房子一直画到 2200 m</td></tr>
+<tr><td>护城河外（天际线）</td><td>园区高楼和东方之门、虎丘塔、四周的高层小区：一层自己的雾（三公里外约淡一半），贴地 90 m 更浓，楼脚融进雾里；清晨起雾、下雨、大雾时跟城里的雾一起淡掉，不浮在雾上；白天只剩轮廓，夜里一格一格亮窗（B73、B80、B86）</td></tr>
+</tbody></table></div>
+<div class="grid g3">
+  <div class="card"><h3>换的时候看不出</h3><p>替身和本体同轮廓、同颜色（树的替身颜色是同一个画面全画整棵、全画替身对着量出来的，连树冠的空隙和阴影一起算，比本体的叶子色暗一些，B86）；替身也用 Lambert；每 0.2–0.25 秒按区块检查一次，一块一块换。房屋细节每帧最多花 3 ms 生成，比显示的范围多建 40 m、多留 120 m，来回走不会反复建了拆、拆了建（F17）。</p></div>
+  <div class="card"><h3>人和车不凭空冒出</h3><p>路人、车流只在镜头看不见的地方、55 m 以外出现和走掉，不会在眼前突然出现或消失。开着的车远处也换没有车窗的替身。</p></div>
+  <div class="card"><h3>认路的东西留着</h3><p>北寺塔、双塔、瑞光塔、城门、园区高楼在雾里留着轮廓，站在街上抬头认得出方向；大招牌远处也写着字。</p></div>
+  <div class="card"><h3>随时段变</h3><p>晴天清晨四点起一层薄雾，五点半到八点最浓（25–800 m，雾色偏白），十点前散成白天的空气透视；梅雨季和冬天浓、平常淡，每天早上不一样；日落前后一小时再起一点，颜色跟着傍晚偏暖；夜里照白天的距离（B86）。</p></div>
+  <div class="card"><h3>天气和画质</h3><p>雨天雾拉到 40–650 m、大雾 6–110 m（B81），远处的东西跟着隐进雾里；低档整体看得近一些、人车少四成，高档远一些。换画质时只改距离，替身本身不变。</p></div>
+  <div class="card no"><h3>不做的</h3><p>不用纸片冒充（纸片人、纸片树、贴图远景）；远处不加景深模糊；雾只做空气透视和清晨薄雾，不再调浓来遮丑；不让东西在雾里面一下子出现。</p></div>
+</div>
+</section>
+
+<section id="ui">
+<h2>界面 <span class="badge new">10-30 补</span></h2>
+<p>界面学圣安地列斯：画面上东西少，只在用得上的时候出来；字粗、带深色阴影，白天、夜里、雨天都看得清，界面本身不随天色变。全游戏一套颜色、一套字体：标题页、HUD、暂停菜单、大地图都照下面的。</p>
+<h3>颜色</h3>
+<div class="palette">
+  <div class="chip"><i style="background:#101418"></i><span>底色<br><code>#101418</code> 载入、菜单底</span></div>
+  <div class="chip"><i style="background:rgb(12 15 18 / 0.66)"></i><span>面板<br><code>#0c0f12</code> 66%，背后模糊</span></div>
+  <div class="chip"><i style="background:#f3efe6"></i><span>字<br><code>#f3efe6</code> 暖白，不用纯白</span></div>
+  <div class="chip"><i style="background:#e8b64c"></i><span>金（主强调）<br><code>#e8b64c</code></span></div>
+  <div class="chip"><i style="background:#b8322c"></i><span>红（提醒）<br><code>#b8322c</code></span></div>
+  <div class="chip"><i style="background:#efeae0"></i><span>键帽<br><code>#efeae0</code> 底、深色字</span></div>
+  <div class="chip"><i style="background:#d9c88a"></i><span>体力<br><code>#d9c88a</code>，快没了 <code>#c9563c</code></span></div>
+  <div class="chip"><i style="background:#1f4ea3"></i><span>苏E 车牌蓝<br><code>#1f4ea3</code> 标题</span></div>
+  <div class="chip"><i style="background:#d65ae0"></i><span>地图路线<br><code>#d65ae0</code></span></div>
+</div>
+<p>金色只用在「现在该看这里」：选中的菜单项、地标牌、走近时的按键提示、地图上的景点、标题下划线。红色只用在通知和操作说明的边上。别的地方不加新颜色。</p>
+<h3>字</h3>
+<div class="grid g3">
+  <div class="card"><h3>正文</h3><p>苹方、思源黑体、微软雅黑，看电脑上有哪个；街名 26 px 特粗、片区 11 px 字距拉开、提示 13–16 px 粗体。都带一层深色阴影，不加描边框。</p></div>
+  <div class="card"><h3>标题</h3><p>「地上」用思源黑体 Black，往前斜，像开太快；「苏E」做成蓝底白字的车牌，和车上的一样（P50）。英文版 GUSU 车牌加 Anton 斜体 RAMPAGE（P53）。两种字体都只截用到的字。</p></div>
+  <div class="card"><h3>数字</h3><p>时间、速度、帧数用等宽数字，跳的时候不晃。速度表是窄体大数字，下面一行小字 km/h。</p></div>
+</div>
+<h3>摆在哪、什么时候出来</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>位置</th><th>什么</th><th>什么时候</th></tr></thead>
+<tbody>
+<tr><td>左下</td><td>圆形小地图（200 px，手机 140 px）；右边从上到下：时间和天气、街名、片区；到了景点多一块金底黑字的牌子；小地图上面一条细细的体力</td><td>一直有；体力只在没满时</td></tr>
+<tr><td>右下</td><td>速度表</td><td>开车、骑车时</td></tr>
+<tr><td>右上</td><td>按键提示；按 H 展开，只列现在用得上的键（走路、开车、游泳各一套，P48）</td><td>开局几秒后淡掉；手机上不显示</td></tr>
+<tr><td>中下</td><td>走近时的按键提示，金边，键画成键帽：「按 F 上车」「按 F 扫码骑单车」「按 G 抢公交」</td><td>走到车门、公交、码头、梯子边</td></tr>
+<tr><td>上方</td><td>通知，红边：「抢到一辆车！」「跳车！」「卡住了，送回人行道」</td><td>一两秒就走</td></tr>
+<tr><td>全屏</td><td>标题页、暂停菜单（Esc）、大地图（M）；跳过路程时黑场过渡</td><td>按键打开</td></tr>
+</tbody></table></div>
+<div class="grid g3">
+  <div class="card"><h3>菜单</h3><p>标题页和暂停菜单一个样子：左边一列大字按钮，选中的变金色、左边一道金线和一点金色渐变；右边一块面板放操作说明和设置；背后是压暗的游戏画面（P48、P50）。</p></div>
+  <div class="card"><h3>地图</h3><p>深底 <code>#20252a</code>，绿地 <code>#2e4834</code>，水 <code>#2c5c70</code>，房子 <code>#3b4148</code>；路按五类由浅到深，大马路最亮。图标是圆底白字：医院红十字、警（藏蓝）、消（红）、渡（青蓝）、公交（蓝）。主角是白箭头，镜头朝向一个红「N」（P47）。</p></div>
+  <div class="card"><h3>中英两版</h3><p>同一套样式，英文不加中文的字距；招牌和城里画的字不跟着变（P52）。</p></div>
+  <div class="card no"><h3>不做的</h3><p>不放血条、钱、武器、通缉星（第 7 阶段再定）；不用仿 GTA 的字体，不放真实品牌的标；按钮不做立体、发光、彩色渐变；HUD 不随白天夜里换色；不做准星和受伤红屏。</p></div>
+</div>
+</section>
+
 <section id="streets">
 <h2>五类街道</h2>
 <p>断面尺寸全部照 <a href="road-standard.md">路面规范</a>，房子的样子照游戏现有的立面种类。下面每一段都是 60–90 m 的样板路段，<b>只是示意</b>（定稿规则第 6 条）：具体某条街照百度全景做。</p>
@@ -801,6 +863,7 @@ dl.spec dd { margin: 0; }
     <tr><td>银杏、桂花（10-09）</td><td class="num">4 街道设施和绿化</td><td>（10-09）已做（G7）：银杏、桂花照样张改树形，小区里多种桂花。没做：桂花开花（游戏没有季节）</td></tr>
     <tr><td>店里面：面馆、便利店、书场的画法，其他店照着各画一张图集</td><td class="num">3 建筑和店面</td><td>（10-09）已做（B54）：日光灯管、脏旧的地和墙、面馆、书场、扫码牌</td></tr>
     <tr><td>昼夜、天气、季节：四个时段的光、窗户和招牌夜里发光、雨（湿路面、积水、倒影）、雾、四季的树和落叶</td><td class="num">立面发光图归 3，路灯归 4，路人按时段刷归 5，光和天气的切换归 8</td><td>（10-09）立面、店里、招牌夜里发光已做（B55，<code>?night=1</code> 看）。没做：游戏时钟和光的切换、雨、雾、四季</td></tr>
+    <tr><td>远处的简化、界面（10-30）</td><td class="num">8 打磨和发布（④ 画面整体统一）</td><td>（10-30）按游戏里已经做成的写成规矩；还要统一的记在 ISSUES B83</td></tr>
   </tbody>
 </table>
 </div>
@@ -814,7 +877,7 @@ dl.spec dd { margin: 0; }
 <h3>需要你定的</h3>
 <ul>
   <li>调色强度：<b>已定 75%</b>（10-05）。</li>
-  <li>雾的远近：<b>已定取最小浓度</b>，保持游戏原来的 220–2200 m，只换成蓝灰色（10-05）。</li>
+  <li>雾的远近：<b>已定取最小浓度</b>，保持游戏原来的 220–2200 m，只换成蓝灰色（10-05）。10-30 改成空气透视 30–1900 m 加清晨薄雾（「远处的简化」，B86）。</li>
   <li>这份规范定稿：已确认，10-06 锁住（连同街道设施、老新村、车型、人和车、路人分类、河道、地标、路面小东西、店里面、昼夜天气季节）。</li>
   <li>街头和破旧（10-07）：涂鸦<b>已定</b>零星、不大，十全街和五卅路稍多；10-08 用户要求改成黑白、手写、看不出英文的假字母（四种样式见「街头和破旧」的样张，用户 10-08 <b>已定</b>，已做进游戏）；纹身馆、二手球鞋店、电玩城、台球<b>已定</b>进店名池，球鞋店集中在五卅路，电玩城和台球集中在观前街。</li>
   <li>环卫工的衣服（10-09 发现，10-12 定）：照十全街 2022 年全景改成深绿上衣加黄绿反光马甲（原来画的是橘色马甲罩灰色长袖）。</li>

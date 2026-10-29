@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>界面方案对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Anton&family=Noto+Sans+SC:wght@500;700;900&family=Noto+Serif+SC:wght@700;900&display=swap" rel="stylesheet">
+<style>
+/* 版式和 art-style.html 同一套纸色；样图是 1280×800 的游戏画面，按页面宽度缩放。 */
+:root {
+  --bg: #f6f4ef; --card: #ffffff; --ink: #24272b; --soft: #5d6168; --line: #e2ded5;
+  --accent: #8a5a2b; --tag: #efe9dd; --warn: #b4441f;
+  --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --accent: #d59a5c; --tag: #2e2c28; --warn: #e07a55; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --accent: #d59a5c; --tag: #2e2c28; --warn: #e07a55; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 var(--sans); }
+main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 96px; }
+h1 { font-size: 30px; line-height: 1.3; margin: 0 0 6px; letter-spacing: 1px; }
+h2 { font-size: 21px; margin: 48px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); }
+h2 small { font-size: 14px; font-weight: 500; color: var(--soft); margin-left: 8px; }
+p { margin: 6px 0; max-width: 46em; }
+.meta { color: var(--soft); font-size: 13px; }
+code { font: 12.5px var(--mono); background: var(--tag); padding: 1px 5px; border-radius: 4px; }
+
+/* 切换底图和场景 */
+.controls { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.seg { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; color: var(--soft); }
+.seg button { font: inherit; color: var(--ink); background: var(--tag); border: 0; border-radius: 14px; padding: 3px 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.toc { display: flex; flex-wrap: wrap; gap: 6px; }
+.toc a { text-decoration: none; color: var(--ink); background: var(--tag); padding: 3px 10px; border-radius: 14px; font-size: 13px; }
+
+.grid { display: grid; gap: 12px; margin: 12px 0; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h3 { margin: 0 0 4px; font-size: 15px; }
+.card p { margin: 0; font-size: 14px; }
+.card.good { border-left: 4px solid #3f6b35; }
+.card.bad { border-left: 4px solid var(--warn); }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: var(--tag); white-space: nowrap; }
+
+/* ---------- 样图画框：1280×800 的游戏画面 ---------- */
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 8px; background: #111 center / cover no-repeat; container-type: inline-size; }
+.stage[data-bg="day"] { background-image: url(ui-options/day.jpg); }
+.stage[data-bg="night"] { background-image: url(ui-options/night.jpg); }
+.stage[data-bg="rain"] { background-image: url(ui-options/rain.jpg); }
+.screen { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; transform-origin: 0 0; transform: scale(var(--k, 0.8)); color: #f3efe6; font-family: var(--sans); }
+.screen > * { position: absolute; }
+/* 走路 / 开车：各方案只出那个场景用得上的东西 */
+.screen [data-when="walk"], .screen [data-when="drive"] { display: none; }
+.stage[data-mode="walk"] .screen [data-when="walk"], .stage[data-mode="drive"] .screen [data-when="drive"] { display: block; }
+.mm { background: url(ui-options/minimap.png) center / cover; }
+.pin-note { position: absolute; right: 10px; bottom: 8px; font: 11px var(--sans); color: rgb(255 255 255 / 0.55); }
+
+/* ===== A 现在的 ===== */
+.a .mm { left: 20px; bottom: 20px; width: 200px; height: 200px; border-radius: 50%; box-shadow: 0 4px 18px rgba(0,0,0,.45), 0 0 0 3px rgba(0,0,0,.55); }
+.a .loc { left: 236px; bottom: 26px; text-shadow: 0 1px 3px rgba(0,0,0,.85); }
+.a .clock { font-size: 15px; font-weight: 700; letter-spacing: .08em; opacity: .9; margin-bottom: 2px; }
+.a .street { font-size: 26px; font-weight: 800; letter-spacing: .06em; }
+.a .area { font-size: 11px; letter-spacing: .28em; opacity: .8; margin-top: 2px; }
+.a .stam { left: 50px; bottom: 232px; width: 140px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.55); box-shadow: 0 0 0 2px rgba(0,0,0,.35); overflow: hidden; }
+.a .stam i { display: block; height: 100%; width: 55%; background: #d9c88a; }
+.a .hint { right: 18px; top: 18px; padding: 6px 12px; font-size: 13px; background: rgba(12,15,18,.55); border-radius: 4px; }
+.a .prompt { left: 50%; bottom: 18%; transform: translateX(-50%); padding: 8px 16px; font-size: 16px; font-weight: 700; background: rgba(12,15,18,.66); border-left: 3px solid #e8b64c; border-radius: 4px; white-space: nowrap; }
+.a .toast { left: 50%; top: 18%; transform: translateX(-50%); padding: 10px 20px; font-size: 18px; font-weight: 700; background: rgba(12,15,18,.7); border-left: 3px solid #b8322c; white-space: nowrap; }
+.a .speedo { right: 22px; bottom: 34px; text-align: right; text-shadow: 0 1px 4px rgba(0,0,0,.8); }
+.a .speedo b { font: 800 52px/1 'DIN Condensed', 'Bahnschrift', 'Oswald', sans-serif; }
+.a .speedo span { display: block; font-size: 12px; letter-spacing: .2em; opacity: .8; }
+kbd { display: inline-block; min-width: 18px; padding: 0 6px; font: 600 12px/20px system-ui, sans-serif; text-align: center; color: #111; background: #efeae0; border-radius: 3px; margin: 0 3px; }
+
+/* ===== B 圣安地列斯式 ===== */
+/* 粗字加一圈黑描边（八个方向的阴影），没有面板；右上一列：钟、天气、体力；左上黑框说明文字。 */
+.b { --o: #000; }
+.b .ol { text-shadow: 2px 0 var(--o), -2px 0 var(--o), 0 2px var(--o), 0 -2px var(--o), 2px 2px var(--o), -2px 2px var(--o), 2px -2px var(--o), -2px -2px var(--o), 3px 4px 0 var(--o); }
+.b .mm { left: 34px; bottom: 34px; width: 190px; height: 190px; border-radius: 50%; box-shadow: 0 0 0 5px #000, 0 0 0 7px rgba(255,255,255,.15); filter: saturate(.85) brightness(1.08); }
+.b .clock { right: 40px; top: 30px; font: 700 54px/1 'Oswald', 'Anton', sans-serif; letter-spacing: .02em; color: #e8e4d8; }
+.b .wx { right: 42px; top: 92px; font: 900 20px/1 'Noto Sans SC', var(--sans); color: #b8c6d8; }
+.b .stam { right: 40px; top: 128px; width: 170px; height: 14px; background: #3e3a20; border: 3px solid #000; }
+.b .stam i { display: block; height: 100%; width: 55%; background: #d9c060; }
+.b .stam-l { right: 218px; top: 125px; font: 900 15px/1 'Noto Sans SC', var(--sans); color: #e8e4d8; }
+.b .box { left: 34px; top: 30px; width: 400px; padding: 14px 18px; background: rgba(0,0,0,.72); font: 500 17px/1.6 'Noto Sans SC', var(--sans); color: #e8e4d8; }
+.b .box em { font-style: normal; color: #e8b64c; font-weight: 700; }
+.b .zone { right: 46px; bottom: 70px; text-align: right; font: 900 50px/1 'Noto Serif SC', serif; color: #a9bfd4; letter-spacing: .04em; }
+.b .zone-en { right: 48px; bottom: 44px; font: 700 18px/1 'Oswald', sans-serif; letter-spacing: .3em; color: #a9bfd4; }
+.b .car { right: 46px; bottom: 64px; font: italic 900 40px/1 'Noto Sans SC', var(--sans); color: #6ec06a; transform: skewX(-8deg); }
+.b .spd { right: 48px; bottom: 36px; font: 700 22px/1 'Oswald', sans-serif; color: #e8e4d8; }
+.b .big { left: 0; right: 0; top: 34%; text-align: center; font: 900 60px/1 'Noto Sans SC', var(--sans); color: #e8b64c; letter-spacing: .06em; }
+
+/* ===== C GTA5 式 ===== */
+/* 方形小地图带细条；右下街名一行小字；左上提示框；通知在小地图上方一条条往上排。 */
+.c .mmwrap { left: 30px; bottom: 30px; width: 260px; height: 168px; background: #000; padding: 3px 3px 12px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+.c .mm { position: absolute; left: 3px; top: 3px; right: 3px; bottom: 12px; background-size: 260px; background-position: center 42%; filter: saturate(.8) brightness(1.15) contrast(.95); }
+.c .bars { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 6px; display: flex; gap: 3px; }
+.c .bars i { flex: 1; background: #3c4a2a; position: relative; }
+.c .bars i::after { content: ''; position: absolute; inset: 0; width: 55%; background: #e2c75a; }
+.c .bars i + i { flex: 0 0 35%; background: rgba(255,255,255,.12); }
+.c .bars i + i::after { display: none; }
+.c .feed { left: 30px; bottom: 214px; width: 260px; display: flex; flex-direction: column; gap: 5px; }
+.c .feed div { background: rgba(0,0,0,.72); padding: 8px 10px; font-size: 14px; line-height: 1.45; border-radius: 2px; }
+.c .feed b { color: #e8b64c; display: block; font-size: 12px; letter-spacing: .1em; }
+.c .help { left: 30px; top: 30px; max-width: 380px; padding: 12px 14px; background: rgba(0,0,0,.78); font-size: 16px; line-height: 1.6; border-radius: 2px; }
+.c .help kbd { background: #f2f2f2; color: #111; border-radius: 3px; }
+.c .street { right: 34px; bottom: 34px; text-align: right; text-shadow: 0 1px 2px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.5); }
+.c .street b { font: 700 24px/1.2 var(--sans); letter-spacing: .04em; }
+.c .street .sep { opacity: .6; margin: 0 8px; font-weight: 400; }
+.c .street span { font: 500 17px/1.2 var(--sans); }
+.c .street small { display: block; font: 500 14px/1.6 'Oswald', var(--sans); letter-spacing: .1em; opacity: .85; }
+.c .spd { right: 34px; bottom: 100px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,.9); font: 500 34px/1 'Oswald', sans-serif; }
+.c .spd small { font-size: 14px; letter-spacing: .15em; margin-left: 4px; opacity: .85; }
+.c .big { left: 0; right: 0; top: 40%; text-align: center; }
+.c .big span { display: inline-block; padding: 10px 40px; background: linear-gradient(90deg, transparent, rgba(0,0,0,.6) 18%, rgba(0,0,0,.6) 82%, transparent); font: 900 40px/1.2 'Noto Sans SC', var(--sans); color: #e8b64c; letter-spacing: .12em; }
+
+/* ===== D 苏式 ===== */
+/* 街名照苏州的绿底白字路名牌；小地图像月洞门（白墙圈、黛瓦边）；面板是黛灰，边是窗棂的赭色细线。 */
+.d .mm { left: 30px; bottom: 30px; width: 196px; height: 196px; border-radius: 50%; box-shadow: 0 0 0 6px #ece8de, 0 0 0 9px #3d4247, 0 6px 18px 9px rgba(0,0,0,.35); }
+.d .sign { left: 250px; bottom: 40px; background: #1d6b46; border: 3px solid #f1f1ec; outline: 2px solid #1d6b46; border-radius: 3px; padding: 6px 18px 5px; min-width: 190px; text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
+.d .sign b { display: block; font: 700 30px/1.15 'Noto Sans SC', var(--sans); letter-spacing: .3em; margin-right: -.3em; color: #fff; }
+.d .sign small { display: block; font: 600 12px/1.4 var(--sans); letter-spacing: .2em; color: #fff; }
+.d .clock { left: 252px; bottom: 120px; padding: 2px 10px; background: rgba(42,46,51,.82); border-left: 3px solid #a6542e; font: 700 15px/1.6 var(--sans); letter-spacing: .1em; }
+.d .stam { left: 60px; bottom: 244px; width: 136px; height: 6px; border-radius: 3px; background: rgba(42,46,51,.85); overflow: hidden; }
+.d .stam i { display: block; height: 100%; width: 55%; background: #d9c88a; }
+.d .prompt { left: 50%; bottom: 17%; transform: translateX(-50%); padding: 8px 18px; font: 700 16px/1.5 var(--sans); background: rgba(42,46,51,.85); border: 1px solid rgba(236,232,222,.35); outline: 3px solid rgba(42,46,51,.85); white-space: nowrap; }
+.d .toast { left: 50%; top: 16%; transform: translateX(-50%); padding: 10px 26px; font: 900 22px/1.4 'Noto Serif SC', serif; letter-spacing: .12em; color: #f3efe6; background: #a6542e; box-shadow: 0 0 0 2px #f3efe6 inset, 0 6px 18px rgba(0,0,0,.35); white-space: nowrap; }
+.d .hint { right: 22px; top: 22px; padding: 6px 12px; font-size: 13px; background: rgba(42,46,51,.72); border: 1px solid rgba(236,232,222,.25); }
+.d .speedo { right: 26px; bottom: 34px; display: flex; align-items: center; gap: 8px; }
+.d .speedo .plate { background: #1f4ea3; border: 2px solid #f2f5f8; outline: 3px solid #1f4ea3; border-radius: 3px; padding: 2px 12px; font: 700 36px/1.1 'Oswald', sans-serif; color: #f2f5f8; letter-spacing: .04em; }
+.d .speedo span { font: 600 12px/1.3 var(--sans); letter-spacing: .15em; text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+
+/* ===== E 极简 ===== */
+/* 平时画面上什么都没有；进新街时下方中间淡入一行街名，几秒后淡出；小地图只在开车或按住 Tab 时出来。 */
+.e .street { left: 0; right: 0; bottom: 64px; text-align: center; text-shadow: 0 1px 6px rgba(0,0,0,.75); }
+.e .street b { display: block; font: 500 30px/1.3 var(--sans); letter-spacing: .6em; margin-right: -.6em; }
+.e .street small { display: block; margin-top: 4px; font: 500 11px/1 'Oswald', var(--sans); letter-spacing: .5em; opacity: .8; }
+.e .street::before { content: ''; display: block; width: 60px; height: 1px; background: rgba(243,239,230,.7); margin: 0 auto 12px; }
+.e .mm { left: 26px; bottom: 26px; width: 150px; height: 150px; border-radius: 50%; opacity: .85; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.e .prompt { left: 50%; bottom: 26%; transform: translateX(-50%); font: 500 15px/1 var(--sans); text-shadow: 0 1px 4px rgba(0,0,0,.9); white-space: nowrap; }
+.e .prompt kbd { background: transparent; color: #f3efe6; box-shadow: 0 0 0 1.5px #f3efe6; }
+.e .toast { left: 50%; top: 20%; transform: translateX(-50%); font: 500 18px/1 var(--sans); letter-spacing: .3em; text-shadow: 0 1px 6px rgba(0,0,0,.9); white-space: nowrap; }
+.e .spd { right: 30px; bottom: 30px; font: 500 26px/1 'Oswald', sans-serif; text-shadow: 0 1px 4px rgba(0,0,0,.8); }
+.e .spd small { font-size: 11px; letter-spacing: .2em; margin-left: 4px; opacity: .8; }
+.e .stam { left: 50%; bottom: 46%; transform: translateX(-50%); width: 46px; height: 3px; background: rgba(0,0,0,.4); }
+.e .stam i { display: block; height: 100%; width: 55%; background: rgba(243,239,230,.9); }
+</style>
+</head>
+<body>
+<main>
+<h1>界面方案对比</h1>
+<p class="meta">2026-10-30 · ROADMAP 第 8 阶段 ④ · ISSUES B84 · 底图是游戏实拍（人民路白天、雨天，观前街夜里），界面是叠上去的样图</p>
+<p>五个方案：A 是现在游戏里的样子，B、C 学 GTA（圣安地列斯、GTA5），D 用苏州街上的东西做界面，E 尽量不放界面。每个都能切底图看白天、夜里、雨天读不读得清，切「走路 / 开车」看两种时候画面上有什么。血条、钱、通缉星第 7 阶段才有，样图里都不放。</p>
+
+<div class="controls">
+  <div class="seg" data-key="bg">底图 <button type="button" data-v="day" aria-pressed="true">白天</button><button type="button" data-v="night">夜里</button><button type="button" data-v="rain">雨天</button></div>
+  <div class="seg" data-key="mode">场景 <button type="button" data-v="walk" aria-pressed="true">走路</button><button type="button" data-v="drive">开车</button></div>
+  <nav class="toc"><a href="#a">A 现在</a><a href="#b">B 圣安地列斯</a><a href="#c">C GTA5</a><a href="#d">D 苏式</a><a href="#e">E 极简</a><a href="#cmp">对比</a></nav>
+</div>
+
+<!-- A -->
+<h2 id="a">A 现在的 <small>深色面板 + 金色</small></h2>
+<div class="stage" data-bg="day" data-mode="walk"><div class="screen a">
+  <div class="mm"></div>
+  <div class="stam" data-when="walk"><i></i></div>
+  <div class="loc"><div class="clock">11:00　晴</div><div class="street">人民路</div><div class="area">苏 州 古 城</div></div>
+  <div class="hint">按 <kbd>H</kbd> 看操作　按 <kbd>Esc</kbd> 暂停</div>
+  <div class="prompt" data-when="walk">按 <kbd>F</kbd> 上车</div>
+  <div class="toast" data-when="drive">抢到一辆车！</div>
+  <div class="speedo" data-when="drive"><b>46</b><span>KM/H</span></div>
+</div></div>
+<div class="grid">
+  <div class="card good"><h3>好的</h3><p>已经在游戏里，跟标题页、暂停菜单一套；深色面板什么底都读得清。</p></div>
+  <div class="card bad"><h3>不足</h3><p>比较像一般网页，没什么游戏味；面板透明度、红色各有几种不统一（B83）。</p></div>
+</div>
+
+<!-- B -->
+<h2 id="b">B 圣安地列斯式 <small>粗字黑描边，不要面板</small></h2>
+<div class="stage" data-bg="day" data-mode="walk"><div class="screen b">
+  <div class="mm"></div>
+  <div class="clock ol">11:00</div>
+  <div class="wx ol">晴</div>
+  <div class="stam-l ol" data-when="walk">体力</div>
+  <div class="stam" data-when="walk"><i></i></div>
+  <div class="box" data-when="walk">走到车门边按 <em>F</em> 上车，按 <em>G</em> 把司机拽下来。</div>
+  <div class="zone ol" data-when="walk">人民路</div>
+  <div class="zone-en ol" data-when="walk">苏州古城</div>
+  <div class="car ol" data-when="drive">出租车</div>
+  <div class="spd ol" data-when="drive">46 KM/H</div>
+  <div class="big ol" data-when="drive">抢到一辆车！</div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>学的是</h3><p>圣安地列斯的排法：右上一列大钟点、天气、体力条；左上黑框写说明；右下进新街时出地名（衬线粗字、灰蓝色），上车时出车名（绿色斜体）；大事在画面中间出金色大字。所有字都是粗字加一圈黑边，不用面板。</p></div>
+  <div class="card good"><h3>好的</h3><p>一眼像 GTA，和美术规范「照圣安地列斯」最搭；没有面板，挡画面少。</p></div>
+  <div class="card bad"><h3>不足</h3><p>黑描边的中文要用很粗的字体，要嵌一个截字的字体（几百 KB）；地名、车名几秒后就消失，平时不知道在哪条街要看小地图。不用 GTA 自己的字体和标，只学排法和味道。</p></div>
+</div>
+
+<!-- C -->
+<h2 id="c">C GTA5 式 <small>方地图、细条、一行街名</small></h2>
+<div class="stage" data-bg="day" data-mode="walk"><div class="screen c">
+  <div class="mmwrap"><div class="mm"></div><div class="bars"><i></i><i></i></div></div>
+  <div class="feed" data-when="drive"><div><b>摆渡船</b>平门码头 9:15 开往南广场</div><div><b>目的地</b>北寺塔，还有 1.2 公里</div></div>
+  <div class="help" data-when="walk">按 <kbd>F</kbd> 上车<br>按 <kbd>G</kbd> 抢车</div>
+  <div class="spd" data-when="drive">46<small>KM/H</small></div>
+  <div class="street"><b>人民路</b><span class="sep">|</span><span>苏州古城</span><small>11:00　晴</small></div>
+  <div class="big" data-when="drive"><span>抢到一辆车！</span></div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>学的是</h3><p>GTA5 的排法：左下长方形小地图，底下一条细条（体力；以后血量、护甲也排在这里）；右下一行「街名 | 片区」和时间；左上黑底提示框；通知在小地图上面一条条往上叠，过几秒消失；大事在中间一条渐隐黑带上出字。</p></div>
+  <div class="card good"><h3>好的</h3><p>最多人熟悉；方地图看前面的路更远；以后加血量、通缉不用重排。</p></div>
+  <div class="card bad"><h3>不足</h3><p>比 B 现代、干净，但和「圣安地列斯画风」的画面不太一致；改的东西最多（小地图要改成方的、通知要做成一串）。</p></div>
+</div>
+
+<!-- D -->
+<h2 id="d">D 苏式 <small>路名牌、月洞门、黛灰和赭色</small></h2>
+<div class="stage" data-bg="day" data-mode="walk"><div class="screen d">
+  <div class="mm"></div>
+  <div class="stam" data-when="walk"><i></i></div>
+  <div class="clock">11:00　晴</div>
+  <div class="sign"><b>人民路</b><small>RENMIN RD</small></div>
+  <div class="hint">按 <kbd>H</kbd> 看操作　按 <kbd>Esc</kbd> 暂停</div>
+  <div class="prompt" data-when="walk">按 <kbd>F</kbd> 上车</div>
+  <div class="toast" data-when="drive">抢到一辆车！</div>
+  <div class="speedo" data-when="drive"><div class="plate">46</div><span>公里<br>每小时</span></div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>街名就是城里路口那块绿底白字带拼音的路名牌（临顿路全景，设计稿「街道设施」）；小地图套一圈白墙加黛瓦边，像月洞门；面板是黛灰，提醒用北寺塔的赭红；速度画成苏E 那样的蓝底车牌。</p></div>
+  <div class="card good"><h3>好的</h3><p>一看就是苏州，和标题页的苏E 车牌一路；跟城里的东西同一套颜色（路名牌、粉墙黛瓦），不是外来的样子。</p></div>
+  <div class="card bad"><h3>不足</h3><p>GTA 味淡一些，像本地版；绿牌在绿化多的路上没那么跳（有白边还读得清）。</p></div>
+</div>
+
+<!-- E -->
+<h2 id="e">E 极简 <small>平时什么都不放</small></h2>
+<div class="stage" data-bg="day" data-mode="walk"><div class="screen e">
+  <div class="mm" data-when="drive"></div>
+  <div class="stam" data-when="walk"><i></i></div>
+  <div class="street"><b>人民路</b><small>苏 州 古 城　·　11:00</small></div>
+  <div class="prompt" data-when="walk"><kbd>F</kbd> 上车</div>
+  <div class="toast" data-when="drive">抢 到 一 辆 车</div>
+  <div class="spd" data-when="drive">46<small>KM/H</small></div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>学碧血狂殺 2、对马岛那种：平时画面干干净净，只在进新街时中间下方淡入一行字距很开的街名、几秒后淡出；小地图只在开车或按住 Tab 时出来；体力是人物脚下一道细线。</p></div>
+  <div class="card good"><h3>好的</h3><p>街景最好看，拍照、看风景最舒服，适合「自由探索」。</p></div>
+  <div class="card bad"><h3>不足</h3><p>离 GTA 最远；找路要按键；以后加了血量、通缉，还是得放回一些东西。</p></div>
+</div>
+
+<h2 id="cmp">对比</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>方案</th><th>像 GTA</th><th>像苏州</th><th>挡画面</th><th>以后加血量通缉</th><th>改动</th></tr></thead>
+<tbody>
+<tr><td>A 现在</td><td>一般</td><td>一般（只有标题的苏E 牌）</td><td>中</td><td>要另找地方</td><td>只统一颜色和透明度</td></tr>
+<tr><td>B 圣安地列斯</td><td>很像</td><td>一般</td><td>少</td><td>右上一列往下加</td><td>中：重写 HUD 样式，嵌粗体字体</td></tr>
+<tr><td>C GTA5</td><td>很像</td><td>一般</td><td>中</td><td>小地图下的细条加</td><td>大：方地图、通知队列</td></tr>
+<tr><td>D 苏式</td><td>淡</td><td>很像</td><td>中</td><td>要另找地方</td><td>中：重画街名牌和小地图边框</td></tr>
+<tr><td>E 极简</td><td>远</td><td>一般</td><td>最少</td><td>要放回去</td><td>中：淡入淡出、按键出地图</td></tr>
+</tbody></table></div>
+<p>也可以混着用，比如 B 的排法和黑描边字，街名换成 D 的路名牌。菜单、标题页、大地图跟着选中的方案改。</p>
+</main>
+<script>
+// 底图和场景：每组按钮改所有画框的 data-bg / data-mode。
+for (const seg of document.querySelectorAll('.seg')) {
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    for (const x of seg.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+    for (const s of document.querySelectorAll('.stage')) s.dataset[seg.dataset.key] = b.dataset.v;
+    if (seg.dataset.key === 'bg') relabel(b.dataset.v);
+  });
+}
+// 底图换了，街名、钟点、天气跟着换（夜里那张是观前街 21:30）。
+const LABELS = {
+  day: { 人民路: '人民路', RENMIN: 'RENMIN', '11:00': '11:00', 晴: '晴' },
+  night: { 人民路: '观前街', RENMIN: 'GUANQIAN', '11:00': '21:30', 晴: '晴' },
+  rain: { 人民路: '人民路', RENMIN: 'RENMIN', '11:00': '15:00', 晴: '雨' },
+};
+const nodes = [];
+for (const s of document.querySelectorAll('.screen')) {
+  const walk = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push([n, n.textContent]);
+}
+function relabel(bg) {
+  const map = LABELS[bg];
+  for (const [n, orig] of nodes) {
+    let t = orig;
+    for (const [k, v] of Object.entries(map)) t = t.replaceAll(k, v);
+    n.textContent = t;
+  }
+}
+// 样图按 1280×800 画，按画框宽度缩放。
+const fit = new ResizeObserver((entries) => {
+  for (const e of entries) e.target.querySelector('.screen').style.setProperty('--k', e.contentRect.width / 1280);
+});
+for (const s of document.querySelectorAll('.stage')) fit.observe(s);
+</script>
+</body>
+</html>
