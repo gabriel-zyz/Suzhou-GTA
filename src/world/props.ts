@@ -616,6 +616,8 @@ export interface Props {
   small: THREE.Group;
   /** Where each street lamp's and lantern lamp's light falls, for their pools after dark (lampPools.ts). */
   heads: LampHead[];
+  /** Fits a lamp's pool to the ground round it (moves and shrinks it off steps), once, when it is first wanted. */
+  fitPool: (h: LampHead) => void;
   /** Shows the stand-ins of every tile in view whose trees in full DistanceCull has hidden, out to FAR_TREES; call after it. */
   updateFar(camera: THREE.Camera): void;
 }
@@ -702,12 +704,44 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     const a = heightAt(hx, hy), b = heightAt(x, y);
     heads.push({ key, x: hx, y: hy, z: (Math.abs(a - b) < 0.4 ? Math.max(a, b) : a) + 0.03, r });
   };
+  /**
+   * The pool is flat: where the ground drops away (the 乐桥 cutting) or climbs (a bridge), it would hang
+   * in the air. So it stops short of the first step bigger than a kerb, slid away from the step if that
+   * leaves it bigger (a lamp on the cutting's edge lights the pavement beside it; ISSUES B91). Done when
+   * the lamp first comes near the camera (lampPools.ts), not for all of them while loading (about a second).
+   */
+  const fitPool = (h: LampHead) => {
+    const z = h.z - 0.03, hx = h.x, hy = h.y, r = h.r;
+    const steps = (cx: number, cy: number, d: number, k: number) =>
+      Math.abs(heightAt(cx + Math.cos(k * Math.PI / 4) * d, cy + Math.sin(k * Math.PI / 4) * d) - z) > 0.4;
+    const fits = (cx: number, cy: number, limit: number) => {
+      // Most lamps stand on level ground: a quick look at three rings before looking closely.
+      let level = true;
+      for (let k = 0; k < 8 && level; k++) for (const f of [1 / 3, 2 / 3, 1]) if (steps(cx, cy, limit * f, k)) { level = false; break; }
+      if (level) return limit;
+      let reach = limit;
+      for (let k = 0; k < 8 && reach > 0; k++) {
+        for (let d = 0; d <= reach; d += 1) if (steps(cx, cy, d, k)) { reach = Math.max(0, d - 1); break; }
+      }
+      return reach;
+    };
+    let best = { x: hx, y: hy, r: fits(hx, hy, r) };
+    for (let k = 0; k < 8 && best.r < r; k++) {
+      for (const s of [0.25, 0.5]) {
+        const cx = hx + Math.cos(k * Math.PI / 4) * r * s, cy = hy + Math.sin(k * Math.PI / 4) * r * s;
+        // Never further from the lamp than the pool is wide, so it still sits under the head.
+        const fit = Math.min(fits(cx, cy, r), r * (1 - s));
+        if (fit > best.r + 0.5) best = { x: cx, y: cy, r: fit };
+      }
+    }
+    h.x = best.x; h.y = best.y; h.r = best.r < 1.5 ? 0 : best.r;
+  };
   const lamps = world.lamps ?? [];
   const lampStarts: number[] = [];
   for (let i = 0; i + 2 < lamps.length; i += 3) {
     if (!keepLamp(lamps[i], lamps[i + 1])) continue;
     lampStarts.push(i);
-    head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], 1.55, 7);
+    head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], 1.55, 11);
   }
   const lampGroup = instanced(lampStarts, lampGeometry(), lampMaterial, (i, m) => {
       const [x, y, angle] = lamps.slice(i, i + 3);
@@ -718,7 +752,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const lanternStarts: number[] = [];
   for (let i = 0; i + 2 < lanterns.length; i += 3) {
     lanternStarts.push(i);
-    head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 6.5);
+    head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 10);
   }
   const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), lampMaterial, (i, m) => {
     const [x, y, angle] = lanterns.slice(i, i + 3);
@@ -754,5 +788,5 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     standIns.move(at.mesh, at.index, mm);
   };
   console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
-  return { near, far: farGroup, small, heads, updateFar: (camera) => standIns.update(camera), instance, moveTree };
+  return { near, far: farGroup, small, heads, fitPool, updateFar: (camera) => standIns.update(camera), instance, moveTree };
 }

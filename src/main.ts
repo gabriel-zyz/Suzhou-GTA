@@ -417,7 +417,7 @@ async function main(): Promise<void> {
   const posts = new StreetPosts(world, terrain, props, amenities, { keep: keepProp, keepLamp, lanterns, poles: signals.poles });
   scene.add(posts.group);
   // The street lamps' light on the ground after dark; a knocked-down lamp's goes out.
-  const lampPools = new LampPools(props.heads);
+  const lampPools = new LampPools(props.heads, props.fitPool);
   // On a wet street at night, the shop signs' reflections too (ISSUES B82).
   const signStreaks = new SignStreaks(signGlows(world), (x, y) => terrain.heightAt(x, y));
   scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh);

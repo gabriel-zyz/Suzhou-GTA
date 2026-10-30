@@ -76,8 +76,9 @@ const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
   dawn: { sun: '#ffcf9e', sunI: 1.5, sky: '#c9d0dc', ground: '#7a7060', skyI: 1.4, top: '#9eabc4', horizon: '#e4cdbc', cloud: '#f6dccb', fog: '#d9cfc6' },
   // The sun on the horizon, orange-red; an orange-pink sky, the haze warm.
   dusk: { sun: '#ff9a5a', sunI: 1.7, sky: '#d8b49a', ground: '#6a5a50', skyI: 1.2, top: '#7a84a6', horizon: '#e7a47e', cloud: '#f2b089', fog: '#c99a86' },
-  // A little cold moonlight and a very dark sky light; the haze deep blue (the old ?night=1, ISSUES B55).
-  night: { sun: '#9ab0d8', sunI: 0.3, sky: '#3a4a6a', ground: '#1a1814', skyI: 0.55, top: '#05080f', horizon: '#1a2236', cloud: '#2e3850', fog: '#141c2c' },
+  // A little cold moonlight and a dark sky light; the haze deep blue (the old ?night=1, ISSUES B55). Raised
+  // in B90 (the town's own glow off the clouds): walls and roads read as dark grey-blue, not black.
+  night: { sun: '#9ab0d8', sunI: 0.5, sky: '#4c5c80', ground: '#3e3628', skyI: 1.4, top: '#05080f', horizon: '#1a2236', cloud: '#2e3850', fog: '#141c2c' },
 };
 
 /** Everything the time of day sets, worked out by `Daylight.at`. */

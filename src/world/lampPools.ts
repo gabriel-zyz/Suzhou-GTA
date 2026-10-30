@@ -13,14 +13,16 @@ const REACH = 170;
 const STREAK_W = 0.8, STREAK_L = 8;
 /** Grid cell for finding the lamps near the camera (m). */
 const CELL = 50;
+/** Lamps fitted to the ground round them per frame at most (about 0.7 ms each); the rest wait, unlit. */
+const FITS_PER_FRAME = 4;
 
-/** A pool's brightness from its middle out: full under the lamp, half by 40% out, gone at the edge. */
+/** A pool's brightness from its middle out: full under the lamp, half by about 45% out, gone at the edge. */
 function poolTexture(): THREE.DataTexture {
   const N = 64, data = new Uint8Array(N * N * 4);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const r = Math.hypot((i + 0.5) / N - 0.5, (j + 0.5) / N - 0.5) * 2;
-      const v = Math.round(255 * Math.max(0, 1 - THREE.MathUtils.smoothstep(r, 0, 1)) ** 1.6);
+      const v = Math.round(255 * Math.max(0, 1 - THREE.MathUtils.smoothstep(r, 0, 1)) ** 1.2);
       data.set([v, v, v, 255], (j * N + i) * 4);
     }
   }
@@ -70,8 +72,10 @@ export class LampPools {
   private readonly out = new Set<string>();
   private readonly m = new THREE.Matrix4();
   private readonly material: THREE.MeshBasicMaterial;
+  /** The heads already fitted to the ground round them (`fit`, props.ts fitPool). */
+  private readonly fitted = new Set<LampHead>();
 
-  constructor(heads: LampHead[]) {
+  constructor(heads: LampHead[], private readonly fit: (h: LampHead) => void = () => {}) {
     for (const h of heads) {
       const k = `${Math.floor(h.x / CELL)},${Math.floor(h.y / CELL)}`;
       let list = this.cells.get(k);
@@ -122,10 +126,10 @@ export class LampPools {
     if (!this.mesh.visible) return;
     this.streakMaterial.opacity = 0.55 * on * WET.value;
     // Brighter than the headlamps' (the lamps are high and bright), fading in as they warm up.
-    this.material.opacity = 0.34 * on;
+    this.material.opacity = 0.46 * on;
     const ex = eye.x, ey = -eye.z, r = Math.ceil(REACH / CELL);
     const cx = Math.floor(ex / CELL), cy = Math.floor(ey / CELL);
-    let n = 0;
+    let n = 0, fits = FITS_PER_FRAME;
     for (let i = cx - r; i <= cx + r && n < MAX; i++) {
       for (let j = cy - r; j <= cy + r && n < MAX; j++) {
         const list = this.cells.get(`${i},${j}`);
@@ -134,6 +138,11 @@ export class LampPools {
           if (n >= MAX) break;
           const d = Math.hypot(h.x - ex, h.y - ey);
           if (d > REACH || this.out.has(h.key)) continue;
+          if (!this.fitted.has(h)) {
+            if (fits-- <= 0) continue;
+            this.fit(h);
+            this.fitted.add(h);
+          }
           // Shrunk to nothing towards the edge of the reach, rather than popping out.
           const s = h.r * (1 - THREE.MathUtils.smoothstep(d, REACH * 0.75, REACH));
           if (s < 0.05) continue;

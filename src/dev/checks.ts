@@ -4018,7 +4018,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       atSpawn();
       clock.minutes = 22 * 60;
       g.lightByClock();
-      g.lampPools.update(g.camera.position);
+      // The pools are fitted to the ground a few a frame (ISSUES B91): as after a second or two of play.
+      for (let i = 0; i < 120; i++) g.lampPools.update(g.camera.position);
       const fog = (g.scene.fog as THREE.Fog).color;
       if (fog.r + fog.g + fog.b > 0.3) bad.push('22:00 雾色还亮');
       if (g.lampPools.mesh.count < 5) bad.push(`22:00 出生点附近只有 ${g.lampPools.mesh.count} 个路灯光圈`);
