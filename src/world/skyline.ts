@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { NIGHT, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
+import { releaseAfterUpload } from './meshBuilder';
 
 // Beyond the old town: the towers of Suzhou Industrial Park round Jinji Lake (金鸡湖) with the Gate
 // to the East (东方之门) and Suzhou IFS (苏州国际金融中心), Tiger Hill (虎丘) and its leaning pagoda
@@ -107,6 +108,14 @@ class SkyBuilder {
     else this.index.push(i[0], i[2], i[1], i[0], i[3], i[2]);
   }
 
+  /** A triangle a b c (scene coordinates), wound to face `n`. */
+  tri(a: number[], b: number[], c: number[], n: THREE.Vector3, color: THREE.Color, kind: number, top: number): void {
+    const ab = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), ac = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    const i = [a, b, c].map((p) => this.vertex(p[0], p[1], p[2], n, color, 0, kind, top));
+    if (ab.cross(ac).dot(n) >= 0) this.index.push(i[0], i[1], i[2]);
+    else this.index.push(i[0], i[2], i[1]);
+  }
+
   /** A flat roof over a counter-clockwise ring (map x, y) at height h. */
   roof(ring: [number, number][], h: number, color: THREE.Color, kind: number, top: number): void {
     const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
@@ -121,7 +130,7 @@ class SkyBuilder {
    * A prism over a ring (map x, y) from h0 to h1, walls and roof; `shrink` scales the top ring
    * about the centroid (a tapering tower).
    */
-  prism(ring: [number, number][], h0: number, h1: number, color: THREE.Color, kind: number, top: number, shrink = 1, u0 = 0): void {
+  prism(ring: [number, number][], h0: number, h1: number, color: THREE.Color, kind: number, top: number, shrink = 1, u0 = 0, capped = true): void {
     if (THREE.ShapeUtils.isClockWise(ring.map(([x, y]) => new THREE.Vector2(x, y)))) ring = [...ring].reverse();
     const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length, cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
     const upper = ring.map(([x, y]) => [cx + (x - cx) * shrink, cy + (y - cy) * shrink] as [number, number]);
@@ -138,7 +147,7 @@ class SkyBuilder {
       this.quad([ax, h0, -ay], [bx, h0, -by], [sx, h1, -sy], [tx, h1, -ty], n, color, [u, u + len, u + len, u], kind, top);
       u += len;
     }
-    this.roof(upper, h1, color, kind, top);
+    if (capped) this.roof(upper, h1, color, kind, top);
   }
 
   /** A painted geometry (Tiger Hill) as plain faces. */
@@ -170,7 +179,8 @@ class SkyBuilder {
     g.setAttribute('aInfo', new THREE.Float32BufferAttribute(this.info, 2));
     g.setIndex(this.count > 65535 ? new THREE.Uint32BufferAttribute(this.index, 1) : new THREE.Uint16BufferAttribute(this.index, 1));
     g.computeBoundingSphere();
-    return g;
+    // With the outskirts these are some 900,000 vertices; the GPU keeps them.
+    return releaseAfterUpload(g);
   }
 }
 
@@ -442,6 +452,373 @@ function addBuilding(sb: SkyBuilder, ring: [number, number][], kind: number, h: 
   }
 }
 
+/** How far past the map's edge the outskirts run (m); the generated estates carry on beyond. */
+const OUTSKIRTS = 1500;
+
+/**
+ * The town round the map, where the map's own houses stop: as the satellite shows it all round the moat
+ * (Esri, ISSUES B89), 小区 after 小区 of five- and six-storey walk-up slabs (新村) in rows facing south, their
+ * pitched roofs grey (Suzhou's 平改坡) or red tile, trees between the rows; here and there an estate of
+ * 11–30 storey towers, two- to four-storey shops and offices, a park; main roads every 300–450 m lined
+ * with plane trees. Everything is on a 20 m grid of cells, and only where the map has nothing within a cell
+ * (buildings, roads, water, green, squares, the station) and outside the moat, clear of `standing` (the
+ * skyline's own buildings, as boxes). Into `sb` go the buildings
+ * and trees; into `gb` the ground: asphalt streets, courtyard lawns and paved forecourts.
+ */
+function outskirts(
+  sb: SkyBuilder,
+  gb: SkyBuilder,
+  world: WorldData,
+  standing: [number, number, number, number][],
+  reserved: (x: number, y: number) => boolean,
+  project: (lat: number, lon: number) => [number, number],
+): void {
+  const { minX, minY, maxX, maxY } = world.bounds;
+  // CELL: the grid of what the map has; BLOCK: the main roads' (one block of asphalt wide).
+  const CELL = 5, BLOCK = 20;
+  const x0 = Math.floor((minX - OUTSKIRTS) / BLOCK) * BLOCK, y0 = Math.floor((minY - OUTSKIRTS) / BLOCK) * BLOCK;
+  const cols = Math.ceil((maxX + OUTSKIRTS - x0) / CELL), rows = Math.ceil((maxY + OUTSKIRTS - y0) / CELL);
+  // 1: the map has something here; 2: a generated tower stands here.
+  const taken = new Uint8Array(cols * rows);
+  const ci = (x: number) => Math.floor((x - x0) / CELL), cj = (y: number) => Math.floor((y - y0) / CELL);
+  const markBox = (ax: number, ay: number, bx: number, by: number, v = 1) => {
+    for (let i = Math.max(0, ci(ax)); i <= Math.min(cols - 1, ci(bx)); i++) for (let j = Math.max(0, cj(ay)); j <= Math.min(rows - 1, cj(by)); j++) taken[j * cols + i] |= v;
+  };
+  const markLine = (p: number[], r: number) => {
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const n = Math.max(1, Math.ceil(Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) / 8));
+      for (let s = 0; s <= n; s++) {
+        const x = p[i] + ((p[i + 2] - p[i]) * s) / n, y = p[i + 1] + ((p[i + 3] - p[i + 1]) * s) / n;
+        markBox(x - r, y - r, x + r, y + r);
+      }
+    }
+  };
+  const inRing = (r: number[], x: number, y: number) => {
+    let inside = false;
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const yi = r[i + 1], yj = r[j + 1];
+      if (yi > y !== yj > y && x < ((r[j] - r[i]) * (y - yi)) / (yj - yi) + r[i]) inside = !inside;
+    }
+    return inside;
+  };
+  const markPoly = (r: number[]) => {
+    let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      ax = Math.min(ax, r[i]); bx = Math.max(bx, r[i]); ay = Math.min(ay, r[i + 1]); by = Math.max(by, r[i + 1]);
+    }
+    for (let i = Math.max(0, ci(ax)); i <= Math.min(cols - 1, ci(bx)); i++) {
+      for (let j = Math.max(0, cj(ay)); j <= Math.min(rows - 1, cj(by)); j++) {
+        const x = x0 + (i + 0.5) * CELL, y = y0 + (j + 0.5) * CELL;
+        if (inRing(r, x, y)) taken[j * cols + i] |= 1;
+      }
+    }
+    markLine([...r, r[0], r[1]], 2);
+  };
+  for (const b of world.buildings) {
+    let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+    for (let i = 0; i + 1 < b.p.length; i += 2) {
+      ax = Math.min(ax, b.p[i]); bx = Math.max(bx, b.p[i]); ay = Math.min(ay, b.p[i + 1]); by = Math.max(by, b.p[i + 1]);
+    }
+    markBox(ax - 4, ay - 4, bx + 4, by + 4);
+  }
+  for (let i = 0; i + 6 < world.infill.length; i += 7) {
+    const r = Math.hypot(world.infill[i + 3], world.infill[i + 4]) + 4;
+    markBox(world.infill[i] - r, world.infill[i + 1] - r, world.infill[i] + r, world.infill[i + 1] + r);
+  }
+  for (const r of world.roads) markLine(r.p, r.w / 2 + 6);
+  for (const w of world.water.lines) markLine(w.p, w.w / 2 + 4);
+  for (const p of [...world.water.polys, ...world.green, ...world.plazas]) markPoly(p.p);
+  if (world.boundary) markPoly(world.boundary);
+  if (world.station) {
+    // The station (stationLayout.ts's frame: u along its front, v toward it) and the tracks behind it.
+    const { o, a } = world.station, ux = Math.cos(a), uy = Math.sin(a);
+    const ring: number[] = [];
+    for (const [u, v] of [[-170, -60], [300, -60], [300, 420], [-170, 420]]) ring.push(o[0] + ux * u - uy * v, o[1] + uy * u + ux * v);
+    markPoly(ring);
+  }
+  for (const [ax, ay, bx, by] of standing) markBox(ax - 8, ay - 8, bx + 8, by + 8, 2);
+  // Tiger Hill and its park.
+  {
+    const [hx, hy] = project(31.3381, 120.576);
+    markBox(hx - 260, hy - 230, hx + 260, hy + 230);
+  }
+  const bcols = Math.ceil(cols / 4), brows = Math.ceil(rows / 4);
+  const reservedBlock = new Uint8Array(bcols * brows);
+  for (let j = 0; j < brows; j++) for (let i = 0; i < bcols; i++) reservedBlock[j * bcols + i] = reserved(x0 + (i + 0.5) * BLOCK, y0 + (j + 0.5) * BLOCK) ? 1 : 0;
+  const isReserved = (i: number, j: number) => reservedBlock[(j >> 2) * bcols + (i >> 2)] === 1;
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= cols || j >= rows ? 1 : taken[j * cols + i]);
+  /** Open ground for the outskirts: nothing of the map's in this cell or the ones round it. */
+  const open = (i: number, j: number) => {
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (at(i + di, j + dj) & 1) return false;
+    return !isReserved(i, j);
+  };
+  const openCells = new Uint8Array(cols * rows), groundCells = new Uint8Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      openCells[j * cols + i] = open(i, j) ? 1 : 0;
+      // The ground runs up to the map's own (the houses keep a cell more).
+      groundCells[j * cols + i] = !(taken[j * cols + i] & 1) && !isReserved(i, j) ? 1 : 0;
+    }
+  }
+  /** A footprint (map x, y corners) stands only on open cells, clear of the generated towers. */
+  const fits = (pts: [number, number][]) => {
+    let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+    for (const [x, y] of pts) {
+      ax = Math.min(ax, x); bx = Math.max(bx, x); ay = Math.min(ay, y); by = Math.max(by, y);
+    }
+    for (let i = ci(ax); i <= ci(bx); i++) for (let j = cj(ay); j <= cj(by); j++) if (i < 0 || j < 0 || i >= cols || j >= rows || !openCells[j * cols + i] || taken[j * cols + i] & 2) return false;
+    return true;
+  };
+
+  const rand = mulberry32(20261030);
+  const pick = <T,>(a: T[]) => a[Math.floor(rand() * a.length)];
+  // Main roads: lines of cells, 300–460 m apart each way (one cell, 20 m, of asphalt).
+  const cuts = (n: number) => {
+    const out: number[] = [];
+    for (let c = Math.floor(rand() * 8); c < n; c += 15 + Math.floor(rand() * 9)) out.push(c);
+    out.push(n);
+    return out;
+  };
+  const xc = cuts(Math.ceil(cols / 4)), yc = cuts(Math.ceil(rows / 4));
+  const xs = new Set(xc), ys = new Set(yc);
+  const isStreet = (i: number, j: number) => xs.has(i >> 2) || ys.has(j >> 2);
+
+  const ROOF = { grey: new THREE.Color('#62666c'), red: new THREE.Color('#82615a') };
+  const WALLS = PALETTES[Kind.Flats];
+  const LEAVES = ['#5c7742', '#668148', '#55703d', '#6f8a4f', '#4f6a3a'].map((c) => new THREE.Color(c));
+  const TRUNK = new THREE.Color('#5a4c3e');
+  const GROUND = { asphalt: new THREE.Color('#55575a'), lawn: new THREE.Color('#7b8a62'), paved: new THREE.Color('#a29d91'), park: new THREE.Color('#7c9763') };
+  const up = new THREE.Vector3(0, 1, 0);
+
+  /**
+   * A tree: a rounded crown (a double pyramid with soft normals) and, within 500 m of the map where it
+   * can be made out, a three-sided trunk.
+   */
+  const tree = (x: number, y: number, s: number) => {
+    const h = 2.4 * s, r = (2.6 + rand() * 1.4) * s, top = h + (5 + rand() * 3) * s;
+    if (Math.max(minX - x, x - maxX, minY - y, y - maxY) < 500) {
+      const t = 0.25 * s;
+      const ring: [number, number][] = [0, 1, 2].map((k) => [x + Math.cos((k * 2 * Math.PI) / 3) * t, y + Math.sin((k * 2 * Math.PI) / 3) * t]);
+      sb.prism(ring, 0, h + 0.5, TRUNK, Kind.Plain, 0, 1, 0, false);
+    }
+    // Two rings of five, the upper one narrower and turned, so the crown reads round rather than a diamond.
+    const leaf = pick(LEAVES), z1 = h + (top - h) * 0.38, z2 = h + (top - h) * 0.75;
+    const base = sb.count;
+    sb.vertex(x, top, -y, up, leaf, 0, Kind.Plain, 0);
+    sb.vertex(x, h, -y, new THREE.Vector3(0, -1, 0), leaf, 0, Kind.Plain, 0);
+    const a0 = rand() * Math.PI;
+    for (const [z, rr, turn, ny] of [[z1, r, 0, 0.1], [z2, r * 0.72, Math.PI / 5, 0.6]]) {
+      for (let k = 0; k < 5; k++) {
+        const a = a0 + turn + (k * 2 * Math.PI) / 5, q = rr * (0.88 + rand() * 0.24);
+        sb.vertex(x + Math.cos(a) * q, z, -(y + Math.sin(a) * q), new THREE.Vector3(Math.cos(a), ny, -Math.sin(a)).normalize(), leaf, 0, Kind.Plain, 0);
+      }
+    }
+    const lo = base + 2, hi = base + 7;
+    for (let k = 0; k < 5; k++) {
+      const k1 = (k + 1) % 5;
+      // Underside, the band between the rings, the cap.
+      sb.index.push(base + 1, lo + k1, lo + k);
+      sb.index.push(lo + k, lo + k1, hi + k, lo + k1, hi + k1, hi + k);
+      sb.index.push(base, hi + k, hi + k1);
+    }
+  };
+
+  /** A walk-up slab: centre, long side along angle ang, l by d, walls up to h, a gable roof rising `rise`. */
+  const slab = (x: number, y: number, ang: number, l: number, d: number, h: number, roof: THREE.Color | null, wall: THREE.Color) => {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const P = (u: number, v: number): [number, number] => [x + u * c - v * s, y + u * s + v * c];
+    const ring = [P(-l / 2, -d / 2), P(l / 2, -d / 2), P(l / 2, d / 2), P(-l / 2, d / 2)];
+    sb.prism(ring, 0, h, wall, Kind.Flats, h, 1, 0, !roof);
+    if (!roof) return;
+    const o = 0.5, rise = d * 0.3;
+    const S = (u: number, v: number, z: number) => {
+      const [px, py] = P(u, v);
+      return [px, z, -py];
+    };
+    const L = l / 2 + o, D = d / 2 + o, ridge = h + rise;
+    // The two slopes, facing out either side of the ridge.
+    for (const side of [-1, 1]) {
+      const n = new THREE.Vector3(-s * side * rise, D, -c * side * rise).normalize();
+      // (Map v (−s, c) is scene (−s, 0, −c).)
+      sb.quad(S(-L, side * D, h - 0.15), S(L, side * D, h - 0.15), S(L, 0, ridge), S(-L, 0, ridge), n, roof, [0, 0, 0, 0], Kind.Plain, 0);
+    }
+    // The gable ends, in the wall colour.
+    for (const end of [-1, 1]) {
+      const n = new THREE.Vector3(c * end, 0, -s * end);
+      sb.tri(S(end * l / 2, -d / 2, h), S(end * l / 2, d / 2, h), S(end * l / 2, 0, ridge - 0.1), n, wall, Kind.Plain, 0);
+    }
+  };
+
+  let slabs = 0, trees = 0, others = 0;
+  const lots = { xincun: 0, towers: 0, shops: 0, parks: 0 };
+  for (let a = 0; a + 1 < xc.length; a++) {
+    for (let b = 0; b + 1 < yc.length; b++) {
+      // The lot between the main roads, in cells, inside the asphalt.
+      const i0 = xc[a] + 1, i1 = xc[a + 1] - 1, j0 = yc[b] + 1, j1 = yc[b + 1] - 1;
+      if (i1 < i0 || j1 < j0) continue;
+      const lx0 = x0 + i0 * BLOCK, lx1 = x0 + (i1 + 1) * BLOCK, ly0 = y0 + j0 * BLOCK, ly1 = y0 + (j1 + 1) * BLOCK;
+      const cx = (lx0 + lx1) / 2, cy = (ly0 + ly1) / 2;
+      // How far past the map's edge: the towers grow more common further out.
+      const far = Math.max(0, minX - cx, cx - maxX, minY - cy, cy - maxY) / OUTSKIRTS;
+      const r = rand();
+      // Near the moat the old town's height limits hold: walk-ups, few towers (卫星图, 百度全景 from 盘门 and 胥门).
+      const tall = far < 0.25 ? 0.02 : 0.12 + far * 0.3;
+      const kind = r < 0.07 ? 'park' : r < 0.16 ? 'shops' : r < 0.16 + tall ? 'towers' : 'xincun';
+      lots[kind === 'park' ? 'parks' : kind === 'shops' ? 'shops' : kind]++;
+      const inset = 10;
+      if (kind === 'xincun' || kind === 'towers') {
+        // A lot holds one to six estates of their own, a lane between them; each its own age, height and roof.
+        const nx = 1 + Math.floor(rand() * 3), ny = 1 + Math.floor(rand() * 2);
+        const sxs = [lx0], sys = [ly0];
+        for (let q = 1; q < nx; q++) sxs.push(lx0 + ((lx1 - lx0) * (q + (rand() - 0.5) * 0.4)) / nx);
+        for (let q = 1; q < ny; q++) sys.push(ly0 + ((ly1 - ly0) * (q + (rand() - 0.5) * 0.4)) / ny);
+        sxs.push(lx1);
+        sys.push(ly1);
+        for (let qa = 0; qa < nx; qa++) {
+          for (let qb = 0; qb < ny; qb++) {
+            const ex0 = sxs[qa] + (qa ? 6 : inset), ex1 = sxs[qa + 1] - (qa < nx - 1 ? 6 : inset);
+            const ey0 = sys[qb] + (qb ? 6 : inset), ey1 = sys[qb + 1] - (qb < ny - 1 ? 6 : inset);
+            const ang = (rand() - 0.5) * 0.2;
+            const c = Math.cos(ang), s = Math.sin(ang);
+            const ecx = (ex0 + ex1) / 2, ecy = (ey0 + ey1) / 2;
+            // Rows in the estate's own frame (turned a little), kept to the part of it inside the box.
+            const hu = (ex1 - ex0) / 2, hv = (ey1 - ey0) / 2;
+            const place = (u: number, v: number, l: number, d: number): [number, number][] | null => {
+              if (Math.abs(u) + l / 2 > hu || Math.abs(v) + d / 2 > hv) return null;
+              const x = ecx + u * c - v * s, y = ecy + u * s + v * c;
+              const corners: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([pu, pv]) => [x + (pu * l * c - pv * d * s) / 2, y + (pu * l * s + pv * d * c) / 2]);
+              return fits(corners) ? corners : null;
+            };
+            const towerEstate = kind === 'towers' ? rand() < 0.8 : far > 0.25 && rand() < 0.05 + far * 0.2;
+            if (!towerEstate) {
+              // 新村: rows facing south, 1.1–1.25 times their height apart (the walk-ups' sunlight spacing),
+              // the slabs of a row a path apart, the rows not quite in line.
+              const storeys = rand() < 0.7 ? 6 : rand() < 0.6 ? 5 : 7;
+              const h = storeys * 2.9 + 0.6, d = 10.5 + rand() * 2.5, l0 = 30 + rand() * 24;
+              const roofPick = rand(), roof = roofPick < 0.6 ? ROOF.grey : roofPick < 0.82 ? ROOF.red : null;
+              const pitch = d + h * (1.1 + rand() * 0.15), gap = 8 + rand() * 9;
+              const wall = pick(WALLS);
+              for (let v = -hv + d / 2; v + d / 2 <= hv; v += pitch) {
+                let u = -hu + rand() * 10;
+                while (u < hu) {
+                  const l = l0 * (0.75 + rand() * 0.5);
+                  const corners = rand() < 0.07 ? null : place(u + l / 2, v, l, d);
+                  if (corners) {
+                    const x = (corners[0][0] + corners[2][0]) / 2, y = (corners[0][1] + corners[2][1]) / 2;
+                    slab(x, y, ang, l, d, h, roof, rand() < 0.85 ? wall : pick(WALLS));
+                    slabs++;
+                    // Trees along the strip in front (south) of the row.
+                    for (let t = -l / 2 + 4; t < l / 2; t += 7 + rand() * 6) {
+                      const tv = -d / 2 - 4 - rand() * 4;
+                      const tx = x + t * c - tv * s, ty = y + t * s + tv * c;
+                      if (rand() < 0.65 && fits([[tx, ty]])) {
+                        tree(tx, ty, 0.8 + rand() * 0.3);
+                        trees++;
+                      }
+                    }
+                  }
+                  u += l + gap;
+                }
+              }
+            } else {
+              // 11–30 storey slabs and point blocks with a lift house on top, the rows staggered.
+              const storeys = 11 + Math.floor(rand() * 20);
+              const h = storeys * 3, w = 22 + rand() * 18, d = 14 + rand() * 6;
+              const pu = w + 24 + rand() * 14, pv = d + h * 0.85;
+              let row = 0;
+              for (let v = -hv + d / 2 + 4; v + d / 2 <= hv; v += pv, row++) {
+                for (let u = -hu + w / 2 + 4 + (row % 2) * pu * 0.4; u + w / 2 <= hu; u += pu) {
+                  const ring = place(u, v, w, d);
+                  if (!ring) continue;
+                  addBuilding(sb, ring, Kind.Flats, h * (0.9 + rand() * 0.2), 0, slabs + others * 7);
+                  others++;
+                  const tx = (ring[1][0] + ring[2][0]) / 2 + 7, ty = ring[1][1] - 6;
+                  if (rand() < 0.6 && fits([[tx, ty]])) {
+                    tree(tx, ty, 0.9);
+                    trees++;
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else if (kind === 'shops') {
+        // Two- to four-storey blocks along the main roads, a paved forecourt in front, offices now and then.
+        for (const [ex0, ey0, ex1, ey1, along] of [[lx0, ly0, lx1, ly0, 0], [lx0, ly1, lx1, ly1, 0], [lx0, ly0, lx0, ly1, 1], [lx1, ly0, lx1, ly1, 1]] as const) {
+          const len = Math.hypot(ex1 - ex0, ey1 - ey0), out = along ? (ex0 === lx0 ? 1 : -1) : ey0 === ly0 ? 1 : -1;
+          for (let t = 12; t < len - 30; ) {
+            const w = 20 + rand() * 26, d = 14 + rand() * 8;
+            const office = rand() < 0.12;
+            const h = office ? 30 + rand() * 30 : (2 + Math.floor(rand() * 3)) * 3.8;
+            const mx = along ? ex0 + out * (8 + d / 2) : ex0 + t + w / 2, my = along ? ey0 + t + w / 2 : ey0 + out * (8 + d / 2);
+            const hw = (along ? d : w) / 2, hd = (along ? w : d) / 2;
+            const ring: [number, number][] = [[mx - hw, my - hd], [mx + hw, my - hd], [mx + hw, my + hd], [mx - hw, my + hd]];
+            if (fits(ring)) {
+              addBuilding(sb, ring, office ? Kind.Stone : Kind.Low, h, 0, others * 5 + 1);
+              others++;
+            }
+            t += w + 4 + rand() * 10;
+          }
+        }
+      }
+      // Trees in the park, and a few scattered in every lot.
+      const n = kind === 'park' ? ((lx1 - lx0) * (ly1 - ly0)) / 300 : ((lx1 - lx0) * (ly1 - ly0)) / (kind === 'shops' ? 4000 : 1600);
+      for (let k = 0; k < n; k++) {
+        const tx = lx0 + inset + rand() * (lx1 - lx0 - inset * 2), ty = ly0 + inset + rand() * (ly1 - ly0 - inset * 2);
+        if (!fits([[tx - 3, ty - 3], [tx + 3, ty + 3]])) continue;
+        tree(tx, ty, 0.8 + rand() * 0.5);
+        trees++;
+      }
+      // The lot's ground.
+      const lotColour = kind === 'park' ? GROUND.park : kind === 'shops' ? GROUND.paved : GROUND.lawn;
+      const fi0 = i0 * 4, fi1 = Math.min(cols - 1, (i1 + 1) * 4 - 1);
+      for (let j = j0 * 4; j <= Math.min(rows - 1, (j1 + 1) * 4 - 1); j++) {
+        for (let i = fi0; i <= fi1; ) {
+          if (!groundCells[j * cols + i]) {
+            i++;
+            continue;
+          }
+          let e = i;
+          while (e + 1 <= fi1 && groundCells[j * cols + e + 1]) e++;
+          const ax = x0 + i * CELL, bx = x0 + (e + 1) * CELL, ay = y0 + j * CELL, by = y0 + (j + 1) * CELL;
+          gb.quad([ax, 0.05, -ay], [bx, 0.05, -ay], [bx, 0.05, -by], [ax, 0.05, -by], up, lotColour, [0, 0, 0, 0], Kind.Plain, 0);
+          i = e + 1;
+        }
+      }
+    }
+  }
+  // The main roads: asphalt, with plane trees down both sides.
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; ) {
+      const k = j * cols + i;
+      if (!isStreet(i, j) || !groundCells[k]) {
+        i++;
+        continue;
+      }
+      let e = i;
+      while (e + 1 < cols && isStreet(e + 1, j) && groundCells[j * cols + e + 1]) e++;
+      const ax = x0 + i * CELL, bx = x0 + (e + 1) * CELL, ay = y0 + j * CELL, by = y0 + (j + 1) * CELL;
+      gb.quad([ax, 0.05, -ay], [bx, 0.05, -ay], [bx, 0.05, -by], [ax, 0.05, -by], up, GROUND.asphalt, [0, 0, 0, 0], Kind.Plain, 0);
+      i = e + 1;
+    }
+  }
+  const lineTrees = (fixed: number, from: number, to: number, alongX: boolean) => {
+    for (let t = from; t < to; t += 9 + rand() * 3) {
+      for (const side of [1.5, BLOCK - 1.5]) {
+        const x = alongX ? t : fixed + side, y = alongX ? fixed + side : t;
+        if (rand() < 0.1) continue;
+        const i = ci(x), j = cj(y);
+        if (i < 0 || j < 0 || i >= cols || j >= rows || !openCells[j * cols + i]) continue;
+        tree(x, y, 1);
+        trees++;
+      }
+    }
+  };
+  for (const c of xc) lineTrees(x0 + c * BLOCK, y0, y0 + rows * CELL, false);
+  for (const c of yc) lineTrees(y0 + c * BLOCK, x0, x0 + cols * CELL, true);
+  console.info(`[skyline] outskirts: ${slabs} walk-ups, ${others} other buildings, ${trees} trees; lots ${JSON.stringify(lots)}`);
+}
+
 export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineData | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'skyline';
@@ -464,6 +841,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   // real one (百度全景 from 干将东路 at 相门, B73).
   let gate = project(31.31889, 120.67472);
   let parkBox: [number, number, number, number] | null = null;
+  const parkFeet: [number, number, number, number][] = [];
   if (park) {
     const [gx, gy] = park.gate, r = Math.hypot(gx, gy);
     // Where the line out to the Gate leaves the real old town (the map's bounds, full size).
@@ -498,6 +876,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
       }
       if (!clear(ring)) continue;
       addBuilding(sb, ring, b[0], b[1], b[2], b[3]);
+      parkFeet.push([Math.min(...ring.map((p) => p[0])), Math.min(...ring.map((p) => p[1])), Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))]);
       kept++;
     }
     parkBox = [x0, y0, x1, y1];
@@ -562,10 +941,30 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     addBuilding(sb, ring, Kind.Flats, t.h, 0, i * 7 + 3);
   });
 
+  // ----- the town round the map, out to the estates -----
+  const gb = new SkyBuilder();
+  // (The Gate and IFS with room round them.)
+  const [ifx, ify] = park ? [park.ifsRing[0] + (gate[0] - park.gate[0]), park.ifsRing[1] + (gate[1] - park.gate[1])] : project(31.3241, 120.7128);
+  parkFeet.push([gate[0] - 110, gate[1] - 110, gate[0] + 110, gate[1] + 110], [ifx - 90, ify - 90, ifx + 90, ify + 90]);
+  const standing = [...parkFeet, ...towers.map((t) => {
+    const r = Math.max(t.w, t.d) / 2;
+    return [t.x - r, t.y - r, t.x + r, t.y + r] as [number, number, number, number];
+  })];
+  outskirts(sb, gb, world, standing, (x, y) => inLake(x, y, 40), project);
+
   const mesh = new THREE.Mesh(sb.build(), skylineMaterial(haze));
   mesh.name = 'skyline-towers';
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
+  // Its streets and courtyards lie on the plain: pulled forward in depth so they don't flicker with it far off.
+  const groundMaterial = skylineMaterial(haze);
+  groundMaterial.polygonOffset = true;
+  groundMaterial.polygonOffsetFactor = -2;
+  groundMaterial.polygonOffsetUnits = -8;
+  const ground = new THREE.Mesh(gb.build(), groundMaterial);
+  ground.name = 'skyline-ground';
+  ground.matrixAutoUpdate = false;
+  group.add(ground);
   // The Gate's own name, for the checks and the regression shots (ISSUES B6).
   const marker = new THREE.Object3D();
   marker.name = '东方之门';
