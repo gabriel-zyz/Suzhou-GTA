@@ -271,7 +271,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
   // Instanced by shape and by 160 m tile, so distant tiles can be culled.
   const rocks = new THREE.Group();
   rocks.name = 'garden-rocks';
-  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true });
+  const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const shapes = Array.from({ length: STONE_VARIANTS }, (_, v) => stoneShape(v));
   const tiles = new Map<string, Stone[]>();
   for (const st of stones) {
@@ -357,7 +357,7 @@ function rockSlices(pond: number[], terrain: Terrain): THREE.Group {
       const w = (span / count) * (1.2 + (k % 2) * 0.3);
       const h = (2.6 + ((k * 37 + li * 11) % 7) * 0.35) * L.scale + 0.6;
       const geo = new THREE.ExtrudeGeometry(shape(w, h, 17 + k * 31 + li * 7), { depth: 0.22, bevelEnabled: false });
-      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: L.color, roughness: 0.9 }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: L.color }));
       const x = (x0 + x1) / 2 - span / 2 + ((k + 0.5) * span) / count + (li % 2 ? span / count / 3 : 0);
       mesh.position.set(x, z0, -(back - L.off));
       mesh.castShadow = true;
@@ -366,22 +366,22 @@ function rockSlices(pond: number[], terrain: Terrain): THREE.Group {
   });
   // The white wall behind, with a dark coping.
   const wallLen = span + 6;
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 4.6, 0.35), new THREE.MeshStandardMaterial({ color: '#f2f1ec', roughness: 0.95 }));
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(wallLen, 4.6, 0.35), new THREE.MeshLambertMaterial({ color: '#f2f1ec' }));
   wall.position.set((x0 + x1) / 2, z0 + 2.3, -(back + 0.6));
   wall.castShadow = wall.receiveShadow = true;
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.2, 0.3, 0.6), new THREE.MeshStandardMaterial({ color: '#4a4e54', roughness: 0.8 }));
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(wallLen + 0.2, 0.3, 0.6), new THREE.MeshLambertMaterial({ color: '#4a4e54' }));
   cap.position.set((x0 + x1) / 2, z0 + 4.7, -(back + 0.6));
   g.add(wall, cap);
   // A square pavilion at the west end of the pond: dark frame, glass pyramid.
   const px = x0 - 1.5, py = (yTop + yBot) / 2;
   if (!terrain.inWater(px, py)) {
-    const frame = new THREE.MeshStandardMaterial({ color: '#4a4e54', roughness: 0.6 });
+    const frame = new THREE.MeshLambertMaterial({ color: '#4a4e54' });
     for (const [dx, dy] of [[-1.6, -1.6], [1.6, -1.6], [1.6, 1.6], [-1.6, 1.6]]) {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3, 0.18), frame);
       col.position.set(px + dx, z0 + 1.5, -(py + dy));
       g.add(col);
     }
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.6, 4, 1), new THREE.MeshStandardMaterial({ color: '#a6bcc7', roughness: 0.2, metalness: 0.3 }));
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.6, 4, 1), new THREE.MeshLambertMaterial({ color: '#8fa2ab' }));
     roof.rotation.y = Math.PI / 4;
     roof.position.set(px, z0 + 3.8, -py);
     const eave = new THREE.Mesh(new THREE.BoxGeometry(4, 0.25, 4), frame);

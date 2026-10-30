@@ -171,7 +171,7 @@ export class BigMap {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     strokeRoute(ctx, m.route, (x) => this.toScreen(x, 0)[0], (y) => this.toScreen(0, y)[1], 4);
     // Icons, and the names of the places that matter (the sights' only close in).
-    ctx.font = "600 12px 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif";
+    ctx.font = "600 12px 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif";
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const order: IconKind[] = ['bus', 'sight', 'ferry', 'fire', 'police', 'hospital'];

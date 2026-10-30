@@ -1553,8 +1553,8 @@ function addStand(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
   void seed;
 }
 
-/** Patches MeshStandardMaterial to sample the facade atlas on surfaces with a facade kind. */
-function applyFacadeShader(material: THREE.MeshStandardMaterial, atlas: THREE.Texture, atlas2: THREE.Texture): void {
+/** Patches the facade material to sample the facade atlas on surfaces with a facade kind. */
+function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Texture, atlas2: THREE.Texture): void {
   const uniforms = {
     uFacadeMap: { value: atlas },
     uFacadeMap2: { value: atlas2 },
@@ -1715,15 +1715,13 @@ const OLD_WEAR = 8192;
 /** Side of the square tiles buildings are grouped into, so frustum culling (and the shadow pass) skip distant ones. */
 const CHUNK_SIZE = 200;
 
-let facadeMaterial: THREE.MeshStandardMaterial | null = null;
+let facadeMaterial: THREE.MeshLambertMaterial | null = null;
 
 /** The one material for every facade-atlas surface: buildings, canal embankments, bridges. */
-export function getFacadeMaterial(anisotropy: number): THREE.MeshStandardMaterial {
+export function getFacadeMaterial(anisotropy: number): THREE.MeshLambertMaterial {
   if (facadeMaterial) return facadeMaterial;
-  facadeMaterial = new THREE.MeshStandardMaterial({
+  facadeMaterial = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    roughness: 0.9,
-    metalness: 0,
     side: THREE.DoubleSide,
   });
   applyFacadeShader(facadeMaterial, createFacadeAtlas(anisotropy), createFacadeAtlas(anisotropy, 1));

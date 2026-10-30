@@ -55,7 +55,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // under the road surface (13 cm up) when seen from a distance.
   const plane = new THREE.Mesh(
     new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin, 128, 128),
-    cutByWater(new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1 })),
+    cutByWater(new THREE.MeshLambertMaterial({ color: COLORS.ground })),
   );
   plane.rotation.x = -Math.PI / 2;
   plane.position.set((minX + maxX) / 2, 0, -(minY + maxY) / 2);
@@ -112,7 +112,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
     if (!b.triangleCount) return;
-    const material = cutByWater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const material = cutByWater(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
     const mesh = new THREE.Mesh(b.build(), detail ? groundDetail(material, detail, anisotropy) : material);
     mesh.name = name;
     mesh.receiveShadow = true;

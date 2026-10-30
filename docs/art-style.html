@@ -765,18 +765,18 @@ dl.spec dd { margin: 0; }
   <div class="chip"><i style="background:rgb(12 15 18 / 0.66)"></i><span>面板<br><code>#0c0f12</code> 66%，背后模糊</span></div>
   <div class="chip"><i style="background:#f3efe6"></i><span>字<br><code>#f3efe6</code> 暖白，不用纯白</span></div>
   <div class="chip"><i style="background:#e8b64c"></i><span>金（主强调）<br><code>#e8b64c</code></span></div>
-  <div class="chip"><i style="background:#b8322c"></i><span>红（提醒）<br><code>#b8322c</code></span></div>
+  <div class="chip"><i style="background:#b8322c"></i><span>红（提醒）<br><code>#b8322c</code> 全游戏只这一种</span></div>
   <div class="chip"><i style="background:#efeae0"></i><span>键帽<br><code>#efeae0</code> 底、深色字</span></div>
-  <div class="chip"><i style="background:#d9c88a"></i><span>体力<br><code>#d9c88a</code>，快没了 <code>#c9563c</code></span></div>
+  <div class="chip"><i style="background:#d9c88a"></i><span>体力<br><code>#d9c88a</code>，快没了用红</span></div>
   <div class="chip"><i style="background:#1f4ea3"></i><span>苏E 车牌蓝<br><code>#1f4ea3</code> 标题</span></div>
   <div class="chip"><i style="background:#d65ae0"></i><span>地图路线<br><code>#d65ae0</code></span></div>
 </div>
-<p>金色只用在「现在该看这里」：选中的菜单项、地标牌、走近时的按键提示、地图上的景点、标题下划线。红色只用在通知和操作说明的边上。别的地方不加新颜色。</p>
+<p>金色只用在「现在该看这里」：选中的菜单项、地标牌、走近时的按键提示、地图上的景点、标题下划线。红色只用在通知和操作说明的边上、体力快没了、地图上的消防和「N」。别的地方不加新颜色。所有浮在画面上的面板（操作说明、按键提示、通知、走近提示、大地图的图例）都是同一种 66% 深底加背后模糊（ISSUES B88，<code>style.css</code> 开头的 <code>--ui-*</code>）。</p>
 <h3>字</h3>
 <div class="grid g3">
   <div class="card"><h3>正文</h3><p>苹方、思源黑体、微软雅黑，看电脑上有哪个；街名 26 px 特粗、片区 11 px 字距拉开、提示 13–16 px 粗体。都带一层深色阴影，不加描边框。</p></div>
   <div class="card"><h3>标题</h3><p>「地上」用思源黑体 Black，往前斜，像开太快；「苏E」做成蓝底白字的车牌，和车上的一样（P50）。英文版 GUSU 车牌加 Anton 斜体 RAMPAGE（P53）。两种字体都只截用到的字。</p></div>
-  <div class="card"><h3>数字</h3><p>时间、速度、帧数用等宽数字，跳的时候不晃。速度表是窄体大数字，下面一行小字 km/h。</p></div>
+  <div class="card"><h3>数字</h3><p>时间、速度、帧数用等宽数字，跳的时候不晃。速度表是窄体大数字（Oswald，只截 0–9，各台电脑一样），下面一行小字 km/h。小地图、大地图、键帽的字和正文同一套，不用系统默认字体（B88）。</p></div>
 </div>
 <h3>摆在哪、什么时候出来</h3>
 <div class="table-wrap"><table>

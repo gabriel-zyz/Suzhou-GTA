@@ -481,7 +481,7 @@ export class Signals {
       this.poles.push(x, y);
       fars++;
     }
-    const material = new THREE.MeshStandardMaterial({ color: '#2f3336', roughness: 0.6, metalness: 0.4 });
+    const material = new THREE.MeshLambertMaterial({ color: '#25282a' });
     const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 6, 1, true).translate(0, 3.2, 0);
     // Facing oncoming traffic, the travel direction's left is local -x: the arm reaches that way.
     const arm = new THREE.BoxGeometry(1, 0.12, 0.12).translate(-0.5, 6.3, 0);

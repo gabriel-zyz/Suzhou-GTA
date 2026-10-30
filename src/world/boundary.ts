@@ -113,7 +113,7 @@ export function buildBarricades(boundary: Boundary, world: WorldData, terrain: T
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
   if (blocks.length) {
     const geo = new THREE.BoxGeometry(BLOCK - 0.08, 0.85, 0.5).translate(0, 0.425, 0);
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.7 }), blocks.length);
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ }), blocks.length);
     const red = new THREE.Color('#c62a22'), white = new THREE.Color('#f2f0ea');
     blocks.forEach((b, i) => {
       // Box length runs along local x; the scene's z is map -y.
@@ -129,8 +129,8 @@ export function buildBarricades(boundary: Boundary, world: WorldData, terrain: T
     const panel = new THREE.PlaneGeometry(1.8, 0.9).translate(0, 1.55, 0);
     const legs = new THREE.BoxGeometry(0.06, 1.1, 0.06);
     const legL = legs.clone().translate(-0.7, 0.55, -0.02), legR = legs.clone().translate(0.7, 0.55, -0.02);
-    const signMesh = new THREE.InstancedMesh(panel, new THREE.MeshStandardMaterial({ map: closedSignTexture(), roughness: 0.8, side: THREE.DoubleSide }), signs.length);
-    const legMesh = new THREE.InstancedMesh(mergeTwo(legL, legR), new THREE.MeshStandardMaterial({ color: '#555a5e', roughness: 0.6 }), signs.length);
+    const signMesh = new THREE.InstancedMesh(panel, new THREE.MeshLambertMaterial({ map: closedSignTexture(), side: THREE.DoubleSide }), signs.length);
+    const legMesh = new THREE.InstancedMesh(mergeTwo(legL, legR), new THREE.MeshLambertMaterial({ color: '#555a5e' }), signs.length);
     signs.forEach((g, i) => {
       // The panel's front (+z local) faces along the road toward the town.
       m.compose(p.set(g.x, g.z, -g.y), q.setFromAxisAngle(up, Math.PI / 2 + g.ang), s);

@@ -453,7 +453,7 @@ export function buildGardenDetails(world: WorldData, anisotropy: number): THREE.
   lattice.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   lattice.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   lattice.computeBoundingSphere();
-  const latticeMesh = new THREE.Mesh(lattice, new THREE.MeshStandardMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }));
+  const latticeMesh = new THREE.Mesh(lattice, new THREE.MeshLambertMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }));
   latticeMesh.castShadow = true;
   group.add(latticeMesh);
 
@@ -502,7 +502,7 @@ export function buildGardenDetails(world: WorldData, anisotropy: number): THREE.
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = anisotropy;
-    group.add(new THREE.Mesh(boards, new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 })));
+    group.add(new THREE.Mesh(boards, new THREE.MeshLambertMaterial({ map: t })));
   }
   // The compounds' name plaques: white boards on the piers, the name written down them.
   const plaques = compoundGatesOf(world).filter((g) => g.name);
@@ -543,7 +543,7 @@ export function buildGardenDetails(world: WorldData, anisotropy: number): THREE.
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = anisotropy;
-    group.add(new THREE.Mesh(boards, new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 })));
+    group.add(new THREE.Mesh(boards, new THREE.MeshLambertMaterial({ map: t })));
   }
   return group;
 }

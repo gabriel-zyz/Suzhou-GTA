@@ -1,0 +1,5 @@
+digits.woff2: Oswald, SemiBold (600), cut down to the digits 0-9 for the speedometer (ISSUES B88),
+served by Google Fonts (fonts.googleapis.com, text= subset), 2026-10-30.
+
+Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont).
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org

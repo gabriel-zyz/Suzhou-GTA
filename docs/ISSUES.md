@@ -3676,7 +3676,7 @@
 - **做法**：`docs/art-style.html` 在「撞坏的样子」后加 `#far`、`#ui` 两节（目录、开头的锁定说明、「样板落到哪个阶段」表跟着改），照 B79 的办法按游戏里已经做成的写成规矩，对过代码：
   - 远处的简化：三条规矩（换在细节小到两三个像素处或雾里；替身同轮廓同平均色；认路的东西留着）；分近、中、远、天际线四段的距离表，数字取自 `main.ts` 的 `cull.add`、`props.ts`（`TREE_DETAIL_DISTANCE` 70、`FAR_TREES` 1100）、`fleet.ts` `LODS`、`buildings.ts` `DETAIL_SHOWN`、`signs.ts` `NEAR`/`BIG`、`interiors.ts`、`lampPools.ts` `REACH`、`crowd.ts`；画质乘 `view`；不做纸片冒充、景深模糊。
   - 界面：调色（底、面板、字、金、红、键帽、体力、车牌蓝、路线）、金和红各用在哪、字体、HUD 各块的位置和出现时机、菜单、地图配色、中英两版、不做的（血条、钱、通缉星归第 7 阶段，不用仿 GTA 字体）。提示和通知的例子照 `main.ts` 里真有的字。
-- **对代码时看到、④ 第二步要统一的**（等用户看完设计稿定）：
+- **对代码时看到、④ 第二步要统一的**（材质和界面 B88 做了，树替身跳色 B86 做了）：
   - 材质：定稿规则只许 Lambert（车漆除外），还有约 40 处 `MeshStandardMaterial`：路面和标线（`ground.ts`、`markings.ts`）、树替身和路灯（`props.ts`）、公交站（`busStops.ts`）、护栏（`laneFences.ts`，还带 metalness）、园林墙漏窗和牌子（`gardenWalls.ts`）、招牌（`signs.ts`）、地标小件（`landmarks.ts`、`landmarkGates.ts`）、动物（`animals.ts`）、红绿灯杆（`signals.ts`）、地图边界（`boundary.ts`）、立面（`buildings.ts` `facadeMaterial`）。G6、B54 换过的都是带高光出毛病的，这些多半粗糙度高看不出，要逐个换后截图对比。
   - 界面：面板透明度有 0.55、0.66、0.7 三种；红有 `#b8322c`（通知）、`#d6332b`（地图消防）、`#e23b3b`（小地图 N）、`#c9563c`（体力）四种；速度表的窄体数字靠系统字体（Mac 和 Windows 不一样）；小地图的字用 `system-ui`，不是正文那套。
   - 远处：没量过替身切换处有没有跳色、闪烁，要从北寺塔顶、护城河边、人民路上往远看着走一遍。
@@ -3708,6 +3708,22 @@
 - **`npm run check`**：前几阶段全过；第 5 阶段「行人只走斑马线」1、「车被障碍挡停」61 是改前就这样（`git stash` 掉 `src/` 跑 `--only` 一样是 1 和 61），换种子 5–8 也是 0 和 67，和这次无关，基线没改；「连挨几下」「围观」偶尔跑出 1，同 R52、P51 的门槛问题。
 - **复发怎么查**：清晨 7:00 往园区看，高楼不该浮在雾上；同一画面树全整棵和全替身对比，树区平均色差不超过一成。
 - **还没做**：B83 第二步的其他统一项（别的 `MeshStandardMaterial`、界面颜色和字体）。
+
+### B87 主页和「地上苏E」标志出几个方案给用户选（2026-10-30，ROADMAP 第 8 阶段第 ④ 步，用户）
+- **需求**：用户要主页（标题页，P50、P53）也出几个版本选，包括「地上苏E」的标志。
+- **做法**：新页 `docs/home-options.html`（`npm run dev` 后打开 `/docs/home-options.html`），底图在 `docs/home-options/`，都是 `scripts/shot.mjs` 实拍 1280×720，`EVAL` 把画布以外的元素都藏掉：傍晚 17:05 高空往北寺塔 `-30,10,52 → -250,800,20`（`dusk`）、夜里 21:00 观前街人眼高 `60,92,3.4 → -150,54,3`（`night`）、清晨 6:50 人民路上空往北（`mist`）、雨夜 21:30 跟拍镜头的位置（`rain`）；`now.jpg` 是 `node scripts/title-shots.mjs` 的中文版现状。六个：A 现在；B 封面拼贴（学 GTA 盒子封面，五格画面中间一块黑底标志，站酷庆科黄油体）；C 整块车牌「苏E·地上」居中；D 水墨印章（马善政毛笔竖写「地上」加朱红印「苏E」，清晨薄雾）；E 霓虹招牌（粉色灯管「地上」、青色灯管车牌「苏E」，夜景）；F 指路牌（蓝底白边城市指路牌「↑ 地上苏E / GUSU RAMPAGE」，菜单也是一块方向牌）。每个方案的标志写一次（页里 `LOGOS`），样图和「标志一览」（深底、浅底、40 和 20 像素的标签图标）都从它取；最后一张对比表。
+- **用户定**：保持现在的主页和标志（A），不改。方案页留着备查。
+
+### B88 ④ 第二步：剩下的材质换 Lambert，界面一套面板、一种红、一套字（2026-10-30，ROADMAP 第 8 阶段第 ④ 步，用户）
+- **需求**：B83 记下的统一项：定稿规则只许 Lambert（车漆除外），界面的面板透明度、红、字体各有几种。
+- **材质**：车以外剩下的 `MeshStandardMaterial` 全换成 `MeshLambertMaterial`，去掉 `roughness`、`metalness`：`buildings.ts` 立面（`getFacadeMaterial`、`applyFacadeShader`）、`ground.ts` 地面和路面、`markings.ts` 标线、`surfaceDetail.ts` 的 `groundDetail`/`wornPaint` 类型、`busStops.ts`、`landmarks.ts`、`landmarkGates.ts`、`boundary.ts`、`gardenWalls.ts`、`signs.ts`（近处和远处的招牌）、`laneFences.ts`、`animals.ts`、`vehicles/signals.ts` 红绿灯杆（B86 已换树替身和路灯）。原来带 `metalness` 的颜色压暗一点补回金属吃掉的漫反射：护栏板 `color '#dbdbdb'`（0.3）、红绿灯杆 `#2f3336` → `#25282a`（0.4）、地标小亭顶 `#a6bcc7` → `#8fa2ab`（0.3）。着色器补丁只用 `color_fragment`、`emissivemap_fragment`，Lambert 也有，不用改。留着的：`vehicles/models.ts` 车身（车漆）和车窗玻璃。
+- **界面**（`style.css` 开头新 `:root` 变量 `--ui-panel`、`--ui-red`、`--ui-gold`、`--ui-ink`、`--ui-font`）：
+  - 面板：操作说明 0.66、按键提示 0.55、通知 0.7、走近提示 0.66、大地图图例和提示 0.62 → 都是 `--ui-panel` 0.66，都加背后模糊 6 px。
+  - 红：通知和操作说明的边 `#b8322c` 不变；体力快没了 `#c9563c`、小地图消防 `#d6332b`、小地图「N」`#e23b3b`（`minimap.ts`）→ 都是 `#b8322c`。
+  - 字：正文去掉 `system-ui` 兜底；键帽 `kbd`、小地图「N」、小地图和大地图的字 `system-ui` → 正文那套（苹方、思源黑体、微软雅黑）；速度表原来靠电脑上有没有 DIN Condensed、Bahnschrift，Mac 和 Windows 不一样，改成 Oswald SemiBold 只截 0–9（`public/fonts/digits.woff2`，1.5 KB，Google Fonts `text=` 子集，许可见 `digits.LICENSE.txt`）。
+- **全城扫**：`grep MeshStandardMaterial src` 只剩 `vehicles/models.ts` 两处；`grep system-ui src` 没有了；四种红只剩一种（城里画的红招牌、车漆的红不算界面）。
+- **检查**：`scripts/shot.mjs` 观前街西头往东、东护城河边护栏 `425,-112,9 → 440,-82,0.5`、北寺塔、人民路上空，`git stash` 掉 `src/` 前后各拍一张对比：画面平均亮度差 3% 以内，护栏、立面、路面看不出换了；`QUERY='?lang=zh' node scripts/title-shots.mjs` 看 HUD、暂停菜单；浏览器里强制显示速度表看窄体数字。`npm run check`：和 B86 一样只有第 5 阶段那四项（改前就这样），帧率、内存没变。
+- **复发怎么查**：`grep -rn "MeshStandardMaterial\|system-ui" src`，除了车身和车窗不该有。
 
 ## 五、绿化与园林
 

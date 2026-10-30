@@ -293,7 +293,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     // Name board under the front eave.
     plates.add(plane(2.6, 0.48), at(0, EAVE - 0.5, D / 2 - 0.04), undefined, atlas.rect(i));
   }
-  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true });
+  const solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const add = (merger: Merger, mat: THREE.Material, shadow = true) => {
     const mesh = new THREE.Mesh(merger.build(), mat);
     mesh.castShadow = shadow;
@@ -301,15 +301,15 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     group.add(mesh);
   };
   add(solid, solidMat);
-  add(lattice, new THREE.MeshStandardMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }));
-  add(boards, new THREE.MeshStandardMaterial({ map: routeBoards.texture, roughness: 0.6, side: THREE.DoubleSide }), false);
+  add(lattice, new THREE.MeshLambertMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }));
+  add(boards, new THREE.MeshLambertMaterial({ map: routeBoards.texture, side: THREE.DoubleSide }), false);
   // Light boxes glow a little.
   const adMap = adTexture(world, anisotropy);
-  const adMat = new THREE.MeshStandardMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide });
+  const adMat = new THREE.MeshLambertMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, side: THREE.DoubleSide });
   // Lit up properly after dark (ISSUES B55).
   onNight((n) => { adMat.emissiveIntensity = 0.35 + 0.55 * n; });
   add(ads, adMat, false);
-  add(plates, new THREE.MeshStandardMaterial({ map: atlas.texture, roughness: 0.5, side: THREE.DoubleSide }), false);
+  add(plates, new THREE.MeshLambertMaterial({ map: atlas.texture, side: THREE.DoubleSide }), false);
   console.info(`[busStops] ${count} shelters`);
   return group;
 }

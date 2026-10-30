@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>主页方案对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;700&family=Noto+Sans+SC:wght@500;700;900&family=Noto+Serif+SC:wght@700;900&family=Ma+Shan+Zheng&family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
+<style>
+/* 版式和 ui-options.html、art-style.html 同一套纸色；样图是 1280×720 的标题页，按页面宽度缩放。 */
+:root {
+  --bg: #f6f4ef; --card: #ffffff; --ink: #24272b; --soft: #5d6168; --line: #e2ded5;
+  --tag: #efe9dd; --warn: #b4441f;
+  --sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --plate: #1f4ea3; --plate-ink: #f2f5f8; --gold: #f0b93a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --tag: #2e2c28; --warn: #e07a55; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #1b1c1e; --card: #232528; --ink: #e8e5de; --soft: #a3a39c; --line: #35373b; --tag: #2e2c28; --warn: #e07a55; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.75 var(--sans); }
+main { max-width: 1120px; margin: 0 auto; padding: 28px 16px 96px; }
+h1 { font-size: 30px; line-height: 1.3; margin: 0 0 6px; letter-spacing: 1px; }
+h2 { font-size: 21px; margin: 48px 0 10px; padding-bottom: 6px; border-bottom: 2px solid var(--ink); }
+h2 small { font-size: 14px; font-weight: 500; color: var(--soft); margin-left: 8px; }
+p { margin: 6px 0; max-width: 46em; }
+.meta { color: var(--soft); font-size: 13px; }
+code { font: 12.5px var(--mono); background: var(--tag); padding: 1px 5px; border-radius: 4px; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.toc a { text-decoration: none; color: var(--ink); background: var(--tag); padding: 3px 10px; border-radius: 14px; font-size: 13px; }
+.grid { display: grid; gap: 12px; margin: 12px 0; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.card h3 { margin: 0 0 4px; font-size: 15px; }
+.card p { margin: 0; font-size: 14px; }
+.card.good { border-left: 4px solid #3f6b35; }
+.card.bad { border-left: 4px solid var(--warn); }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--card); }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+th { background: var(--tag); white-space: nowrap; }
+img.shot { width: 100%; border-radius: 8px; display: block; }
+
+/* ---------- 样图画框：1280×720 ---------- */
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: #111 center / cover no-repeat; container-type: inline-size; }
+.screen { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; transform: scale(var(--k, 0.8)); color: #f3efe6; font-family: var(--sans); overflow: hidden; }
+.screen > * { position: absolute; }
+.bg { inset: 0; background: center / cover no-repeat; }
+
+/* ---------- 标志 ---------- */
+.logo { line-height: 1; white-space: nowrap; }
+.plate { position: relative; display: inline-block; padding: 0.1em 0.42em 0.08em; border-radius: 0.09em; color: var(--plate-ink); font-family: "Noto Sans SC", sans-serif; font-weight: 900; line-height: 1.1; letter-spacing: 0.04em;
+  background: radial-gradient(circle at 0.3em 0.3em, rgba(0,0,0,.35) 0.05em, transparent 0.06em), radial-gradient(circle at calc(100% - 0.3em) 0.3em, rgba(0,0,0,.35) 0.05em, transparent 0.06em), linear-gradient(180deg, #2a5ab0 0%, #1f4ea3 55%, #1a4392 100%);
+  box-shadow: 0 0.04em 0 #10295a, 0 0.12em 0.3em rgba(0,0,0,.45); }
+.plate::before { content: ''; position: absolute; inset: 0.08em; border: 0.025em solid var(--plate-ink); border-radius: 0.05em; }
+
+/* B 封面拼贴 */
+.l-cover { display: inline-flex; flex-direction: column; align-items: center; background: #0b0b0b; padding: 0.16em 0.22em 0.12em; border: 0.05em solid #f4f1ea; box-shadow: 0 0.1em 0.4em rgba(0,0,0,.6); }
+.l-cover b { font: 400 1em/0.95 "ZCOOL QingKe HuangYou", "Noto Sans SC", sans-serif; color: #f4f1ea; letter-spacing: 0.02em; -webkit-text-stroke: 0.02em #000; text-shadow: 0.04em 0.04em 0 #000; }
+.l-cover b i { font-style: normal; color: var(--gold); }
+.l-cover small { font: 400 0.2em/1 Anton, sans-serif; letter-spacing: 0.32em; color: #f4f1ea; margin-top: 0.4em; }
+
+/* C 整块车牌 */
+.l-plate { display: inline-flex; flex-direction: column; align-items: center; gap: 0.12em; }
+.l-plate .plate { font-size: 1em; padding: 0.14em 0.5em 0.1em; letter-spacing: 0.06em; }
+.l-plate .plate em { display: inline-block; width: 0.1em; height: 0.1em; margin: 0 0.12em; border-radius: 50%; background: var(--plate-ink); vertical-align: middle; font-size: 1em; }
+.l-plate small { font: 700 0.16em/1 Oswald, sans-serif; letter-spacing: 0.5em; color: #f2f5f8; opacity: .85; }
+
+/* D 水墨印章 */
+.l-ink { display: inline-flex; align-items: flex-start; gap: 0.08em; }
+.l-ink .brush { font: 400 1em/0.9 "Ma Shan Zheng", serif; color: #1c1c1c; writing-mode: vertical-rl; letter-spacing: -0.04em; text-shadow: 0 0 0.01em #1c1c1c; }
+.l-ink .seal { margin-top: 0.12em; font: 900 0.34em/1 "Noto Serif SC", serif; color: #f6efe6; background: #b3261e; padding: 0.12em 0.1em; writing-mode: vertical-rl; text-orientation: upright; letter-spacing: 0; border-radius: 0.06em; box-shadow: inset 0 0 0 0.06em #b3261e, inset 0 0 0 0.09em #f6efe6; filter: url(#rough); }
+
+/* E 霓虹招牌 */
+.l-neon { display: inline-flex; align-items: center; gap: 0.18em; }
+.l-neon .tube { font: 900 1em/1 "Noto Sans SC", sans-serif; color: #ffe9f4; letter-spacing: 0.04em; text-shadow: 0 0 0.03em #fff, 0 0 0.08em #ff4fa3, 0 0 0.2em #ff2a8a, 0 0 0.45em #ff2a8a; }
+.l-neon .box { font: 900 0.62em/1 "Noto Sans SC", sans-serif; color: #e8fbff; padding: 0.12em 0.32em; border: 0.06em solid #bff6ff; border-radius: 0.14em; text-shadow: 0 0 0.05em #fff, 0 0 0.15em #2ad4ff, 0 0 0.35em #2ad4ff; box-shadow: 0 0 0.12em #2ad4ff, inset 0 0 0.12em #2ad4ff, 0 0 0.4em rgba(42,212,255,.5); }
+.l-neon .flick { animation: flick 4s infinite steps(1); }
+@keyframes flick { 0%, 62%, 66%, 70%, 100% { opacity: 1; } 64%, 68% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .l-neon .flick { animation: none; } }
+
+/* F 指路牌 */
+.l-sign { display: inline-grid; grid-template-columns: auto auto; align-items: center; gap: 0 0.2em; background: #1d4fa0; color: #fff; padding: 0.16em 0.28em 0.14em 0.22em; border-radius: 0.08em; box-shadow: inset 0 0 0 0.035em #1d4fa0, inset 0 0 0 0.06em #fff, 0 0.08em 0.3em rgba(0,0,0,.5); }
+.l-sign .arrow { grid-row: span 2; font: 900 1.1em/1 "Noto Sans SC", sans-serif; }
+.l-sign b { font: 900 0.9em/1 "Noto Sans SC", sans-serif; letter-spacing: 0.08em; }
+.l-sign small { font: 700 0.22em/1.2 Oswald, sans-serif; letter-spacing: 0.24em; }
+
+/* 标志一览 */
+.sheet { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin: 12px 0; }
+.tile { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.tile .pad { height: 170px; display: flex; align-items: center; justify-content: center; font-size: 64px; }
+.tile .pad.dark { background: #16181b; }
+.tile .pad.light { background: #e9e5dc; height: 120px; font-size: 42px; }
+.tile .pad.light .l-plate small { color: #24272b; }
+.tile .row { display: flex; gap: 14px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+.icon { width: 40px; height: 40px; border-radius: 9px; display: grid; place-items: center; overflow: hidden; flex: none; }
+.icon.sm { width: 20px; height: 20px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter></svg>
+<main>
+<h1>主页方案对比</h1>
+<p class="meta">2026-10-30 · ROADMAP 第 8 阶段第 ④ 步 · ISSUES B87。底图都是游戏实拍（<code>scripts/shot.mjs</code>，1280×720，D + E 的雾以后）。标志一览在最后，带浏览器标签用的小图标。</p>
+<p>现在的主页（P50、P53）是左边一栏：「地上」斜体大字加苏E 车牌，下面菜单，背景三个镜头轮换。下面 A 是现在的样子，B–F 是新方案。每个方案的标志、背景时段、菜单摆法是一套，也可以混着挑，比如「C 的标志 + D 的背景」。</p>
+<nav class="toc"><a href="#a">A 现在</a><a href="#b">B 封面拼贴（学 GTA）</a><a href="#c">C 整块车牌</a><a href="#d">D 水墨印章</a><a href="#e">E 霓虹招牌</a><a href="#f">F 指路牌</a><a href="#logos">标志一览</a><a href="#cmp">对比</a></nav>
+
+<h2 id="a">A 现在 <small>斜体大字 + 苏E 车牌，左边一栏</small></h2>
+<img class="shot" src="home-options/now.jpg" alt="现在的主页：左上地上苏E 标志，左边菜单，背景是高空往北看古城">
+<div class="grid">
+  <div class="card good"><h3>好的</h3><p>车牌一眼认得出是苏州的车；左边一栏不挡画面，背景的古城看得清。</p></div>
+  <div class="card bad"><h3>不足</h3><p>标志是「字 + 牌子」两块拼的，缩小成图标时只剩车牌；整页像设置页，游戏味不够浓。</p></div>
+</div>
+
+<h2 id="b">B 封面拼贴 <small>学 GTA 盒子封面：一格一格的画面，中间一块黑底标志</small></h2>
+<div class="stage"><div class="screen">
+  <div class="bg" style="background:#0b0b0b"></div>
+  <div style="left:0;top:0;width:1280px;height:720px;display:grid;grid-template-columns:1.25fr 1fr 1fr;grid-template-rows:1fr 1fr;gap:10px;padding:10px;background:#f4f1ea">
+    <div style="background:url(home-options/dusk.jpg) 30% 60%/cover no-repeat;grid-row:span 2"></div>
+    <div style="background:url(home-options/night.jpg) 70% 40%/cover no-repeat"></div>
+    <div style="background:url(home-options/rain.jpg) 85% 40%/cover no-repeat"></div>
+    <div style="background:url(home-options/mist.jpg) 40% 90%/cover no-repeat"></div>
+    <div style="background:url(home-options/night.jpg) 0% 80%/cover no-repeat"></div>
+  </div>
+  <div style="left:50%;top:44%;transform:translate(-50%,-50%) rotate(-3deg);font-size:110px" data-logo="b"></div>
+  <div style="left:0;right:0;bottom:0;height:64px;background:#0b0b0b;display:flex;justify-content:center;align-items:center;gap:60px;font:700 22px/1 'Noto Sans SC';letter-spacing:4px">
+    <span style="color:var(--gold)">▶ 开始游戏</span><span>操作说明</span><span>设置</span><span style="font:500 13px/1 'Noto Sans SC';color:#9a968d;letter-spacing:1px">中文 / English</span>
+  </div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>五格画面（傍晚古城、夜里观前街、雨夜、清晨、店门口）用米白细缝隔开，标志压在中间、斜 3°，菜单一条黑底横在最下面。格子里的画面每隔几秒换一格（游戏里实时拍的，不是贴图）。</p></div>
+  <div class="card good"><h3>好的</h3><p>最有 GTA 味，一眼看出是「横冲直撞的开放世界」；一屏放得下多个时段和天气。</p></div>
+  <div class="card bad"><h3>不足</h3><p>要同时拍五个镜头，比现在一个镜头费；格子太多会把古城切碎，白墙黑瓦那种整片的美看不到。字体（站酷庆科黄油体）要再取子集。</p></div>
+</div>
+
+<h2 id="c">C 整块车牌 <small>标志就是一块真格式的苏E 车牌，居中</small></h2>
+<div class="stage"><div class="screen">
+  <div class="bg" style="background-image:url(home-options/dusk.jpg)"></div>
+  <div style="inset:0;background:linear-gradient(180deg,rgba(10,14,22,.15) 0%,rgba(10,14,22,0) 40%,rgba(10,14,22,.75) 100%)"></div>
+  <div style="left:50%;top:150px;transform:translateX(-50%);font-size:118px" data-logo="c"></div>
+  <div style="left:0;right:0;top:395px;text-align:center;font:700 22px/1 'Noto Sans SC';color:var(--gold);letter-spacing:6px;text-shadow:0 2px 8px rgba(0,0,0,.6)">天上飞机，地上苏E</div>
+  <div style="left:50%;bottom:110px;transform:translateX(-50%);display:flex;gap:16px">
+    <span style="padding:12px 34px;border-radius:30px;background:var(--gold);color:#1a1a1a;font:900 22px/1 'Noto Sans SC';letter-spacing:4px">开始游戏</span>
+    <span style="padding:12px 30px;border-radius:30px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);font:700 20px/1 'Noto Sans SC';letter-spacing:3px">操作说明</span>
+    <span style="padding:12px 30px;border-radius:30px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);font:700 20px/1 'Noto Sans SC';letter-spacing:3px">设置</span>
+  </div>
+  <div style="left:0;right:0;bottom:44px;text-align:center;font:500 14px/1 'Noto Sans SC';color:#d6d2c8">小贴士　按 M 打开大地图，点一下设目的地，紫线带你走</div>
+  <div style="right:40px;top:34px;font:500 13px/1 'Noto Sans SC';color:#e6e2d8">中文 / English</div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>照苏州真车牌的格式「苏E·地上」：蓝底白字、白内框、四颗铆钉，牌子下面一行小字 SUZHOU · GUSU RAMPAGE。居中摆，背景傍晚 17:00 的古城，菜单三个圆角按钮横排在下面。</p></div>
+  <div class="card good"><h3>好的</h3><p>标志就一块，缩成图标也完整；和游戏里车上的牌子是同一种东西；英文版换成「GUSU·RAMPAGE」同一块牌。</p></div>
+  <div class="card bad"><h3>不足</h3><p>居中摆标志挡住画面中间；真车牌第三位以后是字母数字，「地上」两个汉字是玩梗，较真的人会觉得不像。</p></div>
+</div>
+
+<h2 id="d">D 水墨印章 <small>毛笔竖写「地上」，红印「苏E」，清晨薄雾</small></h2>
+<div class="stage"><div class="screen">
+  <div class="bg" style="background-image:url(home-options/mist.jpg)"></div>
+  <div style="inset:0;background:linear-gradient(90deg,rgba(240,236,226,.92) 0%,rgba(240,236,226,.75) 26%,rgba(240,236,226,0) 52%)"></div>
+  <div style="left:96px;top:70px;font-size:190px" data-logo="d"></div>
+  <div style="left:400px;top:110px;writing-mode:vertical-rl;font:700 20px/1.6 'Noto Serif SC';color:#3a3a3a;letter-spacing:8px">天上飞机　地上苏E</div>
+  <div style="left:96px;bottom:150px;display:flex;flex-direction:column;gap:10px;font:900 26px/1 'Noto Serif SC';color:#2a2a2a;letter-spacing:6px">
+    <span style="color:#b3261e">● 开始游戏</span><span style="padding-left:30px">操作说明</span><span style="padding-left:30px">设置</span>
+  </div>
+  <div style="left:96px;bottom:52px;font:500 14px/1 'Noto Serif SC';color:#5a574f">苏州古城 · 开放世界 · 试玩版　　中文 / English</div>
+  <svg style="left:60px;top:560px" width="420" height="40" viewBox="0 0 420 40" aria-hidden="true"><path d="M5 30 C120 8, 260 34, 415 12" stroke="#1c1c1c" stroke-width="7" fill="none" stroke-linecap="round" opacity=".18"/><path d="M5 37 C120 15, 260 41, 415 19" stroke="#1c1c1c" stroke-width="7" fill="none" stroke-linecap="round" opacity=".12"/></svg>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>左边米色宣纸一样的渐变，压着毛笔竖写「地上」（马善政楷书），旁边一方朱红印「苏E」，竖排副标题；菜单是宋体，选中的那项前面一颗红点。底下两道淡墨像车胎印。背景清晨 7:00 的薄雾古城。</p></div>
+  <div class="card good"><h3>好的</h3><p>最「苏州」，和白墙黑瓦、园林的画面最搭；印章单拿出来就是很好的图标。</p></div>
+  <div class="card bad"><h3>不足</h3><p>太文雅，看不出是开车横冲直撞的游戏，「狂飙」的味道只剩胎印；毛笔字在小屏上不好认。</p></div>
+</div>
+
+<h2 id="e">E 霓虹招牌 <small>标志像观前街夜里的灯箱，夜景</small></h2>
+<div class="stage"><div class="screen">
+  <div class="bg" style="background-image:url(home-options/night.jpg)"></div>
+  <div style="inset:0;background:linear-gradient(90deg,rgba(6,8,16,.85) 0%,rgba(6,8,16,.55) 40%,rgba(6,8,16,.1) 70%)"></div>
+  <div style="left:80px;top:96px;font-size:120px" data-logo="e"></div>
+  <div style="left:84px;top:288px;font:700 22px/1 'Noto Sans SC';color:#ffd36b;letter-spacing:6px;text-shadow:0 0 10px rgba(255,180,60,.6)">天上飞机，地上苏E</div>
+  <div style="left:80px;top:380px;display:flex;flex-direction:column;gap:14px">
+    <span style="padding:10px 22px;border:2px solid #ffd36b;border-radius:6px;font:900 24px/1 'Noto Sans SC';color:#fff4d6;letter-spacing:4px;box-shadow:0 0 14px rgba(255,200,90,.55),inset 0 0 10px rgba(255,200,90,.3);text-shadow:0 0 8px rgba(255,200,90,.9)">开始游戏</span>
+    <span style="padding:10px 22px;font:700 22px/1 'Noto Sans SC';color:#cfd3dc;letter-spacing:4px">操作说明</span>
+    <span style="padding:10px 22px;font:700 22px/1 'Noto Sans SC';color:#cfd3dc;letter-spacing:4px">设置</span>
+  </div>
+  <div style="left:84px;bottom:46px;font:500 14px/1 'Noto Sans SC';color:#a7abb6">小贴士　夜里十点以后，店一家家关门，只剩便利店和夜宵　　中文 / English</div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>「地上」做成粉色霓虹灯管，「苏E」是青色灯管围的车牌轮廓，偶尔闪一下（像接触不良）。选中的菜单项是一块亮着的灯箱。背景是夜里 21:00 的观前街，左边压暗。</p></div>
+  <div class="card good"><h3>好的</h3><p>夜里街头的味道最浓，和设计稿「街头和破旧」那一节合得上；动起来好看。</p></div>
+  <div class="card bad"><h3>不足</h3><p>只适合夜景，白天的镜头配不上；粉青霓虹偏日系赛博，苏州老街夜里真实的是暖黄灯箱，颜色可能要往暖里收。</p></div>
+</div>
+
+<h2 id="f">F 指路牌 <small>标志是一块蓝底城市指路牌，菜单是路口的方向牌</small></h2>
+<div class="stage"><div class="screen">
+  <div class="bg" style="background-image:url(home-options/rain.jpg)"></div>
+  <div style="inset:0;background:linear-gradient(180deg,rgba(8,10,16,.55) 0%,rgba(8,10,16,.1) 45%,rgba(8,10,16,.7) 100%)"></div>
+  <div style="left:70px;top:60px;font-size:96px" data-logo="f"></div>
+  <div style="left:74px;top:230px;font:700 20px/1 'Noto Sans SC';color:#e8e4da;letter-spacing:5px;text-shadow:0 2px 6px rgba(0,0,0,.7)">天上飞机，地上苏E</div>
+  <div style="left:70px;top:330px;width:380px;background:#1d4fa0;border-radius:8px;box-shadow:inset 0 0 0 4px #1d4fa0,inset 0 0 0 7px #fff,0 8px 24px rgba(0,0,0,.5);padding:20px 26px;display:grid;grid-template-columns:1fr auto;row-gap:12px;font:900 26px/1 'Noto Sans SC';color:#fff;letter-spacing:3px">
+    <span style="color:#ffd84a">开始游戏</span><span style="color:#ffd84a">↑</span>
+    <span>操作说明</span><span>↖</span>
+    <span>设置</span><span>→</span>
+    <span style="grid-column:span 2;font:700 13px/1 Oswald,sans-serif;letter-spacing:3px;opacity:.85;border-top:2px solid #fff;padding-top:10px">START · CONTROLS · SETTINGS</span>
+  </div>
+  <div style="left:74px;bottom:44px;font:500 14px/1 'Noto Sans SC';color:#d0ccc2">小贴士　雨天路滑，刹车要早一点　　中文 / English</div>
+</div></div>
+<div class="grid">
+  <div class="card"><h3>做法</h3><p>照苏州街上真有的蓝底白字指路牌（白边、箭头、中英两行）：标志「↑ 地上苏E / GUSU RAMPAGE」；菜单也是一块指路牌，选中的那项变黄，箭头指方向。背景雨夜的大马路。</p></div>
+  <div class="card good"><h3>好的</h3><p>本地、好认，一看就是「路上的游戏」；中英两行本来就是指路牌的格式，英文版不用另做。</p></div>
+  <div class="card bad"><h3>不足</h3><p>指路牌是公家的东西，标志有点像交通部门的宣传；不够「野」，要靠背景和镜头撑起狂飙的感觉。</p></div>
+</div>
+
+<h2 id="logos">标志一览 <small>深底、浅底、浏览器标签图标（40 和 20 像素）</small></h2>
+<div class="sheet">
+  <div class="tile"><div class="pad dark"><div class="logo"><span style="font:900 1em/1 'Noto Sans SC';font-style:italic;color:#f4f1ea;-webkit-text-stroke:0.03em #000;text-shadow:0.05em 0.05em 0 #000;display:inline-block;transform:skewX(-12deg)">地上</span> <span class="plate" style="font-size:.82em;transform:rotate(-4deg);display:inline-block">苏E</span></div></div>
+    <div class="row"><span class="icon" style="background:var(--plate);color:#fff;font:900 17px/1 'Noto Sans SC'">苏E</span><span class="icon sm" style="background:var(--plate);color:#fff;font:900 9px/1 'Noto Sans SC'">苏E</span>A 现在</div></div>
+  <div class="tile"><div class="pad dark" data-logo="b" style="font-size:70px"></div><div class="pad light" data-logo="b"></div>
+    <div class="row"><span class="icon" style="background:#0b0b0b;color:var(--gold);font:400 22px/1 'ZCOOL QingKe HuangYou'">E</span><span class="icon sm" style="background:#0b0b0b;color:var(--gold);font:400 13px/1 'ZCOOL QingKe HuangYou'">E</span>B 封面拼贴</div></div>
+  <div class="tile"><div class="pad dark" data-logo="c" style="font-size:58px"></div><div class="pad light" data-logo="c" style="font-size:38px"></div>
+    <div class="row"><span class="icon" style="background:var(--plate);color:#fff;font:900 17px/1 'Noto Sans SC';box-shadow:inset 0 0 0 3px var(--plate),inset 0 0 0 4px #fff">苏E</span><span class="icon sm" style="background:var(--plate);color:#fff;font:900 9px/1 'Noto Sans SC'">苏E</span>C 整块车牌</div></div>
+  <div class="tile"><div class="pad light" data-logo="d" style="height:170px;font-size:80px;background:#efe9dc"></div>
+    <div class="row"><span class="icon" style="background:#b3261e;color:#f6efe6;font:900 15px/1 'Noto Serif SC';box-shadow:inset 0 0 0 3px #b3261e,inset 0 0 0 4px #f6efe6">苏E</span><span class="icon sm" style="background:#b3261e;color:#f6efe6;font:900 9px/1 'Noto Serif SC'">苏</span>D 水墨印章</div></div>
+  <div class="tile"><div class="pad dark" data-logo="e" style="font-size:60px;background:#0a0b12"></div>
+    <div class="row"><span class="icon" style="background:#0a0b12;color:#ffe9f4;font:900 15px/1 'Noto Sans SC';text-shadow:0 0 4px #ff2a8a,0 0 8px #ff2a8a">苏E</span><span class="icon sm" style="background:#0a0b12;color:#ffe9f4;font:900 9px/1 'Noto Sans SC';text-shadow:0 0 3px #ff2a8a">苏</span>E 霓虹招牌</div></div>
+  <div class="tile"><div class="pad dark" data-logo="f" style="font-size:56px"></div><div class="pad light" data-logo="f" style="font-size:38px"></div>
+    <div class="row"><span class="icon" style="background:#1d4fa0;color:#fff;font:900 22px/1 'Noto Sans SC';box-shadow:inset 0 0 0 3px #1d4fa0,inset 0 0 0 4px #fff">↑</span><span class="icon sm" style="background:#1d4fa0;color:#fff;font:900 13px/1 'Noto Sans SC'">↑</span>F 指路牌</div></div>
+</div>
+
+<h2 id="cmp">对比</h2>
+<div class="table-wrap"><table>
+<thead><tr><th></th><th>游戏味</th><th>苏州味</th><th>缩成图标</th><th>白天夜里都配</th><th>多花的功夫</th></tr></thead>
+<tbody>
+<tr><td>A 现在</td><td>中</td><td>中（车牌）</td><td>只剩车牌</td><td>配</td><td>—</td></tr>
+<tr><td>B 封面拼贴</td><td>最强</td><td>中</td><td>一个「E」</td><td>配（格子里都有）</td><td>同时拍几个镜头，最多</td></tr>
+<tr><td>C 整块车牌</td><td>中</td><td>中</td><td>完整</td><td>配</td><td>少，改排版</td></tr>
+<tr><td>D 水墨印章</td><td>弱</td><td>最强</td><td>印章，好看</td><td>白天、清晨</td><td>少，加一种毛笔字体</td></tr>
+<tr><td>E 霓虹招牌</td><td>强</td><td>中</td><td>发光字，小了糊</td><td>只配夜里</td><td>少，背景要固定夜景</td></tr>
+<tr><td>F 指路牌</td><td>中</td><td>强</td><td>一个箭头</td><td>配</td><td>少，改排版</td></tr>
+</tbody></table></div>
+<p class="meta">标志可以和背景、菜单分开选。字体都从 Google Fonts 取子集放进 <code>public/fonts/</code>，和现在的标题字体一样只取用到的字，几 KB。</p>
+</main>
+<script>
+// 每个方案的标志只写一次，样图和标志一览都从这里取。
+const LOGOS = {
+  b: '<div class="logo l-cover"><b>地上苏<i>E</i></b><small>GUSU RAMPAGE</small></div>',
+  c: '<div class="logo l-plate"><span class="plate">苏E<em></em>地上</span><small>SUZHOU · GUSU RAMPAGE</small></div>',
+  d: '<div class="logo l-ink"><span class="brush">地上</span><span class="seal">苏E</span></div>',
+  e: '<div class="logo l-neon"><span class="tube">地<span class="flick">上</span></span><span class="box">苏E</span></div>',
+  f: '<div class="logo l-sign"><span class="arrow">↑</span><b>地上苏E</b><small>GUSU RAMPAGE</small></div>',
+};
+for (const el of document.querySelectorAll('[data-logo]')) el.innerHTML = LOGOS[el.dataset.logo];
+// 1280×720 的画面按画框宽度缩放。
+const fit = new ResizeObserver((es) => { for (const e of es) e.target.style.setProperty('--k', e.contentRect.width / 1280); });
+for (const s of document.querySelectorAll('.stage')) fit.observe(s);
+</script>
+</body>
+</html>

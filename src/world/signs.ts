@@ -67,7 +67,7 @@ export class Signs {
   private readonly looks: SignLook[];
   private readonly cells: Cell[] = [];
   private readonly queue: Cell[] = [];
-  private readonly nearMaterial: THREE.MeshStandardMaterial;
+  private readonly nearMaterial: THREE.MeshLambertMaterial;
   private timer = 0;
 
   constructor(world: WorldData, private readonly anisotropy: number) {
@@ -75,8 +75,7 @@ export class Signs {
     this.s = world.signs ?? [];
     this.texts = world.signTexts ?? [];
     this.looks = world.signLooks?.length ? world.signLooks : LEGACY;
-    this.nearMaterial = new THREE.MeshStandardMaterial({
-      roughness: 0.55, emissive: 0xffffff, emissiveIntensity: 0.28,
+    this.nearMaterial = new THREE.MeshLambertMaterial({ emissive: 0xffffff, emissiveIntensity: 0.28,
       // Free-standing letters: the wall shows between them.
       alphaTest: 0.5,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -112,7 +111,7 @@ export class Signs {
       for (let k = 0; k < 6; k++) tile.col.push(color.r, color.g, color.b);
     }
     this.cells = [...cells.values()];
-    const farMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    const farMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     litAtNight(farMaterial, true);
     for (const tile of tiles.values()) {
       const geometry = new THREE.BufferGeometry();
@@ -160,7 +159,7 @@ export class Signs {
     const mesh = c.mesh!;
     this.group.remove(mesh);
     mesh.geometry.dispose();
-    const material = mesh.material as THREE.MeshStandardMaterial;
+    const material = mesh.material as THREE.MeshLambertMaterial;
     material.map?.dispose();
     material.dispose();
     c.mesh = null;
@@ -313,7 +312,7 @@ export class Signs {
  * Signboards light up after dark (art-style「昼夜」: 招牌字亮, ISSUES B55): a near board's glow (its own
  * picture) about three times as strong; a far one, a flat colour, glows in that colour.
  */
-function litAtNight(material: THREE.MeshStandardMaterial, far: boolean): void {
+function litAtNight(material: THREE.MeshLambertMaterial, far: boolean): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = NIGHT;
     shader.fragmentShader = shader.fragmentShader

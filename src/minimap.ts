@@ -67,7 +67,7 @@ export function drawIcon(ctx: CanvasRenderingContext2D, kind: IconKind, x: numbe
   };
   const glyph = (text: string, color = '#fff') => {
     ctx.fillStyle = color;
-    ctx.font = `bold ${Math.round(r * 1.25)}px 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif`;
+    ctx.font = `bold ${Math.round(r * 1.25)}px 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 0, r * 0.06);
@@ -78,14 +78,14 @@ export function drawIcon(ctx: CanvasRenderingContext2D, kind: IconKind, x: numbe
       ctx.fillStyle = '#fff';
       ctx.fillRect(-r, -r, r * 2, r * 2);
       ctx.strokeRect(-r, -r, r * 2, r * 2);
-      ctx.fillStyle = '#d6332b';
+      ctx.fillStyle = '#b8322c';
       const a = r * 0.28, b = r * 0.75;
       ctx.fillRect(-a, -b, a * 2, b * 2);
       ctx.fillRect(-b, -a, b * 2, a * 2);
       break;
     }
     case 'police': disc('#1f4fa8'); glyph('警'); break;
-    case 'fire': disc('#d6332b'); glyph('消'); break;
+    case 'fire': disc('#b8322c'); glyph('消'); break;
     case 'ferry': disc('#2f86a6'); glyph('渡'); break;
     case 'bus': {
       // A blue square, a white bus front in it.
@@ -319,8 +319,8 @@ export class Minimap {
     // North marker on the rim.
     const nx = r + Math.sin(cameraYaw) * (r - 12);
     const ny = r - Math.cos(cameraYaw) * (r - 12);
-    ctx.fillStyle = '#e23b3b';
-    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillStyle = '#b8322c';
+    ctx.font = "bold 12px 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('N', nx, ny);

@@ -171,7 +171,7 @@ export class AnimalBatch {
 
   constructor(capacity = 24) {
     this.group.name = 'animals';
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     const add = (key: string, geometry: THREE.BufferGeometry, n: number) => {
       const mesh = new THREE.InstancedMesh(geometry, material, n);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

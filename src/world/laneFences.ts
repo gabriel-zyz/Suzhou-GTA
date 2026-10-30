@@ -365,9 +365,10 @@ export class LaneFences {
     // The planter railing's panel follows its flower box, and stands a little lower.
     const planterGeo = new THREE.PlaneGeometry(PLANTER_PANEL - 0.05, 0.88).translate(-MODULE / 2 + BOX + PLANTER_PANEL / 2, 0.12 + 0.44, 0);
     const panelGeos = [panelGeo, panelGeo, planterGeo];
-    const panelMats = [panelTexture(), medianTexture(), planterTexture()].map((map) => new THREE.MeshStandardMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.3 }));
+    // (Lambert as the rest of the town, ISSUES B88; a shade darker for the steel's lost sheen.)
+    const panelMats = [panelTexture(), medianTexture(), planterTexture()].map((map) => new THREE.MeshLambertMaterial({ map, color: '#dbdbdb', alphaTest: 0.5, side: THREE.DoubleSide }));
     const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median), postGeometry(Kind.Planter)];
-    const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+    const postMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const chunks = new Map<string, Chunk>();
     const used = new Map<string, number>();
     for (const [k, n] of counts) {

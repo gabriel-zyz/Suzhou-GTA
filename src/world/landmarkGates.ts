@@ -630,7 +630,7 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = anisotropy;
     const geo = new THREE.PlaneGeometry(bd.width, bd.height);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.1 }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
     const [x, y] = at(bd.f, bd.u, bd.w);
     mesh.position.set(x, bd.v + bd.height / 2, -y);
     // The plane faces +z; turn it to face along the frame's w (times `facing`).

@@ -236,7 +236,7 @@ function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
 }
 
 /** Asphalt grain and mottling (kind 'asphalt') or concrete grit ('concrete') on a flat ground material. */
-export function groundDetail<T extends THREE.MeshStandardMaterial>(material: T, kind: 'asphalt' | 'concrete', anisotropy: number): T {
+export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete', anisotropy: number): T {
   const t = shared(anisotropy);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : t.concrete };
@@ -269,7 +269,7 @@ float puddleNoise(vec2 p) {
 }
 
 /** Road lines worn thin in patches, the asphalt showing through (the material becomes transparent). */
-export function wornPaint<T extends THREE.MeshStandardMaterial>(material: T, anisotropy: number): T {
+export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anisotropy: number): T {
   const t = shared(anisotropy);
   material.transparent = true;
   material.depthWrite = false;
