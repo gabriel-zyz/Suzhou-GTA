@@ -4437,6 +4437,12 @@
   - 跑脚本时别改 `src/`：vite 的热更新会让页面重载，把正在量的那次搅乱。
 - **检查**：`STUBGL=1 DPR=1 THROTTLE=4 QUERY="quality=low&prof" DURATION=10 node scripts/fps-compare.mjs ours` 打出 `WebGL 空转：1xx 个调用换成了空函数`，没有 `Shader Error`；`node scripts/shot.mjs` 在 Linux 上出图。
 
+### T25 和台北狂飆并排截图做成脚本 `side-by-side.mjs`（2026-11-02，用户要接着并排找差距）
+- **做法**：`node scripts/side-by-side.mjs <名字>`：同一个无头 Chrome 先开我们的（`QUERY=`、`SPOT=x,y[,朝向]`、`URL=`）再开台北狂飆，各拍站着、走 5 秒、原地转、鼠标转头四张，`convert +append` 拼成左我们右它的对照图，存 `data/cache/shots/sbs-<名字>-<时刻>[-ours|-taipei].png`。B93 的临时脚本没进仓库，这次进了。
+- **台北狂飆的点击链路（11-02 的版本）**：`button.ti-btn.primary`（開始遊戲）→ `button.cty-card.here`（城市卡，别的城市要付费）→ `button.sv-skip`（跳过开场动画，B93 时还没有这一步）→ `.ph-close`（关提示）。按 `offsetParent` 判断按钮可不可见不可靠（标题页藏起来是改透明度），靠截图确认。它的游戏时钟开局固定 16:00、32°，看着是普通下午。开局约一分钟后会弹比赛公告窗（深色大窗带书店宣传图），脚本每次拍之前把真正在最上层的 close 类按钮点掉（`elementFromPoint` 确认）；`SIDE=taipei` 只重拍它那一半，和已有的我们这半拼图。
+- **坑**：我们这边用 `time=16:00` 对照不公平：11 月苏州 17 点日落，`clock.ts` 从日落前一小时就进黄昏那套光，太阳弱、影子淡，整张发灰。对照要用 `time=14:00&weather=晴`（天气按日期随机，16:00 那次还碰上阴天）。
+- **检查**：`QUERY="time=14:00&weather=晴&lang=zh" node scripts/side-by-side.mjs gqj` 出 12 张图，右边的台北狂飆是街景（不是标题页）。
+
 ## 通用经验
 
 1. **用户指出的一处问题，往往代表一类问题。** 修完要全城扫描同类情况，并把扫描结果记在条目里。R1、R4、R6 都是这样。
