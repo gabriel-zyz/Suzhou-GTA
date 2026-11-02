@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const DPR = Number(process.env.DPR ?? 2);
 const MINUTES = Number(process.argv[2] ?? 30);
@@ -63,7 +63,7 @@ await server.listen();
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-soak-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--enable-precise-memory-info',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${W},${H}`, 'about:blank',
+  ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 try {
   let port;

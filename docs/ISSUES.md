@@ -4196,8 +4196,25 @@
   - `buildings.ts` `batch`：全城房子的 253 个 200 m 块合成一个 `BatchedMesh`（多重绘制，每块仍各自视锥裁剪，`sortObjects` 关，上传后数组照 F5 放掉）：主画面加影子一共 2 次绘制，原来约 80 + 10 次；全帧绘制 415 → 335 左右。同机位截图和改前一样；一帧里房子的三角形 74 万和改前一个量级（有裁剪）。细节块（`building-details`）是流式生成的，还是一块一个网格。
   - `meshBuilder.ts` `batchStatic(group)`：把一个组里的普通网格按材质（和影子开关）各合成一个 BatchedMesh，混用索引时统一转成不索引；`distanceCull.ts` 对 BatchedMesh 逐实例登记（`getBoundingSphereAt`）、逐实例 `setVisibleAt`，远近裁剪照旧。`main.ts` 对电线杆（`poles.poles`，杆身和铁件两种材质）、杆间电线（`poles.cables`）、店铺塞子（`interiors.far`）、小巷电线（`wires`，401 个网格）各做一次；设施、招牌、店里、护栏没动（撞倒的设施由着色器按圆隐藏、招牌格子流式画、护栏是实例网格，另议）。
 - **结果**：合并后没量出可信的帧时：当时机器负载 10 以上（浏览器面板里的游戏标签页跑着 90% CPU，另有别的进程），同一页面里开关房子连测三遍 13–64 ms 乱跳。绘制次数的减少是确定的，帧时要等机器空了再量（`npm run check` 的 `frame-ms` 一行也只记录）。
+  - 11-02 在 cloud session 的云机器（4 核、没显卡、空载）上重量，办法见 T24（`STUBGL=1`：WebGL 空转，只剩主线程；`THROTTLE=4`；对 `vite preview` 起的打包结果量）。**房子、电线杆、电线、塞子合批之后（0a10c9f）的基线**：低 19.7 帧、主线程 45.7 ms（画 16.7、车流 7.2、行人 4.5、店里 7.5）、中 16.9 / 53.8（画 24.2、车流 8.6、行人 6.8）、高 14.3 / 65.4（画 25.3、车流 12.0、行人 11.3）。和 Mac 的数不能横比（没有 GPU 那部分、CPU 不同）。接着做的合批和低档隔帧见 F22。
 - **没做**：招牌（39 次）、店里（39）、设施（27）、护栏（26）、小摆设（19）也能照样合批（灯杆、电线、塞子做了）；低档还可以把远处的车人隔帧改成全部隔帧；合批后的帧时要在机器空时重量。
 - **检查**：`DPR=1 THROTTLE=4 QUERY="quality=low&prof" DURATION=10 node scripts/fps-compare.mjs ours`，看 `fps` 和 `parts.render`；`calls` 里不该再有 `buildings`、`shadow buildings` 几十次；`QUERY="time=14:00&timestop&lang=zh&quality=low" node scripts/shot.mjs low 0,82,2.0 60,84,1.3` 低档没影子、画面正常。
+
+### F22 第六轮合批（招牌远格、设施、护栏块、小摆设块）、渲染器不再重走场景、低档车人全部隔帧（2026-11-02，用户，F21 接着做）
+- **现象**：F21 之后一帧还有约 335 次绘制、场景里约 4900 个对象：树 1404（每种每 220 m 一个实例网格）、小摆设 772（每 160 m 一块）、房屋细节 533、护栏 114（每 200 m 一块两个实例网格）、招牌 97、设施 69（每块一个网格加金、发光、灯箱、套件各一个）。绘制次数里招牌 33、店里 28、设施 23 最多。
+- **做法**：
+  - 合批：`signs.ts` 构造函数末尾 `batchStatic(this.group)`，远处的平色格子（共用一个材质）合成一个 BatchedMesh，近处逐格流式画的（`c.mesh`）不动；`main.ts` 把 `amenities.group` 加进 `batchStatic` 的名单，设施的 paint 块合成一个，撞倒的设施照旧由着色器按「隐藏圆」收起——`amenities.ts` 的隐藏代码加了 `#ifdef USE_BATCHING` 用 `batchingMatrix`（块本身都在原点，矩阵是单位阵，加这一句是为了以后块有位移也对）；`debris` 单独建网格，不受影响。护栏块 `laneFences.ts` `CHUNK` 200 → 500（114 → 54 个网格），小摆设 `props.ts` `SMALL_TILE` 160 → 400（772 → 209 个）。
+  - `scene.matrixWorldAutoUpdate = false`（`main.ts`）：两个主循环本来每帧先 `scene.updateMatrixWorld()` 再画倒影和画面，three 的 `render` 又各走一遍整个场景的矩阵；关掉后只走一遍。`checks.ts` 的 `frame-ms` 自己先更新一次。
+  - 低档隔帧（`quality.ts` 新 `halfRate`，只有低档 true）：`traffic.ts` 离玩家 |dx|+|dy| > 30 m 的车（`NEAR_STEP`，在不在视野里都算）、`crowd.ts` > 25 m 的走着的人（`LAZY_NEAR`）隔帧走一步、步长加倍，和 F19 的远处隔帧用同一套 `owed`；近处的、倒下的、着火的照旧每帧。中高档不变（还是 F19 的规则）。
+  - 低档店里的人只摆 22 m 以内、最多 48 个（`interiors.ts` `PEOPLE_RANGE_LOW`、`MAX_PEOPLE_LOW`；原来 34 m、120 个）：剖析里店里人每帧摆姿势占主线程 5%。树替身 `TreeStandIns.update`（每帧走 1404 块算视锥）低档隔帧算。
+  - 拿到这些结论的剖析：`PROFILE=... STUBGL=1 THROTTLE=4` 对开发服务器跑（打包过的名字看不懂）。低档每秒：three `render` 222 ms（设 uniform 82、`projectObject` 遍历 47、BatchedMesh 逐实例裁剪 `onBeforeRender` 35、矩阵 28）、店里 120（摆人 53、流式建几何 66）、车流 102（`drive` 40、`gather` 25、地面高度 49）、行人 64、树替身 47。
+- **结果**（云机器、`STUBGL=1 THROTTLE=4`、T24，都是打包后量）：
+  - 只合批加不重走场景：低 21.6 帧、主线程 45.6 ms（画 17.5）、中 15.1 / 61.0、高 13.9 / 66.8——都在前后两次的噪声里（±2 ms）。绘制次数低档招牌 33 → 12、设施 23 → 5、护栏 6 → 4，一帧约 335 → 300 次。**在慢 CPU 上绘制次数不是「画」那项的大头**：剖析里设 uniform、遍历、裁剪各占一块，没有哪块随绘制次数线性降。
+  - 再加低档隔帧、店里人减少、树替身隔帧：**低 31.4 帧、主线程 27.7 ms**（画 11.0、车流 5.2、行人 3.5、店里 1.8）。降速下低档 30 帧的目标到了。中高档没动。
+  - 同机位截图（观前街 0,82 / 干将东路 612,-37 / 平江路 523,118，`URL=` 分别对改前改后的 `vite preview` 拍）：除了随机走的路人，逐像素一样（`compare -metric AE -fuzz 8%` 差 0.6%–2.3%，全在人身上）。
+- **没做 / 没验**：低档隔帧的人和车在 30 帧的屏幕上是 15 Hz 动，远处的（25–30 m 外）会有一点点不连贯，这台云机器画不了 GIF（T24），要在 Mac 上 `clip-gif.mjs` 看一眼；店里 28 次绘制（每格一个网格、各自的贴图）和近处招牌各格一张图集没合；three 的 BatchedMesh 逐实例裁剪（35 ms/s）可以在小批上关掉 `perObjectFrustumCulled`。
+- **检查**：`STUBGL=1 DPR=1 THROTTLE=4 SETTLE=40 QUERY="quality=low&prof" DURATION=12 node scripts/fps-compare.mjs ours`：`calls` 里 `amenities` 5、`signs` 十几（近处的格子）；`QUERY="time=14:00&timestop&lang=zh" node scripts/shot.mjs gqj 0,82,2.0 60,84,1.3` 设施、招牌、护栏、花坛都在；低档 `?quality=low` 撞倒一个垃圾桶、路牌还能收起、碎片还能飞（11-02 用 `g.posts.amenities.hide` 隐藏观前街 (30,78) 的垃圾桶截图验过，`data/cache/shots/hide-gqj.png`）；`npm run check`。
+  - 11-02 整套 `npm run check`（云机器）：`ped-stuck` 6（基线 4）、`ride-over-balls` 1（0）、`crowd-watch` 1、`traffic-knocks` 1、`fists` 1。后三项单跑 0 / 1 / 0，是 P51 的门槛问题；前两项种子 5–8 是 4 / 0、9–12 是 0 / 0，而且**没改的 HEAD（76631c9）在这台机器上种子 1–4 也是 6 / 1**（临时 worktree 里跑的）：和机器有关（流式的店铺、招牌按时间预算建，慢机器上建的顺序不同，随机序列跟着变），不是这轮改出来的。基线没动；Mac 上再跑一遍整套看是不是回 4 / 0。
 
 ## 七、部署与平台
 
@@ -4407,6 +4424,18 @@
   - `glass-doors`、`traffic-knocks`：`--only` 单跑都通过（1、0），只有整套跑偶尔出 1，是 P51、R52 记的 4.8 门槛问题，跟检查顺序有关。基线不动，等用户定改门槛还是改检查。
 - **做法**：手改 `scripts/check-baseline.json` 两项（`--update` 会把整套偶尔出的 1 也写进去，不用）。
 - **复发怎么查**：`npm run check` 第 5 阶段只该剩 `glass-doors`、`traffic-knocks` 偶尔出 1；挡停超 61 先换两组种子，几组都高才是真变多。
+
+### T24 云机器（没有显卡）跑截图和量帧时：软件渲染、WebGL 空转（2026-11-02，开发，第六轮在 cloud session 里做）
+- **现象**：cloud session 的容器是 Linux、4 核、没有显卡。各脚本写死 Mac 的 Chrome 路径和 `--use-angle=metal`，一个都跑不起来。
+- **做法**：
+  - 新 `scripts/lib/chrome.mjs`：`CHROME`（Mac 路径，或 Linux 上 `/usr/bin/google-chrome` 等第一个存在的）和 `gpuFlags()`（Mac 走 Metal；Linux 走 `--no-sandbox --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`，软件渲染）。十个开 Chrome 的脚本（`shot`、`fps-compare`、`check`、`clip-gif`、`game-gif`、`far-flicker`、`ferry-ride`、`soak`、`surface-scan`、`title-shots`）都改成用它。
+  - SwiftShader 画的和真显卡一样（截图、`calls` 绘制次数都可用），但一帧要 5.7 秒（低档、1280×800），帧率量不了。`fps-compare.mjs` 加 `STUBGL=1`：载入完把 `WebGL2RenderingContext.prototype` 上除查询（`get*`、`is*`、`create*`、`fence/clientWait`）和着色器、程序（`shaderSource`、`compile`、`attach`、`link`、`useProgram`、`delete*` 等，后面才编译的材质要能链接，不然 three 每个材质报一次 `VALIDATE_STATUS false`）之外的调用全换成空函数。什么都不画，剩下的帧时就是主线程自己的活（游戏逻辑加 three.js 的遍历、排序、设 uniform、提交绘制）。`parts.render` 就是 F21 关心的「画的那一项」在 CPU 上的那部分。
+  - `fps-compare.mjs` 还加了：录不到 8 帧就报「页面没在画」而不是在 `summary` 里崩；`Runtime.exceptionThrown` 计数，结束时打印第一条。
+- **注意**：
+  - SwiftShader 画出来的立面有一层噪点（远处的白墙像撒了盐，低档 Lambert 也有），是软件渲染的采样精度问题，不是游戏的 bug；前后对比截图里两边都有，不影响比较。
+  - 这里量的帧时和 Mac 的不能横比（CPU 不同、没有 GPU 那部分），只能同一台机器上前后比。`THROTTLE=4` 照样可用。
+  - 跑脚本时别改 `src/`：vite 的热更新会让页面重载，把正在量的那次搅乱。
+- **检查**：`STUBGL=1 DPR=1 THROTTLE=4 QUERY="quality=low&prof" DURATION=10 node scripts/fps-compare.mjs ours` 打出 `WebGL 空转：1xx 个调用换成了空函数`，没有 `Shader Error`；`node scripts/shot.mjs` 在 Linux 上出图。
 
 ## 通用经验
 

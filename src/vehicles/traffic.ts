@@ -56,6 +56,8 @@ const SPAWN_RADIUS = 260;
 const FAR_GROUND = 60;
 /** Beyond this (m) and out of view, a vehicle is driven every other frame (ISSUES F19). */
 const FAR_STEP = 110;
+/** On the low tier everything beyond this (m, |dx|+|dy|) is stepped every other frame, in view or not (ISSUES F21): what could meet the player this frame is not. */
+const NEAR_STEP = 30;
 const DESPAWN_RADIUS = 310;
 /** Vehicles may appear in view only beyond this distance. */
 const VISIBLE_SPAWN = 150;
@@ -1928,7 +1930,8 @@ export class Traffic {
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
       // Far off and out of view, driven every other frame for twice the step (half the work for most of them, ISSUES F19).
-      const lazy = Math.abs(a.x - player.x) + Math.abs(a.y - player.y) > FAR_STEP && !this.visible(a.x, a.y, a.z);
+      const away = Math.abs(a.x - player.x) + Math.abs(a.y - player.y);
+      const lazy = quality.settings.halfRate ? away > NEAR_STEP : away > FAR_STEP && !this.visible(a.x, a.y, a.z);
       if (lazy && ((this.tick + a.id) & 1)) a.owed += dt;
       else {
         const step = dt + a.owed;

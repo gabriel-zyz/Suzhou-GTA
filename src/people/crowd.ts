@@ -69,6 +69,8 @@ const RUN_TURN = 12;
 const SEEN_NEAR = 12;
 /** Beyond this (m, as |dx| + |dy|) and out of view, a walker is stepped every other frame (ISSUES F19). */
 const LAZY_FROM = 45;
+/** On the low tier, walkers beyond this (m, |dx|+|dy|) are stepped every other frame whether seen or not (ISSUES F21); those near the player keep every frame. */
+const LAZY_NEAR = 25;
 /** Within this (m) a walker glances at the player going by (ISSUES P55). */
 const GLANCE_FROM = 7;
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -1427,7 +1429,8 @@ export class Crowd {
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
       // Out of view and well off, stepped every other frame for twice the step (ISSUES F19); on their feet only
       // (someone knocked down, or burning, keeps every frame).
-      const lazy = !p.seen && p.state === State.Walk && !p.rag && p.burn <= 0 && Math.abs(p.x - player.x) + Math.abs(p.y - player.y) > LAZY_FROM;
+      const away = Math.abs(p.x - player.x) + Math.abs(p.y - player.y);
+      const lazy = p.state === State.Walk && !p.rag && p.burn <= 0 && (quality.settings.halfRate ? away > LAZY_NEAR : !p.seen && away > LAZY_FROM);
       if (lazy && ((this.tick + p.lazyPhase) & 1)) p.owed += dt;
       else {
         this.step(p, dt + p.owed, player);

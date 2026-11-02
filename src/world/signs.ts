@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SignLook, WorldData } from './types';
-import { releaseCanvasAfterUpload } from './meshBuilder';
+import { batchStatic, releaseCanvasAfterUpload } from './meshBuilder';
 import { noteTexture } from './textureSize';
 import { NIGHT } from './night';
 import { LEGACY, boardColor, paintBoards, type BoardJob } from './signPaint';
@@ -125,6 +125,9 @@ export class Signs {
       this.group.add(mesh);
     }
     if (big.length) this.build({ x0: 0, y0: 0, signs: big, mesh: null, queued: false }, true);
+    // The far tiles, one draw (meshBuilder.ts batchStatic, ISSUES F21); the near cells' boards, each on
+    // its own atlas, come and go as meshes of their own (`c.mesh`) and aren't touched.
+    batchStatic(this.group);
     console.info(`[signs] ${this.s.length / 8} signs (${this.texts.length} names, ${this.looks.length} looks) in ${this.cells.length} cells, ${big.length} big ones always drawn`);
   }
 

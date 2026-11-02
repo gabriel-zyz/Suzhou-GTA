@@ -18,7 +18,7 @@ import { createServer } from 'vite';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/mocap');
 mkdirSync(OUT, { recursive: true });
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '640x400').split('x').map(Number);
 const [name, seconds = '4', fps = '12'] = process.argv.slice(2);
 if (!name) throw new Error('用法：node scripts/game-gif.mjs 名字 [秒数] [帧率]');
@@ -57,7 +57,7 @@ const profile = mkdtempSync(join(tmpdir(), 'suzhou-ggif-'));
 const frames = mkdtempSync(join(tmpdir(), 'suzhou-ggif-frames-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${W},${H}`, 'about:blank',
+  ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 try {
   let port;

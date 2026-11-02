@@ -1015,7 +1015,12 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
         .replace('#include <common>', `#include <common>\nuniform vec4 uHidden[${MAX_HIDDEN}];\nuniform int uHiddenN;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           {
-            vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            // (In a BatchedMesh, meshBuilder.ts batchStatic, the tile's own matrix comes first, ISSUES F21.)
+            #ifdef USE_BATCHING
+              vec3 wp = (modelMatrix * batchingMatrix * vec4(transformed, 1.0)).xyz;
+            #else
+              vec3 wp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            #endif
             for (int i = 0; i < ${MAX_HIDDEN}; i++) {
               if (i >= uHiddenN) break;
               vec4 h = uHidden[i];

@@ -272,6 +272,9 @@ async function main(): Promise<void> {
   document.getElementById('app')!.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  // The loops bring the world matrices up to date once a frame themselves (before the mirror and the picture
+  // passes): the renderer needn't walk the scene's few thousand objects again on each of its passes (ISSUES F21).
+  scene.matrixWorldAutoUpdate = false;
   scene.fog = new THREE.Fog(SKY.fog, AIR.near, AIR.far);
   const sky = createSky();
   // What the PBR surfaces mirror (world/shading.ts, ISSUES B94): the sky over a plain ground, re-baked as the sky changes.
@@ -584,7 +587,9 @@ async function main(): Promise<void> {
   // Past the city fog, chunks would only be drawn in the horizon colour.
   const cull = new DistanceCull();
   // The static groups nothing reaches into, folded into one draw a material (meshBuilder.ts batchStatic, ISSUES F21).
-  for (const g of [poles.poles, poles.cables, interiors.far, ...(wires ? [wires] : [])]) batchStatic(g);
+  // (The amenities' tiles too: what's knocked down is hidden by the shader, batching-aware, ISSUES F21; the
+  // pieces that fall are built apart. The signs' far tiles are batched in signs.ts.)
+  for (const g of [poles.poles, poles.cables, interiors.far, amenities.group, ...(wires ? [wires] : [])]) batchStatic(g);
   cull.add(buildings, FOG_FAR + 200);
   cull.add(interiors.far, FOG_FAR + 200);
   cull.add(buildingDetails, 220);

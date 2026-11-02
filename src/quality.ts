@@ -28,6 +28,8 @@ export interface TierSettings {
   /** How many people and vehicles about, against the middle tier. */
   people: number;
   traffic: number;
+  /** Every vehicle and walker not close to the player stepped every other frame (twice the step), not only those out of view (ISSUES F21). */
+  halfRate: boolean;
   /** Textures this big or bigger (px, the longer side) are drawn at half size; 0 = all at full size. */
   halveFrom: number;
   /** Anisotropic filtering of the street surface and the signs (at most what the card does). */
@@ -37,9 +39,9 @@ export interface TierSettings {
 }
 
 export const TIERS: Record<Tier, TierSettings> = {
-  low: { label: '低', res: [0.5, 1], shadows: false, shadowMap: 1024, shadowReach: 65, samples: 0, reflection: false, reflectEvery: 2, view: 0.6, people: 0.4, traffic: 0.45, halveFrom: 512, anisotropy: 2, post: { ao: 0, aoRadius: 0.8, bloom: 0.5, vignette: 0.15 } },
-  mid: { label: '中', res: [0.6, 1.5], shadows: true, shadowMap: 2048, shadowReach: 90, samples: 4, reflection: true, reflectEvery: 2, view: 1, people: 0.8, traffic: 0.75, halveFrom: 0, anisotropy: 8, post: { ao: 0.7, aoRadius: 0.8, bloom: 0.6, vignette: 0.18 } },
-  high: { label: '高', res: [1, 2], shadows: true, shadowMap: 4096, shadowReach: 110, samples: 4, reflection: true, reflectEvery: 1, view: 1.3, people: 1.2, traffic: 1.2, halveFrom: 0, anisotropy: 16, post: { ao: 0.85, aoRadius: 1.0, bloom: 0.7, vignette: 0.18 } },
+  low: { label: '低', res: [0.5, 1], shadows: false, shadowMap: 1024, shadowReach: 65, samples: 0, reflection: false, reflectEvery: 2, view: 0.6, people: 0.4, traffic: 0.45, halfRate: true, halveFrom: 512, anisotropy: 2, post: { ao: 0, aoRadius: 0.8, bloom: 0.5, vignette: 0.15 } },
+  mid: { label: '中', res: [0.6, 1.5], shadows: true, shadowMap: 2048, shadowReach: 90, samples: 4, reflection: true, reflectEvery: 2, view: 1, people: 0.8, traffic: 0.75, halfRate: false, halveFrom: 0, anisotropy: 8, post: { ao: 0.7, aoRadius: 0.8, bloom: 0.6, vignette: 0.18 } },
+  high: { label: '高', res: [1, 2], shadows: true, shadowMap: 4096, shadowReach: 110, samples: 4, reflection: true, reflectEvery: 1, view: 1.3, people: 1.2, traffic: 1.2, halfRate: false, halveFrom: 0, anisotropy: 16, post: { ao: 0.85, aoRadius: 1.0, bloom: 0.7, vignette: 0.18 } },
 };
 
 export const TIER_ORDER: Tier[] = ['low', 'mid', 'high'];

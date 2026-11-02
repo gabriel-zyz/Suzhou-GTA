@@ -6,7 +6,9 @@
 //     -> data/cache/shots/<name>.png. Map metres: x east, y north, h up; the camera at (x,y,h)
 //     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800;
 //     EVAL: a JS expression to evaluate in the game once it is up, its value printed (window.__game is the game);
-//     QUERY: more URL parameters for the game, e.g. QUERY=night=1 (ISSUES B55).
+//     QUERY: more URL parameters for the game, e.g. QUERY=night=1 (ISSUES B55);
+//     URL: shoot this address of the game instead of starting a dev server (a built copy served with
+//     `vite preview`, or the deployed site), for before/after pictures of a change (ISSUES F21).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +19,7 @@ import { createServer } from 'vite';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/shots');
 mkdirSync(OUT, { recursive: true });
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const FOV = +(process.env.FOV ?? 55);
 const args = process.argv.slice(2);
@@ -48,13 +50,13 @@ async function cdp(url) {
   };
 }
 
-const server = await createServer({ root: ROOT, server: { port: 5191, strictPort: false }, logLevel: 'error', clearScreen: false });
-await server.listen();
-const base = server.resolvedUrls.local[0];
+const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5191, strictPort: false }, logLevel: 'error', clearScreen: false });
+await server?.listen();
+const base = process.env.URL ?? server.resolvedUrls.local[0];
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-shot-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${W},${H}`, 'about:blank',
+  ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 try {
   let port;
@@ -94,7 +96,7 @@ try {
   browser.close();
 } finally {
   chrome.kill();
-  await server.close();
+  await server?.close();
   // The throwaway profile (some 170 MB each run) goes with it, as check.mjs does (ISSUES T16).
   if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
   rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

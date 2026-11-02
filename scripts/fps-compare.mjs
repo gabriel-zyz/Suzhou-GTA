@@ -13,6 +13,11 @@
 //     HOOK, REPORT (env): JS run in the game before the walk (to count or trace something) and after
 //     it (its value printed as JSON);
 //     THROTTLE (env): slow the page's CPU this many times once loaded (an ordinary computer, ISSUES F21).
+//     SETTLE (env): seconds to wait after loading before recording (default 6; longer where the first
+//     frames are slow, as with STUBGL on a machine without a GPU).
+//     STUBGL=1 (env): every WebGL call made a no-op once loaded, so a frame costs only the main thread's
+//     own work (the game, and three.js's traversal, sorting and draw submission): for a machine without
+//     a GPU, where SwiftShader takes seconds a frame (a cloud session, ISSUES T24). Nothing is drawn.
 //
 // Prints for each: frames a second, the 50th / 95th / 99th percentile and the longest frame (ms), and
 // how many frames took over 33 ms (a visible hitch); the JS heap before and after, and the resident
@@ -26,7 +31,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const DPR = Number(process.env.DPR ?? 2);
 const SECONDS = Number(process.env.DURATION ?? 12);
@@ -39,9 +44,11 @@ async function cdp(url) {
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let id = 0;
   const pending = new Map();
+  const listeners = new Map();
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.method === 'Inspector.targetCrashed') console.error('页面崩溃了');
+    if (msg.method) listeners.get(`${msg.method}|${msg.sessionId ?? ''}`)?.(msg.params);
     if (msg.id && pending.has(msg.id)) {
       const { res, rej } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -53,9 +60,26 @@ async function cdp(url) {
       pending.set(++id, { res, rej });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     }),
+    on: (method, sessionId, fn) => listeners.set(`${method}|${sessionId ?? ''}`, fn),
     close: () => ws.close(),
   };
 }
+
+/** Every WebGL2 call that isn't a query made a no-op (STUBGL): what is left is the main thread's own work. */
+const STUB_GL = `(() => {
+  const p = WebGL2RenderingContext.prototype;
+  let n = 0;
+  for (const k of Object.getOwnPropertyNames(p)) {
+    const d = Object.getOwnPropertyDescriptor(p, k);
+    if (!d || typeof d.value !== 'function' || k === 'constructor') continue;
+    // Queries stay (three.js reads them); so do the shader and program calls, cheap and needed for a
+    // program compiled after this point to link (or three.js logs an error for every material).
+    if (/^(get|is|check|create|fence|client|make|shader|compile|attach|detach|link|validate|bindAttribLocation|useProgram|delete)/.test(k)) continue;
+    p[k] = function () {};
+    n++;
+  }
+  return n;
+})()`;
 
 /** Starts collecting frame times in the page; `stop()` there returns them. */
 const RECORD = `(() => {
@@ -67,6 +91,7 @@ const RECORD = `(() => {
 })()`;
 
 function summary(times) {
+  if (times.length < 8) throw new Error(`只录到 ${times.length} 帧（页面没在画，或一帧就要几秒）`);
   const t = times.slice(5).sort((a, b) => a - b);
   const total = times.slice(5).reduce((s, x) => s + x, 0);
   const q = (p) => t[Math.min(t.length - 1, Math.floor(t.length * p))];
@@ -89,6 +114,10 @@ async function measure(browser, name, url, start) {
   const key = (code, k, vk, down) => send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   await send('Page.enable');
   await send('Inspector.enable');
+  await send('Runtime.enable');
+  // Errors thrown in the page (a frame loop that died would otherwise read as "no frames").
+  const errors = [];
+  browser.on('Runtime.exceptionThrown', sessionId, (p) => errors.push(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text));
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: false });
   await send('Page.navigate', { url });
   // In front and focused, or Chrome holds back its animation frames as a background tab once the
@@ -99,8 +128,9 @@ async function measure(browser, name, url, start) {
   // ordinary computer (ISSUES F21); the loading isn't slowed.
   await start(evaluate);
   if (process.env.THROTTLE) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE) });
+  if (process.env.STUBGL) console.error(`WebGL 空转：${await evaluate(STUB_GL)} 个调用换成了空函数`);
   // Settle: shaders compiled, what streams in near the start loaded, the resolution found.
-  await sleep(6000);
+  await sleep(Number(process.env.SETTLE ?? 6) * 1000);
   const canvas = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c ? [c.width, c.height] : null; })()`);
   await evaluate(RECORD);
   await evaluate('window.__prof?.read()');
@@ -146,6 +176,7 @@ async function measure(browser, name, url, start) {
     return Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 30));
   })()`) : null;
   const procMB = processMemory();
+  if (errors.length) console.error(`页面报错 ${errors.length} 次，第一次：${errors[0]}`);
   await browser.send('Target.closeTarget', { targetId });
   return { name, canvas, ...summary(times), heapMB: [heap0, heap1], procMB, ...(parts ? { parts, calls, slow, res } : {}) };
 }
@@ -198,7 +229,7 @@ await server?.listen();
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-fps-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist',
+  ...gpuFlags(),
   '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 try {

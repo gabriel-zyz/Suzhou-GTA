@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { quality } from '../quality';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
@@ -6,7 +7,8 @@ import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAt
 
 /** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
 const TREE_TILE = 220;
-const SMALL_TILE = 160;
+/** Shrubs, pots and lamps in tiles this big (fewer meshes to walk and draw than at 160, ISSUES F21). */
+const SMALL_TILE = 400;
 
 /** Concatenates non-indexed geometries that share position/normal/color/uv attributes. */
 function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -488,7 +490,11 @@ class TreeStandIns {
   }
 
   /** Shows the stand-ins of the tiles in view, out to FAR_TREES, where the trees in full aren't. */
+  private frame = 0;
+
   update(camera: THREE.Camera): void {
+    // On the low tier, the tiles are gone over every other frame (a walk over 1400 of them, ISSUES F21).
+    if (quality.settings.halfRate && (++this.frame & 1)) return;
     const eye = camera.position;
     this.frustum.setFromProjectionMatrix(this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const g of this.groups) {

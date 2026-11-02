@@ -23,7 +23,7 @@ import { createServer } from 'vite';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache');
 mkdirSync(join(OUT, 'surface-scan'), { recursive: true });
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const CLIP = +(process.env.CLIP ?? 2);
 const args = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -186,7 +186,7 @@ await server.listen();
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-scan-'));
 const chrome = spawn(CHROME, [
   '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=1000,1000', 'about:blank',
+  ...gpuFlags(), '--window-size=1000,1000', 'about:blank',
 ], { stdio: 'ignore' });
 try {
   let port;

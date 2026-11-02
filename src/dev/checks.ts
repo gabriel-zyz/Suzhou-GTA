@@ -4200,6 +4200,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const { renderer, scene, camera } = g;
     atSpawn();
     const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    scene.updateMatrixWorld();
     for (let i = 0; i < 5; i++) renderer.render(scene, camera);
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const t0 = performance.now();

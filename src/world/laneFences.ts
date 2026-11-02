@@ -31,7 +31,8 @@ const KNOCK_PLANTER = { motor: 5, ebike: 8 };
 /** Share of speed kept per panel knocked down (per heavy flower box module, KEEP_PLANTER). */
 const KEEP: Record<VehicleType, number> = { [VehicleType.Car]: 0.93, [VehicleType.Ebike]: 0.7, [VehicleType.Bus]: 0.985, [VehicleType.Bike]: 0.6 };
 const KEEP_PLANTER: Record<VehicleType, number> = { [VehicleType.Car]: 0.82, [VehicleType.Ebike]: 0.45, [VehicleType.Bus]: 0.96, [VehicleType.Bike]: 0.35 };
-const CHUNK = 200;
+/** Panels and posts are instanced in chunks this big (m): larger chunks are fewer draws, ISSUES F21. */
+const CHUNK = 500;
 const CELL = 10;
 /** Seconds a panel stays down before it may be put back (out of the player's sight). */
 const RESTORE_AFTER = 60;

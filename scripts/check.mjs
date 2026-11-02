@@ -33,7 +33,7 @@ const detailAll = args.includes('--detail');
 const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
 const seeds = args.find((a) => a.startsWith('--seeds='))?.slice(8);
 const BASELINE = 'scripts/check-baseline.json';
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+import { CHROME, gpuFlags } from './lib/chrome.mjs';
 
 /**
  * Every check: its name in the checklist, the ISSUES entries it guards, the roadmap phase it
@@ -279,7 +279,7 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     ...(headed ? [] : ['--headless=new']),
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     // The real GPU: software rendering is slow and speckles the textures (ISSUES T11).
-    '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--window-size=1280,720',
+    ...gpuFlags(), '--window-size=1280,720',
     '--js-flags=--expose-gc', 'about:blank',
   ], { stdio: 'ignore' });
   try {

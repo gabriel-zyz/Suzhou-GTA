@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { quality } from '../quality';
 import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { NIGHT, SHOPS_OPEN } from './night';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
@@ -28,6 +29,9 @@ const FURN_DROP = 90;
 /** People are drawn in shops this close to the camera. */
 const PEOPLE_RANGE = 34;
 const MAX_PEOPLE = 120;
+/** On the low tier (quality.ts halfRate): the people in the shops posed only this near, and this many at most (ISSUES F21). */
+const PEOPLE_RANGE_LOW = 22;
+const MAX_PEOPLE_LOW = 48;
 /** How fast people walk about a shop, and run on a treadmill (m/s). */
 const WALK = 0.8, TREADMILL = 2.8;
 /** Plugs give way to the rooms nearer than this (rooms load before then). */
@@ -266,13 +270,14 @@ export class Interiors {
   private drawPeople(ex: number, ey: number, figures: FigureBatch, time: number): void {
     const near = this.candidates;
     near.length = 0;
+    const low = quality.settings.halfRate, range = low ? PEOPLE_RANGE_LOW : PEOPLE_RANGE, most = low ? MAX_PEOPLE_LOW : MAX_PEOPLE;
     const fx = this.dir.x, fy = -this.dir.z, fl = Math.hypot(fx, fy) || 1;
     for (const { fitted } of this.furn.values()) {
       for (const f of fitted) {
         if (!f.people.length) continue;
         const s = f.shop;
         const dx = s.cx - ex, dy = s.cy - ey, d = Math.hypot(dx, dy);
-        if (d > PEOPLE_RANGE) continue;
+        if (d > range) continue;
         if (this.inside !== s) {
           // Only seen through the opening, from in front of the shop; and not behind the camera.
           if (-(dx * s.nx + dy * s.ny) < -0.2) continue;
@@ -285,7 +290,7 @@ export class Interiors {
     let n = 0;
     for (const { f } of near) {
       for (const o of f.people) {
-        if (n++ >= MAX_PEOPLE) return;
+        if (n++ >= most) return;
         this.posePerson(o, f.shop, time);
         figures.add(this.m, o.look, this.pose);
       }
