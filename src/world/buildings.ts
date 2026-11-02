@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { wallDetailTexture } from './surfaceDetail';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
@@ -1573,6 +1574,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    shader.uniforms.uWallDetail = { value: wallDetailTexture(atlas.anisotropy) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aFacade;\nattribute vec2 aFUV;\nvarying vec2 vFacade;\nvarying vec2 vFUV;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;');
@@ -1592,6 +1594,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform float uWet;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
+        uniform sampler2D uWallDetail;
         varying vec2 vFacade;
         varying vec2 vFUV;
         float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
@@ -1660,6 +1663,19 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;
+            // Grain by the metre (ISSUES B100): render a metre a tile, brick finer, glazed tile faint; fading out where
+            // a metre is under a couple of pixels, so the far walls keep their flat colour.
+            {
+              bool render = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.TempleSide}
+                || facadeKind == ${Facade.TempleFront} || facadeKind == ${Facade.Xincun} || facadeKind == ${Facade.XincunSide}
+                || facadeKind == ${Facade.WallPlain} || facadeKind == ${Facade.WallCement} || facadeKind == ${Facade.TradVacant} || facadeKind == ${Facade.TradShopWhite};
+              bool brick = facadeKind == ${Facade.BrickSide};
+              float gs = render ? 1.0 : brick ? 0.5 : 0.7, ga = render ? 0.2 : brick ? 0.14 : 0.08;
+              vec2 gp = vec2(xm, fy) / gs;
+              float gfade = 1.0 - smoothstep(0.3, 1.2, fwidth(gp.x) * gs * 2.0);
+              float wd = texture2D(uWallDetail, gp).r * 2.0;
+              diffuseColor.rgb *= 1.0 + (wd - 1.0) * ga * 4.0 * gfade;
+            }
             // Streaks 25 cm apart, ten times longer than wide; faded out where they would shimmer.
             vec2 sp = vec2(xm * 4.0, fy * 0.4);
             float fade = 1.0 - smoothstep(0.25, 0.9, fwidth(sp.x));

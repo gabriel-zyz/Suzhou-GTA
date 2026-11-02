@@ -57,6 +57,7 @@ import { Resolution } from './resolution';
 import { quality } from './quality';
 import { halveFresh, halveTextures, halved } from './world/textureSize';
 import { NEAR_FOLLOW, ThirdPersonCamera } from './player/camera';
+import { GroundBits } from './world/groundBits';
 import { Minimap } from './minimap';
 import { BigMap } from './bigmap';
 import { PauseMenu } from './pause';
@@ -439,6 +440,7 @@ async function main(): Promise<void> {
   const fringes = belts.fringes();
   // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
   const litter = new LeafLitter(graph, terrain, world);
+  const groundBits = new GroundBits(graph, terrain, world, signals);
   {
     // The buses' adverts (ISSUES V27): chains with shops in town, as their screens and light boxes show them.
     const looks = chainLooks(world), seen = new Set<string>();
@@ -448,6 +450,7 @@ async function main(): Promise<void> {
   scene.add(
     fringes,
     litter.group,
+    groundBits.group,
     ground,
     canals,
     buildings,
@@ -599,6 +602,7 @@ async function main(): Promise<void> {
   cull.add(props.small, 260);
   cull.add(fringes, 160);
   cull.add(litter.group, 260);
+  cull.add(groundBits.group, 150);
   cull.add(landmarks, 1000);
   cull.add(rocks, 450);
   cull.add(fleet.detailed, VEHICLE_DETAIL_DISTANCE);

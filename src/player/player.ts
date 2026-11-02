@@ -6,7 +6,10 @@ import { HERO_LOOK, RIDING, STANDING, newReach, walkPose, type Look, type Pose }
 import { CHARACTERS } from '../people/characters';
 import { BODY } from '../people/body';
 import { ROLL_R, STRIKE_LANDS, crouchPose, newHandAims, rollPose, staggerArms, strikePose, vaultPose, type Strike } from '../people/moves';
-import { WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
+import { BONE, WALKING, blendMocap, copyMocap, gaitPose, mocapClip, newMocapPose, stepPhase, type Gait, type MocapPose } from '../people/mocap';
+
+/** The arm joints the idle clip lends the standing hero (ISSUES B100). */
+const IDLE_ARMS = [BONE.upperL, BONE.foreL, BONE.handL, BONE.upperR, BONE.foreR, BONE.handR];
 import { BRISK, Carriage } from '../people/motion';
 import type { Ragdoll, Ragdolls } from '../people/ragdoll';
 import { Swimmer, type WaterExits } from '../people/swim';
@@ -149,6 +152,7 @@ export class Player {
   /** By the clips: seconds standing about, seconds off the ground and how far into the jump pose. */
   private readonly mocap = newMocapPose();
   private readonly jump = newMocapPose();
+  private readonly idleFrom = newMocapPose();
   private idle = 0;
   private airTime = 0;
   private air = 0;
@@ -984,6 +988,15 @@ export class Player {
     this.pose.palms = undefined;
     this.hop = Math.max(0, this.hop - dt / HOP_OFF);
     if (gaitPose(this.mocap, steps, this.phase, this.idle, GAIT)) {
+      // Standing: the arms of the Quaternius idle (a little out from the body, the elbows bent) blended into the
+      // motion-captured stance, whose arms hang straight down the sides (ISSUES B100); and the chest ahead of
+      // the hips through a turn on the spot.
+      const idle = mocapClip('Idle_Loop'), still = THREE.MathUtils.clamp(1 - this.speed / 0.6, 0, 1);
+      if (idle && still > 0) {
+        const sample = idle.sample(this.idle, this.idleFrom);
+        for (const b of IDLE_ARMS) this.mocap.q[b].slerp(sample.q[b], 0.35 * still);
+      }
+      this.pose.twist = THREE.MathUtils.clamp(this.carriage.turnRate * 0.25, -0.35, 0.35);
       if (jump && this.air > 0) blendMocap(this.mocap, jump.sample(this.airTime, this.jump), this.air);
       // Coming out of the saddle into the run.
       if (this.hop > 0) blendMocap(this.mocap, this.hopFrom, this.hop * this.hop * (3 - 2 * this.hop));

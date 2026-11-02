@@ -29,7 +29,9 @@ const UP = new THREE.Vector3(0, 1, 0);
 const TINT = {
   paving: new THREE.Color('#ffffff'),
   kerb: new THREE.Color('#f4f2ec'),
-  face: new THREE.Color('#d9d6cd'),
+  // (Darker than the top, and its lower half darker still, the gutter's grime and the contact shadow: ISSUES B100.)
+  face: new THREE.Color('#c4c1b8'),
+  faceFoot: new THREE.Color('#6a6862'),
   back: new THREE.Color('#bdb9ae'),
   tactile: new THREE.Color('#d9b23a'),
   hedge: new THREE.Color('#47672f'),
@@ -337,9 +339,14 @@ export class Pavements {
       const toRoad = v3(pc.k0[0] - pc.o0[0], pc.k0[1] - pc.o0[1]).normalize();
       // Kerbstone top and its face down to the road.
       const kerbSurf = (uA: number, uB: number, v0: number, v1: number): Surface => ({ kind: Facade.Stone, seed: 7, uv: [[uA, v0 + 3], [uB, v0 + 3], [uB, v1 + 3], [uA, v1 + 3]] });
-      const su0 = u0 * (SIDEWALK_BAY / STONE_BAY), su1 = u1 * (SIDEWALK_BAY / STONE_BAY);
+      // (The stone row's joints half as often along the kerb: kerbstones about a metre long, ISSUES B100.)
+      const su0 = u0 * (SIDEWALK_BAY / STONE_BAY) * 0.5, su1 = u1 * (SIDEWALK_BAY / STONE_BAY) * 0.5;
       b.quad(v3(pc.k0[0], pc.k0[1], TOP), v3(pc.k1[0], pc.k1[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki0[0], ki0[1], TOP), TINT.kerb, UP, kerbSurf(su0, su1, 0, KERB));
-      b.quad(v3(pc.k0[0], pc.k0[1], 0.05), v3(pc.k1[0], pc.k1[1], 0.05), v3(pc.k1[0], pc.k1[1], TOP), v3(pc.k0[0], pc.k0[1], TOP), TINT.face, toRoad, kerbSurf(su0, su1, 0.05, TOP));
+      // The face in two: the upper band, and the lower band darkened where the gutter's grime and the road's
+      // shadow sit against it, a dark line along the foot of every kerb (ISSUES B100).
+      const FOOT = TOP - 0.07;
+      b.quad(v3(pc.k0[0], pc.k0[1], FOOT), v3(pc.k1[0], pc.k1[1], FOOT), v3(pc.k1[0], pc.k1[1], TOP), v3(pc.k0[0], pc.k0[1], TOP), TINT.face, toRoad, kerbSurf(su0, su1, FOOT, TOP));
+      b.quad(v3(pc.k0[0], pc.k0[1], 0.05), v3(pc.k1[0], pc.k1[1], 0.05), v3(pc.k1[0], pc.k1[1], FOOT), v3(pc.k0[0], pc.k0[1], FOOT), TINT.faceFoot, toRoad, kerbSurf(su0, su1, 0.05, FOOT));
       if (pc.median) {
         // Soil and a clipped hedge along the median; the other carriageway's half meets this one in the middle.
         if (pc.width > KERB + 0.05) {
@@ -376,7 +383,8 @@ export class Pavements {
       for (const [k, o, sgn, end] of [[pc.k0, pc.o0, -1, pc.first], [pc.k1, pc.o1, 1, pc.last]] as const) {
         if (!end) continue;
         const dir = v3((pc.k1[0] - pc.k0[0]) * sgn, (pc.k1[1] - pc.k0[1]) * sgn).normalize();
-        b.quad(v3(k[0], k[1], 0.05), v3(o[0], o[1], 0.05), v3(o[0], o[1], TOP), v3(k[0], k[1], TOP), TINT.face, dir);
+        b.quad(v3(k[0], k[1], TOP - 0.07), v3(o[0], o[1], TOP - 0.07), v3(o[0], o[1], TOP), v3(k[0], k[1], TOP), TINT.face, dir);
+        b.quad(v3(k[0], k[1], 0.05), v3(o[0], o[1], 0.05), v3(o[0], o[1], TOP - 0.07), v3(k[0], k[1], TOP - 0.07), TINT.faceFoot, dir);
       }
     }
     for (const ring of this.corners) {
@@ -395,7 +403,8 @@ export class Pavements {
       for (let i = 0; i < 6; i++) {
         const p = [ring[i * 2], ring[i * 2 + 1]], q = [ring[i * 2 + 2], ring[i * 2 + 3]];
         const out = v3(p[0] + q[0] - 2 * cx, p[1] + q[1] - 2 * cy);
-        b.quad(v3(p[0], p[1], 0.05), v3(q[0], q[1], 0.05), v3(q[0], q[1], TOP), v3(p[0], p[1], TOP), TINT.face, out);
+        b.quad(v3(p[0], p[1], TOP - 0.07), v3(q[0], q[1], TOP - 0.07), v3(q[0], q[1], TOP), v3(p[0], p[1], TOP), TINT.face, out);
+        b.quad(v3(p[0], p[1], 0.05), v3(q[0], q[1], 0.05), v3(q[0], q[1], TOP - 0.07), v3(p[0], p[1], TOP - 0.07), TINT.faceFoot, out);
       }
     }
     // Tree pits: a square of soil in a granite frame round each street tree on a pavement, square to the street.

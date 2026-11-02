@@ -185,6 +185,65 @@ function mottleTexture(): THREE.DataTexture {
   return toDetail(g, S, ASPHALT_BASE, r, 0);
 }
 
+/**
+ * Render and brick up close, 1 m a tile (ISSUES B100): a trowelled grain and fine pits, nothing with a grid of its own
+ * (the atlas draws the joints), the average 1 so the wall's colour holds from afar. Sampled by the metre on the
+ * wall (buildings.ts applyFacadeShader), finer or coarser by the kind of wall.
+ */
+let wallDetail: THREE.DataTexture | null = null;
+export function wallDetailTexture(anisotropy: number): THREE.DataTexture {
+  if (wallDetail) return wallDetail;
+  const S = 256, [, g] = canvas(S), r = mulberry32(61);
+  const base = '#a0a0a0';
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+  const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 4, 3);
+  for (let p = 0, i = 0; p < f.length; p++, i += 4) {
+    const k = 1 + (f[p] - 0.5) * 0.3;
+    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+  }
+  g.putImageData(id, 0, 0);
+  speckle(g, S, r, 2600, ['#7a7a7a', '#8a8a8a'], [1, 2], [0.15, 0.4]);
+  speckle(g, S, r, 1400, ['#c4c4c4'], [1, 1.5], [0.12, 0.3]);
+  blotch(g, S, r, 6, '110,110,110', [10, 28], [0.05, 0.1], 1.3);
+  wallDetail = toDetail(g, S, base, r, 0.06);
+  wallDetail.anisotropy = anisotropy;
+  return wallDetail;
+}
+
+/**
+ * Lawn, 2 m a tile (ISSUES B100): the blades 2-6 cm, in three greens, and 30-60 cm patches of mown or worn grass a
+ * little lighter or darker; the average the lawn's own colour (ground.ts COLORS.park), so from afar it is as it was.
+ */
+function grassTexture(): THREE.DataTexture {
+  const S = 256, [, g] = canvas(S), r = mulberry32(53);
+  const base = '#7c9763';
+  g.fillStyle = base;
+  g.fillRect(0, 0, S, S);
+  const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 3, 2);
+  for (let p = 0, i = 0; p < f.length; p++, i += 4) {
+    const k = 1 + (f[p] - 0.5) * 0.24;
+    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+  }
+  g.putImageData(id, 0, 0);
+  g.lineCap = 'round';
+  for (const [color, n] of [['#5f7a48', 2200], ['#93ad72', 1800], ['#6f8b58', 2000]] as const) {
+    g.strokeStyle = color;
+    for (let i = 0; i < n; i++) {
+      const x = r() * S, y = r() * S, len = 3 + r() * 5, a = -Math.PI / 2 + (r() - 0.5) * 1.2;
+      g.globalAlpha = 0.35 + r() * 0.4;
+      g.lineWidth = 1 + r() * 0.6;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
+    }
+  }
+  g.globalAlpha = 1;
+  blotch(g, S, r, 5, '70,90,50', [14, 30], [0.08, 0.14], 1.5);
+  return toDetail(g, S, base, r, 0.05);
+}
+
 /** Concrete and stone-flagged ground (footways, squares, bridge decks), 2 m a tile: fine grit and faint stains. */
 function concreteTexture(): THREE.DataTexture {
   const S = 128, [, g] = canvas(S), r = mulberry32(41);
@@ -222,10 +281,10 @@ function paintTexture(): THREE.DataTexture {
   return t;
 }
 
-let textures: { asphalt: THREE.DataTexture; mottle: THREE.DataTexture; concrete: THREE.DataTexture; paint: THREE.DataTexture } | null = null;
+let textures: { asphalt: THREE.DataTexture; mottle: THREE.DataTexture; concrete: THREE.DataTexture; grass: THREE.DataTexture; paint: THREE.DataTexture } | null = null;
 function shared(anisotropy: number) {
   if (!textures) {
-    textures = { asphalt: asphaltTexture(), mottle: mottleTexture(), concrete: concreteTexture(), paint: paintTexture() };
+    textures = { asphalt: asphaltTexture(), mottle: mottleTexture(), concrete: concreteTexture(), grass: grassTexture(), paint: paintTexture() };
     for (const t of Object.values(textures)) t.anisotropy = anisotropy;
   }
   return textures;
@@ -240,10 +299,10 @@ function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
 }
 
 /** Asphalt grain and mottling (kind 'asphalt') or concrete grit ('concrete') on a flat ground material. */
-export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete', anisotropy: number): T {
+export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete' | 'grass', anisotropy: number): T {
   const t = shared(anisotropy);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : t.concrete };
+    shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : kind === 'grass' ? t.grass : t.concrete };
     shader.uniforms.uMottle = { value: t.mottle };
     shader.uniforms.uWet = WET;
     shader.uniforms.uPuddle = PUDDLE;
@@ -290,7 +349,7 @@ float puddleNoise(vec2 p) {
     ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
+      .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;

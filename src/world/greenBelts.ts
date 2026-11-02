@@ -60,7 +60,8 @@ const tint = new THREE.Color(), tint2 = new THREE.Color();
 const TINT = {
   kerb: new THREE.Color('#f1efe9'),
   paving: new THREE.Color('#ffffff'),
-  face: new THREE.Color('#d6d3ca'),
+  face: new THREE.Color('#c4c1b8'),
+  faceFoot: new THREE.Color('#6a6862'),
   soil: new THREE.Color('#5a4e3f'),
   hedge: new THREE.Color('#355423'),
   hedgeTop: new THREE.Color('#47702c'),
@@ -407,8 +408,14 @@ export class GreenBelts {
     // Kerbstones both sides: top and the face down to the road.
     if (roadKerb) b.quad(v3(i0[0], i0[1], level), v3(i1[0], i1[1], level), v3(ki1[0], ki1[1], level), v3(ki0[0], ki0[1], level), TINT.kerb, UP, stone(0, KERB));
     b.quad(v3(o0[0], o0[1], level), v3(o1[0], o1[1], level), v3(ko1[0], ko1[1], level), v3(ko0[0], ko0[1], level), TINT.kerb, UP, stone(0, KERB));
-    b.quad(v3(i0[0], i0[1], bottom), v3(i1[0], i1[1], bottom), v3(i1[0], i1[1], level), v3(i0[0], i0[1], level), TINT.face, toInner, stone(bottom, level));
-    b.quad(v3(o0[0], o0[1], bottom), v3(o1[0], o1[1], bottom), v3(o1[0], o1[1], level), v3(o0[0], o0[1], level), TINT.face, toOuter, stone(bottom, level));
+    // (The lower band of each face darkened, the gutter line at the foot of the kerb: ISSUES B100.)
+    const foot = Math.max(bottom, level - 0.07);
+    b.quad(v3(i0[0], i0[1], foot), v3(i1[0], i1[1], foot), v3(i1[0], i1[1], level), v3(i0[0], i0[1], level), TINT.face, toInner, stone(foot, level));
+    b.quad(v3(o0[0], o0[1], foot), v3(o1[0], o1[1], foot), v3(o1[0], o1[1], level), v3(o0[0], o0[1], level), TINT.face, toOuter, stone(foot, level));
+    if (foot > bottom) {
+      b.quad(v3(i0[0], i0[1], bottom), v3(i1[0], i1[1], bottom), v3(i1[0], i1[1], foot), v3(i0[0], i0[1], foot), TINT.faceFoot, toInner, stone(bottom, foot));
+      b.quad(v3(o0[0], o0[1], bottom), v3(o1[0], o1[1], bottom), v3(o1[0], o1[1], foot), v3(o0[0], o0[1], foot), TINT.faceFoot, toOuter, stone(bottom, foot));
+    }
     if (island) {
       // Paved between the kerbs, for the people waiting.
       b.quad(v3(ki0[0], ki0[1], level), v3(ki1[0], ki1[1], level), v3(ko1[0], ko1[1], level), v3(ko0[0], ko0[1], level), TINT.paving, UP,

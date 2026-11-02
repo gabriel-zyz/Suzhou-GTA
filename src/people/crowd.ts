@@ -71,6 +71,8 @@ const SEEN_NEAR = 12;
 const LAZY_FROM = 45;
 /** On the low tier, walkers beyond this (m, |dx|+|dy|) are stepped every other frame whether seen or not (ISSUES F21); those near the player keep every frame. */
 const LAZY_NEAR = 25;
+/** Whether people walk in company (ISSUES B100); off to measure the checks without them. */
+const PARTIES = true;
 /** Within this (m) a walker glances at the player going by (ISSUES P55). */
 const GLANCE_FROM = 7;
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -136,6 +138,9 @@ interface Ped {
   giveUps: number;
   /** Seconds left squeezing out between parked e-bikes and bikes, having got hemmed in by them (ISSUES P54). */
   squeeze: number;
+  /** Walking with someone (ISSUES B100): who leads, and where this one keeps, right of them (m; 0: a step behind). */
+  party: Ped | null;
+  partyOff: number;
   pose: Pose;
   /** How they get about by the motion-captured clips (mocap.ts), and their pose from them. */
   gait: Gait;
@@ -923,7 +928,66 @@ export class Crowd {
     if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y)) return;
     if (!this.free(x, y, edge) || this.parkedAt(x, y)) return;
     for (const o of this.peds) if (Math.abs(o.x - x) < 1.2 && Math.abs(o.y - y) < 1.2) return;
-    this.add(x, y, leg, t, offset, randomLook());
+    const lead = this.add(x, y, leg, t, offset, randomLook());
+    // Company (ISSUES B100; art-style「路人」B25: 情侣、阿姨团、旅游团): about a third walk with someone, abreast
+    // where the pavement is wide enough, else a step behind; on the pedestrian streets and squares now and
+    // then a party of three. Drawn from the phase, so the town's other random draws stay as they were.
+    const h = (lead.phase * 7.91) % 1;
+    const wide = edge.k === RoadClass.Pedestrian || edge.plaza;
+    // (On the pedestrian streets and squares only, for now: on the streets with traffic a company tended to end up
+    // off the zebra or stuck, the crossings and stuck checks said, B100.)
+    const n = !PARTIES || !wide || RAIN.value > 0.05 ? 0 : h < 0.45 ? 1 : h < 0.52 ? 2 : 0;
+    for (let k = 0; k < n; k++) {
+      // The first abreast on the kerb side of the leader (the shop side has the pots and the boards out; the pavement's
+      // middle is the leader's line), where the pavement is wide enough; the next a step behind.
+      // (Only the main roads' 3.4 m pavements and the pedestrian streets have the room: on the narrower ones the
+      // parked e-bikes at the kerb and the shops' pots leave a single file, and a companion beside got stuck, B100.)
+      const abreast = k === 0 && (wide || walkWidth(edge) >= 3.4);
+      const off = abreast ? 0.6 : 0;
+      // (Within the leg's walkable span: a step back from its start was out in the junction, on the road.)
+      const [s0, s1] = this.span(leg);
+      this.graph.point(leg, Math.min(Math.max(t - (abreast ? 0 : 0.9 * (k + 1)), s0), s1), offset - Math.sign(offset || 1) * off, tmp);
+      const cx = tmp[0], cy = tmp[1];
+      if (!this.free(cx, cy, edge) || this.parkedAt(cx, cy)) continue;
+      const c = this.add(cx, cy, leg, t, offset + off, randomLook());
+      c.party = lead;
+      c.partyOff = off;
+      c.pace = lead.pace;
+    }
+  }
+
+  /** Keeps a companion on their leader's leg, beside or behind them (ISSUES B100); false once the party is over. */
+  private follow(p: Ped): boolean {
+    const L = p.party;
+    if (!L) return false;
+    // (Over once the leader is taken up with something else: a bus, a fight, a crowd, running off; or lost, the
+    // leader having been put back on another pavement when stuck, P54, which this one mustn't cross a road to follow.)
+    if (L.state !== State.Walk || L.rag || L.bus || L.swim || L.watch || L.argue || L.fight || L.fleeFrom || this.peds.indexOf(L) < 0
+      || Math.hypot(L.x - p.x, L.y - p.y) > 4) {
+      p.party = null;
+      return false;
+    }
+    // A main road ahead: the party crosses by the lights each on their own (the leader's zebra waypoints copied once;
+    // following a leader over, a step behind and to one side, had people off the zebra: the crossings check).
+    // (Without the leader's waypoints: two making for the same kerb point were pushed apart, one into the road. This
+    // one walks on to the end of the leg and picks its own way, the lights included.)
+    if (L.route.some((w) => w.cross) || !(L.leg.edge.k === RoadClass.Pedestrian || L.leg.edge.plaza)) {
+      p.party = null;
+      return false;
+    }
+    p.leg = L.leg;
+    p.t = L.t;
+    // (A copy: the waypoints this one reaches are shifted off its own list, not the leader's.)
+    p.route = L.route.slice();
+    p.crossing = L.crossing;
+    // Abreast on the kerb side, whichever pavement the leader is on now (never off it into the road); over a
+    // crossing (or at a corner) they fall in behind, on the zebra, abreast again on the far pavement.
+    const e = L.leg.edge, toKerb = -Math.sign(L.offset || 1) * p.partyOff;
+    const inner = e.k === RoadClass.Pedestrian || e.plaza ? 0 : Math.abs(L.offset) - walkWidth(e) * 0.5 + 0.3;
+    const narrow = !(e.k === RoadClass.Pedestrian || e.plaza) && walkWidth(e) < 3.4;
+    p.offset = L.offset + (L.route.length || narrow || Math.abs(L.offset + toKerb) < inner ? 0 : toKerb);
+    p.pace = L.pace;
+    return true;
   }
 
   /**
@@ -953,7 +1017,7 @@ export class Crowd {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset,
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
-      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0,
+      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0, party: null, partyOff: 0,
       pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, owed: 0, lazyPhase: this.peds.length & 1, glance: 0, curious: 0.4 + 0.6 * ((Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1), rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
@@ -2034,7 +2098,9 @@ export class Crowd {
           dy = -Math.cos(b.face);
         }
       } else {
-        // Walk toward a point moving along the street (round the corner first, if turning).
+        // Walk toward a point moving along the street (round the corner first, if turning). (A companion walks
+        // by their leader's leg and route, ISSUES B100.)
+        const inParty = this.follow(p);
         let waiting = false;
         const w = p.route[0];
         // (A corner inside something, parked e-bikes standing on it: got to once beside it, ISSUES P54.)
@@ -2057,8 +2123,8 @@ export class Crowd {
         dy = gy - p.y;
         const gap = Math.hypot(dx, dy);
         // The point walked toward moves on when they're close, or when it lies inside something
-        // (a parked bike, a stone ball), so they head on past it.
-        if (!p.route.length && (gap < 1.5 || (gap < 3.5 && this.blockedAt(gx, gy, p.z, player)))) {
+        // (a parked bike, a stone ball), so they head on past it. (A companion's moves with their leader's.)
+        if (!inParty && !p.route.length && (gap < 1.5 || (gap < 3.5 && this.blockedAt(gx, gy, p.z, player)))) {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
         } else if (p.stuck > 1 && !p.route.length && gap < 3.5 && this.span(p.leg)[1] - p.t < 3 && !this.reachable(p.x, p.y, gx, gy, p.z, true)) {
@@ -2082,8 +2148,19 @@ export class Crowd {
           p.stuck = 0;
           p.lastGap = Infinity;
         }
+        // (Standing with a leader who waits at the kerb for the green man: waiting too, not stuck.)
+        if (inParty && p.party && p.party.speed < 0.05 && Math.hypot(p.party.x - p.x, p.party.y - p.y) < 2.5) {
+          waiting = true;
+          p.stuck = 0;
+        }
         // A little quicker in the rain (art-style「下雨」: 走快).
         speed = waiting ? 0 : p.pace * (1 + 0.2 * RAIN.value);
+        // Keeping level with the leader (abreast) or a step behind: a little faster when dropped back, slower when ahead.
+        if (inParty && p.party) {
+          const L = p.party, hx = Math.sin(L.heading), hy = -Math.cos(L.heading);
+          const along = (p.x - L.x) * hx + (p.y - L.y) * hy - (p.partyOff && !L.route.length ? 0 : -0.9);
+          speed *= THREE.MathUtils.clamp(1 - along * 0.6, 0.55, 1.35);
+        }
         // Bear off round anything standing in the way.
         const dl = Math.hypot(dx, dy) || 1;
         let ux = dx / dl, uy = dy / dl;
@@ -2296,6 +2373,8 @@ export class Crowd {
         if (Math.abs(dx) > 0.7 || Math.abs(dy) > 0.7) continue;
         const d = Math.hypot(dx, dy);
         if (d >= 0.65 || d < 1e-4) continue;
+        // (Company walks shoulder to shoulder: not pushed apart unless they'd overlap, ISSUES B100.)
+        if ((a.party === b || b.party === a) && d >= 0.4) continue;
         const push = (0.65 - d) / 2 / d;
         // Not into a canal, nor jostled from the street through a shop's door.
         if (!a.rag && this.mayStep(a, a.x - dx * push, a.y - dy * push)) {

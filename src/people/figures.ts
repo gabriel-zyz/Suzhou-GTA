@@ -97,6 +97,8 @@ export interface Pose {
   fist?: [number, number];
   /** Each hand turned at the wrist to point and face as given (left, right; ISSUES P44), whatever the avatar's own hand. */
   palms?: [HandAim | null, HandAim | null];
+  /** The chest turned ahead of the hips (radians about the up axis): the upper body leading a turn (ISSUES B100). */
+  twist?: number;
 }
 
 /** A hand's aim (figure's frame): which way the fingers (or a fist's knuckles) point, which way the palm faces, `w` how far (0..1). */
@@ -1708,6 +1710,7 @@ export class FigureBatch {
         const glance = Math.sin(tm * 0.23 + k * 1.7) * Math.sin(tm * 0.57 + k);
         headYaw = idle * 0.55 * THREE.MathUtils.smoothstep(Math.abs(glance), 0.3, 0.6) * Math.sign(glance);
         chestYaw += headYaw * 0.2;
+      if (pose.twist) chestYaw += pose.twist;
       }
     }
 

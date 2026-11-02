@@ -46,6 +46,8 @@ export class Carriage {
   pitch = 0;
   /** How fast they are turning (rad/s, positive to their left) and speeding up (m/s²), smoothed. */
   turnRate = 0;
+  /** Seconds of stepping left after a turn on the spot, so the feet come round and settle rather than stop dead (ISSUES B100). */
+  private settle = 0;
   accel = 0;
   private lastHeading = NaN;
   private lastSpeed = NaN;
@@ -72,6 +74,7 @@ export class Carriage {
     const s = this.style;
     if (!Number.isNaN(this.lastHeading)) {
       this.turnRate += (THREE.MathUtils.clamp(wrap(heading - this.lastHeading) / dt, -12, 12) - this.turnRate) * ease(12, dt);
+      this.settle = Math.abs(this.turnRate) > 0.8 ? 0.45 : Math.max(0, this.settle - dt);
       this.accel += ((speed - this.lastSpeed) / dt - this.accel) * ease(8, dt);
     }
     this.lastHeading = heading;
@@ -87,7 +90,7 @@ export class Carriage {
 
   /** Step speed for someone turning on the spot: their feet shuffle round rather than the body spinning on them (m/s). */
   shuffle(speed: number): number {
-    return Math.max(speed, Math.min(0.6, Math.abs(this.turnRate) * 0.22));
+    return Math.max(speed, Math.min(0.6, Math.abs(this.turnRate) * 0.22), this.settle > 0 ? 0.8 : 0);
   }
 
   /** Leans a clip's pose about the feet; returns the forward lean for the waist (Pose.bend). */

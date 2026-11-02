@@ -66,8 +66,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   group.add(plane);
 
   // Three layers, each with its own grain (surfaceDetail.ts): lawns, concrete and flags, asphalt.
-  const surface = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder();
-  for (const g of world.green) addFlatPolygon(surface, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
+  // (The lawns a layer of their own with the grass grain, ISSUES B100; the gardens' bare ground and hills without.)
+  const surface = new MeshBuilder(), lawn = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder();
+  for (const g of world.green) addFlatPolygon(g.k === 1 ? surface : lawn, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   // Garden hills (沧浪亭's 土山): a 1 m grid of the dome over each, in the gardens' ground colour; the paths running
   // into it go under (people walk over the top, Terrain.heightAt).
   const mounds = world.mounds ?? [];
@@ -113,7 +114,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   for (const j of junctionFills(world.roads, elevated)) addFlatPolygon(asphalt, j.ring, undefined, j.y, COLORS.asphalt[j.s]);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
-  const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
+  const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete' | 'grass') => {
     if (!b.triangleCount) return;
     const material = cutByWater(shaded({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { roughness: 0.88 }));
     const mesh = new THREE.Mesh(b.build(), detail ? groundDetail(material, detail, anisotropy) : material);
@@ -122,6 +123,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     group.add(mesh);
   };
   layer(surface, 'surface');
+  layer(lawn, 'surface-lawn', 'grass');
   layer(hard, 'surface-hard', 'concrete');
   layer(asphalt, 'surface-asphalt', 'asphalt');
 
