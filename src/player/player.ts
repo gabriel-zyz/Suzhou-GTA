@@ -516,6 +516,10 @@ export class Player {
     if (act && (act.kind === 'crouch' || act.kind === 'stagger') && (act.t += dt) >= act.T) this.act = null;
     this.breathe(dt, this.sprinting && this.speed > 5 ? -1 / SPRINT_BREATH : this.speed > 3 ? 0 : this.speed > 0.3 ? 1 / RECOVER : 1 / REST);
 
+    // The head turned the way the camera looks (the way the player is about to go): all the way standing, less
+    // the faster they move (ISSUES P55). (Forward for the camera is the heading cameraYaw + π, see `move`.)
+    const ahead = wrap(cameraYaw + Math.PI - this.heading);
+    this.carriage.setLook(Math.abs(ahead) > 2.4 ? 0 : ahead * (this.speed < 0.5 ? 1 : this.speed < 4.4 ? 0.6 : 0.3));
     this.carriage.update(dt, this.heading, this.speed, this.grounded);
     this.sprint += ((this.sprinting && this.speed > 5 ? 1 : 0) - this.sprint) * Math.min(1, dt * 3);
     this.animate(dt);

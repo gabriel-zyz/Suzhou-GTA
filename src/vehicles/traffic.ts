@@ -54,6 +54,8 @@ const DOOR_AHEAD = 2.7;
 const SPAWN_RADIUS = 260;
 /** Further than this from the player (m), a vehicle's height is asked again only every half metre (ISSUES F16). */
 const FAR_GROUND = 60;
+/** Beyond this (m) and out of view, a vehicle is driven every other frame (ISSUES F19). */
+const FAR_STEP = 110;
 const DESPAWN_RADIUS = 310;
 /** Vehicles may appear in view only beyond this distance. */
 const VISIBLE_SPAWN = 150;
@@ -297,6 +299,8 @@ interface Agent {
   jolt: number;
   hitX: number;
   hitY: number;
+  /** Time not yet driven: far off and out of view, a vehicle is driven every other frame, for twice the step (ISSUES F19). */
+  owed: number;
 }
 
 /** An e-bike the player's car knocked over: the scooter slides and topples, the rider is thrown, then gets up. */
@@ -1333,7 +1337,7 @@ export class Traffic {
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], letIn: 0, stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
-      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0,
+      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0, owed: 0,
     };
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
     const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: t, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
@@ -1891,6 +1895,8 @@ export class Traffic {
 
   // ---------- per frame ----------
 
+  private tick = 0;
+
   update(dt: number, camera: THREE.Camera, player: PlayerState): void {
     this.who = player;
     this.player = player;
@@ -1918,11 +1924,19 @@ export class Traffic {
     // How many of each kind over what the rain allows: those out of sight go (only while it rains: otherwise
     // the traffic is left as it always was).
     const over = new Map<VehicleType, number>(VEHICLE_TYPES.map((t) => [t, RAIN.value > 0.05 ? this.countOf(t) - wanted(t) - 2 : 0]));
+    this.tick++;
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
-      this.plan(a);
-      this.drive(a, dt, byId);
-      this.pose(a, dt);
+      // Far off and out of view, driven every other frame for twice the step (half the work for most of them, ISSUES F19).
+      const lazy = Math.abs(a.x - player.x) + Math.abs(a.y - player.y) > FAR_STEP && !this.visible(a.x, a.y, a.z);
+      if (lazy && ((this.tick + a.id) & 1)) a.owed += dt;
+      else {
+        const step = dt + a.owed;
+        a.owed = 0;
+        this.plan(a);
+        this.drive(a, step, byId);
+        this.pose(a, step);
+      }
       if (a.out) {
         if (a.jolt > 0) this.leave(i, a.hitX, a.hitY, a.jolt);
         else this.leave(i);

@@ -262,7 +262,9 @@ float puddleNoise(vec2 p) {
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
       diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
-    ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;');
+    ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
+      // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.9, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;
@@ -284,7 +286,7 @@ export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anis
       diffuseColor.rgb *= paintWear.rgb;
       diffuseColor.rgb *= 1.0 - 0.2 * uWet;
       diffuseColor.a *= paintWear.a;`,
-    );
+    ).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.7, 0.3, uWet);');
   };
   material.customProgramCacheKey = () => 'worn-paint';
   return material;

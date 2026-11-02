@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surface } from './shading';
 import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
 import { BUS_STOP_STRIDE, RoadClass, RoadStandard } from './types';
@@ -368,7 +369,7 @@ export class LaneFences {
     // (Lambert as the rest of the town, ISSUES B88; a shade darker for the steel's lost sheen.)
     const panelMats = [panelTexture(), medianTexture(), planterTexture()].map((map) => new THREE.MeshLambertMaterial({ map, color: '#dbdbdb', alphaTest: 0.5, side: THREE.DoubleSide }));
     const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median), postGeometry(Kind.Planter)];
-    const postMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const postMat = surface({ vertexColors: true }, { roughness: 0.45, metalness: 0.5 });
     const chunks = new Map<string, Chunk>();
     const used = new Map<string, number>();
     for (const [k, n] of counts) {

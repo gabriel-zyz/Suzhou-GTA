@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surface } from './shading';
 import { RoadClass, RoadStandard, isPaved } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { cutByWater } from './ground';
@@ -310,7 +311,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
 
   const group = new THREE.Group();
   group.name = 'markings';
-  const paintMaterial = () => wornPaint(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }), anisotropy);
+  const paintMaterial = () => wornPaint(surface({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }, { roughness: 0.7 }), anisotropy);
   const material = cutByWater(paintMaterial());
   const lineTriangles = lines.triangleCount + deckLines.triangleCount;
   const mesh = new THREE.Mesh(lines.build(), material);

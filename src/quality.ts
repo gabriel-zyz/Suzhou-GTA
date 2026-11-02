@@ -1,4 +1,5 @@
 import { L } from './lang';
+import type { PostSettings } from './grade';
 
 // The picture settings (ROADMAP phase 8 ②, ISSUES F15): three tiers after Taipei Rush's (low, middle,
 // high: drawing pixels, shadows, antialiasing, how far the town is drawn, how many vehicles and people,
@@ -12,13 +13,16 @@ export interface TierSettings {
   label: string;
   /** Fewest and most drawing pixels per CSS pixel (resolution.ts; never more than the screen has; high never fewer than the screen's CSS pixels, or it'd look worse than middle when slow). */
   res: [number, number];
+  /** The sun casts shadows at all (off on the low tier, as Taipei Rush's: a second pass of the town saved, ISSUES F21). */
+  shadows: boolean;
   /** The sun's shadow map (px each way) and how far round the camera it reaches (m). */
   shadowMap: number;
   shadowReach: number;
   /** Multisampling of the scene's buffer (grade.ts): 0 = none. */
   samples: number;
-  /** The canals mirror the town. */
+  /** The canals mirror the town; drawn every frame (1) or every other (2). */
   reflection: boolean;
+  reflectEvery: number;
   /** How far things are drawn, against the middle tier: the city fog and every distance cull. */
   view: number;
   /** How many people and vehicles about, against the middle tier. */
@@ -28,12 +32,14 @@ export interface TierSettings {
   halveFrom: number;
   /** Anisotropic filtering of the street surface and the signs (at most what the card does). */
   anisotropy: number;
+  /** The picture pass's extras (grade.ts): ambient occlusion, bloom, vignette. */
+  post: PostSettings;
 }
 
 export const TIERS: Record<Tier, TierSettings> = {
-  low: { label: '低', res: [0.5, 1], shadowMap: 1024, shadowReach: 65, samples: 0, reflection: false, view: 0.75, people: 0.6, traffic: 0.6, halveFrom: 512, anisotropy: 2 },
-  mid: { label: '中', res: [0.6, 1.5], shadowMap: 2048, shadowReach: 90, samples: 4, reflection: true, view: 1, people: 1, traffic: 1, halveFrom: 0, anisotropy: 8 },
-  high: { label: '高', res: [1, 2], shadowMap: 4096, shadowReach: 110, samples: 4, reflection: true, view: 1.3, people: 1.2, traffic: 1.2, halveFrom: 0, anisotropy: 16 },
+  low: { label: '低', res: [0.5, 1], shadows: false, shadowMap: 1024, shadowReach: 65, samples: 0, reflection: false, reflectEvery: 2, view: 0.6, people: 0.4, traffic: 0.45, halveFrom: 512, anisotropy: 2, post: { ao: 0, aoRadius: 0.8, bloom: 0.5, vignette: 0.15 } },
+  mid: { label: '中', res: [0.6, 1.5], shadows: true, shadowMap: 2048, shadowReach: 90, samples: 4, reflection: true, reflectEvery: 2, view: 1, people: 0.8, traffic: 0.75, halveFrom: 0, anisotropy: 8, post: { ao: 0.7, aoRadius: 0.8, bloom: 0.6, vignette: 0.18 } },
+  high: { label: '高', res: [1, 2], shadows: true, shadowMap: 4096, shadowReach: 110, samples: 4, reflection: true, reflectEvery: 1, view: 1.3, people: 1.2, traffic: 1.2, halveFrom: 0, anisotropy: 16, post: { ao: 0.85, aoRadius: 1.0, bloom: 0.7, vignette: 0.18 } },
 };
 
 export const TIER_ORDER: Tier[] = ['low', 'mid', 'high'];

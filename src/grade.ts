@@ -1,46 +1,164 @@
 import * as THREE from 'three';
 
-// The San Andreas look's last touch (docs/art-style.html, step 1): the scene is drawn into an
-// off-screen buffer and copied to the screen through one full-screen pass that warms it a little,
-// takes some saturation out, lifts the shadows and lets the brightest things glow softly, like an
-// old game on a television. `amount` blends between the plain picture (0) and the full grade (1).
+// The picture's last pass (docs/art-style.html, step 1; ISSUES B93): the scene is drawn into an off-screen
+// buffer in linear light, with its depth, and copied to the screen through one full-screen pass that
+//   - darkens the creases where things meet (screen-space ambient occlusion from the depth: the ground
+//     under cars and feet, the foot of walls, the inside of doorways), as Taipei Rush's post pass does;
+//   - lets the brightest things glow softly (bloom: lit signs and lamps);
+//   - maps the lights' brightness to the screen's (ACES filmic, the same curve as Taipei Rush), so the sun
+//     can be much stronger than the sky and the picture keeps its contrast;
+//   - warms it a little and takes a little saturation out (the San Andreas grade, `amount`);
+//   - smooths edges when the buffer has no multisampling (FXAA, the low tier: quality.ts);
+//   - darkens the corners a touch (vignette).
+// `amount` blends the grade between the plain picture (0) and the full look (1).
 
 const fragmentShader = `
-  uniform sampler2D tDiffuse; uniform vec2 texel; uniform float amount; uniform vec2 drawn;
+  precision highp float;
+  uniform sampler2D tDiffuse; uniform sampler2D tDepth;
+  uniform vec2 texel; uniform vec2 drawn; uniform float amount;
+  uniform float exposure; uniform float ao; uniform float aoRadius; uniform float bloom; uniform float vignette;
+  uniform float cameraNear; uniform float cameraFar; uniform vec2 tanHalf; uniform vec2 size;
   varying vec2 vUv;
+
   // The scene fills the corner \`drawn\` of the buffer (resolution.ts): read only from there.
-  vec3 tap(vec2 uv) { return texture2D(tDiffuse, clamp(uv, texel, drawn - texel)).rgb; }
+  vec2 at(vec2 uv) { return clamp(uv, texel, drawn - texel); }
+  vec3 tap(vec2 uv) { return texture2D(tDiffuse, at(uv)).rgb; }
+  // Depth as metres in front of the camera.
+  float depthAt(vec2 uv) {
+    float z = texture2D(tDepth, at(uv)).x * 2.0 - 1.0;
+    return 2.0 * cameraNear * cameraFar / (cameraFar + cameraNear - z * (cameraFar - cameraNear));
+  }
+  // The point seen at \`uv\`, in camera space (x right, y up, z towards the viewer).
+  vec3 posAt(vec2 uv, float d) {
+    vec2 ndc = (uv / drawn) * 2.0 - 1.0;
+    return vec3(ndc * tanHalf * d, -d);
+  }
+  float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+  // ACES filmic, as three.js has it (a 1/0.6 scale for a bright room).
+  vec3 aces(vec3 color) {
+    const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+    const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+    color *= exposure / 0.6;
+    color = inM * color;
+    vec3 a = color * (color + 0.0245786) - 0.000090537;
+    vec3 b = color * (0.983729 * color + 0.4329510) + 0.238081;
+    color = outM * (a / b);
+    return clamp(color, 0.0, 1.0);
+  }
+
+  // Antialiasing without multisampling (FXAA, the short form): the neighbours' brightness picks an
+  // edge direction and the colour is blended along it. On the linear buffer, judged by a compressed
+  // brightness that stands in for the mapped one.
+  float lumaC(vec3 c) { float l = luma(c); return l / (1.0 + l); }
+  vec3 fxaa(vec2 uv, vec3 rgbM) {
+    vec2 px = texel * drawn;
+    vec3 rgbNW = tap(uv + vec2(-1.0, -1.0) * px), rgbNE = tap(uv + vec2(1.0, -1.0) * px);
+    vec3 rgbSW = tap(uv + vec2(-1.0, 1.0) * px), rgbSE = tap(uv + vec2(1.0, 1.0) * px);
+    float lNW = lumaC(rgbNW), lNE = lumaC(rgbNE), lSW = lumaC(rgbSW), lSE = lumaC(rgbSE), lM = lumaC(rgbM);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    if (lMax - lMin < max(0.03, lMax * 0.125)) return rgbM;
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * (0.25 * 0.125), 1.0 / 128.0);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = min(vec2(8.0), max(vec2(-8.0), dir * rcpDirMin)) * px;
+    vec3 rgbA = 0.5 * (tap(uv + dir * (1.0 / 3.0 - 0.5)) + tap(uv + dir * (2.0 / 3.0 - 0.5)));
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (tap(uv + dir * -0.5) + tap(uv + dir * 0.5));
+    float lB = lumaC(rgbB);
+    return (lB < lMin || lB > lMax) ? rgbA : rgbB;
+  }
+
   void main() {
-    vec2 at = vUv * drawn;
-    vec3 c = tap(at);
-    vec3 glow = vec3(0.0);
-    for (int i = 0; i < 8; i++) {
-      float a = float(i) * 0.7853982;
-      // Seven screen pixels whatever share of the buffer the scene was drawn at.
-      vec2 o = vec2(cos(a), sin(a)) * texel * 7.0 * drawn;
-      glow += max(tap(at + o) - 0.62, 0.0) + max(tap(at + o * 2.2) - 0.62, 0.0);
+    vec2 uv = vUv * drawn;
+    vec3 c = tap(uv);
+    #ifdef FXAA
+      c = fxaa(uv, c);
+    #endif
+
+    // Ambient occlusion: eight points on a spiral round the pixel, as far out on screen as \`aoRadius\`
+    // metres are at that depth; each that stands in front of the surface, towards its normal, shades it.
+    float d = depthAt(uv);
+    float occlusion = 1.0;
+    if (ao > 0.0 && d < 600.0) {
+      vec3 P = posAt(uv, d);
+      vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+      // The spiral turned by a noise that changes pixel to pixel (interleaved gradient noise), so the
+      // taps read as grain, not as rings.
+      vec2 px = gl_FragCoord.xy;
+      float noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+      vec2 reach = aoRadius / (d * tanHalf) * 0.5 * drawn;
+      float sum = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float t = (float(i) + 0.5) / 8.0;
+        float a = float(i) * 2.39996 + noise * 6.2831853;
+        vec2 o = vec2(cos(a), sin(a)) * sqrt(t) * reach;
+        float ds = depthAt(uv + o);
+        vec3 v = posAt(uv + o, ds) - P;
+        float len = max(length(v), 1e-4);
+        float toward = max(0.0, dot(N, v) / len - 0.12);
+        float near = 1.0 - smoothstep(0.0, aoRadius * aoRadius * 2.5, dot(v, v));
+        sum += toward * near;
+      }
+      occlusion = clamp(1.0 - ao * sum * 1.6 / 8.0, 0.0, 1.0);
+      // Fades out towards the horizon, where the taps all land on one patch of ground.
+      occlusion = mix(occlusion, 1.0, smoothstep(300.0, 600.0, d));
     }
-    glow /= 16.0;
-    vec3 g = c + glow * 0.55;
-    float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-    g = mix(vec3(l), g, 0.88);
-    g *= vec3(1.05, 1.0, 0.9);
-    g = g * 0.95 + vec3(0.006, 0.0055, 0.0065);
-    gl_FragColor = vec4(mix(c, g, amount), 1.0);
+    c *= occlusion;
+
+    // Bloom: what is brighter than white spills a little round itself.
+    vec3 glow = vec3(0.0);
+    if (bloom > 0.0) {
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7853982;
+        vec2 o = vec2(cos(a), sin(a)) * texel * 7.0 * drawn;
+        glow += max(tap(uv + o) - 0.85, 0.0) + max(tap(uv + o * 2.2) - 0.85, 0.0);
+      }
+      glow /= 16.0;
+    }
+    vec3 hdr = c + glow * bloom;
+
+    vec3 mapped = aces(hdr);
+    // The grade: a little warmer, a little less saturated.
+    float l = luma(mapped);
+    vec3 g = mix(vec3(l), mapped, 0.9);
+    g *= vec3(1.04, 1.0, 0.94);
+    g = mix(mapped, g, amount);
+    // The vignette.
+    vec2 q = vUv - 0.5;
+    g *= 1.0 - vignette * smoothstep(0.25, 0.8, dot(q, q) * 2.0);
+    gl_FragColor = vec4(g, 1.0);
     #include <colorspace_fragment>
   }`;
 
+/** What the pass does beyond the tone mapping, by picture tier (quality.ts). */
+export interface PostSettings {
+  /** Ambient occlusion strength (0 = off) and reach (m). */
+  ao: number;
+  aoRadius: number;
+  /** How much the brightest things glow (0 = off). */
+  bloom: number;
+  vignette: number;
+}
+
 export class ColourGrade {
-  /** The scene is drawn here (with a stencil buffer: the canals cut the ground with it). */
+  /** The scene is drawn here (with a stencil buffer: the canals cut the ground with it), its depth kept. */
   readonly target: THREE.WebGLRenderTarget;
   private readonly material: THREE.ShaderMaterial;
   private readonly quad: THREE.Mesh;
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  constructor(amount: number, samples = 4) {
-    this.target = new THREE.WebGLRenderTarget(1, 1, { samples, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true });
+  constructor(amount: number, samples = 4, post: PostSettings = { ao: 0.7, aoRadius: 0.8, bloom: 0.6, vignette: 0.18 }) {
+    this.target = this.makeTarget(samples);
     this.material = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: this.target.texture }, texel: { value: new THREE.Vector2(1, 1) }, amount: { value: amount }, drawn: { value: new THREE.Vector2(1, 1) } },
+      uniforms: {
+        tDiffuse: { value: this.target.texture }, tDepth: { value: this.target.depthTexture },
+        texel: { value: new THREE.Vector2(1, 1) }, drawn: { value: new THREE.Vector2(1, 1) }, size: { value: new THREE.Vector2(1, 1) },
+        amount: { value: amount }, exposure: { value: 1 },
+        ao: { value: post.ao }, aoRadius: { value: post.aoRadius }, bloom: { value: post.bloom }, vignette: { value: post.vignette },
+        cameraNear: { value: 0.3 }, cameraFar: { value: 16000 }, tanHalf: { value: new THREE.Vector2(1, 1) },
+      },
+      defines: samples === 0 ? { FXAA: '' } : {},
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader,
       depthTest: false,
@@ -50,20 +168,45 @@ export class ColourGrade {
     this.quad.frustumCulled = false;
   }
 
+  private makeTarget(samples: number): THREE.WebGLRenderTarget {
+    const depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedInt248Type);
+    depthTexture.format = THREE.DepthStencilFormat;
+    return new THREE.WebGLRenderTarget(1, 1, { samples, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true, depthTexture });
+  }
+
   get amount(): number { return this.material.uniforms.amount.value as number; }
   set amount(v: number) { this.material.uniforms.amount.value = THREE.MathUtils.clamp(v, 0, 1); }
 
-  /** Multisampling (0 = none; the picture tier, quality.ts): the buffer made again. */
+  /** The light's scale into the screen's (1 = as lit). */
+  get exposure(): number { return this.material.uniforms.exposure.value as number; }
+  set exposure(v: number) { this.material.uniforms.exposure.value = v; }
+
+  /** The extra effects, by picture tier. */
+  setPost(post: PostSettings): void {
+    const u = this.material.uniforms;
+    u.ao.value = post.ao; u.aoRadius.value = post.aoRadius; u.bloom.value = post.bloom; u.vignette.value = post.vignette;
+  }
+
+  /** Multisampling (0 = none; the picture tier, quality.ts): the buffer made again, the edges then smoothed in the pass. */
   setSamples(samples: number): void {
     if (this.target.samples === samples) return;
-    this.target.samples = samples;
+    const { width, height } = this.target;
+    this.target.depthTexture?.dispose();
     this.target.dispose();
+    const fresh = this.makeTarget(samples);
+    (this as { target: THREE.WebGLRenderTarget }).target = fresh;
+    fresh.setSize(width, height);
+    this.material.uniforms.tDiffuse.value = fresh.texture;
+    this.material.uniforms.tDepth.value = fresh.depthTexture;
+    this.material.defines = samples === 0 ? { FXAA: '' } : {};
+    this.material.needsUpdate = true;
   }
 
   /** In drawing-buffer pixels. */
   setSize(width: number, height: number): void {
     this.target.setSize(width, height);
     (this.material.uniforms.texel.value as THREE.Vector2).set(1 / width, 1 / height);
+    (this.material.uniforms.size.value as THREE.Vector2).set(width, height);
   }
 
   /**
@@ -77,12 +220,17 @@ export class ColourGrade {
 
   private scale = 1;
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     const w = Math.max(1, Math.round(this.target.width * this.scale)), h = Math.max(1, Math.round(this.target.height * this.scale));
     this.target.viewport.set(0, 0, w, h);
     this.target.scissor.set(0, 0, w, h);
     this.target.scissorTest = this.scale < 1;
-    (this.material.uniforms.drawn.value as THREE.Vector2).set(w / this.target.width, h / this.target.height);
+    const u = this.material.uniforms;
+    (u.drawn.value as THREE.Vector2).set(w / this.target.width, h / this.target.height);
+    u.cameraNear.value = camera.near;
+    u.cameraFar.value = camera.far;
+    const p = camera.projectionMatrix.elements;
+    (u.tanHalf.value as THREE.Vector2).set(1 / p[0], 1 / p[5]);
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);

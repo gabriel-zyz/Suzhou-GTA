@@ -8,8 +8,11 @@
 //     e.g. QUERY=quality=low for a picture tier (quality.ts, ISSUES F15);
 //     PROFILE (env): a file to save the CPU profile of the walk to (.cpuprofile, opens in Chrome's
 //     DevTools), and the functions taking the most time printed (ISSUES F16);
+//     URL (env): measure this address of the game instead of a local dev server, e.g. the deployed
+//     https://suzhou-gta.vercel.app/ (the production build players get, ISSUES X4);
 //     HOOK, REPORT (env): JS run in the game before the walk (to count or trace something) and after
-//     it (its value printed as JSON).
+//     it (its value printed as JSON);
+//     THROTTLE (env): slow the page's CPU this many times once loaded (an ordinary computer, ISSUES F21).
 //
 // Prints for each: frames a second, the 50th / 95th / 99th percentile and the longest frame (ms), and
 // how many frames took over 33 ms (a visible hitch); the JS heap before and after, and the resident
@@ -92,7 +95,10 @@ async function measure(browser, name, url, start) {
   // keys go in (as soak.mjs, ISSUES F14, F15).
   await send('Page.bringToFront');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  // THROTTLE (env): the page's CPU slowed this many times (Chrome's own throttling), standing in for an
+  // ordinary computer (ISSUES F21); the loading isn't slowed.
   await start(evaluate);
+  if (process.env.THROTTLE) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE) });
   // Settle: shaders compiled, what streams in near the start loaded, the resolution found.
   await sleep(6000);
   const canvas = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0]; return c ? [c.width, c.height] : null; })()`);
@@ -187,7 +193,7 @@ function processMemory() {
   return { gpu: Math.round(out.gpu / 1024), pages: Math.round(out.pages / 1024) };
 }
 
-const server = which === 'taipei' ? null : await createServer({ root: ROOT, server: { port: 5194, strictPort: false }, logLevel: 'error', clearScreen: false });
+const server = which === 'taipei' || process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5194, strictPort: false }, logLevel: 'error', clearScreen: false });
 await server?.listen();
 const profile = mkdtempSync(join(tmpdir(), 'suzhou-fps-'));
 const chrome = spawn(CHROME, [
@@ -219,7 +225,7 @@ try {
     await sleep(12000);
   };
   for (let r = 0; r < runs; r++) {
-    if (which !== 'taipei') console.log(JSON.stringify(await measure(browser, '地上苏E', `${server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}`, ours)));
+    if (which !== 'taipei') console.log(JSON.stringify(await measure(browser, '地上苏E', `${process.env.URL ?? server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}`, ours)));
     if (which !== 'ours') console.log(JSON.stringify(await measure(browser, '臺北狂飆', 'https://www.taipei-rush.app/', taipei)));
   }
   browser.close();

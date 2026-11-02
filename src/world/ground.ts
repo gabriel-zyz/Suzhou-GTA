@@ -4,6 +4,7 @@ import { MeshBuilder, addFlatPolygon, addRibbon, v3 } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
+import { surface as shaded } from './shading';
 import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
 
@@ -55,7 +56,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // under the road surface (13 cm up) when seen from a distance.
   const plane = new THREE.Mesh(
     new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin, 128, 128),
-    cutByWater(new THREE.MeshLambertMaterial({ color: COLORS.ground })),
+    cutByWater(shaded({ color: COLORS.ground }, { roughness: 0.95 })),
   );
   plane.rotation.x = -Math.PI / 2;
   plane.position.set((minX + maxX) / 2, 0, -(minY + maxY) / 2);
@@ -112,7 +113,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete') => {
     if (!b.triangleCount) return;
-    const material = cutByWater(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const material = cutByWater(shaded({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { roughness: 0.88 }));
     const mesh = new THREE.Mesh(b.build(), detail ? groundDetail(material, detail, anisotropy) : material);
     mesh.name = name;
     mesh.receiveShadow = true;

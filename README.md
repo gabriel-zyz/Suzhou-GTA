@@ -318,4 +318,4 @@ src/hud.ts          界面
 
 地图数据 © OpenStreetMap contributors，ODbL 授权；建筑轮廓来自 CMAB（Zhang et al. 2025），CC BY 4.0。游戏内右下角有署名。
 
-人物模型来自 Microsoft Rocketbox Avatar Library（MIT）；动作捕捉数据来自 mocap.cs.cmu.edu（The database was created with funding from NSF EIA-0196217.）和 Quaternius Universal Animation Library（CC0）。
+人物模型来自 Microsoft Rocketbox Avatar Library（MIT），贴图用 Basis Universal 压成 KTX2（编码器和 `public/basis/` 的转码器 Apache-2.0，Binomial LLC）；动作捕捉数据来自 mocap.cs.cmu.edu（The database was created with funding from NSF EIA-0196217.）和 Quaternius Universal Animation Library（CC0）。

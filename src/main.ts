@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import './style.css';
 import { ColourGrade } from './grade';
+import { Environment, PBR } from './world/shading';
+import { batchStatic } from './world/meshBuilder';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankLadders, addCanalStone, addRiverSteps, buildCanals, type BankLadder, type RiverStep } from './world/canals';
@@ -158,7 +161,7 @@ function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number
 // Blue overhead, a blue-grey haze at the horizon (docs/art-style.html; world/clock.ts's day look).
 const SKY = { top: '#6f9bc9', horizon: '#b3c2ce', fog: '#a7b8c8' };
 /** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
-const GRADE = 0.75;
+const GRADE = 0.6;
 /** How far the city is drawn (the buildings' cull distance). */
 const FOG_FAR = 2200;
 /**
@@ -231,13 +234,28 @@ async function main(): Promise<void> {
     await hud.ask(L('暂不支持手机和平板：游戏要用键盘和鼠标操作，整座古城载入后也超出了手机浏览器的内存，页面会被关掉。请用电脑上的浏览器打开。', 'Phones and tablets aren’t supported: the game needs a keyboard and mouse, and the whole old town is more than a phone browser’s memory can hold, so the page would be closed. Please open it in a desktop browser.'), L('仍然尝试载入', 'Try loading anyway'));
   }
 
+  // The stencil buffer cuts the canals out of the ground (see world/canals.ts).
+  // With the colour grade on, the scene is antialiased in its off-screen buffer (grade.ts), not on screen.
+  // (Made before the loading starts: the compressed textures are transcoded for this card, ISSUES F20.)
+  const gradeParam = params.get('grade');
+  const renderer = new THREE.WebGLRenderer({ antialias: gradeParam === '0', powerPreference: 'high-performance', stencil: true });
+  // Drawing pixels per CSS pixel: as Resolution (resolution.ts) sets it, from 1 to start with.
+  const resParam = params.has('res') ? Number(params.get('res')) : params.has('check') ? 1 : undefined;
+  renderer.setPixelRatio(resParam ?? Math.min(window.devicePixelRatio, 1));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // No tone mapping here: the scene is drawn in linear light into the pass's buffer, which maps it (ACES, grade.ts).
+  renderer.toneMapping = THREE.NoToneMapping;
+  // The KTX2 textures' loader (three's Basis transcoder, in public/basis); ?ktx2=0 for the WebP files.
+  const ktx2 = params.get('ktx2') === '0' ? Promise.resolve(null) : Promise.resolve(new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer));
   // The motion-captured clips (people/mocap.ts) load alongside the town and are in before anyone
   // moves, so every run starts the same; without them people move by the made-up swing.
   const clips = loadMocap().catch((e) => console.warn('mocap: clips not loaded, moving by the swing', e));
   // The people's bodies (people/bodyMesh.ts); without them they're drawn from the old parts.
   const shapes = loadBodies().catch((e) => console.warn('body: bodies not loaded, drawing the parts', e));
   // The Rocketbox avatars people are drawn as (people/avatars.ts); without them, the painted bodies.
-  const dressed = loadAvatars().catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
+  const dressed = loadAvatars(undefined, ktx2).catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
   // The Industrial Park's real towers for the skyline (world/skyline.ts); without them, generated ones.
   const park = loadSkylineData();
   const world = await loadWorld(REGION, (t, f) => {
@@ -251,23 +269,13 @@ async function main(): Promise<void> {
   title.progress(null);
   await nextFrame();
 
-  // The stencil buffer cuts the canals out of the ground (see world/canals.ts).
-  // With the colour grade on, the scene is antialiased in its off-screen buffer (grade.ts), not on screen.
-  const gradeParam = params.get('grade');
-  const renderer = new THREE.WebGLRenderer({ antialias: gradeParam === '0', powerPreference: 'high-performance', stencil: true });
-  // Drawing pixels per CSS pixel: as Resolution (resolution.ts) sets it, from 1 to start with.
-  const resParam = params.has('res') ? Number(params.get('res')) : params.has('check') ? 1 : undefined;
-  renderer.setPixelRatio(resParam ?? Math.min(window.devicePixelRatio, 1));
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  // No tone mapping: the lights are set for the plain colours, and the grade does the rest (grade.ts).
-  renderer.toneMapping = THREE.NoToneMapping;
   document.getElementById('app')!.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(SKY.fog, AIR.near, AIR.far);
   const sky = createSky();
+  // What the PBR surfaces mirror (world/shading.ts, ISSUES B94): the sky over a plain ground, re-baked as the sky changes.
+  const environment = PBR ? new Environment(renderer, sky) : null;
   scene.add(sky);
 
   const t0 = performance.now();
@@ -575,6 +583,8 @@ async function main(): Promise<void> {
   if (square) scene.add(square.group);
   // Past the city fog, chunks would only be drawn in the horizon colour.
   const cull = new DistanceCull();
+  // The static groups nothing reaches into, folded into one draw a material (meshBuilder.ts batchStatic, ISSUES F21).
+  for (const g of [poles.poles, poles.cables, interiors.far, ...(wires ? [wires] : [])]) batchStatic(g);
   cull.add(buildings, FOG_FAR + 200);
   cull.add(interiors.far, FOG_FAR + 200);
   cull.add(buildingDetails, 220);
@@ -614,20 +624,20 @@ async function main(): Promise<void> {
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
-  const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 2.2);
+  const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 1.5);
   scene.add(skyLight);
   // Late-afternoon sun from the south-west.
   const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
-  const sun = new THREE.DirectionalLight('#fff0d6', 2.7);
+  const sun = new THREE.DirectionalLight('#fff0d6', 4.2);
   sun.castShadow = true;
   // The map's size and reach go with the picture tier (applyQuality).
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.08;
-  // Soft, light shadows.
-  sun.shadow.intensity = 0.6;
-  sun.shadow.radius = 3;
+  // Dark shadows with a soft edge (the sun is most of the light now; the pass's tone mapping keeps the lit side).
+  sun.shadow.intensity = 0.9;
+  sun.shadow.radius = 2;
   scene.add(sun, sun.target);
   // The game's clock (ROADMAP phase 8, art-style「昼夜」): a game minute a second, from ten in the morning of
   // today's date, or ?time=HH:MM (?night=1 is ten at night; ?timestop holds it there). The checks keep the
@@ -668,7 +678,8 @@ async function main(): Promise<void> {
     overcast.copy(GREY).lerp(L.fog, 0.15 + 0.7 * L.night);
     sun.intensity = L.sunI * (1 - 0.62 * c - 0.1 * r);
     sun.shadow.intensity = L.shadow * (1 - 0.92 * c);
-    skyLight.intensity = L.skyI * (1 + 0.1 * c);
+    // (On the PBR tiers the environment map lights the surfaces too, so the sky light does less of it, ISSUES B94.)
+    skyLight.intensity = L.skyI * (1 + 0.1 * c) * (environment ? 0.55 : 1);
     skyLight.color.lerp(overcast, 0.35 * c);
     const fog = scene.fog as THREE.Fog;
     fog.color.lerp(overcast, 0.6 * c * (1 - 0.6 * L.night));
@@ -697,6 +708,11 @@ async function main(): Promise<void> {
     L.lamps = Math.max(L.lamps, murk * THREE.MathUtils.smoothstep(L.night, 0.02, 0.2));
     HEADLAMPS.value = Math.max(L.night, 0.6 * r, 0.8 * f);
     if (Math.abs(L.night - NIGHT.value) > 0.002 || (L.night === 0) !== (NIGHT.value === 0) || (L.night === 1) !== (NIGHT.value === 1)) setNight(L.night);
+    // The reflections' sky, to a shade (16 steps a channel), so a dusk re-bakes every so often, not every frame.
+    if (environment) {
+      const q = (c: THREE.Color) => (c.getHex() >> 4) & 0x0f0f0f;
+      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.5 * L.night));
+    }
     WINDOWS.value = L.windows;
     SHOPS_OPEN.value = L.shops;
     LAMPS.value = L.lamps;
@@ -740,7 +756,10 @@ async function main(): Promise<void> {
   ]);
   const drawSize = new THREE.Vector2();
   reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
-  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE, quality.settings.samples);
+  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE, quality.settings.samples, quality.settings.post);
+  // ?ao=0..1, ?exposure= for trying the pass's settings (ISSUES B93).
+  if (grade && params.has('ao')) grade.setPost({ ...quality.settings.post, ao: Number(params.get('ao')) });
+  if (grade && params.has('exposure')) grade.exposure = Number(params.get('exposure'));
   grade?.setSize(drawSize.x, drawSize.y);
   const gradeAmount = grade?.amount ?? 0;
   const input = new Input();
@@ -1745,6 +1764,10 @@ async function main(): Promise<void> {
     const q = quality.settings;
     resolution.configure(q.res, quality.fps);
     grade?.setSamples(q.samples);
+    grade?.setPost(q.post);
+    // No shadow pass on the low tier (F21): the soft spots under people and vehicles stand in.
+    renderer.shadowMap.enabled = q.shadows;
+    sun.castShadow = q.shadows;
     if (reflection) reflection.enabled = q.reflection;
     if (sun.shadow.mapSize.x !== q.shadowMap) {
       sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
@@ -1962,6 +1985,7 @@ async function main(): Promise<void> {
   // Not connected to Page Visibility: dt is clamped below, which already
   // absorbs the jump after a tab switch.
   const timer = new THREE.Timer();
+  let frameNo = 0;
   let locationTimer = 0;
   let waterTimer = 0, waterInView = true;
   const viewDir = new THREE.Vector3();
@@ -2510,7 +2534,10 @@ async function main(): Promise<void> {
     scene.updateMatrixWorld();
     uploadSkinRows(renderer);
     prof?.gpuBegin();
-    if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
+    // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
+    // a frame's lag): a whole second pass of the town, ISSUES F19.
+    if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView && (quality.settings.reflectEvery === 1 || (frameNo & 1) === 0));
+    frameNo++;
     prof?.lap('reflection');
     if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);

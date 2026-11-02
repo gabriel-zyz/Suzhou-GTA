@@ -71,11 +71,11 @@ interface Look {
   top: string; horizon: string; cloud: string; fog: string;
 }
 const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
-  day: { sun: '#fff0d6', sunI: 2.7, sky: '#c9d6e2', ground: '#8a826f', skyI: 2.2, top: '#6f9bc9', horizon: '#b3c2ce', cloud: '#ffffff', fog: '#a7b8c8' },
+  day: { sun: '#fff0d6', sunI: 4.2, sky: '#c9d6e2', ground: '#8a826f', skyI: 1.5, top: '#6f9bc9', horizon: '#b3c2ce', cloud: '#ffffff', fog: '#a7b8c8' },
   // Low orange sun, long shadows; a pale pink-grey sky, the haze a little warm.
-  dawn: { sun: '#ffcf9e', sunI: 1.5, sky: '#c9d0dc', ground: '#7a7060', skyI: 1.4, top: '#9eabc4', horizon: '#e4cdbc', cloud: '#f6dccb', fog: '#d9cfc6' },
+  dawn: { sun: '#ffcf9e', sunI: 2.4, sky: '#c9d0dc', ground: '#7a7060', skyI: 1.1, top: '#9eabc4', horizon: '#e4cdbc', cloud: '#f6dccb', fog: '#d9cfc6' },
   // The sun on the horizon, orange-red; an orange-pink sky, the haze warm.
-  dusk: { sun: '#ff9a5a', sunI: 1.7, sky: '#d8b49a', ground: '#6a5a50', skyI: 1.2, top: '#7a84a6', horizon: '#e7a47e', cloud: '#f2b089', fog: '#c99a86' },
+  dusk: { sun: '#ff9a5a', sunI: 2.6, sky: '#d8b49a', ground: '#6a5a50', skyI: 1.0, top: '#7a84a6', horizon: '#e7a47e', cloud: '#f2b089', fog: '#c99a86' },
   // A little cold moonlight and a dark sky light; the haze deep blue (the old ?night=1, ISSUES B55). Raised
   // in B90 (the town's own glow off the clouds): walls and roads read as dark grey-blue, not black.
   night: { sun: '#9ab0d8', sunI: 0.5, sky: '#4c5c80', ground: '#3e3628', skyI: 1.4, top: '#05080f', horizon: '#1a2236', cloud: '#2e3850', fog: '#141c2c' },
@@ -156,13 +156,13 @@ export class Daylight {
       L.direction.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
       const w = smooth(e, -2.5, 6);
       L.sunI = (e >= 0 ? from.sunI + (to.sunI - from.sunI) * k : golden.sunI) * w;
-      L.shadow = 0.6 * w;
+      L.shadow = 0.9 * w;
     } else {
       L.direction.copy(MOON);
       const w = smooth(-e, 3, 9);
       L.sun.set(LOOKS.night.sun);
       L.sunI = LOOKS.night.sunI * w;
-      L.shadow = 0.35 * w;
+      L.shadow = 0.5 * w;
     }
     L.night = 1 - smooth(e, -8, 6);
     L.lamps = 1 - smooth(e, -1.5, 3);

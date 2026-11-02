@@ -772,8 +772,8 @@ class AvatarBatch {
     this.mesh.perObjectFrustumCulled = false;
     this.mesh.sortObjects = false;
     this.mesh.frustumCulled = false;
-    // Beyond the near figures their sun shadow is a few pixels: the soft spot under their feet does.
-    this.mesh.castShadow = fine;
+    // The far figures cast too (one more draw in the shadow pass; ISSUES B93): a crowd down the street reads as standing on it.
+    this.mesh.castShadow = true;
     this.mesh.visible = false;
   }
 
@@ -1340,8 +1340,8 @@ class PartSet {
         mesh.name = `figure-avatar-${id}`;
         mesh.count = 0;
         mesh.visible = false;
-        // Beyond the near figures their sun shadow is a few pixels: the soft spot under their feet does.
-        mesh.castShadow = detail.fine;
+        // The far figures cast too (ISSUES B93).
+        mesh.castShadow = true;
         mesh.frustumCulled = false;
         group.add(mesh);
         this.bodies.set(`avatar:${id}`, { mesh, fig, count: 0 });

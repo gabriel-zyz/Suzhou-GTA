@@ -63,6 +63,47 @@ export function releaseAfterUpload(g: THREE.BufferGeometry): THREE.BufferGeometr
 }
 
 /**
+ * Folds a group's plain meshes into one BatchedMesh a material (ISSUES F21): one multi-draw call for the
+ * lot instead of one a tile, each still frustum-culled (and distance-culled, distanceCull.ts) on its own.
+ * For static groups built once whose meshes nothing else reaches into (the poles, the wires, the shop
+ * plugs; the buildings do it themselves). Instanced meshes and groups inside are left as they are.
+ */
+export function batchStatic(group: THREE.Object3D): void {
+  const meshes = group.children.filter((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && !(o as unknown as THREE.BatchedMesh).isBatchedMesh);
+  const byLook = new Map<string, THREE.Mesh[]>();
+  const materials = new Map<string, THREE.Material>();
+  for (const m of meshes) {
+    const mat = m.material as THREE.Material;
+    const key = `${mat.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${m.renderOrder}`;
+    if (!byLook.has(key)) { byLook.set(key, []); materials.set(key, mat); }
+    byLook.get(key)!.push(m);
+  }
+  for (const [key, list] of byLook) {
+    if (list.length < 2) continue;
+    // All unindexed: an indexed BatchedMesh reads its index array every frame (the multi-draw offsets),
+    // which releaseAfterUpload lets go of; these groups are small enough not to mind the extra vertices.
+    const geometries = list.map((m) => (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry));
+    const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
+    const mesh = new THREE.BatchedMesh(list.length, verts, 0, materials.get(key)!);
+    list.forEach((m, i) => {
+      m.updateMatrix();
+      mesh.setMatrixAt(mesh.addInstance(mesh.addGeometry(geometries[i])), m.matrix);
+      group.remove(m);
+      m.geometry.dispose();
+    });
+    mesh.castShadow = list[0].castShadow;
+    mesh.receiveShadow = list[0].receiveShadow;
+    mesh.renderOrder = list[0].renderOrder;
+    mesh.sortObjects = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.computeBoundingSphere();
+    mesh.name = `${group.name}-batch`;
+    releaseAfterUpload(mesh.geometry);
+    group.add(mesh);
+  }
+}
+
+/**
  * Lets a canvas texture's canvas shrink to nothing once it is on the GPU, for
  * atlases painted once that no other texture uses: browsers count canvas
  * memory against the page (Safari on phones especially).

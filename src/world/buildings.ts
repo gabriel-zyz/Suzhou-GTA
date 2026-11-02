@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
-import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
+import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
+import { surface } from './shading';
 import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
@@ -1561,6 +1562,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     // The night glow painted with each page (ISSUES B55).
     uGlowMap: { value: facadeGlow(0) },
     uGlowMap2: { value: facadeGlow(1) },
+    uGlossMap: { value: facadeGloss(0) },
+    uGlossMap2: { value: facadeGloss(1) },
     uNight: NIGHT,
     uWindows: WINDOWS,
     uShops: SHOPS_OPEN,
@@ -1581,6 +1584,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform sampler2D uFacadeMap2;
         uniform sampler2D uGlowMap;
         uniform sampler2D uGlowMap2;
+        uniform sampler2D uGlossMap;
+        uniform sampler2D uGlossMap2;
         uniform float uNight;
         uniform float uWindows;
         uniform float uShops;
@@ -1600,6 +1605,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 facadeGlow = vec3(0.0);
+        float facadeGloss = 0.0;
         int facadeKind = int(vFacade.x + 0.5);
         if (facadeKind > 0) {
           vec4 L = uFacadeLayout[facadeKind];
@@ -1624,6 +1630,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid)
             : textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
           diffuseColor.rgb *= facadeTex.rgb;
+          // Glass (the gloss painted with the atlas, ISSUES B94): the PBR facade mirrors the sky there.
+          facadeGloss = page2 ? texture2D(uGlossMap2, auv).r : texture2D(uGlossMap, auv).r;
           // Weathering over the whole wall, so the repeated bays and storeys don't all look alike
           // (docs/art-style.html, step 3): rain streaks running down from the top, broad dirty
           // patches, and the foot of the wall darkened by damp and splashes. Walls only, not the
@@ -1705,7 +1713,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           }
         }`,
       )
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += facadeGlow * uNight;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += facadeGlow * uNight;')
+      // (PBR tiers only: the Lambert shader has no roughness.) Walls matte, glass near a mirror, everything glossier wet.
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.92, 0.16, facadeGloss), 0.3, uWet * 0.8);');
   };
 }
 
@@ -1720,10 +1730,7 @@ let facadeMaterial: THREE.MeshLambertMaterial | null = null;
 /** The one material for every facade-atlas surface: buildings, canal embankments, bridges. */
 export function getFacadeMaterial(anisotropy: number): THREE.MeshLambertMaterial {
   if (facadeMaterial) return facadeMaterial;
-  facadeMaterial = new THREE.MeshLambertMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-  });
+  facadeMaterial = surface({ vertexColors: true, side: THREE.DoubleSide }, { roughness: 0.92 });
   applyFacadeShader(facadeMaterial, createFacadeAtlas(anisotropy), createFacadeAtlas(anisotropy, 1));
   return facadeMaterial;
 }
@@ -1946,8 +1953,38 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     }
     return { group, triangles };
   };
+  /**
+   * The chunks as one BatchedMesh (ISSUES F21): one draw call for the whole town's walls (multi-draw, each chunk
+   * still frustum-culled on its own) instead of one a chunk, some eighty a frame; the same material and attributes.
+   */
+  const batch = (map: Map<string, MeshBuilder>, name: string, shadow: boolean) => {
+    const group = new THREE.Group();
+    group.name = name;
+    const geometries = [...map.values()].filter((b) => b.triangleCount > 0).map((b) => b.build());
+    let triangles = 0;
+    if (geometries.length) {
+      const verts = geometries.reduce((n, g) => n + g.getAttribute('position').count, 0);
+      const mesh = new THREE.BatchedMesh(geometries.length, verts, 0, material);
+      const m = new THREE.Matrix4();
+      for (const g of geometries) {
+        mesh.setMatrixAt(mesh.addInstance(mesh.addGeometry(g)), m);
+        triangles += g.getAttribute('position').count / 3;
+        g.dispose();
+      }
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      mesh.sortObjects = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.computeBoundingSphere();
+      mesh.name = name;
+      // (The arrays let go once on the card, as the chunks' were: nothing is added later.)
+      releaseAfterUpload(mesh.geometry);
+      group.add(mesh);
+    }
+    return { group, triangles };
+  };
   // (The detail chunks built now hold the canals' railings and the like from `extra`, not the houses'.)
-  const walls = build(main.map, 'buildings', true), details = build(fine.map, 'building-details', false);
+  const walls = batch(main.map, 'buildings', true), details = build(fine.map, 'building-details', false);
   console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; railings and the like ${details.triangles} triangles, house details built near the camera`);
   const streamer = new BuildingDetails(world, places, material, details.group, shops);
   return { group: walls.group, details: details.group, streamer };

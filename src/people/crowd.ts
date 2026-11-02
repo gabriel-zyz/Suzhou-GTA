@@ -38,8 +38,9 @@ import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from 
 const TARGET = 90;
 /** Fewer people out in the rain (ISSUES B82): at full rain, this share of them stays in. */
 const RAIN_AWAY = 0.55;
-const SPAWN_RADIUS = 100;
-const DESPAWN_RADIUS = 130;
+// (100 / 130 till 11-02, B93: the same ninety people over a smaller round make the street in view as full as 台北狂飆's.)
+const SPAWN_RADIUS = 80;
+const DESPAWN_RADIUS = 110;
 /** People may appear in view only beyond this distance. */
 const VISIBLE_SPAWN = 55;
 const RADIUS = 0.3;
@@ -66,6 +67,11 @@ const WALK_TURN = 8;
 const RUN_TURN = 12;
 /** Posed and drawn within this of the camera whatever the view (m), and out to this beyond its edges (m, for their shadows). */
 const SEEN_NEAR = 12;
+/** Beyond this (m, as |dx| + |dy|) and out of view, a walker is stepped every other frame (ISSUES F19). */
+const LAZY_FROM = 45;
+/** Within this (m) a walker glances at the player going by (ISSUES P55). */
+const GLANCE_FROM = 7;
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const SEEN_MARGIN = 3.5;
 /** Turning to face the way they go, at most (rad/s). */
 const TURN = 6;
@@ -156,6 +162,12 @@ interface Ped {
   carriage: Carriage;
   /** In view (or near the camera) this frame: only then are they posed and drawn (ISSUES F9). */
   seen: boolean;
+  /** Out of view and well off: stepped every other frame (which, by `lazyPhase`), the time owed carried over (ISSUES F19). */
+  owed: number;
+  lazyPhase: number;
+  /** A glance at the player passing (ISSUES P55): how long they have been looking (> 0), or have to look away for (< 0); how much they care to (0.4–1). */
+  glance: number;
+  curious: number;
   /** Knocked down: limp (ragdoll.ts) until back on their feet. */
   rag: Ragdoll | null;
   /** Waiting at a bus stop (ISSUES V32): where they stand and face, and the bus they're getting on (its id, 0 none). */
@@ -872,8 +884,9 @@ export class Crowd {
       // The chord of the street inside the radius, around its closest point.
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
-      // Pedestrian streets are where the crowds are, and the station's square (ISSUES B74).
-      list.push({ edge, from, to, weight: (to - from) * (edge.plaza ? 6 : [1, 1.2, 1, 7, 0.8][edge.k]) });
+      // Pedestrian streets are where the crowds are, and the station's square (ISSUES B74); a garden's narrow
+      // paths (under 2 m, among the rockery) take few, or they jam there (P55, the crowd drawn in closer).
+      list.push({ edge, from, to, weight: (to - from) * (edge.plaza ? 6 : edge.k === 4 && edge.w < 2 ? 0.25 : [1, 1.2, 1, 7, 0.8][edge.k]) });
     });
     this.candidates = list;
   }
@@ -940,7 +953,7 @@ export class Crowd {
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0,
       pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
-      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, rag: null,
+      gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, owed: 0, lazyPhase: this.peds.length & 1, glance: 0, curious: 0.4 + 0.6 * ((Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1), rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
     // From the phase already drawn at random, so the town's other random draws stay as they were.
@@ -1365,7 +1378,10 @@ export class Crowd {
     return Math.round(TARGET * quality.settings.people * (1 - RAIN_AWAY * RAIN.value));
   }
 
+  private tick = 0;
+
   update(dt: number, camera: THREE.Camera, player: PlayerState, movers: Mover[] = []): number {
+    this.tick++;
     this.lastPlayer = player;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreen);
@@ -1409,7 +1425,14 @@ export class Crowd {
         this.gather(p, isCycle(v.type) ? WATCH_FROM_CYCLE : WATCH_FROM);
       }
       if (v && p.state === State.Walk && Math.abs(v.z - p.z) < LEVEL_GAP) this.dodge(p, v, player.speed);
-      this.step(p, dt, player);
+      // Out of view and well off, stepped every other frame for twice the step (ISSUES F19); on their feet only
+      // (someone knocked down, or burning, keeps every frame).
+      const lazy = !p.seen && p.state === State.Walk && !p.rag && p.burn <= 0 && Math.abs(p.x - player.x) + Math.abs(p.y - player.y) > LAZY_FROM;
+      if (lazy && ((this.tick + p.lazyPhase) & 1)) p.owed += dt;
+      else {
+        this.step(p, dt + p.owed, player);
+        p.owed = 0;
+      }
       if (p.burn > 0) this.burning(p, dt);
       else if (p.scorch > 0) p.scorch = Math.max(0, p.scorch - dt * 0.5);
       const far = Math.hypot(p.x - player.x, p.y - player.y);
@@ -2190,6 +2213,23 @@ export class Crowd {
     // Walk cycle, or tumbling over. By the clips the steps keep pace with the ground covered.
     p.gaitSpeed += (p.speed - p.gaitSpeed) * Math.min(1, dt * 6);
     p.idle += dt;
+    // A glance at the player (or their vehicle) passing within a few metres, ahead or to the side: the head turns
+    // to them for a couple of seconds, then away for a few, not to stare (ISSUES P55).
+    let look = 0;
+    if (p.down === 0 && p.seen) {
+      const gx = player.x - p.x, gy = player.y - p.y, d2 = gx * gx + gy * gy;
+      if (d2 < GLANCE_FROM * GLANCE_FROM && Math.abs(player.z - p.z) < LEVEL_GAP) {
+        const rel = wrapAngle(Math.atan2(gx, -gy) - p.heading);
+        if (Math.abs(rel) < 1.9) {
+          if (p.glance >= 0) {
+            p.glance += dt;
+            look = THREE.MathUtils.clamp(rel, -1, 1) * p.curious;
+            if (p.glance > 1.5 + 2 * p.curious) p.glance = -(2.5 + 3 * (1 - p.curious));
+          } else p.glance = Math.min(0, p.glance + dt);
+        }
+      } else p.glance = 0;
+    }
+    p.carriage.setLook(look);
     p.carriage.update(dt, p.heading, p.gaitSpeed, p.down === 0);
     // Turning on the spot, the feet shuffle round.
     const steps = p.down === 0 ? p.carriage.shuffle(p.gaitSpeed) : p.gaitSpeed;

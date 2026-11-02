@@ -194,6 +194,20 @@ type Ctx = CanvasRenderingContext2D;
 
 /** The glow canvas being painted alongside the atlas, or null. */
 let glowCtx: Ctx | null = null;
+/** The gloss canvas painted alongside too (ISSUES B94): white where there is glass, so the PBR facade mirrors the sky there. */
+let glossCtx: Ctx | null = null;
+
+/** Marks glass on the gloss canvas (`k` 0..1: how glossy). */
+function glossy(x: number, y: number, w: number, h: number, k = 1): void {
+  const g = glossCtx;
+  if (!g) return;
+  g.save();
+  g.globalCompositeOperation = 'lighten';
+  const v = Math.round(255 * k);
+  g.fillStyle = `rgb(${v},${v},${v})`;
+  g.fillRect(x, y, w, h);
+  g.restore();
+}
 
 const MIRRORED = new Set(['beginPath', 'moveTo', 'lineTo', 'arc', 'ellipse', 'rect', 'closePath', 'quadraticCurveTo', 'bezierCurveTo', 'save', 'restore', 'clip', 'translate', 'rotate', 'scale']);
 const MIRRORED_PROPS = new Set(['globalAlpha', 'lineCap', 'lineJoin', 'font', 'textAlign', 'textBaseline']);
@@ -205,22 +219,23 @@ function blackOf(style: string | CanvasGradient | CanvasPattern): string {
   return m ? `rgba(0,0,0,${m[1]})` : '#000';
 }
 
-/** The painter's context, every shape also drawn in black on the glow canvas. */
-function mirrored(g: Ctx, glow: Ctx): Ctx {
+/** The painter's context, every shape also drawn in black on the glow (and gloss) canvases. */
+function mirrored(g: Ctx, ...others: Ctx[]): Ctx {
+  const each = (fn: (o: Ctx) => void) => { for (const o of others) fn(o); };
   return new Proxy(g, {
     get(t, p) {
       const v = (t as unknown as Record<string | symbol, unknown>)[p];
       if (typeof v !== 'function') return v;
       const fn = v as (...a: unknown[]) => unknown;
-      const gl = glow as unknown as Record<string, (...a: unknown[]) => unknown>;
-      if (p === 'fill' || p === 'fillRect' || p === 'fillText') return (...a: unknown[]) => { glow.fillStyle = blackOf(t.fillStyle); gl[p](...a); return fn.apply(t, a); };
-      if (p === 'stroke' || p === 'strokeRect') return (...a: unknown[]) => { glow.strokeStyle = blackOf(t.strokeStyle); glow.lineWidth = t.lineWidth; gl[p](...a); return fn.apply(t, a); };
-      if (typeof p === 'string' && MIRRORED.has(p)) return (...a: unknown[]) => { gl[p](...a); return fn.apply(t, a); };
+      const call = (o: Ctx, a: unknown[]) => (o as unknown as Record<string, (...a: unknown[]) => unknown>)[p as string](...a);
+      if (p === 'fill' || p === 'fillRect' || p === 'fillText') return (...a: unknown[]) => { each((o) => { o.fillStyle = blackOf(t.fillStyle); call(o, a); }); return fn.apply(t, a); };
+      if (p === 'stroke' || p === 'strokeRect') return (...a: unknown[]) => { each((o) => { o.strokeStyle = blackOf(t.strokeStyle); o.lineWidth = t.lineWidth; call(o, a); }); return fn.apply(t, a); };
+      if (typeof p === 'string' && MIRRORED.has(p)) return (...a: unknown[]) => { each((o) => call(o, a)); return fn.apply(t, a); };
       return fn.bind(t);
     },
     set(t, p, value) {
       (t as unknown as Record<string | symbol, unknown>)[p] = value;
-      if (typeof p === 'string' && MIRRORED_PROPS.has(p)) (glow as unknown as Record<string, unknown>)[p] = value;
+      if (typeof p === 'string' && MIRRORED_PROPS.has(p)) each((o) => { (o as unknown as Record<string, unknown>)[p] = value; });
       return true;
     },
   });
@@ -382,6 +397,7 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   glass.addColorStop(1, '#262c31');
   g.fillStyle = glass;
   g.fillRect(x, y, w, h);
+  glossy(x, y, w, h, 0.5);
   lightUp(x, y, w, h, 'window');
   g.strokeStyle = '#8c6445';
   g.lineWidth = 3.2;
@@ -2333,7 +2349,15 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   glow.fillStyle = '#000';
   glow.fillRect(0, 0, glowCanvas.width, glowCanvas.height);
   glow.scale(0.5, 0.5);
-  const both = mirrored(g, glow);
+  // The gloss (ISSUES B94), the same way.
+  const glossCanvas = document.createElement('canvas');
+  glossCanvas.width = glowCanvas.width;
+  glossCanvas.height = glowCanvas.height;
+  const gloss = glossCanvas.getContext('2d')!;
+  gloss.fillStyle = '#000';
+  gloss.fillRect(0, 0, glossCanvas.width, glossCanvas.height);
+  gloss.scale(0.5, 0.5);
+  const both = mirrored(g, glow, gloss);
   for (let row = first; row < first + rows; row++) {
     for (let v = 0; v < COLS; v++) {
       const x = v * TILE, y = (row - first) * TILE;
@@ -2342,9 +2366,10 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
       both.rect(x, y, TILE, TILE);
       both.clip();
       glowCtx = glow;
+      glossCtx = gloss;
       // (Paving and roofs never light up: painted without the glow.)
       PAINTERS[row](PAVING_ROWS.has(row) ? g : both, x, y, v, mulberry32(row * 131 + v * 17 + 7));
-      glowCtx = null;
+      glowCtx = glossCtx = null;
       both.restore();
       g.globalCompositeOperation = 'overlay';
       g.globalAlpha = PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
@@ -2363,10 +2388,21 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   glowTexture.generateMipmaps = true;
   glowTexture.minFilter = THREE.LinearMipmapLinearFilter;
   glowPages[page] = glowTexture;
+  const glossTexture = releaseCanvasAfterUpload(new THREE.CanvasTexture(glossCanvas));
+  glossTexture.generateMipmaps = true;
+  glossTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  glossPages[page] = glossTexture;
   return texture;
 }
 
 const glowPages: THREE.CanvasTexture[] = [];
+const glossPages: THREE.CanvasTexture[] = [];
+/** The gloss of an atlas page (painted with it): glass white on black (ISSUES B94). */
+export function facadeGloss(page = 0): THREE.CanvasTexture {
+  const t = glossPages[page];
+  if (!t) throw new Error(`facade atlas page ${page} not painted yet`);
+  return t;
+}
 /** The night glow of an atlas page (painted with it by createFacadeAtlas): lit windows and shops on black. */
 export function facadeGlow(page = 0): THREE.CanvasTexture {
   const t = glowPages[page];

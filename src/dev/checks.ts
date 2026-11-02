@@ -3994,7 +3994,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (prev) {
         const turn = prev.dir.angleTo(now.dir) * Math.min(prev.sunI, now.sunI);
         const colour = Math.max(Math.abs(prev.fog.r - now.fog.r), Math.abs(prev.fog.g - now.fog.g), Math.abs(prev.top.b - now.top.b));
-        if (turn > 0.02 || colour > 0.03 || Math.abs(prev.night - now.night) > 0.03 || Math.abs(prev.sunI - now.sunI) > 0.08) {
+        // (The sun's thresholds scaled with its strength, 2.7 → 4.2 in B93: the dawn's ramp is as smooth as it was.)
+        if (turn > 0.03 || colour > 0.03 || Math.abs(prev.night - now.night) > 0.03 || Math.abs(prev.sunI - now.sunI) > 0.13) {
           jumps++;
           if (where.length < 4) where.push(hm(m));
         }

@@ -95,7 +95,7 @@ export const avatarSheet = (): AvatarSheet | null => sheet;
 
 const SHEET_COLS = 2;
 
-/** Lays the avatars' textures and masks out on a sheet, `cell` px a texture (three across). */
+/** Lays the avatars' textures and masks out on a sheet, `cell` px a texture (three across), by drawing them. */
 async function makeSheet(shapes: AvatarShape[]): Promise<AvatarSheet> {
   const cols = SHEET_COLS, rows = Math.ceil(shapes.length / cols);
   const draw = async (pick: (s: AvatarShape) => THREE.Texture, w: number, h: number, colour: boolean) => {
@@ -123,6 +123,12 @@ async function makeSheet(shapes: AvatarShape[]): Promise<AvatarSheet> {
     return t;
   };
   const [atlas, mask] = await Promise.all([draw((s) => s.atlas, 1536, 512, true), draw((s) => s.mask, 768, 256, false)]);
+  return layoutSheet(shapes, atlas, mask);
+}
+
+/** The sheet's bookkeeping over its textures (drawn here, or baked as KTX2 by scripts/bake-ktx2.mjs in the same layout). */
+function layoutSheet(shapes: AvatarShape[], atlas: THREE.Texture, mask: THREE.Texture): AvatarSheet {
+  const cols = SHEET_COLS, rows = Math.ceil(shapes.length / cols);
   const lods: Record<string, THREE.BufferGeometry[]> = {};
   const average: THREE.Vector4[] = [];
   shapes.forEach((s, i) => {
@@ -142,9 +148,36 @@ async function makeSheet(shapes: AvatarShape[]): Promise<AvatarSheet> {
   return { atlas, mask, cols, order: shapes.map((s) => s.id), lods, average };
 }
 
+/** The player's avatar (avatars.ts `hero`): the one drawn up close at a sharper texture of its own, so the one baked on its own (bake-ktx2.mjs). */
+const HERO_AVATAR = 'm10';
+
+/** Compressed textures (KTX2, ISSUES F20): a loader ready to transcode for this card, or null to load the WebP/PNG files. */
+export type TextureSource = Promise<{ loadAsync(url: string): Promise<THREE.Texture> } | null>;
+
+/** A 1×1 stand-in for the textures an avatar needs only on the sheet (its own are not loaded with the KTX2 sheet). */
+function blank(): THREE.Texture {
+  const t = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+}
+
 /** Loads public/data/avatars.bin and the avatars' textures, and fits them to the figures as the bodies are. */
-export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`): Promise<void> {
+export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx2: TextureSource = Promise.resolve(null)): Promise<void> {
   const buf = await (await fetch(`${base}avatars.bin`)).arrayBuffer();
+  // The compressed sheet and the hero's own texture, when the loader is there and the files load (ISSUES F20):
+  // a quarter of the card memory and no decoding of twenty pictures here; otherwise the WebP/PNG files, as before.
+  let compressed: { atlas: THREE.Texture; mask: THREE.Texture; heroAtlas: THREE.Texture; heroMask: THREE.Texture } | null = null;
+  const k = await ktx2.catch(() => null);
+  if (k) {
+    try {
+      const [atlas, mask, heroAtlas, heroMask] = await Promise.all(['sheet', 'sheet-mask', HERO_AVATAR, `${HERO_AVATAR}-mask`].map((n) => k.loadAsync(`${base}avatars/${n}.ktx2`)));
+      for (const t of [atlas, heroAtlas]) { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; }
+      for (const t of [mask, heroMask]) t.colorSpace = THREE.NoColorSpace;
+      compressed = { atlas, mask, heroAtlas, heroMask };
+    } catch (e) {
+      console.warn('avatars: KTX2 textures not loaded, using the WebP ones', e);
+    }
+  }
   const view = new DataView(buf);
   if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AVTR') throw new Error('avatars: not an avatar file');
   const len = view.getUint32(4, true);
@@ -153,13 +186,20 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`): Pr
   const loader = new THREE.TextureLoader();
   const out: Record<string, AvatarShape> = {};
   await Promise.all(header.avatars.map(async (raw) => {
-    const [atlas, mask] = await Promise.all([loader.loadAsync(`${base}${raw.atlas}`), loader.loadAsync(`${base}${raw.mask}`)]);
-    atlas.colorSpace = THREE.SRGBColorSpace;
-    atlas.anisotropy = 4;
+    let atlas: THREE.Texture, mask: THREE.Texture;
+    if (compressed && raw.id === HERO_AVATAR) ({ heroAtlas: atlas, heroMask: mask } = compressed);
+    else if (compressed) [atlas, mask] = [blank(), blank()];
+    else {
+      [atlas, mask] = await Promise.all([loader.loadAsync(`${base}${raw.atlas}`), loader.loadAsync(`${base}${raw.mask}`)]);
+      atlas.colorSpace = THREE.SRGBColorSpace;
+      atlas.anisotropy = 4;
+    }
     out[raw.id] = { ...fit({ ...raw, name: raw.id }, buf, start, false, true), id: raw.id, head: raw.head, atlas, mask, average: raw.average };
   }));
   avatars = out;
-  sheet = await makeSheet(header.avatars.map((a) => out[a.id]));
+  const shapes = header.avatars.map((a) => out[a.id]);
+  sheet = compressed ? layoutSheet(shapes, compressed.atlas, compressed.mask) : await makeSheet(shapes);
+  console.info(`[avatars] ${compressed ? 'KTX2' : 'WebP'} textures`);
 }
 
 /** Loads public/data/body.bin and fits the bodies (man 'm', woman 'f', man with a belly 'b'). */

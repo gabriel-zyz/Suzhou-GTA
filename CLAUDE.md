@@ -37,3 +37,4 @@
 - 类型检查和打包：`npx tsc --noEmit`、`npm run build`
 - 回归检查：`npm run check`（每次提交前跑；Claude Code 里要在沙箱外跑，见 ISSUES T12）
 - 改了 `scripts/` 之后重新生成数据：`node scripts/build-world.mjs`，然后 `node scripts/build-mini.mjs`。生成的 `public/data/*.json` 要一起提交。
+- 重新烤了人物贴图（`bake-avatars.mjs`）之后再跑 `node scripts/bake-ktx2.mjs`（编码器放 `data/cache/basis`，下载命令见 `scripts/lib/basisEncoder.mjs`；ISSUES F20）。
