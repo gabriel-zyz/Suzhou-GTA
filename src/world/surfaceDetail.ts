@@ -290,12 +290,12 @@ function shared(anisotropy: number) {
   return textures;
 }
 
-/** Passes the world-space ground position (x, z) to the fragment shader. */
-function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: string): void {
+/** Passes the world-space ground position (x, z) to the fragment shader; with `lanes`, the ribbon's lane coordinates too (meshBuilder addRibbon). */
+function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: string, lanes = false): void {
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nvarying vec2 vGroundXZ;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
-  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vGroundXZ;\n${uniforms}`);
+    .replace('#include <common>', `#include <common>\nvarying vec2 vGroundXZ;${lanes ? '\nattribute vec2 aFUV;\nvarying vec2 vLane;' : ''}`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;${lanes ? '\nvLane = aFUV;' : ''}`);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vGroundXZ;${lanes ? '\nvarying vec2 vLane;' : ''}\n${uniforms}`);
 }
 
 /** Asphalt grain and mottling (kind 'asphalt') or concrete grit ('concrete') on a flat ground material. */
@@ -335,13 +335,28 @@ vec3 grainAt(sampler2D tex, vec2 q) {
 float puddleNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
   return mix(mix(puddleHash(i), puddleHash(i + vec2(1.0, 0.0)), u.x), mix(puddleHash(i + vec2(0.0, 1.0)), puddleHash(i + vec2(1.0, 1.0)), u.x), u.y);
-}`);
+}`, kind === 'asphalt');
     const tile = kind === 'asphalt' ? '4.0' : '2.0';
+    // Wheel tracks (ISSUES B101): on a road with marked lanes (vLane: how far across, the lane width; a negative width
+    // for one lane each way inside the non-motor lanes) the two tyre paths 0.8 m either side of each lane's middle,
+    // worn a shade darker and a little smoother, patchily along the road (the mottle); darker still wet.
+    const tracks = `
+      float trackK = 0.0;
+      float laneW = abs(vLane.y);
+      if (laneW > 2.4) {
+        float ax = abs(vLane.x);
+        float lx = vLane.y < 0.0 ? ax : mod(ax, laneW);
+        float c = laneW * 0.5;
+        float t = min(abs(lx - (c - 0.8)), abs(lx - (c + 0.8)));
+        trackK = exp(-t * t / 0.07) * (vLane.y < 0.0 && ax > laneW ? 0.0 : 1.0);
+        trackK *= clamp(texture2D(uMottle, vGroundXZ / 23.0 + 0.37).g * 2.0 - 0.2, 0.3, 1.2);
+        diffuseColor.rgb *= 1.0 - 0.11 * trackK * (1.0 + 0.6 * uWet);
+      }`;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
       diffuseColor.rgb *= ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
-      ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' : ''}
+      ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' + tracks : ''}
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
@@ -349,7 +364,7 @@ float puddleNoise(vec2 p) {
     ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
-      .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
+      .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;

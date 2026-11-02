@@ -433,7 +433,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
         walks++;
         const hp = terrain.heightAt(out[0], out[1]);
-        if (Math.abs(hp - PAVEMENT_TOP) > 0.015) bad.push(`${town(out[0], out[1])}人行道 ${nameOf(e)} ${fmt(out[0], out[1])} 高 ${hp.toFixed(3)}${g.shops.roomAt(out[0], out[1]) ? '（店压在人行道上）' : ''}`);
+        // (A shop pushed out over the pavement stands on its own floor where that is a step above the paving, B101.)
+        const room = g.shops.roomAt(out[0], out[1]), want = room && room.floor > PAVEMENT_TOP ? room.floor : PAVEMENT_TOP;
+        if (Math.abs(hp - want) > 0.015) bad.push(`${town(out[0], out[1])}人行道 ${nameOf(e)} ${fmt(out[0], out[1])} 高 ${hp.toFixed(3)}${room ? '（店压在人行道上）' : ''}`);
       }
     }
     return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点`, ...bad.sort().slice(0, 80)] };

@@ -17,7 +17,7 @@ import { DistanceCull } from './world/distanceCull';
 import { Terrain, WATER_LEVEL } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
 import { Signs, signGlows } from './world/signs';
-import { ShopFronts } from './world/shopfronts';
+import { ShopFronts, STEP } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
 import { buildPoles } from './world/poles';
@@ -346,8 +346,13 @@ async function main(): Promise<void> {
   const planting = belts.planting();
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
-  // Shop floors level with the pavement outside the door.
-  for (const s of shops.list) s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45), 0, 0.3);
+  // Shop floors a step (STEP) above the pavement outside the door, the threshold slab drawn with the door (shopfronts.ts,
+  // ISSUES B101); a shut shop's shutter comes down to the ground. A room over a park or a plaza is drawn clear of that
+  // surface (shops.ts lift, absolute until now; from here relative to the floor).
+  for (const s of shops.list) {
+    s.floor = THREE.MathUtils.clamp(terrain.heightAt(s.cx + s.nx * 0.45, s.cy + s.ny * 0.45) + (s.closed ? 0 : STEP), 0, 0.45);
+    if (s.lift !== undefined) s.lift = Math.max(0, s.lift - s.floor);
+  }
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? station?.floorAt(x, y) ?? null);
   // What stands outside the shops (店面规范): solid, clear of where people walk; e-bikes for sale join
   // the parked vehicles and the lightboxes' lettering the signs, so both are planned before those.

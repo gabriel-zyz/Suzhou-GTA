@@ -439,6 +439,36 @@ export function randomLook(rng: () => number = Math.random, role: Role = 'walk')
   return { type, scale: 0.96 + rng() * 0.08 };
 }
 
+/** Who walks alone: on duty, or in no state for company. */
+const LONERS = new Set(['riderY', 'riderB', 'courier', 'sweeper', 'guard', 'warden', 'chef', 'worker', 'boatwoman', 'boatman', 'flowerGranny', 'fisher', 'photographer']);
+
+/**
+ * Someone to walk with `lead` (ISSUES B101; art-style「路人」B25: 情侣、阿姨团、旅游团): a tourist takes another tourist
+ * (the same caps, a tour party), the old take the old (a couple as often as not), the young and the middle-aged a
+ * partner of the other sex or a friend of their own; never anyone on duty or in no state for company, and never a
+ * twin, but for the tourists.
+ */
+export function companionLook(lead: Look, rng: () => number = Math.random): Look {
+  const L = CHARACTERS[lead.type];
+  const group = (ch: Character) => (ch.id.startsWith('tourist') ? 'tourist' : ch.age === 'old' ? 'old' : 'grown');
+  const lg = L ? group(L) : 'grown';
+  const wantSex = !L || lg === 'tourist' ? null : rng() < (lg === 'old' ? 0.6 : 0.5) ? (L.sex === 'm' ? 'f' : 'm') : L.sex;
+  const pool: { type: number; w: number }[] = [];
+  CHARACTERS.forEach((ch, type) => {
+    const w = ch.roles?.walk ?? 1;
+    if (!w || isMinor(ch) || LONERS.has(ch.id) || ch.gait || ch.dog || ch === HERO) return;
+    if (group(ch) !== lg || (wantSex && ch.sex !== wantSex) || (type === lead.type && lg !== 'tourist')) return;
+    pool.push({ type, w });
+  });
+  if (!pool.length) return randomLook(rng);
+  let r = rng() * pool.reduce((t, q) => t + q.w, 0);
+  for (const q of pool) {
+    r -= q.w;
+    if (r <= 0) return { type: q.type, scale: 0.96 + rng() * 0.08 };
+  }
+  return { type: pool[pool.length - 1].type, scale: 0.96 + rng() * 0.08 };
+}
+
 /** Swinging limbs for a walk or run cycle at `phase`, scaled by `amount` (0..1). */
 export function walkPose(out: Pose, phase: number, amount: number, run = 0): Pose {
   const s = Math.sin(phase), c = Math.cos(phase);
@@ -1397,6 +1427,10 @@ class PartSet {
   private readonly boneM = new THREE.Matrix4();
   private readonly wideM = new THREE.Matrix4();
 
+  /** The figure being added is this much darker (someone deep in a shop by day, interiors.ts; ISSUES B101). */
+  dim = 1;
+  private readonly dimColor = new THREE.Color();
+
   /** Starts a figure: its row of joints in the skin texture. */
   figure(): void {
     this.row = Math.min(this.rows++, this.skinTexture.image.height - 1);
@@ -1438,7 +1472,7 @@ class PartSet {
     const p = this.parts.get(key);
     if (!p || p.count >= p.mesh.instanceMatrix.count) return;
     p.mesh.setMatrixAt(p.count, matrix);
-    p.mesh.setColorAt(p.count, color);
+    p.mesh.setColorAt(p.count, this.dim === 1 ? color : this.dimColor.copy(color).multiplyScalar(this.dim));
     if (p.tile && tile) p.tile.setXY(p.count, tile[0], tile[1]);
     if (p.ref) p.ref.setXYZ(p.count, this.row, a, b);
     if (p.sway) p.sway.setXYZ(p.count, 0, 0, 0);
@@ -1635,7 +1669,7 @@ export class FigureBatch {
    * Adds a figure standing on `feet` (a transform at ground level, facing +z). `ground`: the height
    * of the ground under it when the feet may be off it (the player jumping), for the soft shadow.
    */
-  add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number): void {
+  add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number, dim = 1): void {
     if (this.count >= this.capacity) return;
     this.count++;
     const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
@@ -1648,6 +1682,7 @@ export class FigureBatch {
     }
     const set = hero ? this.heroNear : close ? this.near : this.far;
     set.figure();
+    set.dim = dim;
     const q = Object.assign(this.q, pose);
     q.footL = pose.footL ?? 0;
     q.footR = pose.footR ?? 0;

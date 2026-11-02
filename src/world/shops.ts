@@ -275,7 +275,7 @@ function signIndex(world: WorldData): (x: number, y: number) => { text: string; 
   const G = 8;
   for (let i = 0; i + 7 < s.length; i += 8) {
     const look = world.signLooks?.[s[i + 6]];
-    if (look?.blade || look?.up) continue;
+    if (look?.blade || look?.up || look?.roof) continue;
     const x = (s[i] + s[i + 2]) / 2, y = (s[i + 1] + s[i + 3]) / 2;
     const key = cellKey(Math.floor(x / G), Math.floor(y / G));
     let cell = grid.get(key);

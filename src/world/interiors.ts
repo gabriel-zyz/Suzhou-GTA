@@ -39,6 +39,8 @@ const WALK = 0.8, TREADMILL = 2.8;
 const PLUG_NEAR = 138;
 /** Milliseconds of building per frame. */
 const BUDGET = 3;
+/** How much darker the back of a room (4.5 m in) is than its door by day; the people in it the same (ISSUES B101). */
+const DEPTH_DARK = 0.42;
 /** Plugs and shutters are static, in large tiles: light, so large enough that there are only a few dozen to walk over each frame (ISSUES F18). */
 const STATIC_CHUNK = 500;
 
@@ -86,11 +88,11 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aTile;\nattribute float aLate;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile;\nvTUv = uv;\nvLate = aLate;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 aTile;\nattribute float aLate;\nattribute float aDepth;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;\nvarying float vDepth;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile;\nvTUv = uv;\nvLate = aLate;\nvDepth = aDepth;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvIntWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uRoomSky;\nuniform float uNight;\nuniform float uShops;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
+      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uRoomSky;\nuniform float uNight;\nuniform float uShops;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;\nvarying float vDepth;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         float unlit = vTile.y > ${(UNLIT - 0.5).toFixed(1)} ? 1.0 : 0.0;
         vec2 tile = vec2(vTile.x, vTile.y - unlit * ${UNLIT.toFixed(1)});
@@ -99,7 +101,10 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
         vec2 tileF = 0.006 + fract(vTUv) * 0.988;
         vec2 atlasUv = vec2((tile.x + tileF.x) / 8.0, 1.0 - (tile.y + 1.0 - tileF.y) / ${TILE_ROWS.toFixed(1)});
         vec4 texel = textureGrad(map, atlasUv, dFdx(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}), dFdy(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}));
-        diffuseColor *= texel;`)
+        diffuseColor *= texel;
+        // By day the daylight from the door falls off into the room and leaves the ceiling dim (the depth baked per
+        // vertex, shopLayouts.ts Kit; ISSUES B101); at night the room's own lights reach everywhere.
+        diffuseColor.rgb *= 1.0 - min(1.0, vDepth) * ${DEPTH_DARK.toFixed(2)} * (1.0 - uNight) * (1.0 - unlit);`)
       // By day a room gets less of the sky's light than the street outside (art-style「店里面」灯); the sun
       // through the door (direct light) is left alone, so the floor by the door is as bright as the pavement.
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
@@ -295,10 +300,11 @@ export class Interiors {
     near.sort((a, b) => a.d - b.d);
     let n = 0;
     for (const { f } of near) {
+      const night = NIGHT.value;
       for (const o of f.people) {
         if (n++ >= most) return;
         this.posePerson(o, f.shop, time);
-        figures.add(this.m, o.look, this.pose);
+        figures.add(this.m, o.look, this.pose, undefined, 1 - DEPTH_DARK * Math.min(1, Math.max(0, (o.z - 0.3) / 4.5)) * (1 - night));
       }
     }
   }

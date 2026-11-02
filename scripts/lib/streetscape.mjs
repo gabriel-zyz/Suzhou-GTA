@@ -214,7 +214,7 @@ export function buildStreetscape(buildings, ctx) {
         open++;
         slots.push({
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
+          nx, ny, len: slotLen, style: b.style, h: b.h, bi: b.id, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
         });
       }
       // (None left on this wall: a plain street front.)
@@ -336,6 +336,45 @@ export function buildStreetscape(buildings, ctx) {
       }
     }
     console.log(`[streetscape] 侧招 ${blades} 块、楼上招牌 ${ups} 块 (B96)`);
+  }
+
+  // ----- rooftop names (ISSUES B101; gap 28) -----
+  // The tall commercial blocks along the pedestrian streets and the main roads carry a company's name in big letters
+  // along the roof's front edge (观前街 2016: 美罗, 人民商场, 长发; 人民路 2022: the banks and insurers). One per block,
+  // about a third of those over five storeys, the department stores' names only round 观前街. Drawn flat, 1.6 m
+  // letters, as the big names (signs.ts BIG; `roof` in the look keeps them out of the shops' own boards).
+  {
+    const GUANQIAN = ['美罗百货', '人民商场', '长发商厦', '第一百货', '新华书店', '观前商城'];
+    const ROOF = ['苏州银行', '江苏银行', '东吴证券', '苏州农商银行', '姑苏保险', '吴中置业', '平江集团', '沧浪大厦', '金阊国际',
+      '东吴大厦', '新港商务', '盛世置业', '苏纶纺织', '太湖证券', '姑苏文旅', '娄门电子', '吴门医药', '胥江物流', '苏城地产', '阊门商务'];
+    const ROOF_LOOKS = [
+      { bg: 'none', ink: '#c1262c', font: 'hei', roof: 1 },
+      { bg: 'none', ink: '#1d4f9b', font: 'hei', roof: 1 },
+      { bg: 'none', ink: '#d6a72b', font: 'hei', roof: 1 },
+    ];
+    const roofLookId = ROOF_LOOKS.map((l) => shops.looks.push(l) - 1);
+    // The longest busy front of each tall block.
+    const best = new Map();
+    for (const s of slots) {
+      const road = roads[s.ri], std = road.s ?? (road.k === 0 ? 0 : 1);
+      if (!(s.k === 3 || std === 0) || s.h < 15 || !(s.style === STYLE.COMMERCIAL || (s.style === STYLE.MODERN && s.h >= 18))) continue;
+      const b = best.get(s.bi);
+      if (!b || s.len > b.len) best.set(s.bi, s);
+    }
+    const picked = [...best.values()].filter((s) => hash01(s.bi * 31 + 7) < 0.36).sort((p, q) => q.h - p.h).slice(0, 160);
+    let gq = 0, roofs = 0;
+    for (const s of picked) {
+      const nearGq = Math.hypot((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2 - 90) < 320;
+      const text = nearGq && gq < GUANQIAN.length ? GUANQIAN[gq++] : ROOF[Math.floor(hash01(s.bi * 37 + 11) * ROOF.length)];
+      const height = 1.6, width = Math.min(s.len - 1.0, boardAspect({ bg: 'none', font: 'hei' }, text) * height);
+      if (width < 3) continue;
+      const cx = (s.x0 + s.x1) / 2 + s.nx * 0.15, cy = (s.y0 + s.y1) / 2 + s.ny * 0.15;
+      const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
+      signs.push(r1(cx - ux * width / 2), r1(cy - uy * width / 2), r1(cx + ux * width / 2), r1(cy + uy * width / 2),
+        r1(s.h + 0.35), height, roofLookId[Math.floor(hash01(s.bi * 41 + 3) * ROOF_LOOKS.length)], textId(text));
+      roofs++;
+    }
+    console.log(`[streetscape] 楼顶大字 ${roofs} 块 (B101)`);
   }
 
   // ----- street trees & lamps -----

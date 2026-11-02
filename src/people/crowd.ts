@@ -13,7 +13,7 @@ import { BUS } from '../vehicles/bus';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
 import { carLayout } from '../vehicles/cars';
-import { FigureBatch, STANDING, randomLook, walkPose, type Look, type Pose } from './figures';
+import { FigureBatch, STANDING, companionLook, randomLook, walkPose, type Look, type Pose } from './figures';
 import { BODY } from './body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
 import { CALM, Carriage } from './motion';
@@ -934,9 +934,10 @@ export class Crowd {
     // then a party of three. Drawn from the phase, so the town's other random draws stay as they were.
     const h = (lead.phase * 7.91) % 1;
     const wide = edge.k === RoadClass.Pedestrian || edge.plaza;
-    // (On the pedestrian streets and squares only, for now: on the streets with traffic a company tended to end up
-    // off the zebra or stuck, the crossings and stuck checks said, B100.)
-    const n = !PARTIES || !wide || RAIN.value > 0.05 ? 0 : h < 0.45 ? 1 : h < 0.52 ? 2 : 0;
+    // On the pedestrian streets and squares, and the main roads' 3.4 m pavements (B101; the narrower pavements leave
+    // a single file, B100); a party of three on the pedestrian streets only.
+    const roomy = wide || walkWidth(edge) >= 3.4;
+    const n = !PARTIES || !roomy || RAIN.value > 0.05 ? 0 : h < 0.45 ? 1 : h < 0.52 ? (wide ? 2 : 1) : 0;
     for (let k = 0; k < n; k++) {
       // The first abreast on the kerb side of the leader (the shop side has the pots and the boards out; the pavement's
       // middle is the leader's line), where the pavement is wide enough; the next a step behind.
@@ -949,7 +950,8 @@ export class Crowd {
       this.graph.point(leg, Math.min(Math.max(t - (abreast ? 0 : 0.9 * (k + 1)), s0), s1), offset - Math.sign(offset || 1) * off, tmp);
       const cx = tmp[0], cy = tmp[1];
       if (!this.free(cx, cy, edge) || this.parkedAt(cx, cy)) continue;
-      const c = this.add(cx, cy, leg, t, offset + off, randomLook());
+      // (Who: the pair table, figures.ts companionLook, B101.)
+      const c = this.add(cx, cy, leg, t, offset + off, companionLook(lead.look));
       c.party = lead;
       c.partyOff = off;
       c.pace = lead.pace;
@@ -971,7 +973,12 @@ export class Crowd {
     // following a leader over, a step behind and to one side, had people off the zebra: the crossings check).
     // (Without the leader's waypoints: two making for the same kerb point were pushed apart, one into the road. This
     // one walks on to the end of the leg and picks its own way, the lights included.)
-    if (L.route.some((w) => w.cross) || !(L.leg.edge.k === RoadClass.Pedestrian || L.leg.edge.plaza)) {
+    // (And off the roomy pavements, B101: a narrow one leaves a single file at the kerb's e-bikes and the shops' pots.
+    // On a street with traffic the party breaks up a dozen metres before the leg's end too, so each picks their own
+    // way over the junction from their own spot: following to the end had the companion taking the leader's corner
+    // and crossing points from a step aside, off the zebra, the crossings check said.)
+    const onStreet = !(L.leg.edge.k === RoadClass.Pedestrian || L.leg.edge.plaza);
+    if (L.route.some((w) => w.cross) || (onStreet && (walkWidth(L.leg.edge) < 3.4 || L.t > this.span(L.leg)[1] - 12))) {
       p.party = null;
       return false;
     }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { wallDetailTexture } from './surfaceDetail';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform } from './facadeAtlas';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, BRICK_GRID } from './facadeAtlas';
 import { surface } from './shading';
 import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
 import { WET } from './weather';
@@ -1675,6 +1675,30 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float gfade = 1.0 - smoothstep(0.3, 1.2, fwidth(gp.x) * gs * 2.0);
               float wd = texture2D(uWallDetail, gp).r * 2.0;
               diffuseColor.rgb *= 1.0 + (wd - 1.0) * ga * 4.0 * gfade;
+            }
+            // Joints drawn here rather than in the atlas (ISSUES B101; gap 6B): hard lines however near, on the
+            // atlas's own grid, so they never fight the picture; fading out where a course is under two pixels.
+            // The grey bricks' lime joints, 15 bricks and 50 courses a tile (facadeAtlas.ts BRICK_GRID), staggered
+            // as the atlas staggers them; not over the window set in the wall (the dark of the picture).
+            if (facadeKind == ${Facade.BrickSide}) {
+              float course = floor(lv * ${BRICK_GRID[1].toFixed(1)});
+              vec2 bk = vec2(fract(vFUV.x) * ${BRICK_GRID[0].toFixed(1)} - 0.5 * (1.0 - mod(course, 2.0)), lv * ${BRICK_GRID[1].toFixed(1)});
+              vec2 aw = fwidth(bk);
+              float jx = 1.0 - smoothstep(0.045 - aw.x, 0.045 + aw.x, fract(bk.x)), jy = 1.0 - smoothstep(0.13 - aw.y, 0.13 + aw.y, fract(bk.y));
+              float joint = max(jx, jy) * (1.0 - smoothstep(0.3, 0.6, aw.y)) * smoothstep(0.08, 0.16, dot(facadeTex.rgb, vec3(0.333)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, min(vec3(1.0), diffuseColor.rgb * 1.5 + 0.03), joint);
+            }
+            // 面砖 on the walk-ups: 95 x 45 mm strips in staggered courses with 8 mm grey joints, by the metre on the
+            // wall; not over the windows, balconies and air conditioners (the dark parts of the picture) or the glass.
+            bool glazed = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop}
+              || (facadeKind == ${Facade.ResidentialShop} && storey > 0.5);
+            if (glazed) {
+              float course = floor(fy / 0.05);
+              vec2 tk = vec2(xm / 0.1 - 0.5 * mod(course, 2.0), fy / 0.05);
+              vec2 aw = fwidth(tk);
+              float jx = 1.0 - smoothstep(0.08 - aw.x, 0.08 + aw.x, fract(tk.x)), jy = 1.0 - smoothstep(0.16 - aw.y, 0.16 + aw.y, fract(tk.y));
+              float joint = max(jx, jy) * (1.0 - smoothstep(0.3, 0.6, aw.y)) * smoothstep(0.4, 0.55, dot(facadeTex.rgb, vec3(0.333))) * (1.0 - facadeGloss);
+              diffuseColor.rgb *= 1.0 - 0.14 * joint;
             }
             // Streaks 25 cm apart, ten times longer than wide; faded out where they would shimmer.
             vec2 sp = vec2(xm * 4.0, fy * 0.4);

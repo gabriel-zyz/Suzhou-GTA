@@ -596,12 +596,8 @@ function lantern(g: Ctx, x: number, y: number, r: number): void {
 function tiles(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, base = '#dcd9d2'): void {
   g.fillStyle = base;
   g.fillRect(x, y, w, h);
-  g.strokeStyle = 'rgba(0,0,0,0.07)';
-  g.lineWidth = 1;
-  g.beginPath();
-  for (let lx = x; lx < x + w; lx += 7) { g.moveTo(lx + 0.5, y); g.lineTo(lx + 0.5, y + h); }
-  for (let ly = y; ly < y + h; ly += 7) { g.moveTo(x, ly + 0.5); g.lineTo(x + w, ly + 0.5); }
-  g.stroke();
+  // (The joints between the glazed tiles are the shader's, by the metre on the wall: buildings.ts, ISSUES B101. The
+  // 7 px grid drawn here before would have crossed them.)
   speckle(g, x, y, w, h, rng, 0.05, 500);
   // Rust/grime streaks under windows.
   for (let i = 0; i < 3; i++) {
@@ -1431,16 +1427,19 @@ Object.assign(PAINTERS, {
     streetWear(g, x, y, S, S, rng, 1, false);
   },
   [Row.Brick]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
-    // 青砖: small grey bricks in Flemish bond, lime-white joints, patches of old whitewash.
+    // 青砖: small grey bricks, 15 a bay in 50 courses, each its own grey, patches of old whitewash. The lime joints
+    // are drawn by the shader on the same grid (buildings.ts BRICK_GRID, ISSUES B101), so near to they stay hard
+    // lines; here only the bricks' shades (a hair lighter all over for the lime they'd average to afar).
     g.fillStyle = '#a9a69d';
     g.fillRect(x, y, S, S);
-    const bh = 9, bw = 28;
-    for (let row = 0; row * bh < S; row++) {
+    const bw = S / BRICK_GRID[0], bh = S / BRICK_GRID[1];
+    for (let row = 0; row < BRICK_GRID[1]; row++) {
       const off = row % 2 ? bw / 2 : 0;
-      for (let bx = -off; bx < S; bx += bw) {
-        const shade = 92 + rng() * 34;
+      for (let bx = -bw; bx < S; bx += bw) {
+        const shade = 98 + rng() * 34;
         g.fillStyle = `rgb(${shade | 0},${(shade + 2) | 0},${(shade + 6) | 0})`;
-        g.fillRect(x + bx + 1, y + row * bh + 1, bw - 2, bh - 2);
+        const x0 = Math.max(x, x + bx + off), x1 = Math.min(x + S, x + bx + off + bw);
+        if (x1 > x0) g.fillRect(x0, y + row * bh, x1 - x0, bh);
       }
     }
     if (v === 1 || v === 3) {
@@ -2275,6 +2274,8 @@ Object.assign(PAINTERS, {
 /** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
 /** (The flat slabs and tiles less grainy than the setts and stone, so they read as even granite: ISSUES B95.) */
 const GRAIN = { paving: 0.55, slabs: 0.35, other: 0.4 };
+/** The grey bricks' grid in a Row.Brick tile (bricks across, courses up): the shader draws the joints on it (buildings.ts). */
+export const BRICK_GRID: [number, number] = [15, 50];
 const SLAB_ROWS = new Set<number>([Row.Sidewalk, Row.Tiles]);
 const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
 

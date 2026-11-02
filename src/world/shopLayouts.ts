@@ -94,6 +94,8 @@ export class Kit {
   private readonly uv = new Grow();
   private readonly tile = new Grow();
   private readonly late = new Grow();
+  /** How far into the room each vertex is (and whether it is overhead): by day the daylight falls off there (interiors.ts aDepth, ISSUES B101). */
+  private readonly depth = new Grow();
   /** How late the shop being built keeps open (`lateness`). */
   private lt = 0;
   private ox = 0;
@@ -132,11 +134,13 @@ export class Kit {
     this.uv.push2(u, v);
     this.tile.push2(t % 8, Math.floor(t / 8) + (this.unlit ? UNLIT : 0));
     this.late.push1(this.lt);
+    // Into the room from the opening over 4.5 m, and the ceilings (facing down) a third darker from the start.
+    this.depth.push1(this.unlit ? 0 : Math.min(1, Math.max(0, (p[2] - 0.3) / 4.5)) + (n[1] < -0.5 ? 0.35 : 0));
   }
 
   /** Empties the kit for reuse. */
   clear(): void {
-    this.pos.n = this.nor.n = this.col.n = this.uv.n = this.tile.n = this.late.n = 0;
+    this.pos.n = this.nor.n = this.col.n = this.uv.n = this.tile.n = this.late.n = this.depth.n = 0;
   }
 
   /** Adds another kit's triangles (built in their own frames) to this one's. */
@@ -147,6 +151,7 @@ export class Kit {
     this.uv.append(o.uv);
     this.tile.append(o.tile);
     this.late.append(o.late);
+    this.depth.append(o.depth);
   }
 
   /** Quad a-b-c-d (local) facing n; uv (u0,v0) at a, (u1,v1) at c. */
@@ -223,6 +228,7 @@ export class Kit {
     g.setAttribute('uv', new THREE.BufferAttribute(this.uv.array, 2));
     g.setAttribute('aTile', new THREE.BufferAttribute(this.tile.array, 2));
     g.setAttribute('aLate', new THREE.BufferAttribute(this.late.array, 1));
+    g.setAttribute('aDepth', new THREE.BufferAttribute(this.depth.array, 1));
     g.computeBoundingSphere();
     return g;
   }

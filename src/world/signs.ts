@@ -179,11 +179,13 @@ export class Signs {
     const boards = new Map<string, { look: SignLook; text: string; w: number; x: number; y: number }>();
     const of: string[] = [];
     let rowH = ROW_H;
+    // (The big names' one atlas is twice as wide: the rooftop names, B101, would not fit at full size.)
+    const W = now ? ATLAS_W * 2 : ATLAS_W;
     const layout = () => {
       let cx = PAD, cy = PAD;
       for (const b of boards.values()) {
-        b.w = Math.min(ATLAS_W - PAD * 2, Math.max(rowH, Math.round(rowH * b.w)));
-        if (cx + b.w + PAD > ATLAS_W) { cx = PAD; cy += rowH + PAD * 2; }
+        b.w = Math.min(W - PAD * 2, Math.max(rowH, Math.round(rowH * b.w)));
+        if (cx + b.w + PAD > W) { cx = PAD; cy += rowH + PAD * 2; }
         b.x = cx;
         b.y = cy;
         cx += b.w + PAD * 2;
@@ -208,7 +210,7 @@ export class Signs {
       height = layout();
     }
     const H = Math.ceil(height / 4) * 4;
-    const job: BoardJob = { id: ++this.jobId, width: ATLAS_W, height: H, rowH, boards: [...boards.values()] };
+    const job: BoardJob = { id: ++this.jobId, width: W, height: H, rowH, boards: [...boards.values()] };
 
     const pos: number[] = [], nor: number[] = [], uv: number[] = [];
     c.signs.forEach((i, n) => {
@@ -227,7 +229,7 @@ export class Signs {
         xl + lx, bottom, -yl + lz, xr + lx, bottom, -yr + lz, xr + lx, top, -yr + lz,
         xl + lx, bottom, -yl + lz, xr + lx, top, -yr + lz, xl + lx, top, -yl + lz,
       );
-      const u0 = b.x / ATLAS_W, u1 = (b.x + b.w) / ATLAS_W, v1 = 1 - b.y / H, v0 = 1 - (b.y + rowH) / H;
+      const u0 = b.x / W, u1 = (b.x + b.w) / W, v1 = 1 - b.y / H, v0 = 1 - (b.y + rowH) / H;
       // Corners bottom-left, bottom-right, top-right, bottom-left, top-right, top-left; a lettered-down
       // board's row runs from its top (u0) to its foot (u1), its left side along the row's foot (v0).
       if (b.look.lay === 'vertical') uv.push(u1, v0, u1, v1, u0, v1, u1, v0, u0, v1, u0, v0);
@@ -236,7 +238,7 @@ export class Signs {
       if (!boxed) return;
       // The four edges, from the wall out to the front, all in the colour of one pixel just inside the board's
       // left edge (its frame): top, bottom, and the two ends.
-      const eu = (b.x + 2) / ATLAS_W, ev = 1 - (b.y + rowH / 2) / H;
+      const eu = (b.x + 2) / W, ev = 1 - (b.y + rowH / 2) / H;
       const ux = (xr - xl) / width, uz = -(yr - yl) / width;
       const edge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, n: [number, number, number]) => {
         // The quad from (a) to (b) along the wall, then out by the lift: a, b, b + lift, a, b + lift, a + lift.
@@ -261,7 +263,7 @@ export class Signs {
       return;
     }
     const canvas = document.createElement('canvas');
-    canvas.width = ATLAS_W;
+    canvas.width = W;
     canvas.height = H;
     paintBoards(canvas.getContext('2d')!, job);
     this.attach(c, geometry, releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas)));

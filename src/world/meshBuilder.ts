@@ -290,12 +290,15 @@ export function ribbonEdges(flat: number[], width: number): { left: number[]; ri
 }
 
 /** Adds a flat ribbon along a map-space polyline (roads, canals). */
-export function addRibbon(builder: MeshBuilder, flat: number[], width: number, y: number, color: THREE.Color): void {
+export function addRibbon(builder: MeshBuilder, flat: number[], width: number, y: number, color: THREE.Color, lanes?: [number, number]): void {
   const n = flat.length / 2;
   if (n < 2) return;
   const { left, right } = ribbonEdges(flat, width);
+  // `lanes` [lane width, origin]: each vertex carries (how far across from the origin, the lane width) in aFUV, for
+  // the wheel tracks on the asphalt (surfaceDetail.ts, ISSUES B101).
+  const surface: Surface | undefined = lanes && { kind: 0, seed: 0, uv: [[lanes[1] - width / 2, lanes[0]], [lanes[1] + width / 2, lanes[0]], [lanes[1] + width / 2, lanes[0]], [lanes[1] - width / 2, lanes[0]]] };
   for (let i = 0; i < n - 1; i++) {
     const a = i * 2, b = a + 2;
-    builder.quad(v3(left[a], left[a + 1], y), v3(right[a], right[a + 1], y), v3(right[b], right[b + 1], y), v3(left[b], left[b + 1], y), color, UP);
+    builder.quad(v3(left[a], left[a + 1], y), v3(right[a], right[a + 1], y), v3(right[b], right[b + 1], y), v3(left[b], left[b + 1], y), color, UP, surface);
   }
 }

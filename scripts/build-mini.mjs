@@ -5976,7 +5976,7 @@ let yardTrees = 0;
   // lanterns on a scrolled arm (2020, 2022), 干将路's tall twin LED lamps (2021); 十全街's lamp posts carry the 姑苏
   // banners (2022). Records in `amenities` (kinds 16-28, amenities.ts); texts in `kitTexts`.
   {
-    const KIT = { BINS: 16, WOODBIN: 17, HYDRANT: 18, CABINET: 19, NAME: 20, GUIDE: 21, BROWN: 22, ROUND: 23, PARK: 24, DOCK: 25, HANG: 26, TALL: 27, FLAG: 28 };
+    const KIT = { BINS: 16, WOODBIN: 17, HYDRANT: 18, CABINET: 19, NAME: 20, GUIDE: 21, BROWN: 22, ROUND: 23, PARK: 24, DOCK: 25, HANG: 26, TALL: 27, FLAG: 28, BOARD: 34 };
     const ROUND = { LIMIT30: 0, LIMIT40: 1, NO_LORRY: 2 };
     const text = (t) => { let i = kitTexts.indexOf(t); if (i < 0) { i = kitTexts.length; kitTexts.push(t); } return i; };
     const py = (name) => {
@@ -6218,7 +6218,7 @@ let yardTrees = 0;
     }
     // Brown signs to the sights, at junctions within 700 m of them: name, arrow (which way, as the traffic sees it),
     // distance in tens of metres. One per sight per 250 m.
-    const SIGHTS = { 拙政园: 'Humble Administrator\'s Garden', 狮子林: 'Lion Grove Garden', 网师园: 'Master of Nets Garden', 沧浪亭: 'Canglang Pavilion', 耦园: 'Couple\'s Garden', 北寺塔: 'North Temple Pagoda', 苏州博物馆: 'Suzhou Museum', 观前街: 'Guanqian Street', 盘门景区: 'Panmen Scenic Area', 双塔: 'Twin Pagodas', 怡园: 'Garden of Pleasance', 苏州文庙: 'Confucian Temple' };
+    const SIGHTS = { 拙政园: 'Humble Administrator\'s Garden', 狮子林: 'Lion Grove Garden', 网师园: 'Master of Nets Garden', 沧浪亭: 'Canglang Pavilion', 耦园: 'Couple\'s Garden', 北寺塔: 'North Temple Pagoda', 苏州博物馆: 'Suzhou Museum', 观前街: 'Guanqian Street', 盘门景区: 'Panmen Scenic Area', 双塔: 'Twin Pagodas', 怡园: 'Garden of Pleasance', 苏州文庙: 'Confucian Temple', 玄妙观: 'Xuanmiao Temple', 平江路: 'Pingjiang Road' };
     const brown = [];
     for (const list of ends.values()) {
       if (new Set(list.map(({ r }) => nameOf(r.n))).size < 2) continue;
@@ -6240,6 +6240,79 @@ let yardTrees = 0;
           put(x, y, Math.atan2(-uy, -ux), KIT.BROWN, text(`${sight}|${SIGHTS[sight]}|${arrow}|${Math.round(d / 10) * 10}m`), ring);
           brown.push({ sight, x: jx, y: jy });
           break;
+        }
+      }
+    }
+    // On the pedestrian streets too (观前街 2016: brown fingerposts to 玄妙观 and the gardens at the corners), 8 m short
+    // of the corner by the shops' side, one per sight per 150 m (ISSUES B101). (`ends` leaves the pedestrian streets
+    // out: their corners are gathered here, with whatever meets them.)
+    const pedEnds = new Map();
+    for (const r of kept) {
+      if (r.k > 3 || r.u || !nameOf(r.n) || nameOf(r.n) === '无名') continue;
+      for (let j = 0; j < r.p.length; j += 2) {
+        const k = vkey(r.p[j], r.p[j + 1]);
+        if (!pedEnds.has(k)) pedEnds.set(k, []);
+        pedEnds.get(k).push({ r, j });
+      }
+    }
+    for (const list of pedEnds.values()) {
+      if (new Set(list.map(({ r }) => nameOf(r.n))).size < 2) continue;
+      for (const { r, j } of list) {
+        // (Not on a paved street cars drive down, 仓街: a post there stands in their lane; those get the drivers' signs.)
+        if (r.s !== STD.PEDESTRIAN || r.b || r.w < 5 || r.k < 2) continue;
+        const k = j >= 2 ? j - 2 : j + 2;
+        const jx = r.p[j], jy = r.p[j + 1], L = Math.hypot(r.p[k] - jx, r.p[k + 1] - jy);
+        if (L < 20) continue;
+        const ux = (jx - r.p[k]) / L, uy = (jy - r.p[k + 1]) / L, nx = uy, ny = -ux;
+        for (const p of pois) {
+          const sight = nameOf(p.n);
+          if (!SIGHTS[sight] || sight === nameOf(r.n)) continue;
+          const d = Math.hypot(p.x - jx, p.y - jy);
+          // (Further than the drivers' signs: on foot a garden a kilometre off is still the way to go.)
+          if (d < 60 || d > 1000 || brown.some((b) => b.sight === sight && Math.hypot(b.x - jx, b.y - jy) < 150)) continue;
+          // A spot clear of the lanterns, planters and bins along the sides, back past the junction's asphalt (the paving
+          // stops at the cross street's edge, and a post there stood on the junction fill: the furniture check), a little
+          // further in or back if need be.
+          const reach = Math.max(...list.map(({ r: q }) => q.w / 2)) + 5;
+          let spot = null;
+          for (const back of [reach, reach + 4, reach + 8]) {
+            for (const o of [r.w / 2 - 1.0, r.w / 2 - 1.9, r.w / 2 - 2.8]) {
+              const x = jx - ux * back + nx * o, y = jy - uy * back + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 0.45, 0.3);
+              if (free(ring, x, y)) { spot = { x, y, ring }; break; }
+            }
+            if (spot) break;
+          }
+          if (!spot) continue;
+          const vx = (p.x - jx) / d, vy = (p.y - jy) / d, fwd = vx * ux + vy * uy, lat = vx * nx + vy * ny;
+          const arrow = fwd > 0.7 ? '↑' : lat > 0 ? '→' : '←';
+          put(spot.x, spot.y, Math.atan2(-uy, -ux), KIT.BROWN, text(`${sight}|${SIGHTS[sight]}|${arrow}|${Math.round(d / 10) * 10}m`), spot.ring);
+          brown.push({ sight, x: jx, y: jy });
+          break;
+        }
+      }
+    }
+    // The tourist map boards of the 观前街 streets (观前街 2016: a framed map of the streets round 玄妙观 on two posts at
+    // the middle band's edge every hundred metres or so), each showing the streets round where it stands (amenities.ts
+    // draws the map from the data; eight at most, the atlas's room). ISSUES B101.
+    {
+      let boards = 0;
+      for (const r of kept) {
+        if (boards >= 8 || r.s !== STD.PEDESTRIAN || r.b || !GUANQIAN.has(nameOf(r.n)) || r.w < 8) continue;
+        let next = 60, side = 1;
+        for (let j = 0; j + 3 < r.p.length && boards < 8; j += 2) {
+          const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+          if (L < 1e-3) continue;
+          const ux = (bx - ax) / L, uy = (by - ay) / L;
+          for (; next < L && boards < 8; next += 3) {
+            const nx = -uy * side, ny = ux * side, o = r.w / 2 - 3.9;
+            const x = ax + ux * next + nx * o, y = ay + uy * next + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 0.75, 0.3);
+            if (nearJunction(x, y, r, 6) || !free(ring, x, y)) continue;
+            put(x, y, Math.atan2(ny, nx), KIT.BOARD, text(`${nameOf(r.n)}|${r1(x)}|${r1(y)}`), ring);
+            boards++;
+            side = -side;
+            next += 120 - 3;
+          }
+          next -= L;
         }
       }
     }

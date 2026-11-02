@@ -112,6 +112,46 @@ function digitSheet(): THREE.CanvasTexture {
   return t;
 }
 
+/**
+ * The glyphs on the lamps (ISSUES B101): a left-turn arrow for the arrow heads of the wide main roads, and the
+ * standing and walking figures of the pedestrian lights; four 64 px cells in a row (the last blank).
+ */
+function glyphSheet(): THREE.CanvasTexture {
+  const S = 64, canvas = document.createElement('canvas');
+  canvas.width = S * 4;
+  canvas.height = S;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.strokeStyle = '#ffffff';
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  // A left arrow.
+  g.beginPath();
+  g.moveTo(6, 32); g.lineTo(28, 10); g.lineTo(28, 24); g.lineTo(58, 24); g.lineTo(58, 40); g.lineTo(28, 40); g.lineTo(28, 54);
+  g.closePath();
+  g.fill();
+  // Standing: head, a straight body, the legs together.
+  g.beginPath(); g.arc(S + 32, 11, 6, 0, Math.PI * 2); g.fill();
+  g.lineWidth = 9;
+  g.beginPath(); g.moveTo(S + 32, 20); g.lineTo(S + 32, 38); g.stroke();
+  g.lineWidth = 6;
+  g.beginPath(); g.moveTo(S + 29, 38); g.lineTo(S + 29, 58); g.moveTo(S + 35, 38); g.lineTo(S + 35, 58); g.stroke();
+  g.beginPath(); g.moveTo(S + 30, 22); g.lineTo(S + 23, 40); g.moveTo(S + 34, 22); g.lineTo(S + 41, 40); g.stroke();
+  // Walking: leaning on, the legs striding, the arms swinging.
+  g.beginPath(); g.arc(2 * S + 34, 11, 6, 0, Math.PI * 2); g.fill();
+  g.lineWidth = 9;
+  g.beginPath(); g.moveTo(2 * S + 33, 20); g.lineTo(2 * S + 31, 38); g.stroke();
+  g.lineWidth = 6;
+  g.beginPath(); g.moveTo(2 * S + 31, 38); g.lineTo(2 * S + 19, 56); g.moveTo(2 * S + 31, 38); g.lineTo(2 * S + 44, 50); g.lineTo(2 * S + 42, 58); g.stroke();
+  g.beginPath(); g.moveTo(2 * S + 33, 24); g.lineTo(2 * S + 44, 34); g.moveTo(2 * S + 33, 24); g.lineTo(2 * S + 20, 30); g.stroke();
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Glyph cells on the sheet. */
+const GLYPH = { arrow: 0, stand: 1, walk: 2 };
+
 const tmp = [0, 0, 0, 0];
 
 export class Signals {
@@ -134,6 +174,15 @@ export class Signals {
   private digits: THREE.InstancedMesh | null = null;
   private digitHeads: number[] = [];
   private digitShown: number[] = [];
+  /**
+   * The glyph lamps (ISSUES B101): the left-turn arrows beside the heads of the wide main roads (instance i shows
+   * head arrowHeads[i]'s light), and the pedestrian lights' standing and walking figures (walkerOf[k]: the
+   * intersection and phase of the road the k-th pole's box faces across; instances arrows.length + 2k, + 2k + 1).
+   */
+  private glyphs: THREE.InstancedMesh | null = null;
+  private arrowHeads: number[] = [];
+  private walkerOf: [number, 0 | 1][] = [];
+  private glyphShown: number[] = [];
   /** Per head: [intersection, phase], and the light it last showed. */
   private heads: [number, 0 | 1][] = [];
   private shown: number[] = [];
@@ -431,6 +480,28 @@ export class Signals {
       cells.needsUpdate = true;
       if (digits.instanceColor) digits.instanceColor.needsUpdate = true;
     }
+    // The arrows show their head's light; the pedestrian lights the standing figure in red while the road may not be
+    // crossed, the walking one in green while it may (crossOk, as the people go by: crowd.ts).
+    const glyphs = this.glyphs;
+    if (!glyphs) return;
+    let glyphsChanged = false;
+    const show = (i: number, key: number, color: THREE.Color) => {
+      if (this.glyphShown[i] === key) return;
+      this.glyphShown[i] = key;
+      glyphs.setColorAt(i, color);
+      glyphsChanged = true;
+    };
+    this.arrowHeads.forEach((h, i) => {
+      const light = this.shown[h];
+      show(i, light, light === Light.Green ? LAMP.on[0] : light === Light.Yellow ? LAMP.on[1] : LAMP.on[2]);
+    });
+    const n = this.arrowHeads.length;
+    this.walkerOf.forEach(([ix, phase], k) => {
+      const walk = this.crossOk(ix, phase);
+      show(n + 2 * k, walk ? 0 : 1, walk ? LAMP.off[2] : LAMP.on[2]);
+      show(n + 2 * k + 1, walk ? 1 : 0, walk ? LAMP.on[0] : LAMP.off[0]);
+    });
+    if (glyphsChanged && glyphs.instanceColor) glyphs.instanceColor.needsUpdate = true;
   }
 
   /**
@@ -442,6 +513,9 @@ export class Signals {
     this.poles.length = 0;
     const poles: THREE.Matrix4[] = [], arms: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [], lamps: THREE.Matrix4[] = [];
     const cams: THREE.Matrix4[] = [], polices: THREE.Matrix4[] = [], walkers: THREE.Matrix4[] = [];
+    /** The left-turn arrow heads (a lamp box beside the head's display) and the glyph lamps in them and on the poles. */
+    // (The arrows first, then the poles' figures two by two: update() counts the instances that way.)
+    const arrowBoxes: THREE.Matrix4[] = [], arrowGlyphs: THREE.Matrix4[] = [], walkerGlyphs: { m: THREE.Matrix4; cell: number }[] = [];
     const up = new THREE.Vector3(0, 1, 0);
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     const turn = new THREE.Matrix4().makeRotationY(Math.PI);
@@ -486,12 +560,26 @@ export class Signals {
         const head = new THREE.Matrix4().compose(p.set(hx, h, -hy), q, s.set(1, 1, 1));
         heads.push(head);
         addLamps(head, i, ap.phase, false);
+        // The wide main roads (two lanes each way or more: 干将路, 人民路, 临顿路) have a left-turn arrow in a box of
+        // its own on the viewer's left of the head, beyond the display (百度全景 临顿路 2019; ISSUES B101). It shows
+        // the head's light: the traffic turns with the phase, there being no protected left turn here.
+        if (e.s === RoadStandard.Main && (e.oneway ? e.w >= 7 : e.w >= 10)) {
+          arrowBoxes.push(head.clone().multiply(new THREE.Matrix4().makeTranslation(1.58, 5.7, 0)));
+          arrowGlyphs.push(head.clone().multiply(new THREE.Matrix4().makeTranslation(1.58, 5.7, 0.17)));
+          this.arrowHeads.push(this.heads.length - 1);
+        }
         stands.push({ i, ap, x, y, tx, ty, head });
         // On the arm (art-style「红绿灯悬臂杆」, ISSUES G14): a dome camera halfway out, the 电子警察 box and its flash
         // lamp beside the signal head; a pedestrian signal box on the pole.
         cams.push(new THREE.Matrix4().compose(p.set(x - ty * reach * 0.5, h, -(y + tx * reach * 0.5)), q, s.set(1, 1, 1)));
         polices.push(new THREE.Matrix4().compose(p.set(x - ty * (reach - 1.1), h, -(y + tx * (reach - 1.1))), q, s.set(1, 1, 1)));
-        walkers.push(new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, 1, 1)));
+        const walker = new THREE.Matrix4().compose(p.set(x, h, -y), q, s.set(1, 1, 1));
+        walkers.push(walker);
+        // Its two figures on the face toward the road (local -x), read from the far kerb by those crossing this road.
+        for (const [dy, cell] of [[0.12, GLYPH.stand], [-0.12, GLYPH.walk]] as const) {
+          walkerGlyphs.push({ m: walker.clone().multiply(new THREE.Matrix4().makeTranslation(-0.401, 2.6 + dy, 0)).multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)), cell });
+        }
+        this.walkerOf.push([i, ap.phase]);
       }
     });
     // The far-side lamps (ISSUES V29): on the back of the head of the approach coming the other way across the
@@ -566,8 +654,9 @@ export class Signals {
     inst(new THREE.BoxGeometry(0.18, 0.18, 0.5).translate(0.15, 6.55, 0.1), polices, light, false);
     inst(new THREE.BoxGeometry(0.22, 0.16, 0.2).translate(-0.25, 6.55, 0.08), polices, dark, false);
     inst(new THREE.BoxGeometry(0.04, 0.2, 0.04).translate(0, 6.43, 0), polices, material, false);
-    // A pedestrian light box on the pole's kerb side.
-    inst(new THREE.BoxGeometry(0.3, 0.55, 0.22).translate(0.25, 2.6, 0), walkers, material, false);
+    // A pedestrian light box on the pole's road side (local -x), its figures on the face toward the road, read from the
+    // far kerb; on the kerb side the pole itself hid them (ISSUES B101).
+    inst(new THREE.BoxGeometry(0.3, 0.55, 0.22).translate(-0.25, 2.6, 0), walkers, material, false);
     this.lamps = inst(lamp, lamps, new THREE.MeshBasicMaterial({ toneMapped: false }), false);
     for (let i = 0; i < lamps.length; i++) this.lamps.setColorAt(i, LAMP.off[i % 3]);
     // The countdown display: a dark box beside the head, the two digits on its face from a 10 x 10 sheet of numbers,
@@ -586,8 +675,26 @@ export class Signals {
     digitMaterial.customProgramCacheKey = () => 'signal-digits';
     this.digits = inst(face, displays, digitMaterial, false);
     this.digitShown = displays.map(() => -1);
+    // The arrow boxes (a hood each, like the head's lamps) and the glyph lamps: one sheet, a cell each (aCell).
+    const arrowBox = mergeGeometries([new THREE.BoxGeometry(0.42, 0.42, 0.3).toNonIndexed(),
+      new THREE.CylinderGeometry(0.19, 0.19, 0.16, 8, 1, true, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, 0, 0.23).toNonIndexed()]);
+    inst(arrowBox, arrowBoxes, material, false);
+    const glyphs = [...arrowGlyphs.map((m) => ({ m, cell: GLYPH.arrow })), ...walkerGlyphs];
+    const glyph = new THREE.PlaneGeometry(0.3, 0.3);
+    const glyphCells = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, glyphs.length)), 1);
+    glyphs.forEach((gl, i) => glyphCells.setX(i, gl.cell));
+    glyph.setAttribute('aCell', glyphCells);
+    const glyphMaterial = new THREE.MeshBasicMaterial({ map: glyphSheet(), toneMapped: false, transparent: true, depthWrite: false });
+    glyphMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aCell;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((vMapUv.x + aCell) / 4.0, vMapUv.y);');
+    };
+    glyphMaterial.customProgramCacheKey = () => 'signal-glyphs';
+    this.glyphs = inst(glyph, glyphs.map((gl) => gl.m), glyphMaterial, false);
+    this.glyphShown = glyphs.map(() => -1);
     this.shown = this.heads.map(() => -1);
     this.update(0);
-    console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too, ${fars} on poles across a T`);
+    console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too, ${fars} on poles across a T, ${arrowBoxes.length} left-turn arrows, ${walkers.length} pedestrian lights`);
   }
 }

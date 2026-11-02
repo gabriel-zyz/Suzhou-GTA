@@ -19,6 +19,8 @@ export const Amenity = {
   Bins: 16, WoodBin: 17, Hydrant: 18, Cabinet: 19, NameSign: 20, Guide: 21, Brown: 22, Round: 23, Park: 24, Dock: 25, HangLamp: 26, TallLamp: 27, Flag: 28,
   // Railings and planters (art-style.html「护栏和花箱」): n is a railing panel's length in dm, or 1 for a trough joined to the next.
   Lattice: 29, BlueRail: 30, WhiteBox: 31, WoodBox: 32, Trough: 33,
+  /** The tourist map boards of the 观前街 streets (ISSUES B101): n indexes kitTexts, `street|x|y` (the map drawn round x, y). */
+  Board: 34,
 } as const;
 
 /** Pinyin under a road's name on its light box (only 十全街 has them). */
@@ -287,14 +289,74 @@ function piercedGold(anisotropy: number): THREE.CanvasTexture {
  * direction signs with the 回纹 border (512 x 192, next 768 px: 4 x 4), and 256 x 96 cells under them (8 x 8) for
  * the brown signs, the parking screens, the round signs, the banner, the cabinet's front, the bins' labels.
  */
-function kitAtlas(texts: string[], used: Map<number, number>, anisotropy: number): { texture: THREE.CanvasTexture; cell: (kind: number, n: number) => Rect; small: (key: string) => Rect } {
+function kitAtlas(world: WorldData, used: Map<number, number>, anisotropy: number): { texture: THREE.CanvasTexture; cell: (kind: number, n: number) => Rect; small: (key: string) => Rect } {
+  const texts = world.kitTexts ?? [];
   const SZ = 2048;
   const c = document.createElement('canvas');
   c.width = c.height = SZ;
   const g = c.getContext('2d')!;
   const rect = (x: number, y: number, w: number, h: number): Rect => [x / SZ, 1 - (y + h) / SZ, (x + w) / SZ, 1 - y / SZ];
   const slots = new Map<string, Rect>();
-  let nName = 0, nGuide = 0, nSmall = 0;
+  let nName = 0, nGuide = 0, nSmall = 0, nBoard = 0;
+  /**
+   * The streets round (cx, cy) on a map board (ISSUES B101), 1.5 m a pixel: the canals in blue, the streets white over
+   * a grey edge (the pedestrian ones buff, the bigger ones wider), the names of a few of the bigger streets along
+   * them, a red dot where the board stands, north up.
+   */
+  const drawMap = (x: number, y: number, w: number, h: number, cx: number, cy: number) => {
+    const S = 1.5;
+    const px = (mx: number) => x + w / 2 + (mx - cx) / S, py = (my: number) => y + h / 2 - (my - cy) / S;
+    g.save();
+    g.beginPath(); g.rect(x, y, w, h); g.clip();
+    g.fillStyle = '#ebe3cf'; g.fillRect(x, y, w, h);
+    const inView = (p: number[]) => {
+      for (let i = 0; i + 1 < p.length; i += 2) if (Math.abs(p[i] - cx) < (w * S) / 2 + 40 && Math.abs(p[i + 1] - cy) < (h * S) / 2 + 40) return true;
+      return false;
+    };
+    const path = (p: number[]) => { g.beginPath(); for (let i = 0; i + 1 < p.length; i += 2) { if (i) g.lineTo(px(p[i]), py(p[i + 1])); else g.moveTo(px(p[i]), py(p[i + 1])); } };
+    g.fillStyle = '#a9cbe2'; g.strokeStyle = '#a9cbe2'; g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const wp of world.water.polys) if (inView(wp.p)) { path(wp.p); g.closePath(); g.fill(); }
+    for (const l of world.water.lines) if (inView(l.p)) { g.lineWidth = Math.max(2, l.w / S); path(l.p); g.stroke(); }
+    const roads = world.roads.filter((r) => r.k <= 4 && !r.b && inView(r.p)).sort((a, b) => b.k - a.k);
+    for (const pass of [0, 1]) {
+      for (const r of roads) {
+        const wd = r.k <= 1 ? 7 : r.k <= 3 ? 5 : 2;
+        g.lineWidth = pass ? wd : wd + 2;
+        g.strokeStyle = pass ? (r.k === 3 ? '#e9d49a' : '#ffffff') : '#8e8a80';
+        path(r.p); g.stroke();
+      }
+    }
+    g.fillStyle = '#3a3630'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const named = new Set<number>();
+    let labels = 0;
+    for (const r of roads.filter((q) => q.k <= 3 && q.n >= 0).sort((a, b) => a.k - b.k)) {
+      if (labels >= 7 || named.has(r.n)) continue;
+      // Along the longest piece of it in view.
+      let bi = -1, bl = 0;
+      for (let i = 0; i + 3 < r.p.length; i += 2) {
+        const l = Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]), mx = (r.p[i] + r.p[i + 2]) / 2, my = (r.p[i + 1] + r.p[i + 3]) / 2;
+        if (l > bl && Math.abs(mx - cx) < (w * S) / 2 - 24 && Math.abs(my - cy) < (h * S) / 2 - 12) { bl = l; bi = i; }
+      }
+      const name = world.names[r.n];
+      if (bi < 0 || bl < 36 || !name) continue;
+      let ang = Math.atan2(-(r.p[bi + 3] - r.p[bi + 1]), r.p[bi + 2] - r.p[bi]);
+      if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI;
+      g.save();
+      g.translate(px((r.p[bi] + r.p[bi + 2]) / 2), py((r.p[bi + 1] + r.p[bi + 3]) / 2));
+      g.rotate(ang);
+      g.font = `600 ${r.k <= 1 ? 12 : 10}px ${HEI}`;
+      g.fillText(name, 0, 0);
+      g.restore();
+      named.add(r.n);
+      labels++;
+    }
+    g.fillStyle = '#d0281e'; g.beginPath(); g.arc(px(cx), py(cy), 5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.stroke();
+    g.fillStyle = '#3a3630';
+    g.beginPath(); g.moveTo(x + w - 16, y + 6); g.lineTo(x + w - 22, y + 24); g.lineTo(x + w - 16, y + 19); g.lineTo(x + w - 10, y + 24); g.closePath(); g.fill();
+    g.font = `700 10px ${HEI}`; g.fillText('北', x + w - 16, y + 32);
+    g.restore();
+  };
   const smallCell = (): [number, number] => { const k = nSmall++; return [(k % 8) * 256, 1280 + Math.floor(k / 8) * 96]; };
   const border = (x: number, y: number, w: number, h: number, color: string, inset: number) => { g.strokeStyle = color; g.lineWidth = 3; g.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset); };
   const fret = (x: number, y: number, w: number, h: number) => {
@@ -346,6 +408,16 @@ function kitAtlas(texts: string[], used: Map<number, number>, anisotropy: number
       fit(g, right, x + 382, y + 104, 170, 28, '#ffffff');
       smudge(x, y, 512, 192, n + 50);
       slots.set(key, rect(x, y, 512, 192));
+    } else if (kind === Amenity.Board && nBoard < 8) {
+      // The map board's face (观前街 2016; ISSUES B101): a dark green frame, the area's name, the map, 您在此.
+      const x = (nBoard % 8) * 256, y = 1760; nBoard++;
+      const [street, bx, by] = t;
+      g.fillStyle = '#2d4a3b'; g.fillRect(x, y, 256, 288);
+      fit(g, `${street}街区导览图`, x + 128, y + 20, 236, 22, '#f2ead8');
+      fit(g, 'TOURIST MAP', x + 128, y + 40, 200, 11, '#c9d6c6', 600);
+      drawMap(x + 10, y + 52, 236, 212, +bx, +by);
+      fit(g, '● 您在此  YOU ARE HERE', x + 128, y + 276, 220, 12, '#f2ead8', 600);
+      slots.set(key, rect(x, y, 256, 288));
     } else if (kind === Amenity.Brown || kind === Amenity.Park) {
       const [x, y] = smallCell();
       if (kind === Amenity.Brown) {
@@ -604,10 +676,10 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   const kitUsed = new Map<number, number>();
   for (let i = 0; i + S - 1 < data.length; i += S) {
     const k = data[i + 3];
-    if (k === Amenity.NameSign || k === Amenity.Guide || k === Amenity.Brown || k === Amenity.Park) kitUsed.set(k * 100000 + data[i + 4], 1);
+    if (k === Amenity.NameSign || k === Amenity.Guide || k === Amenity.Brown || k === Amenity.Park || k === Amenity.Board) kitUsed.set(k * 100000 + data[i + 4], 1);
   }
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
-  const kitFaces = hasKit ? kitAtlas(world.kitTexts ?? [], kitUsed, anisotropy) : null;
+  const kitFaces = hasKit ? kitAtlas(world, kitUsed, anisotropy) : null;
   let kit = new Merger();
   /** Little flowers over a planter's top: `count` four-sided heads within hx × hz, at about height y. */
   const blooms = (hx: number, hz: number, y: number, seed: number, colours: string[], count = 8) => {
@@ -678,6 +750,15 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       kit.add(plane(3.3, 1.24), at(-3.0, 5.35, 0.0), COLOR.white, K.cell(kind, n));
       add(cyl(0.3, 0.3, 8), at(0, 0.15, 0), grey);
       solid(-0.18, 0.18, -0.18, 0.18, 6.6);
+    } else if (kind === Amenity.Board) {
+      // The tourist map board (观前街 2016; ISSUES B101): two dark green posts, the framed map between them toward the
+      // walkway (+z), a cap over it.
+      const frame = C('#2d4a3b');
+      for (const sx of [-0.62, 0.62]) add(box(0.08, 2.3, 0.08), at(sx, 1.15, 0), frame);
+      add(box(1.36, 1.5, 0.06), at(0, 1.65, 0), frame);
+      add(box(1.44, 0.06, 0.14), at(0, 2.43, 0), frame);
+      kit.add(plane(1.2, 1.35), at(0, 1.62, 0.031), COLOR.white, K.cell(kind, n));
+      solid(-0.7, 0.7, -0.08, 0.08, 2.45);
     } else if (kind === Amenity.Brown) {
       // The plate clamped on the front of its post, not run through by it.
       add(cyl(0.045, 3.0, 8), at(0, 1.5, 0), C('#5d4a3a'));

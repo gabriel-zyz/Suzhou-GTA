@@ -144,6 +144,11 @@ function infillColor(s: Shop, o: Opening): number {
   return shade(hex(s.look?.wall, 0xd9d4cb), o.door === 'window' ? -0.12 : o.door === 'wall' ? 0 : -0.05);
 }
 
+/** One step up from the street into every shop (观前街, 平江路: a granite threshold slab; ISSUES B101): the floor is this much above the ground outside (main.ts). */
+export const STEP = 0.1;
+/** How far into the opening a glass or lattice front stands back from the wall's face (the reveals carried on to it). */
+const RECESS = 0.28;
+
 const SILL = 0.95;
 /** The window's head: low enough to leave a band of lit menus above it under the lintel. */
 const windowTop = (top: number) => (top >= 2.6 ? Math.min(top - 0.6, 2.0) : Math.max(SILL + 0.55, top - 0.5));
@@ -204,11 +209,13 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
   const o = opening(s);
   const top = s.openTop - floor, F = frameColor(s);
   const o0 = s.open0, o1 = s.open1, W = o1 - o0, c = (o0 + o1) / 2;
-  const pane = (x0: number, x1: number, y0: number, y1: number, z = 0.1) => {
+  // A glass or lattice front stands back in the opening (RECESS, ISSUES B101; gap 26): the frame's plane.
+  const DZ = o.door === 'glass' || o.door === 'lattice' ? RECESS : 0.1;
+  const pane = (x0: number, x1: number, y0: number, y1: number, z = DZ) => {
     if (x1 - x0 > 0.05 && y1 - y0 > 0.05) glass.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [0, 0, -1], 0xffffff);
   };
-  const bar = (x: number, y0: number, y1: number, color = F, z = 0.1) => ext.box(x, z, 0.06, 0.07, y0, y1, color);
-  const rail = (x0: number, x1: number, y0: number, y1: number, color = F, z = 0.1) => {
+  const bar = (x: number, y0: number, y1: number, color = F, z = DZ) => ext.box(x, z, 0.06, 0.07, y0, y1, color);
+  const rail = (x0: number, x1: number, y0: number, y1: number, color = F, z = DZ) => {
     if (x1 - x0 > 0.02) ext.box((x0 + x1) / 2, z, x1 - x0, 0.07, y0, y1, color);
   };
   switch (o.door) {
@@ -228,7 +235,7 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
           if (b - a > 1.6) bar((a + b) / 2, foot, head);
           pane(a, b, foot, head - 0.03);
         }
-        dressGlass(k, ext, s, [[o0 + 0.06, o.d0], [o.d1, o1 - 0.06]], foot, head);
+        dressGlass(k, ext, s, [[o0 + 0.06, o.d0], [o.d1, o1 - 0.06]], foot, head, DZ - 0.1);
       }
       if (head < top - 0.15) {
         rail(o0, o1, head - 0.06, head);
@@ -261,14 +268,14 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       const n = o.leaves ?? 6, pw = W / n;
       for (let i = 0; i < n; i++) {
         if (i === n / 2 - 1 || i === n / 2) continue;
-        ext.box(o0 + pw * (i + 0.5), 0.1, pw - 0.015, 0.05, 0, top - 0.02, TIMBER, { front: Tile.Lattice, back: Tile.Lattice });
+        ext.box(o0 + pw * (i + 0.5), DZ, pw - 0.015, 0.05, 0, top - 0.02, TIMBER, { front: Tile.Lattice, back: Tile.Lattice });
         // 满洲窗: coloured panes over the lattice's upper half (陶陶居, 点都德).
         if (s.look?.face?.g === 'stained') {
           const a = o0 + pw * i + 0.06, b = o0 + pw * (i + 1) - 0.06, y0 = top * 0.4, y1 = top * 0.92;
-          ext.quad([a, y0, 0.07], [b, y0, 0.07], [b, y1, 0.07], [a, y1, 0.07], [0, 0, -1], 0xffffff, Tile.Stained);
+          ext.quad([a, y0, DZ - 0.03], [b, y0, DZ - 0.03], [b, y1, DZ - 0.03], [a, y1, DZ - 0.03], [0, 0, -1], 0xffffff, Tile.Stained);
         }
       }
-      for (const x of [o.d0, o.d1]) ext.box(x, 0.1, 0.08, 0.1, 0, top, DARK_TIMBER);
+      for (const x of [o.d0, o.d1]) ext.box(x, DZ, 0.08, 0.1, 0, top, DARK_TIMBER);
       break;
     }
     case 'window': {
@@ -351,6 +358,16 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       break;
     }
   }
+  if (DZ > WALL_T) {
+    // The front set back past the wall's inner face (ISSUES B101; gap 26): the reveals and the soffit carried on from
+    // the wall to the frame, in the shell's reveal colour (shopLayouts.ts shell).
+    const reveal = s.style === BuildingStyle.Traditional ? TIMBER : s.style === BuildingStyle.Commercial ? 0x3b3f45 : 0xa7a39b, z1 = DZ + 0.02;
+    ext.quad([o0, 0, WALL_T], [o0, 0, z1], [o0, top, z1], [o0, top, WALL_T], [1, 0, 0], reveal);
+    ext.quad([o1, 0, z1], [o1, 0, WALL_T], [o1, top, WALL_T], [o1, top, z1], [-1, 0, 0], reveal);
+    ext.quad([o0, top, WALL_T], [o0, top, z1], [o1, top, z1], [o1, top, WALL_T], [0, -1, 0], reveal);
+  }
+  // The granite threshold slab the opening's width, one step up from the ground outside (STEP): its top the floor.
+  if (o.door !== 'none') ext.box(c, -0.17, W + 0.08, 0.34, -STEP, 0, 0x8f8b82);
 }
 
 /**
@@ -358,10 +375,12 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
  * posters, a frosted band, sheets of flats for sale, lit menus high up inside, mannequins, coloured panes, arched heads.
  * `spans` are the panes (local x) either side of the door, from `foot` up to `head`.
  */
-function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, head: number): void {
+function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, head: number, dz = 0): void {
   const g = s.look?.face?.g;
   if (!g) return;
+  // (`dz`: how far the glass stands back from where it used to, RECESS; everything on it goes with it.)
   const sheet = (a: number, b: number, y0: number, y1: number, z: number, tile: number, kit = ext, rep = 1) => {
+    z += dz;
     if (b - a > 0.1 && y1 - y0 > 0.1) kit.quad([a, y0, z], [b, y0, z], [b, y1, z], [a, y1, z], [0, 0, -1], 0xffffff, [tile, rep, 1]);
   };
   for (const [a, b] of spans) {
@@ -380,8 +399,8 @@ function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, 
         break;
       case 'film':
         // A frosted band at eye height, the brand's name too small to read.
-        ext.quad([a, 0.95, 0.09], [b, 0.95, 0.09], [b, 1.65, 0.09], [a, 1.65, 0.09], [0, 0, -1], 0xdfe5e6);
-        ext.quad([a, 1.22, 0.088], [b, 1.22, 0.088], [b, 1.3, 0.088], [a, 1.3, 0.088], [0, 0, -1], hex(s.look?.bg, 0x3a3a3a));
+        ext.quad([a, 0.95, 0.09 + dz], [b, 0.95, 0.09 + dz], [b, 1.65, 0.09 + dz], [a, 1.65, 0.09 + dz], [0, 0, -1], 0xdfe5e6);
+        ext.quad([a, 1.22, 0.088 + dz], [b, 1.22, 0.088 + dz], [b, 1.3, 0.088 + dz], [a, 1.3, 0.088 + dz], [0, 0, -1], hex(s.look?.bg, 0x3a3a3a));
         break;
       case 'menu':
         // Lit menu boxes hung high inside, over the counter.
@@ -391,7 +410,7 @@ function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, 
         // Mannequins in the window: a stand, legs, a coloured top, a head.
         const n = w > 1.7 ? 2 : 1;
         for (let i = 0; i < n; i++) {
-          const x = a + (w * (i + 0.5)) / n, z = 0.55, c = [0x2a2a2a, 0xc8b89a, 0x3a5a8a, 0x8a2a2a, 0xe8e4dc][(s.seed + i) % 5];
+          const x = a + (w * (i + 0.5)) / n, z = 0.55 + dz, c = [0x2a2a2a, 0xc8b89a, 0x3a5a8a, 0x8a2a2a, 0xe8e4dc][(s.seed + i) % 5];
           ext.cyl(x, z, 0.16, 0, 0.03, 0x666666, 8);
           ext.cyl(x, z, 0.02, 0.03, 0.75, 0x666666, 4);
           ext.box(x, z, 0.3, 0.16, 0.75, 1.0, 0x3a3a40);
@@ -412,7 +431,7 @@ function dressGlass(k: Kit, ext: Kit, s: Shop, spans: number[][], foot: number, 
         for (let k = 0; k < n; k++) {
           const a0 = Math.PI - (k / n) * Math.PI, a1 = Math.PI - ((k + 1) / n) * Math.PI;
           const x0 = m + r * Math.cos(a0), x1 = m + r * Math.cos(a1), y0 = spring + r * Math.sin(a0), y1 = spring + r * Math.sin(a1);
-          ext.quad([x0, y0, 0.085], [x1, y1, 0.085], [x1, head, 0.085], [x0, head, 0.085], [0, 0, -1], clad);
+          ext.quad([x0, y0, 0.085 + dz], [x1, y1, 0.085 + dz], [x1, head, 0.085 + dz], [x0, head, 0.085 + dz], [0, 0, -1], clad);
         }
         break;
       }
@@ -618,7 +637,7 @@ export class ShopFronts {
     const props = new Set(s.look!.props);
     const o = opening(s);
     const out: Placed[] = [];
-    const floorTop = s.openTop - s.floor;
+    const floorTop = s.openTop - (s.floor - STEP);
     const traditional = s.style === BuildingStyle.Traditional;
     // ----- on the wall, over people's heads -----
     if (props.has('lanterns')) {
@@ -626,19 +645,19 @@ export class ShopFronts {
       // a pair on brackets either side of the board, clear of the canopy or tiled eave below it.
       if (traditional && s.openTop >= 2.7) {
         const a = s.open0 + 0.35, b = s.open1 - 0.35, n = Math.max(2, Math.min(4, Math.round((b - a) / 1.5) + 1));
-        for (let i = 0; i < n; i++) out.push({ type: 'lantern', x: a + ((b - a) * i) / (n - 1), z: -0.55, w: 0.4, d: 0.4, y: 2.88 - s.floor });
+        for (let i = 0; i < n; i++) out.push({ type: 'lantern', x: a + ((b - a) * i) / (n - 1), z: -0.55, w: 0.4, d: 0.4, y: 2.88 - (s.floor - STEP) });
       } else {
         const topY = traditional ? s.band - 0.12 : s.style === BuildingStyle.Commercial ? 4.3 : 3.1;
-        for (const side of [-1, 1]) out.push({ type: 'lantern', x: side * (s.half - 0.18), z: -0.38, w: 0.4, d: 0.4, y: topY - s.floor });
+        for (const side of [-1, 1]) out.push({ type: 'lantern', x: side * (s.half - 0.18), z: -0.38, w: 0.4, d: 0.4, y: topY - (s.floor - STEP) });
       }
     }
     // Out from the corner pier, above the opening; under the pent roof on a two-storey old house.
-    if (props.has('cross')) out.push({ type: 'cross', x: s.half - 0.12, z: -0.38, w: 0.1, d: 0.62, y: traditional && s.openTop >= 2.7 ? 2.12 - s.floor : floorTop + 0.15 });
+    if (props.has('cross')) out.push({ type: 'cross', x: s.half - 0.12, z: -0.38, w: 0.1, d: 0.62, y: traditional && s.openTop >= 2.7 ? 2.12 - (s.floor - STEP) : floorTop + 0.15 });
     if (props.has('pole')) out.push({ type: 'pole', x: Math.min(s.half - 0.1, s.open1 + 0.12), z: -0.1, w: 0.16, d: 0.16 });
     if (props.has('flag') && floorTop >= 2.4) {
       // Under the pent roof, or under the board; not on the newer houses, whose boards hang too low for it.
       const topY = traditional ? (s.openTop >= 2.7 ? 2.85 : 2.62) : s.style === BuildingStyle.Commercial ? 3.45 : 0;
-      if (topY > 2.5) out.push({ type: 'flag', x: Math.max(-s.half + 0.1, s.open0 - 0.05), z: -0.36, w: 0.04, d: 0.42, y: topY - s.floor });
+      if (topY > 2.5) out.push({ type: 'flag', x: Math.max(-s.half + 0.1, s.open0 - 0.05), z: -0.36, w: 0.04, d: 0.42, y: topY - (s.floor - STEP) });
     }
     // (A chain's own posters are on its glass already: dressGlass.)
     if (props.has('posters') && !s.look?.face?.g && o.door === 'glass' && o.d0 > s.open0 + 0.75) {
@@ -649,7 +668,7 @@ export class ShopFronts {
     }
     // A chain's: neon tubes round the board; an ATM through the wall beside a bank's door; menu screens
     // hung inside over the counter; 太二's comics drawn over the front (chainFaces.mjs).
-    if (props.has('neon') && s.board) out.push({ type: 'neon', x: 0, z: -0.15, w: s.board.half * 2 + 0.16, d: 0, y: s.board.bottom - s.floor });
+    if (props.has('neon') && s.board) out.push({ type: 'neon', x: 0, z: -0.15, w: s.board.half * 2 + 0.16, d: 0, y: s.board.bottom - (s.floor - STEP) });
     if (props.has('atm') && o.door === 'glass' && s.open1 - 0.06 - o.d1 >= 0.85) out.push({ type: 'atm', x: (o.d1 + s.open1 - 0.06) / 2, z: 0.05, w: Math.min(0.9, s.open1 - 0.06 - o.d1), d: 0 });
     if (props.has('screens') && s.depth > 2.5 && floorTop > 2.0) out.push({ type: 'screens', x: 0, z: Math.min(1.6, s.depth - 0.6), w: Math.min(3.2, s.room1 - s.room0 - 0.6), d: 0 });
     if (s.look?.face?.g === 'comic') out.push({ type: 'comic', x: 0, z: -0.012, w: s.half * 2, d: 0 });
@@ -726,14 +745,14 @@ export class ShopFronts {
     const bg = look.bg[0] === '#' ? look.bg : look.bg === 'none' ? '#d7141f' : '#1a1511';
     const ink = look.ink === 'gold' || look.bg === 'lacquer' || look.bg === 'wood' ? '#f3d98b' : look.bg === 'none' ? '#ffffff' : look.ink;
     const id = lookFor({ bg, ink, font: 'hei', lay: 'vertical' });
-    this.addVerticalSigns(s, p.x, p.z, p.w / 2 + 0.008, p.d - 0.08, s.floor + 0.22, 1.0, id, text);
+    this.addVerticalSigns(s, p.x, p.z, p.w / 2 + 0.008, p.d - 0.08, s.floor - STEP + 0.22, 1.0, id, text);
   }
 
   private flagSign(s: Shop, p: Placed, lookFor: (l: SignLook) => number): void {
     const ch = [...(s.name ?? '')].find((c) => /[⺀-鿿]/.test(c));
     if (!ch) return;
     const id = lookFor({ bg: '#f2efe6', ink: '#b3211d', font: 'kai', lay: 'vertical' });
-    this.addVerticalSigns(s, p.x, p.z, 0.022, 0.38, s.floor + p.y! - 1.0, 0.9, id, ch);
+    this.addVerticalSigns(s, p.x, p.z, 0.022, 0.38, s.floor - STEP + p.y! - 1.0, 0.9, id, ch);
   }
 
   /** Lettering on both broad faces of something standing out from the wall (faces along the street). */
@@ -757,6 +776,9 @@ export class ShopFronts {
     ext.frame(s, floor);
     glass.frame(s, floor);
     buildDoor(k, ext, glass, s, floor);
+    // What stands outside stands on the ground, a step below the floor (STEP, ISSUES B101).
+    k.frame(s, floor - STEP);
+    ext.frame(s, floor - STEP);
     for (const p of this.placed.get(s.id) ?? []) drawProp(k, ext, s, p);
   }
 }
@@ -905,7 +927,7 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
     }
     case 'atm': {
       // 自助取款机 through the wall: a steel panel over the pane, the machine's face lit, a little hood over it.
-      const top = Math.min(s.openTop - s.floor, 2.2);
+      const top = Math.min(s.openTop - (s.floor - STEP), 2.2);
       ext.quad([x - w / 2, 0, z], [x + w / 2, 0, z], [x + w / 2, top - 0.06, z], [x - w / 2, top - 0.06, z], [0, 0, -1], 0x9ea3a8);
       k.quad([x - 0.32, 0.85, z - 0.01], [x + 0.32, 0.85, z - 0.01], [x + 0.32, 1.75, z - 0.01], [x - 0.32, 1.75, z - 0.01], [0, 0, -1], 0xffffff, Tile.Atm);
       ext.box(x, z - 0.1, 0.72, 0.2, 1.75, 1.82, 0x6a6e72);
@@ -913,7 +935,7 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
     }
     case 'screens': {
       // 点餐屏: a row of lit menu screens on a bar from the ceiling.
-      const ceil = s.ceiling - s.floor, n = Math.max(2, Math.min(4, Math.round(w / 0.9))), sw = w / n;
+      const ceil = s.ceiling - (s.floor - STEP), n = Math.max(2, Math.min(4, Math.round(w / 0.9))), sw = w / n;
       ext.box(x, z, w, 0.04, ceil - 0.2, ceil - 0.16, BLACK);
       for (let i = 0; i < n; i++) {
         const a = x - w / 2 + i * sw + 0.04, b = a + sw - 0.08;
@@ -924,7 +946,7 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
     }
     case 'comic': {
       // 太二: the front round the opening drawn over in black on white, behind the board.
-      const band = s.band - s.floor, top = s.openTop - s.floor, h = s.half;
+      const band = s.band - (s.floor - STEP), top = s.openTop - (s.floor - STEP), h = s.half;
       for (const [a, b, y0, y1] of [[-h, s.open0, 0, band], [s.open1, h, 0, band], [s.open0, s.open1, top, band]]) {
         if (b - a > 0.05 && y1 - y0 > 0.05) ext.quad([a, y0, z], [b, y0, z], [b, y1, z], [a, y1, z], [0, 0, -1], 0xffffff, [Tile.Comic, Math.max(1, Math.round((b - a) / 1.2)), Math.max(1, Math.round((y1 - y0) / 1.2))]);
       }

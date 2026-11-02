@@ -312,9 +312,10 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
   const weight = look.font === 'song' ? '900' : '700';
   const ink = inkStyle(g, look.ink, h * 0.15, h * 0.85);
   const ink2 = look.ink2 ? inkStyle(g, look.ink2, h * 0.6, h) : ink;
-  // Letters straight on the wall get an edge, so they read on any facade.
+  // Letters straight on the wall get an edge, so they read on any facade; not the rooftop names, solid letters
+  // against the sky (ISSUES B101).
   let edge: string | null = null;
-  if (!flat) {
+  if (!flat && !look.roof) {
     edge = look.ink === 'steel' ? '#2f3438' : look.ink[0] === '#' && luminance(look.ink) < 0.55 ? '#fbefe0' : '#2f3438';
     g.strokeStyle = edge;
     g.lineWidth = Math.max(2, h * 0.07);

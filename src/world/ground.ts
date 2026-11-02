@@ -7,6 +7,7 @@ import { groundDetail } from './surfaceDetail';
 import { surface as shaded } from './shading';
 import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
+import { BIKE_LANE, BIKE_LANES_FROM } from './turnLanes';
 
 export { APRON };
 
@@ -106,7 +107,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     // wider, so no ground shows in the hand's breadth between them; with flower boxes between them
     // (道前街) the asphalt runs on under the boxes.
     const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
-    addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)]);
+    addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)], trackLanes(r, s));
   }
   // Under each junction where a street ends, asphalt out to its reach, below every street there: no bare ground
   // left where ribbons end square at a slant or round a bend (临顿路 into 齐门路, R42), or stop short of a paved
@@ -132,6 +133,20 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     child.matrixAutoUpdate = false;
   }
   return group;
+}
+
+/**
+ * The lanes of a road for the wheel tracks on its asphalt (surfaceDetail.ts, ISSUES B101): [lane width, where the
+ * lanes are counted from across the ribbon] as markings.ts lays them out (3.2 m lanes from the centre line on a two-way
+ * road, across the width on a one-way one; a 小马路 with non-motor lanes has one motor lane each way inside them, the
+ * width given negative so the tracks stop there). None on the lanes, which have no lanes.
+ */
+function trackLanes(r: RoadData, s: RoadStandard): [number, number] | undefined {
+  if (s > RoadStandard.Street || r.w < 6) return undefined;
+  const half = r.w / 2;
+  if (s === RoadStandard.Street && !r.o && r.w >= BIKE_LANES_FROM) return [-(half - BIKE_LANE), 0];
+  const span = r.o ? r.w : half, n = Math.max(1, Math.floor(span / 3.2));
+  return [span / n, r.o ? half : 0];
 }
 
 /**
