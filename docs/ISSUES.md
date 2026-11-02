@@ -4442,6 +4442,8 @@
 - **台北狂飆的点击链路（11-02 的版本）**：`button.ti-btn.primary`（開始遊戲）→ `button.cty-card.here`（城市卡，别的城市要付费）→ `button.sv-skip`（跳过开场动画，B93 时还没有这一步）→ `.ph-close`（关提示）。按 `offsetParent` 判断按钮可不可见不可靠（标题页藏起来是改透明度），靠截图确认。它的游戏时钟开局固定 16:00、32°，看着是普通下午。开局约一分钟后会弹比赛公告窗（深色大窗带书店宣传图），脚本每次拍之前把真正在最上层的 close 类按钮点掉（`elementFromPoint` 确认）；`SIDE=taipei` 只重拍它那一半，和已有的我们这半拼图。
 - **坑**：我们这边用 `time=16:00` 对照不公平：11 月苏州 17 点日落，`clock.ts` 从日落前一小时就进黄昏那套光，太阳弱、影子淡，整张发灰。对照要用 `time=14:00&weather=晴`（天气按日期随机，16:00 那次还碰上阴天）。
 - **检查**：`QUERY="time=14:00&weather=晴&lang=zh" node scripts/side-by-side.mjs gqj` 出 12 张图，右边的台北狂飆是街景（不是标题页）。
+- **两组机位**：观前街 `QUERY="time=14:00&weather=晴" node scripts/side-by-side.mjs gqj`（出生点），干将东路 `SPOT=600,-37,1.5708 QUERY="time=14:00&weather=晴" node scripts/side-by-side.mjs gjd`。台北狂飆的比赛通知弹窗会盖住后两张，脚本每张前按一遍页面最上层的关闭按钮；被盖的用 `SIDE=taipei` 只重拍它那边。
+- **用这些图跑的找差距工作流**（7 维度找 → 两位质疑者核 → 综合）在云 session 额度用完前跑了一半，42 条、核完 26 条，全部原始材料导出在 [gaps-vs-taipei-rush.md](gaps-vs-taipei-rush.md)，本地接着核剩下的 16 条和做综合（文末有步骤）。
 
 ## 通用经验
 
