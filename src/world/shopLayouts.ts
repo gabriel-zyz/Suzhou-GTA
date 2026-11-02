@@ -359,8 +359,9 @@ export function shell(k: Kit, s: Shop, floor: number): void {
 export function shutter(k: Kit, s: Shop, floor: number, far: boolean): void {
   k.frame(s, floor);
   const top = s.openTop - floor;
-  // (仁恒仓街's empty units stand lit and bare behind the glass, as the far glimpse of a room; no shutter.)
-  if (far || s.mall) {
+  // (仁恒仓街's empty units stand lit and bare behind the glass, as the far glimpse of a room; no shutter. So does a
+  // named shop whose house is too shallow for a room: a lit window rather than a daytime shutter, ISSUES B96.)
+  if (far || s.mall || (s.shallow && s.name)) {
     k.quad([s.open0, 0, WALL_T + 0.02], [s.open1, 0, WALL_T + 0.02], [s.open1, top, WALL_T + 0.02], [s.open0, top, WALL_T + 0.02], [0, 0, -1], plugTint(s.kind), Tile.Plug);
     return;
   }

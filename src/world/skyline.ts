@@ -74,7 +74,8 @@ const enum Kind {
 const PALETTES: Record<number, THREE.Color[]> = {
   [Kind.Glass]: ['#8ea3b3', '#7d93a4', '#9fb1be', '#6f8597', '#a7b6c0', '#88a0ad', '#b0bcc4', '#7b8f9c'].map((c) => new THREE.Color(c)),
   [Kind.Stone]: ['#d6cbb8', '#cfc6b6', '#e0d8c8', '#c8bfae'].map((c) => new THREE.Color(c)),
-  [Kind.Flats]: ['#ece7dc', '#e4dccd', '#f0ece4', '#ddd6ca', '#e6ddd0', '#d9d4cc', '#e8e0d2', '#d8c9b4', '#cfc8bd'].map((c) => new THREE.Color(c)),
+  // (Twelve percent darker than first drawn: a sunlit row of them 400 m down 干将东路 read as a white wall; ISSUES B98.)
+  [Kind.Flats]: ['#ece7dc', '#e4dccd', '#f0ece4', '#ddd6ca', '#e6ddd0', '#d9d4cc', '#e8e0d2', '#d8c9b4', '#cfc8bd'].map((c) => new THREE.Color(c).multiplyScalar(0.88)),
   [Kind.Low]: ['#d8d4cc', '#cfcac2', '#c9c6c0', '#e0dcd4'].map((c) => new THREE.Color(c)),
 };
 
@@ -278,10 +279,10 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         } else if (kind < 2.5) {
           // Flats: a window and a balcony slab to each 3 m storey; plain ground floor and parapet.
           float rows = step(3.5, vFacade.y) * step(vFacade.y, top - 2.0);
-          float win = pulse(vFacade.x, 3.6, 0.46, fw.x) * pulse(vFacade.y - 1.2, 3.0, 0.45, fw.y) * rows;
-          float slab = pulse(vFacade.y - 0.2, 3.0, 0.1, fw.y) * rows;
-          diffuseColor.rgb *= 1.0 - 0.1 * slab;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.33, 0.38, 0.42), win * 0.75);
+          float win = pulse(vFacade.x, 3.6, 0.55, fw.x) * pulse(vFacade.y - 1.2, 3.0, 0.48, fw.y) * rows;
+          float slab = pulse(vFacade.y - 0.2, 3.0, 0.14, fw.y) * rows;
+          diffuseColor.rgb *= 1.0 - 0.2 * slab;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.35, 0.4), win * 0.85);
           mirror = 0.12 * win;
           cell = floor(vec2(vFacade.x / 3.6, (vFacade.y - 1.2) / 3.0));
           pane = win;
@@ -307,7 +308,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         outgoingLight += lamp * lit * 0.75;
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
-        float skyHaze = max(1.0 - exp(-skyDist / 4500.0), 0.9 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
+        // (Two tenths of the towers' own colour kept at 5–8 km, so they stand off the sky; ISSUES B95.)
+        float skyHaze = max(1.0 - exp(-skyDist / 5500.0), 0.75 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
         // Rain and fog hide the far towers (world/weather.ts).
         // The morning mist hides the towers as it does the far streets (ISSUES B86).
         skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));

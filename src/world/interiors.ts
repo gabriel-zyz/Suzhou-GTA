@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { quality } from '../quality';
+import { surface } from './shading';
 import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { NIGHT, SHOPS_OPEN } from './night';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
@@ -78,7 +79,9 @@ const LIT_TILES: [number, number][] = [[Tile.Tube % 8, Math.floor(Tile.Tube / 8)
  */
 function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
-  const uniforms = { uGlow: { value: 0.3 }, uNear: { value: PLUG_NEAR }, uNight: NIGHT, uShops: SHOPS_OPEN };
+  // By day the room gets half the street's sky light and a little of its own (ISSUES B95: it used to be
+  // brighter than the sunlit pavement outside); at night 0.85 as before (B55).
+  const uniforms = { uGlow: { value: 0.12 }, uRoomSky: { value: 0.38 }, uNear: { value: PLUG_NEAR }, uNight: NIGHT, uShops: SHOPS_OPEN };
   const lit = LIT_TILES.map(([x, y]) => `(abs(tile.x - ${x.toFixed(1)}) < 0.5 && abs(tile.y - ${y.toFixed(1)}) < 0.5)`).join(' || ');
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -87,7 +90,7 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTile = aTile;\nvTUv = uv;\nvLate = aLate;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvIntWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uNight;\nuniform float uShops;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
+      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uRoomSky;\nuniform float uNight;\nuniform float uShops;\nuniform float uNear;\nvarying vec2 vTile;\nvarying vec2 vTUv;\nvarying vec3 vIntWorld;\nvarying float vLate;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         float unlit = vTile.y > ${(UNLIT - 0.5).toFixed(1)} ? 1.0 : 0.0;
         vec2 tile = vec2(vTile.x, vTile.y - unlit * ${UNLIT.toFixed(1)});
@@ -96,9 +99,11 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
         vec2 tileF = 0.006 + fract(vTUv) * 0.988;
         vec2 atlasUv = vec2((tile.x + tileF.x) / 8.0, 1.0 - (tile.y + 1.0 - tileF.y) / ${TILE_ROWS.toFixed(1)});
         vec4 texel = textureGrad(map, atlasUv, dFdx(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}), dFdy(vTUv) * vec2(0.1235, 0.1235 * 8.0 / ${TILE_ROWS.toFixed(1)}));
-        diffuseColor *= texel;
-        // By day a room gets less light than the street outside (art-style「店里面」灯).
-        diffuseColor.rgb *= mix(0.78, 1.0, unlit);`)
+        diffuseColor *= texel;`)
+      // By day a room gets less of the sky's light than the street outside (art-style「店里面」灯); the sun
+      // through the door (direct light) is left alone, so the floor by the door is as bright as the pavement.
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        reflectedLight.indirectDiffuse *= mix(mix(uRoomSky, 1.0, uNight), 1.0, unlit);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // At night the room is lit brighter than the street (ISSUES B55).
         float glow = (${lit}) ? 0.95 : mix(uGlow, 0.85, uNight);
@@ -141,7 +146,8 @@ export class Interiors {
     this.material = interiorMaterial(atlas, false);
     // (Lambert too: no highlight on the glass; the sky's sheen on it is the facade's business. Flat panes,
     // drawn once rather than back then front: ISSUES F16.)
-    this.glass = new THREE.MeshLambertMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true });
+    // (On the PBR tiers the window glass reflects the sky a little, like the facades' (B94); Lambert on the low tier. ISSUES B96.)
+    this.glass = surface({ color: 0xcfe3ea, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }, { roughness: 0.08, metalness: 0, env: 0.7 });
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
     const wall = new Kit(true);

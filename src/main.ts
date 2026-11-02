@@ -56,7 +56,7 @@ import { FrameProfile } from './dev/frameProfile';
 import { Resolution } from './resolution';
 import { quality } from './quality';
 import { halveFresh, halveTextures, halved } from './world/textureSize';
-import { ThirdPersonCamera } from './player/camera';
+import { NEAR_FOLLOW, ThirdPersonCamera } from './player/camera';
 import { Minimap } from './minimap';
 import { BigMap } from './bigmap';
 import { PauseMenu } from './pause';
@@ -159,7 +159,7 @@ function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number
   return { fwd: l.hl * 0.36, up: (def?.h ?? 1.45) * 0.74 };
 }
 // Blue overhead, a blue-grey haze at the horizon (docs/art-style.html; world/clock.ts's day look).
-const SKY = { top: '#6f9bc9', horizon: '#b3c2ce', fog: '#a7b8c8' };
+const SKY = { top: '#5a8fc8', horizon: '#9db4ca', fog: '#8fa7c2' };
 /** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
 const GRADE = 0.6;
 /** How far the city is drawn (the buildings' cull distance). */
@@ -168,7 +168,7 @@ const FOG_FAR = 2200;
  * The clear-weather fog (art-style「远处的简化」, ISSUES B86): the air's blue from 30 m on, everything the haze's
  * colour by 1900 m, so the far streets go bluer and fainter, layer on layer.
  */
-const AIR = { near: 30, far: 1900 };
+const AIR = { near: 60, far: 1900 };
 /** The morning mist (weather.ts MIST): 25 m clear to all mist by 800 m. */
 const MIST_AT = { near: 25, far: 800 };
 /** Parked vehicles nearer than this show in full detail, further off as plain stand-ins. */
@@ -189,11 +189,12 @@ function createSky(): THREE.Mesh {
       }
       void main() {
         float up = clamp(vDir.y, 0.0, 1.0);
-        vec3 c = mix(horizon, top, pow(up, 0.55));
+        vec3 c = mix(horizon, top, pow(up, 0.45));
         vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9);
         float n = noise(p) * 0.5 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.2;
-        float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.18, 0.5, up));
-        c = mix(c, cloud, streak * 0.35);
+        // Kept low over the horizon and thin (ISSUES B95): a clear day mustn't read as overcast.
+        float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.10, 0.28, up));
+        c = mix(c, cloud, streak * 0.2);
         vec2 q = vDir.xz / (vDir.y + 0.15) * 0.9;
         float m = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
         c = mix(c, cloud * (0.82 + 0.25 * m), cover * smoothstep(-0.05, 0.08, vDir.y));
@@ -799,6 +800,7 @@ async function main(): Promise<void> {
   // (the water's reflection, the main view).
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
+  if (params.get('cam') === 'near') Object.assign(view, NEAR_FOLLOW);
   view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? null;
   // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
   view.ground = (x, y, ref) => {

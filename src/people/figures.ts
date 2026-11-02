@@ -713,12 +713,14 @@ varying vec4 vTintTop;
 varying vec4 vTintBottom;
 varying vec4 vTintShoes;
 varying vec4 vTintHair;
-vec3 recolour(vec3 c, float l, float m, vec4 tint, vec4 avg) {
+vec3 recolour(vec3 c, float l, float m, vec4 tint, vec4 avg, float kMax) {
   if (m <= 0.0 || tint.a <= 0.0) return c;
   // Lighter and darker than the garment's average as the photograph is, a little evened out.
-  float k = clamp(pow(l / max(avg.w, 1e-3), 0.8), 0.15, 2.5);
-  // No brighter than white: the grade would make a glow of it.
-  return mix(c, min(tint.rgb * k, vec3(0.92)), m * tint.a);
+  float k = clamp(pow(l / max(avg.w, 1e-3), 0.8), 0.15, kMax);
+  // A dark tint times k is still black, so the photograph's creases, seams and highlights are also
+  // added on (ISSUES B95: the hero's jacket was a flat black cut-out). No brighter than white: the
+  // grade would make a glow of it.
+  return mix(c, clamp(tint.rgb * k + 0.04 * (k - 1.0), 0.0, 0.92), m * tint.a);
 }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 vec3 worn = texture2D(uMask, vMapUv).rgb;
@@ -726,10 +728,10 @@ float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
 int avg0 = ${look.batched ? 'vAvatar * 4' : '0'};
 // Body, head and hair side by side in each avatar's part of the texture.
 if (fract(vMapUv.x * uCols) < 0.3333) {
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0]);
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1]);
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2]);
-} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3]);`)
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0], 2.5);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1], 2.5);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2], 2.5);
+} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);`)
       // After dark the shopfronts, lamps and lit rooms light people a little all round, so they aren't black
       // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.28 * uNight;');
@@ -817,7 +819,7 @@ function hairMaterial(): THREE.MeshLambertMaterial {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += aSway * aFlex;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_fragment>', 'vec4 hairTex = texture2D(map, vMapUv);\ndiffuseColor.rgb *= hairTex.r;\ndiffuseColor.a *= hairTex.a;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb += hairTex.g * vec3(0.075, 0.07, 0.065);');
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb += hairTex.g * vec3(0.12, 0.112, 0.104);');
   };
   material.customProgramCacheKey = () => 'figure-hair';
   return material;

@@ -111,7 +111,8 @@ export interface Character {
 
 // ---------- palette ----------
 const SKIN = { fair: '#ecc9a9', light: '#e2b894', mid: '#d9a880', warm: '#c99470', tan: '#b88560', pink: '#f0cdb8', dark: '#8a5a3c' };
-const HAIR = { black: '#17130f', dark: '#2a1e17', brown: '#4a3326', dyed: '#6b4630', grey: '#8f8b86', white: '#d6d2ca', blond: '#c9a35e', wine: '#5a2a2e' };
+// Black hair is a deep brown in daylight, not a hole (ISSUES B95; was #17130f / #2a1e17).
+const HAIR = { black: '#2a211b', dark: '#3a2b22', brown: '#4a3326', dyed: '#6b4630', grey: '#8f8b86', white: '#d6d2ca', blond: '#c9a35e', wine: '#5a2a2e' };
 const BLACK = '#25272b', NAVY = '#2b3a54', GREY = '#767b80', KHAKI = '#a39478';
 
 /**

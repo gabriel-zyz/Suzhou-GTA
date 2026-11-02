@@ -19,7 +19,7 @@ const SLAB = 0.45;
 const WEB = 0.62;
 
 const COLOR = {
-  asphalt: new THREE.Color('#4b4d51'),
+  asphalt: new THREE.Color('#5c5e62'),
   barrier: new THREE.Color('#d9d6cd'),
   side: new THREE.Color('#c7c3b9'),
   soffit: new THREE.Color('#8d8a83'),

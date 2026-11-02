@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NIGHT } from '../world/night';
+import { PBR } from '../world/shading';
 import { RAIN } from '../world/weather';
 import { carGeometry, carLayout, rimOf, withPlates } from './cars';
 import type { Rim } from './shell';
@@ -730,7 +731,9 @@ vec3 streetEnv(vec3 r) {
  * where a door or the bonnet has come off the inside of the body shows, dark.
  */
 export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false, dents, wreck, traits, bus = false }: { lamps?: Lamps; instanced?: boolean; dents?: THREE.Vector4[]; wreck?: WreckLook; traits?: { value: number }; bus?: boolean } = {}): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12, side: wreck ? THREE.DoubleSide : THREE.FrontSide });
+  // Physical for its clear coat (ISSUES B97): on the PBR tiers the paint's hard sun highlight comes from the coat, over a
+  // softer colour layer, so a black car's roof shows a white edge of sky too; the low tier (no environment map) has no coat.
+  const material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12, side: wreck ? THREE.DoubleSide : THREE.FrontSide, clearcoat: PBR ? 1 : 0, clearcoatRoughness: 0.12 });
   // (A bus's doors knocked off, ISSUES V35.)
   if (wreck) material.defines = bus ? { WRECK: '', BUSWRECK: '' } : { WRECK: '' };
   // Crash dents: a single vehicle's own (up to MAX_DENTS), or traffic's one per car from aDent.
@@ -971,10 +974,20 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         float rk = floor(vKind + 0.5);
-        roughnessFactor = rk > 1.5 && rk < 2.5 ? 0.12 : rk > 2.5 && rk < 3.5 ? 0.9 : rk > 0.5 && rk < 1.5 ? mix(0.22, 0.6, age) + 0.35 * low * wear.g : rk > 8.5 && rk < 9.5 || rk > 25.5 ? 0.9 : (rk > 12.5 && rk < 13.5) || (rk > 16.5 && rk < 17.5) ? 0.25 : 0.6;
+        // (The paint's colour layer soft, its shine the clear coat's: ISSUES B97; was mix(0.22, 0.6, age).)
+        roughnessFactor = rk > 1.5 && rk < 2.5 ? 0.12 : rk > 2.5 && rk < 3.5 ? 0.9 : rk > 0.5 && rk < 1.5 ? mix(0.45, 0.72, age) + 0.25 * low * wear.g : rk > 8.5 && rk < 9.5 || rk > 25.5 ? 0.9 : (rk > 12.5 && rk < 13.5) || (rk > 16.5 && rk < 17.5) ? 0.25 : 0.6;
         #ifdef WRECK
         roughnessFactor = mix(roughnessFactor, 0.95, uLook.y);
         if (!gl_FrontFacing) roughnessFactor = 0.9;
+        #endif`,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        #ifdef USE_CLEARCOAT
+        // The coat only where the paint still has it (worn, chipped, muddy: none), none on glass, chrome, tyres.
+        material.clearcoat *= gloss * (rk > 0.5 && rk < 1.5 ? 1.0 : 0.0);
+        material.clearcoatRoughness = mix(0.08, 0.2, age);
         #endif`,
       )
       .replace(
@@ -1099,6 +1112,15 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
         float film = screenGlass ? 0.0 : frontSide ? (tint > 2.5 ? 0.7 : tint > 0.5 ? 0.35 : 0.0) : (tint > 1.5 ? 0.92 : tint > 0.5 ? 0.45 : 0.0);
         diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
         diffuseColor.a = mix(mix(0.3, 0.88, fres), mix(0.86, 0.97, fres), film);
+        // From 10 m out to 35 m the pane turns into glass seen from the street (ISSUES B97): a dark pane with the sky
+        // lighter on its upper half, nearly opaque; up close one still sees in.
+        {
+          float farK = smoothstep(10.0, 35.0, length(vViewPosition));
+          float upness = clamp(dot(nn, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), -1.0, 1.0);
+          vec3 farGlass = mix(vec3(0.03, 0.035, 0.04), env * 0.95, 0.35 + 0.45 * clamp(upness * 2.0 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, farGlass, farK * (1.0 - film * 0.5));
+          diffuseColor.a = mix(diffuseColor.a, 0.82, farK);
+        }
         // Rain on the glass (ISSUES B82): drops, and on the side windows the runs down from them.
         if (uRain > 0.01) {
           bool side = abs(vGlassN.x) > 0.5;

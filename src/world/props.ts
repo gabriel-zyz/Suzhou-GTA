@@ -25,10 +25,13 @@ function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /** Flat-shaded in one colour (the atlas's white cell under it). */
-function colored(geometry: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
+function colored(geometry: THREE.BufferGeometry, color: string, smooth = false): THREE.BufferGeometry {
+  // (Smooth: the normals averaged over the shared vertices before the faces are split, so a ball shades round
+  // rather than in facets; ISSUES B98.)
+  if (smooth && geometry.index) geometry.computeVertexNormals();
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
   g.deleteAttribute('uv');
-  g.computeVertexNormals();
+  if (!smooth) g.computeVertexNormals();
   const c = new THREE.Color(color);
   const n = g.getAttribute('position').count;
   const colors = new Float32Array(n * 3), uvs = new Float32Array(n * 2);
@@ -65,7 +68,7 @@ function blob(r: number, x: number, y: number, z: number, sy: number, color: str
     p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * sy, p.getZ(i) * k);
   }
   g.translate(x, y, z);
-  return colored(g, color);
+  return colored(g, color, detail > 0);
 }
 
 /** A branch from (x0, y0, z0) to (x1, y1, z1), in one colour. */
@@ -121,11 +124,13 @@ function cards(cx: number, cy: number, cz: number, rx: number, ry: number, n: nu
     if (hang) e.set((rnd() - 0.5) * 0.25, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.2);
     else e.set((rnd() - 0.5) * 1.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9);
     q.setFromEuler(e);
-    const out = new THREE.Vector3(x, y + 0.6, z).normalize();
     const vs = corners.map(([a, b]) => v.set(a * sz, hang ? (b - 0.5) * sz * 1.9 : b * sz, 0).applyQuaternion(q).add(new THREE.Vector3(px, py, pz)).clone());
+    // Each corner's normal from the crown's centre through it (lifted a little), so one card shades across
+    // itself as part of the ball, not a flat wedge (ISSUES B98; the card used to share one normal).
+    const outs = vs.map((c) => new THREE.Vector3((c.x - cx) / rx, (c.y - cy) / ry + 0.6, (c.z - cz) / rx).normalize());
     for (const k of [0, 1, 2, 0, 2, 3]) {
       pos.push(vs[k].x, vs[k].y, vs[k].z);
-      nor.push(out.x, out.y, out.z);
+      nor.push(outs[k].x, outs[k].y, outs[k].z);
       uv.push(uvs[k][0], uvs[k][1]);
       const sh = Math.min(0.9, Math.max(0.42, 0.45 + 0.45 * ((vs[k].y - (cy - ry)) / (2 * ry)) + 0.1 * Math.hypot(x, z)));
       col.push(sh, sh, sh);
@@ -296,9 +301,10 @@ function goldGinkgo(painted = false): THREE.BufferGeometry {
 /** A rounded shrub (黄杨, 杜鹃) about a metre high. */
 function shrub(): THREE.BufferGeometry {
   const rnd = rng(83);
+  // (An 80-face ball a little inside the cards, so no facet or lone card shows: ISSUES B98.)
   return mergeGeometries([
-    blob(0.5, 0, 0.45, 0, 0.75, '#2f4823', rnd),
-    cards(0, 0.5, 0, 0.65, 0.35, 10, rnd, [0.7, 1.0], Leaf.Dense),
+    blob(0.38, 0, 0.45, 0, 0.75, '#3a5630', rnd, 1),
+    cards(0, 0.5, 0, 0.62, 0.36, 26, rnd, [0.5, 0.75], Leaf.Dense),
   ]);
 }
 
@@ -308,8 +314,8 @@ function pot(): THREE.BufferGeometry {
   return mergeGeometries([
     inCell(new THREE.CylinderGeometry(0.3, 0.22, 0.5, 8).translate(0, 0.25, 0), Leaf.Glaze),
     colored(new THREE.CylinderGeometry(0.33, 0.33, 0.06, 8).translate(0, 0.5, 0), '#e8e4da'),
-    blob(0.3, 0, 0.85, 0, 0.95, '#2f4823', rnd),
-    cards(0, 0.88, 0, 0.4, 0.32, 8, rnd, [0.55, 0.75], Leaf.Dense),
+    blob(0.26, 0, 0.85, 0, 0.95, '#3a5630', rnd, 1),
+    cards(0, 0.88, 0, 0.4, 0.32, 14, rnd, [0.4, 0.55], Leaf.Dense),
   ]);
 }
 
@@ -579,7 +585,20 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
     vertexColors: true, map: foliageAtlas(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
   });
   leafMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal );');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal );')
+      // The sun wrapped three tenths round the crown (leaves scatter light through), the sun only, not the street
+      // lamps; and a rim of light on a crown seen against the sun (ISSUES B98: a crown lit flat and even read as a
+      // cauliflower of cards, Taipei Rush's as one shaded ball).
+      .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.direction = normalize( mix( directLight.direction, geometryNormal, 0.3 ) );')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      #if NUM_DIR_LIGHTS > 0
+      {
+        vec3 Vr = normalize( vViewPosition ), Nr = normalize( vNormal );
+        float rim = pow( 1.0 - abs( dot( Vr, Nr ) ), 2.0 ) * max( 0.0, dot( directionalLights[ 0 ].direction, -Vr ) );
+        diffuseColor.rgb *= 1.0 + 0.25 * rim;
+      }
+      #endif`);
   };
   leafMat.customProgramCacheKey = () => 'foliage';
   return leafMat;
@@ -794,5 +813,15 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     standIns.move(at.mesh, at.index, mm);
   };
   console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
-  return { near, far: farGroup, small, heads, fitPool, updateFar: (camera) => standIns.update(camera), instance, moveTree };
+  // The shrubs and pots cast shadows only in the tiles within 60 m (a tile is 400 m, so the one the camera is in and
+  // the ones it is near the edge of; ISSUES B98); DistanceCull only switches `visible`.
+  const sphere = new THREE.Sphere();
+  const smallShadows = (camera: THREE.Camera) => {
+    for (const mesh of small.children) {
+      if (!(mesh instanceof THREE.InstancedMesh) || !mesh.boundingSphere) continue;
+      sphere.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      mesh.castShadow = sphere.center.distanceTo(camera.position) - sphere.radius < 60;
+    }
+  };
+  return { near, far: farGroup, small, heads, fitPool, updateFar: (camera) => { standIns.update(camera); smallShadows(camera); }, instance, moveTree };
 }

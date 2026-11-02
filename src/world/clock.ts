@@ -71,7 +71,9 @@ interface Look {
   top: string; horizon: string; cloud: string; fog: string;
 }
 const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
-  day: { sun: '#fff0d6', sunI: 4.2, sky: '#c9d6e2', ground: '#8a826f', skyI: 1.5, top: '#6f9bc9', horizon: '#b3c2ce', cloud: '#ffffff', fog: '#a7b8c8' },
+  // Sky bluer overhead and at the frame's top, the haze the blue-grey the user chose in B85 (ISSUES B95; the old
+  // top #6f9bc9 / horizon #b3c2ce / fog #a7b8c8 came out grey-white after the ACES grade).
+  day: { sun: '#fff0d6', sunI: 4.2, sky: '#c9d6e2', ground: '#8a826f', skyI: 1.5, top: '#5a8fc8', horizon: '#9db4ca', cloud: '#ffffff', fog: '#8fa7c2' },
   // Low orange sun, long shadows; a pale pink-grey sky, the haze a little warm.
   dawn: { sun: '#ffcf9e', sunI: 2.4, sky: '#c9d0dc', ground: '#7a7060', skyI: 1.1, top: '#9eabc4', horizon: '#e4cdbc', cloud: '#f6dccb', fog: '#d9cfc6' },
   // The sun on the horizon, orange-red; an orange-pink sky, the haze warm.

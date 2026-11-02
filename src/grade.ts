@@ -82,7 +82,15 @@ const fragmentShader = `
     float occlusion = 1.0;
     if (ao > 0.0 && d < 600.0) {
       vec3 P = posAt(uv, d);
-      vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+      // The surface's normal from the depth one buffer texel to the right and up (towards the inside at the
+      // buffer's edge). Not from the screen derivatives: with the scene drawn into part of the buffer
+      // (setScale) and stretched, the nearest-sampled depth repeats a row every few screen rows, where
+      // dFdy was then zero and the normal nonsense, a dark line across every flat surface (ISSUES B99).
+      vec2 sx = vec2(uv.x + texel.x * 1.5 < drawn.x ? texel.x : -texel.x, 0.0);
+      vec2 sy = vec2(0.0, uv.y + texel.y * 1.5 < drawn.y ? texel.y : -texel.y);
+      vec3 Px = (posAt(uv + sx, depthAt(uv + sx)) - P) * sign(sx.x);
+      vec3 Py = (posAt(uv + sy, depthAt(uv + sy)) - P) * sign(sy.y);
+      vec3 N = normalize(cross(Px, Py));
       // The spiral turned by a noise that changes pixel to pixel (interleaved gradient noise), so the
       // taps read as grain, not as rings.
       vec2 px = gl_FragCoord.xy;

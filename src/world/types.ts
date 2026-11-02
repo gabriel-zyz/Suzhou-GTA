@@ -161,6 +161,9 @@ export interface SignLook {
   real?: string;
   /** One of the shops the user placed. */
   fixed?: 1;
+  /** A lightbox hung out from the wall (both faces are signs of their own), or a board upstairs: drawn in the near cells whatever its height, not a shop's own board (ISSUES B96). */
+  blade?: 1;
+  up?: 1;
   door?: string;
   awn?: string | [string, string];
   wall?: string;

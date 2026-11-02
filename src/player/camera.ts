@@ -19,6 +19,8 @@ const DRIVE_IDLE_DELAY = 3.5;
 const DRIVE_PITCH = 0.2;
 /** On foot the camera sits this far right of the walker (m), so they stand a little left of the middle. */
 const SHOULDER = 0.25;
+/** The closer, lower follow of GTA and Taipei Rush, behind ?cam=near until the user picks (ISSUES B95): the walker a third of the frame tall, the horizon near the middle. */
+export const NEAR_FOLLOW = { pitch: 0.17, walkPitch: 0.14, distance: 4.8, fov: 54, shoulderWidth: 0.4, targetHeight: 1.45 };
 /** A change of velocity this big in one frame (m/s) is a crash, not braking: it shakes the camera. */
 const JOLT = 2;
 /** The views V steps through: how far out, as a share of the base distance (on foot, and in or on a vehicle; the last there is the bonnet). */
@@ -62,6 +64,8 @@ export interface OverheadSolids {
  */
 export class ThirdPersonCamera {
   pitch = 0.28;
+  /** The tilt the camera eases back to while walking or standing a while. */
+  walkPitch = 0.24;
   distance = 6;
   /** Pull in when walls block the view; off for free aerial shots while debugging. */
   collide = true;
@@ -112,6 +116,8 @@ export class ThirdPersonCamera {
   private snap = true;
   /** Distance after walls pulled it in, the sideways offset after walls nearby, and the eased field of view. */
   private current = 6;
+  /** How far right of the walker the camera sits (m) when nothing is beside it. */
+  shoulderWidth = SHOULDER;
   private shoulder = SHOULDER;
   private shownFov = 60;
   /** The tilt taken to see round something in the way, and how far the pivot is lowered under a low roof (eased). */
@@ -346,15 +352,15 @@ export class ThirdPersonCamera {
         if (this.speed > 1.2 && this.assist && this.cramped < CRAMPED) {
           // Hemmed in by a lane's walls: round behind them briskly, so it looks along the lane (from anywhere but in front).
           if (c > -0.3) this.footYaw += off * ease(2.4, dt);
-          this.pitch += (0.24 - this.pitch) * ease(0.7, dt);
+          this.pitch += (this.walkPitch - this.pitch) * ease(0.7, dt);
         } else if (this.speed > 1.2) {
           // Walking off with the mouse left alone, the camera drifts round behind (only when roughly behind already).
           if (c > 0.5) this.footYaw += off * ease(1.1 * (c - 0.5) * 2 * Math.min(1, this.speed / 5), dt);
-          this.pitch += (0.24 - this.pitch) * ease(0.7, dt);
+          this.pitch += (this.walkPitch - this.pitch) * ease(0.7, dt);
         } else if (this.speed < 0.3 && this.sinceLook > FOOT_IDLE_DELAY) {
           // Standing a while: slowly round behind them, from wherever it is, and level again.
           this.footYaw += off * ease(0.35, dt);
-          this.pitch += (0.24 - this.pitch) * ease(0.35, dt);
+          this.pitch += (this.walkPitch - this.pitch) * ease(0.35, dt);
         }
       }
       // Looking back: from in front of them, past them, the way they came.
@@ -386,7 +392,7 @@ export class ThirdPersonCamera {
 
     // Over the shoulder on foot, closer in when a wall is beside it.
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    let side = driving ? 0 : SHOULDER;
+    let side = driving ? 0 : this.shoulderWidth;
     if (side > 0 && this.collide) {
       const hit = this.walls.raycast(this.pivot.x, -this.pivot.z, this.pivot.y, this.pivot.x + rx * (side + 0.3), -(this.pivot.z + rz * (side + 0.3)), this.pivot.y);
       side = Math.max(0, Math.min(side, hit * (side + 0.3) - 0.3));

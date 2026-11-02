@@ -19,7 +19,9 @@ const COLORS = {
   garden: new THREE.Color('#6d7253'),
   plaza: new THREE.Color('#b3ab99'),
   /** Asphalt by road standard: 大马路, 小马路, 小巷 (docs/road-standard.md). */
-  asphalt: [new THREE.Color('#3d3f43'), new THREE.Color('#46484c'), new THREE.Color('#57585b')],
+  // Mid grey by day, as 百度全景 2022 shows 干将东路 and 人民路 (sRGB 85–100 in sun; ISSUES B95): the old
+  // #3d3f43 / #46484c / #57585b were new-laid-black for the San Andreas look.
+  asphalt: [new THREE.Color('#55585c'), new THREE.Color('#5e6064'), new THREE.Color('#6a6b6d')],
   /** The concrete band a narrow lane's asphalt meets the walls with. */
   edge: new THREE.Color('#8c8982'),
   footway: new THREE.Color('#b7af9f'),

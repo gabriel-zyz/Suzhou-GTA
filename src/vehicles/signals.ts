@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoadClass, RoadStandard, isPaved } from '../world/types';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Terrain } from '../world/terrain';
@@ -93,6 +94,24 @@ const LAMP = {
   off: [new THREE.Color('#10281a'), new THREE.Color('#2e2710'), new THREE.Color('#2e1210')],
 };
 
+const DIGIT = { green: new THREE.Color('#2dff7a').multiplyScalar(1.8), yellow: new THREE.Color('#ffc21a').multiplyScalar(1.8), red: new THREE.Color('#ff2a1f').multiplyScalar(1.8) };
+
+/** A 10 x 10 sheet of the numbers 00-99 (cell n at column n % 10, row n / 10 from the top), white LED digits on nothing. */
+function digitSheet(): THREE.CanvasTexture {
+  const S = 64, R = 48, canvas = document.createElement('canvas');
+  canvas.width = S * 10;
+  canvas.height = R * 10;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = '700 40px "Helvetica Neue", Helvetica, Arial, sans-serif';
+  for (let n = 0; n < 100; n++) g.fillText(String(n).padStart(2, '0'), (n % 10) * S + S / 2, Math.floor(n / 10) * R + R / 2 + 2);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 const tmp = [0, 0, 0, 0];
 
 export class Signals {
@@ -111,6 +130,10 @@ export class Signals {
   private readonly stopBacks = new Map<number, number>();
   private time = 0;
   private lamps: THREE.InstancedMesh | null = null;
+  /** The countdown displays beside the front heads (ISSUES B96): the mesh, each display's head, and the number each shows. */
+  private digits: THREE.InstancedMesh | null = null;
+  private digitHeads: number[] = [];
+  private digitShown: number[] = [];
   /** Per head: [intersection, phase], and the light it last showed. */
   private heads: [number, 0 | 1][] = [];
   private shown: number[] = [];
@@ -383,6 +406,31 @@ export class Signals {
       changed = true;
     });
     if (changed && lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
+    // The seconds left of the light showing, on the display beside the head (red counts down to green, green to
+    // yellow); the number and its colour written only when they change.
+    const digits = this.digits;
+    if (!digits) return;
+    const cells = digits.geometry.getAttribute('aCell') as THREE.InstancedBufferAttribute;
+    let digitsChanged = false;
+    this.digitHeads.forEach((h, d) => {
+      const [ix, phase] = this.heads[h];
+      const c = (this.time + this.intersections[ix].offset) % CYCLE;
+      const start = phase === 0 ? 0 : GREEN[0] + YELLOW + ALL_RED;
+      const t = (c - start + CYCLE) % CYCLE;
+      const left = t < GREEN[phase] ? GREEN[phase] - t : t < GREEN[phase] + YELLOW ? GREEN[phase] + YELLOW - t : CYCLE - t;
+      const n = Math.min(99, Math.max(0, Math.ceil(left - 1e-6)));
+      const light = this.shown[h];
+      const key = n + light * 100;
+      if (key === this.digitShown[d]) return;
+      this.digitShown[d] = key;
+      cells.setX(d, n);
+      digits.setColorAt(d, light === Light.Green ? DIGIT.green : light === Light.Yellow ? DIGIT.yellow : DIGIT.red);
+      digitsChanged = true;
+    });
+    if (digitsChanged) {
+      cells.needsUpdate = true;
+      if (digits.instanceColor) digits.instanceColor.needsUpdate = true;
+    }
   }
 
   /**
@@ -398,10 +446,20 @@ export class Signals {
     const q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     const turn = new THREE.Matrix4().makeRotationY(Math.PI);
     /** Three lamps on a head's front (or its back), red on top, showing the light of `phase`. */
+    const displays: THREE.Matrix4[] = [];
+    /**
+     * Three lamps side by side on a head's front (or its back), red on the viewer's left as Suzhou's horizontal
+     * heads have them (干将路, 临顿路, 百度全景 2021; ISSUES B96), showing the light of `phase`; a front head has
+     * the countdown display beside its green lamp.
+     */
     const addLamps = (head: THREE.Matrix4, i: number, phase: 0 | 1, back: boolean) => {
       for (let k = 0; k < 3; k++) {
-        const lamp = head.clone().multiply(new THREE.Matrix4().makeTranslation(0, 5.7 + (k - 1) * 0.36, back ? -0.17 : 0.17));
+        const lamp = head.clone().multiply(new THREE.Matrix4().makeTranslation((1 - k) * 0.45, 5.7, back ? -0.17 : 0.17));
         lamps.push(back ? lamp.multiply(turn) : lamp);
+      }
+      if (!back) {
+        displays.push(head.clone().multiply(new THREE.Matrix4().makeTranslation(1.02, 5.7, 0)));
+        this.digitHeads.push(this.heads.length);
       }
       this.heads.push([i, phase]);
     };
@@ -485,8 +543,11 @@ export class Signals {
     const pole = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 6, 1, true).translate(0, 3.2, 0);
     // Facing oncoming traffic, the travel direction's left is local -x: the arm reaches that way.
     const arm = new THREE.BoxGeometry(1, 0.12, 0.12).translate(-0.5, 6.3, 0);
-    const head = new THREE.BoxGeometry(0.42, 1.2, 0.3).translate(0, 5.7, 0);
-    const lamp = new THREE.CircleGeometry(0.13, 8);
+    // A horizontal head, 1.35 m across the three 400 mm lamps, each under a sun hood (ISSUES B96; the old one was a
+    // 0.42 x 1.2 m upright box).
+    const hoods = [-0.45, 0, 0.45].map((x) => new THREE.CylinderGeometry(0.19, 0.19, 0.16, 8, 1, true, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(x, 5.7, 0.23));
+    const head = mergeGeometries([new THREE.BoxGeometry(1.35, 0.42, 0.3).translate(0, 5.7, 0).toNonIndexed(), ...hoods.map((h) => h.toNonIndexed())]);
+    const lamp = new THREE.CircleGeometry(0.16, 10);
     const inst = (g: THREE.BufferGeometry, list: THREE.Matrix4[], m: THREE.Material, shadow: boolean) => {
       const mesh = new THREE.InstancedMesh(g, m, Math.max(1, list.length));
       list.forEach((mat, i) => mesh.setMatrixAt(i, mat));
@@ -509,6 +570,22 @@ export class Signals {
     inst(new THREE.BoxGeometry(0.3, 0.55, 0.22).translate(0.25, 2.6, 0), walkers, material, false);
     this.lamps = inst(lamp, lamps, new THREE.MeshBasicMaterial({ toneMapped: false }), false);
     for (let i = 0; i < lamps.length; i++) this.lamps.setColorAt(i, LAMP.off[i % 3]);
+    // The countdown display: a dark box beside the head, the two digits on its face from a 10 x 10 sheet of numbers,
+    // each display's number an instanced attribute (aCell) the shader offsets the texture by.
+    inst(new THREE.BoxGeometry(0.55, 0.42, 0.26), displays, material, false);
+    const face = new THREE.PlaneGeometry(0.46, 0.3).translate(0, 0, 0.135);
+    const cells = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, displays.length)), 1);
+    cells.setUsage(THREE.DynamicDrawUsage);
+    face.setAttribute('aCell', cells);
+    const digitMaterial = new THREE.MeshBasicMaterial({ map: digitSheet(), toneMapped: false, transparent: true, depthWrite: false });
+    digitMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aCell;')
+        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = (vMapUv + vec2(mod(aCell, 10.0), 9.0 - floor(aCell / 10.0))) / 10.0;');
+    };
+    digitMaterial.customProgramCacheKey = () => 'signal-digits';
+    this.digits = inst(face, displays, digitMaterial, false);
+    this.digitShown = displays.map(() => -1);
     this.shown = this.heads.map(() => -1);
     this.update(0);
     console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too, ${fars} on poles across a T`);

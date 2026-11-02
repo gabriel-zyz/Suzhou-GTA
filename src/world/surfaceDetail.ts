@@ -127,11 +127,15 @@ function canvas(S: number): [HTMLCanvasElement, Ctx] {
   return [c, c.getContext('2d', { willReadFrequently: true })!];
 }
 
-const ASPHALT_BASE = '#3d3f43';
+const ASPHALT_BASE = '#55585c';
 
-/** Asphalt, 4 m a tile: the stones in it, dark pores, a few hairline cracks and oil spots. */
+/**
+ * Asphalt, 4 m a tile at 128 px/m (ISSUES B95; was 256 px with 2400 pale stones that read as salt up
+ * close): the stones in it faint and fine, dark pores, two hairline cracks and oil spots. The tile
+ * is laid stochastically (groundDetail), so the cracks don't repeat every 4 m down the road.
+ */
 function asphaltTexture(): THREE.DataTexture {
-  const S = 256, [, g] = canvas(S), r = mulberry32(31);
+  const S = 512, [, g] = canvas(S), r = mulberry32(31);
   g.fillStyle = ASPHALT_BASE;
   g.fillRect(0, 0, S, S);
   const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 3, 3);
@@ -140,25 +144,25 @@ function asphaltTexture(): THREE.DataTexture {
     d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
   }
   g.putImageData(id, 0, 0);
-  speckle(g, S, r, 2400, ['#a3a19b', '#8c8a85', '#b8b5ad'], [1, 1.7], [0.2, 0.55]);
-  speckle(g, S, r, 1600, ['#1c1d1f', '#2a2b2e'], [1, 2], [0.3, 0.6]);
+  speckle(g, S, r, 6000, ['#7a7975', '#8c8a85', '#6e6d69'], [1, 1.4], [0.08, 0.25]);
+  speckle(g, S, r, 4000, ['#2a2b2e', '#3a3b3e'], [1, 2], [0.15, 0.35]);
   g.lineCap = 'round';
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     let x = 20 + r() * (S - 40), y = 20 + r() * (S - 40), a = r() * Math.PI * 2;
     g.beginPath();
     g.moveTo(x, y);
     for (let k = 0; k < 9; k++) {
       a += (r() - 0.5) * 1.3;
-      x = Math.min(S - 2, Math.max(2, x + Math.cos(a) * 7));
-      y = Math.min(S - 2, Math.max(2, y + Math.sin(a) * 7));
+      x = Math.min(S - 2, Math.max(2, x + Math.cos(a) * 14));
+      y = Math.min(S - 2, Math.max(2, y + Math.sin(a) * 14));
       g.lineTo(x, y);
     }
-    g.strokeStyle = 'rgba(12,12,12,0.45)';
+    g.strokeStyle = 'rgba(12,12,12,0.2)';
     g.lineWidth = 1;
     g.stroke();
   }
-  blotch(g, S, r, 3, '5,5,5', [5, 12], [0.04, 0.08], 1.6);
-  return toDetail(g, S, ASPHALT_BASE, r, 0.08);
+  blotch(g, S, r, 3, '5,5,5', [10, 24], [0.04, 0.08], 1.6);
+  return toDetail(g, S, ASPHALT_BASE, r, 0.05);
 }
 
 /**
@@ -248,6 +252,27 @@ uniform sampler2D uMottle;
 uniform float uWet;
 uniform vec3 uPuddle;
 float puddleHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// The grain tile laid with a random turn and shift in every cell, the cells blended across a band
+// either side of their edges (ISSUES B95): the cracks and stones no longer repeat every tile.
+// (The screen-space derivatives are turned with the cell, or the anisotropic filter smears along the wrong
+// axis and the road shows a moiré of horizontal lines.)
+vec2 grainRot(float k, vec2 v) { return k < 1.0 ? v : k < 2.0 ? vec2(-v.y, v.x) : k < 3.0 ? -v : vec2(v.y, -v.x); }
+vec3 grainSample(sampler2D tex, vec2 q, vec2 cell, vec2 dx, vec2 dy) {
+  float k = floor(puddleHash(cell + 0.5) * 4.0);
+  vec2 f = q - cell;
+  f = k < 1.0 ? f : k < 2.0 ? vec2(1.0 - f.y, f.x) : k < 3.0 ? vec2(1.0 - f.x, 1.0 - f.y) : vec2(f.y, 1.0 - f.x);
+  f += vec2(puddleHash(cell + 3.1), puddleHash(cell + 7.3));
+  return textureGrad(tex, f, grainRot(k, dx), grainRot(k, dy)).rgb;
+}
+vec3 grainAt(sampler2D tex, vec2 q) {
+  vec2 cell = floor(q), f = q - cell, dx = dFdx(q), dy = dFdy(q);
+  vec2 d = min(f, 1.0 - f), nb = vec2(f.x < 0.5 ? -1.0 : 1.0, f.y < 0.5 ? -1.0 : 1.0);
+  vec3 c = grainSample(tex, q, cell, dx, dy);
+  float wx = 1.0 - smoothstep(0.0, 0.2, d.x), wy = 1.0 - smoothstep(0.0, 0.2, d.y);
+  if (wx > 0.0) c = mix(c, grainSample(tex, q, cell + vec2(nb.x, 0.0), dx, dy), wx * 0.5);
+  if (wy > 0.0) c = mix(c, grainSample(tex, q, cell + vec2(0.0, nb.y), dx, dy), wy * 0.5);
+  return c;
+}
 float puddleNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
   return mix(mix(puddleHash(i), puddleHash(i + vec2(1.0, 0.0)), u.x), mix(puddleHash(i + vec2(0.0, 1.0)), puddleHash(i + vec2(1.0, 1.0)), u.x), u.y);
@@ -256,7 +281,7 @@ float puddleNoise(vec2 p) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      diffuseColor.rgb *= texture2D(uDetail, vGroundXZ / ${tile}).rgb * 2.0;
+      diffuseColor.rgb *= ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
       ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' : ''}
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
@@ -264,7 +289,8 @@ float puddleNoise(vec2 p) {
       diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
     ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.9, 0.35, uWet) * (1.0 - 0.75 * puddle);');
+      // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;

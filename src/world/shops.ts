@@ -66,6 +66,8 @@ export interface Shop {
   kind: ShopKind;
   /** Shutter down: no opening, no room. */
   closed: boolean;
+  /** Shut only for want of depth behind the front (a shallow house, or the rooms either side take the room): shown as a lit display window, not a shutter (ISSUES B96). */
+  shallow?: boolean;
   /** In 仁恒仓街's glass-fronted blocks (b.rh): an empty unit there stands bare behind its glass, no shutter (ISSUES B52). */
   mall?: boolean;
   /** The signboard over the opening: its bottom and top, and half its width (m). */
@@ -81,6 +83,8 @@ export interface Shop {
 }
 
 const CELL = 24;
+/** A fixed-seed draw in [0, 1) (the same as scripts/lib/geometry.mjs hash01). */
+const hash01 = (n: number): number => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
 
 export class Shops {
   readonly list: Shop[] = [];
@@ -122,7 +126,10 @@ export class Shops {
           const kind = look?.kind && SHOP_KINDS.has(look.kind as ShopKind) ? (look.kind as ShopKind) : classify(name ?? '', seed);
           const open0 = -half + (q === 0 ? CORNER_PIER : PIER), open1 = half - (q === count - 1 ? CORNER_PIER : PIER);
           const room0 = -half + ROOM_INSET, room1 = half - ROOM_INSET;
-          const closed = !name || CLOSED_NAMES.test(name) || open1 - open0 < 1.6 || openTop < 1.9;
+          // By day nearly every shop on the street is open (百度全景 观前街 2016, ISSUES B96): a slot with no sign
+          // trades without one, but for one shut unit in about three along a wall; the odd shut shop, the narrow
+          // and the low openings keep their shutters.
+          const closed = (!name && hash01(seed * 7 + 2) < 0.35) || (!!name && CLOSED_NAMES.test(name)) || open1 - open0 < 1.6 || openTop < 1.9;
           const shop: Shop = {
             id: this.list.length, building: bi, edge, cx, cy, ux, uy, nx, ny, half, open0, open1, room0, room1,
             depth: 0, openTop, ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
@@ -158,8 +165,7 @@ export class Shops {
           const least = stairs ? MIN_STAIR_DEPTH : MIN_DEPTH;
           let depth = Math.min(room - 0.4, maxDepth(s.kind));
           while (depth >= least && rooms.some((r) => overlaps(r, corners(depth)))) depth -= 0.4;
-          if (depth < least) s.closed = true;
-          else {
+          if (depth < least) { s.closed = true; s.shallow = room >= 1.0; } else {
             s.depth = depth;
             rooms.push(corners(depth));
           }
@@ -268,6 +274,8 @@ function signIndex(world: WorldData): (x: number, y: number) => { text: string; 
   const grid = new Map<number, number[]>();
   const G = 8;
   for (let i = 0; i + 7 < s.length; i += 8) {
+    const look = world.signLooks?.[s[i + 6]];
+    if (look?.blade || look?.up) continue;
     const x = (s[i] + s[i + 2]) / 2, y = (s[i + 1] + s[i + 3]) / 2;
     const key = cellKey(Math.floor(x / G), Math.floor(y / G));
     let cell = grid.get(key);

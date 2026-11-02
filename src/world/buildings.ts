@@ -1627,8 +1627,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           const float inset = ${(0.5 / FACADE_TILE).toFixed(6)};
           vec2 auv = (cell + clamp(vec2(fract(vFUV.x), lv), inset, 1.0 - inset)) / grid;
           vec2 cont = vec2(vFUV.x, fy / L.y);
-          vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid)
-            : textureGrad(uFacadeMap, auv, dFdx(cont) / grid, dFdy(cont) / grid);
+          // (The gradients scaled by 0.85, a quarter of a mip level sharper than the footprint asks, so the windows
+          // of a wall 200-400 m off still read as dark holes instead of averaging into the plaster; 0.75 made the far
+          // windows shimmer as the camera moved, far-flicker.mjs; ISSUES B98.)
+          vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, auv, dFdx(cont) * 0.85 / grid, dFdy(cont) * 0.85 / grid)
+            : textureGrad(uFacadeMap, auv, dFdx(cont) * 0.85 / grid, dFdy(cont) * 0.85 / grid);
           diffuseColor.rgb *= facadeTex.rgb;
           // Glass (the gloss painted with the atlas, ISSUES B94): the PBR facade mirrors the sky there.
           facadeGloss = page2 ? texture2D(uGlossMap2, auv).r : texture2D(uGlossMap, auv).r;

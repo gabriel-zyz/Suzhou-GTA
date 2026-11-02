@@ -278,6 +278,66 @@ export function buildStreetscape(buildings, ctx) {
     );
   }
 
+  // ----- blade signs and upstairs boards (ISSUES B96) -----
+  // Along the pedestrian streets and the main roads (百度全景 观前街 2016, 干将路 2022: 采芝斋, 黄天源, the dentists and
+  // tutors upstairs): every other shop or so hangs a lightbox out from the wall at its right-hand end, lettered
+  // downwards, in its own colours; on the taller commercial blocks a board between the first-floor windows names a
+  // business upstairs. Both are drawn in the near cells like the shop boards (signs.ts: `blade`, `up` in the look).
+  {
+    const UP_TRADES = ['英语培训', '口腔诊所', '美容美发', '婚纱摄影', '律师事务所', '会计服务', '琴行', '舞蹈教室', '瑜伽馆', '少儿编程',
+      '书法国画', '眼镜验光', '推拿按摩', '茶室', '棋牌室', '美甲', '纹身', '台球俱乐部', '健身房', '雅思托福', '月子中心', '家政服务'];
+    const UP_LOOKS = [
+      { bg: '#f7f5ef', ink: '#c1262c', font: 'hei', lay: 'vertical', up: 1 },
+      { bg: '#1d4f9b', ink: '#ffffff', font: 'hei', lay: 'vertical', up: 1 },
+      { bg: '#f1c232', ink: '#1c1c1c', font: 'hei', lay: 'vertical', up: 1 },
+      { bg: '#25282c', ink: '#f4f1ea', font: 'hei', lay: 'vertical', up: 1 },
+    ];
+    const upLookId = UP_LOOKS.map((l) => shops.looks.push(l) - 1);
+    const bladeIds = new Map();
+    const flat = (look) => (look.bg === 'none' ? null : look.bg === 'lacquer' ? '#1a1511' : look.bg === 'wood' ? '#bb8d57' : look.bg);
+    const bladeLook = (id, look) => {
+      if (!bladeIds.has(id)) {
+        const bg = flat(look) ?? (look.ink[0] === '#' ? '#f7f5ef' : '#f1c232');
+        bladeIds.set(id, shops.looks.push({ bg, ink: bg === '#f7f5ef' && look.ink[0] === '#' ? look.ink : look.ink, font: look.font ?? 'hei', lay: 'vertical', blade: 1 }) - 1);
+      }
+      return bladeIds.get(id);
+    };
+    let blades = 0, ups = 0;
+    for (const s of slots) {
+      const shop = shops.shopFor(s);
+      if (!shop) continue;
+      const road = roads[s.ri], std = road.s ?? (road.k === 0 ? 0 : 1);
+      // The busy fronts only: pedestrian streets and the main roads.
+      if (!(s.k === 3 || std === 0) || s.h < 5.5) continue;
+      const look = shops.looks[shop.look];
+      const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
+      if (hash01(s.seed * 13 + 5) < 0.42 && [...shop.text].length <= 6) {
+        // A blade at the slot's right-hand end, 1.6 m tall from 2.9 m up (under the eave of a two-storey shop), 0.45 m
+        // out from the wall; both faces are boards of their own, so each reads the right way round.
+        const bottom = 2.9, height = Math.min(1.6, s.h - bottom - 0.35);
+        if (height >= 1.0) {
+          const ex = s.x1 - ux * 0.4, ey = s.y1 - uy * 0.4, lk = bladeLook(shop.look, look), t = textId(shop.text);
+          const a = [r1(ex + s.nx * 0.06), r1(ey + s.ny * 0.06)], b = [r1(ex + s.nx * 0.51), r1(ey + s.ny * 0.51)];
+          signs.push(a[0], a[1], b[0], b[1], r1(bottom), Math.round(height * 100) / 100, lk, t);
+          signs.push(b[0], b[1], a[0], a[1], r1(bottom), Math.round(height * 100) / 100, lk, t);
+          blades++;
+        }
+      }
+      // Upstairs: a board lettered downwards between the first-floor windows, about one every 25 m of a three-storey
+      // commercial block's front.
+      if ((s.style === STYLE.COMMERCIAL || s.style === STYLE.MODERN) && s.h >= 9 && hash01(s.seed * 17 + 9) < s.len / 25) {
+        const bottom = 4.4, height = Math.min(2.4, s.h - bottom - 0.5), width = 0.6;
+        if (height >= 1.4) {
+          const cx = (s.x0 + s.x1) / 2 + s.nx * 0.12, cy = (s.y0 + s.y1) / 2 + s.ny * 0.12;
+          const i = Math.floor(hash01(s.seed * 19 + 3) * UP_TRADES.length), lk = upLookId[Math.floor(hash01(s.seed * 23 + 1) * UP_LOOKS.length)];
+          signs.push(r1(cx - ux * width / 2), r1(cy - uy * width / 2), r1(cx + ux * width / 2), r1(cy + uy * width / 2), r1(bottom), Math.round(height * 100) / 100, lk, textId(UP_TRADES[i]));
+          ups++;
+        }
+      }
+    }
+    console.log(`[streetscape] 侧招 ${blades} 块、楼上招牌 ${ups} 块 (B96)`);
+  }
+
   // ----- street trees & lamps -----
   const waterRings = waterPolys.map((w) => boxed(w.ring));
   const waterGrid = new BoxGrid(60);

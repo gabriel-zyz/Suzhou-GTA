@@ -6053,15 +6053,38 @@ let yardTrees = 0;
     };
     const streetWay = (r) => (r.s === STD.MAIN || r.s === STD.STREET) && frontOf(r) >= 2 && !!nameOf(r.n) && nameOf(r.n) !== '无名';
 
-    // Sorting bins, a pair every 80 m, at the kerb (the furniture strip), alternating sides.
-    along(streetWay, 80, (r) => r.w / 2 + 0.75, (x, y, ux, uy, nx, ny, r) => {
+    // Sorting bins, a pair every 40 m (was 80; 十全街 2022 has one about every block: ISSUES B96), at the kerb (the
+    // furniture strip), alternating sides.
+    along(streetWay, 40, (r) => r.w / 2 + 0.75, (x, y, ux, uy, nx, ny, r) => {
       const ring = footprint(x, y, ux, uy, nx, ny, 0.75, 0.35);
       if (nearJunction(x, y, r, 6) || !free(ring, x, y)) return false;
       put(x, y, Math.atan2(-ny, -nx), KIT.BINS, 0, ring);
       return true;
     });
-    // The wooden box bins of 观前街 and the streets off it (pedestrian streets round 玄妙观), every 50 m down each side.
+    // The wooden box bins of 观前街 and the streets off it (pedestrian streets round 玄妙观), every 50 m down each side;
+    // and granite-and-timber benches every 40 m, staggered side to side, 1.6 m in from the shopfronts (观前街 2016 has
+    // rows of them down the middle band's edges: ISSUES B96).
     const GUANQIAN = new Set(['观前街', '太监弄', '宫巷', '大成坊', '北局', '东脚门', '西脚门', '第一天门', '碧凤坊']);
+    for (const r of kept) {
+      if (r.s !== STD.PEDESTRIAN || r.b || !GUANQIAN.has(nameOf(r.n)) || r.w < 8) continue;
+      let next = 22, side = -1;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+        if (L < 1e-3) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L;
+        for (; next < L; next += 3) {
+          // At the edge of the middle band (观前街's benches stand along it, their backs to the band, out of the
+          // walking lines along the shops), facing the shops.
+          const nx = -uy * side, ny = ux * side, o = r.w / 2 - 3.9;
+          const x = ax + ux * next + nx * o, y = ay + uy * next + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 1.0, 0.45);
+          if (nearJunction(x, y, r, 3) || !free(ring, x, y)) continue;
+          put(x, y, Math.atan2(ny, nx), 3, 0, ring);
+          side = -side;
+          next += 30 - 3;
+        }
+        next -= L;
+      }
+    }
     for (const r of kept) {
       if (r.s !== STD.PEDESTRIAN || r.b || !GUANQIAN.has(nameOf(r.n)) || r.w < 5) continue;
       let next = 18, side = 1;
@@ -6405,7 +6428,7 @@ let yardTrees = 0;
       plain.push(x, y, a);
     }
     street.lamps = plain;
-    const label = Object.fromEntries(Object.entries(KIT).map(([k, v]) => [v, k]));
+    const label = { 3: 'BENCH', ...Object.fromEntries(Object.entries(KIT).map(([k, v]) => [v, k])) };
     log(`[mini] 街道设施 (G14): ${Object.entries(counts).map(([k, n]) => `${label[k]} ${n}`).join('，')}`);
   }
 

@@ -301,14 +301,15 @@ function speckle(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, a
  * gum spots (the per-pixel grain is added over the whole atlas, GRAIN). Small things only, so
  * tiles mixed at random still meet without a seam.
  */
-function streetWear(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, gum: number): void {
+function streetWear(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, gum: number, grit = true): void {
   for (let i = 0; i < gum; i++) {
-    g.fillStyle = `rgba(48,46,42,${0.3 + rng() * 0.3})`;
+    g.fillStyle = `rgba(48,46,42,${0.3 + rng() * 0.05})`;
     g.beginPath();
-    g.arc(x + 6 + rng() * (w - 12), y + 6 + rng() * (h - 12), 1.5 + rng() * 2.5, 0, Math.PI * 2);
+    g.arc(x + 6 + rng() * (w - 12), y + 6 + rng() * (h - 12), 1.5 + rng() * 1.0, 0, Math.PI * 2);
     g.fill();
   }
-  for (let i = 0; i < 260; i++) {
+  // (The big slabs and tiles have their own flecks; the grit is for the setts and stone: ISSUES B95.)
+  for (let i = 0; i < (grit ? 260 : 0); i++) {
     g.fillStyle = `rgba(25,24,22,${0.18 + rng() * 0.3})`;
     g.fillRect(x + rng() * w, y + rng() * h, 1, 1);
   }
@@ -1396,7 +1397,7 @@ const PAINTERS: Record<number, Painter> = {
 Object.assign(PAINTERS, {
   [Row.Sidewalk]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // Granite paving (花岗岩): two courses of 60 x 30 cm slabs across the tile, staggered, in greys.
-    g.fillStyle = '#6f706c';
+    g.fillStyle = '#5e5f5b';
     g.fillRect(x, y, S, S);
     const courses = 4, ch = S / courses;
     for (let c = 0; c < courses; c++) {
@@ -1406,6 +1407,10 @@ Object.assign(PAINTERS, {
         const warm = v === 1 ? 6 : 0;
         g.fillStyle = `rgb(${(tone + warm) | 0},${(tone + warm / 2) | 0},${(tone - 4) | 0})`;
         g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, ch - 4);
+        // (A pale bevel line along the slab's top and left: ISSUES B95.)
+        g.fillStyle = 'rgba(255,255,255,0.22)';
+        g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, 1);
+        g.fillRect(x + bx + 2, y + c * ch + 2, 1, ch - 4);
         // Flecks of the granite.
         for (let k = 0; k < 40; k++) {
           g.fillStyle = rng() < 0.5 ? 'rgba(30,30,30,0.25)' : 'rgba(255,255,255,0.22)';
@@ -1415,15 +1420,15 @@ Object.assign(PAINTERS, {
     }
     if (v === 3) {
       // Old chewing gum and stains.
-      for (let i = 0; i < 14; i++) {
-        g.fillStyle = `rgba(40,38,34,${0.12 + rng() * 0.15})`;
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = `rgba(40,38,34,${0.08 + rng() * 0.04})`;
         g.beginPath();
         g.arc(x + rng() * S, y + rng() * S, 2 + rng() * 6, 0, Math.PI * 2);
         g.fill();
       }
     }
     speckle(g, x, y, S, S, rng, 0.1, 700);
-    streetWear(g, x, y, S, S, rng, 5);
+    streetWear(g, x, y, S, S, rng, 1, false);
   },
   [Row.Brick]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // 青砖: small grey bricks in Flemish bond, lime-white joints, patches of old whitewash.
@@ -1628,14 +1633,19 @@ Object.assign(PAINTERS, {
 // squares, each tile a shade off its neighbours, in fine pale joints.
 Object.assign(PAINTERS, {
   [Row.Tiles]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
-    g.fillStyle = '#9a9083';
+    // Joints a mid grey (ISSUES B95; the old #9a9083 vanished a few metres off), a pale bevel line along
+    // each tile's top and left so that one grey line survives the mipmaps; one tile in eight a shade darker.
+    g.fillStyle = '#7a746b';
     g.fillRect(x, y, S, S);
     const n = 2, t = S / n;
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n; j++) {
-        const tone = 176 + rng() * 16 - (v === 2 ? 8 : 0);
+        const tone = 176 + rng() * 16 - (v === 2 ? 8 : 0) - (rng() < 0.125 ? 10 : 0);
         g.fillStyle = `rgb(${(tone + 6) | 0},${(tone - 1) | 0},${(tone - 14) | 0})`;
         g.fillRect(x + i * t + 1.5, y + j * t + 1.5, t - 3, t - 3);
+        g.fillStyle = 'rgba(255,255,255,0.22)';
+        g.fillRect(x + i * t + 1.5, y + j * t + 1.5, t - 3, 1);
+        g.fillRect(x + i * t + 1.5, y + j * t + 1.5, 1, t - 3);
         for (let k = 0; k < 60; k++) {
           g.fillStyle = rng() < 0.5 ? 'rgba(60,50,40,0.22)' : 'rgba(255,250,240,0.25)';
           g.fillRect(x + i * t + 2 + rng() * (t - 5), y + j * t + 2 + rng() * (t - 5), 1.5, 1.5);
@@ -1644,15 +1654,15 @@ Object.assign(PAINTERS, {
     }
     if (v === 3) {
       // Old stains where the crowds stop.
-      for (let i = 0; i < 10; i++) {
-        g.fillStyle = `rgba(60,52,44,${0.08 + rng() * 0.1})`;
+      for (let i = 0; i < 3; i++) {
+        g.fillStyle = `rgba(60,52,44,${0.06 + rng() * 0.04})`;
         g.beginPath();
         g.arc(x + rng() * S, y + rng() * S, 3 + rng() * 8, 0, Math.PI * 2);
         g.fill();
       }
     }
-    speckle(g, x, y, S, S, rng, 0.08, 500);
-    streetWear(g, x, y, S, S, rng, 4);
+    speckle(g, x, y, S, S, rng, 0.08, 300);
+    streetWear(g, x, y, S, S, rng, v === 1 || v === 3 ? 1 : 0, false);
   },
 } satisfies Record<number, Painter>);
 
@@ -2263,7 +2273,9 @@ Object.assign(PAINTERS, {
 } satisfies Record<number, Painter>);
 
 /** Per-pixel grain, the painted-photo look up close: stronger on the paving than on walls and roofs. */
-const GRAIN = { paving: 0.55, other: 0.4 };
+/** (The flat slabs and tiles less grainy than the setts and stone, so they read as even granite: ISSUES B95.) */
+const GRAIN = { paving: 0.55, slabs: 0.35, other: 0.4 };
+const SLAB_ROWS = new Set<number>([Row.Sidewalk, Row.Tiles]);
 const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
 
 /**
@@ -2372,7 +2384,7 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
       glowCtx = glossCtx = null;
       both.restore();
       g.globalCompositeOperation = 'overlay';
-      g.globalAlpha = PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
+      g.globalAlpha = SLAB_ROWS.has(row) ? GRAIN.slabs : PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
       g.drawImage(grain, x, y);
       g.globalCompositeOperation = 'source-over';
       g.globalAlpha = 1;

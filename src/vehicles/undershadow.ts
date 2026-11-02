@@ -6,7 +6,7 @@ import { NIGHT } from '../world/night';
 // so it sits on the road rather than over it (the sun's own shadow falls as before). One mesh of
 // flat quads, a few hundred at most.
 
-const MAX = 220;
+const MAX = 400;
 
 let texture: THREE.DataTexture | null = null;
 

@@ -1245,8 +1245,11 @@ export class Traffic {
       if (edge.line.length < 6) return;
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
-      // Main roads carry most of the cars; e-bikes favour the smaller streets.
-      if (edge.k <= RoadClass.Minor && edge.w >= 4.5) lists[VehicleType.Car].push({ edge, from, to, weight: (to - from) * [3, 2, 1][edge.k] });
+      // Main roads carry most of the cars, the wide ones the most, and the stretches near the player most of all (the
+      // same number of cars, put where the camera is: ISSUES B97; before, 38 cars spread evenly over the 260 m circle
+      // left 干将东路 empty for 100 m ahead); e-bikes favour the smaller streets.
+      const near = d < 120 ? 2.5 : d < 200 ? 1 : 0.4;
+      if (edge.k <= RoadClass.Minor && edge.w >= 4.5) lists[VehicleType.Car].push({ edge, from, to, weight: (to - from) * [3, 2, 1][edge.k] * (edge.k === RoadClass.Major ? Math.max(1, edge.w / 7) : 1) * near });
       if (edge.k <= RoadClass.Pedestrian && !edge.elevated) {
         lists[VehicleType.Ebike].push({ edge, from, to, weight: (to - from) * [1.2, 2, 1.5, 1.2][edge.k] });
         lists[VehicleType.Bike].push({ edge, from, to, weight: (to - from) * [1, 1.5, 1.5, 1.5][edge.k] });
@@ -2416,7 +2419,7 @@ export class Traffic {
       const ex = a.x - this.eye.x, ey = a.z + 1 - this.eye.y, ez = -a.y - this.eye.z, d2 = ex * ex + ey * ey + ez * ez;
       if (d2 > SEEN_NEAR * SEEN_NEAR && !(pools && d2 < 40 * 40) && !this.frustum.intersectsSphere(this.sphere.set(this.sphere.center.set(a.x, a.z + 1, -a.y), a.spec.hl + SEEN_MARGIN))) continue;
       const [y, pitch] = groundPose(this.terrain, a.x, a.y, a.heading, a.spec.hl * 0.6, a.z);
-      if (under && d2 < 70 * 70) under.add(a.x, a.y, y, a.heading, a.spec.hw, a.spec.hl);
+      if (under && d2 < 120 * 120) under.add(a.x, a.y, y, a.heading, a.spec.hw, a.spec.hl);
       // Stopped on a bike or scooter, the rider puts the left foot down and it leans onto it (ISSUES P30).
       const footDown = a.rider && isCycle(a.type) ? 1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 0.15, 0.9) : 0;
       this.e.set(-pitch, a.heading, a.lean + FOOT_LEAN * footDown);

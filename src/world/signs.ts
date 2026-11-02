@@ -28,6 +28,8 @@ const FREE = 150;
 const BUDGET = 5;
 /** The near boards sit this much (m) proud of the far quads they cover. */
 const LIFT = 0.015;
+/** A board with a colour is a box this thick (m): its front stands out from the wall, its four edges in its own colour (ISSUES B96). */
+const THICK = 0.1;
 /** Boards at least this tall (m) are big names on a building, seen from afar: always drawn in full. */
 const BIG = 1.5;
 
@@ -89,7 +91,9 @@ export class Signs {
     for (let i = 0; i + 7 < this.s.length; i += 8) {
       const [xl, yl, xr, yr, bottom, height, look] = this.s.slice(i, i + 7);
       if (Math.hypot(xr - xl, yr - yl) < 0.2) continue;
-      if (height >= BIG) {
+      const L0 = this.looks[look];
+      // (Blades and the boards upstairs are drawn in the cells whatever their height: ISSUES B96.)
+      if (height >= BIG && !L0?.blade && !L0?.up) {
         big.push(i);
         continue;
       }
@@ -213,7 +217,11 @@ export class Signs {
       const width = Math.hypot(xr - xl, yr - yl);
       // Outward normal is to the right of the left-to-right direction.
       const nx = (yr - yl) / width, nz = (xr - xl) / width;
-      const lx = nx * LIFT, lz = nz * LIFT;
+      // A coloured board on the wall is a box (a lightbox, a lacquered board); letters on the wall, blades (two
+      // faces back to back) and the big names stay flat.
+      const boxed = !!boardColor(b.look) && !b.look.blade && !now;
+      const lift = boxed ? THICK : LIFT;
+      const lx = nx * lift, lz = nz * lift;
       const top = bottom + height;
       pos.push(
         xl + lx, bottom, -yl + lz, xr + lx, bottom, -yr + lz, xr + lx, top, -yr + lz,
@@ -225,6 +233,20 @@ export class Signs {
       if (b.look.lay === 'vertical') uv.push(u1, v0, u1, v1, u0, v1, u1, v0, u0, v1, u0, v0);
       else uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
       for (let k = 0; k < 6; k++) nor.push(nx, 0, nz);
+      if (!boxed) return;
+      // The four edges, from the wall out to the front, all in the colour of one pixel just inside the board's
+      // left edge (its frame): top, bottom, and the two ends.
+      const eu = (b.x + 2) / ATLAS_W, ev = 1 - (b.y + rowH / 2) / H;
+      const ux = (xr - xl) / width, uz = -(yr - yl) / width;
+      const edge = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, n: [number, number, number]) => {
+        // The quad from (a) to (b) along the wall, then out by the lift: a, b, b + lift, a, b + lift, a + lift.
+        pos.push(ax, ay, az, bx, by, bz, bx + lx, by, bz + lz, ax, ay, az, bx + lx, by, bz + lz, ax + lx, ay, az + lz);
+        for (let k = 0; k < 6; k++) { uv.push(eu, ev); nor.push(n[0], n[1], n[2]); }
+      };
+      edge(xr, top, -yr, xl, top, -yl, [0, 1, 0]);
+      edge(xl, bottom, -yl, xr, bottom, -yr, [0, -1, 0]);
+      edge(xl, top, -yl, xl, bottom, -yl, [-ux, 0, -uz]);
+      edge(xr, bottom, -yr, xr, top, -yr, [ux, 0, uz]);
     });
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

@@ -35,7 +35,7 @@ const TINT = {
   ring: new THREE.Color('#fffcf4'), // arch ring stones (券石)
   barrel: new THREE.Color('#bdb9ae'), // the shaded vault
   // Flat road bridges carry the street's own tarmac (as ground.ts colours it); markings.ts paints its lines.
-  asphalt: ['#3d3f43', '#46484c', '#57585b'].map((c) => new THREE.Color(c)),
+  asphalt: ['#55585c', '#5e6064', '#6a6b6d'].map((c) => new THREE.Color(c)),
   iron: new THREE.Color('#2a2c2f'),
   // 齐门大桥's arches are painted a dark green.
   arch: new THREE.Color('#3f6a52'),
