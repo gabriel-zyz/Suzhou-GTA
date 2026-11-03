@@ -4995,6 +4995,15 @@ const civicSites = [];
       ['闾邱坊巷', null, { 闾邱坊巷: [[[-270, 662], ['oldrow', 'oldrow', 'suzhou']], [[-80, 696], ['walkup', 'minguo', 'walkup', 'oldrow']]] }],
       ['沙皮巷', null, { 沙皮巷: ['suzhou', 'walkup'] }],
       ['财神里弄', null, { 财神里弄: ['walkup'] }],
+      // E4 (ISSUES B108): 旧学前 is lined both sides with four- and five-storey white-tiled walk-ups over shops and banks
+      // (全景 2019-04, #1–10); 曹胡徐巷's west end with walk-ups over shuttered shops and hotels, its east end old
+      // houses behind peeling walls (2019-04); 东花桥巷 walk-ups with small shops, then old walls (2017-05, 2014-05);
+      // 史家巷 walk-ups, white walls and shabby two-storey shops (2017-05); 菉葭巷 walk-ups west, old low houses east (2019-04).
+      ['旧学前', null, { 旧学前: ['walkup', 'walkup', 'store', 'walkup'] }],
+      ['曹胡徐巷', null, { 曹胡徐巷: [[[416, 792], ['walkup', 'walkup', 'oldrow']], [[489, 807], ['oldrow', 'walkup', 'oldrow']]] }],
+      ['东花桥巷', null, { 东花桥巷: [[[383, 874], ['walkup', 'walkup', 'oldrow']], [[491, 901], ['oldrow', 'oldrow', 'walkup']]] }],
+      ['史家巷', null, { 史家巷: [[[161, 745], ['walkup', 'walkup', 'oldrow']], [[310, 775], ['oldrow', 'walkup', 'oldrow']]] }],
+      ['菉葭巷', null, { 菉葭巷: [[[429, 654], ['walkup', 'walkup', 'oldrow']], [[468, 663], ['oldrow', 'oldrow', 'walkup']]] }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -5167,11 +5176,22 @@ const civicSites = [];
     // Behind 玄妙观 (ISSUES B105; 全景 观成巷 2019-04): the ground north of 观成巷 is the 观前 culture square's asphalt car park,
     // not a lawn; the two-storey 仿古 shops along the lane stand between it and the lane.
     {
-      const ring = warpFlat([70, 440, 240, 440, 240, 500, 70, 500], true, 3);
+      // (B108: only the ground just behind 观成巷's shops; east of 牛角浜 and along 旧学前 stand 大鸿运酒楼, the
+      // 金生文化艺术品广场 market hall and walk-ups, 全景 牛角浜 2019-04, 旧学前 #7–9.)
+      const ring = warpFlat([70, 432, 150, 432, 150, 462, 70, 462], true, 3);
       const cleared = clearSite(ring, keepReal);
       plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), pv: 1 });
       civicKeepOut.push(ring);
       done.push(`玄妙观后停车场 清 ${cleared}`);
+      // 牛角浜 (B108; not in the OSM roads): 大鸿运酒楼, three storeys behind a dark timber front under big red letters,
+      // and across the lane the long one-storey 仿古 hall of 金生文化艺术品广场 under grey tiles.
+      const F = streetFrameAt('旧学前', 190, 455);
+      if (F) {
+        clearSite(rectRing(F, -15, 17, F.w0 + 12.5, F.w0 + 25), keepReal);
+        const a = placeBox(F, [-14, -3, F.w0 + 13, F.w0 + 24], 11.5, { s: STYLE.TRADITIONAL, tm: 1, n: nameIndex('大鸿运酒楼') }, ROOF.GABLE, false, 4);
+        const b = placeBox(F, [7, 21, F.w0 + 13, F.w0 + 22], 5.5, { s: STYLE.TRADITIONAL, n: nameIndex('金生文化艺术品广场') }, ROOF.GABLE, false, 8);
+        done.push(`牛角浜 ${a ? '大鸿运' : '大鸿运放不下'}、${b ? '金生' : '金生放不下'}`);
+      } else done.push('牛角浜：没有旧学前');
     }
     // D4 (ISSUES B106): the cleared lot west of 人民路 between 因果巷 and 闾邱坊巷 (全景 2017-05: a gravel car park full of
     // cars, 2022-09: a hoarding along 人民路), as a plain hard lot.
