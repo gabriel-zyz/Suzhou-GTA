@@ -7,7 +7,7 @@ import { groundDetail } from './surfaceDetail';
 import { surface as shaded } from './shading';
 import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
-import { BIKE_LANE, BIKE_LANES_FROM } from './turnLanes';
+import { BIKE_LANE, BIKE_LANES_FROM, PARKING_BAY } from './turnLanes';
 
 export { APRON };
 
@@ -144,8 +144,10 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
 function trackLanes(r: RoadData, s: RoadStandard): [number, number] | undefined {
   if (s > RoadStandard.Street || r.w < 6) return undefined;
   const half = r.w / 2;
-  if (s === RoadStandard.Street && !r.o && r.w >= BIKE_LANES_FROM) return [-(half - BIKE_LANE), 0];
-  const span = r.o ? r.w : half, n = Math.max(1, Math.floor(span / 3.2));
+  if (s === RoadStandard.Street && !r.o && r.w >= BIKE_LANES_FROM && (r.ln ?? 1) <= 1 && !r.pk) return [-(half - BIKE_LANE), 0];
+  if (!r.o && r.pk) return [-(half - PARKING_BAY), 0];
+  // (The street's own count where it has one, ISSUES R55.)
+  const span = r.o ? r.w : half, n = r.ln || Math.max(1, Math.floor(span / 3.2));
   return [span / n, r.o ? half : 0];
 }
 

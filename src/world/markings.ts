@@ -8,7 +8,7 @@ import { wornPaint } from './surfaceDetail';
 import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
-import { ARROW, BIKE_LANE, BIKE_LANES_FROM, arrowGlyph, type TurnLanes } from './turnLanes';
+import { ARROW, BAY_LENGTH, BIKE_LANE, PARKING_BAY, arrowGlyph, laneCount, paintsBikeLanes, type TurnLanes } from './turnLanes';
 
 // Lane markings on the 大马路 and 小马路 (yellow centre lines, dashed white
 // lane lines, edge lines, the line marking off a 小马路's non-motor lanes);
@@ -194,6 +194,12 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       if (t1 - t0 >= 2) for (const side of [1, -1]) for (const o of [half - 0.3, half - 0.55]) band(paint, graph, e, t0, t1, side * o - 0.05, side * o + 0.05, y, COLOR.yellow);
       continue;
     }
+    // (A narrow carriageway of a divided street still has its half of the yellow line: 白塔西路's south side, R57.)
+    if (t1 - t0 >= 2 && e.w < 6 && e.oneway && e.median) {
+      const o = -e.oneway * (half - (e.median === 2 ? 0.05 : 0.25));
+      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
+      continue;
+    }
     if (t1 - t0 < 2 || e.w < 6) continue;
     const zebra = nearZebra(e) ? offZebra : undefined;
     const keep = both(clearOfOpposite(graph, e), zebra);
@@ -214,7 +220,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       // Lane lines across the motor lanes; a solid line marks off the non-motor lane behind a
       // railing or painted, or edges the motor lanes along a planted belt.
       // Offsets here are right of a→b, which is right of travel when the traffic runs a→b.
-      const width = e.w - e.fence - e.belt, n = Math.max(1, Math.floor(width / 3.2));
+      const width = e.w - e.fence - e.belt, n = laneCount(e, width);
       const [g0, g1] = guideOf(e.oneway);
       for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, g0, g1, keep);
       if (e.fence) {
@@ -225,11 +231,19 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
       // Yellow centre line: double on wide roads.
       if (e.w >= 12) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow, zebra);
       else band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow, zebra);
-      if (e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM) {
+      if (paintsBikeLanes(e)) {
         // One motor lane each way, and a non-motor lane along each kerb behind a solid line.
         for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white, zebra);
+      } else if (e.bays) {
+        // Parking bays along each kerb (ISSUES R56): a line the length of the street, a cross line every bay.
+        for (const side of [1, -1]) {
+          const o = side * (half - PARKING_BAY);
+          band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
+          const [i0, i1] = side > 0 ? [o, side * (half - 0.35)] : [side * (half - 0.35), o];
+          for (let s = t0; s <= t1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - LINE / 2), Math.min(t1, s + LINE / 2), i0, i1, y, COLOR.white, zebra);
+        }
       } else {
-        const n = Math.max(1, Math.floor(half / 3.2));
+        const n = laneCount(e, half);
         for (const side of [1, -1] as const) {
           const [g0, g1] = n > 1 ? guideOf(side) : [0, 0];
           for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, side * ((i * half) / n), y, g0, g1, zebra);

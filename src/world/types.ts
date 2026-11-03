@@ -208,6 +208,10 @@ export interface RoadData {
   u?: number;
   /** Width (m) of a non-motor lane railed off along the kerb side (right of travel) of a one-way carriageway. */
   f?: number;
+  /** Parking bays painted along both kerbs of a two-way street (ISSUES R56). */
+  pk?: 1;
+  /** Motor lanes each way (ISSUES R55: one count along the whole street, by its kind and the panorama); absent: by width. */
+  ln?: number;
   /** Width (m) of a planted belt (机非分隔带) between the motor lanes and the non-motor lane `f`, in place of the railing. */
   v?: number;
   /** Tree kind (TreeKind) planted along the belt `v`, about one every 6.5 m; absent: only shrubs. */

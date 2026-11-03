@@ -15,7 +15,7 @@ import { SIGN, STYLE, TREE, TREE_STRIDE, VEHICLE, buildStreetscape } from './lib
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, FRONTAGE, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
-import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
+import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, laneCounts, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
@@ -850,7 +850,8 @@ function joinBreaks(name) {
   }
 }
 function reversed(p) { const q = []; for (let i = p.length - 2; i >= 0; i -= 2) q.push(p[i], p[i + 1]); return q; }
-for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路', '白塔东路']) {
+// (白塔西路: a belt on its north side only, R57.)
+for (const name of ['养育巷', '中街路', '司前街', '东大街', '景德路', '白塔东路', '白塔西路']) {
   if (name !== '白塔东路') joinBreaks(name); // (白塔东路's ways are picked out by object: btWest.)
   const prof = PROFILES[name], axis = streetAxis(kept, names, name, prof.from);
   // (Where the ways' width will step: applyRoadProfiles keeps a way's end at a junction within 25 m of the section's
@@ -1243,6 +1244,9 @@ const PAVED_CAR_LANE = 6;
     东中市: TREE.GINKGO,
     北园路: NO_TREES, 西中市: NO_TREES, 廖家巷: NO_TREES, 南新路: NO_TREES, 星桥巷: NO_TREES, 东二路: NO_TREES, 东一路: NO_TREES,
     庭园路: NO_TREES, 校场桥路: NO_TREES, 庆元坊: NO_TREES, 丁家巷: NO_TREES, 三山街: NO_TREES,
+    // (D6 sweep, B113: 锦帆路, 富仁坊巷 and 嘉馀坊 have poles and parked cars and motorbikes along their kerbs, no trees,
+    // 全景 2019-04, 2020-03; made 小马路 they would take the street trees.)
+    锦帆路: NO_TREES, 富仁坊巷: NO_TREES, 嘉馀坊: NO_TREES,
     // (ISSUES G10) 宫巷 a pedestrian street under big whitewashed camphors; 桃花坞大街's and 建新巷's street stretches have none.
     宫巷: TREE.CAMPHOR, 桃花坞大街: NO_TREES, 建新巷: NO_TREES,
   };
@@ -5016,12 +5020,22 @@ const civicSites = [];
       ['新春巷', null, { 新春巷: ['oldrow'] }],
       // F5 (ISSUES B110): 钮家巷 is a lane people live on, one-storey old houses under dark tiles between four-storey
       // walk-ups, a corner shop or two (全景 2019-04 #4–11); not the 仿古 shop street it was.
+      // C4 (ISSUES B111): 曹家巷 is old whitewashed walls and roller-shuttered sheds, one- and two-storey houses with tiled
+      // door hoods, and the walk-ups of an estate behind low walls (全景 2019-04 #3–4); not 仿古 timber shops.
+      ['曹家巷', null, { 曹家巷: ['oldrow', 'oldrow', 'estate'] }],
+      // D6 (ISSUES B113): 富仁坊巷 is a restaurant street of five- to seven-storey walk-ups and hotels, signs over every
+      // shopfront, motorbikes parked along both kerbs (全景 2019-04 #3–4); not two-storey 仿古 shops.
+      ['富仁坊巷', null, { 富仁坊巷: ['walkup', 'midrise', 'store'] }],
+      // 吉由巷: five- and six-storey hotels and walk-ups, a convenience store and a café on the ground floor (全景 2019-04).
+      ['吉由巷', null, { 吉由巷: ['walkup', 'midrise'] }],
       ['钮家巷', null, { 钮家巷: ['oldrow', 'oldrow', 'walkup'] }],
       ['旧学前', null, { 旧学前: ['walkup', 'walkup', 'store', 'walkup'] }],
-      ['曹胡徐巷', null, { 曹胡徐巷: [[[416, 792], ['walkup', 'walkup', 'oldrow']], [[489, 807], ['oldrow', 'walkup', 'oldrow']]] }],
+      // (F4, B112: past 佛兰弄 its south side is an estate's long wall, walk-ups behind; old houses opposite, 全景 #3–4.)
+      ['曹胡徐巷', null, { 曹胡徐巷: [[[416, 792], ['walkup', 'walkup', 'oldrow']], [[489, 807], ['oldrow', 'walkup', 'oldrow']], [[605, 830], ['estate', 'oldrow']]] }],
       ['东花桥巷', null, { 东花桥巷: [[[383, 874], ['walkup', 'walkup', 'oldrow']], [[491, 901], ['oldrow', 'oldrow', 'walkup']]] }],
       ['史家巷', null, { 史家巷: [[[161, 745], ['walkup', 'walkup', 'oldrow']], [[310, 775], ['oldrow', 'walkup', 'oldrow']]] }],
-      ['菉葭巷', null, { 菉葭巷: [[[429, 654], ['walkup', 'walkup', 'oldrow']], [[468, 663], ['oldrow', 'oldrow', 'walkup']]] }],
+      // (F4, B112: its east end, new three-storey 苏式 houses behind white walls and a grey-brick four-storey hotel, 全景 #5–6.)
+      ['菉葭巷', null, { 菉葭巷: [[[429, 654], ['walkup', 'walkup', 'oldrow']], [[468, 663], ['oldrow', 'oldrow', 'walkup']], [[680, 702], ['suzhou', 'suzhou', 'walkup']]] }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -7215,6 +7229,13 @@ const boundaryOut = [...boundary];
     flush();
   }
   log(`[mini] 干将河 bank lawns down to the kerb: ${lawns}`);
+}
+// ---------- lanes each way (ISSUES R55) ----------
+// Once every street has its final width: one lane count along each named street, by its kind and the panorama.
+{
+  // (The streets streetProfiles.mjs lays out, carriageways and all: widths from the panorama.)
+  const measured = new Set(Object.entries(PROFILES).filter(([, p]) => (!p.fronts || p.road) && p.layout !== false).map(([n]) => n));
+  log(`[mini] lanes each way (R55): ${JSON.stringify(laneCounts(kept, nameOf, measured, inTownNew))}`);
 }
 // ---------- 苏州站南广场 and the ferry to 平门 (ISSUES B74) ----------
 // Last of all, so the town's houses, shops, trees and cars stay as they were: the square's ground is cleared, the

@@ -54,19 +54,30 @@ export function carLanes(e: GraphEdge): number[] {
   const out: number[] = [];
   if (e.oneway) {
     const left = -e.w / 2, width = e.w - e.fence - e.belt;
-    const n = Math.max(1, Math.floor(width / 3.2));
+    const n = laneCount(e, width);
     for (let i = 0; i < n; i++) out.push(left + ((i + 0.5) * width) / n);
-  } else if (e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM) {
+  } else if (paintsBikeLanes(e)) {
     out.push((e.w / 2 - BIKE_LANE) / 2);
+  } else if (e.bays) {
+    // Inside the parking bays along the kerb (ISSUES R56).
+    out.push((e.w / 2 - PARKING_BAY) / 2);
   } else {
-    const half = e.w / 2, n = Math.max(1, Math.floor(half / 3.2));
+    const half = e.w / 2, n = laneCount(e, half);
     for (let i = 0; i < n; i++) out.push(((i + 0.5) * half) / n);
   }
   return out;
 }
 
+/** Motor lanes each way across `width` m of carriageway: the street's own count (RoadData.ln, ISSUES R55), else by width. */
+export const laneCount = (e: GraphEdge, width: number): number => e.lanes || Math.max(1, Math.floor(width / 3.2));
+
+/** A two-way 小马路 wide enough to paint a non-motor lane off along each kerb, one motor lane each way inside them. */
+export const paintsBikeLanes = (e: GraphEdge): boolean => !e.oneway && !e.bays && e.s === RoadStandard.Street && e.w >= BIKE_LANES_FROM && e.lanes <= 1;
+
 /** A 小马路's non-motor lane, painted off along each kerb when its carriageway is this wide (markings.ts). */
 export const BIKE_LANE = 2.25, BIKE_LANES_FROM = 10.5;
+/** Depth (m) of a parking bay painted along the kerb (markings.ts), and how long each bay is (ISSUES R56). */
+export const PARKING_BAY = 2.2, BAY_LENGTH = 6;
 
 export const legKey = (leg: Leg): number => leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0);
 

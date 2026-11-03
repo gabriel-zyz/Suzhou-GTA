@@ -24,6 +24,14 @@ const MAIN_STREETS = new Set(['道前街', '凤凰街', '养育巷', '新市路'
 const STREET_LANES = new Set(['南新路', '东二路']);
 /** Medium class in the data, really lanes with no centre line and no pavements (百度全景 2017). */
 const LANE_STREETS = new Set(['宝城桥街']);
+/** Lanes by their name, really streets with a yellow centre line (the grid sweep: 富仁坊巷 全景 2019-04, 嘉馀坊 2020-03 about
+ * 9 m with parked cars along the kerb; ISSUES B113). */
+const LANE_NAMED_STREETS = new Set(['富仁坊巷', '嘉馀坊']);
+/**
+ * Two-way streets with parking bays painted along both kerbs, white boxes about 6 m long (`pk`; the grid sweep, ISSUES
+ * R56): 锦帆路 (全景 2019-04, a P sign), 庆元坊 (2022-11).
+ */
+const KERB_PARKING = new Set(['锦帆路', '庆元坊']);
 /** Medium class in the data, really paved in granite from shopfront to shopfront like the shopping
  * streets, and still driven one way (宫巷 from 观前街 to 干将路: 百度全景 2016, 2019, one-way sign and
  * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
@@ -111,8 +119,9 @@ const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
  * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
- * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes; 白塔西路 9 m two-way (R31). */
-const WIDTHS = { 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9, 白塔西路: 9 };
+ * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes. (白塔西路, 9 m two-way in R31, is
+ * laid out by streetProfiles.mjs since R57: a belt on its north side.) */
+const WIDTHS = { 嘉馀坊: 9, 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9 };
 /** Real widths of lanes (小巷) the data draws too wide or too narrow (百度全景 2014-22, ISSUES R34). A lane cars are
  * seen parked in keeps at least 4.5 m, so cars still get in; the ones under that are walled paths with no car in
  * sight (宝林寺前, 皇宫后, 东潘儒巷), for people and e-bikes. */
@@ -309,7 +318,7 @@ export function classifyRoads(roads, nameOf) {
     if (r.k <= 2 && BARRIER_BRIDGES.has(name)) r.nt = 1;
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
     else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
-    else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
+    else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || LANE_NAMED_STREETS.has(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
@@ -341,6 +350,64 @@ export function classifyRoads(roads, nameOf) {
       // Too narrow for cars: a lane for people and e-bikes, both ways.
       if (r.w < 4.5) delete r.o;
       stats.widened++;
+    }
+  }
+  return stats;
+}
+
+/**
+ * Motor lanes each way, as seen in the panorama (百度全景; the grid sweep, ISSUES R55). Overrides what the road's kind
+ * and width give (laneCounts). Only roads checked against a panorama go here.
+ */
+const LANES = {};
+
+/**
+ * Sets `ln` (motor lanes each way, src/world/turnLanes.ts carLanes) on the roads cars drive whose widths are the map's,
+ * so a street keeps one count along its whole length (ISSUES R55): the count its width gives, by length the commonest
+ * over the street's pieces, then by its kind — a 小马路 one lane each way, a 大马路 at least two — then LANES. No piece
+ * takes more lanes than fit at 2.6 m each. Inside the moat only: outside it the standard was never laid down road by
+ * road (阊胥路 and 莫邪路 along the moat are taken for 小马路 by their class). Left to their width: unnamed roads, and the streets in `measured`, whose
+ * carriageways streetProfiles.mjs laid out section by section from the panorama (养育巷 one lane each way between its
+ * belts, two at 干将路; 景德路 one, then two west of 学士街) — their widths already give the right count.
+ */
+export function laneCounts(roads, nameOf, measured = new Set(), inTown = () => true) {
+  const width = (r) => (r.o ? r.w - (r.f ?? 0) - (r.v ?? 0) : r.w / 2);
+  // Parking bays (R56), once the streets have their final kind (庆元坊 is made a street after classifyRoads).
+  for (const r of roads) if (KERB_PARKING.has(nameOf(r.n)) && !r.o && r.s === STD.STREET) r.pk = 1;
+  const groups = new Map();
+  for (const r of roads) {
+    if (r.b || r.u || r.k > 1 || r.w < 4.5 || !nameOf(r.n)) continue;
+    if (r.s !== STD.MAIN && r.s !== STD.STREET) continue;
+    if (measured.has(nameOf(r.n)) && LANES[nameOf(r.n)] == null) continue;
+    // (Its one-way carriageways apart from its two-way stretches: 莫邪路 is both.)
+    const key = `${nameOf(r.n)}|${r.s}|${r.o ? 1 : 0}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  const stats = { roads: 0, pieces: 0, changed: 0 };
+  for (const [key, list] of groups) {
+    const [name, s] = key.split('|');
+    const votes = new Map();
+    for (const r of list) {
+      let L = 0;
+      for (let i = 2; i < r.p.length; i += 2) L += Math.hypot(r.p[i] - r.p[i - 2], r.p[i + 1] - r.p[i - 1]);
+      const n = Math.max(1, Math.floor(width(r) / 3.2));
+      votes.set(n, (votes.get(n) ?? 0) + L);
+    }
+    let n = [...votes].sort((a, b) => b[1] - a[1])[0][0];
+    // (Inside the moat only: outside it the standard was never laid down road by road, and a count held along a road
+    // put lanes against the houses where it narrows, 平泉路 and 娄门路 in walls-on-carriageways.)
+    const town = list.every((r) => inTown(r.p[0], r.p[1]) && inTown(r.p[r.p.length - 2], r.p[r.p.length - 1]));
+    if (!town) continue;
+    n = +s === STD.STREET ? 1 : Math.max(2, n);
+    if (LANES[name] != null) n = LANES[name];
+    stats.roads++;
+    for (const r of list) {
+      const fit = Math.max(1, Math.floor(width(r) / 2.6));
+      const ln = Math.min(n, fit);
+      if (ln !== Math.max(1, Math.floor(width(r) / 3.2))) stats.changed++;
+      r.ln = ln;
+      stats.pieces++;
     }
   }
   return stats;

@@ -380,9 +380,14 @@ export const PROFILES = {
   廖家巷: { fronts: true, sections: [{ name: '廖家巷', left: ['suzhou'], right: ['suzhou'] }] },
   // 2017-19: three- and four-storey white walk-ups with shops; west of 皮市街 the south side is the old town's low
   // houses, one and two storeys of shabby shops under dark tiles (全景 2019-04, ISSUES B107).
-  白塔西路: { fronts: true, from: '西', sections: [
-    { name: '人民路—皮市街', until: '皮市街', left: ['walkup'], right: ['oldrow', 'oldrow', 'oldrow', 'walkup'] },
-    { name: '皮市街—临顿路', left: ['walkup'], right: ['walkup'] },
+  // The road (全景 2019-04, R31 and the road pass of the grid sweep, R57): one lane each way either side of a yellow line;
+  // on the north side a kerbed belt of hedge with plane trees in it and a non-motor lane outside it, on the south the
+  // lane runs to the kerb; whitewashed plane trees in the pavements. build-mini divides it first.
+  白塔西路: { fronts: true, road: true, from: '西', sections: [
+    { name: '人民路—皮市街', until: '皮市街', median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
+      ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['walkup'], right: ['oldrow', 'oldrow', 'oldrow', 'walkup'] },
+    { name: '皮市街—临顿路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
+      ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['walkup'], right: ['walkup'] },
   ] },
   // 2019: two- and three-storey white shop rows. One way east; from a little past 人民路 to short of 齐门路 a side road
   // (西北街辅路) along the south kerb where cars park and bikes ride, behind a kerbed belt of red-leaved shrubs with
@@ -407,7 +412,9 @@ export const PROFILES = {
   // 2016-20: white walk-ups of four to six storeys with shops.
   书院巷: { fronts: true, sections: [{ name: '书院巷', left: ['midrise', 'walkup'], right: ['midrise', 'walkup'] }] },
   // 2019-22: white walk-ups of four and five storeys.
-  锦帆路: { fronts: true, sections: [{ name: '锦帆路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
+  // (D6 sweep, 全景 2019-04 #4–5: the east side south of 干将路 a long row of one-storey roller-shuttered sheds under a
+  // lottery hoarding, old walk-ups opposite; B113.)
+  锦帆路: { fronts: true, from: '北', sections: [{ name: '锦帆路', left: ['walkup', 'walkup', 'oldrow'], right: ['oldrow', 'oldrow', 'walkup'] }] },
   // 2017-22: white walk-ups of four and five storeys with shops.
   民治路: { fronts: true, sections: [{ name: '民治路', left: ['walkup'], right: ['walkup'] }] },
   // 2020-22: new 苏式 houses and white four-storey blocks.
@@ -426,8 +433,9 @@ export const PROFILES = {
   星桥巷: { fronts: true, sections: [{ name: '星桥巷', left: ['wall', 'wall', 'suzhou'], right: ['wall', 'wall', 'suzhou'] }] },
   庭园路: { fronts: true, sections: [{ name: '庭园路', left: ['wall'], right: ['wall'] }] },
   校场桥路: { fronts: true, sections: [{ name: '校场桥路', left: ['wall', 'wall', 'suzhou'], right: ['wall', 'wall', 'suzhou'] }] },
-  // 2022: hotels and offices, white walls.
-  庆元坊: { fronts: true, sections: [{ name: '庆元坊', left: ['office', 'midrise'], right: ['office', 'midrise'] }] },
+  // 2022: hotels and walk-ups with shops on the east; on the west a long white wall round a cleared site (全景 2022-11,
+  // the D6 sweep, B113).
+  庆元坊: { fronts: true, from: '南', sections: [{ name: '庆元坊', left: ['wall'], right: ['walkup', 'office', 'walkup'] }] },
   // 2019: six-storey blocks with shops.
   丁家巷: { fronts: true, sections: [{ name: '丁家巷', left: ['midrise'], right: ['midrise'] }] },
   // 2020: offices and shops.
