@@ -30,6 +30,8 @@ const BUDGET = 5;
 const LIFT = 0.015;
 /** A board with a colour is a box this thick (m): its front stands out from the wall, its four edges in its own colour (ISSUES B96). */
 const THICK = 0.1;
+/** How far a coloured board's letters stand off its face (m), on their own quad (B102). */
+const STANDOFF = 0.02;
 /** Boards at least this tall (m) are big names on a building, seen from afar: always drawn in full. */
 const BIG = 1.5;
 
@@ -209,7 +211,8 @@ export class Signs {
       for (const [k, b] of boards) b.w = aspects.get(k)!;
       height = layout();
     }
-    const H = Math.ceil(height / 4) * 4;
+    // (Twice as tall: the lower half holds each coloured board's letters alone, for the standoff quads, B102.)
+    const H = Math.ceil(height / 4) * 4 * (now ? 1 : 2);
     const job: BoardJob = { id: ++this.jobId, width: W, height: H, rowH, boards: [...boards.values()] };
 
     const pos: number[] = [], nor: number[] = [], uv: number[] = [];
@@ -236,6 +239,18 @@ export class Signs {
       else uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
       for (let k = 0; k < 6; k++) nor.push(nx, 0, nz);
       if (!boxed) return;
+      // The letters once more on a quad two centimetres in front of the board (the atlas's lower half holds them
+      // alone, signPaint.ts paintBoards): standing off it, as 发光字 do on their standoffs (ISSUES B102).
+      if (b.look.lay !== 'vertical' && !b.look.roof) {
+        const sx = nx * (lift + STANDOFF), sz = nz * (lift + STANDOFF);
+        pos.push(
+          xl + sx, bottom, -yl + sz, xr + sx, bottom, -yr + sz, xr + sx, top, -yr + sz,
+          xl + sx, bottom, -yl + sz, xr + sx, top, -yr + sz, xl + sx, top, -yl + sz,
+        );
+        const lv1 = v1 - 0.5, lv0 = v0 - 0.5;
+        uv.push(u0, lv0, u1, lv0, u1, lv1, u0, lv0, u1, lv1, u0, lv1);
+        for (let k = 0; k < 6; k++) nor.push(nx, 0, nz);
+      }
       // The four edges, from the wall out to the front, all in the colour of one pixel just inside the board's
       // left edge (its frame): top, bottom, and the two ends.
       const eu = (b.x + 2) / W, ev = 1 - (b.y + rowH / 2) / H;
@@ -347,6 +362,23 @@ function litAtNight(material: THREE.MeshLambertMaterial, far: boolean): void {
       .replace('#include <emissivemap_fragment>', far
         ? '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uNight * 0.8;'
         : '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 + uNight * 2.2;');
+    // The lettering stands a centimetre proud of a near board (发光字, ISSUES B102): the picture's brightness is the
+    // height, its screen derivatives tilt the normal, so the sun catches the letters' edges; faded where a board is
+    // a few pixels across, so nothing shimmers far off.
+    if (!far) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        float signH = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)) * 0.01;
+        vec3 sp = -vViewPosition;
+        vec3 dsx = dFdx(sp), dsy = dFdy(sp);
+        float px = max(length(dsx), 1e-5);
+        float signK = 1.0 - smoothstep(0.02, 0.06, px);
+        vec2 dH = vec2(dFdx(signH), dFdy(signH)) * signK;
+        vec3 sx = dsx / px, sy = normalize(dsy);
+        vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+        float det = dot(sx, r1) * faceDirection;
+        vec3 grad = clamp(sign(det) * (dH.x * r1 + dH.y * r2) / px, -2.0, 2.0);
+        normal = normalize(abs(det) * normal - grad);
+      }`);
   };
   material.customProgramCacheKey = () => (far ? 'sign-far-night' : 'sign-near-night');
 }

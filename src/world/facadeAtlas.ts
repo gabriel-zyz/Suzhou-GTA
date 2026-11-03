@@ -197,6 +197,66 @@ let glowCtx: Ctx | null = null;
 /** The gloss canvas painted alongside too (ISSUES B94): white where there is glass, so the PBR facade mirrors the sky there. */
 let glossCtx: Ctx | null = null;
 
+// ---------- the relief (ISSUES B102) ----------
+//
+// A third canvas painted alongside holds how far each texel stands out from the wall's quad: 1 at the quad
+// (a sill, a cage, an AC unit, the paving's slabs), RELIEF.wall the wall itself a little behind, the glass,
+// doors and shop rooms set back further, the paving's joints a centimetre or two down. The facade shader
+// (buildings.ts) marches the view ray through it (parallax occlusion), shades it from the sun (self-shadow)
+// and tilts the normal by its slope, so the painted windows become hollows and the ledges throw shadows.
+
+/** The relief canvas being painted alongside, or null. */
+let reliefCtx: Ctx | null = null;
+export const RELIEF = {
+  /** Metres between relief 0 and 1. */
+  scale: 0.22,
+  /** The wall itself (0.04 m behind the quad), its frames and trim a hair in front of it, what stands on the quad. */
+  wall: 0.82, frame: 0.87, trim: 0.92, proud: 1.0,
+  /** Glass 0.15 m behind the wall; a timber lattice or a door less; a shop's room the deepest. */
+  glass: 0.14, lattice: 0.32, door: 0.42, room: 0.0,
+  /** A cage or grille over a window: its plane behind the wall, its bars standing proud. */
+  cage: 0.6, bar: 0.97,
+  /** Paving: the slabs near the quad (the feet stand on it), the joints a centimetre and a half down. */
+  ground: 0.95, joint: 0.88,
+};
+const reliefGrey = (k: number) => { const v = Math.round(255 * Math.max(0, Math.min(1, k))); return `rgb(${v},${v},${v})`; };
+/** Sets a rectangle's relief. */
+function relief(x: number, y: number, w: number, h: number, k: number): void {
+  const g = reliefCtx;
+  if (!g) return;
+  g.fillStyle = reliefGrey(k);
+  g.fillRect(x, y, w, h);
+}
+/** A straight bar (a cage bar, a mullion) in relief. */
+function reliefLine(x0: number, y0: number, x1: number, y1: number, width: number, k: number): void {
+  const g = reliefCtx;
+  if (!g) return;
+  g.strokeStyle = reliefGrey(k);
+  g.lineWidth = width;
+  g.beginPath();
+  g.moveTo(x0, y0);
+  g.lineTo(x1, y1);
+  g.stroke();
+}
+/** A shape's relief: `draw` traces the path on the relief canvas (arches, lanterns). */
+function reliefPath(draw: (g: Ctx) => void, k: number): void {
+  const g = reliefCtx;
+  if (!g) return;
+  g.fillStyle = reliefGrey(k);
+  g.beginPath();
+  draw(g);
+  g.fill();
+}
+/** A relief that runs from `k0` to `k1` across a rectangle (a rounded cover tile, a worn sett), horizontally or down. */
+function reliefGradient(x: number, y: number, w: number, h: number, stops: [number, number][], down = false): void {
+  const g = reliefCtx;
+  if (!g) return;
+  const grad = down ? g.createLinearGradient(0, y, 0, y + h) : g.createLinearGradient(x, 0, x + w, 0);
+  for (const [t, k] of stops) grad.addColorStop(t, reliefGrey(k));
+  g.fillStyle = grad;
+  g.fillRect(x, y, w, h);
+}
+
 /** Marks glass on the gloss canvas (`k` 0..1: how glossy). */
 function glossy(x: number, y: number, w: number, h: number, k = 1): void {
   const g = glossCtx;
@@ -355,6 +415,7 @@ function plaster(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, d
 function plinth(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng): void {
   g.fillStyle = '#7f7d77';
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, RELIEF.trim);
   const bh = 8, bw = 24;
   for (let row = 0; row * bh < h; row++) {
     const off = row % 2 ? bw / 2 : 0;
@@ -392,6 +453,8 @@ function wood(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, colo
 function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, pattern: 'grid' | 'nested' | 'diamond' = 'grid'): void {
   const f = Math.max(4, Math.round(w * 0.06));
   wood(g, x - f, y - f, w + f * 2, h + f * 2, rng, '#3e2a1c');
+  relief(x - f, y - f, w + f * 2, h + f * 2, RELIEF.frame);
+  relief(x, y, w, h, RELIEF.lattice);
   const glass = g.createLinearGradient(x, y, x + w, y + h);
   glass.addColorStop(0, '#4d575d');
   glass.addColorStop(0.5, '#343c42');
@@ -431,6 +494,7 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   // Sill shadow.
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(x - f, y + h + f, w + f * 2, 3);
+  relief(x - f, y + h + f - 3, w + f * 2, 5, RELIEF.proud);
   drips(g, x, y + h + f + 3, w, h * 0.7, rng, 0.14);
 }
 
@@ -439,6 +503,8 @@ function blackDoor(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng)
   g.fillStyle = '#9a968d';
   g.fillRect(x - 8, y - 8, w + 16, h + 8);
   speckle(g, x - 8, y - 8, w + 16, h + 8, rng, 0.15, 150);
+  relief(x - 8, y - 8, w + 16, h + 8, RELIEF.trim);
+  relief(x, y, w, h, RELIEF.door);
   wood(g, x, y, w, h, rng, '#1f1b19');
   g.fillStyle = '#141110';
   g.fillRect(x + w / 2 - 1, y, 2, h);
@@ -450,6 +516,7 @@ function blackDoor(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng)
   }
   g.fillStyle = '#8c8880';
   g.fillRect(x - 10, y + h - 4, w + 20, 6);
+  relief(x - 10, y + h - 4, w + 20, 6, RELIEF.proud);
 }
 
 function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['#8fa6b3', '#4d6270', '#2f3d47']): void {
@@ -459,6 +526,7 @@ function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['
   grad.addColorStop(1, tint[2]);
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, RELIEF.glass);
   lightUp(x, y, w, h, 'window');
   g.fillStyle = 'rgba(255,255,255,0.12)';
   g.beginPath();
@@ -477,6 +545,7 @@ function interior(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, 
   grad.addColorStop(1, warm ? '#9c6a3a' : '#9aa6aa');
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, RELIEF.room);
   lightUp(x, y, w, h, 'shop');
   // Shelves with goods.
   for (let sy = y + h * 0.18; sy < y + h * 0.75; sy += h * 0.17) {
@@ -498,6 +567,7 @@ function eateryInterior(g: Ctx, x: number, y: number, w: number, h: number, rng:
   grad.addColorStop(1, '#8e5f33');
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, RELIEF.room);
   lightUp(x, y, w, h, 'shop');
   // Menu plaques (水牌) with dark lettering strokes.
   const plaques = Math.max(2, Math.floor(w / 40));
@@ -521,6 +591,7 @@ function eateryInterior(g: Ctx, x: number, y: number, w: number, h: number, rng:
 }
 
 function acUnit(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
+  relief(x, y, w, h + 3, RELIEF.proud);
   g.fillStyle = 'rgba(0,0,0,0.25)';
   g.fillRect(x + 3, y + 3, w, h);
   g.fillStyle = '#e9e9e4';
@@ -554,6 +625,11 @@ function grille(g: Ctx, x: number, y: number, w: number, h: number): void {
   for (let lx = x + 9; lx < x + w; lx += 9) { g.moveTo(lx, y); g.lineTo(lx, y + h); }
   g.moveTo(x, y + h * 0.5); g.lineTo(x + w, y + h * 0.5);
   g.stroke();
+  // In relief: the window behind it a shallow hollow, the bars and frame standing out of it.
+  relief(x, y, w, h, RELIEF.cage);
+  for (let lx = x + 9; lx < x + w; lx += 9) reliefLine(lx, y, lx, y + h, 2, RELIEF.bar);
+  reliefLine(x, y + h * 0.5, x + w, y + h * 0.5, 2, RELIEF.bar);
+  for (const [x0, y0, x1, y1] of [[x, y, x + w, y], [x + w, y, x + w, y + h], [x, y + h, x + w, y + h], [x, y, x, y + h]]) reliefLine(x0, y0, x1, y1, 2.5, RELIEF.bar);
 }
 
 function laundry(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
@@ -565,11 +641,55 @@ function laundry(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
   g.stroke();
   for (let cx = x + 4; cx < x + w - 12; cx += 10 + rng() * 14) {
     const cw = 9 + rng() * 14, ch = 16 + rng() * 26;
-    g.fillStyle = `hsl(${Math.floor(rng() * 360)},${30 + rng() * 50}%,${45 + rng() * 35}%)`;
-    g.fillRect(cx, y + 1, cw, ch);
-    g.fillStyle = 'rgba(0,0,0,0.15)';
-    g.fillRect(cx, y + 1, cw, 3);
+    garment(g, cx, y + 1, cw, ch, rng);
   }
+}
+
+/**
+ * One thing on the line (ISSUES B102): a shirt with its sleeves, trousers, or a towel, in a dyed cloth colour, a fold
+ * of shadow down it and the lit edge along the top, the pegs at the line; it hangs a little proud of the wall.
+ */
+function garment(g: Ctx, cx: number, top: number, cw: number, ch: number, rng: Rng): void {
+  const hue = Math.floor(rng() * 360), sat = 25 + rng() * 45, lum = 38 + rng() * 40, kind = rng();
+  const col = (dl: number) => `hsl(${hue},${sat}%,${Math.max(8, Math.min(92, lum + dl))}%)`;
+  g.fillStyle = col(0);
+  g.beginPath();
+  if (kind < 0.45) {
+    // A shirt: shoulders, short sleeves out to the sides, the body narrowing a touch.
+    const sl = Math.min(6, cw * 0.4);
+    g.moveTo(cx + cw * 0.2, top);
+    g.lineTo(cx + cw * 0.8, top);
+    g.lineTo(cx + cw + sl, top + ch * 0.3);
+    g.lineTo(cx + cw * 0.92, top + ch * 0.4);
+    g.lineTo(cx + cw * 0.95, top + ch);
+    g.lineTo(cx + cw * 0.05, top + ch);
+    g.lineTo(cx + cw * 0.08, top + ch * 0.4);
+    g.lineTo(cx - sl, top + ch * 0.3);
+    g.closePath();
+    g.fill();
+    relief(cx - sl, top, cw + 2 * sl, ch, RELIEF.trim);
+  } else if (kind < 0.75) {
+    // Trousers folded over the line: two legs with a gap between.
+    g.rect(cx, top, cw * 0.46, ch);
+    g.rect(cx + cw * 0.54, top, cw * 0.46, ch);
+    g.fill();
+    relief(cx, top, cw, ch, RELIEF.trim);
+  } else {
+    // A towel or a sheet, hanging straight.
+    g.rect(cx, top, cw, ch);
+    g.fill();
+    relief(cx, top, cw, ch, RELIEF.trim);
+  }
+  // A fold of shadow down one side, a lit edge along the top, the pegs.
+  g.fillStyle = col(-14);
+  g.fillRect(cx + cw * 0.55, top + 2, cw * 0.12, ch - 3);
+  g.fillStyle = col(-8);
+  g.fillRect(cx + cw * 0.2, top + 2, cw * 0.06, ch * 0.7);
+  g.fillStyle = 'rgba(255,255,255,0.22)';
+  g.fillRect(cx, top, cw, 1.5);
+  g.fillStyle = '#d8c7a0';
+  g.fillRect(cx + 2, top - 1, 2, 4);
+  g.fillRect(cx + cw - 4, top - 1, 2, 4);
 }
 
 function lantern(g: Ctx, x: number, y: number, r: number): void {
@@ -586,6 +706,7 @@ function lantern(g: Ctx, x: number, y: number, r: number): void {
   g.beginPath();
   g.ellipse(x, y, r * 0.9, r, 0, 0, Math.PI * 2);
   g.fill();
+  reliefPath((c) => c.ellipse(x, y, r * 0.9, r * 1.2, 0, 0, Math.PI * 2), RELIEF.proud);
   g.fillStyle = '#d8a93c';
   g.fillRect(x - r * 0.4, y - r - 2, r * 0.8, 3);
   g.fillRect(x - r * 0.4, y + r - 1, r * 0.8, 3);
@@ -613,10 +734,14 @@ function tiles(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, bas
 function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
   g.fillStyle = '#c3c7c9';
   g.fillRect(x - 4, y - 4, w + 8, h + 8);
+  relief(x - 4, y - 4, w + 8, h + 8, RELIEF.frame);
   glassPane(g, x, y, w, h, ['#7d97a5', '#3f5561', '#2a3a44']);
   g.fillStyle = '#c3c7c9';
   g.fillRect(x + w / 2 - 2, y, 4, h);
   g.fillRect(x, y + h * 0.3, w, 3);
+  relief(x + w / 2 - 2, y, 4, h, RELIEF.frame);
+  relief(x, y + h * 0.3, w, 3, RELIEF.frame);
+  relief(x - 6, y + h + 4, w + 12, 4, RELIEF.proud);
   if (rng) drips(g, x, y + h + 4, w, h * 0.6, rng, 0.13);
 }
 
@@ -624,13 +749,16 @@ function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number, rng
 function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 2, rng?: Rng): void {
   g.fillStyle = '#4a4f55';
   g.fillRect(x - 5, y - 5, w + 10, h + 10);
+  relief(x - 5, y - 5, w + 10, h + 10, RELIEF.frame);
   glassPane(g, x, y, w, h, ['#879fac', '#455b67', '#2b3a43']);
   g.fillStyle = '#4a4f55';
-  for (let k = 1; k < panes; k++) g.fillRect(x + (w * k) / panes - 2, y, 4, h);
+  for (let k = 1; k < panes; k++) { g.fillRect(x + (w * k) / panes - 2, y, 4, h); relief(x + (w * k) / panes - 2, y, 4, h, RELIEF.frame); }
   g.fillRect(x, y + h * 0.28, w, 3);
+  relief(x, y + h * 0.28, w, 3, RELIEF.frame);
   // Sill.
   g.fillStyle = '#d9d7d1';
   g.fillRect(x - 8, y + h + 5, w + 16, 6);
+  relief(x - 8, y + h + 5, w + 16, 6, RELIEF.proud);
   g.fillStyle = 'rgba(0,0,0,0.18)';
   g.fillRect(x - 8, y + h + 11, w + 16, 3);
   if (rng) drips(g, x - 4, y + h + 14, w + 8, h * 0.6, rng, 0.12);
@@ -651,10 +779,17 @@ function steelCage(g: Ctx, x: number, y: number, w: number, h: number): void {
   // The bottom tray sticking out: flower pots, a bucket.
   g.fillStyle = '#c9cdd0';
   g.fillRect(x - 2, y + h - 6, w + 4, 6);
+  // In relief: the window behind it a shallow hollow, the bars, frame and tray standing out of it.
+  relief(x, y, w, h, RELIEF.cage);
+  for (let lx = x + 10; lx < x + w - 2; lx += 10) reliefLine(lx, y, lx, y + h, 2, RELIEF.bar);
+  reliefLine(x, y + h * 0.62, x + w, y + h * 0.62, 2, RELIEF.bar);
+  for (const [x0, y0, x1, y1] of [[x, y, x + w, y], [x + w, y, x + w, y + h], [x, y + h, x + w, y + h], [x, y, x, y + h]]) reliefLine(x0, y0, x1, y1, 3, RELIEF.bar);
+  relief(x - 2, y + h - 6, w + 4, 6, RELIEF.proud);
 }
 
 /** Grey louvred cover over an outdoor AC unit (空调罩), fitted in the renovation. */
 function acCover(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
+  relief(x, y, w, h, RELIEF.proud);
   g.fillStyle = 'rgba(0,0,0,0.22)';
   g.fillRect(x + 4, y + 4, w, h);
   g.fillStyle = '#7f858a';
@@ -673,14 +808,14 @@ function dryingPoles(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
   for (const dy of [0, 12]) { g.beginPath(); g.moveTo(x, y + dy); g.lineTo(x + w, y + dy); g.stroke(); }
   for (let cx = x + 6; cx < x + w - 10; cx += 9 + rng() * 12) {
     const cw = 8 + rng() * 12, ch = 18 + rng() * 34;
-    g.fillStyle = `hsl(${Math.floor(rng() * 360)},${25 + rng() * 55}%,${40 + rng() * 40}%)`;
-    g.fillRect(cx, y + (rng() < 0.5 ? 0 : 12), cw, ch);
+    garment(g, cx, y + (rng() < 0.5 ? 0 : 12), cw, ch, rng);
   }
 }
 
 function downpipe(g: Ctx, x: number, y: number, h: number): void {
   g.fillStyle = '#9ea2a4';
   g.fillRect(x, y, 7, h);
+  relief(x, y, 7, h, RELIEF.bar);
   g.fillStyle = 'rgba(0,0,0,0.15)';
   g.fillRect(x + 7, y, 3, h);
 }
@@ -689,6 +824,7 @@ function downpipe(g: Ctx, x: number, y: number, h: number): void {
 function bricked(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, color: string): void {
   g.fillStyle = '#b8b3a6';
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, 0.72);
   const bh = 5, bw = 17;
   const [r0, g0, b0] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
   for (let row = 0; row * bh < h; row++) {
@@ -713,6 +849,8 @@ function bricked(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, c
 function rustSheet(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, sign: boolean): void {
   g.fillStyle = '#4a3a2e';
   g.fillRect(x - 4, y - 4, w + 8, h + 4);
+  relief(x - 4, y - 4, w + 8, h + 4, RELIEF.trim);
+  relief(x, y, w, h, RELIEF.door);
   g.fillStyle = '#7c7f7c';
   g.fillRect(x, y, w, h);
   for (let xx = x; xx < x + w; xx += 6) {
@@ -748,6 +886,8 @@ function brokenWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: R
   g.fillRect(x - 5, y - 5, w + 10, h + 10);
   g.fillStyle = '#16130f';
   g.fillRect(x, y, w, h);
+  relief(x - 5, y - 5, w + 10, h + 10, RELIEF.frame);
+  relief(x, y, w, h, RELIEF.glass);
   g.strokeStyle = '#4a3a2e';
   g.lineWidth = 2;
   for (let k = 1; k < 4; k++) {
@@ -769,6 +909,7 @@ function brokenWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: R
 function boarded(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng): void {
   g.fillStyle = '#16130f';
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, RELIEF.lattice);
   for (let i = 0; i < 5; i++) {
     g.save();
     g.translate(x + w / 2, y + 10 + (i * (h - 20)) / 4);
@@ -885,8 +1026,10 @@ const PAINTERS: Record<number, Painter> = {
     // The joint, and the skirting: darker cement, splashed.
     g.fillStyle = 'rgba(50,48,44,0.55)';
     g.fillRect(x, y, 2, S);
+    relief(x, y, 2, S, 0.76);
     g.fillStyle = '#a49e93';
     g.fillRect(x, y + S - 30, S, 30);
+    relief(x, y + S - 30, S, 30, RELIEF.trim);
     g.fillStyle = 'rgba(40,38,34,0.35)';
     g.fillRect(x, y + S - 31, S, 2);
     speckle(g, x, y + S - 60, S, 60, rng, 0.12, 400);
@@ -980,6 +1123,7 @@ const PAINTERS: Record<number, Painter> = {
       g.fillRect(sx, y, S / 6, S);
       g.fillStyle = '#787d83';
       g.fillRect(sx, y, 3, S);
+      relief(sx, y, 3, S, RELIEF.proud);
       g.fillStyle = 'rgba(0,0,0,0.25)';
       g.fillRect(sx + 3, y, 2, S);
     }
@@ -990,6 +1134,7 @@ const PAINTERS: Record<number, Painter> = {
     // Small tiled eave (腰檐) between storeys.
     g.fillStyle = '#3c4046';
     g.fillRect(x, y, S, 10);
+    relief(x, y, S, 10, RELIEF.proud);
     g.fillStyle = 'rgba(0,0,0,0.16)';
     g.fillRect(x, y + 10, S, 8);
     plinth(g, x, y + S - 40, S, 40, rng);
@@ -997,6 +1142,7 @@ const PAINTERS: Record<number, Painter> = {
     if (v === 1) latticeWindow(g, x + 50, y + 70, 156, 90, rng, 'nested');
     if (v === 3) {
       wood(g, x + 26, y + 90, 70, 166, rng, '#5a3b25');
+      relief(x + 26, y + 90, 70, 166, RELIEF.door);
       latticeWindow(g, x + 140, y + 82, 80, 76, rng, 'grid');
     }
   },
@@ -1020,6 +1166,7 @@ const PAINTERS: Record<number, Painter> = {
   [Row.TradShopGround]: (g, x, y, v, rng) => {
     // Timber frame: posts, a fascia beam where the signboard hangs, stone sill.
     wood(g, x, y, S, 54, rng, '#3b281b', false);
+    relief(x, y, S, 54, RELIEF.trim);
     g.fillStyle = '#34383e';
     g.fillRect(x, y, S, 9);
     const top = y + 54, bottom = y + S - 10, inner = bottom - top;
@@ -1029,6 +1176,7 @@ const PAINTERS: Record<number, Painter> = {
       eateryInterior(g, x + 10, top, S - 20, inner, rng);
       // Counter.
       wood(g, x + 10, bottom - 62, S - 20, 62, rng, '#6b4629');
+      relief(x + 10, bottom - 62, S - 20, 62, 0.55);
       if (v === 3) {
         // Stacked bamboo steamers (蒸笼) on the counter.
         for (let i = 0; i < 3; i++) {
@@ -1048,6 +1196,7 @@ const PAINTERS: Record<number, Painter> = {
       // Removable plank shutters (排门板): half up, half taken down.
       interior(g, x + 10, top, S - 20, inner, rng, true);
       wood(g, x + 10, top, 118, inner, rng, '#7a5230');
+      relief(x + 10, top, 118, inner, RELIEF.frame);
       g.strokeStyle = 'rgba(30,15,5,0.6)';
       g.lineWidth = 2;
       for (let px = x + 10; px < x + 128; px += 19) {
@@ -1059,13 +1208,18 @@ const PAINTERS: Record<number, Painter> = {
       g.fillStyle = 'rgba(255,245,220,0.18)';
       g.fillRect(x + 10, top, S - 20, inner);
       g.fillStyle = '#4a321f';
-      for (let px = x + 10; px <= x + S - 10; px += (S - 20) / 4) g.fillRect(px - 3, top, 6, inner);
+      for (let px = x + 10; px <= x + S - 10; px += (S - 20) / 4) { g.fillRect(px - 3, top, 6, inner); relief(px - 3, top, 6, inner, RELIEF.frame); }
       g.fillRect(x + 10, top + inner * 0.35, S - 20, 5);
+      relief(x + 10, top, S - 20, inner * 0.35, RELIEF.glass);
+      relief(x + 10, top + inner * 0.35, S - 20, 5, RELIEF.frame);
     }
     wood(g, x, y, 12, S, rng, '#3b281b');
     wood(g, x + S - 12, y, 12, S, rng, '#3b281b');
+    relief(x, y, 12, S, RELIEF.trim);
+    relief(x + S - 12, y, 12, S, RELIEF.trim);
     g.fillStyle = '#8e8a82';
     g.fillRect(x, bottom, S, 10);
+    relief(x, bottom, S, 10, RELIEF.trim);
   },
   [Row.TradShopUpper]: (g, x, y, v, rng) => {
     if (v === 1) {
@@ -1084,7 +1238,8 @@ const PAINTERS: Record<number, Painter> = {
       // Balustrade rail below the windows.
       g.fillStyle = '#3f2a1b';
       g.fillRect(x, y + 196, S, 8);
-      for (let px = x + 6; px < x + S; px += 14) g.fillRect(px, y + 204, 4, 40);
+      relief(x, y + 196, S, 8, RELIEF.proud);
+      for (let px = x + 6; px < x + S; px += 14) { g.fillRect(px, y + 204, 4, 40); relief(px, y + 204, 4, 40, RELIEF.trim); }
     }
     if (v === 2) {
       lantern(g, x + 64, y + 222, 16);
@@ -1100,6 +1255,7 @@ const PAINTERS: Record<number, Painter> = {
       glassPane(g, x + 30, y + 40, 196, 170, ['#6b7f8a', '#34444e', '#252f36']);
       g.fillStyle = '#d2cfc8';
       g.fillRect(x + 18, y + 150, 220, 90);
+      relief(x + 18, y + 150, 220, 90, RELIEF.proud);
       g.fillStyle = 'rgba(0,0,0,0.12)';
       g.fillRect(x + 18, y + 150, 220, 6);
       laundry(g, x + 24, y + 60, 208, rng);
@@ -1114,12 +1270,15 @@ const PAINTERS: Record<number, Painter> = {
     tiles(g, x, y, S, S, rng, '#cfcbc3');
     g.fillStyle = '#9d9a93';
     g.fillRect(x, y + S - 30, S, 30);
+    relief(x, y + S - 30, S, 30, RELIEF.trim);
     if (v === 1) {
       // Stairwell entrance (单元门).
       g.fillStyle = '#8f9396';
       g.fillRect(x + 76, y + 62, 104, 164);
       g.fillStyle = '#35503f';
       g.fillRect(x + 84, y + 70, 88, 156);
+      relief(x + 76, y + 62, 104, 164, RELIEF.frame);
+      relief(x + 84, y + 70, 88, 156, RELIEF.door);
       g.fillStyle = '#c9cccd';
       g.fillRect(x + 156, y + 130, 8, 18);
     } else if (v !== 2) {
@@ -1128,12 +1287,14 @@ const PAINTERS: Record<number, Painter> = {
     } else {
       g.fillStyle = '#8b8e90';
       g.fillRect(x + 200, y, 8, S);
+      relief(x + 200, y, 8, S, RELIEF.bar);
     }
   },
   [Row.ShopGround]: (g, x, y, v, rng) => {
     // Fascia band for the signboard.
     g.fillStyle = '#3a3d42';
     g.fillRect(x, y, S, 58);
+    relief(x, y, S, 58, RELIEF.trim);
     g.fillStyle = 'rgba(255,255,255,0.06)';
     g.fillRect(x, y + 50, S, 4);
     const top = y + 58, bottom = y + S - 8, inner = bottom - top;
@@ -1142,6 +1303,7 @@ const PAINTERS: Record<number, Painter> = {
       interior(g, x + 8, top, S - 16, inner, rng, false);
       g.fillStyle = '#a4a7a8';
       g.fillRect(x + 8, top, S - 16, inner * 0.55);
+      relief(x + 8, top, S - 16, inner * 0.55, RELIEF.frame);
       g.strokeStyle = 'rgba(0,0,0,0.18)';
       g.lineWidth = 1;
       for (let ly = top; ly < top + inner * 0.55; ly += 5) { g.beginPath(); g.moveTo(x + 8, ly); g.lineTo(x + S - 8, ly); g.stroke(); }
@@ -1149,9 +1311,12 @@ const PAINTERS: Record<number, Painter> = {
       interior(g, x + 8, top, S - 16, inner, rng, v === 2);
       g.fillStyle = 'rgba(200,225,235,0.18)';
       g.fillRect(x + 8, top, S - 16, inner);
+      // (Glazed: the room behind its glass, the glass itself in relief.)
+      relief(x + 8, top, S - 16, inner, RELIEF.glass);
       g.fillStyle = '#2d3034';
       g.fillRect(x + 8, top, S - 16, 5);
-      if (v !== 3) g.fillRect(x + S / 2 - 3, top, 6, inner);
+      relief(x + 8, top, S - 16, 5, RELIEF.frame);
+      if (v !== 3) { g.fillRect(x + S / 2 - 3, top, 6, inner); relief(x + S / 2 - 3, top, 6, inner, RELIEF.frame); }
       if (v === 2) {
         for (let i = 0; i < 2; i++) {
           g.fillStyle = `hsl(${Math.floor(rng() * 360)},60%,55%)`;
@@ -1162,8 +1327,11 @@ const PAINTERS: Record<number, Painter> = {
     g.fillStyle = '#2d3034';
     g.fillRect(x, y, 8, S);
     g.fillRect(x + S - 8, y, 8, S);
+    relief(x, y, 8, S, RELIEF.trim);
+    relief(x + S - 8, y, 8, S, RELIEF.trim);
     g.fillStyle = '#8e8b85';
     g.fillRect(x, bottom, S, 8);
+    relief(x, bottom, S, 8, RELIEF.trim);
   },
   // The town's shopping blocks as street view shows them (人民路 南门、察院场, 观前街: 泰华、第一百货、美罗; 全景 2021-22,
   // ISSUES B29 R43): white stone and silver-grey aluminium panels, big panes of grey-blue glass in silver frames.
@@ -1178,6 +1346,7 @@ const PAINTERS: Record<number, Painter> = {
       for (let ly = 64; ly < S; ly += 64) { g.beginPath(); g.moveTo(x, y + ly + 0.5); g.lineTo(x + S, y + ly + 0.5); g.stroke(); }
       g.fillStyle = '#8f9397';
       g.fillRect(x + 86, y + 12, 84, 232);
+      relief(x + 86, y + 12, 84, 232, RELIEF.frame);
       glassPane(g, x + 96, y + 20, 64, 216, ['#a8b7c0', '#5e6f79', '#39454d']);
     } else if (v === 3) {
       // Silver-grey aluminium panels in a grid of dark joints, a band of glass across.
@@ -1185,17 +1354,20 @@ const PAINTERS: Record<number, Painter> = {
       g.fillRect(x, y, S, S);
       speckle(g, x, y, S, S, rng, 0.05, 500);
       g.fillStyle = 'rgba(40,44,48,0.35)';
-      for (let lx = 0; lx <= S; lx += 64) g.fillRect(x + lx - 1, y, 2, S);
-      for (let ly = 0; ly <= S; ly += 48) g.fillRect(x, y + ly - 1, S, 2);
+      for (let lx = 0; lx <= S; lx += 64) { g.fillRect(x + lx - 1, y, 2, S); relief(x + lx - 1, y, 2, S, 0.76); }
+      for (let ly = 0; ly <= S; ly += 48) { g.fillRect(x, y + ly - 1, S, 2); relief(x, y + ly - 1, S, 2, 0.76); }
       glassPane(g, x + 10, y + 88, S - 20, 92, ['#a8b7c0', '#5e6f79', '#39454d']);
       g.fillStyle = '#9da2a6';
-      for (let lx = 10; lx <= S - 10; lx += 59) g.fillRect(x + lx - 2, y + 88, 4, 92);
+      for (let lx = 10; lx <= S - 10; lx += 59) { g.fillRect(x + lx - 2, y + 88, 4, 92); relief(x + lx - 2, y + 88, 4, 92, RELIEF.frame); }
     } else {
       // A glass curtain wall: grey-blue panes between silver mullions and transoms.
       glassPane(g, x, y, S, S, v === 0 ? ['#a8b7c0', '#5e6f79', '#39454d'] : ['#b3bec4', '#68767e', '#414b52']);
+      // (Nearly flush: the panes a few centimetres behind the mullions.)
+      relief(x, y, S, S, 0.72);
       g.fillStyle = '#9da2a6';
-      for (let lx = 0; lx <= S; lx += 64) g.fillRect(x + lx - 2, y, 4, S);
+      for (let lx = 0; lx <= S; lx += 64) { g.fillRect(x + lx - 2, y, 4, S); relief(x + lx - 2, y, 4, S, RELIEF.wall); }
       g.fillRect(x, y + S - 12, S, 12);
+      relief(x, y + S - 12, S, 12, RELIEF.wall);
     }
   },
   [Row.TempleFront]: (g, x, y, v, rng) => {
@@ -1208,14 +1380,17 @@ const PAINTERS: Record<number, Painter> = {
     beam.addColorStop(1, '#5b1f16');
     g.fillStyle = beam;
     g.fillRect(x, y, S, 40);
+    relief(x, y, S, 40, RELIEF.trim);
     const leaves = 4, lw = (S - 56) / leaves;
     for (let i = 0; i < leaves; i++) {
       const lx = x + 28 + i * lw;
       g.fillStyle = '#6a2418';
       g.fillRect(lx + 2, y + 44, lw - 4, S - 70);
+      relief(lx + 2, y + 44, lw - 4, S - 70, 0.55);
       latticeWindow(g, lx + 10, y + 56, lw - 20, 110, rng, v % 2 ? 'diamond' : 'grid');
       g.fillStyle = '#58201a';
       g.fillRect(lx + 10, y + 180, lw - 20, 50);
+      relief(lx + 10, y + 180, lw - 20, 50, 0.5);
     }
     for (const cx of [x, x + S - 28]) {
       const col = g.createLinearGradient(cx, 0, cx + 28, 0);
@@ -1224,9 +1399,11 @@ const PAINTERS: Record<number, Painter> = {
       col.addColorStop(1, '#6d1812');
       g.fillStyle = col;
       g.fillRect(cx, y + 40, 28, S - 40);
+      reliefGradient(cx, y + 40, 28, S - 40, [[0, 0.86], [0.5, RELIEF.proud], [1, 0.86]]);
     }
     g.fillStyle = '#9a958b';
     g.fillRect(x, y + S - 22, S, 22);
+    relief(x, y + S - 22, S, 22, RELIEF.trim);
   },
   [Row.GardenFront]: (g, x, y, v, rng) => {
     // Garden hall bay: chestnut lattice leaves (长窗) between dark columns, under a plain beam, on a stone sill.
@@ -1234,11 +1411,13 @@ const PAINTERS: Record<number, Painter> = {
     g.fillRect(x, y, S, S);
     g.fillStyle = '#2b1f18';
     g.fillRect(x, y, S, 30);
+    relief(x, y, S, 30, RELIEF.trim);
     const leaves = v === 3 ? 2 : 4, lw = (S - 44) / leaves;
     for (let i = 0; i < leaves; i++) {
       const lx = x + 22 + i * lw;
       g.fillStyle = '#5b412f';
       g.fillRect(lx + 2, y + 34, lw - 4, S - 58);
+      relief(lx + 2, y + 34, lw - 4, S - 58, 0.55);
       g.fillStyle = 'rgba(236,228,206,0.85)';
       g.fillRect(lx + 9, y + 44, lw - 18, 118);
       latticeWindow(g, lx + 9, y + 44, lw - 18, 118, rng, v % 2 ? 'nested' : 'grid');
@@ -1250,9 +1429,11 @@ const PAINTERS: Record<number, Painter> = {
     for (const cx of [x, x + S - 22]) {
       g.fillStyle = '#2a1e17';
       g.fillRect(cx, y + 30, 22, S - 30);
+      reliefGradient(cx, y + 30, 22, S - 30, [[0, 0.86], [0.5, RELIEF.proud], [1, 0.86]]);
     }
     g.fillStyle = '#8d897f';
     g.fillRect(x, y + S - 22, S, 22);
+    relief(x, y + S - 22, S, 22, RELIEF.trim);
   },
   [Row.TempleWall]: (g, x, y, v, rng) => {
     plaster(g, x, y, S, S, rng, 0.3 + v * 0.15, '#caa04e');
@@ -1269,6 +1450,9 @@ const PAINTERS: Record<number, Painter> = {
     g.fillRect(x, y, S, S);
     const col = 32, pan = 18, course = 16;
     for (let cx = 0; cx < S; cx += col) {
+      // In relief: the pan a hollow, the cover tile a rounded ridge over it (its light and shade then the sun's).
+      reliefGradient(x + cx, y, pan, S, [[0, 0.9], [0.5, 0.78], [1, 0.9]]);
+      reliefGradient(x + cx + pan, y, col - pan, S, [[0, 0.84], [0.5, RELIEF.ground], [1, 0.84]]);
       // Pan: darker in the hollow.
       const pg = g.createLinearGradient(x + cx, 0, x + cx + pan, 0);
       pg.addColorStop(0, 'rgba(255,255,255,0.06)');
@@ -1296,6 +1480,8 @@ const PAINTERS: Record<number, Painter> = {
       g.fillRect(x, y + ly, S, 2);
       g.fillStyle = 'rgba(255,255,255,0.09)';
       g.fillRect(x, y + ly + 2, S, 1);
+      // Each course's lower edge stands a little over the next one down.
+      reliefGradient(x, y + ly, S, course, [[0, 0.84], [0.25, 1.0], [1, 0.94]], true);
     }
     // Soot and dirt washed down the pans.
     for (let cx = 0; cx < S; cx += col) {
@@ -1324,6 +1510,7 @@ const PAINTERS: Record<number, Painter> = {
     // edges, so randomly mixed variants still line up.
     g.fillStyle = '#6a675f';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, 0.74);
     const courses = 3, ch = S / courses;
     for (let c = 0; c < courses; c++) {
       const cy = y + c * ch;
@@ -1335,6 +1522,7 @@ const PAINTERS: Record<number, Painter> = {
         const shade = 168 + rng() * 34 - v * 5;
         g.fillStyle = `rgb(${shade | 0},${(shade - 4) | 0},${(shade - 12) | 0})`;
         g.fillRect(bx0, cy + 2, bx1 - bx0, ch - 4);
+        relief(bx0, cy + 2, bx1 - bx0, ch - 4, RELIEF.wall + 0.03 * (rng() - 0.5));
         g.fillStyle = 'rgba(255,255,250,0.12)';
         g.fillRect(bx0, cy + 2, bx1 - bx0, 3);
         g.fillStyle = 'rgba(30,28,24,0.16)';
@@ -1356,14 +1544,17 @@ const PAINTERS: Record<number, Painter> = {
     // is two half slabs, so the joints break as in a laid course (the stone streets use it too).
     g.fillStyle = '#4f5254';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, RELIEF.joint);
     const rows = 3, rh = S / rows;
     for (let r = 0; r < rows; r++) {
       const shade = 118 + rng() * 34 + v * 3;
       g.fillStyle = `rgb(${(shade - 6) | 0},${shade | 0},${(shade + 5) | 0})`;
       g.fillRect(x + 2, y + r * rh + 2, S - 4, rh - 4);
+      relief(x + 2, y + r * rh + 2, S - 4, rh - 4, RELIEF.ground - 0.02 * rng());
       if (r === 1) {
         g.fillStyle = '#4f5254';
         g.fillRect(x + S / 2 - 2, y + r * rh + 2, 4, rh - 4);
+        relief(x + S / 2 - 2, y + r * rh + 2, 4, rh - 4, RELIEF.joint);
         const other = 118 + rng() * 34 + v * 3;
         g.fillStyle = `rgb(${(other - 6) | 0},${other | 0},${(other + 5) | 0})`;
         g.fillRect(x + S / 2 + 2, y + r * rh + 2, S / 2 - 4, rh - 4);
@@ -1395,6 +1586,7 @@ Object.assign(PAINTERS, {
     // Granite paving (花岗岩): two courses of 60 x 30 cm slabs across the tile, staggered, in greys.
     g.fillStyle = '#5e5f5b';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, RELIEF.joint);
     const courses = 4, ch = S / courses;
     for (let c = 0; c < courses; c++) {
       const off = c % 2 ? S / 4 : 0;
@@ -1403,6 +1595,7 @@ Object.assign(PAINTERS, {
         const warm = v === 1 ? 6 : 0;
         g.fillStyle = `rgb(${(tone + warm) | 0},${(tone + warm / 2) | 0},${(tone - 4) | 0})`;
         g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, ch - 4);
+        relief(x + bx + 2, y + c * ch + 2, S / 2 - 4, ch - 4, RELIEF.ground - 0.025 * rng());
         // (A pale bevel line along the slab's top and left: ISSUES B95.)
         g.fillStyle = 'rgba(255,255,255,0.22)';
         g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, 1);
@@ -1464,13 +1657,18 @@ Object.assign(PAINTERS, {
     g.fillRect(x, y, 10, S);
     g.fillRect(x + S - 10, y, 10, S);
     g.fillRect(x, y + 14, S, 8);
+    relief(x, y, 10, S, RELIEF.trim);
+    relief(x + S - 10, y, 10, S, RELIEF.trim);
+    relief(x, y + 14, S, 8, RELIEF.trim);
     const pattern = v === 2 ? 'diamond' : v === 3 ? 'nested' : 'grid';
     latticeWindow(g, x + 30, y + 46, S - 60, 108, rng, pattern);
     // Balcony rail with balusters.
     g.fillStyle = '#3a281b';
     g.fillRect(x, y + 182, S, 9);
     g.fillRect(x, y + S - 22, S, 10);
-    for (let bx = x + 8; bx < x + S - 4; bx += 14) g.fillRect(bx, y + 191, 5, S - 213);
+    relief(x, y + 182, S, 9, RELIEF.proud);
+    relief(x, y + S - 22, S, 10, RELIEF.proud);
+    for (let bx = x + 8; bx < x + S - 4; bx += 14) { g.fillRect(bx, y + 191, 5, S - 213); relief(bx, y + 191, 5, S - 213, RELIEF.trim); }
     if (v === 0) lantern(g, x + S / 2, y + 40, 12);
     if (v === 3) laundry(g, x + 26, y + 176, 120, rng);
   },
@@ -1492,9 +1690,11 @@ Object.assign(PAINTERS, {
       interior(g, sx, sy, sw, sh, rng, v === 1);
       g.fillStyle = '#9ea2a4';
       g.fillRect(sx, sy, sw, 20);
+      relief(sx, sy, sw, 20, RELIEF.frame);
     } else {
       g.fillStyle = v === 2 ? '#8e9599' : '#a3a8aa';
       g.fillRect(sx, sy, sw, sh);
+      relief(sx, sy, sw, sh, 0.74);
       g.strokeStyle = 'rgba(40,44,48,0.45)';
       g.lineWidth = 1.5;
       g.beginPath();
@@ -1507,12 +1707,14 @@ Object.assign(PAINTERS, {
     // Lintel and the box the shutter rolls into.
     g.fillStyle = '#6d7275';
     g.fillRect(x + 12, y + 30, S - 24, 18);
+    relief(x + 12, y + 30, S - 24, 18, RELIEF.proud);
   },
   [Row.XincunUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // One flat's bay of a 1980s walk-up in the old town, as repainted: white walls, grey trim.
     plaster(g, x, y, S, S, rng, 0.3, '#f3f1ec');
     g.fillStyle = '#6a6f74';
     g.fillRect(x, y + S - 9, S, 9);
+    relief(x, y + S - 9, S, 9, RELIEF.trim);
     g.fillStyle = 'rgba(0,0,0,0.1)';
     g.fillRect(x, y + S - 13, S, 4);
     if (v === 1) {
@@ -1520,8 +1722,10 @@ Object.assign(PAINTERS, {
       greyWindow(g, x + 22, y + 26, S - 44, 108, 4, rng);
       g.fillStyle = '#ebe9e3';
       g.fillRect(x + 14, y + 146, S - 28, 98);
+      relief(x + 14, y + 146, S - 28, 98, RELIEF.proud);
       g.fillStyle = '#5b6065';
       g.fillRect(x + 10, y + 140, S - 20, 9);
+      relief(x + 10, y + 140, S - 20, 9, RELIEF.proud);
       g.fillStyle = 'rgba(0,0,0,0.08)';
       g.fillRect(x + 14, y + 149, S - 28, 6);
       dryingPoles(g, x + 26, y + 34, S - 52, rng);
@@ -1547,6 +1751,7 @@ Object.assign(PAINTERS, {
     plaster(g, x, y, S, S, rng, 0.55, '#efede7');
     g.fillStyle = '#8b8f92';
     g.fillRect(x, y + S - 34, S, 34);
+    relief(x, y + S - 34, S, 34, RELIEF.trim);
     g.fillStyle = 'rgba(0,0,0,0.12)';
     g.fillRect(x, y + S - 38, S, 4);
     if (v === 1) {
@@ -1555,10 +1760,13 @@ Object.assign(PAINTERS, {
       g.fillRect(x + 60, y + 54, 136, 12);
       g.fillStyle = '#50555a';
       g.fillRect(x + 54, y + 44, 148, 12);
+      relief(x + 54, y + 44, 148, 12, RELIEF.proud);
       g.fillStyle = '#9da1a4';
       g.fillRect(x + 76, y + 66, 104, S - 100);
+      relief(x + 76, y + 66, 104, S - 100, RELIEF.frame);
       g.fillStyle = '#3f464c';
       g.fillRect(x + 82, y + 72, 92, S - 106);
+      relief(x + 82, y + 72, 92, S - 106, RELIEF.door);
       g.fillStyle = '#5d656b';
       for (let ly = y + 84; ly < y + S - 44; ly += 22) g.fillRect(x + 88, ly, 80, 12);
       g.fillStyle = '#b8262b';
@@ -1594,6 +1802,7 @@ Object.assign(PAINTERS, {
     } else {
       // Garage doors: aluminium roller doors, or older green-painted boards.
       const dx = x + 36, dy = y + 64, dw = S - 72, dh = S - 98;
+      relief(dx, dy, dw, dh, 0.7);
       if (v === 0) {
         g.fillStyle = '#d3d6d8';
         g.fillRect(dx, dy, dw, dh);
@@ -1601,6 +1810,7 @@ Object.assign(PAINTERS, {
         for (let ly = dy + 6; ly < dy + dh; ly += 7) g.fillRect(dx, ly, dw, 1.5);
         g.fillStyle = '#9aa0a3';
         g.fillRect(dx - 6, dy - 16, dw + 12, 16);
+        relief(dx - 6, dy - 16, dw + 12, 16, RELIEF.proud);
       } else {
         g.fillStyle = '#3f6a52';
         g.fillRect(dx, dy, dw, dh);
@@ -1618,6 +1828,7 @@ Object.assign(PAINTERS, {
     plaster(g, x, y, S, S, rng, 0.45, '#f1efea');
     g.fillStyle = '#6a6f74';
     g.fillRect(x, y + S - 9, S, 9);
+    relief(x, y + S - 9, S, 9, RELIEF.trim);
     if (v === 1) {
       // A stair-landing window.
       greyWindow(g, x + 96, y + 70, 64, 82, 1, rng);
@@ -1636,12 +1847,14 @@ Object.assign(PAINTERS, {
     // each tile's top and left so that one grey line survives the mipmaps; one tile in eight a shade darker.
     g.fillStyle = '#7a746b';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, RELIEF.joint);
     const n = 2, t = S / n;
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n; j++) {
         const tone = 176 + rng() * 16 - (v === 2 ? 8 : 0) - (rng() < 0.125 ? 10 : 0);
         g.fillStyle = `rgb(${(tone + 6) | 0},${(tone - 1) | 0},${(tone - 14) | 0})`;
         g.fillRect(x + i * t + 1.5, y + j * t + 1.5, t - 3, t - 3);
+        relief(x + i * t + 1.5, y + j * t + 1.5, t - 3, t - 3, RELIEF.ground - 0.02 * rng());
         g.fillStyle = 'rgba(255,255,255,0.22)';
         g.fillRect(x + i * t + 1.5, y + j * t + 1.5, t - 3, 1);
         g.fillRect(x + i * t + 1.5, y + j * t + 1.5, 1, t - 3);
@@ -1676,6 +1889,7 @@ Object.assign(PAINTERS, {
   [Row.Setts]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     g.fillStyle = v === 3 ? '#50534a' : '#55564f';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, 0.84);
     const rows = 12, rw = S / rows, J = 1.25;
     const shade = (r: Rng, dark: number) => {
       const odd = r();
@@ -1687,6 +1901,10 @@ Object.assign(PAINTERS, {
     const stone = (cx: number, s0: number, s1: number, fill: string) => {
       g.fillStyle = fill;
       g.fillRect(cx + J, y + s0 + J, rw - 2 * J, s1 - s0 - 2 * J);
+      // Worn round: highest down the middle, falling away to the joints.
+      reliefGradient(cx + J, y + s0 + J, rw - 2 * J, s1 - s0 - 2 * J, [[0, 0.88], [0.5, RELIEF.ground], [1, 0.88]]);
+      reliefGradient(cx + J, y + s0 + J, rw - 2 * J, 3, [[0, 0.88], [1, RELIEF.ground]], true);
+      reliefGradient(cx + J, y + s1 - J - 3, rw - 2 * J, 3, [[0, RELIEF.ground], [1, 0.88]], true);
       g.fillStyle = 'rgba(255,255,250,0.09)';
       g.fillRect(cx + J, y + s0 + J, rw - 2 * J, 3);
       g.fillStyle = 'rgba(20,20,18,0.10)';
@@ -1735,6 +1953,7 @@ function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
     tones.push(odd < 0.08 ? 104 + shade() * 12 : odd > 0.94 ? 150 + shade() * 10 : 124 + shade() * 22);
   }
   const img = g.createImageData(S, S), px4 = img.data, J = 0.05;
+  const rel = reliefCtx ? g.createImageData(S, S) : null, rel4 = rel?.data;
   for (let py = 0; py < S; py++) {
     for (let px = 0; px < S; px++) {
       // u across the tile (along the lane), v down it; into the pavers' frame.
@@ -1753,9 +1972,21 @@ function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
       else if (edge < J * 2.5) t += (lying ? ly < 0.5 : lx < 0.5) ? 9 : -9;
       const i = (py * S + px) * 4;
       px4[i] = t + 2; px4[i + 1] = t + 1; px4[i + 2] = t - 2; px4[i + 3] = 255;
+      if (rel4) {
+        // In relief: the joint down, the paver's edges rounded off.
+        const k = edge < J ? RELIEF.joint : edge < J * 3 ? RELIEF.joint + (RELIEF.ground - RELIEF.joint) * ((edge - J) / (J * 2)) : RELIEF.ground;
+        rel4[i] = rel4[i + 1] = rel4[i + 2] = Math.round(255 * k); rel4[i + 3] = 255;
+      }
     }
   }
   g.putImageData(img, x, y);
+  if (rel && reliefCtx) {
+    // (putImageData ignores the relief canvas's half scale: drawn through a canvas instead.)
+    const tmp = document.createElement('canvas');
+    tmp.width = tmp.height = S;
+    tmp.getContext('2d')!.putImageData(rel, 0, 0);
+    reliefCtx.drawImage(tmp, x, y);
+  }
   if (v === 3) {
     // Oil and old stains where cars stand.
     for (let i = 0; i < 8; i++) {
@@ -1782,8 +2013,8 @@ function stonePanels(g: Ctx, x: number, y: number, w: number, h: number, rng: Rn
     g.fillRect(x + c * pw + 1, y + r * ph + 1, pw - 2, ph - 2);
   }
   g.fillStyle = 'rgba(110,104,94,0.35)';
-  for (let c = 0; c * pw <= w; c++) g.fillRect(x + c * pw - 1, y, 2, h);
-  for (let r = 0; r * ph <= h; r++) g.fillRect(x, y + r * ph - 1, w, 2);
+  for (let c = 0; c * pw <= w; c++) { g.fillRect(x + c * pw - 1, y, 2, h); relief(x + c * pw - 1, y, 2, h, 0.76); }
+  for (let r = 0; r * ph <= h; r++) { g.fillRect(x, y + r * ph - 1, w, 2); relief(x, y + r * ph - 1, w, 2, 0.76); }
   speckle(g, x, y, w, h, rng, 0.05, 500);
 }
 
@@ -1791,6 +2022,7 @@ function stonePanels(g: Ctx, x: number, y: number, w: number, h: number, rng: Rn
 function brickWall(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, base: [number, number, number], mortar: string): void {
   g.fillStyle = mortar;
   g.fillRect(x, y, w, h);
+  relief(x, y, w, h, 0.76);
   const bh = 7, bw = 22;
   for (let row = 0; row * bh < h; row++) {
     const off = row % 2 ? bw / 2 : 0;
@@ -1798,6 +2030,7 @@ function brickWall(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng,
       const k = 0.88 + rng() * 0.2;
       g.fillStyle = `rgb(${Math.round(base[0] * k)},${Math.round(base[1] * k)},${Math.round(base[2] * k)})`;
       g.fillRect(x + bx + 1, y + row * bh + 1, bw - 2, bh - 1.5);
+      relief(x + bx + 1, y + row * bh + 1, bw - 2, bh - 1.5, RELIEF.wall);
     }
   }
   speckle(g, x, y, w, h, rng, 0.08, 300);
@@ -1806,20 +2039,22 @@ function brickWall(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng,
 /** A church's tall window: round-headed (or pointed, a lancet) in a surround of `frame`, coloured glass in lead cames. */
 function churchWindow(g: Ctx, x: number, y: number, w: number, h: number, pointed: boolean, frame: string, rng: Rng, sash = false): void {
   const r = w / 2, cx = x + r, spring = y + (pointed ? w * 0.8 : r);
-  const shape = (pad: number) => {
-    g.beginPath();
-    g.moveTo(x - pad, y + h);
-    g.lineTo(x - pad, spring);
+  const shape = (pad: number, c: Ctx = g) => {
+    c.beginPath();
+    c.moveTo(x - pad, y + h);
+    c.lineTo(x - pad, spring);
     if (pointed) {
-      g.quadraticCurveTo(x - pad, y - pad * 0.5 + w * 0.15, cx, y - pad);
-      g.quadraticCurveTo(x + w + pad, y - pad * 0.5 + w * 0.15, x + w + pad, spring);
-    } else g.arc(cx, spring, r + pad, Math.PI, 0);
-    g.lineTo(x + w + pad, y + h);
-    g.closePath();
+      c.quadraticCurveTo(x - pad, y - pad * 0.5 + w * 0.15, cx, y - pad);
+      c.quadraticCurveTo(x + w + pad, y - pad * 0.5 + w * 0.15, x + w + pad, spring);
+    } else c.arc(cx, spring, r + pad, Math.PI, 0);
+    c.lineTo(x + w + pad, y + h);
+    c.closePath();
   };
   g.fillStyle = frame;
   shape(8);
   g.fill();
+  reliefPath((c) => shape(8, c), RELIEF.trim);
+  reliefPath((c) => shape(0, c), RELIEF.glass);
   if (sash) {
     glassPane(g, x, y, w, h);
     g.fillStyle = frame;
@@ -1854,18 +2089,20 @@ function churchWindow(g: Ctx, x: number, y: number, w: number, h: number, pointe
 /** A round-headed opening ringed in red brick with a white keystone: dark inside (an arcade) or a white-framed sash. */
 function brickArch(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, open: boolean): void {
   const r = w / 2, cx = x + r, spring = y + r;
-  const shape = (pad: number) => {
-    g.beginPath();
-    g.moveTo(x - pad, y + h);
-    g.lineTo(x - pad, spring);
-    g.arc(cx, spring, r + pad, Math.PI, 0);
-    g.lineTo(x + w + pad, y + h);
-    g.closePath();
+  const shape = (pad: number, c: Ctx = g) => {
+    c.beginPath();
+    c.moveTo(x - pad, y + h);
+    c.lineTo(x - pad, spring);
+    c.arc(cx, spring, r + pad, Math.PI, 0);
+    c.lineTo(x + w + pad, y + h);
+    c.closePath();
   };
   // The red-brick ring (voussoirs) and jambs.
   g.fillStyle = '#8b3f2f';
   shape(9);
   g.fill();
+  reliefPath((c) => shape(9, c), RELIEF.trim);
+  reliefPath((c) => shape(0, c), open ? 0.2 : RELIEF.glass);
   g.strokeStyle = 'rgba(40,20,15,0.35)';
   g.lineWidth = 1;
   for (let a = Math.PI; a <= 2 * Math.PI + 0.01; a += Math.PI / 9) {
@@ -1992,6 +2229,7 @@ Object.assign(PAINTERS, {
   [Row.Ashlar]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     g.fillStyle = '#7d6f62';
     g.fillRect(x, y, S, S);
+    relief(x, y, S, S, 0.7);
     const ch = 42;
     for (let r = 0; r * ch < S; r++) {
       let bx = -rng() * 60;
@@ -1999,6 +2237,8 @@ Object.assign(PAINTERS, {
         const bw = 70 + rng() * 80, k = 0.86 + rng() * 0.22;
         g.fillStyle = `rgb(${Math.round(168 * k)},${Math.round(148 * k)},${Math.round(126 * k)})`;
         g.fillRect(x + bx + 2, y + r * ch + 2, bw - 4, ch - 4);
+        // Rock-faced: each block stands out its own distance.
+        relief(x + bx + 2, y + r * ch + 2, bw - 4, ch - 4, 0.8 + rng() * 0.12);
         // The rough face: lighter knobs and darker pits.
         for (let i = 0; i < 26; i++) {
           g.fillStyle = rng() < 0.5 ? 'rgba(255,245,230,0.12)' : 'rgba(40,30,20,0.14)';
@@ -2239,6 +2479,7 @@ Object.assign(PAINTERS, {
       const k = r % 3 === 0 ? 0.82 : 0.96 + rng() * 0.04;
       g.fillStyle = `rgb(${Math.round(206 * k)},${Math.round(206 * k)},${Math.round(200 * k)})`;
       g.fillRect(x, y + r * 16, S, 16);
+      relief(x, y + r * 16, S, 16, r % 3 === 0 ? 0.76 : RELIEF.wall);
       g.fillStyle = 'rgba(0,0,0,0.08)';
       g.fillRect(x, y + r * 16 + 15, S, 1);
     }
@@ -2370,6 +2611,14 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   gloss.fillStyle = '#000';
   gloss.fillRect(0, 0, glossCanvas.width, glossCanvas.height);
   gloss.scale(0.5, 0.5);
+  // The relief (ISSUES B102), the same way: everything at the wall's level until a painter says otherwise.
+  const reliefCanvas = document.createElement('canvas');
+  reliefCanvas.width = glowCanvas.width;
+  reliefCanvas.height = glowCanvas.height;
+  const rel = reliefCanvas.getContext('2d')!;
+  rel.fillStyle = reliefGrey(RELIEF.wall);
+  rel.fillRect(0, 0, reliefCanvas.width, reliefCanvas.height);
+  rel.scale(0.5, 0.5);
   const both = mirrored(g, glow, gloss);
   for (let row = first; row < first + rows; row++) {
     for (let v = 0; v < COLS; v++) {
@@ -2380,9 +2629,17 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
       both.clip();
       glowCtx = glow;
       glossCtx = gloss;
+      reliefCtx = rel;
+      // (The paving stands at the quad, its joints down; the hedge and the stone balls flat.)
+      if (PAVING_ROWS.has(row)) relief(x, y, TILE, TILE, row === Row.Hedge || row === Row.Granite || row === Row.MetalRoof ? RELIEF.wall : RELIEF.ground);
+      rel.save();
+      rel.beginPath();
+      rel.rect(x, y, TILE, TILE);
+      rel.clip();
       // (Paving and roofs never light up: painted without the glow.)
       PAINTERS[row](PAVING_ROWS.has(row) ? g : both, x, y, v, mulberry32(row * 131 + v * 17 + 7));
-      glowCtx = glossCtx = null;
+      rel.restore();
+      glowCtx = glossCtx = reliefCtx = null;
       both.restore();
       g.globalCompositeOperation = 'overlay';
       g.globalAlpha = SLAB_ROWS.has(row) ? GRAIN.slabs : PAVING_ROWS.has(row) ? GRAIN.paving : GRAIN.other;
@@ -2405,11 +2662,23 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   glossTexture.generateMipmaps = true;
   glossTexture.minFilter = THREE.LinearMipmapLinearFilter;
   glossPages[page] = glossTexture;
+  const reliefTexture = releaseCanvasAfterUpload(new THREE.CanvasTexture(reliefCanvas));
+  reliefTexture.generateMipmaps = true;
+  reliefTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  reliefTexture.anisotropy = anisotropy;
+  reliefPages[page] = reliefTexture;
   return texture;
 }
 
 const glowPages: THREE.CanvasTexture[] = [];
 const glossPages: THREE.CanvasTexture[] = [];
+const reliefPages: THREE.CanvasTexture[] = [];
+/** The relief of an atlas page (painted with it, RELIEF): how far out each texel stands, 1 at the wall's quad (ISSUES B102). */
+export function facadeRelief(page = 0): THREE.CanvasTexture {
+  const t = reliefPages[page];
+  if (!t) throw new Error(`facade atlas page ${page} not painted yet`);
+  return t;
+}
 /** The gloss of an atlas page (painted with it): glass white on black (ISSUES B94). */
 export function facadeGloss(page = 0): THREE.CanvasTexture {
   const t = glossPages[page];

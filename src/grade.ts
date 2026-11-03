@@ -16,7 +16,7 @@ const fragmentShader = `
   precision highp float;
   uniform sampler2D tDiffuse; uniform sampler2D tDepth;
   uniform vec2 texel; uniform vec2 drawn; uniform float amount;
-  uniform float exposure; uniform float ao; uniform float aoRadius; uniform float bloom; uniform float vignette;
+  uniform float exposure; uniform float ao; uniform float aoRadius; uniform float bloom; uniform float vignette; uniform float clarity; uniform float contrast;
   uniform float cameraNear; uniform float cameraFar; uniform vec2 tanHalf; uniform vec2 size;
   varying vec2 vUv;
 
@@ -75,6 +75,14 @@ const fragmentShader = `
     #ifdef FXAA
       c = fxaa(uv, c);
     #endif
+    // Clarity (ISSUES B102, after GTA5's crisp look): the pixel pushed away from the average of its four neighbours
+    // a texel and a half off, so edges and fine relief stand out a little; before the occlusion, whose grain it
+    // would otherwise sharpen.
+    if (clarity > 0.0) {
+      vec2 cp = texel * drawn * 1.5;
+      vec3 around = 0.25 * (tap(uv + vec2(cp.x, 0.0)) + tap(uv - vec2(cp.x, 0.0)) + tap(uv + vec2(0.0, cp.y)) + tap(uv - vec2(0.0, cp.y)));
+      c = max(c + (c - around) * clarity, 0.0);
+    }
 
     // Ambient occlusion: eight points on a spiral round the pixel, as far out on screen as \`aoRadius\`
     // metres are at that depth; each that stands in front of the surface, towards its normal, shades it.
@@ -132,6 +140,12 @@ const fragmentShader = `
     vec3 g = mix(vec3(l), mapped, 0.9);
     g *= vec3(1.04, 1.0, 0.94);
     g = mix(mapped, g, amount);
+    // Contrast (ISSUES B102, after GTA5's and Taipei Rush's harder grade): the mapped picture pulled away from
+    // mid-grey a little, in the display's own gamma (about linear 0.5 it crushed the night's walls to black).
+    if (contrast != 1.0) {
+      vec3 sg = pow(max(g, vec3(0.0)), vec3(1.0 / 2.2));
+      g = pow(clamp((sg - 0.5) * contrast + 0.5, 0.0, 1.0), vec3(2.2));
+    }
     // The vignette.
     vec2 q = vUv - 0.5;
     g *= 1.0 - vignette * smoothstep(0.25, 0.8, dot(q, q) * 2.0);
@@ -147,6 +161,10 @@ export interface PostSettings {
   /** How much the brightest things glow (0 = off). */
   bloom: number;
   vignette: number;
+  /** Local contrast: how far a pixel is pushed from its neighbours' average (0 = off). */
+  clarity?: number;
+  /** Contrast about mid-grey after the tone mapping (1 = as mapped). */
+  contrast?: number;
 }
 
 export class ColourGrade {
@@ -163,7 +181,7 @@ export class ColourGrade {
         tDiffuse: { value: this.target.texture }, tDepth: { value: this.target.depthTexture },
         texel: { value: new THREE.Vector2(1, 1) }, drawn: { value: new THREE.Vector2(1, 1) }, size: { value: new THREE.Vector2(1, 1) },
         amount: { value: amount }, exposure: { value: 1 },
-        ao: { value: post.ao }, aoRadius: { value: post.aoRadius }, bloom: { value: post.bloom }, vignette: { value: post.vignette },
+        ao: { value: post.ao }, aoRadius: { value: post.aoRadius }, bloom: { value: post.bloom }, vignette: { value: post.vignette }, clarity: { value: post.clarity ?? 0 }, contrast: { value: post.contrast ?? 1 },
         cameraNear: { value: 0.3 }, cameraFar: { value: 16000 }, tanHalf: { value: new THREE.Vector2(1, 1) },
       },
       defines: samples === 0 ? { FXAA: '' } : {},
@@ -192,7 +210,7 @@ export class ColourGrade {
   /** The extra effects, by picture tier. */
   setPost(post: PostSettings): void {
     const u = this.material.uniforms;
-    u.ao.value = post.ao; u.aoRadius.value = post.aoRadius; u.bloom.value = post.bloom; u.vignette.value = post.vignette;
+    u.ao.value = post.ao; u.aoRadius.value = post.aoRadius; u.bloom.value = post.bloom; u.vignette.value = post.vignette; u.clarity.value = post.clarity ?? 0; u.contrast.value = post.contrast ?? 1;
   }
 
   /** Multisampling (0 = none; the picture tier, quality.ts): the buffer made again, the edges then smoothed in the pass. */

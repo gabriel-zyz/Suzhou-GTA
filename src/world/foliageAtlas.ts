@@ -240,19 +240,30 @@ function planeBark(g: Ctx, ox: number, oy: number, r: Rng): void {
   g.beginPath();
   g.rect(ox, oy, CELL, CELL);
   g.clip();
-  for (let i = 0; i < 150; i++) {
-    const x = r() * CELL, y = r() * CELL, s = 10 + r() * 26;
-    g.fillStyle = cols[(r() * cols.length) | 0];
+  // Big patches first, then smaller flakes over them, each with a dark edge along its lower right where the old
+  // bark's layer stands over the fresh one (ISSUES B102: the trunks read as flaking bark, not as camouflage).
+  for (let i = 0; i < 340; i++) {
+    const x = r() * CELL, y = r() * CELL, s = i < 120 ? 10 + r() * 24 : 4 + r() * 12;
+    const col = cols[(r() * cols.length) | 0];
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2 + r() * 0.5, rr = s * (0.6 + r() * 0.5);
+      pts.push([Math.cos(a) * rr * 0.8, Math.sin(a) * rr * 1.3]);
+    }
     for (const dx of [-CELL, 0, CELL]) {
+      g.fillStyle = 'rgba(60,56,44,0.45)';
       g.beginPath();
-      for (let k = 0; k < 7; k++) {
-        const a = (k / 7) * Math.PI * 2 + r() * 0.5, rr = s * (0.6 + r() * 0.5);
-        g.lineTo(ox + x + dx + Math.cos(a) * rr * 0.8, oy + y + Math.sin(a) * rr * 1.3);
-      }
+      for (const [px, py] of pts) g.lineTo(ox + x + dx + px + 1.5, oy + y + py + 2);
+      g.fill();
+      g.fillStyle = col;
+      g.beginPath();
+      for (const [px, py] of pts) g.lineTo(ox + x + dx + px, oy + y + py);
       g.fill();
     }
   }
-  for (let i = 0; i < 40; i++) streak(g, ox + r() * CELL, oy + r() * CELL, 1 + r() * 2, 30 + r() * 60, '79,75,60', 0.25);
+  // Fine grain up the trunk, and a few darker seams.
+  for (let i = 0; i < 160; i++) streak(g, ox + r() * CELL, oy + r() * CELL, 0.6 + r() * 1.2, 16 + r() * 50, '79,75,60', 0.22);
+  for (let i = 0; i < 24; i++) streak(g, ox + r() * CELL, oy + r() * CELL, 1 + r() * 1.5, 40 + r() * 90, '50,46,36', 0.35);
   g.restore();
 }
 
@@ -260,12 +271,13 @@ function planeBark(g: Ctx, ox: number, oy: number, r: Rng): void {
 function darkBark(g: Ctx, ox: number, oy: number, r: Rng): void {
   g.fillStyle = '#4d4033';
   g.fillRect(ox, oy, CELL, CELL);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 220; i++) {
     const x = r() * CELL;
     let y = r() * CELL;
     const len = 30 + r() * 90;
-    g.strokeStyle = r() < 0.5 ? 'rgba(28,24,20,0.7)' : 'rgba(120,108,92,0.5)';
-    g.lineWidth = 1 + r() * 2.5;
+    // (More and finer furrows, and the ridges between them lit along one side, B102.)
+    g.strokeStyle = r() < 0.5 ? 'rgba(28,24,20,0.7)' : r() < 0.7 ? 'rgba(120,108,92,0.5)' : 'rgba(150,138,118,0.35)';
+    g.lineWidth = 0.7 + r() * 2.2;
     g.beginPath();
     g.moveTo(ox + x, oy + y);
     for (let k = 0; k < 6; k++) { y += len / 6; g.lineTo(ox + clamp(x + (r() - 0.5) * 5, 0, CELL), oy + Math.min(CELL, y)); }

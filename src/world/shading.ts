@@ -75,3 +75,47 @@ export class Environment {
     this.current = next;
   }
 }
+
+/** The street's reflection (StreetCube) for the shaders that mirror it: the cube map and how much of it to show (0 = none). */
+export const STREET = { map: { value: null as THREE.Texture | null }, k: { value: 0 } };
+/** The layer the street cube's cameras see: the town's walls and roofs, the ground, the sky, the far trees. */
+export const STREET_LAYER = 5;
+
+/**
+ * The street mirrored in the glass (ISSUES B102, after GTA5's reflection probes): the town round the camera
+ * rendered into a small cube map, one face a frame, from the main camera's place, with only the big static things
+ * in it (the walls and roofs, the ground, the sky dome, the far trees' stand-ins: a dozen draws a face) and no
+ * fresh shadow pass. The facades' glass and the shop windows mix it in where they reflect (buildings.ts,
+ * interiors.ts). PBR tiers only.
+ */
+export class StreetCube {
+  private readonly target = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  private readonly rig = new THREE.CubeCamera(1, 1600, this.target);
+  private face = 0;
+
+  constructor() {
+    for (const c of this.rig.children) (c as THREE.Camera).layers.set(STREET_LAYER);
+    STREET.map.value = this.target.texture;
+  }
+
+  /** Lets these objects (and everything under them) show in the reflection. */
+  include(...roots: THREE.Object3D[]): void {
+    for (const r of roots) r.traverse((o) => o.layers.enable(STREET_LAYER));
+  }
+
+  /** Renders the next face from where `camera` stands; the map is whole again every six frames. */
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    this.rig.position.copy(camera.position);
+    this.rig.updateMatrixWorld(true);
+    const auto = renderer.shadowMap.autoUpdate, target = renderer.getRenderTarget();
+    // (The sun's shadow map stays as it is: the main pass renders it afresh anyway.)
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(this.target, this.face);
+    renderer.clear();
+    renderer.render(scene, this.rig.children[this.face] as THREE.Camera);
+    renderer.setRenderTarget(target);
+    renderer.shadowMap.autoUpdate = auto;
+    this.face = (this.face + 1) % 6;
+    STREET.k.value = 1;
+  }
+}

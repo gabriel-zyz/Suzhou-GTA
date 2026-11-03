@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { wallDetailTexture } from './surfaceDetail';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
-import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, BRICK_GRID } from './facadeAtlas';
-import { surface } from './shading';
+import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
+import { PBR, STREET, surface } from './shading';
 import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
@@ -65,6 +65,18 @@ const COLOR = {
   arcade: new THREE.Color('#ece8df'),
   ac: new THREE.Color('#e4e4df'),
   acGrille: new THREE.Color('#9fa19d'),
+  /** The AC unit's angle-iron bracket and its drain hose; downpipes; a 老新村's yellow gas pipe; a meter box (ISSUES B102). */
+  bracket: new THREE.Color('#55585b'),
+  hose: new THREE.Color('#d6d6d0'),
+  downpipe: new THREE.Color('#b9bcbd'),
+  downpipeDark: new THREE.Color('#8f9395'),
+  gasPipe: new THREE.Color('#d9b43a'),
+  gasPipeDark: new THREE.Color('#a8871f'),
+  meter: new THREE.Color('#aeb2b5'),
+  meterFace: new THREE.Color('#878c90'),
+  /** The floor-slab edge along an office block's storeys, and the coping on a flat roof's parapet. */
+  ledge: new THREE.Color('#c9c7c0'),
+  coping2: new THREE.Color('#d9d6cf'),
   slab: new THREE.Color('#cfcac0'),
   /** 封阳台 glazing (B43): grey glass in pale aluminium frames, some of it blue. */
   balconyGlass: new THREE.Color('#7f8c93'),
@@ -231,8 +243,10 @@ function addRoofBox(builder: MeshBuilder, x: number, y: number, ang: number, hl:
  * and lift housing, and on walk-up flats a row of solar water heaters (太阳能
  * 热水器) tilted to the south.
  */
-function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number): void {
+function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number, detail = builder): void {
   addRing(builder, b.p, b.h, b.h + 0.9, COLOR.parapet, () => Facade.None, 0);
+  // The coping along the parapet, a little proud of it (ISSUES B102).
+  forEdges(b.p, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => addLedge(detail, ax, ay, ux, uy, nx, ny, -0.06, len + 0.06, b.h + 0.82, b.h + 0.92, 0.07, COLOR.coping2));
   const [cx, cy, inside] = centroid(b.p);
   if (!inside) return;
   // Orientation and size from the longest wall.
@@ -881,6 +895,39 @@ function addWallBox(builder: MeshBuilder, x: number, y: number, ux: number, uy: 
   builder.quad(P(-along, 0, z0), P(-along, depth, z0), P(-along, depth, z1), P(-along, 0, z1), color, v3(-ux, -uy));
 }
 
+/**
+ * A bar of square section (a pipe, a bracket's angle iron) from a to b, both on the wall: it stands out `depth` along
+ * `out` and spans `r` either side along `side`; the face against the wall is left out (ISSUES B102).
+ */
+function addBar(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3, side: THREE.Vector3, r: number, depth: number, color: THREE.Color, dark = color): void {
+  const o = out.clone().multiplyScalar(depth), s = side.clone().multiplyScalar(r);
+  const af = a.clone().add(o), bf = b.clone().add(o);
+  builder.quad(af.clone().sub(s), bf.clone().sub(s), bf.clone().add(s), af.clone().add(s), color, out);
+  builder.quad(a.clone().add(s), b.clone().add(s), bf.clone().add(s), af.clone().add(s), dark, side);
+  builder.quad(a.clone().sub(s), b.clone().sub(s), bf.clone().sub(s), af.clone().sub(s), dark, side.clone().negate());
+}
+
+/** A ledge along a wall from t0 to t1 (string course, slab edge, coping): its front `depth` out, its top and its underside. */
+function addLedge(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, t0: number, t1: number, z0: number, z1: number, depth: number, color: THREE.Color): void {
+  if (t1 - t0 < 0.1) return;
+  const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+  builder.quad(P(t0, depth, z0), P(t1, depth, z0), P(t1, depth, z1), P(t0, depth, z1), color, v3(nx, ny));
+  builder.quad(P(t0, 0, z1), P(t1, 0, z1), P(t1, depth, z1), P(t0, depth, z1), color, UP);
+  builder.quad(P(t0, 0, z0), P(t1, 0, z0), P(t1, depth, z0), P(t0, depth, z0), color, UP.clone().negate());
+}
+
+/**
+ * An air conditioner's outdoor unit on a wall (ISSUES B102, art-style「立体和细节」): the box, the two angle irons of
+ * its bracket from the wall to its front edge, and the drain hose hanging down the wall beside it.
+ */
+function addAcUnit(builder: MeshBuilder, x: number, y: number, ux: number, uy: number, nx: number, ny: number, z: number): void {
+  addWallBox(builder, x, y, ux, uy, nx, ny, z, z + 0.55, 0.42, 0.3, COLOR.ac, COLOR.acGrille);
+  const P = (a: number, d: number, h: number) => v3(x + ux * a + nx * d, y + uy * a + ny * d, h);
+  const out = v3(nx, ny), side = v3(ux, uy), down = UP.clone().negate();
+  for (const a of [-0.3, 0.3]) addBar(builder, P(a, 0, z - 0.005), P(a, 0.3, z - 0.005), down, side, 0.02, 0.035, COLOR.bracket);
+  addBar(builder, P(0.36, 0.03, z + 0.1), P(0.36, 0.03, z - 0.6), out, side, 0.012, 0.025, COLOR.hose, COLOR.bracket);
+}
+
 /** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
 /** (`shortest`: the least length worth a roof.) */
 function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number, shortest = 1.5): void {
@@ -964,9 +1011,14 @@ function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: 
       // Parapet with its grey stripe, then the glazing, front and ends.
       // Each face from (t0, d0) to (t1, d1) along the wall and out from it.
       for (const [t0, d0, t1, d1, n] of [[a, depth, b, depth, out], [a, 0, a, depth, v3(-ux, -uy)], [b, depth, b, 0, v3(ux, uy)]] as const) {
-        const face = (z0: number, z1: number, c: THREE.Color) => builder.quad(P(t0, d0, z0), P(t1, d1, z0), P(t1, d1, z1), P(t0, d0, z1), c, n);
+        // (`lift`: a hair out from the face, so the stripe doesn't fight the parapet it lies on, ISSUES B102.)
+        const face = (z0: number, z1: number, c: THREE.Color, lift = 0) => {
+          const ox = n.x * lift, oz = n.z * lift;
+          const Q = (t: number, d: number, zz: number) => { const p = P(t, d, zz); p.x += ox; p.z += oz; return p; };
+          builder.quad(Q(t0, d0, z0), Q(t1, d1, z0), Q(t1, d1, z1), Q(t0, d0, z1), c, n);
+        };
         face(z, mid, COLOR.slab);
-        face(z + 0.45, z + 0.55, COLOR.rail);
+        face(z + 0.45, z + 0.55, COLOR.rail, 0.008);
         face(mid, top, glass);
         face(top, top + 0.12, COLOR.slab);
       }
@@ -1176,16 +1228,61 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
-    // Air conditioners on the upper floors of old and newer houses alike.
-    if ((traditional || modern) && b.h >= 5.5 && len > 3 && rand(index, 40 + i) < (front !== Front.None ? 0.35 : 0.15)) {
+    // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).
+    if (traditional && b.h >= 5.5 && len > 3 && rand(index, 40 + i) < (front !== Front.None ? 0.4 : 0.2)) {
       const n = 1 + Math.floor(rand(index, 50 + i) * Math.min(3, len / 3));
       for (let k = 0; k < n; k++) {
         const t = len * (0.2 + 0.6 * rand(index, 60 + i * 5 + k));
         // Clear of the shop signboards on the wall just above the shopfront.
         const z = ground + 1.0 + Math.floor(rand(index, 70 + k) * Math.max(1, (b.h - ground - 1.8) / 3)) * 3;
         if (z + 0.6 > b.h - 0.2) continue;
-        addWallBox(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, z, z + 0.55, 0.42, 0.3, COLOR.ac, COLOR.acGrille);
+        addAcUnit(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, z);
       }
+    }
+    // The kit a real street has on its walls (ISSUES B102, art-style「立体和细节」): on the walk-ups an air conditioner
+    // under about two windows in five, on its bracket with its drain hose; downpipes at the corners; a gas pipe along a
+    // 老新村's front with a drop every other bay; meter boxes by the doors; the floor slabs' edges along an office block.
+    const kind = outerKind(i, len);
+    const walkUp = kind === Facade.Residential || kind === Facade.ResidentialNew || kind === Facade.ResidentialShop || kind === Facade.ShutterShop || kind === Facade.Xincun || kind === Facade.XincunSide;
+    if (walkUp && b.h >= 5.5 && len >= 3.3) {
+      const { upper, ground: g0, bay } = FACADE_LAYOUT[kind];
+      const bays = Math.max(1, Math.round(len / bay)), bayW = len / bays;
+      const share = front !== Front.None ? 0.4 : kind === Facade.XincunSide ? 0.12 : 0.22;
+      for (let z = g0; z + upper <= b.h + 0.01; z += upper) {
+        const zi = Math.round(z * 10);
+        for (let k = 0; k < bays; k++) {
+          if (rand(index, 400 + i * 97 + k * 13 + zi) > share) continue;
+          const t = (k + 0.14 + 0.72 * rand(index, 500 + i * 97 + k * 13 + zi)) * bayW;
+          if (t < 0.6 || t > len - 0.6) continue;
+          const zz = z + 0.5 + rand(index, 600 + k * 31 + zi) * 0.9;
+          if (zz + 0.6 > b.h - 0.2 || hidesSign(bands, t - 0.5, t + 0.5, zz)) continue;
+          addAcUnit(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, zz);
+        }
+      }
+    }
+    const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+    const out = v3(nx, ny), along = v3(ux, uy);
+    if ((traditional || modern) && b.s !== BuildingStyle.Commercial && b.h >= 4.5 && len > 2.5 && rand(index, 700 + i) < 0.45) {
+      // A downpipe just in from the corner, from under the eaves to a shoe near the ground.
+      const t = 0.22 + rand(index, 710 + i) * 0.2;
+      addBar(detail, P(t, 0.03, b.h - 0.12), P(t, 0.03, 0.18), out, along, 0.045, 0.09, COLOR.downpipe, COLOR.downpipeDark);
+      addBar(detail, P(t, 0.03, 0.18), P(t + 0.32, 0.03, 0.06), out, UP, 0.045, 0.09, COLOR.downpipe, COLOR.downpipeDark);
+    }
+    if (kind === Facade.Xincun && front !== Front.None && len >= 6 && rand(index, 720 + i) < 0.7) {
+      // The gas main along the front at the ground floor's ceiling, a riser dropping from it every other bay.
+      const zg = FACADE_LAYOUT[kind].ground + 0.16, bayW = len / Math.max(1, Math.round(len / FACADE_LAYOUT[kind].bay));
+      addBar(detail, P(0.25, 0.05, zg), P(len - 0.25, 0.05, zg), out, UP, 0.024, 0.048, COLOR.gasPipe, COLOR.gasPipeDark);
+      for (let t = bayW * 1.5; t < len - 0.5; t += bayW * 2) addBar(detail, P(t, 0.05, zg), P(t, 0.05, 0.4), out, along, 0.024, 0.048, COLOR.gasPipe, COLOR.gasPipeDark);
+    }
+    if ((walkUp || (traditional && kind !== Facade.TradShop && kind !== Facade.TradShopWhite)) && front !== Front.None && !shopsOn?.(i)?.length && len > 4 && rand(index, 730 + i) < 0.3) {
+      // An electricity meter box on the wall by the doors.
+      const t = len * (0.15 + 0.7 * rand(index, 740 + i));
+      addWallBox(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, 1.45, 1.95, 0.18, 0.11, COLOR.meter, COLOR.meterFace);
+    }
+    if (b.s === BuildingStyle.Commercial && len > 3 && b.h >= 8) {
+      // The floor slabs' edges, a hand's breadth proud, along each storey line.
+      const { upper, ground: g0 } = FACADE_LAYOUT[Facade.Commercial];
+      for (let z = g0 + upper; z < b.h - 0.6; z += upper) addLedge(detail, ax, ay, ux, uy, nx, ny, 0.03, len - 0.03, z - 0.22, z, 0.1, COLOR.ledge);
     }
   });
   if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn);
@@ -1220,7 +1317,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed, shopsOn);
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
-  if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index);
+  if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index, detail);
 }
 
 const RENHENG = {
@@ -1565,6 +1662,14 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uGlowMap2: { value: facadeGlow(1) },
     uGlossMap: { value: facadeGloss(0) },
     uGlossMap2: { value: facadeGloss(1) },
+    // The relief painted with each page (ISSUES B102): parallax on the PBR tiers, the slope's normal on all.
+    uReliefMap: { value: facadeRelief(0) },
+    uReliefMap2: { value: facadeRelief(1) },
+    uReliefScale: { value: RELIEF.scale },
+    uPom: { value: PBR ? 1 : 0 },
+    // The street's reflection in the glass (shading.ts StreetCube, B102).
+    uStreet: STREET.map,
+    uStreetK: STREET.k,
     uNight: NIGHT,
     uWindows: WINDOWS,
     uShops: SHOPS_OPEN,
@@ -1588,6 +1693,12 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform sampler2D uGlowMap2;
         uniform sampler2D uGlossMap;
         uniform sampler2D uGlossMap2;
+        uniform sampler2D uReliefMap;
+        uniform sampler2D uReliefMap2;
+        uniform float uReliefScale;
+        uniform float uPom;
+        uniform samplerCube uStreet;
+        uniform float uStreetK;
         uniform float uNight;
         uniform float uWindows;
         uniform float uShops;
@@ -1602,6 +1713,16 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
           return mix(mix(facadeHash(vec3(i, seed)), facadeHash(vec3(i + vec2(1.0, 0.0), seed)), u.x),
                      mix(facadeHash(vec3(i + vec2(0.0, 1.0), seed)), facadeHash(vec3(i + vec2(1.0, 1.0), seed)), u.x), u.y);
+        }
+        // The joints the shader draws (ISSUES B101): the grey bricks' lime joints and the glazed tiles' grey ones, as
+        // masks on their own grids, antialiased by the footprint aw; sampled either side too for the bump (B102).
+        float brickJoint(vec2 bk, vec2 aw) {
+          float jx = 1.0 - smoothstep(0.045 - aw.x, 0.045 + aw.x, fract(bk.x)), jy = 1.0 - smoothstep(0.13 - aw.y, 0.13 + aw.y, fract(bk.y));
+          return max(jx, jy);
+        }
+        float tileJoint(vec2 tk, vec2 aw) {
+          float jx = 1.0 - smoothstep(0.08 - aw.x, 0.08 + aw.x, fract(tk.x)), jy = 1.0 - smoothstep(0.16 - aw.y, 0.16 + aw.y, fract(tk.y));
+          return max(jx, jy);
         }`,
       )
       .replace(
@@ -1609,6 +1730,13 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         `#include <color_fragment>
         vec3 facadeGlow = vec3(0.0);
         float facadeGloss = 0.0;
+        // The relief's tilt of the normal (normal_fragment_maps) and the sun's self-shadow in its hollows (lights_fragment_begin).
+        vec3 facadeDN = vec3(0.0);
+        float facadeSun = 1.0;
+        float facadeCavity = 1.0;
+        // How matte the surface is on the PBR tiers (B102): render and brick matte, glazed tiles and dressed stone
+        // with a sheen, the paving's worn granite a little, glass near a mirror (the gloss map).
+        float facadeRough = 0.92;
         int facadeKind = int(vFacade.x + 0.5);
         if (facadeKind > 0) {
           vec4 L = uFacadeLayout[facadeKind];
@@ -1633,11 +1761,109 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // (The gradients scaled by 0.85, a quarter of a mip level sharper than the footprint asks, so the windows
           // of a wall 200-400 m off still read as dark holes instead of averaging into the plaster; 0.75 made the far
           // windows shimmer as the camera moved, far-flicker.mjs; ISSUES B98.)
-          vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, auv, dFdx(cont) * 0.85 / grid, dFdy(cont) * 0.85 / grid)
-            : textureGrad(uFacadeMap, auv, dFdx(cont) * 0.85 / grid, dFdy(cont) * 0.85 / grid);
+          vec2 gx = dFdx(cont) * 0.85 / grid, gy = dFdy(cont) * 0.85 / grid;
+          // The relief (ISSUES B102; facadeAtlas.ts RELIEF): near the camera the view ray is marched through the
+          // painted relief (parallax occlusion), so the windows are hollows and the sills and cages stand out; the
+          // sun's self-shadow is cast in the hollows; and the normal is tilted by the relief's slope (joints, tiles,
+          // the window reveals). Faded out as a metre of wall shrinks to a few pixels, where none of it would show.
+          vec2 rUv = auv;
+          vec3 rT = vec3(0.0), rB = vec3(0.0);
+          float bumpK = 0.0, storeyM = storey < 0.5 ? L.x : L.y;
+          {
+            vec2 mM = vec2(vFUV.x * uFacadeBay[facadeKind], fy);
+            float mpp = max(fwidth(mM.x), fwidth(mM.y));
+            // (Parallax and the self-shadow out to about 130 m at 1280 px, the slope's shading further: ISSUES B102.)
+            float pomK = 1.0 - smoothstep(0.05, 0.16, mpp);
+            bumpK = 1.0 - smoothstep(0.06, 0.24, mpp);
+            vec3 N = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+            vec3 P = -vViewPosition;
+            vec3 dp1 = dFdx(P), dp2 = dFdy(P);
+            vec2 duv1 = dFdx(mM), duv2 = dFdy(mM);
+            vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+            vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+            vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+            float lT = dot(T, T), lB = dot(B, B);
+            if (bumpK > 0.0 && lT > 1e-12 && lB > 1e-12) {
+              T *= inversesqrt(lT);
+              B *= inversesqrt(lB);
+              rT = T;
+              rB = B;
+              // Atlas uv per metre along and up the cell; the cell's bounds; a relief texel.
+              vec2 perM = vec2(1.0 / uFacadeBay[facadeKind], 1.0 / storeyM) / grid;
+              vec2 cellMin = (cell + inset) / grid, cellMax = (cell + 1.0 - inset) / grid;
+              float rH = 1.0;
+              if (uPom > 0.5 && pomK > 0.0) {
+                vec3 V = normalize(vViewPosition);
+                vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
+                if (Vt.z > 0.12) {
+                  // The uv the ray moves for a unit of relief depth; eight steps down from the quad (the wall itself is
+                  // met by the second), then the crossing found between the last two samples.
+                  vec2 ray = Vt.xy / Vt.z * uReliefScale * perM;
+                  float h = 1.0, texH = page2 ? textureGrad(uReliefMap2, auv, gx, gy).r : textureGrad(uReliefMap, auv, gx, gy).r;
+                  if (texH < 1.0) {
+                    float prevH = h, prevTex = texH;
+                    vec2 uv = auv;
+                    for (int i = 0; i < 8; i++) {
+                      prevH = h; prevTex = texH;
+                      h -= 0.125;
+                      uv = clamp(auv - ray * (1.0 - h), cellMin, cellMax);
+                      texH = page2 ? textureGrad(uReliefMap2, uv, gx, gy).r : textureGrad(uReliefMap, uv, gx, gy).r;
+                      if (texH >= h) break;
+                    }
+                    float d0 = prevTex - prevH, d1 = texH - h;
+                    float t = d0 - d1 < -1e-6 ? clamp(d0 / (d0 - d1), 0.0, 1.0) : 1.0;
+                    h = mix(prevH, h, t);
+                    uv = clamp(auv - ray * (1.0 - h), cellMin, cellMax);
+                    rUv = mix(auv, uv, pomK);
+                    rH = mix(1.0, h, pomK);
+                    // The hollow's ambient occlusion (B102): the deeper the point lies under the wall the less sky it sees,
+                    // and whatever stands over it within 6 cm (a reveal, a sill, a cage bar) takes more of it away.
+                    float cavity = 0.4 * clamp((${RELIEF.wall.toFixed(2)} - rH) / ${RELIEF.wall.toFixed(2)}, 0.0, 1.0);
+                    vec2 ring = 0.06 * perM;
+                    float over = 0.0;
+                    over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
+                    over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv - vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv - vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
+                    over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv + vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv + vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
+                    over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv - vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv - vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
+                    facadeCavity = 1.0 - (cavity + 0.45 * over * 0.25) * pomK;
+                  }
+                }
+                #if NUM_DIR_LIGHTS > 0
+                // The sun's shadow in the hollows (a window's reveal, a doorway, a joint): five steps back up towards
+                // it from the point hit; anything of the relief standing over that path shades it. The wall itself,
+                // a few centimetres under the quad, is left alone: what stands on it is too low to shade it.
+                {
+                  vec3 Ld = directionalLights[0].direction;
+                  vec3 Lt = vec3(dot(Ld, T), dot(Ld, B), dot(Ld, N));
+                  if (Lt.z > 0.05 && rH < ${(RELIEF.wall - 0.03).toFixed(3)}) {
+                    vec2 lray = Lt.xy / Lt.z * uReliefScale * perM;
+                    float climb = 1.0 - rH, sh = 0.0;
+                    for (int i = 1; i <= 5; i++) {
+                      float dh = climb * float(i) * 0.2;
+                      vec2 p = clamp(rUv + lray * dh, cellMin, cellMax);
+                      float th = page2 ? textureGrad(uReliefMap2, p, gx, gy).r : textureGrad(uReliefMap, p, gx, gy).r;
+                      sh = max(sh, clamp((th - (rH + dh)) * 30.0, 0.0, 1.0));
+                    }
+                    facadeSun = 1.0 - 0.8 * sh * pomK;
+                  }
+                }
+                #endif
+              }
+              // The slope at the point hit, from the relief half a texel either side, as metres of height per metre.
+              vec2 texel = 0.5 / (grid * ${(FACADE_TILE / 2).toFixed(1)});
+              float hl = page2 ? textureGrad(uReliefMap2, rUv - vec2(texel.x, 0.0), gx, gy).r : textureGrad(uReliefMap, rUv - vec2(texel.x, 0.0), gx, gy).r;
+              float hr = page2 ? textureGrad(uReliefMap2, rUv + vec2(texel.x, 0.0), gx, gy).r : textureGrad(uReliefMap, rUv + vec2(texel.x, 0.0), gx, gy).r;
+              float hd = page2 ? textureGrad(uReliefMap2, rUv - vec2(0.0, texel.y), gx, gy).r : textureGrad(uReliefMap, rUv - vec2(0.0, texel.y), gx, gy).r;
+              float hu = page2 ? textureGrad(uReliefMap2, rUv + vec2(0.0, texel.y), gx, gy).r : textureGrad(uReliefMap, rUv + vec2(0.0, texel.y), gx, gy).r;
+              vec2 mPerTexel = vec2(uFacadeBay[facadeKind], storeyM) / ${FACADE_TILE.toFixed(1)};
+              vec2 slope = clamp(vec2(hr - hl, hu - hd) * uReliefScale / (2.0 * mPerTexel), -2.5, 2.5);
+              facadeDN = -(slope.x * T + slope.y * B) * bumpK;
+            } else bumpK = 0.0;
+          }
+          vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, rUv, gx, gy) : textureGrad(uFacadeMap, rUv, gx, gy);
           diffuseColor.rgb *= facadeTex.rgb;
           // Glass (the gloss painted with the atlas, ISSUES B94): the PBR facade mirrors the sky there.
-          facadeGloss = page2 ? texture2D(uGlossMap2, auv).r : texture2D(uGlossMap, auv).r;
+          facadeGloss = page2 ? texture2D(uGlossMap2, rUv).r : texture2D(uGlossMap, rUv).r;
           // Weathering over the whole wall, so the repeated bays and storeys don't all look alike
           // (docs/art-style.html, step 3): rain streaks running down from the top, broad dirty
           // patches, and the foot of the wall darkened by damp and splashes. Walls only, not the
@@ -1650,8 +1876,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // at a time as the shops close after ten; of the windows the clock's share lit (six in ten in the
           // evening), one storey of one bay at a time; an empty old house dark.
           if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
-            vec3 lightTex = page2 ? textureGrad(uGlowMap2, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
-              : textureGrad(uGlowMap, auv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
+            vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
+              : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
               || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng});
             float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
@@ -1660,6 +1886,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           }
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
+          facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ResidentialShop} ? 0.66
+            : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} ? 0.74
+            : facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Paving} || facadeKind == ${Facade.Granite} ? 0.8
+            : facadeKind == ${Facade.MetalRoof} ? 0.55 : 0.92;
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;
@@ -1684,9 +1914,16 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float course = floor(lv * ${BRICK_GRID[1].toFixed(1)});
               vec2 bk = vec2(fract(vFUV.x) * ${BRICK_GRID[0].toFixed(1)} - 0.5 * (1.0 - mod(course, 2.0)), lv * ${BRICK_GRID[1].toFixed(1)});
               vec2 aw = fwidth(bk);
-              float jx = 1.0 - smoothstep(0.045 - aw.x, 0.045 + aw.x, fract(bk.x)), jy = 1.0 - smoothstep(0.13 - aw.y, 0.13 + aw.y, fract(bk.y));
-              float joint = max(jx, jy) * (1.0 - smoothstep(0.3, 0.6, aw.y)) * smoothstep(0.08, 0.16, dot(facadeTex.rgb, vec3(0.333)));
+              float thin = 1.0 - smoothstep(0.3, 0.6, aw.y);
+              float joint = brickJoint(bk, aw) * thin * smoothstep(0.08, 0.16, dot(facadeTex.rgb, vec3(0.333)));
               diffuseColor.rgb = mix(diffuseColor.rgb, min(vec3(1.0), diffuseColor.rgb * 1.5 + 0.03), joint);
+              if (bumpK > 0.0) {
+                // The joints sunk 12 mm: the mask 6 mm either side gives the slope, which tilts the normal (B102).
+                vec2 e = vec2(0.006) / vec2(uFacadeBay[facadeKind] / ${BRICK_GRID[0].toFixed(1)}, storeyM / ${BRICK_GRID[1].toFixed(1)});
+                float jl = brickJoint(bk - vec2(e.x, 0.0), aw), jr = brickJoint(bk + vec2(e.x, 0.0), aw);
+                float jd = brickJoint(bk - vec2(0.0, e.y), aw), ju = brickJoint(bk + vec2(0.0, e.y), aw);
+                facadeDN += ((jr - jl) * rT + (ju - jd) * rB) * bumpK * thin;
+              }
             }
             // 面砖 on the walk-ups: 95 x 45 mm strips in staggered courses with 8 mm grey joints, by the metre on the
             // wall; not over the windows, balconies and air conditioners (the dark parts of the picture) or the glass.
@@ -1696,9 +1933,16 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float course = floor(fy / 0.05);
               vec2 tk = vec2(xm / 0.1 - 0.5 * mod(course, 2.0), fy / 0.05);
               vec2 aw = fwidth(tk);
-              float jx = 1.0 - smoothstep(0.08 - aw.x, 0.08 + aw.x, fract(tk.x)), jy = 1.0 - smoothstep(0.16 - aw.y, 0.16 + aw.y, fract(tk.y));
-              float joint = max(jx, jy) * (1.0 - smoothstep(0.3, 0.6, aw.y)) * smoothstep(0.4, 0.55, dot(facadeTex.rgb, vec3(0.333))) * (1.0 - facadeGloss);
+              float thin = 1.0 - smoothstep(0.3, 0.6, aw.y), onTile = smoothstep(0.4, 0.55, dot(facadeTex.rgb, vec3(0.333))) * (1.0 - facadeGloss);
+              float joint = tileJoint(tk, aw) * thin * onTile;
               diffuseColor.rgb *= 1.0 - 0.14 * joint;
+              if (bumpK > 0.0) {
+                // The joints sunk 4 mm between the tiles' glazed edges (B102).
+                vec2 e = vec2(0.004) / vec2(0.1, 0.05);
+                float jl = tileJoint(tk - vec2(e.x, 0.0), aw), jr = tileJoint(tk + vec2(e.x, 0.0), aw);
+                float jd = tileJoint(tk - vec2(0.0, e.y), aw), ju = tileJoint(tk + vec2(0.0, e.y), aw);
+                facadeDN += 0.5 * ((jr - jl) * rT + (ju - jd) * rB) * bumpK * thin * onTile;
+              }
             }
             // Streaks 25 cm apart, ten times longer than wide; faded out where they would shimmer.
             vec2 sp = vec2(xm * 4.0, fy * 0.4);
@@ -1757,8 +2001,25 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         }`,
       )
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += facadeGlow * uNight;')
+      // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
+      // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
+      .replace('#include <opaque_fragment>', `
+      if (facadeGloss > 0.02 && uStreetK > 0.0) {
+        vec3 Nw = inverseTransformDirection( normal, viewMatrix );
+        vec3 Vw = inverseTransformDirection( normalize( vViewPosition ), viewMatrix );
+        vec3 Rw = reflect( -Vw, Nw );
+        float fres = pow( 1.0 - clamp( dot( Vw, Nw ), 0.0, 1.0 ), 3.0 );
+        vec3 street = textureLod( uStreet, Rw, 1.0 ).rgb;
+        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.3 + 0.5 * fres ) * uStreetK );
+      }
+      #include <opaque_fragment>`)
+      // The relief's slope tilts the normal (ISSUES B102); its hollows shade the sun.
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = normalize( normal + facadeDN );')
+      // The hollows see less of the sky: the deeper the point hit lies under the wall, the less indirect light (B102).
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= facadeCavity;')
+      .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= facadeSun;')
       // (PBR tiers only: the Lambert shader has no roughness.) Walls matte, glass near a mirror, everything glossier wet.
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.92, 0.16, facadeGloss), 0.3, uWet * 0.8);');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(facadeRough, 0.16, facadeGloss), 0.3, uWet * 0.8);');
   };
 }
 

@@ -157,11 +157,11 @@ dl.spec dd { margin: 0; }
 <main>
 <h1>地上苏E美术风格设计稿</h1>
 <p class="meta">2026-10-05 · 参考：用户给的圣安地列斯画风图（主角骑黄色共享单车上班） · 只改画风：街道布局、地图、路宽、房子位置、店名一律不动</p>
-<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）；10-19 第 5 阶段补了「<a href="#motion">动作</a>」「<a href="#animals">动物</a>」「<a href="#damage">撞坏的样子</a>」三节（ISSUES B79），10-30 第 8 阶段补了「<a href="#far">远处的简化</a>」「<a href="#ui">界面</a>」两节（ISSUES B83），五项都补齐了。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）；10-09 补了公厕和小区里的设施、执勤和环卫的车、银杏和桂花（ISSUES B62）。</p>
+<p class="lock"><b>已定稿（2026-10-06，用户确认）。</b>这份规范已经锁住，和路面规范一样：以后只按「<a href="#final">定稿规则</a>」第 7 条照现实改样板，改了要在 docs/ISSUES.md 里记一条。动作、动物、撞坏的样子、远处的简化、界面五项到对应阶段再补进来（ISSUES B26）；10-19 第 5 阶段补了「<a href="#motion">动作</a>」「<a href="#animals">动物</a>」「<a href="#damage">撞坏的样子</a>」三节（ISSUES B79），10-30 第 8 阶段补了「<a href="#far">远处的简化</a>」「<a href="#ui">界面</a>」两节（ISSUES B83），五项都补齐了。10-07 用户补了「<a href="#grit">街头和破旧</a>」一节（ISSUES B27）和「<a href="#chains">连锁店门面</a>」一节（ISSUES B34）；10-09 补了公厕和小区里的设施、执勤和环卫的车、银杏和桂花（ISSUES B62）。11-02 起标准改成写实优先（<a href="art-standard-v2.md">art-standard-v2.md</a>，B95–B101）；11-03 用户定提到 GTA5 的立体和细节水准，补了「<a href="#relief">立体和细节</a>」一节（ISSUES B102），风格要点和定稿规则第 4、5 条相应改了。</p>
 <p class="lead">画风学《圣安地列斯》：模型面数低、棱角看得出来，细节全靠贴图；贴图像照片又像手绘，明暗和脏旧都画在上面；白天的光柔和，远处有一层蓝灰色的雾。下面的样板都是本页实时渲染的 3D，可以拖动转着看。</p>
 
 <nav class="toc" aria-label="目录">
-  <a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#far">远处的简化</a><a href="#ui">界面</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
+  <a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#far">远处的简化</a><a href="#ui">界面</a><a href="#relief">立体和细节</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
 </nav>
 
 <section id="ref">
@@ -180,9 +180,9 @@ dl.spec dd { margin: 0; }
 <section id="rules">
 <h2>风格要点</h2>
 <div class="grid g4">
-  <div class="card"><h3>低多边形，细节靠贴图</h3><p>人物一千多个三角形，头是十二边形，鼻子是一个楔形凸起。衣褶、肌肉、窗框、砖缝都画在贴图上，不做成几何。</p></div>
+  <div class="card"><h3>低多边形，细节靠贴图——但贴图上的东西要有厚薄 <span class="badge new">11-03 改</span></h3><p>房子仍是几个四边形一面墙，窗框、砖缝、瓦缝画在贴图上；但每张立面贴图配一张浮雕图，着色器把它当真的起伏画：窗洞凹、窗台凸、砖缝有倒角，太阳下有自己的影子（「<a href="#relief">立体和细节</a>」）。墙上挂的空调、管子、线脚做成模型。</p></div>
   <div class="card"><h3>贴图画上明暗和脏旧</h3><p>墙根发黑，窗台下挂雨水印，沥青有补丁和裂缝，人行道有口香糖印，牛仔裤膝盖有褶。光照只负责大方向，小的明暗在贴图里。</p></div>
-  <div class="card"><h3>分辨率低一点、略糊，脸和车牌除外</h3><p>墙面约 24 像素/米，地面 64–100 像素/米。人物身体一张 512 的贴图，头另一张（路人 512×768、主角 1024×1536），走近了五官、发丝不糊；车牌的字看得清。双线性过滤，不锐化，不用法线贴图。</p></div>
+  <div class="card"><h3>分辨率够用，不再故意略糊 <span class="badge new">11-02 改</span></h3><p>墙面约 71 像素/米，地面 100–128 像素/米（沥青 512 px / 4 m，B95）。人物身体一张 512 的贴图，头另一张（路人 512×768、主角 1024×1536），走近了五官、发丝不糊；车牌的字看得清。各向异性过滤；不用法线贴图文件，起伏从浮雕图和着色器画的缝现算（B102）。</p></div>
   <div class="card"><h3>树是交叉的透明叶片</h3><p>树干是七棱柱加树皮贴图，树冠是一簇簇插片，边缘锯齿状。绿篱是方块，顶上一圈透明毛边，参考图里那种。</p></div>
   <div class="card"><h3>柔和的白天</h3><p>天光加一盏偏暖的太阳，阴影软而淡。模型顶点里烘一层遮蔽：墙根、腋下、树冠里面暗一些。</p></div>
   <div class="card"><h3>远处一层蓝灰色的雾</h3><p>近处清楚，几十米外开始发灰发蓝，远处的高楼只剩轮廓，参考图背景那种空气感。</p></div>
@@ -264,11 +264,11 @@ dl.spec dd { margin: 0; }
   <div class="card"><h3>画在贴图上</h3><p>窗框、砖缝、瓦缝、雕花、栏杆的小立柱、防盗窗的铁条、空调管和电线、招牌上的字、门牌、裂缝、水渍、盲道的凸条。厚度在 0.3 m 上下、贴着墙的空调外机和晾衣竿，照游戏现在的做法画在墙面贴图上。</p></div>
   <div class="card"><h3>做成模型（面数照「全局参数」压低）</h3><p>看得出体积的：房子的轮廓、退进退出、门洞和窗洞的深度、台阶、雨棚、招牌板、路缘石、花箱、石球、灯杆、护栏的扶手和端柱。</p></div>
 </div>
-<p>拿不准的时候：站在人行道上看，它投的影子或者转过去露出的侧面看得出来，就做成模型；看不出来就画。</p>
+<p>拿不准的时候：站在人行道上看，它投的影子或者转过去露出的侧面看得出来，就做成模型；看不出来就画。<b>11-03 起（B102）</b>：画在贴图上的也要有厚薄——窗洞、门洞、砖缝、瓦片、防盗窗的铁条、窗台、空调罩都在浮雕图里记一个深度，近处当真的起伏画（「<a href="#relief">立体和细节</a>」）；空调外机连支架、落水管、燃气管、电表箱、楼板线脚、女儿墙压顶做成近处才生成的小模型。</p>
 <p><b>人和车例外</b>（用户 10-06 定）：人和车是走近了盯着看的东西，认得出是什么比省面重要。车上的灯、格栅、车牌、保险杠、后视镜、门把手、雨刮、轮毂做成小模型；人的头发做成发壳加发片。各几十个面，不多。<b>地标也例外</b>（10-06）：塔、殿、城楼、园林门墙的檐角、平座、塔刹、月洞门做成模型，一个地标最多两三万个三角形（见「地标和园林」）。</p>
 
 <h3><span class="rule-n">5</span>反光的东西不用高光，亮面画在贴图上</h3>
-<p>全游戏只有车漆带高光。玻璃幕墙、橱窗、不锈钢、铝板、LED 屏也用 Lambert，天空的倒影、亮边、屏幕的光都画进贴图，自发光只给 LED 屏和灯箱用。这样不管太阳在哪，看起来都是老游戏那种「画出来的亮」。</p>
+<p>全游戏只有车漆带高光。玻璃幕墙、橱窗、不锈钢、铝板、LED 屏也用 Lambert，天空的倒影、亮边、屏幕的光都画进贴图，自发光只给 LED 屏和灯箱用。这样不管太阳在哪，看起来都是老游戏那种「画出来的亮」。<b>11-02 起这条只对低档成立</b>：中高档换成 PBR 加天空环境贴图（B94），玻璃映天、湿路面发亮、车漆带清漆层（B97）；11-03 起墙面按材质分粗糙度（面砖 0.66、石材 0.74、铺装 0.8、抹灰 0.92，B102）。</p>
 <div class="gloss" id="gloss"></div>
 
 <h3><span class="rule-n">6</span>五类街道的样板只是示意</h3>
@@ -284,18 +284,18 @@ dl.spec dd { margin: 0; }
 <table>
   <thead><tr><th>项目</th><th>现在</th><th>改成</th><th>说明</th></tr></thead>
   <tbody>
-    <tr><td>着色</td><td>纯色顶点色，平滑或平面着色</td><td>低档 Lambert；中高档 PBR（立面、路面、标线、护栏、车）加一张从天空烤的环境贴图（11-02 改，B94：玻璃映天、湿路面发亮、车漆有反射）</td><td>不用法线贴图；树叶、人物、招牌、设施仍是 Lambert</td></tr>
+    <tr><td>着色</td><td>纯色顶点色，平滑或平面着色</td><td>低档 Lambert；中高档 PBR（立面、路面、标线、护栏、车）加一张从天空烤的环境贴图（11-02 改，B94：玻璃映天、湿路面发亮、车漆有反射）；立面和铺装按浮雕图做视差遮蔽、太阳自阴影、坡度法线（11-03 改，B102；视差只在中高档，法线三档都有）；墙面按材质分粗糙度</td><td>不用法线贴图文件；树叶、人物、招牌、设施仍是 Lambert</td></tr>
     <tr><td>人物模型</td><td>躯干 18 边、头 20×14 段，圆滑</td><td>躯干 10 边、头 12 边，四肢 8 边，棱角看得出</td><td class="stat" id="tri-hero">主角约 — 个三角形</td></tr>
     <tr><td>人物贴图</td><td>共用图集，衣服是纹样</td><td>身体每人一张 512×512；头另一张，主角 1024×1536、路人 512×768（10-06 改）</td><td>衣褶、肌肉、脸的明暗都画进去；头那张下面带发丝和发片</td></tr>
-    <tr><td>墙面贴图</td><td>facadeAtlas 程序画的立面</td><td>同一套立面种类，重画：约 24 像素/米</td><td>加污渍、雨水印、墙根发黑、空调外机、晾衣竿</td></tr>
+    <tr><td>墙面贴图</td><td>facadeAtlas 程序画的立面</td><td>同一套立面种类，约 71 像素/米（256 px 一个开间），配一张半分辨率的浮雕图：窗洞深 15 cm、窗台空调罩凸 4 cm、砖缝瓦缝下 1–5 cm（11-03，B102，刻度见「立体和细节」）</td><td>加污渍、雨水印、墙根发黑、空调外机、晾衣竿；青砖缝、面砖缝由着色器按米画（B101）</td></tr>
     <tr><td>地面贴图</td><td>沥青是纯色，石材有贴图</td><td>沥青 128 像素/米（512 px / 4 m）细颗粒、两条淡裂缝，4 m 格随机转向平铺不重复；底色提亮到中灰 #55585c（11-02 改，B95：照全景，白天 85–100）；石材约 100 像素/米，砖缝中灰带倒角亮线</td><td>标线做成磨损的半透明油漆</td></tr>
     <tr><td>过滤</td><td>默认</td><td>双线性 + mipmap，各向异性 2（人物 4）</td><td>故意略糊，不要像素风（那是 PS1 的样子）；人脸和车牌例外，要看得清</td></tr>
     <tr><td>树</td><td>多面体树冠</td><td>树干七棱柱 + 交叉插片树冠（透明裁切）</td><td>远处换成实心团，避免插片闪烁</td></tr>
     <tr><td>光照</td><td>半球光 1.15 + 太阳 2.3，Neutral 色调映射</td><td>半球光 1.5（天 #c9d6e2、地 #8a826f）+ 偏暖太阳 4.2（#fff0d6），后期一遍 ACES 色调映射（11-02 改，B93：照台北狂飆，太阳是光的大头，向阳背阴分得开）</td><td>太阳按时钟走（昼夜）；以前是半球光 2.2 + 太阳 2.7 不做色调映射，整张发灰</td></tr>
-    <tr><td>阴影</td><td>2048 阴影贴图</td><td>保留，深而边软（强度 0.9，模糊半径 2；11-02 改）；后期加屏幕空间环境光遮蔽（墙根、车底、花箱底一圈暗，低档关）；低档不开太阳影子，只有人和车脚下的软阴影（F21）</td><td>树冠插片投下斑驳的影子</td></tr>
+    <tr><td>阴影</td><td>2048 阴影贴图</td><td>中档一张 3072 盖 180 m；高档两级：近级 2048 盖镜头周围 50 m、远级 4096（11-03 改，B102），深而边软（强度 0.9，模糊半径 2；11-02 改）；后期加屏幕空间环境光遮蔽（墙根、车底、花箱底一圈暗，低档关）；低档不开太阳影子，只有人和车脚下的软阴影（F21）</td><td>树冠插片投下斑驳的影子</td></tr>
     <tr><td>雾</td><td>线性雾 220–2200 m，颜色 #d5dde0</td><td>60–1900 m 空气透视，颜色蓝灰 #8fa7c2（11-02 改回 B85 用户选的 D 色，B95）；清晨薄雾 25–800 m（「远处的简化」）</td><td>10-05 定过雾取最小；10-30 用户改选空气透视 + 随时段变，远处的塔和城门照样看得见</td></tr>
     <tr><td>天空</td><td>两色渐变</td><td>渐变（天顶 #5a8fc8、地平线 #9db4ca，指数 0.45）+ 贴着地平线的薄云纹（11-02 改，B95）</td><td>地平线发白发灰，框顶要读得出晴天的蓝</td></tr>
-    <tr><td>调色</td><td>无</td><td>后期一遍：偏暖、降饱和 10%、泛光（亮过白的招牌和灯晕开）、轻晕影；不再提亮暗部（11-02 改，B93）</td><td>强度 60%（原 75%，10-05 用户定）；地址加 <code>?grade=0..100</code> 可改</td></tr>
+    <tr><td>调色</td><td>无</td><td>后期一遍：偏暖、降饱和 10%、泛光（亮过白的招牌和灯晕开）、轻晕影；不再提亮暗部（11-02 改，B93）；中高档加清晰度（像素往离四邻平均值的方向推 0.28 / 0.32）和对比度 1.07（11-03，B102）</td><td>强度 60%（原 75%，10-05 用户定）；地址加 <code>?grade=0..100</code> 可改</td></tr>
   </tbody>
 </table>
 </div>
@@ -795,6 +795,87 @@ dl.spec dd { margin: 0; }
   <div class="card"><h3>中英两版</h3><p>同一套样式，英文不加中文的字距；招牌和城里画的字不跟着变（P52）。</p></div>
   <div class="card no"><h3>不做的</h3><p>不放血条、钱、武器、通缉星（第 7 阶段再定）；不用仿 GTA 的字体，不放真实品牌的标；按钮不做立体、发光、彩色渐变；HUD 不随白天夜里换色；不做准星和受伤红屏。</p></div>
 </div>
+</section>
+
+<section id="relief">
+<h2>立体和细节 <span class="badge new">11-03 补</span></h2>
+<p>用户 11-03 定：设计稿的水准提到 GTA5（风格不照搬）。原来的画面平、不立体、细节少、细节也不立体：墙上的窗、防盗窗、空调、晾衣服全画在一张平贴图上，窗洞没有深度、窗台不投影，新村楼是贴图盒子，白楼没有楼板线（ISSUES B102）。办法分三层：<b>画在贴图上的东西也要有厚薄</b>（浮雕图），<b>墙上挂的东西做成模型</b>（空调支架、管子、线脚），<b>光照把起伏照出来</b>（太阳自阴影、坡度法线、按材质分粗糙度）。下面每对图左边改前、右边改后，同机位、同时刻。</p>
+<div class="pair">
+  <figure><a href="art-style/oldlane-before.jpg"><img src="art-style/oldlane-before.jpg" alt="改前：长春巷的新村楼，窗和防盗窗画在平墙上"></a><figcaption>改前：长春巷，窗、防盗窗、晾衣服都画在平墙上</figcaption></figure>
+  <figure><a href="art-style/oldlane-after.jpg"><img src="art-style/oldlane-after.jpg" alt="改后：窗洞凹进去，墙上挂着空调和落水管"></a><figcaption>改后：窗洞凹进去、窗台投影，墙上挂空调、落水管</figcaption></figure>
+</div>
+<div class="pair">
+  <figure><a href="art-style/xincun-before.jpg"><img src="art-style/xincun-before.jpg" alt="改前：新村楼近看"></a><figcaption>改前：新村楼近看，防盗窗和卷帘门是平的</figcaption></figure>
+  <figure><a href="art-style/xincun-after.jpg"><img src="art-style/xincun-after.jpg" alt="改后：新村楼近看，防盗窗的铁条凸出、玻璃在后"></a><figcaption>改后：铁条在前、玻璃在后，门楣、窗台凸出来投影</figcaption></figure>
+</div>
+<div class="pair">
+  <figure><a href="art-style/xincun2-before.jpg"><img src="art-style/xincun2-before.jpg" alt="改前：仰看新村楼"></a><figcaption>改前：仰看新村楼，晾的衣服是色块</figcaption></figure>
+  <figure><a href="art-style/xincun2-after.jpg"><img src="art-style/xincun2-after.jpg" alt="改后：仰看新村楼，窗洞有深度，衣服是衬衫裤子"></a><figcaption>改后：窗洞有深度、空调罩凸出来，衣服是衬衫、裤子、毛巾</figcaption></figure>
+</div>
+<div class="pair">
+  <figure><a href="art-style/gqj-before.jpg"><img src="art-style/gqj-before.jpg" alt="改前：观前街"></a><figcaption>改前：观前街，砖是平的</figcaption></figure>
+  <figure><a href="art-style/gqj-after.jpg"><img src="art-style/gqj-after.jpg" alt="改后：观前街，砖缝有倒角"></a><figcaption>改后：步行街砖缝有倒角，店面窗洞凹进去</figcaption></figure>
+</div>
+<div class="pair">
+  <figure><a href="art-style/white-before.jpg"><img src="art-style/white-before.jpg" alt="改前：干将东路的白楼"></a><figcaption>改前：江苏银行那栋白楼是一个盒子</figcaption></figure>
+  <figure><a href="art-style/white-after.jpg"><img src="art-style/white-after.jpg" alt="改后：白楼每层有楼板线脚"></a><figcaption>改后：每层楼板边一道线脚投影，女儿墙有压顶</figcaption></figure>
+</div>
+
+<p>本页五类街道的实时样板也配了浮雕（每张立面画布旁边一张浮雕图，<code>reliefMat</code> 做视差、自阴影、坡度法线）：转动样板，窗洞、店堂、防盗窗都是凹凸的。</p>
+<h3>浮雕图：贴图上的东西离墙面多远</h3>
+<p>立面图集旁边多画一张「浮雕」图（和夜里发光图、光泽图一样，画图集时顺手画出来，半分辨率），每个纹素记它离墙面四边形多远，满刻度 0.22 m。着色器在近处（墙上一米不到 3–8 个像素时）沿视线在浮雕里走（视差遮蔽，中高档），窗洞真的凹进去、斜着看得见窗侧；在凹处往太阳方向爬，上面有东西挡着就是阴影（窗楣、窗台、空调、防盗窗的铁条都在墙上投影）；浮雕的坡度掰法线，砖缝、瓦片、小方石在太阳下有明暗，三档都有。离远了（一米只剩几个像素）慢慢关掉，远墙和原来一样平。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>东西</th><th>离墙面四边形</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>窗台、空调外机和空调罩、防盗窗的铁条和托盘、栏杆扶手、檐口、灯笼、落水管、晾衣杆</td><td>0（贴着四边形，最凸）</td><td>凸出墙面 4 cm；真的空调外机另做成模型（下表）</td></tr>
+<tr><td>门框、窗框、勒脚、门柱、腰线、卷帘盒、招牌底板</td><td>−2 到 −3 cm</td><td>比墙面略凸</td></tr>
+<tr><td>墙面</td><td>−4 cm</td><td>所有墙的基准；贴在墙上的招牌、花箱照旧贴在四边形上，看着像离墙一指</td></tr>
+<tr><td>防盗窗后面的玻璃</td><td>−9 cm</td><td>铁条在前、玻璃在后，转头有视差</td></tr>
+<tr><td>木格窗、封死的窗、钉了板的窗</td><td>−15 cm</td><td></td></tr>
+<tr><td>石库门、单元门、车库门、铁皮门</td><td>−13 cm</td><td></td></tr>
+<tr><td>玻璃窗、橱窗玻璃、教堂窗</td><td>−19 cm</td><td>比墙面深 15 cm，和真的窗洞一样；幕墙玻璃只退 2 cm</td></tr>
+<tr><td>画出来的店堂</td><td>−22 cm</td><td>最深</td></tr>
+<tr><td>人行道、步行街砖、青石板、条石、人字砖</td><td>砖 −1 cm，缝 −2.6 cm</td><td>脚站在四边形上，缝下去一厘米半，斜看有倒角</td></tr>
+<tr><td>小方石</td><td>中间 −1 cm，边 −2.6 cm</td><td>每块磨圆</td></tr>
+<tr><td>小青瓦</td><td>盖瓦脊 −1 cm，底瓦 −5 cm，每皮下沿压着下一皮</td><td>从楼上看屋面有起伏</td></tr>
+<tr><td>毛石（吴宫泛太平洋的裙楼）、石板幕墙的缝、彩砖拱</td><td>每块各自凸出 −2 到 −5 cm，缝 −6 cm</td><td></td></tr>
+<tr><td>青砖缝、面砖缝</td><td>12 mm、4 mm 深</td><td>着色器按米画的缝（B101），同样掰法线</td></tr>
+</tbody></table></div>
+
+<h3>墙上挂的东西做成模型</h3>
+<p>都放在近处的细节区块里（镜头 220 m 内现生成、走远放掉，F17 那套），不投影，远处没有。位置按哈希撒、不逐栋照全景，但密度照苏州的新村和老街。</p>
+<div class="grid g3">
+  <div class="card"><h3>空调外机</h3><p>新村和多层住宅每层每个开间约四成挂一台（正面四成、侧面两成多、新村山墙一成），箱子带格栅面，下面两根角铁支架从墙伸到箱子前沿，旁边一根排水软管垂下来。老房子的墙上也挂，少一些。</p></div>
+  <div class="card"><h3>落水管</h3><p>约四成五的墙角一根 9 cm 的方管，从檐下到离地两拃，底下一截弯管出去。商业楼不挂。</p></div>
+  <div class="card"><h3>燃气管</h3><p>老新村正面七成有一根黄色燃气管沿一层顶横过去，隔一个开间一根立管下到 0.4 m（苏州的新村都这样）。</p></div>
+  <div class="card"><h3>电表箱</h3><p>没有店面的正面三成挂一只灰箱子，1.45–1.95 m 高。</p></div>
+  <div class="card"><h3>楼板线脚、女儿墙压顶</h3><p>商业楼每层楼板边挑出 0.1 m 的线脚，平屋顶女儿墙顶上一道 7 cm 挑出的压顶：白楼不再是一个盒子。封阳台护栏上的灰条抬出 8 mm，不再和栏板打架。</p></div>
+  <div class="card"><h3>晾衣服、树叶边</h3><p>晾着的衣服画成衬衫（带袖）、裤子、毛巾，有褶子阴影、顶边亮线和夹子，不再是色块；树叶边在中高档走 alpha-to-coverage，不再是硬切的锯齿。</p></div>
+</div>
+
+<h3>材质分粗糙度（中高档）</h3>
+<p>面砖 0.66、商业楼和石材 0.74、铺装花岗岩 0.8、金属屋面 0.55、抹灰和青砖 0.92，玻璃照光泽图到 0.16：同样的太阳，面砖楼和粉墙的亮法不一样。沥青、水泥、草地的颗粒贴图也当高度用（石子凸起、草叶立着），近处掰法线。</p>
+<h3>和 GTA5 逐项对：立体和细节的要素</h3>
+<p>风格不照搬，只对水准。每项写现在有没有、靠什么做的、还差在哪（依据是 <code>data/cache/shots/*-r7.png</code> 和上面的前后图）。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>GTA5 的要素</th><th>现在</th><th>还差</th></tr></thead>
+<tbody>
+<tr><td>窗洞有深度，窗楣窗台空调在墙上投影</td><td>有：浮雕视差 + 太阳自阴影 + 凹处压天光（中高档，约 130 m 内），坡度明暗三档都有、到 200 m</td><td>130 m 外淡回平面：那里一个像素已盖过 15 cm 的凹进，物理上看不见（GTA5 远处的替身也是平贴图）</td></tr>
+<tr><td>墙上挂满东西：空调、管线、电表箱、晾衣服</td><td>有：近处 220 m 内的空调支架、落水管、燃气管、电表箱；晾衣服有形状；小巷有电线</td><td>密度按哈希，不逐栋照全景</td></tr>
+<tr><td>楼板线脚、檐口、压顶</td><td>有：商业楼楼板线脚、平屋顶压顶；老房子的披檐、瓦檐、封檐板原来就有</td><td>—</td></tr>
+<tr><td>砖缝、瓦片、小方石、石板有起伏，沥青有补丁和灌缝</td><td>有：浮雕图 + 着色器画的缝掰法线；沥青颗粒、草叶有凹凸；61 m 一张的斑驳图里有带黑边的新铺块和弯曲的灌缝线</td><td>—</td></tr>
+<tr><td>材质各有各的亮法，玻璃映天也映街，湿路面发亮</td><td>有：中高档 PBR，按材质分粗糙度（B94、B102）；立面玻璃和橱窗映一张街景立方体贴图（中档每六帧画一面、高档每三帧）（房子、地面、天空、树冠、车，照 GTA5 的反射探针）；近处招牌的字凸起 1 cm、棱上有亮边，有底色的门头板上字带投影，并且字本身是离板 2 cm 的一层（发光字立在支架上，斜看有视差）；反射里也有人、车、树冠、招牌</td><td>—</td></tr>
+<tr><td>路面：颗粒、裂缝、轮迹、井盖、磨损的标线</td><td>有（B95、B100、B101）</td><td>—</td></tr>
+<tr><td>树：有层次的树冠、软边、有纹理的树皮、随风动</td><td>有：包裹光和轮廓光、alpha-to-coverage、翘皮树皮；树冠整体慢摆快摆、片自己抖（顶点着色器，三档都动）</td><td>—</td></tr>
+<tr><td>光影：色调映射、太阳深影、级联影子、环境光遮蔽、泛光、昼夜天气</td><td>有（B93、B80、B81、B102）：高档两级影子——镜头周围 50 m 一张 2048 的近级图（纹素 2.4 cm），外面远级 4096 盖 220 m；中档一张 3072 盖 180 m（纹素 5.9 cm）；盒子都往镜头前方挪并对齐纹素，走路转身影子边不爬；影子图每帧只画一次；后期对比度 1.07（在显示伽马里绕中灰拉）</td><td>中档没有近级（普通电脑的主线程付不起第二遍影子）</td></tr>
+<tr><td>店面有进深：真开口、店里有人有货、门退进、台阶、招牌有厚度和侧招</td><td>有（B53、B96、B101）</td><td>—</td></tr>
+<tr><td>街道设施和人车的密度</td><td>有（B96–B101：灯、牌、桶、凳、护栏、单车电动车、集中到镜头前的车流）</td><td>—</td></tr>
+<tr><td>远处：替身、雾、空气透视</td><td>有（B85、B86、B98）</td><td>—</td></tr>
+</tbody></table></div>
+<p>存下来的并排图两张：<code>data/cache/shots/vs-gta5-street.png</code>（左我们的干将东路，右 GTA5 南洛圣都街口）和 <code>vs-gta5-road.png</code>（左干将东路，右 GTA5 的一条林荫路：树篱、棕榈、雾里的塔、双黄线），都裁成 1280×720；参考图版权是 Rockstar 的，只留在 cache。林荫路那对：局部对比 0.032 对 0.019、平均梯度 0.018 对 0.011、边缘占比 0.116 对 0.054——细节的量我们高七成以上。量过的数：灰度 Sobel 边缘像素占比我们 0.118、GTA5 0.097，整幅亮度标准差 0.21 对 0.19——细小边缘和明暗起伏的量不比它少（参考图经过视频压缩，这组数对它不利，只作下限）。看图的差别是气质：它那条街靠广告牌、电线、三维招牌字、涂红路缘堆密度，我们靠行道树、花箱、护栏、单车。局部对比（7×7 标准差均值）最后是我们 0.040–0.043、它 0.038（清晰度只动 0.0002，是后期加了 1.07 的对比度和两级影子的锐边把它拉上去的）；边缘占比 0.13–0.14 对 0.101，整幅标准差 0.26–0.28 对 0.195：三项都不低于参考。</p>
+<p>对照过的参考：浏览器里看的两张——洛圣都南区街口的实况截图（楼有阳台檐口和立体招牌字、空中电线、路缘涂红、沥青中灰带补丁和旧标线、车有反射、远处高楼在雾里）和 Rockstar 商店的官方图（公园望市中心：浓密的树冠、雾里的高楼、桥栏杆、河道、软影子），逐项对 <code>road-r9</code>、<code>oldlane-r8</code>、<code>gqj-r8</code>：每样都有苏州的对应物（空调燃气管代替防火梯、宫灯代替霓虹、电线只在小巷）。结论：立体和细节的要素齐了；它还强在每栋楼是手工模型、招牌字是几何体（内容量，不是技法）和级联影子、街景反射（引擎级，普通电脑的网页里不划算），记在 ISSUES B102「没做」。</p>
+
+<p>验：<code>QUERY="time=14:00&amp;timestop&amp;lang=zh" node scripts/shot.mjs xincun -392,-104,1.7 -390,-93,6 oldlane -369,-101,2.2 -389,-104,4 gqj 0,82,2.0 60,84,1.3</code>：窗洞看得出凹进去、窗台和空调在墙上投影、砖缝有倒角；<code>?quality=low</code> 同机位没有视差但有坡度明暗；中档帧率不比改前低（<code>DPR=1 node scripts/fps-compare.mjs ours</code>）。</p>
 </section>
 
 <section id="streets">
@@ -4529,9 +4610,112 @@ const PPM = 24;
 function facade(w, h) {
   const W = Math.round(w * PPM), H = Math.round(h * PPM);
   const [c, g] = cv(W, H);
-  return { c, g, W, H, X: (m) => m * PPM, Y: (m) => H - m * PPM, S: (m) => m * PPM };
+  // 浮雕图（「立体和细节」，ISSUES B102）：和立面同大的一张灰度图，记每个纹素离墙面四边形多远；画窗、空调、店面的
+  // 函数顺手往里写，reliefMat 在近处按它做视差、自阴影和坡度法线。墙面本身 RELIEF.wall。
+  const [rc, rg] = cv(W, H);
+  rg.fillStyle = reliefGrey(RELIEF.wall); rg.fillRect(0, 0, W, H);
+  c.__relief = rc; g.__relief = rg;
+  return { c, g, W, H, X: (m) => m * PPM, Y: (m) => H - m * PPM, S: (m) => m * PPM, metres: [w, h] };
+}
+/** 浮雕的刻度（和游戏 facadeAtlas.ts 的 RELIEF 一样）：1 贴着墙面四边形，0 最深，满刻度 0.22 m。 */
+const RELIEF = { scale: 0.22, wall: 0.82, frame: 0.87, trim: 0.92, proud: 1.0, glass: 0.14, door: 0.42, room: 0.0, cage: 0.6, bar: 0.97 };
+const reliefGrey = (k) => { const v = Math.round(255 * Math.max(0, Math.min(1, k))); return `rgb(${v},${v},${v})`; };
+/** 在画立面的上下文 g 对应的浮雕图上记一块的深度。 */
+function relief(g, x, y, w, h, k) { const rg = g.__relief; if (!rg) return; rg.fillStyle = reliefGrey(k); rg.fillRect(x, y, w, h); }
+function reliefLine(g, x0, y0, x1, y1, width, k) { const rg = g.__relief; if (!rg) return; rg.strokeStyle = reliefGrey(k); rg.lineWidth = width; rg.beginPath(); rg.moveTo(x0, y0); rg.lineTo(x1, y1); rg.stroke(); }
+/**
+ * 带浮雕的立面材质：Lambert 加一段着色器——按米数的屏幕导数算切线系，视线在浮雕里走 8 步找交点（视差遮蔽），
+ * 从交点往太阳方向爬 5 步找遮挡（自阴影），交点两侧的浮雕差掰法线（坡度明暗），凹处按深度压暗天光。
+ * 远了（一米不到几个像素）淡出。size：这张立面多少米宽高。
+ */
+function reliefMat(canvas, size) {
+  const map = tex(canvas, { wrap: false }), rmap = tex(canvas.__relief, { wrap: false, show: false });
+  const mat = new THREE.MeshLambertMaterial({ map });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uRelief = { value: rmap };
+    s.uniforms.uSize = { value: new THREE.Vector2(size[0], size[1]) };
+    s.uniforms.uScale = { value: RELIEF.scale };
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D uRelief; uniform vec2 uSize; uniform float uScale;
+        float reliefAt(vec2 uv) { return texture2D(uRelief, clamp(uv, 0.002, 0.998)).r; }`)
+      .replace('#include <map_fragment>', `
+        vec2 rUv = vMapUv;
+        vec3 reliefDN = vec3(0.0);
+        float reliefSun = 1.0, reliefCavity = 1.0;
+        {
+          vec2 mM = vMapUv * uSize;
+          float mpp = max(fwidth(mM.x), fwidth(mM.y));
+          float pomK = 1.0 - smoothstep(0.03, 0.08, mpp), bumpK = 1.0 - smoothstep(0.06, 0.24, mpp);
+          vec3 N = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+          vec3 P = -vViewPosition;
+          vec3 dp1 = dFdx(P), dp2 = dFdy(P);
+          vec2 duv1 = dFdx(mM), duv2 = dFdy(mM);
+          vec3 dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
+          vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+          vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+          float lT = dot(T, T), lB = dot(B, B);
+          if (bumpK > 0.0 && lT > 1e-12 && lB > 1e-12) {
+            T *= inversesqrt(lT); B *= inversesqrt(lB);
+            vec2 perM = 1.0 / uSize;
+            float rH = 1.0;
+            if (pomK > 0.0) {
+              vec3 V = normalize(vViewPosition);
+              vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
+              if (Vt.z > 0.12) {
+                vec2 ray = Vt.xy / Vt.z * uScale * perM;
+                float h = 1.0, texH = reliefAt(vMapUv);
+                if (texH < 1.0) {
+                  float prevH = h, prevTex = texH;
+                  vec2 uv = vMapUv;
+                  for (int i = 0; i < 8; i++) {
+                    prevH = h; prevTex = texH;
+                    h -= 0.125;
+                    uv = vMapUv - ray * (1.0 - h);
+                    texH = reliefAt(uv);
+                    if (texH >= h) break;
+                  }
+                  float d0 = prevTex - prevH, d1 = texH - h;
+                  float t = d0 - d1 < -1e-6 ? clamp(d0 / (d0 - d1), 0.0, 1.0) : 1.0;
+                  h = mix(prevH, h, t);
+                  uv = vMapUv - ray * (1.0 - h);
+                  rUv = mix(vMapUv, uv, pomK);
+                  rH = mix(1.0, h, pomK);
+                  reliefCavity = 1.0 - 0.4 * clamp((0.82 - rH) / 0.82, 0.0, 1.0) * pomK;
+                }
+              }
+              #if NUM_DIR_LIGHTS > 0
+              {
+                vec3 Ld = directionalLights[0].direction;
+                vec3 Lt = vec3(dot(Ld, T), dot(Ld, B), dot(Ld, N));
+                if (Lt.z > 0.05 && rH < 0.79) {
+                  vec2 lray = Lt.xy / Lt.z * uScale * perM;
+                  float climb = 1.0 - rH, sh = 0.0;
+                  for (int i = 1; i <= 5; i++) {
+                    float dh = climb * float(i) * 0.2;
+                    sh = max(sh, clamp((reliefAt(rUv + lray * dh) - (rH + dh)) * 30.0, 0.0, 1.0));
+                  }
+                  reliefSun = 1.0 - 0.8 * sh * pomK;
+                }
+              }
+              #endif
+            }
+            vec2 texel = 0.5 / vec2(textureSize(uRelief, 0));
+            vec2 slope = clamp(vec2(reliefAt(rUv + vec2(texel.x, 0.0)) - reliefAt(rUv - vec2(texel.x, 0.0)), reliefAt(rUv + vec2(0.0, texel.y)) - reliefAt(rUv - vec2(0.0, texel.y))) * uScale / (2.0 * texel * uSize), -2.5, 2.5);
+            reliefDN = -(slope.x * T + slope.y * B) * bumpK;
+          }
+        }
+        diffuseColor *= texture2D(map, rUv);`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = normalize( normal + reliefDN );')
+      .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= reliefSun;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= reliefCavity;');
+  };
+  mat.customProgramCacheKey = () => 'relief';
+  return mat;
 }
 function windowGlass(g, x, y, w, h, r, { lit = false } = {}) {
+  relief(g, x - 3, y - 3, w + 6, h + 6, RELIEF.frame);
+  relief(g, x, y, w, h, RELIEF.glass);
   vgrad(g, x, y, w, h, [[0, jitter('#9fb2c1', r, 0.08)], [0.4, '#56677a'], [1, '#232c35']]);
   g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
   g.fillStyle = 'rgba(255,255,255,0.14)'; g.beginPath(); g.moveTo(x + w * 0.1, y); g.lineTo(x + w * 0.5, y); g.lineTo(x + w * 0.1, y + h); g.lineTo(x - w * 0.3, y + h); g.fill();
@@ -4546,6 +4730,7 @@ function stains(g, x, y, w, len, r, a = 0.16) {
   for (let i = 0; i < 3; i++) streak(g, x + r() * w, y, 2 + r() * 4, len * (0.5 + r() * 0.5), '#3c3a34', a * (0.5 + r() * 0.5));
 }
 function paintedAC(g, x, y, s, r) {
+  relief(g, x, y, 0.8 * s, 0.55 * s, RELIEF.proud);
   g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x + 3, y + 3, 0.8 * s, 0.55 * s);
   g.fillStyle = '#dcdcd6'; g.fillRect(x, y, 0.8 * s, 0.55 * s);
   g.fillStyle = '#4a4c4f'; g.beginPath(); g.arc(x + 0.28 * s, y + 0.275 * s, 0.2 * s, 0, TAU); g.fill();
@@ -4598,6 +4783,7 @@ function insideFor(name = '') {
 }
 /** 店招：底色 + 字，可带英文小字和描边。 */
 function signBoard(g, x, y, w, h, s, r) {
+  relief(g, x, y, w, h, RELIEF.trim);
   g.fillStyle = s.bg; g.fillRect(x, y, w, h);
   vgrad(g, x, y, w, h, [[0, 'rgba(255,255,255,0.18)'], [0.5, 'rgba(255,255,255,0)'], [1, 'rgba(0,0,0,0.25)']]);
   if (s.frame) { g.strokeStyle = s.frame; g.lineWidth = Math.max(2, h * 0.06); g.strokeRect(x + 2, y + 2, w - 4, h - 4); }
@@ -4618,16 +4804,19 @@ function shopFront(g, F, x0, x1, ground, s, r, { shutter = false } = {}) {
   signBoard(g, x, top, w, signH, s, r);
   const y0 = top + signH, h = F.Y(0.3) - y0;
   if (shutter) {
+    relief(g, x + 3, y0, w - 6, h, RELIEF.frame);
     g.fillStyle = '#a7aaa9'; g.fillRect(x + 3, y0, w - 6, h);
     for (let y = y0; y < y0 + h; y += 4) { g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x + 3, y, w - 6, 1); }
     stains(g, x + 3, y0, w - 6, h * 0.6, r, 0.12);
     return;
   }
-  // 玻璃门面：里面暗，摆着货
+  // 玻璃门面：里面暗，摆着货（浮雕：玻璃退进墙里，竖框和门楣在前）
+  relief(g, x + 3, y0, w - 6, h, RELIEF.glass);
   insideFor(s.text)(g, x + 3, y0, w - 6, h, r);
   g.fillStyle = 'rgba(255,255,255,0.13)'; g.beginPath(); g.moveTo(x + w * 0.15, y0); g.lineTo(x + w * 0.4, y0); g.lineTo(x + w * 0.2, y0 + h); g.lineTo(x, y0 + h); g.fill();
-  g.fillStyle = '#9ea3a6'; for (const fx of [0.33, 0.66]) g.fillRect(x + w * fx - 1.5, y0, 3, h);
+  g.fillStyle = '#9ea3a6'; for (const fx of [0.33, 0.66]) { g.fillRect(x + w * fx - 1.5, y0, 3, h); relief(g, x + w * fx - 1.5, y0, 3, h, RELIEF.frame); }
   g.fillStyle = '#7d8286'; g.fillRect(x + 3, y0, w - 6, 3);
+  relief(g, x + 3, y0, w - 6, 3, RELIEF.frame);
 }
 /**
  * 现代多层：白墙或面砖，规整的窗，底层店面。
@@ -4651,12 +4840,15 @@ function paintModern(o) {
     g.strokeStyle = o.frame ?? '#c9ccca'; g.lineWidth = 2; g.strokeRect(x, y, W, H);
     g.beginPath(); g.moveTo(x + W / 2, y); g.lineTo(x + W / 2, y + H); g.stroke();
     g.fillStyle = tone(o.wall, 1.1); g.fillRect(x - 3, y + H, W + 6, 3);
+    relief(g, x - 4, y + H, W + 8, 4, RELIEF.proud);
     stains(g, x, y + H + 3, W, F.S(fh * 0.6), r, 0.13);
+    if (o.cages) { relief(g, x - 4, y - 4, W + 8, H + 10, RELIEF.cage); reliefLine(g, x - 4, y - 4, x + W + 4, y - 4, 2, RELIEF.bar); reliefLine(g, x - 4, y + H + 6, x + W + 4, y + H + 6, 2, RELIEF.bar); for (let k = x; k < x + W; k += 6) reliefLine(g, k, y - 4, k, y + H + 6, 2, RELIEF.bar); }
     if (o.cages) { g.strokeStyle = 'rgba(25,25,25,0.85)'; g.lineWidth = 1.5; g.strokeRect(x - 4, y - 4, W + 8, H + 10); for (let k = x; k < x + W; k += 6) { g.beginPath(); g.moveTo(k, y - 4); g.lineTo(k, y + H + 6); g.stroke(); } g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x - 4, y + H + 6, W + 8, 4); }
     if (o.laundry && r() < 0.3) { for (let k = 0; k < 4; k++) { g.fillStyle = ['#e8e6df', '#3f5f8a', '#c0503e', '#e6c34a'][(r() * 4) | 0]; g.fillRect(x + 4 + k * (W / 4), y + H * 0.2, W / 5, H * (0.4 + r() * 0.3)); } }
     if ((o.ac ?? 0.4) > r()) paintedAC(g, b % 2 ? x + W + 6 : x - F.S(0.8) - 6, y + H - F.S(0.3), PPM, r);
   }
   // 女儿墙
+  relief(g, 0, 0, F.W, F.S(parapet), RELIEF.trim);
   g.fillStyle = o.newChinese ? '#5f6469' : tone(o.wall, 0.82); g.fillRect(0, 0, F.W, F.S(parapet));
   g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(0, 0, F.W, 2);
   for (let x = 0; x < F.W; x += 5 + r() * 18) streak(g, x, F.S(parapet), 2 + r() * 5, F.S(1 + r() * 3), '#4a463c', 0.14);
@@ -4665,7 +4857,7 @@ function paintModern(o) {
   if (shops.length) {
     const sw = o.w / shops.length;
     shops.forEach((s, i) => shopFront(g, F, i * sw + 0.25, (i + 1) * sw - 0.25, ground, s, r, { shutter: s.shutter }));
-    g.fillStyle = tone(o.wall, 0.8); for (let i = 0; i <= shops.length; i++) g.fillRect(F.X(i * sw) - F.S(0.25), F.Y(ground), F.S(0.5), F.S(ground));
+    g.fillStyle = tone(o.wall, 0.8); for (let i = 0; i <= shops.length; i++) { g.fillRect(F.X(i * sw) - F.S(0.25), F.Y(ground), F.S(0.5), F.S(ground)); relief(g, F.X(i * sw) - F.S(0.25), F.Y(ground), F.S(0.5), F.S(ground), RELIEF.trim); }
   }
   g.fillStyle = '#5a5b58'; g.fillRect(0, F.Y(0.35), F.W, F.S(0.35));
   speckle(g, F.W, F.S(0.35), r, F.W * 3, ['#2d2d2b', '#9a9a96'], [1, 1.5], [0.2, 0.5], 0, F.Y(0.35));
@@ -4682,6 +4874,7 @@ function paintSide(o) {
   else for (let x = 0; x < F.W; x += 8 + r() * 20) streak(g, x, F.S(0.7), 2 + r() * 4, F.S(1 + r() * 2.5), '#4a463c', 0.12);
   if (o.windows) for (let f = 1; f * 3.2 < o.h - 1; f++) { const x = F.X(o.w * (0.3 + r() * 0.4)), y = F.Y(f * 3.2 + 1.6); windowGlass(g, x, y, F.S(0.7), F.S(0.9), r); g.strokeStyle = '#8e9296'; g.lineWidth = 2; g.strokeRect(x, y, F.S(0.7), F.S(0.9)); }
   g.fillStyle = '#7d8084'; g.fillRect(F.X(o.w - 0.4), 0, 4, F.H);
+  relief(g, F.X(o.w - 0.4), 0, 4, F.H, RELIEF.bar);
   if (o.trad) { // 墙根返潮、露出青砖
     vgrad(g, 0, F.Y(1.0), F.W, F.S(1.0), [[0, 'rgba(70,80,64,0)'], [1, 'rgba(70,80,64,0.45)']]);
     for (let i = 0; i < 3; i++) brickPatch(g, F.X(r() * o.w), F.Y(0.3 + r() * 1.5), F.S(0.6 + r() * 0.8), F.S(0.3 + r() * 0.4), r);
@@ -4722,6 +4915,9 @@ function paintTrad(o) {
     // 二楼：花格窗
     const wx = F.X(x0 + bw * 0.2), wy = F.Y(g1 + 2.3), ww = F.S(bw * 0.6), wh = F.S(1.3);
     g.fillStyle = wood; g.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+    relief(g, wx - 4, wy - 4, ww + 8, wh + 8, RELIEF.frame);
+    relief(g, wx, wy, ww, wh, 0.32);
+    relief(g, wx - 5, wy + wh + 3, ww + 10, 4, RELIEF.proud);
     g.fillStyle = '#d6cdb6'; g.fillRect(wx, wy, ww, wh);
     g.strokeStyle = '#3d2d22'; g.lineWidth = 1.5;
     for (let k = 1; k < 6; k++) { g.beginPath(); g.moveTo(wx + (k * ww) / 6, wy); g.lineTo(wx + (k * ww) / 6, wy + wh); g.stroke(); }
@@ -4732,11 +4928,15 @@ function paintTrad(o) {
     if (o.kind === 'shop') {
       const sx = F.X(x0 + 0.15), sw = F.S(bw - 0.3), sy = F.Y(g1 - 0.1), sh = F.S(g1 - 0.4);
       g.fillStyle = wood; g.fillRect(sx - 3, sy - 3, sw + 6, sh + 3);
+      relief(g, sx - 3, sy - 3, sw + 6, sh + 3, RELIEF.trim);
+      relief(g, sx + 4, sy + 4, sw - 8, sh - 4, RELIEF.room);
       (o.sign ? insideFor(o.sign.text) : (gg, a, b, c, d, rr) => shelves(gg, a, b, c, d, rr, true))(g, sx + 4, sy + 4, sw - 8, sh - 4, r);
-      for (const fx of [0, 1]) { g.fillStyle = wood; g.fillRect(sx + fx * (sw - 8), sy, 8, sh); }
+      for (const fx of [0, 1]) { g.fillStyle = wood; g.fillRect(sx + fx * (sw - 8), sy, 8, sh); relief(g, sx + fx * (sw - 8), sy, 8, sh, RELIEF.trim); }
     } else {
       const dx = F.X(x0 + bw / 2 - 0.65), dy = F.Y(2.3), dw = F.S(1.3), dh = F.S(2.3 - 0.3);
       g.fillStyle = '#9a958c'; g.fillRect(dx - 6, dy - 6, dw + 12, dh + 6);
+      relief(g, dx - 6, dy - 6, dw + 12, dh + 6, RELIEF.trim);
+      relief(g, dx, dy, dw, dh, RELIEF.door);
       g.fillStyle = wood; g.fillRect(dx, dy, dw, dh);
       g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(dx + dw / 2, dy); g.lineTo(dx + dw / 2, dy + dh); g.stroke();
       for (const s of [0, 1]) { g.strokeRect(dx + 5 + s * dw / 2, dy + 8, dw / 2 - 10, dh * 0.4); g.strokeRect(dx + 5 + s * dw / 2, dy + dh * 0.55, dw / 2 - 10, dh * 0.38); }
@@ -4749,6 +4949,7 @@ function paintTrad(o) {
   }
   if (o.sign) { const s = o.sign; const sw = F.S(Math.min(o.w * 0.6, 4.5)); signBoard(g, F.W / 2 - sw / 2, F.Y(g1 + 0.65), sw, F.S(0.55), { serif: true, frame: '#c9a34a', ...s }, r); }
   // 墙根：条石、返潮、露砖
+  relief(g, 0, F.Y(0.35), F.W, F.S(0.35), RELIEF.trim);
   g.fillStyle = '#77736a'; g.fillRect(0, F.Y(0.35), F.W, F.S(0.35));
   speckle(g, F.W, F.S(0.35), r, F.W * 4, ['#3a3935', '#b5b0a5'], [1, 1.5], [0.2, 0.5], 0, F.Y(0.35));
   vgrad(g, 0, F.Y(1.1), F.W, F.S(0.75), [[0, 'rgba(70,82,64,0)'], [1, 'rgba(70,82,64,0.45)']]);
@@ -4799,9 +5000,11 @@ function plasterTex(color = '#ecebe5') {
  */
 function building({ w, d, h, front, side, back, roof = 'flat', wall = '#d8d4cb', ridgeH = 2.2, eave = 0.6, rooftop = true, seed = 1 }) {
   const grp = new THREE.Group(), r = rng(seed + 400);
-  const fm = new THREE.MeshLambertMaterial({ map: tex(front, { wrap: false }) });
-  const sm = side ? new THREE.MeshLambertMaterial({ map: tex(side, { wrap: false }) }) : lam(plasterTex(wall === '#ecebe5' ? '#ecebe5' : '#d8d4cb'), { tile: [2, 2] });
-  const bm = back ? new THREE.MeshLambertMaterial({ map: tex(back, { wrap: false }) }) : sm;
+  // （画出来的立面带浮雕图时用浮雕材质：窗洞凹、空调凸，ISSUES B102。）
+  const faceMat = (c, mw, mh) => (c.__relief ? reliefMat(c, [mw, mh]) : new THREE.MeshLambertMaterial({ map: tex(c, { wrap: false }) }));
+  const fm = faceMat(front, w, h);
+  const sm = side ? faceMat(side, d, h) : lam(plasterTex(wall === '#ecebe5' ? '#ecebe5' : '#d8d4cb'), { tile: [2, 2] });
+  const bm = back ? faceMat(back, w, h) : sm;
   const top = lam(once('roofFlat', () => { const [c, g] = cv(128, 128), rr = rng(203); g.fillStyle = '#7b7b76'; g.fillRect(0, 0, 128, 128); speckle(g, 128, 128, rr, 2500, ['#4d4d49', '#a3a39c'], [1, 2], [0.2, 0.5]); blotch(g, 128, 128, rr, 6, '#3a3a36', [10, 30], [0.1, 0.25]); return tex(c, { name: '平屋顶', note: '128×128 · 4 m', show: false }); }), { tile: [4, 4], key: 'roofFlatMat' });
   const U = [0, 0, 1, 1];
   grp.add(mesh(box(w, h, d, { faces: [side ? U : null, side ? U : null, null, null, U, back || side ? U : null], atlas: [1, 1] }), [sm, sm, top, top, fm, bm], 0, h / 2, -d / 2));
@@ -6300,7 +6503,7 @@ function paintXincun(o) {
       const ww = bw * 0.5, wh = 1.45, x = F.X(b * bw + (bw - ww) / 2), y = F.Y(y0 + 0.9 + wh), W = F.S(ww), H = F.S(wh);
       windowGlass(g, x, y, W, H, r);
       g.strokeStyle = '#e8eaec'; g.lineWidth = 2; g.strokeRect(x, y, W, H); g.beginPath(); g.moveTo(x + W / 2, y); g.lineTo(x + W / 2, y + H); g.stroke();
-      if (r() < 0.55) { g.strokeStyle = 'rgba(30,30,30,0.85)'; g.lineWidth = 1.5; g.strokeRect(x - 5, y - 5, W + 10, H + 12); for (let k = x - 5; k < x + W + 5; k += 5) { g.beginPath(); g.moveTo(k, y - 5); g.lineTo(k, y + H + 7); g.stroke(); } streak(g, x - 5, y + H + 8, W + 10, F.S(1.0), '#6b4a2a', 0.14); }
+      if (r() < 0.55) { relief(g, x - 5, y - 5, W + 10, H + 12, RELIEF.cage); reliefLine(g, x - 5, y - 5, x + W + 5, y - 5, 2, RELIEF.bar); reliefLine(g, x - 5, y + H + 7, x + W + 5, y + H + 7, 2, RELIEF.bar); for (let k = x - 5; k < x + W + 5; k += 5) reliefLine(g, k, y - 5, k, y + H + 7, 2, RELIEF.bar); g.strokeStyle = 'rgba(30,30,30,0.85)'; g.lineWidth = 1.5; g.strokeRect(x - 5, y - 5, W + 10, H + 12); for (let k = x - 5; k < x + W + 5; k += 5) { g.beginPath(); g.moveTo(k, y - 5); g.lineTo(k, y + H + 7); g.stroke(); } streak(g, x - 5, y + H + 8, W + 10, F.S(1.0), '#6b4a2a', 0.14); }
       stains(g, x, y + H + 2, W, F.S(fh * 0.7), r, 0.2);
       if (r() < 0.6) paintedAC(g, x + W + 8, y + H - F.S(0.4), PPM, r);
     }
@@ -6324,8 +6527,8 @@ function xincunBlock({ w = 26, d = 10, floors = 5, seed = 5, shops } = {}) {
   const g1 = 3.6, fh = 2.85, h = g1 + floors * fh, bays = Math.round(w / 3.25), bw = w / bays;
   const balcony = (b, f) => (b % 3 !== 1) && !(b === bays - 1 && f === floors - 1);
   const front = paintXincun({ w, h, ground: g1, fh, floors, bays, balcony, seed, shops });
-  const fm = new THREE.MeshLambertMaterial({ map: tex(front, { wrap: false }) });
-  const sm = new THREE.MeshLambertMaterial({ map: tex(paintSide({ w: d, h, wall: '#e0ddd5', seed: seed + 1, windows: true }), { wrap: false }) });
+  const fm = reliefMat(front, [w, h]);
+  const sm = reliefMat(paintSide({ w: d, h, wall: '#e0ddd5', seed: seed + 1, windows: true }), [d, h]);
   const U = [0, 0, 1, 1];
   grp.add(mesh(box(w, h, d, { faces: [U, U, null, null, U, U], atlas: [1, 1] }), [sm, sm, flatMat('#7b7b76'), flatMat('#555'), fm, sm], 0, h / 2, -d / 2));
   // 封阳台：挑出 1.1 m 的盒子

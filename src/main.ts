@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import './style.css';
 import { ColourGrade } from './grade';
-import { Environment, PBR } from './world/shading';
+import { Environment, PBR, StreetCube } from './world/shading';
+import { installCascades, nearCascadeLight } from './world/cascades';
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
@@ -247,6 +248,9 @@ async function main(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // The shadow maps are drawn once a frame, for the main pass (needsUpdate below); the canals' mirror pass, drawn
+  // before it, keeps the last frame's (ISSUES B102: with two cascades a second drawing of them each frame showed).
+  renderer.shadowMap.autoUpdate = false;
   // No tone mapping here: the scene is drawn in linear light into the pass's buffer, which maps it (ACES, grade.ts).
   renderer.toneMapping = THREE.NoToneMapping;
   // The KTX2 textures' loader (three's Basis transcoder, in public/basis); ?ktx2=0 for the WebP files.
@@ -281,6 +285,8 @@ async function main(): Promise<void> {
   const sky = createSky();
   // What the PBR surfaces mirror (world/shading.ts, ISSUES B94): the sky over a plain ground, re-baked as the sky changes.
   const environment = PBR ? new Environment(renderer, sky) : null;
+  // The street in the glass (ISSUES B102): a small cube map of the town round the camera, a face a frame.
+  const streetCube = PBR ? new StreetCube() : null;
   scene.add(sky);
 
   const t0 = performance.now();
@@ -641,19 +647,30 @@ async function main(): Promise<void> {
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
   const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 1.5);
   scene.add(skyLight);
+  // What the street's reflection shows: the walls and roofs, the ground, the sky, the far trees' stand-ins.
+  streetCube?.include(buildings, ground, sky, props.far, props.near, traffic.group, fleet.group, figures.group, signs.group);
   // Late-afternoon sun from the south-west.
   const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
+  const shadowAhead = new THREE.Vector3(), shadowAt = new THREE.Vector3(), shadowU = new THREE.Vector3(), shadowV = new THREE.Vector3(), UP_Y = new THREE.Vector3(0, 1, 0);
+  /** Half the near cascade's box (m). */
+  const NEAR_SHADOW_REACH = 25;
   const sun = new THREE.DirectionalLight('#fff0d6', 4.2);
   sun.castShadow = true;
   // The map's size and reach go with the picture tier (applyQuality).
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
+  // (The light stands 400 m off along sunOffset: a slab 220 m either side of the target holds every caster that can
+  // shade the box, instead of a 900 m column of the town through it; ISSUES B102.)
+  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 180, far: 620 });
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.08;
   // Dark shadows with a soft edge (the sun is most of the light now; the pass's tone mapping keeps the lit side).
   sun.shadow.intensity = 0.9;
   sun.shadow.radius = 2;
   scene.add(sun, sun.target);
+  // The near cascade of the sun's shadow (world/cascades.ts, ISSUES B102): a second map over the 50 m round the camera.
+  installCascades();
+  const sunNear = nearCascadeLight(quality.settings.shadowNear, NEAR_SHADOW_REACH);
+  scene.add(sunNear, sunNear.target);
   // The game's clock (ROADMAP phase 8, art-style「昼夜」): a game minute a second, from ten in the morning of
   // today's date, or ?time=HH:MM (?night=1 is ten at night; ?timestop holds it there). The checks keep the
   // day's fixed light as it always was, unless given a time.
@@ -1785,6 +1802,12 @@ async function main(): Promise<void> {
     renderer.shadowMap.enabled = q.shadows;
     sun.castShadow = q.shadows;
     if (reflection) reflection.enabled = q.reflection;
+    sunNear.castShadow = q.shadowNear > 0;
+    if (q.shadowNear > 0 && sunNear.shadow.mapSize.x !== q.shadowNear) {
+      sunNear.shadow.mapSize.set(q.shadowNear, q.shadowNear);
+      sunNear.shadow.map?.dispose();
+      sunNear.shadow.map = null;
+    }
     if (sun.shadow.mapSize.x !== q.shadowMap) {
       sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
       sun.shadow.map?.dispose();
@@ -2045,6 +2068,7 @@ async function main(): Promise<void> {
         scene.updateMatrixWorld();
         uploadSkinRows(renderer);
         if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
+        renderer.shadowMap.needsUpdate = true;
         if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
         else renderer.render(scene, camera);
         pause.snap(renderer.domElement);
@@ -2307,8 +2331,33 @@ async function main(): Promise<void> {
     }
 
     const p = player.position;
-    sun.position.copy(p).add(sunOffset);
-    sun.target.position.copy(p);
+    // The sun's shadow box slid a third of its reach ahead of the camera (ISSUES B102): most of it then covers
+    // what is in view instead of the street behind, a third finer where it shows; its centre snapped to a texel
+    // of the map in the sun's own frame, so the shadows' edges don't crawl as the player walks or turns.
+    {
+      camera.getWorldDirection(shadowAhead);
+      shadowAhead.y = 0;
+      const reach = quality.settings.shadowReach;
+      if (shadowAhead.lengthSq() > 1e-6) shadowAhead.normalize().multiplyScalar(reach * 0.35);
+      shadowAt.copy(p).add(shadowAhead);
+      const texel = (2 * reach) / sun.shadow.mapSize.x;
+      shadowU.crossVectors(UP_Y, sunOffset).normalize();
+      shadowV.crossVectors(sunOffset, shadowU).normalize();
+      const du = shadowAt.dot(shadowU), dv = shadowAt.dot(shadowV);
+      shadowAt.addScaledVector(shadowU, Math.round(du / texel) * texel - du).addScaledVector(shadowV, Math.round(dv / texel) * texel - dv);
+      sun.position.copy(shadowAt).add(sunOffset);
+      sun.target.position.copy(shadowAt);
+      // The near cascade: its box round the camera, a little ahead, snapped to its own texel.
+      camera.getWorldDirection(shadowAhead);
+      shadowAhead.y = 0;
+      if (shadowAhead.lengthSq() > 1e-6) shadowAhead.normalize().multiplyScalar(NEAR_SHADOW_REACH * 0.3);
+      shadowAt.copy(camera.position).add(shadowAhead);
+      const nearTexel = (2 * NEAR_SHADOW_REACH) / sunNear.shadow.mapSize.x;
+      const nu = shadowAt.dot(shadowU), nv = shadowAt.dot(shadowV);
+      shadowAt.addScaledVector(shadowU, Math.round(nu / nearTexel) * nearTexel - nu).addScaledVector(shadowV, Math.round(nv / nearTexel) * nearTexel - nv);
+      sunNear.position.copy(shadowAt).add(sunOffset);
+      sunNear.target.position.copy(shadowAt);
+    }
     sky.position.copy(camera.position);
 
     const mapX = p.x, mapY = -p.z;
@@ -2553,8 +2602,14 @@ async function main(): Promise<void> {
     // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
     // a frame's lag): a whole second pass of the town, ISSUES F19.
     if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView && (quality.settings.reflectEvery === 1 || (frameNo & 1) === 0));
+    // (A face every third frame: the whole street again every 18 frames, a third of a second; the traversal of a
+    // face costs the main thread as much as a tenth of the main pass, ISSUES B102.)
+    // (A face every sixth frame on the middle tier, the ordinary computer, every third on the high: the whole street
+    // again within a second either way.)
+    if (!tweaks.noReflection && frameNo % (quality.tier === 'high' ? 3 : 6) === 0) streetCube?.step(renderer, scene, camera);
     frameNo++;
     prof?.lap('reflection');
+    renderer.shadowMap.needsUpdate = true;
     if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);
     prof?.gpuEnd();

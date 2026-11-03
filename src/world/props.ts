@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { quality } from '../quality';
+import { PBR } from './shading';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
@@ -577,14 +578,39 @@ function instanced(
  * given (pointing out of the crown), not flipped for the back face: crowns lit flat and even.
  */
 let leafMat: THREE.MeshLambertMaterial | null = null;
+/** Seconds, for the wind in the crowns (set each frame by updateFar). */
+const LEAF_TIME = { value: 0 };
 export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
   if (leafMat) return leafMat;
   // Lambert, no specular: seen from below, a card's normal faces away from the eye, and a standard
   // material's highlight then blows up to a cream glare over the whole crown.
   leafMat = new THREE.MeshLambertMaterial({
-    vertexColors: true, map: foliageAtlas(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
+    // (On the multisampled tiers the leaves' edges go through alpha-to-coverage rather than a hard cut, soft like a real
+    // leaf's edge, ISSUES B102; the low tier has no multisampling and keeps the cut.)
+    vertexColors: true, map: foliageAtlas(anisotropy), alphaTest: PBR ? 0.2 : 0.5, alphaToCoverage: PBR, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
   });
   leafMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = LEAF_TIME;
+    // The wind (ISSUES B102): each crown sways as a whole, a slow swing and a quicker one, more towards its top, each
+    // tree on its own phase by where it stands; and the cards flutter a little on their own. In object space, so each
+    // tree swings along its own axis, which reads as gusts from no one direction. (The shadow pass doesn't follow,
+    // 8 cm at the top of a crown.)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      {
+        #ifdef USE_INSTANCING
+          vec3 treeAt = instanceMatrix[3].xyz;
+        #else
+          vec3 treeAt = vec3(0.0);
+        #endif
+        float phase = treeAt.x * 0.37 + treeAt.z * 0.23;
+        float swing = sin(uTime * 1.1 + phase) * 0.6 + sin(uTime * 2.3 + phase * 2.1) * 0.4;
+        float up = clamp(transformed.y / 6.0, 0.0, 1.0);
+        transformed.x += swing * 0.08 * up * up;
+        transformed.z += sin(uTime * 1.7 + phase + 1.3) * 0.03 * up;
+        transformed.y += sin(uTime * 5.0 + position.x * 2.0 + position.z * 1.5 + phase) * 0.012 * up;
+      }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal );')
       // The sun wrapped three tenths round the crown (leaves scatter light through), the sun only, not the street
@@ -823,5 +849,5 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
       mesh.castShadow = sphere.center.distanceTo(camera.position) - sphere.radius < 60;
     }
   };
-  return { near, far: farGroup, small, heads, fitPool, updateFar: (camera) => { standIns.update(camera); smallShadows(camera); }, instance, moveTree };
+  return { near, far: farGroup, small, heads, fitPool, updateFar: (camera) => { LEAF_TIME.value = performance.now() / 1000; standIns.update(camera); smallShadows(camera); }, instance, moveTree };
 }

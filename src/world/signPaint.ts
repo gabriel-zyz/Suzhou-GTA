@@ -16,7 +16,12 @@ export interface BoardJob {
   boards: { look: SignLook; text: string; w: number; x: number; y: number }[];
 }
 
-/** Paints a job's boards, each clipped to its own place on the atlas. */
+/**
+ * Paints a job's boards, each clipped to its own place on the atlas; and, in the atlas's lower half, each coloured
+ * board's letters alone on nothing (ISSUES B102): signs.ts hangs those on a quad two centimetres in front of the
+ * board, so the lettering stands off it in earnest (发光字 on their standoffs), with the board's own letters and their
+ * drop shadow behind.
+ */
 export function paintBoards(g: Ctx, job: BoardJob): void {
   for (const b of job.boards) {
     g.save();
@@ -26,8 +31,20 @@ export function paintBoards(g: Ctx, job: BoardJob): void {
     g.clip();
     drawBoard(g, b.w, job.rowH, b.look, b.text);
     g.restore();
+    if (!boardColor(b.look) || b.look.lay === 'vertical' || b.look.roof) continue;
+    g.save();
+    g.translate(b.x, b.y + job.height / 2);
+    g.beginPath();
+    g.rect(0, 0, b.w, job.rowH);
+    g.clip();
+    lettersOnly = true;
+    try { drawBoard(g, b.w, job.rowH, b.look, b.text); } finally { lettersOnly = false; }
+    g.restore();
   }
 }
+
+/** While set, drawBoard paints the letters alone: no board, frame, band, neon or drop shadow. */
+let lettersOnly = false;
 
 const FONTS: Record<string, string> = {
   hei: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif',
@@ -88,11 +105,20 @@ function inkStyle(g: Ctx, ink: string, y0: number, y1: number): string | CanvasG
  * One line of letters centred at (x, y), `size` px high, no wider than maxW: condensed (down to 60%)
  * then shrunk when too long; a short Chinese name spread out across the room, as signwriters do.
  */
+/** The letters' drop shadow on a coloured board (px; 0 = none): set by drawBoard, 发光字 standing off the board (ISSUES B102). */
+let embossPx = 0;
 function line(g: Ctx, str: string, x: number, y: number, size: number, font: string, weight: string, maxW: number, edge: string | null): void {
   g.font = `${weight} ${size}px ${font}`;
   const natural = g.measureText(str).width;
   const write = (s: string, px: number, py: number) => {
     if (edge) g.strokeText(s, px, py);
+    if (embossPx > 0) {
+      // The shadow the raised letters throw down and to the right on the board, then the letters over it.
+      const ink = g.fillStyle;
+      g.fillStyle = 'rgba(0,0,0,0.36)';
+      g.fillText(s, px + embossPx, py + embossPx * 1.25);
+      g.fillStyle = ink;
+    }
     g.fillText(s, px, py);
   };
   const chars = [...str];
@@ -255,12 +281,17 @@ function drawVertical(g: Ctx, w: number, h: number, look: SignLook, text: string
 
 /** Draws one board, w x h px, as the shopfront standard's elevations draw it. */
 export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: string): void {
+  embossPx = 0;
   if (look.lay === 'vertical') {
     drawVertical(g, w, h, look, text);
     return;
   }
   const flat = boardColor(look);
-  if (look.bg === 'wood') {
+  // On a coloured board the letters stand off it (发光字): a drop shadow under them, about 3% of the board's height.
+  embossPx = flat && !look.roof && !lettersOnly ? Math.max(1.5, h * 0.032) : 0;
+  if (lettersOnly) {
+    // (The standoff layer: nothing but the letters, laid out exactly as on the board.)
+  } else if (look.bg === 'wood') {
     const grad = g.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#d2a56c');
     grad.addColorStop(1, '#a87a45');
@@ -278,7 +309,9 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
     g.fillStyle = flat;
     g.fillRect(0, 0, w, h);
   }
-  if (look.bg === 'wood' || look.bg === 'lacquer') {
+  if (lettersOnly) {
+    // (No frame, band or neon on the standoff layer.)
+  } else if (look.bg === 'wood' || look.bg === 'lacquer') {
     g.strokeStyle = look.bg === 'wood' ? '#6b4424' : '#b8923e';
     g.lineWidth = Math.max(1.5, h * 0.04);
     g.strokeRect(h * 0.07, h * 0.07, w - h * 0.14, h - h * 0.14);
@@ -290,14 +323,14 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
   // A chain's brand stripes along the board's foot; the lettering keeps to the rest.
   if (look.band?.length) {
     const sh = Math.min(0.08, 0.24 / look.band.length) * h;
-    look.band.forEach((c, i) => {
+    if (!lettersOnly) look.band.forEach((c, i) => {
       g.fillStyle = c;
       g.fillRect(0, h - sh * (look.band!.length - i), w, sh);
     });
     h -= sh * look.band.length;
   }
   // Neon round the board (bars, KTV, the dance hall).
-  if (look.props?.includes('neon')) {
+  if (look.props?.includes('neon') && !lettersOnly) {
     g.save();
     const c = look.ink[0] === '#' ? look.ink : '#ffd76a';
     g.shadowColor = c;
@@ -332,16 +365,18 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
   const nudge = h * 0.03;
 
   if (look.lay === 'logo' && look.logo) {
-    logo(g, look.logo, cx, cy, h * 0.36, flat);
+    if (!lettersOnly) logo(g, look.logo, cx, cy, h * 0.36, flat);
     return;
   }
   if (look.lay === 'circles') {
     const chars = [...text], r = h * 0.34, step = Math.min(r * 2.5, (w - h * 0.35) / chars.length), x0 = cx - (step * (chars.length - 1)) / 2;
     chars.forEach((c, i) => {
-      g.beginPath();
-      g.arc(x0 + i * step, cy, r, 0, Math.PI * 2);
-      g.fillStyle = '#f4f1ea';
-      g.fill();
+      if (!lettersOnly) {
+        g.beginPath();
+        g.arc(x0 + i * step, cy, r, 0, Math.PI * 2);
+        g.fillStyle = '#f4f1ea';
+        g.fill();
+      }
       g.fillStyle = ink;
       line(g, c, x0 + i * step, cy + nudge, r * 1.15, font, weight, r * 2, null);
     });
@@ -352,7 +387,7 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
   if (look.logo && look.lay !== 'center') {
     const wide = look.logo[0] === 'round' || look.logo[0] === 'pill';
     const s = h * (look.logo[0] === 'clam' ? 0.44 : 0.34);
-    logo(g, look.logo, left + s + (wide ? s * 0.35 : 0), cy, s, flat);
+    if (!lettersOnly) logo(g, look.logo, left + s + (wide ? s * 0.35 : 0), cy, s, flat);
     left += s * 2 + (wide ? s * 0.7 : 0) + h * 0.19;
     restoreEdge();
   }
@@ -367,7 +402,7 @@ export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: st
   if (look.lay === 'center' && look.logo) {
     // The logo between the halves (沙县 ⊙ 小吃); a longer name keeps its last two characters on the right.
     const chars = [...text], half = chars.length >= 4 ? chars.length - 2 : Math.ceil(chars.length / 2), s = h * 0.34, size = h * 0.5, room = w / 2 - s - h * 0.45;
-    logo(g, look.logo, cx, cy, s, flat);
+    if (!lettersOnly) logo(g, look.logo, cx, cy, s, flat);
     restoreEdge();
     g.fillStyle = ink;
     line(g, chars.slice(0, half).join(''), cx - s - h * 0.19 - Math.min(room, size * half * 0.75), cy + nudge, size, font, weight, room, edge);

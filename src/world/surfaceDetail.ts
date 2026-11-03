@@ -170,7 +170,8 @@ function asphaltTexture(): THREE.DataTexture {
  * 4 m grain): resurfaced stretches a shade darker, sun-faded ones lighter, oil drips.
  */
 function mottleTexture(): THREE.DataTexture {
-  const S = 128, [, g] = canvas(S), r = mulberry32(37);
+  // (512 px over 61 m, 8 px/m: enough for the patches' sealed edges to read as lines; ISSUES B102.)
+  const S = 512, [, g] = canvas(S), r = mulberry32(37);
   g.fillStyle = ASPHALT_BASE;
   g.fillRect(0, 0, S, S);
   const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 2, 3);
@@ -179,9 +180,42 @@ function mottleTexture(): THREE.DataTexture {
     d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
   }
   g.putImageData(id, 0, 0);
-  blotch(g, S, r, 6, '20,20,22', [8, 20], [0.12, 0.2], 1.8);
-  blotch(g, S, r, 4, '150,148,140', [10, 24], [0.05, 0.09], 1.4);
-  blotch(g, S, r, 30, '5,5,5', [0.6, 1.6], [0.25, 0.45]);
+  blotch(g, S, r, 6, '20,20,22', [32, 80], [0.12, 0.2], 1.8);
+  blotch(g, S, r, 4, '150,148,140', [40, 96], [0.05, 0.09], 1.4);
+  blotch(g, S, r, 30, '5,5,5', [2.4, 6.4], [0.25, 0.45]);
+  // Resurfaced patches (art-style「路面上的小东西」补丁和灌缝; ISSUES B102): a few irregular pieces of fresh, darker asphalt
+  // 2-5 m across, a dark line of sealant round each; and a few sealed cracks wandering on their own.
+  for (let i = 0; i < 4; i++) {
+    const cx = 40 + r() * (S - 80), cy = 40 + r() * (S - 80), rx = 9 + r() * 14, ry = 7 + r() * 12, a0 = r() * Math.PI;
+    g.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2, q = 0.8 + r() * 0.4;
+      const px = Math.cos(a) * rx * q, py = Math.sin(a) * ry * q;
+      g.lineTo(cx + px * Math.cos(a0) - py * Math.sin(a0), cy + px * Math.sin(a0) + py * Math.cos(a0));
+    }
+    g.closePath();
+    g.fillStyle = 'rgba(30,31,33,0.5)';
+    g.fill();
+    g.strokeStyle = 'rgba(8,8,8,0.55)';
+    g.lineWidth = 2.2;
+    g.lineJoin = 'round';
+    g.stroke();
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 5; i++) {
+    let x = 20 + r() * (S - 40), y = 20 + r() * (S - 40), a = r() * Math.PI * 2;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 10; k++) {
+      a += (r() - 0.5) * 1.1;
+      x = Math.min(S - 4, Math.max(4, x + Math.cos(a) * 11));
+      y = Math.min(S - 4, Math.max(4, y + Math.sin(a) * 11));
+      g.lineTo(x, y);
+    }
+    g.strokeStyle = 'rgba(8,8,8,0.45)';
+    g.lineWidth = 1.8;
+    g.stroke();
+  }
   return toDetail(g, S, ASPHALT_BASE, r, 0);
 }
 
@@ -355,13 +389,29 @@ float puddleNoise(vec2 p) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      diffuseColor.rgb *= ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      vec3 grainRgb = ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      // The grain's own relief (ISSUES B102): the pale stones stand up out of the binder, the grass blades out of the
+      // thatch; its brightness is the height, which the normal is tilted by below (normal_fragment_maps), near the camera.
+      float groundH = dot(grainRgb, vec3(0.333)) * ${kind === 'grass' ? '0.012' : '0.006'};
+      float groundBump = 1.0 - smoothstep(0.02, 0.09, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
+      diffuseColor.rgb *= grainRgb;
       ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' + tracks : ''}
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
       diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
     ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
+      // (The height's screen derivatives tilt the normal, as three's bump maps do, without tangents; off under water.)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      {
+        vec2 dH = vec2(dFdx(groundH), dFdy(groundH)) * groundBump * (1.0 - puddle) * (1.0 - 0.5 * uWet);
+        vec3 sp = -vViewPosition;
+        vec3 sx = normalize(dFdx(sp)), sy = normalize(dFdy(sp));
+        vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+        float det = dot(sx, r1) * faceDirection;
+        vec3 grad = sign(det) * (dH.x * r1 + dH.y * r2) / max(length(dFdx(sp)), 1e-5);
+        normal = normalize(abs(det) * normal - grad);
+      }`)
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
       .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { quality } from '../quality';
-import { surface } from './shading';
+import { PBR, STREET, surface } from './shading';
 import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { NIGHT, SHOPS_OPEN } from './night';
 import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
@@ -153,6 +153,8 @@ export class Interiors {
     // drawn once rather than back then front: ISSUES F16.)
     // (On the PBR tiers the window glass reflects the sky a little, like the facades' (B94); Lambert on the low tier. ISSUES B96.)
     this.glass = surface({ color: 0xcfe3ea, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }, { roughness: 0.08, metalness: 0, env: 0.7 });
+    // (The street itself in the shop windows, from the street cube, B102.)
+    if (PBR && STREET.map.value) (this.glass as unknown as THREE.MeshStandardMaterial).envMap = STREET.map.value;
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
     const wall = new Kit(true);
