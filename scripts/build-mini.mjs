@@ -5014,6 +5014,9 @@ const civicSites = [];
       // 范庄前 and 新春巷: shabby two-storey shophouses and old houses, a street market of stalls in 新春巷 (2016-03, 2019-04).
       ['范庄前', null, { 范庄前: ['oldrow', 'oldrow', 'walkup'] }],
       ['新春巷', null, { 新春巷: ['oldrow'] }],
+      // F5 (ISSUES B110): 钮家巷 is a lane people live on, one-storey old houses under dark tiles between four-storey
+      // walk-ups, a corner shop or two (全景 2019-04 #4–11); not the 仿古 shop street it was.
+      ['钮家巷', null, { 钮家巷: ['oldrow', 'oldrow', 'walkup'] }],
       ['旧学前', null, { 旧学前: ['walkup', 'walkup', 'store', 'walkup'] }],
       ['曹胡徐巷', null, { 曹胡徐巷: [[[416, 792], ['walkup', 'walkup', 'oldrow']], [[489, 807], ['oldrow', 'walkup', 'oldrow']]] }],
       ['东花桥巷', null, { 东花桥巷: [[[383, 874], ['walkup', 'walkup', 'oldrow']], [[491, 901], ['oldrow', 'oldrow', 'walkup']]] }],
