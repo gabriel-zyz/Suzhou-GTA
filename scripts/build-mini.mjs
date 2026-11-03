@@ -3454,6 +3454,8 @@ const patchStrips = [];
 // section: malls, office blocks, white walk-ups, 仿古 rows, temple walls. They go
 // in before the real buildings and houses, which fill in round them.
 let frontage;
+/** Yard walls laid before the courtyard walls are (the estates' walls along their lanes, B109). */
+const lateYardWalls = [];
 {
   const bodies = new Raster(gridBounds, 0.5);
   for (const b of outBuildings) bodies.fill([b.p], 1, 0.2);
@@ -4974,6 +4976,12 @@ const civicSites = [];
   {
     const STYLE_OF = { commercial: STYLE.COMMERCIAL, modern: STYLE.MODERN, traditional: STYLE.TRADITIONAL };
     /** [quarter name, clearing ring (real metres; null: a strip along each lane), { lane: kinds }] */
+    /** Ground the lane-lining blocks keep off (城隍庙's wall, B109). */
+    const quarterKeepOut = [];
+    /** Street walls laid after the quarters (城隍庙's, B109). */
+    const lateWalls = [];
+    /** Estate yard walls (B109), handed to the yard walls (2.5 m) once they are laid out. */
+    const estateWalls = [];
     const QUARTERS = [
       ['观前西南', [[-292, -48], [-62, -48], [-62, 126], [-292, 126]], { 邵磨针巷: ['store', 'office', 'store'], 塔倪巷: ['store', 'office'], 九胜巷: ['store', 'shop', 'office'], 大井巷: ['shop', 'store'] }],
       ['观前西北', [[-170, 178], [8, 178], [8, 345], [-170, 345]], { 施相公弄: ['store', 'shop', 'walkup'], 平安坊: ['store', 'walkup', 'office'] }],
@@ -4999,6 +5007,13 @@ const civicSites = [];
       // (全景 2019-04, #1–10); 曹胡徐巷's west end with walk-ups over shuttered shops and hotels, its east end old
       // houses behind peeling walls (2019-04); 东花桥巷 walk-ups with small shops, then old walls (2017-05, 2014-05);
       // 史家巷 walk-ups, white walls and shabby two-storey shops (2017-05); 菉葭巷 walk-ups west, old low houses east (2019-04).
+      // C5 (ISSUES B109): 东百花巷, 花驳巷 and 王天井巷's north end run through 1980s estates, four- and five-storey walk-ups
+      // set back behind low whitewashed walls under grey tiles, hedges and shrubs between, no shops (全景 2019-04, 2022-09).
+      ['东百花巷', null, { 东百花巷: ['estate'] }],
+      ['花驳巷', null, { 花驳巷: ['estate', 'estate', 'oldrow'] }],
+      // 范庄前 and 新春巷: shabby two-storey shophouses and old houses, a street market of stalls in 新春巷 (2016-03, 2019-04).
+      ['范庄前', null, { 范庄前: ['oldrow', 'oldrow', 'walkup'] }],
+      ['新春巷', null, { 新春巷: ['oldrow'] }],
       ['旧学前', null, { 旧学前: ['walkup', 'walkup', 'store', 'walkup'] }],
       ['曹胡徐巷', null, { 曹胡徐巷: [[[416, 792], ['walkup', 'walkup', 'oldrow']], [[489, 807], ['oldrow', 'walkup', 'oldrow']]] }],
       ['东花桥巷', null, { 东花桥巷: [[[383, 874], ['walkup', 'walkup', 'oldrow']], [[491, 901], ['oldrow', 'oldrow', 'walkup']]] }],
@@ -5009,6 +5024,7 @@ const civicSites = [];
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
     const overlaps = (ring) => {
       const [x0, y0, x1, y1] = bboxOf(ring), R = unflat(ring);
+      for (const k of quarterKeepOut) { const K = unflat(k); if (R.some((pt) => pointInRing(pt, K)) || K.some((pt) => pointInRing(pt, R))) return true; }
       for (const q of outBuildings) {
         if (q.gone) continue;
         const [qx0, qy0, qx1, qy1] = bboxOf(q.p);
@@ -5032,6 +5048,32 @@ const civicSites = [];
         const b = placeBox(F, [-12, 12, F.w0, F.w0 + 18], 19.6, { s: STYLE.COMMERCIAL, ns: 0, gw: 1, n: nameIndex('太湖雪丝绸大厦') }, undefined, false, 6);
         done.push(b ? '太湖雪' : '太湖雪 放不下');
       }
+    }
+    // C5 (B109): 城隍庙's whitewashed wall along 王天井巷's east side north of 范庄前, under a wave of dark tiles with
+    // lattice windows (全景 2019-04, 2022-09 #15–16); the shops the compact map had there go.
+    {
+      const F = streetFrameAt('王天井巷', -640, 385);
+      if (F) {
+        const cleared = clearSite(rectRing(F, -36, 36, F.w0 - 0.2, F.w0 + 14), keepReal);
+        // (Laid once the lanes are lined: clearing their strips takes street walls with it.)
+        // Each 2 m piece set off the lane where it runs there (the lane bends; a straight run reached onto it).
+        const [sx, sy] = F.at(0, 1), [ox, oy] = F.at(0, 0), side = [sx - ox, sy - oy];
+        const edge = (u) => { const [x, y] = F.at(u, 0), R = nearestOn('王天井巷', x, y), nx = -R.uy, ny = R.ux, k = nx * side[0] + ny * side[1] > 0 ? 1 : -1; return [R.x + nx * k * (R.reach + 0.7), R.y + ny * k * (R.reach + 0.7)]; };
+        // (Clear of the lanes that meet it, 范庄前 at its south end: the wall stands north of it.)
+        const others = kept.filter((r) => nameOf(r.n) !== '王天井巷' && !r.u && !r.b);
+        const onOther = (x, y) => others.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < r.w / 2 + frontOf(r) + 2) return true; return false; });
+        lateWalls.push(() => {
+          for (let u = -35; u < 35; u += 2) {
+            const a = edge(u), b = edge(Math.min(35, u + 2));
+            if (onOther(a[0], a[1]) || onOther(b[0], b[1])) continue;
+            frontage.walls.push(...a.map(r1), ...b.map(r1), WALL_COLOR.white);
+          }
+        });
+        civicKeepOut.push(rectRing(F, -36, 36, F.w0, F.w0 + 3));
+        // (The lanes lined next, 范庄前's corner blocks, keep behind it: the temple's ground.)
+        quarterKeepOut.push(rectRing(F, -36, 36, F.w0 - 0.2, F.w0 + 14));
+        done.push(`城隍庙墙 清 ${cleared}`);
+      } else done.push('城隍庙墙：没有王天井巷');
     }
     // 吉买盛 on the south side of 马大篡巷 by 人民路 (全景 2019-04 马大篡巷 #1: a four-storey box in grey stone cladding over a
     // glass ground floor, motorbikes parked along it), B107. The compact map had small houses there.
@@ -5091,17 +5133,31 @@ const civicSites = [];
             const mnx = -mdy * side, mny = mdx * side, mang = Math.atan2(mdy, mdx);
             let placed = null;
             for (const depth of [K.depth[0] + hash01(seed * 7 + 4) * (K.depth[1] - K.depth[0]), 9, 6.5, 5]) {
-              const cx = mx + mnx * (off + depth / 2), cy = my + mny * (off + depth / 2);
+              const back = off + (K.back ?? 0);
+              const cx = mx + mnx * (back + depth / 2), cy = my + mny * (back + depth / 2);
               if (!inside(cx, cy) || !inTownNew(cx, cy)) break;
               const hl = w / 2 - 0.15, hw = depth / 2;
               const p = boxRing(cx, cy, mang, hl, hw).map(r1);
-              if (intrusion(p).d > STREET_TOL || overlaps(p)) continue;
+              // (Not even the tolerance onto a street: at a bend a corner within it stood in a car's way, 范庄前 B109.)
+              if (intrusion(p).d > 0 || overlaps(p)) continue;
               placed = { p, h, s: STYLE_OF[K.style], civic: true };
               if (K.white) placed.wt = 1;
               if (K.old) placed.od = 1;
+              if (K.noShops) placed.ns = 1;
               if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
               outBuildings.push(placed);
               n++;
+              // An estate's block stands back behind a whitewashed wall under grey tiles along the lane, a clipped
+              // hedge between (B109).
+              if (K.yardWall) {
+                // (A gate's gap of 3 m at its far end, into the estate.)
+                for (let u = t; u < t + w - 3; u += 2) {
+                  const [ax, ay, adx, ady] = at(u), [bx, by] = at(Math.min(t + w - 3, u + 2));
+                  const anx = -ady * side, any = adx * side;
+                  estateWalls.push(r1(ax + anx * (off + 0.3)), r1(ay + any * (off + 0.3)), r1(bx + anx * (off + 0.3)), r1(by + any * (off + 0.3)));
+                }
+                for (let u = t + 1.5; u < t + w - 1; u += 2.5) { const [ax, ay, adx, ady] = at(u); civicTrees.push(r1(ax - ady * side * (off + 1.6)), r1(ay + adx * side * (off + 1.6)), 0.7, TREE.SHRUB); }
+              }
               break;
             }
             void nx; void ny; void ang;
@@ -5111,6 +5167,7 @@ const civicSites = [];
       }
       done.push(`${qname} 清 ${cleared}、盖 ${n}`);
     }
+    for (const lay of lateWalls) lay();
     /**
      * A block bridging a lane (过街楼): between two real points on the lane, as wide as the lane and its pavements plus
      * `extra` m each side, walls from `lf` up to `h`. Its ring runs along the lane (edges 0→1 and 2→3 the long sides,
@@ -5213,6 +5270,7 @@ const civicSites = [];
       done.push(`美罗玻璃幕墙 ${near.length} 栋`);
     }
     log(`[mini] 商业背街 (B103): ${done.join('；')}`);
+    lateYardWalls.push(...estateWalls);
   }
   // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
   for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {
@@ -5825,7 +5883,7 @@ if (station) {
 // street and pedestrian street gets such walls along its frontage wherever no
 // house stands there but a house stands behind. Whatever open ground is left
 // inside the blocks is yards and gardens, so it gets trees.
-const yardWalls = [];
+const yardWalls = [...lateYardWalls];
 const yardCement = [];
 /** The estates' fixtures (B65): [x, y, face, kind, n] each; and their footprints. */
 const estateFix = [];

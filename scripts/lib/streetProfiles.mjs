@@ -474,6 +474,10 @@ export const FRONTAGE = {
   // The old town's own low houses (白塔西路's south side, 闾邱坊巷's west end; ISSUES B107): one and two storeys under
   // dark tiles, whitewash gone grey, shuttered shops and timber doors; the old wear grade (b.od) whatever the street.
   oldrow: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true },
+  // A 1980s estate's walk-up seen from its lane (东百花巷, 花驳巷; ISSUES B109): four or five storeys set back `back` m
+  // behind a whitewashed wall under grey tiles (yardWall), a hedge between, no shops (b.ns). Only the lane-lining
+  // quarters of build-mini (QUARTERS) take it.
+  estate: { style: 'modern', storeys: [4, 5], width: [18, 30], depth: [10, 12], level: 3.0, roof: true, hip: true, white: true, back: 5, yardWall: true, noShops: true },
   // A compound's whitewashed wall under grey tiles along the front (新苏式 estates, 竹辉饭店; ISSUES B37): a run this
   // long, then a gap for a gate.
   wall: { wall: true, width: [20, 50] },
