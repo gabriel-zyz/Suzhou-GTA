@@ -77,6 +77,10 @@ export interface BuildingData extends PolygonData {
   tm?: 1;
   /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */
   op?: 1;
+  /** A glass curtain wall on every side (美罗商城 on 人民路, ISSUES B105). */
+  gw?: 1;
+  /** A block bridging a lane (过街楼, ISSUES B103): its walls start this many metres up, the lane passing under it between columns. */
+  lf?: number;
   /** A Civic landmark's look (ISSUES B60): see CivicLook. */
   lm?: CivicLook;
   /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down; a toilet's: the edge with its door. */

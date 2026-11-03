@@ -48,6 +48,10 @@ const COLOR = {
   brickPagodaEave: new THREE.Color('#4a4845'),
   stoneFinial: new THREE.Color('#6f716f'),
   plinth: new THREE.Color('#8e8a80'),
+  // A bridging block's underside and columns (ISSUES B103): grey concrete, darker where the beams run, columns clad in dark stone.
+  bridgeSoffit: new THREE.Color('#8f8d88'),
+  bridgeBeam: new THREE.Color('#77756f'),
+  bridgeColumn: new THREE.Color('#5a5955'),
   museumWall: new THREE.Color('#f3f2ee'),
   museumTrim: new THREE.Color('#4a4e54'),
   museumRoof: new THREE.Color('#3d4146'),
@@ -301,7 +305,7 @@ export function addFlick(builder: MeshBuilder, P: (u: number, v: number, y: numb
   const DOWN = UP.clone().negate();
   for (const [p, q, r] of [[b0, b1, inner], [b1, tip, inner], [tip, c1, inner], [c1, c0, inner]]) {
     builder.tri(p, q, r, COLOR.tile, UP);
-    builder.tri(p, q, r, COLOR.soffit, DOWN);
+    builder.tri(p, q, r, COLOR.bridgeSoffit, DOWN);
   }
   addHipLine(builder, inner, tip, 0.12);
 }
@@ -1138,6 +1142,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     addRenheng(builder, detail, b, seed, shopsOn);
     return;
   }
+  if (b.lf) {
+    addBridgeBlock(builder, detail, b, seed);
+    return;
+  }
   // Pavilions (水榭) standing in a pond sit on a stone plinth down to below the water line.
   if (base < 0) addRing(builder, b.p, base, 0, COLOR.plinth, () => Facade.None, seed);
   const fronts = new Map<number, number>();
@@ -1159,6 +1167,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
     if (b.bk) return Facade.BrickSide;
+    // (A glass curtain wall all round, b.gw: 美罗商城, ISSUES B105.)
+    if (b.gw) return Facade.GlassWall;
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
     if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;
@@ -1318,6 +1328,49 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
   if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index, detail);
+}
+
+const DOWN = new THREE.Vector3(0, -1, 0);
+/**
+ * A block bridging a lane (过街楼, ISSUES B103: 第一百货's annex carried over 九胜巷 on columns, the two-storey arch over
+ * 泗通桥弄): its ring runs along the lane (edges 0→1 and 2→3 are the long sides, build-mini lays it so), walls of the
+ * block's kind from `lf` up under a flat roof, a concrete soffit underneath, and square columns along the two long
+ * sides every 6 m, a metre in from the edge where the pavements run; the carriageway between them stays clear.
+ */
+function addBridgeBlock(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, seed: number): void {
+  const lf = b.lf!;
+  const kind = b.s === BuildingStyle.Commercial ? Facade.Commercial : b.s === BuildingStyle.Modern ? Facade.Residential : Facade.TradHouse;
+  addRing(builder, b.p, lf, b.h, b.s === BuildingStyle.Commercial ? TINT.neutral : pick(TINT.plaster, seed), () => kind, seed);
+  addFlatPolygon(builder, b.p, b.hl, b.h, COLOR.concreteRoof);
+  // The soffit, seen from below: the roof's triangles turned over.
+  const contour: THREE.Vector2[] = [];
+  for (let i = 0; i + 1 < b.p.length; i += 2) contour.push(new THREE.Vector2(b.p[i], b.p[i + 1]));
+  for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+    const [a, c, d] = [contour[i], contour[j], contour[k]];
+    builder.tri(v3(a.x, a.y, lf), v3(d.x, d.y, lf), v3(c.x, c.y, lf), COLOR.bridgeSoffit, DOWN);
+  }
+  // A beam's edge along the underside, and the columns.
+  addRing(builder, b.p, lf - 0.5, lf, COLOR.bridgeBeam, () => Facade.None, seed);
+  const column = (x: number, y: number, ux: number, uy: number) => {
+    const nx = -uy, ny = ux, r = 0.3;
+    const P = (a: number, d: number, z: number) => v3(x + ux * a + nx * d, y + uy * a + ny * d, z);
+    builder.quad(P(-r, -r, 0), P(r, -r, 0), P(r, -r, lf), P(-r, -r, lf), COLOR.bridgeColumn, v3(-nx, -ny));
+    builder.quad(P(r, r, 0), P(-r, r, 0), P(-r, r, lf), P(r, r, lf), COLOR.bridgeColumn, v3(nx, ny));
+    builder.quad(P(r, -r, 0), P(r, r, 0), P(r, r, lf), P(r, -r, lf), COLOR.bridgeColumn, v3(ux, uy));
+    builder.quad(P(-r, r, 0), P(-r, -r, 0), P(-r, -r, lf), P(-r, r, lf), COLOR.bridgeColumn, v3(-ux, -uy));
+  };
+  for (const e of [0, 2]) {
+    const ax = b.p[e * 2], ay = b.p[e * 2 + 1], bx = b.p[(e + 1) * 2], by = b.p[(e + 1) * 2 + 1];
+    const len = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / len, uy = (by - ay) / len;
+    // Inward: the ring is counter-clockwise, so the inside lies to the left of each edge.
+    const nx = -uy, ny = ux;
+    const n = Math.max(1, Math.round((len - 2) / 6));
+    for (let k = 0; k <= n; k++) {
+      const t = 1 + ((len - 2) * k) / n;
+      column(ax + ux * t + nx * 1.0, ay + uy * t + ny * 1.0, ux, uy);
+    }
+  }
+  void detail;
 }
 
 const RENHENG = {
@@ -1887,7 +1940,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
           facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ResidentialShop} ? 0.66
-            : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} ? 0.74
+            : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} ? 0.74
             : facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Paving} || facadeKind == ${Facade.Granite} ? 0.8
             : facadeKind == ${Facade.MetalRoof} ? 0.55 : 0.92;
           if (!paving) {

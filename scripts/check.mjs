@@ -222,7 +222,8 @@ if (!only || only.includes('buildings-on-streets')) {
     }
     return o;
   };
-  const rings = world.buildings.map((b) => ({ p: b.p, name: b.n != null ? world.names[b.n] : '' }));
+  // (A block bridging a lane, b.lf, stands over it on purpose: ISSUES B103.)
+  const rings = world.buildings.filter((b) => !b.lf).map((b) => ({ p: b.p, name: b.n != null ? world.names[b.n] : '' }));
   const f = world.infill;
   for (let i = 0; i + 6 < f.length; i += 7) {
     const [cx, cy, a, hl, hw] = f.slice(i, i + 5), c = Math.cos(a), sn = Math.sin(a), p = [];

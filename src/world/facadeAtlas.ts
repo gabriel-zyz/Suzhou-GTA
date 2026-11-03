@@ -55,9 +55,10 @@ export const Facade = {
   ChurchPink: 42, // 乐群社会堂 on 宫巷: pink-buff render, pointed lancet windows in white surrounds
   ChurchRed: 43, // red brick (救世堂, 苏州中学's 红楼): round-headed windows with white keystones and sills
   SilkStone: 44, // 苏州丝绸博物馆: pale grey stone in horizontal bands of light and dark, narrow vertical slits of glass
+  GlassWall: 45, // a whole glass curtain wall, dark blue-grey panes in silver mullions on every storey (美罗商城 on 人民路, the ONLY mall at 临顿路; ISSUES B105)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 45;
+export const FACADE_KINDS = 46;
 
 const TILE = 256;
 const COLS = 4;
@@ -118,10 +119,11 @@ const Row = {
   ChurchPink: 52,
   ChurchRed: 53,
   SilkStone: 54,
+  GlassWall: 55,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 24;
+export const FACADE_ROWS2 = 25;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -179,6 +181,7 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.ChurchPink]: { bay: 3.4, ground: 4.6, upper: 4.2, rowGround: Row.ChurchPink, rowUpper: Row.ChurchPink },
   [Facade.ChurchRed]: { bay: 3.4, ground: 3.8, upper: 3.6, rowGround: Row.ChurchRed, rowUpper: Row.ChurchRed },
   [Facade.SilkStone]: { bay: 4.0, ground: 4.0, upper: 4.0, rowGround: Row.SilkStone, rowUpper: Row.SilkStone },
+  [Facade.GlassWall]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.ShopGround, rowUpper: Row.GlassWall },
 };
 
 // ---------- painting helpers ----------
@@ -2489,6 +2492,18 @@ Object.assign(PAINTERS, {
       glassPane(g, sx, y + 20, 18, S - 40, ['#9fb3bd', '#5c7280', '#33424c']);
       lightUp(sx, y + 20, 18, S - 40, 'window');
     }
+  },
+  // A glass curtain wall on every storey (美罗商城, ISSUES B105): dark blue-grey panes, nearly flush, silver mullions every
+  // bay and a transom at each floor; the darker variants carry the sky's reflection as a paler band high up.
+  [Row.GlassWall]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    glassPane(g, x, y, S, S, v % 2 ? ['#8fa0ab', '#4a5a66', '#2a343c'] : ['#7f909b', '#3f4f5a', '#242d34']);
+    relief(x, y, S, S, 0.72);
+    if (v >= 2) { g.fillStyle = 'rgba(190,205,215,0.18)'; g.fillRect(x, y + 20 + Math.floor(rng() * 20), S, 40); }
+    g.fillStyle = '#a6abb0';
+    for (let lx = 0; lx <= S; lx += 64) { g.fillRect(x + lx - 2, y, 4, S); relief(x + lx - 2, y, 4, S, RELIEF.wall); }
+    g.fillRect(x, y + S - 10, S, 10);
+    relief(x, y + S - 10, S, 10, RELIEF.wall);
+    lightUp(x + 4, y + 4, S - 8, S - 18, 'window');
   },
   // The new toilet's ends and back: the same white wall and grey plinth; a small high window, a downpipe, an AC unit.
   [Row.ToiletSide]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {

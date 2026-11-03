@@ -56,7 +56,7 @@ export const toMc = (x, y) => bdToMc(...gcjToBd(...wgsToGcj(lon0 + x / M_LON, la
 
 // ---------- points along a road ----------
 
-const ring = (() => {
+export const ring = (() => {
   const lines = core.water.lines.filter((l) => core.names[l.n] === '外城河').map((l) => unflat(l.p));
   let r = lines.shift();
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
@@ -115,7 +115,7 @@ export function roadPoints(name, n, all = false) {
 // ---------- panoramas ----------
 
 // Baidu answers 404 when asked too often: wait and try again.
-const get = async (url) => {
+export const get = async (url) => {
   for (let k = 0; ; k++) {
     const r = await fetch(url);
     if (r.ok) return r;

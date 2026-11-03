@@ -14,7 +14,7 @@ import { buildWarp } from './lib/warp.mjs';
 import { SIGN, STYLE, TREE, TREE_STRIDE, VEHICLE, buildStreetscape } from './lib/streetscape.mjs';
 import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
-import { applyRoadProfiles, carriagewayWidth, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
+import { applyRoadProfiles, carriagewayWidth, FRONTAGE, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, walkOf, walkedLanes } from './lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
@@ -4224,6 +4224,15 @@ const civicSites = [];
   };
   const lawn = (ring, k = 0, name) => green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k, ...(name ? { n: nameIndex(name) } : {}) });
   const fromReal = (x, y) => warp(x, y);
+  /** A frame on the named street nearest the real point, +w toward it; F.w0 is the pavement's back there (as B78's streetFrame). */
+  const streetFrameAt = (street, realX, realY) => {
+    const [mx, my] = warp(realX, realY);
+    const R = nearestOn(street, mx, my);
+    if (!R) return null;
+    const F = frame(R.x, R.y, R.ux, R.uy, mx, my);
+    F.w0 = R.reach + 0.4;
+    return F;
+  };
   const stats = [];
 
   // ----- 苏州图书馆 (人民路 858 号, 2001): Commons 2015, 百度全景 人民路 2022-09, satellite. -----
@@ -4954,6 +4963,217 @@ const civicSites = [];
     }
     stats.push(`B78：${done.join('、')}`);
   }
+  // ----- 商业背街 (ISSUES B103; the grid sweep's D5 cell, 2026-11-03) -----
+  // The lanes of the 观前 shopping quarter west of 北局 are not old lanes but the malls' back streets (百度全景 2016-19):
+  // four- to seven-storey blocks in stone and tile cladding and glass, roller-shuttered shops and parking entrances
+  // below, big posters above; 第一百货's annex is carried over 九胜巷 on columns, a two-storey arch spans 泗通桥弄, and
+  // a railed pocket park of camphors faces 平安坊. 乔司空巷 is lined with six-storey flats and older walk-ups; 马医科
+  // west of 人民路 with grey walk-ups. Each quarter is cleared of its small houses (the real commercial blocks stay),
+  // then its lanes are lined both sides with blocks of the frontage kinds (streetProfiles.mjs FRONTAGE), as 人民路's
+  // and the 小马路's frontages are, kept off the streets, the junctions and one another.
+  {
+    const STYLE_OF = { commercial: STYLE.COMMERCIAL, modern: STYLE.MODERN, traditional: STYLE.TRADITIONAL };
+    /** [quarter name, clearing ring (real metres; null: a strip along each lane), { lane: kinds }] */
+    const QUARTERS = [
+      ['观前西南', [[-292, -48], [-62, -48], [-62, 126], [-292, 126]], { 邵磨针巷: ['store', 'office', 'store'], 塔倪巷: ['store', 'office'], 九胜巷: ['store', 'shop', 'office'], 大井巷: ['shop', 'store'] }],
+      ['观前西北', [[-170, 178], [8, 178], [8, 345], [-170, 345]], { 施相公弄: ['store', 'shop', 'walkup'], 平安坊: ['store', 'walkup', 'office'] }],
+      ['乔司空巷', null, { 乔司空巷: ['midrise', 'walkup', 'midrise'] }],
+      ['马医科西', [[-392, 12], [-300, 12], [-300, 62], [-392, 62]], { 马医科: ['walkup'] }],
+      // E5 (ISSUES B104): 碧凤坊 is the 仿古 food street of 2015 (全景 2019-04: two and three storeys, white walls, dark timber
+      // shopfronts under big red and black boards, tile roofs); 大成坊's north half has white walk-ups with shops on the west
+      // and 玄妙观's timber-galleried 仿古 wing on the east; 观成巷 is lined both sides with two-storey white 仿古 shops.
+      ['碧凤坊', null, { 碧凤坊: ['fanggu', 'arcade', 'fanggu'] }],
+      ['大成坊', null, { 大成坊: ['walkup', 'fanggu'] }],
+      ['观成巷', null, { 观成巷: ['arcade'] }],
+      // D4 (ISSUES B106): 因果巷 is lined with four- and five-storey white-tiled walk-ups over kitchenware and hotel-supply
+      // shops (全景 2019-04); 闾邱坊巷 with five-storey white flats of the 1980s estates and old whitewashed houses with
+      // shuttered shops (2017-05); 沙皮巷 with low old houses and white walk-ups (2022-01); 财神里弄 runs between a blank
+      // white wall and a six-storey walk-up (2017-05).
+      ['因果巷', null, { 因果巷: ['walkup', 'store', 'walkup'] }],
+      ['闾邱坊巷', null, { 闾邱坊巷: ['walkup', 'suzhou', 'walkup'] }],
+      ['沙皮巷', null, { 沙皮巷: ['suzhou', 'walkup'] }],
+      ['财神里弄', null, { 财神里弄: ['walkup'] }],
+    ];
+    const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
+    const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
+    const overlaps = (ring) => {
+      const [x0, y0, x1, y1] = bboxOf(ring), R = unflat(ring);
+      for (const q of outBuildings) {
+        if (q.gone) continue;
+        const [qx0, qy0, qx1, qy1] = bboxOf(q.p);
+        if (qx1 < x0 || qx0 > x1 || qy1 < y0 || qy0 > y1) continue;
+        const Q = unflat(q.p);
+        if (Q.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, Q))) return true;
+      }
+      // Nor on water, a lawn or a square.
+      for (const list of [waterPolys, green, plazas]) for (const g of list) { const [gx0, gy0, gx1, gy1] = bboxOf(g.p); if (gx1 < x0 || gx0 > x1 || gy1 < y0 || gy0 > y1) continue; const G = unflat(g.p); if (R.some((pt) => pointInRing(pt, G))) return true; }
+      return false;
+    };
+    const lanesOf = (names) => kept.filter((r) => names.has(nameOf(r.n)) && !r.u && !r.b);
+    const done = [];
+    // (The white-stone ONLY mall seen from 碧凤坊's east end stands across 临顿路, in cell F5: that sweep places it.)
+    for (const [qname, realRing, lanes] of QUARTERS) {
+      const names = new Set(Object.keys(lanes));
+      const roads = lanesOf(names);
+      if (!roads.length) { done.push(`${qname} 没有路`); continue; }
+      // Clear: the quarter's ring, or a 22 m strip either side of each lane.
+      let cleared = 0;
+      const rings = [];
+      if (realRing) rings.push(warpFlat(realRing.flat(), true, 3));
+      else for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) { const [ax, ay, bx, by] = r.p.slice(j, j + 4); const L = Math.hypot(bx - ax, by - ay); if (L < 4) continue; rings.push(boxRing((ax + bx) / 2, (ay + by) / 2, Math.atan2(by - ay, bx - ax), L / 2 + 2, r.w / 2 + frontOf(r) + 22).map(r1)); }
+      for (const ring of rings) cleared += clearSite(ring, keepReal);
+      const inside = (x, y) => rings.some((ring) => pointInRing([x, y], unflat(ring)));
+      let n = 0;
+      for (const r of roads) {
+        const kinds = lanes[nameOf(r.n)];
+        const off = r.w / 2 + frontOf(r) + 0.2;
+        // The lane as one line: cumulative distance along its polyline, a point and tangent at any distance.
+        const pts = unflat(r.p), cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        const total = cum[cum.length - 1];
+        if (total < 8) continue;
+        const at = (d) => { let i = 0; while (i < pts.length - 2 && cum[i + 1] < d) i++; const f = (d - cum[i]) / (cum[i + 1] - cum[i] || 1); const [ax, ay] = pts[i], [bx, by] = pts[i + 1]; const L = Math.hypot(bx - ax, by - ay) || 1; return [ax + (bx - ax) * f, ay + (by - ay) * f, (bx - ax) / L, (by - ay) / L]; };
+        // Junctions (vertices other streets use) kept clear by 6 m, as the shophouse rows do.
+        const clear = [];
+        pts.forEach(([x, y], i) => { if ((vertexUse.get(vkey(x, y)) ?? 0) > 1) clear.push([cum[i] - 6, cum[i] + 6]); });
+        const blocked = (a, b) => clear.some(([c0, c1]) => b > c0 && a < c1);
+        for (const side of [1, -1]) {
+          let t = 0.5;
+          while (t < total - 5) {
+            const [px, py, dx, dy] = at(t);
+            const nx = -dy * side, ny = dx * side, ang = Math.atan2(dy, dx);
+            const seed = (Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(py), 19349663) ^ side) >>> 12;
+            const kind = kinds[Math.floor(hash01(seed * 7 + 1) * kinds.length)], K = FRONTAGE[kind];
+            let w = Math.min(K.width[0] + hash01(seed * 7 + 2) * (K.width[1] - K.width[0]), total - 0.5 - t);
+            // Inside a junction's clearance: skip to its end; a block reaching into the next one is cut short at it.
+            const inside0 = clear.find(([c0, c1]) => t >= c0 && t < c1);
+            if (inside0) { t = inside0[1] + 0.3; continue; }
+            for (const [c0] of clear) if (c0 > t) w = Math.min(w, c0 - t - 0.3);
+            if (w < 4) { t += 1.5; continue; }
+            void blocked;
+            const storeys = Math.round(K.storeys[0] + hash01(seed * 7 + 3) * (K.storeys[1] - K.storeys[0]));
+            const h = r1(storeys * K.level + (K.roof ? 0 : 0.6));
+            // The block's centre line follows the lane: its middle at t + w/2, turned to the tangent there.
+            const [mx, my, mdx, mdy] = at(t + w / 2);
+            const mnx = -mdy * side, mny = mdx * side, mang = Math.atan2(mdy, mdx);
+            let placed = null;
+            for (const depth of [K.depth[0] + hash01(seed * 7 + 4) * (K.depth[1] - K.depth[0]), 9, 6.5, 5]) {
+              const cx = mx + mnx * (off + depth / 2), cy = my + mny * (off + depth / 2);
+              if (!inside(cx, cy) || !inTownNew(cx, cy)) break;
+              const hl = w / 2 - 0.15, hw = depth / 2;
+              const p = boxRing(cx, cy, mang, hl, hw).map(r1);
+              if (intrusion(p).d > STREET_TOL || overlaps(p)) continue;
+              placed = { p, h, s: STYLE_OF[K.style], civic: true };
+              if (K.white) placed.wt = 1;
+              if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
+              outBuildings.push(placed);
+              n++;
+              break;
+            }
+            void nx; void ny; void ang;
+            t += placed ? w + 0.3 : 2;
+          }
+        }
+      }
+      done.push(`${qname} 清 ${cleared}、盖 ${n}`);
+    }
+    /**
+     * A block bridging a lane (过街楼): between two real points on the lane, as wide as the lane and its pavements plus
+     * `extra` m each side, walls from `lf` up to `h`. Its ring runs along the lane (edges 0→1 and 2→3 the long sides,
+     * buildings.ts addBridgeBlock puts the columns along them).
+     */
+    const bridgeOver = (lane, a, b, lf, h, style, extra = 0.4) => {
+      const [ax, ay] = warp(...a), [bx, by] = warp(...b);
+      const R = nearestOn(lane, (ax + bx) / 2, (ay + by) / 2);
+      if (!R) { done.push(`${lane} 过街楼：没有这条路`); return null; }
+      const F = frame(R.x, R.y, R.ux, R.uy);
+      const [ua] = F.uw(ax, ay), [ub] = F.uw(bx, by);
+      let u0 = Math.min(ua, ub), u1 = Math.max(ua, ub);
+      const W = R.reach + extra;
+      // Its ends keep off every other street's ground (人民路's carriageway at 九胜巷's west end): drawn in a metre at a
+      // time while an end edge reaches onto one.
+      const others = kept.filter((r) => nameOf(r.n) !== lane && !r.u);
+      const onOther = (u) => { const [x0, y0] = F.at(u, -W), [x1, y1] = F.at(u, W); for (const r of others) { const reach = r.w / 2 + frontOf(r); for (let j = 0; j + 3 < r.p.length; j += 2) for (const [x, y] of [[x0, y0], [x1, y1], [(x0 + x1) / 2, (y0 + y1) / 2]]) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < reach - STREET_TOL) return true; } return false; };
+      for (let k = 0; k < 25 && u1 - u0 > 6 && onOther(u0); k++) u0 += 1;
+      for (let k = 0; k < 25 && u1 - u0 > 6 && onOther(u1); k++) u1 -= 1;
+      const p = [...F.at(u0, -W), ...F.at(u1, -W), ...F.at(u1, W), ...F.at(u0, W)].map(r1);
+      // Counter-clockwise, as every ring is (the columns go a metre inward from each long side).
+      const ring = signedArea(unflat(p)) > 0 ? p : [...p.slice(6, 8), ...p.slice(4, 6), ...p.slice(2, 4), ...p.slice(0, 2)];
+      // Whatever small houses stand in its footprint go; the blocks either side stay as its legs.
+      clearSite(ring, keepReal);
+      const rec = { p: ring, h, s: style, lf, ns: 1, civic: true };
+      outBuildings.push(rec);
+      done.push(`${lane} 过街楼 ${Math.round(u1 - u0)} m`);
+      return rec;
+    };
+    // 第一百货's annex over 九胜巷 (全景 2019-04: a car passage under pink-clad columns, 美罗's side), and the two-storey
+    // stone-clad arch over 泗通桥弄 by 乔司空巷 (全景 2019-04).
+    bridgeOver('九胜巷', [-280, 73], [-205, 84], 4.6, 16.5, STYLE.COMMERCIAL);
+    // (泗通桥弄's arch and 宜多宾巷's blocks wait: neither lane is in the OSM data, so neither is in the map.)
+    // The pocket park west of 平安坊 (全景 2019-04: camphors and planes over lawn behind a low iron railing).
+    {
+      const F = streetFrameAt('平安坊', -165, 278);
+      if (F) {
+        const w0 = F.w0;
+        const ring = rectRing(F, -20, 20, w0, w0 + 24);
+        clearSite(rectRing(F, -21, 21, w0 - 0.2, w0 + 25), keepReal);
+        lawn(ring, 0);
+        civicKeepOut.push(ring);
+        for (const [u, w, sc, kind] of [[-15, 6, 1.1, TREE.CAMPHOR], [-6, 9, 1.2, TREE.PLANE], [4, 5, 1.0, TREE.CAMPHOR], [13, 10, 1.15, TREE.PLANE], [-10, 17, 1.05, TREE.CAMPHOR], [2, 19, 1.1, TREE.PLANE], [14, 20, 0.95, TREE.CAMPHOR], [-16, 21, 1.0, TREE.CAMPHOR]]) tree(F, u, w0 + w, sc, kind);
+        for (let u = -20; u < 20; u += 4) civic.fences.push(...F.at(u, w0 + 0.3).map(r1), ...F.at(Math.min(20, u + 4), w0 + 0.3).map(r1));
+        done.push('平安坊小园');
+      } else done.push('平安坊小园：没有这条路');
+    }
+    // The 观前 car park between 观巷 and 珍珠弄 (OSM amenity=parking, 全景 2019-04: an asphalt lot ringed with a clipped
+    // hedge and bollards, 仿古 shops round it), ISSUES B104.
+    {
+      const ring = warpFlat([259, 156, 267, 90, 329, 99, 320, 167].map((v) => v), true, 3);
+      const cleared = clearSite(ring, keepReal);
+      plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), pv: 1 });
+      civicKeepOut.push(ring);
+      // A hedge just inside the edge, a shrub every 2.5 m.
+      const R = unflat(ring);
+      for (let i = 0; i < R.length; i++) {
+        const [ax, ay] = R[i], [bx, by] = R[(i + 1) % R.length], L = Math.hypot(bx - ax, by - ay);
+        for (let t = 1.5; t < L - 1; t += 2.5) { const x = ax + ((bx - ax) * t) / L, y = ay + ((by - ay) * t) / L; const [cx, cy] = ringCentre(ring); const d = Math.hypot(cx - x, cy - y) || 1; civicTrees.push(r1(x + ((cx - x) / d) * 0.8), r1(y + ((cy - y) / d) * 0.8), 0.7, TREE.SHRUB); }
+      }
+      done.push(`观前停车场 清 ${cleared}`);
+    }
+    // Behind 玄妙观 (ISSUES B105; 全景 观成巷 2019-04): the ground north of 观成巷 is the 观前 culture square's asphalt car park,
+    // not a lawn; the two-storey 仿古 shops along the lane stand between it and the lane.
+    {
+      const ring = warpFlat([70, 440, 240, 440, 240, 500, 70, 500], true, 3);
+      const cleared = clearSite(ring, keepReal);
+      plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), pv: 1 });
+      civicKeepOut.push(ring);
+      done.push(`玄妙观后停车场 清 ${cleared}`);
+    }
+    // D4 (ISSUES B106): the cleared lot west of 人民路 between 因果巷 and 闾邱坊巷 (全景 2017-05: a gravel car park full of
+    // cars, 2022-09: a hoarding along 人民路), as a plain hard lot; and 太湖雪丝绸大厦 (dark glass, 19.6 m, OSM) at
+    // 闾邱坊巷's corner, which the compact map had dropped.
+    {
+      const ring = warpFlat([-335, 535, -75, 535, -75, 605, -335, 605], true, 3);
+      const cleared = clearSite(ring, keepReal);
+      plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat() });
+      civicKeepOut.push(ring);
+      done.push(`察院场北空地 清 ${cleared}`);
+      const F = streetFrameAt('人民路', -355, 687);
+      if (F) {
+        clearSite(rectRing(F, -13, 13, F.w0 - 0.2, F.w0 + 20), keepReal);
+        const b = placeBox(F, [-12, 12, F.w0, F.w0 + 18], 19.6, { s: STYLE.COMMERCIAL, ns: 0, gw: 1, n: nameIndex('太湖雪丝绸大厦') }, undefined, false, 6);
+        done.push(b ? '太湖雪' : '太湖雪 放不下');
+      }
+    }
+    // 美罗商城 at the north-east corner of 人民路 and 观前街 (全景 2015-07): a dark glass curtain wall all round, B105
+    // (the user, 11-03: earlier "leave the malls" decisions no longer hold). The two commercial blocks nearest the real corner.
+    {
+      const [mx, my] = warp(-265, 200);
+      const near = outBuildings.filter((b) => !b.gone && b.s === STYLE.COMMERCIAL && b.h >= 15 && Math.hypot(ringCentre(b.p)[0] - mx, ringCentre(b.p)[1] - my) < 45).sort((a, b) => Math.hypot(ringCentre(a.p)[0] - mx, ringCentre(a.p)[1] - my) - Math.hypot(ringCentre(b.p)[0] - mx, ringCentre(b.p)[1] - my)).slice(0, 2);
+      for (const b of near) b.gw = 1;
+      done.push(`美罗玻璃幕墙 ${near.length} 栋`);
+    }
+    log(`[mini] 商业背街 (B103): ${done.join('；')}`);
+  }
   // Their names on the map and in the corner as one walks by (as the other landmarks' points of interest).
   for (const [name, k, at] of [['苏州图书馆', 'library', '苏州图书馆'], ['苏州市体育场', 'stadium', '苏州市体育场'], ['东吴大学旧址', 'monument', '林堂'], ['织造署旧址', 'monument', '振华堂'], ['苏州公园', 'park', null], ['定慧寺', 'attraction', '天王殿'], ['苏州吴宫泛太平洋酒店', 'hotel', '苏州吴宫泛太平洋酒店']]) {
     if (pois.some((q) => nameOf(q.n) === name)) continue;
@@ -5004,7 +5224,8 @@ const onBridge = (p) => {
   let dropped = 0;
   for (let i = outBuildings.length - 1; i >= 0; i--) {
     const b = outBuildings[i];
-    if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE) continue;
+    // (A block bridging a lane, b.lf, stands over the street on purpose: ISSUES B103.)
+    if (b === station || b.n != null || b.s === STYLE.PAGODA || b.s === STYLE.TEMPLE || b.lf) continue;
     if (intrusion(b.p).d > STREET_TOL || onBridge(b.p)) { outBuildings.splice(i, 1); dropped++; }
   }
   for (let i = outHouses.length - 1; i >= 0; i--) {
@@ -6704,6 +6925,8 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.op) o.op = 1;
   if (out.rh) o.rh = out.rh;
   if (out.lm) { o.lm = out.lm; if (out.lmf != null) o.lmf = out.lmf; }
+  if (out.lf) o.lf = out.lf;
+  if (out.gw) o.gw = 1;
   if ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });

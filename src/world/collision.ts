@@ -54,6 +54,8 @@ export class WallCollider {
   /** `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. */
   constructor(world: WorldData, terrain: Terrain, shops?: Shops) {
     world.buildings.forEach((b, bi) => {
+      // (A block bridging a lane, b.lf, is open underneath: nothing to walk into but its columns, which are small.)
+      if (b.lf) return;
       [b.p, ...(b.hl ?? [])].forEach((ring, ri) => {
         const n = ring.length / 2;
         for (let i = 0; i < n; i++) {

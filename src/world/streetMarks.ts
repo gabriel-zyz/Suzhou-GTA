@@ -254,7 +254,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
   const walls: Wall[] = [];
   const skip: number[] = [BuildingStyle.Temple, BuildingStyle.Garden, BuildingStyle.Museum, BuildingStyle.Pagoda, BuildingStyle.Civic];
   for (const b of world.buildings) {
-    if (b.n != null || skip.includes(b.s) || b.h < 3) continue;
+    if (b.n != null || skip.includes(b.s) || b.h < 3 || b.lf) continue;
     const fronts = new Map<number, number>();
     for (let i = 0; i + 1 < (b.fr?.length ?? 0); i += 2) fronts.set(b.fr![i], b.fr![i + 1]);
     const n = b.p.length / 2;
