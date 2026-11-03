@@ -4990,7 +4990,9 @@ const civicSites = [];
       // shuttered shops (2017-05); 沙皮巷 with low old houses and white walk-ups (2022-01); 财神里弄 runs between a blank
       // white wall and a six-storey walk-up (2017-05).
       ['因果巷', null, { 因果巷: ['walkup', 'store', 'walkup'] }],
-      ['闾邱坊巷', null, { 闾邱坊巷: ['walkup', 'suzhou', 'walkup'] }],
+      // (B107: 闾邱坊巷's west half is one-storey old houses under dark tiles, ivy over the walls, 全景 2017-05 #4–5; its
+      // east half the walk-ups and the grey-brick three-storey 经纬宾馆 of the 1930s, #8–10. Kinds by the nearer anchor.)
+      ['闾邱坊巷', null, { 闾邱坊巷: [[[-270, 662], ['oldrow', 'oldrow', 'suzhou']], [[-80, 696], ['walkup', 'minguo', 'walkup', 'oldrow']]] }],
       ['沙皮巷', null, { 沙皮巷: ['suzhou', 'walkup'] }],
       ['财神里弄', null, { 财神里弄: ['walkup'] }],
     ];
@@ -5012,6 +5014,26 @@ const civicSites = [];
     const lanesOf = (names) => kept.filter((r) => names.has(nameOf(r.n)) && !r.u && !r.b);
     const done = [];
     // (The white-stone ONLY mall seen from 碧凤坊's east end stands across 临顿路, in cell F5: that sweep places it.)
+    // 太湖雪丝绸大厦 (dark glass, 19.6 m, OSM) on 人民路 at 闾邱坊巷's corner, which the compact map had dropped (B106):
+    // placed before the lanes are lined, so 闾邱坊巷's blocks keep off it (B107).
+    {
+      const F = streetFrameAt('人民路', -355, 687);
+      if (F) {
+        clearSite(rectRing(F, -13, 13, F.w0 - 0.2, F.w0 + 20), keepReal);
+        const b = placeBox(F, [-12, 12, F.w0, F.w0 + 18], 19.6, { s: STYLE.COMMERCIAL, ns: 0, gw: 1, n: nameIndex('太湖雪丝绸大厦') }, undefined, false, 6);
+        done.push(b ? '太湖雪' : '太湖雪 放不下');
+      }
+    }
+    // 吉买盛 on the south side of 马大篡巷 by 人民路 (全景 2019-04 马大篡巷 #1: a four-storey box in grey stone cladding over a
+    // glass ground floor, motorbikes parked along it), B107. The compact map had small houses there.
+    {
+      const F = streetFrameAt('马大篡巷', -452, 498);
+      if (F) {
+        clearSite(rectRing(F, -16, 16, F.w0 - 0.2, F.w0 + 22), keepReal);
+        const b = placeBox(F, [-15, 15, F.w0, F.w0 + 20], 17.5, { s: STYLE.COMMERCIAL, ns: 0, n: nameIndex('吉买盛') }, undefined, false, 6);
+        done.push(b ? '吉买盛' : '吉买盛 放不下');
+      } else done.push('吉买盛：没有马大篡巷');
+    }
     for (const [qname, realRing, lanes] of QUARTERS) {
       const names = new Set(Object.keys(lanes));
       const roads = lanesOf(names);
@@ -5043,7 +5065,9 @@ const civicSites = [];
             const [px, py, dx, dy] = at(t);
             const nx = -dy * side, ny = dx * side, ang = Math.atan2(dy, dx);
             const seed = (Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(py), 19349663) ^ side) >>> 12;
-            const kind = kinds[Math.floor(hash01(seed * 7 + 1) * kinds.length)], K = FRONTAGE[kind];
+            // Kinds for the whole lane, or by zone: [[real anchor, kinds], ...], the zone whose anchor is nearest.
+            const pool = Array.isArray(kinds[0]) ? kinds.map(([a, k]) => [Math.hypot(...warp(...a).map((v, i) => v - [px, py][i])), k]).sort((a, b) => a[0] - b[0])[0][1] : kinds;
+            const kind = pool[Math.floor(hash01(seed * 7 + 1) * pool.length)], K = FRONTAGE[kind];
             let w = Math.min(K.width[0] + hash01(seed * 7 + 2) * (K.width[1] - K.width[0]), total - 0.5 - t);
             // Inside a junction's clearance: skip to its end; a block reaching into the next one is cut short at it.
             const inside0 = clear.find(([c0, c1]) => t >= c0 && t < c1);
@@ -5065,6 +5089,7 @@ const civicSites = [];
               if (intrusion(p).d > STREET_TOL || overlaps(p)) continue;
               placed = { p, h, s: STYLE_OF[K.style], civic: true };
               if (K.white) placed.wt = 1;
+              if (K.old) placed.od = 1;
               if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
               outBuildings.push(placed);
               n++;
@@ -5149,20 +5174,15 @@ const civicSites = [];
       done.push(`玄妙观后停车场 清 ${cleared}`);
     }
     // D4 (ISSUES B106): the cleared lot west of 人民路 between 因果巷 and 闾邱坊巷 (全景 2017-05: a gravel car park full of
-    // cars, 2022-09: a hoarding along 人民路), as a plain hard lot; and 太湖雪丝绸大厦 (dark glass, 19.6 m, OSM) at
-    // 闾邱坊巷's corner, which the compact map had dropped.
+    // cars, 2022-09: a hoarding along 人民路), as a plain hard lot.
     {
-      const ring = warpFlat([-335, 535, -75, 535, -75, 605, -335, 605], true, 3);
-      const cleared = clearSite(ring, keepReal);
+      // (B107: it runs south to 因果巷's walk-ups east of the lane at x −160, 全景 2017-05 无名巷 #1; nothing but named and
+      // placed buildings stays on it, not even the tall old blocks.)
+      const ring = warpFlat([-335, 535, -160, 535, -160, 492, -75, 492, -75, 605, -335, 605], true, 3);
+      const cleared = clearSite(ring, (b) => !Array.isArray(b) && (b.n != null || b.civic));
       plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat() });
       civicKeepOut.push(ring);
       done.push(`察院场北空地 清 ${cleared}`);
-      const F = streetFrameAt('人民路', -355, 687);
-      if (F) {
-        clearSite(rectRing(F, -13, 13, F.w0 - 0.2, F.w0 + 20), keepReal);
-        const b = placeBox(F, [-12, 12, F.w0, F.w0 + 18], 19.6, { s: STYLE.COMMERCIAL, ns: 0, gw: 1, n: nameIndex('太湖雪丝绸大厦') }, undefined, false, 6);
-        done.push(b ? '太湖雪' : '太湖雪 放不下');
-      }
     }
     // 美罗商城 at the north-east corner of 人民路 and 观前街 (全景 2015-07): a dark glass curtain wall all round, B105
     // (the user, 11-03: earlier "leave the malls" decisions no longer hold). The two commercial blocks nearest the real corner.
@@ -6927,7 +6947,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.lm) { o.lm = out.lm; if (out.lmf != null) o.lmf = out.lmf; }
   if (out.lf) o.lf = out.lf;
   if (out.gw) o.gw = 1;
-  if ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p))) { o.od = 1; oldWalls++; }
+  if (out.od || ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p)))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });
   if (fr.length) o.fr = fr;

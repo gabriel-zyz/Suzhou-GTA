@@ -66,7 +66,8 @@ export class Rescue {
     if (!list) return false;
     for (const i of list) {
       const b = this.world.buildings[i];
-      if (z > b.h - 0.5 || !inRing(b.p, x, y)) continue;
+      // (Under a block bridging a lane, b.lf, is the open lane: ISSUES B103, B107.)
+      if (z > b.h - 0.5 || (b.lf != null && z < b.lf - 0.5) || !inRing(b.p, x, y)) continue;
       if (b.hl?.some((h) => inRing(h, x, y))) continue;
       return !this.indoors(x, y);
     }

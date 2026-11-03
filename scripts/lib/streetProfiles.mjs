@@ -378,8 +378,12 @@ export const PROFILES = {
   南新路: { fronts: true, sections: [{ name: '南新路', left: ['suzhou'], right: ['suzhou'] }] },
   // 2019-22: new 苏式 houses behind white walls.
   廖家巷: { fronts: true, sections: [{ name: '廖家巷', left: ['suzhou'], right: ['suzhou'] }] },
-  // 2017-19: three- and four-storey white walk-ups with shops.
-  白塔西路: { fronts: true, sections: [{ name: '白塔西路', left: ['walkup'], right: ['walkup'] }] },
+  // 2017-19: three- and four-storey white walk-ups with shops; west of 皮市街 the south side is the old town's low
+  // houses, one and two storeys of shabby shops under dark tiles (全景 2019-04, ISSUES B107).
+  白塔西路: { fronts: true, from: '西', sections: [
+    { name: '人民路—皮市街', until: '皮市街', left: ['walkup'], right: ['oldrow', 'oldrow', 'oldrow', 'walkup'] },
+    { name: '皮市街—临顿路', left: ['walkup'], right: ['walkup'] },
+  ] },
   // 2019: two- and three-storey white shop rows. One way east; from a little past 人民路 to short of 齐门路 a side road
   // (西北街辅路) along the south kerb where cars park and bikes ride, behind a kerbed belt of red-leaved shrubs with
   // whitewashed plane trees (全景 2019-04, R43).
@@ -467,6 +471,9 @@ export const FRONTAGE = {
   arcade: { style: 'traditional', storeys: [2, 2], width: [10, 18], depth: [8, 11], level: 3.4, roof: true, white: true },
   loft: { style: 'traditional', storeys: [2, 3], width: [9, 16], depth: [9, 12], level: 3.4, roof: true, timber: true },
   minguo: { style: 'modern', storeys: [3, 3], width: [10, 16], depth: [10, 13], level: 3.6, white: true },
+  // The old town's own low houses (白塔西路's south side, 闾邱坊巷's west end; ISSUES B107): one and two storeys under
+  // dark tiles, whitewash gone grey, shuttered shops and timber doors; the old wear grade (b.od) whatever the street.
+  oldrow: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true },
   // A compound's whitewashed wall under grey tiles along the front (新苏式 estates, 竹辉饭店; ISSUES B37): a run this
   // long, then a gap for a gate.
   wall: { wall: true, width: [20, 50] },
@@ -918,6 +925,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         const b = { p, h: r1(h), s: style };
         if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), K.hip ? 1 : 0];
         if (K.white) b.wt = 1;
+        if (K.old) b.od = 1;
         if (walk) b.op = 1;
         if (K.timber) b.tm = 1;
         buildings.push(b);
