@@ -406,7 +406,26 @@ const warpPoly = (poly, step) => {
 };
 const waterPolys = core.water.polys.map((w) => warpPoly(w, 4)).filter((w) => w.p.length >= 6);
 const waterLines = core.water.lines.map((l) => ({ ...l, p: warpFlat(l.p, false, 6) })).filter((l) => l.p.length >= 4);
-const green = core.green.map((g) => ({ ...warpPoly(g, 6), k: g.k, ...(g.n !== undefined ? { n: g.n } : {}) })).filter((g) => g.p.length >= 6);
+/**
+ * Green the map draws over a block of houses (ISSUES B119): an unnamed lawn with a third of its area under the full
+ * map's buildings (因果巷's north side between 人民路 and the car park, 全景 2019-04: an office block, walk-ups and a
+ * courtyard; the lane lining refuses a lawn, so the block stood empty), and gardens that are really houses: 詹氏花园 on
+ * 祥符寺巷 (卫星图: a block of old houses round small yards to the street, 全景 2017-05: old two-storey shops).
+ */
+const NOT_GREEN = new Set(['詹氏花园']);
+const builtOver = (g) => {
+  if (g.k !== 0 || g.n != null) return false;
+  const R = unflat(g.p), A = Math.abs(signedArea(R));
+  if (A < 300) return false;
+  const [x0, y0, x1, y1] = [Math.min(...g.p.filter((_, i) => i % 2 === 0)), Math.min(...g.p.filter((_, i) => i % 2)), Math.max(...g.p.filter((_, i) => i % 2 === 0)), Math.max(...g.p.filter((_, i) => i % 2))];
+  let under = 0;
+  for (const b of core.buildings) { const [cx, cy] = ringCentre(b.p); if (cx > x0 && cx < x1 && cy > y0 && cy < y1 && pointInRing([cx, cy], R)) under += Math.abs(signedArea(unflat(b.p))); }
+  for (let i = 0; i + 6 < core.infill.length; i += 7) { const [cx, cy, , hl, hw] = core.infill.slice(i, i + 5); if (cx > x0 && cx < x1 && cy > y0 && cy < y1 && pointInRing([cx, cy], R)) under += 4 * hl * hw; }
+  return under / A > 0.3;
+};
+const notGreen = core.green.filter((g) => NOT_GREEN.has(core.names[g.n]) || builtOver(g));
+log(`[mini] green left out (built over, B119): ${notGreen.map((g) => core.names[g.n] ?? `(${ringCentre(g.p).map(Math.round)})`).join(' ')}`);
+const green = core.green.filter((g) => !notGreen.includes(g)).map((g) => ({ ...warpPoly(g, 6), k: g.k, ...(g.n !== undefined ? { n: g.n } : {}) })).filter((g) => g.p.length >= 6);
 const plazas = core.plazas.map((p) => warpPoly(p, 6)).filter((p) => p.p.length >= 6);
 // The green belt along both banks of the moat (环古城风貌带, ISSUES B61), as scripts/moat-band.mjs measured it on
 // the satellite: every 10 m round the moat, from the water's edge out to where the trees and lawns stop at a
@@ -5032,7 +5051,10 @@ const civicSites = [];
       // shops (全景 2019-04); 闾邱坊巷 with five-storey white flats of the 1980s estates and old whitewashed houses with
       // shuttered shops (2017-05); 沙皮巷 with low old houses and white walk-ups (2022-01); 财神里弄 runs between a blank
       // white wall and a six-storey walk-up (2017-05).
-      ['因果巷', null, { 因果巷: ['walkup', 'store', 'walkup'] }],
+      // (B119: the north side by 全景 2019-04 #5–6, west to east: at 人民路's corner the five-storey 百顺温泉会所, black
+      // granite steps under blue glass; a three-storey white walk-up; a four-storey office with a blue-glass stair tower
+      // and a gated car-park yard east of it; then walk-ups again. It stood empty under a lawn till B119.)
+      ['因果巷', null, { 因果巷: { north: [[[-336, 432], ['office']], [[-302, 430], ['walkup']], [[-279, 430], ['store']], [[-258, 433], []], [[-236, 436], ['walkup']], [[-120, 460], ['walkup', 'store', 'walkup']]], south: ['walkup', 'store', 'walkup'] } }],
       // (B107: 闾邱坊巷's west half is one-storey old houses under dark tiles, ivy over the walls, 全景 2017-05 #4–5; its
       // east half the walk-ups and the grey-brick three-storey 经纬宾馆 of the 1930s, #8–10. Kinds by the nearer anchor.)
       ['闾邱坊巷', null, { 闾邱坊巷: [[[-270, 662], ['oldrow', 'oldrow', 'suzhou']], [[-80, 696], ['walkup', 'minguo', 'walkup', 'oldrow']]] }],
@@ -5121,6 +5143,11 @@ const civicSites = [];
       // 草桥实验小学 on 草桥弄 (E6, 全景 2022-11 #2: a folding gate between stone piers, the guard's room, the name on a
       // granite tablet; B115). A school, not an estate, but the gate is the same kind of thing.
       ['草桥实验小学', '草桥弄', [283, -310], 5, 0.6],
+      // The school gates on 元和路 (E6, the user 11-04: school gates too; B119), facing each other: 江苏省苏州第一中学's
+      // on the north side between tall grey stone piers with ball lamps, iron gates behind (全景 2019-04 from (466,-340)
+      // looking 358°); 苏州国际预科学校's on the south side, a folding gate between brick piers (looking 176°).
+      ['苏州第一中学', '元和路', [466, -326], 7, 0.3],
+      ['苏州国际预科学校', '元和路', [466, -355], 6, 0.6],
     ];
     for (const [name, street, [rx, ry], width, drawn] of ESTATE_GATES) {
       const F = streetFrameAt(street, rx, ry);
@@ -5243,9 +5270,18 @@ const civicSites = [];
         const total = cum[cum.length - 1];
         if (total < 8) continue;
         const at = (d) => { let i = 0; while (i < pts.length - 2 && cum[i + 1] < d) i++; const f = (d - cum[i]) / (cum[i + 1] - cum[i] || 1); const [ax, ay] = pts[i], [bx, by] = pts[i + 1]; const L = Math.hypot(bx - ax, by - ay) || 1; return [ax + (bx - ax) * f, ay + (by - ay) * f, (bx - ax) / L, (by - ay) / L]; };
-        // Junctions (vertices other streets use) kept clear by 6 m, as the shophouse rows do.
+        // Junctions kept clear as far as the other street's own ground and a metre (B119: a flat 6 m either side of every
+        // shared vertex left 12 m gaps where a 3 m alley came in, and where the lane's own next piece of OSM way began).
         const clear = [];
-        pts.forEach(([x, y], i) => { if ((vertexUse.get(vkey(x, y)) ?? 0) > 1) clear.push([cum[i] - 6, cum[i] + 6]); });
+        pts.forEach(([x, y], i) => {
+          if ((vertexUse.get(vkey(x, y)) ?? 0) < 2) return;
+          let c = 0;
+          for (const q of kept) {
+            if (q === r || q.u || nameOf(q.n) === nameOf(r.n)) continue;
+            for (let j = 0; j < q.p.length; j += 2) if (Math.abs(q.p[j] - x) < 0.01 && Math.abs(q.p[j + 1] - y) < 0.01) { c = Math.max(c, q.w / 2 + (q.k === 4 ? 0.3 : frontOf(q)) + 1); break; }
+          }
+          if (c) clear.push([cum[i] - c, cum[i] + c]);
+        });
         const blocked = (a, b) => clear.some(([c0, c1]) => b > c0 && a < c1);
         for (const side of [1, -1]) {
           let t = 0.5;
@@ -5270,44 +5306,50 @@ const civicSites = [];
             void blocked;
             const storeys = Math.round(K.storeys[0] + hash01(seed * 7 + 3) * (K.storeys[1] - K.storeys[0]));
             const h = r1(storeys * K.level + (K.roof ? 0 : 0.6));
-            // The block's centre line follows the lane: its middle at t + w/2, turned to the tangent there.
-            const [mx, my, mdx, mdy] = at(t + w / 2);
-            const mnx = -mdy * side, mny = mdx * side, mang = Math.atan2(mdy, mdx);
             let placed = null;
-            for (const depth of [K.depth[0] + hash01(seed * 7 + 4) * (K.depth[1] - K.depth[0]), 9, 6.5, 5]) {
-              const back = off + (K.back ?? 0);
-              const cx = mx + mnx * (back + depth / 2), cy = my + mny * (back + depth / 2);
-              if (!inside(cx, cy) || !inTownNew(cx, cy)) break;
-              const hl = w / 2 - 0.15, hw = depth / 2;
-              const p = boxRing(cx, cy, mang, hl, hw).map(r1);
-              // (Not even the tolerance onto a street: at a bend a corner within it stood in a car's way, 范庄前 B109.)
-              if (intrusion(p).d > 0 || overlaps(p)) continue;
-              placed = { p, h, s: STYLE_OF[K.style], civic: true };
-              if (K.white) placed.wt = 1;
-              if (K.old) placed.od = 1;
-              if (K.noShops) placed.ns = 1;
-              if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
-              outBuildings.push(placed);
-              n++;
-              // An estate's block stands back behind a whitewashed wall under grey tiles along the lane, a clipped
-              // hedge between (B109).
-              if (K.yardWall) {
-                // (A gate's gap of 3 m at its far end, into the estate.)
-                for (let u = t; u < t + w - 3; u += 2) {
-                  const [ax, ay, adx, ady] = at(u), [bx, by] = at(Math.min(t + w - 3, u + 2));
-                  const anx = -ady * side, any = adx * side;
-                  const mx0 = (ax + bx) / 2 + anx * (off + 0.3), my0 = (ay + by) / 2 + any * (off + 0.3);
-                  if (gateGround.some((g) => pointInRing([mx0, my0], unflat(g)))) continue;
-                  estateWalls.push(r1(ax + anx * (off + 0.3)), r1(ay + any * (off + 0.3)), r1(bx + anx * (off + 0.3)), r1(by + any * (off + 0.3)));
+            // (Narrower if it doesn't fit, down to six tenths of the kind's narrowest and 6 m, before moving on: B119, a
+            // block too wide for the room left the whole stretch to the next junction empty.)
+            const minW = Math.max(6, K.width[0] * 0.6);
+            for (const ww of [w, Math.max(minW, w * 0.6), minW].filter((v, i, a) => v <= w && a.indexOf(v) === i)) {
+              // The block's centre line follows the lane: its middle at t + ww/2, turned to the tangent there.
+              const [mx, my, mdx, mdy] = at(t + ww / 2);
+              const mnx = -mdy * side, mny = mdx * side, mang = Math.atan2(mdy, mdx);
+              for (const depth of [K.depth[0] + hash01(seed * 7 + 4) * (K.depth[1] - K.depth[0]), 9, 6.5, 5]) {
+                const back = off + (K.back ?? 0);
+                const cx = mx + mnx * (back + depth / 2), cy = my + mny * (back + depth / 2);
+                if (!inside(cx, cy) || !inTownNew(cx, cy)) break;
+                const hl = ww / 2 - 0.15, hw = depth / 2;
+                const p = boxRing(cx, cy, mang, hl, hw).map(r1);
+                // (Not even the tolerance onto a street: at a bend a corner within it stood in a car's way, 范庄前 B109.)
+                if (intrusion(p).d > 0 || overlaps(p)) continue;
+                placed = { p, h, s: STYLE_OF[K.style], civic: true };
+                if (K.white) placed.wt = 1;
+                if (K.old) placed.od = 1;
+                if (K.noShops) placed.ns = 1;
+                if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
+                outBuildings.push(placed);
+                n++;
+                // An estate's block stands back behind a whitewashed wall under grey tiles along the lane, a clipped
+                // hedge between (B109).
+                if (K.yardWall) {
+                  // (A gate's gap of 3 m at its far end, into the estate.)
+                  for (let u = t; u < t + ww - 3; u += 2) {
+                    const [ax, ay, adx, ady] = at(u), [bx, by] = at(Math.min(t + ww - 3, u + 2));
+                    const anx = -ady * side, any = adx * side;
+                    const mx0 = (ax + bx) / 2 + anx * (off + 0.3), my0 = (ay + by) / 2 + any * (off + 0.3);
+                    if (gateGround.some((g) => pointInRing([mx0, my0], unflat(g)))) continue;
+                    estateWalls.push(r1(ax + anx * (off + 0.3)), r1(ay + any * (off + 0.3)), r1(bx + anx * (off + 0.3)), r1(by + any * (off + 0.3)));
+                  }
+                  for (let u = t + 1.5; u < t + ww - 1; u += 2.5) {
+                    const [ax, ay, adx, ady] = at(u), sx = ax - ady * side * (off + 1.6), sy = ay + adx * side * (off + 1.6);
+                    // (Not on an estate gate's drive.)
+                    if (gateGround.some((g) => pointInRing([sx, sy], unflat(g)))) continue;
+                    civicTrees.push(r1(sx), r1(sy), 0.7, TREE.SHRUB);
+                  }
                 }
-                for (let u = t + 1.5; u < t + w - 1; u += 2.5) {
-                  const [ax, ay, adx, ady] = at(u), sx = ax - ady * side * (off + 1.6), sy = ay + adx * side * (off + 1.6);
-                  // (Not on an estate gate's drive.)
-                  if (gateGround.some((g) => pointInRing([sx, sy], unflat(g)))) continue;
-                  civicTrees.push(r1(sx), r1(sy), 0.7, TREE.SHRUB);
-                }
+                break;
               }
-              break;
+              if (placed) { w = ww; break; }
             }
             void nx; void ny; void ang;
             t += placed ? w + 0.3 : 2;
@@ -5315,6 +5357,146 @@ const civicSites = [];
         }
       }
       done.push(`${qname} 清 ${cleared}、盖 ${n}`);
+    }
+    // ----- 补空当 (ISSUES B119) -----
+    // Frontage the panoramas and the satellite show built up to the pavement that came out empty in the cells swept so
+    // far (no house fitted there, or a block was left out): [street (null: the nearest), real point on the empty
+    // frontage, kinds]. Blocks along that side of the street, 25 m either way of the point, wherever one fits clear of
+    // the streets, the houses, the walls and the lawns (scripts: the empty-frontage scan, ISSUES B119).
+    const GAP_FILLS = [
+      // C4: 曹家巷 old two-storey houses (#8), 东中市's south side shops and a walk-up (#3), 王天井巷 a white three-storey
+      // block by the school's wall (#11).
+      ['曹家巷', [-952, 636], ['oldrow']],
+      ['东中市', [-923, 775], ['oldrow', 'walkup']],
+      ['王天井巷', [-658, 465], ['walkup', 'oldrow']],
+      // C5: 西百花巷 old houses and a walk-up behind a lattice-windowed wall (#3), 斑竹巷's corner shop (#2), 景德路 a
+      // four-storey block (#3).
+      ['西百花巷', [-1052, 230], ['oldrow', 'walkup']],
+      ['斑竹巷', [-640, 106], ['oldrow']],
+      ['景德路', [-896, 88], ['walkup', 'store']],
+      // C6: 养育巷's west side, a row of two-storey shops behind the parking strip (#4).
+      ['养育巷', [-841, -167], ['shop']],
+      // D4: 皮市街 four-storey shops (圆通, #7), 人民路's low shops under the trees (#8), 白塔西路's south side (#7).
+      ['皮市街', [-15, 663], ['walkup', 'store']],
+      ['人民路', [-408, 670], ['shop']],
+      ['白塔西路', [-243, 911], ['oldrow']],
+      // D6: the lane by 庆元坊, a four-storey block with garages (庆元坊 #3).
+      [null, [-386, -258], ['walkup']],
+      // E4: 雅园里 walk-ups (史家巷 #12), the lane off 旧学前 (#5), 临顿路's two-storey 仿古 shops (#4).
+      ['雅园里', [157, 722], ['walkup']],
+      [null, [237, 486], ['walkup', 'shop']],
+      ['临顿路', [382, 822], ['arcade']],
+      // E5: 珍珠弄 old four-storey blocks (#3), 第一天门's mall building (#1).
+      ['珍珠弄', [237, 106], ['walkup', 'oldrow']],
+      ['第一天门', [126, 5], ['store']],
+      // E6: 前根子巷 at 五卅路 (五卅路 #1). F5: 临顿路's three-storey 仿古 shops (#3).
+      ['前根子巷', [126, -334], ['walkup', 'shop']],
+      ['临顿路', [530, 128], ['fanggu']],
+      // Left after the first pass (the scan again): 王天井巷's two-storey shops (#4, 2022-09); 皮市街's four-storey shops
+      // (#6); 祥符寺巷 where 詹氏花园's lawn was (#2); 大井巷's vivo block (#1); 调丰巷 (宫巷 #4); 临顿路's two-storey
+      // 仿古 row (#7) and a three-storey block (#11), where its profiled row came out shifted; 嘉馀坊's south side, dark
+      // timber 仿古 shops between the street and 怡园 all the way (#3, 2020-03).
+      ['王天井巷', [-687, 695], ['oldrow', 'shop']],
+      ['皮市街', [-26, 765], ['walkup', 'store']],
+      ['祥符寺巷', [-32, 782], ['oldrow']],
+      ['大井巷', [-220, -64], ['store', 'shop']],
+      ['调丰巷', [141, -113], ['walkup']],
+      ['调丰巷', [175, -108], ['walkup']],
+      ['临顿路', [402, 705], ['arcade']],
+      ['临顿路', [450, 529], ['walkup']],
+      ['嘉馀坊', [-312, -149], ['loft']],
+      ['嘉馀坊', [-349, -154], ['loft']],
+      ['嘉馀坊', [-385, -159], ['loft']],
+    ];
+    {
+      const segHits = (ax, ay, bx, by, R) => {
+        const side = (px, py, qx, qy, x, y) => Math.sign((qx - px) * (y - py) - (qy - py) * (x - px));
+        if (pointInRing([ax, ay], R) || pointInRing([bx, by], R)) return true;
+        return R.some(([cx, cy], i) => { const [dx, dy] = R[(i + 1) % R.length]; return side(ax, ay, bx, by, cx, cy) !== side(ax, ay, bx, by, dx, dy) && side(cx, cy, dx, dy, ax, ay) !== side(cx, cy, dx, dy, bx, by); });
+      };
+      const blocked = (ring) => {
+        const R = unflat(ring), [x0, y0, x1, y1] = bboxOf(ring), near = (...v) => v.some((x, i) => (i % 2 ? x > y0 - 30 && x < y1 + 30 : x > x0 - 30 && x < x1 + 30)) && true;
+        for (const [cx, cy, ang, hl, hw] of outHouses) {
+          if (Math.abs(cx - (x0 + x1) / 2) > 40 || Math.abs(cy - (y0 + y1) / 2) > 40) continue;
+          const Q = unflat(boxRing(cx, cy, ang, hl, hw));
+          if (Q.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, Q))) return true;
+        }
+        for (let i = 0; i + 4 < frontage.walls.length; i += 5) { const w = frontage.walls.slice(i, i + 4); if (near(...w) && segHits(...w, R)) return true; }
+        for (const w of gardenWalls) for (let j = 0; j + 3 < w.length; j += 2) if (segHits(...w.slice(j, j + 4), R)) return true;
+        for (const list of [lateYardWalls, estateWalls]) for (let i = 0; i + 3 < list.length; i += 4) if (segHits(...list.slice(i, i + 4), R)) return true;
+        return false;
+      };
+      let filled = 0;
+      const missed = [];
+      for (const [street, pt, kinds] of GAP_FILLS) {
+        const [gx, gy] = warp(...pt);
+        // Every piece of the street (OSM splits a lane into several ways) passing within 30 m of the point; unnamed, the nearest.
+        const pieces = [];
+        for (const r of kept) {
+          if (r.u || r.b || r.k > 3 || (street ? nameOf(r.n) !== street : false)) continue;
+          let best = null;
+          for (let j = 0; j + 3 < r.p.length; j += 2) { const [px, py, d] = closestOnSegment(gx, gy, ...r.p.slice(j, j + 4)); if (!best || d < best.d) best = { r, j, px, py, d }; }
+          if (best && best.d < 30) pieces.push(best);
+        }
+        if (!street) pieces.sort((a, b) => a.d - b.d).splice(1);
+        if (!pieces.length) { missed.push(`${street ?? '无名'}（没有这条路）`); continue; }
+        let n = 0;
+        for (const best of pieces) {
+          const { r } = best, pts = unflat(r.p), cum = [0];
+          for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+          const total = cum[cum.length - 1], seg = best.j / 2;
+          const at = (d) => { let i = 0; while (i < pts.length - 2 && cum[i + 1] < d) i++; const f = (d - cum[i]) / (cum[i + 1] - cum[i] || 1); const [ax, ay] = pts[i], [bx, by] = pts[i + 1]; const L = Math.hypot(bx - ax, by - ay) || 1; return [ax + (bx - ax) * f, ay + (by - ay) * f, (bx - ax) / L, (by - ay) / L]; };
+          const tc = cum[seg] + Math.hypot(best.px - pts[seg][0], best.py - pts[seg][1]);
+          const [, , tdx, tdy] = at(tc), side = (gx - best.px) * -tdy + (gy - best.py) * tdx > 0 ? 1 : -1;
+          const off = r.w / 2 + frontOf(r) + 0.2;
+          for (let t = Math.max(0.5, tc - 25); t < Math.min(total - 4, tc + 25);) {
+            const seed = (Math.imul(Math.round(t * 10), 73856093) ^ Math.imul(Math.round(gx), 19349663) ^ side) >>> 12;
+            const kind = kinds[Math.floor(hash01(seed * 7 + 1) * kinds.length)], K = FRONTAGE[kind];
+            const w0 = Math.min(K.width[0] + hash01(seed * 7 + 2) * (K.width[1] - K.width[0]), total - 0.5 - t);
+            let placed = null, w = w0;
+            const minW = Math.max(6, K.width[0] * 0.6);
+            for (const ww of [w0, Math.max(minW, w0 * 0.6), minW].filter((v, i, a) => v <= w0 && a.indexOf(v) === i)) {
+              const [mx, my, mdx, mdy] = at(t + ww / 2), mnx = -mdy * side, mny = mdx * side, mang = Math.atan2(mdy, mdx);
+              // (Behind a street wall along the pavement, a step back from it: 王天井巷's white wall with the block behind.)
+              for (const [depth, behindWall] of [K.depth[0] + hash01(seed * 7 + 4) * (K.depth[1] - K.depth[0]), 9, 6.5, 5].flatMap((d) => [[d, 0], [d, 1.2]])) {
+                const back = off + (K.back ?? 0) + behindWall, cx = mx + mnx * (back + depth / 2), cy = my + mny * (back + depth / 2);
+                if (!inTownNew(cx, cy) || Math.hypot(cx - gx, cy - gy) > 25) break;
+                const hl = ww / 2 - 0.15, hw = depth / 2, p = boxRing(cx, cy, mang, hl, hw).map(r1);
+                if (intrusion(p).d > 0 || overlaps(p) || blocked(p)) continue;
+                const storeys = Math.round(K.storeys[0] + hash01(seed * 7 + 3) * (K.storeys[1] - K.storeys[0]));
+                placed = { p, h: r1(storeys * K.level + (K.roof ? 0 : 0.6)), s: STYLE_OF[K.style], civic: true };
+                if (K.white) placed.wt = 1;
+                if (K.old) placed.od = 1;
+                if (K.noShops) placed.ns = 1;
+                if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
+                outBuildings.push(placed);
+                n++;
+                break;
+              }
+              if (placed) { w = ww; break; }
+            }
+            t += placed ? w + 0.3 : 1.5;
+          }
+        }
+        filled += n;
+        if (!n) missed.push(`${street ?? '无名'} (${pt})`);
+      }
+      done.push(`补空当 ${filled} 栋${missed.length ? `（没补上：${missed.join(' ')}）` : ''}`);
+    }
+    // 因果巷's public bike dock stands on a paved forecourt before a white walk-up set 3 m back (全景 2019-04 #5): what
+    // the lining put on it goes, and the walk-up stands behind it (B119; the dock is laid by SWEEP_FINDS, V39).
+    {
+      const F = streetFrameAt('因果巷', -286, 440);
+      if (F) {
+        const yard = unflat(rectRing(F, -6.5, 6.5, F.w0 - 0.6, F.w0 + 3));
+        for (const b of outBuildings) if (!b.gone && b.n == null && (unflat(b.p).some((pt) => pointInRing(pt, yard)) || yard.some((pt) => pointInRing(pt, unflat(b.p))))) b.gone = true;
+        const b = placeBox(F, [-6.5, 6.5, F.w0 + 3, F.w0 + 14], 12.6, { s: STYLE.MODERN, wt: 1 }, undefined, true);
+        // And west of it the white three-storey block up to the corner building (#5–6: narrower than the lining's
+        // narrowest walk-up, so its 8 m stood open).
+        const G = streetFrameAt('因果巷', -317, 440);
+        const c = G && (clearSite(rectRing(G, -3.6, 3.6, G.w0 - 0.2, G.w0 + 10), keepReal), placeBox(G, [-3.6, 3.6, G.w0, G.w0 + 10], 10.2, { s: STYLE.MODERN, wt: 1 }, undefined, true, 2));
+        done.push(`因果巷车桩前空地${b ? '' : '（楼放不下）'}${c ? '' : '（西边白楼放不下）'}`);
+      }
     }
     for (const lay of lateWalls) lay();
     /**
@@ -7207,7 +7389,9 @@ let yardTrees = 0;
       ['crowd', '草桥弄', [238, -333], [246, -332], { at: 'kerb' }],
       // 元和路's north side: 市一中's front, grey brick under a white wave of coping between stone piers with lamp balls,
       // black railings over it (全景 2019-04 #1–3).
-      ['railwall', '元和路', [410, -352], [495, -332]],
+      // (In two, its gate between them: B119.)
+      ['railwall', '元和路', [410, -352], [458, -342]],
+      ['railwall', '元和路', [474, -338], [495, -332]],
       // 环体路 by the stadium: yellow and black bollards along the kerbs (#1, #2, #4); a red container lorry and a truck
       // crane on the north side, a blue lorry on the south (#3, 2019-04; the user, 11-04: build the big lorries).
       ['bollards', '环体路', [92, -514], [165, -510], { at: 'kerb' }],
@@ -7599,6 +7783,15 @@ let yardTrees = 0;
       56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
       60: [-0.05, 0.05, -0.05, 0.05],
     };
+    /** Whether a ring overlaps a building or a house, by their outlines (the 0.5 m raster, padded, shut 因果巷's dock out of a 3 m forecourt, B119). */
+    const onBuilding = (ring) => {
+      const bboxOf = (p) => [Math.min(...p.filter((_, i) => i % 2 === 0)), Math.min(...p.filter((_, i) => i % 2)), Math.max(...p.filter((_, i) => i % 2 === 0)), Math.max(...p.filter((_, i) => i % 2))];
+      const R = unflat(ring), [x0, y0, x1, y1] = bboxOf(ring);
+      const meets = (Q) => Q.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, Q));
+      for (const b of outBuildings) { if (b.gone) continue; const [bx0, by0, bx1, by1] = bboxOf(b.p); if (bx1 >= x0 && bx0 <= x1 && by1 >= y0 && by0 <= y1 && meets(unflat(b.p))) return true; }
+      for (const [cx, cy, ang, hl, hw] of outHouses) if (Math.abs(cx - (x0 + x1) / 2) < 30 && Math.abs(cy - (y0 + y1) / 2) < 30 && meets(unflat(boxRing(cx, cy, ang, hl, hw)))) return true;
+      return false;
+    };
     /** A dock of n bikes: the rail along local z, the bikes across it to +x, the kiosk past its +z end. */
     const dockFoot = (n) => [-0.65, 1.2, -n * 0.4 - 0.1, n * 0.4 + 0.95];
     /** The footprint [x0, x1, z0, z1] of a fixture at (x, y) facing `face`, as a map ring. */
@@ -7626,7 +7819,7 @@ let yardTrees = 0;
         for (const sg of s ? [s, -s] : [0]) {
           for (let d = 0; d <= push + 1e-6; d += 0.1) {
             const px = x + ux * sg + out[0] * d, py = y + uy * sg + out[1] * d, ring = ringOf(px, py, face, foot);
-            if (fits(ring, street) && (behind ? !solid.hits([ring], 0) && !crossesWalls(ring) : d === 0 || !solid.hits([ring], 0))) return [px, py];
+            if (fits(ring, street) && (behind ? !onBuilding(ring) && !crossesWalls(ring) : d === 0 || !solid.hits([ring], 0))) return [px, py];
           }
         }
       }
