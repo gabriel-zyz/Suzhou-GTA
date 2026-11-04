@@ -299,18 +299,20 @@ const TARP = [C('#c23a30'), C('#eeeeea'), C('#2f62b0')];
 /** Pieces are merged per tile this big, so the frustum culls the far ones. */
 const TILE = 300;
 
-export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy: number): { group: THREE.Group; colliders: number[] } {
+/** `owners`: for each side in `colliders`, its find's start in world.finds (the checks, ISSUES B118). */
+export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy: number): { group: THREE.Group; colliders: number[]; owners: number[] } {
   const group = new THREE.Group();
   group.name = 'streetFinds';
   const data = world.finds ?? [];
-  const colliders: number[] = [];
-  if (!data.length) return { group, colliders };
+  const colliders: number[] = [], owners: number[] = [];
+  if (!data.length) return { group, colliders, owners };
   const tiles = new Map<string, Batch>();
   const up = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4();
   const at = (x: number, y: number, z: number) => m.copy(base).multiply(t.makeTranslation(x, y, z));
   const S = FIND_STRIDE;
   const counts = new Array(12).fill(0);
   for (let i = 0; i + S - 1 < data.length; i += S) {
+    while (owners.length * 5 < colliders.length) owners.push(i - S);
     const [ax, ay, bx, by, kind, n, hh] = data.slice(i, i + S);
     const L = Math.hypot(bx - ax, by - ay);
     if (L < 0.3) continue;
@@ -474,6 +476,7 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  while (owners.length * 5 < colliders.length) owners.push(data.length - S);
   console.info(`[streetFinds] hoardings ${counts[0] + counts[1]}, wall adverts ${counts[2]}, stalls ${counts[3]}, banners ${counts[4]}, railed walls ${counts[5]}, archways ${counts[6]}, balustrades ${counts[7]}, wall pictures ${counts[8]}, notice cases ${counts[9]}, gantries ${counts[10]}, pennants ${counts[11]}`);
-  return { group, colliders };
+  return { group, colliders, owners };
 }

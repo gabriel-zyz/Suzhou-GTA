@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { DUTY_CAR_MODELS, type WorldData } from '../world/types';
+import { AMENITY_STRIDE, DUTY_CAR_MODELS, type WorldData } from '../world/types';
+import { DOCK_KIND } from '../world/dockPads';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
 import { BODY_COLORS, MAX_DENTS, STAND_LEAN, VehicleType, bikeCranksGeometry, centreStandGeometry, placeCentreStand, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
@@ -268,6 +269,35 @@ export interface Vehicle {
   wreck?: Wreck;
   /** Out of traffic or taken from it: done with, it goes once far enough away (Fleet.prune). */
   transient?: boolean;
+  /** A public bike's lock in its dock (ISSUES V39), while it stands there. */
+  dock?: DockSlot;
+}
+
+/** A lock in a public bike dock (苏州公共自行车, amenities.ts Dock, ISSUES V39): where a bike stands in it, front wheel in. */
+export interface DockSlot {
+  x: number;
+  y: number;
+  z: number;
+  /** Scene heading of a bike in it (its nose into the lock). */
+  heading: number;
+  /** The bike standing in it, or null. */
+  bike: Vehicle | null;
+}
+
+/** The public bikes' green (苏州公共自行车, 因果巷 全景 2019: lime green frames). */
+const PUBLIC_BIKE = new THREE.Color('#6fae3c');
+/** A docked bike's middle, out from the dock's rail (amenities.ts Dock: the locks at -0.5, the bike 1.8 m long). */
+const DOCK_OUT = 0.45;
+/** Seconds to pull a bike back out of its lock and swing it round to ride off, and how far straight back it comes first (m). */
+export const UNDOCK_TIME = 1.8;
+export const UNDOCK_BACK = 1.9;
+
+/** A bike being pulled out of its dock (ISSUES V39): from its lock back out over a curve, turned round to `h1`. */
+interface Undock {
+  x0: number; y0: number; h0: number;
+  cx: number; cy: number;
+  x1: number; y1: number; h1: number;
+  s: number;
 }
 
 /** A shared bike with its kickstand down (V20): it leans over onto it (STAND_LEAN, ISSUES V33). The other bicycles stand on a centre stand. */
@@ -348,6 +378,9 @@ export class Fleet {
   private readonly cells = new Map<string, Vehicle[]>();
   private readonly free: Vehicle[] = [];
   private readonly flying: Vehicle[] = [];
+  /** The locks of the public bike docks (ISSUES V39), and the bikes being pulled out of them. */
+  readonly dockSlots: DockSlot[] = [];
+  private readonly undocking = new Map<Vehicle, Undock>();
   private readonly shoved = new Map<Vehicle, Shove>();
   /** Shoved with someone in it: they get out when it stops. */
   private readonly waiting = new Set<Vehicle>();
@@ -424,7 +457,80 @@ export class Fleet {
       this.vehicles.push(vehicle);
       this.index(vehicle);
     }
+    // The public bikes (苏州公共自行车) in their docks (ISSUES V39): one in every lock but the odd one, front wheel in,
+    // its back to the street; ridden off by the player, or by someone in the crowd (crowd.ts), and the docks topped up
+    // again where nobody sees (restock).
+    const a = world.amenities ?? [];
+    for (let i = 0; i + AMENITY_STRIDE - 1 < a.length; i += AMENITY_STRIDE) {
+      if (a[i + 3] !== DOCK_KIND) continue;
+      const [x, y, face, , n] = a.slice(i, i + AMENITY_STRIDE), fx = Math.cos(face), fy = Math.sin(face), rnd = placeRandom(x, y, 11);
+      for (let k = 0; k < n; k++) {
+        // The dock's frame (amenities.ts): +z along it, +x out toward the street.
+        const lz = -n * 0.4 + 0.4 + k * 0.8, sx = x - fy * DOCK_OUT + fx * lz, sy = y + fx * DOCK_OUT + fy * lz;
+        const slot: DockSlot = { x: sx, y: sy, z: terrain.heightAt(sx, sy), heading: Math.PI / 2 + Math.atan2(-fx, fy), bike: null };
+        this.dockSlots.push(slot);
+        if (rnd() < 0.2) continue;
+        const bike: Vehicle = { type: VehicleType.Bike, model: 0, green: false, color: PUBLIC_BIKE, x: sx, y: sy, z: slot.z, heading: slot.heading, stand: 1, dock: slot };
+        bike.traits = packTraits({ age: Math.floor(rnd() * 8), green: false, tint: 0, props: 0 });
+        slot.bike = bike;
+        this.vehicles.push(bike);
+        this.index(bike);
+      }
+    }
     this.buildBatches();
+  }
+
+  /** The docked bikes free to be taken: in their locks, standing (ISSUES V39). */
+  docked(): Vehicle[] {
+    const out: Vehicle[] = [];
+    for (const slot of this.dockSlots) {
+      const v = slot.bike;
+      if (!v) continue;
+      // Moved off its lock (ridden away, knocked over): the lock is empty.
+      if (v.driven || v.knocked || v.overturned || Math.hypot(v.x - slot.x, v.y - slot.y) > 0.3 || !this.vehicles.includes(v)) { v.dock = undefined; slot.bike = null; continue; }
+      if (!this.undocking.has(v)) out.push(v);
+    }
+    return out;
+  }
+
+  /**
+   * Pulls a docked bike back out of its lock over UNDOCK_TIME (someone in the crowd taking it, ISSUES V39): back
+   * toward the street and swung round, ending at (x1, y1) facing scene heading h1.
+   */
+  undock(v: Vehicle, x1: number, y1: number, h1: number): void {
+    this.take(v);
+    v.roll = 0;
+    if (v.dock) { v.dock.bike = null; v.dock = undefined; }
+    // Straight back first, clear of the bikes either side (0.8 m apart), then swung round: a quadratic curve through
+    // the point a bike's length and a wheel behind the lock.
+    const bx = -Math.sin(v.heading), by = Math.cos(v.heading);
+    this.undocking.set(v, { x0: v.x, y0: v.y, h0: v.heading, cx: v.x + bx * UNDOCK_BACK, cy: v.y + by * UNDOCK_BACK, x1, y1, h1, s: 0 });
+  }
+
+  /** Whether a bike is still being pulled out of its dock. */
+  undockingNow(v: Vehicle): boolean {
+    return this.undocking.has(v);
+  }
+
+  /** Takes a vehicle out of the world altogether (a public bike ridden off into traffic, which has it now: ISSUES V39). */
+  remove(v: Vehicle): void {
+    this.take(v);
+    this.undocking.delete(v);
+    if (v.dock) { v.dock.bike = null; v.dock = undefined; }
+    v.transient = true;
+    const i = this.free.indexOf(v);
+    if (i >= 0) this.forget(i);
+  }
+
+  /** Stands a bike in an empty lock again (one brought back, where nobody saw): ISSUES V39. */
+  restock(slot: DockSlot): void {
+    if (slot.bike) return;
+    const v = this.spawn(VehicleType.Bike, slot.x, slot.y, slot.heading, PUBLIC_BIKE, slot.z, undefined, 0, false, undefined, packTraits({ age: Math.floor(Math.random() * 8), green: false, tint: 0, props: 0 }));
+    v.stand = 1;
+    v.roll = 0;
+    v.dock = slot;
+    slot.bike = v;
+    this.sync(v);
   }
 
   private key(x: number, y: number): string {
@@ -1148,28 +1254,45 @@ export class Fleet {
     for (let i = this.free.length - 1; i >= 0; i--) {
       const v = this.free[i];
       if (!v.transient || v.driven || this.shoved.has(v) || v.knocked?.moving || keep(v) || Math.hypot(v.x - x, v.y - y) < r) continue;
-      this.free.splice(i, 1);
-      const k = this.vehicles.indexOf(v);
-      if (k >= 0) this.vehicles.splice(k, 1);
-      this.waiting.delete(v);
-      const fi = this.flying.indexOf(v);
-      if (fi >= 0) this.flying.splice(fi, 1);
-      if (v.object) {
-        this.group.remove(v.object);
-        // The geometries are shared; each vehicle has its own materials.
-        v.object.traverse((o) => {
-          const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-          if (m && !this.disposed.has(m)) { this.disposed.add(m); m.dispose(); }
-        });
-        this.disposed.clear();
-        v.object = undefined;
-      }
+      this.forget(i);
+    }
+  }
+
+  /** Drops the standalone vehicle free[i] from the world. */
+  private forget(i: number): void {
+    const v = this.free[i];
+    this.free.splice(i, 1);
+    const k = this.vehicles.indexOf(v);
+    if (k >= 0) this.vehicles.splice(k, 1);
+    this.waiting.delete(v);
+    const fi = this.flying.indexOf(v);
+    if (fi >= 0) this.flying.splice(fi, 1);
+    if (v.object) {
+      this.group.remove(v.object);
+      // The geometries are shared; each vehicle has its own materials.
+      v.object.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (m && !this.disposed.has(m)) { this.disposed.add(m); m.dispose(); }
+      });
+      this.disposed.clear();
+      v.object = undefined;
     }
   }
 
   /** Moves the e-bikes that have been knocked flying and the cars shoved along. `walls` keeps them out of buildings. */
   update(dt: number, walls?: { resolveCircle(pos: { x: number; y: number }, radius: number, y?: number, vehicle?: boolean): void }): void {
     const pos = { x: 0, y: 0 }, kick = this.kick;
+    // Bikes being pulled out of their docks: back along the curve at a walk, eased in and out, turning as they come.
+    for (const [v, u] of this.undocking) {
+      if (!v.object || v.driven || v.knocked) { this.undocking.delete(v); continue; }
+      u.s = Math.min(1, u.s + dt / UNDOCK_TIME);
+      const t = u.s * u.s * (3 - 2 * u.s), r = 1 - t;
+      v.x = r * r * u.x0 + 2 * r * t * u.cx + t * t * u.x1;
+      v.y = r * r * u.y0 + 2 * r * t * u.cy + t * t * u.y1;
+      v.heading = u.h0 + Math.atan2(Math.sin(u.h1 - u.h0), Math.cos(u.h1 - u.h0)) * Math.min(1, Math.max(0, (t - 0.45) / 0.55));
+      this.sync(v, 0);
+      if (u.s >= 1) this.undocking.delete(v);
+    }
     for (const [v, w] of this.settling) {
       if (!v.object || v.driven || v.knocked) { this.settling.delete(v); continue; }
       if (v.type === VehicleType.Ebike) {

@@ -6,8 +6,8 @@ import { KERB_HEDGE } from '../world/greenBelts';
 import type { Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Mover, Vehicle } from '../vehicles/fleet';
-import { LEVEL_GAP, contact, sizeOf } from '../vehicles/fleet';
-import { isCycle } from '../vehicles/models';
+import { LEVEL_GAP, UNDOCK_BACK, UNDOCK_TIME, contact, sizeOf } from '../vehicles/fleet';
+import { VehicleType, isCycle } from '../vehicles/models';
 import type { PlayerState, ServingBus, Traffic } from '../vehicles/traffic';
 import { BUS } from '../vehicles/bus';
 import type { Crosswalk, Signals } from '../vehicles/signals';
@@ -179,6 +179,8 @@ interface Ped {
   rag: Ragdoll | null;
   /** Waiting at a bus stop (ISSUES V32): where they stand and face, and the bus they're getting on (its id, 0 none). */
   bus: { stop: number; x: number; y: number; face: number; boarding: number } | null;
+  /** Taking a public bike out of its dock to ride off on it (ISSUES V39). */
+  dock: DockRide | null;
   /** Knocked down or shoved by the player (ISSUES P39): once up again they go and have it out with them. */
   wronged: boolean;
   /**
@@ -269,6 +271,34 @@ interface Shelter {
   ny: number;
   /** On a planted island between the bus lane and the cycle lane (岛式车站), not the pavement. */
   island: boolean;
+}
+
+/**
+ * The public bike docks (ISSUES V39): how near the player (m) people come by to ride a bike off, how likely each bike
+ * is to be taken at a look (every STOP_EVERY s: a dock of eight loses one about every 30 s), and how far from the
+ * player and out of sight an empty lock gets a bike brought back.
+ */
+const DOCK_RADIUS = 70;
+const DOCK_TAKE = 0.006;
+const DOCK_REFILL = 40;
+/** How long (s) someone stands at the lock touching their card, and the longest they try to get to the bike or set off. */
+const UNLOCK_TIME = 1.6;
+const DOCK_GIVE_UP = 20;
+
+/** Taking a public bike from its dock (ISSUES V39): which, where to stand to unlock it, the way they'll ride off, and how far on. */
+interface DockRide {
+  bike: Vehicle;
+  /** Where they stand by its back wheel to unlock it. */
+  sx: number;
+  sy: number;
+  /** The way they ride off along the street, and where the bike is swung round to (scene heading h1). */
+  dx: number;
+  dy: number;
+  x1: number;
+  y1: number;
+  h1: number;
+  stage: 'go' | 'unlock' | 'pull' | 'off' | 'gone';
+  timer: number;
 }
 
 /** How many wait at a stop (at most), how near the player (m) stops get people waiting, and how often they're topped up (s). */
@@ -1025,7 +1055,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0, party: null, partyOff: 0,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, dock: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, owed: 0, lazyPhase: this.peds.length & 1, glance: 0, curious: 0.4 + 0.6 * ((Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1), rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
@@ -1051,6 +1081,107 @@ export class Crowd {
     return { x: b.x + fx * along + fy * DOOR_OUT, y: b.y + fy * along - fx * DOOR_OUT };
   }
   private buses: ServingBus[] = [];
+
+  /**
+   * The public bike docks near the player (ISSUES V39): now and then someone walking by goes over, unlocks a bike,
+   * pulls it out and rides off on it (into traffic); an empty lock gets a bike back where nobody sees.
+   */
+  private takeBikes(px: number, py: number): void {
+    const slots = this.fleet.dockSlots;
+    if (!slots.length) return;
+    const taken = new Set(this.peds.map((p) => p.dock?.bike));
+    for (const bike of this.fleet.docked()) {
+      if (taken.has(bike) || Math.hypot(bike.x - px, bike.y - py) > DOCK_RADIUS || Math.random() > DOCK_TAKE) continue;
+      // Its nose in the lock; the street it stands off, and the way along it they'll ride (on the side of the street the
+      // dock is on, keeping to the right).
+      const nx = Math.sin(bike.heading), ny = -Math.cos(bike.heading);
+      let street: { e: GraphEdge; s: number; d: number } | null = null;
+      this.graph.forEachNear(bike.x, bike.y, 15, (e, s, d) => { if (!e.elevated && e.k <= RoadClass.Minor && (!street || d < street.d)) street = { e, s, d }; });
+      if (!street) continue;
+      const st = street as { e: GraphEdge; s: number };
+      const c = this.graph.point({ edge: st.e, dir: 1 }, st.s, 0, [0, 0, 0, 0]);
+      let dx = c[2], dy = c[3];
+      if (st.e.oneway ? st.e.oneway < 0 : (bike.x - c[0]) * dy - (bike.y - c[1]) * dx < 0) { dx = -dx; dy = -dy; }
+      // Pulled straight back clear of the bikes either side, swung round to face along the street (its back swinging
+      // the other way), turned a little out toward it. They stand behind the next bikes along that way, clear of their
+      // back wheels and of where its own back wheel ends up.
+      const x1 = bike.x - nx * UNDOCK_BACK - dx * 0.3, y1 = bike.y - ny * UNDOCK_BACK - dy * 0.3;
+      const ax = dx * 5 - nx * 1.5, ay = dy * 5 - ny * 1.5;
+      const sx = bike.x - nx * 1.6 - dx * 1.6, sy = bike.y - ny * 1.6 - dy * 1.6;
+      if (this.offKerb(x1, y1) || this.housed(x1, y1) || this.offKerb(sx, sy) || this.housed(sx, sy)) continue;
+      const leaders = new Set(this.peds.map((o) => o.party));
+      const p = this.peds.find((o) => o.state === State.Walk && !o.rag && !o.bus && !o.dock && !o.argue && !o.watch && !o.fight && !o.swim && !o.party && !leaders.has(o)
+        && !o.route.length && !o.crossing && Math.hypot(o.x - sx, o.y - sy) < 18 && !this.crossesRoad([o.x, o.y, sx, sy], RoadClass.Minor));
+      if (!p) continue;
+      p.dock = { bike, sx, sy, dx, dy, x1, y1, h1: Math.PI / 2 + Math.atan2(ay, ax), stage: 'go', timer: 0 };
+      p.lastGap = Infinity;
+      p.stuck = 0;
+      taken.add(bike);
+    }
+    // Bikes brought back to the empty locks, out of the player's sight. (Dice thrown only near the player, so the
+    // crowd and traffic elsewhere go as they did: the checks' seeds, T20.)
+    for (const slot of slots) {
+      const d = Math.hypot(slot.x - px, slot.y - py);
+      if (slot.bike || d < DOCK_REFILL || d > DOCK_RADIUS + 30 || this.visible(slot.x, slot.y) || Math.random() > 0.05) continue;
+      let clear = true;
+      this.fleet.near(slot.x, slot.y, 1.5, (v) => { if (Math.hypot(v.x - slot.x, v.y - slot.y) < 0.6) clear = false; });
+      if (clear) this.fleet.restock(slot);
+    }
+  }
+
+  /**
+   * Taking a public bike (ISSUES V39): over to the back of it, a moment at the lock touching their card, walking it
+   * back out of the dock and round, then on it and off into traffic. Null once there's nothing more to it (given up).
+   */
+  private dockRide(p: Ped, dt: number): { dx: number; dy: number; speed: number } | null {
+    const r = p.dock!, bike = r.bike;
+    r.timer += dt;
+    if (r.stage === 'go' || r.stage === 'unlock') {
+      // Someone else had it, or it was knocked over: on their way.
+      if (!bike.dock || bike.driven || bike.knocked || r.timer > DOCK_GIVE_UP) { p.dock = null; return null; }
+      const gx = r.sx - p.x, gy = r.sy - p.y, gap = Math.hypot(gx, gy);
+      if (r.stage === 'go') {
+        if (gap > 0.35) {
+          this.headway(p, gap, dt);
+          if (p.stuck > 4) { p.dock = null; p.stuck = 0; return null; }
+          return { dx: gx, dy: gy, speed: Math.min(p.pace, gap * 1.5 + 0.3) };
+        }
+        r.stage = 'unlock';
+        r.timer = 0;
+      }
+      // At the lock: stood facing it, the card held to the reader.
+      if (r.timer >= UNLOCK_TIME) {
+        this.fleet.undock(bike, r.x1, r.y1, r.h1);
+        r.stage = 'pull';
+        r.timer = 0;
+      }
+      return { dx: bike.x - p.x, dy: bike.y - p.y, speed: 0 };
+    }
+    if (r.stage === 'pull') {
+      // Stood clear while it comes out and swings round, then a step up behind its saddle to get on (a narrow
+      // pavement leaves no room beside it between it and the docked bikes' back wheels).
+      if (bike.driven || bike.knocked) { p.dock = null; return null; }
+      if (this.fleet.undockingNow(bike)) return { dx: bike.x - p.x, dy: bike.y - p.y, speed: 0 };
+      const nx = Math.sin(bike.heading), ny = -Math.cos(bike.heading);
+      const gx = bike.x - nx * 1.2 - p.x, gy = bike.y - ny * 1.2 - p.y, gap = Math.hypot(gx, gy);
+      if (gap < 0.35 || r.timer > UNDOCK_TIME + 4) { r.stage = 'off'; r.timer = 0; }
+      return gap > 0.05 ? { dx: gx, dy: gy, speed: Math.min(1.2, gap * 2.5) } : { dx: nx, dy: ny, speed: 0 };
+    }
+    if (r.stage === 'off') {
+      // On and away, once there's a gap in the traffic; at last they give up and leave it standing there.
+      if (bike.driven || bike.knocked) { p.dock = null; return null; }
+      if (this.traffic.launch(VehicleType.Bike, bike.x, bike.y, bike.z, r.dx, r.dy, bike.color, p.look)) {
+        this.fleet.remove(bike);
+        r.stage = 'gone';
+      } else if (r.timer > 8) {
+        bike.stand = 0;
+        p.dock = null;
+        return null;
+      }
+      return { dx: Math.sin(bike.heading), dy: -Math.cos(bike.heading), speed: 0 };
+    }
+    return { dx: 0, dy: 0, speed: 0 };
+  }
 
   /**
    * People waiting at the stops near the player (ISSUES V32): a few at each, more at some (the same
@@ -1471,6 +1602,7 @@ export class Crowd {
     if (this.stopTimer <= 0) {
       this.stopTimer = STOP_EVERY;
       this.fillStops(player.x, player.y, empty);
+      this.takeBikes(player.x, player.y);
     }
     this.serveBuses(dt);
 
@@ -1512,7 +1644,7 @@ export class Crowd {
       const far = Math.hypot(p.x - player.x, p.y - player.y);
       // Going indoors as the rain sets in: those out of sight, walking, while there are more about than the rain allows.
       const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !this.visible(p.x, p.y);
-      if (far > DESPAWN_RADIUS || rainedOff) {
+      if (far > DESPAWN_RADIUS || rainedOff || p.dock?.stage === 'gone') {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
       }
@@ -1929,6 +2061,8 @@ export class Crowd {
     } else {
       p.down = Math.max(0, p.down - dt * 2.5);
       let dx: number, dy: number;
+      // Taking a public bike from its dock (ISSUES V39): where to, while at it.
+      const docking = p.dock && p.state === State.Walk && !p.argue && !p.watch && !p.fight ? this.dockRide(p, dt) : null;
       if (p.state === State.Dodge) {
         dx = p.vx;
         dy = p.vy;
@@ -2091,6 +2225,10 @@ export class Crowd {
           else p.stuck = 0;
           if (p.stuck > 2) { w.sx = p.x; w.sy = p.y; p.stuck = 0; }
         }
+      } else if (docking) {
+        dx = docking.dx;
+        dy = docking.dy;
+        speed = docking.speed;
       } else if (p.bus) {
         // At a bus stop: stood in front of the shelter facing the road, or off to the front door of the bus that's come.
         const b = p.bus, door = b.boarding ? this.doorOf(b.boarding) : null;

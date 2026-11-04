@@ -21,6 +21,7 @@ import { Signs, signGlows } from './world/signs';
 import { ShopFronts, STEP } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
+import { dockPads } from './world/dockPads';
 import { buildPoles } from './world/poles';
 import { TurnLanes } from './world/turnLanes';
 import { buildLaneSigns } from './world/laneSigns';
@@ -318,7 +319,9 @@ async function main(): Promise<void> {
   const atStation = (x: number, y: number) => !!station && !inTown(x, y) && station.contains(x, y);
   // Raised pavements first: everything standing on them takes its height from the terrain.
   const pavements = new Pavements(graph, terrain);
-  terrain.setPavements(pavements, PAVEMENT_TOP);
+  // (And the public bike docks' pads, flush with the pavement: ISSUES V39.)
+  const pads = dockPads(world);
+  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || pads.contains(x, y) }, PAVEMENT_TOP);
   // Traffic lights, and the zebra crossings through the medians at them.
   const signals = new Signals(graph, terrain, world.names);
   // Which way each lane into a junction goes: the arrows, the lane signs and the traffic all go by it (ISSUES R49).
@@ -353,7 +356,7 @@ async function main(): Promise<void> {
   const leaves = new LeafSpray();
   scene.add(leaves.points);
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
-  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) }, PAVEMENT_TOP);
+  terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) || pads.contains(x, y) }, PAVEMENT_TOP);
   const planting = belts.planting();
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
@@ -1990,7 +1993,7 @@ async function main(): Promise<void> {
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
-    pavements, fronts, signs, posts, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
+    pavements, fronts, signs, posts, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
     quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,

@@ -306,5 +306,13 @@
   "map-route": {
     "max": 0,
     "since": "2026-10-22"
+  },
+  "fixtures-on-carriageways": {
+    "max": 2,
+    "since": "2026-11-04"
+  },
+  "fixtures-block-pavements": {
+    "max": 3,
+    "since": "2026-11-04"
   }
 }

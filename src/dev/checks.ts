@@ -9,6 +9,9 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders } from '../world/archways';
+import { Amenity } from '../world/amenities';
+import { walkWidth } from '../world/pavements';
+import { FindKind } from '../world/streetFinds';
 import { BALL_RADIUS } from '../world/pavedStreets';
 import { asphaltTrims, trimEnds } from '../world/ground';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
@@ -659,6 +662,93 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return { value: bad.length, detail: [`设施 ${a.length / 5} 个，电线杆 ${p.length / 4} 根`, ...[...kinds].map(([k, n]) => `${k}：${n}`), ...(bad.length ? [places(bad)] : [])] };
   });
 
+  // B118：街道设施和扫街补的东西整个占地（不光中心）不伸进车行道，人行道上留得出 0.6 m（行人身宽，crowd.ts RADIUS 的两倍）让人走过去。
+  // 因果巷的一排公共自行车中心在人行道上，八辆车和服务亭却横着伸进了车道（SWEEP_FINDS 一律朝街放，车架沿朝向排）。
+  {
+    type Fixture = { what: string; pts: number[] };
+    const fixtures: Fixture[] = [];
+    const amenityName = new Map(Object.entries(Amenity).map(([k, v]) => [v as number, k]));
+    const findName = new Map(Object.entries(FindKind).map(([k, v]) => [v as number, k]));
+    /** The outline of each fixture: its solid sides every 0.2 m, its round footprints as eight points about each circle. */
+    const sides = (list: number[], owners: number[] | null, named: (o: number) => string) => {
+      const byOwner = new Map<number, Fixture>();
+      for (let i = 0, k = 0; i + 4 < list.length; i += 5, k++) {
+        const o = owners ? owners[k] : k;
+        let f = byOwner.get(o);
+        if (!f) { f = { what: named(o), pts: [] }; byOwner.set(o, f); fixtures.push(f); }
+        const [ax, ay, bx, by] = list.slice(i, i + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.2));
+        for (let j = 0; j <= n; j++) f.pts.push(ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n);
+      }
+    };
+    const A = world.amenities ?? [], F = world.finds ?? [];
+    sides(g.amenities.colliders, g.amenities.owners, (o) => amenityName.get(A[o + 3]) ?? `设施 ${A[o + 3]}`);
+    for (const b of g.amenities.breakables) {
+      const f: Fixture = { what: amenityName.get(A[b.start + 3]) ?? `设施 ${A[b.start + 3]}`, pts: [] };
+      for (let i = 0; i + 2 < b.circles.length; i += 3) for (let k = 0; k < 8; k++) f.pts.push(b.circles[i] + Math.cos((k * Math.PI) / 4) * b.circles[i + 2], b.circles[i + 1] + Math.sin((k * Math.PI) / 4) * b.circles[i + 2]);
+      fixtures.push(f);
+    }
+    sides(g.finds.colliders, g.finds.owners, (o) => `扫街 ${findName.get(F[o + 4]) ?? F[o + 4]}`);
+    sides(g.sites.colliders, null, () => '脚手架');
+    const centre = (f: Fixture) => { let x = 0, y = 0; for (let i = 0; i < f.pts.length; i += 2) { x += f.pts[i]; y += f.pts[i + 1]; } return [(x * 2) / f.pts.length, (y * 2) / f.pts.length]; };
+    const streetAt = (x: number, y: number) => { let best: GraphEdge | null = null, bd = 1e9, bs = 0; graph.forEachNear(x, y, 20, (e: GraphEdge, s: number, d: number) => { if (!e.elevated && d < bd) { best = e; bd = d; bs = s; } }); return best ? { e: best as GraphEdge, s: bs } : null; };
+    /** The 1.1 m by the walls of a narrow lane (its apron), where the junction's fill runs up to the houses. */
+    const byWall = (x: number, y: number) => {
+      let hit = false;
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      return hit;
+    };
+    const onRoad: [number, number, string][] = [], blocking: [number, number, string][] = [];
+    for (const f of fixtures) {
+      if (!f.pts.length) continue;
+      const [cx, cy] = centre(f);
+      const label = () => { const at = streetAt(cx, cy); return `${at ? nameOf(at.e) : '?'} ${f.what}`; };
+      let road = '';
+      for (let i = 0; i < f.pts.length && !road; i += 2) {
+        const x = f.pts[i], y = f.pts[i + 1];
+        if (g.pavements.contains(x, y) || belts.contains(x, y) || paved.paves(x, y) || terrain.deckAt(x, y)) continue;
+        const e = carriagewayAt(x, y, 0.1);
+        if (e) road = `压${nameOf(e)}车道 ${fmt(x, y)}`;
+        else if (terrain.junctionFillAt(x, y) && !byWall(x, y)) road = `压路口补底 ${fmt(x, y)}`;
+      }
+      if (road) { onRoad.push([cx, cy, `${label()} ${road}`]); continue; }
+      // Across the pavement it stands on: the free width beside it on either side, 0.6 m at least for someone to get by.
+      // (Only the raised pavements of the 大马路 and 小马路: in a lane people walk in the lane, 1.1 m from the walls. A
+      // tent is walked under, between its legs.)
+      if (f.what === 'Canopy' || !f.pts.some((_, i) => i % 2 === 0 && g.pavements.contains(f.pts[i], f.pts[i + 1]))) continue;
+      // (The street whose pavement it is on: near a corner the nearest centreline can be the cross street's.)
+      let at: { e: GraphEdge; s: number } | null = null, miss = 1e9;
+      graph.forEachNear(cx, cy, 20, (e: GraphEdge, s: number, d: number) => {
+        const walk = walkWidth(e), m = Math.abs(d - e.w / 2 - walk / 2);
+        if (!e.elevated && walk && m < walk / 2 + 0.5 && m < miss) { at = { e, s }; miss = m; }
+      });
+      if (!at || !((at as { e: GraphEdge }).e.s === RoadStandard.Main || (at as { e: GraphEdge }).e.s === RoadStandard.Street)) continue;
+      const on = at as { e: GraphEdge; s: number };
+      const p = graph.point({ edge: on.e, dir: 1 }, on.s, 0, [0, 0, 0, 0]), tx = p[2], ty = p[3], nx = -ty, ny = tx;
+      // Metre by metre along it (a long hoarding's ends lie off a bending street's line), where the pavement goes on past
+      // both its ends (at a pavement's end or a corner one walks round it).
+      const chunks = new Map<number, [number, number]>();
+      let a0 = 1e9, a1 = -1e9;
+      for (let i = 0; i < f.pts.length; i += 2) {
+        const u = (f.pts[i] - cx) * tx + (f.pts[i + 1] - cy) * ty, v = (f.pts[i] - cx) * nx + (f.pts[i + 1] - cy) * ny, k = Math.round(u);
+        const c = chunks.get(k) ?? [1e9, -1e9];
+        chunks.set(k, [Math.min(c[0], v), Math.max(c[1], v)]);
+        a0 = Math.min(a0, u); a1 = Math.max(a1, u);
+      }
+      let free = 1e9, v0 = 1e9, v1 = -1e9;
+      for (const [k, [lo, hi]] of chunks) {
+        const bx = cx + tx * k, by = cy + ty * k;
+        v0 = Math.min(v0, lo); v1 = Math.max(v1, hi);
+        const walk = (from: number, dir: number) => { let t = from; while (Math.abs(t - from) < 4 && g.pavements.contains(bx + nx * (t + dir * 0.1), by + ny * (t + dir * 0.1))) t += dir * 0.1; return Math.abs(t - from); };
+        free = Math.min(free, Math.max(walk(lo, -1), walk(hi, 1)));
+      }
+      const vm = (v0 + v1) / 2, past = (u: number) => [0, 0.3, -0.3].some((d) => g.pavements.contains(cx + tx * u + nx * (vm + d), cy + ty * u + ny * (vm + d)));
+      if (free < 0.6 - 1e-6 && past(a0 - 1) && past(a1 + 1)) blocking.push([cx, cy, `${label()} 让出 ${free.toFixed(2)} m`]);
+    }
+    const listed = (list: [number, number, string][]) => list.map(([x, y, s]) => `${s} ${fmt(x, y)}`);
+    await check('fixtures-on-carriageways', () => ({ value: onRoad.length, detail: [`设施和扫街补的东西 ${fixtures.length} 件（按占地）`, ...listed(onRoad)] }));
+    await check('fixtures-block-pavements', () => ({ value: blocking.length, detail: listed(blocking) }));
+  }
+
   // R53：公交候车亭不立在车行道和路口中间：站在人行道上，或三幅路上铺了站台的隔离带里（岛式站台）。
   // 量亭子占地的四角和中间，有一点落在沥青上就算。
   await check('shelters-on-carriageways', () => {
@@ -788,7 +878,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const off: [number, number][] = [], atStop: [number, number][] = [];
     const stops = world.busStops ?? [];
     for (const v of g.fleet.all ?? g.fleet.vehicles ?? []) {
-      if (v.type !== VehicleType.Bike || v.moving) continue;
+      // (A public bike in its dock stands where the dock is, B118.)
+      if (v.type !== VehicleType.Bike || v.moving || v.dock) continue;
       n++;
       // Scene heading back to the map angle of the nose (fleet.ts).
       const c = Math.cos(v.heading - Math.PI / 2), s = Math.sin(v.heading - Math.PI / 2);

@@ -5,6 +5,8 @@ import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 import { paintAd } from './adPaint';
 import { boxesInTown, chainLooks } from './billboards';
 import { onNight } from './night';
+import { DOCK_PAD } from './dockPads';
+import { PAVEMENT_TOP } from './surfaceLevels';
 
 // The estates' fixtures (ISSUES B65; art-style.html「公厕和小区里的设施」, B62), from world.amenities
 // ([x, y, face, kind, n] each, scripts/build-mini.mjs): the waste point (投放点, 大王家巷 2017 on 百度全景: a dark
@@ -720,6 +722,8 @@ export interface Amenities {
   group: THREE.Group;
   /** The solid sides of the fixtures that can't be knocked down ([x0, y0, x1, y1, top] each), for walls.addSolid. */
   colliders: number[];
+  /** For each side in `colliders`, its fixture's start in world.amenities (the checks: what stands where, ISSUES B118). */
+  owners: number[];
   breakables: Breakable[];
   /** A fixture built on its own about its foot (local frame: the scene's, turned to face it), to fall over. */
   debris(b: Breakable): THREE.Group;
@@ -733,6 +737,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   group.name = 'amenities';
   const data = world.amenities ?? [];
   const colliders: number[] = [];
+  const owners: number[] = [];
   const breakables: Breakable[] = [];
   const hidden = { value: Array.from({ length: MAX_HIDDEN }, () => new THREE.Vector4()) };
   const hiddenN = { value: 0 };
@@ -742,7 +747,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     hidden.value.forEach((h, i) => { if (h.z > 0) n = i + 1; });
     hiddenN.value = n;
   };
-  if (!data.length) return { group, colliders, breakables, debris: () => new THREE.Group(), hide };
+  if (!data.length) return { group, colliders, owners, breakables, debris: () => new THREE.Group(), hide };
   const tiles = new Map<string, Merger>();
   const base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4(), r = new THREE.Matrix4();
   const up = new THREE.Vector3(0, 1, 0);
@@ -757,7 +762,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   const add = (g: THREE.BufferGeometry, mat: THREE.Matrix4, color: THREE.Color, cell: Cell = 'white') => merger.add(g, mat, color, cell);
   let fx = 0, fy = 0, ox = 0, oy = 0;
   /** The fixture being built if it can be knocked down (its footprint goes there as circles), or null; `local`: built on its own (debris). */
-  let breakable: Breakable | null = null, local = false;
+  let breakable: Breakable | null = null, local = false, current = 0;
   /** A solid local rectangle x0..x1 × z0..z1 for the colliders: all four sides, or just those named. */
   const solid = (x0: number, x1: number, z0: number, z1: number, top: number, sides = 'nesw') => {
     const lx = -fy, ly = fx;
@@ -781,6 +786,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     if (sides.includes('e')) colliders.push(...b, ...c, top);
     if (sides.includes('s')) colliders.push(...c, ...d, top);
     if (sides.includes('w')) colliders.push(...d, ...a, top);
+    while (owners.length * 5 < colliders.length) owners.push(current);
   };
 
   const S = AMENITY_STRIDE;
@@ -898,22 +904,28 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       face2(1.62, 0.98, 2.05, 0.065, K.cell(kind, n), null);
       solid(-0.8, 0.8, -0.1, 0.1, 2.6);
     } else if (kind === Amenity.Dock) {
-      // A row of public bike docks along the street (local z), the yellow-green bikes in them across it, the light
-      // green service kiosk at one end (东北街 2019, 景德路 2020).
+      // A row of public bike docks along the street (local z), the light green service kiosk at one end (东北街 2019,
+      // 景德路 2020, 因果巷 2019). The bikes in it are real ones the fleet stands there, front wheels in the locks (+x:
+      // their backs, toward the street), to be ridden off (fleet.ts dockSlots, ISSUES V39).
       const len = n * 0.8;
+      // On its paved pad, flush with the pavement (dockPads.ts: where it stands off the pavement, Terrain stands it at
+      // the pavement's height, and the pad's kerb comes down to the ground round it).
+      const P = DOCK_PAD, pz0 = -len / 2 - P.back, pz1 = len / 2 + P.front;
+      add(box(P.x1 - P.x0, PAVEMENT_TOP, pz1 - pz0), at((P.x0 + P.x1) / 2, -PAVEMENT_TOP / 2 + 0.004, (pz0 + pz1) / 2), C('#a3a5a2'));
       add(box(0.12, 0.12, len + 0.4), at(-0.55, 0.06, 0), C('#8a8f92'));
       for (let k = 0; k < n; k++) {
         const z = -len / 2 + 0.4 + k * 0.8;
         add(box(0.16, 0.7, 0.16), at(-0.55, 0.35, z), C('#9aa0a4'));
-        // The bike: two wheels, a frame, a basket.
-        for (const wx of [-0.15, 0.85]) add(new THREE.TorusGeometry(0.3, 0.025, 4, 12).rotateY(Math.PI / 2), at(wx, 0.32, z), C('#222426'));
-        add(box(0.9, 0.06, 0.06), at(0.35, 0.55, z, 0, 0.25), C('#c8d23a'));
-        add(box(0.06, 0.5, 0.06), at(0.55, 0.6, z), C('#c8d23a'));
-        add(box(0.28, 0.2, 0.3), at(-0.2, 0.8, z), C('#c8d23a'));
+        // The lock: a grey head on the post, its green card light, the jaw the front wheel goes into.
+        add(box(0.22, 0.16, 0.2), at(-0.5, 0.74, z), C('#c9ccd0'));
+        add(box(0.02, 0.04, 0.06), at(-0.385, 0.76, z), C('#3fbf5f'));
+        add(box(0.1, 0.06, 0.12), at(-0.38, 0.45, z), C('#5a5f63'));
       }
       add(box(0.7, 2.0, 0.6), at(-0.4, 1.0, len / 2 + 0.6), C('#9fd3a8'));
       add(box(0.75, 0.08, 0.65), at(-0.4, 2.04, len / 2 + 0.6), C('#5a5f63'));
-      solid(-0.65, 1.2, -len / 2 - 0.1, len / 2 + 0.95, 1.0);
+      // The rail and posts, and the kiosk (the bikes are solid on their own).
+      solid(-0.65, -0.3, -len / 2 - 0.2, len / 2 + 0.2, 1.0);
+      solid(-0.75, -0.05, len / 2 + 0.3, len / 2 + 0.9, 2.0);
     } else if (kind === Amenity.HangLamp) {
       // Black post with a scrolled arm out toward the road (local +z), a lantern hanging from it (景德路 2020, 带城桥路 2022).
       const black = C('#232527');
@@ -1019,7 +1031,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     const z = terrain.heightAt(x, y, 0);
     base.makeRotationAxis(up, Math.PI / 2 + face);
     if (!local) base.setPosition(x, z, -y);
-    fx = Math.cos(face); fy = Math.sin(face); ox = x; oy = y;
+    fx = Math.cos(face); fy = Math.sin(face); ox = x; oy = y; current = i;
     breakable = !local && BREAKABLE.has(kind) ? { start: i, x, y, z, face, circles: [], top: 0, strength: STRENGTH[kind] ?? 1, reach: REACH[kind] ?? 0 } : null;
     if (kind === Amenity.Waste) {
       // The shed (3.4 x 1.3 m) to the left, the sink to the right.
@@ -1399,6 +1411,8 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     } else if (kind >= Amenity.Bins && kind < Amenity.Cone && kitFaces) {
       addKit(kind, n, i);
     }
+    // (The boom gate's arm goes straight into `colliders`.)
+    while (owners.length * 5 < colliders.length) owners.push(current);
     if (breakable?.circles.length) breakables.push(breakable);
   };
   for (let i = 0; i + S - 1 < data.length; i += S) one(i);
@@ -1497,5 +1511,5 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     return piece;
   };
   console.info(`[amenities] ${data.length / S} fixtures in ${tileCount} tiles, ${breakables.length} can be knocked down`);
-  return { group, colliders, breakables, debris, hide };
+  return { group, colliders, owners, breakables, debris, hide };
 }

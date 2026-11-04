@@ -6320,6 +6320,24 @@ let yardTrees = 0;
     }
     return false;
   };
+  /** Whether a ring is crossed by a street wall, a garden wall or a yard wall (what stands behind a pavement besides the houses, B118). */
+  const crossesWalls = (ring) => {
+    const pts = unflat(ring), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const side = (ax, ay, bx, by, px, py) => Math.sign((bx - ax) * (py - ay) - (by - ay) * (px - ax));
+    const cuts = (ax, ay, bx, by) => {
+      if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) return false;
+      if (pointInRing([ax, ay], pts) || pointInRing([bx, by], pts)) return true;
+      return pts.some(([cx, cy], i) => {
+        const [dx, dy] = pts[(i + 1) % pts.length];
+        return side(ax, ay, bx, by, cx, cy) !== side(ax, ay, bx, by, dx, dy) && side(cx, cy, dx, dy, ax, ay) !== side(cx, cy, dx, dy, bx, by);
+      });
+    };
+    for (let i = 0; i + 4 < frontage.walls.length; i += 5) if (cuts(...frontage.walls.slice(i, i + 4))) return true;
+    for (let i = 0; i + 3 < yardWalls.length; i += 4) if (cuts(...yardWalls.slice(i, i + 4))) return true;
+    for (const w of gardenWalls) for (let j = 0; j + 3 < w.length; j += 2) if (cuts(...w.slice(j, j + 4))) return true;
+    return false;
+  };
 
   // ----- 水泥电线杆 (ISSUES B67; art-style.html「水泥电线杆和架空线」) -----
   // The streets whose panorama (百度全景 2014-22, one mid-street view each, 10-09) shows concrete poles and
@@ -6840,10 +6858,11 @@ let yardTrees = 0;
       }
       if (!target) { log(`[mini] 停车诱导屏: ${road} 和 ${crossRoad} 不相交`); continue; }
       let best = null;
-      along((r) => nameOf(r.n) === road && r.s === STD.MAIN, 12, (r) => r.w / 2 + 0.7, (x, y, ux, uy, nx, ny, r) => {
+      along((r) => nameOf(r.n) === road && r.s === STD.MAIN, 12, (r) => r.w / 2 + 1.15, (x, y, ux, uy, nx, ny, r) => {
         const d = Math.hypot(x - target[0], y - target[1]);
         if (d < 30 || d > 150) return false;
-        const ring = footprint(x, y, ux, uy, nx, ny, 0.9, 0.3);
+        // (The board faces the traffic, so its 1.7 m runs across the pavement: B118, it reached 0.1 m into the road.)
+        const ring = footprint(x, y, ux, uy, nx, ny, 0.15, 0.85);
         if (nearJunction(x, y, r, 10) || !free(ring, x, y)) return false;
         // Facing the traffic that comes on toward the junction.
         const toward = (target[0] - x) * ux + (target[1] - y) * uy > 0 ? 1 : -1;
@@ -6852,17 +6871,24 @@ let yardTrees = 0;
       }, 0.2);
       if (best) put(best.x, best.y, best.face, KIT.PARK, text(`${label}|${20 + Math.floor(hash01(best.x * 7 + best.y) * 180)}`), best.ring);
     }
-    // Public bike docks: one row of eight on each street the panoramas still show them on.
+    // Public bike docks: one row of eight on each street the panoramas still show them on, 1.85 m deep, 3.3 / 4.15 m
+    // along with the kiosk (B118: on the far side of the street the bikes and the kiosk reached 0.1 m into it). A
+    // street's 2.6 m pavement would keep 0.45 m beside it, so first just behind the pavement where nothing stands,
+    // then by the kerb.
     for (const road of ['东北街', '景德路']) {
       let done = false;
-      along((r) => nameOf(r.n) === road && frontOf(r) >= 2.4, 60, (r) => r.w / 2 + 1.1, (x, y, ux, uy, nx, ny, r) => {
-        if (done) return false;
-        const ring = footprint(x, y, ux, uy, nx, ny, 3.6, 0.6);
-        if (nearJunction(x, y, r, 8) || !free(ring, x, y)) return false;
-        put(x, y, Math.atan2(uy, ux), KIT.DOCK, 8, ring);
-        done = true;
-        return true;
-      });
+      for (const behind of [true, false]) {
+        along((r) => nameOf(r.n) === road && frontOf(r) >= 2.4, 60, (r) => (behind ? r.w / 2 + frontOf(r) + 0.6 : r.w / 2 + 0.95), (x, y, ux, uy, nx, ny, r) => {
+          if (done) return false;
+          const face = Math.atan2(-nx, ny), fx = Math.cos(face), fy = Math.sin(face);
+          const ring = [[-0.65, -3.3], [1.2, -3.3], [1.2, 4.15], [-0.65, 4.15]].flatMap(([p, q]) => [x - fy * p + fx * q, y + fx * p + fy * q]);
+          if (nearJunction(x, y, r, 8) || !free(ring, x, y) || (behind && crossesWalls(ring))) return false;
+          // (Turned round over the same ground: the rail and kiosk at the back, the bikes' backs to the street.)
+          put(x + nx * 0.55, y + ny * 0.55, Math.atan2(-Math.sin(face), -Math.cos(face)), KIT.DOCK, 8, ring);
+          done = true;
+          return true;
+        });
+      }
     }
     // Railings and planters (art-style.html「护栏和花箱」), only where 百度全景 shows them, each a stretch of a named
     // street round a real spot (suzhou-core metres, warped here), on one side (a compass direction):
@@ -7331,8 +7357,9 @@ let yardTrees = 0;
       ['van', '东花桥巷', [490, 944], null, { at: 'free' }],
       // C5 (2016-22). 中街路, 养育巷辅路: red poster boxes in the belts (the light boxes rule; #1, #5). 包衙前: stone balls.
       ['balls', '包衙前', [-972, 444], [-960, 444], { at: 'kerb' }],
-      // 斑竹巷: red and yellow water barriers at the corner (#2, 2017).
-      ['water', '斑竹巷', [-650, 128], [-640, 128], { at: 'kerb', n: 0 }],
+      // 斑竹巷: red and yellow water barriers at the corner (#2, 2017), by the wall a few metres in from 新春巷 (B118:
+      // at the corner itself they stood on the junction's asphalt).
+      ['water', '斑竹巷', [-642, 128], [-634, 128], { at: 'kerb', n: 0 }],
       // 新春巷: the 中国福利彩票 board over a shop (#5). 海红坊: more stalls under striped awnings (#1).
       ['ad', '新春巷', [-632, -26], [-632, -34], { n: 8, h: 2.6 }],
       ['stall', '海红坊', [-636, -12], [-636, 0]],
@@ -7358,7 +7385,8 @@ let yardTrees = 0;
       // factory's barrier (#2), cones (#7, #10), a P sign (#9).
       ['balls', '临顿路', [536, 74], [536, 80], { at: 'kerb' }],
       ['notice', '大儒巷', [504, 304], null, { at: 'kerb' }],
-      ['boom', '大儒巷', [548, 314], null, { at: 'back', face: 'along' }],
+      // (The arm across the gate, along the street: B118, turned `along` it reached across the pavement into the lane.)
+      ['boom', '大儒巷', [548, 314], null, { at: 'back' }],
       ['cones', '大儒巷', [744, 362], [752, 362], { at: 'kerb' }],
       ['psign', '大儒巷', [818, 374], null, { at: 'kerb' }],
       ['cones', '大儒巷', [858, 382], [864, 382], { at: 'kerb' }],
@@ -7382,17 +7410,19 @@ let yardTrees = 0;
       ['posts2', '东中市', [-837, 792], null, { at: 'kerb', n: 1 }],
       ['stall', '宋仙洲巷', [-990, 644], [-990, 648]],
       // 河沿街: blue bins under a shed (无名巷 #3), washing on a rack (无名巷 #5). 曹家巷: blue bins (#7).
-      ['blueBins', '河沿街', [-716, 846], null, { at: 'kerb' }],
+      // (The bins 12 m south of the bend: on it they stood out on the corner's asphalt, B118.)
+      ['blueBins', '河沿街', [-716, 834], null, { at: 'kerb' }],
       ['rack', '河沿街', [-608, 948], null, { at: 'kerb' }],
       ['blueBins', '曹家巷', [-890, 656], null, { at: 'kerb' }],
       // 桑叶弄: an estate's barrier arm and a red banner (#4). 沙皮巷: P signs (#1), a green lorry.
-      ['boom', '桑叶弄', [-512, 716], null, { at: 'back', face: 'along' }],
+      ['boom', '桑叶弄', [-512, 716], null, { at: 'back' }],
       ['banner', '桑叶弄', [-512, 722], [-512, 712], { n: 2, h: 2.4 }],
       ['psign', '沙皮巷', [-670, 668], null, { at: 'kerb' }],
       ['truck', '沙皮巷', [-680, 680], null],
       // 阁村坊巷: a yellow water barrier and a crowd barrier (#1). 马大箓巷: a red banner (#6).
-      ['water', '阁村坊巷', [-696, 588], null, { at: 'kerb', n: 1 }],
-      ['crowd', '阁村坊巷', [-690, 588], null, { at: 'kerb' }],
+      // (Clear of the corner with 王天井巷 and 高师巷, B118.)
+      ['water', '阁村坊巷', [-686, 588], null, { at: 'kerb', n: 1 }],
+      ['crowd', '阁村坊巷', [-680, 588], null, { at: 'kerb' }],
       ['banner', '马大箓巷', [-712, 478], [-700, 478], { n: 3, h: 1.6 }],
       // F4 (2015-19). 平江路: a wooden A-board (#1). 菉葭巷: no-parking (#3), a red banner, a painted wall and a warning
       // triangle (#4), wooden tubs and a wooden bin by the hotel (#6), granite blocks and a P sign (#8).
@@ -7527,7 +7557,10 @@ let yardTrees = 0;
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]), out = [];
       if (len < 0.5) return out;
       const others = kept.filter((r) => nameOf(r.n) !== street && !r.u && !r.b && r.k <= 3);
-      const blocked = (x, y) => others.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < r.w / 2 + 1) return true; return false; });
+      // (And off every carriageway, its own street's too where the street bends away from the line: 元和路's railed
+      // wall cut across its corner, B118.)
+      const blocked = (x, y) => onCarriageway([x - 0.15, y - 0.15, x + 0.15, y - 0.15, x + 0.15, y + 0.15, x - 0.15, y + 0.15])
+        || others.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < r.w / 2 + 1) return true; return false; });
       let from = null;
       for (let t = 0; t <= len + 1e-6; t += 0.5) {
         const f = Math.min(t, len) / len, x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
@@ -7551,12 +7584,52 @@ let yardTrees = 0;
       while (d < shift + 1.5 && !inside(d + 0.05)) d += 0.05;
       return d - 0.03;
     };
-    /** A fixture's spot: off the carriageways and out of the mouths of the other streets (R52's rule, B116). */
-    const spotFree = (x, y, street, r = 0.35) => !onCarriageway([x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r])
-      && !kept.some((q) => nameOf(q.n) !== street && q.k <= 3 && !q.u && !q.b && (() => { for (let j = 0; j + 3 < q.p.length; j += 2) if (closestOnSegment(x, y, ...q.p.slice(j, j + 4))[2] < q.w / 2 + 0.6) return true; return false; })());
-    /** The nearest free spot to (x, y) along the street (ux, uy), within 6 m either way, or null. */
-    const slideFree = (x, y, ux, uy, street, r) => {
-      for (const s of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) if (spotFree(x + ux * s, y + uy * s, street, r)) return [x + ux * s, y + uy * s];
+    /**
+     * The fixtures' footprints, [x0, x1, z0, z1] in their own frame (+z the way they face, x across it): each kind's
+     * `solid` in amenities.ts. (B118: only the spot itself was tested, 0.35 m about it, so 因果巷's row of public
+     * bikes, eight bikes and a kiosk 8 m long, stood on the pavement by its middle and reached across the lane.)
+     */
+    const FOOT = {
+      9: [-0.1, 0.1, -0.53, 0.53], 19: [-0.53, 0.53, -0.24, 0.24], 23: [-0.06, 0.06, -0.06, 0.06], 35: [-0.15, 0.15, -0.15, 0.15],
+      36: [-0.06, 0.06, -0.06, 0.06], 37: [-0.24, 0.24, -0.24, 0.24], 38: [-0.07, 0.07, -0.07, 0.07], 39: [-0.05, 0.05, -0.05, 0.05],
+      40: [-0.45, 1.55, -0.45, 0.45], 41: [-0.05, 0.05, -0.05, 0.05], 42: [-0.75, 0.75, -0.21, 0.21], 43: [-1.0, 1.0, -0.05, 0.05],
+      44: [-1.48, 1.48, -1.48, 1.48], 45: [-0.26, 0.26, -0.2, 0.2], 46: [-0.23, 0.23, -0.23, 0.23], 47: [-1.3, 1.3, -0.1, 0.1],
+      48: [-0.4, 0.4, -0.4, 0.4], 49: [-0.1, 0.1, -0.1, 0.1], 50: [-0.6, 0.6, -0.05, 0.05], 51: [-0.92, 0.92, -0.72, 0.72],
+      52: [-0.42, 0.42, -0.42, 0.42], 53: [-2.28, 2.0, -0.15, 0.15], 54: [-0.95, 0.95, -0.06, 0.06], 55: [-0.3, 0.3, -0.2, 0.2],
+      56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
+      60: [-0.05, 0.05, -0.05, 0.05],
+    };
+    /** A dock of n bikes: the rail along local z, the bikes across it to +x, the kiosk past its +z end. */
+    const dockFoot = (n) => [-0.65, 1.2, -n * 0.4 - 0.1, n * 0.4 + 0.95];
+    /** The footprint [x0, x1, z0, z1] of a fixture at (x, y) facing `face`, as a map ring. */
+    const ringOf = (x, y, face, [x0, x1, z0, z1]) => {
+      const fx = Math.cos(face), fy = Math.sin(face);
+      return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([p, q]) => [x - fy * p + fx * q, y + fx * p + fy * q]);
+    };
+    /** Whether a footprint is off the carriageways and out of the mouths of the other streets, all round (R52's rule, B116, B118). */
+    const fits = (ring, street) => {
+      if (onCarriageway(ring)) return false;
+      const pts = [];
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4, L = Math.hypot(ring[2 * j] - ring[2 * i], ring[2 * j + 1] - ring[2 * i + 1]), k = Math.max(1, Math.ceil(L / 0.5));
+        for (let t = 0; t < k; t++) pts.push([ring[2 * i] + ((ring[2 * j] - ring[2 * i]) * t) / k, ring[2 * i + 1] + ((ring[2 * j + 1] - ring[2 * i + 1]) * t) / k]);
+      }
+      return !kept.some((q) => nameOf(q.n) !== street && q.k <= 3 && !q.u && !q.b && pts.some(([x, y]) => { for (let j = 0; j + 3 < q.p.length; j += 2) if (closestOnSegment(x, y, ...q.p.slice(j, j + 4))[2] < q.w / 2 + 0.6) return true; return false; }));
+    };
+    /**
+     * The nearest spot to (x, y) where the footprint fits: back from the street (out, up to `push` m, clear of the houses)
+     * and along it (ux, uy, up to `slide` m either way, by half metres); or null. `behind`: off the pavement, clear of
+     * the houses and walls wherever it is.
+     */
+    const placeFree = (x, y, face, foot, out, ux, uy, street, push = 1.5, slide = 6, behind = false) => {
+      for (let s = 0; s <= slide + 1e-6; s += 0.5) {
+        for (const sg of s ? [s, -s] : [0]) {
+          for (let d = 0; d <= push + 1e-6; d += 0.1) {
+            const px = x + ux * sg + out[0] * d, py = y + uy * sg + out[1] * d, ring = ringOf(px, py, face, foot);
+            if (fits(ring, street) && (behind ? !solid.hits([ring], 0) && !crossesWalls(ring) : d === 0 || !solid.hits([ring], 0))) return [px, py];
+          }
+        }
+      }
       return null;
     };
     const KIND = { art: 0, hoard: 1, ad: 2, stall: 3, banner: 4, railwall: 5, archway: 6, balustrade: 7, wallart: 8, cases: 9, gantry: 10, pennants: 11 };
@@ -7568,9 +7641,11 @@ let yardTrees = 0;
       aboard: [45, 0], umbrella: [46, 0], umbrellas: [46, 3.2], flags: [47, 0], tubs: [48, 6], polePoster: [49, 0], chevron: [50, 0],
       kiosk: [51, 0], barrel: [52, 0], boom: [53, 0], notice: [54, 0], blocks: [55, 4], rack: [56, 0], blueBins: [57, 0],
       stoneTable: [58, 0], foodCart: [59, 0], triangle: [60, 0], sign: [23, 0], dock: [25, 0],
+      // (B118: the red-and-white and black-and-white posts, n 1 and 2, had no entry here and were never put down.)
+      posts2: [38, 1.5],
     };
     const CAR = { truck: 3, van: 4, container: 5, lorry: 6, crane: 7 };
-    const tally = {}, scape = street;
+    const tally = {}, scape = street, gaveWay = [];
     for (const [what, street, p0, p1, opts = {}] of SWEEP_FINDS) {
       const at = opts.at ?? (what in CAR ? 'road' : 'back');
       const L0 = lineOn(street, p0, p1, at, opts.off ?? 0, opts.len);
@@ -7578,8 +7653,20 @@ let yardTrees = 0;
       const { a, b, M } = L0, len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / (len || 1), uy = (b[1] - a[1]) / (len || 1);
       if (what in KIND) {
         if (what === 'stall') {
-          // Stalls of 2.6 m with a metre between, each built out toward the street from the line.
-          for (let s = 0; s + 2.6 <= len + 0.01; s += 3.6) finds.push(...[a[0] + ux * s, a[1] + uy * s, a[0] + ux * (s + 2.6), a[1] + uy * (s + 2.6)].map(r1), KIND.stall, finds.length / FIND_STRIDE % 8, 0);
+          // Stalls of 2.6 m with a metre between, each built out toward the street from the line (its trestles 1.1 m,
+          // the stool 0.6 more, the crates 0.9 m past its end), set back from the line as far as 1.5 m to keep it
+          // whole off the carriageway, or left out (B118: 新春巷's reached into the 4 m lane).
+          const sx = uy, sy = -ux;
+          for (let s = 0; s + 2.6 <= len + 0.01; s += 3.6) {
+            let put = null;
+            for (let d = 0; d <= 1.5 + 1e-6 && !put; d += 0.1) {
+              const p0 = [a[0] + ux * s - sx * d, a[1] + uy * s - sy * d], p1 = [p0[0] + ux * 2.6, p0[1] + uy * 2.6];
+              const ring = [p0[0] - ux * 0.2, p0[1] - uy * 0.2, p1[0] + ux * 0.9, p1[1] + uy * 0.9, p1[0] + ux * 0.9 + sx * 1.7, p1[1] + uy * 0.9 + sy * 1.7, p0[0] - ux * 0.2 + sx * 1.7, p0[1] - uy * 0.2 + sy * 1.7];
+              if (fits(ring, street)) put = [p0, p1];
+            }
+            if (!put) { tally['stall 让路'] = (tally['stall 让路'] ?? 0) + 1; gaveWay.push(`${street}stall`); continue; }
+            finds.push(...[...put[0], ...put[1]].map(r1), KIND.stall, finds.length / FIND_STRIDE % 8, 0);
+          }
           clearAlong(a, b, 2.5, false);
         } else if (what === 'ad' || what === 'banner' || what === 'archway' || what === 'wallart' || what === 'cases' || what === 'gantry') {
           // What hangs on a wall goes onto the nearest house front behind the line, a few cm proud of it (B116: at the
@@ -7601,21 +7688,39 @@ let yardTrees = 0;
         }
       } else if (what in FIX) {
         const [kind, step] = FIX[what];
+        // Away from the street, on the side the line is on.
+        const side = (a[0] - M.x) * -M.uy + (a[1] - M.y) * M.ux < 0 ? -1 : 1, out = [-M.uy * side, M.ux * side];
         if (!step || len < 0.1) {
-          // One, facing the street (or, `face: 'along'`, along it: a chevron on a median's nose, a barrier arm).
-          const face = opts.face === 'along' ? Math.atan2(M.uy, M.ux) + (opts.flip ? Math.PI : 0) : Math.atan2(M.y - a[1], M.x - a[0]);
-          const spot = slideFree(a[0], a[1], M.ux, M.uy, street, kind === 51 ? 1.0 : 0.35);
-          if (!spot) { tally[`${what} 让路`] = (tally[`${what} 让路`] ?? 0) + 1; continue; }
+          // One, facing the street (or, `face: 'along'`, along it: a chevron on a median's nose). A bike
+          // dock runs along the kerb (found with its frame's +x away from the street, then turned round below).
+          const face = what === 'dock' ? Math.atan2(-out[0], out[1])
+            : opts.face === 'along' ? Math.atan2(M.uy, M.ux) + (opts.flip ? Math.PI : 0) : Math.atan2(M.y - a[1], M.x - a[0]);
+          const foot = kind === 25 ? dockFoot(opts.n ?? 0) : FOOT[kind];
+          // (A dock on a pavement too narrow to leave 0.6 m beside it, as on 因果巷's 1.2 m, goes just behind the
+          // pavement where nothing stands there, the pavement kept clear: B118.)
+          const room = M.reach - M.half - 0.1 - 0.3 - (foot[1] - foot[0]);
+          const back = kind === 25 && room < 0.6 ? M.reach - M.half - 0.05 : null;
+          const spot = (back !== null ? placeFree(a[0] + out[0] * back, a[1] + out[1] * back, face, foot, out, M.ux, M.uy, street, 0.6, 12, true) : null)
+            ?? placeFree(a[0], a[1], face, foot, out, M.ux, M.uy, street);
+          if (!spot) { tally[`${what} 让路`] = (tally[`${what} 让路`] ?? 0) + 1; gaveWay.push(`${street}${what}`); continue; }
           a[0] = spot[0]; a[1] = spot[1];
-          estateFix.push(r1(a[0]), r1(a[1]), Math.round(face * 1000) / 1000, kind, kind === 9 ? (Math.round(a[0] + a[1]) & 7) : opts.n ?? 0);
-          clearAlong(a, [a[0] + 0.01, a[1]], 1.5, false);
+          // A dock the other way about over the same ground: the rail and kiosk at the back, the bikes' front wheels
+          // in the locks and their backs to the street (因果巷 2019, B118).
+          if (kind === 25) { a[0] += out[0] * 0.55; a[1] += out[1] * 0.55; }
+          const turned = kind === 25 ? face + Math.PI : face;
+          estateFix.push(r1(a[0]), r1(a[1]), Math.round(Math.atan2(Math.sin(turned), Math.cos(turned)) * 1000) / 1000, kind, kind === 9 ? (Math.round(a[0] + a[1]) & 7) : opts.n ?? 0);
+          clearAlong(a, [a[0] + 0.01, a[1]], kind === 25 ? 4.5 : 1.5, false);
         } else {
           const n = Math.max(1, Math.floor(len / step) + 1);
-          // (Blocks, tubs and umbrellas face the street, the rest along their line.)
-          const face = what === 'blocks' || what === 'tubs' || what === 'umbrellas' ? Math.atan2(M.y - a[1], M.x - a[0]) : Math.atan2(uy, ux);
+          // (All face the street, so the barriers' panels run along the line: B118, turned along it they stood across
+          // the pavement, 公园路's crowd barriers out into the road; each kept whole off the carriageway, a little
+          // further back if it must, else left out.)
+          // (Square to their own line, toward the street: on a short bent lane the nearest point of it can be off to the side.)
+          const fs = (M.x - a[0]) * -uy + (M.y - a[1]) * ux < 0 ? -1 : 1, face = Math.atan2(ux * fs, -uy * fs);
           for (let k = 0; k < n; k++) {
-            const x = a[0] + ux * step * k, y = a[1] + uy * step * k;
-            if (spotFree(x, y, street)) estateFix.push(r1(x), r1(y), Math.round(face * 1000) / 1000, kind, opts.n ?? k);
+            const spot = placeFree(a[0] + ux * step * k, a[1] + uy * step * k, face, FOOT[kind], out, ux, uy, street, 1.0, Math.min(1, step / 2));
+            if (spot) estateFix.push(r1(spot[0]), r1(spot[1]), Math.round(face * 1000) / 1000, kind, opts.n ?? k);
+            else { tally[`${what} 让路`] = (tally[`${what} 让路`] ?? 0) + 1; gaveWay.push(`${street}${what}#${k}`); }
           }
         }
       } else if (what === 'wall') {
@@ -7651,6 +7756,7 @@ let yardTrees = 0;
       tally[what] = (tally[what] ?? 0) + 1;
     }
     log(`[mini] 扫街补的街头元素 (B115): ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join('，')}`);
+    log(`[mini] 扫街补的街头元素让路的 (B118): ${gaveWay.join(' ')}`);
   }
 
   // Trees in the yards: open ground well clear of houses, walls, streets and water.

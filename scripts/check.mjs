@@ -63,6 +63,8 @@ const CHECKS = {
   'median-rails': ['中央护栏不伸进别的车道', 'R17', 4],
   'trees-on-carriageways': ['树不长在车道上', 'G4 R11 R17', 4],
   'furniture-on-carriageways': ['路名灯箱、指示牌、消防栓等街道设施和电线杆不立在车行道和路口中间', 'R52', 4],
+  'fixtures-on-carriageways': ['街道设施和扫街补的东西整个占地不伸进车行道和路口中间（件）', 'B118', 4],
+  'fixtures-block-pavements': ['街道设施和扫街补的东西在人行道上留得出 0.6 m 让人走（件）', 'B118', 4],
   'shelters-on-carriageways': ['公交候车亭不立在车行道和路口中间（个）', 'R53', 4],
   'belts-drawn':['绿化带画出来了（路口间中段没有的段数）', 'B58', 4],
   'lamps-in-streets': ['路灯不立在路中间', 'R38', 4],

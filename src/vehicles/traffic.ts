@@ -4,7 +4,7 @@ import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
 import { Path, type GraphEdge, type Leg, type RoadGraph } from '../world/roadGraph';
 import { DRIVING, DRIVING_CAB, FOOT_LEAN, FigureBatch, HERO_LOOK, RIDING, STANDING, newFooting, pedalPose, randomLook, ridePose, standPose, type Look, type Pose } from '../people/figures';
-import { CYCLES, cycleGeometry, cycleKind, cycleWheel } from './cycles';
+import { CYCLES, cycleGeometry, cycleKind, cycleWheel, type CycleKind } from './cycles';
 import { BODY } from '../people/body';
 import { HEADLAMPS, NIGHT } from '../world/night';
 import { RAIN } from '../world/weather';
@@ -1324,6 +1324,42 @@ export class Traffic {
     if (type === VehicleType.Car && CARS[model].scenic && !this.sights.some((p) => Math.hypot(p.x - x, p.y - y) < SIGHT_RADIUS)) return;
     // A town bicycle about the sights, now and then, in place of a shared one.
     if (type === VehicleType.Bike && looks() < 0.5 && this.sights.some((p) => Math.hypot(p.x - x, p.y - y) < SIGHT_RADIUS)) variant = 1;
+    this.enlist(type, model, variant, kind, cls, spec, leg, t, offset, x, y, z);
+  }
+
+  /**
+   * Someone setting off on a bike from (x, y) off the street (a public bike taken from its dock by someone in the
+   * crowd, ISSUES V39): onto the kerb lane of the nearest street it may use, going the way (dx, dy) (or the one
+   * way), out from where they are to the lane a few metres on. False if there's no street to hand or no room.
+   */
+  launch(type: VehicleType, x: number, y: number, z: number, dx: number, dy: number, color: THREE.Color, rider: Look): boolean {
+    const cls = laneClass(type, 0), spec = SPEC[type];
+    let best: { e: GraphEdge; s: number; d: number } | null = null;
+    this.graph.forEachNear(x, y, 15, (e: GraphEdge, s: number, d: number) => {
+      if (!e.elevated && this.canDrive(cls, e, spec.hw) && (!best || d < best.d)) best = { e, s, d };
+    });
+    if (!best) return false;
+    const { e, s } = best as { e: GraphEdge; s: number };
+    this.graph.point({ edge: e, dir: 1 }, s, 0, tmp);
+    const dir: 1 | -1 = e.oneway ? e.oneway : tmp[2] * dx + tmp[3] * dy >= 0 ? 1 : -1;
+    const leg: Leg = { edge: e, dir }, L = e.line.length;
+    const t0 = this.cut(this.startNode(leg), L), t1 = L - this.cut(this.graph.endNode(leg), L);
+    const t = (dir > 0 ? s : L - s) + 5;
+    if (t < t0 + 1 || t > t1 - 1) return false;
+    // The lane nearest the kerb (offsets are to the right of travel).
+    const offset = Math.max(...this.lanes(cls, e));
+    for (const o of this.agents) if (Math.hypot(o.x - x, o.y - y) < 4 && Math.abs(o.z - z) < LEVEL_GAP) return false;
+    this.enlist(type, 0, 0, isCycle(type) ? cycleKind(type, 0) : null, cls, spec, leg, t, offset, x, y, z, color, { ...rider, coat: true }, true);
+    return true;
+  }
+
+  /**
+   * A new vehicle in traffic on `leg` at t, `offset` across: its looks, who rides it, its route on (`kind`: the cycle
+   * kind its pace goes by). `from`: it starts at (x, y) off the lane and sets off from a standstill (launch); otherwise
+   * it is on the lane, under way.
+   */
+  private enlist(type: VehicleType, model: number, variant: number, kind: CycleKind | null, cls: number, spec: Spec, leg: Leg, t: number, offset: number, x: number, y: number, z: number, color?: THREE.Color, rider?: Look, from = false): void {
+    const edge = leg.edge;
     const colors = type === VehicleType.Car ? CARS[model].colors.map((c) => new THREE.Color(c)) : variant ? cycleKind(type, variant).colors.map((c) => new THREE.Color(c)) : BODY_COLORS[type];
     const green = type === VehicleType.Car && isGreen(model, looks());
     const plate = Math.floor(looks() * 251);
@@ -1332,12 +1368,12 @@ export class Traffic {
     const traits = type === VehicleType.Car ? carTraits(model, looks, green) | (passengers.some((p) => p.seat === 1) && (CARS[model].extra === 'taxi') ? 1 << 14 : 0) : Math.floor(looks() * 8);
     const sirens = type === VehicleType.Car && !!CARS[model].beacons && looks() < 0.4;
     const a: Agent = {
-      id: this.nextId++, type, model, variant, green, plate, traits, passengers, sirens, cls, spec, color: colors[Math.floor(Math.random() * colors.length)],
+      id: this.nextId++, type, model, variant, green, plate, traits, passengers, sirens, cls, spec, color: color ?? colors[Math.floor(Math.random() * colors.length)],
       driver: type === VehicleType.Car ? driverLook(model) : null,
       lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
       // (In the rain they ride in raincoats, ISSUES B81.)
-      rider: type === VehicleType.Ebike ? { ...(variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null,
+      rider: rider ?? (type === VehicleType.Ebike ? { ...(variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
@@ -1347,12 +1383,14 @@ export class Traffic {
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
     const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: t, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
+    // (Setting off from the pavement: out to the lane first.)
+    if (from) a.path.push(x, y);
     this.layLeg(a, plan, t);
     this.appendLane(a, plan, t);
     a.legs.push(plan);
     this.plan(a);
     if (kind) a.pace *= kind.pace;
-    a.speed = plan.limit * a.pace * 0.6;
+    a.speed = from ? 0 : plan.limit * a.pace * 0.6;
     this.pose(a, 0);
     this.agents.push(a);
   }
