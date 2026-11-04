@@ -5140,6 +5140,23 @@ const civicSites = [];
       // long whitewashed wall (both laid with the sweep's finds); on the east walk-ups behind hedges, then two-storey old
       // houses with garage doors.
       ['皇宫后', null, { 皇宫后: { east: [[[547, -371], ['estate']], [[564, -505], ['oldrow']]], west: [] } }],
+      // D3 (ISSUES B122). 装驾桥巷 (全景 2014-05, 2017-05 #1–9): at the 皮市街 end four-storey walk-ups over a fruit market
+      // and a corner shop; then the 1980s estates, four- and five-storey walk-ups (some painted dark red) behind
+      // whitewashed walls with lattice windows; west of 殿基巷 one- and two-storey old houses behind peeling walls under
+      // dark tiles, front doors and vegetable plots on the lane. Not the dark timber 仿古 shops it had.
+      ['装驾桥巷', null, { 装驾桥巷: [[[-90, 1076], ['walkup', 'store', 'walkup']], [[-165, 1060], ['estate']], [[-215, 1045], ['estate', 'oldhouse']], [[-320, 1020], ['oldhouse']]] }],
+      // 谢衙前 (2014-05 #1–2): on the north a courtyard house's tall white wall with a stone door frame, a one-storey
+      // shuttered shop under tiles, walk-ups behind; on the south an estate behind a lattice-windowed wall.
+      ['谢衙前', null, { 谢衙前: { north: ['oldhouse', 'walkup'], south: ['estate'] } }],
+      // 大王家巷 (2014-05, 2017-05 #1–10): the estates' grey-streaked four-storey walk-ups with iron window grilles, behind
+      // low walls under tiles; at its west end a long white wall with a stone doorway and two-storey shops (棋牌室).
+      ['大王家巷', null, { 大王家巷: [[[-160, 1190], ['estate']], [[-280, 1156], ['estate', 'oldrow']], [[-380, 1135], ['oldrow', 'walkup']]] }],
+      // 敬文里 (2017-05 #1–7): tall old whitewashed walls at its west end, then walk-ups of the estates both sides.
+      ['敬文里', null, { 敬文里: [[[-420, 1197], ['oldhouse', 'suzhou']], [[-320, 1218], ['estate']]] }],
+      // 前庙巷 (2014-05, 2017-05 #1–2): four-storey walk-ups, one-storey shuttered shops under tiles between them.
+      ['前庙巷', null, { 前庙巷: ['estate', 'oldrow', 'walkup'] }],
+      // 殿基巷 (2014-05, 2017-05 #1–4): one-storey white houses on the lane, walk-ups behind low walls.
+      ['殿基巷', null, { 殿基巷: ['oldhouse', 'estate'] }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -5176,6 +5193,9 @@ const civicSites = [];
       // looking 358°); 苏州国际预科学校's on the south side, a folding gate between brick piers (looking 176°).
       ['苏州第一中学', '元和路', [466, -326], 7, 0.3],
       ['苏州国际预科学校', '元和路', [466, -355], 6, 0.6],
+      // D3 (B122): on 大王家巷's north side, green iron gates through a three-storey white block, the playground behind
+      // (全景 2017-05 大王家巷 #2 looking 339°). OSM puts 苏州敬文实验小学 just north of it; the name is ours, not read.
+      ['苏州敬文实验小学', '大王家巷', [-192, 1189], 5, 0.85],
     ];
     for (const [name, street, [rx, ry], width, drawn] of ESTATE_GATES) {
       const F = streetFrameAt(street, rx, ry);
@@ -5669,6 +5689,36 @@ const civicSites = [];
       plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat() });
       civicKeepOut.push(ring);
       done.push(`察院场北空地 清 ${cleared}`);
+    }
+    // D3 (ISSUES B122): the north-east corner of 人民路 and 西北街 is 北寺塔's forecourt, not houses (全景 2017-05 无名巷 #5, #8,
+    // 2021-04 人民路 #1 #21, satellite): a square of light paving with a bed of red shrubs and young trees at the corner,
+    // granite balls along 西北街, the temple's yellow wall only some 45 m north of the corner; east of it an asphalt car
+    // park packed with cars and e-bikes. Across 西北街 the south-east corner is a garden of camphors and red shrubs before
+    // the 仿古 rows (2021-04 人民路 #12 #21).
+    {
+      const open = (b) => !Array.isArray(b) && (b.n != null || b.civic);
+      const square = warpFlat([-483, 1306, -444, 1306, -444, 1343, -483, 1343], true, 3);
+      const carPark = warpFlat([-442, 1306, -405, 1306, -405, 1345, -442, 1345], true, 3);
+      const garden = warpFlat([-466, 1252, -428, 1252, -428, 1290, -466, 1290], true, 3);
+      let cleared = 0;
+      for (const [ring, pv] of [[square, 1], [carPark, 0]]) {
+        cleared += clearSite(ring, open);
+        plazas.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), ...(pv ? { pv: 1 } : {}) });
+        civicKeepOut.push(ring);
+      }
+      cleared += clearSite(garden, open);
+      lawn(garden, 0);
+      civicKeepOut.push(garden);
+      // The corner bed on the square and the garden's trees, by real point.
+      const bed = warpFlat([-478, 1309, -452, 1309, -452, 1320, -478, 1320], true, 3);
+      lawn(bed, 0);
+      for (const [x, y, sc, kind] of [[-474, 1315, 0.7, TREE.PLANE], [-462, 1316, 0.7, TREE.PLANE], [-456, 1312, 0.65, TREE.PLANE],
+        [-460, 1260, 1.1, TREE.CAMPHOR], [-448, 1272, 1.15, TREE.CAMPHOR], [-436, 1258, 1.0, TREE.CAMPHOR], [-456, 1282, 1.05, TREE.CAMPHOR], [-438, 1284, 0.95, TREE.CAMPHOR]]) {
+        const [tx, ty] = warp(x, y);
+        civicTrees.push(r1(tx), r1(ty), sc, kind);
+      }
+      for (const [x, y] of [[-470, 1312], [-452, 1310], [-458, 1268], [-444, 1262], [-450, 1284]]) { const [tx, ty] = warp(x, y); civicTrees.push(r1(tx), r1(ty), 0.8, TREE.SHRUB); }
+      done.push(`北寺塔前广场、停车场、西北街口小园 清 ${cleared}`);
     }
     // 美罗商城 at the north-east corner of 人民路 and 观前街 (全景 2015-07): a dark glass curtain wall all round, B105
     // (the user, 11-03: earlier "leave the malls" decisions no longer hold). The two commercial blocks nearest the real corner.
@@ -7797,6 +7847,15 @@ let yardTrees = 0;
       ['wwall', '皇宫后', [550, -462], [562, -540]],
       // 定慧寺巷's little garden (#4): stone tables and benches by the pavilion.
       ['stoneTable', '定慧寺巷', [884, -350], null, { at: 'back', off: 2 }],
+      // D3 (B122). Granite balls along 西北街 before 北寺塔's forecourt (2017-05 无名巷 #8, 2019-04 西北街 #1).
+      ['balls', '西北街', [-476, 1303], [-450, 1306], { at: 'kerb' }],
+      // 装驾桥巷's fruit market at the 皮市街 end, stalls under umbrellas on both sides (2014-05 #1).
+      ['stall', '装驾桥巷', [-82, 1081], [-98, 1078]],
+      ['stall', '装驾桥巷', [-86, 1071], [-100, 1068]],
+      ['umbrella', '装驾桥巷', [-104, 1077], null, { at: 'back', n: 1 }],
+      // A convex mirror where 敬文里 bends (2017-05 #3); the estate's blue-bin station on 大王家巷 (#6).
+      ['mirror', '敬文里', [-366, 1205], null, { at: 'kerb' }],
+      ['blueBins', '大王家巷', [-282, 1160], null, { at: 'kerb', n: 1 }],
     ];
     const nearOn = (name, x, y) => {
       let best = null;

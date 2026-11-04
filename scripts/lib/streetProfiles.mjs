@@ -88,11 +88,16 @@ export const PROFILES = {
       { name: '因果巷—白塔西路', until: '白塔西路', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['midrise', 'fanggu'], right: ['midrise', 'fanggu'] },
       // 白塔西路 to 桃花坞: railing, belts of green hedge with young plane trees in them (全景 2022-09, ISSUES B58;
       // the red-leaved flower beds were before), six-storey flats giving way to new three-storey 仿古 rows.
-      { name: '白塔西路—桃花坞', until: '西北街', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.PLANE, treeScale: 0.75, left: ['midrise', 'fanggu', 'fanggu'], right: ['midrise', 'fanggu', 'fanggu'] },
+      // (D3, B122: as far as 装驾桥巷 white hotels and six-storey offices with blue glass among the 仿古 rows, 全景 2017-05,
+      // 2022-09 人民路 #10–14; north of it both sides are one run of new three-storey 仿古 blocks, white walls, grey timber
+      // frames and balconies, shops under them, to 西北街, #2–9 #17–18. The six-storey flats stood there till B122.)
+      { name: '白塔西路—装驾桥巷', until: '装驾桥巷', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.PLANE, treeScale: 0.75, left: ['midrise', 'fanggu', 'fanggu'], right: ['office', 'midrise', 'fanggu'] },
+      { name: '装驾桥巷—桃花坞', until: '西北街', median: 'rail', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.PLANE, treeScale: 0.75, left: ['fanggu'], right: ['fanggu'] },
       // 北寺塔: the temple's yellow wall on the east, 仿古 houses and the silk museum on the west. A double yellow line,
       // kerbed belts of low hedge with young trees in them, a non-motor lane outside each; whitewashed plane trees and
       // lantern lamps in the pavements, in front of the wall too (全景 2016, 2022-09; ISSUES B29 B58 R43).
-      { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'paint', split: 'belt', belt: 1.6, motor: 7.3, lane: 2.6, tree: TREE.PLANE, treeScale: 0.55, walkTrees: true, walkTree: TREE.PLANE, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 110, side: 'right', color: 'yellow' }] },
+      { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'paint', split: 'belt', belt: 1.6, motor: 7.3, lane: 2.6, tree: TREE.PLANE, treeScale: 0.55, walkTrees: true, walkTree: TREE.PLANE, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
+      // (B122: the wall starts some 45 m north of 西北街; the temple's forecourt and its car park are before it, build-mini.)
       // On to 平门: plane trees again, double yellow line, two- and three-storey 仿古 rows.
       { name: '北寺塔—平门', median: 'paint', split: 'belt', belt: 2.2, motor: 7.0, lane: 3.5, tree: TREE.PLANE, left: ['fanggu', 'suzhou'], right: ['fanggu', 'suzhou', 'midrise'] },
     ],
@@ -371,7 +376,12 @@ export const PROFILES = {
   // 2022: 民国 fronts and 仿古 shops of two and three storeys.
   西中市: { fronts: true, sections: [{ name: '西中市', left: ['minguo', 'suzhou'], right: ['minguo', 'suzhou'] }] },
   // 2019: white walk-ups of three and four storeys, shops under them.
-  皮市街: { fronts: true, sections: [{ name: '皮市街', left: ['walkup'], right: ['walkup'] }] },
+  // (D3, B122: north of 白塔西路 two-storey shabby shophouses under tiled eaves between the three- and four-storey
+  // white-tiled walk-ups, red awnings, 全景 2019-04 皮市街 #1–10.)
+  皮市街: { fronts: true, from: '南', sections: [
+    { name: '白塔西路以南', until: '白塔西路', left: ['walkup'], right: ['walkup'] },
+    { name: '白塔西路以北', left: ['walkup', 'oldrow', 'walkup', 'suzhou'], right: ['oldrow', 'walkup', 'suzhou', 'walkup'] },
+  ] },
   // 2020-22: two-storey white 苏式 houses (the city wall across the road).
   平四路: { fronts: true, sections: [{ name: '平四路', left: ['suzhou'], right: ['suzhou'] }] },
   // 2019: five-storey walk-ups among trees.
@@ -403,9 +413,11 @@ export const PROFILES = {
   // 2019: two- and three-storey white shop rows. One way east; from a little past 人民路 to short of 齐门路 a side road
   // (西北街辅路) along the south kerb where cars park and bikes ride, behind a kerbed belt of red-leaved shrubs with
   // whitewashed plane trees (全景 2019-04, R43).
+  // (D3, B122: by 人民路 the done-up white two- and three-storey rows; past them old two-storey shops peeling under
+  // dark tiles, poles and wires, and the odd three-storey white-tiled walk-up, 全景 2016-03, 2019-04 西北街 #2–12.)
   西北街: { fronts: true, road: true, from: '西', sections: [
     { name: '人民路口', until: ['人民路', '庭园路', 0.2], median: null, split: 'paint', motor: 6.6, lane: 0, left: ['suzhou'], right: ['suzhou'] },
-    { name: '辅路', until: ['庭园路', '齐门路', 0.85], median: null, split: 'belt', belt: 1.5, motor: 6.6, lane: 3.0, tree: TREE.PLANE, hedge: 'red', walkTrees: true, left: ['suzhou'], right: ['suzhou'] },
+    { name: '辅路', until: ['庭园路', '齐门路', 0.85], median: null, split: 'belt', belt: 1.5, motor: 6.6, lane: 3.0, tree: TREE.PLANE, hedge: 'red', walkTrees: true, left: ['oldrow', 'suzhou', 'oldrow', 'walkup'], right: ['oldrow', 'oldrow', 'walkup', 'suzhou'] },
     { name: '齐门路口', median: null, split: 'paint', motor: 6.6, lane: 0, left: ['suzhou'], right: ['suzhou'] },
   ] },
   // 2020-22: three- and four-storey white walk-ups with shops.
@@ -504,6 +516,9 @@ export const FRONTAGE = {
   // The old town's own low houses (白塔西路's south side, 闾邱坊巷's west end; ISSUES B107): one and two storeys under
   // dark tiles, whitewash gone grey, shuttered shops and timber doors; the old wear grade (b.od) whatever the street.
   oldrow: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true },
+  // The same old houses where people only live (装驾桥巷's west end, ISSUES B122): front doors and barred windows on the
+  // lane, no shops (b.ns). Only QUARTERS takes it.
+  oldhouse: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true, noShops: true },
   // Old two-storey workshops and stores (北园路 by 普福寺路, ISSUES B114): flat roofs, grey render, roller shutters; old grade.
   shed: { style: 'modern', storeys: [1, 2], width: [14, 30], depth: [9, 12], level: 3.4, old: true },
   // A 1980s estate's walk-up seen from its lane (东百花巷, 花驳巷; ISSUES B109): four or five storeys set back `back` m

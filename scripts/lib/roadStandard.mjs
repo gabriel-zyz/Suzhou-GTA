@@ -92,6 +92,12 @@ const LANE_PARTS = {
   西二路: [{ s: STD.STREET, w: 9 }],
   东一路: [{ s: STD.STREET, w: 8 }],
   定慧寺巷: [{ to: '官太尉桥', s: STD.LANE, w: 6, brick: true }],
+  // 装驾桥巷 (D3, R59; 全景 2014-05, 2017-05): from 皮市街 to 殿基巷 about 6 m with cars parked along it and a fruit
+  // market at the 皮市街 end; west of 殿基巷 a lane of 3.5–4.5 m between old whitewashed walls, cars squeezing through.
+  装驾桥巷: [
+    { to: '殿基巷', s: STD.LANE, w: 4.5 },
+    { from: '殿基巷', s: STD.LANE, w: 6 },
+  ],
   // 专诸巷 (2014, 2019): about 4.5 m of setts between walls from 五爱巷 to 天库前, cars parked; about 5.5 m with
   // narrow pavements on to 西中市; the 景德路 end as the data has it (ISSUES R36).
   专诸巷: [
@@ -135,6 +141,8 @@ const LANE_WIDTHS = {
   梵门桥弄: 4.5, 阔家头巷: 4.5, 迎枫桥弄: 4.5, 皇宫后: 3, 鹅颈湾: 8, 胥门路: 7.5, 宝林寺前: 3, 大石头巷: 5.5, 张家巷: 4.5,
   东百花巷: 4.5, 剪金桥巷: 4.5, 长洲路: 4.5, 仓米巷: 4.5, 包衙前: 4.5, 祥符寺巷: 4.5, 西百花巷: 4.5, 三茅观巷: 4.5,
   石匠弄: 6.5, 乔司空巷: 9, 宋仙洲巷: 6, 网师巷: 4.5, 因果巷: 9,
+  // D3 (the grid sweep, ISSUES R59, 全景 2014-17): concrete pavers between the estates' walls, cars parked along one side.
+  大王家巷: 4.5, 前庙巷: 4.5,
 };
 /**
  * The lanes of 苏州大学's main campus, behind the barrier at its north gate (B11): the town's traffic stays out
