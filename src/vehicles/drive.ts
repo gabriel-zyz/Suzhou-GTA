@@ -918,25 +918,32 @@ export class Driver implements Driven {
     this.freed = true;
   }
 
-  /** Whether the body would stand at (x, y) facing `heading`, `margin` m clear of everything, on ground level with it (height z). */
+  /**
+   * Whether the body would stand at (x, y) facing `heading`, `margin` m clear of everything, its wheels on one run of
+   * ground: the ground there no more than a step from z, give or take a slope's rise to it, and under each part of the
+   * body within 0.3 m of the ground at the middle, plus what a slope of 1 in 3 rises over the distance (a lane up a
+   * humped bridge, ISSUES T28: level within 0.3 m of the height it was at, nowhere on the ramp would do).
+   */
   standsClear(x: number, y: number, heading: number, z: number, margin = FREE_MARGIN): boolean {
     const h = this.handling, v = this.vehicle, c = this.circle;
     const fx = Math.sin(heading), fy = -Math.cos(heading), r = h.radius + margin;
+    const ground = this.terrain.heightAt(x, y, z);
+    if (Math.abs(ground - z) > 0.3 + Math.hypot(x - v.x, y - v.y) / 3) return false;
     for (const off of h.circles) {
       const cx = x + fx * off, cy = y + fy * off;
       for (const side of [-1, 0, 1]) {
         // Along the middle and out to the corners (a car's body is wider than its circles reach at the ends).
         const px = cx + fy * side * Math.max(0, h.hw - h.radius), py = cy - fx * side * Math.max(0, h.hw - h.radius);
-        if (this.terrain.isOpenWater(px, py, z) || Math.abs(this.terrain.heightAt(px, py, z) - z) > 0.3) return false;
+        if (this.terrain.isOpenWater(px, py, ground) || Math.abs(this.terrain.heightAt(px, py, ground) - ground) > 0.3 + Math.hypot(px - x, py - y) / 3) return false;
       }
       c.x = cx; c.y = cy;
-      this.walls.resolveCircle(c, r, z, true);
-      for (const o of this.others) if (!o.soft) o.resolveCircle(c, r, z);
-      this.fleet.resolveCircle(c, r, v, z);
+      this.walls.resolveCircle(c, r, ground, true);
+      for (const o of this.others) if (!o.soft) o.resolveCircle(c, r, ground);
+      this.fleet.resolveCircle(c, r, v, ground);
       if (Math.hypot(c.x - cx, c.y - cy) > 1e-3) return false;
     }
     let hit = false;
-    this.posts?.near(x, y, h.hl + 1, z, (_it, px, py, pr) => {
+    this.posts?.near(x, y, h.hl + 1, ground, (_it, px, py, pr) => {
       if (!hit && contact(px, py, pr + margin, x, y, heading, h.hw, h.hl, this.c4)) hit = true;
     });
     return !hit;

@@ -535,6 +535,20 @@ export class Crowd {
     return hit;
   }
 
+  /** The way out of the carriageway (x, y) is in, as offKerb has it, to just past its kerb: [ux, uy, distance], or null. */
+  private kerbOut(x: number, y: number): [number, number, number] | null {
+    let best: [number, number, number] | null = null;
+    this.graph.forEachNear(x, y, 12, (e, s, d) => {
+      if (e.k > RoadClass.Minor || e.elevated || e.s === null || e.s > RoadStandard.Street || d >= e.w / 2 - 0.1) return;
+      this.graph.point({ edge: e, dir: 1 }, s, 0, tmp);
+      const ox = x - tmp[0], oy = y - tmp[1], od = Math.hypot(ox, oy);
+      if (od < 0.5) return;
+      const left = e.w / 2 + 0.05 - d;
+      if (!best || left > best[2]) best = [ox / od, oy / od, left];
+    });
+    return best;
+  }
+
   /**
    * How far (up to `reach`) someone can walk from where they are, turned `angle` (rad, + = left) from (ux, uy).
    * `kerb`: the kerb of a street's carriageway stops them too (walking along a pavement, ISSUES P36).
@@ -2590,6 +2604,18 @@ export class Crowd {
       if (!this.offKerb(nx, p.y)) pos.y = p.y;
       else if (!this.offKerb(p.x, ny)) pos.x = p.x;
       else { pos.x = p.x; pos.y = p.y; }
+    }
+    // Found out in a carriageway while just walking (not crossing, no way over planned): back up onto the kerb at a
+    // walker's pace. (At a lane's mouth onto a dual carriageway people stood still 0.4 m out in the road, waiting
+    // their turn round the corner: 西麒麟巷 at 养育巷, 九胜巷 at 人民路, the crossings check from B113 to B123; T28.)
+    // (Not someone coming to watch, arguing or squared up: they go where it happened, T28.)
+    if (p.state === State.Walk && !p.crossing && !p.route.length && !p.bus && !p.watch && !p.argue && !p.fight && !p.grudge && !p.fleeFrom) {
+      const out = this.kerbOut(pos.x, pos.y);
+      if (out) {
+        const step = Math.min(out[2], 1.2 * dt);
+        pos.x += out[0] * step;
+        pos.y += out[1] * step;
+      }
     }
     // Nor shoved through a shop's door from the street (round a tree by its door, ISSUES P5): they stay outside.
     if (this.indoors(pos.x, pos.y) && !this.indoors(p.x, p.y)) {

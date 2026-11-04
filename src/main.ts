@@ -21,6 +21,7 @@ import { Signs, signGlows } from './world/signs';
 import { ShopFronts, STEP } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
+import { keepWalkwaysClear } from './world/walkways';
 import { dockPads } from './world/dockPads';
 import { buildPoles } from './world/poles';
 import { TurnLanes } from './world/turnLanes';
@@ -339,7 +340,10 @@ async function main(): Promise<void> {
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
   walls.addSolid(civicColliders(world));
-  // The old estates' bike sheds, waste points, parcel lockers and fitness machines (ISSUES B65).
+  // The old estates' bike sheds, waste points, parcel lockers and fitness machines (ISSUES B65). (The street
+  // furniture first measured on the pavements as drawn, slid along or left out where it leaves no room: T28.)
+  const cleared = keepWalkwaysClear(world, pavements, graph, terrain);
+  if (cleared.moved || cleared.dropped) console.info(`[walkways] ${cleared.moved} moved along, ${cleared.dropped} left out`);
   const amenities = buildAmenities(world, terrain, anisotropy);
   walls.addSolid(amenities.colliders);
   // Concrete utility poles and their lines down the lanes (ISSUES B67).

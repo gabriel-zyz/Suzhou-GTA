@@ -1202,6 +1202,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           }
           for (let s = 0; ok && s < dist - 1; s += 0.8) {
             const x = sx + ux * s, y = sy + uy * s;
+            // (On the level all the way, and over no planted belt's kerb, a car's width across: a run into 乐桥's
+            // underpass ramp had the car stop short of the one it was to hit, P51, T28.)
+            for (const off of [-0.9, 0, 0.9]) {
+              const px = x - uy * off, py = y + ux * off;
+              if (Math.abs(terrain.heightAt(px, py, z) - z) > 0.25 || belts.contains(px, py)) ok = false;
+            }
             const post = posts.nearest(x, y, 1.5, ['trunk', 'lamp', 'fixture', 'sapling']);
             if (post && post.it !== it) ok = false;
             const v = fleet.nearest(x, y, 2.2, z);
@@ -1384,6 +1390,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           if (crowd.free(x, y) && !crowd.offKerb(x, y)) sp = { x, y };
         }
         if (!sp) continue;
+        // (Each street corner from a crowd and a seed of its own: the first took over whoever the checks before had
+        // left about, and who came to watch went by them, P51, T28.)
+        crowd.reset();
+        Math.random = seeded(900 + watchRuns);
         watchRuns++;
         const far = { x: sp.x + 100, y: sp.y, z: terrain.heightAt(sp.x + 100, sp.y), speed: 0, vehicle: null };
         player.teleport(far.x, far.y);
@@ -2186,21 +2196,34 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
 
       // V21：轿车追尾 11 m/s：被撞车的后备厢盖弹开（盖子立起来）；4 m/s 碰一下不开。
       const boots: [number, number][] = [];
-      let bootRuns = 0;
-      for (const run of openRuns(34, 4)) {
-        const fast = bootRuns < 2;
-        bootRuns++;
+      let bootRuns = 0, missed = 0, fastRuns = 0;
+      for (const run of openRuns(34, 8)) {
+        if (bootRuns >= 4) break;
+        const fast = fastRuns < 2;
+        // (Each from a seed of its own: which car is hit, and so how heavy, went by what the checks before had drawn,
+        // and the knock came out either side of V26's 4.8 now and then: P51, T28.)
+        const random = Math.random;
+        Math.random = seeded(800 + bootRuns + missed);
         const h = Math.atan2(Math.cos(run.ang), -Math.sin(run.ang));
         const x = run.sx + run.ux * 14, y = run.sy + run.uy * 14;
         const target = fleet.spawn(VehicleType.Car, x, y, h, 2, run.z, undefined, 0);
         target.transient = true;
-        drive(run, fast ? 11 : 4);
-        step(150);
+        // Held at its speed till it meets the car (coasting the 14 m it came in at 7.4–8.4 m/s, right on V26's 4.8 m/s
+        // change, and the slow one stopped 8 m short and never touched it: P51, T28).
+        const car = drive(run, fast ? 11 : 4);
+        step(150, () => { if (g.driver && Math.hypot(car.x - x, car.y - y) > 4.8) g.driver.speed = Math.max(g.driver.speed, fast ? 11 : 4); });
+        // (A run where it never reached the car, something the checks before had left lying in the way, says
+        // nothing about the boot: another run instead, T28.)
+        const hit = Math.hypot(target.x - x, target.y - y) > 0.05;
+        if (!hit) { missed++; tidy(); Math.random = random; continue; }
+        bootRuns++;
+        if (fast) fastRuns++;
         const open = !!((target.wreck?.look.x ?? 0) & 32);
         if (open !== fast) boots.push([x, y]);
         tidy();
+        Math.random = random;
       }
-      await check('boot-pops', () => ({ value: boots.length, detail: [`${bootRuns} 次追尾停着的轿车（2 次 11 m/s、2 次 4 m/s）`, ...(boots.length ? [`快的没开或慢的开了：${places(boots)}`] : [])] }));
+      await check('boot-pops', () => ({ value: boots.length + (bootRuns < 4 ? 1 : 0), detail: [`${bootRuns} 次追尾停着的轿车（2 次 11 m/s、2 次 4 m/s）${missed ? `，${missed} 条跑道没撞上、换了` : ''}`, ...(boots.length ? [`快的没开或慢的开了：${places(boots)}`] : [])] }));
 
       // P30：单车、电动车停着按住 S：一下一下往后挪，3 秒退 0.5–1.5 m、没往前走；推的时候左脚踩在地上（脚踝离地 12 cm 内），头往后看。各 2 次。
       const backs: [number, number][] = [], backWhy: string[] = [];
@@ -2509,9 +2532,37 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
 
   // P43：踉跄和体力：慢跑撞墙往后踉跄、冲刺撞墙摔倒、走路撞墙没事；冲刺约 13 秒喘不上气只能慢跑，歇一会儿又能冲刺；
   // 冲刺撞人自己也踉跄或一起倒。不对的次数。
+  /**
+   * The player as the game starts them, whatever the checks before left (P51, T28: a sprint run winded, punches
+   * taken still counting, people squared up round the spawn): on their feet and still, rested, unbeaten, the crowd
+   * started over.
+   */
+  const freshPlayer = () => {
+    const player = g.player;
+    player.recover();
+    player.stamina = 1;
+    player.winded = false;
+    player.beaten = 0;
+    player.velocity.set(0, 0);
+    player.speed = 0;
+    player.fall = null;
+    g.crowd.reset();
+  };
+  /** Whether a run of `d` m from (x, y) heading h (map: 0 north) is open: room to stand all along, no wall across it, no shop's floor (P51, T28: the sprint ran into a shop off 观前街 and stood at its counter). */
+  const openRun = (x: number, y: number, z: number, h: number, d: number) => {
+    for (let s = 1; s <= d; s += 1) {
+      const px = x + Math.sin(h) * s, py = y - Math.cos(h) * s;
+      if (!g.player.roomAt(px, py, z) || g.shops.roomAt(px, py) !== null) return false;
+    }
+    return walls.raycast(x, y, z + 1, x + Math.sin(h) * d, y - Math.cos(h) * d, z + 1) >= 1;
+  };
+
   await check('stagger-breath', () => {
     const player = g.player;
     const bad: string[] = [];
+    const random = Math.random;
+    Math.random = seeded(43);
+    freshPlayer();
     const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
     const keys = new Set<string>();
     const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: () => false, endFrame: () => {} };
@@ -2552,7 +2603,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     }
     // Breath: sprinting on (put back at the start whenever something's in the way), then resting.
     const z0 = terrain.heightAt(sx, sy, 0);
-    const open = [...Array(16).keys()].map((k) => (k * Math.PI) / 8).find((h) => [2, 4, 6, 8, 10].every((d) => player.roomAt(sx + Math.sin(h) * d, sy - Math.cos(h) * d, z0)));
+    const open = [...Array(16).keys()].map((k) => (k * Math.PI) / 8).find((h) => openRun(sx, sy, z0, h, 10));
     if (open === undefined) bad.push('出生点附近找不到 10 m 空地');
     else {
       player.recover();
@@ -2593,6 +2644,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     player.fall = null;
     player.recover();
     player.teleport(home.x, home.y, home.heading, home.z);
+    Math.random = random;
     return { value: bad.length, detail: [`${sides.length} 面墙`, ...bad.slice(0, 12)] };
   });
 
@@ -2648,7 +2700,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       return o;
     };
     try {
-      player.recover();
+      freshPlayer();
       player.teleport(world.spawn.x, world.spawn.y, world.spawn.heading);
       sim(30);
       const ends: Record<string, number> = {};
@@ -2690,9 +2742,11 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         keys.add('KeyW');
         keys.add('ShiftLeft');
         let fired = false;
+        // (Whoever the shove lands on: someone stepping in between at the last goes down instead, P44, T28.)
+        const down = () => crowd.peds.filter((q: { rag: unknown }) => q.rag).length, before = down();
         sim(90, () => (!fired && Math.hypot(r.x - player.position.x, r.y + player.position.z) < 1.6 ? ((fired = true), 'shove') : null), r);
         keys.clear();
-        if (!r.rag) runUp++;
+        if (!r.rag && down() <= before) runUp++;
         crowd.reset();
         sim(2);
       }
