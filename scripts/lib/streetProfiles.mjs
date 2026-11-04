@@ -240,7 +240,8 @@ export const PROFILES = {
     from: '北',
     sections: [
       // (The opening-out for 干将路 starts at 吴直殿巷: 全景 2022-09, R43.)
-      { name: '景德路—吴直殿巷', until: '吴直殿巷', median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      // (B117: the belts' trees are planes, bare in 全景 2020-03 #2, their trunks whitewashed, 2017–22.)
+      { name: '景德路—吴直殿巷', until: '吴直殿巷', median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.PLANE_STREET, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
       { name: '干将路口', until: '花街巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['office', 'midrise'], right: ['office', 'midrise'] },
       { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
     ],

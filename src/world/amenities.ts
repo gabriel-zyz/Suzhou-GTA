@@ -1267,8 +1267,9 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       for (const x of [-0.85, 0.85]) add(box(0.06, 0.03, 0.6), at(x, 0.015, 0), C('#3a3c40'));
       solid(-1.0, 1.0, -0.05, 0.05, 1.1);
     } else if (kind === Amenity.Canopy) {
-      // A blue folding canopy (公园路 2022, by a school gate): 3 m square on four thin legs, a shallow peak, a valance.
-      const blue = C('#1f5fae');
+      // A blue folding canopy (公园路 2022, by a school gate): 3 m square on four thin legs, a shallow peak, a valance;
+      // n odd a red one (养育巷 2020, B117).
+      const blue = C(n % 2 ? '#b8322a' : '#1f5fae');
       for (const x of [-1.45, 1.45]) for (const z of [-1.45, 1.45]) add(cyl(0.025, 2.35, 6), at(x, 1.175, z), C('#c9ccd0'));
       add(new THREE.ConeGeometry(2.15, 0.45, 4, 1).rotateY(Math.PI / 4), at(0, 2.6, 0), blue);
       for (const [x, z, w, d] of [[0, 1.5, 3.0, 0.02], [0, -1.5, 3.0, 0.02], [1.5, 0, 0.02, 3.0], [-1.5, 0, 0.02, 3.0]]) add(box(w, 0.25, d), at(x, 2.25, z), blue);
