@@ -18,7 +18,7 @@ export const VEHICLE = { CAR: 0, EBIKE: 1, BIKE: 3 };
  * bamboo; shrubs and potted plants are the small green at street level. 道前街's ginkgos
  * are in their autumn gold (GINKGO_GOLD; _STREET with the trunk whitewashed, in the pavement).
  */
-export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9, PLANTER: 12, GINKGO_GOLD: 13, GINKGO_GOLD_STREET: 14 };
+export const TREE = { CAMPHOR: 0, PLANE: 1, WILLOW: 2, OSMANTHUS: 3, PINE: 4, BAMBOO: 5, MAPLE: 6, GINKGO: 7, SHRUB: 8, POT: 9, PLANTER: 12, GINKGO_GOLD: 13, GINKGO_GOLD_STREET: 14, CRAPE_MYRTLE: 15, PALM: 16, PLANE_STREET: 10, CAMPHOR_STREET: 11 };
 export const TREE_STRIDE = 4;
 /** The plain signboard looks 0-9 (LEGACY_LOOKS in lib/shopAssign.mjs); the shops' own looks follow them in signLooks. */
 export const SIGN = { LACQUER: 0, WOOD: 1, RED: 2, WHITE: 3, BLUE: 4, GREEN: 5, DARK: 6, YELLOW: 7, STEEL: 8, RED_LETTERS: 9 };

@@ -160,7 +160,7 @@ export interface CarDef {
 export interface Stripe { color: string; tail?: [number, number]; nose?: [number, number]; z?: [number, number]; path?: [number, number, number][] }
 
 /** A cab-over truck's layout (CarDef.truck). */
-export interface TruckSpec { cabZ: number; rearAxle: number; hl: number; hw: number; top: number; body: 'box' | 'fire' | 'sweeper' }
+export interface TruckSpec { cabZ: number; rearAxle: number; hl: number; hw: number; top: number; body: 'box' | 'fire' | 'sweeper' | 'container' | 'lorry' | 'crane' }
 
 /** The delivery truck's. */
 const DELIVERY_TRUCK: TruckSpec = { cabZ: 2.1, rearAxle: -1.7, hl: 3.15, hw: 1.06, top: 3.05, body: 'box' };
@@ -513,6 +513,42 @@ export const CARS: CarDef[] = [
     drive: { mass: 1.8, accel: 1.5, top: 7, corner: 6, roll: 0.02, pitch: 0.014, hz: 1.1, com: 0.9, drift: 0.02, brake: 6 },
   },
   {
+    // The big lorries parked along 环体路 by the stadium (全景 2019-04; the grid sweep, ISSUES B115; the user, 11-04: build
+    // them): a red cab-over carrying a red 20-foot container, ribbed, its doors and locking bars at the back; yellow
+    // plates. Parked only (dutyCars), never in the traffic.
+    id: 'container', name: '集装箱货车', len: 2.3, wid: 2.45, h: 2.95, wr: 0.5, wheels: [0.45], belt: 1.9,
+    profile: [[-1.15, 0.85], [-1.15, 2.85, 0.05], [-1.05, 2.95, 0.08], [0.85, 2.95, 0.1], [1.02, 2.7, 0.1], [1.1, 1.95, 0.08], [1.14, 1.15, 0.06], [1.12, 0.7]],
+    glass: [[-0.3, 1.95], [-0.3, 2.72], [0.95, 2.74], [1.08, 1.95]], pillars: [], doors: [-0.35, 1.05], tumble: 0.03, taper: 0.03, corner: 0.07, crown: 0.015,
+    lamps: 'square', lampY: 1.1, plateY: 0.75, mirrorZ: 0.9, rearGlass: false, bumperY: 0.6, cab: true, plateStyle: 2,
+    tint: 0, rim: 'steel', crease: 0, fillet: 0.05, aerial: 'none', pillarsPaint: true, green: 0, traffic: 0, parked: 0, age: [0.4, 1],
+    extra: 'truck', truck: { cabZ: 3.65, rearAxle: -2.9, hl: 4.8, hw: 1.25, top: 3.9, body: 'container' },
+    colors: ['#c22a22'],
+    drive: { mass: 8, accel: 1.6, top: 18, corner: 5, roll: 0.025, pitch: 0.012, hz: 0.9, com: 1.4, drift: 0.02, brake: 6 },
+  },
+  {
+    // A blue lorry with a tall blue box (环体路 2019-04): the same cab, the box ribbed, its doors at the back.
+    id: 'lorry', name: '厢式大货车', len: 2.3, wid: 2.45, h: 2.95, wr: 0.5, wheels: [0.45], belt: 1.9,
+    profile: [[-1.15, 0.85], [-1.15, 2.85, 0.05], [-1.05, 2.95, 0.08], [0.85, 2.95, 0.1], [1.02, 2.7, 0.1], [1.1, 1.95, 0.08], [1.14, 1.15, 0.06], [1.12, 0.7]],
+    glass: [[-0.3, 1.95], [-0.3, 2.72], [0.95, 2.74], [1.08, 1.95]], pillars: [], doors: [-0.35, 1.05], tumble: 0.03, taper: 0.03, corner: 0.07, crown: 0.015,
+    lamps: 'square', lampY: 1.1, plateY: 0.75, mirrorZ: 0.9, rearGlass: false, bumperY: 0.6, cab: true, plateStyle: 2,
+    tint: 0, rim: 'steel', crease: 0, fillet: 0.05, aerial: 'none', pillarsPaint: true, green: 0, traffic: 0, parked: 0, age: [0.4, 1],
+    extra: 'truck', truck: { cabZ: 3.2, rearAxle: -2.4, hl: 4.35, hw: 1.25, top: 3.7, body: 'lorry' },
+    colors: ['#2a62b8'],
+    drive: { mass: 7, accel: 1.8, top: 19, corner: 5.5, roll: 0.025, pitch: 0.012, hz: 0.9, com: 1.35, drift: 0.02, brake: 6 },
+  },
+  {
+    // A truck crane (环体路 2019-04): a red cab-over, the yellow slewing deck and operator's cab at the back, the yellow
+    // telescopic boom laid forward over the cab on its rest, the hook hung at its tip; outriggers folded at the axles.
+    id: 'crane', name: '汽车吊', len: 2.3, wid: 2.5, h: 2.95, wr: 0.52, wheels: [0.45], belt: 1.9,
+    profile: [[-1.15, 0.85], [-1.15, 2.85, 0.05], [-1.05, 2.95, 0.08], [0.85, 2.95, 0.1], [1.02, 2.7, 0.1], [1.1, 1.95, 0.08], [1.14, 1.15, 0.06], [1.12, 0.7]],
+    glass: [[-0.3, 1.95], [-0.3, 2.72], [0.95, 2.74], [1.08, 1.95]], pillars: [], doors: [-0.35, 1.05], tumble: 0.03, taper: 0.03, corner: 0.07, crown: 0.015,
+    lamps: 'square', lampY: 1.1, plateY: 0.75, mirrorZ: 0.9, rearGlass: false, bumperY: 0.6, cab: true, plateStyle: 2,
+    tint: 0, rim: 'steel', crease: 0, fillet: 0.05, aerial: 'none', pillarsPaint: true, green: 0, traffic: 0, parked: 0, age: [0.4, 1],
+    extra: 'truck', truck: { cabZ: 4.0, rearAxle: -3.2, hl: 5.15, hw: 1.27, top: 3.6, body: 'crane' },
+    colors: ['#c8312a'],
+    drive: { mass: 10, accel: 1.4, top: 16, corner: 4.5, roll: 0.025, pitch: 0.012, hz: 0.85, com: 1.6, drift: 0.02, brake: 5.5 },
+  },
+  {
     // A tourist pedicab (人力三轮, 平江路、山塘街、观前街 about): pedalled like a bicycle, a red bench for
     // two under a folding hood behind the rider; only about the sights, at a walk.
     id: 'pedicab', name: '人力三轮', ...TRIKE, len: 2.6, wid: 1.15, h: 1.9, wr: 0.3, wheels: [1.0, -0.75],
@@ -832,6 +868,57 @@ function truckBody(S: CarDef, T: TruckSpec, simple: boolean, distant = false): T
       parts.push(box(0.012, 1.1, 0.025, '#7d838a', 0, 1.25, end - 0.02));
       rearLamps(0.85, 0.6);
       rearPlate(PLATE_STYLE.green, 0.65);
+      break;
+    }
+    case 'container':
+    case 'lorry': {
+      // The chassis rails, a third axle's wheels (static) ahead of the driven one, the box: a container on the bed
+      // (ribbed sides, doors and locking bars at the back) or the lorry's own ribbed box.
+      const W = 2.44, y0 = T.body === 'container' ? 1.32 : 1.2, y1 = T.top;
+      parts.push(box(1.0, 0.32, T.hl * 2 - 0.5, DARK, 0, 0.82, (T.cabZ + S.len / 2 - T.hl) / 2));
+      if (T.body === 'container') parts.push(box(2.3, 0.14, len, '#2a2b2e', 0, y0 - 0.08, mid));
+      parts.push(box(W, y1 - y0, len - 0.1, BODY, 0, (y0 + y1) / 2, mid - 0.05));
+      const z3 = T.rearAxle + 1.3;
+      for (const sx of [-1, 1]) parts.push(part(new THREE.CylinderGeometry(S.wr, S.wr, 0.32, simple ? 8 : 14).rotateZ(Math.PI / 2), RUBBER, sx * (S.wid / 2 - 0.14), S.wr, z3));
+      if (distant) break;
+      // Mudguards over the rear wheels, side guard rails between the axles.
+      for (const sx of [-1, 1]) for (const z of [T.rearAxle, z3]) parts.push(box(0.36, 0.05, 1.1, '#202124', sx * (S.wid / 2 - 0.14), S.wr * 2 + 0.08, z));
+      for (const sx of [-1, 1]) parts.push(box(0.04, 0.08, (T.cabZ - S.len / 2) - (z3 + 0.6), '#9a9ea3', sx * (S.wid / 2 - 0.02), 0.75, ((T.cabZ - S.len / 2) + z3 + 0.6) / 2));
+      if (simple) break;
+      // The ribs down each side and across the roof edge; the back's doors.
+      const rib = T.body === 'container' ? 0.28 : 0.6;
+      for (let z = end + 0.15; z < front - 0.1; z += rib) for (const sx of [-1, 1]) parts.push(box(0.03, y1 - y0 - 0.1, 0.06, BODY, sx * (W / 2 + 0.012), (y0 + y1) / 2, z, KIND.trim));
+      for (const sx of [-1, 1]) parts.push(box(0.05, 0.1, len - 0.1, '#e9e9e6', sx * (W / 2 + 0.02), y1 - 0.06, mid - 0.05, KIND.trim));
+      parts.push(box(0.02, y1 - y0 - 0.2, 0.02, '#2a2b2e', 0, (y0 + y1) / 2, end - 0.06));
+      for (const x of [-0.75, -0.35, 0.35, 0.75]) parts.push(box(0.04, y1 - y0 - 0.15, 0.04, '#a9adb1', x, (y0 + y1) / 2, end - 0.07, KIND.chrome));
+      rearLamps(0.95, 0.95);
+      rearPlate(PLATE_STYLE.big, 0.8);
+      break;
+    }
+    case 'crane': {
+      // Chassis, the slewing deck at the back with its counterweight and the operator's little cab, the boom laid
+      // forward over the driver's cab on a rest, the hook block at its tip; folded outriggers by the axles.
+      const Y = '#f0b51c';
+      parts.push(box(1.0, 0.36, T.hl * 2 - 0.4, DARK, 0, 0.85, (T.cabZ + S.len / 2 - T.hl) / 2));
+      parts.push(box(2.4, 0.5, len - 0.2, Y, 0, 1.3, mid - 0.1));
+      const dz = end + 2.0;
+      parts.push(box(2.2, 1.1, 2.6, Y, 0, 2.05, dz));
+      parts.push(box(2.3, 0.9, 0.7, '#3a3c40', 0, 1.9, end + 0.4));
+      parts.push(box(0.9, 1.3, 1.2, Y, 0.75, 2.6, dz + 0.6));
+      // The boom: from the deck forward and a little down to its rest just behind the driver's cab.
+      const tip = T.cabZ + S.len / 2 + 0.4, by0 = 2.9, by1 = 3.25;
+      parts.push(beam([-0.25, by0, dz], [-0.25, by1, tip], 0.62, 0.7, Y));
+      for (const sx of [-1, 1]) parts.push(part(new THREE.CylinderGeometry(S.wr, S.wr, 0.34, simple ? 8 : 14).rotateZ(Math.PI / 2), RUBBER, sx * (S.wid / 2 - 0.14), S.wr, T.rearAxle + 1.35));
+      if (distant) break;
+      parts.push(box(0.1, 1.5, 0.1, '#2a2b2e', -0.25, 2.25, T.cabZ - S.len / 2 - 0.2));
+      for (const sx of [-1, 1]) for (const z of [T.rearAxle - 0.9, T.cabZ - S.len / 2 - 0.4]) parts.push(box(0.5, 0.3, 0.35, '#2a2b2e', sx * 1.25, 0.95, z));
+      if (simple) break;
+      parts.push(box(0.3, 0.5, 0.25, '#2a2b2e', -0.25, by1 - 0.6, tip + 0.05));
+      parts.push(box(0.02, 0.5, 0.02, '#1a1a1a', -0.25, by1 - 0.2, tip + 0.05));
+      parts.push(box(0.92, 0.75, 0.05, '#4a5560', 0.75, 2.75, dz + 1.22));
+      for (let k = 0; k < 8; k++) parts.push(box(0.26, 0.14, 0.02, k % 2 ? '#1a1a1a' : Y, -1.05 + k * 0.3, 1.0, end - 0.015, KIND.trim));
+      rearLamps(1.25, 0.95);
+      rearPlate(PLATE_STYLE.big, 0.8);
       break;
     }
   }

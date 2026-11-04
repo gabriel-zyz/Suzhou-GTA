@@ -91,7 +91,8 @@ export interface BuildingData extends PolygonData {
 export const DutyKind = { Hospital: 0, Police: 1, Fire: 2 } as const;
 export type DutyKind = (typeof DutyKind)[keyof typeof DutyKind];
 /** The duty vehicles parked at them, by the cars.ts model ids: 0 ambulance, 1 police, 2 fire. */
-export const DUTY_CAR_MODELS = ['ambulance', 'police', 'fire'] as const;
+/** The models of WorldData.dutyCars: the duty vehicles (B76), and the lorries and vans the grid sweep saw parked (B115). */
+export const DUTY_CAR_MODELS = ['ambulance', 'police', 'fire', 'truck', 'van', 'container', 'lorry', 'crane'] as const;
 
 /**
  * A hospital, police station or fire station (ISSUES B76): its building stands among the buildings (white, no shops);
@@ -244,8 +245,8 @@ export interface RoadData {
   hb?: 1;
   /** Behind a barrier gate (道闸, 苏州大学): the town's traffic doesn't drive in, though cars may (the player's). */
   nt?: 1;
-  /** A double yellow line along each kerb, no parking (禁停线, 苏州大学's roads). */
-  ye?: 1;
+  /** Yellow no-parking lines along each kerb: 1 double, no parking (禁停线, 苏州大学's roads); 2 single, no waiting (吉由巷, B115). */
+  ye?: 1 | 2;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
   bx?: 1;
   /** A footbridge over the moat on this many stone arches, whatever the span (万年桥 3, 吴门桥 1; ISSUES B61). */
@@ -435,6 +436,8 @@ export interface WorldData {
   kitTexts?: string[];
   /** Concrete utility poles down the lanes (ISSUES B67, poles.ts): [x, y, angle along the street, run] each; lines run between neighbours of a run. */
   poles?: number[];
+  /** What the grid sweep found on the streets (ISSUES B115, streetFinds.ts): FIND_STRIDE numbers each, the street to the right of a→b. */
+  finds?: number[];
   /** Building sites (ISSUES B69, sites.ts): [ax, ay, bx, by, height, hoarding distance, look] each; the wall a→b, outside to its right. */
   sites?: number[];
   /** Indexes (run numbers, not offsets) of the yardWalls that are bare cement render, not whitewash (ISSUES B50). */
@@ -506,7 +509,7 @@ export interface WorldData {
  * round planters down 观前街, a young tree in a tub; and 道前街's ginkgos in their autumn
  * gold, those in the pavement whitewashed.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14, CrapeMyrtle: 15, Palm: 16 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;
@@ -515,6 +518,8 @@ export const ROCKERY_STRIDE = 5;
 export const BUS_STOP_STRIDE = 6;
 /** Numbers per fixture in WorldData.amenities. */
 export const AMENITY_STRIDE = 5;
+/** WorldData.finds (streetFinds.ts): ax, ay, bx, by, kind, n, h. */
+export const FIND_STRIDE = 7;
 /** Numbers per pole in WorldData.poles. */
 export const POLE_STRIDE = 4;
 /** Numbers per building site in WorldData.sites. */

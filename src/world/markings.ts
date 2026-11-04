@@ -189,10 +189,15 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     const t0 = j0 ? graph.cut(e.a, L) : 0, t1 = L - (j1 ? graph.cut(e.b, L) : 0);
     const y = roadLevel(e.s, e.k) + PAINT;
 
-    if (e.noParking && e.s > RoadStandard.Street) {
+    if (e.noParking === 1 && e.s > RoadStandard.Street) {
       // A lane's no-parking lines: a double yellow line just in from each kerb (苏州大学, 百度全景 2017).
       if (t1 - t0 >= 2) for (const side of [1, -1]) for (const o of [half - 0.3, half - 0.55]) band(paint, graph, e, t0, t1, side * o - 0.05, side * o + 0.05, y, COLOR.yellow);
       continue;
+    }
+    if (e.noParking === 2) {
+      // No waiting: a single yellow line along each kerb (吉由巷, 旧学前 2019), in place of a street's white edge line.
+      if (t1 - t0 >= 2) for (const side of [1, -1]) band(paint, graph, e, t0, t1, side * (half - 0.25) - 0.06, side * (half - 0.25) + 0.06, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
+      if (e.s > RoadStandard.Street) continue;
     }
     // (A narrow carriageway of a divided street still has its half of the yellow line: 白塔西路's south side, R57.)
     if (t1 - t0 >= 2 && e.w < 6 && e.oneway && e.median) {
@@ -214,6 +219,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     for (const side of [1, -1]) {
       const centre = e.median && side === -e.oneway;
       const o = side * (half - (centre ? (e.median === 2 ? 0.05 : 0.25) : 0.35));
+      if (!centre && e.noParking === 2) continue;
       band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, centre ? COLOR.yellow : COLOR.white, keep);
     }
     if (e.oneway) {

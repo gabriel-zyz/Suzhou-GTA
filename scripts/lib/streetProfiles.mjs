@@ -413,10 +413,21 @@ export const PROFILES = {
   吉庆街: { fronts: true, sections: [{ name: '吉庆街', left: ['suzhou'], right: ['suzhou'] }] },
   // 2022: three- to five-storey walk-ups and old one- and two-storey houses.
   相王路: { fronts: true, sections: [{ name: '相王路', left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }] },
-  // 2022: white blocks of three to five storeys, schools.
-  公园路: { fronts: true, sections: [{ name: '公园路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
-  // 2019-22: old 苏式 houses and five-storey walk-ups.
-  五卅路: { fronts: true, sections: [{ name: '五卅路', left: ['walkup', 'suzhou'], right: ['walkup', 'suzhou'] }] },
+  // E6 (全景 2019-04, 2022-11; the grid sweep, ISSUES B115): north of 元和路 the west side walk-ups and the kindergarten's
+  // gate, the east side 市一中's long white wall under a wave of grey tiles; south of it the park on the west (苏州公园,
+  // B60) and white three-storey houses with a few shops on the east. Few shops: schools, walls, the park.
+  公园路: { fronts: true, from: '北', sections: [
+    { name: '干将路—元和路', until: '元和路', left: ['wall'], right: ['walkup', 'wall', 'walkup'] },
+    { name: '元和路以南', left: ['walkup', 'minguo'], right: [] },
+  ] },
+  // E6 (全景 2019-04, 2022-11; B115): a tall slab and walk-ups behind railings at 干将路; then old two-storey houses,
+  // a red-brick house of the 1930s with a fan gable and white walls with lattice windows under grey tiles both sides;
+  // old shophouses toward the stadium.
+  五卅路: { fronts: true, from: '北', sections: [
+    { name: '干将路—草桥弄', until: '草桥弄', left: ['walkup'], right: ['midrise', 'walkup'] },
+    { name: '草桥弄—环体路北', until: ['草桥弄', '环体路', 0.75], left: ['wall', 'oldrow', 'wall'], right: ['oldrow', 'minguo', 'wall', 'oldrow'] },
+    { name: '环体路北', left: ['oldrow'], right: ['walkup'] },
+  ] },
   // 2019: two- and three-storey 苏式 houses along the canal.
   北仓街: { fronts: true, sections: [{ name: '北仓街', left: ['suzhou'], right: ['suzhou'] }] },
   // 2016-20: white walk-ups of four to six storeys with shops.

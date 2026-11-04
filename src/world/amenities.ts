@@ -21,6 +21,28 @@ export const Amenity = {
   Lattice: 29, BlueRail: 30, WhiteBox: 31, WoodBox: 32, Trough: 33,
   /** The tourist map boards of the 观前街 streets (ISSUES B101): n indexes kitTexts, `street|x|y` (the map drawn round x, y). */
   Board: 34,
+  /**
+   * What the grid sweep found standing on the streets (ISSUES B115, docs/sweep.md): an orange traffic cone (路锥), an
+   * orange-and-white flexible bollard (警示柱) bolted to the road, a granite ball keeping cars off a pavement (石球).
+   */
+  Cone: 35, WarnPost: 36, StoneBall: 37,
+  /**
+   * More of them (B115): a short yellow-and-black striped bollard (环体路), a convex traffic mirror on a pole at a lane's
+   * mouth (五卅路), a telecom mast dressed as a tall white pole with its antennas (干将东路, 公园路), a blue P sign (宫巷,
+   * 阔巷), a plastic water-filled barrier (水马; n 0 red and white, 1 yellow), a blue steel crowd barrier (铁马, 草桥弄),
+   * a blue folding canopy (a school gate on 公园路).
+   */
+  Bollard: 38, Mirror: 39, Mast: 40, PSign: 41, WaterBarrier: 42, CrowdBarrier: 43, Canopy: 44,
+  /**
+   * The first ten cells looked at again for their street things (B116): a pavement A-board (n 0 red menu, 1 white,
+   * 2 wooden), a café umbrella (n its colour), three steel flagpoles, a wooden tub with a little tree, a two-sided
+   * poster board on a pole in a median (n 1 an LED message board), a chevron sign on a median's nose, a red kiosk (n 0
+   * newspapers, 1 welfare lottery), a crash barrel, a barrier arm across a drive, a community notice board on legs
+   * (n 1 a tall white name board), a granite block, a clothes rack with washing, a set of blue wheelie bins, a stone
+   * table and stools, a street-food cart, a yellow warning triangle sign.
+   */
+  ABoard: 45, Umbrella: 46, FlagPoles: 47, Tub: 48, PolePoster: 49, Chevron: 50, Kiosk: 51, CrashBarrel: 52,
+  BoomGate: 53, Notice: 54, Block: 55, Rack: 56, BlueBins: 57, StoneTable: 58, FoodCart: 59, Triangle: 60,
 } as const;
 
 /** Pinyin under a road's name on its light box (only 十全街 has them). */
@@ -44,6 +66,17 @@ const CELLS = {
   bin1: [64, 320, 64, 96],
   bin2: [128, 320, 64, 96],
   bin3: [192, 320, 64, 96],
+  aboard0: [256, 320, 96, 160],
+  aboard1: [352, 320, 96, 160],
+  aboard2: [448, 320, 96, 160],
+  notice: [544, 320, 192, 112],
+  nameBoard: [736, 320, 48, 192],
+  kiosk0: [784, 320, 192, 56],
+  kiosk1: [784, 376, 192, 56],
+  chevron: [832, 0, 192, 64],
+  polePoster: [832, 64, 96, 144],
+  led: [928, 64, 96, 48],
+  triangle: [928, 112, 64, 64],
   white: [992, 480, 32, 32],
 } satisfies Record<string, Rect>;
 type Cell = keyof typeof CELLS;
@@ -106,6 +139,72 @@ function paintAtlas(anisotropy: number): THREE.CanvasTexture {
     });
     fit(g, '投放时间 7:00–9:00　18:00–20:00', x + 256, y + 190, 440, 22, '#ffffff');
     grime(g, x, y, 512, 208, 301);
+  }
+  // The sweep's painted things (B116): A-boards, the notice board, the kiosks' fascias, the chevrons, the pole posters.
+  {
+    const rr = (seed: number) => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); };
+    const ab = (cell: Cell, bg: string, ink: string, lines: string[], head: string) => {
+      const [x, y, w, h] = CELLS[cell];
+      g.fillStyle = bg; g.fillRect(x, y, w, h);
+      g.strokeStyle = ink; g.lineWidth = 3; g.strokeRect(x + 4, y + 4, w - 8, h - 8);
+      fit(g, head, x + w / 2, y + 22, w - 16, 18, ink);
+      lines.forEach((t, i) => fit(g, t, x + w / 2, y + 50 + i * 22, w - 16, 13, ink, 600));
+      grime(g, x, y, w, h, 77 + x);
+    };
+    ab('aboard0', '#b8231c', '#ffffff', ['招牌面', '牛肉面 18', '大肉面 16', '小馄饨 10'], '今日推荐');
+    ab('aboard1', '#f4f2ec', '#2a2a2a', ['足浴 按摩', '采耳', '营业中', '欢迎光临'], '养生会所');
+    ab('aboard2', '#6b4a2e', '#f1e3c8', ['茶 咖啡', '苏式糕点', '堂食 外带'], '本店');
+    {
+      const [x, y, w, h] = CELLS.notice;
+      g.fillStyle = '#1f5fa0'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#f4f6f8'; g.fillRect(x + 8, y + 26, w - 16, h - 34);
+      fit(g, '社区公告栏', x + w / 2, y + 14, w - 20, 18, '#ffffff');
+      const r = rr(311);
+      for (let k = 0; k < 4; k++) { g.fillStyle = ['#fff7d6', '#ffffff', '#ffe3e0', '#e6f2ff'][k]; const px = x + 14 + (k % 2) * 86, py = y + 32 + Math.floor(k / 2) * 38; g.fillRect(px, py, 78, 32); g.fillStyle = 'rgba(40,40,40,0.55)'; for (let l = 0; l < 4; l++) g.fillRect(px + 6, py + 6 + l * 6, 40 + r() * 26, 2); }
+      grime(g, x, y, w, h, 312);
+    }
+    {
+      const [x, y, w, h] = CELLS.nameBoard;
+      g.fillStyle = '#f4f2ec'; g.fillRect(x, y, w, h);
+      g.strokeStyle = '#9a9488'; g.lineWidth = 3; g.strokeRect(x + 3, y + 3, w - 6, h - 6);
+      [...'苏州市第一中心小学'].forEach((c, i) => fit(g, c, x + w / 2, y + 14 + i * 20, w - 10, 16, '#1d1d1d'));
+    }
+    const fascia = (cell: Cell, bg: string, t: string, sub2: string) => {
+      const [x, y, w, h] = CELLS[cell];
+      g.fillStyle = bg; g.fillRect(x, y, w, h);
+      fit(g, t, x + w / 2, y + 22, w - 16, 26, '#ffffff');
+      fit(g, sub2, x + w / 2, y + 44, w - 16, 11, '#ffe7a0', 600);
+    };
+    fascia('kiosk0', '#b8231c', '报刊 饮料', '书报亭 · 烟 · 水');
+    fascia('kiosk1', '#c8261e', '中国福利彩票', 'CHINA WELFARE LOTTERY');
+    {
+      const [x, y, w, h] = CELLS.chevron;
+      g.fillStyle = '#1f5fa0'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#ffffff';
+      for (let k = 0; k < 4; k++) { const cx = x + 30 + k * 44; g.beginPath(); g.moveTo(cx, y + 8); g.lineTo(cx + 22, y + 32); g.lineTo(cx, y + 56); g.lineTo(cx + 12, y + 56); g.lineTo(cx + 34, y + 32); g.lineTo(cx + 12, y + 8); g.fill(); }
+    }
+    {
+      const [x, y, w, h] = CELLS.polePoster;
+      const sky = g.createLinearGradient(0, y, 0, y + h); sky.addColorStop(0, '#2f8a5a'); sky.addColorStop(1, '#d8efe0');
+      g.fillStyle = sky; g.fillRect(x, y, w, h);
+      fit(g, '文明城市', x + w / 2, y + 26, w - 10, 18, '#ffffff');
+      fit(g, '共建共享', x + w / 2, y + 50, w - 10, 14, '#ffffff', 600);
+      g.fillStyle = '#f4f0e6'; g.fillRect(x + 10, y + 70, w - 20, 50); g.fillStyle = '#3a3e40'; g.beginPath(); g.moveTo(x + 14, y + 112); g.lineTo(x + 48, y + 80); g.lineTo(x + 82, y + 112); g.fill();
+      grime(g, x, y, w, h, 451);
+    }
+    {
+      const [x, y, w, h] = CELLS.led;
+      g.fillStyle = '#0d0f12'; g.fillRect(x, y, w, h);
+      fit(g, '前方路口 车辆慢行', x + w / 2, y + 16, w - 8, 12, '#ff3a2a');
+      fit(g, '文明交通 安全出行', x + w / 2, y + 34, w - 8, 12, '#ff3a2a');
+    }
+    {
+      const [x, y] = CELLS.triangle;
+      g.fillStyle = '#ffffff'; g.fillRect(x, y, 64, 64);
+      g.fillStyle = '#1a1a1a'; g.beginPath(); g.moveTo(x + 32, y + 4); g.lineTo(x + 61, y + 58); g.lineTo(x + 3, y + 58); g.fill();
+      g.fillStyle = '#f2c21b'; g.beginPath(); g.moveTo(x + 32, y + 12); g.lineTo(x + 54, y + 54); g.lineTo(x + 10, y + 54); g.fill();
+      g.fillStyle = '#1a1a1a'; g.beginPath(); g.arc(x + 32, y + 28, 4, 0, Math.PI * 2); g.fill(); g.fillRect(x + 29, y + 33, 6, 12); g.fillRect(x + 24, y + 44, 5, 6); g.fillRect(x + 35, y + 44, 5, 6);
+    }
   }
   // The parcel locker's front: four columns of doors, the screen and scanner in the second, a green top strip.
   {
@@ -457,6 +556,17 @@ function kitAtlas(world: WorldData, used: Map<number, number>, anisotropy: numbe
     g.beginPath(); g.arc(cx - 14, cy + 12, 5, 0, Math.PI * 2); g.arc(cx + 14, cy + 12, 5, 0, Math.PI * 2); g.fill();
     g.strokeStyle = '#c8281e'; g.lineWidth = 8; g.beginPath(); g.moveTo(cx - 26, cy - 26); g.lineTo(cx + 26, cy + 26); g.stroke();
   }));
+  // (B116) no parking: blue, a red ring and a red slash; limit 5; straight on and non-motor lane: white on blue; no entry.
+  small('round3', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#c8281e'; g.fill(); g.beginPath(); g.arc(x + 48, y + 48, 37, 0, Math.PI * 2); g.fillStyle = '#1f5fa0'; g.fill(); g.strokeStyle = '#c8281e'; g.lineWidth = 9; g.beginPath(); g.moveTo(x + 22, y + 22); g.lineTo(x + 74, y + 74); g.stroke(); });
+  small('round4', (x, y) => disc(x, y, (cx, cy) => fit(g, '5', cx, cy + 2, 56, 44, '#111111', 800)));
+  small('round5', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#1f5fa0'; g.fill(); g.fillStyle = '#ffffff'; g.fillRect(x + 42, y + 36, 12, 42); g.beginPath(); g.moveTo(x + 48, y + 14); g.lineTo(x + 28, y + 40); g.lineTo(x + 68, y + 40); g.fill(); });
+  small('round6', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#1f5fa0'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 5; for (const cx of [x + 30, x + 66]) { g.beginPath(); g.arc(cx, y + 58, 12, 0, Math.PI * 2); g.stroke(); } g.beginPath(); g.moveTo(x + 30, y + 58); g.lineTo(x + 44, y + 36); g.lineTo(x + 60, y + 36); g.lineTo(x + 66, y + 58); g.stroke(); });
+  small('round7', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#c8281e'; g.fill(); g.fillStyle = '#ffffff'; g.fillRect(x + 18, y + 40, 60, 16); });
+  small('bannerRed', (x, y) => {
+    g.fillStyle = '#b8231c'; g.fillRect(x, y, 96, 96);
+    fit(g, '文明', x + 48, y + 30, 80, 26, '#ffe14a', 800);
+    fit(g, '苏州', x + 48, y + 66, 80, 26, '#ffffff', 800);
+  });
   small('banner', (x, y) => {
     // The 姑苏 banner (十全街 2022): blue, a little bridge over water and a roof, the name down it.
     g.fillStyle = '#2a5a9a'; g.fillRect(x, y, 96, 96);
@@ -568,16 +678,23 @@ const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, 
  * What a car can knock down along the street (ISSUES V14): bins, hydrants, sign posts, the small
  * lamps and banners. They aren't walls but posts (world/posts.ts), which snap off when hit hard.
  */
-const BREAKABLE = new Set<number>([Amenity.Bins, Amenity.WoodBin, Amenity.Hydrant, Amenity.NameSign, Amenity.Brown, Amenity.Round, Amenity.SlimLamp, Amenity.GardenLamp]);
+const BREAKABLE = new Set<number>([Amenity.Bins, Amenity.WoodBin, Amenity.Hydrant, Amenity.NameSign, Amenity.Brown, Amenity.Round, Amenity.SlimLamp, Amenity.GardenLamp, Amenity.Cone, Amenity.WarnPost, Amenity.Bollard, Amenity.Mirror, Amenity.PSign, Amenity.WaterBarrier, Amenity.CrowdBarrier, Amenity.ABoard, Amenity.Umbrella, Amenity.Tub, Amenity.CrashBarrel, Amenity.Rack, Amenity.Triangle, Amenity.Chevron]);
 /** How hard a hit (impulse, a car's mass × m/s) snaps each off: a hydrant is cast iron bolted down, a bin just goes over. */
 const STRENGTH: Partial<Record<number, number>> = {
   [Amenity.Bins]: 0.15, [Amenity.WoodBin]: 0.2, [Amenity.Hydrant]: 2.2, [Amenity.NameSign]: 1.8, [Amenity.Brown]: 1.3, [Amenity.Round]: 1.0,
   [Amenity.SlimLamp]: 1.6, [Amenity.GardenLamp]: 0.9,
+  // (A cone just goes; the flexible bollard is bolted down but bends: it takes a push.)
+  [Amenity.Cone]: 0.05, [Amenity.WarnPost]: 0.3,
+  [Amenity.ABoard]: 0.05, [Amenity.Umbrella]: 0.1, [Amenity.Tub]: 0.6, [Amenity.CrashBarrel]: 0.2, [Amenity.Rack]: 0.08, [Amenity.Triangle]: 0.9, [Amenity.Chevron]: 0.9,
+  [Amenity.Bollard]: 0.5, [Amenity.Mirror]: 1.1, [Amenity.PSign]: 1.3, [Amenity.WaterBarrier]: 0.12, [Amenity.CrowdBarrier]: 0.15,
 };
 /** How far each reaches out from its foot (m): the plate of a sign is wider than its post. */
 const REACH: Partial<Record<number, number>> = {
   [Amenity.Bins]: 0.72, [Amenity.WoodBin]: 0.45, [Amenity.Hydrant]: 0.3, [Amenity.NameSign]: 0.66, [Amenity.Brown]: 0.7, [Amenity.Round]: 0.36,
   [Amenity.SlimLamp]: 0.2, [Amenity.GardenLamp]: 0.36,
+  [Amenity.Cone]: 0.2, [Amenity.WarnPost]: 0.12,
+  [Amenity.ABoard]: 0.35, [Amenity.Umbrella]: 1.1, [Amenity.Tub]: 0.45, [Amenity.CrashBarrel]: 0.4, [Amenity.Rack]: 0.9, [Amenity.Triangle]: 0.4, [Amenity.Chevron]: 0.55,
+  [Amenity.Bollard]: 0.1, [Amenity.Mirror]: 0.45, [Amenity.PSign]: 0.4, [Amenity.WaterBarrier]: 0.8, [Amenity.CrowdBarrier]: 1.1,
 };
 
 /** A fixture that can be knocked down: where it stands, which way it faces, its round footprint, height and strength. */
@@ -766,7 +883,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       face2(1.2, 0.45, 2.65, 0.092, K.cell(kind, n), null);
       solid(-0.06, 0.06, -0.06, 0.06, 3.0);
     } else if (kind === Amenity.Round) {
-      const key = `round${Math.min(2, Math.max(0, n))}`;
+      const key = `round${Math.min(7, Math.max(0, n))}`;
       add(cyl(0.04, 2.6, 8), at(0, 1.3, 0), C('#e8e8e4'));
       // The disc clamped on the front of its post, not run through by it.
       add(cyl(0.31, 0.03, 16).rotateX(Math.PI / 2), at(0, 2.35, 0.06), C('#9a9ea1'));
@@ -884,8 +1001,10 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       for (const sx of [-1, 1]) {
         add(box(0.03, 0.03, 0.62), at(sx * 0.0, 4.55, sx * 0.34), C('#3d4145'));
         add(box(0.03, 0.03, 0.62), at(sx * 0.0, 3.05, sx * 0.34), C('#3d4145'));
-        kit.add(plane(0.55, 1.45).rotateY(Math.PI / 2), at(0.0, 3.8, sx * 0.36), COLOR.white, K.small('banner'));
-        kit.add(plane(0.55, 1.45).rotateY(-Math.PI / 2), at(-0.005, 3.8, sx * 0.36), COLOR.white, K.small('banner'));
+        // (n 1: red 文明苏州 banners, 景德路, 人民路, 北园路; the sweep, B116.)
+        const cell = K.small(n === 1 ? 'bannerRed' : 'banner');
+        kit.add(plane(0.55, 1.45).rotateY(Math.PI / 2), at(0.0, 3.8, sx * 0.36), COLOR.white, cell);
+        kit.add(plane(0.55, 1.45).rotateY(-Math.PI / 2), at(-0.005, 3.8, sx * 0.36), COLOR.white, cell);
       }
     }
   };
@@ -1078,7 +1197,205 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
         add(box(0.16, 0.03, 0.3), at(px, 1.4 - 1.17 * Math.cos(a), 1.17 * Math.sin(a) + 0.06, a), COLOR.tread);
       }
       solid(-0.5, 0.5, -0.6, 0.6, 1.5);
-    } else if (kind >= Amenity.Bins && kitFaces) {
+    } else if (kind === Amenity.Cone) {
+      // A 70 cm traffic cone (锦帆路, 吉由巷 2019): orange, two white reflective bands, on a square black foot.
+      const orange = C('#e0561f');
+      add(box(0.36, 0.04, 0.36), at(0, 0.02, 0), C('#2a2a2a'));
+      add(new THREE.CylinderGeometry(0.03, 0.13, 0.66, 10), at(0, 0.37, 0), orange);
+      for (const [v, r0, r1] of [[0.44, 0.075, 0.085], [0.27, 0.1, 0.11]]) add(new THREE.CylinderGeometry(r0 + 0.004, r1 + 0.004, 0.08, 10), at(0, v, 0), C('#eeeeea'));
+      solid(-0.15, 0.15, -0.15, 0.15, 0.7);
+    } else if (kind === Amenity.WarnPost) {
+      // A flexible bollard (警示柱, 锦帆路 2019): a 75 cm orange plastic post, two white bands, a round base bolted down.
+      add(cyl(0.12, 0.05, 10), at(0, 0.025, 0), C('#3a3a3a'));
+      add(cyl(0.04, 0.72, 8), at(0, 0.41, 0), C('#e45a1c'));
+      for (const v of [0.56, 0.68]) add(cyl(0.042, 0.06, 8), at(0, v, 0), C('#f0f0ec'));
+      solid(-0.06, 0.06, -0.06, 0.06, 0.78);
+    } else if (kind === Amenity.StoneBall) {
+      // A granite ball (石球, 吉由巷 2019) of 50 cm, on its own flat foot; grey and a little dirty.
+      add(new THREE.SphereGeometry(0.25, 10, 7), at(0, 0.27, 0), C(n % 2 ? '#a9a59c' : '#b4b0a7'));
+      add(cyl(0.14, 0.04, 8), at(0, 0.02, 0), C('#8f8b83'));
+      solid(-0.22, 0.22, -0.22, 0.22, 0.52);
+    } else if (kind === Amenity.Bollard) {
+      // A short steel bollard (环体路 2019): 60 cm, yellow and black bands, a rounded top.
+      // (n 1: a red-and-white crash post at a median's end or a junction, 80 cm, B116; n 2 black and white.)
+      const [hi, lo] = n === 1 ? ['#d23b2c', '#f2f2ee'] : n === 2 ? ['#1c1c1c', '#f2f2ee'] : ['#e8b419', '#1c1c1c'];
+      const bands = n === 1 ? 6 : 4, r0 = n === 1 ? 0.08 : 0.065;
+      for (let k = 0; k < bands; k++) add(cyl(r0, 0.15, 8), at(0, 0.075 + k * 0.15, 0), C(k % 2 ? lo : hi));
+      add(new THREE.SphereGeometry(r0, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), at(0, bands * 0.15, 0), C(hi));
+      solid(-0.07, 0.07, -0.07, 0.07, 0.65);
+    } else if (kind === Amenity.Mirror) {
+      // A convex traffic mirror (五卅路 2019): a 2.8 m grey pole, the round mirror in an orange rim leaning out over the lane.
+      add(cyl(0.04, 2.8, 6), at(0, 1.4, 0), C('#8a8d90'));
+      add(box(0.06, 0.06, 0.25), at(0, 2.75, 0.12), C('#8a8d90'));
+      add(cyl(0.34, 0.07, 14).rotateX(Math.PI / 2 - 0.15), at(0, 2.75, 0.3), C('#e05a1f'));
+      add(new THREE.CircleGeometry(0.3, 14).rotateX(-0.15), at(0, 2.75, 0.34), C('#c9d3da'));
+      solid(-0.05, 0.05, -0.05, 0.05, 3);
+    } else if (kind === Amenity.Mast) {
+      // A telecom mast (美化通信杆, 干将东路 2021): a white steel tube tapering up 24 m, a ring platform near the top with
+      // three white antenna panels round it, a grey equipment cabinet at the foot.
+      add(new THREE.CylinderGeometry(0.22, 0.42, 24, 10), at(0, 12, 0), C('#e9ebec'));
+      add(cyl(0.7, 0.12, 12), at(0, 21.2, 0), C('#b9bdc0'));
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        add(box(0.32, 1.5, 0.12).rotateY(-a), at(Math.sin(a) * 0.62, 22.1, Math.cos(a) * 0.62), C('#f2f3f3'));
+      }
+      add(box(0.9, 1.5, 0.6), at(1.1, 0.75, 0), C('#9ea3a6'));
+      solid(-0.45, 0.45, -0.45, 0.45, 24);
+      solid(0.65, 1.55, -0.3, 0.3, 1.5);
+    } else if (kind === Amenity.PSign) {
+      // A blue P sign (宫巷 2019): a white P on blue, a 2.5 m grey post, a white panel of hours and fees under it.
+      add(cyl(0.035, 2.5, 6), at(0, 1.25, 0), C('#8a8d90'));
+      add(box(0.6, 0.6, 0.03), at(0, 2.2, 0.05), C('#1d55a8'));
+      add(box(0.18, 0.4, 0.035), at(-0.05, 2.2, 0.06), C('#ffffff'));
+      add(box(0.22, 0.2, 0.035), at(0.05, 2.3, 0.06), C('#ffffff'));
+      add(box(0.12, 0.12, 0.04), at(0.06, 2.3, 0.065), C('#1d55a8'));
+      add(box(0.5, 0.4, 0.025), at(0, 1.65, 0.05), C('#eef0f2'));
+      solid(-0.05, 0.05, -0.05, 0.05, 2.5);
+    } else if (kind === Amenity.WaterBarrier) {
+      // A water-filled plastic barrier (水马, 五卅路 2019): 1.5 m long, a ribbed hollow block, red and white or yellow.
+      const col = n % 2 ? C('#e8b419') : C(n % 4 < 2 ? '#c8322a' : '#f0f0ec');
+      add(box(1.5, 0.55, 0.42), at(0, 0.3, 0), col);
+      add(box(1.2, 0.2, 0.28), at(0, 0.67, 0), col);
+      for (const x of [-0.45, 0, 0.45]) add(box(0.06, 0.5, 0.44), at(x, 0.3, 0), C('#9c9a95'));
+      solid(-0.75, 0.75, -0.21, 0.21, 0.78);
+    } else if (kind === Amenity.CrowdBarrier) {
+      // A steel crowd barrier (铁马, 草桥弄 2019): a 2 m blue tube frame of uprights on two flat feet.
+      const blue = C('#2c5aa8');
+      for (const v of [0.12, 1.08]) add(cyl(0.025, 2.0, 6).rotateZ(Math.PI / 2), at(0, v, 0), blue);
+      for (const x of [-0.98, 0.98]) add(cyl(0.025, 1.0, 6), at(x, 0.6, 0), blue);
+      for (let x = -0.8; x <= 0.81; x += 0.2) add(cyl(0.01, 0.95, 4), at(x, 0.6, 0), blue);
+      for (const x of [-0.85, 0.85]) add(box(0.06, 0.03, 0.6), at(x, 0.015, 0), C('#3a3c40'));
+      solid(-1.0, 1.0, -0.05, 0.05, 1.1);
+    } else if (kind === Amenity.Canopy) {
+      // A blue folding canopy (公园路 2022, by a school gate): 3 m square on four thin legs, a shallow peak, a valance.
+      const blue = C('#1f5fae');
+      for (const x of [-1.45, 1.45]) for (const z of [-1.45, 1.45]) add(cyl(0.025, 2.35, 6), at(x, 1.175, z), C('#c9ccd0'));
+      add(new THREE.ConeGeometry(2.15, 0.45, 4, 1).rotateY(Math.PI / 4), at(0, 2.6, 0), blue);
+      for (const [x, z, w, d] of [[0, 1.5, 3.0, 0.02], [0, -1.5, 3.0, 0.02], [1.5, 0, 0.02, 3.0], [-1.5, 0, 0.02, 3.0]]) add(box(w, 0.25, d), at(x, 2.25, z), blue);
+      for (const x of [-1.45, 1.45]) for (const z of [-1.45, 1.45]) solid(x - 0.03, x + 0.03, z - 0.03, z + 0.03, 2.4);
+    } else if (kind === Amenity.ABoard) {
+      // A pavement A-board: two painted leaves leaning together on a narrow frame.
+      const cell = (['aboard0', 'aboard1', 'aboard2'] as Cell[])[n % 3];
+      for (const sz of [1, -1]) {
+        add(box(0.5, 0.82, 0.03), at(0, 0.42, sz * 0.12, sz * 0.14), C('#3a3c40'));
+        add(plane(0.46, 0.76).rotateY(sz > 0 ? 0 : Math.PI), at(0, 0.43, sz * 0.14, sz * 0.14), COLOR.white, cell);
+      }
+      solid(-0.26, 0.26, -0.2, 0.2, 0.85);
+    } else if (kind === Amenity.Umbrella) {
+      // A big square café umbrella on a weighted base: 2.4 m, its four panels sloping from a peak.
+      const col = C(['#c8322a', '#2e7d3c', '#f2f2ee', '#2a5aa8', '#e8b419', '#7a4fa0'][n % 6]);
+      add(cyl(0.035, 2.4, 6), at(0, 1.2, 0), C('#d8d8d4'));
+      add(box(0.45, 0.12, 0.45), at(0, 0.06, 0), C('#4a4c4f'));
+      add(new THREE.ConeGeometry(1.45, 0.5, 4, 1, true).rotateY(Math.PI / 4), at(0, 2.35, 0), col);
+      add(new THREE.ConeGeometry(1.43, 0.5, 4, 1, true).rotateY(Math.PI / 4).rotateX(Math.PI), at(0, 2.35, 0), col.clone().multiplyScalar(0.75));
+      solid(-0.23, 0.23, -0.23, 0.23, 2.4);
+    } else if (kind === Amenity.FlagPoles) {
+      // Three stainless flagpoles of 9, 10 and 9 m before a building, red flags at the top of each.
+      for (const [x, h] of [[-1.4, 9], [0, 10], [1.4, 9]] as [number, number][]) {
+        add(new THREE.CylinderGeometry(0.03, 0.06, h, 6), at(x, h / 2, 0), COLOR.stainless);
+        add(new THREE.SphereGeometry(0.06, 6, 4), at(x, h + 0.04, 0), C('#d9c26a'));
+        add(box(0.02, 0.8, 1.15), at(x, h - 0.5, 0.6, 0, 0), C('#c8231c'));
+        solid(x - 0.07, x + 0.07, -0.07, 0.07, h);
+      }
+      add(box(4.0, 0.25, 0.9), at(0, 0.125, 0), COLOR.granite);
+    } else if (kind === Amenity.Tub) {
+      // A wooden tub planter of staves under two iron hoops, a little clipped tree in it.
+      add(new THREE.CylinderGeometry(0.42, 0.36, 0.55, 10), at(0, 0.28, 0), C('#8a5a36'));
+      for (const y of [0.12, 0.44]) add(new THREE.CylinderGeometry(0.43, 0.41, 0.04, 10), at(0, y, 0), COLOR.iron);
+      add(cyl(0.04, 0.8, 5), at(0, 0.9, 0), C('#5a4636'));
+      add(new THREE.IcosahedronGeometry(0.42, 0).scale(1, 0.85, 1), at(0, 1.45, 0), C('#3f6a2c'));
+      solid(-0.4, 0.4, -0.4, 0.4, 0.6);
+    } else if (kind === Amenity.PolePoster) {
+      // A two-sided poster board up a grey pole in a median (人民路 2022), or (n 1) a red LED message board over a road.
+      add(cyl(0.09, 4.2, 8), at(0, 2.1, 0), C('#8a8d90'));
+      if (n === 1) {
+        add(box(2.2, 1.1, 0.25), at(0.9, 4.6, 0), C('#202326'));
+        for (const sd of [1, -1]) add(plane(2.06, 0.98).rotateY(sd > 0 ? 0 : Math.PI), at(0.9, 4.6, sd * 0.13), COLOR.white, 'led');
+      } else {
+        add(box(1.2, 1.8, 0.14), at(0, 3.5, 0), C('#3a3c40'));
+        for (const sd of [1, -1]) add(plane(1.12, 1.72).rotateY(sd > 0 ? 0 : Math.PI), at(0, 3.5, sd * 0.075), COLOR.white, 'polePoster');
+      }
+      solid(-0.1, 0.1, -0.1, 0.1, 4.2);
+    } else if (kind === Amenity.Chevron) {
+      // A blue chevron board on two short posts on a median's nose, facing the oncoming traffic.
+      for (const x of [-0.45, 0.45]) add(cyl(0.03, 0.7, 5), at(x, 0.35, 0), C('#8a8d90'));
+      add(box(1.2, 0.42, 0.03), at(0, 0.85, 0), C('#3a3c40'));
+      add(plane(1.18, 0.4), at(0, 0.85, 0.017), COLOR.white, 'chevron');
+      solid(-0.6, 0.6, -0.05, 0.05, 1.06);
+    } else if (kind === Amenity.Kiosk) {
+      // A red kiosk (调丰巷, 邵磨针巷 2019; 富仁坊巷): 1.8 x 1.4 m, a service window, its name across the top.
+      const red = C('#b52a22');
+      add(box(1.8, 2.3, 1.4), at(0, 1.15, 0), red);
+      add(box(1.95, 0.12, 1.55), at(0, 2.36, 0), C('#8e1e18'));
+      add(box(1.2, 0.8, 0.02), at(0, 1.35, 0.71), C('#3a4650'));
+      add(box(1.3, 0.06, 0.25), at(0, 0.92, 0.82), C('#d8d8d4'));
+      add(plane(1.78, 0.52), at(0, 2.02, 0.705), COLOR.white, n === 1 ? 'kiosk1' : 'kiosk0');
+      solid(-0.92, 0.92, -0.72, 0.72, 2.4);
+    } else if (kind === Amenity.CrashBarrel) {
+      // An orange crash barrel with white reflective bands, at a pier or a gate.
+      add(new THREE.CylinderGeometry(0.42, 0.45, 0.9, 12), at(0, 0.45, 0), C('#e0561f'));
+      for (const y of [0.3, 0.62]) add(new THREE.CylinderGeometry(0.435, 0.44, 0.1, 12), at(0, y, 0), C('#f0f0ec'));
+      solid(-0.42, 0.42, -0.42, 0.42, 0.9);
+    } else if (kind === Amenity.BoomGate) {
+      // A barrier arm across a drive: a grey cabinet on the left, a 4 m red-and-white arm down across.
+      add(box(0.35, 1.0, 0.3), at(-2.1, 0.5, 0), C('#c9ccd0'));
+      for (let k = 0; k < 8; k++) add(box(0.5, 0.08, 0.06), at(-1.75 + k * 0.5, 0.9, 0), C(k % 2 ? '#f2f2ee' : '#d23b2c'));
+      solid(-2.28, -1.92, -0.15, 0.15, 1.0);
+      colliders.push(...[[-1.9, 0], [2.0, 0]].flatMap(([a, b]) => [ox + -fy * a + fx * b, oy + fx * a + fy * b]), 0.95);
+    } else if (kind === Amenity.Notice) {
+      // A community notice board on two legs under a little roof (史家巷, 大儒巷, F1); n 1: a tall white name board on a wall's end (颜家巷's school).
+      if (n === 1) {
+        add(box(0.42, 1.65, 0.1), at(0, 1.05, 0), C('#e9e7e0'));
+        add(plane(0.38, 1.55), at(0, 1.05, 0.052), COLOR.white, 'nameBoard');
+        solid(-0.21, 0.21, -0.05, 0.05, 1.9);
+      } else {
+        for (const x of [-0.9, 0.9]) add(box(0.08, 2.1, 0.08), at(x, 1.05, 0), C('#3a3c40'));
+        add(box(1.9, 1.1, 0.08), at(0, 1.45, 0), C('#24508f'));
+        add(plane(1.84, 1.04), at(0, 1.45, 0.045), COLOR.white, 'notice');
+        add(box(2.1, 0.06, 0.45), at(0, 2.12, 0.1, 0.25), C('#3a3f44'));
+        solid(-0.95, 0.95, -0.06, 0.06, 2.1);
+      }
+    } else if (kind === Amenity.Block) {
+      // A granite block (菉葭巷, 北园路): 0.6 x 0.4 x 0.45 m, n 1 dark.
+      add(box(0.6, 0.45, 0.4), at(0, 0.225, 0), C(n % 2 ? '#3f4143' : '#bdb8ad'));
+      solid(-0.3, 0.3, -0.2, 0.2, 0.45);
+    } else if (kind === Amenity.Rack) {
+      // A clothes rack out in the lane (青州观前, 史家巷): two A-frames of steel tube, a pole across, washing and a quilt.
+      for (const x of [-0.9, 0.9]) for (const sz of [-1, 1]) add(cyl(0.02, 1.75, 4), at(x, 0.85, sz * 0.25, sz * 0.28), C('#a9adb1'));
+      add(cyl(0.02, 1.9, 4).rotateZ(Math.PI / 2), at(0, 1.68, 0), C('#a9adb1'));
+      const cloth = ['#d24a6a', '#3a6fb8', '#f2f2ea', '#e8b419', '#6a9a4a'];
+      for (let k = 0; k < 5; k++) add(box(0.3, 0.55 + (k % 2) * 0.2, 0.02), at(-0.72 + k * 0.36, 1.35 - (k % 2) * 0.1, 0), C(cloth[(k + n) % 5]));
+      solid(-0.95, 0.95, -0.3, 0.3, 1.7);
+    } else if (kind === Amenity.BlueBins) {
+      // A row of three blue wheelie bins with their lids (花驳巷, 曹家巷); n 1 green with a clothes-recycling box beside.
+      const col = C(n === 1 ? '#2e7d3c' : '#1f5fa0');
+      for (let k = 0; k < 3; k++) {
+        add(box(0.58, 0.95, 0.68), at(-0.65 + k * 0.65, 0.5, 0), col);
+        add(box(0.62, 0.06, 0.74), at(-0.65 + k * 0.65, 1.0, -0.02), col.clone().multiplyScalar(0.8));
+      }
+      if (n === 1) add(box(0.9, 1.5, 0.7), at(1.5, 0.75, 0), C('#3a8a4a'));
+      solid(-1.0, n === 1 ? 1.95 : 1.0, -0.36, 0.36, 1.0);
+    } else if (kind === Amenity.StoneTable) {
+      // A round stone table and four drum stools (钮家巷).
+      add(cyl(0.18, 0.7, 8), at(0, 0.35, 0), COLOR.granite);
+      add(cyl(0.5, 0.08, 12), at(0, 0.74, 0), COLOR.granite);
+      for (let k = 0; k < 4; k++) { const a = (k / 4) * Math.PI * 2 + 0.4; add(new THREE.CylinderGeometry(0.17, 0.2, 0.42, 8), at(Math.cos(a) * 0.85, 0.21, Math.sin(a) * 0.85), COLOR.granite); }
+      solid(-0.5, 0.5, -0.5, 0.5, 0.78);
+    } else if (kind === Amenity.FoodCart) {
+      // A breakfast cart (落瓜桥下塘): a three-wheeled steel cart, a glass case on top, a griddle, a little awning.
+      add(box(1.5, 0.75, 0.8), at(0, 0.6, 0), C('#c9ccd0'));
+      add(box(1.4, 0.55, 0.7), at(0, 1.25, 0), C('#9fb6c4'));
+      add(cyl(0.3, 0.06, 12), at(0.45, 1.0, 0.1), C('#2a2a2a'));
+      add(box(1.7, 0.04, 1.1), at(0, 1.9, 0.1, 0.15), C('#e05a1f'));
+      for (const x of [-0.8, 0.8]) add(cyl(0.02, 0.6, 4), at(x, 1.6, 0.35), C('#a9adb1'));
+      for (const [x, z] of [[-0.55, -0.42], [-0.55, 0.42], [0.65, 0]]) add(cyl(0.2, 0.06, 10).rotateX(Math.PI / 2), at(x, 0.2, z), C('#1a1a1a'));
+      solid(-0.78, 0.78, -0.42, 0.42, 1.6);
+    } else if (kind === Amenity.Triangle) {
+      // A yellow warning triangle (注意行人, 白塔西路, 菉葭巷) on a grey post.
+      add(cyl(0.035, 2.3, 6), at(0, 1.15, 0), C('#8a8d90'));
+      add(new THREE.CircleGeometry(0.4, 3).rotateZ(Math.PI / 2), at(0, 2.1, 0.04), COLOR.white, 'triangle');
+      solid(-0.05, 0.05, -0.05, 0.05, 2.3);
+    } else if (kind >= Amenity.Bins && kind < Amenity.Cone && kitFaces) {
       addKit(kind, n, i);
     }
     if (breakable?.circles.length) breakables.push(breakable);

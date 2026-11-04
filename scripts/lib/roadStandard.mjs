@@ -27,6 +27,8 @@ const LANE_STREETS = new Set(['宝城桥街']);
 /** Lanes by their name, really streets with a yellow centre line (the grid sweep: 富仁坊巷 全景 2019-04, 嘉馀坊 2020-03 about
  * 9 m with parked cars along the kerb; ISSUES B113). */
 const LANE_NAMED_STREETS = new Set(['富仁坊巷', '嘉馀坊']);
+/** A single yellow line along each kerb, no waiting (`ye` 2; the grid sweep, ISSUES B115): 吉由巷 (全景 2019-04), 旧学前 (2019-04), 富仁坊巷 by 宫巷 (2019-04, E6). */
+const NO_WAITING = new Set(['吉由巷', '旧学前', '富仁坊巷']);
 /**
  * Two-way streets with parking bays painted along both kerbs, white boxes about 6 m long (`pk`; the grid sweep, ISSUES
  * R56): 锦帆路 (全景 2019-04, a P sign), 庆元坊 (2022-11).
@@ -345,6 +347,7 @@ export function classifyRoads(roads, nameOf) {
       r.nt = 1;
       if (campus.ye) r.ye = 1;
     }
+    if (!r.ye && r.k <= 2 && NO_WAITING.has(name)) r.ye = 2;
     if (r.s === STD.LANE && LANE_WIDTHS[name] && r.w !== LANE_WIDTHS[name]) {
       r.w = LANE_WIDTHS[name];
       // Too narrow for cars: a lane for people and e-bikes, both ways.

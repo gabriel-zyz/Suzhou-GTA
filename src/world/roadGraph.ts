@@ -39,8 +39,8 @@ export interface GraphEdge {
   verge: boolean;
   /** Behind a barrier gate: the town's traffic stays out (RoadData.nt). */
   gated: boolean;
-  /** Double yellow no-parking lines along both kerbs (RoadData.ye). */
-  noParking: boolean;
+  /** Yellow no-parking lines along both kerbs (RoadData.ye): 0 none, 1 double, 2 single. */
+  noParking: 0 | 1 | 2;
   /** Index of the road (WorldData.roads) it is part of. */
   road: number;
   /** One-way with a railing of flower boxes along its kerb (干将路's 花箱护栏). */
@@ -93,7 +93,7 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye === 1, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1);
         start = i;
       }
     });
@@ -141,7 +141,7 @@ export class RoadGraph {
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
     fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2 | 3, road: number, planters: boolean, s: RoadStandard | null,
-    gated = false, noParking = false, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays = false,
+    gated = false, noParking: 0 | 1 | 2 = 0, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays = false,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;

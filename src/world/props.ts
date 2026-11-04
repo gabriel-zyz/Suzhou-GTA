@@ -249,6 +249,48 @@ function bamboo(): THREE.BufferGeometry {
 }
 
 /** 鸡爪槭 (Japanese maple): a low spreading tree, its crown red, as in the gardens in autumn. */
+/**
+ * 紫薇 (crape myrtle, 干将东路's river belt in late summer, 全景 2022-09; the grid sweep, ISSUES B115): several smooth
+ * pale stems from the foot spreading into a rounded crown of small leaves, heaped with pink flower clusters on top.
+ */
+function crapeMyrtle(): THREE.BufferGeometry {
+  const rnd = rng(83);
+  const stems = [0, 1, 2, 3].map((k) => {
+    const a = (k / 4) * Math.PI * 2 + 0.3;
+    return bark(0.08, 0.05, V(0, 0, 0), V(Math.cos(a) * 0.7, 2.2, Math.sin(a) * 0.7), Leaf.PlaneBark, 5);
+  });
+  const blooms: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 9; k++) {
+    const a = rnd() * Math.PI * 2, r = 0.4 + rnd() * 0.9;
+    blooms.push(blob(0.32 + rnd() * 0.14, Math.cos(a) * r, 3.05 + rnd() * 0.45, Math.sin(a) * r, 0.75, k % 3 ? '#c8578f' : '#d97aa9', rnd));
+  }
+  return mergeGeometries([
+    ...stems,
+    blob(1.05, 0, 2.8, 0, 0.6, '#45612c', rnd),
+    cards(0, 2.85, 0, 1.6, 0.75, 22, rnd, [1.1, 1.5], Leaf.Dense),
+    ...blooms,
+  ]);
+}
+
+/**
+ * 棕榈 (windmill palm, 温德姆's forecourt on 干将东路, 全景 2022-09; B115): a slim dark fibrous trunk and a head of stiff
+ * fan leaves on long stalks, the old ones hanging.
+ */
+function palm(): THREE.BufferGeometry {
+  const rnd = rng(89);
+  const parts = [bark(0.13, 0.11, V(0, 0, 0), V(0.1, 3.6, 0), Leaf.DarkBark, 6)];
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2 + rnd() * 0.3, droop = k % 3 === 0 ? -0.5 : 0.35 + rnd() * 0.35;
+    const dir = V(Math.cos(a) * Math.cos(droop), Math.sin(droop), Math.sin(a) * Math.cos(droop));
+    const base = V(0.1, 3.6, 0), mid = base.clone().addScaledVector(dir, 0.55), tip = base.clone().addScaledVector(dir, 1.25);
+    parts.push(colored(new THREE.CylinderGeometry(0.015, 0.02, 0.55, 3).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir)).translate(...mid.clone().lerp(base, 0.5).toArray()), '#4c5a2c'));
+    // The fan: a flat pleated disc segment facing up, darker below.
+    const fan = new THREE.CircleGeometry(0.62, 7, -0.9, 1.8).rotateX(-Math.PI / 2 + droop * 0.5).rotateY(-a).translate(...mid.clone().lerp(tip, 0.4).toArray());
+    parts.push(colored(fan, k % 2 ? '#3d5a28' : '#46652c'));
+  }
+  return mergeGeometries(parts);
+}
+
 function maple(): THREE.BufferGeometry {
   const rnd = rng(61);
   return mergeGeometries([
@@ -364,6 +406,8 @@ const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
   [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#284025']),
   [TreeKind.Bamboo]: () => colored(new THREE.ConeGeometry(1.1, 6.2, 5, 1, true).translate(0, 3.6, 0), '#557531'),
   [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#8d381f']),
+  [TreeKind.CrapeMyrtle]: far(2.0, [1.7, 3.0, 0.6, '#8a5f74']),
+  [TreeKind.Palm]: far(3.4, [1.2, 3.8, 0.5, '#3f5a2a']),
   [TreeKind.Ginkgo]: far(3.6, [1.9, 5.8, 1.75, '#758331']),
   [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#ab8825']),
   [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#ab8825'], [paintedFoot()])(),
@@ -418,6 +462,8 @@ const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
   [TreeKind.Ginkgo]: ginkgo,
   [TreeKind.GinkgoGold]: () => goldGinkgo(),
   [TreeKind.GinkgoGoldStreet]: () => goldGinkgo(true),
+  [TreeKind.CrapeMyrtle]: crapeMyrtle,
+  [TreeKind.Palm]: palm,
   [TreeKind.Shrub]: shrub,
   [TreeKind.Pot]: pot,
   [TreeKind.Planter]: planter,
