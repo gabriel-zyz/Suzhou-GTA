@@ -32,6 +32,8 @@ const SHOP_CHANCE = {
 };
 const MAX_FRONT_GAP = 8; // m between wall and road edge
 const SLOT_LENGTH = 6.5; // m of shopfront per signboard
+/** 精气旺座舞厅's board over its door (ISSUES B121): bottom, top, width (m); mirrored in src/world/danceHall.ts. */
+const HALL_BOARD = [3.0, 3.85, 3.5];
 
 /** Visual width of a string in "CJK characters" (Latin letters are narrower). */
 function textUnits(s) {
@@ -266,7 +268,9 @@ export function buildStreetscape(buildings, ctx) {
     // A shop up the stairs (an old dance hall) has its name up on its own floor, the third where there is one.
     const aboveEave = traditional && s.h >= 5.5;
     let bottom = aboveEave ? 3.45 : traditional ? 2.72 : commercial ? 3.55 : 2.38;
-    if (look.door === 'stairs') bottom = s.h >= 9.6 ? 6.75 : s.h >= 6.6 ? 3.55 : bottom;
+    if (look.door === 'stairs' && !look.hall) bottom = s.h >= 9.6 ? 6.75 : s.h >= 6.6 ? 3.55 : bottom;
+    // 精气旺座舞厅's own front (ISSUES B121): its board over the stone-framed door, as wide as the frame.
+    if (look.hall) [bottom, height, width] = [HALL_BOARD[0], HALL_BOARD[1] - HALL_BOARD[0], Math.min(HALL_BOARD[2], room)];
     if (bottom + height > s.h + 0.2) continue;
     const cx = (s.x0 + s.x1) / 2 + s.nx * 0.12, cy = (s.y0 + s.y1) / 2 + s.ny * 0.12;
     const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
@@ -310,6 +314,8 @@ export function buildStreetscape(buildings, ctx) {
       // The busy fronts only: pedestrian streets and the main roads.
       if (!(s.k === 3 || std === 0) || s.h < 5.5) continue;
       const look = shops.looks[shop.look];
+      // (精气旺座舞厅: its name over the door only, nothing else on its front; the dance hall is the floor upstairs, ISSUES B121.)
+      if (look.hall) continue;
       const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
       if (hash01(s.seed * 13 + 5) < 0.42 && [...shop.text].length <= 6) {
         // A blade at the slot's right-hand end, 1.6 m tall from 2.9 m up (under the eave of a two-storey shop), 0.45 m

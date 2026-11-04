@@ -159,6 +159,17 @@ function renderAll(DATA, LABEL) {
     const flat = d.bg === 'lacquer' ? '#1a1511' : d.bg;
     const cx = x + w / 2, cy = y + h / 2;
     if (d.lay === 'logo' && d.logo) { out.push(logo(d.logo, cx, cy, h * 0.36, flat)); return out.join(''); }
+    if (d.lay === 'dance') {
+      // 精气旺座舞厅 (ISSUES B121, the game's signPaint.ts): a sunk panel, gold letters edged dark red, 舞 a big red brush stroke.
+      out.push(R(x + h * 0.09, y + h * 0.09, w - h * 0.18, h - h * 0.18, '#c4a463'));
+      const chars = [...d.n], step = (w - 16) / chars.length;
+      chars.forEach((c, i) => {
+        const big = c === '舞';
+        out.push(text(c, x + 8 + step * (i + 0.5), cy, big ? h * 0.9 : h * 0.58, big ? 'f-brush' : cls, big ? '#d8161d' : '#f4cf2c', step * 1.3,
+          big ? ' stroke="#5a0a06" stroke-width=".8" font-weight="700"' : ' stroke="#8c1d12" stroke-width="1.6" paint-order="stroke" font-weight="900"'));
+      });
+      return out.join('');
+    }
     if (d.lay === 'circles') {
       const chars = [...d.n], r = h * 0.34, step = Math.min(r * 2.5, (w - 16) / chars.length), x0 = cx - (step * (chars.length - 1)) / 2;
       chars.forEach((c, i) => out.push(`<circle cx="${x0 + i * step}" cy="${cy}" r="${r}" fill="#f4f1ea"/>` + text(c, x0 + i * step, cy, r * 1.15, cls, ink, r * 2)));
@@ -584,7 +595,7 @@ ${GROUPS.map(([g], i) => `<a href="#g${i}">${esc(g)}</a>`).join('')}
 <p class="meta">依据: <a href="https://m.winshang.com/news711020.html">赢商网 · 十全街</a>、<a href="https://m.thepaper.cn/newsDetail_forward_31139512">澎湃 · 十全街</a>、<a href="https://m.bendibao.com/show603540.html">本地宝 · 苏州美食街</a>、<a href="https://www.thepaper.cn/newsDetail_forward_5529825">澎湃 · 双塔市集</a>, 百度全景 (B12 和这次看的五卅路、凤凰街、十梓街、十全街、学士街、皮市街、北园路、人民路南门、干将东路)。</p>
 
 <h2 id="fixed">指定位置的店</h2>
-<p>用户指定开在某条街上的店, 做进游戏时放在这里, 只放这一家。原来有合适小类的用那个小类的通用门面; 没有的新做了小类: 潮牌·买手店、广告·标识、小额贷款·信贷、安徽面馆·板面、舞厅。小金刚和花瓣联盟同属潮牌, 按规矩用同一套门面, 只换店名。醉蛤酒吧 (招牌照用户说的画张开的蛤蜊, 下面一排 Drunken Clam) 和精气旺座舞厅 (照现实里景气旺座大舞厅的样子) 是专门设计的门面。</p>
+<p>用户指定开在某条街上的店, 做进游戏时放在这里, 只放这一家。原来有合适小类的用那个小类的通用门面; 没有的新做了小类: 潮牌·买手店、广告·标识、小额贷款·信贷、安徽面馆·板面、舞厅。小金刚和花瓣联盟同属潮牌, 按规矩用同一套门面, 只换店名。醉蛤酒吧 (招牌照用户说的画张开的蛤蜊, 下面一排 Drunken Clam) 和精气旺座舞厅 (照用户给的门口照片: 一楼石材门套, 门上土黄底金字招牌、「舞」是大红毛笔字, 蓝色灯带, 木门敞开, 里面红墙裙过道和楼梯) 是专门设计的门面。</p>
 <div class="cards" data-fixed></div>
 
 <h2 id="dialect">苏州话店名</h2>

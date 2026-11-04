@@ -319,7 +319,8 @@ const TIMBER = 0x6a4430;
 export function shell(k: Kit, s: Shop, floor: number): void {
   k.frame(s, floor);
   if (s.look?.door === 'stairs') {
-    // Only the foot of the stairs: their passage is drawn with the door (shopfronts.ts).
+    // Only the foot of the stairs: their passage is drawn with the door (shopfronts.ts); 精气旺座舞厅's all of it (danceHall.ts).
+    if (s.look.hall) return;
     const [p0, p1] = stairPassage(s.open0, s.open1);
     k.quad([p0, 0.005, 0], [p1, 0.005, 0], [p1, 0.005, s.depth], [p0, 0.005, s.depth], [0, 1, 0], 0x8a7a72, [Tile.FloorTerrazzo, 1, 1]);
     return;

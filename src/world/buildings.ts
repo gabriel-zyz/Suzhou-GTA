@@ -8,6 +8,7 @@ import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
+import { HALL_BOARD } from './danceHall';
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
 // untextured ones (pagodas, flat roofs) use real colours.
@@ -958,7 +959,7 @@ function signBands(list: Shop[] | undefined, ax: number, ay: number, ux: number,
   const out: SignBand[] = [];
   for (const s of list ?? []) {
     const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
-    const [bottom, top] = s.look?.door === 'stairs' ? (h >= 9.6 ? [6.75, 7.75] : h >= 6.6 ? [3.55, 4.35] : [2.38, 3.2]) : [2.38, 3.2];
+    const [bottom, top] = s.look?.hall ? [HALL_BOARD[0], HALL_BOARD[1]] : s.look?.door === 'stairs' ? (h >= 9.6 ? [6.75, 7.75] : h >= 6.6 ? [3.55, 4.35] : [2.38, 3.2]) : [2.38, 3.2];
     out.push([tc - s.half - 0.4, tc + s.half + 0.4, bottom, top]);
   }
   return out;
@@ -1227,6 +1228,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     if (modern) {
       // The rolled-up shutter's box (卷帘盒) over each opening, under the signboard.
       for (const s of shopsOn?.(i) ?? []) {
+        // (Not over 精气旺座舞厅's stone-framed doors, ISSUES B121.)
+        if (s.look?.hall) continue;
         const tc = (s.cx - ax) * ux + (s.cy - ay) * uy + (s.open0 + s.open1) / 2;
         addWallBox(detail, ax + ux * tc, ay + uy * tc, ux, uy, nx, ny, s.openTop, s.openTop + 0.12, (s.open1 - s.open0) / 2, 0.1, COLOR.ac);
       }

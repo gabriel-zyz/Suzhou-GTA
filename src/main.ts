@@ -30,6 +30,7 @@ import { buildStreetFinds } from './world/streetFinds';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
+import { buildDanceHall } from './world/danceHall';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
 import { RampartIndex, rampartPads } from './world/ramparts';
@@ -561,6 +562,9 @@ async function main(): Promise<void> {
   const figures = new FigureBatch(320);
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
+  // 精气旺座舞厅's front after the user's photo, its lights from seven to ten (ISSUES B121).
+  const danceHall = buildDanceHall(shops, anisotropy);
+  if (danceHall) scene.add(danceHall.group);
   const markings = buildMarkings(graph, signals, terrain, turns, anisotropy);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
@@ -590,6 +594,7 @@ async function main(): Promise<void> {
   crowd.posts = posts;
   crowd.setProps(fronts.colliders);
   crowd.setBusStops(world.busStops ?? [], BUS_STOP_STRIDE, (x, y) => belts.islandAt(x, y));
+  if (danceHall) crowd.setHalls([danceHall.way]);
   traffic.ragdolls = ragdolls;
   // Riders knocked off and up again: at the player if they did it (ISSUES P39).
   traffic.onRiderUp = (look, x, y, heading, byPlayer) => crowd.spawnRider(x, y, look, heading, byPlayer);
@@ -1993,7 +1998,7 @@ async function main(): Promise<void> {
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
     world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
-    pavements, fronts, signs, posts, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
+    pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
     quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
@@ -2103,6 +2108,8 @@ async function main(): Promise<void> {
     clock.tick(dt);
     weather.tick((clock.minutes - weatherAt + 1440) % 1440, clock.day, clock.minutes);
     weatherAt = clock.minutes;
+    danceHall?.update(clock.minutes, dt);
+    crowd.minutes = clock.minutes;
     if (!fixedDay) lightByClock();
     // Overcast, the colours a little less saturated.
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);

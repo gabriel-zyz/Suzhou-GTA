@@ -13,7 +13,7 @@ import { BUS } from '../vehicles/bus';
 import type { Crosswalk, Signals } from '../vehicles/signals';
 import { CHARACTERS } from './characters';
 import { carLayout } from '../vehicles/cars';
-import { FigureBatch, STANDING, companionLook, randomLook, walkPose, type Look, type Pose } from './figures';
+import { FigureBatch, LONERS, STANDING, companionLook, randomLook, walkPose, type Look, type Pose } from './figures';
 import { BODY } from './body';
 import { ARMS_FOLDED, CARRYING, ON_PHONE, WALKING, gaitPose, mocapClip, newMocapPose, ownStyle, stepPhase, type Gait, type MocapPose } from './mocap';
 import { CALM, Carriage } from './motion';
@@ -23,6 +23,7 @@ import { Swimmer, type WaterExits } from './swim';
 import { RAIN } from '../world/weather';
 import { quality } from '../quality';
 import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from './moves';
+import type { HallWay } from '../world/danceHall';
 
 // Pedestrians on the sidewalks, pedestrian streets (观前街, 平江路) and
 // footways near the player. Each walks after a point that moves along its
@@ -181,6 +182,8 @@ interface Ped {
   bus: { stop: number; x: number; y: number; face: number; boarding: number } | null;
   /** Taking a public bike out of its dock to ride off on it (ISSUES V39). */
   dock: DockRide | null;
+  /** Going to a dance hall or coming out of it (ISSUES B121). */
+  hall: HallTrip | null;
   /** Knocked down or shoved by the player (ISSUES P39): once up again they go and have it out with them. */
   wronged: boolean;
   /**
@@ -316,6 +319,23 @@ const ALIGHT_EVERY = 0.9;
 const BOARD_WITHIN = 8;
 const MAX_HOLD = 25;
 
+/**
+ * Going to the dance hall, or coming out (ISSUES B121): `up` going in. `leg`: -1 walking over to its door; then the
+ * point of the way in (or out) being walked to, through the door and up (or down) the stairs, by script, no walls in
+ * the way; -2 gone in up the stairs. `give`: seconds left getting to the door before giving up.
+ */
+interface HallTrip {
+  way: HallWay;
+  up: boolean;
+  leg: number;
+  give: number;
+}
+/** How near the player (m) the dance hall has people coming and going; how far along the pavement newcomers appear from. */
+const HALL_RADIUS = 110;
+const HALL_FROM = [16, 40];
+/** Of those coming or going, the share in pairs. */
+const HALL_PAIRS = 0.35;
+
 /** A point on the way; `cross`: wait here until people may set off over this crossing. */
 interface Waypoint {
   x: number;
@@ -390,6 +410,15 @@ export class Crowd {
   private stopTimer = 0;
   private readonly serving = new Map<number, { off: number; next: number; seen: number }>();
   private islandAt: (x: number, y: number) => boolean = () => false;
+  /** The game's clock (minutes), for the dance hall's hours (main.ts sets it each frame). */
+  minutes = 12 * 60;
+  private halls: { way: HallWay; come: number; go: number; pair: Look | null }[] = [];
+
+  /** The dance hall's ways in and out (world/danceHall.ts, ISSUES B121). */
+  setHalls(ways: HallWay[]): void {
+    this.halls = ways.map((way) => ({ way, come: 1, go: 3, pair: null }));
+  }
+
   setBusStops(data: number[], stride: number, islandAt: (x: number, y: number) => boolean): void {
     this.shelters = [];
     this.islandAt = islandAt;
@@ -1055,7 +1084,7 @@ export class Crowd {
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
       heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0, party: null, partyOff: 0,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, dock: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, dock: null, hall: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, owed: 0, lazyPhase: this.peds.length & 1, glance: 0, curious: 0.4 + 0.6 * ((Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1), rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
@@ -1110,7 +1139,7 @@ export class Crowd {
       const sx = bike.x - nx * 1.6 - dx * 1.6, sy = bike.y - ny * 1.6 - dy * 1.6;
       if (this.offKerb(x1, y1) || this.housed(x1, y1) || this.offKerb(sx, sy) || this.housed(sx, sy)) continue;
       const leaders = new Set(this.peds.map((o) => o.party));
-      const p = this.peds.find((o) => o.state === State.Walk && !o.rag && !o.bus && !o.dock && !o.argue && !o.watch && !o.fight && !o.swim && !o.party && !leaders.has(o)
+      const p = this.peds.find((o) => o.state === State.Walk && !o.rag && !o.bus && !o.dock && !o.hall && !o.argue && !o.watch && !o.fight && !o.swim && !o.party && !leaders.has(o)
         && !o.route.length && !o.crossing && Math.hypot(o.x - sx, o.y - sy) < 18 && !this.crossesRoad([o.x, o.y, sx, sy], RoadClass.Minor));
       if (!p) continue;
       p.dock = { bike, sx, sy, dx, dy, x1, y1, h1: Math.PI / 2 + Math.atan2(ay, ax), stage: 'go', timer: 0 };
@@ -1209,7 +1238,7 @@ export class Crowd {
         let p: Ped | undefined;
         if (seen) {
           if (Math.random() > 0.35) break;
-          p = this.peds.find((o) => !o.bus && o.state === State.Walk && !o.route.length && !o.crossing && Math.hypot(o.x - x, o.y - y) < 16 && !this.crossesRoad([o.x, o.y, x, y], RoadClass.Minor));
+          p = this.peds.find((o) => !o.bus && !o.hall && o.state === State.Walk && !o.route.length && !o.crossing && Math.hypot(o.x - x, o.y - y) < 16 && !this.crossesRoad([o.x, o.y, x, y], RoadClass.Minor));
           if (!p) break;
         } else {
           const near = this.nearestLeg(x, y);
@@ -1325,6 +1354,125 @@ export class Crowd {
         this.peds.splice(i, 1);
       }
       if ((boarding || st.off > 0) && st.seen < MAX_HOLD) b.hold(1.2);
+    }
+  }
+
+  /**
+   * The dance hall in its hours (ISSUES B121): now and then someone walking by on its side goes over and in, or someone
+   * new comes along the pavement from out of sight to it; others come down the stairs and out, and walk off. Some in pairs.
+   */
+  private serveHalls(dt: number, player: PlayerState): void {
+    for (const h of this.halls) {
+      const w = h.way, { come, go } = w.rates(this.minutes);
+      if (Math.hypot(w.x - player.x, w.y - player.y) > HALL_RADIUS || this.peds.length >= this.wanted() + 12) continue;
+      h.come -= dt;
+      h.go -= dt;
+      if (come > 0 && h.come <= 0) {
+        const p = this.toHall(w, player);
+        h.come = p ? (60 / come) * (0.5 + Math.random()) : 1;
+        // A partner along a step behind.
+        if (p && Math.random() < HALL_PAIRS) {
+          const back = Math.sign((p.x - w.x) * w.ux + (p.y - w.y) * w.uy) || 1, x = p.x + w.ux * back * 1.1, y = p.y + w.uy * back * 1.1;
+          const near = this.free(x, y) && !this.offKerb(x, y) && !this.housed(x, y) ? this.nearestLeg(x, y) : null;
+          if (near) this.add(x, y, near.leg, near.t, near.offset, companionLook(p.look)).hall = { way: w, up: true, leg: -1, give: 45 };
+        }
+      }
+      if (go > 0 && h.go <= 0) {
+        const p = this.fromHall(w, h.pair);
+        if (!p) h.go = 0.8;
+        else if (!h.pair && Math.random() < HALL_PAIRS) {
+          // Their partner a step behind them down the stairs.
+          h.pair = companionLook(p.look);
+          h.go = 1.3;
+        } else {
+          h.pair = null;
+          h.go = (60 / go) * (0.5 + Math.random());
+        }
+      }
+    }
+  }
+
+  /** Who goes dancing: grown-ups and the old, none on duty. */
+  private hallLook(): Look {
+    let look = randomLook();
+    for (let i = 0; i < 12; i++) {
+      const ch = CHARACTERS[look.type];
+      if (ch && (ch.age === 'adult' || ch.age === 'old') && !ch.gait && !ch.dog && !LONERS.has(ch.id)) break;
+      look = randomLook();
+    }
+    return look;
+  }
+
+  /** Someone off to the hall: one walking by on its side, or one new along the pavement out of sight. */
+  private toHall(w: HallWay, player: PlayerState): Ped | null {
+    const leaders = new Set(this.peds.map((o) => o.party));
+    const by = this.peds.filter((o) => o.state === State.Walk && !o.rag && !o.bus && !o.dock && !o.hall && !o.argue && !o.watch && !o.fight && !o.swim && !o.party && !leaders.has(o)
+      && !o.route.length && !o.crossing && Math.hypot(o.x - w.x, o.y - w.y) < 20 && CHARACTERS[o.look.type]?.age !== 'young' && !this.crossesRoad([o.x, o.y, w.x, w.y], RoadClass.Minor));
+    let p: Ped | null = by.length && Math.random() < 0.4 ? by[Math.floor(Math.random() * by.length)] : null;
+    for (let tries = 0; !p && tries < 6; tries++) {
+      const d = (HALL_FROM[0] + Math.random() * (HALL_FROM[1] - HALL_FROM[0])) * (Math.random() < 0.5 ? 1 : -1);
+      const x = w.x + w.ux * d, y = w.y + w.uy * d;
+      if (this.offKerb(x, y) || !this.free(x, y) || this.housed(x, y)) continue;
+      if (this.visible(x, y) && Math.hypot(x - player.x, y - player.y) < VISIBLE_SPAWN) continue;
+      const near = this.nearestLeg(x, y);
+      if (near) p = this.add(x, y, near.leg, near.t, near.offset, this.hallLook());
+    }
+    if (p) {
+      p.hall = { way: w, up: true, leg: -1, give: 45 };
+      p.stuck = 0;
+      p.lastGap = Infinity;
+    }
+    return p;
+  }
+
+  /** Someone come down the stairs from the hall (at their top, out of sight from the street), once the way is clear. */
+  private fromHall(w: HallWay, look: Look | null): Ped | null {
+    const [x, y, z] = w.down[0], [nx, ny] = w.down[1];
+    if (this.peds.some((o) => o.hall && o.hall.leg >= 0 && Math.hypot(o.x - x, o.y - y) < 0.9)) return null;
+    const near = this.nearestLeg(w.x, w.y);
+    if (!near) return null;
+    const p = this.add(x, y, near.leg, near.t, near.offset, look ?? this.hallLook());
+    p.z = z;
+    p.hall = { way: w, up: false, leg: 1, give: 0 };
+    p.heading = Math.atan2(nx - x, -(ny - y));
+    p.mvx = p.mvy = 0;
+    p.gaitSpeed = 0;
+    return p;
+  }
+
+  /**
+   * Along the way through the hall's door and up or down its stairs (ISSUES B121): easing into a walk, slower on the
+   * stairs, turned the way they go, their height that of the stairs under them. Up at the top they've gone in; down at
+   * the bottom, out on the pavement, they walk on as anyone.
+   */
+  private climb(p: Ped, dt: number): void {
+    const h = p.hall!, path = h.up ? h.way.up : h.way.down;
+    const [tx, ty, tz] = path[h.leg], [fx, fy, fz] = path[h.leg - 1];
+    const dx = tx - p.x, dy = ty - p.y, gap = Math.hypot(dx, dy);
+    const want = Math.abs(tz - fz) > 0.3 ? Math.min(p.pace, 0.7) : Math.min(p.pace, 1.15);
+    const cur = Math.hypot(p.mvx, p.mvy), pace = cur + THREE.MathUtils.clamp(want - cur, -WALK_ACCEL * dt, WALK_ACCEL * dt);
+    const step = Math.min(gap, pace * dt);
+    if (gap > 1e-3) {
+      p.x += (dx / gap) * step;
+      p.y += (dy / gap) * step;
+      p.mvx = (dx / gap) * pace;
+      p.mvy = (dy / gap) * pace;
+      const dh = wrapAngle(Math.atan2(dx, -dy) - p.heading);
+      p.heading += THREE.MathUtils.clamp(dh * Math.min(1, dt * 8), -TURN * dt, TURN * dt);
+    }
+    const seg = Math.hypot(tx - fx, ty - fy) || 1;
+    p.z = fz + (tz - fz) * THREE.MathUtils.clamp(1 - Math.hypot(tx - p.x, ty - p.y) / seg, 0, 1);
+    p.speed = dt > 0 ? step / dt : 0;
+    if (gap - step > 0.05) return;
+    if (++h.leg < path.length) return;
+    if (h.up) h.leg = -2;
+    else {
+      // Out: on along the street.
+      p.hall = null;
+      p.stuck = 0;
+      p.lastGap = Infinity;
+      p.fromX = p.x;
+      p.fromY = p.y;
     }
   }
 
@@ -1485,6 +1633,7 @@ export class Crowd {
 
   private flee(p: Ped, fromX: number, fromY: number, seconds: number, from: { x: number; y: number } | null = null): void {
     p.bus = null;
+    p.hall = null;
     p.fleeFrom = from;
     if (p.state === State.Down) return;
     if (p.watch) this.stopWatching(p, false);
@@ -1516,7 +1665,7 @@ export class Crowd {
 
   private gatherAt(x: number, y: number, from: number, at: Watch['at'], down?: Ped): void {
     for (const o of this.peds) {
-      if (o === down || o.rag || o.state !== State.Walk || o.argue || o.watch || Math.hypot(o.x - x, o.y - y) > from) continue;
+      if (o === down || o.rag || o.state !== State.Walk || o.argue || o.watch || (o.hall && o.hall.leg >= 0) || Math.hypot(o.x - x, o.y - y) > from) continue;
       // Not everyone: some only look round and walk on.
       if (Math.random() > WATCH_SHARE) continue;
       o.bus = null;
@@ -1605,6 +1754,7 @@ export class Crowd {
       this.takeBikes(player.x, player.y);
     }
     this.serveBuses(dt);
+    this.serveHalls(dt, player);
 
     let hits = 0;
     const v = player.vehicle;
@@ -1643,8 +1793,8 @@ export class Crowd {
       else if (p.scorch > 0) p.scorch = Math.max(0, p.scorch - dt * 0.5);
       const far = Math.hypot(p.x - player.x, p.y - player.y);
       // Going indoors as the rain sets in: those out of sight, walking, while there are more about than the rain allows.
-      const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !this.visible(p.x, p.y);
-      if (far > DESPAWN_RADIUS || rainedOff || p.dock?.stage === 'gone') {
+      const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !p.hall && !this.visible(p.x, p.y);
+      if (far > DESPAWN_RADIUS || rainedOff || p.dock?.stage === 'gone' || p.hall?.leg === -2) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
       }
@@ -1667,8 +1817,8 @@ export class Crowd {
         this.figures.add(this.m, p.look, p.pose);
         continue;
       }
-      // Out of view, the ground asked again only every half metre (ISSUES F16).
-      this.terrain.followGround(p, p.seen ? 0 : 0.5);
+      // Out of view, the ground asked again only every half metre (ISSUES F16). (On the dance hall's stairs, their height is the stairs', ISSUES B121.)
+      if (!(p.hall && p.hall.leg >= 0)) this.terrain.followGround(p, p.seen ? 0 : 0.5);
       if (!p.seen) continue;
       this.m.makeRotationY(p.heading).setPosition(p.x, p.z, -p.y);
       this.figures.add(this.m, p.look, p.pose);
@@ -1718,6 +1868,7 @@ export class Crowd {
   knockDown(p: Ped, vx: number, vy: number, low: number, high: number, dv = Math.hypot(vx, vy), byPlayer = false): void {
     if (!this.ragdolls) return;
     p.wronged ||= byPlayer;
+    p.hall = null;
     if (p.rag) {
       p.rag.hit(vx, Math.min(3, dv * 0.12), -vy, low, high, 0.45);
       p.rag.out ||= tooHurt(dv);
@@ -2024,6 +2175,12 @@ export class Crowd {
       this.afterKnock(p, player);
       return;
     }
+    if (p.hall && p.hall.leg >= 0 && p.state === State.Walk) {
+      // Through the dance hall's door and up or down its stairs (ISSUES B121).
+      this.climb(p, dt);
+      this.animate(p, dt, player);
+      return;
+    }
     if (p.state === State.Down) {
       p.mvx = p.mvy = 0;
       // Slide to a stop, lie there a moment, get up and run.
@@ -2229,6 +2386,29 @@ export class Crowd {
         dx = docking.dx;
         dy = docking.dy;
         speed = docking.speed;
+      } else if (p.hall) {
+        // Off to the dance hall (ISSUES B121): over to its door round what's in the way, then in (climb); held up too long, they give it up.
+        const h = p.hall, [gx, gy] = h.way.up[0];
+        dx = gx - p.x;
+        dy = gy - p.y;
+        const gap = Math.hypot(dx, dy);
+        speed = Math.min(p.pace, 0.5 + gap);
+        p.veerTimer -= dt;
+        if (p.veerTimer <= 0) {
+          p.veerTimer = LOOK_EVERY;
+          p.veer = this.veerAround(p, dx / (gap || 1), dy / (gap || 1), gap, player);
+        }
+        if (p.veer) {
+          const c = Math.cos(p.veer), sn = Math.sin(p.veer);
+          [dx, dy] = [dx * c - dy * sn, dx * sn + dy * c];
+        }
+        h.give -= dt;
+        this.headway(p, gap, dt);
+        if (gap < 0.45) h.leg = 1;
+        else if (h.give <= 0 || p.stuck > 6) {
+          p.hall = null;
+          p.stuck = 0;
+        }
       } else if (p.bus) {
         // At a bus stop: stood in front of the shelter facing the road, or off to the front door of the bus that's come.
         const b = p.bus, door = b.boarding ? this.doorOf(b.boarding) : null;
@@ -2435,6 +2615,11 @@ export class Crowd {
       p.speed = 0;
       p.mvx = p.mvy = 0;
     }
+    this.animate(p, dt, player);
+  }
+
+  /** Their steps, their glance at the player, their pose for the frame. */
+  private animate(p: Ped, dt: number, player: PlayerState): void {
     // Walk cycle, or tumbling over. By the clips the steps keep pace with the ground covered.
     p.gaitSpeed += (p.speed - p.gaitSpeed) * Math.min(1, dt * 6);
     p.idle += dt;
@@ -2516,6 +2701,8 @@ export class Crowd {
         const b = peds[j];
         const dx = b.x - a.x, dy = b.y - a.y;
         if (Math.abs(dx) > 0.7 || Math.abs(dy) > 0.7) continue;
+        // (Through the dance hall's door and on its stairs, each keeps to their own side, ISSUES B121.)
+        if ((a.hall && a.hall.leg >= 0) || (b.hall && b.hall.leg >= 0)) continue;
         const d = Math.hypot(dx, dy);
         if (d >= 0.65 || d < 1e-4) continue;
         // (Company walks shoulder to shoulder: not pushed apart unless they'd overlap, ISSUES B100.)

@@ -3,6 +3,7 @@ import { walkWidth } from './pavements';
 import type { RoadGraph } from './roadGraph';
 import { Kit } from './shopLayouts';
 import { WALL_T, stairPassage, toLocal, toMap, type Shop, type Shops } from './shops';
+import { HALL_LANDING, hallLeaves } from './danceHall';
 import { BUS_STOP_STRIDE, BuildingStyle, RoadClass, TREE_STRIDE, TreeKind, type SignLook, type WorldData } from './types';
 import type { WallCollider } from './collision';
 
@@ -82,7 +83,7 @@ export function opening(s: Shop): Opening {
     }
     case 'stairs': {
       // A narrow doorway in a wall, stairs going straight up behind it.
-      const [d0, d1] = stairPassage(o0, o1);
+      const [d0, d1] = stairPassage(o0, o1, !!s.look?.hall);
       return { door, gaps: [[d0, d1]], d0, d1 };
     }
     default:
@@ -110,8 +111,10 @@ export function openingSolids(s: Shop, o: Opening): number[] {
       if (o.w0 !== undefined) boxWalls(out, o.w0 - 0.05, -0.34, o.w1! + 0.05, 0.02, 0.95);
       break;
     case 'stairs': {
-      const end = Math.max(WALL_T + 0.6, s.depth - 0.1);
-      out.push(o.d0, 0, o.d0, end, 9, o.d1, 0, o.d1, end, 9, o.d0, WALL_T + 0.3, o.d1, WALL_T + 0.3, 9);
+      // (精气旺座舞厅: in over its landing to the foot of the flight, ISSUES B121.)
+      const end = Math.max(WALL_T + 0.6, s.depth - 0.1), foot = s.look?.hall ? HALL_LANDING : WALL_T + 0.3;
+      out.push(o.d0, 0, o.d0, end, 9, o.d1, 0, o.d1, end, 9, o.d0, foot, o.d1, foot, 9);
+      if (s.look?.hall) out.push(...hallLeaves(o.d0, o.d1));
       break;
     }
     case 'fold':
@@ -171,7 +174,7 @@ export function buildInfill(k: Kit, s: Shop, floor: number): void {
     k.quad([x0, y0, 0.02], [x1, y0, 0.02], [x1, y1, 0.02], [x0, y1, 0.02], [0, 0, -1], color);
     k.quad([x1, y0, WALL_T - 0.02], [x0, y0, WALL_T - 0.02], [x0, y1, WALL_T - 0.02], [x1, y1, WALL_T - 0.02], [0, 0, 1], inner);
   };
-  piece(o.d0, o.d1, doorHead(top), top);
+  piece(o.d0, o.d1, s.look?.hall ? top : doorHead(top), top);
   piece(o.d1, s.open1, 0, top);
   if (o.door !== 'stairs' && o.w0 !== undefined) {
     const wall = o.door === 'wall', wtop = wall ? showTop(top) : windowTop(top);
@@ -332,6 +335,8 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       break;
     }
     case 'stairs': {
+      // 精气旺座舞厅's doors, passage and stairs are its own (danceHall.ts).
+      if (s.look?.hall) break;
       const h = s.ceiling - floor, head = doorHead(top), end = Math.max(WALL_T + 0.6, s.depth - 0.1);
       // The passage: dark walls and ceiling, steps going up into the dark.
       ext.quad([o.d0, 0, 0], [o.d0, 0, end], [o.d0, h, end], [o.d0, h, 0], [1, 0, 0], 0x3a3030);

@@ -123,7 +123,7 @@ function shuffled(list, seed) {
 /** The fields the game's signboards, rooms and shopfronts read from a catalogue entry. */
 function lookOf(d, extra = {}) {
   const out = { bg: d.bg, ink: d.ink, font: d.font ?? 'hei', kind: d.kind, trade: d.trade };
-  for (const k of ['ink2', 'sub', 'en', 'lay', 'logo', 'band', 'door', 'awn', 'wall', 'frame', 'props']) if (d[k] != null) out[k] = d[k];
+  for (const k of ['ink2', 'sub', 'en', 'lay', 'logo', 'band', 'door', 'awn', 'wall', 'frame', 'props', 'hall']) if (d[k] != null) out[k] = d[k];
   return Object.assign(out, extra);
 }
 

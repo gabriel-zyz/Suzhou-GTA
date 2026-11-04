@@ -440,7 +440,7 @@ export function randomLook(rng: () => number = Math.random, role: Role = 'walk')
 }
 
 /** Who walks alone: on duty, or in no state for company. */
-const LONERS = new Set(['riderY', 'riderB', 'courier', 'sweeper', 'guard', 'warden', 'chef', 'worker', 'boatwoman', 'boatman', 'flowerGranny', 'fisher', 'photographer']);
+export const LONERS = new Set(['riderY', 'riderB', 'courier', 'sweeper', 'guard', 'warden', 'chef', 'worker', 'boatwoman', 'boatman', 'flowerGranny', 'fisher', 'photographer']);
 
 /**
  * Someone to walk with `lead` (ISSUES B101; art-style「路人」B25: 情侣、阿姨团、旅游团): a tourist takes another tourist

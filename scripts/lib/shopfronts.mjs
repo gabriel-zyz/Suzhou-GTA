@@ -1125,8 +1125,8 @@ export const FIXED_SHOPS = [
     look: { bg: '#1e3a2f', ink: '#f3d27a', ink2: '#f6e7cf', font: 'serif', en: 'Drunken Clam', logo: ['clam', '#f6e7cf', '#8a4b3a'], door: 'glass', wall: '#2c2926', frame: '#1c1c1c', props: ['neon'],
       note: '用户定的: 招牌下面一排小字 Drunken Clam, 招牌上画一个张开的蛤蜊。做成老式酒馆: 墨绿底暖黄字, 深色门面, 霓虹描边' } },
   { n: '精气旺座舞厅', fresh: true, trade: '舞厅', street: '干将东路', where: '干将东路北侧宇龙楼 (锦帆路口, 富驿时尚酒店东边), 现实里景气旺座大舞厅 (宇龙楼店) 的位置', at: [120.6197, 31.3093],
-    look: { bg: 'none', ink: '#d0161b', font: 'hei', wall: '#efece4', props: [],
-      note: '照景气旺座大舞厅 (百度全景 2016、2017): 宇龙楼西头三楼的白墙上一排红色大字, 没有底板; 一楼一个窄门洞上楼, 门口是网咖和快餐店。2019 年以后招牌拆了' } },
+    look: { bg: '#c9a965', ink: 'gold', font: 'kai', lay: 'dance', hall: 1, wall: '#c3beb3', frame: '#d2ccc0', props: [],
+      note: '照用户给的门口照片 (2026-11-04, ISSUES B121): 一楼门口浅灰石材贴面门套, 门上一块土黄底招牌, 金字描深红边, 「舞」是一个大红毛笔字; 招牌和门套一圈蓝色灯带, 右边一块蓝门牌; 两扇木门带玻璃格敞开靠墙, 里面红墙裙白墙的过道, 顶上蓝色灯槽, 尽头白色楼梯上楼。晚上 7–10 点里面舞厅彩灯, 人进进出出。宇龙楼的位置照景气旺座大舞厅 (百度全景 2016、2017)' } },
 ];
 
 /**

@@ -172,6 +172,8 @@ export interface SignLook {
   /** A company's name in big letters along a roof's front edge (ISSUES B101): drawn with the big names, never a shop's own board. */
   roof?: 1;
   door?: string;
+  /** 精气旺座舞厅's own front after the user's photo (danceHall.ts, ISSUES B121): a stair door with a stone frame, its board over it. */
+  hall?: 1;
   awn?: string | [string, string];
   wall?: string;
   frame?: string;

@@ -279,11 +279,75 @@ function drawVertical(g: Ctx, w: number, h: number, look: SignLook, text: string
   });
 }
 
+/**
+ * 精气旺座舞厅's board after the user's photo (ISSUES B121): khaki, a raised rim round a sunk panel, the name in yellow
+ * gold edged dark red, all but 舞, a big red brush stroke standing taller than the rest.
+ */
+function drawDance(g: Ctx, w: number, h: number, text: string): void {
+  if (!lettersOnly) {
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#d3b678');
+    grad.addColorStop(1, '#bb9a5a');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    // The rim: lit along its top and left, shaded along its foot and right; the panel inside a shade darker.
+    const r = h * 0.09;
+    g.fillStyle = '#c4a463';
+    g.fillRect(r, r, w - 2 * r, h - 2 * r);
+    g.fillStyle = 'rgba(255,240,200,0.45)';
+    g.fillRect(0, 0, w, h * 0.025);
+    g.fillRect(r, h - r, w - 2 * r, h * 0.02);
+    g.fillStyle = 'rgba(70,45,10,0.35)';
+    g.fillRect(r, r, w - 2 * r, h * 0.02);
+    g.fillRect(0, h - h * 0.025, w, h * 0.025);
+    // Weathering: rain streaks down from the top, a grimy foot.
+    for (let i = 0; i < 26; i++) {
+      const x = (((i * 7919) % 997) / 997) * w, len = h * (0.15 + (((i * 31) % 17) / 17) * 0.5);
+      g.fillStyle = `rgba(80,60,30,${0.04 + ((i * 13) % 7) * 0.012})`;
+      g.fillRect(x, 0, Math.max(1, h * 0.012), len);
+    }
+    const foot = g.createLinearGradient(0, h * 0.8, 0, h);
+    foot.addColorStop(0, 'rgba(60,45,20,0)');
+    foot.addColorStop(1, 'rgba(60,45,20,0.18)');
+    g.fillStyle = foot;
+    g.fillRect(0, h * 0.8, w, h * 0.2);
+  }
+  const chars = [...text], step = (w - h * 0.5) / chars.length, x0 = h * 0.25, size = Math.min(h * 0.6, step * 0.92);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  chars.forEach((c, i) => {
+    const x = x0 + step * (i + 0.5), big = c === '舞';
+    const sz = big ? Math.min(h * 0.98, step * 1.35) : size, y = h * 0.5 + (big ? 0 : h * 0.03);
+    g.font = big ? `700 ${sz}px ${FONTS.brush}` : `900 ${sz}px ${FONTS.kai}`;
+    if (!lettersOnly) {
+      g.fillStyle = 'rgba(40,10,0,0.4)';
+      g.fillText(c, x + h * 0.03, y + h * 0.035);
+    }
+    g.strokeStyle = big ? '#5a0a06' : '#8c1d12';
+    g.lineWidth = sz * (big ? 0.07 : 0.11);
+    g.strokeText(c, x, y);
+    if (big) g.fillStyle = '#d8161d';
+    else {
+      const ink = g.createLinearGradient(0, y - sz / 2, 0, y + sz / 2);
+      ink.addColorStop(0, '#fff07a');
+      ink.addColorStop(0.55, '#f4cf2c');
+      ink.addColorStop(1, '#d99a14');
+      g.fillStyle = ink;
+    }
+    g.fillText(c, x, y);
+  });
+}
+
 /** Draws one board, w x h px, as the shopfront standard's elevations draw it. */
 export function drawBoard(g: Ctx, w: number, h: number, look: SignLook, text: string): void {
   embossPx = 0;
   if (look.lay === 'vertical') {
     drawVertical(g, w, h, look, text);
+    return;
+  }
+  if (look.lay === 'dance') {
+    drawDance(g, w, h, text);
     return;
   }
   const flat = boardColor(look);

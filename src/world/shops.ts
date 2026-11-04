@@ -23,11 +23,14 @@ const MIN_DEPTH = 2.2;
 /** A stair door (a dance hall upstairs) needs only the foot of its stairs. */
 const MIN_STAIR_DEPTH = 1.2;
 
-/** A stair door's doorway and the passage behind it (local x), in the middle of the opening (shopfronts.ts draws it). */
-export function stairPassage(open0: number, open1: number): [number, number] {
-  const c = (open0 + open1) / 2, dw = Math.min(1.3, Math.max(0.9, (open1 - open0) * 0.24));
+/** A stair door's doorway and the passage behind it (local x), in the middle of the opening (shopfronts.ts draws it); `hall`: 精气旺座舞厅's double doors (danceHall.ts). */
+export function stairPassage(open0: number, open1: number, hall = false): [number, number] {
+  const c = (open0 + open1) / 2, dw = hall ? Math.min(HALL_DOOR, open1 - open0 - 1.2) : Math.min(1.3, Math.max(0.9, (open1 - open0) * 0.24));
   return [c - dw / 2, c + dw / 2];
 }
+/** 精气旺座舞厅's doorway: its width, and its head over the floor outside (m; ISSUES B121). */
+export const HALL_DOOR = 1.9;
+const HALL_TOP = 2.8;
 /** Flat-topped old houses carry a tiled coping this tall on top of the walls (buildings.ts). */
 const COPING = 0.45;
 
@@ -130,9 +133,11 @@ export class Shops {
           // trades without one, but for one shut unit in about three along a wall; the odd shut shop, the narrow
           // and the low openings keep their shutters.
           const closed = (!name && hash01(seed * 7 + 2) < 0.35) || (!!name && CLOSED_NAMES.test(name)) || open1 - open0 < 1.6 || openTop < 1.9;
+          // (精气旺座舞厅's doorway is taller than a walk-up's, its board over it, ISSUES B121.)
+          const hall = !!look?.hall && !closed, top = hall ? Math.min(HALL_TOP, band - 0.5) : openTop;
           const shop: Shop = {
             id: this.list.length, building: bi, edge, cx, cy, ux, uy, nx, ny, half, open0, open1, room0, room1,
-            depth: 0, openTop, ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
+            depth: 0, openTop: top, ceiling: hall ? Math.min(top + 0.4, band - 0.08) : ceiling, band, style: b.s, name, look, kind, closed, seed, floor: 0,
           };
           if (b.rh === 1) shop.mall = true;
           if (sign) shop.board = sign.board;
@@ -157,7 +162,7 @@ export class Shops {
         for (const { shop: s, room } of pending) {
           if ((s.look?.door === 'stairs') !== stairs) continue;
           // A stair door's room is only its passage.
-          const [x0, x1] = stairs ? stairPassage(s.open0, s.open1) : [s.room0, s.room1];
+          const [x0, x1] = stairs ? stairPassage(s.open0, s.open1, !!s.look?.hall) : [s.room0, s.room1];
           const corners = (d: number) => [
             s.cx + s.ux * x0, s.cy + s.uy * x0, s.cx + s.ux * x1, s.cy + s.uy * x1,
             s.cx + s.ux * x1 - s.nx * d, s.cy + s.uy * x1 - s.ny * d, s.cx + s.ux * x0 - s.nx * d, s.cy + s.uy * x0 - s.ny * d,
