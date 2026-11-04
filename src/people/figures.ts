@@ -6,7 +6,7 @@ import {
   upperArmGeometry, wideSleeveGeometry,
   type Detail, type Frame, type PropKind, type ShoeKind,
 } from './body';
-import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, paintFaces, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
+import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases, paintFaces, tropicalPrint, type Atlas, type Character, type Fabric, type Hold, type Role } from './characters';
 import { AnimalBatch } from './animals';
 import { BONE, newMocapPose, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
@@ -711,6 +711,17 @@ interface AvatarLook {
   average: THREE.Vector4[];
   cols: number;
   batched: boolean;
+  /** A print the top is drawn in instead of its colour (the hero's shirt), over the body's part of the texture. */
+  print?: THREE.Texture;
+}
+
+/** The hero's shirt print (characters.ts tropicalPrint, ISSUES P56): one square over the body's part of their texture. */
+function heroPrint(): THREE.Texture {
+  const t = new THREE.CanvasTexture(tropicalPrint(1024, 640));
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
 }
 
 const avgOf = (shape: AvatarShape) => (['top', 'bottom', 'shoes', 'hair'] as const).map((k) => {
@@ -728,7 +739,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLamber
   const material = new THREE.MeshLambertMaterial({ map: look.map, alphaTest: 0.5, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     avatarSkinShader(shader, skin, true, look.batched);
-    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT });
+    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT, uPrint: { value: look.print ?? null } });
     if (look.batched) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAvatar;\nflat varying int vAvatar;')
@@ -740,6 +751,7 @@ uniform sampler2D uMask;
 uniform vec4 uAvg[${look.average.length}];
 uniform float uCols;
 uniform float uNight;
+${look.print ? 'uniform sampler2D uPrint;' : ''}
 ${look.batched ? 'flat varying int vAvatar;' : ''}
 varying vec4 vTintTop;
 varying vec4 vTintBottom;
@@ -760,7 +772,10 @@ float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
 int avg0 = ${look.batched ? 'vAvatar * 4' : '0'};
 // Body, head and hair side by side in each avatar's part of the texture.
 if (fract(vMapUv.x * uCols) < 0.3333) {
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0], 2.5);
+  ${look.print
+    // The print in the photograph's light and shade: its creases and seams, but not darker than a dark shirt's folds.
+    ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uPrint, vec2(fract(vMapUv.x * uCols) * 3.0, vMapUv.y)).rgb * clamp(pow(lum / max(uAvg[avg0].w, 1e-3), 0.6), 0.35, 1.6), worn.r);'
+    : 'diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0], 2.5);'}
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1], 2.5);
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2], 2.5);
 } else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);`)
@@ -768,7 +783,7 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
       // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.28 * uNight;');
   };
-  material.customProgramCacheKey = () => (look.batched ? 'figure-avatar-batch' : 'figure-avatar');
+  material.customProgramCacheKey = () => (look.batched ? 'figure-avatar-batch' : look.print ? 'figure-avatar-print' : 'figure-avatar');
   return material;
 }
 
@@ -1369,7 +1384,8 @@ class PartSet {
         const fig = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         fig.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aFig', fig);
-        const mesh = new THREE.InstancedMesh(geometry, avatarMaterial({ map: shape.atlas, mask: shape.mask, average: avgOf(shape), cols: 1, batched: false }, this.skinTexture), capacity);
+        const print = id === avatarFor(HERO) ? heroPrint() : undefined;
+        const mesh = new THREE.InstancedMesh(geometry, avatarMaterial({ map: shape.atlas, mask: shape.mask, average: avgOf(shape), cols: 1, batched: false, print }, this.skinTexture), capacity);
         mesh.customDepthMaterial = depth;
         mesh.name = `figure-avatar-${id}`;
         mesh.count = 0;

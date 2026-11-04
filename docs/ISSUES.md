@@ -2544,6 +2544,16 @@
   - `player.ts`：主角的头朝镜头看的方向（`cameraYaw + π` 那个朝向）转：站着全转，走路六成，跑三成；镜头转到背后（> 2.4 rad）不扭。
 - **检查**：`EVAL='(() => { const g = window.__game; g.player.teleport(-12.3, 76.9); g.player.teleport = () => {}; g.player.object.visible = true; g.view.yaw = g.player.heading + 0.8 - Math.PI; })()' QUERY="time=14:00&timestop&lang=zh" node scripts/shot.mjs look -8.4,77.5,1.65 -12.3,76.9,1.5`：主角脸朝他自己的左边（画面右）转约 45°；`- 0.8` 朝右。（`shot.mjs` 每张都把玩家传送到机位上，所以拍主角要像这样把 `teleport` 空掉，再把 `object.visible` 置真。）游戏里走到路人身边看他们转头。
 
+### P56 主角穿着照用户照片：短袖黑底热带花衬衫、米白长裤（2026-11-04，用户）
+- **现象**：用户给了照片要主角照着穿（P6 就照过同一张）。换成 Rocketbox 真人（P19）以后，主角用的是 Male_Adult_10 那套：黑色长袖拉链夹克、灰白运动裤，花衬衫的印花只画在旧的画出来的身体上，真人模型上没有，等于 P6 的造型丢了。用户先说下身短裤加人字拖，改成长裤也行；人字拖没做（见下）。
+- **修法**：
+  - `scripts/bake-avatars.mjs`：`m10`（主角）改成 Male_Adult_09 的身体（黑短袖 T 恤、牛仔裤）配 Male_Adult_10 的头，1024 贴图照旧，`bare: ['fore', 'neck']`。重烤了 avatars.bin、m10 贴图和遮罩、KTX2（`bake-ktx2.mjs`）。别的人逐像素没变（遮罩 PNG 只是编码不同，已还原）。原文件 20 套约 650 MB 照 T 那条从 jsDelivr 下，有两个 TGA jsDelivr 下不来，用 raw.githubusercontent.com；烤完删了。
+  - 印花：`characters.ts` 新 `tropicalPrint`（用 P6 的 `tropical`），`figures.ts` `heroPrint` 画成 1024 方图；`avatarMaterial` 的 `AvatarLook.print`：上衣那块不再染色，换成印花乘照片的明暗（保住褶子），只给主角那套的单独网格（`figure-avatar-m10`）。38 m 外主角走合批的那张表，没有印花，看不出。
+  - 裤子染 `#d6ccb4`（米白偏暖，纯白太亮像发光）。
+  - 原来也用 m10 的「背吉他的青年」改用 `mhood`。
+- **没做**：人字拖（鞋是模型本身的，换要另做鞋模、露脚）；照片里是翻领、前襟有扣子，T 恤是圆领；牛仔裤的纹理染成米白还看得出一点。
+- **检查**：`/dev/people.html?ids=hero&hy=1.3` 正面、`&turn=1.2` 侧面：短袖、黑底大叶子和荷花、米白长裤、墨镜；`/dev/people.html?ids=singer` 是连帽衫；游戏里 `?spawn=观前街&cam=near` 背后看衬衫印花。控制台无报错。`npm run check`（11-04）三项变差：行人过大路 3、跑着推没推倒 1、上公交没开始 2；改动暂存后在 af0b21a 上跑结果一样，不是这次引起的，没查。
+
 ## 四、建筑与街景
 
 

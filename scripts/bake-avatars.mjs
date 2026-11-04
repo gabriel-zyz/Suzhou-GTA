@@ -47,7 +47,9 @@ const LODS = [4800, 1400];
  */
 const AVATARS = [
   // Men: three East Asian heads (the hero's own, a young man's, an office worker's) on eleven sets of clothes.
-  { id: 'm10', body: 'Male_Adult_10', size: 1024 },
+  // The hero's head on the short-sleeved body (a black tee, the print drawn over it in the game) and
+  // trousers, as in the user's photo (ISSUES P56).
+  { id: 'm10', body: 'Male_Adult_09', head: 'Male_Adult_10', size: 1024, bare: ['fore', 'neck'] },
   { id: 'm09', body: 'Male_Adult_09', bare: ['fore', 'neck'] },
   { id: 'mbiz', body: 'Business_Male_02' },
   { id: 'mshirt', body: 'Business_Male_06', head: 'Business_Male_02' },

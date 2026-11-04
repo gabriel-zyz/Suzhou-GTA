@@ -118,13 +118,13 @@ const BLACK = '#25272b', NAVY = '#2b3a54', GREY = '#767b80', KHAKI = '#a39478';
 /**
  * The player (docs/art-style.html, 主角): back in Suzhou after years away from old enemies. A 板寸
  * crew cut, gold aviators with orange-red mirrored lenses, a black short-sleeved shirt printed with
- * big green leaves, palm fronds and cream lotus flowers worn loose over stone-coloured chinos.
+ * big green leaves, palm fronds and cream lotus flowers worn loose over off-white (米白) trousers.
  */
 export const HERO: Character = {
   id: 'hero', name: '主角', sex: 'm', age: 'adult', scale: 1.0, wide: 1.05, skin: '#d8a67f', hair: 'crew', hairColor: HAIR.black,
   face: { brows: 'thick', expr: 'smirk' },
   top: { p: 'tropical', c: '#141517' }, sleeve: 'short', sleeveColor: '#ffffff', sleeveFabric: { k: 'tropical' },
-  bottom: 'pants', bottomColor: '#cdc6b3', shoe: 'sneaker', shoeColor: '#e9e7e1', props: ['aviators'], roles: { walk: 0 },
+  bottom: 'pants', bottomColor: '#d6ccb4', shoe: 'sneaker', shoeColor: '#e9e7e1', props: ['aviators'], roles: { walk: 0 },
 };
 
 export const PEOPLE: Character[] = [
@@ -1381,6 +1381,17 @@ export function paintFaces(list: Character[] = CHARACTERS, res = 1): Atlas {
 }
 
 /** Paints the atlases for these people (`res`: tile resolution, 1 for the crowd, more for the player up close). */
+/**
+ * The hero's shirt print for their avatar (figures.ts avatarMaterial `print`): `size` px square,
+ * `ppm` pixels to the metre, wrapping left and right.
+ */
+export function tropicalPrint(size: number, ppm: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  tropical(canvas.getContext('2d')!, size, size, ppm, ppm, rand(hash('tropical-print') + 5));
+  return canvas;
+}
+
 export function paintAtlases(list: Character[] = CHARACTERS, res = 1): Atlases {
   const n = list.length, cols = Math.min(8, n), rows = Math.ceil(n / cols);
   const torso = new Atlas(256 * res, 128 * res, cols, rows, 512, 256);
