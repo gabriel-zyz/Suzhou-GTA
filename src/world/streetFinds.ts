@@ -23,9 +23,13 @@ import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 // - (B116, the first ten cells again) a picture painted on a wall (墙绘, 菉葭巷), its foot h up, n the picture; a row of
 //   glass notice cases under a tiled eave on a wall (宣传栏, 碧凤坊一弄, 肖家巷); a hoarding-style advert on a frame
 //   across a road over a tunnel's mouth (干将东路 at 乐桥), a→b across, h its foot; a string of pennants (察院场北).
+// - (E3, B123) a covered walkway (长廊) along the back of a pavement by the river (临顿路 2019): red timber posts in two
+//   rows, a grey tiled gable roof, a whitewashed back wall hung with pictures, a bench along it; it reaches 1.3 m from
+//   the line toward the street (narrower than the real one: the compact map's pavement is 3.5 m and people walk past
+//   its posts, not between them).
 // Low polygons; the pictures painted on one canvas when the game loads; Lambert.
 
-export const FindKind = { HoardArt: 0, Hoard: 1, WallAd: 2, Stall: 3, Banner: 4, RailWall: 5, Archway: 6, Balustrade: 7, WallArt: 8, WallCase: 9, Gantry: 10, Pennants: 11 } as const;
+export const FindKind = { HoardArt: 0, Hoard: 1, WallAd: 2, Stall: 3, Banner: 4, RailWall: 5, Archway: 6, Balustrade: 7, WallArt: 8, WallCase: 9, Gantry: 10, Pennants: 11, Corridor: 12 } as const;
 
 const W = 2048, H = 2048;
 type Rect = [number, number, number, number];
@@ -310,7 +314,7 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
   const up = new THREE.Vector3(0, 1, 0), base = new THREE.Matrix4(), m = new THREE.Matrix4(), t = new THREE.Matrix4();
   const at = (x: number, y: number, z: number) => m.copy(base).multiply(t.makeTranslation(x, y, z));
   const S = FIND_STRIDE;
-  const counts = new Array(12).fill(0);
+  const counts = new Array(13).fill(0);
   for (let i = 0; i + S - 1 < data.length; i += S) {
     while (owners.length * 5 < colliders.length) owners.push(i - S);
     const [ax, ay, bx, by, kind, n, hh] = data.slice(i, i + S);
@@ -458,6 +462,31 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
         tri.computeVertexNormals();
         b.add(tri, at(x, sag, 0), TARP[k % 3].clone().lerp(C(['#e8b419', '#2e7d3c', '#c23a30'][k % 3]), 0.5));
       }
+    } else if (kind === FindKind.Corridor) {
+      // Posts every 3 m in two rows (the back one in the wall), beams, a gable of grey tiles over both; the back wall
+      // whitewashed to the beams, a picture in each bay, a bench along its foot.
+      const D = 1.3, PH = 2.6, bays = Math.max(1, Math.round(L / 3));
+      for (let k = 0; k <= bays; k++) {
+        const x = (L * k) / bays;
+        for (const zz of [0.12, D - 0.15]) b.add(new THREE.BoxGeometry(0.18, PH, 0.18), at(x, PH / 2, zz), COLOR.timber);
+        colliders.push(...P(x - 0.12, D - 0.27), ...P(x + 0.12, D - 0.03), PH);
+      }
+      for (const zz of [0.12, D - 0.15]) b.add(new THREE.BoxGeometry(L + 0.2, 0.22, 0.2), at(L / 2, PH - 0.11, zz), COLOR.timber);
+      b.add(new THREE.BoxGeometry(L, PH - 0.22, 0.2), at(L / 2, (PH - 0.22) / 2, 0.0), COLOR.white);
+      b.add(new THREE.BoxGeometry(L + 0.1, 0.3, 0.26), at(L / 2, 0.15, 0.0), COLOR.brick);
+      for (let k = 0; k < bays; k++) {
+        const x0 = (L * k) / bays, w = L / bays - 0.7, [px, py, cw, ch] = muralCell((n + k) % MURALS);
+        b.add(new THREE.PlaneGeometry(w, 0.9), at(x0 + L / bays / 2, 1.55, 0.125), COLOR.white, [px, py, cw * 0.5, ch]);
+        b.add(new THREE.BoxGeometry(w + 0.12, 1.02, 0.02), at(x0 + L / bays / 2, 1.55, 0.11), COLOR.timber);
+      }
+      b.add(new THREE.BoxGeometry(L - 0.4, 0.06, 0.34), at(L / 2, 0.45, 0.3), COLOR.timber);
+      for (let x = 0.6; x < L - 0.3; x += 1.5) b.add(new THREE.BoxGeometry(0.08, 0.42, 0.26), at(x, 0.21, 0.3), COLOR.timber);
+      // The roof: two tiled slopes from a ridge over the middle, eaves 0.4 m past the posts, a ridge capping on top.
+      const mid = D / 2, run = mid + 0.4, rise = 0.55, slope = Math.atan2(rise, run), sl = Math.hypot(run, rise);
+      for (const sd of [1, -1]) b.add(new THREE.BoxGeometry(L + 0.8, 0.08, sl).rotateX(sd * slope), at(L / 2, PH + rise / 2, mid + sd * run / 2), COLOR.tiles);
+      b.add(new THREE.BoxGeometry(L + 0.9, 0.16, 0.18), at(L / 2, PH + rise + 0.04, mid), COLOR.tiles);
+      for (const ex of [-0.45, L + 0.45]) b.add(new THREE.ConeGeometry(0.1, 0.5, 4).rotateZ(ex < 0 ? 0.9 : -0.9), at(ex, PH + rise + 0.05, mid), COLOR.tiles);
+      solid(0, 0, L, 0, PH);
     } else if (kind === FindKind.Balustrade) {
       // Granite posts every 1.6 m, a rail on top and a plinth below, 0.9 m high.
       for (let x = 0; x <= L + 0.01; x += 1.6) b.add(new THREE.BoxGeometry(0.2, 0.95, 0.2), at(Math.min(x, L), 0.475, 0), COLOR.granite);
@@ -477,6 +506,6 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
     group.add(mesh);
   }
   while (owners.length * 5 < colliders.length) owners.push(data.length - S);
-  console.info(`[streetFinds] hoardings ${counts[0] + counts[1]}, wall adverts ${counts[2]}, stalls ${counts[3]}, banners ${counts[4]}, railed walls ${counts[5]}, archways ${counts[6]}, balustrades ${counts[7]}, wall pictures ${counts[8]}, notice cases ${counts[9]}, gantries ${counts[10]}, pennants ${counts[11]}`);
+  console.info(`[streetFinds] hoardings ${counts[0] + counts[1]}, wall adverts ${counts[2]}, stalls ${counts[3]}, banners ${counts[4]}, railed walls ${counts[5]}, archways ${counts[6]}, balustrades ${counts[7]}, wall pictures ${counts[8]}, notice cases ${counts[9]}, gantries ${counts[10]}, pennants ${counts[11]}, walkways ${counts[12]}`);
   return { group, colliders, owners };
 }

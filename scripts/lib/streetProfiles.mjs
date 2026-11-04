@@ -117,8 +117,10 @@ export const PROFILES = {
       { name: '观前街—白塔东路', until: '白塔东路', median: 'paint', split: 'belt', belt: 1.8, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, treeScale: 0.7, hedge: 'red',
         left: [], right: ['suzhou', 'fanggu', 'midrise'] },
       // Three-storey shop rows under grey eaves, and full-grown camphors.
+      // (E3, B123: on the east three- to five-storey white walk-ups under grey eaves over shops (布丁酒店, FamilyMart),
+      // a 仿古 one now and then; on the west big camphors along the river hide what is across it, 全景 2019-04 #1–11.)
       { name: '白塔东路—齐门', median: 'paint', split: 'belt', belt: 1.6, motor: 7.0, lane: 3.5, tree: TREE.CAMPHOR, hedge: 'red',
-        left: [], right: ['fanggu', 'suzhou'] },
+        left: [], right: ['walkup', 'fanggu', 'walkup', 'suzhou'] },
     ],
   },
   // 干将路 was rebuilt in the 1990s as two carriageways either side of 干将河 (两路夹一河), lined
@@ -391,7 +393,9 @@ export const PROFILES = {
   // (全景 2019-04); on east of it a plain road, plane trees in the pavements. build-mini divides it as far as the bridge
   // over 平江河 first (R43); the last section narrows it into the bridge.
   白塔东路: { fronts: true, road: true, from: '西', sections: [
-    { name: '临顿路—园林路', until: '园林路', median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.CAMPHOR, lamps: 'lantern', left: ['suzhou'], right: ['suzhou'] },
+    // (E3, B123: three- and four-storey white walk-ups under grey eaves over shops both sides, 中国银行 at 狮林寺巷's
+    // corner, 全景 2019-04 #1–5.)
+    { name: '临顿路—园林路', until: '园林路', median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.CAMPHOR, lamps: 'lantern', left: ['walkup', 'walkup', 'suzhou'], right: ['walkup', 'suzhou', 'walkup'] },
     { name: '园林路—平江路', until: ['金刀桥巷', '管家园', 0.45], median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.PLANE, lamps: 'lantern', left: ['suzhou'], right: ['suzhou'] },
     { name: '平江路—北仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['suzhou'], right: ['suzhou'] },
   ] },
@@ -407,8 +411,15 @@ export const PROFILES = {
   白塔西路: { fronts: true, road: true, from: '西', sections: [
     { name: '人民路—皮市街', until: '皮市街', median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
       ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['walkup'], right: ['oldrow', 'oldrow', 'oldrow', 'walkup'] },
-    { name: '皮市街—临顿路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
+    // (E3, B123: east of 谈家弄 the north side is 苏州市立医院东区, white ward blocks with blue glass behind a forecourt of
+    // parked e-bikes, then the hospital's garden behind a low wall to 临顿路; the south side walk-ups over shops and
+    // shabby one-storey shops under tiles, 全景 2019-04 #1–6.)
+    { name: '皮市街—谈家弄', until: ['皮市街', '临顿路', 0.33], median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
       ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['walkup'], right: ['walkup'] },
+    { name: '市立医院东区', until: ['皮市街', '临顿路', 0.74], median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
+      ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['ward'], right: ['walkup', 'oldrow', 'walkup'] },
+    { name: '医院花园—临顿路', median: 'paint', split: 'paint', motor: 4.5, lane: 0, tree: TREE.PLANE, treeScale: 0.8, walkTrees: true, walkTree: TREE.PLANE,
+      ways: { left: { split: 'belt', belt: 1.5, lane: 2.5 } }, left: ['wall'], right: ['oldrow', 'walkup', 'oldrow'] },
   ] },
   // 2019: two- and three-storey white shop rows. One way east; from a little past 人民路 to short of 齐门路 a side road
   // (西北街辅路) along the south kerb where cars park and bikes ride, behind a kerbed belt of red-leaved shrubs with

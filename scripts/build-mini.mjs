@@ -5147,16 +5147,33 @@ const civicSites = [];
       ['装驾桥巷', null, { 装驾桥巷: [[[-90, 1076], ['walkup', 'store', 'walkup']], [[-165, 1060], ['estate']], [[-215, 1045], ['estate', 'oldhouse']], [[-320, 1020], ['oldhouse']]] }],
       // 谢衙前 (2014-05 #1–2): on the north a courtyard house's tall white wall with a stone door frame, a one-storey
       // shuttered shop under tiles, walk-ups behind; on the south an estate behind a lattice-windowed wall.
-      ['谢衙前', null, { 谢衙前: { north: ['oldhouse', 'walkup'], south: ['estate'] } }],
+      // (E3, B123: east of 谢衙前 #4 its north side is 苏州市第三中学, a modern block behind white railings on grey piers
+      // and the school's gate; its south side 苏州市立医院东区's wards behind the same railings, car parks between; at
+      // #4–5 an old two-storey community office and shabby shops, 全景 2014-05, 2017-05 #2–5.)
+      ['谢衙前', null, { 谢衙前: { north: [[[-40, 1092], ['oldhouse', 'walkup']], [[60, 1110], ['oldhouse']], [[210, 1146], ['ward']]], south: [[[-40, 1088], ['estate']], [[40, 1100], ['oldrow']], [[90, 1112], ['estate']], [[210, 1138], ['ward']]] } }],
       // 大王家巷 (2014-05, 2017-05 #1–10): the estates' grey-streaked four-storey walk-ups with iron window grilles, behind
       // low walls under tiles; at its west end a long white wall with a stone doorway and two-storey shops (棋牌室).
       ['大王家巷', null, { 大王家巷: [[[-160, 1190], ['estate']], [[-280, 1156], ['estate', 'oldrow']], [[-380, 1135], ['oldrow', 'walkup']]] }],
       // 敬文里 (2017-05 #1–7): tall old whitewashed walls at its west end, then walk-ups of the estates both sides.
       ['敬文里', null, { 敬文里: [[[-420, 1197], ['oldhouse', 'suzhou']], [[-320, 1218], ['estate']]] }],
       // 前庙巷 (2014-05, 2017-05 #1–2): four-storey walk-ups, one-storey shuttered shops under tiles between them.
-      ['前庙巷', null, { 前庙巷: ['estate', 'oldrow', 'walkup'] }],
+      // (E3, B123: east of 前庙巷 #3 a three-metre lane of one-storey old houses, peeling whitewash, dark tiles, front
+      // doors and drying washing, 全景 2014-05, 2017-05 #4–10.)
+      ['前庙巷', null, { 前庙巷: [[[-60, 1214], ['estate', 'oldrow', 'walkup']], [[100, 1290], ['oldhouse']]] }],
       // 殿基巷 (2014-05, 2017-05 #1–4): one-storey white houses on the lane, walk-ups behind low walls.
       ['殿基巷', null, { 殿基巷: ['oldhouse', 'estate'] }],
+      // E3 (ISSUES B123). 狮林寺巷 (全景 2019-04 #1–5): on the south three- and four-storey shabby walk-ups over silk and
+      // clothes shops for the garden's visitors, wires everywhere; on the north one-storey shops under tiles, and toward
+      // 园林路 old whitewashed walls and gables with a gate. Not the dark timber 仿古 teahouses it had.
+      ['狮林寺巷', null, { 狮林寺巷: { north: [[[340, 1182], ['oldrow']], [[470, 1209], ['oldhouse', 'oldrow']]], south: ['walkup'] } }],
+      // 潘儒巷 (2017-05 #2–6): 狮子林's tall white wall all along the south (left as it is); on the north one-storey old
+      // houses with dark timber doors, two- and three-storey white houses at the 临顿路 end.
+      ['潘儒巷', null, { 潘儒巷: { north: [[[300, 1340], ['walkup', 'oldhouse']], [[400, 1362], ['oldhouse']], [[540, 1400], null]] } }],
+      // 园林路 (2017-05, 2019-04 #1–5): south of 潘儒巷 狮子林's wall on the west, two-storey shabby shops for the visitors on
+      // the east; north of it the shops on the west and a long white wall with fan-shaped pictures on the east (not laid: an
+      // unnamed lane runs right behind the compact map's pavement there). (South of
+      // 狮林寺巷 and on into E2 left as they are.)
+      ['园林路', null, { 园林路: { east: [[[520, 1130], null], [[490, 1280], ['oldrow']], [[455, 1420], null], [[430, 1520], null]], west: [[[520, 1130], null], [[490, 1280], null], [[452, 1415], ['oldrow']], [[430, 1520], null]] } }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -5196,6 +5213,9 @@ const civicSites = [];
       // D3 (B122): on 大王家巷's north side, green iron gates through a three-storey white block, the playground behind
       // (全景 2017-05 大王家巷 #2 looking 339°). OSM puts 苏州敬文实验小学 just north of it; the name is ours, not read.
       ['苏州敬文实验小学', '大王家巷', [-192, 1189], 5, 0.85],
+      // E3 (B123): 苏州市第三中学 on 谢衙前's north side, a folding gate between grey stone piers, the name on a tablet
+      // (全景 2017-05 谢衙前 #3 looking 349°).
+      ['苏州市第三中学', '谢衙前', [194, 1146], 6, 0.75],
     ];
     for (const [name, street, [rx, ry], width, drawn] of ESTATE_GATES) {
       const F = streetFrameAt(street, rx, ry);
@@ -5292,6 +5312,17 @@ const civicSites = [];
       const F = streetFrameAt('鹅颈湾', 655, -270);
       const cabin = F && placeBox(F, [-11, 11, F.w0 + 1.5, F.w0 + 7.5], 5.8, { s: STYLE.MODERN, ns: 1, wt: 1, civic: true }, undefined, true, 4);
       done.push(`鹅颈湾工地 清 ${cleared}${cabin ? '、板房' : '、板房放不下'}`);
+    }
+    // E3 (B123): 苏州市立医院东区 fills the block between 白塔西路, 谢衙前 and 临顿河 (全景 2017-05 无名巷 #1–8): five- to
+    // seven-storey white ward blocks, 住院部 with green glass over a canopied entrance, a footbridge between two of them,
+    // car parks and gardens; the map had walk-ups and old houses there and no lanes to line. Its street fronts are lined
+    // as the streets are (白塔西路's `ward`, 谢衙前's QUARTERS); inside, the small houses go and three blocks stand.
+    {
+      const ring = warpFlat([[135, 990], [290, 990], [290, 1140], [135, 1112]].flat(), true, 3);
+      const cleared = clearSite(ring, keepReal);
+      const F = streetFrameAt('白塔西路', 205, 962);
+      const wards = F ? [[[-26, -2, 26, 38], 22], [[4, 28, 26, 38], 19], [[-18, 12, 44, 55], 19]].map(([[a, b, c, d], h]) => placeBox(F, [a, b, F.w0 + c, F.w0 + d], h, { s: STYLE.MODERN, ns: 1, wt: 1, civic: true }, undefined, true, 4)).filter(Boolean).length : 0;
+      done.push(`市立医院东区 清 ${cleared}、病房楼 ${wards}/3`);
     }
     // 定慧寺巷's mouth on 凤凰街: a granite 牌坊 of two posts and a lintel a few metres in from the kerb (全景 2017-05
     // 定慧寺巷 #8, 2019-04 凤凰街 #17; B120).
@@ -5505,6 +5536,11 @@ const civicSites = [];
       // F6 (B120): 定慧寺巷's south side west of the garden, two-storey white 仿古 houses with lattice balconies over shops
       // (#5). (凤凰街's west side opposite it, shops under the camphors, #7, has no room: 甫桥下塘 runs 20 m behind.)
       ['定慧寺巷', [825, -356], ['arcade']],
+      // E3 (B123): 谢衙前 #5, a shabby two-storey shop row on the south (福恒便利店) and one-storey whitewashed houses on the
+      // north; 前庙巷 #3, one-storey shops under tiles by the walk-ups.
+      ['谢衙前', [42, 1097], ['oldrow']],
+      ['谢衙前', [46, 1118], ['oldhouse']],
+      [null, [-22, 1256], ['oldrow']],
     ];
     {
       const segHits = (ax, ay, bx, by, R) => {
@@ -7853,6 +7889,14 @@ let yardTrees = 0;
       ['stall', '装驾桥巷', [-82, 1081], [-98, 1078]],
       ['stall', '装驾桥巷', [-86, 1071], [-100, 1068]],
       ['umbrella', '装驾桥巷', [-104, 1077], null, { at: 'back', n: 1 }],
+      // E3 (B123). 谢衙前: the school's and the hospital's railings on grey piers either side (全景 2017-05 #2–3).
+      ['railwall', '谢衙前', [145, 1134], [186, 1142]],
+      ['railwall', '谢衙前', [202, 1146], [268, 1159]],
+      ['railwall', '谢衙前', [145, 1121], [268, 1146]],
+      // 临顿路's covered walkway by the river (2019-04 #4–5): red posts and a tiled roof, the back wall to the river hung
+      // with pictures, benches. (North of 潘儒巷 another stands between the road and its east service road, its back wall
+      // to the road, 2019-04 #3: the compact map's service road lies over the pavement there, no room.)
+      ['corridor', '临顿路', [274, 1252], [263, 1302], { at: 'back', off: -0.6, n: 1 }],
       // A convex mirror where 敬文里 bends (2017-05 #3); the estate's blue-bin station on 大王家巷 (#6).
       ['mirror', '敬文里', [-366, 1205], null, { at: 'kerb' }],
       ['blueBins', '大王家巷', [-282, 1160], null, { at: 'kerb', n: 1 }],
@@ -8000,7 +8044,7 @@ let yardTrees = 0;
       }
       return null;
     };
-    const KIND = { art: 0, hoard: 1, ad: 2, stall: 3, banner: 4, railwall: 5, archway: 6, balustrade: 7, wallart: 8, cases: 9, gantry: 10, pennants: 11 };
+    const KIND = { art: 0, hoard: 1, ad: 2, stall: 3, banner: 4, railwall: 5, archway: 6, balustrade: 7, wallart: 8, cases: 9, gantry: 10, pennants: 11, corridor: 12 };
     // [amenity kind, spacing (0: one)]
     const FIX = {
       cones: [35, 1.4], posts: [36, 1.2], balls: [37, 1.6], bollards: [38, 1.5], water: [42, 1.6], crowd: [43, 2.1],
