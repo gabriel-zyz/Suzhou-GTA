@@ -5,6 +5,7 @@ import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight,
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
 import { opening, openingSolids } from './shopfronts';
 import { landmarkGateColliders } from './landmarkGates';
+import { estateGateParts, estateGatesOf } from './estateGates';
 import { CITY_WALL, STAIR, at, flightsOf } from './ramparts';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
@@ -93,6 +94,15 @@ export class WallCollider {
     for (let i = 0; i + 3 < yw.length; i += 4) this.grid.add(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], YARD_WALL_HEIGHT);
     const sw = world.streetWalls ?? [];
     for (let i = 0; i + 4 < sw.length; i += 5) this.grid.add(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], STREET_WALL_HEIGHT);
+    // Estate gates (B114): piers, door post, booth and the folding gate as drawn are solid; the rest of the drive stops vehicles.
+    for (const g of estateGatesOf(world)) {
+      const f = g.f, at = (u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+      this.gates.add(...at(-g.width / 2, 0), ...at(g.width / 2, 0), 3);
+      for (const [u0, u1, w0, w1, top] of estateGateParts(g)) {
+        const a = at(u0, w0), b = at(u1, w0), c = at(u1, w1), d = at(u0, w1);
+        for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) this.grid.add(...p, ...q, top);
+      }
+    }
     // Compound gates (苏州中学): the piers and posts are solid, the drive stops vehicles, the side doors are open.
     const cg = world.compoundGates ?? [];
     for (let i = 0; i + 4 < cg.length; i += 5) {

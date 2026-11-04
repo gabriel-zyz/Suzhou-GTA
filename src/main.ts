@@ -27,6 +27,7 @@ import { buildLaneSigns } from './world/laneSigns';
 import { buildSites } from './world/sites';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
+import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
 import { RampartIndex, rampartPads } from './world/ramparts';
@@ -418,6 +419,7 @@ async function main(): Promise<void> {
       addYardWalls(world, chunkAt);
       addStreetWalls(world, chunkAt);
       addCompoundGates(world, chunkAt);
+      addEstateGates(world, chunkAt);
       addCityWalls(world, chunkAt);
       addCampusGates(world, chunkAt);
       addArchways(world, chunkAt);
@@ -477,6 +479,7 @@ async function main(): Promise<void> {
     sites.group,
     dutySites.group,
     buildGardenDetails(world, anisotropy),
+    buildEstateGatePlaques(world, anisotropy),
     buildGateSigns(world, anisotropy),
     landmarks,
     rocks,

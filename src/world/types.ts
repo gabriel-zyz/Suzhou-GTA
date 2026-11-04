@@ -450,6 +450,12 @@ export interface WorldData {
    * name (index into names) on the plaque. Their walls are among gardenWalls.
    */
   compoundGates?: number[];
+  /**
+   * Gates of the old estates (老新村) on the streets (ISSUES B114), 6 numbers each: x, y (the drive's middle at the
+   * back of the pavement), the angle along the street (the estate to its left), the drive's width, the name on the
+   * pier, and how far the folding gate is drawn across (0..1). See src/world/estateGates.ts.
+   */
+  estateGates?: number[];
   /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
   rockeries?: number[];
   /** Earth hills in the gardens (沧浪亭's 土山), [cx, cy, rx, ry, angle, height] each: Terrain.moundAt (ISSUES G13). */

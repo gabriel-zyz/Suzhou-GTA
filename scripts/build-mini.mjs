@@ -1246,7 +1246,7 @@ const PAVED_CAR_LANE = 6;
     庭园路: NO_TREES, 校场桥路: NO_TREES, 庆元坊: NO_TREES, 丁家巷: NO_TREES, 三山街: NO_TREES,
     // (D6 sweep, B113: 锦帆路, 富仁坊巷 and 嘉馀坊 have poles and parked cars and motorbikes along their kerbs, no trees,
     // 全景 2019-04, 2020-03; made 小马路 they would take the street trees.)
-    锦帆路: NO_TREES, 富仁坊巷: NO_TREES, 嘉馀坊: NO_TREES,
+    锦帆路: NO_TREES, 富仁坊巷: NO_TREES, 嘉馀坊: NO_TREES, 普福寺路: NO_TREES,
     // (ISSUES G10) 宫巷 a pedestrian street under big whitewashed camphors; 桃花坞大街's and 建新巷's street stretches have none.
     宫巷: TREE.CAMPHOR, 桃花坞大街: NO_TREES, 建新巷: NO_TREES,
   };
@@ -3458,6 +3458,8 @@ const patchStrips = [];
 // section: malls, office blocks, white walk-ups, 仿古 rows, temple walls. They go
 // in before the real buildings and houses, which fill in round them.
 let frontage;
+/** The old estates' gates (B114), WorldData.estateGates. */
+const estateGates = [];
 /** Yard walls laid before the courtyard walls are (the estates' walls along their lanes, B109). */
 const lateYardWalls = [];
 {
@@ -4980,8 +4982,14 @@ const civicSites = [];
   {
     const STYLE_OF = { commercial: STYLE.COMMERCIAL, modern: STYLE.MODERN, traditional: STYLE.TRADITIONAL };
     /** [quarter name, clearing ring (real metres; null: a strip along each lane), { lane: kinds }] */
+    /** A lane's kinds given by side ({ north, south, east, west }), or null when they go both sides. */
+    const sidesOf = (kinds) => (!Array.isArray(kinds) && kinds && typeof kinds === 'object' ? kinds : null);
+    /** The side a normal (nx, ny) faces: north or south where it is more north–south, else east or west. */
+    const sideName = (nx, ny) => (Math.abs(ny) >= Math.abs(nx) ? (ny > 0 ? 'north' : 'south') : nx > 0 ? 'east' : 'west');
     /** Ground the lane-lining blocks keep off (城隍庙's wall, B109). */
     const quarterKeepOut = [];
+    /** The estate gates' ground (B114): no block, and no yard wall across it. */
+    const gateGround = [];
     /** Street walls laid after the quarters (城隍庙's, B109). */
     const lateWalls = [];
     /** Estate yard walls (B109), handed to the yard walls (2.5 m) once they are laid out. */
@@ -5025,6 +5033,11 @@ const civicSites = [];
       ['曹家巷', null, { 曹家巷: ['oldrow', 'oldrow', 'estate'] }],
       // D6 (ISSUES B113): 富仁坊巷 is a restaurant street of five- to seven-storey walk-ups and hotels, signs over every
       // shopfront, motorbikes parked along both kerbs (全景 2019-04 #3–4); not two-storey 仿古 shops.
+      // F1 (ISSUES B114): 北园路's north side from 百家巷 east: 政园小区's five-storey walk-ups behind railings, its gate at
+      // 59号, then a row of two-storey shuttered workshops and stores (津津食品 at 75号; 全景 2019-04 #6–10). Its south
+      // side is walls and hoardings, laid by streetProfiles.mjs.
+      // (East of about 880 the north side is lorries parked on open ground behind low walls, #11–12: a zone of no kinds.)
+      ['北园路北', null, { 北园路: { north: [[[740, 1990], ['estate']], [[855, 1975], ['shed', 'shed', 'oldrow']], [[950, 1962], []]] } }],
       ['富仁坊巷', null, { 富仁坊巷: ['walkup', 'midrise', 'store'] }],
       // 吉由巷: five- and six-storey hotels and walk-ups, a convenience store and a café on the ground floor (全景 2019-04).
       ['吉由巷', null, { 吉由巷: ['walkup', 'midrise'] }],
@@ -5041,7 +5054,7 @@ const civicSites = [];
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
     const overlaps = (ring) => {
       const [x0, y0, x1, y1] = bboxOf(ring), R = unflat(ring);
-      for (const k of quarterKeepOut) { const K = unflat(k); if (R.some((pt) => pointInRing(pt, K)) || K.some((pt) => pointInRing(pt, R))) return true; }
+      for (const k of [...quarterKeepOut, ...gateGround]) { const K = unflat(k); if (R.some((pt) => pointInRing(pt, K)) || K.some((pt) => pointInRing(pt, R))) return true; }
       for (const q of outBuildings) {
         if (q.gone) continue;
         const [qx0, qy0, qx1, qy1] = bboxOf(q.p);
@@ -5056,6 +5069,32 @@ const civicSites = [];
     const lanesOf = (names) => kept.filter((r) => names.has(nameOf(r.n)) && !r.u && !r.b);
     const done = [];
     // (The white-stone ONLY mall seen from 碧凤坊's east end stands across 临顿路, in cell F5: that sweep places it.)
+    // The old estates' gates on the streets (ISSUES B114, src/world/estateGates.ts): piers, a canopied side door, a
+    // folding gate, a guard booth. Placed before the lanes are lined, so the blocks and yard walls keep off them.
+    // Every estate gate the grid sweep finds goes in this list, from the panorama.
+    // [name, street, real point of the drive's middle, drive width (m), how far the folding gate is drawn (0..1)]
+    const ESTATE_GATES = [
+      // 政园小区, 北园路 59号 (全景 2019-04 from (770,1980) looking 300-315°: square grey piers, a curved canopy over the
+      // side door on the west, a folding gate half across, a blue booth and notice board; five-storey walk-ups behind).
+      ['政园小区', '北园路', [752, 1990], 6, 0.45],
+    ];
+    for (const [name, street, [rx, ry], width, drawn] of ESTATE_GATES) {
+      const F = streetFrameAt(street, rx, ry);
+      if (!F) { done.push(`${name}大门：没有${street}`); continue; }
+      const half = width / 2, w0 = F.w0;
+      // The gate and its booth's ground, and a drive in: cleared, paved, kept clear of trees and parked cars.
+      const cleared = clearSite(rectRing(F, -half - 2.6, half + 2.8, w0 - 0.2, w0 + 4), keepReal) + clearSite(rectRing(F, -half, half, w0, w0 + 14), keepReal);
+      const drive = rectRing(F, -half, half, w0, w0 + 14);
+      plazas.push({ p: signedArea(unflat(drive)) > 0 ? drive : unflat(drive).reverse().flat() });
+      civicKeepOut.push(rectRing(F, -half - 2.6, half + 2.8, w0 - 0.5, w0 + 14));
+      gateGround.push(rectRing(F, -half - 2.8, half + 3.0, w0 - 0.5, w0 + 14));
+      // (Blocks reaching onto it go too, whatever their middle: the shops' rows stood against the piers.)
+      const G = unflat(rectRing(F, -half - 2.6, half + 2.8, w0, w0 + 6));
+      for (const b of outBuildings) if (!b.gone && !b.civic && b.n == null && (unflat(b.p).some((pt) => pointInRing(pt, G)) || G.some((pt) => pointInRing(pt, unflat(b.p))))) b.gone = true;
+      const [gx, gy] = F.at(0, w0);
+      estateGates.push(r1(gx), r1(gy), r3(F.ang), width, nameIndex(name), drawn);
+      done.push(`${name}大门 清 ${cleared}`);
+    }
     // 太湖雪丝绸大厦 (dark glass, 19.6 m, OSM) on 人民路 at 闾邱坊巷's corner, which the compact map had dropped (B106):
     // placed before the lanes are lined, so 闾邱坊巷's blocks keep off it (B107).
     {
@@ -5110,7 +5149,17 @@ const civicSites = [];
       let cleared = 0;
       const rings = [];
       if (realRing) rings.push(warpFlat(realRing.flat(), true, 3));
-      else for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) { const [ax, ay, bx, by] = r.p.slice(j, j + 4); const L = Math.hypot(bx - ax, by - ay); if (L < 4) continue; rings.push(boxRing((ax + bx) / 2, (ay + by) / 2, Math.atan2(by - ay, bx - ax), L / 2 + 2, r.w / 2 + frontOf(r) + 22).map(r1)); }
+      else for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4); const L = Math.hypot(bx - ax, by - ay); if (L < 4) continue;
+        const own = sidesOf(lanes[nameOf(r.n)]);
+        if (!own) { rings.push(boxRing((ax + bx) / 2, (ay + by) / 2, Math.atan2(by - ay, bx - ax), L / 2 + 2, r.w / 2 + frontOf(r) + 22).map(r1)); continue; }
+        // One side only (B114, 北园路's north): a strip on that side, the other side's walls left standing.
+        const nx = -(by - ay) / L, ny = (bx - ax) / L, reach = r.w / 2 + frontOf(r);
+        for (const side of [1, -1]) {
+          if (!own[sideName(nx * side, ny * side)]) continue;
+          rings.push(boxRing((ax + bx) / 2 + nx * side * (reach + 11.5), (ay + by) / 2 + ny * side * (reach + 11.5), Math.atan2(by - ay, bx - ax), L / 2 + 2, 11.6).map(r1));
+        }
+      }
       for (const ring of rings) cleared += clearSite(ring, keepReal);
       const inside = (x, y) => rings.some((ring) => pointInRing([x, y], unflat(ring)));
       let n = 0;
@@ -5133,8 +5182,13 @@ const civicSites = [];
             const [px, py, dx, dy] = at(t);
             const nx = -dy * side, ny = dx * side, ang = Math.atan2(dy, dx);
             const seed = (Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(py), 19349663) ^ side) >>> 12;
-            // Kinds for the whole lane, or by zone: [[real anchor, kinds], ...], the zone whose anchor is nearest.
-            const pool = Array.isArray(kinds[0]) ? kinds.map(([a, k]) => [Math.hypot(...warp(...a).map((v, i) => v - [px, py][i])), k]).sort((a, b) => a[0] - b[0])[0][1] : kinds;
+            // Kinds for the whole lane, or by zone: [[real anchor, kinds], ...], the zone whose anchor is nearest; or by
+            // side, { north: …, south: … } (east, west), either of those for the side this block faces from (B114).
+            const sided = sidesOf(kinds);
+            if (sided && !sided[sideName(nx, ny)]) { t += 2; continue; }
+            const theKinds = sided ? sided[sideName(nx, ny)] : kinds;
+            const pool = Array.isArray(theKinds[0]) ? theKinds.map(([a, k]) => [Math.hypot(...warp(...a).map((v, i) => v - [px, py][i])), k]).sort((a, b) => a[0] - b[0])[0][1] : theKinds;
+            if (!pool.length) { t += 2; continue; }
             const kind = pool[Math.floor(hash01(seed * 7 + 1) * pool.length)], K = FRONTAGE[kind];
             let w = Math.min(K.width[0] + hash01(seed * 7 + 2) * (K.width[1] - K.width[0]), total - 0.5 - t);
             // Inside a junction's clearance: skip to its end; a block reaching into the next one is cut short at it.
@@ -5171,9 +5225,16 @@ const civicSites = [];
                 for (let u = t; u < t + w - 3; u += 2) {
                   const [ax, ay, adx, ady] = at(u), [bx, by] = at(Math.min(t + w - 3, u + 2));
                   const anx = -ady * side, any = adx * side;
+                  const mx0 = (ax + bx) / 2 + anx * (off + 0.3), my0 = (ay + by) / 2 + any * (off + 0.3);
+                  if (gateGround.some((g) => pointInRing([mx0, my0], unflat(g)))) continue;
                   estateWalls.push(r1(ax + anx * (off + 0.3)), r1(ay + any * (off + 0.3)), r1(bx + anx * (off + 0.3)), r1(by + any * (off + 0.3)));
                 }
-                for (let u = t + 1.5; u < t + w - 1; u += 2.5) { const [ax, ay, adx, ady] = at(u); civicTrees.push(r1(ax - ady * side * (off + 1.6)), r1(ay + adx * side * (off + 1.6)), 0.7, TREE.SHRUB); }
+                for (let u = t + 1.5; u < t + w - 1; u += 2.5) {
+                  const [ax, ay, adx, ady] = at(u), sx = ax - ady * side * (off + 1.6), sy = ay + adx * side * (off + 1.6);
+                  // (Not on an estate gate's drive.)
+                  if (gateGround.some((g) => pointInRing([sx, sy], unflat(g)))) continue;
+                  civicTrees.push(r1(sx), r1(sy), 0.7, TREE.SHRUB);
+                }
               }
               break;
             }
@@ -7281,6 +7342,7 @@ const world = {
   sites,
   streetWalls: frontage.walls,
   compoundGates: frontage.gates,
+  estateGates,
   rockeries,
   mounds,
   lanterns,

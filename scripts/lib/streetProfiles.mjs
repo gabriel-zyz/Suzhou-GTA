@@ -356,7 +356,17 @@ export const PROFILES = {
   // 2017-22: white three- and four-storey houses by 阊门.
   金门路: { fronts: true, sections: [{ name: '金门路', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
   // 2019: white walls, new 苏式 compounds and white walk-ups.
-  北园路: { fronts: true, sections: [{ name: '北园路', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] }] },
+  // F1 (全景 2019-04, ISSUES B114): toward 百家巷 white walls under grey tiles with bamboo behind them both sides; from
+  // 百家巷 east the north side is 政园小区 and the old workshops (build-mini's QUARTERS lines it), the south side a long
+  // hoarding, walls and two-storey sheds.
+  北园路: { fronts: true, from: '西', sections: [
+    { name: '齐门路—百家巷西', until: ['齐门路', '百家巷', 0.68], left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
+    { name: '百家巷西', until: '百家巷', left: ['wall'], right: ['wall'] },
+    { name: '百家巷—普福寺路', until: '普福寺路', left: [], right: ['wall', 'wall', 'shed'] },
+    { name: '普福寺路以东', left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
+  ] },
+  // A lane between high old walls of rubble and render under trees, nothing else (全景 2017-05, F1 sweep, B114).
+  普福寺路: { fronts: true, sections: [{ name: '普福寺路', left: ['wall'], right: ['wall'] }] },
   // 2022: 民国 fronts and 仿古 shops of two and three storeys.
   西中市: { fronts: true, sections: [{ name: '西中市', left: ['minguo', 'suzhou'], right: ['minguo', 'suzhou'] }] },
   // 2019: white walk-ups of three and four storeys, shops under them.
@@ -482,6 +492,8 @@ export const FRONTAGE = {
   // The old town's own low houses (白塔西路's south side, 闾邱坊巷's west end; ISSUES B107): one and two storeys under
   // dark tiles, whitewash gone grey, shuttered shops and timber doors; the old wear grade (b.od) whatever the street.
   oldrow: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true },
+  // Old two-storey workshops and stores (北园路 by 普福寺路, ISSUES B114): flat roofs, grey render, roller shutters; old grade.
+  shed: { style: 'modern', storeys: [1, 2], width: [14, 30], depth: [9, 12], level: 3.4, old: true },
   // A 1980s estate's walk-up seen from its lane (东百花巷, 花驳巷; ISSUES B109): four or five storeys set back `back` m
   // behind a whitewashed wall under grey tiles (yardWall), a hedge between, no shops (b.ns). Only the lane-lining
   // quarters of build-mini (QUARTERS) take it.
