@@ -1235,6 +1235,11 @@ const inTownNew = (x, y) => pointInRing([x, y], boundaryRing);
 /** Whether a compact-map x on 干将路 lies within grid cell E6 (real x 0..500), the stretch swept on 11-04 (B115). */
 // (B116: from 乐桥 east too, D6 全景 2022-09 #5 shows the crape myrtles in flower there.)
 const inE6Ganjiang = (x) => x > warp(-70, -270)[0] && x < warp(500, -175)[0];
+/** Grid cell F6 on 干将东路 (real x 500..1000), swept on 11-04 (B120): whitewashed camphors, poster light boxes. */
+const inF6Ganjiang = (x) => x >= warp(500, -175)[0] && x < warp(1000, -50)[0];
+/** Where F6's river belt still has its weeping willows (real x 690..860, 全景 2022-09/11 #11–13, #19–21); either side of
+ * it crape myrtles, cloud-pruned pines and young trees on stakes, as in E6 (#1, #4, #8, #22). */
+const willowsF6 = (x) => x > warp(690, -135)[0] && x < warp(860, -105)[0];
 /** Whether a compact-map x on 干将西路 lies in grid cell C6 (real x -1000..-400), swept on 11-04 (B117): no willows by the
  * water (全景 2022-09: camphors, cherries, a cloud-pruned pine over a red-flowering hedge west of 养育巷; 2021-04 east of
  * it the belt dug over and replanted with young trees on stakes). */
@@ -1253,8 +1258,8 @@ const greyRailGanjiangW = (x) => x > warp(-770, -440)[0] && x < warp(-400, -370)
     const mid = Math.floor(r.p.length / 4) * 2;
     if (!inTownNew(r.p[mid], r.p[mid + 1])) continue;
     r.kp = nameOf(r.n) === '干将东路' || greyRailGanjiangW(r.p[mid]) ? 2 : 1;
-    // (Whitewashed in E6, 宫巷口 to 公园路, 全景 2021-22; the grid sweep, B115.)
-    r.pt = inE6Ganjiang(r.p[mid]) ? TREE.CAMPHOR_STREET : TREE.CAMPHOR;
+    // (Whitewashed in E6, 宫巷口 to 公园路, 全景 2021-22; the grid sweep, B115. And in F6 to 官太尉桥, 2021-22, B120.)
+    r.pt = inE6Ganjiang(r.p[mid]) || inF6Ganjiang(r.p[mid]) ? TREE.CAMPHOR_STREET : TREE.CAMPHOR;
     planterRails++;
   }
   log(`[mini] 干将路: railings along the kerb of ${planterRails} carriageway ways`);
@@ -2136,8 +2141,9 @@ const bankLanterns = [];
       const at = (o) => [r1(q.cx + q.nx * o), r1(q.cy + q.ny * o)];
       // (In E6 no willows: crape myrtles in flower, cloud-pruned pines and camphors, 全景 2021-22, the grid sweep, B115.)
       // (Nor in C6, 干将西路 west of 乐桥: camphors, osmanthus, a pine now and then, B117.)
+      // (F6 likewise, but for 凤凰街 to 濂溪坊 where the willows still stand, B120.)
       const bankTree = () => inC6Ganjiang(q.cx) ? [TREE.CAMPHOR, TREE.OSMANTHUS, TREE.CAMPHOR, TREE.PINE, TREE.OSMANTHUS][Math.floor(hash01(seed + i * 3) * 5)]
-        : !inE6Ganjiang(q.cx) ? TREE.WILLOW : [TREE.CRAPE_MYRTLE, TREE.CRAPE_MYRTLE, TREE.PINE, TREE.CRAPE_MYRTLE, TREE.CAMPHOR][Math.floor(hash01(seed + i * 3) * 5)];
+        : !inE6Ganjiang(q.cx) && !(inF6Ganjiang(q.cx) && !willowsF6(q.cx)) ? TREE.WILLOW : [TREE.CRAPE_MYRTLE, TREE.CRAPE_MYRTLE, TREE.PINE, TREE.CRAPE_MYRTLE, TREE.CAMPHOR][Math.floor(hash01(seed + i * 3) * 5)];
       if (q.water - q.near > 2.4 && i % 3 === 0) bankTrees.push(...at(q.water - 1.2), scale(), bankTree());
       if (q.end - q.far > 2.4 && i % 3 === 1) bankTrees.push(...at(q.far + 1.2), scale(), bankTree());
       const bank = q.water - q.near;
@@ -3170,7 +3176,7 @@ if (sudaGate) {
 // 观前街, 人民商场 fills the block between 邵磨针巷, 太监弄 and 北局, facing 北局's little square;
 // 开明大戏院's entrance hall faces north onto 第一天门 (its original foyer, 现代快报 2025-01-08).
 // Stone archways (牌坊) stand in the mouths of 宫巷 and 大成坊, and across 观前街 by 醋坊桥.
-/** Archways: [x, y, angle of the span, span, kind] each; kind 0 a stone 牌坊, 1 a yellow temple gate. */
+/** Archways: [x, y, angle of the span, span, kind] each; kind 0 a stone 牌坊, 1 a yellow temple gate, 2 a stone one of two posts (B120). */
 const archways = [];
 /** 玄妙观's yellow walls, as frontage walls: [x0, y0, x1, y1, colour] each. */
 const gqWalls = [];
@@ -4671,8 +4677,11 @@ const civicSites = [];
     const placed = [];
     let skipped = 0;
     const amenities = JSON.parse(readFileSync('data/amenities.json', 'utf8')).items.filter((e) => e.kind === 'toilets');
-    for (const e of amenities) {
-      const rx = (e.lon - core.meta.origin.lon) * mLon, ry = (e.lat - core.meta.origin.lat) * mLat;
+    // The ones the grid sweep found that OSM hasn't, by real point (B120): 石匠弄's by the 官太尉桥 bridge, white under a
+    // tiled gable with a hood over the door (全景 2019-04 石匠弄 #3).
+    const SWEEP_TOILETS = [{ id: 'sweep-石匠弄', rx: 975, ry: -186 }];
+    for (const e of [...amenities, ...SWEEP_TOILETS]) {
+      const rx = e.rx ?? (e.lon - core.meta.origin.lon) * mLon, ry = e.ry ?? (e.lat - core.meta.origin.lat) * mLat;
       if (SKIP.has(e.id) || gardens.some((R) => pointInRing([rx, ry], R)) || offStreet(rx, ry) > 20) { skipped++; continue; }
       const [x, y] = fromReal(rx, ry);
       if (!pointInRing([rx, ry], moatRing) || placed.some((q) => Math.hypot(q.rx - rx, q.ry - ry) < 30)) { skipped++; continue; }
@@ -5110,8 +5119,27 @@ const civicSites = [];
       ['阔巷', null, { 阔巷: ['walkup', 'store', 'walkup'] }],
       ['莲目巷', null, { 莲目巷: [[[230, -112], ['walkup', 'office', 'walkup']], [[330, -92], ['oldrow']]] }],
       ['草桥弄', null, { 草桥弄: ['oldrow', 'walkup', 'estate'] }],
-      ['元和路', null, { 元和路: { south: ['walkup'], north: [] } }],
+      // (F6, B120: east of 草桥弄's school gate the south side is the school playground's railed wall, nothing built along it.)
+      ['元和路', null, { 元和路: { south: [[[430, -358], ['walkup']], [[530, -343], []]], north: [] } }],
       ['菉葭巷', null, { 菉葭巷: [[[429, 654], ['walkup', 'walkup', 'oldrow']], [[468, 663], ['oldrow', 'oldrow', 'walkup']], [[680, 702], ['suzhou', 'suzhou', 'walkup']]] }],
+      // F6 (ISSUES B120). 附一院's campus south of 定慧寺巷 (全景 2017-05 无名巷 #1–13, satellite): rows of five-storey
+      // walk-ups of the 1980s behind whitewashed walls under grey tiles in its north half, then the hospital's ward blocks,
+      // five and six storeys of white under grey eaves, glass porches, car parks between; the map had filled it with
+      // one-storey old houses. '*': the unnamed lanes inside the ring. (South of 550 it goes on into F7, to 十梓街.)
+      ['附一院', [[785, -372], [995, -372], [995, -552], [785, -552]], { '*': [[[880, -405], ['estate']], [[860, -500], ['ward', 'ward', 'estate']]], 八宝街: [[[898, -405], ['estate']], [[898, -500], ['ward']]] }],
+      // 官太尉桥's west side, along the canal (全景 2019-04 #2–5): an estate's whitewashed wall with lattice windows under
+      // grey tiles (laid with the sweep's finds), five-storey walk-ups behind, bamboo; no shops. By 干将路 a car park.
+      ['官太尉桥', null, { 官太尉桥: { west: [[[925, -105], []], [[960, -200], ['estate']]] } }],
+      // 石匠弄 (2019-04 #1–4): two-storey white houses with shops on the east side, a three-storey hotel by 干将路; on the
+      // west a car park under the trees between it and the canal, a public toilet by the bridge (laid with the toilets).
+      ['石匠弄', null, { 石匠弄: { east: [[[952, -100], ['walkup']], [[980, -190], ['oldrow', 'suzhou']]], west: [] } }],
+      // 甫桥下塘 (2017-05 #1–8): five-storey walk-ups of the 1980s behind whitewashed walls and iron gates, small gardens;
+      // a four-storey hotel with shops at 鹅颈湾's corner.
+      ['甫桥下塘', null, { 甫桥下塘: [[[630, -313], ['walkup', 'store']], [[658, -420], ['estate', 'estate', 'walkup']]] }],
+      // 皇宫后 (2016-03, 2019-04 #1–6): on the west a school's playground behind a wave-topped wall with railings, then a
+      // long whitewashed wall (both laid with the sweep's finds); on the east walk-ups behind hedges, then two-storey old
+      // houses with garage doors.
+      ['皇宫后', null, { 皇宫后: { east: [[[547, -371], ['estate']], [[564, -505], ['oldrow']]], west: [] } }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -5233,9 +5261,53 @@ const civicSites = [];
         done.push(b ? '吉买盛' : '吉买盛 放不下');
       } else done.push('吉买盛：没有马大篡巷');
     }
+    // F6 (B120): the whole block between 干将东路, 凤凰街 and the two arms of 鹅颈湾 is a building site (中亿丰建设,
+    // 全景 2019-04 to 2022-11; satellite: bare earth, piling, a makeshift car park, site cabins): hoardings round it
+    // (laid with the sweep's finds), nothing standing inside but a row of two-storey white cabins behind the south
+    // hoarding (鹅颈湾 #4). The map had 仿古 shops and walk-ups there.
+    {
+      const site = warpFlat([[586, -152], [694, -150], [697, -282], [588, -284]].flat(), true, 3);
+      const cleared = clearSite(site, (b) => !Array.isArray(b) && b.n != null);
+      quarterKeepOut.push(site);
+      const F = streetFrameAt('鹅颈湾', 655, -270);
+      const cabin = F && placeBox(F, [-11, 11, F.w0 + 1.5, F.w0 + 7.5], 5.8, { s: STYLE.MODERN, ns: 1, wt: 1, civic: true }, undefined, true, 4);
+      done.push(`鹅颈湾工地 清 ${cleared}${cabin ? '、板房' : '、板房放不下'}`);
+    }
+    // 定慧寺巷's mouth on 凤凰街: a granite 牌坊 of two posts and a lintel a few metres in from the kerb (全景 2017-05
+    // 定慧寺巷 #8, 2019-04 凤凰街 #17; B120).
+    {
+      const segs = kept.filter((r) => nameOf(r.n) === '定慧寺巷' && !r.u && !r.b);
+      const [fx, fy] = warp(704, -359);
+      let best = null;
+      for (const r of segs) for (const [i, j] of [[0, 2], [r.p.length - 2, r.p.length - 4]]) {
+        const d = Math.hypot(r.p[i] - fx, r.p[i + 1] - fy);
+        if (!best || d < best.d) best = { d, x: r.p[i], y: r.p[i + 1], tx: r.p[j] - r.p[i], ty: r.p[j + 1] - r.p[i + 1], w: r.w };
+      }
+      const Fh = best && nearestOn('凤凰街', best.x, best.y);
+      if (best && Fh) {
+        const l = Math.hypot(best.tx, best.ty) || 1, ux = best.tx / l, uy = best.ty / l;
+        // In from 凤凰街's kerb by 3 m (its pavement): 苏公弄 comes in only 17 m on, the compact map's squeeze (B120).
+        const half = Math.max(...kept.filter((r) => nameOf(r.n) === '凤凰街').map((r) => r.w / 2));
+        let s = 0;
+        while (s < 40 && (nearestOn('凤凰街', best.x + ux * s, best.y + uy * s)?.d ?? 99) < half + 3) s += 0.5;
+        // (Two posts and one opening, kind 2, the posts clear of the carriageway.)
+        archways.push(r1(best.x + ux * s), r1(best.y + uy * s), Math.round(Math.atan2(ux, -uy) * 1000) / 1000, r1(best.w + 2), 2);
+        done.push('定慧寺巷牌坊');
+      } else done.push('定慧寺巷牌坊：没有路');
+    }
+    // 定慧寺巷's little garden on the south side by 八宝街: a hexagonal 仿古 pavilion under grey tiles among shrubs, stone
+    // benches (全景 2019-04 定慧寺巷 #4; B120).
+    {
+      const F = streetFrameAt('定慧寺巷', 878, -352);
+      const pav = F && placeBox(F, [-1.7, 1.7, F.w0 + 3, F.w0 + 6.4], 3.6, { s: STYLE.PAVILION }, undefined, true, 6);
+      done.push(pav ? '定慧寺巷小亭' : '定慧寺巷小亭放不下');
+    }
     for (const [qname, realRing, lanes] of QUARTERS) {
       const names = new Set(Object.keys(lanes));
-      const roads = lanesOf(names);
+      // '*': the unnamed lanes with a point inside the quarter's ring (B120, 附一院's campus).
+      const ringW = lanes['*'] && realRing ? unflat(warpFlat(realRing.flat(), true, 3)) : null;
+      const roads = lanesOf(names).concat(ringW ? kept.filter((r) => !r.u && !r.b && r.k >= 1 && r.k <= 3 && !nameOf(r.n) && unflat(r.p).some((pt) => pointInRing(pt, ringW))) : []);
+      const kindsOf = (r) => lanes[nameOf(r.n)] ?? lanes['*'];
       if (!roads.length) { done.push(`${qname} 没有路`); continue; }
       // Clear: the quarter's ring, or a strip either side of each lane as deep as its deepest kind of block and 3 m
       // more (at most 22 m). (B117: a flat 22 m left the old houses behind a row of 9 m 老房子 cleared to bare ground,
@@ -5247,13 +5319,13 @@ const civicSites = [];
       if (realRing) rings.push(warpFlat(realRing.flat(), true, 3));
       else for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) {
         const [ax, ay, bx, by] = r.p.slice(j, j + 4); const L = Math.hypot(bx - ax, by - ay); if (L < 4) continue;
-        const own = sidesOf(lanes[nameOf(r.n)]), D = stripOf(nameOf(r.n));
-        if (!own && !zoned(lanes[nameOf(r.n)])) { rings.push(boxRing((ax + bx) / 2, (ay + by) / 2, Math.atan2(by - ay, bx - ax), L / 2 + 2, r.w / 2 + frontOf(r) + D).map(r1)); continue; }
+        const own = sidesOf(kindsOf(r)), D = stripOf(nameOf(r.n));
+        if (!own && !zoned(kindsOf(r))) { rings.push(boxRing((ax + bx) / 2, (ay + by) / 2, Math.atan2(by - ay, bx - ax), L / 2 + 2, r.w / 2 + frontOf(r) + D).map(r1)); continue; }
         // One side only (B114, 北园路's north): a strip on that side, the other side's walls left standing. (By zone, B117:
         // only where the zone at the piece's middle is not null.)
         const nx = -(by - ay) / L, ny = (bx - ax) / L, reach = r.w / 2 + frontOf(r);
         for (const side of [1, -1]) {
-          const theKinds = own ? own[sideName(nx * side, ny * side)] : lanes[nameOf(r.n)];
+          const theKinds = own ? own[sideName(nx * side, ny * side)] : kindsOf(r);
           if (!theKinds || !zoneAt(theKinds, (ax + bx) / 2, (ay + by) / 2)) continue;
           rings.push(boxRing((ax + bx) / 2 + nx * side * (reach + D / 2), (ay + by) / 2 + ny * side * (reach + D / 2), Math.atan2(by - ay, bx - ax), L / 2 + 2, D / 2 + 0.1).map(r1));
         }
@@ -5262,7 +5334,7 @@ const civicSites = [];
       const inside = (x, y) => rings.some((ring) => pointInRing([x, y], unflat(ring)));
       let n = 0;
       for (const r of roads) {
-        const kinds = lanes[nameOf(r.n)];
+        const kinds = kindsOf(r);
         const off = r.w / 2 + frontOf(r) + 0.2;
         // The lane as one line: cumulative distance along its polyline, a point and tangent at any distance.
         const pts = unflat(r.p), cum = [0];
@@ -5338,7 +5410,10 @@ const civicSites = [];
                     const anx = -ady * side, any = adx * side;
                     const mx0 = (ax + bx) / 2 + anx * (off + 0.3), my0 = (ay + by) / 2 + any * (off + 0.3);
                     if (gateGround.some((g) => pointInRing([mx0, my0], unflat(g)))) continue;
-                    estateWalls.push(r1(ax + anx * (off + 0.3)), r1(ay + any * (off + 0.3)), r1(bx + anx * (off + 0.3)), r1(by + any * (off + 0.3)));
+                    const [wx0, wy0, wx1, wy1] = [ax + anx * (off + 0.3), ay + any * (off + 0.3), bx + anx * (off + 0.3), by + any * (off + 0.3)];
+                    // (Not where a sharp bend swings the piece onto the lane's own next stretch: 附一院, B120.)
+                    if (intrusion(boxRing((wx0 + wx1) / 2, (wy0 + wy1) / 2, Math.atan2(wy1 - wy0, wx1 - wx0), Math.hypot(wx1 - wx0, wy1 - wy0) / 2, 0.1)).d > 0) continue;
+                    estateWalls.push(r1(wx0), r1(wy0), r1(wx1), r1(wy1));
                   }
                   for (let u = t + 1.5; u < t + ww - 1; u += 2.5) {
                     const [ax, ay, adx, ady] = at(u), sx = ax - ady * side * (off + 1.6), sy = ay + adx * side * (off + 1.6);
@@ -5407,6 +5482,9 @@ const civicSites = [];
       ['嘉馀坊', [-312, -149], ['loft']],
       ['嘉馀坊', [-349, -154], ['loft']],
       ['嘉馀坊', [-385, -159], ['loft']],
+      // F6 (B120): 定慧寺巷's south side west of the garden, two-storey white 仿古 houses with lattice balconies over shops
+      // (#5). (凤凰街's west side opposite it, shops under the camphors, #7, has no room: 甫桥下塘 runs 20 m behind.)
+      ['定慧寺巷', [825, -356], ['arcade']],
     ];
     {
       const segHits = (ax, ay, bx, by, R) => {
@@ -6620,10 +6698,11 @@ let yardTrees = 0;
             const x = ax + ux * next + nx * off, y = ay + uy * next + ny * off;
             const ring = [x - ux * 0.8 - nx * 0.3, y - uy * 0.8 - ny * 0.3, x + ux * 0.8 - nx * 0.3, y + uy * 0.8 - ny * 0.3, x + ux * 0.8 + nx * 0.3, y + uy * 0.8 + ny * 0.3, x - ux * 0.8 + nx * 0.3, y - uy * 0.8 + ny * 0.3];
             let junction = false;
-            for (const sg of fronts.near(x, y, 4)) if (sg.r !== r && closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 4) junction = true;
+            // (6 m clear of the other street's ground: at 4 one stood on the asphalt rounding 干将东路's corner into 官太尉桥, B120.)
+            for (const sg of fronts.near(x, y, 6)) if (sg.r !== r && closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.reach + 6) junction = true;
             if (junction || obst.hits([ring]) || solid.hits([ring], 0.3) || onCarriageway(ring) || !inTownNew(x, y)) continue;
-            // (干将东路's only where the sweep saw them, E6: B115.)
-            if (name === '干将东路' && !inE6Ganjiang(x)) continue;
+            // (干将东路's only where the sweep saw them, E6: B115; F6, 全景 2019-22 #7, #9, #22: B120.)
+            if (name === '干将东路' && !inE6Ganjiang(x) && !inF6Ganjiang(x)) continue;
             // Faces along the street (local +z along it).
             estateFix.push(r1(x), r1(y), Math.round(Math.atan2(uy, ux) * 1000) / 1000, kind, kind === 8 ? nameIndex(name) : ad++ % 10);
             obst.fill([ring], 1, 0.5);
@@ -7681,6 +7760,43 @@ let yardTrees = 0;
       ['balls', '干将西路', [-932, -431], [-920, -430], { at: 'kerb' }],
       // 古吴路: a noodle stall's green umbrella (#2).
       ['umbrella', '古吴路', [-898, -209], null, { at: 'back', n: 1 }],
+      // F6 (B120). The building site between 干将东路, 凤凰街 and 鹅颈湾: green hoardings along 凤凰街 (中亿丰建设,
+      // 全景 2022-11 凤凰街 #3–5), white ones printed with the city's blue public-service pictures over a yellow-and-black
+      // footing along both arms of 鹅颈湾, both sides of its north–south arm (2021-04, 2022-09 鹅颈湾 #1–4), and round the
+      // corner onto 干将东路 (2021-04 #3, 2022-11 #17).
+      // (In three pieces along 凤凰街's bend, and clear of 鹅颈湾's corner: one straight run cut across the carriageway.)
+      ['hoard', '凤凰街', [683, -160], [685, -195], { n: 0 }],
+      ['hoard', '凤凰街', [685, -195], [687, -228], { n: 0 }],
+      ['hoard', '凤凰街', [687, -228], [691, -260], { n: 0 }],
+      ['art', '鹅颈湾', [614, -277], [684, -270], { n: 1 }],
+      // (The corner where 鹅颈湾 turns is most of that side on the compact map: two short runs round it.)
+      ['art', '鹅颈湾', [585, -262], [594, -276], { n: 4 }],
+      ['art', '鹅颈湾', [596, -278], [612, -278], { n: 0 }],
+      ['art', '鹅颈湾', [580, -172], [590, -262], { n: 3 }],
+      ['art', '鹅颈湾', [562, -178], [574, -258], { n: 5 }],
+      ['art', '干将东路', [640, -158], [680, -152], { n: 2 }],
+      // 凤凰街: stone balls at 鹅颈湾's south-west corner (#5).
+      ['balls', '凤凰街', [686, -292], [687, -302], { at: 'kerb' }],
+      // 丁家巷 at 干将东路: stone balls along the west pavement, a big name rock at the corner (丁家巷 #1).
+      ['balls', '丁家巷', [674, -97], [673, -86], { at: 'kerb' }],
+      // (Up the lane a little: at the corner itself it came out on 干将东路's carriageway.)
+      ['rock', '丁家巷', [672, -90], null, { at: 'back' }],
+      // 苏公弄's mouth on 干将东路: stone balls on its west pavement (苏公弄 #1, 干将东路 #19).
+      ['balls', '苏公弄', [762, -134], [763, -142], { at: 'kerb' }],
+      // 官太尉桥: the estate's lattice-windowed wall along the west side (#2–4), a blue-bin station and a notice board at
+      // its north end (#5).
+      ['wall', '官太尉桥', [938, -165], [980, -268]],
+      ['blueBins', '官太尉桥', [931, -140], null, { at: 'kerb', n: 1 }],
+      ['notice', '官太尉桥', [928, -132], null, { at: 'back' }],
+      // 元和路 east of 草桥弄: 市一中's grey-brick wall under a white wave, railings and ball-lamp piers goes on along the north
+      // side; opposite, the school playground's wave-topped block wall with brown railings (元和路 #1).
+      ['railwall', '元和路', [504, -330], [536, -320]],
+      ['railwall', '元和路', [504, -346], [536, -336]],
+      // 皇宫后's west side: the playground's wall with railings (#1–4), then a long whitewashed wall under dark tiles (#5–6).
+      ['railwall', '皇宫后', [538, -340], [546, -446]],
+      ['wwall', '皇宫后', [550, -462], [562, -540]],
+      // 定慧寺巷's little garden (#4): stone tables and benches by the pavilion.
+      ['stoneTable', '定慧寺巷', [884, -350], null, { at: 'back', off: 2 }],
     ];
     const nearOn = (name, x, y) => {
       let best = null;

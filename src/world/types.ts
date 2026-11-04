@@ -491,7 +491,8 @@ export interface WorldData {
   moatBridges?: MoatBridgeData[];
   /**
    * Archways, 5 numbers each: [x, y, angle of the span, span, kind]; kind 0 a stone memorial archway
-   * (牌坊) across a street, 1 a yellow temple gate across a lane (玄妙观's 西脚门 and 东脚门).
+   * (牌坊) across a street, 1 a yellow temple gate across a lane (玄妙观's 西脚门 and 东脚门), 2 a stone one of two
+   * posts and one opening that cars drive through (定慧寺巷, B120).
    */
   archways?: number[];
   /**

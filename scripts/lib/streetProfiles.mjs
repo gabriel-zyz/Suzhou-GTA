@@ -510,6 +510,9 @@ export const FRONTAGE = {
   // behind a whitewashed wall under grey tiles (yardWall), a hedge between, no shops (b.ns). Only the lane-lining
   // quarters of build-mini (QUARTERS) take it.
   estate: { style: 'modern', storeys: [4, 5], width: [18, 30], depth: [10, 12], level: 3.0, roof: true, hip: true, white: true, back: 5, yardWall: true, noShops: true },
+  // A hospital's ward block seen from the lane through its campus (附一院, ISSUES B120): five or six storeys of white
+  // under grey eaves, a little back from the lane, no shops. Only QUARTERS takes it.
+  ward: { style: 'modern', storeys: [5, 6], width: [16, 34], depth: [11, 14], level: 3.3, roof: true, hip: true, white: true, back: 3, noShops: true },
   // A compound's whitewashed wall under grey tiles along the front (新苏式 estates, 竹辉饭店; ISSUES B37): a run this
   // long, then a gap for a gate.
   wall: { wall: true, width: [20, 50] },
