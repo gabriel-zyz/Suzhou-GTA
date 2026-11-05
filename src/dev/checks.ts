@@ -17,6 +17,7 @@ import { asphaltTrims, trimEnds } from '../world/roadTrims';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
 import { APRON, PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
+import { setSteering, steering } from '../vehicles/steering';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
 import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
 import { centreTopOf } from '../vehicles/cycles';
@@ -2716,10 +2717,20 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       }
     };
     /** The nearest person walking, the player stood `d` m in front of them facing them. */
+    /** Nothing parked and no wall on the way from `d` m in front of `q` to them (a run-up into a parked e-bike is a stumble, not a shove: V42). */
+    const clear = (q: { x: number; y: number; z: number; heading: number }, d: number) => {
+      const fx = Math.sin(q.heading), fy = -Math.cos(q.heading);
+      for (let t = 0.25; t <= d; t += 0.25) {
+        const x = q.x + fx * t, y = q.y + fy * t;
+        if (g.fleet.nearest(x, y, 0.7, q.z) || !player.roomAt(x, y, q.z)) return false;
+      }
+      return true;
+    };
     const faceSomeone = (d: number) => {
       const o = crowd.peds.filter((q: Record<string, unknown>) => !q.rag && q.state === 0 && !q.swim && !q.fight && !q.argue)
         .map((q: { x: number; y: number }) => ({ q, d: Math.hypot(q.x - player.position.x, q.y + player.position.z) }))
-        .sort((a: { d: number }, b: { d: number }) => a.d - b.d)[0]?.q;
+        .sort((a: { d: number }, b: { d: number }) => a.d - b.d)
+        .find((c: { q: { x: number; y: number; z: number; heading: number } }) => d <= 1 || clear(c.q, d))?.q;
       if (!o) return null;
       const fx = Math.sin(o.heading), fy = -Math.cos(o.heading);
       player.recover();
@@ -3759,6 +3770,20 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     if (Math.sign(tilt() - p1) !== -Math.sign(up) || !up) bad.push('鼠标上下反过来没反');
     Object.assign(view, saved);
     view.configure(was);
+    // The vehicles' steering (P59): set from the settings pane's slider and kept; back as it was after.
+    const steer0 = steering.value;
+    pause.show('settings');
+    const slider = (pause.root as HTMLElement).querySelector('input[name="steering"]') as HTMLInputElement | null;
+    if (!slider) bad.push('设置里没有载具转向灵敏度');
+    else {
+      slider.value = '130';
+      slider.dispatchEvent(new Event('input'));
+      let kept = 0;
+      try { kept = Number(JSON.parse(localStorage.getItem('suzhou-gta.steering') ?? '{}').value); } catch { /* none */ }
+      if (Math.abs(steering.value - 1.3) > 1e-6 || kept !== 130) bad.push(`转向灵敏度设 130% 后是 ${steering.value}、存的是 ${kept}`);
+    }
+    setSteering(steer0 * 100);
+    pause.show('help');
     pause.close();
     if (pause.isOpen || !pause.root.hidden) bad.push('暂停菜单关不掉');
     // Facing a railing or a flower box, near enough to climb it: the space key hint; turned away, or on open ground, none.

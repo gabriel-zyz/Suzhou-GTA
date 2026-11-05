@@ -2,6 +2,7 @@ import { controls, groupHtml } from './controls';
 import { L, lang, setLang, type Lang } from './lang';
 import { ThirdPersonCamera } from './player/camera';
 import { TIERS, TIER_ORDER, quality, tierLabel, type Tier } from './quality';
+import { STEERING_RANGE, setSteering, steering } from './vehicles/steering';
 
 type Page = 'resume' | 'map' | 'help' | 'settings';
 const ITEMS: [Page, () => string][] = [['resume', () => L('继续游戏', 'Resume')], ['map', () => L('地图', 'Map')], ['help', () => L('操作说明', 'Controls')], ['settings', () => L('设置', 'Settings')]];
@@ -207,6 +208,7 @@ export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera, relabel
     <p class="pause-note pause-tier">${tierNote()}</p>
     <label class="pause-set"><span>${L('30 帧省电', '30 fps saver')}</span><input type="checkbox" name="saver"${quality.saver ? ' checked' : ''}><output>${saverText(quality.saver)}</output></label>
     <label class="pause-set"><span>${L('鼠标灵敏度', 'Mouse sensitivity')}</span><input type="range" name="sensitivity" min="${r.min}" max="${r.max}" step="5" value="${Math.round(view.sensitivity * 100)}"><output>${Math.round(view.sensitivity * 100)}%</output></label>
+    <label class="pause-set"><span>${L('载具转向灵敏度', 'Vehicle steering')}</span><input type="range" name="steering" min="${STEERING_RANGE.min}" max="${STEERING_RANGE.max}" step="${STEERING_RANGE.step}" value="${Math.round(steering.value * 100)}"><output>${Math.round(steering.value * 100)}%</output></label>
     <label class="pause-set"><span>${L('鼠标上下反过来', 'Invert mouse Y')}</span><input type="checkbox" name="invertY"${view.invertY ? ' checked' : ''}><output>${invertText(view.invertY)}</output></label>
     <label class="pause-set"><span>${L('走路视角', 'View on foot')}</span><select name="footView">${options(v.foot, v.footView)}</select></label>
     <label class="pause-set"><span>${L('开车视角', 'View driving')}</span><select name="driveView">${options(v.drive, v.driveView)}</select></label>
@@ -229,6 +231,10 @@ export function settingsPane(pane: HTMLElement, view: ThirdPersonCamera, relabel
       if (out) out.textContent = saverText(on);
     } else if (el.name === 'sensitivity') {
       view.configure({ sensitivity: Number(el.value) });
+      if (out) out.textContent = `${el.value}%`;
+    } else if (el.name === 'steering') {
+      // A and D in a car or on a bike: how quickly the wheel turns and how much lock it keeps at speed (ISSUES P59).
+      setSteering(Number(el.value));
       if (out) out.textContent = `${el.value}%`;
     } else if (el.name === 'invertY') {
       const on = (el as HTMLInputElement).checked;

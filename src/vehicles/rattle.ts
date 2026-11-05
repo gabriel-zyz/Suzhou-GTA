@@ -13,7 +13,7 @@ import { Paving } from '../world/surfaceLevels';
 // harder it shakes; standing still, it rests on the stones it stands on. A bicycle (no springs but its tyres)
 // shakes more than an e-bike, a kick scooter's small solid wheels most. Rider, wheels and all go with the frame.
 //
-// A box on the rack (外卖箱) is strapped down by its foot: it rocks on the straps, a damped spring about its foot,
+// A load on the rack (外卖箱, 尾箱, a carton; loads.ts) is held by its foot: it rocks on its straps or plate, a damped spring about its foot,
 // left behind as the rack moves under it (speeding up tips it back, braking forward; the frame's shaking and the
 // rider's swerving rock it fore and aft and side to side), and the air going by leans it back and buffets it, more
 // the faster it goes.
@@ -72,24 +72,20 @@ const ROLL_HZ = 3;
 const ROLL_DAMPING = 0.5;
 
 /**
- * The box on the rack: rocking on its straps (Hz, damping ratio); its rocking length (m: its moment of inertia
- * about its foot over its weight's height there; a 46 x 40 x 44 cm box, its weight 20 cm up); the rack's height
- * (m), by which the frame's own rocking throws the box's foot about.
+ * A load on the rack (loads.ts LOAD_FEEL): how fast it rocks on its straps or its plate (Hz) and how soon that dies
+ * away (damping ratio); its rocking length (m: its moment of inertia about its foot over its weight's height there,
+ * 0.35 for a 46 x 40 x 44 cm delivery box, its weight 20 cm up); and how far it can go before the straps or the plate
+ * pull it up (rad). The rack's height throws its foot about as the frame rocks.
  */
-const BOX_HZ = 3.6;
-const BOX_DAMPING = 0.25;
-const BOX_ARM = 0.35;
-const RACK = 0.9;
-/** How much a turn of the frame turns the box against it (its own inertia, and its foot thrown about). */
-const THROW = 1 + RACK / BOX_ARM;
-/** The air going by: how hard it pushes the box back for each (m/s)² (rad/s²), and how much it gusts (share). */
+export interface LoadFeel {
+  hz: number;
+  damping: number;
+  arm: number;
+  max: number;
+}
+/** The air going by: how hard it pushes a load back for each (m/s)² (rad/s²), and how much it gusts (share). */
 const DRAG = 0.036;
 const GUST = 0.35;
-/** Furthest the box rocks on its straps (rad): they pull taut, harder the further it goes. */
-const MAX_BOX = 0.1;
-const taut = (a: number) => MAX_BOX * Math.tanh(a / MAX_BOX);
-/** The box's foot on the rack, in the scooter's frame (models.ts deliveryBoxGeometry). */
-const BOX_FOOT = new THREE.Vector3(0, 0.92, -0.8);
 
 /** A two-wheeler's shaking. */
 export interface Rattle {
@@ -190,12 +186,15 @@ export function feel(r: Rattle, x: number, y: number, ask: (x: number, y: number
 /**
  * Moves a two-wheeler's shaking on by `dt` s: going at `speed` (m/s, forward +), speeding up at `accel` (m/s²),
  * leant over `lean` (rad, as drawn), on paving `feel` last found, ridden as `ride` on its `wheels` (cycles.ts),
- * with a box on its rack or not.
+ * with `load` on its rack (null: nothing), its foot `rack` m up.
  */
-export function rattleStep(r: Rattle, dt: number, speed: number, accel: number, lean: number, ride: Ride, wheels: WheelSpot[], box: boolean): void {
+export function rattleStep(r: Rattle, dt: number, speed: number, accel: number, lean: number, ride: Ride, wheels: WheelSpot[], load: LoadFeel | null, rack = 0.9): void {
   if (dt <= 0) return;
   dt = Math.min(dt, 0.1);
-  const k = RIDES[ride], w = Math.PI * 2 * k.hz, wr = Math.PI * 2 * ROLL_HZ, wb = Math.PI * 2 * BOX_HZ;
+  const k = RIDES[ride], w = Math.PI * 2 * k.hz, wr = Math.PI * 2 * ROLL_HZ;
+  // How much a turn of the frame turns the load against it: its own inertia, and its foot thrown about by the rack.
+  const wb = Math.PI * 2 * (load?.hz ?? 1), THROW = load ? 1 + rack / load.arm : 0, arm = load?.arm ?? 1, give = load?.damping ?? 0, max = load?.max ?? 0.1;
+  const taut = (a: number) => max * Math.tanh(a / max);
   const f = wheels[0], b = wheels[wheels.length - 1], base = f.z - b.z;
   // Side by side (a balance scooter): each wheel on its own stones.
   const twin = Math.abs(base) < 0.1;
@@ -238,7 +237,7 @@ export function rattleStep(r: Rattle, dt: number, speed: number, accel: number, 
     r.back += r.backV * h;
     r.rollV += (wr * wr * (r.ul - r.roll) + 2 * ROLL_DAMPING * wr * (vl - r.rollV)) * h;
     r.roll += r.rollV * h;
-    if (!box || twin) continue;
+    if (!load || twin) continue;
     // The box against the rack, tip = q - THROW · (the frame's turn): q is pulled toward the frame's turn
     // times THROW, so the frame's rocking and swerving rock the box on its straps, and a steady lean doesn't.
     // Speeding up leaves it behind (tips it back), the air pushes it back and gusts at it.
@@ -246,9 +245,9 @@ export function rattleStep(r: Rattle, dt: number, speed: number, accel: number, 
     const roll = lean0 + ((lean - lean0) * (i + 1)) / n + r.roll, rollV = leanRate + r.rollV;
     const air = DRAG * speed * Math.abs(speed);
     const back = air * (1 + GUST * noise(r.time * 2.3 + r.seed)), side = air * GUST * 0.7 * noise(r.time * 1.7 + r.seed + 50);
-    r.boxPV += (wb * wb * (THROW * pitch - r.boxP) + 2 * BOX_DAMPING * wb * (THROW * pitchV - r.boxPV) - accel / BOX_ARM - back) * h;
+    r.boxPV += (wb * wb * (THROW * pitch - r.boxP) + 2 * give * wb * (THROW * pitchV - r.boxPV) - accel / arm - back) * h;
     r.boxP += r.boxPV * h;
-    r.boxRV += (wb * wb * (THROW * roll - r.boxR) + 2 * BOX_DAMPING * wb * (THROW * rollV - r.boxRV) + side) * h;
+    r.boxRV += (wb * wb * (THROW * roll - r.boxR) + 2 * give * wb * (THROW * rollV - r.boxRV) + side) * h;
     r.boxR += r.boxRV * h;
     r.tipP = taut(r.boxP - THROW * pitch);
     r.tipR = taut(r.boxR - THROW * roll);
@@ -281,8 +280,11 @@ export function rattleMatrix(out: THREE.Matrix4, r: Rattle, wheels: WheelSpot[])
   return about(out, 0, 0, (f.z + b.z) / 2, lift);
 }
 
-/** The box rocked on its straps about its foot on the rack, in the scooter's frame. */
-export function boxMatrix(out: THREE.Matrix4, r: Rattle): THREE.Matrix4 {
-  out.makeRotationFromEuler(euler.set(r.tipP, 0, r.tipR));
-  return about(out, BOX_FOOT.x, BOX_FOOT.y, BOX_FOOT.z, 0);
+/**
+ * A load on its foot (loads.ts) placed on the rack at `foot` ([y, z], CycleKind.rack) and rocked there on its straps,
+ * in the bike's frame; `r` null: standing still on it.
+ */
+export function boxMatrix(out: THREE.Matrix4, r: Rattle | null | undefined, foot: readonly [number, number]): THREE.Matrix4 {
+  out.makeRotationFromEuler(euler.set(r?.tipP ?? 0, 0, r?.tipR ?? 0));
+  return out.setPosition(0, foot[0], foot[1]);
 }

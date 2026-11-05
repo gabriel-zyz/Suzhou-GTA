@@ -13,9 +13,10 @@ import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, ca
 import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
 import type { Headlights } from './headlights';
-import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
+import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, isCycle, riddenBikeGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
 import { boxMatrix, feel, newRattle, rattleMatrix, rattleStep, type Rattle } from './rattle';
+import { LOAD_FEEL, Load, loadGeometry, pickLoad } from './loads';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, wear, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
@@ -299,6 +300,9 @@ interface Agent {
   sway: Sway;
   /** A bike or scooter near the player: shaken by the road and its box rocking (rattle.ts, ISSUES V41). */
   rattle?: Rattle;
+  /** What is on an e-bike's rack and its colour (loads.ts, ISSUES V42): a delivery rider's box, a top case, a carton; or nothing. */
+  load: Load;
+  loadColor: THREE.Color | null;
   /** Its one dent (models.ts dentOf: x, height, z, depth) and how worn it is (1 new). */
   dent: THREE.Vector4;
   health: number;
@@ -332,6 +336,9 @@ interface Wreck {
   side: number;
   tip: number;
   rider: Look | null;
+  /** What was on its rack (it stays strapped on). */
+  load: Load;
+  loadColor: THREE.Color | null;
   rx: number;
   ry: number;
   rz: number;
@@ -448,6 +455,8 @@ function dressBus(a: Agent, route: number): void {
 const SIGHT_RADIUS = 280;
 
 /** Who rides a kick scooter or a balance scooter: young people in the evening (docs/art-style.html B27), never a child. */
+/** Stood on (a kick or balance scooter): ridden by the young (SCOOTER_RIDERS). */
+const stood = (type: VehicleType, variant: number) => { const r = cycleKind(type, variant).ride; return r === 'kick' || r === 'board'; };
 const SCOOTER_RIDERS = ['youngMan', 'collegeBoy', 'collegeGirl', 'influencer', 'coder', 'gymGuy', 'baller', 'singer', 'artStudent', 'runner'];
 function scooterRider(): Look {
   const id = SCOOTER_RIDERS[Math.floor(looks() * SCOOTER_RIDERS.length)];
@@ -587,6 +596,9 @@ export interface Hijacked {
   vy: number;
   dent: THREE.Vector4;
   health: number;
+  /** What was on its rack, and its colour (loads.ts). */
+  load: Load;
+  loadColor: THREE.Color | null;
 }
 
 const tmp = [0, 0, 0, 0];
@@ -616,8 +628,8 @@ export class Traffic {
   walkers: Walker[] = [];
   readonly agents: Agent[] = [];
   private readonly meshes: Record<VehicleType, THREE.InstancedMesh>;
-  /** Delivery boxes on the delivery riders' scooters. */
-  private readonly boxes: THREE.InstancedMesh;
+  /** What is on the e-bikes' racks (loads.ts): the delivery riders' boxes, top cases, cartons; a mesh for each. */
+  private readonly loads = new Map<Load, THREE.InstancedMesh>();
   /** The shared bikes' cranks, turning with the riders' feet (the bikes are drawn without them). */
   private readonly cranks: THREE.InstancedMesh;
   /** Each kind's wheels, turning and steering apart from the body. */
@@ -827,13 +839,16 @@ export class Traffic {
       this.cycleWheelCounts[type] = CYCLES[type].map(() => 0);
       this.meshes[type].visible = this.wheels[type].visible = false;
     }
-    this.boxes = new THREE.InstancedMesh(deliveryBoxGeometry(), material, Math.ceil(TARGET[VehicleType.Ebike] * ROOM) + 12);
-    this.boxes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.boxes.setColorAt(0, new THREE.Color());
-    this.boxes.count = 0;
-    this.boxes.castShadow = true;
-    this.boxes.frustumCulled = false;
-    this.group.add(this.boxes);
+    for (const load of [Load.Delivery, Load.Case, Load.Carton]) {
+      const mesh = new THREE.InstancedMesh(loadGeometry(load), material, Math.ceil(TARGET[VehicleType.Ebike] * ROOM) + 12);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.setColorAt(0, new THREE.Color());
+      mesh.count = 0;
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      this.loads.set(load, mesh);
+      this.group.add(mesh);
+    }
     this.cranks = new THREE.InstancedMesh(bikeCranksGeometry(), material, Math.ceil(TARGET[VehicleType.Bike] * ROOM) + 12);
     this.cranks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.cranks.setColorAt(0, new THREE.Color());
@@ -1404,13 +1419,22 @@ export class Traffic {
       lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
       // (In the rain they ride in raincoats, ISSUES B81.)
-      rider: rider ?? (type === VehicleType.Ebike ? { ...(variant >= 3 ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
+      rider: rider ?? (type === VehicleType.Ebike ? { ...(stood(type, variant) ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], letIn: 0, stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
-      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0, owed: 0,
+      dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0, owed: 0, load: Load.None, loadColor: null,
     };
+    // On the rack (ISSUES V42): a delivery rider's box; on the others a top case now and then, or a carton.
+    if (isCycle(type) && a.rider) {
+      const k = cycleKind(type, variant), boxed = BOX_COLORS[a.rider.type];
+      if (k.rack && boxed) { a.load = Load.Delivery; a.loadColor = boxed; }
+      else {
+        const [load, c] = pickLoad(k, looks, true);
+        if (load) { a.load = load; a.loadColor = new THREE.Color(c!); }
+      }
+    }
     if (type === VehicleType.Bus) dressBus(a, ROUTES.indexOf(a.route));
     const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: t, limit: this.limitOf(cls, edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
     a.path.clear(0);
@@ -2052,7 +2076,7 @@ export class Traffic {
       if (isCycle(a.type) && a.rider && dist < RATTLE_NEAR) {
         const r = (a.rattle ??= newRattle(a.id)), k = cycleKind(a.type, a.variant);
         feel(r, a.x, a.y, (x, y) => this.terrain.pavingAt(x, y));
-        rattleStep(r, dt, a.speed, a.acc, a.lean, k.ride, k.wheels, !!k.rack && !!BOX_COLORS[a.rider.type]);
+        rattleStep(r, dt, a.speed, a.acc, a.lean, k.ride, k.wheels, a.loadColor ? LOAD_FEEL[a.load] : null, k.rack?.[0]);
       } else a.rattle = undefined;
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
       // The bus the player rides in stays, unless it runs off the end of the network.
@@ -2432,7 +2456,7 @@ export class Traffic {
       type: a.type, variant: a.variant, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading,
       vx: bvx, vy: bvy, spin: (Math.random() - 0.5) * s * 0.35,
       side: Math.sign(bvx * fy - bvy * fx) || 1, tip: 0,
-      rider: a.rider, rx: a.x, ry: a.y, rz: a.z,
+      rider: a.rider, load: a.load, loadColor: a.loadColor, rx: a.x, ry: a.y, rz: a.z,
       rvx: ux * s * 0.95 + rx * side * (push + 0.4), rvy: uy * s * 0.95 + ry * side * (push + 0.4),
       rHeading: a.heading + Math.PI, age: 0, up: 2.5 + Math.random() * 2,
       air: launch ? 0.01 : 0, vz: launch, flip: 0, flipRate: launch ? (Math.random() < 0.5 ? -1 : 1) * (3 + s * 0.5) : 0,
@@ -2468,7 +2492,7 @@ export class Traffic {
     under?.begin();
     // Everything but the cars (which have their own) lit after dark, running lights by day.
     this.sharedLamps.x = HEADLAMPS.value > 0.3 ? 1 : 0.5;
-    let boxes = 0, cranks = 0;
+    let cranks = 0;
     // A vehicle's wheels, under `m` (on the ground) as `sway` has them.
     for (const c of [...this.cars, this.buses]) {
       c.wasDented = c.dented;
@@ -2506,12 +2530,13 @@ export class Traffic {
       this.cranks.setMatrixAt(cranks, this.crank.multiplyMatrices(m, this.crankFrame));
       this.cranks.setColorAt(cranks++, color);
     };
-    const box = (rider: Look | null, m: THREE.Matrix4, rattle?: Rattle) => {
-      const color = rider ? BOX_COLORS[rider.type] : null;
-      if (!color || boxes >= this.boxes.instanceMatrix.count) return;
-      // Rocking on its straps (ISSUES V41).
-      this.boxes.setMatrixAt(boxes, rattle ? this.rocked.multiplyMatrices(m, boxMatrix(this.body, rattle)) : m);
-      this.boxes.setColorAt(boxes++, color);
+    for (const mesh of this.loads.values()) mesh.count = 0;
+    /** What is on the rack of `v` (an agent or a wreck), under its frame `m`, on its foot there, rocking on its straps (ISSUES V41, V42). */
+    const box = (v: { type: VehicleType; variant: number; load: Load; loadColor: THREE.Color | null }, m: THREE.Matrix4, rattle?: Rattle) => {
+      const mesh = this.loads.get(v.load), foot = cycleKind(v.type, v.variant).rack;
+      if (!mesh || !v.loadColor || !foot || mesh.count >= mesh.instanceMatrix.count) return;
+      mesh.setMatrixAt(mesh.count, this.rocked.multiplyMatrices(m, boxMatrix(this.body, rattle, foot)));
+      mesh.setColorAt(mesh.count++, v.loadColor);
     };
     for (const a of this.agents) {
       const cyc = isCycle(a.type);
@@ -2631,7 +2656,7 @@ export class Traffic {
         this.seat.makeTranslation(0, kind.deck ?? 0.12, 0);
         this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), a.rider, standPose(this.stand, kind.feet!, kind.grips ? [kind.grips[0], kind.grips[1] - (kind.deck ?? 0), kind.grips[2]] : null, s, THREE.MathUtils.clamp(a.acc * 0.03, -0.1, 0.15)));
       } else if (a.rider) {
-        if (!kind || kind.rack) box(a.rider, this.m, a.rattle);
+        box(a, this.m, a.rattle);
         if (a.type === VehicleType.Bike) {
           // Pedalling: the cranks turn once for every two turns of the wheel (BIKE.gear), the feet with them.
           const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
@@ -2714,7 +2739,7 @@ export class Traffic {
         else wheelsAt(w.type, this.m, null, w.color);
         if (w.type === VehicleType.Bike) crankAt(this.m, w.color, 0);
         // The box stays strapped to the scooter.
-        if (cycleKind(w.type, w.variant).rack) box(w.rider, this.m);
+        box(w, this.m);
       }
       if (!w.rider) continue;
       const pose = this.wreckPose;
@@ -2778,12 +2803,14 @@ export class Traffic {
       w.instanceMatrix.needsUpdate = true;
       if (w.instanceColor) w.instanceColor.needsUpdate = true;
     }
-    this.boxes.count = boxes;
-    this.boxes.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.loads.values()) {
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
     this.cranks.count = cranks;
     this.cranks.instanceMatrix.needsUpdate = true;
     if (this.cranks.instanceColor) this.cranks.instanceColor.needsUpdate = true;
-    if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
   }
 
   // ---------- the player ----------
@@ -2864,12 +2891,12 @@ export class Traffic {
    * which way (its heading, and `side`: +1 lying over to its right). One landed upside down after a
    * somersault lies as one turned round, over to its other side.
    */
-  takeFallen(index: number): { type: VehicleType; variant: number; color: THREE.Color; x: number; y: number; z: number; heading: number; side: number } | null {
+  takeFallen(index: number): { type: VehicleType; variant: number; color: THREE.Color; x: number; y: number; z: number; heading: number; side: number; load: Load; loadColor: THREE.Color | null } | null {
     const w = this.wrecks[index];
     if (!w) return null;
     this.wrecks.splice(index, 1);
     const over = Math.cos(w.flip) < 0;
-    return { type: w.type, variant: w.variant, color: w.color, x: w.x, y: w.y, z: w.z, heading: over ? w.heading + Math.PI : w.heading, side: over ? -w.side : w.side };
+    return { type: w.type, variant: w.variant, color: w.color, x: w.x, y: w.y, z: w.z, heading: over ? w.heading + Math.PI : w.heading, side: over ? -w.side : w.side, load: w.load, loadColor: w.loadColor };
   }
 
   /** Takes the closest AI vehicle (or the bus with id `only`) out of traffic for the player to drive (hijacking). */
@@ -2884,7 +2911,7 @@ export class Traffic {
     this.releaseAll(a);
     this.agents.splice(this.agents.indexOf(a), 1);
     const [vx, vy] = this.velocity(a, [0, 0]);
-    return { type: a.type, variant: a.variant, model: a.model, green: a.green, plate: a.plate, traits: a.traits, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, passengers: a.passengers.filter((p) => !p.player).map((p) => p.look), vx, vy, dent: a.dent, health: a.health };
+    return { type: a.type, variant: a.variant, model: a.model, green: a.green, plate: a.plate, traits: a.traits, color: a.color, x: a.x, y: a.y, z: a.z, heading: a.heading, rider: a.rider ?? a.driver, passengers: a.passengers.filter((p) => !p.player).map((p) => p.look), vx, vy, dent: a.dent, health: a.health, load: a.load, loadColor: a.loadColor };
   }
 
   private busInfo(a: Agent, x: number, y: number): BusInfo {

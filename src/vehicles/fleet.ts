@@ -3,14 +3,15 @@ import { AMENITY_STRIDE, DUTY_CAR_MODELS, type WorldData } from '../world/types'
 import { DOCK_KIND } from '../world/dockPads';
 import type { Look } from '../people/figures';
 import { WATER_LEVEL, type Terrain } from '../world/terrain';
-import { BODY_COLORS, MAX_DENTS, STAND_LEAN, VehicleType, bikeCranksGeometry, centreStandGeometry, placeCentreStand, deliveryBoxGeometry, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
+import { BODY_COLORS, MAX_DENTS, STAND_LEAN, VehicleType, bikeCranksGeometry, centreStandGeometry, placeCentreStand, isCycle, parkedCarGeometry, bikeStandGeometry, placeStand, releaseParkedGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGeometryFar, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, BIKE, LIE_LIFT, LIE_ROLL, lieLift } from './models';
 import { CARS, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, parkedModel, placeRandom, rimOf, springsOf } from './cars';
 import { packTraits } from './traits';
 import { BUS, busGeometry } from './bus';
-import { centreTopOf, cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
+import { CYCLES, centreTopOf, cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { boxMatrix, rattleMatrix, type Rattle } from './rattle';
+import { LOAD_FEEL, Load, loadGeometry, pickLoad } from './loads';
 import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
 
 const CHUNK_SIZE = 200;
@@ -251,8 +252,12 @@ export interface Vehicle {
   stand?: number;
   /** The lean a standalone bike stands at, left alone (rad, as sync's `lean`): over onto its kickstand (STAND_LEAN, ISSUES V33). */
   roll?: number;
-  /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
+  /**
+   * What is on the rack (loads.ts, ISSUES V42), and its colour: a delivery box (a scooter taken from a delivery rider;
+   * the default with a colour), a top case, a carton.
+   */
   box?: THREE.Color;
+  load?: Load;
   /** Ridden by the player, a bike or scooter shaken by the road and its box rocking on the rack (rattle.ts, ISSUES V41). */
   rattle?: Rattle;
   /** A standalone vehicle's body on its springs, its wheels turning (suspension.ts), and the wheels. */
@@ -304,6 +309,23 @@ interface Undock {
 }
 
 /** A shared bike with its kickstand down (V20): it leans over onto it (STAND_LEAN, ISSUES V33). The other bicycles stand on a centre stand. */
+/** Nearer than this (m), the loads on the parked e-bikes are drawn (ISSUES V42). */
+const LOAD_NEAR = 120;
+
+/** Where a load stands on a two-wheeler's rack ([y, z], CycleKind.rack): the step-through's for one without its own. */
+export const rackOf = (v: { type: VehicleType; variant?: number }): readonly [number, number] => cycleKind(v.type, v.variant ?? 0).rack ?? [0.92, -0.8];
+
+/** How a load on a vehicle's rack rocks (rattle.ts), or null: nothing there. */
+export const loadFeelOf = (v: { box?: THREE.Color; load?: Load }) => (v.box ? LOAD_FEEL[v.load ?? Load.Delivery] : null);
+
+/** A parked e-bike's kind by `r` (0..1): the seated kinds in the shares they have in traffic (cycles.ts weight). */
+function parkedVariant(r: number): number {
+  const ks = CYCLES[VehicleType.Ebike];
+  let x = r * ks.reduce((t, k) => t + k.weight, 0);
+  const i = ks.findIndex((k) => (x -= k.weight) < 0);
+  return i < 0 ? 0 : i;
+}
+
 const onStand = (v: Vehicle) => v.type === VehicleType.Bike && !v.variant && (v.stand ?? 0) < 0.5 && !v.driven;
 
 /** Someone at the wheel of a standalone vehicle (drive.ts Driver): how it moves, and taking a knock as it drives. */
@@ -405,6 +427,9 @@ export class Fleet {
   private readonly parkedCycles: Vehicle[] = [];
   private lodTimer = 0;
   private readonly lodMatrix = new THREE.Matrix4();
+  /** The loads on the parked e-bikes near enough to be seen (ISSUES V42), a mesh for each kind of load, filled by lodUpdate. */
+  private readonly parkedLoads = new Map<Load, THREE.InstancedMesh>();
+  private readonly loadMatrix = new THREE.Matrix4();
   /** The parked cars drawn in full now (within the first LOD), and their windows, a mesh per model. */
   readonly nearParked: Vehicle[] = [];
   private readonly parkedGlass: (THREE.InstancedMesh | null)[] = [];
@@ -439,11 +464,13 @@ export class Fleet {
       // Its looks, the same every time (ISSUES V21): a car's wear, glass and what's in it; a bike's or e-bike's wear.
       const rnd = placeRandom(v[i], v[i + 1], 3);
       vehicle.traits = type === VehicleType.Car ? carTraits(model, rnd, vehicle.green) : packTraits({ age: Math.floor(rnd() * 8), green: false, tint: 0, props: 0 });
-      // The parked e-bikes of every seated kind (the step-through, the 新国标 ones, the rounded scooters), their paint of that kind's.
+      // The parked e-bikes of every seated kind in the shares traffic has them (ISSUES V42), their paint of that kind's.
       if (type === VehicleType.Ebike) {
-        const r = rnd();
-        vehicle.variant = r < 0.45 ? 0 : r < 0.8 ? 1 : 2;
+        vehicle.variant = parkedVariant(rnd());
         if (vehicle.variant) { const cs = cycleKind(type, vehicle.variant).colors; vehicle.color = new THREE.Color(cs[v[i + 4] % cs.length]); }
+        // A top case on some, left on when parked (ISSUES V42).
+        const [load, color] = pickLoad(cycleKind(type, vehicle.variant), rnd, false);
+        if (load) { vehicle.load = load; vehicle.box = new THREE.Color(color!); }
       }
       this.vehicles.push(vehicle);
       this.index(vehicle);
@@ -564,6 +591,19 @@ export class Fleet {
     const place = (v: Vehicle) => m.compose(p.set(v.x, v.z, -v.y), onStand(v) ? q.setFromEuler(lean.set(0, v.heading, STAND_LEAN)) : q.setFromAxisAngle(up, v.heading), one);
     this.buildCars(material, place);
     this.buildCycles(material, place);
+    // The top cases on the parked e-bikes (ISSUES V42): each kind of load one mesh, its colour each one's.
+    for (const load of new Set(this.parkedCycles.map((v) => v.load ?? Load.None))) {
+      if (!load) continue;
+      const n = this.parkedCycles.filter((v) => v.load === load).length;
+      const mesh = new THREE.InstancedMesh(loadGeometry(load), material, n);
+      mesh.setColorAt(0, new THREE.Color());
+      mesh.count = 0;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.name = 'parked-loads';
+      this.parkedLoads.set(load, mesh);
+      this.group.add(mesh);
+    }
     for (const list of batches.values()) {
       if (list[0].type === VehicleType.Car || isCycle(list[0].type)) continue;
       // A detailed batch for up close and a plain one for afar (see DistanceCull).
@@ -694,11 +734,33 @@ export class Fleet {
     for (const g of this.parkedGlass) if (g) g.count = 0;
     this.switchLods(this.parkedCars, Fleet.LODS, eye, true);
     this.switchLods(this.parkedCycles, Fleet.CYCLE_LODS, eye, false);
+    this.placeLoads(eye);
     for (const g of this.parkedGlass) {
       if (!g) continue;
       g.visible = g.count > 0;
       g.instanceMatrix.needsUpdate = true;
       g.geometry.getAttribute('aTrait').needsUpdate = true;
+    }
+  }
+
+  /** The loads on the parked e-bikes within LOAD_NEAR of the camera at `eye`, on their racks (ISSUES V42). */
+  private placeLoads(eye: THREE.Vector3): void {
+    if (!this.parkedLoads.size) return;
+    for (const mesh of this.parkedLoads.values()) mesh.count = 0;
+    const m = this.lodMatrix, foot = this.loadMatrix;
+    for (const v of this.parkedCycles) {
+      const inst = v.instance, mesh = v.load ? this.parkedLoads.get(v.load) : undefined;
+      if (!inst || !mesh || !v.box) continue;
+      const dx = v.x - eye.x, dy = v.y + eye.z;
+      if (dx * dx + dy * dy > LOAD_NEAR * LOAD_NEAR) continue;
+      (inst.meshes[0] as THREE.BatchedMesh).getMatrixAt(inst.index, m);
+      mesh.setMatrixAt(mesh.count, m.multiply(boxMatrix(foot, null, rackOf(v))));
+      mesh.setColorAt(mesh.count++, v.box);
+    }
+    for (const mesh of this.parkedLoads.values()) {
+      mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
   }
 
@@ -838,10 +900,11 @@ export class Fleet {
     object.receiveShadow = true;
     object.rotation.order = 'YXZ';
     if (v.box) {
-      const box = new THREE.Mesh(deliveryBoxGeometry(), vehicleMaterial(v.box));
-      // (Rocked on its straps by sync: ISSUES V41.)
+      // What is on the rack, on its foot there (rocked on its straps by sync: ISSUES V41, V42).
+      const box = new THREE.Mesh(loadGeometry(v.load ?? Load.Delivery), vehicleMaterial(v.box));
       box.name = 'box';
       box.matrixAutoUpdate = false;
+      boxMatrix(box.matrix, null, rackOf(v));
       box.castShadow = true;
       object.add(box);
     }
@@ -870,9 +933,9 @@ export class Fleet {
   }
 
   /** Adds a standalone vehicle (e.g. the one waiting at the spawn point, or one taken from traffic at height z, with its delivery `box` and `plate` number). */
-  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string, model = 0, green = false, plate?: number, traits?: number, variant = 0): Vehicle {
+  spawn(type: VehicleType, x: number, y: number, heading: number, color: number | THREE.Color = 0, z = 0, box?: string | THREE.Color, model = 0, green = false, plate?: number, traits?: number, variant = 0, load: Load = Load.Delivery): Vehicle {
     const c = typeof color === 'number' ? BODY_COLORS[type][color % BODY_COLORS[type].length] : color;
-    const v: Vehicle = { type, model, green, plate, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined, traits: traits ?? (type === VehicleType.Car ? carTraits(model, placeRandom(x, y, 7), green) : 0), variant };
+    const v: Vehicle = { type, model, green, plate, color: c, x, y, z, heading, box: box ? new THREE.Color(box) : undefined, load: box ? load : undefined, traits: traits ?? (type === VehicleType.Car ? carTraits(model, placeRandom(x, y, 7), green) : 0), variant };
     this.vehicles.push(v);
     this.take(v);
     return v;
@@ -902,10 +965,7 @@ export class Fleet {
     const rattle = v.driven ? v.rattle : undefined;
     if (v.box) {
       const box = v.object.getObjectByName('box');
-      if (box) {
-        if (rattle) boxMatrix(box.matrix, rattle);
-        else box.matrix.identity();
-      }
+      if (box) boxMatrix(box.matrix, rattle, rackOf(v));
     }
     if (v.sway && v.wheels) {
       // The body on its springs; the wheels, children of the body, undo that to stay on the ground.

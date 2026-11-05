@@ -42,8 +42,12 @@ export interface CycleKind {
   deck?: number;
   grips?: [number, number, number] | null;
   feet?: [[number, number], [number, number]];
-  /** Its delivery box can go on the rack (the e-bikes with a seat). */
-  rack?: boolean;
+  /**
+   * A load can go on its back (the e-bikes with a seat; loads.ts): where its foot stands, the rack's top (y) and the
+   * middle of the load (z). And the share of them with a top case (尾箱) on (ISSUES V42).
+   */
+  rack?: readonly [number, number];
+  cases?: number;
 }
 
 const spot = (x: number, y: number, z: number, steer: boolean): WheelSpot => ({ x, y, z, r: y, steer });
@@ -51,9 +55,9 @@ const spot = (x: number, y: number, z: number, steer: boolean): WheelSpot => ({ 
 /** Each two-wheeled type's kinds, in the order of their variant number. */
 export const CYCLES: Record<number, CycleKind[]> = {
   [VehicleType.Ebike]: [
-    { id: 'scooter', name: '踏板电动车', ride: 'sit', colors: ['#f0f0ee', '#1e1f22', '#b3232a', '#2d5aa0', '#e7d9b8', '#8fbf9f', '#f2b8c6', '#9aa0a6'], wheels: WHEELS[VehicleType.Ebike], top: 12.5, accel: 6, mass: 0.15, hw: 0.25, hl: 0.85, weight: 0.45, pace: 1, rack: true },
-    { id: 'gb', name: '新国标小电驴', ride: 'sit', colors: ['#f2f2ef', '#2b2d31', '#c23a35', '#3a6fb2', '#9ab8a2', '#e8c9a0'], wheels: WHEELS[VehicleType.Ebike], top: 7, accel: 4.5, mass: 0.12, hw: 0.24, hl: 0.82, weight: 0.33, pace: 0.9, rack: true },
-    { id: 'round', name: '圆润踏板车', ride: 'sit', colors: ['#8d9399', '#b0453c', '#e9e7e2', '#3c3f44', '#c9b79a'], wheels: WHEELS[VehicleType.Ebike], top: 12, accel: 6, mass: 0.15, hw: 0.26, hl: 0.85, weight: 0.22, pace: 1, rack: true },
+    { id: 'scooter', name: '踏板电动车', ride: 'sit', colors: ['#f0f0ee', '#1e1f22', '#b3232a', '#2d5aa0', '#e7d9b8', '#8fbf9f', '#f2b8c6', '#9aa0a6'], wheels: WHEELS[VehicleType.Ebike], top: 12.5, accel: 6, mass: 0.15, hw: 0.25, hl: 0.85, weight: 0.2, pace: 1, rack: [0.92, -0.8], cases: 0.3 },
+    { id: 'gb', name: '新国标小电驴', ride: 'sit', colors: ['#f2f2ef', '#2b2d31', '#c23a35', '#3a6fb2', '#9ab8a2', '#e8c9a0'], wheels: WHEELS[VehicleType.Ebike], top: 7, accel: 4.5, mass: 0.12, hw: 0.24, hl: 0.82, weight: 0.18, pace: 0.9, rack: [0.83, -0.76], cases: 0.12 },
+    { id: 'round', name: '圆润踏板车', ride: 'sit', colors: ['#8d9399', '#b0453c', '#e9e7e2', '#3c3f44', '#c9b79a'], wheels: WHEELS[VehicleType.Ebike], top: 12, accel: 6, mass: 0.15, hw: 0.26, hl: 0.85, weight: 0.1, pace: 1, rack: [0.9, -0.8], cases: 0.25 },
     {
       id: 'kick', name: '电动滑板车', ride: 'kick', colors: ['#2a2c30', '#e9e9e6', '#4d5560', '#2a2c30'], wheels: [spot(0, 0.11, 0.44, true), spot(0, 0.11, -0.44, false)],
       top: 6.5, accel: 2.6, mass: 0.1, hw: 0.2, hl: 0.58, weight: 0, pace: 0.85, deck: 0.13, grips: [0.24, 1.0, 0.34], feet: [[0.04, 0.08], [-0.05, -0.2]],
@@ -62,6 +66,15 @@ export const CYCLES: Record<number, CycleKind[]> = {
       id: 'board', name: '平衡车', ride: 'board', colors: ['#2a2c30', '#f2f2ef', '#3d434a'], wheels: [spot(0.27, 0.2, 0, false), spot(-0.27, 0.2, 0, false)],
       top: 4.6, accel: 2.2, mass: 0.09, hw: 0.36, hl: 0.3, weight: 0, pace: 0.65, deck: 0.18, grips: null, feet: [[0.12, 0.0], [-0.12, 0.0]],
     },
+    // From the panoramas (ISSUES V42: 乔司空巷 2019, 十全街 and 养育巷 2022), after the five above so their numbers stay.
+    // The sporty ones, sharp fairings in two tones, a long stepped seat, the tail swept up, coloured rims, most with a top case.
+    { id: 'sport', name: '运动踏板电摩', ride: 'sit', colors: ['#1f2d66', '#1b1c1f', '#b0242a', '#5ea6d4', '#d3d5cf', '#463a78', '#eeeeea'], wheels: [spot(0, 0.24, 0.62, true), spot(0, 0.24, -0.6, false)], top: 12.5, accel: 6.5, mass: 0.16, hw: 0.25, hl: 0.85, weight: 0.22, pace: 1.05, rack: [0.9, -0.82], cases: 0.45 },
+    // The retro ones (复古踏板): a curved apron with the lamp up on the bars' cowl, round flanks, a brown seat, a little chrome rack.
+    { id: 'retro', name: '复古踏板车', ride: 'sit', colors: ['#efb5c3', '#a9d6c4', '#ece3cc', '#2a3a63', '#b8332f', '#f2f1ec'], wheels: WHEELS[VehicleType.Ebike], top: 10, accel: 5, mass: 0.14, hw: 0.25, hl: 0.84, weight: 0.1, pace: 0.95, rack: [0.88, -0.8], cases: 0.2 },
+    // The plain modern ones (the 九号 sort): flat panels, a light bar across the front, a round dash, a black rack plate.
+    { id: 'smart', name: '简约电动车', ride: 'sit', colors: ['#f2f2f0', '#202124', '#c0302c', '#9ea3a8', '#9cc8e4'], wheels: WHEELS[VehicleType.Ebike], top: 9, accel: 5.5, mass: 0.13, hw: 0.24, hl: 0.83, weight: 0.12, pace: 0.95, rack: [0.86, -0.78], cases: 0.25 },
+    // Small 新国标 e-bikes in plastic covers, pedals, a wire basket, a long pillion cushion behind.
+    { id: 'mini', name: '带后座小电驴', ride: 'sit', colors: ['#eef0ef', '#a8d0e2', '#f0bdcb', '#26282c', '#c03a36'], wheels: WHEELS[VehicleType.Ebike], top: 7, accel: 4.5, mass: 0.11, hw: 0.23, hl: 0.8, weight: 0.08, pace: 0.9, rack: [0.9, -0.66], cases: 0.05 },
   ],
   [VehicleType.Bike]: [
     { id: 'shared', name: '共享单车', ride: 'pedal', colors: ['#f2c21b', '#f2c21b', '#2d7fd2', '#36b37e'], wheels: WHEELS[VehicleType.Bike], top: 6.5, accel: 1.7, mass: 0.1, hw: 0.3, hl: 0.9, weight: 1, pace: 1 },
@@ -95,6 +108,7 @@ export function cycleWheel(type: VehicleType, variant = 0): THREE.BufferGeometry
       // A fat tyre round a painted hub.
       return merge([part(new THREE.TorusGeometry(0.15, 0.05, 6, 16).rotateY(Math.PI / 2), RUBBER), part(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 12).rotateZ(Math.PI / 2), '#7d838a', 0, 0, 0, KIND.rim)]);
     }
+    if (id === 'sport' || id === 'retro' || id === 'smart') return scooterWheel(id);
     if (id === 'city') {
       // A spoked wheel: tyre, polished rim, twenty spokes, the hub.
       const R = BIKE.wheel, parts = [part(new THREE.TorusGeometry(R - 0.022, 0.022, 5, 20).rotateY(Math.PI / 2), RUBBER), part(new THREE.TorusGeometry(R - 0.048, 0.008, 3, 20).rotateY(Math.PI / 2), RIM, 0, 0, 0, KIND.rim)];
@@ -126,7 +140,8 @@ export function cycleGeometry(type: VehicleType, variant = 0, wheels = true, own
   }
   return cached(`g${type}:${variant}:${wheels ? 1 : 0}:${own ? 1 : 0}`, () => {
     const id = cycleKind(type, variant).id;
-    const parts = id === 'gb' ? gbEbike() : id === 'round' ? roundEbike() : id === 'kick' ? kickScooter() : id === 'board' ? balanceScooter() : cityBike(!own && wheels);
+    const parts = id === 'gb' ? gbEbike() : id === 'round' ? roundEbike() : id === 'kick' ? kickScooter() : id === 'board' ? balanceScooter()
+      : id === 'sport' ? sportEbike() : id === 'retro' ? retroEbike() : id === 'smart' ? smartEbike() : id === 'mini' ? miniEbike() : cityBike(!own && wheels);
     // An e-bike's centre stand: down standing, up ridden; the player's turns as a part of its own (ISSUES V33).
     const top = centreTopOf(type, variant);
     if (top !== null && !own) parts.push(centreStandPart(top, wheels ? 'down' : 'up'));
@@ -139,7 +154,7 @@ export function cycleGeometry(type: VehicleType, variant = 0, wheels = true, own
 export function centreTopOf(type: VehicleType, variant = 0): number | null {
   if (type !== VehicleType.Ebike) return null;
   const id = cycleKind(type, variant).id;
-  return id === 'gb' ? CENTRE_TOP.gb : id === 'scooter' || id === 'round' ? CENTRE_TOP.low : null;
+  return id === 'gb' ? CENTRE_TOP.gb : id === 'scooter' || id === 'round' || id === 'sport' || id === 'retro' || id === 'smart' || id === 'mini' ? CENTRE_TOP.low : null;
 }
 
 /** Variant v afar: a few boxes. */
@@ -222,6 +237,183 @@ function roundEbike(): THREE.BufferGeometry[] {
     profile([[-0.5, 0.44], [-0.68, 0.48], [-0.86, 0.42], [-0.86, 0.36], [-0.68, 0.43], [-0.52, 0.4]], 0.14, BODY, 0, 0.02),
     box(0.22, 0.04, 0.03, TAIL, 0, 0.72, -0.85),
     box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.55, -0.86),
+    // A black grab rail behind the saddle with a plate on it for a top case (ISSUES V42).
+    ...mirrored((s) => beam([s * 0.12, 0.8, -0.64], [s * 0.12, 0.885, -0.92], 0.024, 0.024, DARK)),
+    box(0.22, 0.016, 0.26, DARK, 0, 0.892, -0.8),
+  ];
+}
+
+/** A two-wheeler's cast wheel for the newer kinds (ISSUES V42): the tyre, the rim's face in `rim`, five spokes or a cap. */
+function scooterWheel(id: string): THREE.BufferGeometry {
+  return cached(`w-${id}`, () => {
+    const R = id === 'sport' ? 0.24 : 0.23, W = id === 'sport' ? 0.11 : 0.095;
+    const disc = (r: number, t: number, color: string, kind?: number) => part(new THREE.CylinderGeometry(r, r, t, 12).rotateZ(Math.PI / 2), color, 0, 0, 0, kind);
+    const rim = id === 'sport' ? '#b48a3c' : id === 'retro' ? '#c9ccd0' : '#2a2c30';
+    const parts = [disc(R, W, RUBBER), disc(R * 0.7, W + 0.006, '#1a1b1d')];
+    if (id === 'retro') parts.push(disc(R * 0.62, W + 0.012, rim, KIND.rim), part(new THREE.SphereGeometry(0.05, 8, 4).scale(0.6, 1, 1), CHROME, 0, 0, 0, KIND.chrome));
+    else {
+      // Five spokes (the sporty ones' gold, the plain ones' black), a ring at the rim, the hub.
+      for (const f of [1, -1]) parts.push(part(new THREE.RingGeometry(R * 0.6, R * 0.7, 14).rotateY((f * Math.PI) / 2), rim, f * (W / 2 + 0.005), 0, 0, KIND.rim));
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        parts.push(beam([0, 0, 0], [0, Math.sin(a) * R * 0.66, Math.cos(a) * R * 0.66], W + 0.012, 0.03, rim, KIND.rim));
+      }
+      parts.push(disc(0.04, W + 0.026, TRIM));
+      if (id === 'sport') parts.push(part(new THREE.CylinderGeometry(0.1, 0.1, 0.008, 12).rotateZ(Math.PI / 2), '#8d9196', 0.06, 0, 0));
+    }
+    const g = merge(parts);
+    (g.getAttribute('aHy').array as Float32Array).fill(0.12);
+    return g;
+  });
+}
+
+/**
+ * The sporty e-bike (运动踏板电摩, 乔司空巷 2019, 十全街 and 养育巷 2022, ISSUES V42): sharp fairings in the paint with
+ * black panels low on the flanks and round the nose, two slanted lamps with a running-light strip under them, the bars
+ * under a cowl with a little smoked screen, a long stepped seat, the tail swept up to a sharp lamp, a grab rail and a
+ * plate for a top case, a red rear shock, gold rims. The saddle, bars and footboard where the step-through's are.
+ */
+function sportEbike(): THREE.BufferGeometry[] {
+  const steel = '#7c8288';
+  return [
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.24, -0.6),
+    ...mirrored((s) => beam([s * 0.07, 0.25, 0.62], [s * 0.05, 0.78, 0.47], 0.04, 0.04, DARK)),
+    profile([[0.42, 0.47], [0.62, 0.53], [0.84, 0.48], [0.9, 0.4], [0.84, 0.38], [0.62, 0.48], [0.44, 0.44]], 0.12, BODY, 0, 0.01),
+    // The front: the shield up from the board to the nose, black across the nose, the lamps and the running lights.
+    profile([[0.2, 0.3], [0.38, 0.33], [0.56, 0.62], [0.64, 0.94], [0.6, 1.04], [0.46, 1.1], [0.36, 0.84], [0.24, 0.46]], 0.46, BODY, 0, 0.015),
+    profile([[0.49, 0.5], [0.58, 0.66], [0.645, 0.9], [0.615, 0.92], [0.55, 0.7], [0.46, 0.52]], 0.48, DARK, 0, 0.004),
+    ...mirrored((s) => [
+      beam([s * 0.03, 0.955, 0.632], [s * 0.17, 1.0, 0.6], 0.025, 0.04, LIGHT, KIND.lamp),
+      beam([s * 0.04, 0.925, 0.636], [s * 0.2, 0.965, 0.605], 0.012, 0.014, DRL, KIND.drl),
+      box(0.04, 0.025, 0.03, AMBER, s * 0.21, 1.03, 0.58),
+    ]),
+    // The cowl over the bars, the smoked screen on it, the dash; the bars, grips, levers and mirrors.
+    profile([[0.3, 1.08], [0.56, 1.06], [0.6, 1.12], [0.5, 1.2], [0.3, 1.2]], 0.42, BODY, 0, 0.02),
+    beam([0, 1.2, 0.53], [0, 1.31, 0.47], 0.22, 0.012, GLASS),
+    box(0.16, 0.03, 0.1, '#0f1418', 0, 1.215, 0.4, KIND.screen),
+    beam([-0.32, 1.17, 0.38], [0.32, 1.17, 0.38], 0.03, 0.03, DARK),
+    ...mirrored((s) => [box(0.1, 0.04, 0.04, RUBBER, s * 0.31, 1.17, 0.38), beam([s * 0.22, 1.18, 0.4], [s * 0.3, 1.18, 0.47], 0.015, 0.012, TRIM), beam([s * 0.24, 1.18, 0.38], [s * 0.3, 1.4, 0.35], 0.015, 0.015, TRIM), box(0.12, 0.07, 0.02, DARK, s * 0.31, 1.43, 0.35)]),
+    // The board, black along its skirt.
+    box(0.38, 0.1, 0.56, BODY, 0, 0.27, 0.0),
+    box(0.385, 0.04, 0.5, DARK, 0, 0.235, 0.0),
+    box(0.32, 0.02, 0.48, RUBBER, 0, 0.33, 0.02),
+    // The flanks swept up to the tail, black low down; the stepped seat; the sharp tail lamp; the shock.
+    profile([[-0.06, 0.3], [-0.04, 0.44], [-0.12, 0.78], [-0.62, 0.8], [-0.92, 0.86], [-1.0, 0.83], [-0.94, 0.74], [-0.78, 0.56], [-0.56, 0.38], [-0.24, 0.31]], 0.34, BODY, 0, 0.015),
+    profile([[-0.08, 0.31], [-0.06, 0.44], [-0.5, 0.56], [-0.8, 0.66], [-0.86, 0.62], [-0.74, 0.5], [-0.54, 0.37], [-0.24, 0.32]], 0.352, DARK, 0, 0.004),
+    profile([[-0.1, 0.79], [-0.5, 0.79], [-0.82, 0.83], [-0.86, 0.87], [-0.8, 0.9], [-0.56, 0.9], [-0.5, 0.875], [-0.16, 0.875], [-0.08, 0.84]], 0.3, DARK, 0, 0.022),
+    ...mirrored((s) => beam([s * 0.015, 0.83, -1.0], [s * 0.16, 0.79, -0.93], 0.03, 0.045, TAIL)),
+    beam([0.13, 0.26, -0.66], [0.13, 0.6, -0.5], 0.035, 0.035, '#c23b2a'),
+    // The grab rail and the plate for a top case; the hugger over the wheel, the plate on its bracket.
+    ...mirrored((s) => beam([s * 0.15, 0.84, -0.6], [s * 0.15, 0.875, -0.95], 0.025, 0.025, DARK)),
+    box(0.24, 0.018, 0.3, DARK, 0, 0.885, -0.82),
+    profile([[-0.5, 0.44], [-0.7, 0.49], [-0.88, 0.43], [-0.88, 0.38], [-0.7, 0.44], [-0.52, 0.41]], 0.14, DARK, 0, 0.01),
+    beam([0, 0.72, -0.9], [0, 0.5, -0.99], 0.12, 0.02, DARK),
+    box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.52, -1.0),
+  ];
+}
+
+/**
+ * The retro scooter (复古踏板, the pink and the navy ones on 十全街 and 养育巷 2022, ISSUES V42): a curved apron, cream
+ * on its inside and the floor, the round lamp up on a cowl over the bars, chrome bars and round mirrors, round flanks,
+ * a brown seat, a little chrome rack behind it, a round tail lamp. The saddle, bars and footboard where the
+ * step-through's are.
+ */
+function retroEbike(): THREE.BufferGeometry[] {
+  const cream = '#efe9dc', steel = '#6d7378', seat = '#5a3b2a';
+  return [
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
+    ...mirrored((s) => beam([s * 0.065, 0.24, 0.6], [s * 0.05, 0.74, 0.48], 0.035, 0.035, CHROME, KIND.chrome)),
+    profile([[0.4, 0.45], [0.56, 0.53], [0.76, 0.52], [0.86, 0.44], [0.86, 0.38], [0.78, 0.44], [0.58, 0.47], [0.42, 0.42]], 0.14, BODY, 0, 0.03),
+    // The apron, painted outside and cream in; a chrome badge on its front; the floor.
+    profile([[0.22, 0.3], [0.42, 0.33], [0.54, 0.5], [0.58, 0.75], [0.55, 0.98], [0.46, 1.06], [0.38, 1.0], [0.4, 0.72], [0.32, 0.44]], 0.44, BODY, 0, 0.04),
+    profile([[0.21, 0.35], [0.28, 0.47], [0.34, 0.72], [0.33, 0.97], [0.36, 0.98], [0.38, 0.72], [0.32, 0.46], [0.24, 0.34]], 0.4, cream, 0, 0.004),
+    box(0.08, 0.05, 0.01, CHROME, 0, 0.8, 0.6, KIND.chrome),
+    box(0.36, 0.1, 0.56, cream, 0, 0.27, 0.0),
+    box(0.3, 0.02, 0.48, '#3a3a3a', 0, 0.33, 0.02),
+    // The round flanks, the seat, the round lamp on its cowl, the bars, grips and mirrors.
+    profile([[-0.06, 0.3], [-0.04, 0.42], [-0.1, 0.6], [-0.16, 0.78], [-0.7, 0.8], [-0.84, 0.72], [-0.86, 0.56], [-0.78, 0.42], [-0.56, 0.34], [-0.26, 0.31]], 0.4, BODY, 0, 0.06),
+    profile([[-0.1, 0.79], [-0.74, 0.79], [-0.79, 0.83], [-0.72, 0.87], [-0.16, 0.87], [-0.08, 0.84]], 0.3, seat, 0, 0.035),
+    profile([[0.32, 1.08], [0.5, 1.06], [0.54, 1.13], [0.48, 1.22], [0.34, 1.22], [0.28, 1.14]], 0.34, BODY, 0, 0.03),
+    part(new THREE.CylinderGeometry(0.068, 0.068, 0.03, 16).rotateX(Math.PI / 2), LIGHT, 0, 1.14, 0.57, KIND.lamp),
+    part(new THREE.TorusGeometry(0.072, 0.012, 4, 16), CHROME, 0, 1.14, 0.585, KIND.chrome),
+    beam([-0.33, 1.17, 0.38], [0.33, 1.17, 0.38], 0.028, 0.028, CHROME, KIND.chrome),
+    ...mirrored((s) => [
+      box(0.1, 0.04, 0.04, '#4a3426', s * 0.31, 1.17, 0.38),
+      beam([s * 0.24, 1.18, 0.38], [s * 0.28, 1.4, 0.36], 0.014, 0.014, CHROME, KIND.chrome),
+      part(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 12).rotateX(Math.PI / 2), CHROME, s * 0.28, 1.43, 0.36, KIND.chrome),
+      box(0.05, 0.03, 0.03, AMBER, s * 0.17, 1.12, 0.5),
+    ]),
+    // The chrome rack behind the seat, the round tail lamp, the plate, the mudguard.
+    ...mirrored((s) => beam([s * 0.12, 0.84, -0.62], [s * 0.12, 0.865, -0.94], 0.016, 0.016, CHROME, KIND.chrome)),
+    beam([-0.12, 0.866, -0.94], [0.12, 0.866, -0.94], 0.016, 0.016, CHROME, KIND.chrome),
+    beam([-0.12, 0.862, -0.78], [0.12, 0.862, -0.78], 0.016, 0.016, CHROME, KIND.chrome),
+    part(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 12).rotateX(Math.PI / 2), TAIL, 0, 0.7, -0.865),
+    box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.53, -0.86),
+    profile([[-0.5, 0.44], [-0.68, 0.48], [-0.86, 0.42], [-0.86, 0.36], [-0.68, 0.43], [-0.52, 0.4]], 0.14, BODY, 0, 0.02),
+  ];
+}
+
+/**
+ * The plain modern e-bike (the 九号 sort, white and red on 养育巷 2022, ISSUES V42): flat panels with crisp edges, a
+ * light bar across the front under a round projector lamp, bare black bars with a round dash, a flat black seat, a
+ * thin LED tail strip, a black rack plate. The saddle, bars and footboard where the step-through's are.
+ */
+function smartEbike(): THREE.BufferGeometry[] {
+  const steel = '#6d7378';
+  return [
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
+    ...mirrored((s) => beam([s * 0.065, 0.24, 0.6], [s * 0.05, 0.74, 0.47], 0.035, 0.035, DARK)),
+    profile([[0.42, 0.46], [0.62, 0.5], [0.82, 0.47], [0.86, 0.42], [0.62, 0.47], [0.44, 0.43]], 0.12, BODY, 0, 0.006),
+    profile([[0.22, 0.3], [0.4, 0.32], [0.52, 0.6], [0.58, 1.0], [0.5, 1.04], [0.38, 0.8], [0.26, 0.46]], 0.42, BODY, 0, 0.008),
+    box(0.3, 0.02, 0.02, DRL, 0, 0.9, 0.57, KIND.drl),
+    part(new THREE.CylinderGeometry(0.056, 0.056, 0.02, 14).rotateX(Math.PI / 2), DARK, 0, 1.0, 0.583),
+    part(new THREE.CylinderGeometry(0.044, 0.044, 0.02, 14).rotateX(Math.PI / 2), LIGHT, 0, 1.0, 0.59, KIND.lamp),
+    box(0.3, 0.04, 0.12, DARK, 0, 1.05, 0.5),
+    beam([0, 1.02, 0.45], [0, 1.17, 0.39], 0.04, 0.04, DARK),
+    beam([-0.31, 1.17, 0.38], [0.31, 1.17, 0.38], 0.03, 0.03, DARK),
+    part(new THREE.CylinderGeometry(0.06, 0.06, 0.025, 16).rotateX(Math.PI / 2 - 0.5), '#0f1418', 0, 1.22, 0.4, KIND.screen),
+    ...mirrored((s) => [box(0.1, 0.04, 0.04, RUBBER, s * 0.31, 1.17, 0.38), beam([s * 0.24, 1.18, 0.38], [s * 0.3, 1.42, 0.35], 0.015, 0.015, DARK), box(0.11, 0.07, 0.02, DARK, s * 0.31, 1.44, 0.35), box(0.06, 0.02, 0.03, AMBER, s * 0.18, 1.06, 0.53)]),
+    box(0.36, 0.08, 0.56, BODY, 0, 0.28, 0.0),
+    box(0.3, 0.02, 0.48, RUBBER, 0, 0.33, 0.02),
+    profile([[-0.06, 0.3], [-0.04, 0.46], [-0.1, 0.8], [-0.8, 0.81], [-0.86, 0.72], [-0.82, 0.5], [-0.6, 0.36], [-0.26, 0.31]], 0.36, BODY, 0, 0.008),
+    box(0.364, 0.05, 0.62, DARK, 0, 0.36, -0.42),
+    profile([[-0.1, 0.8], [-0.78, 0.8], [-0.8, 0.84], [-0.76, 0.865], [-0.14, 0.865], [-0.08, 0.84]], 0.3, DARK, 0, 0.012),
+    box(0.26, 0.02, 0.02, TAIL, 0, 0.74, -0.865),
+    ...mirrored((s) => beam([s * 0.1, 0.8, -0.62], [s * 0.1, 0.846, -0.9], 0.022, 0.022, DARK)),
+    box(0.22, 0.015, 0.26, DARK, 0, 0.852, -0.78),
+    box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.55, -0.87),
+    profile([[-0.5, 0.44], [-0.68, 0.47], [-0.86, 0.42], [-0.86, 0.37], [-0.68, 0.43], [-0.52, 0.4]], 0.13, DARK, 0, 0.008),
+  ];
+}
+
+/**
+ * The small 新国标 e-bike in plastic covers (the white and pale blue ones on 十全街 2022, ISSUES V42): a narrow front
+ * panel with the lamp, a low step, pedals on short cranks, a wire basket, the saddle and a long pillion cushion behind
+ * it, thin mudguards. The saddle, bars and footboard where the step-through's are.
+ */
+function miniEbike(): THREE.BufferGeometry[] {
+  const steel = '#80868c';
+  return [
+    ...mirrored((s) => beam([s * 0.06, 0.24, 0.6], [s * 0.045, 0.78, 0.46], 0.03, 0.03, steel)),
+    ...mirrored((s) => beam([s * 0.07, 0.3, -0.24], [s * 0.07, 0.23, -0.6], 0.03, 0.03, steel)),
+    part(new THREE.CylinderGeometry(0.1, 0.1, 0.12, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
+    profile([[0.24, 0.36], [0.38, 0.4], [0.5, 0.66], [0.54, 0.98], [0.46, 1.02], [0.36, 0.8], [0.28, 0.5]], 0.3, BODY, 0, 0.01),
+    box(0.12, 0.07, 0.02, LIGHT, 0, 0.94, 0.535, KIND.lamp),
+    box(0.3, 0.06, 0.42, BODY, 0, 0.3, 0.02),
+    box(0.26, 0.02, 0.36, RUBBER, 0, 0.335, 0.02),
+    ...mirrored((s) => [beam([s * 0.07, 0.3, -0.05], [s * 0.1, 0.18, 0.02], 0.02, 0.012, DARK), box(0.09, 0.02, 0.06, DARK, s * 0.14, 0.18, 0.02)]),
+    profile([[-0.08, 0.3], [-0.06, 0.42], [-0.12, 0.76], [-0.84, 0.78], [-0.88, 0.7], [-0.76, 0.56], [-0.5, 0.42], [-0.26, 0.33]], 0.26, BODY, 0, 0.01),
+    profile([[-0.12, 0.79], [-0.46, 0.79], [-0.48, 0.83], [-0.44, 0.88], [-0.16, 0.88], [-0.1, 0.84]], 0.28, DARK, 0, 0.025),
+    profile([[-0.5, 0.8], [-0.84, 0.8], [-0.86, 0.83], [-0.82, 0.875], [-0.52, 0.875], [-0.48, 0.84]], 0.24, '#2e3034', 0, 0.02),
+    profile([[0.42, 0.44], [0.6, 0.48], [0.78, 0.44], [0.8, 0.4], [0.6, 0.45], [0.44, 0.41]], 0.1, BODY, 0, 0.01),
+    profile([[-0.48, 0.44], [-0.66, 0.48], [-0.84, 0.42], [-0.84, 0.38], [-0.66, 0.44], [-0.5, 0.41]], 0.1, BODY, 0, 0.01),
+    beam([-0.31, 1.17, 0.38], [0.31, 1.17, 0.38], 0.028, 0.028, steel),
+    beam([0, 0.98, 0.43], [0, 1.17, 0.38], 0.035, 0.035, steel),
+    ...mirrored((s) => [box(0.1, 0.04, 0.04, RUBBER, s * 0.3, 1.17, 0.38), beam([s * 0.24, 1.18, 0.38], [s * 0.29, 1.4, 0.35], 0.012, 0.012, TRIM), box(0.09, 0.07, 0.02, DARK, s * 0.29, 1.42, 0.35), box(0.04, 0.03, 0.03, AMBER, s * 0.1, 0.99, 0.54)]),
+    box(0.34, 0.2, 0.26, DARK, 0, 0.98, 0.72),
+    box(0.3, 0.16, 0.22, '#3a3c40', 0, 0.98, 0.72),
+    box(0.16, 0.05, 0.03, TAIL, 0, 0.7, -0.9),
+    box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.55, -0.9),
   ];
 }
 

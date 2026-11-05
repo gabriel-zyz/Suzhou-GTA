@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import type { Input } from '../player/input';
 import type { WallCollider } from '../world/collision';
 import { STEP, type Terrain } from '../world/terrain';
-import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, spotsOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
+import { MASS, clearKick, contact, damage, groundPose, inertiaOf, loadFeelOf, newKick, rackOf, sizeOf, spotsOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle, wheelSpots } from './models';
 import { swayStep } from './suspension';
 import { feel, newRattle, rattleStep } from './rattle';
+import { steering } from './steering';
 import { CARS, carLayout, carTops, handlingOf, isElectric } from './cars';
 import { cycleKind } from './cycles';
 import { BUS } from './bus';
@@ -76,7 +77,7 @@ const TRIP_ROLL = 0.32;
  * then lifts and swings forward again while it rolls to a stop (SCOOT_STOP m/s²): about a quarter
  * of a metre a push.
  */
-const SCOOT = 0.95, SCOOT_PLANT = 0.15, SCOOT_LIFT = 0.6, SCOOT_SPEED = 0.55, SCOOT_PUSH = 3, SCOOT_STOP = 2.2;
+const SCOOT = 0.85, SCOOT_PLANT = 0.15, SCOOT_LIFT = 0.6, SCOOT_SPEED = 0.62, SCOOT_PUSH = 3, SCOOT_STOP = 2.2;
 /** Slower than this (m/s) and not pedalling, the rider puts a foot down; and the bike leans onto it (rad). */
 const FOOT_DOWN_SPEED = 0.45;
 /** The cranks at a stop: the right pedal up and forward, ready to push off on (see pedalPose). */
@@ -587,8 +588,10 @@ export class Driver implements Driven {
 
     // Steering: less lock at speed; the handbrake tightens the turn. The nose turns no quicker than
     // the tyres can carry the car round at this speed (h.corner), handbrake or not.
-    const limit = h.maxSteer / (1 + Math.abs(this.speed) / h.steerFalloff);
-    this.steer += (c.steer * limit - this.steer) * Math.min(1, dt * 8);
+    // (How readily it answers the keys, the player's setting: quicker, and more lock kept at speed; ISSUES P59.)
+    const quick = steering.value;
+    const limit = h.maxSteer / (1 + Math.abs(this.speed) / (h.steerFalloff * quick));
+    this.steer += (c.steer * limit - this.steer) * Math.min(1, dt * 8 * quick);
     let yawRate = grounded ? (this.speed / h.wheelbase) * Math.tan(this.steer) : 0;
     // The handbrake locks the back wheels: they slide, the nose comes round (the drifters more).
     const sliding = c.handbrake && Math.abs(this.speed) > 3;
@@ -783,7 +786,7 @@ export class Driver implements Driven {
     if (this.ride) {
       const r = (v.rattle ??= newRattle(7)), k = cycleKind(v.type, v.variant ?? 0);
       feel(r, v.x, v.y, (x, y) => this.terrain.pavingAt(x, y), 0.3);
-      rattleStep(r, dt, this.air ? 0 : this.speed, this.accel, this.lean + this.footing.roll, this.ride, k.wheels, !!v.box);
+      rattleStep(r, dt, this.air ? 0 : this.speed, this.accel, this.lean + this.footing.roll, this.ride, k.wheels, loadFeelOf(v), rackOf(v)[0]);
     }
     if (cycle) this.footwork(dt, c, scooting);
     // Ridden, the kickstand is up (getting on flicks it up, main.ts stepBoarding; got straight on, it's kicked up now).

@@ -104,7 +104,6 @@ import { Crowd, PERSON_MASS } from './people/crowd';
 import { Ragdoll, Ragdolls, seatedRest } from './people/ragdoll';
 import type { WaterExits } from './people/swim';
 import { StreetPosts } from './world/posts';
-import { CHARACTERS } from './people/characters';
 import { Hud } from './hud';
 import { TitleCamera, TitleScreen } from './title';
 import { BUS_STOP_STRIDE, RoadClass } from './world/types';
@@ -1605,7 +1604,7 @@ async function main(): Promise<void> {
   const pickUp = (index: number) => {
     const f = traffic.takeFallen(index);
     if (!f) return;
-    const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z, undefined, 0, false, undefined, undefined, f.variant);
+    const v = fleet.spawn(f.type, f.x, f.y, f.heading, f.color, f.z, f.loadColor ?? undefined, 0, false, undefined, undefined, f.variant, f.load);
     v.transient = true;
     // It was being ridden: the kickstand up.
     if (isCycle(f.type)) { v.stand = 1; v.roll = 0; }
@@ -1639,7 +1638,8 @@ async function main(): Promise<void> {
     }
     const taken = traffic.hijack(px, py, only ? 1e9 : ENTER_REACH, player.position.y, only);
     if (!taken) return false;
-    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, isCycle(taken.type) && taken.rider ? CHARACTERS[taken.rider.type]?.box : undefined, taken.model, taken.green, taken.plate, taken.traits, taken.variant);
+    // (With what was on its rack: a delivery rider's box, a top case, a carton; ISSUES V42.)
+    const v = fleet.spawn(taken.type, taken.x, taken.y, taken.heading, taken.color, taken.z, isCycle(taken.type) ? taken.loadColor ?? undefined : undefined, taken.model, taken.green, taken.plate, taken.traits, taken.variant, taken.load);
     v.transient = true;
     v.health = taken.health;
     if (isCycle(taken.type)) { v.stand = 1; v.roll = 0; }
