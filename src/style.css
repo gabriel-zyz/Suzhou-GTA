@@ -869,6 +869,13 @@ html[lang='en'] .pause-brand .plate {
   border-bottom: 1px solid rgba(243, 239, 230, 0.1);
   max-width: 640px;
 }
+.pause-set.key-on {
+  background: linear-gradient(90deg, rgba(232, 182, 76, 0.14), rgba(232, 182, 76, 0));
+  box-shadow: inset 3px 0 0 #e8b64c;
+}
+.pause-set.key-on > span {
+  color: #e8b64c;
+}
 .pause-set input[type='range'] {
   width: 100%;
   accent-color: #e8b64c;

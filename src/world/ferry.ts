@@ -311,13 +311,15 @@ export class Ferry {
    * till this one is alongside, so they keep taking turns as they did (putting just this one there would
    * have it back out early on the same way as the other, catching it up).
    */
-  skip(): boolean {
-    if (!this.canSkip()) return false;
+  /** Runs the crossing on to the far side; how long that took (s), 0 if it couldn't (the clock goes on as much, ISSUES B124). */
+  skip(): number {
+    if (!this.canSkip()) return 0;
     const b = this.boats[this.riding];
     // (Seen from nowhere: no one drawn while it runs on.)
     const away = new THREE.Vector3(1e7, 0, 1e7);
-    for (let k = 0; k < 6000 && !b.docked; k++) this.update(0.1, away);
-    return b.docked;
+    let k = 0;
+    for (; k < 6000 && !b.docked; k++) this.update(0.1, away);
+    return b.docked ? Math.max(0.1, k * 0.1) : 0;
   }
 
   /** The boat the player rides: where, which way (scene heading) and how fast; where it goes and how long till it does. */

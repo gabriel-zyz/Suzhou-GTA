@@ -4,11 +4,15 @@ import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type Worl
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
-import { NIGHT, SHOPS_OPEN, WINDOWS } from './night';
+import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS } from './night';
+import { LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT } from './lampLight';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
+
+/** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
+const LAMP_WALL = 1.6;
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
 // untextured ones (pagodas, flat roofs) use real colours.
@@ -1730,6 +1734,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uWindows: WINDOWS,
     uShops: SHOPS_OPEN,
     uWet: WET,
+    uLamps: LAMPS,
+    uLampMap: LAMP_LIGHT.map,
+    uLampRect: LAMP_LIGHT.rect,
+    uLampTint: { value: LAMP_TINT },
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -1737,8 +1745,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     Object.assign(shader.uniforms, uniforms);
     shader.uniforms.uWallDetail = { value: wallDetailTexture(atlas.anisotropy) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aFacade;\nattribute vec2 aFUV;\nvarying vec2 vFacade;\nvarying vec2 vFUV;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 aFacade;\nattribute vec2 aFUV;\nvarying vec2 vFacade;\nvarying vec2 vFUV;\nvarying vec3 vLampW;\nvarying vec3 vLampN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -1762,8 +1770,13 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         uniform sampler2D uWallDetail;
+        uniform float uLamps;
+        uniform vec3 uLampTint;
         varying vec2 vFacade;
         varying vec2 vFUV;
+        varying vec3 vLampW;
+        varying vec3 vLampN;
+        ${LAMP_LIGHT_GLSL}
         float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
         float facadeNoise(vec2 p, float seed) {
           vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -1930,14 +1943,17 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             || facadeKind == ${Facade.MetalRoof};
           // At night (art-style「昼夜」): the shopfronts' ground floor lit right across, going dark three bays
           // at a time as the shops close after ten; of the windows the clock's share lit (six in ten in the
-          // evening), one storey of one bay at a time; an empty old house dark.
+          // evening), each window of a bay's storey on its own by its number in the gloss's green (ISSUES B124);
+          // an empty old house dark.
           if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
               || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng});
+            float windowId = floor(255.0 * (page2 ? textureGrad(uGlossMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g
+              : textureGrad(uGlossMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g) + 0.5);
             float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
-              : step(facadeHash(vec3(bay, storey, fseed + 57.0)), uWindows);
+              : step(facadeHash(vec3(bay + windowId * 0.613, storey, fseed + 57.0)), uWindows);
             facadeGlow = lightTex * lit;
           }
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
@@ -2056,7 +2072,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           }
         }`,
       )
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += facadeGlow * uNight;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += facadeGlow * uNight;
+        // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124): not on the ground (the pools are
+        // there) nor the roofs.
+        if (uLamps > 0.01 && abs(vLampN.y) < 0.5) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * lampLightAt(vLampW, vLampN) * uLamps * ${LAMP_WALL.toFixed(2)};`)
       // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
       // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
       .replace('#include <opaque_fragment>', `

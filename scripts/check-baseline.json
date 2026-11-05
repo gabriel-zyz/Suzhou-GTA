@@ -116,8 +116,8 @@
     "since": "2026-10-19"
   },
   "paving-gaps": {
-    "max": 21,
-    "since": "2026-10-29"
+    "max": 7,
+    "since": "2026-11-05"
   },
   "lamps-in-streets": {
     "max": 0,

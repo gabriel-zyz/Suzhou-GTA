@@ -76,8 +76,9 @@ import { CLOUD, FOG, MIST, PUDDLE, RAIN, Weather, mistAt, parseWeather, weatherN
 import { L, place as placeName, route as routeName } from './lang';
 import { RainStreaks } from './world/rain';
 import { RainCover } from './world/rainCover';
-import { Clock, Daylight, dayOfYear, parseTime } from './world/clock';
+import { Clock, Daylight, MINUTES_PER_SECOND, dayOfYear, parseTime } from './world/clock';
 import { LampPools, SignStreaks } from './world/lampPools';
+import { LampLight } from './world/lampLight';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
@@ -120,13 +121,17 @@ const FALLEN_REACH = 2.4;
 const BUS_REACH = 2.6;
 /** Within this (m) of a taxi with no fare in it, G hails it (ISSUES P49). */
 const TAXI_REACH = 4;
+/** Average speeds (m/s) a skipped ride is reckoned at, to put the clock on by it (ISSUES B124): a town bus with its stops
+ * and lights (about 18 km/h), a taxi through the old town (about 25 km/h). */
+const BUS_PACE = 5, TAXI_PACE = 7;
 /** Riding a bus: the camera this far from the seat (m), this far over the hips, and round to the side they sit on (rad, a little back from square on, clear of the window posts): to see in through the windows (ISSUES P49). */
 const BUS_RIDE_CAMERA = [4.6, 0.25, Math.PI / 2 + 0.3];
 /**
- * A taxi's fare (元) for a ride of `km`: 10 for the first 3 km, 1.8 a km on, half as much again past
- * 5 km (the empty run back). From an old guide (本地宝, about 2012): to be checked against today's tariff.
+ * A taxi's fare (元) for a ride of `km`: 10 for the first 3 km and 3 fuel surcharge, 1.8 a km on, half as much
+ * again past 5 km (the empty run back). As 吴江区政府 put it in 2025-12 (its taxis joined the 苏州城区 tariff;
+ * ISSUES B124; the old guide of about 2012 had no surcharge).
  */
-const taxiFare = (km: number) => Math.round(10 + Math.max(0, Math.min(km, 5) - 3) * 1.8 + Math.max(0, km - 5) * 2.7);
+const taxiFare = (km: number) => Math.round(10 + 3 + Math.max(0, Math.min(km, 5) - 3) * 1.8 + Math.max(0, km - 5) * 2.7);
 /** Seconds between looks at whether there's something ahead to climb over (the key hint, ISSUES P48); within this (m) of river steps or a ladder, swimming, they're pointed out. */
 const VAULT_HINT_EVERY = 0.12;
 const SHORE_HINT = 8;
@@ -158,6 +163,8 @@ const WALK_CAMERA_HEIGHT = 1.6;
  * Where the bonnet view sits (V, ISSUES P46): over a car's bonnet just ahead of the windscreen; ahead of a
  * bus's windscreen at the driver's eyes; over the bars of a two- or three-wheeler, at the rider's eyes.
  */
+/** The eyes' view riding: on a bus seat, from the hips (m forward, up); on the ferry, at the bow from the deck amidships (ISSUES P46). */
+const SEAT_HOOD = { fwd: 0.1, up: 0.72 }, FERRY_HOOD = { fwd: 4.2, up: 1.6 };
 function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number } {
   if (v.type === VehicleType.Bus) return { fwd: handling.hl + 0.05, up: 2.25 };
   if (v.type !== VehicleType.Car) return { fwd: 0.4, up: 1.45 };
@@ -456,11 +463,13 @@ async function main(): Promise<void> {
   scene.add(posts.group);
   // The street lamps' light on the ground after dark; a knocked-down lamp's goes out.
   const lampPools = new LampPools(props.heads, props.fitPool);
+  // And on the walls, trees and people round them, from a map baked from the lamps (ISSUES B124).
+  const lampLight = new LampLight(props.heads);
   // On a wet street at night, the shop signs' reflections too (ISSUES B82).
   const signStreaks = new SignStreaks(signGlows(world), (x, y) => terrain.heightAt(x, y));
   scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh);
 
-  posts.onLamp = (kind, start, down) => lampPools.setDown(kind, start, down);
+  posts.onLamp = (kind, start, down) => { lampPools.setDown(kind, start, down); lampLight.setDown(kind, start, down); };
   // The leafy tops of the hedges, in the trees' material (after the props, which make it).
   const fringes = belts.fringes();
   // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
@@ -661,7 +670,7 @@ async function main(): Promise<void> {
   const flames = new Flames();
   const bits = new Bits();
   const wrecks = new Wrecks(() => fleet.standalone, terrain, walls, flames, bits);
-  scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh, flames.group, bits.mesh, wrecks.group);
+  scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh, headlights.tails, headlights.streaks, flames.group, bits.mesh, wrecks.group);
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
   // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
@@ -856,6 +865,38 @@ async function main(): Promise<void> {
   // Under the 乐桥 deck, through a gateway, swimming under a bridge: the camera follows in (ISSUES P46).
   const overhead = new Overhead(terrain, passageVaults(world));
   view.overhead = overhead;
+  // Nor into the vehicles round the player (a bus they get on or off by its door, a car parked by them; ISSUES P49).
+  view.vehicles = (x0, y0, h0, x1, y1, h1) => {
+    let best = 1;
+    const box = (vx: number, vy: number, vz: number, heading: number, hw: number, hl: number) => {
+      const fx = Math.sin(heading), fy = -Math.cos(heading);
+      const a0 = (x0 - vx) * fx + (y0 - vy) * fy, b0 = (x0 - vx) * fy - (y0 - vy) * fx;
+      const a1 = (x1 - vx) * fx + (y1 - vy) * fy, b1 = (x1 - vx) * fy - (y1 - vy) * fx;
+      // (Starting inside it: in it, or the camera's the one getting out of it.)
+      if (Math.abs(a0) < hl && Math.abs(b0) < hw) return;
+      let t0 = 0, t1 = 1;
+      for (const [p, d, lim] of [[a0, a1 - a0, hl], [b0, b1 - b0, hw]]) {
+        if (Math.abs(d) < 1e-9) { if (Math.abs(p) >= lim) return; continue; }
+        let ta = (-lim - p) / d, tb = (lim - p) / d;
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 > t1) return;
+      }
+      // Under its roof where the ray goes in.
+      if (h0 + (h1 - h0) * t0 > vz + (hl > 4 ? BUS.top : 1.6)) return;
+      best = Math.min(best, Math.max(0, t0 - 0.3 / Math.max(0.5, Math.hypot(x1 - x0, y1 - y0))));
+    };
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, r = Math.hypot(x1 - x0, y1 - y0) / 2 + 7;
+    const own = driver?.vehicle;
+    // (Cars and buses: a bike or a scooter going by between doesn't pull the camera in.)
+    traffic.forEachNear(mx, my, r, (vx, vy, heading, hw, hl) => { if (hl > 1.8) box(vx, vy, terrain.heightAt(vx, vy, h0), heading, hw, hl); }, h0 - 1.5);
+    for (const v of fleet.standalone) {
+      if (v === own || (v.type !== VehicleType.Car && v.type !== VehicleType.Bus) || Math.abs(v.x - mx) > r || Math.abs(v.y - my) > r) continue;
+      const [hw, hl] = sizeOf(v);
+      box(v.x, v.y, v.z, v.heading, hw, hl);
+    }
+    return best;
+  };
   // Rain round the camera (ISSUES B81), not under the roofs, eaves, bridges and gateways (B82).
   const rain = new RainStreaks(new RainCover(world, overhead));
   scene.add(rain.mesh);
@@ -1693,6 +1734,8 @@ async function main(): Promise<void> {
       player.teleport(spot.x, spot.y, player.heading, spot.z);
       rescue.reset();
       view.cut();
+      // (The clock on by the ride, at a taxi's pace through the old town: ISSUES B124.)
+      clock.advance((length / TAXI_PACE) * MINUTES_PER_SECOND);
       hud.flash(L(`到了，${km.toFixed(1)} 公里，车费 ${fare} 元`, `Here you are: ${km.toFixed(1)} km, fare ¥${fare}`));
     });
   };
@@ -1964,6 +2007,8 @@ async function main(): Promise<void> {
     smoke: (x, y, h, level, dt) => exhaust.smoke(x, y, h, 0, 0, level, dt),
     people: (x, y, z, power, reach, dt) => {
       crowd.fire(x, y, z, power, reach, dt);
+      // (And the traffic held up beside it: ISSUES V40.)
+      traffic.heat(x, y, z, power, reach, dt);
       if (driver || riding || player.rag) return;
       const px = player.position.x, py = -player.position.z;
       if (Math.abs(player.position.y - z) > 2.5 || Math.max(0, Math.hypot(px - x, py - y) - reach) > 0.35 + power * 0.5) return;
@@ -2005,7 +2050,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -2161,7 +2206,9 @@ async function main(): Promise<void> {
       } else if (skip && !sailing.docked) {
         if (!ferry!.canSkip()) hud.flash(L('对岸码头还靠着一条船，等它开了', 'A boat is still moored at the far pier: wait for it to leave'));
         else hud.fade(() => {
-          if (ferry!.skip()) { view.cut(); hud.flash(L(`到${ferry!.ride()?.at || '对岸'}了`, `Arrived at ${placeName(ferry!.ride()?.at || '') || 'the far pier'}`)); }
+          // (The clock goes on by the crossing skipped, as if sat through: ISSUES B124.)
+          const took = ferry!.skip();
+          if (took) { clock.advance(took * MINUTES_PER_SECOND); view.cut(); hud.flash(L(`到${ferry!.ride()?.at || '对岸'}了`, `Arrived at ${placeName(ferry!.ride()?.at || '') || 'the far pier'}`)); }
         });
       }
     } else if (ridden) {
@@ -2175,7 +2222,8 @@ async function main(): Promise<void> {
         const id = ridden.id;
         hud.fade(() => {
           const got = traffic.skipToStop(id);
-          if (got) { view.cut(); hud.flash(L(`${got.stop}站到了`, `${placeName(got.stop)}: your stop`)); }
+          // (The clock on by the ride skipped, at a town bus's pace stops and lights included: ISSUES B124.)
+          if (got) { clock.advance((got.distance / BUS_PACE) * MINUTES_PER_SECOND); view.cut(); hud.flash(L(`${got.stop}站到了`, `${placeName(got.stop)}: your stop`)); }
           else hud.flash(L('前面一时没有站', 'No stop ahead for a while'));
         });
       }
@@ -2227,6 +2275,8 @@ async function main(): Promise<void> {
       // On the ferry: the view rides along with the boat.
       player.position.set(sailing.x, sailing.z, -sailing.y);
       heading = sailing.heading;
+      // (V to the view from the bow too, standing at the rail, ISSUES P46.)
+      view.hood = FERRY_HOOD;
       view.follow(dt, sailing.heading, sailing.speed);
       view.update(dt, player.position);
       hud.setSpeed(null);
@@ -2239,7 +2289,9 @@ async function main(): Promise<void> {
       const hip = busPlace(ridingPlace).hip, at = toMap(ridden as unknown as Vehicle, hip[0], hip[2]);
       player.position.set(at.x, ridden.z + hip[1], -at.y);
       heading = ridden.heading;
-      view.follow(dt, ridden.heading - (hip[0] >= 0 ? 1 : -1) * BUS_RIDE_CAMERA[2], ridden.speed);
+      // (V to their own eyes too, from the seat looking forward down the bus, ISSUES P46.)
+      view.hood = SEAT_HOOD;
+      view.follow(dt, view.inHood ? ridden.heading : ridden.heading - (hip[0] >= 0 ? 1 : -1) * BUS_RIDE_CAMERA[2], ridden.speed);
       view.update(dt, player.position);
       hud.setSpeed(ridden.speed);
       const where = ridden.atStop ? L(`${ridden.atStop}站到了`, `At ${placeName(ridden.atStop)}`) : ridden.nextStop ? L(`下一站：${ridden.nextStop}`, `Next stop: ${placeName(ridden.nextStop)}`) : '';
@@ -2268,7 +2320,7 @@ async function main(): Promise<void> {
         else if (v.type === VehicleType.Car && carLayout(v.model).ride) ridePose(player.pose, 1);
         // The player's position tracks the vehicle for the sun, map and labels.
         player.position.set(v.x, v.object?.position.y ?? 0, -v.y);
-        view.follow(dt, v.heading, driver.speed);
+        view.follow(dt, v.heading, driver.speed, isCycle(v.type) ? driver.lean : 0);
         view.update(dt, player.position);
         hud.setSpeed(driver.speed);
         const still = Math.abs(driver.speed) < 1;
@@ -2573,6 +2625,7 @@ async function main(): Promise<void> {
       o.updateMatrixWorld();
       const [hw, hl] = sizeOf(v);
       headlights.add(o.matrixWorld, hl, v.type === VehicleType.Ebike ? 0.45 : hw / 0.9, v.type === VehicleType.Ebike ? 0.55 : 1);
+      if (v.type === VehicleType.Car) headlights.addTail(o.matrixWorld, hl, hw / 0.9, v.lamps?.y ?? 0);
     }
     headlights.end();
     fences.update(dt, mapX, mapY);

@@ -96,7 +96,7 @@ const drivers: { root: THREE.Group; seat: THREE.Vector3; look: Look; pose: Pose;
 /** After dark (&night=1), the pools of light the cars' headlamps throw on the ground. */
 const pools: { root: THREE.Group; nose: number; width: number }[] = [];
 const headlights = new Headlights();
-scene.add(headlights.mesh);
+scene.add(headlights.mesh, headlights.tails, headlights.streaks);
 let figures: FigureBatch | null = null;
 if (showroom && params.get('driver')) {
   await loadBodies().catch((e) => console.warn(e));

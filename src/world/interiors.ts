@@ -3,7 +3,7 @@ import { quality } from '../quality';
 import { PBR, STREET, surface } from './shading';
 import { TILE_ROWS, Tile, interiorAtlas } from './interiorAtlas';
 import { NIGHT, SHOPS_OPEN } from './night';
-import { Kit, UNLIT, furnish, shell, shutter, type Block, type Occupant } from './shopLayouts';
+import { Kit, UNLIT, furnish, nightShutter, shell, shutNow, shutter, type Block, type Occupant } from './shopLayouts';
 import { toLocal, toMap, type Shop, type Shops } from './shops';
 import { buildInfill, opening, type ShopFronts } from './shopfronts';
 import { BODY } from '../people/body';
@@ -96,7 +96,9 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         float unlit = vTile.y > ${(UNLIT - 0.5).toFixed(1)} ? 1.0 : 0.0;
         vec2 tile = vec2(vTile.x, vTile.y - unlit * ${UNLIT.toFixed(1)});
-        ${far ? 'if (abs(tile.x - 7.0) < 0.5 && abs(tile.y - 7.0) < 0.5 && distance(vIntWorld, cameraPosition) < uNear) discard;' : ''}`)
+        ${far ? 'if (abs(tile.x - 7.0) < 0.5 && abs(tile.y - 7.0) < 0.5 && distance(vIntWorld, cameraPosition) < uNear) discard;' : ''}
+        // A night shutter (shopLayouts.ts nightShutter, ISSUES B124): down only once its shop has shut.
+        if (vLate < -0.5 && (uNight < 0.5 || uShops > -vLate - 1.0)) discard;`)
       .replace('#include <map_fragment>', `
         vec2 tileF = 0.006 + fract(vTUv) * 0.988;
         vec2 atlasUv = vec2((tile.x + tileF.x) / 8.0, 1.0 - (tile.y + 1.0 - tileF.y) / ${TILE_ROWS.toFixed(1)});
@@ -164,6 +166,7 @@ export class Interiors {
       if (!kit) chunks.set(key, (kit = new Kit()));
       shutter(kit, s, s.floor, !s.closed);
       if (s.closed) continue;
+      nightShutter(wall, s, s.floor);
       buildInfill(wall, s, s.floor);
       kit.append(wall);
       wall.clear();
@@ -291,6 +294,8 @@ export class Interiors {
         const s = f.shop;
         const dx = s.cx - ex, dy = s.cy - ey, d = Math.hypot(dx, dy);
         if (d > range) continue;
+        // (Gone home once it has shut for the night, ISSUES B124.)
+        if (shutNow(s, SHOPS_OPEN.value, NIGHT.value)) continue;
         if (this.inside !== s) {
           // Only seen through the opening, from in front of the shop; and not behind the camera.
           if (-(dx * s.nx + dy * s.ny) < -0.2) continue;
@@ -492,6 +497,15 @@ export class Interiors {
   /** Pushes a circle (map space) out of the fittings and people of the shop it is in. Mutates pos. */
   resolveCircle(pos: { x: number; y: number }, radius: number): void {
     const s = this.shops.roomAt(pos.x, pos.y);
+    // Shut for the night, its shutter down (ISSUES B124): kept out at the opening (one who was in there
+    // walks out, the push at the front being the way out).
+    if (s && shutNow(s, SHOPS_OPEN.value, NIGHT.value)) {
+      const [lx, lz] = toLocal(s, pos.x, pos.y);
+      if (lz < 1.2) {
+        [pos.x, pos.y] = toMap(s, lx, -radius - 0.01);
+        return;
+      }
+    }
     const f = s && this.byShop.get(s.id);
     if (!s || !f) return;
     let [lx, lz] = toLocal(s, pos.x, pos.y);

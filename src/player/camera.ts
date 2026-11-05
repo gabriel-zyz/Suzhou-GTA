@@ -63,6 +63,11 @@ export interface OverheadSolids {
  * Click to lock the pointer; wheel to zoom.
  */
 export class ThirdPersonCamera {
+  /**
+   * How much of a ray (map x, y, height; from, to) is clear of the vehicles about (0..1), those it starts inside not
+   * counting (main.ts; ISSUES P49): the camera keeps out of a bus or car beside the player as it does out of walls.
+   */
+  vehicles: ((x0: number, y0: number, h0: number, x1: number, y1: number, h1: number) => number) | null = null;
   pitch = 0.28;
   /** The tilt the camera eases back to while walking or standing a while. */
   walkPitch = 0.24;
@@ -128,6 +133,8 @@ export class ThirdPersonCamera {
   private cramped = 1;
   /** The bonnet view's eased heading and climb. */
   private hoodYaw = 0;
+  /** How far the vehicle is leaned over (rad, about its nose; a two-wheeler in a bend): the hood view leans with it (ISSUES P46). */
+  private roll = 0;
   private hoodClimb = 0;
   private wasBack = false;
   /** Shake left from a crash (0..1; the shake goes with its square) and the time, for the wobble. */
@@ -254,10 +261,11 @@ export class ThirdPersonCamera {
   }
 
   /** In or on a vehicle this frame (or riding a bus): the camera chases round behind it. */
-  follow(_dt: number, heading: number, speed: number): void {
+  follow(_dt: number, heading: number, speed: number, roll = 0): void {
     this.wanted = 'vehicle';
     this.heading = heading;
     this.speed = speed;
+    this.roll = roll;
     this.bob = 0;
     this.sprint = 0;
   }
@@ -270,6 +278,8 @@ export class ThirdPersonCamera {
     if (!this.collide) return 1;
     const cp = Math.cos(pitch), ox = Math.sin(yaw) * cp, oy = Math.sin(pitch), oz = Math.cos(yaw) * cp;
     let clear = this.walls.raycast(sx, -sz, sy, sx + ox * distance, -(sz + oz * distance), sy + oy * distance);
+    // Nor into a bus or a car standing by (getting on a bus at its door, ISSUES P49).
+    if (this.vehicles) clear = Math.min(clear, this.vehicles(sx, -sz, sy, sx + ox * distance, -(sz + oz * distance), sy + oy * distance));
     if (overhead && this.overhead) {
       const n = Math.min(30, Math.ceil(distance / 0.5));
       for (let k = 1; k <= n && k / n < clear; k++) {
@@ -476,7 +486,9 @@ export class ThirdPersonCamera {
     const { fwd, up } = this.hood!;
     this.hoodYaw = this.snap ? this.heading : this.hoodYaw + wrap(this.heading - this.hoodYaw) * ease(14, dt);
     const fx = Math.sin(this.hoodYaw), fz = Math.cos(this.hoodYaw);
-    const x = feet.x + fx * fwd, z = feet.z + fz * fwd, y = feet.y + up;
+    // (Leaned over with a two-wheeler, the rider's head swung out over the inside of the bend, P46.)
+    const side = -Math.sin(this.roll) * up, rx = Math.cos(this.hoodYaw), rz = -Math.sin(this.hoodYaw);
+    const x = feet.x + fx * fwd + rx * side, z = feet.z + fz * fwd + rz * side, y = feet.y + up * Math.cos(this.roll);
     // How steeply the road climbs ahead (a bridge's hump), from the ground a few metres either side.
     if (this.ground) {
       const a = this.ground(x + fx * 3, -(z + fz * 3), feet.y), b = this.ground(x - fx * 3, -(z - fz * 3), feet.y);
@@ -487,6 +499,8 @@ export class ThirdPersonCamera {
     const yaw = this.hoodYaw + this.userYaw, pitch = this.hoodClimb - 0.05 - this.userPitch * 0.8, cp = Math.cos(pitch);
     this.look.set(x + Math.sin(yaw) * cp * 10, y + Math.sin(pitch) * 10, z + Math.cos(yaw) * cp * 10);
     this.camera.lookAt(this.look);
+    // The horizon tilted as the rider sees it, a little less than the bike (the head keeps itself a little upright).
+    if (this.roll) this.camera.rotateZ(-this.roll * 0.8);
   }
 
   /** The shake and field of view, after the camera is placed. */

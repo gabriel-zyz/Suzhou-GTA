@@ -33,6 +33,12 @@ import { Move, carLanes, type Route, type TurnLanes } from '../world/turnLanes';
 // signalled crossroads it stops for red (right turns may go), and a queue
 // held by a red light doesn't count as stuck.
 
+/** How far a rider in the traffic leans into a bend at most (rad): as the player's bike (drive.ts MAX_LEAN, ISSUES V40). */
+/** The sightseeing cart's benches behind the driver that tourists sit on (shell.ts draws them down its length, V40). */
+const TOUR_BENCHES = 4;
+/** A fire's heat reaches this far past its flames (m, wreck.ts HEAT_REACH), and this much of it takes a vehicle in the traffic out of it (V40). */
+const FIRE_REACH = 2.6, HEAT_OUT = 4;
+const RIDER_LEAN = 0.7;
 const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleType.Ebike]: 42, [VehicleType.Bus]: 5, [VehicleType.Bike]: 14 };
 /**
  * In the rain (ISSUES B82): of each kind, the share off the street at full rain (the cyclists and e-bike riders
@@ -366,6 +372,10 @@ function cyclist(): Look {
  * choosing them doesn't shift Math.random, which the regression checks replay seeded.
  */
 let looksSeed = 0x2f6b9a1;
+/** Starts the looks' stream over (the regression checks, so a check draws the same cars run alone or after others: ISSUES B118). */
+export function reseedLooks(seed = 0x2f6b9a1): void {
+  looksSeed = seed;
+}
 const looks = (): number => {
   looksSeed = (looksSeed + 0x6d2b79f5) | 0;
   let t = Math.imul(looksSeed ^ (looksSeed >>> 15), 1 | looksSeed);
@@ -458,6 +468,18 @@ function passengersOf(model: number): { look: Look; seat: number }[] {
   if (S?.trike === 'pedicab') {
     const r = looks(), tourist = () => ({ type: Math.max(0, CHARACTERS.findIndex((c) => c.id === (looks() < 0.5 ? 'touristMan' : 'touristWoman'))), scale: 0.96 + looks() * 0.06 });
     return r < 0.35 ? [{ look: tourist(), seat: 0 }, { look: tourist(), seat: 1 }] : r < 0.7 ? [{ look: tourist(), seat: 0 }] : [];
+  }
+  // A sightseeing cart (观光电瓶车, 观前街、太监弄) mostly carries a load of tourists on its benches, two to a bench
+  // (seats 2 on: bench (seat - 2) / 2, the right or left; ISSUES V40).
+  if (S?.lane === 'walk') {
+    const out: { look: Look; seat: number }[] = [];
+    const n = looks() < 0.15 ? 0 : 2 + Math.floor(looks() * 9);
+    const seats = Array.from({ length: TOUR_BENCHES * 2 }, (_, k) => k + 2);
+    for (let k = 0; k < n && seats.length; k++) {
+      const type = Math.max(0, CHARACTERS.findIndex((c) => c.id === (looks() < 0.5 ? 'touristMan' : 'touristWoman')));
+      out.push({ look: looks() < 0.6 ? { type, scale: 0.96 + looks() * 0.06 } : randomLook(looks, 'walk'), seat: seats.splice(Math.floor(looks() * seats.length), 1)[0] });
+    }
+    return out;
   }
   if (!S || S.trike || S.lane || S.extra === 'truck' || S.id === 'ambulance' || S.len < 3.5) return [];
   const taxi = S.extra === 'taxi';
@@ -1914,11 +1936,12 @@ export class Traffic {
     // Moving across the lane, the nose points the way it is going (right of travel turns it right).
     const heading = Math.atan2(fx, -fy) - Math.atan2(a.biasV, Math.max(a.speed, 1.5));
     if (dt > 0 && isCycle(a.type)) {
-      // A rider leans into the turn as far as balance needs (tan lean = v ω / g).
+      // A rider leans into the turn as far as balance needs (tan lean = v ω / g), as far as the player's bike does
+      // (drive.ts MAX_LEAN, LEAN_RATE: V37; was nine tenths of it and no more than 0.45, ISSUES V40).
       let dh = heading - (a.heading - a.yaw);
       dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-      const target = THREE.MathUtils.clamp(-Math.atan(((dh / dt) * a.speed) / 9.81) * 0.9, -0.45, 0.45);
-      a.lean += (target - a.lean) * Math.min(1, dt * 5);
+      const target = THREE.MathUtils.clamp(-Math.atan(((dh / dt) * a.speed) / 9.81), -RIDER_LEAN, RIDER_LEAN);
+      a.lean += (target - a.lean) * Math.min(1, dt * 6);
     }
     // Spun round by a crash, then steered straight again.
     if (a.spin || a.yaw) {
@@ -1940,7 +1963,33 @@ export class Traffic {
 
   private tick = 0;
 
+  /**
+   * A fire's heat on the traffic beside it (ISSUES V40; wreck.ts spread): a car or bus held up against the
+   * flames (in a queue, at the lights) gets hot, and past HEAT_OUT the driver gives up on it: out of the traffic as a
+   * vehicle on its own (`leave`), where the fire goes on warming it as any parked one (and they get out and run).
+   * One going by gets a moment's heat, cooling again.
+   */
+  heat(x: number, y: number, z: number, power: number, reach: number, dt: number): void {
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const a = this.agents[i];
+      if ((a.type !== VehicleType.Car && a.type !== VehicleType.Bus) || Math.abs(a.z - z) > 2.5 || Math.abs(a.x - x) > reach + 12 || Math.abs(a.y - y) > reach + 12) continue;
+      const gap = Math.max(0, Math.hypot(a.x - x, a.y - y) - Math.max(a.spec.hw, a.spec.hl * 0.6) - reach);
+      const k = Math.max(0, 1 - Math.max(0, gap - 0.3) / FIRE_REACH) ** 2;
+      if (k <= 0) continue;
+      const h = (this.heated.get(a.id) ?? 0) + power * k * dt;
+      this.heated.set(a.id, h);
+      if (h > HEAT_OUT) {
+        this.heated.delete(a.id);
+        this.leave(i);
+      }
+    }
+  }
+  /** How hot each agent near a fire has got (id → heat, as wreck.ts warmth). */
+  private readonly heated = new Map<number, number>();
+
   update(dt: number, camera: THREE.Camera, player: PlayerState): void {
+    // (Away from the flames they cool again.)
+    for (const [id, h] of this.heated) { if (h - dt * 0.6 <= 0) this.heated.delete(id); else this.heated.set(id, h - dt * 0.6); }
     this.who = player;
     this.player = player;
     this.eye.setFromMatrixPosition(camera.matrixWorld);
@@ -2464,6 +2513,8 @@ export class Traffic {
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
       if (pools && (a.type !== VehicleType.Car || a.lamps.x > 0.75) && a.type !== VehicleType.Bike) {
         pools.add(this.m, a.spec.hl, a.type === VehicleType.Ebike ? 0.45 : a.spec.hw / 0.9, a.type === VehicleType.Ebike ? 0.55 : a.type === VehicleType.Bus ? 1.15 : 1);
+        // The tail lamps' red behind, brighter on the brakes (ISSUES B124).
+        if (a.type === VehicleType.Car || a.type === VehicleType.Bus) pools.addTail(this.m, a.spec.hl, a.spec.hw / 0.9, a.lamps.y);
       }
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) {
         const bus = a.type === VehicleType.Bus, c = bus ? this.buses : this.cars[a.model], near = bus ? BUS_NEAR : CAR_NEAR;
@@ -2539,9 +2590,11 @@ export class Traffic {
           this.seat.makeTranslation(s.x, s.y - (l.ride ? 0 : BODY.hipY), s.z);
           // (Astride a three-wheeler the hands round its grips and the feet on its footboard, as on an e-bike: ISSUES P29.)
           this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), a.driver, l.ride ? ridePose(this.ride, a.driver.scale * (CHARACTERS[a.driver.type]?.scale ?? 1)) : CARS[a.model].cab ? DRIVING_CAB : DRIVING);
-          // Whoever rides with them: beside the driver, or behind on the right.
+          // Whoever rides with them: beside the driver, or behind on the right; on a sightseeing cart's benches
+          // behind, two to a bench (shell.ts: a bench every 0.95 m back from the driver's seat, V40).
           for (const p of a.passengers) {
-            this.seat.makeTranslation(-s.x, s.y - BODY.hipY + (p.seat ? 0.02 : 0), s.z - (p.seat ? 0.9 * CAR_SCALE : 0));
+            if (p.seat >= 2) this.seat.makeTranslation((p.seat % 2 ? 1 : -1) * s.x * 0.85, s.y - BODY.hipY, s.z - 0.95 * (1 + Math.floor((p.seat - 2) / 2)) + 0.05);
+            else this.seat.makeTranslation(-s.x, s.y - BODY.hipY + (p.seat ? 0.02 : 0), s.z - (p.seat ? 0.9 * CAR_SCALE : 0));
             this.figures.add(this.rider.multiplyMatrices(this.carBody, this.seat), p.look, PASSENGER);
           }
         }
@@ -2569,7 +2622,9 @@ export class Traffic {
           crankAt(this.m, a.color, crank);
           this.footing.down = footDown;
           this.footing.roll = a.lean + FOOT_LEAN * footDown;
-          this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s, this.footing));
+          // Pulling away hard from a stop, up out of the saddle on the pedals till it's going (V37's standing up, V40).
+          const rise = THREE.MathUtils.clamp((a.acc - 0.5) / 0.5, 0, 1) * (1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 2.5, 4.5)) * (1 - footDown);
+          this.figures.add(this.rider.multiplyMatrices(this.m, this.bikeOffset), a.rider, pedalPose(this.pedal, crank, s, this.footing, rise));
         } else {
           const s = a.rider.scale * (CHARACTERS[a.rider.type]?.scale ?? 1);
           this.footing.down = footDown;

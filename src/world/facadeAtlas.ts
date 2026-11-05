@@ -199,6 +199,12 @@ type Ctx = CanvasRenderingContext2D;
 let glowCtx: Ctx | null = null;
 /** The gloss canvas painted alongside too (ISSUES B94): white where there is glass, so the PBR facade mirrors the sky there. */
 let glossCtx: Ctx | null = null;
+/**
+ * The windows lit on the page being painted, each with a number (1-254) that goes into the gloss's green channel
+ * once the page is done (the shader reads only its red): the facade shader lights each window of a bay on its own
+ * by it (ISSUES B124), rather than the whole bay's storey together.
+ */
+let windowIds: { m: DOMMatrix; x: number; y: number; w: number; h: number; id: number }[] | null = null;
 
 // ---------- the relief (ISSUES B102) ----------
 //
@@ -322,6 +328,8 @@ function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 's
     g.fillStyle = grad;
     g.fillRect(x, y, w, h);
   } else {
+    // (Its number from where it is, not from `r`: the curtains stay as they were.)
+    windowIds?.push({ m: g.getTransform(), x, y, w, h, id: 1 + Math.floor(mulberry32(Math.round(x * 3 + y * 5) + 99)() * 254) });
     const warm = r() < 0.62;
     const grad = g.createLinearGradient(0, y, 0, y + h);
     grad.addColorStop(0, warm ? '#f2c47e' : '#c8d4e8');
@@ -2635,6 +2643,7 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
   rel.fillRect(0, 0, reliefCanvas.width, reliefCanvas.height);
   rel.scale(0.5, 0.5);
   const both = mirrored(g, glow, gloss);
+  windowIds = [];
   for (let row = first; row < first + rows; row++) {
     for (let v = 0; v < COLS; v++) {
       const x = v * TILE, y = (row - first) * TILE;
@@ -2662,6 +2671,19 @@ export function createFacadeAtlas(anisotropy: number, page = 0): THREE.CanvasTex
       g.globalCompositeOperation = 'source-over';
       g.globalAlpha = 1;
     }
+  }
+  // Each lit window's number into the gloss's green channel (0 elsewhere), for lighting them one by one (B124).
+  {
+    const img = gloss.getImageData(0, 0, glossCanvas.width, glossCanvas.height), d = img.data, W = glossCanvas.width, H = glossCanvas.height;
+    for (let i = 1; i < d.length; i += 4) d[i] = 0;
+    for (const r of windowIds) {
+      const a = r.m.transformPoint({ x: r.x, y: r.y }), b = r.m.transformPoint({ x: r.x + r.w, y: r.y + r.h });
+      const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x))), x1 = Math.min(W, Math.ceil(Math.max(a.x, b.x)));
+      const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y))), y1 = Math.min(H, Math.ceil(Math.max(a.y, b.y)));
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) d[(y * W + x) * 4 + 1] = r.id;
+    }
+    gloss.putImageData(img, 0, 0);
+    windowIds = null;
   }
   const texture = releaseCanvasAfterUpload(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;

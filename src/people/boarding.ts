@@ -1222,7 +1222,7 @@ export function standing(x: number, z: number, yaw: number): Walker {
 // ---------- a bus (ISSUES P49) ----------
 
 /** In a bus's frame (m): the front door's middle along it, the step up by it (its sill's outer edge), the aisle's line. */
-const DOOR_Z = BUS.frontDoor, SILL_X = -(BUS.hw - 0.12), AISLE_X = -0.12;
+const DOOR_Z = BUS.frontDoor, OFF_Z = BUS.middleDoor, SILL_X = -(BUS.hw - 0.12), AISLE_X = -0.12;
 /** Where someone stands in the road to step up into the front door, and faces. */
 export const BUS_DOOR_SPOT = { x: -(BUS.hw + 0.42), z: DOOR_Z, yaw: Math.PI / 2 };
 
@@ -1317,18 +1317,21 @@ export function busOff(s: number, place: BusPlace): Move {
     feet = [[H[0] + 0.1, H[1] + ank, H[2]], [H[0] - 0.1, H[1] + ank, H[2]]];
   }
   let lead: 0 | 1 = 1;
-  ({ t, lead } = strideTo(frames, s, t, feet, AISLE_X, DOOR_Z - 0.55, floor, lead));
-  ({ t, lead } = strideTo(frames, s, t, feet, SILL_X + 0.3, DOOR_Z, F, lead));
+  // Off by the middle door, as everyone gets off a Suzhou bus (front door on, middle door off; ISSUES P49), from
+  // whichever side of it they sat; the floor's low there.
+  const side = H[2] >= OFF_Z ? 1 : -1;
+  ({ t, lead } = strideTo(frames, s, t, feet, AISLE_X, OFF_Z + side * 0.55, busFloor(OFF_Z), lead));
+  ({ t, lead } = strideTo(frames, s, t, feet, SILL_X + 0.3, OFF_Z, F, lead));
   // A hand on the pole, down the step, and a pace out.
-  const pole: Hand = { at: [-(BUS.hw - 0.08), 1.25, DOOR_Z - 0.5], pole: [0.3, -0.6, 0.6] };
+  const pole: Hand = { at: [-(BUS.hw - 0.08), 1.25, OFF_Z + 0.5], pole: [0.3, -0.6, 0.6] };
   t += 0.4;
-  feet = [[BUS_DOOR_SPOT.x - 0.1, ank, DOOR_Z + 0.12], feet[1]];
-  frames.push(body(t, s, { hip: [-(BUS.hw + 0.05), hipH + 0.05, DOOR_Z], yaw: -Math.PI / 2, bend: 0.15, nod: 0.15, hands: [null, pole], grip: [0, 1], feet: [{ at: feet[0] }, { at: feet[1] }] }));
+  feet = [[BUS_DOOR_SPOT.x - 0.1, ank, OFF_Z + 0.12], feet[1]];
+  frames.push(body(t, s, { hip: [-(BUS.hw + 0.05), hipH + 0.05, OFF_Z], yaw: -Math.PI / 2, bend: 0.15, nod: 0.15, hands: [null, pole], grip: [0, 1], feet: [{ at: feet[0] }, { at: feet[1] }] }));
   // A pace out, turned to go on along the kerb the way the bus faces.
   t += 0.5;
   const endX = BUS_DOOR_SPOT.x - 0.4, endYaw = -0.5;
-  frames.push(standFrame(t, endX, DOOR_Z + 0.15, endYaw, s));
-  return new Move('bus-off', new Track(frames), s, null, null, 0, { x: endX, z: DOOR_Z + 0.15, yaw: endYaw }, 1);
+  frames.push(standFrame(t, endX, OFF_Z + 0.15, endYaw, s));
+  return new Move('bus-off', new Track(frames), s, null, null, 0, { x: endX, z: OFF_Z + 0.15, yaw: endYaw }, 1);
 }
 
 /**

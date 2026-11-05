@@ -106,6 +106,14 @@ export class Kit {
   private ny = -1;
   private fy = 0;
 
+  /**
+   * Marks what is added next as a shop's night shutter (ISSUES B124): drawn only once that shop has shut for the
+   * night, its lateness carried as -1 - lateness (interiors.ts reads it back).
+   */
+  nightOnly(s: Shop): void {
+    this.lt = -1 - lateness(s);
+  }
+
   /** Local frame: origin (map), along-wall unit, outward normal, floor height. */
   frame(s: Shop, floor: number): void {
     this.ox = s.cx; this.oy = s.cy; this.ux = s.ux; this.uy = s.uy; this.nx = s.nx; this.ny = s.ny; this.fy = floor;
@@ -375,6 +383,26 @@ export function shutter(k: Kit, s: Shop, floor: number, far: boolean): void {
   const rent = hash(s.seed * 5 + 3) < 0.35 && !s.name;
   const across = Math.max(1, Math.round((s.open1 - s.open0) / 2.5));
   k.quad([s.open0, 0, 0.06], [s.open1, 0, 0.06], [s.open1, top, 0.06], [s.open0, top, 0.06], [0, 0, -1], 0xffffff, [rent ? Tile.ShutterRent : Tile.Shutter, across, 1]);
+}
+
+/**
+ * The roller shutter an open shop pulls down when it shuts for the night (art-style「昼夜」: after ten the shops
+ * close one by one; ISSUES B124): the daytime shutter's, just outside the opening, shown by interiors.ts only
+ * once the clock is past the shop's closing (`nightOnly`). Not on the shops open late, nor the mall units
+ * (behind the mall's own doors). Into an unlit kit: a shutter doesn't glow.
+ */
+export function nightShutter(k: Kit, s: Shop, floor: number): void {
+  if (s.closed || s.mall || OPEN_LATE.has(s.kind)) return;
+  k.frame(s, floor);
+  k.nightOnly(s);
+  const top = s.openTop - floor, z = -0.03;
+  const across = Math.max(1, Math.round((s.open1 - s.open0) / 2.5));
+  k.quad([s.open0, 0, z], [s.open1, 0, z], [s.open1, top, z], [s.open0, top, z], [0, 0, -1], 0xffffff, [Tile.Shutter, across, 1]);
+}
+
+/** Whether a shop has shut for the night by the clock (`open`: night.ts SHOPS_OPEN, `night`: NIGHT). */
+export function shutNow(s: Shop, open: number, night: number): boolean {
+  return night > 0.5 && !s.closed && open <= lateness(s);
 }
 
 function plugTint(kind: ShopKind): number {

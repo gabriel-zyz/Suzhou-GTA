@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { NIGHT } from '../world/night';
 import { PBR } from '../world/shading';
-import { RAIN } from '../world/weather';
+import { RAIN, WET } from '../world/weather';
 import { carGeometry, carLayout, rimOf, withPlates } from './cars';
 import type { Rim } from './shell';
 import { AMBER, BIKE, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, indexed, merge, mirrored, part, profile } from './parts';
@@ -751,6 +751,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
     shader.uniforms.uGrime = uGrime;
     shader.uniforms.uLamp = uLamp;
     shader.uniforms.uNight = NIGHT;
+    shader.uniforms.uWet = WET;
     shader.uniforms.uTime = VEHICLE_TIME;
     shader.uniforms.uDent = uDent;
     shader.uniforms.uTrait = uTrait;
@@ -815,7 +816,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         vColor.rgb *= mix(vec3(1.0), paint, aPaint);`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nuniform sampler2D uPlates;\nuniform sampler2D uBus;\nuniform float uNight;\nuniform float uTime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;\nvarying vec4 vLamp;\nvarying float vPlate;\nvarying float vTrait;\nvarying float vChoose;\n#ifdef WRECK\nuniform vec4 uLook;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\nuniform vec4 uBoot;\n#endif\n#ifdef BUSWRECK\n' + BUS_PANE_GLSL + '\n#endif\n' + PLATE_GLSL + TRAIT_GLSL + BUS_GLSL + ENV_GLSL)
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uGrime;\nuniform sampler2D uPlates;\nuniform sampler2D uBus;\nuniform float uNight;\nuniform float uWet;\nuniform float uTime;\nvarying vec3 vObj;\nvarying vec3 vObjN;\nvarying float vKind;\nvarying float vHy;\nvarying vec4 vLamp;\nvarying float vPlate;\nvarying float vTrait;\nvarying float vChoose;\n#ifdef WRECK\nuniform vec4 uLook;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\nuniform vec4 uBoot;\n#endif\n#ifdef BUSWRECK\n' + BUS_PANE_GLSL + '\n#endif\n' + PLATE_GLSL + TRAIT_GLSL + BUS_GLSL + ENV_GLSL)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -876,6 +877,8 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
           vec3 dirt = mix(vec3(0.26, 0.23, 0.2), vec3(0.11, 0.105, 0.1), dark);
           float muddy = low * wear.g * mix(0.75, 0.4, dark) * mix(dirty, 1.0, age);
           diffuseColor.rgb = mix(diffuseColor.rgb, dirt, muddy);
+          // Wet from the rain (world/weather.ts WET, ISSUES B124): the paint and the dust on it darker, as wet things are.
+          diffuseColor.rgb *= 1.0 - (painted ? 0.2 : 0.12) * uWet;
           if (painted) {
             // Chips down to the primer and scratches (more of them the older), rust low down on the old ones.
             float th = 1.01 - age * 0.11;
@@ -976,6 +979,8 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         float rk = floor(vKind + 0.5);
         // (The paint's colour layer soft, its shine the clear coat's: ISSUES B97; was mix(0.22, 0.6, age).)
         roughnessFactor = rk > 1.5 && rk < 2.5 ? 0.12 : rk > 2.5 && rk < 3.5 ? 0.9 : rk > 0.5 && rk < 1.5 ? mix(0.45, 0.72, age) + 0.25 * low * wear.g : rk > 8.5 && rk < 9.5 || rk > 25.5 ? 0.9 : (rk > 12.5 && rk < 13.5) || (rk > 16.5 && rk < 17.5) ? 0.25 : 0.6;
+        // (Wet, B124: a film of water over the paint and the tyres, glossier.)
+        if (rk > 0.5 && rk < 1.5 || rk > 2.5 && rk < 3.5) roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, uWet);
         #ifdef WRECK
         roughnessFactor = mix(roughnessFactor, 0.95, uLook.y);
         if (!gl_FrontFacing) roughnessFactor = 0.9;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withLampLight } from '../world/lampLight';
 import {
   BODY, CARRIED, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH,
   elbowGeometry, forearmGeometry, hairGeometry, hairTexture, handGeometry, hatGeometry, headGeometry, kneeGeometry, neckGeometry, propGeometry,
@@ -41,6 +42,9 @@ export interface Look {
 }
 
 /** Umbrellas and raincoats in the rain (art-style「下雨」: 路人六成打伞，骑电动车的穿雨披). */
+/** How strongly the street lamps light the people near them after dark (world/lampLight.ts, ISSUES B124). */
+const LAMP_PEOPLE = 1.3;
+
 const UMBRELLAS = ['#2b2d33', '#3d5f8f', '#a8423a', '#e9e4da', '#5c3f6e', '#2f6b5a'];
 const COATS = ['#3d6fb8', '#b8423a', '#d9b23a', '#2e3b5e', '#4f8a5a'];
 /** Of the people out walking in the rain, the share under an umbrella (those carrying something else keep it). */
@@ -507,6 +511,7 @@ function atlasMaterial(atlas: Atlas, side: THREE.Side = THREE.FrontSide, skin: T
       .replace('#include <common>', '#include <common>\nattribute vec2 aTile;\nuniform vec4 uTile;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aTile + uTile.zw + clamp(vMapUv, 0.0, 1.0) * (uTile.xy - 2.0 * uTile.zw);');
     if (skin) skinShader(shader, skin, true);
+    withLampLight(shader, LAMP_PEOPLE);
   };
   material.customProgramCacheKey = () => (skin ? 'figure-atlas-skin' : 'figure-atlas');
   return material;
@@ -605,6 +610,7 @@ function bodyMaterial(fabric: Atlas, torso: Atlas, face: Atlas, skin: THREE.Text
   const tile = (a: Atlas) => new THREE.Vector4(1 / a.cols, 1 / a.rows, 2 / a.canvas.width, 2 / a.canvas.height);
   material.onBeforeCompile = (shader) => {
     bodySkinShader(shader, skin, true);
+    withLampLight(shader, LAMP_PEOPLE);
     Object.assign(shader.uniforms, {
       uTorsoMap: { value: torso.texture() }, uFaceMap: { value: face.texture() },
       uTileF: { value: tile(fabric) }, uTileT: { value: tile(torso) }, uTileH: { value: tile(face) },
@@ -739,6 +745,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLamber
   const material = new THREE.MeshLambertMaterial({ map: look.map, alphaTest: 0.5, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     avatarSkinShader(shader, skin, true, look.batched);
+    withLampLight(shader, LAMP_PEOPLE);
     Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT, uPrint: { value: look.print ?? null } });
     if (look.batched) {
       shader.vertexShader = shader.vertexShader
@@ -867,6 +874,7 @@ function hairMaterial(): THREE.MeshLambertMaterial {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_fragment>', 'vec4 hairTex = texture2D(map, vMapUv);\ndiffuseColor.rgb *= hairTex.r;\ndiffuseColor.a *= hairTex.a;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb += hairTex.g * vec3(0.12, 0.112, 0.104);');
+    withLampLight(shader, LAMP_PEOPLE);
   };
   material.customProgramCacheKey = () => 'figure-hair';
   return material;

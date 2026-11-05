@@ -24,6 +24,8 @@ export class PauseMenu {
   private openedAt = 0;
   private page: Page = 'help';
   private selected = 0;
+  /** In the settings, the row the keys are on (-1: the menu on the left; ISSUES P48). */
+  private row = -1;
   private readonly items: HTMLButtonElement[] = [];
   private readonly pane = document.createElement('div');
   private side!: HTMLElement;
@@ -54,6 +56,21 @@ export class PauseMenu {
 
     window.addEventListener('keydown', (e) => {
       if (!this.isOpen) return;
+      // In the settings (ISSUES P48): ↑ ↓ from row to row (↑ off the first back to the menu), ← → change it, Enter too.
+      if (this.row >= 0) {
+        const rows = this.rows();
+        e.preventDefault();
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') this.setRow(this.row - 1);
+        else if (e.code === 'ArrowDown' || e.code === 'KeyS') this.setRow(Math.min(rows.length - 1, this.row + 1));
+        else if (e.code === 'ArrowLeft' || e.code === 'KeyA') this.adjust(rows[this.row], -1);
+        else if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Enter' || e.code === 'Space') this.adjust(rows[this.row], 1);
+        return;
+      }
+      if ((e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'Enter' || e.code === 'Space') && ITEMS[this.selected][0] === 'settings') {
+        e.preventDefault();
+        this.setRow(0);
+        return;
+      }
       if (e.code === 'ArrowUp' || e.code === 'KeyW') this.select((this.selected + ITEMS.length - 1) % ITEMS.length);
       else if (e.code === 'ArrowDown' || e.code === 'KeyS') this.select((this.selected + 1) % ITEMS.length);
       else if (e.code === 'Enter' || e.code === 'Space') {
@@ -70,6 +87,7 @@ export class PauseMenu {
     this.openedAt = performance.now();
     this.needsShot = true;
     this.root.hidden = false;
+    this.row = -1;
     this.select(0);
     this.show('help');
     document.exitPointerLock?.();
@@ -81,8 +99,8 @@ export class PauseMenu {
     this.side.querySelector('.pause-brand .plate')!.textContent = L('苏E', 'GUSU');
     this.side.querySelector('.pause-sub')!.textContent = L('地上苏E · PAUSED', 'GUSU RAMPAGE');
     this.items.forEach((b, i) => (b.textContent = ITEMS[i][1]()));
-    this.side.querySelector('.pause-foot')!.innerHTML = L('<div><kbd>Esc</kbd> 回到游戏</div><div><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</div>',
-      '<div><kbd>Esc</kbd> Back to the game</div><div><kbd>↑</kbd><kbd>↓</kbd> Select　<kbd>Enter</kbd> OK</div>');
+    this.side.querySelector('.pause-foot')!.innerHTML = L('<div><kbd>Esc</kbd> 回到游戏</div><div><kbd>↑</kbd><kbd>↓</kbd> 选　<kbd>Enter</kbd> 确定</div><div>设置里 <kbd>←</kbd><kbd>→</kbd> 改</div>',
+      '<div><kbd>Esc</kbd> Back to the game</div><div><kbd>↑</kbd><kbd>↓</kbd> Select　<kbd>Enter</kbd> OK</div><div>In Settings <kbd>←</kbd><kbd>→</kbd> change</div>');
   }
 
   /** Copies the game's frame, just drawn (WebGL keeps it only till the frame is over), in behind the menu. */
@@ -105,10 +123,36 @@ export class PauseMenu {
     if (back) this.resume();
   }
 
+  /** The settings' rows (a control each). */
+  private rows(): HTMLElement[] {
+    return this.page === 'settings' ? [...this.pane.querySelectorAll<HTMLElement>('.pause-set')] : [];
+  }
+
+  /** The keys onto settings row `i` (-1 back to the menu on the left). */
+  private setRow(i: number): void {
+    const rows = this.rows();
+    this.row = rows.length ? Math.max(-1, Math.min(rows.length - 1, i)) : -1;
+    rows.forEach((r, k) => r.classList.toggle('key-on', k === this.row));
+    rows[this.row]?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** A setting stepped one way or the other by the keys: the next option, a notch of the slider, a box ticked or not. */
+  private adjust(row: HTMLElement | undefined, by: number): void {
+    const el = row?.querySelector<HTMLInputElement | HTMLSelectElement>('input, select');
+    if (!el) return;
+    if (el instanceof HTMLSelectElement) el.selectedIndex = Math.max(0, Math.min(el.options.length - 1, el.selectedIndex + by));
+    else if (el.type === 'checkbox') el.checked = !el.checked;
+    else if (el.type === 'range') el.value = String(Number(el.value) + by * Number(el.step || 1));
+    el.dispatchEvent(new Event('input'));
+    // (The language redraws the pane: the same row again.)
+    this.setRow(this.row);
+  }
+
   private select(i: number): void {
     this.selected = i;
     this.items.forEach((b, k) => b.classList.toggle('on', k === i));
     const id = ITEMS[i][0];
+    if (id !== 'settings') this.row = -1;
     if (id === 'help' || id === 'settings') this.show(id);
   }
 
@@ -128,6 +172,8 @@ export class PauseMenu {
     if (page === 'help') this.pane.innerHTML = helpHtml();
     else settingsPane(this.pane, this.view, () => {
       this.label();
+      // (Redrawn in the new language: not kept as it was.)
+      this.pane.innerHTML = '';
       this.show('settings');
     });
   }

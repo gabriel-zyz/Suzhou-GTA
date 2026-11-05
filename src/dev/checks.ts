@@ -24,7 +24,7 @@ import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { carIn, standing } from '../people/boarding';
 import { BODY } from '../people/body';
-import { toLocal, WALL_T, type Shop } from '../world/shops';
+import { toLocal, toMap, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
 import { Daylight, sunAt, sunTimes } from '../world/clock';
 import { CLOUD, FOG, RAIN, WET, Weather, parseWeather } from '../world/weather';
@@ -33,6 +33,7 @@ import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
 import { massOf } from '../vehicles/fleet';
+import { reseedLooks } from '../vehicles/traffic';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
 /** One check's outcome: `value` is what scripts/check.mjs compares with the baseline. */
@@ -283,10 +284,11 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       }
       return [best, tx, ty];
     };
-    const perName: [string, number][] = [];
+    const perName: [string, number, [number, number][]][] = [];
     let total = 0;
     for (const [n, list] of byName) {
       let len = 0;
+      const at: [number, number][] = [];
       for (const i of list) {
         const r = world.roads[i], p = r.p, dir = r.o!;
         for (let k = 0; k + 3 < p.length; k += 2) {
@@ -300,18 +302,18 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
               const o = world.roads[j];
               const [d, ox, oy] = tangentAt(o.p, x, y);
               if ((ox * tx + oy * ty) * o.o! >= -0.5) continue;
-              if (d < (r.w + o.w) / 2 - 0.3) { len += 2; break; }
+              if (d < (r.w + o.w) / 2 - 0.3) { len += 2; if (!at.some(([ax, ay]) => Math.hypot(ax - x, ay - y) < 20)) at.push([x, y]); break; }
             }
           }
         }
       }
       // Both carriageways count the overlap; halve to get its length along the street.
       len /= 2;
-      if (len > 0) perName.push([names[n], len]);
+      if (len > 0) perName.push([names[n], len, at]);
       total += len;
     }
     perName.sort((a, b) => b[1] - a[1]);
-    return { value: Math.round(total), detail: perName.slice(0, 10).map(([k, v]) => `${k} ${Math.round(v)} m`) };
+    return { value: Math.round(total), detail: perName.slice(0, 10).map(([k, v, at]) => `${k} ${Math.round(v)} m：${places(at, 4)}`) };
   });
 
   // R21：大马路的单行车道连成链，数 S 弯（一处折 4° 以上，40 m 内反向折 4° 以上）。
@@ -1092,6 +1094,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         for (let n = 0; n < STOPS.length; n++) {
           const idx = STOPS[n], sh = shelters[idx]!;
           Math.random = seeded(500 + n);
+          // (The cars' looks have a stream of their own, which every check before this one has drawn from: started over,
+          // so the same buses come whether it runs alone or after the crowds; run after them none came, B118.)
+          reseedLooks(0x51a + n);
           const px = sh.x - sh.nx * 4, py = sh.y - sh.ny * 4;
           g.player.teleport(px, py);
           g.traffic.reset();
@@ -1740,6 +1745,28 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (far && !fled) fireBad.push(`${fmt(x, y)} 4 m 外的路人没躲开`);
         if (close && !caught) fireBad.push(`${fmt(x, y)} 贴着火的路人衣服没着`);
         dropPeople();
+        tidy();
+      }
+      // The traffic held up beside a fire (V40): a car in it next to the flames for ten seconds is out of the traffic
+      // (to catch as any parked one); one 15 m off stays in it.
+      {
+        // (Traffic about the spawn first: the crashes above run with none.)
+        atSpawn();
+        g.traffic.reset();
+        const p0 = g.player.position, by = { x: p0.x, y: -p0.z, z: 0, speed: 0, vehicle: null };
+        for (let i = 0; i < 300; i++) g.traffic.update(1 / 30, g.camera, by);
+        const cars = (g.traffic.agents as { id: number; type: number; x: number; y: number; z: number }[]).filter((a) => a.type === VehicleType.Car);
+        const nearCar = cars[0], farCar = cars.find((a) => nearCar && Math.hypot(a.x - nearCar.x, a.y - nearCar.y) > 25);
+        if (!nearCar || !farCar) fireBad.push('找不到车流里的车试火边');
+        else {
+          const fx = nearCar.x + 2, fy = nearCar.y, ids = () => new Set((g.traffic.agents as { id: number }[]).map((a) => a.id));
+          for (let i = 0; i < 600; i++) g.traffic.heat(fx, fy, nearCar.z, 1, 1.2, 1 / 60);
+          const left = ids();
+          if (left.has(nearCar.id)) fireBad.push(`车流里贴着火 10 秒的车 ${fmt(nearCar.x, nearCar.y)} 还在车流里`);
+          if (!left.has(farCar.id)) fireBad.push('离火很远的车也出了车流');
+        }
+        // (Back to no traffic about, as the checks after this one expect.)
+        g.traffic.reset();
         tidy();
       }
       await check('fire-spread', () => ({ value: fireBad.length + (fireRuns < 3 ? 1 : 0), detail: [`${fireRuns} 处车烧起来`, ...fireBad] }));
@@ -3487,7 +3514,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const until = (n: number, done: () => boolean) => { for (let i = 0; i < n; i++) { tick(); if (done()) return true; } return false; };
       /** A bus held where it stands, the player put by its front door. */
       const pick = (skip = 0) => {
-        const a = buses().filter(standable)[skip] ?? null;
+        // (Not one at the end of its run, about to drive off out of town: no stop ahead to skip to. Which bus is
+        // nearest goes with where the camera was, and so with the camera's own moves: ISSUES P58.)
+        const a = buses().filter((b) => standable(b) && !(b as unknown as { ending?: boolean }).ending)[skip] ?? null;
         if (!a) return null;
         traffic.holdBus(a.id, 30);
         until(600, () => Math.abs(a.speed) < 0.05);
@@ -4182,6 +4211,22 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         clock.minutes = 12 * 60;
         if (ferry.offHours() !== 0) bad.push('12:00 摆渡船不开');
       }
+      // A shop shut for the night (B124): its shutter down, nobody gets in; one open late lets them in; by day all do.
+      const shops = (g.shops.list as Shop[]).filter((s) => !s.closed && !s.mall);
+      const early = shops.find((s) => lateness(s) > 0.9), open = shops.find((s) => lateness(s) === 0);
+      const inside = (s: Shop) => {
+        const p = { x: 0, y: 0 };
+        [p.x, p.y] = toMap(s, (s.open0 + s.open1) / 2, 0.6);
+        g.interiors.resolveCircle(p, 0.3);
+        return toLocal(s, p.x, p.y)[1] > 0;
+      };
+      for (const [m, label] of [[23 * 60 + 50, '23:50'], [20 * 60, '20:00']] as const) {
+        clock.minutes = m;
+        g.lightByClock();
+        if (early && inside(early) !== (m < 22 * 60)) bad.push(`${label} 早关的店（${early.name}）${m < 22 * 60 ? '进不去' : '还进得去'}`);
+        if (open && !inside(open)) bad.push(`${label} 开到后半夜的店（${open.name}）进不去`);
+      }
+      if (!early || !open) bad.push('找不到早关的店或开到后半夜的店');
     } finally {
       Object.assign(clock, saved);
       g.resetLight();

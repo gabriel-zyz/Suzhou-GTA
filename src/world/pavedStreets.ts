@@ -76,6 +76,26 @@ const V0 = 36;
 /** The same for the squares, whose v is a map coordinate (as far below zero as the town reaches). */
 const SQUARE_V0 = 4800;
 
+/** Whether (x, y) lies inside the triangle t ([ax, ay, bx, by, cx, cy]), a few cm either side of its edges. */
+function inTri(x: number, y: number, t: number[]): boolean {
+  const cross = (ax: number, ay: number, bx: number, by: number) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+  const d1 = cross(t[0], t[1], t[2], t[3]), d2 = cross(t[2], t[3], t[4], t[5]), d3 = cross(t[4], t[5], t[0], t[1]);
+  const e = -0.05;
+  return (d1 >= e * Math.hypot(t[2] - t[0], t[3] - t[1]) && d2 >= e * Math.hypot(t[4] - t[2], t[5] - t[3]) && d3 >= e * Math.hypot(t[0] - t[4], t[1] - t[5]))
+    || (d1 <= -e * Math.hypot(t[2] - t[0], t[3] - t[1]) && d2 <= -e * Math.hypot(t[4] - t[2], t[5] - t[3]) && d3 <= -e * Math.hypot(t[0] - t[4], t[1] - t[5]));
+}
+
+/** Distance from (x, y) to the polyline p. */
+function toLine(p: number[], x: number, y: number): number {
+  let best = Infinity;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay, l2 = dx * dx + dy * dy || 1;
+    const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+    best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+  }
+  return best;
+}
+
 /** Whether (x, y) lies inside the flat ring p. */
 function inside(x: number, y: number, p: number[]): boolean {
   let hit = false;
@@ -96,6 +116,9 @@ interface Run {
   brick?: boolean;
   /** A bridge's way: paved only where it runs over land at each end, its deck carrying it over the water (ISSUES R46). */
   bridge?: boolean;
+  /** The wider paved street this one starts / ends at the edge of: the corner between them is filled (ISSUES R60). */
+  over0?: GraphEdge[];
+  over1?: GraphEdge[];
 }
 
 /**
@@ -117,6 +140,8 @@ export class PavedStreets {
   private readonly squares: number[][];
   /** Stone balls: [x, y] each. */
   readonly balls: number[] = [];
+  /** The corners filled where a street meets a wider paved one at a slant: [ax, ay, bx, by, cx, cy] each (ISSUES R60). */
+  private readonly corners: number[][] = [];
   /** Square planters round the trees of a square that has them (`tp`, 相门广场): [x, y, angle] each. */
   readonly planters: number[] = [];
 
@@ -161,14 +186,18 @@ export class PavedStreets {
         return da[2] * db[2] + da[3] * db[3] < -0.95;
       };
       // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
-      const end = (node: number): [number, boolean] => {
+      const end = (node: number): [number, boolean, GraphEdge[]] => {
         let start = 0, gate = false;
+        const over: GraphEdge[] = [];
         const own = world.roads[e.road]?.n;
         // The pedestrian street carries on across this node (and a lane crosses it).
         const through = graph.nodes[node].edges.some((id) => graph.edges[id] !== e && isPaved(graph.edges[id].s) && own != null && own >= 0 && world.roads[graph.edges[id].road]?.n === own);
         for (const id of graph.nodes[node].edges) {
           const o = graph.edges[id];
           if (o === e) continue;
+          // Two pieces of paving meeting end to end with nothing else there (an unnamed stone lane in two ways
+          // south of 干将东路): they join, neither crossing the other (it left a strip of bare ground across, ISSUES R60).
+          if (isPaved(o.s) && graph.nodes[node].edges.length === 2) continue;
           // A lane across a paved street that carries on: the paving runs over its mouth (R38).
           if (graph.pavedAcross(node, o).includes(e)) continue;
           // (Old lanes take cars themselves: no threshold or stone balls at their mouths.)
@@ -187,17 +216,51 @@ export class PavedStreets {
             gate ||= e.k === RoadClass.Pedestrian && !(through && o.k >= RoadClass.Minor && e.s === RoadStandard.Pedestrian);
           }
           // The wider street's paving runs on across; the same street carrying on meets this piece end to end.
-          else if (isPaved(o.s) && !same(o, e) && wins(o, e, node)) start = Math.max(start, o.w / 2 + APRON);
+          else if (isPaved(o.s) && !same(o, e) && wins(o, e, node)) { start = Math.max(start, o.w / 2 + APRON); over.push(o); }
         }
-        return [start, gate];
+        return [start, gate, over];
       };
-      const [t0, gate0] = end(e.a), [b1, gate1] = end(e.b);
+      const [t0, gate0, over0] = end(e.a), [b1, gate1, over1] = end(e.b);
       const t1 = L - b1;
       if (t1 - t0 < 1) continue;
       // (No threshold and stone balls at a bridge's foot: its steps.)
-      this.runs.push({ e, t0, t1, gate0: gate0 && t1 - t0 > 6 && !bridge, gate1: gate1 && t1 - t0 > 6 && !bridge, bridge });
+      this.runs.push({ e, t0, t1, gate0: gate0 && t1 - t0 > 6 && !bridge, gate1: gate1 && t1 - t0 > 6 && !bridge, bridge, over0: over0.filter((o) => o.w / 2 + APRON >= t0 - 0.01), over1: over1.filter((o) => o.w / 2 + APRON >= b1 - 0.01) });
     }
     const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 }, p = [0, 0, 0, 0];
+    // Where a street starts at the edge of a wider paved one it meets at a slant, its square-cut end leaves a
+    // corner of bare ground on the sharp side between the two pavings (宫巷 into 观前街, 中张家巷 into 平江路):
+    // filled with a triangle, from where its edge meets the other's to the end of its paving (ISSUES R60).
+    const a = [0, 0, 0, 0], b = [0, 0, 0, 0], c = [0, 0, 0, 0];
+    for (const r of this.runs) {
+      if (r.brick) continue;
+      leg.edge = r.e;
+      const W = r.e.w / 2 + APRON;
+      for (const [os, t, dir] of [[r.over0, r.t0, -1], [r.over1, r.t1, 1]] as const) {
+        if (!os?.length) continue;
+        const on = (x: number, y: number, more = 0) => os.some((o) => toLine(o.line.pts, x, y) <= o.w / 2 + APRON + more);
+        for (const side of [1, -1]) {
+          // Along this side's edge from the end of the paving toward the node, until it is on the other's.
+          let s = t, found = false;
+          for (let k = 0; k < 120; k++) {
+            s += dir * 0.1;
+            if (s < 0 || s > r.e.line.length) break;
+            this.graph.point(leg, s, side * W, a);
+            if (on(a[0], a[1])) { found = true; break; }
+          }
+          if (!found || Math.abs(s - t) < 0.15) continue;
+          this.graph.point(leg, t, side * W, b);
+          // The far corner: across the end, the point nearest the other street's edge.
+          let l = side * W;
+          for (let k = 0; k < 200 && Math.abs(l) > 0; k++) {
+            this.graph.point(leg, t, l, c);
+            if (on(c[0], c[1], 0.02)) break;
+            l -= side * 0.05;
+          }
+          if (this.terrain.inWater(a[0], a[1]) || this.terrain.inWater(b[0], b[1])) continue;
+          this.corners.push([a[0], a[1], b[0], b[1], c[0], c[1]]);
+        }
+      }
+    }
     for (const r of this.runs) {
       leg.edge = r.e;
       for (const [gate, t] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN], [r.gate1, r.t1 - THRESHOLD - BALL_IN]] as const) {
@@ -281,6 +344,7 @@ export class PavedStreets {
       // `pastEnds` false: not past either end of the street's line, where the distance is to its end point.
       if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= e.w / 2 + (r.brick ? 0 : APRON - 0.1) && !(r.bridge && (this.terrain.deckAt(x, y) || this.terrain.inWater(x, y))));
     });
+    if (!hit) for (const t of this.corners) if (inTri(x, y, t)) return true;
     return hit;
   }
 
@@ -395,6 +459,12 @@ export class PavedStreets {
       // Thresholds where a street for traffic is met.
       if (r.gate0) quad(r.t0, r.t0 + THRESHOLD, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
       if (r.gate1) quad(r.t1 - THRESHOLD, r.t1, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
+    }
+    // The corners between two pavings meeting at a slant (ISSUES R60), in the plain stone slabs, in map coordinates.
+    for (const t of this.corners) {
+      const uv = (x: number, y: number): [number, number] => [x / BAY, y + SQUARE_V0];
+      at(t[0], t[1]).tri(v3(t[0], t[1], Y), v3(t[2], t[3], Y), v3(t[4], t[5], Y), TINT.paving, UP, { kind: Facade.Paving, seed: 17, uv: [uv(t[0], t[1]), uv(t[2], t[3]), uv(t[4], t[5])] });
+      pieces++;
     }
     // The paved squares: the same tiles, square to the outline's first edge, and a dark border course round them.
     for (const ring of this.squares) {

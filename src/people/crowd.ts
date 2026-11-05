@@ -82,6 +82,8 @@ const SEEN_MARGIN = 3.5;
 const TURN = 6;
 /** How far ahead (m) people look for something in their way, and how often (s). */
 const LOOK_AHEAD = 2.6;
+/** How far ahead (m) a walker sees someone coming the other way on their line and bears off (ISSUES P57). */
+const ONCOMING = 3.5;
 const LOOK_EVERY = 0.25;
 /** Turns (rad) tried, either way, to get round something in the way. */
 const VEERS = [0.35, 0.7, 1.05, 1.4, 1.75];
@@ -2539,6 +2541,26 @@ export class Crowd {
             sy += -fx * side * 1.4;
           }
         }, p.z);
+        // Someone coming the other way on their line (two parties meeting head-on down 平江路 jammed five people
+        // in a knot, ISSUES P57): each bears off to the side away from the other, to their right when square on,
+        // so the two pass. (Not their own company, nor anyone going their way.)
+        if (!waiting) {
+          for (const o of this.peds) {
+            if (o === p || o.state !== State.Walk || o.party === p || p.party === o || (p.party && o.party === p.party)) continue;
+            const rx = o.x - p.x, ry = o.y - p.y;
+            if (Math.abs(rx) > ONCOMING || Math.abs(ry) > ONCOMING || Math.abs(o.z - p.z) > LEVEL_GAP) continue;
+            const ahead = rx * ux + ry * uy, across = rx * uy - ry * ux;
+            if (ahead < 0.2 || ahead > ONCOMING || Math.abs(across) > 1.1 || o.mvx * ux + o.mvy * uy > -0.2) continue;
+            const side = across > 0.15 ? -1 : 1, push = 1.1 * (1 - ahead / ONCOMING);
+            // (Only where that side is clear, at the slant they'd step off at and right beside them: not into the shops'
+            // pots and boards, a wall, nor off the kerb into the road, which the crossings check caught at 察院场.)
+            const kerb = !p.route.length && !this.offKerb(p.x, p.y);
+            if (this.clearAhead(p, ux, uy, -side * Math.max(0.5, Math.atan(push)), 1.5, player, kerb) < 1.5) continue;
+            if (kerb && this.offKerb(p.x + uy * side * 0.8, p.y - ux * side * 0.8)) continue;
+            sx += uy * side * push;
+            sy += -ux * side * push;
+          }
+        }
         dx = ux + sx;
         dy = uy + sy;
       }

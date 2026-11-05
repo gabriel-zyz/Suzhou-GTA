@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withLampLight } from './lampLight';
 import { quality } from '../quality';
 import { PBR } from './shading';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
@@ -637,6 +638,8 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
   });
   leafMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = LEAF_TIME;
+    // (The street lamps' light on the crowns over them after dark, ISSUES B124.)
+    withLampLight(shader, 0.9);
     // The wind (ISSUES B102): each crown sways as a whole, a slow swing and a quicker one, more towards its top, each
     // tree on its own phase by where it stands; and the cards flutter a little on their own. In object space, so each
     // tree swings along its own axis, which reads as gusts from no one direction. (The shadow pass doesn't follow,

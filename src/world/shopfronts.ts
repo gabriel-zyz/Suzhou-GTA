@@ -483,6 +483,10 @@ interface Obstacle {
 }
 
 const CELL = 8;
+/** Kept clear (m) between what a shop puts out and the line people walk along the pavement (ISSUES P57). */
+const WALK_CLEAR = 0.85;
+/** Kept clear (m) round a street tree's trunk by what shops put out: room to walk between (ISSUES P57). */
+const TREE_CLEAR = 1.15;
 /** Kept clear (m) at the end of a shopfront that turns a street corner. */
 const CORNER_GAP = 1.2;
 
@@ -553,7 +557,9 @@ export class ShopFronts {
       if (!list) this.obstacles.set(key, (list = []));
       list.push({ x, y, r });
     };
-    for (let i = 0; i + TREE_STRIDE - 1 < w.trees.length; i += TREE_STRIDE) add(w.trees[i], w.trees[i + 1], w.trees[i + 3] === TreeKind.Pot ? 0.35 : 0.6);
+    // (A street tree's trunk a person's width and more from anything put out, or else touching it: a board 0.7 m
+    // from a trunk on 十全街 left a gap the walkers squeezed through and brushed, ISSUES P57.)
+    for (let i = 0; i + TREE_STRIDE - 1 < w.trees.length; i += TREE_STRIDE) add(w.trees[i], w.trees[i + 1], w.trees[i + 3] === TreeKind.Pot ? 0.35 : TREE_CLEAR);
     for (let i = 0; i + 4 < w.vehicles.length; i += 5) add(w.vehicles[i], w.vehicles[i + 1], w.vehicles[i + 3] === 1 ? 0.95 : 2.4);
     for (let i = 0; i + 2 < w.lamps.length; i += 3) add(w.lamps[i], w.lamps[i + 1], 0.35);
     const stops = w.busStops ?? [];
@@ -635,7 +641,9 @@ export class ShopFronts {
       const walk = walkWidth(e);
       walkAt = e.k === RoadClass.Pedestrian ? space + 0.9 : walk ? space - Math.min(1.1, walk * 0.6) : 0;
     });
-    return Number.isFinite(best) ? Math.max(0, walkAt - 0.65) : 0;
+    // (What stands out keeps WALK_CLEAR off that line: 0.65 m had the walkers brushing the stools and queue rails on
+    // 察院场's narrow pavement whenever they stepped aside for someone, ISSUES P57.)
+    return Number.isFinite(best) ? Math.max(0, walkAt - WALK_CLEAR) : 0;
   }
 
   private plan(s: Shop): Placed[] {
