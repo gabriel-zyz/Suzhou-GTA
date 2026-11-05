@@ -16,6 +16,7 @@ import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, FRONTAGE, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, laneCounts, walkOf, walkedLanes } from './lib/roadStandard.mjs';
+import { paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
@@ -1675,6 +1676,8 @@ const pois = core.pois
 // The kind decides how far back the buildings stand: behind the pavement, or right at the edge of a
 // lane, pedestrian or stone street, whose paving runs on to the walls.
 log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
+// Lanes paved in brick, as the panoramas show (lib/lanePaving.mjs, ISSUES R61): cut where the paving changes.
+log(`[mini] lane paving: ${JSON.stringify(paveLanes(kept, nameOf, warp))}`);
 
 // Lanes (小巷) inside the moat: most have no trees of their own, houses and compound walls to the road edge, poles,
 // shops (百度全景 2014-22, ISSUES G9); the streetscape put a camphor or an osmanthus at the kerb of every wide one.

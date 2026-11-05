@@ -13,6 +13,11 @@
 //   node scripts/grid-sweep.mjs C4 game         the game at the same spots (warp to the compact map, snapped to the
 //                                               street there), four ways each -> 对照-*.jpg with game rows below
 //   node scripts/grid-sweep.mjs C4 both         pano then game
+//   node scripts/grid-sweep.mjs C4 ground       the lanes' road surface (sweep.md step 5): every point of points.json
+//                                               on a 小巷 of the compact map, looking down the lane ahead (pitch -35),
+//                                               twelve to a sheet, labelled with what the game paves there; asphalt or brick, and
+//                                               which bond (人字纹, 横排错缝, 顺排, 老砖), is read off these
+//                                               -> 路面-*.jpg, ground.tsv
 //   node scripts/grid-sweep.mjs C4 clean        once the cell is done: drops its raw panorama views and game shots (the
 //                                               Mac's disk is tight), keeping the sheets, points.json and inventory.md
 //   (env STEP: metres between picks, default 40; YEAR: the capture nearest that year; ONLY: a road name, only its
@@ -130,7 +135,7 @@ function snapMini(mx, my, name) {
       if (pass && m.names[r.n] !== name) continue;
       for (let i = 0; i + 3 < r.p.length; i += 2) {
         const [px, py, d] = closestOnSegment(mx, my, ...r.p.slice(i, i + 4));
-        if (!best || d < best.d) best = { x: px, y: py, d, name: m.names[r.n] ?? '' };
+        if (!best || d < best.d) best = { x: px, y: py, d, name: m.names[r.n] ?? '', r };
       }
     }
     if (best && best.d < 25) return best;
@@ -299,6 +304,45 @@ async function panoViews(picks) {
   return files;
 }
 
+// ---------- the lanes' road surface ----------
+
+/** Looking down the lane, near enough to tell asphalt from brick and one bond from another. */
+const GROUND = { fov: 80, pitch: -35, width: 640, height: 360 };
+const surfaceOf = (r) => (r.hb ? `砖（${['', '人字纹', '横排错缝', '顺排', '老砖'][r.hb] ?? r.hb}）` : r.hs ? '沥青两边砖' : r.s === 5 ? '小方石' : '沥青');
+
+async function groundSheets(id, picks) {
+  const out = `${SWEEP}${id}/`;
+  const rows = [], tsv = [];
+  for (const p of picks) {
+    const [mx, my] = p.mini ?? warp(p.x, p.y);
+    const named = p.miniRoad ?? (p.road === '无名巷' ? undefined : p.road);
+    const at = snapMini(mx, my, named);
+    if (!at || at.d > 15 || (at.r.s !== 2 && at.r.s !== 5)) continue;
+    rows.push({ p, at });
+  }
+  const files = [];
+  for (const [i, { p, at }] of rows.entries()) {
+    // Ahead only: the points are STEP apart, so each looks over the stretch to the next.
+    const shot = await panoShot(p.id, p.bearing, GROUND);
+    const label = `${i + 1}. ${p.road} #${p.k}${p.lane ? `（百度叫${p.rname || '无名'}）` : ''} ${p.date}\n游戏：${at.name || '无名巷'} ${at.r.w} m ${surfaceOf(at.r)}`;
+    const f = `${out}ground-${i}.jpg`;
+    execFileSync('montage', ['-label', label, shot, '-geometry', '640x360+3+3', '-pointsize', '19', '-font', FONT, f]);
+    files.push(f);
+    tsv.push([i + 1, p.road, p.k, p.id, p.x.toFixed(0), p.y.toFixed(0), at.name, at.r.w, surfaceOf(at.r)].join('\t'));
+    process.stdout.write(`\r路面 ${i + 1}/${rows.length}   `);
+  }
+  console.log();
+  const made = [];
+  for (let i = 0; i < files.length; i += 12) {
+    const f = `${out}路面-${String(i / 12 + 1).padStart(3, '0')}.jpg`;
+    execFileSync('montage', [...files.slice(i, i + 12), '-tile', '3x', '-geometry', '+2+2', '-quality', '85', f]);
+    made.push(f);
+  }
+  for (const f of files) rmSync(f, { force: true });
+  writeFileSync(`${out}ground.tsv`, '序\t路\t点\t全景\tx\ty\t游戏路\t宽\t游戏路面\n' + tsv.join('\n') + '\n');
+  console.log(`${id}: 小巷上 ${rows.length} 个点，${made.length} 张路面图 -> ${out}路面-*.jpg`);
+}
+
 // ---------- the game at the same spots ----------
 
 async function cdp(url) {
@@ -436,7 +480,9 @@ if (!arg || arg === 'grid') {
   if (what === 'clean') {
     const pf = `${SWEEP}${id}/points.json`;
     let n = 0;
-    if (existsSync(pf)) for (const p of JSON.parse(readFileSync(pf, 'utf8'))) for (const [, turn] of VIEWS) { const f = `${DIR}${p.id}-${(((p.bearing + turn) % 360) + 360) % 360 | 0}-90-${PITCH}.jpg`; if (existsSync(f)) { rmSync(f); n++; } }
+    const views = (p) => [...VIEWS.map(([, turn]) => `${DIR}${p.id}-${(((p.bearing + turn) % 360) + 360) % 360 | 0}-90-${PITCH}.jpg`),
+      ...[0, 180].map((turn) => `${DIR}${p.id}-${(((p.bearing + turn) % 360) + 360) % 360 | 0}-${GROUND.fov}-${GROUND.pitch}-${GROUND.width}.jpg`)];
+    if (existsSync(pf)) for (const p of JSON.parse(readFileSync(pf, 'utf8'))) for (const f of views(p)) if (existsSync(f)) { rmSync(f); n++; }
     rmSync(`${SWEEP}${id}/game`, { recursive: true, force: true });
     console.log(`${id}: 删了 ${n} 张原始全景图和游戏截图目录`);
     process.exit(0);
@@ -453,6 +499,7 @@ if (!arg || arg === 'grid') {
     // (ONLY works on a subset, but points.json keeps every point: the subset's records are the same objects.)
     const all = picks;
     if (process.env.ONLY) picks = picks.filter((p) => p.road === process.env.ONLY);
+    if (what === 'ground') { await groundSheets(id, picks); process.exit(0); }
     const panoFiles = await panoViews(picks);
     let gameFiles = null;
     if (what === 'game' || what === 'both') { gameFiles = await gameViews(id, picks); writeFileSync(pf, JSON.stringify(all, null, 1)); }

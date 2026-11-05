@@ -1940,6 +1940,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           bool paving = facadeKind == ${Facade.Roof} || facadeKind == ${Facade.Stone} || facadeKind == ${Facade.Paving}
             || facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Setts}
             || facadeKind == ${Facade.Hedge} || facadeKind == ${Facade.Granite} || facadeKind == ${Facade.Herringbone}
+            || facadeKind == ${Facade.BrickBond} || facadeKind == ${Facade.BrickAlong} || facadeKind == ${Facade.BrickOld}
             || facadeKind == ${Facade.MetalRoof};
           // At night (art-style「昼夜」): the shopfronts' ground floor lit right across, going dark three bays
           // at a time as the shops close after ten; of the windows the clock's share lit (six in ten in the

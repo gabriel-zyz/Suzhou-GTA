@@ -56,9 +56,12 @@ export const Facade = {
   ChurchRed: 43, // red brick (救世堂, 苏州中学's 红楼): round-headed windows with white keystones and sills
   SilkStone: 44, // 苏州丝绸博物馆: pale grey stone in horizontal bands of light and dark, narrow vertical slits of glass
   GlassWall: 45, // a whole glass curtain wall, dark blue-grey panes in silver mullions on every storey (美罗商城 on 人民路, the ONLY mall at 临顿路; ISSUES B105)
+  BrickBond: 46, // 砖巷: grey concrete pavers in rows across the lane, each half a brick on (大王家巷; ISSUES R61)
+  BrickAlong: 47, // the same in rows along the lane
+  BrickOld: 48, // old pavers worn round, sunk and patched, wide dirty joints (敬文里, 河沿街)
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 46;
+export const FACADE_KINDS = 49;
 
 const TILE = 256;
 const COLS = 4;
@@ -91,7 +94,9 @@ const Row = {
   Setts: 25,
   Hedge: 26,
   Granite: 27,
-  Herringbone: 28,
+  // (The silk museum's stone on the first page, so the brick rows sit together on the second: at a lane's grazing
+  // angle the far mip levels take in the next row, and a pale row there drew a pale line along every tile edge.)
+  SilkStone: 28,
   WallGround: 29,
   WallUpper: 30,
   // The second page (a texture of its own: the first is 7936 px tall, near the 8192 most GPUs take).
@@ -118,12 +123,15 @@ const Row = {
   ChurchGrey: 51,
   ChurchPink: 52,
   ChurchRed: 53,
-  SilkStone: 54,
-  GlassWall: 55,
+  GlassWall: 54,
+  BrickBond: 55,
+  BrickAlong: 56,
+  BrickOld: 57,
+  Herringbone: 58,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 25;
+export const FACADE_ROWS2 = 28;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -160,6 +168,9 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.Hedge]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Hedge, rowUpper: Row.Hedge },
   [Facade.Granite]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Granite, rowUpper: Row.Granite },
   [Facade.Herringbone]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Herringbone, rowUpper: Row.Herringbone },
+  [Facade.BrickBond]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickBond, rowUpper: Row.BrickBond },
+  [Facade.BrickAlong]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickAlong, rowUpper: Row.BrickAlong },
+  [Facade.BrickOld]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickOld, rowUpper: Row.BrickOld },
   [Facade.TradShopWhite]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradShopGround, rowUpper: Row.TradHouseUpper },
   [Facade.WallPlain]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.WallGround, rowUpper: Row.WallUpper },
   [Facade.WallCement]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Cement, rowUpper: Row.Cement },
@@ -1948,46 +1959,154 @@ Object.assign(PAINTERS, {
   },
 } satisfies Record<number, Painter>);
 
-// 人字纹砖 (定慧寺巷, 百度全景 2019): grey concrete pavers about 21 x 10.5 cm laid herringbone, the zigzag
-// running along the lane, in dark joints; each paver a shade off its neighbours, a few darker or warmer.
-// Worked out per pixel: in the pavers' own frame (turned 45° to the lane, one unit a paver's width) the
-// pattern is a staircase of lying and standing pavers, repeating every (1, 1) and (2, -2) units, which
-// is 32 px along the lane and 64 across it at this size: the tile holds whole repeats and meets itself.
-// The shades go by each paver's place in the repeat, the same in every variant, so variants meet without
-// a seam; they differ only in stains and wear.
+// ---------- brick lanes (ISSUES R61; 百度全景 looking down the lanes, 2014-22) ----------
+//
+// Most of the old town's lanes are paved in grey concrete pavers about 20 x 10 cm, wall to wall: in rows
+// across the lane each half a brick on from the last (大王家巷, 官库巷), in herringbone (定慧寺巷), now and then in
+// rows along it, or old ones worn round, sunk and patched (敬文里, 河沿街, 骆驼桥浜). Never a smooth sheet: every
+// brick a shade off its neighbours, their edges worn round and dirty, the joints dark with grit, here a brick
+// sunk and darker, there one cracked or chipped, a patch of newer ones, a damp or oily stain.
+// Worked out per pixel: a layout puts each pixel in its brick (an id, where in the brick, its size); a brick that
+// crosses the tile's edge is drawn the same in every variant (its look from its place in the tile alone), so the
+// variants, which the shader picks tile by tile, meet without a seam; the bricks inside differ from variant to
+// variant, which keeps the repeat from showing.
+
+interface Brick {
+  /** Which brick: the same for the same brick seen from either side of the tile's edge. */
+  id: number;
+  /** Where in the brick (px from its corner) and its size (px). */
+  lx: number; ly: number; w: number; h: number;
+  /** It crosses the tile's edge. */
+  fixed: boolean;
+}
+type BrickLayout = (px: number, py: number, out: Brick) => void;
+/** A brick's along-the-lane (u, px) and across (v, py) size: 10 x 20 cm at 256 px to 1.2 m. */
+const BRICK_A = S / 12, BRICK_B = S / 6;
+
+/** A 0..1 hash of three integers. */
+function hash3(a: number, b: number, c: number): number {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Rows across the lane (the brick's long side across), each half a brick on from the last. */
+const bondAcross: BrickLayout = (px, py, o) => {
+  const r = Math.floor(px / BRICK_A), off = r % 2 ? BRICK_B / 2 : 0;
+  const c = Math.floor((py + off) / BRICK_B);
+  o.lx = px - r * BRICK_A; o.w = BRICK_A;
+  o.ly = py + off - c * BRICK_B; o.h = BRICK_B;
+  o.fixed = c * BRICK_B - off < 0 || (c + 1) * BRICK_B - off > S;
+  o.id = r * 8 + (((c % 6) + 6) % 6);
+};
+/** Rows along the lane (the long side along it), each half a brick on from the last. */
+const bondAlong: BrickLayout = (px, py, o) => {
+  const r = Math.floor(py / BRICK_A), off = r % 2 ? BRICK_B / 2 : 0;
+  const c = Math.floor((px + off) / BRICK_B);
+  o.lx = px + off - c * BRICK_B; o.w = BRICK_B;
+  o.ly = py - r * BRICK_A; o.h = BRICK_A;
+  o.fixed = c * BRICK_B - off < 0 || (c + 1) * BRICK_B - off > S;
+  o.id = r * 8 + (((c % 6) + 6) % 6);
+};
+/**
+ * 人字纹, the zigzag running along the lane (定慧寺巷, 2019): in the pavers' own frame (turned 45° to the lane, a
+ * unit a paver's width) a staircase of lying and standing pavers, repeating every (1, 1) and (2, -2) units: 32 px
+ * along the lane and 64 across it, so the tile holds whole repeats and meets itself.
+ */
 const HB_W = 16 * Math.SQRT2;
-function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
-  const shade = mulberry32(4211);
-  const tones: number[] = [];
-  for (let i = 0; i < 2 * 8 * 4; i++) {
-    const odd = shade();
-    tones.push(odd < 0.08 ? 104 + shade() * 12 : odd > 0.94 ? 150 + shade() * 10 : 124 + shade() * 22);
+const herringboneLayout: BrickLayout = (px, py, o) => {
+  const k2 = Math.SQRT2 * HB_W;
+  const bx = (px + 0.5 + py + 0.5) / k2, by = (px + 0.5 - py - 0.5) / k2;
+  // The cell, moved back by whole repeats along (2, -2) into the strip of diagonals d = -2..1.
+  const dd = Math.floor(bx) - Math.floor(by), strip = Math.floor((dd + 2) / 4);
+  const fx = bx - 2 * strip, fy = by + 2 * strip, cx = Math.floor(fx), cy = Math.floor(fy), d = dd - 4 * strip;
+  // Lying pavers cover cells (k, k) and (k + 1, k) (d 0, 1); standing ones (k, k + 1) and (k, k + 2) (d -1, -2).
+  const lying = d >= 0, k = lying ? cy : cx;
+  const x0 = lying ? (d === 0 ? cx : cx - 1) : k, y0 = lying ? cy : k + 1;
+  const [ax, ay] = lying ? [2, 1] : [1, 2];
+  o.lx = (fx - x0) * HB_W; o.ly = (fy - y0) * HB_W; o.w = ax * HB_W; o.h = ay * HB_W;
+  // Its corners back in the tile's pixels: inside it, or across its edge.
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [ux, uy] of [[0, 0], [ax, 0], [0, ay], [ax, ay]]) {
+    const qx = x0 + ux + 2 * strip, qy = y0 + uy - 2 * strip;
+    const X = ((qx + qy) * k2) / 2 - 0.5, Y = ((qx - qy) * k2) / 2 - 0.5;
+    minX = Math.min(minX, X); maxX = Math.max(maxX, X); minY = Math.min(minY, Y); maxY = Math.max(maxY, Y);
   }
-  const img = g.createImageData(S, S), px4 = img.data, J = 0.05;
+  o.fixed = minX < 0 || maxX > S || minY < 0 || maxY > S;
+  o.id = ((lying ? 0 : 1) * 8 + (((k % 8) + 8) % 8)) * 4 + (((strip % 4) + 4) % 4);
+};
+
+interface BrickStyle {
+  /** Joint width either side (px) and its wobble from brick to brick; corners' radius. */
+  joint: number; wobble: number; round: number;
+  /** Mean tone and spread; share of bricks sunk, cracked, chipped. */
+  tone: number; spread: number; sunk: number; cracked: number; chipped: number;
+  /** Joint colour (grit), and the share of joints with moss. */
+  grit: [number, number, number]; moss: number;
+}
+const NEW_BRICKS: BrickStyle = { joint: 1.1, wobble: 0.3, round: 3, tone: 128, spread: 8, sunk: 0.04, cracked: 0.03, chipped: 0.04, grit: [66, 63, 58], moss: 0 };
+const OLD_BRICKS: BrickStyle = { joint: 2.0, wobble: 1.8, round: 6, tone: 120, spread: 11, sunk: 0.16, cracked: 0.1, chipped: 0.12, grit: [56, 53, 46], moss: 0.18 };
+
+function pavers(g: Ctx, x: number, y: number, v: number, rng: Rng, layout: BrickLayout, st: BrickStyle): void {
+  const img = g.createImageData(S, S), px4 = img.data;
   const rel = reliefCtx ? g.createImageData(S, S) : null, rel4 = rel?.data;
+  // A patch of newer bricks inside variants 1 and 3, clear of the tile's edges; in the old lanes, in variant 3, a brick
+  // or two of red instead (敬文里).
+  const red = st === OLD_BRICKS && v === 3;
+  const patch = v === 1 || v === 3 ? { x: 50 + rng() * (S - 150), y: 50 + rng() * (S - 150), w: red ? 16 + rng() * 14 : 40 + rng() * 50, h: red ? 20 + rng() * 26 : 40 + rng() * 50, red } : null;
+  const b: Brick = { id: 0, lx: 0, ly: 0, w: 0, h: 0, fixed: false };
+  const cracks: { x: number; y: number; w: number; h: number; id: number }[] = [];
+  const seenCrack = new Set<number>();
+  /** Each brick's random draws, by brick and variant key. Cracks only where the bricks lie square to the tile. */
+  const drawn = new Map<number, number[]>(), square = layout !== herringboneLayout;
   for (let py = 0; py < S; py++) {
     for (let px = 0; px < S; px++) {
-      // u across the tile (along the lane), v down it; into the pavers' frame.
-      const bx = (px + 0.5 + py + 0.5) / (Math.SQRT2 * HB_W), by = (px + 0.5 - py - 0.5) / (Math.SQRT2 * HB_W);
-      // The cell, moved back by whole repeats along (2, -2) into the strip of diagonals d = -2..1.
-      const dd = Math.floor(bx) - Math.floor(by), strip = Math.floor((dd + 2) / 4);
-      const fx = bx - 2 * strip, fy = by + 2 * strip, cx = Math.floor(fx), cy = Math.floor(fy), d = dd - 4 * strip;
-      // Lying pavers cover cells (k, k) and (k + 1, k) (d 0, 1); standing ones (k, k + 1) and (k, k + 2) (d -1, -2).
-      const lying = d >= 0, k = lying ? cy : cx;
-      const lx = lying ? fx - (d === 0 ? cx : cx - 1) : fx - k, ly = lying ? fy - cy : fy - (k + 1);
-      const [ax, ay] = lying ? [2, 1] : [1, 2];
-      const edge = Math.min(lx, ax - lx, ly, ay - ly);
-      let t = tones[((lying ? 0 : 1) * 8 + (((k % 8) + 8) % 8)) * 4 + (((strip % 4) + 4) % 4)];
-      // Worn round on top: lighter along one long edge, darker along the other.
-      if (edge < J) t = 74;
-      else if (edge < J * 2.5) t += (lying ? ly < 0.5 : lx < 0.5) ? 9 : -9;
+      layout(px, py, b);
+      const key = b.fixed ? 0 : v + 1, bk = b.id * 8 + key;
+      let draws = drawn.get(bk);
+      if (!draws) drawn.set(bk, (draws = Array.from({ length: 15 }, (_, salt) => hash3(b.id, key, salt))));
+      const h = (salt: number) => draws![salt];
+      // The brick's own outline: each side in or out a little (the old ones a lot), the corners worn round.
+      const jl = st.joint + (h(11) - 0.5) * st.wobble, jr = st.joint + (h(12) - 0.5) * st.wobble;
+      const jt = st.joint + (h(13) - 0.5) * st.wobble, jb = st.joint + (h(14) - 0.5) * st.wobble;
+      const ex = Math.min(b.lx - jl, b.w - b.lx - jr), ey = Math.min(b.ly - jt, b.h - b.ly - jb);
+      const chip = h(5) < st.chipped ? Math.floor(h(6) * 4) : -1;
+      const corner = (b.lx < b.w / 2 ? 0 : 1) + (b.ly < b.h / 2 ? 0 : 2);
+      const R = st.round + (chip === corner ? 5 + h(7) * 4 : 0);
+      const e = ex < R && ey < R ? R - Math.hypot(R - ex, R - ey) : Math.min(ex, ey);
       const i = (py * S + px) * 4;
-      px4[i] = t + 2; px4[i + 1] = t + 1; px4[i + 2] = t - 2; px4[i + 3] = 255;
-      if (rel4) {
-        // In relief: the joint down, the paver's edges rounded off.
-        const k = edge < J ? RELIEF.joint : edge < J * 3 ? RELIEF.joint + (RELIEF.ground - RELIEF.joint) * ((edge - J) / (J * 2)) : RELIEF.ground;
-        rel4[i] = rel4[i + 1] = rel4[i + 2] = Math.round(255 * k); rel4[i + 3] = 255;
+      let r: number, gg: number, bl: number, k: number;
+      if (e < 0) {
+        // The joint: dark grit, here and there sand, in the old lanes moss.
+        const sand = hash3(px >> 2, py >> 2, 7) < 0.12 ? 18 : 0;
+        const mossy = st.moss && hash3(px >> 3, py >> 3, v + 3) < st.moss;
+        [r, gg, bl] = mossy ? [62, 76, 48] : [st.grit[0] + sand, st.grit[1] + sand, st.grit[2] + sand * 0.7];
+        k = RELIEF.joint;
+      } else {
+        const inPatch = patch && !b.fixed && px > patch.x && px < patch.x + patch.w && py > patch.y && py < patch.y + patch.h;
+        const odd = h(1);
+        let t = st.tone + (h(2) - 0.5) * 2 * st.spread;
+        if (odd < 0.05) t -= 12 + h(3) * 10; else if (odd > 0.97) t += 10;
+        const sunk = h(4) < st.sunk;
+        if (sunk) t -= 12;
+        // Worn round: the face falls away into the joint, darker with the dirt in it.
+        if (e < 3) t -= (1 - e / 3) * (st === OLD_BRICKS ? 22 : 15);
+        // Mottled: a few pixels' grain in the concrete.
+        t += (hash3(px, py, 31) - 0.5) * 7 + (hash3(px >> 2, py >> 2, 32) - 0.5) * 6;
+        if (chip === corner && e < R) t -= 8;
+        const warm = h(8) < 0.18 ? 4 : h(8) > 0.88 ? -3 : 0;
+        if (inPatch && patch!.red) [r, gg, bl] = [t + 18, t - 22, t - 30];
+        else if (inPatch) { t = 140 + (h(2) - 0.5) * 8 + (e < 2 ? -8 : 0); [r, gg, bl] = [t, t, t + 1]; }
+        else [r, gg, bl] = [t + 2 + warm, t + 1, t - 2 - warm];
+        k = RELIEF.ground - (sunk ? 0.025 : 0) - (e < 3 ? (1 - e / 3) * (RELIEF.ground - RELIEF.joint) * 0.6 : 0);
+        if (square && h(9) < st.cracked && !b.fixed && !seenCrack.has(bk)) {
+          seenCrack.add(bk);
+          cracks.push({ x: px - b.lx, y: py - b.ly, w: b.w, h: b.h, id: b.id });
+        }
       }
+      px4[i] = Math.max(0, Math.min(255, r)); px4[i + 1] = Math.max(0, Math.min(255, gg)); px4[i + 2] = Math.max(0, Math.min(255, bl)); px4[i + 3] = 255;
+      if (rel4) { rel4[i] = rel4[i + 1] = rel4[i + 2] = Math.round(255 * k); rel4[i + 3] = 255; }
     }
   }
   g.putImageData(img, x, y);
@@ -1998,19 +2117,48 @@ function herringbone(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
     tmp.getContext('2d')!.putImageData(rel, 0, 0);
     reliefCtx.drawImage(tmp, x, y);
   }
-  if (v === 3) {
-    // Oil and old stains where cars stand.
-    for (let i = 0; i < 8; i++) {
-      g.fillStyle = `rgba(40,38,34,${0.08 + rng() * 0.1})`;
-      g.beginPath();
-      g.ellipse(x + 20 + rng() * (S - 40), y + 20 + rng() * (S - 40), 6 + rng() * 14, 4 + rng() * 8, rng() * Math.PI, 0, Math.PI * 2);
-      g.fill();
+  // Cracks across a brick, from edge to edge with a kink (the bricks inside the tile).
+  g.strokeStyle = 'rgba(40,38,34,0.55)';
+  g.lineWidth = 0.8;
+  for (const c of cracks) {
+    const across = c.w < c.h;
+    g.beginPath();
+    if (across) {
+      const ya = y + c.y + c.h * (0.3 + hash3(c.id, v, 1) * 0.4);
+      g.moveTo(x + c.x + 1, ya);
+      g.lineTo(x + c.x + c.w * 0.5, ya + (hash3(c.id, v, 2) - 0.5) * 6);
+      g.lineTo(x + c.x + c.w - 1, ya + (hash3(c.id, v, 3) - 0.5) * 8);
+    } else {
+      const xa = x + c.x + c.w * (0.3 + hash3(c.id, v, 1) * 0.4);
+      g.moveTo(xa, y + c.y + 1);
+      g.lineTo(xa + (hash3(c.id, v, 2) - 0.5) * 6, y + c.y + c.h * 0.5);
+      g.lineTo(xa + (hash3(c.id, v, 3) - 0.5) * 8, y + c.y + c.h - 1);
     }
+    g.stroke();
+  }
+  // Stains, clear of the tile's edges: damp patches (variant 1), oil where cars stand (3), and in the old lanes
+  // the dark of the damp in the lows (all but 0).
+  const stains = v === 3 ? 8 : v === 1 ? 4 : st === OLD_BRICKS && v ? 3 : 0;
+  for (let n = 0; n < stains; n++) {
+    const sx = x + 24 + rng() * (S - 48), sy = y + 24 + rng() * (S - 48), rx = 6 + rng() * (v === 3 ? 16 : 22), ry = 4 + rng() * 10;
+    const grad = g.createRadialGradient(sx, sy, 0, sx, sy, Math.max(rx, ry));
+    grad.addColorStop(0, `rgba(${v === 3 ? '34,32,30' : '52,54,50'},${0.12 + rng() * 0.12})`);
+    grad.addColorStop(1, 'rgba(40,40,38,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.ellipse(sx, sy, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+    g.fill();
   }
   speckle(g, x, y, S, S, rng, 0.1, 700);
-  streetWear(g, x, y, S, S, rng, v === 2 ? 4 : 0);
+  streetWear(g, x, y, S, S, rng, v === 2 ? 5 : 1);
 }
-Object.assign(PAINTERS, { [Row.Herringbone]: herringbone } satisfies Record<number, Painter>);
+
+Object.assign(PAINTERS, {
+  [Row.Herringbone]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, herringboneLayout, NEW_BRICKS),
+  [Row.BrickBond]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAcross, NEW_BRICKS),
+  [Row.BrickAlong]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAlong, NEW_BRICKS),
+  [Row.BrickOld]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAcross, OLD_BRICKS),
+} satisfies Record<number, Painter>);
 
 // ---------- the landmarks drawn each in its own way (ISSUES B60) ----------
 
@@ -2541,7 +2689,7 @@ const GRAIN = { paving: 0.55, slabs: 0.35, other: 0.4 };
 /** The grey bricks' grid in a Row.Brick tile (bricks across, courses up): the shader draws the joints on it (buildings.ts). */
 export const BRICK_GRID: [number, number] = [15, 50];
 const SLAB_ROWS = new Set<number>([Row.Sidewalk, Row.Tiles]);
-const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone]);
+const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone, Row.BrickBond, Row.BrickAlong, Row.BrickOld]);
 
 /**
  * A tile of mid-grey noise, laid over each cell in 'overlay' mode (grey leaves the colour as it is).

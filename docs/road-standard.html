@@ -179,6 +179,7 @@ code { font: 12.5px Menlo, Consolas, monospace; background: #f0ece3; padding: 0 
   <div class="draw"><canvas data-section="lane,laneN,laneO"></canvas><div class="cap">横断面，同一比例：宽巷两边 1.2 m 人行道；窄巷沥青到墙根，两边 0.3 m 水泥收边带排水；老巷小方石从墙铺到墙，沿房子三排顺铺</div></div>
   <div class="scroll"><table class="spec">
     <tr><td>车行道</td><td><span class="chip" style="background:#57585b"></span>浅灰沥青 <code>#57585b</code>（比马路旧一些）；老巷用花岗岩小方石（<code>Facade.Setts</code>）：约 10 cm 一排横铺，每块 9–17 cm 长，逐排错缝，中灰带几块深色、偏暖的，潮的地方缝里长青苔；沿房子各三排顺着巷子铺（照醋库巷）</td></tr>
+    <tr><td>砖铺（11-05）</td><td>照全景：古城大半的小巷是约 20×10 cm 的灰色混凝土砖，墙到墙满铺、车照开。铺法有横排错缝（最多，大王家巷）、人字纹（定慧寺巷、财神里弄）、顺排（东百花巷）、老砖（磨圆下沉、缝宽发黑，敬文里）；有的中间一条沥青、两边砖（殿基巷）。每块砖深浅不同、缝发黑，远看也是一块块的砖，绝不画成一整片水泥。哪段铺什么记在 <code>scripts/lib/lanePaving.mjs</code>（R61）</td></tr>
     <tr><td>标线</td><td>不画（大儒巷现实里有白边线，钮家巷、庙堂巷都没有，统一不画）</td></tr>
     <tr><td>人行道</td><td>宽巷两边各 1.2 m，同一种花岗岩砖，<b>不铺盲道</b>；窄巷、老巷没有人行道</td></tr>
     <tr><td>铺到墙根</td><td>窄巷的沥青比路宽多铺 0.8 m，外面再一道 0.3 m 浅灰水泥收边；房子可以盖到离路边 0.3 m 处，所以沥青一直铺到墙根</td></tr>

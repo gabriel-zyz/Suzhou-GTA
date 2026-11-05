@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, standardOf, type RoadData, type WorldData } from './types';
-import { MeshBuilder, addFlatPolygon, addRibbon, v3 } from './meshBuilder';
+import { MeshBuilder, addFlatPolygon, addRibbon, ribbonEdges, v3 } from './meshBuilder';
 import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
@@ -92,15 +92,29 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   for (const r of roads) {
     const s = standardOf(r);
     // Pedestrian and stone streets are paved in tiles and slabs (pavedStreets.ts), their bridges' ends too.
-    // So are brick carriageways (人字纹砖, 定慧寺巷), from the edge of each street they meet.
+    // So are brick lanes (ISSUES R61), from the edge of each street they meet; a narrow one keeps the concrete
+    // band at the walls, the brick running on to it.
     // A bridge's way runs on over land at each end (OSM): there it is its street, in the street's own
     // surface, under the streets above it; over the water its deck (terrain.ts) carries it (ISSUES R46).
-    if (isPaved(s) || r.hb) continue;
+    if (isPaved(s)) continue;
     const p = trimEnds(r.p, trimAt(r, 0), trimAt(r, r.p.length - 2));
     if (p.length < 4) continue;
     // (The moat belt's footpath is tarmac, as a lane's; its 盘门 stretch porous concrete, the footway colour: R43.)
     const y = roadLevel(r.s, r.k);
+    if (r.hb) {
+      // (Only the two bands at the walls: a sheet the whole width under the brick would show through it further off,
+      // the ground layers being pulled toward the camera in depth.)
+      if (s === RoadStandard.Lane && r.w < 5.5) addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
+      continue;
+    }
     if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, y, COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, y, COLORS.footway); continue; }
+    // A lane of asphalt with brick to the walls each side (殿基巷): the asphalt only down the middle, clear of the brick
+    // (pavedStreets.ts, SIDE_IN 0.8 m in over the lane's edge), the concrete bands at the walls.
+    if (r.hs) {
+      addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
+      addRibbon(asphalt, p, r.w - 1.6 + 0.1, y, COLORS.asphalt[RoadStandard.Lane], trackLanes(r, s));
+      continue;
+    }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
     if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
@@ -276,4 +290,14 @@ export function trimEnds(p: number[], a: number, b: number): number[] {
   for (let k = si + 1; k <= ei; k++) out.push(p[k * 2], p[k * 2 + 1]);
   out.push(ex, ey);
   return out;
+}
+
+/** The two strips of a ribbon between widths `inner` and `outer` along a map-space polyline (a brick lane's bands at the walls). */
+function addBands(builder: MeshBuilder, flat: number[], inner: number, outer: number, y: number, color: THREE.Color): void {
+  const a = ribbonEdges(flat, inner), b = ribbonEdges(flat, outer);
+  for (let i = 0; i + 3 < flat.length; i += 2) {
+    const j = i + 2;
+    builder.quad(v3(b.left[i], b.left[i + 1], y), v3(a.left[i], a.left[i + 1], y), v3(a.left[j], a.left[j + 1], y), v3(b.left[j], b.left[j + 1], y), color, UP);
+    builder.quad(v3(a.right[i], a.right[i + 1], y), v3(b.right[i], b.right[i + 1], y), v3(b.right[j], b.right[j + 1], y), v3(a.right[j], a.right[j + 1], y), color, UP);
+  }
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard, TREE_STRIDE, isPaved, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, GRANITE_GAIN } from './facadeAtlas';
-import { APRON, ROAD_Y } from './ground';
+import { APRON, EDGE_BAND, ROAD_Y } from './ground';
 import { roadLevel } from './surfaceLevels';
 import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
@@ -27,8 +27,11 @@ import type { WallCollider } from './collision';
 // lanes, which cars use, nor where a lane crosses a 步行街 that goes on beyond it:
 // 观前街 runs straight across 邵磨针巷, whose ends are paved and gated further back).
 // The paved squares (玄妙观's forecourt and court, 北局) take the same tiles.
-// A lane whose carriageway is brick (`hb`, 定慧寺巷: 人字纹砖) is paved here too, over its
-// asphalt and only between its kerbs, from the edge of each street it meets; no thresholds or balls.
+// A lane paved in brick (`hb`, ISSUES R61: grey concrete pavers in rows across it, herringbone at 定慧寺巷,
+// old and worn at 敬文里) is paved here too, over its asphalt, from the edge of each street it meets: between its
+// kerbs where it has pavements, else on to the concrete band at the walls; no thresholds or balls. Where two
+// brick lanes meet, the one carrying on across (then the wider) runs through and the other stops at its edge.
+// A lane of asphalt with brick to the walls each side (`hs`, 殿基巷) gets the two strips of brick.
 // The geometry goes into the building chunks, which share the facade atlas material.
 
 const Y = ROAD_Y[RoadClass.Pedestrian];
@@ -54,6 +57,12 @@ const WIDE = 10;
 /** Stone balls: radius, and how far in from the threshold. */
 const BALL = 0.28, BALL_IN = 1.2;
 export const BALL_RADIUS = BALL;
+/** The brick lanes' facade kinds by `hb` (types.ts). */
+const BRICK_KINDS: Record<number, number> = { 1: Facade.Herringbone, 2: Facade.BrickBond, 3: Facade.BrickAlong, 4: Facade.BrickOld };
+/** How far out a brick lane's brick reaches: its kerbs, or for a lane too narrow for pavements the concrete band at the walls. */
+const brickHalf = (e: GraphEdge) => e.w / 2 + (e.s === RoadStandard.Lane && e.w < 5.5 ? APRON - EDGE_BAND : 0);
+/** A lane of asphalt with brick by the walls (殿基巷): the brick reaches this far in over the asphalt's edge. */
+const SIDE_IN = 0.8;
 /**
  * Clear gap between neighbouring balls (and between the end balls and the street's edges): as near
  * this as the width allows, and never more than GAP_MAX. An e-bike (collision radius 0.38 m) gets
@@ -112,8 +121,9 @@ interface Run {
   /** Threshold and stone balls at the start / end. */
   gate0: boolean;
   gate1: boolean;
-  /** A lane's brick carriageway (人字纹砖) rather than a street paved to the walls. */
-  brick?: boolean;
+  /** A brick lane (its facade kind) rather than a street paved to the walls; `sides`, only its strips by the walls. */
+  brick?: number;
+  sides?: boolean;
   /** A bridge's way: paved only where it runs over land at each end, its deck carrying it over the water (ISSUES R46). */
   bridge?: boolean;
   /** The wider paved street this one starts / ends at the edge of: the corner between them is filled (ISSUES R60). */
@@ -168,11 +178,21 @@ export class PavedStreets {
         : o.w !== e.w ? o.w > e.w : named(o) !== named(e) ? named(o) > named(e) : named(o) && o.name !== e.name ? o.name < e.name : o.id < e.id;
     const traffic = (e: GraphEdge) => !e.elevated && e.s !== null && e.s <= RoadStandard.Lane;
     for (const e of graph.edges) {
-      if (world.roads[e.road]?.hb && !e.elevated) {
-        // A brick carriageway: from the carriageway edge of each street it meets (unless that is brick too).
-        const end = (node: number) => Math.max(0, ...graph.nodes[node].edges.map((id) => graph.edges[id]).filter((o) => o !== e && !world.roads[o.road]?.hb && o.s !== null).map((o) => o.w / 2));
+      const road = world.roads[e.road];
+      if ((road?.hb || road?.hs) && !e.elevated) {
+        // A brick lane: from the carriageway edge of each street it meets; straight on into another piece, from the
+        // joint; where brick lanes meet, from the edge of the one that runs through (carrying on across, then wider).
+        const brickOf = (o: GraphEdge) => !!world.roads[o.road]?.hb;
+        const through = (o: GraphEdge, node: number) => graph.nodes[node].edges.some((id) => graph.edges[id] !== o && same(graph.edges[id], o));
+        const beats = (o: GraphEdge, node: number) => through(o, node) !== through(e, node) ? through(o, node) : o.w !== e.w ? o.w > e.w : o.id < e.id;
+        const end = (node: number) => {
+          const others = graph.nodes[node].edges.map((id) => graph.edges[id]).filter((o) => o !== e && o.s !== null);
+          if (others.length === 1 && !(road.hb && !brickOf(others[0]) && others[0].s !== RoadStandard.Lane)) return 0;
+          return Math.max(0, ...others.map((o) => (!brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
+        };
         const t0 = end(e.a), t1 = e.line.length - end(e.b);
-        if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: true });
+        const kind = road.hb ? BRICK_KINDS[road.hb] ?? Facade.BrickBond : Facade.BrickBond;
+        if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: kind, sides: !road.hb });
         continue;
       }
       if (!isPaved(e.s) || e.elevated) continue;
@@ -342,7 +362,7 @@ export class PavedStreets {
     let hit = false;
     this.graph.forEachNear(x, y, 16, (e, s, d) => {
       // `pastEnds` false: not past either end of the street's line, where the distance is to its end point.
-      if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= e.w / 2 + (r.brick ? 0 : APRON - 0.1) && !(r.bridge && (this.terrain.deckAt(x, y) || this.terrain.inWater(x, y))));
+      if (!hit && (pastEnds || (s > 0.01 && s < e.line.length - 0.01))) hit = this.runs.some((r) => r.e === e && !r.sides && s >= r.t0 - 0.05 && s <= r.t1 + 0.05 && d <= (r.brick ? brickHalf(e) : e.w / 2 + APRON - 0.1) && !(r.bridge && (this.terrain.deckAt(x, y) || this.terrain.inWater(x, y))));
     });
     if (!hit) for (const t of this.corners) if (inTri(x, y, t)) return true;
     return hit;
@@ -383,18 +403,22 @@ export class PavedStreets {
       const e = r.e;
       leg.edge = e;
       if (r.brick) {
-        // Over the asphalt, between the kerbs, in pieces every 3 m.
-        const half = e.w / 2, h = roadLevel(e.s, e.k) + 0.003;
+        // Over the asphalt, in pieces every 3 m: between the kerbs, or on to the band at the walls; the strips by the
+        // walls only where the lane is asphalt down the middle.
+        const half = brickHalf(e), h = roadLevel(e.s, e.k) + 0.003;
+        const bands: [number, number][] = r.sides ? [[-half, -(e.w / 2 - SIDE_IN)], [e.w / 2 - SIDE_IN, half]] : [[-half, half]];
+        const uv = (s: number, l: number): [number, number] => [s / BAY, l + V0];
         for (let sa = r.t0; sa < r.t1 - 0.01; sa += 3) {
           const sb = Math.min(sa + 3, r.t1);
-          this.graph.point(leg, sa, -half, pa);
-          this.graph.point(leg, sa, half, pb);
-          this.graph.point(leg, sb, half, pc);
-          this.graph.point(leg, sb, -half, pd);
-          const uv = (s: number, l: number): [number, number] => [s / BAY, l + V0];
-          const surf: Surface = { kind: Facade.Herringbone, seed: 11 + (e.id % 7), uv: [uv(sa, -half), uv(sa, half), uv(sb, half), uv(sb, -half)] };
-          at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), TINT.paving, UP, surf);
-          pieces++;
+          for (const [l0, l1] of bands) {
+            this.graph.point(leg, sa, l0, pa);
+            this.graph.point(leg, sa, l1, pb);
+            this.graph.point(leg, sb, l1, pc);
+            this.graph.point(leg, sb, l0, pd);
+            const surf: Surface = { kind: r.brick, seed: 11 + (e.id % 7), uv: [uv(sa, l0), uv(sa, l1), uv(sb, l1), uv(sb, l0)] };
+            at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), TINT.paving, UP, surf);
+            pieces++;
+          }
         }
         continue;
       }

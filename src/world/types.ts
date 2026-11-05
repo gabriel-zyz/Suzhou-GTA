@@ -243,8 +243,13 @@ export interface RoadData {
   kp?: 1 | 2;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
   s?: RoadStandard;
-  /** The carriageway is paved in grey concrete pavers laid herringbone (人字纹砖), not asphalt (定慧寺巷). */
-  hb?: 1;
+  /**
+   * The lane is paved in grey concrete pavers, not asphalt (ISSUES R61): 1 herringbone (人字纹, 定慧寺巷), 2 rows across
+   * the lane each half a brick on (横排错缝, 大王家巷), 3 rows along it, 4 old ones worn, sunk and patched (敬文里).
+   */
+  hb?: 1 | 2 | 3 | 4;
+  /** Asphalt down the middle, brick on to the walls each side (殿基巷; a lane without pavements). */
+  hs?: 1;
   /** Behind a barrier gate (道闸, 苏州大学): the town's traffic doesn't drive in, though cars may (the player's). */
   nt?: 1;
   /** Yellow no-parking lines along each kerb: 1 double, no parking (禁停线, 苏州大学's roads); 2 single, no waiting (吉由巷, B115). */
