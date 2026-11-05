@@ -10,6 +10,7 @@ import { BUS, busGeometry } from './bus';
 import { centreTopOf, cycleFar, cycleGeometry, cycleKind, cycleWheel } from './cycles';
 import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
+import { boxMatrix, rattleMatrix, type Rattle } from './rattle';
 import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
 
 const CHUNK_SIZE = 200;
@@ -252,6 +253,8 @@ export interface Vehicle {
   roll?: number;
   /** Colour of a delivery box on the rack (a scooter taken from a delivery rider). */
   box?: THREE.Color;
+  /** Ridden by the player, a bike or scooter shaken by the road and its box rocking on the rack (rattle.ts, ISSUES V41). */
+  rattle?: Rattle;
   /** A standalone vehicle's body on its springs, its wheels turning (suspension.ts), and the wheels. */
   sway?: Sway;
   wheels?: THREE.Object3D[];
@@ -393,6 +396,8 @@ export class Fleet {
   } | null = null;
   private readonly body = new THREE.Matrix4();
   private readonly unbody = new THREE.Matrix4();
+  /** A ridden bike or scooter shaken by the road (ISSUES V41). */
+  private readonly shaken = new THREE.Matrix4();
   private readonly wheel = new THREE.Matrix4();
   /** The parked cars, for switching them between full and plain by distance (lodUpdate). */
   private readonly parkedCars: Vehicle[] = [];
@@ -834,6 +839,9 @@ export class Fleet {
     object.rotation.order = 'YXZ';
     if (v.box) {
       const box = new THREE.Mesh(deliveryBoxGeometry(), vehicleMaterial(v.box));
+      // (Rocked on its straps by sync: ISSUES V41.)
+      box.name = 'box';
+      box.matrixAutoUpdate = false;
       box.castShadow = true;
       object.add(box);
     }
@@ -890,11 +898,21 @@ export class Fleet {
     v.object.rotation.y = v.heading;
     v.object.rotation.x = -pitch;
     v.object.rotation.z = lean;
+    // Ridden over stone, a bike or scooter shaken by the road, wheels and all, its box rocking on the rack (ISSUES V41).
+    const rattle = v.driven ? v.rattle : undefined;
+    if (v.box) {
+      const box = v.object.getObjectByName('box');
+      if (box) {
+        if (rattle) boxMatrix(box.matrix, rattle);
+        else box.matrix.identity();
+      }
+    }
     if (v.sway && v.wheels) {
       // The body on its springs; the wheels, children of the body, undo that to stay on the ground.
       const body = bodyMatrix(this.body, v.sway, v.type);
       const object = v.object;
       object.updateMatrix();
+      if (rattle) object.matrix.multiply(rattleMatrix(this.shaken, rattle, spotsOf(v)));
       object.matrix.multiply(body);
       object.matrix.decompose(object.position, object.quaternion, object.scale);
       this.unbody.copy(body).invert();

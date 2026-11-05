@@ -42,3 +42,11 @@ export const PLANTER_GAP = 1.0;
  */
 export const STATION_Y = { plaza: 1.0, walk: 0.06, pontoon: -1.15 };
 
+
+/**
+ * What the ground is paved with where a bike or scooter rolls (Terrain.pavingAt; vehicles/rattle.ts shakes it by
+ * this, ISSUES V41): asphalt; grey concrete pavers (a brick lane's, R61), old ones worn round and sunk; small granite
+ * setts (老巷); granite slabs (石板路, a stone bridge); a pedestrian street's big tiles (步行街); a pavement's (人行道).
+ */
+export const Paving = { Asphalt: 0, Pavers: 1, OldPavers: 2, Setts: 3, Slabs: 4, Tiles: 5, Sidewalk: 6 } as const;
+export type Paving = (typeof Paving)[keyof typeof Paving];

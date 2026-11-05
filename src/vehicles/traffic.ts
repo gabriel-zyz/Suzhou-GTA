@@ -15,6 +15,7 @@ import type { Exhaust } from './exhaust';
 import type { Headlights } from './headlights';
 import { BIKE, BODY_COLORS, LIE_LIFT, LIE_ROLL, VEHICLE_TIME, VEHICLE_TYPES, VehicleType, WHEELS, bikeCranksGeometry, deliveryBoxGeometry, isCycle, riddenBikeGeometry, rimGeometry, shareGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry, wheelSpots, type WheelSpot } from './models';
 import { bodyMatrix, newSway, swayStep, wheelMatrix, type Sway } from './suspension';
+import { boxMatrix, feel, newRattle, rattleMatrix, rattleStep, type Rattle } from './rattle';
 import { CHARACTERS } from '../people/characters';
 import { LEVEL_GAP, MASS, addDent, wear, massOf, addKick, clearKick, contact, groundPose, impulse, inertiaOf, newKick, sizeOf, spinFrom, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { Light, type Signals } from './signals';
@@ -79,6 +80,8 @@ const GRAVITY = 13;
 /** Drawn within this of the camera whatever the view (m), and out to this beyond its edges (m, for their shadows). */
 const SEEN_NEAR = 15;
 const SEEN_MARGIN = 4;
+/** Nearer the player than this (m), a bike or scooter shakes over the stones and its box rocks (ISSUES V41); further off it couldn't be seen to. */
+const RATTLE_NEAR = 50;
 /** How quickly a vehicle's sideways speed can change, steering across a lane (m/s²). */
 const SIDLE = 3;
 /** Deceleration (m/s²) of a vehicle shoved by a crash, scrubbing along on its tyres. */
@@ -294,6 +297,8 @@ interface Agent {
   doorsOpen: number;
   /** The body on its springs and the wheels turning (suspension.ts). */
   sway: Sway;
+  /** A bike or scooter near the player: shaken by the road and its box rocking (rattle.ts, ISSUES V41). */
+  rattle?: Rattle;
   /** Its one dent (models.ts dentOf: x, height, z, depth) and how worn it is (1 new). */
   dent: THREE.Vector4;
   health: number;
@@ -647,6 +652,8 @@ export class Traffic {
   private readonly seat = new THREE.Matrix4();
   private readonly body = new THREE.Matrix4();
   private readonly wheel = new THREE.Matrix4();
+  /** A box rocked on its rack (ISSUES V41). */
+  private readonly rocked = new THREE.Matrix4();
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
   /** Who sits in each parked car with someone in it (Fleet occupied), chosen when first seen. */
@@ -2042,6 +2049,11 @@ export class Traffic {
       // Far off, the ground asked again only every half metre (ISSUES F16).
       this.terrain.followGround(a, dist > FAR_GROUND ? 0.5 : 0);
       swayStep(a.sway, a.type, dt, a.speed, a.heading, a.z);
+      if (isCycle(a.type) && a.rider && dist < RATTLE_NEAR) {
+        const r = (a.rattle ??= newRattle(a.id)), k = cycleKind(a.type, a.variant);
+        feel(r, a.x, a.y, (x, y) => this.terrain.pavingAt(x, y));
+        rattleStep(r, dt, a.speed, a.acc, a.lean, k.ride, k.wheels, !!k.rack && !!BOX_COLORS[a.rider.type]);
+      } else a.rattle = undefined;
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
@@ -2494,10 +2506,11 @@ export class Traffic {
       this.cranks.setMatrixAt(cranks, this.crank.multiplyMatrices(m, this.crankFrame));
       this.cranks.setColorAt(cranks++, color);
     };
-    const box = (rider: Look | null, m: THREE.Matrix4) => {
+    const box = (rider: Look | null, m: THREE.Matrix4, rattle?: Rattle) => {
       const color = rider ? BOX_COLORS[rider.type] : null;
       if (!color || boxes >= this.boxes.instanceMatrix.count) return;
-      this.boxes.setMatrixAt(boxes, m);
+      // Rocking on its straps (ISSUES V41).
+      this.boxes.setMatrixAt(boxes, rattle ? this.rocked.multiplyMatrices(m, boxMatrix(this.body, rattle)) : m);
       this.boxes.setColorAt(boxes++, color);
     };
     for (const a of this.agents) {
@@ -2513,6 +2526,8 @@ export class Traffic {
       const footDown = a.rider && isCycle(a.type) ? 1 - THREE.MathUtils.smoothstep(Math.abs(a.speed), 0.15, 0.9) : 0;
       this.e.set(-pitch, a.heading, a.lean + FOOT_LEAN * footDown);
       this.m.compose(this.p.set(a.x, y, -a.y), this.q.setFromEuler(this.e), this.one);
+      // A bike or scooter shaken by the road, the rider and all with it (ISSUES V41).
+      if (a.rattle) this.m.multiply(rattleMatrix(this.body, a.rattle, cycleKind(a.type, a.variant).wheels));
       if (pools && (a.type !== VehicleType.Car || a.lamps.x > 0.75) && a.type !== VehicleType.Bike) {
         pools.add(this.m, a.spec.hl, a.type === VehicleType.Ebike ? 0.45 : a.spec.hw / 0.9, a.type === VehicleType.Ebike ? 0.55 : a.type === VehicleType.Bus ? 1.15 : 1);
         // The tail lamps' red behind, brighter on the brakes (ISSUES B124).
@@ -2616,7 +2631,7 @@ export class Traffic {
         this.seat.makeTranslation(0, kind.deck ?? 0.12, 0);
         this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), a.rider, standPose(this.stand, kind.feet!, kind.grips ? [kind.grips[0], kind.grips[1] - (kind.deck ?? 0), kind.grips[2]] : null, s, THREE.MathUtils.clamp(a.acc * 0.03, -0.1, 0.15)));
       } else if (a.rider) {
-        if (!kind || kind.rack) box(a.rider, this.m);
+        if (!kind || kind.rack) box(a.rider, this.m, a.rattle);
         if (a.type === VehicleType.Bike) {
           // Pedalling: the cranks turn once for every two turns of the wheel (BIKE.gear), the feet with them.
           const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;

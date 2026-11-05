@@ -2,8 +2,9 @@ import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData }
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
-import { APRON, PLANTER_GAP, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
+import { APRON, PLANTER_GAP, Paving, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
 import { inRing, junctionFills, type JunctionFill } from './junctionFills';
+import { asphaltTrims, trimEnds } from './roadTrims';
 import { StationLayout, platformHeight, type Platform } from './stationLayout';
 import type { RampartIndex } from './ramparts';
 
@@ -294,6 +295,12 @@ export interface Deck {
   median?: number;
 }
 
+/** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
+const CAR_ROAD = 4.5;
+
+/** A bridge paved in stone slabs, not tarmac (canals.ts draws it so): an arch, an old lane's, a footbridge, a narrow one. */
+export const stoneDeck = (d: Deck): boolean => d.arched || !!d.paved || d.k > RoadClass.Minor || d.hw * 2 < CAR_ROAD;
+
 /** Depth of a flat deck's slab under its tarmac over the water, and of a moat bridge's girder (canals.ts draws them). */
 export const DECK_SLAB = 0.45;
 export const MOAT_SLAB = 0.95;
@@ -494,6 +501,10 @@ export class Terrain {
   private readonly roadGrid = new SegmentGrid(16);
   private readonly roadHw = new Map<number, number>();
   private readonly roadY = new Map<number, number>();
+  /** The roads not paved in asphalt (ISSUES V41): their paving, and the half width of asphalt down the middle (殿基巷's, `hs`; 0 none). */
+  private readonly roadPaving = new Map<number, [Paving, number]>();
+  /** The road ribbons as their surfaces are drawn (a street's asphalt stopping short where it ends on paving): payload = road index. */
+  private readonly paveGrid = new SegmentGrid(16);
   private maxRoadHw = 0;
   /** The asphalt under junctions (junctionFills.ts): rings and heights, by their boxes in fillGrid. */
   private readonly fills: JunctionFill[] = [];
@@ -566,6 +577,7 @@ export class Terrain {
    * the walls. (Elevated and sunk roads have their own decks: viaducts.)
    */
   private buildRoadSurfaces(world: WorldData): void {
+    const trim = asphaltTrims(world.roads);
     world.roads.forEach((r, i) => {
       if (this.elevated.has(i) || r.p.length < 4) return;
       const s = standardOf(r);
@@ -575,6 +587,13 @@ export class Terrain {
       else if (s !== null && r.m) hw += r.m === 3 ? PLANTER_GAP / 2 + 0.05 : 0.2;
       this.roadHw.set(i, hw);
       this.roadY.set(i, y);
+      // (Brick lanes' pavers by their bond, R61; asphalt down the middle the lane's width less SIDE_IN either side, as ground.ts draws it.)
+      const paving = s === RoadStandard.Stone ? Paving.Slabs : s === RoadStandard.OldLane ? Paving.Setts : s === RoadStandard.Pedestrian ? Paving.Tiles
+        : r.hb === 4 ? Paving.OldPavers : r.hb || r.hs ? Paving.Pavers : Paving.Asphalt;
+      if (paving !== Paving.Asphalt) this.roadPaving.set(i, [paving, r.hs ? r.w / 2 - 0.8 : 0]);
+      // (A street's asphalt as ground.ts draws it: stopping short where it ends on paving, the paving carried across.)
+      const drawn = isPaved(s) || r.hb ? r.p : trimEnds(r.p, trim(r, 0), trim(r, r.p.length - 2));
+      for (let j = 0; j + 3 < drawn.length; j += 2) this.paveGrid.add(drawn[j], drawn[j + 1], drawn[j + 2], drawn[j + 3], i);
       this.maxRoadHw = Math.max(this.maxRoadHw, hw);
       for (let j = 0; j + 3 < r.p.length; j += 2) this.roadGrid.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
     });
@@ -603,6 +622,42 @@ export class Terrain {
       if (f.y > top && x >= Math.min(s[i], s[i + 2]) && x <= Math.max(s[i], s[i + 2]) && y >= Math.min(s[i + 1], s[i + 3]) && y <= Math.max(s[i + 1], s[i + 3]) && inRing(x, y, f.ring)) top = f.y;
     });
     return top;
+  }
+
+  /**
+   * What the ground is paved with at a point, for how it shakes a bike or scooter rolling over it (vehicles/rattle.ts,
+   * ISSUES V41): a bridge's (stone, or a road bridge's tarmac and pavements), a raised pavement's tiles, or the top
+   * street's as drawn there (setts, slabs, tiles, a brick lane's pavers; asphalt over a junction); else asphalt.
+   */
+  pavingAt(x: number, y: number): Paving {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {
+      const d = this.decks[deck];
+      if (along < 0 || along > d.line.length || dist > d.hw + 0.05) continue;
+      if (stoneDeck(d)) return Paving.Slabs;
+      return d.walk && dist > d.hw - d.walk ? Paving.Sidewalk : Paving.Asphalt;
+    }
+    if (this.pavements?.contains(x, y)) return Paving.Sidewalk;
+    // The top street's surface over the point; of two at one level, asphalt (a brick lane's bricks start at the
+    // edge of the streets it meets, R61).
+    let top = -1, paving: Paving = Paving.Asphalt;
+    const r = this.maxRoadHw;
+    this.paveGrid.forEachNear(x - r, y - r, x + r, y + r, (i, s) => {
+      const id = s[i + 4], h = this.roadY.get(id)!;
+      if (h < top) return;
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / len2, 0), 1) : 0;
+      const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      if (d > this.roadHw.get(id)!) return;
+      const p = this.roadPaving.get(id), here = p && d >= p[1] ? p[0] : Paving.Asphalt;
+      if (h > top || here === Paving.Asphalt) paving = here;
+      top = h;
+    });
+    if (paving === Paving.Asphalt) return paving;
+    // Under a junction's asphalt drawn over it.
+    let fill = false;
+    this.fillGrid.forEachNear(x, y, x, y, (i, s) => { if (!fill && this.fills[s[i + 4]].y > top && inRing(x, y, this.fills[s[i + 4]].ring)) fill = true; });
+    return fill ? Paving.Asphalt : paving;
   }
 
   /** On the asphalt under a junction (junctionFills.ts), drawn where no street's own surface is. */

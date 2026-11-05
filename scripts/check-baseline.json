@@ -299,6 +299,10 @@
     "max": 0,
     "since": "2026-10-20"
   },
+  "cobble-rattle": {
+    "max": 0,
+    "since": "2026-11-05"
+  },
   "camera": {
     "max": 0,
     "since": "2026-10-22"

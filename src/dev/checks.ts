@@ -13,10 +13,10 @@ import { Amenity } from '../world/amenities';
 import { walkWidth } from '../world/pavements';
 import { FindKind } from '../world/streetFinds';
 import { BALL_RADIUS } from '../world/pavedStreets';
-import { asphaltTrims, trimEnds } from '../world/ground';
+import { asphaltTrims, trimEnds } from '../world/roadTrims';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
-import { APRON, PAVEMENT_TOP, SURFACE_Y } from '../world/surfaceLevels';
+import { APRON, PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
 import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
 import { centreTopOf } from '../vehicles/cycles';
@@ -3175,6 +3175,97 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       keys.clear();
       out();
       player.stamina = 1;
+      player.teleport(home.x, home.y, home.heading, home.z);
+      Math.random = random;
+    }
+  });
+
+  // V41：两轮车在石砖路上抖、外卖箱晃：骑电动车（带外卖箱）走老巷的小方石和一段沥青、骑单车走小方石，各约 5 m/s：
+  // 小方石上车架上下抖 2–12 mm（均方根）、比沥青上大两倍半以上，沥青上不超过 1.2 mm；外卖箱在小方石上前后晃 0.4° 以上、
+  // 不超过绑带的上限，沥青上晃得比小方石少；单车在小方石上也抖；停下来就不抖了。不对的次数。
+  await check('cobble-rattle', () => {
+    const player = g.player, fleet = g.fleet;
+    const bad: string[] = [];
+    const random = Math.random;
+    Math.random = seeded(41);
+    const home = { x: player.position.x, y: -player.position.z, z: player.position.y, heading: player.heading };
+    const keys = new Set<string>();
+    const input = { isDown: (...c: string[]) => c.some((k) => keys.has(k)), consume: () => false, endFrame: () => {} };
+    const DT = 1 / 60, D = 180 / Math.PI;
+    const out = () => {
+      if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+      for (const d of [...g.loose]) d.release();
+      g.loose.length = 0;
+      for (const v of fleet.standalone) v.transient = true;
+      fleet.prune(1e7, 1e7, 0);
+      player.recover();
+    };
+    const q = [0, 0, 0, 0];
+    /** A straight 40 m of `paving` on a street, flat and clear of parked vehicles. */
+    const find = (paving: Paving, pick: (e: GraphEdge) => boolean) => {
+      for (const e of graph.edges as GraphEdge[]) {
+        if (e.elevated || e.line.length < 50 || !pick(e)) continue;
+        sampleAt(e.line, 5, q);
+        const x = q[0], y = q[1], z = terrain.heightAt(x, y), ux = q[2], uy = q[3];
+        let ok = true;
+        for (let d = 0; d <= 40 && ok; d += 2) {
+          sampleAt(e.line, 5 + d, q);
+          if (Math.abs(q[2] * ux + q[3] * uy) < 0.995 || Math.abs(terrain.heightAt(q[0], q[1]) - z) > 0.3 || terrain.pavingAt(q[0], q[1]) !== paving || fleet.nearest(q[0], q[1], 2, z)) ok = false;
+        }
+        if (ok) return { x, y, h: Math.atan2(ux, -uy), z };
+      }
+      return null;
+    };
+    const rms = (a: number[]) => { const m = a.reduce((s, x) => s + x, 0) / (a.length || 1); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length || 1)); };
+    try {
+      const setts = find(Paving.Setts, (e) => e.s === RoadStandard.OldLane);
+      const asphalt = find(Paving.Asphalt, (e) => e.k <= RoadClass.Minor && e.s !== null && e.s <= RoadStandard.Lane);
+      if (!setts || !asphalt) return { value: 1, detail: [`找不到 40 m 直的${setts ? '沥青路' : '小方石巷'}`] };
+      /** Riding `type` with a box or not along `at` at about 5 m/s: the frame's bob (mm) and the box's tip (°), each as it goes. */
+      const ride = (type: number, at: { x: number; y: number; h: number; z: number }, box?: string) => {
+        out();
+        player.teleport(at.x, at.y);
+        const v = fleet.spawn(type, at.x, at.y, at.h, 0, at.z, box);
+        v.transient = true;
+        g.enter(v);
+        const d = g.driver;
+        d.speed = 5;
+        const lift: number[] = [], tip: number[] = [], kinds = new Set<number>();
+        for (let k = 0; k < 150; k++) {
+          if (d.speed < 5) keys.add('KeyW'); else keys.delete('KeyW');
+          d.update(DT, input);
+          const r = v.rattle;
+          if (!r || k < 30) continue;
+          lift.push(((r.front + r.back) / 2) * 1000);
+          tip.push(r.tipP * D);
+          kinds.add(r.paving);
+        }
+        keys.clear();
+        return { v, d, lift: rms(lift), tip: rms(tip), most: Math.max(0, ...tip.map(Math.abs)), kinds: [...kinds] };
+      };
+      const rough = ride(VehicleType.EBike, setts, '#f2c21b');
+      // Then stopped there: brakes on, a second to settle; the frame no longer bobs.
+      keys.add('KeyS');
+      for (let k = 0; k < 120 && Math.abs(rough.d.speed) > 0.05; k++) rough.d.update(DT, input);
+      keys.clear();
+      for (let k = 0; k < 90; k++) rough.d.update(DT, input);
+      const still = rough.v.rattle ? Math.abs(rough.v.rattle.frontV) + Math.abs(rough.v.rattle.backV) : 0;
+      const smooth = ride(VehicleType.EBike, asphalt, '#f2c21b');
+      const bike = ride(VehicleType.Bike, setts);
+      const mm = (x: number) => `${x.toFixed(1)} mm`, deg = (x: number) => `${x.toFixed(2)}°`;
+      if (rough.kinds.some((k) => k !== Paving.Setts)) bad.push(`小方石巷 ${fmt(setts.x, setts.y)} 认成了别的路面（${rough.kinds.join('、')}）`);
+      if (rough.lift < 2 || rough.lift > 12) bad.push(`电动车在小方石上抖 ${mm(rough.lift)}，该在 2–12 mm`);
+      if (smooth.lift > 1.2) bad.push(`电动车在沥青上抖 ${mm(smooth.lift)}，太多`);
+      if (rough.lift < smooth.lift * 2.5) bad.push(`小方石（${mm(rough.lift)}）比沥青（${mm(smooth.lift)}）抖得不够多`);
+      if (rough.tip < 0.4) bad.push(`外卖箱在小方石上不晃（${deg(rough.tip)}）`);
+      if (rough.most > 5.8) bad.push(`外卖箱晃过绑带的上限（${deg(rough.most)}）`);
+      if (smooth.tip > rough.tip) bad.push(`外卖箱在沥青上（${deg(smooth.tip)}）比小方石上（${deg(rough.tip)}）晃得多`);
+      if (bike.lift < 2) bad.push(`单车在小方石上不抖（${mm(bike.lift)}）`);
+      if (still > 0.01) bad.push(`停下来还在抖（${(still * 1000).toFixed(1)} mm/s）`);
+      return { value: bad.length, detail: [`小方石 ${fmt(setts.x, setts.y)}：电动车 ${mm(rough.lift)}、箱 ${deg(rough.tip)}，单车 ${mm(bike.lift)}；沥青 ${fmt(asphalt.x, asphalt.y)}：${mm(smooth.lift)}、箱 ${deg(smooth.tip)}`, ...bad] };
+    } finally {
+      keys.clear();
+      out();
       player.teleport(home.x, home.y, home.heading, home.z);
       Math.random = random;
     }

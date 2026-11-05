@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { RAIN } from './weather';
-import { Parapet, RoadClass, type WorldData } from './types';
+import { Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -58,8 +58,6 @@ const MOAT_PARAPETS = {
 };
 /** A moat bridge's spans between its piers (m), about. */
 const MOAT_SPAN = 16;
-/** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
-const CAR_ROAD = 4.5;
 
 function stone(u0: number, u1: number, y0: number, y1: number, seed: number): Surface {
   return { kind: Facade.Stone, seed, uv: [[u0, y0 + V0], [u1, y0 + V0], [u1, y1 + V0], [u0, y1 + V0]] };
@@ -150,7 +148,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   const style = d.parapet !== undefined ? MOAT_PARAPETS[d.parapet] : null;
   const thick = d.arched ? 0.26 : style ? 0.24 : 0.18;
   // (Over an underpass too: 人民路 runs on across 乐桥 in its own tarmac. An old lane's bridges are stone.)
-  const road = !d.arched && !d.paved && d.k <= RoadClass.Minor && d.hw * 2 >= CAR_ROAD;
+  const road = !stoneDeck(d);
   const outer = d.hw + thick, inner = d.hw - 0.02;
   // A moat bridge's deck is a deep girder, its face clad in pale stone.
   const slab = style ? MOAT_SLAB : DECK_SLAB;

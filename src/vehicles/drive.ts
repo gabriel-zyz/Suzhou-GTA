@@ -5,6 +5,7 @@ import { STEP, type Terrain } from '../world/terrain';
 import { MASS, clearKick, contact, damage, groundPose, inertiaOf, newKick, sizeOf, spotsOf, type Driven, type Fleet, type Kick, type Mover, type Vehicle } from './fleet';
 import { BIKE, VehicleType, isCycle, wheelSpots } from './models';
 import { swayStep } from './suspension';
+import { feel, newRattle, rattleStep } from './rattle';
 import { CARS, carLayout, carTops, handlingOf, isElectric } from './cars';
 import { cycleKind } from './cycles';
 import { BUS } from './bus';
@@ -436,6 +437,7 @@ export class Driver implements Driven {
   /** Done with: nobody drives it any more (it stays where it is, a parked vehicle again). */
   release(): void {
     if (this.vehicle.driven === this) this.vehicle.driven = undefined;
+    this.vehicle.rattle = undefined;
   }
 
   /**
@@ -777,6 +779,12 @@ export class Driver implements Driven {
     this.lastSpeed = this.speed;
     // The body on its springs, the wheels rolling and steered as the player steers.
     if (v.sway) swayStep(v.sway, v.type, dt, this.speed, v.heading, this.air ? this.y : ground, this.steer);
+    // A bike or scooter shaken by what it rolls on, its box rocking on the rack (ISSUES V41); in the air, off it.
+    if (this.ride) {
+      const r = (v.rattle ??= newRattle(7)), k = cycleKind(v.type, v.variant ?? 0);
+      feel(r, v.x, v.y, (x, y) => this.terrain.pavingAt(x, y), 0.3);
+      rattleStep(r, dt, this.air ? 0 : this.speed, this.accel, this.lean + this.footing.roll, this.ride, k.wheels, !!v.box);
+    }
     if (cycle) this.footwork(dt, c, scooting);
     // Ridden, the kickstand is up (getting on flicks it up, main.ts stepBoarding; got straight on, it's kicked up now).
     // (An e-bike's centre stand swings up as it's rocked forward off it, ISSUES V33.)
