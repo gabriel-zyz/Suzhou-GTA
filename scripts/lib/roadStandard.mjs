@@ -57,8 +57,9 @@ const BARRIER_BRIDGES = new Set(['开泰桥', '东吴桥']);
 /** 仓街 (above) is paving from wall to wall its whole length, no kerbs or markings, cars both ways (百度全景 2019,
  * ISSUES R31). 桃花坞大街 is paved so only east of 中街路, with planters along the shops (全景 2020-22); west of it
  * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of
- * where it meets the cross street. */
-const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路' } };
+ * where it meets the cross street. `narrow`: west of where it meets that street it is narrower (桃花坞大街 west of 单家桥,
+ * where 河沿街 comes in, is a lane of 6-7 m between houses and walls, 全景 2020-03, 2022-09 C3 #2–6; ISSUES B127). */
+const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路', narrow: { westOf: '河沿街', w: 6.5 } } };
 /** Real widths of the old-lane (setts) parts of lanes the data draws too narrow: 肖家巷 east of 临顿路 has cars
  * parked along one side of about 4.5 m of setts between whitewashed walls (百度全景 2017, ISSUES R32). */
 const OLD_LANE_WIDTHS = { 肖家巷: 4.5 };
@@ -143,6 +144,9 @@ const LANE_WIDTHS = {
   石匠弄: 6.5, 乔司空巷: 9, 宋仙洲巷: 6, 网师巷: 4.5, 因果巷: 9,
   // D3 (the grid sweep, ISSUES R59, 全景 2014-17): concrete pavers between the estates' walls, cars parked along one side.
   大王家巷: 4.5, 前庙巷: 4.5,
+  // C3 (ISSUES B127, 全景 2019-04 #1–2, satellite): asphalt between the estates' wall and the new 仿古 houses, no
+  // pavements, cars parked along both sides.
+  大营弄: 6,
 };
 /**
  * The lanes of 苏州大学's main campus, behind the barrier at its north gate (B11): the town's traffic stays out
@@ -262,6 +266,14 @@ export function classifyRoads(roads, nameOf) {
     const xs = roads.filter((r) => nameOf(r.n) === name).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && cross.has(`${v},${r.p[i + 1]}`) ? [v] : [])));
     if (xs.length) partFrom.set(name, Math.max(...xs));
   }
+  // And where a narrow part begins (the shared vertex's x).
+  const narrowFrom = new Map();
+  for (const [name, part] of Object.entries(PAVED_CAR_PARTS)) {
+    if (!part.narrow) continue;
+    const cross = new Set(roads.filter((r) => nameOf(r.n) === part.narrow.westOf).flatMap((r) => r.p.flatMap((v, i) => (i % 2 ? [] : [`${v},${r.p[i + 1]}`]))));
+    const xs = roads.filter((r) => nameOf(r.n) === name).flatMap((r) => r.p.flatMap((v, i) => (i % 2 === 0 && cross.has(`${v},${r.p[i + 1]}`) ? [v] : [])));
+    if (xs.length) narrowFrom.set(name, Math.min(...xs));
+  }
   const pavedCar = (r, name) => {
     if (r.k !== 1) return null;
     if (PAVED_CAR_STREETS[name]) return PAVED_CAR_STREETS[name];
@@ -269,7 +281,10 @@ export function classifyRoads(roads, nameOf) {
     if (x === undefined) return null;
     let mx = 0;
     for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
-    return mx / (r.p.length / 2) > x ? PAVED_CAR_PARTS[name].w : null;
+    mx /= r.p.length / 2;
+    if (mx <= x) return null;
+    const nx = narrowFrom.get(name);
+    return nx !== undefined && mx < nx ? PAVED_CAR_PARTS[name].narrow.w : PAVED_CAR_PARTS[name].w;
   };
   // A lane in parts is cut where it meets the cross streets the parts run between, so each way lies in one part.
   for (const [name, parts] of Object.entries(LANE_PARTS)) {

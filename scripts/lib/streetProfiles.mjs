@@ -34,6 +34,7 @@ import { TREE } from './streetscape.mjs';
  *   for red-leaved shrubs instead of a green hedge. Belts carry the two-lantern lamps (宫灯),
  *   and the pavements beside them have no trees or lamps of their own (`walkTrees`: they keep
  *   them, 竹辉路's hedges have no trees); `bare` clears the pavements of a section without belts too.
+ * - setback: { left, right }: that side's houses stand so much further back (桃花坞大街's shops behind their planters).
  * - left / right: frontage on each side, looking along the street from its start
  *   (人民路 starts at 南门: left is west, right is east). See FRONTAGE. malls: the names
  *   on the section's malls, in order; walls: a temple's wall along the front within
@@ -96,6 +97,12 @@ export const PROFILES = {
       // 北寺塔: the temple's yellow wall on the east, 仿古 houses and the silk museum on the west. A double yellow line,
       // kerbed belts of low hedge with young trees in them, a non-motor lane outside each; whitewashed plane trees and
       // lantern lamps in the pavements, in front of the wall too (全景 2016, 2022-09; ISSUES B29 B58 R43).
+      // (C3, B127: for some 100 m north of the 西北街–桃花坞大街 crossing the road widens for its turning lanes, yellow
+      // hatching down the middle, and has no belts: a grey steel railing along each kerb, no trees on the west pavement,
+      // a few young whitewashed planes before the yellow wall; the belts begin again by 人民路 #6, 全景 2021-04, 2022-01,
+      // 2022-09 #3–6. The belts' 1.6 m goes to the motor lanes, so the carriageway keeps its width and does not step
+      // sideways where the section begins: with 7.3 it stepped 0.8 m, an S bend in the regression check.)
+      { name: '桃花坞口', until: ['西北街', '校场桥路', 0.2], median: 'paint', split: 'rail', motor: 8.9, lane: 2.6, tree: null, walkTree: TREE.PLANE, ways: { left: { walkTree: -1 } }, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
       { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'paint', split: 'belt', belt: 1.6, motor: 7.3, lane: 2.6, tree: TREE.PLANE, treeScale: 0.55, walkTrees: true, walkTree: TREE.PLANE, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
       // (B122: the wall starts some 45 m north of 西北街; the temple's forecourt and its car park are before it, build-mini.)
       // On to 平门: plane trees again, double yellow line, two- and three-storey 仿古 rows.
@@ -487,7 +494,22 @@ export const PROFILES = {
   三山街: { fronts: true, sections: [{ name: '三山街', left: ['office'], right: ['office'] }] },
   // Pedestrian streets (ISSUES B33). 桃花坞大街's paved east part (百度全景 2020-22): two-storey white 苏式 houses
   // under grey tiles, shops in them. (Its west part is a car road and keeps the generic rows.)
-  桃花坞大街: { from: '东', walk: true, sections: [{ name: '桃花坞大街', left: ['suzhou'], right: ['suzhou'] }] },
+  // (C3, B127, 全景 2020-03, 2022-09 #1–14: not a street of white 苏式 shops. From 人民路 to 官库巷 three- and four-storey
+  // white walk-ups of the 1980s and 90s on the north, a row of shops under dark brown boards and timber planters before
+  // them; one- and two-storey old shophouses on the south, shutters and small shops. On to 河沿街 the same, a long
+  // four-storey block set back behind shrubs on the north. West of 单家桥 (河沿街) it is a lane of six or seven metres
+  // where people live: on the north long whitewashed walls with trees behind, five-storey estate blocks behind their
+  // gates, a tall grey wall painted with a mural; on the south one- and two-storey old houses, peeling whitewash, dark
+  // tiles, timber doors and a few shuttered shops. Left is the south side.)
+  桃花坞大街: {
+    from: '东', walk: true, sections: [
+      // (The north side's shops 1.2 m back: their timber planters stand before them, off the 9 m the cars use,
+      // SWEEP_FINDS woodBoxes.)
+      { name: '人民路—官库巷', until: '官库巷', left: ['oldrow', 'oldrow', 'suzhou'], right: ['walkup'], setback: { right: 1.2 } },
+      { name: '官库巷—河沿街', until: '河沿街', left: ['oldrow'], right: ['walkup'] },
+      { name: '河沿街—中街路', left: ['oldhouse', 'oldhouse', 'oldrow'], right: ['wall', 'estate', 'oldhouse'] },
+    ],
+  },
   // 宫巷 (2019): three- and four-storey modern shop blocks under big trees, white and grey fronts.
   宫巷: { from: '北', walk: true, sections: [{ name: '宫巷', left: ['shop', 'walkup'], right: ['shop', 'walkup'] }] },
 };
@@ -528,17 +550,21 @@ export const FRONTAGE = {
   // dark tiles, whitewash gone grey, shuttered shops and timber doors; the old wear grade (b.od) whatever the street.
   oldrow: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true },
   // The same old houses where people only live (装驾桥巷's west end, ISSUES B122): front doors and barred windows on the
-  // lane, no shops (b.ns). Only QUARTERS takes it.
+  // lane, no shops (b.ns). (QUARTERS, and since B127 the street profiles, 桃花坞大街's west part.)
   oldhouse: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true, noShops: true },
   // Old two-storey workshops and stores (北园路 by 普福寺路, ISSUES B114): flat roofs, grey render, roller shutters; old grade.
   shed: { style: 'modern', storeys: [1, 2], width: [14, 30], depth: [9, 12], level: 3.4, old: true },
   // A 1980s estate's walk-up seen from its lane (东百花巷, 花驳巷; ISSUES B109): four or five storeys set back `back` m
-  // behind a whitewashed wall under grey tiles (yardWall), a hedge between, no shops (b.ns). Only the lane-lining
-  // quarters of build-mini (QUARTERS) take it.
+  // behind a whitewashed wall under grey tiles (yardWall), a hedge between, no shops (b.ns). The lane-lining
+  // quarters of build-mini (QUARTERS) take it, and since B127 the street profiles (the wall without the hedge).
   estate: { style: 'modern', storeys: [4, 5], width: [18, 30], depth: [10, 12], level: 3.0, roof: true, hip: true, white: true, back: 5, yardWall: true, noShops: true },
   // A hospital's ward block seen from the lane through its campus (附一院, ISSUES B120): five or six storeys of white
   // under grey eaves, a little back from the lane, no shops. Only QUARTERS takes it.
   ward: { style: 'modern', storeys: [5, 6], width: [16, 34], depth: [11, 14], level: 3.3, roof: true, hip: true, white: true, back: 3, noShops: true },
+  // New 仿古 houses of a quarter being rebuilt, standing back behind the site's hoarding (西大营门's west side, 全景
+  // 2022-09; ISSUES B127): two and three storeys, white gables, dark timber fronts, not yet open. The hoarding is a
+  // SWEEP_FINDS 'art' along the lane.
+  rebuilt: { style: 'traditional', storeys: [2, 3], width: [14, 26], depth: [10, 13], level: 3.4, roof: true, white: true, back: 3.5, noShops: true },
   // A compound's whitewashed wall under grey tiles along the front (新苏式 estates, 竹辉饭店; ISSUES B37): a run this
   // long, then a gap for a gate.
   wall: { wall: true, width: [20, 50] },
@@ -863,6 +889,10 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         clear.push([cum[i] - reach, cum[i] + reach]);
       });
       const off = r.w / 2 + (walk ? WALK_SETBACK : fronts ? frontOf(r) + 0.2 : SETBACK);
+      // Walls a little behind the house fronts. (On a pedestrian street 0.3 m more: build-mini's `wallClear` keeps 0.5 m
+      // off every street's paving, and at off + 0.3 every piece along a pedestrian street fell on it and was left out,
+      // 桃花坞大街's west part bare where its walls should be, B127.)
+      const wallOff = off + (walk ? 0.6 : 0.3);
       // A gate on this side: its stretch of frontage is kept for it.
       for (const G of gateAt) {
         if (G.done) continue;
@@ -943,7 +973,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
             const u1 = Math.min(end, u + 2);
             const [ax, ay] = at(u), [bx, by] = at(u1);
             const tl = Math.hypot(bx - ax, by - ay) || 1, wx = (by - ay) / tl, wy = -(bx - ax) / tl;
-            const a = [ax + wx * (off + 0.3), ay + wy * (off + 0.3)], b = [bx + wx * (off + 0.3), by + wy * (off + 0.3)];
+            const a = [ax + wx * wallOff, ay + wy * wallOff], b = [bx + wx * wallOff, by + wy * wallOff];
             const ring = boxRing((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.atan2(b[1] - a[1], b[0] - a[0]), Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, 0.3);
             if (occ.hits([ring], 0.1) || !wallClear(ring)) continue;
             walls.push(r1(a[0]), r1(a[1]), r1(b[0]), r1(b[1]), WALL_COLOR.white);
@@ -964,6 +994,9 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         width = Math.min(width, room);
         // As wide and deep as it fits: narrower and shallower until it clears what is there already (a lane, a yard).
         let placed = null, ang = 0;
+        // (A kind that stands back, an estate's block behind its yard wall; or a section's side set back, `setback`,
+        // room before the shops for what stands there off the street's car width: B127, 桃花坞大街's planters.)
+        const back = (K.back ?? 0) + (sec.setback?.[side] ?? 0);
         for (const w of [width, width * 0.7, width * 0.5, 9, 6.5]) {
           if (w > width || w < least) continue;
           const [ex, ey] = at(s + w);
@@ -971,7 +1004,7 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
           const cnx = uy / ul, cny = -ux / ul;
           ang = Math.atan2(uy, ux);
           for (const depth of [K.depth[1], (K.depth[0] + K.depth[1]) / 2, K.depth[0], 8, 6]) {
-            const d = off + depth / 2;
+            const d = off + back + depth / 2;
             const cx = (px + ex) / 2 + cnx * d, cy = (py + ey) / 2 + cny * d;
             const ring = boxRing(cx, cy, ang, ul / 2 - FRONTAGE_GAP / 2, depth / 2);
             if (occ.hits([ring], 0.3)) continue;
@@ -991,10 +1024,24 @@ export function layFrontages(located, roads, names, { occ, boxRing, hash01, inTo
         if (K.roof) b.g = [r1(placed.cx), r1(placed.cy), Math.round(ang * 1000) / 1000, r1(placed.hl), r1(placed.hw), K.hip ? 1 : 0];
         if (K.white) b.wt = 1;
         if (K.old) b.od = 1;
-        if (walk) b.op = 1;
+        if (K.noShops) b.ns = 1;
+        else if (walk) b.op = 1;
         if (K.timber) b.tm = 1;
         buildings.push(b);
         occ.fill([placed.ring], 1, 0.3);
+        // An estate's whitewashed yard wall along the front, a gate's gap of 3 m at its far end (as QUARTERS lays it).
+        if (K.yardWall) {
+          for (let u = s; u + 0.5 < s + width - 3; u += 2) {
+            const u1 = Math.min(s + width - 3, u + 2);
+            const [ax, ay] = at(u), [bx, by] = at(u1);
+            const tl = Math.hypot(bx - ax, by - ay) || 1, wx = (by - ay) / tl, wy = -(bx - ax) / tl;
+            const a = [ax + wx * wallOff, ay + wy * wallOff], c = [bx + wx * wallOff, by + wy * wallOff];
+            const ring = boxRing((a[0] + c[0]) / 2, (a[1] + c[1]) / 2, Math.atan2(c[1] - a[1], c[0] - a[0]), Math.hypot(c[0] - a[0], c[1] - a[1]) / 2, 0.3);
+            if (occ.hits([ring], 0.1) || !wallClear(ring)) continue;
+            walls.push(r1(a[0]), r1(a[1]), r1(c[0]), r1(c[1]), WALL_COLOR.white);
+            occ.fill([ring], 1, 0.3);
+          }
+        }
         if (kind === 'mall') {
           // The section's malls by name, in order along the street; a null leaves that mall without a name.
           const pool = sec.malls ?? [];

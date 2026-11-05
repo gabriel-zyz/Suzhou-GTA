@@ -909,7 +909,9 @@ export class Traffic {
     if (type === SLOW) return !e.gated && !e.elevated && e.k <= RoadClass.Pedestrian && !walkOnly(e) && e.w >= 2.6;
     // No e-bikes on the expressways; buses keep to the main roads; no town traffic behind a barrier gate.
     if (e.gated && !isCycle(type as VehicleType)) return false;
-    if (type === VehicleType.Bus) return e.k <= RoadClass.Medium && e.w >= 6 && !e.elevated;
+    // (Nor the lanes and the paved streets, whatever their width or class in the data: a 55 down 桃花坞大街's 6.5 m
+    // paved lane, B127. Every stop is on a 大马路 or 小马路.)
+    if (type === VehicleType.Bus) return e.k <= RoadClass.Medium && e.w >= 6 && !e.elevated && (e.s === null || e.s <= RoadStandard.Street);
     return type === VehicleType.Car ? e.k <= RoadClass.Minor && e.w >= 4.5 : e.k <= RoadClass.Pedestrian && !e.elevated;
   }
 

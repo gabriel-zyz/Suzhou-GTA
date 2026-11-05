@@ -5178,6 +5178,34 @@ const civicSites = [];
       // unnamed lane runs right behind the compact map's pavement there). (South of
       // 狮林寺巷 and on into E2 left as they are.)
       ['园林路', null, { 园林路: { east: [[[520, 1130], null], [[490, 1280], ['oldrow']], [[455, 1420], null], [[430, 1520], null]], west: [[[520, 1130], null], [[490, 1280], null], [[452, 1415], ['oldrow']], [[430, 1520], null]] } }],
+      // C3 (ISSUES B127). 西大营门 (全景 2019-04, 2022-09 #1–3; satellite where there is no panorama): from 桃花坞大街 to
+      // 大营弄 one- and two-storey old houses both sides; north of 大营弄 the west side is the 桃花坞 quarter being rebuilt,
+      // new 仿古 houses with white gables standing back behind a green printed hoarding (SWEEP_FINDS), the east side old
+      // houses and five-storey walk-ups of the 1980s behind old walls. Not the timber 仿古 shops both sides it had.
+      // (The hoarding runs on some 60 m into C2, #2 looking north; beyond that left as it is.)
+      ['西大营门', null, { 西大营门: { west: [[[-870, 1300], ['oldhouse', 'oldrow']], [[-900, 1440], ['rebuilt']], [[-940, 1620], null]], east: [[[-870, 1300], ['oldhouse', 'oldrow']], [[-900, 1440], ['oldhouse', 'estate']], [[-940, 1620], null]] } }],
+      // 大营弄 (2019-04 #1–2, satellite): the north side's new dark timber 仿古 houses left as they are; on the south
+      // three-storey walk-ups of the 1980s behind an old whitewashed wall. (West of 1040, in B3, left as it is.)
+      ['大营弄', null, { 大营弄: { south: [[[-950, 1380], ['estate']], [[-1100, 1342], null]] } }],
+      // 官库巷 (2017-05 #1–3): at 桃花坞大街 four- and five-storey walk-ups both sides over phone shops and a cheap hotel;
+      // then walk-ups on the east with a row of stalls under striped awnings before them, old houses on the west; north of
+      // there a four-metre lane between one-storey old houses, peeling whitewash, timber doors, washing, a bath house's
+      // sign. (On into C2 left as it is.)
+      ['官库巷', null, { 官库巷: { east: [[[-652, 1265], ['walkup']], [[-662, 1300], ['walkup']], [[-677, 1370], ['oldhouse']], [[-700, 1480], null]], west: [[[-652, 1265], ['walkup']], [[-662, 1300], ['oldhouse']], [[-677, 1370], ['oldhouse']], [[-700, 1480], null]] } }],
+      // 骆驼桥浜 (2017-05 #1–5): four-storey walk-ups both sides at 桃花坞大街, a guest house and shops over the corner's
+      // food cart and vegetable stall; north of them one- and two-storey old houses, a yard wall with a hexagonal lattice
+      // window, then an alley between high whitewashed walls.
+      ['骆驼桥浜', null, { 骆驼桥浜: [[[-598, 1285], ['walkup']], [[-618, 1390], ['oldhouse']]] }],
+      // 河沿街 (2015-07 #1–6, satellite): a three-metre alley between two-storey old houses, shops under awnings, washing
+      // and wires overhead. The river runs behind the east row, the houses' backs on the water; it only comes out beside
+      // the lane for the last stretch to 单家桥 (left open). (Its south end, in C4, the same: 2015-07 #1 looking south,
+      // the satellite's close roofs.)
+      ['河沿街', null, { 河沿街: { west: [[[-740, 1060], ['oldrow', 'oldhouse']], [[-765, 1195], ['oldrow']]], east: [[[-740, 1060], ['oldrow', 'oldhouse']], [[-756, 1150], ['oldrow', 'oldhouse']], [[-767, 1200], null]] } }],
+      // 前同仁街 (2015-07 #1): two-storey old houses, a tailor's, shutters, washing on poles.
+      ['前同仁街', null, { 前同仁街: ['oldrow', 'oldhouse'] }],
+      // 西墙角's east end at 河沿街 (2015-07 #1): a crowded lane of one-storey shops under blue awnings, a wine shop's
+      // banner, two-storey old houses behind. (The rest has no panorama: left as it is.)
+      ['西墙角', null, { 西墙角: [[[-790, 1156], ['oldrow']], [[-880, 1125], null], [[-885, 1000], null], [[-1300, 700], null]] }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -8139,6 +8167,23 @@ let yardTrees = 0;
       // A convex mirror where 敬文里 bends (2017-05 #3); the estate's blue-bin station on 大王家巷 (#6).
       ['mirror', '敬文里', [-366, 1205], null, { at: 'kerb' }],
       ['blueBins', '大王家巷', [-282, 1160], null, { at: 'kerb', n: 1 }],
+      // C3 (B127). 西大营门 north of 大营弄: the rebuilt quarter's dark green hoarding along the west side, a small fan-shaped
+      // picture now and then (全景 2022-09 #2–3; the plain green, the big printed pictures were too much).
+      ['hoard', '西大营门', [-897, 1400], [-918, 1508], { n: 0 }],
+      // 桃花坞大街 by 骆驼桥浜 and 官库巷: brown timber planter boxes of shrubs before the north side's shops (2022-09 #9–10).
+      // (Off the 9 m the cars use, the shops 1.2 m back for them: in the first go they stood 0.6 m inside it, 26 in the
+      // regression check's furniture and trees on the carriageway.)
+      ['woodBoxes', '桃花坞大街', [-530, 1284], [-588, 1271], { at: 'back', off: 0.05 }],
+      ['woodBoxes', '桃花坞大街', [-600, 1268], [-640, 1258], { at: 'back', off: 0.05 }],
+      // Its west part: the tall grey wall painted with a mural on the north side (2020-03 #6).
+      ['wallart', '桃花坞大街', [-948, 1166], [-968, 1162], { n: 1, h: 0.6 }],
+      // 官库巷: the stalls under striped awnings before the east side's walk-ups (2017-05 #1b); the blue bins by the bath
+      // house (#2).
+      ['stall', '官库巷', [-654, 1290], [-657, 1302]],
+      ['blueBins', '官库巷', [-673, 1334], null, { at: 'kerb' }],
+      // 骆驼桥浜 at 桃花坞大街: a street-food cart on the west corner, a vegetable stall on the east (2017-05 #1).
+      ['foodCart', '骆驼桥浜', [-598, 1276], null, { at: 'kerb' }],
+      ['stall', '骆驼桥浜', [-590, 1277], [-591, 1283]],
     ];
     const nearOn = (name, x, y) => {
       let best = null;
@@ -8239,7 +8284,7 @@ let yardTrees = 0;
       48: [-0.4, 0.4, -0.4, 0.4], 49: [-0.1, 0.1, -0.1, 0.1], 50: [-0.6, 0.6, -0.05, 0.05], 51: [-0.92, 0.92, -0.72, 0.72],
       52: [-0.42, 0.42, -0.42, 0.42], 53: [-2.28, 2.0, -0.15, 0.15], 54: [-0.95, 0.95, -0.06, 0.06], 55: [-0.3, 0.3, -0.2, 0.2],
       56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
-      60: [-0.05, 0.05, -0.05, 0.05],
+      60: [-0.05, 0.05, -0.05, 0.05], 32: [-0.62, 0.62, -0.62, 0.62],
     };
     /** Whether a ring overlaps a building or a house, by their outlines (the 0.5 m raster, padded, shut 因果巷's dock out of a 3 m forecourt, B119). */
     const onBuilding = (ring) => {
@@ -8292,6 +8337,8 @@ let yardTrees = 0;
       aboard: [45, 0], umbrella: [46, 0], umbrellas: [46, 3.2], flags: [47, 0], tubs: [48, 6], polePoster: [49, 0], chevron: [50, 0],
       kiosk: [51, 0], barrel: [52, 0], boom: [53, 0], notice: [54, 0], blocks: [55, 4], rack: [56, 0], blueBins: [57, 0],
       stoneTable: [58, 0], foodCart: [59, 0], triangle: [60, 0], sign: [23, 0], dock: [25, 0],
+      // (B127) brown timber planter boxes (G15's 带城桥路 kind) one after another, a shrub in each: 桃花坞大街.
+      woodBoxes: [32, 3.0],
       // (B118: the red-and-white and black-and-white posts, n 1 and 2, had no entry here and were never put down.)
       posts2: [38, 1.5],
     };
@@ -8370,8 +8417,11 @@ let yardTrees = 0;
           const fs = (M.x - a[0]) * -uy + (M.y - a[1]) * ux < 0 ? -1 : 1, face = Math.atan2(ux * fs, -uy * fs);
           for (let k = 0; k < n; k++) {
             const spot = placeFree(a[0] + ux * step * k, a[1] + uy * step * k, face, FOOT[kind], out, ux, uy, street, 1.0, Math.min(1, step / 2));
-            if (spot) estateFix.push(r1(spot[0]), r1(spot[1]), Math.round(face * 1000) / 1000, kind, opts.n ?? k);
-            else { tally[`${what} 让路`] = (tally[`${what} 让路`] ?? 0) + 1; gaveWay.push(`${street}${what}#${k}`); }
+            if (spot) {
+              estateFix.push(r1(spot[0]), r1(spot[1]), Math.round(face * 1000) / 1000, kind, opts.n ?? k);
+              // (A timber planter box holds a clipped shrub standing well out of its 0.8 m sides, B127: at 0.9 it hid inside.)
+              if (what === 'woodBoxes') scape.trees.push(r1(spot[0]), r1(spot[1]), 1.4, TREE.SHRUB);
+            } else { tally[`${what} 让路`] = (tally[`${what} 让路`] ?? 0) + 1; gaveWay.push(`${street}${what}#${k}`); }
           }
         }
       } else if (what === 'wall') {

@@ -6,6 +6,12 @@ const CLASS_COST: Record<number, number> = { [RoadClass.Major]: 1, [RoadClass.Me
 const LANE_COST = 1.4;
 /** How far from the start and the end (m) a usable road is looked for. */
 const SNAP = 80;
+/**
+ * From a piece of paths apart from the streets, how far the streets are looked for (m): the footpaths in the green by
+ * the moat's south-east corner lie further than SNAP from any street (the map-route check's walk from (989,-1026)
+ * found no route, ISSUES B127).
+ */
+const SNAP_FAR = 300;
 
 /** A place on an edge: the edge and how far along it (m). */
 interface Spot { edge: GraphEdge; s: number; x: number; y: number }
@@ -81,11 +87,11 @@ export class Router {
     this.main = sizes.indexOf(Math.max(...sizes));
   }
 
-  /** Nearest point on a usable edge within SNAP of (x, y), or null. */
-  private snap(x: number, y: number, ok: (e: GraphEdge) => boolean): Spot | null {
+  /** Nearest point on a usable edge within `reach` (SNAP) of (x, y), or null. */
+  private snap(x: number, y: number, ok: (e: GraphEdge) => boolean, reach = SNAP): Spot | null {
     let best: Spot | null = null, bestD = Infinity;
     const tmp = [0, 0, 0, 0];
-    this.graph.forEachNear(x, y, SNAP, (e, s, d) => {
+    this.graph.forEachNear(x, y, reach, (e, s, d) => {
       if (d >= bestD || !ok(e)) return;
       bestD = d;
       this.graph.point({ edge: e, dir: 1 }, s, 0, tmp);
@@ -104,8 +110,8 @@ export class Router {
     let a = this.snap(fx, fy, ok), b = a && this.snap(tx, ty, (e) => ok(e) && this.piece[e.id] === this.piece[a!.edge.id]);
     if (!b) {
       const main = (e: GraphEdge) => ok(e) && this.piece[e.id] === this.main;
-      a = this.snap(fx, fy, main);
-      b = this.snap(tx, ty, main);
+      a = this.snap(fx, fy, main) ?? this.snap(fx, fy, main, SNAP_FAR);
+      b = this.snap(tx, ty, main) ?? this.snap(tx, ty, main, SNAP_FAR);
     }
     if (!a || !b) return null;
     const cost = (e: GraphEdge) => (drivable ? CLASS_COST[e.k] ?? LANE_COST : 1);
