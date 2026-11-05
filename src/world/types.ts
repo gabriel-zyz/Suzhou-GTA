@@ -461,6 +461,13 @@ export interface WorldData {
    * pier, and how far the folding gate is drawn across (0..1). See src/world/estateGates.ts.
    */
   estateGates?: number[];
+  /**
+   * The scenic spots' main gates as the panoramas show them, and where the T-key tour lands (ISSUES B126), 7 numbers
+   * each: x, y (the middle of the gate's front), the angle along its front (the place to its left), the kind (SCENIC
+   * in src/world/scenicGates.ts; 0 a landing spot with no gate, x, y then what it faces), the place's name, and the
+   * landing spot's x, y in front of it.
+   */
+  scenicGates?: number[];
   /** Rockeries (假山) in the gardens, 5 numbers each: [x, y, radius, height, seed]. */
   rockeries?: number[];
   /** Earth hills in the gardens (沧浪亭's 土山), [cx, cy, rx, ry, angle, height] each: Terrain.moundAt (ISSUES G13). */

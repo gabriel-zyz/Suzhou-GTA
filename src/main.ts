@@ -31,6 +31,7 @@ import { buildStreetFinds } from './world/streetFinds';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
+import { addScenicGates, buildScenicBoards, museumQueue, scenicLanding } from './world/scenicGates';
 import { buildDanceHall } from './world/danceHall';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
@@ -111,7 +112,11 @@ import { BUS_STOP_STRIDE, RoadClass } from './world/types';
 /** The compact old town, the only map the game loads (docs/ROADMAP.md). */
 const REGION = 'suzhou-mini';
 /** Stops for the T-key tour, in order. Names missing from the data are skipped. */
-const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江路', '北寺塔', '双塔', '沧浪亭', '网师园', '怡园', '苏州文庙', '盘门', '瑞光塔', '山塘街', '阊门'];
+/**
+ * Stops for the T-key tour, in order; each lands before the place's real gate, facing it (ISSUES B126, scenicGates.ts).
+ * 盘门 and 瑞光塔 share 盘门景区's one way in from the town. Names missing from the data are skipped.
+ */
+const TOUR = ['观前街', '拙政园', '狮子林', '苏州博物馆', '平江路', '北寺塔', '双塔', '沧浪亭', '网师园', '怡园', '苏州文庙', '盘门景区', '山塘街', '阊门'];
 const LANDMARK_RADIUS = 80;
 /** How close (m) to a vehicle's body the player must be to get in. */
 const ENTER_REACH = 1.6;
@@ -474,6 +479,7 @@ async function main(): Promise<void> {
       addStreetWalls(world, chunkAt);
       addCompoundGates(world, chunkAt);
       addEstateGates(world, chunkAt);
+      addScenicGates(world, chunkAt);
       addCityWalls(world, chunkAt);
       addCampusGates(world, chunkAt);
       addArchways(world, chunkAt);
@@ -537,6 +543,7 @@ async function main(): Promise<void> {
     dutySites.group,
     buildGardenDetails(world, anisotropy),
     buildEstateGatePlaques(world, anisotropy),
+    buildScenicBoards(world, anisotropy),
     buildGateSigns(world, anisotropy),
     landmarks,
     rocks,
@@ -643,6 +650,9 @@ async function main(): Promise<void> {
   crowd.setProps(fronts.colliders);
   crowd.setBusStops(world.busStops ?? [], BUS_STOP_STRIDE, (x, y) => belts.islandAt(x, y));
   if (danceHall) crowd.setHalls([danceHall.way]);
+  // The queue outside 苏州博物馆 by day, none on its Mondays (ISSUES B126).
+  const weekdayOf = [-1, -1];
+  { const q = museumQueue(world); if (q) crowd.setQueues([q]); }
   traffic.ragdolls = ragdolls;
   // Riders knocked off and up again: at the player if they did it (ISSUES P39).
   traffic.onRiderUp = (look, x, y, heading, byPlayer) => crowd.spawnRider(x, y, look, heading, byPlayer);
@@ -1006,7 +1016,10 @@ async function main(): Promise<void> {
   // ---------- tour / teleport ----------
   const nameToIndex = new Map(world.names.map((n, i) => [n, i]));
   /** A named landmark or street inside the town (places beyond its edge can't be reached). */
-  const findPlace = (name: string): { x: number; y: number } | null => {
+  const findPlace = (name: string): { x: number; y: number; heading?: number } | null => {
+    // Before its gate, where it has one (ISSUES B126).
+    const landing = scenicLanding(world, name === '盘门' || name === '瑞光塔' ? '盘门景区' : name);
+    if (landing) return landing;
     const idx = nameToIndex.get(name);
     if (idx === undefined) return null;
     const poi = world.pois.find((p) => p.n === idx && inTown(p.x, p.y));
@@ -1834,7 +1847,8 @@ async function main(): Promise<void> {
   const teleportTo = (name: string): boolean => {
     const at = findPlace(name);
     if (!at) return false;
-    const spot = roads.snap(at.x, at.y) ?? at;
+    // A landing before a gate is on foot ground: taken as it is, facing the gate (a vehicle goes onto the road by it).
+    const spot = at.heading !== undefined && !driver ? at : roads.snap(at.x, at.y) ?? at;
     // Up off the ground, and whatever was rolling on left where it stopped; getting in or out cut short.
     abortBoarding();
     player.recover();
@@ -1845,7 +1859,8 @@ async function main(): Promise<void> {
       driver.speed = driver.slip = 0;
       fleet.sync(driver.vehicle);
     } else {
-      player.teleport(spot.x, spot.y);
+      player.teleport(spot.x, spot.y, at.heading ?? player.heading);
+      if (at.heading !== undefined) view.yaw = at.heading + Math.PI;
     }
     // Traffic and crowds refill around the new spot.
     traffic.reset();
@@ -2205,6 +2220,7 @@ async function main(): Promise<void> {
     weatherAt = clock.minutes;
     danceHall?.update(clock.minutes, dt);
     crowd.minutes = clock.minutes;
+    if (clock.day !== weekdayOf[0] || clock.year !== weekdayOf[1]) { weekdayOf[0] = clock.day; weekdayOf[1] = clock.year; crowd.weekday = new Date(clock.year, 0, 1 + clock.day).getDay(); }
     if (!fixedDay) lightByClock();
     // Overcast, the colours a little less saturated.
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);

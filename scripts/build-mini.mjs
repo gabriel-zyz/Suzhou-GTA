@@ -2515,6 +2515,8 @@ const cityWalls = [], cityGates = [];
 const CITY_WALL_FOOT = 5.4;
 /** Ground kept clear for 相门's wall and tower and for 苏州大学's gate and forecourt. */
 const gateGround = new Raster(gridBounds, 0.5);
+/** (The same, by a name the blocks that keep their own gateGround list can reach: the scenic gates', B126.) */
+const gateRaster = gateGround;
 {
   const pts = [];
   const L0 = XIANGMEN.line;
@@ -3504,6 +3506,8 @@ const patchStrips = [];
 let frontage;
 /** The old estates' gates (B114), WorldData.estateGates. */
 const estateGates = [];
+/** The scenic spots' main gates and the tour's landing spots (B126), WorldData.scenicGates. */
+const scenicGates = [];
 /** Yard walls laid before the courtyard walls are (the estates' walls along their lanes, B109). */
 const lateYardWalls = [];
 {
@@ -5234,6 +5238,210 @@ const civicSites = [];
       estateGates.push(r1(gx), r1(gy), r3(F.ang), width, nameIndex(name), drawn);
       done.push(`${name}大门 清 ${cleared}`);
     }
+    // ---------- The scenic spots' main gates, where the T-key tour lands (ISSUES B126, src/world/scenicGates.ts) ----------
+    // The tour used to land on whatever road was nearest the middle of each place: behind 拙政园, on 狮子林's far side,
+    // 盘门's back street. Each gate is built from the panoramas (the kinds' looks are in scenicGates.ts) at its real
+    // point, and the tour lands on the pavement or forecourt in front of it, facing it. Records: x, y (the middle of
+    // the gate's front), the angle along its front (the place on the left, +w), kind, name, the landing spot x, y.
+    // Mirrors SCENIC in scenicGates.ts.
+    {
+      const SCENIC = { SPOT: 0, ZHUOZHENG: 1, MUSEUM: 2, SHIZILIN: 3, BEISITA: 4, SHUANGTA: 5, CANGLANG: 6, WANGSHI: 7, YIYUAN: 8, WENMIAO: 9, PANMEN: 10 };
+      // [place, street, real point of the gate's front middle, kind, set back (true: where the real point is, behind a
+      //  forecourt; false: its front at the back of the pavement), the ground it takes [u0, u1, depth] (u to the right
+      //  seen from the street), the core no building may reach into [u0, u1, depth], how far out the tour lands (m)]
+      const SCENIC_GATES = [
+        // 东北街 north side facing 园林路's mouth (全景 2017-05 (434,1501)): a gatehouse faced in grey square tiles
+        // set diagonally (砖细), 拙政园 in gold on a dark board, black doors in a stone frame, a little tiled roof; east
+        // a long board of the garden's picture on the wall, then the two-storey dark timber 西售票处; west a white wall
+        // with a moon gate.
+        ['拙政园', '东北街', [431, 1509], SCENIC.ZHUOZHENG, false, [-15, 27, 10], [-4, 26, 8], 6],
+        // 东北街 north side (全景 2017-05 (305,1472)): 贝聿铭's gate, an opening framed in dark grey stone under a steel
+        // truss canopy with a timber ceiling, white walls edged in grey; the name on a white panel to the east; a long
+        // grey canvas awning along the west wall over the queue.
+        ['苏州博物馆', '东北街', [303, 1482], SCENIC.MUSEUM, false, [-28, 17, 8], [-6.5, 6.5, 5], 7],
+        // 园林路 west side (全景 2019-04 (490,1268)): a round-headed opening in a high white wall under a dark tiled
+        // coping, black iron gates folded back, the name board over it, a poster frame beside.
+        ['狮子林', '园林路', [482, 1266], SCENIC.SHIZILIN, false, [-12, 12, 3], [-2.5, 2.5, 2], 5],
+        // The north edge of the forecourt at 人民路 and 西北街 (全景 2022-09 人民路, 2019-04 西北街, satellite): a gate of
+        // three bays under three sweeping roofs, the middle one higher, on dark red posts, facing the square.
+        ['北寺塔', '西北街', [-468, 1352], SCENIC.BEISITA, true, [-7, 7, 6], [-6.5, 6.5, 5], 9],
+        // 定慧寺巷 north side on the 双塔 court's axis (全景 2017-05, 2019-04 (866,-339)): a three-bay gate hall open behind
+        // red timber railings, red lanterns, a white gable wall on its west, a stone lion at its east corner.
+        ['双塔', '定慧寺巷', [880, -332], SCENIC.SHUANGTA, false, [-6.5, 7.5, 7], [-5.5, 6, 5.5], 4],
+        // 阔家头巷 north side (全景 2014-08 (936,-1285)): a gate house with a black door between grey stone piers and drum
+        // stones, red lanterns and couplets, the heritage plates on the wall to its west. (On 轿厅's axis, below.)
+        ['网师园', '阔家头巷', [931, -1279], SCENIC.WANGSHI, false, [-6, 9, 7], [-5, 8, 6.5], 3.5],
+        // 人民路 west side (全景 2022-11 (-252,-162)): a white gate block a little higher than the wall of lattice windows
+        // on its south, a stone-framed door with 怡园 over it, a big blue-framed picture of the garden beside.
+        ['怡园', '人民路', [-270, -166], SCENIC.YIYUAN, false, [-5.5, 5.5, 5], [-4.6, 4.6, 4], 3],
+        // 人民路 west side (全景 2022-01 (-67,-1501)): a plain opening in the long red wall, one dark red leaf open, black
+        // plates either side, the blue number plate 人民路 613.
+        ['苏州文庙', '人民路', [-79, -1503], SCENIC.WENMIAO, false, [-8, 8, 2], [-2, 2, 1], 3],
+        // West of 东大街 at 西二路's mouth (全景 2022-01 (-495,-2227), satellite): across a big car park, a memorial gate of
+        // three bays on granite posts with drum stones, red-lacquered beams, the middle roof high and sweeping, the
+        // ticket hall behind it, 瑞光塔 beyond on the axis. The way in to both 盘门 and 瑞光塔 from the town.
+        ['盘门景区', '东大街', [-540, -2238], SCENIC.PANMEN, true, [-9, 9, 16], [-8, 8, 14], 10],
+      ];
+      /** Cuts the garden walls where they run inside the ring (a compact-map ring), piece by half metre. */
+      const cutGardenWalls = (ring) => {
+        const R = unflat(ring);
+        let cut = 0;
+        for (let i = gardenWalls.length - 1; i >= 0; i--) {
+          const w = gardenWalls[i], pts = [];
+          for (let k = 0; k + 3 < w.length; k += 2) {
+            const [ax, ay, bx, by] = w.slice(k, k + 4), L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.5));
+            for (let j = k ? 1 : 0; j <= n; j++) pts.push([ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n]);
+          }
+          if (!pts.some((p) => pointInRing(p, R))) continue;
+          const runs = [];
+          let run = [];
+          for (const p of pts) {
+            if (pointInRing(p, R)) { if (run.length >= 2) runs.push(run); run = []; cut++; } else run.push(p);
+          }
+          if (run.length >= 2) runs.push(run);
+          gardenWalls.splice(i, 1, ...runs.filter((r) => Math.hypot(r[r.length - 1][0] - r[0][0], r[r.length - 1][1] - r[0][1]) > 0.6).map((r) => {
+            const keep = r.map((_, j) => j === 0 || j === r.length - 1);
+            thin(r, keep, 0, r.length - 1, 0.05);
+            return r.filter((_, j) => keep[j]).flat().map(r1);
+          }));
+        }
+        return cut;
+      };
+      /** The garden's own gate records (gardenGates, 6 numbers each) near the scenic gate go; others are side ways in. */
+      const settleGardenGates = (n, gx, gy, near) => {
+        for (let i = gardenGates.length - 6; i >= 0; i -= 6) {
+          if (gardenGates[i + 5] !== n) continue;
+          if (Math.hypot(gardenGates[i] - gx, gardenGates[i + 1] - gy) < near) gardenGates.splice(i, 6);
+          else gardenGates[i + 4] = 0;
+        }
+      };
+      const pushGate = (F, u, w, kind, n, spot) => {
+        const [gx, gy] = F.at(u, w);
+        scenicGates.push(r1(gx), r1(gy), r3(F.ang), kind, n, r1(spot[0]), r1(spot[1]));
+      };
+      for (const [place, street, [rx, ry], kind, setBack, [s0, s1, sd], [c0, c1, cd], out] of SCENIC_GATES) {
+        const F = streetFrameAt(street, rx, ry);
+        if (!F) { done.push(`${place}大门：没有${street}`); continue; }
+        const n = nameIndex(place);
+        let u = 0, w = F.w0;
+        if (setBack) [u, w] = F.uw(...warp(rx, ry));
+        // 网师园's gate stands on its 轿厅's axis (the residence runs north from it: 轿厅, 万卷堂, 撷秀楼).
+        if (kind === SCENIC.WANGSHI) {
+          const [mx, my] = warp(rx, ry);
+          const halls = outBuildings.filter((b) => !b.gone && b.n != null && nameOf(b.n) === '轿厅').map((b) => [b, Math.hypot(ringCentre(b.p)[0] - mx, ringCentre(b.p)[1] - my)]).sort((a, c) => a[1] - c[1]);
+          if (halls.length && halls[0][1] < 40) u = F.uw(...ringCentre(halls[0][0].p))[0];
+        }
+        const G = frame(...F.at(u, w), F.ux, F.uy);
+        let cleared = clearSite(rectRing(G, s0, s1, -1.5, sd), keepReal);
+        civicKeepOut.push(rectRing(G, s0, s1, -2.6, sd));
+        gateGround.push(rectRing(G, s0, s1, -0.5, sd));
+        // No shop board or shopfront in the gate's ground (the museum's name board had hung under its canopy).
+        gateRaster.fill([rectRing(G, s0, s1, -0.5, sd)], 1, 0.3);
+        // Set back behind a forecourt: the forecourt is open to the street (北寺塔's had an old block on its edge).
+        if (setBack && w - F.w0 > 2) {
+          const yard = rectRing(F, u + c0, u + c1, F.w0, w);
+          cleared += clearSite(yard, (b) => !Array.isArray(b) && b.n != null);
+          const Y = unflat(yard);
+          for (const b of outBuildings) if (!b.gone && b.n == null && b !== station && b.s !== STYLE.PAGODA && (unflat(b.p).some((pt) => pointInRing(pt, Y)) || Y.some((pt) => pointInRing(pt, unflat(b.p))))) { b.gone = true; cleared++; }
+          civicKeepOut.push(yard);
+          gateGround.push(yard);
+        }
+        // Nothing (the museum's entrance block on the map, a house) stands in the gate's own ground.
+        const core = unflat(rectRing(G, c0, c1, 0, cd));
+        let gone = 0;
+        for (const b of outBuildings) {
+          if (b.gone || b === station || b.s === STYLE.PAGODA) continue;
+          const B = unflat(b.p);
+          if (B.some((pt) => pointInRing(pt, core)) || core.some((pt) => pointInRing(pt, B))) { b.gone = true; gone++; }
+        }
+        const cut = cutGardenWalls(rectRing(G, s0 - 0.3, s1 + 0.3, -1.2, 2.2));
+        settleGardenGates(n, ...G.at(0, 0), 30);
+        // 盘门景区: the car park between 东大街 and the gate (OSM still had a block on it).
+        if (kind === SCENIC.PANMEN) {
+          const lot = rectRing(F, u - 16, u + 16, F.w0, w + 0.5);
+          clearSite(lot, (b) => !Array.isArray(b) && b.n != null);
+          for (const b of outBuildings) if (!b.gone && b.n == null && pointInRing(ringCentre(b.p), unflat(lot))) b.gone = true;
+          plazas.push({ p: signedArea(unflat(lot)) > 0 ? lot : unflat(lot).reverse().flat() });
+          civicKeepOut.push(lot);
+        }
+        pushGate(G, 0, 0, kind, n, G.at(0, -out));
+        done.push(`${place}大门 清 ${cleared + gone}、园墙 ${cut}`);
+      }
+      // 沧浪亭: the gate the garden's walls already open for its bridge (全景 沧浪亭街 2019-04 (65,-1577): the slab bridge
+      // over the pond to a door in the white wall under a little tiled hood, the gate hall's roof behind); landing at the
+      // bridge's far end on 沧浪亭街.
+      {
+        const n = nameIndex('沧浪亭');
+        let at = -1;
+        for (let i = 0; i + 5 < gardenGates.length; i += 6) if (gardenGates[i + 5] === n && gardenGates[i + 4] === 1) at = i;
+        if (at < 0) done.push('沧浪亭大门：没有园门');
+        else {
+          const [gx, gy, ang] = gardenGates.slice(at, at + 3);
+          const G = frame(gx, gy, Math.cos(ang), Math.sin(ang));
+          gardenGates.splice(at, 6);
+          cutGardenWalls(rectRing(G, -5.3, 5.3, -1.2, 1.2));
+          clearSite(rectRing(G, -5.5, 5.5, 0, 6.5), keepReal);
+          const wet = (x, y) => waterPolys.some((q) => pointInRing([x, y], unflat(q.p)));
+          // Out over the water to the far bank, and a couple of metres on.
+          let d = 1, seenWater = false;
+          for (; d < 30; d += 0.5) { const p = G.at(0, -d); if (wet(...p)) seenWater = true; else if (seenWater) break; }
+          pushGate(G, 0, 0, SCENIC.CANGLANG, n, G.at(0, -(d + 2.5)));
+          done.push(`沧浪亭大门 桥长 ${d.toFixed(1)}`);
+        }
+      }
+      // Landing spots with no gate of their own: 观前街 before 玄妙观's 山门 (its front faces the street, on the right of
+      // its angle); 平江路 at its south mouth on 干将东路, looking up it (no gate or archway there, 全景 2017-05, 2022-11);
+      // 阊门 on 西中市 inside the gate, facing it.
+      if (templeHalls.length >= 6) {
+        const [hx, hy, ang, , hw] = templeHalls;
+        const G = frame(hx, hy, Math.cos(ang), Math.sin(ang));
+        pushGate(G, 0, 0, SCENIC.SPOT, nameIndex('观前街'), G.at(0, -(hw + 9)));
+      }
+      {
+        let end = null;
+        for (const r of kept) {
+          if (nameOf(r.n) !== '平江路') continue;
+          for (const k of [0, r.p.length - 2]) if (!end || r.p[k + 1] < end.y) {
+            const j = k ? k - 2 : 2, L = Math.hypot(r.p[j] - r.p[k], r.p[j + 1] - r.p[k + 1]) || 1;
+            end = { x: r.p[k], y: r.p[k + 1], ux: (r.p[j] - r.p[k]) / L, uy: (r.p[j + 1] - r.p[k + 1]) / L };
+          }
+        }
+        if (end) {
+          // On the street's own line up from its mouth, over 苑桥 (the mouth is the bridge over 干将河) onto the street
+          // proper (it bends along 平江河; straight on is the water).
+          const along = (d) => {
+            let best = null;
+            for (const r of kept) {
+              if (nameOf(r.n) !== '平江路') continue;
+              for (let j = 0; j + 3 < r.p.length; j += 2) {
+                const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+                for (let t = 0; t <= L; t += 0.5) {
+                  const x = ax + ((bx - ax) * t) / (L || 1), y = ay + ((by - ay) * t) / (L || 1), e = Math.abs(Math.hypot(x - end.x, y - end.y) - d);
+                  if (e < 0.6 && (!best || y > best[1])) best = [x, y];
+                }
+              }
+            }
+            return best;
+          };
+          const at = along(36), look = along(60);
+          if (at && look) scenicGates.push(r1(look[0]), r1(look[1]), 0, SCENIC.SPOT, nameIndex('平江路'), r1(at[0]), r1(at[1]));
+          else done.push('平江路南口：找不到落点');
+        } else done.push('平江路南口：没有平江路');
+      }
+      {
+        const n = nameIndex('阊门');
+        let at = -1;
+        for (let i = 0; i + 3 < cityGates.length; i += 4) if (cityGates[i + 3] === n) at = i;
+        if (at >= 0) {
+          const [gx, gy, ang] = cityGates.slice(at, at + 3);
+          const G = frame(gx, gy, Math.cos(ang), Math.sin(ang));
+          const [ix, iy] = G.at(0, 18), R = nearestOn('西中市', ix, iy);
+          const spot = R && R.d < 12 ? [R.x, R.y] : [ix, iy];
+          const T = frame(gx, gy, -Math.cos(ang), -Math.sin(ang));
+          pushGate(T, 0, 0, SCENIC.SPOT, n, spot);
+        } else done.push('阊门：没有城门');
+      }
+    }
     // 太湖雪丝绸大厦 (dark glass, 19.6 m, OSM) on 人民路 at 闾邱坊巷's corner, which the compact map had dropped (B106):
     // placed before the lanes are lined, so 闾邱坊巷's blocks keep off it (B107).
     {
@@ -6289,7 +6497,8 @@ let lanterns = [];
 }
 log(`[mini] streetscape ${JSON.stringify(street.stats)}`);
 
-// The museum's name over its gate, and the forecourt kept clear of trees and parked bikes.
+// The museum's name over its gate, and the forecourt kept clear of trees and parked bikes. (Since B126 the gate is
+// 贝聿铭's as the panorama shows it, scenicGates.ts, the name on the white panel east of it: no board over the gate.)
 if (museumGate) {
   const { x, y, ang, hl, hw } = museumGate;
   const c = Math.cos(ang), sn = Math.sin(ang);
@@ -6299,7 +6508,7 @@ if (museumGate) {
   const fx = x + sn * (hw + 0.25), fy = y - c * (hw + 0.25);
   let t = street.signTexts.indexOf(NAME);
   if (t < 0) { t = street.signTexts.length; street.signTexts.push(NAME); }
-  street.signs.push(r1(fx - (c * width) / 2), r1(fy - (sn * width) / 2), r1(fx + (c * width) / 2), r1(fy + (sn * width) / 2), 5.0, height, 6, t);
+  if (!scenicGates.some((v, i) => i % 7 === 3 && v === 2)) street.signs.push(r1(fx - (c * width) / 2), r1(fy - (sn * width) / 2), r1(fx + (c * width) / 2), r1(fy + (sn * width) / 2), 5.0, height, 6, t);
   const inFront = (px, py) => {
     const du = (px - x) * c + (py - y) * sn, dv = -(px - x) * sn + (py - y) * c;
     return Math.abs(du) < hl + 2 && dv < 0 && dv > -hw - 9;
@@ -8503,12 +8712,31 @@ const world = {
   civic,
   duty,
   dutyCars,
+  scenicGates,
   campusGates: sudaGate ? [sudaGate.x, sudaGate.y, sudaGate.ang, SUDA.drive, SUDA.court, SUDA.building.hl, SUDA.building.hw, nameIndex(SUDA.name)] : [],
   moatBridges,
   archways,
   templeHalls,
   ...(stationSquare ? { station: stationSquare } : {}),
 };
+// The tour's landings (B126) must be on open ground: not in a house, a block or the water.
+{
+  const bad = [];
+  for (let i = 0; i + 6 < scenicGates.length; i += 7) {
+    const [sx, sy] = [scenicGates[i + 5], scenicGates[i + 6]], name = nameOf(scenicGates[i + 4]);
+    const inBlock = buildingsOut.some((b) => pointInRing([sx, sy], unflat(b.p)));
+    let inHouse = false;
+    for (let k = 0; k + 6 < infill.length; k += 7) {
+      const [cx, cy, ang, hl, hw] = infill.slice(k, k + 5);
+      if (Math.abs(cx - sx) > 20 || Math.abs(cy - sy) > 20) continue;
+      const dx = sx - cx, dy = sy - cy, u = dx * Math.cos(ang) + dy * Math.sin(ang), v = -dx * Math.sin(ang) + dy * Math.cos(ang);
+      if (Math.abs(u) < hl && Math.abs(v) < hw) inHouse = true;
+    }
+    const wet = waterPolys.some((q) => pointInRing([sx, sy], unflat(q.p)));
+    if (inBlock || inHouse || wet) bad.push(`${name}${inBlock ? '在楼里' : inHouse ? '在房子里' : '在水里'}`);
+  }
+  log(`[mini] 景区大门 (B126): ${scenicGates.length / 7} 处落点${bad.length ? `，不对：${bad.join('、')}` : '，都在空地上'}`);
+}
 const json = JSON.stringify(world);
 writeFileSync(OUT, json);
 log(`[mini] bounds ${Math.round(bounds.maxX - bounds.minX)} x ${Math.round(bounds.maxY - bounds.minY)} m; buildings ${buildingsOut.length}, houses ${infill.length / 7}, roads ${kept.length}, pois ${pois.length}`);

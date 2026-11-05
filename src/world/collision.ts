@@ -5,6 +5,7 @@ import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight,
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
 import { opening, openingSolids } from './shopfronts';
 import { landmarkGateColliders } from './landmarkGates';
+import { scenicGateColliders } from './scenicGates';
 import { estateGateParts, estateGatesOf } from './estateGates';
 import { CITY_WALL, STAIR, at, flightsOf } from './ramparts';
 
@@ -120,6 +121,10 @@ export class WallCollider {
       }
     }
     // 相门's wall and gate tower (the gateway is open to people), 苏州大学's gate and main building.
+    // The scenic spots' gates (ISSUES B126): walls, piers, posts and halls solid; their ways in open to people only.
+    const sg = scenicGateColliders(world);
+    for (const [x0, y0, x1, y1, h] of sg.walls) this.grid.add(x0, y0, x1, y1, h);
+    for (const [x0, y0, x1, y1] of sg.drives) this.gates.add(x0, y0, x1, y1, 3);
     const lg = landmarkGateColliders(world);
     for (const [x0, y0, x1, y1, h] of lg.walls) this.grid.add(x0, y0, x1, y1, h);
     for (const [x0, y0, x1, y1] of lg.drives) this.gates.add(x0, y0, x1, y1, 3);
