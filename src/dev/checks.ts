@@ -26,7 +26,7 @@ import { carIn, standing } from '../people/boarding';
 import { BODY } from '../people/body';
 import { toLocal, toMap, WALL_T, type Shop } from '../world/shops';
 import { opening } from '../world/shopfronts';
-import { Daylight, sunAt, sunTimes } from '../world/clock';
+import { Daylight, moonAt, moonPhase, sunAt, sunTimes } from '../world/clock';
 import { CLOUD, FOG, RAIN, WET, Weather, parseWeather } from '../world/weather';
 import { HEADLAMPS, setNight } from '../world/night';
 import { lateness } from '../world/shopLayouts';
@@ -4165,7 +4165,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     let jumps = 0;
     const where: string[] = [];
     for (let m = 0; m <= 1440; m++) {
-      const L = light.at(299, m % 1440);
+      // (Past midnight is the next day: the moon has moved on a day by then, ISSUES B125.)
+      const L = light.at(299 + Math.floor(m / 1440), m % 1440);
       const now = { dir: L.direction.clone(), sunI: L.sunI, fog: L.fog.clone(), top: L.top.clone(), night: L.night };
       if (prev) {
         const turn = prev.dir.angleTo(now.dir) * Math.min(prev.sunI, now.sunI);
@@ -4187,6 +4188,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     if (duskL.lamps < 0.5 || duskL.night <= 0 || duskL.night >= 1) bad.push(`日落时路灯 ${duskL.lamps.toFixed(2)}、夜色 ${duskL.night.toFixed(2)}，应已亮、半暗`);
     if (night.night < 1 || night.lamps < 1 || Math.abs(night.windows - 0.6) > 0.01 || night.shops < 0.99) bad.push(`22:00 夜色 ${night.night}、路灯 ${night.lamps}、窗户 ${night.windows.toFixed(2)}、店 ${night.shops.toFixed(2)}，应 1、1、0.6、1`);
     if (late.shops > 0.25) bad.push(`23:40 还开着 ${(late.shops * 100).toFixed(0)}% 的店`);
+    // The moon (B125): full on 26 October 2026 (day 298), then high in the south at midnight; new on 9 November (312).
+    const full = moonPhase(2026, 298, 12 * 60), fresh = moonPhase(2026, 312, 12 * 60), mid = moonAt(298, 0, full);
+    if (Math.abs(full - 0.5) > 0.04 || Math.min(fresh, 1 - fresh) > 0.04) bad.push(`月相：2026-10-26 ${full.toFixed(2)}（应约 0.5）、11-09 ${fresh.toFixed(2)}（应约 0）`);
+    if (mid.elevation < 30 || Math.abs(mid.azimuth - 180) > 30) bad.push(`满月半夜高 ${mid.elevation.toFixed(0)}°、方位 ${mid.azimuth.toFixed(0)}°，应在南边高处`);
     if (small.windows > 0.16) bad.push(`2:00 还有 ${(small.windows * 100).toFixed(0)}% 的窗户亮着`);
     if (lateness({ kind: 'convenience', seed: 3 } as never) !== 0 || lateness({ kind: 'clothing', seed: 3 } as never) < 0.15) bad.push('便利店会关门，或服装店开到后半夜');
     // In the game: ten at night, the lamps' pools round the spawn; then the clock's day as it was.
@@ -4201,6 +4206,21 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (fog.r + fog.g + fog.b > 0.3) bad.push('22:00 雾色还亮');
       if (g.lampPools.mesh.count < 5) bad.push(`22:00 出生点附近只有 ${g.lampPools.mesh.count} 个路灯光圈`);
       info.push(`22:00 出生点附近路灯光圈 ${g.lampPools.mesh.count} 个`);
+      // B125: a town's night sky isn't black, and the road between two street lamps still takes their light.
+      const sky22 = light.at(299, 22 * 60), top22 = sky22.top.clone(), horizon22 = sky22.horizon.clone();
+      if (top22.b < 0.008 || horizon22.r < 0.03) bad.push(`22:00 天顶 #${top22.getHexString()}、地平线 #${horizon22.getHexString()}，城里的夜空不该是黑的`);
+      const heads = (g.props.heads as { x: number; y: number }[]).filter((h) => Math.hypot(h.x - g.camera.position.x, h.y + g.camera.position.z) < 300);
+      let gaps = 0, dark = 0;
+      for (let i = 0; i < heads.length && gaps < 40; i++) {
+        for (let j = i + 1; j < heads.length; j++) {
+          const d = Math.hypot(heads[i].x - heads[j].x, heads[i].y - heads[j].y);
+          if (d < 24 || d > 36) continue;
+          gaps++;
+          if (g.lampLight.groundAt((heads[i].x + heads[j].x) / 2, (heads[i].y + heads[j].y) / 2) < 0.1) dark++;
+          break;
+        }
+      }
+      if (!gaps || dark) bad.push(`出生点附近相隔 24–36 m 的路灯 ${gaps} 对，中间路面没光的 ${dark} 对`);
       // The ferry: lying alongside out of hours, running in them.
       const ferry = g.ferry;
       if (ferry) {

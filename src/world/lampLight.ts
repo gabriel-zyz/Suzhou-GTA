@@ -14,6 +14,12 @@ const LAMPS_UNIFORM = LAMPS;
 const RES = 2;
 /** How far a lamp's light reaches along the ground and the walls (m), past its pool's radius. */
 const SPREAD = 1.7, LEAST = 7;
+/**
+ * The ground's own, wider spread (the map's second channel, ISSUES B125): real street lighting overlaps from lamp to
+ * lamp (the dimmest point between two at least a third of the average), so the road 15 m from the nearest head
+ * still takes some of it; the walls keep the tighter first channel.
+ */
+const GROUND_SPREAD = 2.9, GROUND_LEAST = 14;
 
 /** The map and where it lies: x0, y0 (map metres) and 1 / its width and height in metres. Shared by the materials. */
 export const LAMP_LIGHT = {
@@ -23,6 +29,9 @@ export const LAMP_LIGHT = {
 
 /** The shader's part, for a material that has `lampW` (world position) and `lampN` (world normal): the light (0-1). */
 export const LAMP_LIGHT_GLSL = `
+// What reaches the ground, the crowns and the people even far from a lamp: the shopfronts, the windows, the
+// headlamps going by, the glow off the clouds (ISSUES B125).
+const float LAMP_SCATTER = 0.12;
 uniform sampler2D uLampMap;
 uniform vec4 uLampRect;
 float lampLightAt(vec3 lampW, vec3 lampN) {
@@ -32,6 +41,11 @@ float lampLightAt(vec3 lampW, vec3 lampN) {
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
   // Strongest from the ground to about the lamp's head, gone by the third storey.
   return texture2D(uLampMap, uv).r * (1.0 - smoothstep(5.0, 11.0, lampW.y));
+}
+float lampGroundAt(vec2 xz) {
+  vec2 uv = vec2((xz.x - uLampRect.x) * uLampRect.z, (-xz.y - uLampRect.y) * uLampRect.w);
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  return texture2D(uLampMap, uv).g;
 }`;
 
 /** The warm light of the lamps (the pools' colour). */
@@ -51,7 +65,7 @@ export class LampLight {
     this.heads = heads;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const h of heads) {
-      const r = this.reach(h);
+      const r = this.groundReach(h);
       x0 = Math.min(x0, h.x - r); x1 = Math.max(x1, h.x + r);
       y0 = Math.min(y0, h.y - r); y1 = Math.max(y1, h.y + r);
     }
@@ -59,9 +73,9 @@ export class LampLight {
     this.x0 = x0; this.y0 = y0;
     this.w = Math.ceil((x1 - x0) / RES) + 1;
     this.h = Math.ceil((y1 - y0) / RES) + 1;
-    this.data = new Uint8Array(this.w * this.h);
+    this.data = new Uint8Array(this.w * this.h * 2);
     this.paint(0, 0, this.w, this.h);
-    this.texture = new THREE.DataTexture(this.data, this.w, this.h, THREE.RedFormat, THREE.UnsignedByteType);
+    this.texture = new THREE.DataTexture(this.data, this.w, this.h, THREE.RGFormat, THREE.UnsignedByteType);
     this.texture.magFilter = THREE.LinearFilter;
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.needsUpdate = true;
@@ -69,7 +83,7 @@ export class LampLight {
     LAMP_LIGHT.rect.value.set(x0, y0, 1 / (this.w * RES), 1 / (this.h * RES));
   }
 
-  /** The whole map's size in bytes (one per texel). */
+  /** The whole map's size in bytes (two per texel). */
   get bytes(): number {
     return this.data.length;
   }
@@ -77,7 +91,13 @@ export class LampLight {
   /** How much light the map has at a map point (0-1), for the checks. */
   at(x: number, y: number): number {
     const i = Math.round((x - this.x0) / RES), j = Math.round((y - this.y0) / RES);
-    return i < 0 || j < 0 || i >= this.w || j >= this.h ? 0 : this.data[j * this.w + i] / 255;
+    return i < 0 || j < 0 || i >= this.w || j >= this.h ? 0 : this.data[(j * this.w + i) * 2] / 255;
+  }
+
+  /** The ground's wider light at a map point (0-1), for the checks. */
+  groundAt(x: number, y: number): number {
+    const i = Math.round((x - this.x0) / RES), j = Math.round((y - this.y0) / RES);
+    return i < 0 || j < 0 || i >= this.w || j >= this.h ? 0 : this.data[(j * this.w + i) * 2 + 1] / 255;
   }
 
   /** A lamp knocked down (its light gone from the map) or stood up again (lampPools.ts setDown). */
@@ -88,7 +108,7 @@ export class LampLight {
     else this.out.delete(key);
     const h = this.heads.find((o) => o.key === key);
     if (!h) return;
-    const r = this.reach(h);
+    const r = this.groundReach(h);
     this.paint(Math.floor((h.x - r - this.x0) / RES), Math.floor((h.y - r - this.y0) / RES), Math.ceil((h.x + r - this.x0) / RES) + 1, Math.ceil((h.y + r - this.y0) / RES) + 1);
     this.texture.needsUpdate = true;
   }
@@ -97,26 +117,38 @@ export class LampLight {
     return Math.max(LEAST, h.r * SPREAD);
   }
 
+  private groundReach(h: LampHead): number {
+    return Math.max(GROUND_LEAST, h.r * GROUND_SPREAD);
+  }
+
   /** Paints the texels in [i0, i1) × [j0, j1) from the lamps that are up. */
   private paint(i0: number, j0: number, i1: number, j1: number): void {
     i0 = Math.max(0, i0); j0 = Math.max(0, j0); i1 = Math.min(this.w, i1); j1 = Math.min(this.h, j1);
-    const acc = new Float32Array((i1 - i0) * (j1 - j0));
+    const acc = new Float32Array((i1 - i0) * (j1 - j0)), wide = new Float32Array(acc.length);
     const W = i1 - i0;
     for (const h of this.heads) {
       if (this.out.has(h.key)) continue;
-      const r = this.reach(h);
-      const a0 = Math.max(i0, Math.floor((h.x - r - this.x0) / RES)), a1 = Math.min(i1 - 1, Math.ceil((h.x + r - this.x0) / RES));
-      const b0 = Math.max(j0, Math.floor((h.y - r - this.y0) / RES)), b1 = Math.min(j1 - 1, Math.ceil((h.y + r - this.y0) / RES));
+      const r = this.reach(h), R = this.groundReach(h);
+      const a0 = Math.max(i0, Math.floor((h.x - R - this.x0) / RES)), a1 = Math.min(i1 - 1, Math.ceil((h.x + R - this.x0) / RES));
+      const b0 = Math.max(j0, Math.floor((h.y - R - this.y0) / RES)), b1 = Math.min(j1 - 1, Math.ceil((h.y + R - this.y0) / RES));
       for (let j = b0; j <= b1; j++) {
         for (let i = a0; i <= a1; i++) {
           const d = Math.hypot(this.x0 + i * RES - h.x, this.y0 + j * RES - h.y);
-          if (d >= r) continue;
-          const v = (1 - d / r) ** 1.6;
-          acc[(j - j0) * W + (i - i0)] += v;
+          if (d >= R) continue;
+          const at = (j - j0) * W + (i - i0);
+          if (d < r) acc[at] += (1 - d / r) ** 1.6;
+          // Brightest under the head, falling off gently: about 0.15 left 15 m out from a street lamp.
+          wide[at] += 0.75 * (1 - d / R) ** 1.4;
         }
       }
     }
-    for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) this.data[j * this.w + i] = Math.round(255 * Math.min(1, acc[(j - j0) * W + (i - i0)]));
+    for (let j = j0; j < j1; j++) {
+      for (let i = i0; i < i1; i++) {
+        const at = (j - j0) * W + (i - i0), o = (j * this.w + i) * 2;
+        this.data[o] = Math.round(255 * Math.min(1, acc[at]));
+        this.data[o + 1] = Math.round(255 * Math.min(1, wide[at]));
+      }
+    }
   }
 }
 
@@ -132,6 +164,20 @@ export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, 
       if (uLamps > 0.01) {
         // World position from view space (the view matrix's rotation is orthonormal: its transpose undoes it).
         vec3 lampW = cameraPosition + (vec4(-vViewPosition, 0.0) * viewMatrix).xyz;
-        totalEmissiveRadiance += diffuseColor.rgb * uLampTint * lampLightAt(lampW, vec3(0.0)) * uLamps * ${k.toFixed(2)};
+        // (With the town's scattered light everywhere, ISSUES B125: crowns and people away from any lamp were black.)
+        totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampLightAt(lampW, vec3(0.0))) * uLamps * ${k.toFixed(2)};
       }`);
 }
+
+/**
+ * The lamps' light on the ground itself (ISSUES B125), for a flat ground material that has `vGroundXZ` (world x, z):
+ * the uniforms to add and the line for after `emissivemap_fragment`. Between the pools (lampPools.ts) the road
+ * still takes the lamps' spread light, as a real street does, not only the bright disc under each head.
+ */
+export const LAMP_GROUND = 0.9;
+export function lampGroundUniforms(): Record<string, { value: unknown }> {
+  return { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT } };
+}
+export const LAMP_GROUND_HEAD = `uniform float uLamps;\nuniform vec3 uLampTint;\n${LAMP_LIGHT_GLSL}`;
+export const lampGroundLine = (k = LAMP_GROUND) =>
+  `if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampGroundAt(vGroundXZ)) * uLamps * ${k.toFixed(2)};`;

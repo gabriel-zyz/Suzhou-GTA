@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PUDDLE, WET } from './weather';
+import { LAMP_GROUND_HEAD, lampGroundLine, lampGroundUniforms } from './lampLight';
 
 // Grain on the flat street surfaces (docs/art-style.html, step 2): the asphalt and the concrete keep
 // the colours ground.ts gives them, and a painted detail texture, laid in world metres from above,
@@ -340,7 +341,9 @@ export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, k
     shader.uniforms.uMottle = { value: t.mottle };
     shader.uniforms.uWet = WET;
     shader.uniforms.uPuddle = PUDDLE;
-    withGroundXZ(shader, `uniform sampler2D uDetail;
+    Object.assign(shader.uniforms, lampGroundUniforms());
+    withGroundXZ(shader, `${LAMP_GROUND_HEAD}
+uniform sampler2D uDetail;
 uniform sampler2D uMottle;
 uniform float uWet;
 uniform vec3 uPuddle;
@@ -400,7 +403,7 @@ float puddleNoise(vec2 p) {
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
       diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
-    ).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;')
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
       // (The height's screen derivatives tilt the normal, as three's bump maps do, without tangents; off under water.)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
@@ -428,7 +431,8 @@ export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anis
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = { value: t.paint };
     shader.uniforms.uWet = WET;
-    withGroundXZ(shader, 'uniform sampler2D uPaint;\nuniform float uWet;');
+    Object.assign(shader.uniforms, lampGroundUniforms());
+    withGroundXZ(shader, `${LAMP_GROUND_HEAD}\nuniform sampler2D uPaint;\nuniform float uWet;`);
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
@@ -436,7 +440,8 @@ export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anis
       diffuseColor.rgb *= paintWear.rgb;
       diffuseColor.rgb *= 1.0 - 0.2 * uWet;
       diffuseColor.a *= paintWear.a;`,
-    ).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.7, 0.3, uWet);');
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${lampGroundLine()}`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.7, 0.3, uWet);');
   };
   material.customProgramCacheKey = () => 'worn-paint';
   return material;

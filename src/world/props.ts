@@ -736,6 +736,11 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   // Stand-ins and lamps: flat colours, Lambert as the leaves are (art-style 全局参数, ISSUES B86).
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const doubleSided = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+  // (The lamps' and the town's light by night as on the crowns in full, so a tree doesn't change shade at the switch, B125.)
+  for (const m of [material, doubleSided]) {
+    m.onBeforeCompile = (shader) => withLampLight(shader, 0.9);
+    m.customProgramCacheKey = () => `stand-in-${m.side}`;
+  }
   const leaves = leafMaterial(anisotropy);
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);

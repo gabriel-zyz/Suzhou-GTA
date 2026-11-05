@@ -176,6 +176,8 @@ function hoodOf(v: Vehicle, handling: { hl: number }): { fwd: number; up: number
 const SKY = { top: '#5a8fc8', horizon: '#9db4ca', fog: '#8fa7c2' };
 /** How strong the colour grade is (0-1); ?grade=0..100 overrides it. */
 const GRADE = 0.6;
+/** How much brighter the picture is exposed by night (the eye used to the dark, ISSUES B125). */
+const NIGHT_EXPOSURE = 0.8;
 /** How far the city is drawn (the buildings' cull distance). */
 const FOG_FAR = 2200;
 /**
@@ -190,12 +192,19 @@ const VEHICLE_DETAIL_DISTANCE = 240;
 
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') }, cover: { value: 0 } },
+    uniforms: {
+      top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') }, cover: { value: 0 },
+      night: { value: 0 }, drift: { value: new THREE.Vector2() },
+      moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonVis: { value: 0 },
+    },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     // Thin streaks of cloud low over the horizon, drawn from value noise on a plane over the town.
     // Overcast (world/weather.ts): the cloud spread over the whole sky, in heavier and lighter patches.
+    // By night (ISSUES B125): broken cloud over the whole sky, lit from below by the town and drifting, and the
+    // moon where it is that night, its phase drawn from where the sun is, behind the clouds.
     fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 cloud; uniform float cover; varying vec3 vDir;
+      uniform float night; uniform vec2 drift; uniform vec3 moonDir; uniform vec3 sunDir; uniform float moonVis;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -209,6 +218,32 @@ function createSky(): THREE.Mesh {
         // Kept low over the horizon and thin (ISSUES B95): a clear day mustn't read as overcast.
         float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.10, 0.28, up));
         c = mix(c, cloud, streak * 0.2);
+        vec3 d = normalize(vDir);
+        // The moon: a disc about twice its real size (as games draw it), its lit side towards the sun, grey seas
+        // on it, a soft halo round it; warmer and dimmer low down in the haze.
+        float toMoon = dot(d, moonDir);
+        float glowAt = moonVis * exp(-acos(clamp(toMoon, -1.0, 1.0)) / 0.06);
+        c += vec3(0.5, 0.48, 0.44) * 0.1 * glowAt;
+        if (moonVis > 0.0 && toMoon > 0.999) {
+          const float R = 0.011;
+          vec3 t = d - moonDir * toMoon;
+          float rr = length(t) / R;
+          vec3 a = normalize(cross(moonDir, abs(moonDir.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+          vec2 st = vec2(dot(t, a), dot(t, cross(a, moonDir))) / R;
+          vec3 n = t / R - moonDir * sqrt(max(0.0, 1.0 - rr * rr));
+          float lit = smoothstep(-0.04, 0.06, dot(n, sunDir));
+          float seas = noise(st * 2.2 + 7.0) * 0.6 + noise(st * 5.0 + 3.0) * 0.4;
+          float low = smoothstep(0.0, 0.25, moonDir.y);
+          vec3 face = mix(vec3(1.3, 0.85, 0.55), vec3(1.0, 0.97, 0.9), low) * (0.95 - 0.4 * smoothstep(0.4, 0.7, seas));
+          float disc = 1.0 - smoothstep(0.88, 1.0, rr);
+          c = mix(c, face * (0.4 + 0.6 * low), disc * lit * moonVis);
+        }
+        // Broken cloud by night, paler where the town's glow catches it near the horizon, brighter by the moon.
+        vec2 r = d.xz / (d.y + 0.12) * 0.55 + drift;
+        float k = noise(r) * 0.5 + noise(r * 2.2) * 0.3 + noise(r * 4.7) * 0.2;
+        float lump = smoothstep(0.42, 0.72, k) * smoothstep(-0.02, 0.1, d.y);
+        vec3 lit = cloud * (0.7 + 0.45 * k) * (0.8 + 0.4 * (1.0 - up)) + vec3(0.6, 0.6, 0.62) * 0.6 * glowAt;
+        c = mix(c, lit, night * lump * 0.75 * (1.0 - cover));
         vec2 q = vDir.xz / (vDir.y + 0.15) * 0.9;
         float m = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
         c = mix(c, cloud * (0.82 + 0.25 * m), cover * smoothstep(-0.05, 0.08, vDir.y));
@@ -704,7 +739,9 @@ async function main(): Promise<void> {
   // today's date, or ?time=HH:MM (?night=1 is ten at night; ?timestop holds it there). The checks keep the
   // day's fixed light as it always was, unless given a time.
   const startAt = parseTime(params.get('time')) ?? (params.get('night') === '1' ? 22 * 60 : null);
-  const clock = new Clock(startAt ?? 10 * 60, dayOfYear(new Date()));
+  // ?day=N: the day of the year (0 = 1 January), for trying another season or moon (ISSUES B125).
+  const dayParam = Number(params.get('day'));
+  const clock = new Clock(startAt ?? 10 * 60, params.has('day') && dayParam >= 0 && dayParam < 365 ? Math.floor(dayParam) : dayOfYear(new Date()));
   const fixedDay = params.has('check') && startAt === null;
   clock.stopped = fixedDay || params.has('timestop');
   const daylight = new Daylight();
@@ -714,12 +751,14 @@ async function main(): Promise<void> {
   let weatherAt = clock.minutes;
   /** The weather's grey, by day and (darker, bluer) by night. */
   const overcast = new THREE.Color(), GREY = new THREE.Color('#9aa2aa');
+  /** An overcast night's cloud base, lit orange-brown from below by the town (ISSUES B125). */
+  const NIGHT_OVERCAST = new THREE.Color('#40382f');
   /** The mist's pale grey (lightByClock). */
   const MIST_WHITE = new THREE.Color('#d3d8db');
   const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
   /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
   const lightByClock = () => {
-    const L = daylight.at(clock.day, clock.minutes);
+    const L = daylight.at(clock.day, clock.minutes, clock.year);
     sunOffset.copy(L.direction).multiplyScalar(400);
     sun.color.copy(L.sun);
     sun.intensity = L.sunI;
@@ -736,7 +775,7 @@ async function main(): Promise<void> {
     // shadows gone, the sky and the haze grey, the haze drawn in close; by day in rain or fog the lamps and
     // headlamps on early.
     const c = CLOUD.value, r = RAIN.value, f = FOG.value;
-    overcast.copy(GREY).lerp(L.fog, 0.15 + 0.7 * L.night);
+    overcast.copy(GREY).lerp(L.fog, 0.15 * (1 - L.night)).lerp(NIGHT_OVERCAST, 0.9 * L.night);
     sun.intensity = L.sunI * (1 - 0.62 * c - 0.1 * r);
     sun.shadow.intensity = L.shadow * (1 - 0.92 * c);
     // (On the PBR tiers the environment map lights the surfaces too, so the sky light does less of it, ISSUES B94.)
@@ -748,6 +787,13 @@ async function main(): Promise<void> {
     skyUniforms.horizon.value.lerp(overcast, 0.55 * c);
     skyUniforms.cloud.value.lerp(overcast, c).multiplyScalar(1 + 0.08 * (1 - L.night));
     skyUniforms.cover.value = c;
+    // The night's clouds drift with the game's clock (a few degrees of sky a game minute); the moon shows by
+    // night, faintly by day, not through overcast or fog (ISSUES B125).
+    skyUniforms.night.value = L.night;
+    skyUniforms.drift.value.set(clock.minutes * 0.004, clock.minutes * 0.0015);
+    skyUniforms.moonDir.value.copy(L.moonDir);
+    skyUniforms.sunDir.value.copy(L.sunDir);
+    skyUniforms.moonVis.value = THREE.MathUtils.smoothstep(L.moonEl, -1, 4) * (0.25 + 0.75 * L.night) * (1 - c) * (1 - f) * Math.min(1, L.moonLit * 6);
     // In fog the sky is the fog.
     skyUniforms.top.value.lerp(fog.color, f);
     skyUniforms.horizon.value.lerp(fog.color, f);
@@ -772,7 +818,7 @@ async function main(): Promise<void> {
     // The reflections' sky, to a shade (16 steps a channel), so a dusk re-bakes every so often, not every frame.
     if (environment) {
       const q = (c: THREE.Color) => (c.getHex() >> 4) & 0x0f0f0f;
-      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.5 * L.night));
+      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.2 * L.night));
     }
     WINDOWS.value = L.windows;
     SHOPS_OPEN.value = L.shops;
@@ -793,7 +839,7 @@ async function main(): Promise<void> {
     skyUniforms.top.value.copy(f.top); skyUniforms.horizon.value.copy(f.horizon); skyUniforms.cloud.value.copy(f.cloud);
     WINDOWS.value = f.windows; SHOPS_OPEN.value = f.shops; LAMPS.value = f.lamps;
     (scene.fog as THREE.Fog).near = AIR.near * quality.settings.view; (scene.fog as THREE.Fog).far = AIR.far * quality.settings.view;
-    skyUniforms.cover.value = 0; HEADLAMPS.value = 0; MIST.value = 0;
+    skyUniforms.cover.value = 0; skyUniforms.night.value = 0; skyUniforms.moonVis.value = 0; HEADLAMPS.value = 0; MIST.value = 0;
     setNight(0);
   };
   if (!fixedDay) lightByClock();
@@ -822,7 +868,7 @@ async function main(): Promise<void> {
   if (grade && params.has('ao')) grade.setPost({ ...quality.settings.post, ao: Number(params.get('ao')) });
   if (grade && params.has('exposure')) grade.exposure = Number(params.get('exposure'));
   grade?.setSize(drawSize.x, drawSize.y);
-  const gradeAmount = grade?.amount ?? 0;
+  const gradeAmount = grade?.amount ?? 0, gradeExposure = grade?.exposure ?? 1;
   const input = new Input();
   // On foot the player bumps into parked and moving vehicles alike.
   const player = new Player(walls, terrain, world.bounds, {
@@ -2162,6 +2208,9 @@ async function main(): Promise<void> {
     if (!fixedDay) lightByClock();
     // Overcast, the colours a little less saturated.
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);
+    // The eye getting used to the dark (ISSUES B125): by night the picture is exposed brighter, so the roads
+    // and walls between the lamps read as they do to someone walking the street, not as black.
+    if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value);
     hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.

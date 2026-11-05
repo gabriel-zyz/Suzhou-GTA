@@ -5,7 +5,7 @@ import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } fro
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
 import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS } from './night';
-import { LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT } from './lampLight';
+import { LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT } from './lampLight';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
@@ -2074,9 +2074,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
-        // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124): not on the ground (the pools are
-        // there) nor the roofs.
-        if (uLamps > 0.01 && abs(vLampN.y) < 0.5) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * lampLightAt(vLampW, vLampN) * uLamps * ${LAMP_WALL.toFixed(2)};`)
+        // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
+        // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
+        if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});`)
       // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
       // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
       .replace('#include <opaque_fragment>', `

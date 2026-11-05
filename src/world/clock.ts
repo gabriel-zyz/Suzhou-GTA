@@ -80,7 +80,10 @@ const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
   dusk: { sun: '#ff9a5a', sunI: 2.6, sky: '#d8b49a', ground: '#6a5a50', skyI: 1.0, top: '#7a84a6', horizon: '#e7a47e', cloud: '#f2b089', fog: '#c99a86' },
   // A little cold moonlight and a dark sky light; the haze deep blue (the old ?night=1, ISSUES B55). Raised
   // in B90 (the town's own glow off the clouds): walls and roads read as dark grey-blue, not black.
-  night: { sun: '#9ab0d8', sunI: 0.5, sky: '#4c5c80', ground: '#3e3628', skyI: 1.4, top: '#05080f', horizon: '#1a2236', cloud: '#2e3850', fog: '#141c2c' },
+  // B125: a town's night sky is never black. The street lamps, shopfronts and windows light the haze and the
+  // clouds from below (light pollution): a dark slate overhead, a warm grey-brown glow round the horizon, the
+  // clouds paler than the sky, and that glow back down on the roads and walls.
+  night: { sun: '#a8bce0', sunI: 0.5, sky: '#6a7898', ground: '#6a5a44', skyI: 1.9, top: '#11161f', horizon: '#3b3634', cloud: '#4c4642', fog: '#222329' },
 };
 
 /** Everything the time of day sets, worked out by `Daylight.at`. */
@@ -96,11 +99,40 @@ export interface Light {
   lamps: number;
   /** Of the windows, the share lit; of the shops, the share still open. */
   windows: number; shops: number;
+  /** Towards the sun, unclamped (it may be under the horizon), and towards the moon; unit, three.js axes. */
+  sunDir: THREE.Vector3; moonDir: THREE.Vector3;
+  /** The moon's elevation (°) and the share of its face lit (0 new, 1 full). */
+  moonEl: number; moonLit: number;
 }
 
 const smooth = THREE.MathUtils.smoothstep;
-/** The moon by night: high in the south-west, so the night's shadows fall as the day's did. */
-const MOON = new THREE.Vector3(-0.45, 0.75, 0.48).normalize();
+/** The moon's cycle (days), and a new moon to count from: 6 January 2000, 18:14 UTC. */
+const SYNODIC = 29.530588853;
+const NEW_MOON = Date.UTC(2000, 0, 6, 18, 14);
+
+/** How far through its cycle the moon is (0 new, 0.5 full), at `minutes` (Beijing time) on `day` of `year`. */
+export function moonPhase(year: number, day: number, minutes: number): number {
+  const t = Date.UTC(year, 0, 1) + day * 86400000 + (minutes - 8 * 60) * 60000;
+  const age = ((t - NEW_MOON) / 86400000) % SYNODIC;
+  return (age < 0 ? age + SYNODIC : age) / SYNODIC;
+}
+
+/**
+ * Where the moon is (elevation and bearing, as `sunAt`): `phase` of the way round the sky from the sun, so it
+ * crosses the meridian `phase` of a day after the sun does and rides as high as the sun does `phase` of a year
+ * on (a full moon at midnight, high in winter and low in summer). Its 5° tilt off the sun's path is left out.
+ */
+export function moonAt(day: number, minutes: number, phase: number): { elevation: number; azimuth: number } {
+  let m = minutes - phase * 1440;
+  if (m < 0) m += 1440;
+  return sunAt(Math.floor(day + phase * 365.25) % 365, m);
+}
+
+/** A bearing and elevation (°) as a unit vector, three.js axes (east +x, north -z). */
+function toward(out: THREE.Vector3, elevation: number, azimuth: number): THREE.Vector3 {
+  const el = elevation * THREE.MathUtils.DEG2RAD, az = azimuth * THREE.MathUtils.DEG2RAD;
+  return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+}
 
 /** How much of something, by the hour (`points`: [hour, value], hours rising, wrapping round midnight). */
 function byHour(points: [number, number][], hour: number): number {
@@ -130,13 +162,19 @@ export class Daylight {
     sky: new THREE.Color(), ground: new THREE.Color(), skyI: 0,
     top: new THREE.Color(), horizon: new THREE.Color(), cloud: new THREE.Color(), fog: new THREE.Color(),
     night: 0, lamps: 0, windows: 0, shops: 0,
+    sunDir: new THREE.Vector3(), moonDir: new THREE.Vector3(), moonEl: 0, moonLit: 0,
   };
   private readonly a = new THREE.Color();
   private readonly b = new THREE.Color();
 
-  at(day: number, minutes: number): Light {
+  at(day: number, minutes: number, year = new Date().getFullYear()): Light {
     const L = this.light;
     const { elevation: e, azimuth } = sunAt(day, minutes);
+    toward(L.sunDir, e, azimuth);
+    const phase = moonPhase(year, day, minutes), moon = moonAt(day, minutes, phase);
+    toward(L.moonDir, moon.elevation, moon.azimuth);
+    L.moonEl = moon.elevation;
+    L.moonLit = (1 - Math.cos(2 * Math.PI * phase)) / 2;
     const hour = minutes / 60;
     const golden = hour < 12 ? LOOKS.dawn : LOOKS.dusk;
     // Full daylight from about an hour after sunrise till an hour before sunset; the dawn's or the
@@ -153,15 +191,16 @@ export class Daylight {
     // The sun lights and casts shadows down to just under the horizon (held at 4° up, so the shadows
     // stay on the ground); then, after a moment of neither, the moon.
     if (e > -2.5) {
-      const el = Math.max(e, 4) * THREE.MathUtils.DEG2RAD, az = azimuth * THREE.MathUtils.DEG2RAD;
-      // East is +x, north is -z.
-      L.direction.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+      toward(L.direction, Math.max(e, 4), azimuth);
       const w = smooth(e, -2.5, 6);
       L.sunI = (e >= 0 ? from.sunI + (to.sunI - from.sunI) * k : golden.sunI) * w;
       L.shadow = 0.9 * w;
     } else {
-      L.direction.copy(MOON);
-      const w = smooth(-e, 3, 9);
+      // The moon where it really is that night (held at 10° up, so its shadows stay on the ground), as strong
+      // as it is full, fading as it nears the horizon; none while it is down. The town's glow (the sky light)
+      // does most of the night's lighting either way.
+      toward(L.direction, Math.max(moon.elevation, 10), moon.azimuth);
+      const w = smooth(-e, 3, 9) * smooth(moon.elevation, 0, 12) * (0.3 + 0.7 * L.moonLit);
       L.sun.set(LOOKS.night.sun);
       L.sunI = LOOKS.night.sunI * w;
       L.shadow = 0.5 * w;
@@ -180,6 +219,8 @@ export class Clock {
   minutes: number;
   /** Day of the year (0 = 1 January). */
   day: number;
+  /** The year (for the moon's phase). */
+  year = new Date().getFullYear();
   /** Stopped (checks, ?time=… with ?timestop). */
   stopped = false;
 
@@ -191,7 +232,11 @@ export class Clock {
   tick(dt: number): void {
     if (this.stopped) return;
     this.minutes += dt * MINUTES_PER_SECOND;
-    while (this.minutes >= 1440) { this.minutes -= 1440; this.day = (this.day + 1) % 365; }
+    while (this.minutes >= 1440) {
+      this.minutes -= 1440;
+      this.day++;
+      if (this.day >= 365) { this.day = 0; this.year++; }
+    }
   }
 
   /** Jumps forward by `minutes` (a ride skipped, ISSUES P49). */
