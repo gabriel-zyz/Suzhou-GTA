@@ -5367,9 +5367,11 @@ const civicSites = [];
         pushGate(G, 0, 0, kind, n, G.at(0, -out));
         done.push(`${place}大门 清 ${cleared + gone}、园墙 ${cut}`);
       }
-      // 沧浪亭: the gate the garden's walls already open for its bridge (全景 沧浪亭街 2019-04 (65,-1577): the slab bridge
-      // over the pond to a door in the white wall under a little tiled hood, the gate hall's roof behind); landing at the
-      // bridge's far end on 沧浪亭街.
+      // 沧浪亭 (全景 沧浪亭街 2019-04 (65,-1577)): from 沧浪亭街 a slab bridge over the pond to a door in the white wall on
+      // the south bank under a little tiled hood, the gate hall behind. The garden's outline runs out over the pond, so
+      // the wall's own gate had stood halfway along the bridge (the user, 11-05: 门怎么开在桥中间): the gate goes where
+      // the bridge comes ashore on the garden's side, square to it, the hall behind it in place of the map's block there;
+      // the landing at the bridge's other end on 沧浪亭街.
       {
         const n = nameIndex('沧浪亭');
         let at = -1;
@@ -5377,16 +5379,44 @@ const civicSites = [];
         if (at < 0) done.push('沧浪亭大门：没有园门');
         else {
           const [gx, gy, ang] = gardenGates.slice(at, at + 3);
-          const G = frame(gx, gy, Math.cos(ang), Math.sin(ang));
           gardenGates.splice(at, 6);
-          cutGardenWalls(rectRing(G, -5.3, 5.3, -1.2, 1.2));
-          clearSite(rectRing(G, -5.5, 5.5, 0, 6.5), keepReal);
+          const W0 = frame(gx, gy, Math.cos(ang), Math.sin(ang));
           const wet = (x, y) => waterPolys.some((q) => pointInRing([x, y], unflat(q.p)));
-          // Out over the water to the far bank, and a couple of metres on.
-          let d = 1, seenWater = false;
-          for (; d < 30; d += 0.5) { const p = G.at(0, -d); if (wet(...p)) seenWater = true; else if (seenWater) break; }
+          // The bridge through the old gate, and its end on the garden's side (+w), the way it runs there.
+          let end = null;
+          for (const r of kept) {
+            if (!r.b) continue;
+            let near = Infinity;
+            for (let j = 0; j + 3 < r.p.length; j += 2) near = Math.min(near, closestOnSegment(gx, gy, ...r.p.slice(j, j + 4))[2]);
+            if (near > 3 || (end && near >= end.near)) continue;
+            const k = r.p.length - 2, pick = W0.uw(r.p[k], r.p[k + 1])[1] > W0.uw(r.p[0], r.p[1])[1];
+            const [ex, ey, fx, fy] = pick ? [r.p[k], r.p[k + 1], r.p[k - 2], r.p[k - 1]] : [r.p[0], r.p[1], r.p[2], r.p[3]];
+            const L = Math.hypot(ex - fx, ey - fy) || 1;
+            end = { near, x: ex, y: ey, dx: (ex - fx) / L, dy: (ey - fy) / L, road: r };
+          }
+          // The bridge itself is a low flat run of granite slabs between short posts (全景 2019-04, 2022-01), not a hump.
+          if (end?.road) end.road.fb = 1;
+          // (No bridge: from the old gate inward to dry ground.)
+          if (!end) { let s = 0; while (s < 15 && wet(...W0.at(0, s))) s += 0.25; const [x, y] = W0.at(0, s); end = { x, y, dx: -W0.uy, dy: W0.ux }; }
+          const B = frame(end.x, end.y, end.dy, -end.dx);
+          let ashore = 0;
+          while (ashore < 3 && wet(...B.at(0, ashore))) ashore += 0.25;
+          const G = frame(...B.at(0, ashore), B.ux, B.uy);
+          cutGardenWalls(rectRing(G, -5.3, 5.3, -1.2, 1.2));
+          let cleared = clearSite(rectRing(G, -5.5, 5.5, 0, 6.5), keepReal);
+          const core = unflat(rectRing(G, -5.2, 5.2, 0.3, 6.2));
+          for (const b of outBuildings) {
+            if (b.gone || b === station || b.s === STYLE.PAGODA) continue;
+            const R = unflat(b.p);
+            if (R.some((pt) => pointInRing(pt, core)) || core.some((pt) => pointInRing(pt, R))) { b.gone = true; cleared++; }
+          }
+          civicKeepOut.push(rectRing(G, -5.5, 5.5, -1, 6.5));
+          gateRaster.fill([rectRing(G, -5.5, 5.5, -0.5, 6.5)], 1, 0.3);
+          // Back over the water to the far bank, and a couple of metres on.
+          let d = 0.5, seenWater = false;
+          for (; d < 40; d += 0.5) { const p = G.at(0, -d); if (wet(...p)) seenWater = true; else if (seenWater) break; }
           pushGate(G, 0, 0, SCENIC.CANGLANG, n, G.at(0, -(d + 2.5)));
-          done.push(`沧浪亭大门 桥长 ${d.toFixed(1)}`);
+          done.push(`沧浪亭大门 挪到桥南头 ${Math.hypot(G.ox - gx, G.oy - gy).toFixed(1)} m、桥长 ${d.toFixed(1)}、清 ${cleared}`);
         }
       }
       // Landing spots with no gate of their own: 观前街 before 玄妙观's 山门 (its front faces the street, on the right of
@@ -8734,6 +8764,22 @@ const world = {
     }
     const wet = waterPolys.some((q) => pointInRing([sx, sy], unflat(q.p)));
     if (inBlock || inHouse || wet) bad.push(`${name}${inBlock ? '在楼里' : inHouse ? '在房子里' : '在水里'}`);
+    // Nor the gate itself on the water or on a bridge (沧浪亭's had stood halfway along its bridge, 11-05).
+    if (scenicGates[i + 3] !== 0) {
+      const [gx, gy, ang] = scenicGates.slice(i, i + 3), ux = Math.cos(ang), uy = Math.sin(ang);
+      let over = 0;
+      for (let u = -3; u <= 3; u += 0.5) for (const w of [0.2, 1, 2]) {
+        const x = gx + ux * u - uy * w, y = gy + uy * u + ux * w;
+        // (On the bridge's deck, not just by its end where it comes ashore at the gate.)
+        const onDeck = (r) => r.b && unflat(r.p).some((_, j, P) => {
+          if (j + 1 >= P.length) return false;
+          const [[ax, ay], [bx, by]] = [P[j], P[j + 1]], L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1, t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2;
+          return t > 0.02 && t < 0.98 && closestOnSegment(x, y, ax, ay, bx, by)[2] < r.w / 2;
+        });
+        if (waterPolys.some((q) => pointInRing([x, y], unflat(q.p))) || kept.some(onDeck)) over++;
+      }
+      if (over) bad.push(`${name}的门压在水上或桥上（${over} 点）`);
+    }
   }
   log(`[mini] 景区大门 (B126): ${scenicGates.length / 7} 处落点${bad.length ? `，不对：${bad.join('、')}` : '，都在空地上'}`);
 }
