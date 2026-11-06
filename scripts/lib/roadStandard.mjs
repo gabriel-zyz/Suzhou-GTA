@@ -60,6 +60,14 @@ const BARRIER_BRIDGES = new Set(['开泰桥', '东吴桥']);
  * where it meets the cross street. `narrow`: west of where it meets that street it is narrower (桃花坞大街 west of 单家桥,
  * where 河沿街 comes in, is a lane of 6-7 m between houses and walls, 全景 2020-03, 2022-09 C3 #2–6; ISSUES B127). */
 const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路', narrow: { westOf: '河沿街', w: 6.5 } } };
+/**
+ * Paved car streets that are really lanes north of a line (compact-map y, ends' mean): 仓街 in G3, from about 张家巷's
+ * latitude down past 白塔东路 to the cell's south edge, is five metres of grey concrete pavers from wall to wall between
+ * old whitewashed walls, gables and blue hoardings, cars both ways (全景 2014-05, 2019-04 G3 仓街 #1–6; ISSUES B131),
+ * not the 7 m of shopping street's granite R31 gave its whole length. Under 5.5 m: no pavements, the lane's paving to
+ * the walls (walkOf). Its bricks are LANE_PAVING's (lanePaving.mjs).
+ */
+const PAVED_LANE_PARTS = { 仓街: { northOf: 530, w: 5.4 } };
 /** Real widths of the old-lane (setts) parts of lanes the data draws too narrow: 肖家巷 east of 临顿路 has cars
  * parked along one side of about 4.5 m of setts between whitewashed walls (百度全景 2017, ISSUES R32). */
 const OLD_LANE_WIDTHS = { 肖家巷: 4.5 };
@@ -348,6 +356,13 @@ export function classifyRoads(roads, nameOf) {
     delete r.nt;
     delete r.ye;
     if (r.k <= 2 && BARRIER_BRIDGES.has(name)) r.nt = 1;
+    const pl = r.k === 1 ? PAVED_LANE_PARTS[name] : undefined;
+    if (pl && (r.p[1] + r.p[r.p.length - 1]) / 2 > pl.northOf) {
+      r.s = STD.LANE;
+      if (r.w !== pl.w) { r.w = pl.w; stats.widened++; }
+      stats.小巷++;
+      continue;
+    }
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
     else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || LANE_NAMED_STREETS.has(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;

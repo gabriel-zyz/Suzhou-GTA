@@ -5277,6 +5277,16 @@ const civicSites = [];
       // 后芳弄 (2017-05 #1–2): on the south a five-storey walk-up on a stone base and a car park; on the north the estate's
       // white wall under tiles, walk-ups behind.
       ['后芳弄', null, { 后芳弄: { south: ['walkup', 'oldrow'], north: ['estate'] } }],
+      // G3 (ISSUES B131). 仓街 from 张家巷's latitude to the cell's south edge (全景 2014-05 #6, 2019-04 #1–5): north of
+      // 白塔东路 old whitewashed house walls on the west, a car park and walk-ups on the east; at 白塔东路 shabby two-storey
+      // shops both sides; south of it on the west long whitewashed walls and gables of one-storey old houses, a courtyard
+      // gate, on the east two-storey shabby houses with a striped awning, then blue corrugated hoardings round cleared
+      // ground (the cell's finds). Not the timber 仿古 shops both sides it had. (South of the cell as it was.)
+      ['仓街', null, { 仓街: { west: [[[1100, 1190], ['oldhouse']], [[1102, 1142], ['oldrow', 'oldhouse']], [[1122, 1085], ['oldhouse']], [[1150, 955], null]], east: [[[1100, 1190], ['estate']], [[1104, 1142], ['oldrow', 'oldhouse']], [[1130, 1066], []], [[1150, 955], null]] } }],
+      // 张家巷 (2014-05 #1–4): a lane of one-storey whitewashed old houses under dark tiles, peeling, washing under little
+      // tin awnings, front doors and barred windows, no shops; east of 1140 five-storey walk-ups behind a white wall
+      // on the south and on the north behind the houses.
+      ['张家巷', null, { 张家巷: { north: [[[1055, 1298], ['oldhouse']], [[1140, 1320], ['oldhouse', 'estate']]], south: [[[1055, 1294], ['oldhouse']], [[1140, 1316], ['estate']]] } }],
       // C3 (ISSUES B127). 西大营门 (全景 2019-04, 2022-09 #1–3; satellite where there is no panorama): from 桃花坞大街 to
       // 大营弄 one- and two-storey old houses both sides; north of 大营弄 the west side is the 桃花坞 quarter being rebuilt,
       // new 仿古 houses with white gables standing back behind a green printed hoarding (SWEEP_FINDS), the east side old
@@ -5848,6 +5858,19 @@ const civicSites = [];
         for (const u of [-5, 5]) tree(FB, u, FB.w0 + 8, 1.0, TREE.CAMPHOR);
       }
       done.push(bp ? '坝上巷小亭' : '坝上巷小亭放不下');
+    }
+    // ---------- G3 (ISSUES B131; 全景 2014-05, 2019-04, satellite) ----------
+    // South of 白塔东路 from about 40 m east of 仓街 to 北仓街's corner by 东园's lake: a big asphalt car park packed with
+    // cars, plane trees along its edges, the toll booth and P sign on 白塔东路 (全景 #2–3 looking south, satellite). The
+    // compact map had shops there.
+    {
+      const lot = warpFlat([1152, 1092, 1224, 1092, 1226, 1146, 1150, 1142], true, 3);
+      const cleared = clearSite(lot, (b) => !Array.isArray(b) && (b.n != null || b.civic));
+      plazas.push({ p: signedArea(unflat(lot)) > 0 ? lot : unflat(lot).reverse().flat() });
+      civicKeepOut.push(lot);
+      quarterKeepOut.push(lot);
+      for (const [x, y] of [[1158, 1098], [1182, 1096], [1206, 1096], [1220, 1112], [1220, 1130]]) { const [tx, ty] = warp(x, y); civicTrees.push(r1(tx), r1(ty), 1.0, TREE.PLANE); }
+      done.push(`白塔东路停车场 清 ${cleared}`);
     }
     // ---------- 平江路中段 (用户 11-06, ISSUES B129) ----------
     // Trees along the river side of the street, in the cobbles between the slabs and the water: camphors, smooth grey
@@ -8560,6 +8583,20 @@ let yardTrees = 0;
       // 潘儒巷's north side at its west end: a long white wall under tiles with lattice windows between the lane and
       // 狮子林's coach park behind it (2017-05 #1–2; the park had lain open to the lane).
       ['wwall', '潘儒巷', [440, 1376], [500, 1391]],
+      // G3 (B131). 仓街 south of 白塔东路: blue corrugated hoardings along the east side round cleared ground, blue bins
+      // before them (2019-04 #3–5); a grey electricity cabinet on the west side (#2).
+      ['hoard', '仓街', [1133, 1072], [1141, 1025], { n: 1 }],
+      ['hoard', '仓街', [1141, 1025], [1151, 975], { n: 1 }],
+      ['blueBins', '仓街', [1133, 1052], null],
+      ['cabinet', '仓街', [1113, 1100], null],
+      // 北仓街 from 白塔东路 to 张家巷: 东园's long whitewashed wall under tiles with lattice windows along the east side,
+      // the lake behind it (2019-04 #1–5); granite balls along both kerbs.
+      ['wall', '北仓街', [1238, 1186], [1234, 1250]],
+      ['wall', '北仓街', [1234, 1250], [1224, 1322]],
+      ['balls', '北仓街', [1219, 1236], [1215, 1316], { at: 'kerb' }],
+      ['balls', '北仓街', [1231, 1240], [1226, 1300], { at: 'kerb' }],
+      // 白塔东路: the car park's P sign by its entrance on the south side (#1–2).
+      ['psign', '白塔东路', [1214, 1148], null, { at: 'kerb' }],
     ];
     const nearOn = (name, x, y) => {
       let best = null;

@@ -413,7 +413,13 @@ export const PROFILES = {
     { name: '平江路—书香府邸', until: ['园林路', '北仓街', 0.467], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'oldrow', 'walkup'] },
     { name: '书香府邸门', until: ['园林路', '北仓街', 0.482], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: [], right: ['oldrow'] },
     { name: '书香府邸墙', until: ['园林路', '北仓街', 0.519], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['wall'], right: ['oldrow', 'walkup'] },
-    { name: '平江路—北仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'walkup', 'oldrow', 'oldrow'] },
+    { name: '平江路—仓街', until: '仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'walkup', 'oldrow', 'oldrow'] },
+    // (G3, B131, 全景 2019-04 #1–7: west of 仓街 the north side's five-storey hotel and shabby three-storey shops, the
+    // south side one-storey shops under tiles and a white wall with hexagonal windows; east of 仓街 the north side's
+    // walk-ups over shops standing back behind a strip of parked cars, the south side shabby two-storey shops, then a
+    // big car park under plane trees to 北仓街 (the cell's sites), its entrance and P sign at the north-east corner.)
+    { name: '仓街—停车场', until: ['仓街', '北仓街', 0.4], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['walkup', 'oldrow'], right: ['oldrow'] },
+    { name: '停车场—北仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['walkup', 'oldrow', 'wall'], right: [] },
   ] },
   // 2016-21: new 苏式 two- and three-storey houses.
   南新路: { fronts: true, sections: [{ name: '南新路', left: ['suzhou'], right: ['suzhou'] }] },
@@ -469,7 +475,16 @@ export const PROFILES = {
     { name: '环体路北', left: ['oldrow'], right: ['walkup'] },
   ] },
   // 2019: two- and three-storey 苏式 houses along the canal.
-  北仓街: { fronts: true, sections: [{ name: '北仓街', left: ['suzhou'], right: ['suzhou'] }] },
+  // G3 (ISSUES B131, 全景 2019-04 #1–9, satellite): from 白塔东路 to 张家巷 the west side is the estates' whitewashed walls
+  // under tiles with lattice windows, five-storey walk-ups behind; the east side 东园's long white lattice wall, its lake
+  // behind (laid with the cell's finds; the compact map has the water right at the kerb). North of 张家巷 shabby two- and
+  // three-storey old houses over shops and stalls both sides, walk-ups among them, to the bridge by 葛百户巷. (North of
+  // 葛百户巷, G2, as it was.)
+  北仓街: { fronts: true, from: '南', sections: [
+    { name: '白塔东路—张家巷', until: '张家巷', left: ['estate'], right: [] },
+    { name: '张家巷—葛百户巷', until: '葛百户巷', left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'oldhouse', 'walkup'] },
+    { name: '葛百户巷北', left: ['suzhou'], right: ['suzhou'] },
+  ] },
   // 2016-20: white walk-ups of four to six storeys with shops.
   书院巷: { fronts: true, sections: [{ name: '书院巷', left: ['midrise', 'walkup'], right: ['midrise', 'walkup'] }] },
   // 2019-22: white walk-ups of four and five storeys.

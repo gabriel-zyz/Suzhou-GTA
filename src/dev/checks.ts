@@ -1822,6 +1822,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         for (let i = 0, n = 0; i < ladders.length && n < 3; i += Math.max(1, Math.floor(ladders.length / 3))) {
           const l = ladders[i], x = l.x + l.nx * 2 + l.tx * 5, y = l.y + l.ny * 2 + l.ty * 5;
           if (!terrain.isOpenWater(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
+          // (A ladder with no walkway within 90 m is no place to drop someone and watch them walk on: the stride over the
+          // list lands on a different ladder whenever the data changes, B131 drew one in a walled-off stretch of moat.)
+          if (!crowd.nearestLeg(x, y, 90)) continue;
           spots.push({ x, y });
           n++;
         }

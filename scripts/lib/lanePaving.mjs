@@ -135,6 +135,10 @@ export const POINTS = [
   ['大管弄', 'b', 809, 1430],
   ['东潘儒巷', 'b', 610, 1415], ['东潘儒巷', 'b', 660, 1416],
   ['', 'a', 660, 1379],
+  // G3 (B131): 张家巷 grey pavers in rows across, worn and patched (2014-05 #1–4); 仓街 north of the cell's south edge,
+  // made a lane (roadStandard.mjs PAVED_LANE_PARTS), grey concrete pavers wall to wall (2014-05 #6, 2019-04 #1–5).
+  ['张家巷', 'b', 1075, 1302], ['张家巷', 'b', 1106, 1311], ['张家巷', 'b', 1147, 1321], ['张家巷', 'b', 1183, 1328],
+  ['仓街', 'b', 1100, 1179], ['仓街', 'b', 1118, 1098], ['仓街', 'b', 1128, 1059], ['仓街', 'b', 1136, 1021], ['仓街', 'b', 1145, 985],
 ];
 
 /** A point this far (compact-map metres) from any lane of its name marks nothing. */
