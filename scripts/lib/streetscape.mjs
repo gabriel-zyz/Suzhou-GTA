@@ -158,10 +158,13 @@ export function buildStreetscape(buildings, ctx) {
   // ----- street-facing walls -----
   const slots = [];
   let frontCount = 0, shopEdgeCount = 0, slotsBlocked = 0;
+  let cornerPairs = 0;
   for (const b of buildings) {
     const ring = b.ring;
     const n = ring.length;
     b.fronts = new Array(n).fill(FRONT.NONE);
+    // This house's shop slots by edge, to find the corner shops once every wall is done.
+    const edgeSlots = new Map();
     if (b.style === STYLE.PAGODA) continue;
     for (let i = 0; i < n; i++) {
       const [ax, ay] = ring[i];
@@ -214,13 +217,41 @@ export function buildStreetscape(buildings, ctx) {
         const t0 = k * slotLen, t1 = (k + 1) * slotLen;
         if (blocked(t0, t1)) { slotsBlocked++; continue; }
         open++;
-        slots.push({
+        const slot = {
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
           nx, ny, len: slotLen, style: b.style, h: b.h, bi: b.id, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
-        });
+        };
+        slots.push(slot);
+        if (!edgeSlots.has(i)) edgeSlots.set(i, { first: null, last: null, count });
+        const es = edgeSlots.get(i);
+        if (k === 0) es.first = slot;
+        if (k === count - 1) es.last = slot;
       }
       // (None left on this wall: a plain street front.)
       if (!open) { b.fronts[i] = FRONT.STREET; shopEdgeCount--; }
+    }
+    // A corner of the house with a shopfront either side is one shop round the corner, not two (ISSUES B130): the
+    // last slot of a wall and the first of the next shop wall, across any short cut-off walls (< 2.5 m, none slotted)
+    // at an outward corner of 30° or more. assignShops gives the pair one name.
+    for (const [i, es] of edgeSlots) {
+      if (!es.last) continue;
+      let j = (i + 1) % n, cut = 0;
+      while (j !== i && !edgeSlots.has(j) && cut < 3) {
+        const [px, py] = ring[j], [qx, qy] = ring[(j + 1) % n];
+        if (Math.hypot(qx - px, qy - py) >= 2.5) break;
+        cut += Math.hypot(qx - px, qy - py);
+        j = (j + 1) % n;
+      }
+      const other = edgeSlots.get(j);
+      if (j === i || !other?.first) continue;
+      const a = es.last, c = other.first;
+      if (Math.hypot(c.x0 - a.x1, c.y0 - a.y1) > 3) continue;
+      const ux = (a.x1 - a.x0) / a.len, uy = (a.y1 - a.y0) / a.len, vx = (c.x1 - c.x0) / c.len, vy = (c.y1 - c.y0) / c.len;
+      // CCW ring: an outward corner turns left (positive cross).
+      const turn = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+      if (turn < Math.PI / 6) continue;
+      a.roundCorner = c;
+      cornerPairs++;
     }
   }
 
@@ -604,7 +635,7 @@ export function buildStreetscape(buildings, ctx) {
   return {
     signs, signTexts, signLooks: shops.looks, trees, lamps, vehicles,
     stats: {
-      shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, slotsBlocked, signs: signs.length / 8,
+      shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, slotsBlocked, cornerPairs, signs: signs.length / 8,
       trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, bikes: vehicles.length / 5 - ebikeEnd,
     },
   };

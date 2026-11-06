@@ -482,6 +482,43 @@ export function assignShops(slots, ctx) {
     }
   }
 
+  // ----- 6. one shop round each corner (ISSUES B130) -----
+  // streetscape marks a house's last slot on one wall and its first on the next wall round an outward corner
+  // (s.roundCorner): one shop with its door on both streets, so both faces carry the same sign. The pair keeps the
+  // weightier of the two: the user's, then a real shop, then a chain, then a hand-written name, then any.
+  const itOf = new Map(info.map((it) => [it.s, it]));
+  const parent = new Map();
+  const root = (it) => { while (parent.get(it) !== it) it = parent.get(it); return it; };
+  for (const it of info) parent.set(it, it);
+  for (const it of info) {
+    const next = it.s.roundCorner && itOf.get(it.s.roundCorner);
+    if (next) parent.set(root(next), root(it));
+  }
+  const groups = new Map();
+  for (const it of info) {
+    const r = root(it);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(it);
+  }
+  const weight = (it) => {
+    const sh = it.shop;
+    if (!sh) return 0;
+    if (sh.fixed) return 6;
+    if (it.s.real && sh.chain) return 5;
+    if (it.s.real || it.realTrade) return 4;
+    if (sh.chain) return 3;
+    return sh.plain ? 1 : 2;
+  };
+  stats.corners = 0;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // (Two of the user's own shops on the one corner: both stay, as placed.)
+    if (group.filter((it) => it.shop?.fixed).length > 1) { console.warn(`[shops] two fixed shops round one corner at ${Math.round(group[0].x)},${Math.round(group[0].y)}`); continue; }
+    const best = group.reduce((a, b) => (weight(b) > weight(a) ? b : a));
+    for (const it of group) it.shop = best.shop;
+    stats.corners++;
+  }
+
   const bySlot = new Map(info.map((it) => [it.s, it.shop]));
   return { looks, shopFor: (s) => bySlot.get(s) ?? null, stats: { ...stats, brands: placed.size } };
 }

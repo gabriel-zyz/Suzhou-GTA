@@ -165,13 +165,18 @@ if (!only || only.includes('typecheck')) {
 
 if (!only || only.includes('shop-names')) {
   const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
-  const counts = new Map();
+  const counts = new Map(), at = new Map();
   for (let i = 7; i < world.signs.length; i += 8) {
     // (A shop's blade sign repeats its name on two faces: not another use of the name. ISSUES B96. The rooftop
     // names are companies', not shops', B101.)
     const look = world.signLooks?.[world.signs[i - 1]];
     if (look?.blade || look?.roof) continue;
     const t = world.signTexts[world.signs[i]];
+    // (A corner shop has the same board on both its faces: one shop, one use of the name. ISSUES B130.)
+    const s = world.signs, x = (s[i - 7] + s[i - 5]) / 2, y = (s[i - 6] + s[i - 4]) / 2;
+    if (!at.has(t)) at.set(t, []);
+    if (at.get(t).some(([px, py]) => Math.hypot(px - x, py - y) < 10)) continue;
+    at.get(t).push([x, y]);
     counts.set(t, (counts.get(t) ?? 0) + 1);
   }
   const used = new Set(counts.keys());
