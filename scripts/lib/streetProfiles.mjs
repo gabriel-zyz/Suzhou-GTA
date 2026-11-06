@@ -403,8 +403,17 @@ export const PROFILES = {
     // (E3, B123: three- and four-storey white walk-ups under grey eaves over shops both sides, 中国银行 at 狮林寺巷's
     // corner, 全景 2019-04 #1–5.)
     { name: '临顿路—园林路', until: '园林路', median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.CAMPHOR, lamps: 'lantern', left: ['walkup', 'walkup', 'suzhou'], right: ['walkup', 'suzhou', 'walkup'] },
-    { name: '园林路—平江路', until: ['金刀桥巷', '管家园', 0.45], median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.PLANE, lamps: 'lantern', left: ['suzhou'], right: ['suzhou'] },
-    { name: '平江路—北仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['suzhou'], right: ['suzhou'] },
+    // (F3, B128: four-storey white walk-ups both sides, balconies with dark rails, grey pent eaves and roof caps, shops and
+    // 工商银行 under them, 全景 2019-04 #8–12; the corner tower at 园林路 is the cell's site in build-mini.)
+    { name: '园林路—平江路', until: ['金刀桥巷', '管家园', 0.45], median: 'paint', split: 'belt', belt: 1.5, motor: 3.5, lane: 2.5, tree: TREE.PLANE, lamps: 'lantern', left: ['walkup'], right: ['walkup'] },
+    // (F3, B128, 全景 2019-04 #1–7: east of 平江路 one- and two-storey shabby shops under tiles, rolling shutters, a garish
+    // 超市 and restaurant, wires, with 1980s walk-ups standing back between; on the north the hotel's timber porch and
+    // high white wall (书香府邸, the cell's site), a yellow box before its drive. 平江路 is a pedestrian street, not
+    // found as a cross street: the ends are fractions from 园林路 to 北仓街, read off the warped map.)
+    { name: '平江路—书香府邸', until: ['园林路', '北仓街', 0.467], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'oldrow', 'walkup'] },
+    { name: '书香府邸门', until: ['园林路', '北仓街', 0.482], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: [], right: ['oldrow'] },
+    { name: '书香府邸墙', until: ['园林路', '北仓街', 0.519], median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['wall'], right: ['oldrow', 'walkup'] },
+    { name: '平江路—北仓街', median: 'paint', split: 'paint', motor: 5.5, lane: 0, join: true, walkTree: TREE.PLANE, left: ['oldrow', 'walkup', 'oldrow'], right: ['oldrow', 'walkup', 'oldrow', 'oldrow'] },
   ] },
   // 2016-21: new 苏式 two- and three-storey houses.
   南新路: { fronts: true, sections: [{ name: '南新路', left: ['suzhou'], right: ['suzhou'] }] },

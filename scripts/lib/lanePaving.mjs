@@ -124,6 +124,17 @@ export const POINTS = [
   ['元和路', 'b', 504, -335], ['元和路', 'b', 581, -311],
   ['八宝街', 'b', 899, -338],
   ['', 'b', 753, -400],
+  // F3 (B128): 潘儒巷 east of 园林路 asphalt between brick pavement strips (2017-05 #1–3); 东麒麟巷 old brick along the
+  // river (2014-05); 大管弄, 东潘儒巷 grey pavers (2014, 2017); the alley by 后芳弄 poured concrete with parking bays
+  // (无名巷 #10, asphalt here). (Unnamed lanes the 平江路 quarter made 老巷 with setts are taken back by their points:
+  // lanes of `s` 5 are paved too, and turned 小巷. Not the alley north from 东潘儒巷, grey pavers in #12: turned 小巷 its
+  // asphalt reached into the setts of the old lane it meets at its north end, (345,846) in the compact map, which no
+  // panorama shows; it keeps the setts.)
+  ['潘儒巷', 'a', 501, 1384], ['潘儒巷', 'a', 541, 1394], ['潘儒巷', 'a', 581, 1405],
+  ['东麒麟巷', 'o', 829, 1359],
+  ['大管弄', 'b', 809, 1430],
+  ['东潘儒巷', 'b', 610, 1415], ['东潘儒巷', 'b', 660, 1416],
+  ['', 'a', 660, 1379],
 ];
 
 /** A point this far (compact-map metres) from any lane of its name marks nothing. */
@@ -139,7 +150,9 @@ const r1 = (v) => Math.round(v * 10) / 10;
  */
 export function paveLanes(roads, nameOf, warp) {
   const stats = { points: 0, missed: 0, brick: 0, sides: 0, setts: 0, cut: 0, spread: 0, missedAt: [] };
-  const isLane = (r) => r.s === 2 && r.k <= 2 && !r.b && !r.hb;
+  // (Old lanes too, `s` 5, which a point takes back to a 小巷 of brick or asphalt: the 平江路 quarter's rule made every
+  // narrow lane near it setts, B128.)
+  const isLane = (r) => (r.s === 2 || r.s === 5) && r.k <= 2 && !r.b && !r.hb;
   const byName = new Map();
   for (const r of roads) {
     if (!isLane(r)) continue;
@@ -229,6 +242,7 @@ export function paveLanes(roads, nameOf, warp) {
   }
   const bonds = { h: 'herringbone', o: 'old', l: 'along' };
   for (const [r, what] of paving) {
+    if (r.s === 5 && what !== 't') { r.s = 2; stats.unset = (stats.unset ?? 0) + 1; }
     if (what === 'b' || bonds[what]) {
       r.hb = BOND_CODES[bonds[what] ?? BONDS[nameOf(r.n) ?? ''] ?? 'bond'];
       stats.brick++;

@@ -54,6 +54,8 @@ const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
 const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
 /** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
 const WIDE = 10;
+/** 平江路's spine of slabs: half its width, and the slab tile's length along (Facade.SlabBand's bay). */
+const SPINE = 0.9, SPINE_BAY = FACADE_LAYOUT[Facade.SlabBand].bay;
 /** Stone balls: radius, and how far in from the threshold. */
 const BALL = 0.28, BALL_IN = 1.2;
 export const BALL_RADIUS = BALL;
@@ -146,19 +148,24 @@ export function ballOffsets(w: number): number[] {
 
 export class PavedStreets {
   private readonly runs: Run[] = [];
-  /** The paved squares' outlines (玄妙观's forecourt and court, 北局). */
+  /** The paved squares' outlines (玄妙观's forecourt and court, 北局), and whether in cobbles (`pv` 2, 平江路's landing). */
   private readonly squares: number[][];
+  private readonly cobbled: boolean[];
   /** Stone balls: [x, y] each. */
   readonly balls: number[] = [];
   /** The corners filled where a street meets a wider paved one at a slant: [ax, ay, bx, by, cx, cy] each (ISSUES R60). */
   private readonly corners: number[][] = [];
   /** Square planters round the trees of a square that has them (`tp`, 相门广场): [x, y, angle] each. */
   readonly planters: number[] = [];
+  /** 平江路's name index: paved in its own way, cobbles to the walls and the water and two rows of slabs down the middle (B129). */
+  private readonly pingjiang: number;
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
   /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider, pavements?: { contains(x: number, y: number): boolean }) {
+    this.pingjiang = world.names.indexOf('平江路');
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
+    this.cobbled = world.plazas.filter((p) => p.pv).map((p) => p.pv === 2);
     for (const sq of world.plazas) {
       if (!sq.tp) continue;
       // Square to the square's first edge, as its tiles are.
@@ -430,8 +437,16 @@ export class PavedStreets {
       for (const s of e.line.cum) if (s > r.t0 + 0.05 && s < r.t1 - 0.05) st.push(s);
       for (let s = r.t0 + 3; s < r.t1 - 0.5; s += 3) st.push(s);
       st.sort((a, b) => a - b);
-      // How far the paving reaches on each side at a station: to the walls, short of any water.
+      // How far the paving reaches on each side at a station: to the walls, short of any water. (平江路, B129: on its river
+      // side right to the water's edge, however far that is within 9 m: the street runs along the bank.)
+      const pjRiver = e.name === this.pingjiang && e.s === RoadStandard.Stone;
       const reach = (s: number, side: number) => {
+        if (pjRiver) {
+          for (let w = half; w <= half + 9; w += 0.25) {
+            this.graph.point(leg, s, side * w, q);
+            if (this.terrain.inWater(q[0], q[1])) return Math.max(w - 0.05, 0.5);
+          }
+        }
         for (let w = half + APRON; w > 0.5; w -= 0.25) {
           this.graph.point(leg, s, side * w, q);
           if (!this.terrain.inWater(q[0], q[1])) return w;
@@ -456,6 +471,21 @@ export class PavedStreets {
         if (r.bridge) {
           this.graph.point(leg, (sa + sb) / 2, 0, q);
           if (this.terrain.deckAt(q[0], q[1]) || this.terrain.inWater(q[0], q[1])) { prevL = nextL; prevR = nextR; continue; }
+        }
+        if (e.name === this.pingjiang && e.s === RoadStandard.Stone) {
+          // 平江路 (全景 2015-07 新桥, 2017-05 干将路口; B129): cobbles (弹石) out to the walls and the water, and down the
+          // middle a band of two rows of long slabs laid along it, 1.8 m across; no kerb course.
+          quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, Facade.Cobbles);
+          this.graph.point(leg, sa, -SPINE, pa);
+          this.graph.point(leg, sa, SPINE, pb);
+          this.graph.point(leg, sb, SPINE, pc);
+          this.graph.point(leg, sb, -SPINE, pd);
+          const bv = (l: number) => ((l + SPINE) * SPINE_BAY) / (2 * SPINE) + V0;
+          const surf: Surface = { kind: Facade.SlabBand, seed: 11 + (e.id % 7), uv: [[sa / SPINE_BAY, bv(-SPINE)], [sa / SPINE_BAY, bv(SPINE)], [sb / SPINE_BAY, bv(SPINE)], [sb / SPINE_BAY, bv(-SPINE)]] };
+          at(pa[0], pa[1]).quad(v3(pa[0], pa[1], Y + 0.003), v3(pb[0], pb[1], Y + 0.003), v3(pc[0], pc[1], Y + 0.003), v3(pd[0], pd[1], Y + 0.003), TINT.paving, UP, surf);
+          pieces++;
+          prevL = nextL; prevR = nextR;
+          continue;
         }
         quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, kind);
         if (tiles && e.w >= WIDE) quad(sa, sb, -half * 0.4, half * 0.4, -half * 0.4, half * 0.4, Y + 0.002, TINT.centre, kind);
@@ -491,8 +521,9 @@ export class PavedStreets {
       pieces++;
     }
     // The paved squares: the same tiles, square to the outline's first edge, and a dark border course round them.
-    for (const ring of this.squares) {
+    for (const [n, ring] of this.squares.entries()) {
       const ang = Math.atan2(ring[3] - ring[1], ring[2] - ring[0]), c = Math.cos(ang), sn = Math.sin(ang);
+      const kind = this.cobbled[n] ? Facade.Cobbles : Facade.PedTiles;
       // (Shifted a whole number of tiles clear of zero, as on the streets.)
       const uv = (x: number, y: number): [number, number] => [(x * c + y * sn) / BAY, -x * sn + y * c + SQUARE_V0];
       const pts = [];
@@ -501,7 +532,7 @@ export class PavedStreets {
       const b = at(cx / pts.length, cy / pts.length);
       for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts, [])) {
         const [p, q, r] = [pts[i], pts[j], pts[k]];
-        b.tri(v3(p.x, p.y, Y), v3(q.x, q.y, Y), v3(r.x, r.y, Y), TINT.paving, UP, { kind: Facade.PedTiles, seed: 13, uv: [uv(p.x, p.y), uv(q.x, q.y), uv(r.x, r.y)] });
+        b.tri(v3(p.x, p.y, Y), v3(q.x, q.y, Y), v3(r.x, r.y, Y), TINT.paving, UP, { kind, seed: 13, uv: [uv(p.x, p.y), uv(q.x, q.y), uv(r.x, r.y)] });
       }
       pieces++;
     }

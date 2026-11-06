@@ -59,9 +59,12 @@ export const Facade = {
   BrickBond: 46, // 砖巷: grey concrete pavers in rows across the lane, each half a brick on (大王家巷; ISSUES R61)
   BrickAlong: 47, // the same in rows along the lane
   BrickOld: 48, // old pavers worn round, sunk and patched, wide dirty joints (敬文里, 河沿街)
+  // 平江路 (用户 11-06, ISSUES B129; 全景 2015-07 新桥, 2017-05 干将路口):
+  Cobbles: 49, // 弹石: dark grey river cobbles packed in dark mortar, worn round and polished on top, either side of the slabs
+  SlabBand: 50, // the street's spine: two rows of long blue-grey granite slabs laid along it, joints staggered, feet-worn
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 49;
+export const FACADE_KINDS = 51;
 
 const TILE = 256;
 const COLS = 4;
@@ -128,10 +131,12 @@ const Row = {
   BrickAlong: 56,
   BrickOld: 57,
   Herringbone: 58,
+  Cobbles: 59,
+  SlabBand: 60,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 28;
+export const FACADE_ROWS2 = 30;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -171,6 +176,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.BrickBond]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickBond, rowUpper: Row.BrickBond },
   [Facade.BrickAlong]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickAlong, rowUpper: Row.BrickAlong },
   [Facade.BrickOld]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.BrickOld, rowUpper: Row.BrickOld },
+  [Facade.Cobbles]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Cobbles, rowUpper: Row.Cobbles },
+  [Facade.SlabBand]: { bay: 2.4, ground: 2.4, upper: 2.4, rowGround: Row.SlabBand, rowUpper: Row.SlabBand },
   [Facade.TradShopWhite]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradShopGround, rowUpper: Row.TradHouseUpper },
   [Facade.WallPlain]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.WallGround, rowUpper: Row.WallUpper },
   [Facade.WallCement]: { bay: 3.0, ground: 3.0, upper: 3.0, rowGround: Row.Cement, rowUpper: Row.Cement },
@@ -2158,7 +2165,81 @@ Object.assign(PAINTERS, {
   [Row.BrickBond]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAcross, NEW_BRICKS),
   [Row.BrickAlong]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAlong, NEW_BRICKS),
   [Row.BrickOld]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => pavers(g, x, y, v, rng, bondAcross, OLD_BRICKS),
+  [Row.Cobbles]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => cobbles(g, x, y, v, rng),
+  [Row.SlabBand]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => slabBand(g, x, y, v, rng),
 } satisfies Record<number, Painter>);
+
+/**
+ * 弹石 (平江路, 全景 2015-07, 2017-05): river cobbles a hand across, grey with a few brown and near-black, packed in dark
+ * mortar, worn round and smooth on top, a little lighter where the feet go. The tile is 1.2 m; the stones lie on a
+ * jittered grid and wrap round its edges, so the tiles join without a seam.
+ */
+function cobbles(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
+  g.fillStyle = v === 3 ? '#2c2d29' : '#302f2b';
+  g.fillRect(x, y, S, S);
+  relief(x, y, S, S, 0.86);
+  const N = 11, cell = S / N, place = mulberry32(331 + v);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const cx = (i + 0.5 + (place() - 0.5) * 0.45 + (j % 2) * 0.5) * cell, cy = (j + 0.5 + (place() - 0.5) * 0.4) * cell;
+    const rx = cell * (0.4 + place() * 0.13), ry = cell * (0.36 + place() * 0.12), a = place() * Math.PI;
+    const odd = place(), t = odd < 0.08 ? 66 + place() * 14 : odd > 0.93 ? 98 : 84 + place() * 30 + (v === 2 ? -8 : 0);
+    const warm = odd > 0.93 ? 14 : odd < 0.08 ? 0 : place() * 6;
+    for (const ox of [0, -S, S]) for (const oy of [0, -S, S]) {
+      const px = x + cx + ox, py = y + cy + oy;
+      if (px + rx < x || px - rx > x + S || py + ry < y || py - ry > y + S) continue;
+      g.fillStyle = `rgb(${(t + warm) | 0},${(t + warm * 0.6) | 0},${(t - 3) | 0})`;
+      g.beginPath(); g.ellipse(px, py, rx, ry, a, 0, Math.PI * 2); g.fill();
+      // Polished on top, darker at the foot of each stone.
+      g.fillStyle = 'rgba(255,255,248,0.10)';
+      g.beginPath(); g.ellipse(px - rx * 0.2, py - ry * 0.25, rx * 0.55, ry * 0.45, a, 0, Math.PI * 2); g.fill();
+      reliefPath((r) => r.ellipse(px, py, rx, ry, a, 0, Math.PI * 2), 0.91);
+      reliefPath((r) => r.ellipse(px, py, rx * 0.62, ry * 0.6, a, 0, Math.PI * 2), RELIEF.ground);
+    }
+  }
+  speckle(g, x, y, S, S, rng, 0.08, 700);
+}
+
+/**
+ * The slabs down 平江路's middle (全景 2015-07 新桥): two rows of long blue-grey granite slabs along the street (the tile
+ * is 2.4 m along and spans the band's width across, `pavedStreets.ts`), a joint in each row, staggered; polished pale
+ * down the middle by the feet, an old crack or a mended corner here and there.
+ */
+function slabBand(g: Ctx, x: number, y: number, v: number, rng: Rng): void {
+  g.fillStyle = '#34373a';
+  g.fillRect(x, y, S, S);
+  relief(x, y, S, S, RELIEF.joint);
+  const J = 3.5, half = S / 2;
+  // One joint a row in each 2.4 m (no joint at the tile's ends: the slab runs on into the next), staggered.
+  const cuts = [[0.22 + v * 0.12], [0.68 + v * 0.06]];
+  for (let r = 0; r < 2; r++) {
+    const y0 = y + r * half;
+    const edges = [0, ...cuts[r].map((c) => c * S), S];
+    for (let k = 0; k + 1 < edges.length; k++) {
+      const x0 = x + edges[k] + (k ? J / 2 : 0), x1 = x + edges[k + 1] - (k + 2 < edges.length ? J / 2 : 0);
+      const tone = 92 + rng() * 26;
+      g.fillStyle = `rgb(${(tone - 6) | 0},${(tone + 1) | 0},${(tone + 7) | 0})`;
+      g.fillRect(x0, y0 + J, x1 - x0, half - 2 * J);
+      relief(x0, y0 + J, x1 - x0, half - 2 * J, RELIEF.ground - 0.015 * rng());
+      // Worn smooth and pale along the middle of each row.
+      const worn = g.createLinearGradient(0, y0, 0, y0 + half);
+      worn.addColorStop(0, 'rgba(255,255,255,0)');
+      worn.addColorStop(0.5, `rgba(255,255,255,${0.07 + rng() * 0.06})`);
+      worn.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = worn;
+      g.fillRect(x0, y0 + J, x1 - x0, half - 2 * J);
+      if (rng() < 0.4) {
+        g.strokeStyle = 'rgba(28,30,32,0.4)';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        const cx = x0 + 10 + rng() * (x1 - x0 - 20);
+        g.moveTo(cx, y0 + J + 2);
+        g.lineTo(cx + (rng() - 0.5) * 24, y0 + half - J - 2);
+        g.stroke();
+      }
+    }
+  }
+  speckle(g, x, y, S, S, rng, 0.1, 900);
+}
 
 // ---------- the landmarks drawn each in its own way (ISSUES B60) ----------
 
@@ -2689,7 +2770,7 @@ const GRAIN = { paving: 0.55, slabs: 0.35, other: 0.4 };
 /** The grey bricks' grid in a Row.Brick tile (bricks across, courses up): the shader draws the joints on it (buildings.ts). */
 export const BRICK_GRID: [number, number] = [15, 50];
 const SLAB_ROWS = new Set<number>([Row.Sidewalk, Row.Tiles]);
-const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone, Row.BrickBond, Row.BrickAlong, Row.BrickOld]);
+const PAVING_ROWS = new Set<number>([Row.MetalRoof, Row.Stone, Row.Paving, Row.Sidewalk, Row.Tiles, Row.Setts, Row.Granite, Row.Herringbone, Row.BrickBond, Row.BrickAlong, Row.BrickOld, Row.Cobbles, Row.SlabBand]);
 
 /**
  * A tile of mid-grey noise, laid over each cell in 'overlay' mode (grey leaves the colour as it is).

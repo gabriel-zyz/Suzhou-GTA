@@ -927,7 +927,8 @@ export class Traffic {
 
   private allows(type: number, e: GraphEdge): boolean {
     // The sightseeing carts: the pedestrian streets only.
-    if (type === WALK) return (e.k === RoadClass.Pedestrian || e.s === RoadStandard.Pedestrian) && !e.elevated && e.w >= 4;
+    // (Not the stone streets: no cart on 平江路, B129, the user 11-06.)
+    if (type === WALK) return (e.s === RoadStandard.Pedestrian || (e.k === RoadClass.Pedestrian && e.s !== RoadStandard.Stone)) && !e.elevated && e.w >= 4;
     if (type === SLOW) return !e.gated && !e.elevated && e.k <= RoadClass.Pedestrian && !walkOnly(e) && e.w >= 2.6;
     // No e-bikes on the expressways; buses keep to the main roads; no town traffic behind a barrier gate.
     if (e.gated && !isCycle(type as VehicleType)) return false;
@@ -1295,7 +1296,8 @@ export class Traffic {
       // same number of cars, put where the camera is: ISSUES B97; before, 38 cars spread evenly over the 260 m circle
       // left 干将东路 empty for 100 m ahead); e-bikes favour the smaller streets.
       const near = d < 120 ? 2.5 : d < 200 ? 1 : 0.4;
-      if (edge.k <= RoadClass.Minor && edge.w >= 4.5) lists[VehicleType.Car].push({ edge, from, to, weight: (to - from) * [3, 2, 1][edge.k] * (edge.k === RoadClass.Major ? Math.max(1, edge.w / 7) : 1) * near });
+      // (In 平江路's quarter only now and then: B129, the user, 11-06.)
+      if (edge.k <= RoadClass.Minor && edge.w >= 4.5 && !edge.gated) lists[VehicleType.Car].push({ edge, from, to, weight: (to - from) * [3, 2, 1][edge.k] * (edge.k === RoadClass.Major ? Math.max(1, edge.w / 7) : 1) * near * (edge.fewCars ? 0.15 : 1) });
       if (edge.k <= RoadClass.Pedestrian && !edge.elevated) {
         lists[VehicleType.Ebike].push({ edge, from, to, weight: (to - from) * [1.2, 2, 1.5, 1.2][edge.k] });
         lists[VehicleType.Bike].push({ edge, from, to, weight: (to - from) * [1, 1.5, 1.5, 1.5][edge.k] });

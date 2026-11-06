@@ -3508,12 +3508,25 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           if (!along.some((n) => car(n.e))) closed++;
           else if (!along.some((n) => car(n.e) && (!n.e.oneway || (n.tx * ux + n.ty * uy) * n.e.oneway > 0))) wrong++;
         }
-        const crow = Math.hypot(tx - fx, ty - fy);
+        // (Driving, from where the route really starts and ends: a pick on a lane cars can't use is taken to the nearest road
+        // they can, and the straight line from the pick said nothing about that: (-498,-181) on a 4 m lane to one-way 景德路, B129.)
+        const crow = driving ? Math.hypot(route[route.length - 2] - route[0], route[route.length - 1] - route[1]) : Math.hypot(tx - fx, ty - fy);
         const what = `${driving ? '开车' : '走路'} ${fmt(fx, fy)} → ${fmt(tx, ty)}`;
         if (off) bad.push(`${what}：${off} 段不在路上`);
         if (wrong) bad.push(`${what}：${wrong} 段逆行单行道`);
         if (closed) bad.push(`${what}：${closed} 段走了汽车开不进去的路`);
-        if (crow > 50 && length > crow * (driving ? 4 : 2.5)) bad.push(`${what}：绕了 ${(length / crow).toFixed(1)} 倍`);
+        // (Driving to a point on one carriageway of a divided road, the way round to that side once it has come alongside on
+        // the other isn't a detour: counted only as far as it first comes within 25 m of the point. B129: 景德路's westbound
+        // half, reached along the eastbound one, round by 养育巷 and 中街路 and back.)
+        let upTo = length;
+        if (driving) {
+          let acc = 0;
+          for (let i = 0; i + 3 < route.length; i += 2) {
+            if (Math.hypot(route[i] - tx, route[i + 1] - ty) < 25) { upTo = acc; break; }
+            acc += Math.hypot(route[i + 2] - route[i], route[i + 3] - route[i + 1]);
+          }
+        }
+        if (crow > 50 && upTo > crow * (driving ? 4 : 2.5)) bad.push(`${what}：绕了 ${(upTo / crow).toFixed(1)} 倍`);
         // Driving, to a lane it can't take: as far as the nearest road it can.
         // On foot, from one path apart (along the moat) to another: as far as the nearest street.
         let reach = 2;

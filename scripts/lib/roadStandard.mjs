@@ -117,8 +117,8 @@ const PEDESTRIAN_STREETS = new Set(['观前街', '太监弄', '宫巷', '北局'
 const STONE_STREETS = new Set(['平江路', '山塘街', '中张家巷']);
 /** Lanes paved in granite though outside 平江路's and 山塘街's reach (百度全景 2017-19). */
 const OLD_LANES = new Set(['悬桥巷', '醋库巷', '滚绣坊']);
-/** Lanes within 平江路's reach that are really asphalt between the walls (百度全景 2017-19). */
-const ASPHALT_LANES = new Set(['石匠弄', '混堂巷', '坝上巷']);
+/** Lanes within 平江路's reach that are really asphalt between the walls (百度全景 2017-19; 后芳弄 2017-05, B128). */
+const ASPHALT_LANES = new Set(['石匠弄', '混堂巷', '坝上巷', '后芳弄']);
 /** Mapped as footpaths, really lanes that cars drive and park in: 悬桥巷 is about 6 m of setts between the houses (百度全景 2015-17). */
 const FOOTWAY_LANES = { 悬桥巷: 6 };
 /** Narrow lanes this close to a stone street are in its historic quarter. */
@@ -130,7 +130,11 @@ const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
  * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes. (白塔西路, 9 m two-way in R31, is
  * laid out by streetProfiles.mjs since R57: a belt on its north side.) */
-const WIDTHS = { 嘉馀坊: 9, 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9 };
+const WIDTHS = { 嘉馀坊: 9, 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9,
+  // 平江路 (用户 11-06, ISSUES B129; 全景 2015-07 新桥, 2017-05 干将路口): five to six metres from the house fronts to the
+  // river's edge, two rows of long slabs down the middle and cobbles either side; it was drawn 7 m with the houses
+  // standing back from that, about nine between them and the water.
+  平江路: 5.5 };
 /** Real widths of lanes (小巷) the data draws too wide or too narrow (百度全景 2014-22, ISSUES R34). A lane cars are
  * seen parked in keeps at least 4.5 m, so cars still get in; the ones under that are walled paths with no car in
  * sight (宝林寺前, 皇宫后, 东潘儒巷), for people and e-bikes. */
@@ -147,6 +151,9 @@ const LANE_WIDTHS = {
   // C3 (ISSUES B127, 全景 2019-04 #1–2, satellite): asphalt between the estates' wall and the new 仿古 houses, no
   // pavements, cars parked along both sides.
   大营弄: 6,
+  // F3 (ISSUES B128, 全景 2014-05 大管弄 #1, 无名巷 #11): an alley of three metres between a tiled white wall and old
+  // cement-rendered walls, no car in sight.
+  大管弄: 3,
 };
 /**
  * The lanes of 苏州大学's main campus, behind the barrier at its north gate (B11): the town's traffic stays out

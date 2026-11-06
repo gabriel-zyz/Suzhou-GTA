@@ -463,7 +463,7 @@ async function main(): Promise<void> {
         }
         return inside;
       });
-      riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt);
+      riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number]] : [])));
       // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
       // down into the water (ISSUES R43).
       const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
@@ -471,7 +471,27 @@ async function main(): Promise<void> {
       // Ladders up the open banks (ISSUES P42); the railing opens over them too.
       ladders = addBankLadders(terrain, (x, y) => houseAt(x, y) || inGarden(x, y) || !(stationBanks?.railed(x, y) ?? true), riverSteps, detailAt);
       const onLadder = (x: number, y: number) => ladders.some((l) => Math.hypot(l.x - x, l.y - y) < 1.4);
-      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !onLadder(x, y) && !walled(x, y) && (stationBanks?.railed(x, y) ?? true), detailAt);
+      // 平江路's banks between 干将路 and 白塔东路 have stone benches along the water, not railings (B129): its own bank,
+      // within 8.5 m of its middle (the paving runs on to the water however far), not the far one.
+      const pj = world.names.indexOf('平江路');
+      const pjSegs: number[][] = [];
+      for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 600) pjSegs.push(r.p.slice(i, i + 4));
+      const nearPingjiang = (x: number, y: number) => pjSegs.some(([ax, ay, bx, by]) => {
+        const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(ax + dx * t - x, ay + dy * t - y) < 8.5;
+      });
+      // (Nor a railing where a wall stands on the far bank across from it, the houses' backs on the water.)
+      const pjWalls: number[][] = [];
+      const sw = world.streetWalls ?? [];
+      for (let i = 0; i + 4 < sw.length; i += 5) {
+        const mx = (sw[i] + sw[i + 2]) / 2, my = (sw[i + 1] + sw[i + 3]) / 2;
+        if (my > -55 && my < 600 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
+      }
+      const onWall = (x: number, y: number) => pjWalls.some(([ax, ay, bx, by]) => {
+        const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(ax + dx * t - x, ay + dy * t - y) < 1.0;
+      });
+      addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !onLadder(x, y) && !walled(x, y) && !onWall(x, y) && (stationBanks?.railed(x, y) ?? true), detailAt, nearPingjiang);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);
@@ -619,7 +639,7 @@ async function main(): Promise<void> {
   // 精气旺座舞厅's front after the user's photo, its lights from seven to ten (ISSUES B121).
   const danceHall = buildDanceHall(shops, anisotropy);
   if (danceHall) scene.add(danceHall.group);
-  const markings = buildMarkings(graph, signals, terrain, turns, anisotropy);
+  const markings = buildMarkings(graph, signals, terrain, turns, anisotropy, world.yellowBoxes);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);

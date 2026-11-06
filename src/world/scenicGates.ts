@@ -33,8 +33,13 @@ import { P, dir, type Frame } from './landmarkGates';
 // gate's front), the angle along its front (the place on the left, +w; the street on -w), the kind, the place's name,
 // and the landing spot in front. In each gate's frame u runs to the right as seen from the street, w into the place.
 
-/** Mirrors SCENIC in scripts/build-mini.mjs. SPOT: a landing spot with no gate (观前街, 平江路, 阊门). */
-export const SCENIC = { SPOT: 0, ZHUOZHENG: 1, MUSEUM: 2, SHIZILIN: 3, BEISITA: 4, SHUANGTA: 5, CANGLANG: 6, WANGSHI: 7, YIYUAN: 8, WENMIAO: 9, PANMEN: 10 } as const;
+/**
+ * Mirrors SCENIC in scripts/build-mini.mjs. SPOT: a landing spot with no gate (观前街, 平江路, 阊门). ARCH: not a scenic
+ * spot but an estate's round-headed gate in its white wall (狮林苑, B128), built with the same kit; no tour stop.
+ * TING: 平江路's stele pavilion at its south mouth (B129), beside the 平江路 landing; no tour stop of its own.
+ * PIER: the ticket booth and board at 平江河's tourist boats' landing by 白塔东路 (B129).
+ */
+export const SCENIC = { SPOT: 0, ZHUOZHENG: 1, MUSEUM: 2, SHIZILIN: 3, BEISITA: 4, SHUANGTA: 5, CANGLANG: 6, WANGSHI: 7, YIYUAN: 8, WENMIAO: 9, PANMEN: 10, ARCH: 11, TING: 12, PIER: 13 } as const;
 export const SCENIC_STRIDE = 7;
 
 export interface ScenicGate { f: Frame; kind: number; name: string; spot: { x: number; y: number } }
@@ -777,7 +782,106 @@ function panmen(k: Kit): void {
   }
 }
 
-const DRAW: Record<number, (k: Kit) => void> = {
+/**
+ * An estate's round-headed gate in its white wall (狮林苑 on 狮子林巷, 百度全景 2019-04 #3–4, ISSUES B128): the middle of
+ * the wall raised over the arch under its own little tiled roof, the wings lower under a tiled coping, the estate's
+ * name in dark blue on a pale stone tablet over the arch, black iron gates folded back inside, a granite sill.
+ */
+function estateArch(k: Kit, g?: ScenicGate): void {
+  const MID = 2.7, WING = 5.6, H = 4.3, HW = 3.2;
+  k.wall(-MID, MID, 0, 0.45, H, WHITE, Facade.WallPlain, [[0, 1.6, 2.45, true]]);
+  for (const s of [-1, 1]) {
+    const [a, c] = s > 0 ? [MID, WING] : [-WING, -MID];
+    k.wall(a, c, 0.05, 0.4, HW, WHITE, Facade.WallPlain);
+    k.box(a, c, 0.01, 0.44, -0.05, 0.35, PLINTH);
+    k.coping(a, c, 0.225, 0.2, HW, 0.28, s > 0);
+  }
+  k.box(-MID, MID, -0.04, 0.49, -0.05, 0.35, PLINTH);
+  k.box(-MID - 0.08, MID + 0.08, -0.12, 0.57, H - 0.36, H, new THREE.Color('#3f4044'));
+  k.coping(-MID - 0.15, MID + 0.15, 0.225, 0.38, H, 0.42);
+  for (const s of [-1, 1]) {
+    for (const u of [1.5, 2.05, 2.6]) k.box(s * u - 0.03, s * u + 0.03, 0.5, 0.57, 0, 2.9, IRON);
+    for (const v of [0.15, 1.45, 2.85]) k.box(s > 0 ? 1.5 : -2.6, s > 0 ? 2.6 : -1.5, 0.5, 0.57, v, v + 0.05, IRON);
+  }
+  k.box(-1.6, 1.6, -0.04, 0.49, -0.05, 0.07, STONE, Facade.Granite);
+  if (g?.name) k.board({ u: 0, w: -0.02, v: 3.3, width: 1.5, height: 0.5, facing: -1, draw: plaque(g.name, { bg: '#d6d2c6', fg: '#2c3a5c', frame: '#a8a397', rtl: false }) });
+}
+
+/**
+ * 平江路's stele pavilion (碑亭) at its south mouth by 干将路, on the river side facing the street (全景 2017-05 平江路
+ * (966,-25) looking 270–300°, ISSUES B129): a little square pavilion on a stone plinth, whitewashed walls at the back
+ * and sides, an octagonal window and a notice in the south side, open to the street between two dark red posts under a
+ * lattice valance, a hip-and-gable roof of grey tiles with its corners swept high; a dark stone stele inside against
+ * the back wall, stone benches along the sides. Beside it a dark blue direction column and a carved stone post.
+ */
+function stelePavilion(k: Kit): void {
+  const U = 1.8, D = 3.3, H = 2.85;
+  const RED = new THREE.Color('#5e2a20'), DARK_STONE = new THREE.Color('#3b3a37'), NAVY = new THREE.Color('#22324a');
+  k.box(-U - 0.25, U + 0.25, -0.25, D + 0.25, -0.05, 0.32, STONE_WARM, Facade.Granite, true);
+  // A step up at the front.
+  k.box(-1.1, 1.1, -0.65, -0.25, -0.05, 0.16, STONE_WARM, Facade.Granite);
+  // Back wall, and the side walls, the south one (u < 0) with its octagonal window.
+  k.wall(-U, U, D - 0.3, D, H, WHITE, Facade.WallPlain);
+  // (The south wall's window, octagonal in the panorama, is a square opening here: the kit's boards only face the street.)
+  const W0 = 1.4, W1 = 1.95, V0 = 1.0, V1 = 1.55;
+  k.box(-U - 0.01, -U + 0.3, 0.6, W0, 0.32, H, WHITE, Facade.WallPlain, true);
+  k.box(-U - 0.01, -U + 0.3, W1, D - 0.3, 0.32, H, WHITE, Facade.WallPlain, true);
+  k.box(-U - 0.01, -U + 0.3, W0, W1, 0.32, V0, WHITE, Facade.WallPlain, true);
+  k.box(-U - 0.01, -U + 0.3, W0, W1, V1, H, WHITE, Facade.WallPlain);
+  k.box(U - 0.3, U + 0.01, 0.6, D - 0.3, 0.32, H, WHITE, Facade.WallPlain, true);
+  // Two dark red posts at the front corners, a beam and a lattice valance (挂落) between them.
+  for (const s of [-1, 1]) k.box(s * (U - 0.15) - 0.09, s * (U - 0.15) + 0.09, 0.0, 0.18, 0.32, H, RED, 0, true);
+  k.box(-U, U, -0.02, 0.2, H - 0.22, H, RED);
+  k.board({ u: 0, w: -0.03, v: H - 0.55, width: 2 * U - 0.5, height: 0.33, facing: -1, draw: lattice('#4a221a', '#cfc3ab', 18) });
+  // Benches along the sides inside, the stele at the back.
+  for (const s of [-1, 1]) k.box(s * (U - 0.55) - 0.2, s * (U - 0.55) + 0.2, 0.7, D - 0.5, 0.32, 0.75, STONE, Facade.Granite);
+  k.box(-0.55, 0.55, D - 0.75, D - 0.35, 0.32, 0.6, STONE, Facade.Granite);
+  k.box(-0.42, 0.42, D - 0.65, D - 0.45, 0.6, 2.2, DARK_STONE);
+  k.board({ u: 0, w: D - 0.66, v: 0.75, width: 0.7, height: 1.3, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#34322f'; c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#c9b78a'; c.font = `700 ${W * 0.2}px ${KAI}`; c.textAlign = 'center';
+    [...'平江路'].forEach((ch, i) => c.fillText(ch, W / 2, H2 * (0.22 + i * 0.2)));
+    printLines(c, W * 0.12, H2 * 0.82, W * 0.76, H2 * 0.14, '#9a8a66', 5);
+  } });
+  // The roof: hip and gable, swept high at the corners.
+  k.roof(-U - 0.55, U + 0.55, -0.6, D + 0.5, H, 1.2, 0.38);
+  // Outside, by the street: the dark blue direction column, a carved stone post.
+  k.box(U + 0.9, U + 1.35, -1.4, -1.1, -0.05, 2.7, NAVY, 0, true);
+  k.board({ u: U + 1.125, w: -1.41, v: 0.6, width: 0.42, height: 1.9, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#22324a'; c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#f0f0ea';
+    for (let i = 0; i < 9; i++) { c.fillRect(W * 0.12, H2 * (0.08 + i * 0.1), W * (0.5 + rnd(i + 3) * 0.35), H2 * 0.035); }
+  } });
+  k.box(-U - 1.4, -U - 1.0, -1.2, -0.8, -0.05, 2.3, DARK_STONE, 0, true);
+}
+
+/**
+ * The tourist boats' landing on 平江路 by 白塔东路 (B129): a little ticket booth of dark timber under a tiled roof, its
+ * window and 售票 board to the street, and the boats' board on two posts beside it (手摇船, the price, the times).
+ * Its back to the river; the river steps down to the boats beside it (canals.ts addRiverSteps).
+ */
+function tourPier(k: Kit): void {
+  const TIMBER_DARK = new THREE.Color('#3a2a20');
+  k.box(-0.9, 0.9, 0.1, 1.5, -0.05, 0.15, STONE, Facade.Granite, true);
+  k.box(-0.8, 0.8, 0.2, 1.4, 0.15, 2.3, TIMBER_DARK, 0, true);
+  k.roof(-1.15, 1.15, -0.25, 1.85, 2.3, 0.7, 0.3);
+  k.board({ u: 0, w: 0.18, v: 1.0, width: 1.0, height: 0.75, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#20180f'; c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#9fb4bf'; c.fillRect(W * 0.08, H2 * 0.1, W * 0.84, H2 * 0.62);
+    c.fillStyle = '#e8d9a8'; c.font = `700 ${H2 * 0.16}px ${KAI}`; c.textAlign = 'center'; c.fillText('售 票', W / 2, H2 * 0.92);
+  } });
+  k.board({ u: 0, w: 0.18, v: 1.95, width: 1.4, height: 0.3, facing: -1, draw: plaque('游船售票', { rtl: false }) });
+  // The boats' board.
+  for (const u of [1.6, 2.9]) k.box(u - 0.05, u + 0.05, 0.6, 0.7, -0.05, 2.0, TIMBER_DARK, 0, true);
+  k.box(1.45, 3.05, 0.58, 0.68, 0.95, 1.95, TIMBER_DARK);
+  k.board({ u: 2.25, w: 0.57, v: 1.0, width: 1.5, height: 0.9, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#efe6cf'; c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#7a2b1e'; c.font = `700 ${H2 * 0.2}px ${KAI}`; c.textAlign = 'center'; c.fillText('平江路 手摇船', W / 2, H2 * 0.25);
+    printLines(c, W * 0.1, H2 * 0.38, W * 0.8, H2 * 0.5, '#4a3a30', 31);
+  } });
+}
+
+const DRAW: Record<number, (k: Kit, g?: ScenicGate) => void> = {
   [SCENIC.ZHUOZHENG]: zhuozheng,
   [SCENIC.MUSEUM]: museum,
   [SCENIC.SHIZILIN]: shizilin,
@@ -788,10 +892,13 @@ const DRAW: Record<number, (k: Kit) => void> = {
   [SCENIC.YIYUAN]: yiyuan,
   [SCENIC.WENMIAO]: wenmiao,
   [SCENIC.PANMEN]: panmen,
+  [SCENIC.ARCH]: estateArch,
+  [SCENIC.TING]: stelePavilion,
+  [SCENIC.PIER]: tourPier,
 };
 
 export function addScenicGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
-  scenicGatesOf(world).forEach((g, i) => DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i)));
+  scenicGatesOf(world).forEach((g, i) => DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i), g));
 }
 
 /** Each gate's solid parts as map segments [x0, y0, x1, y1, top], and the openings vehicles stop at [x0, y0, x1, y1]. */
@@ -801,7 +908,7 @@ export function scenicGateColliders(world: WorldData): { walls: number[][]; driv
     const draw = DRAW[g.kind];
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
-    draw(k);
+    draw(k, g);
     const f = g.f, at = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
     for (const [u0, u1, w0, w1, top] of k.solids) {
       const c = [at(u0, w0), at(u1, w0), at(u1, w1), at(u0, w1)];
@@ -820,7 +927,7 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     const draw = DRAW[g.kind];
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
-    draw(k);
+    draw(k, g);
     for (const bd of k.boards) {
       const c = document.createElement('canvas');
       const ratio = bd.width / bd.height;

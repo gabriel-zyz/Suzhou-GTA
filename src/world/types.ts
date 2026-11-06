@@ -252,6 +252,8 @@ export interface RoadData {
   hs?: 1;
   /** Behind a barrier gate (道闸, 苏州大学): the town's traffic doesn't drive in, though cars may (the player's). */
   nt?: 1;
+  /** In 平江路's quarter: few of the town's cars come down it (traffic.ts weights it low; ISSUES B129). */
+  fc?: 1;
   /** Yellow no-parking lines along each kerb: 1 double, no parking (禁停线, 苏州大学's roads); 2 single, no waiting (吉由巷, B115). */
   ye?: 1 | 2;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */
@@ -391,7 +393,7 @@ export interface WorldData {
    * Open paved places; `pv`: paved in the pedestrian streets' granite tiles (玄妙观's forecourt and court, 北局);
    * `tp`: its trees stand in low square granite planters (相门广场).
    */
-  plazas: (PolygonData & { pv?: 1; tp?: 1 })[];
+  plazas: (PolygonData & { pv?: 1 | 2; tp?: 1 })[];
   /** The landmarks' own pieces that aren't buildings (ISSUES B60). */
   civic?: CivicData;
   /** Hospitals, police and fire stations, outside only (ISSUES B76, dutySites.ts). */
@@ -466,6 +468,13 @@ export interface WorldData {
    * pier, and how far the folding gate is drawn across (0..1). See src/world/estateGates.ts.
    */
   estateGates?: number[];
+  /**
+   * Yellow box markings (黄色网状线, no stopping) across a junction or before a gate (ISSUES R62), 5 numbers each: x, y
+   * (the middle), the angle along the street, length along it, width across. Painted by markings.ts.
+   */
+  yellowBoxes?: number[];
+  /** 平江河's rowed tourist boats (ISSUES B129): their way down the river from the landing (flat x, y list), and the landing. */
+  rowBoats?: { p: number[]; pier: [number, number]; landing?: [number, number] }[];
   /**
    * The scenic spots' main gates as the panoramas show them, and where the T-key tour lands (ISSUES B126), 7 numbers
    * each: x, y (the middle of the gate's front), the angle along its front (the place to its left), the kind (SCENIC

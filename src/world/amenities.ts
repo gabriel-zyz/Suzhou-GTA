@@ -45,6 +45,8 @@ export const Amenity = {
    */
   ABoard: 45, Umbrella: 46, FlagPoles: 47, Tub: 48, PolePoster: 49, Chevron: 50, Kiosk: 51, CrashBarrel: 52,
   BoomGate: 53, Notice: 54, Block: 55, Rack: 56, BlueBins: 57, StoneTable: 58, FoodCart: 59, Triangle: 60,
+  /** F3 (B128): one panel of the low black steel railing along a kerb that keeps cars off the pavement (园林路); n its length in dm. */
+  KerbRail: 61,
 } as const;
 
 /** Pinyin under a road's name on its light box (only 十全街 has them). */
@@ -1408,6 +1410,14 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       add(cyl(0.035, 2.3, 6), at(0, 1.15, 0), C('#8a8d90'));
       add(new THREE.CircleGeometry(0.4, 3).rotateZ(Math.PI / 2), at(0, 2.1, 0.04), COLOR.white, 'triangle');
       solid(-0.05, 0.05, -0.05, 0.05, 2.3);
+    } else if (kind === Amenity.KerbRail) {
+      // One panel of the black kerb railing (园林路 2019): square posts every panel, a flat top rail at 0.55 m, a lower
+      // rail, painted black and chipped grey at the edges (the chips are in the paint's colour noise).
+      const L = n / 10, black = C('#26282a');
+      for (const x of [-L / 2, L / 2]) add(box(0.05, 0.6, 0.05), at(x, 0.3, 0), black);
+      add(box(L, 0.04, 0.06), at(0, 0.56, 0), black);
+      add(box(L, 0.03, 0.03), at(0, 0.22, 0), black);
+      solid(-L / 2, L / 2, -0.04, 0.04, 0.6);
     } else if (kind >= Amenity.Bins && kind < Amenity.Cone && kitFaces) {
       addKit(kind, n, i);
     }

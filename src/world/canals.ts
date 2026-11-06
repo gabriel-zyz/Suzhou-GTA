@@ -4,7 +4,7 @@ import { Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_BASE, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -96,6 +96,27 @@ function addBox(
   b.quad(P(-a, -l, y1), P(a, -l, y1), P(a, l, y1), P(-a, l, y1), color, UP, stone(0, ua, 0, 2 * l, seed));
 }
 
+/** A level footbridge's steps (平江河's lanes, B129): riser height. */
+const RISER = 0.16;
+/** Where a level footbridge's flights rise a step (walking height crossing a multiple of RISER). */
+function riserStations(d: Deck): number[] {
+  const out: number[] = [];
+  const L = d.line.length, step = 0.02;
+  let prev = Math.floor((deckHeight(d, 0) - DECK_BASE) / RISER + 1e-6);
+  for (let s = step; s <= L; s += step) {
+    const k = Math.floor((deckHeight(d, s) - DECK_BASE) / RISER + 1e-6);
+    if (k !== prev && (s < d.s0 || s > d.s1)) out.push(s);
+    prev = k;
+  }
+  return out;
+}
+/** The deck's top as drawn: a level footbridge's flights in square steps (its walking height stays a smooth slope). */
+function drawnHeight(d: Deck, s: number): number {
+  const h = deckHeight(d, s);
+  if (!d.plateau || (s >= d.s0 && s <= d.s1)) return h;
+  return DECK_BASE + RISER * Math.floor((h - DECK_BASE) / RISER + 1e-6);
+}
+
 /** Distances along a deck where geometry needs a vertex. */
 function deckStations(d: Deck): number[] {
   const L = d.line.length;
@@ -108,6 +129,8 @@ function deckStations(d: Deck): number[] {
     for (let k = 0; k <= steps; k++) st.push(a.m - a.half * Math.cos((k / steps) * Math.PI));
   }
   for (const r of d.rails) st.push(...r);
+  // A level footbridge's flights (B129): a station each side of every riser, so the steps stand square.
+  if (d.plateau) for (const s of riserStations(d)) st.push(s - 0.01, s + 0.01);
   st.sort((a, b) => a - b);
   const out: number[] = [];
   for (const s of st) {
@@ -141,7 +164,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     py.push(t0[1]);
     tx.push(ax / al);
     ty.push(ay / al);
-    top.push(deckHeight(d, s) + DECK_SKIN);
+    top.push(drawnHeight(d, s) + DECK_SKIN);
   }
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
@@ -754,13 +777,43 @@ function addRailing(b: MeshBuilder, r: BankRun, post0: boolean, post1: boolean, 
   b.quad(Q(a0, -w, z1), Q(a1, -w, z1), Q(a1, w, z1), Q(a0, w, z1), TINT.coping, UP);
 }
 
+/** 平江路's stone benches along the water (B129): seat height and depth, slab thickness, legs, gap between benches. */
+const BENCH = { top: 0.46, depth: 0.38, slab: 0.11, leg: 0.24, legDepth: 0.3, gap: 0.22, inset: 0.32 };
+
+/**
+ * A long stone bench (石条凳) along a stretch of bank, where the street runs right along the water (平江路, 全景
+ * 2015-07 新桥, 2017-05 干将路口): a granite slab seat on two square legs, set back on the coping, a little gap
+ * before the next one. People sit on them; they keep anyone from walking off the edge, as the railings do.
+ */
+function addBench(b: MeshBuilder, r: BankRun, seed: number): void {
+  const ox = -r.nx * BENCH.inset, oy = -r.ny * BENCH.inset;
+  const ax = r.ax + ox, ay = r.ay + oy, bx = r.bx + ox, by = r.by + oy;
+  const len = Math.hypot(bx - ax, by - ay);
+  if (len < BENCH.gap + 0.6) return;
+  const tx = (bx - ax) / len, ty = (by - ay) / len, nx = -ty, ny = tx;
+  const base = BANK_TOP - 0.06;
+  const box = (a0: number, a1: number, w: number, z0: number, z1: number, s: number) => {
+    const P = (a: number, l: number, z: number) => v3(ax + tx * a + nx * l, ay + ty * a + ny * l, z);
+    const uv = stone(a0 / STONE_BAY, a1 / STONE_BAY, z0, z1, s);
+    b.quad(P(a0, -w, z0), P(a1, -w, z0), P(a1, -w, z1), P(a0, -w, z1), TINT.coping, v3(-nx, -ny), uv);
+    b.quad(P(a1, w, z0), P(a0, w, z0), P(a0, w, z1), P(a1, w, z1), TINT.coping, v3(nx, ny), uv);
+    b.quad(P(a1, -w, z0), P(a1, w, z0), P(a1, w, z1), P(a1, -w, z1), TINT.parapet, v3(tx, ty), uv);
+    b.quad(P(a0, w, z0), P(a0, -w, z0), P(a0, -w, z1), P(a0, w, z1), TINT.parapet, v3(-tx, -ty), uv);
+    b.quad(P(a0, -w, z1), P(a1, -w, z1), P(a1, w, z1), P(a0, w, z1), TINT.coping, UP, stone(a0 / STONE_BAY, a1 / STONE_BAY, 0, w * 2, s + 1));
+  };
+  const a0 = BENCH.gap / 2, a1 = len - BENCH.gap / 2;
+  box(a0, a1, BENCH.depth / 2, base + BENCH.top - BENCH.slab, base + BENCH.top, seed);
+  for (const a of [a0 + 0.25, a1 - 0.25 - BENCH.leg]) box(a, a + BENCH.leg, BENCH.legDepth / 2, base, base + BENCH.top - BENCH.slab, seed + 2);
+}
+
 /**
  * Embankment walls, bank railings and bridges, written into the building chunks (they share the
- * facade material). `railed` says where a bank gets a railing (not round garden ponds).
+ * facade material). `railed` says where a bank gets a railing (not round garden ponds); `benched`, where it gets
+ * stone benches instead (平江路, B129).
  */
 export function addCanalStone(
   terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, railed: (x: number, y: number) => boolean = () => true,
-  detailAt: (x: number, y: number) => MeshBuilder = chunkAt,
+  detailAt: (x: number, y: number) => MeshBuilder = chunkAt, benched: (x: number, y: number) => boolean = () => false,
 ): void {
   const before = new Map<MeshBuilder, number>();
   const at = (x: number, y: number) => {
@@ -812,7 +865,9 @@ export function addCanalStone(
     // A post at the end of every stretch, and at the start of the first in a row.
     const joined = prev !== null && prevRailed && Math.hypot(prev.bx - r.ax, prev.by - r.ay) < 0.05;
     if (ok) {
-      addRailing(detailAt((r.ax + r.bx) / 2, (r.ay + r.by) / 2), r, !joined, true, (i * 31) % 4093);
+      const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+      if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) addBench(detailAt(mx, my), r, (i * 31) % 4093);
+      else addRailing(detailAt(mx, my), r, !joined, true, (i * 31) % 4093);
       railCount++;
     }
     prev = r;
@@ -852,6 +907,8 @@ export interface RiverStep {
 
 export function addRiverSteps(
   terrain: Terrain, houseAt: (x: number, y: number) => boolean, chunkAt: (x: number, y: number) => MeshBuilder,
+  /** Landings that must have a flight wherever houses are (平江河's tourist boats, B129): [x, y] on the bank each. */
+  forced: [number, number][] = [],
 ): RiverStep[] {
   const placed: RiverStep[] = [];
   // Houses back on to the bank: one within BACKED m of it on the land side. (The squeezed map leaves most of them a
@@ -867,6 +924,13 @@ export function addRiverSteps(
     const tx = (r.bx - r.ax) / len, ty = (r.by - r.ay) / len;
     for (let s = 0; s < len; s += 1) {
       const x = r.ax + tx * s, y = r.ay + ty * s;
+      // A landing the boats need: here, whatever stands behind.
+      const want = forced.findIndex(([fx, fy]) => Math.hypot(fx - x, fy - y) < 1.2);
+      if (want >= 0 && !r.underDeck && !r.passable) {
+        forced.splice(want, 1);
+        flight(r, i, s, tx, ty);
+        continue;
+      }
       const backed = !r.underDeck && !r.passable && backs(x, y, r);
       // (Counted over the backed stretches only: the lanes and gaps between the houses don't start it again.)
       if (!backed) continue;
@@ -883,6 +947,16 @@ export function addRiverSteps(
       });
       if (!clear) continue;
       run = 0;
+      flight(r, i, s, tx, ty);
+    }
+  });
+  console.info(`[canals] ${placed.length} river steps`);
+  return placed;
+
+  /** A flight down from the bank at s along run r, its landing at the foot, and the way up out of the water. */
+  function flight(r: BankRun, i: number, s: number, tx: number, ty: number): void {
+    {
+      const span = STEP.n * STEP.along + STEP.landing;
       const seed = (i * 131 + Math.round(s)) % 4093;
       const drop = BANK_TOP - (WATER_LEVEL + 0.12);
       for (let k = 0; k < STEP.n; k++) {
@@ -902,9 +976,7 @@ export function addRiverSteps(
       climb.push([r.ax + tx * (s + 0.1) - r.nx * 0.55, r.ay + ty * (s + 0.1) - r.ny * 0.55, BANK_TOP]);
       placed.push({ x: r.ax + tx * (s + span / 2) + r.nx * 0.8, y: r.ay + ty * (s + span / 2) + r.ny * 0.8, r: span / 2 + 1, water: [lx + r.nx * 1.1, ly + r.ny * 1.1], climb });
     }
-  });
-  console.info(`[canals] ${placed.length} river steps`);
-  return placed;
+  }
 }
 
 /**

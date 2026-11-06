@@ -55,6 +55,8 @@ export interface GraphEdge {
   lanes: number;
   /** Parking bays painted along both kerbs (RoadData.pk, two-way streets; ISSUES R56). */
   bays: boolean;
+  /** Few of the town's cars come down it (RoadData.fc, 平江路's quarter; ISSUES B129). */
+  fewCars?: boolean;
   /** A footway over an open square (苏州站南广场, ISSUES B74): walked spread across it, like a pedestrian street. */
   plaza?: boolean;
 }
@@ -93,7 +95,7 @@ export class RoadGraph {
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1, r.fc === 1);
         start = i;
       }
     });
@@ -141,7 +143,7 @@ export class RoadGraph {
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
     fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2 | 3, road: number, planters: boolean, s: RoadStandard | null,
-    gated = false, noParking: 0 | 1 | 2 = 0, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays = false,
+    gated = false, noParking: 0 | 1 | 2 = 0, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays = false, fewCars = false,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
@@ -166,7 +168,7 @@ export class RoadGraph {
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
       belt: oneway ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
-      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: bays && oneway === 0,
+      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: bays && oneway === 0, ...(fewCars ? { fewCars } : {}),
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

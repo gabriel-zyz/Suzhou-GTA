@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { WorldData } from './types';
 import { WATER_LEVEL, polyline, sampleAt, type Polyline, type Terrain } from './terrain';
-import { FigureBatch, STANDING, randomLook, type Look, type Pose } from '../people/figures';
+import { DRIVING_CAB, FigureBatch, STANDING, randomLook, type Look, type Pose } from '../people/figures';
+import { BODY } from '../people/body';
 
 // Canal boats: wooden boats with a black awning (乌篷船) moored along the
 // banks, and a few rowed along the canals near the player, a boatman
@@ -81,6 +82,29 @@ interface Mover {
   heading: number;
 }
 
+/**
+ * 平江河's rowed tourist boats (摇橹船, 用户 11-06, ISSUES B129): from the landing in the basin behind the visitor centre
+ * by 白塔东路 down the river beside 平江路 to 干将路 and back, under the lanes' bridges; a boatwoman in blue-print cloth
+ * standing on the stern working the oar, two to four visitors sitting under the black awning. A few more lie at the
+ * landing, nose to tail. Slow (about 3 km/h), a long pause at each end before they turn round.
+ */
+interface Tour {
+  route: Polyline;
+  s: number;
+  dir: 1 | -1;
+  wait: number;
+  look: Look;
+  riders: { look: Look; x: number; z: number }[];
+  phase: number;
+  x: number;
+  y: number;
+  heading: number;
+}
+const TOUR = { boats: 3, speed: 0.8, wait: 25, moored: 5 };
+const SEATED: Pose = { ...DRIVING_CAB, armL: -0.35, armR: -0.35, elbowL: -1.2, elbowR: -1.2, head: 0.1 };
+/** Where the visitors sit under the awning (x across, z along: bow +z). */
+const TOUR_SEATS: [number, number][] = [[-0.33, 0.9], [0.33, 0.9], [-0.33, -0.05], [0.33, -0.05]];
+
 export class Boats {
   readonly group = new THREE.Group();
   private readonly lines: Polyline[] = [];
@@ -96,6 +120,10 @@ export class Boats {
   private readonly pose: Pose = { ...STANDING };
   private time = 0;
   private refill = 0;
+  private readonly tours: Tour[] = [];
+  private readonly tourHulls: THREE.InstancedMesh;
+  private readonly tourOars: THREE.InstancedMesh;
+  private readonly seat = new THREE.Matrix4();
 
   constructor(
     world: WorldData, private readonly terrain: Terrain, private readonly figures: FigureBatch, steps: { x: number; y: number; r: number }[] = [],
@@ -139,6 +167,45 @@ export class Boats {
         }
       }
     }
+    // 平江河's tourist boats on their way, spread along it; and the ones waiting at the landing.
+    let k = 1;
+    const rng = () => { const x = Math.sin(k++ * 78.233) * 43758.5453; return x - Math.floor(x); };
+    const tmp = [0, 0, 0, 0];
+    for (const t of world.rowBoats ?? []) {
+      const route = polyline(t.p);
+      if (route.length < 20) continue;
+      for (let i = 0; i < TOUR.boats; i++) {
+        const s = route.length * (0.15 + (0.7 * i) / Math.max(1, TOUR.boats - 1));
+        sampleAt(route, s, tmp);
+        const n = 2 + Math.floor(rng() * 3);
+        const riders = TOUR_SEATS.slice(0, n).map(([x, z]) => ({ look: randomLook(rng, 'walk'), x, z }));
+        this.tours.push({ route, s, dir: i % 2 ? -1 : 1, wait: 0, look: randomLook(rng, 'rower'), riders, phase: rng() * 6, x: tmp[0], y: tmp[1], heading: Math.atan2(tmp[2], -tmp[3]) });
+      }
+      // Moored at the landing nose to tail along its edge, out from the route's first point.
+      sampleAt(route, 0, tmp);
+      const [px, py] = t.pier, ux = tmp[2], uy = tmp[3];
+      for (let i = 0; i < TOUR.moored; i++) {
+        const x = px - uy * (i - (TOUR.moored - 1) / 2) * (BEAM + 0.25), y = py + ux * (i - (TOUR.moored - 1) / 2) * (BEAM + 0.25);
+        if (!terrain.inWater(x, y)) continue;
+        this.e.set(0, Math.atan2(ux, -uy), (rng() - 0.5) * 0.03);
+        moored.push(new THREE.Matrix4().compose(this.p.set(x, WATER_LEVEL - DRAFT, -y), this.q.setFromEuler(this.e), this.one));
+      }
+      // Two more tied along 平江路's bank either side of the landing's steps, waiting for passengers.
+      if (t.landing) {
+        const [lx, ly] = t.landing;
+        let best = 0, bd = Infinity;
+        for (let i = 0; i + 3 < t.p.length; i += 2) { const d = Math.hypot(t.p[i] - lx, t.p[i + 1] - ly); if (d < bd) { bd = d; best = i; } }
+        const dx = t.p[best + 2] - t.p[best], dy = t.p[best + 3] - t.p[best + 1], dl = Math.hypot(dx, dy) || 1, bx = dx / dl, by = dy / dl;
+        // Out from the bank toward the route.
+        const ox = t.p[best] - lx, oy = t.p[best + 1] - ly, ol = Math.hypot(ox, oy) || 1;
+        for (const along of [-5.5, 5.5]) {
+          const x = lx + bx * along + (ox / ol) * (BEAM / 2 + 0.45), y = ly + by * along + (oy / ol) * (BEAM / 2 + 0.45);
+          if (!terrain.inWater(x, y)) continue;
+          this.e.set(0, Math.atan2(bx, -by), (rng() - 0.5) * 0.03);
+          moored.push(new THREE.Matrix4().compose(this.p.set(x, WATER_LEVEL - DRAFT, -y), this.q.setFromEuler(this.e), this.one));
+        }
+      }
+    }
     // In 800 m tiles, so frustum culling skips the ones out of view.
     const tiles = new Map<string, THREE.Matrix4[]>();
     const at = new THREE.Vector3();
@@ -166,7 +233,18 @@ export class Boats {
     this.oars.count = 0;
     this.oars.frustumCulled = false;
     this.group.add(this.moving, this.oars);
-    console.info(`[boats] ${moored.length} moored boats, ${this.lines.length} canals for boats under way`);
+
+    this.tourHulls = new THREE.InstancedMesh(geometry, material, Math.max(1, this.tours.length));
+    this.tourHulls.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.tourHulls.count = 0;
+    this.tourHulls.frustumCulled = false;
+    this.tourHulls.castShadow = true;
+    this.tourOars = new THREE.InstancedMesh(oarGeometry(), material, Math.max(1, this.tours.length));
+    this.tourOars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.tourOars.count = 0;
+    this.tourOars.frustumCulled = false;
+    this.group.add(this.tourHulls, this.tourOars);
+    console.info(`[boats] ${moored.length} moored boats, ${this.lines.length} canals for boats under way, ${this.tours.length} tourist boats on 平江河`);
   }
 
   /** Where the rowed boats under way are (the ferry gives way to them). */
@@ -242,5 +320,52 @@ export class Boats {
     this.moving.count = this.oars.count = n;
     this.moving.instanceMatrix.needsUpdate = true;
     this.oars.instanceMatrix.needsUpdate = true;
+    this.updateTours(dt, px, py, tmp);
+  }
+
+  /** 平江河's tourist boats: along their way at a walking pace, a pause at each end, turning slowly round (B129). */
+  private updateTours(dt: number, px: number, py: number, tmp: number[]): void {
+    let n = 0;
+    this.tours.forEach((b, i) => {
+      const L = b.route.length;
+      if (b.wait > 0) b.wait -= dt;
+      else {
+        b.s += TOUR.speed * b.dir * dt;
+        if (b.s <= 0 || b.s >= L) { b.s = Math.min(Math.max(b.s, 0), L); b.dir = -b.dir as 1 | -1; b.wait = TOUR.wait; }
+      }
+      sampleAt(b.route, b.s, tmp);
+      const tx = tmp[2] * b.dir, ty = tmp[3] * b.dir;
+      // A little right of the middle (they keep right as they pass one another); on the water.
+      let x = tmp[0] + ty * 0.7, y = tmp[1] - tx * 0.7;
+      if (!this.terrain.inWater(x, y)) { x = tmp[0]; y = tmp[1]; }
+      let dh = Math.atan2(tx, -ty) - b.heading;
+      dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+      // (Turning round at the ends is slow: the boat swings about under the oar.)
+      b.heading += dh * Math.min(1, dt * (b.wait > 0 ? 0.25 : 1.0));
+      b.x += (x - b.x) * Math.min(1, dt * 1.5);
+      b.y += (y - b.y) * Math.min(1, dt * 1.5);
+      if (Math.hypot(b.x - px, b.y - py) > RANGE + 60) return;
+      b.phase += dt * (b.wait > 0 ? 0.4 : 1.4);
+      const stroke = Math.sin(b.phase);
+      this.e.set(Math.sin(this.time * 1.1 + i) * 0.008, b.heading, stroke * 0.015);
+      this.m.compose(this.p.set(b.x, WATER_LEVEL - DRAFT + Math.sin(this.time * 1.5 + i) * 0.025, -b.y), this.q.setFromEuler(this.e), this.one);
+      this.tourHulls.setMatrixAt(n, this.m);
+      // The boatwoman on the stern at the oar; under a bridge she bends low.
+      const low = this.terrain.deckAt(b.x, b.y) ? 0.45 : 0;
+      this.rower.multiplyMatrices(this.m, new THREE.Matrix4().makeRotationY(Math.PI / 2 + stroke * 0.3).setPosition(0.15, 0.62 - low, -2.55));
+      this.pose.armL = this.pose.armR = -0.9 + stroke * 0.35;
+      this.pose.tilt = 0.15 + stroke * 0.1 + low;
+      this.figures.add(this.rower, b.look, this.pose);
+      this.tourOars.setMatrixAt(n, new THREE.Matrix4().multiplyMatrices(this.m, new THREE.Matrix4().makeRotationY(0.35 + stroke * 0.35).setPosition(0.3, 0.95 - low, -2.9).multiply(new THREE.Matrix4().makeRotationX(-0.35))));
+      // The visitors on the benches under the awning.
+      for (const r of b.riders) {
+        this.seat.makeTranslation(r.x, 0.62 + 0.42 - BODY.hipY, r.z);
+        this.figures.add(this.seat.premultiply(this.m), r.look, SEATED);
+      }
+      n++;
+    });
+    this.tourHulls.count = this.tourOars.count = n;
+    this.tourHulls.instanceMatrix.needsUpdate = true;
+    this.tourOars.instanceMatrix.needsUpdate = true;
   }
 }

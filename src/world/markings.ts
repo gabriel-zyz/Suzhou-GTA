@@ -157,7 +157,53 @@ function laneLine(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: 
   if (t1 - s1 > DASH) dashes(paint, graph, e, s1, t1, offset, y, DASH, GAP, keep);
 }
 
-export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, turns: TurnLanes, anisotropy = 1): THREE.Group {
+/** A yellow box's lines: their width, and the gap between the diagonals measured square to them (百度全景, about 1.6 m). */
+const BOX_LINE = 0.16, BOX_STEP = 1.6;
+
+/**
+ * The yellow box markings (黄色网状线, no stopping: across a junction or before a gate; ISSUES R62), WorldData.yellowBoxes
+ * [x, y, angle, length, width] each: a yellow outline and diagonals both ways across it, painted on the ground there,
+ * cut into pieces of 2 m or less to follow it. Returns how many.
+ */
+function yellowBoxes(lines: MeshBuilder, terrain: Terrain, boxes: number[]): number {
+  let n = 0;
+  for (let i = 0; i + 4 < boxes.length; i += 5, n++) {
+    const [x, y, ang, len, wid] = boxes.slice(i, i + 5);
+    const ux = Math.cos(ang), uy = Math.sin(ang), hl = len / 2, hw = wid / 2;
+    const at = (u: number, w: number) => {
+      const px = x + ux * u - uy * w, py = y + uy * u + ux * w;
+      return v3(px, py, terrain.heightAt(px, py) + PAINT);
+    };
+    const strip = (u0: number, w0: number, u1: number, w1: number) => {
+      const l = Math.hypot(u1 - u0, w1 - w0);
+      if (l < 0.05) return;
+      const nu = (-(w1 - w0) / l) * (BOX_LINE / 2), nw = ((u1 - u0) / l) * (BOX_LINE / 2), k = Math.ceil(l / 2);
+      for (let j = 0; j < k; j++) {
+        const a0 = j / k, a1 = (j + 1) / k;
+        const pu = u0 + (u1 - u0) * a0, pw = w0 + (w1 - w0) * a0, qu = u0 + (u1 - u0) * a1, qw = w0 + (w1 - w0) * a1;
+        lines.quad(at(pu - nu, pw - nw), at(qu - nu, qw - nw), at(qu + nu, qw + nw), at(pu + nu, pw + nw), COLOR.yellow, UP);
+      }
+    };
+    const e = BOX_LINE / 2;
+    strip(-hl, -hw + e, hl, -hw + e);
+    strip(-hl, hw - e, hl, hw - e);
+    strip(-hl + e, -hw, -hl + e, hw);
+    strip(hl - e, -hw, hl - e, hw);
+    // The diagonals w = s·u + c, both ways, clipped to the box.
+    const dc = BOX_STEP * Math.SQRT2;
+    for (const s of [1, -1]) {
+      for (let c = -(hl + hw) + dc / 2; c < hl + hw; c += dc) {
+        // u where the line meets w = -hw and w = hw, kept within -hl..hl.
+        const ua = (-hw - c) / s, ub = (hw - c) / s;
+        const u0 = Math.max(-hl, Math.min(ua, ub)), u1 = Math.min(hl, Math.max(ua, ub));
+        if (u1 - u0 > 0.1) strip(u0, s * u0 + c, u1, s * u1 + c);
+      }
+    }
+  }
+  return n;
+}
+
+export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, turns: TurnLanes, anisotropy = 1, boxes: number[] = []): THREE.Group {
   const lines = new MeshBuilder(), deckLines = new MeshBuilder();
   const paint: Paint = { lines, deckLines, onDeck: null };
   // No line runs on across a zebra crossing laid past where the lines stop (two carriageways parting,
@@ -329,6 +375,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     }
   }
 
+  const yellow = yellowBoxes(lines, terrain, boxes);
+
   const group = new THREE.Group();
   group.name = 'markings';
   const paintMaterial = () => wornPaint(surface({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }, { roughness: 0.7 }), anisotropy);
@@ -347,6 +395,6 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     onDecks.matrixAutoUpdate = false;
     group.add(onDecks);
   }
-  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings, ${arrows} lane arrows`);
+  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings, ${arrows} lane arrows, ${yellow} yellow boxes`);
   return group;
 }
