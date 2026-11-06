@@ -139,6 +139,14 @@ export const POINTS = [
   // made a lane (roadStandard.mjs PAVED_LANE_PARTS), grey concrete pavers wall to wall (2014-05 #6, 2019-04 #1–5).
   ['张家巷', 'b', 1075, 1302], ['张家巷', 'b', 1106, 1311], ['张家巷', 'b', 1147, 1321], ['张家巷', 'b', 1183, 1328],
   ['仓街', 'b', 1100, 1179], ['仓街', 'b', 1118, 1098], ['仓街', 'b', 1128, 1059], ['仓街', 'b', 1136, 1021], ['仓街', 'b', 1145, 985],
+  // B3 (B132): 韩衙庄 grey pavers in rows across from wall to wall, worn and patched (2014-05 #2–7 and the lane Baidu
+  // calls 无名巷, which the compact map has as 韩衙庄), asphalt at 桃花桥路 (2022-09 #1). 宝城桥街 asphalt (2019-04 #1,
+  // 2017-05 #2), at its west end asphalt down the middle and pavers to the walls (#3). 前新街 asphalt down the middle,
+  // grey pavers either side to the walls (2017-05 #1–3). (大营弄 asphalt, 2022-09.)
+  ['韩衙庄', 'a', -1428, 1196], ['韩衙庄', 'b', -1392, 1212], ['韩衙庄', 'b', -1358, 1239], ['韩衙庄', 'b', -1331, 1266],
+  ['韩衙庄', 'b', -1299, 1288], ['韩衙庄', 'b', -1265, 1301], ['韩衙庄', 'b', -1230, 1316], ['韩衙庄', 'b', -1193, 1322],
+  ['宝城桥街', 'a', -1405, 1060], ['宝城桥街', 'a', -1443, 1051], ['宝城桥街', 's', -1473, 1047],
+  ['前新街', 's', -1085, 1307], ['前新街', 's', -1093, 1263], ['前新街', 's', -1120, 1252],
 ];
 
 /** A point this far (compact-map metres) from any lane of its name marks nothing. */

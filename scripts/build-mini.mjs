@@ -940,6 +940,33 @@ log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway w
   }
   log(`[mini] 十梓街 east of 凤凰街: ${n} one-way ways railed and drawn together`);
 }
+// 桃花坞大街 west of 中街路 (B3, ISSUES B132, 全景 2020-03, 2022-09 #5–17): one road of some 10 m, a yellow line, a lane
+// each way to the kerb where cars park, no trees and no belt. The map has two 6.6 m one-way ways; left so, a hedge
+// belt ran between them. (Its paved part east of 中街路 is a pedestrian street, `s` 3.)
+{
+  let n = 0;
+  for (const r of kept) {
+    if (names[r.n] !== '桃花坞大街' || !r.o || r.s === 3 || r.b) continue;
+    for (const k of ['f', 'fp', 'v', 'vt', 'vs', 'vh']) delete r[k];
+    r.w = 5; r.m = 2; r.jn = 1; r.pt = -1;
+    n++;
+  }
+  log(`[mini] 桃花坞大街 west of 中街路: ${n} one-way ways drawn together, a yellow line between`);
+}
+// 桃花桥路 (B3, B132): its trees by section, no street trees north of 韩衙庄 and camphors south of it (全景 2022-09). The
+// profile's `road` has cut its two-way way at the sections; applyRoadProfiles lays out only one-way carriageways.
+{
+  const L = profiled.find((l) => l.name === '桃花桥路');
+  let n = 0;
+  for (const r of L?.axis.own ?? []) {
+    if (!kept.includes(r) || r.o || r.p.length < 4) continue;
+    // (The middle of its middle segment: a piece of two points is judged by its middle, not an end at the section's end.)
+    const i = Math.floor((r.p.length / 2 - 1) / 2) * 2;
+    const s = L.sectionAt((r.p[i] + r.p[i + 2]) / 2, (r.p[i + 1] + r.p[i + 3]) / 2);
+    if (s.walkTree != null) { r.pt = s.walkTree; n++; }
+  }
+  log(`[mini] 桃花桥路 trees by section: ${n} pieces`);
+}
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
 // (齐门路 up to 北园路 is laid out as it should be already, its bend past 苏州博物馆 and all: R42.)
 const qmLaid = (r) => (names[r.n] === '齐门路' && r.p.every((v, i) => i % 2 === 0 || v <= qmLaidBelow));
@@ -5121,6 +5148,20 @@ const civicSites = [];
     const zoneAt = (theKinds, x, y) => (Array.isArray(theKinds[0]) ? theKinds.map(([a, k]) => [Math.hypot(...warp(...a).map((v, i) => v - [x, y][i])), k]).sort((a, b) => a[0] - b[0])[0][1] : theKinds);
     /** The side a normal (nx, ny) faces: north or south where it is more north–south, else east or west. */
     const sideName = (nx, ny) => (Math.abs(ny) >= Math.abs(nx) ? (ny > 0 ? 'north' : 'south') : nx > 0 ? 'east' : 'west');
+    /**
+     * The side of `own` a normal faces: its sideName, or where the lane gives no kinds for that (it names the sides on the
+     * other axis), the named side the normal is nearest, within 60°. (B132: 韩衙庄 runs north-east, given north and south;
+     * where a piece of it ran steeper than 45° its sides counted as east and west and it was neither cleared nor lined,
+     * its old shops left standing; so on bends of 官库巷, 河沿街 and 元和路.)
+     */
+    const DIRS = { north: [0, 1], south: [0, -1], east: [1, 0], west: [-1, 0] };
+    const sideKey = (own, nx, ny) => {
+      const k = sideName(nx, ny);
+      if (k in own) return k;
+      let best = null, dot = 0.5;
+      for (const key of Object.keys(own)) { const d = DIRS[key]; if (d && d[0] * nx + d[1] * ny > dot) { dot = d[0] * nx + d[1] * ny; best = key; } }
+      return best;
+    };
     /** Ground the lane-lining blocks keep off (城隍庙's wall, B109). */
     const quarterKeepOut = [];
     /** The estate gates' ground (B114): no block, and no yard wall across it. */
@@ -5295,7 +5336,11 @@ const civicSites = [];
       ['西大营门', null, { 西大营门: { west: [[[-870, 1300], ['oldhouse', 'oldrow']], [[-900, 1440], ['rebuilt']], [[-940, 1620], null]], east: [[[-870, 1300], ['oldhouse', 'oldrow']], [[-900, 1440], ['oldhouse', 'estate']], [[-940, 1620], null]] } }],
       // 大营弄 (2019-04 #1–2, satellite): the north side's new dark timber 仿古 houses left as they are; on the south
       // three-storey walk-ups of the 1980s behind an old whitewashed wall. (West of 1040, in B3, left as it is.)
-      ['大营弄', null, { 大营弄: { south: [[[-950, 1380], ['estate']], [[-1100, 1342], null]] } }],
+      // (B3, B132, 2022-09 #1–5: west of about -1000 the south side is one long whitewashed wall under tiles, fan-shaped
+      // paintings on it, a white railing along the kerb (SWEEP_FINDS); on the north the new houses end at about -1040,
+      // then the rebuilt quarter's green hoarding, big trees behind a hedge and a tiled grey wall, and a guard booth by
+      // 廖家巷. Cleared and left empty.)
+      ['大营弄', null, { 大营弄: { south: [[[-950, 1380], ['estate']], [[-1060, 1352], []], [[-1150, 1332], []]], north: [[[-1000, 1368], null], [[-1080, 1352], []], [[-1145, 1340], []]] } }],
       // 官库巷 (2017-05 #1–3): at 桃花坞大街 four- and five-storey walk-ups both sides over phone shops and a cheap hotel;
       // then walk-ups on the east with a row of stalls under striped awnings before them, old houses on the west; north of
       // there a four-metre lane between one-storey old houses, peeling whitewash, timber doors, washing, a bath house's
@@ -5315,6 +5360,25 @@ const civicSites = [];
       // 西墙角's east end at 河沿街 (2015-07 #1): a crowded lane of one-storey shops under blue awnings, a wine shop's
       // banner, two-storey old houses behind. (The rest has no panorama: left as it is.)
       ['西墙角', null, { 西墙角: [[[-790, 1156], ['oldrow']], [[-880, 1125], null], [[-885, 1000], null], [[-1300, 700], null]] }],
+      // B3 (ISSUES B132). 桃花坞大街 west of 中街路 (全景 2020-03, 2022-09 #5–17), a car road now (its paved part east of
+      // 中街路 the street profile's): on the north shabby three-storey walk-ups over a supermarket and fruit shops and old
+      // two-storey shops to about -1260; a white garden wall with a moon gate under big trees (SWEEP_FINDS); then estate
+      // walk-ups behind low white walls and railings to 桃花桥路. On the south two-storey old white shophouses, shutters,
+      // a three-storey garage block, a few houses. Not the white 苏式 shop rows both sides it had.
+      ['桃花坞大街西段', null, { 桃花坞大街: {
+        north: [[[-1050, 1145], null], [[-1190, 1118], ['walkup', 'oldrow']], [[-1250, 1100], ['walkup']], [[-1292, 1091], []], [[-1345, 1077], ['estate']]],
+        south: [[[-1050, 1140], null], [[-1220, 1105], ['oldrow']], [[-1350, 1070], ['oldrow', 'oldrow', 'oldhouse']]],
+      } }],
+      // 韩衙庄 (2014-05 #2–7, 无名巷 #1; 2022-09 #1 at 桃花桥路): a lane of one- and two-storey old houses, whitewash peeling
+      // off grey render and tiled fronts, barred windows, washing on poles, tin shacks, no shops; on the north from 桃花桥路
+      // a grass plot, then a long high whitewashed wall with lattice windows (SWEEP_FINDS). Not the timber shops it had.
+      ['韩衙庄', null, { 韩衙庄: { north: [[[-1395, 1215], []], [[-1345, 1255], []], [[-1290, 1295], ['oldhouse']], [[-1200, 1330], ['oldhouse']]], south: ['oldhouse', 'oldhouse', 'oldrow'] } }],
+      // 宝城桥街 (2017-05 #2–3, 2019-04 #1): one- and two-storey old houses, peeling whitewash, shutters and a shop or two,
+      // wires and washing; a white wall with a lattice window at 桃花桥路.
+      ['宝城桥街', null, { 宝城桥街: ['oldhouse', 'oldrow', 'oldhouse'] }],
+      // 前新街 (2017-05 #1–3): old white houses and walls, a red-brick works wall, a small new garden with a pavilion, a
+      // three-storey walk-up at 韩衙庄.
+      ['前新街', null, { 前新街: ['oldhouse', 'oldhouse', 'oldrow'] }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -6006,7 +6070,8 @@ const civicSites = [];
         // only where the zone at the piece's middle is not null.)
         const nx = -(by - ay) / L, ny = (bx - ax) / L, reach = r.w / 2 + frontOf(r);
         for (const side of [1, -1]) {
-          const theKinds = own ? own[sideName(nx * side, ny * side)] : kindsOf(r);
+          const key = own ? sideKey(own, nx * side, ny * side) : null;
+          const theKinds = own ? own[key] : kindsOf(r);
           if (!theKinds || !zoneAt(theKinds, (ax + bx) / 2, (ay + by) / 2)) continue;
           rings.push(boxRing((ax + bx) / 2 + nx * side * (reach + D / 2), (ay + by) / 2 + ny * side * (reach + D / 2), Math.atan2(by - ay, bx - ax), L / 2 + 2, D / 2 + 0.1).map(r1));
         }
@@ -6045,8 +6110,8 @@ const civicSites = [];
             // Kinds for the whole lane, or by zone: [[real anchor, kinds], ...], the zone whose anchor is nearest; or by
             // side, { north: …, south: … } (east, west), either of those for the side this block faces from (B114).
             const sided = sidesOf(kinds);
-            if (sided && !sided[sideName(nx, ny)]) { t += 2; continue; }
-            const theKinds = sided ? sided[sideName(nx, ny)] : kinds;
+            if (sided && !sided[sideKey(sided, nx, ny)]) { t += 2; continue; }
+            const theKinds = sided ? sided[sideKey(sided, nx, ny)] : kinds;
             const pool = zoneAt(theKinds, px, py);
             if (!pool?.length) { t += 2; continue; }
             const kind = pool[Math.floor(hash01(seed * 7 + 1) * pool.length)], K = FRONTAGE[kind];
@@ -6183,6 +6248,13 @@ const civicSites = [];
       ['后芳弄', [640, 1336], ['oldrow']],
       ['白塔东路', [600, 1023], ['oldrow']],
       ['白塔东路', [850, 1076], ['oldrow']],
+      // B3 (B132): 廖家巷's east side south of 大营弄, a high whitewashed old house front (2022-01 #5) and its west side by
+      // 中街路, old white houses (2022-09 桃花坞大街 #10); 桃花桥路's east side by 韩衙庄, the three-storey new 苏式 block of
+      // shops (#7); 桃花坞大街's south corner at 中街路, a two-storey white house with lattice windows (#10).
+      ['廖家巷', [-1149, 1307], ['oldhouse']],
+      ['廖家巷', [-1155, 1165], ['oldhouse']],
+      ['桃花桥路', [-1424, 1220], ['suzhou']],
+      ['桃花坞大街', [-1161, 1110], ['oldrow']],
     ];
     {
       const segHits = (ax, ay, bx, by, R) => {
@@ -8597,6 +8669,32 @@ let yardTrees = 0;
       ['balls', '北仓街', [1231, 1240], [1226, 1300], { at: 'kerb' }],
       // 白塔东路: the car park's P sign by its entrance on the south side (#1–2).
       ['psign', '白塔东路', [1214, 1148], null, { at: 'kerb' }],
+      // B3 (B132). 中街路 from 西墙角 to the bridge: the rebuilt 桃花坞 quarter's dark green hoarding along both sides under
+      // the camphors (2022-09 #1, #4); on the east by the bridge a tiled white wall behind the bike dock (#1), at 西墙角 a
+      // car park, its P sign and stone balls by the entrance (#5).
+      ['hoard', '中街路', [-1111, 1000], [-1132, 1085], { n: 0 }],
+      ['hoard', '中街路', [-1097, 998], [-1104, 1045], { n: 0 }],
+      ['wall', '中街路', [-1108, 1058], [-1116, 1090]],
+      ['psign', '中街路', [-1089, 984], null, { at: 'kerb' }],
+      ['balls', '中街路', [-1089, 977], [-1090, 981], { at: 'kerb' }],
+      // 桃花桥路: the hoarding along the east side by 平四路, small fan pictures on its dark green (2022-09 #1–2); a green
+      // steel railing along the west kerb from 韩衙庄's latitude to 桃花坞大街 before the old houses (#7–10).
+      ['hoard', '桃花桥路', [-1449, 1462], [-1443, 1396], { n: 0 }],
+      ['greenRail', '桃花桥路', [-1440, 1228], [-1411, 1098], { at: 'kerb', n: 20 }],
+      // 桃花坞大街 west of 中街路: the white garden wall of the moon gate on the north (#14); black-and-yellow bollards along
+      // the north kerb before the estates (#5, #6, #15).
+      ['wall', '桃花坞大街', [-1280, 1102], [-1302, 1096]],
+      ['bollards', '桃花坞大街', [-1305, 1091], [-1355, 1080], { at: 'kerb' }],
+      // 大营弄 west of the new houses: the long whitewashed wall along the south side (fan paintings on it), a white
+      // railing along its kerb (2022-09 #1–5); the rebuilt quarter's green hoarding on the north (#3).
+      ['wall', '大营弄', [-1000, 1361], [-1080, 1342]],
+      ['wall', '大营弄', [-1080, 1342], [-1150, 1326]],
+      // (Two runs, broken at 前新街's mouth: one panel stood on its junction fill, B132.)
+      ['whiteRail', '大营弄', [-996, 1362], [-1072, 1345], { at: 'kerb', n: 20 }],
+      ['whiteRail', '大营弄', [-1096, 1339], [-1150, 1327], { at: 'kerb', n: 20 }],
+      ['hoard', '大营弄', [-1050, 1360], [-1102, 1352], { n: 0 }],
+      // 韩衙庄's north side: the high whitewashed wall with lattice windows (2014-05 #3–4).
+      ['wall', '韩衙庄', [-1382, 1224], [-1318, 1281]],
     ];
     const nearOn = (name, x, y) => {
       let best = null;
@@ -8698,6 +8796,7 @@ let yardTrees = 0;
       52: [-0.42, 0.42, -0.42, 0.42], 53: [-2.28, 2.0, -0.15, 0.15], 54: [-0.95, 0.95, -0.06, 0.06], 55: [-0.3, 0.3, -0.2, 0.2],
       56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
       60: [-0.05, 0.05, -0.05, 0.05], 32: [-0.62, 0.62, -0.62, 0.62], 61: [-1.0, 1.0, -0.04, 0.04],
+      62: [-1.0, 1.0, -0.05, 0.05], 63: [-1.0, 1.0, -0.05, 0.05],
     };
     /** Whether a ring overlaps a building or a house, by their outlines (the 0.5 m raster, padded, shut 因果巷's dock out of a 3 m forecourt, B119). */
     const onBuilding = (ring) => {
@@ -8756,6 +8855,8 @@ let yardTrees = 0;
       posts2: [38, 1.5],
       // (B128) the low black kerb railing, 2 m panels end to end with 0.1 m between: 园林路.
       kerbRail: [61, 2.1],
+      // (B132) the white pedestrian railing along a kerb (大营弄) and the dark green steel one (桃花桥路), 2 m panels.
+      whiteRail: [62, 2.1], greenRail: [63, 2.1],
     };
     const CAR = { truck: 3, van: 4, container: 5, lorry: 6, crane: 7 };
     const tally = {}, scape = street, gaveWay = [];

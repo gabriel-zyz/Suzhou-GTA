@@ -20,7 +20,7 @@ const SIZE: Partial<Record<number, [number, number]>> = {
 /** Those a car knocks over (amenities.ts BREAKABLE): their footprint is a row of circles down the long side. */
 const KNOCKED = new Set<number>([Amenity.Bins, Amenity.WoodBin, Amenity.Hydrant, Amenity.NameSign, Amenity.Round]);
 /** Railing panels: half their length is n / 20 (n the panel's length in decimetres). */
-const RAILS = new Set<number>([Amenity.Lattice, Amenity.BlueRail, Amenity.WhiteBox, Amenity.WoodBox, Amenity.Trough, Amenity.KerbRail]);
+const RAILS = new Set<number>([Amenity.Lattice, Amenity.BlueRail, Amenity.WhiteBox, Amenity.WoodBox, Amenity.Trough, Amenity.KerbRail, Amenity.WhiteRail, Amenity.GreenRail]);
 const ROOM = 0.6;
 
 export function keepWalkwaysClear(world: WorldData, pavements: Pavements, graph: RoadGraph, terrain: Terrain): { moved: number; dropped: number } {

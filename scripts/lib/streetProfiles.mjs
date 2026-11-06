@@ -270,7 +270,9 @@ export const PROFILES = {
     from: '南',
     sections: [
       { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
-      { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
+      // (B3, B132, 全景 2022-09 #1–5: the 桃花坞 quarter being rebuilt on both sides, a long dark green hoarding under
+      // big camphors (SWEEP_FINDS), nothing built along it; the east side's car park and a tiled white wall by the bridge.)
+      { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0, walkTree: TREE.CAMPHOR, left: [], right: [] },
     ],
   },
   // 司前街, from 道前街 south to 书院巷 (2020-03, 2022-01): two lanes each way at the 道前街 crossing, then one
@@ -424,7 +426,15 @@ export const PROFILES = {
   // 2016-21: new 苏式 two- and three-storey houses.
   南新路: { fronts: true, sections: [{ name: '南新路', left: ['suzhou'], right: ['suzhou'] }] },
   // 2019-22: new 苏式 houses behind white walls.
-  廖家巷: { fronts: true, sections: [{ name: '廖家巷', left: ['suzhou'], right: ['suzhou'] }] },
+  // (B3, B132, 全景 2017-05, 2019-04, 2022-01 #1–5; from 平四路 south, left is east. North of 大营弄: on the east a
+  // green mesh fence before new white three-storey buildings of glass, a tiled grey wall under trees; on the west
+  // estate walk-ups, a care home's gate, whitewashed walls. South of it one- and two-storey old houses, peeling, a
+  // block in scaffolding. No shops. North of the cell left as it was.)
+  廖家巷: { fronts: true, from: '北', sections: [
+    { name: '廖家巷北段', until: ['平四路', '大营弄', 0.7], left: ['suzhou'], right: ['suzhou'] },
+    { name: '平四路—大营弄', until: '大营弄', left: ['wall', 'minguo'], right: ['estate', 'walkup'] },
+    { name: '大营弄—桃花坞大街', left: ['oldhouse'], right: ['oldhouse'] },
+  ] },
   // 2017-19: three- and four-storey white walk-ups with shops; west of 皮市街 the south side is the old town's low
   // houses, one and two storeys of shabby shops under dark tiles (全景 2019-04, ISSUES B107).
   // The road (全景 2019-04, R31 and the road pass of the grid sweep, R57): one lane each way either side of a yellow line;
@@ -500,7 +510,17 @@ export const PROFILES = {
   // 2020-22: five- and six-storey walk-ups with shops.
   西二路: { fronts: true, sections: [{ name: '西二路', left: ['midrise', 'walkup'], right: ['midrise', 'walkup'] }] },
   // 2022: new 苏式 two- and three-storey houses.
-  桃花桥路: { fronts: true, sections: [{ name: '桃花桥路', left: ['suzhou'], right: ['suzhou'] }] },
+  // (B3, B132, 全景 2022-09 #1–10; from 平四路 south, left is east. By 平四路 a long dark green hoarding on the east
+  // (SWEEP_FINDS), estate walk-ups on the west; then on the east three-storey new 苏式 blocks, white under grey eaves,
+  // shops below and parking bays before them, on the west long one-storey white houses, old houses and white garden
+  // walls behind a green railing; no street trees north of 韩衙庄. South of it big camphors both sides, old one- and
+  // two-storey shops on the east, old houses behind the railing on the west. `road`: the way is cut at the sections
+  // so each piece takes its trees, build-mini.)
+  桃花桥路: { fronts: true, road: true, from: '北', sections: [
+    { name: '平四路—围挡', until: ['平四路', '韩衙庄', 0.3], walkTree: -1, left: [], right: ['estate', 'walkup'] },
+    { name: '围挡—韩衙庄', until: '韩衙庄', walkTree: -1, left: ['suzhou'], right: ['oldhouse', 'wall', 'oldhouse'] },
+    { name: '韩衙庄—桃花坞大街', walkTree: TREE.CAMPHOR, left: ['oldrow'], right: ['oldhouse', 'oldrow'] },
+  ] },
   // 2020-22: white blocks of three to six storeys.
   东一路: { fronts: true, sections: [{ name: '东一路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
   // 2020-22: three- and four-storey white walk-ups with shops.
@@ -531,7 +551,10 @@ export const PROFILES = {
       // SWEEP_FINDS woodBoxes.)
       { name: '人民路—官库巷', until: '官库巷', left: ['oldrow', 'oldrow', 'suzhou'], right: ['walkup'], setback: { right: 1.2 } },
       { name: '官库巷—河沿街', until: '河沿街', left: ['oldrow'], right: ['walkup'] },
-      { name: '河沿街—中街路', left: ['oldhouse', 'oldhouse', 'oldrow'], right: ['wall', 'estate', 'oldhouse'] },
+      { name: '河沿街—中街路', until: ['河沿街', '中街路', 0.68], left: ['oldhouse', 'oldhouse', 'oldrow'], right: ['wall', 'estate', 'oldhouse'] },
+      // (B3, B132, 全景 2020-03 #3: the last stretch to 中街路 has on the north a car park behind a clipped hedge and a
+      // three-storey walk-up of restaurants back behind it; one-storey whitewashed old houses on the south.)
+      { name: '中街路口', left: ['oldhouse'], right: ['walkup'], setback: { right: 8 } },
     ],
   },
   // 宫巷 (2019): three- and four-storey modern shop blocks under big trees, white and grey fronts.
