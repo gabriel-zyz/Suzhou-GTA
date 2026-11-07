@@ -5466,6 +5466,12 @@
 - **检查**：`node scripts/frontage-check.mjs B3 桃花坞大街` exit 0；`node scripts/grid-sweep.mjs B3 gate` 列出缺现实表的街（B3 还差 8 条）。
 - **整套 check（11-07）**：只有三项变差。`sweep-gate` 43 是 B3 以外已扫完格的老条目里写了「没做」的，基线定为 43、只许往下降；`ped-stuck` 9（种子 5–8 是 3、9–12 是 4）和 `traffic-in-belts` 2（种子 5–8 是 2、9–12 是 0，位置在 (110,845) 一带，离 B3 很远）按 T20 是抖动，基线没改。
 
+### T33 子代理留下的等待循环永远不结束：`until ! pgrep -f "grid-sweep.mjs"` 匹配到自己（2026-11-07，用户在后台任务里看到 4 个跑了 8–10 小时的任务）
+- **现象**：B3 重扫的子代理用 `until ! pgrep -f "grid-sweep.mjs B3 game" …; do sleep 5; done` 等拍图结束，拍图早完了，这些循环还在每 5 秒跑一次，最长的 9 小时 47 分；另一个 `until grep -q "游戏\|Error" <日志>` 等的日志再也不会写。
+- **原因**：`pgrep -f` 比的是整条命令行，跑这个循环的 zsh 自己的命令行里就有 "grid-sweep.mjs"，永远能找到自己。等日志里出某个字的循环，日志不再写就永远等。
+- **修法**：当场 kill 了 7 个这样的 shell。以后等一个进程：用它的 pid（`while kill -0 $pid 2>/dev/null; do sleep 5; done`），或 `pgrep -f "[g]rid-sweep.mjs"`（方括号让模式不匹配自己）；等日志一定加超时（`for i in $(seq 120); do …; done`）。能前台跑完的命令就前台跑。
+- **检查**：`ps -axo pid,etime,command | grep -E "until (grep|! pgrep)" | grep -v "grep -E"` 应为空。
+
 ## 通用经验
 
 1. **用户指出的一处问题，往往代表一类问题。** 修完要全城扫描同类情况，并把扫描结果记在条目里。R1、R4、R6 都是这样。
