@@ -10,8 +10,9 @@
 //   node scripts/grid-sweep.mjs C4 pano         every panorama in the cell (BFS over Baidu's links from the named
 //                                               roads), a pick every ~40 m, four ways each (前右后左, pitch 8)
 //                                               -> data/cache/sweep/C4/points.json, 对照-*.jpg (panorama rows only)
-//   node scripts/grid-sweep.mjs C4 game         the game at the same spots (warp to the compact map, snapped to the
-//                                               street there), four ways each -> 对照-*.jpg with game rows below
+//   node scripts/grid-sweep.mjs C4 game         the game at the same spots (warped to the compact map, as far across
+//                                               its street as the panorama car, turned as the street turns there,
+//                                               lib/miniWarp.mjs cameraFor), four ways each -> 对照-*.jpg with game rows below
 //   node scripts/grid-sweep.mjs C4 both         pano then game
 //   node scripts/grid-sweep.mjs C4 ground       the lanes' road surface (sweep.md step 5): every point of points.json
 //                                               on a 小巷 of the compact map, looking down the lane ahead (pitch -35),
@@ -33,9 +34,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DIR, ROOT, core, get, panoAt, panoShot, ring, toMc } from './lib/baiduPano.mjs';
-import { closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
+import { pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
 import { gateCell, mergeTable } from './lib/sweepGate.mjs';
+import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
 
 const CELL = 500, X0 = -2000, Y0 = -2550, COLS = 'ABCDEFGH', ROWS = 10;
 const STEP = +(process.env.STEP ?? 40);
@@ -110,41 +112,6 @@ function osmPlaces() {
   }
   osmCache = out;
   return out;
-}
-
-let miniCache = null;
-const mini = () => (miniCache ??= JSON.parse(readFileSync(ROOT + '/public/data/suzhou-mini.json', 'utf8')));
-
-// The finest level of the solved warp (lib/warp.mjs, as street-shots.mjs): core metres -> compact map.
-let warpX = null;
-const H = 20, MARGIN = 300, S = 0.5;
-function warp(x, y) {
-  warpX ??= JSON.parse(readFileSync(ROOT + '/data/cache/warp-mini.json', 'utf8')).X;
-  const minX = core.bounds.minX - MARGIN, minY = core.bounds.minY - MARGIN;
-  const NX = Math.round((core.bounds.maxX + MARGIN - minX) / H) + 1, NY = Math.round((core.bounds.maxY + MARGIN - minY) / H) + 1;
-  const fx = Math.min(Math.max((x - minX) / H, 0), NX - 1 - 1e-9), fy = Math.min(Math.max((y - minY) / H, 0), NY - 1 - 1e-9);
-  const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, k = j * NX + i;
-  let a, b, c, wa, wb, wc;
-  if (v <= u) { a = k; b = k + 1; c = k + NX + 1; wa = 1 - u; wb = u - v; wc = v; } else { a = k; b = k + NX + 1; c = k + NX; wa = 1 - v; wb = u; wc = v - u; }
-  const ex = x - (minX + fx * H), ey = y - (minY + fy * H);
-  return [wa * warpX[a * 2] + wb * warpX[b * 2] + wc * warpX[c * 2] + S * ex, wa * warpX[a * 2 + 1] + wb * warpX[b * 2 + 1] + wc * warpX[c * 2 + 1] + S * ey];
-}
-/** The compact map's street line nearest (mx, my), the road's own if named: { x, y, d, name }. */
-function snapMini(mx, my, name) {
-  const m = mini();
-  let best = null;
-  for (const pass of name ? [1, 0] : [0]) {
-    for (const r of m.roads) {
-      if (r.u) continue;
-      if (pass && m.names[r.n] !== name) continue;
-      for (let i = 0; i + 3 < r.p.length; i += 2) {
-        const [px, py, d] = closestOnSegment(mx, my, ...r.p.slice(i, i + 4));
-        if (!best || d < best.d) best = { x: px, y: py, d, name: m.names[r.n] ?? '', r };
-      }
-    }
-    if (best && best.d < 25) return best;
-  }
-  return best;
 }
 
 /** What the compact map already has in the warped cell: named buildings, POIs, civic things. */
@@ -362,12 +329,16 @@ async function cdp(url) {
   return { send: (method, params = {}, sessionId) => new Promise((res, rej) => { pending.set(++id, { res, rej }); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }), close: () => ws.close() };
 }
 
-/** The game in headless Chrome (as shot.mjs): teleport, look, capture, close. 1280×720 at 90° across, as the panoramas. */
+/**
+ * The game in headless Chrome (as shot.mjs): teleport, look, capture, close. 1280×720, 90° high as the panoramas: Baidu's
+ * pr3d `fovy` is the vertical angle, so a 16:9 view of fovy 90 spans about 121° across (two views 30° apart overlap by
+ * 125 px of 768, not 222). At 90° across the game looked 1.8× closer than the panorama.
+ */
 async function openGame() {
   const { createServer } = await import('vite');
   const { CHROME, gpuFlags } = await import('./lib/chrome.mjs');
-  const W = 1280, Hh = 720, FOV = 58.7;
-  const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5192, strictPort: false }, logLevel: 'error', clearScreen: false });
+  const W = 1280, Hh = 720, FOV = 90;
+  const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5192, strictPort: false, hmr: false, watch: null }, logLevel: 'error', clearScreen: false });
   await server?.listen();
   const base = process.env.URL ?? server.resolvedUrls.local[0];
   const profile = mkdtempSync(join(tmpdir(), 'suzhou-shot-'));
@@ -401,7 +372,9 @@ async function openGame() {
       // never counts against a cell, sweep.md. Parked cars are the fleet's and stay.)
       // (The view's own update is switched off again each time: something in the game puts it back now and then, and
       // then all four shots of a point come out the same, from behind the player.)
-      look: async ([x, y, h], [tx, ty, th]) => { await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; const c = g.camera; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`); },
+      // (So is the lens and the HUD: another session editing src/ used to reload the page mid-run through Vite's HMR,
+      // and the rest of the cell came out at the game's own lens with the minimap on. HMR is off now as well.)
+      look: async ([x, y, h], [tx, ty, th]) => { await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; const c = g.camera; if (c.fov !== ${FOV}) { c.fov = ${FOV}; c.updateProjectionMatrix(); } const gl = g.renderer.domElement; for (const d of document.body.children) if (d !== gl && !d.contains(gl) && d.tagName !== 'SCRIPT') d.style.display = 'none'; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`); },
       capture: async (file) => { const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 85 }); writeFileSync(file, Buffer.from(data, 'base64')); },
       close: async () => { browser.close(); await close(); },
     };
@@ -415,14 +388,15 @@ async function gameViews(id, picks) {
   const files = {};
   try {
     for (const [i, p] of picks.entries()) {
-      const [wx, wy] = warp(p.x, p.y);
-      const s = snapMini(wx, wy, p.lane ? '' : p.road) ?? { x: wx, y: wy, d: 0 };
+      // As far across the street as the panorama car, turned as the street turns on the compact map (miniWarp cameraFor).
+      const s = cameraFor(core, p.x, p.y, p.bearing, p.lane ? '' : p.road);
       p.mini = [Math.round(s.x * 10) / 10, Math.round(s.y * 10) / 10];
-      p.miniOff = Math.round(s.d);
+      p.miniOff = Math.round(s.off);
       p.miniRoad = s.name ?? '';
+      p.miniBearing = Math.round(s.bearing);
       await game.teleport(s.x, s.y);
       // The streamed parts (signs, shop interiors) come in round the new spot: a few seconds, looking ahead meanwhile.
-      const b = (p.bearing * Math.PI) / 180;
+      const b = (s.bearing * Math.PI) / 180;
       const eye = [s.x, s.y, 2.2];
       const at = (turn) => { const a = b + (turn * Math.PI) / 180, D = 20; return [s.x + Math.sin(a) * D, s.y + Math.cos(a) * D, 2.2 + Math.tan((PITCH * Math.PI) / 180) * D]; };
       for (let k = 0; k < 7; k++) { await game.look(eye, at(0)); await sleep(500); }
@@ -450,7 +424,7 @@ function sheets(id, picks, panoFiles, gameFiles) {
   for (const p of picks) {
     const tiles = [];
     for (const [i, [label]] of VIEWS.entries()) tiles.push('-label', `${label} ${(p.bearing + VIEWS[i][1]) % 360}°`, panoFiles[p.id][i]);
-    if (gameFiles?.[p.id]) for (const [i, [label]] of VIEWS.entries()) tiles.push('-label', `游戏 ${label}`, gameFiles[p.id][i]);
+    if (gameFiles?.[p.id]) for (const [i, [label]] of VIEWS.entries()) tiles.push('-label', `游戏 ${label}${p.miniBearing != null ? ` ${(p.miniBearing + VIEWS[i][1]) % 360}°` : ''}`, gameFiles[p.id][i]);
     const f = `${out}tile-${tileOf(p)}.jpg`;
     const title = `${id} ${p.road} #${p.k}${p.lane ? '（巷，' + p.rname + '）' : ''}  现实 (${p.x.toFixed(0)},${p.y.toFixed(0)}) 拍于 ${p.date || '?'}${p.years ? `（有 ${p.years}）` : ''}` + (p.mini ? `  游戏 (${p.mini}) ${p.miniRoad}${p.miniOff > 8 ? ` 离路 ${p.miniOff} m` : ''}` : '');
     execFileSync('montage', [...tiles, '-tile', '4x', '-geometry', '448x252+3+3', '-pointsize', '18', '-font', FONT, '-title', title, f]);

@@ -31,6 +31,8 @@ const SHOP_CHANCE = {
   [STYLE.COMMERCIAL]: [1, 1, 1, 1, 0],
 };
 const MAX_FRONT_GAP = 8; // m between wall and road edge
+/** The same for a house the panorama has shops open in back across a forecourt (openShops: 桃花坞大街's car park, B3 现实表). */
+const MAX_OPEN_GAP = 18;
 const SLOT_LENGTH = 6.5; // m of shopfront per signboard
 /** 精气旺座舞厅's board over its door (ISSUES B121): bottom, top, width (m); mirrored in src/world/danceHall.ts. */
 const HALL_BOARD = [3.0, 3.85, 3.5];
@@ -55,7 +57,7 @@ function boardAspect(look, text) {
 // ---------- main ----------
 
 /**
- * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id, noShops? }] — mutated: .fronts, .style
+ * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id, noShops?, closed?, openShops? }] — mutated: .fronts, .style
  * @param ctx        { roads, waterPolys, waterLines, green, rawElements, project, bounds }
  */
 export function buildStreetscape(buildings, ctx) {
@@ -67,7 +69,7 @@ export function buildStreetscape(buildings, ctx) {
   roads.forEach((r, ri) => {
     for (let i = 0; i + 3 < r.p.length; i += 2) {
       const [ax, ay, bx, by] = r.p.slice(i, i + 4);
-      const pad = r.w / 2 + MAX_FRONT_GAP + 6;
+      const pad = r.w / 2 + MAX_OPEN_GAP + 6;
       // (A lane full of shops (`shopLanes`) counts as a street for its shopfronts.)
       const k = r.k === 2 && ctx.shopLanes?.has(ctx.streetName?.(r)) ? 1 : r.k;
       roadGrid.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, half: r.w / 2, k, ri });
@@ -178,7 +180,7 @@ export function buildStreetscape(buildings, ctx) {
       for (const s of roadGrid.near(mx, my, 0)) {
         const [cx, cy, d] = closestOnSegment(mx, my, s.ax, s.ay, s.bx, s.by);
         const gap = d - s.half;
-        if (gap > MAX_FRONT_GAP || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
+        if (gap > (b.openShops ? MAX_OPEN_GAP : MAX_FRONT_GAP) || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
         const sl = Math.hypot(s.bx - s.ax, s.by - s.ay) || 1;
         if (Math.abs(((s.bx - s.ax) * dx + (s.by - s.ay) * dy) / sl) < 0.7) continue;
         if (!best || gap < best.gap) best = { gap, k: s.k, ri: s.ri };
@@ -192,6 +194,8 @@ export function buildStreetscape(buildings, ctx) {
       const chance = b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
       const realNearby = !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
       if (chance > 0 && (realNearby || hash01(b.id * 31 + i) < chance)) code = FRONT.SHOP;
+      // (A house the panorama has a shop open in, whatever the dice say: openShops, build-mini's 现实表 frontages.)
+      if (b.openShops && best.k !== FOOTWAY) code = FRONT.SHOP;
       b.fronts[i] = code;
       frontCount++;
       // (B3 fifth re-sweep) A front of shops long shut behind their roller shutters (宝城桥街 2017-05 #3): a shop front on

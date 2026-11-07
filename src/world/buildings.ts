@@ -72,6 +72,9 @@ const COLOR = {
   ceiling: new THREE.Color('#3a2c22'),
   fascia: new THREE.Color('#3b3029'),
   soffit: new THREE.Color('#5a4d42'),
+  /** An ordinary house's eaves (RoofStyle.house): the drip tiles' ends, and the rafters' underside in shadow. */
+  dripTile: new THREE.Color('#34373b'),
+  eaveShade: new THREE.Color('#3e3d3a'),
   baseStone: new THREE.Color('#77746c'),
   /** A hotel canopy's underside, lit (B53); an arcade's white columns. */
   canopyUnder: new THREE.Color('#efe6cf'),
@@ -204,10 +207,21 @@ function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, c
   }
 }
 
-/** Box along the roof ridge (正脊), its ends swept up into points (the local 甘蔗脊 / 哺鸡脊 ends). */
-function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, half: number, y: number, axisV: THREE.Vector3, swept = true): void {
+/**
+ * Box along the roof ridge (正脊), its ends swept up into points (the local 甘蔗脊 / 哺鸡脊 ends).
+ * `low`: an ordinary house's ridge, lower, its ends only just lifted (桃花坞大街 全景 2022-09).
+ */
+function addRidge(builder: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, half: number, y: number, axisV: THREE.Vector3, swept = true, low = false): void {
   if (half <= 0.2) return;
-  const w = 0.16, h = 0.32;
+  const w = 0.16, h = low ? 0.24 : 0.32;
+  if (low) {
+    builder.quad(P(-half, -w, y + h), P(half, -w, y + h), P(half, w, y + h), P(-half, w, y + h), COLOR.ridge, UP);
+    builder.quad(P(-half, -w, y), P(half, -w, y), P(half, -w, y + h), P(-half, -w, y + h), COLOR.ridge, axisV.clone().negate());
+    builder.quad(P(-half, w, y), P(half, w, y), P(half, w, y + h), P(-half, w, y + h), COLOR.ridge, axisV);
+    // Each end a short wedge rising 0.15 m over the last 0.6 m, a little past the gable.
+    for (const sg of [1, -1]) builder.tri(P(sg * (half - 0.6), 0, y + h), P(sg * (half + 0.12), 0, y + h + 0.15), P(sg * half, 0, y), COLOR.ridge, axisV);
+    return;
+  }
   const a = P(-half, -w, y), b = P(half, -w, y), c = P(half, w, y), d = P(-half, w, y);
   const at = P(-half, -w, y + h), bt = P(half, -w, y + h), ct = P(half, w, y + h), dt = P(-half, w, y + h);
   builder.quad(at, bt, ct, dt, COLOR.ridge, UP);
@@ -383,17 +397,32 @@ export interface RoofStyle {
   plainRidge?: boolean;
   /** A temple's hip-and-gable roof: its corners swept up high in grey tiles (玄妙观's gate hall). */
   temple?: boolean;
+  /**
+   * An ordinary old house (民居), gable roofs only: pitched by `slope` (rise over the eave-to-ridge run) instead of
+   * `pitch`, eaves out 0.55 m with a shadowed underside, darker tiles, a low ridge (art-style「民居坡顶」, ISSUES B133).
+   */
+  house?: boolean;
+  /** With `house`: tan of the roof's pitch (default 0.56, about 29°). */
+  slope?: number;
 }
+
+/** An ordinary house's tiles (`house`): laid over the 小青瓦 picture, so the slope reads dark grey from the street, not pale. */
+const HOUSE_TILE = new THREE.Color('#a9abae');
 
 export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
   const [cx, cy, ang, hl, hw, kind] = g;
   const hipLike = kind !== RoofKind.Gable;
   const parapet = !hipLike && (style.gable ?? Gable.Plain) !== Gable.Plain && hw > 1.6;
-  const overhang = hipLike ? 0.9 : 0.5;
+  // An ordinary old house (民居, 桃花坞大街 全景 2022-09): the eaves well out over the street front and back, the
+  // gable ends only a hand's breadth past the wall (硬山), the slope near 30° so it shows from the pavement.
+  const house = style.house === true && kind === RoofKind.Gable;
+  const overhang = hipLike ? 0.9 : house ? 0.55 : 0.5;
   // Behind parapet gables the roof stops at the wall; the eaves still overhang front and back.
-  const L = hl + (parapet ? 0 : overhang), W = hw + overhang;
+  const L = hl + (parapet ? 0 : house ? 0.22 : overhang), W = hw + overhang;
   // (A temple's hip-and-gable roof is steeper than a garden hall's.)
-  const rise = hipLike ? Math.min(hw * (style.temple ? 0.95 : 0.62), 7) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
+  const rise = hipLike ? Math.min(hw * (style.temple ? 0.95 : 0.62), 7)
+    : house ? Math.min(W * (style.slope ?? 0.56), 4.4) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
+  if (house) tint = tint.clone().multiply(HOUSE_TILE);
   const slope = rise / W;
   // Eaves drop below the wall top so the slope meets the walls exactly.
   const eaveY = base - slope * overhang;
@@ -405,7 +434,10 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   const axisV = v3(-s, c);
   const upV = axisV.clone().add(UP), downV = axisV.clone().negate().add(UP);
   const bay = FACADE_LAYOUT[Facade.Roof].bay;
-  const roof = (uv: [number, number][]): Surface => ({ kind: Facade.Roof, seed, uv });
+  // (On a roof the tarred-foot flag means nothing, so it marks an ordinary house's matte tiles for the shader instead.)
+  const tar = Math.floor((seed % OLD_WEAR) / TAR_FOOT) * TAR_FOOT;
+  const tileSeed = seed - tar + (house ? TAR_FOOT : 0);
+  const roof = (uv: [number, number][]): Surface => ({ kind: Facade.Roof, seed: tileSeed, uv });
 
   if (kind === RoofKind.Gable) {
     const slopeUv: [number, number][] = [[-L / bay, 0], [L / bay, 0], [L / bay, slant], [-L / bay, slant]];
@@ -416,14 +448,17 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     const gBay = FACADE_LAYOUT[gableKind]?.bay ?? 3.6;
     const gUv: [number, number][] = [[0, base], [(2 * hw) / gBay, base], [hw / gBay, gableTop]];
     // Fascia boards (封檐板) along the front and back eaves.
+    // (An ordinary house: no board, just the row of drip tiles (滴水) a thin dark edge, and the eaves' underside
+    // in shadow, so from the street the tiles run on down to the eaves instead of stopping at a dark band.)
+    const drop = house ? 0.1 : 0.2;
     for (const sv of [1, -1]) {
-      detail.quad(P(-L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY + 0.04), P(-L, sv * W, eaveY + 0.04), COLOR.fascia, sv > 0 ? axisV : axisV.clone().negate());
-      detail.quad(P(-L, sv * W, eaveY - 0.2), P(L, sv * W, eaveY - 0.2), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), COLOR.soffit, UP.clone().negate());
+      detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * W, eaveY + 0.04), P(-L, sv * W, eaveY + 0.04), house ? COLOR.dripTile : COLOR.fascia, sv > 0 ? axisV : axisV.clone().negate());
+      detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate());
     }
     if (!parapet) {
       builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), wall, axisU, { kind: gableKind, seed, uv: gUv });
       builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), wall, axisU.clone().negate(), { kind: gableKind, seed, uv: gUv });
-      addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV, !style.plainRidge);
+      addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV, !style.plainRidge, house);
       return;
     }
     // Parapet gables: the end wall carries on above the roof, capped with dark tiles.
@@ -444,7 +479,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
         detail.quad(P(u, va, ya), P(u, vb, yb), P(inU, vb, yb), P(inU, va, ya), COLOR.coping, UP);
       }
     }
-    addRidge(builder, P, hl - 0.25, ridgeY - 0.05, axisV);
+    addRidge(builder, P, hl - 0.25, ridgeY - 0.05, axisV, true, house);
     return;
   }
   if (kind === RoofKind.HipGable || kind === RoofKind.DoubleHipGable) {
@@ -1323,8 +1358,12 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
     const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
     const gr = rand(index, 8);
+    // Ordinary old houses (民居; temples, garden halls and the civic buildings are other styles): plain 硬山 gables near 30°, a 观音兜 one in ten; no random
+    // 马头墙, which the panoramas of the old town's streets don't show (桃花坞大街 2022-09, ISSUES B133).
+    const house = traditional;
     const style: RoofStyle = traditional && b.h < 10
-      ? { gable: gr < 0.5 ? Gable.Plain : gr < 0.82 ? Gable.Guanyin : Gable.Stepped, pitch: 0.5 + rand(index, 9) * 0.14 }
+      ? { gable: gr < (house ? 0.9 : 0.5) ? Gable.Plain : gr < 0.82 || house ? Gable.Guanyin : Gable.Stepped, pitch: 0.5 + rand(index, 9) * 0.14, house, slope: 0.52 + rand(index, 9) * 0.08 }
+      : traditional ? { pitch: 0.58, house, slope: 0.55 }
       // (老新村's added roofs end in 观音兜 gables rising over the ridge, art-style「老新村」, B43.)
       : xincun ? { pitch: 0.4, plainRidge: true, gable: Gable.Guanyin } : { pitch: modern ? 0.45 : 0.58 };
     addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
@@ -1817,6 +1856,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         vec3 facadeDN = vec3(0.0);
         float facadeSun = 1.0;
         float facadeCavity = 1.0;
+        // How much sky and sun the surface gives back as sheen (1 as three shades it).
+        float facadeSheen = 1.0;
         // How matte the surface is on the PBR tiers (B102): render and brick matte, glazed tiles and dressed stone
         // with a sheen, the paving's worn granite a little, glass near a mirror (the gloss map).
         float facadeRough = 0.92;
@@ -1978,6 +2019,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             facadeGlow = lightTex * lit;
           }
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
+          // An ordinary house's tiles (RoofStyle.house; TAR_FOOT marks them on a roof): fired clay, matte. Seen at a
+          // glancing angle from the street the sky's sheen otherwise turns the dark grey slope pale beige and it reads
+          // as a flat top (桃花坞大街 全景 2022-09, ISSUES B133); wet, they shine again.
+          if (facadeKind == ${Facade.Roof} && tarFoot) facadeSheen = mix(0.25, 1.0, uWet);
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
           facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ResidentialShop} ? 0.66
             : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} ? 0.74
@@ -2123,7 +2168,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       // The relief's slope tilts the normal (ISSUES B102); its hollows shade the sun.
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = normalize( normal + facadeDN );')
       // The hollows see less of the sky: the deeper the point hit lies under the wall, the less indirect light (B102).
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= facadeCavity;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= facadeCavity;\n\treflectedLight.indirectSpecular *= facadeSheen;\n\treflectedLight.directSpecular *= facadeSheen;')
       .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= facadeSun;')
       // (PBR tiers only: the Lambert shader has no roughness.) Walls matte, glass near a mirror, everything glossier wet.
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(facadeRough, 0.16, facadeGloss), 0.3, uWet * 0.8);');
@@ -2334,7 +2379,8 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     const builder = main.at(b.p[0], b.p[1]);
     let base = 0;
     if (inWater) for (let k = 0; k < b.p.length && !base; k += 2) if (inWater(b.p[k], b.p[k + 1])) base = WATER_LEVEL - 0.3;
-    const xincun = b.s === BuildingStyle.Modern && b.h <= 21 && inTown(b.p[0], b.p[1]);
+    // (b.ti: a white-tiled block over shops, not an estate's walk-up.)
+    const xincun = b.s === BuildingStyle.Modern && !b.ti && b.h <= 21 && inTown(b.p[0], b.p[1]);
     // On a garden hill (沧浪亭's pavilion): the whole building stands at the lowest of its corners' heights.
     let onHill = 0;
     if (world.mounds?.length) {

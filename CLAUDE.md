@@ -40,7 +40,7 @@
 
 | 规矩 | 谁来拦 |
 |---|---|
-| 扫街每点每方向都要下结论，改完由没参与改的子代理验收 | `grid-sweep.mjs <格> gate`，`npm run check` 的 `sweep-gate`（T31） |
+| 扫街每条有名的街先由只看全景的子代理记现实表，照表盖到 `frontage-check` 全过；每点每方向由没参与改的子代理抽查 | `grid-sweep.mjs <格> gate`，`npm run check` 的 `sweep-gate`（T31、T32） |
 | 扫街条目不写「没做」，进待办的每条标 ①–④ 类 | `npm run check` 的 `sweep-gate`（T31） |
 
 ## 常用命令

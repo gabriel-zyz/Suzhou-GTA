@@ -77,6 +77,8 @@ export interface BuildingData extends PolygonData {
   ww?: 1;
   /** Freshly whitewashed: the facade's streaks and damp foot nearly gone (桃花坞大街 2022, B3 road re-sweep). */
   nw?: 1;
+  /** A walk-up faced in white ceramic tiles over its shops, not one of the estates' whitewashed walk-ups (老新村) it would be in town (桃花坞大街's 白瓷砖商住楼, B3 现实表). */
+  ti?: 1;
   /** The foot of the walls tarred black about a metre up (the lane's homes on 无名巷, 2014-05; B3 fourth re-sweep). */
   dk?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */

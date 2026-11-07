@@ -318,5 +318,9 @@
   "fixtures-block-pavements": {
     "max": 0,
     "since": "2026-11-05"
+  },
+  "sweep-gate": {
+    "max": 43,
+    "since": "2026-11-07"
   }
 }

@@ -6,6 +6,7 @@
 //
 // `node scripts/grid-sweep.mjs <格> gate` 和 `npm run check`（sweep-gate）都用这里。
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -62,19 +63,41 @@ export function mergeTable(root, id, entries) {
   return { file, rows: next.length, fresh: next.filter((r) => !r['初看']).length };
 }
 
-/** 一格能不能标 ✓：表齐、验收全收尾、游戏那一排是在最后一次生成数据之后拍的。 */
-export function gateCell(root, id) {
+/** 这一格有名的街（结论表里不带「巷」、有两个点以上的路名），每条都要有现实表。 */
+export function cellStreets(rows) {
+  const n = new Map();
+  for (const r of rows) {
+    const m = r['点'].match(/^(.+)-(\d+)$/);
+    if (m) n.set(m[1], (n.get(m[1]) ?? new Set()).add(m[2]));
+  }
+  return [...n].filter(([, ks]) => ks.size >= 2).map(([road]) => road);
+}
+
+/**
+ * 一格能不能标 ✓（用户 11-07 定：数据关为准，看图抽查）：
+ * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv，`frontage-check.mjs` 逐行核对全过；
+ * 2. 结论表每行初看、抽查（验收列）都填了，进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
+ *    （表改了 / 游戏改了 / 现实表核过、游戏照表）；
+ * 3. 游戏那一排是在最后一次生成数据之后拍的。
+ */
+export function gateCell(root, id, { check = true } = {}) {
   const problems = [];
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
   if (!rows.length) return [`${id}：没有结论表 ${file}（先跑 grid-sweep.mjs ${id} both）`];
+  for (const road of cellStreets(rows)) {
+    const t = join(root, 'docs/sweep', `${id}-${road}.tsv`);
+    if (!existsSync(t)) { problems.push(`${id} ${road}：没有现实表 ${t}（docs/sweep.md 第 3 步）`); continue; }
+    if (!check) continue;
+    const r = spawnSync(process.execPath, [join(root, 'scripts/frontage-check.mjs'), id, road], { cwd: root, encoding: 'utf8' });
+    if (r.status !== 0) problems.push(`${id} ${road}：frontage-check 没过（${(r.stdout.match(/汇总[^\n]*/) ?? [r.stderr.trim().split('\n').pop()])[0]}）`);
+  }
   for (const r of rows) {
     const where = `${id} ${r['点']} ${r['方向']}`;
     if (!FIRST.includes(r['初看'])) problems.push(`${where}：初看没填或不是 ${FIRST.join('/')}（「${r['初看']}」）`);
-    if (!FINAL.includes(r['验收'])) problems.push(`${where}：验收没填或不是 ${FINAL.join('/')}（「${r['验收']}」）`);
-    else if (r['验收'] === '不对') problems.push(`${where}：验收还是「不对」，接着改：${r['说明'] || '（没写哪里不对）'}`);
+    if (!FINAL.includes(r['验收'])) problems.push(`${where}：抽查没填或不是 ${FINAL.join('/')}（「${r['验收']}」）`);
+    else if (r['验收'] === '不对' && !/处理[:：]/.test(r['说明'])) problems.push(`${where}：抽查判「不对」，说明里写「处理：」表改了 / 游戏改了 / 现实表核过、游戏照表`);
     else if (r['验收'].startsWith('待办') && !/[BRGPVFTX]\d+/.test(r['说明'])) problems.push(`${where}：${r['验收']} 要在说明里写理由和 ISSUES 条目号`);
-    if (r['初看'] === '不对' && r['验收'] === '对' && !r['说明']) problems.push(`${where}：初看不对、验收对，说明里写改了什么`);
   }
   const data = join(root, 'public/data/suzhou-mini.json');
   const shot = Date.parse(meta['游戏拍于'] ?? '');
