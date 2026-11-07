@@ -1,0 +1,12 @@
+[
+  {"until": "!!document.querySelector('#title-menu button') && !document.getElementById('title-menu').hidden", "timeout": 20000, "label": "title menu up"},
+  {"read": "[...document.querySelectorAll('#title-menu button')].map((b) => b.textContent)", "label": "menu items"},
+  {"shot": "title"},
+  {"read": "window.__p = { x: g.player.position.x, z: g.player.position.z }, true"},
+  {"click": "#title-menu button", "label": "click 开始游戏"},
+  {"wait": 4000},
+  {"shot": "after-start"},
+  {"key": "KeyW", "hold": 2000, "label": "W after start"},
+  {"wait": 500},
+  {"expect": "Math.hypot(g.player.position.x - window.__p.x, g.player.position.z - window.__p.z) > 1", "label": "player walks once the game has started"}
+]

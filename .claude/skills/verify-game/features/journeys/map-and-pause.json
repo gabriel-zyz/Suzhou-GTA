@@ -1,0 +1,17 @@
+[
+  {"expect": "!g.bigMap.isOpen && !g.pause.isOpen", "label": "nothing open"},
+  {"key": "KeyM", "label": "press M"},
+  {"until": "g.bigMap.isOpen", "timeout": 3000, "label": "big map open"},
+  {"wait": 800},
+  {"shot": "big-map"},
+  {"key": "KeyM", "label": "press M again"},
+  {"until": "!g.bigMap.isOpen", "timeout": 3000, "label": "big map closed"},
+  {"key": "Escape", "label": "press Esc"},
+  {"until": "g.pause.isOpen && !document.getElementById('pause').hidden", "timeout": 3000, "label": "pause menu shown"},
+  {"read": "window.__p = g.player.position.x, true"},
+  {"key": "KeyW", "hold": 1500, "label": "W while paused"},
+  {"expect": "Math.abs(g.player.position.x - window.__p) < 0.01", "label": "player did not move while paused"},
+  {"shot": "paused"},
+  {"key": "Escape", "label": "press Esc again"},
+  {"until": "!g.pause.isOpen", "timeout": 3000, "label": "pause closed"}
+]

@@ -272,6 +272,8 @@ export const PROFILES = {
       { name: '景德路—西墙角', until: '西墙角', median: 'paint', split: 'belt', belt: 1.8, motor: 3.8, lane: 3.5, tree: TREE.PLANE, left: ['suzhou', 'walkup'], right: ['suzhou', 'walkup'] },
       // (B3, B132, 全景 2022-09 #1–5: the 桃花坞 quarter being rebuilt on both sides, a long dark green hoarding under
       // big camphors (SWEEP_FINDS), nothing built along it; the east side's car park and a tiled white wall by the bridge.)
+      // (B3 second re-sweep, 2022-09 #1, #4, 中街路-1巷: one yellow line, not two, and parked cars in white bays along
+      // both kerbs before the hoardings; build-mini draws the pair together, `m` 2 and `pk`.)
       { name: '西墙角—桃花坞大街', median: 'paint', split: 'paint', motor: 5.0, lane: 0, walkTree: TREE.CAMPHOR, left: [], right: [] },
     ],
   },
@@ -432,8 +434,9 @@ export const PROFILES = {
   // block in scaffolding. No shops. North of the cell left as it was.)
   廖家巷: { fronts: true, from: '北', sections: [
     { name: '廖家巷北段', until: ['平四路', '大营弄', 0.7], left: ['suzhou'], right: ['suzhou'] },
-    { name: '平四路—大营弄', until: '大营弄', left: ['wall', 'minguo'], right: ['estate', 'walkup'] },
-    { name: '大营弄—桃花坞大街', left: ['oldhouse'], right: ['oldhouse'] },
+    // (B3 third re-sweep: in the cell the houses are build-mini's QUARTERS '廖家巷', zone by zone from the panoramas.)
+    { name: '平四路—大营弄', until: '大营弄', left: [], right: [] },
+    { name: '大营弄—桃花坞大街', left: [], right: [] },
   ] },
   // 2017-19: three- and four-storey white walk-ups with shops; west of 皮市街 the south side is the old town's low
   // houses, one and two storeys of shabby shops under dark tiles (全景 2019-04, ISSUES B107).
@@ -516,10 +519,13 @@ export const PROFILES = {
   // walls behind a green railing; no street trees north of 韩衙庄. South of it big camphors both sides, old one- and
   // two-storey shops on the east, old houses behind the railing on the west. `road`: the way is cut at the sections
   // so each piece takes its trees, build-mini.)
+  // (B3 second re-sweep: the houses along both sides are build-mini's QUARTERS `桃花桥路`, zone by zone from the
+  // panoramas; the sections only cut the way for its trees and parking bays, `pk`: white bays along the kerbs north
+  // of 韩衙庄, 2022-09 #1, #3–6.)
   桃花桥路: { fronts: true, road: true, from: '北', sections: [
-    { name: '平四路—围挡', until: ['平四路', '韩衙庄', 0.3], walkTree: -1, left: [], right: ['estate', 'walkup'] },
-    { name: '围挡—韩衙庄', until: '韩衙庄', walkTree: -1, left: ['suzhou'], right: ['oldhouse', 'wall', 'oldhouse'] },
-    { name: '韩衙庄—桃花坞大街', walkTree: TREE.CAMPHOR, left: ['oldrow'], right: ['oldhouse', 'oldrow'] },
+    { name: '平四路—围挡', until: ['平四路', '韩衙庄', 0.3], walkTree: -1, pk: true, left: [], right: [] },
+    { name: '围挡—韩衙庄', until: '韩衙庄', walkTree: -1, pk: true, left: [], right: [] },
+    { name: '韩衙庄—桃花坞大街', walkTree: TREE.CAMPHOR, left: [], right: [] },
   ] },
   // 2020-22: white blocks of three to six storeys.
   东一路: { fronts: true, sections: [{ name: '东一路', left: ['walkup', 'midrise'], right: ['walkup', 'midrise'] }] },
@@ -545,8 +551,9 @@ export const PROFILES = {
   // where people live: on the north long whitewashed walls with trees behind, five-storey estate blocks behind their
   // gates, a tall grey wall painted with a mural; on the south one- and two-storey old houses, peeling whitewash, dark
   // tiles, timber doors and a few shuttered shops. Left is the south side.)
+  // (B3 re-sweep: west of 单家桥 it is a 小巷 of herringbone pavers by the standard, `lanes`; roadStandard.mjs.)
   桃花坞大街: {
-    from: '东', walk: true, sections: [
+    from: '东', walk: true, lanes: true, sections: [
       // (The north side's shops 1.2 m back: their timber planters stand before them, off the 9 m the cars use,
       // SWEEP_FINDS woodBoxes.)
       { name: '人民路—官库巷', until: '官库巷', left: ['oldrow', 'oldrow', 'suzhou'], right: ['walkup'], setback: { right: 1.2 } },
@@ -565,7 +572,9 @@ export const PROFILES = {
  * Building kinds along a frontage: building style, storeys, frontage width and depth
  * (m, min and max), storey height, and whether it has a pitched roof (hipped with `hip`).
  * `white`: whitewashed whatever the style; `timber`: timber balconies on every upper floor;
- * `least`: never narrower than this (no slivers of a big building). 'mall' department
+ * `least`: never narrower than this (no slivers of a big building); `flat`: a flat roof whatever the dice (b.fl, the walk-ups
+ * the game would otherwise give a pitched roof at random); `brick`: bare brick all round (b.bk; 'red' red brick, b.bk 2);
+ * `tar`: the foot of the walls tarred black a metre up (b.dk). 'mall' department
  * stores and malls (商场); 'office' stone-faced office blocks; 'midrise' the white five-
  * and six-storey blocks of the 1990s under grey hipped roofs, shops under them; 'suzhou' white two- and
  * three-storey new 苏式 houses under grey tiles; 'fanggu' the long three-storey white 仿古 rows; 'walkup' the
@@ -599,6 +608,99 @@ export const FRONTAGE = {
   // The same old houses where people only live (装驾桥巷's west end, ISSUES B122): front doors and barred windows on the
   // lane, no shops (b.ns). (QUARTERS, and since B127 the street profiles, 桃花坞大街's west part.)
   oldhouse: { style: 'traditional', storeys: [1, 2], width: [8, 16], depth: [8, 11], level: 3.2, roof: true, old: true, noShops: true },
+  // (B3 re-sweep, 桃花坞大街 west of 中街路, 全景 2020-03, 2022-09 #6–16.) Two-storey old houses all along, whitewashed
+  // under dark tiles, roller-shuttered shops and front doors below: not the one-storey ones oldrow mixes in.
+  oldrow2: { style: 'traditional', storeys: [2, 2], width: [8, 14], depth: [8, 11], level: 3.1, roof: true, white: true, old: true },
+  // One- and two-storey old houses whitewashed under dark tiles, small door hoods, timber doors, lattice windows and the
+  // odd roller shutter, where people live (桃花坞大街 between 单家桥 and 中街路, 2020-03 #1–3).
+  oldwhite: { style: 'traditional', storeys: [1, 2], width: [7, 13], depth: [8, 11], level: 3.1, roof: true, white: true, old: true, noShops: true },
+  // Shabby three-storey white blocks of the 1970s and 80s under a grey gable roof, a row of shops below them under one long
+  // board, air-conditioners on the walls (桃花坞大街's north side by 中街路, #8, #9, #12, #13; east of 中街路 back behind a
+  // car park, #3).
+  oldblock: { style: 'modern', storeys: [3, 3], width: [10, 15], depth: [9, 11], level: 3.0, roof: true, white: true, old: true },
+  // The same set back behind a car park with a clipped hedge along the street (east of 中街路, 2020-03 #3).
+  oldblockBack: { style: 'modern', storeys: [3, 3], width: [14, 22], depth: [9, 11], level: 3.0, roof: true, white: true, old: true, back: 9 },
+  // A three-storey white block, flat-roofed, two wide roller doors of a garage below (桃花坞大街's south side, #7, #15).
+  garage: { style: 'modern', flat: true, storeys: [3, 3], width: [10, 13], depth: [9, 11], level: 3.2, white: true, old: true, shutters: true },
+  // A two-storey white house under grey tiles, newer, its upper floor a band of lattice windows (the south-west corner of
+  // 桃花坞大街 and 中街路, #10, #11).
+  suzhou2: { style: 'traditional', storeys: [2, 2], width: [12, 18], depth: [9, 12], level: 3.4, roof: true, white: true },
+  // Estate walk-ups standing far back from the street behind a low white wall, its hedge and big trees (桃花坞大街's
+  // north side west of the moon gate, #5, #6, #15, #16; the wall, hedge and trees are SWEEP_FINDS).
+  estateFar: { style: 'modern', storeys: [4, 6], width: [18, 30], depth: [10, 12], level: 3.0, roof: true, hip: true, white: true, back: 13, noShops: true },
+  // (B3 second re-sweep, 桃花桥路 全景 2022-09.) Three-storey white 公房 of the 1980s under a grey gable roof, balconies,
+  // garage doors and front doors below, no shops, a low white wall with a wavy coping before them (west side by 平四路, #1, #2).
+  walkup3: { style: 'modern', storeys: [3, 3], width: [11, 15], depth: [9, 11], level: 3.0, roof: true, white: true, old: true, noShops: true, back: 4 },
+  // A row of new one-storey white halls under big grey gables turned to the street, tall inside (west side south of the
+  // hoarding, #3).
+  hall1: { style: 'traditional', storeys: [1, 1], width: [10, 13], depth: [13, 16], level: 4.6, roof: true, white: true, noShops: true },
+  // One-storey old houses whitewashed under grey tiles, timber doors, where people live (west side, #4; east side south
+  // of 韩衙庄 under the camphors, #8, #9).
+  oldlow: { style: 'traditional', storeys: [1, 1], width: [8, 14], depth: [8, 10], level: 3.2, roof: true, white: true, old: true, noShops: true },
+  // The same behind a low white wall and big trees, 6 m back (west side 韩衙庄 to 桃花坞大街, #5–#9).
+  oldlowBack: { style: 'traditional', storeys: [1, 1], width: [8, 14], depth: [8, 10], level: 3.2, roof: true, white: true, old: true, noShops: true, back: 6 },
+  // 桃花坞's old white one- and two-storey houses standing back behind a lot (中街路 by 西墙角, #5; 桃花桥路's west side, #7).
+  oldwhiteBack: { style: 'traditional', storeys: [1, 2], width: [7, 13], depth: [8, 11], level: 3.1, roof: true, white: true, old: true, noShops: true, back: 10 },
+  // (B3 third re-sweep, 韩衙庄 全景 2014-05 #2–7, 廖家巷 2017–22.) The lane's homes, no shops: one-storey old houses under
+  // dark tiles, walls gone grey and yellow, peeling, barred windows, timber doors, washing (北 side #5–#7, 南 #3, #6) …
+  oldhome1: { style: 'traditional', storeys: [1, 1], width: [6, 11], depth: [7, 9], level: 3.0, roof: true, old: true, noShops: true },
+  // … and two-storey ones, whitewash peeling, barred windows, a timber rain hood, AC units (南 side #2, #3, #5, #7;
+  // 廖家巷's corners by 大营弄 and 前新街, #1, #5).
+  oldhome2: { style: 'traditional', storeys: [2, 2], width: [7, 12], depth: [8, 10], level: 3.0, roof: true, white: true, old: true, noShops: true },
+  // The same a step back from a narrow lane, room for the scaffolding up its front (廖家巷 south of 大营弄, 2022-01 #5).
+  oldhome2b: { style: 'traditional', storeys: [2, 2], width: [10, 14], depth: [8, 10], level: 3.0, roof: true, white: true, old: true, noShops: true, back: 1.2 },
+  // A shack of bare brick under corrugated sheet, low and flat, rubble about it (韩衙庄's south side, #4).
+  shack: { style: 'modern', flat: true, storeys: [1, 1], width: [5, 8], depth: [4, 6], level: 2.5, old: true, noShops: true, brick: true },
+  // Two- and three-storey shabby old houses over small shops at a lane's mouth (桃花桥路 at 韩衙庄's south corner,
+  // 2022-09 韩衙庄 #1).
+  oldrow23: { style: 'traditional', storeys: [2, 3], width: [8, 13], depth: [8, 11], level: 3.0, roof: true, white: true, old: true },
+  // A long two-storey white block, flat-roofed with a railing round the roof, standing a little back behind a one-storey
+  // white house and a green railing (桃花桥路's west side by 韩衙庄, 2022-09 韩衙庄 #1 back and left).
+  flat2Back: { style: 'modern', flat: true, storeys: [2, 2], width: [14, 24], depth: [9, 11], level: 3.1, white: true, old: true, noShops: true, back: 4 },
+  // A new three-storey 苏式 block of white walls and deep red timber: lattice windows and a gallery on each upper floor,
+  // grey tiles, standing back behind a paved forecourt, hedges and ginkgos (大营弄's north side, 2022-09 #1, #2).
+  redloft: { style: 'traditional', storeys: [3, 3], width: [18, 30], depth: [10, 13], level: 3.3, roof: true, white: true, timber: true, noShops: true, back: 6 },
+  // Modern white blocks of three storeys, glass along the ground floor up a few steps, flat roofs (廖家巷's east side
+  // north of 大营弄, 2019-04 #4; the office by 平四路 behind its mesh fence and lawn, 2022-01 #2: `back` 10).
+  // (Commercial: the glass and stone office front, not a walk-up's balconies and washing.)
+  modern3: { style: 'commercial', flat: true, storeys: [3, 3], width: [14, 24], depth: [11, 15], level: 3.6, white: true, noShops: true, back: 6 },
+  modern3Back: { style: 'commercial', flat: true, storeys: [3, 3], width: [18, 30], depth: [12, 16], level: 3.6, white: true, noShops: true, back: 10 },
+  // A four-storey white block, flat-roofed (廖家巷's west side, the nursing home behind its folding gate, 2019-04 #4).
+  flat4: { style: 'modern', flat: true, storeys: [4, 4], width: [14, 22], depth: [10, 13], level: 3.0, white: true, old: true, noShops: true, back: 8 },
+  // One- and two-storey old white houses with a row of little shops under awnings (廖家巷's west side by 平四路, 2022-01 #2).
+  oldshop12: { style: 'traditional', storeys: [1, 2], width: [8, 14], depth: [8, 11], level: 3.1, roof: true, white: true, old: true },
+  // (B3 fourth re-sweep, 宝城桥街 2019-04 #1, 2017-05 #2–3; 前新街 2017-05 #1–3; 无名巷 2014-05 #1.)
+  // A two-storey white house under grey tiles, no shop, standing back behind a white wall with lattice windows and a
+  // hedge (宝城桥街's north corner at 桃花桥路, 2019-04 #1 looking west).
+  white2Back: { style: 'traditional', storeys: [2, 2], width: [10, 16], depth: [8, 11], level: 3.2, roof: true, white: true, noShops: true, back: 11, fresh: true },
+  // The newer two-storey white house of the south corner, a long one under grey tiles, upper windows in a band, back
+  // behind a low tiled wall, a hedge and ivy (宝城桥街's south corner, 全景 2022-09 from 桃花桥路 and 桃花坞大街).
+  suzhou2Back: { style: 'traditional', storeys: [2, 2], width: [12, 18], depth: [9, 12], level: 3.4, roof: true, white: true, noShops: true, back: 12, fresh: true },
+  // One-storey old houses under dark tiles across a yard from the lane: cars parked, washing, blue bins and a big tree
+  // in the yard (宝城桥街 #3 looking north) …
+  oldhome1Yard: { style: 'traditional', storeys: [1, 1], width: [6, 11], depth: [7, 9], level: 3.0, roof: true, old: true, noShops: true, back: 7 },
+  // … or just behind a long whitewashed yard wall with little tiled door hoods (前新街's east side by the bend, #2).
+  oldhome1Back: { style: 'traditional', storeys: [1, 1], width: [6, 11], depth: [7, 9], level: 3.0, roof: true, old: true, noShops: true, back: 3 },
+  // (B3 fifth re-sweep) … or two and three storeys, whitewashed, ivy up one, behind it by the bend (前新街 2017-05 #2
+  // looking 42°: they stand between the lane and the works).
+  oldhome23Back: { style: 'traditional', storeys: [2, 3], width: [7, 12], depth: [8, 10], level: 3.0, roof: true, white: true, old: true, noShops: true, back: 3 },
+  // The lane's one- and two-storey homes with the foot of the wall tarred black a metre up (b.dk), barred windows and
+  // little door hoods (无名巷, the compact map's 韩衙庄, 2014-05 #1).
+  oldhome1d: { style: 'traditional', storeys: [1, 1], width: [6, 11], depth: [7, 9], level: 3.0, roof: true, old: true, noShops: true, tar: true },
+  oldhome2d: { style: 'traditional', storeys: [2, 2], width: [7, 12], depth: [8, 10], level: 3.0, roof: true, white: true, old: true, noShops: true, tar: true },
+  // Shabby two- and three-storey blocks, grey-streaked whitewash, barred windows, a little shop shut behind its roller
+  // shutter below (宝城桥街's south side west of #3, 2017-05 #3 front and left).
+  // (B3 fifth re-sweep: the shops shut, `closed`: shop fronts behind their roller shutters but none let, no awnings.)
+  shutter23: { style: 'modern', storeys: [2, 3], width: [8, 13], depth: [8, 11], level: 3.0, roof: true, white: true, old: true, shutters: true, closed: true },
+  // The same 公房 narrower, as the compact map squeezes a lane's length (前新街's south side, 2017-05 #3 left and back).
+  walkup3n: { style: 'modern', storeys: [3, 3], width: [9, 11], depth: [8, 10], level: 3.0, roof: true, white: true, old: true, noShops: true, back: 1.5 },
+  // A works building of bare red brick under a grey gable, two storeys high, a little back from the lane where a
+  // wheel loader stands parked (前新街's east side by 大营弄, #1 looking east and north; b.bk 2).
+  // (Narrow to the lane and deep, so its gable faces the lane as the panorama's does.)
+  brick2: { style: 'traditional', storeys: [2, 2], width: [7, 9], depth: [10, 12], level: 3.4, roof: true, old: true, noShops: true, brick: 'red', back: 3 },
+  // New 苏式 halls of a compound behind its hedges and a brick-paved forecourt: white walls, several tile-capped gables,
+  // a timber lattice window (前新街's west side by 大营弄, #1 looking west).
+  hall1Back: { style: 'traditional', storeys: [1, 1], width: [10, 13], depth: [10, 13], level: 4.6, roof: true, white: true, noShops: true, back: 4 },
   // Old two-storey workshops and stores (北园路 by 普福寺路, ISSUES B114): flat roofs, grey render, roller shutters; old grade.
   shed: { style: 'modern', storeys: [1, 2], width: [14, 30], depth: [9, 12], level: 3.4, old: true },
   // A 1980s estate's walk-up seen from its lane (东百花巷, 花驳巷; ISSUES B109): four or five storeys set back `back` m
@@ -640,7 +742,8 @@ const FRONTAGE_GAP = 1.2;
  */
 export function streetAxis(roads, names, name, from, walk = false) {
   // (A pedestrian street by the road standard, `s` 3, whatever its class in the data: 桃花坞大街 is mapped as a street.)
-  const own = roads.filter((r) => names[r.n] === name && (walk ? r.k === 3 || r.s === 3 : r.k <= 1));
+  // (`walk` 'lanes': its lane pieces too, a part of it that is a 小巷 by the standard: 桃花坞大街 west of 单家桥, B3.)
+  const own = roads.filter((r) => names[r.n] === name && (walk ? r.k === 3 || r.s === 3 || (walk === 'lanes' && r.k === 1 && r.s === 2) : r.k <= 1));
   if (!own.length) return null;
   let mx = 0, my = 0, n = 0;
   for (const r of own) for (let i = 0; i < r.p.length; i += 2) { mx += r.p[i]; my += r.p[i + 1]; n++; }
@@ -693,7 +796,7 @@ export function sectionEnd(axis, until) {
 export function locateProfiles(roads, names, log = () => {}) {
   const out = [];
   for (const [name, prof] of Object.entries(PROFILES)) {
-    const axis = streetAxis(roads, names, name, prof.from, prof.walk);
+    const axis = streetAxis(roads, names, name, prof.from, prof.walk && prof.lanes ? 'lanes' : prof.walk);
     if (!axis) continue;
     const ends = prof.sections.map((s) => sectionEnd(axis, s.until));
     const missing = prof.sections.filter((_, i) => Number.isNaN(ends[i])).map((s) => s.name);
@@ -842,7 +945,7 @@ const SETBACK = 3.7;
 /** Shopfronts along a pedestrian street stand just off its edge (roadStandard.mjs frontOf: 0.3 m). */
 const WALK_SETBACK = 0.3;
 /** Wall colours along a frontage: 0 the ochre red of 文庙, 1 the yellow of a Buddhist temple, 2 whitewash (院墙). */
-export const WALL_COLOR = { ochre: 0, yellow: 1, white: 2 };
+export const WALL_COLOR = { ochre: 0, yellow: 1, white: 2, grey: 3 };
 /** Storey heights are the kind's `level`; flat roofs get a parapet, and malls are capped at the old town's 24 m. */
 const PARAPET = 0.6;
 const HEIGHT_CAP = 24;

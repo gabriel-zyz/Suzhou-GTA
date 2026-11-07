@@ -18,6 +18,9 @@
 //                                               twelve to a sheet, labelled with what the game paves there; asphalt or brick, and
 //                                               which bond (人字纹, 横排错缝, 顺排, 老砖), is read off these
 //                                               -> 路面-*.jpg, ground.tsv
+//   node scripts/grid-sweep.mjs C4 gate         can the cell be marked ✓: docs/sweep/C4.tsv (written by game/both, one row per
+//                                               point and direction) fully judged, 验收 closed, game row shot after the last
+//                                               build (scripts/lib/sweepGate.mjs, sweep.md steps 3, 5, 8; ISSUES T31)
 //   node scripts/grid-sweep.mjs C4 clean        once the cell is done: drops its raw panorama views and game shots (the
 //                                               Mac's disk is tight), keeping the sheets, points.json and inventory.md
 //   (env STEP: metres between picks, default 40; YEAR: the capture nearest that year; ONLY: a road name, only its
@@ -32,6 +35,7 @@ import { join } from 'node:path';
 import { DIR, ROOT, core, get, panoAt, panoShot, ring, toMc } from './lib/baiduPano.mjs';
 import { closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
+import { gateCell, mergeTable } from './lib/sweepGate.mjs';
 
 const CELL = 500, X0 = -2000, Y0 = -2550, COLS = 'ABCDEFGH', ROWS = 10;
 const STEP = +(process.env.STEP ?? 40);
@@ -291,7 +295,8 @@ async function pickPoints(id, box, inv) {
 
 const VIEWS = [['前', 0], ['右', 90], ['后', 180], ['左', 270]];
 const PITCH = +(process.env.PITCH ?? 8);
-const tileOf = (p) => `${p.road}-${p.k}`;
+// Points found along Baidu's links (`lane`) can carry the same road and number as a road pick: told apart by 巷.
+const tileOf = (p) => `${p.road}-${p.k}${p.lane ? '巷' : ''}`;
 
 async function panoViews(picks) {
   const files = {};
@@ -389,9 +394,11 @@ async function openGame() {
     // The clock stands still at 11:00 in clear weather (a cell's hundred shots take an hour of game time: night by the end).
     await send('Page.navigate', { url: `${base}?force&time=11&timestop&weather=clear${process.env.QUERY ? `&${process.env.QUERY}` : ''}` });
     for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
-    await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = ${FOV}; g.camera.updateProjectionMatrix(); document.querySelectorAll('body > div').forEach((d) => { if (!d.querySelector('canvas')) d.style.display = 'none'; }); })()`);
+    await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = ${FOV}; g.camera.updateProjectionMatrix(); const gl = g.renderer.domElement; for (const d of document.body.children) if (d !== gl && !d.contains(gl) && d.tagName !== 'SCRIPT') d.style.display = 'none'; })()`);
     return {
-      teleport: async (x, y) => { await evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); g.traffic.reset?.(); g.crowd.reset?.(); })()`); },
+      teleport: async (x, y) => { await evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); g.traffic.reset?.(); g.crowd.reset?.(); g.traffic.group.visible = false; })()`); },
+      // (Moving traffic is hidden: a bus pulling up next to the camera blanked whole views in B3; where cars are
+      // never counts against a cell, sweep.md. Parked cars are the fleet's and stay.)
       // (The view's own update is switched off again each time: something in the game puts it back now and then, and
       // then all four shots of a point come out the same, from behind the player.)
       look: async ([x, y, h], [tx, ty, th]) => { await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; const c = g.camera; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`); },
@@ -449,16 +456,23 @@ function sheets(id, picks, panoFiles, gameFiles) {
     execFileSync('montage', [...tiles, '-tile', '4x', '-geometry', '448x252+3+3', '-pointsize', '18', '-font', FONT, '-title', title, f]);
     per.push({ p, f });
   }
-  const made = [];
+  const made = [], sheetOf = new Map();
   for (let i = 0; i < per.length; i += 2) {
     const group = per.slice(i, i + 2);
     const f = `${out}对照-${String(i / 2 + 1).padStart(3, '0')}-${group.map((g) => tileOf(g.p)).join('+')}.jpg`;
     execFileSync('montage', [...group.map((g) => g.f), '-tile', '1x', '-geometry', '+0+8', f]);
     made.push(f);
+    for (const g of group) sheetOf.set(g.p, f.split('/').pop());
   }
   for (const g of per) rmSync(g.f, { force: true });
   writeFileSync(`${out}sheets.txt`, made.join('\n') + '\n');
   console.log(`${made.length} 张对照图 -> ${out}对照-*.jpg`);
+  if (gameFiles) {
+    // The verdict table (sweep.md step 3): a row per point and direction, kept across re-shoots.
+    const entries = picks.flatMap((p) => VIEWS.map(([label]) => ({ '点': tileOf(p), '方向': label, '对照图': sheetOf.get(p) })));
+    const t = mergeTable(ROOT, id, entries);
+    console.log(`结论表 ${t.file}：${t.rows} 行，${t.fresh} 行初看还空着`);
+  }
 }
 
 // ---------- main ----------
@@ -477,6 +491,13 @@ if (!arg || arg === 'grid') {
   }
 } else {
   const id = arg.toUpperCase(), box = cellBox(id);
+  if (what === 'gate') {
+    const problems = gateCell(ROOT, id);
+    for (const p of problems.slice(0, 40)) console.log(p);
+    if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
+    console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：每点每方向都验收了，游戏一排是最后的数据`);
+    process.exit(problems.length ? 1 : 0);
+  }
   if (what === 'clean') {
     const pf = `${SWEEP}${id}/points.json`;
     let n = 0;

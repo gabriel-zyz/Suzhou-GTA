@@ -86,7 +86,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     }
   }
   // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
-  for (const p of world.plazas) if (!p.pv) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
+  // (An asphalt yard, p.as: a lane's mouth or the wide corner of a junction the map has no road for, B3 桃花坞大街.)
+  for (const p of world.plazas) if (!p.pv && !p.as) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
   const trimAt = asphaltTrims(world.roads);
   // Draw minor roads first; higher classes sit slightly above them anyway.
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
@@ -128,6 +129,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // left where ribbons end square at a slant or round a bend (临顿路 into 齐门路, R42), or stop short of a paved
   // street that begins behind them (ISSUES R46).
   for (const j of junctionFills(world.roads, elevated)) addFlatPolygon(asphalt, j.ring, undefined, j.y, COLORS.asphalt[j.s]);
+  for (const p of world.plazas) if (p.as) addFlatPolygon(asphalt, p.p, p.hl, Y.plaza, COLORS.asphalt[RoadStandard.Lane]);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete' | 'grass') => {

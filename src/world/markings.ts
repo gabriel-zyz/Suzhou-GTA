@@ -3,7 +3,7 @@ import { surface } from './shading';
 import { RoadClass, RoadStandard, isPaved } from './types';
 import { MeshBuilder, v3 } from './meshBuilder';
 import { cutByWater } from './ground';
-import { roadLevel } from './surfaceLevels';
+import { SURFACE_Y, roadLevel } from './surfaceLevels';
 import { wornPaint } from './surfaceDetail';
 import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
@@ -22,11 +22,16 @@ import { ARROW, BAY_LENGTH, BIKE_LANE, PARKING_BAY, arrowGlyph, laneCount, paint
 const COLOR = {
   white: new THREE.Color('#e6e6df'),
   yellow: new THREE.Color('#dcae35'),
+  /** A lot's bays painted yellow all over (paintMarks kind 5), a little duller than a line's yellow. */
+  bay: new THREE.Color('#cfa53c'),
 };
 const UP = new THREE.Vector3(0, 1, 0);
 /** Height of the painted lines above their road ribbon. */
 const PAINT = 0.012;
 const LINE = 0.15;
+/** Half the length along the street of a parking bay's cross line: a little over band()'s shortest piece (0.3 m), or none
+ *  was ever drawn (R56's bays had only their long line until the B3 re-sweep). */
+const BAY_TICK = 0.17;
 /** Width of a zebra stripe. */
 const STRIPE = 0.45;
 
@@ -48,6 +53,40 @@ type Keep = (x: number, y: number, s: number) => boolean;
  * A band along edge e (in its a→b direction) between lateral offsets o1 and
  * o2 (right positive), from distance t0 to t1. `keep` can drop pieces (looked at every metre).
  */
+/** How far back from a junction a narrow one-way carriageway's kerb strip is a non-motor lane with bicycles painted in it. */
+const BIKE_RUN = 18;
+/** A bicycle painted in a non-motor lane (非机动车道 symbol), 1.6 m long, its front toward b, at s along the edge, offset o. */
+const BIKE: number[][] = (() => {
+  const segs: number[][] = [];
+  for (const cu of [-0.5, 0.5]) for (let k = 0; k < 8; k++) {
+    const a0 = (k * Math.PI) / 4, a1 = ((k + 1) * Math.PI) / 4;
+    segs.push([cu + Math.cos(a0) * 0.3, Math.sin(a0) * 0.3, cu + Math.cos(a1) * 0.3, Math.sin(a1) * 0.3]);
+  }
+  segs.push([-0.5, 0, -0.1, -0.36], [-0.1, -0.36, 0.36, -0.36], [0.36, -0.36, 0.5, 0], [-0.1, -0.36, 0.02, 0], [0.02, 0, -0.5, 0], [-0.1, -0.36, -0.16, -0.48], [-0.28, -0.48, -0.04, -0.48], [0.36, -0.36, 0.3, -0.54], [0.3, -0.54, 0.44, -0.56]);
+  return segs;
+})();
+function bicycle(paint: Paint, graph: RoadGraph, e: GraphEdge, s: number, o: number, y: number, terrain: Terrain): void {
+  graph.point({ edge: e, dir: 1 }, s, o, a);
+  const [cx, cy, tx, ty] = a, up = terrain.flatDeckAt(cx, cy), h = up ? DECK_TOP + PAINT : y;
+  const builder = up ? paint.deckLines : paint.lines;
+  // u along the edge, v to its right; the bicycle's top toward the street's middle (it reads from the kerb).
+  const flip = o > 0 ? 1 : -1;
+  const P = (u: number, v: number) => v3(cx + tx * u + ty * v * flip, cy + ty * u - tx * v * flip, h);
+  for (const [u0, v0, u1, v1] of BIKE) {
+    const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv) || 1, w = 0.07, nu = (-dv / l) * (w / 2), nv = (du / l) * (w / 2);
+    builder.quad(P(u0 - nu, v0 - nv), P(u1 - nu, v1 - nv), P(u1 + nu, v1 + nv), P(u0 + nu, v0 + nv), COLOR.white, UP);
+  }
+}
+
+/**
+ * The yellow-on-zebra scan (B3 fifth re-sweep, the user: a yellow centre line runs on across a zebra crossing): while
+ * the markings are built, every yellow band is looked at each half metre and the stretches on a zebra crossing (any:
+ * a signal's or one painted by itself) counted. Should be 0.
+ */
+let zebraTest: ((x: number, y: number) => boolean) | null = null;
+let yellowOnZebra = 0;
+const zt = [0, 0, 0, 0];
+
 function band(
   paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, o1: number, o2: number, y: number, color: THREE.Color,
   keep?: Keep,
@@ -56,7 +95,8 @@ function band(
   const leg: Leg = { edge: e, dir: 1 };
   const st = [t0, t1];
   for (const s of e.line.cum) if (s > t0 + 0.05 && s < t1 - 0.05) st.push(s);
-  if (keep) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
+  // (Every quarter metre: by the metre a line ran on up to half a metre over a zebra crossing's edge, B3 fifth re-sweep.)
+  if (keep) for (let s = t0 + 0.25; s < t1 - 0.1; s += 0.25) st.push(s);
   // (Close stations where the edge crosses a deck, to find where the line steps up onto it.)
   if (paint.onDeck) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
   st.sort((p, q) => p - q);
@@ -68,6 +108,7 @@ function band(
   };
   const emit = (sa: number, sb: number, up: boolean) => {
     const builder = up ? paint.deckLines : paint.lines, h = up ? DECK_TOP + PAINT : y;
+    if (zebraTest && color === COLOR.yellow) for (let s = sa + 0.25; s < sb; s += 0.5) { graph.point(leg, s, (o1 + o2) / 2, zt); if (zebraTest(zt[0], zt[1])) yellowOnZebra++; }
     graph.point(leg, sa, o1, a);
     graph.point(leg, sa, o2, b);
     graph.point(leg, sb, o2, c);
@@ -170,9 +211,11 @@ function yellowBoxes(lines: MeshBuilder, terrain: Terrain, boxes: number[]): num
   for (let i = 0; i + 4 < boxes.length; i += 5, n++) {
     const [x, y, ang, len, wid] = boxes.slice(i, i + 5);
     const ux = Math.cos(ang), uy = Math.sin(ang), hl = len / 2, hw = wid / 2;
+    // (Over an asphalt yard drawn as a plaza, on its surface, not under it: a side lane's mouth, B3 桃花坞大街 second road
+    // re-sweep.)
     const at = (u: number, w: number) => {
       const px = x + ux * u - uy * w, py = y + uy * u + ux * w;
-      return v3(px, py, terrain.heightAt(px, py) + PAINT);
+      return v3(px, py, Math.max(terrain.heightAt(px, py), SURFACE_Y.plaza) + PAINT);
     };
     const strip = (u0: number, w0: number, u1: number, w1: number) => {
       const l = Math.hypot(u1 - u0, w1 - w0);
@@ -203,7 +246,97 @@ function yellowBoxes(lines: MeshBuilder, terrain: Terrain, boxes: number[]): num
   return n;
 }
 
-export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, turns: TurnLanes, anisotropy = 1, boxes: number[] = []): THREE.Group {
+/**
+ * Other road paint (B3 second re-sweep), WorldData.paintMarks [kind, x, y, angle, length, width] each: 0 a zebra crossing
+ * with no signal (white bars along the street 0.45 m wide a metre apart, straight across), 1 a yellow box along a kerb
+ * where bikes and e-bikes park (its outline and a cross line every 2 m), 2 the yellow zigzag before a bus stop (a line
+ * along the kerb and a zigzag out from it); (B3 third re-sweep, 大营弄 全景 2022-09) 3 a dashed yellow centre line down a
+ * lane the length given (2 m dashes, 4 m gaps), 4 a white diamond ahead of a crossing (人行横道预告, its outline the
+ * length and width given). Returns how many.
+ */
+function paintMarks(lines: MeshBuilder, terrain: Terrain, marks: number[], onZebra: (x: number, y: number) => boolean): number {
+  let n = 0;
+  for (let i = 0; i + 5 < marks.length; i += 6, n++) {
+    const [kind, x, y, ang, len, wid] = marks.slice(i, i + 6);
+    const ux = Math.cos(ang), uy = Math.sin(ang), hl = len / 2, hw = wid / 2;
+    const at = (u: number, w: number) => {
+      const px = x + ux * u - uy * w, py = y + uy * u + ux * w;
+      return v3(px, py, terrain.heightAt(px, py) + PAINT);
+    };
+    const strip = (u0: number, w0: number, u1: number, w1: number, width: number, color: THREE.Color) => {
+      const l = Math.hypot(u1 - u0, w1 - w0);
+      if (l < 0.05) return;
+      const nu = (-(w1 - w0) / l) * (width / 2), nw = ((u1 - u0) / l) * (width / 2), k = Math.ceil(l / 2);
+      for (let j = 0; j < k; j++) {
+        const a0 = j / k, a1 = (j + 1) / k;
+        const pu = u0 + (u1 - u0) * a0, pw = w0 + (w1 - w0) * a0, qu = u0 + (u1 - u0) * a1, qw = w0 + (w1 - w0) * a1;
+        lines.quad(at(pu - nu, pw - nw), at(qu - nu, qw - nw), at(qu + nu, qw + nw), at(pu + nu, pw + nw), color, UP);
+      }
+    };
+    if (kind === 0) {
+      for (let w = -hw + 0.3; w + STRIPE <= hw - 0.2; w += 1.0) strip(-hl, w + STRIPE / 2, hl, w + STRIPE / 2, STRIPE, COLOR.white);
+    } else if (kind === 1) {
+      const e = BOX_LINE / 2;
+      strip(-hl, -hw + e, hl, -hw + e, BOX_LINE, COLOR.yellow);
+      strip(-hl, hw - e, hl, hw - e, BOX_LINE, COLOR.yellow);
+      for (let u = -hl; u <= hl + 0.01; u += Math.max(1, len / Math.max(1, Math.round(len / 2)))) strip(u, -hw, u, hw, BOX_LINE, COLOR.yellow);
+    } else if (kind === 3) {
+      // (Broken where it meets a zebra crossing, by half metres: B3 fifth re-sweep.)
+      for (let u = -hl; u < hl - 0.3; u += 6) {
+        let from: number | null = null;
+        const end = Math.min(hl, u + 2);
+        for (let v = u; v <= end + 1e-6; v += 0.25) {
+          const px = x + ux * Math.min(v, end), py = y + uy * Math.min(v, end), on = v < end && onZebra(px, py);
+          if (!on && from === null && v < end) from = v;
+          else if ((on || v >= end - 1e-6) && from !== null) { if (Math.min(v, end) - from > 0.2) strip(from, 0, Math.min(v, end), 0, 0.15, COLOR.yellow); from = null; }
+        }
+      }
+    } else if (kind === 5 || kind === 6) {
+      // (B3 fifth re-sweep) A parking bay on a lot off the street (桃花坞大街 at 中街路, 全景 2020-03 #4): len wide along
+      // its row, wid deep; 5 painted yellow all over with white lines either side and across its back, 6 a yellow outline
+      // only (廖家巷's forecourt, 2022-09). On a lot drawn as a plaza the paint sits on its surface, not under it.
+      const lift = (u: number, w: number) => { const v = at(u, w); v.y = Math.max(v.y, SURFACE_Y.plaza + PAINT); return v; };
+      const fill = (u0: number, w0: number, u1: number, w1: number, color: THREE.Color) => lines.quad(lift(u0, w0), lift(u1, w0), lift(u1, w1), lift(u0, w1), color, UP);
+      const e = 0.06, line = kind === 5 ? COLOR.white : COLOR.yellow;
+      if (kind === 5) fill(-hl + e, -hw + e, hl - e, hw - e, COLOR.bay);
+      fill(-hl - e, -hw, -hl + e, hw, line);
+      fill(hl - e, -hw, hl + e, hw, line);
+      fill(-hl, hw - 2 * e, hl, hw, line);
+    } else if (kind === 7) {
+      // (B3 fifth re-sweep) A lane arrow by itself (桃花桥路 at 桃花坞大街, 2022-09 #10): the angle the way of travel, len
+      // its length, wid the arrow's moves (turnLanes.ts Move bits); drawn as the junctions' arrows are.
+      const glyph = arrowGlyph(wid);
+      if (glyph) {
+        // u along travel from the tail, v to the right of it (−w here).
+        const Q = (u: number, v: number) => at(u - hl, -v);
+        for (const [u0, v0, u1, v1, w] of glyph.segs) {
+          const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv) || 1, nu = (-dv / l) * (w / 2), nv = (du / l) * (w / 2);
+          lines.quad(Q(u0 - nu, v0 - nv), Q(u1 - nu, v1 - nv), Q(u1 + nu, v1 + nv), Q(u0 + nu, v0 + nv), COLOR.white, UP);
+        }
+        for (const [u, v, du, dv, l2, w] of glyph.heads) {
+          const l = Math.hypot(du, dv), fu = du / l, fv = dv / l;
+          lines.tri(Q(u - fv * (w / 2), v + fu * (w / 2)), Q(u + fv * (w / 2), v - fu * (w / 2)), Q(u + fu * l2, v + fv * l2), COLOR.white, UP);
+        }
+      }
+    } else if (kind === 4) {
+      strip(-hl, 0, 0, hw, 0.15, COLOR.white); strip(0, hw, hl, 0, 0.15, COLOR.white);
+      strip(hl, 0, 0, -hw, 0.15, COLOR.white); strip(0, -hw, -hl, 0, 0.15, COLOR.white);
+    } else {
+      // The kerb is on its left (+w): a line along it, the zigzag out from it.
+      const kerb = hw - BOX_LINE / 2;
+      strip(-hl, kerb, hl, kerb, BOX_LINE, COLOR.yellow);
+      const teeth = Math.max(2, Math.round(len / 2));
+      for (let k = 0; k < teeth; k++) {
+        const u0 = -hl + (len * k) / teeth, u1 = u0 + len / teeth / 2, u2 = u0 + len / teeth;
+        strip(u0, -kerb, u1, kerb, BOX_LINE, COLOR.yellow);
+        strip(u1, kerb, u2, -kerb, BOX_LINE, COLOR.yellow);
+      }
+    }
+  }
+  return n;
+}
+
+export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terrain, turns: TurnLanes, anisotropy = 1, boxes: number[] = [], marks: number[] = []): THREE.Group {
   const lines = new MeshBuilder(), deckLines = new MeshBuilder();
   const paint: Paint = { lines, deckLines, onDeck: null };
   // No line runs on across a zebra crossing laid past where the lines stop (two carriageways parting,
@@ -213,14 +346,36 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     const x = cw.ox + cw.ux * cw.far, y = cw.oy + cw.uy * cw.far;
     for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) zebraAt.set(`${Math.floor(x / 40) + gx},${Math.floor(y / 40) + gy}`, true);
   }
-  const offZebra: Keep = (x, y) => !signals.onCrosswalk(x, y);
-  const nearZebra = (e: GraphEdge) => [0, e.line.pts.length - 2].some((i) => zebraAt.has(`${Math.floor(e.line.pts[i] / 40)},${Math.floor(e.line.pts[i + 1] / 40)}`));
+  // (And the zebras painted by themselves, away from any signal (marks of kind 0): the yellow lines stop at them too.
+  // B3 fifth re-sweep: 大营弄's centre line and 桃花桥路's ran on across theirs.)
+  const markZebras: number[][] = [];
+  for (let i = 0; i + 5 < marks.length; i += 6) {
+    if (marks[i] !== 0) continue;
+    const [, x, y, ang, len, wid] = marks.slice(i, i + 6);
+    markZebras.push([x, y, Math.cos(ang), Math.sin(ang), len / 2 + 0.3, wid / 2 + 0.6]);
+    for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) zebraAt.set(`${Math.floor(x / 40) + gx},${Math.floor(y / 40) + gy}`, true);
+  }
+  const onMarkZebra = (x: number, y: number) => markZebras.some(([cx, cy, ux, uy, hl, hw]) => {
+    const dx = x - cx, dy = y - cy;
+    return Math.abs(dx * ux + dy * uy) < hl && Math.abs(-dx * uy + dy * ux) < hw;
+  });
+  const onZebra = (x: number, y: number) => signals.onCrosswalk(x, y) || onMarkZebra(x, y);
+  const offZebra: Keep = (x, y) => !onZebra(x, y);
+  // (Any point of the edge, not only its ends: a zebra painted by itself can be in the middle of a long one.)
+  const nearZebra = (e: GraphEdge) => {
+    for (let i = 0; i < e.line.pts.length; i += 2) if (zebraAt.has(`${Math.floor(e.line.pts[i] / 40)},${Math.floor(e.line.pts[i + 1] / 40)}`)) return true;
+    return false;
+  };
+  zebraTest = onZebra;
+  yellowOnZebra = 0;
   const both = (p?: Keep, q?: Keep): Keep | undefined => (p && q ? (x, y, s) => p(x, y, s) && q(x, y, s) : p ?? q);
   const onDeck = (x: number, y: number) => terrain.flatDeckAt(x, y);
   const leg0: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
 
   for (const e of graph.edges) {
-    if (e.elevated || e.a === e.b || e.s === null || (e.s > RoadStandard.Street && !e.noParking)) continue;
+    // (Nor a street shut to the town's traffic behind a gate or a site's hoarding, nt: 阊门西街 under works, 桃花坞大街 2022-09
+    // #5 looking 167°, no centre line; B3 road re-sweep.)
+    if (e.elevated || e.a === e.b || e.s === null || (e.s > RoadStandard.Street && !e.noParking) || e.gated) continue;
     const L = e.line.length;
     // Does it cross a flat deck anywhere?
     leg0.edge = e;
@@ -237,7 +392,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
 
     if (e.noParking === 1 && e.s > RoadStandard.Street) {
       // A lane's no-parking lines: a double yellow line just in from each kerb (苏州大学, 百度全景 2017).
-      if (t1 - t0 >= 2) for (const side of [1, -1]) for (const o of [half - 0.3, half - 0.55]) band(paint, graph, e, t0, t1, side * o - 0.05, side * o + 0.05, y, COLOR.yellow);
+      if (t1 - t0 >= 2) for (const side of [1, -1]) for (const o of [half - 0.3, half - 0.55]) band(paint, graph, e, t0, t1, side * o - 0.05, side * o + 0.05, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
       continue;
     }
     if (e.noParking === 2) {
@@ -247,8 +402,25 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     }
     // (A narrow carriageway of a divided street still has its half of the yellow line: 白塔西路's south side, R57.)
     if (t1 - t0 >= 2 && e.w < 6 && e.oneway && e.median) {
-      const o = -e.oneway * (half - (e.median === 2 ? 0.05 : 0.25));
-      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
+      // (Drawn together, median 2: one single yellow line on the edge the two share, painted by one of them only; each
+      // painting its half 5 cm in made a double yellow line where the panorama has one, 桃花坞大街 2022-09 #13, B3 road
+      // re-sweep.)
+      const o = -e.oneway * (half - (e.median === 2 ? 0 : 0.25));
+      // (Both halves run a→b with their traffic, so the one heading east paints it; a dashed yellow line, 3 m on and 3 off,
+      // as 桃花坞大街's, 2022-09 #7, #8. The rest keep their solid half line.)
+      if (e.median !== 2) band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
+      else if (graph.nodes[e.b].x > graph.nodes[e.a].x) for (let s0 = t0; s0 < t1 - 0.5; s0 += 6) band(paint, graph, e, s0, Math.min(t1, s0 + 3), o - LINE / 2, o + LINE / 2, y, COLOR.yellow, nearZebra(e) ? offZebra : undefined);
+      if (e.bays) {
+        // Parking bays along its kerb (桃花坞大街 west of 中街路, 全景 2022-09 #13; B3 re-sweep): as a two-way street's.
+        const side = e.oneway, zebra = nearZebra(e) ? offZebra : undefined, k = side * (half - PARKING_BAY);
+        band(paint, graph, e, t0, t1, k - LINE / 2, k + LINE / 2, y, COLOR.white, zebra);
+        const [i0, i1] = side > 0 ? [k, half - 0.35] : [-(half - 0.35), k];
+        // The last 18 m before a junction the strip is a non-motor lane, bicycles painted in it, not bays (#10, #11).
+        const near0 = j0 ? t0 + BIKE_RUN : t0, near1 = j1 ? t1 - BIKE_RUN : t1;
+        for (let s = near0; s <= near1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - BAY_TICK), Math.min(t1, s + BAY_TICK), i0, i1, y, COLOR.white, zebra);
+        const mid = side * (half - PARKING_BAY / 2);
+        for (const s of [...(j0 ? [t0 + 5, t0 + 13] : []), ...(j1 ? [t1 - 5, t1 - 13] : [])]) if (s > t0 && s < t1) bicycle(paint, graph, e, s, mid, y, terrain);
+      }
       continue;
     }
     if (t1 - t0 < 2 || e.w < 6) continue;
@@ -292,7 +464,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
           const o = side * (half - PARKING_BAY);
           band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
           const [i0, i1] = side > 0 ? [o, side * (half - 0.35)] : [side * (half - 0.35), o];
-          for (let s = t0; s <= t1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - LINE / 2), Math.min(t1, s + LINE / 2), i0, i1, y, COLOR.white, zebra);
+          for (let s = t0; s <= t1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - BAY_TICK), Math.min(t1, s + BAY_TICK), i0, i1, y, COLOR.white, zebra);
         }
       } else {
         const n = laneCount(e, half);
@@ -376,6 +548,9 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   }
 
   const yellow = yellowBoxes(lines, terrain, boxes);
+  const painted = paintMarks(lines, terrain, marks, onZebra);
+  const onZebraM = yellowOnZebra / 2;
+  zebraTest = null;
 
   const group = new THREE.Group();
   group.name = 'markings';
@@ -395,6 +570,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     onDecks.matrixAutoUpdate = false;
     group.add(onDecks);
   }
-  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings, ${arrows} lane arrows, ${yellow} yellow boxes`);
+  group.userData.yellowOnZebra = onZebraM;
+  console.info(`[markings] ${lineTriangles} line triangles, ${zebras} zebra crossings, ${arrows} lane arrows, ${yellow} yellow boxes, ${painted} other marks, ${onZebraM} m of yellow line on zebras`);
   return group;
 }

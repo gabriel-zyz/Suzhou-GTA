@@ -39,6 +39,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const BAY = FACADE_LAYOUT[Facade.PedTiles].bay;
 const TINT = {
   paving: new THREE.Color('#ffffff'),
+  warmBrick: new THREE.Color('#d9c9b4'),
   band: new THREE.Color('#77706a'),
   /** The band of darker, browner granite down the middle of 观前街 (百度全景 2016). */
   centre: new THREE.Color('#aea29a'),
@@ -125,6 +126,8 @@ interface Run {
   gate1: boolean;
   /** A brick lane (its facade kind) rather than a street paved to the walls; `sides`, only its strips by the walls. */
   brick?: number;
+  /** A warm brown-grey brick (桃花坞大街). */
+  warm?: boolean;
   sides?: boolean;
   /** A bridge's way: paved only where it runs over land at each end, its deck carrying it over the water (ISSUES R46). */
   bridge?: boolean;
@@ -199,7 +202,8 @@ export class PavedStreets {
         };
         const t0 = end(e.a), t1 = e.line.length - end(e.b);
         const kind = road.hb ? BRICK_KINDS[road.hb] ?? Facade.BrickBond : Facade.BrickBond;
-        if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: kind, sides: !road.hb });
+        // (桃花坞大街's old herringbone is a warm brown-grey, not the new grey pavers: 全景 2020-03 B3 #1–3 looking down.)
+        if (t1 - t0 >= 1) this.runs.push({ e, t0, t1, gate0: false, gate1: false, brick: kind, sides: !road.hb, warm: world.names[road.n] === '桃花坞大街' });
         continue;
       }
       if (!isPaved(e.s) || e.elevated) continue;
@@ -423,7 +427,7 @@ export class PavedStreets {
             this.graph.point(leg, sb, l1, pc);
             this.graph.point(leg, sb, l0, pd);
             const surf: Surface = { kind: r.brick, seed: 11 + (e.id % 7), uv: [uv(sa, l0), uv(sa, l1), uv(sb, l1), uv(sb, l0)] };
-            at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), TINT.paving, UP, surf);
+            at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), r.warm ? TINT.warmBrick : TINT.paving, UP, surf);
             pieces++;
           }
         }

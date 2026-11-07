@@ -1,0 +1,16 @@
+[
+  {"expect": "g.controlMode() === 'foot' && !g.driver", "label": "on foot at spawn"},
+  {"key": "KeyF", "label": "press F beside the spawn scooter"},
+  {"until": "!!g.driver && !g.boarding", "timeout": 8000, "label": "seated on the scooter"},
+  {"read": "g.controlMode()", "label": "control mode while riding"},
+  {"shot": "on-scooter"},
+  {"read": "window.__v = { x: g.driver.vehicle.x, y: g.driver.vehicle.y }, true", "label": "remember scooter position"},
+  {"key": "KeyW", "hold": 3000, "label": "throttle 3 s"},
+  {"read": "+Math.hypot(g.driver.vehicle.x - window.__v.x, g.driver.vehicle.y - window.__v.y).toFixed(2)", "label": "metres ridden"},
+  {"expect": "Math.hypot(g.driver.vehicle.x - window.__v.x, g.driver.vehicle.y - window.__v.y) > 3", "label": "scooter moved more than 3 m"},
+  {"shot": "riding"},
+  {"key": "KeyS", "hold": 2500, "label": "brake to a stop"},
+  {"key": "KeyF", "label": "press F to get off"},
+  {"until": "!g.driver && !g.boarding && g.controlMode() === 'foot'", "timeout": 8000, "label": "back on foot"},
+  {"shot": "got-off"}
+]

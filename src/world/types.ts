@@ -71,14 +71,30 @@ export interface BuildingData extends PolygonData {
   vc?: 1;
   /** 仁恒仓街 (ISSUES B52): 1 a block of the shopping quarter (glass below, white ceramic weave above, dark metal hipped roof), 2 狮子口遗址馆 (white glass brick). */
   rh?: 1 | 2;
-  /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick. */
-  bk?: 1;
+  /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick; 2 red brick (a works on 前新街, B3 fourth re-sweep). */
+  bk?: 1 | 2;
+  /** Whitewashed all round: none of the bare brick side walls old houses get by chance (B3 桃花坞大街 road re-sweep). */
+  ww?: 1;
+  /** Freshly whitewashed: the facade's streaks and damp foot nearly gone (桃花坞大街 2022, B3 road re-sweep). */
+  nw?: 1;
+  /** The foot of the walls tarred black about a metre up (the lane's homes on 无名巷, 2014-05; B3 fourth re-sweep). */
+  dk?: 1;
   /** Timber balconies on every upper floor (乐乡饭店). */
   tm?: 1;
   /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */
   op?: 1;
   /** A glass curtain wall on every side (美罗商城 on 人民路, ISSUES B105). */
   gw?: 1;
+  /** Its ground floor all roller shutters, whatever the dice say (a garage block's wide doors: 桃花坞大街, B3 re-sweep). */
+  sh?: 1;
+  /** A flat roof whatever the dice say (a walk-up the game would otherwise give a pitched roof: 大营弄, 廖家巷, B3 third re-sweep). */
+  fl?: 1;
+  /** Its shops long shut: shop fronts behind closed roller shutters, no shop let, no awning (宝城桥街, B3 fifth re-sweep). */
+  cl?: 1;
+  /** A steel railing round its flat roof in place of the parapet (桃花桥路 by 韩衙庄, B3 fifth re-sweep). */
+  rr?: 1;
+  /** Under a corrugated sheet roof (streetFinds' SheetRoof): no parapet on its flat roof (韩衙庄's brick shed, B3 fifth re-sweep). */
+  sr?: 1;
   /** A block bridging a lane (过街楼, ISSUES B103): its walls start this many metres up, the lane passing under it between columns. */
   lf?: number;
   /** A Civic landmark's look (ISSUES B60): see CivicLook. */
@@ -393,7 +409,7 @@ export interface WorldData {
    * Open paved places; `pv`: paved in the pedestrian streets' granite tiles (玄妙观's forecourt and court, 北局);
    * `tp`: its trees stand in low square granite planters (相门广场).
    */
-  plazas: (PolygonData & { pv?: 1 | 2; tp?: 1 })[];
+  plazas: (PolygonData & { pv?: 1 | 2; tp?: 1; as?: 1 })[];
   /** The landmarks' own pieces that aren't buildings (ISSUES B60). */
   civic?: CivicData;
   /** Hospitals, police and fire stations, outside only (ISSUES B76, dutySites.ts). */
@@ -473,6 +489,12 @@ export interface WorldData {
    * (the middle), the angle along the street, length along it, width across. Painted by markings.ts.
    */
   yellowBoxes?: number[];
+  /**
+   * Other road paint the grid sweep found (B3 second re-sweep), 6 numbers each: kind (0 a zebra crossing with no
+   * signal, 1 a yellow box along a kerb where bikes park, 2 the yellow zigzag before a bus stop), x, y (the middle), the
+   * angle along the street, length along it, width across. Painted by markings.ts.
+   */
+  paintMarks?: number[];
   /** 平江河's rowed tourist boats (ISSUES B129): their way down the river from the landing (flat x, y list), and the landing. */
   rowBoats?: { p: number[]; pier: [number, number]; landing?: [number, number] }[];
   /**
@@ -513,6 +535,11 @@ export interface WorldData {
   /** Bridges over the moat (the compact map's edge). */
   moatBridges?: MoatBridgeData[];
   /**
+   * (B3 fifth re-sweep, 中街路's 桃坞桥 全景 2022-09 #3) A bridge's wide paved terrace beside its pavement, 5 numbers each:
+   * x0, y0, x1, y1 (its middle line, the town's side of it on the right, its granite balustrade on the left), half width.
+   */
+  bridgeWalks?: number[];
+  /**
    * Archways, 5 numbers each: [x, y, angle of the span, span, kind]; kind 0 a stone memorial archway
    * (牌坊) across a street, 1 a yellow temple gate across a lane (玄妙观's 西脚门 and 东脚门), 2 a stone one of two
    * posts and one opening that cars drive through (定慧寺巷, B120).
@@ -533,7 +560,7 @@ export interface WorldData {
  * round planters down 观前街, a young tree in a tub; and 道前街's ginkgos in their autumn
  * gold, those in the pavement whitewashed.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14, CrapeMyrtle: 15, Palm: 16 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14, CrapeMyrtle: 15, Palm: 16, Metasequoia: 17 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;

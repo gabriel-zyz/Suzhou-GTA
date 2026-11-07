@@ -292,6 +292,22 @@ function palm(): THREE.BufferGeometry {
   return mergeGeometries(parts);
 }
 
+/**
+ * 水杉 (dawn redwood, 大营弄 and 廖家巷 全景 2019-04, 2022-09 #4, #5; ISSUES B132): one straight trunk to the top, a
+ * narrow cone of soft feathery green from a few metres up, the tiers narrowing to a point some 13 m up.
+ */
+function metasequoia(): THREE.BufferGeometry {
+  const rnd = rng(97);
+  return mergeGeometries([
+    bark(0.24, 0.06, V(0, 0, 0), V(0.05, 13.2, 0), Leaf.DarkBark, 6),
+    blob(1.2, 0, 7.4, 0, 3.4, '#4a6a32', rnd),
+    cards(0, 4.6, 0, 1.9, 1.3, 16, rnd, [1.2, 1.6], Leaf.Dense),
+    cards(0, 7.0, 0, 1.55, 1.3, 14, rnd, [1.1, 1.5], Leaf.Dense),
+    cards(0, 9.4, 0, 1.15, 1.2, 10, rnd, [1.0, 1.4], Leaf.Dense),
+    cards(0, 11.6, 0, 0.7, 1.0, 6, rnd, [0.9, 1.2], Leaf.Dense),
+  ]);
+}
+
 function maple(): THREE.BufferGeometry {
   const rnd = rng(61);
   return mergeGeometries([
@@ -409,6 +425,7 @@ const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
   [TreeKind.Maple]: far(1.4, [1.7, 2.4, 0.6, '#8d381f']),
   [TreeKind.CrapeMyrtle]: far(2.0, [1.7, 3.0, 0.6, '#8a5f74']),
   [TreeKind.Palm]: far(3.4, [1.2, 3.8, 0.5, '#3f5a2a']),
+  [TreeKind.Metasequoia]: far(12, [1.5, 7.6, 3.2, '#4c6a34']),
   [TreeKind.Ginkgo]: far(3.6, [1.9, 5.8, 1.75, '#758331']),
   [TreeKind.GinkgoGold]: far(4.2, [2.0, 6.3, 1.6, '#ab8825']),
   [TreeKind.GinkgoGoldStreet]: () => far(4.2, [2.0, 6.3, 1.6, '#ab8825'], [paintedFoot()])(),
@@ -465,6 +482,7 @@ const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
   [TreeKind.GinkgoGoldStreet]: () => goldGinkgo(true),
   [TreeKind.CrapeMyrtle]: crapeMyrtle,
   [TreeKind.Palm]: palm,
+  [TreeKind.Metasequoia]: metasequoia,
   [TreeKind.Shrub]: shrub,
   [TreeKind.Pot]: pot,
   [TreeKind.Planter]: planter,

@@ -58,8 +58,11 @@ const BARRIER_BRIDGES = new Set(['开泰桥', '东吴桥']);
  * ISSUES R31). 桃花坞大街 is paved so only east of 中街路, with planters along the shops (全景 2020-22); west of it
  * it is an asphalt street. A street listed here takes the pedestrian street's surface on its car ways east of
  * where it meets the cross street. `narrow`: west of where it meets that street it is narrower (桃花坞大街 west of 单家桥,
- * where 河沿街 comes in, is a lane of 6-7 m between houses and walls, 全景 2020-03, 2022-09 C3 #2–6; ISSUES B127). */
-const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路', narrow: { westOf: '河沿街', w: 6.5 } } };
+ * where 河沿街 comes in, is a lane of 6-7 m between houses and walls, 全景 2020-03, 2022-09 C3 #2–6; ISSUES B127);
+ * `lane`: that narrow part is not paved street but a 小巷 (B3 re-sweep, 全景 2020-03 looking down at (-1000,1151),
+ * (-958,1159), (-929,1165), 2022-09 (-878,1175): grey pavers in herringbone down the middle some 4.5-5 m, a strip of
+ * slabs at the walls; its bricks are LANE_PAVING's, lanePaving.mjs). */
+const PAVED_CAR_PARTS = { 桃花坞大街: { w: 9, eastOf: '中街路', narrow: { westOf: '河沿街', w: 4.8, lane: true } } };
 /**
  * Paved car streets that are really lanes north of a line (compact-map y, ends' mean): 仓街 in G3, from about 张家巷's
  * latitude down past 白塔东路 to the cell's south edge, is five metres of grey concrete pavers from wall to wall between
@@ -81,7 +84,8 @@ const OLD_LANE_WIDTHS = { 肖家巷: 4.5 };
  * - 建新巷 (ISSUES R33): from 临顿路 to 丁家巷 about 10 m of asphalt one way, two lanes and a non-motor lane,
  *   pavements, buses; east of 丁家巷 a lane about 3 m wide between walls. 丁家巷 runs on from it the same (R34).
  * - 西中市 inside the moat (2022): about 9 m, a yellow centre line, pavements and flower boxes, both ways (用户 10-07).
- * - 廖家巷, 星桥巷, 园林路, 庆元坊, 西二路, 东一路: a yellow centre line and pavements, like 南新路 (R34).
+ * - 星桥巷, 园林路, 庆元坊, 西二路, 东一路: a yellow centre line and pavements, like 南新路 (R34). (廖家巷 had one too
+ *   until the B3 third re-sweep: below.)
  * - 定慧寺巷 from 凤凰街 to 官太尉桥 (2019): about 6 m of herringbone pavers between kerbs, one way, granite
  *   pavements; asphalt again by 石匠弄.
  */
@@ -94,7 +98,12 @@ const LANE_PARTS = {
   西中市: [{ from: '南新路', s: STD.STREET, w: 9, twoWay: true }],
   // 东中市 west of 中街路 (全景 2022-01, ISSUES R48): divided by build-mini, each carriageway a lane and a painted non-motor lane.
   东中市: [{ to: '中街路', s: STD.STREET, w: 6.5, f: 3 }],
-  廖家巷: [{ s: STD.STREET, w: 8 }],
+  // 廖家巷 (B3 third re-sweep, ISSUES B132): from 大营弄 north to 平四路 about 7 m of asphalt with narrow pavements, cars
+  // parked along one side, no centre line (全景 2017-05 #3, 2022-01 #2 looking north to 平四路; R34's yellow line is gone);
+  // south of 大营弄 a lane of 4–5 m between old houses and walls, no markings, a car parked along it (2017-05 #1, 2022-01
+  // #5). (`yMin`, `yMax`: a part bounded by compact-map y, its ends' mean, for a lane running north–south; its ways are
+  // cut at a vertex within 3 m of a bound.)
+  廖家巷: [{ yMin: 754, s: STD.LANE, w: 7 }, { yMax: 754, s: STD.LANE, w: 4.5 }],
   星桥巷: [{ s: STD.STREET, w: 7 }],
   园林路: [{ s: STD.STREET, w: 7.5 }],
   庆元坊: [{ s: STD.STREET, w: 7.5 }],
@@ -134,11 +143,12 @@ const QUARTER_REACH = 120;
 /** Unnamed pedestrian ways this close to 观前街, or to 仁恒仓街's lanes, belong to their shopping streets. */
 const SHOPPING_REACH = 200, CANGJIE_REACH = 40;
 /** Real widths where the data's differ: 观前街 is 12-15 m between its shopfronts (全景、卫星图); 宝城桥街 is asphalt
- * from wall to wall, room for a parked car and one passing (全景 2017); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
+ * from wall to wall, room for a parked car and one passing (全景 2017), four and a half metres (B3 fourth re-sweep,
+ * 2017-05 #2 three and a half between the walls, 2019-04 #1 a car parked and one by); 南新路, 东二路 about 7 m between kerbs (全景 2020-21).
  * Phase 2 (全景 2019-22, ISSUES R30): 平四路 about 10 m under the city wall; 平齐路, 桃花桥路 11 m with a non-motor lane
  * painted off each side; 北仓街 8 m, 书院巷 9 m, a yellow line and no non-motor lanes. (白塔西路, 9 m two-way in R31, is
  * laid out by streetProfiles.mjs since R57: a belt on its north side.) */
-const WIDTHS = { 嘉馀坊: 9, 宫巷: 12, 观前街: 13, 宝城桥街: 5.4, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9,
+const WIDTHS = { 嘉馀坊: 9, 宫巷: 12, 观前街: 13, 宝城桥街: 4.5, 南新路: 7, 东二路: 7, 平四路: 10, 平齐路: 11, 桃花桥路: 11, 北仓街: 8, 书院巷: 9,
   // 平江路 (用户 11-06, ISSUES B129; 全景 2015-07 新桥, 2017-05 干将路口): five to six metres from the house fronts to the
   // river's edge, two rows of long slabs down the middle and cobbles either side; it was drawn 7 m with the houses
   // standing back from that, about nine between them and the water.
@@ -301,6 +311,14 @@ export function classifyRoads(roads, nameOf) {
     const nx = narrowFrom.get(name);
     return nx !== undefined && mx < nx ? PAVED_CAR_PARTS[name].narrow.w : PAVED_CAR_PARTS[name].w;
   };
+  /** Whether a paved car street's piece lies in its narrow part, where that part is a lane (`narrow.lane`). */
+  const narrowLane = (r, name) => {
+    const nx = narrowFrom.get(name);
+    if (nx === undefined || !PAVED_CAR_PARTS[name]?.narrow?.lane) return false;
+    let mx = 0;
+    for (let i = 0; i < r.p.length; i += 2) mx += r.p[i];
+    return mx / (r.p.length / 2) < nx;
+  };
   // A lane in parts is cut where it meets the cross streets the parts run between, so each way lies in one part.
   for (const [name, parts] of Object.entries(LANE_PARTS)) {
     const cuts = new Set();
@@ -308,6 +326,8 @@ export function classifyRoads(roads, nameOf) {
       if (!cross) continue;
       for (const r of roads) if (nameOf(r.n) === cross) for (let i = 0; i < r.p.length; i += 2) cuts.add(`${r.p[i]},${r.p[i + 1]}`);
     }
+    const yCuts = parts.flatMap((part) => [part.yMin, part.yMax]).filter((y) => y !== undefined);
+    for (const r of roads) if (nameOf(r.n) === name) for (let i = 2; i + 2 < r.p.length; i += 2) if (yCuts.some((y) => Math.abs(r.p[i + 1] - y) < 3)) cuts.add(`${r.p[i]},${r.p[i + 1]}`);
     for (let k = 0; k < roads.length; k++) {
       const r = roads[k];
       if (nameOf(r.n) !== name) continue;
@@ -343,8 +363,12 @@ export function classifyRoads(roads, nameOf) {
     const bounds = partBounds.get(name);
     if (!bounds || r.k > 2) return null;
     // Between its ends (cut at the parts' cross streets above), not the mean of its bends: 专诸巷 bends out to 金门路.
-    const mx = (r.p[0] + r.p[r.p.length - 2]) / 2;
-    const i = bounds.findIndex(([a, b]) => a !== undefined && b !== undefined && mx > a && mx < b);
+    const mx = (r.p[0] + r.p[r.p.length - 2]) / 2, my = (r.p[1] + r.p[r.p.length - 1]) / 2;
+    const i = bounds.findIndex(([a, b], k) => {
+      const part = LANE_PARTS[name][k];
+      if (part.yMin !== undefined || part.yMax !== undefined) return my > (part.yMin ?? -Infinity) && my < (part.yMax ?? Infinity);
+      return a !== undefined && b !== undefined && mx > a && mx < b;
+    });
     return i < 0 ? null : LANE_PARTS[name][i];
   };
   const stats = { 大马路: 0, 小马路: 0, 小巷: 0, 步行街: 0, 石板路: 0, 老巷: 0, widened: 0 };
@@ -364,7 +388,12 @@ export function classifyRoads(roads, nameOf) {
       continue;
     }
     if (r.k === 0 || MAIN_STREETS.has(name)) r.s = STD.MAIN;
-    else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
+    else if (pavedCar(r, name) && narrowLane(r, name)) {
+      r.s = STD.LANE;
+      if (r.w !== pavedCar(r, name)) { r.w = pavedCar(r, name); stats.widened++; }
+      stats.小巷++;
+      continue;
+    } else if (pavedCar(r, name)) r.s = STD.PEDESTRIAN;
     else if (r.k === 1) r.s = !LANE_STREETS.has(name) && (/(街|路)$/.test(name) || LANE_NAMED_STREETS.has(name) || r.w >= 11 || (!name && r.w >= 9.9)) ? STD.STREET : STD.LANE;
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;

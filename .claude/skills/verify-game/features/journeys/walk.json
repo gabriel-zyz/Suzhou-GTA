@@ -1,0 +1,16 @@
+[
+  {"read": "({ x: +g.player.position.x.toFixed(2), y: +(-g.player.position.z).toFixed(2), mode: g.controlMode?.() ?? null })", "label": "start position"},
+  {"read": "window.__start = { x: g.player.position.x, z: g.player.position.z }, true", "label": "remember start"},
+  {"shot": "before-walk"},
+  {"key": "KeyW", "hold": 2500, "label": "hold W 2.5 s"},
+  {"wait": 600},
+  {"expect": "Math.hypot(g.player.position.x - window.__start.x, g.player.position.z - window.__start.z) > 2", "label": "moved more than 2 m"},
+  {"read": "+Math.hypot(g.player.position.x - window.__start.x, g.player.position.z - window.__start.z).toFixed(2)", "label": "metres walked"},
+  {"shot": "after-walk"},
+  {"read": "window.__start2 = { x: g.player.position.x, z: g.player.position.z }, true", "label": "remember second start"},
+  {"keys": ["KeyW", "ShiftLeft"], "hold": 2500, "label": "hold W+Shift 2.5 s (run)"},
+  {"wait": 600},
+  {"read": "+Math.hypot(g.player.position.x - window.__start2.x, g.player.position.z - window.__start2.z).toFixed(2)", "label": "metres run"},
+  {"expect": "Math.hypot(g.player.position.x - window.__start2.x, g.player.position.z - window.__start2.z) > 2", "label": "ran more than 2 m"},
+  {"shot": "after-run"}
+]

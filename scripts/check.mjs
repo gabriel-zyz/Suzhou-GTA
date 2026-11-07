@@ -46,6 +46,7 @@ const CHECKS = {
   'shop-names': ['店名不违规', 'B13 B14 B17', 3],
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
+  'sweep-gate': ['扫街留项合规矩、新扫的格逐点验收过（条）', 'T31', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -189,6 +190,15 @@ if (!only || only.includes('shop-names')) {
     else if (REPEATABLE.includes(t) && counts.get(t) > MAX_REPEAT) bad.push(`${t}（${counts.get(t)} 次）`);
   }
   record('shop-names', bad.length, [`用上的店名 ${used.size} 种`, ...bad.slice(0, 10)]);
+}
+
+// ---------- 2a. the grid sweep's two gates (ISSUES T31) ----------
+
+if (!only || only.includes('sweep-gate')) {
+  const { leftovers, ungated } = await import('./lib/sweepGate.mjs');
+  const root = new URL('..', import.meta.url).pathname;
+  const bad = [...leftovers(root), ...ungated(root)];
+  record('sweep-gate', bad.length, bad.slice(0, 12));
 }
 
 // ---------- 2b. buildings on the streets ----------

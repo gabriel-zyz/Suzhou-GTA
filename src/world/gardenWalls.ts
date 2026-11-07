@@ -202,8 +202,9 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
 
 /** Height of a temple wall (and a compound's white wall) along a street. */
 export const STREET_WALL_HEIGHT = 3.8;
-/** Street wall colours, by WorldData.streetWalls' color: 文庙's ochre red, a temple's yellow, a compound's whitewash (ISSUES B37). */
-const TEMPLE_WALL = [new THREE.Color('#c27a5a'), new THREE.Color('#e3b54e'), WHITE];
+/** Street wall colours, by WorldData.streetWalls' color: 文庙's ochre red, a temple's yellow, a compound's whitewash (ISSUES B37), grey stone facing. */
+// (B3 third re-sweep) 3: grey stone facing, a compound's wall on 廖家巷 and 大营弄 (全景 2017-05 #3, 2022-09 #4).
+const TEMPLE_WALL = [new THREE.Color('#c27a5a'), new THREE.Color('#e3b54e'), WHITE, new THREE.Color('#a5a49f')];
 const PLINTH = new THREE.Color('#6d6a64');
 
 /**
@@ -374,7 +375,9 @@ function latticeTexture(anisotropy: number): THREE.CanvasTexture {
   c.width = 512;
   c.height = 512;
   const g = c.getContext('2d')!;
-  g.strokeStyle = '#6b6e70';
+  // (B3 third re-sweep: the lattices are grey brick and tile, light against the whitewash in the panoramas, 韩衙庄
+  // 2014-05 #3–4; the darker grey read as black iron in the game.)
+  g.strokeStyle = '#a9a69e';
   g.lineCap = 'round';
   const cell = (x: number, y: number, draw: () => void) => {
     g.save();

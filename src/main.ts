@@ -639,7 +639,7 @@ async function main(): Promise<void> {
   // 精气旺座舞厅's front after the user's photo, its lights from seven to ten (ISSUES B121).
   const danceHall = buildDanceHall(shops, anisotropy);
   if (danceHall) scene.add(danceHall.group);
-  const markings = buildMarkings(graph, signals, terrain, turns, anisotropy, world.yellowBoxes);
+  const markings = buildMarkings(graph, signals, terrain, turns, anisotropy, world.yellowBoxes, world.paintMarks);
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
   scene.add(fences.group);

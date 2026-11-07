@@ -53,7 +53,8 @@ export interface GraphEdge {
   s: RoadStandard | null;
   /** Motor lanes each way (RoadData.ln; 0: as many as its width gives). */
   lanes: number;
-  /** Parking bays painted along both kerbs (RoadData.pk, two-way streets; ISSUES R56). */
+  /** Parking bays painted along both kerbs (RoadData.pk, two-way streets; ISSUES R56), or along the kerb of a one-way
+   *  carriageway drawn together with its other half across a yellow line (median 2: 桃花坞大街 west of 中街路, B3). */
   bays: boolean;
   /** Few of the town's cars come down it (RoadData.fc, 平江路's quarter; ISSUES B129). */
   fewCars?: boolean;
@@ -168,7 +169,7 @@ export class RoadGraph {
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
       belt: oneway ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
-      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: bays && oneway === 0, ...(fewCars ? { fewCars } : {}),
+      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: bays && (oneway === 0 || median === 2), ...(fewCars ? { fewCars } : {}),
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

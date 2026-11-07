@@ -948,10 +948,13 @@ log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway w
   for (const r of kept) {
     if (names[r.n] !== '桃花坞大街' || !r.o || r.s === 3 || r.b) continue;
     for (const k of ['f', 'fp', 'v', 'vt', 'vs', 'vh']) delete r[k];
-    r.w = 5; r.m = 2; r.jn = 1; r.pt = -1;
+    // (B3 re-sweep: white parking bays along each kerb, cars parked in them, 全景 2022-09 #8, #9, #13; markings.ts.)
+    // (Second road re-sweep 11-07: 5.9 m each (under 6, so markings.ts paints it as a carriageway drawn together), a lane and the parking strip, so the far kerb's white bays stand where the
+    // panorama has them, some eight metres off: at 5 they were under the view's foot, 2022-09 #13 looking 164°, #14 165°.)
+    r.w = 5.9; r.m = 2; r.jn = 1; r.pt = -1; r.pk = 1;
     n++;
   }
-  log(`[mini] 桃花坞大街 west of 中街路: ${n} one-way ways drawn together, a yellow line between`);
+  log(`[mini] 桃花坞大街 west of 中街路: ${n} one-way ways drawn together, a yellow line between, parking bays at the kerbs`);
 }
 // 桃花桥路 (B3, B132): its trees by section, no street trees north of 韩衙庄 and camphors south of it (全景 2022-09). The
 // profile's `road` has cut its two-way way at the sections; applyRoadProfiles lays out only one-way carriageways.
@@ -964,8 +967,69 @@ log(`[mini] street profiles: ${JSON.stringify(roadProfiles.stats)} carriageway w
     const i = Math.floor((r.p.length / 2 - 1) / 2) * 2;
     const s = L.sectionAt((r.p[i] + r.p[i + 2]) / 2, (r.p[i + 1] + r.p[i + 3]) / 2);
     if (s.walkTree != null) { r.pt = s.walkTree; n++; }
+    // (B3 second re-sweep: white parking bays along the kerbs north of 韩衙庄, 全景 2022-09 #1, #3–6.)
+    if (s.pk) r.pk = 1;
   }
   log(`[mini] 桃花桥路 trees by section: ${n} pieces`);
+}
+// 中街路 from 西墙角 to 桃花坞大街 (B3 second re-sweep, 全景 2022-09 #1, #4, 中街路-1巷): one yellow line down the middle,
+// not the profile's double one, and cars parked in white bays along both kerbs before the hoardings; over 桃坞桥 the
+// line only. The profile has laid it out as two one-way carriageways: drawn together as 桃花坞大街's west part is.
+{
+  const L = profiled.find((l) => l.name === '中街路');
+  let n = 0;
+  for (const r of kept) {
+    // (Its belted part south of 西墙角 is 9 m a carriageway: not these.)
+    if (names[r.n] !== '中街路' || !r.o || r.u || r.p.length < 4 || r.w >= 6) continue;
+    const i = Math.floor((r.p.length / 2 - 1) / 2) * 2;
+    if (L?.sectionAt((r.p[i] + r.p[i + 2]) / 2, (r.p[i + 1] + r.p[i + 3]) / 2)?.name !== '西墙角—桃花坞大街') continue;
+    r.m = 2; r.jn = 1;
+    if (!r.b) r.pk = 1;
+    n++;
+  }
+  log(`[mini] 中街路 north of 西墙角: ${n} carriageways drawn together, one yellow line, parking bays`);
+}
+// Junctions the warp squeezes up against a panorama's point, so that the lane opens straight ahead where the panorama has
+// it off to one side (B3 fifth re-sweep): [the street the junction is on, a real point beside the junction (the
+// vertex there of that street nearest its warp is the junction), a real point the way to slide it, metres along the
+// street]. Every road's vertex at the junction goes with it.
+// - 大营弄 at 前新街 (全景 2022-09 大营弄 #3 looking 171°): the mouth is some 12 m west, at the right edge; the warp put it
+//   2.6 m from the point, the lane ahead. 4.5 m west along 大营弄.
+// - 廖家巷 where the lane west (无名巷's way through) leaves it (2017-05 廖家巷 #1 looking 251°): the two-storey white
+//   house at the corner fills the view, the lane opening only at its left edge; the warp put the lane's mouth 7 m from
+//   the point, looking down it. 3.5 m down 廖家巷 to its bend.
+{
+  const JUNCTION_MOVES = [
+    ['大营弄', [-1088, 1345], [-1120, 1338], 4.5],
+    ['廖家巷', [-1155, 1245], [-1160, 1240], 3.5],
+  ];
+  for (const [street, at, toward, dist] of JUNCTION_MOVES) {
+    const [ax, ay] = warp(...at), [tx, ty] = warp(...toward);
+    // The junction: the vertex of the street shared with another road, nearest the point.
+    let best = null;
+    for (const r of kept) {
+      if (names[r.n] !== street) continue;
+      for (let i = 0; i < r.p.length; i += 2) {
+        const x = r.p[i], y = r.p[i + 1], d = Math.hypot(x - ax, y - ay);
+        if (d > 12 || (best && d >= best.d)) continue;
+        const shared = kept.some((q) => q !== r && q.p.some((_, j) => j % 2 === 0 && Math.hypot(q.p[j] - x, q.p[j + 1] - y) < 0.05));
+        if (shared) best = { x, y, d, r, i };
+      }
+    }
+    if (!best) { log(`[mini] junction move: none on ${street}`); continue; }
+    // Slide along the street's segment from the junction toward `toward`.
+    const { r, i } = best, cand = [];
+    if (i >= 2) cand.push([r.p[i - 2], r.p[i - 1]]);
+    if (i + 3 < r.p.length) cand.push([r.p[i + 2], r.p[i + 3]]);
+    // (The neighbour the way of `toward`, by direction: the nearer one can lie the other way.)
+    const along = ([qx, qy]) => ((qx - best.x) * (tx - best.x) + (qy - best.y) * (ty - best.y)) / (Math.hypot(qx - best.x, qy - best.y) || 1);
+    const [nx, ny] = cand.reduce((a, b) => (along(b) > along(a) ? b : a));
+    const L = Math.hypot(nx - best.x, ny - best.y), k = Math.min(dist, L - 0.6) / L;
+    const to = [Math.round((best.x + (nx - best.x) * k) * 10) / 10, Math.round((best.y + (ny - best.y) * k) * 10) / 10];
+    let moved = 0;
+    for (const q of kept) for (let j = 0; j < q.p.length; j += 2) if (Math.hypot(q.p[j] - best.x, q.p[j + 1] - best.y) < 0.05) { q.p[j] = to[0]; q.p[j + 1] = to[1]; moved++; }
+    log(`[mini] junction move: ${street} (${best.x.toFixed(1)},${best.y.toFixed(1)}) -> (${to.join(',')}), ${moved} vertices`);
+  }
 }
 // Divided roads whose two carriageways overlap (人民路 by 北寺塔, 竹辉路, 新市路...) are pushed apart.
 // (齐门路 up to 北园路 is laid out as it should be already, its bend past 苏州博物馆 and all: R42.)
@@ -2461,6 +2525,40 @@ const stopList = placeBusStops(kept.filter((r) => !r.u), {
   isClear: (ring) => !hard.hits([ring]),
 });
 if (stopList.missing.length) log(`[mini] real bus stops not placed: ${stopList.missing.join(' ')}`);
+// Stops the panoramas show elsewhere than the rule put them (B3 fifth re-sweep): [name, street, real point of the
+// shelter]. The shelter on that side of the street goes there, facing the street; the other direction's, which the
+// panoramas don't show, goes. (桃花桥路韩衙庄: one shelter on the east side just north of 韩衙庄, the yellow zigzag before
+// it, 全景 2022-09 #7 looking 81° and 351°; none on the west side from #6 to #10, the rule had both by 桃花坞大街.)
+{
+  const STOP_FIXES = [['桃花桥路韩衙庄', '桃花桥路', [-1425, 1232]]];
+  for (const [name, street, real] of STOP_FIXES) {
+    const list = stopList.filter((st) => st.name === name);
+    if (!list.length) { log(`[mini] stop fix: no ${name}`); continue; }
+    const [mx, my] = warp(...real);
+    let R = null;
+    for (const r of kept) {
+      if (names[r.n] !== street || r.u || r.b) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), [px, py, d] = closestOnSegment(mx, my, ax, ay, bx, by);
+        if (!R || d < R.d) { const L = Math.hypot(bx - ax, by - ay) || 1; R = { x: px, y: py, d, ux: (bx - ax) / L, uy: (by - ay) / L, w: r.w }; }
+      }
+    }
+    if (!R) continue;
+    // The side the real point is on: travel there keeps the shelter on its right.
+    const side = Math.sign((mx - R.x) * -R.uy + (my - R.y) * R.ux) || 1, nx = -R.uy * side, ny = R.ux * side;
+    const st = list[0], off = Math.hypot(st.x - st.cx, st.y - st.cy) || R.w / 2 + 1.2;
+    const dx = -ny, dy = nx, rx = dy, ry = -dx;
+    // (The old ring in its own frame, u along travel, v out from the road, set down again in the new one.)
+    const ring = [];
+    for (let k = 0; k < st.ring.length; k += 2) {
+      const ox = st.ring[k] - st.x, oy = st.ring[k + 1] - st.y, u = ox * st.dx + oy * st.dy, v = ox * st.dy - oy * st.dx;
+      ring.push(R.x + nx * off + dx * u + rx * v, R.y + ny * off + dy * u + ry * v);
+    }
+    Object.assign(st, { x: R.x + nx * off, y: R.y + ny * off, cx: R.x, cy: R.y, dx, dy, face: Math.atan2(-ry, -rx), ring });
+    for (const other of list.slice(1)) stopList.splice(stopList.indexOf(other), 1);
+    log(`[mini] stop fix: ${name} to (${st.x.toFixed(1)},${st.y.toFixed(1)}), ${list.length - 1} taken out`);
+  }
+}
 // (And a way along the pavement behind each shelter, so no house is built against its back wall and the shop doors
 // behind it stay open: 公交候车亭 stand at the kerb with the pavement going on behind, R43.)
 for (const st of stopList) {
@@ -3609,6 +3707,12 @@ let frontage;
 const estateGates = [];
 /** Yellow box markings (R62), WorldData.yellowBoxes: x, y, angle, length, width each. */
 const yellowBoxes = [];
+/** A bridge's paved terraces beside its pavements (B3 fifth re-sweep), WorldData.bridgeWalks: x0, y0, x1, y1, half width each. */
+const bridgeWalks = [];
+/** Other road paint the panoramas show (B3 second re-sweep), WorldData.paintMarks: kind, x, y, angle, length, width each. */
+const paintMarks = [];
+/** Street finds laid down with the buildings (B3 fifth re-sweep: a block's lattice panels, a timber window, a stair), before `finds` exists. */
+const earlyFinds = [];
 /** 平江河's rowed tourist boats (B129), WorldData.rowBoats: { p: their way, pier: the landing }. */
 const rowBoats = [];
 /** The trees along 平江路's river side (B129), in its paving: added to the street trees as they are. */
@@ -5340,7 +5444,14 @@ const civicSites = [];
       // paintings on it, a white railing along the kerb (SWEEP_FINDS); on the north the new houses end at about -1040,
       // then the rebuilt quarter's green hoarding, big trees behind a hedge and a tiled grey wall, and a guard booth by
       // 廖家巷. Cleared and left empty.)
-      ['大营弄', null, { 大营弄: { south: [[[-950, 1380], ['estate']], [[-1060, 1352], []], [[-1150, 1332], []]], north: [[[-1000, 1368], null], [[-1080, 1352], []], [[-1145, 1340], []]] } }],
+      // (B3 third re-sweep, 2022-09 #1–5, every way looked at again. North side: from about -985 to -1045 a new
+      // three-storey 苏式 block of white walls and deep red timber galleries standing back behind a paved forecourt,
+      // hedges, ginkgos and stone blocks (#1, #2), not the timber shopfronts on the lane; then the rebuilt quarter's
+      // hoarding with new 苏式 houses and big trees behind it (#3); then to 廖家巷 a row of big trees over a hedge before
+      // a high grey wall (#4), the five-storey blue glass block that stood there cleared. South side: the fan-painted wall
+      // (SWEEP_FINDS); at 廖家巷's corner a one- and two-storey white house with lattice windows and a timber door (#5).)
+      ['大营弄', null, { 大营弄: { south: [[[-950, 1380], ['estate']], [[-1060, 1352], []], [[-1120, 1338], []], [[-1156, 1327], ['!', 'oldwhite']]],
+        north: [[[-960, 1378], null], [[-1012, 1365], ['!', 'redloft']], [[-1078, 1353], ['!', 'rebuilt']], [[-1125, 1343], ['!']], [[-1152, 1338], ['!']]] } }],
       // 官库巷 (2017-05 #1–3): at 桃花坞大街 four- and five-storey walk-ups both sides over phone shops and a cheap hotel;
       // then walk-ups on the east with a row of stalls under striped awnings before them, old houses on the west; north of
       // there a four-metre lane between one-storey old houses, peeling whitewash, timber doors, washing, a bath house's
@@ -5365,20 +5476,144 @@ const civicSites = [];
       // two-storey shops to about -1260; a white garden wall with a moon gate under big trees (SWEEP_FINDS); then estate
       // walk-ups behind low white walls and railings to 桃花桥路. On the south two-storey old white shophouses, shutters,
       // a three-storey garage block, a few houses. Not the white 苏式 shop rows both sides it had.
+      // (B3 second re-sweep: the corner by 桃坞桥 open as far as about -1100, granite, stone balls and trees by the bridge's
+      // balustrade, 中街路 #1; the old houses begin east of there.)
+      // (B3 re-sweep, every point and way looked at again, 2020-03 and 2022-09 #1–18. West of 中街路, north side, east to
+      // west: the corner a green hoarding over a low wall (#11), two-storey old houses (#10), a shabby three-storey block
+      // over shops (#12), a white wall with lattice windows (SWEEP_FINDS), a house, three-storey gable-roofed blocks over a
+      // row of shops under one long blue board, air-conditioners (#8, #13), a two-storey fruit shop and a one-storey house
+      // (#14); then from about -1290 to 桃花桥路 no house on the street: a low white wall under tiles, a hedge, big trees,
+      // e-bikes and bollards (SWEEP_FINDS), the estates' walk-ups far behind (#5–7, #15–17). South side: the corner a
+      // two-storey white house (#10), two-storey old houses with shutters all along (#9, #12, #13, #16), the moon gate's
+      // garden wall under a big camphor (#14, SWEEP_FINDS), a three-storey white garage block (#7, #15). East of 中街路
+      // (the street profile's 小巷 to 单家桥): one- and two-storey old houses both sides (#1, #2); on the north the corner
+      // a car park (#4) and back behind a hedged car park a three-storey block of restaurants (#3).)
+      // (B3 road re-sweep 11-07, every row of 桃花坞大街 again after an independent check: the quarter's rows, whose blocks
+      // run 8–14 compact-map metres from wherever a zone begins, came out a storey or a block off where the warp squeezes
+      // the street to a third (a two-storey shop where the panorama has a low wall, a block across the lane's mouth). The
+      // quarter now only clears, the real blocks as well, east of about -965 to 桃花桥路; every house is laid out by
+      // itself from the panoramas below (SWEEP_BLOCKS, 桃花坞大街).)
       ['桃花坞大街西段', null, { 桃花坞大街: {
-        north: [[[-1050, 1145], null], [[-1190, 1118], ['walkup', 'oldrow']], [[-1250, 1100], ['walkup']], [[-1292, 1091], []], [[-1345, 1077], ['estate']]],
-        south: [[[-1050, 1140], null], [[-1220, 1105], ['oldrow']], [[-1350, 1070], ['oldrow', 'oldrow', 'oldhouse']]],
+        north: [[[-950, 1166], null], [[-1010, 1150], ['!']], [[-1090, 1135], ['!']], [[-1122, 1131], ['!']], [[-1150, 1128], ['!']],
+          [[-1172, 1122], ['!']], [[-1192, 1116], ['!']], [[-1207, 1112], ['!']], [[-1218, 1109], ['!']], [[-1230, 1106], ['!']], [[-1248, 1101], ['!']],
+          [[-1272, 1095], ['!']], [[-1292, 1090], ['!']], [[-1310, 1085], ['!']], [[-1393, 1065], ['!']], [[-1360, 1073], ['!']], [[-1375, 1069], ['!']]],
+        south: [[[-950, 1160], null], [[-1010, 1145], ['!']], [[-1080, 1131], ['!']], [[-1124, 1125], ['!']], [[-1160, 1115], ['!']],
+          [[-1200, 1103], ['!']], [[-1250, 1090], ['!']], [[-1279, 1083], ['!']], [[-1296, 1078], ['!']], [[-1313, 1073], ['!']],
+          [[-1350, 1064], ['!']], [[-1385, 1056], ['!']]],
       } }],
       // 韩衙庄 (2014-05 #2–7, 无名巷 #1; 2022-09 #1 at 桃花桥路): a lane of one- and two-storey old houses, whitewash peeling
       // off grey render and tiled fronts, barred windows, washing on poles, tin shacks, no shops; on the north from 桃花桥路
       // a grass plot, then a long high whitewashed wall with lattice windows (SWEEP_FINDS). Not the timber shops it had.
-      ['韩衙庄', null, { 韩衙庄: { north: [[[-1395, 1215], []], [[-1345, 1255], []], [[-1290, 1295], ['oldhouse']], [[-1200, 1330], ['oldhouse']]], south: ['oldhouse', 'oldhouse', 'oldrow'] } }],
+      // (B3 third re-sweep, 2014-05 #2–7 and 2022-09 #1, every point and way again. North side: from 桃花桥路 a grass strip
+      // before the high white wall (#2), the wall on with grey brick lattice windows (#3, #4); then one-storey old houses
+      // under dark tiles, grey and dirty, timber doors, washing on bamboo (#5–#7), five-storey estate blocks left standing
+      // behind them (#7); tall dawn redwoods and parked e-bikes by 廖家巷 (大营弄 #5). South side: two-storey shabby white
+      // houses at 桃花桥路 (#1, #2), one- and two-storey homes (#3), a brick shack under corrugated sheet among rubble (#4),
+      // two-storey tiled and rendered houses with AC units and barred windows (#5, #7), one-storey ones with awnings (#6).
+      // No shops, no roller shutters.)
+      // (B3 fourth re-sweep, 无名巷 #1, 2014-05, which the compact map has as 韩衙庄 by -1230: one-storey old houses on the
+      // north, a two-storey one with a door hood on the south, one-storey ones west of it both sides (#1 front), all of
+      // them with the foot of the wall tarred black a metre up: oldhome1d, oldhome2d.)
+      ['韩衙庄', null, { 韩衙庄: {
+        north: [[[-1410, 1206], []], [[-1380, 1228], []], [[-1345, 1255], []], [[-1318, 1280], []], [[-1299, 1295], ['!', 'oldhome1']], [[-1265, 1308], ['!', 'oldhome1d']],
+          [[-1230, 1322], ['!', 'oldhome1d']], [[-1193, 1328], ['oldhome1']], [[-1172, 1334], ['!']]],
+        south: [[[-1405, 1201], ['!', 'oldhome2']], [[-1385, 1212], ['!', 'oldhome2']], [[-1358, 1232], ['!', 'oldhome1', 'oldhome2']], [[-1336, 1255], ['!', 'shack']],
+          [[-1318, 1272], ['!', 'oldhome2']], [[-1299, 1281], ['!', 'oldhome2']], [[-1265, 1294], ['!', 'oldhome1d']], [[-1230, 1309], ['!', 'oldhome2d']], [[-1193, 1315], ['!', 'oldhome1']]],
+      } }],
       // 宝城桥街 (2017-05 #2–3, 2019-04 #1): one- and two-storey old houses, peeling whitewash, shutters and a shop or two,
       // wires and washing; a white wall with a lattice window at 桃花桥路.
-      ['宝城桥街', null, { 宝城桥街: ['oldhouse', 'oldrow', 'oldhouse'] }],
+      // (B3 fourth re-sweep, 2019-04 #1, 2017-05 #2–3, 2022-09 from 桃花桥路 and 桃花坞大街; real anchors, '!' clearing the
+      // real blocks too. North side from 桃花桥路: a white wall with lattice windows behind a hedge, a two-storey white
+      // house back behind it (#1); one-storey old houses under tiled eaves, grey peeling walls and timber doors (#2); two-
+      // storey white houses (#3 back); a yard open to the lane with cars, washing, bins and a big tree, one-storey houses
+      // across it (#3). South side: the corner a low tiled white wall, trees and a newer two-storey white house back
+      // behind it (#1, 2022-09); two-storey old houses, barred windows, timber doors, AC units, no shops (#2); two- and
+      // three-storey shabby blocks over shuttered little shops (#3). West of the cell (A3) as it was.)
+      ['宝城桥街', null, { 宝城桥街: {
+        north: [[[-1412, 1062], ['!', 'white2Back']], [[-1438, 1055], ['!', 'oldhome1']], [[-1458, 1051], ['!', 'oldhome2']], [[-1474, 1050], ['!', 'oldhome1Yard']],
+          [[-1492, 1047], ['!', 'oldhome1Yard', 'oldhome2']], [[-1520, 1044], ['oldhouse', 'oldrow', 'oldhouse']]],
+        south: [[[-1412, 1054], ['!', 'suzhou2Back']], [[-1440, 1047], ['!', 'oldhome2']], [[-1460, 1044], ['!', 'oldhome2']], [[-1474, 1042], ['!', 'shutter23']],
+          [[-1492, 1040], ['!', 'shutter23']], [[-1520, 1038], ['oldhouse', 'oldrow', 'oldhouse']]],
+      } }],
       // 前新街 (2017-05 #1–3): old white houses and walls, a red-brick works wall, a small new garden with a pavilion, a
       // three-storey walk-up at 韩衙庄.
-      ['前新街', null, { 前新街: ['oldhouse', 'oldhouse', 'oldrow'] }],
+      // (B3 fourth re-sweep, 2017-05 #1–3, every way again; real anchors. East side from 大营弄: a red-brick works under a
+      // grey gable (#1 left and back), a high wall smothered in ivy over a red brick foot (#1 front, SWEEP_FINDS), then a
+      // long peeling white yard wall with little tiled door hoods and one-storey old houses behind it to the bend (#2 left
+      // and back). West side: a new 苏式 compound of white halls under tile-capped gables behind hedges and a paved
+      // forecourt (#1 right and back); at the bend a small garden, a pavilion, a lake rock, a big tree and a one-storey
+      // white house (#2 right; placed after the quarters). Along the west-running end, north: one-storey old white houses
+      // behind a yard with a tree, bins and a van (#3 right), one-storey ones on (#3 front); south: one-storey old houses
+      // at the bend (#2 front), a three-storey white block with balconies behind a hedge (#3 left and back), one-storey
+      // houses on (#3 front). Not the two-storey timber houses and roller-shuttered garages it had.)
+      ['前新街', null, { 前新街: {
+        // (B3 fifth re-sweep: behind the yard wall by the bend two- and three-storey white houses, ivy up one, 2017-05 #2
+        // looking 42°: they hide the works and the five-storey block from there. The hall opposite the works, its gables
+        // and timber window, is laid out by itself below, SWEEP_BLOCKS.)
+        east: [[[-1082, 1316], ['brick2']], [[-1084, 1292], ['!', 'oldhome23Back']], [[-1087, 1275], ['!', 'oldhome23Back']]],
+        west: [[[-1090, 1328], ['!', 'hall1Back']], [[-1093, 1300], ['!']], [[-1096, 1278], ['!']]],
+        north: [[[-1104, 1262], ['!']], [[-1118, 1259], ['!', 'oldlowBack']], [[-1138, 1257], ['!', 'oldhome1']]],
+        // (Anchors on the lane's own line: the warp folds points a few metres south of it far off along it.)
+        south: [[[-1104, 1254], ['!', 'walkup3n']], [[-1128, 1251], ['!', 'oldhome1']]],
+      } }],
+      // 桃花桥路 (B3 second re-sweep, 全景 2022-09 #1–10; zones by the real point nearest, '!' clearing the real blocks
+      // too). East side from 平四路: the long hoarding of the rebuilt quarter, trees behind it (#1, SWEEP_FINDS); a shabby
+      // three-storey block with an outside gallery by the lane's mouth (#2); trees behind a low white wall (#3); a row of
+      // three-storey new 苏式 blocks, white under grey eaves and balconies, shops below and parking bays before them, to
+      // 韩衙庄 (#4–#7); one-storey old houses under the camphors, a non-motor parking strip before them (#8, #9); a car
+      // park (#10) and two-storey white shops at 桃花坞大街's corner (#10). West side: three-storey white 公房 behind a low
+      // wavy-topped wall and a big tree (#1, #2); a row of new one-storey halls under big gables (#3); one-storey old
+      // houses (#4); then to 桃花坞大街 big trees, low white walls and old one-storey houses well back behind them, a green
+      // railing along the kerb (#5–#9, SWEEP_FINDS); two-storey shops behind parked cars at the corner (#10). Not the
+      // 苏式 gateways, timber restaurants and four-storey flat-roofed blocks it had.
+      // (B3 third re-sweep, 韩衙庄 #1 at the lane's mouth, 2022-09: on the east its south corner two- and three-storey
+      // shabby houses over little shops; on the west across from it a long two-storey white block, flat-roofed with a
+      // railing round the roof, a little back behind the green railing.)
+      ['桃花桥路', null, { 桃花桥路: {
+        // (B3 fifth re-sweep: south of the lane at about 1320 the long new 苏式 block is laid out by itself below, SWEEP_BLOCKS;
+        // the quarter only clears its ground, and builds on from about 1252.)
+        east: [[[-1458, 1440], ['!']], [[-1452, 1393], ['!', 'oldblock']], [[-1449, 1373], ['!']], [[-1446, 1320], ['!']], [[-1438, 1252], ['!', 'fanggu']], [[-1434, 1230], ['!', 'fanggu']],
+          [[-1427, 1189], ['!', 'oldrow23']], [[-1422, 1160], ['!', 'oldlow']], [[-1408, 1100], ['!']], [[-1403, 1074], ['!', 'suzhou2']]],
+        west: [[[-1458, 1428], ['!', 'walkup3']], [[-1451, 1380], ['!', 'hall1']], [[-1447, 1322], ['!', 'oldlow']], [[-1440, 1250], ['!', 'oldlowBack', 'oldwhiteBack']],
+          // (B3 fifth re-sweep: opposite 韩衙庄 the one-storey house and the railed two-storey block behind it, SWEEP_BLOCKS.)
+          // (桃花坞大街 second road re-sweep 11-07: the two-storey shops stand north of about 1090, 桃花桥路 2022-09 #10
+          // looking 257°; the compact map had put them on the corner itself, where 桃花坞大街 #5 looking 257° and #17
+          // looking 257° have a big tree and the low white wall.)
+          [[-1433, 1202], ['!']], [[-1422, 1150], ['!', 'oldlowBack']], [[-1413, 1104], ['!', 'oldrow2']], [[-1410, 1088], ['!']],
+          // (B3 fourth re-sweep, 2022-09 at (-1410,1080) looking 220–250°, 宝城桥街 2019-04 #1 right: the last stretch to
+          // 宝城桥街 is the corner's lattice-windowed wall behind a hedge and the green railing, no house on the street.)
+          [[-1414, 1066], ['!']]],
+      } }],
+      // 中街路 from 西墙角 to 桃花坞大街 (B3 second re-sweep, 全景 2022-09 #1–5, 中街路-1巷): the 桃花坞 quarter being rebuilt,
+      // a dark green hoarding along both sides under the camphors with nothing to be seen behind but trees (SWEEP_FINDS);
+      // on the east the public bike dock and a hedge by the bridge, granite paving, stone balls and trees at 桃坞桥, no
+      // kiosk shops; at 西墙角 on the east an open lot with stone balls and a P sign, old white houses well back behind
+      // it, a three-storey old block among trees on the west (#5). The corner of 廖家巷 north of 桃花坞大街 on the east, the
+      // quarter's hoarding (中街路 #2).
+      ['中街路', null, {
+        中街路: {
+          east: [[[-1088, 945], null], [[-1097, 977], ['!', 'oldwhiteBack']], [[-1105, 1012], ['!']], [[-1118, 1060], ['!']], [[-1129, 1100], ['!']], [[-1134, 1120], ['!']]],
+          west: [[[-1094, 945], null], [[-1103, 972], ['!', 'oldblock']], [[-1113, 1010], ['!']], [[-1124, 1060], ['!']], [[-1132, 1100], ['!']], [[-1137, 1120], ['!']]],
+        },
+        廖家巷: { east: [[[-1139, 1150], ['!']], [[-1144, 1215], null]] },
+      }],
+      // 廖家巷 in the cell (B3 third re-sweep, 全景 2017-05 #1, #3, 2019-04 #4, 2022-01 #2, #5; from north, real points):
+      // east side by 平四路 a lawn behind a green mesh fence, a modern three-storey office of white and grey glass far back
+      // (#2); a grey stone-faced wall under trees, a strip of grass (#3, SWEEP_FINDS); a modern white block, glass up a few
+      // steps, e-bikes before it (#4); at 大营弄 the corner's forecourt, a guard booth, stone balls and dawn redwoods
+      // (大营弄 #5). South of 大营弄 a high whitewashed two-storey old house, one end in scaffolding (#5); at 前新街 a
+      // two-storey white gable, an open lot of parked cars (#1). West side by 平四路 white houses with little shops under
+      // awnings (#2); estate blocks of five and six storeys behind thick trees (#3); the nursing home's four-storey white
+      // block behind its folding gate (ESTATE_GATES), a two-storey tiled house, a row of dawn redwoods (#4); at 韩衙庄 an
+      // old two-storey white gable, barred windows, a green cabinet (#5); south of it shabby one-storey houses; at 前新街 a
+      // two-storey white house (#1). No shops but by 平四路. Not the timber shopfronts, the 生煎 shop and the six-storey
+      // block it had.
+      ['廖家巷', null, { 廖家巷: {
+        east: [[[-1144, 1172], null], [[-1148, 1222], ['!']], [[-1151, 1262], ['!', 'oldhome2']], [[-1153, 1300], ['!', 'oldhome2b']], [[-1158, 1322], ['!']],
+          [[-1162, 1346], ['!']], [[-1167, 1372], ['!', 'modern3']], [[-1173, 1405], ['!']], [[-1181, 1445], ['!', 'modern3Back']]],
+        west: [[[-1150, 1172], null], [[-1156, 1225], ['!', 'oldlow']], [[-1159, 1258], ['!', 'oldhome2']], [[-1163, 1295], ['!', 'oldhome2', 'oldlow']], [[-1167, 1322], ['!', 'oldhome2']],
+          [[-1170, 1345], ['!', 'flat4']], [[-1177, 1372], ['!', 'flat4', 'oldhome2']], [[-1183, 1425], ['!', 'estateFar']], [[-1192, 1475], ['!', 'oldshop12']]],
+      } }],
     ];
     const keepReal = (b) => Array.isArray(b) ? false : b.n != null || b.civic || ((b.s === STYLE.COMMERCIAL || b.s === STYLE.MODERN) && b.h >= 11);
     const bboxOf = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return [x0, y0, x1, y1]; };
@@ -5421,6 +5656,10 @@ const civicSites = [];
       // E3 (B123): 苏州市第三中学 on 谢衙前's north side, a folding gate between grey stone piers, the name on a tablet
       // (全景 2017-05 谢衙前 #3 looking 349°).
       ['苏州市第三中学', '谢衙前', [194, 1146], 6, 0.75],
+      // B3 third re-sweep: a nursing home's gate on 廖家巷's west side, a folding gate drawn most of the way across between
+      // piers, its four-storey white block behind with 护理院 along the top (全景 2019-04 廖家巷 #4 looking 257°; the
+      // name only as far as it can be read).
+      ['护理院', '廖家巷', [-1177, 1367], 6, 0.8],
     ];
     for (const [name, street, [rx, ry], width, drawn] of ESTATE_GATES) {
       const F = streetFrameAt(street, rx, ry);
@@ -5448,8 +5687,22 @@ const civicSites = [];
       // F3: 白塔东路 across 园林路's mouth (全景 2019-04 园林路 #1, 白塔东路 #13); before the hotel's drive (#5–6).
       ['白塔东路园林路口', '白塔东路', [549, 1024], 9, null],
       ['书香府邸门口', '白塔东路', [826, 1079], 9, null],
+      // B3 re-sweep: 桃花坞大街 at the mouth of the lane north into the estates (全景 2022-09 #7, #15, #16).
+      // (Second road re-sweep 11-07: along the kerb only, not across the carriageways: on the north at the lane's mouth
+      // (#7 looking 76°, 346°, #15 looking 256°, 346°), two little ones in the parking strip on the south before the two-
+      // storey houses (#16 looking 166°, 256°, #6 looking 77°); none before the garage (#15 looking 166°). [.., true: against
+      // the kerb on the real point's side, the nearest carriageway only.])
+      ['桃花坞大街侧巷口', '桃花坞大街', [-1318, 1086], 9, 2.4, true],
+      // (And on into the lane's mouth past the kerb, where #7 looking 346° and #15 looking 346° have it at their feet: a
+      // number for `kerb`, metres on out past it.)
+      ['桃花坞大街侧巷口里', '桃花坞大街', [-1318, 1088], 5, 4, 5.3],
+      ['桃花坞大街南停车带东', '桃花坞大街', [-1338, 1072.5], 4, 2.2, true],
+      ['桃花坞大街南停车带西', '桃花坞大街', [-1349, 1070.5], 4, 2.2, true],
+      ['桃花坞大街南停车带西头', '桃花坞大街', [-1362, 1068], 4, 2.2, true],
+      // B3 second re-sweep: 桃花桥路 across 韩衙庄's mouth (全景 2022-09 #7).
+      ['桃花桥路韩衙庄口', '桃花桥路', [-1430, 1201], 10, null],
     ];
-    for (const [where, street, [rx, ry], len, wid] of YELLOW_BOXES) {
+    for (const [where, street, [rx, ry], len, wid, kerb] of YELLOW_BOXES) {
       const [mx, my] = warp(rx, ry);
       const near = [];
       for (const r of kept) {
@@ -5462,9 +5715,172 @@ const civicSites = [];
         if (best && best.d < 14) near.push(best);
       }
       near.sort((a, b) => a.d - b.d);
-      const boxes = near.filter((q, i) => i === 0 || (Math.abs(Math.cos(q.ang - near[0].ang)) > 0.9 && Math.hypot(q.x - near[0].x, q.y - near[0].y) > 3)).slice(0, 2);
-      for (const q of boxes) yellowBoxes.push(r1(q.x), r1(q.y), r3(q.ang), len, r1(wid ?? q.w - 0.6));
+      const boxes = kerb ? near.slice(0, 1) : near.filter((q, i) => i === 0 || (Math.abs(Math.cos(q.ang - near[0].ang)) > 0.9 && Math.hypot(q.x - near[0].x, q.y - near[0].y) > 3)).slice(0, 2);
+      for (const q of boxes) {
+        // (Against the kerb: moved out from the carriageway's line to the side the real point is on.)
+        const ux = Math.cos(q.ang), uy = Math.sin(q.ang), side = Math.sign((mx - q.x) * -uy + (my - q.y) * ux) || 1, o = kerb ? side * (q.w / 2 - 0.3 - wid / 2 + (typeof kerb === 'number' ? kerb : 0)) : 0;
+        yellowBoxes.push(r1(q.x - uy * o), r1(q.y + ux * o), r3(q.ang), len, r1(wid ?? q.w - 0.6));
+      }
       done.push(boxes.length ? `${where}网状线${boxes.length > 1 ? ' ×2' : ''}` : `${where}网状线：没有${street}`);
+    }
+    // Other road paint (B3 second re-sweep; markings.ts paintMarks): a zebra crossing away from any signal, straight
+    // across the street (kind 0: [kind, street, real middle, its depth along the street]); a yellow box along a kerb, a
+    // non-motor parking strip (1), or the yellow zigzag before a bus stop (2) ([kind, street, real from, real to, width
+    // across]; the side the real points are on).
+    const PAINT_MARKS = [
+      // 桃花桥路: a zebra by the lane's mouth south of the hoarding (#2); the zigzag before the bus stop on the east by
+      // 韩衙庄 (#7); yellow non-motor parking strips under the camphors, the east side south of 韩衙庄 (#8) and the west
+      // side either side of it (#7, #8).
+      [0, '桃花桥路', [-1452, 1404], 4],
+      [2, '桃花桥路', [-1432, 1244], [-1429, 1226], 2.2],
+      [1, '桃花桥路', [-1418, 1186], [-1413, 1160], 1.6],
+      [1, '桃花桥路', [-1440, 1218], [-1435, 1176], 1.6],
+      // (B3 third re-sweep) 大营弄 west of the new houses (全景 2022-09 #1–5): a dashed yellow centre line, a white diamond
+      // ahead of the zebra at 廖家巷 on the side leaving it (#5 looking east), the zebra across the junction's mouth (#5).
+      [3, '大营弄', [-990, 1368], [-1150, 1332]],
+      [4, '大营弄', [-1112, 1340], 1.4, 1.4],
+      [0, '大营弄', [-1153, 1332], 4],
+      // (B3 fifth re-sweep) 桃花桥路 coming south to 桃花坞大街 (2022-09 #10 looking 167°): a white straight-on arrow in
+      // its one lane before the stop line ([7, street, real point, real point the way of travel, arrow mask (2 straight)]).
+      // (Painted here, not by the junction's lane rule, which paints none in a lane going every way: turnLanes.ts.)
+      // (Just ahead of the panorama's point: the compact map has the stop line five metres on.)
+      [7, '桃花桥路', [-1402, 1082], [-1400, 1070], 2],
+      // (B3 桃花坞大街 road re-sweep 11-07) A zebra across both carriageways some thirty metres east of 桃花桥路 (2022-09
+      // #17 looking 77°, right ahead), and one across 廖家巷's mouth (#11 looking 350°).
+      [0, '桃花坞大街', [-1378, 1075], 4],
+      [0, '桃花坞大街', [-1378, 1064], 4],
+      [0, '廖家巷', [-1163, 1137], 4],
+      // (#11 stands on the junction's west crossing, 2022-09 #11 looking 80° and 350°: the zebra runs on west under it.)
+      [0, '桃花坞大街', [-1149, 1129], 4],
+      [0, '桃花坞大街', [-1151, 1121], 4],
+      // (Second road re-sweep 11-07) Straight-on arrows in the westbound lane west of 中街路 (2022-09 #11 looking 260°) and
+      // east of the side lane (#16 looking 76°).
+      [7, '桃花坞大街', [-1165, 1127.3], [-1178, 1124], 2],
+      [7, '桃花坞大街', [-1327, 1082], [-1339, 1079.6], 2],
+    ];
+    for (const [kind, street, p0, p1, wid] of PAINT_MARKS) {
+      const near = (mx, my) => {
+        let best = null;
+        for (const r of kept) {
+          if (nameOf(r.n) !== street || r.u || r.b) continue;
+          for (let j = 0; j + 3 < r.p.length; j += 2) {
+            const [ax, ay, bx, by] = r.p.slice(j, j + 4), [px, py, d] = closestOnSegment(mx, my, ax, ay, bx, by);
+            if (!best || d < best.d) best = { d, x: px, y: py, ang: Math.atan2(by - ay, bx - ax), w: r.w };
+          }
+        }
+        return best && best.d < 14 ? best : null;
+      };
+      if (kind === 3) {
+        // Along every piece of the street between the two points' feet.
+        const a = warp(...p0), b = warp(...p1), D = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / D, dy = (b[1] - a[1]) / D;
+        let n = 0;
+        for (const r of kept) {
+          if (nameOf(r.n) !== street || r.u || r.b) continue;
+          for (let j = 0; j + 3 < r.p.length; j += 2) {
+            const [ax, ay, bx, by] = r.p.slice(j, j + 4), ta = (ax - a[0]) * dx + (ay - a[1]) * dy, tb = (bx - a[0]) * dx + (by - a[1]) * dy;
+            const lo = Math.max(0, Math.min(ta, tb)), hi = Math.min(D, Math.max(ta, tb));
+            if (hi - lo < 1 || closestOnSegment((ax + bx) / 2, (ay + by) / 2, a[0], a[1], b[0], b[1])[2] > 14) continue;
+            const f0 = (lo - ta) / (tb - ta), f1 = (hi - ta) / (tb - ta), mx = ax + (bx - ax) * (f0 + f1) / 2, my = ay + (by - ay) * (f0 + f1) / 2;
+            paintMarks.push(3, r1(mx), r1(my), r3(Math.atan2(by - ay, bx - ax)), r1(Math.abs(f1 - f0) * Math.hypot(bx - ax, by - ay)), 0);
+            n++;
+          }
+        }
+        done.push(`${street}中心虚线 ${n} 段`);
+        continue;
+      }
+      if (kind === 7) {
+        // In the lane of travel from p0 toward p1: the middle of the motor lane right of the centre line (the parking
+        // strip, where there is one, left out).
+        const a = warp(...p0), b = warp(...p1), q = near(...a);
+        if (!q) { done.push(`${street}导向箭头：没有路`); continue; }
+        let tx = Math.cos(q.ang), ty = Math.sin(q.ang);
+        if (tx * (b[0] - a[0]) + ty * (b[1] - a[1]) < 0) { tx = -tx; ty = -ty; }
+        const pkRoad = kept.find((r) => nameOf(r.n) === street && r.pk), lane = (q.w / 2 - (pkRoad ? 2.2 : 0)) / 2;
+        paintMarks.push(7, r1(q.x + ty * lane), r1(q.y - tx * lane), r3(Math.atan2(ty, tx)), 4.5, wid);
+        done.push(`${street}导向箭头`);
+        continue;
+      }
+      if (kind === 4) {
+        const q = near(...warp(...p0));
+        if (q) paintMarks.push(4, r1(q.x - Math.sin(q.ang) * p1), r1(q.y + Math.cos(q.ang) * p1), r3(q.ang), 3, wid);
+        done.push(q ? `${street}菱形预告` : `${street}菱形预告：没有路`);
+        continue;
+      }
+      if (kind === 0) {
+        const q = near(...warp(...p0));
+        if (q) paintMarks.push(0, r1(q.x), r1(q.y), r3(q.ang), p1, r1(q.w - 0.6));
+        done.push(q ? `${street}斑马线` : `${street}斑马线：没有路`);
+        continue;
+      }
+      const a = warp(...p0), b = warp(...p1), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], q = near(...m);
+      if (!q) { done.push(`${street}路面黄线：没有路`); continue; }
+      const ux = Math.cos(q.ang), uy = Math.sin(q.ang), side = Math.sign((m[0] - q.x) * -uy + (m[1] - q.y) * ux) || 1;
+      const len = Math.abs((b[0] - a[0]) * ux + (b[1] - a[1]) * uy), o = side * (q.w / 2 - 0.3 - wid / 2);
+      // (Turned so the kerb is on its left, +w in markings.ts.)
+      paintMarks.push(kind, r1(q.x - uy * o), r1(q.y + ux * o), r3(side > 0 ? q.ang : q.ang + Math.PI), r1(len), wid);
+      done.push(`${street}${kind === 1 ? '非机动车停车框' : '公交站折线'}`);
+    }
+    // A bridge's wide paved terraces either side beyond its pavements, a granite balustrade along their outer edge, the
+    // water out of sight behind it (B3 fifth re-sweep; terrain.ts makes them decks level with the pavements): [street,
+    // terrace width (m)]. 中街路's 桃坞桥 (全景 2022-09 中街路 #3 looking 76° and 256°, 桃花坞大街 #18 looking 160°): brick
+    // paving some 7 m out on either side, bins, e-bikes and a lamp on it, the balustrade at its edge.
+    for (const [street, real, width] of [['中街路', [-1128, 1104], 6]]) {
+      const [qx, qy] = warp(...real);
+      const decks = kept.filter((r) => nameOf(r.n) === street && r.b && !r.u && r.p.length >= 4 && unflat(r.p).some(([x, y]) => Math.hypot(x - qx, y - qy) < 25));
+      let n = 0;
+      for (const r of decks) {
+        const [ax, ay] = r.p.slice(0, 2), [bx, by] = r.p.slice(-2), L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L;
+        const reach = r.w / 2 + frontOf(r), hw = width / 2;
+        for (const side of [1, -1]) {
+          // (Left of a→b is side 1.) Not toward the street's other carriageway beside it.
+          const nx = -uy * side, ny = ux * side;
+          if (decks.some((q) => q !== r && closestOnSegment((ax + bx) / 2 + nx * 4, (ay + by) / 2 + ny * 4, ...q.p.slice(0, 2), ...q.p.slice(-2))[2] < 4)) continue;
+          const o = reach + hw, ext = 3;
+          const p0 = [ax - ux * ext + nx * o, ay - uy * ext + ny * o], p1 = [bx + ux * ext + nx * o, by + uy * ext + ny * o];
+          // (Its outer edge on the left: the balustrade side.)
+          const [s0, s1] = side > 0 ? [p0, p1] : [p1, p0];
+          bridgeWalks.push(...[...s0, ...s1].map(r1), hw);
+          n++;
+        }
+      }
+      done.push(`${street}桥两侧砖铺平台 ${n}`);
+    }
+    // Parking bays painted on a lot off the street (B3 fifth re-sweep; markings.ts paintMarks kind 5): any lot, given as
+    // a ring of real points; the bays stand in rows along its first edge (a→b), the first row against it, then a 6 m
+    // aisle and two rows back to back, and so on while they fit inside the ring. Each bay at its real size, [where, real
+    // ring, { w across, d deep, look 0 yellow-filled with white lines between, 1 white outline only }].
+    const LOT_BAYS = [
+      // 桃花坞大街's north-east corner at 中街路 (全景 2020-03 #4 looking 353°): a little lot between the corner and the old
+      // white block, four or five bays painted yellow with white lines between them and a white word in each, nose-in
+      // from the street with a strip of paving before them, a notice board and trees behind.
+      ['桃花坞大街中街路口停车场', [[-1130, 1135.5], [-1120, 1135.8], [-1120, 1146], [-1130, 1146]], { w: 2.5, d: 5, look: 1 }],
+      // Across 廖家巷's mouth west of it (2022-09 #11 looking 350°, 中街路 #2 looking 345°): the brick forecourt before the
+      // old white houses, bays marked out in yellow lines, nose-in from the street.
+      ['廖家巷口停车场', [[-1158, 1133.5], [-1146, 1135], [-1146, 1141], [-1158, 1140]], { w: 2.5, d: 5, look: 1 }],
+    ];
+    for (const [where, ring, { w = 2.5, d = 5, look = 0 } = {}] of LOT_BAYS) {
+      const R = ring.map(([x, y]) => warp(x, y));
+      const [a, b] = R, L = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+      // Inward: toward the ring's middle.
+      const cx = R.reduce((t, p) => t + p[0], 0) / R.length, cy = R.reduce((t, p) => t + p[1], 0) / R.length;
+      const sgn = ((cx - a[0]) * -uy + (cy - a[1]) * ux) > 0 ? 1 : -1, nx = -uy * sgn, ny = ux * sgn;
+      const inside = (x, y) => pointInRing([x, y], R);
+      let n = 0;
+      // Row lines: 0, then pairs after each 6 m aisle.
+      for (let row = 0; row < 12; row++) {
+        const off = row === 0 ? 0 : d + 6 + (row - 1) * d + Math.floor((row - 1) / 2) * 6;
+        let put = 0;
+        for (let u = 0; u + w <= L + 0.01; u += w) {
+          const corners = [[u, off], [u + w, off], [u + w, off + d], [u, off + d]].map(([p, q]) => [a[0] + ux * p + nx * q, a[1] + uy * p + ny * q]);
+          if (!corners.every(([x, y]) => inside(x, y) || closestOnSegment(x, y, a[0], a[1], b[0], b[1])[2] < 0.05)) continue;
+          const mx = a[0] + ux * (u + w / 2) + nx * (off + d / 2), my = a[1] + uy * (u + w / 2) + ny * (off + d / 2);
+          // (Kind 5 a yellow bay, 6 a white-outlined one: along the row its width, across it its depth.)
+          paintMarks.push(look ? 6 : 5, r1(mx), r1(my), r3(Math.atan2(uy, ux)), w, d);
+          put++; n++;
+        }
+        if (!put && row > 0) break;
+      }
+      done.push(`${where}车位 ${n}`);
     }
     // ---------- The scenic spots' main gates, where the T-key tour lands (ISSUES B126, src/world/scenicGates.ts) ----------
     // The tour used to land on whatever road was nearest the middle of each place: behind 拙政园, on 狮子林's far side,
@@ -6047,6 +6463,20 @@ const civicSites = [];
       for (const h of outHouses) if (!h.gone && h[5] > 7.6 && pingjiang.dist(h[0], h[1]) < 12) { h[5] = r1(2 * LEVEL_HEIGHT + 0.4); lowered++; }
       done.push(`平江路沿河树 ${trees}、游船航线 ${route.length} 点${wet(...pier) ? '' : '（码头不在水里）'}${landing ? '、码头' : ''}、矮房 ${lowered}、对岸白墙 ${farWalls} 段`);
     }
+    // 前新街's east corner at 大营弄 (B3 fourth re-sweep, 2017-05 #1 looking east and north): the red-brick works stands
+    // by the lane with the five-storey white block (大营弄 2022-09 #1, #2, the retouch below) behind it to the east; the
+    // compact map had the block hard on the lane, where the works should be. Moved 13 m east and a little south, into
+    // the empty middle of the block, before the quarters line the lane.
+    {
+      const [px, py] = warp(-1075, 1328);
+      const old = outBuildings.find((b) => !b.gone && b.n == null && b.h >= 9 && Math.hypot(...ringCentre(b.p).map((v, i) => v - [px, py][i])) < 10);
+      if (old) {
+        const [ox, oy] = ringCentre(old.p);
+        old.gone = true;
+        const moved = placeBox(frame(ox + 13, oy - 6.5, 1, 0), [-7.5, 7.5, -6, 6], old.h, { s: STYLE.MODERN, wt: 1, od: 1, fl: 1 }, undefined, true, 3);
+        done.push(`前新街大营弄口五层楼${moved ? '挪到东边' : '挪不动'}`);
+      } else done.push('前新街大营弄口没有五层楼');
+    }
     for (const [qname, realRing, lanes] of QUARTERS) {
       const names = new Set(Object.keys(lanes));
       // '*': the unnamed lanes with a point inside the quarter's ring (B120, 附一院's campus).
@@ -6058,7 +6488,7 @@ const civicSites = [];
       // more (at most 22 m). (B117: a flat 22 m left the old houses behind a row of 9 m 老房子 cleared to bare ground,
       // 新春巷 and the lanes off it a wide open yard.)
       let cleared = 0;
-      const rings = [];
+      const rings = [], hardRings = [];
       const kindsIn = (v) => (typeof v === 'string' ? (FRONTAGE[v] ? [v] : []) : Array.isArray(v) ? v.flatMap(kindsIn) : v && typeof v === 'object' ? Object.values(v).flatMap(kindsIn) : []);
       const stripOf = (lane) => Math.min(22, Math.max(8, ...kindsIn(lanes[lane]).map((k) => FRONTAGE[k].depth[1] + (FRONTAGE[k].back ?? 0))) + 3);
       if (realRing) rings.push(warpFlat(realRing.flat(), true, 3));
@@ -6072,10 +6502,24 @@ const civicSites = [];
         for (const side of [1, -1]) {
           const key = own ? sideKey(own, nx * side, ny * side) : null;
           const theKinds = own ? own[key] : kindsOf(r);
-          if (!theKinds || !zoneAt(theKinds, (ax + bx) / 2, (ay + by) / 2)) continue;
-          rings.push(boxRing((ax + bx) / 2 + nx * side * (reach + D / 2), (ay + by) / 2 + ny * side * (reach + D / 2), Math.atan2(by - ay, bx - ax), L / 2 + 2, D / 2 + 0.1).map(r1));
+          if (!theKinds) continue;
+          // (A piece whose ends lie in different zones is cleared bit by bit, each by the zone at its middle: B3 re-sweep,
+          // 桃花坞大街's 60 m piece across 单家桥's latitude was cleared to its far end by the zone at its middle, the part
+          // the street profile lines left bare.)
+          const k = Array.isArray(theKinds[0]) && zoneAt(theKinds, ax, ay) !== zoneAt(theKinds, bx, by) ? Math.ceil(L / 4) : 1;
+          for (let q = 0; q < k; q++) {
+            const f0 = q / k, f1 = (q + 1) / k, cx = ax + (bx - ax) * (f0 + f1) / 2, cy = ay + (by - ay) * (f0 + f1) / 2;
+            const z = zoneAt(theKinds, cx, cy);
+            if (!z) continue;
+            // (A zone led by '!' clears the real blocks too, all but the named and the civic: B3 re-sweep, the compact map
+            // drew 桃花坞大街's estates and a four-storey block hard on the street where the panorama has low walls, trees,
+            // old houses and a garage.)
+            if (z[0] === '!') hardRings.push(boxRing(cx + nx * side * (reach + D / 2), cy + ny * side * (reach + D / 2), Math.atan2(by - ay, bx - ax), (L * (f1 - f0)) / 2 + (k > 1 ? 0.2 : 2), D / 2 + 0.1).map(r1));
+            rings.push(boxRing(cx + nx * side * (reach + D / 2), cy + ny * side * (reach + D / 2), Math.atan2(by - ay, bx - ax), (L * (f1 - f0)) / 2 + (k > 1 ? 0.2 : 2), D / 2 + 0.1).map(r1));
+          }
         }
       }
+      for (const ring of hardRings) cleared += clearSite(ring, (b) => !Array.isArray(b) && (b.n != null || b.civic));
       for (const ring of rings) cleared += clearSite(ring, keepReal);
       const inside = (x, y) => rings.some((ring) => pointInRing([x, y], unflat(ring)));
       let n = 0;
@@ -6101,18 +6545,27 @@ const civicSites = [];
           if (c) clear.push([cum[i] - c, cum[i] + c]);
         });
         const blocked = (a, b) => clear.some(([c0, c1]) => b > c0 && a < c1);
+        // (Not on the side where the street's other carriageway runs, across its yellow line or belt: B3 re-sweep, 桃花坞大街
+        // west of 中街路 is two one-way ways drawn together, and the south one's north side put the north side's estates
+        // and shops a few metres behind the north one's kerb.)
+        const ownOthers = roads.filter((q) => q !== r && nameOf(q.n) === nameOf(r.n) && q.o && r.o);
+        const across = (px, py, nx, ny) => ownOthers.some((q) => {
+          for (let d = r.w / 2 + 1; d <= r.w / 2 + 9; d += 2) for (let j = 0; j + 3 < q.p.length; j += 2) if (closestOnSegment(px + nx * d, py + ny * d, q.p[j], q.p[j + 1], q.p[j + 2], q.p[j + 3])[2] < q.w / 2 + 0.5) return true;
+          return false;
+        });
         for (const side of [1, -1]) {
           let t = 0.5;
           while (t < total - 5) {
             const [px, py, dx, dy] = at(t);
             const nx = -dy * side, ny = dx * side, ang = Math.atan2(dy, dx);
+            if (ownOthers.length && across(px, py, nx, ny)) { t += 2; continue; }
             const seed = (Math.imul(Math.round(px), 73856093) ^ Math.imul(Math.round(py), 19349663) ^ side) >>> 12;
             // Kinds for the whole lane, or by zone: [[real anchor, kinds], ...], the zone whose anchor is nearest; or by
             // side, { north: …, south: … } (east, west), either of those for the side this block faces from (B114).
             const sided = sidesOf(kinds);
             if (sided && !sided[sideKey(sided, nx, ny)]) { t += 2; continue; }
             const theKinds = sided ? sided[sideKey(sided, nx, ny)] : kinds;
-            const pool = zoneAt(theKinds, px, py);
+            const pool = zoneAt(theKinds, px, py)?.filter((k) => k !== '!');
             if (!pool?.length) { t += 2; continue; }
             const kind = pool[Math.floor(hash01(seed * 7 + 1) * pool.length)], K = FRONTAGE[kind];
             let w = Math.min(K.width[0] + hash01(seed * 7 + 2) * (K.width[1] - K.width[0]), total - 0.5 - t);
@@ -6144,6 +6597,15 @@ const civicSites = [];
                 if (K.white) placed.wt = 1;
                 if (K.old) placed.od = 1;
                 if (K.noShops) placed.ns = 1;
+                if (K.shutters) placed.sh = 1;
+                if (K.brick) placed.bk = K.brick === 'red' ? 2 : 1;
+                if (K.tar) placed.dk = 1;
+                if (K.fresh) placed.nw = 1;
+                if (K.flat) placed.fl = 1;
+                if (K.timber) placed.tm = 1;
+                // (B3 fifth re-sweep) Shops shut behind their roller shutters, none let; a railing round a flat roof.
+                if (K.closed) placed.cl = 1;
+                if (K.roofRail) placed.rr = 1;
                 if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
                 outBuildings.push(placed);
                 n++;
@@ -6178,6 +6640,246 @@ const civicSites = [];
         }
       }
       done.push(`${qname} 清 ${cleared}、盖 ${n}`);
+    }
+    // 前新街's little garden in the bend (B3 fourth re-sweep, 2017-05 #2 looking 312° and 42°): a lawn, a 苏式 pavilion
+    // under swept eaves, a lake rock before it and a big tree over it, the one-storey white house beside it the quarter's.
+    {
+      // (Set off from where the compact map has #2, north-west of it as the panorama's garden is: the warp squeezes the
+      // real ten metres to the lane's edge.)
+      const [qx, qy] = warp(-1093, 1263), [px, py] = [qx - 7, qy + 6.5], [tx, ty] = [qx - 3.5, qy + 10], [rx, ry] = [qx - 4.5, qy + 4];
+      const lawn = boxRing(qx - 6, qy + 6, 0, 4.5, 4).map(r1);
+      green.push({ p: signedArea(unflat(lawn)) > 0 ? lawn : unflat(lawn).reverse().flat(), k: 0 });
+      const pav = placeBox(frame(px, py, 1, 0), [-1.6, 1.6, -1.6, 1.6], 3.6, { s: STYLE.PAVILION }, undefined, true, 3);
+      rockeries.push(r1(rx), r1(ry), 1.2, 1.8, 517);
+      civicTrees.push(r1(tx), r1(ty), 1.25, TREE.CAMPHOR);
+      done.push(`前新街小园：草地${pav ? '、亭' : '（亭放不下）'}、湖石、大树`);
+    }
+    // Blocks standing back from a lane made over to the panorama where the map's height and roof were wrong: every block
+    // of 9 m or more whose middle is inside the real ring, [real ring, storeys of 3 m, flat roof]. (B3 third re-sweep:
+    // behind 大营弄's fan-painted wall a five-storey white block, flat-roofed with a steel stair up its outside, 2022-09
+    // #1, #2; the map had a four-storey estate block under a hip roof and a seven-storey tower there.)
+    // (And south of the wall by 前新街 a seven-storey tower the map has where the panoramas show old two- and three-storey
+    // houses, 前新街 2017-05 #1, #2, seen over the wall from 大营弄 #3: three storeys. [.., the least height it takes].)
+    for (const [ring, storeys, flat, minH = 9] of [[[[-985, 1352], [-1078, 1338], [-1078, 1300], [-985, 1300]], 5, true], [[[-1060, 1290], [-1125, 1290], [-1125, 1200], [-1060, 1200]], 3, true, 18]]) {
+      const R = ring.map((pt) => warp(...pt));
+      let k = 0;
+      for (const b of outBuildings) {
+        if (b.gone || b.n != null || b.h < minH || !pointInRing(ringCentre(b.p), R)) continue;
+        b.h = storeys * 3 + (flat ? 0.6 : 0);
+        if (flat) { delete b.g; b.fl = 1; }
+        b.wt = 1;
+        b.od = 1;
+        b.ns = 1;
+        k++;
+      }
+      done.push(`改样子：(${ring[0]}) ${k} 栋 ${storeys} 层`);
+    }
+    // (B3 fifth re-sweep, 大营弄 #1 全景 2022-09 looking 166° and 76°) The five-storey block behind the fan wall has a steel
+    // stair zigzagging up the outside of its north face by its west end: an outer stair find on that face.
+    {
+      const R = [[-985, 1352], [-1078, 1338], [-1078, 1300], [-985, 1300]].map((pt) => warp(...pt)), [wx, wy] = warp(-1078, 1330);
+      const b = outBuildings.find((q) => !q.gone && q.h >= 14 && pointInRing(ringCentre(q.p), R));
+      if (b) {
+        const P = signedArea(unflat(b.p)) > 0 ? unflat(b.p) : unflat(b.p).reverse();
+        // The face looking most nearly north (a CCW ring's outside is to the right of each edge).
+        let face = null;
+        for (let k = 0; k < P.length; k++) {
+          const [ax, ay] = P[k], [bx, by] = P[(k + 1) % P.length], L = Math.hypot(bx - ax, by - ay), out = -(bx - ax) / L;
+          if (L > 6 && (!face || out > face.out)) face = { ax, ay, bx, by, L, out };
+        }
+        // Along it from its west end, 4.2 m.
+        const { ax, ay, bx, by, L } = face, ux = (bx - ax) / L, uy = (by - ay) / L;
+        const fromA = Math.hypot(ax - wx, ay - wy) < Math.hypot(bx - wx, by - wy);
+        const s0 = fromA ? 0.6 : L - 4.8;
+        earlyFinds.push(...[ax + ux * s0, ay + uy * s0, ax + ux * (s0 + 4.2), ay + uy * (s0 + 4.2)].map(r1), 26, 0, r1(b.h - 3.6));
+        done.push('大营弄五层楼外挂铁楼梯');
+      } else done.push('大营弄五层楼外挂铁楼梯：没有楼');
+    }
+    // Blocks laid out one by one where a quarter's rows can't give the panorama's (B3 fifth re-sweep): [what, street, real
+    // point on the frontage (the frame's middle), the block's u extent along the street (compact-map metres from that
+    // point's foot, or { from: [mini x, y], len } from a lane's mouth), w from the pavement's back [w0, w1], height, extra
+    // fields, roof]. Each clears its ground first.
+    {
+      // 桃花坞大街 house by house (B3 road re-sweep 11-07, 全景 2020-03 #1–4, #9, #12, 2022-09 #5–18): [what, side (1 north,
+      // -1 south), real x from, to, w from the pavement's back [w0, w1], height (0: only cleared), extra fields, roof]. The
+      // street's real middle line, for points beside it (the frame takes the carriageway on that side).
+      const twY = (x) => {
+        const T = [[-940, 1163], [-999, 1151.5], [-1040, 1142], [-1082, 1136], [-1122, 1132], [-1140, 1129], [-1156, 1126], [-1194, 1117], [-1205, 1114], [-1231, 1106], [-1241, 1103], [-1271, 1094.5], [-1309, 1084.5], [-1321, 1081], [-1346, 1076], [-1357, 1074], [-1387, 1069], [-1415, 1066]];
+        for (let i = 0; i + 1 < T.length; i++) if (x <= T[i][0] && x >= T[i + 1][0]) return T[i][1] + ((T[i + 1][1] - T[i][1]) * (x - T[i][0])) / (T[i + 1][0] - T[i][0]);
+        return x > -940 ? 1163 : 1066;
+      };
+      const TW = (what, side, x0, x1, w, h, extra, roof) => [what, '桃花坞大街', [(x0 + x1) / 2, twY((x0 + x1) / 2) + side * 14], { real: [[x0, twY(x0) + side * 14], [x1, twY(x1) + side * 14]], trim: 0.2 }, w, h, extra, roof];
+      // (ww: whitewashed all round; nw: freshly whitewashed, 桃花坞大街's houses were done up, 2022-09; cl: shopfronts shut
+      // with no shop let, their boards SWEEP_FINDS' own. Houses one by one, heights and roofs as the panorama has them:
+      // a block deeper than it is long turns its gable to the street, one shallower its eaves.)
+      const OLD = { s: STYLE.TRADITIONAL, wt: 1, od: 1, ww: 1 }, WHITE = { s: STYLE.TRADITIONAL, wt: 1, ww: 1, nw: 1 }, SHOPS = { ...WHITE, cl: 1 }, G = ROOF.GABLE;
+      const MOD = { s: STYLE.MODERN, wt: 1, nw: 1 };
+      const TAOHUAWU = [
+        // East of 中街路, the lane (2020-03 #1–4). North: the old one-storey house with shutter, bar gate and notice board
+        // (#1 looking 348°); one-storey white houses under grey tiles (#1 looking 258°); two-storey ones, a long tiled hood
+        // on brackets over the door and window (#2 looking 348°); the hedged car park, back behind it three-storey white
+        // blocks under grey tiles over restaurants, brown boards (#3), the four-storey block further back (#4).
+        TW('桃花坞大街北旧屋', 1, -966, -1004, [0.2, 7.5], 3.6, OLD, G),
+        TW('桃花坞大街北白屋一', 1, -1004, -1017, [0.2, 4], 3.9, WHITE, G),
+        TW('桃花坞大街北白屋二', 1, -1017, -1030, [0.2, 7], 4.3, WHITE, G),
+        TW('桃花坞大街北两层白屋东', 1, -1030, -1041, [0.2, 4], 6.4, WHITE, G),
+        TW('桃花坞大街北两层白屋西', 1, -1041, -1052, [0.2, 7.5], 6.9, WHITE, G),
+        // (Second road re-sweep 11-07, an independent check: behind the car park the shops are two storeys under grey
+        // tiles, only their east end three (2020-03 #3 looking 354°, 264°, 84°); the four-storey block stands at the
+        // street east of the corner car park, its gable to the west, a pole in front (#4 looking 353°, 83°). The corner
+        // between them a hedge and one-storey white houses behind the car park's bays, the street profile's walk-ups
+        // cleared off it (#4 looking 353°, 2022-09 #18 looking 70°, 340°).)
+        TW('桃花坞大街北中街路口让开', 1, -1100, -1134, [0.2, 26], 0),
+        TW('桃花坞大街北三层店', 1, -1055, -1062, [6.6, 13], 9.9, SHOPS, G),
+        TW('桃花坞大街北两层店东', 1, -1062, -1078, [6.6, 13], 6.8, SHOPS, G),
+        TW('桃花坞大街北三层店二', 1, -1078, -1102, [6.6, 12], 6.8, SHOPS, G),
+        TW('桃花坞大街北四层楼', 1, -1104, -1118, [6.6, 15], 12.2, { ...MOD, od: 1 }, G),
+        TW('桃花坞大街北停车场后一层屋', 1, -1120, -1131, [14, 19], 3.6, WHITE, G),
+        // South: one-storey white houses, a blue awning over a lattice glass door and a dark shutter (#1 looking 78°,
+        // 168°); hooded doors (#2 looking 78°); a white house with a long tiled hood, two timber doors and a window (#2
+        // looking 168°), the dark brick house (#2 looking 258°); one-storey white houses with their gables to the lane,
+        // hooded doors (#3 looking 174°, 84°).
+        TW('桃花坞大街南白屋一', -1, -958, -980, [0.2, 6], 3.5, WHITE, G),
+        TW('桃花坞大街南白屋二', -1, -980, -1006, [0.2, 4.5], 3.6, WHITE, G),
+        TW('桃花坞大街南白屋三', -1, -1006, -1016, [0.2, 5], 3.6, WHITE, G),
+        // (Second road re-sweep: the brick house takes the right half of #2 looking 168°, its eaves to the lane; behind the
+        // one-storey fronts west of the poles two-storey houses with their white gables to the lane, #3 looking 174°.)
+        TW('桃花坞大街南长门罩屋', -1, -1016, -1030.5, [0.4, 4.6], 4.0, WHITE, G),
+        TW('桃花坞大街南砖楼', -1, -1031, -1054, [0.2, 4.5], 6.6, { s: STYLE.TRADITIONAL, bk: 1, od: 1 }, G),
+        TW('桃花坞大街南山墙屋一', -1, -1056, -1068, [2.5, 9.5], 3.9, WHITE, G),
+        TW('桃花坞大街南山墙屋二', -1, -1068, -1082, [2.5, 9.5], 4.6, WHITE, G),
+        TW('桃花坞大街南山墙屋三', -1, -1082, -1097, [2.5, 5], 3.6, WHITE, G),
+        TW('桃花坞大街南两层山墙屋甲', -1, -1082.5, -1088.5, [5.4, 12], 6.6, WHITE, G),
+        TW('桃花坞大街南两层山墙屋乙', -1, -1090.5, -1096.5, [5.4, 12], 6.8, WHITE, G),
+        // West of 中街路, north side: behind the forecourt two-storey white houses; west of 廖家巷 two-storey white houses
+        // back across a wide pavement (#10 looking 346°, 256°); a two-storey old house with a blue awning (#12 looking
+        // 344°); the lattice-windowed wall; a three-/four-storey old block with balconies and awnings over shops (#9 looking
+        // 344°, 254°, #12 looking 254°); three-storey white blocks under grey tiles over the long blue board (#13 looking
+        // 344°, 254°); two-storey ones on with it (#8 looking 254°, 344°); the fruit shop (#14 looking 345°); a two-storey
+        // house with shutters (#14 looking 255°); a one-storey one among greenery (#15 looking 76°). Nothing on the street
+        // to 桃花桥路; the estates' walk-ups far back (#6 looking 347°, #16 looking 346°: five and six storeys).
+        // (Second road re-sweep 11-07: behind the brick forecourt's bays one-storey white houses under grey tiles and a
+        // strip of lawn, the two-storey ones back behind them (2022-09 #11 looking 350°, #10 looking 346°); east of the
+        // lattice wall a one-storey house under a blue awning (2020-03 #12 looking 74°); behind the wall a two-storey white
+        // house (#9 looking 344°, #12 looking 344°); the balcony block three storeys, the restaurant's three, the
+        // supermarket's block two (#12 looking 344°, 2022-09 #13 looking 344°, #8 looking 74°).)
+        TW('桃花坞大街北前场后一层屋', 1, -1143.5, -1162, [7, 12.5], 3.6, WHITE, G),
+        TW('桃花坞大街北前场后白屋', 1, -1144, -1160, [14, 20], 6.6, WHITE, G),
+        TW('桃花坞大街北廖家巷西白屋', 1, -1168, -1180, [3.5, 10], 6.4, WHITE, G),
+        TW('桃花坞大街北蓝棚一层屋', 1, -1180, -1192, [0.2, 5], 3.6, WHITE, G),
+        TW('桃花坞大街北漏窗墙后白屋', 1, -1194, -1206, [4.5, 10], 6.4, WHITE, G),
+        TW('桃花坞大街北阳台楼', 1, -1207, -1216, [0.2, 9], 9.6, { ...MOD, od: 1 }, G),
+        TW('桃花坞大街北三层店西段', 1, -1216, -1224, [0.2, 9], 9.9, SHOPS, G),
+        TW('桃花坞大街北两层店', 1, -1224, -1260, [0.2, 7.5], 6.6, SHOPS, G),
+        TW('桃花坞大街北水果店', 1, -1260, -1274, [0.2, 7.5], 6.8, SHOPS, G),
+        TW('桃花坞大街北卷帘屋', 1, -1276, -1290, [0.2, 5], 6.4, WHITE, G),
+        TW('桃花坞大街北一层旧屋', 1, -1290, -1298, [0.5, 6], 3.6, WHITE, G),
+        TW('桃花坞大街北公房东', 1, -1312, -1330, [18, 28], 12, { ...MOD, od: 1 }, ROOF.HIP),
+        TW('桃花坞大街西北角让开', 1, -1380, -1408, [0.2, 12], 0),
+        TW('桃花坞大街北侧巷口让开', 1, -1300, -1331, [0.2, 22], 0),
+        TW('桃花坞大街北树后让开', 1, -1353, -1380, [0.2, 40], 0),
+        // South side: at 中街路's corner the two-storey flat-roofed white house with its lattice band, right across from
+        // #10 (#10 looking 166°); separate two-storey white houses under grey tiles, gables and eaves by turns, shutters
+        // (#8, #9, #13, #16 looking 164°); a hedge, the moon gate; the three-storey white garage block, doors two storeys
+        // high (#7, #15); a one-storey grey-tiled shop beside it, two-storey houses with timber balconies (#7 looking
+        // 166°), separate, gables by turns (#6 looking 167°); open to 阊门西街 (#17 looking 167°).
+        // (Second road re-sweep: the corner house with the lattice band is under grey tiles, its eaves to the street, 2022-09
+        // #10 looking 166°, #11 looking 170°; south-west of the moon gate a hedge and trees, then two-storey white houses
+        // and shops to the garage, #14 looking 255°, #15 looking 76°.)
+        TW('桃花坞大街南转角平顶楼', -1, -1148, -1168, [2.5, 9], 6.8, WHITE, G),
+        TW('桃花坞大街南两层一', -1, -1169.5, -1182, [0.2, 3.6], 6.4, WHITE, G),
+        TW('桃花坞大街南两层二', -1, -1182, -1193, [0.2, 3.6], 6.9, WHITE, G),
+        TW('桃花坞大街南两层三', -1, -1193, -1207, [0.2, 3.6], 6.2, WHITE, G),
+        TW('桃花坞大街南两层四', -1, -1207, -1218, [0.2, 3.6], 6.7, WHITE, G),
+        TW('桃花坞大街南两层五', -1, -1218, -1232, [0.2, 3.6], 6.4, WHITE, G),
+        TW('桃花坞大街南两层六', -1, -1232, -1250, [0.2, 3.6], 6.9, WHITE, G),
+        TW('桃花坞大街南两层七', -1, -1250, -1260, [0.2, 3.6], 6.6, WHITE, G),
+        TW('桃花坞大街南两层西', -1, -1287, -1301.5, [0.2, 3.6], 6.6, WHITE, G),
+        TW('桃花坞大街南车库楼', -1, -1302, -1325, [0.2, 10], 8.6, { ...WHITE, fl: 1 }, undefined),
+        TW('桃花坞大街南一层小店', -1, -1325, -1331, [0.2, 6], 3.6, WHITE, G),
+        TW('桃花坞大街南两层八', -1, -1331, -1342, [0.2, 3.6], 6.4, { ...WHITE, tm: 1 }, G),
+        TW('桃花坞大街南两层九', -1, -1342, -1351, [0.2, 3.6], 6.9, WHITE, G),
+        TW('桃花坞大街南两层十', -1, -1351, -1362, [0.2, 3.6], 6.2, WHITE, G),
+        TW('桃花坞大街西南角让开', -1, -1363, -1400, [0.2, 14], 0),
+        // (The south-east corner at 中街路 by the bridge: trees, a lamp and boards, no house; a little infill house the map
+        // had there, 2020-03 #4 looking 173°, 2022-09 #18 looking 160°.)
+        TW('桃花坞大街东南角让开', -1, -1099, -1132, [0.2, 16], 0),
+        ['桃花桥路东侧两层店', '桃花桥路', [-1398, 1098], { real: [[-1398, 1091], [-1398, 1105]] }, [0.3, 9], 6.8, { s: STYLE.MODERN, wt: 1, fl: 1, ns: 0, nw: 1 }, undefined],
+      ];
+      const SWEEP_BLOCKS = [
+        // 桃花桥路's east side south of the lane by 1320 (全景 2022-09 #4 looking 85° and 175°): one long three-storey new
+        // 苏式 block, white under a grey hipped roof, big dark-framed glass below, grey lattice panels under its windows.
+        // From 3.2 m past the lane's mouth 28 m south (the quarter's row had stopped at the next lane's mouth across the
+        // street and left a narrow block).
+        ['桃花桥路长楼', '桃花桥路', [-1432, 1290], { lane: [-745.2, 744], gap: 3.2, len: 28 }, [0.3, 12.3], 10.2, { s: STYLE.TRADITIONAL, wt: 1, ns: 0 }, ROOF.HIP],
+        // Opposite 韩衙庄 (2022-09 韩衙庄 #1 looking 239° and 329°): a one-storey white house under grey tiles with a notice
+        // case on its front, and behind it and on north a long two-storey white block, flat-roofed, a railing round the roof.
+        ['桃花桥路一层白房', '桃花桥路', [-1442, 1189], { real: [[-1440, 1183], [-1440, 1195]] }, [1.2, 7.2], 3.4, { s: STYLE.TRADITIONAL, wt: 1 }, ROOF.GABLE],
+        // (Behind it and on north to the lane west there at 1208, whose mouth the compact map squeezes up against it.)
+        // (Its north end comes forward to the green railing beside the house, 韩衙庄 #1 looking 329°.)
+        ['桃花桥路两层平顶楼北段', '桃花桥路', [-1446, 1199], { real: [[-1441, 1195.6], [-1441, 1199.3]] }, [2.5, 7.4], 6.6, { s: STYLE.MODERN, wt: 1, od: 1, fl: 1, rr: 1 }, undefined],
+        ['桃花桥路两层平顶楼', '桃花桥路', [-1446, 1193], { real: [[-1441, 1184], [-1441, 1202]] }, [7.6, 16], 6.6, { s: STYLE.MODERN, wt: 1, od: 1, fl: 1, rr: 1 }, undefined],
+        // 前新街's west side opposite the works (2017-05 #1 looking 261°): a new 苏式 hall of white walls, its gable to the
+        // lane with a big timber lattice window, a lower gabled wing either side with tile-capped gables, back behind a
+        // hedge and brick paving.
+        ['前新街厅中', '前新街', [-1094, 1306], { at: 0, half: 2.6 }, [3, 12], 4.8, { s: STYLE.TRADITIONAL, wt: 1 }, ROOF.GABLE],
+        ['前新街厅北', '前新街', [-1094, 1306], { at: 4.5, half: 1.8 }, [4, 11], 3.6, { s: STYLE.TRADITIONAL, wt: 1 }, ROOF.GABLE],
+        ['前新街厅南', '前新街', [-1094, 1306], { at: -4.1, half: 1.5 }, [4.6, 9.6], 3.6, { s: STYLE.TRADITIONAL, wt: 1 }, ROOF.GABLE],
+        ...TAOHUAWU,
+      ];
+      const ours = new Set();
+      for (const [what, street, real, span, [w0r, w1r], h, extra, roof] of SWEEP_BLOCKS) {
+        const F = streetFrameAt(street, ...real);
+        if (!F) { done.push(`${what}：没有${street}`); continue; }
+        // Which way along u is north (for the lane's mouth).
+        const north = F.at(1, 0)[1] > F.oy ? 1 : -1;
+        let u0, u1;
+        if (span.lane) {
+          const ul = F.uw(...span.lane)[0], dir = -north;
+          [u0, u1] = [ul + dir * span.gap, ul + dir * (span.gap + span.len)].sort((p, q) => p - q);
+        } else if (span.real) {
+          [u0, u1] = span.real.map((pt) => F.uw(...warp(...pt))[0]).sort((p, q) => p - q);
+          if (span.trim) { u0 += span.trim; u1 -= span.trim; }
+        } else {
+          const uc = F.uw(...warp(...real))[0] + north * span.at;
+          [u0, u1] = [uc - span.half, uc + span.half];
+        }
+        const w0 = F.w0 + w0r, w1 = F.w0 + w1r;
+        const site = rectRing(F, u0 - 0.5, u1 + 0.5, w0 - 0.3, w1 + 0.5), S = unflat(site);
+        let cleared = clearSite(site);
+        // (And the lane-lining quarters' own houses reaching onto it: they are civic, which clearSite keeps.)
+        for (const q of outBuildings) {
+          if (q.gone || !q.civic || q.lm || q.n != null || q.s === STYLE.PAVILION || ours.has(q)) continue;
+          const Q = unflat(q.p);
+          if (Q.some((pt) => pointInRing(pt, S)) || S.some((pt) => pointInRing(pt, Q))) { q.gone = true; cleared++; }
+        }
+        // (Height 0: only cleared, B3 桃花坞大街's open corners.)
+        if (!h) { done.push(`${what}（清 ${cleared}）`); continue; }
+        const o = placeBox(F, [u0, u1, w0, w1], h, extra, roof, true, 0);
+        if (o && extra.ns === 0) delete o.ns;
+        if (o) ours.add(o);
+        const B = unflat(rectRing(F, u0, u1, w0, w1)), by = outBuildings.filter((q) => !q.gone && q.civic && q !== o && (unflat(q.p).some((pt) => pointInRing(pt, B)) || B.some((pt) => pointInRing(pt, unflat(q.p)))));
+        done.push(`${what}${o ? '' : `放不下（压路 ${intrusion(rectRing(F, u0, u1, w0, w1)).d.toFixed(1)} m，碰 ${by.map((q) => `${ringCentre(q.p).map((v) => v.toFixed(0))}/${q.s}/${q.h}`).join(' ')}）`}（清 ${cleared}）`);
+        if (!o) continue;
+        // What hangs on its street face (the street to the right of a→b, along +u: the frame's −w side).
+        // (On its front as placed: placeBox steps a box back a metre at a time off a street.)
+        const wf = Math.min(...unflat(o.p).map(([x, y]) => F.uw(x, y)[1]));
+        const face = (ua, ub, wOff, n, hh) => earlyFinds.push(...[...F.at(ua, wf + wOff), ...F.at(ub, wf + wOff)].map(r1), 25, n, hh);
+        if (what === '桃花桥路长楼') { face(u0 + 0.6, u1 - 0.6, 0.03, 5, 4.35); face(u0 + 0.6, u1 - 0.6, 0.03, 5, 7.75); }
+        if (what === '前新街厅中') face((u0 + u1) / 2 - 1.1, (u0 + u1) / 2 + 1.1, 0.14, 6, 1.1);
+      }
+    }
+    // Asphalt yards where the panorama has a lane's mouth or the asphalt of a wide corner the map has no road for
+    // (B3 桃花坞大街 road re-sweep 11-07): the lane north into the estates at -1318 (2022-09 #7 looking 346°, #15 looking
+    // 346°), between the low walls. [real ring]
+    // (And the wide asphalt of the junctions' corners: 中街路's south-east by the lane's mouth, 2020-03 #4 looking 173°;
+    // 桃花桥路's south-east towards 阊门西街, 2022-09 #17 looking 167°.)
+    // (Second road re-sweep 11-07: the south-east corner's asphalt reaches the canal's balustrade, no paving between,
+    // 2020-03 #4 looking 173°.)
+    for (const ring of [[[-1306, 1088], [-1330, 1082], [-1334, 1108], [-1310, 1113]], [[-1104, 1129.5], [-1127, 1127.5], [-1127, 1115], [-1104, 1117]], [[-1362, 1064], [-1398, 1058], [-1398, 1046], [-1362, 1052]],
+      [[-1131, 1135.3], [-1119, 1135.6], [-1119, 1147], [-1131, 1147]], [[-1112, 1134], [-1126, 1133.5], [-1126, 1129], [-1112, 1129.5]]]) {
+      const R = ring.map((pt) => warp(...pt).map(r1));
+      plazas.push({ p: (signedArea(R) > 0 ? R : R.slice().reverse()).flat(), as: 1 });
     }
     // ----- 补空当 (ISSUES B119) -----
     // Frontage the panoramas and the satellite show built up to the pavement that came out empty in the cells swept so
@@ -6248,13 +6950,17 @@ const civicSites = [];
       ['后芳弄', [640, 1336], ['oldrow']],
       ['白塔东路', [600, 1023], ['oldrow']],
       ['白塔东路', [850, 1076], ['oldrow']],
-      // B3 (B132): 廖家巷's east side south of 大营弄, a high whitewashed old house front (2022-01 #5) and its west side by
-      // 中街路, old white houses (2022-09 桃花坞大街 #10); 桃花桥路's east side by 韩衙庄, the three-storey new 苏式 block of
-      // shops (#7); 桃花坞大街's south corner at 中街路, a two-storey white house with lattice windows (#10).
-      ['廖家巷', [-1149, 1307], ['oldhouse']],
-      ['廖家巷', [-1155, 1165], ['oldhouse']],
-      ['桃花桥路', [-1424, 1220], ['suzhou']],
-      ['桃花坞大街', [-1161, 1110], ['oldrow']],
+      // B3 (B132): 廖家巷's west side by 中街路, old white houses (2022-09 桃花坞大街 #10); 桃花桥路's east side by 韩衙庄, the
+      // three-storey new 苏式 block of shops (#7); 桃花坞大街's south corner at 中街路, a two-storey white house with lattice
+      // windows (#10). (B3 third re-sweep: the 廖家巷 ones one-storey and whitewashed, low behind the hoarding at the
+      // corner, 桃花坞大街 2022-09 #11, not the dark timber house it was; the one south of 大营弄 is QUARTERS' now.)
+      // (B3 fifth re-sweep, 桃花坞大街 2022-09 #11 looking 350°: behind the forecourt two-storey houses of clean white
+      // under grey tiles, not dark timber nor one-storey.)
+      // (桃花坞大街 second road re-sweep 11-07: the forecourt's one-storey houses and the two-storey ones behind are laid out
+      // house by house now, SWEEP_BLOCKS' 桃花坞大街北前场后一层屋 and 北前场后白屋; this fill had put a two-storey house on the
+      // forecourt itself, 2022-09 #11 looking 350°.)
+      ['桃花桥路', [-1424, 1220], ['fanggu']],
+      // (B3 road re-sweep 11-07: 桃花坞大街's corner house is SWEEP_BLOCKS' now, a flat-roofed one with a lattice band.)
     ];
     {
       const segHits = (ax, ay, bx, by, R) => {
@@ -6316,6 +7022,15 @@ const civicSites = [];
                 if (K.white) placed.wt = 1;
                 if (K.old) placed.od = 1;
                 if (K.noShops) placed.ns = 1;
+                if (K.shutters) placed.sh = 1;
+                if (K.brick) placed.bk = K.brick === 'red' ? 2 : 1;
+                if (K.tar) placed.dk = 1;
+                if (K.fresh) placed.nw = 1;
+                if (K.flat) placed.fl = 1;
+                if (K.timber) placed.tm = 1;
+                // (B3 fifth re-sweep) Shops shut behind their roller shutters, none let; a railing round a flat roof.
+                if (K.closed) placed.cl = 1;
+                if (K.roofRail) placed.rr = 1;
                 if (K.roof) placed.g = hl >= hw ? [r1(cx), r1(cy), r3(mang), r2(hl), r2(hw), K.hip ? ROOF.HIP : ROOF.GABLE] : [r1(cx), r1(cy), r3(mang + Math.PI / 2), r2(hw), r2(hl), K.hip ? ROOF.HIP : ROOF.GABLE];
                 outBuildings.push(placed);
                 n++;
@@ -6738,7 +7453,7 @@ const duty = [], dutyCars = [];
 }
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
-  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
+  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
 }).filter((sb) => !sb.out.gone);
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
   id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone,
@@ -6867,6 +7582,20 @@ let lanterns = [];
   street.lamps = offCourt(street.lamps, 3);
   street.vehicles = offCourt(street.vehicles, 5);
   lanterns = offCourt(lanterns, 3);
+  // 桃花坞大街 west of 中街路 is lit by 宫灯 lamps, two square lanterns on a short cross-arm along the kerb (全景 2022-09
+  // #7, #9, #13, #16; B3 road re-sweep): its street lamps become lantern lamps, the arm turned along the street.
+  {
+    const tw = kept.filter((r) => nameOf(r.n) === '桃花坞大街' && r.o && r.s !== 3 && !r.b);
+    const keepL = [];
+    let n = 0;
+    for (let i = 0; i + 2 < street.lamps.length; i += 3) {
+      const [x, y, a] = street.lamps.slice(i, i + 3);
+      const near = tw.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2] < r.w / 2 + 4.5) return true; return false; });
+      if (near) { lanterns.push(x, y, Math.round((a + Math.PI / 2) * 1000) / 1000); n++; } else keepL.push(x, y, a);
+    }
+    street.lamps = keepL;
+    log(`[mini] 桃花坞大街宫灯路灯 ${n} 盏`);
+  }
   let planters = 0;
   for (const r of kept) {
     if (nameOf(r.n) !== '观前街' || r.b || r.k !== 3) continue;
@@ -7105,7 +7834,7 @@ const poles = [];
 /** Building sites (B69): [ax, ay, bx, by, height, hoarding distance, look] each. */
 const sites = [];
 /** What the grid sweep found on the streets (B115, src/world/streetFinds.ts): [ax, ay, bx, by, kind, n, h] each. */
-const finds = [];
+const finds = [...earlyFinds];
 const FIND_STRIDE = 7;
 let yardTrees = 0;
 {
@@ -8672,29 +9401,477 @@ let yardTrees = 0;
       // B3 (B132). 中街路 from 西墙角 to the bridge: the rebuilt 桃花坞 quarter's dark green hoarding along both sides under
       // the camphors (2022-09 #1, #4); on the east by the bridge a tiled white wall behind the bike dock (#1), at 西墙角 a
       // car park, its P sign and stone balls by the entrance (#5).
-      ['hoard', '中街路', [-1111, 1000], [-1132, 1085], { n: 0 }],
-      ['hoard', '中街路', [-1097, 998], [-1104, 1045], { n: 0 }],
-      ['wall', '中街路', [-1108, 1058], [-1116, 1090]],
+      // (B3 second re-sweep: the hoarding stands at the kerb, white roundels printed on its green every few panels, n 3;
+      // trees behind it, not houses (#4, 中街路-1巷). On the east by the bridge no white wall: the public bike dock along
+      // the kerb, a hedge and trees behind it (中街路-1巷). At 桃坞桥 granite, stone balls and camphors, no willows and no
+      // kiosk shops (#1, #3); bins and e-bikes by the balustrade south of it (#3). At 西墙角 on the east a blue board on
+      // posts and cars in the lot (#5). North of 桃花坞大街 the quarter's hoarding round 廖家巷's east corner (#2).)
+      ['hoard', '中街路', [-1111, 1000], [-1132, 1085], { n: 3, at: 'kerb' }],
+      ['hoard', '中街路', [-1099, 1004], [-1104, 1045], { n: 3, at: 'kerb' }],
+      ['wall', '中街路', [-1093, 986], [-1097, 1000]],
+      ['tree', '中街路', [-1100, 1058], null, { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1097, 1076], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1103, 1067], null, { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1092, 1064], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1093, 1048], null, { at: 'free', n: 12 }],
+      ['tree', '中街路', [-1137, 1042], null, { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1142, 1064], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1131, 1016], null, { at: 'free', n: 12 }],
+      ['hedge', '中街路', [-1108, 1052], [-1116, 1088], { off: 1.5 }],
+      ['dock', '中街路', [-1109, 1066], null, { at: 'kerb', n: 8 }],
+      ['clearTrees', '中街路', [-1150, 1108], [-1100, 1108], { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1114, 1074], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1112, 1088], null, { at: 'free', n: 12 }],
+      ['tree', '中街路', [-1119, 1124], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1110, 1120], null, { at: 'free', n: 12 }],
+      ['tree', '中街路', [-1146, 1100], null, { at: 'free', n: 12 }],
+      ['tree', '中街路', [-1112, 1100], null, { at: 'free', n: 12 }],
+      ['balls', '中街路', [-1125, 1124], [-1124, 1119], { at: 'kerb' }],
+      ['blueBins', '中街路', [-1121, 1101], null],
+      ['ebikes', '中街路', [-1119, 1097], [-1114, 1098], { at: 'free' }],
+      ['tree', '中街路', [-1121, 1030], null, { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1127, 1060], null, { at: 'free', n: 13 }],
+      ['tree', '中街路', [-1086, 1025], null, { at: 'free', n: 14 }],
+      ['tree', '中街路', [-1092, 1040], null, { at: 'free', n: 12 }],
       ['psign', '中街路', [-1089, 984], null, { at: 'kerb' }],
-      ['balls', '中街路', [-1089, 977], [-1090, 981], { at: 'kerb' }],
+      // (B3 third re-sweep: at the lot's mouth behind the pavement, not on it: at the kerb one left no room to walk past,
+      // the check's 0.6 m.)
+      ['balls', '中街路', [-1089, 977], [-1090, 981], { off: 0.4 }],
+      ['ad', '中街路', [-1078, 990], [-1079, 985], { n: 14, h: 1.0 }],
+      ['cars', '中街路', [-1080, 970], [-1078, 976], { at: 'free' }],
+      ['tree', '中街路', [-1113, 968], null, { at: 'free', n: 13 }],
+      // (桃花坞大街 second road re-sweep 11-07: not on the corner itself, where 2020-03 桃花坞大街 #4 looking 353° and 263° has
+      // the hedge and one-storey white houses behind the car park; from some thirty metres up.)
+      ['hoard', '廖家巷', [-1134, 1160], [-1135, 1172], { n: 3, at: 'kerb' }],
       // 桃花桥路: the hoarding along the east side by 平四路, small fan pictures on its dark green (2022-09 #1–2); a green
       // steel railing along the west kerb from 韩衙庄's latitude to 桃花坞大街 before the old houses (#7–10).
-      ['hoard', '桃花桥路', [-1449, 1462], [-1443, 1396], { n: 0 }],
+      // (B3 second re-sweep, 2022-09 #1–10. The hoarding is hung all along with coloured boards and fans, n 2, trees
+      // behind it, and a short stretch of it on the west by the 公房 (#1, #2); the 公房's low white wall with a wavy coping
+      // and a big tree (#1); on the east trees behind a low white wall (#3); stone balls before the new shops (#6); on the
+      // west from 韩衙庄's latitude big trees and low white walls before old houses (#5–#9); a direction sign on an arm
+      // over the road (#9, #10); the green railing on the east kerb too at the corner (#10), a hedge and e-bikes before
+      // the shops there, cars in the lot north of them and before the shops opposite (#10).)
+      ['hoard', '桃花桥路', [-1449, 1462], [-1444, 1404], { n: 2 }],
+      ['hoard', '桃花桥路', [-1460, 1404], [-1461, 1392], { n: 2 }],
+      ['tree', '桃花桥路', [-1437, 1452], null, { at: 'free', n: 13 }],
+      ['tree', '桃花桥路', [-1435, 1432], null, { at: 'free', n: 12 }],
+      ['tree', '桃花桥路', [-1432, 1412], null, { at: 'free', n: 14 }],
+      ['lowwall', '桃花桥路', [-1466, 1452], [-1464, 1420], { off: 0.5 }],
+      ['tree', '桃花桥路', [-1468, 1428], null, { at: 'free', n: 14 }],
+      ['lowwall', '桃花桥路', [-1444, 1386], [-1442, 1352], { off: 0.5 }],
+      ['tree', '桃花桥路', [-1436, 1380], null, { at: 'free', n: 14 }],
+      ['tree', '桃花桥路', [-1434, 1364], null, { at: 'free', n: 13 }],
+      ['tree', '桃花桥路', [-1435, 1354], null, { at: 'free', n: 12 }],
+      ['balls', '桃花桥路', [-1438, 1262], [-1436, 1244], { at: 'kerb' }],
+      ['lowwall', '桃花桥路', [-1451, 1300], [-1449, 1274], { off: 0.5 }],
+      ['lowwall', '桃花桥路', [-1447, 1266], [-1441, 1214], { off: 0.5 }],
+      ['tree', '桃花桥路', [-1456, 1294], null, { at: 'free', n: 14 }],
+      ['tree', '桃花桥路', [-1452, 1258], null, { at: 'free', n: 13 }],
+      ['tree', '桃花桥路', [-1449, 1240], null, { at: 'free', n: 14 }],
+      ['tree', '桃花桥路', [-1446, 1222], null, { at: 'free', n: 12 }],
+      ['tree', '桃花桥路', [-1438, 1180], null, { at: 'free', n: 14 }],
+      ['tree', '桃花桥路', [-1430, 1150], null, { at: 'free', n: 13 }],
+      ['tree', '桃花桥路', [-1424, 1120], null, { at: 'free', n: 14 }],
       ['greenRail', '桃花桥路', [-1440, 1228], [-1411, 1098], { at: 'kerb', n: 20 }],
-      // 桃花坞大街 west of 中街路: the white garden wall of the moon gate on the north (#14); black-and-yellow bollards along
-      // the north kerb before the estates (#5, #6, #15).
-      ['wall', '桃花坞大街', [-1280, 1102], [-1302, 1096]],
-      ['bollards', '桃花坞大街', [-1305, 1091], [-1355, 1080], { at: 'kerb' }],
+      ['signArm', '桃花桥路', [-1421, 1122], null, { n: 6 }],
+      ['greenRail', '桃花桥路', [-1401, 1106], [-1397, 1080], { at: 'kerb', n: 20 }],
+      ['hedge', '桃花桥路', [-1398, 1092], [-1395, 1076], { off: 0.3 }],
+      ['ebikes', '桃花桥路', [-1395, 1090], [-1393, 1080], { off: -1 }],
+      ['cars', '桃花桥路', [-1396, 1112], [-1394, 1100], { off: 3 }],
+      ['cars', '桃花桥路', [-1416, 1090], [-1413, 1078], { off: 2 }],
+      // 桃花坞大街 west of 中街路 (B3 re-sweep, 2020-03 and 2022-09 #4–18). North side: at 中街路's corner a dark green
+      // hoarding with a red banner (#11); a white wall with lattice windows between the old blocks (#9, #12); from about
+      // -1290 to 桃花桥路 a low whitewashed wall under grey tiles, broken at the lane into the estates, a clipped hedge before
+      // it, big camphors behind, a row of e-bikes, a red banner on the hedge, black-and-yellow bollards along the kerb, a
+      // green railing at the west end (#5, #6, #15, #16); a direction sign on an arm in a grey lattice frame (#16); a light
+      // box at 桃花桥路's corner under a big camphor (#17). South side: the moon gate (月洞门) in a garden's white wall
+      // under a big camphor (#14); the direction sign over the road at about -1200 (#9, #12); at 中街路's corner a light
+      // box, bins and a map board (#10). East of 中街路 on the north: the corner car park, a red tent, a notice board and
+      // trees, a blue board about the quarter's rebuilding (#4, #18); a hedged car park full of cars before the block (#3).
+      // (B3 fifth re-sweep, 2022-09 #11 looking 350°, 中街路 #2 looking 345°: the hoarding is only a small square of it
+      // back behind the forecourt by the lane, white roundels on its green; west of it the brick forecourt, yellow bays
+      // and the old white houses are open to the street.)
+      // (Second road re-sweep: the hoarding's square at the corner only, the forecourt's one-storey houses west of it,
+      // 2022-09 #11 looking 350°; the lattice wall from #12's point to #9's, 2020-03 #9 looking 344°, #12 looking 344°.)
+      ['hoard', '桃花坞大街', [-1142.5, 1138], [-1147.5, 1138.8], { n: 3, at: 'free', across: 1 }],
+      ['wall', '桃花坞大街', [-1193, 1121.5], [-1206, 1118]],
+      ['lowwall', '桃花坞大街', [-1290, 1095], [-1311, 1090], { off: 1.0 }],
+      ['lowwall', '桃花坞大街', [-1327, 1086], [-1382, 1074], { off: 1.0 }],
+      ['hedge', '桃花坞大街', [-1290, 1095], [-1311, 1090], { off: 0.2 }],
+      ['hedge', '桃花坞大街', [-1327, 1086], [-1382, 1074], { off: 0.2 }],
+      ['greenRail', '桃花坞大街', [-1384, 1074], [-1396, 1070], { n: 20 }],
+      ['tree', '桃花坞大街', [-1300, 1101], null, { at: 'free', n: 12 }],
+      ['tree', '桃花坞大街', [-1331, 1094], null, { at: 'free', n: 13 }],
+      ['tree', '桃花坞大街', [-1353, 1088], null, { at: 'free', n: 12 }],
+      ['tree', '桃花坞大街', [-1374, 1083], null, { at: 'free', n: 18 }],
+      ['tree', '桃花坞大街', [-1392, 1078], null, { at: 'free', n: 20 }],
+      ['bollards', '桃花坞大街', [-1295, 1094], [-1385, 1072], { at: 'kerb' }],
+      ['ebikes', '桃花坞大街', [-1338, 1086], [-1362, 1080], { off: -1.1 }],
+      ['banner', '桃花坞大街', [-1364, 1080], [-1371, 1078], { n: 0, h: 0.5, off: 0.1 }],
+      // (A small lattice-framed sign on its pole at the kerb, not a board across the road: 2022-09 #6 looking 77°, #16.)
+      ['signArm', '桃花坞大街', [-1336, 1083.5], null, { n: 2.4 }],
+      ['poster', '桃花坞大街', [-1388, 1073], null, { at: 'kerb' }],
+      // (B3 road re-sweep 11-07: the gate in the middle of the wall at about -1268, right across from #14, 2022-09 #14
+      // looking 165°; its camphor behind it, the biggest tree on the street.)
+      // (Second road re-sweep: a short wall, the gate's two-storey neighbours close either side, 2022-09 #8 looking 254°,
+      // #13 looking 254°, #15 looking 76°; west of it a hedge and trees, #14 looking 255°.)
+      ['moon', '桃花坞大街', [-1261, 1085.2], [-1271.5, 1082.5]],
+      ['hedge', '桃花坞大街', [-1274, 1081.5], [-1287, 1078.5], { off: 0.3 }],
+      ['tree', '桃花坞大街', [-1279, 1076], null, { at: 'free', n: 14 }],
+      ['tree', '桃花坞大街', [-1285, 1075], null, { at: 'free', n: 12 }],
+      ['tree', '桃花坞大街', [-1265, 1080], null, { at: 'free', n: 26 }],
+      // (Its arm 4.9 m up: the warp leaves #9 and #12 a metre and a half either side of it, and at 5.6 m its board was
+      // above both their views, B3 road re-sweep.)
+      ['signArm', '桃花坞大街', [-1188, 1106], null, { n: 8, h: 5.2 }],
+      // (A lattice-framed advert board on its arm over the south kerb where #12 looks west, 2020-03 #12 looking 254°, 164°;
+      // the direction gantry is east of #12, #9 looking 74°. A second gantry over the westbound way some 25 m short of
+      // 桃花桥路, 2022-09 #7 looking 256°.)
+      // (Second road re-sweep 11-07: no gantry over the westbound way short of 桃花桥路, 2022-09 #5 looking 77°, #6 looking
+      // 257°, #17 looking 77°; the lattice frame over the south kerb was the direction sign's back, seen from #12.)
+      ['poster', '桃花坞大街', [-1150, 1116], null],
+      ['blueBins', '桃花坞大街', [-1157, 1114], null],
+      ['notice', '桃花坞大街', [-1170, 1110], null],
+      ['canopy', '桃花坞大街', [-1117, 1137], null, { n: 2, off: 1.0 }],
+      ['notice', '桃花坞大街', [-1108, 1138], null, { off: 0.5, n: 2 }],
+      // (B3 fifth re-sweep, 2022-09 #18 looking 70° and 340°, 中街路 #2 looking 35° and 75°: big camphors over the corner
+      // and before the old block, which they hide but for its gable; a blue board on posts at the corner.)
+      ['tree', '桃花坞大街', [-1126, 1161], null, { at: 'free', n: 17 }],
+      ['tree', '桃花坞大街', [-1116, 1153], null, { at: 'free', n: 16 }],
+      ['tree', '桃花坞大街', [-1105, 1151], null, { at: 'free', n: 15 }],
+      ['tree', '桃花坞大街', [-1133, 1149], null, { at: 'free', n: 14 }],
+      ['ad', '桃花坞大街', [-1134, 1137], [-1131, 1137.5], { n: 14, h: 0.3, at: 'free' }],
+      ['ad', '桃花坞大街', [-1100, 1140], [-1106, 1139], { n: 14, h: 1.0, off: 1.5 }],
+      // (B3 fifth re-sweep) The crossing's tall lamps (2022-09 #18 looking 70°, 160°, 250°; 中街路 #2 looking 75°): two-
+      // headed ones on its south-east and south-west corners and either side of the bridge's north end, a high mast with
+      // floodlights by the south-east one; big camphors and a blue board on posts on the south-east corner too.
+      ['mastLamp', '桃花坞大街', [-1112, 1119], null, { n: 0 }],
+      ['mastLamp', '桃花坞大街', [-1104, 1121], null, { n: 1 }],
+      ['mastLamp', '中街路', [-1121, 1106], null, { n: 0 }],
+      ['mastLamp', '桃花坞大街', [-1150, 1117], null, { n: 0 }],
+      ['mastLamp', '中街路', [-1144, 1104], null, { n: 0 }],
+      ['tree', '桃花坞大街', [-1104, 1110], null, { at: 'free', n: 16 }],
+      ['tree', '桃花坞大街', [-1094, 1113], null, { at: 'free', n: 15 }],
+      // (At the real points: snapped to the pavement's back round the corner the two ends fell on different streets.)
+      ['ad', '桃花坞大街', [-1121, 1114], [-1117, 1114.5], { n: 14, h: 1.0, at: 'free' }],
+      // The supermarket's long blue board along the shops of the north side's blocks (#8, #13).
+      // (B3 road re-sweep 11-07: its own words, 洋河蓝色经典 and 太平洋超市, along both the three-storey and the two-storey
+      // blocks; the restaurant's dark red board at the east end (#13 looking 344°); the fruit shop's green one (#14).)
+      ['ad', '桃花坞大街', [-1227, 1110], [-1239, 1106], { n: 15, h: 3.45 }],
+      ['ad', '桃花坞大街', [-1241, 1105], [-1259, 1100], { n: 15, h: 3.45 }],
+      ['ad', '桃花坞大街', [-1216.5, 1112.5], [-1223.5, 1110.5], { n: 17, h: 3.45 }],
+      ['ad', '桃花坞大街', [-1261, 1100], [-1273, 1097], { n: 16, h: 3.45 }],
+      ['wallBits', '桃花坞大街', [-1200, 1116], [-1207, 1114], { n: 1, h: 3.2 }],
+      ['wallBits', '桃花坞大街', [-1208, 1114], [-1215, 1112], { n: 2, h: 3.2 }],
+      ['wallBits', '桃花坞大街', [-1201, 1116], [-1206, 1115], { n: 0, h: 7.8 }],
+      ['wallBits', '桃花坞大街', [-1305, 1074], [-1311, 1073], { n: 9, h: 5.0 }],
+      ['wallBits', '桃花坞大街', [-1314, 1072], [-1320, 1071], { n: 9, h: 5.0 }],
+      // (Second road re-sweep 11-07: no concrete poles west of 中街路 now, 2022-09 #8 looking 74°, 164°, #10 looking 256°,
+      // #13 looking 74°, 164°, #14 looking 75°; the 2020-03 points, #9 and #12, still had them.)
+      ['ad', '桃花坞大街', [-1057, 1145], [-1066, 1143], { n: 18, h: 3.45, off: 6 }],
+      ['ad', '桃花坞大街', [-1068, 1143], [-1077, 1141], { n: 19, h: 3.45, off: 6 }],
+      ['ad', '桃花坞大街', [-1079, 1141], [-1088, 1139], { n: 18, h: 3.45, off: 6 }],
+      ['ad', '桃花坞大街', [-1090, 1139], [-1098, 1137], { n: 19, h: 3.45, off: 6 }],
+      // (Second road re-sweep: the hedge on the car park's edge a couple of metres in, where #3 looking 354° has it.)
+      ['hedge', '桃花坞大街', [-1058, 1142], [-1102, 1136], { off: 2.2 }],
+      ['cars', '桃花坞大街', [-1062, 1146], [-1100, 1140], { off: 5 }],
+      ['cars', '桃花坞大街', [-1110, 1142], [-1121, 1141], { off: 3 }],
+      // 中街路 south of 桃花坞大街, its west side: the same blue board by the bridge (#18).
+      ['ad', '中街路', [-1142, 1112], [-1143, 1105], { n: 14, h: 1.0 }],
+      // (B3 桃花坞大街 road re-sweep 11-07, every row again.) East of 中街路, the lane (2020-03 #1–4): concrete poles with
+      // orange and white sleeves on the north side by #1 and on the south by #3, the lines overhead; on the north old
+      // house a notice board, an iron bar gate and a roller shutter, a notice board along the tall white house, hooded
+      // timber doors on the two-storey ones; on the south a blue awning over a glass door (#1 looking 78°), a hooded door
+      // and a lattice window (#1 looking 168°), a bicycle at a door (#2 looking 78°), another hooded door and a lamp (#2
+      // looking 168°), the brick house's shutter, cones by the gabled houses (#3 looking 84°); the car park's pole with a
+      // transformer and a green notice board (#4 looking 353°); a signal on an arm over the lane's mouth from the south
+      // corner, red boards on its pole (#4 looking 83°, 173°).
+      // (Poles both sides by turns, the lines strung across the lane between them as thick as the panorama has them.)
+      ['pole', '桃花坞大街', [-972, 1150], null, { at: 'back', off: 0.2, run: 901 }],
+      ['pole', '桃花坞大街', [-1007, 1153], null, { at: 'back', off: 0.2, run: 901, n: 1 }],
+      ['pole', '桃花坞大街', [-1019, 1143], null, { at: 'back', off: 0.2, run: 901 }],
+      ['pole', '桃花坞大街', [-1030, 1148], null, { at: 'back', off: 0.2, run: 901, n: 1 }],
+      ['pole', '桃花坞大街', [-1045, 1139], null, { at: 'back', off: 0.2, run: 901 }],
+      ['pole', '桃花坞大街', [-1053, 1143], null, { at: 'back', off: 0.2, run: 901 }],
+      ['pole', '桃花坞大街', [-1066, 1134], null, { at: 'back', off: 0.4, run: 901 }],
+      ['pole', '桃花坞大街', [-1080, 1132], null, { at: 'back', off: 0.4, run: 903, n: 1 }],
+      ['pole', '桃花坞大街', [-1086, 1131], null, { at: 'back', off: 0.4, run: 903, n: 1 }],
+      // (Second road re-sweep: the transformer pole at the car park's east edge before the four-storey block, its lines
+      // on to the lane's poles, 2020-03 #4 looking 353°, 83°.)
+      ['pole', '桃花坞大街', [-1118.5, 1137], null, { at: 'free', run: 903, n: 2 }],
+      // (Second road re-sweep: the hedge along the back of the corner car park's bays, the signal mast on its corner at
+      // 中街路, #4 looking 353°, 263°; a sign pole with a red board on the lane's south kerb by the mouth, #4 looking 173°;
+      // no tree on the south-east corner's asphalt this side of the balustrade.)
+      ['hedge', '桃花坞大街', [-1120, 1147], [-1131, 1147], { at: 'free' }],
+      ['signArm', '桃花坞大街', [-1131, 1143], null, { n: 1, reach: 5, at: 'free' }],
+      ['signArm', '桃花坞大街', [-1117, 1125], null, { n: 1, reach: 2, at: 'free' }],
+      ['pole', '桃花坞大街', [-1112, 1137.5], null, { at: 'free', run: 903 }],
+      ['clearTrees', '桃花坞大街', [-1112, 1124], [-1125, 1123], { at: 'free', n: 3 }],
+      ['clearTrees', '桃花坞大街', [-1108, 1120], [-1112, 1121], { at: 'free', n: 2.5 }],
+      ['notice', '桃花坞大街', [-1127, 1146], null, { at: 'free', n: 2 }],
+      ['cases', '桃花坞大街', [-1001.5, 1155], [-1004, 1154.5]],
+      ['wallBits', '桃花坞大街', [-997, 1156], [-1001, 1155], { n: 8 }],
+      ['wallBits', '桃花坞大街', [-990, 1157], [-996, 1156], { n: 9, h: 2.4 }],
+      ['cases', '桃花坞大街', [-1007, 1153], [-1016, 1152]],
+      ['wallBits', '桃花坞大街', [-1019, 1150], [-1020.6, 1150], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1018.8, 1150], [-1020.8, 1150], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1040, 1146], [-1041.6, 1146], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1039.8, 1146], [-1041.8, 1146], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-992, 1149], [-998, 1148], { n: 2, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-993.5, 1149], [-996.5, 1148], { n: 11 }],
+      ['wallBits', '桃花坞大街', [-1002, 1147], [-1005, 1146.5], { n: 9, h: 2.2 }],
+      // Tiled eaves along the one-storey houses' fronts (#1 looking 168°, #2 looking 78°); long tiled hoods on brackets
+      // over doors and windows (#2 looking 348°, 168°, 78°; #3 looking 174°).
+      ['wallBits', '桃花坞大街', [-981, 1150], [-1005, 1146], { n: 7, h: 3.2 }],
+      ['wallBits', '桃花坞大街', [-1007, 1146], [-1015, 1144.5], { n: 7, h: 3.0 }],
+      ['wallBits', '桃花坞大街', [-1020, 1143], [-1029, 1141], { n: 7, h: 3.4 }],
+      ['wallBits', '桃花坞大街', [-1005, 1154], [-1016, 1152], { n: 7, h: 3.5 }],
+      ['wallBits', '桃花坞大街', [-1018, 1151], [-1029, 1149], { n: 7, h: 3.9 }],
+      ['wallBits', '桃花坞大街', [-1042, 1147], [-1051, 1145], { n: 7, h: 2.4 }],
+      ['wallBits', '桃花坞大街', [-1044, 1147], [-1045.6, 1147], { n: 10 }],
+      // (Second road re-sweep: on the long-hooded house as it now stands, east of the brick house.)
+      ['wallBits', '桃花坞大街', [-1021, 1141], [-1030, 1139.5], { n: 7, h: 2.4 }],
+      ['wallBits', '桃花坞大街', [-1022, 1141], [-1023.6, 1141], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1027, 1140], [-1028.6, 1140], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1008, 1145], [-1012, 1144], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1009, 1145], [-1010.6, 1145], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1059, 1135], [-1063, 1134], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1072, 1133], [-1076, 1132], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1086, 1131], [-1090, 1130], { n: 7, h: 2.3 }],
+      ['water', '桃花坞大街', [-1078, 1131], [-1080, 1131], { off: -0.3 }],
+      ['wallBits', '桃花坞大街', [-997, 1147], [-998.6, 1147], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-996.8, 1147], [-998.8, 1147], { n: 7, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1002, 1146], [-1003.4, 1146], { n: 6, h: 1.1 }],
+      ['wallBits', '桃花坞大街', [-1043, 1137], [-1049, 1136], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1067, 1133], [-1068.6, 1133], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1093, 1129], [-1094.6, 1129], { n: 10 }],
+      ['bikes', '桃花坞大街', [-1025, 1140], [-1026, 1140], { off: -0.6 }],
+      ['gardenLamp', '桃花坞大街', [-1044, 1137], null, { off: -0.4 }],
+      ['cones', '桃花坞大街', [-1081, 1131], [-1084, 1130.5], { off: -0.3 }],
+      ['signArm', '桃花坞大街', [-1113, 1127], null, { n: 1, reach: 4 }],
+      // The north blocks' AC units and the corner tree before the four-storey one (#3, #4, #18 looking 70°).
+      ['wallBits', '桃花坞大街', [-1060, 1146], [-1061, 1146], { n: 0, h: 5.4 }],
+      ['wallBits', '桃花坞大街', [-1072, 1144], [-1073, 1144], { n: 0, h: 5.4 }],
+      ['wallBits', '桃花坞大街', [-1086, 1142], [-1087, 1142], { n: 0, h: 5.4 }],
+      // West of 中街路. North side: a signal on an arm over the north carriageway at 廖家巷's west corner, a low white wall
+      // before the house there (#10 looking 346°, #11 looking 350°, 260°), a red banner on the hoarding (#11 looking 350°);
+      // the old house's blue awning and shutter, a pole with a sleeve (#12 looking 344°, 74°); the blocks' AC units (#13);
+      // the one-storey house's shutter (#14 looking 345°). South side: the corner house's band of lattice windows round its
+      // upper floor (#10 looking 166°), a tree on its wide pavement (#18 looking 250°), the map light box (#10 looking
+      // 256°); shutters and doors along the old homes (#9, #12, #13, #16); the pole by #9; the garage's two big roller
+      // doors (#7, #15 looking 166°); a hedge east of the moon gate (#14 looking 165°); trees by the low house (#14 looking 255°).
+      ['signArm', '桃花坞大街', [-1156, 1134], null, { n: 1, reach: 5 }],
+      ['banner', '桃花坞大街', [-1143, 1141], [-1150, 1140], { n: 0, h: 0.8, at: 'free' }],
+      ['wallBits', '桃花坞大街', [-1182, 1128], [-1190, 1126], { n: 2, h: 2.6 }],
+      ['wallBits', '桃花坞大街', [-1183, 1128], [-1187, 1127], { n: 9, h: 2.3 }],
+      ['wallBits', '桃花坞大街', [-1206, 1117], [-1207, 1117], { n: 0, h: 5.6 }],
+      ['wallBits', '桃花坞大街', [-1222, 1112], [-1223, 1112], { n: 0, h: 8.6 }],
+      ['wallBits', '桃花坞大街', [-1230, 1110], [-1231, 1110], { n: 0, h: 5.6 }],
+      ['wallBits', '桃花坞大街', [-1248, 1104], [-1249, 1104], { n: 0, h: 5.2 }],
+      ['wallBits', '桃花坞大街', [-1277, 1096], [-1281, 1095], { n: 9, h: 2.4 }],
+      ['wallBits', '桃花坞大街', [-1284, 1095], [-1288, 1094], { n: 9, h: 2.4 }],
+      ['wallBits', '桃花坞大街', [-1291, 1093], [-1295, 1092], { n: 9, h: 2.3 }],
+      ['hedge', '桃花坞大街', [-1290, 1094], [-1299, 1091], { off: -0.3 }],
+      ['wallBits', '桃花坞大街', [-1149, 1111], [-1166, 1107], { n: 5, h: 5.0 }],
+      // (Second road re-sweep: between the corner house and 中街路 a big tree by the bridge's balustrade, 2022-09 #18
+      // looking 250°.)
+      ['tree', '桃花坞大街', [-1141, 1116], null, { at: 'free', n: 15 }],
+      ['wallBits', '中街路', [-1136, 1110], [-1137, 1120], { n: 5, h: 5.0 }],
+      ['poster', '桃花坞大街', [-1168, 1117], null, { at: 'kerb' }],
+      ['wallBits', '桃花坞大街', [-1166, 1112], [-1170, 1111], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1185, 1107], [-1189, 1106], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1192, 1105], [-1193.6, 1105], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1203, 1102], [-1207, 1101], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1222, 1097], [-1226, 1096], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1229, 1095], [-1230.6, 1095], { n: 10 }],
+      ['wallBits', '桃花坞大街', [-1244, 1091], [-1248, 1090], { n: 9, h: 2.5 }],
+      ['tree', '桃花坞大街', [-1383, 1078], null, { at: 'free', n: 22 }],
+      ['tree', '桃花坞大街', [-1379, 1080], null, { at: 'free', n: 24 }],
+      ['clearWillows', '桃花坞大街', [-1140, 1127], [-1410, 1067], { n: 22 }],
+      // Parked cars in the bays both sides (2022-09 #8 looking 74°, #9 looking 74°, #12 looking 254°, 74°); the bridge's
+      // granite balustrade at 中街路's north end and along the canal by the lane's mouth (#4 looking 83°, 173°, #18 160°);
+      // the north house's two small upper windows (#2 looking 348°).
+      ['parked', '桃花坞大街', [-1172, 1112], [-1186, 1108], { at: 'road', off: 0.35 }],
+      ['parked', '桃花坞大街', [-1214, 1101], [-1228, 1097], { at: 'road', off: 0.35 }],
+      ['parked', '桃花坞大街', [-1238, 1094], [-1250, 1091], { at: 'road', off: 0.35 }],
+      ['parked', '桃花坞大街', [-1186, 1125], [-1196, 1122], { at: 'road', off: 0.35 }],
+      ['parked', '桃花坞大街', [-1240, 1110], [-1252, 1107], { at: 'road', off: 0.35 }],
+      ['balustrade', '中街路', [-1125, 1120], [-1124, 1110]],
+      ['balustrade', '中街路', [-1141, 1120], [-1142, 1110]],
+      ['balustrade', '桃花坞大街', [-1104, 1124], [-1118, 1123], { off: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1043, 1147], [-1044.4, 1147], { n: 6, h: 3.9 }],
+      ['wallBits', '桃花坞大街', [-1048, 1146], [-1049.4, 1146], { n: 6, h: 3.9 }],
+      // (Second road re-sweep: right across the mouth, 2022-09 桃花坞大街 #5 looking 167°; not cut where it crosses the road.)
+      ['art', '阊门西街', [-1399.5, 1047.5], [-1389, 1048.5], { n: 0, at: 'free', across: 1 }],
+      ['signArm', '阊门西街', [-1392, 1058], null, { n: 1, reach: 4 }],
+      ['signArm', '阊门西街', [-1406, 1056], null, { n: 1, reach: 4 }],
+      ['banner', '桃花坞大街', [-1352, 1083], [-1360, 1081], { n: 0, h: 0.6 }],
+      ['wallBits', '桃花坞大街', [-1326, 1068], [-1330, 1067], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1342, 1064], [-1346, 1063], { n: 9, h: 2.5 }],
+      ['wallBits', '桃花坞大街', [-1359, 1061], [-1363, 1060], { n: 9, h: 2.5 }],
+      // Across 桃花桥路 at the west end: the blue sheet hoarding of a site along 阊门西街's west side and round the corner
+      // into 宝城桥街, camphors on the north corner (#5, #17).
+      // (B3 桃花坞大街 road re-sweep: low printed blue-and-white panels, not blue sheet, 2022-09 #5 looking 167°, 257°;
+      // no willows at its mouth. Second road re-sweep: the panels stand across the mouth, not along its west side, #5
+      // looking 167°: the `hoard` across it above.)
+      ['clearTrees', '阊门西街', [-1401, 1064], [-1400, 1040], { n: 7 }],
+      ['tree', '宝城桥街', [-1409, 1073], null, { at: 'free', n: 13 }],
+      ['tree', '宝城桥街', [-1420, 1071], null, { at: 'free', n: 12 }],
+      // 宝城桥街 (B3 fourth re-sweep, 2019-04 #1, 2017-05 #2–3; 2022-09 from (-1410,1080) and (-1392,1066)). The hoarding
+      // does not turn the corner into it: the south corner is a low white wall under tiles with trees behind it (2019-04
+      // #1 front, 2022-09 a newer two-storey house back behind, QUARTERS). The north corner a white wall with lattice
+      // windows behind a hedge, round onto 桃花桥路 as far as the green railing (#1 front and right). At #3 the north
+      // side a yard open to the lane: parked cars, a big tree, blue bins and washing on a rack (#3 right, front).
+      ['wall', '宝城桥街', [-1409, 1063], [-1436, 1057], { off: 1.2 }],
+      ['hedge', '宝城桥街', [-1411, 1062], [-1434, 1057], { off: 0.3 }],
+      ['wall', '桃花桥路', [-1413, 1066], [-1416, 1079], { off: 1.2 }],
+      ['hedge', '桃花桥路', [-1413, 1067], [-1416, 1078], { off: 0.3 }],
+      ['lowwall', '宝城桥街', [-1409, 1055], [-1432, 1050], { off: 0.6 }],
+      ['tree', '宝城桥街', [-1416, 1049], null, { at: 'free', n: 11 }],
+      ['tree', '宝城桥街', [-1427, 1047], null, { at: 'free', n: 12 }],
+      ['cars', '宝城桥街', [-1465, 1052], [-1478, 1051], { off: 1.5 }],
+      ['tree', '宝城桥街', [-1470, 1058], null, { at: 'free', n: 12 }],
+      ['tree', '宝城桥街', [-1484, 1053], null, { at: 'free', n: 11 }],
+      ['blueBins', '宝城桥街', [-1480, 1050], null],
+      ['rack', '宝城桥街', [-1473, 1056], null],
+      // 前新街 (B3 fourth re-sweep, 2017-05 #1–3). East side: a yellow wheel loader parked before the red-brick works
+      // (#1 left and back); south of it a high wall smothered in ivy over a red brick foot (#1 front); then the long
+      // peeling white yard wall to the bend, two doors under little tiled hoods in it, one red (#2 left and back). West
+      // side: hedges along the compound's forecourt (#1 right and back). The west-running end: a row of granite balls
+      // along its north edge (#2, #3 back), a tree, blue bins and a van in the yard on the north (#3 right), a hedge
+      // before the three-storey block on the south (#3 left), a green cabinet by the house past it (#3 front).
+      ['loader', '前新街', [-1083, 1314], [-1083, 1308], { off: 0.1, len: 5.8 }],
+      // (East of the line by a good margin: the compact map squeezes the lane's east side, and points a few metres east
+      // of the real lane came out on its west.)
+      ['ivy', '前新街', [-1074, 1303], [-1075, 1290], { off: 0.3, h: 4.5 }],
+      ['yardwall', '前新街', [-1075, 1289], [-1082, 1270], { off: 0.2, hoods: 1 }],
+      ['hedge', '前新街', [-1090, 1336], [-1091, 1294], { off: 0.3 }],
+      // (B3 fifth re-sweep, 2017-05 #2 looking 42°: big trees over the garden's corner by the lane, the works and the
+      // five-storey block out of sight behind them and the houses at the bend.)
+      ['tree', '前新街', [-1093, 1276], null, { at: 'free', n: 16 }],
+      ['tree', '前新街', [-1092, 1285], null, { at: 'free', n: 15 }],
+      ['balls', '前新街', [-1098, 1262], [-1118, 1257], { at: 'kerb' }],
+      ['tree', '前新街', [-1114, 1263], null, { at: 'free', n: 12 }],
+      ['blueBins', '前新街', [-1121, 1257], null],
+      ['van', '前新街', [-1126, 1258], null, { at: 'back', off: 2 }],
+      ['hedge', '前新街', [-1108, 1250], [-1126, 1248], { off: 0.3 }],
+      ['cabinet', '前新街', [-1134, 1251], null],
       // 大营弄 west of the new houses: the long whitewashed wall along the south side (fan paintings on it), a white
       // railing along its kerb (2022-09 #1–5); the rebuilt quarter's green hoarding on the north (#3).
-      ['wall', '大营弄', [-1000, 1361], [-1080, 1342]],
-      ['wall', '大营弄', [-1080, 1342], [-1150, 1326]],
+      // (B3 third re-sweep, 2022-09 #1–5: east of 前新街 the wall has no lattice windows, a row of fans painted along it
+      // instead, a five-storey block behind (the retouch after QUARTERS); west of it lattice windows (#4); at 廖家巷's
+      // corner a no-entry sign by the house (#5).)
+      ['yardwall', '大营弄', [-998, 1361], [-1084, 1342], { fans: 1, h: 1.2 }],
+      ['wall', '大营弄', [-1084, 1342], [-1142, 1329]],
       // (Two runs, broken at 前新街's mouth: one panel stood on its junction fill, B132.)
-      ['whiteRail', '大营弄', [-996, 1362], [-1072, 1345], { at: 'kerb', n: 20 }],
-      ['whiteRail', '大营弄', [-1096, 1339], [-1150, 1327], { at: 'kerb', n: 20 }],
-      ['hoard', '大营弄', [-1050, 1360], [-1102, 1352], { n: 0 }],
+      // (B3 fifth re-sweep: 前新街's mouth moved 4.5 m west along 大营弄, as the panorama has it from #3: the runs with it.)
+      ['whiteRail', '大营弄', [-996, 1362], [-1080, 1344], { at: 'kerb', n: 20 }],
+      ['whiteRail', '大营弄', [-1114, 1336], [-1144, 1328], { at: 'kerb', n: 20 }],
+      ['sign', '大营弄', [-1152, 1327], null, { at: 'kerb', n: 7 }],
+      // (B3 third re-sweep) North side: the red timber block's forecourt, a hedge along it, ginkgos and stone blocks at
+      // the kerb (#1, #2); the hoarding only from about -1060, fans on its green and black-and-yellow stripes at its foot,
+      // a no-left-turn sign before it, big trees behind (#3); then a hedge and a row of big trees before a high grey
+      // stone-faced wall (#4); at 廖家巷 the corner's forecourt: a black guard booth, a row of stone balls, dawn redwoods
+      // (#5).
+      ['hedge', '大营弄', [-998, 1369], [-1022, 1364], { off: 0.4 }],
+      ['hedge', '大营弄', [-1028, 1362], [-1048, 1358], { off: 0.4 }],
+      ['tree', '大营弄', [-1002, 1373], null, { at: 'free', n: 9, sp: 'ginkgo' }],
+      ['tree', '大营弄', [-1024, 1368], null, { at: 'free', n: 8, sp: 'ginkgo' }],
+      ['tree', '大营弄', [-1044, 1364], null, { at: 'free', n: 9, sp: 'ginkgo' }],
+      ['blocks', '大营弄', [-1006, 1366], [-1040, 1359], { at: 'kerb' }],
+      ['hoard', '大营弄', [-1060, 1357], [-1102, 1350], { n: 4 }],
+      ['sign', '大营弄', [-1080, 1355], null, { at: 'kerb', n: 8 }],
+      ['tree', '大营弄', [-1068, 1366], null, { at: 'free', n: 13 }],
+      ['tree', '大营弄', [-1090, 1362], null, { at: 'free', n: 14 }],
+      ['hedge', '大营弄', [-1106, 1348], [-1140, 1340], { off: 0.3 }],
+      ['gwall', '大营弄', [-1104, 1349], [-1142, 1340], { off: 3.5 }],
+      ['tree', '大营弄', [-1110, 1351], null, { at: 'free', n: 13 }],
+      ['tree', '大营弄', [-1122, 1348], null, { at: 'free', n: 14 }],
+      ['tree', '大营弄', [-1134, 1346], null, { at: 'free', n: 13 }],
+      ['booth', '大营弄', [-1151, 1340], [-1155, 1339], { off: 2.2, len: 1.8 }],
+      ['balls', '大营弄', [-1143, 1338], [-1150, 1337], { at: 'kerb' }],
+      ['tree', '大营弄', [-1146, 1347], null, { at: 'free', n: 10, sp: 'meta' }],
+      ['tree', '大营弄', [-1156, 1349], null, { at: 'free', n: 11, sp: 'meta' }],
       // 韩衙庄's north side: the high whitewashed wall with lattice windows (2014-05 #3–4).
-      ['wall', '韩衙庄', [-1382, 1224], [-1318, 1281]],
+      // (B3 third re-sweep: from 桃花桥路 on, grass before it at first (#2), in pieces along the lane's bends so none cuts
+      // across the lane (#4 had a gap where it did); tall dawn redwoods and parked e-bikes at the 廖家巷 end (大营弄 #5);
+      // a row of black-and-yellow bollards along 桃花桥路's kerb at the lane's south corner (#1).)
+      // (The grass past the lane's paving, which runs 1.1 m on from its edge: off 0.5.)
+      ['grass', '韩衙庄', [-1412, 1207], [-1358, 1246], { off: 0.5, n: 0.9 }],
+      ['wall', '韩衙庄', [-1414, 1206], [-1376, 1232], { off: 1.6 }],
+      ['wall', '韩衙庄', [-1376, 1232], [-1356, 1247], { off: 1.6 }],
+      ['wall', '韩衙庄', [-1356, 1247], [-1334, 1271], { off: 0.5 }],
+      ['wall', '韩衙庄', [-1334, 1271], [-1310, 1291], { off: 0.5 }],
+      ['tree', '韩衙庄', [-1176, 1338], null, { at: 'free', n: 11, sp: 'meta' }],
+      ['tree', '韩衙庄', [-1186, 1336], null, { at: 'free', n: 10, sp: 'meta' }],
+      ['ebikes', '韩衙庄', [-1190, 1330], [-1172, 1333], { off: -0.4 }],
+      ['bollards', '桃花桥路', [-1427, 1193], [-1425, 1184], { at: 'kerb' }],
+      ['rack', '韩衙庄', [-1296, 1296], null],
+      ['rack', '韩衙庄', [-1200, 1315], null],
+      // 廖家巷 (B3 third re-sweep, 2017-05, 2019-04, 2022-01 #1–5). East side by 平四路 a green mesh fence round a lawn
+      // (#2); a grey stone-faced wall under trees, grass before it, black 仿古 lamps (#3, #4 looking north); e-bikes and a
+      // tree before the modern block (#4).
+      // West side: e-bikes before the little shops (#2); trees before the estates (#3); dawn redwoods and stone balls along
+      // the kerb by the nursing home (#4); a green cabinet by the old gable at 韩衙庄 (#5). South of 大营弄 on the east
+      // scaffolding in green net up the old house (#5), cars parked in the lot at 前新街 (#1).
+      ['mesh', '廖家巷', [-1184, 1462], [-1179, 1428], { off: 0.2 }],
+      ['grass', '廖家巷', [-1184, 1462], [-1179, 1428], { off: 0.4, n: 5 }],
+      ['tree', '廖家巷', [-1170, 1450], null, { at: 'free', n: 9, sp: 'ginkgo' }],
+      ['gwall', '廖家巷', [-1178, 1424], [-1171, 1392], { off: 1.6 }],
+      ['grass', '廖家巷', [-1178, 1424], [-1171, 1392], { off: -0.2, n: 1.4 }],
+      ['gardenLamp', '廖家巷', [-1176, 1432], null],
+      ['gardenLamp', '廖家巷', [-1172, 1408], null],
+      ['gardenLamp', '廖家巷', [-1168, 1384], null],
+      ['tree', '廖家巷', [-1170, 1418], null, { at: 'free', n: 10 }],
+      ['tree', '廖家巷', [-1167, 1402], null, { at: 'free', n: 11 }],
+      ['ebikes', '廖家巷', [-1169, 1376], [-1167, 1366], { off: -0.6 }],
+      ['tree', '廖家巷', [-1162, 1360], null, { at: 'free', n: 9, sp: 'ginkgo' }],
+      ['ebikes', '廖家巷', [-1192, 1449], [-1191, 1440], { off: -0.6 }],
+      ['tree', '廖家巷', [-1194, 1420], null, { at: 'free', n: 13 }],
+      ['tree', '廖家巷', [-1192, 1404], null, { at: 'free', n: 12 }],
+      ['hedge', '廖家巷', [-1188, 1425], [-1184, 1395], { off: 0.3 }],
+      ['tree', '廖家巷', [-1179, 1356], null, { at: 'free', n: 11, sp: 'meta' }],
+      ['tree', '廖家巷', [-1178, 1347], null, { at: 'free', n: 10, sp: 'meta' }],
+      // (Not at -1177: in the compact map that stood on the carriageway, the check's 树不长在车道上.)
+      ['tree', '廖家巷', [-1186, 1385], null, { at: 'free', n: 11, sp: 'meta' }],
+      ['balls', '廖家巷', [-1171, 1360], [-1169, 1349], { at: 'kerb' }],
+      ['cabinet', '廖家巷', [-1166, 1302], null],
+      ['site', '廖家巷', [-1151, 1292], [-1150, 1280], { h: 7 }],
+      ['cars', '廖家巷', [-1146, 1236], [-1145, 1216], { off: 2 }],
+      // ===== B3 fifth re-sweep: the near things made as the panoramas have them. =====
+      // 桃花坞大街's north-east corner lot (2020-03 #4 looking 353°): cars nose-in in its yellow bays.
+      ['cars', '桃花坞大街', [-1129, 1138.5], [-1124, 1138.8], { at: 'free' }],
+      // 桃花桥路: the green public-bike posts along the kerb before the long new block (2022-09 #4 looking 85°, 175°); the
+      // notice case on the one-storey house opposite 韩衙庄 (韩衙庄 #1 looking 239°).
+      ['dock', '桃花桥路', [-1436, 1296], null, { at: 'kerb', n: 8 }],
+      ['cases', '桃花桥路', [-1439, 1186], [-1439, 1191], { h: 1.0 }],
+      // 韩衙庄's brick shed (2014-05 #4 looking 135°): corrugated asbestos over it, a heap of broken brick before it, a
+      // table under a tarp, washing on the line by it.
+      ['sheetRoof', '韩衙庄', [-1336, 1257], null],
+      ['rubble', '韩衙庄', [-1333, 1260], [-1329, 1263]],
+      ['tarpTable', '韩衙庄', [-1327, 1264], [-1325, 1266]],
+      // On the lane's house fronts (韩衙庄 #5–#7, 无名巷 2014-05; wallBits n: 0 AC unit, 1 green rain hood, 2 grey-blue
+      // one, 3 doorstep clutter, 4 washing on a pole, 7 a tiled door hood; h their height).
+      ['wallBits', '韩衙庄', [-1297.8, 1285.2], [-1297.0, 1285.6], { n: 0, h: 4.0 }],
+      ['wallBits', '韩衙庄', [-1296.0, 1286.0], [-1294.7, 1286.6], { n: 1, h: 2.4 }],
+      ['wallBits', '韩衙庄', [-1300.6, 1284.1], [-1298.3, 1285.0], { n: 4, h: 2.2 }],
+      ['wallBits', '韩衙庄', [-1301.1, 1290.4], [-1298.7, 1291.4], { n: 4, h: 2.1 }],
+      ['wallBits', '韩衙庄', [-1263.0, 1298.5], [-1261.7, 1299.0], { n: 1, h: 2.3 }],
+      ['wallBits', '韩衙庄', [-1264.9, 1297.8], [-1264.1, 1298.1], { n: 0, h: 2.0 }],
+      ['wallBits', '韩衙庄', [-1267.0, 1303.5], [-1264.5, 1304.4], { n: 3 }],
+      ['wallBits', '韩衙庄', [-1192.4, 1319.1], [-1191.1, 1319.3], { n: 7, h: 2.3 }],
+      ['wallBits', '韩衙庄', [-1194.1, 1324.8], [-1193.2, 1325.0], { n: 0, h: 2.2 }],
+      ['wallBits', '韩衙庄', [-1197.5, 1324.2], [-1195.0, 1324.7], { n: 4, h: 2.1 }],
+      ['wallBits', '韩衙庄', [-1192.6, 1325.1], [-1190.6, 1325.5], { n: 3 }],
+      ['wallBits', '韩衙庄', [-1331, 1262], [-1328.5, 1264.5], { n: 4, h: 2.4 }],
+      // 无名巷 (the compact map's 韩衙庄 there, 2014-05 #1): an AC unit and washing on the north side, tiled door hoods
+      // and a rain hood over an upper window on the south, washing and more hoods on the two-storey house east of it.
+      ['wallBits', '韩衙庄', [-1230.6, 1319.0], [-1229.8, 1319.3], { n: 0, h: 2.0 }],
+      ['wallBits', '韩衙庄', [-1236.7, 1316.7], [-1234.3, 1317.5], { n: 4, h: 2.0 }],
+      ['wallBits', '韩衙庄', [-1228.6, 1313.3], [-1227.3, 1313.8], { n: 7, h: 2.3 }],
+      ['wallBits', '韩衙庄', [-1230.8, 1312.5], [-1229.5, 1313.0], { n: 2, h: 5.0 }],
+      ['wallBits', '韩衙庄', [-1235.5, 1310.7], [-1234.2, 1311.2], { n: 7, h: 2.2 }],
+      ['wallBits', '韩衙庄', [-1222.4, 1315.7], [-1219.6, 1316.8], { n: 2, h: 5.0 }],
+      ['wallBits', '韩衙庄', [-1224.3, 1315.0], [-1221.5, 1316.1], { n: 4, h: 2.2 }],
     ];
     const nearOn = (name, x, y) => {
       let best = null;
@@ -8747,7 +9924,14 @@ let yardTrees = 0;
         }
         frontage.walls = out;
         // (And an estate's low yard wall on the same line, B117: 西美巷's lattice-windowed wall replaces it.)
-        for (let i = yardWalls.length - 4; i >= 0; i -= 4) if (near((yardWalls[i] + yardWalls[i + 2]) / 2, (yardWalls[i + 1] + yardWalls[i + 3]) / 2)) yardWalls.splice(i, 4);
+        // (The bare cement runs are listed by run number: the ones after a run taken out move down one. B3 fourth
+        // re-sweep: they pointed at the wrong runs once a later find cleared an earlier wall.)
+        for (let i = yardWalls.length - 4; i >= 0; i -= 4) {
+          if (!near((yardWalls[i] + yardWalls[i + 2]) / 2, (yardWalls[i + 1] + yardWalls[i + 3]) / 2)) continue;
+          yardWalls.splice(i, 4);
+          const run = i / 4;
+          for (let k = yardCement.length - 1; k >= 0; k--) { if (yardCement[k] === run) yardCement.splice(k, 1); else if (yardCement[k] > run) yardCement[k]--; }
+        }
       }
     };
     /** The pieces of a→b clear of the other roads that cross it (a lane into the lot behind a hoarding keeps its mouth). */
@@ -8796,7 +9980,7 @@ let yardTrees = 0;
       52: [-0.42, 0.42, -0.42, 0.42], 53: [-2.28, 2.0, -0.15, 0.15], 54: [-0.95, 0.95, -0.06, 0.06], 55: [-0.3, 0.3, -0.2, 0.2],
       56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
       60: [-0.05, 0.05, -0.05, 0.05], 32: [-0.62, 0.62, -0.62, 0.62], 61: [-1.0, 1.0, -0.04, 0.04],
-      62: [-1.0, 1.0, -0.05, 0.05], 63: [-1.0, 1.0, -0.05, 0.05],
+      62: [-1.0, 1.0, -0.05, 0.05], 63: [-1.0, 1.0, -0.05, 0.05], 15: [-0.11, 0.11, -0.11, 0.11],
     };
     /** Whether a ring overlaps a building or a house, by their outlines (the 0.5 m raster, padded, shut 因果巷's dock out of a 3 m forecourt, B119). */
     const onBuilding = (ring) => {
@@ -8840,7 +10024,9 @@ let yardTrees = 0;
       }
       return null;
     };
-    const KIND = { art: 0, hoard: 1, ad: 2, stall: 3, banner: 4, railwall: 5, archway: 6, balustrade: 7, wallart: 8, cases: 9, gantry: 10, pennants: 11, corridor: 12 };
+    const KIND = { art: 0, hoard: 1, ad: 2, stall: 3, banner: 4, railwall: 5, archway: 6, balustrade: 7, wallart: 8, cases: 9, gantry: 10, pennants: 11, corridor: 12, signArm: 13, lowwall: 14, booth: 15, mesh: 17, loader: 18, ivy: 19, doorHood: 20,
+      // (B3 fifth re-sweep) tall lamps, a shed's asbestos roof, rubble, a tarped table, what hangs on a house front.
+      mastLamp: 21, sheetRoof: 22, rubble: 23, tarpTable: 24, wallBits: 25, poleKit: 27 };
     // [amenity kind, spacing (0: one)]
     const FIX = {
       cones: [35, 1.4], posts: [36, 1.2], balls: [37, 1.6], bollards: [38, 1.5], water: [42, 1.6], crowd: [43, 2.1],
@@ -8857,6 +10043,9 @@ let yardTrees = 0;
       kerbRail: [61, 2.1],
       // (B132) the white pedestrian railing along a kerb (大营弄) and the dark green steel one (桃花桥路), 2 m panels.
       whiteRail: [62, 2.1], greenRail: [63, 2.1],
+      // (B3 third re-sweep) the black 仿古 lamp with a square lantern, the moat walk's garden lamp (B71): 廖家巷 by the
+      // compound's grass (全景 2017-05 #3, 2019-04 #4).
+      gardenLamp: [15, 0],
     };
     const CAR = { truck: 3, van: 4, container: 5, lorry: 6, crane: 7 };
     const tally = {}, scape = street, gaveWay = [];
@@ -8865,7 +10054,103 @@ let yardTrees = 0;
       const L0 = lineOn(street, p0, p1, at, opts.off ?? 0, opts.len);
       if (!L0) { log(`[mini] 扫街补的街头元素：没有${street}`); continue; }
       const { a, b, M } = L0, len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / (len || 1), uy = (b[1] - a[1]) / (len || 1);
-      if (what in KIND) {
+      if (what === 'signArm') {
+        // (B3 re-sweep) A direction sign on an arm: its pole on the kerb of the side the point is on, the arm reaching
+        // opts.n metres out across the street (square to it), 5.6 m up.
+        // (opts.at 'free': its pole where given, off the kerb on a corner's open ground, B3 桃花坞大街 second road re-sweep.)
+        const K = lineOn(street, p0, null, opts.at ?? 'kerb', 0);
+        // (opts.n 1: a signal mast, its reach opts.reach: B3 桃花坞大街 road re-sweep.)
+        const dx = K.M.x - K.a[0], dy = K.M.y - K.a[1], dl = Math.hypot(dx, dy) || 1, reach = opts.n === 1 ? opts.reach ?? 4 : opts.n === 3 ? 2.6 : opts.n ?? 6;
+        const tip = [K.a[0] + (dx / dl) * reach, K.a[1] + (dy / dl) * reach];
+        const spot = placeFree(K.a[0], K.a[1], 0, [-0.25, 0.25, -0.25, 0.25], [-dx / dl, -dy / dl], K.M.ux, K.M.uy, street);
+        if (!spot) { tally['signArm 让路'] = (tally['signArm 让路'] ?? 0) + 1; gaveWay.push(`${street}signArm`); continue; }
+        const shift = [spot[0] - K.a[0], spot[1] - K.a[1]];
+        finds.push(r1(spot[0]), r1(spot[1]), r1(tip[0] + shift[0]), r1(tip[1] + shift[1]), KIND.signArm, opts.n === 1 || opts.n === 3 ? opts.n : 0, opts.h ?? 5.6);
+      } else if (what === 'pole') {
+        // (B3 桃花坞大街 road re-sweep 11-07) A concrete utility pole (B67's) where the panorama has one, at the kerb (or
+        // opts.at) on the point's side; the overhead lines run between the poles of one opts.run in list order; opts.n what
+        // it carries (FindKind.PoleKit: 1 an orange and white reflective sleeve, 2 a transformer).
+        const K = lineOn(street, p0, null, opts.at ?? 'kerb', opts.off ?? 0);
+        poles.push(r1(K.a[0]), r1(K.a[1]), Math.round(Math.atan2(K.M.uy, K.M.ux) * 1000) / 1000, opts.run ?? 900);
+        if (opts.n) finds.push(r1(K.a[0]), r1(K.a[1]), r1(K.a[0] + K.M.ux * 0.5), r1(K.a[1] + K.M.uy * 0.5), KIND.poleKit, opts.n, 0);
+        tally.pole = (tally.pole ?? 0) + 1;
+      } else if (what === 'bikes') {
+        // A bicycle or two leant at a door, square to the line (B3 桃花坞大街 #2 looking 78°).
+        const fs = (M.x - a[0]) * -uy + (M.y - a[1]) * ux < 0 ? -1 : 1, face = Math.atan2(-ux * fs, uy * fs);
+        scape.vehicles.push(r1(a[0]), r1(a[1]), Math.round(face * 1000) / 1000, VEHICLE.BIKE, 2);
+      } else if (what === 'mastLamp') {
+        // (B3 fifth re-sweep) A tall lamp at the point (kerb by default), its heads turned to the street: a→b along it with
+        // the street on the right, 1 m.
+        const K = lineOn(street, p0, null, opts.at ?? 'kerb', opts.off ?? 0);
+        const tx = K.M.x - K.a[0], ty = K.M.y - K.a[1], tl = Math.hypot(tx, ty) || 1, dx = -ty / tl, dy = tx / tl;
+        const spot = placeFree(K.a[0], K.a[1], 0, [-0.45, 0.45, -0.45, 0.45], [-tx / tl, -ty / tl], K.M.ux, K.M.uy, street);
+        if (!spot) { tally['mastLamp 让路'] = (tally['mastLamp 让路'] ?? 0) + 1; gaveWay.push(`${street}mastLamp`); continue; }
+        finds.push(r1(spot[0]), r1(spot[1]), r1(spot[0] + dx), r1(spot[1] + dy), KIND.mastLamp, opts.n ?? 0, opts.h ?? 0);
+      } else if (what === 'sheetRoof') {
+        // (B3 fifth re-sweep) A corrugated asbestos roof over the shed nearest the point (a bare-brick one first): over its
+        // whole footprint from its wall nearest the street, at its height.
+        const [px, py] = warp(...p0);
+        let best = null;
+        for (const q of outBuildings) {
+          if (q.gone || q.h > 4) continue;
+          const [cx, cy] = ringCentre(q.p), d = Math.hypot(cx - px, cy - py) - (q.bk ? 3 : 0);
+          if (d < 10 && (!best || d < best.d)) best = { q, d };
+        }
+        if (!best) { tally['sheetRoof 没有棚'] = (tally['sheetRoof 没有棚'] ?? 0) + 1; continue; }
+        const P = signedArea(unflat(best.q.p)) > 0 ? unflat(best.q.p) : unflat(best.q.p).reverse();
+        let edge = null;
+        for (let k = 0; k < P.length; k++) {
+          const [ax, ay] = P[k], [bx, by] = P[(k + 1) % P.length], d = Math.hypot((ax + bx) / 2 - M.x, (ay + by) / 2 - M.y);
+          if (Math.hypot(bx - ax, by - ay) > 1.5 && (!edge || d < edge.d)) edge = { ax, ay, bx, by, d };
+        }
+        const L = Math.hypot(edge.bx - edge.ax, edge.by - edge.ay), nx = (edge.by - edge.ay) / L, ny = -(edge.bx - edge.ax) / L;
+        const depth = Math.max(...P.map(([x, y]) => -((x - edge.ax) * nx + (y - edge.ay) * ny)));
+        // (Its flat roof's parapet would stand through it: none, b.sr.)
+        best.q.fl = 1;
+        best.q.sr = 1;
+        finds.push(...[edge.ax, edge.ay, edge.bx, edge.by].map(r1), KIND.sheetRoof, Math.round(depth * 10), r1(best.q.h + 0.05));
+      } else if (what === 'moon') {
+        // (B3 re-sweep) A garden's whitewashed wall with a moon gate (月洞门) in its middle: the two runs either side of a
+        // 2.6 m opening, and the gate (gardenWalls.ts draws an opening this narrow as a moon gate).
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, half = 1.3;
+        for (const [pa, pb] of openings(street, a, [mx - ux * half, my - uy * half])) gardenWalls.push([...pa, ...pb].map(r1));
+        for (const [pa, pb] of openings(street, [mx + ux * half, my + uy * half], b)) gardenWalls.push([...pa, ...pb].map(r1));
+        gardenGates.push(r1(mx), r1(my), Math.round(Math.atan2(uy, ux) * 1000) / 1000, 2.6, 0, 0);
+        clearAlong(a, b, 1.5, true);
+      } else if (what === 'hedge') {
+        // (B3 re-sweep) A clipped hedge along the line: shrubs close together.
+        const n = Math.max(1, Math.round(len / 0.9));
+        for (let k = 0; k <= n; k++) scape.trees.push(r1(a[0] + ux * len * k / n), r1(a[1] + uy * len * k / n), 0.75, TREE.SHRUB);
+      } else if (what === 'clearWillows') {
+        // (B3 桃花坞大街 road re-sweep) No weeping willow within opts.n metres of the line: the canal's willows the map lines
+        // its banks with show along 桃花坞大街, whose panoramas have none.
+        const pad = opts.n ?? 20;
+        for (let i = scape.trees.length - TREE_STRIDE; i >= 0; i -= TREE_STRIDE) if (scape.trees[i + 3] === TREE.WILLOW && closestOnSegment(scape.trees[i], scape.trees[i + 1], a[0], a[1], b[0], b[1])[2] < pad) scape.trees.splice(i, TREE_STRIDE);
+      } else if (what === 'clearTrees') {
+        // (B3 second re-sweep) No tree within opts.n metres of the line a→b: 桃坞桥's banks have camphors on granite, not
+        // the willows the canal banks get.
+        const pad = opts.n ?? 10;
+        for (let i = scape.trees.length - 4; i >= 0; i -= 4) if (closestOnSegment(scape.trees[i], scape.trees[i + 1], a[0], a[1], b[0], b[1])[2] < pad) scape.trees.splice(i, 4);
+      } else if (what === 'tree') {
+        // (B3 re-sweep) A big camphor where it stands; opts.n its size in tenths.
+        // (B3 third re-sweep) opts.sp another kind: 'ginkgo', 'meta' a dawn redwood (水杉).
+        scape.trees.push(r1(a[0]), r1(a[1]), (opts.n ?? 12) / 10, { ginkgo: TREE.GINKGO, meta: TREE.METASEQUOIA }[opts.sp] ?? TREE.CAMPHOR);
+      } else if (what === 'parked') {
+        // (B3 桃花坞大街 road re-sweep) Cars parked nose to tail along the kerb in the bays, 5.4 m apart (2022-09 #8, #12).
+        const n = Math.max(1, Math.floor(len / 5.4) + 1);
+        for (let k = 0; k < n; k++) {
+          const hsh = hash01(Math.round(a[0] * 7 + k * 13));
+          scape.vehicles.push(r1(a[0] + ux * 5.4 * k), r1(a[1] + uy * 5.4 * k), Math.round((Math.atan2(uy, ux) + (hsh < 0.5 ? Math.PI : 0)) * 1000) / 1000, VEHICLE.CAR, Math.floor(hsh * 8));
+        }
+      } else if (what === 'ebikes' || what === 'cars') {
+        // (B3 re-sweep) Parked side by side square to the line, noses away from the street: e-bikes 0.8 m apart, cars 2.6.
+        const step = what === 'cars' ? 2.6 : 0.8, n = Math.max(1, Math.floor(len / step) + 1);
+        const fs = (M.x - a[0]) * -uy + (M.y - a[1]) * ux < 0 ? -1 : 1, face = Math.atan2(-ux * fs, uy * fs);
+        for (let k = 0; k < n; k++) {
+          const hsh = hash01(Math.round(a[0] * 7 + k * 13));
+          scape.vehicles.push(r1(a[0] + ux * step * k), r1(a[1] + uy * step * k), Math.round((face + (hsh - 0.5) * 0.12) * 1000) / 1000, what === 'cars' ? VEHICLE.CAR : VEHICLE.EBIKE, Math.floor(hsh * 8));
+        }
+      } else if (what in KIND) {
         if (what === 'stall') {
           // Stalls of 2.6 m with a metre between, each built out toward the street from the line (its trestles 1.1 m,
           // the stool 0.6 more, the crates 0.9 m past its end), set back from the line as far as 1.5 m to keep it
@@ -8882,7 +10167,7 @@ let yardTrees = 0;
             finds.push(...[...put[0], ...put[1]].map(r1), KIND.stall, finds.length / FIND_STRIDE % 8, 0);
           }
           clearAlong(a, b, 2.5, false);
-        } else if (what === 'ad' || what === 'banner' || what === 'archway' || what === 'wallart' || what === 'cases' || what === 'gantry') {
+        } else if (what === 'ad' || what === 'banner' || what === 'archway' || what === 'wallart' || what === 'cases' || what === 'gantry' || what === 'wallBits') {
           // What hangs on a wall goes onto the nearest house front behind the line, a few cm proud of it (B116: at the
           // pavement's back they stood inside the houses or out in the open).
           let [pa, pb] = [a, b];
@@ -8890,15 +10175,19 @@ let yardTrees = 0;
             const shift = toWall(a, b, ux, uy), nx = -uy, ny = ux;
             if (shift !== null) { pa = [a[0] + nx * shift, a[1] + ny * shift]; pb = [b[0] + nx * shift, b[1] + ny * shift]; }
             // No wall behind it: an advert or a banner stands on posts of its own (a negative h), a painting or a case is left out.
-            else if (what === 'wallart' || what === 'cases') { tally[`${what} 没有墙`] = (tally[`${what} 没有墙`] ?? 0) + 1; continue; }
+            else if (what === 'wallart' || what === 'cases' || what === 'wallBits') { tally[`${what} 没有墙`] = (tally[`${what} 没有墙`] ?? 0) + 1; continue; }
           }
           const standing = what !== 'archway' && what !== 'gantry' && pa === a;
           finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, standing ? -(opts.h || 2) : opts.h ?? 0);
           if (what === 'archway') clearAlong(a, b, 3, true);
         } else {
           // (Runs on the ground open where another road crosses: 察院场北's lot lane off 人民路, B115.)
-          for (const [pa, pb] of openings(street, a, b)) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
-          clearAlong(a, b, 1.5, true);
+          // (opts.across: right across a road shut behind it, not cut where it crosses: 阊门西街's mouth, B3 桃花坞大街 second
+          // road re-sweep.)
+          for (const [pa, pb] of opts.across ? [[a, b]] : openings(street, a, b)) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
+          // (A door hood goes on the yard wall it is listed with, and a parked loader stands before one: neither takes
+          // the walls away, B3 fourth re-sweep.)
+          clearAlong(a, b, 1.5, what !== 'doorHood' && what !== 'loader' && what !== 'rubble' && what !== 'tarpTable');
         }
       } else if (what in FIX) {
         const [kind, step] = FIX[what];
@@ -8943,12 +10232,37 @@ let yardTrees = 0;
       } else if (what === 'wall') {
         for (const [pa, pb] of openings(street, a, b)) gardenWalls.push([...pa, ...pb].map(r1));
         clearAlong(a, b, 1.5, true);
-      } else if (what === 'ywall' || what === 'wwall') {
+      } else if (what === 'yardwall') {
+        // (B3 third re-sweep) A whitewashed wall 2.5 m high under grey tiles with no lattice windows, in pieces under 6 m
+        // so none has a door (大营弄's south side, 全景 2022-09 #1–3); opts.n 1 bare grey cement; opts.fans: fans painted
+        // along its street face, opts.fans - 1 the first picture, opts.h their foot.
+        clearAlong(a, b, 1.5, true);
+        for (const [pa, pb] of openings(street, a, b)) {
+          const L1 = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), k = Math.max(1, Math.ceil(L1 / 5.5));
+          for (let i = 0; i < k; i++) {
+            if (opts.n === 1) yardCement.push(yardWalls.length / 4);
+            yardWalls.push(...[pa[0] + (pb[0] - pa[0]) * i / k, pa[1] + (pb[1] - pa[1]) * i / k, pa[0] + (pb[0] - pa[0]) * (i + 1) / k, pa[1] + (pb[1] - pa[1]) * (i + 1) / k].map(r1));
+          }
+          if (opts.fans) finds.push(...[...pa, ...pb].map(r1), 16, opts.fans - 1, opts.h ?? 0);
+          // (B3 fourth re-sweep) opts.hoods: a door under a little tiled hood (门罩) in the middle of each run of 2.4 m or
+          // more, on the wall's own line, every other one red (前新街 2017-05 #2).
+          if (opts.hoods && L1 >= 2.4) {
+            const mx = (pa[0] + pb[0]) / 2, my = (pa[1] + pb[1]) / 2, dx = (pb[0] - pa[0]) / L1, dy = (pb[1] - pa[1]) / L1;
+            finds.push(...[mx - dx * 0.9, my - dy * 0.9, mx + dx * 0.9, my + dy * 0.9].map(r1), KIND.doorHood, (tally.doorHood = (tally.doorHood ?? 0) + 1) % 2, 0);
+          }
+        }
+      } else if (what === 'grass') {
+        // (B3 third re-sweep) A strip of grass along the line, opts.n metres deep away from the street (韩衙庄's north side
+        // before its wall, 2014-05 #2; 廖家巷's lawn behind the mesh fence, 2022-01 #2).
+        const d = opts.n ?? 2, ax2 = -uy * d, ay2 = ux * d;
+        const ring = [a[0], a[1], b[0], b[1], b[0] + ax2, b[1] + ay2, a[0] + ax2, a[1] + ay2].map(r1);
+        green.push({ p: signedArea(unflat(ring)) > 0 ? ring : unflat(ring).reverse().flat(), k: 0 });
+      } else if (what === 'ywall' || what === 'wwall' || what === 'gwall') {
         // A temple's yellow wall under dark tiles (城隍庙's back lanes, C5, B116), or a 3.8 m whitewashed one round a
         // cleared lot (新春巷, C6, B117): street wall pieces in WALL_COLOR.
         for (const [pa, pb] of openings(street, a, b)) {
           const L1 = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), k = Math.max(1, Math.round(L1 / 2));
-          for (let i = 0; i < k; i++) frontage.walls.push(...[pa[0] + (pb[0] - pa[0]) * i / k, pa[1] + (pb[1] - pa[1]) * i / k, pa[0] + (pb[0] - pa[0]) * (i + 1) / k, pa[1] + (pb[1] - pa[1]) * (i + 1) / k].map(r1), what === 'wwall' ? WALL_COLOR.white : WALL_COLOR.yellow);
+          for (let i = 0; i < k; i++) frontage.walls.push(...[pa[0] + (pb[0] - pa[0]) * i / k, pa[1] + (pb[1] - pa[1]) * i / k, pa[0] + (pb[0] - pa[0]) * (i + 1) / k, pa[1] + (pb[1] - pa[1]) * (i + 1) / k].map(r1), what === 'wwall' ? WALL_COLOR.white : what === 'gwall' ? WALL_COLOR.grey : WALL_COLOR.yellow);
         }
         clearAlong(a, b, 1.2, false);
       } else if (what === 'site') {
@@ -9057,6 +10371,19 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.lm) { o.lm = out.lm; if (out.lmf != null) o.lmf = out.lmf; }
   if (out.lf) o.lf = out.lf;
   if (out.gw) o.gw = 1;
+  // (B3 third re-sweep: the lane-lining kinds' roller doors, bare brick and flat roofs never reached the map; the
+  // garage block on 桃花坞大街 had its doors only by chance.)
+  if (out.sh) o.sh = 1;
+  if (out.bk) o.bk = out.bk;
+  // (B3 桃花坞大街 road re-sweep) Whitewashed all round, no bare brick side walls by chance.
+  if (out.ww) o.ww = 1;
+  if (out.nw) o.nw = 1;
+  // (B3 fourth re-sweep) Walls tarred black a metre up from the ground (无名巷 2014-05 #1).
+  if (out.dk) o.dk = 1;
+  if (out.fl) o.fl = 1;
+  if (out.cl) o.cl = 1;
+  if (out.rr) o.rr = 1;
+  if (out.sr) o.sr = 1;
   if (out.od || ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p)))) { o.od = 1; oldWalls++; }
   const fr = [];
   fronts?.forEach((f, i) => { if (f !== FRONT_NONE) fr.push(i, f); });
@@ -9252,6 +10579,23 @@ const boundaryOut = [...boundary];
   const measured = new Set(Object.entries(PROFILES).filter(([, p]) => (!p.fronts || p.road) && p.layout !== false).map(([n]) => n));
   log(`[mini] lanes each way (R55): ${JSON.stringify(laneCounts(kept, nameOf, measured, inTownNew))}`);
 }
+// 桃花坞大街 between 中街路 and 桃花桥路 has no weeping willows in sight (全景 2022-09 #5–17; B3 road re-sweep): the
+// canal banks' willows behind its houses, planted after the sweep's finds, go within 25 m of it.
+{
+  const tw = kept.filter((r) => nameOf(r.n) === '桃花坞大街' && r.o && !r.b);
+  let n = 0;
+  for (let i = street.trees.length - TREE_STRIDE; i >= 0; i -= TREE_STRIDE) {
+    if (street.trees[i + 3] !== TREE.WILLOW) continue;
+    const x = street.trees[i], y = street.trees[i + 1];
+    if (tw.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2] < 25) return true; return false; })) { street.trees.splice(i, TREE_STRIDE); n++; }
+  }
+  log(`[mini] 桃花坞大街两边的垂柳拿掉 ${n} 棵`);
+  // 阊门西街 is shut behind the works' hoarding across its mouth (2022-09 桃花坞大街 #5 looking 167°): the town's traffic
+  // keeps out of it (nt, as behind a barrier gate).
+  let g = 0;
+  for (const r of kept) if (nameOf(r.n) === '阊门西街' && !r.nt) { r.nt = 1; g++; }
+  log(`[mini] 阊门西街封路 ${g} 段`);
+}
 // ---------- 苏州站南广场 and the ferry to 平门 (ISSUES B74) ----------
 // Last of all, so the town's houses, shops, trees and cars stay as they were: the square's ground is cleared, the
 // moat's bank along it made a straight quay, the landings and the ferry's round laid out (scripts/lib/stationSquare.mjs).
@@ -9299,6 +10643,8 @@ const world = {
   compoundGates: frontage.gates,
   estateGates,
   yellowBoxes,
+  paintMarks,
+  bridgeWalks,
   rowBoats,
   rockeries,
   mounds,

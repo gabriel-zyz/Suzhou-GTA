@@ -709,9 +709,14 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       for (let i = 0; i < f.pts.length && !road; i += 2) {
         const x = f.pts[i], y = f.pts[i + 1];
         if (g.pavements.contains(x, y) || belts.contains(x, y) || paved.paves(x, y) || terrain.deckAt(x, y)) continue;
-        const e = carriagewayAt(x, y, 0.1);
+        // (A works' hoarding right across a road shut behind it is the road's end, not in its way: 阊门西街's mouth, B3
+        // 桃花坞大街 second road re-sweep.)
+        const across = f.what.startsWith('扫街 Hoard');
+        const e = carriagewayAt(x, y, 0.1, (q) => across && q.gated);
+        let shut = false;
+        if (across) graph.forEachNear(x, y, 8, (q: GraphEdge, _s: number, d: number) => { if (q.gated && d < q.w / 2 + 0.5) shut = true; });
         if (e) road = `压${nameOf(e)}车道 ${fmt(x, y)}`;
-        else if (terrain.junctionFillAt(x, y) && !byWall(x, y)) road = `压路口补底 ${fmt(x, y)}`;
+        else if (terrain.junctionFillAt(x, y) && !byWall(x, y) && !shut) road = `压路口补底 ${fmt(x, y)}`;
       }
       if (road) { onRoad.push([cx, cy, `${label()} ${road}`]); continue; }
       // Across the pavement it stands on: the free width beside it on either side, 0.6 m at least for someone to get by.

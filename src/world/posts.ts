@@ -36,7 +36,7 @@ const MAX_DOWN = 48;
 const TRUNK: Partial<Record<TreeKind, number>> = {
   [TreeKind.Camphor]: 0.24, [TreeKind.Plane]: 0.27, [TreeKind.Willow]: 0.2, [TreeKind.Osmanthus]: 0.22, [TreeKind.Pine]: 0.2,
   [TreeKind.Maple]: 0.11, [TreeKind.Ginkgo]: 0.2, [TreeKind.Pot]: 0.32, [TreeKind.PlaneStreet]: 0.27, [TreeKind.CamphorStreet]: 0.24,
-  [TreeKind.Planter]: 0.66, [TreeKind.GinkgoGold]: 0.2, [TreeKind.GinkgoGoldStreet]: 0.2, [TreeKind.CrapeMyrtle]: 0.12, [TreeKind.Palm]: 0.13,
+  [TreeKind.Planter]: 0.66, [TreeKind.GinkgoGold]: 0.2, [TreeKind.GinkgoGoldStreet]: 0.2, [TreeKind.CrapeMyrtle]: 0.12, [TreeKind.Palm]: 0.13, [TreeKind.Metasequoia]: 0.2,
 };
 /** A trunk thinner than this (m) snaps: a young tree, a maple, an osmanthus's stems. */
 const SAPLING = 0.13;

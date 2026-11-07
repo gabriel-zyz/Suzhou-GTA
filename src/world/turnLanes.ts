@@ -53,7 +53,8 @@ export function carLanes(e: GraphEdge): number[] {
   if (e.s === RoadStandard.Pedestrian && e.oneway) return [0];
   const out: number[] = [];
   if (e.oneway) {
-    const left = -e.w / 2, width = e.w - e.fence - e.belt;
+    // (Left of the parking bays along its kerb, a one-way half of a street drawn together across a yellow line, B3.)
+    const left = -e.w / 2, width = e.w - e.fence - e.belt - (e.bays ? PARKING_BAY : 0);
     const n = laneCount(e, width);
     for (let i = 0; i < n; i++) out.push(left + ((i + 0.5) * width) / n);
   } else if (paintsBikeLanes(e)) {

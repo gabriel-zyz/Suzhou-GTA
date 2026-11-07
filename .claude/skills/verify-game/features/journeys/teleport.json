@@ -1,0 +1,44 @@
+[
+  {
+    "read": "window.__p = { x: g.player.position.x, z: g.player.position.z }, ({ x: +g.player.position.x.toFixed(1), y: +(-g.player.position.z).toFixed(1) })",
+    "label": "start position"
+  },
+  {
+    "key": "KeyT",
+    "label": "press T (next landmark)"
+  },
+  {
+    "until": "Math.hypot(g.player.position.x - window.__p.x, g.player.position.z - window.__p.z) > 50",
+    "timeout": 8000,
+    "label": "player moved more than 50 m"
+  },
+  {
+    "read": "({ x: +g.player.position.x.toFixed(1), y: +(-g.player.position.z).toFixed(1) })",
+    "label": "landed at"
+  },
+  {
+    "wait": 2500
+  },
+  {
+    "shot": "landmark-1"
+  },
+  {
+    "read": "window.__p = { x: g.player.position.x, z: g.player.position.z }, true",
+    "label": "remember first landmark"
+  },
+  {
+    "key": "KeyT",
+    "label": "press T again"
+  },
+  {
+    "until": "Math.hypot(g.player.position.x - window.__p.x, g.player.position.z - window.__p.z) > 50",
+    "timeout": 8000,
+    "label": "moved on to the second landmark"
+  },
+  {
+    "wait": 2500
+  },
+  {
+    "shot": "landmark-2"
+  }
+]

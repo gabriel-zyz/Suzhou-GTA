@@ -293,6 +293,8 @@ export interface Deck {
   /** A moat bridge's carriageways and what divides them (MoatBridgeData cw and m), for canals.ts to paint and fence. */
   lanes?: number[];
   median?: number;
+  /** Raised this far all over (a bridge's terrace level with its pavements, WorldData.bridgeWalks). */
+  lift?: number;
 }
 
 /** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
@@ -313,7 +315,7 @@ export const MOAT_PARAPET = 1.1;
 
 /** Walking height on a deck at distance s. */
 export function deckHeight(d: Deck, s: number): number {
-  if (!d.arched && !d.rise) return DECK_BASE;
+  if (!d.arched && !d.rise) return DECK_BASE + (d.lift ?? 0);
   const L = d.line.length;
   if (d.plateau) {
     const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
@@ -1296,6 +1298,20 @@ export class Terrain {
         if (isPaved(standardOf(r))) this.decks[d].paved = true;
       }
     });
+    // (B3 fifth re-sweep) A bridge's paved terraces either side, level with its pavements, a granite balustrade along the
+    // outer edge only (中街路's 桃坞桥: the water out of sight behind it, 全景 2022-09 #3).
+    const walks = world.bridgeWalks ?? [];
+    for (let i = 0; i + 4 < walks.length; i += 5) {
+      const first = this.decks.length;
+      this.addCrossings(polyline(walks.slice(i, i + 4)), walks[i + 4], RoadClass.Footway, true, true);
+      for (let d = first; d < this.decks.length; d++) {
+        const deck = this.decks[d];
+        deck.lift = MOAT_KERB;
+        deck.paved = true;
+        deck.parapet = Parapet.Stone;
+        deck.rails[1] = [];
+      }
+    }
     // Untagged roads across water: flat culverts at street level.
     roads.forEach((r) => {
       if (r.b || r.p.length < 4) return;

@@ -25,7 +25,7 @@ export const BOND_CODES = { herringbone: 1, bond: 2, along: 3, old: 4 };
 /** How each brick lane's bricks are laid, where it isn't 'bond' (百度全景, the ground views cropped at 1.6x, 11-05). */
 export const BONDS = {
   // 人字纹: the zigzag along the lane.
-  财神里弄: 'herringbone', 王天井巷: 'herringbone', 花驳巷: 'herringbone', 海红坊: 'herringbone', 吴直殿巷: 'herringbone', 八宝街: 'herringbone',
+  财神里弄: 'herringbone', 桃花坞大街: 'herringbone', 王天井巷: 'herringbone', 花驳巷: 'herringbone', 海红坊: 'herringbone', 吴直殿巷: 'herringbone', 八宝街: 'herringbone',
   // Old pavers, worn round and sunk, wide dirty joints, patched.
   敬文里: 'old', 骆驼桥浜: 'old', 河沿街: 'old', 高师巷: 'old', 古吴路: 'old', 祥符寺巷: 'old', 曹胡徐巷: 'old', 书院弄: 'old', 潘儒巷: 'old', 皇宫后: 'old',
   // Rows along the lane.
@@ -147,6 +147,15 @@ export const POINTS = [
   ['韩衙庄', 'b', -1299, 1288], ['韩衙庄', 'b', -1265, 1301], ['韩衙庄', 'b', -1230, 1316], ['韩衙庄', 'b', -1193, 1322],
   ['宝城桥街', 'a', -1405, 1060], ['宝城桥街', 'a', -1443, 1051], ['宝城桥街', 's', -1473, 1047],
   ['前新街', 's', -1085, 1307], ['前新街', 's', -1093, 1263], ['前新街', 's', -1120, 1252],
+  // B3 re-sweep: 桃花坞大街 west of 单家桥, a lane now (roadStandard.mjs PAVED_CAR_PARTS `narrow.lane`): grey pavers in
+  // herringbone down the middle, slabs at the walls (全景 2020-03 looking down at (-1000,1151), (-958,1159), (-929,1165);
+  // 2022-09 (-878,1175); B3 #1–3, C3 #2–6); asphalt at its mouth on 中街路 (2020-03 B3 #4).
+  ['桃花坞大街', 'b', -805, 1198], ['桃花坞大街', 'b', -846, 1183], ['桃花坞大街', 'b', -878, 1175], ['桃花坞大街', 'b', -929, 1165],
+  ['桃花坞大街', 'b', -958, 1159], ['桃花坞大街', 'b', -1000, 1151], ['桃花坞大街', 'b', -1040, 1142], ['桃花坞大街', 'b', -1082, 1136],
+  // (B3 桃花坞大街 road re-sweep 11-07: the brick runs on to within a few metres of the mouth, 2020-03 #3 looking 264°; the
+  // asphalt only in the mouth itself, #4. Second road re-sweep: the mouth's asphalt runs some twenty metres in, past the
+  // four-storey block, 2020-03 #4 looking 83°.)
+  ['桃花坞大街', 'b', -1094, 1135], ['桃花坞大街', 'a', -1108, 1133], ['桃花坞大街', 'a', -1119, 1132],
 ];
 
 /** A point this far (compact-map metres) from any lane of its name marks nothing. */

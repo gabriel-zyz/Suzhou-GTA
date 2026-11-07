@@ -199,8 +199,11 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
       // Tarmac (the street's lines are painted on by markings.ts).
       b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
     } else {
-      // Paving slabs laid across the deck.
-      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.deck, UP, {
+      // Paving slabs laid across the deck; a bridge's terrace (d.lift) in the pavements' grey brick.
+      if (d.lift) b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.paving, UP, {
+        kind: Facade.Sidewalk, seed: seed + 9, uv: [[sa / SIDEWALK_BAY, outer], [sa / SIDEWALK_BAY, -outer], [sb / SIDEWALK_BAY, -outer], [sb / SIDEWALK_BAY, outer]],
+      });
+      else b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.deck, UP, {
         kind: Facade.Paving, seed, uv: [[outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sa], [-outer / PAVING_BAY, sb], [outer / PAVING_BAY, sb]],
       });
     }

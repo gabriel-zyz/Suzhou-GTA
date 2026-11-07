@@ -99,6 +99,8 @@ export class Shops {
     const signs = signIndex(world);
     world.buildings.forEach((b, bi) => {
       if (b.s !== BuildingStyle.Traditional && b.s !== BuildingStyle.Modern && b.s !== BuildingStyle.Commercial) return;
+      // (Shops long shut behind their roller shutters, b.cl: no shop opens in them, B3 fifth re-sweep.)
+      if (b.cl) return;
       const fr = b.fr ?? [];
       const n = b.p.length / 2;
       const rooms: number[][] = [];

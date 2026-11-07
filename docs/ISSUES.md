@@ -1302,6 +1302,13 @@
   - 路面规范 docs/road-standard.md「标线」补了一条。
 - **检查**：控制台 `[markings] … 5 yellow boxes`；F3 `对照-003` 前方、`对照-006` #12 前方地上黄网格。以后扫到的写进 `YELLOW_BOXES`。
 
+### R63 斑马线上黄中线不断开：黄线压着斑马线画过去（2026-11-06，网格扫街 B3 第五次重扫，全城扫）
+- **现象**：桃花桥路 #2 那道自画斑马线、大营弄廖家巷口斑马线上，黄中线（大营弄是黄虚线）照样画过去；全城信号灯路口的斑马线边上，黄中线、黄边线也普遍压进斑马线 0.5 m 左右。现实黄线在斑马线前停住。
+- **原因**：`src/world/markings.ts` 只拿信号灯的斑马线（`signals.onCrosswalk`）断线，B3 第二、三批加的自画斑马线（`paintMarks` 0 类）不算；`nearZebra` 只看一条边的两个端点在不在斑马线附近；`band()` 带 `keep` 时每 1 m 才判一次，线头能伸进斑马线半米；`paintMarks` 3 类（巷子中间黄虚线）不判斑马线；小巷路缘双黄线（`noParking 1`）也不判。
+- **修法**（`src/world/markings.ts`）：`buildMarkings` 里把 0 类斑马线的矩形收进 `markZebras`，`onZebra` = 信号灯斑马线或自画斑马线，`offZebra` 用它；`nearZebra` 看边上所有点；`band()` 带 `keep` 时每 0.25 m 判一次；`paintMarks` 3 类黄虚线逐 0.25 m 让开斑马线；小巷路缘双黄线也接 `offZebra`。
+- **扫描**（新的自查：建标线时每条黄线每 0.5 m 看一次落没落在任何斑马线上，米数放在 `markings` 组的 `userData.yellowOnZebra`，控制台 `[markings] … m of yellow line on zebras`）：修前全城 84.5 m（一百多处，绝大多数是信号灯路口每道斑马线边上压进去半米，另有桃花桥路、大营弄两道自画斑马线整条穿过，约 4 m）；修后 0.5 m（人民路 (-42,-706) 一个采样点，在斑马线外 0.3 m 的判定余量里）。
+- **检查**：`EVAL='window.__game.scene.getObjectByName("markings").userData.yellowOnZebra' node scripts/shot.mjs zebra -591,647,3 -591,660,0`（沙箱外）应 ≤ 0.5；`grid-sweep B3 game` 后看桃花桥路 #2、大营弄 #5 的斑马线上没有黄线。
+
 ## 二、车辆与碰撞
 
 ### V1 汽车撞到电动车会直接停下（2026-10-01，用户）
@@ -5419,6 +5426,21 @@
 - **检查**：单跑到站 2 辆、跟在 `ped-crossings`、`ped-stuck` 后面跑到站 3 辆，都不是 0（两种跑法人群状态还不完全一样，数不相等）。
 - **没做**：人流模拟的八个街口没有每个街口重设 `looks`（加了全部数字都会换一遍，要重定基线），以后车流人流的数再跳，先试这个。
 
+
+### T30 像玩家一样开游戏验证改动：`verify-game` 技能（2026-11-06，用户，pstack 生成验证技能）
+- **需求**：以前只有 `npm run check`（数字检查）和 `shot.mjs`（固定镜头截图），没有按键、点菜单去走一遍玩家路径再留证据的办法。
+- **做法**：`.claude/skills/verify-game/`。`drive.mjs doctor | run <名字> <步骤.json> | cleanup`：自己起 vite（5195 起）和无头 Chrome（临时配置 `$TMPDIR/suzhou-verify-*`，Mac 真显卡），用 CDP 发真按键和真点击（`KeyboardEvent.code`），从 `window.__game` 读状态，步骤有 key/keys/click/wait/until/read/expect/shot；证据放 `data/cache/verify/<名字>/`（`log.json` 带版本、载入秒数、每步的值、页面报错，加编号截图，失败多一张 `failure.png`）。`features/` 是功能清单，五个功能各一份说明和步骤：走路跑步、骑出生点电动车、T 传送、大地图和暂停、标题菜单开始。
+- **坑**：要在沙箱外跑（同 T12）；无头 Chrome 默认英文界面，要中文加 `QUERY='force&lang=zh'`；无头拿不到鼠标锁定，转向用 A/D；`cleanup` 只杀配置目录是 `suzhou-verify-*` 的 Chrome，不删证据。
+- **检查**：`doctor` 全 OK；五个步骤文件 11-06 都跑过 PASS、页面报错 0；故意失败的一步会留 `failure.png`、临时目录照样删掉。
+
+### T31 扫街扫完还对不上、每格都往待办塞东西：加逐点结论表和两道关（2026-11-06，用户）
+- **现象**：① 扫完的格子游戏里还常和全景对不上；② 每格的 ISSUES 条目都有「没做」一节（B107–B132 共 22 条、48 项），11-05 定了「能当场修的当场修」以后反而更多（C3–B3 每格 3–6 项），像圆洞门、扇面画、停车格、铁丝网这些有全景、在本阶段的东西也留了。
+- **原因**：① 一格 60 来个点、30 多张对照图，同一个 agent 改完自己验，看到后面上下文满了只能扫一眼；没有逐点结论，看没看、判了什么查不到；标 ✓ 全凭自己说。② sweep.md 第 7 步的记录模板本身就写着「没做的」；「当场修」只写在 CLAUDE.md 和记忆里，跳过了没有任何东西报错。
+- **修法**（照 pstack `correct`：能用脚本拦的不靠文档）：
+  - `scripts/lib/sweepGate.mjs`：`mergeTable` 在 `grid-sweep.mjs <格> game|both` 拍完时生成或补 `docs/sweep/<格>.tsv`（点、方向、对照图、初看、验收、说明，已填的保留，表头记「游戏拍于」）；`gateCell` 查每行初看和验收都填了、验收没有「不对」、进待办的说明里有条目号、游戏一排拍在最后一次生成 `suzhou-mini.json` 之后；`leftovers` 查 sweep.md 进度表里 ✓ 格的条目有没有「**没做**」、「**进待办**」每项有没有标 ①–④。
+  - `grid-sweep.mjs <格> gate`：一格能不能标 ✓。`npm run check` 新项 `sweep-gate`（第 0 阶段）：留项不合规矩的条数，加 11-07 起扫完却没过关的格。
+  - sweep.md 步骤改成九步：初看和验收都逐行填表，分给子代理看（pstack `swarm` 分片，每个 5–6 张），验收由没参与改的子代理填；记录模板去掉「没做」，改「进待办」标类；写明四类以外（放不下、缺道具、牵涉别处、没核）都不是进待办的理由。CLAUDE.md 加「规矩和谁来管」表。
+- **检查**：`node scripts/check.mjs --only=sweep-gate` 改之前 48（B132 的圆洞门、扇面画、停车格等都在明细里，证明这项真能拦住）；`node scripts/grid-sweep.mjs B3 gate` 在没有结论表时报「没有结论表」。
 
 ## 通用经验
 

@@ -572,6 +572,12 @@ function kitAtlas(world: WorldData, used: Map<number, number>, anisotropy: numbe
   small('round5', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#1f5fa0'; g.fill(); g.fillStyle = '#ffffff'; g.fillRect(x + 42, y + 36, 12, 42); g.beginPath(); g.moveTo(x + 48, y + 14); g.lineTo(x + 28, y + 40); g.lineTo(x + 68, y + 40); g.fill(); });
   small('round6', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#1f5fa0'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 5; for (const cx of [x + 30, x + 66]) { g.beginPath(); g.arc(cx, y + 58, 12, 0, Math.PI * 2); g.stroke(); } g.beginPath(); g.moveTo(x + 30, y + 58); g.lineTo(x + 44, y + 36); g.lineTo(x + 60, y + 36); g.lineTo(x + 66, y + 58); g.stroke(); });
   small('round7', (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x, y, 96, 96); g.beginPath(); g.arc(x + 48, y + 48, 46, 0, Math.PI * 2); g.fillStyle = '#c8281e'; g.fill(); g.fillStyle = '#ffffff'; g.fillRect(x + 18, y + 40, 60, 16); });
+  // (B3 third re-sweep, 大营弄 2022-09 #3) no left turn: a black arrow turning left, struck through in red.
+  small('round8', (x, y) => disc(x, y, (cx, cy) => {
+    g.strokeStyle = '#111111'; g.lineWidth = 9; g.beginPath(); g.moveTo(cx + 8, cy + 26); g.lineTo(cx + 8, cy - 6); g.quadraticCurveTo(cx + 8, cy - 14, cx - 2, cy - 14); g.lineTo(cx - 12, cy - 14); g.stroke();
+    g.fillStyle = '#111111'; g.beginPath(); g.moveTo(cx - 26, cy - 14); g.lineTo(cx - 10, cy - 28); g.lineTo(cx - 10, cy); g.fill();
+    g.strokeStyle = '#c8281e'; g.lineWidth = 8; g.beginPath(); g.moveTo(cx - 26, cy - 26); g.lineTo(cx + 26, cy + 26); g.stroke();
+  }));
   small('bannerRed', (x, y) => {
     g.fillStyle = '#b8231c'; g.fillRect(x, y, 96, 96);
     fit(g, '文明', x + 48, y + 30, 80, 26, '#ffe14a', 800);
@@ -897,7 +903,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       face2(1.2, 0.45, 2.65, 0.092, K.cell(kind, n), null);
       solid(-0.06, 0.06, -0.06, 0.06, 3.0);
     } else if (kind === Amenity.Round) {
-      const key = `round${Math.min(7, Math.max(0, n))}`;
+      const key = `round${Math.min(8, Math.max(0, n))}`;
       add(cyl(0.04, 2.6, 8), at(0, 1.3, 0), C('#e8e8e4'));
       // The disc clamped on the front of its post, not run through by it.
       add(cyl(0.31, 0.03, 16).rotateX(Math.PI / 2), at(0, 2.35, 0.06), C('#9a9ea1'));
@@ -1289,10 +1295,21 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     } else if (kind === Amenity.Canopy) {
       // A blue folding canopy (公园路 2022, by a school gate): 3 m square on four thin legs, a shallow peak, a valance;
       // n odd a red one (养育巷 2020, B117).
+      // (n 2 a tent of red, white and blue striped tarp hung down its sides: 桃花坞大街's car park, 全景 2020-03 #4.)
       const blue = C(n % 2 ? '#b8322a' : '#1f5fae');
       for (const x of [-1.45, 1.45]) for (const z of [-1.45, 1.45]) add(cyl(0.025, 2.35, 6), at(x, 1.175, z), C('#c9ccd0'));
-      add(new THREE.ConeGeometry(2.15, 0.45, 4, 1).rotateY(Math.PI / 4), at(0, 2.6, 0), blue);
-      for (const [x, z, w, d] of [[0, 1.5, 3.0, 0.02], [0, -1.5, 3.0, 0.02], [1.5, 0, 0.02, 3.0], [-1.5, 0, 0.02, 3.0]]) add(box(w, 0.25, d), at(x, 2.25, z), blue);
+      add(new THREE.ConeGeometry(2.15, 0.45, 4, 1).rotateY(Math.PI / 4), at(0, 2.6, 0), n === 2 ? C('#c23a30') : blue);
+      if (n === 2) {
+        const STR = [C('#c23a30'), C('#eeeeea'), C('#2f62b0')];
+        for (const [x, z, along] of [[0, 1.5, 1], [0, -1.5, 1], [1.5, 0, 0], [-1.5, 0, 0]] as [number, number, number][]) {
+          for (let k = 0; k < 10; k++) {
+            const o = -1.5 + 0.15 + k * 0.3, col = STR[k % 3];
+            // The back and one side hang to the ground, the front open.
+            const hgt = z === 1.5 ? 0.3 : 2.2;
+            add(box(along ? 0.3 : 0.02, hgt, along ? 0.02 : 0.3), at(along ? o : x, 2.35 - hgt / 2, along ? z : o), col);
+          }
+        }
+      } else for (const [x, z, w, d] of [[0, 1.5, 3.0, 0.02], [0, -1.5, 3.0, 0.02], [1.5, 0, 0.02, 3.0], [-1.5, 0, 0.02, 3.0]]) add(box(w, 0.25, d), at(x, 2.25, z), blue);
       for (const x of [-1.45, 1.45]) for (const z of [-1.45, 1.45]) solid(x - 0.03, x + 0.03, z - 0.03, z + 0.03, 2.4);
     } else if (kind === Amenity.ABoard) {
       // A pavement A-board: two painted leaves leaning together on a narrow frame.
@@ -1371,7 +1388,8 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
         solid(-0.21, 0.21, -0.05, 0.05, 1.9);
       } else {
         for (const x of [-0.9, 0.9]) add(box(0.08, 2.1, 0.08), at(x, 1.05, 0), C('#3a3c40'));
-        add(box(1.9, 1.1, 0.08), at(0, 1.45, 0), C('#24508f'));
+        // (n 2 a green one: 桃花坞大街's car park by 中街路, 全景 2020-03 #4, B3 road re-sweep.)
+        add(box(1.9, 1.1, 0.08), at(0, 1.45, 0), C(n === 2 ? '#2f7a45' : '#24508f'));
         add(plane(1.84, 1.04), at(0, 1.45, 0.045), COLOR.white, 'notice');
         add(box(2.1, 0.06, 0.45), at(0, 2.12, 0.1, 0.25), C('#3a3f44'));
         solid(-0.95, 0.95, -0.06, 0.06, 2.1);

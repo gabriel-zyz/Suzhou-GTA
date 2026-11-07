@@ -22,10 +22,14 @@ const TINT = {
   tile: ['#f2e6d2', '#e4e4e2', '#f0dcd4', '#dde5ec', '#f5edd8', '#e9e1d3'].map((c) => new THREE.Color(c)),
   roof: ['#ffffff', '#e8e8e8', '#f4f4f4'].map((c) => new THREE.Color(c)),
   neutral: new THREE.Color('#ffffff'),
+  /** Laid over the grey brick picture: bare red brick (b.bk 2, a works on 前新街, B3 fourth re-sweep). */
+  redBrick: new THREE.Color('#e08a6c'),
 };
 const COLOR = {
   concreteRoof: new THREE.Color('#9d9b96'),
   parapet: new THREE.Color('#c3beb3'),
+  /** A flat roof's steel railing (b.rr). */
+  roofRail: new THREE.Color('#c9cac5'),
   housing: new THREE.Color('#d6d1c6'),
   panel: new THREE.Color('#2c3a4c'),
   tank: new THREE.Color('#d9dcdf'),
@@ -253,9 +257,18 @@ function addRoofBox(builder: MeshBuilder, x: number, y: number, ang: number, hl:
  * 热水器) tilted to the south.
  */
 function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number, detail = builder): void {
-  addRing(builder, b.p, b.h, b.h + 0.9, COLOR.parapet, () => Facade.None, 0);
+  if (b.sr) return;
+  // (b.rr: a steel railing round the roof instead, streetFinds' RoofRail; only a low upstand at the edge. B3 fifth re-sweep.)
+  const top = b.rr ? 0.18 : 0.9;
+  addRing(builder, b.p, b.h, b.h + top, COLOR.parapet, () => Facade.None, 0);
   // The coping along the parapet, a little proud of it (ISSUES B102).
-  forEdges(b.p, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => addLedge(detail, ax, ay, ux, uy, nx, ny, -0.06, len + 0.06, b.h + 0.82, b.h + 0.92, 0.07, COLOR.coping2));
+  forEdges(b.p, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => addLedge(detail, ax, ay, ux, uy, nx, ny, -0.06, len + 0.06, b.h + top - 0.08, b.h + top + 0.02, 0.07, COLOR.coping2));
+  // The railing on the upstand (韩衙庄 #1 全景 2022-09: white steel gone grey): a post every 1.5 m, a top and a middle rail.
+  if (b.rr) forEdges(b.p, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+    const y0 = b.h + top;
+    for (const y of [0.5, 1.0]) addLedge(detail, ax, ay, ux, uy, nx, ny, 0, len, y0 + y - 0.03, y0 + y + 0.03, 0.06, COLOR.roofRail);
+    for (let t = 0; t < len - 0.2; t += 1.5) addLedge(detail, ax, ay, ux, uy, nx, ny, t, t + 0.06, y0, y0 + 1.03, 0.06, COLOR.roofRail);
+  });
   const [cx, cy, inside] = centroid(b.p);
   if (!inside) return;
   // Orientation and size from the longest wall.
@@ -1141,8 +1154,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     addPavilion(builder, b, index, base);
     return;
   }
-  // (8192 marks the old wear grade for the facade shader, B44: OLD_WEAR.)
-  const seed = (index % 4093) + (b.od ? OLD_WEAR : 0);
+  // (8192 marks the old wear grade for the facade shader, B44: OLD_WEAR; 4096 the tarred foot, b.dk: TAR_FOOT.)
+  const seed = (index % 4093) + (b.dk ? TAR_FOOT : 0) + (b.od ? OLD_WEAR : 0) + (b.nw ? FRESH : 0);
   if (b.rh) {
     addRenheng(builder, detail, b, seed, shopsOn);
     return;
@@ -1165,10 +1178,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   // Variety from house to house: timber upper floors, bare brick side walls, newer white-tiled flats, shuttered shops.
   // (Whitewashed frontages, b.wt, keep their white walls: 人民路's 仿古 rows, 观前街's arcades. ISSUES B29.)
   const timber = traditional && (b.tm === 1 || (!b.wt && rand(index, 1) < 0.4));
-  const brick = traditional && rand(index, 2) < 0.22;
+  const brick = traditional && (!!b.bk || (!b.ww && rand(index, 2) < 0.22));
   const newFlats = modern && rand(index, 3) < 0.45;
   // (Not on the pedestrian streets, where every shop is open: b.op.)
-  const shutters = modern && !b.op && rand(index, 4) < 0.5;
+  const shutters = modern && !b.op && (b.sh === 1 || rand(index, 4) < 0.5);
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
     if (b.bk) return Facade.BrickSide;
@@ -1190,7 +1203,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
   // Many walk-ups in the old town are whitewashed, under grey pitched roofs, to match the old houses.
   let roofG = b.g;
   let whiteFlats = false;
-  if (!roofG && modern && b.h <= 24 && !b.hl?.length && rand(index, 5) < (xincun ? 0.85 : 0.6)) {
+  if (!roofG && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(index, 5) < (xincun ? 0.85 : 0.6)) {
     const o = orientedBox(b.p);
     let area = 0;
     for (let i = 0, j = b.p.length / 2 - 1; i < b.p.length / 2; j = i++) area += b.p[j * 2] * b.p[i * 2 + 1] - b.p[i * 2] * b.p[j * 2 + 1];
@@ -1200,7 +1213,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
     }
   }
   if (xincun || b.wt) whiteFlats = true;
-  const wallTint = modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  const wallTint = b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
 
   // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.
   const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;
@@ -1216,7 +1229,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base:
       const plain = rand(index, 10 + i) < 0.55, color = pick(COLOR.awning, index + i);
       const list = shopsOn?.(i);
       if (!list?.length) {
-        if (plain) addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, color);
+        // (Not over shops long shut, b.cl: 宝城桥街's roller shutters have none, B3 fifth re-sweep.)
+        if (plain && !b.cl) addAwning(detail, ax, ay, ux, uy, nx, ny, len, 2.32, color);
       } else {
         for (const s of list) {
           const awn = s.look?.awn, form = s.look?.face?.f;
@@ -1814,8 +1828,14 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           if (fy < L.x) { row = L.z; lv = fy / L.x; storey = 0.0; }
           else { float t = (fy - L.x) / L.y; storey = 1.0 + floor(t); lv = fract(t); row = L.w; }
           float bay = floor(vFUV.x);
-          bool oldWear = vFacade.y >= ${OLD_WEAR.toFixed(1)};
-          float fseed = mod(vFacade.y, ${OLD_WEAR.toFixed(1)});
+          // (Freshly whitewashed, b.nw: FRESH over all the rest.)
+          bool fresh = vFacade.y >= ${FRESH.toFixed(1)};
+          float fseed0 = mod(vFacade.y, ${FRESH.toFixed(1)});
+          bool oldWear = fseed0 >= ${OLD_WEAR.toFixed(1)};
+          float fseed = mod(fseed0, ${OLD_WEAR.toFixed(1)});
+          // (The tarred foot, b.dk: TAR_FOOT under OLD_WEAR.)
+          bool tarFoot = fseed >= ${TAR_FOOT.toFixed(1)};
+          fseed = mod(fseed, ${TAR_FOOT.toFixed(1)});
           float variant = floor(facadeHash(vec3(bay, storey, fseed)) * ${FACADE_COLS.toFixed(1)});
           // (Rows past the first page's are on the second texture.)
           bool page2 = row >= ${FACADE_ROWS.toFixed(1)} - 0.5;
@@ -2036,7 +2056,17 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             float dirt = 0.9 * streak * fade + 0.3 * smoothstep(0.75, 1.3, patches);
             // (The old grade's walls are streaked black from the eaves down, as in the lanes' panoramas, B44.)
             if (oldWear && plain) { mould = vec3(0.42, 0.45, 0.42); dirt = min(1.0, dirt * 1.25 + 0.25 * smoothstep(0.6, 1.2, patches)); }
+            // (A wall whitewashed lately keeps only a trace of the streaks and the damp foot: 桃花坞大街, B3 road re-sweep.)
+            if (fresh) { dirt *= 0.12; foot = mix(foot, vec3(1.0), 0.85); patches = 0.75; }
             diffuseColor.rgb *= foot * mix(vec3(1.0), mould, dirt) * (0.94 + 0.08 * (patches / 1.5));
+            // The foot of the wall tarred black a metre up, its top edge a little uneven, worn grey in patches (b.dk:
+            // the lanes' homes, 无名巷 2014-05 #1; B3 fourth re-sweep).
+            if (tarFoot && fy < 1.3) {
+              float tarTop = 0.95 + 0.06 * facadeNoise(vec2(xm * 1.7, 0.0), seed + 31.0);
+              float tar = 1.0 - smoothstep(tarTop - 0.015, tarTop + 0.015, fy);
+              float worn = smoothstep(0.9, 1.3, facadeNoise(vec2(xm, fy) * 1.6, seed + 33.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.072, 0.075) + 0.08 * worn, tar);
+            }
             // The old grade (houses on the lanes, art-style「街头和破旧」, B44), on whitewash and plain render only:
             // big patches where the whitewash has come off down to the grey render and, deeper in, the grey brick,
             // a light lifted edge round them; a few cracks; and within reach of the ground, the darker grey
@@ -2102,6 +2132,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
 
 /** Added to a building's facade seed for the old wear grade (b.od); the shader takes it off again. */
 const OLD_WEAR = 8192;
+/** Added to a building's facade seed for a fresh coat of whitewash (b.nw): over OLD_WEAR and the rest. */
+const FRESH = 16384;
+/** Added to a building's facade seed for a tarred black foot (b.dk); under OLD_WEAR, over the house's own seed (< 4093). */
+const TAR_FOOT = 4096;
 
 /** Side of the square tiles buildings are grouped into, so frustum culling (and the shadow pass) skip distant ones. */
 const CHUNK_SIZE = 200;

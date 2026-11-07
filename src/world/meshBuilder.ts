@@ -69,7 +69,9 @@ export function releaseAfterUpload(g: THREE.BufferGeometry): THREE.BufferGeometr
  * plugs; the buildings do it themselves). Instanced meshes and groups inside are left as they are.
  */
 export function batchStatic(group: THREE.Object3D): void {
-  const meshes = group.children.filter((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && !(o as unknown as THREE.BatchedMesh).isBatchedMesh);
+  // (Not fat lines: LineSegments2 is a Mesh of instanced segments, and batched it drew nothing, so the poles' lines and
+  // the lanes' wires were never seen anywhere; B3 桃花坞大街 road re-sweep.)
+  const meshes = group.children.filter((o): o is THREE.Mesh => (o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && !(o as unknown as THREE.BatchedMesh).isBatchedMesh && !(o as unknown as { isLineSegments2?: boolean }).isLineSegments2);
   const byLook = new Map<string, THREE.Mesh[]>();
   const materials = new Map<string, THREE.Material>();
   for (const m of meshes) {
