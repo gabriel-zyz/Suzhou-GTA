@@ -4597,11 +4597,26 @@ const civicSites = [];
   {
     let [x, y] = fromReal(1344, -117);
     const L = nearestOn('甲辰巷', x, y);
-    if (L && L.d < 8) {
+    // (Its yard, 4.5 m either way, clear of the lane and its pavement: 8 m off the middle had the railing's corner in
+    // the lane, invariants.mjs T34.)
+    const off = L ? Math.max(8, L.reach + 5) : 8;
+    if (L && L.d < off) {
       const nx = L.d > 0.5 ? (x - L.x) / L.d : -L.uy, ny = L.d > 0.5 ? (y - L.y) / L.d : L.ux;
-      x = L.x + nx * 8; y = L.y + ny * 8;
+      x = L.x + nx * off; y = L.y + ny * off;
     }
-    const F = frame(x, y, L ? L.ux : 1, L ? L.uy : 0);
+    let F = frame(x, y, L ? L.ux : 1, L ? L.uy : 0);
+    // (Where the lane bends a corner of the yard still reached it: push the yard off each corner too near, T34.)
+    for (let k = 0; k < 6 && L; k++) {
+      let worst = null;
+      for (const [u, w] of [[-4.5, -4.5], [4.5, -4.5], [4.5, 4.5], [-4.5, 4.5]]) {
+        const [cx, cy] = F.at(u, w), C = nearestOn('甲辰巷', cx, cy);
+        if (C && C.d < C.reach + 0.5 && (!worst || C.d - C.reach < worst.gap)) worst = { gap: C.d - C.reach, C, cx, cy };
+      }
+      if (!worst) break;
+      const { C, cx, cy } = worst, need = C.reach + 0.6 - C.d, d = Math.max(C.d, 0.01);
+      x += ((cx - C.x) / d) * need; y += ((cy - C.y) / d) * need;
+      F = frame(x, y, L.ux, L.uy);
+    }
     const yard = rectRing(F, -4.5, 4.5, -4.5, 4.5);
     const cleared = clearSite(rectRing(F, -5.5, 5.5, -5.5, 5.5));
     plazas.push({ p: yard, pv: 1 });
@@ -7487,6 +7502,14 @@ const duty = [], dutyCars = [];
   }
   log(`[mini] 医院派出所消防站 (B76): ${out.join('；')}`);
 }
+// DICE_DROP=x,y (compact-map metres): drop the plain building nearest there, to see the rest of the town keep its
+// dice (scripts/dice-stable.mjs, ISSUES B134).
+if (process.env.DICE_DROP) {
+  const [qx, qy] = process.env.DICE_DROP.split(',').map(Number);
+  let best = null;
+  for (const b of outBuildings) { if (b.gone || b.n != null || b.civic) continue; const [cx, cy] = ringCentre(b.p); const d = Math.hypot(cx - qx, cy - qy); if (!best || d < best.d) best = { b, d, c: [cx, cy] }; }
+  best.b.gone = true; log(`[mini] DICE_DROP 删了 (${best.c.map((v) => v.toFixed(1))}) 序号 ${outBuildings.indexOf(best.b)}/${outBuildings.length}`);
+}
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
   return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, openShops: b.so === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
@@ -7750,6 +7773,29 @@ let lanterns = [];
     const j = i - (i % 5), x = arr[j], y = arr[j + 1];
     return !hedgeStrip.get(x, y) || hedgeStreet.get(x, y);
   });
+  // A car parked along the kerb is the old town's way (the user 11-08); one standing out in the lanes isn't: every corner
+  // within 2.2 m of a carriageway's edge (KERB_PARKING in scripts/invariants.mjs, its invariant 1), or the car goes.
+  {
+    const deep = new Raster(gridBounds, 0.25);
+    const STD = { Lane: 2, Pedestrian: 3, Stone: 4, OldLane: 5 };
+    for (const r of kept) {
+      const sd = r.s ?? (r.k === 3 ? STD.Stone : r.k);
+      const car = r.k <= 2 && (sd <= STD.Lane || (r.k < 2 && sd === STD.Pedestrian));
+      const half = sd === STD.Pedestrian && r.o ? Math.min(r.w / 2, 3) : r.w / 2;
+      if (car && half - 2.2 > 0) deep.strokeLine(r.p, half - 2.2);
+    }
+    let dropped = 0;
+    const out = [];
+    for (let i = 0; i + 4 < street.vehicles.length; i += 5) {
+      const [x, y, h, type] = street.vehicles.slice(i, i + 4);
+      const c = Math.cos(h), sn = Math.sin(h), hl = type === 2 ? 5 : type === 0 ? 2.1 : 0.9, hw = type === 2 ? 1.25 : type === 0 ? 0.85 : 0.3;
+      const inLane = [[0, 0], [hl, hw], [-hl, hw], [-hl, -hw], [hl, -hw]].some(([u, v]) => deep.get(x + u * c - v * sn, y + u * sn + v * c));
+      if (inLane) dropped++;
+      else out.push(...street.vehicles.slice(i, i + 5));
+    }
+    street.vehicles = out;
+    log(`[mini] parked: ${dropped} standing out in the lanes left out`);
+  }
   const pave = new Raster(gridBounds, 0.5), carriage = new Raster(gridBounds, 0.5);
   for (const r of roadProfiles.bare) { pave.strokeLine(r.p, r.w / 2 + 4.5); carriage.strokeLine(r.p, r.w / 2 - 0.3); }
   // (Potted plants by the shop doors stay.)
@@ -10681,6 +10727,79 @@ const boundaryOut = [...boundary];
   for (const r of kept) if (nameOf(r.n) === '阊门西街' && !r.nt) { r.nt = 1; g++; }
   log(`[mini] 阊门西街封路 ${g} 段`);
 }
+// ---------- paved squares and the streets (invariants.mjs 3, ISSUES T34) ----------
+// A square paved like the pedestrian streets (pv) is drawn at their level, over the lanes. Where the squeeze ran a lane
+// or a pedestrian street through a landmark's paved court (玄妙观's between the gate hall and 三清殿, 苏州图书馆's
+// forecourt), the street stops at the court's edge: the part inside goes (a piece wholly inside becomes a footway).
+// Then a square still reaching into a carriageway beside it (相门广场 into 干将东路, 北寺塔's forecourt into 人民路,
+// 玄妙观's court by 碧凤坊) is cut back to 0.3 m off its edge, on the square's side of each segment it reaches.
+{
+  const isCar = (r) => r.k <= 2 && ((r.s ?? r.k) <= 2 || (r.k < 2 && r.s === 3));
+  const SQ = plazas.filter((pl) => pl.pv && pl.p.length >= 6).map((pl) => unflat(pl.p));
+  const inSq = (x, y) => SQ.some((R) => pointInRing([x, y], R));
+  const ended = [], stopped = new Set();
+  for (const r of [...kept]) {
+    if (!isCar(r) || (r.s ?? r.k) <= 1) continue;
+    const pts = [];
+    for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [ax, ay, bx, by] = r.p.slice(j, j + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
+      for (let k = j === 0 ? 0 : 1; k <= n; k++) {
+        const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
+        pts.push({ x: r1(x), y: r1(y), out: !inSq(x, y), v: k === 0 || k === n });
+      }
+    }
+    if (pts.every((q) => q.out)) continue;
+    // Each run of points outside keeps its ends and the road's own vertices between.
+    const runs = [];
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      if (!q.out) continue;
+      const first = i === 0 || !pts[i - 1].out, last = i === pts.length - 1 || !pts[i + 1].out;
+      if (first) runs.push([]);
+      if (first || last || q.v) runs[runs.length - 1].push(q.x, q.y);
+    }
+    const len = (p) => { let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return L; };
+    const keep = runs.filter((p) => p.length >= 4 && len(p) >= 4);
+    stopped.add(r);
+    if (!keep.length) { r.k = 4; ended.push(`${nameOf(r.n) || '无名路'}（整段在里面，改步行道）`); continue; }
+    r.p = keep[0];
+    for (const p of keep.slice(1)) { const o = { ...r, p }; kept.push(o); stopped.add(o); }
+    ended.push(nameOf(r.n) || '无名路');
+  }
+  const clipHalf = (ring, px, py, nx, ny) => {
+    const out = [], n = ring.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
+      const da = (ax - px) * nx + (ay - py) * ny, db = (bx - px) * nx + (by - py) * ny;
+      if (da >= 0) out.push(ax, ay);
+      if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push(ax + (bx - ax) * t, ay + (by - ay) * t); }
+    }
+    return out;
+  };
+  const cut = [];
+  for (const pl of plazas) {
+    if (!pl.pv) continue;
+    for (const r of kept) {
+      if (!isCar(r) || stopped.has(r)) continue;
+      const reach = (r.s === 3 && r.o ? Math.min(r.w / 2, 3) : r.w / 2) + 0.3;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
+        if (L < 1 || pl.p.length < 6) continue;
+        const ux = (bx - ax) / L, uy = (by - ay) / L, R = unflat(pl.p);
+        let hit = false;
+        for (let t = 0; t <= L && !hit; t += 0.5) for (const o of [-reach + 0.3, 0, reach - 0.3]) if (pointInRing([ax + ux * t - uy * o, ay + uy * t + ux * o], R)) hit = true;
+        if (!hit) continue;
+        let cx = 0, cy = 0;
+        for (let k = 0; k < pl.p.length; k += 2) { cx += pl.p[k]; cy += pl.p[k + 1]; }
+        cx /= pl.p.length / 2; cy /= pl.p.length / 2;
+        const sg = Math.sign((cx - ax) * -uy + (cy - ay) * ux) || 1, nx = -uy * sg, ny = ux * sg;
+        pl.p = clipHalf(pl.p, ax + nx * reach, ay + ny * reach, nx, ny).map(r1);
+        cut.push(nameOf(r.n) || '无名路');
+      }
+    }
+  }
+  log(`[mini] streets stopped at paved courts: ${ended.length ? ended.join('、') : '0'}; squares cut back off the streets: ${cut.length}${cut.length ? ` (${[...new Set(cut)].join('、')})` : ''}`);
+}
 // ---------- 苏州站南广场 and the ferry to 平门 (ISSUES B74) ----------
 // Last of all, so the town's houses, shops, trees and cars stay as they were: the square's ground is cleared, the
 // moat's bank along it made a straight quay, the landings and the ferry's round laid out (scripts/lib/stationSquare.mjs).
@@ -10786,3 +10905,13 @@ const json = JSON.stringify(world);
 writeFileSync(OUT, json);
 log(`[mini] bounds ${Math.round(bounds.maxX - bounds.minX)} x ${Math.round(bounds.maxY - bounds.minY)} m; buildings ${buildingsOut.length}, houses ${infill.length / 7}, roads ${kept.length}, pois ${pois.length}`);
 log(`[mini] spawn ${JSON.stringify(spawn)}; wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB)`);
+
+// 不变量 (scripts/invariants.mjs, sweep-plan 第 2 步, ISSUES T34): checked on the map just written, a dozen seconds; every
+// place not in scripts/known-spots.json printed. (NO_INVARIANTS=1 skips it, e.g. DICE_DROP runs.)
+if (!process.env.NO_INVARIANTS) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync('node', ['scripts/invariants.mjs'], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const lines = (r.stdout || '').trim().split('\n');
+  for (const l of lines.filter((l) => l.startsWith('✗')).slice(0, 40)) log(`[mini] ${l}`);
+  log(`[mini] ${lines[lines.length - 1] || `不变量没跑完：${(r.stderr || '').slice(-300)}`}`);
+}

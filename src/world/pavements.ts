@@ -91,6 +91,16 @@ export class Pavements {
       });
       return hit;
     };
+    // A point well inside some other 大马路 or 小马路's carriageway (not its kerb seam): no pavement goes there, junction node or
+    // not (a lane crossing the far half of a divided road, where the graph has no node: invariants.mjs, T34). A lane's
+    // mouth isn't one: the pavement carries on across it as it always has.
+    const inOther = (x: number, y: number, e: GraphEdge) => {
+      let hit = false;
+      graph.forEachNear(x, y, 14, (o, _s, dist) => {
+        if (!hit && o !== e && o.road !== e.road && o.k <= RoadClass.Minor && !o.elevated && (o.s === null || o.s < RoadStandard.Lane) && dist < o.w / 2 - 0.3) hit = true;
+      });
+      return hit;
+    };
     /** Ends of pavement runs at junction nodes, by node: where each street's pavement stops on each side. */
     const ends = new Map<number, { e: GraphEdge; side: number; t: number; width: number; out: boolean }[]>();
     const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
@@ -126,6 +136,18 @@ export class Pavements {
         for (const s of e.line.cum) if (s > p0 + 0.05 && s < p1 - 0.05) st.push(s);
         for (let s = p0 + 6; s < p1 - 1; s += 6) st.push(s);
         st.sort((p, q) => p - q);
+        // Where it runs onto another street's carriageway, a station every metre, so only the metres on it go.
+        for (let i = st.length - 2; i >= 0; i--) {
+          let near = false;
+          for (const s of [st[i], (st[i] + st[i + 1]) / 2, st[i + 1]]) for (const o of [0.3, walk]) {
+            graph.point(leg, s, side * (half + o), a);
+            if (!near && inOther(a[0], a[1], e)) near = true;
+          }
+          if (!near) continue;
+          const add: number[] = [];
+          for (let s = st[i] + 1; s < st[i + 1] - 0.3; s += 1) add.push(s);
+          st.splice(i + 1, 0, ...add);
+        }
         let runStart = -1;
         let runWidth = 0, runMedian = false;
         const push = (node: number, end: { e: GraphEdge; side: number; t: number; width: number; out: boolean }) => {
@@ -156,7 +178,12 @@ export class Pavements {
           }
           graph.point(leg, sm, side * (half + width / 2), b);
           // (Over 乐桥 the deck carries the pavement across.)
-          const ok = (terrain.walkwayAt(b[0], b[1]) || (!terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null)) && (median ? width >= 0.25 : true);
+          let crosses = false;
+          for (const s of [st[i], sm, st[i + 1]]) for (const o of [0.3, width - 0.2]) {
+            graph.point(leg, s, side * (half + o), a);
+            if (!crosses && inOther(a[0], a[1], e)) crosses = true;
+          }
+          const ok = !crosses && (terrain.walkwayAt(b[0], b[1]) || (!terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null)) && (median ? width >= 0.25 : true);
           if (runStart >= 0 && (!ok || Math.abs(width - runWidth) > 0.3 || median !== runMedian)) flush(st[i], i);
           if (ok && runStart < 0) { runStart = i; runWidth = width; runMedian = median; }
         }

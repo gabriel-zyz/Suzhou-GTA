@@ -1,7 +1,7 @@
 // Street-level detail: which walls face a street, which of those are
 // shopfronts, the signboards on them (which shop each is: lib/shopAssign.mjs,
 // by the 店面规范), street trees and lamps.
-import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, r1 } from './geometry.mjs';
+import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, positionSeed, r1 } from './geometry.mjs';
 import { BANNED } from './shopfronts.mjs';
 import { assignShops } from './shopAssign.mjs';
 
@@ -193,7 +193,8 @@ export function buildStreetscape(buildings, ctx) {
       // A school's or temple's hall (noShops) keeps its walls plain.
       const chance = b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
       const realNearby = !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
-      if (chance > 0 && (realNearby || hash01(b.id * 31 + i) < chance)) code = FRONT.SHOP;
+      // (By where the house stands, not its place in the list: B134.)
+      if (chance > 0 && (realNearby || hash01((positionSeed(b.ring.flat()) % 30011) * 31 + i) < chance)) code = FRONT.SHOP;
       // (A house the panorama has a shop open in, whatever the dice say: openShops, build-mini's 现实表 frontages.)
       if (b.openShops && best.k !== FOOTWAY) code = FRONT.SHOP;
       b.fronts[i] = code;
@@ -212,7 +213,8 @@ export function buildStreetscape(buildings, ctx) {
       // Nor where the water comes between it and the street: its back is on a canal (平江河's west bank, R43).
       const blocked = (t0, t1) => {
         for (let t = t0 + 0.4; t <= t1 - 0.4; t += 0.7) {
-          for (const o of [0.5, 1.0, 1.5]) {
+          // (0.1: a garden or yard wall along the front itself, its gate in the doorway: B135.)
+          for (const o of [0.1, 0.5, 1.0, 1.5]) {
             const x = ax + dx * t + nx * o, y = ay + dy * t + ny * o;
             if (insideBuilding(x, y, b, 0.3) || nearWall(x, y, 0.35) || ctx.blockedAt?.(x, y)) return true;
           }
@@ -227,7 +229,7 @@ export function buildStreetscape(buildings, ctx) {
         open++;
         const slot = {
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, bi: b.id, seed: b.id * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
+          nx, ny, len: slotLen, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
         };
         slots.push(slot);
         if (!edgeSlots.has(i)) edgeSlots.set(i, { first: null, last: null, count });

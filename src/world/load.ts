@@ -28,7 +28,7 @@ export async function loadWorld(region: string, onProgress: (text: string, fract
 }
 
 /** Turns the compact infill boxes into regular gabled traditional buildings. */
-function expandInfill(world: WorldData): void {
+export function expandInfill(world: WorldData): void {
   const f = world.infill ?? [];
   for (let i = 0; i + 6 < f.length; i += 7) {
     const [cx, cy, ang, hl, hw, h, fronts] = f.slice(i, i + 7);

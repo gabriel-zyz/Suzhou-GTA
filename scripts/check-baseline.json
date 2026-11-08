@@ -12,12 +12,12 @@
     "since": "2026-10-19"
   },
   "carriageway-overlap": {
-    "max": 9,
-    "since": "2026-10-19"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "carriageway-wiggle": {
-    "max": 31,
-    "since": "2026-10-19"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "car-road-into-paved": {
     "max": 0,
@@ -32,8 +32,8 @@
     "since": "2026-10-19"
   },
   "walls-on-carriageways": {
-    "max": 7,
-    "since": "2026-10-19"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "doors": {
     "max": 0,
@@ -41,23 +41,23 @@
   },
   "bridge-rails": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "planter-rails": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "median-rails": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "trees-on-carriageways": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "balls-on-carriageways": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "ball-gaps": {
     "max": 0,
@@ -65,7 +65,7 @@
   },
   "archway-posts": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "bikes-parked": {
     "max": 0,
@@ -116,16 +116,16 @@
     "since": "2026-10-19"
   },
   "paving-gaps": {
-    "max": 7,
-    "since": "2026-11-05"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "lamps-in-streets": {
     "max": 0,
-    "since": "2026-10-19"
+    "since": "2026-11-08"
   },
   "pavements-on-paving": {
-    "max": 5,
-    "since": "2026-10-19"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "paint-on-paving": {
     "max": 0,
@@ -220,8 +220,8 @@
     "since": "2026-10-19"
   },
   "zebra-square": {
-    "max": 4,
-    "since": "2026-10-19"
+    "max": 0,
+    "since": "2026-11-08"
   },
   "station-square": {
     "max": 0,
@@ -313,14 +313,22 @@
   },
   "fixtures-on-carriageways": {
     "max": 0,
-    "since": "2026-11-05"
+    "since": "2026-11-08"
   },
   "fixtures-block-pavements": {
     "max": 0,
-    "since": "2026-11-05"
+    "since": "2026-11-08"
   },
   "sweep-gate": {
     "max": 43,
     "since": "2026-11-07"
+  },
+  "invariants": {
+    "max": 0,
+    "since": "2026-11-08"
+  },
+  "dice-by-position": {
+    "max": 0,
+    "since": "2026-11-08"
   }
 }

@@ -50,8 +50,10 @@ const RAIL = { plinth: 0.45, top: 1.9 };
 
 const frameOf = (x: number, y: number, ang: number): Frame => ({ ox: x, oy: y, ux: Math.cos(ang), uy: Math.sin(ang) });
 /** A floodlight tower's place: off the track's corner, in from the ends of the long axis (clear of the stands on the straights). */
+// (12 m in from the track's ends, beside its straights: 5 m in, where the oval bends away, 环体路 hugging it ran
+// under the west two, invisible walls in the road: invariants.mjs, T34.)
 const towerAt = (cx: number, cy: number, ang: number, hl: number, hw: number, su: number, sw: number): [number, number] =>
-  [cx + Math.cos(ang) * su * (hl - 5) - Math.sin(ang) * sw * (hw + 0.8), cy + Math.sin(ang) * su * (hl - 5) + Math.cos(ang) * sw * (hw + 0.8)];
+  [cx + Math.cos(ang) * su * (hl - 12) - Math.sin(ang) * sw * (hw + 0.8), cy + Math.sin(ang) * su * (hl - 12) + Math.cos(ang) * sw * (hw + 0.8)];
 
 /**
  * The outline of a running track (straights of half length s joined by half circles of radius r, about the

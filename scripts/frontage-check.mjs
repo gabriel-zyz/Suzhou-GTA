@@ -26,7 +26,7 @@
 
 import { existsSync } from 'node:fs';
 import { ROOT, core } from './lib/baiduPano.mjs';
-import { closestOnSegment, pointInRing, unflat } from './lib/geometry.mjs';
+import { closestOnSegment, pointInRing, positionSeed, unflat } from './lib/geometry.mjs';
 import { mini, warp } from './lib/miniWarp.mjs';
 import { frontOf } from './lib/roadStandard.mjs';
 import { readFrontageTable, realStreet, SIDES } from './lib/frontageTable.mjs';
@@ -81,8 +81,9 @@ for (let k = 0; k + 6 < m.infill.length; k += 7) {
   buildings.push(b);
 }
 const boundary = unflat(m.boundary);
-/** buildings.ts rand(). */
-const rand = (index, k) => ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
+/** buildings.ts rand(), seeded by where the building stands (positionSeed, B134). */
+const roll = (index, k) => ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
+const rand = (b, k) => roll(b.seed ??= positionSeed(b.p), k);
 /** buildings.ts orientedBox(). */
 function orientedBox(ring) {
   const n = ring.length / 2;
@@ -110,16 +111,16 @@ function looks(b) {
   // (b.ti: a white-tiled block, not one of the estates' walk-ups, buildings.ts.)
   const xincun = modern && !b.ti && b.h <= 21 && pointInRing([b.p[0], b.p[1]], boundary);
   let g = b.g, whiteFlats = false;
-  if (!g && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(b.i, 5) < (xincun ? 0.85 : 0.6)) {
+  if (!g && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(b, 5) < (xincun ? 0.85 : 0.6)) {
     const o = orientedBox(b.p);
     if (Math.abs(ringArea(b.p)) > 0.82 * 4 * o.hl * o.hw && o.hw > 3 && o.hw < 14) {
-      g = [0, 0, o.ang, o.hl, o.hw, rand(b.i, 6) < (xincun ? 0.25 : 0.5) ? 1 : 0];
-      whiteFlats = xincun || rand(b.i, 7) < 0.7;
+      g = [0, 0, o.ang, o.hl, o.hw, rand(b, 6) < (xincun ? 0.25 : 0.5) ? 1 : 0];
+      whiteFlats = xincun || rand(b, 7) < 0.7;
     }
   }
   if (xincun || b.wt) whiteFlats = true;
-  const timber = traditional && (b.tm === 1 || (!b.wt && rand(b.i, 1) < 0.4));
-  const shutters = modern && !b.op && (b.sh === 1 || rand(b.i, 4) < 0.5);
+  const timber = traditional && (b.tm === 1 || (!b.wt && rand(b, 1) < 0.4));
+  const shutters = modern && !b.op && (b.sh === 1 || rand(b, 4) < 0.5);
   // The facade's storeys (facadeAtlas.ts FACADE_LAYOUT): the ground one, then the upper ones; a part storey over half counts.
   const [ground, upper] = traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
   const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));

@@ -906,6 +906,19 @@ function addPavilion(builder: MeshBuilder, b: BuildingData, index: number, base:
 }
 
 /** A per-building random number in [0, 1) for choice `k`. */
+/**
+ * A building's dice seed from where it stands (its corners' mean, to 0.5 m), not its place in the list: removing or
+ * adding one building in build-mini used to shift every later index and re-roll roofs, walls and shutters across the
+ * whole town (ISSUES B134). 21 bits, so pick()'s product stays exact. Copied in scripts/lib/geometry.mjs positionSeed.
+ */
+export function positionSeed(p: ArrayLike<number>): number {
+  let x = 0, y = 0;
+  const n = p.length / 2;
+  for (let i = 0; i < n; i++) { x += p[i * 2]; y += p[i * 2 + 1]; }
+  const h = Math.imul(Math.round((x / n) * 2), 73856093) ^ Math.imul(Math.round((y / n) * 2), 19349663);
+  return (h >>> 0) & 0x1fffff;
+}
+
 function rand(index: number, k: number): number {
   return ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
 }
@@ -1168,7 +1181,9 @@ function awningColor(c: string): THREE.Color {
 
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
 /** `xincun`: a walk-up of the old town's estates (老新村), repainted white with grey trim and roofed over. */
-function addBuilding(builder: MeshBuilder, b: BuildingData, index: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined): void {
+function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined): void {
+  // (The dice go by where the building stands, B134; _slot is its place in the list, for the shops.)
+  const index = positionSeed(b.p);
   if (b.lm) {
     addCivic(builder, detail, b, index % 4093);
     return;

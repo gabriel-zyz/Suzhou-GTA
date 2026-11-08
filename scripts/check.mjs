@@ -47,6 +47,8 @@ const CHECKS = {
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
   'sweep-gate': ['扫街留项合规矩、新扫的格逐点验收过（条）', 'T31', 0],
+  'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
+  'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -199,6 +201,39 @@ if (!only || only.includes('sweep-gate')) {
   const root = new URL('..', import.meta.url).pathname;
   const bad = [...leftovers(root), ...ungated(root)];
   record('sweep-gate', bad.length, bad.slice(0, 12));
+}
+
+// The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
+// sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
+// scripts/known-spots.json; the moved checks keep their ids and numbers.
+const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'archway-posts'];
+if (!only || only.includes('invariants') || GEO_IDS.some((id) => only.includes(id))) {
+  const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  let rep = null;
+  try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+  if (!rep) record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]);
+  else {
+    const fresh = rep.spots.filter((s) => !s.known);
+    record('invariants', rep.new, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...Object.entries(rep.byCat).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    // (Each moved check counts its places not in known-spots.json: no number to stay under, T34.)
+    for (const g of rep.results) if (!only || only.includes(g.id)) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]);
+  }
+}
+
+// B134: a building's dice (roof, walls, shutters, balconies) and its shop slots' seeds come from where it stands, not
+// its place in the list, so building or clearing one house in build-mini can't re-roll the rest of the town. The game
+// (buildings.ts), the frontage check's copy and the shop slots must all take positionSeed, and its two copies agree.
+if (!only || only.includes('dice-by-position')) {
+  const bad = [];
+  const ts = readFileSync('src/world/buildings.ts', 'utf8'), fc = readFileSync('scripts/frontage-check.mjs', 'utf8');
+  const ss = readFileSync('scripts/lib/streetscape.mjs', 'utf8'), geo = readFileSync('scripts/lib/geometry.mjs', 'utf8');
+  const head = ts.slice(ts.indexOf('function addBuilding('), ts.indexOf('function addBuilding(') + 400);
+  if (!/\n\s*const index = positionSeed\(b\.p\);/.test(head)) bad.push('buildings.ts addBuilding 的骰子不是 positionSeed(b.p)');
+  if (/rand\(b\.i\b/.test(fc) || !/positionSeed\(b\.p\)/.test(fc)) bad.push('frontage-check.mjs 的 rand 不按 positionSeed');
+  if (/seed: b\.id \*|hash01\(b\.id/.test(ss) || !/seed: \(positionSeed\(/.test(ss)) bad.push('streetscape.mjs 门面槽的 seed 不按 positionSeed');
+  const body = (src) => src.match(/function positionSeed\(p[^)]*\)[^{]*\{([\s\S]*?)\n\}/)?.[1].replace(/\s+/g, '');
+  if (!body(ts) || body(ts) !== body(geo)) bad.push('buildings.ts 和 lib/geometry.mjs 的 positionSeed 不一样');
+  record('dice-by-position', bad.length, bad);
 }
 
 // ---------- 2b. buildings on the streets ----------

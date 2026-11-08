@@ -91,6 +91,15 @@ export function closestOnSegment(px, py, ax, ay, bx, by) {
 export const distToSegment = (px, py, ax, ay, bx, by) => closestOnSegment(px, py, ax, ay, bx, by)[2];
 
 /** Deterministic pseudo-random in [0, 1) from an integer-ish seed. */
+/** src/world/buildings.ts positionSeed(): a building's dice seed from its corners' mean to 0.5 m (ISSUES B134). */
+export function positionSeed(p) {
+  let x = 0, y = 0;
+  const n = p.length / 2;
+  for (let i = 0; i < n; i++) { x += p[i * 2]; y += p[i * 2 + 1]; }
+  const h = Math.imul(Math.round((x / n) * 2), 73856093) ^ Math.imul(Math.round((y / n) * 2), 19349663);
+  return (h >>> 0) & 0x1fffff;
+}
+
 export function hash01(id) {
   let h = (Number(id) * 2654435761) >>> 0;
   h ^= h >>> 15;

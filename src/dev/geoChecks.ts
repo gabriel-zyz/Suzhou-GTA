@@ -1,0 +1,544 @@
+// The town's geometry checks (docs/sweep-plan.md 第 2 步): only coordinates, no renderer and no physics, so they run in
+// Node on the game's own geometry (src/dev/nodeWorld.ts, scripts/invariants.mjs) in seconds, the moment build-mini has
+// written the map, instead of in the headless browser at the end. Moved from checks.ts as they were (each one reports
+// the same places as it did there, 11-08).
+import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
+import { archwayColliders } from '../world/archways';
+import { Amenity } from '../world/amenities';
+import { walkWidth } from '../world/pavements';
+import { FindKind } from '../world/streetFinds';
+import { APRON } from '../world/surfaceLevels';
+import type { GraphEdge } from '../world/roadGraph';
+
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Game = Record<string, any>;
+const VehicleType = { Car: 0, EBike: 1, Bus: 2, Bike: 3 } as const;
+export interface GeoResult { id: string; value: number; detail: string[]; time: number; /** Every place it found (the detail lists only the first few). */ spots: [number, number][] }
+
+/** The places the check now running has listed (places() adds to it). */
+let spotted: [number, number][] = [];
+
+const fmt = (x: number, y: number) => `(${Math.round(x)},${Math.round(y)})`;
+/** Places listed in a detail line: the first `n`, then how many more. */
+function places(list: [number, number][], n = 8): string {
+  spotted.push(...list);
+  const shown = list.slice(0, n).map(([x, y]) => fmt(x, y)).join(' ');
+  return list.length > n ? `${shown} … 共 ${list.length} 处` : shown;
+}
+
+/** Runs the geometry checks on `g` (the parts of the game nodeWorld builds); `only`: just these ids. */
+export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> {
+  const world: WorldData = g.world;
+  const graph = g.graph, terrain = g.terrain, belts = g.belts, paved = g.paved, signals = g.signals;
+  const names = world.names;
+  const nameOf = (e: GraphEdge) => (world.roads[e.road]?.n ?? -1) >= 0 ? names[world.roads[e.road].n] : '无名路';
+  // A paved street mapped as a medium road (宫巷: R24) takes cars too.
+  const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian));
+  /** Half the width cars drive on: a paved street one way for cars has a 6 m lane down its middle (宫巷: build-mini PAVED_CAR_LANE, R43). */
+  const driveHalf = (e: GraphEdge) => (e.s === RoadStandard.Pedestrian && e.oneway ? Math.min(e.w / 2, 3) : e.w / 2);
+  /** The carriageway (of a street for cars) that (x, y) is on, at least `margin` in from its edge. */
+  const carriagewayAt = (x: number, y: number, margin = 0.1, skip?: (e: GraphEdge) => boolean): GraphEdge | null => {
+    let hit: GraphEdge | null = null;
+    graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => {
+      if (!hit && carEdge(e) && !skip?.(e) && d < driveHalf(e) - margin) hit = e;
+    });
+    return hit;
+  };
+  const results: GeoResult[] = [];
+  const check = async (id: string, fn: () => { value: number; detail?: string[] } | Promise<{ value: number; detail?: string[] }>) => {
+    if (only && !only.includes(id)) return;
+    const t0 = performance.now();
+    spotted = [];
+    try {
+      const { value, detail = [] } = await fn();
+      results.push({ id, value, detail, time: (performance.now() - t0) / 1000, spots: spotted });
+    } catch (err) {
+      results.push({ id, value: NaN, detail: [`出错：${(err as Error).stack ?? err}`], time: (performance.now() - t0) / 1000, spots: [] });
+    }
+  };
+
+  // R1 R21：同名、方向相反的两幅单行道，每 2 m 取点，到对面那幅中线的距离小于两幅半宽之和 0.3 m 以上算重叠。
+  // 不算的（R27）：两幅收成一个点之前的 30 m（R21 照地图的连法收拢，黄线收尖不画）；路口里面
+  // （三条路以上交的点，最宽那条的半宽加 2 m 以内，整片都是路面）；同一条街前后两段首尾相接（宫巷）。
+  // 收拢点也包括一幅的端点落在对向那幅中间的顶点上（两条拆了两幅的街相交：养育巷接景德路，R30）。
+  await check('carriageway-overlap', () => {
+    const byName = new Map<number, number[]>();
+    world.roads.forEach((r, i) => {
+      if (!r.o || r.n < 0 || r.k > RoadClass.Minor) return;
+      if (!byName.has(r.n)) byName.set(r.n, []);
+      byName.get(r.n)!.push(i);
+    });
+    // Each one-way end: the way leaving the point (away from it) and whether traffic leaves there.
+    type End = { i: number; n: number; tx: number; ty: number; out: boolean };
+    const ends = new Map<string, End[]>();
+    world.roads.forEach((r, i) => {
+      if (!r.o || r.n < 0 || r.k > RoadClass.Minor) return;
+      const p = r.p, n = p.length;
+      for (const last of [false, true]) {
+        const [ax, ay, bx, by] = last ? [p[n - 2], p[n - 1], p[n - 4], p[n - 3]] : [p[0], p[1], p[2], p[3]];
+        const l = Math.hypot(bx - ax, by - ay) || 1, key = `${ax},${ay}`;
+        if (!ends.has(key)) ends.set(key, []);
+        ends.get(key)!.push({ i, n: r.n, tx: (bx - ax) / l, ty: (by - ay) / l, out: !last === r.o! > 0 });
+      }
+    });
+    const merges: [number, number, number][] = [];
+    const headOn = new Set<string>();
+    for (const [key, list] of ends) {
+      for (const a of list) for (const b of list) {
+        if (a.i >= b.i || a.n !== b.n) continue;
+        const dot = a.tx * b.tx + a.ty * b.ty;
+        if (a.out !== b.out && dot > 0.5) { const [x, y] = key.split(',').map(Number); merges.push([x, y, a.n]); }
+        if (dot < -0.5) { headOn.add(`${a.i}|${b.i}`); headOn.add(`${b.i}|${a.i}`); }
+      }
+    }
+    // A divided street closing up onto a divided cross street (养育巷 at 景德路, R30): one carriageway ends on
+    // the cross street's near carriageway, at a point the other passes through on its way to the far one.
+    // That counts as closing up too: an end lying on a vertex of the opposite carriageway.
+    for (const [key, list] of ends) {
+      const [x, y] = key.split(',').map(Number);
+      for (const a of list) {
+        const ra = world.roads[a.i];
+        const ax = a.out ? a.tx : -a.tx, ay = a.out ? a.ty : -a.ty;
+        for (const j of byName.get(a.n) ?? []) {
+          if (j === a.i) continue;
+          const p = world.roads[j].p;
+          for (let k = 2; k + 2 < p.length; k += 2) {
+            if (p[k] !== x || p[k + 1] !== y) continue;
+            const l = Math.hypot(p[k + 2] - x, p[k + 3] - y) || 1, o = world.roads[j].o!;
+            if (((p[k + 2] - x) * ax + (p[k + 3] - y) * ay) * o / l < -0.5 && ra.o) merges.push([x, y, a.n]);
+          }
+        }
+      }
+    }
+    const users = new Map<string, Set<number>>();
+    world.roads.forEach((r, i) => {
+      if (r.k > RoadClass.Pedestrian) return;
+      for (let k = 0; k < r.p.length; k += 2) {
+        const key = `${r.p[k]},${r.p[k + 1]}`;
+        if (!users.has(key)) users.set(key, new Set());
+        users.get(key)!.add(i);
+      }
+    });
+    const junctions: [number, number, number][] = [];
+    for (const [key, set] of users) {
+      if (set.size < 3) continue;
+      const [x, y] = key.split(',').map(Number);
+      junctions.push([x, y, Math.max(...[...set].map((i) => world.roads[i].w)) / 2 + 2]);
+    }
+    const excused = (n: number, x: number, y: number) =>
+      merges.some(([mx, my, mn]) => mn === n && Math.hypot(mx - x, my - y) <= 30) ||
+      junctions.some(([jx, jy, r]) => Math.abs(jx - x) < r && Math.abs(jy - y) < r && Math.hypot(jx - x, jy - y) < r);
+    const tangentAt = (p: number[], x: number, y: number): [number, number, number] => {
+      let best = Infinity, tx = 0, ty = 0;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay, l2 = dx * dx + dy * dy || 1;
+        const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+        const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+        if (d < best) { best = d; const l = Math.sqrt(l2); tx = dx / l; ty = dy / l; }
+      }
+      return [best, tx, ty];
+    };
+    const perName: [string, number, [number, number][]][] = [];
+    let total = 0;
+    for (const [n, list] of byName) {
+      let len = 0;
+      const at: [number, number][] = [];
+      for (const i of list) {
+        const r = world.roads[i], p = r.p, dir = r.o!;
+        for (let k = 0; k + 3 < p.length; k += 2) {
+          const ax = p[k], ay = p[k + 1], dx = p[k + 2] - ax, dy = p[k + 3] - ay, l = Math.hypot(dx, dy);
+          const tx = (dx / (l || 1)) * dir, ty = (dy / (l || 1)) * dir;
+          for (let s = 1; s < l; s += 2) {
+            const x = ax + (dx * s) / l, y = ay + (dy * s) / l;
+            if (excused(n, x, y)) continue;
+            for (const j of list) {
+              if (j === i || headOn.has(`${i}|${j}`)) continue;
+              const o = world.roads[j];
+              const [d, ox, oy] = tangentAt(o.p, x, y);
+              if ((ox * tx + oy * ty) * o.o! >= -0.5) continue;
+              if (d < (r.w + o.w) / 2 - 0.3) { len += 2; if (!at.some(([ax, ay]) => Math.hypot(ax - x, ay - y) < 20)) at.push([x, y]); break; }
+            }
+          }
+        }
+      }
+      // Both carriageways count the overlap; halve to get its length along the street.
+      len /= 2;
+      if (len > 0) perName.push([names[n], len, at]);
+      total += len;
+    }
+    perName.sort((a, b) => b[1] - a[1]);
+    return { value: Math.round(total), detail: perName.slice(0, 10).map(([k, v, at]) => `${k} ${Math.round(v)} m：${places(at, 4)}`) };
+  });
+  // R21：大马路的单行车道连成链，数 S 弯（一处折 4° 以上，40 m 内反向折 4° 以上）。
+  await check('carriageway-wiggle', () => {
+    const main = (graph.edges as GraphEdge[]).filter((e) => e.s === RoadStandard.Main && e.oneway && !e.elevated);
+    const used = new Set<number>();
+    const startsAt = new Map<number, GraphEdge[]>();
+    const at = (e: GraphEdge, end: boolean) => (e.oneway > 0) === end ? e.b : e.a;
+    for (const e of main) {
+      const n = at(e, false);
+      if (!startsAt.has(n)) startsAt.set(n, []);
+      startsAt.get(n)!.push(e);
+    }
+    const pts = (e: GraphEdge) => {
+      const p = e.line.pts, out: number[] = [];
+      if (e.oneway > 0) return p.slice();
+      for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
+      return out;
+    };
+    const heading = (p: number[], i: number) => Math.atan2(p[i + 3] - p[i + 1], p[i + 2] - p[i]);
+    const found: [string, number, number][] = [];
+    const hasIncoming = new Set<number>();
+    for (const e of main) {
+      for (const o of startsAt.get(at(e, true)) ?? []) if (o.road !== e.road ? world.roads[o.road].n === world.roads[e.road].n : true) hasIncoming.add(o.id);
+    }
+    // Chains from where a street starts first, then whatever is left (loops).
+    for (const first of [...main.filter((e) => !hasIncoming.has(e.id)), ...main]) {
+      if (used.has(first.id)) continue;
+      // Walk the chain: at each end the same street carrying on straightest.
+      const chain: number[] = [];
+      let e: GraphEdge | undefined = first;
+      while (e && !used.has(e.id)) {
+        used.add(e.id);
+        const p = pts(e);
+        for (let i = chain.length ? 2 : 0; i < p.length; i++) chain.push(p[i]);
+        const h = heading(p, p.length - 4);
+        let best: GraphEdge | undefined, bestCos = Math.cos((40 * Math.PI) / 180);
+        for (const o of startsAt.get(at(e, true)) ?? []) {
+          if (used.has(o.id) || world.roads[o.road].n !== world.roads[e.road].n) continue;
+          const c = Math.cos(heading(pts(o), 0) - h);
+          if (c > bestCos) { bestCos = c; best = o; }
+        }
+        e = best;
+      }
+      // Bends: where the heading turns by more than 4°, and which way.
+      const bends: { s: number; sign: number; x: number; y: number }[] = [];
+      let s = 0;
+      for (let i = 2; i + 3 < chain.length; i += 2) {
+        s += Math.hypot(chain[i] - chain[i - 2], chain[i + 1] - chain[i - 1]);
+        let d = heading(chain, i) - heading(chain, i - 2);
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        if (Math.abs(d) > (4 * Math.PI) / 180) bends.push({ s, sign: Math.sign(d), x: chain[i], y: chain[i + 1] });
+      }
+      for (let i = 0; i + 1 < bends.length; i++) {
+        if (bends[i + 1].sign !== bends[i].sign && bends[i + 1].s - bends[i].s < 40) {
+          found.push([nameOf(first), bends[i].x, bends[i].y]);
+          i++;
+        }
+      }
+    }
+    const byName = new Map<string, [number, number][]>();
+    for (const [n, x, y] of found) { if (!byName.has(n)) byName.set(n, []); byName.get(n)!.push([x, y]); }
+    return { value: found.length, detail: [...byName].map(([n, v]) => `${n} ${v.length}：${places(v, 4)}`) };
+  });
+  // R38：步行街、石板路、老巷的铺装不断。沿每条（桥除外）中线和两边往里 1 m 每米取点，不在铺装、车行道、
+  // 人行道、水面或桥面上的算缺口（巷口铺装断开、露出底下的地）。R46 起路口下面的补底沥青也算铺了。
+  await check('paving-gaps', () => {
+    const pv = g.pavements, p = [0, 0, 0, 0], bad: [number, number][] = [];
+    let n = 0;
+    const onCar = (x: number, y: number) => carriagewayAt(x, y, -0.2) !== null;
+    for (const e of graph.edges as GraphEdge[]) {
+      if (!isPaved(e.s) || e.elevated || world.roads[e.road]?.b) continue;
+      const leg = { edge: e, dir: 1 as const };
+      for (let t = 0.5; t < e.line.length; t += 1) {
+        for (const off of [0, e.w / 2 - 1, 1 - e.w / 2]) {
+          graph.point(leg, t, off, p);
+          n++;
+          const [x, y] = p;
+          if (!paved.paves(x, y) && !onCar(x, y) && !terrain.inWater(x, y) && !terrain.deckAt(x, y) && !pv.contains(x, y) && !terrain.junctionFillAt(x, y)) bad.push([x, y]);
+        }
+      }
+    }
+    return { value: bad.length, detail: [`取了 ${n} 点`, ...(bad.length ? [places(bad, 12)] : [])] };
+  });
+  // R38：人行道不伸进步行街、石板路、老巷的铺装（巷子人行道伸到宫巷中间那种）。数中点落在铺装上的人行道段；
+  // 斜着 T 接的铺装街口，横过口子的人行道压在铺装上是对的，也会算进来。
+  await check('pavements-on-paving', () => {
+    const bad: [number, number][] = [];
+    let n = 0;
+    for (const pc of g.pavements.pieces as { k0: number[]; k1: number[]; o0: number[]; o1: number[]; median: boolean }[]) {
+      if (pc.median) continue;
+      n++;
+      const x = (pc.k0[0] + pc.k1[0] + pc.o0[0] + pc.o1[0]) / 4, y = (pc.k0[1] + pc.k1[1] + pc.o0[1] + pc.o1[1]) / 4;
+      if (paved.paves(x, y, false)) bad.push([x, y]);
+    }
+    return { value: bad.length, detail: [`共 ${n} 段`, ...(bad.length ? [places(bad)] : [])] };
+  });
+  // R46：斑马线和它横过的路垂直，不横在小巷口。每条斑马线的每一段车道，取斑马线中点在那条路上最近的一点，
+  // 路的走向和斑马线条纹的方向差 20° 以上算一处；横在小巷（s 2）上的也算。乐桥两条斜着分出去的辅道并进
+  // 人民路的斑马线一起过，斜穿是对的，和城外两处弯路一起留在基线里（4）。
+  await check('zebra-square', () => {
+    const bad: [number, number][] = [], t = [0, 0, 0, 0];
+    let n = 0, lanes = 0;
+    for (const cw of signals.crosswalks) {
+      for (const ln of cw.lanes as { edge: GraphEdge; lo: number; hi: number }[]) {
+        n++;
+        const e = ln.edge, sm = (cw.near + cw.far) / 2, lm = (ln.lo + ln.hi) / 2;
+        const x = cw.ox + cw.ux * sm - cw.uy * lm, y = cw.oy + cw.uy * sm + cw.ux * lm;
+        if (e.s === RoadStandard.Lane) { lanes++; bad.push([x, y]); continue; }
+        let best = Infinity, bt = 0;
+        for (let s = 0; s <= e.line.length; s += 0.5) { graph.point({ edge: e, dir: 1 }, s, 0, t); const d = Math.hypot(t[0] - x, t[1] - y); if (d < best) { best = d; bt = s; } }
+        graph.point({ edge: e, dir: 1 }, bt, 0, t);
+        if (Math.abs(t[2] * cw.ux + t[3] * cw.uy) < Math.cos(Math.PI / 9)) bad.push([x, y]);
+      }
+    }
+    return { value: bad.length, detail: [`斑马线 ${signals.crosswalks.length} 条、${n} 段车道，横在小巷上的 ${lanes} 段`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  // ---------- 第 3 阶段：建筑 ----------
+  // R5：车行道上压着房子、墙。能开车的路（够宽）里，汽车因为撞墙而不走的。
+  await check('walls-on-carriageways', () => {
+    const bad: [string, number, number][] = [];
+    for (const e of graph.edges as GraphEdge[]) {
+      // (Behind a barrier gate the town's traffic is kept out on purpose: 苏州大学, R36.)
+      if (e.a === e.b || e.k > RoadClass.Minor || e.w < 4.5 || e.elevated || e.gated) continue;
+      if (g.traffic.canDrive(VehicleType.Car, e)) continue;
+      const p = e.line.pts, m = Math.floor(p.length / 4) * 2;
+      bad.push([nameOf(e), p[m], p[m + 1]]);
+    }
+    const byName = new Map<string, [number, number][]>();
+    for (const [n, x, y] of bad) { if (!byName.has(n)) byName.set(n, []); byName.get(n)!.push([x, y]); }
+    return { value: bad.length, detail: [...byName].slice(0, 12).map(([n, v]) => `${n} ${v.length} 段：${places(v, 3)}`) };
+  });
+
+  // B13 B14 B17：店名合规在 scripts/check.mjs 里查（规则在 scripts/lib，Node 里读）。
+  // R6 R13：桥栏杆不站在别的车行道上。
+  await check('bridge-rails', () => {
+    const bad: [number, number][] = [];
+    const out = [0, 0];
+    for (const d of terrain.decks) {
+      if (!d.rail) continue;
+      for (const side of [0, 1] as const) {
+        const spans = d.rails[side];
+        for (let i = 0; i + 1 < spans.length; i += 2) {
+          for (let s = spans[i]; s <= spans[i + 1]; s += 1) {
+            sampleSide(d.line, s, (side ? 1 : -1) * d.hw, out);
+            // (Past the end of a street, beyond the middle of the junction it ends in, is not its roadway: B57.)
+            let e = false;
+            graph.forEachNear(out[0], out[1], 16, (o: GraphEdge, at: number, dd: number) => {
+              if (e || !carEdge(o) || world.roads[o.road]?.b === 1 || o.w < 4.5 || dd >= o.w / 2 - 0.1) return;
+              if (at > 0.01 && at < o.line.length - 0.01) e = true;
+            });
+            if (e) bad.push([out[0], out[1]]);
+          }
+        }
+      }
+    }
+    return { value: bad.length, detail: bad.length ? [places(bad)] : [] };
+  });
+  // R11 R17 R20：花箱护栏、中央护栏的每一片不伸进别的车行道（中央护栏只算别的路名）。
+  for (const [id, kind] of [['planter-rails', 2], ['median-rails', 1]] as const) {
+    await check(id, () => {
+      const f = g.fences, seg: number[] = f.seg, kinds: number[] = f.kind;
+      const bad: [number, number][] = [];
+      let n = 0;
+      // Which road each panel stands on: the nearest edge with a fence of this kind.
+      for (let i = 0; i < kinds.length; i++) {
+        if (kinds[i] !== kind) continue;
+        n++;
+        const x = (seg[i * 4] + seg[i * 4 + 2]) / 2, y = (seg[i * 4 + 1] + seg[i * 4 + 3]) / 2;
+        // Its own street: the nearest carriageway.
+        let own: GraphEdge | null = null, best = Infinity;
+        graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => { if (carEdge(e) && d - e.w / 2 < best) { best = d - e.w / 2; own = e; } });
+        const ownName = own ? world.roads[(own as GraphEdge).road].n : -2;
+        const on = carriagewayAt(x, y, 0.1, (o) => o.road === (own as GraphEdge | null)?.road || (kind === 1 && world.roads[o.road].n === ownName && ownName >= 0));
+        if (on) bad.push([x, y]);
+      }
+      return { value: bad.length, detail: [`共 ${n} 片`, ...(bad.length ? [places(bad)] : [])] };
+    });
+  }
+  // G4 R11 R17：树不长在车行道上（绿化带里的除外），桥面上的树不画。
+  await check('trees-on-carriageways', () => {
+    const bad: [number, number][] = [];
+    let onDeck = 0;
+    const t = world.trees;
+    for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
+      const x = t[i], y = t[i + 1];
+      if (terrain.deckAt(x, y)) { onDeck++; continue; }
+      if (belts.contains(x, y)) continue;
+      if (carriagewayAt(x, y, 0.3)) bad.push([x, y]);
+    }
+    return { value: bad.length, detail: [`桥面上 ${onDeck} 棵（不画）`, ...(bad.length ? [places(bad)] : [])] };
+  });
+  // R52：路名灯箱、指示牌、限速牌、消防栓、垃圾桶这些街道设施（world.amenities）和电线杆不立在车行道上，
+  // 也不立在路口中间的补底沥青上（人行道、铺装、桥面上的不算；窄巷边上铺到墙根的那 1.1 m 也不算，巷口的杆子本来就立在那）。
+  await check('furniture-on-carriageways', () => {
+    const bad: [number, number][] = [];
+    const kinds = new Map<string, number>();
+    const byWall = (x: number, y: number) => {
+      let hit = false;
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      return hit;
+    };
+    const at = (x: number, y: number, what: string) => {
+      const asphalt = !!carriagewayAt(x, y, 0.1)
+        || (terrain.junctionFillAt(x, y) && !g.pavements.contains(x, y) && !paved.paves(x, y) && !terrain.deckAt(x, y) && !byWall(x, y));
+      if (!asphalt) return;
+      bad.push([x, y]);
+      kinds.set(what, (kinds.get(what) ?? 0) + 1);
+    };
+    const a = world.amenities ?? [];
+    for (let i = 0; i + 4 < a.length; i += 5) at(a[i], a[i + 1], `设施种类 ${a[i + 3]}`);
+    const p = world.poles ?? [];
+    for (let i = 0; i + 3 < p.length; i += 4) at(p[i], p[i + 1], '电线杆');
+    return { value: bad.length, detail: [`设施 ${a.length / 5} 个，电线杆 ${p.length / 4} 根`, ...[...kinds].map(([k, n]) => `${k}：${n}`), ...(bad.length ? [places(bad)] : [])] };
+  });
+  // B118：街道设施和扫街补的东西整个占地（不光中心）不伸进车行道，人行道上留得出 0.6 m（行人身宽，crowd.ts RADIUS 的两倍）让人走过去。
+  // 因果巷的一排公共自行车中心在人行道上，八辆车和服务亭却横着伸进了车道（SWEEP_FINDS 一律朝街放，车架沿朝向排）。
+  {
+    type Fixture = { what: string; pts: number[] };
+    const fixtures: Fixture[] = [];
+    const amenityName = new Map(Object.entries(Amenity).map(([k, v]) => [v as number, k]));
+    const findName = new Map(Object.entries(FindKind).map(([k, v]) => [v as number, k]));
+    /** The outline of each fixture: its solid sides every 0.2 m, its round footprints as eight points about each circle. */
+    const sides = (list: number[], owners: number[] | null, named: (o: number) => string) => {
+      const byOwner = new Map<number, Fixture>();
+      for (let i = 0, k = 0; i + 4 < list.length; i += 5, k++) {
+        const o = owners ? owners[k] : k;
+        let f = byOwner.get(o);
+        if (!f) { f = { what: named(o), pts: [] }; byOwner.set(o, f); fixtures.push(f); }
+        const [ax, ay, bx, by] = list.slice(i, i + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.2));
+        for (let j = 0; j <= n; j++) f.pts.push(ax + ((bx - ax) * j) / n, ay + ((by - ay) * j) / n);
+      }
+    };
+    const A = world.amenities ?? [], F = world.finds ?? [];
+    sides(g.amenities.colliders, g.amenities.owners, (o) => amenityName.get(A[o + 3]) ?? `设施 ${A[o + 3]}`);
+    for (const b of g.amenities.breakables) {
+      const f: Fixture = { what: amenityName.get(A[b.start + 3]) ?? `设施 ${A[b.start + 3]}`, pts: [] };
+      for (let i = 0; i + 2 < b.circles.length; i += 3) for (let k = 0; k < 8; k++) f.pts.push(b.circles[i] + Math.cos((k * Math.PI) / 4) * b.circles[i + 2], b.circles[i + 1] + Math.sin((k * Math.PI) / 4) * b.circles[i + 2]);
+      fixtures.push(f);
+    }
+    sides(g.finds.colliders, g.finds.owners, (o) => `扫街 ${findName.get(F[o + 4]) ?? F[o + 4]}`);
+    sides(g.sites.colliders, null, () => '脚手架');
+    const centre = (f: Fixture) => { let x = 0, y = 0; for (let i = 0; i < f.pts.length; i += 2) { x += f.pts[i]; y += f.pts[i + 1]; } return [(x * 2) / f.pts.length, (y * 2) / f.pts.length]; };
+    const streetAt = (x: number, y: number) => { let best: GraphEdge | null = null, bd = 1e9, bs = 0; graph.forEachNear(x, y, 20, (e: GraphEdge, s: number, d: number) => { if (!e.elevated && d < bd) { best = e; bd = d; bs = s; } }); return best ? { e: best as GraphEdge, s: bs } : null; };
+    /** The 1.1 m by the walls of a narrow lane (its apron), where the junction's fill runs up to the houses. */
+    const byWall = (x: number, y: number) => {
+      let hit = false;
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      return hit;
+    };
+    const onRoad: [number, number, string][] = [], blocking: [number, number, string][] = [];
+    for (const f of fixtures) {
+      if (!f.pts.length) continue;
+      const [cx, cy] = centre(f);
+      const label = () => { const at = streetAt(cx, cy); return `${at ? nameOf(at.e) : '?'} ${f.what}`; };
+      let road = '';
+      for (let i = 0; i < f.pts.length && !road; i += 2) {
+        const x = f.pts[i], y = f.pts[i + 1];
+        if (g.pavements.contains(x, y) || belts.contains(x, y) || paved.paves(x, y) || terrain.deckAt(x, y)) continue;
+        // (A works' hoarding right across a road shut behind it is the road's end, not in its way: 阊门西街's mouth, B3
+        // 桃花坞大街 second road re-sweep.)
+        const across = f.what.startsWith('扫街 Hoard');
+        const e = carriagewayAt(x, y, 0.1, (q) => across && q.gated);
+        let shut = false;
+        if (across) graph.forEachNear(x, y, 8, (q: GraphEdge, _s: number, d: number) => { if (q.gated && d < q.w / 2 + 0.5) shut = true; });
+        if (e) road = `压${nameOf(e)}车道 ${fmt(x, y)}`;
+        else if (terrain.junctionFillAt(x, y) && !byWall(x, y) && !shut) road = `压路口补底 ${fmt(x, y)}`;
+      }
+      if (road) { onRoad.push([cx, cy, `${label()} ${road}`]); continue; }
+      // Across the pavement it stands on: the free width beside it on either side, 0.6 m at least for someone to get by.
+      // (Only the raised pavements of the 大马路 and 小马路: in a lane people walk in the lane, 1.1 m from the walls. A
+      // tent is walked under, between its legs.)
+      if (f.what === 'Canopy' || !f.pts.some((_, i) => i % 2 === 0 && g.pavements.contains(f.pts[i], f.pts[i + 1]))) continue;
+      // (The street whose pavement it is on: near a corner the nearest centreline can be the cross street's.)
+      let at: { e: GraphEdge; s: number } | null = null, miss = 1e9;
+      graph.forEachNear(cx, cy, 20, (e: GraphEdge, s: number, d: number) => {
+        const walk = walkWidth(e), m = Math.abs(d - e.w / 2 - walk / 2);
+        if (!e.elevated && walk && m < walk / 2 + 0.5 && m < miss) { at = { e, s }; miss = m; }
+      });
+      if (!at || !((at as { e: GraphEdge }).e.s === RoadStandard.Main || (at as { e: GraphEdge }).e.s === RoadStandard.Street)) continue;
+      const on = at as { e: GraphEdge; s: number };
+      const p = graph.point({ edge: on.e, dir: 1 }, on.s, 0, [0, 0, 0, 0]), tx = p[2], ty = p[3], nx = -ty, ny = tx;
+      // Metre by metre along it (a long hoarding's ends lie off a bending street's line), where the pavement goes on past
+      // both its ends (at a pavement's end or a corner one walks round it).
+      const chunks = new Map<number, [number, number]>();
+      let a0 = 1e9, a1 = -1e9;
+      for (let i = 0; i < f.pts.length; i += 2) {
+        const u = (f.pts[i] - cx) * tx + (f.pts[i + 1] - cy) * ty, v = (f.pts[i] - cx) * nx + (f.pts[i + 1] - cy) * ny, k = Math.round(u);
+        const c = chunks.get(k) ?? [1e9, -1e9];
+        chunks.set(k, [Math.min(c[0], v), Math.max(c[1], v)]);
+        a0 = Math.min(a0, u); a1 = Math.max(a1, u);
+      }
+      let free = 1e9, v0 = 1e9, v1 = -1e9;
+      for (const [k, [lo, hi]] of chunks) {
+        const bx = cx + tx * k, by = cy + ty * k;
+        v0 = Math.min(v0, lo); v1 = Math.max(v1, hi);
+        const walk = (from: number, dir: number) => { let t = from; while (Math.abs(t - from) < 4 && g.pavements.contains(bx + nx * (t + dir * 0.1), by + ny * (t + dir * 0.1))) t += dir * 0.1; return Math.abs(t - from); };
+        free = Math.min(free, Math.max(walk(lo, -1), walk(hi, 1)));
+      }
+      const vm = (v0 + v1) / 2, past = (u: number) => [0, 0.3, -0.3].some((d) => g.pavements.contains(cx + tx * u + nx * (vm + d), cy + ty * u + ny * (vm + d)));
+      if (free < 0.6 - 1e-6 && past(a0 - 1) && past(a1 + 1)) blocking.push([cx, cy, `${label()} 让出 ${free.toFixed(2)} m`]);
+    }
+    const listed = (list: [number, number, string][]) => { spotted.push(...list.map(([x, y]) => [x, y] as [number, number])); return list.map(([x, y, s]) => `${s} ${fmt(x, y)}`); };
+    await check('fixtures-on-carriageways', () => ({ value: onRoad.length, detail: [`设施和扫街补的东西 ${fixtures.length} 件（按占地）`, ...listed(onRoad)] }));
+    await check('fixtures-block-pavements', () => ({ value: blocking.length, detail: listed(blocking) }));
+  }
+  // R53：公交候车亭不立在车行道和路口中间：站在人行道上，或三幅路上铺了站台的隔离带里（岛式站台）。
+  // 量亭子占地的四角和中间，有一点落在沥青上就算。
+  await check('shelters-on-carriageways', () => {
+    const bad: [number, number][] = [];
+    const b = world.busStops ?? [];
+    for (let i = 0; i + BUS_STOP_STRIDE - 1 < b.length; i += BUS_STOP_STRIDE) {
+      const x = b[i], y = b[i + 1], fx = Math.cos(b[i + 2]), fy = Math.sin(b[i + 2]);
+      const hit = [[0, 0], [-3.4, -0.7], [3.4, -0.7], [-3.4, 0.7], [3.4, 0.7]].some(([u, v]) => {
+        const px = x - fy * u + fx * v, py = y + fx * u + fy * v;
+        if (g.pavements.contains(px, py) || belts.contains(px, py)) return false;
+        return !!carriagewayAt(px, py, 0.1) || (terrain.junctionFillAt(px, py) && !paved.paves(px, py));
+      });
+      if (hit) bad.push([x, y]);
+    }
+    return { value: bad.length, detail: [`候车亭 ${b.length / BUS_STOP_STRIDE} 个`, ...(bad.length ? [places(bad, 20)] : [])] };
+  });
+  // R38：路灯和灯笼路灯不立在车行道上，也不立在步行街路面中间（离两边都超过 1.7 m；步行街的灯在边上往里 1.2 m）。
+  await check('lamps-in-streets', () => {
+    const bad: [number, number][] = [];
+    let n = 0;
+    for (const arr of [world.lamps ?? [], world.lanterns ?? []]) {
+      for (let i = 0; i + 2 < arr.length; i += 3) {
+        const x = arr[i], y = arr[i + 1];
+        n++;
+        let hit = false;
+        graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => {
+          if (!hit && !e.elevated && e.s !== null) hit = d < e.w / 2 - (isPaved(e.s) ? 1.7 : 0.3);
+        });
+        if (hit) bad.push([x, y]);
+      }
+    }
+    return { value: bad.length, detail: [`共 ${n} 盏`, ...(bad.length ? [places(bad)] : [])] };
+  });
+  // R14 B12 R19：石球不挡车行道。
+  await check('balls-on-carriageways', () => {
+    const b: number[] = paved.balls, bad: [number, number][] = [];
+    for (let i = 0; i + 1 < b.length; i += 2) if (carriagewayAt(b[i], b[i + 1], 0)) bad.push([b[i], b[i + 1]]);
+    return { value: bad.length, detail: [`共 ${b.length / 2} 颗`, ...(bad.length ? [places(bad)] : [])] };
+  });
+  // B12：牌坊立柱、券门墩不挡车行道。
+  const pillars: [number, number][] = [];
+  {
+    const c = archwayColliders(world);
+    for (let i = 0; i + 19 < c.length; i += 20) {
+      let x = 0, y = 0;
+      for (let k = 0; k < 4; k++) { x += c[i + k * 5]; y += c[i + k * 5 + 1]; }
+      pillars.push([x / 4, y / 4]);
+    }
+  }
+  await check('archway-posts', () => {
+    const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));
+    return { value: bad.length, detail: [`共 ${pillars.length} 根`, ...(bad.length ? [places(bad)] : [])] };
+  });
+
+  return results;
+}
+
+/** A point `offset` to the right of a polyline at distance s along it. */
+function sampleSide(line: { pts: number[]; cum: number[] }, s: number, offset: number, out: number[]): void {
+  const p = line.pts, c = line.cum;
+  let i = 0;
+  while (i + 2 < c.length && c[i + 1] < s) i++;
+  const len = c[i + 1] - c[i] || 1, f = Math.min(Math.max((s - c[i]) / len, 0), 1);
+  const dx = (p[i * 2 + 2] - p[i * 2]) / len, dy = (p[i * 2 + 3] - p[i * 2 + 1]) / len;
+  out[0] = p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * f + dy * offset;
+  out[1] = p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * f - dx * offset;
+}
