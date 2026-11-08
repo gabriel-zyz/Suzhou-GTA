@@ -49,6 +49,8 @@ const CHECKS = {
   'sweep-gate': ['扫街留项合规矩、新扫的格逐点验收过（条）', 'T31', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
+  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、删一行都报不对（没报的次数）', 'T35', 0],
+  'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -225,15 +227,68 @@ if (!only || only.includes('invariants') || GEO_IDS.some((id) => only.includes(i
 // (buildings.ts), the frontage check's copy and the shop slots must all take positionSeed, and its two copies agree.
 if (!only || only.includes('dice-by-position')) {
   const bad = [];
-  const ts = readFileSync('src/world/buildings.ts', 'utf8'), fc = readFileSync('scripts/frontage-check.mjs', 'utf8');
+  const ts = readFileSync('src/world/buildings.ts', 'utf8'), fc = readFileSync('scripts/lib/frontageCheck.mjs', 'utf8');
   const ss = readFileSync('scripts/lib/streetscape.mjs', 'utf8'), geo = readFileSync('scripts/lib/geometry.mjs', 'utf8');
   const head = ts.slice(ts.indexOf('function addBuilding('), ts.indexOf('function addBuilding(') + 400);
   if (!/\n\s*const index = positionSeed\(b\.p\);/.test(head)) bad.push('buildings.ts addBuilding 的骰子不是 positionSeed(b.p)');
-  if (/rand\(b\.i\b/.test(fc) || !/positionSeed\(b\.p\)/.test(fc)) bad.push('frontage-check.mjs 的 rand 不按 positionSeed');
+  if (/rand\(b\.i\b/.test(fc) || !/positionSeed\(b\.p\)/.test(fc)) bad.push('lib/frontageCheck.mjs 的 rand 不按 positionSeed');
   if (/seed: b\.id \*|hash01\(b\.id/.test(ss) || !/seed: \(positionSeed\(/.test(ss)) bad.push('streetscape.mjs 门面槽的 seed 不按 positionSeed');
   const body = (src) => src.match(/function positionSeed\(p[^)]*\)[^{]*\{([\s\S]*?)\n\}/)?.[1].replace(/\s+/g, '');
   if (!body(ts) || body(ts) !== body(geo)) bad.push('buildings.ts 和 lib/geometry.mjs 的 positionSeed 不一样');
   record('dice-by-position', bad.length, bad);
+}
+
+// T35: the frontage check must be able to fail. 桃花坞大街's table copied three times, one change each: a 楼 row's 层数
+// one more, another's 屋顶 turned over, a row deleted; each copy must come back with that row (or the hole) 不对.
+if (!only || only.includes('frontage-selftest') || only.includes('frontage-tables')) {
+  const { checkTable, tableFile } = await import('./lib/frontageCheck.mjs');
+  const { lintTable } = await import('./lib/frontageLint.mjs');
+  const { core: realCore } = await import('./lib/baiduPano.mjs');
+  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  if (!only || only.includes('frontage-selftest')) {
+    const bad = [];
+    const src = tableFile('B3', '桃花坞大街');
+    const base = checkTable(world, realCore, 'B3', '桃花坞大街');
+    if (base.error || base.bad) bad.push(`原表就没过：${base.error ?? `不对 ${base.bad} 行`}`);
+    else {
+      const lines = readFileSync(src, 'utf8').split('\n');
+      const head = lines.find((l) => l.startsWith('侧\t')).split('\t');
+      const col = (c) => head.indexOf(c);
+      const withHouse = base.results.filter((x) => x.类 === '楼' && x.buildings.length);
+      const dir = mkdtempSync(join(tmpdir(), 'frontage-selftest-'));
+      const trial = (what, line, item, edit) => {
+        const copy = lines.slice();
+        edit(copy, line - 1);
+        const f = join(dir, `${what}.tsv`);
+        writeFileSync(f, copy.join('\n'));
+        const rep = checkTable(world, realCore, 'B3', '桃花坞大街', { table: f });
+        const caught = !rep.error && rep.results.some((x) => x.problems.some((p) => p.项 === item) && (item === '空档' || x.line === line));
+        if (!caught) bad.push(`${what}（第 ${line} 行）没报不对：${rep.error ?? `对 ${rep.ok}、不对 ${rep.bad}`}`);
+      };
+      const setCell = (c, f) => (copy, i) => { const cells = copy[i].split('\t'); cells[col(c)] = f(cells[col(c)]); copy[i] = cells.join('\t'); };
+      const a = withHouse[0], b = withHouse.find((x) => x.line !== a.line) ?? a;
+      trial('改层数', a.line, '层数', setCell('层数', (v) => String(+v + 1)));
+      trial('改屋顶', b.line, '屋顶', setCell('屋顶', (v) => (v === '坡' ? '平' : '坡')));
+      // A row between two others on its side, so deleting it leaves a hole.
+      const mid = base.results.find((x, i, all) => i > 0 && i + 1 < all.length && all[i - 1].侧 === x.侧 && all[i + 1].侧 === x.侧);
+      trial('删一行', mid.line, '空档', (copy, i) => copy.splice(i, 1));
+      rmSync(dir, { recursive: true, force: true });
+    }
+    record('frontage-selftest', bad.length, bad);
+  }
+  // Every 现实表 in docs/sweep/ passes the lint and its check (what build-mini built from it, the game has).
+  if (!only || only.includes('frontage-tables')) {
+    const { readdirSync } = await import('node:fs');
+    const bad = [], seen = [];
+    for (const f of readdirSync('docs/sweep')) {
+      const m = f.match(/^([A-H]\d+)-(.+)\.tsv$/);
+      if (!m) continue;
+      const lint = lintTable(world, realCore, m[1], m[2]), rep = checkTable(world, realCore, m[1], m[2]);
+      seen.push(`${m[1]}-${m[2]}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
+      if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
+    }
+    record('frontage-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+  }
 }
 
 // ---------- 2b. buildings on the streets ----------

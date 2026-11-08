@@ -6,7 +6,9 @@
 
 import { readFileSync } from 'node:fs';
 
-export const KINDS = ['政府', '楼', '路口', '巷口', '树', '绿篱', '矮墙', '漏窗墙', '月洞门墙', '围挡', '停车场', '空地', '桥', '河岸'];
+/** A stretch with no panorama of today (阊门西街's latest are 2014–15): one row, nothing checked or built (sweep-plan 第 3 步). */
+export const NO_DATA = '无资料';
+export const KINDS = ['政府', '楼', '路口', '巷口', '树', '绿篱', '矮墙', '漏窗墙', '月洞门墙', '围挡', '停车场', '空地', '桥', '河岸', NO_DATA];
 export const COLS = ['侧', 'x从', 'x到', '类', '层数', '屋顶', '朝向', '沿街', '墙', '退后m', '依据', '说明'];
 /** Side → [the axis x从/x到 run along, which way off the street's middle line]. */
 export const SIDES = { 北: ['x', 1], 南: ['x', -1], 东: ['y', 1], 西: ['y', -1] };
@@ -37,7 +39,9 @@ export function readFrontageTable(file) {
 }
 
 /**
- * The real street's middle line (the mean of its carriageways) from the real map's roads of that name:
+ * The real street's middle line (the mean of its carriageways) from the real map's roads of that name; where lines of
+ * different classes run side by side, only the main one's (lowest k): 廖家巷's old lane 10–20 m west of the new road
+ * had pulled the middle line 10 m west (sweep-plan 第 3 步). A dual carriageway's two lines share their class.
  * { segs, realMid(axis, t), realPoint(axis, side, t) } — a row's real point is OFF metres off it on its side.
  * null when the real map has no such road.
  */
@@ -45,7 +49,7 @@ export function realStreet(core, road) {
   const segs = [];
   for (const r of core.roads) {
     if (core.names[r.n] !== road) continue;
-    for (let i = 0; i + 3 < r.p.length; i += 2) segs.push(r.p.slice(i, i + 4));
+    for (let i = 0; i + 3 < r.p.length; i += 2) segs.push(Object.assign(r.p.slice(i, i + 4), { k: r.k }));
   }
   if (!segs.length) return null;
   /** The middle line's other coordinate at t along the axis ('x': y at x). */
@@ -54,9 +58,12 @@ export function realStreet(core, road) {
     for (const s of segs) {
       const a = s[A], b = s[2 + A];
       if ((t - a) * (t - b) > 0 || a === b) continue;
-      hits.push(s[B] + ((s[2 + B] - s[B]) * (t - a)) / (b - a));
+      hits.push({ v: s[B] + ((s[2 + B] - s[B]) * (t - a)) / (b - a), k: s.k });
     }
-    if (hits.length) return hits.reduce((p, q) => p + q, 0) / hits.length;
+    if (hits.length) {
+      const k = Math.min(...hits.map((h) => h.k)), main = hits.filter((h) => h.k === k);
+      return main.reduce((p, q) => p + q.v, 0) / main.length;
+    }
     // Past an end: the nearest end's.
     let best = null;
     for (const s of segs) for (const k of [0, 2]) if (!best || Math.abs(s[k + A] - t) < best.d) best = { d: Math.abs(s[k + A] - t), v: s[k + B] };

@@ -22,6 +22,12 @@
 //   node scripts/grid-sweep.mjs C4 gate         can the cell be marked ✓: docs/sweep/C4.tsv (written by game/both, one row per
 //                                               point and direction) fully judged, 验收 closed, game row shot after the last
 //                                               build (scripts/lib/sweepGate.mjs, sweep.md steps 3, 5, 8; ISSUES T31)
+//   node scripts/grid-sweep.mjs C4 rows         each point and direction's 现实表 rows near by (30 m, 60° either side, left and right)
+//                                               into the 结论表's 表行 column, for the spot-checkers (sweep-plan 第 4 步; env
+//                                               TABLES=docs/sweep:docs/sweep/draft reads the cell's tables from those folders)
+//   node scripts/grid-sweep.mjs C4 doctor       clears what a shoot left behind: a dead process's lock, its Chrome process
+//                                               group and profile, T33's endless wait loops; game/both run it first and take
+//                                               the shooting lock data/cache/sweep/.shooting (lib/sweepTools.mjs)
 //   node scripts/grid-sweep.mjs C4 clean        once the cell is done: drops its raw panorama views and game shots (the
 //                                               Mac's disk is tight), keeping the sheets, points.json and inventory.md
 //   (env STEP: metres between picks, default 40; YEAR: the capture nearest that year; ONLY: a road name, only its
@@ -30,16 +36,16 @@
 // Runs outside the sandbox (network, Chrome). ISSUES T9, T16.
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DIR, ROOT, core, get, panoAt, panoShot, ring, toMc } from './lib/baiduPano.mjs';
 import { pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
-import { gateCell, mergeTable } from './lib/sweepGate.mjs';
+import { cellBox, COLS, gateCell, mergeTable, readTable, ROWS, tablePath, writeTable } from './lib/sweepGate.mjs';
+import { doctor, rowsInView, shootLock, tablesForRows, trackChrome } from './lib/sweepTools.mjs';
 import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
 
-const CELL = 500, X0 = -2000, Y0 = -2550, COLS = 'ABCDEFGH', ROWS = 10;
 const STEP = +(process.env.STEP ?? 40);
 const FONT = '/System/Library/Fonts/STHeiti Medium.ttc';
 const SWEEP = ROOT + '/data/cache/sweep/';
@@ -48,13 +54,6 @@ mkdirSync(META, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const nameOf = (i) => core.names[i];
-/** The cell's box in core metres: [x0, y0, x1, y1]. */
-function cellBox(id) {
-  const col = COLS.indexOf(id[0].toUpperCase()), row = +id.slice(1);
-  if (col < 0 || !(row >= 1 && row <= ROWS)) throw new Error(`没有 ${id} 这一格（A–H 列，1–10 行）`);
-  const x0 = X0 + col * CELL, y1 = Y0 + (ROWS - row + 1) * CELL;
-  return [x0, y1 - CELL, x0 + CELL, y1];
-}
 const inBox = (b, x, y) => x >= b[0] && x < b[2] && y >= b[1] && y < b[3];
 const inTown = (x, y) => pointInRing([x, y], ring);
 
@@ -342,11 +341,15 @@ async function openGame() {
   await server?.listen();
   const base = process.env.URL ?? server.resolvedUrls.local[0];
   const profile = mkdtempSync(join(tmpdir(), 'suzhou-shot-'));
-  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${Hh}`, 'about:blank'], { stdio: 'ignore' });
+  // (Its own process group, detached: on exit, ^C or a crash the whole group goes, renderers too; doctor knows it by
+  // data/cache/sweep/.chrome-<pid>.json. sweep-plan 第 4 步.)
+  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${Hh}`, 'about:blank'], { stdio: 'ignore', detached: true });
+  const tracked = trackChrome(SWEEP, chrome, profile);
   const close = async () => {
-    chrome.kill();
+    try { process.kill(-chrome.pid, 'SIGTERM'); } catch { chrome.kill(); }
     await server?.close();
     if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
+    tracked.kill();
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   try {
@@ -472,6 +475,38 @@ if (!arg || arg === 'grid') {
     console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：每点每方向都验收了，游戏一排是最后的数据`);
     process.exit(problems.length ? 1 : 0);
   }
+  if (what === 'doctor') {
+    const { fixed, found } = doctor(SWEEP, { gridSweepSrc: readFileSync(new URL(import.meta.url), 'utf8') });
+    for (const f of fixed) console.log(`清了：${f}`);
+    for (const f of found) console.log(`看到：${f}`);
+    console.log(fixed.length || found.length ? `doctor：清了 ${fixed.length} 处，另有 ${found.length} 处` : 'doctor：干净');
+    process.exit(0);
+  }
+  if (what === 'rows') {
+    const pf = `${SWEEP}${id}/points.json`;
+    if (!existsSync(pf)) throw new Error(`先跑 node scripts/grid-sweep.mjs ${id} pano`);
+    // (TABLES: other folders, ':' between, e.g. docs/sweep:docs/sweep/draft; the first table of a road wins.)
+    const dirs = (process.env.TABLES ?? 'docs/sweep').split(':').map((d) => join(ROOT, d)), files = [];
+    for (const d of dirs) for (const road of (existsSync(d) ? readdirSync(d) : []).map((f) => f.match(/^([A-H]\d+)-(.+)\.tsv$/)).filter((m) => m && m[1] === id).map((m) => m[2])) if (!files.some((f) => f.road === road)) files.push({ road, file: join(d, `${id}-${road}.tsv`) });
+    const dirT = dirs.join('、');
+    if (!files.length) throw new Error(`${id} 还没有现实表（${dirT}/${id}-<路>.tsv）`);
+    const tables = tablesForRows(core, files);
+    const picks = JSON.parse(readFileSync(pf, 'utf8'));
+    const file = tablePath(ROOT, id);
+    const { meta, rows } = readTable(file);
+    const byKey = new Map(rows.map((r) => [`${r['点']}|${r['方向']}`, r]));
+    let n = 0, blank = 0, missing = 0;
+    for (const p of picks) for (const [label, turn] of VIEWS) {
+      const r = byKey.get(`${tileOf(p)}|${label}`);
+      if (!r) { missing++; continue; }
+      r['表行'] = rowsInView(core, tables, p, turn);
+      if (r['表行']) n++; else blank++;
+    }
+    if (!rows.length) throw new Error(`没有结论表 ${file}（先跑 grid-sweep.mjs ${id} game）`);
+    writeTable(file, meta, rows);
+    console.log(`${id}：${files.map((f) => f.road).join('、')} 的表；${n} 个镜头带表行，${blank} 个近处没有表行${missing ? `，${missing} 个镜头结论表里没有（没拍游戏）` : ''} -> ${file}`);
+    process.exit(0);
+  }
   if (what === 'clean') {
     const pf = `${SWEEP}${id}/points.json`;
     let n = 0;
@@ -495,6 +530,12 @@ if (!arg || arg === 'grid') {
     const all = picks;
     if (process.env.ONLY) picks = picks.filter((p) => p.road === process.env.ONLY);
     if (what === 'ground') { await groundSheets(id, picks); process.exit(0); }
+    if (what === 'game' || what === 'both') {
+      // One shoot at a time, and nothing left over from the last (sweep-plan 第 4 步, T33).
+      const { fixed } = doctor(SWEEP, { gridSweepSrc: readFileSync(new URL(import.meta.url), 'utf8') });
+      for (const f of fixed) console.log(`doctor 清了：${f}`);
+      await shootLock(SWEEP);
+    }
     const panoFiles = await panoViews(picks);
     let gameFiles = null;
     if (what === 'game' || what === 'both') { gameFiles = await gameViews(id, picks); writeFileSync(pf, JSON.stringify(all, null, 1)); }

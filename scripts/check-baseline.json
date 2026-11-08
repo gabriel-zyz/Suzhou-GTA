@@ -330,5 +330,13 @@
   "dice-by-position": {
     "max": 0,
     "since": "2026-11-08"
+  },
+  "frontage-selftest": {
+    "max": 0,
+    "since": "2026-11-08"
+  },
+  "frontage-tables": {
+    "max": 0,
+    "since": "2026-11-08"
   }
 }

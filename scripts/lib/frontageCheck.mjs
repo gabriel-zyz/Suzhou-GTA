@@ -1,0 +1,452 @@
+// 现实表核对 (docs/sweep.md, sweep-plan 第 4 步): the judging of scripts/frontage-check.mjs, so build-mini.mjs can check
+// every table right after writing the map and check.mjs can test that the check fails when it should.
+//
+//   checkTable(mini, core, cell, road, { table })  -> { table, rows, ok, bad, nodata, results } or { error }
+//
+// The table: UTF-8, tab-separated, '#' lines comments, the first other line the header
+//   侧 x从 x到 类 层数 屋顶 朝向 沿街 墙 退后m 依据 说明
+// 侧 北/南 (a north–south street: 东/西, and x从/x到 are then y); x从/x到 real-map metres (data/suzhou-core.json).
+//
+// How a row is found in the game, as build-mini's SWEEP_BLOCKS lay a house out (TW): the real points at both ends,
+// 14 m off the street's real middle line on that side, warped to the compact map (lib/miniWarp.mjs) and measured
+// along the compact map's line of that street nearest the row's middle (u along it, w out to that side from the back
+// of its pavement). Each building and infill house on that side within reach of the pavement goes to the row it
+// overlaps most; a row's ends give TOL m either way.
+//   楼: a building there (its front within 退后m - 3 .. 退后m + 4 of the pavement's back; without 退后m, 0 .. 6), and
+//       for each of its buildings: 层数 (ground storey and the ones above as the facade draws them, buildings.ts and
+//       facadeAtlas.ts FACADE_LAYOUT), 屋顶 坡/平 (b.g, or the walk-ups' dice in buildings.ts), 朝向 (the ridge along the
+//       street or across it), 沿街 (店开: a shop front on the street and not b.cl; the others: none open; 车库卷帘 b.sh
+//       too), 墙 (清水砖 b.bk; white: b.wt/b.ww, a traditional house not timber, a whitewashed walk-up; 新 b.nw, 旧 b.od).
+//   Not 楼: no building with its front nearer the pavement than 退后m - 1, at least 3 m (without 退后m, 6 m). And what can be looked
+//       up: 树 trees, 绿篱 clipped shrubs, 矮墙 low walls (finds), 漏窗墙 garden walls, 月洞门墙 a moon gate, 围挡 hoardings
+//       or a building site, 路口/巷口 another road or an asphalt yard (plazas.as; 巷口 any paved yard). The rest (停车场, 空地, 桥, 河岸; 水泥 walls) are for a person to look at.
+
+import { existsSync } from 'node:fs';
+import { ROOT } from './baiduPano.mjs';
+import { closestOnSegment, pointInRing, positionSeed, unflat } from './geometry.mjs';
+import { warp } from './miniWarp.mjs';
+import { frontOf } from './roadStandard.mjs';
+import { NO_DATA, readFrontageTable, realStreet, SIDES } from './frontageTable.mjs';
+
+/** Compact-map metres a row's ends give either way. */
+const TOL = 1.5;
+/** Without 退后m: how far back from the pavement a building still stands in the first row. */
+const FIRST_ROW = 6;
+
+const STYLE = { TRADITIONAL: 0, MODERN: 1, COMMERCIAL: 4, PAVILION: 8 };
+const ROOF_GABLE = 0;
+const FRONT_SHOP = 2;
+const REACH = 30;
+/** How much further either way a 路口 row looks for its road. */
+const JUNCTION_SLACK = 3;
+const TREE = { SHRUB: 8, POT: 9, PLANTER: 12 };
+const FIND = { HoardArt: 0, Hoard: 1, LowWall: 14, Mesh: 17 };
+const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '水泥'];
+const angDiff = (a, b) => { let d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
+/** buildings.ts rand(), seeded by where the building stands (positionSeed, B134). */
+const roll = (index, k) => ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
+const rand = (b, k) => roll(b.seed ??= positionSeed(b.p), k);
+/** buildings.ts orientedBox(). */
+function orientedBox(ring) {
+  const n = ring.length / 2;
+  let best = { area: Infinity };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, ang = Math.atan2(ring[j * 2 + 1] - ring[i * 2 + 1], ring[j * 2] - ring[i * 2]);
+    const c = Math.cos(ang), s = Math.sin(ang);
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const u = ring[k * 2] * c + ring[k * 2 + 1] * s, v = -ring[k * 2] * s + ring[k * 2 + 1] * c;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u); minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    const area = (maxU - minU) * (maxV - minV);
+    if (area < best.area) best = { area, ang, minU, maxU, minV, maxV };
+  }
+  let { ang } = best, hl = (best.maxU - best.minU) / 2, hw = (best.maxV - best.minV) / 2;
+  if (hw > hl) { [hl, hw] = [hw, hl]; ang += Math.PI / 2; }
+  return { ang, hl, hw };
+}
+const ringArea = (p) => { let a = 0; for (let i = 0, j = p.length / 2 - 1; i < p.length / 2; j = i++) a += p[j * 2] * p[i * 2 + 1] - p[i * 2] * p[j * 2 + 1]; return a / 2; };
+
+/** The game's buildings as src/world/load.ts expands them: the listed ones, then the infill houses (gabled, traditional). */
+function expand(m) {
+  const buildings = m.buildings.map((b, i) => ({ ...b, i }));
+  for (let k = 0; k + 6 < m.infill.length; k += 7) {
+    const [cx, cy, ang, hl, hw, h, fronts] = m.infill.slice(k, k + 7);
+    const c = Math.cos(ang), s = Math.sin(ang), p = [];
+    for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) p.push(cx + u * c - v * s, cy + u * s + v * c);
+    const b = { p, h, s: STYLE.TRADITIONAL, g: [cx, cy, ang, hl, hw, ROOF_GABLE], infill: true, i: buildings.length };
+    if (fronts & 256) b.wt = 1;
+    if (fronts & 512) b.od = 1;
+    if (fronts & 1024) b.vc = 1;
+    const fr = [];
+    for (let e = 0; e < 4; e++) { const code = (fronts >> (e * 2)) & 3; if (code) fr.push(e, code); }
+    if (fr.length) b.fr = fr;
+    buildings.push(b);
+  }
+  return { buildings, boundary: unflat(m.boundary), finds: (() => { const out = []; for (let k = 0; k + 6 < (m.finds ?? []).length; k += 7) out.push(m.finds.slice(k, k + 7)); return out; })() };
+}
+const expanded = new WeakMap();
+
+export const tableFile = (cell, road) => `${ROOT}/docs/sweep/${cell}-${road}.tsv`;
+
+/**
+ * Every row of the table (default docs/sweep/<cell>-<road>.tsv) against the compact map `m`: 对, or 不对 and which item,
+ * the table's value, the game's. 无资料 rows (no panorama of today, sweep-plan 第 3 步) are skipped and counted apart.
+ */
+export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) } = {}) {
+  if (!existsSync(table)) return { error: `没有现实表 ${table}` };
+  const { rows: all, errors: tableErrors } = readFrontageTable(table);
+  if (tableErrors.length) return { error: tableErrors.join('\n') };
+  const rows = all.filter((r) => r.类 !== NO_DATA), nodata = all.length - rows.length;
+  if (!expanded.has(m)) expanded.set(m, expand(m));
+  const { buildings, boundary, finds } = expanded.get(m);
+  if (!rows.length) return { table, cell: CELL, road: ROAD, rows: 0, ok: 0, bad: 0, nodata, results: [] };
+  const real = realStreet(core, ROAD);
+  if (!real) return { error: `现实地图里没有 ${ROAD}` };
+  const { realPoint } = real;
+  /** How the game draws a building, as buildings.ts addBuilding decides: storeys, roof, ridge angle, walls. */
+  function looks(b) {
+    const traditional = b.s === STYLE.TRADITIONAL, modern = b.s === STYLE.MODERN;
+    // (b.ti: a white-tiled block, not one of the estates' walk-ups, buildings.ts.)
+    const xincun = modern && !b.ti && b.h <= 21 && pointInRing([b.p[0], b.p[1]], boundary);
+    let g = b.g, whiteFlats = false;
+    if (!g && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(b, 5) < (xincun ? 0.85 : 0.6)) {
+      const o = orientedBox(b.p);
+      if (Math.abs(ringArea(b.p)) > 0.82 * 4 * o.hl * o.hw && o.hw > 3 && o.hw < 14) {
+        g = [0, 0, o.ang, o.hl, o.hw, rand(b, 6) < (xincun ? 0.25 : 0.5) ? 1 : 0];
+        whiteFlats = xincun || rand(b, 7) < 0.7;
+      }
+    }
+    if (xincun || b.wt) whiteFlats = true;
+    const timber = traditional && (b.tm === 1 || (!b.wt && rand(b, 1) < 0.4));
+    const shutters = modern && !b.op && (b.sh === 1 || rand(b, 4) < 0.5);
+    // The facade's storeys (facadeAtlas.ts FACADE_LAYOUT): the ground one, then the upper ones; a part storey over half counts.
+    const [ground, upper] = traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
+    const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));
+    let wall;
+    if (b.bk) wall = '清水砖';
+    else if (b.wt || b.ww || (traditional && !timber) || (modern && whiteFlats)) wall = '白' + (b.nw ? '新' : b.od ? '旧' : '一般');
+    else if (traditional) wall = '木';
+    else if (modern) wall = '瓷砖';
+    else wall = '其他';
+    return { storeys, roof: g ? '坡' : '平', ridge: g ? g[2] : null, hip: g ? g[5] !== ROOF_GABLE : false, wall, timber, shutters, randomRoof: g && !b.g };
+  }
+
+  // ----- per row: a frame on the compact map's street -----
+  const miniSegs = [];
+  for (const r of m.roads) {
+    if (m.names[r.n] !== ROAD) continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) miniSegs.push({ s: r.p.slice(i, i + 4), r });
+  }
+  if (!miniSegs.length) return { error: `游戏地图里没有 ${ROAD}` };
+  /** A frame on the compact map's street nearest (x, y), +w toward it; w0 the back of its pavement there (as build-mini's streetFrameAt). */
+  function frameAt(x, y) {
+    let best = null;
+    // (On the street's main line, its lowest class k among the lines of its name within 25 m of the nearest: 廖家巷's old
+    // lane beside the new road, sweep-plan 第 5 步; realStreet takes the real one the same way.)
+    let near0 = Infinity;
+    for (const { s } of miniSegs) near0 = Math.min(near0, closestOnSegment(x, y, ...s)[2]);
+    const k = Math.min(...miniSegs.filter(({ s, r }) => !r.u && closestOnSegment(x, y, ...s)[2] < near0 + 25).map(({ r }) => r.k));
+    for (const { s, r } of miniSegs) {
+      if (r.k !== k && Number.isFinite(k)) continue;
+      const [px, py, d] = closestOnSegment(x, y, ...s);
+      if (!best || d < best.d) best = { px, py, d, s, r };
+    }
+    const [ax, ay, bx, by] = best.s, L = Math.hypot(bx - ax, by - ay) || 1;
+    let ux = (bx - ax) / L, uy = (by - ay) / L;
+    if ((x - best.px) * -uy + (y - best.py) * ux < 0) { ux = -ux; uy = -uy; }
+    const ox = best.px, oy = best.py;
+    return { ox, oy, ux, uy, ang: Math.atan2(uy, ux), at: (u, w) => [ox + ux * u - uy * w, oy + uy * u + ux * w], w0: best.r.w / 2 + frontOf(best.r) + 0.4, uw: (px, py) => [(px - ox) * ux + (py - oy) * uy, -(px - ox) * uy + (py - oy) * ux] };
+  }
+
+  for (const r of rows) {
+    const [axis, side] = SIDES[r.侧];
+    const t0 = +r.x从, t1 = +r.x到, tm = (t0 + t1) / 2;
+    const F = frameAt(...warp(...realPoint(axis, side, tm)));
+    const [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
+    r.F = F; r.u0 = u0; r.u1 = u1; r.axis = axis; r.side = side;
+    r.back = r.退后m === '' ? null : +r.退后m;
+  }
+
+  // ----- buildings to rows: each on a side goes to the row it overlaps most -----
+  /** A building in row r's frame: its u extent, its front's w from the pavement's back, its footprint's area on the street side. */
+  function inFrame(b, r) {
+    const P = unflat(b.p).map(([x, y]) => r.F.uw(x, y));
+    const us = P.map((p) => p[0]), ws = P.map((p) => p[1]);
+    return { bu0: Math.min(...us), bu1: Math.max(...us), front: Math.min(...ws) - r.F.w0, far: Math.max(...ws) - r.F.w0 };
+  }
+  const bySide = new Map();
+  for (const r of rows) { if (!bySide.has(r.侧)) bySide.set(r.侧, []); bySide.get(r.侧).push(r); r.found = []; }
+  // Only buildings near the street at all.
+  const near = [], nearBox = [];
+  {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const { s } of miniSegs) { minX = Math.min(minX, s[0], s[2]); maxX = Math.max(maxX, s[0], s[2]); minY = Math.min(minY, s[1], s[3]); maxY = Math.max(maxY, s[1], s[3]); }
+    nearBox.push(minX - REACH - 20, minY - REACH - 20, maxX + REACH + 20, maxY + REACH + 20);
+    for (const b of buildings) {
+      const xs = b.p.filter((_, k) => k % 2 === 0), ys = b.p.filter((_, k) => k % 2 === 1);
+      if (Math.max(...xs) < minX - REACH - 20 || Math.min(...xs) > maxX + REACH + 20 || Math.max(...ys) < minY - REACH - 20 || Math.min(...ys) > maxY + REACH + 20) continue;
+      near.push(b);
+    }
+  }
+  for (const [, list] of bySide) {
+    for (const b of near) {
+      let best = null;
+      for (const r of list) {
+        const f = inFrame(b, r);
+        // On this side, its front within reach of the pavement, not across the street.
+        if (f.far <= 0.3 || f.front > REACH || f.front < -r.F.w0 - 0.5) continue;
+      // (A garden's pavilion is no house of the frontage.)
+      if (b.s === STYLE.PAVILION) continue;
+      // (A house this table's row built, b.tr '<road>:<line>', is that row's: on 前新街's bend the west side's last house
+      // stood in the north side's first rows too, sweep-plan 第 5 步.)
+      if (b.tr?.startsWith(`${ROAD}:`) && +b.tr.slice(ROAD.length + 1) !== r.line) continue;
+        const ov = Math.min(f.bu1, r.u1) - Math.max(f.bu0, r.u0);
+        if (ov <= 0) continue;
+        if (!best || ov > best.ov) best = { r, ov, f };
+      }
+      if (best) best.r.found.push({ b, ...best.f, ov: best.ov });
+    }
+  }
+
+  // ----- what else is on the map near a row -----
+  function pointsIn(r, list, stride, w1) {
+    const out = [];
+    for (let k = 0; k + stride - 1 < list.length; k += stride) {
+      const [u, w] = r.F.uw(list[k], list[k + 1]);
+      if (u >= r.u0 - TOL && u <= r.u1 + TOL && w - r.F.w0 >= -3 && w - r.F.w0 <= w1) out.push(k);
+    }
+    return out;
+  }
+  /** How many of the segments reach row r's band; `half`: a road's half width, its surface reaching on that far along the street. */
+  function segsIn(r, segs, w1, half = 0, slack = 0) {
+    let n = 0;
+    for (const [ax, ay, bx, by] of segs) {
+      // (Every half metre: a long road's five points could all fall outside the row's band, 桃花桥路 at the west end.)
+      const steps = Math.max(4, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const [u, w] = r.F.uw(ax + (bx - ax) * t, ay + (by - ay) * t);
+        if (u >= r.u0 - TOL - half - slack && u <= r.u1 + TOL + half + slack && w - r.F.w0 >= -3 && w - r.F.w0 <= w1) { n++; break; }
+      }
+    }
+    return n;
+  }
+
+  function lookUp(r) {
+    const w1 = (r.back ?? FIRST_ROW) + 6;
+    switch (r.类) {
+      case '树': {
+        const n = pointsIn(r, m.trees, 4, w1).filter((k) => ![TREE.SHRUB, TREE.POT, TREE.PLANTER].includes(m.trees[k + 3])).length;
+        return { what: '树', n, ok: n > 0 };
+      }
+      case '绿篱': {
+        const n = pointsIn(r, m.trees, 4, w1).filter((k) => m.trees[k + 3] === TREE.SHRUB).length;
+        return { what: '绿篱灌木', n, ok: n >= 3 };
+      }
+      case '矮墙': {
+        const n = segsIn(r, finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), w1);
+        return { what: '矮墙', n, ok: n > 0 };
+      }
+      case '漏窗墙': {
+        const n = segsIn(r, (m.gardenWalls ?? []).flatMap((p) => { const out = []; for (let i = 0; i + 3 < p.length; i += 2) out.push(p.slice(i, i + 4)); return out; }), w1);
+        return { what: '园墙', n, ok: n > 0 };
+      }
+      case '月洞门墙': {
+        const g = m.gardenGates ?? [];
+        const n = pointsIn(r, g, 6, w1).filter((k) => g[k + 3] < 3.2).length;
+        return { what: '月洞门', n, ok: n > 0 };
+      }
+      case '围挡': {
+        const n = segsIn(r, finds.filter((f) => [FIND.HoardArt, FIND.Hoard, FIND.Mesh].includes(f[4])).map((f) => f.slice(0, 4)), w1)
+          + segsIn(r, (() => { const s = m.sites ?? [], out = []; for (let k = 0; k + 6 < s.length; k += 7) out.push(s.slice(k, k + 4)); return out; })(), w1);
+        return { what: '围挡/工地', n, ok: n > 0 };
+      }
+      case '路口':
+      case '巷口': {
+        let n = 0;
+        for (const q of m.roads) {
+          if (m.names[q.n] === ROAD) continue;
+          const segs = [];
+          for (let i = 0; i + 3 < q.p.length; i += 2) segs.push(q.p.slice(i, i + 4));
+          // (Its carriageway reaching the row, not only its middle line: 桃花桥路, 11 m wide, at the west end.)
+          // (3 m more either way: a junction's mouth moves a few metres on the compact map, 桃花桥路 at 宝城桥街, sweep-plan 第 5 步.)
+        if (segsIn(r, segs, w1, q.w / 2, JUNCTION_SLACK)) n++;
+        }
+        // (Or a yard of asphalt where the compact map has no road for a lane's mouth: build-mini's plazas, as 1. A lane's
+        // mouth may be paved instead, in stone or concrete as the panorama has it: any yard then.)
+        for (const q of m.plazas ?? []) {
+          if (!q.as && r.类 !== '巷口') continue;
+          const Q = unflat(q.p);
+          let hit = false;
+          for (let u = r.u0; u <= r.u1 && !hit; u += 0.5) for (const w of [0.5, 2, 4]) if (pointInRing(r.F.at(u, r.F.w0 + w), Q)) { hit = true; break; }
+          if (hit) n++;
+        }
+        return { what: '别的路或沥青口子', n, ok: n > 0 };
+      }
+      default:
+        return null;
+    }
+  }
+
+  // ----- judging -----
+  /** Whether a building has an open shop on the street side (shops.ts: not b.cl, a Shop front 2.5 m or more facing the street). */
+  function shopOnStreet(b, F) {
+    if (b.cl || ![STYLE.TRADITIONAL, STYLE.MODERN, STYLE.COMMERCIAL].includes(b.s)) return false;
+    const fr = b.fr ?? [], n = b.p.length / 2, ccw = ringArea(b.p) > 0;
+    for (let k = 0; k + 1 < fr.length; k += 2) {
+      if (fr[k + 1] !== FRONT_SHOP) continue;
+      const e = fr[k], j = (e + 1) % n, ax = b.p[e * 2], ay = b.p[e * 2 + 1], bx = b.p[j * 2], by = b.p[j * 2 + 1], L = Math.hypot(bx - ax, by - ay);
+      if (L < 2.5) continue;
+      // Outward normal: right of the edge for a counter-clockwise ring; the street is toward -w.
+      const nx = ccw ? (by - ay) / L : -(by - ay) / L, ny = ccw ? -(bx - ax) / L : (bx - ax) / L;
+      if (-(nx * -F.uy + ny * F.ux) > 0.5) return true;
+    }
+    return false;
+  }
+  /**
+   * The buildings of a row in its first row, between lo and hi along the street: not standing more than 2 m behind
+   * others over most (70%) of their length there.
+   */
+  function firstRow(list, lo, hi) {
+    // (A row the compact map squeezes under 0.6 m: half of what is left of it.)
+    const inRow = list.filter((x) => Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
+    return inRow.filter((x) => {
+      const a = Math.max(x.bu0, lo), b = Math.min(x.bu1, hi);
+      const iv = inRow.filter((y) => y !== x && y.front < x.front - 2).map((y) => [Math.max(y.bu0, a), Math.min(y.bu1, b)]).filter(([p, q]) => q > p).sort((p, q) => p[0] - q[0]);
+      let hid = 0, end = a;
+      for (const [p, q] of iv) { if (q <= end) continue; hid += q - Math.max(p, end); end = q; }
+      return hid < 0.7 * (b - a);
+    });
+  }
+  const results = [];
+  // Other roads near the street, for how much of a row's front is road (a lane's mouth, a corner): sweep-plan 第 5 步.
+  const crossSegs = [];
+  for (const q of m.roads) {
+    if (m.names[q.n] === ROAD || q.u) continue;
+    for (let i = 0; i + 3 < q.p.length; i += 2) {
+      const sg = q.p.slice(i, i + 4);
+      if (Math.min(sg[0], sg[2]) > nearBox[2] || Math.max(sg[0], sg[2]) < nearBox[0] || Math.min(sg[1], sg[3]) > nearBox[3] || Math.max(sg[1], sg[3]) < nearBox[1]) continue;
+      crossSegs.push({ sg, reach: q.w / 2 + frontOf(q) - 0.2 });
+    }
+  }
+  /** Metres of row r's front (u0..u1, 0.5–2.5 m behind the row's front line) on another road's carriageway or pavement. */
+  const onRoad = (r) => {
+    let n = 0;
+    const f = r.F.w0 + Math.max(r.back ?? 0, 0.2);
+    for (let u = r.u0 + 0.125; u < r.u1; u += 0.25) if ([0.5, 1.5, 2.5].some((w) => { const [x, y] = r.F.at(u, f + w); return crossSegs.some(({ sg, reach }) => closestOnSegment(x, y, ...sg)[2] < reach); })) n += 0.25;
+    return n;
+  };
+  for (const r of rows) {
+    const res = { line: r.line, 侧: r.侧, x从: +r.x从, x到: +r.x到, 类: r.类, ok: true, problems: [], notes: [], buildings: [], unchecked: [] };
+    const len = r.u1 - r.u0;
+    res.miniLen = +len.toFixed(1);
+    // (The row laid out on the compact map, for frontage-lint; not in the JSON.)
+    Object.defineProperty(res, 'geo', { value: { F: r.F, u0: r.u0, u1: r.u1, back: r.back } });
+    const lo = r.u0 + Math.min(TOL, len / 4), hi = r.u1 - Math.min(TOL, len / 4);
+    const describe = (x) => {
+      const L = looks(x.b);
+      return { i: x.b.i, infill: !!x.b.infill, h: x.b.h, 层数: L.storeys, 屋顶: L.roof + (L.randomRoof ? '(随机)' : ''), 墙: L.wall, 店: shopOnStreet(x.b, r.F), 退后: +x.front.toFixed(1), 占: +x.ov.toFixed(1), L, x };
+    };
+    // (A row the compact map squeezes under 1 m, a corner's sliver: nothing in the game to tell it by, sweep-plan 第 5 步.)
+    if (len < 1) { res.unchecked.push(`缩小版里只有 ${len.toFixed(1)} m，挤没了（要人看）`); results.push(res); continue; }
+    /** A corner house another street's table built (b.tr): that row's, neither this row's house nor in its way. */
+    const foreign = (x) => x.b.tr && !x.b.tr.startsWith(`${ROAD}:`);
+    const corner = (x) => res.notes.push(`第 ${x.b.i} 号楼是${x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`);
+    // Government offices are left as they are (sweep.md): neither built to the panorama nor checked.
+    if (r.类 === '政府') { res.unchecked.push('政府机关（照规矩不做、不查）'); results.push(res); continue; }
+    if (r.类 === '楼') {
+      const [b0, b1] = r.back == null ? [-2, FIRST_ROW] : [r.back - 3, r.back + 4];
+      const mine = firstRow(r.found.filter((x) => x.front <= b1), lo, hi).filter((x) => x.front >= b0).map(describe);
+      // The ones standing further forward than the table has the frontage: in the way.
+      const ahead = r.found.filter((x) => x.front < b0 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2) && (!foreign(x) || (corner(x), false))).map(describe);
+      res.buildings = mine.map(({ L, x, ...d }) => d);
+      for (const d of ahead) res.problems.push({ 项: '退后', 表: `${r.back} m`, 游戏: `第 ${d.i} 号楼前脸离人行道后沿 ${d.退后} m，挡在前面` });
+      const roadLen = onRoad(r), free = len - roadLen;
+      if (roadLen > 0.5) res.notes.push(`这段有 ${roadLen.toFixed(1)} m 在别的路上（路口、巷口），不算行长`);
+      // (A row a road takes all but a sliver of: nothing to put there.)
+      if (free < 2.5 && !mine.length) { res.unchecked.push(`缩小版里这段除去别的路只剩 ${free.toFixed(1)} m（要人看）`); results.push(res); continue; }
+      // (No house of its own, but another street's table's corner house stands on it: that is the house, judged there.)
+      const cornerHere = !mine.length && r.found.filter((x) => foreign(x) && x.front < b1 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
+      if (cornerHere && cornerHere.length) { for (const x of cornerHere) corner(x); results.push(res); continue; }
+      if (!mine.length) res.problems.push({ 项: '有楼', 表: `楼${r.back != null ? `（退后 ${r.back} m）` : ''}`, 游戏: r.found.length ? `这段第一排没有楼（附近的楼退后 ${r.found.map((x) => x.front.toFixed(1)).join('、')} m）` : '这段没有楼' });
+      else {
+        const cover = (() => {
+          const iv = mine.map((d) => [Math.max(d.x.bu0, r.u0), Math.min(d.x.bu1, r.u1)]).sort((p, q) => p[0] - q[0]);
+          let sum = 0, end = -Infinity;
+          for (const [a, b] of iv) { if (b <= end) continue; sum += b - Math.max(a, end); end = b; }
+          return sum / Math.max(len, 0.1);
+        })();
+        res.cover = +cover.toFixed(2);
+        if (cover * len / Math.max(free, 0.1) < 0.5 && free > 2 * TOL) res.problems.push({ 项: '占满', 表: `楼占这段 ${len.toFixed(1)} m${roadLen > 0.5 ? `（除去别的路 ${free.toFixed(1)} m）` : ''}`, 游戏: `楼只占 ${(cover * len / Math.max(free, 0.1) * 100).toFixed(0)}%` });
+        for (const d of mine) {
+          const tag = `第 ${d.i} 号${d.infill ? '小屋' : '楼'}`;
+          // (A corner house another street's table built, b.tr '<road>:<line>': that row's to judge, sweep-plan 第 5 步.)
+          if (d.x.b.tr && !d.x.b.tr.startsWith(`${ROAD}:`)) { res.notes.push(`${tag}是${d.x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); continue; }
+          if (r.层数 !== '' && +r.层数 !== d.层数) res.problems.push({ 项: '层数', 表: r.层数, 游戏: `${tag} ${d.层数} 层（高 ${d.h} m）` });
+          if (r.屋顶 && r.屋顶 !== d.L.roof) res.problems.push({ 项: '屋顶', 表: r.屋顶, 游戏: `${tag} ${d.屋顶}` });
+          if (r.朝向 && d.L.ridge != null && r.屋顶 !== '平') {
+            const along = angDiff(d.L.ridge, r.F.ang) < Math.PI / 6, across = angDiff(d.L.ridge, r.F.ang) > Math.PI / 3;
+            const game = along ? '檐口顺街' : across ? '山墙朝街' : '斜的';
+            if (d.L.hip && r.朝向 === '山墙朝街') res.problems.push({ 项: '朝向', 表: r.朝向, 游戏: `${tag} 四坡顶，没有山墙` });
+            else if (game !== r.朝向) res.problems.push({ 项: '朝向', 表: r.朝向, 游戏: `${tag} ${game}` });
+          }
+          if (r.沿街) {
+            // (A shop front wants a wall of 2.5 m at least, streetscape.mjs; where the compact map squeezes the row shorter
+            // than that no shop can open in it: for a person to look at.)
+            if (r.沿街 === '店开' && !d.店 && len < 2.5) res.unchecked.push(`沿街=店开（游戏里这段只有 ${len.toFixed(1)} m，不到店面最短的 2.5 m）`);
+            else if (r.沿街 === '店开' && !d.店) res.problems.push({ 项: '沿街', 表: '店开', 游戏: `${tag} 没有开着的店${d.x.b.cl ? '（cl 关门）' : ''}` });
+            if (['卷帘关', '车库卷帘', '住家', '围墙', '空关'].includes(r.沿街) && d.店) res.problems.push({ 项: '沿街', 表: r.沿街, 游戏: `${tag} 开着店` });
+            if (r.沿街 === '车库卷帘' && !(d.x.b.sh || (d.L.shutters && d.x.b.s === STYLE.MODERN))) res.problems.push({ 项: '沿街', 表: '车库卷帘', 游戏: `${tag} 底层没有卷帘门（没有 sh）` });
+            if (r.沿街 === '空关' && !d.x.b.vc && !d.x.b.cl) res.notes.push(`${tag} 不是空关老宅（vc）也不是关门（cl），要人看`);
+          }
+          if (r.墙) {
+            if (r.墙 === '水泥') res.unchecked.push('墙=水泥（游戏楼没有水泥墙字段）');
+            else if (!WALLS.includes(r.墙)) res.notes.push(`墙「${r.墙}」不认识`);
+            else if (r.墙 !== d.L.wall) res.problems.push({ 项: '墙', 表: r.墙, 游戏: `${tag} ${d.L.wall}` });
+          }
+        }
+      }
+    } else {
+      // (A 退后m under 4 m on a row with no house is taken as the first row's 3 m: nothing stands right on the pavement.)
+      const limit = r.back == null ? FIRST_ROW : Math.max(r.back - 1, 3);
+      for (const x of firstRow(r.found, lo, hi)) {
+        if (x.front >= limit) continue;
+        if (foreign(x)) { corner(x); continue; }
+        // (A building that is mostly another row's, past this one's ends, is that row's.)
+        const d = describe(x);
+        res.problems.push({ 项: '不能有楼', 表: `${r.类}${r.back != null ? `（楼退后 ${r.back} m）` : ''}`, 游戏: `第 ${d.i} 号${d.infill ? '小屋' : '楼'} ${d.层数} 层，前脸离人行道后沿 ${d.退后} m，占这段 ${d.占} m` });
+      }
+      // (A wall, a tree, a hedge… row the compact map has mostly on another road (inside a junction): for a person to look at.)
+      if (!['路口', '巷口'].includes(r.类) && onRoad(r) > 0.7 * len) { res.unchecked.push(`${r.类}这段缩小版里大半在别的路上（路口里），要人看`); res.ok = !res.problems.length; results.push(res); continue; }
+      const look = lookUp(r);
+      if (look) {
+        res.lookup = { what: look.what, n: look.n };
+        if (!look.ok) res.problems.push({ 项: r.类, 表: r.类, 游戏: `这段查不到${look.what}` });
+      } else res.unchecked.push(`${r.类}本身（只查了不能有楼）`);
+      for (const k of ['层数', '屋顶', '朝向', '沿街', '墙']) if (r[k]) res.unchecked.push(`${k}=${r[k]}（不是楼）`);
+    }
+    if (r.依据 === '') res.notes.push('依据是空的');
+    res.ok = !res.problems.length;
+    results.push(res);
+  }
+
+  // A hole in a side is a stretch nobody checked: the row after it is 不对 (a row deleted from the table can't pass).
+  // (Over all rows, 无资料 ones too: they fill their stretch.)
+  const sides = new Map();
+  for (const r of all) { if (!sides.has(r.侧)) sides.set(r.侧, []); sides.get(r.侧).push(r); }
+  for (const [, list] of sides) {
+    const lo = (r) => Math.min(+r.x从, +r.x到), hi = (r) => Math.max(+r.x从, +r.x到);
+    const sorted = [...list].sort((a, b) => lo(a) - lo(b));
+    for (let i = 1; i < sorted.length; i++) {
+      const gap = lo(sorted[i]) - hi(sorted[i - 1]);
+      if (gap <= 0.5) continue;
+      const res = results.find((x) => x.line === sorted[i].line) ?? results.find((x) => x.line === sorted[i - 1].line);
+      if (!res) continue;
+      res.problems.push({ 项: '空档', 表: `${hi(sorted[i - 1])}..${lo(sorted[i])} 没有行`, 游戏: `${gap.toFixed(1)} m 没核` });
+      res.ok = false;
+    }
+  }
+  const bad = results.filter((x) => !x.ok).length;
+  return { table, cell: CELL, road: ROAD, rows: results.length, ok: results.length - bad, bad, nodata, results };
+}

@@ -32,7 +32,8 @@ const SHOP_CHANCE = {
 };
 const MAX_FRONT_GAP = 8; // m between wall and road edge
 /** The same for a house the panorama has shops open in back across a forecourt (openShops: 桃花坞大街's car park, B3 现实表). */
-const MAX_OPEN_GAP = 18;
+// (24: 桃花桥路's shops 18 m back behind their forecourt, B3 现实表 11-08.)
+const MAX_OPEN_GAP = 24;
 const SLOT_LENGTH = 6.5; // m of shopfront per signboard
 /** 精气旺座舞厅's board over its door (ISSUES B121): bottom, top, width (m); mirrored in src/world/danceHall.ts. */
 const HALL_BOARD = [3.0, 3.85, 3.5];

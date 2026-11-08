@@ -133,6 +133,8 @@
 | 骑车跳车 | `cycle-bail`：单车 4.5 m/s 按 F：跳下来跑几步不倒、2 秒内停下、跑出 1.5 m 以上；电动车 10 m/s 按 F：绊倒，12 秒内爬起来 | **0（10-11，P30 新加）**，各 3 次 | P30 |
 | 删一栋楼别处的楼不变 | `dice-by-position`：`buildings.ts` 的 `addBuilding` 骰子取 `positionSeed(b.p)`、`frontage-check.mjs` 和 `streetscape.mjs` 门面槽也按它摇、两份 `positionSeed` 一样。数据层：`DICE_DROP=x,y node scripts/build-mini.mjs` 前后两份 json 用 `node scripts/dice-stable.mjs a.json b.json` 比，只许少一栋、多一两棵树 | **0（11-08，B134 新加）**。改前删一栋全城 26929 栋重摇、最远 2.8 km | B134 |
 | 不变量：车行道上没东西、人行道不压车道、一点一种路面 | `invariants`：`node scripts/invariants.mjs`，游戏几何在 Node 里建、全城约 12 秒；不在 `scripts/known-spots.json` 里的处数。`build-mini` 结尾也跑。搬过来的 17 项（`carriageway-overlap` 到 `archway-posts`）改报不在白名单里的新位置数，基线 0 | **0（11-08，T34 新加）**，白名单 57（旧几何项 56、阊门西街封路围挡 1）；第一次全城 2514（贴路缘停车 2288 用户定不算） | T34 |
+| 现实表核对能失败 | `frontage-selftest`：桃花坞大街的表复制三份，一份改一行层数、一份改一行屋顶、一份删一行，`lib/frontageCheck.mjs` 的 `checkTable` 要分别报那行「层数」「屋顶」不对和「空档」 | **0（11-08，T35 新加）** | T35 |
+| 现实表过表检、照表核对全对 | `frontage-tables`：`docs/sweep/*-*.tsv` 每张 `frontage-lint` 零错、`frontage-check` 全对；`build-mini` 结尾也逐张打印「对 x 行、不对 y 行」 | **0（11-08，T35 新加）**，现在只有桃花坞大街一张：0 错、75/75 | T35 |
 
 ## 待办
 
@@ -4763,6 +4765,21 @@
 
 ## 五、绿化与园林
 
+### B136 B3 其余 8 张现实表照表盖到核对全对：照表盖楼的通用逻辑补了九处（2026-11-08，sweep-plan 第 5 步，用户：「继续修到全对」）
+- **现象**：8 张表过了表检、移进 `docs/sweep/` 后第一次生成，242 行里 54 行不对：街角两张表抢同一块地，后盖的放不下；缩小版把街区压成一半宽，楼伸过中线挡住背后那条街的首排；小巷、老巷在缩小版里落在首排楼的位置；B3 旧的手工盖楼（B132）和表打架；漏窗墙、围挡行没人补；照表盖的楼压在桥面上，最后被清掉。
+- **修法**（都是通用逻辑，`scripts/build-mini.mjs` 现实表一段和 `lib/frontageCheck.mjs`）：
+  1. B3 旧手工楼拿掉、由表盖：`SWEEP_BLOCKS` 的桃花桥路长楼、一层白房、两层平顶楼、前新街厅、东侧两层店，`TAOHUAWU` 的北停车场后一层屋、北前场后白屋（站在廖家巷首排上），`GAP_FILLS` 的桃花桥路韩衙庄口仿古楼。
+  2. 漏窗墙、围挡行照表补（`SWEEP_FINDS` 的 `wall`、`hoard`，`rowHas` 认它们）；表里的行补墙、绿篱、围挡时沿这一行自己的街线放（以前 `lineOn` 取最近的同名线）。
+  3. 照表盖的楼不越过街区中线（`halfBlock`），山墙朝街的长行仍按原进深拆（不然拆出 2 m 宽开不了店的小屋）。
+  4. 照表盖的楼记 `tr: '<路>:<行>'`（json 也带，游戏不读）；一行被路截断或被别的行先盖的楼占去一段，就在每段 2.5 m 以上的空段上各盖（沿整个进深查，含桥面）；盖不下时往后退 1–4 m 再试（核对允许的范围）。
+  5. 照表盖楼和核对的街线都取主线（同名线里等级 k 最小的，`tableFrameAt`、`frameAt`），和 `realStreet` 一致：廖家巷西侧原来框在老巷上。
+  6. 首排上的小巷让路：无名小巷落在有表的街的首排楼位置，往后推到让出退后加 3 m；同名的低等级老巷（表里写在楼前面的）往街这边推到楼前；推移量在行两头外 15 m 内渐减；接在端点的小巷跟着走；新压到的楼、小屋、树、沿街墙清掉；推完重建 `fronts` 索引（`fillFronts`），`intrusion()` 才看得到。共 10 条。
+  7. 「补空当」不在表里空地行（树、停车场、路口…）的地上盖楼；扫街补的树落在车行道上不种。
+  8. `streetscape.mjs` `MAX_OPEN_GAP` 18 → 24 m：桃花桥路退后 18 m 的店。
+  9. 核对（`frontageCheck`）：别的表盖的转角楼不算本行的楼、不算挡在前面、不算「不能有楼」，本行没楼时它算有楼；本表别的行盖的楼归那一行；园里的亭子不算楼；缩小版里不到 1 m 的行、除去别的路只剩不到 2.5 m 的楼行、大半落在路口里的墙树行改「要人看」；路口行找交叉路多放 3 m；「占满」除去落在别的路上的那截。
+- **效果**：9 张表 282 行全对（阊门西街 1 行无资料）。其中 17 行脚本判不了、标「要人看」（挤没 8、被路占 4、路口里 5，桃花坞大街原 75 行里 4 行属此），13 行的楼是另一张表盖的转角楼，按那张表的行判。不变量 0 处新问题。调试：`FRONTAGE_DEBUG=<路>:<行> node scripts/build-mini.mjs` 打出这一行切成几段、盖在哪。
+- **检查**：`build-mini` 结尾每张表「不对 0 行」；`npm run check` 的 `frontage-tables`。改动后桃花坞大街 75/75 不变。
+
 ### G1 整个城市绿植太少（2026-10-01，用户）
 - **修法**：`streetscape.mjs`：
   - 每条街只用一个行道树种（悬铃木、香樟、银杏）。
@@ -5506,6 +5523,22 @@
   - **铺装方场压车行道**（相门广场压干将东路、北寺塔前压人民路、玄妙观院子边压碧凤坊珍珠弄、仁恒方场压仓街）：`build-mini.mjs` 新段「paved squares and the streets」：方场按每段路的车行道边 + 0.3 m 用半平面切掉；**小巷穿过地标院子**（玄妙观院子里的观巷、苏州图书馆门前的无名巷）的那一截从路网去掉（整段在里面的改步行道）。普通广场画在所有路面下面（`ground.ts`），路压在上面看得见，不算。
 - **效果**：不变量 0 处新问题（白名单 57）；整套 `npm run check` 全过，「车被障碍挡停」61 → 23，`frontage-check B3 桃花坞大街` 75/75，转角店 0。
 - **检查**：`node scripts/invariants.mjs`（`--all` 连白名单里的一起列）；自测：临时在人民路中间放 1 m 方块，报「自测压在人民路的车行道上」，试过。复发时先问哪条不变量漏了它，补不变量（CLAUDE.md）。sweep-plan 第 6 步俯视像素核对做好后，先复查干将西路 (-863,-328) 小路右侧一条穿过大马路的浅色路缘（不是人行道，不变量查不到）。
+
+### T35 扫街第一批工具：表检、生成完就核对、核对自测、镜头带表行、判决带数据哈希、拍图锁和清场、角色简报（2026-11-08，sweep-plan.md 第 4 步）
+- **现象**：现实表记错（取值不在清单里、空档、侧和走向对不上）要到 `build-mini` 盖完、`frontage-check` 才露出来；核对从没被证明能失败；抽查只拿对照图，判「不对」说不出是表的哪行；判决没记是对着哪份数据的图下的，重生成数据后旧判决还算数；两个会话同时拍图互相踩，残留 Chrome 和 T33 的等待循环没人清；B3 结论表叠着六七轮旧验收。
+- **修法**：
+  - 表检 `scripts/frontage-lint.mjs <格> [路]`（`lib/frontageLint.mjs` `lintTable`）：错：读不了、每侧空档或重叠超 0.5 m、长度 0、侧和那一行处的街走向对不上（逐行看，L 形的前新街两种侧都认）、出格超 100 m、屋顶/朝向/沿街/墙/层数/退后m 取值不对、楼行缺层数或屋顶、依据没有年月。提示：伸出格（记到下一个路口可以）、缩小版里不到 2.5 m 却写店开、照表盖的楼会压到别的路的车行道或撞地标和有名字的楼、同名路线相距 25 m 以上。
+  - 新类「无资料」（`frontageTable.mjs` `NO_DATA`，进 `KINDS`）：`checkTable` 不查、单独计数，`build-mini` 不盖，算有表（阊门西街）。
+  - 廖家巷中线：`frontageTable.mjs` `realStreet` 的 `realMid` 在同一处有不同等级的同名路线时只取主线（k 最小）的平均——老廖家巷（k2）不再把新路（k1）的中线拉偏 10 m；双向分开的两幅同等级，照旧平均。桃花坞大街不受影响（生成的 json 逐字节不变）。
+  - 核对抽成 `scripts/lib/frontageCheck.mjs` `checkTable(mini, core, cell, road, { table })`，`frontage-check.mjs` 只剩命令行；新增「空档」：一侧中间缺行，后一行判不对。`build-mini.mjs` 写完 json、跑完不变量后对每张表打印「对 x 行、不对 y 行」和不对的明细（`NO_FRONTAGE_CHECK=1` 跳过）。
+  - `npm run check` 新项 `frontage-selftest`（见回归检查清单）、`frontage-tables`；`dice-by-position` 改查 `lib/frontageCheck.mjs`。
+  - 结论表加列（`sweepGate.mjs` `HEAD`：点 方向 对照图 表行 初看 验收 数据 拍于 说明），`readTable` 按表头读、旧表照读。`grid-sweep.mjs <格> rows`（`lib/sweepTools.mjs` `rowsInView`）：每点每方向镜头 30 m 内、左右 60° 内的现实表行写进「表行」，如 `左:桃花坞大街南51-53 右:桃花坞大街北14-15`；`TABLES=docs/sweep:docs/sweep/draft` 读别的目录。
+  - 判决哈希：`grid-sweep game` 拍图时每行写「数据」（`suzhou-mini.json` sha1 前 8 位）和「拍于」；重拍时数据变了，那行的旧验收挪进 `data/cache/sweep/<格>/verdicts-old.tsv`。`sweep-verdicts.mjs` 片段可多两列数据、拍于，和表里这行的图不一样就不收；验收说明只留这一次的。`gateCell` 逐行比：数据和现在的不一样，判决算失效。整格「游戏拍于」的检查留着。`gateCell` 还跑表检，并写 `data/cache/sweep/<格>/state.md`（哪条街有表、表检几错、核对对几行、拍于何时、抽查进度、失效几行、空白镜头）。
+  - 拍图锁和清场（`lib/sweepTools.mjs`）：`game`/`both` 开拍前先跑 `doctor`、再拿锁 `data/cache/sweep/.shooting`（写 pid；别的活进程拿着就按 `kill -0` 等，最多 20 分钟）。Chrome `detached: true` 自成进程组，记在 `data/cache/sweep/.chrome-<pid>.json`，关闭、退出、^C 都杀整组。`grid-sweep.mjs <格> doctor`：持锁进程死了删锁；记录的 node 进程不在了就杀那组 Chrome、删用户目录；10 分钟没动又没人认领的 `suzhou-shot-*` 删掉；`until grep` / `until ! pgrep` 的循环跑过半小时就 kill（T33）；查拍图的 vite 关了 HMR。不用 `pkill -f`。
+  - 角色简报 `docs/sweep/roles/记现实表.md`、`改到核对过.md`、`抽查.md`：各自读什么、做什么、交什么、不许什么。
+  - B3 旧结论归档：`sweep-verdicts.mjs <格> archive [原因]`，B3 248 行的验收和说明里「验收：」以后的段落挪到 `data/cache/sweep/B3/verdicts-old.tsv`，只留初看（sweep-plan 三、1）。
+- **试 B3 草稿表**（`docs/sweep/draft/`，第 5 步才移进 `docs/sweep/`）：8 张里 6 张有错共 14 条，全是取值不在清单里（墙 砖旧/瓷砖旧/水泥旧/水泥新，沿街 店面/卷帘开）和依据「Esri卫星图」没年月；前新街 L 形、廖家巷中线都不再报。中街路 4 行提示照表盖的楼会压到一条 6 m 无名路。`rows` 带草稿表时 248 个镜头 237 个有表行。
+- **检查**：`node scripts/frontage-lint.mjs B3 桃花坞大街` 0 错；`node scripts/frontage-check.mjs B3 桃花坞大街` 75/75；`node scripts/grid-sweep.mjs B3 doctor` 干净；`npm run check` 的 `frontage-selftest`、`frontage-tables` 为 0。手动试过：层数加 1 报「层数」，删第 20 行报「空档」。
 
 ## 通用经验
 

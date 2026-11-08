@@ -7,10 +7,22 @@
 // `node scripts/grid-sweep.mjs <格> gate` 和 `npm run check`（sweep-gate）都用这里。
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const HEAD = ['点', '方向', '对照图', '初看', '验收', '说明'];
+/**
+ * The columns (sweep-plan 第 4 步): 表行 the 现实表 rows each view sees near by (grid-sweep.mjs <格> rows); 数据 and 拍于
+ * the map (suzhou-mini.json's sha1, first 8) and the time of the game picture the row was judged on, set when the game
+ * row is shot. A verdict on another map's picture is void. Older tables without these read as empty.
+ */
+export const HEAD = ['点', '方向', '对照图', '表行', '初看', '验收', '数据', '拍于', '说明'];
+
+/** suzhou-mini.json's sha1, the first 8: which map a picture shows. */
+export function dataHash(root) {
+  const f = join(root, 'public/data/suzhou-mini.json');
+  return existsSync(f) ? createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 8) : '';
+}
 /** 改之前看一遍的结论。 */
 export const FIRST = ['对', '不对', '政府'];
 /** 改完的结论：只有这几种能收尾；「不对」就得接着改。 */
@@ -18,25 +30,40 @@ export const FINAL = ['对', '不对', '政府', '待办①', '待办②', '待�
 /** 这一天起扫完的格必须有完整的结论表（之前的格没有表，不追）。 */
 export const TABLE_SINCE = '11-07';
 
+/** The grid (grid-sweep.mjs): 500 m cells of the real map, columns A–H west to east, rows 1–10 north to south. */
+const CELL = 500, X0 = -2000, Y0 = -2550;
+export const COLS = 'ABCDEFGH', ROWS = 10;
+/** The cell's box in core metres: [x0, y0, x1, y1]. */
+export function cellBox(id) {
+  const col = COLS.indexOf(id[0].toUpperCase()), row = +id.slice(1);
+  if (col < 0 || !(row >= 1 && row <= ROWS)) throw new Error(`没有 ${id} 这一格（A–H 列，1–10 行）`);
+  const x0 = X0 + col * CELL, y1 = Y0 + (ROWS - row + 1) * CELL;
+  return [x0, y1 - CELL, x0 + CELL, y1];
+}
+
 export const tablePath = (root, id) => join(root, 'docs/sweep', `${id}.tsv`);
 
 export function readTable(file) {
   if (!existsSync(file)) return { meta: {}, rows: [] };
   const meta = {}, rows = [];
+  // (Columns by the header line: older tables had 点 方向 对照图 初看 验收 说明 only.)
+  let cols = ['点', '方向', '对照图', '初看', '验收', '说明'];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     if (line.startsWith('#')) { const m = line.match(/^#\s*([^:：\s（(]+)[:：]\s*(.*)$/); if (m) meta[m[1].trim()] = m[2].trim(); continue; }
     const cells = line.split('\t');
-    if (cells[0] === HEAD[0]) continue;
-    rows.push(Object.fromEntries(HEAD.map((h, i) => [h, (cells[i] ?? '').trim()])));
+    if (cells[0] === HEAD[0]) { cols = cells.map((c) => c.trim()); continue; }
+    const r = Object.fromEntries(HEAD.map((h) => [h, '']));
+    cols.forEach((c, i) => { r[c] = (cells[i] ?? '').trim(); });
+    rows.push(r);
   }
   return { meta, rows };
 }
 
-function writeTable(file, meta, rows) {
+export function writeTable(file, meta, rows) {
   mkdirSync(join(file, '..'), { recursive: true });
   const lines = [
-    '# 网格扫街逐点结论（docs/sweep.md 第 3、5 步）。初看：对 / 不对 / 政府；验收：对 / 不对 / 政府 / 待办①–④（说明里写理由和条目号）。',
+    '# 网格扫街逐点结论（docs/sweep.md 第 3、5 步）。初看：对 / 不对 / 政府；验收：对 / 不对 / 政府 / 待办①–④（说明里写理由和条目号）。表行：这个方向近处的现实表行；数据、拍于：判的那张游戏图的数据哈希和拍摄时间。',
     ...Object.entries(meta).map(([k, v]) => `# ${k}: ${v}`),
     HEAD.join('\t'),
     ...rows.map((r) => HEAD.map((h) => (r[h] ?? '').replace(/[\t\n]/g, ' ')).join('\t')),
@@ -52,15 +79,20 @@ export function mergeTable(root, id, entries) {
   const old = new Map(rows.map((r) => [key(r), r]));
   const seen = new Set();
   for (const e of entries) { if (seen.has(key(e))) throw new Error(`结论表里点名重复：${e['点']} ${e['方向']}（grid-sweep.mjs 的 tileOf）`); seen.add(key(e)); }
+  const now = new Date().toISOString(), hash = dataHash(root), voided = [];
   const next = entries.map((e) => {
     const r = old.get(key(e));
-    return r ? { ...r, '对照图': e['对照图'] } : { ...e, '初看': '', '验收': '', '说明': '' };
+    if (!r) return { ...Object.fromEntries(HEAD.map((h) => [h, ''])), ...e, '数据': hash, '拍于': now };
+    // A new picture of another map: the old 验收 was about the old picture, void (to verdicts-old.tsv).
+    if (r['验收'] && r['数据'] !== hash) { voided.push({ ...r }); return { ...r, '对照图': e['对照图'], '数据': hash, '拍于': now, '验收': '' }; }
+    return { ...r, '对照图': e['对照图'], '数据': hash, '拍于': now };
   });
   // Rows for points no longer shot (ONLY= runs keep the rest) stay as they were.
   for (const r of rows) if (!next.some((n) => key(n) === key(r))) next.push(r);
-  meta['游戏拍于'] = new Date().toISOString();
+  meta['游戏拍于'] = now;
   writeTable(file, meta, next);
-  return { file, rows: next.length, fresh: next.filter((r) => !r['初看']).length };
+  archiveVerdicts(root, id, voided, `重拍，数据 ${hash}`);
+  return { file, rows: next.length, fresh: next.filter((r) => !r['初看']).length, voided: voided.length };
 }
 
 /** 这一格有名的街（结论表里不带「巷」、有两个点以上的路名），每条都要有现实表。 */
@@ -73,29 +105,69 @@ export function cellStreets(rows) {
   return [...n].filter(([, ks]) => ks.size >= 2).map(([road]) => road);
 }
 
+/** 作废的判决挪到 data/cache/sweep/<格>/verdicts-old.tsv（只追加）：点、方向、初看、验收、数据、拍于、说明、归档于、原因。 */
+export function archiveVerdicts(root, id, rows, why) {
+  if (!rows.length) return 0;
+  const f = join(root, 'data/cache/sweep', id, 'verdicts-old.tsv');
+  mkdirSync(join(f, '..'), { recursive: true });
+  const cols = ['点', '方向', '初看', '验收', '数据', '拍于', '说明'];
+  const now = new Date().toISOString();
+  const lines = rows.map((r) => [...cols.map((c) => (r[c] ?? '').replace(/[\t\n]/g, ' ')), now, why].join('\t'));
+  const head = existsSync(f) ? '' : [...cols, '归档于', '原因'].join('\t') + '\n';
+  writeFileSync(f, head + lines.join('\n') + '\n', { flag: 'a' });
+  return rows.length;
+}
+
+/** 这一格的现实表（docs/sweep/<格>-<路>.tsv）的路名。 */
+export const cellTables = (root, id) => readdirSync(join(root, 'docs/sweep')).map((f) => f.match(/^([A-H]\d+)-(.+)\.tsv$/)).filter((m) => m && m[1] === id).map((m) => m[2]);
+
 /**
- * 一格能不能标 ✓（用户 11-07 定：数据关为准，看图抽查）：
- * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv，`frontage-check.mjs` 逐行核对全过；
+ * 一格能不能标 ✓（用户 11-07 定：数据关为准，看图抽查；sweep-plan 第 4 步加了表检和判决哈希）：
+ * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv（只有一行「无资料」的也算有表），过表检
+ *    （`frontage-lint.mjs` 零错），`frontage-check.mjs` 逐行核对全过；
  * 2. 结论表每行初看、抽查（验收列）都填了，进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
  *    （表改了 / 游戏改了 / 现实表核过、游戏照表）；
- * 3. 游戏那一排是在最后一次生成数据之后拍的。
+ * 3. 游戏那一排是在最后一次生成数据之后拍的；每行的判决是对着现在这份数据拍的图下的（「数据」列等于
+ *    suzhou-mini.json 的哈希），不然判决失效。
+ * 顺带写 data/cache/sweep/<格>/state.md：哪条街有表、表检几错、核对对几行、拍于何时、抽查进度、空白镜头。
  */
 export function gateCell(root, id, { check = true } = {}) {
   const problems = [];
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
-  if (!rows.length) return [`${id}：没有结论表 ${file}（先跑 grid-sweep.mjs ${id} both）`];
-  for (const road of cellStreets(rows)) {
+  const state = [`# ${id} 扫街状态（grid-sweep.mjs ${id} gate 生成，${new Date().toISOString()}）`, ''];
+  const hash = dataHash(root);
+  const streets = rows.length ? cellStreets(rows) : [];
+  const tables = new Set([...cellTables(root, id), ...streets]);
+  state.push('## 现实表', '', '| 街 | 表 | 表检 | 核对 |', '|---|---|---|---|');
+  for (const road of tables) {
     const t = join(root, 'docs/sweep', `${id}-${road}.tsv`);
-    if (!existsSync(t)) { problems.push(`${id} ${road}：没有现实表 ${t}（docs/sweep.md 第 3 步）`); continue; }
-    if (!check) continue;
+    if (!existsSync(t)) {
+      problems.push(`${id} ${road}：没有现实表 ${t}（docs/sweep.md 第 3 步）`);
+      state.push(`| ${road} | **没有** | | |`);
+      continue;
+    }
+    if (!check) { state.push(`| ${road} | 有 | | |`); continue; }
+    const lint = spawnSync(process.execPath, [join(root, 'scripts/frontage-lint.mjs'), id, road], { cwd: root, encoding: 'utf8' });
+    const lintLine = (lint.stdout.match(/表检[^\n]*：([^\n]*)/) ?? [, lint.stderr.trim().split('\n').pop()])[1];
+    if (lint.status !== 0) problems.push(`${id} ${road}：表检没过（${lintLine}）`);
     const r = spawnSync(process.execPath, [join(root, 'scripts/frontage-check.mjs'), id, road], { cwd: root, encoding: 'utf8' });
-    if (r.status !== 0) problems.push(`${id} ${road}：frontage-check 没过（${(r.stdout.match(/汇总[^\n]*/) ?? [r.stderr.trim().split('\n').pop()])[0]}）`);
+    const sum = (r.stdout.match(/汇总：([^\n]*)/) ?? [, r.stderr.trim().split('\n').pop()])[1];
+    if (r.status !== 0) problems.push(`${id} ${road}：frontage-check 没过（${sum}）`);
+    state.push(`| ${road} | 有 | ${lintLine} | ${sum} |`);
   }
+  if (!rows.length) {
+    problems.unshift(`${id}：没有结论表 ${file}（先跑 grid-sweep.mjs ${id} both）`);
+    state.push('', '## 结论表', '', `没有（先跑 grid-sweep.mjs ${id} both）`);
+    writeState(root, id, state);
+    return problems;
+  }
+  let stale = 0;
   for (const r of rows) {
     const where = `${id} ${r['点']} ${r['方向']}`;
     if (!FIRST.includes(r['初看'])) problems.push(`${where}：初看没填或不是 ${FIRST.join('/')}（「${r['初看']}」）`);
     if (!FINAL.includes(r['验收'])) problems.push(`${where}：抽查没填或不是 ${FINAL.join('/')}（「${r['验收']}」）`);
+    else if (r['数据'] !== hash) { stale++; problems.push(`${where}：抽查判决失效，判的是数据 ${r['数据'] || '（没记）'} 的图，现在是 ${hash}；重拍重判`); }
     else if (r['验收'] === '不对' && !/处理[:：]/.test(r['说明'])) problems.push(`${where}：抽查判「不对」，说明里写「处理：」表改了 / 游戏改了 / 现实表核过、游戏照表`);
     else if (r['验收'].startsWith('待办') && !/[BRGPVFTX]\d+/.test(r['说明'])) problems.push(`${where}：${r['验收']} 要在说明里写理由和 ISSUES 条目号`);
   }
@@ -103,7 +175,22 @@ export function gateCell(root, id, { check = true } = {}) {
   const shot = Date.parse(meta['游戏拍于'] ?? '');
   if (!shot) problems.push(`${id}：表里没有「游戏拍于」，重拍游戏一排（grid-sweep.mjs ${id} game）`);
   else if (existsSync(data) && statSync(data).mtimeMs > shot) problems.push(`${id}：游戏一排拍于 ${meta['游戏拍于']}，之后又生成过数据（suzhou-mini.json），验收看的不是最后的样子；重拍再验收`);
+  const n = (f) => rows.filter(f).length;
+  state.push('', '## 结论表', '',
+    `- 游戏拍于 ${meta['游戏拍于'] ?? '（没拍）'}；现在的数据 ${hash}，图是这份数据拍的 ${n((r) => r['数据'] === hash)}/${rows.length} 行`,
+    `- 带表行的镜头 ${n((r) => r['表行'])}/${rows.length}；空白镜头（近处没有表行）${n((r) => !r['表行'])}`,
+    `- 初看填了 ${n((r) => r['初看'])}/${rows.length}；抽查填了 ${n((r) => r['验收'])}（对 ${n((r) => r['验收'] === '对')}、不对 ${n((r) => r['验收'] === '不对')}、待办 ${n((r) => r['验收'].startsWith('待办'))}），失效 ${stale}`,
+    '', `## 能不能标 ✓：${problems.length ? `不能，${problems.length} 条` : '能'}`, '', ...problems.slice(0, 30).map((p) => `- ${p}`), problems.length > 30 ? `- ……共 ${problems.length} 条` : '');
+  if (!rows.some((r) => r['表行'])) state.push('', `空白镜头列表：先跑 grid-sweep.mjs ${id} rows`);
+  else state.push('', '空白镜头：' + rows.filter((r) => !r['表行']).map((r) => `${r['点']}${r['方向']}`).join('、'));
+  writeState(root, id, state);
   return problems;
+}
+
+function writeState(root, id, lines) {
+  const dir = join(root, 'data/cache/sweep', id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'state.md'), lines.join('\n') + '\n');
 }
 
 /** sweep.md 进度表里扫完（✓）的格：格号、日期、条目号。 */

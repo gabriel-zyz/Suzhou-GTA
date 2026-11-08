@@ -44,6 +44,7 @@
 | 扫街条目不写「没做」，进待办的每条标 ①–④ 类 | `npm run check` 的 `sweep-gate`（T31） |
 | 车行道上没东西、人行道不压车道、一点一种路面；几何项不许有非零基线，修不了的按位置进 `scripts/known-spots.json` 写原因 | `npm run check` 的 `invariants`，`build-mini` 结尾也跑（T34） |
 | 楼和门面的随机样子按位置摇，删一栋楼别处不变 | `npm run check` 的 `dice-by-position`（B134） |
+| 现实表交之前表检零错；照表盖完逐行核对全对，核对本身能报错；抽查判决对着当前数据的图，数据变了就失效；拍图一次一个 | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`，`grid-sweep.mjs <格> gate` 的判决哈希，拍图锁（T35） |
 
 ## 常用命令
 

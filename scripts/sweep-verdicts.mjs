@@ -1,18 +1,22 @@
 // 把子代理填的结论片段合进一格的结论表（docs/sweep.md 第 3、7 步，ISSUES T31）。
 //
 //   node scripts/sweep-verdicts.mjs <格> split <n>            把对照图分成 n 份，打印每份的图名（给子代理分活）
-//   node scripts/sweep-verdicts.mjs <格> 初看|验收 <片段.tsv>...  片段每行：点<TAB>方向<TAB>结论<TAB>说明，填进那一列
+//   node scripts/sweep-verdicts.mjs <格> 初看|验收 <片段.tsv>...  片段每行：点<TAB>方向<TAB>结论<TAB>说明[<TAB>数据<TAB>拍于]，填进那一列；
+//                                                             带了数据哈希而和表里这行的图（「数据」列）不一样的，判的是旧图，不收
+//                                                             （sweep-plan 第 4 步）。验收的说明只留这一次的（旧的在 verdicts-old.tsv）
 //   node scripts/sweep-verdicts.mjs <格> show [不对|待办|空]    列出表里某种结论的行（默认不对）
+//   node scripts/sweep-verdicts.mjs <格> archive [原因]         旧抽查作废：验收列和说明里「验收：」及之后的段落挪到
+//                                                             data/cache/sweep/<格>/verdicts-old.tsv，只留初看（sweep-plan 三、1）
 
-import { readFileSync, writeFileSync } from 'node:fs';
-import { FINAL, FIRST, readTable, tablePath } from './lib/sweepGate.mjs';
+import { readFileSync } from 'node:fs';
+import { archiveVerdicts, FINAL, FIRST, readTable, tablePath, writeTable } from './lib/sweepGate.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const [cellArg, what, ...rest] = process.argv.slice(2);
 if (!cellArg || !what) { console.log('用法见文件头'); process.exit(2); }
 const id = cellArg.toUpperCase();
 const file = tablePath(ROOT, id);
-const { rows } = readTable(file);
+const { meta, rows } = readTable(file);
 if (!rows.length) throw new Error(`没有结论表 ${file}`);
 
 if (what === 'split') {
@@ -26,23 +30,27 @@ if (what === 'split') {
   let filled = 0;
   const bad = [];
   for (const f of rest) for (const line of readFileSync(f, 'utf8').split('\n')) {
-    const [pt, dir, verdict, note = ''] = line.split('\t').map((s) => s.trim());
+    const [pt, dir, verdict, note = '', hash = '', shot = ''] = line.split('\t').map((s) => s.trim());
     if (!pt || pt === '点' || line.startsWith('#')) continue;
     const r = byKey.get(`${pt}|${dir}`);
     if (!r) { bad.push(`表里没有 ${pt} ${dir}`); continue; }
     if (!allowed.includes(verdict)) { bad.push(`${pt} ${dir}：「${verdict}」不是 ${allowed.join('/')}`); continue; }
+    if (hash && r['数据'] && hash !== r['数据']) { bad.push(`${pt} ${dir}：判的是数据 ${hash} 的图（${shot || '时间没写'}），表里这行的图是 ${r['数据']}（${r['拍于']}），不收`); continue; }
     r[what] = verdict;
-    if (note) r['说明'] = what === '验收' && r['说明'] && r['说明'] !== note ? `${r['说明']}｜验收：${note}` : note;
+    if (what === '初看') { if (note) r['说明'] = note; }
+    else { const first = r['说明'].split('｜验收：')[0]; r['说明'] = note ? (first ? `${first}｜验收：${note}` : `验收：${note}`) : first; }
     filled++;
   }
-  // Rewrite through the same writer the table came from: keep the header lines as they are.
-  const text = readFileSync(file, 'utf8').split('\n');
-  const head = text.filter((l) => l.startsWith('#') || l.startsWith('点\t'));
-  const cols = ['点', '方向', '对照图', '初看', '验收', '说明'];
-  writeFileSync(file, [...head, ...rows.map((r) => cols.map((c) => (r[c] ?? '').replace(/[\t\n]/g, ' ')).join('\t'))].join('\n') + '\n');
+  writeTable(file, meta, rows);
   console.log(`${what} 填了 ${filled} 行，表里还空 ${rows.filter((r) => !r[what]).length} 行`);
   for (const b of bad) console.log(b);
   if (bad.length) process.exit(1);
+} else if (what === 'archive') {
+  const old = rows.filter((r) => r['验收'] || /验收[:：]/.test(r['说明']));
+  const n = archiveVerdicts(ROOT, id, old.map((r) => ({ ...r })), rest.join(' ') || '旧抽查作废，按新规则重抽');
+  for (const r of old) { r['验收'] = ''; r['说明'] = r['说明'].split(/｜?验收[:：]/)[0].trim(); }
+  writeTable(file, meta, rows);
+  console.log(`${id}：${n} 行的验收挪到 data/cache/sweep/${id}/verdicts-old.tsv，初看留着；表里验收全空`);
 } else if (what === 'show') {
   const kind = rest[0] ?? '不对';
   const pick = (r) => kind === '空' ? !r['初看'] || !r['验收'] : kind === '待办' ? r['验收'].startsWith('待办') : r['验收'] === kind || (!r['验收'] && r['初看'] === kind);
