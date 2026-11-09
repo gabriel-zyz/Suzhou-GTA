@@ -169,6 +169,8 @@ export function buildStreetscape(buildings, ctx) {
     // This house's shop slots by edge, to find the corner shops once every wall is done.
     const edgeSlots = new Map();
     if (b.style === STYLE.PAGODA) continue;
+    // (A blank street wall, 现实表 沿街 围墙: no fronts at all, B3 spot-check 11-10.)
+    if (b.blank) continue;
     for (let i = 0; i < n; i++) {
       const [ax, ay] = ring[i];
       const [bx, by] = ring[(i + 1) % n];

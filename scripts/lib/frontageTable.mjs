@@ -72,3 +72,30 @@ export function realStreet(core, road) {
   const realPoint = (axis, side, t) => (axis === 'x' ? [t, realMid('x', t) + side * OFF] : [realMid('y', t) + side * OFF, t]);
   return { segs, realMid, realPoint };
 }
+
+/**
+ * How much of a row's length (u0..u1 on its frame F, F.uw and F.w0 as frontage-check's) the segments [x0, y0, x1, y1]
+ * cover, 0..1: the stretches of them within the row's band (w from 3 m in front of the pavement's back to w1 behind it).
+ * A wall, a hedge or a hoarding row wants half of it at least (B3 spot-check 11-10: two short bits of hoarding had
+ * passed for a 34 m row of it). Shared by frontage-check and build-mini.
+ */
+export function rowCover(F, u0, u1, segs, w1) {
+  const iv = [];
+  for (const [ax, ay, bx, by] of segs) {
+    // (Only along the row, within 30°: short pieces set across a junction had passed for 桃花坞大街's hoarding row.)
+    const [ua, wa] = F.uw(ax, ay), [ub, wb] = F.uw(bx, by);
+    if (Math.abs(wb - wa) > Math.tan(Math.PI / 6) * Math.abs(ub - ua)) continue;
+    const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5));
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k <= steps; k++) {
+      const [u, w] = F.uw(ax + ((bx - ax) * k) / steps, ay + ((by - ay) * k) / steps);
+      if (w - F.w0 < -3 || w - F.w0 > w1) continue;
+      lo = Math.min(lo, u); hi = Math.max(hi, u);
+    }
+    if (hi > lo) iv.push([Math.max(lo, u0), Math.min(hi, u1)]);
+  }
+  iv.sort((p, q) => p[0] - q[0]);
+  let sum = 0, end = -Infinity;
+  for (const [a, b] of iv) { if (b <= end || b <= a) continue; sum += b - Math.max(a, end); end = b; }
+  return u1 > u0 ? sum / (u1 - u0) : 0;
+}

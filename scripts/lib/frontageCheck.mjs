@@ -26,7 +26,7 @@ import { ROOT } from './baiduPano.mjs';
 import { closestOnSegment, pointInRing, positionSeed, unflat } from './geometry.mjs';
 import { warp } from './miniWarp.mjs';
 import { frontOf } from './roadStandard.mjs';
-import { NO_DATA, readFrontageTable, realStreet, SIDES } from './frontageTable.mjs';
+import { NO_DATA, readFrontageTable, realStreet, rowCover, SIDES } from './frontageTable.mjs';
 
 /** Compact-map metres a row's ends give either way. */
 const TOL = 1.5;
@@ -124,7 +124,8 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     const [ground, upper] = traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
     const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));
     let wall;
-    if (b.bk) wall = '清水砖';
+    if (b.cm) wall = '水泥';
+  else if (b.bk) wall = '清水砖';
     else if (b.wt || b.ww || (traditional && !timber) || (modern && whiteFlats)) wall = '白' + (b.nw ? '新' : b.od ? '旧' : '一般');
     else if (traditional) wall = '木';
     else if (modern) wall = '瓷砖';
@@ -233,6 +234,8 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     return n;
   }
 
+  /** A wall, hedge or hoarding along half the row at least (a row the compact map squeezes under 2 m: any of it). */
+  const longEnough = (r, segs, w1) => r.u1 - r.u0 < 2 || rowCover(r.F, r.u0 - TOL, r.u1 + TOL, segs, w1) * (r.u1 - r.u0 + 2 * TOL) >= 0.5 * (r.u1 - r.u0);
   function lookUp(r) {
     const w1 = (r.back ?? FIRST_ROW) + 6;
     switch (r.类) {
@@ -245,12 +248,12 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         return { what: '绿篱灌木', n, ok: n >= 3 };
       }
       case '矮墙': {
-        const n = segsIn(r, finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), w1);
-        return { what: '矮墙', n, ok: n > 0 };
+        const segs = finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), n = segsIn(r, segs, w1);
+        return { what: '矮墙', n, ok: n > 0 && longEnough(r, segs, w1) };
       }
       case '漏窗墙': {
-        const n = segsIn(r, (m.gardenWalls ?? []).flatMap((p) => { const out = []; for (let i = 0; i + 3 < p.length; i += 2) out.push(p.slice(i, i + 4)); return out; }), w1);
-        return { what: '园墙', n, ok: n > 0 };
+        const segs = (m.gardenWalls ?? []).flatMap((p) => { const out = []; for (let i = 0; i + 3 < p.length; i += 2) out.push(p.slice(i, i + 4)); return out; }), n = segsIn(r, segs, w1);
+        return { what: '园墙', n, ok: n > 0 && longEnough(r, segs, w1) };
       }
       case '月洞门墙': {
         const g = m.gardenGates ?? [];
@@ -258,9 +261,9 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         return { what: '月洞门', n, ok: n > 0 };
       }
       case '围挡': {
-        const n = segsIn(r, finds.filter((f) => [FIND.HoardArt, FIND.Hoard, FIND.Mesh].includes(f[4])).map((f) => f.slice(0, 4)), w1)
-          + segsIn(r, (() => { const s = m.sites ?? [], out = []; for (let k = 0; k + 6 < s.length; k += 7) out.push(s.slice(k, k + 4)); return out; })(), w1);
-        return { what: '围挡/工地', n, ok: n > 0 };
+        const segs = [...finds.filter((f) => [FIND.HoardArt, FIND.Hoard, FIND.Mesh].includes(f[4])).map((f) => f.slice(0, 4)), ...(() => { const s = m.sites ?? [], out = []; for (let k = 0; k + 6 < s.length; k += 7) out.push(s.slice(k, k + 4)); return out; })()];
+        const n = segsIn(r, segs, w1);
+        return { what: '围挡/工地', n, ok: n > 0 && longEnough(r, segs, w1) };
       }
       case '路口':
       case '巷口': {
@@ -398,11 +401,11 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
             else if (r.沿街 === '店开' && !d.店) res.problems.push({ 项: '沿街', 表: '店开', 游戏: `${tag} 没有开着的店${d.x.b.cl ? '（cl 关门）' : ''}` });
             if (['卷帘关', '车库卷帘', '住家', '围墙', '空关'].includes(r.沿街) && d.店) res.problems.push({ 项: '沿街', 表: r.沿街, 游戏: `${tag} 开着店` });
             if (r.沿街 === '车库卷帘' && !(d.x.b.sh || (d.L.shutters && d.x.b.s === STYLE.MODERN))) res.problems.push({ 项: '沿街', 表: '车库卷帘', 游戏: `${tag} 底层没有卷帘门（没有 sh）` });
+            if (r.沿街 === '围墙' && !d.x.b.bw) res.problems.push({ 项: '沿街', 表: '围墙', 游戏: `${tag} 临街面开着门窗（没有 bw）` });
             if (r.沿街 === '空关' && !d.x.b.vc && !d.x.b.cl) res.notes.push(`${tag} 不是空关老宅（vc）也不是关门（cl），要人看`);
           }
           if (r.墙) {
-            if (r.墙 === '水泥') res.unchecked.push('墙=水泥（游戏楼没有水泥墙字段）');
-            else if (!WALLS.includes(r.墙)) res.notes.push(`墙「${r.墙}」不认识`);
+            if (!WALLS.includes(r.墙)) res.notes.push(`墙「${r.墙}」不认识`);
             else if (r.墙 !== d.L.wall) res.problems.push({ 项: '墙', 表: r.墙, 游戏: `${tag} ${d.L.wall}` });
           }
         }

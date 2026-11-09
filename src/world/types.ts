@@ -71,6 +71,10 @@ export interface BuildingData extends PolygonData {
   vc?: 1;
   /** 仁恒仓街 (ISSUES B52): 1 a block of the shopping quarter (glass below, white ceramic weave above, dark metal hipped roof), 2 狮子口遗址馆 (white glass brick). */
   rh?: 1 | 2;
+  /** Its street walls blank: no doors, windows or shops (a 现实表 row's 沿街 围墙, a long high wall; B3 spot-check 11-10). */
+  bw?: 1;
+  /** Bare cement render all round, grey roughcast (a 现实表 row's 墙 水泥; B3 spot-check 11-10). */
+  cm?: 1;
   /** Bare grey brick all round (开元寺无梁殿, a brick hall with no timber), whatever the style would pick; 2 red brick (a works on 前新街, B3 fourth re-sweep). */
   bk?: 1 | 2;
   /** Whitewashed all round: none of the bare brick side walls old houses get by chance (B3 桃花坞大街 road re-sweep). */

@@ -4,6 +4,8 @@
 //   node scripts/sweep-verdicts.mjs <格> 初看|验收 <片段.tsv>...  片段每行：点<TAB>方向<TAB>结论<TAB>说明[<TAB>数据<TAB>拍于]，填进那一列；
 //                                                             带了数据哈希而和表里这行的图（「数据」列）不一样的，判的是旧图，不收
 //                                                             （sweep-plan 第 4 步）。验收的说明只留这一次的（旧的在 verdicts-old.tsv）
+//   node scripts/sweep-verdicts.mjs <格> 合判 <甲.tsv> <乙.tsv>   两个抽查员盲判同一批镜头：两人都判「不对」记不对，否则记对，两人的
+//                                                             说明都留；数据哈希和表里这行的图不一样的不收（sweep-plan 第 5 步）
 //   node scripts/sweep-verdicts.mjs <格> show [不对|待办|空]    列出表里某种结论的行（默认不对）
 //   node scripts/sweep-verdicts.mjs <格> archive [原因]         旧抽查作废：验收列和说明里「验收：」及之后的段落挪到
 //                                                             data/cache/sweep/<格>/verdicts-old.tsv，只留初看（sweep-plan 三、1）
@@ -43,6 +45,29 @@ if (what === 'split') {
   }
   writeTable(file, meta, rows);
   console.log(`${what} 填了 ${filled} 行，表里还空 ${rows.filter((r) => !r[what]).length} 行`);
+  for (const b of bad) console.log(b);
+  if (bad.length) process.exit(1);
+} else if (what === '合判') {
+  const [fa, fb] = rest;
+  const read = (f) => new Map(readFileSync(f, 'utf8').split('\n').map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c[0] && c[0] !== '点' && !c[0].startsWith('#')).map((c) => [`${c[0]}|${c[1]}`, c]));
+  const A = read(fa), B = read(fb), byKey = new Map(rows.map((r) => [`${r['点']}|${r['方向']}`, r]));
+  let n = 0, wrong = 0;
+  const bad = [];
+  for (const [k, a] of A) {
+    const b = B.get(k), r = byKey.get(k);
+    if (!b) { bad.push(`${k} 只有甲判了`); continue; }
+    if (!r) { bad.push(`表里没有 ${k}`); continue; }
+    if ([a, b].some((c) => !['对', '不对'].includes(c[2]))) { bad.push(`${k}：结论不是 对/不对`); continue; }
+    if ([a, b].some((c) => c[4] && r['数据'] && c[4] !== r['数据'])) { bad.push(`${k}：判的是另一份数据的图（${a[4]}/${b[4]}），表里这行是 ${r['数据']}，不收`); continue; }
+    const both = a[2] === '不对' && b[2] === '不对';
+    r['验收'] = both ? '不对' : '对';
+    const notes = [a[3] && `甲：${a[3]}`, b[3] && `乙：${b[3]}`].filter(Boolean).join('；');
+    const first = r['说明'].split('｜验收：')[0];
+    r['说明'] = notes ? (first ? `${first}｜验收：${notes}` : `验收：${notes}`) : first;
+    n++; if (both) wrong++;
+  }
+  writeTable(file, meta, rows);
+  console.log(`合判 ${n} 个镜头：两人都判不对 ${wrong}，其余记对`);
   for (const b of bad) console.log(b);
   if (bad.length) process.exit(1);
 } else if (what === 'archive') {

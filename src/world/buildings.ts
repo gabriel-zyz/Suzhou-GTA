@@ -1234,11 +1234,17 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   const shutters = modern && !b.op && (b.sh === 1 || rand(index, 4) < 0.5);
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
+    // (现实表 walls, B3 spot-check 11-10: bare cement all round, b.cm; street walls blank, b.bw.)
+    if (b.cm) return Facade.WallCement;
+    if (b.bw) return traditional ? Facade.TradSide : Facade.WallPlain;
     if (b.bk) return Facade.BrickSide;
     // (A glass curtain wall all round, b.gw: 美罗商城, ISSUES B105.)
     if (b.gw) return Facade.GlassWall;
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
+    // (Shops long shut, b.cl: their roller shutters down, not the open shopfront the picture paints with no shop let in
+    // it — 韩衙庄's 卷帘关 houses looked like open shops, B3 spot-check 11-10.)
+    if (b.cl && (kind === Facade.TradShop || kind === Facade.ResidentialShop)) return Facade.ShutterShop;
     if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;
     // (An empty old house, b.vc: its front bricked up and nailed shut, ISSUES B50.)
     if (kind === Facade.TradHouse && b.vc) return Facade.TradVacant;
@@ -1263,7 +1269,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     }
   }
   if (xincun || b.wt) whiteFlats = true;
-  const wallTint = b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  const wallTint = b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
 
   // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.
   const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;

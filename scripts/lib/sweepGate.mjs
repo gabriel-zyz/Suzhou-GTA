@@ -29,6 +29,8 @@ export const FIRST = ['对', '不对', '政府'];
 export const FINAL = ['对', '不对', '政府', '待办①', '待办②', '待办③', '待办④'];
 /** 这一天起扫完的格必须有完整的结论表（之前的格没有表，不追）。 */
 export const TABLE_SINCE = '11-07';
+/** How many of a cell's views two spot-checkers judge, at least (sweep-plan 第 5 步). */
+export const SAMPLE = 1 / 3;
 
 /** The grid (grid-sweep.mjs): 500 m cells of the real map, columns A–H west to east, rows 1–10 north to south. */
 const CELL = 500, X0 = -2000, Y0 = -2550;
@@ -125,7 +127,7 @@ export const cellTables = (root, id) => readdirSync(join(root, 'docs/sweep')).ma
  * 一格能不能标 ✓（用户 11-07 定：数据关为准，看图抽查；sweep-plan 第 4 步加了表检和判决哈希）：
  * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv（只有一行「无资料」的也算有表），过表检
  *    （`frontage-lint.mjs` 零错），`frontage-check.mjs` 逐行核对全过；
- * 2. 结论表每行初看、抽查（验收列）都填了，进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
+ * 2. 结论表每行初看填了，抽查（验收列）至少填了三分之一的镜头（两人盲判同一批，两人都判不对才记不对，sweep-verdicts.mjs 合判），进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
  *    （表改了 / 游戏改了 / 现实表核过、游戏照表）；
  * 3. 游戏那一排是在最后一次生成数据之后拍的；每行的判决是对着现在这份数据拍的图下的（「数据」列等于
  *    suzhou-mini.json 的哈希），不然判决失效。
@@ -163,10 +165,14 @@ export function gateCell(root, id, { check = true } = {}) {
     return problems;
   }
   let stale = 0;
+  // (Spot-checked, not every view: a third of them at least, sweep-plan 第 5 步; the rest may stay empty.)
+  const judged = rows.filter((r) => r['验收']).length;
+  if (judged < Math.ceil(rows.length * SAMPLE)) problems.push(`${id}：抽查了 ${judged}/${rows.length} 个镜头，不到三分之一（${Math.ceil(rows.length * SAMPLE)}）`);
   for (const r of rows) {
     const where = `${id} ${r['点']} ${r['方向']}`;
     if (!FIRST.includes(r['初看'])) problems.push(`${where}：初看没填或不是 ${FIRST.join('/')}（「${r['初看']}」）`);
-    if (!FINAL.includes(r['验收'])) problems.push(`${where}：抽查没填或不是 ${FINAL.join('/')}（「${r['验收']}」）`);
+    if (!r['验收']) continue;
+    if (!FINAL.includes(r['验收'])) problems.push(`${where}：抽查不是 ${FINAL.join('/')}（「${r['验收']}」）`);
     else if (r['数据'] !== hash) { stale++; problems.push(`${where}：抽查判决失效，判的是数据 ${r['数据'] || '（没记）'} 的图，现在是 ${hash}；重拍重判`); }
     else if (r['验收'] === '不对' && !/处理[:：]/.test(r['说明'])) problems.push(`${where}：抽查判「不对」，说明里写「处理：」表改了 / 游戏改了 / 现实表核过、游戏照表`);
     else if (r['验收'].startsWith('待办') && !/[BRGPVFTX]\d+/.test(r['说明'])) problems.push(`${where}：${r['验收']} 要在说明里写理由和 ISSUES 条目号`);

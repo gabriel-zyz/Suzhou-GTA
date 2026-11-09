@@ -377,12 +377,23 @@ async function openGame() {
       // then all four shots of a point come out the same, from behind the player.)
       // (So is the lens and the HUD: another session editing src/ used to reload the page mid-run through Vite's HMR,
       // and the rest of the cell came out at the game's own lens with the minimap on. HMR is off now as well.)
-      look: async ([x, y, h], [tx, ty, th]) => { await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; const c = g.camera; if (c.fov !== ${FOV}) { c.fov = ${FOV}; c.updateProjectionMatrix(); } const gl = g.renderer.domElement; for (const d of document.body.children) if (d !== gl && !d.contains(gl) && d.tagName !== 'SCRIPT') d.style.display = 'none'; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`); },
+      // [sx, sy]: the projection's scale across and up (sweep-plan 第 5 步, see ALONG below).
+      look: async ([x, y, h], [tx, ty, th], [sx, sy] = [1, 1]) => { await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; const c = g.camera; c.fov = ${FOV}; c.updateProjectionMatrix(); c.projectionMatrix.elements[0] *= ${sx}; c.projectionMatrix.elements[5] *= ${sy}; c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); const gl = g.renderer.domElement; for (const d of document.body.children) if (d !== gl && !d.contains(gl) && d.tagName !== 'SCRIPT') d.style.display = 'none'; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`); },
       capture: async (file) => { const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 85 }); writeFileSync(file, Buffer.from(data, 'base64')); },
       close: async () => { browser.close(); await close(); },
     };
   } catch (e) { await close(); throw e; }
 }
+
+/**
+ * How much the compact map shortens a street's length (its warp's scale, lib/miniWarp.mjs S), while what runs across it
+ * (the carriageway, the pavements, how far back the houses stand) keeps its real size. Looking along the street (前, 后)
+ * everything ahead is half as far as in the panorama, so it showed twice as big and swung out to the sides: a house 41°
+ * right of ahead in the panorama stood 74° right in the game, in the 右 picture (B3 spot-check 11-10, sweep-plan 第 5
+ * 步). So the game's projection is scaled by ALONG both ways for 前/后 (a wider view) and by 1 / ALONG across for 左/右
+ * (the street's length stretched back out): then a thing's direction and size in each picture match the panorama's.
+ */
+const ALONG = 0.5;
 
 async function gameViews(id, picks) {
   const dir = `${SWEEP}${id}/game/`;
@@ -405,7 +416,7 @@ async function gameViews(id, picks) {
       for (let k = 0; k < 7; k++) { await game.look(eye, at(0)); await sleep(500); }
       files[p.id] = [];
       for (const [label, turn] of VIEWS) {
-        await game.look(eye, at(turn));
+        await game.look(eye, at(turn), turn % 180 ? [1 / ALONG, 1] : [ALONG, ALONG]);
         await sleep(350);
         const f = `${dir}${tileOf(p)}-${label}.jpg`;
         await game.capture(f);

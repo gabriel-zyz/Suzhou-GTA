@@ -20,7 +20,7 @@ import { paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
-import { NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
+import { NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
 import { pinyin } from 'pinyin-pro';
 
 const SRC = 'data/suzhou-core.json';
@@ -7002,7 +7002,10 @@ const civicSites = [];
           const tiles = r.墙 === '瓷砖';
           const extra = tiles ? { s: STYLE.MODERN, ti: 1 } : r.墙 === '清水砖' ? { s: STYLE.TRADITIONAL, bk: 1, ww: 1 } : { s: STYLE.TRADITIONAL, wt: 1, ww: 1 };
           if (r.墙 === '白新') extra.nw = 1;
-          if (r.墙 === '白旧' || r.墙 === '水泥') extra.od = 1;
+          if (r.墙 === '白旧') extra.od = 1;
+          // (Bare cement render, and a street wall without doors or windows: B3 spot-check 11-10.)
+          if (r.墙 === '水泥') { delete extra.wt; delete extra.ww; extra.cm = 1; }
+          if (r.沿街 === '围墙') extra.bw = 1;
           if (r.沿街 === '店开') { extra.so = 1; if (tiles) extra.op = 1; }
           else if (r.沿街 === '卷帘关') extra.cl = 1;
           else if (r.沿街 === '车库卷帘') { extra.cl = 1; extra.sh = 1; }
@@ -7681,7 +7684,7 @@ if (process.env.DICE_DROP) {
 }
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
-  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, openShops: b.so === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
+  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, openShops: b.so === 1, blank: b.bw === 1, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
 }).filter((sb) => !sb.out.gone);
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
   id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone,
@@ -10203,14 +10206,16 @@ let yardTrees = 0;
       }
     };
     /** The pieces of a→b clear of the other roads that cross it (a lane into the lot behind a hoarding keeps its mouth). */
-    const openings = (street, a, b) => {
+    // (wide: off the other streets' pavements too, not only 1 m past their carriageways — a 现实表 row's hoarding had
+    // reached a junction's rounded fill at 桃花坞大街 by 廖家巷, B3 11-10.)
+    const openings = (street, a, b, wide = false) => {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]), out = [];
       if (len < 0.5) return out;
       const others = kept.filter((r) => nameOf(r.n) !== street && !r.u && !r.b && r.k <= 3);
       // (And off every carriageway, its own street's too where the street bends away from the line: 元和路's railed
       // wall cut across its corner, B118.)
       const blocked = (x, y) => onCarriageway([x - 0.15, y - 0.15, x + 0.15, y - 0.15, x + 0.15, y + 0.15, x - 0.15, y + 0.15])
-        || others.some((r) => { for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < r.w / 2 + 1) return true; return false; });
+        || others.some((r) => { const pad = wide ? frontOf(r) + 1.5 : 1; for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(x, y, ...r.p.slice(j, j + 4))[2] < r.w / 2 + pad) return true; return false; });
       let from = null;
       for (let t = 0; t <= len + 1e-6; t += 0.5) {
         const f = Math.min(t, len) / len, x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
@@ -10336,12 +10341,17 @@ let yardTrees = 0;
       const { F, u0, u1 } = row, w1 = (row.back ?? 6) + 6, TOL = 1.5;
       const inBand = (x, y) => { const [u, w] = F.uw(x, y); return u >= u0 - TOL && u <= u1 + TOL && w - F.w0 >= -3 && w - F.w0 <= w1; };
       const segHits = (x0, y0, x1, y1) => [0, 0.25, 0.5, 0.75, 1].some((k) => inBand(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k));
+      // (Along half the row at least, as frontage-check wants: rowCover. B3 spot-check 11-10.)
+      const enough = (segs) => u1 - u0 < 2 ? segs.some((g) => segHits(...g)) : rowCover(F, u0 - TOL, u1 + TOL, segs, w1) * (u1 - u0 + 2 * TOL) >= 0.5 * (u1 - u0);
       if (what === 'lowwall' || what === 'hoard') {
         const kinds = what === 'lowwall' ? [KIND.lowwall] : [KIND.hoard, KIND.art, KIND.mesh];
-        for (let i = 0; i + 6 < finds.length; i += FIND_STRIDE) if (kinds.includes(finds[i + 4]) && segHits(finds[i], finds[i + 1], finds[i + 2], finds[i + 3])) return true;
-        return false;
+        const segs = [];
+        for (let i = 0; i + 6 < finds.length; i += FIND_STRIDE) if (kinds.includes(finds[i + 4])) segs.push(finds.slice(i, i + 4));
+        // (A building site's fence counts as hoarding too.)
+        if (what === 'hoard') for (let i = 0; i + 6 < (sites?.length ?? 0); i += 7) segs.push(sites.slice(i, i + 4));
+        return enough(segs);
       }
-      if (what === 'wall') return gardenWalls.some((q) => q.some((_, i) => i % 2 === 0 && i + 3 < q.length && segHits(q[i], q[i + 1], q[i + 2], q[i + 3])));
+      if (what === 'wall') return enough(gardenWalls.flatMap((q) => { const out = []; for (let i = 0; i + 3 < q.length; i += 2) out.push(q.slice(i, i + 4)); return out; }));
       let n = 0;
       for (let i = 0; i + 3 < scape.trees.length; i += TREE_STRIDE) {
         const k = scape.trees[i + 3], shrub = k === TREE.SHRUB;
@@ -10496,7 +10506,7 @@ let yardTrees = 0;
           // (Runs on the ground open where another road crosses: 察院场北's lot lane off 人民路, B115.)
           // (opts.across: right across a road shut behind it, not cut where it crosses: 阊门西街's mouth, B3 桃花坞大街 second
           // road re-sweep.)
-          for (const [pa, pb] of opts.across ? [[a, b]] : openings(street, a, b)) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
+          for (const [pa, pb] of opts.across ? [[a, b]] : openings(street, a, b, !!opts.row)) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
           // (A door hood goes on the yard wall it is listed with, and a parked loader stands before one: neither takes
           // the walls away, B3 fourth re-sweep.)
           clearAlong(a, b, 1.5, what !== 'doorHood' && what !== 'loader' && what !== 'rubble' && what !== 'tarpTable');
@@ -10542,7 +10552,7 @@ let yardTrees = 0;
           }
         }
       } else if (what === 'wall') {
-        for (const [pa, pb] of openings(street, a, b)) gardenWalls.push([...pa, ...pb].map(r1));
+        for (const [pa, pb] of openings(street, a, b, !!opts.row)) gardenWalls.push([...pa, ...pb].map(r1));
         clearAlong(a, b, 1.5, true);
       } else if (what === 'yardwall') {
         // (B3 third re-sweep) A whitewashed wall 2.5 m high under grey tiles with no lattice windows, in pieces under 6 m
@@ -10700,6 +10710,8 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.cl) o.cl = 1;
   if (out.rr) o.rr = 1;
   if (out.sr) o.sr = 1;
+  if (out.bw) o.bw = 1;
+  if (out.cm) o.cm = 1;
   // (现实表: which table's row built it, '<road>:<line>', for frontage-check's corner houses; the game doesn't read it.)
   if (out.tr) o.tr = out.tr;
   if (out.od || ((style === STYLE.TRADITIONAL || style === STYLE.MODERN) && out.n == null && !out.wt && oldGrade(...ringCentre(out.p)))) { o.od = 1; oldWalls++; }
