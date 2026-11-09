@@ -417,12 +417,12 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         const d = describe(x);
         res.problems.push({ 项: '不能有楼', 表: `${r.类}${r.back != null ? `（楼退后 ${r.back} m）` : ''}`, 游戏: `第 ${d.i} 号${d.infill ? '小屋' : '楼'} ${d.层数} 层，前脸离人行道后沿 ${d.退后} m，占这段 ${d.占} m` });
       }
-      // (A wall, a tree, a hedge… row the compact map has mostly on another road (inside a junction): for a person to look at.)
-      if (!['路口', '巷口'].includes(r.类) && onRoad(r) > 0.7 * len) { res.unchecked.push(`${r.类}这段缩小版里大半在别的路上（路口里），要人看`); res.ok = !res.problems.length; results.push(res); continue; }
       const look = lookUp(r);
       if (look) {
         res.lookup = { what: look.what, n: look.n };
-        if (!look.ok) res.problems.push({ 项: r.类, 表: r.类, 游戏: `这段查不到${look.what}` });
+        // (Not found where the compact map has the row mostly on another road, inside a junction: for a person to look at.)
+        if (!look.ok && !['路口', '巷口'].includes(r.类) && onRoad(r) > 0.7 * len) res.unchecked.push(`${r.类}这段缩小版里大半在别的路上（路口里），查不到，要人看`);
+        else if (!look.ok) res.problems.push({ 项: r.类, 表: r.类, 游戏: `这段查不到${look.what}` });
       } else res.unchecked.push(`${r.类}本身（只查了不能有楼）`);
       for (const k of ['层数', '屋顶', '朝向', '沿街', '墙']) if (r[k]) res.unchecked.push(`${k}=${r[k]}（不是楼）`);
     }
