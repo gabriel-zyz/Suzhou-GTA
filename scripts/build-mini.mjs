@@ -20,7 +20,7 @@ import { paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
-import { NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
+import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
 import { pinyin } from 'pinyin-pro';
 
 const SRC = 'data/suzhou-core.json';
@@ -72,6 +72,8 @@ const log = (m) => console.log(m);
 // once laid out on the compact map, for the street's finds (SWEEP_FINDS).
 const FRONTAGE_TABLES = readdirSync('docs/sweep').map((f) => f.match(/^([A-H]\d+)-(.+)\.tsv$/)).filter(Boolean).map((m) => [m[1], m[2]]);
 const frontageRows = [];
+/** The tables' fixture rows (sweep-plan 第 7 步): { r, road, axis, side, realPoint }. */
+const frontageFixtures = [];
 
 // ---------- moat ring: the edge of the playable town ----------
 
@@ -6950,9 +6952,10 @@ const civicSites = [];
         if (moved) { fillFronts(); done.push(`现实表首排让路的小巷 ${moved} 条，清 ${cleared}`); }
       }
       for (const [cell, road] of FRONTAGE_TABLES) {
-        const { rows, errors } = readFrontageTable(`docs/sweep/${cell}-${road}.tsv`);
+        const { rows, fixtures, errors } = readFrontageTable(`docs/sweep/${cell}-${road}.tsv`);
         const real = realStreet(core, road);
         if (errors.length || !real) { done.push(`${cell}-${road} 现实表：${errors.join('；') || '现实地图里没有这条路'}`); continue; }
+        for (const r of fixtures) frontageFixtures.push({ r, road, axis: FRONTAGE_SIDES[r.侧][0], side: FRONTAGE_SIDES[r.侧][1], realPoint: real.realPoint });
         const tally = {};
         const note = (k) => { tally[k] = (tally[k] ?? 0) + 1; };
         for (const r of rows) {
@@ -10273,6 +10276,7 @@ let yardTrees = 0;
       56: [-0.95, 0.95, -0.3, 0.3], 57: [-1.0, 1.95, -0.36, 0.36], 58: [-0.5, 0.5, -0.5, 0.5], 59: [-0.78, 0.78, -0.42, 0.42],
       60: [-0.05, 0.05, -0.05, 0.05], 32: [-0.62, 0.62, -0.62, 0.62], 61: [-1.0, 1.0, -0.04, 0.04],
       62: [-1.0, 1.0, -0.05, 0.05], 63: [-1.0, 1.0, -0.05, 0.05], 15: [-0.11, 0.11, -0.11, 0.11],
+      18: [-0.15, 0.15, -0.15, 0.15], 21: [-0.45, 0.45, -0.08, 0.08], 27: [-0.15, 0.15, -0.15, 0.15],
     };
     /** Whether a ring overlaps a building or a house, by their outlines (the 0.5 m raster, padded, shut 因果巷's dock out of a 3 m forecourt, B119). */
     const onBuilding = (ring) => {
@@ -10327,6 +10331,8 @@ let yardTrees = 0;
       aboard: [45, 0], umbrella: [46, 0], umbrellas: [46, 3.2], flags: [47, 0], tubs: [48, 6], polePoster: [49, 0], chevron: [50, 0],
       kiosk: [51, 0], barrel: [52, 0], boom: [53, 0], notice: [54, 0], blocks: [55, 4], rack: [56, 0], blueBins: [57, 0],
       stoneTable: [58, 0], foodCart: [59, 0], triangle: [60, 0], sign: [23, 0], dock: [25, 0],
+      // (Sweep-plan 第 7 步: the 现实表's 消防栓, 指路牌 and 路灯 rows.)
+      hydrant: [18, 0], guide: [21, 0], tallLamp: [27, 0],
       // (B127) brown timber planter boxes (G15's 带城桥路 kind) one after another, a shrub in each: 桃花坞大街.
       woodBoxes: [32, 3.0],
       // (B118: the red-and-white and black-and-white posts, n 1 and 2, had no entry here and were never put down.)
@@ -10354,6 +10360,15 @@ let yardTrees = 0;
       // so, else green), along the row at the pavement's back.)
       if (r.类 === '漏窗墙') SWEEP_FINDS.push(['wall', road, realPoint(axis, side, t0), realPoint(axis, side, t1), { off: 0.3, row }]);
       if (r.类 === '围挡') SWEEP_FINDS.push(['hoard', road, realPoint(axis, side, t0), realPoint(axis, side, t1), { off: 0.3, n: /蓝/.test(r.说明) && !/绿/.test(r.说明) ? 1 : 0, row }]);
+    }
+    // The tables' fixture rows (sweep-plan 第 7 步): each its thing at the kerb on its side, as a hand-written find would
+    // be (FIXTURE_FINDS); a bus stop the game lays out itself (frontage-check looks for it).
+    for (const { r, road, axis, side, realPoint } of frontageFixtures) {
+      const spec = FRONTAGE_FIXTURE_FINDS[r.类];
+      if (!spec) continue;
+      const [what, o] = spec, t = (+r.x从 + +r.x到) / 2;
+      const p1 = o.len ? realPoint(axis, side, t + o.len) : null;
+      SWEEP_FINDS.push([what, road, realPoint(axis, side, t), p1, { at: 'kerb', fixture: r.line, ...o }]);
     }
     /** Whether a 现实表 row has its tree, hedge or low wall already (frontage-check's look-up). */
     const rowHas = (row, what) => {

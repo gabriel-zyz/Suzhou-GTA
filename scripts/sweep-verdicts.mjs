@@ -7,11 +7,15 @@
 //   node scripts/sweep-verdicts.mjs <格> 合判 <甲.tsv> <乙.tsv>   两个抽查员盲判同一批镜头：两人都判「不对」记不对，否则记对，两人的
 //                                                             说明都留；数据哈希和表里这行的图不一样的不收（sweep-plan 第 5 步）
 //   node scripts/sweep-verdicts.mjs <格> show [不对|待办|空]    列出表里某种结论的行（默认不对）
+//   node scripts/sweep-verdicts.mjs <格> 处理 <点> <方向> <表改了|游戏改了|核过无误|待办①–④> <理由> [证据] [结果]
+//                                                             一个判「不对」的镜头怎么处理：追加进 data/cache/sweep/<格>/decisions.tsv
+//                                                             （只追加），结论表说明只留这一次的「处理：」（sweep-plan 第 7 步）
+//   node scripts/sweep-verdicts.mjs <格> 汇总                  不对的按项号数；某项占抽查镜头 40% 以上报「疑是全城画法」
 //   node scripts/sweep-verdicts.mjs <格> archive [原因]         旧抽查作废：验收列和说明里「验收：」及之后的段落挪到
 //                                                             data/cache/sweep/<格>/verdicts-old.tsv，只留初看（sweep-plan 三、1）
 
 import { readFileSync } from 'node:fs';
-import { archiveVerdicts, FINAL, FIRST, readTable, tablePath, writeTable } from './lib/sweepGate.mjs';
+import { appendDecision, archiveVerdicts, FINAL, FIRST, readTable, tablePath, writeTable } from './lib/sweepGate.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const [cellArg, what, ...rest] = process.argv.slice(2);
@@ -76,6 +80,37 @@ if (what === 'split') {
   for (const r of old) { r['验收'] = ''; r['说明'] = r['说明'].split(/｜?验收[:：]/)[0].trim(); }
   writeTable(file, meta, rows);
   console.log(`${id}：${n} 行的验收挪到 data/cache/sweep/${id}/verdicts-old.tsv，初看留着；表里验收全空`);
+} else if (what === '处理') {
+  // 处理 <点> <方向> <决定> <理由> [证据] [结果]: one decision on a view judged 不对 (sweep-plan 第 7 步). Appended to
+  // data/cache/sweep/<格>/decisions.tsv (never rewritten); the table's 说明 keeps only the current one.
+  const [pt, dir, decision, reason, evidence = '', result = ''] = rest;
+  const DECISIONS = ['表改了', '游戏改了', '核过无误', '待办①', '待办②', '待办③', '待办④'];
+  if (!pt || !dir || !DECISIONS.includes(decision) || !reason) { console.log(`用法：sweep-verdicts.mjs ${id} 处理 <点> <方向> <${DECISIONS.join('|')}> <理由> [证据] [结果]`); process.exit(2); }
+  const r = rows.find((x) => x['点'] === pt && x['方向'] === dir);
+  if (!r) { console.log(`表里没有 ${pt} ${dir}`); process.exit(1); }
+  const at = appendDecision(ROOT, id, { 阶段: `抽查 ${pt} ${dir}`, 决定: decision, 理由: reason, 证据: evidence, 结果: result });
+  if (decision.startsWith('待办')) {
+    if (!/[BRGPVFTX]\d+/.test(reason)) { console.log('待办要在理由里写 ISSUES 条目号'); process.exit(1); }
+    r['验收'] = decision;
+  }
+  r['说明'] = `${r['说明'].split('｜处理：')[0]}｜处理：${decision === '核过无误' ? '现实表核过、游戏照表' : decision}，${reason}（decisions ${at}）`;
+  writeTable(file, meta, rows);
+  console.log(`${pt} ${dir}：${decision}，记进 decisions.tsv（${at}）`);
+} else if (what === '汇总') {
+  // 汇总: the views judged 不对, by checklist item (楼1–楼5, 路1, 路2, 设施): an item in 40% or more of the judged views is
+  // likely the game's way of drawing something everywhere, not one street's (sweep-plan 第 7 步): reproduce it on two
+  // streets, fix it once, shoot both again.
+  const judged = rows.filter((r) => r['验收']), ITEMS = ['楼1', '楼2', '楼3', '楼4', '楼5', '路1', '路2', '设施'];
+  const count = Object.fromEntries(ITEMS.map((k) => [k, 0]));
+  for (const r of judged.filter((x) => x['验收'] !== '对')) {
+    const note = r['说明'].split('｜验收：')[1] ?? r['说明'];
+    for (const k of ITEMS) if (note.includes(k)) count[k]++;
+  }
+  console.log(`${id}：抽查了 ${judged.length} 个镜头，不对（含待办）${judged.filter((x) => x['验收'] !== '对').length}`);
+  for (const k of ITEMS) {
+    const share = judged.length ? count[k] / judged.length : 0;
+    console.log(`  ${k}\t${count[k]}\t${(share * 100).toFixed(0)}%${share >= 0.4 ? '\t疑是全城画法：先在两条街复现，改一次，两条街都重拍验收' : ''}`);
+  }
 } else if (what === 'show') {
   const kind = rest[0] ?? '不对';
   const pick = (r) => kind === '空' ? !r['初看'] || !r['验收'] : kind === '待办' ? r['验收'].startsWith('待办') : r['验收'] === kind || (!r['验收'] && r['初看'] === kind);

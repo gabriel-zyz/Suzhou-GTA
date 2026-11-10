@@ -31,9 +31,15 @@ const OUT_OK = 100;
 
 export function lintTable(m, core, cell, road, { table = tableFile(cell, road) } = {}) {
   const errors = [], hints = [];
-  const { rows, errors: readErrors } = readFrontageTable(table);
-  if (readErrors.length) return { table, errors: readErrors, hints };
+  const { rows, fixtures, errors: readErrors } = readFrontageTable(table);
   const at = (r) => `第 ${r.line} 行`;
+  if (readErrors.length) return { table, errors: readErrors, hints };
+  // (Fixture rows, sweep-plan 第 7 步: a point each, with its 依据; not in the side's run.)
+  for (const r of fixtures) {
+    if (Math.abs(+r.x从 - +r.x到) > 0.5) errors.push(`第 ${r.line} 行：${r.类}是一处，x从 = x到`);
+    if (!r.依据) errors.push(`第 ${r.line} 行：依据是空的`);
+    else if (!/(19|20)\d\d-(0[1-9]|1[0-2])/.test(r.依据)) errors.push(`第 ${r.line} 行：依据「${r.依据.slice(0, 30)}」没有年月（写成 2022-09）`);
+  }
   const lo = (r) => Math.min(+r.x从, +r.x到), hi = (r) => Math.max(+r.x从, +r.x到);
 
   // ----- each side continuous -----
@@ -111,6 +117,7 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
   const marks = m.buildings.filter((b) => b.lm || b.n != null).map((b) => ({ b, P: unflat(b.p) }));
   for (const res of rep.results) {
     const r = byLine.get(res.line);
+    if (!r) continue; // (a fixture row)
     if (res.miniLen < 0.5) hints.push(`${at(r)}：缩小版里只有 ${res.miniLen} m，几乎挤没了`);
     else if (r.沿街 === '店开' && res.miniLen < 2.5) hints.push(`${at(r)}：缩小版里只有 ${res.miniLen} m，不到店面最短的 2.5 m，开不了店`);
     if (r.类 !== '楼' || !res.geo) continue;

@@ -3,19 +3,42 @@
 // it). UTF-8, tab-separated, '#' lines comments, the first other line the header
 //   侧 x从 x到 类 层数 屋顶 朝向 沿街 墙 退后m 依据 说明
 // 侧 北/南 (a north–south street: 东/西, and x从/x到 are then y); x从/x到 real-map metres (data/suzhou-core.json).
+// A comment '# 年份: 2022' says which year's panoramas it was written from; a row's 说明 '年 2020' its own year.
 
 import { readFileSync } from 'node:fs';
 
 /** A stretch with no panorama of today (阊门西街's latest are 2014–15): one row, nothing checked or built (sweep-plan 第 3 步). */
 export const NO_DATA = '无资料';
-export const KINDS = ['政府', '楼', '路口', '巷口', '树', '绿篱', '矮墙', '漏窗墙', '月洞门墙', '围挡', '停车场', '空地', '桥', '河岸', NO_DATA];
+/**
+ * The street's things written into the table too (sweep-plan 第 7 步), one row each, x从 = x到 its place: not part of the
+ * side's run of rows (no gaps or overlaps with them), built at the kerb on that side as SWEEP_FINDS (FIXTURE_FINDS), and
+ * checked to be there. Only the newly swept streets have them.
+ */
+export const FIXTURES = ['电线杆', '路灯', '指路牌', '信号灯', '公交站', '自行车桩', '岗亭', '消防栓', '桩', '配电箱'];
+export const KINDS = ['政府', '楼', '路口', '巷口', '树', '绿篱', '矮墙', '漏窗墙', '月洞门墙', '围挡', '停车场', '空地', '桥', '河岸', NO_DATA, ...FIXTURES];
+/** What build-mini puts down for a fixture row: [SWEEP_FINDS kind, options]; null: the game lays it out itself (bus stops). */
+export const FIXTURE_FINDS = {
+  电线杆: ['pole', {}], 路灯: ['tallLamp', {}], 指路牌: ['guide', {}], 信号灯: ['signArm', { n: 1, reach: 4 }], 公交站: null,
+  自行车桩: ['dock', {}], 岗亭: ['booth', { len: 1.8 }], 消防栓: ['hydrant', {}], 桩: ['bollards', {}], 配电箱: ['cabinet', {}],
+};
 export const COLS = ['侧', 'x从', 'x到', '类', '层数', '屋顶', '朝向', '沿街', '墙', '退后m', '依据', '说明'];
 /** Side → [the axis x从/x到 run along, which way off the street's middle line]. */
 export const SIDES = { 北: ['x', 1], 南: ['x', -1], 东: ['y', 1], 西: ['y', -1] };
 /** How far off its street's real middle line a row's real points are taken. */
 export const OFF = 14;
 
-/** The table's rows ({ line, 侧, x从, ... } as strings) and what is wrong with it (an empty list when it reads). */
+/**
+ * Which year's panoramas a table was written from: a comment line '# 年份: 2022' in it (grid-sweep.mjs both takes the
+ * capture nearest it, sweep-plan 第 7 步), or null.
+ */
+export function tableYear(file) {
+  const m = readFileSync(file, 'utf8').match(/^#.*年份[:：]\s*((?:19|20)\d\d)/m);
+  return m ? +m[1] : null;
+}
+/** A row's own year, written in its 说明 as '年 2020' (that stretch looked at in another year's panoramas), or null. */
+export const rowYear = (r) => { const m = (r.说明 ?? '').match(/(?:^|[\s；;，,（(])年\s?((?:19|20)\d\d)(?!\d|-)/); return m ? +m[1] : null; };
+
+/** The table's rows ({ line, 侧, x从, ... } as strings), its fixture rows apart, and what is wrong with it (an empty list when it reads). */
 export function readFrontageTable(file) {
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
   let header = null;
@@ -35,7 +58,7 @@ export function readFrontageTable(file) {
     if (!KINDS.includes(r.类)) errors.push(`第 ${r.line} 行：类「${r.类}」不认识`);
     if (!Number.isFinite(+r.x从) || !Number.isFinite(+r.x到) || r.x从 === '' || r.x到 === '') errors.push(`第 ${r.line} 行：x从/x到 不是数`);
   }
-  return { rows, errors };
+  return { rows: rows.filter((r) => !FIXTURES.includes(r.类)), fixtures: rows.filter((r) => FIXTURES.includes(r.类)), errors };
 }
 
 /**

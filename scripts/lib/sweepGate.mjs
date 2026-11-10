@@ -9,7 +9,7 @@
 import { cellSurface } from './surfaceDiff.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -45,6 +45,19 @@ export function cellBox(id) {
 }
 
 export const tablePath = (root, id) => join(root, 'docs/sweep', `${id}.tsv`);
+
+/** data/cache/sweep/<格>/decisions.tsv: every decision on the cell, appended, never rewritten (sweep-plan 第 7 步). */
+export const DECISION_COLS = ['时间', '阶段', '决定', '理由', '证据', '结果'];
+export function appendDecision(root, id, d) {
+  const dir = join(root, 'data/cache/sweep', id), f = join(dir, 'decisions.tsv');
+  mkdirSync(dir, { recursive: true });
+  const t = new Date(), at = new Date(t.getTime() - t.getTimezoneOffset() * 60e3).toISOString().slice(0, 16).replace('T', ' ');
+  const clean = (v) => String(v ?? '').replace(/[\t\n]+/g, ' ').trim();
+  const line = [at, ...DECISION_COLS.slice(1).map((c) => clean(d[c]))].join('\t') + '\n';
+  if (!existsSync(f)) writeFileSync(f, DECISION_COLS.join('\t') + '\n');
+  appendFileSync(f, line);
+  return at;
+}
 
 export function readTable(file) {
   if (!existsSync(file)) return { meta: {}, rows: [] };

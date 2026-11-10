@@ -5590,6 +5590,15 @@
 - **它不管的**：楼的位置和层数（B3 抽查里楼位差几米的那类，T36 记着），2 m 以上的东西，楼块压在路上（归不变量）。
 - **检查**：`node scripts/surface-diff.mjs`（白名单外 0 片）；`npm run check` 的 `surface-diff`。
 
+### T39 扫街第二批工具：设施进表、表头年份、对照图按点名、处理记 decisions、按项号汇总（2026-11-10，sweep-plan 第 7 步）
+- **设施进表**：`frontageTable.mjs` 新 `FIXTURES`（电线杆、路灯、指路牌、信号灯、公交站、自行车桩、岗亭、消防栓、桩、配电箱），一行一处、x从 = x到；`readFrontageTable` 把它们放进 `fixtures`，不进每侧连续（`rows` 照旧，现有的表和盖法不变）。`build-mini` 照 `FIXTURE_FINDS` 在那一侧路缘生成 `SWEEP_FINDS`（pole、tallLamp、guide、signArm n 1、dock、booth、hydrant、bollards、cabinet；公交站游戏自己布，只查），新 FIX：`hydrant` 18、`guide` 21、`tallLamp` 27 和它们的占地。`frontageCheck` 在那一侧前后 5–15 m、中线到人行道后 4 m 里找有没有（poles、lamps、amenities、finds、busStops），没有就「不对」；`frontage-lint` 查设施行 x从 = x到、依据有年月。试过：临时给桃花坞大街加消防栓、电线杆两行，build 后核对两行都对；只核不盖时消防栓报不对。B3 的表没有设施行，数据不变。
+- **表头年份**：表里注释 `# 年份: 2022`（`tableYear`），某行说明「年 2020」（`rowYear`）；`grid-sweep.mjs <格> both` 沿街取点时照它取最近那年的全景（`YEAR=` 仍优先）。记表的角色说明加了这条。
+- **对照图按点名**：`对照-桃花坞大街-01+02.jpg`、`对照-韩衙庄-07+中街路-01.jpg`，`ONLY=` 只拍一条街也不会覆盖别的街的图。
+- **处理记 decisions**：`sweep-verdicts.mjs <格> 处理 <点> <方向> <表改了|游戏改了|核过无误|待办①–④> <理由> [证据] [结果]`：追加进 `data/cache/sweep/<格>/decisions.tsv`（`sweepGate.mjs appendDecision`，只追加，本地时间），结论表说明只留当前这条「处理：」；待办要写条目号。
+- **按项号汇总**：`sweep-verdicts.mjs <格> 汇总`：不对的按 楼1–楼5、路1、路2、设施 数，某项占抽查镜头 40% 以上报「疑是全城画法」。B3 现在最多 8%（楼1、路2）。
+- **先不做（用户定）**：第 2 项窄巷换算（街宽 8 m 以下取点改「半宽 + 5 m」）——试过：前新街、桃花桥路受影响，重建后约 40 栋楼挪动、前新街 1 行要再修，B3 抽查要重判；用户 11-10 定先不做，代码已还原。
+- **检查**：`node scripts/frontage-check.mjs B3 <路>` 九张表照旧全对；`node scripts/sweep-verdicts.mjs B3 汇总`；`npm run check`。
+
 ## 通用经验
 
 1. **用户指出的一处问题，往往代表一类问题。** 修完要全城扫描同类情况，并把扫描结果记在条目里。R1、R4、R6 都是这样。

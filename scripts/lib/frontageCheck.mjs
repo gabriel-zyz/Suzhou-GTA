@@ -95,12 +95,12 @@ export const tableFile = (cell, road) => `${ROOT}/docs/sweep/${cell}-${road}.tsv
  */
 export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) } = {}) {
   if (!existsSync(table)) return { error: `没有现实表 ${table}` };
-  const { rows: all, errors: tableErrors } = readFrontageTable(table);
+  const { rows: all, fixtures, errors: tableErrors } = readFrontageTable(table);
   if (tableErrors.length) return { error: tableErrors.join('\n') };
   const rows = all.filter((r) => r.类 !== NO_DATA), nodata = all.length - rows.length;
   if (!expanded.has(m)) expanded.set(m, expand(m));
   const { buildings, boundary, finds } = expanded.get(m);
-  if (!rows.length) return { table, cell: CELL, road: ROAD, rows: 0, ok: 0, bad: 0, nodata, results: [] };
+  if (!rows.length && !fixtures.length) return { table, cell: CELL, road: ROAD, rows: 0, ok: 0, bad: 0, nodata, results: [] };
   const real = realStreet(core, ROAD);
   if (!real) return { error: `现实地图里没有 ${ROAD}` };
   const { realPoint } = real;
@@ -431,6 +431,29 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     }
     if (r.依据 === '') res.notes.push('依据是空的');
     res.ok = !res.problems.length;
+    results.push(res);
+  }
+
+  // The fixture rows (sweep-plan 第 7 步): the thing there, near its place along the street on its side, from the middle
+  // line to just past the pavement's back.
+  const FIX_REACH = { 电线杆: 6, 路灯: 8, 指路牌: 8, 信号灯: 15, 公交站: 15, 自行车桩: 8, 岗亭: 6, 消防栓: 6, 桩: 5, 配电箱: 6 };
+  const stride = (a, n) => { const out = []; for (let k = 0; k + n - 1 < (a ?? []).length; k += n) out.push(a.slice(k, k + n)); return out; };
+  const amen = stride(m.amenities, 5), findsK = (k, n) => finds.filter((f) => f[4] === k && (n == null || f[5] === n));
+  const THINGS = {
+    电线杆: () => stride(m.poles, 4), 路灯: () => [...stride(m.lamps, 3), ...amen.filter((x) => [15, 26, 27].includes(x[3]))],
+    指路牌: () => [...amen.filter((x) => x[3] === 21), ...findsK(13)], 信号灯: () => findsK(13, 1), 公交站: () => stride(m.busStops, 6),
+    自行车桩: () => amen.filter((x) => x[3] === 25), 岗亭: () => findsK(15), 消防栓: () => amen.filter((x) => x[3] === 18),
+    桩: () => amen.filter((x) => [36, 37, 38].includes(x[3])), 配电箱: () => amen.filter((x) => x[3] === 19),
+  };
+  for (const f of fixtures) {
+    const [axis, side] = SIDES[f.侧], t = (+f.x从 + +f.x到) / 2, at = warp(...realPoint(axis, side, t));
+    const res = { line: f.line, 侧: f.侧, x从: +f.x从, x到: +f.x到, 类: f.类, ok: true, problems: [], notes: [], buildings: [], unchecked: [], miniLen: 0 };
+    const F = frameAt(...at);
+    if (!F) { res.unchecked.push('游戏里找不到这条街在这里（要人看）'); results.push(res); continue; }
+    const uf = F.uw(...at)[0], R = FIX_REACH[f.类];
+    const hit = THINGS[f.类]().find(([x, y]) => { const [u, w] = F.uw(x, y); return Math.abs(u - uf) <= R && w >= -1 && w <= F.w0 + 4; });
+    if (hit) res.lookup = { what: f.类, n: `在 (${hit[0]},${hit[1]})` };
+    else { res.problems.push({ 项: '有无', 表: f.类, 游戏: `这一侧前后 ${R} m 里没有` }); res.ok = false; }
     results.push(res);
   }
 

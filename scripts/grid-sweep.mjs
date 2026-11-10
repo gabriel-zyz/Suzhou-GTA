@@ -30,7 +30,8 @@
 //                                               the shooting lock data/cache/sweep/.shooting (lib/sweepTools.mjs)
 //   node scripts/grid-sweep.mjs C4 clean        once the cell is done: drops its raw panorama views and game shots (the
 //                                               Mac's disk is tight), keeping the sheets, points.json and inventory.md
-//   (env STEP: metres between picks, default 40; YEAR: the capture nearest that year; ONLY: a road name, only its
+//   (env STEP: metres between picks, default 40; YEAR: the capture nearest that year (default: the street's 现实表's
+//   '# 年份:', a row's '年 2020' on its stretch); ONLY: a road name, only its
 //    points; FRESH=1: ignore points.json and pick again)
 //
 // Runs outside the sandbox (network, Chrome). ISSUES T9, T16.
@@ -44,6 +45,7 @@ import { pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
 import { cellBox, COLS, gateCell, mergeTable, readTable, ROWS, tablePath, writeTable } from './lib/sweepGate.mjs';
 import { doctor, rowsInView, shootLock, tablesForRows, trackChrome } from './lib/sweepTools.mjs';
+import { readFrontageTable, rowYear, SIDES as FRONTAGE_SIDES, tableYear } from './lib/frontageTable.mjs';
 import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
 
 const STEP = +(process.env.STEP ?? 40);
@@ -173,7 +175,23 @@ function mcInverse(box) {
 }
 
 async function pickPoints(id, box, inv) {
-  const year = process.env.YEAR && +process.env.YEAR;
+  // The year: YEAR=, else the year the street's 现实表 was written from ('# 年份: 2022'), and on a stretch whose row
+  // says '年 2020', that one (sweep-plan 第 7 步: the spot check then looks at the panorama the table was written from).
+  const envYear = process.env.YEAR && +process.env.YEAR;
+  const tables = new Map();
+  for (const f of existsSync(`${ROOT}/docs/sweep`) ? readdirSync(`${ROOT}/docs/sweep`) : []) {
+    const m = f.match(/^([A-H]\d+)-(.+)\.tsv$/);
+    if (!m || m[1] !== id) continue;
+    const file = `${ROOT}/docs/sweep/${f}`, { rows } = readFrontageTable(file);
+    tables.set(m[2], { year: tableYear(file), rows: rows.filter((r) => rowYear(r)) });
+  }
+  const yearAt = (road, x, y) => {
+    if (envYear) return envYear;
+    const t = tables.get(road);
+    if (!t) return undefined;
+    for (const r of t.rows) { const v = FRONTAGE_SIDES[r.侧][0] === 'x' ? x : y, lo = Math.min(+r.x从, +r.x到), hi = Math.max(+r.x从, +r.x到); if (v >= lo - 5 && v <= hi + 5) return rowYear(r); }
+    return t.year ?? undefined;
+  };
   const fromMc = mcInverse(box);
   const picks = [];
   const seen = new Set();
@@ -187,7 +205,7 @@ async function pickPoints(id, box, inv) {
       last = [x, y];
       if (acc < STEP) continue;
       acc = 0;
-      const p = await panoAt(x, y, year);
+      const p = await panoAt(x, y, yearAt(r.name, x, y));
       if (!p || p.off > 30 || seen.has(p.id)) continue;
       seen.add(p.id);
       picks.push({ id: p.id, road: r.name, k: ++k, x: p.at[0], y: p.at[1], bearing: Math.round(bearing), date: p.date, rname: p.road, years: p.years });
@@ -447,7 +465,11 @@ function sheets(id, picks, panoFiles, gameFiles) {
   const made = [], sheetOf = new Map();
   for (let i = 0; i < per.length; i += 2) {
     const group = per.slice(i, i + 2);
-    const f = `${out}对照-${String(i / 2 + 1).padStart(3, '0')}-${group.map((g) => tileOf(g.p)).join('+')}.jpg`;
+    // Named by its points, not by its place in the run (an ONLY= run of one road numbered its sheets from 001 again and
+    // wrote over another road's, sweep-plan 第 7 步): 对照-桃花坞大街-01+02.jpg, 对照-韩衙庄-07+中街路-01.jpg.
+    const num = (q) => `${String(q.k).padStart(2, '0')}${q.lane ? '巷' : ''}`;
+    const [a0, a1] = group.map((g) => g.p);
+    const f = `${out}对照-${a0.road}-${num(a0)}${a1 ? `+${a1.road === a0.road ? '' : `${a1.road}-`}${num(a1)}` : ''}.jpg`;
     execFileSync('montage', [...group.map((g) => g.f), '-tile', '1x', '-geometry', '+0+8', f]);
     made.push(f);
     for (const g of group) sheetOf.set(g.p, f.split('/').pop());
