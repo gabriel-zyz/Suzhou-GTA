@@ -7176,7 +7176,16 @@ const civicSites = [];
       // house by house now, SWEEP_BLOCKS' 桃花坞大街北前场后一层屋 and 北前场后白屋; this fill had put a two-storey house on the
       // forecourt itself, 2022-09 #11 looking 350°.)
       // (B3 现实表 11-08: 桃花桥路's fill by 韩衙庄 went, its table builds that side, sweep-plan 第 5 步.)
-      // (B3 road re-sweep 11-07: 桃花坞大街's corner house is SWEEP_BLOCKS' now, a flat-roofed one with a lattice band.)
+      // (B3 road re-sweep 11-07: 桃花坞大街's corner house is SWEEP_BLOCKS' now, a flat-roofed one with a lattice band.)      // B3 第四轮 (sweep-plan 第 5 步, 11-10): the unnamed lanes' empty frontage the panoramas show built up (empty-frontage
+      // #8, #15, #20, #21, #25: two-storey whitewashed houses on the lane; 石幢弄 #17: one-storey houses with railed
+      // yards). The two by 中街路 behind its hoardings stay empty (B132), and #6 (seen only from 桃花桥路) waits for a
+      // nearer panorama.
+      [null, [-1369, 1210], ['oldwhite2']],
+      [null, [-1208, 1236], ['oldwhite2'], { eat: true }],
+      [null, [-1420, 1299], ['oldwhite2'], { eat: true }],
+      [null, [-1172, 1257], ['oldwhite2']],
+      [null, [-1127, 988], ['oldwhite2']],
+      ['石幢弄', [-1489, 1087], ['oldwhite1']],
     ];
     {
       const segHits = (ax, ay, bx, by, R) => {
@@ -7184,12 +7193,14 @@ const civicSites = [];
         if (pointInRing([ax, ay], R) || pointInRing([bx, by], R)) return true;
         return R.some(([cx, cy], i) => { const [dx, dy] = R[(i + 1) % R.length]; return side(ax, ay, bx, by, cx, cy) !== side(ax, ay, bx, by, dx, dy) && side(cx, cy, dx, dy, ax, ay) !== side(cx, cy, dx, dy, bx, by); });
       };
-      const blocked = (ring) => {
+      // (eat: an array, and the small infill houses in the way don't block but go into it, to be cleared; see below.)
+      const blocked = (ring, eat = null) => {
         const R = unflat(ring), [x0, y0, x1, y1] = bboxOf(ring), near = (...v) => v.some((x, i) => (i % 2 ? x > y0 - 30 && x < y1 + 30 : x > x0 - 30 && x < x1 + 30)) && true;
-        for (const [cx, cy, ang, hl, hw] of outHouses) {
-          if (Math.abs(cx - (x0 + x1) / 2) > 40 || Math.abs(cy - (y0 + y1) / 2) > 40) continue;
+        for (const h of outHouses) {
+          const [cx, cy, ang, hl, hw] = h;
+          if ((eat && h.gone) || Math.abs(cx - (x0 + x1) / 2) > 40 || Math.abs(cy - (y0 + y1) / 2) > 40) continue;
           const Q = unflat(boxRing(cx, cy, ang, hl, hw));
-          if (Q.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, Q))) return true;
+          if (Q.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, Q))) { if (eat) { eat.push(h); continue; } return true; }
         }
         for (let i = 0; i + 4 < frontage.walls.length; i += 5) { const w = frontage.walls.slice(i, i + 4); if (near(...w) && segHits(...w, R)) return true; }
         // (Nor on a 现实表 row's open ground, a 树, 停车场, 路口… row as far back as nothing may stand: sweep-plan 第 5 步.)
@@ -7205,7 +7216,7 @@ const civicSites = [];
       };
       let filled = 0;
       const missed = [];
-      for (const [street, pt, kinds] of GAP_FILLS) {
+      for (const [street, pt, kinds, opt] of GAP_FILLS) {
         const [gx, gy] = warp(...pt);
         // Every piece of the street (OSM splits a lane into several ways) passing within 30 m of the point; unnamed, the nearest.
         const pieces = [];
@@ -7218,6 +7229,11 @@ const civicSites = [];
         if (!street) pieces.sort((a, b) => a.d - b.d).splice(1);
         if (!pieces.length) { missed.push(`${street ?? '无名'}（没有这条路）`); continue; }
         let n = 0;
+        // Nothing fitted: a second go, the infill's small houses set back off the lane giving way to the frontage the
+        // panorama shows (B3 lanes 11-10: one-storey infill sheds 2–4 m across a few metres back left the lane's edge bare
+        // and no room behind it). Only where the first go placed nothing, so fills that fitted stay as they were; fills
+        // marked { eat: true } go that way from the start (their first go fitted off to one side of the bare stretch).
+        for (const eatInfill of opt?.eat ? [true] : [false, true]) { if (eatInfill && n) break;
         for (const best of pieces) {
           const { r } = best, pts = unflat(r.p), cum = [0];
           for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
@@ -7239,7 +7255,9 @@ const civicSites = [];
                 const back = off + (K.back ?? 0) + behindWall, cx = mx + mnx * (back + depth / 2), cy = my + mny * (back + depth / 2);
                 if (!inTownNew(cx, cy) || Math.hypot(cx - gx, cy - gy) > 25) break;
                 const hl = ww / 2 - 0.15, hw = depth / 2, p = boxRing(cx, cy, mang, hl, hw).map(r1);
-                if (intrusion(p).d > 0 || overlaps(p) || blocked(p)) continue;
+                const eat = eatInfill ? [] : null;
+                if (intrusion(p).d > 0 || overlaps(p) || blocked(p, eat)) continue;
+                for (const h of eat ?? []) h.gone = true;
                 const storeys = Math.round(K.storeys[0] + hash01(seed * 7 + 3) * (K.storeys[1] - K.storeys[0]));
                 placed = { p, h: r1(storeys * K.level + (K.roof ? 0 : 0.6)), s: STYLE_OF[K.style], civic: true };
                 if (K.white) placed.wt = 1;
@@ -7263,6 +7281,7 @@ const civicSites = [];
             }
             t += placed ? w + 0.3 : 1.5;
           }
+        }
         }
         filled += n;
         if (!n) missed.push(`${street ?? '无名'} (${pt})`);

@@ -614,6 +614,9 @@ export const FRONTAGE = {
   // One- and two-storey old houses whitewashed under dark tiles, small door hoods, timber doors, lattice windows and the
   // odd roller shutter, where people live (桃花坞大街 between 单家桥 and 中街路, 2020-03 #1–3).
   oldwhite: { style: 'traditional', storeys: [1, 2], width: [7, 13], depth: [8, 11], level: 3.1, roof: true, white: true, old: true, noShops: true },
+  // The same with the storeys the panorama shows (B3 lanes' empty frontage, 11-10): two storeys, or one.
+  oldwhite2: { style: 'traditional', storeys: [2, 2], width: [7, 13], depth: [8, 11], level: 3.1, roof: true, white: true, old: true, noShops: true },
+  oldwhite1: { style: 'traditional', storeys: [1, 1], width: [7, 13], depth: [8, 11], level: 3.1, roof: true, white: true, old: true, noShops: true },
   // Shabby three-storey white blocks of the 1970s and 80s under a grey gable roof, a row of shops below them under one long
   // board, air-conditioners on the walls (桃花坞大街's north side by 中街路, #8, #9, #12, #13; east of 中街路 back behind a
   // car park, #3).

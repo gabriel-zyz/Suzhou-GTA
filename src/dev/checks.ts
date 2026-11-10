@@ -3546,8 +3546,15 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const DT = 1 / 60, PACE = 3, q = [0, 0, 0, 0];
     // Nobody about: the people would stand where the checks before left them, frozen (a person runs round them).
     // On foot and fresh: not still reeling from the punches of the checks before (fists).
+    // No traffic either, nor what fell out of it: a bus knocked out of traffic at 乐桥北 (Traffic.leave) stood
+    // on 人民路 till the end, in the walk's way, whenever the checks before (or the page's first unseeded
+    // seconds) happened to leave one there (ISSUES T37). Only the vehicles taken from traffic go (prune).
     g.crowd.reset();
     if (g.driver) { g.driver.speed = g.driver.slip = 0; g.exit(undefined, true); }
+    g.traffic.reset();
+    for (const d of [...g.loose]) d.release();
+    g.loose.length = 0;
+    g.fleet.prune(1e7, 1e7, 0);
     const random = Math.random;
     Math.random = seeded(61);
     let metres = 0, seconds = 0;
@@ -3606,9 +3613,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     // On the streets, not down the lanes (百步街 off 十全街 takes backing and filling).
     const car = (e: GraphEdge) => e.k <= RoadClass.Medium && traffic.canDrive(VehicleType.Car, e);
     const q = [0, 0, 0, 0], DT = 1 / 60;
-    // No traffic or people: they would stand where the checks before left them, frozen.
+    // No traffic or people: they would stand where the checks before left them, frozen; nor the vehicles
+    // knocked out of traffic or taken from it (T37).
     traffic.reset();
     g.crowd.reset();
+    for (const d of [...g.loose]) d.release();
+    g.loose.length = 0;
+    g.fleet.prune(1e7, 1e7, 0);
     const random = Math.random;
     Math.random = seeded(62);
     // The outermost point each way of the car roads that can be driven to from the start and back
@@ -4006,6 +4017,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const run = (rain: number) => {
       RAIN.value = rain;
       Math.random = seeded(4242);
+      // Both from the same lights: otherwise the dry run starts wherever the checks before left them and the
+      // wet one 45 s on, and which meets the reds decides the speeds (T37).
+      signals.time = 0;
       g.player.teleport(px, py);
       g.traffic.reset();
       g.crowd.reset();
