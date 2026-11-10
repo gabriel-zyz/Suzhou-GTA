@@ -58,7 +58,7 @@ function boardAspect(look, text) {
 // ---------- main ----------
 
 /**
- * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id, noShops?, closed?, openShops? }] — mutated: .fronts, .style
+ * @param buildings  [{ ring: [[x,y],...] (CCW outer), style, h, id, noShops?, closed?, openShops?, ownStreet?, keepStyle?, lifted? }] — mutated: .fronts, .style
  * @param ctx        { roads, waterPolys, waterLines, green, rawElements, project, bounds }
  */
 export function buildStreetscape(buildings, ctx) {
@@ -93,7 +93,8 @@ export function buildStreetscape(buildings, ctx) {
   }
   const insideBuilding = (x, y, except, margin = 0) => {
     for (const bx of buildingGrid.near(x, y, margin)) {
-      if (bx.b === except) continue;
+      // (A block over a lane on columns, lifted: the ground under it is open, shops along the lane under it, 九胜巷.)
+      if (bx.b === except || bx.b.lifted) continue;
       if (x < bx.minX - margin || x > bx.maxX + margin || y < bx.minY - margin || y > bx.maxY + margin) continue;
       if (pointInRing([x, y], bx.ring)) return true;
       if (margin > 0) {
@@ -131,7 +132,8 @@ export function buildStreetscape(buildings, ctx) {
 
   // Modern buildings surrounded by named shops read as commercial blocks.
   for (const b of buildings) {
-    if (b.style !== STYLE.MODERN) continue;
+    // (Not a house a 现实表 row built, keepStyle: the table has its walls, white tiles over shops, D5 观前.)
+    if (b.style !== STYLE.MODERN || b.keepStyle) continue;
     const { minX, minY, maxX, maxY } = b.box;
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     const r = Math.max(maxX - minX, maxY - minY) / 2 + 12;
@@ -183,7 +185,10 @@ export function buildStreetscape(buildings, ctx) {
       for (const s of roadGrid.near(mx, my, 0)) {
         const [cx, cy, d] = closestOnSegment(mx, my, s.ax, s.ay, s.bx, s.by);
         const gap = d - s.half;
-        if (gap > (b.openShops ? MAX_OPEN_GAP : MAX_FRONT_GAP) || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
+        // (A 现实表 house set back on its own street, ownStreet: its windows face the street as far back as an open shop's
+        // do; 桃花桥路 西49's three storeys 10 m back and 大营弄 北10–14's 8 m stood blank, B3 spot-check 11-10 evening.)
+        const reach = b.openShops || (b.ownStreet && ctx.streetName?.(roads[s.ri]) === b.ownStreet) ? MAX_OPEN_GAP : MAX_FRONT_GAP;
+        if (gap > reach || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
         const sl = Math.hypot(s.bx - s.ax, s.by - s.ay) || 1;
         if (Math.abs(((s.bx - s.ax) * dx + (s.by - s.ay) * dy) / sl) < 0.7) continue;
         if (!best || gap < best.gap) best = { gap, k: s.k, ri: s.ri };
@@ -193,18 +198,21 @@ export function buildStreetscape(buildings, ctx) {
       if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) continue;
 
       let code = FRONT.STREET;
+      // (A 现实表 house, ownStreet its table's street: the table has only that street's side of it; its back on a lane
+      // behind keeps plain windows, no shops by the dice or forced open. 平安坊's east row on the back lane, D5 11-10.)
+      const back = b.ownStreet && best.k === 2 && ctx.streetName?.(roads[best.ri]) !== b.ownStreet;
       // A school's or temple's hall (noShops) keeps its walls plain.
-      const chance = b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
-      const realNearby = !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
+      const chance = back || b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
+      const realNearby = !back && !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
       // (By where the house stands, not its place in the list: B134.)
       if (chance > 0 && (realNearby || hash01((positionSeed(b.ring.flat()) % 30011) * 31 + i) < chance)) code = FRONT.SHOP;
       // (A house the panorama has a shop open in, whatever the dice say: openShops, build-mini's 现实表 frontages.)
-      if (b.openShops && best.k !== FOOTWAY) code = FRONT.SHOP;
+      if (b.openShops && !back && best.k !== FOOTWAY) code = FRONT.SHOP;
       b.fronts[i] = code;
       frontCount++;
       // (B3 fifth re-sweep) A front of shops long shut behind their roller shutters (宝城桥街 2017-05 #3): a shop front on
       // the wall, but no shop let in it.
-      if (b.closed && best.k !== FOOTWAY) code = FRONT.SHOP;
+      if (b.closed && !back && best.k !== FOOTWAY) code = FRONT.SHOP;
       b.fronts[i] = code;
       if (code !== FRONT.SHOP || b.closed) continue;
       shopEdgeCount++;

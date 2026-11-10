@@ -11,10 +11,14 @@
 //                                                             一个判「不对」的镜头怎么处理：追加进 data/cache/sweep/<格>/decisions.tsv
 //                                                             （只追加），结论表说明只留这一次的「处理：」（sweep-plan 第 7 步）
 //   node scripts/sweep-verdicts.mjs <格> 汇总                  不对的按项号数；某项占抽查镜头 40% 以上报「疑是全城画法」
+//   node scripts/sweep-verdicts.mjs <格> 抽样 <n>               旧格补课（sweep-plan 第 8 步）：按格名定的种子随机抽 n 个镜头（点、方向；近处没有表行的先进），
+//                                                             写 data/cache/sweep/<格>/抽样-镜头.tsv，打印要看的对照图
+//   node scripts/sweep-verdicts.mjs <格> 打分 <甲.tsv> <乙.tsv>   照合判记进结论表，再打分：两人都没判楼1–楼5 不对的镜头数 / 抽的数（路、设施等第 9 步）；不到 60% 报分低
+//                                                             （按新流程记表、照表盖）
 //   node scripts/sweep-verdicts.mjs <格> archive [原因]         旧抽查作废：验收列和说明里「验收：」及之后的段落挪到
 //                                                             data/cache/sweep/<格>/verdicts-old.tsv，只留初看（sweep-plan 三、1）
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { appendDecision, archiveVerdicts, FINAL, FIRST, readTable, tablePath, writeTable } from './lib/sweepGate.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -43,7 +47,8 @@ if (what === 'split') {
     if (!allowed.includes(verdict)) { bad.push(`${pt} ${dir}：「${verdict}」不是 ${allowed.join('/')}`); continue; }
     if (hash && r['数据'] && hash !== r['数据']) { bad.push(`${pt} ${dir}：判的是数据 ${hash} 的图（${shot || '时间没写'}），表里这行的图是 ${r['数据']}（${r['拍于']}），不收`); continue; }
     r[what] = verdict;
-    if (what === '初看') { if (note) r['说明'] = note; }
+    // (初看's note goes in front, the 验收 and 处理 parts after it stay: D5 11-10 lost its 处理 to a late 初看.)
+    if (what === '初看') { if (note) r['说明'] = [note, ...r['说明'].split('｜').slice(1)].join('｜'); }
     else { const first = r['说明'].split('｜验收：')[0]; r['说明'] = note ? (first ? `${first}｜验收：${note}` : `验收：${note}`) : first; }
     filled++;
   }
@@ -51,7 +56,22 @@ if (what === 'split') {
   console.log(`${what} 填了 ${filled} 行，表里还空 ${rows.filter((r) => !r[what]).length} 行`);
   for (const b of bad) console.log(b);
   if (bad.length) process.exit(1);
-} else if (what === '合判') {
+} else if (what === '抽样') {
+  // A seeded shuffle (mulberry32 on the cell's name), so the same cell draws the same views again.
+  const n = +(rest[0] ?? 20);
+  let seed = [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+  const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const pool = rows.filter((r) => r['对照图'] && r['数据']);
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  // (Views with no 现实表 row near by first: they need a person's 初看 too, which the gate asks for.)
+  pool.sort((a, b) => !!a['表行'] - !!b['表行']);
+  const pick = pool.slice(0, n).sort((a, b) => a['对照图'].localeCompare(b['对照图']) || a['点'].localeCompare(b['点']));
+  const COLS_OUT = ['点', '方向', '对照图', '表行', '数据', '拍于'];
+  const out = `${ROOT}data/cache/sweep/${id}/抽样-镜头.tsv`;
+  writeFileSync(out, [COLS_OUT.join('\t'), ...pick.map((r) => COLS_OUT.map((k) => r[k] ?? '').join('\t'))].join('\n') + '\n');
+  console.log(`${id}：从 ${pool.length} 个镜头抽了 ${pick.length} 个 -> ${out}`);
+  console.log(`对照图 ${new Set(pick.map((r) => r['对照图'])).size} 张：${[...new Set(pick.map((r) => r['对照图']))].join(' ')}`);
+} else if (what === '合判' || what === '打分') {
   const [fa, fb] = rest;
   const read = (f) => new Map(readFileSync(f, 'utf8').split('\n').map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c[0] && c[0] !== '点' && !c[0].startsWith('#')).map((c) => [`${c[0]}|${c[1]}`, c]));
   const A = read(fa), B = read(fb), byKey = new Map(rows.map((r) => [`${r['点']}|${r['方向']}`, r]));
@@ -72,6 +92,19 @@ if (what === 'split') {
   }
   writeTable(file, meta, rows);
   console.log(`合判 ${n} 个镜头：两人都判不对 ${wrong}，其余记对`);
+  if (what === '打分') {
+    // Score (sweep-plan 第 8 步): views both judged 对; under 60% (12/20) the cell is redone with tables.
+    // The score that decides counts 楼1–楼5 only (sweep-plan 三、5: 路 and 设施 wait for the road tables, 第 9 步); a
+    // view is right for it when neither judge names a 楼 item. The strict count (both said 对) is printed too.
+    const ITEMS = ['楼1', '楼2', '楼3', '楼4', '楼5', '路1', '路2', '设施'];
+    const okHouses = (c) => c?.[2] === '对' || !/楼[1-5]/.test(c?.[3] ?? '');
+    const right = [...A].filter(([k, a]) => okHouses(a) && okHouses(B.get(k))).length;
+    const strict = [...A].filter(([k, a]) => a[2] === '对' && B.get(k)?.[2] === '对').length;
+    console.log(`得分（楼1–楼5）${right}/${A.size}${right < 0.6 * A.size ? '，分低：按新流程记表、照表盖' : ''}；八项全对 ${strict}/${A.size}`);
+    const items = Object.fromEntries(ITEMS.map((k) => [k, 0]));
+    for (const c of [...A.values(), ...B.values()]) if (c[2] === '不对') for (const k of ITEMS) if ((c[3] ?? '').includes(k)) items[k]++;
+    console.log(`判不对的项（两人合计）：${ITEMS.filter((k) => items[k]).map((k) => `${k} ${items[k]}`).join('，') || '无'}`);
+  }
   for (const b of bad) console.log(b);
   if (bad.length) process.exit(1);
 } else if (what === 'archive') {

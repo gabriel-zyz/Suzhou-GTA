@@ -134,7 +134,8 @@ export class Shops {
           // By day nearly every shop on the street is open (百度全景 观前街 2016, ISSUES B96): a slot with no sign
           // trades without one, but for one shut unit in about three along a wall; the odd shut shop, the narrow
           // and the low openings keep their shutters.
-          const closed = (!name && hash01(seed * 7 + 2) < 0.35) || (!!name && CLOSED_NAMES.test(name)) || open1 - open0 < 1.6 || openTop < 1.9;
+          // (A 现实表 店开 house, b.so, has every unit open as the panorama has them: 九胜巷's 美罗 block, D5 11-10.)
+          const closed = (!name && b.so !== 1 && hash01(seed * 7 + 2) < 0.35) || (!!name && CLOSED_NAMES.test(name)) || open1 - open0 < 1.6 || openTop < 1.9;
           // (精气旺座舞厅's doorway is taller than a walk-up's, its board over it, ISSUES B121.)
           const hall = !!look?.hall && !closed, top = hall ? Math.min(HALL_TOP, band - 0.5) : openTop;
           const shop: Shop = {

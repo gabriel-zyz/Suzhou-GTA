@@ -212,6 +212,35 @@ export function placeBusStops(roads, opts) {
     }
     return best ? `${own}${best}` : own;
   };
+  // ----- the 现实表's stops (opts.tableStops: { street, x, y } on the compact map, the row's side of the street) -----
+  // A shelter on that side within 15 m of the point, unless one stands there already: the panoramas' stops, lanes too
+  // (因果巷, D5).
+  for (const ts of opts.tableStops ?? []) {
+    let best = null;
+    for (const r of roads) {
+      if (r.b || nameOf(r.n) !== ts.street) continue;
+      for (let i = 0; i + 3 < r.p.length; i += 2) {
+        const len = Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]);
+        if (len < 3) continue;
+        for (let t = 1; t < len - 1; t += 0.5) {
+          const cx = r.p[i] + (r.p[i + 2] - r.p[i]) * (t / len), cy = r.p[i + 1] + (r.p[i + 3] - r.p[i + 1]) * (t / len);
+          const d = Math.hypot(cx - ts.x, cy - ts.y);
+          if (d > 30 || (best && d >= best.d)) continue;
+          for (const side of r.o ? [r.o] : [1, -1]) {
+            const s = shelterAt(r, side, i, t, 0);
+            // (On the point's side, and no farther than 15 m along the street from it.)
+            if (!s || (s.x - cx) * (ts.x - cx) + (s.y - cy) * (ts.y - cy) <= 0) continue;
+            if (Math.abs((ts.x - s.x) * s.dx + (ts.y - s.y) * s.dy) > 12) continue;
+            best = { s, d };
+          }
+        }
+      }
+    }
+    if (!best) { if (!placed.some((q) => Math.hypot(q.x - ts.x, q.y - ts.y) < 20)) missing.push(`${ts.street}现实表公交站`); continue; }
+    let routes = [], rd = 700;
+    for (const q of placed) if (q.real && q.street === ts.street) { const d = Math.hypot(q.x - best.s.x, q.y - best.s.y); if (d < rd) { rd = d; routes = q.routes; } }
+    placed.push({ ...best.s, name: fallbackName(best.s.x, best.s.y, ts.street), routes, real: false });
+  }
   for (const r of roads) {
     // Not on lanes (road standard 2 and up), however the data classes them.
     if (r.k > 1 || r.b || r.n < 0 || r.s > 1) continue;

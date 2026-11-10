@@ -1243,8 +1243,9 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
     // (Shops long shut, b.cl: their roller shutters down, not the open shopfront the picture paints with no shop let in
-    // it — 韩衙庄's 卷帘关 houses looked like open shops, B3 spot-check 11-10.)
-    if (b.cl && (kind === Facade.TradShop || kind === Facade.ResidentialShop)) return Facade.ShutterShop;
+    // it — 韩衙庄's 卷帘关 houses looked like open shops, B3 spot-check 11-10. Every shutter down, ShutterShut: ShutterShop's
+    // open variants showed lit shelves of goods all along 宝城桥街 南27 and 韩衙庄 南30, B3 spot-check 11-10 evening.)
+    if (b.cl && (kind === Facade.TradShop || kind === Facade.ResidentialShop)) return Facade.ShutterShut;
     if (kind === Facade.TradShop && b.wt) return Facade.TradShopWhite;
     // (An empty old house, b.vc: its front bricked up and nailed shut, ISSUES B50.)
     if (kind === Facade.TradHouse && b.vc) return Facade.TradVacant;
@@ -1330,7 +1331,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     // under about two windows in five, on its bracket with its drain hose; downpipes at the corners; a gas pipe along a
     // 老新村's front with a drop every other bay; meter boxes by the doors; the floor slabs' edges along an office block.
     const kind = outerKind(i, len);
-    const walkUp = kind === Facade.Residential || kind === Facade.ResidentialNew || kind === Facade.ResidentialShop || kind === Facade.ShutterShop || kind === Facade.Xincun || kind === Facade.XincunSide;
+    const walkUp = kind === Facade.Residential || kind === Facade.ResidentialNew || kind === Facade.ResidentialShop || kind === Facade.ShutterShop || kind === Facade.ShutterShut || kind === Facade.Xincun || kind === Facade.XincunSide;
     if (walkUp && b.h >= 5.5 && len >= 3.3) {
       const { upper, ground: g0, bay } = FACADE_LAYOUT[kind];
       const bays = Math.max(1, Math.round(len / bay)), bayW = len / bays;
@@ -1899,6 +1900,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           bool tarFoot = fseed >= ${TAR_FOOT.toFixed(1)};
           fseed = mod(fseed, ${TAR_FOOT.toFixed(1)});
           float variant = floor(facadeHash(vec3(bay, storey, fseed)) * ${FACADE_COLS.toFixed(1)});
+          // (Shops long shut, ShutterShut: the shutter row's shut variants only, 0 and 2.)
+          if (facadeKind == ${Facade.ShutterShut} && storey < 0.5) variant = floor(variant * 0.5) * 2.0;
           // (Rows past the first page's are on the second texture.)
           bool page2 = row >= ${FACADE_ROWS.toFixed(1)} - 0.5;
           if (page2) row -= ${FACADE_ROWS.toFixed(1)};
@@ -2045,7 +2048,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // as a flat top (桃花坞大街 全景 2022-09, ISSUES B133); wet, they shine again.
           if (facadeKind == ${Facade.Roof} && tarFoot) facadeSheen = mix(0.25, 1.0, uWet);
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
-          facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ResidentialShop} ? 0.66
+          facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ShutterShut} || facadeKind == ${Facade.ResidentialShop} ? 0.66
             : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} ? 0.74
             : facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Paving} || facadeKind == ${Facade.Granite} ? 0.8
             : facadeKind == ${Facade.MetalRoof} ? 0.55 : 0.92;
@@ -2086,7 +2089,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             }
             // 面砖 on the walk-ups: 95 x 45 mm strips in staggered courses with 8 mm grey joints, by the metre on the
             // wall; not over the windows, balconies and air conditioners (the dark parts of the picture) or the glass.
-            bool glazed = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop}
+            bool glazed = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ShutterShut}
               || (facadeKind == ${Facade.ResidentialShop} && storey > 0.5);
             if (glazed) {
               float course = floor(fy / 0.05);

@@ -25,7 +25,8 @@ export const BOND_CODES = { herringbone: 1, bond: 2, along: 3, old: 4 };
 /** How each brick lane's bricks are laid, where it isn't 'bond' (百度全景, the ground views cropped at 1.6x, 11-05). */
 export const BONDS = {
   // 人字纹: the zigzag along the lane.
-  财神里弄: 'herringbone', 桃花坞大街: 'herringbone', 王天井巷: 'herringbone', 花驳巷: 'herringbone', 海红坊: 'herringbone', 吴直殿巷: 'herringbone', 八宝街: 'herringbone',
+  // (马医科 west of -380: herringbone, its 现实表 and 全景 2017-05 #1–2 looking down; D5 spot-check 11-10.)
+  马医科: 'herringbone', 财神里弄: 'herringbone', 桃花坞大街: 'herringbone', 王天井巷: 'herringbone', 花驳巷: 'herringbone', 海红坊: 'herringbone', 吴直殿巷: 'herringbone', 八宝街: 'herringbone',
   // Old pavers, worn round and sunk, wide dirty joints, patched.
   敬文里: 'old', 骆驼桥浜: 'old', 河沿街: 'old', 高师巷: 'old', 古吴路: 'old', 祥符寺巷: 'old', 曹胡徐巷: 'old', 书院弄: 'old', 潘儒巷: 'old', 皇宫后: 'old',
   // Rows along the lane.
@@ -85,6 +86,9 @@ export const POINTS = [
   // D5
   ['马医科', 'b', -457, 13], ['马医科', 'b', -416, 19], ['马医科', 'a', -377, 27], ['马医科', 'a', -337, 33], ['马医科', 'b', -498, 6],
   ['', 'b', -317, -49],
+  // (D5 spot-check 11-10: 庆元坊's arm north past the 老年大学 gate, brought back to the map, is poured concrete, 全景 2014-05
+  // 庆元坊 #1 looking down 349°; the brick of the lane it meets stops here.)
+  ['', 'a', -451, -49],
   // D6
   ['幽兰巷', 'a', -492, -500], ['幽兰巷', 'a', -451, -491], ['幽兰巷', 'a', -371, -479], ['幽兰巷', 'b', -413, -485],
   ['金太史巷', 'b', -488, -161],

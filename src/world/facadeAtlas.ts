@@ -62,9 +62,10 @@ export const Facade = {
   // 平江路 (用户 11-06, ISSUES B129; 全景 2015-07 新桥, 2017-05 干将路口):
   Cobbles: 49, // 弹石: dark grey river cobbles packed in dark mortar, worn round and polished on top, either side of the slabs
   SlabBand: 50, // the street's spine: two rows of long blue-grey granite slabs laid along it, joints staggered, feet-worn
+  ShutterShut: 51, // ShutterShop with every shutter down: shops long shut (现实表 卷帘关, b.cl); the shader keeps to the shut variants
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 51;
+export const FACADE_KINDS = 52;
 
 const TILE = 256;
 const COLS = 4;
@@ -166,6 +167,7 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.TradTimber]: { bay: 3.6, ground: 3.4, upper: 3.0, rowGround: Row.TradHouseGround, rowUpper: Row.TimberUpper },
   [Facade.ResidentialNew]: { bay: 3.3, ground: 3.2, upper: 3.0, rowGround: Row.ResGround, rowUpper: Row.ResUpperNew },
   [Facade.ShutterShop]: { bay: 3.4, ground: 3.6, upper: 3.0, rowGround: Row.ShutterGround, rowUpper: Row.ResUpper },
+  [Facade.ShutterShut]: { bay: 3.4, ground: 3.6, upper: 3.0, rowGround: Row.ShutterGround, rowUpper: Row.ResUpper },
   [Facade.Xincun]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunGround, rowUpper: Row.XincunUpper },
   [Facade.XincunSide]: { bay: 3.3, ground: 2.6, upper: 2.9, rowGround: Row.XincunSide, rowUpper: Row.XincunSide },
   [Facade.PedTiles]: { bay: 1.2, ground: 1.2, upper: 1.2, rowGround: Row.Tiles, rowUpper: Row.Tiles },

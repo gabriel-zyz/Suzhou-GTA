@@ -656,6 +656,8 @@ export const FRONTAGE = {
   shack: { style: 'modern', flat: true, storeys: [1, 1], width: [5, 8], depth: [4, 6], level: 2.5, old: true, noShops: true, brick: true },
   // Two- and three-storey shabby old houses over small shops at a lane's mouth (桃花桥路 at 韩衙庄's south corner,
   // 2022-09 韩衙庄 #1).
+  // (D5 spot-check 11-10) flat-roofed four- to six-storey white blocks with shops below, old: 泗通桥弄's east side.
+  block5: { style: 'modern', flat: true, storeys: [4, 6], width: [12, 22], depth: [9, 12], level: 3.0, white: true, old: true },
   oldrow23: { style: 'traditional', storeys: [2, 3], width: [8, 13], depth: [8, 11], level: 3.0, roof: true, white: true, old: true },
   // A long two-storey white block, flat-roofed with a railing round the roof, standing a little back behind a one-storey
   // white house and a green railing (桃花桥路's west side by 韩衙庄, 2022-09 韩衙庄 #1 back and left).

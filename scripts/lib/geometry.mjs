@@ -38,6 +38,24 @@ export function pointInRing([x, y], ring) {
   return inside;
 }
 
+/**
+ * Whether two rings ([[x, y], …]) overlap: a corner of one inside the other, or two edges crossing (two boxes laid
+ * across each other like a plus have neither).
+ */
+export function ringsOverlap(A, B) {
+  if (A.some((pt) => pointInRing(pt, B)) || B.some((pt) => pointInRing(pt, A))) return true;
+  const side = (ax, ay, bx, by, x, y) => Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+  for (let i = 0; i < A.length; i++) {
+    const [ax, ay] = A[i], [bx, by] = A[(i + 1) % A.length];
+    for (let j = 0; j < B.length; j++) {
+      const [cx, cy] = B[j], [dx, dy] = B[(j + 1) % B.length];
+      const s1 = side(ax, ay, bx, by, cx, cy), s2 = side(ax, ay, bx, by, dx, dy), s3 = side(cx, cy, dx, dy, ax, ay), s4 = side(cx, cy, dx, dy, bx, by);
+      if (s1 * s2 < 0 && s3 * s4 < 0) return true;
+    }
+  }
+  return false;
+}
+
 export function centroid(ring) {
   let x = 0, y = 0;
   for (const p of ring) { x += p[0]; y += p[1]; }

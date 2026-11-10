@@ -11,6 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { warp } from './miniWarp.mjs';
+import { closestOnSegment } from './geometry.mjs';
 
 /**
  * The columns (sweep-plan 第 4 步): 表行 the 现实表 rows each view sees near by (grid-sweep.mjs <格> rows); 数据 and 拍于
@@ -19,10 +21,65 @@ import { join } from 'node:path';
  */
 export const HEAD = ['点', '方向', '对照图', '表行', '初看', '验收', '数据', '拍于', '说明'];
 
-/** suzhou-mini.json's sha1, the first 8: which map a picture shows. */
-export function dataHash(root) {
+/**
+ * Which map a picture shows, the first 8 of a sha1. With a cell: only what of suzhou-mini.json lies in the cell's
+ * box on the compact map and 60 m round it (buildings, infill houses, roads, plazas, green, water, places), so that
+ * building another cell leaves this one's verdicts standing (sweep-plan 第 8 步: redoing D5 had voided all of B3's).
+ * Trees, signs and markings aren't in it: the 路 and 设施 items wait for the road tables (第 9 步).
+ */
+export function dataHash(root, id) {
   const f = join(root, 'public/data/suzhou-mini.json');
-  return existsSync(f) ? createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 8) : '';
+  if (!existsSync(f)) return '';
+  const raw = readFileSync(f);
+  if (!id) return createHash('sha1').update(raw).digest('hex').slice(0, 8);
+  const m = JSON.parse(raw), [x0, y0, x1, y1] = cellBox(id), M = 60;
+  const corners = [];
+  for (let i = 0; i <= 4; i++) for (const [x, y] of [[x0 + (x1 - x0) * i / 4, y0], [x0 + (x1 - x0) * i / 4, y1], [x0, y0 + (y1 - y0) * i / 4], [x1, y0 + (y1 - y0) * i / 4]]) corners.push(warp(x, y));
+  const bx0 = Math.min(...corners.map((c) => c[0])) - M, bx1 = Math.max(...corners.map((c) => c[0])) + M;
+  const by0 = Math.min(...corners.map((c) => c[1])) - M, by1 = Math.max(...corners.map((c) => c[1])) + M;
+  const inBox = (x, y) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1;
+  const anyIn = (p) => { for (let i = 0; i + 1 < p.length; i += 2) if (inBox(p[i], p[i + 1])) return true; return false; };
+  const h = createHash('sha1');
+  for (const k of ['buildings', 'roads', 'plazas', 'green']) for (const o of m[k] ?? []) if (anyIn(o.p)) h.update(JSON.stringify(o));
+  for (const o of [...(m.water?.polys ?? []), ...(m.water?.lines ?? [])]) if (anyIn(o.p)) h.update(JSON.stringify(o));
+  for (const o of m.pois ?? []) if (inBox(o.x, o.y)) h.update(JSON.stringify(o));
+  const inf = m.infill ?? [];
+  for (let i = 0; i + 6 < inf.length; i += 7) if (inBox(inf[i], inf[i + 1])) h.update(inf.slice(i, i + 7).join(','));
+  return h.digest('hex').slice(0, 8);
+}
+/** How far round a view's point on the compact map what is there counts for its verdict (the checklist looks ~30 m out). */
+const VIEW_R = 50;
+/**
+ * Each view's map, the first 8 of a sha1 (the 数据 column): what of suzhou-mini.json lies within VIEW_R m of the point
+ * on the compact map (buildings, infill houses, roads, plazas, green, water, places), keyed by the point's name as the
+ * 结论表 has it. A verdict stands while its point's surroundings do: a fix at one junction no longer voids the whole
+ * cell's (sweep-plan 第 8 步, 11-10: an 11 m road end at 廖家巷 had). `file`: another suzhou-mini.json to read.
+ */
+export function viewHashes(root, id, { file = join(root, 'public/data/suzhou-mini.json') } = {}) {
+  const pf = join(root, 'data/cache/sweep', id, 'points.json');
+  const out = new Map();
+  if (!existsSync(file) || !existsSync(pf)) return out;
+  const m = JSON.parse(readFileSync(file, 'utf8')), R = VIEW_R;
+  for (const p of JSON.parse(readFileSync(pf, 'utf8'))) {
+    if (!p.mini) continue;
+    const [cx, cy] = p.mini;
+    const near = (x, y) => Math.abs(x - cx) <= R && Math.abs(y - cy) <= R;
+    const touches = (q) => { for (let i = 0; i + 1 < q.length; i += 2) { if (near(q[i], q[i + 1])) return true; if (i + 3 < q.length && closestOnSegment(cx, cy, q[i], q[i + 1], q[i + 2], q[i + 3])[2] <= R) return true; } return false; };
+    const h = createHash('sha1');
+    for (const k of ['buildings', 'plazas', 'green']) for (const o of m[k] ?? []) if (touches(o.p)) h.update(JSON.stringify(o));
+    for (const o of m.water?.polys ?? []) if (touches(o.p)) h.update(JSON.stringify(o));
+    // (A road or a river by the segments that come near: a long street trimmed at its far end isn't news here.)
+    for (const o of [...(m.roads ?? []), ...(m.water?.lines ?? [])]) {
+      const segs = [];
+      for (let i = 0; i + 3 < o.p.length; i += 2) if (closestOnSegment(cx, cy, o.p[i], o.p[i + 1], o.p[i + 2], o.p[i + 3])[2] <= R) segs.push(o.p.slice(i, i + 4).join(','));
+      if (segs.length) h.update(JSON.stringify({ ...o, p: segs }));
+    }
+    for (const o of m.pois ?? []) if (near(o.x, o.y)) h.update(JSON.stringify(o));
+    const inf = m.infill ?? [];
+    for (let i = 0; i + 6 < inf.length; i += 7) if (near(inf[i], inf[i + 1])) h.update(inf.slice(i, i + 7).join(','));
+    out.set(`${p.road}-${p.k}${p.lane ? '巷' : ''}`, h.digest('hex').slice(0, 8));
+  }
+  return out;
 }
 /** 改之前看一遍的结论。 */
 export const FIRST = ['对', '不对', '政府'];
@@ -95,9 +152,9 @@ export function mergeTable(root, id, entries) {
   const old = new Map(rows.map((r) => [key(r), r]));
   const seen = new Set();
   for (const e of entries) { if (seen.has(key(e))) throw new Error(`结论表里点名重复：${e['点']} ${e['方向']}（grid-sweep.mjs 的 tileOf）`); seen.add(key(e)); }
-  const now = new Date().toISOString(), hash = dataHash(root), voided = [];
+  const now = new Date().toISOString(), cellHash = dataHash(root, id), views = viewHashes(root, id), voided = [];
   const next = entries.map((e) => {
-    const r = old.get(key(e));
+    const r = old.get(key(e)), hash = views.get(e['点']) ?? cellHash;
     if (!r) return { ...Object.fromEntries(HEAD.map((h) => [h, ''])), ...e, '数据': hash, '拍于': now };
     // A new picture of another map: the old 验收 was about the old picture, void (to verdicts-old.tsv).
     if (r['验收'] && r['数据'] !== hash) { voided.push({ ...r }); return { ...r, '对照图': e['对照图'], '数据': hash, '拍于': now, '验收': '' }; }
@@ -107,7 +164,7 @@ export function mergeTable(root, id, entries) {
   for (const r of rows) if (!next.some((n) => key(n) === key(r))) next.push(r);
   meta['游戏拍于'] = now;
   writeTable(file, meta, next);
-  archiveVerdicts(root, id, voided, `重拍，数据 ${hash}`);
+  archiveVerdicts(root, id, voided, `重拍，这一格数据 ${cellHash}`);
   return { file, rows: next.length, fresh: next.filter((r) => !r['初看']).length, voided: voided.length };
 }
 
@@ -141,7 +198,7 @@ export const cellTables = (root, id) => readdirSync(join(root, 'docs/sweep')).ma
  * 一格能不能标 ✓（用户 11-07 定：数据关为准，看图抽查；sweep-plan 第 4 步加了表检和判决哈希）：
  * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv（只有一行「无资料」的也算有表），过表检
  *    （`frontage-lint.mjs` 零错），`frontage-check.mjs` 逐行核对全过；
- * 2. 结论表每行初看填了，抽查（验收列）至少填了三分之一的镜头（两人盲判同一批，两人都判不对才记不对，sweep-verdicts.mjs 合判），进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
+ * 2. 结论表近处没有现实表行的镜头初看填了（有表行的由表的核对代替），抽查（验收列）至少填了三分之一的镜头（两人盲判同一批，两人都判不对才记不对，sweep-verdicts.mjs 合判），进待办的有理由和条目号；抽查判「不对」的不拦，但要在说明里写怎么处理的
  *    （表改了 / 游戏改了 / 现实表核过、游戏照表）；
  * 3. 游戏那一排是在最后一次生成数据之后拍的；每行的判决是对着现在这份数据拍的图下的（「数据」列等于
  *    suzhou-mini.json 的哈希），不然判决失效。
@@ -152,7 +209,7 @@ export function gateCell(root, id, { check = true } = {}) {
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
   const state = [`# ${id} 扫街状态（grid-sweep.mjs ${id} gate 生成，${new Date().toISOString()}）`, ''];
-  const hash = dataHash(root);
+  const hash = dataHash(root, id), views = viewHashes(root, id);
   const streets = rows.length ? cellStreets(rows) : [];
   const tables = new Set([...cellTables(root, id), ...streets]);
   state.push('## 现实表', '', '| 街 | 表 | 表检 | 核对 |', '|---|---|---|---|');
@@ -184,24 +241,27 @@ export function gateCell(root, id, { check = true } = {}) {
   if (judged < Math.ceil(rows.length * SAMPLE)) problems.push(`${id}：抽查了 ${judged}/${rows.length} 个镜头，不到三分之一（${Math.ceil(rows.length * SAMPLE)}）`);
   for (const r of rows) {
     const where = `${id} ${r['点']} ${r['方向']}`;
-    if (!FIRST.includes(r['初看'])) problems.push(`${where}：初看没填或不是 ${FIRST.join('/')}（「${r['初看']}」）`);
+    // (A view with 现实表 rows near by has had its first look in the table's check (sweep-plan 第 5、8 步); only the
+    // ones with none need a person's 初看.)
+    if (!r['表行'] && !FIRST.includes(r['初看'])) problems.push(`${where}：初看没填或不是 ${FIRST.join('/')}（「${r['初看']}」）`);
     if (!r['验收']) continue;
     if (!FINAL.includes(r['验收'])) problems.push(`${where}：抽查不是 ${FINAL.join('/')}（「${r['验收']}」）`);
-    else if (r['数据'] !== hash) { stale++; problems.push(`${where}：抽查判决失效，判的是数据 ${r['数据'] || '（没记）'} 的图，现在是 ${hash}；重拍重判`); }
+    else if (r['数据'] !== (views.get(r['点']) ?? hash)) { stale++; problems.push(`${where}：抽查判决失效，判的是数据 ${r['数据'] || '（没记）'} 的图，这个点附近现在是 ${views.get(r['点']) ?? hash}；重拍重判`); }
     else if (r['验收'] === '不对' && !/处理[:：]/.test(r['说明'])) problems.push(`${where}：抽查判「不对」，说明里写「处理：」表改了 / 游戏改了 / 现实表核过、游戏照表`);
     else if (r['验收'].startsWith('待办') && !/[BRGPVFTX]\d+/.test(r['说明'])) problems.push(`${where}：${r['验收']} 要在说明里写理由和 ISSUES 条目号`);
   }
   const data = join(root, 'public/data/suzhou-mini.json');
   const shot = Date.parse(meta['游戏拍于'] ?? '');
   if (!shot) problems.push(`${id}：表里没有「游戏拍于」，重拍游戏一排（grid-sweep.mjs ${id} game）`);
-  else if (existsSync(data) && statSync(data).mtimeMs > shot) problems.push(`${id}：游戏一排拍于 ${meta['游戏拍于']}，之后又生成过数据（suzhou-mini.json），验收看的不是最后的样子；重拍再验收`);
+  // (Built again since then is told by the 数据 column, each view's own hash (viewHashes): the file's time said so for
+  // every cell at once, sweep-plan 第 8 步.)
   // (Sweep-plan 第 6 步: the cell's tiles drawn from above agree with the data, as the last surface-diff run found, T38.)
   const surface = cellSurface(root, id);
   problems.push(...surface);
   state.push('', '## 俯视像素核对', '', surface.length ? surface.slice(0, 10).map((p) => `- ${p}`).join('\n') : '- 这格的块都对着现在的数据跑过，白名单外 0 片');
   const n = (f) => rows.filter(f).length;
   state.push('', '## 结论表', '',
-    `- 游戏拍于 ${meta['游戏拍于'] ?? '（没拍）'}；现在的数据 ${hash}，图是这份数据拍的 ${n((r) => r['数据'] === hash)}/${rows.length} 行`,
+    `- 游戏拍于 ${meta['游戏拍于'] ?? '（没拍）'}；这一格的数据 ${hash}，图附近的数据没变过的 ${n((r) => r['数据'] === (views.get(r['点']) ?? hash))}/${rows.length} 行`,
     `- 带表行的镜头 ${n((r) => r['表行'])}/${rows.length}；空白镜头（近处没有表行）${n((r) => !r['表行'])}`,
     `- 初看填了 ${n((r) => r['初看'])}/${rows.length}；抽查填了 ${n((r) => r['验收'])}（对 ${n((r) => r['验收'] === '对')}、不对 ${n((r) => r['验收'] === '不对')}、待办 ${n((r) => r['验收'].startsWith('待办'))}），失效 ${stale}`,
     '', `## 能不能标 ✓：${problems.length ? `不能，${problems.length} 条` : '能'}`, '', ...problems.slice(0, 30).map((p) => `- ${p}`), problems.length > 30 ? `- ……共 ${problems.length} 条` : '');
