@@ -198,7 +198,10 @@ export class PavedStreets {
         const end = (node: number) => {
           const others = graph.nodes[node].edges.map((id) => graph.edges[id]).filter((o) => o !== e && o.s !== null);
           if (others.length === 1 && !(road.hb && !brickOf(others[0]) && others[0].s !== RoadStandard.Lane)) return 0;
-          return Math.max(0, ...others.map((o) => (!brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
+          // (Two pieces of one lane meet end to end at the joint, neither giving way to the other: the one that lost
+          // started half a width past the joint, and where a third street met there that left a square of bare ground
+          // across the lane, 曹胡徐巷 at 佛兰弄, ISSUES B139.)
+          return Math.max(0, ...others.map((o) => (same(o, e) && brickOf(o) ? 0 : !brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
         };
         const t0 = end(e.a), t1 = e.line.length - end(e.b);
         const kind = road.hb ? BRICK_KINDS[road.hb] ?? Facade.BrickBond : Facade.BrickBond;
@@ -215,6 +218,14 @@ export class PavedStreets {
         graph.point({ edge: e, dir: e.a === node ? 1 : -1 }, 0, 0, da);
         graph.point({ edge: o, dir: o.a === node ? 1 : -1 }, 0, 0, db);
         return da[2] * db[2] + da[3] * db[3] < -0.95;
+      };
+      // o carries on straight across the node: another piece of the same street there, the two within ~18° of a line
+      // (or o alone, ending there: a T, which this one meets at its side).
+      const runsAcross = (node: number, o: GraphEdge) => {
+        const more = graph.nodes[node].edges.map((id) => graph.edges[id]).filter((q) => q !== o && q !== e && same(q, o));
+        if (!more.length) return true;
+        graph.point({ edge: o, dir: o.a === node ? 1 : -1 }, 0, 0, da);
+        return more.some((q) => { graph.point({ edge: q, dir: q.a === node ? 1 : -1 }, 0, 0, db); return da[2] * db[2] + da[3] * db[3] < -0.95; });
       };
       // Where it starts at each end: behind a crossing street's pavement, or at the edge of a wider paved street.
       const end = (node: number): [number, boolean, GraphEdge[]] => {
@@ -247,7 +258,10 @@ export class PavedStreets {
             gate ||= e.k === RoadClass.Pedestrian && !(through && o.k >= RoadClass.Minor && e.s === RoadStandard.Pedestrian);
           }
           // The wider street's paving runs on across; the same street carrying on meets this piece end to end.
-          else if (isPaved(o.s) && !same(o, e) && wins(o, e, node)) { start = Math.max(start, o.w / 2 + APRON); over.push(o); }
+          // (Only to one that runs straight on across the node: where the wider street turns a corner there, its two
+          // pieces end square at the node and the corner on this side is nobody's, so this one comes in to the node
+          // and covers it, 石幢弄 at its bend, ISSUES B139.)
+          else if (isPaved(o.s) && !same(o, e) && wins(o, e, node) && runsAcross(node, o)) { start = Math.max(start, o.w / 2 + APRON); over.push(o); }
         }
         return [start, gate, over];
       };

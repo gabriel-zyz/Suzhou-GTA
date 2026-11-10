@@ -48,6 +48,7 @@ const CHECKS = {
   'phone-notice': ['手机提示', 'F5', 8],
   'sweep-gate': ['扫街留项合规矩、新扫的格逐点验收过（条）', 'T31', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
+  'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、删一行都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
@@ -194,6 +195,17 @@ if (!only || only.includes('shop-names')) {
     else if (REPEATABLE.includes(t) && counts.get(t) > MAX_REPEAT) bad.push(`${t}（${counts.get(t)} 次）`);
   }
   record('shop-names', bad.length, [`用上的店名 ${used.size} 种`, ...bad.slice(0, 10)]);
+}
+
+// T38: the town drawn from above set against the data's surfaces (scripts/surface-diff.mjs; only the tiles whose data
+// or code changed are drawn again, the whole town about 5 minutes). Counts the patches not in known-spots.json. (Before the sweep
+// gate, which reads the tiles it leaves in the cache.)
+if (!only || only.includes('surface-diff')) {
+  const r = spawnSync('node', ['scripts/surface-diff.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  let rep = null;
+  try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+  if (!rep) record('surface-diff', NaN, [`surface-diff.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]);
+  else record('surface-diff', rep.fresh, [`${rep.tiles} 块，重画 ${rep.ran} 块；不一致 ${rep.found} 片，白名单外 ${rep.fresh} 片`, ...rep.list]);
 }
 
 // ---------- 2a. the grid sweep's two gates (ISSUES T31) ----------

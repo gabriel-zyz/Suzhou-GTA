@@ -6,6 +6,7 @@
 //
 // `node scripts/grid-sweep.mjs <格> gate` 和 `npm run check`（sweep-gate）都用这里。
 
+import { cellSurface } from './surfaceDiff.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -181,6 +182,10 @@ export function gateCell(root, id, { check = true } = {}) {
   const shot = Date.parse(meta['游戏拍于'] ?? '');
   if (!shot) problems.push(`${id}：表里没有「游戏拍于」，重拍游戏一排（grid-sweep.mjs ${id} game）`);
   else if (existsSync(data) && statSync(data).mtimeMs > shot) problems.push(`${id}：游戏一排拍于 ${meta['游戏拍于']}，之后又生成过数据（suzhou-mini.json），验收看的不是最后的样子；重拍再验收`);
+  // (Sweep-plan 第 6 步: the cell's tiles drawn from above agree with the data, as the last surface-diff run found, T38.)
+  const surface = cellSurface(root, id);
+  problems.push(...surface);
+  state.push('', '## 俯视像素核对', '', surface.length ? surface.slice(0, 10).map((p) => `- ${p}`).join('\n') : '- 这格的块都对着现在的数据跑过，白名单外 0 片');
   const n = (f) => rows.filter(f).length;
   state.push('', '## 结论表', '',
     `- 游戏拍于 ${meta['游戏拍于'] ?? '（没拍）'}；现在的数据 ${hash}，图是这份数据拍的 ${n((r) => r['数据'] === hash)}/${rows.length} 行`,

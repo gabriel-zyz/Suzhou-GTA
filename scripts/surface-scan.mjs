@@ -14,55 +14,19 @@
 // Env: CLIP (m, default 2) where things are cut off; MPP (m/px) for `at`; QUERY more game parameters.
 // Run outside the sandbox (Chrome's debugging port, ISSUES T12). About 3 minutes for the whole town.
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createServer } from 'vite';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openTopDown, ROOT } from './lib/topDown.mjs';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache');
 mkdirSync(join(OUT, 'surface-scan'), { recursive: true });
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
 const CLIP = +(process.env.CLIP ?? 2);
 const args = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** In the page: the top-down renderer and the samplers (window.__td, __scanSetup, __scan). */
+/** In the page (after lib/topDown.mjs's window.__td): the samplers (window.__scanSetup, __scan). */
 const PAGE = `(() => {
   const g = window.__game;
-  g.view.update = () => {};
-  const HIDE = ['traffic', 'figures', 'vehicles', 'trees', 'trees-far', 'signs', 'wires', 'poleCables', 'skyline', 'leaf spray', 'boats', 'player',
-    'undershadows', 'skids', 'exhaust', 'fire', 'billboards', 'streetMarks', 'shop-interiors', 'shop-plugs', 'hedge-fringes', 'small-props', 'poles',
-    'knocked-posts', 'signals', 'amenities', 'busStops'];
-  window.__td = (cx, cy, half, px, read) => {
-    const { renderer, scene, camera } = g;
-    const saved = scene.children.map((c) => c.visible);
-    scene.children.forEach((c) => { c.visible = c.visible && !HIDE.includes(c.name) && c.type !== 'Points'; });
-    renderer.clippingPlanes = [{ normal: camera.position.clone().set(0, -1, 0), constant: ${CLIP} }];
-    const fog = scene.fog; scene.fog = null;
-    const pr = renderer.getPixelRatio();
-    renderer.setPixelRatio(1);
-    renderer.setSize(px, px, false);
-    camera.position.set(cx, 300, -cy);
-    camera.up.set(0, 0, -1);
-    camera.lookAt(cx, 0, -cy);
-    camera.updateMatrixWorld();
-    camera.projectionMatrix.makeOrthographic(-half, half, half, -half, 1, 600);
-    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-    renderer.setRenderTarget(null);
-    renderer.render(scene, camera);
-    let url = '';
-    if (read) { const gl = renderer.getContext(); window.__pixels = new Uint8Array(px * px * 4); gl.readPixels(0, 0, px, px, gl.RGBA, gl.UNSIGNED_BYTE, window.__pixels); }
-    else url = renderer.domElement.toDataURL('image/png');
-    scene.children.forEach((c, i) => { c.visible = saved[i]; });
-    renderer.clippingPlanes = [];
-    scene.fog = fog;
-    camera.up.set(0, 1, 0);
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(pr);
-    return url;
-  };
   const inRing = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
   const inAny = (list, x, y) => list.some((q) => inRing(q.p, x, y));
   window.__scanSetup = () => {
@@ -159,57 +123,8 @@ function clusters(list) {
   return out.sort((a, b) => b.length - a.length);
 }
 
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { res, rej } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
-    }
-  };
-  return {
-    send: (method, params = {}, sessionId) => new Promise((res, rej) => {
-      pending.set(++id, { res, rej });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    close: () => ws.close(),
-  };
-}
-
-const server = await createServer({ root: ROOT, server: { port: 5194, strictPort: false }, logLevel: 'error', clearScreen: false });
-await server.listen();
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-scan-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-  ...gpuFlags(), '--window-size=1000,1000', 'about:blank',
-], { stdio: 'ignore' });
+const { evaluate, close } = await openTopDown({ clip: CLIP, query: process.env.QUERY ?? '' });
 try {
-  let port;
-  for (let i = 0; i < 100 && !port; i++) {
-    await sleep(100);
-    const f = join(profile, 'DevToolsActivePort');
-    if (existsSync(f)) port = readFileSync(f, 'utf8').split('\n')[0];
-  }
-  if (!port) throw new Error('Chrome 没有打开调试端口');
-  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-  const browser = await cdp(webSocketDebuggerUrl);
-  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
-  const send = (m, p) => browser.send(m, p, sessionId);
-  const evaluate = async (expression) => {
-    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 600));
-    return r.result.value;
-  };
-  await send('Page.enable');
-  await send('Page.navigate', { url: `${server.resolvedUrls.local[0]}?force${process.env.QUERY ? `&${process.env.QUERY}` : ''}` });
-  for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
-  await sleep(1500);
   await evaluate(PAGE);
   /** A top-down picture, the player put there first so what streams in near them is in. */
   const picture = async (file, cx, cy, size, mpp) => {
@@ -252,10 +167,6 @@ try {
       }
     }
   }
-  browser.close();
 } finally {
-  chrome.kill();
-  await server.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await close();
 }
