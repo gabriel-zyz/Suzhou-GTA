@@ -338,5 +338,13 @@
   "frontage-tables": {
     "max": 0,
     "since": "2026-11-08"
+  },
+  "road-selftest": {
+    "max": 0,
+    "since": "2026-11-11"
+  },
+  "road-tables": {
+    "max": 0,
+    "since": "2026-11-11"
   }
 }

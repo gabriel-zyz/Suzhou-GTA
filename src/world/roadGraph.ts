@@ -60,6 +60,8 @@ export interface GraphEdge {
   fewCars?: boolean;
   /** A footway over an open square (苏州站南广场, ISSUES B74): walked spread across it, like a pedestrian street. */
   plaza?: boolean;
+  /** Its stretches from a 路面表 (RoadData.sg), from/to in metres along this edge from a. */
+  sg?: number[];
 }
 
 /** Travel along an edge: `dir` 1 runs a→b, -1 runs b→a. */
@@ -91,13 +93,25 @@ export class RoadGraph {
     const nodeAt = (x: number, y: number) => this.nodeAt(x, y);
     world.roads.forEach((r, ri) => {
       if (r.p.length < 4 || r.bx) return;
-      let start = 0;
+      let start = 0, at = 0, startAt = 0;
       for (let i = 2; i < r.p.length; i += 2) {
+        at += Math.hypot(r.p[i] - r.p[i - 2], r.p[i + 1] - r.p[i - 1]);
         const last = i === r.p.length - 2;
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
+        const n0 = this.edges.length;
         if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1, r.fc === 1);
+        // (A 路面表's stretches, RoadData.sg, in the edge's own metres from a.)
+        if (r.sg && this.edges.length > n0) {
+          const sg: number[] = [];
+          for (let k = 0; k + 4 < r.sg.length; k += 5) {
+            const from = Math.max(r.sg[k], startAt) - startAt, to = Math.min(r.sg[k + 1], at) - startAt;
+            if (to - from > 0.05) sg.push(from, to, r.sg[k + 2], r.sg[k + 3], r.sg[k + 4]);
+          }
+          if (sg.length) this.edges[n0].sg = sg;
+        }
         start = i;
+        startAt = at;
       }
     });
     // A moat bridge's way, left out above, still counts as a street at the nodes it ends on: the street on land

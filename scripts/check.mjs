@@ -46,12 +46,14 @@ const CHECKS = {
   'shop-names': ['店名不违规', 'B13 B14 B17', 3],
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
-  'sweep-gate': ['扫街留项合规矩、新扫的格逐点验收过（条）', 'T31', 0],
+  'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查（条）', 'T31', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
-  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、删一行都报不对（没报的次数）', 'T35', 0],
+  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、删一行，去掉门窗、拉开两栋、巷口横墙都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
+  'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、删一行、加减速带都报不对（没报的次数）', 'T41', 0],
+  'road-tables': ['路面表过表检、核对读得了（表检有错的表；不对几行只列不算）', 'T41', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -211,9 +213,10 @@ if (!only || only.includes('surface-diff')) {
 // ---------- 2a. the grid sweep's two gates (ISSUES T31) ----------
 
 if (!only || only.includes('sweep-gate')) {
-  const { leftovers, ungated } = await import('./lib/sweepGate.mjs');
+  const { leftovers, ringsDue, ungated } = await import('./lib/sweepGate.mjs');
   const root = new URL('..', import.meta.url).pathname;
-  const bad = [...leftovers(root), ...ungated(root)];
+  // (A cell's gate is what scripts can tell; a ring whose cells are all through it owes its spot check, sweep-plan 四.)
+  const bad = [...leftovers(root), ...ungated(root), ...ringsDue(root)];
   record('sweep-gate', bad.length, bad.slice(0, 12));
 }
 
@@ -284,6 +287,32 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
       // A row between two others on its side, so deleting it leaves a hole.
       const mid = base.results.find((x, i, all) => i > 0 && i + 1 < all.length && all[i - 1].侧 === x.侧 && all[i + 1].侧 === x.侧);
       trial('删一行', mid.line, '空档', (copy, i) => copy.splice(i, 1));
+      // The rules the spot checks' finds were turned into (B141, T42), tried on a changed map: a house's street front
+      // taken away, two houses standing wall to wall pulled apart, a low wall put across a lane's mouth.
+      const mapTrial = (what, line, item, change) => {
+        const copy = structuredClone(world);
+        if (change(copy) === false) { bad.push(`${what}：表里找不到能试的行`); return; }
+        const rep = checkTable(copy, realCore, 'B3', '桃花坞大街');
+        if (rep.error || !rep.results.some((x) => [line].flat().includes(x.line) && x.problems.some((p) => p.项 === item))) bad.push(`${what}（第 ${line} 行）没报不对：${rep.error ?? `对 ${rep.ok}、不对 ${rep.bad}`}`);
+      };
+      const own = (x) => x.buildings.length === 1 && !x.buildings[0].infill && x.buildings[0].占 >= 3;
+      const home = withHouse.find((x) => own(x) && ['住家', '店开'].includes(x.沿街) && world.buildings[x.buildings[0].i].fr && !world.buildings[x.buildings[0].i].bw && !world.buildings[x.buildings[0].i].vc);
+      mapTrial('去掉临街的门窗', home?.line, '沿街', (w) => home ? void delete w.buildings[home.buildings[0].i].fr : false);
+      const pair = base.results.map((x, i, all) => [all[i - 1], x]).find(([p, x]) => p && p.侧 === x.侧 && p.ext && x.ext && own(p) && own(x) && x.ext.b - x.ext.a >= 7 && p.ext.road < 0.5 && x.ext.road < 0.5 && Math.abs(p.ext.back - x.ext.back) < 2 && Math.abs(p.ext.tback - x.ext.tback) < 2 && Math.abs((+p.x到) - (+x.x从)) <= 0.5);
+      // (A house long enough to stay in its own row when moved 2.5 m. Told on whichever of the two comes later along the axis.)
+      mapTrial('把挨着的两栋拉开', pair?.map((x) => x.line), '相接', (w) => {
+        if (!pair) return false;
+        const [p, x] = pair, F = x.geo.F, dir = F.uw(...p.ext.pa)[0] <= x.ext.a ? 1 : -1, o = F.at(0, 0), e = F.at(1, 0), q = w.buildings[x.buildings[0].i];
+        const move = (arr, n) => { for (let i = 0; i + 1 < n; i += 2) { arr[i] += (e[0] - o[0]) * 2.5 * dir; arr[i + 1] += (e[1] - o[1]) * 2.5 * dir; } };
+        move(q.p, q.p.length);
+        if (q.g) move(q.g, 2);
+      });
+      const mouth = base.results.find((x) => x.类 === '巷口' && x.ok && x.geo.u1 - x.geo.u0 >= 2.5);
+      mapTrial('巷口横一道矮墙', mouth?.line, '巷口', (w) => {
+        if (!mouth) return false;
+        const { F, u0, u1 } = mouth.geo;
+        w.finds.push(...F.at(u0, F.w0 + 0.3), ...F.at(u1, F.w0 + 0.3), 14, 0, 0);
+      });
       rmSync(dir, { recursive: true, force: true });
     }
     record('frontage-selftest', bad.length, bad);
@@ -291,15 +320,79 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
   // Every 现实表 in docs/sweep/ passes the lint and its check (what build-mini built from it, the game has).
   if (!only || only.includes('frontage-tables')) {
     const { readdirSync } = await import('node:fs');
+    const { FRONTAGE_TABLE_RE } = await import('./lib/frontageTable.mjs');
     const bad = [], seen = [];
     for (const f of readdirSync('docs/sweep')) {
-      const m = f.match(/^([A-H]\d+)-(.+)\.tsv$/);
+      const m = f.match(FRONTAGE_TABLE_RE);
       if (!m) continue;
       const lint = lintTable(world, realCore, m[1], m[2]), rep = checkTable(world, realCore, m[1], m[2]);
       seen.push(`${m[1]}-${m[2]}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
       if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
     }
     record('frontage-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+  }
+}
+
+// sweep-plan 第 9 步 (T41): the 路面表 check must be able to fail. A table written from the game itself (roadCheck.mjs
+// gameTable) for 桃花桥路 and 桃花坞大街 in B3 must pass whole; copies with one cell wrong (中线, 路面, 车道数, 行道树,
+// 路灯), a row deleted, a 减速带 added must each come back 不对 on that row.
+if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
+  const { checkRoadTable, gameTable, streetAxis } = await import('./lib/roadCheck.mjs');
+  const { lintRoadTable } = await import('./lib/roadLint.mjs');
+  const { core: realCore } = await import('./lib/baiduPano.mjs');
+  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  if (!only || only.includes('road-selftest')) {
+    const bad = [];
+    const dir = mkdtempSync(join(tmpdir(), 'road-selftest-'));
+    for (const [road, lo, hi] of [['桃花桥路', 1064, 1450], ['桃花坞大街', -1400, -940]]) {
+      const g = gameTable(world, realCore, road, streetAxis(realCore, road), lo, hi);
+      if (g.error) { bad.push(`${road}：${g.error}`); continue; }
+      const lines = g.text.trimEnd().split('\n'), head = lines[1].split('\t'), col = (c) => head.indexOf(c);
+      const f0 = join(dir, `${road}.tsv`);
+      writeFileSync(f0, g.text);
+      const base = checkRoadTable(world, realCore, 'B3', road, { table: f0 });
+      if (base.error || base.bad) { bad.push(`${road} 照游戏写的表就没过：${base.error ?? base.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((p) => p.项).join('、')}`).join('；')}`); continue; }
+      // The longest row: the one changed.
+      const segRows = lines.map((l, i) => [l.split('\t'), i]).filter(([c]) => c[0] === '段');
+      const [cells, at] = segRows.reduce((p, q) => (+q[0][2] - +q[0][1] > +p[0][2] - +p[0][1] ? q : p));
+      const other = (c, vals) => vals.find((v) => v !== cells[col(c)]);
+      const trial = (what, item, edit, line = at + 1) => {
+        const copy = lines.slice();
+        edit(copy);
+        const f = join(dir, `${road}-${what}.tsv`);
+        writeFileSync(f, copy.join('\n'));
+        const rep = checkRoadTable(world, realCore, 'B3', road, { table: f });
+        const caught = !rep.error && rep.results.some((x) => x.problems.some((p) => p.项 === item) && (item === '空档' || x.line === line));
+        if (!caught) bad.push(`${road} ${what}（第 ${line} 行）没报不对：${rep.error ?? `对 ${rep.ok}、不对 ${rep.bad}`}`);
+      };
+      const set = (c, v) => (copy) => { const cs = copy[at].split('\t'); cs[col(c)] = v; copy[at] = cs.join('\t'); };
+      trial('改中线', '中线', set('中线', other('中线', ['护栏', '单黄实', '无'])));
+      trial('改路面', '路面', set('路面', other('路面', ['水泥', '沥青'])));
+      trial('改车道数', '车道数', set('车道数', String(+cells[col('车道数')] + 1)));
+      trial('改行道树', '行道树', set('行道树', cells[col('行道树')] === '无' ? '法桐' : '无'));
+      trial('改路灯', '路灯', set('路灯', cells[col('路灯')] === '无' ? '灯笼' : '无'));
+      // (Two rows only: the first one cut 5 m short leaves the hole.)
+      if (segRows.length >= 3) trial('删一行', '空档', (copy) => copy.splice(segRows[1][1], 1));
+      else trial('短一截', '空档', (copy) => { const cs = copy[segRows[0][1]].split('\t'); cs[2] = String(+cs[2] - 5); copy[segRows[0][1]] = cs.join('\t'); });
+      trial('加减速带', '有无', (copy) => copy.push(['减速带', cells[1], cells[1], '', '', '', '', '', '', '', '', '', '', '游戏 2026-11', ''].join('\t')), lines.length + 1);
+    }
+    rmSync(dir, { recursive: true, force: true });
+    record('road-selftest', bad.length, bad);
+  }
+  // Every 路面表 passes its lint and reads in the check. (Its rows aren't all right yet: the road data isn't built from
+  // them until 第 9 步's third part; how many are wrong is listed, not counted.)
+  if (!only || only.includes('road-tables')) {
+    const { readdirSync } = await import('node:fs');
+    const { ROAD_TABLE_RE } = await import('./lib/frontageTable.mjs');
+    const bad = [], seen = [];
+    for (const f of readdirSync('docs/sweep')) {
+      const m = f.match(ROAD_TABLE_RE);
+      if (!m) continue;
+      const lint = lintRoadTable(realCore, m[1], m[2]), rep = checkRoadTable(world, realCore, m[1], m[2]);
+      seen.push(`${m[1]}-${m[2]}-路面：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
+      if (lint.errors.length || rep.error) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
+    }
+    record('road-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
   }
 }
 

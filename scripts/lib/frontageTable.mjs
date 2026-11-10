@@ -7,6 +7,14 @@
 
 import { readFileSync } from 'node:fs';
 
+/**
+ * A 现实表's file name in docs/sweep/, <cell>-<road>.tsv: m[1] the cell, m[2] the road. A 路面表 (<cell>-<road>-路面.tsv,
+ * roadTable.mjs, sweep-plan 第 9 步) doesn't match: it is no street called 「<road>-路面」 to build a frontage from.
+ */
+export const FRONTAGE_TABLE_RE = /^([A-H]\d+)-(.+)(?<!-路面)\.tsv$/;
+/** A 路面表's file name: m[1] the cell, m[2] the road. */
+export const ROAD_TABLE_RE = /^([A-H]\d+)-(.+)-路面\.tsv$/;
+
 /** A stretch with no panorama of today (阊门西街's latest are 2014–15): one row, nothing checked or built (sweep-plan 第 3 步). */
 export const NO_DATA = '无资料';
 /**

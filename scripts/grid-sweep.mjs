@@ -19,9 +19,12 @@
 //                                               twelve to a sheet, labelled with what the game paves there; asphalt or brick, and
 //                                               which bond (人字纹, 横排错缝, 顺排, 老砖), is read off these
 //                                               -> 路面-*.jpg, ground.tsv
-//   node scripts/grid-sweep.mjs C4 gate         can the cell be marked ✓: docs/sweep/C4.tsv (written by game/both, one row per
-//                                               point and direction) fully judged, 验收 closed, game row shot after the last
-//                                               build (scripts/lib/sweepGate.mjs, sweep.md steps 3, 5, 8; ISSUES T31)
+//   node scripts/grid-sweep.mjs C4 gate         can the cell be marked ✓, by what scripts can tell: every named street's 现实表 (and
+//                                               路面表) linted and checked row by row, the views with no table row looked at,
+//                                               20 views sampled once built, every 不对 dealt with, surface-diff clean
+//                                               (scripts/lib/sweepGate.mjs gateCell; sweep.md steps 7, 8; ISSUES T31, T42)
+//   node scripts/grid-sweep.mjs C4 final        the ring's spot check, once its cells are all through the gate: in each of
+//                                               楼, 路, 设施 a third of the views judged on today's data (finalCell)
 //   node scripts/grid-sweep.mjs C4 rows         each point and direction's 现实表 rows near by (30 m, 60° either side, left and right)
 //                                               into the 结论表's 表行 column, for the spot-checkers (sweep-plan 第 4 步; env
 //                                               TABLES=docs/sweep:docs/sweep/draft reads the cell's tables from those folders)
@@ -43,9 +46,9 @@ import { join } from 'node:path';
 import { DIR, ROOT, core, get, panoAt, panoShot, ring, toMc } from './lib/baiduPano.mjs';
 import { pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
-import { cellBox, COLS, gateCell, mergeTable, readTable, ROWS, tablePath, writeTable } from './lib/sweepGate.mjs';
+import { cellBox, COLS, finalCell, gateCell, mergeTable, readTable, ROWS, tablePath, writeTable } from './lib/sweepGate.mjs';
 import { doctor, rowsInView, shootLock, tablesForRows, trackChrome } from './lib/sweepTools.mjs';
-import { readFrontageTable, rowYear, SIDES as FRONTAGE_SIDES, tableYear } from './lib/frontageTable.mjs';
+import { FRONTAGE_TABLE_RE, readFrontageTable, rowYear, SIDES as FRONTAGE_SIDES, tableYear } from './lib/frontageTable.mjs';
 import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
 
 const STEP = +(process.env.STEP ?? 40);
@@ -180,7 +183,7 @@ async function pickPoints(id, box, inv) {
   const envYear = process.env.YEAR && +process.env.YEAR;
   const tables = new Map();
   for (const f of existsSync(`${ROOT}/docs/sweep`) ? readdirSync(`${ROOT}/docs/sweep`) : []) {
-    const m = f.match(/^([A-H]\d+)-(.+)\.tsv$/);
+    const m = f.match(FRONTAGE_TABLE_RE);
     if (!m || m[1] !== id) continue;
     const file = `${ROOT}/docs/sweep/${f}`, { rows } = readFrontageTable(file);
     tables.set(m[2], { year: tableYear(file), rows: rows.filter((r) => rowYear(r)) });
@@ -481,7 +484,7 @@ function sheets(id, picks, panoFiles, gameFiles) {
     // The verdict table (sweep.md step 3): a row per point and direction, kept across re-shoots.
     const entries = picks.flatMap((p) => VIEWS.map(([label]) => ({ '点': tileOf(p), '方向': label, '对照图': sheetOf.get(p) })));
     const t = mergeTable(ROOT, id, entries);
-    console.log(`结论表 ${t.file}：${t.rows} 行，${t.fresh} 行初看还空着`);
+    console.log(`结论表 ${t.file}：${t.rows} 行，${t.fresh} 行初看还空着${t.stale ? `；${t.stale} 个判过的镜头数据变了（sweep-verdicts.mjs ${id} 待判）` : ''}`);
   }
 }
 
@@ -505,7 +508,15 @@ if (!arg || arg === 'grid') {
     const problems = gateCell(ROOT, id);
     for (const p of problems.slice(0, 40)) console.log(p);
     if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
-    console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：每点每方向都验收了，游戏一排是最后的数据`);
+    console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：现实表、路面表核对全过，抽样看过图，判不对的都处理了，俯视像素核对 0 片（抽查过期的不在这里拦，见 state.md 和 ${id} final）`);
+    process.exit(problems.length ? 1 : 0);
+  }
+  if (what === 'final') {
+    // The ring's spot check (sweep-plan 四、「验收规矩」): once, when the ring's cells are all through the gate.
+    const problems = finalCell(ROOT, id);
+    for (const p of problems.slice(0, 40)) console.log(p);
+    if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
+    console.log(problems.length ? `${id} 圈末抽查没过：${problems.length} 条` : `${id} 圈末抽查过：楼、路、设施各有三分之一的镜头是对着现在的数据判的`);
     process.exit(problems.length ? 1 : 0);
   }
   if (what === 'doctor') {
@@ -520,7 +531,7 @@ if (!arg || arg === 'grid') {
     if (!existsSync(pf)) throw new Error(`先跑 node scripts/grid-sweep.mjs ${id} pano`);
     // (TABLES: other folders, ':' between, e.g. docs/sweep:docs/sweep/draft; the first table of a road wins.)
     const dirs = (process.env.TABLES ?? 'docs/sweep').split(':').map((d) => join(ROOT, d)), files = [];
-    for (const d of dirs) for (const road of (existsSync(d) ? readdirSync(d) : []).map((f) => f.match(/^([A-H]\d+)-(.+)\.tsv$/)).filter((m) => m && m[1] === id).map((m) => m[2])) if (!files.some((f) => f.road === road)) files.push({ road, file: join(d, `${id}-${road}.tsv`) });
+    for (const d of dirs) for (const road of (existsSync(d) ? readdirSync(d) : []).map((f) => f.match(FRONTAGE_TABLE_RE)).filter((m) => m && m[1] === id).map((m) => m[2])) if (!files.some((f) => f.road === road)) files.push({ road, file: join(d, `${id}-${road}.tsv`) });
     const dirT = dirs.join('、');
     if (!files.length) throw new Error(`${id} 还没有现实表（${dirT}/${id}-<路>.tsv）`);
     const tables = tablesForRows(core, files);

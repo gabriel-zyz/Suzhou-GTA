@@ -40,11 +40,13 @@
 
 | 规矩 | 谁来拦 |
 |---|---|
-| 扫街每条有名的街先由只看全景的子代理记现实表，照表盖到 `frontage-check` 全过；每点每方向由没参与改的子代理抽查 | `grid-sweep.mjs <格> gate`，`npm run check` 的 `sweep-gate`（T31、T32） |
+| 扫街每条有名的街先由只看全景的子代理记现实表，照表盖到 `frontage-check` 全过；盖完由没参与改的子代理抽样看 20 个镜头找画法毛病；两人盲判的抽查一圈做一次，不拿重判当回归检查 | `grid-sweep.mjs <格> gate`、`<格> final`，`npm run check` 的 `sweep-gate`（T31、T32、T42） |
 | 扫街条目不写「没做」，进待办的每条标 ①–④ 类 | `npm run check` 的 `sweep-gate`（T31） |
 | 车行道上没东西、人行道不压车道、一点一种路面；几何项不许有非零基线，修不了的按位置进 `scripts/known-spots.json` 写原因 | `npm run check` 的 `invariants`，`build-mini` 结尾也跑（T34） |
 | 楼和门面的随机样子按位置摇，删一栋楼别处不变 | `npm run check` 的 `dice-by-position`（B134） |
-| 现实表交之前表检零错；照表盖完逐行核对全对，核对本身能报错；抽查判决对着当前数据的图，数据变了就失效；拍图一次一个 | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`，`grid-sweep.mjs <格> gate` 的判决哈希，拍图锁（T35） |
+| 现实表交之前表检零错；照表盖完逐行核对全对，核对本身能报错；拍图一次一个 | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`，拍图锁（T35） |
+| 抽查判决按楼、路、设施三类分开记，各带数据哈希，哪一类的数据变了哪一类过期；过期不拦过关，圈末重判过期的类 | `sweep-verdicts.mjs 合判`、`待判`，`grid-sweep.mjs <格> final`（T42） |
+| 抽查判出的毛病改了游戏，要写明以后哪条脚本规则管它复发，没有就先补规则 | `sweep-verdicts.mjs 处理`（「游戏改了」不写「核对：」不收），`grid-sweep.mjs <格> gate`（T42） |
 
 ## 常用命令
 

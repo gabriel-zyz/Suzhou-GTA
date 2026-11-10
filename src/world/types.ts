@@ -298,6 +298,14 @@ export interface RoadData {
   /** Its kerb lamps are lantern lamps (宫灯), not the plain street lamp (人民路, 道前街; build-mini puts them with the lanterns). */
   kl?: 1;
   /**
+   * Stretches from a 路面表 (sweep-plan 第 9 步, scripts/lib/roadTable.mjs SG_STRIDE), flat [from, to, centre, edge, kerb]
+   * each, from/to metres along `p` from its first point. centre: 0 none, 1 single yellow dashed, 2 single yellow solid,
+   * 3 double yellow, 4 yellow dashed beside solid, -1 the way's own; edge: 0 none, 1 white, 2 yellow; kerb bits: 1 a
+   * non-motor lane painted off along each kerb, 2 parking bays right of a→b, 4 left, -1 the way's own. markings.ts paints
+   * a stretch by these in place of the way's own rule; past them the way's own.
+   */
+  sg?: number[];
+  /**
    * A footbridge's deck this high above the street at its crown (m): 吴门桥 (about 10 m over the water), the flat-topped
    * one north of 阊门 (ISSUES R43). Its approaches run out as far as the height asks, as stone flights.
    */

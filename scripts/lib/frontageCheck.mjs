@@ -42,6 +42,8 @@ const FRONT_SHOP = 2;
 const REACH = 30;
 /** How much further either way a 路口 row looks for its road. */
 const JUNCTION_SLACK = 3;
+/** How far apart two houses the table has wall to wall may stand, m on the compact map. */
+const MEET = 1.5;
 const TREE = { SHRUB: 8, POT: 9, PLANTER: 12 };
 const FIND = { HoardArt: 0, Hoard: 1, LowWall: 14, Mesh: 17 };
 const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥'];
@@ -248,6 +250,16 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     return n;
   }
 
+  /** The walls that could close a mouth, by kind: gardens', yards', temples' and the low walls the sweep put up. */
+  let walls = null;
+  const mouthWalls = () => walls ??= {
+    '园墙': (m.gardenWalls ?? []).flatMap((p) => { const out = []; for (let i = 0; i + 3 < p.length; i += 2) out.push(p.slice(i, i + 4)); return out; }),
+    '院墙': (() => { const out = []; for (let i = 0; i + 4 <= (m.yardWalls ?? []).length; i += 4) out.push(m.yardWalls.slice(i, i + 4)); return out; })(),
+    '庙墙': (() => { const out = []; for (let i = 0; i + 5 <= (m.streetWalls ?? []).length; i += 5) out.push(m.streetWalls.slice(i, i + 4)); return out; })(),
+    '矮墙': finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)),
+  };
+  /** Which kinds of wall run along more than half of a mouth's middle (its ends left out, where the neighbours' walls stop), within 6 m of the kerb line. */
+  const mouthClosed = (r) => { const len = r.u1 - r.u0, e = Math.min(0.75, len / 4); return Object.entries(mouthWalls()).filter(([, segs]) => rowCover(r.F, r.u0 + e, r.u1 - e, segs, 6) > 0.5).map(([k]) => k); };
   /** A wall, hedge or hoarding along half the row at least (a row the compact map squeezes under 2 m: any of it). */
   const longEnough = (r, segs, w1) => r.u1 - r.u0 < 2 || rowCover(r.F, r.u0 - TOL, r.u1 + TOL, segs, w1) * (r.u1 - r.u0 + 2 * TOL) >= 0.5 * (r.u1 - r.u0);
   function lookUp(r) {
@@ -309,9 +321,13 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
   /** Whether a building has an open shop on the street side (shops.ts: not b.cl, a Shop front 2.5 m or more facing the street). */
   function shopOnStreet(b, F) {
     if (b.cl || ![STYLE.TRADITIONAL, STYLE.MODERN, STYLE.COMMERCIAL].includes(b.s)) return false;
+    return frontOnStreet(b, F, FRONT_SHOP);
+  }
+  /** Whether a building has a front (b.fr: doors and windows; `code`: of that kind only) on an edge of 2.5 m or more facing the street. */
+  function frontOnStreet(b, F, code = 0) {
     const fr = b.fr ?? [], n = b.p.length / 2, ccw = ringArea(b.p) > 0;
     for (let k = 0; k + 1 < fr.length; k += 2) {
-      if (fr[k + 1] !== FRONT_SHOP) continue;
+      if (code && fr[k + 1] !== code) continue;
       const e = fr[k], j = (e + 1) % n, ax = b.p[e * 2], ay = b.p[e * 2 + 1], bx = b.p[j * 2], by = b.p[j * 2 + 1], L = Math.hypot(bx - ax, by - ay);
       if (L < 2.5) continue;
       // Outward normal: right of the edge for a counter-clockwise ring; the street is toward -w.
@@ -354,7 +370,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     return n;
   };
   for (const r of rows) {
-    const res = { line: r.line, 侧: r.侧, x从: +r.x从, x到: +r.x到, 类: r.类, ok: true, problems: [], notes: [], buildings: [], unchecked: [] };
+    const res = { line: r.line, 侧: r.侧, x从: +r.x从, x到: +r.x到, 类: r.类, 沿街: r.沿街 ?? '', ok: true, problems: [], notes: [], buildings: [], unchecked: [] };
     const len = r.u1 - r.u0;
     res.miniLen = +len.toFixed(1);
     // (The row laid out on the compact map, for frontage-lint; not in the JSON.)
@@ -394,6 +410,9 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
           return sum / Math.max(len, 0.1);
         })();
         res.cover = +cover.toFixed(2);
+        // (For the meeting check below. Each row has its own frame: the ends as points on the map too, for the next row's.)
+        const ea = Math.min(...mine.map((d) => d.x.bu0)), eb = Math.max(...mine.map((d) => d.x.bu1));
+        Object.defineProperty(res, 'ext', { value: { a: ea, b: eb, pa: r.F.at(ea, r.F.w0), pb: r.F.at(eb, r.F.w0), back: Math.min(...mine.map((d) => d.x.front)), tback: r.back ?? 0, road: roadLen } });
         if (cover * len / Math.max(free, 0.1) < 0.5 && free > 2 * TOL) res.problems.push({ 项: '占满', 表: `楼占这段 ${len.toFixed(1)} m${roadLen > 0.5 ? `（除去别的路 ${free.toFixed(1)} m）` : ''}`, 游戏: `楼只占 ${(cover * len / Math.max(free, 0.1) * 100).toFixed(0)}%` });
         for (const d of mine) {
           const tag = `第 ${d.i} 号${d.infill ? '小屋' : '楼'}`;
@@ -421,6 +440,9 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
             // (Boarded up as a derelict, vc, only with old walls, build-mini; a new row nobody has moved into keeps windows.)
             if (r.沿街 === '空关' && r.墙 === '白旧' && !d.x.b.vc && !d.x.b.cl) res.notes.push(`${tag} 不是空关老宅（vc）也不是关门（cl），要人看`);
             if (r.沿街 === '空关' && r.墙 !== '白旧' && d.x.b.vc) res.problems.push({ 项: '沿街', 表: `空关（墙${r.墙}）`, 游戏: `${tag} 封成破老宅（vc）` });
+            // (Doors and windows in the table, a front on the street in the game: a house set back past streetscape's
+            // reach got none and stood as a blank box, 桃花桥路 西49, B141. A house's own, where fronts are dealt out.)
+            if (['店开', '卷帘关', '车库卷帘', '住家'].includes(r.沿街) && [STYLE.TRADITIONAL, STYLE.MODERN, STYLE.COMMERCIAL].includes(d.x.b.s) && !d.x.b.vc && !d.x.b.bw && free >= 2.5 && d.x.ov >= 2.5 && !frontOnStreet(d.x.b, r.F)) res.problems.push({ 项: '沿街', 表: r.沿街, 游戏: `${tag} 朝这条街的墙上没有门窗（没有 fr）` });
           }
           if (r.墙) {
             if (!WALLS.includes(r.墙)) res.notes.push(`墙「${r.墙}」不认识`);
@@ -448,6 +470,10 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         // (Not found where the compact map has the row mostly on another road, inside a junction: for a person to look at.)
         if (!look.ok && !['路口', '巷口'].includes(r.类) && onRoad(r) > 0.7 * len) res.unchecked.push(`${r.类}这段缩小版里大半在别的路上（路口里），查不到，要人看`);
         else if (!look.ok) res.problems.push({ 项: r.类, 表: r.类, 游戏: `这段查不到${look.what}` });
+        // (A mouth is open: no wall along half of it, its ends left out, where the neighbours' walls stop. A garden's wall
+        // closed 韩衙庄 北14's drive from both sides, B141.)
+        const shut = ['路口', '巷口'].includes(r.类) && len >= 2 ? mouthClosed(r) : [];
+        if (shut.length) res.problems.push({ 项: r.类, 表: `${r.类}（开着）`, 游戏: `口子中间被${shut.join('、')}封住一半以上` });
       } else res.unchecked.push(`${r.类}本身（只查了不能有楼）`);
       for (const k of ['层数', '屋顶', '朝向', '沿街', '墙']) if (r[k]) res.unchecked.push(`${k}=${r[k]}（不是楼）`);
     }
@@ -488,7 +514,18 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     const sorted = [...list].sort((a, b) => lo(a) - lo(b));
     for (let i = 1; i < sorted.length; i++) {
       const gap = lo(sorted[i]) - hi(sorted[i - 1]);
-      if (gap <= 0.5) continue;
+      if (gap <= 0.5) {
+        // Two houses the table has wall to wall, at one building line, stand so: both trimmed alike for a corner house
+        // at one end left a 3 m slit at the other (观前街 南35、36, B141). MEET m, what a house's ends are trimmed by.
+        const A = results.find((x) => x.line === sorted[i - 1].line), B = results.find((x) => x.line === sorted[i].line);
+        if (A?.ext && B?.ext && A.ext.road < 0.5 && B.ext.road < 0.5 && Math.abs(A.ext.back - B.ext.back) < 2 && Math.abs(A.ext.tback - B.ext.tback) < 2) {
+          const ub = [A.geo.F.uw(...B.ext.pa)[0], A.geo.F.uw(...B.ext.pb)[0]];
+          const slit = Math.max(Math.min(...ub) - A.ext.b, A.ext.a - Math.max(...ub));
+          B.slit = +slit.toFixed(1);
+          if (slit > MEET) { B.problems.push({ 项: '相接', 表: '和上一行的楼挨着', 游戏: `两栋之间空了 ${slit.toFixed(1)} m` }); B.ok = false; }
+        }
+        continue;
+      }
       const res = results.find((x) => x.line === sorted[i].line) ?? results.find((x) => x.line === sorted[i - 1].line);
       if (!res) continue;
       res.problems.push({ 项: '空档', 表: `${hi(sorted[i - 1])}..${lo(sorted[i])} 没有行`, 游戏: `${gap.toFixed(1)} m 没核` });

@@ -20,8 +20,11 @@ import { paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, ringsOverlap, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
-import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
+import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, FRONTAGE_TABLE_RE, ROAD_TABLE_RE, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
 import { pinyin } from 'pinyin-pro';
+import { arcAt as roadArcAt, checkRoadTable as checkRoadTableNow, roadAt as roadTableAt, tableStretches } from './lib/roadCheck.mjs';
+import { SG_STRIDE } from './lib/roadTable.mjs';
+import { core as PANO_CORE } from './lib/baiduPano.mjs';
 
 const SRC = 'data/suzhou-core.json';
 /** The OpenStreetMap download the full-size map was built from (scripts/fetch-osm.mjs), for its real shops. */
@@ -70,7 +73,22 @@ const nameOf = (n) => (n != null && n >= 0 ? names[n] : '');
 const log = (m) => console.log(m);
 // Streets whose first row both sides is built from their 现实表 (docs/sweep.md, B3 11-07): [cell, road]; and its rows
 // once laid out on the compact map, for the street's finds (SWEEP_FINDS).
-const FRONTAGE_TABLES = readdirSync('docs/sweep').map((f) => f.match(/^([A-H]\d+)-(.+)\.tsv$/)).filter(Boolean).map((m) => [m[1], m[2]]);
+const FRONTAGE_TABLES = readdirSync('docs/sweep').map((f) => f.match(FRONTAGE_TABLE_RE)).filter(Boolean).map((m) => [m[1], m[2]]);
+// The 路面表s (sweep-plan 第 9 步): built from at the end (roadTableStretches, RoadData.sg) and checked after writing.
+const ROAD_TABLE_LIST = readdirSync('docs/sweep').map((f) => f.match(ROAD_TABLE_RE)).filter(Boolean).map((m) => [m[1], m[2]]);
+/**
+ * Every 路面表's stretches on the compact map's ways as they are now (lib/roadCheck.mjs tableStretches; the real map as
+ * the check reads it): Map(way → [{ from, to, codes, lamp, row }]).
+ */
+function roadTableStretches(ways) {
+  const m = { roads: ways, names }, out = new Map();
+  for (const [cell, road] of ROAD_TABLE_LIST) {
+    const r = tableStretches(m, PANO_CORE, cell, road);
+    if (r.error) { log(`[mini] 路面表 ${cell}-${road}：盖不了：${r.error}`); continue; }
+    for (const [way, list] of r.stretches) out.set(way, [...(out.get(way) ?? []), ...list]);
+  }
+  return out;
+}
 const frontageRows = [];
 /** The tables' fixture rows (sweep-plan 第 7 步): { r, road, axis, side, realPoint }. */
 const frontageFixtures = [];
@@ -7029,11 +7047,27 @@ const civicSites = [];
           const [axis, side] = FRONTAGE_SIDES[r.侧], t0 = +r.x从, t1 = +r.x到;
           const F = tableFrameAt(road, ...real.realPoint(axis, side, (t0 + t1) / 2));
           if (!F) { note('没有路'); continue; }
-          const [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
+          let [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
           const back = r.退后m === '' ? null : +r.退后m;
           const row = { r, road, F, u0, u1, back, axis, side, realPoint: real.realPoint };
           frontageRows.push(row);
           if (r.类 === '政府') continue;
+          // Two houses the table has wall to wall meet where the street bends too. Each row lies in its own straight
+          // frame, its ends the table's points (14 m off the middle line) dropped onto the frame's kerb line: across a
+          // bend the two rows' frames turn, and the one shared point lands apart on the outside of the bend (韩衙庄 南43、
+          // 南44 by 16°: 2.3 m between the houses, which frontage-check's 「相接」 found, 11-11) and crossed on the
+          // inside. Both ends go to the middle between the two.
+          if (r.类 === '楼') for (const t of [t0, t1]) {
+            const q = rows.find((x) => x !== r && x.侧 === r.侧 && x.类 === '楼' && [+x.x从, +x.x到].some((v) => Math.abs(v - t) <= 0.5) && Math.abs((+x.退后m || 0) - (back ?? 0)) < 2);
+            const Fq = q && tableFrameAt(road, ...real.realPoint(axis, side, (+q.x从 + +q.x到) / 2));
+            if (!Fq) continue;
+            const P = warp(...real.realPoint(axis, side, t)), ut = F.uw(...P)[0], mine = F.at(ut, F.w0), theirs = Fq.at(Fq.uw(...P)[0], Fq.w0);
+            const apart = Math.hypot(mine[0] - theirs[0], mine[1] - theirs[1]);
+            if (apart < 0.5 || apart > 4) continue;
+            const um = F.uw((mine[0] + theirs[0]) / 2, (mine[1] + theirs[1]) / 2)[0];
+            if (Math.abs(ut - u0) < Math.abs(ut - u1)) u0 = um; else u1 = um;
+            note('拐弯处接上邻栋');
+          }
           // The first row's ground: a 楼 row's to the back of its house, the others' as far back as frontage-check wants
           // nothing standing (退后m − 1, at least 3 m; 6 m without).
           // (A house set in a wall, its row between two wall rows on its side: the tables give walls no 退后m and SWEEP_FINDS
@@ -8054,14 +8088,35 @@ let lanterns = [];
   // them in place of the plain lamps, bare pavements notwithstanding (where there are belts, the lamps are in them).
   const kerbLamps = new Raster(gridBounds, 0.5);
   for (const r of kept) if (r.kl && !r.v) kerbLamps.strokeLine(r.p, r.w / 2 + 1.2);
+  // (第 9 步能盖: a 路面表's 路灯 by stretch, over the way's kl: a lamp by a stretch of 宫灯 is a lantern lamp, by one of
+  // 普通 a plain lamp, by one of 无 none. A lamp goes by the nearest way's stretch, within its pavement.)
+  const tabled = roadTableStretches(kept);
+  const tableLamp = (x, y) => {
+    let best = null;
+    for (const [way, list] of tabled) {
+      const at = roadArcAt(way.p, x, y), reach = way.w / 2 + frontOf(way) + 1.5;
+      if (at.d > reach || (best && at.d - way.w / 2 >= best.edge)) continue;
+      const st = list.find((q) => at.s >= q.from - 0.5 && at.s <= q.to + 0.5);
+      best = { edge: at.d - way.w / 2, lamp: st?.lamp ?? null };
+    }
+    if (!best?.lamp) return null;
+    // (Not a cross street's lamp: no other way nearer.)
+    for (const r of kept) {
+      if (tabled.has(r) || r.u || Math.abs(r.p[0] - x) > 400 || Math.abs(r.p[1] - y) > 400) continue;
+      if (roadArcAt(r.p, x, y).d - r.w / 2 < best.edge - 0.5) return null;
+    }
+    return best.lamp;
+  };
   const plainLamps = [];
-  let kerbLanterns = 0;
+  let kerbLanterns = 0, byTable = 0, dropped = 0;
   for (let i = 0; i + 2 < street.lamps.length; i += 3) {
-    const lamp = street.lamps.slice(i, i + 3);
-    if (kerbLamps.get(lamp[0], lamp[1])) { lanterns.push(...lamp); kerbLanterns++; } else plainLamps.push(...lamp);
+    const lamp = street.lamps.slice(i, i + 3), want = tabled.size ? tableLamp(lamp[0], lamp[1]) : null;
+    if (want) byTable++;
+    if (want === '无') { dropped++; continue; }
+    if (want === '宫灯' || (!want && kerbLamps.get(lamp[0], lamp[1]))) { lanterns.push(...lamp); kerbLanterns++; } else plainLamps.push(...lamp);
   }
   street.lamps = plainLamps;
-  log(`[mini] ${kerbLanterns} lantern lamps at the kerbs`);
+  log(`[mini] ${kerbLanterns} lantern lamps at the kerbs (路面表 ${byTable} lamps by their stretch, ${dropped} left out)`);
   // Nothing parked in a kerb hedge (kh: 新市路), where the shared bikes' rows would stand on other streets.
   const hedgeStrip = new Raster(gridBounds, 0.5), hedgeStreet = new Raster(gridBounds, 0.5);
   for (const r of kept) if (r.kh) { hedgeStrip.strokeLine(r.p, r.w / 2 + 1.8); hedgeStreet.strokeLine(r.p, r.w / 2); }
@@ -10666,7 +10721,10 @@ let yardTrees = 0;
           // (Runs on the ground open where another road crosses: 察院场北's lot lane off 人民路, B115.)
           // (opts.across: right across a road shut behind it, not cut where it crosses: 阊门西街's mouth, B3 桃花坞大街 second
           // road re-sweep.)
-          for (const [pa, pb] of opts.across ? [[a, b]] : openings(street, a, b, !!opts.row)) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
+          // (A run put down by hand before the street had a 现实表 gives way at the table's lane mouths and junctions,
+          // MOUTH_YARDS: 桃花桥路's two low walls of the first sweep ran across 西40's and 西50's mouths, which
+          // frontage-check's 「口子被墙封住」 found, 11-11. Not a table row's own: see openings.)
+          for (const [pa, pb] of opts.across ? [[a, b]] : openings(street, a, b, !!opts.row, !opts.row && (what === 'lowwall' || what === 'hoard'))) finds.push(...[...pa, ...pb].map(r1), KIND[what], opts.n ?? 0, opts.h ?? 0);
           // (A door hood goes on the yard wall it is listed with, and a parked loader stands before one: neither takes
           // the walls away, B3 fourth re-sweep.)
           clearAlong(a, b, 1.5, what !== 'doorHood' && what !== 'loader' && what !== 'rubble' && what !== 'tarpTable');
@@ -11173,6 +11231,61 @@ const stationSquare = buildStationSquare({
   vehicles: street.vehicles, signs: street.signs, amenities: estateFix, poles, sites, streetWalls: frontage.walls, busStops, green, plazas, pois, yardWalls,
 }, log);
 for (const r of kept) { delete r.mp; delete r.lu; }
+// 路面表 能盖 (sweep-plan 第 9 步第三项, ISSUES R64): each table's 段 rows on its street's ways as stretches, RoadData.sg
+// [from, to, 中线, 边线, 路缘] (lib/roadTable.mjs), which markings.ts paints in place of the way's own rule; then its point
+// rows the check finds nothing for (公交港湾线, 黄网格, 斑马线, 导向箭头, 减速带) put in the paint the check looks for, as
+// the 现实表's fixture rows go into SWEEP_FINDS. (Rows something hand-placed already answers stay as they are.)
+{
+  const tabled = roadTableStretches(kept);
+  let n = 0;
+  for (const r of kept) delete r.sg;
+  for (const [way, list] of tabled) { way.sg = list.flatMap((q) => [r1(q.from), r1(q.to), ...q.codes]); n += list.length; }
+  const R3 = (v) => Math.round(v * 1000) / 1000;
+  const m = { roads: kept, names, paintMarks, yellowBoxes, poles, trees: street.trees, lamps: street.lamps, lanterns, amenities: estateFix };
+  const made = [];
+  for (const [cell, road] of ROAD_TABLE_LIST) {
+    const rep = checkRoadTableNow(m, PANO_CORE, cell, road);
+    if (rep.error) continue;
+    const G = roadTableAt(m, PANO_CORE, road, rep.axis);
+    const { readRoadTable } = await import('./lib/roadTable.mjs');
+    const { rows, points } = readRoadTable(`docs/sweep/${cell}-${road}-路面.tsv`);
+    const ends = rows.flatMap((r) => [+r.x从, +r.x到]), lo = Math.min(...ends), hi = Math.max(...ends);
+    const [plusSide] = rep.axis === 'x' ? ['北'] : ['东'];
+    for (const x of rep.results) {
+      if (x.ok || x.类 === '段' || x.类 === '电线杆' || x.problems.some((p) => p.项 !== '有无')) continue;
+      const pr = points.find((p) => p.line === x.line), t = (x.x从 + x.x到) / 2, L = G.look(t);
+      if (!pr || !L) continue;
+      const w0 = L.W[0], way = w0.r, at = roadArcAt(way.p, w0.px, w0.py), ang = Math.atan2(at.dy, at.dx);
+      // The side the row is on: N's way (+1) for 北/东; s 1 for the left of the way's a→b.
+      const sideN = pr.侧 ? (pr.侧 === plusSide ? 1 : -1) : 0, left = Math.sign(-at.dy * L.N[0] + at.dx * L.N[1]) || 1;
+      const kerbOff = (wid) => sideN * left * (way.w / 2 - 0.3 - wid / 2);
+      const at2 = (o) => [w0.px - at.dy * o, w0.py + at.dx * o];
+      if (x.类 === '黄网格') {
+        const wid = sideN ? 2.2 : way.w - 0.6, [bx, by] = at2(sideN ? kerbOff(wid) : 0);
+        yellowBoxes.push(r1(bx), r1(by), R3(ang), 6, r1(wid));
+      } else if (x.类 === '公交港湾线') {
+        const s = sideN * left || 1, [bx, by] = at2(s * (way.w / 2 - 0.3 - 1.1));
+        // (Turned so the kerb is on its left, +w in markings.ts.)
+        paintMarks.push(2, r1(bx), r1(by), R3(s > 0 ? ang : ang + Math.PI), 18, 2.2);
+      } else if (x.类 === '斑马线') {
+        paintMarks.push(0, r1(w0.px), r1(w0.py), R3(ang), 4, r1(way.w - 0.6));
+      } else if (x.类 === '减速带') {
+        paintMarks.push(8, r1(w0.px), r1(w0.py), R3(ang), 0.4, r1(way.w - 0.6));
+      } else if (x.类 === '导向箭头') {
+        // In the lane toward the nearer end of the table (where the street meets the junction it is painted for).
+        const toward = t - lo < hi - t ? lo : hi, Q = G.look(toward + (toward === lo ? 3 : -3));
+        if (!Q) continue;
+        let tx = at.dx, ty = at.dy;
+        if (tx * (Q.P[0] - L.P[0]) + ty * (Q.P[1] - L.P[1]) < 0) { tx = -tx; ty = -ty; }
+        const strip = way.sg || way.pk ? 2.2 : 0, lane = (way.w / 2 - strip) / 2;
+        paintMarks.push(7, r1(w0.px + ty * lane), r1(w0.py - tx * lane), R3(Math.atan2(ty, tx)), 4.5, 2);
+      } else continue;
+      made.push(`${road}${x.类}${pr.侧 ?? ''}@${t}`);
+    }
+  }
+  log(`[mini] 路面表照表盖：${tabled.size} 条路 ${n} 段按段画${made.length ? `；点状补 ${made.join('、')}` : ''}`);
+}
+
 const world = {
   meta: {
     ...core.meta,
@@ -11293,5 +11406,19 @@ if (!process.env.NO_FRONTAGE_CHECK && FRONTAGE_TABLES.length) {
     if (rep.error) { log(`[mini] 现实表 ${cell}-${road}：读不了：${rep.error}`); continue; }
     log(`[mini] 现实表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}`);
     for (const x of rep.results.filter((x) => !x.ok).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.侧} ${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」`).join('；')}`);
+  }
+}
+// 路面表核对 (lib/roadCheck.mjs, sweep-plan 第 9 步): every docs/sweep/<cell>-<road>-路面.tsv on the map just written. Not
+// built from yet (第 9 步 第三项), so a row not right says what the road data lacks. (NO_FRONTAGE_CHECK=1 skips it too.)
+const ROAD_TABLES = readdirSync('docs/sweep').map((f) => f.match(ROAD_TABLE_RE)).filter(Boolean).map((m) => [m[1], m[2]]);
+if (!process.env.NO_FRONTAGE_CHECK && ROAD_TABLES.length) {
+  const { checkRoadTable } = await import('./lib/roadCheck.mjs');
+  const { core: realCore } = await import('./lib/baiduPano.mjs');
+  const written = JSON.parse(json);
+  for (const [cell, road] of ROAD_TABLES) {
+    const rep = checkRoadTable(written, realCore, cell, road);
+    if (rep.error) { log(`[mini] 路面表 ${cell}-${road}：读不了：${rep.error}`); continue; }
+    log(`[mini] 路面表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行`);
+    for (const x of rep.results.filter((x) => !x.ok).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.类} ${x.x从}..${x.x到}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」`).join('；')}`);
   }
 }
