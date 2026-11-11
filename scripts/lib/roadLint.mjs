@@ -23,7 +23,7 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
   const errors = [], hints = [];
   let read;
   try { read = readRoadTable(table); } catch (e) { return { table, errors: [`读不了 ${table}：${e.message}`], hints }; }
-  const { rows, points, axis: written, errors: readErrors } = read;
+  const { rows, nodata, points, axis: written, errors: readErrors } = read;
   if (readErrors.length) return { table, errors: readErrors, hints };
   const axis = written ?? streetAxis(core, road);
   if (!axis) return { table, errors: [`现实地图里没有 ${road}`], hints };
@@ -35,8 +35,8 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
   const sideErr = (r, col, v) => { if (wrongSides.includes(v)) errors.push(`${at(r)}：${col}「${r[col]}」写的是${v}，${road}是${axis === 'x' ? '东西' : '南北'}走向，用${sides.join('/')}`); };
 
   // ----- 段 rows end to end -----
-  const sorted = [...rows].sort((a, b) => lo(a) - lo(b) || hi(a) - hi(b));
-  if (!sorted.length) errors.push('没有「段」行');
+  const sorted = [...rows, ...nodata].sort((a, b) => lo(a) - lo(b) || hi(a) - hi(b));
+  if (!sorted.length) errors.push('没有「段」行（没有全景的写一行「无资料」）');
   sorted.forEach((r, i) => {
     if (hi(r) - lo(r) < 0.1) errors.push(`${at(r)}：x从 = x到，长度为 0（点状的类写斑马线等）`);
     if (!i) return;
@@ -67,7 +67,7 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
     if (filled.length) hints.push(`${at(r)}：${r.类}是点状的行，${filled.join('、')}不看`);
   }
   for (const r of rows) if (r.侧) hints.push(`${at(r)}：段行的侧不看`);
-  for (const r of [...rows, ...points]) {
+  for (const r of [...rows, ...nodata, ...points]) {
     if (!r.依据) errors.push(`${at(r)}：依据是空的`);
     else if (!YM.test(r.依据)) errors.push(`${at(r)}：依据「${r.依据.slice(0, 30)}」没有年月（写成 2022-09）`);
   }
@@ -77,7 +77,7 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
   try { box = cellBox(cell); } catch (e) { errors.push(e.message); }
   const A = axis === 'x' ? 0 : 1, B = 1 - A, outside = [];
   const real = realStreet(core, road);
-  for (const r of [...rows, ...points]) {
+  for (const r of [...rows, ...nodata, ...points]) {
     const out = box ? Math.max(box[A] - lo(r), hi(r) - box[2 + A], 0) : 0;
     if (out > OUT_OK) errors.push(`${at(r)}：${axis} ${lo(r)}..${hi(r)} 出了 ${cell} 格（${box[A]}..${box[2 + A]}）${out.toFixed(0)} m`);
     else if (out > 1) outside.push(out);

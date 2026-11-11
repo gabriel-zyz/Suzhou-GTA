@@ -106,7 +106,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     if (r.hb) {
       // (Only the two bands at the walls: a sheet the whole width under the brick would show through it further off,
       // the ground layers being pulled toward the camera in depth.)
-      if (s === RoadStandard.Lane && r.w < 5.5) addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
+      if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
       continue;
     }
     if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, y, COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, y, COLORS.footway); continue; }
@@ -118,11 +118,11 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
       continue;
     }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
-    if (s === RoadStandard.Lane && r.w < 5.5) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
+    if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
     // wider, so no ground shows in the hand's breadth between them; with flower boxes between them
     // (道前街) the asphalt runs on under the boxes.
-    const wide = s === RoadStandard.Lane && r.w < 5.5 ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
+    const wide = s === RoadStandard.Lane && (r.w < 5.5 || r.nw) ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
     addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)], trackLanes(r, s));
   }
   // Under each junction where a street ends, asphalt out to its reach, below every street there: no bare ground

@@ -46,7 +46,8 @@ const HEDGE_SIDE = TINT.hedge.clone().multiplyScalar(HEDGE_GAIN), HEDGE_TOP = TI
  * 小马路, 1.2 m along a lane 5.5 m wide or more; none along narrower lanes, pedestrian and stone
  * streets, which are paved to the walls. Only the first two are wide enough for the tactile strip.
  */
-export function walkWidth(e: { k: RoadClass; w: number; s?: RoadStandard | null }): number {
+export function walkWidth(e: { k: RoadClass; w: number; s?: RoadStandard | null; nw?: boolean | 1 }): number {
+  if (e.nw) return 0;
   const s = e.s === undefined ? standardOf(e as { k: RoadClass }) : e.s;
   if (s === RoadStandard.Main) return 3.4;
   if (s === RoadStandard.Street) return 2.6;

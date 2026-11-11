@@ -292,7 +292,16 @@ export function gateCell(root, id, { check = true } = {}) {
     if (r.status !== 0) problems.push(`${id} ${road}：frontage-check 没过（${sum}）`);
     state.push(`| ${road} | 有 | ${lintLine} | ${sum} |`);
   }
-  for (const road of check ? cellRoadTables(root, id) : []) {
+  // (Every named street also has a 路面表, sweep-plan 第 9 步: the lanes, lines and kerbs are judged from the table, not
+  // from pictures, T43.)
+  for (const road of new Set([...tables, ...cellRoadTables(root, id)])) {
+    const t = join(root, 'docs/sweep', `${id}-${road}-路面.tsv`);
+    if (!existsSync(t)) {
+      problems.push(`${id} ${road}：没有路面表 ${t}（docs/sweep/roles/记路面表.md）`);
+      state.push(`| ${road}（路面） | **没有** | | |`);
+      continue;
+    }
+    if (!check) { state.push(`| ${road}（路面） | 有 | | |`); continue; }
     const lint = spawnSync(process.execPath, [join(root, 'scripts/frontage-lint.mjs'), id, road, '路面'], { cwd: root, encoding: 'utf8' });
     const lintLine = (lint.stdout.match(/表检[^\n]*：([^\n]*)/) ?? [, lint.stderr.trim().split('\n').pop()])[1];
     if (lint.status !== 0) problems.push(`${id} ${road} 路面表：表检没过（${lintLine}）`);

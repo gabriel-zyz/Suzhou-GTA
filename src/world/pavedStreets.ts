@@ -61,9 +61,10 @@ const SPINE = 0.9, SPINE_BAY = FACADE_LAYOUT[Facade.SlabBand].bay;
 const BALL = 0.28, BALL_IN = 1.2;
 export const BALL_RADIUS = BALL;
 /** The brick lanes' facade kinds by `hb` (types.ts). */
-const BRICK_KINDS: Record<number, number> = { 1: Facade.Herringbone, 2: Facade.BrickBond, 3: Facade.BrickAlong, 4: Facade.BrickOld };
+// (5: poured concrete, a lane a 路面表 has in 水泥 — the compound walls' bare cement, a joint every 3 m; R65.)
+const BRICK_KINDS: Record<number, number> = { 1: Facade.Herringbone, 2: Facade.BrickBond, 3: Facade.BrickAlong, 4: Facade.BrickOld, 5: Facade.WallCement };
 /** How far out a brick lane's brick reaches: its kerbs, or for a lane too narrow for pavements the concrete band at the walls. */
-const brickHalf = (e: GraphEdge) => e.w / 2 + (e.s === RoadStandard.Lane && e.w < 5.5 ? APRON - EDGE_BAND : 0);
+const brickHalf = (e: GraphEdge) => e.w / 2 + (e.s === RoadStandard.Lane && (e.w < 5.5 || e.nw) ? APRON - EDGE_BAND : 0);
 /** A lane of asphalt with brick by the walls (殿基巷): the brick reaches this far in over the asphalt's edge. */
 const SIDE_IN = 0.8;
 /**
@@ -197,11 +198,13 @@ export class PavedStreets {
         const beats = (o: GraphEdge, node: number) => through(o, node) !== through(e, node) ? through(o, node) : o.w !== e.w ? o.w > e.w : o.id < e.id;
         const end = (node: number) => {
           const others = graph.nodes[node].edges.map((id) => graph.edges[id]).filter((o) => o !== e && o.s !== null);
-          if (others.length === 1 && !(road.hb && !brickOf(others[0]) && others[0].s !== RoadStandard.Lane)) return 0;
+          if (others.length === 1 && !(road.hb && !brickOf(others[0]) && others[0].s !== RoadStandard.Lane && !(same(others[0], e) && others[0].s !== null && others[0].s >= RoadStandard.Pedestrian))) return 0;
           // (Two pieces of one lane meet end to end at the joint, neither giving way to the other: the one that lost
           // started half a width past the joint, and where a third street met there that left a square of bare ground
           // across the lane, 曹胡徐巷 at 佛兰弄, ISSUES B139.)
-          return Math.max(0, ...others.map((o) => (same(o, e) && brickOf(o) ? 0 : !brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
+          // (Nor where it goes on as a paved piece of itself, end to end: a 路面表 cuts 施相公弄 from slabs to concrete, R65.)
+          const pavedOn = (o: GraphEdge) => same(o, e) && o.s !== null && o.s >= RoadStandard.Pedestrian;
+          return Math.max(0, ...others.map((o) => (same(o, e) && (brickOf(o) || pavedOn(o)) ? 0 : !brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
         };
         const t0 = end(e.a), t1 = e.line.length - end(e.b);
         const kind = road.hb ? BRICK_KINDS[road.hb] ?? Facade.BrickBond : Facade.BrickBond;

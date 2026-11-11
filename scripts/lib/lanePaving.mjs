@@ -289,7 +289,7 @@ function lengthOf(p) {
 }
 
 /** A polyline cut at distances `at` (ascending) along it: the pieces, each starting where the last ends. */
-function cutAt(p, at) {
+export function cutAt(p, at) {
   const parts = [];
   let cur = [p[0], p[1]], t = 0, k = 0;
   for (let i = 2; i < p.length; i += 2) {
@@ -298,6 +298,10 @@ function cutAt(p, at) {
       const f = (at[k] - t) / L, x = r1(p[i - 2] + (p[i] - p[i - 2]) * f), y = r1(p[i - 1] + (p[i + 1] - p[i - 1]) * f);
       if ((x !== cur[cur.length - 2] || y !== cur[cur.length - 1]) && (x !== p[i] || y !== p[i + 1])) {
         cur.push(x, y);
+        parts.push(cur);
+        cur = [x, y];
+      } else if (x === cur[cur.length - 2] && y === cur[cur.length - 1] && cur.length >= 4) {
+        // (A cut on a vertex itself: the way parts there.)
         parts.push(cur);
         cur = [x, y];
       }

@@ -368,7 +368,7 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     const kinds = new Map<string, number>();
     const byWall = (x: number, y: number) => {
       let hit = false;
-      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && (e.w < 5.5 || e.nw) && d < e.w / 2 + APRON) hit = true; });
       return hit;
     };
     const at = (x: number, y: number, what: string) => {
@@ -416,7 +416,7 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     /** The 1.1 m by the walls of a narrow lane (its apron), where the junction's fill runs up to the houses. */
     const byWall = (x: number, y: number) => {
       let hit = false;
-      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && e.w < 5.5 && d < e.w / 2 + APRON) hit = true; });
+      graph.forEachNear(x, y, 8, (e: GraphEdge, _s: number, d: number) => { if (!hit && e.s === RoadStandard.Lane && (e.w < 5.5 || e.nw) && d < e.w / 2 + APRON) hit = true; });
       return hit;
     };
     const onRoad: [number, number, string][] = [], blocking: [number, number, string][] = [];

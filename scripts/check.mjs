@@ -52,8 +52,8 @@ const CHECKS = {
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、删一行，去掉门窗、拉开两栋、巷口横墙都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
-  'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、删一行、加减速带都报不对（没报的次数）', 'T41', 0],
-  'road-tables': ['路面表过表检、核对读得了（表检有错的表；不对几行只列不算）', 'T41', 0],
+  'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65', 0],
+  'road-tables': ['路面表过表检、逐行核对全对（有错或有不对行的表）', 'T41 R65', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -371,6 +371,9 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
       trial('改车道数', '车道数', set('车道数', String(+cells[col('车道数')] + 1)));
       trial('改行道树', '行道树', set('行道树', cells[col('行道树')] === '无' ? '法桐' : '无'));
       trial('改路灯', '路灯', set('路灯', cells[col('路灯')] === '无' ? '灯笼' : '无'));
+      // (R65: bays read per half and left out at junction mouths, edge lines likewise: still caught along a row.)
+      trial('改停车格', '停车格', set('停车格', cells[col('停车格')] === '无' ? '两侧' : '无'));
+      trial('改边线', '边线', set('边线', other('边线', ['黄实', '白实'])));
       // (Two rows only: the first one cut 5 m short leaves the hole.)
       if (segRows.length >= 3) trial('删一行', '空档', (copy) => copy.splice(segRows[1][1], 1));
       else trial('短一截', '空档', (copy) => { const cs = copy[segRows[0][1]].split('\t'); cs[2] = String(+cs[2] - 5); copy[segRows[0][1]] = cs.join('\t'); });
@@ -379,8 +382,8 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
     rmSync(dir, { recursive: true, force: true });
     record('road-selftest', bad.length, bad);
   }
-  // Every 路面表 passes its lint and reads in the check. (Its rows aren't all right yet: the road data isn't built from
-  // them until 第 9 步's third part; how many are wrong is listed, not counted.)
+  // Every 路面表 passes its lint and its check row by row (R65: the road data is built from them since 第 9 步's second
+  // half, so a row going wrong is a regression).
   if (!only || only.includes('road-tables')) {
     const { readdirSync } = await import('node:fs');
     const { ROAD_TABLE_RE } = await import('./lib/frontageTable.mjs');
@@ -390,7 +393,7 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
       if (!m) continue;
       const lint = lintRoadTable(realCore, m[1], m[2]), rep = checkRoadTable(world, realCore, m[1], m[2]);
       seen.push(`${m[1]}-${m[2]}-路面：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
-      if (lint.errors.length || rep.error) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
+      if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : rep.bad ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
     }
     record('road-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
   }

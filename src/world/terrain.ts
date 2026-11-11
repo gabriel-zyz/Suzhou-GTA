@@ -585,7 +585,7 @@ export class Terrain {
       const s = standardOf(r);
       let hw = r.w / 2, y = roadLevel(r.s, r.k);
       if (isPaved(s)) { hw += APRON; y = SURFACE_Y.road[RoadClass.Pedestrian]; }
-      else if (s === RoadStandard.Lane && r.w < 5.5) hw += APRON;
+      else if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) hw += APRON;
       else if (s !== null && r.m) hw += r.m === 3 ? PLANTER_GAP / 2 + 0.05 : 0.2;
       this.roadHw.set(i, hw);
       this.roadY.set(i, y);

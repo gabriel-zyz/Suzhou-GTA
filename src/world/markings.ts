@@ -357,18 +357,59 @@ const ownKerb = (e: GraphEdge): number => (paintsBikeLanes(e) ? 1 : e.bays ? 6 :
  * white, 2 single yellow (no waiting); kerb bits 1 a non-motor lane painted off along each kerb, 2 bays right of a→b, 4
  * left. Lane lines between motor lanes only with nothing along the kerbs, as the way's own rule.
  */
-function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, y: number, centre: number, edge: number, kerb: number, zebra: Keep | undefined, turns: TurnLanes): void {
+function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: number, y: number, centre: number, edge: number, kerb: number, zebra: Keep | undefined, turns: TurnLanes, o0 = t0, o1 = t1): void {
   if (t1 - t0 < 0.3) return;
   const half = e.w / 2, lane = e.s !== null && e.s >= RoadStandard.Lane;
-  if (centre < 0) centre = lane ? 0 : ownCentre(e);
-  if (kerb < 0) kerb = lane ? 0 : ownKerb(e);
   const yellowDash = (o: number) => {
     for (let s = t0 + 1; s < t1 - 0.3; s += DASH + GAP) band(paint, graph, e, s, Math.min(t1, s + DASH), o - LINE / 2, o + LINE / 2, y, COLOR.yellow, zebra);
   };
+  if (e.oneway && !lane) {
+    // A one-way half of a dual carriageway (R65): its share of the stretch. The middle line, where the halves are drawn
+    // together across one (median 2), painted whole by the half heading east (north on a north–south street) on the edge
+    // the two share; a railing's or a belt's middle is the way's own. Its kerb edge line, non-motor lane or bays on its
+    // kerb side (right of travel, e.oneway's side); a non-motor lane behind a railing or a belt (-1) the way's own.
+    const na = graph.nodes[e.a], nb = graph.nodes[e.b], dx = nb.x - na.x, dy = nb.y - na.y;
+    const paints = Math.abs(dx) >= Math.abs(dy) ? dx > 0 : dy > 0;
+    if (e.median === 2 && paints && centre > 0) {
+      const o = -e.oneway * half;
+      if (centre === 1) yellowDash(o);
+      else if (centre === 2) band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, zebra);
+      else if (centre === 3) for (const d of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o + d - 0.06, o + d + 0.06, y, COLOR.yellow, zebra);
+      else if (centre === 4) { band(paint, graph, e, t0, t1, o + 0.07, o + 0.19, y, COLOR.yellow, zebra); yellowDash(o - 0.13); }
+    }
+    // (The rest stops at the junctions: o0..o1.)
+    t0 = o0; t1 = o1;
+    if (t1 - t0 < 0.3) return;
+    const side = e.oneway;
+    // (Beside a railing or a belt, the yellow line along its middle edge as the way's own rule paints it; lines between
+    // its motor lanes; the line before a non-motor lane behind a railing or belt.)
+    if (e.median && e.median !== 2 && e.w >= 6) { const o = -side * (half - 0.25); band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, zebra); }
+    if (e.w >= 6) {
+      const width = e.w - e.fence - e.belt, n = laneCount(e, width);
+      for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, side * (-half + (i * width) / n), y, 0, 0, zebra);
+      if (e.fence) { const o = side * (half - e.fence - (e.belt ? e.belt + 0.35 : 0)); band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra); }
+    }
+    if (edge === 1) band(paint, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white, zebra);
+    else if (edge === 2) band(paint, graph, e, t0, t1, side * (half - 0.25) - 0.06, side * (half - 0.25) + 0.06, y, COLOR.yellow, zebra);
+    if (kerb < 0) return;
+    // (kerb 8: behind its own railing or belt, whose line before the non-motor lane is painted above; only bays here.)
+    if ((kerb & (side > 0 ? 2 : 4)) !== 0) {
+      const o = side * (half - PARKING_BAY);
+      band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
+      const [i0, i1] = side > 0 ? [o, side * (half - 0.35)] : [side * (half - 0.35), o];
+      for (let s = t0; s <= t1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - BAY_TICK), Math.min(t1, s + BAY_TICK), i0, i1, y, COLOR.white, zebra);
+    } else if (kerb & 1 && !(kerb & 8)) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white, zebra);
+    return;
+  }
+  if (centre < 0) centre = lane ? 0 : ownCentre(e);
+  if (kerb < 0) kerb = lane ? 0 : ownKerb(e);
+  else if (kerb & 8) kerb = lane ? kerb & 6 : ownKerb(e);
   if (centre === 1) yellowDash(0);
   else if (centre === 2) band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow, zebra);
   else if (centre === 3) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow, zebra);
   else if (centre === 4) { band(paint, graph, e, t0, t1, 0.07, 0.19, y, COLOR.yellow, zebra); yellowDash(-0.13); }
+  t0 = o0; t1 = o1;
+  if (t1 - t0 < 0.3) return;
   for (const side of [1, -1]) {
     if (edge === 1) band(paint, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white, zebra);
     else if (edge === 2) band(paint, graph, e, t0, t1, side * (half - 0.25) - 0.06, side * (half - 0.25) + 0.06, y, COLOR.yellow, zebra);
@@ -430,8 +471,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   for (const e of graph.edges) {
     // (Nor a street shut to the town's traffic behind a gate or a site's hoarding, nt: 阊门西街 under works, 桃花坞大街 2022-09
     // #5 looking 167°, no centre line; B3 road re-sweep.)
-    // (A 路面表's stretches, RoadData.sg: on a two-way street or a lane, painted by their codes, ISSUES R64.)
-    const sgOn = !!e.sg && (!e.oneway || (e.s !== null && e.s >= RoadStandard.Lane));
+    // (A 路面表's stretches, RoadData.sg: painted by their codes, a dual carriageway's halves their share, ISSUES R64, R65.)
+    const sgOn = !!e.sg;
     if (e.elevated || e.a === e.b || e.s === null || (e.s > RoadStandard.Street && !e.noParking && !sgOn) || e.gated) continue;
     const L = e.line.length;
     // Does it cross a flat deck anywhere?
@@ -536,18 +577,28 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     };
     if (!sgOn) { own(t0, t1); continue; }
     // The stretches over t0..t1, and the way's own rule between them.
+    // (Its middle line runs on across the mouth of a lane or a paved street, where the street itself goes straight on and
+    // nothing else meets it there: the panoramas' centre lines don't stop for an alley, 邵磨针巷 2019-04. Edge lines and
+    // bays stop as at any junction. R65.)
+    const through = (node: number): boolean => {
+      const arms = graph.nodes[node].edges;
+      return e.name >= 0 && arms.filter((id) => graph.edges[id].name === e.name).length === 2
+        && arms.every((id) => graph.edges[id].name === e.name || (graph.edges[id].s ?? RoadStandard.Lane) >= RoadStandard.Lane);
+    };
+    const c0 = j0 && through(e.a) ? 0 : t0, c1 = j1 && through(e.b) ? L : t1;
     const sg = e.sg!, pieces: [number, number, number][] = [];
     for (let k = 0; k + 4 < sg.length; k += 5) {
-      const p0 = Math.max(t0, sg[k]), p1 = Math.min(t1, sg[k + 1]);
+      const p0 = Math.max(c0, sg[k]), p1 = Math.min(c1, sg[k + 1]);
       if (p1 - p0 > 0.05) pieces.push([p0, p1, k]);
     }
     pieces.sort((p, q) => p[0] - q[0]);
-    let at = t0;
+    let at = c0;
     for (const [p0, p1, k] of pieces) {
-      if (p0 - at > 0.5 && (sd <= RoadStandard.Street || e.noParking)) own(at, p0);
-      stretch(paint, graph, e, Math.max(p0, at), p1, y, sg[k + 2], sg[k + 3], sg[k + 4], nearZebra(e) ? offZebra : undefined, turns);
+      if (Math.min(p0, t1) - Math.max(at, t0) > 0.5 && (sd <= RoadStandard.Street || e.noParking)) own(Math.max(at, t0), Math.min(p0, t1));
+      stretch(paint, graph, e, Math.max(p0, at), p1, y, sg[k + 2], sg[k + 3], sg[k + 4], nearZebra(e) ? offZebra : undefined, turns, Math.max(p0, at, t0), Math.min(p1, t1));
       at = Math.max(at, p1);
     }
+    at = Math.max(at, t0);
     if (t1 - at > 0.5 && (sd <= RoadStandard.Street || e.noParking)) own(at, t1);
   }
 

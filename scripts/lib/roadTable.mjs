@@ -10,11 +10,14 @@
 // overlaps), each with all of 车道数..路灯 (铺法 may be empty). The point rows (类 斑马线 黄网格 导向箭头 公交港湾线 减速带
 // 电线杆) are one place each, x从 = x到, apart from the run of 段 rows like a 现实表's fixture rows; 电线杆 may be a run,
 // x从..x到. 侧 only for the point rows, where it matters (a bus bay's lines, poles down one side), else empty.
+// 类 无资料: a stretch with no panorama to go by (as a 现实表's), x从..x到 with 依据 and 说明 only; it counts in the run
+// of 段 rows and isn't checked.
 
 import { readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 
 export const SEGMENT = '段';
+export const NO_DATA = '无资料';
 export const POINTS = ['斑马线', '黄网格', '导向箭头', '公交港湾线', '减速带', '电线杆'];
 /** Point rows that may run x从..x到 (a row of poles). */
 export const POINT_RUNS = ['电线杆'];
@@ -48,7 +51,7 @@ export function tableAxis(text) {
   return m ? (m[1] === '东西' ? 'x' : 'y') : null;
 }
 
-/** { rows (段), points, axis (from the comment, or null), errors } — the rows { line, 类, x从, ... } as strings. */
+/** { rows (段), nodata (无资料), points, axis (from the comment, or null), errors } — the rows { line, 类, x从, ... } as strings. */
 export function readRoadTable(file) {
   const text = readFileSync(file, 'utf8');
   let header = null;
@@ -64,10 +67,10 @@ export function readRoadTable(file) {
   if (!header) errors.push('表是空的');
   else for (const c of COLS.slice(0, 13)) if (!header.includes(c)) errors.push(`表头缺「${c}」`);
   for (const r of rows) {
-    if (r.类 !== SEGMENT && !POINTS.includes(r.类)) errors.push(`第 ${r.line} 行：类「${r.类}」不是 ${SEGMENT}/${POINTS.join('/')}`);
+    if (r.类 !== SEGMENT && r.类 !== NO_DATA && !POINTS.includes(r.类)) errors.push(`第 ${r.line} 行：类「${r.类}」不是 ${SEGMENT}/${NO_DATA}/${POINTS.join('/')}`);
     if (!Number.isFinite(+r.x从) || !Number.isFinite(+r.x到) || r.x从 === '' || r.x到 === '') errors.push(`第 ${r.line} 行：x从/x到 不是数`);
   }
-  return { rows: rows.filter((r) => r.类 === SEGMENT), points: rows.filter((r) => r.类 !== SEGMENT), axis: tableAxis(text), errors };
+  return { rows: rows.filter((r) => r.类 === SEGMENT), nodata: rows.filter((r) => r.类 === NO_DATA), points: rows.filter((r) => r.类 !== SEGMENT && r.类 !== NO_DATA), axis: tableAxis(text), errors };
 }
 
 // 能盖 (第 9 步第三项, ISSUES R64): the 段 rows go into the road data as stretches along each way, RoadData.sg, flat
@@ -81,16 +84,17 @@ export const EDGE_CODE = { 无: 0, 白实: 1, 黄实: 2 };
 export const EDGE_NAME = ['无', '白实', '黄实'];
 /**
  * 路缘 (what is along the kerbs), bits: 1 a non-motor lane painted off along each kerb (机非分隔 划线), 2 parking bays
- * along the kerb right of the way's a→b, 4 along its left (a side with bays has no non-motor lane). -1: the table's
- * 机非分隔 is a railing or a belt, which a stretch can't draw: the way's own.
+ * along the kerb right of the way's a→b, 4 along its left (a side with bays has no non-motor lane), 8 the table's 机非分隔
+ * is a railing or a belt: the way's own non-motor lane (a stretch can't draw one), the bays still the row's.
  */
-export const KERB = { BIKE: 1, BAYS_RIGHT: 2, BAYS_LEFT: 4 };
+export const KERB = { BIKE: 1, BAYS_RIGHT: 2, BAYS_LEFT: 4, OWN_SPLIT: 8 };
 /** A 段 row's codes on a way whose right of a→b is the street's +1 side (北/东) when `plusRight`. */
 export function stretchCodes(r, axis, plusRight) {
   const c = CENTRE_CODE[r.中线] ?? -1, e = EDGE_CODE[r.边线] ?? 1;
-  if (r.机非分隔 === '护栏' || r.机非分隔 === '绿化带') return [c, e, -1];
   const [plus] = AXIS_SIDES[axis];
-  let k = r.机非分隔 === '划线' ? KERB.BIKE : 0;
+  // (Behind a railing or a belt, OWN_SPLIT: the way's own non-motor lane, its bays still the row's — 景德路's along the
+  // service lane beyond the belt, R65.)
+  let k = r.机非分隔 === '划线' ? KERB.BIKE : r.机非分隔 === '护栏' || r.机非分隔 === '绿化带' ? KERB.OWN_SPLIT : 0;
   const right = plusRight ? KERB.BAYS_RIGHT : KERB.BAYS_LEFT, left = plusRight ? KERB.BAYS_LEFT : KERB.BAYS_RIGHT;
   if (r.停车格 === '两侧') k |= KERB.BAYS_RIGHT | KERB.BAYS_LEFT;
   else if (r.停车格 !== '无') k |= r.停车格 === plus ? right : left;

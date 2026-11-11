@@ -43,7 +43,7 @@ export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> =
     const s = standardOf(r);
     if (s === null) return;
     const paved = isPaved(s) || !!r.hb;
-    const hw = r.w / 2 + (paved || (s === RoadStandard.Lane && r.w < 5.5) ? APRON : 0);
+    const hw = r.w / 2 + (paved || (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) ? APRON : 0);
     const out = hw + walkWidth(r);
     for (let j = 0; j < r.p.length; j += 2) {
       if ((users.get(`${r.p[j]},${r.p[j + 1]}`) ?? 0) < 2) continue;

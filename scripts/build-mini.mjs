@@ -16,13 +16,13 @@ import { placeBusStops } from './lib/busstops.mjs';
 import { divideStreet, separateCarriageways } from './lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, FRONTAGE, layFrontages, locateProfiles, PROFILES, sectionEnd, streetAxis, WALL_COLOR, wayOf } from './lib/streetProfiles.mjs';
 import { APRON, STD, classifyRoads, driveThroughPaved, fixMappedLanes, frontOf, laneCounts, walkOf, walkedLanes } from './lib/roadStandard.mjs';
-import { paveLanes } from './lib/lanePaving.mjs';
+import { cutAt as cutWayAt, paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, ringsOverlap, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
 import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, FRONTAGE_TABLE_RE, ROAD_TABLE_RE, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
 import { pinyin } from 'pinyin-pro';
-import { arcAt as roadArcAt, checkRoadTable as checkRoadTableNow, roadAt as roadTableAt, tableStretches } from './lib/roadCheck.mjs';
+import { arcAt as roadArcAt, checkRoadTable as checkRoadTableNow, roadAt as roadTableAt, tableStretches, TREE_SLACK } from './lib/roadCheck.mjs';
 import { SG_STRIDE } from './lib/roadTable.mjs';
 import { core as PANO_CORE } from './lib/baiduPano.mjs';
 
@@ -1823,6 +1823,150 @@ const pois = core.pois
 log(`[mini] road standards: ${JSON.stringify(classifyRoads(kept, nameOf))}`);
 // Lanes paved in brick, as the panoramas show (lib/lanePaving.mjs, ISSUES R61): cut where the paving changes.
 log(`[mini] lane paving: ${JSON.stringify(paveLanes(kept, nameOf, warp))}`);
+// 路面表 by stretch (sweep-plan 第 9 步, ISSUES R65): what a way holds whole — its motor lanes each way (ln) and its surface
+// (s, hb) — set from the table's rows, the way cut where they change (as the lane paving cuts; the first piece keeps the
+// way's place in the list, the rest go on the end). 路面: 沥青 or 砖 on a paved street makes it a lane shut to the town's
+// traffic (nt) without pavements (nw; 太监弄, 北局), 石板 a paved street, 弹石 an old lane's setts, 水泥 poured concrete
+// (hb 5). A dual carriageway's half also takes its middle (m) and a railing for its non-motor lane's belt. 车道数: ln on a street, a dual carriageway's half, or a lane with a centre line (0 leaves the way's own).
+log(`[mini] 路面表切路: ${JSON.stringify(cutByRoadTables(kept))}`);
+function cutByRoadTables(roads) {
+  const stats = { ways: 0, cut: 0, ln: 0, surface: 0, cement: 0 };
+  const BOND = { 人字纹: 1, 横排错缝: 2, 顺排: 3, 老砖: 4 };
+  const want = (r, codes) => ({ kerb: codes?.[2] ?? -1, ln: +r.车道数 || 0, surface: r.路面, hb: r.路面 === '砖' ? BOND[r.铺法] ?? 2 : r.路面 === '水泥' ? 5 : 0, centre: r.中线, split: r.机非分隔 });
+  const PAINTED = new Set(['单黄虚', '单黄实', '双黄实', '黄虚实', '无']);
+  /** What a row makes of a way (in place); 'cement' when it can't be drawn. */
+  const apply = (r, w) => {
+    if (w.surface === '沥青' || w.surface === '砖' || w.surface === '水泥') {
+      if (r.s === STD.PEDESTRIAN || r.s === STD.STONE || r.s === STD.OLD_LANE) { if (r.s === STD.PEDESTRIAN) { r.nt = 1; r.nw = 1; if (r.k > 2) r.k = 2; } r.s = STD.LANE; }
+      if (w.hb !== (r.hb ?? 0)) { if (w.hb) r.hb = w.hb; else delete r.hb; delete r.hs; }
+    } else if (w.surface === '石板' && r.s !== STD.PEDESTRIAN && r.s !== STD.STONE) { r.s = STD.PEDESTRIAN; delete r.hb; delete r.hs; }
+    else if (w.surface === '弹石' && r.s !== STD.OLD_LANE) { r.s = STD.OLD_LANE; delete r.hb; delete r.hs; }
+    const lane = r.s >= STD.LANE;
+    if (w.ln && !lane) { r.ln = w.ln; r.lt = 1; }
+    // (A two-way lane: the table's count, 0 a lane not split by direction, 1 one each way — its centre line painted or,
+    // at a junction's mouth, the approach's.)
+    if (lane && (!r.o || r.m)) { if (w.ln) r.ln = w.ln; else delete r.ln; }
+    // A dual carriageway's half: what is down the middle (m: 1 a railing, 2 drawn together across a painted line, 3
+    // flower boxes; a belt is its own geometry and stays), and a railing in place of its non-motor lane's belt.
+    if (r.o && r.m) {
+      if (PAINTED.has(w.centre)) r.m = 2;
+      else if (w.centre === '护栏') r.m = 1;
+      else if (w.centre === '花箱护栏') r.m = 3;
+    }
+    if (r.o && r.f && w.split === '护栏') { delete r.v; delete r.fp; }
+    // (无: the belt and the non-motor lane open, as at a junction or a crossing through the belt, 人民路 2022.)
+    if (r.o && r.f && w.split === '无') { delete r.f; delete r.v; delete r.fp; }
+    // Bays along the kerb (pk), which traffic keeps clear of (turnLanes.ts carLanes): a half's on its kerb (right of
+    // travel), a two-way street's both sides or none (one side only can't be said: its own). lt holds it through laneCounts.
+    if (w.kerb >= 0 && r.s <= STD.STREET) {
+      const bits = w.kerb & 6;
+      if (r.o) { if (bits & (r.o > 0 ? 2 : 4)) r.pk = 1; else delete r.pk; }
+      else if (bits === 6) r.pk = 1;
+      else if (!bits) delete r.pk;
+      r.lt = 1;
+    }
+    return null;
+  };
+  // (A street's count is held through laneCounts by lt, so a row setting it on a street always counts as a change.)
+  const changes = (way, w) => { const c = { ...way }; delete c.lt; apply(c, w); const held = c.lt === 1; delete c.lt; const o = { ...way }; delete o.lt; return JSON.stringify(c) !== JSON.stringify(o) || (held && way.s <= STD.STREET); };
+  // Vertices ways of two streets use (or an unnamed way and another): the junctions; a street's own pieces meeting end
+  // to end aren't one.
+  const users = new Map();
+  roads.forEach((r, i) => {
+    for (let j = 0; j + 1 < r.p.length; j += 2) {
+      const k = `${r.p[j]},${r.p[j + 1]}`;
+      if (!users.has(k)) users.set(k, new Set());
+      users.get(k).add(nameOf(r.n) || `#${i}`);
+    }
+  });
+  const junctions = [...users].filter(([, n]) => n.size >= 2).map(([k]) => k.split(',').map(Number));
+  const junctionAt = (x, y, R) => junctions.some(([jx, jy]) => Math.abs(jx - x) < R && Math.abs(jy - y) < R && Math.hypot(jx - x, jy - y) < R);
+  const pointAlongWay = (p, s) => {
+    let t = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+      if (t + L >= s) { const f = L ? (s - t) / L : 0; return [p[i] + (p[i + 2] - p[i]) * f, p[i + 1] + (p[i + 3] - p[i + 1]) * f]; }
+      t += L;
+    }
+    return [p[p.length - 2], p[p.length - 1]];
+  };
+  for (const [way, list] of roadTableStretches(roads)) {
+    stats.ways++;
+    // Runs of rows that make the same of the way; a run that changes nothing is the way's own (null).
+    const runs = [];
+    for (const q of list) {
+      const w = want(q.r, q.codes), eff = changes(way, w) ? w : null, key = JSON.stringify(eff && [eff.ln, eff.surface, eff.hb, eff.centre, eff.split, eff.kerb]), last = runs[runs.length - 1];
+      if (last && last.key === key && q.from - last.to < 3) last.to = q.to;
+      else runs.push({ key, w: eff, from: q.from, to: q.to });
+    }
+    if (runs.every((x) => !x.w)) continue;
+    let L = 0;
+    for (let i = 2; i < way.p.length; i += 2) L += Math.hypot(way.p[i] - way.p[i - 2], way.p[i + 1] - way.p[i - 1]);
+    // Pieces along the way: [from, what]; before the first run, between runs and after the last the way's own.
+    const pieces = [];
+    const add = (from, w) => { const last = pieces[pieces.length - 1]; if (last && last.key === JSON.stringify(w)) return; pieces.push({ from, w, key: JSON.stringify(w) }); };
+    add(0, null);
+    let at = 0;
+    for (const run of runs) {
+      const a = Math.max(0, run.from), b = Math.min(L, run.to);
+      if (a - at > 2) add(at, null);
+      add(pieces.length === 1 && !pieces[0].w && a <= 2 ? 0 : a, run.w);
+      at = b;
+    }
+    if (L - at > 2) add(at, null);
+    if (pieces[1] && pieces[1].from === 0) pieces.shift();
+    // (No piece under 3 m: it goes with the piece before it.)
+    const kept = [];
+    for (const p of pieces) {
+      if (kept.length && (p.from - kept[kept.length - 1].from < 3 || L - p.from < 3)) { if (L - p.from < 3) continue; kept[kept.length - 1].w = kept[kept.length - 1].w ?? p.w; continue; }
+      kept.push({ ...p });
+    }
+    kept[0].from = 0;
+    // (No cut within 8 m of a junction on a street with pavements — a short piece by a junction trims its pavement's
+    // corner — nor 3 m on one without: a way ending at a junction's vertex makes the junction's fill under it,
+    // junctionFills.ts, reach out over what stands at the corner. Such a cut moves along to the nearest place clear of
+    // it, between its neighbours and 3 m from each; with no room, it goes and the two pieces run on as the longer.)
+    const clear = walkOf(way) ? 8 : 3;
+    for (let i = kept.length - 1; i > 0; i--) {
+      const at = kept[i].from, lo = kept[i - 1].from + 3, hi = (kept[i + 1]?.from ?? L) - 3;
+      if (!junctionAt(...pointAlongWay(way.p, at), clear)) continue;
+      let moved = null;
+      for (let d = 1; d <= 15 && moved == null; d++) for (const c of [at + d, at - d]) if (c > lo && c < hi && !junctionAt(...pointAlongWay(way.p, c), clear)) { moved = c; break; }
+      // (Else at the junction's own vertex, where the way already meets the cross street: the change of stretch at a
+      // lane's mouth, 人民路 at 九胜巷 R65.)
+      if (moved == null) {
+        let t = 0, best = null;
+        for (let j = 2; j < way.p.length - 2; j += 2) {
+          t += Math.hypot(way.p[j] - way.p[j - 2], way.p[j + 1] - way.p[j - 1]);
+          if (t > lo && t < hi && Math.abs(t - at) <= 15 && junctionAt(way.p[j], way.p[j + 1], 0.01) && (best == null || Math.abs(t - at) < Math.abs(best - at))) best = t;
+        }
+        moved = best;
+        if (best != null) stats.atJunction = (stats.atJunction ?? 0) + 1;
+      }
+      if (moved != null) kept[i].from = moved;
+      else {
+        // (The two pieces run together as the longer of them.)
+        if ((kept[i + 1]?.from ?? L) - at > at - kept[i - 1].from) kept[i - 1].w = kept[i].w;
+        kept.splice(i, 1);
+      }
+    }
+    const parts = kept.length > 1 ? cutWayAt(way.p, kept.slice(1).map((p) => p.from)) : [way.p];
+    const k = roads.indexOf(way);
+    const made = parts.map((p) => ({ ...way, p }));
+    roads[k] = made[0];
+    roads.push(...made.slice(1));
+    stats.cut += made.length - 1;
+    made.forEach((r, i) => {
+      const w = kept[i]?.w;
+      if (!w) return;
+      const before = JSON.stringify([r.s, r.hb, r.ln, r.m, r.v, r.pk]);
+      apply(r, w);
+      if (w.hb === 5) stats.cement++;
+      if (JSON.stringify([r.s, r.hb, r.ln, r.m, r.v, r.pk]) !== before) stats.surface++;
+    });
+  }
+  return stats;
+}
 
 // ---------- 平江路中段: no cars on it, few in its lanes; bridges boats pass under (用户 11-06, ISSUES B129) ----------
 // The town's cars came down the lanes to 平江路, found it closed to them and turned round on its slabs. The lanes
@@ -8116,7 +8260,132 @@ let lanterns = [];
     if (want === '宫灯' || (!want && kerbLamps.get(lamp[0], lamp[1]))) { lanterns.push(...lamp); kerbLanterns++; } else plainLamps.push(...lamp);
   }
   street.lamps = plainLamps;
-  log(`[mini] ${kerbLanterns} lantern lamps at the kerbs (路面表 ${byTable} lamps by their stretch, ${dropped} left out)`);
+  // (A stretch of 宫灯 or 普通 with no lamp along it — a lane's, which the streetscape never lit: lamps every 25 m down
+  // it, at the back of its pavement or against its walls, the side kept clear of buildings and other carriageways.)
+  let tableLit = 0;
+  {
+    const solidL = new Raster(gridBounds, 0.5);
+    for (const b of outBuildings) solidL.fill([b.p], 1, 0.1);
+    for (const [cx, cy, ang, hl, hw] of outHouses) solidL.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.1);
+    const carriage = new Raster(gridBounds, 0.5);
+    for (const r of kept) if (r.k <= 3 && !r.u) carriage.strokeLine(r.p, r.w / 2 + 0.15);
+    // (Only a lamp of the kind the stretch wants counts: a cross street's of the other kind doesn't light it.)
+    // (Nor a cross street's lamp: one nearer another named street's kerb than this way's, as the check reads it.)
+    const named = kept.filter((o) => nameOf(o.n) && !o.u && o.k <= 3);
+    const ownLamp = (way, lx, ly) => {
+      const own = roadArcAt(way.p, lx, ly).d - way.w / 2;
+      return !named.some((o) => nameOf(o.n) !== nameOf(way.n) && Math.abs(o.p[0] - lx) < 800 && roadArcAt(o.p, lx, ly).d - o.w / 2 < own + 0.5);
+    };
+    const lit = (x, y, R, arr, way) => {
+      for (let i = 0; i + 2 < arr.length; i += 3) if (Math.abs(arr[i] - x) < R && Math.abs(arr[i + 1] - y) < R && Math.hypot(arr[i] - x, arr[i + 1] - y) < R && ownLamp(way, arr[i], arr[i + 1])) return true;
+      return false;
+    };
+    const pointAt = (p, s) => {
+      let t = 0;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]);
+        if (t + L >= s || i + 4 >= p.length) { const f = L ? Math.min(1, Math.max(0, (s - t) / L)) : 0; return [p[i] + (p[i + 2] - p[i]) * f, p[i + 1] + (p[i + 3] - p[i + 1]) * f, (p[i + 2] - p[i]) / (L || 1), (p[i + 3] - p[i + 1]) / (L || 1)]; }
+        t += L;
+      }
+      return [p[0], p[1], 1, 0];
+    };
+    for (const [way, list] of tabled) {
+      for (const q of list) {
+        if (q.lamp !== '宫灯' && q.lamp !== '普通') continue;
+        const len = q.to - q.from, n = Math.max(1, Math.round(len / 25)), arr = q.lamp === '宫灯' ? lanterns : street.lamps;
+        for (let k = 0; k < n; k++) {
+          const s0 = q.from + (len * (k + 0.5)) / n;
+          if (lit(...pointAt(way.p, s0).slice(0, 2), 14, arr, way)) continue;
+          // (The middle of its share first, then nearer its ends; either side; a short stretch at a junction mouth has
+          // the cross street's carriageway over most of it.)
+          let done = false;
+          for (const f of [0, 0.25, -0.25, 0.45, -0.45]) {
+            const [px, py, tx, ty] = pointAt(way.p, s0 + (f * len) / n);
+            const back = way.w / 2 + Math.max(0.25, frontOf(way) - 0.35);
+            for (const side of k % 2 ? [-1, 1] : [1, -1]) {
+              const x = px - ty * back * side, y = py + tx * back * side;
+              if (carriage.get(x, y) || solidL.get(x, y) || !ownLamp(way, x, y)) continue;
+              const ang = Math.round(Math.atan2(-tx * side, ty * side) * 1000) / 1000;
+              arr.push(r1(x), r1(y), ang);
+              tableLit++;
+              done = true;
+              break;
+            }
+            if (done) break;
+          }
+        }
+      }
+    }
+  }
+  log(`[mini] ${kerbLanterns} lantern lamps at the kerbs (路面表 ${byTable} lamps by their stretch, ${dropped} left out, ${tableLit} put up where a stretch had none)`);
+  // 行道树 by row (R65): a side the table has 无 loses the street trees standing along it (on its pavement or at its
+  // back, as the check looks); a side with a kind, where none of that kind stands near, has its trees made that kind,
+  // or, with none at all, a row of it planted every 8 m at the back of its kerb, clear of buildings, carriageways and
+  // other streets' corners. Before the 现实表's 树 rows are answered (SWEEP_FINDS), so a corner tree a 现实表 wants
+  // and a 路面表 takes off a pavement is put back where it stands.
+  {
+    const { parseTrees, AXIS_SIDES: SIDES2, readRoadTable } = await import('./lib/roadTable.mjs');
+    const { streetAxis: axisOf } = await import('./lib/roadCheck.mjs');
+    const KIND = { 法桐: TREE.PLANE_STREET, 香樟: TREE.CAMPHOR_STREET, 银杏: TREE.GINKGO_GOLD_STREET, 杂树: TREE.MAPLE };
+    const NAME = { [TREE.PLANE]: '法桐', [TREE.PLANE_STREET]: '法桐', [TREE.CAMPHOR]: '香樟', [TREE.CAMPHOR_STREET]: '香樟', [TREE.GINKGO]: '银杏', [TREE.GINKGO_GOLD]: '银杏', [TREE.GINKGO_GOLD_STREET]: '银杏' };
+    const nameOfTree = (k) => NAME[k] ?? '杂树';
+    const solidT = new Raster(gridBounds, 0.5);
+    for (const b of outBuildings) solidT.fill([b.p], 1, 0.6);
+    for (const [cx, cy, ang, hl, hw] of outHouses) solidT.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.6);
+    const carriageT = new Raster(gridBounds, 0.5);
+    for (const r of kept) if (r.k <= 3 && !r.u) carriageT.strokeLine(r.p, r.w / 2 + 0.4);
+    const m = { roads: kept, names, trees: street.trees, lamps: street.lamps, lanterns, amenities: [] };
+    const drop = new Set(), rekind = new Map(), planted = [], EARLY = true;
+    const key = (q) => `${q[0]},${q[1]}`;
+    for (const [cell, road] of ROAD_TABLE_LIST) {
+      const { rows, axis: written } = readRoadTable(`docs/sweep/${cell}-${road}-路面.tsv`);
+      const axis = written ?? axisOf(PANO_CORE, road);
+      if (!axis) continue;
+      const G = roadTableAt(m, PANO_CORE, road, axis);
+      if (G.error) continue;
+      const [plus, minus] = SIDES2[axis];
+      for (const r of rows) {
+        const tv = parseTrees(r.行道树);
+        if (!tv) continue;
+        const a = Math.min(+r.x从, +r.x到), b = Math.max(+r.x从, +r.x到);
+        const inside = G.sideThings(G.trees, a, b, TREE_SLACK), near = G.sideThings(G.trees, a - 6, b + 6, TREE_SLACK);
+        for (const side of [plus, minus]) {
+          const want = tv.both ?? tv[side];
+          if (want == null) continue;
+          if (want === '无') { for (const q of inside[side]) drop.add(key(q)); continue; }
+          if (EARLY) continue;
+          if (near[side].some((q) => nameOfTree(q[3]) === want && !rekind.has(key(q))) || [...near[side]].some((q) => rekind.get(key(q)) === KIND[want])) continue;
+          if (inside[side].length) { for (const q of inside[side]) rekind.set(key(q), KIND[want]); continue; }
+          const sg = side === plus ? 1 : -1;
+          for (let t = a + 4; t <= b - 2; t += 8) {
+            const L = G.look(t);
+            if (!L) continue;
+            let edgeAt = 0;
+            for (const w of L.W) edgeAt = Math.max(edgeAt, sg * w.off + w.r.w / 2);
+            const out = edgeAt + Math.max(0.6, Math.min(1.2, frontOf(L.r) / 2));
+            const x = L.P[0] + L.N[0] * sg * out, y = L.P[1] + L.N[1] * sg * out;
+            if (solidT.get(x, y) || carriageT.get(x, y)) continue;
+            // (Not at a corner, by another street's kerb: that street's ground.)
+            if (kept.some((o) => nameOf(o.n) && nameOf(o.n) !== road && !o.u && o.k <= 3 && Math.abs(o.p[0] - x) < 600 && roadArcAt(o.p, x, y).d - o.w / 2 < 1.5)) continue;
+            planted.push(r1(x), r1(y), 0.9, KIND[want]);
+          }
+        }
+      }
+    }
+    const before = street.trees.length / TREE_STRIDE, kept2 = [];
+    for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) {
+      const q = street.trees.slice(i, i + TREE_STRIDE), k = key(q);
+      if (drop.has(k)) continue;
+      if (rekind.has(k)) q[3] = rekind.get(k);
+      for (const v of q) kept2.push(v);
+    }
+    street.trees.length = 0;
+    for (const v of kept2) street.trees.push(v);
+    for (const v of planted) street.trees.push(v);
+    m.trees = street.trees;
+    log(`[mini] 路面表行道树：去掉 ${before - kept2.length / TREE_STRIDE} 棵`);
+  }
+
   // Nothing parked in a kerb hedge (kh: 新市路), where the shared bikes' rows would stand on other streets.
   const hedgeStrip = new Raster(gridBounds, 0.5), hedgeStreet = new Raster(gridBounds, 0.5);
   for (const r of kept) if (r.kh) { hedgeStrip.strokeLine(r.p, r.w / 2 + 1.8); hedgeStreet.strokeLine(r.p, r.w / 2); }
@@ -10670,8 +10939,16 @@ let yardTrees = 0;
         // (B3 re-sweep) A big camphor where it stands; opts.n its size in tenths.
         // (B3 third re-sweep) opts.sp another kind: 'ginkgo', 'meta' a dawn redwood (水杉).
         // (Not on a carriageway: a lane moved off a 现实表's first row may run where one stood, sweep-plan 第 5 步.)
-        if ([...fronts.near(a[0], a[1], 0)].some((sg) => closestOnSegment(a[0], a[1], sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.r.w / 2 + 0.6)) { tally['tree 让路'] = (tally['tree 让路'] ?? 0) + 1; gaveWay.push(`${street}tree`); continue; }
-        scape.trees.push(r1(a[0]), r1(a[1]), (opts.n ?? 12) / 10, { ginkgo: TREE.GINKGO, meta: TREE.METASEQUOIA }[opts.sp] ?? TREE.CAMPHOR);
+        const onRoad = (x, y) => [...fronts.near(x, y, 0)].some((sg) => closestOnSegment(x, y, sg.ax, sg.ay, sg.bx, sg.by)[2] < sg.r.w / 2 + 0.6);
+        let spot = onRoad(a[0], a[1]) ? null : a;
+        // (A 现实表 row's tree: elsewhere along its row, or further back, before giving way — 北局's south corner, where its
+        // middle falls on 邵磨针巷 once that street's pavement trees went by its 路面表, R65.)
+        if (!spot && opts.row?.F?.w0) {
+          const { F, u0: ru0, u1: ru1 } = opts.row;
+          for (const f of [0.25, 0.75, 0.1, 0.9]) for (const dw of [0, 1.5, 3]) { const q = F.at(ru0 + (ru1 - ru0) * f, F.w0 - 0.4 + (opts.off ?? 0) + dw); if (!spot && !onRoad(q[0], q[1])) spot = q; }
+        }
+        if (!spot) { tally['tree 让路'] = (tally['tree 让路'] ?? 0) + 1; gaveWay.push(`${street}tree`); continue; }
+        scape.trees.push(r1(spot[0]), r1(spot[1]), (opts.n ?? 12) / 10, { ginkgo: TREE.GINKGO, meta: TREE.METASEQUOIA }[opts.sp] ?? TREE.CAMPHOR);
       } else if (what === 'parked') {
         // (B3 桃花坞大街 road re-sweep) Cars parked nose to tail along the kerb in the bays, 5.4 m apart (2022-09 #8, #12).
         const n = Math.max(1, Math.floor(len / 5.4) + 1);
@@ -11130,6 +11407,7 @@ const boundaryOut = [...boundary];
   // (The streets streetProfiles.mjs lays out, carriageways and all: widths from the panorama.)
   const measured = new Set(Object.entries(PROFILES).filter(([, p]) => (!p.fronts || p.road) && p.layout !== false).map(([n]) => n));
   log(`[mini] lanes each way (R55): ${JSON.stringify(laneCounts(kept, nameOf, measured, inTownNew))}`);
+  for (const r of kept) delete r.lt;
 }
 // 桃花坞大街 between 中街路 and 桃花桥路 has no weeping willows in sight (全景 2022-09 #5–17; B3 road re-sweep): the
 // canal banks' willows behind its houses, planted after the sweep's finds, go within 25 m of it.
@@ -11255,9 +11533,11 @@ for (const r of kept) { delete r.mp; delete r.lu; }
       if (x.ok || x.类 === '段' || x.类 === '电线杆' || x.problems.some((p) => p.项 !== '有无')) continue;
       const pr = points.find((p) => p.line === x.line), t = (x.x从 + x.x到) / 2, L = G.look(t);
       if (!pr || !L) continue;
-      const w0 = L.W[0], way = w0.r, at = roadArcAt(way.p, w0.px, w0.py), ang = Math.atan2(at.dy, at.dx);
-      // The side the row is on: N's way (+1) for 北/东; s 1 for the left of the way's a→b.
-      const sideN = pr.侧 ? (pr.侧 === plusSide ? 1 : -1) : 0, left = Math.sign(-at.dy * L.N[0] + at.dx * L.N[1]) || 1;
+      // The side the row is on: N's way (+1) for 北/东; s 1 for the left of the way's a→b. (On a dual carriageway, the
+      // half on that side.)
+      const sideN = pr.侧 ? (pr.侧 === plusSide ? 1 : -1) : 0;
+      const w0 = (sideN && L.W.find((w) => Math.sign(w.off) === sideN)) || L.W[0], way = w0.r, at = roadArcAt(way.p, w0.px, w0.py), ang = Math.atan2(at.dy, at.dx);
+      const left = Math.sign(-at.dy * L.N[0] + at.dx * L.N[1]) || 1;
       const kerbOff = (wid) => sideN * left * (way.w / 2 - 0.3 - wid / 2);
       const at2 = (o) => [w0.px - at.dy * o, w0.py + at.dx * o];
       if (x.类 === '黄网格') {
@@ -11284,6 +11564,112 @@ for (const r of kept) { delete r.mp; delete r.lu; }
     }
   }
   log(`[mini] 路面表照表盖：${tabled.size} 条路 ${n} 段按段画${made.length ? `；点状补 ${made.join('、')}` : ''}`);
+
+  // 行道树 by row (R65): a side the table has 无 loses the street trees standing along it (out to the back of its
+  // pavement, as the check looks); a side with a kind, where none of that kind stands near, has its trees made that kind,
+  // or, with none at all, a row of it planted every 8 m at the back of its kerb, clear of buildings and carriageways.
+  {
+    const { parseTrees, AXIS_SIDES: SIDES2 } = await import('./lib/roadTable.mjs');
+    const KIND = { 法桐: TREE.PLANE_STREET, 香樟: TREE.CAMPHOR_STREET, 银杏: TREE.GINKGO_GOLD_STREET, 杂树: TREE.MAPLE };
+    const NAME = { [TREE.PLANE]: '法桐', [TREE.PLANE_STREET]: '法桐', [TREE.CAMPHOR]: '香樟', [TREE.CAMPHOR_STREET]: '香樟', [TREE.GINKGO]: '银杏', [TREE.GINKGO_GOLD]: '银杏', [TREE.GINKGO_GOLD_STREET]: '银杏' };
+    const nameOfTree = (k) => NAME[k] ?? '杂树';
+    const solidT = new Raster(gridBounds, 0.5);
+    for (const b of outBuildings) solidT.fill([b.p], 1, 0.6);
+    for (const [cx, cy, ang, hl, hw] of outHouses) solidT.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.6);
+    const solidP = new Raster(gridBounds, 0.5);
+    for (const b of outBuildings) solidP.fill([b.p], 1, 0.05);
+    for (const [cx, cy, ang, hl, hw] of outHouses) solidP.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.05);
+    const carriageT = new Raster(gridBounds, 0.5);
+    for (const r of kept) if (r.k <= 3 && !r.u) carriageT.strokeLine(r.p, r.w / 2 + 0.4);
+    const drop = new Set(), rekind = new Map(), planted = [];
+    let poleRun = 0, polesPut = 0;
+    for (let i = 3; i < poles.length; i += 4) poleRun = Math.max(poleRun, poles[i]);
+    const key = (q) => `${q[0]},${q[1]}`;
+    for (const [cell, road] of ROAD_TABLE_LIST) {
+      const { readRoadTable } = await import('./lib/roadTable.mjs');
+      const { rows, axis: written } = readRoadTable(`docs/sweep/${cell}-${road}-路面.tsv`);
+      const axis = written ?? (await import('./lib/roadCheck.mjs')).streetAxis(PANO_CORE, road);
+      if (!axis) continue;
+      const G = roadTableAt(m, PANO_CORE, road, axis);
+      if (G.error) continue;
+      const [plus, minus] = SIDES2[axis];
+      // 电线杆 rows the map doesn't answer: poles put along the row (one per 50 m, as the check counts), on its side,
+      // just off the kerb, clear of buildings and carriageways; a run of them strung together (a run number of their own).
+      const { points } = readRoadTable(`docs/sweep/${cell}-${road}-路面.tsv`);
+      for (const r of rows) {
+        const tv = parseTrees(r.行道树);
+        if (!tv) continue;
+        const a = Math.min(+r.x从, +r.x到), b = Math.max(+r.x从, +r.x到);
+        const inside = G.sideThings(G.trees, a, b, TREE_SLACK), near = G.sideThings(G.trees, a - 6, b + 6, TREE_SLACK);
+        for (const side of [plus, minus]) {
+          const want = tv.both ?? tv[side];
+          if (want == null) continue;
+          if (want === '无') continue;
+          if (near[side].some((q) => nameOfTree(q[3]) === want && !rekind.has(key(q))) || [...near[side]].some((q) => rekind.get(key(q)) === KIND[want])) continue;
+          if (inside[side].length) { for (const q of inside[side]) rekind.set(key(q), KIND[want]); continue; }
+          const sg = side === plus ? 1 : -1;
+          for (let t = a + 4; t <= b - 2; t += 8) {
+            const L = G.look(t);
+            if (!L) continue;
+            let edgeAt = 0;
+            for (const w of L.W) edgeAt = Math.max(edgeAt, sg * w.off + w.r.w / 2);
+            const out = edgeAt + Math.max(0.6, Math.min(1.2, frontOf(L.r) / 2));
+            const x = L.P[0] + L.N[0] * sg * out, y = L.P[1] + L.N[1] * sg * out;
+            if (solidT.get(x, y) || carriageT.get(x, y)) continue;
+            // (Not at a corner, by another street's kerb: that street's ground.)
+            if (kept.some((o) => nameOf(o.n) && nameOf(o.n) !== road && !o.u && o.k <= 3 && Math.abs(o.p[0] - x) < 600 && roadArcAt(o.p, x, y).d - o.w / 2 < 1.5)) continue;
+            planted.push(r1(x), r1(y), 0.9, KIND[want]);
+          }
+        }
+      }
+      for (const pr of points) {
+        if (pr.类 !== '电线杆') continue;
+        const a = Math.min(+pr.x从, +pr.x到), b = Math.max(+pr.x从, +pr.x到);
+        const want = b - a > 0.5 ? Math.max(1, Math.round((b - a) / 50)) : 1;
+        const near = G.sideThings(G.poles, a - 6, b + 6), sides = pr.侧 ? [pr.侧] : [plus, minus];
+        const have = sides.reduce((n, sd) => n + near[sd].length, 0);
+        if (have >= want) continue;
+        const run = ++poleRun;
+        let added = 0;
+        for (let i = 0; i < want && have + added < want; i++) {
+          const t = b - a > 0.5 ? a + ((b - a) * (i + 0.5)) / want : a;
+          for (const dt of [0, 3, -3, 6, -6, 9, -9, 12, -12]) {
+            const L = G.look(t + dt);
+            if (!L) continue;
+            let put = false;
+            for (const sd of sides) {
+              const sg = sd === plus ? 1 : -1;
+              let edgeAt = 0;
+              for (const w of L.W) edgeAt = Math.max(edgeAt, sg * w.off + w.r.w / 2);
+              let x = 0, y = 0, ok = false;
+              for (const out of [edgeAt + 0.65, edgeAt + 1.0, edgeAt + 0.45, edgeAt + 1.6, edgeAt + 2.3]) {
+                x = L.P[0] + L.N[0] * sg * out; y = L.P[1] + L.N[1] * sg * out;
+                if (!solidP.get(x, y) && !carriageT.get(x, y)) { ok = true; break; }
+              }
+              if (!ok) continue;
+              poles.push(r1(x), r1(y), Math.round(Math.atan2(L.T[1], L.T[0]) * 1000) / 1000, run);
+              polesPut++; added++; put = true;
+              break;
+            }
+            if (put) break;
+          }
+        }
+      }
+
+    }
+    const before = street.trees.length / TREE_STRIDE, kept2 = [];
+    for (let i = 0; i + TREE_STRIDE - 1 < street.trees.length; i += TREE_STRIDE) {
+      const q = street.trees.slice(i, i + TREE_STRIDE), k = key(q);
+      if (drop.has(k)) continue;
+      if (rekind.has(k)) q[3] = rekind.get(k);
+      for (const v of q) kept2.push(v);
+    }
+    street.trees.length = 0;
+    for (const v of kept2) street.trees.push(v);
+    for (const v of planted) street.trees.push(v);
+    m.trees = street.trees;
+    log(`[mini] 路面表行道树：改种 ${rekind.size} 棵，补种 ${planted.length / TREE_STRIDE} 棵；电线杆补 ${polesPut} 根`);
+  }
 }
 
 const world = {
@@ -11418,7 +11804,7 @@ if (!process.env.NO_FRONTAGE_CHECK && ROAD_TABLES.length) {
   for (const [cell, road] of ROAD_TABLES) {
     const rep = checkRoadTable(written, realCore, cell, road);
     if (rep.error) { log(`[mini] 路面表 ${cell}-${road}：读不了：${rep.error}`); continue; }
-    log(`[mini] 路面表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行`);
+    log(`[mini] 路面表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}`);
     for (const x of rep.results.filter((x) => !x.ok).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.类} ${x.x从}..${x.x到}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」`).join('；')}`);
   }
 }

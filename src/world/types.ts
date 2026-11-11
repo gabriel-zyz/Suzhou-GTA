@@ -269,15 +269,18 @@ export interface RoadData {
   s?: RoadStandard;
   /**
    * The lane is paved in grey concrete pavers, not asphalt (ISSUES R61): 1 herringbone (人字纹, 定慧寺巷), 2 rows across
-   * the lane each half a brick on (横排错缝, 大王家巷), 3 rows along it, 4 old ones worn, sunk and patched (敬文里).
+   * the lane each half a brick on (横排错缝, 大王家巷), 3 rows along it, 4 old ones worn, sunk and patched (敬文里); 5 poured
+   * concrete (水泥, a 路面表's, R65).
    */
-  hb?: 1 | 2 | 3 | 4;
+  hb?: 1 | 2 | 3 | 4 | 5;
   /** Asphalt down the middle, brick on to the walls each side (殿基巷; a lane without pavements). */
   hs?: 1;
   /** Behind a barrier gate (道闸, 苏州大学): the town's traffic doesn't drive in, though cars may (the player's). */
   nt?: 1;
   /** In 平江路's quarter: few of the town's cars come down it (traffic.ts weights it low; ISSUES B129). */
   fc?: 1;
+  /** No pavements, its surface laid wall to wall: a pedestrian street a 路面表 has in asphalt or brick, made a lane shut to traffic (build-mini cutByRoadTables, ISSUES R65). */
+  nw?: 1;
   /** Yellow no-parking lines along each kerb: 1 double, no parking (禁停线, 苏州大学's roads); 2 single, no waiting (吉由巷, B115). */
   ye?: 1 | 2;
   /** Carried over the moat by one of WorldData.moatBridges: no deck of its own. */

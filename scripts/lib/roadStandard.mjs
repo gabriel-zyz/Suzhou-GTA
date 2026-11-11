@@ -185,6 +185,7 @@ const MAIN_TWO_WAY = 13.2;
 
 /** Pavement width (m) as src/world/pavements.ts draws it (walkWidth). */
 export function walkOf(r) {
+  if (r.nw) return 0;
   if (r.s === STD.MAIN) return 3.4;
   if (r.s === STD.STREET) return 2.6;
   if (r.s === STD.LANE && r.w >= 5.5) return 1.2;
@@ -450,11 +451,13 @@ const LANES = {};
 export function laneCounts(roads, nameOf, measured = new Set(), inTown = () => true) {
   const width = (r) => (r.o ? r.w - (r.f ?? 0) - (r.v ?? 0) : r.w / 2);
   // Parking bays (R56), once the streets have their final kind (庆元坊 is made a street after classifyRoads).
-  for (const r of roads) if (KERB_PARKING.has(nameOf(r.n)) && !r.o && r.s === STD.STREET) r.pk = 1;
+  for (const r of roads) if (KERB_PARKING.has(nameOf(r.n)) && !r.o && r.s === STD.STREET && !r.lt) r.pk = 1;
   const groups = new Map();
   for (const r of roads) {
     if (r.b || r.u || r.k > 1 || r.w < 4.5 || !nameOf(r.n)) continue;
     if (r.s !== STD.MAIN && r.s !== STD.STREET) continue;
+    // (A piece whose count a 路面表 set, lt: build-mini's cutByRoadTables, R65.)
+    if (r.lt) continue;
     if (measured.has(nameOf(r.n)) && LANES[nameOf(r.n)] == null) continue;
     // (Its one-way carriageways apart from its two-way stretches: 莫邪路 is both.)
     const key = `${nameOf(r.n)}|${r.s}|${r.o ? 1 : 0}`;
