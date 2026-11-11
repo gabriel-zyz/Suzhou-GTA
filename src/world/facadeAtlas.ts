@@ -63,9 +63,15 @@ export const Facade = {
   Cobbles: 49, // 弹石: dark grey river cobbles packed in dark mortar, worn round and polished on top, either side of the slabs
   SlabBand: 50, // the street's spine: two rows of long blue-grey granite slabs laid along it, joints staggered, feet-worn
   ShutterShut: 51, // ShutterShop with every shutter down: shops long shut (现实表 卷帘关, b.cl); the shader keeps to the shut variants
+  // Clad blocks (现实表 墙 石材/金属板, ISSUES B143; 全景 2022-09 人民路 美罗、中国银行, 观前街 2016-22): the street fronts with
+  // shops below, the other sides clad down to the ground. The stone takes its colour from the wall tint (b.sc).
+  StoneClad: 52, // dry-hung stone panels, windows in silver frames
+  StoneCladSide: 53,
+  MetalClad: 54, // aluminium panels, a band of windows along each floor
+  MetalCladSide: 55,
 } as const;
 /** Number of facade kinds (the shader's layout table has one entry per kind). */
-export const FACADE_KINDS = 52;
+export const FACADE_KINDS = 56;
 
 const TILE = 256;
 const COLS = 4;
@@ -134,10 +140,12 @@ const Row = {
   Herringbone: 58,
   Cobbles: 59,
   SlabBand: 60,
+  CladStone: 61,
+  CladMetal: 62,
 } as const;
 /** Rows of the first page; rows from here on are on the second page (FACADE_ROWS2 of them). */
 export const FACADE_ROWS = 31;
-export const FACADE_ROWS2 = 30;
+export const FACADE_ROWS2 = 32;
 
 interface Layout {
   /** Bay width in meters (one tile across). */
@@ -202,6 +210,10 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.ChurchRed]: { bay: 3.4, ground: 3.8, upper: 3.6, rowGround: Row.ChurchRed, rowUpper: Row.ChurchRed },
   [Facade.SilkStone]: { bay: 4.0, ground: 4.0, upper: 4.0, rowGround: Row.SilkStone, rowUpper: Row.SilkStone },
   [Facade.GlassWall]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.ShopGround, rowUpper: Row.GlassWall },
+  [Facade.StoneClad]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.ShopGround, rowUpper: Row.CladStone },
+  [Facade.StoneCladSide]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.CladStone, rowUpper: Row.CladStone },
+  [Facade.MetalClad]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.ShopGround, rowUpper: Row.CladMetal },
+  [Facade.MetalCladSide]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.CladMetal, rowUpper: Row.CladMetal },
 };
 
 // ---------- painting helpers ----------
@@ -2743,6 +2755,81 @@ Object.assign(PAINTERS, {
     g.fillRect(x, y + S - 10, S, 10);
     relief(x, y + S - 10, S, 10, RELIEF.wall);
     lightUp(x + 4, y + 4, S - 8, S - 18, 'window');
+  },
+  // Dry-hung stone (干挂石材, 全景 2022-09 人民路 美罗南楼、中国银行; 观前街 人民商场; 施相公弄 2016 花岗岩): panels about
+  // 1.05 x 0.8 m in a light neutral stone, the colour from the wall tint (b.sc); faint veins, polished granite's
+  // speckle. Windows in silver aluminium frames, one or two panes high; one bay in four blank (the malls' long walls).
+  [Row.CladStone]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    stonePanels(g, x, y, S, S, rng, 64, 51);
+    g.strokeStyle = 'rgba(150,140,125,0.18)';
+    g.lineWidth = 1.2;
+    for (let k = 0; k < 5; k++) {
+      const vx = x + rng() * S, vy = y + rng() * S;
+      g.beginPath(); g.moveTo(vx, vy); g.bezierCurveTo(vx + 20 - rng() * 40, vy + 15, vx + 30 - rng() * 60, vy + 30, vx + 40 - rng() * 80, vy + 45); g.stroke();
+    }
+    speckle(g, x, y, S, S, rng, 0.07, 1400);
+    const win = (wx: number, wy: number, ww: number, wh: number, panes: number) => {
+      g.fillStyle = '#b4b8bb';
+      g.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+      relief(wx - 4, wy - 4, ww + 8, wh + 8, RELIEF.frame);
+      glassPane(g, wx, wy, ww, wh, ['#8ea3ae', '#4c606b', '#2e3c45']);
+      g.fillStyle = '#b4b8bb';
+      for (let k = 1; k < panes; k++) { g.fillRect(wx + (ww * k) / panes - 2, wy, 4, wh); relief(wx + (ww * k) / panes - 2, wy, 4, wh, RELIEF.frame); }
+      g.fillRect(wx, wy + wh * 0.7, ww, 3);
+      relief(wx, wy + wh * 0.7, ww, 3, RELIEF.frame);
+      lightUp(wx, wy, ww, wh, 'window');
+      // The reveal's shadow under the head, the stone's dirt below the sill.
+      g.fillStyle = 'rgba(0,0,0,0.22)';
+      g.fillRect(wx - 4, wy - 4, ww + 8, 5);
+      drips(g, wx - 2, wy + wh + 5, ww + 4, 40, rng, 0.08);
+    };
+    if (v === 0) win(x + 32, y + 56, S - 64, 140, 3);
+    else if (v === 1) win(x + 64, y + 50, 128, 150, 2);
+    else if (v === 3) win(x + 32, y + 72, S - 64, 104, 4);
+    // The floor line: a shadowed joint.
+    g.fillStyle = 'rgba(80,76,70,0.35)';
+    g.fillRect(x, y + S - 4, S, 4);
+  },
+  // Aluminium panels (铝板, 全景 2022-09 观前街 Leysen 那栋, 2016 苹果店、海澜之家): pale silver-grey panels about 1.4 x 1 m
+  // with dark open joints, each a shade off its neighbour as the light catches it; a band of dark glass along each floor
+  // (the same height in every variant, so it runs on from bay to bay); one variant with vertical fins over it (格栅).
+  [Row.CladMetal]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    const pw = 86, ph = 64;
+    g.fillStyle = '#3c4044';
+    g.fillRect(x, y, S, S);
+    relief(x, y, S, S, RELIEF.wall);
+    for (let r = 0; r * ph < S; r++) for (let c = 0; c * pw < S; c++) {
+      const k = 0.94 + rng() * 0.08, top = 1 - r * 0.015;
+      g.fillStyle = `rgb(${Math.round(222 * k * top)},${Math.round(225 * k * top)},${Math.round(228 * k * top)})`;
+      g.fillRect(x + c * pw + 2, y + r * ph + 2, Math.min(pw, S - c * pw) - 4, Math.min(ph, S - r * ph) - 4);
+      relief(x + c * pw + 2, y + r * ph + 2, Math.min(pw, S - c * pw) - 4, Math.min(ph, S - r * ph) - 4, 0.8);
+      // A panel's lit top edge and its shaded foot.
+      g.fillStyle = 'rgba(255,255,255,0.25)';
+      g.fillRect(x + c * pw + 2, y + r * ph + 2, Math.min(pw, S - c * pw) - 4, 2);
+      g.fillStyle = 'rgba(0,0,0,0.08)';
+      g.fillRect(x + c * pw + 2, y + r * ph + Math.min(ph, S - r * ph) - 6, Math.min(pw, S - c * pw) - 4, 4);
+    }
+    speckle(g, x, y, S, S, rng, 0.03, 400);
+    // The window band (and its dark frame) from 1.1 m to 2.9 m up the storey.
+    const wy = y + 72, wh = 116;
+    g.fillStyle = '#5b6066';
+    g.fillRect(x, wy - 5, S, wh + 10);
+    relief(x, wy - 5, S, wh + 10, RELIEF.frame);
+    glassPane(g, x, wy, S, wh, v % 2 ? ['#93a5b0', '#506470', '#303e47'] : ['#869aa6', '#475b67', '#2b3842']);
+    g.fillStyle = '#5b6066';
+    for (let mx = 0; mx <= S; mx += 64) { g.fillRect(x + mx - 2, wy, 4, wh); relief(x + mx - 2, wy, 4, wh, RELIEF.frame); }
+    lightUp(x + 4, wy, S - 8, wh, 'window');
+    if (v === 2) {
+      // Vertical fins standing out over the band and the panels.
+      for (let fx = 10; fx < S; fx += 24) {
+        g.fillStyle = 'rgba(0,0,0,0.25)';
+        g.fillRect(x + fx + 7, y, 4, S);
+        g.fillStyle = '#d6d9dc';
+        g.fillRect(x + fx, y, 7, S);
+        relief(x + fx, y, 7, S, RELIEF.proud);
+      }
+    }
+    drips(g, x, wy + wh + 5, S, 30, rng, 0.06);
   },
   // The new toilet's ends and back: the same white wall and grey plinth; a small high window, a downpipe, an AC unit.
   [Row.ToiletSide]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {

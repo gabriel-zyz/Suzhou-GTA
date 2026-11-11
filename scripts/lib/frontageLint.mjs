@@ -22,7 +22,7 @@ export const VALUES = {
   屋顶: ['坡', '平'],
   朝向: ['檐口顺街', '山墙朝街'],
   沿街: ['店开', '卷帘关', '车库卷帘', '住家', '围墙', '空关'],
-  墙: ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥'],
+  墙: ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'],
 };
 /** Gaps and overlaps along a side up to this are the reading of a satellite image, not a hole. */
 const SLACK = 0.5;

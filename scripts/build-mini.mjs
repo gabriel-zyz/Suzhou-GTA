@@ -7256,8 +7256,10 @@ const civicSites = [];
           if (r.类 !== '楼') continue;
           // The house: style and walls, what its front does, its height.
           // (玻璃: a glass curtain wall over a tiled walk-up's frame, b.gw; 因果巷's corner block, D5 spot-check 11-10.)
-          const tiles = r.墙 === '瓷砖' || r.墙 === '玻璃';
-          const extra = tiles ? { s: STYLE.MODERN, ti: 1, ...(r.墙 === '玻璃' ? { gw: 1 } : {}) } : r.墙 === '清水砖' ? { s: STYLE.TRADITIONAL, bk: 1, ww: 1 } : { s: STYLE.TRADITIONAL, wt: 1, ww: 1 };
+          // (石材米/石材灰/石材红, 金属板: a block clad all round, b.sc / b.mp, its storeys a mall's 4 m, B143.)
+          const stone = { 石材米: 1, 石材灰: 2, 石材红: 3 }[r.墙], clad = !!stone || r.墙 === '金属板';
+          const tiles = r.墙 === '瓷砖' || r.墙 === '玻璃' || clad;
+          const extra = tiles ? { s: STYLE.MODERN, ti: 1, ...(r.墙 === '玻璃' ? { gw: 1 } : {}), ...(stone ? { sc: stone } : {}), ...(r.墙 === '金属板' ? { mp: 1 } : {}) } : r.墙 === '清水砖' ? { s: STYLE.TRADITIONAL, bk: 1, ww: 1 } : { s: STYLE.TRADITIONAL, wt: 1, ww: 1 };
           if (r.墙 === '白新') extra.nw = 1;
           if (r.墙 === '白旧') extra.od = 1;
           // (Bare cement render, and a street wall without doors or windows: B3 spot-check 11-10.)
@@ -7273,7 +7275,7 @@ const civicSites = [];
           // bricked-up facade took away, B3 spot-check 11-10 evening. Those keep plain windows and no shop, ns.)
           else if (r.沿街 === '空关' && r.墙 === '白旧') extra.vc = 1;
           if (r.屋顶 === '平' && tiles) extra.fl = 1;
-          const h = r1(3.6 + 3 * (storeys - 1) + hash01(r.line * 13 + t0) * 0.4 - 0.1);
+          const h = clad ? r1(4.5 + 4 * (storeys - 1) + hash01(r.line * 13 + t0) * 0.4 - 0.1) : r1(3.6 + 3 * (storeys - 1) + hash01(r.line * 13 + t0) * 0.4 - 0.1);
           // A long row of houses turned gable-on to the street is several houses.
           const len = u1 - u0, gableOn = r.朝向 === '山墙朝街' && r.屋顶 === '坡';
           // (Split by the house's own depth, not what the block leaves it: else a row cut to 3 m came out 2 m wide houses, too
@@ -11188,6 +11190,9 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   if (out.lm) { o.lm = out.lm; if (out.lmf != null) o.lmf = out.lmf; }
   if (out.lf) o.lf = out.lf;
   if (out.gw) o.gw = 1;
+  // (Stone or aluminium cladding from a 现实表 row, B143.)
+  if (out.sc) o.sc = out.sc;
+  if (out.mp) o.mp = 1;
   // (B3 third re-sweep: the lane-lining kinds' roller doors, bare brick and flat roofs never reached the map; the
   // garage block on 桃花坞大街 had its doors only by chance.)
   if (out.sh) o.sh = 1;

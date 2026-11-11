@@ -22,6 +22,8 @@ const TINT = {
   tile: ['#f2e6d2', '#e4e4e2', '#f0dcd4', '#dde5ec', '#f5edd8', '#e9e1d3'].map((c) => new THREE.Color(c)),
   roof: ['#ffffff', '#e8e8e8', '#f4f4f4'].map((c) => new THREE.Color(c)),
   neutral: new THREE.Color('#ffffff'),
+  /** Clad stone (b.sc, B143) over the atlas's pale grey panels: cream (美罗、中国银行), grey (人民商场), red-brown granite (施相公弄). */
+  stone: ['#fbf1dc', '#b9b8b4', '#b57a6c'].map((c) => new THREE.Color(c)),
   /** Laid over the grey brick picture: bare red brick (b.bk 2, a works on 前新街, B3 fourth re-sweep). */
   redBrick: new THREE.Color('#e08a6c'),
 };
@@ -1240,6 +1242,11 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     if (b.bk) return Facade.BrickSide;
     // (A glass curtain wall all round, b.gw: 美罗商城, ISSUES B105.)
     if (b.gw) return Facade.GlassWall;
+    // (Stone or aluminium cladding, b.sc / b.mp: the street fronts with their shops below, the rest clad to the ground, B143.)
+    if (b.sc || b.mp) {
+      const street = front === Front.Shop || front === Front.Street || (front === Front.None && len > longest * 0.6 && !fronts.size);
+      return b.sc ? (street ? Facade.StoneClad : Facade.StoneCladSide) : street ? Facade.MetalClad : Facade.MetalCladSide;
+    }
     const kind = wallKind(b.s, front, len > longest * 0.6);
     if (xincun && kind === Facade.Residential) return len > longest * 0.6 ? Facade.Xincun : Facade.XincunSide;
     // (Shops long shut, b.cl: their roller shutters down, not the open shopfront the picture paints with no shop let in
@@ -1270,7 +1277,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     }
   }
   if (xincun || b.wt) whiteFlats = true;
-  const wallTint = b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  const wallTint = b.sc ? TINT.stone[b.sc - 1] : b.mp ? TINT.neutral : b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
 
   // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.
   const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;
@@ -1313,7 +1320,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
     if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
-    if (modern && !xincun && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
+    // (Not on a clad block, b.sc / b.mp: its windows sit flush in the stone or the band, B143.)
+    if (modern && !xincun && !b.sc && !b.mp && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).
@@ -2035,7 +2043,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
-              || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng});
+              || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng}
+              || facadeKind == ${Facade.StoneClad} || facadeKind == ${Facade.MetalClad});
             float windowId = floor(255.0 * (page2 ? textureGrad(uGlossMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g
               : textureGrad(uGlossMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g) + 0.5);
             float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
@@ -2049,9 +2058,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           if (facadeKind == ${Facade.Roof} && tarFoot) facadeSheen = mix(0.25, 1.0, uWet);
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
           facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ShutterShut} || facadeKind == ${Facade.ResidentialShop} ? 0.66
-            : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} ? 0.74
+            : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} || facadeKind == ${Facade.StoneClad} || facadeKind == ${Facade.StoneCladSide} ? 0.74
             : facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Paving} || facadeKind == ${Facade.Granite} ? 0.8
-            : facadeKind == ${Facade.MetalRoof} ? 0.55 : 0.92;
+            : facadeKind == ${Facade.MetalRoof} || facadeKind == ${Facade.MetalClad} || facadeKind == ${Facade.MetalCladSide} ? 0.55 : 0.92;
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;

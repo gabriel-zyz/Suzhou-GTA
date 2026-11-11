@@ -46,7 +46,7 @@ const JUNCTION_SLACK = 3;
 const MEET = 1.5;
 const TREE = { SHRUB: 8, POT: 9, PLANTER: 12 };
 const FIND = { HoardArt: 0, Hoard: 1, LowWall: 14, Mesh: 17 };
-const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥'];
+const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'];
 const angDiff = (a, b) => { let d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
 /** buildings.ts rand(), seeded by where the building stands (positionSeed, B134). */
 const roll = (index, k) => ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
@@ -126,11 +126,14 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     const timber = traditional && (b.tm === 1 || (!b.wt && rand(b, 1) < 0.4));
     const shutters = modern && !b.op && (b.sh === 1 || rand(b, 4) < 0.5);
     // The facade's storeys (facadeAtlas.ts FACADE_LAYOUT): the ground one, then the upper ones; a part storey over half counts.
-    const [ground, upper] = traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
+    // (A clad block's storeys are a mall's, as its facade's: FACADE_LAYOUT StoneClad, B143.)
+    const [ground, upper] = b.sc || b.mp ? [4.5, 4.0] : traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
     const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));
     let wall;
     // (A glass curtain wall all round, b.gw: 美罗商城 B105, a 现实表 row's 墙 玻璃.)
     if (b.gw) wall = '玻璃';
+    else if (b.sc) wall = ['石材米', '石材灰', '石材红'][b.sc - 1];
+    else if (b.mp) wall = '金属板';
     else if (b.cm) wall = '水泥';
     else if (b.bk) wall = '清水砖';
     else if (b.wt || b.ww || (traditional && !timber) || (modern && whiteFlats)) wall = '白' + (b.nw ? '新' : b.od ? '旧' : '一般');

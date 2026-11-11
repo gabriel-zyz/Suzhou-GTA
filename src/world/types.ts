@@ -93,6 +93,10 @@ export interface BuildingData extends PolygonData {
   so?: 1;
   /** A glass curtain wall on every side (美罗商城 on 人民路, ISSUES B105). */
   gw?: 1;
+  /** Dry-hung stone cladding on every side (现实表 墙 石材米/石材灰/石材红: 1 cream, 2 grey, 3 red-brown granite; ISSUES B143). */
+  sc?: 1 | 2 | 3;
+  /** Aluminium panel cladding on every side (现实表 墙 金属板, ISSUES B143). */
+  mp?: 1;
   /** Its ground floor all roller shutters, whatever the dice say (a garage block's wide doors: 桃花坞大街, B3 re-sweep). */
   sh?: 1;
   /** A flat roof whatever the dice say (a walk-up the game would otherwise give a pitched roof: 大营弄, 廖家巷, B3 third re-sweep). */
