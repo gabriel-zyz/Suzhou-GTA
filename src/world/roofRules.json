@@ -1,0 +1,7 @@
+{
+  "说明": "多层楼坡顶（ISSUES B145）：缩小版把楼压浅了，屋脊跟着变矮，从对街看屋面成一条线。两层以上（墙高 >= tallFrom m）的坡顶至少起 minRise m，三层以上出檐 tallEaves m。buildings.ts addPitchedRoof 和 scripts/lib/frontageCheck.mjs 都读这里。",
+  "tallFrom": 6,
+  "minRise": 1.8,
+  "tallEavesFrom": 9,
+  "tallEaves": 0.8
+}

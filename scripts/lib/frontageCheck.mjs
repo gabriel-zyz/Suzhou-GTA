@@ -24,7 +24,7 @@
 //       up: 树 trees, 绿篱 clipped shrubs, 矮墙 low walls (finds), 漏窗墙 garden walls, 月洞门墙 a moon gate, 围挡 hoardings
 //       or a building site, 路口/巷口 another road or a yard where the map has none (plazas). The rest (停车场, 空地, 桥, 河岸; 水泥 walls) are for a person to look at.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 import { closestOnSegment, pointInRing, positionSeed, unflat } from './geometry.mjs';
 import { warp } from './miniWarp.mjs';
@@ -46,6 +46,14 @@ const JUNCTION_SLACK = 3;
 const MEET = 1.5;
 const TREE = { SHRUB: 8, POT: 9, PLANTER: 12 };
 const FIND = { HoardArt: 0, Hoard: 1, LowWall: 14, Mesh: 17 };
+const ROOF_RULES = JSON.parse(readFileSync(`${ROOT}/src/world/roofRules.json`, 'utf8'));
+/** The least a house's pitched roof rises over its eaves as buildings.ts addPitchedRoof draws it (its lowest pitch). */
+export function roofRise(b) {
+  const g = b.g ?? [];
+  const hw = g[4] ?? 0, hip = g[5] != null && g[5] !== ROOF_GABLE, traditional = b.s === STYLE.TRADITIONAL;
+  const rise = hip ? Math.min(hw * 0.62, 7) : traditional ? Math.min((hw + 0.55) * 0.52, 4.4) : Math.min(hw * 0.4, 3.8);
+  return b.h >= ROOF_RULES.tallFrom ? Math.max(rise, ROOF_RULES.minRise) : rise;
+}
 const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'];
 const angDiff = (a, b) => { let d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
 /** buildings.ts rand(), seeded by where the building stands (positionSeed, B134). */
@@ -373,7 +381,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     return n;
   };
   for (const r of rows) {
-    const res = { line: r.line, 侧: r.侧, x从: +r.x从, x到: +r.x到, 类: r.类, 沿街: r.沿街 ?? '', ok: true, problems: [], notes: [], buildings: [], unchecked: [] };
+    const res = { line: r.line, 侧: r.侧, x从: +r.x从, x到: +r.x到, 类: r.类, 沿街: r.沿街 ?? '', 屋顶: r.屋顶 ?? '', 层数: r.层数 ?? '', ok: true, problems: [], notes: [], buildings: [], unchecked: [] };
     const len = r.u1 - r.u0;
     res.miniLen = +len.toFixed(1);
     // (The row laid out on the compact map, for frontage-lint; not in the JSON.)
@@ -423,6 +431,12 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
           if (d.x.b.tr && !d.x.b.tr.startsWith(`${ROAD}:`)) { res.notes.push(`${tag}是${d.x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); continue; }
           if (r.层数 !== '' && +r.层数 !== d.层数) res.problems.push({ 项: '层数', 表: r.层数, 游戏: `${tag} ${d.层数} 层（高 ${d.h} m）` });
           if (r.屋顶 && r.屋顶 !== d.L.roof) res.problems.push({ 项: '屋顶', 表: r.屋顶, 游戏: `${tag} ${d.屋顶}` });
+          // (A pitched roof on two storeys or more has to show from across the street: its rise over the eaves, as
+          // buildings.ts addPitchedRoof draws it at the least, with roofRules.json's floor; B141 → B145.)
+          else if (r.屋顶 === '坡' && +r.层数 >= 2 && d.L.roof === '坡') {
+            const rise = roofRise(d.x.b);
+            if (rise < 1.5) res.problems.push({ 项: '屋顶', 表: '坡（从街上看得出）', 游戏: `${tag} 坡顶只起 ${rise.toFixed(1)} m，从街上看成平顶` });
+          }
           if (r.朝向 && d.L.ridge != null && r.屋顶 !== '平') {
             const along = angDiff(d.L.ridge, r.F.ang) < Math.PI / 6, across = angDiff(d.L.ridge, r.F.ang) > Math.PI / 3;
             const game = along ? '檐口顺街' : across ? '山墙朝街' : '斜的';

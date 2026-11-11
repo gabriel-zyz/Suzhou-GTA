@@ -50,7 +50,7 @@ const CHECKS = {
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
-  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙都报不对（没报的次数）', 'T35', 0],
+  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
   'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65', 0],
   'road-tables': ['路面表过表检、逐行核对全对（有错或有不对行的表）', 'T41 R65', 0],
@@ -304,6 +304,9 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
       const own = (x) => x.buildings.length === 1 && !x.buildings[0].infill && x.buildings[0].占 >= 3;
       const home = withHouse.find((x) => own(x) && ['住家', '店开'].includes(x.沿街) && world.buildings[x.buildings[0].i].fr && !world.buildings[x.buildings[0].i].bw && !world.buildings[x.buildings[0].i].vc);
       mapTrial('去掉临街的门窗', home?.line, '沿街', (w) => home ? void delete w.buildings[home.buildings[0].i].fr : false);
+      // (A two-storey pitched roof squeezed flat, B145: its rise under what shows from the street.)
+      const pitched = withHouse.find((x) => x.屋顶 === '坡' && +x.层数 >= 2 && x.buildings.length && world.buildings[x.buildings[0].i].g);
+      mapTrial('坡顶压成一条线', pitched?.line, '屋顶', (w) => { if (!pitched) return false; const q = w.buildings[pitched.buildings[0].i]; q.g = [...q.g.slice(0, 4), 0.4, q.g[5]]; q.h = 5.9; });
       const pair = base.results.map((x, i, all) => [all[i - 1], x]).find(([p, x]) => p && p.侧 === x.侧 && p.ext && x.ext && own(p) && own(x) && x.ext.b - x.ext.a >= 7 && p.ext.road < 0.5 && x.ext.road < 0.5 && Math.abs(p.ext.back - x.ext.back) < 2 && Math.abs(p.ext.tback - x.ext.tback) < 2 && Math.abs((+p.x到) - (+x.x从)) <= 0.5);
       // (A house long enough to stay in its own row when moved 2.5 m. Told on whichever of the two comes later along the axis.)
       mapTrial('把挨着的两栋拉开', pair?.map((x) => x.line), '相接', (w) => {

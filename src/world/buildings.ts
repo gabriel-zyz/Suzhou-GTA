@@ -1,3 +1,4 @@
+import ROOF_RULES from './roofRules.json';
 import * as THREE from 'three';
 import { wallDetailTexture } from './surfaceDetail';
 import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
@@ -406,6 +407,10 @@ export interface RoofStyle {
   house?: boolean;
   /** With `house`: tan of the roof's pitch (default 0.56, about 29°). */
   slope?: number;
+  /** The least the roof rises over its eaves (a block squeezed shallow on the compact map, roofRules.json). */
+  minRise?: number;
+  /** With `house`: how far the eaves stand out (default 0.55). */
+  eaves?: number;
 }
 
 /** An ordinary house's tiles (`house`): laid over the 小青瓦 picture, so the slope reads dark grey from the street, not pale. */
@@ -418,12 +423,12 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   // An ordinary old house (民居, 桃花坞大街 全景 2022-09): the eaves well out over the street front and back, the
   // gable ends only a hand's breadth past the wall (硬山), the slope near 30° so it shows from the pavement.
   const house = style.house === true && kind === RoofKind.Gable;
-  const overhang = hipLike ? 0.9 : house ? 0.55 : 0.5;
+  const overhang = hipLike ? 0.9 : house ? style.eaves ?? 0.55 : 0.5;
   // Behind parapet gables the roof stops at the wall; the eaves still overhang front and back.
   const L = hl + (parapet ? 0 : house ? 0.22 : overhang), W = hw + overhang;
   // (A temple's hip-and-gable roof is steeper than a garden hall's.)
-  const rise = hipLike ? Math.min(hw * (style.temple ? 0.95 : 0.62), 7)
-    : house ? Math.min(W * (style.slope ?? 0.56), 4.4) : Math.min(hw * (style.pitch ?? 0.58), 3.8);
+  const rise = hipLike ? Math.max(Math.min(hw * (style.temple ? 0.95 : 0.62), 7), style.minRise ?? 0)
+    : Math.max(house ? Math.min(W * (style.slope ?? 0.56), 4.4) : Math.min(hw * (style.pitch ?? 0.58), 3.8), style.minRise ?? 0);
   if (house) tint = tint.clone().multiply(HOUSE_TILE);
   const slope = rise / W;
   // Eaves drop below the wall top so the slope meets the walls exactly.
@@ -1411,6 +1416,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       : traditional ? { pitch: 0.58, house, slope: 0.55 }
       // (老新村's added roofs end in 观音兜 gables rising over the ridge, art-style「老新村」, B43.)
       : xincun ? { pitch: 0.4, plainRidge: true, gable: Gable.Guanyin } : { pitch: modern ? 0.45 : 0.58 };
+    // (A block of two storeys or more keeps a roof that shows from across the street however shallow the compact map
+    // left it; three or more, deeper eaves: 桃花桥路, 人民路 浦发, B141 → B145.)
+    if (b.h >= ROOF_RULES.tallFrom && !xincun) style.minRise = ROOF_RULES.minRise;
+    if (b.h >= ROOF_RULES.tallEavesFrom && style.house) style.eaves = ROOF_RULES.tallEaves;
     addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
     return;
   }
