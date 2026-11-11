@@ -20,7 +20,7 @@ import { cutAt as cutWayAt, paveLanes } from './lib/lanePaving.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, ringsOverlap, signedArea, unflat } from './lib/geometry.mjs';
 import { buildStationSquare } from './lib/stationSquare.mjs';
 import { joinedCentre } from './lib/cityWalls.mjs';
-import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, FRONTAGE_TABLE_RE, ROAD_TABLE_RE, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
+import { eaveBits, FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, FRONTAGE_TABLE_RE, ROAD_TABLE_RE, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, rowCover, SIDES as FRONTAGE_SIDES } from './lib/frontageTable.mjs';
 import { pinyin } from 'pinyin-pro';
 import { arcAt as roadArcAt, checkRoadTable as checkRoadTableNow, roadAt as roadTableAt, tableStretches, TREE_SLACK } from './lib/roadCheck.mjs';
 import { SG_STRIDE } from './lib/roadTable.mjs';
@@ -7261,6 +7261,8 @@ const civicSites = [];
           const tiles = r.墙 === '瓷砖' || r.墙 === '玻璃' || clad;
           const extra = tiles ? { s: STYLE.MODERN, ti: 1, ...(r.墙 === '玻璃' ? { gw: 1 } : {}), ...(stone ? { sc: stone } : {}), ...(r.墙 === '金属板' ? { mp: 1 } : {}) } : r.墙 === '清水砖' ? { s: STYLE.TRADITIONAL, bk: 1, ww: 1 } : { s: STYLE.TRADITIONAL, wt: 1, ww: 1 };
           if (r.墙 === '白新') extra.nw = 1;
+          // (Grey tiled pent eaves on its street fronts, 现实表 檐: ev, B144.)
+          if (r.檐 && eaveBits(r.檐)) extra.ev = eaveBits(r.檐);
           if (r.墙 === '白旧') extra.od = 1;
           // (Bare cement render, and a street wall without doors or windows: B3 spot-check 11-10.)
           if (r.墙 === '水泥') { delete extra.wt; delete extra.ww; extra.cm = 1; }
@@ -11193,6 +11195,7 @@ const buildingsOut = streetBuildings.map(({ out, style, fronts }) => {
   // (Stone or aluminium cladding from a 现实表 row, B143.)
   if (out.sc) o.sc = out.sc;
   if (out.mp) o.mp = 1;
+  if (out.ev) o.ev = out.ev;
   // (B3 third re-sweep: the lane-lining kinds' roller doors, bare brick and flat roofs never reached the map; the
   // garage block on 桃花坞大街 had its doors only by chance.)
   if (out.sh) o.sh = 1;

@@ -29,7 +29,7 @@ import { ROOT } from './baiduPano.mjs';
 import { closestOnSegment, pointInRing, positionSeed, unflat } from './geometry.mjs';
 import { warp } from './miniWarp.mjs';
 import { frontOf } from './roadStandard.mjs';
-import { NO_DATA, readFrontageTable, realStreet, rowCover, SIDES } from './frontageTable.mjs';
+import { eaveBits, NO_DATA, readFrontageTable, realStreet, rowCover, SIDES } from './frontageTable.mjs';
 
 /** Compact-map metres a row's ends give either way. */
 const TOL = 1.5;
@@ -451,6 +451,11 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
             if (!WALLS.includes(r.墙)) res.notes.push(`墙「${r.墙}」不认识`);
             else if (r.墙 !== d.L.wall) res.problems.push({ 项: '墙', 表: r.墙, 游戏: `${tag} ${d.L.wall}` });
           }
+          // (The tiled pent eaves, B144: the house's ev against the 檐 cell's bits.)
+          if (r.檐 && eaveBits(r.檐) != null && eaveBits(r.檐) !== (d.x.b.ev ?? 0)) {
+            const names = (bits) => Object.entries({ 底层: 1, 每层: 2, 顶: 4 }).filter(([, k]) => bits & k).map(([n]) => n).join('、') || '无';
+            res.problems.push({ 项: '檐', 表: r.檐, 游戏: `${tag} ${names(d.x.b.ev ?? 0)}` });
+          }
         }
         if (r.沿街 === '围墙' && r.back >= 2) {
           const segs = finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), w1 = r.back - 0.5;
@@ -478,7 +483,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         const shut = ['路口', '巷口'].includes(r.类) && len >= 2 ? mouthClosed(r) : [];
         if (shut.length) res.problems.push({ 项: r.类, 表: `${r.类}（开着）`, 游戏: `口子中间被${shut.join('、')}封住一半以上` });
       } else res.unchecked.push(`${r.类}本身（只查了不能有楼）`);
-      for (const k of ['层数', '屋顶', '朝向', '沿街', '墙']) if (r[k]) res.unchecked.push(`${k}=${r[k]}（不是楼）`);
+      for (const k of ['层数', '屋顶', '朝向', '沿街', '墙', '檐']) if (r[k]) res.unchecked.push(`${k}=${r[k]}（不是楼）`);
     }
     if (r.依据 === '') res.notes.push('依据是空的');
     res.ok = !res.problems.length;

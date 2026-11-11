@@ -97,6 +97,8 @@ export interface BuildingData extends PolygonData {
   sc?: 1 | 2 | 3;
   /** Aluminium panel cladding on every side (现实表 墙 金属板, ISSUES B143). */
   mp?: 1;
+  /** Grey tiled pent eaves on its street fronts (现实表 檐, ISSUES B144): 1 over the ground floor, 2 at every floor line, 4 round the roof's edge. */
+  ev?: number;
   /** Its ground floor all roller shutters, whatever the dice say (a garage block's wide doors: 桃花坞大街, B3 re-sweep). */
   sh?: 1;
   /** A flat roof whatever the dice say (a walk-up the game would otherwise give a pitched roof: 大营弄, 廖家巷, B3 third re-sweep). */

@@ -1,7 +1,9 @@
 // 现实表 (docs/sweep.md): a street's first row both sides as the panorama has it, docs/sweep/<cell>-<road>.tsv, read
 // for frontage-check.mjs (which checks the compact map against it) and build-mini.mjs (which builds the frontage from
 // it). UTF-8, tab-separated, '#' lines comments, the first other line the header
-//   侧 x从 x到 类 层数 屋顶 朝向 沿街 墙 退后m 依据 说明
+//   侧 x从 x到 类 层数 屋顶 朝向 沿街 墙 檐 退后m 依据 说明
+// 檐 (B144, may be left out of an older table): a block's grey tiled pent eaves on its street fronts, any of 底层 (one over
+// the ground floor) / 每层 (one at every floor line) / 顶 (one round the roof's edge) joined by 、, or 无; empty: not written.
 // 侧 北/南 (a north–south street: 东/西, and x从/x到 are then y); x从/x到 real-map metres (data/suzhou-core.json).
 // A comment '# 年份: 2022' says which year's panoramas it was written from; a row's 说明 '年 2020' its own year.
 
@@ -29,7 +31,16 @@ export const FIXTURE_FINDS = {
   电线杆: ['pole', {}], 路灯: ['tallLamp', {}], 指路牌: ['guide', {}], 信号灯: ['signArm', { n: 1, reach: 4 }], 公交站: null,
   自行车桩: ['dock', {}], 岗亭: ['booth', { len: 1.8 }], 消防栓: ['hydrant', {}], 桩: ['bollards', {}], 配电箱: ['cabinet', {}],
 };
-export const COLS = ['侧', 'x从', 'x到', '类', '层数', '屋顶', '朝向', '沿街', '墙', '退后m', '依据', '说明'];
+export const COLS = ['侧', 'x从', 'x到', '类', '层数', '屋顶', '朝向', '沿街', '墙', '檐', '退后m', '依据', '说明'];
+/** The 檐 column's parts (B144) and their bits in a house's ev. */
+export const EAVES = { 底层: 1, 每层: 2, 顶: 4 };
+/** A 檐 cell's bits: 0 for 无, null for something it can't read. */
+export function eaveBits(v) {
+  if (v === '无') return 0;
+  let bits = 0;
+  for (const p of v.split('、')) { if (!(p in EAVES)) return null; bits |= EAVES[p]; }
+  return bits;
+}
 /** Side → [the axis x从/x到 run along, which way off the street's middle line]. */
 export const SIDES = { 北: ['x', 1], 南: ['x', -1], 东: ['y', 1], 西: ['y', -1] };
 /** How far off its street's real middle line a row's real points are taken. */

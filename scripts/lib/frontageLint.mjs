@@ -15,7 +15,7 @@
 
 import { closestOnSegment, pointInRing, unflat } from './geometry.mjs';
 import { checkTable, tableFile } from './frontageCheck.mjs';
-import { NO_DATA, readFrontageTable, SIDES } from './frontageTable.mjs';
+import { eaveBits, NO_DATA, readFrontageTable, SIDES } from './frontageTable.mjs';
 import { cellBox } from './sweepGate.mjs';
 
 export const VALUES = {
@@ -61,6 +61,7 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
   for (const r of rows) {
     if (r.类 === NO_DATA) continue;
     for (const k of Object.keys(VALUES)) if (r[k] && !VALUES[k].includes(r[k])) errors.push(`${at(r)}：${k}「${r[k]}」不是 ${VALUES[k].join('/')}`);
+    if (r.檐 && eaveBits(r.檐) == null) errors.push(`${at(r)}：檐「${r.檐}」不是 无，或 底层/每层/顶 用「、」连起来`);
     if (r.层数 && !(Number.isInteger(+r.层数) && +r.层数 >= 1 && +r.层数 <= 40)) errors.push(`${at(r)}：层数「${r.层数}」不是 1–40 的整数`);
     if (r.退后m && !(+r.退后m >= 0 && +r.退后m <= 60)) errors.push(`${at(r)}：退后m「${r.退后m}」不是 0–60 的数`);
     if (r.类 === '楼') for (const k of ['层数', '屋顶']) if (!r[k]) errors.push(`${at(r)}：楼要写${k}`);

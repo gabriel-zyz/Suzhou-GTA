@@ -1283,8 +1283,23 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;
   forEdges(b.p, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
     const front = fronts.get(i) ?? Front.None;
-    if (traditional && b.h >= 5.5 && (front === Front.Shop || (front === Front.Street && timber))) {
+    if (traditional && b.h >= 5.5 && !b.ev && (front === Front.Shop || (front === Front.Street && timber))) {
       addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, ground - 0.05, 0.85, pick(TINT.roof, index), seed);
+    }
+    // Grey tiled pent eaves from the 现实表 (b.ev, B144; 全景 2022 人民路 苏州口腔医院, 景德路): over the ground floor, at every
+    // floor line up the street fronts, and round the roof's edge on every side; at the facade's own floor lines.
+    if (b.ev) {
+      const { ground: g0, upper } = FACADE_LAYOUT[outerKind(i, len)] ?? { ground, upper: 3 };
+      const tint = pick(TINT.roof, index);
+      if (front !== Front.None && b.ev & 3) {
+        // (Clear of the shop signboards, 2.38–3.2 m up.)
+        // (A one-storey house's runs just under its roof's edge: 桃花坞大街's flat-roofed shops, a railing above.)
+        const first = Math.min(Math.max(g0, 3.4), b.h - 0.35);
+        for (let z = first, k = 0; (k === 0 || z < b.h - 1.2) && (k === 0 || b.ev & 2); z = first + ++k * upper) {
+          addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, z - 0.05, k === 0 ? 0.9 : 0.55, tint, seed);
+        }
+      }
+      if (b.ev & 4 && !roofG) addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, b.h + 0.05, 0.6, tint, seed);
     }
     if (modern && front === Front.Shop) {
       // Over each shop as the 店面规范 has it: a canvas awning in its colours, a tiled pent eave
@@ -1321,7 +1336,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
     if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
     // (Not on a clad block, b.sc / b.mp: its windows sit flush in the stone or the band, B143.)
-    if (modern && !xincun && !b.sc && !b.mp && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
+    if (modern && !xincun && !b.sc && !b.mp && !(b.ev && b.ev & 2) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).

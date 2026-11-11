@@ -50,7 +50,7 @@ const CHECKS = {
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
-  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、删一行，去掉门窗、拉开两栋、巷口横墙都报不对（没报的次数）', 'T35', 0],
+  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
   'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65', 0],
   'road-tables': ['路面表过表检、逐行核对全对（有错或有不对行的表）', 'T41 R65', 0],
@@ -287,6 +287,9 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
       // (The clad walls, B143: a white or tiled house written as stone, and the other way round.)
       const c = withHouse.find((x) => x.line !== a.line && x.line !== b.line) ?? a;
       trial('改墙为石材', c.line, '墙', setCell('墙', (v) => (v === '石材米' ? '瓷砖' : '石材米')));
+      // (The tiled pent eaves, B144: every floor's written where the game has none, or the other way round.)
+      const e = withHouse.find((x) => ![a.line, b.line, c.line].includes(x.line)) ?? a;
+      trial('改檐', e.line, '檐', setCell('檐', (v) => (v === '每层' ? '无' : '每层')));
       // A row between two others on its side, so deleting it leaves a hole.
       const mid = base.results.find((x, i, all) => i > 0 && i + 1 < all.length && all[i - 1].侧 === x.侧 && all[i + 1].侧 === x.侧);
       trial('删一行', mid.line, '空档', (copy, i) => copy.splice(i, 1));
