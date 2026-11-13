@@ -3,18 +3,43 @@
 // grid-sweep.mjs and frontage-check.mjs.
 
 import { readFileSync } from 'node:fs';
-import { ROOT, core } from './baiduPano.mjs';
+import { ROOT, core, coreHash } from './baiduPano.mjs';
+import { lockHolder } from './buildStamp.mjs';
 import { closestOnSegment } from './geometry.mjs';
 
 let miniCache = null;
 /** The compact map, read once. */
 export const mini = () => (miniCache ??= JSON.parse(readFileSync(ROOT + '/public/data/suzhou-mini.json', 'utf8')));
 
+let warpFile = null;
+const warpData = () => (warpFile ??= JSON.parse(readFileSync(ROOT + '/data/cache/warp-mini.json', 'utf8')));
 let warpX = null;
 const H = 20, MARGIN = 300, S = 0.5;
+
+/**
+ * Why the compact map `m`, the warp file and the core file read here are not of one generation (null when they are):
+ * build-mini writes the run's warp key and the core's sha1 into m.meta.build (T45). frontage-check, roadCheck, the gate
+ * and build-mini's own checks refuse to judge rows on mixed data — 11-12 B3 read twenty-odd rows wrong that way.
+ */
+export function dataMismatch(m) {
+  // (A map without meta is one being built, build-mini's own copy mid-run: its warp is the one in hand.)
+  if (!m?.meta) return null;
+  const b = m.meta.build, why = [];
+  const holder = lockHolder(ROOT);
+  if (holder && holder.pid !== process.pid) why.push(`生成在跑（pid ${holder.pid} ${holder.script}，${holder.since} 起）`);
+  if (!b) why.push('缩小版里没有生成标记（meta.build），重跑 build-mini');
+  else {
+    let key = null;
+    try { key = warpData().key; } catch { /* reported below */ }
+    if (b.warpKey !== key) why.push(`缩小版的变形 ${String(b.warpKey).slice(0, 8)}，data/cache/warp-mini.json 是 ${String(key).slice(0, 8)}`);
+    if (b.coreHash !== coreHash) why.push(`缩小版出自 core ${String(b.coreHash).slice(0, 8)}，data/suzhou-core.json 现在是 ${coreHash.slice(0, 8)}`);
+  }
+  return why.length ? `数据不是同一次生成的：${why.join('；')}（跑完 build-world 后再跑一次 build-mini，T45）` : null;
+}
+
 /** Core metres -> compact map. */
 export function warp(x, y) {
-  warpX ??= JSON.parse(readFileSync(ROOT + '/data/cache/warp-mini.json', 'utf8')).X;
+  warpX ??= warpData().X;
   const minX = core.bounds.minX - MARGIN, minY = core.bounds.minY - MARGIN;
   const NX = Math.round((core.bounds.maxX + MARGIN - minX) / H) + 1, NY = Math.round((core.bounds.maxY + MARGIN - minY) / H) + 1;
   const fx = Math.min(Math.max((x - minX) / H, 0), NX - 1 - 1e-9), fy = Math.min(Math.max((y - minY) / H, 0), NY - 1 - 1e-9);

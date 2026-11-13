@@ -181,8 +181,14 @@ export class GreenBelts {
       };
       const keep = (node: number) => (graph.isJunction(node) ? Math.max(graph.clearance(node, e, outer, 0.42) + 1.5, closing(node) ? BELT_CLOSING : 0) : plain(node) ? BELT_TAPER : 0);
       const g0 = keep(start), g1 = keep(end);
+      // (An island's paving keeps off where the carriageways close up and where the belt starts after a plain stretch,
+      // not off a junction's corner as the planting does: busstops.mjs keeps its shelter off the cross street's
+      // carriageway, and clipped there the shelter's end stood on the corner's asphalt, 临顿路 东30 just north of
+      // 碧凤坊, E5, R53.)
+      const islandKeep = (node: number) => (graph.isJunction(node) ? (closing(node) ? BELT_CLOSING : 0) : plain(node) ? BELT_TAPER : 0);
+      const i0 = islandKeep(start), i1 = islandKeep(end);
       // Closed stretches: between the junctions, less the crossings; the bus stops' islands apart.
-      const islands: [number, number][] = (stopsOn.get(e.id) ?? []).map((t) => [Math.max(g0, t - ISLAND), Math.min(L - g1, t + ISLAND)]);
+      const islands: [number, number][] = (stopsOn.get(e.id) ?? []).map((t) => [Math.max(i0, t - ISLAND), Math.min(L - i1, t + ISLAND)]);
       const open: [number, number][] = [...islands];
       let cross = -1;
       for (let s = g0; s <= L - g1; s += 0.5) {

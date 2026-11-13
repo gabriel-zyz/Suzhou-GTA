@@ -7,13 +7,14 @@
 // row of length 0); a 段 row's column empty or not one of its values (车道数 0–6; 行道树 one kind or '北法桐南无'); 铺法
 // with a 路面 that isn't 砖; a side (停车格, 行道树, a point row's 侧) not across the street (北/南 on an east–west one,
 // 东/西 on a north–south one); a point row with x从 ≠ x到 (电线杆 may run); 依据 empty or without a year and month
-// (2022-09); a row over 100 m past the cell; the street running across the table's axis at a row (over 50° off).
+// (2022-09); a row over 100 m past the cell; the street running across the row's axis at a row (over 50° off); a row's
+// 走向 not 东西/南北. Each axis's rows (an L-shaped street's legs, a 走向 column, T46) run end to end on their own.
 // Hints: no '# 走向' (taken from the real map); no '# 年份'; a point row's 段 columns filled in; rows past the cell.
 
 import { cellBox } from './sweepGate.mjs';
-import { realStreet } from './frontageTable.mjs';
+import { realStreet, UNNAMED_FILE, UNNAMED_RE } from './frontageTable.mjs';
 import { streetAxis } from './roadCheck.mjs';
-import { AXIS_SIDES, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, VALUES } from './roadTable.mjs';
+import { AXIS_SIDES, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, ROW_AXIS, splitByAxis, VALUES } from './roadTable.mjs';
 import { readFileSync } from 'node:fs';
 
 const SLACK = 0.5, OUT_OK = 100;
@@ -29,21 +30,26 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
   if (!axis) return { table, errors: [`现实地图里没有 ${road}`], hints };
   if (!written) hints.push(`表头没写「# 走向: 东西/南北」，按现实地图取了${axis === 'x' ? '东西' : '南北'}`);
   if (!/^#.*年份[:：]\s*(19|20)\d\d/m.test(readFileSync(table, 'utf8'))) hints.push('表头没写「# 年份: 2022」');
-  const sides = AXIS_SIDES[axis], wrongSides = AXIS_SIDES[axis === 'x' ? 'y' : 'x'];
+  const parts = splitByAxis(read, axis);
+  /** A row's own axis (its 走向, else the table's) and the sides across it. */
+  const axisOf = (r) => ROW_AXIS[r.走向] ?? axis;
+  const sidesOf = (r) => AXIS_SIDES[axisOf(r)], wrongOf = (r) => AXIS_SIDES[axisOf(r) === 'x' ? 'y' : 'x'];
   const at = (r) => `第 ${r.line} 行`;
   const lo = (r) => Math.min(+r.x从, +r.x到), hi = (r) => Math.max(+r.x从, +r.x到);
-  const sideErr = (r, col, v) => { if (wrongSides.includes(v)) errors.push(`${at(r)}：${col}「${r[col]}」写的是${v}，${road}是${axis === 'x' ? '东西' : '南北'}走向，用${sides.join('/')}`); };
+  const sideErr = (r, col, v) => { if (wrongOf(r).includes(v)) errors.push(`${at(r)}：${col}「${r[col]}」写的是${v}，这行是${axisOf(r) === 'x' ? '东西' : '南北'}走向，用${sidesOf(r).join('/')}`); };
 
-  // ----- 段 rows end to end -----
-  const sorted = [...rows, ...nodata].sort((a, b) => lo(a) - lo(b) || hi(a) - hi(b));
-  if (!sorted.length) errors.push('没有「段」行（没有全景的写一行「无资料」）');
-  sorted.forEach((r, i) => {
-    if (hi(r) - lo(r) < 0.1) errors.push(`${at(r)}：x从 = x到，长度为 0（点状的类写斑马线等）`);
-    if (!i) return;
-    const p = sorted[i - 1], d = lo(r) - hi(p);
-    if (d > SLACK) errors.push(`${at(p)} 和${at(r)}：${hi(p)}..${lo(r)} 空了 ${d.toFixed(1)} m（从头到尾连续，空的地方也写一行）`);
-    else if (d < -SLACK) errors.push(`${at(p)} 和${at(r)}：重叠 ${(-d).toFixed(1)} m`);
-  });
+  // ----- 段 rows end to end (each axis's on their own: an L-shaped street's legs, T46) -----
+  if (!rows.length && !nodata.length) errors.push('没有「段」行（没有全景的写一行「无资料」）');
+  for (const part of parts) {
+    const sorted = [...part.rows, ...part.nodata].sort((a, b) => lo(a) - lo(b) || hi(a) - hi(b));
+    sorted.forEach((r, i) => {
+      if (hi(r) - lo(r) < 0.1) errors.push(`${at(r)}：x从 = x到，长度为 0（点状的类写斑马线等）`);
+      if (!i) return;
+      const p = sorted[i - 1], d = lo(r) - hi(p);
+      if (d > SLACK) errors.push(`${at(p)} 和${at(r)}：${hi(p)}..${lo(r)} 空了 ${d.toFixed(1)} m（从头到尾连续，空的地方也写一行）`);
+      else if (d < -SLACK) errors.push(`${at(p)} 和${at(r)}：重叠 ${(-d).toFixed(1)} m`);
+    });
+  }
 
   // ----- values -----
   for (const r of rows) {
@@ -56,12 +62,12 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
     sideErr(r, '停车格', r.停车格);
     const t = parseTrees(r.行道树);
     if (!r.行道树) errors.push(`${at(r)}：行道树是空的`);
-    else if (!t) errors.push(`${at(r)}：行道树「${r.行道树}」不是 无/法桐/香樟/银杏/杂树，或两侧不同的「${sides[0]}法桐${sides[1]}无」`);
+    else if (!t) errors.push(`${at(r)}：行道树「${r.行道树}」不是 无/法桐/香樟/银杏/杂树，或两侧不同的「${sidesOf(r)[0]}法桐${sidesOf(r)[1]}无」`);
     else for (const s of Object.keys(t)) if (s !== 'both') sideErr(r, '行道树', s);
   }
   for (const r of points) {
     if (!POINT_RUNS.includes(r.类) && Math.abs(+r.x从 - +r.x到) > 0.5) errors.push(`${at(r)}：${r.类}是一处，x从 = x到`);
-    if (r.侧 && ![...sides, ...wrongSides].includes(r.侧)) errors.push(`${at(r)}：侧「${r.侧}」不是 ${sides.join('/')}`);
+    if (r.侧 && ![...sidesOf(r), ...wrongOf(r)].includes(r.侧)) errors.push(`${at(r)}：侧「${r.侧}」不是 ${sidesOf(r).join('/')}`);
     else if (r.侧) sideErr(r, '侧', r.侧);
     const filled = ['车道数', '中线', '边线', '机非分隔', '停车格', '路面', '铺法', '行道树', '路灯'].filter((k) => r[k]);
     if (filled.length) hints.push(`${at(r)}：${r.类}是点状的行，${filled.join('、')}不看`);
@@ -75,11 +81,13 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
   // ----- in the cell, along the street -----
   let box = null;
   try { box = cellBox(cell); } catch (e) { errors.push(e.message); }
-  const A = axis === 'x' ? 0 : 1, B = 1 - A, outside = [];
+  const outside = [];
   const real = realStreet(core, road);
+  if (!real) errors.push(`现实地图里没有 ${road}${UNNAMED_RE.test(road) ? `（无名路先登记在 ${UNNAMED_FILE}，再跑 build-world，T44）` : '（OSM 没有的巷补进 data/extra-ways.json，T44）'}`);
   for (const r of [...rows, ...nodata, ...points]) {
+    const ax = axisOf(r), A = ax === 'x' ? 0 : 1, B = 1 - A;
     const out = box ? Math.max(box[A] - lo(r), hi(r) - box[2 + A], 0) : 0;
-    if (out > OUT_OK) errors.push(`${at(r)}：${axis} ${lo(r)}..${hi(r)} 出了 ${cell} 格（${box[A]}..${box[2 + A]}）${out.toFixed(0)} m`);
+    if (out > OUT_OK) errors.push(`${at(r)}：${ax} ${lo(r)}..${hi(r)} 出了 ${cell} 格（${box[A]}..${box[2 + A]}）${out.toFixed(0)} m`);
     else if (out > 1) outside.push(out);
     if (!real || r.类 !== '段') continue;
     const t = (lo(r) + hi(r)) / 2, offs = [];
@@ -89,10 +97,11 @@ export function lintRoadTable(core, cell, road, { table = roadTableFile(cell, ro
       const L = Math.hypot(s[2] - s[0], s[3] - s[1]) || 1;
       offs.push(Math.asin(Math.min(1, Math.abs(s[2 + B] - s[B]) / L)));
     }
-    if (offs.length && offs.every((o) => o > (50 * Math.PI) / 180)) errors.push(`${at(r)}：${road}在 ${axis} ${t.toFixed(0)} 是${axis === 'x' ? '南北' : '东西'}走向，和表的「# 走向」对不上（L 形的街先只记主要那段）`);
+    // (On an L-shaped street the leg the row is on is enough: the other leg crosses t at the corner only.)
+    if (offs.length && offs.every((o) => o > (50 * Math.PI) / 180)) errors.push(`${at(r)}：${road}在 ${ax} ${t.toFixed(0)} 是${ax === 'x' ? '南北' : '东西'}走向，和这行的走向对不上（L 形的街拐过去那段在「走向」列写${ax === 'x' ? '南北' : '东西'}，T46）`);
     if (!offs.length) {
       const ends = real.segs.flatMap((s) => [s[A], s[2 + A]]), d = Math.min(...ends.map((e) => Math.abs(e - t)));
-      if (d > 15) hints.push(`${at(r)}：${axis} ${t.toFixed(0)} 离${road}在现实地图里的头 ${d.toFixed(0)} m`);
+      if (d > 15) hints.push(`${at(r)}：${ax} ${t.toFixed(0)} 离${road}在现实地图里的头 ${d.toFixed(0)} m`);
     }
   }
   if (outside.length) hints.push(`${outside.length} 行伸出 ${cell} 格，最远 ${Math.max(...outside).toFixed(0)} m（记到格外的下一个路口可以）`);

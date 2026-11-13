@@ -171,3 +171,54 @@ export function boxed(ring, extra = {}) {
   }
   return { ring, minX, minY, maxX, maxY, ...extra };
 }
+
+/**
+ * The way's direction at its point (px, py) on segment j (flat points p, j its first x): the segment's own, or where it
+ * is a short kink (under `short` m), the chord from `span` m back to `span` m on along the way. A 现实表 row's frame on
+ * 落瓜桥下塘's 1.5 m jog at 菉葭巷 lay at 45° and spread the row's ends 3.5 m along it where the street gives them a
+ * metre, E4 (build-mini tableFrameAt, frontageCheck frameAt).
+ */
+export function wayDirAt(p, j, px, py, short = 3, span = 3) {
+  const ax = p[j], ay = p[j + 1], bx = p[j + 2], by = p[j + 3], L = Math.hypot(bx - ax, by - ay) || 1;
+  if (L >= short) return [(bx - ax) / L, (by - ay) / L];
+  const seg = [];
+  let s0 = 0, total = 0;
+  for (let i = 0; i + 3 < p.length; i += 2) { const l = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); if (i === j) s0 = total + Math.hypot(px - p[i], py - p[i + 1]); seg.push(l); total += l; }
+  const at = (s) => {
+    s = Math.max(0, Math.min(total, s));
+    let t = 0;
+    for (let k = 0; k < seg.length; k++) { if (t + seg[k] >= s || k === seg.length - 1) { const f = seg[k] ? (s - t) / seg[k] : 0; return [p[2 * k] + (p[2 * k + 2] - p[2 * k]) * f, p[2 * k + 1] + (p[2 * k + 3] - p[2 * k + 1]) * f]; } t += seg[k]; }
+    return [p[p.length - 2], p[p.length - 1]];
+  };
+  const [x0, y0] = at(s0 - span), [x1, y1] = at(s0 + span), D = Math.hypot(x1 - x0, y1 - y0);
+  return D > 0.5 ? [(x1 - x0) / D, (y1 - y0) / D] : [(bx - ax) / L, (by - ay) / L];
+}
+
+/** How far apart a street's two halves may run (干将路 with the river between, 33 m on the compact map), m. */
+export const HALVES = 50;
+/**
+ * A street frame's +w (ux, uy: the way's direction at (px, py) on way r, +w to its left) turned away from the street's
+ * other half where it has two. Where the halves run more than twice OFF (14 m) apart, 干将路 with the river between, or
+ * the compact map moves a two-halved street off its single real line, 临顿路 in E3, a 现实表 row's point 14 m off the
+ * real middle line lands on the inner side of its own half, and +w turned toward the other half: a 南 row's houses were
+ * built in the river and looked at the north side's, T47. The other half: a way of `ways` (the street's, r among them)
+ * of r's class, sunk or not (u is the 乐桥 cutting's depth, RoadData.u: its halves are the street's too), running within 30°, that the line square to r from (px, py) meets past r's
+ * carriageway and within HALVES m; turned when it meets one on +w nearer than any on -w.
+ * Shared by build-mini tableFrameAt and frontageCheck frameAt.
+ */
+export function awayFromOtherHalf(ways, r, px, py, ux, uy) {
+  const nx = -uy, ny = ux;
+  let toward = Infinity, away = Infinity;
+  for (const q of ways) {
+    if (q === r || q.k !== r.k) continue;
+    for (let i = 0; i + 3 < q.p.length; i += 2) {
+      const ax = q.p[i], ay = q.p[i + 1], ex = q.p[i + 2] - ax, ey = q.p[i + 3] - ay, L = Math.hypot(ex, ey);
+      if (L < 1e-6 || Math.abs(ex * ny - ey * nx) / L < Math.cos(Math.PI / 6)) continue;
+      // (px, py) + t n = a + v e, v in 0..1.
+      const den = nx * ey - ny * ex, qx = ax - px, qy = ay - py, t = (qx * ey - qy * ex) / den, v = (qx * ny - qy * nx) / den;
+      if (v < 0 || v > 1 || Math.abs(t) <= r.w || Math.abs(t) > HALVES) continue;
+      if (t > 0) toward = Math.min(toward, t); else away = Math.min(away, -t);
+    }
+  }
+  return toward < away ? [-ux, -uy] : [ux, uy];
+}

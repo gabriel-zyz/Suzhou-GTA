@@ -5,12 +5,16 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { pointInRing, unflat } from './geometry.mjs';
 
 export const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 export const DIR = ROOT + '/data/cache/pano/';
 mkdirSync(DIR, { recursive: true });
-export const core = JSON.parse(readFileSync(ROOT + '/data/suzhou-core.json', 'utf8'));
+const coreBytes = readFileSync(ROOT + '/data/suzhou-core.json');
+export const core = JSON.parse(coreBytes.toString('utf8'));
+/** The sha1 of the core file as read here, against the compact map's meta.build.coreHash (miniWarp.mjs dataMismatch, T45). */
+export const coreHash = createHash('sha1').update(coreBytes).digest('hex');
 
 // ---------- coordinates: core local metres -> WGS84 -> GCJ-02 -> BD-09 -> BD Mercator ----------
 

@@ -23,6 +23,9 @@
 //                                               路面表) linted and checked row by row, the views with no table row looked at,
 //                                               20 views sampled once built, every 不对 dealt with, surface-diff clean
 //                                               (scripts/lib/sweepGate.mjs gateCell; sweep.md steps 7, 8; ISSUES T31, T42)
+//   node scripts/grid-sweep.mjs C4 baseline     what the cell's tables check to now (each table's sha1 and 不对 rows) ->
+//                                               data/cache/sweep/C4/gate-baseline.json: later runs may not make a row of an
+//                                               unchanged table wrong (回退, sweep-gate; gate writes it itself when it passes, T45)
 //   node scripts/grid-sweep.mjs C4 final        the ring's spot check, once its cells are all through the gate: in each of
 //                                               楼, 路, 设施 a third of the views judged on today's data (finalCell)
 //   node scripts/grid-sweep.mjs C4 rows         each point and direction's 现实表 rows near by (30 m, 60° either side, left and right)
@@ -46,7 +49,7 @@ import { join } from 'node:path';
 import { DIR, ROOT, core, get, panoAt, panoShot, ring, toMc } from './lib/baiduPano.mjs';
 import { pointInRing, unflat } from './lib/geometry.mjs';
 import { PROFILES } from './lib/streetProfiles.mjs';
-import { cellBox, COLS, finalCell, gateCell, mergeTable, readTable, ROWS, tablePath, writeTable } from './lib/sweepGate.mjs';
+import { cellBox, COLS, finalCell, gateCell, mergeTable, readTable, ROWS, tablePath, writeBaseline, writeTable } from './lib/sweepGate.mjs';
 import { doctor, rowsInView, shootLock, tablesForRows, trackChrome } from './lib/sweepTools.mjs';
 import { FRONTAGE_TABLE_RE, readFrontageTable, rowYear, SIDES as FRONTAGE_SIDES, tableYear } from './lib/frontageTable.mjs';
 import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
@@ -510,6 +513,13 @@ if (!arg || arg === 'grid') {
     if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
     console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：现实表、路面表核对全过，抽样看过图，判不对的都处理了，俯视像素核对 0 片（抽查过期的不在这里拦，见 state.md 和 ${id} final）`);
     process.exit(problems.length ? 1 : 0);
+  }
+  if (what === 'baseline') {
+    // (A passed cell's tables as they check now, kept as what later runs are held to: gate writes it when it passes;
+    // this writes it by hand, e.g. for a cell passed before T45 that a stricter rule's missing tables keep from the gate.)
+    const why = writeBaseline(ROOT, id);
+    console.log(why ? `${id} 基线没写：${why}` : `${id} 基线写好：data/cache/sweep/${id}/gate-baseline.json`);
+    process.exit(why ? 1 : 0);
   }
   if (what === 'final') {
     // The ring's spot check (sweep-plan 四、「验收规矩」): once, when the ring's cells are all through the gate.

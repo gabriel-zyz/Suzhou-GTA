@@ -353,7 +353,8 @@ const ownKerb = (e: GraphEdge): number => (paintsBikeLanes(e) ? 1 : e.bays ? 6 :
 
 /**
  * A stretch of a 路面表 (RoadData.sg, sweep-plan 第 9 步) on edge e from t0 to t1: centre 0 none, 1 single yellow dashed
- * (2 m on, 4 off), 2 single yellow solid, 3 double yellow, 4 yellow dashed (left of a→b) beside solid; edge 0 none, 1
+ * (2 m on, 4 off), 2 single yellow solid, 3 double yellow, 4 yellow dashed (left of a→b) beside solid, 5 white dashed
+ * (2 m on, 4 off: lanes the same way, or a lane not split by direction, R66); edge 0 none, 1
  * white, 2 single yellow (no waiting); kerb bits 1 a non-motor lane painted off along each kerb, 2 bays right of a→b, 4
  * left. Lane lines between motor lanes only with nothing along the kerbs, as the way's own rule.
  */
@@ -376,6 +377,7 @@ function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: n
       else if (centre === 2) band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.yellow, zebra);
       else if (centre === 3) for (const d of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o + d - 0.06, o + d + 0.06, y, COLOR.yellow, zebra);
       else if (centre === 4) { band(paint, graph, e, t0, t1, o + 0.07, o + 0.19, y, COLOR.yellow, zebra); yellowDash(o - 0.13); }
+      else if (centre === 5) dashes(paint, graph, e, t0, t1, o, y, DASH, GAP, zebra);
     }
     // (The rest stops at the junctions: o0..o1.)
     t0 = o0; t1 = o1;
@@ -408,6 +410,7 @@ function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: n
   else if (centre === 2) band(paint, graph, e, t0, t1, -LINE / 2, LINE / 2, y, COLOR.yellow, zebra);
   else if (centre === 3) for (const o of [-0.13, 0.13]) band(paint, graph, e, t0, t1, o - 0.06, o + 0.06, y, COLOR.yellow, zebra);
   else if (centre === 4) { band(paint, graph, e, t0, t1, 0.07, 0.19, y, COLOR.yellow, zebra); yellowDash(-0.13); }
+  else if (centre === 5) dashes(paint, graph, e, t0, t1, 0, y, DASH, GAP, zebra);
   t0 = o0; t1 = o1;
   if (t1 - t0 < 0.3) return;
   for (const side of [1, -1]) {
@@ -421,7 +424,7 @@ function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: n
       for (let s = t0; s <= t1 + 0.01; s += BAY_LENGTH) band(paint, graph, e, Math.max(t0, s - BAY_TICK), Math.min(t1, s + BAY_TICK), i0, i1, y, COLOR.white, zebra);
     } else if (kerb & 1) band(paint, graph, e, t0, t1, side * (half - BIKE_LANE) - LINE / 2, side * (half - BIKE_LANE) + LINE / 2, y, COLOR.white, zebra);
   }
-  if (!kerb && !lane && !e.oneway) {
+  if (!(kerb & ~16) && !lane && !e.oneway) {
     const n = laneCount(e, half), L = e.line.length;
     for (const side of [1, -1] as const) {
       let g0 = 0, g1 = 0;

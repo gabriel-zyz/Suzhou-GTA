@@ -12,9 +12,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { warp } from './miniWarp.mjs';
+import { dataMismatch, mini, warp } from './miniWarp.mjs';
+import { core as PANO_CORE } from './baiduPano.mjs';
+import { checkTable } from './frontageCheck.mjs';
+import { checkRoadTable } from './roadCheck.mjs';
 import { closestOnSegment } from './geometry.mjs';
-import { FRONTAGE_TABLE_RE, ROAD_TABLE_RE } from './frontageTable.mjs';
+import { FRONTAGE_TABLE_RE, ROAD_TABLE_RE, streetKey } from './frontageTable.mjs';
 
 /**
  * The three classes a spot check's verdict comes in, each with its own data hash: a road's new centre line voids the
@@ -220,16 +223,80 @@ export function mergeTable(root, id, entries) {
   return { file, rows: next.length, fresh: next.filter((r) => !r['初看']).length, stale: next.filter((r) => staleClasses(r, r['数据']).length).length };
 }
 
-/** 这一格有名的街（结论表里不带「巷」、有两个点以上的路名），每条都要有现实表。 */
-export function cellStreets(rows) {
-  const n = new Map();
-  for (const r of rows) {
-    const m = r['点'].match(/^(.+)-(\d+)$/);
-    if (m) n.set(m[1], (n.get(m[1]) ?? new Set()).add(m[2]));
+/** How far from a panorama point a road of the real map may be and still be the one it stands on (Baidu's points lie
+ * 0–5 m off OSM's lines; 诗巷's next street is 15 m off). */
+export const NEAR = 10;
+/** The kinds of street a cell needs tables for (T44): 有名 the named streets with two road points or more (the rule
+ * before 11-12), ② named lanes with one point or only 巷 points, ① lanes OSM has without a name, ③ lanes OSM hasn't got. */
+export const NEED_KINDS = ['有名', '①', '②', '③'];
+let coreCache = null;
+const coreOf = (root) => coreCache ??= JSON.parse(readFileSync(join(root, 'data/suzhou-core.json'), 'utf8'));
+/** The real map's road nearest (x, y) within NEAR m: { r, d } or null; `only` filters. */
+function nearestRoad(core, x, y, only = () => true) {
+  let best = null;
+  for (const r of core.roads) {
+    if (!only(r)) continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const d = closestOnSegment(x, y, ...r.p.slice(i, i + 4))[2];
+      if (d <= NEAR && (!best || d < best.d)) best = { r, d };
+    }
   }
-  return [...n].filter(([, ks]) => ks.size >= 2).map(([road]) => road);
+  return best;
 }
 
+/**
+ * Every street and lane of the cell with a panorama point (data/cache/sweep/<格>/points.json, else the 结论表's 点 names)
+ * and the tables it needs (用户 11-12, T44): [{ table, kind (NEED_KINDS), points: ['碧凤坊-2', ...], ways, problem }].
+ * `table` is the name its two tables go by, <格>-<table>.tsv and -路面.tsv: the street's name, or 无名3 for a lane
+ * registered in docs/sweep/无名路.tsv. Where none can be named yet, `problem` says what to do first (register the way,
+ * put Baidu's name in OSM_NAMES, draw the lane into data/extra-ways.json) and `table` is null.
+ */
+export function cellNeeds(root, id, rows = []) {
+  const pf = join(root, 'data/cache/sweep', id, 'points.json');
+  const pts = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')).map((p) => ({ tile: `${p.road}-${p.k}${p.lane ? '巷' : ''}`, road: p.road, lane: !!p.lane, x: p.x, y: p.y })) : [];
+  for (const r of rows) {
+    const m = r['点'].match(/^(.+)-(\d+)(巷)?$/);
+    if (m && !pts.some((p) => p.tile === r['点'])) pts.push({ tile: r['点'], road: m[1], lane: !!m[3] });
+  }
+  // (Points data/extra-ways.json's notLanes says stand in no lane — a car park, a yard — need none.)
+  const ef = join(root, 'data/extra-ways.json');
+  const notLanes = new Set((existsSync(ef) ? JSON.parse(readFileSync(ef, 'utf8')).notLanes ?? [] : []).filter((n) => n['格'] === id).map((n) => n['点']));
+  for (let i = pts.length - 1; i >= 0; i--) if (notLanes.has(pts[i].tile)) pts.splice(i, 1);
+  const core = coreOf(root), keys = new Set(core.roads.map((r) => streetKey(r, core.names)).filter(Boolean));
+  const out = new Map();
+  const need = (key, o) => {
+    let n = out.get(key);
+    if (!n) out.set(key, (n = { table: o.table ?? null, kind: o.kind, points: [], ways: new Set(), problem: o.problem ?? '' }));
+    else if (NEED_KINDS.indexOf(o.kind) < NEED_KINDS.indexOf(n.kind)) n.kind = o.kind;
+    return n;
+  };
+  const byRoad = new Map();
+  for (const p of pts) byRoad.set(p.road, [...(byRoad.get(p.road) ?? []), p]);
+  for (const [road, list] of byRoad) {
+    if (road !== '无名巷' && keys.has(road)) {
+      const kind = new Set(list.filter((p) => !p.lane).map((p) => p.tile)).size >= 2 ? '有名' : '②';
+      need(road, { table: road, kind }).points.push(...list.map((p) => p.tile));
+      continue;
+    }
+    for (const p of list) {
+      const q = p.x == null ? null : nearestRoad(core, p.x, p.y);
+      const at = p.x == null ? '' : `（${p.x.toFixed(0)},${p.y.toFixed(0)}）`;
+      let n;
+      if (q?.r.sk) n = need(q.r.sk, { table: q.r.sk, kind: '①' });
+      else if (q && q.r.n >= 0) n = need(core.names[q.r.n], { table: core.names[q.r.n], kind: '②' });
+      else if (q && road !== '无名巷') {
+        n = need(`way ${q.r.i}`, { kind: '①', problem: `OSM 有路没名字，百度叫「${road}」：way ${q.r.i} 写进 build-world.mjs 的 OSM_NAMES，跑 build-world（T44）` });
+        n.ways.add(q.r.i);
+      } else if (q) {
+        n = need(`way ${q.r.i}`, { kind: '①', problem: `OSM 有路没名字、百度也没有：way ${q.r.i} 登记进 docs/sweep/无名路.tsv（无名<序号>），跑 build-world（T44）` });
+        n.ways.add(q.r.i);
+      } else if (p.x == null) n = need(road, { kind: road === '无名巷' ? '①' : '③', problem: `点没有坐标（没有 data/cache/sweep/${id}/points.json）：先跑 grid-sweep.mjs ${id} both` });
+      else n = need(`${road}@${Math.round(p.x / 30)},${Math.round(p.y / 30)}`, { kind: '③', problem: `现实地图 ${NEAR} m 内没有路${at}：照卫星图（sat-view.mjs）看：是巷就量折线补进 data/extra-ways.json${road === '无名巷' ? '（无名的再登记进 docs/sweep/无名路.tsv）' : `，名字「${road}」`}，跑 build-world；不是巷（停车场、院子）记进它的 notLanes（T44）` });
+      n.points.push(p.tile + at);
+    }
+  }
+  return [...out.values()].map((n) => ({ ...n, ways: [...n.ways] }));
+}
 /** 作废的判决挪到 data/cache/sweep/<格>/verdicts-old.tsv（只追加）：点、方向、初看、验收、数据、拍于、说明、归档于、原因。 */
 export function archiveVerdicts(root, id, rows, why) {
   if (!rows.length) return 0;
@@ -257,7 +324,8 @@ export const handled = (note, c) => note.split('｜').some((p) => /^处理[:：]
 /**
  * 一格能不能标 ✓：只看脚本核得出来的（用户 11-11 定，sweep-plan 四、「验收规矩」。原来抽查判决过期也拦，生成器全城共用，
  * 改一格前面的格就得重拍重判：B3 判了六轮）：
- * 1. 这一格每条有名的街都有现实表 docs/sweep/<格>-<路>.tsv（只有一行「无资料」的也算有表），过表检
+ * 1. 这一格每条有全景点的街和巷（cellNeeds：有名的、无名的 无名<序号>、OSM 没有补进来的，T44）都有现实表
+ *    docs/sweep/<格>-<路>.tsv 和路面表（只有一行「无资料」的也算有表），过表检
  *    （`frontage-lint.mjs` 零错），`frontage-check.mjs` 逐行核对全过；有路面表的街，路面表也表检零错、核对全过；
  * 2. 结论表近处没有现实表行的镜头初看填了（有表行的由表的核对代替）；盖完抽样看过图（LOOK 个镜头，两人盲判，
  *    sweep-verdicts.mjs 抽样、打分），为的是找全城性的画法毛病；
@@ -267,14 +335,21 @@ export const handled = (note, c) => note.split('｜').some((p) => /^处理[:：]
  * 判决是不是对着现在的数据（过期）不在这里拦，是圈末抽查的事（finalCell）。
  * 顺带写 data/cache/sweep/<格>/state.md：哪条街有表、表检几错、核对对几行、拍于何时、三类各判了多少、过期多少。
  */
-export function gateCell(root, id, { check = true } = {}) {
+export function gateCell(root, id, { check = true, state: keepState = true } = {}) {
   const problems = [];
+  // (Rows are not judged on a map, warp and core of different runs: one line says so instead of a pile of 不对, T45.)
+  const mixed = check ? dataMismatch(mini()) : null;
+  if (mixed) { problems.push(`${id}：${mixed}`); check = false; }
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
   const state = [`# ${id} 扫街状态（grid-sweep.mjs ${id} gate 生成，${new Date().toISOString()}）`, ''];
+  if (!keepState) state.skip = true;
   const cell = dataHash(root, id), hash = CLASSES.map(() => cell).join('/'), views = viewHashes(root, id);
-  const streets = rows.length ? cellStreets(rows) : [];
-  const tables = new Set([...cellTables(root, id), ...streets]);
+  // (Every street and lane with a panorama point, named or not, in OSM or not: 用户 11-12, T44. Before, only the named
+  // streets with two road points: E5's spot check found the lanes without tables all wrong.)
+  const needs = cellNeeds(root, id, rows);
+  for (const n of needs) if (n.problem) problems.push(`${id} ${n.points.slice(0, 3).join('、')}${n.points.length > 3 ? '……' : ''}（${n.kind}）：${n.problem}`);
+  const tables = new Set([...cellTables(root, id), ...needs.filter((n) => n.table).map((n) => n.table)]);
   state.push('## 现实表', '', '| 街 | 表 | 表检 | 核对 |', '|---|---|---|---|');
   for (const road of tables) {
     const t = join(root, 'docs/sweep', `${id}-${road}.tsv`);
@@ -361,8 +436,92 @@ export function gateCell(root, id, { check = true } = {}) {
   if (!rows.some((r) => r['表行'])) state.push('', `空白镜头列表：先跑 grid-sweep.mjs ${id} rows`);
   else state.push('', '空白镜头：' + rows.filter((r) => !r['表行']).map((r) => `${r['点']}${r['方向']}`).join('、'));
   writeState(root, id, state);
+  // (Through the gate on today's data: what each table checks to now is what later runs are held to, T45.)
+  if (check && !problems.length) writeBaseline(root, id);
   return problems;
 }
+
+// ---------- 已过关格不许回退 (T45) ----------
+// When a cell goes through the gate, each of its tables' 不对 rows (none, then) and the table's sha1 are kept in
+// data/cache/sweep/<格>/gate-baseline.json. Later, on data of one run (dataMismatch), a table of a ✓ cell whose sha1 is
+// the same and a row that was right is wrong now is a 回退: something since (a generator change, a neighbour's table, a
+// lane added to the core) broke it. A table edited since gets its baseline again (the row may be the table's own doing);
+// tables a stricter rule asks for (T44) are told apart, not as 回退. sweep-gate fails on a 回退; build-mini prints them.
+
+export const baselineFile = (root, id) => join(root, 'data/cache/sweep', id, 'gate-baseline.json');
+const tableKinds = (root, id) => [...cellTables(root, id).map((road) => ({ key: road, road, kind: '现实', file: join(root, 'docs/sweep', `${id}-${road}.tsv`) })),
+  ...cellRoadTables(root, id).map((road) => ({ key: `${road}-路面`, road, kind: '路面', file: join(root, 'docs/sweep', `${id}-${road}-路面.tsv`) }))];
+const fileHash = (f) => createHash('sha1').update(readFileSync(f)).digest('hex');
+
+/** One table checked on `m`: { hash, bad: [line...], what: { line: '侧 x从..x到 类' }, error }. `reps` reuses a run's results. */
+function tableNow(root, id, t, m, reps) {
+  const rep = reps?.get(`${id}-${t.key}`) ?? (t.kind === '现实' ? checkTable(m, PANO_CORE, id, t.road, { table: t.file }) : checkRoadTable(m, PANO_CORE, id, t.road, { table: t.file }));
+  if (rep.error) return { hash: fileHash(t.file), error: rep.error.split('\n')[0] };
+  const bad = rep.results.filter((x) => !x.ok);
+  return { hash: fileHash(t.file), bad: bad.map((x) => x.line), what: Object.fromEntries(bad.map((x) => [x.line, `${x.侧 ? x.侧 + ' ' : ''}${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => p.项).join('、')}`])) };
+}
+
+/**
+ * Writes the cell's gate baseline from the map now (`m`, default public/data/suzhou-mini.json): every table's sha1 and
+ * its 不对 rows. Refuses (returns the reason) on mixed data or a table that can't be read.
+ */
+export function writeBaseline(root, id, { m = mini(), reps } = {}) {
+  const mixed = dataMismatch(m);
+  if (mixed) return mixed;
+  const tables = {};
+  for (const t of tableKinds(root, id)) {
+    const now = tableNow(root, id, t, m, reps);
+    if (now.error) return `${id}-${t.key}：${now.error}`;
+    tables[t.key] = { hash: now.hash, bad: now.bad };
+  }
+  mkdirSync(join(root, 'data/cache/sweep', id), { recursive: true });
+  writeFileSync(baselineFile(root, id), JSON.stringify({ at: new Date().toISOString(), build: m.meta?.build ?? null, tables }, null, 1) + '\n');
+  return null;
+}
+
+/**
+ * The ✓ cells (docs/sweep.md) with a gate baseline, checked on `m`: { regress: [...] (回退: a table unchanged, a row
+ * right then and wrong now; or a baselined table gone), rebased: [...] (tables edited or new since, baseline taken
+ * again when `write`), missing: [...] (tables a stricter rule asks for, T44: not 回退), mixed (data of different runs:
+ * nothing judged), cells }.
+ */
+export function gateRegressions(root, { m = mini(), reps, write = true, cells, needs = true } = {}) {
+  const out = { regress: [], rebased: [], missing: [], mixed: null, cells: [] };
+  const ids = cells ?? sweptCells(root).map((c) => c.id).filter((id) => existsSync(baselineFile(root, id)));
+  if (!ids.length) return out;
+  out.mixed = dataMismatch(m);
+  if (out.mixed) return out;
+  for (const id of ids) {
+    const base = JSON.parse(readFileSync(baselineFile(root, id), 'utf8'));
+    out.cells.push(id);
+    let changed = false;
+    const present = tableKinds(root, id);
+    for (const t of present) {
+      const was = base.tables[t.key], now = tableNow(root, id, t, m, reps);
+      if (now.error) { out.regress.push(`${id}-${t.key}：读不了（${now.error}）`); continue; }
+      if (!was || was.hash !== now.hash) {
+        out.rebased.push(`${id}-${t.key}：${was ? '表改了' : '新表'}，重定基线（不对 ${now.bad.length} 行）`);
+        base.tables[t.key] = { hash: now.hash, bad: now.bad };
+        changed = true;
+        continue;
+      }
+      const before = new Set(was.bad);
+      for (const line of now.bad) if (!before.has(line)) out.regress.push(`${id}-${t.key} 第 ${line} 行 ${now.what[line]}（表没改，过关时对）`);
+    }
+    for (const key of Object.keys(base.tables)) if (!present.some((t) => t.key === key)) out.regress.push(`${id}-${key}：过关时有这张表，现在没了`);
+    // (What T44's rule asks for and the cell hasn't: its own section, not 回退.)
+    for (const n of needs ? cellNeeds(root, id, readTable(tablePath(root, id)).rows) : []) {
+      if (n.problem) out.missing.push(`${id} ${n.points.slice(0, 2).join('、')}（${n.kind}）：${n.problem.slice(0, 40)}`);
+      else if (!existsSync(join(root, 'docs/sweep', `${id}-${n.table}.tsv`))) out.missing.push(`${id}-${n.table}（${n.kind}）：没有现实表`);
+      else if (!existsSync(join(root, 'docs/sweep', `${id}-${n.table}-路面.tsv`))) out.missing.push(`${id}-${n.table}（${n.kind}）：没有路面表`);
+    }
+    if (changed && write) writeFileSync(baselineFile(root, id), JSON.stringify(base, null, 1) + '\n');
+  }
+  return out;
+}
+
+/** Whether a gate problem is a table a stricter rule asks for (T44's lanes) rather than something the cell broke. */
+export const isMissingTable = (p) => /没有现实表|没有路面表|（(有名|①|②|③)）：/.test(p);
 
 /** What a cell still lacks for its ring's spot check: in each class a third of the views judged on today's data. */
 function finalProblems(id, rows, views, hash) {
@@ -386,6 +545,7 @@ export function finalCell(root, id) {
 }
 
 function writeState(root, id, lines) {
+  if (lines.skip) return;
   const dir = join(root, 'data/cache/sweep', id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'state.md'), lines.join('\n') + '\n');
@@ -462,9 +622,17 @@ export function ringsDue(root) {
   return bad;
 }
 
-/** 这一天起扫完的格缺结论表或没过关。 */
-export function ungated(root) {
+/**
+ * 这一天起扫完的格缺结论表或没过关。A cell with a gate baseline (T45) isn't held to every row being right — its tables
+ * are held to the baseline by gateRegressions — nor to tables a later, stricter rule asks for (`missing`, told apart);
+ * the rest of its gate (verdicts handled, surface-diff) still counts.
+ */
+export function ungated(root, { missing = [] } = {}) {
   const bad = [];
-  for (const cell of sweptCells(root)) if (cell.date >= TABLE_SINCE) for (const p of gateCell(root, cell.id)) bad.push(p);
+  for (const cell of sweptCells(root)) {
+    if (cell.date < TABLE_SINCE) continue;
+    if (!existsSync(baselineFile(root, cell.id))) { for (const p of gateCell(root, cell.id)) bad.push(p); continue; }
+    for (const p of gateCell(root, cell.id, { check: false, state: false })) (isMissingTable(p) ? missing : bad).push(p);
+  }
   return bad;
 }

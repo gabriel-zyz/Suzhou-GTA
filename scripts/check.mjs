@@ -46,13 +46,14 @@ const CHECKS = {
   'shop-names': ['店名不违规', 'B13 B14 B17', 3],
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
-  'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查（条）', 'T31', 0],
+  'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查、已过关格不回退（条；回退或数据不是同一次生成的直接算变差）', 'T31 T45', 0],
+  'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一栋楼报回退，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对（没报的次数）', 'T35', 0],
   'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
-  'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65', 0],
+  'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、改白虚、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65 R66', 0],
   'road-tables': ['路面表过表检、逐行核对全对（有错或有不对行的表）', 'T41 R65', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
@@ -153,7 +154,8 @@ const MANUAL = [
 ];
 
 const results = new Map();
-const record = (id, value, detail = []) => results.set(id, { value, detail });
+// (fail: worse whatever the count's baseline, as a passed cell's 回退 in sweep-gate, T45.)
+const record = (id, value, detail = [], { fail = false } = {}) => results.set(id, { value, detail, fail });
 
 // ---------- 1. types and build ----------
 
@@ -213,11 +215,59 @@ if (!only || only.includes('surface-diff')) {
 // ---------- 2a. the grid sweep's two gates (ISSUES T31) ----------
 
 if (!only || only.includes('sweep-gate')) {
-  const { leftovers, ringsDue, ungated } = await import('./lib/sweepGate.mjs');
+  const { gateRegressions, leftovers, ringsDue, ungated } = await import('./lib/sweepGate.mjs');
   const root = new URL('..', import.meta.url).pathname;
-  // (A cell's gate is what scripts can tell; a ring whose cells are all through it owes its spot check, sweep-plan 四.)
-  const bad = [...leftovers(root), ...ungated(root), ...ringsDue(root)];
-  record('sweep-gate', bad.length, bad.slice(0, 12));
+  // (A cell's gate is what scripts can tell; a ring whose cells are all through it owes its spot check, sweep-plan 四.
+  // A passed cell with a gate baseline is held to it, T45: a row right at the gate and wrong now with the table
+  // unchanged is a 回退 and fails the check outright; tables a stricter rule asks for are listed apart, not counted.)
+  const missing = [];
+  const reg = gateRegressions(root, { needs: false });
+  const bad = [...leftovers(root), ...ungated(root, { missing }), ...ringsDue(root)];
+  const regress = reg.mixed ? [`已过关格回退比对没做：${reg.mixed}`] : reg.regress.map((r) => `回退：${r}`);
+  record('sweep-gate', bad.length + regress.length, [
+    ...regress.slice(0, 20),
+    ...(reg.cells.length && !reg.mixed ? [`已过关格（${reg.cells.join('、')}）回退 ${reg.regress.length} 行${reg.rebased.length ? `；重定基线 ${reg.rebased.length} 张：${reg.rebased.slice(0, 4).join('；')}` : ''}`] : []),
+    ...bad.slice(0, 12),
+    ...(missing.length ? [`缺表（规矩变严，T44，不算回退、不计数）${missing.length} 条：${missing.slice(0, 6).join('；')}${missing.length > 6 ? '……' : ''}`] : []),
+  ], { fail: regress.length > 0 });
+}
+
+// T45: the 回退 check must be able to fail. In a scratch root with B3's 桃花坞大街 tables: a baseline taken on the map
+// now, then a copy of the map without the house of one of its 楼 rows must come back 回退 on that row; the table edited
+// (its sha1 changed) takes the baseline again and isn't 回退; a map stamped of another run is refused, nothing judged.
+if (!only || only.includes('gate-regress-selftest')) {
+  const { gateRegressions, writeBaseline } = await import('./lib/sweepGate.mjs');
+  const { checkTable } = await import('./lib/frontageCheck.mjs');
+  const { core: realCore } = await import('./lib/baiduPano.mjs');
+  const { mkdirSync, copyFileSync, appendFileSync } = await import('node:fs');
+  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const bad = [];
+  const tmp = mkdtempSync(join(tmpdir(), 'gate-regress-'));
+  mkdirSync(join(tmp, 'docs/sweep'), { recursive: true });
+  for (const f of ['B3-桃花坞大街.tsv', 'B3-桃花坞大街-路面.tsv']) copyFileSync(join('docs/sweep', f), join(tmp, 'docs/sweep', f));
+  const opts = { cells: ['B3'], needs: false };
+  const why = writeBaseline(tmp, 'B3', { m: world });
+  if (why) bad.push(`写不了基线：${why}`);
+  else {
+    const same = gateRegressions(tmp, { ...opts, m: world });
+    if (same.mixed || same.regress.length) bad.push(`同一份数据报了回退：${same.mixed ?? same.regress.slice(0, 2).join('；')}`);
+    const base = checkTable(world, realCore, 'B3', '桃花坞大街', { table: join(tmp, 'docs/sweep/B3-桃花坞大街.tsv') });
+    const row = base.results?.find((x) => x.ok && x.类 === '楼' && x.buildings.length === 1 && !x.buildings[0].infill);
+    if (!row) bad.push('桃花坞大街表里找不到能试的楼行');
+    else {
+      const copy = JSON.parse(JSON.stringify(world));
+      copy.buildings.splice(row.buildings[0].i, 1);
+      const r1 = gateRegressions(tmp, { ...opts, m: copy, write: false });
+      if (!r1.regress.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`拿掉第 ${row.line} 行的楼没报回退：${r1.mixed ?? (r1.regress.join('；') || '0 行')}`);
+      appendFileSync(join(tmp, 'docs/sweep/B3-桃花坞大街.tsv'), '# 自测：表改了\n');
+      const r2 = gateRegressions(tmp, { ...opts, m: copy });
+      if (r2.regress.length || !r2.rebased.some((x) => x.includes('桃花坞大街：表改了'))) bad.push(`表改了没重定基线：回退 ${r2.regress.length}，重定 ${r2.rebased.length}`);
+      const r3 = gateRegressions(tmp, { ...opts, m: { ...copy, meta: { ...copy.meta, build: { ...copy.meta.build, warpKey: 'x' } } } });
+      if (!r3.mixed || r3.regress.length) bad.push('变形对不上的数据没拒绝比对');
+    }
+  }
+  rmSync(tmp, { recursive: true, force: true });
+  record('gate-regress-selftest', bad.length, bad);
 }
 
 // The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
@@ -376,6 +426,8 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
       };
       const set = (c, v) => (copy) => { const cs = copy[at].split('\t'); cs[col(c)] = v; copy[at] = cs.join('\t'); };
       trial('改中线', '中线', set('中线', other('中线', ['护栏', '单黄实', '无'])));
+      // (R66: a white dashed middle line is told from the yellow one and from none.)
+      trial('改白虚', '中线', set('中线', cells[col('中线')] === '白虚' ? '单黄虚' : '白虚'));
       trial('改路面', '路面', set('路面', other('路面', ['水泥', '沥青'])));
       trial('改车道数', '车道数', set('车道数', String(+cells[col('车道数')] + 1)));
       trial('改行道树', '行道树', set('行道树', cells[col('行道树')] === '无' ? '法桐' : '无'));
@@ -598,11 +650,12 @@ let failed = 0;
 const rows = [];
 for (const [id, [name, refs, phase, info]] of Object.entries(CHECKS)) {
   if (!results.has(id)) continue;
-  const { value, detail } = results.get(id);
+  const { value, detail, fail } = results.get(id);
   const max = baseline[id]?.max ?? 0;
   let status;
   if (Number.isNaN(value) || value === null) status = '出错';
   else if (info) status = '记录';
+  else if (fail) status = '变差';
   else if (value > max) status = '变差';
   else if (value < max) status = '变好';
   else status = '通过';

@@ -20,7 +20,7 @@
 // preconditioned conjugate gradients; triangles that come out crushed are
 // held up by a linearised barrier on det J and, last, pushed apart locally.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { BoxGrid, closestOnSegment } from './geometry.mjs';
 
@@ -520,7 +520,10 @@ export function buildWarp(world, opts) {
     lv.k.splice(0, lv.k.length, ...lv.X.subarray(lv.X.length - NP));
     if (opts.cache) {
       mkdirSync(dirname(opts.cache.file), { recursive: true });
-      writeFileSync(opts.cache.file, JSON.stringify({ key: opts.cache.key, X: Array.from(lv.X) }));
+      // (Written whole and renamed over: a check reading it meanwhile gets the old one or the new, T45.)
+      const tmp = `${opts.cache.file}.tmp-${process.pid}`;
+      writeFileSync(tmp, JSON.stringify({ key: opts.cache.key, X: Array.from(lv.X) }));
+      renameSync(tmp, opts.cache.file);
     }
   }
 

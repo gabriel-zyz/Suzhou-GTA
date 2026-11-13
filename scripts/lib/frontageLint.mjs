@@ -11,12 +11,14 @@
 // Hints: a row the compact map squeezes under 2.5 m with 沿街=店开 (no shop opens in it) or under 0.5 m; a 楼 row whose
 // house, laid out as build-mini lays it, would stand on another road's carriageway or on a landmark or named building;
 // the real map's lines of the street spread over 25 m at a row (its middle line taken between them); a row past the
-// ends of the street.
+// ends of the street. While a build runs (or the data are from different builds, T45) the hints read off the compact
+// map (squeezed rows, houses on a road or a landmark) are skipped, { skipped: { n, why } }, not an error.
 
 import { closestOnSegment, pointInRing, unflat } from './geometry.mjs';
 import { checkTable, tableFile } from './frontageCheck.mjs';
-import { eaveBits, NO_DATA, readFrontageTable, SIDES } from './frontageTable.mjs';
+import { eaveBits, NO_DATA, readFrontageTable, SIDES, streetKey, UNNAMED_FILE, UNNAMED_RE } from './frontageTable.mjs';
 import { cellBox } from './sweepGate.mjs';
+import { dataMismatch } from './miniWarp.mjs';
 
 export const VALUES = {
   屋顶: ['坡', '平'],
@@ -76,8 +78,8 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
   try { box = cellBox(cell); } catch (e) { errors.push(e.message); }
   const outside = [];
   const segs = [];
-  for (const q of core.roads) if (core.names[q.n] === road) for (let i = 0; i + 3 < q.p.length; i += 2) segs.push({ s: q.p.slice(i, i + 4), k: q.k });
-  if (!segs.length) errors.push(`现实地图里没有 ${road}`);
+  for (const q of core.roads) if (streetKey(q, core.names) === road) for (let i = 0; i + 3 < q.p.length; i += 2) segs.push({ s: q.p.slice(i, i + 4), k: q.k });
+  if (!segs.length) errors.push(`现实地图里没有 ${road}${UNNAMED_RE.test(road) ? `（无名路先登记在 ${UNNAMED_FILE}，再跑 build-world，T44）` : '（OSM 没有的巷补进 data/extra-ways.json，OSM 没名字、百度有路名的写进 build-world 的 OSM_NAMES，T44）'}`);
   for (const r of rows) {
     const [axis] = SIDES[r.侧], A = axis === 'x' ? 0 : 1, B = 1 - A;
     // (A street is written to its next corner past the cell's edge, 桃花坞大街 to x −940: only far out is a mistake.)
@@ -108,6 +110,13 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
   if (errors.length) return { table, errors, hints };
 
   // ----- on the compact map: lengths, and where a 楼 row's house would go -----
+  // (While a build runs, or the three files are from different builds (T45), the compact map can't be read against
+  // this table: only these hints are left out, the table's own checks above stand, and no error; the one writing the
+  // table needn't wait for the build.)
+  const mismatch = dataMismatch(m);
+  if (mismatch) {
+    return { table, errors, hints, skipped: { n: rows.length, why: /生成在跑/.test(mismatch) ? '缩小版在生成' : '缩小版和变形、core 不是同一次生成的' } };
+  }
   const rep = checkTable(m, core, cell, road, { table });
   if (rep.error) { errors.push(rep.error); return { table, errors, hints }; }
   const byLine = new Map(rows.map((r) => [r.line, r]));

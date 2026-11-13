@@ -7,7 +7,42 @@
 // 侧 北/南 (a north–south street: 东/西, and x从/x到 are then y); x从/x到 real-map metres (data/suzhou-core.json).
 // A comment '# 年份: 2022' says which year's panoramas it was written from; a row's 说明 '年 2020' its own year.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+
+/**
+ * 无名路 (T44): a street or lane OSM has without a name and Baidu's panoramas don't name either. Its tables are
+ * docs/sweep/<cell>-无名<序号>.tsv and -路面.tsv like any street's; the number is the town's (one lane across two cells
+ * keeps it), registered in UNNAMED_FILE with the OSM way ids it is made of. build-world gives those ways `sk`
+ * ('无名3'), the key the tables find them by on the real map and on the compact one; the game shows no name for them
+ * (names[n] stays -1). A lane Baidu does name goes into build-world's OSM_NAMES instead and is a named street.
+ */
+export const UNNAMED_RE = /^无名\d+$/;
+export const UNNAMED_FILE = 'docs/sweep/无名路.tsv';
+/** The key a table finds a way by: its 无名 number (r.sk), else its name. */
+export const streetKey = (r, names) => r.sk ?? (r.n >= 0 ? names[r.n] : undefined);
+/**
+ * UNNAMED_FILE: '#' comments, a header 名 way 格 说明, a row per lane: 无名3, the OSM way ids (comma-separated; 'extra'
+ * for a lane of data/extra-ways.json, which names its 无名 number itself), the cells it runs through, what it is.
+ * → { lanes: Map(名 → { ways: [ids], cells, note, line }), byWay: Map(id → 名), errors }.
+ */
+export function readUnnamed(root) {
+  const f = `${root}/${UNNAMED_FILE}`, lanes = new Map(), byWay = new Map(), errors = [];
+  if (!existsSync(f)) return { lanes, byWay, errors };
+  let header = null;
+  readFileSync(f, 'utf8').split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim() || line.startsWith('#')) return;
+    const c = line.split('\t').map((x) => x.trim());
+    if (!header) { header = c; return; }
+    const get = (k) => c[header.indexOf(k)] ?? '';
+    const name = get('名'), ways = get('way') === 'extra' ? [] : get('way').split(/[,，\s]+/).filter(Boolean).map(Number);
+    if (!UNNAMED_RE.test(name)) { errors.push(`${UNNAMED_FILE} 第 ${i + 1} 行：名「${name}」不是 无名<序号>`); return; }
+    if (lanes.has(name)) { errors.push(`${UNNAMED_FILE} 第 ${i + 1} 行：${name} 登记了两次`); return; }
+    if (ways.some((w) => !Number.isInteger(w) || w <= 0)) { errors.push(`${UNNAMED_FILE} 第 ${i + 1} 行：way「${get('way')}」不是 OSM way id`); return; }
+    for (const w of ways) { if (byWay.has(w)) errors.push(`${UNNAMED_FILE} 第 ${i + 1} 行：way ${w} 已经是 ${byWay.get(w)}`); else byWay.set(w, name); }
+    lanes.set(name, { ways, cells: get('格'), note: get('说明'), line: i + 1 });
+  });
+  return { lanes, byWay, errors };
+}
 
 /**
  * A 现实表's file name in docs/sweep/, <cell>-<road>.tsv: m[1] the cell, m[2] the road. A 路面表 (<cell>-<road>-路面.tsv,
@@ -81,19 +116,29 @@ export function readFrontageTable(file) {
 }
 
 /**
- * The real street's middle line (the mean of its carriageways) from the real map's roads of that name; where lines of
+ * The real street's middle line (the mean of its carriageways) from the real map's roads of that name (or 无名 number,
+ * streetKey); where lines of
  * different classes run side by side, only the main one's (lowest k): 廖家巷's old lane 10–20 m west of the new road
  * had pulled the middle line 10 m west (sweep-plan 第 3 步). A dual carriageway's two lines share their class.
  * { segs, realMid(axis, t), realPoint(axis, side, t) } — a row's real point is OFF metres off it on its side.
  * null when the real map has no such road.
  */
-export function realStreet(core, road) {
-  const segs = [];
+// (box [x0, y0, x1, y1], a table's cell: where two lines of one name cross t over 80 m apart — two separate stretches of
+// a street, 环体路's west and east legs round the stadium — the middle line is the one in the cell, not the average
+// between them, which fell in the stadium and found no road, E6 路面 8/9, B148.)
+export function realStreet(core, road, { along = null, box = null } = {}) {
+  let segs = [];
   for (const r of core.roads) {
-    if (core.names[r.n] !== road) continue;
+    if (streetKey(r, core.names) !== road) continue;
     for (let i = 0; i + 3 < r.p.length; i += 2) segs.push(Object.assign(r.p.slice(i, i + 4), { k: r.k }));
   }
   if (!segs.length) return null;
+  // (along 'x' or 'y': only the lines running that way, within 45°, so an L-shaped street's other leg doesn't pull the
+  // middle line where it crosses t; a 路面表 with rows on both legs, T46.)
+  if (along) {
+    const A = along === 'x' ? 0 : 1, leg = segs.filter((s) => Math.abs(s[2 + A] - s[A]) >= Math.abs(s[3 - A] - s[1 - A]));
+    if (leg.length) segs = leg;
+  }
   /** The middle line's other coordinate at t along the axis ('x': y at x). */
   const realMid = (axis, t) => {
     const A = axis === 'x' ? 0 : 1, B = 1 - A, hits = [];
@@ -103,7 +148,16 @@ export function realStreet(core, road) {
       hits.push({ v: s[B] + ((s[2 + B] - s[B]) * (t - a)) / (b - a), k: s.k });
     }
     if (hits.length) {
-      const k = Math.min(...hits.map((h) => h.k)), main = hits.filter((h) => h.k === k);
+      const k = Math.min(...hits.map((h) => h.k));
+      let main = hits.filter((h) => h.k === k);
+      if (box && main.length > 1 && Math.max(...main.map((h) => h.v)) - Math.min(...main.map((h) => h.v)) > 80) {
+        const inBox = (h) => { const [x, y] = axis === 'x' ? [t, h.v] : [h.v, t]; return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]; };
+        const mid = axis === 'x' ? (box[1] + box[3]) / 2 : (box[0] + box[2]) / 2;
+        const own = main.filter(inBox);
+        if (own.length) main = own;
+        else { const near = Math.min(...main.map((h) => Math.abs(h.v - mid))); main = main.filter((h) => Math.abs(h.v - mid) - near < 40); }
+        if (Math.max(...main.map((h) => h.v)) - Math.min(...main.map((h) => h.v)) > 80) main = [main[0]];
+      }
       return main.reduce((p, q) => p + q.v, 0) / main.length;
     }
     // Past an end: the nearest end's.
@@ -141,3 +195,54 @@ export function rowCover(F, u0, u1, segs, w1) {
   for (const [a, b] of iv) { if (b <= end || b <= a) continue; sum += b - Math.max(a, end); end = b; }
   return u1 > u0 ? sum / (u1 - u0) : 0;
 }
+
+/** A 楼 row's house depth by its storeys, a gable-on house deeper (build-mini lays it out so; frontage-check reads it). */
+export function rowDepth(storeys, gableOn) {
+  return [5.5, 5.5, 7, 8.5, 10][Math.min(Math.max(1, storeys || 1), 4)] + (gableOn ? 1.5 : 0);
+}
+/** Least room to the water before a house's back. */
+export const WATER_GAP = 0.5;
+/**
+ * Metres from the pavement's back (F.w0) out to the water behind a row between u0 and u1 (wetAt(x, y)), less WATER_GAP,
+ * every half metre along it: [u, room] pairs, room Infinity without water within 30 m. A canal can come in slantwise
+ * at one end of a row (临顿路 东11 by the lane mouth, 干将东路 北10 at the bridge): the house then keeps off that end,
+ * not off the whole row (B147).
+ */
+export function waterProfile(F, u0, u1, wetAt) {
+  const e = Math.min(0.3, (u1 - u0) / 4), n = Math.max(3, Math.ceil((u1 - u0 - 2 * e) / 0.5) + 1), out = [];
+  for (let k = 0; k < n; k++) {
+    const u = u0 + e + ((u1 - u0 - 2 * e) * k) / (n - 1);
+    let room = Infinity;
+    for (let w = 0; w < 30; w += 0.25) if (wetAt(...F.at(u, F.w0 + w))) { room = w - WATER_GAP; break; }
+    out.push([u, room]);
+  }
+  return out;
+}
+/** The least room in a profile between a and b: a house there stops short of it. */
+export function roomOver(prof, a, b) {
+  let m = Infinity;
+  for (const [u, r] of prof) if (u >= a - 0.25 && u <= b + 0.25) m = Math.min(m, r);
+  return m;
+}
+/** The row's room for its setback: the median along it (the ends a slanting canal takes are left to roomOver). */
+export function waterRoom(prof) {
+  const s = prof.map((p) => p[1]).sort((a, b) => a - b);
+  return s.length ? s[Math.floor((s.length - 1) / 2)] : Infinity;
+}
+/** Metres of the row where the water leaves under `need` behind the pavement's back. */
+export function wetLength(prof, need) {
+  if (prof.length < 2) return 0;
+  const step = (prof[prof.length - 1][0] - prof[0][0]) / (prof.length - 1);
+  return prof.filter((p) => p[1] < need).length * step;
+}
+/**
+ * A 楼 row's 退后m where the compact map leaves less room to the water behind than the setback and its house's depth
+ * (悬桥巷 南45's 12 m with the canal 11 m behind the pavement): both shrunk by one ratio, the house never put into the
+ * water and the river not moved (user, 11-12; B147). Shared by build-mini and frontage-check.
+ */
+export function backByWater(back, depth, room) {
+  if (back == null || !(room < back + depth)) return back;
+  return Math.max(0, (back * Math.max(0, room)) / (back + depth));
+}
+/** Under this much room between the pavement's back and the water, a 楼 row's house is not built (B147). */
+export const WATER_MIN_HOUSE = 1.5;

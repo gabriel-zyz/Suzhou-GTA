@@ -29,7 +29,7 @@ const reps = jobs.map(({ road: r, road表 }) => ({
 }));
 if (JSON_OUT) console.log(JSON.stringify(reps, null, 1));
 else for (const rep of reps) {
-  console.log(`表检 ${rep.table}：${rep.errors.length} 错，${rep.hints.length} 条提示`);
+  console.log(`表检 ${rep.table}：${rep.errors.length} 错，${rep.hints.length} 条提示${rep.skipped ? `（${rep.skipped.why}，跳过 ${rep.skipped.n} 行要读缩小版的提示：压路、开不了店、撞地标）` : ''}`);
   for (const e of rep.errors) console.log(`  错   ${e}`);
   for (const h of rep.hints) console.log(`  提示 ${h}`);
 }

@@ -161,7 +161,30 @@ export function buildStreetscape(buildings, ctx) {
   };
 
   // ----- street-facing walls -----
+  // (Whether road ri is the street of a 现实表 house's table, b.ownStreet: by ctx.tableKey, which knows the unnamed lanes'
+  // keys (无名35, RoadData.sk) the shop names' streetName doesn't; by name the houses of every 无名 table read their own
+  // lane as a lane behind them, no shop opened and no door faced it, ISSUES B146.)
+  const tableKey = ctx.tableKey ?? ctx.streetName;
+  const ownStreetOf = (b, ri) => !!b.ownStreet && tableKey?.(roads[ri]) === b.ownStreet;
   const slots = [];
+  // (A 现实表 house the panorama has shops open in, openShops, left with none: why, wall by wall — no street in reach,
+  // the street another's, a lane behind, all its slots blocked — for build-mini's log.)
+  const shutShops = [], blindHouses = [], ownOverLane = [];
+  /** Whether road ri comes within its half width and half a metre of the line from (ax, ay) to (bx, by). */
+  const laneBetween = (ax, ay, bx, by, ri) => {
+    const r = roads[ri], reach = r.w / 2 + 0.5;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [px, py, qx, qy] = r.p.slice(i, i + 4);
+      const d1x = bx - ax, d1y = by - ay, d2x = qx - px, d2y = qy - py, den = d1x * d2y - d1y * d2x;
+      if (Math.abs(den) > 1e-9) {
+        const s1 = ((px - ax) * d2y - (py - ay) * d2x) / den, s2 = ((px - ax) * d1y - (py - ay) * d1x) / den;
+        if (s1 >= 0 && s1 <= 1 && s2 >= 0 && s2 <= 1) return true;
+      }
+      if (closestOnSegment(px, py, ax, ay, bx, by)[2] < reach || closestOnSegment(qx, qy, ax, ay, bx, by)[2] < reach) return true;
+      if (closestOnSegment(ax, ay, px, py, qx, qy)[2] < reach || closestOnSegment(bx, by, px, py, qx, qy)[2] < reach) return true;
+    }
+    return false;
+  };
   let frontCount = 0, shopEdgeCount = 0, slotsBlocked = 0;
   let cornerPairs = 0;
   for (const b of buildings) {
@@ -170,6 +193,8 @@ export function buildStreetscape(buildings, ctx) {
     b.fronts = new Array(n).fill(FRONT.NONE);
     // This house's shop slots by edge, to find the corner shops once every wall is done.
     const edgeSlots = new Map();
+    const why = b.openShops || b.ownStreet ? [] : null;
+    let ownFront = false;
     if (b.style === STYLE.PAGODA) continue;
     // (A blank street wall, 现实表 沿街 围墙: no fronts at all, B3 spot-check 11-10.)
     if (b.blank) continue;
@@ -177,30 +202,43 @@ export function buildStreetscape(buildings, ctx) {
       const [ax, ay] = ring[i];
       const [bx, by] = ring[(i + 1) % n];
       const len = Math.hypot(bx - ax, by - ay);
-      if (len < 2.5) continue;
+      // (2.5 m less rounding: a house laid out 2.5 m wide comes out 2.4999 after its corners are rounded to the cm, E4.
+      // A 现实表 house's wall on its own street from 2 m, below: a door house only 2.6 m along its row, set a little
+      // askew where the compact map turns, had a 2.43 m front and no door, 悬桥巷 北12, E4.)
+      if (len < 2) continue;
       const dx = (bx - ax) / len, dy = (by - ay) / len;
       const nx = dy, ny = -dx; // outward normal of a CCW ring
       const mx = (ax + bx) / 2, my = (ay + by) / 2;
-      let best = null;
+      let best = null, bestOwn = null;
       for (const s of roadGrid.near(mx, my, 0)) {
         const [cx, cy, d] = closestOnSegment(mx, my, s.ax, s.ay, s.bx, s.by);
         const gap = d - s.half;
         // (A 现实表 house set back on its own street, ownStreet: its windows face the street as far back as an open shop's
         // do; 桃花桥路 西49's three storeys 10 m back and 大营弄 北10–14's 8 m stood blank, B3 spot-check 11-10 evening.)
-        const reach = b.openShops || (b.ownStreet && ctx.streetName?.(roads[s.ri]) === b.ownStreet) ? MAX_OPEN_GAP : MAX_FRONT_GAP;
+        const reach = b.openShops || ownStreetOf(b, s.ri) ? MAX_OPEN_GAP : MAX_FRONT_GAP;
         if (gap > reach || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
         const sl = Math.hypot(s.bx - s.ax, s.by - s.ay) || 1;
         if (Math.abs(((s.bx - s.ax) * dx + (s.by - s.ay) * dy) / sl) < 0.7) continue;
         if (!best || gap < best.gap) best = { gap, k: s.k, ri: s.ri };
+        if (ownStreetOf(b, s.ri) && (!bestOwn || gap < bestOwn.gap)) bestOwn = { gap, k: s.k, ri: s.ri, cx, cy };
       }
-      if (!best) continue;
+      // (A 现实表 house facing its own street across an unnamed way between — a service lane alongside the street, 西北街
+      // 南33–43's behind its belt, E3: it faces its street, not a lane behind it. A named lane nearer stays its back, 平安坊.)
+      if (best && bestOwn && best !== bestOwn && !tableKey?.(roads[best.ri])) best = bestOwn;
+      // (Nor a named lane only off to one side, not between the wall and its own street: 景德路 南41's shops 15 m back
+      // behind their square, 斑竹巷's end 0.5 m nearer than 景德路 off the wall's east end, read 斑竹巷 as the lane behind
+      // and opened no shop, B149. A lane the line from the wall to its street crosses stays its back: 平安坊.)
+      else if (best && bestOwn && best !== bestOwn && best.k === 2 && !laneBetween(mx, my, bestOwn.cx, bestOwn.cy, best.ri)) { best = bestOwn; ownOverLane.push(b.out?.tr ?? b.id); }
+      if (!best) { why?.push(`${i}:无路`); continue; }
+      if (len < 2.48 && !ownStreetOf(b, best.ri)) { why?.push(`${i}:短`); continue; }
       // Another building between this wall and the street hides it.
-      if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) continue;
+      if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) { why?.push(`${i}:挡`); continue; }
 
       let code = FRONT.STREET;
+      if (ownStreetOf(b, best.ri)) ownFront = true;
       // (A 现实表 house, ownStreet its table's street: the table has only that street's side of it; its back on a lane
       // behind keeps plain windows, no shops by the dice or forced open. 平安坊's east row on the back lane, D5 11-10.)
-      const back = b.ownStreet && best.k === 2 && ctx.streetName?.(roads[best.ri]) !== b.ownStreet;
+      const back = b.ownStreet && best.k === 2 && !ownStreetOf(b, best.ri);
       // A school's or temple's hall (noShops) keeps its walls plain.
       const chance = back || b.noShops || (best.k === 2 && Number.isFinite(laneMouth) && !nearMouth(mx, my)) ? 0 : shopChance[b.style]?.[best.k] ?? 0;
       const realNearby = !back && !b.noShops && best.k !== FOOTWAY && shopsNear(mx, my, 18).some((s) => !s.used);
@@ -214,7 +252,7 @@ export function buildStreetscape(buildings, ctx) {
       // the wall, but no shop let in it.
       if (b.closed && !back && best.k !== FOOTWAY) code = FRONT.SHOP;
       b.fronts[i] = code;
-      if (code !== FRONT.SHOP || b.closed) continue;
+      if (code !== FRONT.SHOP || b.closed) { why?.push(`${i}:${back ? '背街' : best.k === FOOTWAY ? '步道' : '非店'}(${ctx.tableKey?.(roads[best.ri]) ?? best.ri})`); continue; }
       shopEdgeCount++;
 
       const count = Math.max(1, Math.round(len / SLOT_LENGTH));
@@ -235,12 +273,19 @@ export function buildStreetscape(buildings, ctx) {
       };
       let open = 0;
       for (let k = 0; k < count; k++) {
-        const t0 = k * slotLen, t1 = (k + 1) * slotLen;
+        let t0 = k * slotLen, t1 = (k + 1) * slotLen;
+        // (A house the panorama has shops open in, openShops: a neighbour's corner just at one end of the slot takes a
+        // metre or two off that end, not the whole front, down to 2.5 m; 落瓜桥下塘 西11's 10 m front by 旧学前's corner
+        // house, E4.)
+        if (blocked(t0, t1) && b.openShops) {
+          const cut = [[0.5, 0], [0, 0.5], [1, 0], [0, 1], [0.5, 0.5], [1.5, 0], [0, 1.5], [1, 1], [2, 0], [0, 2]].find(([ea, eb]) => t1 - eb - (t0 + ea) >= 2.5 && !blocked(t0 + ea, t1 - eb));
+          if (cut) { t0 += cut[0]; t1 -= cut[1]; }
+        }
         if (blocked(t0, t1)) { slotsBlocked++; continue; }
         open++;
         const slot = {
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: slotLen, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
+          nx, ny, len: t0 === k * slotLen && t1 === (k + 1) * slotLen ? slotLen : t1 - t0, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
         };
         slots.push(slot);
         if (!edgeSlots.has(i)) edgeSlots.set(i, { first: null, last: null, count });
@@ -249,8 +294,10 @@ export function buildStreetscape(buildings, ctx) {
         if (k === count - 1) es.last = slot;
       }
       // (None left on this wall: a plain street front.)
-      if (!open) { b.fronts[i] = FRONT.STREET; shopEdgeCount--; }
+      if (!open) { b.fronts[i] = FRONT.STREET; shopEdgeCount--; why?.push(`${i}:堵${count}(${ctx.tableKey?.(roads[best.ri]) ?? best.ri})`); }
     }
+    if (why && b.openShops && !b.fronts.includes(FRONT.SHOP)) shutShops.push(`${b.out?.tr ?? b.id} ${why.join(' ')}`);
+    else if (why && !b.openShops && !b.blank && !ownFront) blindHouses.push(`${b.out?.tr ?? b.id} ${why.join(' ')}`);
     // A corner of the house with a shopfront either side is one shop round the corner, not two (ISSUES B130): the
     // last slot of a wall and the first of the next shop wall, across any short cut-off walls (< 2.5 m, none slotted)
     // at an outward corner of 30° or more. assignShops gives the pair one name.
@@ -655,6 +702,7 @@ export function buildStreetscape(buildings, ctx) {
 
   return {
     signs, signTexts, signLooks: shops.looks, trees, lamps, vehicles,
+    shutShops, blindHouses, ownOverLane,
     stats: {
       shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, slotsBlocked, cornerPairs, signs: signs.length / 8,
       trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, bikes: vehicles.length / 5 - ebikeEnd,

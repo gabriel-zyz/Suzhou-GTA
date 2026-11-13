@@ -1,15 +1,20 @@
 // Converts the raw Overpass extract into the compact world file the game
 // loads. Coordinates are projected to local meters around the region centre:
 // x = east, y = north (the client maps y to -z).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { REGION, RAW_PATH, OUT_PATH, CMAB_PATH } from './region.mjs';
 import {
-  BoxGrid, boxed, centroid, cleanRing, distToSegment, flat, hash01, num, orient, orientedBox, pointInRing, r1, signedArea,
+  BoxGrid, boxed, centroid, cleanRing, closestOnSegment, distToSegment, flat, hash01, num, orient, orientedBox, pointInRing, r1, signedArea,
 } from './lib/geometry.mjs';
 import { FRONT, STYLE, buildStreetscape } from './lib/streetscape.mjs';
 import { integrateCmab } from './lib/cmab.mjs';
 import { separateCarriageways } from './lib/carriageways.mjs';
+import { readUnnamed, UNNAMED_FILE, UNNAMED_RE } from './lib/frontageTable.mjs';
+import { buildLock, writeAtomic } from './lib/buildStamp.mjs';
+
+// One generation at a time: build-mini takes the same lock, and its checks refuse a map of another core (T45).
+buildLock(process.cwd(), 'build-world');
 
 const raw = JSON.parse(readFileSync(RAW_PATH, 'utf8'));
 const { south, west, north, east } = REGION.bbox;
@@ -84,6 +89,41 @@ function polygonsOf(el) {
 
 const names = [];
 const nameIndex = new Map();
+/**
+ * Streets OSM has without a name, or under another name, that Baidu's panoramas name (扫街现实表要按名找街; 百度路名纠正,
+ * over OSM's name): way id → name. Their names are
+ * numbered last (LATE_NAMES), after every other name, so that naming one leaves the others' numbers be: the
+ * streetscape rolls a street's shops and signs by its number, and 诗巷 put in among them had changed the shops all over
+ * town (T44). 宜多宾巷 (B146) was numbered in its place before that and stays there (EARLY_NAMED).
+ */
+const EARLY_NAMED = new Set([442518552]);
+const OSM_NAMES = {
+  525823907: '庆元坊', // D5 段 OSM 无名，全景和 D6 庆元坊相接（D5 扫街，T44）
+  525823875: '泗通桥弄', // 百度路名「泗通桥弄」（D5 四个全景点，T44）
+  442518552: '宜多宾巷', // 人民路以西，百度路名「宜多宾巷」（D6 扫街，B146）
+  862940967: '诗巷', // 宫巷以东、第一天门到富仁坊巷的 service，百度路名「诗巷」（E5 三个全景点，T44）
+  462717288: '赛银巷', // 东花桥巷到白塔东路，百度路名「赛银巷」（E3、E4 全景点，T44）
+  407520124: '牛角浜', // 旧学前到观成巷，百度路名「牛角浜」（E4 全景点，T44）
+  987270708: '濂溪坊', // 干将东路以北，百度路名「濂溪坊」（F5、F6 全景点，T44）
+  525823871: '观巷', // 干将东路 (320,-186) 往北到莲目巷口 (290,-96)，百度路名「观巷」（E6 五个全景点，2019-04，T44）；和 E5 y 86 往北的 OSM 观巷同名两段，名字共用一个号
+  448092294: '公管弄', // (-107,1561)→(-40,1392) 的 residential，百度路名「公管弄」（D3 公管弄-1巷 全景点，T44）
+  // 百度路名纠正（盖过 OSM 自己的名字）：
+  454323080: '河沿下塘', // (-631,132)→(-685,820) 贯穿 C5、C4，OSM 叫王天井巷，百度路名「河沿下塘」（王天井巷东边那条，B146）
+};
+/**
+ * Lanes OSM has without a name and Baidu doesn't name either, that the sweep keeps tables for (T44): way id → 无名3.
+ * The way gets `sk`, the key its tables find it by; its name stays none (the game would show it on the signs).
+ */
+const UNNAMED = readUnnamed('.');
+for (const e of UNNAMED.errors) console.log(`[build] ${e}`);
+/**
+ * Lanes OSM hasn't got at all that the panoramas show (T44): data/extra-ways.json, measured off the satellite picture
+ * (scripts/sat-view.mjs). { ways: [{ name or 无名, highway, width, p: [[x, y], ...] real-map metres, 据 }] }.
+ */
+const EXTRA_PATH = 'data/extra-ways.json';
+/** Roads named after all else is numbered (OSM_NAMES): road → name. */
+const LATE_NAMES = new Map();
+const EXTRA = existsSync(EXTRA_PATH) ? JSON.parse(readFileSync(EXTRA_PATH, 'utf8')).ways ?? [] : [];
 function nameId(name) {
   if (!name) return -1;
   if (!nameIndex.has(name)) { nameIndex.set(name, names.length); names.push(name); }
@@ -182,13 +222,22 @@ for (const el of raw.elements) {
     if (!last || last[0] !== p[0] || last[1] !== p[1]) pts.push(p);
   }
   if (pts.length < 2) continue;
-  const road = { k, w: r1(w), p: flat(pts), n: nameId(t.name) };
+  // (OSM_NAMES over OSM's own name: a 百度路名纠正 too, 河沿下塘 that OSM calls 王天井巷, C4/C5.)
+  const late = OSM_NAMES[el.id] && !EARLY_NAMED.has(el.id) ? OSM_NAMES[el.id] : undefined;
+  const road = { k, w: r1(w), p: flat(pts), n: late ? -1 : nameId(OSM_NAMES[el.id] ?? t.name) };
+  if (late) LATE_NAMES.set(road, late);
+  // (An unnamed way keeps its OSM id, for the sweep to tell which lane a panorama point is on, T44; build-mini drops it.)
+  if (road.n < 0 && !late) {
+    road.i = el.id;
+    if (UNNAMED.byWay.has(el.id)) road.sk = UNNAMED.byWay.get(el.id);
+  } else if (UNNAMED.byWay.has(el.id)) console.log(`[build] ${UNNAMED_FILE}：way ${el.id} 有名字「${names[road.n]}」，不该登记成 ${UNNAMED.byWay.get(el.id)}`);
   if (t.bridge && t.bridge !== 'no') road.b = 1;
   // One-way traffic along (1) or against (-1) the way's point order; roundabouts are implied one-way.
   if (['yes', 'true', '1'].includes(t.oneway) || ((t.junction === 'roundabout' || t.junction === 'circular') && t.oneway !== 'no')) road.o = 1;
   else if (t.oneway === '-1' || t.oneway === 'reverse') road.o = -1;
   roads.push(road);
 }
+for (const [id, sk] of UNNAMED.byWay) if (!roads.some((r) => r.i === id)) console.log(`[build] ${UNNAMED_FILE}：${sk} 的 way ${id} 不在 OSM 的路里`);
 // Divided roads whose two carriageways overlap at their mapped widths are pushed apart.
 console.log(`[build] carriageways separated ${JSON.stringify(separateCarriageways(roads))}`);
 
@@ -347,6 +396,35 @@ const street = buildStreetscape([...buildings, ...allHouses], {
   streetName: (r) => (r.n >= 0 ? names[r.n] : null), locate: ([lon, lat]) => project({ lat, lon }),
 });
 
+// The lanes OSM hasn't got (EXTRA_PATH, T44), after the streetscape: its shops are rolled one after another, so a
+// road put in before them changes the shops and signs all over town. Each end within 4 m of a road joins it: at its vertex within 1.5 m, else
+// at a vertex put in where the end meets it, so the network (which joins ways by shared vertices) runs on into the lane.
+let extraJoined = 0;
+for (const e of EXTRA) {
+  const cls = ROADS[e.highway];
+  if (!cls || !(e.p?.length >= 2) || (!e.name && !UNNAMED_RE.test(e['无名'] ?? ''))) { console.log(`[build] ${EXTRA_PATH}：读不了 ${JSON.stringify(e).slice(0, 80)}`); continue; }
+  const pts = e.p.map(([x, y]) => [r1(x), r1(y)]);
+  for (const end of [0, pts.length - 1]) {
+    const [x, y] = pts[end];
+    let best = null;
+    for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const [px, py, d] = closestOnSegment(x, y, ...r.p.slice(j, j + 4));
+      if (d < 4 && (!best || d < best.d)) best = { r, j, px: r1(px), py: r1(py), d };
+    }
+    if (!best) continue;
+    const { r, j } = best, v = [[r.p[j], r.p[j + 1]], [r.p[j + 2], r.p[j + 3]]].find(([vx, vy]) => Math.hypot(vx - best.px, vy - best.py) < 1.5);
+    if (v) pts[end] = v;
+    // (exv: the vertices put in, which build-mini leaves out of its warp, as it does the lane, ex.)
+    else { r.p.splice(j + 2, 0, best.px, best.py); (r.exv ??= []).push(best.px, best.py); pts[end] = [best.px, best.py]; }
+    extraJoined++;
+  }
+  const road = { k: cls[0], w: r1(e.width ?? cls[1]), p: flat(pts), n: -1, ex: 1 };
+  if (e.name) LATE_NAMES.set(road, e.name);
+  else road.sk = e['无名'];
+  roads.push(road);
+}
+if (EXTRA.length) console.log(`[build] ${EXTRA_PATH}: ${EXTRA.length} lanes OSM hasn't got, ${extraJoined} ends joined to roads`);
+
 // ---------- points of interest ----------
 
 const pois = [];
@@ -405,6 +483,8 @@ for (const b of allHouses) {
 
 const [minX, minY] = project({ lat: south, lon: west });
 const [maxX, maxY] = project({ lat: north, lon: east });
+// (The names OSM hasn't got, last: OSM_NAMES.)
+for (const [road, name] of LATE_NAMES) road.n = nameId(name);
 const world = {
   meta: {
     region: REGION.key,
@@ -439,7 +519,7 @@ const world = {
 
 mkdirSync(dirname(OUT_PATH), { recursive: true });
 const json = JSON.stringify(world);
-writeFileSync(OUT_PATH, json);
+writeAtomic(OUT_PATH, json);
 
 const byStyle = buildings.reduce((m, b) => ((m[b.style] = (m[b.style] ?? 0) + 1), m), {});
 byStyle.houseRows = allHouses.length;

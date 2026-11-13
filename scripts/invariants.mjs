@@ -8,6 +8,8 @@
 //      post or ball, tree, parked car (one along the kerb, within 2 m of the edge or in the bays, is fine: the user 11-08). Everything standing anywhere is one set, sampled along its outline.
 //   2. No pavement runs onto a 大马路 or 小马路's carriageway (across a lane's mouth it carries on: R38 R46).
 //   3. One surface at a point: on a carriageway no paved square (pv) and no patch of other paving than its own street's.
+//   5. No house stands in the water: a building's footprint over a river, canal, moat or pond (a bank house's back wall
+//      on the edge and garden pavilions aside; T47).
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
 //
@@ -26,6 +28,8 @@ const PARKING_BAY = 2.2;
 /** How far in from a carriageway's edge a car parked along the kerb reaches (a car's width and a little). */
 const KERB_PARKING = 2.0;
 const KNOWN_FILE = 'scripts/known-spots.json';
+/** A house over the water: more than this share of its footprint, and WET_AREA m² of it at least (check 5). */
+const WET_EDGE = 0.25, WET_AREA = 4;
 
 // The game's modules read a few browser globals as they load; Node has none.
 globalThis.location ??= { search: '', hash: '', href: 'http://localhost/', pathname: '/' };
@@ -173,6 +177,23 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving }) {
       for (const k of group) { const [x, y] = map.get(k); sx += x; sy += y; }
       add(cat, sx / group.length, sy / group.length, `${map.get(k0)[2]}，约 ${group.length} m²`);
     }
+  }
+
+  // ----- 5. no house standing in the water: a building's footprint over a river, canal, moat or pond (terrain.inWater) -----
+  // (A house on the bank may put its back wall on the water's edge, as the old town's canal-side houses do, and a
+  // garden's pavilion or a 水榭 stands over its pond: those are WET_EDGE of its footprint at most, or pavilions. More
+  // than that is a house built in the river: 干将路's frontage put in the median, T47.)
+  for (const b of world.buildings) {
+    if (b.lf || b.s === 8) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+    let all = 0, wet = 0, sx = 0, sy = 0;
+    for (let x = x0 + 0.25; x < x1; x += 0.5) for (let y = y0 + 0.25; y < y1; y += 0.5) {
+      if (!inRing(x, y, b.p)) continue;
+      all++;
+      if (terrain.inWater(x, y)) { wet++; sx += x; sy += y; }
+    }
+    if (wet && wet * 0.25 >= WET_AREA && wet > WET_EDGE * all) add('楼压水面', sx / wet, sy / wet, `${b.n != null ? `楼 ${world.names[b.n]}` : b.s === 0 && b.g ? '小屋或老房子' : '楼'}${b.tr ? `（现实表 ${b.tr}）` : ''}有 ${(wet * 0.25).toFixed(0)} m²（${Math.round((wet / all) * 100)}%）压在水面上`);
   }
 
   // ----- 4. the moved coordinate checks -----
