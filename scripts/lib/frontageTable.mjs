@@ -8,6 +8,7 @@
 // A comment '# 年份: 2022' says which year's panoramas it was written from; a row's 说明 '年 2020' its own year.
 
 import { existsSync, readFileSync } from 'node:fs';
+import { r1, ringsOverlap, unflat } from './geometry.mjs';
 
 /**
  * 无名路 (T44): a street or lane OSM has without a name and Baidu's panoramas don't name either. Its tables are
@@ -140,13 +141,17 @@ export function realStreet(core, road, { along = null, box = null } = {}) {
     if (leg.length) segs = leg;
   }
   /** The middle line's other coordinate at t along the axis ('x': y at x). */
-  const realMid = (axis, t) => {
-    const A = axis === 'x' ? 0 : 1, B = 1 - A, hits = [];
+  const hitsAt = (A, t) => {
+    const B = 1 - A, hits = [];
     for (const s of segs) {
       const a = s[A], b = s[2 + A];
       if ((t - a) * (t - b) > 0 || a === b) continue;
       hits.push({ v: s[B] + ((s[2 + B] - s[B]) * (t - a)) / (b - a), k: s.k });
     }
+    return hits;
+  };
+  const realMid = (axis, t) => {
+    const A = axis === 'x' ? 0 : 1, B = 1 - A, hits = hitsAt(A, t);
     if (hits.length) {
       const k = Math.min(...hits.map((h) => h.k));
       let main = hits.filter((h) => h.k === k);
@@ -156,7 +161,20 @@ export function realStreet(core, road, { along = null, box = null } = {}) {
         const own = main.filter(inBox);
         if (own.length) main = own;
         else { const near = Math.min(...main.map((h) => Math.abs(h.v - mid))); main = main.filter((h) => Math.abs(h.v - mid) - near < 40); }
-        if (Math.max(...main.map((h) => h.v)) - Math.min(...main.map((h) => h.v)) > 80) main = [main[0]];
+        // (Two stretches both in the cell: the one the street runs on from, where nearby only one line crosses — 敬文里's
+        // north–south leg at y 1195–1220, the 新村 lane 200 m west crossing there too, D3 48–51, B152.)
+        if (Math.max(...main.map((h) => h.v)) - Math.min(...main.map((h) => h.v)) > 80) {
+          let pick = null;
+          for (let d = 5; d <= 150 && !pick; d += 5) for (const t2 of [t - d, t + d]) {
+            const h2 = hitsAt(A, t2).filter((h) => h.k === k && inBox(h));
+            if (h2.length && Math.max(...h2.map((h) => h.v)) - Math.min(...h2.map((h) => h.v)) <= 80) {
+              const v2 = h2.reduce((p, q) => p + q.v, 0) / h2.length;
+              pick = main.reduce((p, q) => (Math.abs(q.v - v2) < Math.abs(p.v - v2) ? q : p));
+              break;
+            }
+          }
+          main = [pick ?? main[0]];
+        }
       }
       return main.reduce((p, q) => p + q.v, 0) / main.length;
     }
@@ -194,6 +212,53 @@ export function rowCover(F, u0, u1, segs, w1) {
   let sum = 0, end = -Infinity;
   for (const [a, b] of iv) { if (b <= end || b <= a) continue; sum += b - Math.max(a, end); end = b; }
   return u1 > u0 ? sum / (u1 - u0) : 0;
+}
+
+/**
+ * «转角楼占了» (B150): of `houses` (flat footprints, each another table's corner house), the ones standing over a 楼 row's
+ * middle where build-mini looks before it builds the row: u0..u1 on its frame F (F.at), less 1.5 m or a quarter at each
+ * end, from `front` (the row's front line, w) 1.5 m back. A row nothing free is left of and such a house on it is that
+ * house's (build-mini builds none); a row without a house of its own and such a house on it is the same for
+ * frontage-check, one test for both (F6-无名17 北7, 凤凰街 36's corner house: build-mini built none, the check had judged
+ * the corner house's share of the row).
+ */
+export function cornerHousesOn(F, u0, u1, front, houses) {
+  const q4 = Math.min(1.5, (u1 - u0) / 4);
+  const R = unflat([F.at(u0 + q4, front), F.at(u1 - q4, front), F.at(u1 - q4, front + 1.5), F.at(u0 + q4, front + 1.5)].flat().map(r1));
+  return houses.filter((p) => ringsOverlap(R, unflat(p)));
+}
+
+/**
+ * The 墙 a house's wall can have on its own (b.fw, B151), by code: FACE_WALLS[code - 1]; 0 the house's own. The same
+ * list and order as src/world/types.ts FaceWall.
+ */
+export const FACE_WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'];
+/**
+ * How squarely edge e of a footprint (flat ring) faces back to the street of frame F (+w out from the street to the
+ * houses): the cosine between its outward normal and -w; and its length.
+ */
+export function edgeFacing(F, ring, e) {
+  const n = ring.length / 2, j = (e + 1) % n;
+  let area = 0;
+  for (let i = 0, k = n - 1; i < n; k = i++) area += ring[k * 2] * ring[i * 2 + 1] - ring[i * 2] * ring[k * 2 + 1];
+  const ax = ring[e * 2], ay = ring[e * 2 + 1], dx = ring[j * 2] - ax, dy = ring[j * 2 + 1] - ay, L = Math.hypot(dx, dy);
+  if (L < 1e-6) return { facing: -1, L: 0 };
+  // (Outward: right of the edge on a counter-clockwise ring, as frontage-check's frontOnStreet.)
+  const nx = area > 0 ? dy / L : -dy / L, ny = area > 0 ? -dx / L : dx / L;
+  return { facing: -(nx * -F.uy + ny * F.ux), L };
+}
+/**
+ * A house's walls toward a 现实表 row's street (B151): the edges facing it within 60°, 1 m long at least; the main one
+ * first (length × squareness). build-mini gives these that row's 墙 and 檐 when another street's row built the house,
+ * frontage-check judges the row on the first.
+ */
+export function faceEdges(F, ring) {
+  const out = [];
+  for (let e = 0; e < ring.length / 2; e++) {
+    const { facing, L } = edgeFacing(F, ring, e);
+    if (facing > 0.5 && L >= 1) out.push({ e, facing, L });
+  }
+  return out.sort((p, q) => q.L * q.facing - p.L * p.facing);
 }
 
 /** A 楼 row's house depth by its storeys, a gable-on house deeper (build-mini lays it out so; frontage-check reads it). */

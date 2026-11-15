@@ -224,7 +224,7 @@ export class LaneFences {
       const x = busStops[i], y = busStops[i + 1], face = busStops[i + 2];
       const tx = Math.sin(face), ty = -Math.cos(face);
       graph.forEachNear(x, y, 14, (edge, s, d) => {
-        if (!((edge.fence && !edge.painted && !edge.belt) || edge.planters || edge.kerbRail) || d > edge.w / 2 + 4) return;
+        if (!((edge.fence && !edge.painted && !edge.belt && !edge.open) || edge.planters || edge.kerbRail) || d > edge.w / 2 + 4) return;
         graph.point({ edge, dir: 1 }, s, 0, tmp);
         const dir = tmp[2] * tx + tmp[3] * ty > 0.7 ? 1 : -1;
         // (A two-way street's kerb railings both stop for it: ISSUES B77.)
@@ -244,7 +244,8 @@ export class LaneFences {
         continue;
       }
       // Beside the non-motor lane, unless that is only painted off or has a belt instead.
-      if (e.fence && !e.painted && !e.belt) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
+      // (Not where it is open, only as drawn: RoadData.fo, R70.)
+      if (e.fence && !e.painted && !e.belt && !e.open) lines.push({ e, off: e.w / 2 - e.fence, kind: Kind.Lane });
       // Along the kerb, just up on the pavement.
       if (e.planters) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Planter, kerb: true });
       // (干将东路's is the plain steel railing of the centre lines.)

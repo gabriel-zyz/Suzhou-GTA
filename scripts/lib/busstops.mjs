@@ -91,8 +91,11 @@ export function placeBusStops(roads, opts) {
     // motor lanes and the non-motor lane, as on 人民路; elsewhere it stands on the pavement.
     // (kerb: on the pavement all the same, a 现实表 stop where the belt gives no island.)
     // (Only a one-way way draws its belt (greenBelts.ts): a two-way one with v has no island to stand on, 西北街 B146.)
-    const island = !!r.v && !!r.o && !kerb;
-    const off = island ? r.w / 2 - (r.f ?? 0) - r.v / 2 : r.w / 2 + kerbGap + D / 2;
+    // (Nor one whose belt is opened only as drawn, fo, R70.)
+    const island = !!r.v && !!r.o && !r.fo && !kerb;
+    // (A service road's belt along its left, vl: the island there, its shelter facing the main road, 西北街 全景 2019-04
+    // `…1448432525R` h167: the seats face north, the buses stop in the main road.)
+    const off = island ? (r.vl ? -(r.w / 2 - r.v / 2) : r.w / 2 - (r.f ?? 0) - r.v / 2) : r.w / 2 + kerbGap + D / 2;
     const x = cx + rx * off, y = cy + ry * off;
     if (!inTown(x, y)) { why.town++; return null; }
     if (nearJunction(cx, cy, clearOfJunction)) { why.junction++; return null; }
@@ -268,7 +271,11 @@ export function placeBusStops(roads, opts) {
               const s = shelterAt(r, side, i, t, 0, 12, beltEnd, clear, kerb);
               // (On the point's side, and no farther than 15 m along the street from it.)
               // (The side given, ts.nx/ny, where build-mini works it out: a street with two halves, the outer side, T47.)
-              if (!s || (s.x - cx) * (ts.nx ?? ts.x - cx) + (s.y - cy) * (ts.ny ?? ts.y - cy) <= 0) continue;
+              // (An island in a service road's belt, vl, stands on the main road's side of it: the stop is the side's
+              // where the service road lies beyond it, 西北街 南-118.)
+              if (!s) continue;
+              const fx = r.vl && s.island ? cx - s.x : s.x - cx, fy = r.vl && s.island ? cy - s.y : s.y - cy;
+              if (fx * (ts.nx ?? ts.x - cx) + fy * (ts.ny ?? ts.y - cy) <= 0) continue;
               if (Math.abs((ts.x - s.x) * s.dx + (ts.y - s.y) * s.dy) > 12) continue;
               if (s.island && closingNear(r, s.ring)) continue;
               best = { s, d };

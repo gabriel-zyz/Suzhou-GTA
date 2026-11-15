@@ -108,7 +108,8 @@ const DIVIDE_SMOOTH = 60;
  * of its own division), so the two streets' carriageways meet end to end. `opts.smooth: false` takes
  * the offsets as they are, for a caller that eases them itself; `opts.reach(x, y)` how far along
  * the shift is evened out there (default DIVIDE_SMOOTH). `opts.leave`: ways not to rewire (the street
- * it carries on into, divided next).
+ * it carries on into, divided next). `opts.taper`: over how many metres from an end the carriageways part (default
+ * DIVIDE_TAPER).
  */
 export function divideStreet(roads, names, name, axis, offsets, opts = {}) {
   const fixed = opts.fixed ?? new Map(), through = new Set([...(opts.through ?? []), ...fixed.keys()]);
@@ -165,7 +166,7 @@ export function divideStreet(roads, names, name, axis, offsets, opts = {}) {
   raw.forEach((v, i) => {
     const around = near(v, reach(v) / 2).map((u) => most[raw.indexOf(u)]);
     const shift = opts.smooth === false ? v.shift : around.reduce((a, b) => a + b, 0) / around.length || most[i];
-    const t = Math.min(1, (fromEnd.get(v.k) ?? 0) / DIVIDE_TAPER), fade = t * t * (3 - 2 * t);
+    const t = Math.min(1, (fromEnd.get(v.k) ?? 0) / (opts.taper ?? DIVIDE_TAPER)), fade = t * t * (3 - 2 * t);
     if (fade <= 0) return;
     const dr = (v.apart / 2 + shift) * fade, dl = (v.apart / 2 - shift) * fade;
     split.set(v.k, { nx: v.nx, ny: v.ny, right: [r1(v.x + v.nx * dr), r1(v.y + v.ny * dr)], left: [r1(v.x - v.nx * dl), r1(v.y - v.ny * dl)] });

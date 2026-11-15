@@ -345,12 +345,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     let n = 0;
     const p = [0, 0, 0, 0];
     for (const e of graph.edges as GraphEdge[]) {
-      if (!e.belt || e.elevated || !e.oneway || e.line.length < 60) continue;
+      if (!e.belt || e.open || e.elevated || !e.oneway || e.line.length < 60) continue;
       n++;
       const leg = { edge: e, dir: e.oneway };
       let missing = 0;
       for (const f of [0.4, 0.5, 0.6]) {
-        graph.point(leg, e.line.length * f, e.w / 2 - e.fence - e.belt / 2, p);
+        graph.point(leg, e.line.length * f, e.beltLeft ? -e.w / 2 + e.belt / 2 : e.w / 2 - e.fence - e.belt / 2, p);
         if (!belts.contains(p[0], p[1]) && !signals.onCrosswalk(p[0], p[1]) && !terrain.inWater(p[0], p[1]) && !terrain.deckAt(p[0], p[1])) missing++;
       }
       if (missing >= 2) bad.push([p[0], p[1]]);
@@ -1351,19 +1351,25 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const cam: THREE.PerspectiveCamera = g.camera;
         const steps: { water: [number, number]; climb: [number, number, number][] }[] = g.riverSteps;
         const spots: { x: number; y: number }[] = [];
-        // Off some of the river steps (4 m out along the water), and off banks well away from any.
-        for (let i = 0; i < steps.length && spots.length < 5; i += Math.max(1, Math.floor(steps.length / 5))) {
-          const s = steps[i], top = s.climb[s.climb.length - 1];
-          if (terrain.inWater(top[0], top[1])) continue;
-          for (const [dx, dy] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
-            if (terrain.isOpenWater(s.water[0] + dx, s.water[1] + dy)) { spots.push({ x: s.water[0] + dx, y: s.water[1] + dy }); break; }
+        // (Where the whole person floats: the spot and 1 m round it all open water. A spot 4 m out by a narrow canal's
+        // bank had the body on the stones beside it, and (230,-625) never swam, B156 r8.)
+        const roomy = (x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].every(([dx, dy]) => terrain.isOpenWater(x + dx, y + dy));
+        // Off some of the river steps (4 m out along the water, else 6 m; a step with neither, the next one along), and
+        // off banks well away from any.
+        const stride = Math.max(1, Math.floor(steps.length / 5));
+        for (let i0 = 0; i0 < steps.length && spots.length < 5; i0 += stride) {
+          for (let i = i0; i < Math.min(steps.length, i0 + stride); i++) {
+            const s = steps[i], top = s.climb[s.climb.length - 1];
+            if (terrain.inWater(top[0], top[1])) continue;
+            const at = [4, 6].flatMap((r) => [[r, 0], [-r, 0], [0, r], [0, -r]]).map(([dx, dy]) => [s.water[0] + dx, s.water[1] + dy]).find(([x, y]) => roomy(x, y));
+            if (at) { spots.push({ x: at[0], y: at[1] }); break; }
           }
         }
         // Off some of the bank ladders (5 m out along the water, away from any steps).
         const ladders: { x: number; y: number; nx: number; ny: number; tx: number; ty: number }[] = g.ladders;
         for (let i = 0, n = 0; i < ladders.length && n < 3; i += Math.max(1, Math.floor(ladders.length / 3))) {
           const l = ladders[i], x = l.x + l.nx * 2 + l.tx * 5, y = l.y + l.ny * 2 + l.ty * 5;
-          if (!terrain.isOpenWater(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
+          if (!roomy(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
           // (A ladder with no walkway within 90 m is no place to drop someone and watch them walk on: the stride over the
           // list lands on a different ladder whenever the data changes, B131 drew one in a walled-off stretch of moat.)
           if (!crowd.nearestLeg(x, y, 90)) continue;

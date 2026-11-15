@@ -400,28 +400,37 @@ const street = buildStreetscape([...buildings, ...allHouses], {
 // road put in before them changes the shops and signs all over town. Each end within 4 m of a road joins it: at its vertex within 1.5 m, else
 // at a vertex put in where the end meets it, so the network (which joins ways by shared vertices) runs on into the lane.
 let extraJoined = 0;
+// (Two passes: all the lanes first, then their ends joined, so a lane's end can join a lane listed after it: 无名41's
+// north end 1.5 m from 无名42 had stayed loose, 汽车不连通.)
+const extraRoads = [];
 for (const e of EXTRA) {
   const cls = ROADS[e.highway];
   if (!cls || !(e.p?.length >= 2) || (!e.name && !UNNAMED_RE.test(e['无名'] ?? ''))) { console.log(`[build] ${EXTRA_PATH}：读不了 ${JSON.stringify(e).slice(0, 80)}`); continue; }
-  const pts = e.p.map(([x, y]) => [r1(x), r1(y)]);
-  for (const end of [0, pts.length - 1]) {
-    const [x, y] = pts[end];
-    let best = null;
-    for (const r of roads) for (let j = 0; j + 3 < r.p.length; j += 2) {
-      const [px, py, d] = closestOnSegment(x, y, ...r.p.slice(j, j + 4));
-      if (d < 4 && (!best || d < best.d)) best = { r, j, px: r1(px), py: r1(py), d };
-    }
-    if (!best) continue;
-    const { r, j } = best, v = [[r.p[j], r.p[j + 1]], [r.p[j + 2], r.p[j + 3]]].find(([vx, vy]) => Math.hypot(vx - best.px, vy - best.py) < 1.5);
-    if (v) pts[end] = v;
-    // (exv: the vertices put in, which build-mini leaves out of its warp, as it does the lane, ex.)
-    else { r.p.splice(j + 2, 0, best.px, best.py); (r.exv ??= []).push(best.px, best.py); pts[end] = [best.px, best.py]; }
-    extraJoined++;
-  }
-  const road = { k: cls[0], w: r1(e.width ?? cls[1]), p: flat(pts), n: -1, ex: 1 };
+  const road = { k: cls[0], w: r1(e.width ?? cls[1]), p: flat(e.p.map(([x, y]) => [r1(x), r1(y)])), n: -1, ex: 1 };
   if (e.name) LATE_NAMES.set(road, e.name);
   else road.sk = e['无名'];
   roads.push(road);
+  extraRoads.push(road);
+}
+for (const road of extraRoads) {
+  for (const end of [0, road.p.length - 2]) {
+    const [x, y] = [road.p[end], road.p[end + 1]];
+    let best = null;
+    for (const r of roads) {
+      if (r === road) continue;
+      for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [px, py, d] = closestOnSegment(x, y, ...r.p.slice(j, j + 4));
+        if (d < 4 && (!best || d < best.d)) best = { r, j, px: r1(px), py: r1(py), d };
+      }
+    }
+    if (!best) continue;
+    const { r, j } = best, v = [[r.p[j], r.p[j + 1]], [r.p[j + 2], r.p[j + 3]]].find(([vx, vy]) => Math.hypot(vx - best.px, vy - best.py) < 1.5);
+    let to = v;
+    // (exv: the vertices put in, which build-mini leaves out of its warp, as it does the lane, ex.)
+    if (!to) { r.p.splice(j + 2, 0, best.px, best.py); if (!r.ex) (r.exv ??= []).push(best.px, best.py); to = [best.px, best.py]; }
+    road.p[end] = to[0]; road.p[end + 1] = to[1];
+    extraJoined++;
+  }
 }
 if (EXTRA.length) console.log(`[build] ${EXTRA_PATH}: ${EXTRA.length} lanes OSM hasn't got, ${extraJoined} ends joined to roads`);
 

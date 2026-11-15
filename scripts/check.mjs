@@ -154,8 +154,19 @@ const MANUAL = [
 ];
 
 const results = new Map();
+// (Each 现实表 and 路面表 checked once on this map: sweep-gate's 回退 check leaves its results here for frontage-tables
+// and road-tables, keyed <格>-<路> and <格>-<路>-路面 as lib/sweepGate.mjs tableNow, T50.)
+const tableReps = new Map();
 // (fail: worse whatever the count's baseline, as a passed cell's 回退 in sweep-gate, T45.)
-const record = (id, value, detail = [], { fail = false } = {}) => results.set(id, { value, detail, fail });
+// (Each item as it finishes, with the seconds since the one before — the items run one after another — to stderr: a
+// slow item shows which, not three items all «still running» till the table at the end, T49.)
+let lastRecord = Date.now();
+const record = (id, value, detail = [], { fail = false } = {}) => {
+  const now = Date.now();
+  process.stderr.write(`[check] ${id} ${((now - lastRecord) / 1000).toFixed(1)} s\n`);
+  lastRecord = now;
+  results.set(id, { value, detail, fail });
+};
 
 // ---------- 1. types and build ----------
 
@@ -221,7 +232,7 @@ if (!only || only.includes('sweep-gate')) {
   // A passed cell with a gate baseline is held to it, T45: a row right at the gate and wrong now with the table
   // unchanged is a 回退 and fails the check outright; tables a stricter rule asks for are listed apart, not counted.)
   const missing = [];
-  const reg = gateRegressions(root, { needs: false });
+  const reg = gateRegressions(root, { needs: false, reps: tableReps });
   const bad = [...leftovers(root), ...ungated(root, { missing }), ...ringsDue(root)];
   const regress = reg.mixed ? [`已过关格回退比对没做：${reg.mixed}`] : reg.regress.map((r) => `回退：${r}`);
   record('sweep-gate', bad.length + regress.length, [
@@ -372,6 +383,21 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
         const { F, u0, u1 } = mouth.geo;
         w.finds.push(...F.at(u0, F.w0 + 0.3), ...F.at(u1, F.w0 + 0.3), 14, 0, 0);
       });
+      // (墙后楼免检, B152: a temple hall wholly behind a 矮墙 row's wall passes; the same hall with its front before the
+      // wall's line is still in the way.)
+      const walled = base.results.find((x) => x.类 === '矮墙' && x.ok && x.geo.u1 - x.geo.u0 >= 4);
+      const hall = (w, front) => {
+        const { F, u0, u1 } = walled.geo, a = u0 + 0.8, z = u1 - 0.8;
+        w.buildings.push({ p: [...F.at(a, F.w0 + front), ...F.at(z, F.w0 + front), ...F.at(z, F.w0 + front + 4), ...F.at(a, F.w0 + front + 4)], h: 6, s: 2, civic: true });
+      };
+      if (!walled) bad.push('墙后楼免检：表里找不到能试的矮墙行');
+      else {
+        const pass = structuredClone(world);
+        hall(pass, 1.5);
+        const rep = checkTable(pass, realCore, 'B3', '桃花坞大街'), row = rep.results?.find((x) => x.line === walled.line);
+        if (!row || !row.ok) bad.push(`墙后的庙殿（第 ${walled.line} 行）报了不对：${row ? row.problems.map((p) => p.项).join('、') : rep.error}`);
+        mapTrial('墙前的庙殿', walled.line, '不能有楼', (w) => hall(w, 0.1));
+      }
       rmSync(dir, { recursive: true, force: true });
     }
     record('frontage-selftest', bad.length, bad);
@@ -384,7 +410,7 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(FRONTAGE_TABLE_RE);
       if (!m) continue;
-      const lint = lintTable(world, realCore, m[1], m[2]), rep = checkTable(world, realCore, m[1], m[2]);
+      const lint = lintTable(world, realCore, m[1], m[2], { rep: tableReps.get(`${m[1]}-${m[2]}`) }), rep = lint.rep ?? checkTable(world, realCore, m[1], m[2]);
       seen.push(`${m[1]}-${m[2]}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
       if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
     }
@@ -452,7 +478,7 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(ROAD_TABLE_RE);
       if (!m) continue;
-      const lint = lintRoadTable(realCore, m[1], m[2]), rep = checkRoadTable(world, realCore, m[1], m[2]);
+      const lint = lintRoadTable(realCore, m[1], m[2]), rep = tableReps.get(`${m[1]}-${m[2]}-路面`) ?? checkRoadTable(world, realCore, m[1], m[2]);
       seen.push(`${m[1]}-${m[2]}-路面：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
       if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : rep.bad ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
     }

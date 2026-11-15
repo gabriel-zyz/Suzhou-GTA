@@ -491,6 +491,16 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     }
     return { value: bad.length, detail: [`候车亭 ${b.length / BUS_STOP_STRIDE} 个`, ...(bad.length ? [places(bad, 20)] : [])] };
   });
+  // B154：判在绿化带里（belts.contains）的点都要落在画出来的绿化带上。每段带两头往外 0.3–6 m 取点：
+  // 以前路段端点外沿切线几米都判在带里，车开过那里算「开进绿化带」。
+  await check('belt-strays', () => {
+    const bad = belts.strays();
+    // (One spot per 5 m, the rest are the same end.)
+    const one = new Map<string, [number, number]>();
+    for (const [x, y] of bad) { const k = `${Math.round(x / 5)},${Math.round(y / 5)}`; if (!one.has(k)) one.set(k, [x, y]); }
+    const list = [...one.values()];
+    return { value: list.length, detail: list.length ? [places(list, 20)] : [] };
+  });
   // R38：路灯和灯笼路灯不立在车行道上，也不立在步行街路面中间（离两边都超过 1.7 m；步行街的灯在边上往里 1.2 m）。
   await check('lamps-in-streets', () => {
     const bad: [number, number][] = [];

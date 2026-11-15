@@ -215,6 +215,8 @@ function addPier(b: MeshBuilder, q: Pier): void {
 const GRANITE = new THREE.Color('#f1eee6');
 /** The carriageway down in the cutting: the streets' tarmac (ground.ts), so it runs on unbroken from the ramps. */
 const ASPHALT = new THREE.Color('#3d3f43');
+/** A cutting floor of poured concrete (RoadData.hb 5): the cement of the town's lanes and steps, a joint every CEMENT_JOINT m. */
+const CEMENT = new THREE.Color('#9a978f'), CEMENT_JOINT = 5;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
 /** Keeps facade v coordinates positive down in the cutting. */
 const V0 = 8;
@@ -290,7 +292,7 @@ function addCut(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain
     const b = chunkAt((px[i] + px[j]) / 2, (py[i] + py[j]) / 2);
     const fa = h[i] + SKIN, fb = h[j] + SKIN;
     const ua = ss[i], ub = ss[j];
-    b.quad(P(i, hw, fa), P(i, -hw, fa), P(j, -hw, fb), P(j, hw, fb), ASPHALT, UP);
+    b.quad(P(i, hw, fa), P(i, -hw, fa), P(j, -hw, fb), P(j, hw, fb), v.cement ? CEMENT : ASPHALT, UP);
     for (const sg of [1, -1]) {
       const out = v3(-ty[i] * sg, tx[i] * sg);
       const inward = out.clone().negate();
@@ -381,16 +383,29 @@ function addCut(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain
   }
   // Lane lines down in the cutting.
   const lanes = Math.max(1, Math.floor((2 * hw) / 3.5));
-  const paint = (s0: number, s1: number, lat: number) => {
+  const strip = (s0: number, s1: number, l0: number, l1: number, color: THREE.Color, lift = 0.015) => {
     sampleAt(v.line, s0, t0);
     sampleAt(v.line, s1, t1);
-    const h0 = viaductHeight(v, s0) + SKIN + 0.015, h1 = viaductHeight(v, s1) + SKIN + 0.015;
+    const h0 = viaductHeight(v, s0) + SKIN + lift, h1 = viaductHeight(v, s1) + SKIN + lift;
     const q = (t: number[], l: number, y: number) => v3(t[0] - t[3] * l, t[1] + t[2] * l, y);
-    chunkAt(t0[0], t0[1]).quad(q(t0, lat - 0.075, h0), q(t0, lat + 0.075, h0), q(t1, lat + 0.075, h1), q(t1, lat - 0.075, h1), COLOR.paint, UP);
+    chunkAt(t0[0], t0[1]).quad(q(t0, l0, h0), q(t0, l1, h0), q(t1, l1, h1), q(t1, l0, h1), color, UP);
+  };
+  const paint = (s0: number, s1: number, lat: number, color = COLOR.paint) => strip(s0, s1, lat - 0.075, lat + 0.075, color);
+  // (Poured concrete, a 路面表's 水泥 (RoadData.hb 5): a joint across it every few metres, R70.)
+  if (v.cement) for (let s = CEMENT_JOINT / 2; s + 0.1 < L; s += CEMENT_JOINT) strip(s - 0.03, s + 0.03, -hw, hw, COLOR.soffit, 0.008);
+  // The kerb side's edge line (right of travel) by the 路面表's stretch: 乐桥's yellow line before the wall (R70).
+  const kerbSide = -(v.oneway || 1);
+  const edgeAt = (s: number): THREE.Color | null => {
+    const sg = v.sg;
+    if (sg) for (let k = 0; k + 4 < sg.length; k += 5) if (s >= sg[k] && s < sg[k + 1] && sg[k + 3] >= 0) return sg[k + 3] === 0 ? null : sg[k + 3] === 2 ? COLOR.yellow : COLOR.paint;
+    return COLOR.paint;
   };
   for (let s = 1; s + 1 < L; s += 10) {
     for (let i = 1; i < lanes; i++) paint(s, Math.min(s + 4, L), -hw + (i * 2 * hw) / lanes);
-    for (const side of [1, -1]) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35));
+    for (const side of [1, -1]) {
+      const color = side === kerbSide ? edgeAt(s + 5) : COLOR.paint;
+      if (color) paint(s, Math.min(s + 10, L - 0.5), side * (hw - 0.35), color);
+    }
   }
 }
 

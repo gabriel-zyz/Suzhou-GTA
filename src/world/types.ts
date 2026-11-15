@@ -13,6 +13,12 @@ export type BuildingStyle = (typeof BuildingStyle)[keyof typeof BuildingStyle];
 export const Front = { None: 0, Street: 1, Shop: 2 } as const;
 export type Front = (typeof Front)[keyof typeof Front];
 
+/**
+ * A wall's own 墙 (BuildingData.fw, ISSUES B151), in the order of scripts/lib/frontageTable.mjs FACE_WALLS: white new /
+ * ordinary / old, bare brick, tiles, glass, cement, stone cream / grey / red, aluminium.
+ */
+export const FaceWall = { WhiteNew: 1, White: 2, WhiteOld: 3, Brick: 4, Tile: 5, Glass: 6, Cement: 7, StoneCream: 8, StoneGrey: 9, StoneRed: 10, Metal: 11 } as const;
+
 /** Gable (硬山), hip (庑殿), double-eaved hip (重檐, the great halls) and hip-and-gable with upswept corners (歇山, garden halls). */
 /** Gate: Suzhou Museum's entrance gatehouse; its front (the street side) is the box's -v side. */
 export const RoofKind = { Gable: 0, Hip: 1, DoubleHip: 2, HipGable: 3, Gate: 4, DoubleHipGable: 5 } as const;
@@ -99,6 +105,12 @@ export interface BuildingData extends PolygonData {
   mp?: 1;
   /** Grey tiled pent eaves on its street fronts (现实表 檐, ISSUES B144): 1 over the ground floor, 2 at every floor line, 4 round the roof's edge. */
   ev?: number;
+  /**
+   * Walls of their own (ISSUES B151): a corner house another street's 现实表 row built shows each street the wall that
+   * street's table writes. [edge, wall (FaceWall; 0 the house's own), eave bits as ev (-1 the house's own)] each, the
+   * edge an index into p; the other walls are the house's.
+   */
+  fw?: number[];
   /** Its ground floor all roller shutters, whatever the dice say (a garage block's wide doors: 桃花坞大街, B3 re-sweep). */
   sh?: 1;
   /** A flat roof whatever the dice say (a walk-up the game would otherwise give a pitched roof: 大营弄, 廖家巷, B3 third re-sweep). */
@@ -115,6 +127,12 @@ export interface BuildingData extends PolygonData {
   lm?: CivicLook;
   /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down; a toilet's: the edge with its door. */
   lmf?: number;
+  /** A temple's gate hall (城隍庙's 头门, ISSUES B152): 1 + the edge of its front, a yellow wall with a dark doorway between two lattice windows, a board over it, stone lions before it. */
+  tg?: number;
+  /** A small octagonal pavilion of two eaves on its roof (园林路 × 白塔东路's corner house, ISSUES B152): [x, y, radius, height]. */
+  rp?: [number, number, number, number];
+  /** A church tower with no spire (宫巷's two front towers, ISSUES B152): a parapet round its flat top. */
+  tf?: 1;
 }
 
 /** What a duty site is (ISSUES B76): a hospital, a police station, a fire station. */
@@ -241,8 +259,9 @@ export interface RoadData {
   u?: number;
   /** Width (m) of a non-motor lane railed off along the kerb side (right of travel) of a one-way carriageway. */
   f?: number;
-  /** Parking bays painted along both kerbs of a two-way street (ISSUES R56). */
-  pk?: 1;
+  /** Parking bays painted along both kerbs of a two-way street (ISSUES R56); 2 along the kerb right of travel of a one-way
+   * service road (辅路, 西北街: the bays outside its lane, `vl`). */
+  pk?: 1 | 2;
   /** Motor lanes each way (ISSUES R55: one count along the whole street, by its kind and the panorama); absent: by width. */
   ln?: number;
   /** Width (m) of a planted belt (机非分隔带) between the motor lanes and the non-motor lane `f`, in place of the railing. */
@@ -253,8 +272,24 @@ export interface RoadData {
   vs?: number;
   /** The belt's shrubs are red-leaved (红叶石楠, 红花檵木) rather than a green hedge. */
   vh?: 1;
+  /**
+   * The belt `v` lies along the left of travel of a one-way service road (辅路), inside its width, against the main
+   * carriageway beside it (西北街's red-leaved belt between the two-way main road and the one-way service road south of
+   * it, 全景 2019-04): no non-motor lane `f`; the lane and its bays right of the belt.
+   */
+  vl?: 1;
+  /**
+   * 汀步 across a service road's belt (vl): points [x, y, …] on this piece's line where a row of stepping slabs crosses
+   * the hedge, which opens there over about 1.2 m (西北街 -61, 全景 2019-04; B156 r8).
+   */
+  vw?: number[];
   /** The non-motor lane `f` is only painted off: a solid white line, no railing. */
   fp?: 1;
+  /**
+   * The non-motor lane `f` and belt `v` are open here, only as drawn: no railing, belt or line, the motor lanes keeping
+   * their place (a 路面表's short 机非分隔 无 stretch at a junction or a crossing through the belt; ISSUES R70).
+   */
+  fo?: 1;
   /**
    * What divides this carriageway from the opposite one, edge to edge: 1 a steel railing on the centre line, 2 only the
    * double yellow line, 3 a black railing with flower boxes (花箱护栏, on 干将桥 and down 道前街, 1 m apart: PLANTER_GAP).
@@ -271,6 +306,8 @@ export interface RoadData {
    * 2 plain grey steel (干将东路; ISSUES B58).
    */
   kp?: 1 | 2;
+  /** An unnamed service road beside a cutting (乐桥): the street (WorldData.names) whose 路面表 地面 rows it is checked by (ISSUES R70). */
+  gn?: number;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */
   s?: RoadStandard;
   /**

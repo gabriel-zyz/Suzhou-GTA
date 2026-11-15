@@ -8,14 +8,15 @@
 // `node scripts/grid-sweep.mjs <格> gate` 和 `npm run check`（sweep-gate）都用这里。
 
 import { cellSurface } from './surfaceDiff.mjs';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataMismatch, mini, warp } from './miniWarp.mjs';
 import { core as PANO_CORE } from './baiduPano.mjs';
-import { checkTable } from './frontageCheck.mjs';
+import { checkTable, tableFile } from './frontageCheck.mjs';
+import { lintTable } from './frontageLint.mjs';
 import { checkRoadTable } from './roadCheck.mjs';
+import { lintRoadTable } from './roadLint.mjs';
 import { closestOnSegment } from './geometry.mjs';
 import { FRONTAGE_TABLE_RE, ROAD_TABLE_RE, streetKey } from './frontageTable.mjs';
 
@@ -338,7 +339,8 @@ export const handled = (note, c) => note.split('｜').some((p) => /^处理[:：]
 export function gateCell(root, id, { check = true, state: keepState = true } = {}) {
   const problems = [];
   // (Rows are not judged on a map, warp and core of different runs: one line says so instead of a pile of 不对, T45.)
-  const mixed = check ? dataMismatch(mini()) : null;
+  const m = mini(), reps = new Map();
+  const mixed = check ? dataMismatch(m) : null;
   if (mixed) { problems.push(`${id}：${mixed}`); check = false; }
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
@@ -359,12 +361,11 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
       continue;
     }
     if (!check) { state.push(`| ${road} | 有 | | |`); continue; }
-    const lint = spawnSync(process.execPath, [join(root, 'scripts/frontage-lint.mjs'), id, road], { cwd: root, encoding: 'utf8' });
-    const lintLine = (lint.stdout.match(/表检[^\n]*：([^\n]*)/) ?? [, lint.stderr.trim().split('\n').pop()])[1];
-    if (lint.status !== 0) problems.push(`${id} ${road}：表检没过（${lintLine}）`);
-    const r = spawnSync(process.execPath, [join(root, 'scripts/frontage-check.mjs'), id, road], { cwd: root, encoding: 'utf8' });
-    const sum = (r.stdout.match(/汇总：([^\n]*)/) ?? [, r.stderr.trim().split('\n').pop()])[1];
-    if (r.status !== 0) problems.push(`${id} ${road}：frontage-check 没过（${sum}）`);
+    // (In this process, one check per table, the lint's handed on and kept for the baseline below: two node processes
+    // per table each reading the map again and checking it twice took minutes a cell, T50. Same lines as the CLIs.)
+    const { lintLine, lintOk, sum, ok } = inProcess(m, id, road, false, reps);
+    if (!lintOk) problems.push(`${id} ${road}：表检没过（${lintLine}）`);
+    if (!ok) problems.push(`${id} ${road}：frontage-check 没过（${sum}）`);
     state.push(`| ${road} | 有 | ${lintLine} | ${sum} |`);
   }
   // (Every named street also has a 路面表, sweep-plan 第 9 步: the lanes, lines and kerbs are judged from the table, not
@@ -377,12 +378,9 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
       continue;
     }
     if (!check) { state.push(`| ${road}（路面） | 有 | | |`); continue; }
-    const lint = spawnSync(process.execPath, [join(root, 'scripts/frontage-lint.mjs'), id, road, '路面'], { cwd: root, encoding: 'utf8' });
-    const lintLine = (lint.stdout.match(/表检[^\n]*：([^\n]*)/) ?? [, lint.stderr.trim().split('\n').pop()])[1];
-    if (lint.status !== 0) problems.push(`${id} ${road} 路面表：表检没过（${lintLine}）`);
-    const r = spawnSync(process.execPath, [join(root, 'scripts/frontage-check.mjs'), id, road, '路面'], { cwd: root, encoding: 'utf8' });
-    const sum = (r.stdout.match(/汇总：([^\n]*)/) ?? r.stdout.match(/(对 \d+ 行[^\n]*)/) ?? [, (r.stderr || r.stdout).trim().split('\n').pop()])[1];
-    if (r.status !== 0) problems.push(`${id} ${road} 路面表：核对没过（${sum}）`);
+    const { lintLine, lintOk, sum, ok } = inProcess(m, id, road, true, reps);
+    if (!lintOk) problems.push(`${id} ${road} 路面表：表检没过（${lintLine}）`);
+    if (!ok) problems.push(`${id} ${road} 路面表：核对没过（${sum}）`);
     state.push(`| ${road}（路面） | 有 | ${lintLine} | ${sum} |`);
   }
   if (!rows.length) {
@@ -436,9 +434,39 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
   if (!rows.some((r) => r['表行'])) state.push('', `空白镜头列表：先跑 grid-sweep.mjs ${id} rows`);
   else state.push('', '空白镜头：' + rows.filter((r) => !r['表行']).map((r) => `${r['点']}${r['方向']}`).join('、'));
   writeState(root, id, state);
-  // (Through the gate on today's data: what each table checks to now is what later runs are held to, T45.)
-  if (check && !problems.length) writeBaseline(root, id);
+  // (Through the gate on today's data: what each table checks to now is what later runs are held to, T45. The checks
+  // just made are the baseline's, not made a third time.)
+  if (check && !problems.length) writeBaseline(root, id, { m, reps });
   return problems;
+}
+
+/**
+ * One table's lint and check in this process, as frontage-lint.mjs and frontage-check.mjs print them for gateCell
+ * (the text after 「表检 …：」 and after 「汇总：」, or the error's last line): { lintLine, lintOk, sum, ok }. The check
+ * goes into `reps` under tableNow's key.
+ */
+function inProcess(m, id, road, roadTable, reps) {
+  const last = (e) => String(e?.message ?? e).trim().split('\n').pop();
+  let lintLine, lintOk, sum, ok;
+  try {
+    const l = roadTable ? lintRoadTable(PANO_CORE, id, road) : lintTable(m, PANO_CORE, id, road, { table: tableFile(id, road) });
+    lintLine = `${l.errors.length} 错，${l.hints.length} 条提示${l.skipped ? `（${l.skipped.why}，跳过 ${l.skipped.n} 行要读缩小版的提示：压路、开不了店、撞地标）` : ''}`;
+    lintOk = !l.errors.length;
+    if (l.rep) reps.set(`${id}-${road}`, l.rep);
+  } catch (e) { lintLine = last(e.stack ?? e); lintOk = false; }
+  try {
+    const key = `${id}-${road}${roadTable ? '-路面' : ''}`;
+    const rep = reps.get(key) ?? (roadTable ? checkRoadTable(m, PANO_CORE, id, road) : checkTable(m, PANO_CORE, id, road, { table: tableFile(id, road) }));
+    if (rep.error) { sum = last(rep.error); ok = false; }
+    else {
+      reps.set(key, rep);
+      ok = !rep.bad;
+      const kinds = new Map();
+      if (roadTable) for (const x of rep.results) for (const p of x.problems) kinds.set(p.项, (kinds.get(p.项) ?? 0) + 1);
+      sum = `对 ${rep.ok} 行，不对 ${rep.bad} 行。${kinds.size ? `不对的项：${[...kinds].map(([k, n]) => `${k} ${n}`).join('、')}。` : ''}`;
+    }
+  } catch (e) { sum = last(e.stack ?? e); ok = false; }
+  return { lintLine, lintOk, sum, ok };
 }
 
 // ---------- 已过关格不许回退 (T45) ----------
@@ -456,6 +484,8 @@ const fileHash = (f) => createHash('sha1').update(readFileSync(f)).digest('hex')
 /** One table checked on `m`: { hash, bad: [line...], what: { line: '侧 x从..x到 类' }, error }. `reps` reuses a run's results. */
 function tableNow(root, id, t, m, reps) {
   const rep = reps?.get(`${id}-${t.key}`) ?? (t.kind === '现实' ? checkTable(m, PANO_CORE, id, t.road, { table: t.file }) : checkRoadTable(m, PANO_CORE, id, t.road, { table: t.file }));
+  // (Kept for whoever checks the same table on the same map next: check.mjs's frontage-tables and road-tables, T50.)
+  if (reps && !rep.error) reps.set(`${id}-${t.key}`, rep);
   if (rep.error) return { hash: fileHash(t.file), error: rep.error.split('\n')[0] };
   const bad = rep.results.filter((x) => !x.ok);
   return { hash: fileHash(t.file), bad: bad.map((x) => x.line), what: Object.fromEntries(bad.map((x) => [x.line, `${x.侧 ? x.侧 + ' ' : ''}${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => p.项).join('、')}`])) };

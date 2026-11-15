@@ -255,8 +255,14 @@ export const PROFILES = {
     sections: [
       // (The opening-out for 干将路 starts at 吴直殿巷: 全景 2022-09, R43.)
       // (B117: the belts' trees are planes, bare in 全景 2020-03 #2, their trunks whitewashed, 2017–22.)
-      { name: '景德路—吴直殿巷', until: '吴直殿巷', median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.PLANE_STREET, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
-      { name: '干将路口', until: '花街巷', median: 'paint', split: 'paint', motor: 7.0, lane: 0, left: ['office', 'midrise'], right: ['office', 'midrise'] },
+      // (R70: the belts run on some 30 m past 吴直殿巷 — a wide gap for the lanes at 吴直殿巷, the belt's end at
+      // 现实 y -325, 全景 0900290012220908104307712AP 2022-09; C6 路面表 10.)
+      { name: '景德路—吴直殿巷', until: ['吴直殿巷', '干将西路', 0.2], median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.PLANE_STREET, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
+      // (R70: two lanes each way, then a blue-grey steel railing on the carriageway's edge line and 2.5–3 m behind
+      // it where bikes ride and e-bikes park, big camphors in the pavement: 全景 0900290012220908134943420AP,
+      // 0900290012220908104101833AP 2022-09; C6 路面表 11、13. The carriageway keeps the 7 m it had: a lane of 2.4 m
+      // out of it, not on top, or the corner block at 无名27's mouth gave way to the wider street, R70.)
+      { name: '干将路口', until: '花街巷', median: 'paint', split: 'rail', motor: 4.6, lane: 2.4, walkTree: TREE.CAMPHOR, left: ['office', 'midrise'], right: ['office', 'midrise'] },
       { name: '花街巷—道前街', median: 'paint', split: 'belt', belt: 1.8, motor: 4.0, lane: 3.0, tree: TREE.CAMPHOR, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
     ],
   },
@@ -895,7 +901,7 @@ export function applyRoadProfiles(roads, located) {
       const s = wayOf(L.sectionAt(x, y), ahead >= 0 ? 'right' : 'left');
       // (Slip roads keep their own width, unless the section is that narrow itself: 新市路 east of 东大街.)
       if (r.w < 6 && s.motor >= 6) continue;
-      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf', 'jn', 'kl', 'kh']) delete r[k];
+      for (const k of ['f', 'v', 'vt', 'vs', 'vh', 'fp', 'm', 'pt', 'rv', 'lf', 'jn', 'kl', 'kh', 'vb']) delete r[k];
       const belt = s.split === 'belt' && !r.b ? s.belt : 0;
       const lane = s.split === 'belt' && r.b ? s.lane + s.belt : s.lane;
       r.w = r1(s.motor + belt + lane);
@@ -906,6 +912,9 @@ export function applyRoadProfiles(roads, located) {
         if (s.tree != null) { r.vt = s.tree; if (s.treeScale) r.vs = s.treeScale; }
         if (s.hedge === 'red') r.vh = 1;
       } else if (lane && (s.split !== 'rail' || r.b)) r.fp = 1;
+      // (The belt folded into a bridge's non-motor lane, vb: a 路面表 row that has the belt on the bridge plants it again,
+      // build-mini cutByRoadTables, R70; dropped before the data is written.)
+      if (s.split === 'belt' && r.b && s.belt) r.vb = r1(s.belt);
       // (median null: a one-way street with no carriageway the other way beside it, 西北街.)
       if (s.median !== null) r.m = s.median === 'rail' ? 1 : s.median === 'planters' ? 3 : 2;
       if (s.join) r.jn = 1;

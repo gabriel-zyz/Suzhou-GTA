@@ -15,17 +15,31 @@
 // x从..x到. 侧 only for the point rows, where it matters (a bus bay's lines, poles down one side), else empty.
 // 类 无资料: a stretch with no panorama to go by (as a 现实表's), x从..x到 with 依据 and 说明 only; it counts in the run
 // of 段 rows and isn't checked.
+// 类 见邻格 (用户 11-15): a stretch written down in the next cell's table of the same street (a dual carriageway's two
+// halves in one table there, F5-干将东路 926..1000 in F6's), x从..x到 with 依据 the cell (F6) and 说明; it counts in the
+// run of 段 rows, isn't checked here and isn't 无资料 either. The lint (roadLint.mjs) has the cell's table cover it with
+// 段/无资料 rows of its own.
+// 层 (乐桥, 用户 11-15): where a street runs at two levels — 干将路 down its cutting under 人民路 and the service roads up
+// on the ground beside it — a column 层 (地面/下穿, after 走向; may be left out of the header) says which a row is of. Each
+// 层's rows run end to end on their own; rows of different 层 may lie over each other, rows of one may not. The check
+// looks at the game's ways of that level only (下穿: the cutting's, RoadData u; 地面: the others); empty, at both, the
+// nearest (as before).
 
 import { readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 
 export const SEGMENT = '段';
 export const NO_DATA = '无资料';
+export const ELSEWHERE = '见邻格';
+/** A row's 层 → which of the game's ways it is checked on ('' both). */
+export const LAYERS = { 地面: 'ground', 下穿: 'sunk' };
+/** A cell's name, as in 依据 of a 见邻格 row. */
+export const CELL_RE = /^[A-H][1-9]$/;
 export const POINTS = ['斑马线', '黄网格', '导向箭头', '公交港湾线', '减速带', '电线杆'];
 /** Point rows that may run x从..x到 (a row of poles). */
 export const POINT_RUNS = ['电线杆'];
-export const COLS = ['类', 'x从', 'x到', '侧', '车道数', '中线', '边线', '机非分隔', '停车格', '路面', '铺法', '行道树', '路灯', '依据', '说明', '走向'];
-/** The columns a table must have in its header (走向 may be left out). */
+export const COLS = ['类', 'x从', 'x到', '侧', '车道数', '中线', '边线', '机非分隔', '停车格', '路面', '铺法', '行道树', '路灯', '依据', '说明', '走向', '层'];
+/** The columns a table must have in its header (走向, 层 may be left out). */
 export const REQUIRED = COLS.slice(0, 13);
 /** A row's 走向 → its axis. */
 export const ROW_AXIS = { 东西: 'x', 南北: 'y' };
@@ -59,7 +73,7 @@ export function tableAxis(text) {
   return m ? (m[1] === '东西' ? 'x' : 'y') : null;
 }
 
-/** { rows (段), nodata (无资料), points, axis (from the comment, or null), errors } — the rows { line, 类, x从, ... } as strings. */
+/** { rows (段), nodata (无资料), elsewhere (见邻格), points, axis (from the comment, or null), errors } — the rows { line, 类, x从, ... } as strings. */
 export function readRoadTable(file) {
   const text = readFileSync(file, 'utf8');
   let header = null;
@@ -76,10 +90,12 @@ export function readRoadTable(file) {
   else for (const c of REQUIRED) if (!header.includes(c)) errors.push(`表头缺「${c}」`);
   for (const r of rows) {
     if (r.走向 && !ROW_AXIS[r.走向]) errors.push(`第 ${r.line} 行：走向「${r.走向}」不是 东西/南北（空着照表头）`);
-    if (r.类 !== SEGMENT && r.类 !== NO_DATA && !POINTS.includes(r.类)) errors.push(`第 ${r.line} 行：类「${r.类}」不是 ${SEGMENT}/${NO_DATA}/${POINTS.join('/')}`);
+    if (r.层 && !LAYERS[r.层]) errors.push(`第 ${r.line} 行：层「${r.层}」不是 地面/下穿（空着是不分层）`);
+    if (r.类 !== SEGMENT && r.类 !== NO_DATA && r.类 !== ELSEWHERE && !POINTS.includes(r.类)) errors.push(`第 ${r.line} 行：类「${r.类}」不是 ${SEGMENT}/${NO_DATA}/${ELSEWHERE}/${POINTS.join('/')}`);
     if (!Number.isFinite(+r.x从) || !Number.isFinite(+r.x到) || r.x从 === '' || r.x到 === '') errors.push(`第 ${r.line} 行：x从/x到 不是数`);
   }
-  return { rows: rows.filter((r) => r.类 === SEGMENT), nodata: rows.filter((r) => r.类 === NO_DATA), points: rows.filter((r) => r.类 !== SEGMENT && r.类 !== NO_DATA), axis: tableAxis(text), errors };
+  const other = new Set([SEGMENT, NO_DATA, ELSEWHERE]);
+  return { rows: rows.filter((r) => r.类 === SEGMENT), nodata: rows.filter((r) => r.类 === NO_DATA), elsewhere: rows.filter((r) => r.类 === ELSEWHERE), points: rows.filter((r) => !other.has(r.类)), axis: tableAxis(text), errors };
 }
 
 /**
@@ -88,13 +104,14 @@ export function readRoadTable(file) {
  * (roadCheck.mjs roadAt's `along`).
  */
 export function splitByAxis(read, axis) {
-  const parts = new Map([[axis, { axis, rows: [], nodata: [], points: [] }]]);
-  for (const k of ['rows', 'nodata', 'points']) for (const r of read[k]) {
+  const empty = (a) => ({ axis: a, rows: [], nodata: [], elsewhere: [], points: [] });
+  const parts = new Map([[axis, empty(axis)]]);
+  for (const k of ['rows', 'nodata', 'elsewhere', 'points']) for (const r of read[k] ?? []) {
     const a = ROW_AXIS[r.走向] ?? axis;
-    if (!parts.has(a)) parts.set(a, { axis: a, rows: [], nodata: [], points: [] });
+    if (!parts.has(a)) parts.set(a, empty(a));
     parts.get(a)[k].push(r);
   }
-  const out = [...parts.values()].filter((p, i) => !i || p.rows.length || p.nodata.length || p.points.length);
+  const out = [...parts.values()].filter((p, i) => !i || p.rows.length || p.nodata.length || p.elsewhere.length || p.points.length);
   for (const p of out) p.mixed = out.length > 1;
   return out;
 }

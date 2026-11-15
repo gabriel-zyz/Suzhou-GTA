@@ -41,15 +41,19 @@
 // A hole in the run of 段 rows makes the row after it 不对 (a deleted row can't pass).
 // An L-shaped street or a lane with a branch (T46): rows with a 走向 of their own are looked at along that leg (roadAt's
 // `along`: the real street's lines that way only), each axis's run of 段 rows on its own (roadTableParts).
+// A row with a 层 (R69) is looked at on the game's ways of that level only: 下穿 the cutting's (RoadData u), 地面 the
+// others; a row without, on both (the nearest), as before. 见邻格 rows (the stretch is in the next cell's table) count in
+// the run of 段 rows and aren't checked here, apart from 无资料.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 import { closestOnSegment } from './geometry.mjs';
+import { junctionFillRings } from './junctionFillRings.mjs';
 import { dataMismatch, warp } from './miniWarp.mjs';
 import { frontOf } from './roadStandard.mjs';
 import { realStreet, streetKey } from './frontageTable.mjs';
 import { cellBox } from './sweepGate.mjs';
-import { AXIS_SIDES, CENTRE_NAME, EDGE_NAME, KERB, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, SEGMENT, SG_STRIDE, splitByAxis, stretchCodes } from './roadTable.mjs';
+import { AXIS_SIDES, CENTRE_NAME, EDGE_NAME, KERB, LAYERS, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, SEGMENT, SG_STRIDE, splitByAxis, stretchCodes } from './roadTable.mjs';
 
 const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_LANE: 5 };
 /** turnLanes.ts. */
@@ -58,6 +62,8 @@ const PAVING = ['人字纹', '横排错缝', '顺排', '老砖'];
 const TREE_NAMES = { 1: '法桐', 10: '法桐', 0: '香樟', 11: '香樟', 7: '银杏', 13: '银杏', 14: '银杏' };
 /** Not street trees: shrubs, pots, planters (TreeKind 8, 9, 12). */
 const NOT_TREES = new Set([8, 9, 12]);
+/** TreeKind Plane and PlaneStreet (src/world/types.ts): a belt's plane trees are planted as street ones (greenBelts.ts). */
+const TREE_PLANE = 1, TREE_PLANE_STREET = 10;
 /** surfaceLevels.ts SURFACE_Y.road (by road kind) and APRON. */
 const RIBBON_Y = [0.13, 0.11, 0.09, 0.08, 0.07], APRON = 1.1;
 /** A 段 row is looked at this often, starting this far in from its ends. */
@@ -133,16 +139,24 @@ function plusRight(r, x, y, N) {
  * What the game has along the street `road` (axis 'x' or 'y'): look(t) at real t along the axis → { P, T, N, ways, ... }
  * with the columns' game values, or null where the compact map has no way of that name near.
  */
-export function roadAt(m, core, road, axis, { along = false, sunk = false, cell = null } = {}) {
+export function roadAt(m, core, road, axis, { along = false, sunk = false, cell = null, level = null } = {}) {
   const real = realStreet(core, road, { ...(along ? { along: axis } : {}), ...(cell ? { box: cellBox(cell) } : {}) });
   if (!real) return { error: `现实地图里没有 ${road}` };
   // (sunk: the check takes a street's own carriageways down a cutting too, u: 干将路 under 乐桥, which a 路面表 writes as
   // the street (D6-干将西路 -345..-228's two lanes each way between the walls) and the check had not found at all, T47.
-  // Not for tableStretches: what a table says isn't drawn onto the cutting.)
-  const ways = m.roads.filter((r) => streetKey(r, m.names) === road && (sunk || !r.u));
-  if (!ways.length) return { error: `游戏地图里没有 ${road}` };
+  // tableStretches puts only a 下穿 row's on the cutting, by level, R70.)
+  // (level, a 路面表 row's 层, R69: 'sunk' the cutting's ways only, 'ground' the others only.)
+  // (At 'ground', the cutting's service roads beside it too, unnamed ways that carry its name in gn, R70.)
+  const ways = m.roads.filter((r) => (streetKey(r, m.names) === road && (level === 'sunk' ? !!r.u : level === 'ground' ? !r.u : sunk || !r.u)) || (level === 'ground' && r.gn != null && m.names[r.gn] === road));
+  if (!ways.length) return { error: `游戏地图里没有 ${road}${level === 'sunk' ? '的下穿' : level === 'ground' ? '的地面路' : ''}` };
+  // (A cutting's ground service roads, gn: where they turn into the crossing street their pieces lie on its junction fill,
+  // which the game draws as junction — the 人民路 slips at 乐桥 reach to t -175. Read for 中线 only where a look's gn way
+  // is on that fill, as markings stop at it, D6-干将东路-路面 11, B156 r8.)
+  const gnRings = level === 'ground' && ways.some((r) => r.gn != null) ? junctionFillRings(m.roads, (r) => !!r.u) : null;
+  const inRing = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if (p[i + 1] > y !== p[j + 1] > y && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+  const onGnFill = (w) => !!gnRings && w.r.gn != null && gnRings.some((p) => inRing(w.px, w.py, p));
   const segs = [];
-  for (const r of ways) for (let i = 0; i + 3 < r.p.length; i += 2) segs.push({ s: r.p.slice(i, i + 4), r });
+  for (const r of ways) for (let i = 0; i + 3 < r.p.length; i += 2) segs.push({ s: r.p.slice(i, i + 4), r, first: i === 0, last: i + 4 >= r.p.length });
   const realMid = (t) => (axis === 'x' ? [t, real.realMid('x', t)] : [real.realMid('y', t), t]);
   const others = m.roads.filter((r) => m.names[r.n] && streetKey(r, m.names) !== road && !r.u && r.k <= 1);
   // (The streets that cross it, for a look in a junction's box, and to tell a lamp of theirs.)
@@ -165,6 +179,18 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     ...nearby(m.lamps, 3).map((l) => [l[0], l[1], '普通']), ...amen.filter((a) => a[3] === 14 || a[3] === 27).map((a) => [a[0], a[1], '普通']),
     ...nearby(m.lanterns, 3).map((l) => [l[0], l[1], '宫灯']), ...amen.filter((a) => a[3] === 26).map((a) => [a[0], a[1], '灯笼']),
   ].filter((l) => ownThing(l));
+  // (A service road's belt trees, vl and vt, which the game plants along its belt (greenBelts.ts planting, every 6.5 m in
+  // the belt's middle) and the data hasn't: 西北街, r3.)
+  for (const r of ways) {
+    if (!r.vl || !r.o || !r.v || r.vt == null || r.fo) continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const [ax, ay, bx, by] = r.p.slice(i, i + 4), L = Math.hypot(bx - ax, by - ay);
+      if (L < 1) continue;
+      // (Left of travel: travel along the points when o is 1.)
+      const nx = (-(by - ay) / L) * r.o, ny = ((bx - ax) / L) * r.o, off = r.w / 2 - r.v / 2;
+      for (let s = 3; s < L - 3; s += 6.5) trees0.push([ax + ((bx - ax) * s) / L + nx * off, ay + ((by - ay) * s) / L + ny * off, 1, r.vt === TREE_PLANE ? TREE_PLANE_STREET : r.vt]);
+    }
+  }
   const trees = trees0.filter((t) => ownThing(t));
   /** At a corner the street shares: within CORNER m of a cross street's kerb. A lamp there may be the cross street's own
    * (宫巷's 现实表 lamp on its corner with 调丰巷, nearer 调丰巷's kerb): it doesn't make this street's 无 wrong, R68. */
@@ -204,7 +230,15 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
   /** The ways at P: the nearest, and the other half of a dual carriageway (within 14 m more, parallel). */
   function waysAt(P) {
     let best = null;
+    // (At 'ground', not a way P lies more than 2 m beyond the end of: 乐桥's ground rows by the cutting had found a slip
+    // road's end metres off along the street, not the street's own way abeam, and read its lanes, D6 R70.)
+    const beyond = (g) => {
+      if (level !== 'ground' || !(g.first || g.last)) return false;
+      const [ax, ay, bx, by] = g.s, L = Math.hypot(bx - ax, by - ay) || 1, t = ((P[0] - ax) * (bx - ax) + (P[1] - ay) * (by - ay)) / L;
+      return (g.first && t < -2) || (g.last && t > L + 2);
+    };
     for (const g of segs) {
+      if (beyond(g)) continue;
       const [px, py, d] = closestOnSegment(P[0], P[1], ...g.s);
       if (!best || d < best.d) best = { d, g, px, py };
     }
@@ -214,7 +248,7 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     const dir = (s) => { const L = Math.hypot(s[2] - s[0], s[3] - s[1]) || 1; return [(s[2] - s[0]) / L, (s[3] - s[1]) / L]; };
     const d0 = dir(best.g.s), k = best.g.r.k, found = new Map();
     for (const g of segs) {
-      if (g.r.k !== k) continue;
+      if (g.r.k !== k || beyond(g)) continue;
       const [px, py, d] = closestOnSegment(P[0], P[1], ...g.s);
       if (d > best.d + 14) continue;
       const d1 = dir(g.s);
@@ -239,13 +273,19 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     W.sort((a, b) => a.d - b.d);
     // (One way each side: the nearest, abeam. A way's next piece along, ahead within 14 m, is another row's.)
     const D = W.dir ?? T;
+    // (Abeam within 4 m, at 'ground' a fifth of the way off more: D is the nearest way's own heading, and a way 25 m across that
+    // runs 10° from it has its abeam foot 4.2 m along — 乐桥's north ground service road was dropped where the south one
+    // bent, and its ground rows read 中线 无, D6-干将东路-路面 13/15, B156 r8.)
     for (let i = W.length - 1; i > 0; i--) {
       const along = Math.abs((W[i].px - P[0]) * D[0] + (W[i].py - P[1]) * D[1]);
-      if (along > 4 || Math.abs(W[i].off - W[0].off) < 1.5 || W.slice(0, i).some((v) => Math.sign(v.off) === Math.sign(W[i].off))) W.splice(i, 1);
+      if (along > 4 + (level === 'ground' ? 0.2 * Math.abs(W[i].off) : 0) || Math.abs(W[i].off - W[0].off) < 1.5 || W.slice(0, i).some((v) => Math.sign(v.off) === Math.sign(W[i].off))) W.splice(i, 1);
     }
+    // (Of a two-way main road and its one-way service road beyond a belt, vl, the main road is the street's: 西北街, r3.)
+    if (W[0].r.vl && W.length >= 2 && !W[1].r.vl) W.unshift(W.splice(1, 1)[0]);
     const r = W[0].r;
     // (A dual carriageway's half, m set, even where its other half isn't abeam: a junction's mouth.)
-    const divided = W.every((w) => w.r.o) && (W.length >= 2 || !!r.m);
+    // (Or a cutting's service road beside it, gn, one way along it: 乐桥's ground rows, D6 R70.)
+    const divided = W.every((w) => w.r.o) && (W.length >= 2 || !!r.m || r.gn != null);
     const two = !r.o && !divided;
     // (A stretch from a 路面表, RoadData.sg: its codes in place of the way's own rule.)
     const S = stretchOf(r, W[0].px, W[0].py);
@@ -268,7 +308,7 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
       else if (ms.includes(3)) centre = '花箱护栏';
       else if (ms.includes(2)) centre = r.w < 6 ? '单黄虚' : '双黄实';
       else {
-        const [a, b] = W, gap = Math.abs(a.off - b.off) - (a.r.w + b.r.w) / 2;
+        const [a, b] = W, gap = b ? Math.abs(a.off - b.off) - (a.r.w + b.r.w) / 2 : 0;
         centre = gap > 0.5 ? '绿化带' : '无';
       }
     } else if (two) centre = r.w < 6 ? '无' : r.w >= 12 ? '双黄实' : '单黄实';
@@ -290,12 +330,14 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     let split = '无';
     // (Only a one-way way draws its non-motor lane's belt, fence or paint (roadGraph.addEdge zeroes them on a two-way
     // edge): a two-way way's f is not read, R68.)
-    const fw = W.find((w) => w.r.f && w.r.o);
+    // (Nor one whose belt and lane are open, only as drawn: fo, R70.)
+    const fw = W.find((w) => w.r.f && w.r.o && !w.r.fo);
     if (fw) split = fw.r.v ? '绿化带' : fw.r.fp ? '划线' : '护栏';
     else if (bike) split = '划线';
     // (A dual carriageway's railing along its kerb, kp, in place of a non-motor lane: 干将路's flower-box and grey steel
-    // railings, which the 路面表 writes 护栏, its bike lane outside it on the pavement's level, T47.)
-    else if (divided && W.some((w) => w.r.kp)) split = '护栏';
+    // railings, which the 路面表 writes 护栏, its bike lane outside it on the pavement's level, T47. A one-way street's
+    // too, not a half: 三山街's grey railings both sides, kp 2, laneFences.ts, R70.)
+    else if ((divided || W.every((w) => w.r.o)) && W.some((w) => w.r.kp)) split = '护栏';
     // 停车格
     const [plus, minus] = AXIS_SIDES[axis];
     let parking = '无';
@@ -303,6 +345,15 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
       const both = (kerb & KERB.BAYS_RIGHT) && (kerb & KERB.BAYS_LEFT), right = (kerb & KERB.BAYS_RIGHT) !== 0;
       parking = both ? '两侧' : right === plusRight(r, W[0].px, W[0].py, N) ? plus : minus;
     } else if (two && bays(r)) parking = '两侧';
+    // (A two-way main road with a one-way service road beside it, the belt along the service road's left (vl): 机非分隔
+    // 绿化带 where the belt is drawn (not fo), 停车格 the service road's bays, right of its travel; 西北街, r3.)
+    const sv = !r.o ? W.find((w) => w.r.vl && w.r.o && w.r.v) : null;
+    if (sv) {
+      if (!sv.r.fo) split = '绿化带';
+      const Sv = stretchOf(sv.r, sv.px, sv.py);
+      const bays = Sv && Sv[4] >= 0 ? (Sv[4] & (sv.r.o > 0 ? KERB.BAYS_RIGHT : KERB.BAYS_LEFT)) !== 0 : sv.r.pk === 2;
+      if (bays) parking = sv.off >= W[0].off ? plus : minus;
+    }
     if (divided) {
       // (Each half by its own stretch, its bays along its kerb, right of travel: e.oneway's side, markings.ts.)
       const halfBays = (w) => { const Sw = stretchOf(w.r, w.px, w.py); return Sw && Sw[4] >= 0 ? (Sw[4] & (w.r.o > 0 ? KERB.BAYS_RIGHT : KERB.BAYS_LEFT)) !== 0 : bays(w.r) && w.r !== r ? true : !!w.r.pk; };
@@ -332,6 +383,7 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
       // in the box. 观成巷's last 11 m at 宫巷, a third of it under 宫巷's slabs on the compact map, E5.)
       if (boxSurface) boxed.push('路面', '铺法');
     }
+    if (W.some(onGnFill) && !boxed?.includes('中线')) (boxed ??= []).push('中线');
     // 路面, 铺法
     const sr = boxSurface ?? r;
     const surface = sr.s <= STD.LANE ? (sr.hb === 5 ? '水泥' : sr.hb ? '砖' : '沥青') : sr.s === STD.OLD_LANE ? '弹石' : '石板';
@@ -395,7 +447,7 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     return null;
   }
 
-  return { look, sideThings, signalNear, trees, lamps, marks, boxes, poles, axis, atCorner };
+  return { look, sideThings, signalNear, trees, lamps, marks, boxes, poles, axis, atCorner, ownThing };
 }
 
 const treeName = (k) => TREE_NAMES[k] ?? '杂树';
@@ -409,6 +461,18 @@ const SAMPLED = ['车道数', '中线', '边线', '机非分隔', '停车格', '
 const sampleOf = (L) => ({ 车道数: String(L.lanes), 中线: L.centre, 边线: L.edge, 机非分隔: L.split, 停车格: L.parking, 路面: L.surface, 铺法: L.paving });
 
 /** Every row of the 路面表 (default docs/sweep/<cell>-<road>-路面.tsv) against the compact map `m`. */
+/** What the check reads a 路面表 row against: (row) -> roadAt for its 层 (R69), an unlayered row's all the street's ways,
+ *  a cutting's too. build-mini's passes that put things by row (行道树, 路灯, 电线杆) take theirs from here, so they look
+ *  where the check looks (干将东路 -46～-30, r3). */
+export function rowRoadAt(m, core, road, part, cell) {
+  const byLevel = new Map();
+  return (r) => {
+    const lv = LAYERS[r.层] ?? 'all';
+    if (!byLevel.has(lv)) byLevel.set(lv, lv === 'all' ? roadAt(m, core, road, part.axis, { along: part.mixed, sunk: true, cell }) : roadAt(m, core, road, part.axis, { along: part.mixed, cell, level: lv }));
+    return byLevel.get(lv);
+  };
+}
+
 export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell, road) } = {}) {
   // (Not on mixed data, T45: frontageCheck.mjs checkTable the same.)
   const mixed = dataMismatch(m);
@@ -416,19 +480,21 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
   const T = roadTableParts(core, road, table);
   if (T.error) return { error: T.error };
   const { axis } = T;
-  if (!T.rows.length && !T.points.length) return { table, cell, road, axis, rows: 0, ok: 0, bad: 0, nodata: T.nodata.length, results: [] };
+  if (!T.rows.length && !T.points.length) return { table, cell, road, axis, rows: 0, ok: 0, bad: 0, nodata: T.nodata.length, elsewhere: T.elsewhere.length, results: [] };
   const lo = (r) => Math.min(+r.x从, +r.x到), hi = (r) => Math.max(+r.x从, +r.x到);
   const results = [];
   // (Each axis's rows along their own leg, T46.)
   for (const part of T.parts) {
-  const { rows, nodata, points } = part;
+  const { rows, nodata, elsewhere, points } = part;
   if (!rows.length && !points.length) continue;
-  const G = roadAt(m, core, road, part.axis, { along: part.mixed, sunk: true, cell });
-  if (G.error) return { error: G.error };
+  const levelOf = rowRoadAt(m, core, road, part, cell), G0 = levelOf({});
+  if (G0.error) return { error: G0.error };
   const [plus, minus] = AXIS_SIDES[part.axis];
 
   for (const r of rows) {
-    const res = { line: r.line, 类: r.类, x从: +r.x从, x到: +r.x到, ok: true, problems: [], notes: [], unchecked: [], game: {} };
+    const res = { line: r.line, 类: r.类, x从: +r.x从, x到: +r.x到, ...(r.层 ? { 层: r.层 } : {}), ok: true, problems: [], notes: [], unchecked: [], game: {} };
+    const G = levelOf(r);
+    if (G.error) { res.problems.push({ 项: '有无', 表: `${r.层} ${lo(r)}..${hi(r)}`, 游戏: G.error }); res.ok = false; results.push(res); continue; }
     const a = lo(r), b = hi(r), looks = [];
     const from = b - a > 2 * INSET ? a + INSET : (a + b) / 2, to = b - a > 2 * INSET ? b - INSET : (a + b) / 2;
     const n = Math.max(1, Math.round((to - from) / STEP));
@@ -455,6 +521,11 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
     else {
       // (Street trees stand on the pavement or at its back: one further in is a yard's or a green's, 记路面表.md.)
       const inside = G.sideThings(G.trees, Math.min(a + INSET, (a + b) / 2), Math.max(b - INSET, (a + b) / 2), TREE_SLACK, 0.3), near = G.sideThings(G.trees, a - 6, b + 6, TREE_SLACK), game = [];
+      // (The trees within the row are near it too: each side's things go by the look nearest them, and the two samplings'
+      // looks fall a metre apart, which where the street's ways change across (干将东路 -46～-30 by the 乐桥 cutting's
+      // mouth) can put a tree the row's own sampling has on the north side out of the wider one's: the game column said
+      // 北杂树 and the verdict 北侧是香樟, B151.)
+      for (const side of [plus, minus]) for (const q of inside[side]) if (!near[side].includes(q)) near[side].push(q);
       for (const side of [plus, minus]) {
         const want = tv.both ?? tv[side];
         if (want == null) { res.notes.push(`行道树没写${side}侧`); continue; }
@@ -492,7 +563,9 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
   }
 
   for (const r of points) {
-    const res = { line: r.line, 类: r.类, x从: +r.x从, x到: +r.x到, ok: true, problems: [], notes: [], unchecked: [], game: {} };
+    const res = { line: r.line, 类: r.类, x从: +r.x从, x到: +r.x到, ...(r.层 ? { 层: r.层 } : {}), ok: true, problems: [], notes: [], unchecked: [], game: {} };
+    const G = levelOf(r);
+    if (G.error) { res.problems.push({ 项: '有无', 表: `${r.层}${r.类}`, 游戏: G.error }); res.ok = false; results.push(res); continue; }
     const t = (lo(r) + hi(r)) / 2, L = G.look(t);
     if (!L) { res.problems.push({ 项: '有无', 表: r.类, 游戏: '这里游戏里找不到这条路' }); res.ok = false; results.push(res); continue; }
     // (Or within R along the street of the row's place and out to its side's pavement: on a dual carriageway the
@@ -536,20 +609,25 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
   }
 
   // A hole in the run of 段 rows: the row after it is 不对.
-  const sorted = [...rows, ...nodata].sort((p, q) => lo(p) - lo(q));
+  // (Over the rows of both 层 together, R69: the furthest any row before has reached.)
+  const sorted = [...rows, ...nodata, ...elsewhere].sort((p, q) => lo(p) - lo(q));
+  let reach = sorted[0];
   for (let i = 1; i < sorted.length; i++) {
-    const gap = lo(sorted[i]) - hi(sorted[i - 1]);
-    if (gap <= 0.5) continue;
-    const res = results.find((x) => x.line === sorted[i].line) ?? results.find((x) => x.line === sorted[i - 1].line);
-    if (!res) continue;
-    res.problems.push({ 项: '空档', 表: `${hi(sorted[i - 1])}..${lo(sorted[i])} 没有行`, 游戏: `${gap.toFixed(1)} m 没核` });
-    res.ok = false;
+    const gap = lo(sorted[i]) - hi(reach);
+    if (gap > 0.5) {
+      const res = results.find((x) => x.line === sorted[i].line) ?? results.find((x) => x.line === reach.line);
+      if (res) {
+        res.problems.push({ 项: '空档', 表: `${hi(reach)}..${lo(sorted[i])} 没有行`, 游戏: `${gap.toFixed(1)} m 没核` });
+        res.ok = false;
+      }
+    }
+    if (hi(sorted[i]) > hi(reach)) reach = sorted[i];
   }
   if (part.mixed) for (const x of results) if (x.axis == null) x.axis = part.axis;
   }
   results.sort((p, q) => p.line - q.line);
   const bad = results.filter((x) => !x.ok).length;
-  return { table, cell, road, axis, rows: results.length, ok: results.length - bad, bad, nodata: T.nodata.length, results };
+  return { table, cell, road, axis, rows: results.length, ok: results.length - bad, bad, nodata: T.nodata.length, elsewhere: T.elsewhere.length, results };
 }
 
 /**
@@ -592,20 +670,34 @@ export function gameTable(m, core, road, axis, lo, hi) {
  * ways there (look: the nearest, and a dual carriageway's other half) each take the row at the point on them; a way's
  * runs of one row become its stretches, cut halfway between the last look of one row and the first of the next.
  * Every way of the street takes them, a one-way half of a dual carriageway too (markings.ts paints a half's share).
+ * yieldAt(t, axis, row): true where this table's row gives way to another cell's table (roadTableStretches).
  *   -> { stretches: Map(way → [{ from, to, codes: [中线, 边线, 路缘], lamp, row, r (the row) }]) } or { error }
  */
-export function tableStretches(m, core, cell, road, { table = roadTableFile(cell, road) } = {}) {
+export function tableStretches(m, core, cell, road, { table = roadTableFile(cell, road), yieldAt = null } = {}) {
   const T = roadTableParts(core, road, table);
   if (T.error) return { error: T.error };
   const { axis } = T;
   const looks = new Map();
   // (Each axis's rows along their own leg, T46: the looks of both legs go on the ways alike.)
   for (const part of T.parts) {
-  const G = roadAt(m, core, road, part.axis, { along: part.mixed, cell });
-  if (G.error) { if (part.axis === axis) return { error: G.error }; continue; }
+  // (By 层, R69/R70: a 下穿 row's on the cutting's ways, a 地面 row's on the ground's, the cutting's service roads too
+  // (RoadData.gn), an unlayered row's on the ground's as before.)
+  const atLevel = new Map();
+  const Gof = (r) => {
+    const lv = LAYERS[r.层] ?? null;
+    if (!atLevel.has(lv)) atLevel.set(lv, roadAt(m, core, road, part.axis, { along: part.mixed, cell, level: lv }));
+    return atLevel.get(lv);
+  };
+  const G0 = Gof({});
+  if (G0.error) { if (part.axis === axis) return { error: G0.error }; continue; }
   for (const r of part.rows) {
+    const G = Gof(r);
+    if (G.error) continue;
     const a = Math.min(+r.x从, +r.x到), b = Math.max(+r.x从, +r.x到);
     for (let t = a + 0.5; t < b; t += 1) {
+      // (Where the next cell's table of the street has it too, the cell the point is in has the say: 邵磨针巷 D5 13
+      // ran into D6 and covered D6 8, r3.)
+      if (yieldAt?.(t, part.axis, r)) continue;
       const L = G.look(t);
       if (!L) continue;
       for (const w of L.W) {

@@ -389,7 +389,7 @@ function stretch(paint: Paint, graph: RoadGraph, e: GraphEdge, t0: number, t1: n
     if (e.w >= 6) {
       const width = e.w - e.fence - e.belt, n = laneCount(e, width);
       for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, side * (-half + (i * width) / n), y, 0, 0, zebra);
-      if (e.fence) { const o = side * (half - e.fence - (e.belt ? e.belt + 0.35 : 0)); band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra); }
+      if (e.fence && !e.open) { const o = side * (half - e.fence - (e.belt ? e.belt + 0.35 : 0)); band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra); }
     }
     if (edge === 1) band(paint, graph, e, t0, t1, side * (half - 0.35) - LINE / 2, side * (half - 0.35) + LINE / 2, y, COLOR.white, zebra);
     else if (edge === 2) band(paint, graph, e, t0, t1, side * (half - 0.25) - 0.06, side * (half - 0.25) + 0.06, y, COLOR.yellow, zebra);
@@ -550,7 +550,8 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
         const width = e.w - e.fence - e.belt, n = laneCount(e, width);
         const [g0, g1] = guideOf(e.oneway);
         for (let i = 1; i < n; i++) laneLine(paint, graph, e, t0, t1, e.oneway * (-half + (i * width) / n), y, g0, g1, keep);
-        if (e.fence) {
+        // (Not where the non-motor lane is open, only as drawn: RoadData.fo, R70.)
+        if (e.fence && !e.open) {
           const o = e.oneway * (half - e.fence - (e.belt ? e.belt + 0.35 : 0));
           band(paint, graph, e, t0, t1, o - LINE / 2, o + LINE / 2, y, COLOR.white, zebra);
         }

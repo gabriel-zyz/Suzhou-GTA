@@ -24,14 +24,17 @@ export const VALUES = {
   屋顶: ['坡', '平'],
   朝向: ['檐口顺街', '山墙朝街'],
   沿街: ['店开', '卷帘关', '车库卷帘', '住家', '围墙', '空关'],
-  墙: ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'],
+  墙: ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板', '黄', '粉', '木'],
 };
 /** Gaps and overlaps along a side up to this are the reading of a satellite image, not a hole. */
 const SLACK = 0.5;
 /** How far past the cell's edge a row may run. */
 const OUT_OK = 100;
 
-export function lintTable(m, core, cell, road, { table = tableFile(cell, road) } = {}) {
+/** The check made, on the result but not in its JSON (frontage-lint --json prints the rest). */
+const withRep = (out, rep) => Object.defineProperty(out, 'rep', { value: rep });
+
+export function lintTable(m, core, cell, road, { table = tableFile(cell, road), rep: given } = {}) {
   const errors = [], hints = [];
   const { rows, fixtures, errors: readErrors } = readFrontageTable(table);
   const at = (r) => `第 ${r.line} 行`;
@@ -117,8 +120,9 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
   if (mismatch) {
     return { table, errors, hints, skipped: { n: rows.length, why: /生成在跑/.test(mismatch) ? '缩小版在生成' : '缩小版和变形、core 不是同一次生成的' } };
   }
-  const rep = checkTable(m, core, cell, road, { table });
-  if (rep.error) { errors.push(rep.error); return { table, errors, hints }; }
+  // (A check already made on this map, `rep`, is used and handed back, so check.mjs doesn't check each table twice, T49.)
+  const rep = given ?? checkTable(m, core, cell, road, { table });
+  if (rep.error) { errors.push(rep.error); return withRep({ table, errors, hints }, rep); }
   const byLine = new Map(rows.map((r) => [r.line, r]));
   const others = m.roads.filter((q) => !q.u).map((q) => {
     const xs = q.p.filter((_, i) => i % 2 === 0), ys = q.p.filter((_, i) => i % 2 === 1);
@@ -148,5 +152,5 @@ export function lintTable(m, core, cell, road, { table = tableFile(cell, road) }
     if (onRoad) hints.push(`${at(r)}：照表盖的楼（退后 ${back ?? 0} m、进深约 ${depth} m）会压到${onRoad}的车行道`);
     if (onMark) hints.push(`${at(r)}：照表盖的楼会撞到${onMark}`);
   }
-  return { table, errors, hints };
+  return withRep({ table, errors, hints }, rep);
 }

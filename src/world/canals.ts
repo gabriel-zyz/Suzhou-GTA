@@ -1001,6 +1001,13 @@ export interface BankLadder {
 
 /** Bank ladders: how far apart along the open banks (m, more or less at random), how far off river steps, the rungs' spacing. */
 const LADDER = { every: [150, 300] as const, offSteps: 25, rung: 0.3, width: 0.44, out: 0.13, bar: 0.035, rail: 0.85 };
+/**
+ * Ground that must be open behind a ladder's head, [back from the bank's edge, along it] (m): someone climbing out
+ * steps off onto it and walks away. Two points straight behind had let a ladder stand 0.6 m from a house's end wall
+ * on 十全街's bank, and nobody knocked into the water there swam to it (swim-out (230,-625), B155). Nor a house
+ * standing out over the water within 6 m along, 1.5 m off the bank: the water before the ladder is the swim to it.
+ */
+const LADDER_CLEAR: [number, number][] = [0.3, 0.6, 1, 1.5, 2].flatMap((d) => [-1.2, -0.6, 0, 0.6, 1.2].map((l) => [d, l] as [number, number]));
 const STEEL = new THREE.Color('#9aa1a6');
 const STEEL_DARK = new THREE.Color('#6f767b');
 
@@ -1034,7 +1041,9 @@ export function addBankLadders(
       const lx = x - r.nx * 0.8, ly = y - r.ny * 0.8, top = terrain.heightAt(lx, ly);
       const ok = terrain.inWater(x + r.nx * 1.2, y + r.ny * 1.2) && !terrain.inWater(lx, ly) && Math.abs(top - BANK_TOP) < 0.35
         && !terrain.deckAt(x, y) && [-6, 0, 6].every((d) => !terrain.deckAt(x + tx * d + r.nx, y + ty * d + r.ny))
-        && ![0.6, 1.5].some((d) => blocked(x - r.nx * d, y - r.ny * d)) && !steps.some((p) => Math.hypot(p.x - x, p.y - y) < LADDER.offSteps)
+        && !LADDER_CLEAR.some(([d, l]) => blocked(x - r.nx * d + tx * l, y - r.ny * d + ty * l))
+        && ![-6, -3, 0, 3, 6].some((l) => blocked(x + r.nx * 1.5 + tx * l, y + r.ny * 1.5 + ty * l))
+        && !steps.some((p) => Math.hypot(p.x - x, p.y - y) < LADDER.offSteps)
         && !placed.some((p) => Math.hypot(p.x - x, p.y - y) < LADDER.every[0] * 0.6);
       if (!ok) continue;
       next = LADDER.every[0] + rnd() * (LADDER.every[1] - LADDER.every[0]);

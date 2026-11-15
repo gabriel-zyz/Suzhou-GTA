@@ -33,6 +33,10 @@ export interface GraphEdge {
   belt: number;
   /** The non-motor lane is only painted off (no railing, no belt). */
   painted: boolean;
+  /** The non-motor lane and belt are open here, only as drawn (RoadData.fo): fence and belt still place the lanes. */
+  open?: boolean;
+  /** The belt lies along the left of travel, a service road's against the main carriageway beside it (RoadData.vl). */
+  beltLeft?: boolean;
   /** What divides it from the opposite carriageway on its left: 0 the usual median, 1 a railing on the centre line, 2 paint only, 3 flower boxes on the centre line. */
   median: 0 | 1 | 2 | 3;
   /** One-way with a green verge, not a pavement, on the left of travel (offset side -oneway). */
@@ -102,7 +106,9 @@ export class RoadGraph {
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
         const n0 = this.edges.length;
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 1, r.fc === 1, r.nw === 1);
+        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 2 && r.o ? 2 : r.pk === 1, r.fc === 1, r.nw === 1);
+        if (r.fo) for (let k = n0; k < this.edges.length; k++) if (this.edges[k].oneway) this.edges[k].open = true;
+        if (r.vl) for (let k = n0; k < this.edges.length; k++) if (this.edges[k].oneway && this.edges[k].belt) this.edges[k].beltLeft = true;
         // (A 路面表's stretches, RoadData.sg, in the edge's own metres from a.)
         if (r.sg && this.edges.length > n0) {
           const sg: number[] = [];
@@ -160,7 +166,7 @@ export class RoadGraph {
   private addEdge(
     pts: number[], a: number, b: number, k: RoadClass, w: number, oneway: 0 | 1 | -1, name: number, elevated: boolean,
     fence: number, verge: boolean, belt: number, painted: boolean, median: 0 | 1 | 2 | 3, road: number, planters: boolean, s: RoadStandard | null,
-    gated = false, noParking: 0 | 1 | 2 = 0, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays = false, fewCars = false, noWalk = false,
+    gated = false, noParking: 0 | 1 | 2 = 0, kerbHedge: 0 | 1 | 2 = 0, kerbRail = false, lanes = 0, bays: boolean | 2 = false, fewCars = false, noWalk = false,
   ): void {
     const line = polyline(pts);
     if (line.length < 0.5) return;
@@ -185,7 +191,7 @@ export class RoadGraph {
     this.edges.push({
       id, a, b, line, normals, k, w, oneway, name, elevated, fence: oneway ? fence : 0, verge: verge && oneway !== 0,
       belt: oneway ? belt : 0, painted: painted && oneway !== 0, median: oneway ? median : 0, road, planters: planters && oneway !== 0, s, gated, noParking,
-      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: bays && (oneway === 0 || median === 2), ...(fewCars ? { fewCars } : {}), ...(noWalk ? { nw: true } : {}),
+      kerbHedge: oneway ? kerbHedge : 0, kerbRail, lanes, bays: (bays === 2 && oneway !== 0) || (bays === true && (oneway === 0 || median === 2)), ...(fewCars ? { fewCars } : {}), ...(noWalk ? { nw: true } : {}),
     });
     this.nodes[a].edges.push(id);
     this.nodes[b].edges.push(id);

@@ -356,6 +356,10 @@ export interface Viaduct {
   k: RoadClass;
   /** A town bridge on piers (东吴桥, RoadData.vd), not an expressway: a balustrade and lamps, a yellow centre line. */
   town?: boolean;
+  /** A cutting's road: its direction (RoadData.o), its 路面表 stretches (RoadData.sg, metres along `line`) and a floor of poured concrete (hb 5). */
+  oneway?: 1 | -1;
+  sg?: number[];
+  cement?: boolean;
 }
 
 /** Walking height on a viaduct at distance s along it. */
@@ -1131,6 +1135,7 @@ export class Terrain {
       const v: Viaduct = {
         road, line: polyline(pts), h: ids.map((id) => target * smoothstep(dist[id] / ramp)), hw: Math.max(r.w / 2, 2), k: r.k,
         ...(opts?.town ? { town: true } : {}),
+        ...(opts?.cut ? { ...(r.o ? { oneway: r.o } : {}), ...(r.sg ? { sg: r.sg } : {}), ...(r.hb === 5 ? { cement: true } : {}) } : {}),
       };
       this.elevated.add(road);
       if (opts?.cut) {

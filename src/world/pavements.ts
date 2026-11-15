@@ -77,6 +77,9 @@ export class Pavements {
   private readonly cornerGrid = new SegmentGrid(16);
   private maxHalf = 0;
   private readonly isMedian: boolean[] = [];
+  /** Per registered piece: does it start / end its run? Interior joints get a small overlap so seams aren't holes. */
+  private readonly opensRun: boolean[] = [];
+  private readonly closesRun: boolean[] = [];
   /** Where pedestrian crossings cut through the medians (set once the crossings are known). */
   private gap: (x: number, y: number) => boolean = () => false;
   /** WorldData.trees, for the tree pits. */
@@ -104,6 +107,12 @@ export class Pavements {
     };
     /** Ends of pavement runs at junction nodes, by node: where each street's pavement stops on each side. */
     const ends = new Map<number, { e: GraphEdge; side: number; t: number; width: number; out: boolean }[]>();
+    /** Ends of pavement runs where a street goes on in the next edge (no junction there), by node. */
+    const joins = new Map<number, { e: GraphEdge; side: number; t: number; width: number; out: boolean }[]>();
+    const joinAt = (node: number, end: { e: GraphEdge; side: number; t: number; width: number; out: boolean }) => {
+      if (!joins.has(node)) joins.set(node, []);
+      joins.get(node)!.push(end);
+    };
     const leg: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
     for (const e of graph.edges) {
       if (e.elevated || e.a === e.b || terrain.cutHeightAt(e.line.pts[0], e.line.pts[1]) !== null) continue;
@@ -162,6 +171,10 @@ export class Pavements {
             if (runStart === 0 && j0) push(e.a, { e, side, t: p0, width: runWidth, out: true });
             if (endT >= p1 - 1e-6 && j1) push(e.b, { e, side, t: p1, width: runWidth, out: false });
           }
+          if (!runMedian) {
+            if (runStart === 0 && !j0) joinAt(e.a, { e, side, t: p0, width: runWidth, out: true });
+            if (endT >= p1 - 1e-6 && !j1) joinAt(e.b, { e, side, t: p1, width: runWidth, out: false });
+          }
           runStart = -1;
         };
         // A green verge (干将路's river side) gets only its kerbstones, and no corners.
@@ -189,6 +202,25 @@ export class Pavements {
           if (ok && runStart < 0) { runStart = i; runWidth = width; runMedian = median; }
         }
         flush(st[st.length - 1], st.length - 1);
+      }
+    }
+    // Where a street goes on in the next edge round a bend (its way cut there, R70), each edge's run ends square, which
+    // left a wedge of bare ground on the outside of the bend (凤凰街 (376,-215)): a piece from one end to the other fills it.
+    for (const [node, list] of joins) {
+      if (graph.nodes[node].edges.length !== 2) continue;
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const A = list[i], B = list[j];
+        // The same side of the street: going away from the node, one's right is the other's left.
+        if (A.e === B.e || A.side * (A.out ? 1 : -1) !== -B.side * (B.out ? 1 : -1) || Math.abs(A.width - B.width) > 0.3) continue;
+        const P = (it: typeof A, o: number) => this.graph.point({ edge: it.e, dir: 1 }, it.t, it.side * o, [0, 0, 0, 0]);
+        const ha = A.e.w / 2, hb = B.e.w / 2, width = Math.min(A.width, B.width);
+        const k0 = P(A, ha), o0 = P(A, ha + width), k1 = P(B, hb), o1 = P(B, hb + width);
+        // (Only the outside of a bend opens; on the inside the two runs already overlap.)
+        const gk = Math.hypot(k1[0] - k0[0], k1[1] - k0[1]), go = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
+        if (go < 0.05 || go <= gk || go > 4) continue;
+        this.pieces.push({ k0, o0, k1, o1, width, median: false, first: false, last: false });
+        const m0 = P(A, ha + width / 2), m1 = P(B, hb + width / 2);
+        this.register(m0[0], m0[1], m1[0], m1[1], width / 2, false);
       }
     }
     // Corners: between two streets meeting at a junction, the pavements of the facing sides join round a curved kerb.
@@ -259,10 +291,12 @@ export class Pavements {
     this.cornerGrid.add(minX, minY, maxX, maxY, this.corners.length - 1);
   }
 
-  private register(ax: number, ay: number, bx: number, by: number, half: number, median = false): void {
+  private register(ax: number, ay: number, bx: number, by: number, half: number, median = false, first = true, last = true): void {
     this.grid.add(ax, ay, bx, by, this.half.length);
     this.half.push(half);
     this.isMedian.push(median);
+    this.opensRun.push(first);
+    this.closesRun.push(last);
     this.maxHalf = Math.max(this.maxHalf, half);
   }
 
@@ -286,7 +320,7 @@ export class Pavements {
       const piece: Piece = { k0: P(sa, half), o0: P(sa, half + width), k1: P(sb, half), o1: P(sb, half + width), width, median, first: i === 0, last: i + 2 === cuts.length };
       this.pieces.push(piece);
       const m0 = P(sa, half + width / 2), m1 = P(sb, half + width / 2);
-      this.register(m0[0], m0[1], m1[0], m1[1], width / 2, median);
+      this.register(m0[0], m0[1], m1[0], m1[1], width / 2, median, piece.first, piece.last);
     }
   }
 
@@ -304,7 +338,9 @@ export class Pavements {
       const len2 = dx * dx + dy * dy;
       if (!len2) return;
       const t = ((x - ax) * dx + (y - ay) * dy) / len2;
-      if (t < 0 || t > 1) return;
+      // Between two pieces of one run the cut lines meet at an angle on a bend; 5 cm of overlap closes the seam.
+      const e = 0.05 / Math.sqrt(len2), k = s[i + 4];
+      if ((t < 0 && (this.opensRun[k] || t < -e)) || (t > 1 && (this.closesRun[k] || t > 1 + e))) return;
       if (Math.hypot(x - ax - dx * t, y - ay - dy * t) <= this.half[s[i + 4]] && !(this.isMedian[s[i + 4]] && this.gap(x, y))) inside = true;
     });
     if (inside) return true;

@@ -26,7 +26,7 @@ if (KIND === '路面') {
   if (rep.error) { console.error(rep.error); process.exit(1); }
   if (JSON_OUT) console.log(JSON.stringify(rep, null, 1));
   else {
-    console.log(`路面表 ${rep.table}：${rep.rows} 行${rep.nodata ? `（另有无资料 ${rep.nodata} 行，不查）` : ''}（走向 ${rep.axis === 'x' ? '东西' : '南北'}）`);
+    console.log(`路面表 ${rep.table}：${rep.rows} 行${rep.nodata ? `（另有无资料 ${rep.nodata} 行，不查）` : ''}${rep.elsewhere ? `（另有见邻格 ${rep.elsewhere} 行，在邻格的表里查）` : ''}（走向 ${rep.axis === 'x' ? '东西' : '南北'}）`);
     for (const x of rep.results) {
       const head = `第 ${x.line} 行 ${x.类} ${x.x从}${x.x到 !== x.x从 ? `..${x.x到}` : ''}`;
       if (x.ok) console.log(`  对   ${head}${x.lookup ? `：${x.lookup}` : ''}`);

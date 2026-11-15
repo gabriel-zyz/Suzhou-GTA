@@ -29,12 +29,17 @@ const LAMP_STEP = 32;
 const BELT_TAPER = 15;
 /** How far a belt keeps off a crossing where its street's two carriageways close up into one point (lib/carriageways.mjs DIVIDE_TAPER). */
 const BELT_CLOSING = 30;
+/** How far a service road's belt (RoadData.vl) keeps off where the service road runs into its main road: its taper,
+ *  build-mini SERVICE_TAPER, and a metre. */
+const BELT_MERGE = 16;
 
 /**
  * Shortest planted stretch: a stub of belt between a bridge and the next junction (乐桥) would
  * stand in the way of the traffic turning there, so the belt stays open instead.
  */
 const MIN_RUN = 16;
+/** Half the width of the gap 汀步 open through a service road's hedge (RoadData.vw): four 0.5 m slabs' worth, B156 r8. */
+const STONES_HALF = 0.6;
 /** Half the length of a bus stop island's paving (the shelter is 7.2 m long). */
 const ISLAND = 4.6;
 /**
@@ -109,6 +114,9 @@ function inQuad(x: number, y: number, a: number[], b: number[], c: number[], d: 
   return !(pos && neg);
 }
 
+/** Across a one-way edge (right of travel), the middle of its belt: before its non-motor lane, or along its left (RoadData.vl). */
+const beltMid = (e: GraphEdge): number => (e.beltLeft ? -e.w / 2 + e.belt / 2 : e.w / 2 - e.fence - e.belt / 2);
+
 /** The way the traffic on a one-way edge heads where the edge meets one of its end nodes. */
 function travel(edge: GraphEdge, node: number): [number, number] {
   const p = edge.line.pts, n = p.length;
@@ -138,8 +146,8 @@ export class GreenBelts {
         if (edge.elevated || !edge.oneway) return;
         const t = edge.oneway > 0 ? s : edge.line.length - s;
         const leg: Leg = { edge, dir: edge.oneway };
-        if (edge.belt) {
-          graph.point(leg, t, edge.w / 2 - edge.fence - edge.belt / 2, tmp);
+        if (edge.belt && !edge.open) {
+          graph.point(leg, t, beltMid(edge), tmp);
           if (Math.hypot(tmp[0] - x, tmp[1] - y) <= edge.belt / 2 + 0.6) {
             if (!stopsOn.has(edge.id)) stopsOn.set(edge.id, []);
             stopsOn.get(edge.id)!.push(t);
@@ -155,10 +163,24 @@ export class GreenBelts {
         }
       });
     }
+    // 汀步 across a service road's belt (RoadData.vw): the hedge open over STONES_HALF either side, paved like an island.
+    const stonesOn = new Map<number, number[]>();
+    world.roads.forEach((r, ri) => {
+      for (let i = 0; i + 1 < (r.vw?.length ?? 0); i += 2) {
+        const x = r.vw![i], y = r.vw![i + 1];
+        graph.forEachNear(x, y, 4, (edge, s, dist) => {
+          if (edge.road !== ri || !edge.belt || !edge.beltLeft || !edge.oneway || edge.elevated || dist > edge.w / 2 + 0.5 || s <= 0.01 || s >= edge.line.length - 0.01) return;
+          const t = edge.oneway > 0 ? s : edge.line.length - s;
+          if (!stonesOn.has(edge.id)) stonesOn.set(edge.id, []);
+          if (!stonesOn.get(edge.id)!.some((u) => Math.abs(u - t) < 1)) stonesOn.get(edge.id)!.push(t);
+        });
+      }
+    });
     for (const e of graph.edges) {
-      if (!e.belt || e.elevated || !e.oneway) continue;
+      if (!e.belt || e.elevated || !e.oneway || e.open) continue;
       const road = world.roads[e.road];
-      const outer = e.w / 2 - e.fence, inner = outer - e.belt;
+      // (A service road's belt along its left, RoadData.vl: from its left edge in.)
+      const outer = e.beltLeft ? -e.w / 2 + e.belt : e.w / 2 - e.fence, inner = outer - e.belt;
       const leg: Leg = { edge: e, dir: e.oneway };
       const L = e.line.length;
       const start = e.oneway > 0 ? e.a : e.b, end = e.oneway > 0 ? e.b : e.a;
@@ -166,6 +188,11 @@ export class GreenBelts {
       // Where the street carries on without a belt (a section of its profile that widens to more motor lanes
       // at a crossing: 养育巷 by 干将路), the belt starts some way off, so traffic in the outer lane can merge.
       const plain = (node: number) => graph.nodes[node].edges.some((id) => id !== e.id && graph.edges[id].name === e.name && graph.edges[id].oneway !== 0 && graph.edges[id].belt < e.belt);
+      // (The planting reads a next edge whose belt is only drawn open (fo, a short 无 stretch of the 路面表) as one without a
+      // belt, and keeps BELT_TAPER off it like any plain stretch: it had run right up to the open stretch's asphalt, B154.
+      // Not the islands: an island at a stop by the open stretch carries on over it, below. Nor a service road's belt
+      // (RoadData.vl): its openings are cut where the panorama has them, 西北街 -232～-222, R71.)
+      const plainPlanted = (node: number) => graph.nodes[node].edges.some((id) => id !== e.id && graph.edges[id].name === e.name && graph.edges[id].oneway !== 0 && (graph.edges[id].open && !e.beltLeft ? 0 : graph.edges[id].belt) < e.belt);
       // Where the two carriageways close up into one point at a crossing (景德路 at 人民路), they run in at a slant
       // over the last DIVIDE_TAPER metres: the belt keeps out of that, or traffic turning in cuts across its end.
       // That is the other carriageway, running the other way, meeting this one at the node; the same carriageway carrying
@@ -174,22 +201,25 @@ export class GreenBelts {
         const [ex, ey] = travel(e, node);
         return graph.nodes[node].edges.some((id) => {
           const o = graph.edges[id];
+          // (A service road's belt keeps off where it runs into its main road, which comes in two-way: RoadData.vl.)
+          if (e.beltLeft && id !== e.id && o.name === e.name && o.oneway === 0 && o.a !== o.b) return true;
           if (id === e.id || o.name !== e.name || o.oneway === 0 || o.a === o.b) return false;
           const [ox, oy] = travel(o, node);
           return ex * ox + ey * oy < 0;
         });
       };
-      const keep = (node: number) => (graph.isJunction(node) ? Math.max(graph.clearance(node, e, outer, 0.42) + 1.5, closing(node) ? BELT_CLOSING : 0) : plain(node) ? BELT_TAPER : 0);
+      const keep = (node: number) => (graph.isJunction(node) ? Math.max(graph.clearance(node, e, Math.max(Math.abs(outer), Math.abs(inner)), 0.42) + 1.5, closing(node) ? (e.beltLeft ? BELT_MERGE : BELT_CLOSING) : 0) : plainPlanted(node) ? BELT_TAPER : 0);
       const g0 = keep(start), g1 = keep(end);
       // (An island's paving keeps off where the carriageways close up and where the belt starts after a plain stretch,
       // not off a junction's corner as the planting does: busstops.mjs keeps its shelter off the cross street's
       // carriageway, and clipped there the shelter's end stood on the corner's asphalt, 临顿路 东30 just north of
       // 碧凤坊, E5, R53.)
-      const islandKeep = (node: number) => (graph.isJunction(node) ? (closing(node) ? BELT_CLOSING : 0) : plain(node) ? BELT_TAPER : 0);
+      const islandKeep = (node: number) => (graph.isJunction(node) ? (closing(node) ? (e.beltLeft ? BELT_MERGE : BELT_CLOSING) : 0) : plain(node) ? BELT_TAPER : 0);
       const i0 = islandKeep(start), i1 = islandKeep(end);
       // Closed stretches: between the junctions, less the crossings; the bus stops' islands apart.
       const islands: [number, number][] = (stopsOn.get(e.id) ?? []).map((t) => [Math.max(i0, t - ISLAND), Math.min(L - i1, t + ISLAND)]);
-      const open: [number, number][] = [...islands];
+      const stones: [number, number][] = (stonesOn.get(e.id) ?? []).map((t) => [Math.max(g0, t - STONES_HALF), Math.min(L - g1, t + STONES_HALF)]);
+      const open: [number, number][] = [...islands, ...stones];
       let cross = -1;
       for (let s = g0; s <= L - g1; s += 0.5) {
         graph.point(leg, s, (inner + outer) / 2, tmp);
@@ -209,6 +239,21 @@ export class GreenBelts {
       const kind = { red: road?.vh === 1, tree: road?.vt ?? -1, scale: road?.vs ?? 1.15 };
       for (const [s0, s1] of spans) if (s1 - s0 >= MIN_RUN) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: false, kerb: false });
       for (const [s0, s1] of islands) if (s1 - s0 >= 3) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: true, kerb: false });
+      for (const [s0, s1] of stones) if (s1 - s0 >= 0.6) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: true, kerb: false });
+      // (An island reaching past this edge's end goes on over the same carriageway's next edge where its belt is only
+      // drawn open (fo, a short 无 stretch of the 路面表), which lays no belt of its own: 凤凰街's shelter at (374,-241)
+      // stood 0.2 m past the end on the asphalt, R70.)
+      for (const t of stopsOn.get(e.id) ?? []) {
+        for (const [node, over] of [[end, t + ISLAND - L], [start, ISLAND - t]] as [number, number][]) {
+          if (over <= 0 || graph.nodes[node].edges.length !== 2) continue;
+          const next = graph.edges[graph.nodes[node].edges.find((id) => id !== e.id)!];
+          if (!next?.open || next.name !== e.name || next.oneway === 0 || next.elevated || next.belt <= 0) continue;
+          const nl = next.line.length, atStart = (next.oneway > 0 ? next.a : next.b) === node;
+          const [s0, s1] = atStart ? [0, Math.min(over, nl)] : [Math.max(0, nl - over), nl];
+          const nOuter = next.beltLeft ? -next.w / 2 + next.belt : next.w / 2 - next.fence;
+          this.runs.push({ edge: next, inner: nOuter - next.belt, outer: nOuter, s0, s1, ...kind, island: true, kerb: false });
+        }
+      }
     }
     // The kerb hedges (新市路): open round the corners into the cross streets, where a zebra crossing
     // meets the kerb and in front of the bus shelters.
@@ -291,6 +336,43 @@ export class GreenBelts {
     return this.runAt(x, y) !== null || this.bedAt(x, y) !== null;
   }
 
+  /**
+   * Points that read as in a belt (contains) but lie outside every belt piece drawn: sampled just past each run's two
+   * ends, across its band, out to 6 m along its tangent (B154: past the ends of an edge the belt had read on for metres
+   * where nothing is drawn). Each point once, rounded to 0.1 m.
+   */
+  strays(): [number, number][] {
+    const out: [number, number][] = [], seen = new Set<string>();
+    // (Within 0.6 m of a piece counts as on it: a piece's corners are set off along the polyline's mitred normals, so
+    // its end runs a little aslant where contains cuts square, 0.3 m apart 4 m out on 齐门路's island at (113,836).)
+    const drawn = (x: number, y: number) => [[0, 0], ...Array.from({ length: 8 }, (_, k) => [Math.cos((k * Math.PI) / 4) * 0.6, Math.sin((k * Math.PI) / 4) * 0.6])].some(([dx, dy]) => drawnAt(x + dx, y + dy));
+    const drawnAt = (x: number, y: number) => {
+      if (this.bedAt(x, y) !== null) return true;
+      for (const r of this.near(x, y)) {
+        for (const [sa, sb] of this.pieces(r)) {
+          const i0 = this.at(r, sa, r.inner), i1 = this.at(r, sb, r.inner), o0 = this.at(r, sa, r.outer), o1 = this.at(r, sb, r.outer);
+          if (inQuad(x, y, i0, i1, o1, o0)) return true;
+        }
+      }
+      return false;
+    };
+    for (const r of this.runs) {
+      for (const [s, sg] of [[r.s0, -1], [r.s1, 1]] as const) {
+        for (const off of [r.inner + 0.1, (r.inner + r.outer) / 2, r.outer - 0.1]) {
+          const p = this.at(r, s, off);
+          for (const d of [0.3, 1, 2, 4, 6]) {
+            const x = p[0] + p[2] * d * sg, y = p[1] + p[3] * d * sg;
+            const k = `${Math.round(x * 10)},${Math.round(y * 10)}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            if (this.contains(x, y) && !drawn(x, y)) out.push([x, y]);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   /** Whether a bus stop at this point stands on an island in a belt. */
   islandAt(x: number, y: number): boolean {
     return this.runAt(x, y)?.island === true;
@@ -324,6 +406,16 @@ export class GreenBelts {
         const p = this.graph.point({ edge: e, dir: e.oneway as 1 | -1 }, along, 0, this.tmp);
         // Right of travel is (ty, -tx).
         across = (x - p[0]) * p[3] - (y - p[1]) * p[2];
+        // (A point past either end of the edge projects onto that end, clamped: it is not in a run reaching the end. It
+        // read as in the belt over the next few metres beyond, on along the tangent where the street carries on with its
+        // belt open (fo) or on the cross street, and the traffic there counted as driving in the belt, R70 → B154. Only
+        // at the edge's two ends: at a bend inside it the closest point is the bend's, and the belt is drawn round it.)
+        const L = e.line.length;
+        if (along <= 1e-6 || along >= L - 1e-6) {
+          const ahead = (x - p[0]) * p[2] + (y - p[1]) * p[3];
+          if (along <= 1e-6 && ahead < -0.01) along = ahead;
+          else if (along >= L - 1e-6 && ahead > 0.01) along = L + ahead;
+        }
       });
       if (best < Infinity && along >= r.s0 && along <= r.s1 && across >= r.inner && across <= r.outer) return r;
     }

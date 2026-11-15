@@ -36,7 +36,8 @@ const FADE = 0.7;
  */
 const SHOTS: { from: number[]; to: number[]; at0: number[]; at1: number[]; time: number; chase?: boolean }[] = [
   // Over the roofs north to 北寺塔: white walls, black tiles, the towers beyond.
-  { from: [-30, 10, 52], to: [-55, 85, 40], at0: [-235, 800, 18], at1: [-270, 800, 22], time: 13 },
+  // (北寺塔 2.5 m east and 0.6 m north off 人民路's pavement since B152: the looks moved with it.)
+  { from: [-30, 10, 52], to: [-55, 85, 40], at0: [-232.5, 800.6, 18], at1: [-267.5, 800.6, 22], time: 13 },
   // After a car (or 人民路 by 观前街's west end, the traffic going south).
   { from: [-163, 120, 7], to: [-158, 76, 12], at0: [-131, -60, 1], at1: [-128, -60, 0], time: 10, chase: true },
   // Down 观前街 at head height, among the people, westward past the player.

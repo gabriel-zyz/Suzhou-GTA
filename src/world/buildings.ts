@@ -1,7 +1,7 @@
 import ROOF_RULES from './roofRules.json';
 import * as THREE from 'three';
 import { wallDetailTexture } from './surfaceDetail';
-import { BuildingStyle, CivicLook, Front, RoofKind, type BuildingData, type WorldData } from './types';
+import { BuildingStyle, CivicLook, FaceWall, Front, RoofKind, type BuildingData, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
@@ -200,13 +200,16 @@ function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: n
   builder.quad(v3(ax, ay, y0), v3(bx, by, y0), v3(bx, by, y1), v3(ax, ay, y1), color, out, surface);
 }
 
-/** `shopsOn`: the shops along an edge, whose openings are cut into its ground floor. */
-function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color, kindOf: (edge: number, len: number) => number, seed: number, shopsOn?: (edge: number) => Shop[] | undefined): void {
+/**
+ * `shopsOn`: the shops along an edge, whose openings are cut into its ground floor. `color` and `seed` either the
+ * ring's or edge by edge (a wall of its own, b.fw, ISSUES B151): all one facade material either way, no draw call more.
+ */
+function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color | ((edge: number) => THREE.Color), kindOf: (edge: number, len: number) => number, seed: number | ((edge: number) => number), shopsOn?: (edge: number) => Shop[] | undefined): void {
   const n = ring.length / 2;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
-    addWall(builder, ax, ay, bx, by, y0, y1, color, kindOf(i, Math.hypot(bx - ax, by - ay)), seed, shopsOn?.(i));
+    addWall(builder, ax, ay, bx, by, y0, y1, typeof color === 'function' ? color(i) : color, kindOf(i, Math.hypot(bx - ax, by - ay)), typeof seed === 'function' ? seed(i) : seed, shopsOn?.(i));
   }
 }
 
@@ -411,6 +414,11 @@ export interface RoofStyle {
   minRise?: number;
   /** With `house`: how far the eaves stand out (default 0.55). */
   eaves?: number;
+  /**
+   * The gable ends' own wall, [tint, seed] at the +u end and the -u end: a corner house's end wall over a wall of its own
+   * (b.fw) takes that wall's 墙, not the house's (ISSUES B151 left the triangle the house's; R6).
+   */
+  ends?: [[THREE.Color, number] | undefined, [THREE.Color, number] | undefined];
 }
 
 /** An ordinary house's tiles (`house`): laid over the 小青瓦 picture, so the slope reads dark grey from the street, not pale. */
@@ -463,8 +471,9 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
       detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate());
     }
     if (!parapet) {
-      builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), wall, axisU, { kind: gableKind, seed, uv: gUv });
-      builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), wall, axisU.clone().negate(), { kind: gableKind, seed, uv: gUv });
+      const [e0, e1] = style.ends ?? [];
+      builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), e0?.[0] ?? wall, axisU, { kind: gableKind, seed: e0?.[1] ?? seed, uv: gUv });
+      builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), e1?.[0] ?? wall, axisU.clone().negate(), { kind: gableKind, seed: e1?.[1] ?? seed, uv: gUv });
       addRidge(builder, P, L - 0.1, ridgeY - 0.05, axisV, !style.plainRidge, house);
       return;
     }
@@ -476,8 +485,9 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
       const bottom = P(u, 0, base);
       for (let i = 0; i + 1 < profile.length; i++) {
         const [va, ya] = profile[i], [vb, yb] = profile[i + 1];
-        builder.tri(bottom, P(u, va, ya), P(u, vb, yb), wall, out,
-          { kind: gableKind, seed, uv: [[hw / gBay, base], [(va + hw) / gBay, ya], [(vb + hw) / gBay, yb]] });
+        const end = style.ends?.[su > 0 ? 0 : 1];
+        builder.tri(bottom, P(u, va, ya), P(u, vb, yb), end?.[0] ?? wall, out,
+          { kind: gableKind, seed: end?.[1] ?? seed, uv: [[hw / gBay, base], [(va + hw) / gBay, ya], [(vb + hw) / gBay, yb]] });
       }
       // The wall's thickness under its tile capping, a dark strip along the top edge (seen close up).
       for (let i = 1; i + 2 < profile.length; i++) {
@@ -943,9 +953,10 @@ function forEdges(ring: number[], fn: (i: number, ax: number, ay: number, bx: nu
   }
 }
 
-/** Stone base course (勒脚) standing just proud of the walls, broken by the shop openings. */
-function addPlinth(builder: MeshBuilder, ring: number[], height: number, shopsOn?: (edge: number) => Shop[] | undefined): void {
+/** Stone base course (勒脚) standing just proud of the walls, broken by the shop openings; not on the edges `skip` says. */
+function addPlinth(builder: MeshBuilder, ring: number[], height: number, shopsOn?: (edge: number) => Shop[] | undefined, skip?: (edge: number) => boolean): void {
   forEdges(ring, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+    if (skip?.(i)) return;
     const o = 0.04;
     const run = (t0: number, t1: number) => {
       if (t1 - t0 < 0.02) return;
@@ -1221,6 +1232,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     addBridgeBlock(builder, detail, b, seed);
     return;
   }
+  if (b.tg) addTempleGateFront(detail, b);
+  if (b.rp) addRoofPavilion(detail, b.rp, b.h, index);
   // Pavilions (水榭) standing in a pond sit on a stone plinth down to below the water line.
   if (base < 0) addRing(builder, b.p, base, 0, COLOR.plinth, () => Facade.None, seed);
   const fronts = new Map<number, number>();
@@ -1239,10 +1252,41 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   const newFlats = modern && rand(index, 3) < 0.45;
   // (Not on the pedestrian streets, where every shop is open: b.op.)
   const shutters = modern && !b.op && (b.sh === 1 || rand(index, 4) < 0.5);
+  // (Walls of their own, b.fw: a corner house shows each street the 墙 and 檐 of that street's 现实表 row, ISSUES B151.)
+  const faces = new Map<number, [number, number]>();
+  for (let i = 0; i + 2 < (b.fw?.length ?? 0); i += 3) faces.set(b.fw![i], [b.fw![i + 1], b.fw![i + 2]]);
+  /** The facade of a wall with a 墙 of its own (FaceWall): the house's dice for shutters and its shops shut stay. */
+  const faceKind = (wall: number, front: number) => {
+    const street = front === Front.Shop || front === Front.Street;
+    let kind: number;
+    switch (wall) {
+      case FaceWall.Cement: return Facade.WallCement;
+      case FaceWall.Brick: return Facade.BrickSide;
+      case FaceWall.Glass: return Facade.GlassWall;
+      case FaceWall.StoneCream: case FaceWall.StoneGrey: case FaceWall.StoneRed: return street ? Facade.StoneClad : Facade.StoneCladSide;
+      case FaceWall.Metal: return street ? Facade.MetalClad : Facade.MetalCladSide;
+      case FaceWall.Tile: kind = front === Front.Shop ? Facade.ResidentialShop : Facade.Residential; break;
+      // White: an old house's whitewash (no timber, no bare brick), a walk-up's white paint.
+      default: kind = traditional ? (front === Front.Shop ? Facade.TradShopWhite : front === Front.Street ? (b.vc ? Facade.TradVacant : Facade.TradHouse) : Facade.TradSide) : front === Front.Shop ? Facade.ResidentialShop : Facade.Residential;
+    }
+    if (b.cl && (kind === Facade.TradShopWhite || kind === Facade.ResidentialShop)) return Facade.ShutterShut;
+    if (kind === Facade.ResidentialShop && shutters) return Facade.ShutterShop;
+    return kind;
+  };
   const outerKind = (edge: number, len: number) => {
     const front = fronts.get(edge) ?? Front.None;
+    // (A temple's gate hall, b.tg: yellow plaster all round, its doorway and windows laid on below, ISSUES B152.)
+    if (b.tg) return Facade.TempleSide;
+    const own = faces.get(edge)?.[0];
+    if (own) return faceKind(own, front);
     // (现实表 walls, B3 spot-check 11-10: bare cement all round, b.cm; street walls blank, b.bw.)
     if (b.cm) return Facade.WallCement;
+    // (A garden hall whose back is the street front, b.wt from the 现实表 (潘儒巷's 狮子林 halls, B152): white house wall
+    // on its street sides, blank where the table has 围墙, the garden sides keep their lattice.)
+    if (b.s === BuildingStyle.Garden && b.wt) {
+      if (front === Front.Street || front === Front.Shop) return b.bw ? Facade.TradSide : Facade.TradHouse;
+      return wallKind(b.s, front, len > longest * 0.6);
+    }
     if (b.bw) return traditional ? Facade.TradSide : Facade.WallPlain;
     if (b.bk) return Facade.BrickSide;
     // (A glass curtain wall all round, b.gw: 美罗商城, ISSUES B105.)
@@ -1283,28 +1327,46 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   }
   if (xincun || b.wt) whiteFlats = true;
   const wallTint = b.sc ? TINT.stone[b.sc - 1] : b.mp ? TINT.neutral : b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  // (A wall of its own, b.fw: its tint and its wear, B151; the dice are the house's, by where it stands, B134.)
+  const tintOf = (edge: number): THREE.Color => {
+    const w = faces.get(edge)?.[0];
+    if (!w) return wallTint;
+    if (w >= FaceWall.StoneCream && w <= FaceWall.StoneRed) return TINT.stone[w - FaceWall.StoneCream];
+    if (w === FaceWall.Tile) return pick(TINT.tile, index);
+    return w <= FaceWall.WhiteOld ? pick(TINT.plaster, index) : TINT.neutral;
+  };
+  const seedOf = (edge: number): number => {
+    const w = faces.get(edge)?.[0];
+    return w ? (index % 4093) + (b.dk ? TAR_FOOT : 0) + (w === FaceWall.WhiteOld ? OLD_WEAR : 0) + (w === FaceWall.WhiteNew ? FRESH : 0) : seed;
+  };
+  const ringTint = faces.size ? tintOf : wallTint, ringSeed = faces.size ? seedOf : seed;
+  /** A wall of its own clad, glazed or cemented: no stone base course, no balconies. */
+  const bare = (edge: number) => { const w = faces.get(edge)?.[0] ?? 0; return w === FaceWall.Brick || w >= FaceWall.Glass; };
 
   // Street-side details: pent roofs over old shopfronts, canopies over new ones, balconies, AC units.
   const ground = xincun ? 2.6 : modern ? (shutters ? 3.6 : 3.2) : 3.4;
   forEdges(b.p, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
     const front = fronts.get(i) ?? Front.None;
-    if (traditional && b.h >= 5.5 && !b.ev && (front === Front.Shop || (front === Front.Street && timber))) {
+    // (A wall of its own, b.fw, has its own row's 檐 — on that street's side whether the house fronts it there or not —
+    // and the rest the house's, B151.)
+    const face = faces.get(i), ownEaves = !!face && face[1] >= 0, ev = ownEaves ? face![1] : b.ev ?? 0;
+    if (traditional && b.h >= 5.5 && !ev && (front === Front.Shop || (front === Front.Street && timber))) {
       addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, ground - 0.05, 0.85, pick(TINT.roof, index), seed);
     }
     // Grey tiled pent eaves from the 现实表 (b.ev, B144; 全景 2022 人民路 苏州口腔医院, 景德路): over the ground floor, at every
     // floor line up the street fronts, and round the roof's edge on every side; at the facade's own floor lines.
-    if (b.ev) {
+    if (ev) {
       const { ground: g0, upper } = FACADE_LAYOUT[outerKind(i, len)] ?? { ground, upper: 3 };
       const tint = pick(TINT.roof, index);
-      if (front !== Front.None && b.ev & 3) {
+      if ((front !== Front.None || ownEaves) && ev & 3) {
         // (Clear of the shop signboards, 2.38–3.2 m up.)
         // (A one-storey house's runs just under its roof's edge: 桃花坞大街's flat-roofed shops, a railing above.)
         const first = Math.min(Math.max(g0, 3.4), b.h - 0.35);
-        for (let z = first, k = 0; (k === 0 || z < b.h - 1.2) && (k === 0 || b.ev & 2); z = first + ++k * upper) {
+        for (let z = first, k = 0; (k === 0 || z < b.h - 1.2) && (k === 0 || ev & 2); z = first + ++k * upper) {
           addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, z - 0.05, k === 0 ? 0.9 : 0.55, tint, seed);
         }
       }
-      if (b.ev & 4 && !roofG) addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, b.h + 0.05, 0.6, tint, seed);
+      if (ev & 4 && !roofG) addPentRoof(detail, ax, ay, ux, uy, nx, ny, len, b.h + 0.05, 0.6, tint, seed);
     }
     if (modern && front === Front.Shop) {
       // Over each shop as the 店面规范 has it: a canvas awning in its colours, a tiled pent eave
@@ -1341,7 +1403,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
     if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
     // (Not on a clad block, b.sc / b.mp: its windows sit flush in the stone or the band, B143.)
-    if (modern && !xincun && !b.sc && !b.mp && !(b.ev && b.ev & 2) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
+    if (modern && !xincun && !b.sc && !b.mp && !(ev & 2) && !bare(i) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).
@@ -1401,10 +1463,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       for (let z = g0 + upper; z < b.h - 0.6; z += upper) addLedge(detail, ax, ay, ux, uy, nx, ny, 0.03, len - 0.03, z - 0.22, z, 0.1, COLOR.ledge);
     }
   });
-  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn);
+  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn, faces.size ? bare : undefined);
 
   if (roofG) {
-    addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed, shopsOn);
+    addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn);
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
     const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
     const gr = rand(index, 8);
@@ -1420,6 +1482,17 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     // left it; three or more, deeper eaves: 桃花桥路, 人民路 浦发, B141 → B145.)
     if (b.h >= ROOF_RULES.tallFrom && !xincun) style.minRise = ROOF_RULES.minRise;
     if (b.h >= ROOF_RULES.tallEavesFrom && style.house) style.eaves = ROOF_RULES.tallEaves;
+    // (Each gable end over a wall of its own, b.fw: that wall's tint and wear, the edge facing most squarely along the
+    // roof's axis that way, R6.)
+    if (faces.size) {
+      const ux = Math.cos(roofG[2]), uy = Math.sin(roofG[2]);
+      const endOf = (sg: number): [THREE.Color, number] | undefined => {
+        let e = -1, best = 0.7;
+        forEdges(b.p, (i, _ax, _ay, _bx, _by, _len, _ux, _uy, nx, ny) => { const c = (nx * ux + ny * uy) * sg; if (c > best) { best = c; e = i; } });
+        return e >= 0 && faces.has(e) ? [tintOf(e), seedOf(e)] : undefined;
+      };
+      style.ends = [endOf(1), endOf(-1)];
+    }
     addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
     return;
   }
@@ -1427,7 +1500,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   if (traditional || b.s === BuildingStyle.Garden) {
     // Flat-topped low buildings get a dark tiled coping along the wall top.
     const top = b.h - COPING;
-    addRing(builder, b.p, 0, top, wallTint, outerKind, seed, shopsOn);
+    addRing(builder, b.p, 0, top, ringTint, outerKind, ringSeed, shopsOn);
     addRing(builder, b.p, top, b.h, COLOR.coping, () => Facade.None, seed);
     for (const hole of b.hl ?? []) {
       addRing(builder, hole, 0, top, wallTint, holeKind, seed);
@@ -1438,7 +1511,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     return;
   }
 
-  addRing(builder, b.p, 0, b.h, wallTint, outerKind, seed, shopsOn);
+  addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn);
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
   if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index, detail);
@@ -1556,6 +1629,62 @@ const CIVIC_KIND: Record<number, number> = {
   [CivicLook.Silk]: Facade.SilkStone, [CivicLook.RedBrick]: Facade.ChurchRed,
 };
 const CHURCH_WALLS = [Facade.ChurchGrey, Facade.ChurchPink, Facade.ChurchRed];
+/** The colours of a temple gate's front (城隍庙's 头门): lacquer, lattice, the board, the lions' stone. */
+const TEMPLE_GATE = { door: new THREE.Color('#5a2620'), lattice: new THREE.Color('#6a2418'), bars: new THREE.Color('#3a2a20'), board: new THREE.Color('#2b1f18'), stone: new THREE.Color('#9a958b') };
+
+/**
+ * 城隍庙's 头门 (百度全景 2022-01, ISSUES B152): on the yellow front (edge b.tg - 1) a dark lacquered doorway in the
+ * middle, a lattice window either side, a dark board over the door, a pair of stone lions before it.
+ */
+function addTempleGateFront(detail: MeshBuilder, b: BuildingData): void {
+  forEdges(b.p, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+    if (i !== b.tg! - 1) return;
+    const m = len / 2;
+    addLedge(detail, ax, ay, ux, uy, nx, ny, m - 1.2, m + 1.2, 0, 3.1, 0.05, TEMPLE_GATE.door);
+    addLedge(detail, ax, ay, ux, uy, nx, ny, m - 0.9, m + 0.9, 3.35, 3.95, 0.08, TEMPLE_GATE.board);
+    for (const sg of [-1, 1]) {
+      const c = m + sg * Math.min(2.8, len / 2 - 1.2);
+      addLedge(detail, ax, ay, ux, uy, nx, ny, c - 0.75, c + 0.75, 1.3, 2.8, 0.05, TEMPLE_GATE.lattice);
+      for (let k = 1; k < 4; k++) {
+        addLedge(detail, ax, ay, ux, uy, nx, ny, c - 0.75 + k * 0.375 - 0.03, c - 0.75 + k * 0.375 + 0.03, 1.3, 2.8, 0.07, TEMPLE_GATE.bars);
+        addLedge(detail, ax, ay, ux, uy, nx, ny, c - 0.75, c + 0.75, 1.3 + k * 0.375 - 0.03, 1.3 + k * 0.375 + 0.03, 0.07, TEMPLE_GATE.bars);
+      }
+      const t = m + sg * 1.9;
+      addRoofBox(detail, ax + ux * t + nx * 1.0, ay + uy * t + ny * 1.0, Math.atan2(uy, ux), 0.35, 0.5, 0, 1.3, TEMPLE_GATE.stone);
+    }
+  });
+}
+
+/**
+ * A small octagonal pavilion of two eaves on a roof (园林路 × 白塔东路's corner house, 百度全景 2019-04; ISSUES B152): a
+ * white drum from the wall top, the lower eave of tiles, a narrower drum, the upper roof to a point, the corners turned up.
+ */
+function addRoofPavilion(builder: MeshBuilder, [x, y, r, h]: [number, number, number, number], z0: number, index: number): void {
+  const ring = (rad: number) => { const p: number[] = []; for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + Math.PI / 8; p.push(x + Math.cos(a) * rad, y + Math.sin(a) * rad); } return p; };
+  const tint = pick(TINT.roof, index);
+  const skirt = (rOut: number, rIn: number, zOut: number, zIn: number) => {
+    const o = ring(rOut), n = ring(rIn);
+    for (let k = 0; k < 8; k++) {
+      const j = (k + 1) % 8, a = v3(o[2 * k], o[2 * k + 1], zOut), bb = v3(o[2 * j], o[2 * j + 1], zOut), c = v3(n[2 * j], n[2 * j + 1], zIn), d = v3(n[2 * k], n[2 * k + 1], zIn);
+      const mid = a.clone().add(bb).multiplyScalar(0.5), out = new THREE.Vector3(mid.x - x, 0, mid.z + y).normalize().setY(0.9).normalize();
+      builder.quad(a, bb, c, d, tint, out);
+      addHipLine(builder, a, d, 0.07);
+      const flare = new THREE.Vector3(o[2 * k] - x, 0, -(o[2 * k + 1] - y)).normalize().multiplyScalar(0.45).setY(0.4);
+      builder.tri(a, a.clone().add(flare), a.clone().lerp(d, 0.3), COLOR.ridge, UP);
+    }
+  };
+  const z1 = z0 + h * 0.4, z2 = z0 + h * 0.55, z3 = z0 + h * 0.72;
+  addRing(builder, ring(r), z0, z1, COLOR.museumWall, () => Facade.None, 0);
+  skirt(r + 0.6, r * 0.7, z1, z2);
+  addRing(builder, ring(r * 0.7), z2, z3, COLOR.column, () => Facade.None, 0);
+  const o = ring(r * 0.7 + 0.5), apex = v3(x, y, z0 + h);
+  for (let k = 0; k < 8; k++) {
+    const j = (k + 1) % 8, a = v3(o[2 * k], o[2 * k + 1], z3), bb = v3(o[2 * j], o[2 * j + 1], z3);
+    builder.tri(a, bb, apex, tint, a.clone().add(bb).multiplyScalar(0.5).sub(apex).setY(0).normalize().setY(0.8).normalize());
+    addHipLine(builder, a, apex, 0.07);
+  }
+}
+
 const CHURCH = { roof: new THREE.Color('#4a4c50'), spire: new THREE.Color('#3f4246'), cross: new THREE.Color('#e9e6de'), crossRed: new THREE.Color('#c62a2a') };
 
 /** A cross standing at (x, y, z), its arms across `ang` (map angle), `h` tall. */
@@ -1606,6 +1735,14 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
     const wall = CHURCH_WALLS[b.lmf ?? 0] ?? Facade.ChurchGrey;
     addRing(builder, b.p, 0, b.h, TINT.neutral, () => wall, seed);
     addSlab(detail, o.cx, o.cy, o.ang, o.hl + 0.3, o.hw + 0.3, b.h, b.h + 0.4, CIVIC.slab, CIVIC.slabUnder);
+    // (No spire, b.tf: 宫巷's two square towers either side of the front end flat behind a parapet, 百度全景 2019-04, B152.)
+    if (b.tf) {
+      const cs = Math.cos(o.ang), sn = Math.sin(o.ang), hl = o.hl + 0.2, hw = o.hw + 0.2;
+      const para = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].flatMap(([u, v]) => [o.cx + u * cs - v * sn, o.cy + u * sn + v * cs]);
+      addRing(builder, para, b.h + 0.4, b.h + 1.3, TINT.neutral, () => wall, seed);
+      addFlatPolygon(builder, b.p, undefined, b.h + 0.42, COLOR.concreteRoof);
+      return;
+    }
     const c = Math.cos(o.ang), s = Math.sin(o.ang), top = b.h + 0.4, apex = top + Math.max(o.hl, o.hw) * 2.2;
     const at = (u: number, v: number, z: number) => v3(o.cx + u * c - v * s, o.cy + u * s + v * c, z);
     const tip = at(0, 0, apex);

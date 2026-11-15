@@ -440,7 +440,7 @@ const COLOR = {
   brick: C('#6f7378'), coping: C('#f2f1ec'), pier: C('#b9b5ac'), iron: C('#232426'), ball: C('#e8dfc0'), granite: C('#c2bdb2'),
   lamp: C('#8b9094'), lampGlass: C('#f3f1e4'), sheet: C('#a9a8a0'), sheetDark: C('#8e8d85'), sheetStain: C('#6f6a5e'), rubble: C('#8a7f70'),
   acUnit: C('#dcdcd4'), acFan: C('#3a3c3e'), hoodGreen: C('#3f7f4a'), hoodBlue: C('#5c7a94'), pot: C('#8a4a32'), bamboo: C('#b39a5c'),
-  lattice: C('#4c5053'), stair: C('#5b5650'), sleeve: C('#e8601c'),
+  lattice: C('#4c5053'), stair: C('#5b5650'), sleeve: C('#e8601c'), templeYellow: C('#e3b54e'), plinthDark: C('#5d6164'),
   tiles: C('#3b3f44'), timber: C('#7a2e22'), loader: C('#e9a21b'), ivy: C('#3f5f2e'), ivyLight: C('#5b7f3c'), redBrick: C('#8c4a36'), door: C('#5a2620'), glass: C('#5b6a72'), mesh: C('#2f6a3f'), crate: C('#3f7fc0'), crateRed: C('#c8402e'), trestle: C('#6b5a46'), tarpPole: C('#9a9c9e'), stool: C('#d23b2c'), scale: C('#dcdcd6'),
 };
 /** What heaps in the crates: greens, tomatoes, potatoes, carrots, cabbages, oranges. */
@@ -662,10 +662,13 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
       for (const sd of [1, -1]) b.add(new THREE.PlaneGeometry(f1 - f0 - 0.6, BH - 0.1).rotateY(sd > 0 ? 0 : Math.PI), at((f0 + f1) / 2, (top + bot) / 2, sd * 0.045), COLOR.white, adCell(n === 3 ? 10 : AD_DIRECTION));
       colliders.push(...P(-0.2, -0.2), ...P(0.2, 0.2), v0);
     } else if (kind === FindKind.LowWall) {
+      // (n 2: the stretch a scenic gate's own wall stands in, drawn by the gate: scenicGates.ts.)
+      if (n === 2) continue;
       // Whitewashed brick 1.3 m high (hh), a plinth gone grey, a coping of small grey tiles two ways from a dark ridge.
-      const WH = hh || 1.3, T = 0.24;
-      b.add(new THREE.BoxGeometry(L, WH, T), at(L / 2, WH / 2, 0), COLOR.coping);
-      b.add(new THREE.BoxGeometry(L + 0.02, 0.28, T + 0.02), at(L / 2, 0.14, 0), COLOR.pier);
+      // (n 1: a temple's yellow wall, the game's temple yellow, its plinth dark: 城隍庙 on 无名5, 北寺塔 on 人民路, B152.)
+      const WH = hh || 1.3, T = WH > 2.5 ? 0.36 : 0.24;
+      b.add(new THREE.BoxGeometry(L, WH, T), at(L / 2, WH / 2, 0), n === 1 ? COLOR.templeYellow : COLOR.coping);
+      b.add(new THREE.BoxGeometry(L + 0.02, WH > 2.5 ? 0.45 : 0.28, T + 0.02), at(L / 2, WH > 2.5 ? 0.225 : 0.14, 0), n === 1 || WH > 2.5 ? COLOR.plinthDark : COLOR.pier);
       for (const sd of [1, -1]) b.add(new THREE.BoxGeometry(L + 0.2, 0.05, 0.26).rotateX(sd * 0.45), at(L / 2, WH + 0.07, sd * 0.11), COLOR.tiles);
       b.add(new THREE.BoxGeometry(L + 0.22, 0.08, 0.08), at(L / 2, WH + 0.14, 0), COLOR.tiles);
       solid(0, 0, L, 0, WH + 0.15);

@@ -288,14 +288,25 @@ function lengthOf(p) {
   return L;
 }
 
-/** A polyline cut at distances `at` (ascending) along it: the pieces, each starting where the last ends. */
-export function cutAt(p, at) {
+/**
+ * A polyline cut at distances `at` (ascending) along it: the pieces, each starting where the last ends.
+ * `snap` (m): a cut that near a vertex is made at the vertex itself (one at an end goes), so no piece starts or ends
+ * with a stub of a few centimetres — the rounded cut point 0.1 m short of a vertex had left a stub turning off at an
+ * angle, an S in the carriageway's line (干将西路 at (-500,-289), 养育巷 at (-372,-356), R70). paveLanes keeps one part
+ * per piece and doesn't snap.
+ */
+export function cutAt(p, at, snap = 0) {
+  if (snap > 0) {
+    const cum = [0];
+    for (let i = 2; i < p.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]));
+    at = at.map((a) => { let best = a, bd = snap; for (const c of cum) if (Math.abs(c - a) < bd) { bd = Math.abs(c - a); best = c; } return best; });
+  }
   const parts = [];
   let cur = [p[0], p[1]], t = 0, k = 0;
   for (let i = 2; i < p.length; i += 2) {
     const L = Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
     while (k < at.length && at[k] < t + L) {
-      const f = (at[k] - t) / L, x = r1(p[i - 2] + (p[i] - p[i - 2]) * f), y = r1(p[i - 1] + (p[i + 1] - p[i - 1]) * f);
+      const f = (at[k] - t) / L, x = f === 0 ? p[i - 2] : r1(p[i - 2] + (p[i] - p[i - 2]) * f), y = f === 0 ? p[i - 1] : r1(p[i - 1] + (p[i + 1] - p[i - 1]) * f);
       if ((x !== cur[cur.length - 2] || y !== cur[cur.length - 1]) && (x !== p[i] || y !== p[i + 1])) {
         cur.push(x, y);
         parts.push(cur);

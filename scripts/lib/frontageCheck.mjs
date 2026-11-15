@@ -20,6 +20,9 @@
 //       墙 玻璃: a glass curtain wall all round (b.gw). 沿街 围墙 with 退后m 2 or more: a wall (a LowWall find) along the
 //       pavement's back over half the row at least and the house behind it (its walls 墙, no shop); under 2 m, the house's
 //       own street wall blank (b.bw).
+//       A corner house another street's table built (b.tr): this row judges only its wall toward this street, the edge
+//       facing the street most squarely (faceEdges): 墙 and 檐 there are this row's (b.fw, giveFaces / settleFaces, B151);
+//       its storeys and roof are the other row's. Two faces of one house may differ: not a conflict (tableConflicts.mjs).
 //   Not 楼: no building with its front nearer the pavement than 退后m - 1, at least 3 m (without 退后m, 6 m). And what can be looked
 //       up: 树 trees, 绿篱 clipped shrubs, 矮墙 low walls (finds), 漏窗墙 garden walls, 月洞门墙 a moon gate, 围挡 hoardings
 //       or a building site, 路口/巷口 another road or a yard where the map has none (plazas). The rest (停车场, 空地, 桥, 河岸; 水泥 walls) are for a person to look at.
@@ -28,15 +31,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 import { awayFromOtherHalf, closestOnSegment, pointInRing, positionSeed, unflat, wayDirAt } from './geometry.mjs';
 import { dataMismatch, warp } from './miniWarp.mjs';
+import { cellBox } from './sweepGate.mjs';
 import { frontOf } from './roadStandard.mjs';
-import { backByWater, eaveBits, NO_DATA, readFrontageTable, realStreet, rowCover, rowDepth, SIDES, streetKey, waterProfile, waterRoom, WATER_MIN_HOUSE, wetLength } from './frontageTable.mjs';
+import { backByWater, cornerHousesOn, eaveBits, edgeFacing, FACE_WALLS, faceEdges, NO_DATA, readFrontageTable, realStreet, rowCover, rowDepth, SIDES, streetKey, waterProfile, waterRoom, WATER_MIN_HOUSE, wetLength } from './frontageTable.mjs';
 
 /** Compact-map metres a row's ends give either way. */
 const TOL = 1.5;
 /** Without 退后m: how far back from the pavement a building still stands in the first row. */
 const FIRST_ROW = 6;
 
-const STYLE = { TRADITIONAL: 0, MODERN: 1, COMMERCIAL: 4, PAVILION: 8 };
+const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4, MUSEUM: 5, GARDEN: 7, PAVILION: 8, CIVIC: 9 };
+/** CivicLook (types.ts): the churches' and the red-brick halls' walls. */
+const LOOK = { CHURCH_GREY: 10, CHURCH_PINK: 11, CHURCH_RED: 12, TOWER: 13, RED_BRICK: 15 };
 const ROOF_GABLE = 0;
 const FRONT_SHOP = 2;
 const REACH = 30;
@@ -54,7 +60,11 @@ export function roofRise(b) {
   const rise = hip ? Math.min(hw * 0.62, 7) : traditional ? Math.min((hw + 0.55) * 0.52, 4.4) : Math.min(hw * 0.4, 3.8);
   return b.h >= ROOF_RULES.tallFrom ? Math.max(rise, ROOF_RULES.minRise) : rise;
 }
-const WALLS = ['白新', '白一般', '白旧', '清水砖', '瓷砖', '玻璃', '水泥', '石材米', '石材灰', '石材红', '金属板'];
+// (The landmarks' own walls, B152: a temple's yellow, a church's pink render, a garden hall's timber front. Only the
+// check's words: a house's own wall code, b.fw, is FACE_WALLS's.)
+const WALLS = [...FACE_WALLS, '黄', '粉', '木'];
+/** A house's ev bits as the 檐 column writes them. */
+const eaveNames = (bits) => Object.entries({ 底层: 1, 每层: 2, 顶: 4 }).filter(([, k]) => bits & k).map(([n]) => n).join('、') || '无';
 const angDiff = (a, b) => { let d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
 /** buildings.ts rand(), seeded by where the building stands (positionSeed, B134). */
 const roll = (index, k) => ((Math.imul(index + 1, 2654435761) ^ Math.imul(k + 7, 40503)) >>> 0) / 4294967296;
@@ -112,55 +122,186 @@ export function checkedBuildings(m) {
   return expanded.get(m).buildings;
 }
 
-export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) } = {}) {
-  // (Not on mixed data: the map, the warp and the core of different runs move every row a few metres, T45.)
-  const mixed = dataMismatch(m);
-  if (mixed) return { error: mixed, mixed: true };
+/**
+ * The frames a table's rows are found by on the compact map `m` (frameAt below) and each row's frame, u0..u1 and 退后m,
+ * without judging anything: build-mini gives another street's corner house the walls of the rows it stands in (b.fw,
+ * B151) on the same frames the check then reads them on.
+ *   tableRowFrames(m, core, cell, road) -> { rows: [{ line, row, F, u0, u1, back }] } or { error }
+ */
+export function tableRowFrames(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) } = {}) {
   if (!existsSync(table)) return { error: `没有现实表 ${table}` };
-  const { rows: all, fixtures, errors: tableErrors } = readFrontageTable(table);
-  if (tableErrors.length) return { error: tableErrors.join('\n') };
-  const rows = all.filter((r) => r.类 !== NO_DATA), nodata = all.length - rows.length;
-  if (!expanded.has(m)) expanded.set(m, expand(m));
-  const { buildings, boundary, finds } = expanded.get(m);
-  if (!rows.length && !fixtures.length) return { table, cell: CELL, road: ROAD, rows: 0, ok: 0, bad: 0, nodata, results: [] };
-  const real = realStreet(core, ROAD);
+  const { rows: all, errors } = readFrontageTable(table);
+  if (errors.length) return { error: errors.join('\n') };
+  // (The cell's own stretch of a street of two far apart: 环体路's north and south legs had been averaged into the
+  // stadium, B152; roadCheck's the same way.)
+  const real = realStreet(core, ROAD, { box: cellBox(CELL) });
   if (!real) return { error: `现实地图里没有 ${ROAD}` };
-  const { realPoint } = real;
-  /** How the game draws a building, as buildings.ts addBuilding decides: storeys, roof, ridge angle, walls. */
-  function looks(b) {
-    const traditional = b.s === STYLE.TRADITIONAL, modern = b.s === STYLE.MODERN;
-    // (b.ti: a white-tiled block, not one of the estates' walk-ups, buildings.ts.)
-    const xincun = modern && !b.ti && b.h <= 21 && pointInRing([b.p[0], b.p[1]], boundary);
-    let g = b.g, whiteFlats = false;
-    if (!g && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(b, 5) < (xincun ? 0.85 : 0.6)) {
-      const o = orientedBox(b.p);
-      if (Math.abs(ringArea(b.p)) > 0.82 * 4 * o.hl * o.hw && o.hw > 3 && o.hw < 14) {
-        g = [0, 0, o.ang, o.hl, o.hw, rand(b, 6) < (xincun ? 0.25 : 0.5) ? 1 : 0];
-        whiteFlats = xincun || rand(b, 7) < 0.7;
+  const fr = streetFrames(m, ROAD);
+  if (fr.error) return fr;
+  const out = [];
+  for (const r of all) {
+    if (r.类 === NO_DATA) continue;
+    const [axis, side] = SIDES[r.侧];
+    const t0 = +r.x从, t1 = +r.x到;
+    const F = fr.frameAt(...warp(...real.realPoint(axis, side, (t0 + t1) / 2)));
+    const [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
+    out.push({ line: r.line, row: r, F, u0, u1, back: r.退后m === '' ? null : +r.退后m });
+  }
+  return { rows: out };
+}
+
+/**
+ * 按面分墙和檐 (B151): a house another street's 现实表 row built (b.tr) stands in this street's rows too — a corner house,
+ * a house through the block — and each of its walls is as the table of the street it faces has it. The walls facing a 楼
+ * row of another street's table get that row's 墙 and 檐: b.fw, [edge, wall code (FACE_WALLS, 0 its own), eave bits (-1
+ * its own)] each, on the frames checkTable finds the rows by, which then judges the row's 墙 and 檐 on the main wall
+ * facing it (faceCheck). Not the walls facing the row that built it more squarely, nor any for a row of the same
+ * street's table of the next cell (one wall: the conflict list's). Every row whose band the house stands in, first row
+ * or not: more than the check reads, never less. Sets b.fw on m.buildings (build-mini, before it writes the map).
+ *   giveFaces(m, core, [[cell, road], …]) -> { houses, walls, clash, lostMain }
+ */
+export function giveFaces(m, core, tables) {
+  /** '<cell>-<road>' → line → { row, F, u0, u1, back }. */
+  const frames = new Map();
+  for (const [cell, road] of tables) {
+    const t = tableRowFrames(m, core, cell, road);
+    if (!t.error) frames.set(`${cell}-${road}`, new Map(t.rows.map((x) => [x.line, x])));
+  }
+  const tabled = m.buildings.map((b, i) => ({ b, i })).filter(({ b }) => b.tr).map((x) => {
+    const P = unflat(x.b.p), xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
+    return { ...x, P, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  });
+  /** House → edge → [wall code, eave bits]. */
+  const faces = new Map();
+  let clash = 0;
+  const lostMain = [];
+  for (const [key, rows] of frames) {
+    const road = key.slice(key.indexOf('-') + 1);
+    for (const x of rows.values()) {
+      const r = x.row;
+      if (r.类 !== '楼') continue;
+      const code = FACE_WALLS.indexOf(r.墙) + 1, ev = r.檐 ? eaveBits(r.檐) ?? -1 : -1;
+      if (!code && ev < 0) continue;
+      const { F, u0, u1 } = x, reach = (x.back ?? 0) + FIRST_ROW;
+      const band = [F.at(u0 - 1, F.w0 - 2), F.at(u1 + 1, F.w0 - 2), F.at(u0 - 1, F.w0 + reach + 25), F.at(u1 + 1, F.w0 + reach + 25)];
+      const bb = [Math.min(...band.map((q) => q[0])), Math.min(...band.map((q) => q[1])), Math.max(...band.map((q) => q[0])), Math.max(...band.map((q) => q[1]))];
+      for (const h of tabled) {
+        if (h.box[0] > bb[2] || h.box[2] < bb[0] || h.box[1] > bb[3] || h.box[3] < bb[1]) continue;
+        const k = h.b.tr.lastIndexOf(':'), byRoad = h.b.tr.slice(0, k), byLine = +h.b.tr.slice(k + 1);
+        if (byRoad === road) continue;
+        const UW = h.P.map(([px, py]) => F.uw(px, py)), us = UW.map((q) => q[0]), ws = UW.map((q) => q[1]);
+        const front = Math.min(...ws) - F.w0, far = Math.max(...ws) - F.w0;
+        if (far <= 0.3 || front > reach || front < -F.w0 - 0.5 || Math.min(Math.max(...us), u1) - Math.max(Math.min(...us), u0) <= 0) continue;
+        const A = frames.get(`${h.b.tc}-${byRoad}`)?.get(byLine)?.F;
+        const all = faceEdges(F, h.b.p), edges = all.filter((e) => !A || edgeFacing(A, h.b.p, e.e).facing < e.facing);
+        if (all.length && !edges.some((e) => e.e === all[0].e)) lostMain.push(`${key}:${r.line} #${h.i}`);
+        if (!edges.length) continue;
+        if (!faces.has(h.i)) faces.set(h.i, new Map());
+        const M = faces.get(h.i), n = h.P.length;
+        // (A face along two rows takes the row it runs along furthest: 乔司空巷's 0.2 m of the next row's ends gives way.)
+        for (const { e } of edges) {
+          const ua = UW[e][0], ub = UW[(e + 1) % n][0];
+          const ov = Math.min(Math.max(ua, ub), u1) - Math.max(Math.min(ua, ub), u0);
+          const was = M.get(e);
+          if (was && (was[0] !== code || was[1] !== ev) && Math.min(was[2], ov) > 1) clash++;
+          if (!was || ov > was[2]) M.set(e, [code, ev, ov]);
+        }
       }
     }
-    if (xincun || b.wt) whiteFlats = true;
-    const timber = traditional && (b.tm === 1 || (!b.wt && rand(b, 1) < 0.4));
-    const shutters = modern && !b.op && (b.sh === 1 || rand(b, 4) < 0.5);
-    // The facade's storeys (facadeAtlas.ts FACADE_LAYOUT): the ground one, then the upper ones; a part storey over half counts.
-    // (A clad block's storeys are a mall's, as its facade's: FACADE_LAYOUT StoneClad, B143.)
-    const [ground, upper] = b.sc || b.mp ? [4.5, 4.0] : traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
-    const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));
-    let wall;
-    // (A glass curtain wall all round, b.gw: 美罗商城 B105, a 现实表 row's 墙 玻璃.)
-    if (b.gw) wall = '玻璃';
-    else if (b.sc) wall = ['石材米', '石材灰', '石材红'][b.sc - 1];
-    else if (b.mp) wall = '金属板';
-    else if (b.cm) wall = '水泥';
-    else if (b.bk) wall = '清水砖';
-    else if (b.wt || b.ww || (traditional && !timber) || (modern && whiteFlats)) wall = '白' + (b.nw ? '新' : b.od ? '旧' : '一般');
-    else if (traditional) wall = '木';
-    else if (modern) wall = '瓷砖';
-    else wall = '其他';
-    return { storeys, roof: g ? '坡' : '平', ridge: g ? g[2] : null, hip: g ? g[5] !== ROOF_GABLE : false, wall, timber, shutters, randomRoof: g && !b.g };
   }
+  let walls = 0;
+  for (const [i, M] of faces) {
+    const fw = [];
+    for (const e of [...M.keys()].sort((p, q) => p - q)) { fw.push(e, M.get(e)[0], M.get(e)[1]); walls++; }
+    m.buildings[i].fw = fw;
+  }
+  // (The checks' copies of the houses, expand, are kept per map: let the next check copy the faces too.)
+  expanded.delete(m);
+  return { houses: faces.size, walls, clash, lostMain };
+}
 
-  // ----- per row: a frame on the compact map's street -----
+/**
+ * After giveFaces: the faces the check itself judges, set to the row that judges them (B151). giveFaces goes by the
+ * rows' geometry and, where a wall runs along two rows, by the longer stretch; the check takes a corner house into a
+ * row by its own first-row and middle-band rules, which a 1.5 m stretch either way can tip (人民路 西44/45, D6). Each
+ * judged wall takes its judging row's 墙 and 檐; two rows judging one wall differently are kept as giveFaces had them
+ * and handed back (a real clash, the conflict list's). One check of every table, ~30 s since T49.
+ */
+export function settleFaces(m, core, tables) {
+  const judged = new Map();
+  for (const [cell, road] of tables) {
+    const rep = checkTable(m, core, cell, road);
+    if (rep.error) continue;
+    for (const res of rep.results) for (const [i, e, code, ev] of res.faces ?? []) {
+      const k = `${i}:${e}`, was = judged.get(k);
+      if (!was) judged.set(k, { i, e, code, ev, rows: [`${cell}-${road}:${res.line}`] });
+      else { was.rows.push(`${cell}-${road}:${res.line}`); if (was.code !== code || was.ev !== ev) was.clash = true; }
+    }
+  }
+  let set = 0;
+  const clashes = [], clashKeys = [];
+  for (const x of judged.values()) {
+    if (x.clash) { clashes.push(`#${x.i} 面${x.e} ${x.rows.join('/')}`); clashKeys.push(`${x.i}:${x.e}`); continue; }
+    const b = m.buildings[x.i], M = new Map();
+    for (let q = 0; q + 2 < (b.fw?.length ?? 0); q += 3) M.set(b.fw[q], [b.fw[q + 1], b.fw[q + 2]]);
+    const was = M.get(x.e);
+    if (was && was[0] === x.code && was[1] === x.ev) continue;
+    M.set(x.e, [x.code, x.ev]);
+    b.fw = [...M.keys()].sort((p, q) => p - q).flatMap((e) => [e, ...M.get(e)]);
+    set++;
+  }
+  // (On the map, as cornerTaken: the check takes a wall two rows judge differently as theirs to settle, the conflict
+  // list's, not one row's fault; '<house>:<edge>'.)
+  m.faceClash = clashKeys;
+  expanded.delete(m);
+  return { judged: judged.size, set, clashes };
+}
+
+/**
+ * The water's rings with their edges filed by 2 m bands of y, once per map (ISSUES T49). The 楼 rows' water profile
+ * (B147) asks a point every 0.5 m along and 0.25 m back, up to 120 deep, against moat and canal rings of up to 5480
+ * corners: with every edge tried that was nine tenths of a table's check, 26 minutes for the town. Only an edge whose
+ * y range holds y can flip the ray, and every such edge is in y's band: the same edges, the same sum, the same answer
+ * as geometry.mjs pointInRing to the bit (136620 points tried, gate-slow/fuzz.mjs). Not build-mini's 1 m grid, which
+ * answers differently.
+ */
+const WET = new WeakMap();
+const BAND = 2;
+function banded(P) {
+  let y0 = Infinity;
+  for (const q of P) if (q[1] < y0) y0 = q[1];
+  const bands = [];
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const a = P[i][1], b = P[j][1];
+    const lo = Math.floor((Math.min(a, b) - y0) / BAND), hi = Math.floor((Math.max(a, b) - y0) / BAND);
+    for (let k = lo; k <= hi; k++) (bands[k] ??= []).push(i, j);
+  }
+  P.y0 = y0; P.bands = bands;
+  return P;
+}
+function inBanded(x, y, P) {
+  const band = P.bands[Math.floor((y - P.y0) / BAND)];
+  if (!band) return false;
+  let inside = false;
+  for (let k = 0; k < band.length; k += 2) {
+    const [xi, yi] = P[band[k]], [xj, yj] = P[band[k + 1]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function wetPolysOf(m) {
+  let w = WET.get(m);
+  if (w) return w;
+  w = (m.water?.polys ?? []).map((poly) => {
+    const P = banded(unflat(poly.p)), xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
+    return { P, H: (poly.hl ?? []).map((h) => banded(unflat(h))), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  });
+  WET.set(m, w);
+  return w;
+}
+
+/** frameAt (and frameOf) on the compact map's lines of street ROAD, as checkTable finds its rows. */
+function streetFrames(m, ROAD) {
   const miniSegs = [];
   for (const r of m.roads) {
     if (streetKey(r, m.names) !== ROAD) continue;
@@ -197,9 +338,79 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     if ((x - best.px) * -uy + (y - best.py) * ux < 0) { ux = -ux; uy = -uy; }
     // (Away from the street's other half, as build-mini's tableFrameAt: geometry.mjs awayFromOtherHalf, T47.)
     [ux, uy] = awayFromOtherHalf(ways, best.r, best.px, best.py, ux, uy);
-    const ox = best.px, oy = best.py;
-    return { ox, oy, ux, uy, ang: Math.atan2(uy, ux), at: (u, w) => [ox + ux * u - uy * w, oy + uy * u + ux * w], w0: best.r.w / 2 + frontOf(best.r) + 0.4, uw: (px, py) => [(px - ox) * ux + (py - oy) * uy, -(px - ox) * uy + (py - oy) * ux] };
+    const ox = best.px, oy = best.py, n = best.r.p.length;
+    // (end: the point is off the way's end, the frame's direction only the end piece's; r: the way.)
+    const end = Math.hypot(ox - best.r.p[0], oy - best.r.p[1]) < 0.01 || Math.hypot(ox - best.r.p[n - 2], oy - best.r.p[n - 1]) < 0.01;
+    return { ...frameOf(ox, oy, ux, uy, best.r.w / 2 + frontOf(best.r) + 0.4), end, r: best.r };
   }
+  function frameOf(ox, oy, ux, uy, w0) {
+    return { ox, oy, ux, uy, ang: Math.atan2(uy, ux), at: (u, w) => [ox + ux * u - uy * w, oy + uy * u + ux * w], w0, uw: (px, py) => [(px - ox) * ux + (py - oy) * uy, -(px - ox) * uy + (py - oy) * ux] };
+  }
+  return { miniSegs, frameAt, frameOf };
+}
+
+export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) } = {}) {
+  // (Not on mixed data: the map, the warp and the core of different runs move every row a few metres, T45.)
+  const mixed = dataMismatch(m);
+  if (mixed) return { error: mixed, mixed: true };
+  if (!existsSync(table)) return { error: `没有现实表 ${table}` };
+  const { rows: all, fixtures, errors: tableErrors } = readFrontageTable(table);
+  if (tableErrors.length) return { error: tableErrors.join('\n') };
+  const rows = all.filter((r) => r.类 !== NO_DATA), nodata = all.length - rows.length;
+  if (!expanded.has(m)) expanded.set(m, expand(m));
+  const { buildings, boundary, finds } = expanded.get(m);
+  if (!rows.length && !fixtures.length) return { table, cell: CELL, road: ROAD, rows: 0, ok: 0, bad: 0, nodata, results: [] };
+  // (The cell's own stretch of a street of two far apart: 环体路's north and south legs had been averaged into the
+  // stadium, B152; roadCheck's the same way.)
+  const real = realStreet(core, ROAD, { box: cellBox(CELL) });
+  if (!real) return { error: `现实地图里没有 ${ROAD}` };
+  const { realPoint } = real;
+  /** How the game draws a building, as buildings.ts addBuilding decides: storeys, roof, ridge angle, walls. */
+  function looks(b) {
+    const traditional = b.s === STYLE.TRADITIONAL, modern = b.s === STYLE.MODERN;
+    // (b.ti: a white-tiled block, not one of the estates' walk-ups, buildings.ts.)
+    const xincun = modern && !b.ti && b.h <= 21 && pointInRing([b.p[0], b.p[1]], boundary);
+    let g = b.g, whiteFlats = false;
+    if (!g && modern && !b.fl && b.h <= 24 && !b.hl?.length && rand(b, 5) < (xincun ? 0.85 : 0.6)) {
+      const o = orientedBox(b.p);
+      if (Math.abs(ringArea(b.p)) > 0.82 * 4 * o.hl * o.hw && o.hw > 3 && o.hw < 14) {
+        g = [0, 0, o.ang, o.hl, o.hw, rand(b, 6) < (xincun ? 0.25 : 0.5) ? 1 : 0];
+        whiteFlats = xincun || rand(b, 7) < 0.7;
+      }
+    }
+    if (xincun || b.wt) whiteFlats = true;
+    const timber = traditional && (b.tm === 1 || (!b.wt && rand(b, 1) < 0.4));
+    const shutters = modern && !b.op && (b.sh === 1 || rand(b, 4) < 0.5);
+    // The facade's storeys (facadeAtlas.ts FACADE_LAYOUT): the ground one, then the upper ones; a part storey over half counts.
+    // (A clad block's storeys are a mall's, as its facade's: FACADE_LAYOUT StoneClad, B143.)
+    const [ground, upper] = b.sc || b.mp ? [4.5, 4.0] : traditional ? [3.4, 3.0] : modern ? (xincun ? [2.6, 2.9] : [shutters ? 3.6 : 3.2, 3.0]) : b.s === STYLE.COMMERCIAL ? [4.5, 4.0] : [3.4, 3.0];
+    const storeys = Math.max(1, 1 + Math.round((b.h - ground) / upper));
+    let wall;
+    // (A glass curtain wall all round, b.gw: 美罗商城 B105, a 现实表 row's 墙 玻璃.)
+    if (b.gw) wall = '玻璃';
+    else if (b.sc) wall = ['石材米', '石材灰', '石材红'][b.sc - 1];
+    else if (b.mp) wall = '金属板';
+    else if (b.cm) wall = '水泥';
+    else if (b.bk) wall = '清水砖';
+    else if (b.wt || b.ww || (traditional && !timber) || (modern && whiteFlats)) wall = '白' + (b.nw ? '新' : b.od ? '旧' : '一般');
+    else if (traditional) wall = '木';
+    else if (modern) wall = '瓷砖';
+    // (The landmarks as buildings.ts draws them, B152: a temple hall's yellow walls, a church's pink render or bare brick,
+    // a garden hall's or a pavilion's timber lattice; they had all read 其他, whatever the table had.)
+    else if (b.s === STYLE.TEMPLE) wall = '黄';
+    else if (b.s === STYLE.GARDEN || b.s === STYLE.PAVILION) wall = '木';
+    else if (b.s === STYLE.CIVIC && b.lm === LOOK.CHURCH_PINK) wall = '粉';
+    else if (b.s === STYLE.CIVIC && [LOOK.CHURCH_RED, LOOK.CHURCH_GREY, LOOK.RED_BRICK].includes(b.lm)) wall = '清水砖';
+    // (A church tower takes its church's look by lmf: 宫巷's pink, the others' brick.)
+    else if (b.s === STYLE.CIVIC && b.lm === LOOK.TOWER) wall = ['清水砖', '粉', '清水砖'][b.lmf ?? 0] ?? '清水砖';
+    else wall = '其他';
+    return { storeys, roof: g ? '坡' : '平', ridge: g ? g[2] : null, hip: g ? g[5] !== ROOF_GABLE : false, wall, timber, shutters, randomRoof: g && !b.g };
+  }
+
+  // ----- per row: a frame on the compact map's street -----
+  const frames = streetFrames(m, ROAD);
+  if (frames.error) return frames;
+  const { miniSegs, frameAt, frameOf } = frames;
 
   for (const r of rows) {
     const [axis, side] = SIDES[r.侧];
@@ -226,17 +437,14 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
   };
   // (The water behind each 楼 row: where the compact map leaves less room than its 退后m and depth, build-mini shrinks
   // both by one ratio, lib/frontageTable.mjs backByWater, B147.)
-  const wetPolys = (m.water?.polys ?? []).map((w) => {
-    const P = unflat(w.p), xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
-    return { P, H: (w.hl ?? []).map(unflat), box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
-  });
+  const wetPolys = wetPolysOf(m);
   for (const r of rows) {
     if (r.类 !== '楼') continue;
     // (Only the water near the row, 31 m round its ends.)
     const ends = [r.F.at(r.u0, r.F.w0), r.F.at(r.u1, r.F.w0)], R = 31;
     const bx = [Math.min(ends[0][0], ends[1][0]) - R, Math.min(ends[0][1], ends[1][1]) - R, Math.max(ends[0][0], ends[1][0]) + R, Math.max(ends[0][1], ends[1][1]) + R];
     const near = wetPolys.filter(({ box }) => box[0] <= bx[2] && box[2] >= bx[0] && box[1] <= bx[3] && box[3] >= bx[1]);
-    const wetAt = (x, y) => near.some(({ P, H, box }) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && pointInRing([x, y], P) && !H.some((h) => pointInRing([x, y], h)));
+    const wetAt = (x, y) => near.some(({ P, H, box }) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && inBanded(x, y, P) && !H.some((h) => inBanded(x, y, h)));
     r.wetProf = near.length ? waterProfile(r.F, r.u0, r.u1, wetAt) : [];
     r.wetRoom = waterRoom(r.wetProf);
     r.wetBest = r.wetProf.length ? Math.max(...r.wetProf.map((q) => q[1])) : Infinity;
@@ -348,11 +556,11 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       }
       case '矮墙': {
         const segs = finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), n = segsIn(r, segs, w1);
-        return { what: '矮墙', n, ok: n > 0 && longEnough(r, segs, w1) };
+        return { what: '矮墙', n, ok: n > 0 && longEnough(r, segs, w1), segs };
       }
       case '漏窗墙': {
         const segs = (m.gardenWalls ?? []).flatMap((p) => { const out = []; for (let i = 0; i + 3 < p.length; i += 2) out.push(p.slice(i, i + 4)); return out; }), n = segsIn(r, segs, w1);
-        return { what: '园墙', n, ok: n > 0 && longEnough(r, segs, w1) };
+        return { what: '园墙', n, ok: n > 0 && longEnough(r, segs, w1), segs };
       }
       case '月洞门墙': {
         const g = m.gardenGates ?? [];
@@ -451,6 +659,9 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     // (The houses this row stands over that another row built — another street's corner house, or this street's in the
     // next cell's table — by index: table-conflicts.mjs compares the two rows, T47. Not in the JSON.)
     Object.defineProperty(res, 'shares', { value: new Set((r.skipped ?? []).map((b) => b.i)) });
+    // (The other tables' houses whose wall toward this street the row judges: [house, edge, wall code, eave bits], for
+    // settleFaces; not in the JSON.)
+    Object.defineProperty(res, 'faces', { value: [] });
     const len = r.u1 - r.u0;
     res.miniLen = +len.toFixed(1);
     // (The row laid out on the compact map, for frontage-lint; not in the JSON.)
@@ -465,6 +676,26 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     /** A corner house another street's table built (b.tr): that row's, neither this row's house nor in its way. */
     const foreign = (x) => x.b.tr && !ownTable(x.b);
     const corner = (x) => { res.shares.add(x.b.i); res.notes.push(`第 ${x.b.i} 号楼是${x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); };
+    // (Its wall toward this street is this row's all the same: build-mini gives it this row's 墙 and 檐, b.fw, B151; its
+    // storeys and roof are the other row's. Not a house this street's table of the next cell built, whose wall is the
+    // same one: two rows on one wall are the conflict list's, T47.)
+    const faceCheck = (b) => {
+      const k = b.tr.lastIndexOf(':');
+      if (b.tr.slice(0, k) === ROAD || !(r.墙 || r.檐)) return;
+      const main = faceEdges(r.F, b.p)[0];
+      if (!main) { res.notes.push(`第 ${b.i} 号转角楼没有朝这条街的墙，墙和檐不查`); return; }
+      const fw = b.fw ?? [];
+      let wall = looks(b).wall, ev = b.ev ?? 0, own = false;
+      for (let q = 0; q + 2 < fw.length; q += 3) if (fw[q] === main.e) { if (fw[q + 1]) wall = FACE_WALLS[fw[q + 1] - 1]; if (fw[q + 2] >= 0) ev = fw[q + 2]; own = true; }
+      res.faces.push([b.i, main.e, FACE_WALLS.indexOf(r.墙) + 1, r.檐 ? eaveBits(r.檐) ?? -1 : -1]);
+      const tag = `第 ${b.i} 号转角楼朝这条街的面${own ? '' : '（没有按面记，照整栋）'}`;
+      // (A wall two rows judge and write down differently, settleFaces's m.faceClash: one wall, one look, the other
+      // row's; a conflict for the list, table-conflicts, B151.)
+      const clash = own && (m.faceClash ?? []).includes(`${b.i}:${main.e}`);
+      const bad = (k, want, got) => clash ? res.notes.push(`${tag}${k}照另一行（${got}），这面两行记得不一样，见转角冲突`) : res.problems.push({ 项: k, 表: want, 游戏: `${tag} ${got}` });
+      if (r.墙 && WALLS.includes(r.墙) && r.墙 !== wall) bad('墙', r.墙, wall);
+      if (r.檐 && eaveBits(r.檐) != null && eaveBits(r.檐) !== ev) bad('檐', r.檐, eaveNames(ev));
+    };
     // Government offices are left as they are (sweep.md): neither built to the panorama nor checked.
     if (r.类 === '政府') { res.unchecked.push('政府机关（照规矩不做、不查）'); results.push(res); continue; }
     if (r.类 === '楼') {
@@ -485,14 +716,30 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       if (free < 2.5 && !mine.length) { res.unchecked.push(`缩小版里这段除去别的路只剩 ${free.toFixed(1)} m（要人看）`); results.push(res); continue; }
       // (No house of its own, but another street's table's corner house stands on it: that is the house, judged there.)
       const cornerHere = !mine.length && r.found.filter((x) => foreign(x) && x.front < b1 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
-      if (cornerHere && cornerHere.length) { for (const x of cornerHere) corner(x); results.push(res); continue; }
+      // (build-mini's own verdict, B150: whether it left the row to a corner house it cannot tell from the map, which
+      // shows the house but not that the row had nothing free; a row passing on the map alone is marked for the scan.)
+      const taken = (m.cornerTaken ?? []).includes(`${CELL}-${ROAD}:${r.line}`);
+      // (Only build-mini's record says the row was left to the corner house: one the map alone shows standing there, where
+      // build-mini built the row's own house or nothing, is a row without its house, B151 tightening B150.)
+      const leftTo = (list) => {
+        for (const x of list) { corner(x); if (taken) faceCheck(x.b); }
+        if (!taken) res.problems.push({ 项: '有楼', 表: `楼${r.back != null ? `（退后 ${r.back} m）` : ''}`, 游戏: `这段第一排只有别的表的转角楼 ${list.map((x) => `第 ${x.b.i} 号（${x.b.tr}）`).join('、')}，build-mini 没记「转角楼占了」` });
+        res.ok = !res.problems.length;
+        results.push(res);
+      };
+      if (cornerHere && cornerHere.length) { leftTo(cornerHere); continue; }
       // (Or one counted to a neighbouring row but standing over this row's middle where build-mini looks before it builds
-      // («转角楼占了»): 菉葭巷 南24, its setback shrunk by the water onto 临顿路 东15/16's corner houses, E4; B147.)
+      // («转角楼占了»): 菉葭巷 南24, its setback shrunk by the water onto 临顿路 东15/16's corner houses, E4; B147. The same
+      // band as build-mini's, lib/frontageTable.mjs cornerHousesOn, B150.)
       if (!mine.length) {
-        const q4 = Math.min(1.5, (r.u1 - r.u0) / 4), bk = Math.max(r.backW ?? 0, 0.2);
-        const band = near.filter((b) => b.tr && !ownTable(b)).map((b) => ({ b, ...inFrame(b, r) })).filter((x) => Math.min(x.bu1, r.u1 - q4) - Math.max(x.bu0, r.u0 + q4) > 0 && x.front < bk + 1.5 && x.far > bk);
-        if (band.length) { for (const x of band) corner(x); results.push(res); continue; }
+        const bk = Math.max(r.backW ?? 0, 0.2), theirs = near.filter((b) => b.tr && !ownTable(b));
+        const on = new Set(cornerHousesOn(r.F, r.u0, r.u1, r.F.w0 + bk, theirs.map((b) => b.p)));
+        const band = theirs.filter((b) => on.has(b.p)).map((b) => ({ b, ...inFrame(b, r) }));
+        if (band.length) { leftTo(band); continue; }
       }
+      // (Only other tables' corner houses in its first row, and build-mini left the row to them: no 占满 to ask of it, the
+      // meeting with its neighbours still is; F6-无名17 北7 was judged for 占满, B150.)
+      const leftToCorner = taken && mine.length && mine.every((d) => foreign(d.x));
       if (!mine.length) res.problems.push({ 项: '有楼', 表: `楼${r.back != null ? `（退后 ${r.back} m）` : ''}`, 游戏: r.found.length ? `这段第一排没有楼（附近的楼退后 ${r.found.map((x) => x.front.toFixed(1)).join('、')} m）` : '这段没有楼' });
       else {
         const cover = (() => {
@@ -505,12 +752,36 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         // (For the meeting check below. Each row has its own frame: the ends as points on the map too, for the next row's.)
         const ea = Math.min(...mine.map((d) => d.x.bu0)), eb = Math.max(...mine.map((d) => d.x.bu1));
         Object.defineProperty(res, 'ext', { value: { a: ea, b: eb, pa: r.F.at(ea, r.F.w0), pb: r.F.at(eb, r.F.w0), back: Math.min(...mine.map((d) => d.x.front)), tback: r.back ?? 0, road: roadLen } });
-        if (cover * len / Math.max(free, 0.1) < 0.5 && free > 2 * TOL) res.problems.push({ 项: '占满', 表: `楼占这段 ${len.toFixed(1)} m${roadLen > 0.5 ? `（除去别的路 ${free.toFixed(1)} m）` : ''}`, 游戏: `楼只占 ${(cover * len / Math.max(free, 0.1) * 100).toFixed(0)}%` });
+        // (薄片楼, B156: the deepest of the row's own houses under min(4 m, the depth build-mini allowed it, m.tableDepth —
+        // not set for a house in a wall, one the water holds back, a gatehouse, lean-to, walk, pavilion or house over the
+        // lane). Printed only, not 不对, until it has caught something, T48.)
+        const dq = m.tableDepth?.[`${CELL}-${ROAD}:${r.line}`];
+        const ownHouses = mine.filter((d) => d.x.b.tr === `${ROAD}:${r.line}` && d.x.b.p?.length === 8);
+        if (dq != null && ownHouses.length) {
+          // (Depth across the street, square to the frame there, not the house's shorter side: a narrow deep house's is its
+          // frontage.)
+          const across = (d) => {
+            const u = (d.x.bu0 + d.x.bu1) / 2, [ax, ay] = r.F.at(u, r.F.w0), [bx, by] = r.F.at(u, r.F.w0 + 1), L = Math.hypot(bx - ax, by - ay) || 1;
+            const p = d.x.b.p, w = [0, 2, 4, 6].map((k) => ((p[k] - ax) * (bx - ax) + (p[k + 1] - ay) * (by - ay)) / L);
+            return Math.max(...w) - Math.min(...w);
+          };
+          const built = Math.max(...ownHouses.map(across));
+          if (built < Math.min(4, dq) - 0.25) { res.notes.push(`薄片楼：进深 ${built.toFixed(1)} m，build-mini 允许 ${dq} m（只打印不拦，B156）`); res.thin = +built.toFixed(1); }
+        }
+        if (leftToCorner) res.notes.push('build-mini 记了「转角楼占了」，不查占满');
+        else if (cover * len / Math.max(free, 0.1) < 0.5 && free > 2 * TOL) res.problems.push({ 项: '占满', 表: `楼占这段 ${len.toFixed(1)} m${roadLen > 0.5 ? `（除去别的路 ${free.toFixed(1)} m）` : ''}`, 游戏: `楼只占 ${(cover * len / Math.max(free, 0.1) * 100).toFixed(0)}%` });
+        const tower = (b) => b.s === STYLE.CIVIC && b.lm === LOOK.TOWER;
+        const towerStoreys = r.朝向 === '山墙朝街' ? Math.max(0, ...mine.filter((d) => tower(d.x.b)).map((d) => d.层数)) : 0;
         for (const d of mine) {
           const tag = `第 ${d.i} 号${d.infill ? '小屋' : '楼'}`;
           // (A corner house another street's table built, b.tr '<road>:<line>': that row's to judge, sweep-plan 第 5 步.)
-          if (foreign(d.x)) { res.shares.add(d.i); res.notes.push(`${tag}是${d.x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); continue; }
-          if (r.层数 !== '' && +r.层数 !== d.层数) res.problems.push({ 项: '层数', 表: r.层数, 游戏: `${tag} ${d.层数} 层（高 ${d.h} m）` });
+          if (foreign(d.x)) { res.shares.add(d.i); res.notes.push(`${tag}是${d.x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); faceCheck(d.x.b); continue; }
+          // (A church's tower with its church on the row too: the church is the row's house, the tower part of it — 宫巷's
+          // two flat-topped towers either side of 乐群社会堂's gable, B152. On the gable's street, 山墙朝街, the storeys are
+          // the towers' as the table counts them there; on its side, 檐口顺街, the church's own.)
+          if (tower(d.x.b) && mine.some((e) => !tower(e.x.b) && e.x.b.s === STYLE.CIVIC)) { res.notes.push(`${tag}是教堂的塔，按教堂查`); continue; }
+          const storeysHere = d.x.b.s === STYLE.CIVIC && !tower(d.x.b) && towerStoreys ? Math.max(d.层数, towerStoreys) : d.层数;
+          if (r.层数 !== '' && +r.层数 !== storeysHere) res.problems.push({ 项: '层数', 表: r.层数, 游戏: `${tag} ${storeysHere} 层（高 ${d.h} m${storeysHere !== d.层数 ? '，算两边的塔' : ''}）` });
           if (r.屋顶 && r.屋顶 !== d.L.roof) res.problems.push({ 项: '屋顶', 表: r.屋顶, 游戏: `${tag} ${d.屋顶}` });
           // (A pitched roof on two storeys or more has to show from across the street: its rise over the eaves, as
           // buildings.ts addPitchedRoof draws it at the least, with roofRules.json's floor; B141 → B145.)
@@ -547,10 +818,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
             else if (r.墙 !== d.L.wall) res.problems.push({ 项: '墙', 表: r.墙, 游戏: `${tag} ${d.L.wall}` });
           }
           // (The tiled pent eaves, B144: the house's ev against the 檐 cell's bits.)
-          if (r.檐 && eaveBits(r.檐) != null && eaveBits(r.檐) !== (d.x.b.ev ?? 0)) {
-            const names = (bits) => Object.entries({ 底层: 1, 每层: 2, 顶: 4 }).filter(([, k]) => bits & k).map(([n]) => n).join('、') || '无';
-            res.problems.push({ 项: '檐', 表: r.檐, 游戏: `${tag} ${names(d.x.b.ev ?? 0)}` });
-          }
+          if (r.檐 && eaveBits(r.檐) != null && eaveBits(r.檐) !== (d.x.b.ev ?? 0)) res.problems.push({ 项: '檐', 表: r.檐, 游戏: `${tag} ${eaveNames(d.x.b.ev ?? 0)}` });
         }
         if (r.沿街 === '围墙' && r.back >= 2) {
           const segs = finds.filter((f) => f[4] === FIND.LowWall).map((f) => f.slice(0, 4)), w1 = r.back - 0.5;
@@ -560,14 +828,35 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     } else {
       // (A 退后m under 4 m on a row with no house is taken as the first row's 3 m: nothing stands right on the pavement.)
       const limit = r.back == null ? FIRST_ROW : Math.max(r.back - 1, 3);
+      const look = lookUp(r);
+      // (墙后楼免检, B152: a temple's, a garden's, a pagoda's or a landmark's hall right behind the row's wall — 狮子林's
+      // halls behind its 5 m white wall on 园林路, 城隍庙's behind its yellow wall on 无名5, 北寺塔 behind 报恩寺's — is the
+      // panorama's, the wall's tiles under its eaves. Only where the row's wall is found, runs in front of most of
+      // the building's stretch, and the building stands wholly behind it; anything else in the first 6 m is still in the way.)
+      const LANDMARK = [STYLE.TEMPLE, STYLE.PAGODA, STYLE.MUSEUM, STYLE.GARDEN, STYLE.PAVILION, STYLE.CIVIC];
+      const behindWall = (x) => {
+        if (!look?.ok || !look.segs || !LANDMARK.includes(x.b.s) || x.b.tr) return false;
+        const a = Math.max(x.bu0, r.u0 - TOL), z = Math.min(x.bu1, r.u1 + TOL);
+        // (Along 0.6 of its stretch at least: at a corner the junction's kerb keeps the wall off its first metres, the
+        // building's end there facing the other street — 城隍庙's 头门 on 景德路, its side on 无名5.)
+        if (z - a < 0.3 || rowCover(r.F, a, z, look.segs, x.front) < 0.6) return false;
+        // The wall's line along the building: its back face within the front by 0.1 m at least.
+        let wallW = -Infinity;
+        // (Along each piece every half metre: a 28 m piece's ends and middle all fell outside 云林逸韵's stretch on 园林路 12.)
+        for (const [ax, ay, bx, by] of look.segs) for (let k = 0, n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5)); k <= n; k++) {
+          const [u, w] = r.F.uw(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n);
+          if (u >= a - 1 && u <= z + 1 && w - r.F.w0 < x.front) wallW = Math.max(wallW, w - r.F.w0);
+        }
+        return wallW > -3 && x.front >= wallW + 0.2;
+      };
       for (const x of firstRow(r.found, lo, hi)) {
         if (x.front >= limit) continue;
         if (foreign(x)) { corner(x); continue; }
+        if (behindWall(x)) { res.notes.push(`第 ${x.b.i} 号楼是墙后的地标（前脸离人行道后沿 ${x.front.toFixed(1)} m），墙在它前面，不按「不能有楼」查`); continue; }
         // (A building that is mostly another row's, past this one's ends, is that row's.)
         const d = describe(x);
         res.problems.push({ 项: '不能有楼', 表: `${r.类}${r.back != null ? `（楼退后 ${r.back} m）` : ''}`, 游戏: `第 ${d.i} 号${d.infill ? '小屋' : '楼'} ${d.层数} 层，前脸离人行道后沿 ${d.退后} m，占这段 ${d.占} m` });
       }
-      const look = lookUp(r);
       if (look) {
         res.lookup = { what: look.what, n: look.n };
         // (Not found where the compact map has the row mostly on another road, inside a junction: for a person to look at.)
@@ -599,8 +888,20 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
   for (const f of fixtures) {
     const [axis, side] = SIDES[f.侧], t = (+f.x从 + +f.x到) / 2, at = warp(...realPoint(axis, side, t));
     const res = { line: f.line, 侧: f.侧, x从: +f.x从, x到: +f.x到, 类: f.类, ok: true, problems: [], notes: [], buildings: [], unchecked: [], miniLen: 0 };
-    const F = frameAt(...at);
+    let F = frameAt(...at);
     if (!F) { res.unchecked.push('游戏里找不到这条街在这里（要人看）'); results.push(res); continue; }
+    // (Off the end of the street's way in the game — the rest of the lane not on the compact map — along the real
+    // street there, not the end piece's bearing: 无名3 西150's lamp 15 m past a 5 m stub whose end had turned, r3.)
+    if (F.end) {
+      const a = warp(...realPoint(axis, side, t - 2)), b = warp(...realPoint(axis, side, t + 2));
+      let ux = b[0] - a[0], uy = b[1] - a[1];
+      const L = Math.hypot(ux, uy);
+      if (L > 0.1) {
+        ux /= L; uy /= L;
+        if ((at[0] - F.ox) * -uy + (at[1] - F.oy) * ux < 0) { ux = -ux; uy = -uy; }
+        F = { ...frameOf(F.ox, F.oy, ux, uy, F.w0), end: true, r: F.r };
+      }
+    }
     const uf0 = F.uw(...at)[0], R = FIX_REACH[f.类];
     let uf = uf0;
     // (Its place squeezed onto a crossing street's carriageway, which the compact map keeps at full width while it
@@ -614,7 +915,10 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         if (c != null) { res.notes.push(`表的位置在缩小版里落在横街车行道上，也从 ${d} m 外路边量`); uf = c; break; }
       }
     }
-    const hit = THINGS[f.类]().find(([x, y]) => { const [u, w] = F.uw(x, y); return (Math.abs(u - uf) <= R || Math.abs(u - uf0) <= R) && w >= -1 && w <= F.w0 + 4; });
+    // (From the middle line: a service road's belt on its left, vl, is the street's middle, the bus stop's island on it
+    // — 西北街 南-118, r3.)
+    const wMin = F.r?.vl ? -F.r.w / 2 - 1 : -1;
+    const hit = THINGS[f.类]().find(([x, y]) => { const [u, w] = F.uw(x, y); return (Math.abs(u - uf) <= R || Math.abs(u - uf0) <= R) && w >= wMin && w <= F.w0 + 4; });
     if (hit) res.lookup = { what: f.类, n: `在 (${hit[0]},${hit[1]})` };
     else { res.problems.push({ 项: '有无', 表: f.类, 游戏: `这一侧前后 ${R} m 里没有` }); res.ok = false; }
     results.push(res);

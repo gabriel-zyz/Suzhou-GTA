@@ -925,11 +925,32 @@ export class Traffic {
 
   // ---------- network ----------
 
+  private slowEdge(e: GraphEdge): boolean {
+    return !e.gated && !e.elevated && e.k <= RoadClass.Pedestrian && !walkOnly(e) && e.w >= 2.6;
+  }
+
+  private slowIslandIds: Set<number> | null = null;
+  /**
+   * The edges of the slow ones' network cut off from every road a car can take (no edge of k ≤ Minor among those joined
+   * to them): a runabout spawned there went round its 22 m and stood, 中张家巷 #3048 (B156 r8). None spawn or route there.
+   */
+  private slowIslands(): Set<number> {
+    if (this.slowIslandIds) return this.slowIslandIds;
+    const parent = new Map<number, number>();
+    const find = (n: number): number => { let r = n; while (parent.get(r) !== r) r = parent.get(r)!; let c = n; while (c !== r) { const nx = parent.get(c)!; parent.set(c, r); c = nx; } return r; };
+    const slow = this.graph.edges.filter((e) => this.slowEdge(e));
+    for (const e of slow) { if (!parent.has(e.a)) parent.set(e.a, e.a); if (!parent.has(e.b)) parent.set(e.b, e.b); parent.set(find(e.a), find(e.b)); }
+    const reaches = new Set<number>();
+    for (const e of slow) if (e.k <= RoadClass.Minor) reaches.add(find(e.a));
+    this.slowIslandIds = new Set(slow.filter((e) => !reaches.has(find(e.a))).map((e) => e.id));
+    return this.slowIslandIds;
+  }
+
   private allows(type: number, e: GraphEdge): boolean {
     // The sightseeing carts: the pedestrian streets only.
     // (Not the stone streets: no cart on 平江路, B129, the user 11-06.)
     if (type === WALK) return (e.s === RoadStandard.Pedestrian || (e.k === RoadClass.Pedestrian && e.s !== RoadStandard.Stone)) && !e.elevated && e.w >= 4;
-    if (type === SLOW) return !e.gated && !e.elevated && e.k <= RoadClass.Pedestrian && !walkOnly(e) && e.w >= 2.6;
+    if (type === SLOW) return this.slowEdge(e) && !this.slowIslands().has(e.id);
     // No e-bikes on the expressways; buses keep to the main roads; no town traffic behind a barrier gate.
     if (e.gated && !isCycle(type as VehicleType)) return false;
     // (Nor the lanes and the paved streets, whatever their width or class in the data: a 55 down 桃花坞大街's 6.5 m
