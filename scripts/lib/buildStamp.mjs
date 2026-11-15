@@ -9,9 +9,15 @@
 //   - build-mini puts { warpKey, coreHash } of the run into the compact map's meta.build; miniWarp.mjs dataMismatch
 //     compares them with the warp file and the core file the checks read, and the checks refuse when they differ.
 
+//   - generatorCode(root): build-mini's own code — the closure of its local imports, static and dynamic, each file's sha1
+//     with whole-line comments and blank lines left out — { hash, files }, the checks' files (CHECK_ONLY) hashed apart
+//     ({ checks, checkHash }); build-mini stores it as meta.build.code and miniWarp.mjs codeMismatch names the generator
+//     files changed since (R9, ISSUES T52: round 8 checked data a changed generator had not made), checkCodeChanged the
+//     checks' (printed only, T54). tableHashes(root): each 现实表 and 路面表's sha1, stored beside it and only printed when changed.
+
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix } from 'node:path';
 
 export const LOCK = 'data/cache/build.lock';
 
@@ -68,4 +74,63 @@ export function buildLock(root, script) {
   }
   console.error(`[lock] 拿不到 ${LOCK}`);
   process.exit(3);
+}
+
+/** A source file's sha1 without its whole-line comments and blank lines (a comment edited doesn't make the data stale). */
+const codeSha = (src) => sha1(src.split(/\r?\n/).filter((l) => { const t = l.trim(); return t && !t.startsWith('//') && !t.startsWith('/*') && !t.startsWith('*'); }).join('\n'));
+
+/**
+ * The checks' files: what build-mini imports only after the map is written (the invariants' diff, the 回退 check, the
+ * corner clashes) and what only the checks import (the lints, surface-diff). Their code is hashed apart (`checkHash`):
+ * a check edited is printed, not a stale map (T54: round 9 had to regenerate for edits to the checks alone).
+ * frontageCheck and roadCheck stay the generator's: build-mini lays lamps and settles faces by them before writing.
+ */
+export const CHECK_ONLY = new Set(['scripts/lib/frontageLint.mjs', 'scripts/lib/roadLint.mjs', 'scripts/lib/surfaceDiff.mjs',
+  'scripts/lib/invariantDiff.mjs', 'scripts/lib/tableConflicts.mjs', 'scripts/lib/sweepGate.mjs']);
+
+const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+const hashOf = (files) => sha1(Object.entries(files).map(([f, h]) => `${f} ${h}`).join('\n'));
+const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+
+/**
+ * build-mini's code: the closure of its relative imports (static, dynamic, bare) without the checks' files,
+ * { hash, files: { path: sha1 }, checks: { path: sha1 } (CHECK_ONLY and what only they import), checkHash, leaks }.
+ * `leaks`: a generator file importing a check's file ('a -> b'), so a check's code would shape the data; build-mini's
+ * own dynamic imports after it writes the map (`writeAtomic(OUT`) are the one exception.
+ */
+export function generatorCode(root, entry = 'scripts/build-mini.mjs') {
+  const files = {}, checks = {}, leaks = [], todo = [entry], checkTodo = [];
+  const sources = {};
+  const read = (f) => { if (!(f in sources)) { try { sources[f] = readFileSync(join(root, f), 'utf8'); } catch { sources[f] = null; } } return sources[f]; };
+  while (todo.length) {
+    const f = todo.pop();
+    if (f in files) continue;
+    const src = read(f);
+    if (src === null) continue;
+    files[f] = codeSha(src);
+    const written = f === entry ? src.indexOf('writeAtomic(OUT') : -1;
+    for (const m of src.matchAll(IMPORT_RE)) {
+      const to = posix.normalize(posix.join(posix.dirname(f), m[1]));
+      if (!CHECK_ONLY.has(to)) { todo.push(to); continue; }
+      checkTodo.push(to);
+      if (!(written >= 0 && m.index > written && /^import\s*\(/.test(m[0]))) leaks.push(`${f} -> ${to}`);
+    }
+  }
+  while (checkTodo.length) {
+    const f = checkTodo.pop();
+    if (f in checks || f in files) continue;
+    const src = read(f);
+    if (src === null) continue;
+    checks[f] = codeSha(src);
+    for (const m of src.matchAll(IMPORT_RE)) checkTodo.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  }
+  const gen = sorted(files), chk = sorted(checks);
+  return { hash: hashOf(gen), files: gen, checks: chk, checkHash: hashOf(chk), leaks: [...new Set(leaks)] };
+}
+
+/** Each table under docs/sweep (现实表, 路面表) and its sha1. */
+export function tableHashes(root) {
+  const dir = join(root, 'docs/sweep'), out = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.tsv')).sort()) out[f] = sha1(readFileSync(join(dir, f)));
+  return out;
 }

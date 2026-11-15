@@ -632,12 +632,27 @@ export class Ragdoll {
       this.feet.set(p[PELVIS * 3] - v3.x * f, g0, p[PELVIS * 3 + 2] - v3.z * f);
       if (Math.abs(world.ground(this.feet.x, -this.feet.z, g0) - g0) < 0.4) break;
     }
-    // Lying by a wall, the feet the clip puts them on may be in it: up clear of it.
-    pos2.x = this.feet.x;
-    pos2.y = -this.feet.z;
-    world.solid(pos2, 0.3, this.feet.y);
-    this.feet.x = pos2.x;
-    this.feet.z = -pos2.y;
+    // Lying by a wall, the feet the clip puts them on may be in it, or past it. Pushed once by the walls then the posts,
+    // a shop's flower pot 0.17 m off the glass pushed them back into it (临顿路 (167,688), ISSUES P25 复发). So: the hips
+    // pushed till walls and posts both leave them alone, then a walk from there toward the clip's feet in 0.1 m steps,
+    // keeping the last spot nothing moves; the feet stay on the hips' side and never go through a wall.
+    const hx = p[PELVIS * 3], hy = -p[PELVIS * 3 + 2], fx = this.feet.x, fy = -this.feet.z;
+    let bx = hx, by = hy;
+    for (let k = 0; k < 6; k++) {
+      pos2.x = bx; pos2.y = by; world.solid(pos2, 0.3, this.feet.y);
+      const m = Math.hypot(pos2.x - bx, pos2.y - by);
+      bx = pos2.x; by = pos2.y;
+      if (m < 0.005) break;
+    }
+    const n = Math.ceil(Math.hypot(fx - bx, fy - by) / 0.1);
+    for (let i = 1; i <= n; i++) {
+      const cx = bx + (fx - bx) / (n - i + 1), cy = by + (fy - by) / (n - i + 1);
+      pos2.x = cx; pos2.y = cy; world.solid(pos2, 0.3, this.feet.y);
+      if (Math.hypot(pos2.x - cx, pos2.y - cy) > 0.005) break;
+      bx = cx; by = cy;
+    }
+    this.feet.x = bx;
+    this.feet.z = -by;
     // As it lies, in that frame, to blend from.
     this.frameOf(this.lying);
   }

@@ -12,9 +12,11 @@
 // current numbers into the baseline (do this only after looking at why they changed, and say so
 // in ISSUES); --headed shows the browser; --detail prints every check's places, passing ones too;
 // --seeds=5,6,7,8 runs the traffic and crowd simulation from other seeds than 1–4 (telling noise
-// from a real change, T20; don't --update from it).
+// from a real change, T20; don't --update from it); --fresh draws every surface-diff tile again, not from its cache
+// (checkpoints: before a commit or a round's verdict, B143 复发).
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,14 +49,16 @@ const CHECKS = {
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
   'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查、已过关格不回退（条；回退或数据不是同一次生成的直接算变差）', 'T31 T45', 0],
+  'gen-code-selftest': ['生成、核对两组代码分开算哈希：改核对文件生成哈希不变、改生成文件会变、生成 import 核对报漏（没报的次数）', 'T54', 0],
+  'gen-code': ['缩小版是现在的生成代码生成的（build-mini 的 import 闭包哈希对不上算 1；改过的表只打印）', 'T52', 0],
   'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一栋楼报回退，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对（没报的次数）', 'T35', 0],
-  'frontage-tables': ['现实表过表检、照表核对全对（不对的表）', 'T35', 0],
+  'frontage-tables': ['现实表过表检、照表核对：比 check-tables-baseline.json 新坏的行、表检错、读不了的表（行）', 'T35 T54', 0],
   'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、改白虚、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65 R66', 0],
-  'road-tables': ['路面表过表检、逐行核对全对（有错或有不对行的表）', 'T41 R65', 0],
+  'road-tables': ['路面表过表检、逐行核对：比 check-tables-baseline.json 新坏的行、表检错、读不了的表（行）', 'T41 R65 T54', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -157,10 +161,18 @@ const results = new Map();
 // (Each 现实表 and 路面表 checked once on this map: sweep-gate's 回退 check leaves its results here for frontage-tables
 // and road-tables, keyed <格>-<路> and <格>-<路>-路面 as lib/sweepGate.mjs tableNow, T50.)
 const tableReps = new Map();
+// (frontage-tables and road-tables count the rows wrong now that scripts/check-tables-baseline.json doesn't have, by
+// content key: lib/sweepGate.mjs badRowKeys, T54. --update writes the lists of the tables checked this run.)
+const TABLES_BASELINE_FILE = 'scripts/check-tables-baseline.json';
+const tablesBase = existsSync(TABLES_BASELINE_FILE) ? JSON.parse(readFileSync(TABLES_BASELINE_FILE, 'utf8')) : null;
+const tablesNow = new Map();
+const tableSha = (f) => createHash('sha1').update(readFileSync(join('docs/sweep', f))).digest('hex');
 // (fail: worse whatever the count's baseline, as a passed cell's 回退 in sweep-gate, T45.)
 // (Each item as it finishes, with the seconds since the one before — the items run one after another — to stderr: a
 // slow item shows which, not three items all «still running» till the table at the end, T49.)
 let lastRecord = Date.now();
+/** Lines printed after the table whatever the result. */
+const alwaysNotes = [];
 const record = (id, value, detail = [], { fail = false } = {}) => {
   const now = Date.now();
   process.stderr.write(`[check] ${id} ${((now - lastRecord) / 1000).toFixed(1)} s\n`);
@@ -216,7 +228,8 @@ if (!only || only.includes('shop-names')) {
 // or code changed are drawn again, the whole town about 5 minutes). Counts the patches not in known-spots.json. (Before the sweep
 // gate, which reads the tiles it leaves in the cache.)
 if (!only || only.includes('surface-diff')) {
-  const r = spawnSync('node', ['scripts/surface-diff.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  // (--fresh: every tile drawn again, not from the cache; checkpoints run with it, B143 复发 r10.)
+  const r = spawnSync('node', ['scripts/surface-diff.mjs', '--json', ...(args.includes('--fresh') ? ['--all'] : [])], { encoding: 'utf8', maxBuffer: 1 << 26 });
   let rep = null;
   try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
   if (!rep) record('surface-diff', NaN, [`surface-diff.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]);
@@ -224,6 +237,45 @@ if (!only || only.includes('surface-diff')) {
 }
 
 // ---------- 2a. the grid sweep's two gates (ISSUES T31) ----------
+
+// R9 T52: the compact map made by the generator's code as it is now (meta.build.code, buildStamp.mjs generatorCode); the
+// tables edited since only listed, the recorders editing them while the town is checked.
+if (!only || only.includes('gen-code')) {
+  const { checkCodeChanged, codeMismatch, mini, tablesChanged } = await import('./lib/miniWarp.mjs');
+  const m = mini(), why = codeMismatch(m), tc = tablesChanged(m), cc = checkCodeChanged(m);
+  record('gen-code', why ? 1 : 0, [...(why ? [why] : [`生成代码 ${m.meta.build.code.hash.slice(0, 12)}（${Object.keys(m.meta.build.code.files).length} 个文件）`]),
+    ...(cc.length ? [`核对代码比生成时新（只打印，不拦，T54）：${cc.join('、')}`] : []),
+    ...(tc.length ? [`生成以后改过的表 ${tc.length} 张（只打印）：${tc.slice(0, 8).join('、')}${tc.length > 8 ? '……' : ''}`] : [])], { fail: !!why });
+}
+
+// T54: the split of the generator's code from the checks' must hold. In a scratch root with the closure's files: a check's
+// file edited leaves the generator's hash alone (and changes the checks'); a generator file edited changes it; a generator
+// file importing a check's file is a leak.
+if (!only || only.includes('gen-code-selftest')) {
+  const { generatorCode, CHECK_ONLY } = await import('./lib/buildStamp.mjs');
+  const { mkdirSync, copyFileSync, appendFileSync } = await import('node:fs');
+  const { dirname: dn } = await import('node:path');
+  const bad = [], now = generatorCode('.');
+  const tmp = mkdtempSync(join(tmpdir(), 'gen-code-'));
+  try {
+    for (const f of [...Object.keys(now.files), ...Object.keys(now.checks)]) { mkdirSync(join(tmp, dn(f)), { recursive: true }); copyFileSync(f, join(tmp, f)); }
+    const base = generatorCode(tmp);
+    if (base.hash !== now.hash) bad.push('副本的生成哈希和仓库的不一样');
+    if (now.leaks.length) bad.push(`仓库里生成代码 import 了核对的文件：${now.leaks.join('、')}`);
+    const chk = [...CHECK_ONLY].find((f) => f in now.checks);
+    appendFileSync(join(tmp, chk), '\nexport const __genCodeSelftest = 1;\n');
+    const a = generatorCode(tmp);
+    if (a.hash !== base.hash) bad.push(`改核对文件 ${chk}，生成哈希变了`);
+    if (a.checkHash === base.checkHash) bad.push(`改核对文件 ${chk}，核对哈希没变`);
+    appendFileSync(join(tmp, 'scripts/lib/geometry.mjs'), '\nexport const __genCodeSelftest = 1;\n');
+    const b = generatorCode(tmp);
+    if (b.hash === a.hash) bad.push('改生成文件 scripts/lib/geometry.mjs，生成哈希没变');
+    appendFileSync(join(tmp, 'scripts/lib/geometry.mjs'), `import { cellBox as __x } from './sweepGate.mjs';\n`);
+    const c = generatorCode(tmp);
+    if (!c.leaks.some((l) => l.includes('geometry.mjs'))) bad.push('生成文件 import 核对文件，没报漏');
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  record('gen-code-selftest', bad.length, bad.length ? bad : [`生成 ${Object.keys(now.files).length} 个文件、核对 ${Object.keys(now.checks).length} 个文件分开算哈希`]);
+}
 
 if (!only || only.includes('sweep-gate')) {
   const { gateRegressions, leftovers, ringsDue, ungated } = await import('./lib/sweepGate.mjs');
@@ -233,14 +285,18 @@ if (!only || only.includes('sweep-gate')) {
   // unchanged is a 回退 and fails the check outright; tables a stricter rule asks for are listed apart, not counted.)
   const missing = [];
   const reg = gateRegressions(root, { needs: false, reps: tableReps });
-  const bad = [...leftovers(root), ...ungated(root, { missing }), ...ringsDue(root)];
+  const oldLeft = [];
+  const bad = [...leftovers(root, { old: oldLeft }), ...ungated(root, { missing }), ...ringsDue(root)];
   const regress = reg.mixed ? [`已过关格回退比对没做：${reg.mixed}`] : reg.regress.map((r) => `回退：${r}`);
   record('sweep-gate', bad.length + regress.length, [
     ...regress.slice(0, 20),
     ...(reg.cells.length && !reg.mixed ? [`已过关格（${reg.cells.join('、')}）回退 ${reg.regress.length} 行${reg.rebased.length ? `；重定基线 ${reg.rebased.length} 张：${reg.rebased.slice(0, 4).join('；')}` : ''}`] : []),
     ...bad.slice(0, 12),
+    ...(oldLeft.length ? [`11-07 以前过关的旧格留项 ${oldLeft.length} 条（只列不计，T54）：${oldLeft.slice(0, 4).join('；')}${oldLeft.length > 4 ? '……' : ''}`] : []),
     ...(missing.length ? [`缺表（规矩变严，T44，不算回退、不计数）${missing.length} 条：${missing.slice(0, 6).join('；')}${missing.length > 6 ? '……' : ''}`] : []),
   ], { fail: regress.length > 0 });
+  // The old cells' leftovers don't count (T54) but must stay in sight, on a passing run too.
+  if (oldLeft.length) alwaysNotes.push(`11-07 以前过关的旧格留项 ${oldLeft.length} 条（只列不计，T54）：`, ...oldLeft.map((l) => `  ${l}`));
 }
 
 // T45: the 回退 check must be able to fail. In a scratch root with B3's 桃花坞大街 tables: a baseline taken on the map
@@ -406,15 +462,21 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
   if (!only || only.includes('frontage-tables')) {
     const { readdirSync } = await import('node:fs');
     const { FRONTAGE_TABLE_RE } = await import('./lib/frontageTable.mjs');
+    const { badRowKeys, diffBad } = await import('./lib/sweepGate.mjs');
     const bad = [], seen = [];
+    let n = 0;
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(FRONTAGE_TABLE_RE);
       if (!m) continue;
-      const lint = lintTable(world, realCore, m[1], m[2], { rep: tableReps.get(`${m[1]}-${m[2]}`) }), rep = lint.rep ?? checkTable(world, realCore, m[1], m[2]);
-      seen.push(`${m[1]}-${m[2]}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
-      if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : ''));
+      const key = `${m[1]}-${m[2]}`;
+      const lint = lintTable(world, realCore, m[1], m[2], { rep: tableReps.get(key) }), rep = lint.rep ?? checkTable(world, realCore, m[1], m[2]);
+      const keys = rep.error ? [] : badRowKeys(rep, false), fresh = rep.error ? [] : diffBad(tablesBase?.tables?.[key]?.bad, keys);
+      if (!rep.error) tablesNow.set(key, { hash: tableSha(f), bad: keys });
+      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（新坏 ${fresh.length}）`}`);
+      n += lint.errors.length + (rep.error ? 1 : 0) + fresh.length;
+      if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${fresh.slice(0, 4).join('；')}）` : ''));
     }
-    record('frontage-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    record('frontage-tables', n, [...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
   }
 }
 
@@ -422,7 +484,7 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
 // gameTable) for 桃花桥路 and 桃花坞大街 in B3 must pass whole; copies with one cell wrong (中线, 路面, 车道数, 行道树,
 // 路灯), a row deleted, a 减速带 added must each come back 不对 on that row.
 if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
-  const { checkRoadTable, gameTable, streetAxis } = await import('./lib/roadCheck.mjs');
+  const { checkRoadTable, gameTable, roadAt, roadTableParts, streetAxis } = await import('./lib/roadCheck.mjs');
   const { lintRoadTable } = await import('./lib/roadLint.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
   const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
@@ -467,6 +529,34 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
       trial('加减速带', '有无', (copy) => copy.push(['减速带', cells[1], cells[1], '', '', '', '', '', '', '', '', '', '', '游戏 2026-11', ''].join('\t')), lines.length + 1);
     }
     rmSync(dir, { recursive: true, force: true });
+    // (Every look of every 路面表 every 5 m: its N within 30° of the normal of the nearest way's nearest segment, measured
+    // here from m.roads, not from the look's own W.dir. The warp's square had been 50–76° off in 463 looks, and lamps and
+    // poles put out along it went into the street's own carriageway, R65 复发.)
+    {
+      const { readdirSync } = await import('node:fs');
+      const cp = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)); return [Math.hypot(px - ax - dx * t, py - ay - dy * t), dx, dy]; };
+      let skew = 0;
+      const where = [];
+      for (const f of readdirSync('docs/sweep').filter((f) => f.endsWith('-路面.tsv'))) {
+        const [cell, road] = f.replace('-路面.tsv', '').split('-');
+        const T = roadTableParts(realCore, road, `docs/sweep/${f}`);
+        if (T.error) continue;
+        for (const part of T.parts) {
+          const G = roadAt(world, realCore, road, part.axis, { along: part.mixed, sunk: true, cell });
+          if (G.error) continue;
+          for (const r of part.rows) for (let t = Math.min(+r.x从, +r.x到); t <= Math.max(+r.x从, +r.x到); t += 5) {
+            const L = G.look(t);
+            if (!L) continue;
+            const w = L.W[0].r;
+            let best = [Infinity];
+            for (let j = 0; j + 3 < w.p.length; j += 2) { const c = cp(L.P[0], L.P[1], ...w.p.slice(j, j + 4)); if (c[0] < best[0]) best = c; }
+            const l = Math.hypot(best[1], best[2]) || 1, ang = (Math.acos(Math.min(1, Math.abs((-best[2] * L.N[0] + best[1] * L.N[1]) / l))) * 180) / Math.PI;
+            if (ang > 30) { skew++; if (where.length < 5) where.push(`${cell}-${road} t${t} ${ang.toFixed(0)}°`); }
+          }
+        }
+      }
+      if (skew) bad.push(`路面表取样点的 N 和路法向差过 30°：${skew} 个（${where.join('，')}）`);
+    }
     record('road-selftest', bad.length, bad);
   }
   // Every 路面表 passes its lint and its check row by row (R65: the road data is built from them since 第 9 步's second
@@ -474,15 +564,21 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
   if (!only || only.includes('road-tables')) {
     const { readdirSync } = await import('node:fs');
     const { ROAD_TABLE_RE } = await import('./lib/frontageTable.mjs');
+    const { badRowKeys, diffBad } = await import('./lib/sweepGate.mjs');
     const bad = [], seen = [];
+    let n = 0;
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(ROAD_TABLE_RE);
       if (!m) continue;
-      const lint = lintRoadTable(realCore, m[1], m[2]), rep = tableReps.get(`${m[1]}-${m[2]}-路面`) ?? checkRoadTable(world, realCore, m[1], m[2]);
-      seen.push(`${m[1]}-${m[2]}-路面：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}`}`);
-      if (lint.errors.length || rep.error || rep.bad) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : rep.bad ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
+      const key = `${m[1]}-${m[2]}-路面`;
+      const lint = lintRoadTable(realCore, m[1], m[2]), rep = tableReps.get(key) ?? checkRoadTable(world, realCore, m[1], m[2]);
+      const keys = rep.error ? [] : badRowKeys(rep, true), fresh = rep.error ? [] : diffBad(tablesBase?.tables?.[key]?.bad, keys);
+      if (!rep.error) tablesNow.set(key, { hash: tableSha(f), bad: keys });
+      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（新坏 ${fresh.length}）`}`);
+      n += lint.errors.length + (rep.error ? 1 : 0) + fresh.length;
+      if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
     }
-    record('road-tables', bad.length, [...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    record('road-tables', n, [...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
   }
 }
 
@@ -695,6 +791,7 @@ for (const r of rows.sort((a, b) => a.phase - b.phase)) {
   console.log(`${pad(r.phase, 5)}${pad(r.name, 44)}${pad(r.value, 8)}${pad(r.max, 8)}${r.status}`);
   if (detailAll || (r.status !== '通过' && r.status !== '记录')) for (const d of detailAll ? r.detail : r.detail.slice(0, 6)) console.log(`${' '.repeat(7)}${d}`);
 }
+if (alwaysNotes.length) { console.log(''); for (const l of alwaysNotes) console.log(l); }
 console.log('');
 console.log('还要人看的：');
 for (const [name, refs, how] of MANUAL) console.log(`  ${name}（${refs}）：${how}`);
@@ -704,6 +801,12 @@ if (update) {
   const next = { ...baseline };
   for (const r of rows) if (CHECKS[r.id][3] !== 'info' && !Number.isNaN(r.value)) next[r.id] = { max: r.value, since: new Date().toLocaleDateString('sv') };
   writeFileSync(BASELINE, `${JSON.stringify(next, null, 2)}\n`);
+  if (tablesNow.size) {
+    const tables = { ...(tablesBase?.tables ?? {}) };
+    for (const [k, v] of tablesNow) tables[k] = v;
+    writeFileSync(TABLES_BASELINE_FILE, `${JSON.stringify({ at: new Date().toISOString(), build: JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8')).meta?.build?.warpKey ?? null, tables: Object.fromEntries(Object.entries(tables).sort(([a], [b]) => a.localeCompare(b))) }, null, 1)}\n`);
+    console.log(`不对行清单已更新：${TABLES_BASELINE_FILE}（${tablesNow.size} 张表）`);
+  }
   console.log(`基线已更新：${BASELINE}`);
 } else if (failed) {
   console.log(`${failed} 项变差或出错。变差的要么修好，要么查明原因后用 --update 改基线，并在 ISSUES 里写明。`);

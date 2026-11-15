@@ -44,8 +44,8 @@
 
 | 规矩 | 谁来拦 |
 |---|---|
-| 扫街每条有名的街先由只看全景的子代理记现实表和路面表，照表盖到 `frontage-check` 全过；盖完由没参与改的子代理抽样看 20 个镜头找画法毛病；两人盲判的抽查一圈做一次，不拿重判当回归检查 | `grid-sweep.mjs <格> gate`、`<格> final`，`npm run check` 的 `sweep-gate`（T31、T32、T42、T43） |
-| 扫街条目不写「没做」，进待办的每条标 ①–④ 类 | `npm run check` 的 `sweep-gate`（T31） |
+| 扫街每条有名的街先由只看全景的子代理记现实表和路面表，照表盖到 `frontage-check` 全过；盖完由两个没参与改的子代理盲判抽样的 20 个镜头、找画法毛病；两人盲判的圈末抽查一圈做一次，不拿重判当回归检查 | `grid-sweep.mjs <格> gate`、`<格> final`，`npm run check` 的 `sweep-gate`（T31、T32、T42、T43） |
+| 扫街条目不写「没做」，进待办的每条标 ①–④ 类；只对 11-07 以后照新流程过关的格计数，旧格的留项只列不计 | `npm run check` 的 `sweep-gate`（T31、T54） |
 | 车行道上没东西、人行道不压车道、一点一种路面；几何项不许有非零基线，修不了的按位置进 `scripts/known-spots.json` 写原因 | `npm run check` 的 `invariants`，`build-mini` 结尾也跑（T34） |
 | 楼和门面的随机样子按位置摇，删一栋楼别处不变 | `npm run check` 的 `dice-by-position`（B134） |
 | 现实表交之前表检零错；照表盖完逐行核对全对，核对本身能报错；拍图一次一个 | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`，拍图锁（T35） |

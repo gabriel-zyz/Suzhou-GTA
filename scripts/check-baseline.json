@@ -320,8 +320,8 @@
     "since": "2026-11-08"
   },
   "sweep-gate": {
-    "max": 41,
-    "since": "2026-11-15"
+    "max": 0,
+    "since": "2026-11-16"
   },
   "invariants": {
     "max": 0,
@@ -336,15 +336,15 @@
     "since": "2026-11-08"
   },
   "frontage-tables": {
-    "max": 42,
-    "since": "2026-11-15"
+    "max": 0,
+    "since": "2026-11-16"
   },
   "road-selftest": {
     "max": 0,
     "since": "2026-11-11"
   },
   "road-tables": {
-    "max": 16,
-    "since": "2026-11-15"
+    "max": 0,
+    "since": "2026-11-16"
   }
 }

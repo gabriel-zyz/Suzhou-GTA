@@ -11,7 +11,7 @@
 // build-mini.mjs runs it on every table right after writing the map.
 
 import { core } from './lib/baiduPano.mjs';
-import { mini } from './lib/miniWarp.mjs';
+import { codeMismatch, mini } from './lib/miniWarp.mjs';
 import { checkTable, tableFile } from './lib/frontageCheck.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json');
@@ -20,6 +20,8 @@ if (!CELL || !ROAD || (KIND && KIND !== '路面')) {
   console.error('用法：node scripts/frontage-check.mjs <格> <路名> [路面] [--json]（环境变量 FRONTAGE_TABLE 换一张表）');
   process.exit(1);
 }
+// (Only printed here, to stderr: a check run while the generator's code is being changed still runs, R9 T52.)
+{ const why = codeMismatch(mini()); if (why) console.error(`[注意] ${why}`); }
 if (KIND === '路面') {
   const { checkRoadTable } = await import('./lib/roadCheck.mjs');
   const rep = checkRoadTable(mini(), core, CELL, ROAD, process.env.FRONTAGE_TABLE ? { table: process.env.FRONTAGE_TABLE } : {});

@@ -14,7 +14,7 @@
 // over the cutting), and all the rows together still run end to end.
 // Hints: no '# 走向' (taken from the real map); no '# 年份'; a point row's 段 columns filled in; rows past the cell.
 
-import { cellBox } from './sweepGate.mjs';
+import { cellBox } from './sweepCells.mjs';
 import { realStreet, UNNAMED_FILE, UNNAMED_RE } from './frontageTable.mjs';
 import { streetAxis } from './roadCheck.mjs';
 import { AXIS_SIDES, CELL_RE, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, ROW_AXIS, splitByAxis, VALUES } from './roadTable.mjs';

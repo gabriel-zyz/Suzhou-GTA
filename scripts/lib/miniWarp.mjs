@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { ROOT, core, coreHash } from './baiduPano.mjs';
-import { lockHolder } from './buildStamp.mjs';
+import { generatorCode, lockHolder, tableHashes } from './buildStamp.mjs';
 import { closestOnSegment } from './geometry.mjs';
 
 let miniCache = null;
@@ -35,6 +35,41 @@ export function dataMismatch(m) {
     if (b.coreHash !== coreHash) why.push(`缩小版出自 core ${String(b.coreHash).slice(0, 8)}，data/suzhou-core.json 现在是 ${coreHash.slice(0, 8)}`);
   }
   return why.length ? `数据不是同一次生成的：${why.join('；')}（跑完 build-world 后再跑一次 build-mini，T45）` : null;
+}
+
+let codeNow = null;
+/**
+ * Why the compact map `m` was not made by the generator's code as it is now (null when it was): build-mini stores the
+ * closure of its imports' sha1s in m.meta.build.code (buildStamp.mjs generatorCode), the checks' files apart. Only the
+ * generator's part counts here (T54); a generator file importing a check's file counts too (its code would shape the
+ * data). The gate, its baseline and regressions, grid-sweep's shots and npm run check refuse such data; frontage-check,
+ * frontage-lint and road-check only print it (R9, ISSUES T52).
+ */
+export function codeMismatch(m) {
+  if (!m?.meta) return null;
+  const was = m.meta.build?.code;
+  if (!was) return '缩小版里没有生成代码的哈希（meta.build.code），用现在的 build-mini 重跑一次';
+  codeNow ??= generatorCode(ROOT);
+  if (codeNow.leaks.length) return `生成代码 import 了核对的文件：${codeNow.leaks.join('、')}（核对的代码会改数据；改成写完缩小版以后再 import，或从 buildStamp.mjs CHECK_ONLY 拿掉，T54）`;
+  if (was.hash === codeNow.hash) return null;
+  const files = [...new Set([...Object.keys(was.files ?? {}), ...Object.keys(codeNow.files)])].filter((f) => was.files?.[f] !== codeNow.files[f]);
+  return `缩小版不是现在的生成代码生成的：${files.slice(0, 6).join('、')}${files.length > 6 ? ` 等 ${files.length} 个文件` : ''} 改过，重跑 build-mini（T52）`;
+}
+
+/** The checks' files (buildStamp.mjs CHECK_ONLY) changed since the compact map was made, for printing only: [file, ...]. */
+export function checkCodeChanged(m) {
+  const was = m?.meta?.build?.code;
+  if (!was?.checks) return [];
+  codeNow ??= generatorCode(ROOT);
+  return [...new Set([...Object.keys(was.checks), ...Object.keys(codeNow.checks)])].filter((f) => was.checks[f] !== codeNow.checks[f]).sort();
+}
+
+/** The tables (现实表, 路面表) changed since the compact map was made, for printing only: [file, ...]. */
+export function tablesChanged(m) {
+  const was = m?.meta?.build?.tables;
+  if (!was) return [];
+  const now = tableHashes(ROOT);
+  return [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((f) => was[f] !== now[f]).sort();
 }
 
 /** Core metres -> compact map. */

@@ -52,7 +52,7 @@ import { PROFILES } from './lib/streetProfiles.mjs';
 import { cellBox, COLS, finalCell, gateCell, mergeTable, readTable, ROWS, tablePath, writeBaseline, writeTable } from './lib/sweepGate.mjs';
 import { doctor, rowsInView, shootLock, tablesForRows, trackChrome } from './lib/sweepTools.mjs';
 import { FRONTAGE_TABLE_RE, readFrontageTable, rowYear, SIDES as FRONTAGE_SIDES, tableYear } from './lib/frontageTable.mjs';
-import { cameraFor, mini, snapMini, warp } from './lib/miniWarp.mjs';
+import { cameraFor, codeMismatch, dataMismatch, mini, snapMini, warp } from './lib/miniWarp.mjs';
 
 const STEP = +(process.env.STEP ?? 40);
 const FONT = '/System/Library/Fonts/STHeiti Medium.ttc';
@@ -420,6 +420,10 @@ async function openGame() {
 const ALONG = 0.5;
 
 async function gameViews(id, picks) {
+  // (Not of a map the generator as it is now did not make, nor of mixed data: the shots would be judged against code that
+  // isn't the game's, R9 T52.)
+  const stale = dataMismatch(mini()) ?? codeMismatch(mini());
+  if (stale) { console.error(`[grid-sweep] ${id} game：${stale}`); process.exit(1); }
   const dir = `${SWEEP}${id}/game/`;
   mkdirSync(dir, { recursive: true });
   const game = await openGame();

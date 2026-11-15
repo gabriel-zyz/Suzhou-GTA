@@ -52,7 +52,7 @@ import { junctionFillRings } from './junctionFillRings.mjs';
 import { dataMismatch, warp } from './miniWarp.mjs';
 import { frontOf } from './roadStandard.mjs';
 import { realStreet, streetKey } from './frontageTable.mjs';
-import { cellBox } from './sweepGate.mjs';
+import { cellBox } from './sweepCells.mjs';
 import { AXIS_SIDES, CENTRE_NAME, EDGE_NAME, KERB, LAYERS, parseTrees, POINT_RUNS, readRoadTable, roadTableFile, SEGMENT, SG_STRIDE, splitByAxis, stretchCodes } from './roadTable.mjs';
 
 const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_LANE: 5 };
@@ -158,11 +158,14 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
   const segs = [];
   for (const r of ways) for (let i = 0; i + 3 < r.p.length; i += 2) segs.push({ s: r.p.slice(i, i + 4), r, first: i === 0, last: i + 4 >= r.p.length });
   const realMid = (t) => (axis === 'x' ? [t, real.realMid('x', t)] : [real.realMid('y', t), t]);
-  const others = m.roads.filter((r) => m.names[r.n] && streetKey(r, m.names) !== road && !r.u && r.k <= 1);
+  // (By streetKey, not by name: a lane named only by its key, 无名20, 无名41, is a street crossing too; by name its lamps and
+  // trees counted as this street's, D3-人民路-路面 12, F1-北园路-路面 12, r10 diag C 1a.)
+  const keyNot = (r) => { const sk = streetKey(r, m.names); return !!sk && sk !== road; };
+  const others = m.roads.filter((r) => keyNot(r) && !r.u && r.k <= 1);
   // (The streets that cross it, for a look in a junction's box, and to tell a lamp of theirs.)
   let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
   for (const r of ways) for (let i = 0; i + 1 < r.p.length; i += 2) { cx0 = Math.min(cx0, r.p[i]); cx1 = Math.max(cx1, r.p[i]); cy0 = Math.min(cy0, r.p[i + 1]); cy1 = Math.max(cy1, r.p[i + 1]); }
-  const crossing = m.roads.filter((r) => m.names[r.n] && streetKey(r, m.names) !== road && !r.u && r.k <= 3 && r.p.some((v, i) => (i % 2 ? v > cy0 - 40 && v < cy1 + 40 : v > cx0 - 40 && v < cx1 + 40)));
+  const crossing = m.roads.filter((r) => keyNot(r) && !r.u && r.k <= 3 && r.p.some((v, i) => (i % 2 ? v > cy0 - 40 && v < cy1 + 40 : v > cx0 - 40 && v < cx1 + 40)));
   // (Only what is near the street at all.)
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   for (const { s } of segs) { bx0 = Math.min(bx0, s[0], s[2]); bx1 = Math.max(bx1, s[0], s[2]); by0 = Math.min(by0, s[1], s[3]); by1 = Math.max(by1, s[1], s[3]); }
@@ -265,9 +268,20 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
   }
 
   function look(t) {
-    const { P, N, T } = frame(t);
+    const f = frame(t), { P } = f;
     const W = waysAt(P);
     if (!W) return null;
+    // (N, T square to the nearest way there, not the warp's square of real north or east: where the compact map shears,
+    // that ran 50–76° off the street, and the lamps and poles put out along N went down the street into its own
+    // carriageway — 社坛巷 6, 苏公弄 9, 永定寺弄 14, R65 复发. N's sign by the table's sides, AXIS_SIDES: +1 is north
+    // (y > 0) on an x table, east (x > 0) on a y one; a way running near square to that, the side the warp's square is on.)
+    let N = f.N;
+    {
+      const [dx, dy] = W.dir, n = [-dy, dx], c = axis === 'x' ? n[1] : n[0];
+      if (Math.abs(c) >= 0.25) N = c > 0 ? n : [-n[0], -n[1]];
+      else N = n[0] * f.N[0] + n[1] * f.N[1] > 0 || (n[0] * f.N[0] + n[1] * f.N[1] === 0 && c > 0) ? n : [-n[0], -n[1]];
+    }
+    const T = [N[1], -N[0]];
     const lat = (x, y) => (x - P[0]) * N[0] + (y - P[1]) * N[1];
     for (const w of W) w.off = lat(w.px, w.py);
     W.sort((a, b) => a.d - b.d);
@@ -297,7 +311,8 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     let lanes;
     if (lane || (r.o && !divided)) lanes = 0;
     else if (divided) lanes = r.ln || Math.max(1, Math.floor((r.w - (r.f ?? 0) - (r.v ?? 0) - (bays(r) ? PARKING_BAY : 0)) / 3.2));
-    else lanes = bike || bays(r) ? 1 : r.ln || Math.max(1, Math.floor(r.w / 2 / 3.2));
+    // (A painted non-motor lane: its ln where set, 五卅路 14's two each way, r9; else one.)
+    else lanes = bike ? r.ln || 1 : bays(r) ? 1 : r.ln || Math.max(1, Math.floor(r.w / 2 / 3.2));
     // 中线
     let centre;
     if (r.nt) centre = '无';
@@ -431,6 +446,21 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     return out;
   }
 
+  /** The real stretch a 电线杆 row's poles are counted in: 6 m past its ends; a row at one point (x从 = x到) where the
+   * compact map squeezes those 6 m under 3 m either side (its end looks, plus sideThings' 1.2 m past), out until it
+   * has 3 m — 12 real metres pressed into 2–3.5 m had left a window of 1–2 m on a lane's mouth, 马医科 14, 永定寺弄 14,
+   * R65 复发. build-mini puts the missing poles in the same window. */
+  function poleWindow(a, b) {
+    if (b - a > 0.5) return [a - 6, b + 6];
+    const L0 = look(a);
+    if (!L0) return [a - 6, b + 6];
+    const out = (sg) => {
+      for (let d = 6; d <= 30 + 1e-6; d += 1.5) { const L = look(a + sg * d); if (L && Math.hypot(L.P[0] - L0.P[0], L.P[1] - L0.P[1]) >= 3 - 1.2) return a + sg * d; }
+      return a + sg * 30;
+    };
+    return [out(-1), out(1)];
+  }
+
   /** A signalled junction (signals.ts: two roads of class 1 or above crossing, not UNLIT) within `reach` m of P. */
   function signalNear(L, reach) {
     if (L.r.k > 1) return null;
@@ -447,7 +477,7 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     return null;
   }
 
-  return { look, sideThings, signalNear, trees, lamps, marks, boxes, poles, axis, atCorner, ownThing };
+  return { look, sideThings, poleWindow, signalNear, trees, lamps, marks, boxes, poles, axis, atCorner, ownThing };
 }
 
 const treeName = (k) => TREE_NAMES[k] ?? '杂树';
@@ -550,18 +580,23 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
     // (A column the compact map can't draw at this row — the stretch squeezed into a junction — is listed by row in
     // scripts/known-spots.json, cat road-row, with the row's values as written: the row changed, it no longer holds;
     // the game drawing it right, it says the entry can go. R65)
+    exempt(r, res);
+    res.ok = !res.problems.length;
+    results.push(res);
+  }
+
+  /** scripts/known-spots.json's road-row entries for this row (from, to and the row's values as written): the listed
+   * items' problems become notes; a changed row or an item the game now draws right is noted, not exempted. R65, T54 */
+  function exempt(r, res, point = false) {
     const sig = ROW_COLUMNS.map((k) => r[k] ?? '').join('|');
-    for (const k of knownRows().filter((q) => q.cell === cell && q.road === road && q.from === +r.x从 && q.to === +r.x到)) {
+    for (const k of knownRows().filter((q) => q.cell === cell && q.road === road && q.from === +r.x从 && q.to === +r.x到 && (point ? q.类 === r.类 : q.类 == null))) {
       if (k.row !== sig) { res.notes.push(`known-spots 里这行的豁免（${k.issue}）写的是「${k.row}」，表现在是「${sig}」，不算了`); continue; }
       const kept = res.problems.filter((q) => !k.items.includes(q.项));
       for (const item of k.items) if (!res.problems.some((q) => q.项 === item)) res.notes.push(`known-spots 豁免的${item}游戏里已经对了，删掉那条（${k.issue}）`);
       if (kept.length < res.problems.length) res.notes.push(`${k.items.join('、')}画不下，按 known-spots 豁免（${k.issue}：${k.why}）`);
       res.problems = kept;
     }
-    res.ok = !res.problems.length;
-    results.push(res);
   }
-
   for (const r of points) {
     const res = { line: r.line, 类: r.类, x从: +r.x从, x到: +r.x到, ...(r.层 ? { 层: r.层 } : {}), ok: true, problems: [], notes: [], unchecked: [], game: {} };
     const G = levelOf(r);
@@ -594,7 +629,7 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
       const z = G.marks.find((k) => k[0] === 8 && Math.hypot(k[1] - L.P[0], k[2] - L.P[1]) <= 6);
       found = z ? `减速带在 (${z[1]},${z[2]})` : null;
     } else if (r.类 === '电线杆') {
-      const a = lo(r), b = hi(r), side = G.sideThings(G.poles, a - 6, b + 6);
+      const a = lo(r), b = hi(r), side = G.sideThings(G.poles, ...G.poleWindow(a, b));
       // (Each pole's side by the look nearest it, as sideThings sorts them, not by the row's middle look: along a bending
       // lane 240 m long the middle's square put the east bank's poles at either end on the west, 落瓜桥下塘 550..790, E4.)
       const got = r.侧 ? side[r.侧] ?? [] : [...side[plus], ...side[minus]];
@@ -604,7 +639,10 @@ export function checkRoadTable(m, core, cell, road, { table = roadTableFile(cell
       else res.game.电线杆 = `${got.length} 根，要 ${want} 根`;
     }
     if (found) res.lookup = found;
-    else { res.problems.push({ 项: '有无', 表: `${r.类}${r.侧 ? `（${r.侧}侧）` : ''}`, 游戏: res.game.电线杆 ?? '这里没有' }); res.ok = false; }
+    else res.problems.push({ 项: '有无', 表: `${r.类}${r.侧 ? `（${r.侧}侧）` : ''}`, 游戏: res.game.电线杆 ?? '这里没有' });
+    // (A point row too: 新春巷 -71's pole, no legal spot in its window, stands at the nearest one outside it, T54.)
+    exempt(r, res, true);
+    res.ok = !res.problems.length;
     results.push(res);
   }
 

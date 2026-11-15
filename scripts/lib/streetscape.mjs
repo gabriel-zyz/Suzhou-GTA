@@ -32,8 +32,9 @@ const SHOP_CHANCE = {
 };
 const MAX_FRONT_GAP = 8; // m between wall and road edge
 /** The same for a house the panorama has shops open in back across a forecourt (openShops: 桃花坞大街's car park, B3 现实表). */
-// (24: 桃花桥路's shops 18 m back behind their forecourt, B3 现实表 11-08.)
-const MAX_OPEN_GAP = 24;
+// (24: 桃花桥路's shops 18 m back behind their forecourt, B3 现实表 11-08. 32: measured from the carriageway's edge, not
+// the pavement's back, a 现实表 house set back 25 m behind a 4 m pavement is 29 m off — 干将东路 北13's #5888, F6, r9.)
+const MAX_OPEN_GAP = 32;
 const SLOT_LENGTH = 6.5; // m of shopfront per signboard
 /** 精气旺座舞厅's board over its door (ISSUES B121): bottom, top, width (m); mirrored in src/world/danceHall.ts. */
 const HALL_BOARD = [3.0, 3.85, 3.5];
@@ -231,8 +232,11 @@ export function buildStreetscape(buildings, ctx) {
       else if (best && bestOwn && best !== bestOwn && best.k === 2 && !laneBetween(mx, my, bestOwn.cx, bestOwn.cy, best.ri)) { best = bestOwn; ownOverLane.push(b.out?.tr ?? b.id); }
       if (!best) { why?.push(`${i}:无路`); continue; }
       if (len < 2.48 && !ownStreetOf(b, best.ri)) { why?.push(`${i}:短`); continue; }
-      // Another building between this wall and the street hides it.
-      if (insideBuilding(mx + nx * 1.5, my + ny * 1.5, b)) { why?.push(`${i}:挡`); continue; }
+      // Another building between this wall and the street hides it: all of it, five points along it. (Not its middle
+      // alone: a neighbour standing before a third of the wall over its middle left the whole wall blank, no windows and
+      // no shop — 565 table houses' walls in town, 无名35 东5, 丁家巷 西5, r9. Where only part of it is hidden, the
+      // slots' blocked() below keeps the shops off that part.)
+      if ([0.1, 0.3, 0.5, 0.7, 0.9].every((t) => insideBuilding(ax + (bx - ax) * t + nx * 1.5, ay + (by - ay) * t + ny * 1.5, b))) { why?.push(`${i}:挡`); continue; }
 
       let code = FRONT.STREET;
       if (ownStreetOf(b, best.ri)) ownFront = true;

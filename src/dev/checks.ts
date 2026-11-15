@@ -845,8 +845,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const stuck: [number, number][] = [], reasons: string[] = [];
       let knocked = 0;
       const crowd = g.crowd;
+      // (Each person on a seed of their own, as hurt-or-argue: on the one stream for the whole block, a tree moved
+      // anywhere in town changed what the crash checks before drew, and so who stood here, how big, which way:
+      // ragdolls-up came and went with the data, r9 临顿路 (167,688), ISSUES P25 复发.)
+      const blockRandom = Math.random;
       for (const [, x0, y0] of SPOTS) {
         for (let k = 0; k < 2; k++) {
+          Math.random = seeded(40 + knocked);
           const a = k * Math.PI;
           // A place to stand off the carriageway near the street (crowd.free), facing round the compass.
           let spot: { x: number; y: number; heading: number } | null = null;
@@ -872,6 +877,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           tidy();
         }
       }
+      Math.random = blockRandom;
       await check('ragdolls-up', () => ({ value: stuck.length, detail: [`${knocked} 人被撞倒`, ...(stuck.length ? [`没爬起来、落水、卡墙或陷地：${places(stuck)}（${reasons.join('、')}）`] : [])] }));
 
       // P39：被主角撞，14 m/s 重的倒地不起（15 秒还躺着）；5 m/s 轻的爬起来走到主角跟前（主角步行、在 6 m 外）理论，主角在 100 m 外就不去。

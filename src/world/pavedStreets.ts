@@ -204,7 +204,12 @@ export class PavedStreets {
           // across the lane, 曹胡徐巷 at 佛兰弄, ISSUES B139.)
           // (Nor where it goes on as a paved piece of itself, end to end: a 路面表 cuts 施相公弄 from slabs to concrete, R65.)
           const pavedOn = (o: GraphEdge) => same(o, e) && o.s !== null && o.s >= RoadStandard.Pedestrian;
-          return Math.max(0, ...others.map((o) => (same(o, e) && (brickOf(o) || pavedOn(o)) ? 0 : !brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
+          // (A paved lane that is not brick ending at the side of this one where it carries on across: this one's bricks run
+          // over its mouth; that lane stops at this one's edge, and the node between them was nobody's, bare ground: 苏公弄 at
+          // 无名30 (385,-162), 官太尉桥 (522,-137), 肖家巷 at 志恒里 (459,175), ISSUES R74. The bricks there are drawn at this
+          // lane's roadLevel like the rest of it, and Terrain.heightAt already stands people on this lane's ribbon there, R18.)
+          const mouth = (o: GraphEdge) => !brickOf(o) && o.s !== null && isPaved(o.s) && through(e, node) && !through(o, node);
+          return Math.max(0, ...others.map((o) => (same(o, e) && (brickOf(o) || pavedOn(o)) ? 0 : mouth(o) ? 0 : !brickOf(o) || !road.hb ? o.w / 2 : beats(o, node) ? brickHalf(o) : 0)));
         };
         const t0 = end(e.a), t1 = e.line.length - end(e.b);
         const kind = road.hb ? BRICK_KINDS[road.hb] ?? Facade.BrickBond : Facade.BrickBond;

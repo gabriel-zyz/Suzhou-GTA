@@ -31,7 +31,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
 import { awayFromOtherHalf, closestOnSegment, pointInRing, positionSeed, unflat, wayDirAt } from './geometry.mjs';
 import { dataMismatch, warp } from './miniWarp.mjs';
-import { cellBox } from './sweepGate.mjs';
+import { cellBox } from './sweepCells.mjs';
 import { frontOf } from './roadStandard.mjs';
 import { backByWater, cornerHousesOn, eaveBits, edgeFacing, FACE_WALLS, faceEdges, NO_DATA, readFrontageTable, realStreet, rowCover, rowDepth, SIDES, streetKey, waterProfile, waterRoom, WATER_MIN_HOUSE, wetLength } from './frontageTable.mjs';
 
@@ -411,6 +411,8 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
   const frames = streetFrames(m, ROAD);
   if (frames.error) return frames;
   const { miniSegs, frameAt, frameOf } = frames;
+  /** Whether the street's nearest way at (x, y) is a sunken one (u: 乐桥's cutting). */
+  const sunkenAt = (x, y) => { let b = null; for (const { s, r } of miniSegs) { const d = closestOnSegment(x, y, ...s)[2]; if (!b || d < b.d) b = { d, r }; } return !!b?.r.u; };
 
   for (const r of rows) {
     const [axis, side] = SIDES[r.侧];
@@ -427,6 +429,22 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     const P = unflat(b.p).map(([x, y]) => r.F.uw(x, y));
     const us = P.map((p) => p[0]), ws = P.map((p) => p[1]);
     return { bu0: Math.min(...us), bu1: Math.max(...us), front: Math.min(...ws) - r.F.w0, far: Math.max(...ws) - r.F.w0 };
+  }
+  /** A building's front (least w from the pavement's back) over the part of it between u lo and hi in frame F: the
+   * footprint clipped to that strip; Infinity where none of it is. */
+  function frontIn(b, F, lo, hi) {
+    let P = unflat(b.p).map(([x, y]) => F.uw(x, y));
+    for (const [k, sg] of [[lo, 1], [hi, -1]]) {
+      const out = [];
+      for (let i = 0; i < P.length; i++) {
+        const A = P[i], B = P[(i + 1) % P.length], ia = sg * (A[0] - k) >= 0, ib = sg * (B[0] - k) >= 0;
+        if (ia) out.push(A);
+        if (ia !== ib) { const t = (k - A[0]) / (B[0] - A[0]); out.push([k, A[1] + (B[1] - A[1]) * t]); }
+      }
+      P = out;
+      if (!P.length) return Infinity;
+    }
+    return Math.min(...P.map((q) => q[1])) - F.w0;
   }
   /** Whether a building's middle stands on another road's carriageway. */
   const overOther = (b) => {
@@ -673,6 +691,8 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     };
     // (A row the compact map squeezes under 1 m, a corner's sliver: nothing in the game to tell it by, sweep-plan 第 5 步.)
     if (len < 1) { res.unchecked.push(`缩小版里只有 ${len.toFixed(1)} m，挤没了（要人看）`); results.push(res); continue; }
+    // (Under 1.5 m and left unbuilt by build-mini, its house standing in another table's shop doorway: m.squeezedOut, r9.)
+    if (len < 1.5 && (m.squeezedOut ?? []).includes(`${CELL}-${ROAD}:${r.line}`)) { res.unchecked.push(`缩小版里只有 ${len.toFixed(1)} m，盖了会挡别的表的门，build-mini 没盖（挤没了不盖，要人看）`); results.push(res); continue; }
     /** A corner house another street's table built (b.tr): that row's, neither this row's house nor in its way. */
     const foreign = (x) => x.b.tr && !ownTable(x.b);
     const corner = (x) => { res.shares.add(x.b.i); res.notes.push(`第 ${x.b.i} 号楼是${x.b.tr.replace(':', '现实表第 ')} 行盖的转角楼，不按这行查`); };
@@ -850,12 +870,15 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         return wallW > -3 && x.front >= wallW + 0.2;
       };
       for (const x of firstRow(r.found, lo, hi)) {
-        if (x.front >= limit) continue;
+        // (Its front within the row's stretch, lo..hi: a building standing slant across the row's end has its nearest
+        // corner outside it — 包衙前 北8's OSM block, 3.4 m off at u −2.4, 12 m back over the row itself, r9.)
+        const fr = frontIn(x.b, r.F, lo, hi);
+        if (fr >= limit) continue;
         if (foreign(x)) { corner(x); continue; }
         if (behindWall(x)) { res.notes.push(`第 ${x.b.i} 号楼是墙后的地标（前脸离人行道后沿 ${x.front.toFixed(1)} m），墙在它前面，不按「不能有楼」查`); continue; }
         // (A building that is mostly another row's, past this one's ends, is that row's.)
         const d = describe(x);
-        res.problems.push({ 项: '不能有楼', 表: `${r.类}${r.back != null ? `（楼退后 ${r.back} m）` : ''}`, 游戏: `第 ${d.i} 号${d.infill ? '小屋' : '楼'} ${d.层数} 层，前脸离人行道后沿 ${d.退后} m，占这段 ${d.占} m` });
+        res.problems.push({ 项: '不能有楼', 表: `${r.类}${r.back != null ? `（楼退后 ${r.back} m）` : ''}`, 游戏: `第 ${d.i} 号${d.infill ? '小屋' : '楼'} ${d.层数} 层，前脸离人行道后沿 ${+fr.toFixed(1)} m，占这段 ${d.占} m` });
       }
       if (look) {
         res.lookup = { what: look.what, n: look.n };
@@ -890,6 +913,21 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     const res = { line: f.line, 侧: f.侧, x从: +f.x从, x到: +f.x到, 类: f.类, ok: true, problems: [], notes: [], buildings: [], unchecked: [], miniLen: 0 };
     let F = frameAt(...at);
     if (!F) { res.unchecked.push('游戏里找不到这条街在这里（要人看）'); results.push(res); continue; }
+    // (Where the street's nearest way at the point is a sunken one (乐桥's cutting, u), on the nearest way on the ground of
+    // any street, as build-mini puts a fixture row's thing (lineOn, ground): 干将东路 28's booth by 人民路, r9.)
+    if (sunkenAt(...at)) {
+      let b = null;
+      for (const r of m.roads) {
+        if (r.u || r.k > 3 || r.b || r.mp) continue;
+        for (let j = 0; j + 3 < r.p.length; j += 2) { const [px, py, d] = closestOnSegment(...at, ...r.p.slice(j, j + 4)); if (!b || d < b.d) b = { px, py, d, r, j }; }
+      }
+      if (b) {
+        let [ux, uy] = wayDirAt(b.r.p, b.j, b.px, b.py);
+        if ((at[0] - b.px) * -uy + (at[1] - b.py) * ux < 0) { ux = -ux; uy = -uy; }
+        F = { ...frameOf(b.px, b.py, ux, uy, b.r.w / 2 + frontOf(b.r) + 0.4), end: false, r: b.r };
+        res.notes.push('本街这里是下沉段，按最近的地面路量');
+      }
+    }
     // (Off the end of the street's way in the game — the rest of the lane not on the compact map — along the real
     // street there, not the end piece's bearing: 无名3 西150's lamp 15 m past a 5 m stub whose end had turned, r3.)
     if (F.end) {

@@ -17,7 +17,7 @@
 import { closestOnSegment, pointInRing, unflat } from './geometry.mjs';
 import { checkTable, tableFile } from './frontageCheck.mjs';
 import { eaveBits, NO_DATA, readFrontageTable, SIDES, streetKey, UNNAMED_FILE, UNNAMED_RE } from './frontageTable.mjs';
-import { cellBox } from './sweepGate.mjs';
+import { cellBox } from './sweepCells.mjs';
 import { dataMismatch } from './miniWarp.mjs';
 
 export const VALUES = {

@@ -10,6 +10,10 @@
 //   3. One surface at a point: on a carriageway no paved square (pv) and no patch of other paving than its own street's.
 //   5. No house stands in the water: a building's footprint over a river, canal, moat or pond (a bank house's back wall
 //      on the edge and garden pavilions aside; T47).
+//   6. The ways' lines hold no point repeated and no piece under 0.5 m that the route clean (lib/routeClean.mjs step 1)
+//      would take out: roadGraph makes a node of a repeated point and drops an edge under 0.5 m, and the way comes apart
+//      there (无名33 (87,560), R73 r10: a pass after the first clean brought them back). Pieces between two junctions or a
+//      way's ends, which the clean can't move, aren't counted.
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
 //
@@ -20,6 +24,7 @@
 // A seam of 0.3 m along a carriageway's edge doesn't count; a surface patch counts from 3 m² (3 one-metre cells).
 import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
+import { cleanRoutes } from './lib/routeClean.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all');
 const SEAM = 0.3, PATCH = 3;
@@ -194,6 +199,19 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving }) {
       if (terrain.inWater(x, y)) { wet++; sx += x; sy += y; }
     }
     if (wet && wet * 0.25 >= WET_AREA && wet > WET_EDGE * all) add('楼压水面', sx / wet, sy / wet, `${b.n != null ? `楼 ${world.names[b.n]}` : b.s === 0 && b.g ? '小屋或老房子' : '楼'}${b.tr ? `（现实表 ${b.tr}）` : ''}有 ${(wet * 0.25).toFixed(0)} m²（${Math.round((wet / all) * 100)}%）压在水面上`);
+  }
+
+  // ----- 6. no repeated point or half-metre piece the route clean would take out (R73 r10) -----
+  {
+    const copy = world.roads.map((r) => ({ ...r, p: r.p.slice(), sg: r.sg?.slice() }));
+    cleanRoutes(copy, { dupesOnly: true });
+    world.roads.forEach((r, i) => {
+      if (copy[i].p.length === r.p.length) return;
+      for (let k = 2; k < r.p.length; k += 2) {
+        const d = Math.hypot(r.p[k] - r.p[k - 2], r.p[k + 1] - r.p[k - 1]);
+        if (d < 0.5) add('路线坏点', r.p[k], r.p[k + 1], `${r.n != null ? world.names[r.n] : `路 #${i}`}${d === 0 ? '重复点' : ` ${d.toFixed(2)} m 碎段`}`);
+      }
+    });
   }
 
   // ----- 4. the moved coordinate checks -----

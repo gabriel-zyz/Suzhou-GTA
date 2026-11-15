@@ -102,7 +102,8 @@ export const PROFILES = {
       // a few young whitewashed planes before the yellow wall; the belts begin again by 人民路 #6, 全景 2021-04, 2022-01,
       // 2022-09 #3–6. The belts' 1.6 m goes to the motor lanes, so the carriageway keeps its width and does not step
       // sideways where the section begins: with 7.3 it stepped 0.8 m, an S bend in the regression check.)
-      { name: '桃花坞口', until: ['西北街', '校场桥路', 0.2], median: 'paint', split: 'rail', motor: 8.9, lane: 2.6, tree: null, walkTree: TREE.PLANE, ways: { left: { walkTree: -1 } }, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
+      // (r9: 0.167, not 0.2: the railed stretch ends at 现实 1380, where C3 路面表 9's belts begin; at 0.2 it ran on to 1395.)
+      { name: '桃花坞口', until: ['西北街', '校场桥路', 0.167], median: 'paint', split: 'rail', motor: 8.9, lane: 2.6, tree: null, walkTree: TREE.PLANE, ways: { left: { walkTree: -1 } }, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
       { name: '北寺塔', until: ['西北街', '校场桥路', 0.55], median: 'paint', split: 'belt', belt: 1.6, motor: 7.3, lane: 2.6, tree: TREE.PLANE, treeScale: 0.55, walkTrees: true, walkTree: TREE.PLANE, left: ['fanggu'], right: ['fanggu'], walls: [{ near: '北寺塔', reach: 70, side: 'right', color: 'yellow' }] },
       // (B122: the wall starts some 45 m north of 西北街; the temple's forecourt and its car park are before it, build-mini.)
       // On to 平门: plane trees again, double yellow line, two- and three-storey 仿古 rows.
@@ -257,6 +258,8 @@ export const PROFILES = {
       // (B117: the belts' trees are planes, bare in 全景 2020-03 #2, their trunks whitewashed, 2017–22.)
       // (R70: the belts run on some 30 m past 吴直殿巷 — a wide gap for the lanes at 吴直殿巷, the belt's end at
       // 现实 y -325, 全景 0900290012220908104307712AP 2022-09; C6 路面表 10.)
+      // (0.2 kept: at 0.3 (r9) and 0.41 (r10) C6 路面表 10's belts reached 现实 -325, but the carriageways bent an S at
+      // (-397,-197) (-386,-212) both times — the belt-to-rail step stayed by 无名27's mouth whatever the fraction; R75, unfinished.)
       { name: '景德路—吴直殿巷', until: ['吴直殿巷', '干将西路', 0.2], median: 'paint', split: 'belt', belt: 2.5, motor: 4.0, lane: 3.5, tree: TREE.PLANE_STREET, left: ['suzhou', 'midrise'], right: ['suzhou', 'midrise'] },
       // (R70: two lanes each way, then a blue-grey steel railing on the carriageway's edge line and 2.5–3 m behind
       // it where bikes ride and e-bikes park, big camphors in the pavement: 全景 0900290012220908134943420AP,

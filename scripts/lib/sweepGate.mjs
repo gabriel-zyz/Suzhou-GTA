@@ -11,7 +11,7 @@ import { cellSurface } from './surfaceDiff.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataMismatch, mini, warp } from './miniWarp.mjs';
+import { codeMismatch, dataMismatch, mini, warp } from './miniWarp.mjs';
 import { core as PANO_CORE } from './baiduPano.mjs';
 import { checkTable, tableFile } from './frontageCheck.mjs';
 import { lintTable } from './frontageLint.mjs';
@@ -125,16 +125,9 @@ export const LOOK = 20;
 /** 处理 recorded as 游戏改了 from this time on names the check that would catch it again (「核对：」, sweep-verdicts.mjs). */
 export const RULE_SINCE = '2026-11-11 08:45';
 
-/** The grid (grid-sweep.mjs): 500 m cells of the real map, columns A–H west to east, rows 1–10 north to south. */
-const CELL = 500, X0 = -2000, Y0 = -2550;
-export const COLS = 'ABCDEFGH', ROWS = 10;
-/** The cell's box in core metres: [x0, y0, x1, y1]. */
-export function cellBox(id) {
-  const col = COLS.indexOf(id[0].toUpperCase()), row = +id.slice(1);
-  if (col < 0 || !(row >= 1 && row <= ROWS)) throw new Error(`没有 ${id} 这一格（A–H 列，1–10 行）`);
-  const x0 = X0 + col * CELL, y1 = Y0 + (ROWS - row + 1) * CELL;
-  return [x0, y1 - CELL, x0 + CELL, y1];
-}
+// (The grid and the ✓ cells live in sweepCells.mjs, which the generator imports instead of this file, T54.)
+import { cellBox, COLS, ROWS, sweptCells } from './sweepCells.mjs';
+export { cellBox, COLS, ROWS, sweptCells };
 
 export const tablePath = (root, id) => join(root, 'docs/sweep', `${id}.tsv`);
 
@@ -340,7 +333,8 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
   const problems = [];
   // (Rows are not judged on a map, warp and core of different runs: one line says so instead of a pile of 不对, T45.)
   const m = mini(), reps = new Map();
-  const mixed = check ? dataMismatch(m) : null;
+  // (Nor on a map the generator's code as it is now did not make: R9, T52.)
+  const mixed = check ? dataMismatch(m) ?? codeMismatch(m) : null;
   if (mixed) { problems.push(`${id}：${mixed}`); check = false; }
   const file = tablePath(root, id);
   const { meta, rows } = readTable(file);
@@ -496,7 +490,7 @@ function tableNow(root, id, t, m, reps) {
  * its 不对 rows. Refuses (returns the reason) on mixed data or a table that can't be read.
  */
 export function writeBaseline(root, id, { m = mini(), reps } = {}) {
-  const mixed = dataMismatch(m);
+  const mixed = dataMismatch(m) ?? codeMismatch(m);
   if (mixed) return mixed;
   const tables = {};
   for (const t of tableKinds(root, id)) {
@@ -519,7 +513,7 @@ export function gateRegressions(root, { m = mini(), reps, write = true, cells, n
   const out = { regress: [], rebased: [], missing: [], mixed: null, cells: [] };
   const ids = cells ?? sweptCells(root).map((c) => c.id).filter((id) => existsSync(baselineFile(root, id)));
   if (!ids.length) return out;
-  out.mixed = dataMismatch(m);
+  out.mixed = dataMismatch(m) ?? codeMismatch(m);
   if (out.mixed) return out;
   for (const id of ids) {
     const base = JSON.parse(readFileSync(baselineFile(root, id), 'utf8'));
@@ -581,18 +575,6 @@ function writeState(root, id, lines) {
   writeFileSync(join(dir, 'state.md'), lines.join('\n') + '\n');
 }
 
-/** sweep.md 进度表里扫完（✓）的格：格号、日期、条目号。 */
-export function sweptCells(root) {
-  const md = readFileSync(join(root, 'docs/sweep.md'), 'utf8');
-  const out = [];
-  for (const line of md.split('\n')) {
-    const c = line.split('|').map((s) => s.trim());
-    if (!/^[A-H]\d+$/.test(c[1] ?? '') || c[8] !== '✓') continue;
-    out.push({ id: c[1], date: c[9], refs: [...new Set((c[10].split(/[：:]/)[0].match(/[BR]\d+/g) ?? []))] });
-  }
-  return out;
-}
-
 /** ISSUES 里某条（### B132 …）到下一条之前的正文。 */
 function entryBody(issues, ref) {
   const m = issues.match(new RegExp(`^### ${ref}[ ：:（(].*$`, 'm'));
@@ -618,18 +600,43 @@ function itemsUnder(body, label) {
   return out;
 }
 
-/** 扫街条目里不合规矩的留项：写成「没做」的，和进待办没标 ①–④ 类的。 */
-export function leftovers(root) {
+/**
+ * 扫街条目里不合规矩的留项：写成「没做」的，和进待办没标 ①–④ 类的。只算照新流程（TABLE_SINCE 起）过关的格；更早过关的格
+ * 放进 `old` 只列不计（T51 审关：41 条全在 11-07 以前过关的旧格，那时还没有这条规矩，算进来这道关只是常年红着）。格重新
+ * 过关、日期改到 TABLE_SINCE 以后，就重新计数（T54）。
+ */
+export function leftovers(root, { old = [] } = {}) {
   const issues = readFileSync(join(root, 'docs/ISSUES.md'), 'utf8');
   const bad = [];
   for (const cell of sweptCells(root)) for (const ref of cell.refs) {
     const body = entryBody(issues, ref);
     if (!body) continue;
-    for (const item of itemsUnder(body, '没做')) bad.push(`${cell.id} ${ref} 写成「没做」：${item.slice(0, 60)}`);
-    for (const item of itemsUnder(body, '进待办')) if (!/^[①②③④]/.test(item)) bad.push(`${cell.id} ${ref} 进待办没标 ①–④：${item.slice(0, 60)}`);
+    const into = cell.date >= TABLE_SINCE ? bad : old;
+    for (const item of itemsUnder(body, '没做')) into.push(`${cell.id} ${ref} 写成「没做」：${item.slice(0, 60)}`);
+    for (const item of itemsUnder(body, '进待办')) if (!/^[①②③④]/.test(item)) into.push(`${cell.id} ${ref} 进待办没标 ①–④：${item.slice(0, 60)}`);
   }
   return bad;
 }
+
+// ---------- 现实表、路面表的不对行清单 (frontage-tables, road-tables; T54) ----------
+// Each table's 不对 rows by what the row says, not its line number (a row inserted above doesn't shift the rest):
+// 现实表 侧|x从|x到|类, 路面表 类|x从|x到|侧|层, '#2' on a second row the same. npm run check counts the rows wrong now
+// that scripts/check-tables-baseline.json (in git) doesn't have for that table, lint errors and tables it can't read;
+// --update writes the list as it is now.
+export const TABLES_BASELINE = 'scripts/check-tables-baseline.json';
+/** Content keys of a check report's 不对 rows, in table order. */
+export function badRowKeys(rep, roadTable) {
+  const seen = new Map(), out = [];
+  for (const x of rep.results ?? []) {
+    const k0 = roadTable ? `${x.类}|${x.x从}|${x.x到}|${x.侧 ?? ''}|${x.层 ?? ''}` : `${x.侧 ?? ''}|${x.x从}|${x.x到}|${x.类}`;
+    const n = (seen.get(k0) ?? 0) + 1;
+    seen.set(k0, n);
+    if (!x.ok) out.push(n > 1 ? `${k0}#${n}` : k0);
+  }
+  return out;
+}
+/** The rows in `now` (content keys) not in `was` (a baseline's list, or null: none kept, all count). */
+export const diffBad = (was, now) => { const b = new Set(was ?? []); return now.filter((k) => !b.has(k)); };
 
 /**
  * docs/sweep.md「圈末抽查」表（| 圈 | 格 | 抽查 | 日期 | 备注 |）：一圈的格都照新流程过关了（进度表 ✓、日期不早于

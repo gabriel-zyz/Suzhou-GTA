@@ -8,11 +8,13 @@
 
 import { readdirSync } from 'node:fs';
 import { ROOT, core } from './lib/baiduPano.mjs';
-import { mini } from './lib/miniWarp.mjs';
+import { codeMismatch, mini } from './lib/miniWarp.mjs';
 import { lintTable } from './lib/frontageLint.mjs';
 import { lintRoadTable } from './lib/roadLint.mjs';
 import { tableFile } from './lib/frontageCheck.mjs';
 import { FRONTAGE_TABLE_RE, ROAD_TABLE_RE } from './lib/frontageTable.mjs';
+// (Only printed here, to stderr: a check run while the generator's code is being changed still runs, R9 T52.)
+{ const why = codeMismatch(mini()); if (why) console.error(`[注意] ${why}`); }
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json');
 const [cellArg, road, kind] = args.filter((a) => !a.startsWith('--'));

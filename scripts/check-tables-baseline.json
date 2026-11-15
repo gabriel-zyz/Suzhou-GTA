@@ -1,0 +1,2484 @@
+{
+ "at": "2026-11-15T17:40:54.426Z",
+ "build": "29b9bc1f70c07270c86e78cbed414c3e95b4d9b5",
+ "tables": {
+  "B3-中街路": {
+   "hash": "6217f3decb5d7351963ba4a10b7101de85cf0b5d",
+   "bad": []
+  },
+  "B3-中街路-路面": {
+   "hash": "ae0bb8638d72dc23b09ec0264d4cbbf4bd5c73d9",
+   "bad": []
+  },
+  "B3-前新街": {
+   "hash": "553fce1aa8b7b6be0ad65133dfa98240fd4ea07d",
+   "bad": []
+  },
+  "B3-前新街-路面": {
+   "hash": "5c1cecf3be174bfb218f49e2cac3a1a37670689c",
+   "bad": []
+  },
+  "B3-大营弄": {
+   "hash": "e0d48dbda69465a79d7c244550401a6c01cbfebf",
+   "bad": []
+  },
+  "B3-大营弄-路面": {
+   "hash": "69db24b61237e50b603dc91a4817b9063e6b9ae0",
+   "bad": []
+  },
+  "B3-宝城桥街": {
+   "hash": "cca849d37c015cf4953fb2ad8e586ddce9fcd051",
+   "bad": []
+  },
+  "B3-宝城桥街-路面": {
+   "hash": "8ba8dcad5ce26e3fb57912549b2f987d4d3c4ac7",
+   "bad": []
+  },
+  "B3-廖家巷": {
+   "hash": "0b9e50bf22d80a5ca50f379f405a2705504886ad",
+   "bad": []
+  },
+  "B3-廖家巷-路面": {
+   "hash": "6f61819df73d5c5130ab9ac199f313c3a322c47a",
+   "bad": []
+  },
+  "B3-桃花坞大街": {
+   "hash": "38a92ac712632bae2d2b67f60ae06ce426a086bb",
+   "bad": []
+  },
+  "B3-桃花坞大街-路面": {
+   "hash": "8965a96c942f70a130ab4e8c437fe723443bfeec",
+   "bad": []
+  },
+  "B3-桃花桥路": {
+   "hash": "da4356100df8a7464255d622ccaf3a6e388dc3ce",
+   "bad": []
+  },
+  "B3-桃花桥路-路面": {
+   "hash": "c857104b96c5c11e32d74e4f65075beb41469bc8",
+   "bad": []
+  },
+  "B3-阊门西街": {
+   "hash": "c2ba130b746e52d100ba770187f3a1c969cc7b47",
+   "bad": []
+  },
+  "B3-阊门西街-路面": {
+   "hash": "3322e3e99660b8c189c01f33383c797944cab818",
+   "bad": []
+  },
+  "B3-韩衙庄": {
+   "hash": "17c070d36fcbf8616c034e8a8ea8357838c2e67e",
+   "bad": []
+  },
+  "B3-韩衙庄-路面": {
+   "hash": "906ba7ed063f44a2c6522c5f257a20ee10084a7f",
+   "bad": []
+  },
+  "C3-人民路": {
+   "hash": "7f08d5ae2531b1be40bba7ac5c86810a71d24fa4",
+   "bad": []
+  },
+  "C3-人民路-路面": {
+   "hash": "80e47b63fcf7cec70fc49b55c9669fd11faf7fae",
+   "bad": []
+  },
+  "C3-前同仁街": {
+   "hash": "2c7cbb3de1201fb99abf6d9fab7cccf9dd196015",
+   "bad": []
+  },
+  "C3-前同仁街-路面": {
+   "hash": "79872e23a42c224740d7d14e51d06563402c1648",
+   "bad": []
+  },
+  "C3-大营弄": {
+   "hash": "cc040f09f51c62217f50a7dd9ff018d1a569aeb7",
+   "bad": []
+  },
+  "C3-大营弄-路面": {
+   "hash": "365cd257a2f813ea5a33eadfd71bf85c58ebc453",
+   "bad": []
+  },
+  "C3-官库巷": {
+   "hash": "cbe891ffcb2ae12eca6934f3c7069edd73ba4908",
+   "bad": []
+  },
+  "C3-官库巷-路面": {
+   "hash": "fe2d374b4ccd37a0be6af4747c94abf076b8c158",
+   "bad": []
+  },
+  "C3-无名35": {
+   "hash": "31971eda74cc26f20558fea1b96e59571f5f936c",
+   "bad": []
+  },
+  "C3-无名35-路面": {
+   "hash": "91a2301be4a1cfaf41f50b4f4539431ec2162eb6",
+   "bad": []
+  },
+  "C3-桃花坞大街": {
+   "hash": "48aecda277ff626ee661163f24ee993c77c73701",
+   "bad": [
+    "北|-652|-700|楼"
+   ]
+  },
+  "C3-桃花坞大街-路面": {
+   "hash": "b7623db854f2c4e3ed9a1299910b13311596741b",
+   "bad": []
+  },
+  "C3-河沿街": {
+   "hash": "c7ad572bcd1d4bbcd74b658972fdca5244be6f39",
+   "bad": []
+  },
+  "C3-河沿街-路面": {
+   "hash": "e5b8486b11c9da32ce37fcd9b201b891a3d77d45",
+   "bad": []
+  },
+  "C3-西墙角": {
+   "hash": "a32255db8862b1d669a834c5cb386083d147dbc2",
+   "bad": []
+  },
+  "C3-西墙角-路面": {
+   "hash": "2313364bdb6ccf86309ec4a9e191d29b5cb2a0e3",
+   "bad": []
+  },
+  "C3-西大营门": {
+   "hash": "5a481f17194721854daa0e8db66c63b0473dc739",
+   "bad": []
+  },
+  "C3-西大营门-路面": {
+   "hash": "6544d20169b910e4f28ed3f7771cc8c9ddaf21b4",
+   "bad": []
+  },
+  "C3-骆驼桥浜": {
+   "hash": "6e4dfe28f344146c5622def3b4784264272c9d0d",
+   "bad": []
+  },
+  "C3-骆驼桥浜-路面": {
+   "hash": "3c060f35e9ea8ef5b8914875e75108093410e072",
+   "bad": []
+  },
+  "C4-三茅观巷": {
+   "hash": "8a648721e19d6aafbe0865b8a87c607ac94f9081",
+   "bad": []
+  },
+  "C4-三茅观巷-路面": {
+   "hash": "e03e8d4770a89a96938d7ee6b49ae5d705df82d3",
+   "bad": []
+  },
+  "C4-东中市": {
+   "hash": "7a487d84a4ad198c637f05471943def93b35b06d",
+   "bad": [
+    "南|-826|-797|楼"
+   ]
+  },
+  "C4-东中市-路面": {
+   "hash": "06f8722bc1055844c4c33e432517c43c7cb50d68",
+   "bad": []
+  },
+  "C4-中街路": {
+   "hash": "fcf7cc5c7343d443c27f90515f78a6a372420198",
+   "bad": []
+  },
+  "C4-中街路-路面": {
+   "hash": "358d94f0309c92eee36b5402c8cb37d887072bcd",
+   "bad": []
+  },
+  "C4-包衙前": {
+   "hash": "250373cea0118526bb50652a48856283a4f42cb0",
+   "bad": []
+  },
+  "C4-包衙前-路面": {
+   "hash": "a4e1e9046e48a648e1f9cd033a19553c732a7952",
+   "bad": []
+  },
+  "C4-宋仙洲巷": {
+   "hash": "a2ddddc376eaa3735019fed3c8d5ca5c03b17e40",
+   "bad": []
+  },
+  "C4-宋仙洲巷-路面": {
+   "hash": "0153472ee37972bff2ee58c2af374c5bd81b0ad8",
+   "bad": []
+  },
+  "C4-无名7": {
+   "hash": "17a6a3ecb9cff9d83cb2780b3425cd2ff5044020",
+   "bad": []
+  },
+  "C4-无名7-路面": {
+   "hash": "d9528ab254ec1636875905280e3a126a07c9e1c7",
+   "bad": []
+  },
+  "C4-无名8": {
+   "hash": "642b9a6a64b0878c585a07f8d63d82626c5e92f3",
+   "bad": []
+  },
+  "C4-无名8-路面": {
+   "hash": "2e17627ea1e52f965e2ddb3dc980b8f26b3d9f41",
+   "bad": []
+  },
+  "C4-曹家巷": {
+   "hash": "280714d0bb2ff83aa1f3efb78469aeb005327827",
+   "bad": []
+  },
+  "C4-曹家巷-路面": {
+   "hash": "b4fb38afcef4209b5b79bc634f2106ba004ba406",
+   "bad": []
+  },
+  "C4-桑叶弄": {
+   "hash": "e0b7023eafa239671909d10f985402a0e7c17b2e",
+   "bad": []
+  },
+  "C4-桑叶弄-路面": {
+   "hash": "936468d53d1359ce1175a013768a6d083eeeb268",
+   "bad": []
+  },
+  "C4-沙皮巷": {
+   "hash": "8aee6b3e842fc31cf98a685fac7a3ab8218805d3",
+   "bad": []
+  },
+  "C4-沙皮巷-路面": {
+   "hash": "d41f4bc30cd60bfe41db7787448d698c53c90e95",
+   "bad": []
+  },
+  "C4-河沿下塘": {
+   "hash": "b14bd1a5968644b679836f144d193fd9abd23308",
+   "bad": []
+  },
+  "C4-河沿下塘-路面": {
+   "hash": "6d36fcd35e527ac51190541c4dd6cb3f13ec73e8",
+   "bad": []
+  },
+  "C4-河沿街": {
+   "hash": "31bdbfa96a6abbf9acfe25f9fc55b887965e0d5e",
+   "bad": []
+  },
+  "C4-河沿街-路面": {
+   "hash": "21cb9131bb3243ca3b8cc09f7b41604bb8b2eb86",
+   "bad": []
+  },
+  "C4-王天井巷": {
+   "hash": "a06ceea1eb5f957ae5e1a1830663c13feed81fb0",
+   "bad": []
+  },
+  "C4-王天井巷-路面": {
+   "hash": "40579fd30fb7efb1b3aaf7b7a8b4179b1f7ef5ce",
+   "bad": []
+  },
+  "C4-阁村坊巷": {
+   "hash": "b1fbaab1bc72e64178da586f0f6e37e762274c31",
+   "bad": []
+  },
+  "C4-阁村坊巷-路面": {
+   "hash": "6524b2b52bda6f6af27b3075f07803a061e766ff",
+   "bad": []
+  },
+  "C4-马大箓巷": {
+   "hash": "68904fdafff138132f9cdfb3c1aacec54957708d",
+   "bad": []
+  },
+  "C4-马大箓巷-路面": {
+   "hash": "c5f5220b5959c965722b883aa6c7537a5875d2da",
+   "bad": []
+  },
+  "C4-马大篡巷": {
+   "hash": "23dc82dd3f174312832a016f12c0341464749bc2",
+   "bad": []
+  },
+  "C4-马大篡巷-路面": {
+   "hash": "6f4ac8d50ed73b68436baec90bf20217b356c9fc",
+   "bad": []
+  },
+  "C4-高师巷": {
+   "hash": "3df0d9db71f038d22371df439562096bdd4d1a7d",
+   "bad": []
+  },
+  "C4-高师巷-路面": {
+   "hash": "c9dfe81b37dd00f1d7045804cc16fce9f17a1b3f",
+   "bad": []
+  },
+  "C5-东百花巷": {
+   "hash": "7986aea17076272ae36648419a340a97354c9ccc",
+   "bad": []
+  },
+  "C5-东百花巷-路面": {
+   "hash": "a13b985de97a5257e55880ac7bbc2ae0f894929e",
+   "bad": []
+  },
+  "C5-中街路": {
+   "hash": "c27ddbfd5cf8939359b32713aea899ed2695ff4c",
+   "bad": []
+  },
+  "C5-中街路-路面": {
+   "hash": "ad8a3638191d5eee80ac86eae2988772f57b88e8",
+   "bad": []
+  },
+  "C5-养育巷": {
+   "hash": "bc61e8b2d5a93b667aaf4713e0e19f8a91add050",
+   "bad": []
+  },
+  "C5-养育巷-路面": {
+   "hash": "1a1ba73a7ab45196de7e5e312efa0401c048ab03",
+   "bad": []
+  },
+  "C5-包衙前": {
+   "hash": "66d4430446491d0f350b6d6aa99c58eb6bc6838f",
+   "bad": [
+    "北|-1000|-997|矮墙"
+   ]
+  },
+  "C5-包衙前-路面": {
+   "hash": "d8635cd4e1b879669d48ac00d9f2a6ec12404ea3",
+   "bad": []
+  },
+  "C5-斑竹巷": {
+   "hash": "def83d4eebde6dd023e7e63c558ef347b5e19892",
+   "bad": []
+  },
+  "C5-斑竹巷-路面": {
+   "hash": "bd0baef1b61f9d6fa1a8073ab05a946d3ea68e3a",
+   "bad": []
+  },
+  "C5-新春巷": {
+   "hash": "eec7e2dd896a4844f77ab9a2749f17f77d9640de",
+   "bad": []
+  },
+  "C5-新春巷-路面": {
+   "hash": "8b682cb44c1a463945ee67ce17c3223c9345e87f",
+   "bad": []
+  },
+  "C5-无名5": {
+   "hash": "217df12b0a2c972ec9cac548b30d93b14bf03d33",
+   "bad": []
+  },
+  "C5-无名5-路面": {
+   "hash": "1cb043d6a15868e061a8715271590703a7ae31f0",
+   "bad": []
+  },
+  "C5-景德路": {
+   "hash": "ba8bbb3d40eb190bba533ad9d6257725820f4899",
+   "bad": []
+  },
+  "C5-景德路-路面": {
+   "hash": "0dc32a3cdbd93629aa93d2e0133bda1071ae0ba2",
+   "bad": []
+  },
+  "C5-永定寺弄": {
+   "hash": "1ed685e704c49f7f9a7c1b9c7408661f5cd8a270",
+   "bad": []
+  },
+  "C5-永定寺弄-路面": {
+   "hash": "d1ffc11d7315a02d380788673157b7b4e8618cc9",
+   "bad": []
+  },
+  "C5-河沿下塘": {
+   "hash": "95450ba9fb44ed11f78317a8a2b524ca2b9140fe",
+   "bad": []
+  },
+  "C5-河沿下塘-路面": {
+   "hash": "1c7d461d442892b3d0cbc7242e246b959e92368d",
+   "bad": []
+  },
+  "C5-海红坊": {
+   "hash": "caca36a189933326aefc49e8f3e8b101dc268a71",
+   "bad": []
+  },
+  "C5-海红坊-路面": {
+   "hash": "3ec98291904dfe4089e8933be6e9231c3830e3cb",
+   "bad": [
+    "段|-847|-838||"
+   ]
+  },
+  "C5-王天井巷": {
+   "hash": "e7c4ceeaa2ff45c23fd40210f791cede9a904626",
+   "bad": []
+  },
+  "C5-王天井巷-路面": {
+   "hash": "f3ad942dde2c2f48d1b29324a74192f98f597b95",
+   "bad": []
+  },
+  "C5-百花巷": {
+   "hash": "3109657647194e55249842ce2f1684e1f75c85ef",
+   "bad": []
+  },
+  "C5-百花巷-路面": {
+   "hash": "1a2abc379b6eebf77ff6b8565665f5fc74480d02",
+   "bad": []
+  },
+  "C5-花驳巷": {
+   "hash": "7349a2807b12d272442950871852593941c0c3e4",
+   "bad": []
+  },
+  "C5-花驳巷-路面": {
+   "hash": "2568691f7583b42b1ee365cb89fa7973257e79fd",
+   "bad": []
+  },
+  "C5-范庄前": {
+   "hash": "656b2cc2cdbaeeef98d0333420f3e9a16757a863",
+   "bad": []
+  },
+  "C5-范庄前-路面": {
+   "hash": "922124edff8d26c906cd92a13a765f9f919cf8f5",
+   "bad": []
+  },
+  "C5-西百花巷": {
+   "hash": "1359ce58dc9bdbbea6f5864bccd7f2268c36d6ea",
+   "bad": []
+  },
+  "C5-西百花巷-路面": {
+   "hash": "d797b60c0cf9c937b02abfcbafde980d05030338",
+   "bad": []
+  },
+  "C5-马医科": {
+   "hash": "31a8410c1a01993f4ae062d13c7b85d61c45c432",
+   "bad": []
+  },
+  "C5-马医科-路面": {
+   "hash": "7157c5172948a103436ce29c24fcff9e0f5552de",
+   "bad": []
+  },
+  "C6-养育巷": {
+   "hash": "475284327b3e1d81be299ef9fa4c2d302f2a3391",
+   "bad": [
+    "西|-388|-400|楼"
+   ]
+  },
+  "C6-养育巷-路面": {
+   "hash": "c8c7fe29dafdf7503b4e68dcf001364486e6fc69",
+   "bad": [
+    "段|-215|-325||"
+   ]
+  },
+  "C6-古吴路": {
+   "hash": "6affdade9fccf2f0d96aaf4dbfb9b5d2da2c9ac2",
+   "bad": []
+  },
+  "C6-古吴路-路面": {
+   "hash": "293f2c53c979068ae96a8b6f18847546ddd9fc0a",
+   "bad": []
+  },
+  "C6-吴县直街": {
+   "hash": "be13b395e9a28990c9fa96c4df261b05f09544a0",
+   "bad": []
+  },
+  "C6-吴县直街-路面": {
+   "hash": "09eb8fa3cabd051b8ce3c6dae1ce5b3f5dce7497",
+   "bad": []
+  },
+  "C6-吴直殿巷": {
+   "hash": "e6d8ec32ebce88b74dd274bdaad6c1ec2e5ede04",
+   "bad": []
+  },
+  "C6-吴直殿巷-路面": {
+   "hash": "844389da5e8548cf459f59aed52c3e01f63f3267",
+   "bad": []
+  },
+  "C6-富郎中巷": {
+   "hash": "2871786a7dda1a64b6107f3f59dc47570404c653",
+   "bad": []
+  },
+  "C6-富郎中巷-路面": {
+   "hash": "826b5f77b32e0e0c60f4d608ba709e2e29dc9256",
+   "bad": [
+    "段|-800|-770||"
+   ]
+  },
+  "C6-干将西路": {
+   "hash": "2dba331b5509d7ab47c2c4c9c7906bd10fd6e20e",
+   "bad": [
+    "北|-965|-947|楼",
+    "北|-928|-903|楼"
+   ]
+  },
+  "C6-干将西路-路面": {
+   "hash": "f265e1089eb0eab89e81aa7290c47251f4456ec0",
+   "bad": []
+  },
+  "C6-幽兰巷": {
+   "hash": "f1d24b2fa0579013526f575d32c794d453290712",
+   "bad": [
+    "南|-544|-540|楼"
+   ]
+  },
+  "C6-幽兰巷-路面": {
+   "hash": "12beb0d3a222c8fa3fdbb97620d7c786e535e84b",
+   "bad": []
+  },
+  "C6-新春巷": {
+   "hash": "4aff4e09e49b9c8b8b48a6f2ed545f8f8499a877",
+   "bad": []
+  },
+  "C6-新春巷-路面": {
+   "hash": "c20ec4fc4d43c7f609a92fd10174554167aa261b",
+   "bad": []
+  },
+  "C6-无名27": {
+   "hash": "ec81042a6579bf7e15ae0eabf0f148bf2a4cea9b",
+   "bad": []
+  },
+  "C6-无名27-路面": {
+   "hash": "16ee4fcbfee190590db75351980cc75564eb4b4e",
+   "bad": []
+  },
+  "C6-无名28": {
+   "hash": "7b92db0e1abf77540eb978091eb2eff8454e3b75",
+   "bad": []
+  },
+  "C6-无名28-路面": {
+   "hash": "c26c1bc63a1df1b5017dd5985b414c1d71a8e4c5",
+   "bad": []
+  },
+  "C6-永定寺弄": {
+   "hash": "06addd42884fbb67a2330938750bffbf1fade076",
+   "bad": []
+  },
+  "C6-永定寺弄-路面": {
+   "hash": "7e6473c10f3315a5f5a851ea9c5c97cc40878e0d",
+   "bad": []
+  },
+  "C6-牛车弄": {
+   "hash": "04637b3873006b9a5ea15dafd05d686f16933adc",
+   "bad": []
+  },
+  "C6-牛车弄-路面": {
+   "hash": "9471e99e41262040ed62e9b8da070bddd65d3932",
+   "bad": []
+  },
+  "C6-芮桥": {
+   "hash": "87ae38f1af3b8d765b4948bdb0487b21b426b9ce",
+   "bad": []
+  },
+  "C6-芮桥-路面": {
+   "hash": "c6dfc2b4649c6569268f85e4cfe03758d8098a16",
+   "bad": []
+  },
+  "C6-花街巷": {
+   "hash": "40cb719ecec40d546499088cfbf47eeb0e7fbcf3",
+   "bad": []
+  },
+  "C6-花街巷-路面": {
+   "hash": "284634bfc635812ce634a9c19357fb48cc14694c",
+   "bad": []
+  },
+  "C6-西美巷": {
+   "hash": "27af1568897620e65a2eb77eb976638c393debfd",
+   "bad": []
+  },
+  "C6-西美巷-路面": {
+   "hash": "5d6b5890e77ca22d628a0e770a009096ffe54aef",
+   "bad": []
+  },
+  "C6-西麒麟巷": {
+   "hash": "7f38edd378266fd7f1b399d1909bb624040ff67c",
+   "bad": []
+  },
+  "C6-西麒麟巷-路面": {
+   "hash": "ae3d3329485e1aa64816a2b79f180124c06f64f4",
+   "bad": []
+  },
+  "C6-金太史巷": {
+   "hash": "2fc85677dc77bade1a835961c96799a0eb15b1b3",
+   "bad": []
+  },
+  "C6-金太史巷-路面": {
+   "hash": "bb78492f94d4d01cc70f6b5a5f56e5d6367a868e",
+   "bad": []
+  },
+  "C6-长春巷": {
+   "hash": "bd6305ef720aa4e18985ad65f96d9dd44fee8472",
+   "bad": []
+  },
+  "C6-长春巷-路面": {
+   "hash": "6013761118d1b7fa056d32bf65d45c39826c616c",
+   "bad": []
+  },
+  "D3-人民路": {
+   "hash": "65bce2a1311924af1feb2c7054160e6af08ba009",
+   "bad": []
+  },
+  "D3-人民路-路面": {
+   "hash": "22e224278cf36ba41b40d198787ef200e0f1a1a2",
+   "bad": []
+  },
+  "D3-公管弄": {
+   "hash": "bd8f93a68082d90fb24f120095cbdaa6bf4a9764",
+   "bad": []
+  },
+  "D3-公管弄-路面": {
+   "hash": "40a8335fb7249de1f58c1dd32ea9041aa39ffaca",
+   "bad": []
+  },
+  "D3-前庙巷": {
+   "hash": "01b577280253b0d898ccac114a5926aac3bc32f4",
+   "bad": []
+  },
+  "D3-前庙巷-路面": {
+   "hash": "d4c84ffc407fea7dd4f3c60eeea67eff7c857a80",
+   "bad": []
+  },
+  "D3-大王家巷": {
+   "hash": "aaea623cf1d63f0d953fb8e2ff6d6f02c4eca20e",
+   "bad": []
+  },
+  "D3-大王家巷-路面": {
+   "hash": "db5d2bca7fdae377e0e824b4dfd39f7b816d6009",
+   "bad": []
+  },
+  "D3-庭园路": {
+   "hash": "9e2ada267cba2a8309819d7802c471d72c378e0e",
+   "bad": []
+  },
+  "D3-庭园路-路面": {
+   "hash": "a469af8e3b71c194102fd100be20542a2c324dac",
+   "bad": []
+  },
+  "D3-敬文里": {
+   "hash": "5d688b1c46f79f747ed4d193a01110840fed6d4a",
+   "bad": [
+    "北|-268|-256|楼",
+    "西|1178|1195|楼"
+   ]
+  },
+  "D3-敬文里-路面": {
+   "hash": "3c3978e55b3ccdd84296136a15a9c9a246291c83",
+   "bad": []
+  },
+  "D3-无名18": {
+   "hash": "31b9aa4f1009c9cf2bd35cc1c30972f7a2c2d13a",
+   "bad": []
+  },
+  "D3-无名18-路面": {
+   "hash": "d80e2d180f25054d0144c24780bf453e6a9bc445",
+   "bad": []
+  },
+  "D3-无名19": {
+   "hash": "64e1201356f3606e6d1d407397920554224c7e38",
+   "bad": []
+  },
+  "D3-无名19-路面": {
+   "hash": "8eb327e32659854aceff9f9bf14e6eaa5de2299f",
+   "bad": []
+  },
+  "D3-无名20": {
+   "hash": "29fb9de1707ed2d0ac4ef0e62a49471cda98f53e",
+   "bad": []
+  },
+  "D3-无名20-路面": {
+   "hash": "4e89ba6e7bafdc0a96795a3e2762c2623aa5d63b",
+   "bad": []
+  },
+  "D3-无名21": {
+   "hash": "7f7e805996ef05d60a58101501effef67e35d1af",
+   "bad": []
+  },
+  "D3-无名21-路面": {
+   "hash": "86b306b27eee67bec72d84a4b3ff2bb74bdbb054",
+   "bad": []
+  },
+  "D3-无名31": {
+   "hash": "688735b90bd65136c6944f11664b23f40d61e8e8",
+   "bad": []
+  },
+  "D3-无名31-路面": {
+   "hash": "bbe6bf712fb62f1b7facf285379b0a5154d683e9",
+   "bad": []
+  },
+  "D3-无名32": {
+   "hash": "91be52164a7ae3a252ec90e6c7dda72cf9df29f2",
+   "bad": []
+  },
+  "D3-无名32-路面": {
+   "hash": "389be749c421bbe3f3bb4b341df401e6f696bb2e",
+   "bad": []
+  },
+  "D3-殿基巷": {
+   "hash": "af943e2e93576a65a6ba6d1f63b4c4a9c3d5ce98",
+   "bad": []
+  },
+  "D3-殿基巷-路面": {
+   "hash": "383829b35637062c2fa0648bca33b9789aa34f23",
+   "bad": []
+  },
+  "D3-皮市街": {
+   "hash": "c4c4dbbd4c7fc538fff33f1d0cda5a62a9500a87",
+   "bad": []
+  },
+  "D3-皮市街-路面": {
+   "hash": "c238bf5ef440aa3688779b2f023f8cf85f7eaff7",
+   "bad": []
+  },
+  "D3-装驾桥巷": {
+   "hash": "9e3e8caa39373c610451159688ee6d20eed6b806",
+   "bad": []
+  },
+  "D3-装驾桥巷-路面": {
+   "hash": "1101b081d5975c34e03656382ff8a91f3f6e1181",
+   "bad": []
+  },
+  "D3-西北街": {
+   "hash": "83cee5bbd8569061640be2b83641278639afcf68",
+   "bad": [
+    "北|-64|-55|楼"
+   ]
+  },
+  "D3-西北街-路面": {
+   "hash": "f1a832adff18b8ee5c0a0b4ae1cfd74a654f1ae4",
+   "bad": []
+  },
+  "D3-谢衙前": {
+   "hash": "eccd24d379ae3185c375a1a1b1bb8a674ac6138c",
+   "bad": []
+  },
+  "D3-谢衙前-路面": {
+   "hash": "428b5d0bc381660ee6f42e4175e2995f0fa98477",
+   "bad": []
+  },
+  "D3-财神里弄": {
+   "hash": "37de3d7d837377aa5cd3620e66fcc4c1503de579",
+   "bad": []
+  },
+  "D3-财神里弄-路面": {
+   "hash": "50696ecf66bc61fc741c13990ad95cf8a5e45234",
+   "bad": []
+  },
+  "D4-东中市": {
+   "hash": "bd92e543c015d26e209c98dfc86d435f4b9925a1",
+   "bad": []
+  },
+  "D4-东中市-路面": {
+   "hash": "99b41565724e7282e7afc54827fd2377b4daad3e",
+   "bad": []
+  },
+  "D4-人民路": {
+   "hash": "cc4147fefcfa4fd8e60988e3f79a2d58a01bb5a8",
+   "bad": []
+  },
+  "D4-人民路-路面": {
+   "hash": "586b7f155a33f902bf90b4d5c158859b217c9d0f",
+   "bad": []
+  },
+  "D4-史家巷": {
+   "hash": "ad9c824b491cca335f20abd6f82383517b5a655f",
+   "bad": []
+  },
+  "D4-史家巷-路面": {
+   "hash": "9e9cb5d0b33b28ea4405e6b29c0370dab584af2d",
+   "bad": []
+  },
+  "D4-因果巷": {
+   "hash": "a8198b7b446daf3d081d564c7158b30f6ddbca75",
+   "bad": []
+  },
+  "D4-因果巷-路面": {
+   "hash": "b28076cf13411670aa9a3000b46701f505e58970",
+   "bad": []
+  },
+  "D4-无名4": {
+   "hash": "b3e0c5dcad50d3986b09aac9a02ed9bf9c61cac6",
+   "bad": []
+  },
+  "D4-无名4-路面": {
+   "hash": "686f86b049c64aaa94515b928346f43d89db9fe2",
+   "bad": []
+  },
+  "D4-松筠里": {
+   "hash": "43df0ed66eca7d46a4665bd55cb2e84912cdfd9a",
+   "bad": []
+  },
+  "D4-松筠里-路面": {
+   "hash": "e66079d17804736869b0f6026874073dbd04b2d2",
+   "bad": []
+  },
+  "D4-沙皮巷": {
+   "hash": "b4c0af8d6b64ded1d5fb20dbe214d1ab9ca8e449",
+   "bad": []
+  },
+  "D4-沙皮巷-路面": {
+   "hash": "27a2ed22b8474929727aca8b726b75019cd397fc",
+   "bad": []
+  },
+  "D4-白塔西路": {
+   "hash": "a7cf19bf130827aff714f05e5a57b6948f369b1f",
+   "bad": []
+  },
+  "D4-白塔西路-路面": {
+   "hash": "bd05ca1b1c8c0d62cbba981b24b6085982553338",
+   "bad": []
+  },
+  "D4-皮市街": {
+   "hash": "5e7082fd2050e29a2cfea772e99448562f41e65a",
+   "bad": []
+  },
+  "D4-皮市街-路面": {
+   "hash": "9f9d9562a20e90d02ca8de419f60566aa02708d8",
+   "bad": []
+  },
+  "D4-祥符寺巷": {
+   "hash": "9c4dfa07acf7458369f654ae738813efd824faaf",
+   "bad": []
+  },
+  "D4-祥符寺巷-路面": {
+   "hash": "073479abcf4562fbd519a4a1b7f5e168c58aba3e",
+   "bad": []
+  },
+  "D4-财神里弄": {
+   "hash": "41af9fe2173aa9623dadcf4e669f328c9501f7ef",
+   "bad": []
+  },
+  "D4-财神里弄-路面": {
+   "hash": "efbcff904ce6c3e30679f46d84576ef7763560ab",
+   "bad": []
+  },
+  "D4-长康里": {
+   "hash": "6a57eb38d6eec032e468669fff62765ab44c7d3f",
+   "bad": []
+  },
+  "D4-长康里-路面": {
+   "hash": "73fcf5def352b136f76d9bf3a0af973e1fc11803",
+   "bad": []
+  },
+  "D4-闾邱坊巷": {
+   "hash": "e3ea9a95e6849a9f71612ba96acfa2b614d16f71",
+   "bad": []
+  },
+  "D4-闾邱坊巷-路面": {
+   "hash": "12056e959d57fabe448e55ea2db721bc5b582851",
+   "bad": []
+  },
+  "D4-阁村坊巷": {
+   "hash": "3948705c7fc0185513e9fd489c854e3b64a5d167",
+   "bad": []
+  },
+  "D4-阁村坊巷-路面": {
+   "hash": "48b2ed89e5a1703fd8e51eebd338065fc806e9f6",
+   "bad": []
+  },
+  "D4-马大篡巷": {
+   "hash": "439aa2664e2fb75dc2bd1e5845e9bf8929774c17",
+   "bad": []
+  },
+  "D4-马大篡巷-路面": {
+   "hash": "39f37aaab17010cb800142ae8a75f9332691188f",
+   "bad": []
+  },
+  "D5-乔司空巷": {
+   "hash": "18d0bc831db7762a4737ada29ea7c9c3b47bb527",
+   "bad": []
+  },
+  "D5-乔司空巷-路面": {
+   "hash": "55ab12f0fbc4257b446829745a81df9b2e5f0d02",
+   "bad": []
+  },
+  "D5-九胜巷": {
+   "hash": "9e0c00131b7a4d660db66267608ccb7f26c29f05",
+   "bad": []
+  },
+  "D5-九胜巷-路面": {
+   "hash": "1c46fde06b0c065a37acfcc1f77380f6ded94b9f",
+   "bad": []
+  },
+  "D5-人民路": {
+   "hash": "ab358cf15b82160289be200eb473fe196937bb1e",
+   "bad": []
+  },
+  "D5-人民路-路面": {
+   "hash": "d5ed53c6267b2c21d52fc45ddf7c67c09c2817f5",
+   "bad": []
+  },
+  "D5-兰花街": {
+   "hash": "6a638e5cc6e81450d55bb5af0621a64d53f05ba1",
+   "bad": []
+  },
+  "D5-兰花街-路面": {
+   "hash": "580b685dcf9a547f1649cd4ebc3a3c2754083be3",
+   "bad": []
+  },
+  "D5-北局": {
+   "hash": "a52d01bf101bea66c08e125a6b9171e214a90be7",
+   "bad": []
+  },
+  "D5-北局-路面": {
+   "hash": "1050b4ec72d47dd250313dae54a5b8091eb26819",
+   "bad": []
+  },
+  "D5-因果巷": {
+   "hash": "a25de8be98fbff06f7df044da2fe9a408aab5281",
+   "bad": []
+  },
+  "D5-因果巷-路面": {
+   "hash": "2a90ea2506b93f4db72da86e748e51cf7a7694ac",
+   "bad": []
+  },
+  "D5-塔倪巷": {
+   "hash": "e20aeed590a1d50160dcad333c41cffeba21399f",
+   "bad": []
+  },
+  "D5-塔倪巷-路面": {
+   "hash": "b5de01d86908be2fd1c1e09e14c7fedd1a3eec1e",
+   "bad": []
+  },
+  "D5-大井巷": {
+   "hash": "2ed7488a746130b279686944788bd8debe6c8689",
+   "bad": []
+  },
+  "D5-大井巷-路面": {
+   "hash": "b72e8a8111a60a7c32842294bae8ca7c1b02d46f",
+   "bad": []
+  },
+  "D5-太监弄": {
+   "hash": "83c5ce60a38cbda70ac54ea7b738a4ed4ca55cd0",
+   "bad": []
+  },
+  "D5-太监弄-路面": {
+   "hash": "babc2bf0578d951b5070ac154464788a67df4bbe",
+   "bad": []
+  },
+  "D5-宜多宾巷": {
+   "hash": "fff3448c86b89e9e409a8907d2ead4f4b6cfa0e2",
+   "bad": []
+  },
+  "D5-宜多宾巷-路面": {
+   "hash": "05ff05b3936ed4733e5777d82646dd02a86cacb7",
+   "bad": []
+  },
+  "D5-平安坊": {
+   "hash": "08efd2eb97915348efca469b3ac89a84ca1c01e7",
+   "bad": []
+  },
+  "D5-平安坊-路面": {
+   "hash": "140e957a9a09c0adea07aa338ef7af924d28ee20",
+   "bad": []
+  },
+  "D5-庆元坊": {
+   "hash": "11d6f8eb2780552e622152ce22248467f45258c4",
+   "bad": []
+  },
+  "D5-庆元坊-路面": {
+   "hash": "af91bf56b18440a430f51ce0fa0b4a7b8d2fc998",
+   "bad": [
+    "段|-50|4||"
+   ]
+  },
+  "D5-施相公弄": {
+   "hash": "67361a8596dc2266d53145bcdf4520bd93de9c60",
+   "bad": []
+  },
+  "D5-施相公弄-路面": {
+   "hash": "deaf23c51f6df85996439c5672f701d45ed45d75",
+   "bad": []
+  },
+  "D5-无名44": {
+   "hash": "51d66779a267c599a253d53d0f6f401e2afd98a7",
+   "bad": []
+  },
+  "D5-无名44-路面": {
+   "hash": "5c96c76f52789d7d9525de29c0e30323784df0ce",
+   "bad": []
+  },
+  "D5-景德路": {
+   "hash": "878c038807a7d438e54d515185ee2e8cdacbd5ca",
+   "bad": []
+  },
+  "D5-景德路-路面": {
+   "hash": "0255531053fda8645f2a704893cd2952cb2133b7",
+   "bad": []
+  },
+  "D5-步行街": {
+   "hash": "1ec6dfb90a48522a446d0c6bb0b4a0cf71c4ed58",
+   "bad": []
+  },
+  "D5-步行街-路面": {
+   "hash": "03fddfe0b41b583c63e27702910cb00d48282c23",
+   "bad": []
+  },
+  "D5-泗通桥弄": {
+   "hash": "4ea89124d8b512b7d7dbec8e3c8a606af79d0695",
+   "bad": []
+  },
+  "D5-泗通桥弄-路面": {
+   "hash": "dc202a170f1bbd2db38be396e926dcf35942f773",
+   "bad": []
+  },
+  "D5-磨坊里": {
+   "hash": "2e9a82f106b05aa0b8a0269a13be03abbe5ebf98",
+   "bad": []
+  },
+  "D5-磨坊里-路面": {
+   "hash": "e43abb0a898150700c27a890e580396c4ac79770",
+   "bad": []
+  },
+  "D5-范庄前": {
+   "hash": "eebae96e69cd0684f0c5652b0cb4075d88536526",
+   "bad": []
+  },
+  "D5-范庄前-路面": {
+   "hash": "259162e8f2f3b06b448e75df3179a47f646c1349",
+   "bad": []
+  },
+  "D5-观前街": {
+   "hash": "410cdcf13483785ba4484392336f1ce4add00e22",
+   "bad": []
+  },
+  "D5-观前街-路面": {
+   "hash": "59ecc9b2b507c5adf5efefb594005ff671aaccab",
+   "bad": []
+  },
+  "D5-邵磨针巷": {
+   "hash": "ee5fb41ca5765ba44b1b08be85dd2712099259a4",
+   "bad": []
+  },
+  "D5-邵磨针巷-路面": {
+   "hash": "2c892fa9b3cadfb20859ae5a6a4c4fbf1fc47053",
+   "bad": []
+  },
+  "D5-马医科": {
+   "hash": "5584bbfe2af559a3d8357d4772d5efb47e3cd34a",
+   "bad": []
+  },
+  "D5-马医科-路面": {
+   "hash": "22bc7a7b9284faab71741872b67eb17d4b2c8d2f",
+   "bad": []
+  },
+  "D6-三山街": {
+   "hash": "64e6de6f0cf357afdc46f55bb80741da49c451c8",
+   "bad": []
+  },
+  "D6-三山街-路面": {
+   "hash": "f993a5d5c7d11fe28e20d493f29f545adc7b0004",
+   "bad": []
+  },
+  "D6-人民路": {
+   "hash": "86f8b79482b48e0399900bbc0ece9687ebc01e5c",
+   "bad": [
+    "东|-402|-382|楼"
+   ]
+  },
+  "D6-人民路-路面": {
+   "hash": "38bf2e7ad6752954e7d943405d4de615f9596083",
+   "bad": []
+  },
+  "D6-吉由巷": {
+   "hash": "17a67a40171cc4f0305b8fddb55c7fb2cf30a25a",
+   "bad": []
+  },
+  "D6-吉由巷-路面": {
+   "hash": "d16093faf7ca5b437311bd3f795d202d889a82fe",
+   "bad": []
+  },
+  "D6-嘉馀坊": {
+   "hash": "c1c5baa137b3ff7a127c11ad9576512c224cfde6",
+   "bad": []
+  },
+  "D6-嘉馀坊-路面": {
+   "hash": "8944711f34c3499336acd2484a0ed8526cebbee7",
+   "bad": []
+  },
+  "D6-宜多宾巷": {
+   "hash": "006ca3efd4ae619d67eea0da0ff2bbdad503f447",
+   "bad": []
+  },
+  "D6-宜多宾巷-路面": {
+   "hash": "91c99d8bc1c27ba940b4166ea07d6fa5ddf57f0d",
+   "bad": []
+  },
+  "D6-富仁坊巷": {
+   "hash": "0580327c10ac4cf6c948034225d159c1983ad4b4",
+   "bad": []
+  },
+  "D6-富仁坊巷-路面": {
+   "hash": "b5bf6926626e8d5a3a1e8b5010a5e87be8ea26e1",
+   "bad": []
+  },
+  "D6-干将东路": {
+   "hash": "3de8c2f42c5267fe87018d33e5097dc48df92480",
+   "bad": []
+  },
+  "D6-干将东路-路面": {
+   "hash": "ba43c223ce4e2e56e08a4cfc2fb3050fd5bde16b",
+   "bad": []
+  },
+  "D6-干将西路": {
+   "hash": "2675e819d9b7483dd1dfcb4600dbc0cb590ba668",
+   "bad": []
+  },
+  "D6-干将西路-路面": {
+   "hash": "0f4ac2406c4057be38da84b2c749c9af874b5a2b",
+   "bad": []
+  },
+  "D6-幽兰巷": {
+   "hash": "d4c3f731f130b3cca15f1df222d218d72d5210f6",
+   "bad": []
+  },
+  "D6-幽兰巷-路面": {
+   "hash": "8b2c7b2cf8fef8a649d57330c7c0e00d3b1c08c9",
+   "bad": []
+  },
+  "D6-庆元坊": {
+   "hash": "7643fbdd4f39e070db18b41f9575925d3a0de17f",
+   "bad": []
+  },
+  "D6-庆元坊-路面": {
+   "hash": "b61791bd67dd3b5be7997a4b6413681d401f28be",
+   "bad": []
+  },
+  "D6-张果老巷": {
+   "hash": "b3b5ba8e80bff1f114ea53e2bcb7d30591d36d99",
+   "bad": []
+  },
+  "D6-张果老巷-路面": {
+   "hash": "5c5441b8e84fd29f01740701d98a7f5b00809c36",
+   "bad": []
+  },
+  "D6-憩桥巷": {
+   "hash": "8a4621fa5ea48fe74c0005c6dd684d90bc62e359",
+   "bad": []
+  },
+  "D6-憩桥巷-路面": {
+   "hash": "d40564096cc57faae7308b5d05c15e983a52a33e",
+   "bad": []
+  },
+  "D6-无名12": {
+   "hash": "a4dce9809c36ba2da11c0510b2efab8e394d774c",
+   "bad": []
+  },
+  "D6-无名12-路面": {
+   "hash": "36fef228c9b32fd0b4b9fac125059dc828bdf350",
+   "bad": []
+  },
+  "D6-无名13": {
+   "hash": "75825c1cc7bd2478a7a4caa7c4764a1be6a7499f",
+   "bad": [
+    "西|-412|-432|楼"
+   ]
+  },
+  "D6-无名13-路面": {
+   "hash": "c79653ea489a0f26a6a8ea232e4ed40bf2e52f6c",
+   "bad": []
+  },
+  "D6-无名9": {
+   "hash": "b073ee3a0d6df5aa7fa6fa274e421f4bbf29d2fc",
+   "bad": []
+  },
+  "D6-无名9-路面": {
+   "hash": "e754e792a4fc21e3320a45395e729b726671121a",
+   "bad": []
+  },
+  "D6-调丰巷": {
+   "hash": "f564de159cb63a6203f5048c204eb0484c512330",
+   "bad": []
+  },
+  "D6-调丰巷-路面": {
+   "hash": "883a13538dfdaf1855fedbbd4ffd0482f81662b7",
+   "bad": []
+  },
+  "D6-邵磨针巷": {
+   "hash": "bf706d1d718c585ceb1aa67164b718b87e3f8af1",
+   "bad": []
+  },
+  "D6-邵磨针巷-路面": {
+   "hash": "0db27e707f01d74dca94aa43ec11b1729c062a1b",
+   "bad": []
+  },
+  "D6-金太史巷": {
+   "hash": "ab52aa610a6187d84e57c23302ed28de3c72384e",
+   "bad": []
+  },
+  "D6-金太史巷-路面": {
+   "hash": "12d54e8c446d237134174feb10da8cb51f434e84",
+   "bad": []
+  },
+  "D6-锦帆路": {
+   "hash": "3591bb61934f45460f5658dfdc14accce3f38e49",
+   "bad": []
+  },
+  "D6-锦帆路-路面": {
+   "hash": "fa184572181d2bb338c620a57eae6449d9b96bd9",
+   "bad": []
+  },
+  "E3-临顿路": {
+   "hash": "621e0e2b64a5353bf25d4af4544f5a5c42a9b69f",
+   "bad": []
+  },
+  "E3-临顿路-路面": {
+   "hash": "75901519ec3eaf9bf8630547db4483b3ec8048d2",
+   "bad": []
+  },
+  "E3-前庙巷": {
+   "hash": "51c50dd0044f7e0b391a22af0d59211c6d02e675",
+   "bad": []
+  },
+  "E3-前庙巷-路面": {
+   "hash": "4f89876808d47ff933c18383f49f104f55ca0d78",
+   "bad": []
+  },
+  "E3-园林路": {
+   "hash": "bcc9162a4ac4fb562b67a5b6c3768ffbd0f3c8a2",
+   "bad": []
+  },
+  "E3-园林路-路面": {
+   "hash": "d22bab1a6d27721ef5b6757eb3486cbdbdbc4be4",
+   "bad": []
+  },
+  "E3-无名22": {
+   "hash": "8a1fcbcf673c3a66bc5e9ded4eec5a8aa0662a71",
+   "bad": []
+  },
+  "E3-无名22-路面": {
+   "hash": "7304528023d4d363897f36e1c2ed7b09fb493aaf",
+   "bad": []
+  },
+  "E3-无名33": {
+   "hash": "553f7c1c3642ada054384455a230d09badc647dc",
+   "bad": []
+  },
+  "E3-无名33-路面": {
+   "hash": "2d71d758b9b8754f6d09ef5568216db3241ee6b8",
+   "bad": []
+  },
+  "E3-无名34": {
+   "hash": "d98597e57a8fbce079e933649b87447f5c6b6429",
+   "bad": []
+  },
+  "E3-无名34-路面": {
+   "hash": "95ab8b75b9a3132bef9a3c6a5bd5d7a25810f947",
+   "bad": []
+  },
+  "E3-温家岸": {
+   "hash": "ee0a99c656e17fac589f6d75b5b48cc39eb9fdcb",
+   "bad": []
+  },
+  "E3-温家岸-路面": {
+   "hash": "165d69f09935f56a5db0af74d8311abc83d44a3b",
+   "bad": []
+  },
+  "E3-潘儒巷": {
+   "hash": "2bf23d285b436af9c701db62c717c6283cccdd10",
+   "bad": []
+  },
+  "E3-潘儒巷-路面": {
+   "hash": "acc89e9374ef00f2f7277bd001e18bbf188147f0",
+   "bad": []
+  },
+  "E3-狮林寺巷": {
+   "hash": "deecb2668b941275931d77d66a0c268f37818468",
+   "bad": []
+  },
+  "E3-狮林寺巷-路面": {
+   "hash": "ae7288e112d46b1151fdc37eabfbb1b75a1c50c6",
+   "bad": []
+  },
+  "E3-白塔东路": {
+   "hash": "8b4cb406cfd74ccba3542d2172abf9fe5b8f703b",
+   "bad": []
+  },
+  "E3-白塔东路-路面": {
+   "hash": "77402f80f448f4b3fe7e0874e1645f96548f6de1",
+   "bad": []
+  },
+  "E3-白塔西路": {
+   "hash": "0ed7def871018696b7c46ceb5649dec969b7349e",
+   "bad": []
+  },
+  "E3-白塔西路-路面": {
+   "hash": "f9b3f9458bed7b91d6e060f13ac2b5f30ba68d3e",
+   "bad": []
+  },
+  "E3-西北街": {
+   "hash": "016e223f0e6c17de5f251817bf29cbb2b5a3a380",
+   "bad": []
+  },
+  "E3-西北街-路面": {
+   "hash": "6baee33171c20954346cd497675d0f116f3f529f",
+   "bad": []
+  },
+  "E3-谈家弄": {
+   "hash": "b047084eaa269cc56483a6281a60d1e42c9f04cc",
+   "bad": []
+  },
+  "E3-谈家弄-路面": {
+   "hash": "3463ba1f88181137efda94869f01c4fde97d571d",
+   "bad": []
+  },
+  "E3-谢衙前": {
+   "hash": "ab01c8d0824624e0ea994f24f399177d7618cdb5",
+   "bad": []
+  },
+  "E3-谢衙前-路面": {
+   "hash": "635c27ee779681c30cccca373135d8b9986a48c8",
+   "bad": []
+  },
+  "E3-赛银巷": {
+   "hash": "5c0bf0ffc8318e742bf9398a4d81fc5d7f2be2b4",
+   "bad": []
+  },
+  "E3-赛银巷-路面": {
+   "hash": "99a4bb6800ec30a0b45b4a862cfe09f43c1df4d2",
+   "bad": []
+  },
+  "E4-东花桥巷": {
+   "hash": "37abb8d7875d9f1926c1e61398f6802098888652",
+   "bad": []
+  },
+  "E4-东花桥巷-路面": {
+   "hash": "8be9096c066ac4cd320d4f5002f6a00994782e32",
+   "bad": []
+  },
+  "E4-临顿路": {
+   "hash": "cd50eed583b8f1aafea2ba219675c5c5e7c47ae7",
+   "bad": []
+  },
+  "E4-临顿路-路面": {
+   "hash": "5dae33bb0f7b1ece19307ee87ffdc63545a88757",
+   "bad": []
+  },
+  "E4-书院弄": {
+   "hash": "bb01d5e0a39e23f2906ee16b4a14c02a333109d9",
+   "bad": []
+  },
+  "E4-书院弄-路面": {
+   "hash": "05751b90c81e5d18f05188654adef40aa3848e6a",
+   "bad": []
+  },
+  "E4-史家巷": {
+   "hash": "2842398773febe17bb55fb4e8af603fe5e7e414a",
+   "bad": []
+  },
+  "E4-史家巷-路面": {
+   "hash": "c767238e17b136324e1e2b7ef88b5dfecfbde252",
+   "bad": []
+  },
+  "E4-大成坊": {
+   "hash": "90c23a2d28f337f509504ab478beed422b7c9bd0",
+   "bad": []
+  },
+  "E4-大成坊-路面": {
+   "hash": "02ae0dccb6ae1fd5b839a1b0ea98eb660f80db4a",
+   "bad": []
+  },
+  "E4-大新巷": {
+   "hash": "0e7f51e776013743d6a07dab68560fe313b5b9da",
+   "bad": []
+  },
+  "E4-大新巷-路面": {
+   "hash": "40a1886fb8eb32b3a9342aa844450617164204c1",
+   "bad": []
+  },
+  "E4-悬桥巷": {
+   "hash": "1b71e7b23c099fda2183a9eee76950e70713a3f7",
+   "bad": []
+  },
+  "E4-悬桥巷-路面": {
+   "hash": "590c2f4c8c9209b1b2f69e025209fda7efc61c75",
+   "bad": []
+  },
+  "E4-旧学前": {
+   "hash": "7babcded3e7698110137454ced26546f331e1364",
+   "bad": []
+  },
+  "E4-旧学前-路面": {
+   "hash": "02a97da2674cf324424d1f996f7966159fe772ea",
+   "bad": []
+  },
+  "E4-曹胡徐巷": {
+   "hash": "1273ed5962bd297dc92d0c49adb7e62c3cf2ef54",
+   "bad": []
+  },
+  "E4-曹胡徐巷-路面": {
+   "hash": "ad90a32cf174c7a849815ed74ce94bce03006dea",
+   "bad": []
+  },
+  "E4-洙泗巷": {
+   "hash": "3bbf6963a0c1f319368177e8e046e5cf2ac8f9bb",
+   "bad": []
+  },
+  "E4-洙泗巷-路面": {
+   "hash": "c359a7ee6830a0d7e0b952eaadacb87a15d471a9",
+   "bad": []
+  },
+  "E4-温家岸": {
+   "hash": "bc03efc070ffb5533a0bf0359590df255881e45d",
+   "bad": []
+  },
+  "E4-温家岸-路面": {
+   "hash": "872c51875b02659bb672ffe1781f69060ea7a50f",
+   "bad": []
+  },
+  "E4-牛角浜": {
+   "hash": "de3008a4a910a25e2695d2f70ce43054a8f7ca7a",
+   "bad": []
+  },
+  "E4-牛角浜-路面": {
+   "hash": "82e1d5db082288375e23ec31c7bb9cf2a2c23493",
+   "bad": []
+  },
+  "E4-白塔西路": {
+   "hash": "e2a558b54b8726a3de25c3ef6c41a5d33cb346a7",
+   "bad": []
+  },
+  "E4-白塔西路-路面": {
+   "hash": "ddfd96b5a0766480a0a70088ec18059c21989ef6",
+   "bad": []
+  },
+  "E4-皮市街": {
+   "hash": "ab310a8e18acb14831bbebfec7ea0ba6d67e95d6",
+   "bad": []
+  },
+  "E4-皮市街-路面": {
+   "hash": "b46439e67dd05ff271699ea3435f4f1ea826d1ac",
+   "bad": []
+  },
+  "E4-苏绣里": {
+   "hash": "cf7a7f1d359ed60c1c5b36778110fb7ce496d6f2",
+   "bad": []
+  },
+  "E4-苏绣里-路面": {
+   "hash": "df0f1beab2d3470993447dcc21fd3786b943d4d6",
+   "bad": []
+  },
+  "E4-菉葭巷": {
+   "hash": "cc4785485600eb8353d468414ee2b9312a501e3d",
+   "bad": []
+  },
+  "E4-菉葭巷-路面": {
+   "hash": "24bce9b5456706a35e27089e36649dbab010c1fe",
+   "bad": []
+  },
+  "E4-落瓜桥下塘": {
+   "hash": "1d7e3deee71c78cdc639f3be49a4464a35826921",
+   "bad": []
+  },
+  "E4-落瓜桥下塘-路面": {
+   "hash": "5b05d0a43ec4e58fa8bd41f37e9495900d136b2d",
+   "bad": []
+  },
+  "E4-西花桥巷": {
+   "hash": "3b4650b712dac97762ef21913a8eb8c0a5c368e2",
+   "bad": []
+  },
+  "E4-西花桥巷-路面": {
+   "hash": "9c36b382294da7ebcad55af28859d288296d63ba",
+   "bad": []
+  },
+  "E4-谈家弄": {
+   "hash": "cbdbc280c3dbecd2de2854bf25e56e3611f9a959",
+   "bad": []
+  },
+  "E4-谈家弄-路面": {
+   "hash": "56c2e044c25aadf1b3ae473b5ed2c8cc875bb1a6",
+   "bad": []
+  },
+  "E4-赛银巷": {
+   "hash": "2700bb0460fc3830b3b952f6190408843e271928",
+   "bad": []
+  },
+  "E4-赛银巷-路面": {
+   "hash": "bd7652c3bae5f05de8e632d5717489ca3768b725",
+   "bad": []
+  },
+  "E5-东脚门": {
+   "hash": "13f72f73ce0d0a45cdf1c40508e9e65ab3e83ffd",
+   "bad": []
+  },
+  "E5-东脚门-路面": {
+   "hash": "be50b1de1515ef86ea0288d02ae47e0ba919a942",
+   "bad": []
+  },
+  "E5-临顿路": {
+   "hash": "27b65ddf7a7a615a4b146501563ce24a59fd5127",
+   "bad": []
+  },
+  "E5-临顿路-路面": {
+   "hash": "943c74b1967c656d63fbdae4ab7b26afd72e3560",
+   "bad": []
+  },
+  "E5-乔司空巷": {
+   "hash": "edab7849b7f15e9c8e14701d28f7cea77d5e78fc",
+   "bad": []
+  },
+  "E5-乔司空巷-路面": {
+   "hash": "9d0484d5952bf7b8ff55b4e6d68d6e51b450daed",
+   "bad": []
+  },
+  "E5-大儒巷": {
+   "hash": "6846a8522e2ccd6797d4f01a2e8a589b2c1b9cab",
+   "bad": []
+  },
+  "E5-大儒巷-路面": {
+   "hash": "b5027fcccbf461c90b75f1831af7e53769dbc4d4",
+   "bad": []
+  },
+  "E5-大成坊": {
+   "hash": "a47ff13a15deb488a7c25abd5551c7f5cba85f5c",
+   "bad": [
+    "西|418|406|楼",
+    "东|381|374|楼"
+   ]
+  },
+  "E5-大成坊-路面": {
+   "hash": "77a9da2b3a82271debba1b7070981e5e182169af",
+   "bad": []
+  },
+  "E5-太监弄": {
+   "hash": "fcfd4634ac77bdea9b8dc907e9edfbc815e86348",
+   "bad": []
+  },
+  "E5-太监弄-路面": {
+   "hash": "6289eda7b39fdd4ae60795f4efc7e3a3fe2e4ad5",
+   "bad": []
+  },
+  "E5-宫巷": {
+   "hash": "6d75c5fd3f809601583813fe37d52c9ae5496560",
+   "bad": []
+  },
+  "E5-宫巷-路面": {
+   "hash": "af86c78e6759c45d53e5f0969f569a6eb7344917",
+   "bad": []
+  },
+  "E5-富仁坊巷": {
+   "hash": "eca8af7e35275519f4ee3c5aeb8661266a73e600",
+   "bad": []
+  },
+  "E5-富仁坊巷-路面": {
+   "hash": "d5e7d47a690e7c373d3aef40990740b46e1f233f",
+   "bad": []
+  },
+  "E5-小太平巷": {
+   "hash": "6cf744ea5376f6cdd5949ae9657569088c99a362",
+   "bad": []
+  },
+  "E5-小太平巷-路面": {
+   "hash": "2aaed9d75698a3160a623b6feb495fcf5e2c81b9",
+   "bad": []
+  },
+  "E5-山门巷": {
+   "hash": "c9ef7d26cbdcbebde50c0064e9b30d1eb158f2a7",
+   "bad": []
+  },
+  "E5-山门巷-路面": {
+   "hash": "0fbc0f8f852d8ce341d2652f113f78d87beec15a",
+   "bad": []
+  },
+  "E5-无名1": {
+   "hash": "864826e3c469e113fe03f5596e94f21d7a3a851f",
+   "bad": []
+  },
+  "E5-无名1-路面": {
+   "hash": "525c265dbe463ebd4b2f725b3de72981ea1a53df",
+   "bad": []
+  },
+  "E5-无名2": {
+   "hash": "4304962ae79f56113ffb223619b554d64674b7c1",
+   "bad": []
+  },
+  "E5-无名2-路面": {
+   "hash": "fb81e27a6a970e32086d8f0932f901bcdf664e64",
+   "bad": []
+  },
+  "E5-无名3": {
+   "hash": "177917ff1ef741cf8ad4a4405409251374a8a8bd",
+   "bad": [
+    "东|142|165|楼"
+   ]
+  },
+  "E5-无名3-路面": {
+   "hash": "94b4adee4743281e149b88398a802e28918a1ea3",
+   "bad": []
+  },
+  "E5-洙泗巷": {
+   "hash": "61b34b8d7308680de108cbd34dfc032898e673ce",
+   "bad": []
+  },
+  "E5-洙泗巷-路面": {
+   "hash": "143a102355f4f07d126820f70008ac5b6d00ef1d",
+   "bad": []
+  },
+  "E5-珍珠弄": {
+   "hash": "8709aa37e618ecdbb46d4ffb7cc189d4100e51c9",
+   "bad": []
+  },
+  "E5-珍珠弄-路面": {
+   "hash": "661f99a2bc9a16380ee35a10455c8f8acaaaadb1",
+   "bad": []
+  },
+  "E5-碧凤坊": {
+   "hash": "aee4d4f487aef1d55d80b850034a2644e213bbd5",
+   "bad": []
+  },
+  "E5-碧凤坊-路面": {
+   "hash": "955f4caa35499516a92569a7615988ac8b564e9a",
+   "bad": []
+  },
+  "E5-碧凤坊一弄": {
+   "hash": "d8230983b3a32b844c1dde16dc04d2cc56354f89",
+   "bad": []
+  },
+  "E5-碧凤坊一弄-路面": {
+   "hash": "f542426e8e142fe7f62bc67eefb51691047ed794",
+   "bad": []
+  },
+  "E5-社坛巷": {
+   "hash": "bd39f849dbbad17ab49361ac76489ca662f52511",
+   "bad": []
+  },
+  "E5-社坛巷-路面": {
+   "hash": "073a8e81d87a786b7c1f6d57c1cc52efe4d4a433",
+   "bad": []
+  },
+  "E5-第一天门": {
+   "hash": "bc94475ce7621461a69691baea8e6cc3cbc7dab7",
+   "bad": []
+  },
+  "E5-第一天门-路面": {
+   "hash": "d847732af37084fa78f9eb905ada2ffe2c49fbab",
+   "bad": []
+  },
+  "E5-肖家巷": {
+   "hash": "275962fc9042644126608974c6c430e271d07272",
+   "bad": []
+  },
+  "E5-肖家巷-路面": {
+   "hash": "44efaa78d04fffe1b06e6bda2579f7ff0dc682b4",
+   "bad": []
+  },
+  "E5-落瓜桥下塘": {
+   "hash": "9908c9cd6fb66ff0d8124d2cc8c42a7ebb6e5fac",
+   "bad": []
+  },
+  "E5-落瓜桥下塘-路面": {
+   "hash": "65e26bbcf788649466a679d50158cff7095996bb",
+   "bad": []
+  },
+  "E5-蔡汇河头": {
+   "hash": "52dededd7e3d9bbdc9c674103e290ca98e572b34",
+   "bad": []
+  },
+  "E5-蔡汇河头-路面": {
+   "hash": "d92f53e9d7a4ac0f59c07774ef556f3ac5f7e572",
+   "bad": []
+  },
+  "E5-西脚门": {
+   "hash": "adebc808bd1fb8a4f217d986240ee1b4f97dc6db",
+   "bad": [
+    "东|392|401|楼"
+   ]
+  },
+  "E5-西脚门-路面": {
+   "hash": "8c8c9083091e42f9fbe2fd0fe2deb19008dd91e4",
+   "bad": []
+  },
+  "E5-观前街": {
+   "hash": "1de76517c31f6c3066bf577773f6610077103c1a",
+   "bad": []
+  },
+  "E5-观前街-路面": {
+   "hash": "e6d58f3818da258ff3e4fbff5e36f39cc0fb6552",
+   "bad": []
+  },
+  "E5-观巷": {
+   "hash": "ddfddd85cc97ff0008889424b05572cae4e2e879",
+   "bad": []
+  },
+  "E5-观巷-路面": {
+   "hash": "109e0c60cea001f2f91af94eba7974654258beb7",
+   "bad": []
+  },
+  "E5-观成巷": {
+   "hash": "29d87869d9e61f31939c33a069706a8d9684c12a",
+   "bad": []
+  },
+  "E5-观成巷-路面": {
+   "hash": "dfda67cc03af959fe2819f6c2a52e92e2cfb638f",
+   "bad": []
+  },
+  "E5-诗巷": {
+   "hash": "2db7e0d1f68c9bda8d5eb09085e2be180c58840b",
+   "bad": []
+  },
+  "E5-诗巷-路面": {
+   "hash": "4aecf1d474b9b56988cfa1c3e25c76ed26f8609b",
+   "bad": []
+  },
+  "E5-青州观前": {
+   "hash": "824166627ad9c8bb3813967d53a27bdd2b65a167",
+   "bad": []
+  },
+  "E5-青州观前-路面": {
+   "hash": "f4140061ce96ffe70dd20db987f0b4b705d0c12f",
+   "bad": []
+  },
+  "E5-颜家巷": {
+   "hash": "ab6c3c85b84a016c2d571d29042956e4eebd508a",
+   "bad": [
+    "南|291|300|楼"
+   ]
+  },
+  "E5-颜家巷-路面": {
+   "hash": "d2402a7f9c4b34a000b2961cc9a850224a9a037b",
+   "bad": []
+  },
+  "E6-五卅路": {
+   "hash": "0f743253a922b356232228f19b13b22250afcc40",
+   "bad": []
+  },
+  "E6-五卅路-路面": {
+   "hash": "00298e2f5e05eddca217f5c87af98afbb508b6ae",
+   "bad": []
+  },
+  "E6-元和路": {
+   "hash": "a3949e2254cff68e1f43f9bf7a9a0c70395317e5",
+   "bad": []
+  },
+  "E6-元和路-路面": {
+   "hash": "47117b6fba1ca36375fb9d3fce404ef650de86c1",
+   "bad": []
+  },
+  "E6-公园路": {
+   "hash": "3270996f60283dc86d3c029be97c159430953f3a",
+   "bad": []
+  },
+  "E6-公园路-路面": {
+   "hash": "b10d46c752c671355eebc0e62551461ea4458467",
+   "bad": [
+    "段|-210|-192||"
+   ]
+  },
+  "E6-前根子巷": {
+   "hash": "99459a8779c6129ef1b9309a40c4e0f46dbf8b55",
+   "bad": []
+  },
+  "E6-前根子巷-路面": {
+   "hash": "6339a83bbdd2055250a7745817320bbe6ee56322",
+   "bad": []
+  },
+  "E6-宫巷": {
+   "hash": "018c7727b4b32bcecf1d9bddfe2b5114b58a8b82",
+   "bad": []
+  },
+  "E6-宫巷-路面": {
+   "hash": "41ca4492fa34c4054da2bed97bdfbf860b36dd92",
+   "bad": []
+  },
+  "E6-富仁坊巷": {
+   "hash": "df432b1322d1127d9d72cb74e6c09787bad40239",
+   "bad": []
+  },
+  "E6-富仁坊巷-路面": {
+   "hash": "0fa5341cb0552500c5c139f425c51b36411fd448",
+   "bad": []
+  },
+  "E6-小曹家巷": {
+   "hash": "d3aa769f0a66dfca17556303c41cb8bde7c09079",
+   "bad": []
+  },
+  "E6-小曹家巷-路面": {
+   "hash": "4c1592941337b9b47174fb22c985f5f21c06f1e1",
+   "bad": []
+  },
+  "E6-干将东路": {
+   "hash": "61b5614cd4fa2feea1052a472ea149ef5c2d8de7",
+   "bad": [
+    "北|45|62|楼",
+    "北|80|142|楼"
+   ]
+  },
+  "E6-干将东路-路面": {
+   "hash": "e4ec0379ceedeacf0231ad6dc3df74968fb72674",
+   "bad": []
+  },
+  "E6-无名2": {
+   "hash": "ae71bff3309e3ee137a807adab35f173e90056fa",
+   "bad": []
+  },
+  "E6-无名2-路面": {
+   "hash": "9b8a6b63edf713c04af2f834bca9e866ea3d65fa",
+   "bad": []
+  },
+  "E6-环体路": {
+   "hash": "6fcfd6bec11ce12d1be92868af3057ee57184e26",
+   "bad": [
+    "南|150|165|楼"
+   ]
+  },
+  "E6-环体路-路面": {
+   "hash": "9b3ee409b53c5800deb27d6df2a9ce137e73ab5f",
+   "bad": []
+  },
+  "E6-由巷": {
+   "hash": "8c30f174f20cfd6efbee518d6f1c116cf9f9a10a",
+   "bad": []
+  },
+  "E6-由巷-路面": {
+   "hash": "d14690587a5c7af0d9ac8e00dab1c0f42a932a88",
+   "bad": []
+  },
+  "E6-草桥弄": {
+   "hash": "c6ea4082921bfbe64751694d0e228bbef65bde01",
+   "bad": []
+  },
+  "E6-草桥弄-路面": {
+   "hash": "9c43fef6facaaf816793f50fba8bb64894b847a6",
+   "bad": []
+  },
+  "E6-莲目巷": {
+   "hash": "0c0f52a20853224f11cdb441498f881d2e747341",
+   "bad": []
+  },
+  "E6-莲目巷-路面": {
+   "hash": "a2654d007724d04016f461424af9ef63612a47cb",
+   "bad": []
+  },
+  "E6-观巷": {
+   "hash": "cf828f9a44278ead1811c96a427bc98e13d3c5b1",
+   "bad": []
+  },
+  "E6-观巷-路面": {
+   "hash": "2f0569f20eabd5666e16d4428143fcb99a5a893e",
+   "bad": []
+  },
+  "E6-调丰巷": {
+   "hash": "dec9d6e4399438e59f3be2c99216ccfe7cb109ca",
+   "bad": []
+  },
+  "E6-调丰巷-路面": {
+   "hash": "c03147b929c626a7477f1387340978fc92964fa4",
+   "bad": []
+  },
+  "E6-阔巷": {
+   "hash": "dc28b3724941d15ba4473ba71ffdd9e86e20308b",
+   "bad": []
+  },
+  "E6-阔巷-路面": {
+   "hash": "70b12eab920c6f308fb6a174709957a76f4f230b",
+   "bad": [
+    "段|-125|-95||"
+   ]
+  },
+  "F1-北园路": {
+   "hash": "c16180dafdea295515d8f8107b6ee91c32c1f176",
+   "bad": []
+  },
+  "F1-北园路-路面": {
+   "hash": "0afeeafcc9279d078352e6112ad5a322462aa58a",
+   "bad": []
+  },
+  "F1-无名26": {
+   "hash": "8d12a7f495acb10fc37b0142615ab74e305266f9",
+   "bad": []
+  },
+  "F1-无名26-路面": {
+   "hash": "aad92a2aae8e44a6a4a0734f70faca238f26748a",
+   "bad": []
+  },
+  "F1-无名41": {
+   "hash": "39d3cc80169867d10df3c70f548a2b3bc6c81f1d",
+   "bad": []
+  },
+  "F1-无名41-路面": {
+   "hash": "31d747a4eeeb86666199268dad54b2e938652a4e",
+   "bad": []
+  },
+  "F1-无名42": {
+   "hash": "099db48ab260827f9e1bdf6cdb87e40a8289d1d2",
+   "bad": []
+  },
+  "F1-无名42-路面": {
+   "hash": "be955a5fe540456815532d27ee9c7e4fa228b4ba",
+   "bad": []
+  },
+  "F1-无名43": {
+   "hash": "0f85d3ede1ffbdd398156f33d2a1e523c53d3334",
+   "bad": []
+  },
+  "F1-无名43-路面": {
+   "hash": "cb90113f30f13652b14ab50509fe763e7f67d863",
+   "bad": []
+  },
+  "F1-普福寺路": {
+   "hash": "42d60b8b1a97947427249e34bd0c027a0b143d9d",
+   "bad": []
+  },
+  "F1-普福寺路-路面": {
+   "hash": "ad1a89b6560a292f5a8ed21c1472a0111f3b764f",
+   "bad": []
+  },
+  "F1-百家巷": {
+   "hash": "a1662fe39b2bace648f8a2a2ce6918bb86fcc94e",
+   "bad": []
+  },
+  "F1-百家巷-路面": {
+   "hash": "2acae72a3d07457e66be324c9daec060aec397f9",
+   "bad": []
+  },
+  "F3-东潘儒巷": {
+   "hash": "db0e5b2a1cb45edf517c771222f2feff4ac7b7fe",
+   "bad": []
+  },
+  "F3-东潘儒巷-路面": {
+   "hash": "e5934bfbb70704522923dde3e2aac9056d0d65d1",
+   "bad": []
+  },
+  "F3-东麒麟巷": {
+   "hash": "089580a846908555ee15eee895e5d23cf58cf7d6",
+   "bad": []
+  },
+  "F3-东麒麟巷-路面": {
+   "hash": "512562dd9a9e1c1895dbd414fcb009525ea3e842",
+   "bad": []
+  },
+  "F3-传芳巷": {
+   "hash": "d07158522315107ef44e322ee43edcf224f56a6d",
+   "bad": []
+  },
+  "F3-传芳巷-路面": {
+   "hash": "2a692b2d0e40cc93bacf997f1f2495e76d458c7d",
+   "bad": []
+  },
+  "F3-后芳弄": {
+   "hash": "1ca9fd7bf7af3a255509fa9e691837a12287a462",
+   "bad": [
+    "北|618|656|楼"
+   ]
+  },
+  "F3-后芳弄-路面": {
+   "hash": "15faff9acd1f69342ee2174dd712c9dacda2fa6c",
+   "bad": [
+    "段|618|660||"
+   ]
+  },
+  "F3-园林路": {
+   "hash": "6a0ba2186b0fc0870b22de86f4d7d74d25bccdbf",
+   "bad": [
+    "东|1198|1207|楼"
+   ]
+  },
+  "F3-园林路-路面": {
+   "hash": "4b6116bbe3f1d03287a94b71570492d1de97da15",
+   "bad": []
+  },
+  "F3-坝上巷": {
+   "hash": "1a9ba86407666f07d7a4a46c8ed97b6bc3719ef1",
+   "bad": []
+  },
+  "F3-坝上巷-路面": {
+   "hash": "fb97c7c819deed159102c58136983b4092c12037",
+   "bad": []
+  },
+  "F3-大管弄": {
+   "hash": "1a23aa32f5af6eddacec480fb2baf1d498fa0415",
+   "bad": []
+  },
+  "F3-大管弄-路面": {
+   "hash": "b2e0af3251385646f650155e316e59b462b09717",
+   "bad": []
+  },
+  "F3-平江路": {
+   "hash": "9a014ffb4d4c33a55e1812eeae0d04a98fa82d18",
+   "bad": []
+  },
+  "F3-平江路-路面": {
+   "hash": "cfa4c7e90b0cfbcae85e6057b9e3715eebd0f6a8",
+   "bad": []
+  },
+  "F3-无名23": {
+   "hash": "40babdf4dde03eed8bfdc36063bb889df0b0f3d5",
+   "bad": []
+  },
+  "F3-无名23-路面": {
+   "hash": "a9142391483e680b663f872f1d9e1ce25675e04f",
+   "bad": []
+  },
+  "F3-无名24": {
+   "hash": "50b2daa52450298b45ff75de05afa515dd15039e",
+   "bad": []
+  },
+  "F3-无名24-路面": {
+   "hash": "11d010b60d1719d589ce82ad454d20a6542e6798",
+   "bad": []
+  },
+  "F3-无名25": {
+   "hash": "d5af2a892afc6845df4454f9557f56e32c24c4cc",
+   "bad": []
+  },
+  "F3-无名25-路面": {
+   "hash": "ea09443be6c8e4a8cbd65cdf19521090887208ca",
+   "bad": []
+  },
+  "F3-无名36": {
+   "hash": "a4385f9c6d7297095d0a62804921857c10ab47ef",
+   "bad": [
+    "东|1186|1210|楼"
+   ]
+  },
+  "F3-无名36-路面": {
+   "hash": "ef3f026258cc5de3828fba825ae36f28a72587c4",
+   "bad": []
+  },
+  "F3-无名37": {
+   "hash": "bce62bb0e80fab885749b3dda1d5be2ebf515a7d",
+   "bad": []
+  },
+  "F3-无名37-路面": {
+   "hash": "42dfd7dd142038f314f9058f2795341e38d841a4",
+   "bad": []
+  },
+  "F3-无名38": {
+   "hash": "32bf1ed047a73f0c3f9b3c6639f91e3c6d3efe0b",
+   "bad": []
+  },
+  "F3-无名38-路面": {
+   "hash": "d3f6fa54efe0e376c6387db7161aeb65ea1c8713",
+   "bad": []
+  },
+  "F3-潘儒巷": {
+   "hash": "e209841a14db303c79fb96ee205e191218ffa3b6",
+   "bad": []
+  },
+  "F3-潘儒巷-路面": {
+   "hash": "e063d09d2115c7ccb7ec22e13df66bff89ea949d",
+   "bad": []
+  },
+  "F3-狮子林巷": {
+   "hash": "344dfdac40d9c0e8edc73c11943f6eed5c5a7ba7",
+   "bad": []
+  },
+  "F3-狮子林巷-路面": {
+   "hash": "060aa882e8e0d5e1eb8314ebcb54d431398e62f4",
+   "bad": []
+  },
+  "F3-白塔东路": {
+   "hash": "3ff4a04b11b947887e18cf0e9d1c0aa870d17a41",
+   "bad": []
+  },
+  "F3-白塔东路-路面": {
+   "hash": "e689c05d0d3a8ea2ea81841ae770784b94b111cc",
+   "bad": []
+  },
+  "F4-东花桥巷": {
+   "hash": "6dca047de516d76ec33c29fd009adadf98307a48",
+   "bad": []
+  },
+  "F4-东花桥巷-路面": {
+   "hash": "00c54ca2fa6970e3859b56b285d6d71e1d941bb0",
+   "bad": []
+  },
+  "F4-佛兰弄": {
+   "hash": "7be6bcb9e25489f1c046d3467561afc56a93a3b1",
+   "bad": [
+    "东|693|712|楼"
+   ]
+  },
+  "F4-佛兰弄-路面": {
+   "hash": "c78a3520f36dd53e0145f4a7233474715b83df82",
+   "bad": []
+  },
+  "F4-大新桥巷": {
+   "hash": "f6a381d81582f748c933a0a8056216eae40a49cb",
+   "bad": []
+  },
+  "F4-大新桥巷-路面": {
+   "hash": "bdce1e2352ac7925ced7d8ab70e966debc74ebed",
+   "bad": []
+  },
+  "F4-平江路": {
+   "hash": "6bef40608b2733c677455caacf8c47b9546c90d7",
+   "bad": []
+  },
+  "F4-平江路-路面": {
+   "hash": "4e0db7ea8c4b9bef9999bb6ea9440ade950ba4d8",
+   "bad": []
+  },
+  "F4-徐家弄": {
+   "hash": "68afaaec3d8044c4e6b594866ea790c3fb4d6c7e",
+   "bad": []
+  },
+  "F4-徐家弄-路面": {
+   "hash": "095f85e7df16113ed85ea5db95b285028b6e317e",
+   "bad": []
+  },
+  "F4-悬桥巷": {
+   "hash": "681cef0236cc24f7b13efe821510a7f7771bb6bc",
+   "bad": [
+    "南|672|692|河岸"
+   ]
+  },
+  "F4-悬桥巷-路面": {
+   "hash": "45bcc457ebd458c73acea393211b9c0c9ebc969f",
+   "bad": []
+  },
+  "F4-曹胡徐巷": {
+   "hash": "12ed1dd71eb8b2c9d05fb9f5b17d9b3ffda21193",
+   "bad": []
+  },
+  "F4-曹胡徐巷-路面": {
+   "hash": "c3dba747ed428caa9f2aaf7ea4140cd3af7cb08c",
+   "bad": []
+  },
+  "F4-混堂巷": {
+   "hash": "06ba0a931b7251990489476090f0d69d4d2a2c46",
+   "bad": []
+  },
+  "F4-混堂巷-路面": {
+   "hash": "6e61880571ee6f59631b45b02b32e2ba9df94a62",
+   "bad": []
+  },
+  "F4-菉葭巷": {
+   "hash": "b6c711ee01b8be16a3bf42cc2db1e205ae771674",
+   "bad": [
+    "北|574|579|楼"
+   ]
+  },
+  "F4-菉葭巷-路面": {
+   "hash": "8e9fad61beceeca1929211d0b37fbc294233498d",
+   "bad": []
+  },
+  "F5-丁家巷": {
+   "hash": "e353cc4f86c3f51dfa1001c2c6039f786180e171",
+   "bad": []
+  },
+  "F5-丁家巷-路面": {
+   "hash": "423c297c669f1d1d70fba1b8cc549bd9489ff2d6",
+   "bad": []
+  },
+  "F5-东大园": {
+   "hash": "f91a227db24645b740eb84ecefe9a47de290c414",
+   "bad": []
+  },
+  "F5-东大园-路面": {
+   "hash": "2e35d4edb4a27ff948ff62c179ea727844b25c92",
+   "bad": []
+  },
+  "F5-中张家巷": {
+   "hash": "558e724a2b09e268d383df39df2d844462587b8c",
+   "bad": [
+    "南|902|1000|河岸"
+   ]
+  },
+  "F5-中张家巷-路面": {
+   "hash": "40b1b6f2150f9f39e310bcfae9d6d33ac3ed6680",
+   "bad": []
+  },
+  "F5-临顿路": {
+   "hash": "f9180490a623abc87161e33378cea7799a70dbc3",
+   "bad": [
+    "东|-50|-24|楼"
+   ]
+  },
+  "F5-临顿路-路面": {
+   "hash": "4eacc6aaa056c79102e45c90bbe4b481e35925e8",
+   "bad": []
+  },
+  "F5-大儒巷": {
+   "hash": "70e4ef38accc646ae71cfa6c5f02ec3651d55099",
+   "bad": []
+  },
+  "F5-大儒巷-路面": {
+   "hash": "01e6265489763ac9579b43cdbe090405503f4b72",
+   "bad": []
+  },
+  "F5-小太平巷": {
+   "hash": "0c2ff2f70a6f86893958278c0d04c059f8d46fc0",
+   "bad": []
+  },
+  "F5-小太平巷-路面": {
+   "hash": "fe2eebe98f36bce7e080089142918e25b8adb334",
+   "bad": []
+  },
+  "F5-干将东路": {
+   "hash": "22524266f44ae9dc54e874a4df86751a151def12",
+   "bad": []
+  },
+  "F5-干将东路-路面": {
+   "hash": "67a040716ddb0f668c8df72de72307c24c8c30ae",
+   "bad": []
+  },
+  "F5-平江路": {
+   "hash": "9a3dc1a30c28996434c04330c96be95735381ced",
+   "bad": []
+  },
+  "F5-平江路-路面": {
+   "hash": "4d72bc95b7131b1df6a6de8d9eb383adf80298e7",
+   "bad": []
+  },
+  "F5-建新巷": {
+   "hash": "b46e2a9385c438263226c9a81035235a0b80e850",
+   "bad": []
+  },
+  "F5-建新巷-路面": {
+   "hash": "37c4febcd76c5bddd69d2613c5429f0045ad5e4e",
+   "bad": []
+  },
+  "F5-无名10": {
+   "hash": "a86591ab305fdc12a0aaf5de7fbec78c9d13283c",
+   "bad": []
+  },
+  "F5-无名10-路面": {
+   "hash": "f957c7753f14b61f407419aabaf31298eec80815",
+   "bad": []
+  },
+  "F5-无名11": {
+   "hash": "13ef64ad6fee81b22d90da4d8486ed2ef29e8362",
+   "bad": []
+  },
+  "F5-无名11-路面": {
+   "hash": "a88a4dfbddcdc581531d81270c752992a047bb54",
+   "bad": []
+  },
+  "F5-无名6": {
+   "hash": "20ec6ae43806cf2bb941fe23ae50a094787f8fa9",
+   "bad": []
+  },
+  "F5-无名6-路面": {
+   "hash": "09b682209a739936e1ebf0d36a56ca1e381df193",
+   "bad": []
+  },
+  "F5-濂溪坊": {
+   "hash": "bafb47f2a16cf5ddba20368ba457b2d2c35b00a6",
+   "bad": []
+  },
+  "F5-濂溪坊-路面": {
+   "hash": "4f76f6f42635071781479aa26e4ad08b1c3e32a6",
+   "bad": []
+  },
+  "F5-肖家巷": {
+   "hash": "190143e75a5d00fdc15a4e223632237ec787486e",
+   "bad": []
+  },
+  "F5-肖家巷-路面": {
+   "hash": "a0dcbae7f2df04c5f3675e26ebd4921e4d2a47de",
+   "bad": []
+  },
+  "F5-钮家巷": {
+   "hash": "2c630f2d739259f8b27cdfd95be0f033e8826b78",
+   "bad": []
+  },
+  "F5-钮家巷-路面": {
+   "hash": "78c487985d921a0e1bff0f91e56afd208974eaf3",
+   "bad": []
+  },
+  "F5-颜家巷": {
+   "hash": "3b6116d636b7258e162d699b24f31cc1293a4ade",
+   "bad": []
+  },
+  "F5-颜家巷-路面": {
+   "hash": "0eabbf9f95c4b6b259430ab8dbf01a32ff54a419",
+   "bad": []
+  },
+  "F6-丁家巷": {
+   "hash": "cb06dc488b8b8a4feaa394da6ab562433b6940a1",
+   "bad": [
+    "西|-100|-50|楼"
+   ]
+  },
+  "F6-丁家巷-路面": {
+   "hash": "b77bfb7da2d0996cca32f0fa56be6537d4dc87e1",
+   "bad": []
+  },
+  "F6-临顿路": {
+   "hash": "4d8412a9452c806a3bc8121d2ff6c71325f35a6a",
+   "bad": [
+    "东|-50|-112|楼"
+   ]
+  },
+  "F6-临顿路-路面": {
+   "hash": "e3e292eb9fc57ed5b34f812a1311bca21d6a989c",
+   "bad": []
+  },
+  "F6-元和路": {
+   "hash": "35ac533f06e4567f9616beddce64714ba7d1732d",
+   "bad": []
+  },
+  "F6-元和路-路面": {
+   "hash": "70aa21a193919e59e35276ad840c7cbf9cd8af36",
+   "bad": []
+  },
+  "F6-八宝街": {
+   "hash": "12ebf0bd5bfb50295b8a37027be7627053d6da56",
+   "bad": []
+  },
+  "F6-八宝街-路面": {
+   "hash": "99b55fdd3bffdbd2a808169bfa858c053761e436",
+   "bad": []
+  },
+  "F6-凤凰街": {
+   "hash": "89039f78877448aa417abfefe276b9b47a15b713",
+   "bad": [
+    "西|-397|-388|楼",
+    "西|-168|-168|公交站"
+   ]
+  },
+  "F6-凤凰街-路面": {
+   "hash": "904e6a86155ef051fb62bc8338589d1a4edccad9",
+   "bad": []
+  },
+  "F6-官太尉桥": {
+   "hash": "810243fe9b533ab524b911f5bfce520a8255a350",
+   "bad": []
+  },
+  "F6-官太尉桥-路面": {
+   "hash": "249c50ec72bfa7aa5c41afdee6cfe75447744053",
+   "bad": []
+  },
+  "F6-定慧寺巷": {
+   "hash": "1591e2973a1d836cff6d46e46f77ea8918804c70",
+   "bad": []
+  },
+  "F6-定慧寺巷-路面": {
+   "hash": "e6b7b83c85b815376c7ed3e8afa590a676d15bff",
+   "bad": []
+  },
+  "F6-干将东路": {
+   "hash": "de678233b1e37aba44bfed2f10b3061787470f22",
+   "bad": [
+    "北|834|846|楼",
+    "南|702|722|楼"
+   ]
+  },
+  "F6-干将东路-路面": {
+   "hash": "7b5cb7b3a74209adfacd3c22516e312f8658e971",
+   "bad": []
+  },
+  "F6-无名14": {
+   "hash": "fbfff2501b858c0c29285b732b232803ce3a0ca1",
+   "bad": []
+  },
+  "F6-无名14-路面": {
+   "hash": "b0b1b6cb4e5278ffbb6b74e8375da86244d41046",
+   "bad": []
+  },
+  "F6-无名15": {
+   "hash": "36a7663047566bb15c372d0adfd46de7d8c96331",
+   "bad": []
+  },
+  "F6-无名15-路面": {
+   "hash": "bbd3993dbf581a8f29d3cde378c68a31879e92ab",
+   "bad": []
+  },
+  "F6-无名16": {
+   "hash": "eaa635d2efb2a802c440b38af43f0ccba97c9e81",
+   "bad": []
+  },
+  "F6-无名16-路面": {
+   "hash": "6037e1a8f7fc96ddbbdae9ffcbcb24f09f5f7853",
+   "bad": []
+  },
+  "F6-无名17": {
+   "hash": "230362fb07856c032f311eb7f9e13f99fcb4db5a",
+   "bad": []
+  },
+  "F6-无名17-路面": {
+   "hash": "1bbe92217d22e78c8128732a2d2ca9dda89da6ec",
+   "bad": []
+  },
+  "F6-无名29": {
+   "hash": "8f8e30e2085c4274fe3d9dd87498b7f36ae3a5f8",
+   "bad": []
+  },
+  "F6-无名29-路面": {
+   "hash": "b995678fd79aa5908f8b27584623f654aac270bb",
+   "bad": []
+  },
+  "F6-无名30": {
+   "hash": "c9851afff06fc7b8f7f4b5c7ad46742082fb2835",
+   "bad": []
+  },
+  "F6-无名30-路面": {
+   "hash": "bbe54192f1f4242a7032d749cbcd6de2ad39e668",
+   "bad": []
+  },
+  "F6-濂溪坊": {
+   "hash": "0d2e73422e1b5bf6d376b5a3fb568a228b50909f",
+   "bad": []
+  },
+  "F6-濂溪坊-路面": {
+   "hash": "1c5fd7f82e795036a7725ebe30adeb55bca8bc3c",
+   "bad": []
+  },
+  "F6-甫桥下塘": {
+   "hash": "34f601a0d4d21a6140fdef373668d09a3c085bae",
+   "bad": []
+  },
+  "F6-甫桥下塘-路面": {
+   "hash": "9d1ce8648adc22f5ed9cdbf125a47e41f4612105",
+   "bad": []
+  },
+  "F6-皇宫后": {
+   "hash": "c8e128508a7729dae57d949ba53d6b30ad6740c0",
+   "bad": []
+  },
+  "F6-皇宫后-路面": {
+   "hash": "13f57416c25dad83be346015f7908ed67636424a",
+   "bad": []
+  },
+  "F6-石匠弄": {
+   "hash": "8e93e4eda462d2185a2e88f2cfbea012b3c5a76c",
+   "bad": []
+  },
+  "F6-石匠弄-路面": {
+   "hash": "c776acc6bfdb8ed24169498ee6cbe9b51cbb542f",
+   "bad": []
+  },
+  "F6-苏公弄": {
+   "hash": "b89eaced3bc06f63acb8c59fcb42faf04f3d58c0",
+   "bad": [
+    "东|-150|-184|楼"
+   ]
+  },
+  "F6-苏公弄-路面": {
+   "hash": "a225d74d156df3e9a3e73fd4240f5d04c7ceeaf6",
+   "bad": []
+  },
+  "F6-鹅颈湾": {
+   "hash": "1560983506e4f2b6115c9c0b27eb57c030160e35",
+   "bad": []
+  },
+  "F6-鹅颈湾-路面": {
+   "hash": "7c4487d2d56fe3eecad879bcfd75420262ac4ffc",
+   "bad": []
+  },
+  "G3-仓街": {
+   "hash": "f2cc56ba178a8fa9f15a0ea431a3d078215af84e",
+   "bad": []
+  },
+  "G3-仓街-路面": {
+   "hash": "7ebc0c72f0fd1eb19ea938871d8fcb78a58a1585",
+   "bad": []
+  },
+  "G3-北仓街": {
+   "hash": "2fa00a0ae0d211a0c4f99d19e71e513774b2c3ad",
+   "bad": []
+  },
+  "G3-北仓街-路面": {
+   "hash": "58cc63beafb754fcf1aac889d2b1bc07ec295c5f",
+   "bad": []
+  },
+  "G3-张家巷": {
+   "hash": "398189a28f9c9b71f9fc1388490d145493290464",
+   "bad": []
+  },
+  "G3-张家巷-路面": {
+   "hash": "994b3021b557efab587b769e9c0ebe2b897ec31f",
+   "bad": []
+  },
+  "G3-无名39": {
+   "hash": "980ad6654791be6d64b8d0f77cbf1648c60eb8e0",
+   "bad": []
+  },
+  "G3-无名39-路面": {
+   "hash": "5ddfcfd09e99b23bcdc9263ce33120d06a43bb3a",
+   "bad": []
+  },
+  "G3-无名40": {
+   "hash": "144c9c0553822909174dff5e379e374ee5f744bd",
+   "bad": []
+  },
+  "G3-无名40-路面": {
+   "hash": "6820222261ef67703c7ffbc9142978012e9a270f",
+   "bad": []
+  },
+  "G3-白塔东路": {
+   "hash": "daa6b5dc2cfe517f6dfd2837bbd1792a971893f5",
+   "bad": []
+  },
+  "G3-白塔东路-路面": {
+   "hash": "221f38c5e97f28f86c6d84a552f9758cb3d159bc",
+   "bad": []
+  }
+ }
+}

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { warp } from './miniWarp.mjs';
-import { cellBox } from './sweepGate.mjs';
+import { cellBox } from './sweepCells.mjs';
 
 export const TILE = 200, STEP = 0.5, MPP = 0.25;
 /** A patch this big or bigger is a finding (m²). */
@@ -68,33 +68,49 @@ export function tilesOf(m, cells = []) {
   return out;
 }
 
-/** The map data lying in a tile (and 20 m round it), as a string to hash: what is drawn there can only change with it. */
+/**
+ * The map data lying in a tile (and 20 m round it), as a string to hash: what is drawn there can only change with it.
+ * An object counts when its outline's box (widened by half its width) overlaps, not only when one of its points is in:
+ * a road whose two points lie either side of the tile draws across it. The layers kept in an object ({ polys, lines } of
+ * the water) count too. (B143 复发 r10: a cache kept 154 tiles unredrawn through round 8 and hid real findings.)
+ */
 export function tileData(m, t, pad = 20) {
   const x0 = t.cx - TILE / 2 - pad, x1 = t.cx + TILE / 2 + pad, y0 = t.cy - TILE / 2 - pad, y1 = t.cy + TILE / 2 + pad;
   const parts = [];
-  const flatIn = (a) => { for (let i = 0; i + 1 < a.length; i += 2) if (a[i] >= x0 && a[i] <= x1 && a[i + 1] >= y0 && a[i + 1] <= y1) return true; return false; };
-  for (const [k, v] of Object.entries(m)) {
-    if (['meta', 'names', 'signTexts', 'kitTexts', 'signLooks', 'bounds', 'spawn'].includes(k) || !Array.isArray(v)) continue;
+  const flatIn = (a, r = 0) => {
+    let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+    for (let i = 0; i + 1 < a.length; i += 2) { ax = Math.min(ax, a[i]); bx = Math.max(bx, a[i]); ay = Math.min(ay, a[i + 1]); by = Math.max(by, a[i + 1]); }
+    return bx + r >= x0 && ax - r <= x1 && by + r >= y0 && ay - r <= y1;
+  };
+  const layer = (k, v) => {
     if (v.length && typeof v[0] === 'number') {
       // A flat list of unknown stride (the infill boxes, …): every number pair inside, with the 8 numbers after it.
       for (let i = 0; i + 1 < v.length; i += 2) if (v[i] >= x0 && v[i] <= x1 && v[i + 1] >= y0 && v[i + 1] <= y1) parts.push(k, v.slice(i, i + 8).join(','));
-      continue;
+      return;
     }
     v.forEach((o, i) => {
       const p = Array.isArray(o) ? o : o && Array.isArray(o.p) ? o.p : o && typeof o.x === 'number' ? [o.x, o.y] : null;
-      if (p && typeof p[0] === 'number' && flatIn(p)) parts.push(k, i, JSON.stringify(o));
+      if (p && typeof p[0] === 'number' && flatIn(p, typeof o?.w === 'number' ? o.w / 2 + 3 : 0)) parts.push(k, i, JSON.stringify(o));
     });
+  };
+  for (const [k, v] of Object.entries(m)) {
+    if (['meta', 'names', 'signTexts', 'kitTexts', 'signLooks', 'bounds', 'spawn'].includes(k)) continue;
+    if (Array.isArray(v)) layer(k, v);
+    else if (v && typeof v === 'object') for (const [k2, v2] of Object.entries(v)) if (Array.isArray(v2)) layer(`${k}.${k2}`, v2);
   }
   return parts.join('|');
 }
 
-/** What the game's own code is (and this script's): a change there may change any tile. */
+/**
+ * What the game's own code is (and this script's): a change there may change any tile. Every file under src (the
+ * roof rules are a .json the buildings import, B143 复发), the packages' lock (three, vite) and the judging scripts.
+ */
 export function codeHash(ROOT) {
   const h = createHash('sha1');
-  const walk = (dir) => { for (const f of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const p = join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|glsl|js)$/.test(f.name)) h.update(f.name).update(readFileSync(p)); } };
+  const walk = (dir) => { for (const f of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const p = join(dir, f.name); if (f.isDirectory()) walk(p); else h.update(f.name).update(readFileSync(p)); } };
   walk(join(ROOT, 'src'));
   // And this check's own way of judging.
-  for (const f of ['scripts/surface-diff.mjs', 'scripts/lib/surfaceDiff.mjs', 'scripts/lib/topDown.mjs']) h.update(readFileSync(join(ROOT, f)));
+  for (const f of ['package-lock.json', 'scripts/surface-diff.mjs', 'scripts/lib/surfaceDiff.mjs', 'scripts/lib/topDown.mjs']) if (existsSync(join(ROOT, f))) h.update(readFileSync(join(ROOT, f)));
   return h.digest('hex');
 }
 

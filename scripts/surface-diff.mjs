@@ -72,6 +72,9 @@ const PAGE = `(() => {
     });
     return on || T.junctionFillAt(x, y);
   };
+  // (A dead end of the road graph, one edge at its node, within 6 m: past it a paved street's ground stops square.)
+  const deadEnds = g.paved.graph.nodes.filter((n) => n.edges.length === 1);
+  const deadEndBy = (x, y) => deadEnds.some((n) => Math.abs(n.x - x) < 6 && Math.abs(n.y - y) < 6);
   const inBuilding = gridOf(W.buildings), inPlaza = gridOf(W.plazas), inGreen = gridOf(W.green), B = W.boundary;
   // 0 outside the moat; 9 not judged (a building, a sports ground, a bridge, a landing, anything raised, a shop's
   // room), but its edge is an edge;
@@ -83,7 +86,9 @@ const PAGE = `(() => {
     if (T.inWater(x, y)) return roadAt(x, y) ? 9 : 1;
     if (g.belts.contains(x, y)) return 6;
     if (roadAt(x, y)) return T.pavingAt(x, y) === 0 ? 2 : 3;
-    if (g.paved.paves(x, y)) return 3;
+    // (Square at a dead end, as the ground is drawn: not round past it, (-142,817) r9. Only there: past an edge's end at
+    // a joint or a bend the next edge's ribbon and the mitre cover it.)
+    if (g.paved.paves(x, y, false) || (g.paved.paves(x, y) && !deadEndBy(x, y))) return 3;
     if (g.pavements.contains(x, y)) return 4;
     if (inPlaza(x, y)) return 5;
     if (inGreen(x, y)) return 7;
