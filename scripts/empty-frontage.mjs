@@ -12,72 +12,23 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ROOT, core, panoShot } from './lib/baiduPano.mjs';
+import { emptyRuns } from './lib/emptyFrontage.mjs';
 
 const args = process.argv.slice(2), SHEETS = args.includes('--sheets');
 const CELLS = args.filter((a) => /^[A-H]\d+$/.test(a));
 if (!CELLS.length) throw new Error('用法：node scripts/empty-frontage.mjs [--sheets] D5 E5 ...');
 const m = JSON.parse(readFileSync(ROOT + '/public/data/suzhou-mini.json', 'utf8'));
-const walk = (r) => (r.s === 0 ? 3.4 : r.s === 1 ? 2.6 : r.s === 2 && r.w >= 5.5 ? 1.2 : 0);
-const front = (r) => { const w = walk(r); return w ? w + 0.1 : 0.3; };
 const pts = {};
 for (const c of CELLS) pts[c] = JSON.parse(readFileSync(`${ROOT}/data/cache/sweep/${c}/points.json`, 'utf8')).filter((p) => p.mini);
-
-// The buildings and houses by a 10 m grid.
-const G = 10, grid = new Map();
-const add = (x0, y0, x1, y1, item) => { for (let i = Math.floor(x0 / G); i <= Math.floor(x1 / G); i++) for (let j = Math.floor(y0 / G); j <= Math.floor(y1 / G); j++) { const k = i * 100000 + j; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item); } };
-const inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
-for (const b of m.buildings) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < b.p.length; i += 2) { x0 = Math.min(x0, b.p[i]); x1 = Math.max(x1, b.p[i]); y0 = Math.min(y0, b.p[i + 1]); y1 = Math.max(y1, b.p[i + 1]); } add(x0, y0, x1, y1, { poly: b.p }); }
-for (let i = 0; i + 6 < m.infill.length; i += 7) { const [cx, cy, a, hl, hw] = m.infill.slice(i, i + 5), r = Math.hypot(hl, hw); add(cx - r, cy - r, cx + r, cy + r, { box: [cx, cy, a, hl, hw] }); }
-const built = (x, y) => {
-  for (const it of grid.get(Math.floor(x / G) * 100000 + Math.floor(y / G)) ?? []) {
-    if (it.poly && inPoly(x, y, it.poly)) return true;
-    if (it.box) { const [cx, cy, a, hl, hw] = it.box, dx = x - cx, dy = y - cy, c = Math.cos(a), s = Math.sin(a); if (Math.abs(dx * c + dy * s) <= hl + 0.3 && Math.abs(-dx * s + dy * c) <= hw + 0.3) return true; }
-  }
-  return false;
-};
-const polys = (arr) => (arr ?? []).map((g) => g.p ?? g).filter(Array.isArray);
-const greens = (m.green ?? []).map((g) => ({ p: g.p, named: g.n != null }));
-const plazas = polys(m.plazas), waters = polys(m.water?.polys ?? m.water);
-const whatAt = (x, y) => {
-  if (waters.some((p) => inPoly(x, y, p))) return 'water';
-  const g = greens.find((q) => inPoly(x, y, q.p));
-  if (g) return g.named ? 'park' : 'grass';
-  return plazas.some((p) => inPoly(x, y, p)) ? 'plaza' : 'ground';
-};
 const nameOf = (r) => (r.n >= 0 ? m.names[r.n] : '无名');
-const nearStreet = (r, x, y) => m.roads.some((q) => q !== r && !q.u && q.k <= 4 && (() => { for (let k = 0; k + 3 < q.p.length; k += 2) { const [qx, qy, rx, ry] = q.p.slice(k, k + 4), dx = rx - qx, dy = ry - qy, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - qx) * dx + (y - qy) * dy) / l2)); if (Math.hypot(qx + dx * t - x, qy + dy * t - y) < q.w / 2 + 2) return true; } return false; })());
 // Is a swept cell's panorama point within 40 m (only the cells asked for)?
 const cellOf = (x, y) => { let best = null; for (const c of CELLS) for (const p of pts[c]) { const d = Math.hypot(p.mini[0] - x, p.mini[1] - y); if (!best || d < best.d) best = { d, c, p }; } return best && best.d <= 40 ? best : null; };
 
+// (The runs themselves: lib/emptyFrontage.mjs, which the 现实表 grading uses too, T57.)
 const out = [];
-for (const r of m.roads) {
-  if (r.u || r.b || r.k > 3) continue;
-  for (const side of [1, -1]) {
-    let cur = null;
-    const flush = () => {
-      if (cur && cur.len >= 15) {
-        const at = cellOf((cur.from[0] + cur.to[0]) / 2, (cur.from[1] + cur.to[1]) / 2);
-        if (at) out.push({ cell: at.c, street: cur.street, side, from: cur.from.map((v) => +v.toFixed(1)), to: cur.to.map((v) => +v.toFixed(1)), len: cur.len, what: Object.entries(cur.whats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}${v * 2}`).join(' '), pano: `${at.p.road}#${at.p.k}` });
-      }
-      cur = null;
-    };
-    for (let j = 0; j + 3 < r.p.length; j += 2) {
-      const [ax, ay, bx, by] = r.p.slice(j, j + 4), L = Math.hypot(bx - ax, by - ay);
-      if (L < 0.5) continue;
-      const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * side, ny = ux * side;
-      for (let s = 0; s < L; s += 2) {
-        const x = ax + ux * s, y = ay + uy * s, o0 = r.w / 2 + front(r) + 0.5;
-        let hit = false;
-        for (let o = o0; o <= o0 + 12 && !hit; o += 1) if (built(x + nx * o, y + ny * o)) hit = true;
-        const what = hit ? null : whatAt(x + nx * (o0 + 5), y + ny * (o0 + 5));
-        // (Another street just there, a junction or a lane alongside, isn't frontage; nor is the water.)
-        if (hit || what === 'water' || nearStreet(r, x + nx * (o0 + 3), y + ny * (o0 + 3))) { flush(); continue; }
-        cur ??= { street: nameOf(r), from: [x, y], to: [x, y], len: 0, whats: {} };
-        cur.to = [x, y]; cur.len += 2; cur.whats[what] = (cur.whats[what] ?? 0) + 1;
-      }
-    }
-    flush();
-  }
+for (const run of emptyRuns(m)) {
+  const at = cellOf((run.from[0] + run.to[0]) / 2, (run.from[1] + run.to[1]) / 2);
+  if (at) out.push({ cell: at.c, street: nameOf(run.r), side: run.side, from: run.from.map((v) => +v.toFixed(1)), to: run.to.map((v) => +v.toFixed(1)), len: run.len, what: Object.entries(run.whats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}${v * 2}`).join(' '), pano: `${at.p.road}#${at.p.k}` });
 }
 out.sort((a, b) => a.cell.localeCompare(b.cell) || b.len - a.len);
 const OUT = ROOT + '/data/cache/sweep/empty-frontage.json';

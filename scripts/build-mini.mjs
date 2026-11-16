@@ -10951,7 +10951,8 @@ let yardTrees = 0;
     // street round a real spot (suzhou-core metres, warped here), on one side (a compass direction):
     //  - the brown lattice railing between the non-motor lane and the pavement, in front of the shops of 干将东路's
     //    north side by 唐家巷 and 百润家 (2021; none by 仓街, 苏公弄, 官太尉桥). The game has no non-motor lane there,
-    //    so it stands just behind the grey kerb railing, panels of 1.6 m, unbroken past the trees (r12).
+    //    so it stands at the kerb, panels of 1.6 m, unbroken past the trees behind it; the grey kerb railing gives way
+    //    to it there (the way's kx, laneFences.ts): one railing, as the panoramas have, not two (r12 had both, R80).
     //  - the light blue and white railing at 景德路's kerb, short runs where the kerb hedges stop (学士街, 养育巷, 2020).
     //  - white square planters in a row along the kerb of 干将东路's south side inside 相门 (2021, 2022).
     //  - red-brown wooden planters with a young tree, along the west pavement of 带城桥路 north of 竹辉路 (2020, 2022).
@@ -10964,12 +10965,13 @@ let yardTrees = 0;
       // [street, real x, real y, half length (m), side, kind, spacing (m), offset from the kerb (m), half depth across]
       const RUNS = [
         // (r12 全景: 干将东路's lattice at the kerb of the bike lane, 0.2–0.4 m in, one run unbroken past the trees behind it,
-        // 1135 h330, 1147 h320, 2021-04; the compact map has no bike lane there and the grey rail stands at its kerb
-        // (laneFences.ts, 0.35 m in), so right behind that one, the trees behind the lattice at the pavement's back.
+        // 1135 h330, 1147 h320, 2021-04, and no other railing there; the compact map has no bike lane, so 0.3 m in from
+        // its kerb, where the grey kerb railing (laneFences.ts, 0.35 m in) stood, which gives way to it (R80: r12 put it
+        // 0.6 m in, behind the grey one). The trees behind it at the pavement's back.
         // 景德路's blue rail stands between the motor lanes and the bike lane, 2022-09 b h170 c h180: no bike lane on the
         // compact map's 景德路 either, so at the kerb too, the trees behind it.)
-        ['干将东路', 728, -97, 32, N, RAIL.LATTICE, 1.6, 0.6, 0.06],
-        ['干将东路', 1136, 17, 32, N, RAIL.LATTICE, 1.6, 0.6, 0.06],
+        ['干将东路', 728, -97, 32, N, RAIL.LATTICE, 1.6, 0.3, 0.06],
+        ['干将东路', 1136, 17, 32, N, RAIL.LATTICE, 1.6, 0.3, 0.06],
         ['景德路', -1335, 20, 8, S, RAIL.BLUE, 2.0, 0.3, 0.12],
         ['景德路', -1145, 58, 8, N, RAIL.BLUE, 2.0, 0.3, 0.12],
         ['景德路', -1040, 72, 8, S, RAIL.BLUE, 2.0, 0.3, 0.12],
@@ -11021,7 +11023,7 @@ let yardTrees = 0;
                 if (kerbs.hits([ring])) { why.road++; continue; }
                 if (!inTownNew(x, y)) { why.town++; continue; }
                 next += step - 0.5;
-                placed.push([x, y, Math.atan2(-ny, -nx), kind, kind === RAIL.LATTICE || kind === RAIL.BLUE ? Math.round(step * 10) : 0, ring]);
+                placed.push([x, y, Math.atan2(-ny, -nx), kind, kind === RAIL.LATTICE || kind === RAIL.BLUE ? Math.round(step * 10) : 0, ring, r, ux, uy]);
               }
               next -= L;
             }
@@ -11030,6 +11032,18 @@ let yardTrees = 0;
         if (!placed.length) { missing.push(`${name}(${rx},${ry})→(${cx.toFixed(0)},${cy.toFixed(0)}) 最近 ${best.toFixed(0)} m ${JSON.stringify(why)}`); continue; }
         // A trough joins the next one along when it stands a step away.
         if (kind === RAIL.TROUGH) for (const p of placed) p[4] = placed.some((q) => q !== p && Math.abs(Math.hypot(q[0] - p[0], q[1] - p[1]) - step) < 0.2 && (q[0] - p[0]) * Math.cos(p[2] + Math.PI / 2) + (q[1] - p[1]) * Math.sin(p[2] + Math.PI / 2) > 0) ? 1 : 0;
+        // Where the lattice stands, the way's grey kerb railing gives way (kx: its first panel's end to its last's, per way).
+        if (kind === RAIL.LATTICE) {
+          const byWay = new Map();
+          for (const p of placed) byWay.set(p[6], [...(byWay.get(p[6]) ?? []), p]);
+          for (const [r, ps] of byWay) {
+            if (!r.kp) continue;
+            const [, , , , , , , ux, uy] = ps[0], along = (p) => p[0] * ux + p[1] * uy;
+            ps.sort((p, q) => along(p) - along(q));
+            const a = ps[0], b = ps[ps.length - 1], h = step / 2;
+            r.kx = [...(r.kx ?? []), r1(a[0] - ux * h), r1(a[1] - uy * h), r1(b[0] + ux * h), r1(b[1] + uy * h)];
+          }
+        }
         for (const [x, y, face, k, n, ring] of placed) {
           put(x, y, face, k, n, ring);
           if (k === RAIL.WHITE) street.trees.push(r1(x), r1(y), 0.8, TREE.SHRUB);
@@ -13830,6 +13844,38 @@ for (const r of kept) { delete r.mp; delete r.lu; delete r.vb; }
   const st = cleanRoutes(kept, { log, joinsOnly: true });
   R9.routeJoinsLate = st.joins;
 }
+// A short two-way stub whose one end meets only a one-way way of its own street, the other end a junction: only logged,
+// not made one-way (r13). The one found, 公园路 #917 by its bridge (9 m two-way between the one-way bridge and the
+// 干将东路 crossing), lies partly in the 路面表 row E6 公园路 -230..-210, which the panoramas give one lane each way
+// (two-way up to the crossing): made one-way it puts that row's 车道数 wrong (2 of 6 samples). Which to follow — the
+// row as written, a cut at the table's -210, or the stub one-way — waits on the coordinator (ISSUES 待办 ②, T57).
+{
+  const key = (x, y) => `${x},${y}`, uses = new Map();
+  kept.forEach((r, i) => { for (let j = 0; j < r.p.length; j += 2) { const k = key(r.p[j], r.p[j + 1]); if (!uses.has(k)) uses.set(k, []); uses.get(k).push(i); } });
+  const len = (p) => { let L = 0; for (let j = 2; j < p.length; j += 2) L += Math.hypot(p[j] - p[j - 2], p[j + 1] - p[j - 1]); return L; };
+  const made = [];
+  kept.forEach((r, i) => {
+    if (r.o || r.k > 2 || r.u || r.b || len(r.p) > 30) return;
+    const n = r.p.length, ends = [[r.p[0], r.p[1], true], [r.p[n - 2], r.p[n - 1], false]];
+    const others = ends.map(([x, y]) => uses.get(key(x, y)).filter((q) => q !== i));
+    let dir = 0, via = -1;
+    for (let e = 0; e < 2; e++) {
+      const [x, y, atStart] = ends[e], far = others[1 - e];
+      if (others[e].length !== 1 || far.length < 2) continue;
+      const o = kept[others[e][0]], m2 = o.p.length;
+      if (!o.o || nameOf(o.n) !== nameOf(r.n)) continue;
+      const oStart = o.p[0] === x && o.p[1] === y, oEnd = o.p[m2 - 2] === x && o.p[m2 - 1] === y;
+      if (!oStart && !oEnd) continue;
+      // (Arriving here off the one-way way: the stub runs on away from this end.)
+      const arrives = (oEnd && o.o > 0) || (oStart && o.o < 0);
+      dir = arrives === atStart ? 1 : -1;
+      via = others[e][0];
+    }
+    if (!dir) return;
+    made.push(`#${i} ${nameOf(r.n) ?? '无名'} (${r.p[0]},${r.p[1]})→(${r.p[n - 2]},${r.p[n - 1]}) o=${dir}（接 #${via}）`);
+  });
+  log(`[mini] 单行短接头（只记，没改单行）：${made.length} 条 ${made.join('；')}`);
+}
 
 const world = {
   meta: {
@@ -14022,16 +14068,22 @@ if (!process.env.NO_INVARIANTS) {
 const tableReps = new Map();
 if (!process.env.NO_FRONTAGE_CHECK && FRONTAGE_TABLES.length) {
   const { checkTable } = await import('./lib/frontageCheck.mjs');
+  // (新口径 T57: 不对 the rows with a hard problem, the old count beside; lib/rowGrade.mjs.)
+  const { gradeReport } = await import('./lib/rowGrade.mjs');
   // (The real map as frontage-check reads it, not this script's copy, which the build may have changed.)
   const { core: realCore } = await import('./lib/baiduPano.mjs');
   const written = JSON.parse(json);
+  let all = 0, hard = 0;
   for (const [cell, road] of FRONTAGE_TABLES) {
     const rep = checkTable(written, realCore, cell, road);
     if (rep.error) { log(`[mini] 现实表 ${cell}-${road}：读不了：${rep.error}`); continue; }
+    gradeReport(rep, false, written, realCore);
+    hard += rep.bad; all += rep.badAll;
     tableReps.set(`${cell}-${road}`, rep);
-    log(`[mini] 现实表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}`);
-    for (const x of rep.results.filter((x) => !x.ok).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.侧} ${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」`).join('；')}`);
+    log(`[mini] 现实表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行（硬；旧口径不对 ${rep.badAll}）${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}`);
+    for (const x of rep.results.filter((x) => !x.okAll).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.侧} ${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」${p.硬 ? '（硬）' : '（软）'}`).join('；')}`);
   }
+  log(`[mini] 现实表合计：不对 ${hard} 行（硬），旧口径不对 ${all} 行`);
   // 转角冲突 (T47): one house two tables' 楼 rows both stand over, written down differently; printed only (the whole
   // list: node scripts/table-conflicts.mjs).
   const { conflictLine, tableConflicts } = await import('./lib/tableConflicts.mjs');
@@ -14044,15 +14096,21 @@ if (!process.env.NO_FRONTAGE_CHECK && FRONTAGE_TABLES.length) {
 const ROAD_TABLES = readdirSync('docs/sweep').map((f) => f.match(ROAD_TABLE_RE)).filter(Boolean).map((m) => [m[1], m[2]]);
 if (!process.env.NO_FRONTAGE_CHECK && ROAD_TABLES.length) {
   const { checkRoadTable } = await import('./lib/roadCheck.mjs');
+  const { gradeReport } = await import('./lib/rowGrade.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
   const written = JSON.parse(json);
+  let all = 0, hard = 0, ways = 0;
   for (const [cell, road] of ROAD_TABLES) {
     const rep = checkRoadTable(written, realCore, cell, road);
     if (rep.error) { log(`[mini] 路面表 ${cell}-${road}：读不了：${rep.error}`); continue; }
+    gradeReport(rep, true, written, realCore);
+    hard += rep.bad; all += rep.badAll; ways += rep.oneWays?.length ?? 0;
+    for (const w of rep.oneWays ?? []) log(`[mini]   单行 ${w.from}..${w.to} 往${w.dir}：游戏${w.game}`);
     tableReps.set(`${cell}-${road}-路面`, rep);
-    log(`[mini] 路面表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}${rep.elsewhere ? `、见邻格 ${rep.elsewhere} 行` : ''}`);
-    for (const x of rep.results.filter((x) => !x.ok).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.类} ${x.x从}..${x.x到}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」`).join('；')}`);
+    log(`[mini] 路面表 ${cell}-${road}：对 ${rep.ok} 行、不对 ${rep.bad} 行（硬；旧口径不对 ${rep.badAll}）${rep.nodata ? `、无资料 ${rep.nodata} 行` : ''}${rep.elsewhere ? `、见邻格 ${rep.elsewhere} 行` : ''}`);
+    for (const x of rep.results.filter((x) => !x.okAll).slice(0, 30)) log(`[mini]   第 ${x.line} 行 ${x.类} ${x.x从}..${x.x到}：${x.problems.map((p) => `${p.项} 表「${p.表}」游戏「${p.游戏}」${p.硬 ? '（硬）' : '（软）'}`).join('；')}`);
   }
+  log(`[mini] 路面表合计：不对 ${hard} 行（硬），单行不对 ${ways} 行，旧口径不对 ${all} 行`);
 }
 // 已过关格回退 (T45): the ✓ cells' tables against what they checked to at the gate (data/cache/sweep/<格>/gate-baseline.json),
 // on this run's own map, warp and core. Printed only: npm run check's sweep-gate fails on them. Tables edited since take
@@ -14064,6 +14122,7 @@ if (!process.env.NO_FRONTAGE_CHECK) {
   else if (reg.cells.length) {
     log(`[mini] 已过关格（${reg.cells.join('、')}）回退：${reg.regress.length} 行${reg.regress.length ? '（npm run check 的 sweep-gate 会拦）' : ''}`);
     for (const r of reg.regress.slice(0, 40)) log(`[mini]   回退 ${r}`);
+    log(`[mini] 已过关格旧口径回退（只打印，T57）：${reg.regressAll.length} 行${reg.regressAll.length ? `：${reg.regressAll.slice(0, 20).join('；')}` : ''}`);
     for (const r of reg.rebased) log(`[mini]   ${r}`);
     if (reg.missing.length) log(`[mini] 已过关格缺表（规矩变严，T44，不算回退）${reg.missing.length} 条：${reg.missing.join('；')}`);
   }

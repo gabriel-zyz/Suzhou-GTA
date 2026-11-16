@@ -19,6 +19,7 @@ import { checkRoadTable } from './roadCheck.mjs';
 import { lintRoadTable } from './roadLint.mjs';
 import { closestOnSegment } from './geometry.mjs';
 import { FRONTAGE_TABLE_RE, ROAD_TABLE_RE, streetKey } from './frontageTable.mjs';
+import { cellLandmarks, gradeReport } from './rowGrade.mjs';
 
 /**
  * The three classes a spot check's verdict comes in, each with its own data hash: a road's new centre line voids the
@@ -384,9 +385,11 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
     return problems;
   }
   // (Looked at once built, LOOK views of them: what the game draws wrong everywhere shows in a few. Stale ones count:
-  // it is a look, not a regression check.)
+  // it is a look, not a regression check. 新口径 T57: only a cell with a landmark of tiers 1–3 in it, rowGrade.mjs.)
   const looked = rows.filter((r) => CLASSES.some((c) => r[c])).length;
-  if (looked < Math.min(LOOK, rows.length)) problems.push(`${id}：盖完抽样看过图的镜头 ${looked} 个，不到 ${Math.min(LOOK, rows.length)}（sweep-verdicts.mjs ${id} 抽样 ${LOOK}、打分）`);
+  const marks = cellLandmarks(m, id);
+  state.push('', `## 地标（一至三级）：${marks.length ? marks.map((l) => `${l.name}（${l.tier}级）`).join('、') : '没有：盲判和圈末抽查不用做（T57）'}`);
+  if (marks.length && looked < Math.min(LOOK, rows.length)) problems.push(`${id}：盖完抽样看过图的镜头 ${looked} 个，不到 ${Math.min(LOOK, rows.length)}（sweep-verdicts.mjs ${id} 抽样 ${LOOK}、打分）`);
   for (const r of rows) {
     const where = `${id} ${r['点']} ${r['方向']}`;
     // (A view with 现实表 rows near by has had its first look in the table's check (sweep-plan 第 5、8 步); only the
@@ -416,7 +419,7 @@ export function gateCell(root, id, { check = true, state: keepState = true } = {
   problems.push(...surface);
   state.push('', '## 俯视像素核对', '', surface.length ? surface.slice(0, 10).map((p) => `- ${p}`).join('\n') : '- 这格的块都对着现在的数据跑过，白名单外 0 片');
   const n = (f) => rows.filter(f).length, now = (r) => views.get(r['点']) ?? hash;
-  const final = finalProblems(id, rows, views, hash);
+  const final = marks.length ? finalProblems(id, rows, views, hash) : [];
   state.push('', '## 结论表', '',
     `- 游戏拍于 ${meta['游戏拍于'] ?? '（没拍）'}；图对着现在数据的 ${n((r) => r['数据'] === now(r))}/${rows.length} 行`,
     `- 带表行的镜头 ${n((r) => r['表行'])}/${rows.length}；空白镜头（近处没有表行）${n((r) => !r['表行'])}`,
@@ -453,11 +456,14 @@ function inProcess(m, id, road, roadTable, reps) {
     const rep = reps.get(key) ?? (roadTable ? checkRoadTable(m, PANO_CORE, id, road) : checkTable(m, PANO_CORE, id, road, { table: tableFile(id, road) }));
     if (rep.error) { sum = last(rep.error); ok = false; }
     else {
+      // (新口径 T57: only the hard problems hold the gate; the old count is printed beside, rowGrade.mjs.)
+      gradeReport(rep, roadTable, m, PANO_CORE);
       reps.set(key, rep);
-      ok = !rep.bad;
+      const ways = rep.oneWays?.length ?? 0;
+      ok = !rep.bad && !ways;
       const kinds = new Map();
-      if (roadTable) for (const x of rep.results) for (const p of x.problems) kinds.set(p.项, (kinds.get(p.项) ?? 0) + 1);
-      sum = `对 ${rep.ok} 行，不对 ${rep.bad} 行。${kinds.size ? `不对的项：${[...kinds].map(([k, n]) => `${k} ${n}`).join('、')}。` : ''}`;
+      for (const x of rep.results) for (const p of x.problems) if (p.硬) kinds.set(p.项, (kinds.get(p.项) ?? 0) + 1);
+      sum = `对 ${rep.ok} 行，不对 ${rep.bad} 行（硬）${ways ? `，单行不对 ${ways} 行` : ''}。${kinds.size ? `不对的项：${[...kinds].map(([k, n]) => `${k} ${n}`).join('、')}。` : ''}旧口径不对 ${rep.badAll} 行。`;
     }
   } catch (e) { sum = last(e.stack ?? e); ok = false; }
   return { lintLine, lintOk, sum, ok };
@@ -476,13 +482,17 @@ const tableKinds = (root, id) => [...cellTables(root, id).map((road) => ({ key: 
 const fileHash = (f) => createHash('sha1').update(readFileSync(f)).digest('hex');
 
 /** One table checked on `m`: { hash, bad: [line...], what: { line: '侧 x从..x到 类' }, error }. `reps` reuses a run's results. */
-function tableNow(root, id, t, m, reps) {
+function tableNow(root, id, t, m, reps, landmarks) {
   const rep = reps?.get(`${id}-${t.key}`) ?? (t.kind === '现实' ? checkTable(m, PANO_CORE, id, t.road, { table: t.file }) : checkRoadTable(m, PANO_CORE, id, t.road, { table: t.file }));
   // (Kept for whoever checks the same table on the same map next: check.mjs's frontage-tables and road-tables, T50.)
   if (reps && !rep.error) reps.set(`${id}-${t.key}`, rep);
   if (rep.error) return { hash: fileHash(t.file), error: rep.error.split('\n')[0] };
-  const bad = rep.results.filter((x) => !x.ok);
-  return { hash: fileHash(t.file), bad: bad.map((x) => x.line), what: Object.fromEntries(bad.map((x) => [x.line, `${x.侧 ? x.侧 + ' ' : ''}${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => p.项).join('、')}`])) };
+  // (新口径 T57: `bad` the rows with a hard problem and the one-way rows the map has wrong (单行|从|到); `badAll` every row
+  // with any problem, the old count, printed beside.)
+  gradeReport(rep, t.kind === '路面', m, PANO_CORE, landmarks ? { landmarks } : {});
+  const bad = rep.results.filter((x) => !x.ok), badAll = rep.results.filter((x) => !x.okAll), ways = (rep.oneWays ?? []).map((w) => [`单行|${w.from}|${w.to}`, `单行往${w.dir}：游戏${w.game}`]);
+  const what = (x) => [x.line, `${x.侧 ? x.侧 + ' ' : ''}${x.x从}..${x.x到} ${x.类}：${x.problems.map((p) => p.项).join('、')}`];
+  return { hash: fileHash(t.file), bad: [...bad.map((x) => x.line), ...ways.map(([k]) => k)], badAll: badAll.map((x) => x.line), what: Object.fromEntries([...badAll.map(what), ...ways]) };
 }
 
 /**
@@ -496,7 +506,7 @@ export function writeBaseline(root, id, { m = mini(), reps } = {}) {
   for (const t of tableKinds(root, id)) {
     const now = tableNow(root, id, t, m, reps);
     if (now.error) return `${id}-${t.key}：${now.error}`;
-    tables[t.key] = { hash: now.hash, bad: now.bad };
+    tables[t.key] = { hash: now.hash, bad: now.bad, badAll: now.badAll };
   }
   mkdirSync(join(root, 'data/cache/sweep', id), { recursive: true });
   writeFileSync(baselineFile(root, id), JSON.stringify({ at: new Date().toISOString(), build: m.meta?.build ?? null, tables }, null, 1) + '\n');
@@ -509,8 +519,8 @@ export function writeBaseline(root, id, { m = mini(), reps } = {}) {
  * again when `write`), missing: [...] (tables a stricter rule asks for, T44: not 回退), mixed (data of different runs:
  * nothing judged), cells }.
  */
-export function gateRegressions(root, { m = mini(), reps, write = true, cells, needs = true } = {}) {
-  const out = { regress: [], rebased: [], missing: [], mixed: null, cells: [] };
+export function gateRegressions(root, { m = mini(), reps, write = true, cells, needs = true, landmarks } = {}) {
+  const out = { regress: [], regressAll: [], rebased: [], missing: [], mixed: null, cells: [] };
   const ids = cells ?? sweptCells(root).map((c) => c.id).filter((id) => existsSync(baselineFile(root, id)));
   if (!ids.length) return out;
   out.mixed = dataMismatch(m) ?? codeMismatch(m);
@@ -521,16 +531,19 @@ export function gateRegressions(root, { m = mini(), reps, write = true, cells, n
     let changed = false;
     const present = tableKinds(root, id);
     for (const t of present) {
-      const was = base.tables[t.key], now = tableNow(root, id, t, m, reps);
+      const was = base.tables[t.key], now = tableNow(root, id, t, m, reps, landmarks);
       if (now.error) { out.regress.push(`${id}-${t.key}：读不了（${now.error}）`); continue; }
       if (!was || was.hash !== now.hash) {
         out.rebased.push(`${id}-${t.key}：${was ? '表改了' : '新表'}，重定基线（不对 ${now.bad.length} 行）`);
-        base.tables[t.key] = { hash: now.hash, bad: now.bad };
+        base.tables[t.key] = { hash: now.hash, bad: now.bad, badAll: now.badAll };
         changed = true;
         continue;
       }
-      const before = new Set(was.bad);
-      for (const line of now.bad) if (!before.has(line)) out.regress.push(`${id}-${t.key} 第 ${line} 行 ${now.what[line]}（表没改，过关时对）`);
+      // (A baseline from before T57 holds the old count's rows: the hard rows are among them, so it holds both counts.)
+      const before = new Set(was.bad), beforeAll = new Set(was.badAll ?? was.bad);
+      const at = (line) => (String(line).startsWith('单行') ? line : `第 ${line} 行`);
+      for (const line of now.bad) if (!before.has(line)) out.regress.push(`${id}-${t.key} ${at(line)} ${now.what[line]}（表没改，过关时对）`);
+      for (const line of now.badAll) if (!beforeAll.has(line)) out.regressAll.push(`${id}-${t.key} 第 ${line} 行 ${now.what[line]}（旧口径）`);
     }
     for (const key of Object.keys(base.tables)) if (!present.some((t) => t.key === key)) out.regress.push(`${id}-${key}：过关时有这张表，现在没了`);
     // (What T44's rule asks for and the cell hasn't: its own section, not 回退.)
@@ -563,6 +576,8 @@ function finalProblems(id, rows, views, hash) {
  */
 export function finalCell(root, id) {
   const problems = gateCell(root, id);
+  // (新口径 T57: the ring's blind look is for cells with a landmark of tiers 1–3 only; the rest pass on the gate.)
+  if (!cellLandmarks(mini(), id).length) return problems;
   const { rows } = readTable(tablePath(root, id));
   const cell = dataHash(root, id), hash = CLASSES.map(() => cell).join('/');
   return [...problems, ...finalProblems(id, rows, viewHashes(root, id), hash)];
@@ -624,14 +639,14 @@ export function leftovers(root, { old = [] } = {}) {
 // that scripts/check-tables-baseline.json (in git) doesn't have for that table, lint errors and tables it can't read;
 // --update writes the list as it is now.
 export const TABLES_BASELINE = 'scripts/check-tables-baseline.json';
-/** Content keys of a check report's 不对 rows, in table order. */
-export function badRowKeys(rep, roadTable) {
+/** Content keys of a check report's 不对 rows, in table order (graded, T57: the hard rows; `all`: the old count's). */
+export function badRowKeys(rep, roadTable, { all = false } = {}) {
   const seen = new Map(), out = [];
   for (const x of rep.results ?? []) {
     const k0 = roadTable ? `${x.类}|${x.x从}|${x.x到}|${x.侧 ?? ''}|${x.层 ?? ''}` : `${x.侧 ?? ''}|${x.x从}|${x.x到}|${x.类}`;
     const n = (seen.get(k0) ?? 0) + 1;
     seen.set(k0, n);
-    if (!x.ok) out.push(n > 1 ? `${k0}#${n}` : k0);
+    if (!(all ? x.okAll ?? x.ok : x.ok)) out.push(n > 1 ? `${k0}#${n}` : k0);
   }
   return out;
 }
@@ -654,7 +669,8 @@ export function ringsDue(root) {
     const cells = (c[2] ?? '').match(/[A-H]\d+/g);
     if (!cells || c[1] === '圈') continue;
     const done = cells.every((id) => { const [st, date] = status.get(id) ?? []; return st === '—' || (st === '✓' && date >= TABLE_SINCE); });
-    if (done && c[3] !== '✓') bad.push(`${c[1]}的格都过关了，圈末抽查还没做（每格 grid-sweep.mjs <格> final 过了，在 docs/sweep.md「圈末抽查」表标 ✓）`);
+    // (新口径 T57: a ring none of whose cells has a landmark of tiers 1–3 owes no blind look.)
+    if (done && c[3] !== '✓' && cells.some((id) => cellLandmarks(mini(), id).length)) bad.push(`${c[1]}的格都过关了，圈末抽查还没做（每格 grid-sweep.mjs <格> final 过了，在 docs/sweep.md「圈末抽查」表标 ✓）`);
   }
   return bad;
 }

@@ -86,7 +86,9 @@ const codeSha = (src) => sha1(src.split(/\r?\n/).filter((l) => { const t = l.tri
  * frontageCheck and roadCheck stay the generator's: build-mini lays lamps and settles faces by them before writing.
  */
 export const CHECK_ONLY = new Set(['scripts/lib/frontageLint.mjs', 'scripts/lib/roadLint.mjs', 'scripts/lib/surfaceDiff.mjs',
-  'scripts/lib/invariantDiff.mjs', 'scripts/lib/tableConflicts.mjs', 'scripts/lib/sweepGate.mjs']);
+  'scripts/lib/invariantDiff.mjs', 'scripts/lib/tableConflicts.mjs', 'scripts/lib/sweepGate.mjs',
+  // (新口径 T57: the hard/soft grading and what it reads, printed by build-mini only after the map is written.)
+  'scripts/lib/rowGrade.mjs', 'scripts/lib/emptyFrontage.mjs', 'scripts/lib/landmarks.mjs', 'scripts/lib/oneWays.mjs']);
 
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
 const hashOf = (files) => sha1(Object.entries(files).map(([f, h]) => `${f} ${h}`).join('\n'));

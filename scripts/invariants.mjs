@@ -18,6 +18,8 @@
 //      behind the line people walk first (crowd.ts sidewalk(): 1.5 m out on a 3.4 m pavement, 1.45 on 2.6), a trunk
 //      0.27 and a body 0.35 clear of it either way, and not in a bench, bin, board, pole or lamp (TREE_CLEAR of it): 人民路
 //      (-80,-304), whose camphors 1.0–1.2 m out put the walkers on the carriageway, r11 diag A, ISSUES R77.
+//   8. One railing along a kerb, not two side by side: no two railings (the game's steel ones from the road data and the
+//      placed panels) run the same way within 1.5 m of each other (干将东路's lattice behind the grey rail, R80).
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
 //
@@ -47,6 +49,10 @@ const NOT_TREES = new Set([5, 8, 9, 12]);
 const WALK_LINE = { 3.4: 1.5, 2.6: 1.45 }, TRUNK_BODY = 0.62;
 /** Check 7: Amenity WhiteBox, WoodBox, Trough (src/world/amenities.ts), and how far from one's middle a tree is in it. */
 const PLANTERS = new Set([31, 32, 33]), PLANTER_REACH = 0.8;
+/** Check 8: the placed railings (Amenity Lattice, BlueRail, KerbRail, WhiteRail, GreenRail; a panel's n its length in dm). */
+const RAIL_KINDS = { 29: '花格栏', 30: '蓝白栏', 61: '矮管栏', 62: '白栏', 63: '绿栏' };
+/** Check 8: two railings this near across (m) and overlapping this far along are two where one stands. */
+const RAIL_PAIR = 1.5, RAIL_OVERLAP = 0.5;
 
 // The game's modules read a few browser globals as they load; Node has none.
 globalThis.location ??= { search: '', hash: '', href: 'http://localhost/', pathname: '/' };
@@ -250,6 +256,53 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       for (let gx = -1; gx <= 1 && !hit; gx++) for (let gy = -1; gy <= 1 && !hit; gy++) for (const q of grid.get(`${Math.floor(x / 4) + gx},${Math.floor(y / 4) + gy}`) ?? []) if (segD(x, y, q[1], q[2], q[3], q[4]) < TREE_CLEAR) { hit = q[0]; break; }
       if (hit) add('行道树压着设施', x, y, `${roadName(best.e)}人行道上的树站在${hit}里`);
     }
+  }
+
+  // ----- 8. one railing along a kerb, not two side by side (user 11-16, ISSUES R80) -----
+  // Every railing as it stands: the game's own (laneFences: the lane, centre-line, flower-box and grey kerb railings, as
+  // laid out from the road data) and the placed panels (amenities: lattice, blue, kerb, white and green railings). Two
+  // of them running the same way within RAIL_PAIR of each other, overlapping along RAIL_OVERLAP or more, is a place:
+  // 干将东路's brown lattice put 0.25 m behind the grey kerb railing (r12), where the panoramas show the lattice alone.
+  {
+    const rails = [];
+    const { seg, run } = g.fences.panels();
+    for (let i = 0, k = 0; i + 3 < seg.length; i += 4, k++) rails.push({ ax: seg[i], ay: seg[i + 1], bx: seg[i + 2], by: seg[i + 3], src: `f${run[k]}`, what: '路边钢栏' });
+    const A = world.amenities;
+    for (let i = 0; i + 4 < A.length; i += 5) {
+      const kind = A[i + 3];
+      if (!RAIL_KINDS[kind]) continue;
+      const L = A[i + 4] / 10, f = A[i + 2], ux = -Math.sin(f) * (L / 2), uy = Math.cos(f) * (L / 2);
+      rails.push({ ax: A[i] - ux, ay: A[i + 1] - uy, bx: A[i] + ux, by: A[i + 1] + uy, src: `a${kind}`, what: RAIL_KINDS[kind] });
+    }
+    const grid = new Map(), G = 4, key = (i, j) => `${i},${j}`;
+    rails.forEach((r, n) => { const i = Math.floor((r.ax + r.bx) / 2 / G), j = Math.floor((r.ay + r.by) / 2 / G); (grid.get(key(i, j)) ?? grid.set(key(i, j), []).get(key(i, j))).push(n); });
+    const seenPair = new Set();
+    rails.forEach((r, n) => {
+      const L = Math.hypot(r.bx - r.ax, r.by - r.ay);
+      if (L < 0.3) return;
+      const ux = (r.bx - r.ax) / L, uy = (r.by - r.ay) / L, mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+      const i0 = Math.floor(mx / G), j0 = Math.floor(my / G);
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const m of grid.get(key(i0 + di, j0 + dj)) ?? []) {
+        if (m <= n) continue;
+        const q = rails[m];
+        // (Panels of one run follow each other end to end; a run is one railing.)
+        if (q.src === r.src && q.src.startsWith('f')) continue;
+        const Lq = Math.hypot(q.bx - q.ax, q.by - q.ay);
+        if (Lq < 0.3 || Math.abs(((q.bx - q.ax) * ux + (q.by - q.ay) * uy) / Lq) < Math.cos(Math.PI / 9)) continue;
+        // Across: q's middle from r's line; along: how much of q lies over r.
+        const qx = (q.ax + q.bx) / 2, qy = (q.ay + q.by) / 2, across = Math.abs(-(qx - r.ax) * uy + (qy - r.ay) * ux);
+        // (Any two railings, however close: a grey rail left 0.05 m in front of the lattice is two, r13.)
+        if (across > RAIL_PAIR || (across < 0.1 && q.src === r.src)) continue;
+        const s0 = (q.ax - r.ax) * ux + (q.ay - r.ay) * uy, s1 = (q.bx - r.ax) * ux + (q.by - r.ay) * uy;
+        if (Math.min(L, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1)) < RAIL_OVERLAP) continue;
+        const x = (mx + qx) / 2, y = (my + qy) / 2, k = `${Math.round(x / 6)},${Math.round(y / 6)}`;
+        if (seenPair.has(k)) continue;
+        seenPair.add(k);
+        let best = null;
+        graph.forEachNear(x, y, 20, (e, _s, d) => { if (!best || d < best.d) best = { e, d }; });
+        add('同侧并排两道栏', x, y, `${roadName(best?.e)}：${r.what}和${q.what}相隔 ${across.toFixed(2)} m 并排`);
+      }
+    });
   }
 
   // ----- 4. the moved coordinate checks -----

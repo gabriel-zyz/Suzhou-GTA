@@ -515,7 +515,7 @@ if (!arg || arg === 'grid') {
     const problems = gateCell(ROOT, id);
     for (const p of problems.slice(0, 40)) console.log(p);
     if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
-    console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：现实表、路面表核对全过，抽样看过图，判不对的都处理了，俯视像素核对 0 片（抽查过期的不在这里拦，见 state.md 和 ${id} final）`);
+    console.log(problems.length ? `${id} 不能标 ✓：${problems.length} 条` : `${id} 过关：现实表、路面表核对没有硬项不对、单行对得上（新口径 T57，软项只打印），有一至三级地标的格抽样看过图，判不对的都处理了，俯视像素核对 0 片（抽查过期的不在这里拦，见 state.md 和 ${id} final）`);
     process.exit(problems.length ? 1 : 0);
   }
   if (what === 'baseline') {
@@ -530,7 +530,7 @@ if (!arg || arg === 'grid') {
     const problems = finalCell(ROOT, id);
     for (const p of problems.slice(0, 40)) console.log(p);
     if (problems.length > 40) console.log(`……共 ${problems.length} 条`);
-    console.log(problems.length ? `${id} 圈末抽查没过：${problems.length} 条` : `${id} 圈末抽查过：楼、路、设施各有三分之一的镜头是对着现在的数据判的`);
+    console.log(problems.length ? `${id} 圈末抽查没过：${problems.length} 条` : `${id} 圈末抽查过：楼、路、设施各有三分之一的镜头是对着现在的数据判的（没有一至三级地标的格不用盲判，T57）`);
     process.exit(problems.length ? 1 : 0);
   }
   if (what === 'doctor') {

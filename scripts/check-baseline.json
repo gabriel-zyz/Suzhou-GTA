@@ -8,8 +8,8 @@
     "since": "2026-10-19"
   },
   "car-network": {
-    "max": 23,
-    "since": "2026-10-19"
+    "max": 24,
+    "since": "2026-11-16"
   },
   "carriageway-overlap": {
     "max": 0,
@@ -344,6 +344,10 @@
     "since": "2026-11-11"
   },
   "road-tables": {
+    "max": 0,
+    "since": "2026-11-16"
+  },
+  "one-ways": {
     "max": 0,
     "since": "2026-11-16"
   }

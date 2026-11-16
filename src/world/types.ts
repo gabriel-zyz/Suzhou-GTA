@@ -306,6 +306,11 @@ export interface RoadData {
    * 2 plain grey steel (干将东路; ISSUES B58).
    */
   kp?: 1 | 2;
+  /**
+   * Stretches (x0, y0, x1, y1 each) where the kerb railing (kp) gives way to another railing standing along the kerb
+   * there (干将东路's brown lattice: one railing in the panoramas, not two; r13, user 11-16).
+   */
+  kx?: number[];
   /** An unnamed service road beside a cutting (乐桥): the street (WorldData.names) whose 路面表 地面 rows it is checked by (ISSUES R70). */
   gn?: number;
   /** Road standard (RoadStandard): how its surface, markings and pavements look. Footways have none. */

@@ -88,7 +88,7 @@ export function buildNodeWorld(world: WorldData) {
   lap('furniture');
   const keepProp = (x: number, y: number) => !terrain.inWater(x, y) && !terrain.deckAt(x, y), keepLamp = (x: number, y: number) => !terrain.inWater(x, y) || !!terrain.deckAt(x, y);
   const props = buildProps(world, { keep: keepProp, keepLamp, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []), anisotropy: 1 });
-  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
+  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads);
   // Traffic only for which lanes a car can drive (canDrive: walls in the lane); no cars, no drivers.
   const turns = new TurnLanes(graph, signals);
   const traffic = new Traffic(graph, walls, terrain, {} as Fleet, {} as FigureBatch, signals, turns, world.busStops ?? [], world.names);

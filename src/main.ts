@@ -641,7 +641,7 @@ async function main(): Promise<void> {
   if (danceHall) scene.add(danceHall.group);
   const markings = buildMarkings(graph, signals, terrain, turns, anisotropy, world.yellowBoxes, world.paintMarks);
   scene.add(markings);
-  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y));
+  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads);
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, turns, world.busStops ?? [], world.names);
   // What traffic steers round (it doesn't collide with walls): the stone balls, the archways' posts, what stands outside the shops.

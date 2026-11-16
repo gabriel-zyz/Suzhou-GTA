@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { surface } from './shading';
 import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
-import { BUS_STOP_STRIDE, RoadClass, RoadStandard } from './types';
+import { BUS_STOP_STRIDE, RoadClass, RoadStandard, type RoadData } from './types';
 import { PLANTER_GAP } from './surfaceLevels';
 import { VehicleType, isCycle } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
@@ -20,6 +20,8 @@ import { LEVEL_GAP } from '../vehicles/fleet';
 // player is well away.
 
 const PANEL = 2.5;
+/** How near a panel's middle comes to a way's `kx` stretch (m) for the kerb railing to give way there. */
+const KX_REACH = 1.5;
 const HEIGHT = 1.1;
 /** A planter railing's module: a flower box, then a railing panel. */
 const BOX = 1.4, PLANTER_PANEL = 2.3, MODULE = BOX + PLANTER_PANEL;
@@ -206,10 +208,22 @@ export class LaneFences {
   /**
    * `busStops`: WorldData.busStops; the railing opens beside each stop so the bus can pull in.
    * `crossing`: where the zebra crossings run (Signals.onCrosswalk); the centre railings stop short of them.
+   * `roads`: WorldData.roads; a kerb railing gives way along a way's `kx` stretches (another railing stands there instead).
    */
-  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false) {
+  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false, roads: RoadData[] = []) {
     this.group.name = 'laneFences';
     const tmp = [0, 0, 0, 0];
+    // Where the way's own railing stands instead of the grey kerb one (RoadData.kx: 干将东路's lattice, r13, user 11-16).
+    const givesWay = (e: GraphEdge, x: number, y: number): boolean => {
+      const kx = roads[e.road]?.kx;
+      if (!kx) return false;
+      for (let i = 0; i + 3 < kx.length; i += 4) {
+        const ax = kx[i], ay = kx[i + 1], dx = kx[i + 2] - ax, dy = kx[i + 3] - ay, L2 = dx * dx + dy * dy;
+        const u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
+        if (Math.hypot(x - ax - u * dx, y - ay - u * dy) < KX_REACH) return true;
+      }
+      return false;
+    };
     // On the carriageway of another road (not a footway, nor a pedestrian or stone street).
     const onOtherCarriageway = (e: GraphEdge, x: number, y: number): boolean => {
       let on = false;
@@ -313,7 +327,7 @@ export class LaneFences {
             const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
             // A kerb railing stops where the kerb is a river bank, or where another carriageway comes
             // up to it (a slip road's corner where it runs into 人民路).
-            if (kerb && (terrain.inWater(mx, my) || onOtherCarriageway(e, mx, my))) { runId++; last = o; continue; }
+            if (kerb && (terrain.inWater(mx, my) || onOtherCarriageway(e, mx, my) || givesWay(e, mx, my))) { runId++; last = o; continue; }
             pieces.push({ a, b, z: terrain.heightAt(mx, my, 0), run: runId, kind });
           } else if (o === null) runId++;
           last = o;
@@ -424,6 +438,11 @@ export class LaneFences {
 
   get count(): number {
     return this.z.length;
+  }
+
+  /** Every panel as it stands: ends (x0, y0, x1, y1) and its run (scripts/invariants.mjs 同侧并排两道栏). */
+  panels(): { seg: readonly number[]; run: readonly number[] } {
+    return { seg: this.seg, run: this.run };
   }
 
   /** Writes panel i's matrix: standing, or tipping over about its foot toward its fall side. */

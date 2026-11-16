@@ -51,15 +51,17 @@ const CHECKS = {
   'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查、已过关格不回退（条；回退或数据不是同一次生成的直接算变差）', 'T31 T45', 0],
   'gen-code-selftest': ['生成、核对两组代码分开算哈希：改核对文件生成哈希不变、改生成文件会变、生成 import 核对报漏（没报的次数）', 'T54', 0],
   'gen-code': ['缩小版是现在的生成代码生成的（build-mini 的 import 闭包哈希对不上算 1；改过的表只打印）', 'T52', 0],
-  'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一栋楼报回退，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45', 0],
+  'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一侧的楼（沿街空了）报回退，加高两层（软项）不报、在地标范围里报，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45 T57', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'tree-invariants': ['行道树：不挡人行道上人走的那条线、不压设施电线杆路灯，不在 known-spots.json 里的（处）', 'R77', 0],
+  'rail-pairs': ['同侧并排两道栏：一处路边只有一道栏杆，不在 known-spots.json 里的（处）', 'R80', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
-  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对（没报的次数）', 'T35', 0],
-  'frontage-tables': ['现实表过表检、照表核对：比 check-tables-baseline.json 新坏的行、表检错、读不了的表（行）', 'T35 T54', 0],
+  'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对；新口径软项不拦、地标范围里拦、硬项拦（没报的次数）', 'T35 T57', 0],
+  'frontage-tables': ['现实表过表检、照表核对：比 check-tables-baseline.json 新坏的行（新口径只算硬项，T57）、表检错、读不了的表（行）', 'T35 T54 T57', 0],
   'road-selftest': ['路面表核对能失败：照游戏写的表全对，改中线、改白虚、路面、车道数、行道树、路灯、停车格、边线、删一行、加减速带都报不对（没报的次数）', 'T41 R65 R66', 0],
   'road-tables': ['路面表过表检、逐行核对：比 check-tables-baseline.json 新坏的行、表检错、读不了的表（行）', 'T41 R65 T54', 0],
+  'one-ways': ['单行名单（oneWays.mjs）和路的数据对得上：单行的街游戏里也单行、方向对（行）', 'T57', 0],
   'car-network': ['汽车开得进也开得出（不连通的方向数）', 'R2', 1],
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
@@ -287,17 +289,23 @@ if (!only || only.includes('sweep-gate')) {
   const missing = [];
   const reg = gateRegressions(root, { needs: false, reps: tableReps });
   const oldLeft = [];
-  const bad = [...leftovers(root, { old: oldLeft }), ...ungated(root, { missing }), ...ringsDue(root)];
+  // (新口径 T57: the entries' leftovers are printed only, like the old cells'; the 回退 count is the hard rows', the old
+  // count's printed beside.)
+  const left = leftovers(root, { old: oldLeft });
+  const bad = [...ungated(root, { missing }), ...ringsDue(root)];
   const regress = reg.mixed ? [`已过关格回退比对没做：${reg.mixed}`] : reg.regress.map((r) => `回退：${r}`);
   record('sweep-gate', bad.length + regress.length, [
     ...regress.slice(0, 20),
-    ...(reg.cells.length && !reg.mixed ? [`已过关格（${reg.cells.join('、')}）回退 ${reg.regress.length} 行${reg.rebased.length ? `；重定基线 ${reg.rebased.length} 张：${reg.rebased.slice(0, 4).join('；')}` : ''}`] : []),
+    ...(reg.cells.length && !reg.mixed ? [`已过关格（${reg.cells.join('、')}）回退 ${reg.regress.length} 行（硬）、旧口径 ${reg.regressAll.length} 行${reg.regressAll.length ? `：${reg.regressAll.slice(0, 4).join('；')}` : ''}${reg.rebased.length ? `；重定基线 ${reg.rebased.length} 张：${reg.rebased.slice(0, 4).join('；')}` : ''}`] : []),
     ...bad.slice(0, 12),
+    ...(left.length ? [`扫街条目留项 ${left.length} 条（只打印，T57）：${left.slice(0, 4).join('；')}${left.length > 4 ? '……' : ''}`] : []),
     ...(oldLeft.length ? [`11-07 以前过关的旧格留项 ${oldLeft.length} 条（只列不计，T54）：${oldLeft.slice(0, 4).join('；')}${oldLeft.length > 4 ? '……' : ''}`] : []),
     ...(missing.length ? [`缺表（规矩变严，T44，不算回退、不计数）${missing.length} 条：${missing.slice(0, 6).join('；')}${missing.length > 6 ? '……' : ''}`] : []),
   ], { fail: regress.length > 0 });
   // The old cells' leftovers don't count (T54) but must stay in sight, on a passing run too.
   if (oldLeft.length) alwaysNotes.push(`11-07 以前过关的旧格留项 ${oldLeft.length} 条（只列不计，T54）：`, ...oldLeft.map((l) => `  ${l}`));
+  if (left.length) alwaysNotes.push(`扫街条目留项 ${left.length} 条（只打印，T57）：`, ...left.map((l) => `  ${l}`));
+  if (reg.regressAll?.length) alwaysNotes.push(`已过关格旧口径回退 ${reg.regressAll.length} 行（只打印，T57）：`, ...reg.regressAll.map((l) => `  ${l}`));
 }
 
 // T45: the 回退 check must be able to fail. In a scratch root with B3's 桃花坞大街 tables: a baseline taken on the map
@@ -323,10 +331,30 @@ if (!only || only.includes('gate-regress-selftest')) {
     const row = base.results?.find((x) => x.ok && x.类 === '楼' && x.buildings.length === 1 && !x.buildings[0].infill);
     if (!row) bad.push('桃花坞大街表里找不到能试的楼行');
     else {
+      // (新口径 T57: a house gone is hard where it leaves the street empty, so the row's side of the street is cleared of
+      // every 楼 row's houses, and every other house or infill house standing behind the row's pavement within 20 m
+      // along (one left standing keeps the street built: soft, B3 line 9 has a house of no row's behind it): a run of
+      // empty frontage over the row.)
       const copy = JSON.parse(JSON.stringify(world));
-      copy.buildings.splice(row.buildings[0].i, 1);
+      const { F: RF, u0: ru0, u1: ru1 } = row.geo;
+      const behind = (x, y) => { const [u, w] = RF.uw(x, y); return u >= ru0 - 20 && u <= ru1 + 20 && Math.sign(w) === Math.sign(RF.w0) && Math.abs(w) <= Math.abs(RF.w0) + 14; };
+      const gone = new Set(base.results.filter((x) => x.侧 === row.侧 && x.类 === '楼').flatMap((x) => x.buildings.filter((d) => !d.infill).map((d) => d.i)));
+      copy.buildings = copy.buildings.filter((b, i) => !gone.has(i) && !b.p.some((v, k) => k % 2 === 0 && behind(v, b.p[k + 1])));
+      const inf = [];
+      for (let k = 0; k + 6 < world.infill.length; k += 7) if (!behind(world.infill[k], world.infill[k + 1])) inf.push(...world.infill.slice(k, k + 7));
+      copy.infill = inf;
       const r1 = gateRegressions(tmp, { ...opts, m: copy, write: false });
-      if (!r1.regress.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`拿掉第 ${row.line} 行的楼没报回退：${r1.mixed ?? (r1.regress.join('；') || '0 行')}`);
+      if (!r1.regress.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`拿掉第 ${row.line} 行这一侧的楼（沿街空了）没报回退：${r1.mixed ?? (r1.regress.join('；') || '0 行')}`);
+      // A soft item (the house two storeys higher): not a 回退 under the new count, one under the old; and a 回退 again
+      // where the row lies in a landmark's range (one put there for the test).
+      const taller = JSON.parse(JSON.stringify(world));
+      taller.buildings[row.buildings[0].i].h += 6;
+      const rs = gateRegressions(tmp, { ...opts, m: taller, write: false, landmarks: [] });
+      if (rs.regress.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`第 ${row.line} 行的楼加高两层（软项）报了回退：${rs.regress.join('；')}`);
+      if (!rs.regressAll.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`第 ${row.line} 行的楼加高两层，旧口径没报回退（试不出软项）`);
+      const { F, u0, u1 } = row.geo, [lx, ly] = F.at((u0 + u1) / 2, F.w0);
+      const rl = gateRegressions(tmp, { ...opts, m: taller, write: false, landmarks: [{ name: '自测地标', tier: 1, at: [[lx, ly, 30]] }] });
+      if (!rl.regress.some((x) => x.includes(`第 ${row.line} 行`))) bad.push(`第 ${row.line} 行在地标范围里加高两层没报回退：${rl.regress.join('；') || '0 行'}`);
       appendFileSync(join(tmp, 'docs/sweep/B3-桃花坞大街.tsv'), '# 自测：表改了\n');
       const r2 = gateRegressions(tmp, { ...opts, m: copy });
       if (r2.regress.length || !r2.rebased.some((x) => x.includes('桃花坞大街：表改了'))) bad.push(`表改了没重定基线：回退 ${r2.regress.length}，重定 ${r2.rebased.length}`);
@@ -345,15 +373,20 @@ const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pa
 // The street trees' check 7 is its own item (R77 r12): it came in with 135 places to work through, and the other six
 // keep the count they had.
 const TREE_CATS = ['行道树挡人行道', '行道树压着设施'];
-if (!only || only.includes('invariants') || only.includes('tree-invariants') || GEO_IDS.some((id) => only.includes(id))) {
+// (So is the railings' check 8, R80 r13: baseline 0 from the start.)
+const RAIL_CATS = ['同侧并排两道栏'];
+if (!only || only.includes('invariants') || only.includes('tree-invariants') || only.includes('rail-pairs') || GEO_IDS.some((id) => only.includes(id))) {
   const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 28 });
   let rep = null;
   try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
-  if (!rep) { record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); record('tree-invariants', NaN, ['invariants.mjs 没跑完']); }
+  if (!rep) { record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); record('tree-invariants', NaN, ['invariants.mjs 没跑完']); record('rail-pairs', NaN, ['invariants.mjs 没跑完']); }
   else {
-    const fresh = rep.spots.filter((s) => !s.known && !TREE_CATS.includes(s.cat)), trees = rep.spots.filter((s) => !s.known && TREE_CATS.includes(s.cat));
+    const own = (c) => TREE_CATS.includes(c) || RAIL_CATS.includes(c);
+    const fresh = rep.spots.filter((s) => !s.known && !own(s.cat)), trees = rep.spots.filter((s) => !s.known && TREE_CATS.includes(s.cat));
+    const rails = rep.spots.filter((s) => !s.known && RAIL_CATS.includes(s.cat));
     const cats = Object.entries(rep.byCat);
-    record('invariants', fresh.length, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...cats.filter(([c]) => !TREE_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    record('rail-pairs', rails.length, [...cats.filter(([c]) => RAIL_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...rails.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    record('invariants', fresh.length, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...cats.filter(([c]) => !own(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
     record('tree-invariants', trees.length, [...cats.filter(([c]) => TREE_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...trees.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
     // (Each moved check counts its places not in known-spots.json: no number to stay under, T34.)
     for (const g of rep.results) if (!only || only.includes(g.id)) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]);
@@ -423,6 +456,26 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
       // A row between two others on its side, so deleting it leaves a hole.
       const mid = base.results.find((x, i, all) => i > 0 && i + 1 < all.length && all[i - 1].侧 === x.侧 && all[i + 1].侧 === x.侧);
       trial('删一行', mid.line, '空档', (copy, i) => copy.splice(i, 1));
+      // 新口径 (T57, lib/rowGrade.mjs): a soft item (层数) leaves its row 对 but is still printed; the same in a landmark's
+      // range (one put there for the test) makes it 不对; a hard one (空档, a row deleted) stays 不对.
+      {
+        const { gradeReport } = await import('./lib/rowGrade.mjs');
+        const graded = (what, line, edit, landmarks) => {
+          const copy = lines.slice();
+          edit(copy, line - 1);
+          const f = join(dir, `${what}.tsv`);
+          writeFileSync(f, copy.join('\n'));
+          return gradeReport(checkTable(world, realCore, 'B3', '桃花坞大街', { table: f }), false, world, realCore, { landmarks });
+        };
+        const storeys = setCell('层数', (v) => String(+v + 1));
+        const soft = graded('软项', a.line, storeys, []), sr = soft.results?.find((x) => x.line === a.line);
+        if (!sr || !sr.ok || sr.okAll || !sr.problems.some((p) => p.项 === '层数' && p.软)) bad.push(`新口径：改层数（第 ${a.line} 行）该是只有软项、行算对：${sr ? `ok ${sr.ok}、okAll ${sr.okAll}` : soft.error}`);
+        const { F, u0, u1 } = a.geo, [lx, ly] = F.at((u0 + u1) / 2, F.w0);
+        const inLm = graded('地标里软项', a.line, storeys, [{ name: '自测地标', tier: 1, at: [[lx, ly, 30]] }]), lr = inLm.results?.find((x) => x.line === a.line);
+        if (!lr || lr.ok) bad.push(`新口径：地标范围里改层数（第 ${a.line} 行）没报不对`);
+        const hard = graded('硬项', mid.line, (copy, i) => copy.splice(i, 1), []);
+        if (!hard.results?.some((x) => !x.ok && x.problems.some((p) => p.项 === '空档' && p.硬))) bad.push('新口径：删一行（空档，硬项）没报不对');
+      }
       // The rules the spot checks' finds were turned into (B141, T42), tried on a changed map: a house's street front
       // taken away, two houses standing wall to wall pulled apart, a low wall put across a lane's mouth.
       const mapTrial = (what, line, item, change) => {
@@ -476,27 +529,32 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
     const { readdirSync } = await import('node:fs');
     const { FRONTAGE_TABLE_RE } = await import('./lib/frontageTable.mjs');
     const { badRowKeys, diffBad } = await import('./lib/sweepGate.mjs');
+    const { gradeReport } = await import('./lib/rowGrade.mjs');
     const bad = [], seen = [];
-    let n = 0;
+    let n = 0, all = 0, freshAll = 0, soft = 0;
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(FRONTAGE_TABLE_RE);
       if (!m) continue;
       const key = `${m[1]}-${m[2]}`;
       const lint = lintTable(world, realCore, m[1], m[2], { rep: tableReps.get(key) }), rep = lint.rep ?? checkTable(world, realCore, m[1], m[2]);
+      // (新口径 T57: the hard rows count; the old count, every row with a problem, is printed.)
+      gradeReport(rep, false, world, realCore);
       const keys = rep.error ? [] : badRowKeys(rep, false), fresh = rep.error ? [] : diffBad(tablesBase?.tables?.[key]?.bad, keys);
+      if (!rep.error) { all += rep.badAll; soft += rep.soft; freshAll += diffBad(tablesBase?.tables?.[key]?.bad, badRowKeys(rep, false, { all: true })).length; }
       if (!rep.error) tablesNow.set(key, { hash: tableSha(f), bad: keys });
-      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（新坏 ${fresh.length}）`}`);
+      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（硬；新坏 ${fresh.length}）、旧口径不对 ${rep.badAll}`}`);
       n += lint.errors.length + (rep.error ? 1 : 0) + fresh.length;
       if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${fresh.slice(0, 4).join('；')}）` : ''));
     }
-    record('frontage-tables', n, [...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    record('frontage-tables', n, [`旧口径（有一项不对就算）：不对 ${all} 行，比基线新坏 ${freshAll} 行；只有软项的 ${soft} 行（T57）`, ...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    alwaysNotes.push(`现实表旧口径不对 ${all} 行（比基线新坏 ${freshAll}），只有软项的 ${soft} 行（只打印，T57）`);
   }
 }
 
 // sweep-plan 第 9 步 (T41): the 路面表 check must be able to fail. A table written from the game itself (roadCheck.mjs
 // gameTable) for 桃花桥路 and 桃花坞大街 in B3 must pass whole; copies with one cell wrong (中线, 路面, 车道数, 行道树,
 // 路灯), a row deleted, a 减速带 added must each come back 不对 on that row.
-if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
+if (!only || only.includes('road-selftest') || only.includes('road-tables') || only.includes('one-ways')) {
   const { checkRoadTable, gameTable, roadAt, roadTableParts, streetAxis } = await import('./lib/roadCheck.mjs');
   const { lintRoadTable } = await import('./lib/roadLint.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
@@ -574,24 +632,31 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables')) {
   }
   // Every 路面表 passes its lint and its check row by row (R65: the road data is built from them since 第 9 步's second
   // half, so a row going wrong is a regression).
-  if (!only || only.includes('road-tables')) {
+  if (!only || only.includes('road-tables') || only.includes('one-ways')) {
     const { readdirSync } = await import('node:fs');
     const { ROAD_TABLE_RE } = await import('./lib/frontageTable.mjs');
     const { badRowKeys, diffBad } = await import('./lib/sweepGate.mjs');
-    const bad = [], seen = [];
-    let n = 0;
+    const { gradeReport } = await import('./lib/rowGrade.mjs');
+    const bad = [], seen = [], ways = [];
+    let n = 0, all = 0, freshAll = 0, soft = 0;
     for (const f of readdirSync('docs/sweep')) {
       const m = f.match(ROAD_TABLE_RE);
       if (!m) continue;
       const key = `${m[1]}-${m[2]}-路面`;
       const lint = lintRoadTable(realCore, m[1], m[2]), rep = tableReps.get(key) ?? checkRoadTable(world, realCore, m[1], m[2]);
+      // (新口径 T57, as frontage-tables; the one-way rows the map has wrong are their own item, one-ways.)
+      gradeReport(rep, true, world, realCore);
+      for (const w of rep.oneWays ?? []) ways.push(`${key} 单行 ${w.from}..${w.to} 往${w.dir}：游戏${w.game}`);
       const keys = rep.error ? [] : badRowKeys(rep, true), fresh = rep.error ? [] : diffBad(tablesBase?.tables?.[key]?.bad, keys);
+      if (!rep.error) { all += rep.badAll; soft += rep.soft; freshAll += diffBad(tablesBase?.tables?.[key]?.bad, badRowKeys(rep, true, { all: true })).length; }
       if (!rep.error) tablesNow.set(key, { hash: tableSha(f), bad: keys });
-      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（新坏 ${fresh.length}）`}`);
+      seen.push(`${key}：表检 ${lint.errors.length} 错，核对 ${rep.error ? '读不了' : `对 ${rep.ok}、不对 ${rep.bad}（硬；新坏 ${fresh.length}）、旧口径不对 ${rep.badAll}`}`);
       n += lint.errors.length + (rep.error ? 1 : 0) + fresh.length;
       if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
     }
-    record('road-tables', n, [...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    record('road-tables', n, [`旧口径（有一项不对就算）：不对 ${all} 行，比基线新坏 ${freshAll} 行；只有软项的 ${soft} 行（T57）`, ...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
+    alwaysNotes.push(`路面表旧口径不对 ${all} 行（比基线新坏 ${freshAll}），只有软项的 ${soft} 行（只打印，T57）`);
+    record('one-ways', ways.length, ways);
   }
 }
 
