@@ -743,6 +743,26 @@ export interface Props {
 /** Stand-ins are drawn out to this far from the edge of their tile (m). */
 const FAR_TREES = 1100;
 
+/** How far round a lantern lamp's foot must be open water all round for it to be hanging over the river (m). */
+export const LANTERN_AFLOAT = 1;
+
+/**
+ * The lantern lamps ([x, y, angle] each) less those standing out over the water: open water under the foot and all
+ * round it LANTERN_AFLOAT out (干将河's bank, 8 lamps outside the stone rail, ISSUES B164). A lamp whose base sits on
+ * the bank's edge stones (water on one side only) stays; so does one on a bridge or a bridge's pavement (a deck, not
+ * open water). Done once where the lanterns are gathered, so props, posts and the pools count the same array.
+ */
+export function lanternsAshore(lanterns: number[], openWater: (x: number, y: number) => boolean): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 2 < lanterns.length; i += 3) {
+    const x = lanterns[i], y = lanterns[i + 1];
+    let afloat = openWater(x, y);
+    for (let a = 0; afloat && a < 8; a++) afloat = openWater(x + LANTERN_AFLOAT * Math.cos((a * Math.PI) / 4), y + LANTERN_AFLOAT * Math.sin((a * Math.PI) / 4));
+    if (!afloat) out.push(x, y, lanterns[i + 2]);
+  }
+  return out;
+}
+
 /** Trees, plants and street lamps, as level-of-detail groups for DistanceCull to switch between. */
 export function buildProps(world: WorldData, { keep = () => true, keepLamp = keep, heightAt = () => 0, lanterns = [], anisotropy = 1 }: PropOptions = {}): Props {
   const near = new THREE.Group();

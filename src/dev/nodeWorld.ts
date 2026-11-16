@@ -24,7 +24,7 @@ import { buildStreetFinds } from '../world/streetFinds';
 import { buildDutySites } from '../world/dutySites';
 import { ShopFronts } from '../world/shopfronts';
 import { LaneFences } from '../world/laneFences';
-import { buildProps } from '../world/props';
+import { buildProps, lanternsAshore } from '../world/props';
 import { TurnLanes } from '../world/turnLanes';
 import { Traffic } from '../vehicles/traffic';
 import type { Fleet } from '../vehicles/fleet';
@@ -87,11 +87,12 @@ export function buildNodeWorld(world: WorldData) {
   solids.门面 = fronts.colliders;
   lap('furniture');
   const keepProp = (x: number, y: number) => !terrain.inWater(x, y) && !terrain.deckAt(x, y), keepLamp = (x: number, y: number) => !terrain.inWater(x, y) || !!terrain.deckAt(x, y);
-  const props = buildProps(world, { keep: keepProp, keepLamp, heightAt: (x, y) => terrain.heightAt(x, y), lanterns: planting.lamps.concat(world.lanterns ?? []), anisotropy: 1 });
-  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads);
+  const lanterns = lanternsAshore(planting.lamps.concat(world.lanterns ?? []), (x, y) => terrain.isOpenWater(x, y));
+  const props = buildProps(world, { keep: keepProp, keepLamp, heightAt: (x, y) => terrain.heightAt(x, y), lanterns, anisotropy: 1 });
+  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads, world.paintMarks ?? []);
   // Traffic only for which lanes a car can drive (canDrive: walls in the lane); no cars, no drivers.
   const turns = new TurnLanes(graph, signals);
   const traffic = new Traffic(graph, walls, terrain, {} as Fleet, {} as FigureBatch, signals, turns, world.busStops ?? [], world.names);
   lap('props+fences+traffic');
-  return { solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, times };
+  return { solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, times };
 }

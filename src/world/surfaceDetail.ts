@@ -188,17 +188,24 @@ function mottleTexture(): THREE.DataTexture {
   // 2-5 m across, a dark line of sealant round each; and a few sealed cracks wandering on their own.
   for (let i = 0; i < 4; i++) {
     const cx = 40 + r() * (S - 80), cy = 40 + r() * (S - 80), rx = 9 + r() * 14, ry = 7 + r() * 12, a0 = r() * Math.PI;
-    g.beginPath();
+    // (The 8 points are rounded off through their midpoints, and the patch is only a shade darker than the road: drawn
+    // straight and near black they read as black octagons on 干将东路, R80 ①, ISSUES B165. Same draws of r, so the
+    // rest of the tile is as it was.)
+    const pts: [number, number][] = [];
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2, q = 0.8 + r() * 0.4;
       const px = Math.cos(a) * rx * q, py = Math.sin(a) * ry * q;
-      g.lineTo(cx + px * Math.cos(a0) - py * Math.sin(a0), cy + px * Math.sin(a0) + py * Math.cos(a0));
+      pts.push([cx + px * Math.cos(a0) - py * Math.sin(a0), cy + px * Math.sin(a0) + py * Math.cos(a0)]);
     }
+    g.beginPath();
+    const mid = (k: number): [number, number] => { const p = pts[k % 8], q = pts[(k + 1) % 8]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; };
+    g.moveTo(...mid(7));
+    for (let k = 0; k < 8; k++) g.quadraticCurveTo(pts[k][0], pts[k][1], ...mid(k));
     g.closePath();
-    g.fillStyle = 'rgba(30,31,33,0.5)';
+    g.fillStyle = 'rgba(40,41,43,0.3)';
     g.fill();
-    g.strokeStyle = 'rgba(8,8,8,0.55)';
-    g.lineWidth = 2.2;
+    g.strokeStyle = 'rgba(14,14,14,0.38)';
+    g.lineWidth = 1.6;
     g.lineJoin = 'round';
     g.stroke();
   }

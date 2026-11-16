@@ -4,6 +4,7 @@ import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
 import { BUS_STOP_STRIDE, RoadClass, RoadStandard, type RoadData } from './types';
 import { PLANTER_GAP } from './surfaceLevels';
+import { paintedZebraTest } from './markings';
 import { VehicleType, isCycle } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
 
@@ -209,10 +210,12 @@ export class LaneFences {
    * `busStops`: WorldData.busStops; the railing opens beside each stop so the bus can pull in.
    * `crossing`: where the zebra crossings run (Signals.onCrosswalk); the centre railings stop short of them.
    * `roads`: WorldData.roads; a kerb railing gives way along a way's `kx` stretches (another railing stands there instead).
+   * `marks`: WorldData.paintMarks; every railing also stops at the zebras painted there by themselves (kind 0, no signal).
    */
-  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false, roads: RoadData[] = []) {
+  constructor(graph: RoadGraph, terrain: Terrain, busStops: number[] = [], crossing: (x: number, y: number) => boolean = () => false, roads: RoadData[] = [], marks: number[] = []) {
     this.group.name = 'laneFences';
     const tmp = [0, 0, 0, 0];
+    const onPainted = paintedZebraTest(marks);
     // Where the way's own railing stands instead of the grey kerb one (RoadData.kx: 干将东路's lattice, r13, user 11-16).
     const givesWay = (e: GraphEdge, x: number, y: number): boolean => {
       const kx = roads[e.road]?.kx;
@@ -279,12 +282,16 @@ export class LaneFences {
       const g0 = graph.isJunction(start) ? graph.clearance(start, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
       const g1 = graph.isJunction(end) ? graph.clearance(end, e, off, centre ? 0.42 : 0.2) + (centre ? 1 : 4) : 0;
       const gaps = !centre ? (stopsOn.get(e.id) ?? []).map((t) => [t - 32, t + 10]) : [];
-      if (kind !== Kind.Lane) {
-        // Short of the zebra crossings.
+      {
+        // Short of the zebra crossings, the signalled ones and those painted by themselves. Asked on this carriageway's
+        // edge, 0.3 m in: a crossing is known over the carriageway only, and a kerb railing's line (w/2 + 0.35) is never
+        // on one, so the grey railing used to run on across every zebra's mouth (诊断 3A, ISSUES R82). The lane railing
+        // is asked too: it stood across the zebras painted away from a junction.
+        const probe = Math.sign(off) * Math.min(Math.abs(off), e.w / 2 - 0.3);
         let from = -1;
         for (let s = g0; s <= L - g1; s += 0.5) {
-          graph.point(leg, s, off, tmp);
-          const on = crossing(tmp[0], tmp[1]);
+          graph.point(leg, s, probe, tmp);
+          const on = crossing(tmp[0], tmp[1]) || onPainted(tmp[0], tmp[1]);
           if (on && from < 0) from = s;
           if (!on && from >= 0) { gaps.push([from - 1, s + 1]); from = -1; }
         }

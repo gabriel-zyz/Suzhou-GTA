@@ -74,6 +74,18 @@ const MIN_SPAWN = 35;
 const HORIZON = 70;
 /** Seconds stuck before a vehicle out of sight gives up and despawns. */
 const GIVE_UP = 20;
+/** A node this near the street network's outer edge is a way out of town (m, Traffic.exitNode). */
+const EXIT_EDGE = 30;
+/** Off a way out of town the path runs on straight this far (m), a point every OUT_STEP. */
+const OUT_RUN = 160, OUT_STEP = 8;
+/** A bike's or e-bike's speed turning round at a dead end (m/s). */
+const BACK_SPEED = 1.5;
+/** A cross street shorter than this (m) between two turns the same way is turning back (Traffic.backWay). */
+const BACK_CROSS = 30;
+/** Nor gone, out there, within this of the player (m). */
+const OUT_NEAR = 60;
+/** Over to the kerb over the last this many metres before a dead end. */
+const DEAD_PULL = 22;
 /** Closing speed (m/s) above which the player's car knocks an e-bike over instead of stopping against it. */
 const KNOCK_SPEED = 3;
 const MAX_WRECKS = 8;
@@ -268,8 +280,15 @@ interface Agent {
   red: boolean;
   /** What it's waiting behind: a vehicle's id, or as in Hit (-1 the player, -2 a pedestrian, -3 a parked vehicle, -4 a fixed obstacle); 0 = nothing. */
   blocker: number;
-  /** Ran off the end of the network: vanish at the end of the path. */
+  /**
+   * Ran off the end of the network: at a dead end it stops at the kerb there, gone once the player isn't looking; at
+   * a way out of town (a moat bridge's end, the map's edge) it drives on out (`outFrom`: the path's length where the
+   * streets ended) and is gone once past it and out of sight (ISSUES V45).
+   */
   ending: boolean;
+  outFrom: number;
+  /** Times a bike or e-bike has turned round at a dead end this ride (planNext): once at most. */
+  backs: number;
   held: { node: number; release: number }[];
   /**
    * Shoved in a crash: offset from its place on the path (map m) and the speed it is sliding at,
@@ -668,6 +687,10 @@ export class Traffic {
   private readonly rocked = new THREE.Matrix4();
   private readonly holds = new Map<number, Hold[]>();
   private readonly drivable = new Map<number, boolean>();
+  /** deadLeg's answers, per lane class and width bucket: 1 for each dead leg (edge id * 2 + 1 for a→b, + 0 for b→a). */
+  private readonly dead = new Map<number, Uint8Array>();
+  /** The street network's bounds (min x, min y, max x, max y), for exitNode. */
+  private netBox: number[] | null = null;
   /** Who sits in each parked car with someone in it (Fleet occupied), chosen when first seen. */
   private readonly occupants = new WeakMap<Vehicle, Look>();
   private readonly curveOk = new Map<string, boolean>();
@@ -1062,14 +1085,22 @@ export class Traffic {
     at.push(plan.c1);
     at.sort((p, q) => p - q);
     let last = -Infinity;
+    const pts: number[] = [];
     for (const s of at) {
       if (s < from || s > to - 0.05 || s - last < 0.3) continue;
       this.graph.point(plan.leg, s, offsetAt(plan, s), tmp);
-      a.path.push(tmp[0], tmp[1]);
+      pts.push(tmp[0], tmp[1]);
       last = s;
     }
     this.graph.point(plan.leg, Math.max(to, from), plan.exit, tmp);
-    a.path.push(tmp[0], tmp[1]);
+    pts.push(tmp[0], tmp[1]);
+    // Not back along a street's line where it doubles back on itself for a metre or two (a vertex out of order in the
+    // map data, 2164 at -55.7,131.2): the car or bike swung round on the spot there and back (ISSUES V45).
+    for (let i = 2; i + 3 < pts.length; ) {
+      const ax = pts[i] - pts[i - 2], ay = pts[i + 1] - pts[i - 1], bx = pts[i + 2] - pts[i], by = pts[i + 3] - pts[i + 1];
+      if (ax * bx + ay * by < -0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by)) { pts.splice(i, 2); i = Math.max(2, i - 2); } else i += 2;
+    }
+    for (let i = 0; i < pts.length; i += 2) a.path.push(pts[i], pts[i + 1]);
     plan.d1 = plan.d2 = a.path.length;
     if (a.type === VehicleType.Bus) {
       for (const st of this.stopsOn.get(e.id * 2 + (plan.leg.dir > 0 ? 1 : 0)) ?? []) {
@@ -1084,7 +1115,7 @@ export class Traffic {
     const LA = eA.line.length, LB = eB.line.length;
     const node = this.graph.endNode(from.leg);
     const p0 = this.graph.point(from.leg, LA - this.cut(node, LA), from.exit, [0, 0, 0, 0]);
-    const p2 = this.graph.point(to.leg, this.cut(node, LB), to.offset, [0, 0, 0, 0]);
+    const p2 = this.graph.point(to.leg, to.from > 0 ? to.from : this.cut(node, LB), to.offset, [0, 0, 0, 0]);
     const span = Math.hypot(p2[0] - p0[0], p2[1] - p0[1]);
     const h = uTurn ? Math.max(span * 0.8, 2.5) : span * 0.4;
     const c1x = p0[0] + p0[2] * h, c1y = p0[1] + p0[3] * h;
@@ -1099,6 +1130,22 @@ export class Traffic {
       );
     }
     return out;
+  }
+
+  /**
+   * Where along the next leg the curve into it ends: past the node's cut, or further on where that point would be
+   * behind the one the curve starts from (a sharp turn with lanes well out to the side, as a bike's from 4692 into 148
+   * at 356,-103: the curve looped round on the spot, ISSUES V45).
+   */
+  private entryAt(from: Planned, to: Planned): number {
+    const LA = from.leg.edge.line.length, LB = to.leg.edge.line.length, node = this.graph.endNode(from.leg), s0 = this.cut(node, LB);
+    this.graph.point(from.leg, LA - this.cut(node, LA), from.exit, tmp);
+    const x0 = tmp[0], y0 = tmp[1];
+    for (let s = s0; s < Math.min(LB - 1, s0 + 10); s += 0.5) {
+      this.graph.point(to.leg, s, to.offset, tmp2);
+      if ((tmp2[0] - x0) * tmp2[2] + (tmp2[1] - y0) * tmp2[3] > 0.5) return s;
+    }
+    return s0;
   }
 
   private curveClear(a: Agent, from: Planned, to: Planned, pts: number[]): boolean {
@@ -1145,7 +1192,19 @@ export class Traffic {
     plan.exit = plan.offset;
     plan.c0 = plan.c1 = 0;
     const routes = this.routesFor(a, plan.leg);
-    if (!routes.length) return;
+    if (!routes.length) {
+      // A dead end ahead (no way on, no way out of town): over to the kerb in the last DEAD_PULL m, to stop there.
+      if (!isCycle(a.type) && !this.exitNode(this.graph.endNode(plan.leg))) {
+        const to = L - this.cut(this.graph.endNode(plan.leg), L);
+        const kerb = (e.belt ? e.w / 2 - e.fence - e.belt : e.w / 2) - a.spec.hw - 0.3;
+        if (kerb > plan.offset + 0.2 && to - from > 8) {
+          plan.exit = kerb;
+          plan.c0 = Math.max(from + 2, to - DEAD_PULL);
+          plan.c1 = to - 2;
+        }
+      }
+      return;
+    }
     const keep = this.keepsLanes(a);
     const lanes = this.laneSet(a, e);
     const ap = keep ? this.turns!.approach(plan.leg) : null;
@@ -1164,8 +1223,11 @@ export class Traffic {
       const stops = a.type === VehicleType.Bus && this.stopsOn.has(last.edge.id * 2 + (last.dir > 0 ? 1 : 0)) ? 3 : 1;
       let weight = (r.cos > 0.85 ? 2.5 : r.cos > -0.2 ? 1.2 : 0.3) * stops;
       if (need * LANE_CHANGE > room) weight *= 0.001;
-      return { r, ok, weight };
+      return { r, ok, weight, worse: this.backWay(a, a.legs.map((l) => l.leg), plan.leg, r) ? 2 : this.deadFor(a, r.legs[r.legs.length - 1]) ? 1 : 0 };
     });
+    // Not back the way it came, nor into a dead end, while there is another way (ISSUES V45).
+    const best = Math.min(...options.map((o) => o.worse));
+    for (const o of options) if (o.worse > best) o.weight = 0;
     let total = 0;
     for (const o of options) total += o.weight;
     let x = Math.random() * total;
@@ -1195,6 +1257,17 @@ export class Traffic {
 
   /** The ways on at the end of a leg that this vehicle can drive (through a junction's inner edges too). */
   private routesFor(a: Agent, leg: Leg): Route[] {
+    return this.routesOf(a.cls, a.spec.hw, leg, true);
+  }
+
+  /**
+   * routesFor by lane class and half width. `noU`: without the U-turns; traffic doesn't turn back where the lanes
+   * would let it: a car stopped 12 s at 娄门 (莫邪路 831.6,968.7) for a gap, then swung round back the way it came, and
+   * again a minute later; e-bikes swung round in a metre or two (ISSUES V45). Where a U-turn is the only way on, the
+   * street is a dead end.
+   */
+  private routesOf(cls: number, hw: number, leg: Leg, noU = false): Route[] {
+    if (noU) return this.routesOf(cls, hw, leg).filter((r) => !(r.move & Move.U));
     if (!this.turns) {
       // (No lane table: the edges at the node.)
       const node = this.graph.endNode(leg), out: Route[] = [];
@@ -1210,9 +1283,90 @@ export class Traffic {
         const cos = ex * tmp2[2] + ey * tmp2[3];
         out.push({ legs: [next], move: cos > 0.7 ? Move.Straight : ex * tmp2[3] - ey * tmp2[2] > 0 ? Move.Left : Move.Right, cos });
       }
-      return out.filter((r) => this.canDrive(a.cls, r.legs[0].edge, a.spec.hw));
+      return out.filter((r) => this.canDrive(cls, r.legs[0].edge, hw));
     }
-    return this.turns.routes(leg).filter((r) => r.legs.every((l) => this.canDrive(a.cls, l.edge, a.spec.hw)));
+    return this.turns.routes(leg).filter((r) => r.legs.every((l) => this.canDrive(cls, l.edge, hw)));
+  }
+
+  /**
+   * Whether a node is a way out of town: a moat bridge's end (the bridge isn't an edge, RoadGraph.bridgeEnds), or
+   * within EXIT_EDGE of the street network's outer edge (the streets cut off where the map ends).
+   */
+  private exitNode(node: number): boolean {
+    if (this.graph.bridgeEnds.has(node)) return true;
+    if (!this.netBox) {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const n of this.graph.nodes) { b[0] = Math.min(b[0], n.x); b[1] = Math.min(b[1], n.y); b[2] = Math.max(b[2], n.x); b[3] = Math.max(b[3], n.y); }
+      this.netBox = b;
+    }
+    const n = this.graph.nodes[node], b = this.netBox;
+    return Math.min(n.x - b[0], b[2] - n.x, n.y - b[1], b[3] - n.y) < EXIT_EDGE;
+  }
+
+  /**
+   * Whether every way on from a leg ends in a dead end for this vehicle: a street end that is no way out of town and
+   * meets no other street it may drive (a pedestrian street, paving or a lane too narrow), or legs leading only to such.
+   * Motor traffic doesn't turn into them (no turning round on the spot at the end, ISSUES V45). Worked out once per lane
+   * class and width for the whole network, by peeling: the legs with no way on and no way out are dead, then every leg
+   * all of whose ways on are dead, until none is left to add.
+   */
+  private deadLeg(cls: number, hw: number, leg: Leg): boolean {
+    const bucket = hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3, key = cls * 4 + bucket;
+    let dead = this.dead.get(key);
+    if (!dead) {
+      const E = this.graph.edges, n = E.length * 2;
+      dead = new Uint8Array(n);
+      const live = new Int32Array(n), preds: number[][] = [], queue: number[] = [];
+      const legKey = (l: Leg) => l.edge.id * 2 + (l.dir > 0 ? 1 : 0);
+      for (const e of E) {
+        if (e.a === e.b || !this.canDrive(cls, e, hw)) continue;
+        for (const dir of [1, -1] as const) {
+          if (e.oneway && e.oneway !== dir) continue;
+          const l: Leg = { edge: e, dir }, k = legKey(l);
+          if (this.exitNode(this.graph.endNode(l))) continue;
+          const outs = new Set(this.routesOf(cls, hw, l, true).map((r) => legKey(r.legs[r.legs.length - 1])));
+          live[k] = outs.size;
+          for (const o of outs) (preds[o] ??= []).push(k);
+          if (!outs.size) { dead[k] = 1; queue.push(k); }
+        }
+      }
+      while (queue.length) {
+        const k = queue.pop()!;
+        for (const p of preds[k] ?? []) if (!dead[p] && --live[p] === 0) { dead[p] = 1; queue.push(p); }
+      }
+      this.dead.set(key, dead);
+    }
+    return dead[leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0)] === 1;
+  }
+
+  /**
+   * Whether a way on from `leg` turns back the way it came: round on itself through a junction (cos < -0.7 from the
+   * leg's end to the way's last leg), or two turns the same way over a short cross street (the legs back from `leg`,
+   * `before` the latest last, till BACK_CROSS m), as from one carriageway of 人民路 over 乔司空巷 (-189,203) or 嘉馀坊
+   * (-137,-63), or of 景德路 over 王天井巷 (-363,50), into the other; also into such a short cross street when every
+   * way on from it turns back or ends (ISSUES V45).
+   */
+  private backWay(a: Agent, before: Leg[], leg: Leg, w: { legs: Leg[]; move: number }, left = BACK_CROSS): boolean {
+    const end = w.legs[w.legs.length - 1];
+    // Each leg it came along over the last BACK_CROSS m, against each leg of the way (through a junction's inner
+    // edges it can go round and back out to the side, 临顿路 over 谢衙前 into 狮林寺巷 at 166.7,618.2).
+    const came = [leg];
+    for (let i = before.length - 1, run = leg.edge.line.length; i >= 0 && run < BACK_CROSS; i--) { came.push(before[i]); run += before[i].edge.line.length; }
+    for (const c of came) {
+      this.graph.point(c, c.edge.line.length, 0, tmp);
+      for (const l of w.legs) {
+        this.graph.point(l, 0, 0, tmp2);
+        if (tmp[2] * tmp2[2] + tmp[3] * tmp2[3] < -0.7) return true;
+      }
+    }
+    if (end.edge.line.length >= left) return false;
+    const on = this.routesFor(a, end);
+    return on.length > 0 && on.every((o) => this.deadFor(a, o.legs[o.legs.length - 1]) || this.backWay(a, [...before, leg, ...w.legs.slice(0, -1)], end, o, left - end.edge.line.length));
+  }
+
+  /** deadLeg for this vehicle (a bike or an e-bike too: shuttling up and down a dead-end lane, ISSUES V45). */
+  private deadFor(a: { type: VehicleType; cls: number; spec: Spec }, leg: Leg): boolean {
+    return this.deadLeg(a.cls, a.spec.hw, leg);
   }
 
   /** The lane on the next leg as the curve leaves it: the left one after a left turn, the kerb one after a right, the same one on. */
@@ -1250,6 +1404,11 @@ export class Traffic {
         const rest = ways.slice(1);
         ways.splice(1, rest.length, ...rest.filter((w) => w.move & mask), ...rest.filter((w) => !(w.move & mask)));
       }
+      // The ways into a dead end, then those back the way it came, last (ISSUES V45).
+      const before = a.legs.slice(0, -1).map((l) => l.leg);
+      const worse = ways.map((w) => (this.backWay(a, before, last.leg, w) ? 2 : this.deadFor(a, w.legs[w.legs.length - 1]) ? 1 : 0));
+      const order = ways.map((w, i) => ({ w, k: worse[i] * ways.length + i })).sort((p, q) => p.k - q.k).map((o) => o.w);
+      ways.splice(0, ways.length, ...order);
     }
     let pick: { plan: Planned; curve: number[] } | null = null;
     for (const w of ways) {
@@ -1260,6 +1419,7 @@ export class Traffic {
       for (const offset of [first, ...lanes.filter((o) => o !== first)]) {
         const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
         if (w.legs.length > 1) plan.ahead = { legs: w.legs.slice(1), move: w.move };
+        plan.from = this.entryAt(last, plan);
         const curve = this.curve(last, plan, false);
         if (!this.curveClear(a, last, plan, curve)) continue;
         pick = { plan, curve };
@@ -1267,12 +1427,37 @@ export class Traffic {
       }
       if (pick) break;
     }
+    // At a moat bridge's end: over the bridge, on along the streets past it (ISSUES V45).
+    if (!pick && this.graph.bridgeEnds.has(node) && this.overBridge(a, last, node)) return true;
+    if (!pick && this.exitNode(node)) {
+      // A way out of town: on out of it (over the bridge, if any, then straight on), gone once past the end and
+      // out of sight (ISSUES V45).
+      this.graph.point(last.leg, last.leg.edge.line.length - this.cut(node, last.leg.edge.line.length), last.exit, tmp);
+      let x = tmp[0], y = tmp[1], dx = endX, dy = endY;
+      const way = this.bridgeFrom(node);
+      if (way) {
+        const side = this.rightOf(last.leg), p = way.pts;
+        for (let i = 2; i < p.length; i += 2) {
+          const l = Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]) || 1;
+          dx = (p[i] - p[i - 2]) / l; dy = (p[i + 1] - p[i - 1]) / l;
+          x = p[i] + side * dy * last.exit; y = p[i + 1] - side * dx * last.exit;
+          a.path.push(x, y);
+        }
+      }
+      a.outFrom = a.path.length;
+      for (let s = OUT_STEP; s <= OUT_RUN; s += OUT_STEP) a.path.push(x + dx * s, y + dy * s);
+      return false;
+    }
+    // A motor vehicle at a dead end stops there, at the kerb (layLeg): no turning round on the spot (ISSUES V45).
+    if (!pick && !isCycle(a.type)) return false;
     if (!pick) {
-      // Dead end: turn round where the player might see; quietly vanish elsewhere.
+      // A bike or e-bike at a dead end: turns round where the player might see, once a ride (not up and down a lane
+      // end to end: ISSUES V45), at a walking pace; stops at the end otherwise, gone once out of sight.
       const e = last.leg.edge;
       const back: Leg = { edge: e, dir: (-last.leg.dir) as 1 | -1 };
       const near = Math.hypot(a.x - this.player.x, a.y - this.player.y) < 120;
-      if (!near || (e.oneway && e.oneway !== back.dir)) return false;
+      if (!near || a.backs > 0 || (e.oneway && e.oneway !== back.dir)) return false;
+      a.backs++;
       const lanes = this.laneSet(a, e);
       const plan: Planned = { leg: back, offset: lanes[0], exit: lanes[0], c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, e), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
       const curve = this.curve(last, plan, true);
@@ -1287,12 +1472,82 @@ export class Traffic {
     // Slow for the turn: sharper turns, lower speed.
     this.graph.point(pick.plan.leg, 0, 0, tmp2);
     const cos = endX * tmp2[2] + endY * tmp2[3];
-    last.curveSpeed = Math.min(last.limit, pick.plan.limit, 3 + 9 * Math.max(0, cos) ** 2);
-    const L = pick.plan.leg.edge.line.length, from = this.cut(node, L);
+    last.curveSpeed = Math.min(last.limit, pick.plan.limit, cos < -0.7 ? BACK_SPEED : 3 + 9 * Math.max(0, cos) ** 2);
+    const L = pick.plan.leg.edge.line.length, from = pick.plan.from > 0 ? pick.plan.from : this.cut(node, L);
     // Inside a junction the lane is kept for the way already chosen; past it, the next way is chosen now.
     if (!pick.plan.ahead) this.layLeg(a, pick.plan, from);
     this.appendLane(a, pick.plan, from);
     a.legs.push(pick.plan);
+    return true;
+  }
+
+  /** A moat bridge's way going off from a node (RoadGraph.bridgeWays), its points in the way traffic goes, and the node at its far end (-1: none). */
+  private bridgeFrom(node: number): { pts: number[]; far: number } | null {
+    for (const b of this.graph.bridgeWays) {
+      if (b.a === node && b.oneway !== -1) return { pts: b.pts, far: b.b };
+      if (b.b === node && b.oneway !== 1) {
+        const pts: number[] = [];
+        for (let i = b.pts.length - 2; i >= 0; i -= 2) pts.push(b.pts[i], b.pts[i + 1]);
+        return { pts, far: b.a };
+      }
+    }
+    return null;
+  }
+
+  /** Which way of a leg's (dx, dy) its offsets go: the right of travel is side * (dy, -dx). */
+  private rightOf(leg: Leg): 1 | -1 {
+    this.graph.point(leg, 0, 0, tmp2);
+    const x0 = tmp2[0], y0 = tmp2[1], tx = tmp2[2], ty = tmp2[3];
+    this.graph.point(leg, 0, 1, tmp2);
+    return (tmp2[0] - x0) * ty - (tmp2[1] - y0) * tx >= 0 ? 1 : -1;
+  }
+
+  /**
+   * A car (or anything else) at the end of a street that a moat bridge goes on from, the bridge not being an edge:
+   * over it in its lane and on along the street most nearly straight ahead at the far end, as at any other node,
+   * rather than driving on out over it to nowhere: such a run from the far bank came into town and stopped in the
+   * lane at its end, in view (干将东路 848.9,4.8), or vanished halfway down the street (干将西路; ISSUES V45).
+   */
+  private overBridge(a: Agent, last: Planned, node: number): boolean {
+    const way = this.bridgeFrom(node);
+    if (!way || way.far < 0) return false;
+    const p = way.pts, n = p.length / 2;
+    const l = Math.hypot(p[2 * n - 2] - p[2 * n - 4], p[2 * n - 1] - p[2 * n - 3]) || 1;
+    const fx = (p[2 * n - 2] - p[2 * n - 4]) / l, fy = (p[2 * n - 1] - p[2 * n - 3]) / l;
+    let on: Leg | null = null, best = 0.3;
+    for (const id of this.graph.nodes[way.far].edges) {
+      const e = this.graph.edges[id];
+      if (e.a === e.b || !this.canDrive(a.cls, e, a.spec.hw)) continue;
+      const dir: 1 | -1 = e.a === way.far ? 1 : -1;
+      if (e.oneway && e.oneway !== dir) continue;
+      const leg: Leg = { edge: e, dir };
+      if (this.deadFor(a, leg)) continue;
+      this.graph.point(leg, 0, 0, tmp2);
+      const cos = fx * tmp2[2] + fy * tmp2[3];
+      if (cos > best) { best = cos; on = leg; }
+    }
+    if (!on) return false;
+    const lanes = this.laneSet(a, on.edge), offset = lanes[nearest(lanes, last.exit)];
+    const plan: Planned = { leg: on, offset, exit: offset, c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, on.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+    // Along the bridge in its lane, moving over to the one it goes on in.
+    const side = this.rightOf(last.leg), curve: number[] = [];
+    let total = 0;
+    for (let i = 2; i < p.length; i += 2) total += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+    let at = 0;
+    for (let i = 2; i < p.length; i += 2) {
+      const s = Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]) || 1;
+      at += s;
+      const dx = (p[i] - p[i - 2]) / s, dy = (p[i + 1] - p[i - 1]) / s, o = last.exit + (offset - last.exit) * (at / (total || 1));
+      curve.push(p[i] + side * dy * o, p[i + 1] - side * dx * o);
+    }
+    for (let i = 0; i < curve.length; i += 2) a.path.push(curve[i], curve[i + 1]);
+    last.d2 = a.path.length;
+    last.curve = curve;
+    last.curveSpeed = Math.min(last.limit, plan.limit);
+    const from = this.cut(way.far, on.edge.line.length);
+    this.layLeg(a, plan, from);
+    this.appendLane(a, plan, from);
+    a.legs.push(plan);
     return true;
   }
 
@@ -1364,7 +1619,13 @@ export class Traffic {
     }
     const edge = pick.edge;
     if (!this.canDrive(cls, edge, spec.hw)) return;
-    const dir: 1 | -1 = edge.oneway ? edge.oneway : Math.random() < 0.5 ? 1 : -1;
+    let dir: 1 | -1 = edge.oneway ? edge.oneway : Math.random() < 0.5 ? 1 : -1;
+    // Not set going into a dead end (ISSUES V45): the other way along, or (a cul-de-sac's own legs) not here at all.
+    const who = { type, cls, spec };
+    if (this.deadFor(who, { edge, dir })) {
+      if (edge.oneway || this.deadFor(who, { edge, dir: (-dir) as 1 | -1 })) return;
+      dir = (-dir) as 1 | -1;
+    }
     const leg: Leg = { edge, dir };
     const L = edge.line.length;
     const t0 = this.cut(this.startNode(leg), L), t1 = L - this.cut(this.graph.endNode(leg), L);
@@ -1394,6 +1655,39 @@ export class Traffic {
     // A town bicycle about the sights, now and then, in place of a shared one.
     if (type === VehicleType.Bike && looks() < 0.5 && this.sights.some((p) => Math.hypot(p.x - x, p.y - y) < SIGHT_RADIUS)) variant = 1;
     this.enlist(type, model, variant, kind, cls, spec, leg, t, offset, x, y, z);
+  }
+
+  /**
+   * For the checks (checks.ts car-turns): a plain car put on `leg` at t along it, in the lane nearest the kerb, under
+   * way, its route on chosen as any car's is. Its id, or null if no car may drive there.
+   */
+  placeCar(leg: Leg, t: number): number | null {
+    const model = CARS.findIndex((c) => !c.lane && !c.scenic && !c.beacons && !c.extra);
+    const cls = laneClass(VehicleType.Car, model), spec = carSpec(model);
+    if (!this.canDrive(cls, leg.edge, spec.hw)) return null;
+    const offset = Math.max(...this.lanes(cls, leg.edge));
+    this.graph.point(leg, t, offset, tmp);
+    const z = this.terrain.heightAt(tmp[0], tmp[1]);
+    this.enlist(VehicleType.Car, model, 0, null, cls, spec, leg, t, offset, tmp[0], tmp[1], z);
+    return this.agents[this.agents.length - 1].id;
+  }
+
+  /**
+   * For the checks: the legs a car (or a bus) can drive that end in a dead end, no way on and no way out of town
+   * (deadLeg's own seeds), as [edge id, dir] pairs.
+   */
+  deadEnds(type: VehicleType = VehicleType.Car): [number, 1 | -1][] {
+    const cls = type, hw = type === VehicleType.Bus ? SPEC[VehicleType.Bus].hw : carSpec(CARS.findIndex((c) => !c.lane)).hw;
+    const out: [number, 1 | -1][] = [];
+    for (const e of this.graph.edges) {
+      if (e.a === e.b || e.elevated || !this.canDrive(cls, e, hw)) continue;
+      for (const dir of [1, -1] as const) {
+        if (e.oneway && e.oneway !== dir) continue;
+        const leg: Leg = { edge: e, dir };
+        if (!this.exitNode(this.graph.endNode(leg)) && !this.routesOf(cls, hw, leg, true).length) out.push([e.id, dir]);
+      }
+    }
+    return out;
   }
 
   /**
@@ -1444,7 +1738,7 @@ export class Traffic {
       // (In the rain they ride in raincoats, ISSUES B81.)
       rider: rider ?? (type === VehicleType.Ebike ? { ...(stood(type, variant) ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
-      x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, held: [],
+      x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, outFrom: Infinity, backs: 0, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
       route: ROUTES[Math.floor(Math.random() * ROUTES.length)], letIn: 0, stops: [], dwell: 0, pulling: false, doors: 0, doorsOpen: 0, sway: newSway(type === VehicleType.Car ? wheelSpots(type, model) : variant ? cycleKind(type, variant).wheels : undefined, type === VehicleType.Car ? springsOf(model) : undefined),
       dent: new THREE.Vector4(0, 0, 0, 0), health: 1, out: false, jolt: 0, hitX: 0, hitY: 0, owed: 0, load: Load.None, loadColor: null,
@@ -1701,7 +1995,9 @@ export class Traffic {
     // long stuck behind a parked vehicle it has found no way round.
     if (a.ghost > 0) a.ghost -= dt;
     else if (a.wait > 6 && this.inGridlock(a, byId)) a.ghost = 3;
-    else if (a.wait > 10 && a.blocker === -3) a.ghost = 2.5;
+    // Not one going to park at a dead end (V45): behind a car parked at the kerb there it stays, as if parked too, till
+    // it is out of sight (GIVE_UP), never through it (604:1 1391,287).
+    else if (a.wait > 10 && a.blocker === -3 && !(a.ending && a.outFrom === Infinity)) a.ghost = 2.5;
     const brakeDist = (a.speed * a.speed) / (2 * 3.5);
     const reach = Math.min(45, 6 + brakeDist + a.speed * 1.2);
     // Speed limit of the current leg, and slowing for curves ahead.
@@ -1837,7 +2133,11 @@ export class Traffic {
     a.steer -= dt;
     const current = a.legs.find((p) => p.d0 <= a.d + spec.hl && p.d2 >= a.d) ?? a.legs[0];
     const cruise = current.limit * a.pace;
-    const round = hit.dist < Math.max(6, 3 + a.speed * 2.2) && (hit.still || (cycle && hit.speed < cruise * 0.6 && hit.id !== -1));
+    // Down a dead end (no way out of town at its end) a car or bus goes round nothing that stands still: it pulls
+    // in behind the cars parked at the kerb there, or the bollards across the mouth, and stops, rather than
+    // swerving out round them at a crawl, the nose turning on the spot (ISSUES V45).
+    const pastEnd = !cycle && a.ending && a.outFrom === Infinity;
+    const round = !pastEnd && hit.dist < Math.max(6, 3 + a.speed * 2.2) && (hit.still || (cycle && hit.speed < cruise * 0.6 && hit.id !== -1));
     if (round) {
       if (a.steer <= 0) {
         a.steer = 0.3;
@@ -2104,8 +2404,14 @@ export class Traffic {
       if (a.type === VehicleType.Car || a.type === VehicleType.Bus) this.lampsOf(a, dt);
       // The bus the player rides in stays, unless it runs off the end of the network.
       const riding = a.id === player.riding;
-      const gone = this.vanishing.delete(a.id) || (a.ending && a.d >= a.path.length - 0.6) || (!riding && (dist > DESPAWN_RADIUS
-        || (a.wait > GIVE_UP && (dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40)
+      // Off the end of the streets (`ending`): gone at the end of its path, or out of town past `outFrom`, only once out of
+      // the player's sight, never in front of them (ISSUES V45); the bus the player rides in, at the end.
+      const atEnd = a.ending && a.d >= a.path.length - 0.6;
+      // (Not within OUT_NEAR of the player either, whatever the camera shows: a car vanished from the street beside
+      // them the moment it left the frame, 干将西路.)
+      const ended = a.ending && (riding ? atEnd : (atEnd || a.d >= a.outFrom) && (dist > DESPAWN_RADIUS || (dist > OUT_NEAR && !this.visible(a.x, a.y, a.z))));
+      const gone = this.vanishing.delete(a.id) || ended || (!riding && (dist > DESPAWN_RADIUS
+        || (a.wait > GIVE_UP && (a.ending ? dist > OUT_NEAR && !this.visible(a.x, a.y, a.z) : dist > 60 || !this.visible(a.x, a.y, a.z))) || (a.wait > GIVE_UP * 2 && dist > 40 && !a.ending)
         || ((over.get(a.type) ?? 0) > 0 && dist > 80 && !this.visible(a.x, a.y, a.z))));
       if (gone) over.set(a.type, (over.get(a.type) ?? 0) - 1);
       if (gone) {

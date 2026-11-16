@@ -249,6 +249,24 @@ function yellowBoxes(lines: MeshBuilder, terrain: Terrain, boxes: number[]): num
 }
 
 /**
+ * Whether a point is on one of the zebras painted by themselves, away from any signal (WorldData.paintMarks kind 0), 0.3 m
+ * past their ends and 0.6 m past their sides. Signals.onCrosswalk knows only the signalled ones (B3 fifth re-sweep; the
+ * kerb railings stop at these too, ISSUES R82).
+ */
+export function paintedZebraTest(marks: number[]): (x: number, y: number) => boolean {
+  const zebras: number[][] = [];
+  for (let i = 0; i + 5 < marks.length; i += 6) {
+    if (marks[i] !== 0) continue;
+    const [, x, y, ang, len, wid] = marks.slice(i, i + 6);
+    zebras.push([x, y, Math.cos(ang), Math.sin(ang), len / 2 + 0.3, wid / 2 + 0.6]);
+  }
+  return (x, y) => zebras.some(([cx, cy, ux, uy, hl, hw]) => {
+    const dx = x - cx, dy = y - cy;
+    return Math.abs(dx * ux + dy * uy) < hl && Math.abs(-dx * uy + dy * ux) < hw;
+  });
+}
+
+/**
  * Other road paint (B3 second re-sweep), WorldData.paintMarks [kind, x, y, angle, length, width] each: 0 a zebra crossing
  * with no signal (white bars along the street 0.45 m wide a metre apart, straight across), 1 a yellow box along a kerb
  * where bikes and e-bikes park (its outline and a cross line every 2 m), 2 the yellow zigzag before a bus stop (a line
@@ -447,17 +465,12 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   }
   // (And the zebras painted by themselves, away from any signal (marks of kind 0): the yellow lines stop at them too.
   // B3 fifth re-sweep: 大营弄's centre line and 桃花桥路's ran on across theirs.)
-  const markZebras: number[][] = [];
   for (let i = 0; i + 5 < marks.length; i += 6) {
     if (marks[i] !== 0) continue;
-    const [, x, y, ang, len, wid] = marks.slice(i, i + 6);
-    markZebras.push([x, y, Math.cos(ang), Math.sin(ang), len / 2 + 0.3, wid / 2 + 0.6]);
+    const x = marks[i + 1], y = marks[i + 2];
     for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) zebraAt.set(`${Math.floor(x / 40) + gx},${Math.floor(y / 40) + gy}`, true);
   }
-  const onMarkZebra = (x: number, y: number) => markZebras.some(([cx, cy, ux, uy, hl, hw]) => {
-    const dx = x - cx, dy = y - cy;
-    return Math.abs(dx * ux + dy * uy) < hl && Math.abs(-dx * uy + dy * ux) < hw;
-  });
+  const onMarkZebra = paintedZebraTest(marks);
   const onZebra = (x: number, y: number) => signals.onCrosswalk(x, y) || onMarkZebra(x, y);
   const offZebra: Keep = (x, y) => !onZebra(x, y);
   // (Any point of the edge, not only its ends: a zebra painted by itself can be in the middle of a long one.)

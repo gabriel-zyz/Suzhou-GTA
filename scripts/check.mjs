@@ -51,10 +51,16 @@ const CHECKS = {
   'sweep-gate': ['扫街留项合规矩、新扫的格过关、过完关的圈做了圈末抽查、已过关格不回退（条；回退或数据不是同一次生成的直接算变差）', 'T31 T45', 0],
   'gen-code-selftest': ['生成、核对两组代码分开算哈希：改核对文件生成哈希不变、改生成文件会变、生成 import 核对报漏（没报的次数）', 'T54', 0],
   'gen-code': ['缩小版是现在的生成代码生成的（build-mini 的 import 闭包哈希对不上算 1；改过的表只打印）', 'T52', 0],
+  'kerb-band-src': ['路缘带排位在现在的 src 上不改盘上数据：生成时经 nodeWorld 读的 src 改了不该改数据（动的处数；自测加一辆车停车道正中，没报算 1）', 'T61', 0],
   'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一侧的楼（沿街空了）报回退，加高两层（软项）不报、在地标范围里报，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45 T57', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'tree-invariants': ['行道树：不挡人行道上人走的那条线、不压设施电线杆路灯，不在 known-spots.json 里的（处）', 'R77', 0],
   'rail-pairs': ['同侧并排两道栏：一处路边只有一道栏杆，不在 known-spots.json 里的（处）', 'R80', 0],
+  // (合理性四项先只打印，T59：到 0 或每处写明原因后改成拦，T48。全表在 data/cache/invariants/plausibility.json。)
+  'things-in-water': ['合理性：设施、灯、电线杆、树、停着的车不在水里（一圈 1 m 全是水）、不在楼里；桥面和桥上人行道不算水（城内处）', 'T59 B164', 0, 'info'],
+  'buildings-overlap': ['合理性：楼不压水（深处 ≥1 m² 且占 ≥20%，园林水榭、枕河后墙不算）、填空屋不压楼（城内处；墙穿楼只列）', 'T59', 0, 'info'],
+  'kerb-band': ['合理性：路缘带（栏穿杆穿树、设施卡栏线、栏挡斑马线口、口子净宽不到 2 m、杆叠杆、设施压人线、两轮车横栏、慢行路步道中间摆东西、断头接铺装没挡车物，城内处）', 'T59 R82', 0, 'info'],
+  'frontage-empty': ['合理性：沿街空地（空 ≥15 m、量回真实坐标 12 m 内有 CMAB 楼占 ≥30%，城内段）', 'T59 B119', 0, 'info'],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对；新口径软项不拦、地标范围里拦、硬项拦（没报的次数）', 'T35 T57', 0],
@@ -98,6 +104,8 @@ const CHECKS = {
   'ped-stuck': ['行人卡住或原地打转（人）', 'P8 P54', 5],
   'traffic-blocked': ['车被障碍挡停（辆）', 'V7', 5],
   'ride-over-balls': ['骑车的压石球（辆）', 'V7 R19', 5],
+  'car-turns': ['车不原地转：断头的车开到头靠边停，掉头角速度不超过 v/4.5，看得见时不消失（不对的辆次）', 'V45', 5],
+  'car-corners-paved': ['汽车四个角不压步行街、石板路、平江路（辆，只打印）', 'V45 T59', 5, 'info'],
   'lane-turns': ['车按导向箭头选车道：到停止线时所在车道的箭头不含它要走的方向，或有方向没车道（辆 / 处）', 'R49', 5],
   'bus-riders': ['公交到站有人上下车、不久停、人不站在车道上（不对的次数）', 'V32', 5],
   'crash-trunks': ['撞大树不穿过去（次）', 'V14', 5],
@@ -153,7 +161,7 @@ const CHECKS = {
 };
 
 /** The traffic and crowd simulation (checks.ts SPOTS × SEEDS): people and cars, summed over seeds 1–4. */
-const SIM = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
+const SIM = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved'];
 
 /** Checks a person still has to look at (screenshots, feel). */
 const MANUAL = [
@@ -391,6 +399,31 @@ if (!only || only.includes('invariants') || only.includes('tree-invariants') || 
     // (Each moved check counts its places not in known-spots.json: no number to stay under, T34.)
     for (const g of rep.results) if (!only || only.includes(g.id)) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]);
   }
+}
+
+// T59: the plausibility rows (scripts/plausibility.mjs, the diagnostics 3A–3D's censuses on the game's own geometry):
+// printed only, each with its value; the full lists go to data/cache/invariants/plausibility.json.
+const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
+if (!only || PLAUS_IDS.some((id) => only.includes(id))) {
+  const r = spawnSync('node', ['scripts/plausibility.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  let rep = null;
+  try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+  for (const id of PLAUS_IDS) {
+    if (only && !only.includes(id)) continue;
+    const g = rep?.results.find((x) => x.id === id);
+    if (!g) { record(id, NaN, [`plausibility.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); continue; }
+    record(id, g.value, Object.entries(g.byCat).map(([c, v]) => `${c}：城内 ${v.城内}、全城 ${v.全城}${v.counted ? '' : '（只列）'}`));
+  }
+}
+
+// T61: gen-code hashes scripts/ only, but the generator's last pass (lib/kerbBand.mjs) moves trees and cars by the game's
+// own geometry through Vite (src/dev/nodeWorld.ts). The pass again on the map on disk with today's src: it should move
+// nothing. And it can fail: a car parked across a 大马路's lanes has to be taken out.
+if (!only || only.includes('kerb-band-src')) {
+  const run1 = (args) => { const r = spawnSync('node', ['scripts/kerb-band-src.mjs', '--json', ...args], { encoding: 'utf8', maxBuffer: 1 << 26 }); try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { err: (r.stderr || r.stdout).slice(-400) }; } };
+  const now = run1([]), self = run1(['--selftest']);
+  if (now.err) record('kerb-band-src', NaN, [`kerb-band-src.mjs 没跑完：${now.err}`]);
+  else record('kerb-band-src', now.value + (self.value > 0 ? 0 : 1), [`用现在的 src 重跑排位动了 ${now.value} 处（${now.seconds.toFixed(1)} 秒）${now.diffs.length ? '：' + now.diffs.join('；') : ''}`, ...now.log.slice(0, 6), `自测（车道正中加一辆车）：${self.value > 0 ? `报了 ${self.value} 处` : `没报${self.err ? '：' + self.err : ''}`}`, '（局限：拿排位后的数据当输入，证的是不动点，T61）']);
 }
 
 // B134: a building's dice (roof, walls, shutters, balconies) and its shop slots' seeds come from where it stands, not

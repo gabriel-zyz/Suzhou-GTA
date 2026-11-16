@@ -32,6 +32,7 @@ import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
 import { massOf } from '../vehicles/fleet';
 import { reseedLooks } from '../vehicles/traffic';
+import { quality } from '../quality';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
 /** One check's outcome: `value` is what scripts/check.mjs compares with the baseline. */
@@ -457,7 +458,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const STEPS = 600, DT = 1 / 30;
   /** Samples (a tenth of a second apart) someone just walking may spend in the same 1.5 m (ped-stuck, P54). */
   const STUCK_SAMPLES = 80;
-  const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls'];
+  const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved', 'car-turns'];
   /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
   const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0) });
   type Tally = ReturnType<typeof tally>;
@@ -469,8 +470,48 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     t.at.push([x, y]);
     t.bySeed[seedIndex]++;
   };
-  const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>() };
-  const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall];
+  const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>(),
+    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
+  const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall, sim.carCorner, sim.carGoneInView, sim.carYaw, sim.carBack, sim.cycleBack, sim.cycleShuttle];
+  /** 平江路's name (its stretches are not for cars whatever their standard: user 11-06, the brief of 第 3 步第 1 批). */
+  const pingjiang = world.names.indexOf('平江路');
+  /** On paving people walk on (a pedestrian or stone street, 平江路) and on no street cars may use: cars-on-paved's test, for any point. */
+  const onPavedOnly = (x: number, y: number) => {
+    let onPaved = false, onRoad = false;
+    graph.forEachNear(x, y, 12, (e: GraphEdge, _s: number, d: number) => {
+      const walkOnly = ((e.s === RoadStandard.Pedestrian || e.s === RoadStandard.Stone) && e.k > RoadClass.Minor) || (pingjiang >= 0 && e.name === pingjiang);
+      if (walkOnly && d < e.w / 2) onPaved = true;
+      if (!walkOnly && e.k <= RoadClass.Minor && d < e.w / 2 + 0.5) onRoad = true;
+    });
+    return onPaved && !onRoad;
+  };
+  /** Turning no tighter than a 4.5 m radius at the speed it goes (rad/s), with a little for the sampling. */
+  const YAW_SLACK = 0.2, TURN_RADIUS = 4.5;
+  /**
+   * car-turns by pose alone (ISSUES V45): turned back is facing over BACK_ANGLE away from where it faced within the last
+   * BACK_RUN m (a car or bus: round tighter than TURN_RADIUS, as half a turn on that radius is π × 4.5 = 14 m) or the
+   * last CYCLE_BACK_T s (a bike or e-bike: round in a moment, on the spot); gone is no longer there within GONE_NEAR m
+   * of the player; stopped is still for STOP_T s in a lane (not pulled in at the kerb), not at a red light.
+   */
+  const BACK_ANGLE = (150 * Math.PI) / 180, BACK_RUN = 12, CYCLE_BACK_T = 2, GONE_NEAR = 45, STOP_T = 8;
+  /**
+   * Within 4 m (plus half the road) of a bend in a road's own centre line too sharp for a 4.5 m radius to fit
+   * between its neighbouring vertices: a jog in the road data (generator), not a car turning on the spot (V45).
+   */
+  const roadKinkAt = (x: number, y: number): boolean =>
+    graph.edges.some((e: { w: number; line: { pts: number[]; cum: number[] } }) => {
+      const p = e.line.pts, c = e.line.cum, reach = 4 + e.w / 2;
+      for (let i = 1; i < c.length - 1; i++) {
+        const vx = p[2 * i], vy = p[2 * i + 1];
+        if (Math.hypot(vx - x, vy - y) > reach) continue;
+        const ax = vx - p[2 * i - 2], ay = vy - p[2 * i - 1], bx = p[2 * i + 2] - vx, by = p[2 * i + 3] - vy;
+        const th = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+        if (th < 0.1) continue;
+        const fit = Math.min(c[i] - c[i - 1], c[i + 1] - c[i]) / 2 / Math.tan(th / 2);
+        if (fit < TURN_RADIUS) return true;
+      }
+      return false;
+    });
   if (!only || simIds.some((id) => only.includes(id))) {
     const random = Math.random;
     try {
@@ -510,6 +551,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
           // Where each walker has been, a sample a tenth of a second, while just walking (ped-stuck).
           const trail = new Map<unknown, number[]>();
+          // Each vehicle as last stepped, by its pose alone (car-turns: never gone beside the player, never turning on the
+          // spot, never turning back; ISSUES V45): where, facing, how fast, and its headings over the last BACK_RUN m it
+          // went (a car or bus) or the last CYCLE_BACK_T s (a bike or e-bike), and how often it has turned back.
+          const last = new Map<number, { x: number; y: number; heading: number; speed: number; cycle: boolean; run: number; trail: number[]; backs: number }>();
           let time = 0;
           for (let step = 0; step < STEPS; step++) {
             time += DT;
@@ -518,6 +563,42 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             g.traffic.update(DT, camera, who);
             g.crowd.update(DT, camera, who);
             g.figures.end();
+            {
+              const now = new Set<number>();
+              for (const a of g.traffic.agents) {
+                now.add(a.id);
+                const cycle = a.type === VehicleType.EBike || a.type === VehicleType.Bike;
+                const was = last.get(a.id) ?? { x: a.x, y: a.y, heading: a.heading, speed: a.speed, cycle, run: 0, trail: [] as number[], backs: 0 };
+                const free = !a.stunned && !a.out && Math.abs(a.yaw) < 0.01 && Math.abs(a.spin) < 0.01;
+                if (!free) was.trail.length = 0;
+                else {
+                  if (!cycle && last.has(a.id)) {
+                    const turn = Math.abs(Math.atan2(Math.sin(a.heading - was.heading), Math.cos(a.heading - was.heading))) / DT;
+                    if (turn > Math.max(a.speed, was.speed) / TURN_RADIUS + YAW_SLACK) hit(sim.carYaw, a.id, a.x, a.y);
+                  }
+                  was.run += Math.hypot(a.x - was.x, a.y - was.y);
+                  // Turned back: facing the other way (over BACK_ANGLE) from where it faced within the last stretch.
+                  const t = cycle ? time : was.run, keep = cycle ? CYCLE_BACK_T : BACK_RUN;
+                  was.trail.push(t, a.heading);
+                  while (was.trail.length > 2 && was.trail[0] < t - keep) was.trail.splice(0, 2);
+                  for (let i = 0; i < was.trail.length; i += 2) {
+                    if (Math.cos(a.heading - was.trail[i + 1]) > Math.cos(BACK_ANGLE)) continue;
+                    if (++was.backs > 1 && cycle) hit(sim.cycleShuttle, a.id, a.x, a.y);
+                    hit(cycle ? sim.cycleBack : sim.carBack, a.id, a.x, a.y);
+                    was.trail.length = 0;
+                    break;
+                  }
+                }
+                Object.assign(was, { x: a.x, y: a.y, heading: a.heading, speed: a.speed });
+                last.set(a.id, was);
+              }
+              for (const [id, w] of last) {
+                if (now.has(id)) continue;
+                last.delete(id);
+                // Gone beside the player, not wrecked: whatever the camera showed (the game's own test is its frustum).
+                if (Math.hypot(w.x - px, w.y - py) < GONE_NEAR && !g.traffic.wrecks.some((k: { x: number; y: number }) => Math.hypot(k.x - w.x, k.y - w.y) < 3)) hit(sim.carGoneInView, id, w.x, w.y);
+              }
+            }
             // Sample every third frame after the first five seconds (the crowd settling in).
             if (step < 150 || step % 3) continue;
             for (const p of g.crowd.peds) {
@@ -561,6 +642,12 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
                   if (!walkOnly && e.k <= RoadClass.Minor && d < e.w / 2 + 0.5) onRoad = true;
                 });
                 if (onPaved && !onRoad) hit(sim.carOnPaved, a.id, a.x, a.y);
+                // The body's four corners too (car-corners-paved).
+                const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), hl = a.spec.hl, hw = a.spec.hw;
+                for (const [u, v] of [[hl, hw], [hl, -hw], [-hl, hw], [-hl, -hw]]) {
+                  const cx = a.x + fx * u + Math.cos(a.heading) * v, cy = a.y + fy * u + Math.sin(a.heading) * v;
+                  if (onPavedOnly(cx, cy)) { hit(sim.carCorner, a.id, cx, cy); break; }
+                }
               }
               if (a.wait > 0.5 && (a.blocker === -3 || a.blocker === -4)) {
                 const first = !sim.carBlocked.who.has(a.id);
@@ -609,6 +696,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
     // V7：骑车的压到石球。
     await list('ride-over-balls', sim.rideOverBall, ' 辆');
+    // 第 3 步第 1 批：汽车车身四个角都不上步行街、石板路、平江路（cars-on-paved 只看车中心）。先只打印。
+    await list('car-corners-paved', sim.carCorner, ' 辆');
   }
 
   // ---------- 第 5 阶段：公交到站上下客（ISSUES V32） ----------
@@ -4107,6 +4196,191 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     atSpawn();
     return { value: bad.length, detail: [...info, ...bad] };
   });
+
+  // ---------- 第 3 步第 1 批：车不进断头、不原地掉头（ISSUES V45） ----------
+
+  // Every dead end a car can drive into (no way on, no way out of town), up to DEAD_PROBES of them spread over the list:
+  // the player stands on the pavement beside the end, looking at it; a car is put on the leg 45 m short of the end and
+  // stepped 20 s with no other traffic. Wrong: it turns faster than its speed allows on a 4.5 m radius (a turn on the
+  // spot), or is gone while the player looks at it. Then the camera turns away and it should go (only noted). With the
+  // 8 streets' runs: motor vehicles off the end of the streets gone in front of the camera. The turns tighter than that
+  // radius anywhere in those runs (at junctions too) are noted, not counted.
+  if (!only || only.includes('car-turns')) {
+    await check('car-turns', () => {
+      // By the cars' poses alone (where, facing, how fast, step by step), nothing traffic.ts adds for itself, so the
+      // same check runs on an older traffic.ts (ISSUES V45). Single cars put at the ends of streets where traffic
+      // has gone wrong: every moat bridge's end (from the near side, and watched from the far bank), dead ends, and
+      // ends where the road goes back the other way (a divided road's two halves meeting, 娄门).
+      const T = g.traffic, random = Math.random, density = quality.settings.traffic;
+      const camera: THREE.PerspectiveCamera = g.camera;
+      const tmp = [0, 0, 0, 0], N = graph.nodes as { x: number; y: number; edges: number[] }[];
+      const DEAD_PROBES = 40, AGAIN = 12;
+      // Where the look round (data/cache/looks/batch1) saw a car turn back, run AGAIN times over: a car takes a U-turn
+      // only now and then, so once may well not show it (娄门, 莫邪路's halves meeting).
+      const SEEN: [number, number][] = [[831.6, 968.7]];
+      type Leg = { edge: GraphEdge; dir: 1 | -1 };
+      const endOf = (l: Leg) => (l.dir > 0 ? l.edge.b : l.edge.a);
+      let proto: { model: number; cls: number; spec: { hw: number } } | null = null;
+      const hw = () => proto?.spec.hw ?? 0.95;
+      const drives = (e: GraphEdge) => e.a !== e.b && !e.elevated && T.canDrive(VehicleType.Car, e, hw());
+      /** The legs leaving a node a car may take (one-ways the right way), but `but`. */
+      const leaving = (node: number, but?: GraphEdge): Leg[] => N[node].edges.map((id) => graph.edges[id] as GraphEdge).filter((e) => e !== but && drives(e))
+        .map((e) => ({ edge: e, dir: (e.a === node ? 1 : -1) as 1 | -1 })).filter((l) => !l.edge.oneway || l.edge.oneway === l.dir);
+      /** The moat bridges' ways (not edges): their nodes at each end (-1 none) and one-way, from the map data. */
+      const nodeNear = (x: number, y: number) => { let best = -1, bd = 0.05; N.forEach((n, i) => { const d = Math.hypot(n.x - x, n.y - y); if (d < bd) { bd = d; best = i; } }); return best; };
+      const bridges = (world.roads as { bx?: number; k: number; o?: number; p: number[] }[]).filter((r) => r.bx && r.p.length >= 4 && r.k <= RoadClass.Pedestrian)
+        .map((r) => ({ a: nodeNear(r.p[0], r.p[1]), b: nodeNear(r.p[r.p.length - 2], r.p[r.p.length - 1]), o: r.o ?? 0 }));
+      const farEnd = (node: number) => { for (const b of bridges) { if (b.a === node && b.o !== -1) return b.b; if (b.b === node && b.o !== 1) return b.a; } return -1; };
+      const ends = new Set<number>(); for (const b of bridges) { if (b.a >= 0) ends.add(b.a); if (b.b >= 0) ends.add(b.b); }
+      try {
+        // A plain car's model, class and size, from one the traffic itself spawns (no helper of traffic.ts's own).
+        quality.settings.traffic = 1;
+        Math.random = seeded(4242);
+        T.reset();
+        const [, sx, sy] = SPOTS[0];
+        g.player.teleport(sx, sy);
+        for (let i = 0; i < 900 && !proto; i++) {
+          T.update(DT, camera, { x: sx, y: sy, z: 0, speed: 0, vehicle: null });
+          const a = T.agents.find((o: { type: number; model: number }) => o.type === VehicleType.Car && !CARS[o.model]?.lane && !CARS[o.model]?.scenic && !CARS[o.model]?.beacons && !CARS[o.model]?.extra);
+          if (a) proto = { model: a.model, cls: a.cls, spec: a.spec };
+        }
+      } finally { quality.settings.traffic = density; }
+      if (!proto) return { value: 1, detail: ['放不出一辆普通轿车来查'] };
+      // The probes: [leg, where the player stands, a point the camera looks at, seconds, label].
+      type Probe = { leg: Leg; px: number; py: number; lx: number; ly: number; steps: number; seed: number; kind: string };
+      const probes: Probe[] = [];
+      const beside = (l: Leg, kind: string, steps: number, seed: number) => {
+        const L = l.edge.line.length;
+        graph.point(l, L - 1, 0, tmp);
+        const ex = tmp[0], ey = tmp[1], fx = tmp[2], fy = tmp[3], side = l.edge.w / 2 + 3;
+        probes.push({ leg: l, px: ex + fy * side, py: ey - fx * side, lx: ex - fx * 20, ly: ey - fy * 20, steps, seed, kind });
+      };
+      const legs: Leg[] = [];
+      for (const e of graph.edges as GraphEdge[]) if (drives(e) && e.line.length >= 20) for (const dir of [1, -1] as const) if (!e.oneway || e.oneway === dir) legs.push({ edge: e, dir });
+      const dead: Leg[] = [], back: Leg[] = [];
+      for (const l of legs) {
+        const node = endOf(l);
+        if (ends.has(node)) {
+          beside(l, '桥头', 600, 0);
+          // Watched from the far bank too, as one standing at the bridge's other end sees it come over (干将东路 848.9,4.8).
+          const far = farEnd(node);
+          if (far >= 0) {
+            const fn = N[far], nn = N[node], d = Math.hypot(fn.x - nn.x, fn.y - nn.y) || 1, ux = (fn.x - nn.x) / d, uy = (fn.y - nn.y) / d;
+            probes.push({ leg: l, px: fn.x + ux * 6 - uy * 9, py: fn.y + uy * 6 + ux * 9, lx: fn.x - ux * 10, ly: fn.y - uy * 10, steps: 900, seed: 0, kind: '对岸看桥' });
+          }
+          continue;
+        }
+        graph.point(l, l.edge.line.length, 0, tmp);
+        const ex = tmp[2], ey = tmp[3], on = leaving(endOf(l), l.edge);
+        if (!on.length) { dead.push(l); continue; }
+        if (on.some((o) => { graph.point(o, 0, 0, tmp); return ex * tmp[2] + ey * tmp[3] < -0.7; })) back.push(l);
+      }
+      const even = <X,>(xs: X[], n: number) => (xs.length <= n ? xs : Array.from({ length: n }, (_, i) => xs[Math.floor((i * xs.length) / n)]));
+      for (const l of even(dead, DEAD_PROBES)) beside(l, '断头', 600, 0);
+      for (const l of back) {
+        const n = N[endOf(l)], again = SEEN.some(([x, y]) => Math.hypot(n.x - x, n.y - y) < 3);
+        for (let k = 0; k < (again ? AGAIN : 1); k++) beside(l, again ? '看图见过掉头的路口' : '能掉头的路口', 450, k);
+      }
+      const bad: string[] = [], kinks = new Set<string>(), sharp = new Set<string>();
+      const why = new Map<string, number>();
+      let runs = 0;
+      try {
+        quality.settings.traffic = 0;
+        for (const pr of probes) {
+          const { leg, px, py } = pr, L = leg.edge.line.length, t = Math.max(1, L - 45);
+          const lanes: number[] = T.lanes(proto.cls, leg.edge);
+          if (!lanes.length) continue;
+          Math.random = seeded(900 + leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0) + pr.seed * 100003 + (pr.kind === '对岸看桥' ? 50021 : 0));
+          T.reset();
+          g.crowd.reset();
+          signals.time = 0;
+          g.player.teleport(px, py);
+          const pz = terrain.heightAt(px, py);
+          camera.position.set(px, pz + 7, -py);
+          camera.lookAt(pr.lx, pz, -pr.ly);
+          camera.updateMatrixWorld();
+          const who = { x: px, y: py, z: pz, speed: 0, vehicle: null };
+          const offset = Math.max(...lanes);
+          graph.point(leg, t, offset, tmp);
+          const n0 = T.agents.length;
+          T.enlist(VehicleType.Car, proto.model, 0, null, proto.cls, proto.spec, leg, t, offset, tmp[0], tmp[1], terrain.heightAt(tmp[0], tmp[1]));
+          if (T.agents.length === n0) continue;
+          const car = T.agents[T.agents.length - 1].id;
+          runs++;
+          let prev: { x: number; y: number; heading: number; speed: number } | null = null, run = 0, still = 0, time = 0, wrong = '';
+          const trail: number[] = [];
+          for (let step = 0; step < pr.steps && !wrong; step++) {
+            time += DT;
+            signals.update(DT);
+            g.figures.begin(camera.position, time);
+            T.update(DT, camera, who);
+            g.figures.end();
+            const a = T.agents.find((o: { id: number }) => o.id === car);
+            if (!a) {
+              if (prev && Math.hypot(prev.x - px, prev.y - py) < GONE_NEAR) wrong = `离玩家 ${Math.hypot(prev.x - px, prev.y - py).toFixed(0)} m 处消失 ${fmt(prev.x, prev.y)}`;
+              break;
+            }
+            if (a.stunned || a.out) break;
+            if (prev) {
+              const turn = Math.abs(Math.atan2(Math.sin(a.heading - prev.heading), Math.cos(a.heading - prev.heading))) / DT;
+              // Sharper than the 4.5 m radius: slower than 1 m/s it is turning on the spot, counted (sidling round a
+              // parked car at a dead end, 1345,-789, V45); moving, it is noted (a jog in the road's own line, the
+              // generator's; a lane's kink at a node or a tight corner, the lanes'); turning back within BACK_RUN m counts.
+              if (turn > Math.max(a.speed, prev.speed) / TURN_RADIUS + YAW_SLACK) {
+                if (Math.max(a.speed, prev.speed) < 1) wrong = `原地转 ${turn.toFixed(1)} rad/s（车速 ${a.speed.toFixed(1)} m/s）${fmt(a.x, a.y)}`;
+                else (roadKinkAt(a.x, a.y) ? kinks : sharp).add(`${fmt(a.x, a.y)} ${turn.toFixed(1)} rad/s（车速 ${a.speed.toFixed(1)} m/s）`);
+              }
+              run += Math.hypot(a.x - prev.x, a.y - prev.y);
+            }
+            trail.push(run, a.heading);
+            while (trail.length > 2 && trail[0] < run - BACK_RUN) trail.splice(0, 2);
+            for (let i = 0; i < trail.length && !wrong; i += 2) if (Math.cos(a.heading - trail[i + 1]) < Math.cos(BACK_ANGLE)) wrong = `${BACK_RUN} m 内掉头 ${fmt(a.x, a.y)}`;
+            // Still in a lane: not at a red light, not pulled in to the kerb on its right (of any street it is on: at
+            // a street's end the next street's line is near too), right taken along the street's own line where it is,
+            // the way the car is going (not the car's heading: on a bend at the end it is off the line's, 3311 -264,-310).
+            if (a.speed < 0.1 && !a.red) {
+              let kerb = false;
+              const fx = Math.sin(a.heading), fy = -Math.cos(a.heading);
+              graph.forEachNear(a.x, a.y, 10, (e: GraphEdge, s2: number, d: number) => {
+                if (d > e.w / 2 + 1) return;
+                graph.point({ edge: e, dir: 1 }, s2, 0, tmp);
+                const k = tmp[2] * fx + tmp[3] * fy < 0 ? -1 : 1, tx = tmp[2] * k, ty = tmp[3] * k;
+                if ((a.x - tmp[0]) * ty - (a.y - tmp[1]) * tx >= e.w / 2 - a.spec.hw - 0.9) kerb = true;
+              });
+              still = kerb ? 0 : still + DT;
+              if (still >= STOP_T) wrong = `停在车道上 ${STOP_T} s ${fmt(a.x, a.y)}（挡它的 ${a.blocker}，等了 ${a.wait.toFixed(0)} s）`;
+            } else still = 0;
+            prev = { x: a.x, y: a.y, heading: a.heading, speed: a.speed };
+          }
+          if (wrong) {
+            const k = wrong.replace(/ .*/, '').replace(/离玩家.*/, '当面消失');
+            why.set(k, (why.get(k) ?? 0) + 1);
+            bad.push(`${pr.kind}${pr.seed ? `（第 ${pr.seed + 1} 回）` : ''} 路段 ${leg.edge.id}:${leg.dir}：${wrong}`);
+          }
+        }
+      } finally {
+        Math.random = random;
+        quality.settings.traffic = density;
+        T.reset();
+        atSpawn();
+      }
+      const simGone = sim.carGoneInView.at.length, simBack = sim.carBack.at.length;
+      const cyc = sim.cycleBack.at.length;
+      return {
+        value: bad.length + simGone + simBack + cyc,
+        detail: [
+          `单放一辆车开到路段头上，玩家站在一边（桥头另从对岸看）：桥头 ${probes.filter((p) => p.kind === '桥头' || p.kind === '对岸看桥').length} 回、断头 ${Math.min(dead.length, DEAD_PROBES)}/${dead.length} 个、能掉头的路口 ${back.length} 个（看图见过掉头的 ${SEEN.length} 处各 ${AGAIN} 回），共开 ${runs} 回；出错 ${bad.length}（${[...why].map(([k, n]) => `${k} ${n}`).join('、') || '无'}）`,
+          // (The place the look round saw, apart: 娄门, ISSUES V45.)
+          `看图见过掉头的 ${SEEN.map(([x, y]) => fmt(x, y)).join(' ')}：${probes.filter((p) => p.kind === '看图见过掉头的路口').length} 回里出错 ${bad.filter((b) => b.startsWith('看图见过掉头的路口')).length} 回`,
+          ...bad.slice(0, 14),
+          `八个街口跑车流（只看位置朝向）：离玩家 ${GONE_NEAR} m 内消失 ${simGone} 辆${simGone ? '：' + sim.carGoneInView.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}；汽车、公交掉头 ${simBack} 辆${simBack ? '：' + sim.carBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
+          `八个街口两轮车 ${CYCLE_BACK_T} s 内原地掉头 ${cyc} 次${cyc ? '：' + sim.cycleBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}，其中来回掉头（一趟里第二次起）${sim.cycleShuttle.at.length} 次`,
+          `（只记录）单放的车转得比 ${TURN_RADIUS} m 半径急一下：路数据本身折线急折 ${kinks.size} 处（生成器的活，待办）${kinks.size ? '：' + [...kinks].slice(0, 4).join('；') : ''}；路口转角、节点处换车道 ${sharp.size} 处${sharp.size ? '：' + [...sharp].slice(0, 6).join('；') : ''}`,
+          `（只记录）八个街口跑车流里转弯比 ${TURN_RADIUS} m 半径还急的汽车、公交 ${sim.carYaw.at.length} 辆（路口急弯也算）`,
+        ],
+      };
+    });
+  }
 
   // ---------- 第 8 阶段：性能 ----------
 

@@ -147,7 +147,11 @@ const cross = (ax: number, ay: number, bx: number, by: number, px: number, py: n
  * with the water on their left, so the winding number counts how many water
  * areas cover a point. Winding numbers are precomputed at grid cell centres;
  * a query only counts the edge crossings between its cell centre and itself.
+ * (The "centre" is nudged off the round grid by REF_X, REF_Y: a ring vertex at a
+ * round centre made the sweep and the query count the same edge differently, so a
+ * whole cell of bank by (515,983) read as water, ISSUES R81.)
  */
+const REF_X = 0.0137, REF_Y = 0.0191;
 class WaterMask {
   private readonly edges = new SegmentGrid(CELL);
   private readonly x0: number;
@@ -180,8 +184,8 @@ class WaterMask {
         // Rows whose centre line this edge may cross.
         const e = flat.length;
         flat.push(ax, ay, bx, by);
-        const lo = Math.max(0, Math.ceil((Math.min(ay, by) - this.y0) / CELL - 0.5));
-        const hi = Math.min(this.rows - 1, Math.floor((Math.max(ay, by) - this.y0) / CELL - 0.5));
+        const lo = Math.max(0, Math.ceil((Math.min(ay, by) - this.y0 - REF_Y) / CELL - 0.5));
+        const hi = Math.min(this.rows - 1, Math.floor((Math.max(ay, by) - this.y0 - REF_Y) / CELL - 0.5));
         for (let r = lo; r <= hi; r++) rowEdges[r].push(e);
       }
     }
@@ -189,7 +193,7 @@ class WaterMask {
     // to the winding of every point west of it, a downward edge subtracts one.
     const xs: number[] = [], dirs: number[] = [], order: number[] = [];
     for (let r = 0; r < this.rows; r++) {
-      const yc = this.y0 + (r + 0.5) * CELL;
+      const yc = this.y0 + (r + 0.5) * CELL + REF_Y;
       xs.length = dirs.length = order.length = 0;
       for (const e of rowEdges[r]) {
         const ax = flat[e], ay = flat[e + 1], bx = flat[e + 2], by = flat[e + 3];
@@ -201,7 +205,7 @@ class WaterMask {
       order.sort((a, b) => xs[b] - xs[a]);
       let w = 0, k = 0;
       for (let c = this.cols - 1; c >= 0; c--) {
-        const xc = this.x0 + (c + 0.5) * CELL;
+        const xc = this.x0 + (c + 0.5) * CELL + REF_X;
         while (k < order.length && xs[order[k]] > xc) w += dirs[order[k++]];
         this.winding[r * this.cols + c] = w;
       }
@@ -214,7 +218,7 @@ class WaterMask {
     const idx = r * this.cols + c;
     let w = this.winding[idx];
     if (this.hasEdges[idx]) {
-      const cx = this.x0 + (c + 0.5) * CELL, cy = this.y0 + (r + 0.5) * CELL;
+      const cx = this.x0 + (c + 0.5) * CELL + REF_X, cy = this.y0 + (r + 0.5) * CELL + REF_Y;
       this.edges.forEachNear(Math.min(cx, x), Math.min(cy, y), Math.max(cx, x), Math.max(cy, y), (i, s) => {
         const ax = s[i], ay = s[i + 1], bx = s[i + 2], by = s[i + 3];
         const d1 = cross(ax, ay, bx, by, cx, cy), d2 = cross(ax, ay, bx, by, x, y);

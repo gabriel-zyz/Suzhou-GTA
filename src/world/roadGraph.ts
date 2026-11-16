@@ -130,11 +130,18 @@ export class RoadGraph {
         const id = nodeIds.get(key(r.p[j], r.p[j + 1]));
         if (id !== undefined && r.k <= RoadClass.Pedestrian) this.bridgeEnds.add(id);
       }
+      // (Its line and the nodes at its two ends, -1 where none, for the traffic going over it: ISSUES V45.)
+      if (r.k <= RoadClass.Pedestrian) {
+        const a = nodeIds.get(key(r.p[0], r.p[1])) ?? -1, b = nodeIds.get(key(r.p[r.p.length - 2], r.p[r.p.length - 1])) ?? -1;
+        this.bridgeWays.push({ pts: r.p, a, b, oneway: (r.o ?? 0) as -1 | 0 | 1, w: r.w });
+      }
     }
   }
 
   /** Nodes a moat bridge's way ends on (it isn't an edge): one more street meeting there, the way out of town. */
   readonly bridgeEnds = new Set<number>();
+  /** The moat bridges' ways themselves (not edges): line, the node at each end (-1 if none), one-way as RoadData.o. */
+  readonly bridgeWays: { pts: number[]; a: number; b: number; oneway: -1 | 0 | 1; w: number }[] = [];
 
   private readonly nodeIds = new Map<string, number>();
 

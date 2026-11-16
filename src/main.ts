@@ -16,7 +16,7 @@ import { PAVEMENT_TOP } from './world/surfaceLevels';
 import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
 import { Terrain, WATER_LEVEL } from './world/terrain';
-import { TREE_DETAIL_DISTANCE, buildProps } from './world/props';
+import { TREE_DETAIL_DISTANCE, buildProps, lanternsAshore } from './world/props';
 import { Signs, signGlows } from './world/signs';
 import { ShopFronts, STEP } from './world/shopfronts';
 import { buildBusStops } from './world/busStops';
@@ -515,7 +515,7 @@ async function main(): Promise<void> {
   // Lettered off the main thread (ISSUES F18); the checks count the boards drawn at once, so not for them.
   if (!params.has('check')) signs.paintOffThread();
   const keepProp = (x: number, y: number) => dry(x, y) && !terrain.deckAt(x, y), keepLamp = (x: number, y: number) => dry(x, y) || !!terrain.deckAt(x, y);
-  const lanterns = planting.lamps.concat(world.lanterns ?? []);
+  const lanterns = lanternsAshore(planting.lamps.concat(world.lanterns ?? []), (x, y) => terrain.isOpenWater(x, y));
   const props = buildProps(world, { keep: keepProp, keepLamp, heightAt: (x, y) => terrain.heightAt(x, y), lanterns, anisotropy });
   // The trunks, lamp posts, signal poles and street furniture as things to hit (ISSUES V14): the big
   // trees and poles stand, the rest snap off.
@@ -641,7 +641,7 @@ async function main(): Promise<void> {
   if (danceHall) scene.add(danceHall.group);
   const markings = buildMarkings(graph, signals, terrain, turns, anisotropy, world.yellowBoxes, world.paintMarks);
   scene.add(markings);
-  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads);
+  const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads, world.paintMarks ?? []);
   scene.add(fences.group);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, turns, world.busStops ?? [], world.names);
   // What traffic steers round (it doesn't collide with walls): the stone balls, the archways' posts, what stands outside the shops.
