@@ -182,15 +182,17 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     ...nearby(m.lamps, 3).map((l) => [l[0], l[1], '普通']), ...amen.filter((a) => a[3] === 14 || a[3] === 27).map((a) => [a[0], a[1], '普通']),
     ...nearby(m.lanterns, 3).map((l) => [l[0], l[1], '宫灯']), ...amen.filter((a) => a[3] === 26).map((a) => [a[0], a[1], '灯笼']),
   ].filter((l) => ownThing(l));
-  // (A service road's belt trees, vl and vt, which the game plants along its belt (greenBelts.ts planting, every 6.5 m in
-  // the belt's middle) and the data hasn't: 西北街, r3.)
+  // (A carriageway's belt trees, vt, which the game plants along its belt (greenBelts.ts planting, every 6.5 m in the
+  // belt's middle) and the data hasn't: a service road's on its left (vl, 西北街, r3); a half's before its non-motor lane,
+  // on its right (greenBelts.ts beltMid) — counted only the left ones, 临顿路's and 人民路's 杂树 rows never read their belt
+  // trees and build-mini planted a second row on the pavement, r11 diag A, ISSUES R77.)
   for (const r of ways) {
-    if (!r.vl || !r.o || !r.v || r.vt == null || r.fo) continue;
+    if (!r.o || !r.v || r.vt == null || r.fo) continue;
     for (let i = 0; i + 3 < r.p.length; i += 2) {
       const [ax, ay, bx, by] = r.p.slice(i, i + 4), L = Math.hypot(bx - ax, by - ay);
       if (L < 1) continue;
-      // (Left of travel: travel along the points when o is 1.)
-      const nx = (-(by - ay) / L) * r.o, ny = ((bx - ax) / L) * r.o, off = r.w / 2 - r.v / 2;
+      // (Left of travel: travel along the points when o is 1; the right's offset negative.)
+      const nx = (-(by - ay) / L) * r.o, ny = ((bx - ax) / L) * r.o, off = r.vl ? r.w / 2 - r.v / 2 : -(r.w / 2 - (r.f ?? 0) - r.v / 2);
       for (let s = 3; s < L - 3; s += 6.5) trees0.push([ax + ((bx - ax) * s) / L + nx * off, ay + ((by - ay) * s) / L + ny * off, 1, r.vt === TREE_PLANE ? TREE_PLANE_STREET : r.vt]);
     }
   }

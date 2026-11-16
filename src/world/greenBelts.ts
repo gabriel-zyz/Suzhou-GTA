@@ -669,7 +669,9 @@ export class GreenBelts {
       // (A kerb hedge's trees and lamps are the street's own, streetscape.mjs's.)
       if (r.island || r.kerb) continue;
       const mid = (r.inner + r.outer) / 2, len = r.s1 - r.s0;
-      const hash = (s: number) => Math.abs(Math.sin(s * 12.9898 + r.edge.id * 78.233) * 43758.5453) % 1;
+      // (Diced by where the edge runs, not its number: taking a street out elsewhere left these trees as they were, B134 r11.)
+      const ep = r.edge.line.pts, at = (ep[0] * 0.731 + ep[1] * 1.379 + ep[ep.length - 2] * 2.117 + ep[ep.length - 1] * 0.577) % 997;
+      const hash = (s: number) => Math.abs(Math.sin(s * 12.9898 + at * 78.233) * 43758.5453) % 1;
       if (r.tree >= 0 && len > 4) {
         const n = Math.max(1, Math.round((len - 2) / TREE_STEP));
         const step = (len - 2) / n;

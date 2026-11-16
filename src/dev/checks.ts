@@ -1134,7 +1134,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           cam.updateMatrixWorld();
           const who = { x: px, y: py, z: terrain.heightAt(px, py), speed: 0, vehicle: null };
           for (let k = 0; k < 120; k++) traffic.update(DT, cam, who);
-          const a = traffic.agents.find((o: any) => o.type === VehicleType.Car && carShape(o.model)?.doors && massOf(o) <= 1.2 && CARS[o.model]?.lane !== 'walk');
+          // (A saloon's weight or so, as the 3.9 m/s a knock is meant to be: the 0.7 小电动车 takes 4.8 from one, past the 4.5 that
+          // puts a car out of traffic, so one knock was enough and three never added up to a crash; which car comes first
+          // turns on what the checks before drew, 平江路 / 十全街 in round 11.)
+          const a = traffic.agents.find((o: any) => o.type === VehicleType.Car && carShape(o.model)?.doors && massOf(o) >= 0.9 && massOf(o) <= 1.2 && CARS[o.model]?.lane !== 'walk');
           if (!a) continue;
           const many = knockRuns % 2 === 0;
           knockRuns++;

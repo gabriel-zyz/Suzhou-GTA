@@ -106,10 +106,12 @@ const LANE_PARTS = {
   廖家巷: [{ yMin: 754, s: STD.LANE, w: 7 }, { yMax: 754, s: STD.LANE, w: 4.5 }],
   星桥巷: [{ s: STD.STREET, w: 7 }],
   园林路: [{ s: STD.STREET, w: 7.5 }],
-  // (North of 宜多宾巷, compact y over −45, the spur OSM 525823907 that build-world also names 庆元坊 (T44): a lane of 3.5 m
-  // asphalt, brick to the walls either side, no kerbs or lines — D5-庆元坊-路面 6, r9; it had been made the street's
-  // 7.5 m with bays and its cars' lanes ran into the east yard wall, walls-on-carriageways (-303,-20).)
-  庆元坊: [{ yMin: -45, s: STD.LANE, w: 3.5 }, { yMax: -45, s: STD.STREET, w: 7.5 }],
+  // (North of 宜多宾巷, compact y over −58 (宜多宾巷's crossing is the vertex at −59.3), the spur OSM 525823907 that
+  // build-world also names 庆元坊 (T44): a lane of 3.5 m asphalt, brick to the walls either side, no kerbs or lines —
+  // D5-庆元坊-路面 6, r9; it had been made the street's 7.5 m with bays and its cars' lanes ran into the east yard wall,
+  // walls-on-carriageways (-303,-20). At −45 the rule never cut: no vertex within 3 m of it, and the whole way's middle,
+  // −52.5, fell south of it, r11 diag B.)
+  庆元坊: [{ yMin: -58, s: STD.LANE, w: 3.5 }, { yMax: -58, s: STD.STREET, w: 7.5 }],
   西二路: [{ s: STD.STREET, w: 9 }],
   东一路: [{ s: STD.STREET, w: 8 }],
   定慧寺巷: [{ to: '官太尉桥', s: STD.LANE, w: 6, brick: true }],

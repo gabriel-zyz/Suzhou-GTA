@@ -685,6 +685,24 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     // (The row laid out on the compact map, for frontage-lint; not in the JSON.)
     Object.defineProperty(res, 'geo', { value: { F: r.F, u0: r.u0, u1: r.u1, back: r.back } });
     const lo = r.u0 + Math.min(TOL, len / 4), hi = r.u1 - Math.min(TOL, len / 4);
+    // (隔着河: a building with water between the pavement's back and its front along most of its stretch stands on the far
+    // bank — the compact map squeezes a canal to ~5 m, the far bank's houses at its edge (G11). Neither in this row's way
+    // (悬桥巷 南58's #2503 and #27443, 中张家巷 南13's #20365, a river bank 不能有楼) nor this row's house (a 楼 row can't
+    // rest on a house across the water); r11, ISSUES T55.)
+    const RW = 31, rEnds = [r.F.at(r.u0, r.F.w0), r.F.at(r.u1, r.F.w0)];
+    const rBox = [Math.min(rEnds[0][0], rEnds[1][0]) - RW, Math.min(rEnds[0][1], rEnds[1][1]) - RW, Math.max(rEnds[0][0], rEnds[1][0]) + RW, Math.max(rEnds[0][1], rEnds[1][1]) + RW];
+    const rWet = wetPolys.filter(({ box }) => box[0] <= rBox[2] && box[2] >= rBox[0] && box[1] <= rBox[3] && box[3] >= rBox[1]);
+    const wetAtR = (x, y) => rWet.some(({ P, H, box }) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && inBanded(x, y, P) && !H.some((h) => inBanded(x, y, h)));
+    const acrossWater = (x, fr) => {
+      if (!rWet.length || !(fr >= 1)) return false;
+      const a = Math.max(x.bu0, lo), z = Math.min(x.bu1, hi);
+      let n = 0, k = 0;
+      for (let u = a; u <= z + 1e-6; u += 0.5) { n++; let wet = 0; for (let w = 0; w < fr; w += 0.25) if (wetAtR(...r.F.at(u, r.F.w0 + w))) wet += 0.25; if (wet >= 1) k++; }
+      return n > 0 && k >= 0.6 * n;
+    };
+    const across = new Set(r.found.filter((x) => acrossWater(x, x.front)));
+    for (const x of across) res.notes.push(`第 ${x.b.i} 号隔着河，是对岸的（前脸离人行道后沿 ${x.front.toFixed(1)} m），不算这行的`);
+    const found = r.found.filter((x) => !across.has(x));
     const describe = (x) => {
       const L = looks(x.b);
       return { i: x.b.i, infill: !!x.b.infill, h: x.b.h, 层数: L.storeys, 屋顶: L.roof + (L.randomRoof ? '(随机)' : ''), 墙: L.wall, 店: shopOnStreet(x.b, r.F), 退后: +x.front.toFixed(1), 占: +x.ov.toFixed(1), L, x };
@@ -721,9 +739,9 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
     if (r.类 === '楼') {
       const [b0, b1] = r.backW == null ? [-2, FIRST_ROW] : [r.backW - 3, r.backW + 4];
       if (r.backW !== r.back) res.notes.push(`缩小版里人行道后沿离水只有 ${r.wetRoom.toFixed(1)} m，退后按比例收成 ${r.backW.toFixed(1)} m`);
-      const mine = firstRow(r.found.filter((x) => x.front <= b1), lo, hi).filter((x) => x.front >= b0).map(describe);
+      const mine = firstRow(found.filter((x) => x.front <= b1), lo, hi).filter((x) => x.front >= b0).map(describe);
       // The ones standing further forward than the table has the frontage: in the way.
-      const ahead = r.found.filter((x) => x.front < b0 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2) && (!foreign(x) || (corner(x), false))).map(describe);
+      const ahead = found.filter((x) => x.front < b0 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2) && (!foreign(x) || (corner(x), false))).map(describe);
       res.buildings = mine.map(({ L, x, ...d }) => d);
       // (No room for a house before the water, build-mini puts none: B147.)
       if (!mine.length && r.wetBest - Math.max(r.backW ?? 0, 0.2) < WATER_MIN_HOUSE) { res.unchecked.push(`缩小版里人行道后沿离水最多只有 ${Math.max(0, r.wetBest).toFixed(1)} m，盖不下楼（要人看）`); results.push(res); continue; }
@@ -735,7 +753,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       // (A row a road takes all but a sliver of: nothing to put there.)
       if (free < 2.5 && !mine.length) { res.unchecked.push(`缩小版里这段除去别的路只剩 ${free.toFixed(1)} m（要人看）`); results.push(res); continue; }
       // (No house of its own, but another street's table's corner house stands on it: that is the house, judged there.)
-      const cornerHere = !mine.length && r.found.filter((x) => foreign(x) && x.front < b1 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
+      const cornerHere = !mine.length && found.filter((x) => foreign(x) && x.front < b1 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
       // (build-mini's own verdict, B150: whether it left the row to a corner house it cannot tell from the map, which
       // shows the house but not that the row had nothing free; a row passing on the map alone is marked for the scan.)
       const taken = (m.cornerTaken ?? []).includes(`${CELL}-${ROAD}:${r.line}`);
@@ -760,7 +778,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       // (Only other tables' corner houses in its first row, and build-mini left the row to them: no 占满 to ask of it, the
       // meeting with its neighbours still is; F6-无名17 北7 was judged for 占满, B150.)
       const leftToCorner = taken && mine.length && mine.every((d) => foreign(d.x));
-      if (!mine.length) res.problems.push({ 项: '有楼', 表: `楼${r.back != null ? `（退后 ${r.back} m）` : ''}`, 游戏: r.found.length ? `这段第一排没有楼（附近的楼退后 ${r.found.map((x) => x.front.toFixed(1)).join('、')} m）` : '这段没有楼' });
+      if (!mine.length) res.problems.push({ 项: '有楼', 表: `楼${r.back != null ? `（退后 ${r.back} m）` : ''}`, 游戏: found.length ? `这段第一排没有楼（附近的楼退后 ${found.map((x) => x.front.toFixed(1)).join('、')} m）` : '这段没有楼' });
       else {
         const cover = (() => {
           const iv = mine.map((d) => [Math.max(d.x.bu0, r.u0), Math.min(d.x.bu1, r.u1)]).sort((p, q) => p[0] - q[0]);
@@ -869,7 +887,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
         }
         return wallW > -3 && x.front >= wallW + 0.2;
       };
-      for (const x of firstRow(r.found, lo, hi)) {
+      for (const x of firstRow(found, lo, hi)) {
         // (Its front within the row's stretch, lo..hi: a building standing slant across the row's end has its nearest
         // corner outside it — 包衙前 北8's OSM block, 3.4 m off at u −2.4, 12 m back over the row itself, r9.)
         const fr = frontIn(x.b, r.F, lo, hi);

@@ -329,6 +329,20 @@ export class Pavements {
     return this.contains(x, y) ? KERB_HEIGHT : 0;
   }
 
+  /** (x, y) is on a piece drawn as a median (a 机非 or centre island) and on no ordinary pavement: scripts/invariants.mjs
+   *  check 7 leaves a tree there alone, nobody walks along an island (R77 r12). */
+  onMedian(x: number, y: number): boolean {
+    let med = false, plain = false;
+    const r = this.maxHalf + 0.1;
+    this.grid.forEachNear(x - r, y - r, x + r, y + r, (i, s) => {
+      const ax = s[i], ay = s[i + 1], dx = s[i + 2] - ax, dy = s[i + 3] - ay, len2 = dx * dx + dy * dy;
+      if (!len2) return;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) <= this.half[s[i + 4]]) { if (this.isMedian[s[i + 4]]) med = true; else plain = true; }
+    });
+    return med && !plain;
+  }
+
   contains(x: number, y: number): boolean {
     let inside = false;
     const r = this.maxHalf + 0.1;
@@ -485,12 +499,15 @@ export class Pavements {
       this.graph.point(leg, Math.min(leg.edge.line.length, at0 + 0.5), 0, q);
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
       const b = at(x, y);
+      // (No wider than twice its way in from the kerb: at 0.3–0.5 m on a narrow pavement a full pit stood out over the
+      // kerb, R77.)
+      const pit = Math.max(0.5, Math.min(PIT, 2 * (best - (near as GraphEdge).w / 2)));
       const square = (h: number, half: number, color: THREE.Color) => {
         const c = (su: number, sv: number) => v3(x + (ux * su - uy * sv) * half, y + (uy * su + ux * sv) * half, h);
         b.quad(c(-1, -1), c(1, -1), c(1, 1), c(-1, 1), color, UP);
       };
-      square(TOP + 0.004, PIT / 2, TINT.kerb);
-      square(TOP + 0.008, PIT / 2 - 0.1, TINT.soil);
+      square(TOP + 0.004, pit / 2, TINT.kerb);
+      square(TOP + 0.008, pit / 2 - 0.1, TINT.soil);
       pits++;
     }
     let triangles = 0;

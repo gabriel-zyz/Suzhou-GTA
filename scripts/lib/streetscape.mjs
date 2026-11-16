@@ -518,7 +518,9 @@ export function buildStreetscape(buildings, ctx) {
         if (len < 0.01) continue;
         const dx = (bx - ax) / len, dy = (by - ay) / len;
         for (let t = carry; t < len; t += spacing) {
-          const s = seed * 31 + i * 7 + Math.round(t) * 3 + (side > 0 ? 1 : 0);
+          // (By where the segment starts, not its index in the line: a vertex taken out up the line leaves the rest's
+          // dice alone, B134 r11.)
+          const s = seed * 31 + (positionSeed([ax, ay]) % 30011) * 7 + Math.round(t) * 3 + (side > 0 ? 1 : 0);
           if (hash01(s) < chance) onPoint(ax + dx * t - dy * offset * side, ay + dy * t + dx * offset * side, s, side, dx, dy);
         }
         carry = (carry - len) % spacing;
@@ -528,20 +530,24 @@ export function buildStreetscape(buildings, ctx) {
   };
 
   treeSource = 'roads';
+  /** A road's dice by where its ends are, not its place in the list: a road taken out or put in leaves the others' trees,
+   * lamps, parked cars and bikes where they were (B134 for the street things, r11 diag A). */
+  const roadSeed = (r) => positionSeed([r.p[0], r.p[1], r.p[r.p.length - 2], r.p[r.p.length - 1]]) % 30011;
   // A street keeps one kind of tree along its length, as Suzhou's do: plane
   // trees arch over 十全街 and 人民路, camphors line most others. Small streets
   // get a camphor or an osmanthus wherever the pavement allows; pedestrian
   // streets have the odd planter tree.
   const streetTree = (r, idx) => {
-    const name = r.n >= 0 ? `${r.n}` : `${idx}`;
+    const name = r.n >= 0 ? `${r.n}` : `${roadSeed(r)}`;
     let h = 0;
     for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
     return hash01(h) < 0.45 ? TREE.PLANE : hash01(h + 1) < 0.85 ? TREE.CAMPHOR : TREE.GINKGO;
   };
-  // By road standard (lib/roadStandard.mjs) where the roads carry one, else by class: main roads
-  // 1.3 m in from the kerb every 7 m; streets in tree pits 0.9 m in, every 7 m without a gap; wide
-  // lanes the odd tree at the kerb; none in narrow lanes, nor along the stone streets (their trees
-  // grow on the canal banks).
+  // By road standard (lib/roadStandard.mjs) where the roads carry one, else by class: main roads and
+  // streets in tree pits 0.7 m in from the kerb (the pit's middle, in the strip by the kerb the lamps, bins and
+  // hydrants stand in), every 7 m; wide lanes the odd tree at the kerb; none in narrow lanes, nor along the stone
+  // streets (their trees grow on the canal banks). (At 1.3 and 0.9 m the trunks stood on the line people walk, 1.1 m
+  // out, and pushed them to the kerb and through the bins, 人民路 (-80,-304), r11 diag A, ISSUES R77.)
   const std = (r) => r.s ?? (r.k <= 2 ? r.k : r.k === 3 ? 3 : -1);
   roads.forEach((r, idx) => {
     // (pt -1: no trees in its pavements, build-mini's STREET_TREES; the lamps stand all the same.)
@@ -553,23 +559,34 @@ export function buildStreetscape(buildings, ctx) {
       if (r.o && side === r.o && onRoad(x - dy * side * 4, y + dx * side * 4, 0)) return;
       plant(x, y, sd, kind);
     };
-    if (kind < 0) { /* no street trees */ } else if (s === 0) alongLine(r.p, r.w / 2 + 1.3, 7, 0.95, idx + 1, street);
-    else if (s === 1) alongLine(r.p, r.w / 2 + 0.9, 7, 1, idx + 1, street);
+    const t0 = trees.length;
+    if (kind < 0) { /* no street trees */ } else if (s === 0) alongLine(r.p, r.w / 2 + 0.7, 7, 0.95, roadSeed(r) + 1, street);
+    else if (s === 1) alongLine(r.p, r.w / 2 + 0.7, 7, 1, roadSeed(r) + 1, street);
     // Wide lanes whose pavements really carry a row of one kind (build-mini's LANE_TREES, ISSUES G9): that row.
-    else if (s === 2 && r.w >= 5.5 && r.pt != null) alongLine(r.p, r.w / 2 + 0.5, 8, 0.85, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
-    else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, idx + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
+    else if (s === 2 && r.w >= 5.5 && r.pt != null) alongLine(r.p, r.w / 2 + 0.5, 8, 0.85, roadSeed(r) + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
+    else if (s === 2 && r.w >= 5.5) alongLine(r.p, r.w / 2 + 0.5, 10, 0.4, roadSeed(r) + 1, (x, y, sd) => plant(x, y, sd, hash01(sd + 0.3) < 0.5 ? TREE.OSMANTHUS : TREE.CAMPHOR, (px, py) => !insideBuilding(px, py, null, 0.6) && !inWater(px, py) && !onRoad(px, py, 0.2)));
     // A pedestrian street with a real row of street trees (宫巷, build-mini's STREET_TREES): that row, set in from its edges.
-    else if (s === 3 && r.pt != null) alongLine(r.p, r.w / 2 - 1.2, 9, 0.9, idx + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
-    else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, idx + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
+    else if (s === 3 && r.pt != null) alongLine(r.p, r.w / 2 - 1.2, 9, 0.9, roadSeed(r) + 1, (x, y, sd) => plant(x, y, sd, kind, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
+    else if (s === 3) alongLine(r.p, r.w / 2 - 0.9, 16, 0.25, roadSeed(r) + 1, (x, y, sd) => plant(x, y, sd, TREE.OSMANTHUS, (px, py) => !insideBuilding(px, py, null, 1.0) && !inWater(px, py)));
     if (s === 0 || s === 1) {
       // One side of the street; on a one-way carriageway the kerb side, right of travel (side 1 is left
       // of the point order), not the median, which is the other carriageway's edge (凤凰街, 百度全景 2022).
       const lampSide = r.o ? -r.o : 1;
-      alongLine(r.p, r.w / 2 + 0.5, 30, 1, idx + 7777, (x, y, s, side, dx, dy) => {
+      const l0 = lamps.length;
+      alongLine(r.p, r.w / 2 + 0.5, 30, 1, roadSeed(r) + 7777, (x, y, s, side, dx, dy) => {
         if (side !== lampSide || !clearSpot(x, y)) return;
         // Arm points back toward the carriageway.
         lamps.push(r1(x), r1(y), Math.round(Math.atan2(-dx * side, dy * side) * 1000) / 1000);
       });
+      // (A lamp and a tree in the one kerb strip, 0.2 m apart across it: the tree gives way, out of 1.2 m either side.)
+      if (lamps.length > l0 && trees.length > t0) {
+        const mine = trees.splice(t0);
+        for (let i = 0; i + TREE_STRIDE - 1 < mine.length; i += TREE_STRIDE) {
+          let near = false;
+          for (let j = l0; j + 2 < lamps.length && !near; j += 3) near = Math.hypot(lamps[j] - mine[i], lamps[j + 1] - mine[i + 1]) < 1.2;
+          if (near) treeSources.roads--; else trees.push(...mine.slice(i, i + TREE_STRIDE));
+        }
+      }
     }
   });
   treeSource = 'canals';
@@ -625,7 +642,7 @@ export function buildStreetscape(buildings, ctx) {
   roads.forEach((r, ri) => {
     // Not in a fenced-off non-motor lane either.
     if (r.k < 1 || r.k > 2 || r.w < 5.5 || r.b || r.f) return;
-    alongLine(r.p, r.w / 2 - 1.1, 6.5, 1, ri + 300000, (x, y, s, side, dx, dy) => {
+    alongLine(r.p, r.w / 2 - 1.1, 6.5, 1, roadSeed(r) + 300000, (x, y, s, side, dx, dy) => {
       // Parking zones cover ~7% of the kerb; within a zone most bays are taken.
       if (hash01(Math.floor(s / 40) * 7 + side) > 0.07 || hash01(s + 0.25) > 0.6) return;
       if (!carSpotClear(x, y, ri) || !carSpotClear(x + dx * 2.2, y + dy * 2.2, ri) || !carSpotClear(x - dx * 2.2, y - dy * 2.2, ri)) return;
@@ -672,7 +689,7 @@ export function buildStreetscape(buildings, ctx) {
     const zones = [];
     for (const [end, dir] of [[0, 1], [total, -1]]) {
       for (const side of [1, -1]) {
-        const sd = ri * 17 + (end ? 5 : 0) + (side > 0 ? 1 : 0) + 400000;
+        const sd = roadSeed(r) * 17 + (end ? 5 : 0) + (side > 0 ? 1 : 0) + 400000;
         if (hash01(sd) > 0.5) continue;
         const from = end + dir * (7 + hash01(sd + 0.3) * 6), len = 3 + hash01(sd + 0.6) * 4;
         zones.push({ a: Math.min(from, from + dir * len), b: Math.max(from, from + dir * len), side, sd });
@@ -680,7 +697,7 @@ export function buildStreetscape(buildings, ctx) {
     }
     for (let m = 60; m < total - 60; m += 90) {
       for (const side of [1, -1]) {
-        const sd = ri * 131 + m + (side > 0 ? 1 : 0) + 500000;
+        const sd = roadSeed(r) * 131 + m + (side > 0 ? 1 : 0) + 500000;
         if (hash01(sd) < 0.2) zones.push({ a: m, b: m + 3 + hash01(sd + 0.5) * 3, side, sd });
       }
     }

@@ -53,6 +53,7 @@ const CHECKS = {
   'gen-code': ['缩小版是现在的生成代码生成的（build-mini 的 import 闭包哈希对不上算 1；改过的表只打印）', 'T52', 0],
   'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一栋楼报回退，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
+  'tree-invariants': ['行道树：不挡人行道上人走的那条线、不压设施电线杆路灯，不在 known-spots.json 里的（处）', 'R77', 0],
   'surface-diff': ['俯视像素核对：画出来的路面和数据该画的一致，不在 known-spots.json 里的（片）', 'T38', 0],
   'dice-by-position': ['删一栋楼别处的楼不变：楼和门面的骰子按位置摇（处）', 'B134', 0],
   'frontage-selftest': ['现实表核对能失败：改层数、改屋顶、改墙为石材、改檐、删一行，去掉门窗、拉开两栋、巷口横墙、坡顶压成一条线都报不对（没报的次数）', 'T35', 0],
@@ -341,14 +342,19 @@ if (!only || only.includes('gate-regress-selftest')) {
 // sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
 // scripts/known-spots.json; the moved checks keep their ids and numbers.
 const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'archway-posts'];
-if (!only || only.includes('invariants') || GEO_IDS.some((id) => only.includes(id))) {
+// The street trees' check 7 is its own item (R77 r12): it came in with 135 places to work through, and the other six
+// keep the count they had.
+const TREE_CATS = ['行道树挡人行道', '行道树压着设施'];
+if (!only || only.includes('invariants') || only.includes('tree-invariants') || GEO_IDS.some((id) => only.includes(id))) {
   const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 28 });
   let rep = null;
   try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
-  if (!rep) record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]);
+  if (!rep) { record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); record('tree-invariants', NaN, ['invariants.mjs 没跑完']); }
   else {
-    const fresh = rep.spots.filter((s) => !s.known);
-    record('invariants', rep.new, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...Object.entries(rep.byCat).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    const fresh = rep.spots.filter((s) => !s.known && !TREE_CATS.includes(s.cat)), trees = rep.spots.filter((s) => !s.known && TREE_CATS.includes(s.cat));
+    const cats = Object.entries(rep.byCat);
+    record('invariants', fresh.length, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...cats.filter(([c]) => !TREE_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    record('tree-invariants', trees.length, [...cats.filter(([c]) => TREE_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...trees.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
     // (Each moved check counts its places not in known-spots.json: no number to stay under, T34.)
     for (const g of rep.results) if (!only || only.includes(g.id)) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]);
   }
@@ -367,6 +373,13 @@ if (!only || only.includes('dice-by-position')) {
   if (/seed: b\.id \*|hash01\(b\.id/.test(ss) || !/seed: \(positionSeed\(/.test(ss)) bad.push('streetscape.mjs 门面槽的 seed 不按 positionSeed');
   const body = (src) => src.match(/function positionSeed\(p[^)]*\)[^{]*\{([\s\S]*?)\n\}/)?.[1].replace(/\s+/g, '');
   if (!body(ts) || body(ts) !== body(geo)) bad.push('buildings.ts 和 lib/geometry.mjs 的 positionSeed 不一样');
+  // (r11: the street things too — trees, lamps, parked cars, shared bikes by the road's ends (roadSeed) and each point by
+  // where its segment starts; the belts' trees by their edge's ends, not its id in the graph. ISSUES B134.)
+  const street = ss.slice(ss.indexOf("treeSource = 'roads'"), ss.indexOf('const ebikeEnd'));
+  for (const [re, what] of [[/\bidx \+ (1|7777)\b/, '行道树、路灯的种子按路的下标（idx）'], [/\bri \+ 300000\b/, '停车的种子按路的下标（ri）'], [/\bri \* (17|131)\b/, '共享单车的种子按路的下标（ri）'], [/seed \* 31 \+ i \* 7\b/, 'alongLine 每点的种子按顶点下标']]) if (re.test(re.source.startsWith('seed') ? ss : street)) bad.push(`streetscape.mjs ${what}`);
+  if (!/const roadSeed = \(r\) => positionSeed\(/.test(ss)) bad.push('streetscape.mjs 的 roadSeed 不按 positionSeed');
+  const gb = readFileSync('src/world/greenBelts.ts', 'utf8');
+  if (/edge\.id \* 78\.233/.test(gb)) bad.push('greenBelts.ts 绿化带树的种子按 edge.id');
   record('dice-by-position', bad.length, bad);
 }
 

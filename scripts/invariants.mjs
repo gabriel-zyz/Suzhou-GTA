@@ -14,27 +14,39 @@
 //      would take out: roadGraph makes a node of a repeated point and drops an edge under 0.5 m, and the way comes apart
 //      there (无名33 (87,560), R73 r10: a pass after the first clean brought them back). Pieces between two junctions or a
 //      way's ends, which the clean can't move, aren't counted.
+//   7. A tree on a 大马路 or 小马路's pavement stands in the strip by the kerb (its middle within TREE_KERB of it) or
+//      behind the line people walk first (crowd.ts sidewalk(): 1.5 m out on a 3.4 m pavement, 1.45 on 2.6), a trunk
+//      0.27 and a body 0.35 clear of it either way, and not in a bench, bin, board, pole or lamp (TREE_CLEAR of it): 人民路
+//      (-80,-304), whose camphors 1.0–1.2 m out put the walkers on the carriageway, r11 diag A, ISSUES R77.
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
 //
 //   node scripts/invariants.mjs            every place, the new ones marked ✗; exit 1 when any is new
 //   node scripts/invariants.mjs --json     { new, known, results } for scripts/check.mjs
 //   node scripts/invariants.mjs --all      also print the places the known-spots list covers
+//   node scripts/invariants.mjs --data=F   check another compact map (an earlier round's), known-spots as for this one
 //
 // A seam of 0.3 m along a carriageway's edge doesn't count; a surface patch counts from 3 m² (3 one-metre cells).
 import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import { cleanRoutes } from './lib/routeClean.mjs';
+import { SEAM, carriageways, standsOut } from './lib/parkedCar.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all');
-const SEAM = 0.3, PATCH = 3;
-/** src/world/turnLanes.ts PARKING_BAY. */
-const PARKING_BAY = 2.2;
-/** How far in from a carriageway's edge a car parked along the kerb reaches (a car's width and a little). */
-const KERB_PARKING = 2.0;
+/** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
+const DATA = args.find((a) => a.startsWith('--data='))?.slice(7) ?? 'public/data/suzhou-mini.json';
+const PATCH = 3;
 const KNOWN_FILE = 'scripts/known-spots.json';
 /** A house over the water: more than this share of its footprint, and WET_AREA m² of it at least (check 5). */
 const WET_EDGE = 0.25, WET_AREA = 4;
+/** Check 7: a tree's middle this far out from the kerb at most, or this near the pavement's back, or clear of a thing. */
+const TREE_KERB = 0.85, TREE_CLEAR = 0.5;
+/** TreeKind Bamboo, Shrub, Pot, Planter (src/world/types.ts). */
+const NOT_TREES = new Set([5, 8, 9, 12]);
+/** Check 7: the first line people walk on a 3.4 m and a 2.6 m pavement (crowd.ts sidewalk()), and a trunk and a body. */
+const WALK_LINE = { 3.4: 1.5, 2.6: 1.45 }, TRUNK_BODY = 0.62;
+/** Check 7: Amenity WhiteBox, WoodBox, Trough (src/world/amenities.ts), and how far from one's middle a tree is in it. */
+const PLANTERS = new Set([31, 32, 33]), PLANTER_REACH = 0.8;
 
 // The game's modules read a few browser globals as they load; Node has none.
 globalThis.location ??= { search: '', hash: '', href: 'http://localhost/', pathname: '/' };
@@ -59,8 +71,9 @@ try {
   const { geoChecks } = await vite.ssrLoadModule('/src/dev/geoChecks.ts');
   const { RoadClass, RoadStandard, TREE_STRIDE } = await vite.ssrLoadModule('/src/world/types.ts');
   const { Paving } = await vite.ssrLoadModule('/src/world/surfaceLevels.ts');
-  const g = buildNodeWorld(JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8')));
-  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving });
+  const { walkWidth } = await vite.ssrLoadModule('/src/world/pavements.ts');
+  const g = buildNodeWorld(JSON.parse(readFileSync(DATA, 'utf8')));
+  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth });
 } finally {
   await vite.close();
   console.info = quiet;
@@ -76,24 +89,12 @@ if (JSON_OUT) {
 }
 process.exitCode = report.new ? 1 : 0;
 
-async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving }) {
+async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
-  const carEdge = (e) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian));
-  const driveHalf = (e) => (e.s === RoadStandard.Pedestrian && e.oneway ? Math.min(e.w / 2, 3) : e.w / 2);
-  /** The carriageway (x, y) is on, more than `margin` in from its edge; not in a planted belt or its island. */
-  const carriagewayAt = (x, y, margin = SEAM, bay = false) => {
-    if (belts.contains(x, y)) return null;
-    let hit = null;
-    graph.forEachNear(x, y, 16, (e, _s, d) => {
-      if (hit || !carEdge(e) || d >= driveHalf(e) - margin) return;
-      // A parked car or bike along the kerb is where it is in the old town (the user 11-08: 贴路缘停的照现实留着),
-      // in the bays painted along it (ISSUES R56) or not; only one standing out in the lanes counts.
-      if (bay && d >= driveHalf(e) - (e.bays ? PARKING_BAY : KERB_PARKING) - 0.2) return;
-      hit = e;
-    });
-    return hit;
-  };
+  // The carriageway (x, y) is on, more than `margin` in from its edge; not in a planted belt or its island (lib/parkedCar.mjs,
+  // the copy build-mini's last pass takes the parked cars out with, r12).
+  const { carEdge, driveHalf, carriagewayAt } = carriageways({ graph, belts }, { RoadClass, RoadStandard });
 
   const spots = [];
   const STD_NAME = { 0: '大马路', 1: '小马路', 2: '小巷', 3: '步行街' };
@@ -110,20 +111,19 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving }) {
   for (const [label, list] of Object.entries(solids)) segsOf(label, list);
   const t = world.trees;
   for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) if (!terrain.deckAt(t[i], t[i + 1])) things.push(['树', t[i], t[i + 1], t[i], t[i + 1]]);
+  const seen = new Set();
   const v = world.vehicles;
   for (let i = 0; i + 4 < v.length; i += 5) {
-    const [x, y, h, type] = [v[i], v[i + 1], v[i + 2], v[i + 3]];
-    if (type === 1 || type === 3) { things.push(['停着的单车电动车', x, y, x, y]); continue; }
-    const c = Math.cos(h), s = Math.sin(h), hl = type === 2 ? 5 : 2.1, hw = type === 2 ? 1.25 : 0.85;
-    const P = [[hl, hw], [-hl, hw], [-hl, -hw], [hl, -hw]].map(([u, w]) => [x + u * c - w * s, y + u * s + w * c]);
-    for (let k = 0; k < 4; k++) things.push(['停着的车', ...P[k], ...P[(k + 1) % 4]]);
+    const label = v[i + 3] === 1 || v[i + 3] === 3 ? '停着的单车电动车' : '停着的车', hit = standsOut(carriagewayAt, v[i], v[i + 1], v[i + 2], v[i + 3]);
+    if (!hit) continue;
+    const key = `${label}|${Math.round(hit.x / 2)},${Math.round(hit.y / 2)}`;
+    if (!seen.has(key)) { seen.add(key); add('车行道上有东西', hit.x, hit.y, `${label}压在${roadName(hit.e)}的车行道上`); }
   }
-  const seen = new Set();
   for (const [label, ax, ay, bx, by] of things) {
     const L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.25));
     for (let k = 0; k <= n; k++) {
       const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
-      const e = carriagewayAt(x, y, SEAM, label.startsWith('停着的'));
+      const e = carriagewayAt(x, y, SEAM);
       if (!e) continue;
       const key = `${label}|${Math.round(x / 2)},${Math.round(y / 2)}`;
       if (!seen.has(key)) { seen.add(key); add('车行道上有东西', x, y, `${label}压在${roadName(e)}的车行道上`); }
@@ -212,6 +212,44 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving }) {
         if (d < 0.5) add('路线坏点', r.p[k], r.p[k + 1], `${r.n != null ? world.names[r.n] : `路 #${i}`}${d === 0 ? '重复点' : ` ${d.toFixed(2)} m 碎段`}`);
       }
     });
+  }
+
+  // ----- 7. a tree on a wide pavement by the kerb or at the back, clear of the things standing there (R77 r11) -----
+  {
+    const grid = new Map(), cell = (x, y) => `${Math.floor(x / 4)},${Math.floor(y / 4)}`;
+    const put = (label, ax, ay, bx, by) => { const k = cell((ax + bx) / 2, (ay + by) / 2); (grid.get(k) ?? grid.set(k, []).get(k)).push([label, ax, ay, bx, by]); };
+    for (const label of ['街道设施', '电线杆']) { const L = solids[label] ?? []; for (let i = 0; i + 4 < L.length; i += 5) put(label, L[i], L[i + 1], L[i + 2], L[i + 3]); }
+    for (let i = 0; i + 2 < world.lamps.length; i += 3) put('路灯', world.lamps[i], world.lamps[i + 1], world.lamps[i], world.lamps[i + 1]);
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    // A tree planted in a planter box (WhiteBox, WoodBox, Trough) stands where the box is, which people walk round anyway
+    // (r12: 5 of 135 were these, 12B).
+    const A = world.amenities, planters = new Map();
+    for (let i = 0; i + 4 < A.length; i += 5) if (PLANTERS.has(A[i + 3])) { const k = cell(A[i], A[i + 1]); (planters.get(k) ?? planters.set(k, []).get(k)).push([A[i], A[i + 1]]); }
+    const inPlanter = (x, y) => { for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++) for (const [px, py] of planters.get(`${Math.floor(x / 4) + gx},${Math.floor(y / 4) + gy}`) ?? []) if (Math.abs(px - x) < PLANTER_REACH && Math.abs(py - y) < PLANTER_REACH) return true; return false; };
+    for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
+      const x = t[i], y = t[i + 1];
+      // (Trees only: not the shrubs, pots, planters and bamboo, roadCheck NOT_TREES, nothing a trunk to walk into.)
+      if (NOT_TREES.has(t[i + 3])) continue;
+      if (terrain.deckAt(x, y) || belts.contains(x, y) || !pavements.contains(x, y)) continue;
+      // (Nor one in a planter box, or on a median island nobody walks along: r12, 12B found 7 such.)
+      if (inPlanter(x, y) || pavements.onMedian(x, y)) continue;
+      // The street whose pavement it is on: the nearest 大马路 or 小马路 with it between the kerb and the pavement's back.
+      let best = null;
+      graph.forEachNear(x, y, 12, (e, _s, d) => {
+        if (e.k > RoadClass.Minor || e.elevated || (e.s !== RoadStandard.Main && e.s !== RoadStandard.Street)) return;
+        const walk = walkWidth(e), o = d - e.w / 2;
+        if (walk >= 2.5 && o >= 0 && o <= walk && (!best || o < best.o)) best = { e, o, walk };
+      });
+      if (!best) continue;
+      // (Another street's carriageway nearer: at a corner, where its pavement is not this one's.)
+      let cross = false;
+      graph.forEachNear(x, y, 12, (e, _s, d) => { if (e !== best.e && e.road !== best.e.road && e.k <= RoadClass.Minor && d < e.w / 2 + 0.3) cross = true; });
+      if (cross) continue;
+      if (best.o > TREE_KERB && best.o < (WALK_LINE[best.walk] ?? best.walk - 1.15) + TRUNK_BODY) add('行道树挡人行道', x, y, `${roadName(best.e)}的树离路缘 ${best.o.toFixed(2)} m（人行道 ${best.walk} m）`);
+      let hit = null;
+      for (let gx = -1; gx <= 1 && !hit; gx++) for (let gy = -1; gy <= 1 && !hit; gy++) for (const q of grid.get(`${Math.floor(x / 4) + gx},${Math.floor(y / 4) + gy}`) ?? []) if (segD(x, y, q[1], q[2], q[3], q[4]) < TREE_CLEAR) { hit = q[0]; break; }
+      if (hit) add('行道树压着设施', x, y, `${roadName(best.e)}人行道上的树站在${hit}里`);
+    }
   }
 
   // ----- 4. the moved coordinate checks -----

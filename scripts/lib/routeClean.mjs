@@ -65,6 +65,11 @@ export function cleanRoutes(roads, { paved = (r) => r.s >= 3, log = () => {}, jo
   count();
   const shared = (q) => (uses.get(keyOf(q[0], q[1])) ?? 0) > 1;
 
+  // (Step 1 again over every way until it takes nothing: a point two ways share is only free to go once the other way
+  // has dropped its copy, which the counts above see only after a whole pass — 无名33 (88,559)'s 0.45 m piece, R73 r11.)
+  for (let pass = 0, changed = !joinsOnly; changed && pass < 10; pass++) {
+  changed = false;
+  if (pass) count();
   for (const r of joinsOnly ? [] : roads) {
     const P = pts(r.p);
     if (P.length < 3) continue;
@@ -95,7 +100,9 @@ export function cleanRoutes(roads, { paved = (r) => r.s >= 3, log = () => {}, jo
     if (keep.length < P.length) {
       remapSg(r, P, keep);
       r.p = keep.flatMap((i) => P[i]);
+      changed = true;
     }
+  }
   }
   count();
   if (dupesOnly) return stats;

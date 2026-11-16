@@ -469,13 +469,13 @@ export class Crowd {
       list.push(i);
     }
   }
-  private nearProp(x: number, y: number): boolean {
+  private nearProp(x: number, y: number, berth = PROP_BERTH): boolean {
     const props = this.props, cx = Math.floor(x / 4), cy = Math.floor(y / 4);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
       for (const n of this.propCells.get(cellKey(cx + i, cy + j)) ?? []) {
         const ax = props[n], ay = props[n + 1], dx = props[n + 2] - ax, dy = props[n + 3] - ay, l2 = dx * dx + dy * dy || 1;
         const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
-        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < PROP_BERTH) return true;
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < berth) return true;
       }
     }
     return false;
@@ -545,6 +545,15 @@ export class Crowd {
     this.posts?.resolveCircle(p, RADIUS - 0.03, z);
     this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z, squeeze ? SQUEEZE : RADIUS - 0.03);
     return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
+  }
+
+  /** In a lane motor traffic uses: not a cycle lane, not a planted island (as the bus-riders check has it). */
+  private inMotorLane(x: number, y: number): boolean {
+    let hit = false;
+    this.graph.forEachNear(x, y, 12, (e, _s, d) => {
+      if (!hit && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 - e.fence - e.belt) hit = true;
+    });
+    return hit;
   }
 
   /** On the carriageway (non-motor lane included) of a street with pavements: a 大马路 or 小马路. */
@@ -729,7 +738,17 @@ export class Crowd {
     // fronts (they stand right there, docs/road-standard.md); never far into a carriageway.
     // Behind a kerb hedge (新市路: ISSUES B58), in the middle of what's left.
     const hedged = e.kerbHedge !== 0 && side === e.oneway && walk > KERB_HEDGE.outer + 1;
+    // A pavement of 2.5 m or more: out of the kerb strip the street trees, lamps, bins and hydrants stand in (a tree
+    // pit's centre 0.7 m in, its trunk and a person's half width), and clear of what stands at the shop doors (pots up to
+    // 0.6 m off the wall, a person's 0.5 m past them: no further out than walk − 1.15). Never back to the kerb: a line
+    // nearer than 1.1 m went through the bins at 0.75 m and into the road, 人民路 (-80,-304), R77. On a 大马路's 3.4 m
+    // 1.5 m first, room for one walking abreast on the shop side; on a 小马路's 2.6 m 1.45 (a trunk 0.7–0.8 m out and a
+    // body clear of it), and where the shops' pots stand within 0.9 m of that (十全街 (731,-608), R77) nearer in.
+    const wide = !hedged && e.k <= RoadClass.Minor && walk >= 2.5;
+    const far = walk - 1.15;
+    const wideTries = walk >= 3 ? [1.5, 1.75, 1.25, 2.0, 1.1] : [1.45, 1.25, 1.1];
     const tries = hedged ? [half + (KERB_HEDGE.outer + walk) / 2, half + KERB_HEDGE.outer + 0.45]
+      : wide ? wideTries.map((o) => Math.min(o, far)).filter((o, i, a) => a.indexOf(o) === i).map((o) => half + o)
       : e.k <= RoadClass.Minor
       ? walk ? [half + Math.min(1.1, walk * 0.6), half + Math.min(0.6, walk * 0.4), half + 0.25] : [half + 0.1, half - 0.3, half - 0.6]
       : e.k === RoadClass.Pedestrian ? [half - 0.9, half * 0.5, 0.3] : [Math.min(0.5, half - 0.3), 0];
@@ -739,11 +758,22 @@ export class Crowd {
     // one of the old houses standing out into the lane) would take walkers into its shop. A side
     // with no clear line isn't walked.
     const strict = e.k <= RoadClass.Minor && walk < 2;
+    let bestBad = 6, bestO = -1;
     for (const o of tries) {
-      let bad = 0;
+      let bad = 0, wet = 0;
       for (let i = 1; i <= 5; i++) {
         this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / 6, o * side, tmp);
         if (!this.free(tmp[0], tmp[1], e)) bad++;
+        if (wide && this.terrain.isOpenWater(tmp[0], tmp[1])) wet++;
+      }
+      // (On a wide pavement what stands out at the shop doors counts too, looked for every metre and 0.9 m clear: a
+      // line 1.5 m out went by the stalls and pots the old 1.1 m one passed well inside, and those swaying or bearing
+      // off touched them, ped-at-props (172,657) (731,-608), R77.)
+      if (wide) {
+        for (let s = 0.5; s < e.line.length; s += 1) {
+          this.graph.point({ edge: e, dir: 1 }, s, o * side, tmp);
+          if (this.nearProp(tmp[0], tmp[1], 0.9)) { bad += 2; break; }
+        }
       }
       // (Only houses count here: the cross streets at the ends are walked over.)
       if (strict && bad <= 1) {
@@ -752,8 +782,13 @@ export class Crowd {
           if (this.housed(tmp[0], tmp[1])) bad = 2;
         }
       }
-      if (bad <= 1) { off = o; break; }
+      // (On a wide pavement none of the line over water: one by a canal narrower than drawn keeps nearer the kerb.)
+      if (bad <= 1 && !wet) { off = o; break; }
+      if (!wet && bad < bestBad) { bestBad = bad; bestO = o; }
     }
+    // (On a wide pavement with no line clear: the least blocked of them, at least 1.1 m out, where most of it is
+    // clear and none of it over water; a side blocked all along (a wall over it) isn't walked.)
+    if (wide && off < 0 && bestBad <= 3) off = bestO;
     if (off > 0 && e.k <= RoadClass.Minor && this.median(e, side)) off = -1;
     this.sidewalks.set(key, off);
     return off;
@@ -2783,6 +2818,15 @@ export class Crowd {
       const nx = pos.x, ny = pos.y;
       if (!this.offKerb(nx, p.y)) pos.y = p.y;
       else if (!this.offKerb(p.x, ny)) pos.x = p.x;
+      else { pos.x = p.x; pos.y = p.y; }
+    }
+    // Off a bus on a stop's island (岛式车站), on the way to its end: nobody steps off its road side into the bus lane.
+    // (Stepping aside for a bike coming down the cycle lane on its other side took one into it: bus-riders (-69,-453).)
+    if (p.state === State.Walk && p.crossing && p.route.length && !p.route.some((w) => w.cross) && this.islandAt(p.x, p.y)
+      && !this.islandAt(pos.x, pos.y) && this.inMotorLane(pos.x, pos.y)) {
+      const nx = pos.x, ny = pos.y;
+      if (this.islandAt(nx, p.y) || !this.inMotorLane(nx, p.y)) pos.y = p.y;
+      else if (this.islandAt(p.x, ny) || !this.inMotorLane(p.x, ny)) pos.x = p.x;
       else { pos.x = p.x; pos.y = p.y; }
     }
     // Found out in a carriageway while just walking (not crossing, no way over planned): back up onto the kerb at a

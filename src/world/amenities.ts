@@ -1435,13 +1435,16 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       add(new THREE.CircleGeometry(0.4, 3).rotateZ(Math.PI / 2), at(0, 2.1, 0.04), COLOR.white, 'triangle');
       solid(-0.05, 0.05, -0.05, 0.05, 2.3);
     } else if (kind === Amenity.KerbRail) {
-      // One panel of the black kerb railing (园林路 2019): square posts every panel, a flat top rail at 0.55 m, a lower
-      // rail, painted black and chipped grey at the edges (the chips are in the paint's colour noise).
-      const L = n / 10, black = C('#26282a');
-      for (const x of [-L / 2, L / 2]) add(box(0.05, 0.6, 0.05), at(x, 0.3, 0), black);
-      add(box(L, 0.04, 0.06), at(0, 0.56, 0), black);
-      add(box(L, 0.03, 0.03), at(0, 0.22, 0), black);
-      solid(-L / 2, L / 2, -0.04, 0.04, 0.6);
+      // One low kerb railing (园林路 2019 全景 #2–5, r12): a steel tube bent into an upside-down U, 0.45 m high, both
+      // feet in the ground, striped black and yellow on the slant like the striped bollards (painted as bands here:
+      // short pieces, the colours of the bollard above). One a panel, with the gaps between left to the placing.
+      const L = n / 10, H = 0.45, r0 = 0.03, legX = L / 2 - 0.08, band = 0.2;
+      const tone = (k: number) => C(k % 2 ? '#1c1c1c' : '#e8b419');
+      const legN = Math.ceil(H / band), piece = H / legN;
+      for (const x of [-legX, legX]) for (let k = 0; k < legN; k++) add(cyl(r0, piece, 6), at(x, k * piece + piece / 2, 0), tone(k));
+      const top = 2 * legX, m = Math.max(1, Math.round(top / band));
+      for (let k = 0; k < m; k++) add(cyl(r0, top / m, 6).rotateZ(Math.PI / 2), at(-legX + (k + 0.5) * (top / m), H, 0), tone(k + 1));
+      solid(-L / 2, L / 2, -0.04, 0.04, 0.5);
     } else if (kind === Amenity.WhiteRail || kind === Amenity.GreenRail) {
       // White: 1 m high, square posts, top and bottom rails, uprights every 0.15 m, the paint grimed grey at the foot (its
       // colour noise). Green: 1.1 m, round-topped posts, uprights every 0.12 m between rails at 0.15 and 1.0 m.
