@@ -223,6 +223,9 @@ function offsetAt(p: Planned, s: number): number {
 /** A turn's curve: where it may lengthen its far straight to (m past the node's cut), the sideways pull a car turns
  * with at most (m/s², its speed round a curve of radius R no more than √(TURN_ACCEL·R)) and never slower than this (第 3 步甲批). */
 const ROOMY_MAX = 10, TURN_ACCEL = 2.5, TURN_SLOWEST = 2;
+/** A bike's or e-bike's bends (V45 转弯续项): across no more than this (m/s², set below 3 because the body cuts a polyline corner tighter than the 2 m estimate), slowing for one no harder than BEND_SLOW, never below BEND_FLOOR. */
+const BEND_PULL: Record<number, number> = { [VehicleType.Ebike]: 2.2, [VehicleType.Bike]: 2 };
+const BEND_SLOW = 2.5, BEND_FLOOR = 1.2;
 
 /**
  * Where the lines out of p0 (forward) and back from p2 meet: [x, y, distance from p0, distance to p2, angle turned],
@@ -2083,6 +2086,26 @@ export class Traffic {
 
   private readonly hit = noHit();
 
+  /**
+   * The fastest a bike or e-bike may go now for the bends in its path ahead (V45 转弯续项: an e-bike went round a right
+   * angle in a second at 5.5 m/s, -697,-375): each bend's radius from how far the path turns over 2 m, no faster round it
+   * than √(BEND_PULL·r) (never below BEND_FLOOR), slowing to that by BEND_SLOW m/s² at most. Its way is unchanged.
+   */
+  private bendSpeed(a: Agent): number {
+    const pull = BEND_PULL[a.type] ?? 3, reach = Math.min(30, (a.speed * a.speed) / (2 * BEND_SLOW) + 4);
+    let v = Infinity;
+    for (let s = 0; s <= reach; s += 1) {
+      a.path.sample(a.d + s - 1, tmp);
+      const tx = tmp[2], ty = tmp[3];
+      a.path.sample(a.d + s + 1, tmp);
+      const turn = Math.abs(Math.atan2(tx * tmp[3] - ty * tmp[2], tx * tmp[2] + ty * tmp[3]));
+      if (turn < 0.05) continue;
+      const ok = Math.max(BEND_FLOOR, Math.sqrt((pull * 2) / turn));
+      v = Math.min(v, Math.sqrt(ok * ok + 2 * BEND_SLOW * Math.max(0, s - 1)));
+    }
+    return v;
+  }
+
   private drive(a: Agent, dt: number, byId: Map<number, Agent>): void {
     const spec = a.spec;
     // A loop of vehicles each waiting for the next: the lowest id squeezes through. So does one
@@ -2119,6 +2142,8 @@ export class Traffic {
         }
       }
     }
+    // A bike or e-bike round the bends ahead no faster than its tyres hold (BEND_PULL), slowing for them (V45 转弯续项).
+    if (isCycle(a.type)) target = Math.min(target, this.bendSpeed(a));
     // Whatever the path runs into.
     this.gather(a, reach + 4);
     const hit = this.hit;

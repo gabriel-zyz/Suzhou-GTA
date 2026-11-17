@@ -3,10 +3,11 @@
 //
 //   node scripts/look-rec.mjs <输出目录> <机位id> ...
 //   node scripts/look-rec.mjs data/cache/looks/新的 S3-108 S2-056
-//   ROOT=<vite 根> SPOTS=<机位文件> SECS=60 REC_R=80 node scripts/look-rec.mjs ...
+//   ROOT=<vite 根> SPOTS=<机位文件> SECS=60 REC_R=80 REC_DT=1 node scripts/look-rec.mjs ...
 //     机位：默认 scripts/look-spots.json（普查 110 个机位：x 东 y 北，look 是镜头看的点，见文件里的 note）。
 //     ROOT：默认仓库本身；对照旧版时另建一个目录，index.html、public、node_modules、package.json、tsconfig.json
 //       链到仓库，src 复制一份，把要比的文件换成 `git show HEAD:src/...`（同 traffic-rec.mjs）。
+//     REC_DT：车表、人表每隔几秒记一行（默认 1；看原地转、甩尾用 0.25，V45 转弯续项）。
 //     FIX_S3_108=x,y 给某个机位指定站点（原点落在车道、水里、屋里时）。
 //   每个机位一个目录：a-front.jpg（开录 1 s）、b-back.jpg、c-oblique.jpg（斜上方俯视）、d-front60.jpg（录完），
 //   veh.csv、ped.csv（REC_R m 内每秒一行；车表带 ending、离出城点多远、在不在画面里），meta.json（站点、镜头、
@@ -21,7 +22,7 @@ const { createServer } = await import(REPO + '/node_modules/vite/dist/node/index
 const { CHROME, gpuFlags } = await import(REPO + '/scripts/lib/chrome.mjs');
 const [outDir, ...ids] = process.argv.slice(2);
 if (!outDir || !ids.length) { console.error('用法见文件头：node scripts/look-rec.mjs <输出目录> <机位id> ...'); process.exit(2); }
-const SECS = +(process.env.SECS ?? 60), REC_R = +(process.env.REC_R ?? 80);
+const SECS = +(process.env.SECS ?? 60), REC_R = +(process.env.REC_R ?? 80), REC_DT = +(process.env.REC_DT ?? 1);
 const all = JSON.parse(readFileSync(process.env.SPOTS ?? join(REPO, 'scripts/look-spots.json'), 'utf8')).spots;
 const spots = ids.map((id) => all.find((s) => s.id === id) ?? console.error('没有这个机位', id)).filter(Boolean);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,7 +80,7 @@ const PAGE = `(() => {
         n++;
       };
       tick();
-      out.timer = setInterval(tick, 1000);
+      out.timer = setInterval(tick, ${Math.round(REC_DT * 1000)});
       setTimeout(() => clearInterval(out.timer), secs * 1000 + 300);
       return true;
     },

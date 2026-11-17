@@ -463,6 +463,20 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const SPIN_SAMPLES = 30, SPIN_TURN = (300 * Math.PI) / 180, SPIN_NEAR = 1.5;
   /** car-turns' jams, only printed: seconds stood in a junction, not at a red light, behind another vehicle (甲批收尾). */
   const JAM_T = 8;
+  /**
+   * car-turns' bodies through each other (V45 batchA5, counted apart, not yet in the check's number): two vehicles, neither
+   * squeezing past a gridlock (ghost), on one level, their outlines crossing for OVERLAP_T s together; once a pair.
+   */
+  const OVERLAP_T = 1;
+  type Body = { x: number; y: number; heading: number; spec: { hw: number; hl: number } };
+  const bodiesCross = (p: Body, q: Body): boolean => {
+    const ax = [Math.sin(p.heading), -Math.cos(p.heading)], bx = [Math.sin(q.heading), -Math.cos(q.heading)];
+    for (const [ux, uy] of [ax, [-ax[1], ax[0]], bx, [-bx[1], bx[0]]]) {
+      const reach = (b: Body, f: number[]) => b.spec.hl * Math.abs(f[0] * ux + f[1] * uy) + b.spec.hw * Math.abs(-f[1] * ux + f[0] * uy);
+      if (Math.abs((q.x - p.x) * ux + (q.y - p.y) * uy) > reach(p, ax) + reach(q, bx) - 0.05) return false;
+    }
+    return true;
+  };
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved', 'car-turns'];
   /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
   const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0) });
@@ -476,7 +490,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     t.bySeed[seedIndex]++;
   };
   const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>(),
-    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), pedSpin: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
+    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
   const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall, sim.carCorner, sim.carGoneInView, sim.carYaw, sim.carTight, sim.pedSpin, sim.carBack, sim.cycleBack, sim.cycleShuttle];
   /** 平江路's name (its stretches are not for cars whatever their standard: user 11-06, the brief of 第 3 步第 1 批). */
   const pingjiang = world.names.indexOf('平江路');
@@ -596,6 +610,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           // car-turns' jams (甲批收尾, the look round's (223,356)): how long each vehicle has stood in a junction, not at a red
           // light, held up by another vehicle.
           const jammed = new Map<number, number>();
+          // car-turns' overlaps (batchA5): how long each pair's outlines have crossed.
+          const overlapped = new Map<string, number>();
           let time = 0;
           for (let step = 0; step < STEPS; step++) {
             time += DT;
@@ -623,6 +639,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
                   was.trail.push(t, a.heading);
                   while (was.trail.length > 2 && was.trail[0] < t - keep) was.trail.splice(0, 2);
                   if (!cycle && a.speed > 0.5 && tightOf(was.trail, was.run, a.heading) < TIGHT_R && junctionAt(a.x, a.y) >= 0 && !roadKinkAt(a.x, a.y)) hit(sim.carTight, a.id, a.x, a.y);
+                  // A turning car's or bus's body over a raised pavement corner (V45 转弯续项, only printed): its corners and side middles.
+                  if (!cycle && a.speed > 1 && junctionAt(a.x, a.y) >= 0) {
+                    const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), sp = a.spec;
+                    for (const [u, v] of [[sp.hl, sp.hw], [sp.hl, -sp.hw], [0, sp.hw], [0, -sp.hw], [-sp.hl, sp.hw], [-sp.hl, -sp.hw]]) {
+                      if (g.pavements.contains(a.x + fx * u - fy * v, a.y + fy * u + fx * v)) { hit(sim.carKerb, a.id, a.x, a.y); break; }
+                    }
+                  }
                   for (let i = 0; i < was.trail.length; i += 2) {
                     if (Math.cos(a.heading - was.trail[i + 1]) > Math.cos(BACK_ANGLE)) continue;
                     if (++was.backs > 1 && cycle) hit(sim.cycleShuttle, a.id, a.x, a.y);
@@ -638,6 +661,19 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
                   jammed.set(a.id, t);
                   if (t >= JAM_T) hit(sim.carJam, a.id, a.x, a.y);
                 } else jammed.delete(a.id);
+              }
+              {
+                const ags = g.traffic.agents, crossing = new Set<string>();
+                for (let i = 0; i < ags.length; i++) for (let j = i + 1; j < ags.length; j++) {
+                  const p = ags[i], q = ags[j];
+                  if (p.ghost > 0 || q.ghost > 0 || Math.abs(p.x - q.x) > 14 || Math.abs(p.y - q.y) > 14 || Math.abs(p.z - q.z) > 2 || !bodiesCross(p, q)) continue;
+                  const k = p.id < q.id ? `${p.id}:${q.id}` : `${q.id}:${p.id}`;
+                  crossing.add(k);
+                  const t = (overlapped.get(k) ?? 0) + DT;
+                  overlapped.set(k, t);
+                  if (t >= OVERLAP_T) hit(sim.carOverlap, k, (p.x + q.x) / 2, (p.y + q.y) / 2);
+                }
+                for (const k of [...overlapped.keys()]) if (!crossing.has(k)) overlapped.delete(k);
               }
               for (const [id, w] of last) {
                 if (now.has(id)) continue;
@@ -4469,8 +4505,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           `城界施工围挡 ${hoards.length} 道，压在车行道上的 ${onLanes.length} 道${onLanes.length ? '：' + onLanes.slice(0, 6).join(' ') : ''}（甲批）`,
           `（只打印，转弯续项修完前不拦）路口转弯半径不到 ${TIGHT_R} m（量最后 ${TIGHT_RUN} m 转过的角度；甲批）：单放的车 ${tight.size} 个路口${tight.size ? '：' + [...tight.values()].sort((p, q) => p.r - q.r).slice(0, 8).map((t) => t.at).join('；') : ''}；八个街口跑车流 ${simTight} 辆（各种子 ${sim.carTight.bySeed.join('/')}）${simTight ? '：' + [...byJunction].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([j, n]) => `${j >= 0 ? fmt(graph.nodes[j].x, graph.nodes[j].y) : '?'}×${n}`).join(' ') : ''}`,
           `（只记录）单放的车转得比 ${TURN_RADIUS} m 半径急一下：路数据本身折线急折 ${kinks.size} 处（生成器的活，待办）${kinks.size ? '：' + [...kinks].slice(0, 4).join('；') : ''}；路口转角、节点处换车道 ${sharp.size} 处${sharp.size ? '：' + [...sharp].slice(0, 6).join('；') : ''}`,
-          `（只打印，甲批收尾）八个街口跑车流里在路口里不等红灯、被别的车挡着停 ${JAM_T} s 以上的 ${sim.carJam.at.length} 辆（各种子 ${sim.carJam.bySeed.join('/')}）${sim.carJam.at.length ? '：' + sim.carJam.at.slice(0, 10).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
+          `（计数，暂不进拦的数，batchA5）八个街口跑车流里在路口里不等红灯、被别的车挡着停 ${JAM_T} s 以上的 ${sim.carJam.at.length} 辆（各种子 ${sim.carJam.bySeed.join('/')}）${sim.carJam.at.length ? '：' + sim.carJam.at.slice(0, 10).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
+          `（计数，暂不进拦的数，batchA5）八个街口跑车流里两车（含两轮车，不算挤过死锁的 ghost）外框相交 ${OVERLAP_T} s 以上的 ${sim.carOverlap.at.length} 对（各种子 ${sim.carOverlap.bySeed.join('/')}）${sim.carOverlap.at.length ? '：' + sim.carOverlap.at.slice(0, 10).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
           `（只记录）八个街口跑车流里转弯比 ${TURN_RADIUS} m 半径还急的汽车、公交 ${sim.carYaw.at.length} 辆（路口急弯也算）`,
+          `（只打印，转弯续项）八个街口跑车流里转弯时车身压上路缘、人行道的汽车、公交 ${sim.carKerb.at.length} 辆（各种子 ${sim.carKerb.bySeed.join('/')}）${sim.carKerb.at.length ? '：' + sim.carKerb.at.slice(0, 8).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
         ],
       };
     });
