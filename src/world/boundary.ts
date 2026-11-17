@@ -32,8 +32,8 @@ export class Boundary {
     return inside;
   }
 
-  /** Where the segment crosses the ring (fraction along it), or -1. */
-  crossing(ax: number, ay: number, bx: number, by: number): number {
+  /** Where the segment crosses the ring (fraction along it), or -1; `n`, if given, gets the crossed stretch's unit normal. */
+  crossing(ax: number, ay: number, bx: number, by: number, n?: number[]): number {
     let best = -1;
     const rx = bx - ax, ry = by - ay;
     this.grid.forEachNear(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), (i, s) => {
@@ -42,7 +42,14 @@ export class Boundary {
       if (Math.abs(denom) < 1e-9) return;
       const qx = s[i] - ax, qy = s[i + 1] - ay;
       const t = (qx * sy - qy * sx) / denom, u = (qx * ry - qy * rx) / denom;
-      if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && (best < 0 || t < best)) best = t;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1 && (best < 0 || t < best)) {
+        best = t;
+        if (n) {
+          const l = Math.hypot(sx, sy) || 1;
+          n[0] = sy / l;
+          n[1] = -sx / l;
+        }
+      }
     });
     return best;
   }

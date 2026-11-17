@@ -33,11 +33,15 @@ const DOUBLE_TAP = 0.3;
  * Slowing down: to a walk, and to a stop. In the air the feet have nothing to push on.
  */
 const START = 11, PICK_UP = 15, STRIDE_OUT = 11, WIND_UP = 7.5, EASE_OFF = 9, STOP = 8, AIR = 2.5;
+/** How hard the legs brake (m/s²) short of the town's edge (Player.fence): as to a stop. */
+export const FOOT_BRAKE = STOP;
 /**
  * Turning at most (rad/s): round on the spot at a walk, a wide arc at a sprint. Turning right round
  * at a run means slowing nearly to a stop first.
  */
 const TURN_WALK = 12.5, TURN_JOG = 7.5, TURN_SPRINT = 3.6;
+/** Within this of the town's edge (m) a swimmer's strokes no longer push toward it. */
+const SWIM_FENCE = 2;
 /** How quickly sideways sliding dies away when the facing changes under way (1/s). */
 const GRIP = 16;
 const GRAVITY = 22;
@@ -137,6 +141,13 @@ export class Player {
   /** Speed over the ground (m/s), and the velocity it makes (scene x and z). */
   speed = 0;
   private readonly velocity = new THREE.Vector2();
+  /**
+   * The town's edge ahead (main.ts footFence, ISSUES V45 甲批收尾二): the way across it (map x, y, unit) and how far
+   * the feet are from where they must stop short of it (m). Toward it the legs slow the player no harder than they
+   * stop (FOOT_BRAKE), so a run comes to a stand short of the line; along it and away they go as they like.
+   * In the water the strokes don't push toward it. Null: no edge near.
+   */
+  fence: { nx: number; ny: number; room: number } | null = null;
   /** How far into a sprint (0..1), for the camera. */
   sprint = 0;
   /** The hips' bob up and down in the step (m), for the camera. */
@@ -446,6 +457,16 @@ export class Player {
       this.velocity.set(fx * along + sx * grip, fz * along + sz * grip);
     }
 
+    // Short of the town's edge: no faster toward it than the legs can still stop in the room left. (In a jump too, so
+    // a leap at the line eases off over the room left rather than stopping dead in the air at it.)
+    if (this.fence) {
+      const f = this.fence, toward = this.velocity.x * f.nx - this.velocity.y * f.ny;
+      const most = Math.sqrt(2 * FOOT_BRAKE * Math.max(0, f.room));
+      if (toward > most) {
+        this.velocity.x -= f.nx * (toward - most);
+        this.velocity.y += f.ny * (toward - most);
+      }
+    }
     const ox = this.position.x, oz = this.position.z;
     const feet = this.position.y;
     this.bang *= Math.exp(-BANG_FADE * dt);
@@ -926,7 +947,15 @@ export class Player {
     this.breathe(dt, stroke ? -1 / SWIM_BREATH : 1 / REST);
     // Out of breath, the strokes come slower and weaker.
     const k = this.winded ? SWIM_SPENT : 1;
-    const sx = (-sin * fwd + cos * side) * k, sz = (-cos * fwd - sin * side) * k;
+    let sx = (-sin * fwd + cos * side) * k, sz = (-cos * fwd - sin * side) * k;
+    // Near the town's edge (the moat's middle): no stroke toward it, the water slows them (ISSUES V45 甲批收尾二).
+    if (this.fence && this.fence.room < SWIM_FENCE) {
+      const f = this.fence, toward = sx * f.nx - sz * f.ny;
+      if (toward > 0) {
+        sx -= f.nx * toward;
+        sz += f.ny * toward;
+      }
+    }
     w.step(dt, { x: sx, y: -sz });
     this.position.set(w.x, w.z, -w.y);
     this.heading = w.heading;

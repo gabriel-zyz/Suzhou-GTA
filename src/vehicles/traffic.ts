@@ -1447,12 +1447,14 @@ export class Traffic {
 
   /**
    * For a bus with the player aboard, a leg every way on from which leads out of town (over a moat bridge, off the
-   * map's edge) or to a dead end (deadLeg counting the ways out as ends): the player can't be taken out of town (the
-   * town's edge, main.ts), so that bus keeps off them while it has another way, choosing at the junction before
-   * rather than stopping in the road at the bridge (ISSUES V45 甲批收尾). Other traffic goes on over the bridges.
+   * map's edge), or now and then to a dead end on the way: the player can't be taken out of town (the town's edge,
+   * main.ts), so that bus keeps off them while it has another way, choosing at the junction before rather than
+   * stopping in the road at the bridge (ISSUES V45 甲批收尾). Other traffic goes on over the bridges.
+   * Not a leg every way on from which only dead-ends inside the town (deadLeg without the ways out: 乐桥 on 干将路
+   * at the 下穿 the buses keep out of): that is no way out of town, and deadFor already puts it last (甲批收尾二).
    */
   private outFor(a: Agent, leg: Leg): boolean {
-    return a.type === VehicleType.Bus && a.passengers.some((p) => p.player) && this.deadLeg(a.cls, a.spec.hw, leg, true);
+    return a.type === VehicleType.Bus && a.passengers.some((p) => p.player) && this.deadLeg(a.cls, a.spec.hw, leg, true) && !this.deadLeg(a.cls, a.spec.hw, leg);
   }
 
   /** The lane on the next leg as the curve leaves it: the left one after a left turn, the kerb one after a right, the same one on. */

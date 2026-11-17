@@ -57,7 +57,7 @@ import { addCorridors } from './world/corridors';
 import { buildStationSquare, ownBanks, stationMap } from './world/station';
 import { Ferry } from './world/ferry';
 import { Input } from './player/input';
-import { Player } from './player/player';
+import { FOOT_BRAKE, Player } from './player/player';
 import { Rescue } from './player/rescue';
 import { FrameProfile } from './dev/frameProfile';
 import { Resolution } from './resolution';
@@ -1057,7 +1057,7 @@ async function main(): Promise<void> {
   let riding = 0;
   /** Last position inside the town, to put the player back if anything ever carries them past its edge. */
   const lastInside = { x: world.spawn.x, y: world.spawn.y };
-  /** Times the player's vehicle was put back over the town's edge (boundaryBrake didn't stop it): for the checks. */
+  /** Times the player (in a vehicle, on foot or swimming) was put back over the town's edge (boundaryBrake, footFence didn't stop them): for the checks. */
   let boundaryPulls = 0;
   /**
    * The player's vehicle heading out over the town's edge (the moat bridges, ISSUES V45 甲批收尾): its brakes go on
@@ -1090,6 +1090,36 @@ async function main(): Promise<void> {
     if (sp >= 0.5 && need < 0.5 * brake) return;
     d.fence = sp < 0.5 ? brake : Math.min(brake, need);
     d.fenceDir = ahead as 1 | -1;
+  };
+  /** The town's edge as the last footFence found it: the crossed stretch's normal. How far short of it the feet stop (m): the body's half width and a little. */
+  const edgeNormal = [0, 0], FOOT_SHORT = 0.4;
+  /**
+   * On foot or swimming toward the town's edge (the moat bridges' carriageways, the moat itself, ISSUES V45 甲批收尾二):
+   * where the line is ahead, for Player.fence to slow the player to a stand short of it (FOOT_BRAKE, no harder than
+   * the legs stop), as boundaryBrake does a vehicle; before, they stood dead at the line from a run and were put
+   * back over it every frame. Looked for along the way they're going, far enough to stop from that speed, else
+   * a step along the way they face. Nothing is put on the carriageway (user 11-17).
+   */
+  const footFence = (): void => {
+    player.fence = null;
+    if (!boundary) return;
+    const x = player.position.x, y = -player.position.z;
+    if (!inTown(x, y)) return;
+    const sp = Math.hypot(player.mapVx, player.mapVy);
+    let ux = sp > 0.3 ? player.mapVx / sp : Math.sin(player.heading), uy = sp > 0.3 ? player.mapVy / sp : -Math.cos(player.heading);
+    let len = (sp * sp) / (2 * FOOT_BRAKE) + 2;
+    let t = boundary.crossing(x, y, x + ux * len, y + uy * len, edgeNormal);
+    if (t < 0) {
+      // (Going along it, or standing: a step along the way they face.)
+      ux = Math.sin(player.heading);
+      uy = -Math.cos(player.heading);
+      len = 2;
+      t = boundary.crossing(x, y, x + ux * len, y + uy * len, edgeNormal);
+    }
+    if (t < 0) return;
+    let nx = edgeNormal[0], ny = edgeNormal[1];
+    if (nx * ux + ny * uy < 0) { nx = -nx; ny = -ny; }
+    player.fence = { nx, ny, room: t * len * (nx * ux + ny * uy) - FOOT_SHORT };
   };
   // Fallen out of the world, inside a house, boxed in (ISSUES P45): back onto the nearest pavement.
   const rescue = new Rescue(world, terrain, walls, roads, (pos, radius, z) => {
@@ -2451,7 +2481,9 @@ async function main(): Promise<void> {
       // Fists (ISSUES P44): a punch (the left button, or R; again for the next of a jab, hook, uppercut) or a shove (the right button, or Q), at whoever is nearest in front.
       if (input.consume('Mouse0') || input.consume('KeyR')) player.attack('punch');
       if (input.consume('Mouse2') || input.consume('KeyQ')) player.attack('shove');
+      footFence();
       player.update(dt, input, view.yaw);
+      player.fence = null;
       if (player.strike) {
         const s = player.strike;
         player.strike = null;
@@ -2512,7 +2544,11 @@ async function main(): Promise<void> {
         driver.speed = driver.slip = 0;
         fleet.sync(driver.vehicle);
         player.position.set(lastInside.x, player.position.y, -lastInside.y);
-      } else player.teleport(lastInside.x, lastInside.y, player.heading, player.position.y);
+      } else {
+        // (On foot only what footFence can't stop: knocked flying over the line.)
+        boundaryPulls++;
+        player.teleport(lastInside.x, lastInside.y, player.heading, player.position.y);
+      }
     }
     if (!driver && !boarding && !sailing && !riding && !player.swim) {
       const pressing = !player.rag && input.isDown('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight');
