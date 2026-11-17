@@ -273,6 +273,13 @@ export class Driver implements Driven {
   private readonly shuffle = new Shuffle();
   /** Asked to stop (getting off at a crawl): the brakes on, whatever the keys, until it stands. */
   halt = false;
+  /**
+   * The town's edge ahead (main.ts boundaryBrake, ISSUES V45 甲批收尾): how hard the brakes go on (m/s², 0 none), and
+   * which way it lies, 1 ahead or -1 behind. The pedal that way does nothing and the vehicle slows to a stop short of
+   * it, its own brakes at most, as a driver would; the other pedal still works, to turn round or back off.
+   */
+  fence = 0;
+  fenceDir: 1 | -1 = 1;
   /** A duty vehicle's beacons going (E). */
   sirens = false;
   /** How hard the body is being shaken (0..1), driving through hedges. */
@@ -538,6 +545,10 @@ export class Driver implements Driven {
     // Longitudinal: throttle, brake-then-reverse, rolling resistance and drag; the pedals go down
     // and come up over a moment rather than at once. Off the ground the wheels push on nothing.
     if (this.halt) c.throttle = c.reverse = false;
+    if (this.fence > 0 && input) {
+      if (this.fenceDir > 0) c.throttle = false;
+      else c.reverse = false;
+    }
     const cycle = isCycle(v.type);
     // On a bike: Space hops (it has no handbrake to pull); Shift stands up on the pedals while there's breath.
     const pedals = this.ride === 'pedal';
@@ -572,6 +583,8 @@ export class Driver implements Driven {
         if (cycle && this.speed < 0 && !c.throttle) this.speed = Math.min(0, this.speed + SCOOT_STOP * dt);
         if (this.halt) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), h.brake * dt);
       }
+      // Short of the town's edge: braking toward it, no harder than its brakes (ISSUES V45 甲批收尾).
+      if (this.fence > 0 && this.speed * this.fenceDir > 0) this.speed -= Math.sign(this.speed) * Math.min(Math.abs(this.speed), Math.min(this.fence, h.brake) * dt);
       // (Not while a pedal is going down: the engine braking would eat the first moment of the push, ISSUES P51.)
       if (this.gas + this.back < 0.5 && !scooting && !c.throttle && !c.reverse) {
         // Off the pedals the engine holds it back; with nobody at the wheel it rolls on freely, out of gear.

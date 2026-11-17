@@ -43,7 +43,8 @@ const W = G.world, graph = G.graph, pv = G.pavements, terrain = G.terrain;
 const AK = Object.fromEntries(Object.entries(Amenity).map(([k, v]) => [v, k]));
 const { carriagewayAt } = carriageways({ graph, belts: G.belts }, { RoadClass, RoadStandard });
 const inTown = (x, y) => !G.boundary || G.boundary.contains(x, y);
-const wet = (x, y) => terrain.isOpenWater(x, y, 0);
+// Open water and no bridge deck over it (the look round's "in water" on 干将路's 人民路 bridge was a deck, ISSUES V45 甲批).
+const wet = (x, y) => terrain.isOpenWater(x, y, 0) && !terrain.deckAt(x, y);
 const nm = (i) => (i != null && i >= 0 ? W.names[i] : null);
 const R1 = (v) => Math.round(v * 10) / 10;
 const at = (x, y) => `(${x.toFixed(1)},${y.toFixed(1)})`;

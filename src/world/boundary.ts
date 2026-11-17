@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import type { WorldData } from './types';
 import type { Terrain } from './terrain';
 import { SegmentGrid } from './segmentGrid';
+import { RoadClass } from './types';
+import { greenHoarding } from './sites';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * The edge of the playable town: the moat's centre line. The canal banks
  * already keep people out of the water, so the only ways across are the
- * bridges, which are closed off with barriers where they cross the line.
+ * bridges: their pavements and footways are shut with hoardings at the line (the traffic drives on over them).
  */
 export class Boundary {
   private readonly grid = new SegmentGrid(32);
@@ -67,97 +70,142 @@ export class Boundary {
   }
 }
 
-/** A "road closed" panel for the barriers. */
-function closedSignTexture(): THREE.Texture {
+/** The hoarding's look, the building sites' plain green panel (sites.ts greenHoarding), repeating along it every 2 m. */
+function hoardingTexture(): THREE.Texture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#f4f1e8';
-  g.fillRect(0, 0, 256, 128);
-  g.strokeStyle = '#c0231f';
-  g.lineWidth = 10;
-  g.strokeRect(5, 5, 246, 118);
-  g.fillStyle = '#c0231f';
-  g.font = '700 58px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText('道路封闭', 128, 66);
+  c.width = c.height = 128;
+  let s = 4177;
+  greenHoarding(c.getContext('2d')!, 0, 0, () => ((s = (s * 16807) % 2147483647) / 2147483647));
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
   return t;
 }
 
-/** Red and white water-filled barriers across each road at the edge of town, with a sign in the middle. */
+/** A length of hoarding on the ground, from (ax, ay) to (bx, by) on the map, at height z. */
+export interface Hoarding { ax: number; ay: number; bx: number; by: number; z: number }
+
+/** How tall the hoarding stands (m), as round the building sites (sites.ts). */
+const HOARD_H = 2.2;
+/** Out from the town's edge (m): the player is stopped at the line itself (main.ts), just short of the panels. */
+const HOARD_OUT = 0.45;
+
+/**
+ * Where the town's edge is shut to people (ISSUES V45 甲批, user 11-17): across the pavements of the moat bridges
+ * (WorldData.moatBridges: within its parapets, `walk` wide each side) and right across the footways and footbridges
+ * (RoadClass Pedestrian, Footway, or a footbridge on arches `ar`: 万年桥), a little out past the line. Not over a
+ * carriageway: the traffic drives on over the bridges (traffic.ts overBridge) and is gone out of sight beyond them.
+ */
+export function hoardings(boundary: Boundary, world: WorldData, terrain: Terrain): Hoarding[] {
+  const out: Hoarding[] = [];
+  // Where traffic drives, kept clear by CLEAR m: every carriageway (the streets', the moat bridges' own, `cw`). On
+  // 景德路's and 齐门路's moat bridges these run over what the deck has as pavement (ISSUES V45 甲批): none there.
+  const CLEAR = 0.2;
+  const roads = world.roads.filter((r, ri) => r.k <= RoadClass.Minor && !r.ar && !terrain.elevated.has(ri));
+  const onCarriageway = (x: number, y: number): boolean => {
+    for (const r of roads) {
+      const p = r.p;
+      for (let i = 0; i + 3 < p.length; i += 2) if (segDist(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) < r.w / 2 + CLEAR) return true;
+    }
+    for (const m of world.moatBridges ?? []) {
+      const p = m.p;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const l = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) || 1, tx = (p[i + 2] - p[i]) / l, ty = (p[i + 3] - p[i + 1]) / l;
+        const u = (x - p[i]) * tx + (y - p[i + 1]) * ty;
+        if (u < 0 || u > l) continue;
+        const off = (x - p[i]) * ty - (y - p[i + 1]) * tx;
+        for (let k = 0; k + 4 < m.cw.length; k += 5) if (Math.abs(off - m.cw[k]) < m.cw[k + 1] / 2 + CLEAR) return true;
+      }
+    }
+    return false;
+  };
+  const across = (x: number, y: number, dx: number, dy: number, o0: number, o1: number) => {
+    // Out of town along the way: the side of the line the town isn't on.
+    const k = boundary.contains(x + dx * 2, y + dy * 2) ? -1 : 1, cx = x + dx * k * HOARD_OUT, cy = y + dy * k * HOARD_OUT;
+    const nx = dy, ny = -dx;
+    // The longest stretch of it off every carriageway, sampled every 10 cm.
+    let best: [number, number] | null = null, run: number | null = null;
+    const n = Math.max(1, Math.ceil(Math.abs(o1 - o0) / 0.1));
+    for (let i = 0; i <= n; i++) {
+      const o = o0 + ((o1 - o0) * i) / n;
+      const free = !onCarriageway(cx + nx * o, cy + ny * o);
+      if (free && run === null) run = o;
+      if (run !== null && (!free || i === n)) {
+        const end = free ? o : o0 + ((o1 - o0) * (i - 1)) / n;
+        if (!best || Math.abs(end - run) > Math.abs(best[1] - best[0])) best = [run, end];
+        run = null;
+      }
+    }
+    if (!best || Math.abs(best[1] - best[0]) < 0.8) return;
+    const [b0, b1] = best;
+    out.push({ ax: cx + nx * b0, ay: cy + ny * b0, bx: cx + nx * b1, by: cy + ny * b1, z: terrain.heightAt(cx + nx * (b0 + b1) / 2, cy + ny * (b0 + b1) / 2, 2) });
+  };
+  const crossing = (p: number[], each: (x: number, y: number, dx: number, dy: number) => void) => {
+    let lx = Infinity, ly = Infinity;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const t = boundary.crossing(p[i], p[i + 1], p[i + 2], p[i + 3]);
+      if (t < 0) continue;
+      const len = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) || 1;
+      const x = p[i] + (p[i + 2] - p[i]) * t, y = p[i + 1] + (p[i + 3] - p[i + 1]) * t;
+      // (A path wavering over the line in a couple of metres, 990,-454: once.)
+      if (Math.hypot(x - lx, y - ly) < 4) continue;
+      lx = x; ly = y;
+      each(x, y, (p[i + 2] - p[i]) / len, (p[i + 3] - p[i + 1]) / len);
+    }
+  };
+  for (const m of world.moatBridges ?? []) {
+    if (!(m.walk > 0)) continue;
+    crossing(m.p, (x, y, dx, dy) => {
+      for (const side of [1, -1]) across(x, y, dx, dy, side * (m.w / 2 - 0.15), side * (m.w / 2 - m.walk + 0.05));
+    });
+  }
+  world.roads.forEach((r, ri) => {
+    if (r.bx || terrain.elevated.has(ri) || (r.k < RoadClass.Pedestrian && !r.ar)) return;
+    crossing(r.p, (x, y, dx, dy) => across(x, y, dx, dy, -(r.w / 2 - 0.05), r.w / 2 - 0.05));
+  });
+  return out;
+}
+
+function segDist(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, u = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+  return Math.hypot(x - ax - u * dx, y - ay - u * dy);
+}
+
+/**
+ * Hoardings across the pavements and footways at the town's edge (hoardings), 2.2 m tall, both faces, a post every
+ * 2 m: what stops a walker on the bridges. Only drawn: the line itself stops the player (main.ts), as the barriers
+ * across the carriageways that stood here before did (ISSUES V45 甲批).
+ */
 export function buildBarricades(boundary: Boundary, world: WorldData, terrain: Terrain): THREE.Group {
   const group = new THREE.Group();
   group.name = 'barricades';
-  const crossings = boundary.roadCrossings(world, terrain.elevated);
-  const BLOCK = 1.25;
-  const blocks: { x: number; y: number; z: number; ang: number; red: boolean }[] = [];
-  const signs: { x: number; y: number; z: number; ang: number }[] = [];
-  for (const c of crossings) {
-    const z = terrain.heightAt(c.x, c.y, 2);
-    // Across the road: along its normal, from kerb to kerb.
-    const nx = -c.dy, ny = c.dx;
-    const count = Math.max(2, Math.ceil((c.w + 1.5) / BLOCK));
-    const ang = Math.atan2(ny, nx);
-    for (let k = 0; k < count; k++) {
-      const off = (k - (count - 1) / 2) * BLOCK;
-      blocks.push({ x: c.x + nx * off, y: c.y + ny * off, z, ang, red: k % 2 === 0 });
+  const runs = hoardings(boundary, world, terrain);
+  const panels: THREE.BufferGeometry[] = [], posts: THREE.BufferGeometry[] = [];
+  const post = new THREE.BoxGeometry(0.06, HOARD_H + 0.1, 0.06).translate(0, (HOARD_H + 0.1) / 2, 0);
+  for (const h of runs) {
+    const len = Math.hypot(h.bx - h.ax, h.by - h.ay);
+    if (len < 0.3) continue;
+    const ang = Math.atan2(h.by - h.ay, h.bx - h.ax);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(h.ax, h.z, -h.ay), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang), new THREE.Vector3(1, 1, 1));
+    for (const sd of [1, -1]) {
+      const g = new THREE.PlaneGeometry(len, HOARD_H);
+      const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (len / 2));
+      g.rotateY(sd > 0 ? 0 : Math.PI).translate(len / 2, HOARD_H / 2, sd * 0.01);
+      panels.push(g.applyMatrix4(m));
     }
-    // The sign stands just on the town side, facing inward.
-    const inward = boundary.contains(c.x - c.dx * 3, c.y - c.dy * 3) ? -1 : 1;
-    signs.push({ x: c.x + c.dx * inward * 1.2, y: c.y + c.dy * inward * 1.2, z, ang: Math.atan2(c.dy * inward, c.dx * inward) });
+    for (let s = 0; s <= len + 0.01; s += Math.max(0.5, len / Math.max(1, Math.round(len / 2)))) posts.push(post.clone().translate(s, 0, 0).applyMatrix4(m));
   }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-  if (blocks.length) {
-    const geo = new THREE.BoxGeometry(BLOCK - 0.08, 0.85, 0.5).translate(0, 0.425, 0);
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ }), blocks.length);
-    const red = new THREE.Color('#c62a22'), white = new THREE.Color('#f2f0ea');
-    blocks.forEach((b, i) => {
-      // Box length runs along local x; the scene's z is map -y.
-      m.compose(p.set(b.x, b.z, -b.y), q.setFromAxisAngle(up, b.ang), s);
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, b.red ? red : white);
-    });
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+  if (panels.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(panels), new THREE.MeshLambertMaterial({ map: hoardingTexture() }));
+    mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   }
-  if (signs.length) {
-    const panel = new THREE.PlaneGeometry(1.8, 0.9).translate(0, 1.55, 0);
-    const legs = new THREE.BoxGeometry(0.06, 1.1, 0.06);
-    const legL = legs.clone().translate(-0.7, 0.55, -0.02), legR = legs.clone().translate(0.7, 0.55, -0.02);
-    const signMesh = new THREE.InstancedMesh(panel, new THREE.MeshLambertMaterial({ map: closedSignTexture(), side: THREE.DoubleSide }), signs.length);
-    const legMesh = new THREE.InstancedMesh(mergeTwo(legL, legR), new THREE.MeshLambertMaterial({ color: '#555a5e' }), signs.length);
-    signs.forEach((g, i) => {
-      // The panel's front (+z local) faces along the road toward the town.
-      m.compose(p.set(g.x, g.z, -g.y), q.setFromAxisAngle(up, Math.PI / 2 + g.ang), s);
-      signMesh.setMatrixAt(i, m);
-      legMesh.setMatrixAt(i, m);
-    });
-    group.add(signMesh, legMesh);
+  if (posts.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(posts), new THREE.MeshLambertMaterial({ color: '#8a8c8e' }));
+    mesh.castShadow = true;
+    group.add(mesh);
   }
-  console.info(`[boundary] ${crossings.length} road crossings closed`);
+  console.info(`[boundary] ${runs.length} hoardings across the pavements and footways at the town's edge`);
   return group;
-}
-
-function mergeTwo(a: THREE.BufferGeometry, b: THREE.BufferGeometry): THREE.BufferGeometry {
-  const pa = a.getAttribute('position').array as Float32Array, pb = b.getAttribute('position').array as Float32Array;
-  const na = a.getAttribute('normal').array as Float32Array, nb = b.getAttribute('normal').array as Float32Array;
-  const ia = a.getIndex()!.array, ib = b.getIndex()!.array;
-  const out = new THREE.BufferGeometry();
-  const pos = new Float32Array(pa.length + pb.length);
-  pos.set(pa);
-  pos.set(pb, pa.length);
-  const nor = new Float32Array(na.length + nb.length);
-  nor.set(na);
-  nor.set(nb, na.length);
-  const idx: number[] = Array.from(ia);
-  for (const v of ib) idx.push(v + pa.length / 3);
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setIndex(idx);
-  return out;
 }

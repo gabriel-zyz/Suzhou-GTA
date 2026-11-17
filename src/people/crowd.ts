@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard } from '../world/types';
 import type { WallCollider } from '../world/collision';
 import { walkWidth } from '../world/pavements';
 import { KERB_HEDGE } from '../world/greenBelts';
-import type { Terrain } from '../world/terrain';
+import type { Deck, Terrain } from '../world/terrain';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Fleet, Mover, Vehicle } from '../vehicles/fleet';
 import { LEVEL_GAP, UNDOCK_BACK, UNDOCK_TIME, contact, sizeOf } from '../vehicles/fleet';
@@ -645,13 +645,79 @@ export class Crowd {
     return ok;
   }
 
-  /** True inside the carriageway of a road (other than `own`) that cars drive on. */
+  /** True inside the carriageway of a road (other than `own`) that cars drive on, a moat bridge's too. */
   private onCarriageway(x: number, y: number, own?: GraphEdge): boolean {
     let road = false;
     this.graph.forEachNear(x, y, 12, (e, _s, d) => {
       if (e !== own && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2) road = true;
     });
-    return road;
+    return road || this.onBridgeLanes(x, y);
+  }
+
+  /**
+   * A footpath walked on to a moat bridge's carriageway just ahead: the moat banks' paths run straight over the
+   * bridges' ends (13 of them, 娄门桥 2348 at 793,925), where there is no crossing; back the way they came instead
+   * (ISSUES V45 甲批).
+   */
+  private bridgeAhead(p: Ped): boolean {
+    if (!this.nearLanes(p.leg.edge)) return false;
+    this.graph.point(p.leg, Math.min(p.t + 1.5, p.leg.edge.line.length), p.offset, tmp);
+    return this.onBridgeLanes(tmp[0], tmp[1]);
+  }
+
+  /**
+   * The moat bridges' decks with lanes, each with its box (x0, y0, x1, y1) widened by its half width: onBridgeLanes and
+   * bridgeAhead are asked every step for everyone walking, and all but a few dozen streets are nowhere near one
+   * (ISSUES V45 甲批收尾).
+   */
+  private laneDecks: { d: Deck; box: number[] }[] | null = null;
+  private readonly lanesNear = new Map<number, boolean>();
+
+  private decksWithLanes(): { d: Deck; box: number[] }[] {
+    if (!this.laneDecks) {
+      this.laneDecks = [];
+      for (const d of this.terrain.decks) {
+        if (!d.lanes?.length) continue;
+        const p = d.line.pts, box = [Infinity, Infinity, -Infinity, -Infinity], r = d.hw + 1;
+        for (let i = 0; i + 1 < p.length; i += 2) { box[0] = Math.min(box[0], p[i] - r); box[1] = Math.min(box[1], p[i + 1] - r); box[2] = Math.max(box[2], p[i] + r); box[3] = Math.max(box[3], p[i + 1] + r); }
+        this.laneDecks.push({ d, box });
+      }
+    }
+    return this.laneDecks;
+  }
+
+  /** Whether a street comes within reach of a moat bridge's lanes at all (its pavements' width and the 1.5 m looked ahead). */
+  private nearLanes(e: GraphEdge): boolean {
+    let near = this.lanesNear.get(e.id);
+    if (near === undefined) {
+      const p = e.line.pts, r = e.w / 2 + 6;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i + 1 < p.length; i += 2) { x0 = Math.min(x0, p[i]); y0 = Math.min(y0, p[i + 1]); x1 = Math.max(x1, p[i]); y1 = Math.max(y1, p[i + 1]); }
+      near = this.decksWithLanes().some(({ box }) => x0 - r < box[2] && x1 + r > box[0] && y0 - r < box[3] && y1 + r > box[1]);
+      this.lanesNear.set(e.id, near);
+    }
+    return near;
+  }
+
+  /**
+   * On a moat bridge's carriageway (its deck's lanes, MoatBridgeData cw: offset right of its line, width, ...). Those
+   * bridges are no street in the graph, so the moat bank's footpath across 娄门桥's west end (2348, 797,911–789,954)
+   * went down the deck's lanes unnoticed (ISSUES V45 甲批).
+   */
+  private onBridgeLanes(x: number, y: number): boolean {
+    for (const { d, box } of this.decksWithLanes()) {
+      if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) continue;
+      const cw = d.lanes!, p = d.line.pts;
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const l = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) || 1, tx = (p[i + 2] - p[i]) / l, ty = (p[i + 3] - p[i + 1]) / l;
+        const u = (x - p[i]) * tx + (y - p[i + 1]) * ty;
+        if (u < 0 || u > l) continue;
+        const off = (x - p[i]) * ty - (y - p[i + 1]) * tx;
+        if (Math.abs(off) > d.hw + 1) continue;
+        for (let k = 0; k + 4 < cw.length; k += 5) if (Math.abs(off - cw[k]) < cw[k + 1] / 2) return true;
+      }
+    }
+    return false;
   }
 
   /** How far from a node along edge `e` the other streets' carriageways reach its widest pavement. */
@@ -672,7 +738,9 @@ export class Crowd {
       if (e.k <= RoadClass.Minor) {
         // The pavement lines there are (a dual carriageway's median side has none).
         const offs = ([1, -1] as const).filter((sd) => !this.median(e, sd)).map((sd) => sd * Math.max(0, this.sidewalk(e, sd))).filter((o) => o !== 0);
-        const wet = (t: number) => offs.some((o) => { this.graph.point({ edge: e, dir: 1 }, t, o, tmp); return this.nearCarriageway(tmp[0], tmp[1], e, 0.5); });
+        // (A moat bridge's lanes too: 537's pavement runs on into 娄门桥's at its east end, ISSUES V45 甲批收尾.)
+        const lanes = this.nearLanes(e);
+        const wet = (t: number) => offs.some((o) => { this.graph.point({ edge: e, dir: 1 }, t, o, tmp); return this.nearCarriageway(tmp[0], tmp[1], e, 0.5) || (lanes && this.onBridgeLanes(tmp[0], tmp[1])); });
         while (a < L * 0.45 && wet(a)) a += 0.5;
         while (b > L * 0.55 && wet(b)) b -= 0.5;
       }
@@ -842,8 +910,14 @@ export class Crowd {
     for (const c of choices) {
       const [t0] = this.span(c.leg);
       this.graph.point(c.leg, t0, c.off, tmp);
-      const bx = tmp[0], by = tmp[1];
-      const via = this.corner(ax, ay, adx, ady, bx, by, tmp[2], tmp[3]);
+      const bx = tmp[0], by = tmp[1], bdx = tmp[2], bdy = tmp[3];
+      // (Not a way that runs straight into a moat bridge's lanes, to be turned back at once: pacing to and fro at
+      // 娄门桥's east end, ISSUES V45 甲批收尾.)
+      if (this.nearLanes(c.leg.edge)) {
+        this.graph.point(c.leg, Math.min(t0 + 1.5, c.leg.edge.line.length), c.off, tmp);
+        if (this.onBridgeLanes(tmp[0], tmp[1])) continue;
+      }
+      const via = this.corner(ax, ay, adx, ady, bx, by, bdx, bdy);
       const path = via ? [ax, ay, via.x, via.y, bx, by] : [ax, ay, bx, by];
       let route: Waypoint[] | null = via ? [via] : [];
       // Main roads are crossed only on the zebra crossings at the lights, and only on green;
@@ -1056,6 +1130,8 @@ export class Crowd {
     if (dist > SPAWN_RADIUS || dist < (anywhere ? 12 : 20)) return;
     if (!anywhere && dist < VISIBLE_SPAWN && this.visible(x, y)) return;
     if (!this.free(x, y, edge) || this.parkedAt(x, y)) return;
+    // (Not on a moat bridge's lanes: 537's pavement at 娄门桥's east end lies in them, ISSUES V45 甲批收尾.)
+    if (this.nearLanes(edge) && this.onBridgeLanes(x, y)) return;
     for (const o of this.peds) if (Math.abs(o.x - x) < 1.2 && Math.abs(o.y - y) < 1.2) return;
     const lead = this.add(x, y, leg, t, offset, randomLook());
     // Company (ISSUES B100; art-style「路人」B25: 情侣、阿姨团、旅游团): about a third walk with someone, abreast
@@ -2661,6 +2737,8 @@ export class Crowd {
         if (!inParty && !p.route.length && (gap < 1.5 || (gap < 3.5 && this.blockedAt(gx, gy, p.z, player)))) {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
+          // (Any street's: a road's pavement can run on into them too, 537 at 娄门桥's east end, ISSUES V45 甲批收尾.)
+          else if (this.bridgeAhead(p)) this.turnRound(p);
         } else if (p.stuck > 1 && !p.route.length && gap < 3.5 && this.span(p.leg)[1] - p.t < 3 && !this.reachable(p.x, p.y, gx, gy, p.z, true)) {
           // A wall across the way where it ends (a path mapped on through a gateway that isn't there):
           // back from it, not pressing at it (ISSUES P54). (Held up a moment first: a row of bollards is got through.)

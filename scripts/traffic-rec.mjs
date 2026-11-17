@@ -42,12 +42,14 @@ const SIM = `async (spot, seed, WARM, SECS) => {
   const random = Math.random;
   let s0 = (seed * 7919) >>> 0; Math.random = () => { s0 = (s0 + 0x6D2B79F5) >>> 0; let t = s0; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const ev = [], rows = [];
+  // (Out here, not in the try: the return below reads them; ISSUES V45 第二次看图, T58.)
+  let pedSecs = 0; const pedSpots = [];
   try {
     T.reset(); g.crowd.reset(); signals.time = 0;
     cam.position.set(px, 1.7, -py); cam.lookAt(lx, 1.5, -ly); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
     const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
     const DT = 1 / 30, tmp = [0, 0, 0, 0];
-    const st = new Map(), pairs = new Map(), pst = new Map(); let pedSecs = 0; const pedSpots = [];
+    const st = new Map(), pairs = new Map(), pst = new Map();
     const motor = (a) => a.type === 0 || a.type === 2;
     const ang = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
     const legOf = (a) => a.legs?.[0] ? a.legs[0].leg.edge.id + ':' + a.legs[0].leg.dir + ' o' + a.legs[0].offset.toFixed(1) : '';

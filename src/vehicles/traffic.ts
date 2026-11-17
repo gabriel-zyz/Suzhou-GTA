@@ -220,6 +220,59 @@ function offsetAt(p: Planned, s: number): number {
   return p.offset + (p.exit - p.offset) * t * t * (3 - 2 * t);
 }
 
+/** A turn's curve: where it may lengthen its far straight to (m past the node's cut), the sideways pull a car turns
+ * with at most (m/s², its speed round a curve of radius R no more than √(TURN_ACCEL·R)) and never slower than this (第 3 步甲批). */
+const ROOMY_MAX = 10, TURN_ACCEL = 2.5, TURN_SLOWEST = 2;
+
+/**
+ * Where the lines out of p0 (forward) and back from p2 meet: [x, y, distance from p0, distance to p2, angle turned],
+ * or null if they don't meet ahead (near parallel, or behind either end).
+ */
+function tangentsMeet(p0: number[], p2: number[]): [number, number, number, number, number] | null {
+  const den = p0[2] * p2[3] - p0[3] * p2[2];
+  const th = Math.abs(Math.atan2(den, p0[2] * p2[2] + p0[3] * p2[3]));
+  if (th < 0.15 || th > 2.6) return null;
+  const dx = p2[0] - p0[0], dy = p2[1] - p0[1];
+  const a = (dx * p2[3] - dy * p2[2]) / den, b = (dy * p0[2] - dx * p0[3]) / den;
+  if (a < 0.3 || b < 0.3) return null;
+  return [p0[0] + p0[2] * a, p0[1] + p0[3] * a, a, b, th];
+}
+
+/**
+ * A turn from p0 to p2 (points with their headings) as straight on, a circular arc as round as fits, straight on
+ * (第 3 步甲批): the arc's ends as far from where the two lines meet as the shorter straight, its radius that over
+ * tan(half the turn). Null where the lines don't meet ahead (the old cubic then).
+ */
+function fillet(p0: number[], p2: number[]): number[] | null {
+  const m = tangentsMeet(p0, p2);
+  if (!m) return null;
+  const [ix, iy, a, b, th] = m, T = Math.min(a, b), R = T / Math.tan(th / 2), k = (4 / 3) * Math.tan(th / 4) * R;
+  const q0x = ix - p0[2] * T, q0y = iy - p0[3] * T, q2x = ix + p2[2] * T, q2y = iy + p2[3] * T;
+  const out: number[] = [p0[0], p0[1]];
+  for (let s = 1.5; s < a - T - 0.3; s += 1.5) out.push(p0[0] + p0[2] * s, p0[1] + p0[3] * s);
+  const c1x = q0x + p0[2] * k, c1y = q0y + p0[3] * k, c2x = q2x - p2[2] * k, c2y = q2y - p2[3] * k;
+  const n = Math.max(3, Math.min(12, Math.ceil((R * th) / 1.2)));
+  for (let i = a - T > 0.3 ? 0 : 1; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    out.push(u * u * u * q0x + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * q2x, u * u * u * q0y + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * q2y);
+  }
+  for (let s = 1.5; s < b - T - 0.3; s += 1.5) out.push(q2x + p2[2] * s, q2y + p2[3] * s);
+  if (b - T > 0.3) out.push(p2[0], p2[1]);
+  return out;
+}
+
+/** The tightest radius along a curve's points (three at a time through a circle), Infinity if straight. */
+function radiusOf(pts: number[]): number {
+  let r = Infinity;
+  for (let i = 2; i + 3 < pts.length; i += 2) {
+    const ax = pts[i - 2], ay = pts[i - 1], bx = pts[i], by = pts[i + 1], cx = pts[i + 2], cy = pts[i + 3];
+    const cr = Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+    if (cr < 1e-6) continue;
+    r = Math.min(r, (Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)) / (2 * cr));
+  }
+  return r;
+}
+
 /** Index of the lane nearest an offset. */
 function nearest(lanes: number[], offset: number): number {
   let best = 0;
@@ -1110,13 +1163,18 @@ export class Traffic {
   }
 
   /** Cubic curve from the end of one lane to the start of the next, as flat points (both ends included). */
-  private curve(from: Planned, to: Planned, uTurn: boolean): number[] {
+  private curve(from: Planned, to: Planned, uTurn: boolean, round = false): number[] {
     const eA = from.leg.edge, eB = to.leg.edge;
     const LA = eA.line.length, LB = eB.line.length;
     const node = this.graph.endNode(from.leg);
     const p0 = this.graph.point(from.leg, LA - this.cut(node, LA), from.exit, [0, 0, 0, 0]);
     const p2 = this.graph.point(to.leg, to.from > 0 ? to.from : this.cut(node, LB), to.offset, [0, 0, 0, 0]);
     const span = Math.hypot(p2[0] - p0[0], p2[1] - p0[1]);
+    // A car's or bus's turn as round as fits (第 3 步甲批); a two-wheeler's as before.
+    if (round && !uTurn) {
+      const arc = fillet(p0, p2);
+      if (arc) return arc;
+    }
     const h = uTurn ? Math.max(span * 0.8, 2.5) : span * 0.4;
     const c1x = p0[0] + p0[2] * h, c1y = p0[1] + p0[3] * h;
     const c2x = p2[0] - p2[2] * h, c2y = p2[1] - p2[3] * h;
@@ -1130,6 +1188,23 @@ export class Traffic {
       );
     }
     return out;
+  }
+
+  /**
+   * Where along the next leg a car's or bus's curve into it ends for the roundest turn (第 3 步甲批): the turn is an arc
+   * between the two lanes' lines, as round as the shorter of the two straights to where they meet allows, so the far
+   * one is made as long as the near one (the curve's start stays at the stop line), within ROOMY_MAX m past where it
+   * ended and 2 m short of where the leg's own curve out begins.
+   */
+  private roomyEntry(from: Planned, to: Planned): number {
+    const LA = from.leg.edge.line.length, LB = to.leg.edge.line.length, node = this.graph.endNode(from.leg);
+    const p0 = this.graph.point(from.leg, LA - this.cut(node, LA), from.exit, [0, 0, 0, 0]);
+    const p2 = this.graph.point(to.leg, to.from > 0 ? to.from : this.cut(node, LB), to.offset, [0, 0, 0, 0]);
+    const meet = tangentsMeet(p0, p2);
+    if (!meet || meet[2] <= meet[3]) return to.from;
+    // (Short of where the curve out of the leg's far end begins: past it the car would go back to start that, V45.)
+    const base = to.from > 0 ? to.from : this.cut(node, LB), end = LB - this.cut(this.graph.endNode(to.leg), LB) - 2;
+    return Math.max(base, Math.min(base + meet[2] - meet[3], base + ROOMY_MAX, end));
   }
 
   /**
@@ -1223,7 +1298,7 @@ export class Traffic {
       const stops = a.type === VehicleType.Bus && this.stopsOn.has(last.edge.id * 2 + (last.dir > 0 ? 1 : 0)) ? 3 : 1;
       let weight = (r.cos > 0.85 ? 2.5 : r.cos > -0.2 ? 1.2 : 0.3) * stops;
       if (need * LANE_CHANGE > room) weight *= 0.001;
-      return { r, ok, weight, worse: this.backWay(a, a.legs.map((l) => l.leg), plan.leg, r) ? 2 : this.deadFor(a, r.legs[r.legs.length - 1]) ? 1 : 0 };
+      return { r, ok, weight, worse: this.backWay(a, a.legs.map((l) => l.leg), plan.leg, r) ? 2 : this.deadFor(a, r.legs[r.legs.length - 1]) || this.outFor(a, r.legs[r.legs.length - 1]) ? 1 : 0 };
     });
     // Not back the way it came, nor into a dead end, while there is another way (ISSUES V45).
     const best = Math.min(...options.map((o) => o.worse));
@@ -1293,7 +1368,7 @@ export class Traffic {
    * within EXIT_EDGE of the street network's outer edge (the streets cut off where the map ends).
    */
   private exitNode(node: number): boolean {
-    if (this.graph.bridgeEnds.has(node)) return true;
+    if (this.graph.bridgeEnds.has(node) || this.crossEnd(node)) return true;
     if (!this.netBox) {
       const b = [Infinity, Infinity, -Infinity, -Infinity];
       for (const n of this.graph.nodes) { b[0] = Math.min(b[0], n.x); b[1] = Math.min(b[1], n.y); b[2] = Math.max(b[2], n.x); b[3] = Math.max(b[3], n.y); }
@@ -1310,8 +1385,8 @@ export class Traffic {
    * class and width for the whole network, by peeling: the legs with no way on and no way out are dead, then every leg
    * all of whose ways on are dead, until none is left to add.
    */
-  private deadLeg(cls: number, hw: number, leg: Leg): boolean {
-    const bucket = hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3, key = cls * 4 + bucket;
+  private deadLeg(cls: number, hw: number, leg: Leg, out = false): boolean {
+    const bucket = hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3, key = (cls * 4 + bucket) * 2 + (out ? 1 : 0);
     let dead = this.dead.get(key);
     if (!dead) {
       const E = this.graph.edges, n = E.length * 2;
@@ -1323,7 +1398,8 @@ export class Traffic {
         for (const dir of [1, -1] as const) {
           if (e.oneway && e.oneway !== dir) continue;
           const l: Leg = { edge: e, dir }, k = legKey(l);
-          if (this.exitNode(this.graph.endNode(l))) continue;
+          // (`out`: a way out of town counts as an end too, outFor.)
+          if (!out && this.exitNode(this.graph.endNode(l))) continue;
           const outs = new Set(this.routesOf(cls, hw, l, true).map((r) => legKey(r.legs[r.legs.length - 1])));
           live[k] = outs.size;
           for (const o of outs) (preds[o] ??= []).push(k);
@@ -1369,6 +1445,16 @@ export class Traffic {
     return this.deadLeg(a.cls, a.spec.hw, leg);
   }
 
+  /**
+   * For a bus with the player aboard, a leg every way on from which leads out of town (over a moat bridge, off the
+   * map's edge) or to a dead end (deadLeg counting the ways out as ends): the player can't be taken out of town (the
+   * town's edge, main.ts), so that bus keeps off them while it has another way, choosing at the junction before
+   * rather than stopping in the road at the bridge (ISSUES V45 甲批收尾). Other traffic goes on over the bridges.
+   */
+  private outFor(a: Agent, leg: Leg): boolean {
+    return a.type === VehicleType.Bus && a.passengers.some((p) => p.player) && this.deadLeg(a.cls, a.spec.hw, leg, true);
+  }
+
   /** The lane on the next leg as the curve leaves it: the left one after a left turn, the kerb one after a right, the same one on. */
   private entryLane(a: Agent, last: Planned, leg: Leg, move: number): number {
     const lanes = this.laneSet(a, leg.edge);
@@ -1406,7 +1492,7 @@ export class Traffic {
       }
       // The ways into a dead end, then those back the way it came, last (ISSUES V45).
       const before = a.legs.slice(0, -1).map((l) => l.leg);
-      const worse = ways.map((w) => (this.backWay(a, before, last.leg, w) ? 2 : this.deadFor(a, w.legs[w.legs.length - 1]) ? 1 : 0));
+      const worse = ways.map((w) => (this.backWay(a, before, last.leg, w) ? 2 : this.deadFor(a, w.legs[w.legs.length - 1]) || this.outFor(a, w.legs[w.legs.length - 1]) ? 1 : 0));
       const order = ways.map((w, i) => ({ w, k: worse[i] * ways.length + i })).sort((p, q) => p.k - q.k).map((o) => o.w);
       ways.splice(0, ways.length, ...order);
     }
@@ -1420,7 +1506,8 @@ export class Traffic {
         const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
         if (w.legs.length > 1) plan.ahead = { legs: w.legs.slice(1), move: w.move };
         plan.from = this.entryAt(last, plan);
-        const curve = this.curve(last, plan, false);
+        if (!isCycle(a.type)) plan.from = this.roomyEntry(last, plan);
+        const curve = this.curve(last, plan, false, !isCycle(a.type));
         if (!this.curveClear(a, last, plan, curve)) continue;
         pick = { plan, curve };
         break;
@@ -1428,7 +1515,7 @@ export class Traffic {
       if (pick) break;
     }
     // At a moat bridge's end: over the bridge, on along the streets past it (ISSUES V45).
-    if (!pick && this.graph.bridgeEnds.has(node) && this.overBridge(a, last, node)) return true;
+    if (!pick && (this.graph.bridgeEnds.has(node) || this.crossEnd(node)) && this.overBridge(a, last, node)) return true;
     if (!pick && this.exitNode(node)) {
       // A way out of town: on out of it (over the bridge, if any, then straight on), gone once past the end and
       // out of sight (ISSUES V45).
@@ -1469,10 +1556,10 @@ export class Traffic {
     last.d2 = a.path.length;
     last.curve = pick.curve;
     if (this.isJunction(node)) last.junction = node;
-    // Slow for the turn: sharper turns, lower speed.
+    // Slow for the turn: sharper turns, lower speed, and no faster than its radius allows (TURN_ACCEL across).
     this.graph.point(pick.plan.leg, 0, 0, tmp2);
-    const cos = endX * tmp2[2] + endY * tmp2[3];
-    last.curveSpeed = Math.min(last.limit, pick.plan.limit, cos < -0.7 ? BACK_SPEED : 3 + 9 * Math.max(0, cos) ** 2);
+    const cos = endX * tmp2[2] + endY * tmp2[3], round = radiusOf(pick.curve);
+    last.curveSpeed = Math.min(last.limit, pick.plan.limit, cos < -0.7 ? BACK_SPEED : 3 + 9 * Math.max(0, cos) ** 2, Math.max(TURN_SLOWEST, Math.sqrt(TURN_ACCEL * round)));
     const L = pick.plan.leg.edge.line.length, from = pick.plan.from > 0 ? pick.plan.from : this.cut(node, L);
     // Inside a junction the lane is kept for the way already chosen; past it, the next way is chosen now.
     if (!pick.plan.ahead) this.layLeg(a, pick.plan, from);
@@ -1481,9 +1568,14 @@ export class Traffic {
     return true;
   }
 
-  /** A moat bridge's way going off from a node (RoadGraph.bridgeWays), its points in the way traffic goes, and the node at its far end (-1: none). */
+  /** Whether a street left out for crossing the town's edge goes on from a node (RoadGraph.crossWays: 人民桥). */
+  private crossEnd(node: number): boolean {
+    return this.graph.crossWays.some((c) => c.a === node || c.b === node);
+  }
+
+  /** A moat bridge's way, or a street's over the town's edge, going off from a node (RoadGraph.bridgeWays, crossWays), its points in the way traffic goes, and the node at its far end (-1: none). */
   private bridgeFrom(node: number): { pts: number[]; far: number } | null {
-    for (const b of this.graph.bridgeWays) {
+    for (const b of [...this.graph.bridgeWays, ...this.graph.crossWays]) {
       if (b.a === node && b.oneway !== -1) return { pts: b.pts, far: b.b };
       if (b.b === node && b.oneway !== 1) {
         const pts: number[] = [];
@@ -3333,6 +3425,50 @@ export class Traffic {
     if (!a) return false;
     a.passengers = a.passengers.filter((p) => !p.player && p.seat !== seat);
     a.passengers.push({ look: HERO_LOOK, seat, player: true });
+    this.keepIn(a);
+    return true;
+  }
+
+  /** Buses the player boarded already past the last turning before a way out of town (keepIn couldn't help): for the checks. */
+  boundOut = 0;
+
+  /**
+   * The bus the player just boarded, its way already laid as far as HORIZON ahead: if that way goes out of town
+   * (outFor), it is laid again from the last junction before it the bus can still choose at, short of where it has to
+   * start braking, so it turns off there instead (ISSUES V45 甲批收尾). False if it is already past that junction (counted
+   * in boundOut; the player is then put back at the town's edge as before, main.ts).
+   */
+  keepIn(a: Agent): boolean {
+    const k = a.legs.findIndex((l, i) => i > 0 && this.outFor(a, l.leg) && !this.outFor(a, a.legs[i - 1].leg));
+    if (k < 0) {
+      if (!a.legs.length || !this.outFor(a, a.legs[0].leg)) return true;
+      this.boundOut++;
+      return false;
+    }
+    const j = k - 1, p = a.legs[j], stop = a.d + (a.speed * a.speed) / 6 + a.spec.hl + 3;
+    let cut: number;
+    if (j > 0 && p.d0 > stop) cut = p.d0;
+    else if (p.d1 > stop) cut = p.d1;
+    else { this.boundOut++; return false; }
+    // Let go of the junctions on the way given up, and the stops along it.
+    const dropped = new Set(a.legs.slice(j).map((l) => l.junction).filter((n) => n >= 0));
+    for (const h of a.held) if (dropped.has(h.node)) {
+      const list = this.holds.get(h.node);
+      if (list) this.holds.set(h.node, list.filter((o) => o.agent !== a));
+    }
+    a.held = a.held.filter((h) => !dropped.has(h.node));
+    a.stops = a.stops.filter((st) => st.d < cut);
+    a.path.cut(cut);
+    a.legs.length = j + 1;
+    p.ahead = undefined;
+    p.junction = -1;
+    p.curve = [];
+    if (cut === p.d0) {
+      this.layLeg(a, p, p.from);
+      this.appendLane(a, p, p.from);
+    } else p.d2 = p.d1;
+    a.ending = false;
+    this.plan(a);
     return true;
   }
 
@@ -3366,9 +3502,12 @@ export class Traffic {
     }
     while (!a.stops.length || a.stops[0].d - DOOR_AHEAD < a.d + 5) {
       if (a.stops.length) { a.stops.shift(); continue; }
-      if (a.ending || a.path.length > a.d + reach || !this.planNext(a)) return null;
+      // (Not on over a moat bridge with the player aboard: the next stop would be out of town, keepIn.)
+      if (a.ending || a.path.length > a.d + reach || this.outFor(a, a.legs[a.legs.length - 1].leg) || !this.planNext(a)) return null;
     }
     const next = a.stops[0];
+    // (Nor on to a stop beyond a leg out of town with the player aboard: that would put them over the bridge, keepIn.)
+    if (a.legs.some((l) => l.d1 > a.d && l.d0 < next.d && this.outFor(a, l.leg))) return null;
     const from = a.d;
     // Let go of any junction it was holding.
     this.releaseAll(a);

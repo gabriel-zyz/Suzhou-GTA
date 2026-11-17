@@ -97,6 +97,8 @@ export class RoadGraph {
     }
     const nodeIds = this.nodeIds;
     const nodeAt = (x: number, y: number) => this.nodeAt(x, y);
+    // (The stretches of street left out for crossing the town's edge, for crossWays below.)
+    const cut: { pts: number[]; oneway: -1 | 0 | 1; w: number }[] = [];
     world.roads.forEach((r, ri) => {
       if (r.p.length < 4 || r.bx) return;
       let start = 0, at = 0, startAt = 0;
@@ -106,7 +108,8 @@ export class RoadGraph {
         if (!last && (uses.get(key(r.p[i], r.p[i + 1])) ?? 0) < 2) continue;
         const pts = r.p.slice(start, i + 2);
         const n0 = this.edges.length;
-        if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 2 && r.o ? 2 : r.pk === 1, r.fc === 1, r.nw === 1);
+        if (crosses(pts) && r.k <= RoadClass.Minor && !r.ar) cut.push({ pts, oneway: (r.o ?? 0) as -1 | 0 | 1, w: r.w });
+        else if (!crosses(pts)) this.addEdge(pts, nodeAt(r.p[start], r.p[start + 1]), nodeAt(r.p[i], r.p[i + 1]), r.k, r.w, r.o ?? 0, r.n, elevated.has(ri), r.f ?? 0, r.g === 1, r.v ?? 0, r.fp === 1, r.m ?? 0, ri, r.kp === 1, standardOf(r), r.nt === 1, r.ye ?? 0, r.kh ?? 0, r.kp === 2, r.ln ?? 0, r.pk === 2 && r.o ? 2 : r.pk === 1, r.fc === 1, r.nw === 1);
         if (r.fo) for (let k = n0; k < this.edges.length; k++) if (this.edges[k].oneway) this.edges[k].open = true;
         if (r.vl) for (let k = n0; k < this.edges.length; k++) if (this.edges[k].oneway && this.edges[k].belt) this.edges[k].beltLeft = true;
         // (A 路面表's stretches, RoadData.sg, in the edge's own metres from a.)
@@ -136,7 +139,18 @@ export class RoadGraph {
         this.bridgeWays.push({ pts: r.p, a, b, oneway: (r.o ?? 0) as -1 | 0 | 1, w: r.w });
       }
     }
+    for (const c of cut) {
+      const n = c.pts.length;
+      this.crossWays.push({ ...c, a: nodeIds.get(key(c.pts[0], c.pts[1])) ?? -1, b: nodeIds.get(key(c.pts[n - 2], c.pts[n - 1])) ?? -1 });
+    }
   }
+
+  /**
+   * The stretches of a street for traffic (not a moat bridge's, not a footbridge on arches) left out where they
+   * cross the town's edge, as bridgeWays: 人民路 over 人民桥 (38.6,-1296.7), whose ends are no bridgeEnds (they make
+   * no junction) yet are ways out of town for the traffic (ISSUES V45 甲批). Only traffic.ts reads them.
+   */
+  readonly crossWays: { pts: number[]; a: number; b: number; oneway: -1 | 0 | 1; w: number }[] = [];
 
   /** Nodes a moat bridge's way ends on (it isn't an edge): one more street meeting there, the way out of town. */
   readonly bridgeEnds = new Set<number>();
@@ -402,6 +416,14 @@ export class Path {
     this.xs.push(x);
     this.ys.push(y);
     this.cum.push(this.cum[n - 1] + d);
+  }
+
+  /** Drops the points past distance d (the way ahead laid again from there: Traffic.keepIn). */
+  cut(d: number): void {
+    let n = this.cum.length;
+    while (n > 1 && this.cum[n - 1] > d + 1e-6) n--;
+    this.xs.length = this.ys.length = this.cum.length = n;
+    this.hint = Math.min(this.hint, Math.max(0, n - 2));
   }
 
   /** Drops points more than `keep` metres behind distance d. */

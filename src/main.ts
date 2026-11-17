@@ -1057,6 +1057,40 @@ async function main(): Promise<void> {
   let riding = 0;
   /** Last position inside the town, to put the player back if anything ever carries them past its edge. */
   const lastInside = { x: world.spawn.x, y: world.spawn.y };
+  /** Times the player's vehicle was put back over the town's edge (boundaryBrake didn't stop it): for the checks. */
+  let boundaryPulls = 0;
+  /**
+   * The player's vehicle heading out over the town's edge (the moat bridges, ISSUES V45 甲批收尾): its brakes go on
+   * as it nears the line, so it comes to a stop with its nose short of it, no harder than it can brake (Driver.fence),
+   * where before it stood dead at the line from any speed. Braking starts once half its brakes are needed, so it
+   * slows over 20–40 m from top speed; at a stop the pedal toward the line does nothing. Nothing is put on the
+   * carriageway (the traffic drives on over the bridges, user 11-17).
+   */
+  const boundaryBrake = (d: Driver): void => {
+    d.fence = 0;
+    if (!boundary || d.air || d.overturned) return;
+    const v = d.vehicle;
+    if (!inTown(v.x, v.y)) return;
+    const half = sizeOf(v)[1], brake = d.handling.brake, ahead = d.speed >= 0 ? 1 : -1;
+    const fx = Math.sin(v.heading), fy = -Math.cos(v.heading);
+    let vx = d.vx, vy = d.vy;
+    const sp = Math.hypot(vx, vy);
+    // (At a crawl or standing: the way it would go, the way it faces or backs.)
+    if (sp < 0.5) { vx = fx * ahead; vy = fy * ahead; }
+    const ux = vx / (Math.hypot(vx, vy) || 1), uy = vy / (Math.hypot(vx, vy) || 1);
+    const reach = (sp * sp) / brake + half + 4;
+    const t = boundary.crossing(v.x, v.y, v.x + ux * reach, v.y + uy * reach);
+    if (t < 0) {
+      // Stood with the line just behind (backing off it after the stop): reversing toward it does nothing.
+      if (sp < 0.5 && boundary.crossing(v.x, v.y, v.x - ux * (half + 2), v.y - uy * (half + 2)) >= 0) { d.fence = brake; d.fenceDir = (-ahead) as 1 | -1; }
+      return;
+    }
+    const room = t * reach - half - 0.5;
+    const need = room > 0.05 ? (sp * sp) / (2 * room) : brake;
+    if (sp >= 0.5 && need < 0.5 * brake) return;
+    d.fence = sp < 0.5 ? brake : Math.min(brake, need);
+    d.fenceDir = ahead as 1 | -1;
+  };
   // Fallen out of the world, inside a house, boxed in (ISSUES P45): back onto the nearest pavement.
   const rescue = new Rescue(world, terrain, walls, roads, (pos, radius, z) => {
     fleet.resolveCircle(pos, radius, undefined, z);
@@ -2136,6 +2170,7 @@ async function main(): Promise<void> {
     get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
+    get boundaryPulls() { return boundaryPulls; },
   };
   // The regression checks (npm run check): run once the town is built and before the game starts
   // moving, so every run starts from the same state; results left on window.__checks.
@@ -2385,6 +2420,7 @@ async function main(): Promise<void> {
     } else if (driver) {
       // Stopping to get out: the throttle again and they think better of it.
       if (driver.halt && input.isDown('KeyW', 'ArrowUp')) driver.halt = false;
+      boundaryBrake(driver);
       driver.update(dt, input);
       const v = driver.vehicle;
       // A crash shakes the view; a hard one on a bike or scooter throws the rider off (ISSUES P25).
@@ -2470,6 +2506,8 @@ async function main(): Promise<void> {
       // In the town, or on the station's square (the ferry's the only way between, ISSUES B74).
       if (inTown(x, y) || atStation(x, y)) Object.assign(lastInside, { x, y });
       else if (driver) {
+        // (Only what boundaryBrake can't stop: off the ground, tumbling, knocked over the line.)
+        boundaryPulls++;
         Object.assign(driver.vehicle, lastInside);
         driver.speed = driver.slip = 0;
         fleet.sync(driver.vehicle);

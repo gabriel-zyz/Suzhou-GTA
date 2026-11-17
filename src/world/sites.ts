@@ -27,6 +27,26 @@ type Cell = keyof typeof CELLS;
 const uvOf = (c: Cell): Rect => { const [x, y, w, h] = CELLS[c]; return [(x + 1) / W, 1 - (y + h - 1) / H, (x + w - 1) / W, 1 - (y + 1) / H]; };
 const HEI = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 
+/**
+ * A 128 px square of the plain hoarding at (x, y): dark green panels under a white band over a yellow-and-black striped
+ * foot (西大营门 2022), grimed low down; `r` the random numbers. The town's edge on the bridges is shut to people with
+ * it too (boundary.ts, ISSUES V45 甲批).
+ */
+export function greenHoarding(g: CanvasRenderingContext2D, x: number, y: number, r: () => number): void {
+  g.fillStyle = '#1f5a3a';
+  g.fillRect(x, y, 128, 128);
+  for (let k = 0; k < 128; k += 16) { g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x + k, y, 1, 128); }
+  g.fillStyle = '#e9ebe6';
+  g.fillRect(x, y, 128, 12);
+  for (let k = -16; k < 128; k += 16) {
+    g.fillStyle = '#f2c21b';
+    g.beginPath(); g.moveTo(x + k, y + 128); g.lineTo(x + k + 8, y + 128); g.lineTo(x + k + 18, y + 114); g.lineTo(x + k + 10, y + 114); g.closePath(); g.fill();
+  }
+  g.fillStyle = 'rgba(20,20,20,0.85)';
+  for (let k = -8; k < 128; k += 16) { g.beginPath(); g.moveTo(x + k, y + 128); g.lineTo(x + k + 8, y + 128); g.lineTo(x + k + 18, y + 114); g.lineTo(x + k + 10, y + 114); g.closePath(); g.fill(); }
+  for (let i = 0; i < 30; i++) { g.fillStyle = `rgba(90,80,60,${r() * 0.2})`; g.fillRect(x + r() * 128, y + 60 + r() * 50, 2 + r() * 6, 2 + r() * 10); }
+}
+
 function paint(anisotropy: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = W;
@@ -52,21 +72,7 @@ function paint(anisotropy: number): THREE.CanvasTexture {
     g.fillText('外立面出新改造  文明施工', x + 128, y + 139.5, 186);
   }
   // Hoarding panels: green with a white band and a striped foot; blue profiled sheet.
-  {
-    const [x, y] = CELLS.green;
-    g.fillStyle = '#1f5a3a';
-    g.fillRect(x, y, 128, 128);
-    for (let k = 0; k < 128; k += 16) { g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x + k, y, 1, 128); }
-    g.fillStyle = '#e9ebe6';
-    g.fillRect(x, y, 128, 12);
-    for (let k = -16; k < 128; k += 16) {
-      g.fillStyle = '#f2c21b';
-      g.beginPath(); g.moveTo(x + k, y + 128); g.lineTo(x + k + 8, y + 128); g.lineTo(x + k + 18, y + 114); g.lineTo(x + k + 10, y + 114); g.closePath(); g.fill();
-    }
-    g.fillStyle = 'rgba(20,20,20,0.85)';
-    for (let k = -8; k < 128; k += 16) { g.beginPath(); g.moveTo(x + k, y + 128); g.lineTo(x + k + 8, y + 128); g.lineTo(x + k + 18, y + 114); g.lineTo(x + k + 10, y + 114); g.closePath(); g.fill(); }
-    for (let i = 0; i < 30; i++) { g.fillStyle = `rgba(90,80,60,${r() * 0.2})`; g.fillRect(x + r() * 128, y + 60 + r() * 50, 2 + r() * 6, 2 + r() * 10); }
-  }
+  greenHoarding(g, CELLS.green[0], CELLS.green[1], r);
   {
     const [x, y] = CELLS.blue;
     for (let k = 0; k < 128; k += 8) {
