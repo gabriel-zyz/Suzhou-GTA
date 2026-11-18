@@ -4,6 +4,7 @@
 //   kerb-band         路缘带（栏杆穿杆穿树、设施卡栏线、栏挡斑马线口、斑马线口净宽、杆叠杆、设施压人线、两轮车横栏、
 //                     慢行路和步道中间摆东西、车路断头接铺装口上没挡车物）
 //   frontage-empty    沿街空地（缩小版空段量回真实坐标，12 m 内 CMAB 楼占样本 ≥ 0.3）
+//   bare-land         街坊里成片光地、全城街坊楼占、独栋比例（只在单跑时量，不进 npm run check，丁批）
 // 量法照诊断 3A、3C（〇节为准）、3D、3B 的普查，数城内（古城范围）。量错的口径写在规则里，不进 known-spots。
 // 跑法：node scripts/plausibility.mjs [--json]；全表写 data/cache/invariants/plausibility.json。
 // 不在 build-mini 的 import 闭包里（只读）。
@@ -62,7 +63,8 @@ class Grid { constructor(c = 4) { this.c = c; this.m = new Map(); } add(x, y, v)
   near(x, y, r, f) { const c = this.c; for (let a = Math.floor((x - r) / c); a <= Math.floor((x + r) / c); a++) for (let b = Math.floor((y - r) / c); b <= Math.floor((y + r) / c); b++) for (const v of this.m.get(`${a},${b}`) ?? []) f(v); } }
 
 /** Per row: category → list of {at, town, what}. The value counts the in-town ones of the counted categories. */
-const rows = { 'things-in-water': {}, 'buildings-overlap': {}, 'kerb-band': {}, 'frontage-empty': {} };
+const rows = { 'things-in-water': {}, 'buildings-overlap': {}, 'kerb-band': {}, 'frontage-empty': {}, 'bare-land': {} };
+let bareSummary = null;
 const LIST_ONLY = new Set(['墙穿楼（只列）']);
 const put = (row, cat, x, y, what) => (rows[row][cat] ??= []).push({ at: at(x, y), x: R1(x), y: R1(y), town: inTown(x, y), what });
 
@@ -322,6 +324,172 @@ for (const f of fixtures) {
     const mx = mid[0] + mid[2] * (o0 + 6), my = mid[1] + mid[3] * (o0 + 6), [rx, ry] = unwarp(mx, my);
     put('frontage-empty', '沿街空着、现实 12 m 内有楼', mx, my, `${r.n >= 0 ? raw.names[r.n] : '无名'} ${run.side} 空 ${run.len} m，现实楼占 ${Math.round((100 * near) / s.length)}%，真实坐标 (${rx.toFixed(0)},${ry.toFixed(0)})`);
   }
+
+  // ---------- 5. bare-land (第 3 步丁批诊断) ----------
+  const t1 = Date.now();
+  // 街坊里的大片光地：没楼、没路（车道、路口补底、铺装街、人行道）、没水、没绿地广场绿化带、不是桥面店里台子的地，
+  // 照 surface-diff.mjs 的 __meant 口径（8 = 裸地）在 1 m 格上量。墙（院墙、园墙、庙墙、城墙、工地围挡）当隔断：
+  // 墙后面一块算一块。先腐蚀 2 m 再长回 2 m，楼与楼之间 4 m 以下的缝不算「大片」（缝另用覆盖率和独栋比例量）。
+  // 街坊 = 被车道、人行道、铺装街和水隔开的一块地。每个街坊记最大的一块光地，列全城前 30（值 = 城内 ≥ 300 m² 的街坊数）。
+  // 每块再查：地标范围（landmarks.mjs）、四级设施、OSM 里学校医院停车场操场工地的多边形、现实（core/CMAB）有楼的比例、扫街格。
+  // 只在单跑时量（约 40–76 秒）：npm run check 带 --json 调这里，不量这一项；要在 --json 里也量就加 --bare-land。
+  if (!JSON_OUT || process.argv.includes('--bare-land')) {
+    const TB = raw.boundary, X0 = Math.floor(Math.min(...TB.filter((_, i) => i % 2 === 0))) - 2, Y0 = Math.floor(Math.min(...TB.filter((_, i) => i % 2))) - 2;
+    const NX = Math.ceil(Math.max(...TB.filter((_, i) => i % 2 === 0))) + 2 - X0, NY = Math.ceil(Math.max(...TB.filter((_, i) => i % 2))) + 2 - Y0;
+    const N = NX * NY, K = new Uint8Array(N); // 0 城外 1 光地 2 楼 3 街面 4 水 5 绿地广场绿化带体育场 6 桥面店里台子高处 7 墙
+    const BLD = 2, STREET = 3, WATER = 4, GREEN = 5, OTHER = 6, WALL = 7;
+    // Scanline fill of a flat ring on the cell centres: f(index) for each cell inside.
+    const scan = (p, f) => {
+      let y0 = Infinity, y1 = -Infinity; for (let i = 1; i < p.length; i += 2) { y0 = Math.min(y0, p[i]); y1 = Math.max(y1, p[i]); }
+      for (let j = Math.max(0, Math.ceil(y0 - Y0 - 0.5)); j <= Math.min(NY - 1, Math.floor(y1 - Y0 - 0.5)); j++) {
+        const y = Y0 + j + 0.5, xs = [];
+        for (let i = 0, k = p.length - 2; i < p.length; k = i, i += 2) if ((p[i + 1] > y) !== (p[k + 1] > y)) xs.push(p[i] + ((y - p[i + 1]) * (p[k] - p[i])) / (p[k + 1] - p[i + 1]));
+        xs.sort((a, b) => a - b);
+        for (let q = 0; q + 1 < xs.length; q += 2) for (let i = Math.max(0, Math.ceil(xs[q] - X0 - 0.5)); i <= Math.min(NX - 1, Math.floor(xs[q + 1] - X0 - 0.5)); i++) f(j * NX + i);
+      }
+    };
+    scan(TB, (k) => { K[k] = 1; });
+    const flatP = (p) => (Array.isArray(p[0]) ? p.flat() : p);
+    for (const b of W.buildings) if (!b.lf) scan(b.p, (k) => { if (K[k]) K[k] = BLD; });
+    const civicRings = [];
+    for (const [key, stride] of [['stadium', 7], ['courts', 6]]) { const a = (W.civic ?? {})[key] ?? []; for (let i = 0; i + stride - 1 < a.length; i += stride) { const [cx, cy, an, hl, hw] = a.slice(i, i + 5), c = Math.cos(an), s = Math.sin(an), L = hl + 2, H = hw + 2; civicRings.push([[-L, -H], [L, -H], [L, H], [-L, H]].flatMap(([u, v]) => [cx + u * c - v * s, cy + u * s + v * c])); } }
+    const soft = new Uint8Array(N); // 绿地、广场、体育场：在楼、街、水之后才算
+    for (const q of [...(W.plazas ?? []), ...(W.green ?? [])]) scan(flatP(q.p), (k) => { soft[k] = 1; });
+    for (const p of civicRings) scan(p, (k) => { soft[k] = 1; });
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i; if (K[k] !== 1) continue;
+      const x = X0 + i + 0.5, y = Y0 + j + 0.5;
+      if (terrain.inWater(x, y)) K[k] = terrain.roadSurfaceAt(x, y) > 0 ? OTHER : WATER;
+      else if (terrain.deckAt(x, y) || G.shops.roomAt(x, y) || terrain.platformAt(x, y, 1) !== null) K[k] = OTHER;
+      else if (G.belts.contains(x, y)) K[k] = GREEN;
+      else if (terrain.roadSurfaceAt(x, y) > 0 || terrain.junctionFillAt(x, y) || G.paved.paves(x, y) || G.pavements.contains(x, y)) K[k] = STREET;
+      else if (soft[k]) K[k] = GREEN;
+      else if (terrain.heightAt(x, y, 100) > 0.6) K[k] = OTHER;
+    }
+    // Walls as partitions: only cut the bare ground.
+    const stroke = (ax, ay, bx, by, hw, v, only = 1) => {
+      const L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.4));
+      for (let s = 0; s <= n; s++) { const x = ax + ((bx - ax) * s) / n, y = ay + ((by - ay) * s) / n; const r = Math.ceil(hw);
+        for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const i = Math.floor(x - X0) + di, j = Math.floor(y - Y0) + dj; if (i < 0 || j < 0 || i >= NX || j >= NY) continue; const cx = X0 + i + 0.5, cy = Y0 + j + 0.5; if (Math.hypot(cx - x, cy - y) > hw + 0.5) continue; const k = j * NX + i; if (K[k] === only) K[k] = v; } }
+    };
+    const Y = W.yardWalls ?? []; for (let i = 0; i + 3 < Y.length; i += 4) stroke(Y[i], Y[i + 1], Y[i + 2], Y[i + 3], 0.2, WALL);
+    const SW = W.streetWalls ?? []; for (let i = 0; i + 4 < SW.length; i += 5) stroke(SW[i], SW[i + 1], SW[i + 2], SW[i + 3], 0.3, WALL);
+    for (const w of W.gardenWalls ?? []) { const p = flatP(w); for (let i = 0; i + 3 < p.length; i += 2) stroke(p[i], p[i + 1], p[i + 2], p[i + 3], 0.3, WALL); }
+    for (const w of W.cityWalls ?? []) { const p = flatP(Array.isArray(w) ? w : w.p); for (let i = 0; i + 3 < p.length; i += 2) stroke(p[i], p[i + 1], p[i + 2], p[i + 3], 5.4, OTHER); }
+    const siteMark = new Uint8Array(N), ST = W.sites ?? [];
+    for (let i = 0; i + 6 < ST.length; i += 7) { stroke(ST[i], ST[i + 1], ST[i + 2], ST[i + 3], 0.3, WALL); const hw = 6; const L = Math.hypot(ST[i + 2] - ST[i], ST[i + 3] - ST[i + 1]); for (let s = 0; s <= L; s += 1) { const x = ST[i] + ((ST[i + 2] - ST[i]) * s) / L, y = ST[i + 1] + ((ST[i + 3] - ST[i + 1]) * s) / L; for (let o = -hw; o <= hw; o++) { const ii = Math.floor(x - X0 + o), jj = Math.floor(y - Y0); for (let d = -hw; d <= hw; d++) { const j2 = jj + d; if (ii >= 0 && j2 >= 0 && ii < NX && j2 < NY) siteMark[j2 * NX + ii] = 1; } } } }
+    // Chamfer distance (3-4) to the nearest cell that isn't bare ground.
+    const D = new Uint16Array(N);
+    for (let k = 0; k < N; k++) D[k] = K[k] === 1 ? 65535 : 0;
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const k = j * NX + i; if (!D[k]) continue; let d = D[k];
+      if (i > 0) d = Math.min(d, D[k - 1] + 3); if (j > 0) { d = Math.min(d, D[k - NX] + 3); if (i > 0) d = Math.min(d, D[k - NX - 1] + 4); if (i < NX - 1) d = Math.min(d, D[k - NX + 1] + 4); } D[k] = d; }
+    for (let j = NY - 1; j >= 0; j--) for (let i = NX - 1; i >= 0; i--) { const k = j * NX + i; if (!D[k]) continue; let d = D[k];
+      if (i < NX - 1) d = Math.min(d, D[k + 1] + 3); if (j < NY - 1) { d = Math.min(d, D[k + NX] + 3); if (i < NX - 1) d = Math.min(d, D[k + NX + 1] + 4); if (i > 0) d = Math.min(d, D[k + NX - 1] + 4); } D[k] = d; }
+    const CORE = 6; // 2 m
+    const lab = new Int32Array(N).fill(-1), blobs = [], stack = new Int32Array(N);
+    for (let k0 = 0; k0 < N; k0++) {
+      if (D[k0] < CORE || lab[k0] >= 0) continue;
+      const id = blobs.length, B = { id, cells: 0, core: 0, sx: 0, sy: 0, maxD: 0, seeds: [] }; blobs.push(B);
+      let sp = 0; stack[sp++] = k0; lab[k0] = id;
+      while (sp) { const k = stack[--sp], i = k % NX, j = (k - i) / NX; B.core++; B.seeds.push(k); B.maxD = Math.max(B.maxD, D[k]);
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue; const q = jj * NX + ii; if (lab[q] < 0 && D[q] >= CORE) { lab[q] = id; stack[sp++] = q; } } }
+    }
+    // Grow each core back by 2 m through bare ground (breadth first, all blobs together).
+    let front = blobs.flatMap((B) => B.seeds);
+    for (let step = 0; step < 2; step++) { const next = []; for (const k of front) { const i = k % NX, j = (k - i) / NX; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue; const q = jj * NX + ii; if (K[q] === 1 && lab[q] < 0) { lab[q] = lab[k]; next.push(q); } } } front = next; }
+    let bareAll = 0, town = 0;
+    const edge = blobs.map(() => new Uint32Array(8));
+    for (let k = 0; k < N; k++) {
+      if (K[k]) town++;
+      if (K[k] === 1) bareAll++;
+      const id = lab[k]; if (id < 0) continue;
+      const B = blobs[id], i = k % NX, j = (k - i) / NX; B.cells++; B.sx += i; B.sy += j; B.site = (B.site ?? 0) + siteMark[k];
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue; const q = jj * NX + ii; if (lab[q] !== id) edge[id][K[q] === 1 ? 1 : K[q]]++; }
+    }
+    // Blocks: connected ground between streets and water (4-connected).
+    const blk = new Int32Array(N).fill(-1), blocks = [];
+    for (let k0 = 0; k0 < N; k0++) {
+      if (blk[k0] >= 0 || !K[k0] || K[k0] === STREET || K[k0] === WATER) continue;
+      const id = blocks.length, Q = { id, cells: 0, bld: 0, open: 0 }; blocks.push(Q);
+      let sp = 0; stack[sp++] = k0; blk[k0] = id;
+      while (sp) { const k = stack[--sp], i = k % NX, j = (k - i) / NX; Q.cells++; if (K[k] === BLD) Q.bld++; if (K[k] === GREEN || K[k] === OTHER) Q.open++;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= NX || jj >= NY) continue; const q = jj * NX + ii; if (blk[q] < 0 && K[q] && K[q] !== STREET && K[q] !== WATER) { blk[q] = id; stack[sp++] = q; } } }
+    }
+    // Detached houses: no other building within 0.5 m (ring to ring), by block.
+    for (const q of B) {
+      if (q.b.lf) continue;
+      const cx = (q.x0 + q.x1) / 2, cy = (q.y0 + q.y1) / 2, ci = Math.floor(cx - X0), cj = Math.floor(cy - Y0);
+      if (ci < 0 || cj < 0 || ci >= NX || cj >= NY) continue;
+      const Qb = blocks[blk[cj * NX + ci]]; if (!Qb) continue;
+      let touch = false;
+      for (let gx = Math.floor((q.x0 - 0.5) / BG); gx <= Math.floor((q.x1 + 0.5) / BG) && !touch; gx++) for (let gy = Math.floor((q.y0 - 0.5) / BG); gy <= Math.floor((q.y1 + 0.5) / BG) && !touch; gy++) for (const o of bgrid.get(gx + ',' + gy) ?? []) {
+        if (o === q || o.b.lf || o.x0 > q.x1 + 0.5 || o.x1 < q.x0 - 0.5 || o.y0 > q.y1 + 0.5 || o.y1 < q.y0 - 0.5) continue;
+        let d = Infinity; for (let i = 0; i < q.b.p.length; i += 2) d = Math.min(d, ringD(q.b.p[i], q.b.p[i + 1], o.b.p)); for (let i = 0; i < o.b.p.length; i += 2) d = Math.min(d, ringD(o.b.p[i], o.b.p[i + 1], q.b.p));
+        if (d <= 0.5 || inRing(q.b.p[0], q.b.p[1], o.b.p)) { touch = true; break; }
+      }
+      Qb.n = (Qb.n ?? 0) + 1; if (!touch) Qb.alone = (Qb.alone ?? 0) + 1;
+    }
+    // OSM polygons that say what open land is (学校、医院、停车场、操场、工地…), projected and warped onto the compact map.
+    const osmKinds = [];
+    try {
+      const osm = JSON.parse(readFileSync('data/raw/suzhou-core.osm.json', 'utf8'));
+      const S = 31.289, Wl = 120.596, Nl = 31.334, E = 120.645, lat0 = (S + Nl) / 2, lon0 = (Wl + E) / 2, phi = (lat0 * Math.PI) / 180;
+      const MLAT = 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi), MLON = 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi);
+      const pr = ({ lat, lon }) => warp((lon - lon0) * MLON, (lat - lat0) * MLAT);
+      const KIND = (t) => (['school', 'university', 'college', 'kindergarten'].includes(t.amenity) ? '学校' : t.amenity === 'hospital' ? '医院' : t.amenity === 'parking' ? '停车场'
+        : ['pitch', 'stadium', 'sports_centre', 'track', 'playground'].includes(t.leisure) ? '操场' : ['construction', 'brownfield'].includes(t.landuse) ? '工地'
+        : t.leisure === 'park' || t.leisure === 'garden' ? '公园园林' : t.place === 'square' || t.highway === 'pedestrian' && t.area === 'yes' ? '广场' : t.historic || t.tourism === 'attraction' ? '名胜' : t.landuse === 'religious' || t.amenity === 'place_of_worship' ? '寺观' : null);
+      for (const el of osm.elements) {
+        const t = el.tags ?? {}, kind = KIND(t); if (!kind) continue;
+        const rings = el.type === 'way' && el.geometry?.length > 3 ? [el.geometry] : el.type === 'relation' ? (el.members ?? []).filter((m) => m.role === 'outer' && m.geometry?.length > 3).map((m) => m.geometry) : [];
+        for (const g of rings) { const p = g.flatMap(pr); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } osmKinds.push({ kind, name: t.name ?? '', p, x0, y0, x1, y1 }); }
+      }
+    } catch { /* no raw OSM: the column stays empty */ }
+    const { landmarkAt, TIER4 } = await import('./lib/landmarks.mjs');
+    const { cellBox, sweptCells } = await import('./lib/sweepCells.mjs');
+    const lmAt = landmarkAt(raw), passed = new Set(sweptCells(process.cwd()).map((c) => c.id));
+    const cellOf = (x, y) => { for (const c of 'ABCDEFGH') for (let r = 1; r <= 10; r++) { const [a, b, cc, d] = cellBox(c + r); if (x >= a && x < cc && y >= b && y < d) return c + r; } return '?'; };
+    // The biggest blob of each block; then the town's top 30.
+    const best = new Map();
+    for (const Bb of blobs) {
+      if (Bb.cells < 30) continue;
+      const i = Math.round(Bb.sx / Bb.cells), j = Math.round(Bb.sy / Bb.cells);
+      let k = Bb.seeds[0]; for (const s of Bb.seeds) { if (D[s] === Bb.maxD) { k = s; break; } }
+      Bb.x = X0 + i + 0.5; Bb.y = Y0 + j + 0.5; Bb.kx = X0 + (k % NX) + 0.5; Bb.ky = Y0 + Math.floor(k / NX) + 0.5; Bb.block = blk[k];
+      const o = best.get(Bb.block); if (!o || o.cells < Bb.cells) best.set(Bb.block, Bb);
+    }
+    const top = [...best.values()].filter((b) => b.cells >= 300 && inTown(b.kx, b.ky)).sort((a, b) => b.cells - a.cells);
+    for (const Bb of top) {
+      const e = edge[Bb.id], tot = e.reduce((a, b) => a + b, 0) || 1, pc = (v) => Math.round((100 * v) / tot);
+      // Samples over the blob (every ~3rd cell of the core, up to 400).
+      const samp = Bb.seeds.filter((_, n) => n % Math.max(1, Math.floor(Bb.seeds.length / 400)) === 0).map((s) => [X0 + (s % NX) + 0.5, Y0 + Math.floor(s / NX) + 0.5]);
+      let real = 0; const osmHit = {}; const lm = {};
+      for (const [x, y] of samp) {
+        const [rx, ry] = unwarp(x, y); if (coreBldg(rx, ry)) real++;
+        for (const o of osmKinds) if (x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && inRing(x, y, o.p)) { const key = o.kind + (o.name ? '·' + o.name : ''); osmHit[key] = (osmHit[key] ?? 0) + 1; }
+        const L = lmAt(x, y); if (L) lm[`${L.tier}级${L.name}`] = (lm[`${L.tier}级${L.name}`] ?? 0) + 1;
+      }
+      const [rx, ry] = unwarp(Bb.kx, Bb.ky), cell = cellOf(rx, ry);
+      const t4 = TIER4.filter((t) => t.at && Math.hypot(t.at[0] - Bb.kx, t.at[1] - Bb.ky) < 70).map((t) => t.name);
+      const Qb = blocks[Bb.block];
+      Object.assign(Bb, {
+        area: Bb.cells, radius: +(Bb.maxD / 3).toFixed(1), real: Math.round((100 * real) / samp.length),
+        osm: Object.entries(osmHit).filter(([, v]) => v / samp.length >= 0.2).map(([k, v]) => `${k} ${Math.round((100 * v) / samp.length)}%`),
+        landmark: Object.entries(lm).filter(([, v]) => v / samp.length >= 0.2).map(([k, v]) => `${k} ${Math.round((100 * v) / samp.length)}%`), tier4: t4,
+        rim: { 楼: pc(e[BLD]), 街: pc(e[STREET]), 水: pc(e[WATER]), 绿广场: pc(e[GREEN]), 墙: pc(e[WALL]), 其它: pc(e[OTHER] + e[0]) },
+        yard: e[STREET] / tot < 0.05 && (e[BLD] + e[WALL]) / tot >= 0.8, site: Bb.site > Bb.cells * 0.3,
+        blockArea: Qb.cells, cover: Math.round((100 * Qb.bld) / Math.max(1, Qb.cells - Qb.open)), alone: Qb.n ? Math.round((100 * (Qb.alone ?? 0)) / Qb.n) : null, houses: Qb.n ?? 0,
+        real0: [Math.round(rx), Math.round(ry)], cell, passed: passed.has(cell),
+      });
+    }
+    // Town-wide: blocks' cover and detached share (houses ≥ 5 in the block).
+    let cb = 0, cn = 0, an = 0, aa = 0; for (const Q of blocks) { if (Q.cells < 200) continue; cb += Q.bld; cn += Q.cells - Q.open; if (Q.n >= 5) { an += Q.n; aa += Q.alone ?? 0; } }
+    for (const Bb of top) put('bare-land', '街坊里 ≥ 300 m² 的光地（每街坊最大一块）', Bb.kx, Bb.ky, `${Bb.area} m²`);
+    for (const Bb of top.filter((b) => b.area >= 1000)) put('bare-land', '其中 ≥ 1000 m²（只列）', Bb.kx, Bb.ky, `${Bb.area} m²`);
+    LIST_ONLY.add('其中 ≥ 1000 m²（只列）');
+    const table = top.map((b, n) => ({ 名次: n + 1, 点: [R1(b.kx), R1(b.ky)], 重心: [R1(b.x), R1(b.y)], 面积: b.area, 最宽半径: b.radius, 院内: b.yard, 工地: b.site, 四周: b.rim, 街坊面积: b.blockArea, 街坊楼占: b.cover, 街坊独栋: b.alone, 街坊楼数: b.houses, 现实有楼: b.real, OSM: b.osm, 地标: b.landmark, 四级: b.tier4, 真实坐标: b.real0, 格: b.cell + (b.passed ? '✓' : '') }));
+    bareSummary = { 城内格: town, 光地: bareAll, 光地占: +((100 * bareAll) / town).toFixed(1), 成片块数_ge300: top.length, 成片面积_ge300: top.reduce((a, b) => a + b.area, 0), 全城街坊楼占: Math.round((100 * cb) / cn), 全城独栋比例: Math.round((100 * aa) / an), 秒: +((Date.now() - t1) / 1000).toFixed(1), 前30: table.slice(0, 30), 全部: table };
+  }
 }
 
 // ---------- out ----------
@@ -331,7 +499,9 @@ const results = Object.entries(rows).map(([id, cats]) => {
   return { id, value, byCat };
 });
 mkdirSync('data/cache/invariants', { recursive: true });
+if (bareSummary) writeFileSync('data/cache/invariants/bare-land.json', JSON.stringify(bareSummary, null, 1));
 writeFileSync('data/cache/invariants/plausibility.json', JSON.stringify({ seconds: +((Date.now() - t0) / 1000).toFixed(1), results, rows }, null, 1));
 if (JSON_OUT) console.log(JSON.stringify({ seconds: +((Date.now() - t0) / 1000).toFixed(1), results }));
 else for (const r of results) { console.log(`${r.id}\t${r.value}`); for (const [c, v] of Object.entries(r.byCat)) console.log(`  ${c}\t城内 ${v.城内}\t全城 ${v.全城}${v.counted ? '' : '\t（只列）'}`); }
+if (bareSummary && !JSON_OUT) { const { 前30, 全部, ...rest } = bareSummary; console.log('bare-land 总数', JSON.stringify(rest)); for (const r of 前30) console.log(`  #${r.名次} ${r.点} ${r.面积} m² 半径${r.最宽半径} 楼占${r.街坊楼占}% 独栋${r.街坊独栋}% 现实楼${r.现实有楼}% ${r.院内 ? '院内 ' : ''}${r.工地 ? '工地 ' : ''}${r.地标.join(',')} ${r.OSM.join(',')} ${r.四级.join(',')} 格${r.格} 四周${JSON.stringify(r.四周)}`); }
 process.exit(0);
