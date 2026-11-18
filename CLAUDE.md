@@ -32,7 +32,7 @@
 
 - 改路面、人行道、标线、沿街房子退后之前，先看 [docs/road-standard.md](docs/road-standard.md)。
 - 每条路属于哪一类由 `scripts/lib/roadStandard.mjs` 决定（道路数据的 `s`）。归错了就改那里的名单，不要在渲染代码里单独处理某条路。例外：地标范围内可以为这一处写专门的代码，集中放在带地标名字的段落里；非地标仍然不许（用户 11-17）。
-- 改画面（材质、贴图、灯光、人物、车辆、树和绿化、新道具）之前，先看美术设计稿 [docs/art-style.html](docs/art-style.html)（`npm run dev` 后打开 `/docs/art-style.html`）和 docs/ISSUES.md 的 B19。美术只有一套说法（用户 11-16）：圣安地列斯画法打底（模型面数低，明暗、脏旧、褶皱画在贴图上），立面照立体标准（ISSUES B102）加凹凸；颜色上地标照实物，非地标沿用现有色值并和周围协调。和设计稿有出入时，以游戏里实际做成的样子为准。各步的做法见 ISSUES 的 B20、B21、G6、P6、V6。
+- 改画面（材质、贴图、灯光、人物、车辆、树和绿化、新道具）之前，先看美术设计稿 [docs/art-style.html](docs/art-style.html)（`npm run dev` 后打开 `/docs/art-style.html`）和 docs/ISSUES.md 的 B19。美术只有一套说法（用户 11-16；11-19 用户定去掉原来的画法打底那一句）：立面照立体标准（ISSUES B102）加凹凸；颜色上地标照实物，非地标沿用现有色值并和周围协调。和设计稿有出入时，以游戏里实际做成的样子为准。各步的做法见 ISSUES 的 B20、B21、G6、P6、V6。
 - 各层路面画出来的高度统一放在 `src/world/surfaceLevels.ts`。新加的面要画在哪一层就从这里取，人和车站的高度（`Terrain.heightAt`）跟着走，否则脚和车轮会陷进去或悬空（ISSUES R18）。
 
 ## 问题记录
