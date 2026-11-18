@@ -2443,7 +2443,8 @@ interface BuildingPlace {
 export class BuildingDetails {
   /** Building indices by chunk key. */
   private readonly byChunk = new Map<number, number[]>();
-  private readonly live = new Map<number, { mesh: THREE.Mesh; cx: number; cy: number; r: number }>();
+  /** Chunks built (mesh null: none of its buildings has any detail, so nothing to draw). */
+  private readonly live = new Map<number, { mesh: THREE.Mesh | null; cx: number; cy: number; r: number }>();
   /** Chunks building, nearest first: refilled when the camera has moved a chunk. */
   private wanted: number[] = [];
   private lastCx = NaN;
@@ -2486,12 +2487,14 @@ export class BuildingDetails {
     for (const [k, c] of this.live) {
       const d = Math.hypot(c.cx - x, c.cy - y) - radius;
       if (d > drop) {
-        this.group.remove(c.mesh);
-        c.mesh.geometry.dispose();
+        if (c.mesh) {
+          this.group.remove(c.mesh);
+          c.mesh.geometry.dispose();
+        }
         this.live.delete(k);
         continue;
       }
-      c.mesh.visible = Math.hypot(c.cx - x, c.cy - y) - c.r < shown;
+      if (c.mesh) c.mesh.visible = Math.hypot(c.cx - x, c.cy - y) - c.r < shown;
     }
     const cx = Math.floor(x / DETAIL_CHUNK), cy = Math.floor(y / DETAIL_CHUNK);
     if (cx !== this.lastCx || cy !== this.lastCy || reach !== this.lastReach) {
@@ -2533,7 +2536,13 @@ export class BuildingDetails {
     }
     const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
     const cx = (i + 0.5) * DETAIL_CHUNK, cy = (j + 0.5) * DETAIL_CHUNK;
-    const mesh = new THREE.Mesh(builder.triangleCount ? builder.build() : new THREE.BufferGeometry(), this.material);
+    // (A chunk none of whose buildings has any detail gets no mesh: an empty geometry has no normals, so three drew it
+    // flat-shaded, where the facade shader's vNormal doesn't exist, and the console showed a shader compile error, B169.)
+    if (!builder.triangleCount) {
+      this.live.set(k, { mesh: null, cx, cy, r: 0 });
+      return;
+    }
+    const mesh = new THREE.Mesh(builder.build(), this.material);
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     mesh.geometry.computeBoundingSphere();

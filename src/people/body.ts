@@ -589,8 +589,12 @@ export const CARRIED: Partial<Record<PropKind, [x: number, y: number, z: number,
   melon: [0, BODY.torso * 0.28, 0.205 * 0.86 * 0.58 + 0.18, 0.138],
 };
 
+/** The umbrella (propGeometry): the canopy's middle this far up the shaft from the grip, the shaft leaning by this. */
+export const UMBRELLA_CANOPY = 0.82;
+export const UMBRELLA_TILT = new THREE.Euler(-0.28, 0, -0.1);
+
 export const PROP_FRAME: Record<PropKind, Frame> = {
-  phone: 'rHand', fan: 'rHand', umbrella: 'spine', basket: 'lHand', briefcase: 'rHand', handbag: 'rHand', shopping: 'rHand',
+  phone: 'rHand', fan: 'rHand', umbrella: 'rHand', basket: 'lHand', briefcase: 'rHand', handbag: 'rHand', shopping: 'rHand',
   cane: 'rHand', coffee: 'rHand', tea: 'rHand', tanghulu: 'rHand', flowers: 'lHand', broom: 'hips', parcel: 'spine', rod: 'spine',
   foldfan: 'rHand', flag: 'rHand', birdcage: 'rHand', clutch: 'rHand', ball: 'lHand', beer: 'rHand', melon: 'spine',
   glasses: 'head', sunglasses: 'head', aviators: 'head', backpack: 'spine', tote: 'spine', satchel: 'spine', chain: 'spine', camera: 'spine', guitar: 'spine',
@@ -613,12 +617,14 @@ export function propGeometry(kind: PropKind, d: Detail): THREE.BufferGeometry {
       paint(new THREE.TorusGeometry(0.12, 0.007, 4, seg + 6).translate(0, -0.21, 0), BROWN),
     ]);
     case 'umbrella': {
-      // Over the right shoulder, held in front of the chest.
-      const tilt = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-0.5, 0, 0.35)).setPosition(-0.12, T * 0.72, 0.17);
+      // Held in the right hand (figures.ts puts it at the grip, upright in the body's frame, not turned with the hand):
+      // the handle just below the fist, the shaft leaning a little back and in so the canopy is over the head (ISSUES
+      // B167: it hung off the chest at a slant and floated beside the figure when the clip's arm was elsewhere).
+      const tilt = new THREE.Matrix4().makeRotationFromEuler(UMBRELLA_TILT);
       return merge([
-        paint(new THREE.CylinderGeometry(0.008, 0.008, 0.95, 6).translate(0, 0.475, 0), BROWN),
-        paint(new THREE.ConeGeometry(0.56, 0.22, d.fine ? 20 : 10, 1, true).translate(0, 0.86, 0), W),
-        paint(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 4).translate(0, 0.86, 0), BROWN),
+        paint(new THREE.CylinderGeometry(0.009, 0.009, 1.02, 6).translate(0, 0.41, 0), BROWN),
+        paint(new THREE.ConeGeometry(0.56, 0.22, d.fine ? 20 : 10, 1, true).translate(0, UMBRELLA_CANOPY, 0), W),
+        paint(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 4).translate(0, UMBRELLA_CANOPY, 0), BROWN),
       ]).applyMatrix4(tilt);
     }
     case 'basket': return merge([

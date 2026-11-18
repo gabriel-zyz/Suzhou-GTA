@@ -818,11 +818,22 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
   const kitFaces = hasKit ? kitAtlas(world, kitUsed, anisotropy) : null;
   let kit = new Merger();
-  /** Little flowers over a planter's top: `count` four-sided heads within hx × hz, at about height y. */
+  /**
+   * Little flowers over a planter's top: `count` clumps within hx × hz at about height y, each a tuft of leaves with a
+   * few small flat petal heads in it (ISSUES B167: one big faceted head each read as a gem).
+   */
   const blooms = (hx: number, hz: number, y: number, seed: number, colours: string[], count = 8) => {
     let s = (seed * 2654435761) >>> 0;
     const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-    for (let k = 0; k < count; k++) add(new THREE.OctahedronGeometry(0.07), at((rnd() * 2 - 1) * hx, y + rnd() * 0.08, (rnd() * 2 - 1) * hz), C(colours[k % colours.length]));
+    const leaf = C('#46702c');
+    for (let k = 0; k < count; k++) {
+      const cx = (rnd() * 2 - 1) * hx, cz = (rnd() * 2 - 1) * hz, cy = y + rnd() * 0.04, col = C(colours[k % colours.length]);
+      add(new THREE.IcosahedronGeometry(0.09, 0).scale(1, 0.5, 1), at(cx, cy - 0.02, cz), leaf);
+      for (let j = 0; j < 4; j++) {
+        const a = rnd() * Math.PI * 2, r = 0.015 + rnd() * 0.045;
+        add(new THREE.OctahedronGeometry(0.028, 0).scale(1, 0.55, 1), at(cx + Math.cos(a) * r, cy + 0.025 + rnd() * 0.02, cz + Math.sin(a) * r), col);
+      }
+    }
   };
   /** Street furniture (ISSUES G14; art-style.html「街道设施」): local +z is `face`, x across it, y up. */
   const addKit = (kind: number, n: number, i: number) => {

@@ -44,7 +44,7 @@ import { CHROME, gpuFlags } from './lib/chrome.mjs';
  */
 const CHECKS = {
   'typecheck': ['类型检查和打包', '—', 0],
-  'load-errors': ['载入无报错', '—', 0],
+  'load-errors': ['载入无报错：载入、跑完检查、再在城里十处转一圈，控制台没有报错（含着色器编译错误）', 'B169', 0],
   'shop-names': ['店名不违规', 'B13 B14 B17', 3],
   'buildings-on-streets': ['城内房子不压车道、人行道（栋）', 'R5 B28', 3],
   'phone-notice': ['手机提示', 'F5', 8],
@@ -155,7 +155,7 @@ const CHECKS = {
   'key-latency': ['按键延迟：走路、跳、开车、骑电动车按下键到画面开始动不超过 100 ms（超的次数）', 'ROADMAP 6', 6],
   'day-night': ['昼夜：日出日落照设计稿、正午太阳在南；光一分钟一分钟变不跳；夜里路灯亮照地、窗户六成亮，十点后关店、后半夜窗户少；摆渡船 9:00–17:30 开（不对的项数）', 'B80', 8],
   'weather': ['天气：晴阴雨雾几小时一换、慢慢过渡，雾只在冬天早上，梅雨季雨多，雨停路慢慢干；阴天没影子，雨天雾拉近有雨丝车开灯，大雾几十米（不对的项数）', 'B81', 8],
-  'rain-details': ['雨天细节：街上人少、骑车的少、车慢；店里屋檐下桥底不下雨；雨夜招牌在湿地上有倒影（不对的项数）', 'B82', 8],
+  'rain-details': ['雨天细节：街上人少、骑车的少、车慢；打伞的伞握在手里、罩住头、伞柄竖直；店里屋檐下桥底不下雨；雨夜招牌在湿地上有倒影（不对的项数）', 'B82', 8],
   'frame-ms': ['帧率（出生点单帧 ms）', 'F4 F7', 8, 'info'],
   'heap-mb': ['内存（JS 堆 MB，跑完检查后）', 'F5 F6', 8, 'info'],
 };
@@ -856,6 +856,24 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     if (out.error) throw new Error(`检查脚本出错：${out.error}`);
     for (const r of out) record(r.id, r.value, r.detail);
     if (!only || only.includes('load-errors')) {
+      // A walk round town first (ISSUES B169): a material compiles the first time something drawn with it comes into
+      // view, and the house details stream in by the camera, so an error that only shows somewhere (an empty detail
+      // chunk drawn flat-shaded, the facade shader's vNormal missing) never showed at the spawn. Ten points over the
+      // old town and (237,1038), where that one was; at each the player stands, the view turns round once.
+      const WALK = [[237.2, 1038.2], [547.5, -97], [543.4, -966.2], [-635.8, 994.6], [-94.9, -208], [-430, -375], [-339.1, -530.5], [-426.8, -1350], [-1008.6, 63.4], [814, -28]];
+      for (const [x, y] of WALK) {
+        await page.evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); return true; })()`);
+        for (let k = 0; k < 4; k++) {
+          await page.evaluate(`(() => { const g = window.__game, c = g.camera, a = ${k} * Math.PI / 2, h = g.player.position.y + 1.6; g.view.update = () => {}; c.position.set(${x} - Math.cos(a), h, -${y} + Math.sin(a)); c.lookAt(${x} + Math.cos(a) * 40, h - 0.4, -${y} - Math.sin(a) * 40); c.updateMatrixWorld(); g.houseDetails.update(${x}, ${y}, Infinity); g.renderer.render(g.scene, c); return true; })()`);
+          await sleep(600);
+        }
+        // Everything shown here compiled too, in view or not (that empty chunk's bounds sat at the origin, so it only
+        // drew looking that way).
+        await page.evaluate('(() => { const g = window.__game; g.renderer.compile(g.scene, g.camera); return true; })()');
+      }
+      // A program's compile log is only read the first time it's used: read them all, so a broken one says so.
+      await page.evaluate('(() => { for (const p of window.__game.renderer.info.programs) p.getUniforms(); return true; })()');
+      await sleep(500);
       // The pointer-lock refusal only happens in a browser nobody is looking at.
       const errors = page.errors.filter((e) => !/pointer ?lock/i.test(e ?? ''));
       record('load-errors', errors.length, errors.slice(0, 5).map((e) => String(e).split('\n')[0]));

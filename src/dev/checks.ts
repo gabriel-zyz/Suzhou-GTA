@@ -15,7 +15,8 @@ import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
 import {  PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
 import { setSteering, steering } from '../vehicles/steering';
-import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook } from '../people/figures';
+import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook, type Pose, type UmbrellaProbe } from '../people/figures';
+import { ON_PHONE, ownStyle, type Gait } from '../people/mocap';
 import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
 import { centreTopOf } from '../vehicles/cycles';
 import { KIND } from '../vehicles/parts';
@@ -4250,6 +4251,87 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       g.traffic.reset();
       g.crowd.reset();
     }
+    // Umbrellas (ISSUES B167): on 临顿路, 观前街 and two spots on 人民路 in heavy rain, each seed a run of its own; from the 10th second three of
+    // those under an umbrella are made to take a phone call, stagger and run off. Each person under an umbrella
+    // is wrong if ever: the arm holding it isn't posed for it (left to the clip) or is the one at the ear; the
+    // canopy's middle more than 0.25 m to the side of the head's, below the top of the head or more than 0.5 m
+    // over it; the stick 20° or more off the vertical; the stick through the head.
+    const umbrellas = { people: 0, wrong: 0, kinds: new Map<string, [number, number]>(), why: new Map<string, number>() };
+    type Walker = { pose: Pose; speed: number; x: number; y: number; heading: number; reel: number; gait: Gait };
+    const crowd = g.crowd as unknown as { peds: Walker[]; flee(p: Walker, x: number, y: number, seconds: number): void };
+    try {
+      for (const seed of SEEDS) for (const [ux, uy] of [[px, py], [-16, 75], [-112, -105.3], [-212.6, -606.1]]) {
+        RAIN.value = 1;
+        Math.random = seeded(seed * 1000 + 4242);
+        signals.time = 0;
+        g.player.teleport(ux, uy);
+        camera.position.set(ux, 30, -uy + 30);
+        camera.lookAt(ux, 0, -uy);
+        g.traffic.reset();
+        g.crowd.reset();
+        const who = { x: ux, y: uy, z: 0, speed: 0, vehicle: null };
+        const probe: UmbrellaProbe[] = [], seen = new Map<Pose, { kind: string; why: Set<string> }>();
+        const forced = new Map<Walker, string>();
+        for (let step = 0; step < 500; step++) {
+          signals.update(DT);
+          const on = step >= 200;
+          g.figures.probe = on ? { ankles: [new THREE.Vector3(), new THREE.Vector3()], umbrellas: probe } : null;
+          g.figures.begin(camera.position, step * DT);
+          g.traffic.update(DT, camera, who);
+          g.crowd.update(DT, camera, who);
+          g.figures.end();
+          if (step === 200) {
+            const under = new Set(probe.map((u) => u.pose));
+            const peds = crowd.peds.filter((p) => under.has(p.pose) && p.speed > 0.3).slice(0, 3);
+            peds.forEach((p, i) => {
+              const kind = ['phone', 'reel', 'run'][i];
+              forced.set(p, kind);
+              if (kind === 'phone') p.gait = ownStyle(ON_PHONE, p.gait.walk);
+              if (kind === 'run') crowd.flee(p, p.x - Math.sin(p.heading) * 5, p.y + Math.cos(p.heading) * 5, 8);
+            });
+          }
+          for (const [p, kind] of forced) if (kind === 'reel' && step < 300) p.reel = Math.max(p.reel, 0.8);
+          for (const u of probe) {
+            let r = seen.get(u.pose);
+            if (!r) {
+              const ped = crowd.peds.find((p) => p.pose === u.pose);
+              const kind = !ped ? '别的' : forced.get(ped) === 'phone' ? '打电话' : forced.get(ped) === 'reel' ? '踉跄' : forced.get(ped) === 'run' || ped.speed > 2.2 ? '跑' : ped.speed < 0.3 ? '站' : '走';
+              seen.set(u.pose, (r = { kind, why: new Set() }));
+            }
+            const dx = u.canopy.x - u.head.x, dz = u.canopy.z - u.head.z, over = u.canopy.y - (u.head.y + 0.13 * u.scale);
+            const gx = u.head.x - u.grip.x, gy = u.head.y - u.grip.y, gz = u.head.z - u.grip.z;
+            const along = THREE.MathUtils.clamp(gx * u.up.x + gy * u.up.y + gz * u.up.z, 0, 0.82 * u.scale);
+            if (!u.posed || (u.phone && u.hand === 'r')) r.why.add('手占着');
+            if (Math.hypot(dx, dz) > 0.25) r.why.add('伞没罩住头');
+            if (over < 0 || over > 0.5) r.why.add('伞面高度不对');
+            if (u.up.y < Math.cos(THREE.MathUtils.degToRad(20))) r.why.add('伞柄歪');
+            if (Math.hypot(gx - u.up.x * along, gy - u.up.y * along, gz - u.up.z * along) < 0.09 * u.scale) r.why.add('伞柄穿头');
+          }
+          probe.length = 0;
+        }
+        g.figures.probe = null;
+        for (const r of seen.values()) {
+          umbrellas.people++;
+          const k = umbrellas.kinds.get(r.kind) ?? [0, 0];
+          k[0]++;
+          if (r.why.size) {
+            umbrellas.wrong++;
+            k[1]++;
+            for (const w of r.why) umbrellas.why.set(w, (umbrellas.why.get(w) ?? 0) + 1);
+          }
+          umbrellas.kinds.set(r.kind, k);
+        }
+      }
+    } finally {
+      g.figures.probe = null;
+      Math.random = random;
+      RAIN.value = 0;
+      g.traffic.reset();
+      g.crowd.reset();
+    }
+    info.push(`临顿路、观前街、人民路两处大雨打伞（种子 ${SEEDS.join(' / ')} 各处 25 秒）：${umbrellas.people} 人，${[...umbrellas.kinds].map(([k, [n, w]]) => `${k} ${n} 人错 ${w}`).join('，')}${umbrellas.why.size ? `；${[...umbrellas.why].map(([w, n]) => `${w} ${n}`).join('、')}` : ''}`);
+    if (umbrellas.wrong) bad.push(`打伞不对 ${umbrellas.wrong} / ${umbrellas.people} 人`);
+    if (umbrellas.people < 8 * SEEDS.length) bad.push(`打伞的人太少（${umbrellas.people}），量不出来`);
     // Cover: inside a shop and under its eaves none, the open street some; under a bridge none, on it some.
     const cover = g.rain.cover, eye = new THREE.Vector3();
     let wrong = 0, tried = 0;

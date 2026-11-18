@@ -60,7 +60,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // under the road surface (13 cm up) when seen from a distance.
   const plane = new THREE.Mesh(
     new THREE.PlaneGeometry(maxX - minX + margin, maxY - minY + margin, 128, 128),
-    cutByWater(shaded({ color: COLORS.ground }, { roughness: 0.95 })),
+    // (Sand and gravel painted in, fading to the plain colour far off: surfaceDetail.ts lotTexture, ISSUES B168.)
+    groundDetail(cutByWater(shaded({ color: COLORS.ground }, { roughness: 0.95 })), 'lot', anisotropy),
   );
   plane.rotation.x = -Math.PI / 2;
   plane.position.set((minX + maxX) / 2, 0, -(minY + maxY) / 2);

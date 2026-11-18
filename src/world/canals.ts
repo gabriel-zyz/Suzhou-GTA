@@ -518,8 +518,17 @@ function waterMaterial(): THREE.MeshLambertMaterial {
         `if (uReflOn > 0.5) {
           // Mirror image, wobbled by the ripples; stronger at grazing angles (Fresnel).
           // (Drawn into the corner uReflDrawn of its buffer, as the scene is: WaterReflection.setScale.)
-          vec2 ruv = clamp(vReflCoord.xy / vReflCoord.w + waterSlope * 0.012, 0.0, 0.997) * uReflDrawn;
-          vec3 mirrored = texture2D(uReflection, ruv).rgb;
+          // (The wobble is a third of what it was, B167: 1.2 % of the screen bent the white walls' images into zigzags
+          // a hand wide, a saw no canal shows; the ripples still shake it a little.)
+          vec2 ruv = clamp(vReflCoord.xy / vReflCoord.w + waterSlope * 0.004, 0.0, 0.997) * uReflDrawn;
+          // Four taps a texel apart (ISSUES B167): the half-size pass has no antialiasing, and one tap showed its
+          // stair-stepped edges doubled in size and shaken by the ripples, a jagged saw along every reflected roof.
+          vec2 rt = 0.75 / vec2(textureSize(uReflection, 0)), rmax = uReflDrawn - rt * 1.5;
+          vec3 mirrored = 0.25 * (
+            texture2D(uReflection, clamp(ruv + vec2(rt.x, rt.y), rt * 1.5, rmax)).rgb +
+            texture2D(uReflection, clamp(ruv + vec2(-rt.x, rt.y), rt * 1.5, rmax)).rgb +
+            texture2D(uReflection, clamp(ruv + vec2(rt.x, -rt.y), rt * 1.5, rmax)).rgb +
+            texture2D(uReflection, clamp(ruv - rt, rt * 1.5, rmax)).rgb);
           float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
           float fresnel = 0.22 + 0.78 * pow(1.0 - facing, 4.0);
           outgoingLight = mix(outgoingLight, mirrored * 0.92, fresnel * 0.88);

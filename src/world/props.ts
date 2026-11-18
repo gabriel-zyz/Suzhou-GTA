@@ -126,7 +126,7 @@ function cards(cx: number, cy: number, cz: number, rx: number, ry: number, n: nu
     if (hang) e.set((rnd() - 0.5) * 0.25, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.2);
     else e.set((rnd() - 0.5) * 1.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.9);
     q.setFromEuler(e);
-    const vs = corners.map(([a, b]) => v.set(a * sz, hang ? (b - 0.5) * sz * 1.9 : b * sz, 0).applyQuaternion(q).add(new THREE.Vector3(px, py, pz)).clone());
+    const vs = corners.map(([a, b]) => v.set(a * sz * (hang ? 0.8 : 1), hang ? (b - 0.5) * sz * 1.7 : b * sz, 0).applyQuaternion(q).add(new THREE.Vector3(px, py, pz)).clone());
     // Each corner's normal from the crown's centre through it (lifted a little), so one card shades across
     // itself as part of the ball, not a flat wedge (ISSUES B98; the card used to share one normal).
     const outs = vs.map((c) => new THREE.Vector3((c.x - cx) / rx, (c.y - cy) / ry + 0.6, (c.z - cz) / rx).normalize());
@@ -189,7 +189,8 @@ function willow(): THREE.BufferGeometry {
     bark(0.11, 0.06, V(0.35, 2.5, 0), V(1.1, 3.7, 0.3), Leaf.DarkBark, 5),
     bark(0.11, 0.06, V(0.35, 2.5, 0), V(-0.4, 3.8, -0.4), Leaf.DarkBark, 5),
     cards(0.3, 4.2, 0, 1.6, 0.5, 10, rnd, [1.5, 2.0], Leaf.Bamboo),
-    cards(0.3, 3.9, 0, 2.1, 1.0, 36, rnd, [1.2, 1.7], Leaf.Willow, true),
+    // (Narrower, a little shorter and more of them than the first cut, B167: the cards end 1.5 m or more up.)
+    cards(0.3, 3.9, 0, 2.1, 1.0, 64, rnd, [1.1, 1.5], Leaf.Willow, true),
   ]);
 }
 
@@ -215,8 +216,10 @@ function osmanthus(): THREE.BufferGeometry {
 function pine(): THREE.BufferGeometry {
   const rnd = rng(41);
   const needles = ['#2f4a2c', '#34522f', '#2b4429'];
+  // Each pad a flattened cushion, domed on top and rounded at the rim like the clipped clouds of a real 黑松
+  // (a six-sided slab read as cardboard, ISSUES B167).
   const pad = (r: number, x: number, y: number, z: number, c: string) => {
-    const g = new THREE.CylinderGeometry(r, r * 0.8, r * 0.38, 6);
+    const g = new THREE.SphereGeometry(r, 9, 5).scale(1, 0.34, 1);
     const p = g.getAttribute('position');
     for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.85 + rnd() * 0.3), p.getY(i), p.getZ(i) * (0.85 + rnd() * 0.3));
     g.translate(x, y, z);
@@ -414,10 +417,12 @@ const COARSE: Partial<Record<TreeKind, () => THREE.BufferGeometry>> = {
   [TreeKind.Plane]: far(3.8, [3.1, 6.3, 0.55, '#5b752f']),
   [TreeKind.CamphorStreet]: () => far(2.6, [2.6, 4.2, 0.72, '#3f5b29'], [paintedFoot()])(),
   [TreeKind.PlaneStreet]: () => far(3.8, [3.1, 6.3, 0.55, '#5b752f'], [paintedFoot()])(),
+  // (Narrower, ending higher and darker since the willow in full got its narrower, shorter strands, B167:
+  // measured at the switch, the same view in full and as the stand-in.)
   [TreeKind.Willow]: () => mergeGeometries([
     colored(new THREE.CylinderGeometry(0.1, 0.18, 2.8, 4, 1, true).translate(0.15, 1.4, 0), '#5a4a3a'),
-    colored(new THREE.CylinderGeometry(1.4, 2.1, 3.2, 7, 1, true).translate(0.3, 2.9, 0), '#6c823b'),
-    colored(new THREE.ConeGeometry(1.45, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#6f853d'),
+    colored(new THREE.CylinderGeometry(1.25, 1.8, 3.0, 7, 1, true).translate(0.3, 3.0, 0), '#556c2a'),
+    colored(new THREE.ConeGeometry(1.3, 0.7, 7, 1, true).translate(0.3, 4.85, 0), '#586e2c'),
   ]),
   [TreeKind.Osmanthus]: far(1.0, [1.7, 2.1, 0.8, '#3a5628']),
   [TreeKind.Pine]: far(3.4, [1.9, 3.7, 0.5, '#284025']),

@@ -304,6 +304,79 @@ function concreteTexture(): THREE.DataTexture {
   return toDetail(g, S, base, r, 0.05);
 }
 
+const LOT_BASE = '#9d9788';
+
+/**
+ * Bare ground (the plane under everything, ground.ts COLORS.ground; ISSUES B168): a yard of old compacted sand and
+ * gravel, 3.7 m a tile at 69 px/m, laid stochastically as the asphalt is. Small stones dark and pale with a lit top and
+ * a shadow under, a few hairline cracks, darker earth and paler dust in patches, a little grime; on average the
+ * ground's own colour.
+ */
+function lotTexture(): THREE.DataTexture {
+  const S = 256, [, g] = canvas(S), r = mulberry32(71);
+  g.fillStyle = LOT_BASE;
+  g.fillRect(0, 0, S, S);
+  const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 3, 3);
+  for (let p = 0, i = 0; p < f.length; p++, i += 4) {
+    const k = 1 + (f[p] - 0.5) * 0.16;
+    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+  }
+  g.putImageData(id, 0, 0);
+  blotch(g, S, r, 5, '96,86,70', [14, 36], [0.08, 0.14], 1.3);
+  blotch(g, S, r, 4, '204,198,184', [16, 40], [0.06, 0.1]);
+  speckle(g, S, r, 2600, ['#6a655b', '#5b564d', '#77716a'], [1, 2.2], [0.25, 0.55]);
+  speckle(g, S, r, 1600, ['#c8c2b4', '#d6d0c2', '#b5ae9f'], [1, 2.4], [0.25, 0.5]);
+  // Bigger stones, 3-6 cm: a shadow under each (south, the sun's side being up the tile), the stone, its lit top.
+  for (let i = 0; i < 90; i++) {
+    const x = 3 + r() * (S - 6), y = 3 + r() * (S - 6), w = 1.2 + r() * 1.8, h = w * (0.6 + r() * 0.4), a = r() * Math.PI;
+    const tone = r() < 0.5 ? ['#a49c8c', '#bdb6a6'] : ['#7c766b', '#938c80'];
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    g.fillStyle = 'rgba(60,55,47,0.35)';
+    g.beginPath(); g.ellipse(0.6, 0.9, w, h, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = tone[0];
+    g.beginPath(); g.ellipse(0, 0, w, h, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = tone[1];
+    g.beginPath(); g.ellipse(-w * 0.25, -h * 0.3, w * 0.5, h * 0.45, 0, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    let x = 20 + r() * (S - 40), y = 20 + r() * (S - 40), a = r() * Math.PI * 2;
+    g.beginPath();
+    g.moveTo(x, y);
+    for (let k = 0; k < 8; k++) {
+      a += (r() - 0.5) * 1.4;
+      x = Math.min(S - 2, Math.max(2, x + Math.cos(a) * 9));
+      y = Math.min(S - 2, Math.max(2, y + Math.sin(a) * 9));
+      g.lineTo(x, y);
+    }
+    g.strokeStyle = 'rgba(48,44,38,0.28)';
+    g.lineWidth = 1;
+    g.stroke();
+  }
+  blotch(g, S, r, 3, '32,30,27', [4, 9], [0.1, 0.18]);
+  return toDetail(g, S, LOT_BASE, r, 0.05);
+}
+
+/** The bare ground's large patches, 37 m a tile: trodden earth a shade darker and browner, dust paler, faint ruts. */
+function lotMottleTexture(): THREE.DataTexture {
+  const S = 256, [, g] = canvas(S), r = mulberry32(73);
+  g.fillStyle = LOT_BASE;
+  g.fillRect(0, 0, S, S);
+  const id = g.getImageData(0, 0, S, S), d = id.data, f = fbm(S, S, r, 2, 4);
+  for (let p = 0, i = 0; p < f.length; p++, i += 4) {
+    const k = 1 + (f[p] - 0.5) * 0.2;
+    d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+  }
+  g.putImageData(id, 0, 0);
+  blotch(g, S, r, 6, '112,100,80', [20, 50], [0.08, 0.15], 1.5);
+  blotch(g, S, r, 5, '192,186,172', [24, 60], [0.06, 0.1], 1.3);
+  blotch(g, S, r, 3, '82,76,66', [5, 9], [0.06, 0.1], 5);
+  return toDetail(g, S, LOT_BASE, r, 0);
+}
+
 /** Road paint, 1 m a tile: alpha thins to almost nothing in worn patches. */
 function paintTexture(): THREE.DataTexture {
   const S = 128, r = mulberry32(7), f = fbm(S, S, r, 4, 3);
@@ -323,10 +396,10 @@ function paintTexture(): THREE.DataTexture {
   return t;
 }
 
-let textures: { asphalt: THREE.DataTexture; mottle: THREE.DataTexture; concrete: THREE.DataTexture; grass: THREE.DataTexture; paint: THREE.DataTexture } | null = null;
+let textures: { asphalt: THREE.DataTexture; mottle: THREE.DataTexture; concrete: THREE.DataTexture; grass: THREE.DataTexture; paint: THREE.DataTexture; lot: THREE.DataTexture; lotMottle: THREE.DataTexture } | null = null;
 function shared(anisotropy: number) {
   if (!textures) {
-    textures = { asphalt: asphaltTexture(), mottle: mottleTexture(), concrete: concreteTexture(), grass: grassTexture(), paint: paintTexture() };
+    textures = { asphalt: asphaltTexture(), mottle: mottleTexture(), concrete: concreteTexture(), grass: grassTexture(), paint: paintTexture(), lot: lotTexture(), lotMottle: lotMottleTexture() };
     for (const t of Object.values(textures)) t.anisotropy = anisotropy;
   }
   return textures;
@@ -340,12 +413,15 @@ function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
   shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vGroundXZ;${lanes ? '\nvarying vec2 vLane;' : ''}\n${uniforms}`);
 }
 
-/** Asphalt grain and mottling (kind 'asphalt') or concrete grit ('concrete') on a flat ground material. */
-export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete' | 'grass', anisotropy: number): T {
+/**
+ * Asphalt grain and mottling (kind 'asphalt'), concrete grit ('concrete'), lawn ('grass') or the bare ground's sand and
+ * gravel ('lot', ISSUES B168) on a flat ground material.
+ */
+export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete' | 'grass' | 'lot', anisotropy: number): T {
   const t = shared(anisotropy);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : kind === 'grass' ? t.grass : t.concrete };
-    shader.uniforms.uMottle = { value: t.mottle };
+    shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : kind === 'grass' ? t.grass : kind === 'lot' ? t.lot : t.concrete };
+    shader.uniforms.uMottle = { value: kind === 'lot' ? t.lotMottle : t.mottle };
     shader.uniforms.uWet = WET;
     shader.uniforms.uPuddle = PUDDLE;
     Object.assign(shader.uniforms, lampGroundUniforms());
@@ -381,6 +457,13 @@ float puddleNoise(vec2 p) {
   return mix(mix(puddleHash(i), puddleHash(i + vec2(1.0, 0.0)), u.x), mix(puddleHash(i + vec2(0.0, 1.0)), puddleHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }`, kind === 'asphalt');
     const tile = kind === 'asphalt' ? '4.0' : '2.0';
+    // The bare ground's grain and patches fade to its plain colour where a pixel covers 15-45 cm, and its patches beyond
+    // 200-260 m from the eye (ISSUES B168): far off and from straight above (the top-down check's 25 cm pixels from
+    // 300 m up, surfaceDiff.mjs drawnKind) it is the colour it always was.
+    const lotFade = `
+      float lotNear = 1.0 - smoothstep(0.15, 0.45, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
+      float lotFar = 1.0 - smoothstep(200.0, 260.0, length(vViewPosition));
+      grainRgb = mix(vec3(1.0), grainRgb, lotNear);`;
     // Wheel tracks (ISSUES B101): on a road with marked lanes (vLane: how far across, the lane width; a negative width
     // for one lane each way inside the non-motor lanes) the two tyre paths 0.8 m either side of each lane's middle,
     // worn a shade darker and a little smoother, patchily along the road (the mottle); darker still wet.
@@ -399,18 +482,23 @@ float puddleNoise(vec2 p) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      vec3 grainRgb = ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      vec3 grainRgb = ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : kind === 'lot' ? 'grainAt(uDetail, vGroundXZ / 3.7)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      ${kind === 'lot' ? lotFade : ''}
       // The grain's own relief (ISSUES B102): the pale stones stand up out of the binder, the grass blades out of the
       // thatch; its brightness is the height, which the normal is tilted by below (normal_fragment_maps), near the camera.
       float groundH = dot(grainRgb, vec3(0.333)) * ${kind === 'grass' ? '0.012' : '0.006'};
       float groundBump = 1.0 - smoothstep(0.02, 0.09, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
       diffuseColor.rgb *= grainRgb;
       ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' + tracks : ''}
+      ${kind === 'lot' ? 'diffuseColor.rgb *= mix(vec3(1.0), texture2D(uMottle, vGroundXZ / 37.0).rgb * 2.0, lotFar);' : ''}
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
-      float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : '0.0'};
-      diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - 0.8 * puddle);`,
-    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * 0.55;\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
+      float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : kind === 'lot' ? 'uWet * lotFar * smoothstep(0.7, 0.86, puddleNoise(vGroundXZ / 2.6) * 0.65 + puddleNoise(vGroundXZ / 0.9 + 5.7) * 0.35)' : '0.0'};
+      // (On the light bare lot the puddles are small and muddy, darker than the ground and only a little of the sky:
+      // a full flat of sky there read as pale ice bands, ISSUES B168; their edges fade out over the ground, and the
+      // sky in them is a touch, not a pale blue sheet, B169.)
+      diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - ${kind === 'lot' ? '0.45' : '0.8'} * puddle);`,
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * ${kind === 'lot' ? '0.06' : '0.55'};\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
       // (The height's screen derivatives tilt the normal, as three's bump maps do, without tangents; off under water.)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
@@ -424,7 +512,7 @@ float puddleNoise(vec2 p) {
       }`)
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
-      .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
+      .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'lot' ? 'float roughnessFactor = mix(0.95, 0.45, uWet) * (1.0 - 0.35 * puddle);' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}`;
   return material;

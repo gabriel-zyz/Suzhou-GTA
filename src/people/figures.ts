@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { withLampLight } from '../world/lampLight';
 import {
-  BODY, CARRIED, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH,
+  BODY, CARRIED, FAR, HAIR_KINDS, HAT_KINDS, HEAD_Y, NEAR, NEAR_ONLY, PROP_FRAME, SHIN, SHOULDER_Y, THIGH, UMBRELLA_CANOPY, UMBRELLA_TILT,
   elbowGeometry, forearmGeometry, hairGeometry, hairTexture, handGeometry, hatGeometry, headGeometry, kneeGeometry, neckGeometry, propGeometry,
   shinGeometry, shortSleeveGeometry, shoeGeometry, shoulderGeometry, skirtGeometry, soleGeometry, thighGeometry, torsoGeometry,
   upperArmGeometry, wideSleeveGeometry,
@@ -49,6 +49,14 @@ const UMBRELLAS = ['#2b2d33', '#3d5f8f', '#a8423a', '#e9e4da', '#5c3f6e', '#2f6b
 const COATS = ['#3d6fb8', '#b8423a', '#d9b23a', '#2e3b5e', '#4f8a5a'];
 /** Of the people out walking in the rain, the share under an umbrella (those carrying something else keep it). */
 const UMBRELLA_SHARE = 0.6;
+/** The arm holding an umbrella up (ISSUES B167): raised forward, the elbow bent, the fist before the shoulder: arm, elbow, out, turned in. */
+const UMBRELLA_ARM = [-0.1, -2.0, -0.2, 0.25] as const;
+/** Where the umbrella's stick points: above the head's middle and ahead of it (m at scale 1, up and forward). */
+const UMBRELLA_OVER = [0.4, 0.1] as const;
+/** How far ahead of the head's middle the stick passes, at least (m at scale 1): in front of the face. */
+const UMBRELLA_CLEAR = 0.14;
+/** The furthest the stick leans off the vertical. */
+const UMBRELLA_LEAN = 0.31;
 
 /** Joint angles (radians) of one figure this frame. */
 export interface Pose {
@@ -1538,6 +1546,28 @@ class PartSet {
   }
 }
 
+/** For the checks (ISSUES B167): where an umbrella was put, world space. */
+export interface UmbrellaProbe {
+  pose: Pose;
+  /** The grip (the handle in the fist), the canopy's middle, the shaft's direction, the head's middle. */
+  grip: THREE.Vector3;
+  canopy: THREE.Vector3;
+  up: THREE.Vector3;
+  head: THREE.Vector3;
+  scale: number;
+  /** The grip from the head's middle along the figure's own left, up and forward (m). */
+  rel: number[];
+  /** How far the grip is out from the chest's middle to the hand's own side (m; the chest's x is the figure's left). */
+  side: number;
+  /** Which hand, and whether that arm was posed for it (not left to the clip). */
+  hand: 'l' | 'r';
+  posed: boolean;
+  clipArms: boolean;
+  phone: boolean;
+  gait: number;
+  mocap: boolean;
+}
+
 /** What's held at the side, the arm swinging as it walks: a clip moves these arms too. */
 const SWINGING: Hold[] = ['briefcase', 'handbag', 'shopping', 'takeout', 'beer', 'basket', 'flowers', 'birdcage'];
 const ONE = new THREE.Vector3(1, 1, 1);
@@ -1619,7 +1649,7 @@ export class FigureBatch {
   private readonly hairV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private readonly hairM = new THREE.Matrix4();
   /** For the regression checks (ISSUES P29): where the last figure added has its ankles (world; left, right), if set. */
-  probe: { ankles: [THREE.Vector3, THREE.Vector3] } | null = null;
+  probe: { ankles: [THREE.Vector3, THREE.Vector3]; umbrellas?: UmbrellaProbe[] } | null = null;
   /** Each figure's hair spring (putHair), by its pose (every figure keeps its own). */
   private readonly hairSprings = new WeakMap<Pose, HairSpring>();
   /** Spreads the breeze's phase from one head to the next (not Math.random: the checks replay a seeded stream). */
@@ -1720,7 +1750,16 @@ export class FigureBatch {
     // Arms: how far out from the body (outward positive) and turned in about their length.
     let outL = 0, outR = 0, twistL = 0, twistR = 0;
     const armL0 = q.armL, armR0 = q.armR, elbowL0 = q.elbowL, elbowR0 = q.elbowR;
-    if (holding && rg.hold && !(pose.mocap && pose.arms === 'clip')) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
+    // An umbrella is held up in one hand whatever the clip does with the arms (staggering, running off); with
+    // the phone at the right ear it goes to the left hand (ISSUES B167).
+    const umbrellaArm = holding && rg.hold === 'umbrella' ? (pose.phoneAtEar ? 'l' : 'r') : null;
+    if (umbrellaArm === 'l') {
+      q.armL = UMBRELLA_ARM[0];
+      q.elbowL = UMBRELLA_ARM[1];
+      outL = UMBRELLA_ARM[2];
+      twistL = -UMBRELLA_ARM[3];
+    } else if (umbrellaArm === 'r') [outL, outR, twistL, twistR] = this.holdPose('umbrella', q);
+    else if (holding && rg.hold && !(pose.mocap && pose.arms === 'clip')) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
     // Whole-body sway (a drunk), and a twist and lean of the upper body (a drunk, or dancing on a scooter).
     let roll = 0, yaw = 0, lean = 0, turn = 0;
     const seed = look.scale * 977;
@@ -1806,8 +1845,8 @@ export class FigureBatch {
     const held = (arm: number, arm0: number, el: number, el0: number, out: number, twist: number) =>
       holding && rg.hold !== null && !SWINGING.includes(rg.hold) && (arm !== arm0 || el !== el0 || out !== 0 || twist !== 0);
     const angles = !mp || pose.arms === 'angles', clipArms = pose.arms === 'clip';
-    const busyL = angles || (!clipArms && (held(q.armL, armL0, q.elbowL, elbowL0, outL, twistL) || rg.ch.gait === 'drunk'));
-    const busyR = angles || (!clipArms && held(q.armR, armR0, q.elbowR, elbowR0, outR, twistR));
+    const busyL = angles || umbrellaArm === 'l' || (!clipArms && (held(q.armL, armL0, q.elbowL, elbowL0, outL, twistL) || rg.ch.gait === 'drunk'));
+    const busyR = angles || umbrellaArm === 'r' || (!clipArms && held(q.armR, armR0, q.elbowR, elbowR0, outR, twistR));
     if (mp) {
       v.set(mp.hip.x, BODY.hipY + mp.hip.y, mp.hip.z);
       mc.hips.compose(v, mp.q[BONE.hips], ONE);
@@ -1989,7 +2028,10 @@ export class FigureBatch {
       if (p.held && !holding) continue;
       let frame: THREE.Matrix4;
       switch (p.frame) {
-        case 'rHand': frame = this.rHand; break;
+        case 'rHand':
+          frame = this.rHand;
+          if (p.kind === 'umbrella') frame = this.umbrellaFrame(umbrellaArm === 'l' ? this.lHand : this.rHand, base, head, m);
+          break;
         case 'lHand': frame = this.lHand; break;
         case 'head': frame = head; break;
         case 'hips':
@@ -2013,6 +2055,20 @@ export class FigureBatch {
         }
       }
       set.put(p.key, frame, p.color);
+      if (p.kind === 'umbrella' && this.probe?.umbrellas) {
+        const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyEuler(UMBRELLA_TILT);
+        this.probe.umbrellas.push({
+          pose, grip: new THREE.Vector3().setFromMatrixPosition(frame), canopy: at(0, UMBRELLA_CANOPY, 0).applyMatrix4(frame),
+          up: at(0, 1, 0).transformDirection(frame), head: new THREE.Vector3().setFromMatrixPosition(head), scale: s,
+          // Sideways from the chest's middle, towards the hand's own side (+), in the chest's frame.
+          side: new THREE.Vector3().setFromMatrixPosition(frame).sub(new THREE.Vector3().setFromMatrixPosition(spine))
+            .dot(new THREE.Vector3().setFromMatrixColumn(spine, 0).normalize()) * (umbrellaArm === 'l' ? 1 : -1),
+          rel: ((d: THREE.Vector3) => [0, 1, 2].map((c) => d.dot(new THREE.Vector3().setFromMatrixColumn(base, c).normalize())))(
+            new THREE.Vector3().setFromMatrixPosition(frame).sub(new THREE.Vector3().setFromMatrixPosition(head))),
+          hand: umbrellaArm === 'l' ? 'l' : 'r', posed: umbrellaArm === 'l' ? busyL : busyR,
+          clipArms: pose.arms === 'clip', phone: !!pose.phoneAtEar, gait: pose.gait ?? 0, mocap: !!mp,
+        });
+      }
     }
 
     if (rg.ch.dog && pose.hold) {
@@ -2174,6 +2230,44 @@ export class FigureBatch {
     for (const b of [BONE.upperR, BONE.foreR, BONE.handR]) mp.q[b].premultiply(swing);
   }
 
+  /**
+   * Where the umbrella goes (ISSUES B167): out of the fist, its stick leaning from there towards a point
+   * just above the head and a little ahead of it, so the canopy covers the head however the body
+   * leans or the arm swings, but never more than UMBRELLA_LEAN off the vertical.
+   */
+  private umbrellaFrame(hand: THREE.Matrix4, base: THREE.Matrix4, head: THREE.Matrix4, out: THREE.Matrix4): THREE.Matrix4 {
+    const grip = this.a.set(0, -HAND_GRIP, 0).applyMatrix4(hand);
+    const aim = this.b.setFromMatrixPosition(head);
+    const e = base.elements;
+    // The figure's own up and forward, its scale in them.
+    aim.x += e[4] * UMBRELLA_OVER[0] + e[8] * UMBRELLA_OVER[1];
+    aim.y += e[5] * UMBRELLA_OVER[0] + e[9] * UMBRELLA_OVER[1];
+    aim.z += e[6] * UMBRELLA_OVER[0] + e[10] * UMBRELLA_OVER[1];
+    // The stick goes up in front of the face, not through it: where it passes the head's middle, at least
+    // UMBRELLA_CLEAR ahead of it (a head bent or turned over the hand), else the top is moved forward till it is.
+    const t = (head.elements[13] - grip.y) / (aim.y - grip.y);
+    if (t > 0 && t < 1) {
+      const sc = Math.hypot(e[8], e[9], e[10]), fx = e[8] / sc, fz = e[10] / sc;
+      const ahead = (grip.x + (aim.x - grip.x) * t - head.elements[12]) * fx + (grip.z + (aim.z - grip.z) * t - head.elements[14]) * fz;
+      const short = UMBRELLA_CLEAR * sc - ahead;
+      if (short > 0) {
+        aim.x += fx * short / t;
+        aim.z += fz * short / t;
+      }
+    }
+    const want = aim.sub(grip).normalize();
+    const off = Math.acos(THREE.MathUtils.clamp(want.y, -1, 1));
+    if (off > UMBRELLA_LEAN) {
+      const h = Math.hypot(want.x, want.z), k = Math.sin(UMBRELLA_LEAN) / h;
+      want.set(want.x * k, Math.cos(UMBRELLA_LEAN), want.z * k);
+    }
+    // As made, the stick leans back with the canopy (UMBRELLA_TILT); turn it about onto `want`.
+    out.copy(base).setPosition(0, 0, 0);
+    const now = this.mv.set(0, 1, 0).applyEuler(UMBRELLA_TILT).transformDirection(out);
+    this.quat.setFromUnitVectors(now, want);
+    return out.premultiply(this.t.makeRotationFromQuaternion(this.quat)).setPosition(grip);
+  }
+
   /** Arm angles for what the hands are doing; returns [outL, outR, twistL, twistR]. */
   private holdPose(hold: Hold, q: Pose): [number, number, number, number] {
     const t = this.time;
@@ -2182,7 +2276,7 @@ export class FigureBatch {
       case 'selfie': q.armR = -2.05; q.elbowR = -0.2; q.head = -0.08; return [0, 0.5, 0, 0];
       // Fanning the face.
       case 'fan': q.armR = -0.55; q.elbowR = -1.9 + 0.3 * Math.sin(t * 7); return [0, -0.2, 0, 0];
-      case 'umbrella': q.armR = -0.42; q.elbowR = -1.3; return [0, -0.35, 0, 0];
+      case 'umbrella': q.armR = UMBRELLA_ARM[0]; q.elbowR = UMBRELLA_ARM[1]; return [0, UMBRELLA_ARM[2], 0, UMBRELLA_ARM[3]];
       case 'basket': case 'flowers': q.armL *= 0.3; q.elbowL = -0.25; return [0.17, 0, 0, 0];
       case 'briefcase': case 'handbag': case 'shopping': q.armR *= 0.45; q.elbowR = -0.08; return [0, 0.05, 0, 0];
       // The order swings at the side, the arm held a little out so it clears the running legs.

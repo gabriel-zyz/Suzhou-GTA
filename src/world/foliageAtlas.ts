@@ -174,19 +174,26 @@ function litter(g: Ctx, ox: number, oy: number, r: Rng): void {
 
 /** 垂柳: strands hanging from the top of the cell, leaves along them. */
 function willowStrands(g: Ctx, ox: number, oy: number, r: Rng): void {
+  // (ISSUES B167: 46 strands of leaves packed end to end all from the card's top edge read as cloth strips. Now
+  // 40 thinner strands from staggered heights, of uneven length, the narrow leaves set alternately left and right
+  // down the twig with light between them, thinning to a bare tip.)
   const pal = ['#5d7a32', '#728f3c', '#88a548', '#a2bb5a', '#b4c76a'];
-  for (let s = 0; s < 46; s++) {
-    const x = 6 + r() * (CELL - 12), len = 150 + r() * 96, sway = (r() - 0.5) * 18;
-    g.strokeStyle = 'rgba(96,104,56,0.8)';
-    g.lineWidth = 1;
+  for (let s = 0; s < 40; s++) {
+    const x = 8 + r() * (CELL - 16), y0 = 2 + r() * 40, len = 90 + r() * (CELL - 8 - y0 - 90), sway = (r() - 0.5) * 16;
+    g.strokeStyle = 'rgba(90,96,52,0.75)';
+    g.lineWidth = 1.0;
     g.beginPath();
-    g.moveTo(ox + x, oy + 4);
-    g.quadraticCurveTo(ox + x + sway, oy + len / 2, ox + x + sway * 0.6, oy + len);
+    g.moveTo(ox + x, oy + y0);
+    g.quadraticCurveTo(ox + x + sway, oy + y0 + len / 2, ox + x + sway * 0.6, oy + y0 + len);
     g.stroke();
-    for (let y = 6; y < len; y += 3 + r() * 3) {
-      const t = y / len, px = x + sway * t * (1 - t) + sway * 0.6 * t * t;
-      const lit = clamp(0.8 - t * 0.5 + (r() - 0.5) * 0.4, 0, 0.999);
-      leafBlob(g, ox + px + (r() - 0.5) * 4, oy + y, 1.4, 4 + r() * 2, (r() - 0.5) * 0.6, pal[Math.floor(lit * pal.length)]);
+    let side = r() < 0.5 ? -1 : 1;
+    for (let d = 3; d < len - 4; d += 4 + r() * 4) {
+      const t = d / len, px = x + sway * t * (1 - t) + sway * 0.6 * t * t;
+      // Some leaves fallen or hidden: gaps along the strand, more toward its tip.
+      if (r() < 0.06 + t * 0.2) { side = -side; continue; }
+      const lit = clamp(0.8 - t * 0.5 + (r() - 0.5) * 0.4, 0, 0.999), w = 1.5 * (1 - t * 0.35);
+      leafBlob(g, ox + px + side * 1.8, oy + y0 + d + 1.5, w, 4.2 + r() * 2.0, side * (0.45 + r() * 0.25), pal[Math.floor(lit * pal.length)]);
+      side = -side;
     }
   }
 }

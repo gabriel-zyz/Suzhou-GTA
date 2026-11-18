@@ -250,14 +250,23 @@ export const BLOOMS = [new THREE.Color('#c8327a'), new THREE.Color('#8a4fb8'), n
  * (along, across, height to a scene point), its base at height y.
  */
 export function addBloom(builder: MeshBuilder, at: (a: number, l: number, y: number) => THREE.Vector3, a: number, l: number, y: number, r: number, color: THREE.Color): void {
-  const apex = at(a, l, y + r * 1.1);
-  const base = [at(a - r, l, y), at(a, l - r, y), at(a + r, l, y), at(a, l + r, y)];
-  const centre = at(a, l, y);
-  for (let k = 0; k < 4; k++) {
-    const p = base[k], q = base[(k + 1) % 4];
-    builder.tri(p, q, apex, color, new THREE.Vector3().addVectors(p, q).multiplyScalar(0.5).sub(centre).setY(r * 0.8));
-  }
+  // A low tuft of leaves, and small flat flower heads sitting in its top (ISSUES B167: one big pyramid of flower
+  // colour read as a gem).
+  const pyramid = (pa: number, pl: number, py: number, pr: number, ph: number, c: THREE.Color) => {
+    const apex = at(pa, pl, py + ph);
+    const base = [at(pa - pr, pl, py), at(pa, pl - pr, py), at(pa + pr, pl, py), at(pa, pl + pr, py)];
+    const centre = at(pa, pl, py);
+    for (let k = 0; k < 4; k++) {
+      const p = base[k], q = base[(k + 1) % 4];
+      builder.tri(p, q, apex, c, new THREE.Vector3().addVectors(p, q).multiplyScalar(0.5).sub(centre).setY(pr * 0.8));
+    }
+  };
+  pyramid(a, l, y, r, r * 0.7, BLOOM_LEAF);
+  // (Round the tuft's shoulders, where its slope is under the heads: at the middle they would be buried.)
+  const h = r * 0.3, f = r * 0.28;
+  for (const [da, dl] of [[0.45, 0.2], [-0.4, 0.3], [0.15, -0.45], [-0.3, -0.3]]) pyramid(a + da * r, l + dl * r, y + h, f, f * 0.6, color);
 }
+const BLOOM_LEAF = new THREE.Color('#46702c');
 
 /**
  * Left and right edges (map space, flat [x, y, ...]) of a mitered ribbon along

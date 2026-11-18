@@ -246,6 +246,7 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   const plane = (sx: number, sy: number) => new THREE.PlaneGeometry(sx, sy);
   const POST = new THREE.Color('#3f2f25'), TILE = new THREE.Color('#4a4e53'), RIDGE_C = new THREE.Color('#2c2f33');
   const BEAM = new THREE.Color('#4a3628'), STONE = new THREE.Color('#aaa69d'), WHITE = new THREE.Color('#ece9e0');
+  const PANEL = new THREE.Color('#3b3e42'), PLATE_BACK = new THREE.Color('#231a14');
   const text = (i: number) => (i >= 0 ? world.names[i] ?? '' : '');
   const stops = Array.from({ length: count }, (_, i) => ({
     name: text(data[i * S + 3]), sub: text(data[i * S + 4]), routes: text(data[i * S + 5]).split(' ').filter(Boolean),
@@ -284,14 +285,21 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     // Back wall: route board, lattice, advert; a low white base below.
     const backZ = -D / 2 + 0.12;
     solid.add(box(L - 0.5, 0.35, 0.06), at(0, 0.18, backZ), WHITE);
+    // Boards and boxes are drawn one side each with a solid back (ISSUES B166): a single two-sided plane showed its
+    // words mirrored from behind. The route board has a plain metal back; the light box shows its advert both ways.
     boards.add(plane(1.3, 1.9), at(-L / 2 + 1.05, 1.35, backZ + 0.04), undefined, routeBoards.rect(i));
+    solid.add(box(1.36, 1.96, 0.03), at(-L / 2 + 1.05, 1.35, backZ + 0.015), PANEL);
     lattice.add(plane(3.6, 1.9), at(-0.15, 1.35, backZ));
     ads.add(plane(1.3, 1.9), at(L / 2 - 1.05, 1.35, backZ + 0.04), undefined, adRect(i));
+    solid.add(box(1.4, 2.0, 0.07), at(L / 2 - 1.05, 1.35, backZ - 0.005), PANEL);
+    ads.add(plane(1.3, 1.9), at(L / 2 - 1.05, 1.35, backZ - 0.05).multiply(r.makeRotationY(Math.PI)), undefined, adRect(i));
     // Stone bench.
     solid.add(box(3.2, 0.08, 0.42), at(-0.15, 0.46, backZ + 0.36), STONE);
     for (const px of [-1.35, 1.05]) solid.add(box(0.12, 0.42, 0.36), at(px, 0.21, backZ + 0.36), STONE);
-    // Name board under the front eave.
+    // Name board under the front eave: a board with the name on both faces, each readable from its side.
     plates.add(plane(2.6, 0.48), at(0, EAVE - 0.5, D / 2 - 0.04), undefined, atlas.rect(i));
+    solid.add(box(2.64, 0.52, 0.04), at(0, EAVE - 0.5, D / 2 - 0.07), PLATE_BACK);
+    plates.add(plane(2.6, 0.48), at(0, EAVE - 0.5, D / 2 - 0.1).multiply(r.makeRotationY(Math.PI)), undefined, atlas.rect(i));
   }
   const solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const add = (merger: Merger, mat: THREE.Material, shadow = true) => {
@@ -302,14 +310,14 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
   };
   add(solid, solidMat);
   add(lattice, new THREE.MeshLambertMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }));
-  add(boards, new THREE.MeshLambertMaterial({ map: routeBoards.texture, side: THREE.DoubleSide }), false);
+  add(boards, new THREE.MeshLambertMaterial({ map: routeBoards.texture }), false);
   // Light boxes glow a little.
   const adMap = adTexture(world, anisotropy);
-  const adMat = new THREE.MeshLambertMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35, side: THREE.DoubleSide });
+  const adMat = new THREE.MeshLambertMaterial({ map: adMap, emissiveMap: adMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35 });
   // Lit up properly after dark (ISSUES B55).
   onNight((n) => { adMat.emissiveIntensity = 0.35 + 0.55 * n; });
   add(ads, adMat, false);
-  add(plates, new THREE.MeshLambertMaterial({ map: atlas.texture, side: THREE.DoubleSide }), false);
+  add(plates, new THREE.MeshLambertMaterial({ map: atlas.texture }), false);
   console.info(`[busStops] ${count} shelters`);
   return group;
 }

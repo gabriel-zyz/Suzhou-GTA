@@ -128,14 +128,30 @@ function flowerBoxGeometry(): THREE.BufferGeometry {
     { g: new THREE.BoxGeometry(BOX - 0.02, 0.08, 0.68).translate(x, 0.66, 0), c: new THREE.Color('#2a2c2f') },
     // Black feet and the frame band the box sits in.
     { g: new THREE.BoxGeometry(BOX - 0.2, 0.15, 0.5).translate(x, 0.075, 0), c: new THREE.Color('#2a2c2f') },
-    // Foliage and the flowers on it: magenta, purple, pink, and lime-green leaves.
-    { g: new THREE.BoxGeometry(BOX - 0.18, 0.22, 0.56).translate(x, 0.8, 0), c: new THREE.Color('#5d8a3a') },
+    // Soil just under the rim, then the planting heaped over it.
+    { g: new THREE.BoxGeometry(BOX - 0.18, 0.04, 0.56).translate(x, 0.7, 0), c: new THREE.Color('#4a3c2c') },
   ];
-  const colors = ['#c8327a', '#8a4fb8', '#e07aa8', '#a5c94a', '#c8327a', '#e07aa8'];
-  colors.forEach((col, i) => {
-    const u = x - BOX / 2 + 0.2 + (i * (BOX - 0.4)) / (colors.length - 1);
-    parts.push({ g: new THREE.IcosahedronGeometry(0.14, 0).translate(u, 0.95, (i % 2 ? 0.12 : -0.12)), c: new THREE.Color(col) });
-  });
+  // The planting (ISSUES B167): a low leafy mound of a few soft lumps in the hedges' greens, spilling a little over the
+  // rim, and the flowers as many small clusters of petals sunk in it, magenta, purple and pink as on 相门's railings,
+  // not a few big faceted heads on a green brick (they read as gems). Matte, as leaves are.
+  let s = 0x2b7d1f;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const GREENS = ['#4f7a32', '#5d8a3a', '#46702c', '#68943f'];
+  for (let k = 0; k < 4; k++) {
+    const u = x - BOX / 2 + 0.24 + (k * (BOX - 0.48)) / 3;
+    parts.push({ g: new THREE.IcosahedronGeometry(0.3, 1).scale(1.05, 0.42, 1.0).translate(u, 0.74, (k % 2 ? 0.04 : -0.04)), c: new THREE.Color(GREENS[k]) });
+  }
+  const FLOWERS = ['#c8327a', '#8a4fb8', '#e07aa8'];
+  for (let k = 0; k < 16; k++) {
+    const u = x - BOX / 2 + 0.16 + rnd() * (BOX - 0.32), w = (rnd() * 2 - 1) * 0.22;
+    // Height on the mound: higher in the middle of each lump.
+    const h = 0.74 + 0.11 * Math.sqrt(Math.max(0, 1 - (w / 0.3) ** 2)) + 0.01;
+    const col = new THREE.Color(FLOWERS[k % FLOWERS.length]);
+    for (let j = 0; j < 4; j++) {
+      const a = rnd() * Math.PI * 2, r = 0.02 + rnd() * 0.04;
+      parts.push({ g: new THREE.OctahedronGeometry(0.03, 0).scale(1, 0.55, 1).translate(u + Math.cos(a) * r, h + rnd() * 0.02, w + Math.sin(a) * r), c: col });
+    }
+  }
   const pos: number[] = [], nor: number[] = [], col: number[] = [];
   for (const { g, c } of parts) {
     const ng = g.index ? g.toNonIndexed() : g;
@@ -393,12 +409,14 @@ export class LaneFences {
     const panelMats = [panelTexture(), medianTexture(), planterTexture()].map((map) => new THREE.MeshLambertMaterial({ map, color: '#dbdbdb', alphaTest: 0.5, side: THREE.DoubleSide }));
     const postGeos = [postGeometry(Kind.Lane), postGeometry(Kind.Median), postGeometry(Kind.Planter)];
     const postMat = surface({ vertexColors: true }, { roughness: 0.45, metalness: 0.5 });
+    // The flower box is painted metal under leaves and petals: matte, else the flowers shine like glass (B167).
+    const planterMat = surface({ vertexColors: true }, { roughness: 0.9, metalness: 0 });
     const chunks = new Map<string, Chunk>();
     const used = new Map<string, number>();
     for (const [k, n] of counts) {
       const kind = Number(k.split(',')[2]) as Kind;
       const panels = new THREE.InstancedMesh(panelGeos[kind], panelMats[kind], n);
-      const posts = new THREE.InstancedMesh(postGeos[kind], postMat, n);
+      const posts = new THREE.InstancedMesh(postGeos[kind], kind === Kind.Planter ? planterMat : postMat, n);
       for (const mesh of [panels, posts]) {
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.castShadow = true;
