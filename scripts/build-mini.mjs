@@ -13876,6 +13876,85 @@ for (const r of kept) { delete r.mp; delete r.lu; delete r.vb; }
   });
   log(`[mini] 单行短接头（只记，没改单行）：${made.length} 条 ${made.join('；')}`);
 }
+// 丁1a (ISSUES B170): infill houses standing in the water or on a building go. Last of all, on the houses as written,
+// so that nothing else moves: the 公厕 and 岗亭 sites, the yard walls, trees, cars and the other houses' fronts were all
+// laid out with these houses there (a pass before the streetscape moved signs, trees and walls town-wide, 丁1a gen 1).
+// None is moved or added; a sign on a house that goes goes with it.
+//  · Water: 1 m² or more of the footprint in a river, canal, moat or pond (waterPolys, and waterLines at their width:
+//    the rivers drawn as lines never went into occ). A house with its back wall on the bank stays (枕河人家); a bank kept
+//    open (2 m) would take some 1700 canal-side houses, 丁1a gen 1, left to the 主线.
+//  · Buildings: 1 m² of the house's inside (0.3 m off its walls) 0.3 m or more inside a building (not in a courtyard's
+//    hole, not an arcade over a lane, lf); of two houses so, the smaller goes. plausibility.mjs 填空屋压楼 measures the same.
+{
+  const H = [];
+  for (let i = 0; i + 6 < infill.length; i += 7) H.push({ h: infill.slice(i, i + 7), why: null });
+  const wetNow = new Raster(bounds, 0.5);
+  for (const w of waterPolys) wetNow.fill([w.p, ...(w.hl ?? [])]);
+  for (const l of waterLines) wetNow.strokeLine(l.p, l.w / 2);
+  for (const q of H) {
+    let n = 0;
+    wetNow.scanRings([boxRing(...q.h.slice(0, 5))], (k) => { if (wetNow.a[k]) n++; });
+    if (n * 0.25 >= 1) q.why = '压水';
+  }
+  const bg = new BoxGrid(40);
+  for (const b of buildingsOut) {
+    if (b.lf) continue;
+    const R = unflat(b.p), xs = R.map((p) => p[0]), ys = R.map((p) => p[1]);
+    bg.add(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), { R, holes: (b.hl ?? []).map(unflat) });
+  }
+  const insidePts = ([cx, cy, a, hl, hw]) => {
+    const c = Math.cos(a), s = Math.sin(a), out = [];
+    for (let u = -hl + 0.3 + 0.25; u < hl - 0.3; u += 0.5) for (let v = -hw + 0.3 + 0.25; v < hw - 0.3; v += 0.5) out.push([cx + u * c - v * s, cy + u * s + v * c]);
+    return out;
+  };
+  const edgeD = (pt, R) => { let d = Infinity; for (let i = 0; i < R.length; i++) d = Math.min(d, closestOnSegment(pt[0], pt[1], ...R[i], ...R[(i + 1) % R.length])[2]); return d; };
+  const inHouse = (pt, [cx, cy, a, hl, hw]) => { const c = Math.cos(a), s = Math.sin(a), dx = pt[0] - cx, dy = pt[1] - cy; return Math.abs(dx * c + dy * s) <= hl - 0.3 && Math.abs(-dx * s + dy * c) <= hw - 0.3; };
+  for (const q of H) {
+    if (q.why) continue;
+    const P = insidePts(q.h);
+    for (const { R, holes } of bg.near(q.h[0], q.h[1], Math.hypot(q.h[3], q.h[4]))) {
+      if (P.filter((pt) => pointInRing(pt, R) && !holes.some((o) => pointInRing(pt, o)) && edgeD(pt, R) >= 0.3).length * 0.25 >= 1) { q.why = '压楼'; break; }
+    }
+  }
+  const hg = new BoxGrid(20);
+  for (const q of H) if (!q.why) hg.add(q.h[0] - q.h[3] - q.h[4], q.h[1] - q.h[3] - q.h[4], q.h[0] + q.h[3] + q.h[4], q.h[1] + q.h[3] + q.h[4], q);
+  // (The smaller of the two goes; equal ones by where they stand, never by their place in the list, B134.)
+  const before = (a, b) => a[3] * a[4] - b[3] * b[4] || a[0] - b[0] || a[1] - b[1];
+  for (const q of H) {
+    if (q.why) continue;
+    const P = insidePts(q.h);
+    for (const o of hg.near(q.h[0], q.h[1], q.h[3] + q.h[4])) {
+      if (o === q || o.why || before(q.h, o.h) > 0 || P.filter((pt) => inHouse(pt, o.h)).length * 0.25 < 1) continue;
+      q.why = '压填空屋'; break;
+    }
+  }
+  const gone = H.filter((q) => q.why);
+  // Signs on a house that goes (on its walls, 0.8 m, and no standing house or building nearer).
+  const boxD = (x, y, [cx, cy, a, hl, hw]) => { const c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy, u = Math.abs(dx * c + dy * s) - hl, v = Math.abs(-dx * s + dy * c) - hw; return u <= 0 && v <= 0 ? -Math.min(-u, -v) : Math.hypot(Math.max(u, 0), Math.max(v, 0)); };
+  const kept1a = new BoxGrid(20);
+  for (const q of H) if (!q.why) kept1a.add(q.h[0] - 10, q.h[1] - 10, q.h[0] + 10, q.h[1] + 10, q);
+  const gg = new BoxGrid(20);
+  for (const q of gone) gg.add(q.h[0] - 10, q.h[1] - 10, q.h[0] + 10, q.h[1] + 10, q);
+  let signsGone = 0;
+  const S = street.signs;
+  for (let i = S.length - 8; i >= 0; i -= 8) {
+    const x = (S[i] + S[i + 2]) / 2, y = (S[i + 1] + S[i + 3]) / 2;
+    let dGone = Infinity;
+    for (const q of gg.near(x, y, 0)) dGone = Math.min(dGone, Math.abs(boxD(x, y, q.h)));
+    if (dGone > 0.8) continue;
+    let dKept = Infinity;
+    for (const q of kept1a.near(x, y, 0)) dKept = Math.min(dKept, Math.abs(boxD(x, y, q.h)));
+    for (const { R } of bg.near(x, y, 3)) dKept = Math.min(dKept, edgeD([x, y], R));
+    if (dKept <= dGone) continue;
+    S.splice(i, 8); signsGone++;
+  }
+  infill.length = 0;
+  for (const q of H) if (!q.why) infill.push(...q.h);
+  const by = {};
+  for (const q of gone) by[q.why] = (by[q.why] ?? 0) + 1;
+  log(`[mini] 填空屋让水和楼 (丁1a, B170)：拿掉 ${gone.length} 间 ${JSON.stringify(by)}，招牌跟着去 ${signsGone} 块`);
+  log(`[mini] 丁1a 拿掉的填空屋：${gone.map((q) => `(${q.h[0]},${q.h[1]})${q.why}`).join(' ')}`);
+}
 
 const world = {
   meta: {

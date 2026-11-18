@@ -9,7 +9,7 @@
 //   2. No pavement runs onto a 大马路 or 小马路's carriageway (across a lane's mouth it carries on: R38 R46).
 //   3. One surface at a point: on a carriageway no paved square (pv) and no patch of other paving than its own street's.
 //   5. No house stands in the water: a building's footprint over a river, canal, moat or pond (a bank house's back wall
-//      on the edge and garden pavilions aside; T47).
+//      on the edge and garden pavilions aside; T47). No 填空屋 stands on a building or on another 填空屋 (丁1a, B170).
 //   6. The ways' lines hold no point repeated and no piece under 0.5 m that the route clean (lib/routeClean.mjs step 1)
 //      would take out: roadGraph makes a node of a repeated point and drops an edge under 0.5 m, and the way comes apart
 //      there (无名33 (87,560), R73 r10: a pass after the first clean brought them back). Pieces between two junctions or a
@@ -78,8 +78,11 @@ try {
   const { RoadClass, RoadStandard, TREE_STRIDE } = await vite.ssrLoadModule('/src/world/types.ts');
   const { Paving } = await vite.ssrLoadModule('/src/world/surfaceLevels.ts');
   const { walkWidth } = await vite.ssrLoadModule('/src/world/pavements.ts');
-  const g = buildNodeWorld(JSON.parse(readFileSync(DATA, 'utf8')));
-  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth });
+  const data = JSON.parse(readFileSync(DATA, 'utf8'));
+  // (The 填空屋 as written, before buildNodeWorld appends them to the buildings: check 5's houses on buildings.)
+  const nOsm = data.buildings.length, infill = data.infill.slice();
+  const g = buildNodeWorld(data);
+  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill });
 } finally {
   await vite.close();
   console.info = quiet;
@@ -95,7 +98,7 @@ if (JSON_OUT) {
 }
 process.exitCode = report.new ? 1 : 0;
 
-async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth }) {
+async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
   // The carriageway (x, y) is on, more than `margin` in from its edge; not in a planted belt or its island (lib/parkedCar.mjs,
@@ -205,6 +208,33 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       if (terrain.inWater(x, y)) { wet++; sx += x; sy += y; }
     }
     if (wet && wet * 0.25 >= WET_AREA && wet > WET_EDGE * all) add('楼压水面', sx / wet, sy / wet, `${b.n != null ? `楼 ${world.names[b.n]}` : b.s === 0 && b.g ? '小屋或老房子' : '楼'}${b.tr ? `（现实表 ${b.tr}）` : ''}有 ${(wet * 0.25).toFixed(0)} m²（${Math.round((wet / all) * 100)}%）压在水面上`);
+  }
+
+  // And no 填空屋 standing on a building or on another 填空屋 (丁1a, ISSUES B170): 1 m² of the house's inside (points
+  // 0.5 m apart, 0.3 m off its walls) 0.3 m or more inside the other (not in a courtyard's hole, not an arcade, lf).
+  // build-mini's last pass takes such houses out the same way; plausibility.mjs 填空屋压楼 lists it on the buildings' grid.
+  {
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    const ringD = (x, y, r) => { let d = Infinity; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) d = Math.min(d, segD(x, y, r[j], r[j + 1], r[i], r[i + 1])); return d; };
+    const BG = 20, grid = new Map();
+    const put = (x0, y0, x1, y1, v) => { for (let gx = Math.floor(x0 / BG); gx <= Math.floor(x1 / BG); gx++) for (let gy = Math.floor(y0 / BG); gy <= Math.floor(y1 / BG); gy++) { const k = gx + ',' + gy; (grid.get(k) ?? grid.set(k, []).get(k)).push(v); } };
+    world.buildings.slice(0, nOsm).forEach((b, i) => { if (b.lf) return; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); } put(x0, y0, x1, y1, { b, i }); });
+    const H = [];
+    for (let i = 0; i + 6 < infill.length; i += 7) H.push(infill.slice(i, i + 5));
+    H.forEach((h, i) => { const r = h[3] + h[4]; put(h[0] - r, h[1] - r, h[0] + r, h[1] + r, { h, i }); });
+    const inHouse = (x, y, [cx, cy, a, hl, hw]) => { const c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy; return Math.abs(dx * c + dy * s) <= hl - 0.3 && Math.abs(-dx * s + dy * c) <= hw - 0.3; };
+    const bigger = (p, q) => p[3] * p[4] - q[3] * q[4] || p[0] - q[0] || p[1] - q[1];
+    H.forEach(([cx, cy, a, hl, hw], hi) => {
+      const c = Math.cos(a), s = Math.sin(a), n = new Map();
+      for (let u = -hl + 0.55; u < hl - 0.3; u += 0.5) for (let v = -hw + 0.55; v < hw - 0.3; v += 0.5) {
+        const x = cx + u * c - v * s, y = cy + u * s + v * c;
+        for (const o of grid.get(Math.floor(x / BG) + ',' + Math.floor(y / BG)) ?? []) {
+          if (o.h ? o.i === hi || bigger(H[hi], o.h) > 0 || !inHouse(x, y, o.h) : !inRing(x, y, o.b.p) || (o.b.hl ?? []).some((q) => inRing(x, y, q)) || ringD(x, y, o.b.p) < 0.3) continue;
+          n.set(o, (n.get(o) ?? 0) + 1);
+        }
+      }
+      for (const [o, k] of n) if (k * 0.25 >= 1) { add('填空屋压楼', cx, cy, `填空屋 ${(2 * hl).toFixed(1)}×${(2 * hw).toFixed(1)} m 有 ${(k * 0.25).toFixed(1)} m² 压在${o.h ? '另一间填空屋' : o.b.n != null ? `楼 ${world.names[o.b.n]}` : '楼'}里`); break; }
+    });
   }
 
   // ----- 6. no repeated point or half-metre piece the route clean would take out (R73 r10) -----
