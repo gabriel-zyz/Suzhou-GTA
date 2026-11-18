@@ -28,6 +28,8 @@ import { arcAt as roadArcAt, checkRoadTable as checkRoadTableNow, roadAt as road
 import { parseTrees as parseRowTrees, readRoadTable, SG_STRIDE } from './lib/roadTable.mjs';
 import { core as PANO_CORE, coreHash as PANO_CORE_HASH } from './lib/baiduPano.mjs';
 import { buildLock, generatorCode, sha1, tableHashes, writeAtomic } from './lib/buildStamp.mjs';
+import { laneWalls, openGroundRings, writeLaneWalls } from './lib/laneWalls.mjs';
+import { landmarkAt } from './lib/landmarks.mjs';
 // (Not sweepGate.mjs, nor invariantDiff: the checks are imported after the map is written, so their code is not the
 // generator's, buildStamp.mjs CHECK_ONLY, T54.)
 import { cellBox, sweptCells } from './lib/sweepCells.mjs';
@@ -14021,6 +14023,33 @@ const world = {
   templeHalls,
   ...(stationSquare ? { station: stationSquare } : {}),
 };
+// 丁1c (ISSUES B170, 用户 11-19): along the lanes and streets the gaps between one house and the next closed with a
+// white yard wall and, on the longer ones, a yard door (lib/laneWalls.mjs), last of all on the map as written and only
+// adding: the walls go on the end of yardWalls from yardLaneFrom on, their doors into yardGates. Kept off: the
+// 现实表's rows that are not houses (空地, 停车场, 围挡, 巷口, 路口, walls, banks) to their depth and its houses set back
+// 1.5 m or more to their line, OSM's open ground and compounds, the landmark patches and ranges, the town's edge.
+// LANE_SIDE=1 writes what is kept off to data/cache/lane-side.json (offline tries).
+{
+  const TABLE_OPEN = { 河岸: 8, 桥: 8, 矮墙: 0, 漏窗墙: 0 };
+  const rect = (q, d) => [q.F.at(q.u0 - 2, q.F.w0 - 1), q.F.at(q.u1 + 2, q.F.w0 - 1), q.F.at(q.u1 + 2, q.F.w0 + d), q.F.at(q.u0 - 2, q.F.w0 + d)].flat().map(r1);
+  const keepOff = [];
+  for (const q of frontageRows) {
+    if (q.u1 - q.u0 <= 0.3) continue;
+    if (q.r.类 !== '楼') keepOff.push(rect(q, (TABLE_OPEN[q.r.类] ?? 15) || (q.back == null ? 6 : Math.max(q.back - 1, 3))));
+    else if (q.back != null && q.back >= 1.5) keepOff.push(rect(q, q.back - 0.3));
+  }
+  for (const p of openGroundRings(raw.elements, fromLonLat)) keepOff.push(p);
+  for (const P of W.patches) {
+    const ring = [], hx = (P.half[0] - P.round) * P.k, hy = (P.half[1] - P.round) * P.k, rd = P.round * P.k;
+    for (const [sx, sy, a0] of [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]]) for (let a = a0; a <= a0 + 90; a += 15) { const t = (a * Math.PI) / 180; ring.push(r1(P.nc[0] + sx * hx + Math.cos(t) * rd), r1(P.nc[1] + sy * hy + Math.sin(t) * rd)); }
+    keepOff.push(ring);
+  }
+  if (process.env.LANE_SIDE) writeAtomic('data/cache/lane-side.json', JSON.stringify({ keepOff }));
+  const ringT = unflat(boundaryOut);
+  const lw = laneWalls(world, { landmarkAt: landmarkAt(world), keepOff, inTown: (x, y) => pointInRing([x, y], ringT) });
+  world.yardLaneFrom = writeLaneWalls(world, lw.walls, r1);
+  log(`[mini] 巷边院墙 (丁1c, B170)：${JSON.stringify(lw.stats)}；院墙段 ${world.yardLaneFrom} → ${world.yardWalls.length / 4}，院门 ${world.yardGates.length / 4}`);
+}
 // The tour's landings (B126) must be on open ground: not in a house, a block or the water.
 {
   const bad = [];

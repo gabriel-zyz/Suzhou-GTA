@@ -289,7 +289,10 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
   const sw = world.streetWalls ?? [];
   for (let i = 0; i + 4 < sw.length; i += 5) if (sw[i + 4] === 2) addLine(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], 3.8, 0.24);
   const yw = world.yardWalls ?? [];
-  for (let i = 0; i + 3 < yw.length; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2, 0.19);
+  // (Not the lane walls of 丁1c, B170, from yardLaneFrom on: the picks below draw from one stream in wall order, so
+  // walls added to a street would move every street's graffiti and ads after it, B134.)
+  const ywEnd = Math.min(yw.length, (world.yardLaneFrom ?? Infinity) * 4);
+  for (let i = 0; i + 3 < ywEnd; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2, 0.19);
   if (!walls.length) return null;
 
   // Street lengths, for graffiti per kilometre; each street's own rate (some streets have none).

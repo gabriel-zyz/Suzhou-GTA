@@ -1,0 +1,553 @@
+// 丁1c (ISSUES B170, 用户 11-19): along the lanes and streets, the gaps between one house and the next closed with a
+// whitewashed yard wall and, on the longer ones, a yard door, so that walking down a lane one sees walls, doors and
+// houses, not the bare ground behind. Last of all, on the map as written (build-mini, after `const world`), and only
+// adding: the walls go on the end of yardWalls (the old runs keep their numbers, so their doors, cement and graffiti
+// stay as they were), their doors into yardGates; nothing else is moved.
+//
+// How (per lane side, every 0.5 m a ray from the pavement's back out to BAND m):
+//   · each ray stops on a building, a 填空屋 or a wall (an anchor), or finds nothing (open), or crosses another
+//     street, the water or ground that is not to be walled (blocked);
+//   · a run of open rays with an anchor ray on both sides is a gap; its ends are found to a few cm (bisection);
+//   · the wall runs on the deeper of the two front lines, from that house's corner along the lane until it meets the
+//     other house's side (or a wall): both its ends rest on something by construction, or it is not put up;
+//   · it is not put up where it would stand on a street or pavement, a path people walk, the water, a landmark's or
+//     garden's or park's or campus's ground, a 现实表 row that is not a house, by a gate, in front of a door or shop,
+//     across a tree, lamp, pole, fixture or parked car, along another wall, or where a car is parked behind it;
+//   · last, the ground it closes off is flooded from the streets: a closed yard holding a shop front, a parked vehicle,
+//     a fixture, a bus stop or a path gets its walls taken down again (a house door facing into it is fine: the wall
+//     gets a door there).
+// Doors: a wall over YARD_DOOR m gets one (two over 16 m), where a house behind faces the lane, else by the dice of
+// where it stands (B134); some with a small tiled gate roof (门楼). The walls are cut into pieces under 6 m so that the
+// game's own door (gardenWalls.ts addYardWalls, by run number) is not drawn on them.
+
+import { BoxGrid, closestOnSegment, hash01, pointInRing, positionSeed } from './geometry.mjs';
+
+/** How far past the pavement's back a lane's houses' fronts are looked for (m). */
+export const BAND = 6;
+/** Shortest gap walled (m): below it the houses count as touching. Longest: past it it's open ground, not a gap. */
+export const MIN_GAP = 1, MAX_GAP = 30;
+/** A wall this long or more gets a door; two from DOOR2. */
+export const YARD_DOOR = 6, DOOR2 = 16;
+/** The game's own yard wall door (gardenWalls.ts YARD_DOOR_RUN): pieces are kept under it. */
+const PIECE = 5.5;
+/** Clearance from a tree, lamp, pole, fixture (m) and a parked car or two-wheeler's middle. */
+const CLEAR = 0.5;
+/** walkWidth (src/world/pavements.ts), copied: the pavement each side of a street. */
+export function walkWidth(r) {
+  if (r.nw) return 0;
+  const s = r.s ?? (r.k === 4 ? null : r.k === 3 ? 4 : r.k);
+  if (s === 0) return 3.4;
+  if (s === 1) return 2.6;
+  if (s === 2 && r.w >= 5.5) return 1.2;
+  return 0;
+}
+/** A street's corridor half width: carriageway and pavements (a path: its own width). */
+const corridor = (r) => r.w / 2 + walkWidth(r);
+/** The lanes and streets walled: 小马路, 小巷, 老巷 (大马路 frontage is the tables' row houses; 步行街 and 石板路 are landmarks). */
+const walled = (r) => r.k <= 2 && (r.s === 1 || r.s === 2 || r.s === 5) && !r.b && !r.bx && !r.u && !r.lf;
+
+/** OSM's open ground and compounds (schools, hospitals, parks, pitches, car parks, squares, sites, temples, sights) as
+ * flat rings on the compact map: closed ways and relations' outer rings (as 丁1b's infillRows had it). */
+export function openGroundRings(elements, project) {
+  const KIND = (t) => ['school', 'university', 'college', 'kindergarten', 'hospital', 'parking', 'place_of_worship'].includes(t.amenity)
+    || ['pitch', 'stadium', 'sports_centre', 'track', 'playground', 'park', 'garden'].includes(t.leisure)
+    || ['construction', 'brownfield', 'religious'].includes(t.landuse) || t.place === 'square'
+    || (t.highway === 'pedestrian' && t.area === 'yes') || !!t.historic || t.tourism === 'attraction';
+  const out = [];
+  for (const el of elements) {
+    // (A street, wall or river tagged as a sight is a line: filled as a ring it would blank a wedge.)
+    if (!el.tags || !KIND(el.tags) || (el.tags.highway && el.tags.area !== 'yes') || el.tags.barrier || el.tags.waterway) continue;
+    const rings = el.type === 'way' && el.geometry?.length > 3 ? [el.geometry] : el.type === 'relation' ? (el.members ?? []).filter((m) => m.role === 'outer' && m.geometry?.length > 3).map((m) => m.geometry) : [];
+    for (const g of rings) {
+      const a = g[0], z = g[g.length - 1];
+      if (a.lat !== z.lat || a.lon !== z.lon) continue;
+      out.push(g.flatMap((q) => project(q.lon, q.lat)).map((v) => Math.round(v * 10) / 10));
+    }
+  }
+  return out;
+}
+
+/** Front codes of a building's edges (b.fr: [edge, code, ...]) and of a 填空屋's (2 bits an edge). */
+const frontsOf = (b) => { const f = []; for (let i = 0; i + 1 < (b.fr ?? []).length; i += 2) f[b.fr[i]] = b.fr[i + 1]; return f; };
+const boxRing = (cx, cy, a, hl, hw) => { const c = Math.cos(a), s = Math.sin(a), p = []; for (const [u, v] of [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]]) p.push(cx + u * c - v * s, cy + u * s + v * c); return p; };
+
+class Raster {
+  constructor(b, cell) { this.x0 = b.minX - 5; this.y0 = b.minY - 5; this.c = cell; this.nx = Math.ceil((b.maxX - b.minX + 10) / cell); this.ny = Math.ceil((b.maxY - b.minY + 10) / cell); this.a = new Uint8Array(this.nx * this.ny); }
+  idx(x, y) { const i = Math.floor((x - this.x0) / this.c), j = Math.floor((y - this.y0) / this.c); return i < 0 || j < 0 || i >= this.nx || j >= this.ny ? -1 : j * this.nx + i; }
+  get(x, y) { const k = this.idx(x, y); return k < 0 ? 0 : this.a[k]; }
+  /** Fill a flat ring (and holes) with v, the cells whose middle is inside, grown by `grow` m. */
+  fill(p, v = 1, grow = 0, holes = []) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); }
+    const c = this.c, rings = [p, ...holes];
+    // (Scan lines, even-odd over the ring and its holes: the cells whose middle is inside.)
+    for (let j = Math.max(0, Math.floor((y0 - this.y0) / c)); j <= Math.min(this.ny - 1, Math.floor((y1 - this.y0) / c)); j++) {
+      const y = this.y0 + (j + 0.5) * c, xs = [];
+      for (const q of rings) for (let i = 0, k = q.length - 2; i < q.length; k = i, i += 2) if ((q[i + 1] > y) !== (q[k + 1] > y)) xs.push(q[i] + ((q[k] - q[i]) * (y - q[i + 1])) / (q[k + 1] - q[i + 1]));
+      xs.sort((a, b) => a - b);
+      for (let m = 0; m + 1 < xs.length; m += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[m] - this.x0) / c - 0.5)), i1 = Math.min(this.nx - 1, Math.floor((xs[m + 1] - this.x0) / c - 0.5));
+        for (let i = i0; i <= i1; i++) this.a[j * this.nx + i] = v;
+      }
+    }
+    // (Grown: the outline stroked, a ring closed.)
+    if (grow > 0) this.stroke([...p, p[0], p[1]], grow, v);
+  }
+  /** Stroke a flat polyline with half width r. */
+  stroke(p, r, v = 1) {
+    const c = this.c;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const [ax, ay, bx, by] = [p[k], p[k + 1], p[k + 2], p[k + 3]];
+      for (let j = Math.max(0, Math.floor((Math.min(ay, by) - r - this.y0) / c)); j <= Math.min(this.ny - 1, Math.floor((Math.max(ay, by) + r - this.y0) / c)); j++) {
+        const y = this.y0 + (j + 0.5) * c;
+        for (let i = Math.max(0, Math.floor((Math.min(ax, bx) - r - this.x0) / c)); i <= Math.min(this.nx - 1, Math.floor((Math.max(ax, bx) + r - this.x0) / c)); i++) {
+          const x = this.x0 + (i + 0.5) * c;
+          if (closestOnSegment(x, y, ax, ay, bx, by)[2] <= r) this.a[j * this.nx + i] = v;
+        }
+      }
+    }
+  }
+}
+function inFlat(x, y, p) { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; }
+function ringDist(x, y, p) { let d = Infinity; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) d = Math.min(d, closestOnSegment(x, y, p[j], p[j + 1], p[i], p[i + 1])[2]); return d; }
+
+/**
+ * The walls for `W` (the world object as written: roads, buildings, infill, water, walls, everything standing).
+ * ctx: { landmarkAt?: (x, y) => any, keepOff?: flat rings not to be walled (the 现实表's open rows, OSM's parks, squares,
+ * campuses, the landmark patches), inTown: (x, y) => bool }.
+ * Returns { walls: [[ax, ay, bx, by, cement]...] (each a whole wall), gates: [x, y, ang, kind]..., stats }.
+ */
+export function laneWalls(W, ctx) {
+  const stats = { gaps: 0, walls: 0, metres: 0, doors: 0, gateRoofs: 0, why: {} };
+  let here = null;
+  const no = (k) => { stats.why[k] = (stats.why[k] ?? 0) + 1; if (ctx.trace && here) ctx.trace.push([...here, k]); return null; };
+  const inTown = ctx.inTown ?? (() => true);
+
+  // ---- solids: every edge a ray may stop on, with its owner ----
+  const edges = new BoxGrid(8);
+  const owners = [];
+  const addEdge = (ax, ay, bx, by, o, code = 0) => edges.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, o, code });
+  /** Owners: { kind: 'b' | 'h' | 'w', ring?, fronts?, big? } */
+  const solids = new BoxGrid(16);
+  for (const b of W.buildings) {
+    if (b.lf) continue;
+    const o = { kind: 'b', ring: b.p, holes: b.hl ?? [], fronts: frontsOf(b), big: b.h >= 12 || b.s === 8 };
+    owners.push(o);
+    const n = b.p.length / 2;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; addEdge(b.p[i * 2], b.p[i * 2 + 1], b.p[j * 2], b.p[j * 2 + 1], o, o.fronts[i] ?? 0); }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < b.p.length; i += 2) { x0 = Math.min(x0, b.p[i]); x1 = Math.max(x1, b.p[i]); y0 = Math.min(y0, b.p[i + 1]); y1 = Math.max(y1, b.p[i + 1]); }
+    solids.add(x0, y0, x1, y1, o);
+  }
+  const F = W.infill;
+  for (let i = 0; i + 6 < F.length; i += 7) {
+    const [cx, cy, a, hl, hw, , bits] = F.slice(i, i + 7);
+    const p = boxRing(cx, cy, a, hl, hw), fr = [];
+    for (let e = 0; e < 4; e++) fr[e] = (bits >> (e * 2)) & 3;
+    const o = { kind: 'h', ring: p, holes: [], fronts: fr, big: false };
+    owners.push(o);
+    for (let e = 0; e < 4; e++) addEdge(p[e * 2], p[e * 2 + 1], p[((e + 1) % 4) * 2], p[((e + 1) % 4) * 2 + 1], o, fr[e]);
+    solids.add(cx - hl - hw, cy - hl - hw, cx + hl + hw, cy + hl + hw, o);
+  }
+  const wallSegs = new BoxGrid(8);
+  const addWall = (ax, ay, bx, by, kind) => { const o = { kind: 'w', wall: kind }; addEdge(ax, ay, bx, by, o); wallSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, kind }); };
+  const Y = W.yardWalls ?? [];
+  for (let i = 0; i + 3 < Y.length; i += 4) addWall(Y[i], Y[i + 1], Y[i + 2], Y[i + 3], 'yard');
+  for (const g of W.gardenWalls ?? []) for (let i = 2; i < g.length; i += 2) addWall(g[i - 2], g[i - 1], g[i], g[i + 1], 'garden');
+  const SW = W.streetWalls ?? [];
+  for (let i = 0; i + 4 < SW.length; i += 5) addWall(SW[i], SW[i + 1], SW[i + 2], SW[i + 3], 'street');
+  const CW = W.cityWalls ?? [];
+  for (const w of CW) { const p = Array.isArray(w) ? w : w.p; if (Array.isArray(p)) for (let i = 2; i < p.length; i += 2) addWall(p[i - 2], p[i - 1], p[i], p[i + 1], 'city'); }
+
+  /** The nearest edge a ray (ox, oy) + t (dx, dy), 0 < t <= maxT, meets. */
+  const ray = (ox, oy, dx, dy, maxT) => {
+    let best = null;
+    const mx = ox + dx * maxT / 2, my = oy + dy * maxT / 2;
+    for (const e of edges.near(mx, my, maxT / 2 + 0.1)) {
+      const ex = e.bx - e.ax, ey = e.by - e.ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-9) continue;
+      const wx = e.ax - ox, wy = e.ay - oy, t = (wx * ey - wy * ex) / den, s = (wx * dy - wy * dx) / den;
+      if (t > 1e-6 && t <= maxT && s >= -1e-6 && s <= 1 + 1e-6 && (!best || t < best.t)) best = { t, o: e.o, x: ox + dx * t, y: oy + dy * t, e };
+    }
+    return best;
+  };
+  /** Inside a building or 填空屋 by `inset` m or more. */
+  const inSolid = (x, y, inset) => {
+    for (const o of solids.near(x, y, 0)) if (inFlat(x, y, o.ring) && !o.holes.some((h) => inFlat(x, y, h)) && ringDist(x, y, o.ring) >= inset) return o;
+    return null;
+  };
+
+  // ---- streets and paths: corridors ----
+  const roadSegs = new BoxGrid(16);
+  W.roads.forEach((r, ri) => {
+    const half = r.k === 4 ? r.w / 2 + 0.3 : corridor(r);
+    for (let i = 2; i < r.p.length; i += 2) { const s = { ax: r.p[i - 2], ay: r.p[i - 1], bx: r.p[i], by: r.p[i + 1], half, ri, foot: r.k >= 3 }; roadSegs.add(Math.min(s.ax, s.bx) - half, Math.min(s.ay, s.by) - half, Math.max(s.ax, s.bx) + half, Math.max(s.ay, s.by) + half, s); }
+  });
+  /** Another street's (not `ri`'s) corridor at (x, y), by `pad` m; or any's when ri is -1. */
+  const onRoad = (x, y, ri, pad = 0) => { for (const s of roadSegs.near(x, y, 0)) if (s.ri !== ri && closestOnSegment(x, y, s.ax, s.ay, s.bx, s.by)[2] < s.half + pad) return s; return null; };
+  const crossesRoad = (ax, ay, bx, by) => {
+    for (const s of roadSegs.near((ax + bx) / 2, (ay + by) / 2, Math.hypot(bx - ax, by - ay) / 2 + 1)) {
+      const d = segSegDist(ax, ay, bx, by, s.ax, s.ay, s.bx, s.by);
+      if (d < s.half + 0.2) return s;
+    }
+    return null;
+  };
+
+  // ---- ground not to be walled, 1 m raster ----
+  const off = new Raster(W.bounds, 1);
+  for (const w of W.water?.polys ?? []) off.fill(w.p, 1, 1.5, w.hl ?? []);
+  for (const l of W.water?.lines ?? []) off.stroke(l.p, l.w / 2 + 1.5);
+  for (const g of W.green ?? []) off.fill(g.p, 2, 0.5, g.hl ?? []);
+  for (const p of W.plazas ?? []) off.fill(p.p, 2, 0.5);
+  for (const g of W.gardenWalls ?? []) if (g.length >= 8 && g[0] === g.at(-2) && g[1] === g.at(-1)) off.fill(g, 2, 1);
+  for (const w of CW) { const p = Array.isArray(w) ? w : w.p; if (Array.isArray(p)) off.stroke(p, 8, 2); }
+  for (const r of ctx.keepOff ?? []) off.fill(r, 2, 0.5);
+  // (The landmarks' ranges and the town's edge are slow to ask: asked once a metre cell, 0 not yet, 1 open, 2 not.)
+  const lm = ctx.landmarkAt, memo = new Raster(W.bounds, 1);
+  const offAt = (x, y) => {
+    const o = off.get(x, y);
+    if (o) return o;
+    const k = memo.idx(x, y);
+    if (k < 0) return 4;
+    if (!memo.a[k]) { const cx = memo.x0 + (k % memo.nx + 0.5), cy = memo.y0 + (Math.floor(k / memo.nx) + 0.5); memo.a[k] = (lm && lm(cx, cy)) || !inTown(cx, cy) ? 2 : 1; }
+    return memo.a[k] === 2 ? 3 : 0;
+  };
+
+  // ---- things standing: a wall keeps CLEAR off them ----
+  const things = new BoxGrid(8);
+  const thing = (x, y, r, what) => things.add(x - r, y - r, x + r, y + r, { x, y, r, what });
+  const T = W.trees ?? [];
+  for (let i = 0; i + 3 < T.length; i += 4) thing(T[i], T[i + 1], 0.35, '树');
+  const LA = W.lamps ?? [];
+  for (let i = 0; i + 2 < LA.length; i += 3) thing(LA[i], LA[i + 1], 0.3, '路灯');
+  const LN = W.lanterns ?? [];
+  for (let i = 0; i + 2 < LN.length; i += 3) thing(LN[i], LN[i + 1], 0.3, '灯');
+  const PO = W.poles ?? [];
+  for (let i = 0; i + 3 < PO.length; i += 4) thing(PO[i], PO[i + 1], 0.3, '电线杆');
+  const A = W.amenities ?? [];
+  for (let i = 0; i + 4 < A.length; i += 5) thing(A[i], A[i + 1], A[i + 3] >= 29 && A[i + 3] <= 30 ? A[i + 4] / 20 : 0.7, '设施');
+  const V = W.vehicles ?? [];
+  for (let i = 0; i + 4 < V.length; i += 5) thing(V[i], V[i + 1], V[i + 3] === 1 || V[i + 3] === 3 ? 0.9 : 2.4, V[i + 3] === 1 || V[i + 3] === 3 ? '两轮车' : '车');
+  const BS = W.busStops ?? [];
+  for (let i = 0; i + 5 < BS.length; i += 6) thing(BS[i], BS[i + 1], 3, '站牌');
+  const EG = W.estateGates ?? [];
+  for (let i = 0; i + 5 < EG.length; i += 6) thing(EG[i], EG[i + 1], EG[i + 3] / 2 + 3, '小区大门');
+  const CG = W.compoundGates ?? [];
+  for (let i = 0; i + 4 < CG.length; i += 5) thing(CG[i], CG[i + 1], CG[i + 3] / 2 + 4, '大门');
+  const SG = W.scenicGates ?? [];
+  for (let i = 0; i + 6 < SG.length; i += 7) thing(SG[i], SG[i + 1], 6, '景点门');
+  const AR = W.archways ?? [];
+  for (let i = 0; i + 4 < AR.length; i += 5) thing(AR[i], AR[i + 1], AR[i + 3] / 2 + 2, '牌坊');
+  const DC = W.dutyCars ?? [];
+  for (let i = 0; i + 3 < DC.length; i += 4) thing(DC[i], DC[i + 1], 3, '执勤车');
+  for (const p of W.pois ?? []) thing(p.x, p.y, 2, '地点');
+  for (const d of W.duty ?? []) if (d.f) thing((d.f[0] + d.f[2]) / 2, (d.f[1] + d.f[3]) / 2, Math.hypot(d.f[2] - d.f[0], d.f[3] - d.f[1]) / 2 + 6, '医院派出所');
+  const segThings = (list, stride, label) => { for (let i = 0; i + stride - 1 < list.length; i += stride) { const [ax, ay, bx, by] = list.slice(i, i + 4); const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.5)); for (let k = 0; k <= n; k++) thing(ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n, 0.3, label); } };
+  segThings(W.finds ?? [], 7, '扫街补的');
+  segThings(W.sites ?? [], 7, '工地');
+  const thingOn = (ax, ay, bx, by) => {
+    for (const t of things.near((ax + bx) / 2, (ay + by) / 2, Math.hypot(bx - ax, by - ay) / 2 + 4)) if (closestOnSegment(t.x, t.y, ax, ay, bx, by)[2] < t.r + CLEAR) return t;
+    return null;
+  };
+
+  // ---- the walls, lane side by lane side ----
+  const walls = [];
+  const newWall = (ax, ay, bx, by) => addWall(ax, ay, bx, by, 'new');
+  const order = W.roads.map((r, ri) => ri).filter((ri) => walled(W.roads[ri]));
+  for (const ri of order) {
+    const r = W.roads[ri], p = r.p, e0 = corridor(r) + 0.1;
+    for (const side of [1, -1]) {
+      // Stations: every 0.5 m, with the way's direction and the side's normal.
+      const st = [];
+      for (let i = 2; i < p.length; i += 2) {
+        const ax = p[i - 2], ay = p[i - 1], bx = p[i], by = p[i + 1], L = Math.hypot(bx - ax, by - ay);
+        if (L < 0.05) continue;
+        const tx = (bx - ax) / L, ty = (by - ay) / L, nx = -ty * side, ny = tx * side;
+        if (st.length && i > 2) {
+          // (A bend over 30°: the rays fan out or cross; break the run there.)
+          const q = st.at(-1);
+          if (q.tx * tx + q.ty * ty < Math.cos(Math.PI / 6)) st.push({ brk: true });
+        }
+        for (let s = 0.25; s < L; s += 0.5) st.push({ x: ax + tx * s, y: ay + ty * s, tx, ty, nx, ny });
+      }
+      const look = (q) => {
+        if (q.brk) return { c: 'block' };
+        const ox = q.x + q.nx * e0, oy = q.y + q.ny * e0;
+        if (!inTown(ox, oy)) return { c: 'block' };
+        const h = ray(q.x + q.nx * (e0 - 0.6), q.y + q.ny * (e0 - 0.6), q.nx, q.ny, BAND + 0.6);
+        const reach = h ? h.t : BAND + 0.6;
+        // (What lies between the pavement's back and the house: another street, water, ground not to be walled.)
+        for (let t = 0.6; t <= reach; t += 0.5) {
+          const x = q.x + q.nx * (e0 - 0.6 + t), y = q.y + q.ny * (e0 - 0.6 + t);
+          if (onRoad(x, y, ri, 0)) return { c: 'block' };
+          if (offAt(x, y)) return { c: 'block' };
+        }
+        if (!h) return { c: 'open' };
+        if (h.o.kind === 'w' && h.o.wall === 'city') return { c: 'block' };
+        return { c: 'hit', h, d: h.t - 0.6 };
+      };
+      for (const q of st) q.l = look(q);
+      // Gaps: open runs with a hit on both sides.
+      for (let i = 1; i < st.length - 1; i++) {
+        if (st[i].l.c !== 'open' || st[i - 1].l.c !== 'hit') continue;
+        let j = i;
+        while (j < st.length && st[j].l.c === 'open') j++;
+        if (j >= st.length || st[j].l.c !== 'hit') { i = j; continue; }
+        stats.gaps++;
+        const w = gapWall(st[i - 1], st[i], st[j - 1], st[j], r, ri);
+        i = j - 1;
+        if (!w) continue;
+        walls.push(w);
+        newWall(w.ax, w.ay, w.bx, w.by);
+      }
+    }
+  }
+
+  /** The end of a gap between a hit station h and the open one o next to it, to a few cm: { x, y, d, o, q }. */
+  function gapEnd(h, o) {
+    let lo = 0, hi = 1, best = { ...h.l.h, d: h.l.d };
+    for (let k = 0; k < 7; k++) {
+      const f = (lo + hi) / 2, x = h.x + (o.x - h.x) * f, y = h.y + (o.y - h.y) * f;
+      const nx = h.nx, ny = h.ny, e0 = 0;
+      const hit = ray(x + nx * (h.e0 - 0.6), y + ny * (h.e0 - 0.6), nx, ny, BAND + 0.6);
+      if (hit && hit.o === h.l.h.o) { lo = f; best = { ...hit, d: hit.t - 0.6 }; } else hi = f;
+      void e0;
+    }
+    return best;
+  }
+
+  function gapWall(hA, oA, oB, hB, r, ri) {
+    const e0 = corridor(r) + 0.1;
+    hA.e0 = e0; hB.e0 = e0;
+    const A = gapEnd(hA, oA), B = gapEnd(hB, oB);
+    here = [(A.x + B.x) / 2, (A.y + B.y) / 2];
+    const span = Math.hypot(B.x - A.x, B.y - A.y);
+    if (span < MIN_GAP) return no('挨着');
+    if (span > MAX_GAP) return no('太长');
+    // (A big building set back from the lane has its forecourt there, not a yard: user 10-08, 1b's 27 rows.)
+    if ((A.o.big && A.d > 3) || (B.o.big && B.d > 3)) return no('退后大楼旁');
+    // The deeper front: the wall starts at its corner and runs along the lane to the other's side.
+    const [D, S] = A.d >= B.d ? [A, B] : [B, A];
+    let ux = hB.x - hA.x, uy = hB.y - hA.y;
+    const uL = Math.hypot(ux, uy);
+    ux /= uL; uy /= uL;
+    if (D === B) { ux = -ux; uy = -uy; }
+    const back = ray(D.x + ux * 0.02, D.y + uy * 0.02, ux, uy, span + 3);
+    if (!back) return no('接不上');
+    if (back.o.kind === 'w' && back.o.wall === 'city') return no('接不上');
+    const ax = D.x, ay = D.y, bx = back.x, by = back.y, L = Math.hypot(bx - ax, by - ay);
+    if (L < MIN_GAP) return no('挨着');
+    // (Not onto a side with a door or a shop in it, 0.3 m in from its corners: the wall would stand at the door, 1b's 贴门.)
+    if (back.e.code) { const e = back.e, eL = Math.hypot(e.bx - e.ax, e.by - e.ay), s = ((bx - e.ax) * (e.bx - e.ax) + (by - e.ay) * (e.by - e.ay)) / eL; if (s > 0.3 && s < eL - 0.3) return no('贴门'); }
+    // Checks along it, its ends 0.15 m left out.
+    const n = Math.max(2, Math.ceil(L / 0.25));
+    for (let k = 0; k <= n; k++) {
+      const f = k / n, x = ax + (bx - ax) * f, y = ay + (by - ay) * f, end = Math.min(f, 1 - f) * L < 0.15;
+      if (!end && inSolid(x, y, 0.05)) return no('穿楼');
+      if (offAt(x, y)) return no('不封的地');
+    }
+    if (crossesRoad(ax, ay, bx, by)) return no('压路');
+    // Not within 1.2 m in front of a door or shop front (as invariants.mjs 院墙挡门 measures it).
+    for (let k = 0; k <= n; k++) {
+      const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
+      for (const e of edges.near(x, y, 1.3)) {
+        if (!e.code) continue;
+        const eL = Math.hypot(e.bx - e.ax, e.by - e.ay);
+        if (eL < 0.8) continue;
+        const ex = (e.bx - e.ax) / eL, ey = (e.by - e.ay) / eL, u = (x - e.ax) * ex + (y - e.ay) * ey, v = (x - e.ax) * ey - (y - e.ay) * ex;
+        if (u > 0.2 && u < eL - 0.2 && v > -0.15 && v <= 1.3) return no('挡门');
+      }
+    }
+    // Along or across another wall (as invariants.mjs 院墙叠墙: parallel within 0.3 m over 0.3 m, or crossing it).
+    {
+      const ux = (bx - ax) / L, uy = (by - ay) / L;
+      for (const o of wallSegs.near((ax + bx) / 2, (ay + by) / 2, L / 2 + 1)) {
+        const oL = Math.hypot(o.bx - o.ax, o.by - o.ay);
+        if (oL < 0.05) continue;
+        const ox = (o.bx - o.ax) / oL, oy = (o.by - o.ay) / oL;
+        const s0 = (o.ax - ax) * ux + (o.ay - ay) * uy, s1 = (o.bx - ax) * ux + (o.by - ay) * uy;
+        const lap = Math.min(L, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1));
+        const across = Math.max(Math.abs((o.ax - ax) * uy - (o.ay - ay) * ux), Math.abs((o.bx - ax) * uy - (o.by - ay) * ux));
+        if (Math.abs(ox * ux + oy * uy) > 0.9 && across < 0.5 && lap > 0.1) return no('叠墙');
+        const sd = (x, y, px, py, dx, dy) => (x - px) * dy - (y - py) * dx;
+        const a1 = sd(o.ax, o.ay, ax, ay, ux, uy), a2 = sd(o.bx, o.by, ax, ay, ux, uy), b1 = sd(ax, ay, o.ax, o.ay, ox, oy), b2 = sd(bx, by, o.ax, o.ay, ox, oy);
+        if (a1 * a2 < 0 && b1 * b2 < 0 && Math.min(Math.abs(a1), Math.abs(a2), Math.abs(b1), Math.abs(b2)) > 0.05) return no('叠墙');
+      }
+    }
+    const t = thingOn(ax, ay, bx, by);
+    if (t) return no(`挡${t.what}`);
+    // Behind it (to 8 m, away from the lane): the water, a parked car (a drive), a shop facing the lane; a house door
+    // facing the lane gets the yard door in front of it.
+    const nx = hA.nx, ny = hA.ny, facing = [];
+    for (const o of solids.near((ax + bx) / 2 + nx * 4, (ay + by) / 2 + ny * 4, L / 2 + 5)) {
+      const R = o.ring, m = R.length / 2;
+      for (let i = 0; i < m; i++) {
+        const code = o.fronts[i];
+        if (!code) continue;
+        const px = R[i * 2], py = R[i * 2 + 1], qx = R[((i + 1) % m) * 2], qy = R[((i + 1) % m) * 2 + 1], eL = Math.hypot(qx - px, qy - py);
+        if (eL < 0.5) continue;
+        // (Its outward normal toward the lane: the ring is counter-clockwise, outward is to the right of p→q.)
+        const onx = (qy - py) / eL, ony = -(qx - px) / eL;
+        if (onx * nx + ony * ny > -0.7) continue;
+        const mx = (px + qx) / 2, my = (py + qy) / 2, [, , dw] = closestOnSegment(mx, my, ax, ay, bx, by);
+        const along = ((mx - ax) * (bx - ax) + (my - ay) * (by - ay)) / L;
+        const depth = (mx - ax) * nx + (my - ay) * ny;
+        if (along < -0.3 || along > L + 0.3 || depth < 0.2 || depth > 8) continue;
+        if (code === 2) return no('挡店面');
+        facing.push(Math.max(1.2, Math.min(L - 1.2, along)));
+        void dw;
+      }
+    }
+    for (let d = 1; d <= 8; d += 1) for (let f = 0.1; f < 1; f += 0.2) {
+      const x = ax + (bx - ax) * f + nx * d, y = ay + (by - ay) * f + ny * d;
+      if (off.get(x, y) === 1) return no('河边');
+    }
+    for (const tt of things.near((ax + bx) / 2 + nx * 5, (ay + by) / 2 + ny * 5, L / 2 + 6)) {
+      if (tt.what !== '车') continue;
+      const along = ((tt.x - ax) * (bx - ax) + (tt.y - ay) * (by - ay)) / L, depth = (tt.x - ax) * nx + (tt.y - ay) * ny;
+      if (along > -1 && along < L + 1 && depth > 0 && depth < 10) return no('后面停车');
+    }
+    // A door: where a house behind faces the lane, else by the dice of where the wall stands (B134).
+    const seed = positionSeed([ax, ay, bx, by]);
+    const doors = [];
+    if (L >= YARD_DOOR) {
+      const want = L >= DOOR2 ? 2 : 1;
+      for (const u of facing.sort((a, b) => a - b)) if (doors.length < want && doors.every((v) => Math.abs(v - u) > 3)) doors.push(u);
+      for (let k = 0; doors.length < want && k < 4; k++) {
+        const u = want === 1 ? L * (0.3 + 0.4 * hash01(seed * 7 + k)) : L * ((doors.length ? 0.62 : 0.15) + 0.23 * hash01(seed * 7 + k));
+        if (doors.every((v) => Math.abs(v - u) > 3)) doors.push(u);
+      }
+    } else if (facing.length && L >= 2.4) doors.push(Math.max(1.2, Math.min(L - 1.2, facing[0])));
+    stats.walls++;
+    stats.metres += L;
+    const roof = doors.map((u, k) => hash01(seed * 13 + k + 1) < 0.3);
+    stats.doors += doors.length;
+    stats.gateRoofs += roof.filter(Boolean).length;
+    // (Cement render, not whitewash, as the old yard walls have it: one in five on the lanes, one in fifteen on the streets.)
+    const bare = (r.s === 2 || r.s === 5 ? 0.2 : 0.07) > hash01(seed * 3 + 5);
+    return { ax, ay, bx, by, L, doors, roof, bare, nx, ny, ri, at: [ax, ay, bx, by] };
+  }
+
+  // ---- the ground they close: flooded from the streets before and after ----
+  const R = new Raster(W.bounds, 0.5);
+  const paintBase = (ras) => {
+    for (const o of owners) ras.fill(o.ring, 1, 0.2, o.holes);
+    for (let i = 0; i + 3 < Y.length; i += 4) ras.stroke([Y[i], Y[i + 1], Y[i + 2], Y[i + 3]], 0.35);
+    for (const g of W.gardenWalls ?? []) ras.stroke(g, 0.35);
+    for (let i = 0; i + 4 < SW.length; i += 5) ras.stroke([SW[i], SW[i + 1], SW[i + 2], SW[i + 3]], 0.35);
+    for (const w of CW) { const p = Array.isArray(w) ? w : w.p; if (Array.isArray(p)) ras.stroke(p, 1); }
+  };
+  paintBase(R);
+  const seeds = [];
+  for (const r of W.roads) for (let i = 0; i < r.p.length; i += 2) { const k = R.idx(r.p[i], r.p[i + 1]); if (k >= 0) seeds.push(k); }
+  const flood = (blocked) => {
+    const seen = new Uint8Array(blocked.length), q = new Int32Array(blocked.length);
+    let h = 0, t = 0;
+    for (const k of seeds) if (!blocked[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+    const nx = R.nx;
+    while (h < t) {
+      const k = q[h++], i = k % nx;
+      for (const m of [k - 1, k + 1, k - nx, k + nx]) {
+        if (m < 0 || m >= blocked.length || seen[m] || blocked[m]) continue;
+        if ((m === k - 1 && i === 0) || (m === k + 1 && i === nx - 1)) continue;
+        seen[m] = 1; q[t++] = m;
+      }
+    }
+    return seen;
+  };
+  const before = flood(R.a);
+  // What must stay reachable: shop fronts (0.6 m out), parked vehicles, fixtures, bus stops, places, paths.
+  const needs = [];
+  for (const o of owners) {
+    const P = o.ring, m = P.length / 2;
+    for (let i = 0; i < m; i++) {
+      if (o.fronts[i] !== 2) continue;
+      const px = P[i * 2], py = P[i * 2 + 1], qx = P[((i + 1) % m) * 2], qy = P[((i + 1) % m) * 2 + 1], eL = Math.hypot(qx - px, qy - py);
+      if (eL < 0.5) continue;
+      needs.push([(px + qx) / 2 + ((qy - py) / eL) * 0.6, (py + qy) / 2 - ((qx - px) / eL) * 0.6, '店面']);
+    }
+  }
+  for (let i = 0; i + 4 < V.length; i += 5) needs.push([V[i], V[i + 1], '停着的车']);
+  for (let i = 0; i + 4 < A.length; i += 5) needs.push([A[i], A[i + 1], '设施']);
+  for (let i = 0; i + 5 < BS.length; i += 6) needs.push([BS[i], BS[i + 1], '站牌']);
+  for (const p of W.pois ?? []) needs.push([p.x, p.y, '地点']);
+  for (const r of W.roads) if (r.k >= 3) for (let i = 0; i < r.p.length; i += 2) needs.push([r.p[i], r.p[i + 1], '步道']);
+  const needAt = needs.map(([x, y, w]) => ({ k: R.idx(x, y), w })).filter((q) => q.k >= 0 && before[q.k]);
+  let dropped = 0;
+  for (let round = 0; round < 6; round++) {
+    const S = new Raster(W.bounds, 0.5);
+    S.a.set(R.a);
+    for (const w of walls) if (!w.gone) S.stroke(w.at, 0.35);
+    const after = flood(S.a);
+    const bad = needAt.filter((q) => !after[q.k] && !S.a[q.k]);
+    if (!bad.length) break;
+    // The closed pieces with something in them: the new walls along their edge come down.
+    const comp = new Int32Array(S.a.length).fill(-1);
+    const nx = S.nx;
+    let gone = 0;
+    for (const q of bad) {
+      if (comp[q.k] >= 0) continue;
+      const stack = [q.k];
+      comp[q.k] = q.k;
+      const cells = [];
+      while (stack.length) {
+        const k = stack.pop();
+        cells.push(k);
+        for (const m of [k - 1, k + 1, k - nx, k + nx]) if (m >= 0 && m < S.a.length && comp[m] < 0 && !S.a[m] && !after[m]) { comp[m] = q.k; stack.push(m); }
+      }
+      const set = new Set(cells);
+      for (const w of walls) {
+        if (w.gone) continue;
+        const n = Math.max(2, Math.ceil(w.L / 0.5));
+        let near = false;
+        for (let k = 0; k <= n && !near; k++) {
+          const x = w.ax + ((w.bx - w.ax) * k) / n, y = w.ay + ((w.by - w.ay) * k) / n;
+          for (const [dx, dy] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) if (set.has(S.idx(x + dx, y + dy))) { near = true; break; }
+        }
+        if (near) { w.gone = q.w; gone++; }
+      }
+    }
+    dropped += gone;
+    if (!gone) break;
+  }
+  const kept = walls.filter((w) => !w.gone);
+  for (const w of walls) if (w.gone) no(`围住${w.gone}`);
+  stats.walls = kept.length;
+  stats.metres = Math.round(kept.reduce((s, w) => s + w.L, 0));
+  stats.doors = kept.reduce((s, w) => s + w.doors.length, 0);
+  stats.gateRoofs = kept.reduce((s, w) => s + w.roof.filter(Boolean).length, 0);
+  stats.dropped = dropped;
+  return { walls: kept, stats };
+}
+
+/**
+ * The walls written out: each cut into pieces under the game's own door length, onto the end of yardWalls (and
+ * yardCement for the cement ones); the doors into yardGates, [x, y, angle along the wall, kind (0 a door, 1 with a
+ * gate roof)] each. Returns the first new run's number.
+ */
+export function writeLaneWalls(W, walls, r1 = (v) => Math.round(v * 10) / 10) {
+  W.yardWalls ??= [];
+  W.yardCement ??= [];
+  W.yardGates ??= [];
+  const from = W.yardWalls.length / 4;
+  for (const w of walls) {
+    const k = Math.max(1, Math.ceil(w.L / PIECE));
+    for (let i = 0; i < k; i++) {
+      if (w.bare) W.yardCement.push(W.yardWalls.length / 4);
+      W.yardWalls.push(r1(w.ax + ((w.bx - w.ax) * i) / k), r1(w.ay + ((w.by - w.ay) * i) / k), r1(w.ax + ((w.bx - w.ax) * (i + 1)) / k), r1(w.ay + ((w.by - w.ay) * (i + 1)) / k));
+    }
+    const ang = Math.atan2(w.by - w.ay, w.bx - w.ax);
+    w.doors.forEach((u, i) => W.yardGates.push(r1(w.ax + ((w.bx - w.ax) * u) / w.L), r1(w.ay + ((w.by - w.ay) * u) / w.L), Math.round(ang * 1000) / 1000, w.roof[i] ? 1 : 0));
+  }
+  return from;
+}
+
+function segSegDist(ax, ay, bx, by, cx, cy, dx, dy) {
+  // (0 when they cross.)
+  const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+  if (o(ax, ay, bx, by, cx, cy) * o(ax, ay, bx, by, dx, dy) < 0 && o(cx, cy, dx, dy, ax, ay) * o(cx, cy, dx, dy, bx, by) < 0) return 0;
+  return Math.min(closestOnSegment(ax, ay, cx, cy, dx, dy)[2], closestOnSegment(bx, by, cx, cy, dx, dy)[2], closestOnSegment(cx, cy, ax, ay, bx, by)[2], closestOnSegment(dx, dy, ax, ay, bx, by)[2]);
+}
+
+export { inFlat, segSegDist };
+void pointInRing;

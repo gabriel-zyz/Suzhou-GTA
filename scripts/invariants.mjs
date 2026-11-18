@@ -10,6 +10,8 @@
 //   3. One surface at a point: on a carriageway no paved square (pv) and no patch of other paving than its own street's.
 //   5. No house stands in the water: a building's footprint over a river, canal, moat or pond (a bank house's back wall
 //      on the edge and garden pavilions aside; T47). No 填空屋 stands on a building or on another 填空屋 (丁1a, B170).
+//      The yard walls put along the lanes (丁1c, B170) rest on a building or wall at both ends, and stand on no street,
+//      pavement or path, in no building, before no door or shop, along or across no other wall (--old-walls: all walls).
 //   6. The ways' lines hold no point repeated and no piece under 0.5 m that the route clean (lib/routeClean.mjs step 1)
 //      would take out: roadGraph makes a node of a repeated point and drops an edge under 0.5 m, and the way comes apart
 //      there (无名33 (87,560), R73 r10: a pass after the first clean brought them back). Pieces between two junctions or a
@@ -34,7 +36,7 @@ import { createServer } from 'vite';
 import { cleanRoutes } from './lib/routeClean.mjs';
 import { SEAM, carriageways, standsOut } from './lib/parkedCar.mjs';
 
-const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all');
+const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
 const DATA = args.find((a) => a.startsWith('--data='))?.slice(7) ?? 'public/data/suzhou-mini.json';
 const PATCH = 3;
@@ -235,6 +237,88 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       }
       for (const [o, k] of n) if (k * 0.25 >= 1) { add('填空屋压楼', cx, cy, `填空屋 ${(2 * hl).toFixed(1)}×${(2 * hw).toFixed(1)} m 有 ${(k * 0.25).toFixed(1)} m² 压在${o.h ? '另一间填空屋' : o.b.n != null ? `楼 ${world.names[o.b.n]}` : '楼'}里`); break; }
     });
+  }
+
+  // And the yard walls put up along the lanes (丁1c, ISSUES B170; yardWalls from yardLaneFrom on) stand on nothing and
+  // rest on something: both ends of a wall on a house, a building or another wall (院墙孤头); not on a carriageway, a
+  // pavement or a path (院墙压路); not through a building or 填空屋 (院墙穿楼); not within 1.2 m in front of a door or a
+  // shop front (院墙挡门); not along or across another wall (院墙叠墙). --old-walls: the walls before them as well.
+  {
+    const Y = world.yardWalls ?? [], from = OLD_WALLS ? 0 : world.yardLaneFrom ?? Y.length / 4;
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    const G = 8, grid = new Map(), put = (x0, y0, x1, y1, v) => { for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) { const k = gx + ',' + gy; (grid.get(k) ?? grid.set(k, []).get(k)).push(v); } };
+    const near = (x, y) => grid.get(Math.floor(x / G) + ',' + Math.floor(y / G)) ?? [];
+    // Every wall piece and every building edge, with its door code (buildings and 填空屋 alike, as the game has them).
+    const walls = [];
+    for (let i = 0; i + 3 < Y.length; i += 4) walls.push({ ax: Y[i], ay: Y[i + 1], bx: Y[i + 2], by: Y[i + 3], run: i / 4 });
+    for (const w of world.gardenWalls ?? []) for (let i = 2; i < w.length; i += 2) walls.push({ ax: w[i - 2], ay: w[i - 1], bx: w[i], by: w[i + 1], run: -1 });
+    const SW = world.streetWalls ?? [];
+    for (let i = 0; i + 4 < SW.length; i += 5) walls.push({ ax: SW[i], ay: SW[i + 1], bx: SW[i + 2], by: SW[i + 3], run: -1 });
+    for (const w of walls) put(Math.min(w.ax, w.bx) - 0.2, Math.min(w.ay, w.by) - 0.2, Math.max(w.ax, w.bx) + 0.2, Math.max(w.ay, w.by) + 0.2, { w });
+    const blds = world.buildings.filter((b) => !b.lf);
+    for (const b of blds) {
+      const n = b.p.length / 2, fr = [];
+      for (let i = 0; i + 1 < (b.fr ?? []).length; i += 2) fr[b.fr[i]] = b.fr[i + 1];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+      put(x0 - 1.3, y0 - 1.3, x1 + 1.3, y1 + 1.3, { b });
+      b._fr = fr;
+    }
+    const inB = (x, y, inset) => near(x, y).some((q) => q.b && inRing(x, y, q.b.p) && !(q.b.hl ?? []).some((h) => inRing(x, y, h)) && (() => { let d = Infinity; for (let i = 0, j = q.b.p.length - 2; i < q.b.p.length; j = i, i += 2) d = Math.min(d, segD(x, y, q.b.p[j], q.b.p[j + 1], q.b.p[i], q.b.p[i + 1])); return d >= inset; })());
+    const said = new Set();
+    const once = (cat, x, y, what) => { const k = `${cat}|${Math.round(x)},${Math.round(y)}`; if (!said.has(k)) { said.add(k); add(cat, x, y, what); } };
+    for (const w of walls) {
+      if (w.run < from) continue;
+      const L = Math.hypot(w.bx - w.ax, w.by - w.ay);
+      if (L < 0.05) continue;
+      const ux = (w.bx - w.ax) / L, uy = (w.by - w.ay) / L;
+      // Its ends: on a building, or on another wall (the next piece of its own run counts).
+      for (const [x, y] of [[w.ax, w.ay], [w.bx, w.by]]) {
+        const rest = near(x, y).some((q) => (q.w ? q.w !== w && segD(x, y, q.w.ax, q.w.ay, q.w.bx, q.w.by) < 0.12 : inRing(x, y, q.b.p) || (() => { for (let i = 0, j = q.b.p.length - 2; i < q.b.p.length; j = i, i += 2) if (segD(x, y, q.b.p[j], q.b.p[j + 1], q.b.p[i], q.b.p[i + 1]) < 0.12) return true; return false; })()));
+        if (!rest) once('院墙孤头', x, y, `院墙第 ${w.run} 段这头没接着楼或墙`);
+      }
+      const n = Math.max(2, Math.ceil(L / 0.25));
+      let inside = 0, roadHit = null, doorHit = null;
+      for (let k = 0; k <= n; k++) {
+        const s = (L * k) / n, x = w.ax + ux * s, y = w.ay + uy * s;
+        if (!roadHit) {
+          const e = carriagewayAt(x, y, 0);
+          if (e) roadHit = [x, y, `${roadName(e)}的车行道`];
+          else if (pavements.contains(x, y)) roadHit = [x, y, '人行道'];
+          else graph.forEachNear(x, y, 8, (o, _s, d) => { if (!roadHit && o.k === RoadClass.Footway && d < o.w / 2) roadHit = [x, y, '步道']; });
+        }
+        if (s > 0.15 && s < L - 0.15 && inB(x, y, 0.1)) inside++;
+        if (!doorHit) for (const q of near(x, y)) {
+          if (!q.b) continue;
+          const P = q.b.p, m = P.length / 2;
+          for (let i = 0; i < m && !doorHit; i++) {
+            if (!q.b._fr[i]) continue;
+            const px = P[i * 2], py = P[i * 2 + 1], qx = P[((i + 1) % m) * 2], qy = P[((i + 1) % m) * 2 + 1], eL = Math.hypot(qx - px, qy - py);
+            if (eL < 0.8) continue;
+            const ex = (qx - px) / eL, ey = (qy - py) / eL, u = (x - px) * ex + (y - py) * ey, v = (x - px) * ey - (y - py) * ex;
+            if (u > 0.3 && u < eL - 0.3 && v > 0.05 && v <= 1.2) doorHit = [x, y, q.b._fr[i] === 2 ? '店面' : '门'];
+          }
+        }
+      }
+      if (roadHit) once('院墙压路', roadHit[0], roadHit[1], `院墙第 ${w.run} 段压在${roadHit[2]}上`);
+      if (inside * (L / n) >= 0.25) once('院墙穿楼', w.ax + ux * L / 2, w.ay + uy * L / 2, `院墙第 ${w.run} 段有 ${(inside * L / n).toFixed(1)} m 在楼里`);
+      if (doorHit) once('院墙挡门', doorHit[0], doorHit[1], `院墙第 ${w.run} 段在${doorHit[2]}前 1.2 m 内`);
+      // Along or across another wall (meeting it at an end is how it rests on it).
+      for (const q of near((w.ax + w.bx) / 2, (w.ay + w.by) / 2)) {
+        if (!q.w || q.w === w || (q.w.run >= 0 && q.w.run < w.run && q.w.run >= from)) continue;
+        const o = q.w, oL = Math.hypot(o.bx - o.ax, o.by - o.ay);
+        if (oL < 0.05) continue;
+        const ox = (o.bx - o.ax) / oL, oy = (o.by - o.ay) / oL;
+        const s0 = (o.ax - w.ax) * ux + (o.ay - w.ay) * uy, s1 = (o.bx - w.ax) * ux + (o.by - w.ay) * uy;
+        const lap = Math.min(L, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1));
+        const across = Math.max(Math.abs((o.ax - w.ax) * uy - (o.ay - w.ay) * ux), Math.abs((o.bx - w.ax) * uy - (o.by - w.ay) * ux));
+        if (Math.abs(ox * ux + oy * uy) > 0.95 && across < 0.3 && lap > 0.3) { once('院墙叠墙', w.ax + ux * L / 2, w.ay + uy * L / 2, `院墙第 ${w.run} 段和另一道墙叠着 ${lap.toFixed(1)} m`); break; }
+        // (Crossing: each segment's ends on both sides of the other, both more than 0.15 m off it.)
+        const sd = (x, y, ax, ay, dx, dy) => (x - ax) * dy - (y - ay) * dx;
+        const a1 = sd(o.ax, o.ay, w.ax, w.ay, ux, uy), a2 = sd(o.bx, o.by, w.ax, w.ay, ux, uy), b1 = sd(w.ax, w.ay, o.ax, o.ay, ox, oy), b2 = sd(w.bx, w.by, o.ax, o.ay, ox, oy);
+        if (a1 * a2 < 0 && b1 * b2 < 0 && Math.min(Math.abs(a1), Math.abs(a2), Math.abs(b1), Math.abs(b2)) > 0.15) { once('院墙叠墙', w.ax + ux * L / 2, w.ay + uy * L / 2, `院墙第 ${w.run} 段穿过另一道墙`); break; }
+      }
+    }
   }
 
   // ----- 6. no repeated point or half-metre piece the route clean would take out (R73 r10) -----

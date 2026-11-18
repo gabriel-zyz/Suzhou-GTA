@@ -176,6 +176,7 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
   const yw = world.yardWalls ?? [];
   const cement = new Set(world.yardCement ?? []);
   const H = YARD_WALL_HEIGHT, t = THICK / 2;
+  const lane = world.yardLaneFrom ?? yw.length / 4;
   for (let i = 0; i + 3 < yw.length; i += 4) {
     const [ax, ay, bx, by] = yw.slice(i, i + 4);
     const len = Math.hypot(bx - ax, by - ay);
@@ -187,7 +188,8 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
     faces(b, f, 0, len, -0.05, H, seed, bare);
     for (const [u, s] of [[0, -1], [len, 1]] as const) b.quad(P(f, u, -t, -0.05), P(f, u, t, -0.05), P(f, u, t, H), P(f, u, -t, H), WHITE, normal(f, s, 0), (bare ? cementRender : plaster)(0, THICK, -0.05, H, seed));
     coping(b, f, -0.12, len + 0.12, H);
-    if (len >= YARD_DOOR_RUN) {
+    // (The lane walls, 丁1c: their doors are in world.yardGates, drawn below; their pieces are all under YARD_DOOR_RUN.)
+    if (len >= YARD_DOOR_RUN && i / 4 < lane) {
       // A door a little off centre, on both faces, in a grey stone frame.
       const c = len * (0.35 + ((i * 7919) % 30) / 100), dw = 0.55;
       for (const s of [1, -1]) {
@@ -196,6 +198,35 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
         const w2 = s * (t + 0.02);
         b.quad(P(f, c - dw, w2, 0), P(f, c + dw, w2, 0), P(f, c + dw, w2, 2.1), P(f, c - dw, w2, 2.1), DOOR, normal(f, 0, s));
       }
+    }
+  }
+  // The lane walls' yard doors (丁1c, ISSUES B170): the same black door in a grey stone frame, on both faces; kind 1 under
+  // a small gate roof (门楼) on two whitewashed piers, the garden gates' roof made small.
+  const yg = world.yardGates ?? [];
+  for (let i = 0; i + 3 < yg.length; i += 4) {
+    const [gx, gy, ang, kind] = yg.slice(i, i + 4);
+    // (Onto the wall piece it stands in: the pieces' ends are rounded to 0.1 m, so the wall's line can be a few cm off
+    // the door's, which buried one face's door in the plaster. A little prouder than the old doors: a piece's kink.)
+    let f: Frame = { ox: gx, oy: gy, ux: Math.cos(ang), uy: Math.sin(ang) }, best = 0.5;
+    for (let k = lane * 4; k + 3 < yw.length; k += 4) {
+      const ax = yw[k], ay = yw[k + 1], bx = yw[k + 2], by = yw[k + 3], L = Math.hypot(bx - ax, by - ay);
+      if (L < 0.5 || Math.abs(gx - ax) > L + 1 || Math.abs(gy - ay) > L + 1) continue;
+      const ux = (bx - ax) / L, uy = (by - ay) / L, u = (gx - ax) * ux + (gy - ay) * uy, d = Math.abs((gx - ax) * uy - (gy - ay) * ux);
+      if (u < -0.05 || u > L + 0.05 || d >= best) continue;
+      best = d;
+      f = { ox: ax + ux * u, oy: ay + uy * u, ux, uy };
+    }
+    const x = f.ox, y = f.oy, b = chunkAt(x, y), dw = 0.55;
+    for (const s of [1, -1]) {
+      const w = s * (t + 0.03);
+      b.quad(P(f, -dw - 0.12, w, 0), P(f, dw + 0.12, w, 0), P(f, dw + 0.12, w, 2.25), P(f, -dw - 0.12, w, 2.25), STONE, normal(f, 0, s));
+      const w2 = s * (t + 0.04);
+      b.quad(P(f, -dw, w2, 0), P(f, dw, w2, 0), P(f, dw, w2, 2.1), P(f, -dw, w2, 2.1), DOOR, normal(f, 0, s));
+    }
+    if (kind === 1) {
+      const surf = (a0: number, a1: number, v0: number, v1: number) => plaster(a0, a1, v0, v1, 7);
+      for (const s of [-1, 1]) box(b, f, s > 0 ? dw + 0.12 : -dw - 0.42, s > 0 ? dw + 0.42 : -dw - 0.12, -t - 0.1, t + 0.1, -0.05, H + 0.2, WHITE, surf);
+      gateRoof(b, f, dw + 0.6, t + 0.45, H + 0.2);
     }
   }
 }

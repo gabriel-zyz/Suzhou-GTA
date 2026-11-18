@@ -519,6 +519,13 @@ export interface WorldData {
   /** Courtyard walls (院墙) closing yards off the lanes, 4 numbers each: [x0, y0, x1, y1]. */
   yardWalls?: number[];
   /**
+   * The first yard wall run (run number, not offset) of the walls joining the houses along the lanes (丁1c, ISSUES B170);
+   * those have no door of their own, theirs are in yardGates.
+   */
+  yardLaneFrom?: number;
+  /** Their yard doors, 4 numbers each: [x, y, angle along the wall, kind]; kind 0 a plain door, 1 under a small gate roof (门楼). */
+  yardGates?: number[];
+  /**
    * The old estates' fixtures (ISSUES B65, amenities.ts), 5 numbers each: [x, y, face, kind, n]; face the map angle its
    * front looks to; kind 0 a waste point, 1 a bike shed of n bays, 2 a parcel locker, 3 a bench, 5 a waist twister,
    * 6 leg-stretch bars, 7 a walker.

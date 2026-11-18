@@ -6,7 +6,8 @@
 // column there would change every table's hash and stale every verdict (口径改法 §2).
 // Left out: 山塘街 (一级，在可玩范围外，待办①), 十全街 and 道前街 (三级待定), 老字号 (not landmarks, 用户 11-16), and the
 // 21 places with no position (待查, 待办③).
-// Check-only (buildStamp.mjs CHECK_ONLY): the generator doesn't read it.
+// The generator reads it too since 丁1c (B170): the lane walls (laneWalls.mjs) stay out of the ranges. A change to the
+// list or the reaches is a change to the generator (buildStamp.mjs), and the map has to be made again.
 
 import { streetKey } from './frontageTable.mjs';
 
