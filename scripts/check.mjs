@@ -566,7 +566,8 @@ if (!only || only.includes('invariants') || only.includes('tree-invariants') || 
     const rails = rep.spots.filter((s) => !s.known && RAIL_CATS.includes(s.cat));
     const cats = Object.entries(rep.byCat);
     record('rail-pairs', rails.length, [...cats.filter(([c]) => RAIL_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...rails.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
-    record('invariants', fresh.length, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...cats.filter(([c]) => !own(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
+    // (Its self-test, red7 批一: a narrowed measure that misses a bad case made on purpose is a fresh place, 检查自测没报.)
+    record('invariants', fresh.length, [`${rep.seconds} 秒；白名单 ${rep.known} 处`, ...cats.filter(([c]) => !own(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...fresh.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`), ...(rep.selftest ?? []).map((l) => `自测：${l}`)]);
     record('tree-invariants', trees.length, [...cats.filter(([c]) => TREE_CATS.includes(c)).map(([c, n]) => `${c}：新 ${n.new}、已知 ${n.known}`), ...trees.slice(0, 12).map((s) => `${s.cat} ${s.at} ${s.what}`)]);
     // (Each moved check counts its places not in known-spots.json: no number to stay under, T34.)
     for (const g of rep.results) if (!only || only.includes(g.id)) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]);

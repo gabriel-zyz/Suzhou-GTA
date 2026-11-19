@@ -24,6 +24,8 @@
 //      placed panels) run the same way within 1.5 m of each other (干将东路's lattice behind the grey rail, R80).
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
+//   Self-test (red7 批一, selfTest below): bad cases made on purpose that the narrowed measures must still find (poles in
+//   the middle of carriageways, the asphalt drawn untrimmed); one missed counts as a new place, 检查自测没报.
 //
 //   node scripts/invariants.mjs            every place, the new ones marked ✗; exit 1 when any is new
 //   node scripts/invariants.mjs --json     { new, known, results } for scripts/check.mjs
@@ -55,6 +57,8 @@ const PLANTERS = new Set([31, 32, 33]), PLANTER_REACH = 0.8;
 const RAIL_KINDS = { 29: '花格栏', 30: '蓝白栏', 61: '矮管栏', 62: '白栏', 63: '绿栏' };
 /** Check 8: two railings this near across (m) and overlapping this far along are two where one stands. */
 const RAIL_PAIR = 1.5, RAIL_OVERLAP = 0.5;
+/** Self-test: car-road-into-paved with the asphalt untrimmed finds this many places at least (22 on 13fa485's map). */
+const CRIP_MIN = 10;
 
 // The game's modules read a few browser globals as they load; Node has none.
 globalThis.location ??= { search: '', hash: '', href: 'http://localhost/', pathname: '/' };
@@ -76,7 +80,8 @@ const vite = await createServer({ root: process.cwd(), server: { middlewareMode:
 let report;
 try {
   const { buildNodeWorld } = await vite.ssrLoadModule('/src/dev/nodeWorld.ts');
-  const { geoChecks } = await vite.ssrLoadModule('/src/dev/geoChecks.ts');
+  const geoMod = await vite.ssrLoadModule('/src/dev/geoChecks.ts');
+  const { geoChecks, gatedWalk } = geoMod;
   const { RoadClass, RoadStandard, TREE_STRIDE } = await vite.ssrLoadModule('/src/world/types.ts');
   const { Paving } = await vite.ssrLoadModule('/src/world/surfaceLevels.ts');
   const { walkWidth } = await vite.ssrLoadModule('/src/world/pavements.ts');
@@ -84,7 +89,13 @@ try {
   // (The 填空屋 as written, before buildNodeWorld appends them to the buildings: check 5's houses on buildings.)
   const nOsm = data.buildings.length, infill = data.infill.slice();
   const g = buildNodeWorld(data);
-  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill });
+  const T = { RoadClass, RoadStandard };
+  const thingAt = thingCarriageways(g, T, gatedWalk);
+  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt });
+  // The self-test (red7 批一): each narrowed measure still finds a bad case made on purpose; one it misses is a new place.
+  const { lines, fails } = await selfTest(g, geoMod, T, thingAt);
+  report.selftest = lines;
+  for (const what of fails) { report.spots.push({ cat: '检查自测没报', x: 0, y: 0, at: '-', what }); report.new++; (report.byCat['检查自测没报'] ??= { new: 0, known: 0 }).new++; }
 } finally {
   await vite.close();
   console.info = quiet;
@@ -96,6 +107,7 @@ if (JSON_OUT) {
 } else {
   for (const s of report.spots) if (!s.known || ALL) console.log(`${s.known ? '  ' : '✗ '}${s.cat} ${s.at} ${s.what}${s.known ? `（已知：${s.known}）` : ''}`);
   for (const r of report.results.filter((r) => Number.isNaN(r.value))) console.log(`✗ ${r.id} 出错：${r.detail[0]}`);
+  for (const l of report.selftest ?? []) console.log(`自测：${l}`);
   const noteBy = {};
   for (const s of report.notes ?? []) noteBy[s.cat] = (noteBy[s.cat] ?? 0) + 1;
   for (const [cat, n] of Object.entries(noteBy)) console.log(`只打印（不拦）：${cat} ${n} 处${ALL ? '：' + report.notes.filter((s) => s.cat === cat).map((s) => `${s.at} ${s.what}`).join('；') : ''}`);
@@ -103,7 +115,62 @@ if (JSON_OUT) {
 }
 process.exitCode = report.new ? 1 : 0;
 
-async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill }) {
+/**
+ * Check 1's carriageway for the things standing (not the parked cars, which keep lib/parkedCar.mjs's own measure, the one
+ * build-mini's last pass takes them out by): parkedCar.mjs's carriagewayAt over the graph less the paved edges shut behind
+ * a gate (geoChecks.ts gatedWalk: the stone footbridges of 悬桥巷 and 钮家巷), which are walked, not driven. The pole at
+ * 悬桥巷's 新桥 (462,324) stood on one (red7 批一). parkedCar.mjs is in the generator's closure, so it is left as it is.
+ */
+function thingCarriageways(g, T, gatedWalk) {
+  const graph = { forEachNear: (x, y, r, fn) => g.graph.forEachNear(x, y, r, (e, s, d) => { if (!gatedWalk(e)) fn(e, s, d); }) };
+  return carriageways({ graph, belts: g.belts }, T).carriagewayAt;
+}
+
+/**
+ * The narrowed measures still fail on a bad case (red7 批一; like frontage-selftest): a pole put in the middle of a plain
+ * street, of a gated lane (R36 R37: the town's traffic kept out, still a carriageway) and of a paved street cars use
+ * (宫巷 south) is found by furniture-on-carriageways and by check 1; car-road-into-paved with the asphalt drawn untrimmed
+ * (ground.ts's trims off: the lanes' asphalt runs on to the paved streets' middles, as before R38's fix) finds at least
+ * CRIP_MIN. Returns the lines to print and what it missed.
+ */
+async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, T, thingAt) {
+  const { world, graph, terrain, belts } = g;
+  const lines = [], fails = [];
+  const at = (x, y) => `(${Math.round(x)},${Math.round(y)})`;
+  const pick = (what, f) => {
+    for (const e of graph.edges) {
+      if (e.a === e.b || e.line.length < 10 || !f(e)) continue;
+      const p = graph.point({ edge: e, dir: 1 }, e.line.length / 2, 0, [0, 0, 0, 0]);
+      if (!terrain.deckAt(p[0], p[1]) && !belts.contains(p[0], p[1])) return { what, x: p[0], y: p[1] };
+    }
+    fails.push(`找不到${what}来放自测的杆`);
+    return null;
+  };
+  const probes = [
+    pick('大马路车道正中', (e) => carEdge(e) && e.s === T.RoadStandard.Main),
+    pick('闸住的巷子车道正中', (e) => carEdge(e) && e.gated && e.s === T.RoadStandard.Lane),
+    pick('走车的铺装街正中', (e) => carEdge(e) && !e.gated && e.s === T.RoadStandard.Pedestrian),
+  ].filter(Boolean);
+  const poles = world.poles ?? (world.poles = []), n0 = poles.length;
+  for (const p of probes) poles.push(p.x, p.y, 0, 0);
+  let spots = [];
+  try { spots = (await geoChecks(g, ['furniture-on-carriageways']))[0]?.spots ?? []; } finally { poles.length = n0; }
+  for (const p of probes) {
+    const geo = spots.some(([x, y]) => Math.hypot(x - p.x, y - p.y) < 0.5), own = !!thingAt(p.x, p.y, SEAM);
+    if (!geo) fails.push(`furniture-on-carriageways 没报${p.what}的杆 ${at(p.x, p.y)}`);
+    if (!own) fails.push(`车行道上有东西 没报${p.what}的杆 ${at(p.x, p.y)}`);
+    lines.push(`${p.what} ${at(p.x, p.y)} 放一根杆：furniture-on-carriageways ${geo ? '报' : '没报'}、车行道上有东西 ${own ? '报' : '没报'}`);
+  }
+  // (Those carEdge took before: k 1 or 2 mapped, paved, gated.)
+  const walk = graph.edges.filter((e) => e.a !== e.b && !e.elevated && e.k < T.RoadClass.Minor && gatedWalk(e));
+  lines.push(`闸住的铺装路段不再算车行道 ${walk.length} 段：${walk.map((e) => `${at(e.line.pts[0], e.line.pts[1])}${terrain.deckAt(e.line.pts[0], e.line.pts[1]) ? '桥面' : ''}`).join(' ')}`);
+  const real = carRoadIntoPaved(g).length, off = carRoadIntoPaved(g, () => 0).length;
+  if (off < CRIP_MIN) fails.push(`car-road-into-paved 沥青不裁时只报 ${off} 处（应 ≥ ${CRIP_MIN}）`);
+  lines.push(`car-road-into-paved 沥青不裁时报 ${off} 处（应 ≥ ${CRIP_MIN}；照裁切 ${real} 处）`);
+  return { lines, fails };
+}
+
+async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
   // The carriageway (x, y) is on, more than `margin` in from its edge; not in a planted belt or its island (lib/parkedCar.mjs,
@@ -137,7 +204,7 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     const L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.25));
     for (let k = 0; k <= n; k++) {
       const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
-      const e = carriagewayAt(x, y, SEAM);
+      const e = thingAt(x, y, SEAM);
       if (!e) continue;
       const key = `${label}|${Math.round(x / 2)},${Math.round(y / 2)}`;
       if (!seen.has(key)) { seen.add(key); add('车行道上有东西', x, y, `${label}压在${roadName(e)}的车行道上`); }

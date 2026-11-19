@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { RoadClass, RoadStandard, isPaved, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
-import { asphaltTrims, trimEnds } from '../world/roadTrims';
+import { carRoadIntoPaved } from './geoChecks';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
 import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
 import {  PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
@@ -217,29 +217,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
 
 
   // R4：开车的路伸进步行街、石板路。照 ground.ts 的 trimAt 裁过两头之后，端点还在铺石的街的路面里的。
+  // 量法在 geoChecks.ts carRoadIntoPaved（invariants.mjs 在 Node 里拿它做自测）；首尾相接、那一点只有这两条路的不算（red7 批一）。
   await check('car-road-into-paved', () => {
-    const trimAt = asphaltTrims(world.roads);
-    const bad: [number, number][] = [];
-    world.roads.forEach((r, i) => {
-      if (r.k > RoadClass.Minor || isPaved(r.s ?? null) || terrain.elevated.has(i)) return;
-      for (const end of [0, r.p.length - 2]) {
-        // The end of the asphalt as ground.ts draws it, half a metre in (asphalt meeting paving end to end, R38, is fine).
-        const p = trimEnds(r.p, end === 0 ? trimAt(r, 0) : 0, end === 0 ? 0 : trimAt(r, end));
-        if (p.length < 4) continue;
-        const [ex, ey, nx, ny] = end === 0 ? [p[0], p[1], p[2], p[3]] : [p[p.length - 2], p[p.length - 1], p[p.length - 4], p[p.length - 3]];
-        const l = Math.hypot(nx - ex, ny - ey) || 1, k = Math.min(0.5, l / 2) / l;
-        const x = ex + (nx - ex) * k, y = ey + (ny - ey) * k;
-        let inside = false;
-        graph.forEachNear(x, y, 12, (e: GraphEdge, s: number, d: number) => {
-          // Paved streets cars use count too (宫巷 south of 富仁坊巷, 仓街, old lanes: R38); not past the end of one's line.
-          if (e.road !== i && isPaved(e.s) && d < e.w / 2 - 0.5 && s > 0.01 && s < e.line.length - 0.01) {
-            // Unless a street for cars (not paved) carries on there (a crossing).
-            if (!carriagewayAt(x, y, 0.1, (o) => o.road === i || isPaved(o.s))) inside = true;
-          }
-        });
-        if (inside) bad.push([x, y]);
-      }
-    });
+    const bad = carRoadIntoPaved(g);
     return { value: bad.length, detail: bad.length ? [places(bad)] : [] };
   });
 
@@ -4484,7 +4464,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         for (let k = 0; k < (again ? AGAIN : 1); k++) beside(l, again ? '看图见过掉头的路口' : '能掉头的路口', 450, k);
       }
       const bad: string[] = [], kinks = new Set<string>(), sharp = new Set<string>(), tight = new Map<number, { r: number; at: string }>();
-      const why = new Map<string, number>();
+      const why = new Map<string, number>(), outside: string[] = [];
       let runs = 0;
       try {
         quality.settings.traffic = 0;
@@ -4559,6 +4539,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             } else still = 0;
             prev = { x: a.x, y: a.y, heading: a.heading, speed: a.speed };
           }
+          // A dead end outside the town (out of the moat ring, not swept: CLAUDE.md ④) is only printed, the one seen
+          // stopping behind a kerbside car at (1331,-1218) (red7 批一). The probes picked are the same either way.
+          const endNode = N[endOf(leg)];
+          if (wrong && pr.kind === '断头' && world.boundary && !inFlatRing(endNode.x, endNode.y, world.boundary)) {
+            outside.push(`路段 ${leg.edge.id}:${leg.dir}：${wrong}`);
+            continue;
+          }
           if (wrong) {
             const k = wrong.replace(/ .*/, '').replace(/离玩家.*/, '当面消失');
             why.set(k, (why.get(k) ?? 0) + 1);
@@ -4605,6 +4592,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           // (The place the look round saw, apart: 娄门, ISSUES V45.)
           `看图见过掉头的 ${SEEN.map(([x, y]) => fmt(x, y)).join(' ')}：${probes.filter((p) => p.kind === '看图见过掉头的路口').length} 回里出错 ${bad.filter((b) => b.startsWith('看图见过掉头的路口')).length} 回`,
           ...bad.slice(0, 14),
+          ...(outside.length ? [`城外的断头出错（④，只打印、不计数）${outside.length} 回：${outside.slice(0, 4).join('；')}`] : []),
           `八个街口跑车流（只看位置朝向）：离玩家 ${GONE_NEAR} m 内消失 ${simGone} 辆${simGone ? '：' + sim.carGoneInView.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}；汽车、公交掉头 ${simBack} 辆${simBack ? '：' + sim.carBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
           `八个街口两轮车 ${CYCLE_BACK_T} s 内原地掉头 ${cyc} 次${cyc ? '：' + sim.cycleBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}，其中来回掉头（一趟里第二次起）${sim.cycleShuttle.at.length} 次`,
           `城界施工围挡 ${hoards.length} 道，压在车行道上的 ${onLanes.length} 道${onLanes.length ? '：' + onLanes.slice(0, 6).join(' ') : ''}（甲批）`,

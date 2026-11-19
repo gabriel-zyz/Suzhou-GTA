@@ -9,6 +9,7 @@ import { walkWidth } from '../world/pavements';
 import { FindKind } from '../world/streetFinds';
 import { APRON } from '../world/surfaceLevels';
 import type { GraphEdge } from '../world/roadGraph';
+import { asphaltTrims, trimEnds } from '../world/roadTrims';
 
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -20,6 +21,60 @@ export interface GeoResult { id: string; value: number; detail: string[]; time: 
 let spotted: [number, number][] = [];
 
 const fmt = (x: number, y: number) => `(${Math.round(x)},${Math.round(y)})`;
+
+// A paved street mapped as a medium road (宫巷: R24) takes cars too; not one shut behind a gate (nt: the stone footbridges
+// of 悬桥巷 and 钮家巷, the only four such edges, all bridge decks), which is walked over, not driven (red7 批一, T63). Only
+// paved ones: a gated lane or road (R36 苏大, R37 BEHIND_CAR_FREE) keeps out the town's traffic, not the player's car,
+// and is still a carriageway.
+export const gatedWalk = (e: GraphEdge) => e.gated && e.s === RoadStandard.Pedestrian;
+export const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian && !e.gated));
+/** Half the width cars drive on: a paved street one way for cars has a 6 m lane down its middle (宫巷: build-mini PAVED_CAR_LANE, R43). */
+const driveHalf = (e: GraphEdge) => (e.s === RoadStandard.Pedestrian && e.oneway ? Math.min(e.w / 2, 3) : e.w / 2);
+
+/**
+ * R4 car-road-into-paved (src/dev/checks.ts runs it in the page; scripts/invariants.mjs self-tests it in Node): the ends of
+ * the streets for cars, as ground.ts draws them (trimmed by `trimAt`, asphaltTrims), half a metre in, that lie in a paved
+ * street's paving (not past the end of its line). Not one the asphalt meets end to end, as asphaltTrims leaves it on
+ * purpose (R38: the paved street ends at the asphalt's own end and nothing else meets there, the two at any angle; red7
+ * 批一: (488,640), an asphalt lane turning a right-angled corner into a 4.4 m cobbled stub). A lane meeting a paved street
+ * that goes on through (a T, a node with three edges or more) still counts.
+ */
+export function carRoadIntoPaved(g: Game, trimAt = asphaltTrims((g.world as WorldData).roads)): [number, number][] {
+  const world: WorldData = g.world, graph = g.graph, terrain = g.terrain;
+  const bad: [number, number][] = [];
+  const carriagewayAt = (x: number, y: number, skip: (e: GraphEdge) => boolean) => {
+    let hit = false;
+    graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => { if (!hit && carEdge(e) && !skip(e) && d < driveHalf(e) - 0.1) hit = true; });
+    return hit;
+  };
+  const N = graph.nodes as { x: number; y: number; edges: number[] }[];
+  /** e's end node at (x, y), or -1. */
+  const endNode = (e: GraphEdge, x: number, y: number) => (Math.hypot(N[e.a].x - x, N[e.a].y - y) < 1e-3 ? e.a : Math.hypot(N[e.b].x - x, N[e.b].y - y) < 1e-3 ? e.b : -1);
+  world.roads.forEach((r, i) => {
+    if (r.k > RoadClass.Minor || isPaved(r.s ?? null) || terrain.elevated.has(i)) return;
+    for (const end of [0, r.p.length - 2]) {
+      // The end of the asphalt as ground.ts draws it, half a metre in (asphalt meeting paving end to end, R38, is fine).
+      const p = trimEnds(r.p, end === 0 ? trimAt(r, 0) : 0, end === 0 ? 0 : trimAt(r, end));
+      if (p.length < 4) continue;
+      const [ex, ey, nx, ny] = end === 0 ? [p[0], p[1], p[2], p[3]] : [p[p.length - 2], p[p.length - 1], p[p.length - 4], p[p.length - 3]];
+      const l = Math.hypot(nx - ex, ny - ey) || 1, k = Math.min(0.5, l / 2) / l;
+      const x = ex + (nx - ex) * k, y = ey + (ny - ey) * k;
+      let inside = false;
+      graph.forEachNear(x, y, 12, (e: GraphEdge, s: number, d: number) => {
+        // Paved streets cars use count too (宫巷 south of 富仁坊巷, 仓街, old lanes: R38); not past the end of one's line.
+        if (e.road !== i && isPaved(e.s) && d < e.w / 2 - 0.5 && s > 0.01 && s < e.line.length - 0.01) {
+          // End to end: the paved street ends at this road's own end, and only the two meet there.
+          const at = endNode(e, r.p[end], r.p[end + 1]);
+          if (at >= 0 && N[at].edges.length === 2) return;
+          // Unless a street for cars (not paved) carries on there (a crossing).
+          if (!carriagewayAt(x, y, (o) => o.road === i || isPaved(o.s))) inside = true;
+        }
+      });
+      if (inside) bad.push([x, y]);
+    }
+  });
+  return bad;
+}
 /** Places listed in a detail line: the first `n`, then how many more. */
 function places(list: [number, number][], n = 8): string {
   spotted.push(...list);
@@ -33,10 +88,6 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
   const graph = g.graph, terrain = g.terrain, belts = g.belts, paved = g.paved, signals = g.signals;
   const names = world.names;
   const nameOf = (e: GraphEdge) => (world.roads[e.road]?.n ?? -1) >= 0 ? names[world.roads[e.road].n] : '无名路';
-  // A paved street mapped as a medium road (宫巷: R24) takes cars too.
-  const carEdge = (e: GraphEdge) => e.k <= RoadClass.Minor && !e.elevated && (e.s === null || e.s <= RoadStandard.Lane || (e.k < RoadClass.Minor && e.s === RoadStandard.Pedestrian));
-  /** Half the width cars drive on: a paved street one way for cars has a 6 m lane down its middle (宫巷: build-mini PAVED_CAR_LANE, R43). */
-  const driveHalf = (e: GraphEdge) => (e.s === RoadStandard.Pedestrian && e.oneway ? Math.min(e.w / 2, 3) : e.w / 2);
   /** The carriageway (of a street for cars) that (x, y) is on, at least `margin` in from its edge. */
   const carriagewayAt = (x: number, y: number, margin = 0.1, skip?: (e: GraphEdge) => boolean): GraphEdge | null => {
     let hit: GraphEdge | null = null;
