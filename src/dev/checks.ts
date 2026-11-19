@@ -470,13 +470,23 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   };
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved', 'car-turns'];
   /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
-  const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0), cells: new Map<string, number[]>() });
+  const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0), cells: new Map<string, number[]>(), notes: [] as string[] });
   type Tally = ReturnType<typeof tally>;
   let seedIndex = 0;
-  const hit = (t: Tally, who: unknown, x: number, y: number) => {
+  /** What a vehicle was doing (red7 批二, printed only): kind, the leg it is on (edge:dir), how far along, its lane offset in → out and where it
+   *  moves over (c0..c1), speed, the legs ahead. Read off the agent; nothing in it feeds back into the run. */
+  type LegNote = { leg: { edge: GraphEdge; dir: number }; offset: number; exit: number; c0: number; c1: number; from: number; d0: number; d2: number };
+  const legNote = (a: { type: number; d: number; speed: number; backs: number; legs: LegNote[]; bias?: number; targetBias?: number; wait?: number; blocker?: number; ghost?: number; heading?: number }) => {
+    const p = a.legs.find((l) => a.d >= l.d0 - 1e-6 && a.d <= l.d2 + 1e-6) ?? a.legs[0];
+    const kind = ['汽车', '电动车', '公交', '单车'][a.type] ?? `类${a.type}`;
+    if (!p) return `${kind} 无腿`;
+    return `${kind} ${p.leg.edge.id}:${p.leg.dir} 沿 ${(p.from + a.d - p.d0).toFixed(1)}/${p.leg.edge.line.length.toFixed(1)} 偏移 ${p.offset.toFixed(1)}→${p.exit.toFixed(1)}（${p.c0.toFixed(1)}..${p.c1.toFixed(1)}）速 ${a.speed.toFixed(1)} 掉头过 ${a.backs} 次 让 ${(a.bias ?? 0).toFixed(2)}→${(a.targetBias ?? 0).toFixed(2)} 等 ${(a.wait ?? 0).toFixed(1)} 挡 ${a.blocker ?? 0} 鬼 ${(a.ghost ?? 0).toFixed?.(1) ?? a.ghost} 朝 ${((a.heading ?? 0) * 180 / Math.PI).toFixed(0)}°；腿 ${a.legs.map((l) => `${l.leg.edge.id}:${l.leg.dir}`).join('>')}`;
+  };
+  const hit = (t: Tally, who: unknown, x: number, y: number, note?: () => string) => {
     t.samples++;
     if (t.who.has(who)) return;
     t.who.add(who);
+    if (note) t.notes.push(`${fmt(x, y)} 种子${SEEDS[seedIndex]} ${note()}`);
     t.at.push([x, y]);
     t.bySeed[seedIndex]++;
     // By 10 m cell and seed (审关 11-19): where, not just how many, so two runs compare place by place.
@@ -645,7 +655,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
                   for (let i = 0; i < was.trail.length; i += 2) {
                     if (Math.cos(a.heading - was.trail[i + 1]) > Math.cos(BACK_ANGLE)) continue;
                     if (++was.backs > 1 && cycle) hit(sim.cycleShuttle, a.id, a.x, a.y);
-                    hit(cycle ? sim.cycleBack : sim.carBack, a.id, a.x, a.y);
+                    hit(cycle ? sim.cycleBack : sim.carBack, a.id, a.x, a.y, () => legNote(a));
                     was.trail.length = 0;
                     break;
                   }
@@ -720,7 +730,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             }
             for (const a of g.traffic.agents) {
               sim.cars++;
-              if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) hit(sim.carInBelt, a.id, a.x, a.y);
+              if (belts.contains(a.x, a.y) && !belts.islandAt(a.x, a.y)) hit(sim.carInBelt, a.id, a.x, a.y, () => legNote(a));
               // The sightseeing carts (V11) are meant to be down the pedestrian streets.
               if (a.type === VehicleType.Car && CARS[a.model]?.lane !== 'walk') {
                 // On a pedestrian or stone street (老巷 carries cars: R15), and on no street cars may use.
@@ -769,7 +779,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       return s.slice(0, 8).map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)).join(' ') + (s.length > 8 ? ` … 共 ${s.length} 处` : '');
     };
     const cellsOf = (t: Tally) => Object.fromEntries(t.cells);
-    const list = (id: string, t: Tally, unit = ' 人') => check(id, () => ({ value: t.at.length, detail: [where, spread(t, unit), ...(t.at.length ? [spots(t)] : [])], cells: cellsOf(t) }));
+    const list = (id: string, t: Tally, unit = ' 人') => check(id, () => ({ value: t.at.length, detail: [where, spread(t, unit), ...(t.at.length ? [spots(t)] : []), ...t.notes.slice(0, 8).map((n) => `（只打印）${n}`)], cells: cellsOf(t) }));
     // R8：行人只从斑马线过大马路。
     await list('ped-crossings', sim.pedOnMain);
     // P5：行人不走进店里。
@@ -4602,6 +4612,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           `（计数，暂不进拦的数，batchA5）八个街口跑车流里两车（含两轮车，不算挤过死锁的 ghost）外框相交 ${OVERLAP_T} s 以上的 ${sim.carOverlap.at.length} 对（各种子 ${sim.carOverlap.bySeed.join('/')}）${sim.carOverlap.at.length ? '：' + sim.carOverlap.at.slice(0, 10).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
           `（只记录）八个街口跑车流里转弯比 ${TURN_RADIUS} m 半径还急的汽车、公交 ${sim.carYaw.at.length} 辆（路口急弯也算）`,
           `（只打印，转弯续项）八个街口跑车流里转弯时车身压上路缘、人行道的汽车、公交 ${sim.carKerb.at.length} 辆（各种子 ${sim.carKerb.bySeed.join('/')}）${sim.carKerb.at.length ? '：' + sim.carKerb.at.slice(0, 8).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
+          ...[...sim.carBack.notes, ...sim.cycleBack.notes].slice(0, 8).map((n) => `（只打印，掉头的车在做什么）${n}`),
         ],
       };
     });

@@ -3,7 +3,7 @@ import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
-import { BUS_STOP_STRIDE, TreeKind, type WorldData } from './types';
+import { BUS_STOP_STRIDE, RoadClass, RoadStandard, TreeKind, type WorldData } from './types';
 import { Leaf, cellUv } from './foliageAtlas';
 import { PAVEMENT_TOP } from './surfaceLevels';
 import { leafMaterial } from './props';
@@ -236,8 +236,34 @@ export class GreenBelts {
         from = Math.max(from, b);
       }
       spans.push([from, L - g1]);
+      // A run's end lying on the other carriageway's lanes (one-way, running against this one, not meeting it at a node,
+      // not just its end cap), where a divided street's two carriageways close up past a plain node (no junction keep
+      // there), goes back until the belt is clear of them: 白塔东路 #3039's belt began
+      // 7 m out on #2428's lanes past node 3451, and the oncoming traffic drove through it (red7 批二, (400,582)).
+      // Only the ends, only edges not meeting this one (its own next stretch and the cross streets at its junctions
+      // are what keep() is for), and a run is shortened, never dropped under MIN_RUN for it.
+      const inRoad = (s: number) => {
+        let hit = false;
+        for (const off of [inner, outer]) {
+          graph.point(leg, s, off, tmp);
+          const x = tmp[0], y = tmp[1], tx = tmp[2], ty = tmp[3];
+          graph.forEachNear(x, y, 14, (o, os, dist) => {
+            if (hit || o === e || o.oneway === 0 || o.elevated || o.k > RoadClass.Minor || (o.s !== null && o.s >= RoadStandard.Lane)) return;
+            if (dist >= o.w / 2 - 0.3 || os <= 0.01 || os >= o.line.length - 0.01) return;
+            if ([o.a, o.b].some((n) => n === e.a || n === e.b)) return;
+            graph.point({ edge: o, dir: 1 }, os, 0, tmp);
+            if ((tmp[2] * tx + tmp[3] * ty) * o.oneway < -0.5) hit = true;
+          });
+        }
+        return hit;
+      };
       const kind = { red: road?.vh === 1, tree: road?.vt ?? -1, scale: road?.vs ?? 1.15 };
-      for (const [s0, s1] of spans) if (s1 - s0 >= MIN_RUN) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: false, kerb: false });
+      for (let [s0, s1] of spans) {
+        if (s1 - s0 < MIN_RUN) continue;
+        while (s1 - s0 > 1 && inRoad(s0)) s0 += 0.5;
+        while (s1 - s0 > 1 && inRoad(s1)) s1 -= 0.5;
+        this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: false, kerb: false });
+      }
       for (const [s0, s1] of islands) if (s1 - s0 >= 3) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: true, kerb: false });
       for (const [s0, s1] of stones) if (s1 - s0 >= 0.6) this.runs.push({ edge: e, inner, outer, s0, s1, ...kind, island: true, kerb: false });
       // (An island reaching past this edge's end goes on over the same carriageway's next edge where its belt is only

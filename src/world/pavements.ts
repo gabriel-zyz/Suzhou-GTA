@@ -105,6 +105,23 @@ export class Pavements {
       });
       return hit;
     };
+    // A street whose own line doubles back on itself (a vertex turning over 135°, the generator's spike test that the
+    // late-added roads missed: 无名34 #2925 at (127.0,585.1), red7 批二): there a side's pavement, set off along the fold,
+    // lies on the street's own carriageway further along; it goes, as over any other street's (inOther). Only such
+    // edges: on an ordinary bend the inside pieces overlapping the kerb a little are how it has always been (B161).
+    const folded = (e: GraphEdge) => {
+      const p = e.line.pts;
+      for (let i = 2; i + 3 < p.length; i += 2) {
+        const ax = p[i] - p[i - 2], ay = p[i + 1] - p[i - 1], bx = p[i + 2] - p[i], by = p[i + 3] - p[i + 1];
+        if (ax * bx + ay * by < Math.cos((135 * Math.PI) / 180) * Math.hypot(ax, ay) * Math.hypot(bx, by)) return true;
+      }
+      return false;
+    };
+    const inSelf = (x: number, y: number, e: GraphEdge) => {
+      let hit = false;
+      graph.forEachNear(x, y, e.w, (o, _s, dist) => { if (o === e && dist < o.w / 2 - 0.3) hit = true; });
+      return hit;
+    };
     /** Ends of pavement runs at junction nodes, by node: where each street's pavement stops on each side. */
     const ends = new Map<number, { e: GraphEdge; side: number; t: number; width: number; out: boolean }[]>();
     /** Ends of pavement runs where a street goes on in the next edge (no junction there), by node. */
@@ -119,6 +136,8 @@ export class Pavements {
       const walk = walkWidth(e);
       if (!walk) continue;
       leg.edge = e;
+      const fold = folded(e);
+      const onRoad = (x: number, y: number) => inOther(x, y, e) || (fold && inSelf(x, y, e));
       const L = e.line.length, half = e.w / 2;
       // A junction where only paved streets come in from the side (观前街 into 人民路) has no corners to
       // close the gap: the pavement carries straight on across their mouths (R38).
@@ -151,7 +170,7 @@ export class Pavements {
           let near = false;
           for (const s of [st[i], (st[i] + st[i + 1]) / 2, st[i + 1]]) for (const o of [0.3, walk]) {
             graph.point(leg, s, side * (half + o), a);
-            if (!near && inOther(a[0], a[1], e)) near = true;
+            if (!near && onRoad(a[0], a[1])) near = true;
           }
           if (!near) continue;
           const add: number[] = [];
@@ -195,7 +214,7 @@ export class Pavements {
           let crosses = false;
           for (const s of [st[i], sm, st[i + 1]]) for (const o of [0.3, width - 0.2]) {
             graph.point(leg, s, side * (half + o), a);
-            if (!crosses && inOther(a[0], a[1], e)) crosses = true;
+            if (!crosses && onRoad(a[0], a[1])) crosses = true;
           }
           const ok = !crosses && (terrain.walkwayAt(b[0], b[1]) || (!terrain.inWater(b[0], b[1]) && !terrain.deckAt(b[0], b[1]) && terrain.cutHeightAt(b[0], b[1]) === null)) && (median ? width >= 0.25 : true);
           if (runStart >= 0 && (!ok || Math.abs(width - runWidth) > 0.3 || median !== runMedian)) flush(st[i], i);
