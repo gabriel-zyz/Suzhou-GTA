@@ -223,7 +223,8 @@ const GROUPS = {
   '@all': Object.keys(CHECKS),
 };
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('node scripts/check.mjs [--quick] [--only=id|@组,…] [--seeds=1,2,3,4] [--json=文件] [--detail] [--fresh] [--update] [--headed]');
+  console.log('node scripts/check.mjs [--quick] [--only=id|@组,…] [--seeds=1,2,3,4] [--json=文件] [--detail] [--fresh] [--update] [--headed] [--kill-stale]');
+  console.log('--kill-stale：上一次 check 留下的无头 Chrome（父进程已是 launchd）先清掉再跑；不加就拒绝开始（T63）。--diff=旧 [--diff=旧2 …] 新 [新2 …]：几组种子一起按格比。');
   console.log('node scripts/check.mjs --diff=旧.json 新.json   （两次 --json，同样的种子和 --only；只报新冒出、两个种子以上都有的 10 m 格，和总数超出 2√(新+旧)）');
   console.log('--seeds 不带 --only：只跑 @sim。改了什么 → 跑哪几组，见本文件 GROUPS 上面的注释。组：');
   for (const [g, ids] of Object.entries(GROUPS)) console.log(`  ${g}：${g === '@all' ? '全部' : ids.join('、')}`);
@@ -239,29 +240,100 @@ if (seeds && !onlyArg && !diffOld) console.log(`给了 --seeds 没给 --only：�
 /** 10 m cells: the 8 round a cell too (a hot spot moving a metre over a cell's edge is no new place). */
 const near9 = (k) => { const [x, y] = k.split(',').map(Number); const out = []; for (const dx of [-10, 0, 10]) for (const dy of [-10, 0, 10]) out.push(`${x + dx},${y + dy}`); return out; };
 if (diffOld) {
-  // --diff=<old.json> <new.json>: the simulation's items place by place (审关 11-19).
-  const newFile = args.find((a) => !a.startsWith('--'));
-  if (!newFile) { console.error('--diff=旧.json 新.json'); process.exit(2); }
-  const A = JSON.parse(readFileSync(diffOld, 'utf8')), B = JSON.parse(readFileSync(newFile, 'utf8'));
+  // --diff=<old.json> <new.json>: the simulation's items place by place (审关 11-19). Several groups of seeds at once:
+  // --diff=旧1 --diff=旧2 … 新1 新2 …, paired by their seeds — each group is a page of its own, so its seeds are
+  // independent of the other groups' and are put side by side (齐门路's 4 cars in the belts were seed 2's in one group
+  // and seed 7's in another, and no one file showed two seeds, T63).
+  const olds = args.filter((a) => a.startsWith('--diff=')).map((a) => a.slice(7)), news = args.filter((a) => !a.startsWith('--'));
+  if (!news.length || news.length !== olds.length) { console.error('--diff=旧.json [--diff=旧2.json …] 新.json [新2.json …]（旧新一样多，按种子配对）'); process.exit(2); }
+  const load = (f) => JSON.parse(readFileSync(f, 'utf8'));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  if (!same(A.seeds, B.seeds) || !same([...(A.only ?? ['全套'])].sort(), [...(B.only ?? ['全套'])].sort())) {
-    console.error(`跑法不一样，不比（T20：同一页里的种子不独立，只能同样的种子、同样的 --only 互比）：旧 种子 ${A.seeds} 项 ${A.only ?? '全套'}；新 种子 ${B.seeds} 项 ${B.only ?? '全套'}`);
-    process.exit(2);
+  const As = olds.map(load), Bs = news.map(load), pairs = [];
+  for (const [bi, B] of Bs.entries()) {
+    const ai = As.findIndex((A, k) => same(A.seeds, B.seeds) && !pairs.some((p) => p[0] === k));
+    const A = As[ai];
+    if (!A || !same([...(A.only ?? ['全套'])].sort(), [...(B.only ?? ['全套'])].sort())) {
+      console.error(`跑法不一样，不比（T20：同一页里的种子不独立，只能同样的种子、同样的 --only 互比）：新 ${news[bi]} 种子 ${B.seeds} 项 ${B.only ?? '全套'}，旧的里没有同样种子、同样 --only 的`);
+      process.exit(2);
+    }
+    pairs.push([ai, bi]);
+    console.log(`旧 ${olds[ai]}（数据 ${A.data?.slice(0, 10)}，${A.at}）→ 新 ${news[bi]}（数据 ${B.data?.slice(0, 10)}，${B.at}）；种子 ${B.seeds.join(',')}`);
   }
-  console.log(`旧 ${diffOld}（数据 ${A.data?.slice(0, 10)}，${A.at}）→ 新 ${newFile}（数据 ${B.data?.slice(0, 10)}，${B.at}）；种子 ${B.seeds.join(',')}`);
+  const allSeeds = pairs.flatMap(([, bi]) => Bs[bi].seeds);
+  if (new Set(allSeeds).size !== allSeeds.length) { console.error(`种子重复：${allSeeds.join(',')}`); process.exit(2); }
+  /** One item over all the groups: total, and cell → counts per seed (all groups' seeds side by side). */
+  const merged = (files, id) => {
+    let value = 0, any = false;
+    const cells = new Map();
+    let off = 0;
+    for (const f of files) {
+      const r = f.results[id], w = f.seeds.length;
+      if (r) { any = true; value += r.value; }
+      for (const [k, c] of Object.entries(r?.cells ?? {})) {
+        if (!cells.has(k)) cells.set(k, allSeeds.map(() => 0));
+        c.forEach((v, q) => { cells.get(k)[off + q] += v; });
+      }
+      off += w;
+    }
+    return any ? { value, cells, hasCells: files.some((f) => f.results[id]?.cells) } : null;
+  };
+  const oldFiles = pairs.map(([ai]) => As[ai]), newFiles = pairs.map(([, bi]) => Bs[bi]);
+  const cellXY = (k) => k.split(',').map(Number);
+  /** New cells (nothing in the old run in it or the 8 round it) whose 3×3 in the new run has hits in two seeds or more,
+   *  neighbours joined into one place: [centre, per-seed counts over the place and its ring, cells]. */
+  const freshPlaces = (b, a) => {
+    const hit = (m, k) => (m.get(k) ?? []).some((v) => v > 0);
+    const sig = [...b.keys()].filter((k) => hit(b, k) && near9(k).every((q) => !hit(a, q)) && allSeeds.filter((_, s) => near9(k).some((q) => (b.get(q)?.[s] ?? 0) > 0)).length >= 2);
+    const left = new Set(sig), places = [];
+    for (const k0 of sig) {
+      if (!left.has(k0)) continue;
+      left.delete(k0);
+      const group = [k0];
+      for (let g = 0; g < group.length; g++) for (const q of near9(group[g])) if (left.has(q)) { left.delete(q); group.push(q); }
+      const ring = new Set(group.flatMap(near9));
+      const per = allSeeds.map((_, s) => [...ring].reduce((n, q) => n + (b.get(q)?.[s] ?? 0), 0));
+      let wx = 0, wy = 0, w = 0;
+      for (const q of ring) { const n = (b.get(q) ?? []).reduce((x, y) => x + y, 0); if (!n) continue; const [x, y] = cellXY(q); wx += x * n; wy += y * n; w += n; }
+      places.push([`${Math.round(wx / w)},${Math.round(wy / w)}`, per, group]);
+    }
+    return places;
+  };
+  const show = (per) => per.map((v, s) => (v ? `种子${allSeeds[s]}×${v}` : '')).filter(Boolean).join(' ');
   let signals = 0;
-  for (const [id, b] of Object.entries(B.results)) {
-    const a = A.results[id];
-    if (!a || !b.cells || !a.cells) continue;
+  for (const id of Object.keys(newFiles[0].results)) {
+    const b = merged(newFiles, id), a = merged(oldFiles, id);
+    if (!a || !b || !b.hasCells || !a.hasCells) continue;
     const o = a.value, n = b.value, up = n - o, bar = 2 * Math.sqrt(n + o);
-    const fresh = Object.entries(b.cells).filter(([k, c]) => c.filter((v) => v > 0).length >= 2 && near9(k).every((q) => !(a.cells[q] ?? []).some((v) => v > 0)));
-    const gone = Object.entries(a.cells).filter(([k, c]) => c.filter((v) => v > 0).length >= 2 && near9(k).every((q) => !(b.cells[q] ?? []).some((v) => v > 0)));
+    const fresh = freshPlaces(b.cells, a.cells), gone = freshPlaces(a.cells, b.cells);
     const sig = up > bar || fresh.length > 0;
     if (sig) signals++;
-    console.log(`${sig ? '信号' : '    '} ${id}：${o} → ${n}（差 ${up >= 0 ? '+' : ''}${up}，门槛 ${bar.toFixed(1)}${up > bar ? '，总数超了' : ''}）；新冒出且两个种子以上的格 ${fresh.length}${fresh.length ? '：' + fresh.map(([k, c]) => `(${k}) ${c.join('/')}`).join(' ') : ''}${gone.length ? `；消失的 ${gone.length}：${gone.map(([k]) => `(${k})`).join(' ')}` : ''}`);
+    console.log(`${sig ? '信号' : '    '} ${id}：${o} → ${n}（差 ${up >= 0 ? '+' : ''}${up}，门槛 ${bar.toFixed(1)}${up > bar ? '，总数超了' : ''}）；新冒出、周围九格两个种子以上的地方 ${fresh.length}${fresh.length ? '：' + fresh.map(([c, per, g]) => `(${c}) ${show(per)}（${g.length} 格）`).join('；') : ''}${gone.length ? `；消失的 ${gone.length}：${gone.map(([c, per]) => `(${c}) ${show(per)}`).join('；')}` : ''}`);
   }
-  console.log(signals ? `${signals} 项有信号。` : '没有信号（新冒出格要两个种子以上、总数要超 2√(新+旧)）。');
+  console.log(signals ? `${signals} 项有信号。` : '没有信号（新冒出的格连周围八格要在两个种子以上出现、或总数要超 2√(新+旧)）。');
   process.exit(signals ? 1 : 0);
+}
+
+// A headless Chrome an earlier check left running (its node killed, the browser handed to launchd) eats the GPU and
+// skews every frame-time and shot after it: found one two hours old on 11-19. Refuse to start while one runs; --kill-stale
+// ends it and removes its profile (T63).
+{
+  const ps = spawnSync('ps', ['-axo', 'pid=,ppid=,etime=,command='], { encoding: 'utf8' }).stdout ?? '';
+  const found = ps.split('\n').map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter((m) => m && /--user-data-dir=\S*suzhou-check-/.test(m[4]) && !/--type=/.test(m[4]));
+  // (One whose check is still alive is another check running now, not left over: never killed, only waited for.)
+  const stale = found.filter((m) => m[2] === '1').map(([, pid, , etime, cmd]) => [, pid, etime, cmd]);
+  for (const [, pid, ppid, etime] of found.filter((m) => m[2] !== '1')) console.error(`[check] 另一个 check 正在跑：Chrome pid ${pid}（开它的进程 ${ppid}），已运行 ${etime}；同一时间只开一个浏览器，等它跑完`);
+  if (found.length > stale.length) process.exit(2);
+  if (stale.length) {
+    for (const [, pid, etime, cmd] of stale) console.error(`[check] 有上一次 check 留下的 Chrome：pid ${pid}，已运行 ${etime}（${cmd.match(/--user-data-dir=(\S+)/)[1]}）`);
+    if (!args.includes('--kill-stale')) { console.error('[check] 它开着会拖慢帧率、拍图，先关掉：加 --kill-stale 由 check 清掉再跑。'); process.exit(2); }
+    for (const [, pid] of stale) { try { process.kill(+pid, 'SIGTERM'); } catch {} }
+    await sleep(3000);
+    for (const [, pid, , cmd] of stale) {
+      try { process.kill(+pid, 0); process.kill(+pid, 'SIGKILL'); } catch {}
+      rmSync(cmd.match(/--user-data-dir=(\S+)/)[1], { recursive: true, force: true });
+    }
+    console.error(`[check] 清掉了 ${stale.length} 个。`);
+  }
 }
 
 /** Checks a person still has to look at (screenshots, feel). */
@@ -896,6 +968,12 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     ...gpuFlags(), '--window-size=1280,720',
     '--js-flags=--expose-gc', 'about:blank',
   ], { stdio: 'ignore' });
+  // The browser and its profile go with this run however it ends (T63): on exit (process.exit included) and on
+  // Ctrl-C or kill; and a watcher outside node for a kill -9, which no handler sees.
+  const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
+  process.on('exit', cleanup);
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { console.error(`\n[check] 收到 ${sig}，关掉浏览器退出`); process.exit(code); });
+  spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 2; done; kill ${chrome.pid} 2>/dev/null; sleep 3; kill -9 ${chrome.pid} 2>/dev/null; rm -rf '${profile}'`], { detached: true, stdio: 'ignore' }).unref();
   try {
     let port;
     for (let i = 0; i < 100 && !port; i++) {
