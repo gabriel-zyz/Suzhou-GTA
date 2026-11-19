@@ -1277,8 +1277,21 @@ export class Traffic {
         const kerb = (e.belt ? e.w / 2 - e.fence - e.belt : e.w / 2) - a.spec.hw - 0.3;
         if (kerb > plan.offset + 0.2 && to - from > 8) {
           plan.exit = kerb;
-          plan.c0 = Math.max(from + 2, to - DEAD_PULL);
-          plan.c1 = to - 2;
+          // Cars already parked at that kerb in the last DEAD_PULL + 8 m: it pulls in behind the first of them, and
+          // stops there at the kerb, not in its lane behind it (东一路 #2238's end, (236,-1209), ISSUES V46). Looked up
+          // once, here; no room for that before them (8 m) and it pulls in as before, at the end.
+          let stop = to - 2;
+          for (let s = Math.max(from + 2, to - DEAD_PULL - 8); s < to && stop === to - 2; s += 1.5) {
+            for (const off of [plan.offset, kerb]) {
+              this.graph.point(plan.leg, s, off, tmp);
+              this.fleet.near(tmp[0], tmp[1], 4, (v) => {
+                if (Math.abs(v.z - a.z) < LEVEL_GAP && this.fleet.distanceToBody(v, tmp[0], tmp[1]) < a.spec.hw + 0.3) stop = Math.min(stop, s - a.spec.hl - 2.5);
+              });
+            }
+          }
+          if (stop - from <= 8) stop = to - 2;
+          plan.c1 = stop;
+          plan.c0 = Math.max(from + 2, stop - DEAD_PULL + 2);
         }
       }
       return;
