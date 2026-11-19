@@ -45,6 +45,12 @@ export interface CheckResult {
   detail: string[];
   /** Seconds the check took. */
   time: number;
+  /**
+   * The traffic and crowd simulation's items only: who it happened to, by 10 m cell (`x,y` rounded to 10 m) and seed,
+   * one number per seed in the order run (scripts/check.mjs prints every cell and --json keeps them, for --diff; 审关
+   * 11-19).
+   */
+  cells?: Record<string, number[]>;
 }
 
 // The game's internals, as main.ts exposes them on window.__game. Typed loosely: the checks read
@@ -107,14 +113,18 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   };
 
   const results: CheckResult[] = [];
-  const check = async (id: string, fn: () => { value: number; detail?: string[] } | Promise<{ value: number; detail?: string[] }>) => {
+  type Outcome = { value: number; detail?: string[]; cells?: Record<string, number[]> };
+  /** Seconds of work shared by the items after it (the 8 streets' simulation), put on the first of them (审关 11-19). */
+  let shared = 0;
+  const check = async (id: string, fn: () => Outcome | Promise<Outcome>) => {
     if (only && !only.includes(id)) return;
-    const t0 = performance.now();
+    const t0 = performance.now(), before = shared;
+    shared = 0;
     try {
-      const { value, detail = [] } = await fn();
-      results.push({ id, value, detail, time: (performance.now() - t0) / 1000 });
+      const { value, detail = [], cells } = await fn();
+      results.push({ id, value, detail, time: before + (performance.now() - t0) / 1000, ...(cells ? { cells } : {}) });
     } catch (err) {
-      results.push({ id, value: NaN, detail: [`出错：${(err as Error).stack ?? err}`], time: (performance.now() - t0) / 1000 });
+      results.push({ id, value: NaN, detail: [`出错：${(err as Error).stack ?? err}`], time: before + (performance.now() - t0) / 1000 });
     }
     // Let the page breathe between checks (the headless browser's watchdog).
     await new Promise((r) => setTimeout(r, 0));
@@ -480,7 +490,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   };
   const simIds = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved', 'car-turns'];
   /** One kind of incident: who it happened to (per run), where it first did, how many samples, per seed. */
-  const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0) });
+  const tally = () => ({ who: new Set<unknown>(), at: [] as [number, number][], samples: 0, bySeed: SEEDS.map(() => 0), cells: new Map<string, number[]>() });
   type Tally = ReturnType<typeof tally>;
   let seedIndex = 0;
   const hit = (t: Tally, who: unknown, x: number, y: number) => {
@@ -489,6 +499,11 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     t.who.add(who);
     t.at.push([x, y]);
     t.bySeed[seedIndex]++;
+    // By 10 m cell and seed (审关 11-19): where, not just how many, so two runs compare place by place.
+    const k = `${Math.round(x / 10) * 10},${Math.round(y / 10) * 10}`;
+    let c = t.cells.get(k);
+    if (!c) t.cells.set(k, (c = SEEDS.map(() => 0)));
+    c[seedIndex]++;
   };
   const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>(),
     carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
@@ -566,7 +581,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     return Infinity;
   };
   if (!only || simIds.some((id) => only.includes(id))) {
-    const random = Math.random;
+    const random = Math.random, simT0 = performance.now();
     try {
       const camera: THREE.PerspectiveCamera = g.camera;
       const props: number[] = g.fronts?.colliders ?? [];
@@ -762,6 +777,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       }
     } finally {
       Math.random = random;
+      shared = (performance.now() - simT0) / 1000;
     }
     const where = `${SPOTS.map((s) => s[0]).join('、')} 各 ${STEPS} 步 × 种子 ${SEEDS.join(' / ')}：行人 ${sim.peds} 人次、车 ${sim.cars} 车次`;
     const spread = (t: Tally, unit: string) => `各种子 ${t.bySeed.join(' / ')}${unit}，采样 ${t.samples} 次`;
@@ -772,7 +788,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const s = [...n].sort((a, b) => b[1] - a[1]);
       return s.slice(0, 8).map(([k, c]) => (c > 1 ? `${k} ×${c}` : k)).join(' ') + (s.length > 8 ? ` … 共 ${s.length} 处` : '');
     };
-    const list = (id: string, t: Tally, unit = ' 人') => check(id, () => ({ value: t.at.length, detail: [where, spread(t, unit), ...(t.at.length ? [spots(t)] : [])] }));
+    const cellsOf = (t: Tally) => Object.fromEntries(t.cells);
+    const list = (id: string, t: Tally, unit = ' 人') => check(id, () => ({ value: t.at.length, detail: [where, spread(t, unit), ...(t.at.length ? [spots(t)] : [])], cells: cellsOf(t) }));
     // R8：行人只从斑马线过大马路。
     await list('ped-crossings', sim.pedOnMain);
     // P5：行人不走进店里。
@@ -787,9 +804,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await list('ped-at-props', sim.pedAtProps);
     // P8 P54：行人卡住（不在等灯、等车、围观、理论、打架，却 8 秒走不出 1.5 m：站住或原地打转）。
     await check('ped-stuck', () => ({ value: sim.pedStuck.at.length, detail: [where, spread(sim.pedStuck, ' 人'), ...(sim.pedStuck.at.length ? [spots(sim.pedStuck)] : []),
-      `（只打印，甲批）原地打转（${SPIN_SAMPLES / 10} s 里朝向累计转过 ${Math.round((SPIN_TURN * 180) / Math.PI)}°、离开不到 ${SPIN_NEAR} m）${sim.pedSpin.at.length} 人，${spread(sim.pedSpin, ' 人')}${sim.pedSpin.at.length ? '：' + spots(sim.pedSpin) : ''}`] }));
+      `（只打印，甲批）原地打转（${SPIN_SAMPLES / 10} s 里朝向累计转过 ${Math.round((SPIN_TURN * 180) / Math.PI)}°、离开不到 ${SPIN_NEAR} m）${sim.pedSpin.at.length} 人，${spread(sim.pedSpin, ' 人')}${sim.pedSpin.at.length ? '：' + spots(sim.pedSpin) : ''}`], cells: cellsOf(sim.pedStuck) }));
     // V7：车被停着的车或固定障碍挡停（停了半秒以上）。
-    await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')] }));
+    await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')], cells: cellsOf(sim.carBlocked) }));
     // V7：骑车的压到石球。
     await list('ride-over-balls', sim.rideOverBall, ' 辆');
     // 第 3 步第 1 批：汽车车身四个角都不上步行街、石板路、平江路（cars-on-paved 只看车中心）。先只打印。
@@ -4217,6 +4234,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const run = (rain: number) => {
       RAIN.value = rain;
       Math.random = seeded(4242);
+      // (The cars' looks too: run after the 8 streets the dry and wet runs drew other models and 大雨时车没慢下来 came
+      // and went with what ran before, 审关 11-19.)
+      reseedLooks(0x4242);
       // Both from the same lights: otherwise the dry run starts wherever the checks before left them and the
       // wet one 45 s on, and which meets the reds decides the speeds (T37).
       signals.time = 0;
@@ -4263,6 +4283,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       for (const seed of SEEDS) for (const [ux, uy] of [[px, py], [-16, 75], [-112, -105.3], [-212.6, -606.1]]) {
         RAIN.value = 1;
         Math.random = seeded(seed * 1000 + 4242);
+        reseedLooks(seed * 1000 + 0x4242 + ux);
         signals.time = 0;
         g.player.teleport(ux, uy);
         camera.position.set(ux, 30, -uy + 30);
@@ -4415,6 +4436,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         // A plain car's model, class and size, from one the traffic itself spawns (no helper of traffic.ts's own).
         quality.settings.traffic = 1;
         Math.random = seeded(4242);
+        // (The looks stream too, else the model — 7 or 5 turns — hung on whether rain-details ran before, 审关 11-19.)
+        reseedLooks(0x4242);
         T.reset();
         const [, sx, sy] = SPOTS[0];
         g.player.teleport(sx, sy);

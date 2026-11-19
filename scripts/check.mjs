@@ -14,6 +14,16 @@
 // --seeds=5,6,7,8 runs the traffic and crowd simulation from other seeds than 1–4 (telling noise
 // from a real change, T20; don't --update from it); --fresh draws every surface-diff tile again, not from its cache
 // (checkpoints: before a commit or a round's verdict, B143 复发).
+//
+// 审关 11-19 (ISSUES 审关条目, data/cache/baseline/batchD/check-audit.md):
+//   --only takes groups as well as ids (@sim, @plaus …, see GROUPS and --help), mixed freely: --only=@plaus,shop-names.
+//   --seeds without --only runs @sim alone (the only items the seeds change); --only=@all --seeds=… for everything.
+//   Each page item's own seconds are printed ([check] <id> 页内 n s) and kept in --json.
+//   --json=<file> writes every item's value, status, seconds and, for the simulation's items, the people or cars by 10 m
+//   cell and seed. --diff=<old.json> <new.json> compares two such files (same seeds, same --only): a signal is only a
+//   cell new in the new run (nothing in it or the 8 round it before) in two seeds or more, or a total up by more than
+//   2√(new + old). traffic-blocked and ped-stuck are only printed now (their cells always shown); traffic-in-belts
+//   still counts (11-19's experiment: the 丁2 rise was not the parked cars' array).
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -32,8 +42,10 @@ const quick = args.includes('--quick');
 const update = args.includes('--update');
 const headed = args.includes('--headed');
 const detailAll = args.includes('--detail');
-const only = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
+const onlyArg = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').filter(Boolean);
 const seeds = args.find((a) => a.startsWith('--seeds='))?.slice(8);
+const jsonOut = args.find((a) => a.startsWith('--json='))?.slice(7);
+const diffOld = args.find((a) => a.startsWith('--diff='))?.slice(7);
 const BASELINE = 'scripts/check-baseline.json';
 import { CHROME, gpuFlags } from './lib/chrome.mjs';
 
@@ -101,8 +113,11 @@ const CHECKS = {
   'cars-on-paved': ['汽车不开上步行街、石板路（辆）', 'R14 R15 B12', 5],
   'ped-at-posts': ['行人不穿牌坊立柱（人）', 'B12', 5],
   'ped-at-props': ['行人不碰门口摆设（人）', 'B18', 5],
-  'ped-stuck': ['行人卡住或原地打转（人）', 'P8 P54', 5],
-  'traffic-blocked': ['车被障碍挡停（辆）', 'V7', 5],
+  // (Only printed since 审关 11-19: baseline 4, 3–6 group to group with the data unchanged.)
+  'ped-stuck': ['行人卡住或原地打转（人，只打印，按格比）', 'P8 P54', 5, 'info'],
+  // (Only printed since 审关 11-19: baseline 61, 27–40 in every run, never stopped anything; the cars held are at the same
+  // few kerbside parked cars, T34. Read it by place, --json and --diff.)
+  'traffic-blocked': ['车被障碍挡停（辆，只打印，按格比）', 'V7', 5, 'info'],
   'ride-over-balls': ['骑车的压石球（辆）', 'V7 R19', 5],
   'car-turns': ['车不原地转：断头的车开到头靠边停，掉头角速度不超过 v/4.5，看得见时不消失（不对的辆次）', 'V45', 5],
   'car-corners-paved': ['汽车四个角不压步行街、石板路、平江路（辆，只打印）', 'V45 T59', 5, 'info'],
@@ -161,7 +176,93 @@ const CHECKS = {
 };
 
 /** The traffic and crowd simulation (checks.ts SPOTS × SEEDS): people and cars, summed over seeds 1–4. */
-const SIM = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved'];
+const SIM = ['ped-crossings', 'ped-in-shops', 'traffic-in-belts', 'cars-on-paved', 'ped-at-posts', 'ped-at-props', 'ped-stuck', 'traffic-blocked', 'ride-over-balls', 'car-corners-paved', 'car-turns'];
+/** Printed with every 10 m cell whatever their status (审关 11-19). */
+const BY_PLACE = ['traffic-in-belts', 'traffic-blocked', 'ped-stuck'];
+
+// The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
+// sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
+// scripts/known-spots.json; the moved checks keep their ids and numbers.
+const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'archway-posts'];
+// T59: the plausibility rows (scripts/plausibility.mjs).
+const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
+/** The items worked out in Node (no game page, no Chrome; surface-diff starts its own). */
+const NODE_IDS = ['typecheck', 'shop-names', 'buildings-on-streets', 'surface-diff', 'gen-code', 'gen-code-selftest', 'sweep-gate', 'gate-regress-selftest', 'invariants', 'tree-invariants', 'rail-pairs', ...GEO_IDS, ...PLAUS_IDS, 'kerb-band-src', 'dice-by-position', 'frontage-selftest', 'frontage-tables', 'road-selftest', 'road-tables', 'one-ways'];
+/** The items in the game page (src/dev/checks.ts), load-errors, phone-notice and heap-mb with them. */
+const pageIds = Object.keys(CHECKS).filter((id) => !NODE_IDS.includes(id));
+const phaseOf = (id) => CHECKS[id][2];
+/**
+ * --only's groups (审关 11-19, check-audit.md 第 4 节). What changed → what to run:
+ *   填空屋、院墙、院门                     @plaus
+ *   临街楼、门面、门洞、门口摆设           @plaus（招牌加 shop-names），@sim，doors
+ *   路面、铺装、标线、路宽、巷子铺面       @plaus，surface-diff，@roads，@sim
+ *   路缘带上的东西（树灯杆设施栏杆停车）   @plaus，kerb-band-src；动了停车或栏杆加 @sim
+ *   车流、行人代码（traffic、crowd）       @traffic，@phys
+ *   画面、材质、着色器、灯光、天气         @render（改了地面着色加 surface-diff）
+ *   玩法、操作、界面                       @play
+ *   核对代码（CHECK_ONLY 里的文件）        @self，@tables，@geo
+ *   只改现实表、路面表（还没生成）         @tables
+ *   提交前一次                             不带 --only 全套一遍，再加 --seeds=5,…,12（只跑 @sim）一遍
+ * (A generation's own end, build-mini, already ran the invariants, both tables' checks and the 回退 on that data:
+ * between generations @geo and @tables add nothing unless the tables or the checks' code changed.)
+ */
+const GROUPS = {
+  '@sim': SIM,
+  '@traffic': [...SIM, 'lane-turns', 'bus-riders', 'crowd-watch', 'walk-routes', 'ring-drive'],
+  '@phys': pageIds.filter((id) => phaseOf(id) === 5 && !SIM.includes(id) && !['no-minors', 'lane-turns', 'bus-riders'].includes(id)),
+  '@play': [...pageIds.filter((id) => phaseOf(id) === 6), 'phone-notice'],
+  '@render': ['typecheck', 'load-errors', 'day-night', 'weather', 'rain-details', 'cobble-rattle', 'frame-ms', 'heap-mb'],
+  '@roads': pageIds.filter((id) => phaseOf(id) >= 1 && phaseOf(id) <= 4),
+  '@plaus': [...PLAUS_IDS, 'buildings-on-streets'],
+  '@geo': ['invariants', 'tree-invariants', 'rail-pairs', ...GEO_IDS],
+  '@tables': ['frontage-tables', 'road-tables', 'one-ways', 'sweep-gate'],
+  '@self': ['gen-code-selftest', 'gate-regress-selftest', 'frontage-selftest', 'road-selftest', 'kerb-band-src'],
+  '@cheap': ['typecheck', 'shop-names', 'gen-code', 'dice-by-position', 'buildings-on-streets'],
+  '@node': NODE_IDS,
+  '@page': pageIds,
+  '@all': Object.keys(CHECKS),
+};
+if (args.includes('--help') || args.includes('-h')) {
+  console.log('node scripts/check.mjs [--quick] [--only=id|@组,…] [--seeds=1,2,3,4] [--json=文件] [--detail] [--fresh] [--update] [--headed]');
+  console.log('node scripts/check.mjs --diff=旧.json 新.json   （两次 --json，同样的种子和 --only；只报新冒出、两个种子以上都有的 10 m 格，和总数超出 2√(新+旧)）');
+  console.log('--seeds 不带 --only：只跑 @sim。改了什么 → 跑哪几组，见本文件 GROUPS 上面的注释。组：');
+  for (const [g, ids] of Object.entries(GROUPS)) console.log(`  ${g}：${g === '@all' ? '全部' : ids.join('、')}`);
+  process.exit(0);
+}
+const unknown = (onlyArg ?? []).filter((x) => !(x in GROUPS) && !(x in CHECKS));
+if (unknown.length) { console.error(`--only 里不认得：${unknown.join('、')}（--help 看组名）`); process.exit(2); }
+const expanded = onlyArg ? [...new Set(onlyArg.flatMap((x) => GROUPS[x] ?? [x]))] : null;
+// (The seeds change the simulation's items only: --seeds alone runs those, 审关 11-19.)
+const only = expanded ?? (seeds && !diffOld ? GROUPS['@sim'] : null);
+if (seeds && !onlyArg && !diffOld) console.log(`给了 --seeds 没给 --only：只跑 @sim（${GROUPS['@sim'].length} 项）。要全套加 --only=@all。`);
+
+/** 10 m cells: the 8 round a cell too (a hot spot moving a metre over a cell's edge is no new place). */
+const near9 = (k) => { const [x, y] = k.split(',').map(Number); const out = []; for (const dx of [-10, 0, 10]) for (const dy of [-10, 0, 10]) out.push(`${x + dx},${y + dy}`); return out; };
+if (diffOld) {
+  // --diff=<old.json> <new.json>: the simulation's items place by place (审关 11-19).
+  const newFile = args.find((a) => !a.startsWith('--'));
+  if (!newFile) { console.error('--diff=旧.json 新.json'); process.exit(2); }
+  const A = JSON.parse(readFileSync(diffOld, 'utf8')), B = JSON.parse(readFileSync(newFile, 'utf8'));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (!same(A.seeds, B.seeds) || !same([...(A.only ?? ['全套'])].sort(), [...(B.only ?? ['全套'])].sort())) {
+    console.error(`跑法不一样，不比（T20：同一页里的种子不独立，只能同样的种子、同样的 --only 互比）：旧 种子 ${A.seeds} 项 ${A.only ?? '全套'}；新 种子 ${B.seeds} 项 ${B.only ?? '全套'}`);
+    process.exit(2);
+  }
+  console.log(`旧 ${diffOld}（数据 ${A.data?.slice(0, 10)}，${A.at}）→ 新 ${newFile}（数据 ${B.data?.slice(0, 10)}，${B.at}）；种子 ${B.seeds.join(',')}`);
+  let signals = 0;
+  for (const [id, b] of Object.entries(B.results)) {
+    const a = A.results[id];
+    if (!a || !b.cells || !a.cells) continue;
+    const o = a.value, n = b.value, up = n - o, bar = 2 * Math.sqrt(n + o);
+    const fresh = Object.entries(b.cells).filter(([k, c]) => c.filter((v) => v > 0).length >= 2 && near9(k).every((q) => !(a.cells[q] ?? []).some((v) => v > 0)));
+    const gone = Object.entries(a.cells).filter(([k, c]) => c.filter((v) => v > 0).length >= 2 && near9(k).every((q) => !(b.cells[q] ?? []).some((v) => v > 0)));
+    const sig = up > bar || fresh.length > 0;
+    if (sig) signals++;
+    console.log(`${sig ? '信号' : '    '} ${id}：${o} → ${n}（差 ${up >= 0 ? '+' : ''}${up}，门槛 ${bar.toFixed(1)}${up > bar ? '，总数超了' : ''}）；新冒出且两个种子以上的格 ${fresh.length}${fresh.length ? '：' + fresh.map(([k, c]) => `(${k}) ${c.join('/')}`).join(' ') : ''}${gone.length ? `；消失的 ${gone.length}：${gone.map(([k]) => `(${k})`).join(' ')}` : ''}`);
+  }
+  console.log(signals ? `${signals} 项有信号。` : '没有信号（新冒出格要两个种子以上、总数要超 2√(新+旧)）。');
+  process.exit(signals ? 1 : 0);
+}
 
 /** Checks a person still has to look at (screenshots, feel). */
 const MANUAL = [
@@ -184,11 +285,13 @@ const tableSha = (f) => createHash('sha1').update(readFileSync(join('docs/sweep'
 let lastRecord = Date.now();
 /** Lines printed after the table whatever the result. */
 const alwaysNotes = [];
-const record = (id, value, detail = [], { fail = false } = {}) => {
+// (A page item's own seconds come from checks.ts, `time`: printed as 页内, the interval since the item before meaning
+// nothing there; 审关 11-19.)
+const record = (id, value, detail = [], { fail = false, time, cells } = {}) => {
   const now = Date.now();
-  process.stderr.write(`[check] ${id} ${((now - lastRecord) / 1000).toFixed(1)} s\n`);
+  process.stderr.write(time == null ? `[check] ${id} ${((now - lastRecord) / 1000).toFixed(1)} s\n` : `[check] ${id} 页内 ${time.toFixed(1)} s\n`);
   lastRecord = now;
-  results.set(id, { value, detail, fail });
+  results.set(id, { value, detail, fail, time: time ?? null, cells });
 };
 
 // ---------- 1. types and build ----------
@@ -374,10 +477,7 @@ if (!only || only.includes('gate-regress-selftest')) {
   record('gate-regress-selftest', bad.length, bad);
 }
 
-// The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
-// sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
-// scripts/known-spots.json; the moved checks keep their ids and numbers.
-const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'archway-posts'];
+// (GEO_IDS, the invariants' moved checks, and PLAUS_IDS are declared with the groups at the top.)
 // The street trees' check 7 is its own item (R77 r12): it came in with 135 places to work through, and the other six
 // keep the count they had.
 const TREE_CATS = ['行道树挡人行道', '行道树压着设施'];
@@ -403,7 +503,6 @@ if (!only || only.includes('invariants') || only.includes('tree-invariants') || 
 
 // T59: the plausibility rows (scripts/plausibility.mjs, the diagnostics 3A–3D's censuses on the game's own geometry):
 // printed only, each with its value; the full lists go to data/cache/invariants/plausibility.json.
-const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
 if (!only || PLAUS_IDS.some((id) => only.includes(id))) {
   const r = spawnSync('node', ['scripts/plausibility.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
   let rep = null;
@@ -780,7 +879,7 @@ async function cdp(wsUrl) {
   };
 }
 
-const pageIds = Object.keys(CHECKS).filter((id) => !['typecheck', 'shop-names', 'buildings-on-streets'].includes(id));
+// (pageIds is declared with the groups at the top: every item not worked out in Node, 审关 11-19.)
 if (!only || only.some((id) => pageIds.includes(id))) {
   if (!existsSync(CHROME)) {
     console.error(`找不到 Chrome：${CHROME}（可以用环境变量 CHROME 指定）`);
@@ -841,7 +940,10 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     }
 
     const want = only ? only.filter((id) => pageIds.includes(id) && !['load-errors', 'phone-notice', 'heap-mb'].includes(id)) : [];
-    const page = await openPage(`${base}?force&check${want.length ? `=${want.join(',')}` : ''}${seeds ? `&seeds=${seeds}` : ''}`);
+    // (phone-notice alone opens no game page; load-errors or heap-mb alone load the town and run no check, `check=none`:
+    // a bare `check` ran them all, 审关 11-19.)
+    if (!only || only.some((id) => pageIds.includes(id) && id !== 'phone-notice')) {
+    const page = await openPage(`${base}?force&check${want.length ? `=${want.join(',')}` : only ? '=none' : ''}${seeds ? `&seeds=${seeds}` : ''}`);
     const t0 = Date.now();
     let out = null;
     process.stdout.write('游戏载入、跑检查');
@@ -854,7 +956,9 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     console.log(` ${Math.round((Date.now() - t0) / 1000)} 秒`);
     if (!out) throw new Error('10 分钟内没跑完');
     if (out.error) throw new Error(`检查脚本出错：${out.error}`);
-    for (const r of out) record(r.id, r.value, r.detail);
+    for (const r of out) record(r.id, r.value, r.detail, { time: r.time, cells: r.cells });
+    const pageTimes = out.filter((r) => r.time != null).sort((a, b) => b.time - a.time);
+    if (pageTimes.length) alwaysNotes.push(`页内各项耗时（共 ${pageTimes.reduce((s, r) => s + r.time, 0).toFixed(0)} s，载入不在内）：${pageTimes.slice(0, 15).map((r) => `${r.id} ${r.time.toFixed(1)}`).join('、')}${pageTimes.length > 15 ? ' …' : ''}`);
     if (!only || only.includes('load-errors')) {
       // A walk round town first (ISSUES B169): a material compiles the first time something drawn with it comes into
       // view, and the house details stream in by the camera, so an error that only shows somewhere (an empty detail
@@ -884,6 +988,7 @@ if (!only || only.some((id) => pageIds.includes(id))) {
       record('heap-mb', Math.round(heap / 1048576), []);
     }
     await page.close();
+    }
     browser.close();
   } finally {
     const exited = new Promise((resolve) => chrome.once('exit', resolve));
@@ -897,6 +1002,10 @@ if (!only || only.some((id) => pageIds.includes(id))) {
 // ---------- 4. against the baseline ----------
 
 const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
+if (only) {
+  const missing = only.filter((id) => !results.has(id));
+  if (missing.length) alwaysNotes.push(`要跑却没出数的项（这种跑法跑不了，如 T56 的 bus-riders、traffic-knocks 不能单跑）：${missing.join('、')}`);
+}
 let failed = 0;
 const rows = [];
 for (const [id, [name, refs, phase, info]] of Object.entries(CHECKS)) {
@@ -919,6 +1028,14 @@ console.log(`${pad('阶段', 5)}${pad('检查项', 44)}${pad('结果', 8)}${pad(
 for (const r of rows.sort((a, b) => a.phase - b.phase)) {
   console.log(`${pad(r.phase, 5)}${pad(r.name, 44)}${pad(r.value, 8)}${pad(r.max, 8)}${r.status}`);
   if (detailAll || (r.status !== '通过' && r.status !== '记录')) for (const d of detailAll ? r.detail : r.detail.slice(0, 6)) console.log(`${' '.repeat(7)}${d}`);
+  // (The simulation's three noisiest items: every 10 m cell, per seed, whatever the status; 审关 11-19.)
+  const cells = results.get(r.id).cells;
+  if (BY_PLACE.includes(r.id) && cells) {
+    const list = Object.entries(cells).sort((a, b) => b[1].reduce((s, v) => s + v, 0) - a[1].reduce((s, v) => s + v, 0)).map(([k, c]) => `(${k}) ${c.join('/')}`);
+    if (!detailAll && (r.status === '记录' || r.status === '通过')) for (const d of r.detail.slice(1, 2)) console.log(`${' '.repeat(7)}${d}`);
+    console.log(`${' '.repeat(7)}10 m 格 ${list.length} 个（各种子）：`);
+    for (let i = 0; i < list.length; i += 8) console.log(`${' '.repeat(9)}${list.slice(i, i + 8).join('  ')}`);
+  }
 }
 if (alwaysNotes.length) { console.log(''); for (const l of alwaysNotes) console.log(l); }
 console.log('');
@@ -926,6 +1043,12 @@ console.log('还要人看的：');
 for (const [name, refs, how] of MANUAL) console.log(`  ${name}（${refs}）：${how}`);
 console.log('');
 
+if (jsonOut) {
+  // (--json: for --diff, and for comparing runs by hand; 审关 11-19.)
+  const data = createHash('sha1').update(readFileSync('public/data/suzhou-mini.json')).digest('hex');
+  writeFileSync(jsonOut, `${JSON.stringify({ at: new Date().toISOString(), argv: args, seeds: (seeds ?? '1,2,3,4').split(',').map(Number), only: only ?? null, data, results: Object.fromEntries(rows.map((r) => [r.id, { value: r.value, max: r.max, status: r.status, time: results.get(r.id).time, detail: r.detail, ...(results.get(r.id).cells ? { cells: results.get(r.id).cells } : {}) }])) })}\n`);
+  console.log(`结果写进 ${jsonOut}`);
+}
 if (update) {
   const next = { ...baseline };
   for (const r of rows) if (CHECKS[r.id][3] !== 'info' && !Number.isNaN(r.value)) next[r.id] = { max: r.value, since: new Date().toLocaleDateString('sv') };
@@ -939,6 +1062,6 @@ if (update) {
   console.log(`基线已更新：${BASELINE}`);
 } else if (failed) {
   console.log(`${failed} 项变差或出错。变差的要么修好，要么查明原因后用 --update 改基线，并在 ISSUES 里写明。`);
-  if (rows.some((r) => r.status === '变差' && SIM.includes(r.id))) console.log('车流人流几项：先用 --seeds=5,6,7,8、--seeds=9,10,11,12 再跑，几组都高才是真变差（T20）。');
+  if (rows.some((r) => r.status === '变差' && SIM.includes(r.id))) console.log('车流人流几项：拿改动前后的数据各跑一遍同样的种子和 --only（如 --seeds=1,…,12 --json=…），用 --diff 按格比；只有新冒出、两个种子以上都有的格，或总数超出 2√(新+旧)，才算信号（审关 11-19，不再看「几组都高」）。');
   process.exit(1);
 } else console.log('全部不比基线差。');
