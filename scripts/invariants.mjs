@@ -96,6 +96,9 @@ if (JSON_OUT) {
 } else {
   for (const s of report.spots) if (!s.known || ALL) console.log(`${s.known ? '  ' : '✗ '}${s.cat} ${s.at} ${s.what}${s.known ? `（已知：${s.known}）` : ''}`);
   for (const r of report.results.filter((r) => Number.isNaN(r.value))) console.log(`✗ ${r.id} 出错：${r.detail[0]}`);
+  const noteBy = {};
+  for (const s of report.notes ?? []) noteBy[s.cat] = (noteBy[s.cat] ?? 0) + 1;
+  for (const [cat, n] of Object.entries(noteBy)) console.log(`只打印（不拦）：${cat} ${n} 处${ALL ? '：' + report.notes.filter((s) => s.cat === cat).map((s) => `${s.at} ${s.what}`).join('；') : ''}`);
   console.log(`不变量：${report.new} 处新问题（白名单 ${report.known} 处），${report.seconds} 秒`);
 }
 process.exitCode = report.new ? 1 : 0;
@@ -107,7 +110,7 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
   // the copy build-mini's last pass takes the parked cars out with, r12).
   const { carEdge, driveHalf, carriagewayAt } = carriageways({ graph, belts }, { RoadClass, RoadStandard });
 
-  const spots = [];
+  const spots = [], notes = [];
   const STD_NAME = { 0: '大马路', 1: '小马路', 2: '小巷', 3: '步行街' };
   const add = (cat, x, y, what) => spots.push({ cat, x, y, at: `(${Math.round(x)},${Math.round(y)})`, what });
 
@@ -237,6 +240,67 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       }
       for (const [o, k] of n) if (k * 0.25 >= 1) { add('填空屋压楼', cx, cy, `填空屋 ${(2 * hl).toFixed(1)}×${(2 * hw).toFixed(1)} m 有 ${(k * 0.25).toFixed(1)} m² 压在${o.h ? '另一间填空屋' : o.b.n != null ? `楼 ${world.names[o.b.n]}` : '楼'}里`); break; }
     });
+    // And no tree or shrub standing in a building or 填空屋 (丁2, B170): its middle inside the footprint (not in a
+    // courtyard's hole, not under an arcade, lf) and more than 0.3 m in from the walls. The estates' hedge shrubs
+    // (civicTrees) had been planted before the 现实表's houses came on them, 147 so.
+    const TB = 10, bg = new Map();
+    for (const b of world.buildings) {
+      if (b.lf) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+      for (let gx = Math.floor(x0 / TB); gx <= Math.floor(x1 / TB); gx++) for (let gy = Math.floor(y0 / TB); gy <= Math.floor(y1 / TB); gy++) { const k = gx + ',' + gy; (bg.get(k) ?? bg.set(k, []).get(k)).push(b); }
+    }
+    const tr = world.trees;
+    for (let i = 0; i + TREE_STRIDE - 1 < tr.length; i += TREE_STRIDE) {
+      const x = tr[i], y = tr[i + 1];
+      const b = (bg.get(Math.floor(x / TB) + ',' + Math.floor(y / TB)) ?? []).find((b) => inRing(x, y, b.p) && !(b.hl ?? []).some((q) => inRing(x, y, q)) && ringD(x, y, b.p) > 0.3);
+      if (b) add('树在楼里', x, y, `${NOT_TREES.has(tr[i + 3]) ? '灌木' : '树'}（kind ${tr[i + 3]}）在${b.tr ? `表楼 ${b.tr}` : b.n != null ? `楼 ${world.names[b.n]}` : b.s === 0 && b.g ? '填空屋或老房子' : '楼'}里`);
+    }
+    // And no 填空屋 or other building standing in the 2 m before a street face of a 现实表 house (丁2c, B170): build-mini's
+    // reading of a face (a wall 2 m or more along, a way roughly along it, 0.7, on its outer side within 32 m of the
+    // carriageway); points along the middle nine tenths of the wall, 0.25–1.75 m out, inside the other more than 0.15 m
+    // from its walls. 丁2b's kept houses stood 0.3–1.6 m before 21 such faces and took their doors and shops (景德路:9).
+    // Printed only, not failed (丁2c): HEAD a1774c7 already had 84 (65 填空屋, 8 plain buildings, the rest named ones),
+    // ISSUES 待办 ⑤; the data marks none as a part the clearing kept, so the batch's new ones can't be told apart here —
+    // build-mini puts none back in the strip (照表清地裁剩的等表楼都盖完再复活), and the count is compared by hand.
+    {
+      const RG = 40, roadsG = new Map();
+      for (const r of world.roads) {
+        if (r.u || !r.p) continue;
+        for (let j = 0; j + 3 < r.p.length; j += 2) {
+          const [ax, ay, bx, by] = r.p.slice(j, j + 4), pad = r.w / 2 + 32, sg = { ax, ay, bx, by, half: r.w / 2 };
+          for (let gx = Math.floor((Math.min(ax, bx) - pad) / RG); gx <= Math.floor((Math.max(ax, bx) + pad) / RG); gx++) for (let gy = Math.floor((Math.min(ay, by) - pad) / RG); gy <= Math.floor((Math.max(ay, by) + pad) / RG); gy++) { const k = gx + ',' + gy; (roadsG.get(k) ?? roadsG.set(k, []).get(k)).push(sg); }
+        }
+      }
+      for (const b of world.buildings) {
+        if (!b.tr) continue;
+        const P = b.p, n = P.length / 2;
+        const inP = (x, y) => inRing(x, y, P);
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n, ax = P[2 * i], ay = P[2 * i + 1], bx = P[2 * j], by = P[2 * j + 1], len = Math.hypot(bx - ax, by - ay);
+          if (len < 2) continue;
+          const dx = (bx - ax) / len, dy = (by - ay) / len, mx = (ax + bx) / 2, my = (ay + by) / 2;
+          let nx = dy, ny = -dx;
+          if (inP(mx + nx * 0.05, my + ny * 0.05)) { nx = -nx; ny = -ny; }
+          const face = (roadsG.get(Math.floor(mx / RG) + ',' + Math.floor(my / RG)) ?? []).some((g) => {
+            const sd = segD(mx, my, g.ax, g.ay, g.bx, g.by);
+            if (sd - g.half > 32) return false;
+            const L2 = (g.bx - g.ax) ** 2 + (g.by - g.ay) ** 2, u = L2 ? Math.max(0, Math.min(1, ((mx - g.ax) * (g.bx - g.ax) + (my - g.ay) * (g.by - g.ay)) / L2)) : 0;
+            const cx = g.ax + u * (g.bx - g.ax), cy = g.ay + u * (g.by - g.ay);
+            if ((cx - mx) * nx + (cy - my) * ny <= 0.3) return false;
+            return Math.abs(((g.bx - g.ax) * dx + (g.by - g.ay) * dy) / (Math.sqrt(L2) || 1)) >= 0.7;
+          });
+          if (!face) continue;
+          let hit = null;
+          for (let t = 0.05; t < 0.96 && !hit; t += 0.1) for (const o of [0.25, 0.75, 1.25, 1.75]) {
+            const x = ax + (bx - ax) * t + nx * o, y = ay + (by - ay) * t + ny * o;
+            const q = (bg.get(Math.floor(x / TB) + ',' + Math.floor(y / TB)) ?? []).find((q) => q !== b && !q.tr && inRing(x, y, q.p) && !(q.hl ?? []).some((h) => inRing(x, y, h)) && ringD(x, y, q.p) > 0.15);
+            if (q) { hit = { q, o, x, y }; break; }
+          }
+          if (hit) notes.push({ cat: '表楼临街面前有房子', x: mx, y: my, at: `(${Math.round(mx)},${Math.round(my)})`, what: `表楼 ${b.tr} 面${i} 前 ${hit.o} m 站着${hit.q.s === 0 && hit.q.g ? '填空屋' : hit.q.n != null ? `楼 ${world.names[hit.q.n]}` : '楼'}` });
+        }
+      }
+    }
   }
 
   // And the yard walls put up along the lanes (丁1c, ISSUES B170; yardWalls from yardLaneFrom on) stand on nothing and
@@ -431,5 +495,5 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
   const fresh = spots.filter((s) => !s.known).length;
   const byCat = {};
   for (const s of spots) (byCat[s.cat] ??= { new: 0, known: 0 })[s.known ? 'known' : 'new']++;
-  return { new: fresh, known: spots.length - fresh, byCat, spots, results: geo.map(({ id, value, detail, time }) => ({ id, value, detail, time })) };
+  return { new: fresh, known: spots.length - fresh, byCat, spots, notes, results: geo.map(({ id, value, detail, time }) => ({ id, value, detail, time })) };
 }

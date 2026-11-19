@@ -8,6 +8,7 @@
 //     ROOT：默认仓库本身；对照旧版时另建一个目录，index.html、public、node_modules、package.json、tsconfig.json
 //       链到仓库，src 复制一份，把要比的文件换成 `git show HEAD:src/...`（同 traffic-rec.mjs）。
 //     REC_DT：车表、人表每隔几秒记一行（默认 1；看原地转、甩尾用 0.25，V45 转弯续项）。
+//     OBL=20,12,6 斜俯视的机位往后、往上、往旁边几米（默认 38,32,12）。
 //     FIX_S3_108=x,y 给某个机位指定站点（原点落在车道、水里、屋里时）。
 //   每个机位一个目录：a-front.jpg（开录 1 s）、b-back.jpg、c-oblique.jpg（斜上方俯视）、d-front60.jpg（录完），
 //   veh.csv、ped.csv（REC_R m 内每秒一行；车表带 ending、离出城点多远、在不在画面里），meta.json（站点、镜头、
@@ -23,6 +24,8 @@ const { CHROME, gpuFlags } = await import(REPO + '/scripts/lib/chrome.mjs');
 const [outDir, ...ids] = process.argv.slice(2);
 if (!outDir || !ids.length) { console.error('用法见文件头：node scripts/look-rec.mjs <输出目录> <机位id> ...'); process.exit(2); }
 const SECS = +(process.env.SECS ?? 60), REC_R = +(process.env.REC_R ?? 80), REC_DT = +(process.env.REC_DT ?? 1);
+// OBL=<back>,<up>,<side>: the oblique camera this far behind, up and aside (m; default 38,32,12; 丁2 拍 12 m 斜俯视用 20,12,6).
+const OBL = (process.env.OBL ?? '38,32,12').split(',').map(Number);
 const all = JSON.parse(readFileSync(process.env.SPOTS ?? join(REPO, 'scripts/look-spots.json'), 'utf8')).spots;
 const spots = ids.map((id) => all.find((s) => s.id === id) ?? console.error('没有这个机位', id)).filter(Boolean);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,7 +124,7 @@ try {
     const [lx, ly] = [s.look[0] + (x - s.x), s.look[1] + (y - s.y)]; const L = Math.hypot(lx - x, ly - y) || 1, ux = (lx - x) / L, uy = (ly - y) / L;
     const front = `__lr.cam(${x + ux * 1.2}, ${y + uy * 1.2}, ${st.h + 1.65}, ${x + ux * 40}, ${y + uy * 40}, ${st.h + 1.3})`;
     const back = `__lr.cam(${x - ux * 1.2}, ${y - uy * 1.2}, ${st.h + 1.65}, ${x - ux * 40}, ${y - uy * 40}, ${st.h + 1.3})`;
-    const obl = `__lr.cam(${x - ux * 38 + uy * 12}, ${y - uy * 38 - ux * 12}, ${st.h + 32}, ${x + ux * 10}, ${y + uy * 10}, ${st.h})`;
+    const obl = `__lr.cam(${x - ux * OBL[0] + uy * OBL[2]}, ${y - uy * OBL[0] - ux * OBL[2]}, ${st.h + OBL[1]}, ${x + ux * 10}, ${y + uy * 10}, ${st.h})`;
     await evaluate(front); await sleep(5000); // streaming in
     const f0 = await evaluate('__lr.frames()');
     const edge = await evaluate(`__lr.edge(${x}, ${y}, 200)`);

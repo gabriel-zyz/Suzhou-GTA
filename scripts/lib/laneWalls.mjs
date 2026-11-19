@@ -28,6 +28,10 @@ export const BAND = 6;
 export const MIN_GAP = 1, MAX_GAP = 30;
 /** A wall this long or more gets a door; two from DOOR2. */
 export const YARD_DOOR = 6, DOOR2 = 16;
+/** Corner walls (丁1d): the fronts at least CORNER_MIN m apart in depth; the leg along the lane CORNER_SET m behind the shallower front. */
+const CORNER_MIN = 0.5, CORNER_SET = 0.2;
+/** world.finds kinds that are walls (streetFinds.ts): 围挡 0 1, 栏墙 5, 石栏 7, 矮墙 14, 铁丝网 17. */
+const FIND_WALLS = new Set([0, 1, 5, 7, 14, 17]);
 /** The game's own yard wall door (gardenWalls.ts YARD_DOOR_RUN): pieces are kept under it. */
 const PIECE = 5.5;
 /** Clearance from a tree, lamp, pole, fixture (m) and a parked car or two-wheeler's middle. */
@@ -150,7 +154,7 @@ export function laneWalls(W, ctx) {
     solids.add(cx - hl - hw, cy - hl - hw, cx + hl + hw, cy + hl + hw, o);
   }
   const wallSegs = new BoxGrid(8);
-  const addWall = (ax, ay, bx, by, kind) => { const o = { kind: 'w', wall: kind }; addEdge(ax, ay, bx, by, o); wallSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, kind }); };
+  const addWall = (ax, ay, bx, by, kind) => { const o = { kind: 'w', wall: kind }; addEdge(ax, ay, bx, by, o); wallSegs.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, kind }); return o; };
   const Y = W.yardWalls ?? [];
   for (let i = 0; i + 3 < Y.length; i += 4) addWall(Y[i], Y[i + 1], Y[i + 2], Y[i + 3], 'yard');
   for (const g of W.gardenWalls ?? []) for (let i = 2; i < g.length; i += 2) addWall(g[i - 2], g[i - 1], g[i], g[i + 1], 'garden');
@@ -164,6 +168,8 @@ export function laneWalls(W, ctx) {
     let best = null;
     const mx = ox + dx * maxT / 2, my = oy + dy * maxT / 2;
     for (const e of edges.near(mx, my, maxT / 2 + 0.1)) {
+      // (A wall the flood took down again is not there: only the corner walls' pass, after it, meets such.)
+      if (e.o.gone) continue;
       const ex = e.bx - e.ax, ey = e.by - e.ay, den = dx * ey - dy * ex;
       if (Math.abs(den) < 1e-9) continue;
       const wx = e.ax - ox, wy = e.ay - oy, t = (wx * ey - wy * ex) / den, s = (wx * dy - wy * dx) / den;
@@ -253,6 +259,8 @@ export function laneWalls(W, ctx) {
   // ---- the walls, lane side by lane side ----
   const walls = [];
   const newWall = (ax, ay, bx, by) => addWall(ax, ay, bx, by, 'new');
+  /** The gaps the wall from the deeper corner couldn't close (接不上): the corner walls' pass takes them up (丁1d). */
+  const stuck = [];
   const order = W.roads.map((r, ri) => ri).filter((ri) => walled(W.roads[ri]));
   for (const ri of order) {
     const r = W.roads[ri], p = r.p, e0 = corridor(r) + 0.1;
@@ -298,7 +306,7 @@ export function laneWalls(W, ctx) {
         i = j - 1;
         if (!w) continue;
         walls.push(w);
-        newWall(w.ax, w.ay, w.bx, w.by);
+        w.o = newWall(w.ax, w.ay, w.bx, w.by);
       }
     }
   }
@@ -333,20 +341,33 @@ export function laneWalls(W, ctx) {
     ux /= uL; uy /= uL;
     if (D === B) { ux = -ux; uy = -uy; }
     const back = ray(D.x + ux * 0.02, D.y + uy * 0.02, ux, uy, span + 3);
-    if (!back) return no('接不上');
-    if (back.o.kind === 'w' && back.o.wall === 'city') return no('接不上');
+    // (丁1d: kept for the corner walls' pass, after this one and its flood, so these walls come out as they did.)
+    if (!back || (back.o.kind === 'w' && back.o.wall === 'city')) { stuck.push({ hA, hB, D, S, ux, uy, span, r, ri }); return no('接不上'); }
     const ax = D.x, ay = D.y, bx = back.x, by = back.y, L = Math.hypot(bx - ax, by - ay);
     if (L < MIN_GAP) return no('挨着');
+    const why = lineWhy(ax, ay, bx, by, L, back);
+    if (why) return no(why);
+    const nx = hA.nx, ny = hA.ny;
+    const bh = behindWhy(ax, ay, bx, by, L, nx, ny);
+    if (bh.why) return no(bh.why);
+    return finish(ax, ay, bx, by, L, bh.facing, nx, ny, r, ri, stats);
+  }
+
+  /**
+   * What keeps a wall from standing on the line a→b (L long), in the order gapWall has always asked it; null if nothing.
+   * `back`: the edge its far end rests on (a door or shop in that side: 贴门), or null.
+   */
+  function lineWhy(ax, ay, bx, by, L, back) {
     // (Not onto a side with a door or a shop in it, 0.3 m in from its corners: the wall would stand at the door, 1b's 贴门.)
-    if (back.e.code) { const e = back.e, eL = Math.hypot(e.bx - e.ax, e.by - e.ay), s = ((bx - e.ax) * (e.bx - e.ax) + (by - e.ay) * (e.by - e.ay)) / eL; if (s > 0.3 && s < eL - 0.3) return no('贴门'); }
+    if (back && back.e.code) { const e = back.e, eL = Math.hypot(e.bx - e.ax, e.by - e.ay), s = ((bx - e.ax) * (e.bx - e.ax) + (by - e.ay) * (e.by - e.ay)) / eL; if (s > 0.3 && s < eL - 0.3) return '贴门'; }
     // Checks along it, its ends 0.15 m left out.
     const n = Math.max(2, Math.ceil(L / 0.25));
     for (let k = 0; k <= n; k++) {
       const f = k / n, x = ax + (bx - ax) * f, y = ay + (by - ay) * f, end = Math.min(f, 1 - f) * L < 0.15;
-      if (!end && inSolid(x, y, 0.05)) return no('穿楼');
-      if (offAt(x, y)) return no('不封的地');
+      if (!end && inSolid(x, y, 0.05)) return '穿楼';
+      if (offAt(x, y)) return '不封的地';
     }
-    if (crossesRoad(ax, ay, bx, by)) return no('压路');
+    if (crossesRoad(ax, ay, bx, by)) return '压路';
     // Not within 1.2 m in front of a door or shop front (as invariants.mjs 院墙挡门 measures it).
     for (let k = 0; k <= n; k++) {
       const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
@@ -355,7 +376,7 @@ export function laneWalls(W, ctx) {
         const eL = Math.hypot(e.bx - e.ax, e.by - e.ay);
         if (eL < 0.8) continue;
         const ex = (e.bx - e.ax) / eL, ey = (e.by - e.ay) / eL, u = (x - e.ax) * ex + (y - e.ay) * ey, v = (x - e.ax) * ey - (y - e.ay) * ex;
-        if (u > 0.2 && u < eL - 0.2 && v > -0.15 && v <= 1.3) return no('挡门');
+        if (u > 0.2 && u < eL - 0.2 && v > -0.15 && v <= 1.3) return '挡门';
       }
     }
     // Along or across another wall (as invariants.mjs 院墙叠墙: parallel within 0.3 m over 0.3 m, or crossing it).
@@ -368,17 +389,23 @@ export function laneWalls(W, ctx) {
         const s0 = (o.ax - ax) * ux + (o.ay - ay) * uy, s1 = (o.bx - ax) * ux + (o.by - ay) * uy;
         const lap = Math.min(L, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1));
         const across = Math.max(Math.abs((o.ax - ax) * uy - (o.ay - ay) * ux), Math.abs((o.bx - ax) * uy - (o.by - ay) * ux));
-        if (Math.abs(ox * ux + oy * uy) > 0.9 && across < 0.5 && lap > 0.1) return no('叠墙');
+        if (Math.abs(ox * ux + oy * uy) > 0.9 && across < 0.5 && lap > 0.1) return '叠墙';
         const sd = (x, y, px, py, dx, dy) => (x - px) * dy - (y - py) * dx;
         const a1 = sd(o.ax, o.ay, ax, ay, ux, uy), a2 = sd(o.bx, o.by, ax, ay, ux, uy), b1 = sd(ax, ay, o.ax, o.ay, ox, oy), b2 = sd(bx, by, o.ax, o.ay, ox, oy);
-        if (a1 * a2 < 0 && b1 * b2 < 0 && Math.min(Math.abs(a1), Math.abs(a2), Math.abs(b1), Math.abs(b2)) > 0.05) return no('叠墙');
+        if (a1 * a2 < 0 && b1 * b2 < 0 && Math.min(Math.abs(a1), Math.abs(a2), Math.abs(b1), Math.abs(b2)) > 0.05) return '叠墙';
       }
     }
     const t = thingOn(ax, ay, bx, by);
-    if (t) return no(`挡${t.what}`);
-    // Behind it (to 8 m, away from the lane): the water, a parked car (a drive), a shop facing the lane; a house door
-    // facing the lane gets the yard door in front of it.
-    const nx = hA.nx, ny = hA.ny, facing = [];
+    if (t) return `挡${t.what}`;
+    return null;
+  }
+
+  /**
+   * Behind the wall a→b (to 8 m, away from the lane, n): the water, a parked car (a drive), a shop facing the lane: { why };
+   * else { facing: where house doors behind face the lane (along it), to put the yard door in front of }.
+   */
+  function behindWhy(ax, ay, bx, by, L, nx, ny) {
+    const facing = [];
     for (const o of solids.near((ax + bx) / 2 + nx * 4, (ay + by) / 2 + ny * 4, L / 2 + 5)) {
       const R = o.ring, m = R.length / 2;
       for (let i = 0; i < m; i++) {
@@ -389,25 +416,28 @@ export function laneWalls(W, ctx) {
         // (Its outward normal toward the lane: the ring is counter-clockwise, outward is to the right of p→q.)
         const onx = (qy - py) / eL, ony = -(qx - px) / eL;
         if (onx * nx + ony * ny > -0.7) continue;
-        const mx = (px + qx) / 2, my = (py + qy) / 2, [, , dw] = closestOnSegment(mx, my, ax, ay, bx, by);
+        const mx = (px + qx) / 2, my = (py + qy) / 2;
         const along = ((mx - ax) * (bx - ax) + (my - ay) * (by - ay)) / L;
         const depth = (mx - ax) * nx + (my - ay) * ny;
         if (along < -0.3 || along > L + 0.3 || depth < 0.2 || depth > 8) continue;
-        if (code === 2) return no('挡店面');
+        if (code === 2) return { why: '挡店面' };
         facing.push(Math.max(1.2, Math.min(L - 1.2, along)));
-        void dw;
       }
     }
     for (let d = 1; d <= 8; d += 1) for (let f = 0.1; f < 1; f += 0.2) {
       const x = ax + (bx - ax) * f + nx * d, y = ay + (by - ay) * f + ny * d;
-      if (off.get(x, y) === 1) return no('河边');
+      if (off.get(x, y) === 1) return { why: '河边' };
     }
     for (const tt of things.near((ax + bx) / 2 + nx * 5, (ay + by) / 2 + ny * 5, L / 2 + 6)) {
       if (tt.what !== '车') continue;
       const along = ((tt.x - ax) * (bx - ax) + (tt.y - ay) * (by - ay)) / L, depth = (tt.x - ax) * nx + (tt.y - ay) * ny;
-      if (along > -1 && along < L + 1 && depth > 0 && depth < 10) return no('后面停车');
+      if (along > -1 && along < L + 1 && depth > 0 && depth < 10) return { why: '后面停车' };
     }
-    // A door: where a house behind faces the lane, else by the dice of where the wall stands (B134).
+    return { facing };
+  }
+
+  /** A wall that stands: its doors (where a house behind faces the lane, else by the dice of where it stands, B134), roofs and render. */
+  function finish(ax, ay, bx, by, L, facing, nx, ny, r, ri, st) {
     const seed = positionSeed([ax, ay, bx, by]);
     const doors = [];
     if (L >= YARD_DOOR) {
@@ -418,11 +448,11 @@ export function laneWalls(W, ctx) {
         if (doors.every((v) => Math.abs(v - u) > 3)) doors.push(u);
       }
     } else if (facing.length && L >= 2.4) doors.push(Math.max(1.2, Math.min(L - 1.2, facing[0])));
-    stats.walls++;
-    stats.metres += L;
+    st.walls++;
+    st.metres += L;
     const roof = doors.map((u, k) => hash01(seed * 13 + k + 1) < 0.3);
-    stats.doors += doors.length;
-    stats.gateRoofs += roof.filter(Boolean).length;
+    st.doors += doors.length;
+    st.gateRoofs += roof.filter(Boolean).length;
     // (Cement render, not whitewash, as the old yard walls have it: one in five on the lanes, one in fifteen on the streets.)
     const bare = (r.s === 2 || r.s === 5 ? 0.2 : 0.07) > hash01(seed * 3 + 5);
     return { ax, ay, bx, by, L, doors, roof, bare, nx, ny, ri, at: [ax, ay, bx, by] };
@@ -517,7 +547,87 @@ export function laneWalls(W, ctx) {
   stats.doors = kept.reduce((s, w) => s + w.doors.length, 0);
   stats.gateRoofs = kept.reduce((s, w) => s + w.roof.filter(Boolean).length, 0);
   stats.dropped = dropped;
-  return { walls: kept, stats };
+
+  // ---- 丁1d: corner walls (L) where the two fronts don't line up, after the walls above are settled ----
+  // The wall from the deeper house's corner along the lane met nothing (接不上: the shallower house ends before the deeper
+  // front line). An L instead: along the lane on the shallower front line (CORNER_SET behind it), from the shallower house's
+  // side to the point before the deeper house's corner, then back from there to that corner. Both ends rest on the houses,
+  // the bend on itself; the same checks as any wall, each leg; a closed yard holding something takes the L down again.
+  const cs = { gaps: stuck.length, finds: 0, walls: 0, metres: 0, doors: 0, gateRoofs: 0, dropped: 0, why: {} };
+  for (const w of walls) if (w.gone && w.o) w.o.gone = true;
+  // (丁2 ③: the sweep's walls on the streets, 矮墙、院墙、园墙、围挡 among world.finds, are walls the corners mustn't
+  // double or cross either. Only now, so the walls above come out as 丁1c had them.)
+  const FD = W.finds ?? [];
+  for (let i = 0; i + 6 < FD.length; i += 7) if (FIND_WALLS.has(FD[i + 4])) { addWall(FD[i], FD[i + 1], FD[i + 2], FD[i + 3], 'find'); cs.finds++; }
+  const no2 = (k) => { cs.why[k] = (cs.why[k] ?? 0) + 1; if (ctx.trace && here) ctx.trace.push([...here, `拐角${k}`]); return null; };
+  const corners = [];
+  for (const g of stuck) {
+    const { hA, D, S, ux, uy, span, r, ri } = g, nx = hA.nx, ny = hA.ny;
+    here = [(D.x + S.x) / 2, (D.y + S.y) / 2];
+    const dd = D.d - S.d;
+    if (dd < CORNER_MIN) { no2('太浅'); continue; }
+    if (D.o.big && D.d > 3) { no2('退后大楼旁'); continue; }
+    // P: before the deeper corner, on the shallower front line (CORNER_SET behind it).
+    const px = D.x - nx * (dd - CORNER_SET), py = D.y - ny * (dd - CORNER_SET);
+    const back = ray(px + ux * 0.02, py + uy * 0.02, ux, uy, span + 3);
+    if (!back || (back.o.kind === 'w' && back.o.wall === 'city')) { no2('接不上'); continue; }
+    const L1 = Math.hypot(back.x - px, back.y - py), L2 = dd - CORNER_SET;
+    if (L1 < MIN_GAP) { no2('挨着'); continue; }
+    const w1 = lineWhy(px, py, back.x, back.y, L1, back) ?? lineWhy(D.x, D.y, px, py, L2, null);
+    if (w1) { no2(w1); continue; }
+    const bh = behindWhy(px, py, back.x, back.y, L1, nx, ny);
+    if (bh.why) { no2(bh.why); continue; }
+    const along = finish(px, py, back.x, back.y, L1, bh.facing, nx, ny, r, ri, cs);
+    // (The leg back to the corner: no door, rendered as the wall it turns from.)
+    const leg = { ax: D.x, ay: D.y, bx: px, by: py, L: L2, doors: [], roof: [], bare: along.bare, nx, ny, ri, at: [D.x, D.y, px, py] };
+    cs.metres += L2;
+    along.leg = leg;
+    along.o = newWall(along.ax, along.ay, along.bx, along.by);
+    leg.o = newWall(leg.ax, leg.ay, leg.bx, leg.by);
+    corners.push(along);
+  }
+  // Flooded as before, the walls above standing: an L closing off something comes down, both legs.
+  {
+    const S = new Raster(W.bounds, 0.5);
+    for (let round = 0; round < 6; round++) {
+      S.a.set(R.a);
+      for (const w of kept) S.stroke(w.at, 0.35);
+      for (const w of corners) if (!w.gone) { S.stroke(w.at, 0.35); S.stroke(w.leg.at, 0.35); }
+      const after = flood(S.a);
+      const bad = needAt.filter((q) => !after[q.k] && !S.a[q.k]);
+      if (!bad.length) break;
+      const comp = new Uint8Array(S.a.length), nx = S.nx;
+      for (const q of bad) {
+        if (comp[q.k]) continue;
+        const stack = [q.k];
+        comp[q.k] = 1;
+        while (stack.length) { const k = stack.pop(); for (const m of [k - 1, k + 1, k - nx, k + nx]) if (m >= 0 && m < S.a.length && !comp[m] && !S.a[m] && !after[m]) { comp[m] = 1; stack.push(m); } }
+      }
+      let gone = 0;
+      for (const w of corners) {
+        if (w.gone) continue;
+        let near = false;
+        for (const seg of [w, w.leg]) {
+          const n = Math.max(2, Math.ceil(seg.L / 0.5));
+          for (let k = 0; k <= n && !near; k++) {
+            const x = seg.ax + ((seg.bx - seg.ax) * k) / n, y = seg.ay + ((seg.by - seg.ay) * k) / n;
+            for (const [dx, dy] of [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]]) { const m = S.idx(x + dx, y + dy); if (m >= 0 && comp[m]) { near = true; break; } }
+          }
+        }
+        if (near) { w.gone = true; gone++; no2('围住东西'); }
+      }
+      cs.dropped += gone;
+      if (!gone) break;
+    }
+  }
+  const keptCorners = corners.filter((w) => !w.gone);
+  for (const w of corners) if (w.gone) { w.o.gone = true; w.leg.o.gone = true; }
+  cs.walls = keptCorners.length;
+  cs.metres = Math.round(keptCorners.reduce((s, w) => s + w.L + w.leg.L, 0));
+  cs.doors = keptCorners.reduce((s, w) => s + w.doors.length, 0);
+  cs.gateRoofs = keptCorners.reduce((s, w) => s + w.roof.filter(Boolean).length, 0);
+  stats.corner = cs;
+  return { walls: kept, corners: keptCorners.flatMap((w) => [w, w.leg]), stats };
 }
 
 /**

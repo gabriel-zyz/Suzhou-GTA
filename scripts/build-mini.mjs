@@ -58,7 +58,8 @@ const RAW = 'data/raw/suzhou-core.osm.json';
 const OPEN_ONLY_DRAWN = 30;
 /** How far (m) a 路面表 cut moves onto a vertex of the way (lanePaving cutAt), R70. */
 const CUT_SNAP = 1.0;
-const OUT = 'public/data/suzhou-mini.json';
+// (MINI_OUT=<file>: written there instead, for offline tries; the checks at the end read the map in memory.)
+const OUT = process.env.MINI_OUT || 'public/data/suzhou-mini.json';
 /** Scale outside the town, and of the plain shrink everything starts from. */
 const SCALE = 0.5;
 /** What ordinary blocks inside the town shrink toward. */
@@ -115,6 +116,90 @@ const nameOf = (n) => (n != null && n >= 0 ? names[n] : '');
 for (const r of core.roads) delete r.i;
 const keyOf = (r) => r.sk ?? nameOf(r.n);
 const log = (m) => console.log(m);
+// (丁2b, ISSUES B170: how long each part of the build takes, printed only; the full build had gone from about 20 to 40–50
+// minutes. lap(name) closes the part before and opens `name`.)
+const BUILD_T0 = performance.now();
+/** Inside the 现实表 rows' clearing (s summed): the live lists, clearSite, the 丁2 cut, putUp's take-down; printed at the end. */
+const rowT = { live: 0, clear: 0, trim: 0, putUp: 0, rows: 0 };
+let lapT = BUILD_T0, lapName = '读入到 moat ring';
+const lap = (next) => { const t = performance.now(); log(`[mini] 耗时 ${lapName}：${((t - lapT) / 1000).toFixed(1)} s（累计 ${((t - BUILD_T0) / 1000).toFixed(0)} s）`); lapT = t; lapName = next; };
+// 丁2 ① (ISSUES B170): a building or house only reaching into a 楼 row's or a wall row's cleared ground is cut back off it.
+// TRIM_ROWS=0 clears them whole, as before; D2_DUMP=<file> writes every building and house a row's clearing took, with
+// what was kept (the offline plans).
+const TRIM_ROWS = process.env.TRIM_ROWS !== '0';
+// (TRIM_OPEN=1: the open rows too, 巷口 路口 空地 停车场 围挡 绿篱 树 河岸 桥 — their ground stays open, only what stands
+// beyond it is kept: D5 景德路:14's lane mouth took a 1508 m² block whole, 59 m² of it in the mouth, t7. On since 丁2's
+// second part; TRIM_OPEN=0 clears them whole as before.)
+const TRIM_OPEN = process.env.TRIM_OPEN !== '0';
+/** A cut keeps this share of the building at least, and this much across (m; an infill house less): else it goes whole. */
+// (A house 3 m across and 12 m² at least too, 丁2c: 2b's 2.5 m left 41 kept houses 2.5–3 m wide, the town has 11.)
+const TRIM_KEEP = 0.5, TRIM_ACROSS = 3, TRIM_ACROSS_HOUSE = 3, TRIM_HOUSE_M2 = 12;
+const D2_CLEAR = process.env.D2_DUMP ? [] : null;
+const trimStats = { b: 0, bGone: 0, h: 0, hGone: 0, again: 0, hollow: 0, byWall: 0 };
+/** 丁2c: the parts kept, down until every table's house is up (buildings, 填空屋). */
+const D2_CANDS = { b: new Set(), h: new Set() };
+/** A kept part of a building as full as this of its convex hull at least (丁2b ①): B#240's hollow block (0.60) had shut a
+ * yard behind blank backs at (135,196), eye5 2号. And no old yard wall piece within this of it (m): 2 m pieces of an
+ * estate's wall stood 1.5 m before B#2982's windows at (505,-327), eye5 5号. */
+const TRIM_FULL = 0.85, TRIM_WALL = 2;
+/** |area| of ring P over that of its convex hull. */
+function hullShare(P) {
+  const q = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const v of q) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], v) <= 0) lo.pop(); lo.push(v); }
+  for (const v of q.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], v) <= 0) up.pop(); up.push(v); }
+  const H = lo.slice(0, -1).concat(up.slice(0, -1)), a = Math.abs(signedArea(H));
+  return a > 0 ? Math.abs(signedArea(P)) / a : 1;
+}
+/**
+ * Ring P ([[x, y]…]) cut off a row's ground in its frame F (u lo..hi, w up to `back`): the largest of the part behind
+ * w = back, the part before u = lo and the part past u = hi. { ring, area, across (its oriented box's short side), side }, or
+ * null when nothing is left.
+ */
+function trimRing(F, P, lo, hi, back) {
+  const UW = P.map((pt) => F.uw(...pt));
+  let best = null;
+  for (const [side, f] of [['后', ([, w]) => w - back], ['前端', ([u]) => lo - u], ['后端', ([u]) => u - hi]]) {
+    const out = [];
+    for (let i = 0; i < UW.length; i++) {
+      const a = UW[i], b = UW[(i + 1) % UW.length], fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    }
+    if (out.length < 3) continue;
+    const ring = out.map(([u, w]) => F.at(u, w)), area = Math.abs(signedArea(ring));
+    if (!best || area > best.area) best = { ring, area, side };
+  }
+  if (!best || best.area < 1) return null;
+  const o = orientedBox(best.ring);
+  return { ...best, across: 2 * Math.min(o.hl, o.hw) };
+}
+/**
+ * An infill house h ([cx, cy, ang, hl, hw, …]) shortened along its own axes off a row's ground (as trimRing), where an
+ * axis lies within 15° of the way out: { cx, cy, hl, hw, keep (share of its length kept), across (its new short side), side }.
+ */
+function trimBox(F, h, lo, hi, back) {
+  const [cx, cy, a, hl, hw] = h, [ox, oy] = F.at(0, 0), [ux, uy] = F.at(1, 0), [wx, wy] = F.at(0, 1);
+  const U = [ux - ox, uy - oy], Wd = [wx - ox, wy - oy];
+  const axes = [[Math.cos(a), Math.sin(a), hl, 3], [-Math.sin(a), Math.cos(a), hw, 4]];
+  let best = null;
+  for (const [side, n, thr] of [['后', Wd, back], ['前端', [-U[0], -U[1]], -lo], ['后端', U, hi]]) {
+    // (The frame's origin: F.uw is u and w measured from F.at(0, 0) along U and Wd.)
+    const c = (cx - ox) * n[0] + (cy - oy) * n[1];
+    const min = c - axes.reduce((s, [ex, ey, half]) => s + Math.abs(ex * n[0] + ey * n[1]) * half, 0);
+    if (min >= thr) continue;
+    for (const [ex0, ey0, half, k] of axes) {
+      const d = ex0 * n[0] + ey0 * n[1];
+      if (Math.abs(d) < Math.cos((15 * Math.PI) / 180)) continue;
+      const s = Math.sign(d), ex = ex0 * s, ey = ey0 * s, del = (thr - min) / Math.abs(d), nh = half - del / 2;
+      if (nh <= 0) continue;
+      const o = { cx: cx + (ex * del) / 2, cy: cy + (ey * del) / 2, hl: k === 3 ? nh : hl, hw: k === 4 ? nh : hw, keep: nh / half, side };
+      o.across = 2 * Math.min(o.hl, o.hw);
+      if (!best || o.keep > best.keep) best = o;
+    }
+  }
+  return best;
+}
 // Streets whose first row both sides is built from their 现实表 (docs/sweep.md, B3 11-07): [cell, road]; and its rows
 // once laid out on the compact map, for the street's finds (SWEEP_FINDS).
 const FRONTAGE_TABLES = readdirSync('docs/sweep').map((f) => f.match(FRONTAGE_TABLE_RE)).filter(Boolean).map((m) => [m[1], m[2]]);
@@ -165,6 +250,7 @@ let hedgeBack = 0;
 /** The tables' fixture rows (sweep-plan 第 7 步): { r, road, axis, side, realPoint }. */
 const frontageFixtures = [];
 
+lap('moat ring');
 // ---------- moat ring: the edge of the playable town ----------
 
 function joinLines(lines) {
@@ -194,6 +280,7 @@ const nearTown = (x, y, reach) => {
   return false;
 };
 
+lap('warp');
 // ---------- warp ----------
 
 const distOutside = (x, y) => {
@@ -301,6 +388,7 @@ const ringCentre = (p) => {
   return [(x * 2) / p.length, (y * 2) / p.length];
 };
 
+lap('new bounds and a 1 m occupancy raster');
 // ---------- new bounds and a 1 m occupancy raster ----------
 
 const bounds = { minX: SCALE * core.bounds.minX, minY: SCALE * core.bounds.minY, maxX: SCALE * core.bounds.maxX, maxY: SCALE * core.bounds.maxY };
@@ -396,6 +484,7 @@ class Raster {
   }
 }
 
+lap('干将路');
 // ---------- 干将路: two carriageways with the river between ----------
 // 干将路 is a divided road with 干将河 down its middle (两路夹一河); the
 // banks between the river and the carriageways are lawns and trees, and
@@ -503,6 +592,7 @@ const corridorWarp = (x, y) => {
   return out;
 };
 
+lap('water, green, plazas');
 // ---------- water, green, plazas ----------
 
 const warpPoly = (poly, step) => {
@@ -579,6 +669,7 @@ const wetGround = wet;
 log(`[mini] water ${waterPolys.length} polys, ${waterLines.length} lines; green ${green.length}; plazas ${plazas.length}`);
 log(`[mini] 干将河 realigned between the carriageways: runs ${JSON.stringify(riverRuns.map((r) => r.map(Math.round)))}, ${gjStats.moved} points moved (max ${gjStats.maxShift.toFixed(1)} m)`);
 
+lap('roads');
 // ---------- roads ----------
 // Main roads, pedestrian streets, the named historic streets and everything
 // inside a patch stay. Minor lanes would crowd together in the squeezed
@@ -1180,6 +1271,7 @@ log(`[mini] carriageways separated ${JSON.stringify(separateCarriageways(kept, {
 // (The profiles' marker for pairs drawn together has done its work.)
 for (const r of kept) delete r.jn;
 
+lap('乐桥');
 // ---------- 乐桥: 干将路's carriageways dive under 人民路 ----------
 // In the data 人民路 crosses 干将路 and its canal on bridge ways, with slip
 // roads at the corners for turning traffic; the through carriageways pass
@@ -1203,6 +1295,7 @@ for (const r of kept) {
 }
 log(`[mini] 乐桥: ${sunk} 干将路 carriageway ways sunk under 人民路`);
 
+lap('人民桥');
 // ---------- 人民桥: a slab bridge with covered walkways (廊桥) ----------
 // Where 人民路 crosses the moat at 南门 it is a modern flat bridge, not a stone
 // hump, and along each side, past the non-motor lane, runs a covered walkway:
@@ -1474,6 +1567,7 @@ const liftedWays = [];
   log(`[mini] 乐桥: ${trimmed} stretches of the cutting's ways back up on the ground past the 下穿 rows`);
 }
 
+lap('乐桥');
 // ---------- 乐桥: along the cutting ----------
 // The length of the cutting is all stone: granite walls under balustrades
 // lined with flower boxes, the narrow river between the two cuttings, the
@@ -1653,6 +1747,7 @@ const PAVED_CAR_LANE = 6;
     }
   }
 }
+lap('junctions');
 // ---------- junctions: every turn possible ----------
 // Divided roads in the data often lack the short links across the median: a
 // side street meets only the near carriageway, or the link across is one-way,
@@ -1904,6 +1999,7 @@ const PAVED_CAR_LANE = 6;
   log(`[mini] junctions: ${slips} slip roads widened to a lane, ${pinches} narrow stretches between car stretches widened, ${stubs} stubs dropped, ${opened} one-way median links opened both ways, ${added} links added across the median: ${additions.join(' ')}`);
 }
 
+lap('苏州大学');
 // ---------- 苏州大学: the north gate on 干将东路 ----------
 // The main campus (天赐庄) opens onto 干将东路 at no. 333, across 干将河, which
 // east of 仓街 runs along the south kerb: a broad bridge (开泰桥) leads from the
@@ -1971,6 +2067,7 @@ const pois = core.pois
   .map((p) => { const [x, y] = warp(p.x, p.y); return { ...p, x: r1(x), y: r1(y) }; })
   .filter((p) => inTownNew(p.x, p.y));
 
+lap('road standards');
 // ---------- road standards ----------
 // Every street is one of five kinds, each with one look (lib/roadStandard.mjs, docs/road-standard.md).
 // The kind decides how far back the buildings stand: behind the pavement, or right at the edge of a
@@ -1984,6 +2081,7 @@ log(`[mini] lane paving: ${JSON.stringify(paveLanes(kept, nameOf, warp))}`);
 // traffic (nt) without pavements (nw; 太监弄, 北局), 石板 a paved street, 弹石 an old lane's setts, 水泥 poured concrete
 // (hb 5). A dual carriageway's half also takes its middle (m) and a railing for its non-motor lane's belt. 车道数: ln on a street, a dual carriageway's half, or a lane with a centre line (0 leaves the way's own).
 log(`[mini] 路面表切路: ${JSON.stringify(cutByRoadTables(kept))}`);
+lap('service roads');
 // ---------- service roads (辅路) beside a two-way main road, behind a planted belt ----------
 // 西北街 (全景 2019-04, two runs: one down the main road, one down the service road; S r3 西北街断面): from 人民路 east the
 // street is a two-way main road some 7 m wide, one lane each way and a yellow dashed centre line, no edge lines; along its
@@ -2446,6 +2544,7 @@ function cutByRoadTables(roads) {
   return stats;
 }
 
+lap('平江路中段');
 // ---------- 平江路中段: no cars on it, few in its lanes; bridges boats pass under (用户 11-06, ISSUES B129) ----------
 // The town's cars came down the lanes to 平江路, found it closed to them and turned round on its slabs. The lanes
 // that meet it from 干将路 to 白塔东路 now stop the town's traffic short of it: the last stretch of each and the bridges
@@ -2541,6 +2640,7 @@ const pingjiang = (() => {
   log(`[mini] lane trees: ${row} ways with a row, ${none} with none`);
 }
 
+lap('the moat bridges');
 // ---------- the moat bridges ----------
 // The streets leave the town over the moat (外城河) on modern bridges, not stone humps: a flat
 // concrete deck on a few piers carrying the street's lanes and lines, a raised pavement along
@@ -2922,6 +3022,7 @@ const onMoatDeck = (x, y) => moatBridges.some((m) => {
   log(`[mini] 清路线: ${JSON.stringify(st)}`);
 }
 
+lap('buildings');
 // ---------- buildings ----------
 
 const occ = new Raster(gridBounds, 1);
@@ -3015,6 +3116,7 @@ const bankLanterns = [];
   bankTrees.push(...spaced);
   log(`[mini] 干将河 banks: ${bankStrips.length} lawn strips, ${bankTrees.length / 4} willows, ${bankPlants.length / 4} shrubs and young trees, ${bankLanterns.length / 3} lamps`);
 }
+lap('道前街');
 // ---------- 道前街: the riverside strip ----------
 // A river runs along the south side of 道前街, 15-20 m off the road. Between the back of the south
 // pavement and the water nothing is built: a strip of lawn with shrubs, the old ginkgos standing in
@@ -3458,6 +3560,7 @@ const STREET_TOL = 0.3;
 for (const b of outBuildings) occ.fill([b.p], 1, 0.8);
 for (const [cx, cy, ang, hl, hw] of outHouses) occ.fill([boxRing(cx, cy, ang, hl, hw)], 1, 0.8);
 
+lap('相门');
 // ---------- 相门: the city wall and its gate tower ----------
 // North of 干将东路 the city wall stands again along the moat (rebuilt in
 // 2012): grey brick, crenellated, about 8 m high, and near its south end
@@ -3525,6 +3628,7 @@ const gardenFronts = [];
   log(`[mini] 相门: ${Math.round(line.reduce((s, _, i) => (i % 2 === 0 && i + 3 < line.length ? s + Math.hypot(line[i + 2] - line[i], line[i + 3] - line[i + 1]) : s), 0))} m of wall, gate tower at ${r1(bt.x)},${r1(bt.y)} (${bt.d.toFixed(1)} m off the line), ${cleared} buildings cleared`);
 }
 
+lap('阊门');
 // ---------- 阊门: the gate across 西中市 ----------
 // Rebuilt in 2006 (百度全景 2022, ISSUES B28): a base of grey brick on granite courses with three arched
 // gateways, the middle one for 西中市's traffic, the side ones for people and bikes, and on it a gate tower
@@ -3707,6 +3811,7 @@ const PANMEN_SIZE = { 盘门: [11, 3], 盘门瓮城北: [11, 3], 盘门瓮城西
   }
 }
 
+lap('the rest of the city walls, from OSM');
 // ---------- the rest of the city walls, from OSM (ISSUES B75) ----------
 // What still stands of the walls, as OSM draws it (barrier=city_wall, each checked on the satellite): north of 阊门
 // along the moat; 胥门 either side of the gate; 平门 west and round the corner, and a little way east; north of 娄门,
@@ -4132,6 +4237,7 @@ if (sudaGate) {
   }
 }
 
+lap('观前街');
 // ---------- 观前街: 玄妙观's forecourt, 人民商场, 开明大戏院, the archways ----------
 // As street view shows them (百度全景 2016-2019). 玄妙观's gate hall (山门), yellow walls under
 // double eaves swept up at the corners, stands back from 观前街 behind a paved forecourt reaching
@@ -4657,6 +4763,7 @@ const firstPass = infilled;
 infillPass({ spacing: 4.5, gap: 0.4, reach: 60, sizes: [0.85, 0.66, 0.52], length: [6, 4], width: [5, 2.5], onlyInTown: true });
 log(`[mini] infill houses ${infilled} (${firstPass} in the first pass, ${infilled - firstPass} packed in closer)`);
 
+lap('landmarks');
 // ---------- landmarks: the museum, the station, garden halls, temple halls ----------
 
 const polyArea = (p) => Math.abs(signedArea(unflat(p)));
@@ -4770,6 +4877,7 @@ let museumGate = null;
 }
 log(`[mini] landmarks ${JSON.stringify(landmarkCounts)}${museumBox ? `, museum ${museumBox.map(Math.round).join(',')}` : ''}${museumGate ? `, museum gate at ${museumGate.x},${museumGate.y}` : ''}`);
 
+lap('garden walls');
 // ---------- garden walls ----------
 // Each walled garden gets whitewashed walls along its outline wherever no
 // building stands on it (the halls make up the rest of the enclosure), open
@@ -4924,6 +5032,7 @@ for (const G of gardens) {
 }
 log(`[mini] garden walls: ${gardens.length} gardens, ${gardenWalls.length} runs (${Math.round(gardenWalls.reduce((s, p) => { for (let i = 0; i + 3 < p.length; i += 2) s += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return s; }, 0))} m), ${gardenGates.length / 6} gates`);
 
+lap('garden paths and hills');
 // ---------- garden paths and hills ----------
 // The paths in the gardens are narrow stone ways (花街小径) under the trees, not lanes: 1.4 m, their bridges as they
 // were (ISSUES G13). And 沧浪亭's earth hill (土山, its pavilion on top, old trees all over it; the satellite, the
@@ -4951,6 +5060,7 @@ const mounds = [];
   } else log('[mini] 沧浪亭 hill: pavilion or garden not found');
 }
 
+lap('garden planting and rockeries');
 // ---------- garden planting and rockeries ----------
 // The classical gardens are densely planted: bamboo along the white walls,
 // pines, maples and osmanthus between the halls, willows and maples by the
@@ -5052,6 +5162,7 @@ const rockeries = [];
   log(`[mini] garden planting: ${gardenTrees.length / TREE_STRIDE} plants, ${rockeries.length / 5} rockeries`);
 }
 
+lap('streetscape');
 // ---------- streetscape ----------
 
 const ccw = (p) => {
@@ -5060,6 +5171,7 @@ const ccw = (p) => {
   for (let i = 0, j = n - 1; i < n; j = i++) s += (p[2 * j] - p[2 * i]) * (p[2 * j + 1] + p[2 * i + 1]);
   return s > 0 ? p : unflat(p).reverse().flat();
 };
+lap('仁恒仓街');
 // ---------- 仁恒仓街 ----------
 // The shopping quarter built 2019-23 on the 狮子口 prison site between 仓街, 干将东路 and the moat (ISSUES B52). OSM
 // still has the prison-era blocks in its south half and only some of the new ones; the infill filled the rest with
@@ -5156,6 +5268,7 @@ const RENHENG = {
   renhengGrove = { at: warp(...toWorld(42, 32)), r: 13 };
   log(`[mini] 仁恒仓街: ${cleared} old buildings and houses cleared, ${placed} blocks (${trimmed} trimmed off the lanes, ${dropped} dropped), 狮子口遗址馆, a square`);
 }
+lap('补做的地标');
 // ---------- 补做的地标 (ISSUES B60) ----------
 // The landmarks the compact map had left as generic houses (ISSUES B59; the user, 10-08: 苏州图书馆, 苏州市体育场,
 // 甲辰巷砖塔, 苏州大学's old campus (东吴大学旧址), 织造署旧址 (十中), 苏州公园, 定慧寺, 吴宫泛太平洋), made as
@@ -7804,6 +7917,7 @@ const civicSites = [];
       // its 退后m and the shallowest house, 3 m; what the lane then runs over is cleared.
       {
         const need = [];
+        lap('现实表三遍（前两遍）');
         for (const [cell, road] of FRONTAGE_TABLES) {
           const { rows, errors } = readFrontageTable(`docs/sweep/${cell}-${road}.tsv`);
           const real = realStreet(core, road, { box: cellBox(cell) });
@@ -8057,6 +8171,7 @@ const civicSites = [];
       const onCourts = [], fragRows = [], fragKept = [], stepsFloored = [];
       // (The floor a house the doorsteps cut thin is deepened back to, in place, B156; STEPS_FLOOR=0 turns it off.)
       const STEPS_FLOOR = +(process.env.STEPS_FLOOR ?? 4);
+      lap('现实表照表清地盖楼');
       for (const [cell, road] of FRONTAGE_TABLES) {
         const { rows, fixtures, errors } = readFrontageTable(`docs/sweep/${cell}-${road}.tsv`);
         const real = realStreet(core, road, { box: cellBox(cell) });
@@ -8129,7 +8244,13 @@ const civicSites = [];
           if (r.类 === '楼' && !inWall && !(roomLeft < fullDepth + 0.5) && !/门楼|披屋|廊|亭|过街楼/.test(r.说明 ?? '')) tableDepth[`${cell}-${road}:${r.line}`] = r1(depth);
           const reach = r.类 === '楼' ? front + depth + 0.5 : F.w0 + (back == null ? 6 : Math.max(back - 1, 3));
           const site = rectRing(F, u0 - 0.1, u1 + 0.1, F.w0 - 1, reach), S = unflat(site);
+          // (丁2 ①, ISSUES B170: what stood here before this row cleared its ground, to trim back what only reaches in.)
+          let rt = performance.now();
+          const liveB = outBuildings.filter((q) => !q.gone), liveH = outHouses.filter((h) => !h.gone);
+          rowT.live += performance.now() - rt; rt = performance.now(); rowT.rows++;
           let cleared = clearSite(site, (q) => ours.has(q));
+          rowT.clear += performance.now() - rt;
+          const goneFirst = new Set(liveB.filter((q) => q.gone));
           // (A named shop block put down by hand before the street had a table (placeBox: 太湖雪丝绸大厦, 吉买盛) gives way
           // where a 楼 row's ground covers a quarter of it or more, or it stands along half the row's front: the table is the panorama, and the hand-placed box, dark glass
           // or no shop, stood on the rows of three tables at 人民路/闾邱坊巷/祥符寺巷 and the rows could build nothing, D4.
@@ -8172,6 +8293,7 @@ const civicSites = [];
               log(`[mini] ${road}:${r.line}   小屋 #${hi} (${r1(h[0])},${r1(h[1])}) gone ${!!h.gone} 压地 ${hit(unflat(boxRing(h[0], h[1], h[2], h[3], h[4])))}`);
             });
           }
+          const goneHand = new Set(liveB.filter((q) => q.gone && !goneFirst.has(q)));
           for (const q of outBuildings) {
             if (q.gone || ours.has(q) || q === station || KEEP.has(q.s) || q.lm || q.n != null) continue;
             // (Crossed like a plus too, no corner of either inside the other: a quarter's 23 m block across 大成坊 西14's
@@ -8186,6 +8308,85 @@ const civicSites = [];
             // lying across 悬桥巷 58's and 中张家巷 13's river-bank ground, no corner in it, stayed, r9.)
             if (Q.some((pt) => pointInRing(pt, S)) || S.some((pt) => pointInRing(pt, Q)) || ringsOverlap(Q, S)) { if (!Q.some((pt) => pointInRing(pt, S)) && !S.some((pt) => pointInRing(pt, Q))) R9.shedsCleared++; h.gone = true; cleared++; }
           }
+          // 丁2 ① (ISSUES B170): a 楼 row's or a wall row's ground is cleared only to make room for the table's house (or
+          // to keep the first 6 m behind the wall free, as frontage-check's 「不能有楼」 reads it). A plain building or
+          // infill house that only reaches into that ground is cut back to the ground's back edge (or its end beside the
+          // row), keeping at least half of itself and 3 m across; one reaching in deeper still goes whole.
+          // What it keeps is a part of what stood, so it comes on nothing new. The open rows (空地, 停车场, 围挡, 绿篱,
+          // 巷口, 路口, 桥, 河岸) likewise: their ground stays open, what stands beyond it stays (TRIM_OPEN). (TRIM_ROWS=0: as before.)
+          rt = performance.now();
+          {
+            const trimHere = TRIM_ROWS && (TRIM_OPEN || r.类 === '楼' || WALLS.includes(r.类));
+            // (A mouth, a bridge or a bank goes on behind its row: a lane or drive leads in, water lies beyond. Only what
+            // stands beside it is kept there, never the part behind, which would shut the mouth: D5 景德路:14's drive, t7.)
+            const shutBehind = ['巷口', '路口', '桥', '河岸'].includes(r.类);
+            const lo = u0 - 0.1 - 0.05, hi = u1 + 0.1 + 0.05, back = shutBehind ? Infinity : reach + 0.05;
+            // (Nor where what is kept stands on a table's house already up, another row's or another street's: the trial
+            // left 18 so, 桃花坞大街:67's infill house on its neighbour's, D5 观前街:42's block on its own. One a later
+            // row's house comes on stays down when the kept parts come back, below.)
+            const onTableHouse = (Q) => outBuildings.some((o) => o.tr && !o.gone && ringsOverlap(Q, unflat(o.p)) && shareIn(Q, unflat(o.p)) > 0);
+            // (Nor hollow, nor with an old yard wall piece by it (TRIM_FULL, TRIM_WALL): the walls laid so far, the estates'.)
+            const hollow = (Q) => hullShare(Q) < TRIM_FULL && ++trimStats.hollow > 0;
+            const byWall = (Q) => {
+              const xs = Q.map((p) => p[0]), ys = Q.map((p) => p[1]), x0 = Math.min(...xs) - TRIM_WALL, x1 = Math.max(...xs) + TRIM_WALL, y0 = Math.min(...ys) - TRIM_WALL, y1 = Math.max(...ys) + TRIM_WALL;
+              for (const L of [estateWalls, lateYardWalls]) for (let i = 0; i + 3 < L.length; i += 4) {
+                const [ax, ay, bx, by] = L.slice(i, i + 4);
+                if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) continue;
+                if (pointInRing([ax, ay], Q) || Q.some(([x, y]) => closestOnSegment(x, y, ax, ay, bx, by)[2] <= TRIM_WALL)) { trimStats.byWall++; return true; }
+                for (let k = 0; k < Q.length; k++) { const [px, py] = Q[k], [qx, qy] = Q[(k + 1) % Q.length]; if (closestOnSegment(ax, ay, px, py, qx, qy)[2] <= TRIM_WALL || closestOnSegment(bx, by, px, py, qx, qy)[2] <= TRIM_WALL) { trimStats.byWall++; return true; } }
+              }
+              return false;
+            };
+            // (丁2c, ISSUES B170: what is kept stays down (gone) while the tables' rows are laid out, so every table's house
+            // goes up as it did before 丁2 — 2b's kept parts, back up at once, had been stepped round by later rows' houses,
+            // which their own later houses then took away again: 仓街:34 54.7 → 21.3 m², 甫桥下塘:25, 凤凰街:12 1 m wide.
+            // It comes back after the last row (D2_CANDS, below), where it stands on no house and before no street face of
+            // a table's house. A kept part a later row's ground reaches is cut again by that row, as if it stood.)
+            const hitsS = (Q) => Q.some((pt) => pointInRing(pt, S)) || S.some((pt) => pointInRing(pt, Q)) || ringsOverlap(Q, S);
+            const sx = S.map((p) => p[0]), sy = S.map((p) => p[1]), sb = [Math.min(...sx), Math.min(...sy), Math.max(...sx), Math.max(...sy)];
+            const nearS = (xs, ys) => !(Math.max(...xs) < sb[0] || Math.min(...xs) > sb[2] || Math.max(...ys) < sb[1] || Math.min(...ys) > sb[3]);
+            const cutB = (q, how) => {
+              const P = unflat(q.p), a0 = Math.abs(signedArea(P)), t = trimRing(F, P, lo, hi, back);
+              // (Half of what first stood, not of what an earlier row's cut left: one block cut by several rows kept 3%.)
+              const ok = t && t.area >= TRIM_KEEP * (q.d2a0 ?? a0) && t.across >= TRIM_ACROSS && !onTableHouse(t.ring) && !hollow(t.ring) && !byWall(t.ring);
+              const rec = D2_CLEAR && { k: 'b', cls: r.类, at: `${cell}-${road}:${r.line}`, p: q.p.slice(), area: r1(a0), kept: t ? r1(t.area) : 0, across: t ? r1(t.across) : 0, side: t?.side ?? '', how, s: q.s, h: q.h, site, cut: 0 };
+              if (trimHere && ok) {
+                q.d2a0 ??= a0;
+                q.p = t.ring.flat().map(r2);
+                if (q.g) { const o = orientedBox(t.ring); q.g = [r1(o.cx), r1(o.cy), Math.round(o.ang * 1000) / 1000, r2(o.hl), r2(o.hw), ...q.g.slice(5)]; }
+                D2_CANDS.b.add(q);
+                trimStats.b++;
+                if (rec) { rec.cut = 1; rec.np = q.p.slice(); }
+              } else {
+                D2_CANDS.b.delete(q);
+                if (trimHere) trimStats.bGone++;
+              }
+              if (rec) D2_CLEAR.push(rec);
+            };
+            const cutH = (h) => {
+              const t = trimBox(F, h, lo, hi, back);
+              const ok = t && t.keep * h[3] * h[4] >= TRIM_KEEP * (h.d2a0 ?? h[3] * h[4]) && t.across >= TRIM_ACROSS_HOUSE && !onTableHouse(unflat(boxRing(t.cx, t.cy, h[2], t.hl, t.hw)));
+              const rec = D2_CLEAR && { k: 'h', cls: r.类, at: `${cell}-${road}:${r.line}`, p: boxRing(h[0], h[1], h[2], h[3], h[4]).map(r2), area: r1(4 * h[3] * h[4]), kept: t ? r1(t.keep * 4 * h[3] * h[4]) : 0, across: t ? r1(t.across) : 0, side: t?.side ?? '', how: '', site, cut: 0 };
+              if (trimHere && ok) {
+                h.d2a0 ??= h[3] * h[4];
+                h[0] = r2(t.cx); h[1] = r2(t.cy); h[3] = r2(t.hl); h[4] = r2(t.hw);
+                D2_CANDS.h.add(h);
+                trimStats.h++;
+                if (rec) { rec.cut = 1; rec.np = boxRing(h[0], h[1], h[2], h[3], h[4]).map(r2); }
+              } else {
+                D2_CANDS.h.delete(h);
+                if (trimHere) trimStats.hGone++;
+              }
+              if (rec) D2_CLEAR.push(rec);
+            };
+            // Kept by an earlier row, reached by this one's ground: cut again (or dropped).
+            for (const q of [...D2_CANDS.b]) { const xs = [], ys = []; for (let k = 0; k < q.p.length; k += 2) { xs.push(q.p[k]); ys.push(q.p[k + 1]); } if (nearS(xs, ys) && hitsS(unflat(q.p))) { trimStats.again++; cutB(q, '再裁'); } }
+            for (const h of [...D2_CANDS.h]) { const Q = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])); if (nearS(Q.map((p) => p[0]), Q.map((p) => p[1])) && hitsS(Q)) { trimStats.again++; cutH(h); } }
+            // What this row's clearing took.
+            for (const q of liveB) if (q.gone && !goneHand.has(q)) cutB(q, goneFirst.has(q) ? '中心' : '压到');
+            for (const h of liveH) if (h.gone) cutH(h);
+          }
+          rowT.trim += performance.now() - rt;
           if (cleared) note(`清 ${r.类}`);
           // (A row with no house, no 退后m (a wall, a hedge, open ground): nothing stands in its first 6 m. A landmark the
           // map put down from its OSM outline whose front comes inside that ground moves straight back off it, whole, up
@@ -8684,6 +8885,76 @@ const civicSites = [];
         }
         done.push(`${cell}-${road} 现实表 ${rows.length} 行：${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join('，')}`);
       }
+      // 丁2c ① (ISSUES B170): the parts the rows' clearing kept (D2_CANDS, above) come back now that every table's house
+      // is up, only where one stands on no house (a table's or any other: a landmark the rows moved back) and before no
+      // street face of a table's house: 2 m out from any wall of one 2 m or more along with a way roughly along it on its
+      // outer side within 32 m (streetscape's reading of a front, MAX_OPEN_GAP). 2b's had stood 0.3–1.6 m before 21
+      // faces of table houses, which then lost their doors and shops (景德路:9, 观前街:30). A 填空屋 3 m across and
+      // 12 m² at least (TRIM_ACROSS_HOUSE, TRIM_HOUSE_M2). Their own points 0.1 m in from their walls are tried, every
+      // quarter metre, so a wall shared with a neighbour isn't a hit.
+      {
+        const t0 = performance.now(), RV = { b: 0, h: 0, 压楼: 0, 挡表楼临街面: 0, 屋太小: 0, strips: 0 };
+        const G = 10, grid = new Map();
+        const boxOf2 = (R) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of R) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return [x0, y0, x1, y1]; };
+        const put = (R, v) => { const [x0, y0, x1, y1] = boxOf2(R); v.R = R; v.bb = [x0, y0, x1, y1]; for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) { const k = gx + ',' + gy; (grid.get(k) ?? grid.set(k, []).get(k)).push(v); } };
+        for (const o of outBuildings) if (!o.gone) put(unflat(o.p), { what: '压楼' });
+        const segs = new BoxGrid(40);
+        for (const w of kept) {
+          if (w.u) continue;
+          for (let j = 0; j + 3 < w.p.length; j += 2) { const [ax, ay, bx, by] = w.p.slice(j, j + 4), pad = w.w / 2 + 32; segs.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, half: w.w / 2 }); }
+        }
+        for (const o of outBuildings) {
+          if (!o.tr || o.gone) continue;
+          const R = unflat(o.p);
+          for (let i = 0; i < R.length; i++) {
+            const [ax, ay] = R[i], [bx, by] = R[(i + 1) % R.length], len = Math.hypot(bx - ax, by - ay);
+            if (len < 2) continue;
+            const dx = (bx - ax) / len, dy = (by - ay) / len, mx = (ax + bx) / 2, my = (ay + by) / 2;
+            let nx = dy, ny = -dx;
+            if (pointInRing([mx + nx * 0.05, my + ny * 0.05], R)) { nx = -nx; ny = -ny; }
+            let face = false;
+            for (const g of segs.near(mx, my, 0)) {
+              const [cx, cy, d] = closestOnSegment(mx, my, g.ax, g.ay, g.bx, g.by);
+              if (d - g.half > 32 || (cx - mx) * nx + (cy - my) * ny <= 0.3) continue;
+              const sl = Math.hypot(g.bx - g.ax, g.by - g.ay) || 1;
+              if (Math.abs(((g.bx - g.ax) * dx + (g.by - g.ay) * dy) / sl) < 0.7) continue;
+              face = true;
+              break;
+            }
+            if (!face) continue;
+            put([[ax, ay], [bx, by], [bx + 2 * nx, by + 2 * ny], [ax + 2 * nx, ay + 2 * ny]], { what: '挡表楼临街面' });
+            RV.strips++;
+          }
+        }
+        const segIn = (x, y, R) => { let d = Infinity; for (let i = 0; i < R.length; i++) d = Math.min(d, closestOnSegment(x, y, ...R[i], ...R[(i + 1) % R.length])[2]); return d; };
+        const blocked = (Q) => {
+          const [x0, y0, x1, y1] = boxOf2(Q), near = new Set();
+          for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) for (const v of grid.get(gx + ',' + gy) ?? []) if (!(v.bb[2] < x0 || v.bb[0] > x1 || v.bb[3] < y0 || v.bb[1] > y1)) near.add(v);
+          if (!near.size) return null;
+          for (let x = x0 + 0.125; x < x1; x += 0.25) for (let y = y0 + 0.125; y < y1; y += 0.25) {
+            if (!pointInRing([x, y], Q) || segIn(x, y, Q) < 0.1) continue;
+            for (const v of near) if (pointInRing([x, y], v.R)) return v.what;
+          }
+          return null;
+        };
+        for (const q of D2_CANDS.b) {
+          const Q = unflat(q.p), why = blocked(Q);
+          if (why) { RV[why]++; continue; }
+          delete q.gone;
+          q.d2cut = 1;
+          put(Q, { what: '压楼' });
+          RV.b++;
+        }
+        for (const h of D2_CANDS.h) {
+          if (2 * Math.min(h[3], h[4]) < TRIM_ACROSS_HOUSE || 4 * h[3] * h[4] < TRIM_HOUSE_M2) { RV.屋太小++; continue; }
+          const Q = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])), why = blocked(Q);
+          if (why) { RV[why]++; continue; }
+          delete h.gone;
+          h.d2cut = 1;
+          RV.h++;
+        }
+        log(`[mini] 照表清地裁剩的等表楼都盖完再复活 (丁2c, B170)：候选楼 ${D2_CANDS.b.size}、屋 ${D2_CANDS.h.size}，复活 ${JSON.stringify(RV)}，${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      }
       done.push(`现实表楼的前院 ${forecourts.length} 处（让开${forecourtsOn ? '开' : '关'}），放不下只好压着别的行前院的楼 ${forecourtYields} 栋`);
       if (fragRows.length) log(`[mini] 现实表楼行切成几段时不到 2.5 m 的碎段不盖 ${fragRows.length} 行：${fragRows.join('；')}`);
       if (fragKept.length) log(`[mini] 碎段照盖（余下不到行长七成，碎段都有 2 m）${fragKept.length} 行：${fragKept.join('；')}`);
@@ -8719,6 +8990,7 @@ const civicSites = [];
       const R = [[-1135, 1137], [-1141, 1136], [-1141, 1146], [-1135, 1147]].map((pt) => warp(...pt).map(r1));
       plazas.push({ p: (signedArea(R) > 0 ? R : R.slice().reverse()).flat() });
     }
+    lap('补空当及以后到商业背街收尾');
     // ----- 补空当 (ISSUES B119) -----
     // Frontage the panoramas and the satellite show built up to the pavement that came out empty in the cells swept so
     // far (no house fitted there, or a block was left out): [street (null: the nearest), real point on the empty
@@ -9114,6 +9386,7 @@ const civicSites = [];
   }
   log(`[mini] 补做的地标 (B60): ${stats.join('，')}`);
 }
+lap('楼不压路收尾、枕河、城墙');
 // Last word: no unnamed building or house stands on a street or its pavement, whichever step put it
 // there (苏州中学's gate hall on the school's drive, B28). The named ones were moved back above.
 // The bridges over the canals count here too, their pavements carried across (五龙堂, 中街路: ISSUES R41).
@@ -9245,6 +9518,7 @@ const onBridge = (p) => {
   for (const h of outHouses) if (!h.gone && wallGround.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; n++; }
   log(`[mini] city walls: ${n} buildings and houses on them taken away`);
 }
+lap('医院、派出所、消防站');
 // ---------- 医院、派出所、消防站 (ISSUES B76) ----------
 // Their own buildings as the 百度全景 shows them, outside only (the user, 10-18; what goes on inside is phase 7). The
 // compact map's frontages stand on the back of the pavement, so each is put up as the landmarks were (B60): a stretch of
@@ -9389,15 +9663,16 @@ if (process.env.DICE_DROP) {
 }
 const streetBuildings = outBuildings.map((b, i) => {
   b.p = ccw(b.p);
-  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, openShops: b.so === 1, ...(b.tr ? { ownStreet: b.tr.slice(0, b.tr.indexOf(':')) } : {}), blank: b.bw === 1, keepStyle: !!b.tr, lifted: !!b.lf, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}) };
+  return { id: i + 1, ring: unflat(b.p), holes: (b.hl ?? []).map(unflat), style: b.s, h: b.h, name: nameOf(b.n) || undefined, noShops: b.ns === 1, closed: b.cl === 1, openShops: b.so === 1, ...(b.tr ? { ownStreet: b.tr.slice(0, b.tr.indexOf(':')) } : {}), blank: b.bw === 1, keepStyle: !!b.tr, lifted: !!b.lf, out: b, ...(b.rh === 1 ? { zone: '仁恒仓街' } : {}), ...(b.d2cut ? { late: true } : {}) };
 }).filter((sb) => !sb.out.gone);
 const streetHouses = outHouses.map(([cx, cy, ang, hl, hw, h], i) => ({
-  id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone,
+  id: 1e6 + i, ring: unflat(boxRing(cx, cy, ang, hl, hw)), holes: [], style: STYLE.TRADITIONAL, h, obb: [cx, cy, ang, hl, hw], gone: outHouses[i].gone, ...(outHouses[i].d2cut ? { late: true } : {}),
 })).filter((sh) => !sh.gone);
 // (仁恒仓街's cleared buildings and houses go now they're numbered.)
 for (const list of [outBuildings, outHouses]) for (let i = list.length - 1; i >= 0; i--) if (list[i].gone) list.splice(i, 1);
 // The real shops (OSM), moved to where their walls went, keep their places as in the full-size
 // map; the other shops are drawn again here from each area's mix (lib/shopAssign.mjs).
+lap('buildStreetscape 及店名');
 const street = buildStreetscape([...streetBuildings, ...streetHouses], {
   roads: kept,
   waterPolys: waterPolys.map((w) => ({ ring: unflat(w.p) })),
@@ -9973,6 +10248,7 @@ if (station) {
   });
 }
 
+lap('courtyard walls and trees');
 // ---------- courtyard walls and trees ----------
 // In the old town the houses stand along the lanes wall to wall, and where a
 // yard comes out to the lane it is closed by a whitewashed wall under grey
@@ -10238,7 +10514,9 @@ let yardTrees = 0;
       }
       return false;
     };
-    const walkUps = outBuildings.filter((b) => b.s === STYLE.MODERN && b.h >= 10 && b.h <= 21 && !b.civic && b.n == null && inTownNew(...ringCentre(b.p)));
+    // (Not a part kept by the 现实表's clearing (丁2 ①, d2cut): the estates are counted in order, ei below dices each, and
+    // a kept walk-up joining one had moved six transformer rooms 10–60 m and the sheds and bins of every estate after it.)
+    const walkUps = outBuildings.filter((b) => b.s === STYLE.MODERN && b.h >= 10 && b.h <= 21 && !b.civic && b.n == null && !b.d2cut && inTownNew(...ringCentre(b.p)));
     const centres = walkUps.map((b) => ringCentre(b.p));
     const parent = walkUps.map((_, i) => i), root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
     for (let i = 0; i < walkUps.length; i++) for (let j = i + 1; j < walkUps.length; j++) if (Math.hypot(centres[i][0] - centres[j][0], centres[i][1] - centres[j][1]) < 30) parent[root(i)] = root(j);
@@ -12535,6 +12813,7 @@ let yardTrees = 0;
       }
       return what === 'hedge' ? n >= 3 : n > 0;
     };
+    lap('SWEEP_FINDS 扫街补件');
     for (const [what, street, p0, p1, opts = {}] of SWEEP_FINDS) {
       if (opts.row && rowHas(opts.row, what)) { tally[`${what} 表里那行已有`] = (tally[`${what} 表里那行已有`] ?? 0) + 1; if (process.env.FRONTAGE_DEBUG?.split(',').includes(`${street}:${opts.row.r.line}`)) log(`[mini] ${street}:${opts.row.r.line} ${what} 已有`); continue; }
       const at = opts.at ?? (what in CAR ? 'road' : 'back');
@@ -13095,6 +13374,7 @@ let yardTrees = 0;
 }
 log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => { let s = 0; for (let i = 0; i + 3 < yardWalls.length; i += 4) s += Math.hypot(yardWalls[i + 2] - yardWalls[i], yardWalls[i + 3] - yardWalls[i + 1]); return s; })())} m); ${yardTrees} trees in the yards`);
 
+lap('serialise');
 // ---------- serialise ----------
 
 const FRONT_NONE = 0;
@@ -13226,6 +13506,9 @@ for (const r of kept) {
 const WHITE_BIT = 256;
 let whiteHouses = 0;
 const infill = [];
+/** The houses of `infill` that are parts the 现实表's clearing kept (丁2 ①, late), by centre, for 丁1a's last pass
+ * below (丁2c). By centre, not by index: 苏州站南广场 drops houses from `infill` in between (stationSquare dropRecords). */
+const infillLate = new Set();
 for (const hsh of streetHouses) {
   let bits = 0;
   hsh.fronts.forEach((f, i) => { bits |= f << (i * 2); });
@@ -13234,6 +13517,7 @@ for (const hsh of streetHouses) {
   // (512: the old wear grade, B44.)
   else if (oldGrade(cx, cy)) { bits |= 512; oldWalls++; }
   infill.push(...hsh.obb, hsh.h, bits);
+  if (hsh.late) infillLate.add(`${hsh.obb[0]},${hsh.obb[1]}`);
 }
 // Empty old houses (空关老宅, art-style「街头和破旧」, ISSUES B50): on the old grade's lanes a few houses stand empty,
 // windows and side doors bricked up, a rusty sheet nailed over the door, a 危房 sign. Old houses facing the lane with
@@ -13395,6 +13679,7 @@ const boundaryOut = [...boundary];
   }
   log(`[mini] 干将河 bank lawns down to the kerb: ${lawns}`);
 }
+lap('lanes each way');
 // ---------- lanes each way (ISSUES R55) ----------
 // Once every street has its final width: one lane count along each named street, by its kind and the panorama.
 {
@@ -13420,6 +13705,7 @@ const boundaryOut = [...boundary];
   for (const r of kept) if (nameOf(r.n) === '阊门西街' && !r.nt) { r.nt = 1; g++; }
   log(`[mini] 阊门西街封路 ${g} 段`);
 }
+lap('paved squares and the streets');
 // ---------- paved squares and the streets (invariants.mjs 3, ISSUES T34) ----------
 // A square paved like the pedestrian streets (pv) is drawn at their level, over the lanes. Where the squeeze ran a lane
 // or a pedestrian street through a landmark's paved court (玄妙观's between the gate hall and 三清殿, 苏州图书馆's
@@ -13499,6 +13785,7 @@ const boundaryOut = [...boundary];
   }
   log(`[mini] streets stopped at paved courts: ${ended.length ? ended.join('、') : '0'}; squares cut back off the streets: ${cut.length}${cut.length ? ` (${[...new Set(cut)].join('、')})` : ''}`);
 }
+lap('苏州站南广场 and the ferry to 平门');
 // ---------- 苏州站南广场 and the ferry to 平门 (ISSUES B74) ----------
 // Last of all, so the town's houses, shops, trees and cars stay as they were: the square's ground is cleared, the
 // moat's bank along it made a straight quay, the landings and the ferry's round laid out (scripts/lib/stationSquare.mjs).
@@ -13890,6 +14177,9 @@ for (const r of kept) { delete r.mp; delete r.lu; delete r.vb; }
 {
   const H = [];
   for (let i = 0; i + 6 < infill.length; i += 7) H.push({ h: infill.slice(i, i + 7), why: null });
+  // (丁2c: a house the 现实表's clearing kept (late) with no door on any wall — no front, its low 8 bits 0 — goes too:
+  // 2b kept 344, 227 of them doorless (66%, the town 50%). First, so it stands in no other house's way below.)
+  for (const q of H) if (infillLate.has(`${q.h[0]},${q.h[1]}`) && !(q.h[6] & 255)) q.why = '新留没门';
   const wetNow = new Raster(bounds, 0.5);
   for (const w of waterPolys) wetNow.fill([w.p, ...(w.hl ?? [])]);
   for (const l of waterLines) wetNow.strokeLine(l.p, l.w / 2);
@@ -14044,11 +14334,19 @@ const world = {
     for (const [sx, sy, a0] of [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]]) for (let a = a0; a <= a0 + 90; a += 15) { const t = (a * Math.PI) / 180; ring.push(r1(P.nc[0] + sx * hx + Math.cos(t) * rd), r1(P.nc[1] + sy * hy + Math.sin(t) * rd)); }
     keepOff.push(ring);
   }
-  if (process.env.LANE_SIDE) writeAtomic('data/cache/lane-side.json', JSON.stringify({ keepOff }));
+  // (LANE_SIDE: the map as it stands here too, data/cache/lane-world.json, with the town's edge, to try laneWalls offline.)
+  if (process.env.LANE_SIDE) {
+    writeAtomic('data/cache/lane-side.json', JSON.stringify({ keepOff, ringT: unflat(boundaryOut) }));
+    writeAtomic('data/cache/lane-world.json', JSON.stringify(world));
+  }
   const ringT = unflat(boundaryOut);
+  lap('laneWalls 巷边院墙和角墙');
   const lw = laneWalls(world, { landmarkAt: landmarkAt(world), keepOff, inTown: (x, y) => pointInRing([x, y], ringT) });
-  world.yardLaneFrom = writeLaneWalls(world, lw.walls, r1);
-  log(`[mini] 巷边院墙 (丁1c, B170)：${JSON.stringify(lw.stats)}；院墙段 ${world.yardLaneFrom} → ${world.yardWalls.length / 4}，院门 ${world.yardGates.length / 4}`);
+  // 丁2 ③ (丁1d's corner walls without its paving): where two fronts don't line up, an L after the walls above.
+  const { corner, ...st1c } = lw.stats;
+  world.yardLaneFrom = writeLaneWalls(world, [...lw.walls, ...lw.corners], r1);
+  log(`[mini] 巷边院墙 (丁1c, B170)：${JSON.stringify(st1c)}；院墙段 ${world.yardLaneFrom} → ${world.yardWalls.length / 4}，院门 ${world.yardGates.length / 4}`);
+  log(`[mini] 接不上的角墙 (丁2 ③, B170)：${JSON.stringify(corner)}`);
 }
 // The tour's landings (B126) must be on open ground: not in a house, a block or the water.
 {
@@ -14118,6 +14416,7 @@ if (process.env.CORNER_LATE !== '0') {
 // first row or not: more than the check reads, never less.
 if (FRONTAGE_TABLES.length) {
   const { giveFaces, settleFaces } = await import('./lib/frontageCheck.mjs');
+  lap('giveFaces settleFaces');
   const f = giveFaces(world, PANO_CORE, FRONTAGE_TABLES);
   const st = settleFaces(world, PANO_CORE, FRONTAGE_TABLES);
   log(`[mini] 按面分墙和檐 (B151)：${f.houses} 栋楼 ${f.walls} 面照所临街的现实表行${f.clash ? `；同一面两行记得不一样 ${f.clash} 处（照先到的）` : ''}${f.lostMain.length ? `；朝这条街最正的那面更朝盖楼那条街，没给 ${f.lostMain.length} 处：${f.lostMain.slice(0, 12).join('、')}` : ''}`);
@@ -14127,10 +14426,46 @@ if (FRONTAGE_TABLES.length) {
 // railing's gaps at the trees, the street trees out of the walking band and off the fixtures, on the game's geometry.
 {
   const { kerbBand } = await import('./lib/kerbBand.mjs');
+  lap('kerbBand 路缘带');
   const kb = kerbBand(world);
   log(`[mini] 路缘带排位 (R77)：${JSON.stringify(kb.counts)}`);
   for (const line of kb.log) log(`[mini]   ${line}`);
 }
+// 丁2 (ISSUES B170): no tree or shrub stands in a building or 填空屋 as the map ends (invariants.mjs 树在楼里, check 5):
+// the estates' hedge shrubs (civicTrees, planted along their yard walls) had been put down before the 现实表's houses
+// came on them, and a few street and yard trees under blocks laid after them; 147 in all. Same reading as the check:
+// the middle inside the footprint, not in a courtyard's hole nor under an arcade (lf), more than 0.3 m in from the walls.
+{
+  const G = 10, grid = new Map(), put = (x0, y0, x1, y1, v) => { for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) { const k = gx + ',' + gy; (grid.get(k) ?? grid.set(k, []).get(k)).push(v); } };
+  const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+  for (const b of world.buildings) {
+    if (b.lf) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+    put(x0, y0, x1, y1, { b });
+  }
+  for (let k = 0; k + 6 < world.infill.length; k += 7) { const h = world.infill.slice(k, k + 5), r = h[3] + h[4]; put(h[0] - r, h[1] - r, h[0] + r, h[1] + r, { h }); }
+  const inside = (x, y) => (grid.get(Math.floor(x / G) + ',' + Math.floor(y / G)) ?? []).some(({ b, h }) => {
+    if (h) { const [cx, cy, a, hl, hw] = h, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy; return Math.abs(dx * c + dy * s) < hl - 0.3 && Math.abs(-dx * s + dy * c) < hw - 0.3; }
+    const P = unflat(b.p);
+    if (!pointInRing([x, y], P) || (b.hl ?? []).some((q) => pointInRing([x, y], unflat(q)))) return false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (segD(x, y, P[j][0], P[j][1], P[i][0], P[i][1]) <= 0.3) return false;
+    return true;
+  });
+  const T = world.trees, keptT = [];
+  let shrubs = 0, others = 0;
+  for (let i = 0; i + TREE_STRIDE - 1 < T.length; i += TREE_STRIDE) {
+    if (inside(T[i], T[i + 1])) { if (T[i + 3] === TREE.SHRUB) shrubs++; else others++; continue; }
+    for (let k = 0; k < TREE_STRIDE; k++) keptT.push(T[i + k]);
+  }
+  T.length = keptT.length;
+  for (let i = 0; i < keptT.length; i++) T[i] = keptT[i];
+  log(`[mini] 树让楼 (丁2, B170)：楼和填空屋里的灌木去 ${shrubs} 棵、树去 ${others} 棵`);
+}
+log(`[mini] 耗时 现实表行内 (丁2b，秒)：${JSON.stringify(Object.fromEntries(Object.entries(rowT).map(([k, v]) => [k, k === 'rows' ? v : +(v / 1000).toFixed(1)])))}`);
+log(`[mini] 照表清地裁短 (丁2 ①, B170)：${JSON.stringify(trimStats)}${TRIM_ROWS ? '' : '（TRIM_ROWS=0，没裁）'}`);
+if (D2_CLEAR) writeAtomic(process.env.D2_DUMP, JSON.stringify(D2_CLEAR));
+lap('序列化写盘');
 const json = JSON.stringify(world);
 log(`[mini] R9 各类改动计数: ${JSON.stringify(R9)}`);
 writeAtomic(OUT, json);
@@ -14139,6 +14474,7 @@ log(`[mini] spawn ${JSON.stringify(spawn)}; wrote ${OUT} (${(json.length / 1024)
 
 // 不变量 (scripts/invariants.mjs, sweep-plan 第 2 步, ISSUES T34): checked on the map just written, a dozen seconds; every
 // place not in scripts/known-spots.json printed. (NO_INVARIANTS=1 skips it, e.g. DICE_DROP runs.)
+lap('不变量');
 if (!process.env.NO_INVARIANTS) {
   const { spawnSync } = await import('node:child_process');
   const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
@@ -14174,6 +14510,7 @@ if (!process.env.NO_INVARIANTS) {
 // row the build couldn't lay out shows here, not at the gate a day later. (NO_FRONTAGE_CHECK=1 skips it.)
 /** Each table's check on this run: '<cell>-<road>' and '<cell>-<road>-路面' → report, for the 回退 section below (T45). */
 const tableReps = new Map();
+lap('现实表核对及以后');
 if (!process.env.NO_FRONTAGE_CHECK && FRONTAGE_TABLES.length) {
   const { checkTable } = await import('./lib/frontageCheck.mjs');
   // (新口径 T57: 不对 the rows with a hard problem, the old count beside; lib/rowGrade.mjs.)
@@ -14235,3 +14572,4 @@ if (!process.env.NO_FRONTAGE_CHECK) {
     if (reg.missing.length) log(`[mini] 已过关格缺表（规矩变严，T44，不算回退）${reg.missing.length} 条：${reg.missing.join('；')}`);
   }
 }
+lap('结束');

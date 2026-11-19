@@ -419,7 +419,7 @@ export function assignShops(slots, ctx) {
     const d = chainByReal.get(brand);
     if (!d) continue;
     streets.forEach((st, i) => {
-      const pool = (st !== '*' && byStreet.get(st)?.some(free) ? byStreet.get(st) : anyLocal).filter((it) => free(it) && !it.realTrade && chainFitsOld(it, d));
+      const pool = (st !== '*' && byStreet.get(st)?.some(free) ? byStreet.get(st) : anyLocal).filter((it) => free(it) && !it.realTrade && !it.s.late && chainFitsOld(it, d));
       if (!pool.length) return;
       const it = pool[Math.floor(rnd(hashText(brand), i) * pool.length)];
       placeChain(it, d);
@@ -436,7 +436,9 @@ export function assignShops(slots, ctx) {
   // ----- 4. everything else, by area, the named areas first -----
   const rest = info.filter((it) => free(it));
   const rank = (it) => (it.named ? RANK[it.zone.area] ?? 2 : it.zone.area === '大马路' ? 3 : 4);
-  rest.sort((a, b) => rank(a) - rank(b) || hash01(a.s.seed) - hash01(b.s.seed));
+  // (A slot marked late, on a part the 现实表's clearing kept (丁2 ①, build-mini d2cut), last: the names come off one pool
+  // per trade in this order, and the new slots taken in among the rest had renamed about 3500 shops all over town.)
+  rest.sort((a, b) => (a.s.late ?? 0) - (b.s.late ?? 0) || rank(a) - rank(b) || hash01(a.s.seed) - hash01(b.s.seed));
   for (const it of rest) {
     const seed = it.s.seed;
     if (it.realTrade) {
@@ -468,7 +470,7 @@ export function assignShops(slots, ctx) {
   // A trade with few shops (彩票, 卫浴) runs out of slots before its funny name has its copies:
   // they take over plain-named shops on the ordinary streets, well apart.
   const tradeOfName = new Map(Object.entries(LOCAL_NAMES).flatMap(([t, ns]) => ns.map((n) => [n, t])));
-  const plainSlots = info.filter((it) => it.shop?.plain && !it.named && !it.realTrade).sort((a, b) => hash01(a.s.seed * 7 + 3) - hash01(b.s.seed * 7 + 3));
+  const plainSlots = info.filter((it) => it.shop?.plain && !it.named && !it.realTrade).sort((a, b) => (a.s.late ?? 0) - (b.s.late ?? 0) || hash01(a.s.seed * 7 + 3) - hash01(b.s.seed * 7 + 3));
   for (const n of REPEATABLE) {
     const trade = tradeOfName.get(n);
     if (!trade || !used.has(n)) continue;

@@ -289,7 +289,7 @@ export function buildStreetscape(buildings, ctx) {
         open++;
         const slot = {
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: t0 === k * slotLen && t1 === (k + 1) * slotLen ? slotLen : t1 - t0, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}),
+          nx, ny, len: t0 === k * slotLen && t1 === (k + 1) * slotLen ? slotLen : t1 - t0, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}), ...(b.late ? { late: 1 } : {}),
         };
         slots.push(slot);
         if (!edgeSlots.has(i)) edgeSlots.set(i, { first: null, last: null, count });

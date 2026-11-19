@@ -700,6 +700,20 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       for (let u = a; u <= z + 1e-6; u += 0.5) { n++; let wet = 0; for (let w = 0; w < fr; w += 0.25) if (wetAtR(...r.F.at(u, r.F.w0 + w))) wet += 0.25; if (wet >= 1) k++; }
       return n > 0 && k >= 0.6 * n;
     };
+    // (隔着路: another road's carriageway between the pavement's back and the house's front along most of its stretch, the
+    // carriageway only (half), not its pavement (reach). Used only on a row a road takes all but a sliver of (free < 2.5
+    // below): E3-临顿路:18's two houses past 巷 324 made a 0.4 m row pass. Not as a filter of every row: that turned 7
+    // rows' verdicts over, F6-无名15:18 to a hard 占满, houses 2–14 m back behind a lane running along the row; 审关 11-19.)
+    const acrossRoad = (x, fr) => {
+      if (!crossSegs.length || !(fr >= 1)) return false;
+      const a = Math.max(x.bu0, lo), z = Math.min(x.bu1, hi);
+      let n = 0, k = 0;
+      for (let u = a; u <= z + 1e-6; u += 0.5) {
+        n++;
+        for (let w = 0; w < fr; w += 0.25) { const [px, py] = r.F.at(u, r.F.w0 + w); if (crossSegs.some(({ sg, half }) => closestOnSegment(px, py, ...sg)[2] < half)) { k++; break; } }
+      }
+      return n > 0 && k >= 0.6 * n;
+    };
     const across = new Set(r.found.filter((x) => acrossWater(x, x.front)));
     for (const x of across) res.notes.push(`第 ${x.b.i} 号隔着河，是对岸的（前脸离人行道后沿 ${x.front.toFixed(1)} m），不算这行的`);
     const found = r.found.filter((x) => !across.has(x));
@@ -751,7 +765,12 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
       // (Where the water slants in so near behind the pavement that no house fits, build-mini keeps the house off: B147.)
       if (wetLen > 0.5) res.notes.push(`这段有 ${wetLen.toFixed(1)} m 离水太近盖不下楼，不算行长`);
       // (A row a road takes all but a sliver of: nothing to put there.)
-      if (free < 2.5 && !mine.length) { res.unchecked.push(`缩小版里这段除去别的路只剩 ${free.toFixed(1)} m（要人看）`); results.push(res); continue; }
+      // (For a snapshot of the rows judged on a sliver, 审关 11-19; not in the JSON.)
+      Object.defineProperty(res, 'free', { value: free });
+      Object.defineProperty(res, 'mineN', { value: mine.length });
+      const sliver = free < 2.5 && mine.length && mine.every((d) => acrossRoad(d.x, d.x.front));
+      if (sliver) res.notes.push(`${mine.map((d) => `第 ${d.i} 号`).join('、')}隔着别的路，是路那边的，不算这行的`);
+      if (free < 2.5 && (!mine.length || sliver)) { res.unchecked.push(`缩小版里这段除去别的路只剩 ${free.toFixed(1)} m（要人看）`); results.push(res); continue; }
       // (No house of its own, but another street's table's corner house stands on it: that is the house, judged there.)
       const cornerHere = !mine.length && found.filter((x) => foreign(x) && x.front < b1 && Math.min(x.bu1, hi) - Math.max(x.bu0, lo) > Math.min(0.3, (hi - lo) / 2));
       // (build-mini's own verdict, B150: whether it left the row to a corner house it cannot tell from the map, which
