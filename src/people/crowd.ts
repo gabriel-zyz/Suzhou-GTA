@@ -3015,8 +3015,13 @@ export class Crowd {
     p.pose.phoneAtEar = p.gait.kind === 'phone' && !rise;
   }
 
-  /** Whether someone may be moved to (x, y): not into a canal, nor from the street into a shop. */
+  /**
+   * Whether someone may be moved to (x, y): not into a canal, nor from the street into a shop, nor, just walking, jostled
+   * off the kerb onto a carriageway (P36's rule for a step; a knot of people at 前庙巷's mouth, a car and an e-bike turning
+   * in through them, shoved the one at the kerb out into 临顿路: the crossings check's (128,730), ISSUES P61).
+   */
   private mayStep(p: Ped, x: number, y: number): boolean {
+    if (p.state === State.Walk && !p.crossing && this.offKerb(x, y) && !this.offKerb(p.x, p.y)) return false;
     return !this.terrain.isOpenWater(x, y) && (!this.indoors(x, y) || this.indoors(p.x, p.y));
   }
 
