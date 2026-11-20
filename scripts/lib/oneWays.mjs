@@ -7,7 +7,11 @@
 import { arcAt, roadAt, roadTableParts } from './roadCheck.mjs';
 import { LAYERS, roadTableFile } from './roadTable.mjs';
 
-/** { cell, road, from, to (the row's x从 x到), dir: the way cars go, 层? }. */
+/**
+ * { cell, road, from, to (the row's x从 x到), dir: the way cars go, 层?, carFree? }. carFree (why, e.g. 「限时禁行，按步行街做」):
+ * one-way in the panorama but closed to cars by a timed sign, made a pedestrian street in the game — checked the other way
+ * round: the game's way there must carry no cars (k ≥ 3), else wrong (r7 批三).
+ */
 export const ONE_WAYS = [
   { cell: 'C6', road: '花街巷', from: -560, to: -590, dir: '东' }, // 表头：车只能由西往东开
   { cell: 'C6', road: '花街巷', from: -590, to: -648, dir: '东' }, // 表头：车只能由西往东开
@@ -49,7 +53,9 @@ export const ONE_WAYS = [
   { cell: 'E4', road: '皮市街', from: 492, to: 636, dir: '南' }, // 行（单行…往X）
   { cell: 'E5', road: '乔司空巷', from: 0, to: 37, dir: '西' }, // 行：往西单行
   { cell: 'E5', road: '大儒巷', from: 477, to: 500, dir: '西' }, // 表头：往西出口单行
-  { cell: 'E5', road: '宫巷', from: -10, to: 76, dir: '南' }, // 行（单行…往X）
+  // (限时禁行，按步行街做: the panorama's one-way south with a 「禁止机动车通行 8:00–23:00」 sign at 富仁坊巷 (R37); the game
+  // keeps it car-free as the sign says (用户 11-20), and the check asks for that instead: no car way there.)
+  { cell: 'E5', road: '宫巷', from: -10, to: 76, dir: '南', carFree: '限时禁行，按步行街做' }, // 行（只准往南），限时禁行
   { cell: 'E5', road: '蔡汇河头', from: 306, to: 345, dir: '西' }, // 行：单行朝西
   { cell: 'E5', road: '蔡汇河头', from: 345, to: 415, dir: '西' }, // 行：单行朝西
   { cell: 'E6', road: '公园路', from: -210, to: -192, dir: '北' }, // 行（单行…往X）
@@ -111,9 +117,9 @@ export function checkOneWays(m, core, { cell = null, road = null, list = ONE_WAY
       if (!L) continue;
       looks++;
       const w = L.W[0], r = w.r, { dx, dy } = arcAt(r.p, w.px, w.py);
-      const ok = !!r.o && (dx * cx + dy * cy) * r.o > Math.cos((70 * Math.PI) / 180);
+      const ok = e.carFree ? r.k >= 3 : !!r.o && (dx * cx + dy * cy) * r.o > Math.cos((70 * Math.PI) / 180);
       if (!ok) wrong++;
-      const what = !r.o ? '双行' : ok ? `单行往${e.dir}` : `单行往${Object.entries(COMPASS).reduce((p, [k, [ux, uy]]) => ((dx * ux + dy * uy) * r.o > p[1] ? [k, (dx * ux + dy * uy) * r.o] : p), ['?', -2])[0]}`;
+      const what = e.carFree ? (r.k >= 3 ? '不走车' : `走车（k${r.k}，应${e.carFree}）`) : !r.o ? '双行' : ok ? `单行往${e.dir}` : `单行往${Object.entries(COMPASS).reduce((p, [k, [ux, uy]]) => ((dx * ux + dy * uy) * r.o > p[1] ? [k, (dx * ux + dy * uy) * r.o] : p), ['?', -2])[0]}`;
       const k = `#${m.roads.indexOf(r)} ${what}`;
       seen.set(k, (seen.get(k) ?? 0) + 1);
     }

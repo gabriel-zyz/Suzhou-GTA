@@ -122,7 +122,7 @@ const BUILD_T0 = performance.now();
 /** Inside the 现实表 rows' clearing (s summed): the live lists, clearSite, the 丁2 cut, putUp's take-down; printed at the end. */
 const rowT = { live: 0, clear: 0, trim: 0, putUp: 0, rows: 0 };
 let lapT = BUILD_T0, lapName = '读入到 moat ring';
-const lap = (next) => { const t = performance.now(); log(`[mini] 耗时 ${lapName}：${((t - lapT) / 1000).toFixed(1)} s（累计 ${((t - BUILD_T0) / 1000).toFixed(0)} s）`); lapT = t; lapName = next; };
+const lap = (next) => { const t = performance.now(); log(`[mini] 耗时 ${lapName}：${((t - lapT) / 1000).toFixed(1)} s（累计 ${((t - BUILD_T0) / 1000).toFixed(0)} s）`); foldStep(lapName); lapT = t; lapName = next; };
 // 丁2 ① (ISSUES B170): a building or house only reaching into a 楼 row's or a wall row's cleared ground is cut back off it.
 // TRIM_ROWS=0 clears them whole, as before; D2_DUMP=<file> writes every building and house a row's clearing took, with
 // what was kept (the offline plans).
@@ -232,7 +232,9 @@ function roadTableStretches(ways) {
     // comments 「单行…往南」; 皮市街, E4/D4.)
     const head = readFileSync(`docs/sweep/${cell}-${road}-路面.tsv`, 'utf8').split(/\r?\n/).filter((l) => l.startsWith('#')).join('\n');
     // (「单向往南」 too: 临顿路 F5/F6's 「整幅单向往南四条车道」, B146.)
-    const oneway = (t) => /单[行向]/.test(t) && (t.match(/单[行向][^。\n]{0,16}?往([东南西北])/) ?? t.match(/只准往([东南西北])/))?.[1];
+    // (「车只能由西往东开」 and 「往西出口单行」 too: 花街巷 C6, 大儒巷 E5, one-ways r7 批三. Not 「往西的单行」: 狮林寺巷 E3's
+    // 「像是白天往西的单行」 is a timed sign the list leaves two-way.)
+    const oneway = (t) => /单[行向]/.test(t) && (t.match(/单[行向][^。\n]{0,16}?往([东南西北])/) ?? t.match(/只准往([东南西北])/) ?? t.match(/由[东南西北]往([东南西北])开/) ?? t.match(/往([东南西北])[^。，、的\n]{0,4}单行/))?.[1];
     for (const [, list] of r.stretches) for (const q of list) if (q.r.车道数 === '0') { const d = oneway(q.r.说明 ?? '') || oneway(head); if (d) q.oneway = d; }
     // (Each stretch knows its cell: a passed cell's cut stays put against a neighbour's new table, cutByRoadTables.)
     for (const [way, list] of r.stretches) out.set(way, [...(out.get(way) ?? []), ...list.map((q) => ({ ...q, cell }))]);
@@ -677,6 +679,52 @@ lap('roads');
 // road already kept, or where it would end up in a canal.
 
 const kept = [];
+// 去折返尖角 (red7 批三, ISSUES R84): the eight turn-backs over 135° on 无名30 #3083, 无名39 #3093, 无名34 #2925 and 无名44
+// #2164 that the first 清路线 (cleanRoutes, below) never took — on the compact map's points (folds.mjs's reading, the
+// 11-20 census; the other twelve the census found are left, 待办 ⑤). At the end of every lap (foldStep, from lap) a
+// point within 0.15 m of one of these, inside a way, shared by no other way, turning back by more than 135°, goes: so
+// each goes right after the step that leaves it, before anything is put down along the way it bends. Each once; its
+// 路面表 stretches (sg) moved along with the line. FOLD_DEBUG=1 logs, at every lap, the ways' points within 1 m of
+// each spot. (Not the whole clean late: R73 r10's late 清路线 moved a way out from under a low wall at (472,-141).)
+// (The fourth of them, 无名34's (127,585.1), is the middle of three: gone, the point before it, (127.4,583.4), still turned
+// 113° and the pavement on that hook ran onto the lane's bricks at (132,583), pavements-on-paving, red7 批三 gen 1; it
+// goes once that one has, at its own 100°.)
+const FOLD_SPOTS = [[471, -150.1], [504.3, 627.5], [499.6, 627.7], [127, 585.1], [127.4, 583.4, 100, 3], [-67.8, 116.1], [-69.3, 115.9], [-54.2, 131.4], [-55.7, 131.2]];
+const foldGone = new Set();
+function foldStep(stage) {
+  let roads;
+  try { roads = kept; } catch { return; }
+  if (!roads.length) return;
+  const uses = new Map();
+  for (const r of roads) for (let j = 0; j < r.p.length; j += 2) { const k = `${r.p[j]},${r.p[j + 1]}`; uses.set(k, (uses.get(k) ?? 0) + 1); }
+  const turn = (p, j) => {
+    const ax = p[j] - p[j - 2], ay = p[j + 1] - p[j - 1], bx = p[j + 2] - p[j], by = p[j + 3] - p[j + 1], la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    return la && lb ? (Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / la / lb))) * 180) / Math.PI : 180;
+  };
+  FOLD_SPOTS.forEach(([fx, fy, over = 135, after = -1], si) => {
+    const near = [];
+    for (const r of roads) {
+      for (let j = 0; j < r.p.length; j += 2) {
+        const d = Math.hypot(r.p[j] - fx, r.p[j + 1] - fy);
+        if (d > 1) continue;
+        const inside = j > 0 && j + 3 < r.p.length, t = inside ? turn(r.p, j) : 0, shared = uses.get(`${r.p[j]},${r.p[j + 1]}`) > 1;
+        near.push(`#${roads.indexOf(r)} 点${j / 2}/${r.p.length / 2} (${r.p[j]},${r.p[j + 1]}) ${inside ? `转${t.toFixed(0)}°` : '端点'}${shared ? ' 共点' : ''}`);
+        if (foldGone.has(si) || (after >= 0 && !foldGone.has(after)) || d > 0.15 || !inside || shared || t <= over) continue;
+        const P = []; for (let k = 0; k < r.p.length; k += 2) P.push([r.p[k], r.p[k + 1]]);
+        const i = j / 2, Lo = [0]; for (let k = 1; k < P.length; k++) Lo.push(Lo[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]));
+        const chord = Math.hypot(P[i + 1][0] - P[i - 1][0], P[i + 1][1] - P[i - 1][1]), cut = Lo[i + 1] - Lo[i - 1] - chord;
+        const map = (s) => (s <= Lo[i - 1] ? s : s >= Lo[i + 1] ? s - cut : Lo[i - 1] + ((s - Lo[i - 1]) * chord) / (Lo[i + 1] - Lo[i - 1] || 1));
+        if (r.sg) r.sg = r.sg.map((v, k) => (k % 5 < 2 ? Math.round(map(v) * 10) / 10 : v));
+        r.p.splice(j, 2);
+        foldGone.add(si);
+        R9.foldsDropped = (R9.foldsDropped ?? 0) + 1;
+        log(`[mini] 去折返尖角：${stage} 之后，${r.sk ?? nameOf?.(r.n) ?? ''} #${roads.indexOf(r)} 点 (${P[i]}) 转 ${t.toFixed(0)}° 去掉`);
+        return;
+      }
+    }
+    if (process.env.FOLD_DEBUG && near.length) log(`[mini] 折返尖角盯点 ${si} (${fx},${fy}) ${stage} 之后：${near.join('；')}`);
+  });
+}
 const candidates = [];
 // The footbridges over the moat with no name in OSM, named where they are (ISSUES B61): 吴门桥 from 盘门 to the
 // south bank, a single stone arch; 蟠龙桥 between it and 人民桥, three arches (枣市桥's stones moved here in 2003).
@@ -2300,7 +2348,9 @@ function cutByRoadTables(roads) {
       delete r.m;
       r.o = (r.p[n - 2] - r.p[0]) * dx + (r.p[n - 1] - r.p[1]) * dy >= 0 ? 1 : -1;
     }
-    if (w.oneway && !lane && !r.o && !r.m) {
+    // (A lane's one-way row too, where cars drive (k ≤ 2): 花街巷 C6, 大儒巷's west mouth E5; not a street closed to
+    // them, 宫巷 north of 富仁坊巷 (k 3, R37: its 8:00–23:00 no-motor sign, the one-way list marks it), one-ways r7 批三.)
+    if (w.oneway && r.k <= 2 && !r.o && !r.m) {
       const [dx, dy] = COMPASS[w.oneway], n = r.p.length;
       r.o = (r.p[n - 2] - r.p[0]) * dx + (r.p[n - 1] - r.p[1]) * dy >= 0 ? 1 : -1;
       delete r.ln;
