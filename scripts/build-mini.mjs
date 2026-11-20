@@ -33,6 +33,8 @@ import { landmarkAt } from './lib/landmarks.mjs';
 // (Not sweepGate.mjs, nor invariantDiff: the checks are imported after the map is written, so their code is not the
 // generator's, buildStamp.mjs CHECK_ONLY, T54.)
 import { cellBox, sweptCells } from './lib/sweepCells.mjs';
+// (The one-way list's rows, data only: a twoWay row stays two-way though its table says one-way, red7 批四, R86.)
+import { ONE_WAYS } from './lib/oneWayList.mjs';
 
 // One generation at a time (data/cache/build.lock, build-world takes it too), T45.
 // The real map must be newer than what build-world makes it from (R68: an edit to build-world.mjs not regenerated went
@@ -235,7 +237,14 @@ function roadTableStretches(ways) {
     // (「车只能由西往东开」 and 「往西出口单行」 too: 花街巷 C6, 大儒巷 E5, one-ways r7 批三. Not 「往西的单行」: 狮林寺巷 E3's
     // 「像是白天往西的单行」 is a timed sign the list leaves two-way.)
     const oneway = (t) => /单[行向]/.test(t) && (t.match(/单[行向][^。\n]{0,16}?往([东南西北])/) ?? t.match(/只准往([东南西北])/) ?? t.match(/由[东南西北]往([东南西北])开/) ?? t.match(/往([东南西北])[^。，、的\n]{0,4}单行/))?.[1];
-    for (const [, list] of r.stretches) for (const q of list) if (q.r.车道数 === '0') { const d = oneway(q.r.说明 ?? '') || oneway(head); if (d) q.oneway = d; }
+    // (Not a row the one-way list keeps two-way (twoWay): 大儒巷's west mouth, 「往西出口单行」, is the only way cars get into
+    // it on the compact map — one-way, none could, car-network (489,228), R85; 用户 11-20: two-way, red7 批四 R86.)
+    const keepTwo = (q) => ONE_WAYS.some((e) => e.twoWay && e.cell === cell && e.road === road && e.from === +q.r.x从 && e.to === +q.r.x到);
+    for (const [, list] of r.stretches) for (const q of list) if (q.r.车道数 === '0') {
+      const d = oneway(q.r.说明 ?? '') || oneway(head);
+      if (d && keepTwo(q)) { R9.twoWayKept = (R9.twoWayKept ?? 0) + 1; log(`[mini] 单行名单留双行：${cell}-${road} ${q.r.x从}..${q.r.x到}（表里往${d}）`); continue; }
+      if (d) q.oneway = d;
+    }
     // (Each stretch knows its cell: a passed cell's cut stays put against a neighbour's new table, cutByRoadTables.)
     for (const [way, list] of r.stretches) out.set(way, [...(out.get(way) ?? []), ...list.map((q) => ({ ...q, cell }))]);
   }
@@ -689,7 +698,13 @@ const kept = [];
 // (The fourth of them, 无名34's (127,585.1), is the middle of three: gone, the point before it, (127.4,583.4), still turned
 // 113° and the pavement on that hook ran onto the lane's bricks at (132,583), pavements-on-paving, red7 批三 gen 1; it
 // goes once that one has, at its own 100°.)
-const FOLD_SPOTS = [[471, -150.1], [504.3, 627.5], [499.6, 627.7], [127, 585.1], [127.4, 583.4, 100, 3], [-67.8, 116.1], [-69.3, 115.9], [-54.2, 131.4], [-55.7, 131.2]];
+// (Points that go whatever they turn (0°), red7 批四 R86 — 前根子巷, OSM's own shape squeezed: its L's bend, 9 m in town,
+// came down to 4.3 m, shorter than the lane is wide, and its east arm (#2061) left the bend's foot at 133° to it, a Y two
+// wheels turned 169° in 3.8 m at (62,-254); (60.7,-252.9) goes and the north arm runs straight to the foot, a T at 99°. And
+// the arm's jog north round a yard, 17 × 13 m in town, came down to 8 × 6 m with nothing in it: cars went north and
+// straight back south, 174° in 8 m at (71,-246); its four points go and the arm runs straight.)
+const FOLD_SPOTS = [[471, -150.1], [504.3, 627.5], [499.6, 627.7], [127, 585.1], [127.4, 583.4, 100, 3], [-67.8, 116.1], [-69.3, 115.9], [-54.2, 131.4], [-55.7, 131.2],
+  [60.7, -252.9, 0], [70.8, -250.3, 0], [72.8, -249.8, 0], [72.3, -246.5, 0], [79.3, -244.9, 0]];
 const foldGone = new Set();
 function foldStep(stage) {
   let roads;
@@ -2297,7 +2312,11 @@ for (const [street, , from, to, mainW, beltW, serviceW, openings, through, stone
   }
   log(`[mini] 辅路 ${street}: ${JSON.stringify(stats)}, 主路 ${mains.length} 段, 辅路 ${services.length} 段, 隔开绿化带外的路口 ${unlinked}, 原有的辅路 ${dropped} 条去掉、接过去的巷 ${rejoined}, 开口 ${opened}`);
 }
+// Stubs past a 路面表's end that run on into the cross street's carriageway at the way's end, by name and where the stub
+// begins (the table's end): they go with the table's last piece (cutByRoadTables). Only these: 113 such short pieces are
+// in town, 4 of them a table's tail (河沿下塘, 三茅观巷, 无名31 left, 待办 ⑤), red7 批四 R86.
 function cutByRoadTables(roads) {
+  const STUB_JOINS = [['官太尉桥', 511.8, -108.7]];
   const stats = { ways: 0, cut: 0, ln: 0, surface: 0, cement: 0 };
   const BOND = { 人字纹: 1, 横排错缝: 2, 顺排: 3, 老砖: 4 };
   // (two: a row of one lane or more each way on a way the map has one-way, o without m, and no other way of the street
@@ -2481,6 +2500,15 @@ function cutByRoadTables(roads) {
       // same, taken from that stretch, so the row reads what it says there: 颜家巷 420..437's asphalt on the last 2.4 m of
       // the brick way at 碧凤坊一弄, after 无资料 300..420, E5.)
       if (kept.length && L - p.from < 3 && p.w && !kept[kept.length - 1].w && kept[kept.length - 1].gap != null && L - kept[kept.length - 1].gap >= 6) { kept.push({ ...p, from: L - 3, gap: undefined }); continue; }
+      // (The stub past a table's end to the junction at the way's end, all of it inside the cross street's carriageway, goes
+      // with the table's last piece — only where listed, STUB_JOINS: 官太尉桥's -91 「到干将东路口」 fell 3.7 m short of
+      // 干将东路's centre line (half 5.85 m), past the 3 m that moves a cut; the junction's cut capped at 0.45 of 3.7 m began
+      // the bikes' right turn inside the carriageway, beyond their lane, and they turned back 161° (513,-106), red7 批四 R86.)
+      if (kept.length && !p.w && !p.rows && kept[kept.length - 1].rows && L - p.from <= 6 && STUB_JOINS.some(([n, x, y]) => nameOf(way.n) === n && Math.hypot(pointAlongWay(way.p, p.from)[0] - x, pointAlongWay(way.p, p.from)[1] - y) < 1.5)) {
+        R9.stubJoins = (R9.stubJoins ?? 0) + 1;
+        log(`[mini] 路口短头并进表尾：${nameOf(way.n)} (${pointAlongWay(way.p, p.from).map(r1)}) 到路口 ${(L - p.from).toFixed(1)} m`);
+        continue;
+      }
       // (A piece under 3 m before this one takes this one's when this one has the table's rows: 大王家巷's first 2.8 m of
       // asphalt at a lane's mouth had swallowed the 82 m of brick after it, D3, B146. Past the table's end or in a 无资料
       // stretch the short row keeps its own: 前同仁街 -742..-734's brick.)

@@ -752,7 +752,6 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
       if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${fresh.slice(0, 4).join('；')}）` : ''));
     }
     record('frontage-tables', n, [`旧口径（有一项不对就算）：不对 ${all} 行，比基线新坏 ${freshAll} 行；只有软项的 ${soft} 行（T57）`, ...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
-    alwaysNotes.push(`现实表旧口径不对 ${all} 行（比基线新坏 ${freshAll}），只有软项的 ${soft} 行（只打印，T57）`);
   }
 }
 
@@ -860,7 +859,6 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables') || o
       if (lint.errors.length || rep.error || fresh.length) bad.push(seen[seen.length - 1] + (lint.errors[0] ? `（${lint.errors[0]}）` : fresh.length ? `（${rep.results.filter((x) => !x.ok).map((x) => `第 ${x.line} 行 ${x.problems.map((q) => q.项).join('、')}`).join('；')}）` : ''));
     }
     record('road-tables', n, [`旧口径（有一项不对就算）：不对 ${all} 行，比基线新坏 ${freshAll} 行；只有软项的 ${soft} 行（T57）`, ...(tablesBase ? [] : [`没有 ${TABLES_BASELINE_FILE}：不对行全算新坏，用 --only=frontage-tables,road-tables --update 初始化`]), ...bad, ...seen.filter((x) => !bad.some((b) => b.startsWith(x)))]);
-    alwaysNotes.push(`路面表旧口径不对 ${all} 行（比基线新坏 ${freshAll}），只有软项的 ${soft} 行（只打印，T57）`);
     record('one-ways', ways.length, ways);
   }
 }
