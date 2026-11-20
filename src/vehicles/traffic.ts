@@ -1280,14 +1280,32 @@ export class Traffic {
           // Cars already parked at that kerb in the last DEAD_PULL + 8 m: it pulls in behind the first of them, and
           // stops there at the kerb, not in its lane behind it (东一路 #2238's end, (236,-1209), ISSUES V46). Looked up
           // once, here; no room for that before them (8 m) and it pulls in as before, at the end.
-          let stop = to - 2;
-          for (let s = Math.max(from + 2, to - DEAD_PULL - 8); s < to && stop === to - 2; s += 1.5) {
+          const parked = (s: number): boolean => {
+            let hit = false;
             for (const off of [plan.offset, kerb]) {
               this.graph.point(plan.leg, s, off, tmp);
               this.fleet.near(tmp[0], tmp[1], 4, (v) => {
-                if (Math.abs(v.z - a.z) < LEVEL_GAP && this.fleet.distanceToBody(v, tmp[0], tmp[1]) < a.spec.hw + 0.3) stop = Math.min(stop, s - a.spec.hl - 2.5);
+                if (Math.abs(v.z - a.z) < LEVEL_GAP && this.fleet.distanceToBody(v, tmp[0], tmp[1]) < a.spec.hw + 0.3) hit = true;
               });
             }
+            return hit;
+          };
+          let stop = to - 2;
+          for (let s = Math.max(from + 2, to - DEAD_PULL - 8); s < to; s += 1.5) {
+            if (!parked(s)) continue;
+            // The look-up can start inside a parked car (#2238's first sample was on one's nose): back along it to its
+            // tail, so it stops behind the car rather than in it; and on past any other parked car closer behind it than
+            // the pull-in takes (#2673, 13 m apart), so it pulls in behind the last of them, not past one into the gap.
+            let r = s;
+            for (let more = true; more; ) {
+              while (r - 0.25 > from + 2 && parked(r - 0.25)) r -= 0.25;
+              more = false;
+              for (let q = r - 0.5; q > Math.max(from + 2, r - DEAD_PULL - 2 * a.spec.hl - 2.5); q -= 0.5) {
+                if (parked(q)) { r = q; more = true; break; }
+              }
+            }
+            stop = r - a.spec.hl - 2.5;
+            break;
           }
           if (stop - from <= 8) stop = to - 2;
           plan.c1 = stop;

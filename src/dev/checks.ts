@@ -4468,7 +4468,11 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (on.some((o) => { graph.point(o, 0, 0, tmp); return ex * tmp[2] + ey * tmp[3] < -0.7; })) back.push(l);
       }
       const even = <X,>(xs: X[], n: number) => (xs.length <= n ? xs : Array.from({ length: n }, (_, i) => xs[Math.floor((i * xs.length) / n)]));
-      for (const l of even(dead, DEAD_PROBES)) beside(l, '断头', 600, 0);
+      // A dead end's car starts 30 m further back (and runs 300 steps longer): the traffic never sets a car going up a
+      // dead end part way along (trySpawn turns it round), so it lays the way in from the street's start, and a car put
+      // 45 m short of the end came down beside the cars parked there with no room left to pull in behind them (东一路
+      // #2238, V46).
+      for (const l of even(dead, DEAD_PROBES)) beside(l, '断头', 900, 0);
       for (const l of back) {
         const n = N[endOf(l)], again = SEEN.some(([x, y]) => Math.hypot(n.x - x, n.y - y) < 3);
         for (let k = 0; k < (again ? AGAIN : 1); k++) beside(l, again ? '看图见过掉头的路口' : '能掉头的路口', 450, k);
@@ -4479,7 +4483,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       try {
         quality.settings.traffic = 0;
         for (const pr of probes) {
-          const { leg, px, py } = pr, L = leg.edge.line.length, t = Math.max(1, L - 45);
+          const { leg, px, py } = pr, L = leg.edge.line.length, t = Math.max(1, L - (pr.kind === '断头' ? 75 : 45));
           const lanes: number[] = T.lanes(proto.cls, leg.edge);
           if (!lanes.length) continue;
           Math.random = seeded(900 + leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0) + pr.seed * 100003 + (pr.kind === '对岸看桥' ? 50021 : 0));
