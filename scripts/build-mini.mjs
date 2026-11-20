@@ -703,9 +703,20 @@ const kept = [];
 // wheels turned 169° in 3.8 m at (62,-254); (60.7,-252.9) goes and the north arm runs straight to the foot, a T at 99°. And
 // the arm's jog north round a yard, 17 × 13 m in town, came down to 8 × 6 m with nothing in it: cars went north and
 // straight back south, 174° in 8 m at (71,-246); its four points go and the arm runs straight.)
+// (无名13 #2169's tail, red7 批五: past its bend east at (-269.2,-306.5) it went on 5 m, turned back 179° at (-266,-310.6) and
+// on 2.4 m through two more points to its end, a hook 4 m long on a 5 m lane; a car going to the dead end came round it
+// and stopped facing back across the lane, car-turns (-264,-310). The hook's point goes, then — the same lap, each after
+// the one before, whatever it turns (-1) — the three between the bend and the end, and the tail runs straight to it.
+// Not before the tables' houses are up (the fifth item, the lap it waits for): the hook grows in the first two passes
+// over the tables, and gone right after them, its 现实表 row 9 lost the line it stood along — the house (15.8 m, at
+// (-273,-309)) went and left the lane's corner bare, red7 批五 try 1. Cutting the road at the hook's point instead left a
+// 113° turn a car took at 5 rad/s.)
 const FOLD_SPOTS = [[471, -150.1], [504.3, 627.5], [499.6, 627.7], [127, 585.1], [127.4, 583.4, 100, 3], [-67.8, 116.1], [-69.3, 115.9], [-54.2, 131.4], [-55.7, 131.2],
-  [60.7, -252.9, 0], [70.8, -250.3, 0], [72.8, -249.8, 0], [72.3, -246.5, 0], [79.3, -244.9, 0]];
+  [60.7, -252.9, 0], [70.8, -250.3, 0], [72.8, -249.8, 0], [72.3, -246.5, 0], [79.3, -244.9, 0],
+  [-266, -310.6, 135, -1, '现实表照表清地盖楼'], [-265.2, -309, -1, 14], [-264.4, -308.8, -1, 15], [-264.1, -306.9, -1, 16]];
 const foldGone = new Set();
+// Pieces of a run of fixtures left out by where they come down: [street, what, x, y] (the SWEEP_FINDS runs, red7 批五).
+const RUN_SKIPS = [['西北街', 'balls', -240.1, 737.3]];
 function foldStep(stage) {
   let roads;
   try { roads = kept; } catch { return; }
@@ -716,7 +727,7 @@ function foldStep(stage) {
     const ax = p[j] - p[j - 2], ay = p[j + 1] - p[j - 1], bx = p[j + 2] - p[j], by = p[j + 3] - p[j + 1], la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
     return la && lb ? (Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / la / lb))) * 180) / Math.PI : 180;
   };
-  FOLD_SPOTS.forEach(([fx, fy, over = 135, after = -1], si) => {
+  FOLD_SPOTS.forEach(([fx, fy, over = 135, after = -1, at = null], si) => {
     const near = [];
     for (const r of roads) {
       for (let j = 0; j < r.p.length; j += 2) {
@@ -724,7 +735,7 @@ function foldStep(stage) {
         if (d > 1) continue;
         const inside = j > 0 && j + 3 < r.p.length, t = inside ? turn(r.p, j) : 0, shared = uses.get(`${r.p[j]},${r.p[j + 1]}`) > 1;
         near.push(`#${roads.indexOf(r)} 点${j / 2}/${r.p.length / 2} (${r.p[j]},${r.p[j + 1]}) ${inside ? `转${t.toFixed(0)}°` : '端点'}${shared ? ' 共点' : ''}`);
-        if (foldGone.has(si) || (after >= 0 && !foldGone.has(after)) || d > 0.15 || !inside || shared || t <= over) continue;
+        if (foldGone.has(si) || (after >= 0 && !foldGone.has(after)) || (at && stage !== at) || d > 0.15 || !inside || shared || t <= over) continue;
         const P = []; for (let k = 0; k < r.p.length; k += 2) P.push([r.p[k], r.p[k + 1]]);
         const i = j / 2, Lo = [0]; for (let k = 1; k < P.length; k++) Lo.push(Lo[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]));
         const chord = Math.hypot(P[i + 1][0] - P[i - 1][0], P[i + 1][1] - P[i - 1][1]), cut = Lo[i + 1] - Lo[i - 1] - chord;
@@ -13326,7 +13337,20 @@ let yardTrees = 0;
           let spots = Array.from({ length: n }, (_, k) => placeFree(...at(k), face, FOOT[kind], out, ux, uy, street, 1.0, Math.min(1, step / 2)));
           fitStrict = false;
           if (!spots.some(Boolean)) { R9.runsLoose++; spots = Array.from({ length: n }, (_, k) => placeFree(...at(k), face, FOOT[kind], out, ux, uy, street, 1.0, Math.min(1, step / 2))); }
+          // (Pieces left out by where they come down, RUN_SKIPS: 西北街's last stone ball at (-240.1,737.3), red7 批五. The strict
+          // reading has pavement there, but pavements.ts takes that station of #5's north pavement away — it falls in the
+          // round start of #1207, the same street wider — and the ball stood on the junction's fill. Two near readings of the
+          // runtime's in the strict one moved 56 and 21 fixtures over the town, so this one ball only; the corner is fill.)
+          const skipped = new Set();
           for (let k = 0; k < n; k++) {
+            const sp = spots[k];
+            if (sp && RUN_SKIPS.some(([s, w, x, y]) => s === street && w === what && Math.hypot(r1(sp[0]) - x, r1(sp[1]) - y) < 0.3)) {
+              skipped.add(k); R9.runSkips = (R9.runSkips ?? 0) + 1;
+              log(`[mini] 成排 ${street} ${what} 第 ${k + 1} 个按坐标不放（RUN_SKIPS）：${sp.map(r1)}`);
+            }
+          }
+          for (let k = 0; k < n; k++) {
+            if (skipped.has(k)) continue;
             const spot = spots[k];
             if (!spot && spots.some(Boolean)) { R9.ballsDropped++; log(`[mini] 成排 ${street} ${what} 第 ${k + 1} 个压路口补底或车行道，不放：${at(k).map(r1)}`); }
             if (spot) {
@@ -14551,11 +14575,13 @@ log(`[mini] bounds ${Math.round(bounds.maxX - bounds.minX)} x ${Math.round(bound
 log(`[mini] spawn ${JSON.stringify(spawn)}; wrote ${OUT} (${(json.length / 1024).toFixed(0)} KB)`);
 
 // 不变量 (scripts/invariants.mjs, sweep-plan 第 2 步, ISSUES T34): checked on the map just written, a dozen seconds; every
-// place not in scripts/known-spots.json printed. (NO_INVARIANTS=1 skips it, e.g. DICE_DROP runs.)
+// place not in scripts/known-spots.json printed. (NO_INVARIANTS=1 skips it, e.g. DICE_DROP runs.) On the map this run
+// wrote, MINI_OUT's too: a try read public/data's, the last generation's, and said its ball was still there (red7 批五);
+// a try's list is printed and compared, not kept as the last one.
 lap('不变量');
 if (!process.env.NO_INVARIANTS) {
   const { spawnSync } = await import('node:child_process');
-  const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const r = spawnSync('node', ['scripts/invariants.mjs', '--json', `--data=${OUT}`], { encoding: 'utf8', maxBuffer: 1 << 26 });
   let J = null;
   try { J = JSON.parse(r.stdout); } catch { /* reported below */ }
   if (!J) log(`[mini] 不变量没跑完：${(r.stderr || '').slice(-300)}`);
@@ -14567,9 +14593,10 @@ if (!process.env.NO_INVARIANTS) {
     const dir = 'data/cache/invariants', cur = `${dir}/last.json`, prev = `${dir}/prev.json`;
     mkdirSync(dir, { recursive: true });
     const before = existsSync(cur) ? JSON.parse(readFileSync(cur, 'utf8')) : null;
-    if (before) renameSync(cur, prev);
+    const keep = !process.env.MINI_OUT;
+    if (before && keep) renameSync(cur, prev);
     const spots = J.spots.filter((s) => !s.known).map((s) => ({ cat: s.cat, at: `(${Math.round(s.x)},${Math.round(s.y)})`, what: s.what ?? '' }));
-    writeFileSync(cur, JSON.stringify({ build: new Date().toISOString(), new: J.new, known: J.known, spots }, null, 1));
+    if (keep) writeFileSync(cur, JSON.stringify({ build: new Date().toISOString(), new: J.new, known: J.known, spots }, null, 1));
     for (const s of spots.slice(0, 40)) log(`[mini] ✗ ${s.cat} ${s.at} ${s.what}`.slice(0, 260));
     log(`[mini] 不变量：${J.new} 处新问题（白名单 ${J.known} 处），${(J.seconds ?? 0).toFixed?.(1) ?? J.seconds} 秒；全量清单 ${cur}`);
     if (before) {
