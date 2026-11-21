@@ -79,7 +79,7 @@ import { RainStreaks } from './world/rain';
 import { RainCover } from './world/rainCover';
 import { Clock, Daylight, MINUTES_PER_SECOND, dayOfYear, parseTime } from './world/clock';
 import { LampPools, SignStreaks } from './world/lampPools';
-import { LampLight } from './world/lampLight';
+import { LampLight, ShopLight } from './world/lampLight';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
@@ -526,7 +526,10 @@ async function main(): Promise<void> {
   // And on the walls, trees and people round them, from a map baked from the lamps (ISSUES B124).
   const lampLight = new LampLight(props.heads);
   // On a wet street at night, the shop signs' reflections too (ISSUES B82).
-  const signStreaks = new SignStreaks(signGlows(world), (x, y) => terrain.heightAt(x, y));
+  const shopFronts = signGlows(world);
+  const signStreaks = new SignStreaks(shopFronts, (x, y) => terrain.heightAt(x, y));
+  // The lit shopfronts' light on the ground before them, from a map baked from the same signs (ISSUES B173).
+  const shopLight = new ShopLight(shopFronts);
   scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh);
 
   posts.onLamp = (kind, start, down) => { lampPools.setDown(kind, start, down); lampLight.setDown(kind, start, down); };
@@ -2195,7 +2198,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, shopLight, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },

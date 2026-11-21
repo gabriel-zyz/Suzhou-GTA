@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { LampHead } from './lampPools';
-import { LAMPS } from './night';
+import { LAMPS, NIGHT, SHOPS_OPEN } from './night';
 
 const LAMPS_UNIFORM = LAMPS;
 
@@ -21,11 +21,38 @@ const SPREAD = 1.7, LEAST = 7;
  */
 const GROUND_SPREAD = 2.9, GROUND_LEAST = 14;
 
+/**
+ * The ground's light where several lamps' spreads add up: as summed up to GROUND_KNEE, then eased toward GROUND_FULL
+ * and never past it. Summed and cut off at 1, a street with a lantern every ten metres (观前街: nine heads within
+ * 40 m) read 1.00 from end to end and looked like day; eased, a lone lamp's spread between two heads is as it was.
+ */
+const GROUND_KNEE = 0.45, GROUND_FULL = 0.65;
+export const groundShare = (sum: number): number =>
+  sum <= GROUND_KNEE ? sum : GROUND_KNEE + (GROUND_FULL - GROUND_KNEE) * (1 - Math.exp(-(sum - GROUND_KNEE) / (GROUND_FULL - GROUND_KNEE)));
+
 /** The map and where it lies: x0, y0 (map metres) and 1 / its width and height in metres. Shared by the materials. */
 export const LAMP_LIGHT = {
   map: { value: null as THREE.DataTexture | null },
   rect: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
+
+/**
+ * The lit shopfronts' light on the ground before them (art-style「昼夜」: 店面整片亮; ISSUES B173): a second map of the
+ * town from above, baked once from the shop signs (signs.ts signGlows: one a shopfront, with the way it faces). A
+ * street with shops and no lamp near (平江路: none within 40 m) had nothing on its paving but the sky's light.
+ */
+export const SHOP_LIGHT = {
+  map: { value: null as THREE.DataTexture | null },
+  rect: { value: new THREE.Vector4(0, 0, 0, 0) },
+};
+/** The shops' light: a warm white, paler than the lamps'. */
+export const SHOP_TINT = new THREE.Color('#ffe6c4');
+/** How far out from the wall a shopfront's light reaches on the ground and past its ends (m), and its share at the wall. */
+const SHOP_REACH = 7, SHOP_SIDE = 2.5, SHOP_PEAK = 0.9;
+/** Several shopfronts' light added up eases toward this and never past it (as the lamps' GROUND_FULL). */
+const SHOP_FULL = 0.75;
+/** How strongly the ground takes the shops' light at full strength. */
+export const SHOP_GROUND = 0.9;
 
 /** The shader's part, for a material that has `lampW` (world position) and `lampN` (world normal): the light (0-1). */
 export const LAMP_LIGHT_GLSL = `
@@ -46,7 +73,84 @@ float lampGroundAt(vec2 xz) {
   vec2 uv = vec2((xz.x - uLampRect.x) * uLampRect.z, (-xz.y - uLampRect.y) * uLampRect.w);
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
   return texture2D(uLampMap, uv).g;
+}
+// The lit shopfronts' light on the ground before them (SHOP_LIGHT), by how dark it is and the share of shops open.
+uniform sampler2D uShopMap;
+uniform vec4 uShopRect;
+uniform vec3 uShopTint;
+uniform float uSpillNight;
+uniform float uSpillOpen;
+float shopGroundAt(vec2 xz) {
+  float k = uSpillNight * uSpillOpen;
+  if (k < 0.01) return 0.0;
+  vec2 uv = vec2((xz.x - uShopRect.x) * uShopRect.z, (-xz.y - uShopRect.y) * uShopRect.w);
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  return texture2D(uShopMap, uv).r * k;
 }`;
+
+/** The uniforms `shopGroundAt` reads, for every material that has LAMP_LIGHT_GLSL in its shader. */
+export function shopLightUniforms(): Record<string, { value: unknown }> {
+  return { uShopMap: SHOP_LIGHT.map, uShopRect: SHOP_LIGHT.rect, uShopTint: { value: SHOP_TINT }, uSpillNight: NIGHT, uSpillOpen: SHOPS_OPEN };
+}
+
+/** A shopfront for the shops' map: the middle of its sign on the wall, the way it faces (unit), its width (m). */
+export interface ShopFront { x: number; y: number; nx: number; ny: number; w: number }
+
+export class ShopLight {
+  private readonly data: Uint8Array;
+  private readonly w: number;
+  private readonly h: number;
+  private readonly x0: number;
+  private readonly y0: number;
+
+  constructor(fronts: ShopFront[]) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const f of fronts) {
+      const r = f.w / 2 + SHOP_SIDE + SHOP_REACH;
+      x0 = Math.min(x0, f.x - r); x1 = Math.max(x1, f.x + r);
+      y0 = Math.min(y0, f.y - r); y1 = Math.max(y1, f.y + r);
+    }
+    if (!fronts.length) x0 = y0 = 0, x1 = y1 = RES;
+    this.x0 = x0; this.y0 = y0;
+    this.w = Math.ceil((x1 - x0) / RES) + 1;
+    this.h = Math.ceil((y1 - y0) / RES) + 1;
+    const acc = new Float32Array(this.w * this.h);
+    for (const f of fronts) {
+      const half = f.w / 2, r = half + SHOP_SIDE + SHOP_REACH;
+      const a0 = Math.max(0, Math.floor((f.x - r - x0) / RES)), a1 = Math.min(this.w - 1, Math.ceil((f.x + r - x0) / RES));
+      const b0 = Math.max(0, Math.floor((f.y - r - y0) / RES)), b1 = Math.min(this.h - 1, Math.ceil((f.y + r - y0) / RES));
+      for (let j = b0; j <= b1; j++) {
+        for (let i = a0; i <= a1; i++) {
+          const dx = x0 + i * RES - f.x, dy = y0 + j * RES - f.y;
+          // Out from the wall (a texel's width behind it still counts: the map is 2 m a texel) and along it.
+          const out = dx * f.nx + dy * f.ny, along = Math.abs(dx * f.ny - dy * f.nx);
+          if (out < -RES / 2 || out >= SHOP_REACH || along >= half + SHOP_SIDE) continue;
+          const side = along <= half ? 1 : 1 - (along - half) / SHOP_SIDE;
+          acc[j * this.w + i] += SHOP_PEAK * (1 - Math.max(0, out) / SHOP_REACH) ** 1.5 * side;
+        }
+      }
+    }
+    this.data = new Uint8Array(acc.length);
+    for (let i = 0; i < acc.length; i++) this.data[i] = Math.round(255 * SHOP_FULL * (1 - Math.exp(-acc[i] / SHOP_FULL)));
+    const texture = new THREE.DataTexture(this.data, this.w, this.h, THREE.RedFormat, THREE.UnsignedByteType);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    SHOP_LIGHT.map.value = texture;
+    SHOP_LIGHT.rect.value.set(x0, y0, 1 / (this.w * RES), 1 / (this.h * RES));
+  }
+
+  /** The map's size in bytes (one per texel). */
+  get bytes(): number {
+    return this.data.length;
+  }
+
+  /** How much of the shops' light the map has at a map point (0-1), for the checks. */
+  at(x: number, y: number): number {
+    const i = Math.round((x - this.x0) / RES), j = Math.round((y - this.y0) / RES);
+    return i < 0 || j < 0 || i >= this.w || j >= this.h ? 0 : this.data[j * this.w + i] / 255;
+  }
+}
 
 /** The warm light of the lamps (the pools' colour). */
 export const LAMP_TINT = new THREE.Color('#ffc988');
@@ -146,7 +250,7 @@ export class LampLight {
       for (let i = i0; i < i1; i++) {
         const at = (j - j0) * W + (i - i0), o = (j * this.w + i) * 2;
         this.data[o] = Math.round(255 * Math.min(1, acc[at]));
-        this.data[o + 1] = Math.round(255 * Math.min(1, wide[at]));
+        this.data[o + 1] = Math.round(255 * groundShare(wide[at]));
       }
     }
   }
@@ -157,7 +261,7 @@ export class LampLight {
  * got back from view space: the people, the trees (ISSUES B124). `k` how strongly at full strength.
  */
 export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, k: number): void {
-  Object.assign(shader.uniforms, { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT } });
+  Object.assign(shader.uniforms, { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT } }, shopLightUniforms());
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\nuniform float uLamps;\nuniform vec3 uLampTint;\n${LAMP_LIGHT_GLSL}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -176,8 +280,9 @@ export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, 
  */
 export const LAMP_GROUND = 0.9;
 export function lampGroundUniforms(): Record<string, { value: unknown }> {
-  return { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT } };
+  return { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT }, ...shopLightUniforms() };
 }
 export const LAMP_GROUND_HEAD = `uniform float uLamps;\nuniform vec3 uLampTint;\n${LAMP_LIGHT_GLSL}`;
 export const lampGroundLine = (k = LAMP_GROUND) =>
-  `if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampGroundAt(vGroundXZ)) * uLamps * ${k.toFixed(2)};`;
+  `if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampGroundAt(vGroundXZ)) * uLamps * ${k.toFixed(2)};
+  totalEmissiveRadiance += diffuseColor.rgb * uShopTint * shopGroundAt(vGroundXZ) * ${(SHOP_GROUND * k / LAMP_GROUND).toFixed(2)};`;

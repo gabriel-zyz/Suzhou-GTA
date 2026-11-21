@@ -4113,6 +4113,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
       }
       if (!gaps || dark) bad.push(`出生点附近相隔 24–36 m 的路灯 ${gaps} 对，中间路面没光的 ${dark} 对`);
+      // B173: the lit shopfronts' light falls on the paving before them (观前街 at the spawn has shops both sides).
+      let spill = 0;
+      for (let dx = -60; dx <= 60; dx += 2) for (let dy = -60; dy <= 60; dy += 2) spill = Math.max(spill, g.shopLight.at(g.camera.position.x + dx, -g.camera.position.z + dy));
+      if (spill < 0.3) bad.push(`出生点 60 m 内店面前的地面最亮只有 ${spill.toFixed(2)} 的店面光`);
       // The ferry: lying alongside out of hours, running in them.
       const ferry = g.ferry;
       if (ferry) {

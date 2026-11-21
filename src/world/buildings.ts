@@ -6,7 +6,7 @@ import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } fro
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
 import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS } from './night';
-import { LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT } from './lampLight';
+import { LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT, SHOP_GROUND, shopLightUniforms } from './lampLight';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
@@ -14,6 +14,12 @@ import { HALL_BOARD } from './danceHall';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
+/**
+ * How high up a wall the lamps' light is full, and where it is gone (m): the shopfronts' storey lit, the storeys over
+ * it left to their windows. (lampLight.ts fades it from 5 to 11 m for the crowns; on walls that lit three storeys
+ * evenly and a street of lanterns read as day.)
+ */
+const LAMP_WALL_FULL = 3, LAMP_WALL_GONE = 7.5;
 
 // Textured surfaces use near-white vertex colours as a tint over the atlas;
 // untextured ones (pagodas, flat roofs) use real colours.
@@ -1982,6 +1988,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uLampMap: LAMP_LIGHT.map,
     uLampRect: LAMP_LIGHT.rect,
     uLampTint: { value: LAMP_TINT },
+    ...shopLightUniforms(),
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
@@ -2346,7 +2353,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         totalEmissiveRadiance += facadeGlow * uNight;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
         // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
-        if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});`)
+        if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
+        // The lit shopfronts' light on the paving before them (lampLight.ts SHOP_LIGHT, ISSUES B173).
+        if (abs(vLampN.y) >= 0.5) totalEmissiveRadiance += diffuseColor.rgb * uShopTint * shopGroundAt(vLampW.xz) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${SHOP_GROUND.toFixed(2)};`)
       // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
       // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
       .replace('#include <opaque_fragment>', `
