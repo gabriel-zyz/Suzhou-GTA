@@ -271,7 +271,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           float span = pulse(vFacade.y + 1.0, gate ? 4.0 : 4.2, gate ? 0.12 : 0.24, fw.y);
           diffuseColor.rgb *= 1.0 - 0.22 * span;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.91), mull * (gate ? 0.55 : 0.35));
-          mirror = gate ? 0.32 : 0.3;
+          mirror = gate ? 0.18 : 0.3;
           cell = floor(vec2(vFacade.x / 4.5, (vFacade.y + 1.0) / 4.2));
           pane = (1.0 - mull) * (1.0 - span) * step(4.0, vFacade.y) * step(vFacade.y, top - 3.0);
         } else if (kind < 1.5) {
@@ -334,6 +334,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         float skyHaze = max(1.0 - exp(-skyDist / 5500.0), 0.75 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
         // Rain and fog hide the far towers (world/weather.ts).
         // The morning mist hides the towers as it does the far streets (ISSUES B86).
+        // (The Gate keeps more of its own colour through the distance haze, so the landmark stands out of its cluster; B178.)
+        if (kind > 3.5 && kind < 4.5) skyHaze *= 0.5;
         skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));
         outgoingLight = mix(outgoingLight, uHaze, skyHaze);
         #include <opaque_fragment>`,
@@ -427,7 +429,8 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 /**
  * The Gate to the East (东方之门, 301.8 m), as 百度全景 shows it (2016–2022, from 苏州大道西 down
  * its axis and from 星港街 side-on; docs/ISSUES.md B6): two towers joined from about 236 m up over
- * a tall arch. Face-on it is a flat-topped block 160 m wide with straight, upright sides, the arch
+ * a tall arch. Face-on it is a flat-topped block 188 m wide (its OpenStreetMap outline is 191 m: two towers about 60 m
+ * across and the arch between; 160 m till B177 read narrow) with straight, upright sides, the arch
  * 64 m wide at the ground and rounding to a point; side-on it is a slab about 55 m thick that
  * narrows from some 120 m up to a rounded tip, like a pen nib. The arch runs through it some 10°
  * north of east (its footprint on OpenStreetMap), down the axis of the lakeside business district.
@@ -435,7 +438,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
  * shade darker. Built about its foot, then moved to (x, y).
  */
 function gateToTheEast(sb: SkyBuilder, x: number, y: number): void {
-  const H = 301.8, W = 80, APEX = 236, ARCH = 32, T = 27.5, TAPER = 120;
+  const H = 301.8, W = 94, APEX = 236, ARCH = 32, T = 27.5, TAPER = 120;
   // Half-width of the arch at height h (0 above its apex), and half the thickness.
   const arch = (h: number) => (h >= APEX ? 0 : ARCH * Math.sqrt(1 - (h / APEX) ** 1.6));
   const thick = (h: number) => (h <= TAPER ? T : Math.max(3, T * Math.sqrt(1 - ((h - TAPER) / (H - TAPER + 6)) ** 2)));
@@ -445,7 +448,8 @@ function gateToTheEast(sb: SkyBuilder, x: number, y: number): void {
   for (let h = APEX - 30; h < APEX; h += 4) rows.push(h);
   for (let h = APEX; h < H; h += 6) rows.push(h);
   rows.push(H);
-  const glass = new THREE.Color('#9eb0bf'), soffit = new THREE.Color('#788a99'), edge = new THREE.Color('#c3cfd8');
+  // (Deeper than the towers round it since B178: at '#9eb0bf' under the far haze it was the sky's own colour, a pale ghost.)
+  const glass = new THREE.Color('#4f6880'), soffit = new THREE.Color('#3d5266'), edge = new THREE.Color('#8fa3b4');
   const from = sb.count;
   // Local frame: x through the arch (east), y up, z = −north (scene axes); v is the map north offset.
   const P = (u: number, h: number, v: number) => [u, h, -v];
@@ -919,6 +923,8 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   // real one (百度全景 from 干将东路 at 相门, B73).
   let gate = project(31.31889, 120.67472);
   let parkBox: [number, number, number, number] | null = null;
+  /** A Park tower's height as drawn (the towers round the Gate held under it, see below). */
+  let underGate = (_x: number, _y: number, h: number) => h;
   const parkFeet: [number, number, number, number][] = [];
   if (park) {
     const [gx, gy] = park.gate, r = Math.hypot(gx, gy);
@@ -945,6 +951,12 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
         for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (taken.has(`${Math.floor(x / CELL) + i},${Math.floor(y / CELL) + j}`)) return false;
         return true;
       });
+    // The Gate reads as the tallest of its cluster from the old town (the user, 11-21; ISSUES B176). The towers west
+    // of it are nearer the town, and the whole Park is drawn in closer than it stands, so a lower tower nearer by
+    // overtopped it by a third (环球188, 282 m, 870 m nearer: really by a sixth). A tower within GATE_ROUND of the Gate
+    // is held to the height that shows GATE_LEAD of the Gate's from the middle of the town; the others as they are.
+    const GATE_ROUND = 1500, GATE_LEAD = 0.92, gateFar = Math.hypot(gate[0], gate[1]);
+    underGate = (x, y, h) => (Math.hypot(x - gate[0], y - gate[1]) > GATE_ROUND ? h : Math.min(h, (GATE_LEAD * 301.8 * Math.hypot(x, y)) / gateFar));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, kept = 0;
     for (const b of park.b) {
       const ring: [number, number][] = [];
@@ -953,7 +965,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
       if (!clear(ring)) continue;
-      addBuilding(sb, ring, b[0], b[1], b[2], b[3]);
+      addBuilding(sb, ring, b[0], underGate(ring[0][0], ring[0][1], b[1]), b[2], b[3]);
       parkFeet.push([Math.min(...ring.map((p) => p[0])), Math.min(...ring.map((p) => p[1])), Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))]);
       kept++;
     }
@@ -1039,7 +1051,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
       let x = 0, y = 0;
       for (let i = 4; i + 1 < b.length; i += 2) { x += b[i]; y += b[i + 1]; }
       const n = (b.length - 4) / 2;
-      beamFeet.push([x / n + dx, b[1], y / n + dy]);
+      beamFeet.push([x / n + dx, underGate(x / n + dx, y / n + dy, b[1]), y / n + dy]);
     }
   }
   group.add(searchlights(beamFeet));
