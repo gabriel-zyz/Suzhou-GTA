@@ -5221,6 +5221,23 @@
 - **修法**：从那个会话的记录（`~/.claude/projects/…/<会话>.jsonl`）里取出它对 PROGRESS 的 5 次 Edit，重放到暂存区的版本上，恢复出的差异和清空前看到的一致（+15 行）。
 - **以后**：改文件先读进变量再写，不写成一行；动别的会话没提交的文件前先留一份副本（scratchpad）。两个会话同改一个没提交的文件本身就是撞车（④），PROGRESS 各自的段落尽快提交。
 
+### T67 生成器拆分第 0 步和第一步：build-mini.mjs 搬成 scripts/gen/ 28 个文件，结果一字节不差（2026-11-22）
+- **现象**：`build-mini.mjs` 14,680 行从头跑到尾，四百多个顶层名字各段共用，两个大块（4,100 行、3,000 行）包在几层大括号里，改一处不知道带动哪里（方案 [generator-split.md](generator-split.md)）。
+- **做法**：只搬家，行为不变。
+  - 第 0 步：原样生成两次，四个文件一字节不差。拆文件后 `gen-code` 每次重新生成照过，改 `scripts/gen/` 里一行非注释代码它报红；判决待判数、`gate-baseline.json` 不变。
+  - 段界照 `lap()` 和 `// -----` 小标题切成 28 段，每段一个文件一个函数（`scripts/gen/<段>.mjs`）。函数从共用对象 `soFar` 取要读的东西，返回这一段做出来的东西；入口 `build-mini.mjs` 按次序 `await run(段)`，留着锁、写盘和结尾的不变量、现实表核对、已过关格回退（`buildStamp.mjs` 的 `leaks` 只许入口在写盘后引用检查脚本）。每个文件开头三行 Reads、Changes、Gives 是工具按语法树算的。
+  - `lap()` 不只是计时：每次还调 `foldStep` 按段名去折返点（R84），所以所有 `lap` 的名字和位置都没动。原来 `lap` 靠 `kept` 还没声明时报错来空转，改成 `lapHook.fold`，路网段声明完再挂上。
+  - 跨段重新赋值的五个 `let`（`lanterns`、`hedgeBack`、`forecourtYields`、`onFillAt`、`yardTrees`）留在声明它的段里，别的段经 `soFar.名字` 读写。
+  - 两个大块先把大括号一层层去掉（三层、两层，各生成一次），只有一个重名：商业背街块里的 `gateGround` 改名 `estateGateGround`。
+  - 七个共享变量各归一段：`names`（setUp，`nameIndex`）、`green` 和 `plazas`（waterAndGreen，`addGreen` `setGreen` `addPlaza` `splicePlazas`）、`kept`（roadNetwork，`addRoad` `spliceRoads` `setRoad`）、`occ` `outBuildings` `outHouses`（keptBuildings，`occFill` `occStroke` `addBuilding` `spliceBuildings` `addHouse` `spliceHouses`）。别的段约 150 处直接的增删改成调这些函数。只管直接的增删：成员上的就地改动（`q.gone = true`、改 `r.p`）和传进 lib 函数里的改动没管，头注里写明了。
+- **验收**：23 次生成，每次都和开工前的四个文件比，一字节不差；日志和开工前比只差两行：一处耗时、一处文件大小（5088 → 5090 KB，`meta.build` 多了文件名）。只跑了默认环境变量，`MINI_OUT`、`DICE_DROP`、`D2_DUMP`、`TRIM_ROWS=0` 这些分支只过了静态核对。最后一次生成 1,050 秒。`node scripts/check.mjs --only=@node` 35 项过 34 项，`surface-diff` 2 片（(-560,-1336)、(-552,-1345) 数据是水、画成沥青色）没过：它只读地图数据、`src/`、自己的脚本和包锁，拆分只动了其中的 `meta.build`，不是拆分带出的；是不是没提交的 `src/` 改动带出的没验证。
+- **踩的坑**：
+  - 共用对象先叫 `S`，大块里有局部变量也叫 `S`，`S.lanterns` 读到了局部的那个，生成报错退出。改名 `soFar`，工具查全篇任何作用域都没有这个名字；新加的函数名同样查。
+  - 比对脚本没看退出码：生成中途退出没写新地图，拿盘上上一次的文件去比，报了九次「一样」。改成生成正常退出、日志到了结尾、地图文件比开始时间新才比。**比结果之前先确认结果是这次跑出来的。**
+  - 把九处「查名字、没有就加」换成 `nameIndex(…)` 的正则把 `nameIndex` 自己的函数体也换了，两秒就栈溢出。
+- **怎么查复发**：改 `scripts/gen/` 后照旧重新生成，`gen-code` 管数据是不是现在的代码生成的。要再做「行为不变」的改动，用同一套办法：生成一次、和改之前的四个文件逐字节比。指路的文档改了三处（road-standard.md、sweep.md、roles/改到核对过.md 里叫人去 `build-mini.mjs` 找表的地方）；CLAUDE.md 没动。工具（按语法树搬段、提平、改归属、比对）和各步快照、比对结果在共享笔记目录 `side-session-notes/local_8ad1faff…/split-tools/`，没进仓库。
+- **没做**：方案第一步的「每段结果单独存一份」（`data/cache/stages/`）和「街名名单搬进数据文件」；第二步。
+
 ## 通用经验
 
 1. **用户指出的一处问题，往往代表一类问题。** 修完要全城扫描同类情况，并把扫描结果记在条目里。R1、R4、R6 都是这样。

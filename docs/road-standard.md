@@ -64,7 +64,7 @@
   - **人行道边的栏杆**（R77 r12，全景 2019–2022）：贴路缘立，中心离路缘约 0.25 m（全景看着 0.2–0.5 m，生成器 `KERB_RAIL_OFF`），行道树在栏杆里侧、离栏杆 0.55 m（离路缘约 0.8 m）。
     - 绿色铁栏（桃花桥路西侧）、浅蓝钢栏（景德路，现实是机动车道外沿的机非隔离栏；游戏里这几段没有非机动车道，就贴路缘立）：连续，从树外侧过去，门口、路口断开。
     - 矮管栏（园林路）：0.45 m 高的倒 U 钢管，黑黄相间，一段 2 m、段间留约 1 m 的口给人和电瓶车进出；树处留口（`kerbBand.mjs` 去掉碰着树的那一段）。
-    - 花格栏（干将东路，R80 起）：现实只有一道花格，贴路缘。游戏里花格贴路缘立（`build-mini.mjs` `RUNS` off 0.3，中心离路缘约 0.25 m），有花格的路段只留花格这一道：游戏运行时沿整条路画的灰色路缘钢栏（`laneFences.ts`，离路缘约 0.35 m）在花格段让开（路的 `kx`）。树在花格里侧的人行道上（离花格 0.6–0.9 m）。同一侧不并排两道栏（`npm run check` 的 `rail-pairs`）。R79 那版「灰栏后面再立一道花格（离路缘 0.6 m）、树挪到人行道后沿」作废。
+    - 花格栏（干将东路，R80 起）：现实只有一道花格，贴路缘。游戏里花格贴路缘立（`scripts/gen/streetFurniture.mjs` `RUNS` off 0.3，中心离路缘约 0.25 m），有花格的路段只留花格这一道：游戏运行时沿整条路画的灰色路缘钢栏（`laneFences.ts`，离路缘约 0.35 m）在花格段让开（路的 `kx`）。树在花格里侧的人行道上（离花格 0.6–0.9 m）。同一侧不并排两道栏（`npm run check` 的 `rail-pairs`）。R79 那版「灰栏后面再立一道花格（离路缘 0.6 m）、树挪到人行道后沿」作废。
     - 围绿地的栏杆（桃花桥路东侧路口那块草坪）：不贴路缘，退到人行道后沿围着草坪；树在路缘树池里，栏杆在树后面（全景 2022-09 D h70、B h85）。
 - **路口**：
   - 红绿灯路口每个方向画斑马线：白条 0.45 m、间隔 0.55 m。斑马线前画 0.4 m 停止线。
@@ -165,7 +165,7 @@
   - 栏杆两种：花岗岩望柱加雕花栏板（景德桥、新市桥、姑胥桥、娄门桥），或望柱加矮基座和黑色铁花格（干将桥、竹辉桥、南园桥、齐门大桥）。
   - 路灯立在人行道靠栏杆一侧，约 24 m 一对：单臂灯，或宫灯（南新桥〔金门路〕、姑胥桥、十全街）。
   - 特例：平门桥、阊门吊桥两侧是廊（同人民桥），齐门大桥是两道绿色钢拱，万年桥只走人，保持三孔石拱。
-  - 每座桥的样子在 `build-mini.mjs` 的 `MOAT_BRIDGES` 表里。桥在城界外，路网不含它们，人行道、标线、栏杆都由桥面自己画（`canals.ts`、`laneFences.ts`）。
+  - 每座桥的样子在 `scripts/gen/moatCrossings.mjs` 的 `MOAT_BRIDGES` 表里。桥在城界外，路网不含它们，人行道、标线、栏杆都由桥面自己画（`canals.ts`、`laneFences.ts`）。
   - 桥面整段一块，过护城河、对岸的小河和中间的岸地（新市桥），城里一侧铺到上岸后两幅车道还在桥面以内的地方；从那里起是普通街道，进路网，有人行道、标线、行道树（R46）。栏杆只在悬空的两侧。
 - **铺到边**：步行街、石板路、窄巷、老巷的路面铺到两边墙根或河岸，不露土。马路的人行道铺到店面。
 - **人行道**：全城只用一种花岗岩砖。盲道只铺在 2.4 m 以上的人行道上，也就是只有大马路、小马路有。
@@ -240,11 +240,11 @@
 | 归类、宽度、房子退后（`frontOf`）、步道当巷子 | `scripts/lib/roadStandard.mjs`；游戏这边的对应是 `src/world/types.ts` 的 `RoadStandard`、`standardOf`、`isPaved` |
 | 沥青、窄巷铺到墙根 | `src/world/ground.ts`（`ASPHALT`、`APRON`、`EDGE_BAND`） |
 | 桥面沥青、石板 | `src/world/terrain.ts` 的 `Deck.tone`、`Deck.paved`；`src/world/canals.ts` |
-| 护城河桥 | `scripts/build-mini.mjs` 的 `MOAT_BRIDGES`（数据 `moatBridges`）；`terrain.ts` 建桥面，`canals.ts` 画栏杆、人行道、标线、钢拱，`laneFences.ts` 立隔离栏和花箱护栏 |
+| 护城河桥 | `scripts/gen/moatCrossings.mjs` 的 `MOAT_BRIDGES`（数据 `moatBridges`）；`terrain.ts` 建桥面，`canals.ts` 画栏杆、人行道、标线、钢拱，`laneFences.ts` 立隔离栏和花箱护栏 |
 | 地图一条线、现实两幅的路 | `scripts/lib/carriageways.mjs` 的 `divideStreet`；断面在 `scripts/lib/streetProfiles.mjs` |
 | 两幅拉直、平行摆开、合流处收拢 | `scripts/lib/carriageways.mjs` 的 `separateCarriageways`；收拢段的标线 `src/world/markings.ts` 的 `clearOfOpposite` |
 | 中央花箱护栏的间距 | `src/world/surfaceLevels.ts` 的 `PLANTER_GAP`（`scripts/lib/carriageways.mjs` 的 `PLANTER_MEDIAN` 同值）；`laneFences.ts` 在两幅靠得太近处不放花箱 |
-| 道前街南侧的沿河景观带、银杏落叶 | `scripts/build-mini.mjs` 的「道前街: the riverside strip」段（路的 `rv`）；`src/world/leafLitter.ts`（路的 `lf`），金黄银杏是 `props.ts` 的 `goldGinkgo` |
+| 道前街南侧的沿河景观带、银杏落叶 | `scripts/gen/keptBuildings.mjs` 的「道前街: the riverside strip」段（路的 `rv`）；`src/world/leafLitter.ts`（路的 `lf`），金黄银杏是 `props.ts` 的 `goldGinkgo` |
 | 标线 | `src/world/markings.ts`（`DASH`、`GAP`、`BIKE_LANE`） |
 | 斑马线、停止线的位置和方向 | `src/vehicles/signals.ts` 的 `findCrosswalks` |
 | 每条车道往哪走（箭头、指示牌、车流共用） | `src/world/turnLanes.ts`（`TurnLanes.approach`、`assign`、`arrowGlyph`）；箭头和实线画在 `markings.ts`，指示牌 `src/world/laneSigns.ts` |
@@ -254,9 +254,9 @@
 | 步行街、石板路、老巷的铺装，门槛石、石球 | `src/world/pavedStreets.ts` |
 | 方砖、青石板、小方石贴图 | `src/world/facadeAtlas.ts`（`Facade.PedTiles`、`Facade.Paving`、`Facade.Setts`） |
 | 行道树、路灯 | `scripts/lib/streetscape.mjs` |
-| 房子退后、院墙、步行街灯杆 | `scripts/build-mini.mjs` |
+| 房子退后、院墙、步行街灯杆 | `scripts/gen/`（生成器各段，入口 `scripts/build-mini.mjs`，T67） |
 | 步行街两侧的楼型（观前街、太监弄） | `scripts/lib/streetProfiles.mjs`（`walk: true` 的断面，`layFrontages`） |
-| 玄妙观、人民商场、开明大戏院、牌坊、大花盆 | `scripts/build-mini.mjs` 的「观前街」段；`src/world/landmarkGates.ts`（`addTempleHalls`）、`src/world/archways.ts` |
+| 玄妙观、人民商场、开明大戏院、牌坊、大花盆 | `scripts/gen/guanqian.mjs`；`src/world/landmarkGates.ts`（`addTempleHalls`）、`src/world/archways.ts` |
 | 公交站 | `scripts/lib/busstops.mjs` |
 | 行人走在哪 | `src/people/crowd.ts` |
 | 哪些车走哪些路 | `src/vehicles/traffic.ts`（`allows`） |
