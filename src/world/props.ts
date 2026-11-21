@@ -7,6 +7,13 @@ import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 
+/**
+ * Of a street lamp's own light, the share the trees' crowns, trunks and far stand-ins take (lampLight.ts withLampLight):
+ * in full, a row of trees under a row of lamps was as bright by night as by day (十全街, 道前街, ISSUES B174). The
+ * town's scattered light on them, away from any lamp, is as it was (B125: not black).
+ */
+const TREE_LAMP = 0.5;
+
 /** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
 const TREE_TILE = 220;
 /** Shrubs, pots and lamps in tiles this big (fewer meshes to walk and draw than at 160, ISSUES F21). */
@@ -662,7 +669,7 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
   leafMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = LEAF_TIME;
     // (The street lamps' light on the crowns over them after dark, ISSUES B124.)
-    withLampLight(shader, 0.9);
+    withLampLight(shader, 0.9, TREE_LAMP);
     // The wind (ISSUES B102): each crown sways as a whole, a slow swing and a quicker one, more towards its top, each
     // tree on its own phase by where it stands; and the cards flutter a little on their own. In object space, so each
     // tree swings along its own axis, which reads as gusts from no one direction. (The shadow pass doesn't follow,
@@ -781,7 +788,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const doubleSided = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   // (The lamps' and the town's light by night as on the crowns in full, so a tree doesn't change shade at the switch, B125.)
   for (const m of [material, doubleSided]) {
-    m.onBeforeCompile = (shader) => withLampLight(shader, 0.9);
+    m.onBeforeCompile = (shader) => withLampLight(shader, 0.9, TREE_LAMP);
     m.customProgramCacheKey = () => `stand-in-${m.side}`;
   }
   const leaves = leafMaterial(anisotropy);

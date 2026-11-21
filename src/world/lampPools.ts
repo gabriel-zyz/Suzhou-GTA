@@ -11,6 +11,8 @@ const MAX = 320;
 const REACH = 170;
 /** A lamp's reflection on the wet road (art-style「下雨」: 夜里映出路灯的竖条倒影): across, and how long toward the eye (m). */
 const STREAK_W = 0.8, STREAK_L = 8;
+/** A pool's strength at its middle with the lamps full on. */
+const POOL = 0.18;
 /** Grid cell for finding the lamps near the camera (m). */
 const CELL = 50;
 /** Lamps fitted to the ground round them per frame at most (about 0.7 ms each); the rest wait, unlit. */
@@ -125,8 +127,10 @@ export class LampPools {
     this.streaks.visible = this.mesh.visible && WET.value > 0.05;
     if (!this.mesh.visible) return;
     this.streakMaterial.opacity = 0.55 * on * WET.value;
-    // Brighter than the headlamps' (the lamps are high and bright), fading in as they warm up.
-    this.material.opacity = 0.46 * on;
+    // Fading in as they warm up. A pool is added onto whatever is under it, whatever its colour: at 0.46 (B90, before
+    // the ground took the lamps' light from the map, B125) two or three overlapping on a road of close-set lamps
+    // washed the asphalt to a pale sand, paler than by day (道前街, ISSUES B174). Now only the brighter spot under a head.
+    this.material.opacity = POOL * on;
     const ex = eye.x, ey = -eye.z, r = Math.ceil(REACH / CELL);
     const cx = Math.floor(ex / CELL), cy = Math.floor(ey / CELL);
     let n = 0, fits = FITS_PER_FRAME;

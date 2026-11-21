@@ -25,8 +25,10 @@ const GROUND_SPREAD = 2.9, GROUND_LEAST = 14;
  * The ground's light where several lamps' spreads add up: as summed up to GROUND_KNEE, then eased toward GROUND_FULL
  * and never past it. Summed and cut off at 1, a street with a lantern every ten metres (观前街: nine heads within
  * 40 m) read 1.00 from end to end and looked like day; eased, a lone lamp's spread between two heads is as it was.
+ * (0.65 at first, B172: under a row of lamps the asphalt of 道前街 and 十全街 still came out paler than by day, the
+ * night's exposure on top of it; 0.42 since B174.)
  */
-const GROUND_KNEE = 0.45, GROUND_FULL = 0.65;
+const GROUND_KNEE = 0.3, GROUND_FULL = 0.42;
 export const groundShare = (sum: number): number =>
   sum <= GROUND_KNEE ? sum : GROUND_KNEE + (GROUND_FULL - GROUND_KNEE) * (1 - Math.exp(-(sum - GROUND_KNEE) / (GROUND_FULL - GROUND_KNEE)));
 
@@ -258,9 +260,10 @@ export class LampLight {
 
 /**
  * Adds the lamps' light to a Lambert material's shader (inside its onBeforeCompile), from the fragment's position
- * got back from view space: the people, the trees (ISSUES B124). `k` how strongly at full strength.
+ * got back from view space: the people, the trees (ISSUES B124). `k` how strongly at full strength; `lit` the share
+ * of a lamp's own light taken on top of the town's scattered light (the crowns: half, B174).
  */
-export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, k: number): void {
+export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, k: number, lit = 1): void {
   Object.assign(shader.uniforms, { uLamps: LAMPS_UNIFORM, uLampMap: LAMP_LIGHT.map, uLampRect: LAMP_LIGHT.rect, uLampTint: { value: LAMP_TINT } }, shopLightUniforms());
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\nuniform float uLamps;\nuniform vec3 uLampTint;\n${LAMP_LIGHT_GLSL}`)
@@ -269,7 +272,7 @@ export function withLampLight(shader: THREE.WebGLProgramParametersWithUniforms, 
         // World position from view space (the view matrix's rotation is orthonormal: its transpose undoes it).
         vec3 lampW = cameraPosition + (vec4(-vViewPosition, 0.0) * viewMatrix).xyz;
         // (With the town's scattered light everywhere, ISSUES B125: crowns and people away from any lamp were black.)
-        totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampLightAt(lampW, vec3(0.0))) * uLamps * ${k.toFixed(2)};
+        totalEmissiveRadiance += diffuseColor.rgb * uLampTint * (LAMP_SCATTER + lampLightAt(lampW, vec3(0.0)) * ${lit.toFixed(2)}) * uLamps * ${k.toFixed(2)};
       }`);
 }
 

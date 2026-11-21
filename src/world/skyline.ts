@@ -11,6 +11,9 @@ import { releaseAfterUpload } from './meshBuilder';
 // ISSUES B73), at its real size and spacing; elsewhere the estates are generated, like the infill
 // houses. All of it is far past the city fog, so it fades with its own, lighter haze.
 
+/** Seconds, for the Park's light show and searchlights after dark (set each frame, main.ts). */
+export const SHOW_TIME = { value: 0 };
+
 /** The Park's buildings (scripts/fetch-skyline.mjs): real local metres, x east, y north. */
 export interface SkylineData {
   gate: [number, number];
@@ -199,6 +202,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
     shader.uniforms.uSkyRef = { value: new THREE.Color('#c4d2dd') };
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uWindows = WINDOWS;
+    shader.uniforms.uShowTime = SHOW_TIME;
     shader.uniforms.uFogW = FOG;
     shader.uniforms.uRainW = RAIN;
     shader.uniforms.uMistW = MIST;
@@ -229,6 +233,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         uniform vec3 uSkyRef;
         uniform float uNight;
         uniform float uWindows;
+        uniform float uShowTime;
         uniform float uFogW;
         uniform float uRainW;
         uniform float uMistW;
@@ -296,7 +301,23 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         }
         float litHash = fract(sin(dot(vec3(cell, top), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         float lit = pane * onWall * step(litHash, uWindows) * uNight;
-        vec3 lamp = fract(litHash * 7.13) < 0.6 ? vec3(1.0, 0.82, 0.55) : vec3(0.85, 0.92, 1.0);`,
+        vec3 lamp = fract(litHash * 7.13) < 0.6 ? vec3(1.0, 0.82, 0.55) : vec3(0.85, 0.92, 1.0);
+        // The lakeside towers' light show after dark (金鸡湖: the Gate to the East, IFS and the glass towers over
+        // 110 m; ISSUES B175): bands of colour climbing each tower, the colour drifting slowly, each tower on its
+        // own step; a pale line along its crown. Through the evening, off with the windows in the small hours.
+        float show = 0.0;
+        vec3 showColor = vec3(0.0);
+        if (uNight > 0.01 && onWall > 0.5 && top > 110.0 && (kind < 0.5 || kind > 3.5)) {
+          float seed = fract(sin(top * 12.9898) * 43758.5453);
+          float band = 0.5 + 0.5 * sin(vFacade.y * 0.07 - uShowTime * 0.9 + seed * 6.2832);
+          float hue = fract(uShowTime * 0.02 + seed + vFacade.y / 600.0);
+          showColor = 0.55 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67)));
+          float evening = uNight * smoothstep(0.15, 0.45, uWindows);
+          show = (0.25 + 0.75 * band * band) * evening;
+          float crown = smoothstep(top - 7.0, top - 3.0, vFacade.y);
+          showColor = mix(showColor, vec3(1.0, 0.96, 0.9), crown);
+          show = max(show, crown * evening);
+        }`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -306,6 +327,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         // (At night there is no bright sky in it.)
         outgoingLight = mix(outgoingLight, uSkyRef * (1.0 - 0.9 * uNight), mirror * (0.45 + 0.55 * fres));
         outgoingLight += lamp * lit * 0.75;
+        outgoingLight += showColor * show * 0.9;
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
         // (Two tenths of the towers' own colour kept at 5–8 km, so they stand off the sky; ISSUES B95.)
@@ -318,6 +340,60 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
       );
   };
   return material;
+}
+
+/**
+ * Searchlights sweeping the sky from the towers' tops after dark: each a long thin beam turned to face the camera,
+ * added onto the sky, swinging slowly about the vertical on its own step. `feet`: map x, height, map y.
+ */
+function searchlights(feet: [number, number, number][]): THREE.Mesh {
+  const LONG = 1400, FOOT = 6, TIP = 38;
+  const base: number[] = [], along: number[] = [], side: number[] = [], phase: number[] = [], index: number[] = [];
+  feet.forEach(([x, h, y], k) => {
+    const v = base.length / 3;
+    for (const [a, s] of [[0, -1], [0, 1], [1, -1], [1, 1]]) {
+      base.push(x, h, -y); along.push(a); side.push(s); phase.push(k * 2.399 + 0.7);
+    }
+    index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(base, 3));
+  geometry.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1));
+  geometry.setAttribute('aSide', new THREE.Float32BufferAttribute(side, 1));
+  geometry.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
+  geometry.setIndex(index);
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uShowTime: SHOW_TIME, uNight: NIGHT, uWindows: WINDOWS, uFogW: FOG, uRainW: RAIN },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    vertexShader: `
+      attribute float aAlong; attribute float aSide; attribute float aPhase;
+      uniform float uShowTime;
+      varying vec2 vBeam;
+      void main() {
+        // Leaning up to 35° from the vertical, the lean turning slowly round.
+        float lean = 0.25 + 0.36 * (0.5 + 0.5 * sin(uShowTime * 0.21 + aPhase * 1.7));
+        float turn = uShowTime * 0.13 * (mod(aPhase, 2.0) < 1.0 ? 1.0 : -1.0) + aPhase;
+        vec3 dir = vec3(sin(lean) * cos(turn), cos(lean), sin(lean) * sin(turn));
+        vec3 at = position + dir * (aAlong * ${LONG.toFixed(1)});
+        vec3 across = normalize(cross(dir, cameraPosition - at));
+        at += across * aSide * mix(${FOOT.toFixed(1)}, ${TIP.toFixed(1)}, aAlong);
+        vBeam = vec2(aSide, aAlong);
+        gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW;
+      varying vec2 vBeam;
+      void main() {
+        float a = (1.0 - vBeam.x * vBeam.x) * pow(1.0 - vBeam.y, 1.6);
+        a *= uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75));
+        gl_FragColor = vec4(vec3(0.78, 0.86, 1.0) * a * 0.17, 1.0);
+      }`,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'skyline-beams';
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  return mesh;
 }
 
 /** Paints a geometry one colour (as vertex colours). */
@@ -953,6 +1029,20 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     return [t.x - r, t.y - r, t.x + r, t.y + r] as [number, number, number, number];
   })];
   outskirts(sb, gb, world, standing, (x, y) => inLake(x, y, 40), project);
+
+  // The searchlights from the tallest lakeside towers' tops (ISSUES B175): the Gate's two, IFS, the three tallest others.
+  const beamFeet: [number, number, number][] = [[gate[0] - 28, 296, gate[1] - 10], [gate[0] + 28, 296, gate[1] + 10], [ifx, 440, ify]];
+  if (park) {
+    const dx = gate[0] - park.gate[0], dy = gate[1] - park.gate[1];
+    const tall = park.b.filter((b) => b[0] === 0 && b[1] > 150).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    for (const b of tall) {
+      let x = 0, y = 0;
+      for (let i = 4; i + 1 < b.length; i += 2) { x += b[i]; y += b[i + 1]; }
+      const n = (b.length - 4) / 2;
+      beamFeet.push([x / n + dx, b[1], y / n + dy]);
+    }
+  }
+  group.add(searchlights(beamFeet));
 
   const mesh = new THREE.Mesh(sb.build(), skylineMaterial(haze));
   mesh.name = 'skyline-towers';

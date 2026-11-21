@@ -9,7 +9,7 @@ import { buildBuildings } from './world/buildings';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankLadders, addCanalStone, addRiverSteps, buildCanals, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline, loadSkylineData } from './world/skyline';
+import { buildSkyline, loadSkylineData, SHOW_TIME } from './world/skyline';
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
@@ -2315,6 +2315,7 @@ async function main(): Promise<void> {
     // The eye getting used to the dark (ISSUES B125): by night the picture is exposed brighter, so the roads
     // and walls between the lamps read as they do to someone walking the street, not as black.
     if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value);
+    SHOW_TIME.value = performance.now() / 1000;
     hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
