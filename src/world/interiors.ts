@@ -79,6 +79,9 @@ const LIT_TILES: [number, number][] = [[Tile.Tube % 8, Math.floor(Tile.Tube / 8)
  * its tube lights, fridges and screens shine full. The far variant drops the plugs
  * near the camera, where the rooms are.
  */
+/** How brightly a room's own lights show it after dark (its surfaces' colour times this, before the night's exposure). */
+const ROOM_NIGHT = 0.38;
+
 function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   // By day the room gets half the street's sky light and a little of its own (ISSUES B95: it used to be
@@ -113,7 +116,9 @@ function interiorMaterial(atlas: THREE.Texture, far: boolean): THREE.MeshLambert
         reflectedLight.indirectDiffuse *= mix(mix(uRoomSky, 1.0, uNight), 1.0, unlit);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         // At night the room is lit brighter than the street (ISSUES B55).
-        float glow = (${lit}) ? 0.95 : mix(uGlow, 0.85, uNight);
+        // (0.85 by night till B182: with the night's exposure on top, 1.8, a room's white walls and floor went to a
+        // flat white box with nothing to see in it; 0.5 keeps it the brightest thing on the street and shows the room.)
+        float glow = (${lit}) ? mix(0.95, 0.62, uNight) : mix(uGlow, ${ROOM_NIGHT.toFixed(2)}, uNight);
         // Shut for the night (after ten, by the clock; shopLayouts.ts lateness): its lights off.
         glow = mix(glow, 0.03, step(uShops, vLate) * uNight);
         totalEmissiveRadiance += texel.rgb * vColor.rgb * glow * (1.0 - unlit);`);

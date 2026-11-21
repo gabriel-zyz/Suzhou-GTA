@@ -11,6 +11,31 @@ import { releaseAfterUpload } from './meshBuilder';
 // ISSUES B73), at its real size and spacing; elsewhere the estates are generated, like the infill
 // houses. All of it is far past the city fog, so it fades with its own, lighter haze.
 
+/**
+ * The lakeside east bank's towers by name (湖东, round 圆融时代广场; the user, 11-21; ISSUES B186): latitude, longitude,
+ * height (m). CTBUH's architectural heights; the places from a tall-buildings directory (IFS's from Wikipedia). The
+ * Park's own building nearest each (public/data/skyline.json has their footprints, mostly with a guessed height)
+ * is drawn at this height, in glass. IFS itself is drawn by suzhouIfs.
+ */
+const EAST_BANK: [number, number, number, string][] = [
+  [31.325675, 120.71144, 303.2, '环贸广场 Suzhou ICC'],
+  [31.325292, 120.729543, 214.8, '现代传媒广场办公楼'],
+  [31.325498, 120.713744, 207.6, '中海大厦'],
+  [31.325701, 120.714777, 187.8, '太平金融大厦'],
+];
+/**
+ * The New District's towers round 狮山路 (高新区; B186), which OpenStreetMap has no heights for: latitude, longitude,
+ * height, half the side of its square plan (m). Drawn as plain glass towers where they stand; their shapes are not known.
+ */
+const NEW_DISTRICT: [number, number, number, number, string][] = [
+  [31.294681, 120.554347, 232, 21, '新地中心'],
+  [31.283693, 120.544148, 217, 20, '天都大厦北塔'],
+  [31.298169, 120.552072, 212.5, 20, '龙湖狮山天街塔楼'],
+  [31.293635, 120.555212, 210, 15, '新地中心A座'],
+  [31.292909, 120.554728, 210, 15, '新地中心B座'],
+  [31.297755, 120.565343, 198, 19, '高新国际商务广场'],
+];
+
 /** Seconds, for the Park's light show and searchlights after dark (set each frame, main.ts). */
 export const SHOW_TIME = { value: 0 };
 
@@ -957,6 +982,22 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     // is held to the height that shows GATE_LEAD of the Gate's from the middle of the town; the others as they are.
     const GATE_ROUND = 1500, GATE_LEAD = 0.92, gateFar = Math.hypot(gate[0], gate[1]);
     underGate = (x, y, h) => (Math.hypot(x - gate[0], y - gate[1]) > GATE_ROUND ? h : Math.min(h, (GATE_LEAD * 301.8 * Math.hypot(x, y)) / gateFar));
+    // The east bank's towers by name: the Park's building nearest each, of those 60 m and over, takes its real height.
+    const named = new Map<number[], number>();
+    const real = projector({ ...world, meta: { ...world.meta, scale: 1 } } as WorldData);
+    for (const [lat, lon, h] of EAST_BANK) {
+      const [tx, ty] = real(lat, lon);
+      let best: number[] | null = null, bd = 110;
+      for (const b of park.b) {
+        if (b[1] < 60) continue;
+        let x = 0, y = 0;
+        for (let i = 4; i + 1 < b.length; i += 2) { x += b[i]; y += b[i + 1]; }
+        const d = Math.hypot(x / ((b.length - 4) / 2) - tx, y / ((b.length - 4) / 2) - ty);
+        if (d < bd && !named.has(b)) { bd = d; best = b; }
+      }
+      if (best) named.set(best, h);
+    }
+    console.info(`[skyline] east bank towers named: ${named.size} of ${EAST_BANK.length}`);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, kept = 0;
     for (const b of park.b) {
       const ring: [number, number][] = [];
@@ -965,7 +1006,8 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
       if (!clear(ring)) continue;
-      addBuilding(sb, ring, b[0], underGate(ring[0][0], ring[0][1], b[1]), b[2], b[3]);
+      if (named.has(b)) addBuilding(sb, ring, Kind.Glass, named.get(b)!, b[2], b[3]);
+      else addBuilding(sb, ring, b[0], underGate(ring[0][0], ring[0][1], b[1]), b[2], b[3]);
       parkFeet.push([Math.min(...ring.map((p) => p[0])), Math.min(...ring.map((p) => p[1])), Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))]);
       kept++;
     }
@@ -986,12 +1028,19 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     sb.transform(from, new THREE.Matrix4().makeTranslation(x, 0, -y));
   }
 
+  // ----- the New District's towers (B186), where they stand -----
+  const west: [number, number, number, number][] = NEW_DISTRICT.map(([lat, lon, h, half]) => [...project(lat, lon), h, half] as [number, number, number, number]);
+  west.forEach(([x, y, h, half], i) => {
+    if (!outside(x, y, 120)) return;
+    addBuilding(sb, [[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half]], Kind.Glass, h, 0, 9001 + i * 13);
+  });
+
   // ----- generated estates elsewhere -----
   const rand = mulberry32(20240917);
   const towers: { x: number; y: number; w: number; d: number; h: number; ang: number }[] = [];
   const inPark = (x: number, y: number, r: number) => !!parkBox && x > parkBox[0] - r && x < parkBox[2] + r && y > parkBox[1] - r && y < parkBox[3] + r;
   const free = (x: number, y: number, r: number) =>
-    outside(x, y, 250 + r) && !inLake(x, y, r + 40) && !inPark(x, y, r + 60) && towers.every((t) => Math.hypot(t.x - x, t.y - y) > r + Math.max(t.w, t.d) / 2 + 6);
+    outside(x, y, 250 + r) && !inLake(x, y, r + 40) && !inPark(x, y, r + 60) && west.every((t) => Math.hypot(t[0] - x, t[1] - y) > r + t[3] + 60) && towers.every((t) => Math.hypot(t.x - x, t.y - y) > r + Math.max(t.w, t.d) / 2 + 6);
   const add = (x: number, y: number, w: number, d: number, h: number, ang: number) => {
     if (free(x, y, Math.max(w, d) / 2)) towers.push({ x, y, w, d, h, ang });
   };
@@ -1054,6 +1103,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
       beamFeet.push([x / n + dx, underGate(x / n + dx, y / n + dy, b[1]), y / n + dy]);
     }
   }
+  for (const [x, y, h] of west.slice(0, 3)) if (outside(x, y, 120)) beamFeet.push([x, h, y]);
   group.add(searchlights(beamFeet));
 
   const mesh = new THREE.Mesh(sb.build(), skylineMaterial(haze));

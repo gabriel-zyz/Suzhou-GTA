@@ -498,7 +498,7 @@ float puddleNoise(vec2 p) {
       // a full flat of sky there read as pale ice bands, ISSUES B168; their edges fade out over the ground, and the
       // sky in them is a touch, not a pale blue sheet, B169.)
       diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - ${kind === 'lot' ? '0.45' : '0.8'} * puddle);`,
-    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += uPuddle * puddle * ${kind === 'lot' ? '0.06' : '0.55'};\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n// (A puddle shows the sky most where it is seen at a slant and little straight down, as water does: flat at 0.55 it read as pale paint on the road, ISSUES B183.)\nfloat puddleSlant = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);\ntotalEmissiveRadiance += uPuddle * puddle * ${kind === 'lot' ? '0.06' : '0.55'} * (0.2 + 0.8 * puddleSlant);\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
       // (The height's screen derivatives tilt the normal, as three's bump maps do, without tangents; off under water.)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {

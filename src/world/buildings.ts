@@ -461,6 +461,14 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   const roof = (uv: [number, number][]): Surface => ({ kind: Facade.Roof, seed: tileSeed, uv });
 
   if (kind === RoofKind.Gable) {
+    // 平江路 after dark (B184): the roof's outline in yellow light, along both eaves and up each gable.
+    const gold = roofTrimAt(cx, cy);
+    const goldStrip = (a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3) => {
+      detail.quad(a.clone().setY(a.y - 0.1), b.clone().setY(b.y - 0.1), b, a, COLOR.fascia, out, { kind: 0, seed: TRIM_GOLD, uv: [[0, 0], [0, 0], [0, 0], [0, 0]] });
+    };
+    if (gold) {
+      for (const sv of [1, -1]) goldStrip(P(-L, sv * (W + 0.03), eaveY + 0.07), P(L, sv * (W + 0.03), eaveY + 0.07), sv > 0 ? axisV : axisV.clone().negate());
+    }
     const slopeUv: [number, number][] = [[-L / bay, 0], [L / bay, 0], [L / bay, slant], [-L / bay, slant]];
     builder.quad(P(-L, W, eaveY), P(L, W, eaveY), P(L, 0, ridgeY), P(-L, 0, ridgeY), tint, upV, roof(slopeUv));
     builder.quad(P(-L, -W, eaveY), P(L, -W, eaveY), P(L, 0, ridgeY), P(-L, 0, ridgeY), tint, downV, roof(slopeUv));
@@ -477,6 +485,9 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
       detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate());
     }
     if (!parapet) {
+      if (gold) {
+        for (const su of [1, -1]) for (const sv of [1, -1]) goldStrip(P(su * (L + 0.03), sv * W, eaveY + 0.07), P(su * (L + 0.03), 0, ridgeY + 0.07), su > 0 ? axisU : axisU.clone().negate());
+      }
       const [e0, e1] = style.ends ?? [];
       builder.tri(P(hl, -hw, base), P(hl, hw, base), P(hl, 0, gableTop), e0?.[0] ?? wall, axisU, { kind: gableKind, seed: e0?.[1] ?? seed, uv: gUv });
       builder.tri(P(-hl, -hw, base), P(-hl, hw, base), P(-hl, 0, gableTop), e1?.[0] ?? wall, axisU.clone().negate(), { kind: gableKind, seed: e1?.[1] ?? seed, uv: gUv });
@@ -495,6 +506,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
         builder.tri(bottom, P(u, va, ya), P(u, vb, yb), end?.[0] ?? wall, out,
           { kind: gableKind, seed: end?.[1] ?? seed, uv: [[hw / gBay, base], [(va + hw) / gBay, ya], [(vb + hw) / gBay, yb]] });
       }
+      if (gold) for (let i = 1; i + 2 < profile.length; i++) goldStrip(P(su * (hl + 0.05), profile[i][0], profile[i][1] + 0.04), P(su * (hl + 0.05), profile[i + 1][0], profile[i + 1][1] + 0.04), out);
       // The wall's thickness under its tile capping, a dark strip along the top edge (seen close up).
       for (let i = 1; i + 2 < profile.length; i++) {
         const [va, ya] = profile[i], [vb, yb] = profile[i + 1];
@@ -1024,6 +1036,28 @@ function addAcUnit(builder: MeshBuilder, x: number, y: number, ux: number, uy: n
 
 /** The seed that marks an untextured face as a light strip (lit after dark by the facade shader, B181). */
 const TRIM_SEED = 777;
+/**
+ * 平江路's roof lines after dark (the user's night photograph, 11-21; ISSUES B184): a yellow strip along the eaves and up
+ * the gables of the houses on the street and across its river, each roof drawn in light. TRIM_GOLD marks those strips;
+ * `roofTrimAt` says whether a roof at a map point is one of them (set from the map in buildBuildings).
+ */
+const TRIM_GOLD = 778;
+const TRIM_REACH = 34;
+let roofTrimAt: (x: number, y: number) => boolean = () => false;
+function setRoofTrim(world: WorldData): void {
+  const n = world.names.indexOf('平江路'), pts: number[] = [];
+  for (const r of world.roads) {
+    if (n < 0 || r.n !== n) continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const d = Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]), k = Math.max(1, Math.ceil(d / 8));
+      for (let j = 0; j <= k; j++) pts.push(r.p[i] + ((r.p[i + 2] - r.p[i]) * j) / k, r.p[i + 1] + ((r.p[i + 3] - r.p[i + 1]) * j) / k);
+    }
+  }
+  roofTrimAt = (x, y) => {
+    for (let i = 0; i < pts.length; i += 2) if (Math.abs(pts[i] - x) < TRIM_REACH && Math.abs(pts[i + 1] - y) < TRIM_REACH && Math.hypot(pts[i] - x, pts[i + 1] - y) < TRIM_REACH) return true;
+    return false;
+  };
+}
 
 /** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
 /** (`shortest`: the least length worth a roof.) */
@@ -2229,7 +2263,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               : textureGrad(uGlossMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g) + 0.5);
             float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
               : step(facadeHash(vec3(bay + windowId * 0.613, storey, fseed + 57.0)), uWindows);
-            facadeGlow = lightTex * lit;
+            // (A shopfront's glass at 0.55 of its glow by night since B182: in full, under the night's exposure, it was a
+            // flat white pane; the windows upstairs as they were.)
+            facadeGlow = lightTex * lit * (shopFloor ? 0.55 : 1.0);
           }
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
           // An ordinary house's tiles (RoofStyle.house; TAR_FOOT marks them on a roof): fired clay, matte. Seen at a
@@ -2365,6 +2401,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         totalEmissiveRadiance += facadeGlow * uNight;
         totalEmissiveRadiance += trimGlow;
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
+        if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_GOLD.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.72, 0.16) * 1.5 * uLamps;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
         // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
         if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
@@ -2578,6 +2615,7 @@ export class BuildingDetails {
 }
 
 export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
+  setRoofTrim(world);
   const chunker = (size: number) => {
     const map = new Map<string, MeshBuilder>();
     const at = (x: number, y: number) => {

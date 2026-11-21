@@ -81,6 +81,7 @@ import { Clock, Daylight, MINUTES_PER_SECOND, dayOfYear, parseTime } from './wor
 import { LampPools, SignStreaks } from './world/lampPools';
 import { LampLight, ShopLight } from './world/lampLight';
 import { NightTrim } from './world/nightTrim';
+import { CruiseBoats } from './world/cruise';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
 import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
@@ -533,6 +534,9 @@ async function main(): Promise<void> {
   const shopLight = new ShopLight(shopFronts);
   // The light strips outlining the city walls and gate towers after dark (ISSUES B179).
   const nightTrim = new NightTrim(world);
+  // The moat's sightseeing boats, by day and by night (ISSUES B185).
+  const cruise = new CruiseBoats(world);
+  scene.add(cruise.group);
   scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh, nightTrim.mesh);
 
   posts.onLamp = (kind, start, down) => { lampPools.setDown(kind, start, down); lampLight.setDown(kind, start, down); };
@@ -2201,7 +2205,7 @@ async function main(): Promise<void> {
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, shopLight, nightTrim, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, shopLight, nightTrim, cruise, sun, skyLight, weather, sky, rain, signStreaks, overhead,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
@@ -2695,6 +2699,7 @@ async function main(): Promise<void> {
     ferry?.update(dt, camera.position);
     lampPools.update(camera.position);
     nightTrim.update();
+    cruise.update(dt);
     rain.update(dt, camera.position);
     signStreaks.update(camera.position);
     fleet.update(dt, walls);

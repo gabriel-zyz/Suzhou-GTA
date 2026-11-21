@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const topDownPage = (clip = 2, shadows = true) => `(() => {
   const g = window.__game;
   g.view.update = () => {};
-  const HIDE = ['traffic', 'figures', 'vehicles', 'trees', 'trees-far', 'signs', 'wires', 'poleCables', 'skyline', 'leaf spray', 'boats', 'player',
+  const HIDE = ['traffic', 'figures', 'vehicles', 'trees', 'trees-far', 'signs', 'wires', 'poleCables', 'skyline', 'leaf spray', 'boats', 'cruise-boats', 'player',
     'undershadows', 'skids', 'exhaust', 'fire', 'billboards', 'streetMarks', 'shop-interiors', 'shop-plugs', 'hedge-fringes', 'small-props', 'poles',
     'knocked-posts', 'signals', 'amenities', 'busStops'];
   window.__td = (cx, cy, half, px, read) => {
