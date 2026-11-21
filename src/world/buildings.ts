@@ -1022,6 +1022,9 @@ function addAcUnit(builder: MeshBuilder, x: number, y: number, ux: number, uy: n
   addBar(builder, P(0.36, 0.03, z + 0.1), P(0.36, 0.03, z - 0.6), out, side, 0.012, 0.025, COLOR.hose, COLOR.bracket);
 }
 
+/** The seed that marks an untextured face as a light strip (lit after dark by the facade shader, B181). */
+const TRIM_SEED = 777;
+
 /** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
 /** (`shortest`: the least length worth a roof.) */
 function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number, shortest = 1.5): void {
@@ -1033,6 +1036,10 @@ function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, u
   builder.quad(P(a, 0, y), P(b, 0, y), P(b, depth, y - drop), P(a, depth, y - drop), tint, v3(nx, ny).add(UP),
     { kind: Facade.Roof, seed, uv: [[a / bay, slant], [b / bay, slant], [b / bay, 0], [a / bay, 0]] });
   builder.quad(P(a, depth, y - drop - 0.16), P(b, depth, y - drop - 0.16), P(b, depth, y - drop + 0.03), P(a, depth, y - drop + 0.03), COLOR.fascia, v3(nx, ny));
+  // The light strip along the eave after dark (the user, 11-21: 古建筑上的灯光带; ISSUES B181): a thin band on the
+  // fascia's lower edge, plain by day, lit by the facade shader where it finds TRIM_SEED on an untextured face.
+  builder.quad(P(a, depth + 0.015, y - drop - 0.16), P(b, depth + 0.015, y - drop - 0.16), P(b, depth + 0.015, y - drop - 0.1), P(a, depth + 0.015, y - drop - 0.1), COLOR.fascia, v3(nx, ny),
+    { kind: 0, seed: TRIM_SEED, uv: [[0, 0], [0, 0], [0, 0], [0, 0]] });
   builder.quad(P(a, 0, y - 0.2), P(b, 0, y - 0.2), P(b, depth, y - drop - 0.16), P(a, depth, y - drop - 0.16), COLOR.soffit, UP.clone().negate());
   // Ends.
   for (const t of [a, b]) builder.tri(P(t, 0, y), P(t, depth, y - drop), P(t, 0, y - 0.2), COLOR.fascia, v3(t === a ? -ux : ux, t === a ? -uy : uy));
@@ -2049,6 +2056,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 facadeGlow = vec3(0.0);
+        vec3 trimGlow = vec3(0.0);
         float facadeGloss = 0.0;
         // The relief's tilt of the normal (normal_fragment_maps) and the sun's self-shadow in its hollows (lights_fragment_begin).
         vec3 facadeDN = vec3(0.0);
@@ -2207,6 +2215,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // at a time as the shops close after ten; of the windows the clock's share lit (six in ten in the
           // evening), each window of a bay's storey on its own by its number in the gloss's green (ISSUES B124);
           // an empty old house dark.
+          // The light strip along the foot of a clipped hedge after dark (the user, 11-21: 绿化带里的灯光带; ISSUES B180),
+          // on with the street lamps. (A band under the 仿古 shop rows' eaves was tried here too and never showed: the
+          // skirt roof over the shopfront hides that course of the wall.)
+          if (uLamps > 0.01 && facadeKind == ${Facade.Hedge} && abs(vLampN.y) < 0.5 && fy < 0.34) trimGlow = vec3(1.0, 0.83, 0.56) * 0.8 * uLamps;
           if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
@@ -2351,6 +2363,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
+        totalEmissiveRadiance += trimGlow;
+        if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
         // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
         if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
