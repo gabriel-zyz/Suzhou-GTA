@@ -552,6 +552,11 @@ export class Terrain {
     this.floors = floors;
   }
 
+  /** On a raised pavement (or a green belt's kerb, a dock's pad: what setPavements was given). */
+  onPavement(x: number, y: number): boolean {
+    return !!this.pavements?.contains(x, y);
+  }
+
   /** Raised pavements: people and vehicles on them stand at `kerb` (their drawn top, PAVEMENT_TOP). */
   setPavements(pavements: { contains(x: number, y: number): boolean }, kerb: number): void {
     this.pavements = pavements;

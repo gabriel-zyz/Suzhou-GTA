@@ -97,6 +97,8 @@ const SEEN_MARGIN = 4;
 const RATTLE_NEAR = 50;
 /** How quickly a vehicle's sideways speed can change, steering across a lane (m/s²). */
 const SIDLE = 3;
+/** A hard stop's deceleration at most, as a share of the vehicle's brakes (spec.brake): about 1 g for a car. */
+const EMERGENCY = 1.35;
 /** Deceleration (m/s²) of a vehicle shoved by a crash, scrubbing along on its tyres. */
 const SCRUB = 6;
 /** Furthest a shove carries a vehicle sideways off its lane (m); further, it leaves traffic (leave). */
@@ -207,6 +209,8 @@ interface Planned {
   /** Sampled curve through that node, for conflict tests. */
   curve: number[];
   curveSpeed: number;
+  /** How far before the lane's end (the node's cut) the turn's arc begins (turnShape): d1 is there, the stop line still at the cut. */
+  back?: number;
 }
 
 /** A model's meshes in traffic: its body, its glass, the lamps, dents and traits per instance; the plain one for afar. */
@@ -223,6 +227,13 @@ function offsetAt(p: Planned, s: number): number {
 /** A turn's curve: where it may lengthen its far straight to (m past the node's cut), the sideways pull a car turns
  * with at most (m/s², its speed round a curve of radius R no more than √(TURN_ACCEL·R)) and never slower than this (第 3 步甲批). */
 const ROOMY_MAX = 10, TURN_ACCEL = 2.5, TURN_SLOWEST = 2;
+/**
+ * turnShape (丙2, ISSUES R89): the radius a car's and a bus's turn is wanted round (m, its middle's path; GB 1589: a 12 m
+ * bus turns within a 24 m circle, our streets are narrower), the least it tries where the old arc runs over a kerb, how far before the
+ * stop line its arc may begin (m), and how far its body keeps off a kerb, an opposing half and a wall (m).
+ */
+const TURN_WANT: Record<number, number> = { [VehicleType.Car]: 6, [VehicleType.Bus]: 9 };
+const TURN_BACK = 6, TURN_CLEAR = 0.1, TURN_LEAST = 1.5;
 /** A bike's or e-bike's bends (V45 转弯续项): across no more than this (m/s², set below 3 because the body cuts a polyline corner tighter than the 2 m estimate), slowing for one no harder than BEND_SLOW, never below BEND_FLOOR. */
 const BEND_PULL: Record<number, number> = { [VehicleType.Ebike]: 2.2, [VehicleType.Bike]: 2 };
 const BEND_SLOW = 2.5, BEND_FLOOR = 1.2;
@@ -1193,6 +1204,147 @@ export class Traffic {
     return out;
   }
 
+  private readonly shapes = new Map<string, { pts: number[]; back: number; from: number } | null>();
+
+  /**
+   * A car's or bus's turn from the end of `from`'s lane into `to`'s (丙2, ISSUES R89): straight, a circular arc, straight,
+   * as round as its body clears: from TURN_WANT down by a quarter metre, the arc's start up to TURN_BACK m before the stop
+   * line (`back`) and its end up to ROOMY_MAX m on into the next leg; the body as pose() sets it (its middle on the path,
+   * its nose along the chord ±0.6 hl) off the raised pavements and kerbs, out of the walls, and on a two-way street right
+   * of the middle line before the stop line and after the next lane starts. Never tighter than the old arc (curve(), the
+   * arc from the stop line) unless that one's body runs over a kerb. Null where none clears, or the lines don't meet
+   * ahead; the caller keeps the old arc then.
+   */
+  private turnShape(spec: { hw: number; hl: number }, cls: number, from: Planned, to: Planned, entry: number, room: number): { pts: number[]; back: number; from: number } | null {
+    const key = `${from.leg.edge.id * from.leg.dir}|${to.leg.edge.id * to.leg.dir}|${cls}|${from.exit.toFixed(2)}|${to.offset.toFixed(2)}|${to.from.toFixed(2)}|${entry.toFixed(2)}|${room.toFixed(1)}`;
+    if (this.shapes.has(key)) return this.shapes.get(key)!;
+    const out = this.shapeOf(spec, cls, from, to, entry, room);
+    this.shapes.set(key, out);
+    return out;
+  }
+
+  private shapeOf(spec: { hw: number; hl: number }, cls: number, from: Planned, to: Planned, entry: number, room: number): { pts: number[]; back: number; from: number } | null {
+    const eA = from.leg.edge, eB = to.leg.edge, LA = eA.line.length, LB = eB.line.length, node = this.graph.endNode(from.leg);
+    const stop = LA - this.cut(node, LA), base = entry > 0 ? entry : this.cut(node, LB), roomy = to.from > 0 ? to.from : base;
+    const p0 = this.graph.point(from.leg, stop, from.exit, [0, 0, 0, 0]), p2 = this.graph.point(to.leg, base, to.offset, [0, 0, 0, 0]);
+    const den = p0[2] * p2[3] - p0[3] * p2[2], th = Math.abs(Math.atan2(den, p0[2] * p2[2] + p0[3] * p2[3]));
+    if (th < 0.3 || th > 2.6) return null;
+    const dx = p2[0] - p0[0], dy = p2[1] - p0[1];
+    // Signed: from p0 on to where the lines meet, and from there on to p2.
+    const a = (dx * p2[3] - dy * p2[2]) / den, b = (dy * p0[2] - dx * p0[3]) / den;
+    const ix = p0[0] + p0[2] * a, iy = p0[1] + p0[3] * a;
+    // How far back its way runs straight in its lane (room, backRoom: over a bend-free node before too), short of a
+    // bus's stops; and how far on the next leg it may end.
+    let backMost = room;
+    if (cls === VehicleType.Bus) for (const st of this.stopsOn.get(eA.id * 2 + (from.leg.dir > 0 ? 1 : 0)) ?? []) if (st.t > stop - backMost - spec.hl - 3) backMost = Math.min(backMost, Math.max(0, stop - st.t - spec.hl - 3));
+    const fwdMost = Math.min(ROOMY_MAX, LB - this.cut(this.graph.endNode(to.leg), LB) - 2 - base);
+    // The two streets' middle lines where each is two-way, to keep right of.
+    const mid = (leg: Leg, s: number) => (leg.edge.oneway ? null : this.graph.point(leg, s, 0, [0, 0, 0, 0]));
+    const midA = mid(from.leg, stop), midB = mid(to.leg, base);
+    // The old arc (curve(): from the stop line, roomyEntry) and its tightest radius (three points at a time): tried first
+    // where rounder than TURN_WANT, so a turn already round stays so; never tighter than it unless the old arc's own body
+    // runs over a kerb (then the roundest that clears); never under TURN_LEAST.
+    const P: number[] = [], body = spec.hw + TURN_CLEAR, wb = spec.hl * 0.6;
+    const oc = this.curve(from, to, false, true);
+    let old = 50;
+    for (let i = 2; i + 3 < oc.length; i += 2) {
+      const ax = oc[i - 2], ay = oc[i - 1], bx = oc[i], by = oc[i + 1], cx = oc[i + 2], cy = oc[i + 3];
+      const cr = Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+      if (cr > 1e-6) old = Math.min(old, (Math.hypot(bx - ax, by - ay) * Math.hypot(cx - bx, cy - by) * Math.hypot(cx - ax, cy - ay)) / (2 * cr));
+    }
+    // (Before and after it the lanes as they run: a bend before the stop line is the lane's, not the turn's.)
+    for (let s = spec.hl + 2; s > 0.01; s -= 0.5) { this.graph.point(from.leg, stop - s, from.exit, tmp); P.push(tmp[0], tmp[1]); }
+    for (let i = 0; i < oc.length; i++) P.push(oc[i]);
+    for (let s = 0.5; s <= spec.hl + 2; s += 0.5) { this.graph.point(to.leg, roomy + s, to.offset, tmp); P.push(tmp[0], tmp[1]); }
+    const least = Math.max(TURN_LEAST, this.bodyClear(P, spec, spec.hw, wb, p0, p2, null, null) ? old : 0);
+    for (let R = Math.max(TURN_WANT[cls] ?? 6, Math.floor(old * 4) / 4); R >= least - 1e-6; R -= 0.25) {
+      const T = R * Math.tan(th / 2), back = Math.max(0, T - a), on = T - b;
+      if (back > Math.max(0, backMost) + 1e-6 || on > Math.max(0, fwdMost) + 1e-6 || a - T > LA) continue;
+      // The path: hl + 2 m of lane before the arc, the arc (a cubic close to a circle), on along the next lane.
+      const k = (4 / 3) * Math.tan(th / 4) * R;
+      const q0x = ix - p0[2] * T, q0y = iy - p0[3] * T, q2x = ix + p2[2] * T, q2y = iy + p2[3] * T;
+      P.length = 0;
+      for (let s = spec.hl + 2; s > 0.01; s -= 0.5) {
+        const at = stop + a - T - s;
+        if (at >= stop) P.push(q0x - p0[2] * s, q0y - p0[3] * s);
+        else { this.graph.point(from.leg, at, from.exit, tmp); P.push(tmp[0], tmp[1]); }
+      }
+      const n = Math.max(4, Math.min(16, Math.ceil((R * th) / 0.8)));
+      const c1x = q0x + p0[2] * k, c1y = q0y + p0[3] * k, c2x = q2x - p2[2] * k, c2y = q2y - p2[3] * k;
+      const arcFrom = P.length;
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, u = 1 - t;
+        P.push(u * u * u * q0x + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * q2x, u * u * u * q0y + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * q2y);
+      }
+      const arcTo = P.length;
+      const endOn = Math.max(0, -on);
+      for (let s = 0.5; s <= endOn + spec.hl + 2; s += 0.5) {
+        const at = base + on + s;
+        if (at <= base) P.push(q2x + p2[2] * s, q2y + p2[3] * s);
+        else { this.graph.point(to.leg, at, to.offset, tmp); P.push(tmp[0], tmp[1]); }
+      }
+      if (!this.bodyClear(P, spec, body, wb, p0, p2, midA, midB)) continue;
+      // The arc and the straight after it to the next lane (as curve() gives: both ends included).
+      const pts = P.slice(arcFrom, arcTo);
+      for (let s = 0.5; s < endOn - 0.2; s += 0.5) pts.push(q2x + p2[2] * s, q2y + p2[3] * s);
+      if (endOn > 0.2) pts.push(p2[0], p2[1]);
+      if (this.blocked(pts, 2)) continue;
+      // (Where on the next leg it ends: its lane goes on from there.)
+      return { pts, back, from: base + Math.max(0, on) };
+    }
+    return null;
+  }
+
+  /**
+   * How far back from its lane's end (d1, the stop line) a path runs straight in the lane, up to TURN_BACK m and short
+   * of `nose` (where the vehicle's front is now, and a metre): where a turn's arc may begin (turnShape).
+   */
+  backRoom(path: Path, d1: number, nose: number): number {
+    const p0 = path.sample(d1, [0, 0, 0, 0]), q = [0, 0, 0, 0];
+    let s = 0.5;
+    for (; s <= TURN_BACK + 1e-6; s += 0.5) {
+      if (d1 - s < Math.max(path.start, nose)) break;
+      path.sample(d1 - s, q);
+      if (q[2] * p0[2] + q[3] * p0[3] < 0.997 || Math.abs((q[0] - p0[0]) * p0[3] - (q[1] - p0[1]) * p0[2]) > 0.15) break;
+    }
+    return s - 0.5;
+  }
+
+  /**
+   * turnShape's body along a path P (flat points): its middle on it and nose along the chord ±wb as pose() puts it, its
+   * corners, side middles and quarters `half` m out: none on a raised pavement, nor (two-way streets: midA, midB the
+   * middle line's point at the stop line and at the next lane's start) left of the middle line before p0 or past p2.
+   */
+  private bodyClear(P: number[], spec: { hl: number }, half: number, wb: number, p0: number[], p2: number[], midA: number[] | null, midB: number[] | null): boolean {
+    const cum = [0];
+    for (let i = 2; i < P.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]));
+    const L = cum[cum.length - 1];
+    let j = 0;
+    const at = (d: number, o: number[]) => {
+      d = Math.max(0, Math.min(L, d));
+      while (j > 0 && cum[j] > d) j--;
+      while (j < cum.length - 2 && cum[j + 1] < d) j++;
+      const f = (d - cum[j]) / (cum[j + 1] - cum[j] || 1);
+      o[0] = P[j * 2] + (P[j * 2 + 2] - P[j * 2]) * f;
+      o[1] = P[j * 2 + 1] + (P[j * 2 + 3] - P[j * 2 + 1]) * f;
+    };
+    const c = [0, 0], r = [0, 0], f = [0, 0];
+    for (let d = spec.hl; d <= L - spec.hl; d += 0.3) {
+      at(d - wb, r); at(d + wb, f); at(d, c);
+      let fx = f[0] - r[0], fy = f[1] - r[1];
+      const l = Math.hypot(fx, fy) || 1;
+      fx /= l; fy /= l;
+      for (const u of [-1, -0.5, 0, 0.5, 1]) for (const v of [-1, 1]) {
+        const x = c[0] + fx * u * spec.hl + fy * v * half, y = c[1] + fy * u * spec.hl - fx * v * half;
+        if (this.terrain.onPavement(x, y)) return false;
+        // Right of each two-way street's middle line: before the stop line, after the next lane's start.
+        if (midA && (x - p0[0]) * p0[2] + (y - p0[1]) * p0[3] < 0 && (x - midA[0]) * p0[3] - (y - midA[1]) * p0[2] < 0) return false;
+        if (midB && (x - p2[0]) * p2[2] + (y - p2[1]) * p2[3] > 0 && (x - midB[0]) * p2[3] - (y - midB[1]) * p2[2] < 0) return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Where along the next leg a car's or bus's curve into it ends for the roundest turn (第 3 步甲批): the turn is an arc
    * between the two lanes' lines, as round as the shorter of the two straights to where they meet allows, so the far
@@ -1532,7 +1684,8 @@ export class Traffic {
       const order = ways.map((w, i) => ({ w, k: worse[i] * ways.length + i })).sort((p, q) => p.k - q.k).map((o) => o.w);
       ways.splice(0, ways.length, ...order);
     }
-    let pick: { plan: Planned; curve: number[] } | null = null;
+    let pick: { plan: Planned; curve: number[]; back?: number } | null = null;
+    let room: number | undefined;
     for (const w of ways) {
       const leg = w.legs[0];
       const lanes = this.laneSet(a, leg.edge);
@@ -1542,10 +1695,16 @@ export class Traffic {
         const plan: Planned = { leg, offset, exit: offset, c0: 0, c1: 0, from: 0, limit: this.limitOf(a.cls, leg.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
         if (w.legs.length > 1) plan.ahead = { legs: w.legs.slice(1), move: w.move };
         plan.from = this.entryAt(last, plan);
+        const entry = plan.from;
         if (!isCycle(a.type)) plan.from = this.roomyEntry(last, plan);
-        const curve = this.curve(last, plan, false, !isCycle(a.type));
+        // A car's or bus's turn as round as its body clears (turnShape), where its arc can still begin that far back.
+        room ??= this.backRoom(a.path, last.d1, a.d + a.spec.hl + 1);
+        const shape = isCycle(a.type) ? null : this.turnShape(a.spec, a.cls, last, plan, entry, room);
+        const back = shape && !a.stops.some((st) => st.d > last.d1 - shape.back - a.spec.hl - 3) ? shape.back : -1;
+        if (back >= 0) plan.from = shape!.from;
+        const curve = back >= 0 ? shape!.pts : this.curve(last, plan, false, !isCycle(a.type));
         if (!this.curveClear(a, last, plan, curve)) continue;
-        pick = { plan, curve };
+        pick = { plan, curve, back: Math.max(0, back) };
         break;
       }
       if (pick) break;
@@ -1587,7 +1746,13 @@ export class Traffic {
       if (!this.curveClear(a, last, plan, curve)) return false;
       pick = { plan, curve };
     }
-    // The curve through the node.
+    // The curve through the node (its arc begun `back` m before the lane's end: the lane cut there).
+    if (pick.back) {
+      a.path.cut(last.d1 - pick.back);
+      a.path.push(pick.curve[0], pick.curve[1]);
+      last.d1 = a.path.length;
+      last.back = pick.back;
+    }
     for (let i = 2; i < pick.curve.length; i += 2) a.path.push(pick.curve[i], pick.curve[i + 1]);
     last.d2 = a.path.length;
     last.curve = pick.curve;
@@ -2051,8 +2216,16 @@ export class Traffic {
       const [hw, hl] = sizeOf(v);
       const vx = Math.sin(v.heading), vy = -Math.cos(v.heading);
       const moving = v === p.vehicle && Math.abs(p.speed) > 0.3;
-      const offs = v.type === VehicleType.Car ? [-1.45, 0, 1.45] : [-0.45, 0.45];
-      for (const c of offs) obs.push(v.x + vx * c * (hl / 2.25), v.y + vy * c * (hl / 2.25), hw + 0.03, moving ? Math.abs(p.speed) : 0, v === p.vehicle ? -1 : -3, moving ? 0 : 1);
+      // Discs along its length out to its ends: a car's three; anything else as many as its length takes (a parked bike's
+      // two at ±0.18 m left its ends, 0.45 m each, unseen, and a car came by through one at 7 m/s, (598.6,-338.7), R89).
+      if (v.type === VehicleType.Car) for (const c of [-1.45, 0, 1.45]) obs.push(v.x + vx * c * (hl / 2.25), v.y + vy * c * (hl / 2.25), hw + 0.03, moving ? Math.abs(p.speed) : 0, v === p.vehicle ? -1 : -3, moving ? 0 : 1);
+      else {
+        const n = Math.max(2, Math.ceil(hl / hw)), reach = Math.max(0, hl - hw);
+        for (let i = 0; i < n; i++) {
+          const c = -reach + (2 * reach * i) / (n - 1);
+          obs.push(v.x + vx * c, v.y + vy * c, hw + 0.03, moving ? Math.abs(p.speed) : 0, v === p.vehicle ? -1 : -3, moving ? 0 : 1);
+        }
+      }
     });
   }
 
@@ -2163,7 +2336,9 @@ export class Traffic {
       if (p.junction >= 0 && !a.held.some((h) => h.node === p.junction)) {
         // At a signalled crossroads the stop line is behind the zebra crossing.
         const line = this.signals && this.signals.lightFor(p.leg) !== Light.None ? this.signals.stopBack(p.leg) : 0.5;
-        const gap = p.d1 - line - (a.d + spec.hl);
+        // (Where its arc begins before the cut, turnShape: the line there still, or short of the arc.)
+        const back = p.back ?? 0;
+        const gap = p.d1 + back - Math.max(line, back + 0.3) - (a.d + spec.hl);
         const stop = gap < 0.3 ? 0 : Math.sqrt(2 * 3.5 * Math.max(0, gap - 0.3));
         if (this.mustStop(a, p, gap)) {
           target = Math.min(target, stop);
@@ -2214,7 +2389,15 @@ export class Traffic {
     a.acc += (want - a.acc) * Math.min(1, dt * (want < -spec.brake * 0.6 ? 14 : 5));
     a.speed = Math.max(0, a.speed + a.acc * dt);
     if (target <= 0.05 && a.speed < 0.15) a.speed = a.acc = 0;
-    if (hit.dist < spec.gap * 0.5 && hit.id !== -2) a.speed = Math.min(a.speed, hit.speed * 0.5);
+    // Right up against something: down to half its speed as hard as the tyres hold (EMERGENCY × its brakes), never at
+    // once: a car came on a parked one alongside its path round a bend at 10 m/s and stood in one step (601,-340), then
+    // swung round where it stood (ISSUES R89).
+    // And closing on it faster than its brakes stop it short of that, down to its speed the same way, a little sooner.
+    if (hit.id !== -2) {
+      const closing = Math.max(0, a.speed - hit.speed), hard = a.speed - spec.brake * EMERGENCY * dt;
+      if (hit.dist < spec.gap * 0.5) a.speed = Math.max(Math.min(a.speed, hit.speed * 0.5), hard);
+      else if (hit.dist < spec.gap * 0.5 + (closing * closing) / (2 * spec.brake)) a.speed = Math.max(Math.min(a.speed, hit.speed), hard);
+    }
     // In the queue at a red light: waiting, but not stuck.
     a.red = red || (hit.id > 0 && hit.dist < 12 && byId.get(hit.id)?.red === true);
     // Creeping through a crowd still counts as waiting, so the creep continues.
@@ -3524,6 +3707,13 @@ export class Traffic {
     if (cut === p.d0) {
       this.layLeg(a, p, p.from);
       this.appendLane(a, p, p.from);
+    } else if (p.back) {
+      // (Its lane cut short for a turn's arc, turnShape: on to the lane's end again.)
+      const L = p.leg.edge.line.length;
+      this.graph.point(p.leg, L - this.cut(this.graph.endNode(p.leg), L), p.exit, tmp);
+      a.path.push(tmp[0], tmp[1]);
+      p.d1 = p.d2 = a.path.length;
+      p.back = 0;
     } else p.d2 = p.d1;
     a.ending = false;
     this.plan(a);
