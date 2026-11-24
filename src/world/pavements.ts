@@ -135,6 +135,8 @@ export class Pavements {
       if (e.elevated || e.a === e.b || terrain.cutHeightAt(e.line.pts[0], e.line.pts[1]) !== null) continue;
       const walk = walkWidth(e);
       if (!walk) continue;
+      // (Nor inside a junction, between a divided cross street's carriageways: RoadGraph.insideJunction, R88.)
+      if (graph.insideJunction(e)) continue;
       leg.edge = e;
       const fold = folded(e);
       const onRoad = (x: number, y: number) => inOther(x, y, e) || (fold && inSelf(x, y, e));

@@ -284,6 +284,9 @@ export class LaneFences {
       // (干将东路's is the plain steel railing of the centre lines.)
       if (e.kerbRail) lines.push({ e, off: e.w / 2 + 0.35, kind: Kind.Median, kerb: true });
       // Down the centre line, a railing or flower boxes (干将桥): put up from one carriageway of the pair (the one heading north or east).
+      // Not on a link between the two carriageways of a divided cross street: that is inside the junction (干将东路
+      // between 莫邪路's halves at 相门桥, boxes standing loose in the crossing: 丙1, ISSUES R88).
+      if ((e.median === 1 || e.median === 3) && graph.insideJunction(e)) continue;
       if (e.median === 1 || e.median === 3) {
         graph.point({ edge: e, dir: e.oneway }, e.line.length / 2, 0, tmp);
         if (tmp[2] * 0.6 + tmp[3] * 0.8 > 0) lines.push({ e, off: -e.w / 2 - 0.15, kind: e.median === 1 ? Kind.Median : Kind.Planter, centre: true });

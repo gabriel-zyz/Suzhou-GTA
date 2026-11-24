@@ -285,8 +285,13 @@ export function serialise(soFar) {
     for (const b of buildingsOut) built.fill([b.p]);
     for (let i = 0; i + 6 < infill.length; i += 7) built.fill([boxRing(infill[i], infill[i + 1], infill[i + 2], infill[i + 3], infill[i + 4])]);
     let lawns = 0;
+    // (Not on a stretch lying inside one junction, both ends on a cross street's carriageway: 干将东路 between 莫邪路's
+    // halves at 相门桥, open once the bridge was cut there, 丙1, ISSUES R88; it is all crossing, no lawn.)
+    const onOther = (r, x, y) => kept.some((o) => o !== r && o.n !== r.n && o.k <= 2 && !o.u && o.p.some((_, i) => i % 2 === 0 && i + 3 < o.p.length && (() => { const c = closestOnSegment(x, y, o.p[i], o.p[i + 1], o.p[i + 2], o.p[i + 3]); return Math.hypot(c[0] - x, c[1] - y) < o.w / 2 + 0.5; })()));
+    const lengthOf = (p) => { let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); return L; };
     for (const r of kept) {
       if (!GANJIANG.has(nameOf(r.n)) || r.k !== 0 || r.u || r.g !== 1 || !r.o) continue;
+      if (lengthOf(r.p) < 20 && onOther(r, r.p[0], r.p[1]) && onOther(r, r.p[r.p.length - 2], r.p[r.p.length - 1])) continue;
       const near = r.w / 2 + 0.3;
       let run = [];
       const flush = () => {

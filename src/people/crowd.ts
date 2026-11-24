@@ -45,6 +45,10 @@ const SPAWN_RADIUS = 80;
 const DESPAWN_RADIUS = 110;
 /** People may appear in view only beyond this distance. */
 const VISIBLE_SPAWN = 55;
+/** A moat bridge's stub to the street it meets is shorter than this (m): its pavement leads only to the deck (canWalk). */
+const BRIDGE_STUB = 25;
+/** A street shorter than this (m) left with no walkable street at either end next to a bridge stub is not walked (canWalk). */
+const STRANDED = 30;
 const RADIUS = 0.3;
 const RUN_SPEED = 4.2;
 /** Quick steps out of a vehicle's way. */
@@ -396,6 +400,7 @@ export class Crowd {
   /** Each edge's walked stretch from its a end (span), worked out once. */
   private readonly spans = new Map<number, [number, number]>();
   private readonly walkable = new Map<number, boolean>();
+  private readonly stranded = new Map<number, boolean>();
   /** Streets around the player: the stretch [from, to] of each inside the spawn radius, and how busy it should be. */
   private candidates: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
   private candidateTimer = 0;
@@ -614,6 +619,29 @@ export class Crowd {
   }
 
   private canWalk(e: GraphEdge): boolean {
+    let ok = this.stranded.get(e.id);
+    if (ok === undefined) {
+      // Nor a street left with no walkable street at either end once the bridge stubs and the links inside junctions
+      // are out: 莫邪路's 17 m from 娄门桥's head on to the moat, walked to and fro (丙1, ISSUES R88).
+      ok = this.walksAlone(e);
+      if (ok && e.line.length < STRANDED) {
+        let lost = false, on = false;
+        for (const node of [e.a, e.b]) {
+          for (const id of this.graph.nodes[node].edges) {
+            const o = this.graph.edges[id];
+            if (o === e) continue;
+            if (this.walksAlone(o)) on = true;
+            else if (o.k <= RoadClass.Minor && (this.graph.insideJunction(o) || (o.line.length < BRIDGE_STUB && (this.graph.bridgeEnds.has(o.a) || this.graph.bridgeEnds.has(o.b))))) lost = true;
+          }
+        }
+        if (lost && !on) ok = false;
+      }
+      this.stranded.set(e.id, ok);
+    }
+    return ok;
+  }
+
+  private walksAlone(e: GraphEdge): boolean {
     let ok = this.walkable.get(e.id);
     if (ok === undefined) {
       // Footpaths through buildings (indoor corridors, gateways) and paths mapped in water are out.
@@ -631,6 +659,12 @@ export class Crowd {
       // the short links inside a big crossroads are all carriageway.
       if (ok && e.k <= RoadClass.Minor && this.sidewalk(e, 1) < 0 && this.sidewalk(e, -1) < 0) ok = false;
       if (ok && e.k <= RoadClass.Minor && this.clear(e.a, e) + this.clear(e.b, e) > e.line.length) ok = false;
+      // Nor the stub between a moat bridge's deck end and the street it meets (丙1, ISSUES R88): walkers don't go over
+      // the moat bridges, so its pavement only leads to the deck and back, and they paced it to and fro (娄门桥东头).
+      if (ok && e.k <= RoadClass.Minor && e.line.length < BRIDGE_STUB && (this.graph.bridgeEnds.has(e.a) || this.graph.bridgeEnds.has(e.b))) ok = false;
+      // Nor a link inside one junction, between a divided cross street's carriageways: no pavement is drawn on it
+      // (RoadGraph.insideJunction, pavements.ts).
+      if (ok && this.graph.insideJunction(e)) ok = false;
       // Footpaths mapped down the middle of a carriageway (other than short crossings) are out.
       if (ok && e.k >= RoadClass.Pedestrian && e.line.length > 25) {
         let wet = 0;

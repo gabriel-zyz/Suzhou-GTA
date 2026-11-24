@@ -2,6 +2,11 @@ import { RoadClass, RoadStandard, isPaved, standardOf, type WorldData } from './
 import { SegmentGrid } from './segmentGrid';
 import { polyline, segmentAt, type Polyline } from './terrain';
 
+/** Longest edge RoadGraph.insideJunction counts as lying inside one junction (m). */
+const INSIDE_JUNCTION = 20;
+/** How far from a moat bridge's deck end a link inside a junction still counts as at its head (m). */
+const BRIDGE_HEAD = 40;
+
 // The street network as a graph for AI traffic and pedestrians. OSM ways
 // that meet share a vertex exactly (coordinates are rounded to 0.1 m), so
 // nodes sit at shared vertices and at way ends; edges are the polylines
@@ -227,6 +232,24 @@ export class RoadGraph {
   private readonly junctionCache = new Map<number, boolean>();
   private readonly widthCache = new Map<number, number>();
   private readonly clearCache = new Map<string, number>();
+
+  /**
+   * Whether one half of a divided street lies inside a junction at a moat bridge's head: short, both its ends junctions where the same divided cross street's
+   * two carriageways meet it (干将东路 between 莫邪路's halves at 相门桥, 丙1, ISSUES R88). No pavement nor centre
+   * railing or flower boxes there: it is all crossing.
+   */
+  insideJunction(e: GraphEdge): boolean {
+    if (e.k > RoadClass.Minor || !e.oneway || e.line.length >= INSIDE_JUNCTION || !this.isJunction(e.a) || !this.isJunction(e.b)) return false;
+    const cross = (node: number) => new Set(this.nodes[node].edges.map((id) => this.edges[id]).filter((o) => o !== e && o.k <= RoadClass.Minor && o.name >= 0 && o.name !== e.name).map((o) => o.name));
+    const A = cross(e.a), B = cross(e.b);
+    if (![...A].some((n) => B.has(n))) return false;
+    // Only at a moat bridge's head, where the bridge's street was cut and joined to the cross street (丙1): the same
+    // links at other divided crossings were drawn so before and are listed in ISSUES 待办 ⑤ for a batch of their own.
+    // (Either way through the junction: 莫邪路's east half between 干将东路's halves too, 30 m from the deck end.)
+    const ax = this.nodes[e.a].x, ay = this.nodes[e.a].y;
+    for (const n of this.bridgeEnds) if (Math.hypot(this.nodes[n].x - ax, this.nodes[n].y - ay) < BRIDGE_HEAD) return true;
+    return false;
+  }
 
   /** Where three or more streets (anything vehicles use) meet. */
   isJunction(node: number): boolean {

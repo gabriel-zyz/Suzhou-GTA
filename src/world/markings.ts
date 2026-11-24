@@ -490,6 +490,9 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
     // (A 路面表's stretches, RoadData.sg: painted by their codes, a dual carriageway's halves their share, ISSUES R64, R65.)
     const sgOn = !!e.sg;
     if (e.elevated || e.a === e.b || e.s === null || (e.s > RoadStandard.Street && !e.noParking && !sgOn) || e.gated) continue;
+    // (Nor a link inside a junction at a moat bridge's head, between a divided cross street's halves: all crossing, no
+    // lines, RoadGraph.insideJunction, 丙1 ISSUES R88.)
+    if (graph.insideJunction(e)) continue;
     const L = e.line.length;
     // Does it cross a flat deck anywhere?
     leg0.edge = e;

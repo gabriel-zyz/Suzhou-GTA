@@ -130,6 +130,17 @@ export class TurnLanes {
       }
     };
     walk(node, leg.edge, []);
+    // One way to each street out, the shortest across the junction: no going round its inner edges to come out
+    // where a straighter way does. At 惠济桥 (广济路 and 清塘路 both dual carriageways, crossed when 丙1 cut the bridge,
+    // ISSUES R88) a car in the left lane took a left that circled back across the junction, was put off it at the
+    // turn back (backWay) and went right instead, from the left lane.
+    const across = (r: Route) => r.legs.slice(0, -1).reduce((s, l) => s + l.edge.line.length, 0);
+    const best = new Map<number, Route>();
+    for (const r of out) {
+      const k = legKey(r.legs[r.legs.length - 1]), b = best.get(k);
+      if (!b || across(r) < across(b) - 1e-6) best.set(k, r);
+    }
+    out = out.filter((r) => best.get(legKey(r.legs[r.legs.length - 1])) === r);
     this.routeCache.set(key, out);
     return out;
   }

@@ -453,13 +453,26 @@ const LANES = {};
  * carriageways streetProfiles.mjs laid out section by section from the panorama (养育巷 one lane each way between its
  * belts, two at 干将路; 景德路 one, then two west of 学士街) — their widths already give the right count.
  */
+/**
+ * Marks the far-bank approaches moatCrossings.mjs cuts off a moat bridge's way (丙1, ISSUES R88): ordinary road now, but
+ * laneCounts leaves them out as it did while they were the bridge's. A symbol, so it never reaches the map.
+ */
+export const FAR_BANK = Symbol('far bank');
+/**
+ * Marks the pieces only the 丙1 cuts make (the far bank's deck end, the crossings on land, ISSUES R88): they stay last
+ * in the road list (roadNetwork's addRoad puts other roads before them, stationSquare clears them apart), so every road
+ * keeps the number it had before 丙1 and only those pieces are new numbers at the end. A symbol: never in the map.
+ */
+export const LATE_ROAD = Symbol('late road');
+
 export function laneCounts(roads, nameOf, measured = new Set(), inTown = () => true) {
   const width = (r) => (r.o ? r.w - (r.f ?? 0) - (r.v ?? 0) : r.w / 2);
   // Parking bays (R56), once the streets have their final kind (庆元坊 is made a street after classifyRoads).
   for (const r of roads) if (KERB_PARKING.has(nameOf(r.n)) && !r.o && r.s === STD.STREET && !r.lt) r.pk = 1;
   const groups = new Map();
   for (const r of roads) {
-    if (r.b || r.u || r.k > 1 || r.w < 4.5 || !nameOf(r.n)) continue;
+    // (Nor a moat bridge's far-bank approach, FAR_BANK: once part of its bridge way, b, ISSUES R88.)
+    if (r.b || r[FAR_BANK] || r.u || r.k > 1 || r.w < 4.5 || !nameOf(r.n)) continue;
     if (r.s !== STD.MAIN && r.s !== STD.STREET) continue;
     // (A piece whose count a 路面表 set, lt: build-mini's cutByRoadTables, R65.)
     if (r.lt) continue;

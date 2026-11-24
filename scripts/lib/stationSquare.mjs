@@ -13,6 +13,7 @@
 // what this writes; the numbers shared by both are in STATION_FRAME below and in `station` in the data.
 
 import { pointInRing, r1, signedArea, unflat } from './geometry.mjs';
+import { LATE_ROAD } from './roadStandard.mjs';
 
 /** The frame and the ground the square takes (u, v metres from the statue). */
 export const STATION_FRAME = {
@@ -156,21 +157,26 @@ export function buildStationSquare(d, log) {
   // Courtyard walls are numbered by run (yardCement): left alone unless some stand there.
   for (let i = 0; i + 3 < d.yardWalls.length; i += 4) if (gone([(d.yardWalls[i] + d.yardWalls[i + 2]) / 2, (d.yardWalls[i + 1] + d.yardWalls[i + 3]) / 2])) count('yard walls (kept!)', 1);
   // Roads: cut back to where they leave the cleared ground, pieces under 4 m dropped.
+  // (The LATE_ROAD pieces at the end, ISSUES R88, are cleared apart and put back last, so a dropped road's place is
+  // taken by the road that took it before they were made.)
   let cut = 0, dropped = 0;
-  for (const box of S.clear) {
-    for (let i = d.roads.length - 1; i >= 0; i--) {
-      const r = d.roads[i];
+  const lateRoads = d.roads.filter((r) => r[LATE_ROAD]);
+  if (lateRoads.length) d.roads.splice(0, d.roads.length, ...d.roads.filter((r) => !r[LATE_ROAD]));
+  for (const roads of [d.roads, lateRoads]) for (const box of S.clear) {
+    for (let i = roads.length - 1; i >= 0; i--) {
+      const r = roads[i];
       const pts = unflat(r.p);
       if (!pts.some(gone) && !pts.some((p, j) => j > 0 && crossesBox(F, pts[j - 1], p, box))) continue;
       const pieces = clipOutside(F, pts, box);
       const keep = pieces.filter((q) => q.length >= 2 && pathLength(q) >= 4);
-      if (!keep.length) { d.roads[i] = d.roads[d.roads.length - 1]; d.roads.pop(); dropped++; continue; }
+      if (!keep.length) { roads[i] = roads[roads.length - 1]; roads.pop(); dropped++; continue; }
       if (keep.length === 1 && keep[0].length === pts.length && keep[0].every((q, k) => q[0] === pts[k][0] && q[1] === pts[k][1])) continue;
       r.p = keep[0].flat().map(r1);
-      for (const q of keep.slice(1)) d.roads.push({ ...r, p: q.flat().map(r1) });
+      for (const q of keep.slice(1)) roads.push({ ...r, p: q.flat().map(r1) });
       cut++;
     }
   }
+  d.roads.push(...lateRoads);
   count('roads cut back', cut);
   count('roads dropped', dropped);
   log(`[mini] 苏州站南广场: cleared ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', ')}`);

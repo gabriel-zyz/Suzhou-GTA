@@ -171,6 +171,90 @@ async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, 
   return { lines, fails };
 }
 
+/**
+ * Check 2 at the moat bridges' ends (丙1, ISSUES R88): a moat deck's carriageways are no graph edges, so the grid above
+ * skips them (deckAt). Along each of a deck's carriageways (`cw`, the lane's middle), every BH_STEP m: over the deck no
+ * pavement; past the deck's end, where a car street crosses its line within BH_REACH m, on into that street up to its
+ * middle (a divided street's two carriageways: up to the middle between them) every point on a carriageway
+ * (carriagewayAt, no deckAt to fall back on) and on no pavement. On 13fa485's map 娄门桥 and 相门桥 ran over 莫邪路's
+ * pavement and five more bridges met their cross street with no junction (the pavement ran on across them). One spot
+ * per deck end and carriageway, at its first bad point.
+ */
+function bridgeHeads(world, pavements, carriagewayAt, add) {
+  const BH_STEP = 0.25, BH_REACH = 40, BH_PAIR = 20, BH_ON = 2.5;
+  const cars = world.roads.filter((r) => r.k <= 2 && !r.bx);
+  const nameOf = (r) => (r.n >= 0 ? world.names[r.n] : '无名路');
+  // Where the segment p + t·d, 0 ≤ t ≤ L, crosses a road's line: [{ t, r }].
+  const hits = (px, py, dx, dy, L) => {
+    const out = [];
+    for (const r of cars) for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const ax = r.p[j], ay = r.p[j + 1], ex = r.p[j + 2] - ax, ey = r.p[j + 3] - ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((ax - px) * ey - (ay - py) * ex) / den, u = ((ax - px) * dy - (ay - py) * dx) / den;
+      if (t >= 0 && t <= L && u >= 0 && u <= 1) out.push({ t, r });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  };
+  for (const m of world.moatBridges ?? []) {
+    const P = [];
+    for (let i = 0; i + 1 < m.p.length; i += 2) P.push([m.p[i], m.p[i + 1]]);
+    // The deck's own name: the bridge way nearest its middle.
+    const mid = P[Math.floor(P.length / 2)];
+    let own = null, od = Infinity;
+    for (const r of world.roads) if (r.bx) for (let j = 0; j + 3 < r.p.length; j += 2) {
+      const ax = r.p[j], ay = r.p[j + 1], ex = r.p[j + 2] - ax, ey = r.p[j + 3] - ay, l2 = ex * ex + ey * ey || 1;
+      const u = Math.max(0, Math.min(1, ((mid[0] - ax) * ex + (mid[1] - ay) * ey) / l2)), d = Math.hypot(mid[0] - ax - ex * u, mid[1] - ay - ey * u);
+      if (d < od) { od = d; own = r; }
+    }
+    const lanes = [];
+    for (let k = 0; k + 4 < m.cw.length; k += 5) lanes.push(m.cw[k]);
+    for (const off of lanes) {
+      // Over the deck: no pavement under its carriageway.
+      let bad = null;
+      for (let i = 0; i + 1 < P.length && !bad; i++) {
+        const [ax, ay] = P[i], [bx, by] = P[i + 1], L = Math.hypot(bx - ax, by - ay) || 1, tx = (bx - ax) / L, ty = (by - ay) / L;
+        for (let s = 0; s <= L && !bad; s += BH_STEP) { const x = ax + tx * s + ty * off, y = ay + ty * s - tx * off; if (pavements.contains(x, y)) bad = [x, y]; }
+      }
+      if (bad) add('桥头不通', bad[0], bad[1], `${nameOf(own)}的护城河桥面车道下面有人行道（车道偏 ${off} m）`);
+      for (const end of [0, 1]) {
+        const [ex, ey] = end ? P[P.length - 1] : P[0], [qx, qy] = end ? P[P.length - 2] : P[1], L = Math.hypot(ex - qx, ey - qy) || 1;
+        // Out along the deck's line from its end; the lane to the right of the line by `off` (moatCrossings.mjs cw).
+        const tx = (ex - qx) / L, ty = (ey - qy) / L, sgn = end ? 1 : -1, sx = ex + sgn * ty * off, sy = ey - sgn * tx * off;
+        // On along the street: each step goes the way of the nearest piece of a street of the bridge's name (its line
+        // bends: 清塘路), straight on where there is none within BH_ON; the crossings met on the way, [{ s, r }].
+        const pts = [], met = [];
+        let x = sx, y = sy, dx = tx, dy = ty;
+        for (let s = 0; s <= BH_REACH; s += BH_STEP) {
+          pts.push([x, y, s]);
+          let best = null;
+          for (const r of world.roads) {
+            if (r.k > 2 || (own && r.n >= 0 ? r.n !== own.n : r !== own)) continue;
+            for (let j = 0; j + 3 < r.p.length; j += 2) {
+              const ax = r.p[j], ay = r.p[j + 1], ex2 = r.p[j + 2] - ax, ey2 = r.p[j + 3] - ay, l2 = ex2 * ex2 + ey2 * ey2 || 1;
+              const u = Math.max(0, Math.min(1, ((x - ax) * ex2 + (y - ay) * ey2) / l2)), d = Math.hypot(x - ax - ex2 * u, y - ay - ey2 * u);
+              const l = Math.sqrt(l2), c = (ex2 * dx + ey2 * dy) / l;
+              if (d < BH_ON && Math.abs(c) > 0.7 && (!best || d < best.d)) best = { d, ux: (ex2 / l) * Math.sign(c), uy: (ey2 / l) * Math.sign(c) };
+            }
+          }
+          if (best) { dx = best.ux; dy = best.uy; }
+          for (const h of hits(x, y, dx, dy, BH_STEP)) if (h.r.n !== own?.n || h.r.n < 0) met.push({ s: s + h.t, r: h.r });
+          x += dx * BH_STEP; y += dy * BH_STEP;
+        }
+        if (!met.length) continue;
+        const pair = met.find((h) => h.r !== met[0].r && h.r.n === met[0].r.n && h.r.n >= 0 && h.s - met[0].s < BH_PAIR);
+        const D = pair ? (met[0].s + pair.s) / 2 : met[0].s;
+        let first = null;
+        for (const [x, y, s] of pts) {
+          if (s > D + 1e-6 || first) break;
+          const cw = carriagewayAt(x, y, 0), pv = pavements.contains(x, y);
+          if (!cw || pv) first = [x, y, s, cw ? '在人行道上' : pv ? '不在车行道上、在人行道上' : '不在车行道上'];
+        }
+        if (first) add('桥头不通', first[0], first[1], `${nameOf(own)}的护城河桥${end ? '尾' : '头'}到${nameOf(met[0].r)}中线 ${D.toFixed(1)} m，第 ${first[2].toFixed(2)} m ${first[3]}（车道偏 ${off} m）`);
+      }
+    }
+  }
+}
+
 async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
@@ -191,6 +275,12 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     for (let i = 0; i < n; i++) { const j = (i + 1) % n; things.push([label, b.p[i * 2], b.p[i * 2 + 1], b.p[j * 2], b.p[j * 2 + 1]]); }
   }
   for (const [label, list] of Object.entries(solids)) segsOf(label, list);
+  // (The signal poles too, and none on a moat bridge's deck: the deck's lanes are no graph edges, 丙1, ISSUES R88.)
+  const sp = g.signals?.poles ?? [];
+  for (let i = 0; i + 1 < sp.length; i += 2) {
+    things.push(['红绿灯杆', sp[i], sp[i + 1], sp[i], sp[i + 1]]);
+    if (terrain.deckAt(sp[i], sp[i + 1])) add('车行道上有东西', sp[i], sp[i + 1], '红绿灯杆立在护城河桥面上');
+  }
   const t = world.trees;
   for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) if (!terrain.deckAt(t[i], t[i + 1])) things.push(['树', t[i], t[i + 1], t[i], t[i + 1]]);
   const seen = new Set();
@@ -248,6 +338,32 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       }
     }
   }
+  // Nor any pavement or median slab on a link inside one junction, between a divided cross street's carriageways
+  // (RoadGraph.insideJunction: 干将东路 between 莫邪路's halves at 相门桥, 丙1, ISSUES R88): sampled across its
+  // carriageway and 2 m into the median on its left, over its middle half (the cross street's own median noses reach
+  // its ends), so a change in pavements.ts that draws them again shows here. (In the median only between its two
+  // halves, both inside: a wide median the cross street keeps, 北环东路's at 齐门路, is its own.)
+  const inside = new Set(graph.edges.filter((e) => graph.insideJunction(e)));
+  const greensNear = world.green.map((q) => { const p = q.p; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); } return { p, x0, y0, x1, y1 }; })
+    .filter((q) => [...inside].some((e) => e.line.pts[0] > q.x0 - 30 && e.line.pts[0] < q.x1 + 30 && e.line.pts[1] > q.y0 - 30 && e.line.pts[1] < q.y1 + 30));
+  const twin = (e, x, y) => { let t = false; graph.forEachNear(x, y, 8, (o, _s, d) => { if (!t && o !== e && inside.has(o) && o.name === e.name && d < o.w / 2 + 2.5) t = true; }); return t; };
+  for (const e of inside) {
+    const L = e.line.length, leg = { edge: e, dir: 1 }, half = e.w / 2, w0 = e.oneway > 0 ? -half - 2 : -half, w1 = e.oneway > 0 ? half : half + 2;
+    for (let s = L / 4; s <= (3 * L) / 4; s += 0.5) {
+      for (let w = w0; w <= w1 + 1e-6; w += 0.5) {
+        graph.point(leg, s, w, out);
+        const x = out[0], y = out[1];
+        if (!terrain.deckAt(x, y) && pavements.contains(x, y) && (Math.abs(w) <= half || twin(e, x, y))) cells.人行道压车行道.set(`${Math.round(x)},${Math.round(y)}`, [x, y, `${roadName(e)}夹在路口里的一段`]);
+        // Nor a lawn or bare ground there between its two halves: the whole box is asphalt (junctionFills.ts, R88).
+        if (Math.abs(w) > half && twin(e, x, y) && !terrain.deckAt(x, y)) {
+          let road = false;
+          graph.forEachNear(x, y, 16, (o, _s, d) => { if (!road && !o.elevated && d < o.w / 2) road = true; });
+          const lawn = greensNear.some((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1 && inRing(x, y, q.p));
+          if (lawn || (!road && !terrain.junctionFillAt(x, y))) cells.车行道上一块别的路面.set(`${Math.round(x)},${Math.round(y)}`, [x, y, `${roadName(e)}夹在路口里的一段两幅中间${lawn ? '是草地' : '露底'}`]);
+        }
+      }
+    }
+  }
   for (const [cat, map] of Object.entries(cells)) {
     // Patches: cells joined at a side or corner; one of PATCH m² or more counts.
     const left = new Set(map.keys());
@@ -265,6 +381,7 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       add(cat, sx / group.length, sy / group.length, `${map.get(k0)[2]}，约 ${group.length} m²`);
     }
   }
+  bridgeHeads(world, pavements, carriagewayAt, add);
 
   // ----- 5. no house standing in the water: a building's footprint over a river, canal, moat or pond (terrain.inWater) -----
   // (A house on the bank may put its back wall on the water's edge, as the old town's canal-side houses do, and a

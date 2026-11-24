@@ -267,7 +267,11 @@ export class Signals {
         y += nodes[n].y / group.length;
         this.nodeOf.set(n, ix);
       }
-      const offset = ((Math.sin(group[0] * 12.9898) * 43758.5453) % 1 + 1) % 1 * CYCLE;
+      // The phase is dealt by where the crossing is (its centre to 10 m), not its first node's number: a change that
+      // renumbers the nodes (丙1's bridge heads, R88: 88 of 143 crossings changed phase) would otherwise reshuffle the
+      // lights all over town.
+      const gx = Math.round(x / 10), gy = Math.round(y / 10);
+      const offset = ((Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453) % 1 + 1) % 1 * CYCLE;
       this.intersections.push({ nodes: group, approaches, axis: [axis.tx, axis.ty], offset, x, y });
       for (const ap of approaches) this.approachOf.set(ap.leg.edge.id * 2 + (ap.leg.dir > 0 ? 1 : 0), [ix, ap.phase]);
     }
@@ -509,6 +513,15 @@ export class Signals {
    * lamps on the back of the head of the traffic coming the other way, which the first car at the stop line sees
    * across the junction (its own head is above and behind its windscreen by then).
    */
+  /** Whether (x, y) is on the carriageway of a car road other than `own` (a pole there would stand in the traffic). */
+  private onCarriageway(x: number, y: number, own: GraphEdge | null): boolean {
+    let on = false;
+    this.graph.forEachNear(x, y, 20, (f, _s, dist) => {
+      if (!on && f !== own && !f.elevated && f.k <= RoadClass.Minor && dist < f.w / 2) on = true;
+    });
+    return on;
+  }
+
   private build(terrain: Terrain): void {
     this.poles.length = 0;
     const poles: THREE.Matrix4[] = [], arms: THREE.Matrix4[] = [], heads: THREE.Matrix4[] = [], lamps: THREE.Matrix4[] = [];
@@ -547,6 +560,10 @@ export class Signals {
         if (L < back + 2) continue;
         this.graph.point(ap.leg, L - back, e.w / 2 + 0.8, tmp);
         const x = tmp[0], y = tmp[1], tx = tmp[2], ty = tmp[3];
+        // Not on a carriageway: the short approach off a moat bridge puts its kerb on the deck's lanes or the cross
+        // street's (丙1, ISSUES R88). That approach does without a pole of its own; the head across the junction
+        // lights its back to it, or a pole on the far kerb faces it.
+        if (terrain.deckAt(x, y) || this.onCarriageway(x, y, e)) continue;
         const h = terrain.heightAt(x, y);
         // Facing the oncoming traffic: local +z toward (-tx, -ty) on the map, i.e. (-tx, ty) in the scene.
         q.setFromAxisAngle(up, Math.atan2(-tx, ty));
@@ -617,6 +634,7 @@ export class Signals {
       }
       if (far < 0) continue;
       const x = sx + a.tx * far, y = sy + a.ty * far;
+      if (terrain.deckAt(x, y) || this.onCarriageway(x, y, null)) continue;
       const h = terrain.heightAt(x, y);
       q.setFromAxisAngle(up, Math.atan2(-a.tx, a.ty));
       // A shorter pole than the mast arms', the head on it at about 3.6 m.

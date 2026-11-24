@@ -25,7 +25,8 @@ const MAX_REACH = 14;
 
 export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> = new Set()): JunctionFill[] {
   interface Arm { r: RoadData; pts: number[]; hw: number; out: number }
-  const nodes = new Map<string, { x: number; y: number; arms: Arm[]; ends: number }>();
+  interface Node { x: number; y: number; arms: Arm[]; ends: number }
+  const nodes = new Map<string, Node>();
   const at = (x: number, y: number) => {
     const k = `${x},${y}`;
     let n = nodes.get(k);
@@ -56,6 +57,7 @@ export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> =
     }
   });
   const fills: JunctionFill[] = [];
+  const hullPts = new Map<Node, [number, number][]>();
   for (const n of nodes.values()) {
     // Only where a street ends, and a street for traffic is among them.
     if (!n.ends || n.arms.length < 2) continue;
@@ -87,9 +89,45 @@ export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> =
     const y = Math.min(...n.arms.map((a) => (isPaved(standardOf(a.r)) || a.r.hb ? roadLevel(RoadStandard.Pedestrian, RoadClass.Pedestrian) : roadLevel(a.r.s, a.r.k)))) - 0.005;
     const s = Math.min(...asphalt.map((a) => Math.min(standardOf(a.r)!, RoadStandard.Lane))) as RoadStandard;
     fills.push({ ring, y, s });
+    hullPts.set(n, pts);
+  }
+  // At a moat bridge's head where two divided streets cross (相门桥: 干将东路 over 莫邪路's two halves, 丙1, ISSUES R88), the
+  // fills of the four corners leave the middle, between the medians, bare: one more fill over the whole box, its corners
+  // joined by the short one-way links inside it. (Only there: elsewhere such boxes are as they were, ISSUES 待办 ⑤.)
+  const heads: [number, number][] = [];
+  roads.forEach((r) => { if (r.bx && r.p.length >= 4) heads.push([r.p[0], r.p[1]], [r.p[r.p.length - 2], r.p[r.p.length - 1]]); });
+  const parent = new Map<Node, Node>();
+  const root = (n: Node): Node => { let r = n; while (parent.get(r) !== r) r = parent.get(r)!; return r; };
+  for (const n of hullPts.keys()) parent.set(n, n);
+  roads.forEach((r, i) => {
+    if (elevated.has(i) || !r.o || r.k > RoadClass.Minor || r.p.length < 4) return;
+    // Each stretch between two corners along the street, its own way or a stretch of a longer one.
+    let prev: Node | undefined, L = 0;
+    for (let j = 0; j < r.p.length; j += 2) {
+      if (j) L += Math.hypot(r.p[j] - r.p[j - 2], r.p[j + 1] - r.p[j - 1]);
+      const n = nodes.get(`${r.p[j]},${r.p[j + 1]}`);
+      if (!n || !hullPts.has(n)) continue;
+      if (prev && L < BOX_LINK && heads.some(([x, y]) => Math.min(Math.hypot(x - n.x, y - n.y), Math.hypot(x - prev!.x, y - prev!.y)) < BOX_HEAD)) parent.set(root(prev), root(n));
+      prev = n;
+      L = 0;
+    }
+  });
+  const groups = new Map<Node, Node[]>();
+  for (const n of hullPts.keys()) { const r = root(n); (groups.get(r) ?? groups.set(r, []).get(r)!).push(n); }
+  for (const list of groups.values()) {
+    if (list.length < 3) continue;
+    const ring = hull(list.flatMap((n) => hullPts.get(n)!));
+    const ys = list.flatMap((n) => n.arms.map((a) => (isPaved(standardOf(a.r)) || a.r.hb ? roadLevel(RoadStandard.Pedestrian, RoadClass.Pedestrian) : roadLevel(a.r.s, a.r.k))));
+    const ss = list.flatMap((n) => n.arms.map((a) => standardOf(a.r)).filter((s): s is RoadStandard => s !== null && !isPaved(s)));
+    if (ring.length >= 6 && ss.length) fills.push({ ring, y: Math.min(...ys) - 0.006, s: Math.min(...ss.map((s) => Math.min(s, RoadStandard.Lane))) as RoadStandard });
   }
   return fills;
 }
+
+/** Longest one-way link joining the corners of a junction box at a moat bridge's head (m). */
+const BOX_LINK = 20;
+/** How near a moat bridge's deck end a junction box's corner is (m). */
+const BOX_HEAD = 40;
 
 /** Unit direction of a polyline leaving its first point (over its first 3 m, past a short first piece). */
 function dirOf(p: number[]): [number, number] {

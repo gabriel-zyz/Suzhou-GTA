@@ -9,7 +9,7 @@
 //   MOUTH_YARD_FRAME, profiled, roadProfiles
 import { divideStreet, separateCarriageways } from '../lib/carriageways.mjs';
 import { applyRoadProfiles, carriagewayWidth, locateProfiles, PROFILES, sectionEnd, streetAxis, wayOf } from '../lib/streetProfiles.mjs';
-import { driveThroughPaved, fixMappedLanes, walkedLanes } from '../lib/roadStandard.mjs';
+import { driveThroughPaved, fixMappedLanes, LATE_ROAD, walkedLanes } from '../lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, pointInRing } from '../lib/geometry.mjs';
 
 export function roadNetwork(soFar) {
@@ -24,7 +24,15 @@ export function roadNetwork(soFar) {
 
   const kept = [];
   /** The parts after roadNetwork add, drop and replace roads only through these (what they change on a road itself, and what lib functions change, is not counted). */
-  const addRoad = (...a) => kept.push(...a), spliceRoads = (...a) => kept.splice(...a), setRoad = (i, v) => { kept[i] = v; };
+  // (A road added goes before the LATE_ROAD pieces at the end, which stay last: ISSUES R88.)
+  const addRoad = (...a) => {
+    for (const r of a) {
+      if (r[LATE_ROAD]) { kept.push(r); continue; }
+      let at = kept.length;
+      while (at && kept[at - 1][LATE_ROAD]) at--;
+      if (at === kept.length) kept.push(r); else kept.splice(at, 0, r);
+    }
+  }, spliceRoads = (...a) => kept.splice(...a), setRoad = (i, v) => { kept[i] = v; };
   // 去折返尖角 (red7 批三, ISSUES R84): the eight turn-backs over 135° on 无名30 #3083, 无名39 #3093, 无名34 #2925 and 无名44
   // #2164 that the first 清路线 (cleanRoutes, below) never took — on the compact map's points (folds.mjs's reading, the
   // 11-20 census; the other twelve the census found are left, 待办 ⑤). At the end of every lap (foldStep, from lap) a

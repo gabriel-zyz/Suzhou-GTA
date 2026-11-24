@@ -2229,9 +2229,17 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const onGround = () => Math.abs(player.position.y - terrain.heightAt(player.position.x, -player.position.z, player.position.y)) < 0.03;
     // Over the railings and flower boxes, a spread of them round the town.
     let vaults = 0, tried = 0;
-    const n = f.z.length, stride = Math.max(1, Math.floor(n / 40));
-    for (let i = 0; i < n && tried < 40; i += stride) {
-      if (f.state[i] !== 0) continue;
+    // Picked by where they stand (a hash of the middle, 0.1 m), not every n/40-th by number: 丙1's cut bridges (R88)
+    // took a few railings off the bridge heads and every pick after them moved on, to an old miss at (145,-148).
+    const place = (i: number) => {
+      const x = Math.round((f.seg[i * 4] + f.seg[i * 4 + 2]) * 5), y = Math.round((f.seg[i * 4 + 1] + f.seg[i * 4 + 3]) * 5);
+      let t = Math.imul(x ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(y ^ 0x7f4a7c15, 0xc2b2ae35);
+      t = Math.imul(t ^ (t >>> 13), 0x27d4eb2d);
+      return (t ^ (t >>> 15)) >>> 0;
+    };
+    const picks = [...Array(f.z.length).keys()].filter((i) => f.state[i] === 0).map((i) => ({ i, h: place(i) })).sort((p, q) => p.h - q.h || p.i - q.i);
+    for (const { i } of picks) {
+      if (tried >= 40) break;
       const ax = f.seg[i * 4], ay = f.seg[i * 4 + 1], bx = f.seg[i * 4 + 2], by = f.seg[i * 4 + 3];
       const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
       for (const s of f.kind[i] === 2 ? [0.7, 2.6] : [len / 2]) {
@@ -4490,7 +4498,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           const { leg, px, py } = pr, L = leg.edge.line.length, t = Math.max(1, L - (pr.kind === '断头' ? 75 : 45));
           const lanes: number[] = T.lanes(proto.cls, leg.edge);
           if (!lanes.length) continue;
-          Math.random = seeded(900 + leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0) + pr.seed * 100003 + (pr.kind === '对岸看桥' ? 50021 : 0));
+          // Seeded by where the leg ends, not its edge id: a change that renumbers the roads (丙1's cut bridges, R88)
+          // would otherwise deal every probe in town a new seed and move reports far from the change.
+          const ne = N[endOf(leg)];
+          Math.random = seeded(900 + Math.round(ne.x * 10) * 7919 + Math.round(ne.y * 10) * 104729 + (leg.dir > 0 ? 1 : 0) + pr.seed * 100003 + (pr.kind === '对岸看桥' ? 50021 : 0));
           T.reset();
           g.crowd.reset();
           signals.time = 0;

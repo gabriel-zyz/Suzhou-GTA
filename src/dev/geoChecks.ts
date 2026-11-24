@@ -394,7 +394,21 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
         graph.forEachNear(x, y, 16, (e: GraphEdge, _s: number, d: number) => { if (carEdge(e) && d - e.w / 2 < best) { best = d - e.w / 2; own = e; } });
         const ownName = own ? world.roads[(own as GraphEdge).road].n : -2;
         const on = carriagewayAt(x, y, 0.1, (o) => o.road === (own as GraphEdge | null)?.road || (kind === 1 && world.roads[o.road].n === ownName && ownName >= 0));
-        if (on) bad.push([x, y]);
+        if (on) { bad.push([x, y]); continue; }
+        // Nor standing loose inside a junction: between the two carriageways of a divided cross street, met within
+        // 12 m both ways along the panel, on bare asphalt (干将东路's flower boxes between 莫邪路's halves at 相门桥, 丙1,
+        // ISSUES R88; one on the refuge island where two medians cross, 人民路×南门路, is right).
+        const ux = seg[i * 4 + 2] - seg[i * 4], uy = seg[i * 4 + 3] - seg[i * 4 + 1], ul = Math.hypot(ux, uy) || 1;
+        const meet = (sg: number): number => {
+          for (let d = 1; d <= 12; d += 0.5) {
+            const hit = carriagewayAt(x + (ux / ul) * d * sg, y + (uy / ul) * d * sg, 0.1, (o) => world.roads[o.road].n === ownName);
+            if (hit) return world.roads[hit.road].n;
+          }
+          return -9;
+        };
+        if (g.pavements.contains(x, y)) continue;
+        const ahead = meet(1);
+        if (ahead >= 0 && meet(-1) === ahead) bad.push([x, y]);
       }
       return { value: bad.length, detail: [`共 ${n} 片`, ...(bad.length ? [places(bad)] : [])] };
     });

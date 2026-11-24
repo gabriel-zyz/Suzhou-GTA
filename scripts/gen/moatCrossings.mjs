@@ -7,9 +7,39 @@
 //   names (by nameIndex), kept (by addRoad spliceRoads), green (by addGreen)
 // Gives: moatBridges, moatLamps, moatLanterns, onMoatDeck
 import { cleanRoutes } from '../lib/routeClean.mjs';
-import { frontOf, walkOf } from '../lib/roadStandard.mjs';
+import { FAR_BANK, frontOf, LATE_ROAD, walkOf } from '../lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, pointInRing, r1, signedArea, unflat } from '../lib/geometry.mjs';
 import { MOAT_BRIDGES } from './data/moatCrossings.mjs';
+
+/** Where two polylines (flat [x, y, ...]) cross: [[x, y], ...]. */
+function crossPoints(p, q) {
+  const out = [];
+  for (let i = 0; i + 3 < p.length; i += 2) for (let j = 0; j + 3 < q.length; j += 2) {
+    const ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay, cx = q[j], cy = q[j + 1], ex = q[j + 2] - cx, ey = q[j + 3] - cy;
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((cx - ax) * ey - (cy - ay) * ex) / den, u = ((cx - ax) * dy - (cy - ay) * dx) / den;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([ax + dx * t, ay + dy * t]);
+  }
+  return out;
+}
+
+/** The crossings of two polylines at no point of both. */
+function missedCrossings(p, q) {
+  const has = (l, [x, y]) => { for (let j = 0; j < l.length; j += 2) if (Math.abs(l[j] - x) < 1e-6 && Math.abs(l[j + 1] - y) < 1e-6) return true; return false; };
+  return crossPoints(p, q).filter((X) => !(has(p, X) && has(q, X)));
+}
+
+/** Puts point P into the polyline p (flat) on its nearest piece, unless it is one of p's points already. */
+function putPoint(p, [x, y]) {
+  let best = null;
+  for (let j = 0; j + 3 < p.length; j += 2) {
+    if ((p[j] === x && p[j + 1] === y) || (p[j + 2] === x && p[j + 3] === y)) return;
+    const d = closestOnSegment(x, y, p[j], p[j + 1], p[j + 2], p[j + 3])[2];
+    if (!best || d < best.d) best = { d, j };
+  }
+  p.splice(best.j + 2, 0, x, y);
+}
 
 export function moatCrossings(soFar) {
   const { lap, boundary, wet, kept, nameOf, segsCross, nameIndex, addWalkways, pois, log, spliceRoads, vkey, addRoad,
@@ -52,6 +82,11 @@ export function moatCrossings(soFar) {
       }
       const stretch = (p, q) => { const L = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1; return [p[0] + ((p[0] - q[0]) / L) * 10, p[1] + ((p[1] - q[1]) / L) * 10]; };
       c = [stretch(c[0], c[1]), ...c, stretch(c[c.length - 1], c[c.length - 2])];
+      const walk = B.corridor ? 0 : walkOf(A);
+      // The car streets the bridge ways cross on land (莫邪路 at 娄门桥 and 相门桥, 广济路, 东汇路, 南门路: ISSUES 丙1 R88):
+      // the deck stops short of their pavements, and below the ways are cut there and meet them in an ordinary junction.
+      // (Out of town, on dry land, where the two have no point in common: in town OSM's ways share their crossings.)
+      const crossers = kept.filter((o) => !o.bx && o.k <= 2 && !o.u && !o.ar && !ways.includes(o) && ways.some((r) => missedCrossings(r.p, o.p).some(([x, y]) => !wetAt(x, y) && !pointInRing([x, y], unflat(boundary)))));
       // Only over the moat: where the carriageways themselves are over water, around where they cross the
       // town's edge (between 干将路's carriageways the line runs down 干将河 into the town).
       {
@@ -87,23 +122,39 @@ export function moatCrossings(soFar) {
               return d + r.w / 2 <= half + 0.6;
             });
           };
+          // Nor onto a street it crosses: the deck's end, all across, outside that street's carriageway and pavements.
+          const clear = (t) => {
+            if (!crossers.length) return true;
+            const [x, y, tx, ty] = at(t);
+            for (let k = -4; k <= 4; k++) {
+              const px = x + ty * (half + walk) * (k / 4), py = y - tx * (half + walk) * (k / 4);
+              for (const o of crossers) for (let j = 0; j + 3 < o.p.length; j += 2) if (closestOnSegment(px, py, o.p[j], o.p[j + 1], o.p[j + 2], o.p[j + 3])[2] < o.w / 2 + walkOf(o)) return false;
+            }
+            return true;
+          };
           const past = (t0, dir) => {
             let t = t0;
-            while (Math.abs(t - t0) < 11 && t + dir >= 0 && t + dir <= total && fits(t + dir)) t += dir;
+            while (Math.abs(t - t0) < 11 && t + dir >= 0 && t + dir <= total && fits(t + dir) && clear(t + dir)) t += dir;
             return t;
           };
           const from = Math.max(0, past(lastWet(-1), -1)), to = Math.min(total, past(lastWet(1), 1));
           // Where the deck comes down on the town's side: the bridge ways are cut there below, and on from it they are
           // the street, with its pavements and lines (ISSUES R46).
-          const townEnd = [at(from), at(to)].find(([x, y]) => pointInRing([x, y], unflat(boundary)));
+          const deckEnds = [at(from), at(to)], townEnd = deckEnds.find(([x, y]) => pointInRing([x, y], unflat(boundary)));
           if (townEnd) for (const r of ways) r.deckEnd = townEnd.slice(0, 2);
+          // And where it comes down on the far bank: on from there they are the street too (丙1).
+          const farEnd = townEnd && deckEnds.find((e) => e !== townEnd);
+          if (farEnd) for (const r of ways) r.deckOut = farEnd.slice(0, 2);
+          if (crossers.length) {
+            for (const r of ways) r.meets = crossers;
+            log(`[mini] moat bridge ${B.bridge ?? B.road} meets on the far bank ${crossers.map((o) => nameOf(o.n) || '无名').join(' ')}${!clear(from) || !clear(to) ? '; its deck over the water reaches one of them' : ''}`);
+          }
           const clipped = [at(from).slice(0, 2)];
           for (let i = 1; i < c.length - 1; i++) if (cum[i] > from && cum[i] < to) clipped.push(c[i]);
           clipped.push(at(to).slice(0, 2));
           c = clipped;
         }
       }
-      const walk = B.corridor ? 0 : walkOf(A);
       const w = 2 * (half + walk);
       // The carriageways across it, right of its line positive: offset, width, direction along the line
       // (0 both ways), and the non-motor lane railed off or painted off.
@@ -180,12 +231,16 @@ export function moatCrossings(soFar) {
     for (const r of kept) if (!r.bx) for (const j of [0, r.p.length - 2]) endsAt.add(vkey(r.p[j], r.p[j + 1]));
     let cut = 0;
     const pieces = [], where = [];
-    let decked = 0;
+    let decked = 0, deckedOut = 0;
+    const met = [], fresh = new Set(), late = [];
     for (const r of kept) {
       if (!r.bx) continue;
-      // Also where its deck comes down on the town's side, more than 3 m short of its end (R46): a point put in there.
-      if (r.deckEnd) {
-        const [ex, ey] = r.deckEnd;
+      // Also where its deck comes down on the town's side, more than 3 m short of its end (R46), and on the far bank (丙1):
+      // a point put in there.
+      const inner = pointInRing([r.p[0], r.p[1]], unflat(boundary)) ? 0 : 1;
+      for (const [end, side] of [[r.deckEnd, inner], [r.deckOut, 1 - inner]]) {
+        if (!end) continue;
+        const [ex, ey] = end;
         let best = null;
         for (let j = 0; j + 3 < r.p.length; j += 2) {
           const q = closestOnSegment(ex, ey, r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3]);
@@ -193,36 +248,76 @@ export function moatCrossings(soFar) {
         }
         const [qx, qy] = best.q.map(r1);
         const ends = [[r.p[0], r.p[1]], [r.p[r.p.length - 2], r.p[r.p.length - 1]]];
-        const inner = pointInRing([r.p[0], r.p[1]], unflat(boundary)) ? 0 : 1;
-        if (best.q[2] < 8 && Math.hypot(qx - ends[inner][0], qy - ends[inner][1]) > 3 && !(qx === r.p[best.j] && qy === r.p[best.j + 1]) && !(qx === r.p[best.j + 2] && qy === r.p[best.j + 3])) {
+        if (best.q[2] < 8 && Math.hypot(qx - ends[side][0], qy - ends[side][1]) > 3 && !(qx === r.p[best.j] && qy === r.p[best.j + 1]) && !(qx === r.p[best.j + 2] && qy === r.p[best.j + 3])) {
           r.p.splice(best.j + 2, 0, qx, qy);
+          if (side === inner) decked++;
+          else { deckedOut++; if (!endsAt.has(vkey(qx, qy))) fresh.add(vkey(qx, qy)); }
           endsAt.add(vkey(qx, qy));
-          decked++;
         }
-        delete r.deckEnd;
       }
+      delete r.deckEnd;
+      delete r.deckOut;
+      // Where it crosses a car street on land (丙1): one point, the same in both, so the graph makes a junction there
+      // (an existing point of either within 0.5 m is taken, so the route clean doesn't move it).
+      for (const o of r.meets ?? []) {
+        for (const [x, y] of missedCrossings(r.p, o.p)) {
+          if (wetAt(x, y) || pointInRing([x, y], unflat(boundary))) continue;
+          const near = (p) => { for (let j = 0; j < p.length; j += 2) if (Math.hypot(p[j] - x, p[j + 1] - y) < 0.5) return [p[j], p[j + 1]]; return null; };
+          const P = near(r.p) ?? near(o.p) ?? [r1(x), r1(y)];
+          putPoint(r.p, P);
+          putPoint(o.p, P);
+          if (!endsAt.has(vkey(P[0], P[1]))) fresh.add(vkey(P[0], P[1]));
+          endsAt.add(vkey(P[0], P[1]));
+          met.push(`${nameOf(r.n)}×${nameOf(o.n) || '无名'} (${P})`);
+        }
+      }
+      delete r.meets;
       const at = [];
       for (let j = 2; j + 2 < r.p.length; j += 2) if (endsAt.has(vkey(r.p[j], r.p[j + 1]))) at.push(j);
       if (!at.length) continue;
-      const parts = [];
-      let s = 0;
-      for (const j of at) { parts.push(r.p.slice(s, j + 2)); s = j; }
-      parts.push(r.p.slice(s));
-      const own = parts.findIndex((p) => segsCross(p, ring));
+      // Cut first where the way was cut before 丙1 (the points not in fresh), as then: those pieces keep their order
+      // and numbers; then each at the 丙1 points, one part staying where it was and the rest LATE_ROAD, new numbers
+      // at the end of the list (ISSUES R88).
+      const isFresh = (p, k) => fresh.has(vkey(p[k], p[k + 1]));
+      const splitAt = (p, js) => { const out = []; let s = 0; for (const k of js) { out.push(p.slice(s, k + 2)); s = k; } out.push(p.slice(s)); return out; };
+      const inner2 = (p) => { const out = []; for (let k = 2; k + 2 < p.length; k += 2) if (isFresh(p, k)) out.push(k); return out; };
+      const old = splitAt(r.p, at.filter((k) => !isFresh(r.p, k)));
+      const own = old.findIndex((p) => segsCross(p, ring));
       if (own < 0) continue;
-      r.p = parts[own];
-      parts.forEach((p, k) => {
-        if (k === own) return;
+      const farBank = (p) => {
+        const m = Math.floor(p.length / 4) * 2;
+        return (isFresh(p, 0) || isFresh(p, p.length - 2)) && !pointInRing([p[m], p[m + 1]], unflat(boundary));
+      };
+      const piece = (p, isLate) => {
         const q = { ...r, p };
         delete q.bx;
         delete q.b;
-        pieces.push(q);
+        // (A far-bank piece the 丙1 points cut off: still the bridge's for the lane count, FAR_BANK.)
+        if (farBank(p)) q[FAR_BANK] = 1;
+        if (isLate) q[LATE_ROAD] = 1;
+        return q;
+      };
+      const rest = [];
+      old.forEach((p, k) => {
+        const subs = splitAt(p, inner2(p));
+        if (k === own) {
+          const stay = subs.findIndex((q) => segsCross(q, ring));
+          subs.forEach((q, i) => { if (i !== stay) rest.push(piece(q, true)); });
+          r.p = subs[stay];
+          return;
+        }
+        // (The part that was one piece before 丙1 keeps that piece's number: its sub-part on this side, not the far bank.)
+        let main = subs.findIndex((q) => !farBank(q));
+        if (main < 0) main = 0;
+        subs.forEach((q, i) => (i === main ? pieces : rest).push(piece(q, i !== main)));
       });
+      late.push(...rest);
       cut += at.length;
       where.push(...at.map(() => nameOf(r.n)));
     }
     addRoad(...pieces);
-    log(`[mini] moat bridge ways cut where streets meet them on land: ${cut} (${where.join(' ')}); ${decked} where their decks come down in town`);
+    addRoad(...late);
+    log(`[mini] moat bridge ways cut where streets meet them on land: ${cut} (${where.join(' ')}); ${decked} where their decks come down in town, ${deckedOut} on the far bank; junctions with the streets they cross: ${met.join(', ') || 'none'}`);
   }
   }
   /** On a moat bridge's deck (for the street lamps the streetscape put there). */
