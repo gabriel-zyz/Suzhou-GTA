@@ -36,11 +36,11 @@ export const apronInner = (r: RoadData): number => r.w / 2 + (r.hb || r.hs ? APR
 export const asphaltApron = (r: RoadData): boolean => !r.hb && !r.hs && standardOf(r) !== RoadStandard.OldLane;
 
 /**
- * How far an asphalt lane's concrete runs on past its own band at most (m): the band with it 1.5 m at most, as wide as
- * the walls are near (用户 11-24: a narrow band, 0.5–1.5 m by how far the wall is). The strips keep the walls' true
- * reach; past this a lane whose houses stand further back keeps its bare ground behind the band, as before.
+ * How far an asphalt lane's concrete runs on past its own band at most (m): all the way to the walls. 用户 11-24 asked
+ * for a 0.5–1.5 m band and no bare ground; capped at 1.5 m, 6.95 km of lanes kept bare ground behind it, so 用户 11-25
+ * let it run to the walls (concrete, not the asphalt widened, which looked like a car park in 丁1d).
  */
-export const ASPHALT_REACH = 1.5 - BAND;
+export const ASPHALT_REACH = Infinity;
 
 /** A strip's outer edge as drawn (m out at [f, r]): an asphalt lane's no further than ASPHALT_REACH past `inner`. */
 export const apronOuter = (world: WorldData, a: LaneApron): ((f: number, r: number) => number) =>

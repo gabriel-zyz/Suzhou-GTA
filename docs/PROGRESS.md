@@ -22,6 +22,11 @@
 
 ## 记录
 
+### 2026-11-25 丙3 沥青巷水泥带放开铺到墙（R91）
+
+- 用户定放开 1.5 m 封顶，`laneAprons.ts` 一个数，不用生成；拍图、相关检查组过。
+- 下一步：丙4 行人原地打转（crowd.ts）。
+
 ### 2026-11-25 丙批第三块：巷子铺到墙根（丙3 写手，R91）
 
 - 生成器两处：`laneWalls.mjs` 新 `laneAprons`（射线找墙，finds 当墙也算，房角量到 3 cm 做方台阶，每段一条整条多边形），`finishMap.mjs` 最后写新键 `world.laneAprons`；游戏端新 `laneAprons.ts`，`ground.ts`、`pavedStreets.ts`、`terrain.ts` 画和站；不变量加「巷边铺面压别的面」。
