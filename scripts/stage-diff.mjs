@@ -11,11 +11,17 @@ const [A, B] = process.argv.slice(2);
 const at = process.argv.find((a) => a.startsWith('--at='))?.slice(5).split(',').map(Number);
 const FAR = 100;
 const files = (d) => readdirSync(d).filter((f) => /^\d\d-.*\.json$/.test(f)).sort();
-const fa = files(A), fb = files(B);
-if (fa.join() !== fb.join()) { console.error(`两次的段不一样：\n  ${fa.join(' ')}\n  ${fb.join(' ')}`); process.exit(2); }
+// Parts paired by name, not number: a part added or taken out between the two runs (丁3 osmGrounds) is said, and the
+// rest still compared.
+const byName = (d) => new Map(files(d).map((f) => [f.slice(3), f]));
+const na = byName(A), nb = byName(B);
+for (const [n] of na) if (!nb.has(n)) console.log(`只有前一次有的段 ${n}`);
+for (const [n] of nb) if (!na.has(n)) console.log(`只有后一次有的段 ${n}（不比）`);
 let first = null;
-for (const f of fa) {
-  const a = JSON.parse(readFileSync(join(A, f), 'utf8')), b = JSON.parse(readFileSync(join(B, f), 'utf8'));
+for (const [n, fA] of na) {
+  const fB = nb.get(n), f = fA;
+  if (!fB) continue;
+  const a = JSON.parse(readFileSync(join(A, fA), 'utf8')), b = JSON.parse(readFileSync(join(B, fB), 'utf8'));
   const lines = [];
   for (const k of new Set([...Object.keys(a.given), ...Object.keys(b.given)])) if (a.given[k] !== b.given[k]) lines.push(`给出的 ${k}`);
   for (const k of new Set([...Object.keys(a.shared), ...Object.keys(b.shared)])) {

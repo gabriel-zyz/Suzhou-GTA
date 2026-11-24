@@ -200,10 +200,16 @@ export function addCivic(world: WorldData, chunkAt: (x: number, y: number) => Me
   // Hard courts: a green surround, the blue court, its lines.
   const co = c.courts ?? [];
   for (let i = 0; i + COURT_STRIDE - 1 < co.length; i += COURT_STRIDE) {
-    const [cx, cy, ang, hl, hw] = co.slice(i, i + 5);
+    const [cx, cy, ang, hl, hw, kind] = co.slice(i, i + COURT_STRIDE);
     const f = frameOf(cx, cy, ang), b = chunkAt(cx, cy);
-    flat(b, f, -hl, hl, -hw, hw, y0, COLOR.courtEdge);
     const m = Math.min(1.5, hw * 0.12);
+    // Kind 1, a football pitch (丁3, ISSUES B189): turf with its lines inside a paved edge.
+    if (kind === 1) {
+      flat(b, f, -hl, hl, -hw, hw, y0, COLOR.apron);
+      pitch(b, f, hl - m, hw - m, y0 + 0.002, COLOR.pitch, COLOR.pitchDark);
+      continue;
+    }
+    flat(b, f, -hl, hl, -hw, hw, y0, COLOR.courtEdge);
     flat(b, f, -hl + m, hl - m, -hw + m, hw - m, y0 + 0.002, COLOR.court);
     for (const [u0, w0, u1, w1] of [[-hl + m, -hw + m, hl - m, -hw + m], [-hl + m, hw - m, hl - m, hw - m], [-hl + m, -hw + m, -hl + m, hw - m], [hl - m, -hw + m, hl - m, hw - m], [0, -hw + m, 0, hw - m]]) line(b, f, u0, w0, u1, w1, y0 + 0.004);
     circle(b, f, 0, 0, Math.min(1.8, hw * 0.2), y0 + 0.004);

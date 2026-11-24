@@ -5,7 +5,7 @@
 //   inTownNew, frontage, cityWalls, CITY_WALL_FOOT, wallStairLines, WALL_STAIR, gardenWalls, gateGround, stopList,
 //   Raster, gridBounds, bankStrips, inLeqiao, bankTrees, bankPlants, gardenTrees, PAVED_CAR_LANE, onMoatDeck,
 //   bankLanterns, wet, gqCourt, log, gqTrees, xiangmenSquare, XIANGMEN_SQUARE, renhengSquare, renhengGrove,
-//   civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses,
+//   civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses, lotCars,
 //   boxRing, names, ROAD_TABLE_LIST, roadProfiles, riverTrees, riverLanterns, museumGate, scenicGates, gqNames,
 //   station, STATION
 // Changes (what it changes itself; not what it hands to a function, nor a list's members): —
@@ -21,7 +21,7 @@ export async function streetscapeAndShops(soFar) {
     inTownNew, frontage, cityWalls, CITY_WALL_FOOT, wallStairLines, WALL_STAIR, gardenWalls, gateGround, stopList,
     Raster, gridBounds, bankStrips, inLeqiao, bankTrees, bankPlants, gardenTrees, PAVED_CAR_LANE, onMoatDeck,
     bankLanterns, wet, gqCourt, log, gqTrees, xiangmenSquare, XIANGMEN_SQUARE, renhengSquare, renhengGrove,
-    civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses,
+    civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses, lotCars,
     boxRing, names, ROAD_TABLE_LIST, roadProfiles, riverTrees, riverLanterns, museumGate, scenicGates, gqNames,
     station, STATION } = soFar;
   lap('buildStreetscape 及店名');
@@ -232,6 +232,8 @@ export async function streetscapeAndShops(soFar) {
       street.vehicles = street.vehicles.filter((_, i, arr) => !inside(arr[i - (i % 5)], arr[i - (i % 5) + 1]));
     }
     street.trees.push(...civicTrees, ...pingjiangTrees);
+    // 丁3's car parks' cars (osmGrounds.mjs), after the keep-out above that clears their lots.
+    street.vehicles.push(...lotCars);
     // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.
     const offGates = (arr, stride) => arr.filter((_, i) => !gateGround.get(arr[i - (i % stride)], arr[i - (i % stride) + 1]));
     street.trees = offGates(street.trees, TREE_STRIDE);

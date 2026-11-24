@@ -22,6 +22,7 @@
 //      (-80,-304), whose camphors 1.0–1.2 m out put the walkers on the carriageway, r11 diag A, ISSUES R77.
 //   8. One railing along a kerb, not two side by side: no two railings (the game's steel ones from the road data and the
 //      placed panels) run the same way within 1.5 m of each other (干将东路's lattice behind the grey rail, R80).
+//   9. Nothing standing on a pitch, a court, a track or in a parking bay but a car in its bay (丁3, B189).
 //   4. and the coordinate checks moved out of src/dev/checks.ts (src/dev/geoChecks.ts): pavements leave 0.6 m by
 //      the fixtures, rails, lamps, balls, zebras, carriageway overlaps and wiggles, paving gaps...
 //   Self-test (red7 批一, selfTest below): bad cases made on purpose that the narrowed measures must still find (poles in
@@ -548,6 +549,42 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
         add('同侧并排两道栏', x, y, `${roadName(best?.e)}：${r.what}和${q.what}相隔 ${across.toFixed(2)} m 并排`);
       }
     });
+  }
+
+  // ----- 9. nothing standing on a pitch, a court, a track or in a parking bay (丁3, ISSUES B189) -----
+  // Every thing of check 1's set and every parked car, its outline sampled every 0.25 m, inside one of them (in 0.2 m
+  // from its edges); a car in a bay is what the bay is for.
+  {
+    const areas = [];
+    // (A track: its oval, the straights hl − hw long either way of the middle, the bends of radius hw.)
+    const box = (what, x, y, a, hl, hw, cars, oval = false) => areas.push({ what, x, y, c: Math.cos(a), s: Math.sin(a), hl: hl - 0.2, hw: hw - 0.2, cars, oval });
+    const C = world.civic ?? {}, st = C.stadium ?? [], co = C.courts ?? [], pm = world.paintMarks ?? [];
+    for (let i = 0; i + 6 < st.length; i += 7) box('跑道', st[i], st[i + 1], st[i + 2], st[i + 3], st[i + 4], false, true);
+    for (let i = 0; i + 5 < co.length; i += 6) box(co[i + 5] === 1 ? '足球场' : '球场', co[i], co[i + 1], co[i + 2], co[i + 3], co[i + 4], false);
+    for (let i = 0; i + 5 < pm.length; i += 6) if (pm[i] === 5 || pm[i] === 6) box('车位', pm[i + 1], pm[i + 2], pm[i + 3], pm[i + 4] / 2, pm[i + 5] / 2, true);
+    const grid = new Map(), G = 20;
+    areas.forEach((A) => { const r = Math.hypot(A.hl, A.hw); for (let i = Math.floor((A.x - r) / G); i <= Math.floor((A.x + r) / G); i++) for (let j = Math.floor((A.y - r) / G); j <= Math.floor((A.y + r) / G); j++) (grid.get(`${i},${j}`) ?? grid.set(`${i},${j}`, []).get(`${i},${j}`)).push(A); });
+    const areaAt = (x, y, car) => (grid.get(`${Math.floor(x / G)},${Math.floor(y / G)}`) ?? []).find((A) => {
+      if (car && A.cars) return false;
+      const u = Math.abs((x - A.x) * A.c + (y - A.y) * A.s), w = Math.abs(-(x - A.x) * A.s + (y - A.y) * A.c);
+      return A.oval ? w < A.hw && Math.hypot(Math.max(0, u - (A.hl - A.hw)), w) < A.hw : u < A.hl && w < A.hw;
+    });
+    const seen9 = new Set();
+    const hit = (label, x, y, car = false) => {
+      const A = areaAt(x, y, car);
+      if (!A) return false;
+      const k = `${label}|${Math.round(A.x)},${Math.round(A.y)}`;
+      if (!seen9.has(k)) { seen9.add(k); add('球场车位里有东西', x, y, `${label}在${A.what}里`); }
+      return true;
+    };
+    for (const [label, ax, ay, bx, by] of things) {
+      const L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.25));
+      for (let k = 0; k <= n; k++) if (hit(label, ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n)) break;
+    }
+    for (let i = 0; i + 4 < v.length; i += 5) {
+      const label = v[i + 3] === 1 || v[i + 3] === 3 ? '停着的单车电动车' : '停着的车';
+      hit(label, v[i], v[i + 1], v[i + 3] === 0);
+    }
   }
 
   // ----- 4. the moved coordinate checks -----

@@ -172,7 +172,7 @@ export type CivicLook = (typeof CivicLook)[keyof typeof CivicLook];
  * - stadium: [cx, cy, angle of the long axis, half length, half width, track band, colour (0 red, 1 blue)]: the
  *   running track's outer edge, straights joined by half circles of radius `half width`; inside it the pitch and,
  *   in the ends, courts.
- * - courts: hard courts, [cx, cy, angle, half length, half width, kind] each (0: blue).
+ * - courts: hard courts, [cx, cy, angle, half length, half width, kind] each (0: blue; 1: a football pitch, B189).
  * - fences: iron railings, [x0, y0, x1, y1] each.
  * - gates: a park gate, [x, y, angle along the street, half width, nameIndex] each: granite piers with a name, iron gates.
  * - peaks: single tall Taihu stones on a stone base (瑞云峰), [x, y, height, heading] each.
