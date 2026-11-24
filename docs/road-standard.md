@@ -165,7 +165,7 @@
   - 栏杆两种：花岗岩望柱加雕花栏板（景德桥、新市桥、姑胥桥、娄门桥），或望柱加矮基座和黑色铁花格（干将桥、竹辉桥、南园桥、齐门大桥）。
   - 路灯立在人行道靠栏杆一侧，约 24 m 一对：单臂灯，或宫灯（南新桥〔金门路〕、姑胥桥、十全街）。
   - 特例：平门桥、阊门吊桥两侧是廊（同人民桥），齐门大桥是两道绿色钢拱，万年桥只走人，保持三孔石拱。
-  - 每座桥的样子在 `scripts/gen/moatCrossings.mjs` 的 `MOAT_BRIDGES` 表里。桥在城界外，路网不含它们，人行道、标线、栏杆都由桥面自己画（`canals.ts`、`laneFences.ts`）。
+  - 每座桥的样子在 `scripts/gen/data/moatCrossings.mjs` 的 `MOAT_BRIDGES` 表里。桥在城界外，路网不含它们，人行道、标线、栏杆都由桥面自己画（`canals.ts`、`laneFences.ts`）。
   - 桥面整段一块，过护城河、对岸的小河和中间的岸地（新市桥），城里一侧铺到上岸后两幅车道还在桥面以内的地方；从那里起是普通街道，进路网，有人行道、标线、行道树（R46）。栏杆只在悬空的两侧。
 - **铺到边**：步行街、石板路、窄巷、老巷的路面铺到两边墙根或河岸，不露土。马路的人行道铺到店面。
 - **人行道**：全城只用一种花岗岩砖。盲道只铺在 2.4 m 以上的人行道上，也就是只有大马路、小马路有。
@@ -240,7 +240,7 @@
 | 归类、宽度、房子退后（`frontOf`）、步道当巷子 | `scripts/lib/roadStandard.mjs`；游戏这边的对应是 `src/world/types.ts` 的 `RoadStandard`、`standardOf`、`isPaved` |
 | 沥青、窄巷铺到墙根 | `src/world/ground.ts`（`ASPHALT`、`APRON`、`EDGE_BAND`） |
 | 桥面沥青、石板 | `src/world/terrain.ts` 的 `Deck.tone`、`Deck.paved`；`src/world/canals.ts` |
-| 护城河桥 | `scripts/gen/moatCrossings.mjs` 的 `MOAT_BRIDGES`（数据 `moatBridges`）；`terrain.ts` 建桥面，`canals.ts` 画栏杆、人行道、标线、钢拱，`laneFences.ts` 立隔离栏和花箱护栏 |
+| 护城河桥 | `scripts/gen/data/moatCrossings.mjs` 的 `MOAT_BRIDGES`（数据 `moatBridges`）；`terrain.ts` 建桥面，`canals.ts` 画栏杆、人行道、标线、钢拱，`laneFences.ts` 立隔离栏和花箱护栏 |
 | 地图一条线、现实两幅的路 | `scripts/lib/carriageways.mjs` 的 `divideStreet`；断面在 `scripts/lib/streetProfiles.mjs` |
 | 两幅拉直、平行摆开、合流处收拢 | `scripts/lib/carriageways.mjs` 的 `separateCarriageways`；收拢段的标线 `src/world/markings.ts` 的 `clearOfOpposite` |
 | 中央花箱护栏的间距 | `src/world/surfaceLevels.ts` 的 `PLANTER_GAP`（`scripts/lib/carriageways.mjs` 的 `PLANTER_MEDIAN` 同值）；`laneFences.ts` 在两幅靠得太近处不放花箱 |

@@ -13,6 +13,7 @@
 //   XIANGMEN_SQUARE, xiangmenSquare
 import { closestOnSegment, pointInRing, r1, signedArea, unflat } from '../lib/geometry.mjs';
 import { joinedCentre } from '../lib/cityWalls.mjs';
+import { OSM_WALLS } from './data/cityWallsAndGates.mjs';
 
 export function cityWallsAndGates(soFar) {
   const { lap, Raster, gridBounds, warp, thin, boxRing, occStroke, occFill, nameIndex, outBuildings, spliceBuildings,
@@ -266,22 +267,6 @@ export function cityWallsAndGates(soFar) {
   }
 
   lap('the rest of the city walls, from OSM');
-  // ---------- the rest of the city walls, from OSM (ISSUES B75) ----------
-  // What still stands of the walls, as OSM draws it (barrier=city_wall, each checked on the satellite): north of 阊门
-  // along the moat; 胥门 either side of the gate; 平门 west and round the corner, and a little way east; north of 娄门,
-  // whose gate tower stands at its south end (百度全景 2019-04 from 娄门桥); the long stretch west of 齐门 with its
-  // bastions (马面); east from 盘门's barbican along the inner canal; the south-east corner. Each is its outline's centre
-  // line through the warp, carried through its gate's base, and cut where it would stand on a street. People climb
-  // them by stairs (马道) against the town side (WALL_STAIR, as STAIR in src/world/ramparts.ts).
-  const OSM_WALLS = [
-    { name: '阊门', ways: [783426392], gate: '阊门' },
-    { name: '胥门', ways: [802089957, 802089956], gate: '胥门' },
-    { name: '平门', ways: [1145006308], gate: '平门' },
-    { name: '娄门', ways: [1145006306], gate: '娄门', newGate: 15 },
-    { name: '齐门西', ways: [1145006307] },
-    { name: '盘门', ways: [454323098], barbican: true },
-    { name: '东南城角', ways: [1145006305] },
-  ];
   /** Half lengths of the gate bases the walls run through (as in src/world/ramparts.ts BASES; 娄门 like 相门). */
   const GATE_HALF = { 阊门: 17, 金门: 13, 平门: 15, 胥门: 7, 娄门: 15, 相门: 15 };
   /** The stairs up: a landing level with the walkway, a flight down along the wall, its width out from the wall's foot. */

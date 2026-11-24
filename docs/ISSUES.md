@@ -5236,7 +5236,9 @@
   - 比对脚本没看退出码：生成中途退出没写新地图，拿盘上上一次的文件去比，报了九次「一样」。改成生成正常退出、日志到了结尾、地图文件比开始时间新才比。**比结果之前先确认结果是这次跑出来的。**
   - 把九处「查名字、没有就加」换成 `nameIndex(…)` 的正则把 `nameIndex` 自己的函数体也换了，两秒就栈溢出。
 - **怎么查复发**：改 `scripts/gen/` 后照旧重新生成，`gen-code` 管数据是不是现在的代码生成的。要再做「行为不变」的改动，用同一套办法：生成一次、和改之前的四个文件逐字节比。指路的文档改了三处（road-standard.md、sweep.md、roles/改到核对过.md 里叫人去 `build-mini.mjs` 找表的地方）；CLAUDE.md 没动。工具（按语法树搬段、提平、改归属、比对）和各步快照、比对结果在共享笔记目录 `side-session-notes/local_8ad1faff…/split-tools/`，没进仓库。
-- **没做**：方案第一步的「每段结果单独存一份」（`data/cache/stages/`）和「街名名单搬进数据文件」；第二步。
+- **11-24 补完第一步**：①每段结果单独存：`STAGES=1`（或 `items`，多存每条的短哈希和位置）生成时，每段之后写 `data/cache/stages/<nn>-<段>.json`（`scripts/lib/stageDump.mjs`，`build-mini.mjs` 的 `run`）；`node scripts/stage-diff.mjs 甲 乙 [--at=x,y]` 指出两次生成最早在哪段不一样。开着生成一次，地图和关着一字节不差，多约 1 分钟、12 MB。②14 个名单（`SWEEP_FINDS`、`QUARTERS`、`GAP_FILLS`、`MOAT_BRIDGES` 等）搬进 `scripts/gen/data/` 10 个文件，算进 `meta.build.code`；地图一字节不差，已过关格回退 0。`SWEEP_BLOCKS`、`RUNS` 读段里的变量，没搬。
+- **第二步扰动测试（11-24）**：`dice-stable.mjs --at=x,y` 数离改动 100 m 以外变了几条。删一栋不带店的楼（-125.5,256）：100 m 外 0 条。删一栋带面馆的楼（512.6,-630.3）：全城 44 块招牌变了、最远 2.2 km，全是店名（同一行业共用一个名单顺着取，少一个门面后面的全挪一位），招牌样子没变；手写名字、连锁配额这次没传开。主线建议先不改店名分配（对玩家无所谓，改一次全城店名要重洗），待用户定。扰动跑法：`MINI_OUT`、`NO_INVARIANTS=1`、`NO_FRONTAGE_CHECK=1`、`STAGES=items STAGES_DIR=…`，不碰 `public/data`；zsh 不拆 `$变量` 参数，循环要用 bash。逐段对比里 `setUp`、`warpTown` 也报不同，没查原因。
+- **没做**：第二步改店名分配（待用户定）、占地按优先级、只重新生成一个街坊。
 
 ## 通用经验
 

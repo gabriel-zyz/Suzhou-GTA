@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { ROAD_TABLE_RE } from './lib/frontageTable.mjs';
 import { buildLock, generatorCode, writeAtomic } from './lib/buildStamp.mjs';
+import { stageDumper } from './lib/stageDump.mjs';
 import { setUp } from './gen/setUp.mjs';
 import { warpTown } from './gen/warpTown.mjs';
 import { waterAndGreen } from './gen/waterAndGreen.mjs';
@@ -59,7 +60,13 @@ const BUILD_CODE = generatorCode(process.cwd());
 /** What the parts of the build have made so far: each part reads what it needs from it and gives what it makes. */
 const soFar = { BUILD_CODE };
 /** Runs one part (scripts/gen/); what it gives goes on soFar, a name the later parts assign as the accessor the part gave. */
-const run = async (part) => Object.defineProperties(soFar, Object.getOwnPropertyDescriptors(await part(soFar)));
+const dump = stageDumper();
+let partNo = 0;
+const run = async (part) => {
+  const given = await part(soFar);
+  Object.defineProperties(soFar, Object.getOwnPropertyDescriptors(given));
+  dump?.(++partNo, part.name, given, soFar);
+};
 await run(setUp);
 await run(warpTown);
 await run(waterAndGreen);

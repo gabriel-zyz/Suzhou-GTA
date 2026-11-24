@@ -9,6 +9,7 @@
 import { STYLE, TREE, TREE_STRIDE } from '../lib/streetscape.mjs';
 import { frontOf } from '../lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from '../lib/geometry.mjs';
+import { MUSEUM_PARTS } from './data/gardenLandmarks.mjs';
 
 export function gardenLandmarks(soFar) {
   const { lap, green, inTownNew, ringCentre, nameOf, outHouses, spliceHouses, plazas, splicePlazas, pois,
@@ -26,10 +27,6 @@ export function gardenLandmarks(soFar) {
   for (let i = outHouses.length - 1; i >= 0; i--) if (gardenAt(outHouses[i][0], outHouses[i][1])) spliceHouses(i, 1);
   for (let i = plazas.length - 1; i >= 0; i--) if (gardenAt(...ringCentre(plazas[i].p))) splicePlazas(i, 1);
 
-  // Suzhou Museum (I. M. Pei, 2006): its named parts mark out the compound, and
-  // everything in it except the neighbouring gardens' halls gets the museum's
-  // white walls and grey geometric roofs.
-  const MUSEUM_PARTS = new Set(['宋画斋', '中央大厅', '主入口', '西廊', '东廊', '莲花池', '贵宾厅', '西门', '东门']);
   const museumPoi = pois.find((p) => nameOf(p.n) === '苏州博物馆');
   let museumBox = null;
   for (const b of outBuildings) {
