@@ -11,7 +11,7 @@
 //   yardTrees (kept on soFar: the parts after assign it)
 import { STYLE, TREE, TREE_STRIDE } from '../lib/streetscape.mjs';
 import { APRON, STD, frontOf, walkOf } from '../lib/roadStandard.mjs';
-import { closestOnSegment, hash01, pointInRing, r1, unflat } from '../lib/geometry.mjs';
+import { closestOnSegment, farFromBox, farFromSeg, flatBox, hash01, pointInRing, r1, SKIP_PAD, unflat } from '../lib/geometry.mjs';
 import { junctionFillRings } from '../lib/junctionFillRings.mjs';
 
 export function yardWallsAndTrees(soFar) {
@@ -117,7 +117,10 @@ export function yardWallsAndTrees(soFar) {
     const onFill = (x, y, rings = fillRings) => {
       if (!rings.some((f) => x >= f.x0 && x <= f.x1 && y >= f.y0 && y <= f.y1 && pointInRing([x, y], f.ring))) return false;
       // (Covered: on a pavement, or within a narrow lane's apron by its walls.)
-      return !kept.some((q, qi) => { if (q.u || q.k > 3) return false; const walk = walkOf(q), apron = q.s === STD.LANE && (q.w < 5.5 || q.nw) ? APRON : 0; if (!walk && !apron) return false; if (strict && nearEndJoint(q, x, y, Math.max(walk, apron))) return false; for (let j = 0; j + 3 < q.p.length; j += 2) { if (strict && ((j === 0 && beforeStart(q, x, y)) || (j + 4 >= q.p.length && pastEnd(q, x, y)))) continue; const d = closestOnSegment(x, y, ...q.p.slice(j, j + 4))[2]; if (d >= q.w / 2 - 0.05 && d <= q.w / 2 + Math.max(walk, apron) && !(verges && q.g && q.o && ((q.p[j + 2] - q.p[j]) * (y - q.p[j + 1]) - (q.p[j + 3] - q.p[j + 1]) * (x - q.p[j])) * q.o < 0)) return !(walk && d > q.w / 2 + apron && atBareMouth(q, qi, x, y)); } return false; });
+      // (A way, or a piece of one, further off than its pavement or apron reaches is skipped by its box, T69: neither its
+      // ends nor any piece can answer there.)
+      const res = !kept.some((q, qi) => { if (q.u || q.k > 3) return false; const walk = walkOf(q), apron = q.s === STD.LANE && (q.w < 5.5 || q.nw) ? APRON : 0; if (!walk && !apron) return false; const p = q.p, R = q.w / 2 + Math.max(walk, apron) + SKIP_PAD; if (farFromBox(x, y, flatBox(p), R)) return false; if (strict && nearEndJoint(q, x, y, Math.max(walk, apron))) return false; for (let j = 0; j + 3 < p.length; j += 2) { if (strict && ((j === 0 && beforeStart(q, x, y)) || (j + 4 >= p.length && pastEnd(q, x, y)))) continue; if (farFromSeg(x, y, p[j], p[j + 1], p[j + 2], p[j + 3], R)) continue; const d = closestOnSegment(x, y, p[j], p[j + 1], p[j + 2], p[j + 3])[2]; if (d >= q.w / 2 - 0.05 && d <= q.w / 2 + Math.max(walk, apron) && !(verges && q.g && q.o && ((q.p[j + 2] - q.p[j]) * (y - q.p[j + 1]) - (q.p[j + 3] - q.p[j + 1]) * (x - q.p[j])) * q.o < 0)) return !(walk && d > q.w / 2 + apron && atBareMouth(q, qi, x, y)); } return false; });
+      return res;
       // (verges: not the green verge's side of a one-way carriageway either (g, left of travel: pavements.ts gives it only a
       // kerb), for the street kit: the ground part of 干将东路 the 乐桥 cutting comes up before, by 锦帆路, R70. The
       // 现实表's fixtures keep the old reading until a generation can check what it moves.)

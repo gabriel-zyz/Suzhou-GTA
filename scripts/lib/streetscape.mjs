@@ -1,7 +1,7 @@
 // Street-level detail: which walls face a street, which of those are
 // shopfronts, the signboards on them (which shop each is: lib/shopAssign.mjs,
 // by the 店面规范), street trees and lamps.
-import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, positionSeed, r1 } from './geometry.mjs';
+import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, positionSeed, r1, ringTester } from './geometry.mjs';
 import { BANNED } from './shopfronts.mjs';
 import { assignShops } from './shopAssign.mjs';
 
@@ -153,12 +153,14 @@ export function buildStreetscape(buildings, ctx) {
   const nearMouth = (x, y) => [...mouthGrid.near(x, y, laneMouth)].some(([mx, my]) => Math.hypot(mx - x, my - y) <= laneMouth);
 
   // Water, for the walls that look over a canal at the street beyond it (平江河's west bank facing 平江路: R43).
-  const wetRings = waterPolys.map((w) => boxed(w.ring));
+  // (Each ring tested by its bands, ringTester, T69: the moat's and the canals' rings have thousands of corners.)
+  const wetRings = waterPolys.map((w) => boxed(w.ring, { test: ringTester(w.ring) }));
   const wetGrid = new BoxGrid(60);
   for (const w of wetRings) wetGrid.add(w.minX, w.minY, w.maxX, w.maxY, w);
   const wetAt = (x, y) => {
-    for (const w of wetGrid.near(x, y, 0)) if (x >= w.minX && x <= w.maxX && y >= w.minY && y <= w.maxY && pointInRing([x, y], w.ring)) return true;
-    return false;
+    let res = false;
+    for (const w of wetGrid.near(x, y, 0)) if (x >= w.minX && x <= w.maxX && y >= w.minY && y <= w.maxY && w.test(x, y)) { res = true; break; }
+    return res;
   };
 
   // ----- street-facing walls -----

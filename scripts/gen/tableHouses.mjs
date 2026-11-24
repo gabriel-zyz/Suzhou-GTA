@@ -15,7 +15,7 @@
 //   fragKept, fragRows, plazas (by addPlaza), outBuildings (by addBuilding)
 // Gives: —
 import { STYLE } from '../lib/streetscape.mjs';
-import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, ringsOverlap, signedArea, unflat } from '../lib/geometry.mjs';
+import { BoxGrid, boxesApart, closestOnSegment, flatBox, hash01, orientedBox, pointInRing, r1, ringBox, ringsOverlap, signedArea, unflat } from '../lib/geometry.mjs';
 import { backByWater, cornerHousesOn, rowDepth, roomOver, waterProfile, waterRoom, WATER_MIN_HOUSE, eaveBits, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES } from '../lib/frontageTable.mjs';
 import { cellBox } from '../lib/sweepCells.mjs';
 
@@ -101,6 +101,8 @@ export function tableHouses(soFar) {
       if (r.类 === '楼' && !inWall && !(roomLeft < fullDepth + 0.5) && !/门楼|披屋|廊|亭|过街楼/.test(r.说明 ?? '')) tableDepth[`${cell}-${road}:${r.line}`] = r1(depth);
       const reach = r.类 === '楼' ? front + depth + 0.5 : F.w0 + (back == null ? 6 : Math.max(back - 1, 3));
       const site = rectRing(F, u0 - 0.1, u1 + 0.1, F.w0 - 1, reach), S = unflat(site);
+      // (A house whose box lies clear of the site's is skipped before its corners are tested, T69.)
+      const siteBox = ringBox(S);
       // (丁2 ①, ISSUES B170: what stood here before this row cleared its ground, to trim back what only reaches in.)
       let rt = performance.now();
       const liveB = outBuildings.filter((q) => !q.gone), liveH = outHouses.filter((h) => !h.gone);
@@ -123,6 +125,7 @@ export function tableHouses(soFar) {
         // table has it south of the row, E4.)
         if (!toilet(q) && (q.lm || !q.civic || ![STYLE.COMMERCIAL, STYLE.TRADITIONAL, STYLE.MODERN].includes(q.s) || q.n == null)) continue;
         const Q = unflat(q.p);
+        if (boxesApart(flatBox(q.p), siteBox)) continue;
         if (!(Q.some((pt) => pointInRing(pt, S)) || S.some((pt) => pointInRing(pt, Q)) || ringsOverlap(Q, S))) continue;
         // (Or it stands along half the row's front at least: the compact map's block there is shallow, and the row's
         // ground only 3 m deep took 18% of 太湖雪's box on 人民路 东13, D4.)
@@ -153,6 +156,7 @@ export function tableHouses(soFar) {
       const goneHand = new Set(liveB.filter((q) => q.gone && !goneFirst.has(q)));
       for (const q of outBuildings) {
         if (q.gone || ours.has(q) || q === station || KEEP.has(q.s) || q.lm || q.n != null) continue;
+        if (boxesApart(flatBox(q.p), siteBox)) continue;
         // (Crossed like a plus too, no corner of either inside the other: a quarter's 23 m block across 大成坊 西14's
         // 4 m deep site, which then stood in the way of the row's house, E5.)
         const Q = unflat(q.p);
@@ -160,7 +164,9 @@ export function tableHouses(soFar) {
       }
       for (const h of outHouses) {
         if (h.gone) continue;
-        const Q = unflat(boxRing(h[0], h[1], h[2], h[3], h[4]));
+        const hr = boxRing(h[0], h[1], h[2], h[3], h[4]);
+        if (boxesApart(flatBox(hr), siteBox)) continue;
+        const Q = unflat(hr);
         // (Crossed with no corner inside too, as the houses above and as frontage-check's 「不能有楼」 reads it: a shed
         // lying across 悬桥巷 58's and 中张家巷 13's river-bank ground, no corner in it, stayed, r9.)
         if (Q.some((pt) => pointInRing(pt, S)) || S.some((pt) => pointInRing(pt, Q)) || ringsOverlap(Q, S)) { if (!Q.some((pt) => pointInRing(pt, S)) && !S.some((pt) => pointInRing(pt, Q))) R9.shedsCleared++; h.gone = true; cleared++; }
@@ -304,8 +310,11 @@ export function tableHouses(soFar) {
         const yard = rectRing(F, u0 + 0.05, u1 - 0.05, F.w0 - 0.2, F.w0 + 8), Y = unflat(yard);
         // (Along each way every half metre: a lane's end that just reaches into a yard a
         // metre deep had slipped between five points along a 12 m segment, 社坛巷 at 青州观前, E5.)
-        const crossed = kept.some((q) => keyOf(q) !== road && !q.u && unflat(q.p).some((pt, i, P) => {
+        // (A way or a piece of one whose box lies clear of the yard's is skipped, T69.)
+        const yBox = ringBox(Y);
+        const crossed = kept.some((q) => keyOf(q) !== road && !q.u && !boxesApart(flatBox(q.p), yBox) && unflat(q.p).some((pt, i, P) => {
           if (i + 1 >= P.length) return false;
+          if (boxesApart([Math.min(pt[0], P[i + 1][0]), Math.min(pt[1], P[i + 1][1]), Math.max(pt[0], P[i + 1][0]), Math.max(pt[1], P[i + 1][1])], yBox)) return false;
           const n = Math.max(4, Math.ceil(Math.hypot(P[i + 1][0] - pt[0], P[i + 1][1] - pt[1]) / 0.5));
           for (let k = 0; k <= n; k++) if (pointInRing([pt[0] + ((P[i + 1][0] - pt[0]) * k) / n, pt[1] + ((P[i + 1][1] - pt[1]) * k) / n], Y)) return true;
           return false;

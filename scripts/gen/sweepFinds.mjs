@@ -13,7 +13,7 @@
 import { TREE, TREE_STRIDE, VEHICLE } from '../lib/streetscape.mjs';
 import { WALL_COLOR } from '../lib/streetProfiles.mjs';
 import { frontOf } from '../lib/roadStandard.mjs';
-import { awayFromOtherHalf, closestOnSegment, hash01, pointInRing, r1, ringsOverlap, signedArea, unflat } from '../lib/geometry.mjs';
+import { awayFromOtherHalf, boxesApart, closestOnSegment, farFromSeg, flatBox, hash01, pointInRing, r1, ringBox, ringsOverlap, signedArea, SKIP_PAD, unflat } from '../lib/geometry.mjs';
 import { FIXTURE_FINDS as FRONTAGE_FIXTURE_FINDS, rowCover } from '../lib/frontageTable.mjs';
 import { KERB_RAIL_OFF, SWEEP_FINDS as LISTED_FINDS } from './data/sweepFinds.mjs';
 
@@ -240,7 +240,14 @@ export function sweepFinds(soFar) {
       const j = (i + 1) % 4, L = Math.hypot(ring[2 * j] - ring[2 * i], ring[2 * j + 1] - ring[2 * i + 1]), k = Math.max(1, Math.ceil(L / 0.5));
       for (let t = 0; t < k; t++) pts.push([ring[2 * i] + ((ring[2 * j] - ring[2 * i]) * t) / k, ring[2 * i + 1] + ((ring[2 * j + 1] - ring[2 * i + 1]) * t) / k]);
     }
-    return !kept.some((q) => keyOf(q) !== street && q.k <= 3 && !q.u && !q.b && pts.some(([x, y]) => { for (let j = 0; j + 3 < q.p.length; j += 2) if (closestOnSegment(x, y, ...q.p.slice(j, j + 4))[2] < q.w / 2 + 0.6) return true; return false; }));
+    // (A way, or a piece of one, further off than the test reaches is skipped by its box, T69.)
+    const pb = ringBox(pts);
+    const res = !kept.some((q) => keyOf(q) !== street && q.k <= 3 && !q.u && !q.b && (() => {
+      const p = q.p, R = q.w / 2 + 0.6 + SKIP_PAD;
+      if (boxesApart(flatBox(p), pb, R)) return false;
+      return pts.some(([x, y]) => { for (let j = 0; j + 3 < p.length; j += 2) { if (farFromSeg(x, y, p[j], p[j + 1], p[j + 2], p[j + 3], R)) continue; if (closestOnSegment(x, y, p[j], p[j + 1], p[j + 2], p[j + 3])[2] < q.w / 2 + 0.6) return true; } return false; });
+    })());
+    return res;
   };
   /**
    * The nearest spot to (x, y) where the footprint fits: back from the street (out, up to `push` m, clear of the houses)

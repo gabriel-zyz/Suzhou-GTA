@@ -39,6 +39,37 @@ export function pointInRing([x, y], ring) {
 }
 
 /**
+ * pointInRing against one ring many times (ISSUES T69): (x, y) -> the same answer as pointInRing([x, y], ring). A big
+ * ring's edges are put in bands by y, and only the edges of the band y falls in are tested, each by pointInRing's own
+ * expression: an edge outside the band can't straddle y, and the crossings' parity doesn't hang on their order. The
+ * ring must not change while the tester is in use.
+ */
+export function ringTester(ring, small = 24) {
+  const n = ring.length;
+  if (n < small) return (x, y) => pointInRing([x, y], ring);
+  let y0 = Infinity, y1 = -Infinity;
+  for (const pt of ring) { if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
+  const nb = Math.max(1, Math.min(4096, Math.ceil(n / 4))), h = (y1 - y0) / nb || 1;
+  const band = (y) => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / h)));
+  const lists = Array.from({ length: nb }, () => []);
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const yi = ring[i][1], yj = ring[j][1];
+    for (let b = band(Math.min(yi, yj)), e = band(Math.max(yi, yj)); b <= e; b++) lists[b].push(ring[i][0], yi, ring[j][0], yj);
+  }
+  const bands = lists.map((l) => Float64Array.from(l));
+  return (x, y) => {
+    if (!(y >= y0 && y < y1)) return false;
+    const E = bands[band(y)];
+    let inside = false;
+    for (let k = 0; k < E.length; k += 4) {
+      const xi = E[k], yi = E[k + 1], xj = E[k + 2], yj = E[k + 3];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+}
+
+/**
  * Whether two rings ([[x, y], …]) overlap: a corner of one inside the other, or two edges crossing (two boxes laid
  * across each other like a plus have neither).
  */
@@ -107,6 +138,33 @@ export function closestOnSegment(px, py, ax, ay, bx, by) {
 }
 
 export const distToSegment = (px, py, ax, ay, bx, by) => closestOnSegment(px, py, ax, ay, bx, by)[2];
+
+/** How far beyond a test's reach a box test skips (T69): far over the rounding of a few metres' arithmetic. */
+export const SKIP_PAD = 1e-6;
+/** [minX, minY, maxX, maxY] of flat points [x0, y0, x1, y1, …]. */
+export function flatBox(p) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i + 1 < p.length; i += 2) { const x = p[i], y = p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return [x0, y0, x1, y1];
+}
+/** [minX, minY, maxX, maxY] of a ring of [x, y]. */
+export function ringBox(R) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const pt of R) { const x = pt[0], y = pt[1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return [x0, y0, x1, y1];
+}
+/** Whether (x, y) lies more than R outside the box b ([minX, minY, maxX, maxY]) along x or y. */
+export const farFromBox = (x, y, b, R) => x < b[0] - R || x > b[2] + R || y < b[1] - R || y > b[3] + R;
+/** Whether two boxes ([minX, minY, maxX, maxY]) lie more than `pad` apart along x or y. */
+export const boxesApart = (a, b, pad = SKIP_PAD) => a[2] < b[0] - pad || b[2] < a[0] - pad || a[3] < b[1] - pad || b[3] < a[1] - pad;
+/**
+ * Whether (px, py) lies more than R m outside the box of the segment a–b along x or y (ISSUES T69): then its distance to
+ * the segment (closestOnSegment, Math.hypot of a point on the segment) is surely over R - SKIP_PAD, so a test `d < R`
+ * or `d <= R` there is false and the segment can be skipped without changing any result. A NaN R never skips.
+ */
+export function farFromSeg(px, py, ax, ay, bx, by, R) {
+  return (ax < bx ? px < ax - R || px > bx + R : px < bx - R || px > ax + R) || (ay < by ? py < ay - R || py > by + R : py < by - R || py > ay + R);
+}
 
 /** Deterministic pseudo-random in [0, 1) from an integer-ish seed. */
 /** src/world/buildings.ts positionSeed(): a building's dice seed from its corners' mean to 0.5 m (ISSUES B134). */

@@ -5303,6 +5303,21 @@
 - **修法**：`shot.mjs` 拍之前，沿视线往前 4 m 逐 0.25 m 查楼、填空屋的轮廓，以及院墙、沿街墙、园墙的线段，撞上了就打印「视线 N m 处就是墙」。拍出来的照样交，换不换机位由拍的人定。
 - **检查**：拿这次的 13 个机位试，报出 p0、p2、p3、h4，其中 p0、p3、h4 正是盲判说的废图；h5 只有半边是墙，不报。
 - **补（丁3 正题，11-24）**：高机位（俯拍）和楼跨巷底下也报，是误报。改成只算比机位高的楼和填空屋（`b.h`、填空屋第 6 位）；机位高过 3.5 m 不查院墙、沿街墙、园墙；跨巷的楼（`lf`，底下是空的，如九胜巷）不算。
+
+### T69 build-mini 慢：全量扫描改成先用外框筛，地图一字节不差（2026-11-24，提速子代理）
+- **现象**：`node scripts/build-mini.mjs` 一次 18–22 分钟（11-24 剖析 1107 s，本次基线 22:25，`STAGES=items`）。
+- **原因**：几处判断每次都扫全城：①`pointInRing` 自身 268 s，最多的是 `streetscape.mjs` 的 `wetAt`（护城河、河道的环几千个角，每个点都全量过一遍）和 `tableHouses` 每一行清地时对全城每栋楼、每间小屋做角点和交叉判断；②`roadCheck.mjs` 的 `roadAt` 里 `look(t)` 每次把所有横街每一段 `slice` 出来算最近点，`sideThings` 对每个候选点把整段 1.5 m 一看全重算；`ownThing`、`atCorner` 同样全量；③`sweepFinds` 的 `fits` 和 `fillTest` 的 `onFill` 对每个候选位置扫全城每条路每一段。
+- **修法**（只加筛子，判断本身、阈值、次序、浮点式子一个没动）：
+  - `scripts/lib/geometry.mjs` 新加 `ringTester`（大环的边按 y 分带，只测 y 所在那一带的边，每条边用 `pointInRing` 原式；跨不过 y 的边不会翻转、翻转次数和次序无关，所以结果相同）、`farFromSeg`、`farFromBox`、`boxesApart`、`flatBox`、`ringBox`、`SKIP_PAD`（1e-6 m：点离外框超过「阈值 + 1e-6」时距离一定超过阈值，原来那个 `<`、`<=` 一定是假，才跳）。
+  - `roadCheck.mjs` `roadAt`：`look` 按 t 记住结果（`lookMemo`，原函数改名 `lookAt`）；`look` 里的 `box`、`ownThing`、`atCorner` 按段外框跳过够不着的段；`nearby` 只切留下的那几组。
+  - `streetscape.mjs` `wetAt`：每个水环用 `ringTester`。
+  - `tableHouses.mjs`：清地的三处循环（公厕让楼、清楼、清小屋）先比楼和地盘的外框；巷口铺地的 `crossed` 先比路和每一段的外框。
+  - `sweepFinds.mjs` `fits`、`yardWallsAndTrees.mjs` `fillTest` 的 `onFill`：先比路的外框、再比每段的外框。
+- **验证**：①改完先跑一次 `SPEED_VERIFY=1`（临时脚手架，已删）：每处新旧两套都算、不一样就抛错，`look` 的记忆每次命中都重新算一遍比，整次生成 1.47 亿次比较全相同；②最后一次生成（代码定稿后）`public/data/suzhou-mini.json` 和改前的逐字节比，只差 `meta.build.code` 里 265 字节（各文件哈希，必然变），把它置空后一字节不差；`data/cache/warp-mini.json` `cmp` 相同；`skyline.json` build-mini 不写；`stage-diff` 每一段都一样；生成日志（现实表、路面表核对，不变量，已过关格回退）去掉耗时行后和改前完全相同。
+- **时间**：改前 22:25（user 1474 s）→ 改后 7:52（user 554 s），同样 `STAGES=items`。分段（秒，前→后）：现实表照表清地盖楼 334→99、苏州站南广场及路面表 278→41、SWEEP_FINDS 164→47、buildStreetscape 160→25、现实表核对及以后 117→41。剩下最大的是补空当（约 50 s）、settleFaces（约 35 s）、kerbBand（约 27 s）、补做的地标（约 26 s）。
+- **注意**：`look` 的记忆要求同一个 `roadAt` 用着的时候路的数据不变、调用的人不改返回的对象；以后在一个 `roadAt` 活着时改路（`r.sg`、`r.p`、宽度），要另取一个。外框筛子都是每次现算的，不怕楼、路的点被就地改。`ringsOverlap` 的交叉判断在几乎共线的边上有浮点噪声，外框不相交时理论上原式可能误报，本次全城比较一次都没有；以后盖楼结果有一栋之差，先查这里。
+- **怎么查复发**：要再做「不改结果」的提速，照这次办法：改前存一份 `suzhou-mini.json` 和 `STAGES=items` 段输出，改后生成，`node scripts/same-map.mjs 新 旧`（`meta.build.code` 置空后逐字节比）、`stage-diff` 比、日志去耗时行比；拿不准的地方先加临时的新旧对比开关跑一次。
+
 ## 通用经验
 
 1. **用户指出的一处问题，往往代表一类问题。** 修完要全城扫描同类情况，并把扫描结果记在条目里。R1、R4、R6 都是这样。

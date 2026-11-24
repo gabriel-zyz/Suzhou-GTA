@@ -47,7 +47,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { ROOT } from './baiduPano.mjs';
-import { closestOnSegment } from './geometry.mjs';
+import { closestOnSegment, farFromSeg, SKIP_PAD } from './geometry.mjs';
 import { junctionFillRings } from './junctionFillRings.mjs';
 import { dataMismatch, warp } from './miniWarp.mjs';
 import { frontOf } from './roadStandard.mjs';
@@ -76,7 +76,6 @@ const ROW_COLUMNS = ['车道数', '中线', '边线', '机非分隔', '停车格
 let KNOWN_ROWS = null;
 /** scripts/known-spots.json's cat road-row entries: a 路面表 row's columns the compact map can't draw. */
 const knownRows = () => (KNOWN_ROWS ??= JSON.parse(readFileSync(`${ROOT}/scripts/known-spots.json`, 'utf8')).spots.filter((q) => q.cat === 'road-row'));
-const stride = (a, n) => { const out = []; for (let k = 0; k + n - 1 < (a ?? []).length; k += n) out.push(a.slice(k, k + n)); return out; };
 
 /** The junctions signals.ts leaves without lights: 'a|b' both ways. */
 let unlit = null;
@@ -169,14 +168,22 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
   // (Only what is near the street at all.)
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   for (const { s } of segs) { bx0 = Math.min(bx0, s[0], s[2]); bx1 = Math.max(bx1, s[0], s[2]); by0 = Math.min(by0, s[1], s[3]); by1 = Math.max(by1, s[1], s[3]); }
-  const nearby = (a, n, x = 0) => stride(a, n).filter((q) => q[x] > bx0 - 60 && q[x] < bx1 + 60 && q[x + 1] > by0 - 60 && q[x + 1] < by1 + 60);
+  // (The flat list cut into tuples of n, only those near kept, T69: before, every tuple was cut out and then filtered.)
+  const nearby = (a, n, x = 0) => {
+    const out = [];
+    for (let k = 0; k + n - 1 < (a ?? []).length; k += n) { const qx = a[k + x], qy = a[k + x + 1]; if (qx > bx0 - 60 && qx < bx1 + 60 && qy > by0 - 60 && qy < by1 + 60) out.push(a.slice(k, k + n)); }
+    return out;
+  };
   const marks = nearby(m.paintMarks, 6, 1), boxes = nearby(m.yellowBoxes, 5), poles = nearby(m.poles, 4);
   const trees0 = nearby(m.trees, 4).filter((t) => !NOT_TREES.has(t[3]));
   const amen = nearby(m.amenities, 5);
   /** Not a cross street's: a lamp or tree nearer another named street's kerb than this one's is that street's. */
+  // (A cross street's piece further off than the test reaches is skipped by its box, farFromSeg, T69.)
   const ownThing = (l) => {
     const own = Math.min(...segs.map((g) => closestOnSegment(l[0], l[1], ...g.s)[2] - g.r.w / 2));
-    return !crossing.some((q) => { for (let i = 0; i + 3 < q.p.length; i += 2) if (closestOnSegment(l[0], l[1], ...q.p.slice(i, i + 4))[2] - q.w / 2 < own + 0.5) return true; return false; });
+    const x = l[0], y = l[1];
+    const res = !crossing.some((q) => { const p = q.p, R = own + 0.5 + q.w / 2 + SKIP_PAD; for (let i = 0; i + 3 < p.length; i += 2) { if (farFromSeg(x, y, p[i], p[i + 1], p[i + 2], p[i + 3], R)) continue; if (closestOnSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3])[2] - q.w / 2 < own + 0.5) return true; } return false; });
+    return res;
   };
   const lamps = [
     ...nearby(m.lamps, 3).map((l) => [l[0], l[1], '普通']), ...amen.filter((a) => a[3] === 14 || a[3] === 27).map((a) => [a[0], a[1], '普通']),
@@ -200,7 +207,11 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
   /** At a corner the street shares: within CORNER m of a cross street's kerb. A lamp there may be the cross street's own
    * (宫巷's 现实表 lamp on its corner with 调丰巷, nearer 调丰巷's kerb): it doesn't make this street's 无 wrong, R68. */
   const CORNER = 3;
-  const atCorner = (l) => crossing.some((q) => { for (let i = 0; i + 3 < q.p.length; i += 2) if (closestOnSegment(l[0], l[1], ...q.p.slice(i, i + 4))[2] - q.w / 2 < CORNER) return true; return false; });
+  const atCorner = (l) => {
+    const x = l[0], y = l[1];
+    const res = crossing.some((q) => { const p = q.p, R = CORNER + q.w / 2 + SKIP_PAD; for (let i = 0; i + 3 < p.length; i += 2) { if (farFromSeg(x, y, p[i], p[i + 1], p[i + 2], p[i + 3], R)) continue; if (closestOnSegment(x, y, p[i], p[i + 1], p[i + 2], p[i + 3])[2] - q.w / 2 < CORNER) return true; } return false; });
+    return res;
+  };
 
   /**
    * Of the street's own ways, the one whose surface is drawn on top at (x, y) on way r, as terrain.ts
@@ -269,7 +280,16 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     return Object.assign(out, { dir: d0 });
   }
 
+  // (look(t) depends on t alone while this roadAt lasts: kept by t, T69. sideThings looks again over the same stretch for
+  // every candidate a pass tries. The 11-24 run that looked afresh at every hit and compared found them all the same.)
+  const lookMemo = new Map();
   function look(t) {
+    const k = Object.is(t, -0) ? '-0' : t;
+    let L = lookMemo.get(k);
+    if (L === undefined) { L = lookAt(t); lookMemo.set(k, L); }
+    return L;
+  }
+  function lookAt(t) {
     const f = frame(t), { P } = f;
     const W = waysAt(P);
     if (!W) return null;
@@ -381,7 +401,8 @@ export function roadAt(m, core, road, axis, { along = false, sunk = false, cell 
     // (markings.ts stops them at the junction's turning curves), whatever the way's own.
     // (A street painted from its 路面表 keeps its middle line across the mouth of a lane or a paved street, markings.ts
     // through(): there only the edge lines, bays and non-motor lanes stop.)
-    const box = crossing.filter((q) => { for (let i = 0; i + 3 < q.p.length; i += 2) { const s = q.p.slice(i, i + 4), [, , d] = closestOnSegment(P[0], P[1], ...s); if (d > q.w / 2) continue; const Ls = Math.hypot(s[2] - s[0], s[3] - s[1]) || 1; if (Math.abs(((s[2] - s[0]) * T[0] + (s[3] - s[1]) * T[1]) / Ls) < 0.8) return true; } return false; });
+    // (A piece further off than its half width is skipped by its box, farFromSeg, T69.)
+    const box = crossing.filter((q) => { const p = q.p, R = q.w / 2 + SKIP_PAD; for (let i = 0; i + 3 < p.length; i += 2) { const ax = p[i], ay = p[i + 1], bx = p[i + 2], by = p[i + 3]; if (farFromSeg(P[0], P[1], ax, ay, bx, by, R)) continue; const d = closestOnSegment(P[0], P[1], ax, ay, bx, by)[2]; if (d > q.w / 2) continue; const Ls = Math.hypot(bx - ax, by - ay) || 1; if (Math.abs(((bx - ax) * T[0] + (by - ay) * T[1]) / Ls) < 0.8) return true; } return false; });
     let boxed = null, boxSurface = null;
     if (box.length) {
       // (What is drawn on top there: a lane's mouth on a paved street that goes on across, the paving (road-standard.md
