@@ -9,6 +9,7 @@ import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
 import { BIKE_LANE, BIKE_LANES_FROM, PARKING_BAY } from './turnLanes';
 import { asphaltTrims, trimEnds } from './roadTrims';
+import { apronOuter, apronQuads, apronSpans, asphaltApron, laneAprons, type LaneApron } from './laneAprons';
 
 export { APRON };
 
@@ -90,6 +91,16 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // (An asphalt yard, p.as: a lane's mouth or the wide corner of a junction the map has no road for, B3 桃花坞大街.)
   for (const p of world.plazas) if (!p.pv && !p.as) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
   const trimAt = asphaltTrims(world.roads);
+  // (A brick lane's band at the walls stops where its bricks run on to the walls past it, 丙3: the band, pulled toward
+  // the camera as the ground layers are, would show through them; its strips' stretches by side, in m along the
+  // trimmed line.)
+  const spans = apronSpans(world);
+  const gaps = (r: RoadData): BandGaps | undefined => {
+    const list = spans.get(r);
+    if (!list) return undefined;
+    const t = Math.max(0, trimAt(r, 0));
+    return { left: list.filter((q) => q.side > 0).map((q) => [q.s0 - t, q.s1 - t]), right: list.filter((q) => q.side < 0).map((q) => [q.s0 - t, q.s1 - t]) };
+  };
   // Draw minor roads first; higher classes sit slightly above them anyway.
   const roads = world.roads.filter((_r, i) => !elevated.has(i)).sort((a, b) => b.k - a.k);
   for (const r of roads) {
@@ -107,14 +118,14 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     if (r.hb) {
       // (Only the two bands at the walls: a sheet the whole width under the brick would show through it further off,
       // the ground layers being pulled toward the camera in depth.)
-      if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
+      if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge, gaps(r));
       continue;
     }
     if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, y, COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, y, COLORS.footway); continue; }
     // A lane of asphalt with brick to the walls each side (殿基巷): the asphalt only down the middle, clear of the brick
     // (pavedStreets.ts, SIDE_IN 0.8 m in over the lane's edge), the concrete bands at the walls.
     if (r.hs) {
-      addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge);
+      addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge, gaps(r));
       addRibbon(asphalt, p, r.w - 1.6 + 0.1, y, COLORS.asphalt[RoadStandard.Lane], trackLanes(r, s));
       continue;
     }
@@ -125,6 +136,16 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     // (道前街) the asphalt runs on under the boxes.
     const wide = s === RoadStandard.Lane && (r.w < 5.5 || r.nw) ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
     addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)], trackLanes(r, s));
+  }
+  // The lanes paved on to the walls (丙3, ISSUES R91, laneAprons.ts): an asphalt lane's concrete band runs on from its
+  // edge to the walls, 1.5 m wide at most (the asphalt keeps its width, 用户 11-24); a brick lane's band at the walls moves out to them (its
+  // bricks pavedStreets.ts's); an old lane's setts are all pavedStreets.ts's.
+  for (const a of laneAprons(world)) {
+    const r = world.roads[a.road];
+    if (elevated.has(a.road)) continue;
+    const y = roadLevel(r.s, r.k) - 0.004;
+    if (asphaltApron(r)) addApron(hard, world, a, () => a.inner, apronOuter(world, a), y, COLORS.edge);
+    else if (r.hb || r.hs) addApron(hard, world, a, (_f, R) => Math.max(a.inner, R - EDGE_BAND), (_f, R) => R, y, COLORS.edge);
   }
   // Under each junction where a street ends, asphalt out to its reach, below every street there: no bare ground
   // left where ribbons end square at a slant or round a bend (临顿路 into 齐门路, R42), or stop short of a paved
@@ -169,12 +190,42 @@ function trackLanes(r: RoadData, s: RoadStandard): [number, number] | undefined 
   return [span / n, r.o ? half : 0];
 }
 
-/** The two strips of a ribbon between widths `inner` and `outer` along a map-space polyline (a brick lane's bands at the walls). */
-function addBands(builder: MeshBuilder, flat: number[], inner: number, outer: number, y: number, color: THREE.Color): void {
+/** A lane's strip out to the walls (laneAprons.ts) between l0 and l1 out, flat at y, facing up. */
+function addApron(builder: MeshBuilder, world: WorldData, a: LaneApron, l0: (f: number, r: number) => number, l1: (f: number, r: number) => number, y: number, color: THREE.Color): void {
+  for (const { ring: q } of apronQuads(world, a, l0, l1)) {
+    const i0 = v3(q[0], q[1], y), i1 = v3(q[2], q[3], y), o1 = v3(q[4], q[5], y), o0 = v3(q[6], q[7], y);
+    // (Wound up as addBands' bands are: outer, inner on the left of the line; inner, outer on its right.)
+    if (a.side > 0) builder.quad(o0, i0, i1, o1, color, UP);
+    else builder.quad(i0, o0, o1, i1, color, UP);
+  }
+}
+
+/** Stretches of a ribbon's two sides left out (m along its line from its start). */
+type BandGaps = { left: number[][]; right: number[][] };
+
+/**
+ * The two strips of a ribbon between widths `inner` and `outer` along a map-space polyline (a brick lane's bands at the
+ * walls), less the stretches in `gaps`.
+ */
+function addBands(builder: MeshBuilder, flat: number[], inner: number, outer: number, y: number, color: THREE.Color, gaps?: BandGaps): void {
   const a = ribbonEdges(flat, inner), b = ribbonEdges(flat, outer);
+  const at = (e: number[], i: number, j: number, t: number) => v3(e[i] + (e[j] - e[i]) * t, e[i + 1] + (e[j + 1] - e[i + 1]) * t, y);
+  let cum = 0;
   for (let i = 0; i + 3 < flat.length; i += 2) {
-    const j = i + 2;
-    builder.quad(v3(b.left[i], b.left[i + 1], y), v3(a.left[i], a.left[i + 1], y), v3(a.left[j], a.left[j + 1], y), v3(b.left[j], b.left[j + 1], y), color, UP);
-    builder.quad(v3(a.right[i], a.right[i + 1], y), v3(b.right[i], b.right[i + 1], y), v3(b.right[j], b.right[j + 1], y), v3(a.right[j], a.right[j + 1], y), color, UP);
+    const j = i + 2, L = Math.hypot(flat[j] - flat[i], flat[j + 1] - flat[i + 1]);
+    for (const left of [true, false]) {
+      // The pieces of this quad's stretch [cum, cum + L] outside the gaps, as fractions of it.
+      let pieces: number[][] = [[0, 1]];
+      for (const [g0, g1] of (left ? gaps?.left : gaps?.right) ?? []) {
+        if (L <= 0) break;
+        const u0 = (g0 - cum) / L, u1 = (g1 - cum) / L;
+        pieces = pieces.flatMap(([p0, p1]) => (u1 <= p0 || u0 >= p1 ? [[p0, p1]] : [[p0, Math.max(p0, u0)], [Math.min(p1, u1), p1]].filter(([q0, q1]) => q1 - q0 > 1e-6)));
+      }
+      for (const [t0, t1] of pieces) {
+        if (left) builder.quad(at(b.left, i, j, t0), at(a.left, i, j, t0), at(a.left, i, j, t1), at(b.left, i, j, t1), color, UP);
+        else builder.quad(at(a.right, i, j, t0), at(b.right, i, j, t0), at(b.right, i, j, t1), at(a.right, i, j, t1), color, UP);
+      }
+    }
+    cum += L;
   }
 }

@@ -526,6 +526,12 @@ export interface WorldData {
   /** Their yard doors, 4 numbers each: [x, y, angle along the wall, kind]; kind 0 a plain door, 1 under a small gate roof (门楼). */
   yardGates?: number[];
   /**
+   * The lanes paved on to the walls (丙3, ISSUES R91; laneAprons.ts): [road, side (1 left, -1 right of its line's
+   * direction), n, s1, r1, ..., sn, rn] each, the strip's outer edge as n points: m along the line (within one piece of
+   * it), m out from its middle.
+   */
+  laneAprons?: number[];
+  /**
    * The old estates' fixtures (ISSUES B65, amenities.ts), 5 numbers each: [x, y, face, kind, n]; face the map angle its
    * front looks to; kind 0 a waste point, 1 a bike shed of n bays, 2 a parcel locker, 3 a bench, 5 a waist twister,
    * 6 leg-stretch bars, 7 a walker.

@@ -8,6 +8,7 @@ import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 import type { WallCollider } from './collision';
+import { apronPoint, apronQuads, laneAprons, type LaneApron } from './laneAprons';
 
 // The pedestrian and stone streets (docs/road-standard.md), paved from wall
 // to wall rather than drawn as a strip of colour:
@@ -163,11 +164,46 @@ export class PavedStreets {
   readonly planters: number[] = [];
   /** 平江路's name index: paved in its own way, cobbles to the walls and the water and two rows of slabs down the middle (B129). */
   private readonly pingjiang: number;
+  /**
+   * The brick lanes' and old lanes' strips out to the walls (丙3, ISSUES R91, laneAprons.ts), in their own bricks or
+   * setts: the strip, its facade kind, height and tint, and how its pattern runs on from the lane's own (the graph's
+   * piece it lies along: where the strip's metres along the line are on that piece, which way it runs, its seed).
+   */
+  private readonly aprons: { a: LaneApron; kind: number; h: number; tint: THREE.Color; at0: number; dir: 1 | -1; seed: number; setts: boolean }[] = [];
+  private readonly world: WorldData;
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
   /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider, pavements?: { contains(x: number, y: number): boolean }) {
     this.pingjiang = world.names.indexOf('平江路');
+    this.world = world;
+    // (Each strip's pattern on from its lane's: the graph's piece of the lane its middle lies on, s there and which way.)
+    const byRoad = new Map<number, GraphEdge[]>();
+    for (const e of graph.edges) (byRoad.get(e.road) ?? byRoad.set(e.road, []).get(e.road)!).push(e);
+    const mid = [0, 0], ahead = [0, 0];
+    for (const a of laneAprons(world)) {
+      const r = world.roads[a.road], setts = r.s === RoadStandard.OldLane && !r.hb;
+      if (!(r.hb || r.hs || setts)) continue;
+      const fm = (a.pts[0][0] + a.pts.at(-1)![0]) / 2;
+      apronPoint(world, a, fm, 0, mid);
+      apronPoint(world, a, Math.min(fm + 0.01, 1), 0, ahead);
+      let best: { e: GraphEdge; s: number; d: number; dir: 1 | -1 } | null = null;
+      for (const e of byRoad.get(a.road) ?? []) {
+        if (e.elevated) continue;
+        const P = e.line.pts;
+        for (let k = 0; k + 3 < P.length; k += 2) {
+          const dx = P[k + 2] - P[k], dy = P[k + 3] - P[k + 1], L2 = dx * dx + dy * dy;
+          if (!L2) continue;
+          const t = Math.max(0, Math.min(1, ((mid[0] - P[k]) * dx + (mid[1] - P[k + 1]) * dy) / L2)), d = Math.hypot(mid[0] - P[k] - dx * t, mid[1] - P[k + 1] - dy * t);
+          if (best && d >= best.d) continue;
+          const dir = dx * (ahead[0] - mid[0]) + dy * (ahead[1] - mid[1]) >= 0 ? 1 : -1;
+          best = { e, s: e.line.cum[k / 2] + Math.sqrt(L2) * t, d, dir };
+        }
+      }
+      if (!best || best.d > 0.05) continue;
+      const sMid = a.from + fm * a.len, kind = setts ? Facade.Setts : r.hb ? BRICK_KINDS[r.hb] ?? Facade.BrickBond : Facade.BrickBond;
+      this.aprons.push({ a, kind, h: setts ? Y : roadLevel(r.s, r.k) + 0.003, tint: !setts && world.names[r.n] === '桃花坞大街' ? TINT.warmBrick : TINT.paving, at0: best.s - best.dir * sMid, dir: best.dir, seed: 11 + (best.e.id % 7), setts });
+    }
     this.squares = world.plazas.filter((p) => p.pv).map((p) => p.p);
     this.cobbled = world.plazas.filter((p) => p.pv).map((p) => p.pv === 2);
     for (const sq of world.plazas) {
@@ -522,7 +558,9 @@ export class PavedStreets {
         for (const side of [1, -1]) {
           const o0 = side * in0, o1 = side * out0;
           const ra = side > 0 ? prevL : prevR, rb = side > 0 ? nextL : nextR;
-          if (Math.min(ra, rb) >= out0) {
+          // (An old lane paved on to the walls past here (丙3, R91) has its rows by the walls on the strip instead.)
+          const paved = setts && [sa, sb].every((sx) => (this.graph.point(leg, sx, side * (half + APRON + 0.2), q), this.terrain.onLaneApron(q[0], q[1])));
+          if (Math.min(ra, rb) >= out0 && !paved) {
             if (setts) quad(sa, sb, o0, o1, o0, o1, Y + 0.003, TINT.border, kind, 1, o0);
             else quad(sa, sb, o0, o1, o0, o1, Y + 0.003, tiles ? TINT.band : TINT.kerb, kind);
           }
@@ -539,6 +577,33 @@ export class PavedStreets {
       // Thresholds where a street for traffic is met.
       if (r.gate0) quad(r.t0, r.t0 + THRESHOLD, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
       if (r.gate1) quad(r.t1 - THRESHOLD, r.t1, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
+    }
+    // The lanes' strips out to the walls (丙3): bricks on to the concrete band at the walls (ground.ts), setts to the walls
+    // with the three rows along by the house fronts; the pattern in the graph piece's metres along and its offsets across
+    // (to its right), as the lane's own.
+    for (const { a, kind, h, tint, at0, dir, seed, setts } of this.aprons) {
+      const uv = (f: number, l: number): [number, number] => [(at0 + dir * (a.from + f * a.len)) / BAY, -dir * a.side * l + V0];
+      const draw = (l0: (f: number, r: number) => number, l1: (f: number, r: number) => number, hh: number, t: THREE.Color, k: number, turned: boolean) => {
+        for (const { f0, f1, ring: q } of apronQuads(this.world, a, l0, l1)) {
+          const ra = a.pts.find((p) => p[0] === f0)![1], rb = [...a.pts].reverse().find((p) => p[0] === f1)![1];
+          const la0 = l0(f0, ra), la1 = l1(f0, ra), lb0 = l0(f1, rb), lb1 = l1(f1, rb);
+          // (The rows along by the walls: turned a quarter, u across from the wall's offset, v along.)
+          const tv = (f: number, l: number, o: number): [number, number] => [(-dir * a.side * (l - o)) / BAY, at0 + dir * (a.from + f * a.len) + V0];
+          const uvs: [number, number][] = turned ? [tv(f0, la0, la1), tv(f1, lb0, lb1), tv(f1, lb1, lb1), tv(f0, la1, la1)] : [uv(f0, la0), uv(f1, lb0), uv(f1, lb1), uv(f0, la1)];
+          const I0 = v3(q[0], q[1], hh), I1 = v3(q[2], q[3], hh), O1 = v3(q[4], q[5], hh), O0 = v3(q[6], q[7], hh);
+          // (Wound up: on the left of the line inner to outer runs against its direction.)
+          if (a.side > 0) at(q[0], q[1]).quad(O0, I0, I1, O1, t, UP, { kind: k, seed, uv: [uvs[3], uvs[0], uvs[1], uvs[2]] });
+          else at(q[0], q[1]).quad(I0, O0, O1, I1, t, UP, { kind: k, seed, uv: [uvs[0], uvs[3], uvs[2], uvs[1]] });
+          pieces++;
+        }
+      };
+      // (Under the lane's own edge a hand's breadth, a little lower: the lane's pieces run along the graph's line, which
+      // rounds its bends, the strip along the road's mitred one, and a sliver of ground showed between them, 敬文里.)
+      draw(() => a.inner - 0.2, () => a.inner + 0.05, h - 0.002, tint, kind, false);
+      if (setts) {
+        draw(() => a.inner, (_f, R) => R, h, tint, kind, false);
+        draw((_f, R) => Math.max(a.inner, R - 0.3), (_f, R) => R, h + 0.003, TINT.border, kind, true);
+      } else draw(() => a.inner, (_f, R) => Math.max(a.inner, R - EDGE_BAND), h, tint, kind, false);
     }
     // The corners between two pavings meeting at a slant (ISSUES R60), in the plain stone slabs, in map coordinates.
     for (const t of this.corners) {

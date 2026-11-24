@@ -12,6 +12,8 @@
 //      on the edge and garden pavilions aside; T47). No 填空屋 stands on a building or on another 填空屋 (丁1a, B170).
 //      The yard walls put along the lanes (丁1c, B170) rest on a building or wall at both ends, and stand on no street,
 //      pavement or path, in no building, before no door or shop, along or across no other wall (--old-walls: all walls).
+//      The lanes' paving out to the walls (丙3, R91) lies on no carriageway, pavement, path, square, lawn, water or other
+//      strip, and runs through no house or wall (巷边铺面压别的面).
 //   6. The ways' lines hold no point repeated and no piece under 0.5 m that the route clean (lib/routeClean.mjs step 1)
 //      would take out: roadGraph makes a node of a repeated point and drops an edge under 0.5 m, and the way comes apart
 //      there (无名33 (87,560), R73 r10: a pass after the first clean brought them back). Pieces between two junctions or a
@@ -37,6 +39,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import { cleanRoutes } from './lib/routeClean.mjs';
+import { clipPts } from './lib/laneWalls.mjs';
 import { SEAM, carriageways, standsOut } from './lib/parkedCar.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
@@ -568,6 +571,84 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
         if (a1 * a2 < 0 && b1 * b2 < 0 && Math.min(Math.abs(a1), Math.abs(a2), Math.abs(b1), Math.abs(b2)) > 0.15) { once('院墙叠墙', w.ax + ux * L / 2, w.ay + uy * L / 2, `院墙第 ${w.run} 段穿过另一道墙`); break; }
       }
     }
+  }
+
+  // And the lanes paved on to the walls (丙3, ISSUES R91, src/world/laneAprons.ts) lie on nothing else's ground: no
+  // street's carriageway, pavement or path, square, lawn or water, nor another strip; and run through no house, 填空屋
+  // or wall (the yard, garden and temple walls and the street finds standing as walls: 围挡, 栏墙, 石栏, 矮墙, 铁丝网),
+  // measured from the lane's own edge to 0.25 m short of the strip's reach, cut 0.1 m in at its ends (巷边铺面压别的面;
+  // 丁1d's strips had run behind low walls into the yards, 114 places).
+  {
+    const { laneAprons, apronPoint, apronRing } = await vite.ssrLoadModule('/src/world/laneAprons.ts');
+    const list = laneAprons(world), rings = list.map((a) => apronRing(world, a));
+    const G = 8, grid = new Map(), put = (map, x0, y0, x1, y1, v) => { for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G); gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G); gy++) { const k = gx + ',' + gy; (map.get(k) ?? map.set(k, []).get(k)).push(v); } };
+    const box = (r) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = 0; k < r.length; k += 2) { x0 = Math.min(x0, r[k]); x1 = Math.max(x1, r[k]); y0 = Math.min(y0, r[k + 1]); y1 = Math.max(y1, r[k + 1]); } return [x0, y0, x1, y1]; };
+    rings.forEach((r, i) => put(grid, ...box(r), i));
+    const greens = world.green ?? [], squares = world.plazas ?? [];
+    const said = new Set(), q = [0, 0];
+    const edgeGrid = new Map();
+    const edge = (ax, ay, bx, by, what) => put(edgeGrid, Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, what });
+    for (const b of world.buildings) if (!b.lf) for (let i = 0, j = b.p.length - 2; i < b.p.length; j = i, i += 2) edge(b.p[j], b.p[j + 1], b.p[i], b.p[i + 1], '楼');
+    for (let i = 0; i + 6 < infill.length; i += 7) {
+      const [cx, cy, a, hl, hw] = infill.slice(i, i + 5), c = Math.cos(a), sn = Math.sin(a);
+      const P = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].map(([u, v]) => [cx + u * c - v * sn, cy + u * sn + v * c]);
+      for (let e = 0; e < 4; e++) edge(...P[e], ...P[(e + 1) % 4], '填空屋');
+    }
+    const YW = world.yardWalls ?? [];
+    for (let i = 0; i + 3 < YW.length; i += 4) edge(YW[i], YW[i + 1], YW[i + 2], YW[i + 3], '院墙');
+    for (const w of world.gardenWalls ?? []) for (let i = 2; i < w.length; i += 2) edge(w[i - 2], w[i - 1], w[i], w[i + 1], '园墙');
+    const SWs = world.streetWalls ?? [];
+    for (let i = 0; i + 4 < SWs.length; i += 5) edge(SWs[i], SWs[i + 1], SWs[i + 2], SWs[i + 3], '寺庙墙');
+    const FW = { 0: '围挡', 1: '围挡', 5: '栏墙', 7: '石栏', 14: '矮墙', 17: '铁丝网' }, FD = world.finds ?? [];
+    for (let i = 0; i + 6 < FD.length; i += 7) if (FW[FD[i + 4]]) edge(FD[i], FD[i + 1], FD[i + 2], FD[i + 3], FW[FD[i + 4]]);
+    const segsCross = (ax, ay, bx, by, cx, cy, dx, dy) => { const o = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px); const d1 = o(cx, cy, dx, dy, ax, ay), d2 = o(cx, cy, dx, dy, bx, by), d3 = o(ax, ay, bx, by, cx, cy), d4 = o(ax, ay, bx, by, dx, dy); return d1 * d2 < 0 && d3 * d4 < 0; };
+    list.forEach((a, i) => {
+      const r = world.roads[a.road], len = (a.s1 - a.s0);
+      let hit = null;
+      // Points every 0.3 m (5 cm in from the strip's edges) on nothing else.
+      for (let k = 0; k + 1 < a.pts.length && !hit; k++) {
+        const [fa, ra] = a.pts[k], [fb, rb] = a.pts[k + 1], seg = (fb - fa) * (len / Math.max(a.pts.at(-1)[0] - a.pts[0][0], 1e-9));
+        if (fb - fa < 1e-9) continue;
+        const nu = Math.max(1, Math.ceil(seg / 0.3)), e = Math.min(0.05 / Math.max(seg, 0.1), 0.25);
+        for (let j = 0; j <= nu && !hit; j++) {
+          const u = Math.min(Math.max(j / nu, k === 0 ? e : 0), k + 2 === a.pts.length ? 1 - e : 1), f = fa + (fb - fa) * u, R = ra + (rb - ra) * u;
+          for (let l = a.inner + 0.05; l <= R - 0.05 + 1e-6 && !hit; l += 0.3) {
+            const [x, y] = apronPoint(world, a, f, Math.min(l, R - 0.05), q);
+            const e2 = carriagewayAt(x, y, 0);
+            if (e2) hit = [x, y, `${roadName(e2)}的车行道`];
+            else if (pavements.contains(x, y)) hit = [x, y, '人行道'];
+            else if (terrain.inWater(x, y)) hit = [x, y, '水'];
+            else if (squares.some((p) => inRing(x, y, p.p))) hit = [x, y, '广场'];
+            else if (greens.some((g) => inRing(x, y, g.p) && !(g.hl ?? []).some((h) => inRing(x, y, h)))) hit = [x, y, '绿地'];
+            else {
+              graph.forEachNear(x, y, 8, (o, _s, d) => { if (!hit && o.k === RoadClass.Footway && d < o.w / 2) hit = [x, y, '步道']; });
+              if (!hit) for (const j2 of grid.get(Math.floor(x / G) + ',' + Math.floor(y / G)) ?? []) if (j2 !== i && inRing(x, y, rings[j2])) { hit = [x, y, '另一段铺到墙根的面']; break; }
+            }
+          }
+        }
+      }
+      // Through no house or wall: from the lane's own edge (a wall on its apron with paving behind it is through it too).
+      if (!hit) {
+        const f0 = a.pts[0][0], f1 = a.pts.at(-1)[0], d = Math.min(0.1 / Math.max(len, 0.1), 0.25) * (f1 - f0), lane0 = r.w / 2 + 0.05;
+        const b = { ...a, pts: clipPts(a.pts, f0 + d, f1 - d) };
+        if (b.pts.every(([, R]) => R - 0.25 > lane0)) {
+          const ring = apronRing(world, b, () => lane0, (_f, R) => R - 0.25), n = ring.length;
+          const [x0, y0, x1, y1] = box(ring);
+          for (let gx = Math.floor(x0 / G); gx <= Math.floor(x1 / G) && !hit; gx++) for (let gy = Math.floor(y0 / G); gy <= Math.floor(y1 / G) && !hit; gy++) {
+            for (const e of edgeGrid.get(gx + ',' + gy) ?? []) {
+              let through = inRing(e.ax, e.ay, ring) || inRing(e.bx, e.by, ring);
+              for (let k = 0; !through && k < n; k += 2) through = segsCross(e.ax, e.ay, e.bx, e.by, ring[k], ring[k + 1], ring[(k + 2) % n], ring[(k + 3) % n]);
+              if (through) { hit = [(e.ax + e.bx) / 2, (e.ay + e.by) / 2, e.what]; break; }
+            }
+          }
+        }
+      }
+      if (!hit) return;
+      const key = `${Math.round(hit[0])},${Math.round(hit[1])}`;
+      if (said.has(key)) return;
+      said.add(key);
+      add('巷边铺面压别的面', hit[0], hit[1], `${r.n >= 0 ? world.names[r.n] : '无名巷'}铺到墙根的面压在${hit[2]}上`);
+    });
   }
 
   // ----- 6. no repeated point or half-metre piece the route clean would take out (R73 r10) -----

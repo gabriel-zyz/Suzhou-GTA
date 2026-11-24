@@ -86,6 +86,8 @@ const PAGE = `(() => {
     if (T.inWater(x, y)) return roadAt(x, y) ? 9 : 1;
     if (g.belts.contains(x, y)) return 6;
     if (roadAt(x, y)) return T.pavingAt(x, y) === 0 ? 2 : 3;
+    // (A lane's strip out to the walls, 丙3 R91: an asphalt lane's concrete as its band, a brick or old lane's paving.)
+    if (T.onLaneApron?.(x, y)) return T.pavingAt(x, y) === 0 ? 2 : 3;
     // (Square at a dead end, as the ground is drawn: not round past it, (-142,817) r9. Only there: past an edge's end at
     // a joint or a bend the next edge's ribbon and the mitre cover it.)
     if (g.paved.paves(x, y, false) || (g.paved.paves(x, y) && !deadEndBy(x, y))) return 3;

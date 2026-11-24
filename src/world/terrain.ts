@@ -5,6 +5,7 @@ import { walkWidth } from './pavements';
 import { APRON, PLANTER_GAP, Paving, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
 import { inRing, junctionFills, type JunctionFill } from './junctionFills';
 import { asphaltTrims, trimEnds } from './roadTrims';
+import { apronOuter, apronRing, laneAprons } from './laneAprons';
 import { StationLayout, platformHeight, type Platform } from './stationLayout';
 import type { RampartIndex } from './ramparts';
 
@@ -484,6 +485,10 @@ export interface Grounded {
   gz?: number;
 }
 
+/** The lanes' strips out to the walls by cell of this many metres (Terrain.apronAt). */
+const APRON_CELL = 4;
+const apronKey = (gx: number, gy: number): number => (gx + 32768) * 65536 + (gy + 32768);
+
 export class Terrain {
   readonly decks: Deck[] = [];
   readonly banks: BankRun[] = [];
@@ -519,6 +524,12 @@ export class Terrain {
   /** The asphalt under junctions (junctionFills.ts): rings and heights, by their boxes in fillGrid. */
   private readonly fills: JunctionFill[] = [];
   private readonly fillGrid = new SegmentGrid(16);
+  /**
+   * The lanes' strips out to the walls (丙3, ISSUES R91, laneAprons.ts): rings, their lane's height and paving, by 4 m
+   * cell. Asked only off every street's own surface (bare ground), so the people and cars on the streets pay nothing.
+   */
+  private readonly aprons: { ring: number[]; y: number; paving: Paving }[] = [];
+  private readonly apronCells = new Map<number, number[]>();
 
   /** The old town's edge (the moat), when the map has one. */
   private townRing: number[] | null = null;
@@ -612,6 +623,21 @@ export class Terrain {
       this.maxRoadHw = Math.max(this.maxRoadHw, hw);
       for (let j = 0; j + 3 < r.p.length; j += 2) this.roadGrid.add(r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3], i);
     });
+    for (const a of laneAprons(world)) {
+      if (this.elevated.has(a.road)) continue;
+      const ring = apronRing(world, a, undefined, apronOuter(world, a)), y = this.roadY.get(a.road), paving = this.roadPaving.get(a.road)?.[0] ?? Paving.Asphalt;
+      if (y === undefined) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < ring.length; i += 2) { x0 = Math.min(x0, ring[i]); x1 = Math.max(x1, ring[i]); y0 = Math.min(y0, ring[i + 1]); y1 = Math.max(y1, ring[i + 1]); }
+      for (let gx = Math.floor(x0 / APRON_CELL); gx <= Math.floor(x1 / APRON_CELL); gx++) {
+        for (let gy = Math.floor(y0 / APRON_CELL); gy <= Math.floor(y1 / APRON_CELL); gy++) {
+          const k = apronKey(gx, gy), list = this.apronCells.get(k);
+          if (list) list.push(this.aprons.length); else this.apronCells.set(k, [this.aprons.length]);
+        }
+      }
+      // (An asphalt lane's strip is its concrete band out to the walls: a bike rolls on it as on the band, asphalt.)
+      this.aprons.push({ ring, y, paving });
+    }
     for (const f of junctionFills(world.roads, this.elevated)) {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (let i = 0; i < f.ring.length; i += 2) { x0 = Math.min(x0, f.ring[i]); x1 = Math.max(x1, f.ring[i]); y0 = Math.min(y0, f.ring[i + 1]); y1 = Math.max(y1, f.ring[i + 1]); }
@@ -636,7 +662,24 @@ export class Terrain {
       const f = this.fills[s[i + 4]];
       if (f.y > top && x >= Math.min(s[i], s[i + 2]) && x <= Math.max(s[i], s[i + 2]) && y >= Math.min(s[i + 1], s[i + 3]) && y <= Math.max(s[i + 1], s[i + 3]) && inRing(x, y, f.ring)) top = f.y;
     });
+    // (Off every street's own surface: a lane's strip out to the walls, 丙3.)
+    if (top === 0 && this.aprons.length) {
+      const a = this.apronAt(x, y);
+      if (a) top = a.y;
+    }
     return top;
+  }
+
+  /** The lane's strip out to the walls at a point (丙3, laneAprons.ts), or null. */
+  private apronAt(x: number, y: number): { ring: number[]; y: number; paving: Paving } | null {
+    const list = this.apronCells.get(apronKey(Math.floor(x / APRON_CELL), Math.floor(y / APRON_CELL)));
+    if (list) for (const i of list) if (inRing(x, y, this.aprons[i].ring)) return this.aprons[i];
+    return null;
+  }
+
+  /** Whether a lane's strip out to the walls (丙3) covers the point: the regression checks. */
+  onLaneApron(x: number, y: number): boolean {
+    return this.apronAt(x, y) !== null;
   }
 
   /**
@@ -668,6 +711,8 @@ export class Terrain {
       if (h > top || here === Paving.Asphalt) paving = here;
       top = h;
     });
+    // (Off every street: a lane's strip out to the walls, 丙3.)
+    if (top < 0) return this.aprons.length ? this.apronAt(x, y)?.paving ?? Paving.Asphalt : Paving.Asphalt;
     if (paving === Paving.Asphalt) return paving;
     // Under a junction's asphalt drawn over it.
     let fill = false;

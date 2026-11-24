@@ -661,3 +661,430 @@ function segSegDist(ax, ay, bx, by, cx, cy, dx, dy) {
 
 export { inFlat, segSegDist };
 void pointInRing;
+
+// ---- 丙3 (ISSUES R91, 用户 11-24): the lanes paved on to the walls ----
+// A lane too narrow for pavements (小巷 < 5.5 m or not walked beside) and an old lane (老巷) are drawn APRON past their
+// edge, where the standard has the houses (docs/road-standard.md: 墙到墙); the compact map's houses and walls often stand
+// further back, bare ground between. Each side of each such lane gets a strip from where the lane's own surface ends
+// (apronInner) out to the house fronts and walls as they stand: an asphalt lane's asphalt keeps its width and a concrete
+// band runs on from its edge to the walls; a brick lane's bricks and an old lane's setts run on to the walls (丁1d's look,
+// which the blind look found right). Not the 0.5 m cells of 丁1d: per piece of the lane's line (between two of its
+// vertices) one strip, its outer edge the actual distance to the wall every 0.25 m, a house corner found to 3 cm and
+// stepped square there on the deeper side, then joined in straight lines no further out than the walls (simplified
+// inward only). What a ray stops on: the houses and 填空屋, the yard, garden and temple walls and the street finds that
+// stand as walls (FIND_WALLS: 围挡, 栏墙, 石栏, 矮墙, 铁丝网; 丁1d had left them out and paved behind them, 114 places);
+// a wall on the lane's apron (from its edge to apronInner) is the lane already at the wall: not paved (本来到墙). Each
+// strip is tested as written (rounded) the way invariants.mjs 巷边铺面压别的面 tests it, from the lane's edge to 0.25 m
+// short of its reach; a piece crossed by a wall or a house, or lying on another street, path, water, green, square, ground
+// not to be paved or another strip, is cut out.
+// laneAprons: [road, side (1 left, -1 right of the line's direction), n, s1, r1, ..., sn, rn] each: n points of the
+// outer edge, s m along the road's line (all within one piece of it), r m out from its middle (in the mitred ribbon's
+// measure, as ground.ts offsets it). src/world/laneAprons.ts reads them.
+
+/** src/world/surfaceLevels.ts APRON and ground.ts EDGE_BAND, copied. */
+const APRON = 1.1, EDGE_BAND = 0.3;
+/** Paved on to a house or wall no further than this past the lane's edge (m). */
+export const PAVE_REACH = 6;
+/** Kept clear beside a street with pavements past them (m): the pavement's corner into the lane. */
+const PAVE_CORNER = 2.5;
+/** The lanes paved to the walls: 小巷 too narrow for pavements (or with none) and 老巷, as walled above. */
+export const paveTarget = (r) => walled(r) && (r.s === 5 || (r.s === 2 && (r.w < 5.5 || !!r.nw)));
+/** Where a lane's own surface ends and the strip starts: a brick lane's bricks before its concrete band (the strip's
+ * bricks run on over it to a band at the walls); an asphalt lane's concrete band and an old lane's setts at APRON. */
+export const apronInner = (r) => r.w / 2 + (r.hb || r.hs ? APRON - EDGE_BAND : APRON);
+/** Not paved where the wall is closer than this past the lane's edge (m): the lane is at the wall already. */
+const AT_WALL = APRON + 0.2;
+/** Station spacing along the lane (m). */
+const STEP = 0.25;
+
+/** Per-vertex offset vectors of a flat polyline, mitered as meshBuilder.ts ribbonEdges has them (l > 0 to the left). */
+export function miters(p) {
+  const n = p.length / 2, out = [];
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 2], z = p[i * 2 + 1], pi = Math.max(i - 1, 0), ni = Math.min(i + 1, n - 1);
+    let tx0 = x - p[pi * 2], tz0 = z - p[pi * 2 + 1], tx1 = p[ni * 2] - x, tz1 = p[ni * 2 + 1] - z;
+    const l0 = Math.hypot(tx0, tz0) || 1, l1 = Math.hypot(tx1, tz1) || 1;
+    tx0 /= l0; tz0 /= l0; tx1 /= l1; tz1 /= l1;
+    if (i === 0) { tx0 = tx1; tz0 = tz1; }
+    if (i === n - 1) { tx1 = tx0; tz1 = tz0; }
+    let mx = tx0 + tx1, mz = tz0 + tz1;
+    const ml = Math.hypot(mx, mz) || 1;
+    mx /= ml; mz /= ml;
+    const px = -mz, pz = mx, sc = 1 / Math.max(px * -tz1 + pz * tx1, 0.35);
+    out.push(px * sc, pz * sc);
+  }
+  return out;
+}
+
+/** The point `l` (signed, + left) off segment i of p at fraction f along it, the offsets lerped between the vertices' miters. */
+export function offsetAt(p, m, i, f, l) {
+  const x = p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * f, y = p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * f;
+  const mx = m[i * 2] + (m[i * 2 + 2] - m[i * 2]) * f, my = m[i * 2 + 1] + (m[i * 2 + 3] - m[i * 2 + 1]) * f;
+  return [x + mx * l, y + my * l, mx, my];
+}
+
+/** A strip as written, decoded as src/world/laneAprons.ts decodes it: its segment and, per point, [f, r]. */
+export function stripOf(W, a, mCache) {
+  const r = W.roads[a.road], p = r.p;
+  const cs = [0];
+  for (let k = 0; k + 3 < p.length; k += 2) cs.push(cs.at(-1) + Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]));
+  const mid = (a.pts[0] + a.pts.at(-2)) / 2;
+  let seg = 0;
+  while (seg + 2 < cs.length && mid > cs[seg + 1]) seg++;
+  const L = cs[seg + 1] - cs[seg] || 1e-6;
+  const m = mCache?.get(a.road) ?? miters(p);
+  mCache?.set(a.road, m);
+  const pts = [];
+  for (let k = 0; k < a.pts.length; k += 2) pts.push([Math.min(Math.max((a.pts[k] - cs[seg]) / L, 0), 1), a.pts[k + 1]]);
+  return { p, m, seg, L, pts, inner: apronInner(r), half: r.w / 2 };
+}
+
+/** The strip's ring from l0(f, r) to l1(f, r) out (functions of each point): inner points along, outer points back. */
+export function stripRing(st, side, l0, l1) {
+  const inner = [], outer = [];
+  for (const [f, r] of st.pts) {
+    const a = offsetAt(st.p, st.m, st.seg, f, side * l0(f, r)), b = offsetAt(st.p, st.m, st.seg, f, side * l1(f, r));
+    inner.push(a[0], a[1]);
+    outer.push(b[0], b[1]);
+  }
+  for (let k = outer.length - 2; k >= 0; k -= 2) inner.push(outer[k], outer[k + 1]);
+  return inner;
+}
+
+/**
+ * The strips for `W` (the map as written, the yard walls in it). ctx as laneWalls' (keepOff: the ground not paved;
+ * debug: an array the strips dropped whole for running through a wall are pushed to, for trying it offline).
+ * Returns { aprons: flat as above, strips: [{ road, side, pts }], stats }.
+ */
+export function laneAprons(W, ctx) {
+  const inTown = ctx.inTown ?? (() => true);
+  const stats = { lanes: 0, strips: 0, points: 0, area: 0, metres: 0, why: {}, cut: {}, on: {} };
+  let lastNo = null;
+  const no = (k) => { stats.why[k] = (stats.why[k] ?? 0) + 1; lastNo = k; return null; };
+  const cutFor = (k) => { stats.cut[k] = (stats.cut[k] ?? 0) + 1; };
+  // What a ray from the lane stops on: a building or 填空屋 ('b'), a wall ('w'), a city wall ('c').
+  const edges = new BoxGrid(8);
+  const addEdge = (ax, ay, bx, by, kind) => edges.add(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), { ax, ay, bx, by, kind });
+  for (const b of W.buildings) {
+    if (b.lf) continue;
+    const n = b.p.length / 2;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; addEdge(b.p[i * 2], b.p[i * 2 + 1], b.p[j * 2], b.p[j * 2 + 1], 'b'); }
+  }
+  const F = W.infill;
+  for (let i = 0; i + 6 < F.length; i += 7) {
+    const p = boxRing(F[i], F[i + 1], F[i + 2], F[i + 3], F[i + 4]);
+    for (let e = 0; e < 4; e++) addEdge(p[e * 2], p[e * 2 + 1], p[((e + 1) % 4) * 2], p[((e + 1) % 4) * 2 + 1], 'b');
+  }
+  const Y = W.yardWalls ?? [];
+  for (let i = 0; i + 3 < Y.length; i += 4) addEdge(Y[i], Y[i + 1], Y[i + 2], Y[i + 3], 'w');
+  for (const g of W.gardenWalls ?? []) for (let i = 2; i < g.length; i += 2) addEdge(g[i - 2], g[i - 1], g[i], g[i + 1], 'w');
+  const SW = W.streetWalls ?? [];
+  for (let i = 0; i + 4 < SW.length; i += 5) addEdge(SW[i], SW[i + 1], SW[i + 2], SW[i + 3], 'w');
+  const FD = W.finds ?? [];
+  for (let i = 0; i + 6 < FD.length; i += 7) if (FIND_WALLS.has(FD[i + 4])) addEdge(FD[i], FD[i + 1], FD[i + 2], FD[i + 3], 'w');
+  const CW = W.cityWalls ?? [];
+  for (const w of CW) { const p = Array.isArray(w) ? w : w.p; if (Array.isArray(p)) for (let i = 2; i < p.length; i += 2) addEdge(p[i - 2], p[i - 1], p[i], p[i + 1], 'c'); }
+  const ray = (ox, oy, dx, dy, maxT) => {
+    let best = null;
+    for (const e of edges.near(ox + dx * maxT / 2, oy + dy * maxT / 2, maxT / 2 + 0.1)) {
+      const ex = e.bx - e.ax, ey = e.by - e.ay, den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-9) continue;
+      const wx = e.ax - ox, wy = e.ay - oy, t = (wx * ey - wy * ex) / den, s = (wx * dy - wy * dx) / den;
+      if (t > 1e-6 && t <= maxT && s >= -1e-6 && s <= 1 + 1e-6 && (!best || t < best.t)) best = { t, kind: e.kind };
+    }
+    return best;
+  };
+  /** A ring crossed by a house's outline or a wall: an end inside it, or crossing one of its sides. */
+  const crossed = (ring) => {
+    const [x0, y0, x1, y1] = boxOf(ring), n = ring.length;
+    for (const e of edges.near((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0) / 2 + 0.1)) {
+      if (inFlat(e.ax, e.ay, ring) || inFlat(e.bx, e.by, ring)) return true;
+      for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; if (segsCross(e.ax, e.ay, e.bx, e.by, ring[i], ring[i + 1], ring[j], ring[j + 1])) return true; }
+    }
+    return false;
+  };
+  // Other streets and paths: their corridor (a lane without pavements: its apron and a little more), only beside them,
+  // not past their ends (a lane carried on by the next way of it, end to end). Beside a street with pavements
+  // PAVE_CORNER more: its pavement turns the corner into a lane's mouth (叶家弄 off 十梓街).
+  const roadSegs = new BoxGrid(16);
+  W.roads.forEach((r, ri) => {
+    const own = r.k === 4 ? r.w / 2 + 0.3 : corridor(r) + 0.3, half = r.k === 4 ? own : corridor(r) + (walkWidth(r) === 0 ? APRON + 0.1 : PAVE_CORNER), n = r.p.length / 2;
+    for (let i = 1; i < n; i++) {
+      const s = { ax: r.p[i * 2 - 2], ay: r.p[i * 2 - 1], bx: r.p[i * 2], by: r.p[i * 2 + 1], half, own, cw: r.w / 2 + 0.1, ri, seg: i - 1, first: i === 1, last: i === n - 1 };
+      roadSegs.add(Math.min(s.ax, s.bx) - half, Math.min(s.ay, s.by) - half, Math.max(s.ax, s.bx) + half, Math.max(s.ay, s.by) + half, s);
+    }
+  });
+  const onRoad = (x, y, ri, seg = -1) => {
+    for (const s of roadSegs.near(x, y, 0)) {
+      if (s.ri === ri && s.seg === seg) continue;
+      const dx = s.bx - s.ax, dy = s.by - s.ay, L2 = dx * dx + dy * dy, t = L2 ? ((x - s.ax) * dx + (y - s.ay) * dy) / L2 : 0;
+      const u = Math.max(0, Math.min(1, t)), d = Math.hypot(x - s.ax - dx * u, y - s.ay - dy * u);
+      if (s.ri === ri) { if (d < s.cw) return true; continue; }
+      if (d < ((s.first && t < 0) || (s.last && t > 1) ? s.own : s.half)) return true;
+    }
+    return false;
+  };
+  // Ground not to be paved, 1 m raster; the landmarks and the town's edge asked once a cell.
+  const off = new Raster(W.bounds, 1);
+  for (const w of W.water?.polys ?? []) off.fill(w.p, 1, 1.5, w.hl ?? []);
+  for (const l of W.water?.lines ?? []) off.stroke(l.p, l.w / 2 + 1.5);
+  for (const g of W.green ?? []) off.fill(g.p, 2, 0.5, g.hl ?? []);
+  for (const p of W.plazas ?? []) off.fill(p.p, 2, 0.5);
+  for (const g of W.gardenWalls ?? []) if (g.length >= 8 && g[0] === g.at(-2) && g[1] === g.at(-1)) off.fill(g, 2, 1);
+  for (const w of CW) { const p = Array.isArray(w) ? w : w.p; if (Array.isArray(p)) off.stroke(p, 8, 2); }
+  for (const r of ctx.keepOff ?? []) off.fill(r, 2, 0.5);
+  const lm = ctx.landmarkAt, memo = new Raster(W.bounds, 1);
+  const offAt = (x, y) => {
+    if (off.get(x, y)) return true;
+    const k = memo.idx(x, y);
+    if (k < 0) return true;
+    if (!memo.a[k]) { const cx = memo.x0 + (k % memo.nx + 0.5), cy = memo.y0 + (Math.floor(k / memo.nx) + 0.5); memo.a[k] = (lm && lm(cx, cy)) || !inTown(cx, cy) ? 2 : 1; }
+    return memo.a[k] === 2;
+  };
+  // The quads placed so far (each strip's, convex): a new one may touch them, not lie over them.
+  const quadGrid = new BoxGrid(8);
+  const overlaps = (ring) => {
+    const [x0, y0, x1, y1] = boxOf(ring);
+    for (const o of quadGrid.near((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0) / 2)) if (convexOverlap(ring, o, 1e-4)) return true;
+    return false;
+  };
+  const r2 = (v) => Math.round(v * 100) / 100, up2 = (v) => Math.ceil(v * 100 - 1e-6) / 100;
+
+  const out = [], strips = [], mCache = new Map();
+  W.roads.forEach((r, ri) => {
+    if (!paveTarget(r)) return;
+    const p = r.p, n = p.length / 2, m = miters(p), half = r.w / 2, I = apronInner(r);
+    mCache.set(ri, m);
+    let had = false, cum = 0;
+    for (let i = 0; i + 1 < n; cum += Math.hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]), i++) {
+      const L = Math.hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]);
+      if (L < 0.3) continue;
+      for (const side of [1, -1]) {
+        /** The reach at fraction f: out to the house or wall met (under a house's front by 12 cm, a wall's middle by 3), or null. */
+        const reach = (f) => {
+          const [ox, oy, mx, my] = offsetAt(p, m, i, f, 0), mL = Math.hypot(mx, my), dx = (side * mx) / mL, dy = (side * my) / mL;
+          // (From inside the lane's edge: a wall standing on its apron is met there.)
+          const t0 = (half - 0.3) * mL, h = ray(ox + dx * t0, oy + dy * t0, dx, dy, (half + PAVE_REACH + 0.5) * mL - t0);
+          if (!h) return no('没房子');
+          if (h.kind === 'c') return no('城墙');
+          const l = (t0 + h.t) / mL;
+          if (l - half > PAVE_REACH) return no('太远');
+          if (l < half + AT_WALL) return no('本来到墙');
+          for (let q = I; q < l; q += 0.25) {
+            const x = ox + dx * q * mL, y = oy + dy * q * mL;
+            if (onRoad(x, y, ri, i)) return no('隔着路');
+            if (offAt(x, y)) return no('不铺的地');
+          }
+          return l + (h.kind === 'b' ? 0.12 : 0.03);
+        };
+        // Stations every STEP, then the steps between them found (a house corner to 3 cm, stepped on the deeper side).
+        const k = Math.max(1, Math.ceil(L / STEP)), st = [];
+        for (let j = 0; j <= k; j++) st.push([j / k, reach(j / k)]);
+        const runs = [];
+        let cur = null;
+        const refine = (fa, ra, fb, rb, outPts, depth) => {
+          if (Math.abs(ra - rb) < 0.06) return true;
+          if ((fb - fa) * L < 0.03 || depth > 8) {
+            // A step: square, on the deeper side.
+            if (rb > ra) outPts.push([fb, ra]); else outPts.push([fa, rb]);
+            return true;
+          }
+          const fm = (fa + fb) / 2, rm = reach(fm);
+          if (rm == null) return false;
+          if (Math.abs(rm - (ra + rb) / 2) < 0.03 && (fb - fa) * L < STEP * 0.6) return true;
+          if (!refine(fa, ra, fm, rm, outPts, depth + 1)) return false;
+          outPts.push([fm, rm]);
+          return refine(fm, rm, fb, rb, outPts, depth + 1);
+        };
+        // Where a run stops (a ray finding nothing to pave to) its end is found to the cm, not left at the last station: a
+        // house corner the rays graze for a few cm cut the strips a station short of it, bare ground showing in the gap
+        // (前庙巷, blind look).
+        const edge = (fg, rg, fb) => {
+          for (let t = 0; t < 6; t++) { const fm = (fg + fb) / 2, rm = reach(fm); if (rm == null) fb = fm; else { fg = fm; rg = rm; } }
+          return [fg, rg];
+        };
+        const close = (run, fb) => {
+          const [fa, ra] = run.at(-1), [fe, re] = edge(fa, ra, fb), mid = [];
+          if (Math.abs(fe - fa) * L < 0.01 || !refine(fa, ra, fe, re, mid, 0)) return;
+          for (const q of mid) run.push(q);
+          run.push([fe, re]);
+        };
+        const open = (fb, f, R) => {
+          const [fe, re] = edge(f, R, fb), mid = [];
+          if (Math.abs(f - fe) * L < 0.01 || !refine(fe, re, f, R, mid, 0)) return [[f, R]];
+          return [[fe, re], ...mid, [f, R]];
+        };
+        for (let j = 0; j <= k; j++) {
+          const [f, R] = st[j];
+          if (R == null) { if (cur) { close(cur, f); runs.push(cur); } cur = null; continue; }
+          if (!cur) { cur = j ? open(st[j - 1][0], f, R) : [[f, R]]; continue; }
+          const [fa, ra] = cur.at(-1), mid = [];
+          if (!refine(fa, ra, f, R, mid, 0)) {
+            // (Nothing to pave to somewhere between: the first and last such found every 5 cm, the runs taken up to them.)
+            const n5 = Math.max(2, Math.ceil(((f - fa) * L) / 0.05)), bad = [];
+            for (let q = 1; q < n5; q++) if (reach(fa + ((f - fa) * q) / n5) == null) bad.push(fa + ((f - fa) * q) / n5);
+            if (bad.length) { close(cur, bad[0]); runs.push(cur); cur = open(bad.at(-1), f, R); } else { runs.push(cur); cur = [[f, R]]; }
+            continue;
+          }
+          // (The steps sorted in: a step on the deeper side is a point at the same fraction as its neighbour.)
+          for (const q of mid) cur.push(q);
+          cur.push([f, R]);
+        }
+        if (cur) runs.push(cur);
+        // A slot between two houses under 0.4 m wide, open behind (nothing met within reach), paved across at the
+        // shallower of the two: else bare ground shows in it from the lane, square to the corners (前庙巷, blind look).
+        for (let q = runs.length - 1; q > 0; q--) {
+          const A = runs[q - 1], B = runs[q], fa = A.at(-1)[0], fb = B[0][0], gap = (fb - fa) * L;
+          if (gap <= 0 || gap > 0.4) continue;
+          let open = true;
+          for (let u = 1, nu = Math.max(2, Math.ceil(gap / 0.05)); open && u < nu; u++) open = reach(fa + ((fb - fa) * u) / nu) == null && (lastNo === '太远' || lastNo === '没房子');
+          if (!open) continue;
+          while (A.length > 1 && A.at(-1)[0] === A.at(-2)[0]) A.pop();
+          while (B.length > 1 && B[0][0] === B[1][0]) B.shift();
+          const ra = A.at(-1)[1], rb = B[0][1], rr = Math.min(ra, rb);
+          if (ra > rr) A.push([fa, rr]);
+          A.push([fb, rr]);
+          if (rb > rr) A.push(...B); else A.push(...B.slice(1));
+          runs.splice(q, 1);
+        }
+        for (const run of runs) {
+          if (run.length < 2 || (run.at(-1)[0] - run[0][0]) * L < 0.3) { no('太短'); continue; }
+          // (A run of points at one fraction, a step found twice: only its first and last.)
+          for (let q = run.length - 2; q > 0; q--) if (Math.abs(run[q][0] - run[q - 1][0]) < 1e-9 && Math.abs(run[q][0] - run[q + 1][0]) < 1e-9) run.splice(q, 1);
+          // Simplified inward only: from each kept point the furthest one the straight line to which stays within 4 cm
+          // inside the points between and never outside them.
+          const keep = [run[0]];
+          let a = 0;
+          while (a < run.length - 1) {
+            let b = a + 1;
+            for (let c = a + 2; c < run.length; c++) {
+              const [fa, ra] = run[a], [fc, rc] = run[c];
+              let ok = fc > fa + 1e-9;
+              for (let q = a + 1; ok && q < c; q++) {
+                const [fq, rq] = run[q], rl = ra + ((rc - ra) * (fq - fa)) / (fc - fa);
+                if (rl > rq + 0.01 || rl < rq - 0.04) ok = false;
+              }
+              if (!ok) break;
+              b = c;
+            }
+            keep.push(run[b]);
+            a = b;
+          }
+          // As written: s to the cm, r up to the cm; then each quad between two points tested, the bad ones cut out.
+          const pts = keep.map(([f, R]) => [r2(cum + f * L), up2(R)]);
+          let piece = [];
+          const flush = () => {
+            if (piece.length >= 2 && piece.at(-1)[0] - piece[0][0] >= 0.3) emit(piece);
+            else if (piece.length) no('太短');
+            piece = [];
+          };
+          const emit = (P) => {
+            const a = { road: ri, side, pts: P.flat() };
+            // Whole strip: the invariant's frame (from the lane's edge to 25 cm short, 10 cm in at its ends) crossed by nothing.
+            const sd = stripOf(W, a, mCache);
+            const len = (sd.pts.at(-1)[0] - sd.pts[0][0]) * sd.L, d = Math.min(0.1 / Math.max(len, 0.1), 0.25);
+            const f0 = sd.pts[0][0], f1 = sd.pts.at(-1)[0];
+            const sh = { ...sd, pts: clipPts(sd.pts, f0 + d * (f1 - f0), f1 - d * (f1 - f0)) };
+            if (crossed(stripRing(sh, side, () => half + 0.05, (f, R) => R - 0.25))) { cutFor('整条穿墙穿楼'); ctx.debug?.push({ road: ri, side, pts: a.pts }); return; }
+            strips.push(a);
+            out.push(ri, side, P.length, ...a.pts);
+            stats.strips++;
+            stats.points += P.length;
+            stats.metres += P.at(-1)[0] - P[0][0];
+            for (let q = 0; q + 1 < sd.pts.length; q++) {
+              const ring = stripRing({ ...sd, pts: [sd.pts[q], sd.pts[q + 1]] }, side, () => sd.inner, (f, R) => R);
+              stats.area += Math.abs(ringArea(ring));
+              if (Math.abs(ringArea(ring)) > 1e-4) { const [x0, y0, x1, y1] = boxOf(ring); quadGrid.add(x0, y0, x1, y1, ring); }
+            }
+            had = true;
+          };
+          for (let q = 0; q < pts.length; q++) {
+            if (!piece.length) { piece.push(pts[q]); continue; }
+            const A = piece.at(-1), B = pts[q];
+            const sd = stripOf(W, { road: ri, side, pts: [A[0], A[1], B[0], B[1]] }, mCache);
+            const ring = stripRing(sd, side, () => sd.inner, (f, R) => R);
+            let bad = null;
+            if (B[0] - A[0] < 1e-9) bad = null; // (a step: no area of its own)
+            else if (!convex4(ring)) bad = '弯里';
+            else {
+              const fa = sd.pts[0][0], fb = sd.pts[1][0];
+              for (const u of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+                const f = fa + (fb - fa) * u, R = sd.pts[0][1] + (sd.pts[1][1] - sd.pts[0][1]) * u;
+                for (let l = sd.inner + 0.05; l < R - 0.02 && !bad; l += 0.25) {
+                  const [x, y] = offsetAt(p, m, i, f, side * l);
+                  if (onRoad(x, y, ri, i)) bad = '压路';
+                  else if (offAt(x, y)) bad = '压不铺的地';
+                }
+                if (bad) break;
+              }
+              if (!bad && overlaps(ring)) bad = '压别的铺面';
+              if (!bad) {
+                const frame = stripRing(sd, side, () => half + 0.05, (f, R) => R - 0.25);
+                if (crossed(frame)) bad = '穿墙穿楼';
+              }
+            }
+            if (bad) { cutFor(bad); flush(); piece.push(B); continue; }
+            piece.push(B);
+          }
+          flush();
+        }
+      }
+    }
+    if (had) stats.lanes++;
+  });
+  stats.area = Math.round(stats.area);
+  stats.metres = Math.round(stats.metres);
+  return { aprons: out, strips, stats };
+}
+
+/**
+ * An edge's points [f, r] cut to f0..f1, the ends where it is cut put on the edge between its points (not the end
+ * point's r slid along: a slanted end would stick out past the wall it slants along).
+ */
+export function clipPts(pts, f0, f1) {
+  const out = [];
+  for (let k = 0; k < pts.length; k++) {
+    const [fa, ra] = pts[k];
+    if (fa >= f0 && fa <= f1) out.push([fa, ra]);
+    if (k + 1 === pts.length) break;
+    const [fb, rb] = pts[k + 1];
+    for (const c of [f0, f1]) if (fa < c && c < fb) out.push([c, ra + ((rb - ra) * (c - fa)) / (fb - fa)]);
+  }
+  return out;
+}
+
+/** Segments a–b and c–d cross (properly: touching at an end is not). */
+function segsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const o = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const d1 = o(cx, cy, dx, dy, ax, ay), d2 = o(cx, cy, dx, dy, bx, by), d3 = o(ax, ay, bx, by, cx, cy), d4 = o(ax, ay, bx, by, dx, dy);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+function boxOf(r) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); } return [x0, y0, x1, y1]; }
+/** Two convex rings overlap by more than `tol` m (separating axes; touching or within tol is not). */
+function convexOverlap(a, b, tol) {
+  for (const P of [a, b]) {
+    const n = P.length / 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, ex = P[j * 2] - P[i * 2], ey = P[j * 2 + 1] - P[i * 2 + 1], L = Math.hypot(ex, ey);
+      if (L < 1e-9) continue;
+      const nx = -ey / L, ny = ex / L;
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (let k = 0; k < a.length; k += 2) { const d = a[k] * nx + a[k + 1] * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+      for (let k = 0; k < b.length; k += 2) { const d = b[k] * nx + b[k + 1] * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+      if (Math.min(a1, b1) - Math.max(a0, b0) <= tol) return false;
+    }
+  }
+  return true;
+}
+function convex4(ring) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = i * 2, b = ((i + 1) % 4) * 2, c = ((i + 2) % 4) * 2;
+    const cr = (ring[b] - ring[a]) * (ring[c + 1] - ring[b + 1]) - (ring[b + 1] - ring[a + 1]) * (ring[c] - ring[b]);
+    if (Math.abs(cr) < 1e-6) continue;
+    if (sign && Math.sign(cr) !== sign) return false;
+    sign = Math.sign(cr);
+  }
+  return Math.abs(ringArea(ring)) > 0.01;
+}
+function ringArea(r) { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return a / 2; }

@@ -1,4 +1,4 @@
-// Last passes on the map as written: lane walls, the tables' faces, the kerb band, trees out of houses.
+// Last passes on the map as written: lane walls, the tables' faces, the kerb band, trees out of houses, the lanes paved to the walls.
 // (A part of the build: scripts/build-mini.mjs runs the parts in order, each given `soFar`, what the parts before it made,
 // and giving what it makes for the parts after.)
 // Reads: frontageRows, raw, fromLonLat, W, boundaryOut, world, lap, log, scenicGates, nameOf, buildingsOut, infill,
@@ -11,12 +11,14 @@ import { closestOnSegment, pointInRing, r1, unflat } from '../lib/geometry.mjs';
 import { cornerHousesOn } from '../lib/frontageTable.mjs';
 import { core as PANO_CORE } from '../lib/baiduPano.mjs';
 import { writeAtomic } from '../lib/buildStamp.mjs';
-import { laneWalls, openGroundRings, writeLaneWalls } from '../lib/laneWalls.mjs';
+import { laneAprons, laneWalls, openGroundRings, writeLaneWalls } from '../lib/laneWalls.mjs';
 import { landmarkAt } from '../lib/landmarks.mjs';
 
 export async function finishMap(soFar) {
   const { frontageRows, raw, fromLonLat, W, boundaryOut, world, lap, log, scenicGates, nameOf, buildingsOut, infill,
     waterPolys, kept, core, midInTown, cornerTaken, FRONTAGE_TABLES, rowT, trimStats, TRIM_ROWS, D2_CLEAR } = soFar;
+  /** The ground the lanes are not paved over to the walls (丙3, lib/laneWalls.mjs laneAprons). */
+  const paveOff = [];
   // 丁1c (ISSUES B170, 用户 11-19): along the lanes and streets the gaps between one house and the next closed with a
   // white yard wall and, on the longer ones, a yard door (lib/laneWalls.mjs), last of all on the map as written and only
   // adding: the walls go on the end of yardWalls from yardLaneFrom on, their doors into yardGates. Kept off: the
@@ -27,20 +29,26 @@ export async function finishMap(soFar) {
     const TABLE_OPEN = { 河岸: 8, 桥: 8, 矮墙: 0, 漏窗墙: 0 };
     const rect = (q, d) => [q.F.at(q.u0 - 2, q.F.w0 - 1), q.F.at(q.u1 + 2, q.F.w0 - 1), q.F.at(q.u1 + 2, q.F.w0 + d), q.F.at(q.u0 - 2, q.F.w0 + d)].flat().map(r1);
     const keepOff = [];
+    // (丙3: what the lanes aren't paved over, paveOff: of the 现实表's rows only the open ones, 空地, 停车场, 围挡, the
+    // green and the government's; a house set back, a low wall, a lane's mouth is paved before as the lane is.)
+    const PAVE_OPEN = new Set(['空地', '停车场', '围挡', '绿篱', '树', '政府']);
     for (const q of frontageRows) {
       if (q.u1 - q.u0 <= 0.3) continue;
       if (q.r.类 !== '楼') keepOff.push(rect(q, (TABLE_OPEN[q.r.类] ?? 15) || (q.back == null ? 6 : Math.max(q.back - 1, 3))));
       else if (q.back != null && q.back >= 1.5) keepOff.push(rect(q, q.back - 0.3));
+      if (PAVE_OPEN.has(q.r.类)) paveOff.push(keepOff.at(-1));
     }
-    for (const p of openGroundRings(raw.elements, fromLonLat)) keepOff.push(p);
+    for (const p of openGroundRings(raw.elements, fromLonLat)) { keepOff.push(p); paveOff.push(p); }
     for (const P of W.patches) {
       const ring = [], hx = (P.half[0] - P.round) * P.k, hy = (P.half[1] - P.round) * P.k, rd = P.round * P.k;
       for (const [sx, sy, a0] of [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]]) for (let a = a0; a <= a0 + 90; a += 15) { const t = (a * Math.PI) / 180; ring.push(r1(P.nc[0] + sx * hx + Math.cos(t) * rd), r1(P.nc[1] + sy * hy + Math.sin(t) * rd)); }
       keepOff.push(ring);
+      paveOff.push(ring);
     }
-    // (LANE_SIDE: the map as it stands here too, data/cache/lane-world.json, with the town's edge, to try laneWalls offline.)
+    // (LANE_SIDE: the map as it stands here too, data/cache/lane-world.json, with the town's edge, to try laneWalls and
+    // laneAprons offline.)
     if (process.env.LANE_SIDE) {
-      writeAtomic('data/cache/lane-side.json', JSON.stringify({ keepOff, ringT: unflat(boundaryOut) }));
+      writeAtomic('data/cache/lane-side.json', JSON.stringify({ keepOff, paveOff, ringT: unflat(boundaryOut) }));
       writeAtomic('data/cache/lane-world.json', JSON.stringify(world));
     }
     const ringT = unflat(boundaryOut);
@@ -169,5 +177,13 @@ export async function finishMap(soFar) {
   log(`[mini] 耗时 现实表行内 (丁2b，秒)：${JSON.stringify(Object.fromEntries(Object.entries(rowT).map(([k, v]) => [k, k === 'rows' ? v : +(v / 1000).toFixed(1)])))}`);
   log(`[mini] 照表清地裁短 (丁2 ①, B170)：${JSON.stringify(trimStats)}${TRIM_ROWS ? '' : '（TRIM_ROWS=0，没裁）'}`);
   if (D2_CLEAR) writeAtomic(process.env.D2_DUMP, JSON.stringify(D2_CLEAR));
+  // 丙3 (ISSUES R91, 用户 11-24): the lanes without pavements paved on to their houses and walls, the very last thing on
+  // the map (its walls, houses and trees all there): world.laneAprons, a new key at the end, nothing else changed.
+  {
+    const ringT = unflat(boundaryOut);
+    const la = laneAprons(world, { landmarkAt: landmarkAt(world), keepOff: paveOff, inTown: (x, y) => pointInRing([x, y], ringT) });
+    world.laneAprons = la.aprons;
+    log(`[mini] 巷子铺到墙根 (丙3, R91)：${JSON.stringify(la.stats)}`);
+  }
   return { };
 }
