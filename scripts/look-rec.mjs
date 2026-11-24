@@ -120,6 +120,9 @@ try {
       st = await evaluate(`__lr.stand(${x}, ${y})`); at = [x, y];
       st.ok = st.inB && !st.water && !st.swim && !st.inBldg && st.moved < 1 && st.pushed < 0.05; if (st.ok) break;
     }
+    // No try stood: say so and skip the spot rather than record wherever the last try left the player (丙5 R92:
+    // two spots off the town's edge were recorded at the spot before).
+    if (!st.ok) { console.error(`[look-rec] ${s.id}：周围 ${tries.length} 个点都站不住，没录`); process.exitCode = 1; continue; }
     const [x, y] = [st.px, st.py];
     const [lx, ly] = [s.look[0] + (x - s.x), s.look[1] + (y - s.y)]; const L = Math.hypot(lx - x, ly - y) || 1, ux = (lx - x) / L, uy = (ly - y) / L;
     const front = `__lr.cam(${x + ux * 1.2}, ${y + uy * 1.2}, ${st.h + 1.65}, ${x + ux * 40}, ${y + uy * 40}, ${st.h + 1.3})`;

@@ -95,7 +95,8 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
   const kerbs = { contains: (x, y) => (pavements.contains(x, y) && !(RC > 0 && rounded(x, y))) || g.belts.contains(x, y) || g.pads.contains(x, y) };
   g.terrain.setPavements(kerbs, g.terrain.kerb);
   const CAR = VehicleType.Car, BUSV = VehicleType.Bus;
-  const specs = { car: { cls: CAR, hw: 0.92, hl: 2.25 }, bus: { cls: BUSV, hw: BUS.hw, hl: BUS.hl } };
+  const specs = { car: { cls: CAR, hw: 0.92, hl: 2.25, gap: 2.2 }, bus: { cls: BUSV, hw: BUS.hw, hl: BUS.hl, gap: 2.6 } };
+  census.one = new Set(); census.used = null;
   const rows = [];
   const P = () => [0, 0, 0, 0];
   if (AT) {
@@ -105,6 +106,27 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
     graph.forEachNear(cx, cy, 40, (e) => dump.edges.push({ id: e.id, w: e.w, pts: e.line.pts, k: e.k, oneway: e.oneway, a: e.a, b: e.b }));
     dump.nodes = graph.nodes.map((q, i) => ({ i, x: q.x, y: q.y })).filter((q) => Math.hypot(q.x - cx, q.y - cy) < 40);
   }
+  // (丙5, R92: a way across a signalled crossroads' short inner edges is driven as one turn, traffic.ts acrossShape. Such a
+  // way is counted once, from the leg coming in to the leg going out; a turn at an inner node of the crossroads (along an
+  // edge inside it, in or out) only where some way through it is driven node by node, as the game does then. --nodes: the
+  // count as before 丙5, every pair at every node.)
+  const NODES = OLD || args.includes('--nodes');
+  const sigOf = (q) => g.signals.intersectionAt(q);
+  // (第二刀: a dual carriageway's middle gap, traffic.ts medianLink, counts as inside too; a way across it runs on
+  // from its far end, every way on from there one turn, a U-turn back along the other half too.)
+  const median = (l) => !OLD && !!T.medianLink && T.medianLink(l.edge) && graph.isJunction(graph.endNode(l));
+  const innerLeg = (l) => { const s0 = sigOf(l.dir > 0 ? l.edge.a : l.edge.b); return (s0 >= 0 && s0 === sigOf(l.dir > 0 ? l.edge.b : l.edge.a)) || median(l); };
+  const acrossWays = (leg, routes, sp) => {
+    const out = [];
+    for (const r of routes) {
+      if (r.legs.length > 1) out.push(r);
+      else if (median(r.legs[0])) for (const q of T.routesOf(sp.cls, sp.hw, r.legs[0], true)) if (q.legs.every((l) => !T.medianLink(l.edge))) out.push({ legs: [r.legs[0], ...q.legs], move: T.turns.moveOf(leg, q.legs[q.legs.length - 1]).move });
+    }
+    return out;
+  };
+  const key3 = (q, a, b) => `${q}|${a.edge.id * a.dir}|${b.edge.id * b.dir}`;
+  for (const pass of NODES ? [2] : [1, 2]) {
+  const used = census.used ??= new Set();
   for (let n = 0; n < graph.nodes.length; n++) {
     if (!graph.isJunction(n)) continue;
     const node = graph.nodes[n];
@@ -121,53 +143,65 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
         const lanes = T.laneSet(agent, e);
         const ap = T.keepsLanes(agent) ? T.turns.approach(leg) : null;
         const seen = new Set();
-        for (const r of routes) {
-          const out = r.legs[0];
-          const k = out.edge.id * 2 + (out.dir > 0 ? 1 : 0);
-          if (seen.has(k)) continue;
-          seen.add(k);
+        for (const r of pass === 1 && !NODES ? acrossWays(leg, routes, sp) : routes) {
+          const one = !NODES && r.legs.length > 1 && !innerLeg(leg);
+          if (pass === 1 && !one) continue;
+          const out = r.legs[0], fin = r.legs[r.legs.length - 1];
           let ok = [];
           if (ap && ap.offsets.length === lanes.length) ap.masks.forEach((m, i) => m & r.move && ok.push(i));
           if (!ok.length) ok = lanes.map((_, i) => i);
           // The lane a car turning that way is in: the kerb one for a right, the left one for a left, else the kerb one.
           const i = r.move & Move.Right ? ok[ok.length - 1] : r.move & (Move.Left | Move.U) ? ok[0] : ok[ok.length - 1];
           const last = { leg, offset: lanes[i], exit: lanes[i], c0: 0, c1: 0, from: 0, limit: 10, d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
-          const outLanes = T.laneSet(agent, out.edge);
-          const kk = r.move & (Move.Left | Move.U) ? 0 : r.move & Move.Right ? outLanes.length - 1 : sp.cls === BUSV ? outLanes.length - 1 - Math.min(outLanes.length - 1, lanes.length - 1 - i) : Math.min(i, outLanes.length - 1);
-          const plan = { leg: out, offset: outLanes[kk], exit: outLanes[kk], c0: 0, c1: 0, from: 0, limit: 10, d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+          const laneOut = (to) => { const outLanes = T.laneSet(agent, to.edge); return outLanes[r.move & (Move.Left | Move.U) ? 0 : r.move & Move.Right ? outLanes.length - 1 : sp.cls === BUSV ? outLanes.length - 1 - Math.min(outLanes.length - 1, lanes.length - 1 - i) : Math.min(i, outLanes.length - 1)]; };
+          const room = wayRoom(leg, dir, e, n, last);
+          if (pass === 1) {
+            // The way across as one turn, or else each of its turns at the nodes inside counted.
+            const got = T.acrossShape({ ...sp }, sp.cls, last, r, laneOut(fin), room);
+            const k = `${n}|${e.id * dir}|${fin.edge.id * fin.dir}|${name}`;
+            if (got) { census.one.add(k); measure(name, sp, n, leg, e, dir, fin, last, got.plan, got.plan.from, { pts: got.pts, arcFrom: got.back }, r.move, room, true); }
+            else { let a = leg, q = n; for (const b of r.legs) { used.add(`${key3(q, a, b)}|${name}`); a = b; q = graph.endNode(b); } }
+            continue;
+          }
+          if (one && census.one.has(`${n}|${e.id * dir}|${fin.edge.id * fin.dir}|${name}`)) continue;
+          if (!NODES && (innerLeg(leg) || innerLeg(out)) && !used.has(`${key3(n, leg, out)}|${name}`)) continue;
+          const k = out.edge.id * 2 + (out.dir > 0 ? 1 : 0);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          const plan = { leg: out, offset: laneOut(out), exit: laneOut(out), c0: 0, c1: 0, from: 0, limit: 10, d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
           plan.from = T.entryAt(last, plan);
           const entry = plan.from;
-          // Its way in as the game lays it: this leg's lane from the start node's cut (or on from the leg before, over a
-          // node where nothing else meets), to the stop line; how far back that runs straight (backRoom).
+          plan.from = T.roomyEntry(last, plan);
+          const shape = !OLD && T.turnShape ? T.turnShape(sp.spec ?? sp, sp.cls, last, plan, entry, room) : null;
+          if (shape) plan.from = shape.from;
+          const curve = shape ? { pts: shape.pts, arcFrom: shape.back } : T.curve(last, plan, false, true);
+          measure(name, sp, n, leg, e, dir, out, last, plan, plan.from, curve, null, room, !!shape);
+        }
+      }
+    }
+  }
+  }
+
+  /** Its way in as the game lays it: this leg's lane from the start node's cut (or on from the leg before, over a node where nothing else meets), to the stop line; how far back that runs straight (backRoom). */
+  function wayRoom(leg, dir, e, n, last) {
           const way = new Path(), s0n = dir > 0 ? e.a : e.b, stopA = e.line.length - graph.cut(n, e.line.length);
           const others = graph.nodes[s0n].edges.filter((id) => id !== e.id && graph.edges[id].k <= RoadClass.Pedestrian);
           if (!graph.isJunction(s0n) && others.length === 1) {
             const pe = graph.edges[others[0]], pl = { edge: pe, dir: pe.b === s0n ? 1 : -1 }, Lp = pe.line.length;
             for (let s = Math.max(0, Lp - 15); s < Lp; s += 1) { const q = graph.point(pl, s, last.exit, P()); way.push(q[0], q[1]); }
           }
-          // (BACK_THROUGH, 丙2b what-if: a car come straight on over the junction before, its way back over it too.)
-          if (process.env.BACK_THROUGH && graph.isJunction(s0n)) {
-            for (const id of others) {
-              const pe = graph.edges[id], pl = { edge: pe, dir: pe.b === s0n ? 1 : -1 };
-              if (pe.oneway && pe.oneway !== pl.dir) continue;
-              if (T.turns.moveOf(pl, leg).move !== Move.Straight) continue;
-              const Lp = pe.line.length, stopP = Lp - graph.cut(s0n, Lp);
-              for (let s = Math.max(0, stopP - 15); s <= stopP; s += 1) { const q = graph.point(pl, s, last.exit, P()); way.push(q[0], q[1]); }
-              break;
-            }
-          }
           for (let s = graph.isJunction(s0n) ? graph.cut(s0n, e.line.length) : 0; s < stopA; s += 1) { const q = graph.point(leg, s, last.exit, P()); way.push(q[0], q[1]); }
           { const q = graph.point(leg, stopA, last.exit, P()); way.push(q[0], q[1]); }
-          const room = T.backRoom ? T.backRoom(way, way.length, -Infinity) : 0;
-          plan.from = T.roomyEntry(last, plan);
-          const shape = !OLD && T.turnShape ? T.turnShape(sp.spec ?? sp, sp.cls, last, plan, entry, room) : null;
-          if (shape) plan.from = shape.from;
-          const curve = shape ? { pts: shape.pts, arcFrom: shape.back } : T.curve(last, plan, false, true);
-          // Straight on, not a turn: only its radius if it bends.
-          const hop = T.turns.moveOf(leg, out).move;
-          const LA = e.line.length, LB = out.edge.line.length;
+          return T.backRoom ? T.backRoom(way, way.length, -Infinity) : 0;
+  }
+
+  /** One turn's row: from `leg`'s stop line at n along `curve` into `out` (from `from` on it). `move`: the way's (one turn across). */
+  function measure(name, sp, n, leg, e, dir, out, last, plan, from, curve, move, room, shaped) {
+          const node = graph.nodes[n];
+          const hop = move ?? T.turns.moveOf(leg, out).move;
+          const LA = e.line.length, LB = out.edge.line.length, outStart = graph.endNode({ edge: out.edge, dir: -out.dir });
           const p0 = graph.point(leg, LA - graph.cut(n, LA), last.exit, P());
-          const p2 = graph.point(out, plan.from > 0 ? plan.from : graph.cut(n, LB), plan.offset, P());
+          const p2 = graph.point(out, from > 0 ? from : graph.cut(outStart, LB), plan.offset, P());
           const back = meet(p0, p2) === null && hop !== Move.Straight;
           // The path the body follows: BACK m of its lane, the curve, on along the next lane.
           const path = [];
@@ -175,16 +209,14 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
           for (let s = BACK; s > 0.01; s -= 0.5) { const q = graph.point(leg, LA - graph.cut(n, LA) - s - s0, last.exit, P()); path.push(q[0], q[1]); }
           const pts = curve.pts ?? curve;
           for (let j = 0; j < pts.length; j += 2) path.push(pts[j], pts[j + 1]);
-          for (let s = 0.5; s <= BACK; s += 0.5) { const q = graph.point(out, (plan.from > 0 ? plan.from : graph.cut(n, LB)) + s, plan.offset, P()); path.push(q[0], q[1]); }
+          for (let s = 0.5; s <= BACK; s += 0.5) { const q = graph.point(out, (from > 0 ? from : graph.cut(outStart, LB)) + s, plan.offset, P()); path.push(q[0], q[1]); }
           const R = radiusOf(pts);
           // (A bus takes another way than this if it can: traffic.ts planNext, busArcClear, R90.)
-          const busSkip = name === 'bus' && !shape && !OLD && T.busArcClear ? !T.busArcClear(sp.spec ?? sp, last, plan, pts) : false;
+          const busSkip = name === 'bus' && !shaped && !OLD && T.busArcClear ? !T.busArcClear(sp.spec ?? sp, last, plan, pts) : false;
           const sweepAt = sweep(path, sp, BACK, kerbs);
           if (AT && Math.hypot(node.x - AT[0], node.y - AT[1]) < 25) dump.paths.push({ cls: name, node: n, move: hop, R, path, sweep: sweepAt, from: e.id * dir, to: out.edge.id * out.dir });
-          rows.push({ cls: name, node: n, x: +node.x.toFixed(1), y: +node.y.toFixed(1), from: e.id * dir, to: out.edge.id * out.dir, move: hop, R: Math.min(R, 99), back, sweep: sweepAt, LA: +LA.toFixed(1), LB: +LB.toFixed(1), cA: +graph.cut(n, LA).toFixed(1), cB: +graph.cut(n, LB).toFixed(1), cBf: +graph.cut(graph.endNode(out), LB).toFixed(1), shaped: !!shape, jA: graph.isJunction(dir > 0 ? e.a : e.b), jB: graph.isJunction(graph.endNode(out)), cAs: graph.isJunction(s0n) ? +graph.cut(s0n, LA).toFixed(1) : 0, wA: e.w, wB: out.edge.w, sA: e.s, sB: out.edge.s, kA: e.k, kB: out.edge.k, busSkip, toStops: T.stopsOn?.get(out.edge.id * 2 + (out.dir > 0 ? 1 : 0))?.length ?? 0 });
-        }
-      }
-    }
+          const s0n = dir > 0 ? e.a : e.b;
+          rows.push({ cls: name, node: n, x: +node.x.toFixed(1), y: +node.y.toFixed(1), from: e.id * dir, to: out.edge.id * out.dir, move: hop, R: Math.min(R, 99), back, sweep: sweepAt, across: move !== null, LA: +LA.toFixed(1), LB: +LB.toFixed(1), cA: +graph.cut(n, LA).toFixed(1), cB: +graph.cut(outStart, LB).toFixed(1), cBf: +graph.cut(graph.endNode(out), LB).toFixed(1), shaped, jA: graph.isJunction(s0n), jB: graph.isJunction(graph.endNode(out)), cAs: graph.isJunction(s0n) ? +graph.cut(s0n, LA).toFixed(1) : 0, wA: e.w, wB: out.edge.w, sA: e.s, sB: out.edge.s, kA: e.k, kB: out.edge.k, busSkip, toStops: T.stopsOn?.get(out.edge.id * 2 + (out.dir > 0 ? 1 : 0))?.length ?? 0 });
   }
   // Short links: an edge for cars between two junction nodes, shorter than SHORT.
   const shorts = [];

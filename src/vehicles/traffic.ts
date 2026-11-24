@@ -211,6 +211,8 @@ interface Planned {
   curveSpeed: number;
   /** How far before the lane's end (the node's cut) the turn's arc begins (turnShape): d1 is there, the stop line still at the cut. */
   back?: number;
+  /** The nodes past `junction` its turn crosses as one (acrossShape, 丙5 ISSUES R92): held with it. */
+  through?: number[];
 }
 
 /** A model's meshes in traffic: its body, its glass, the lamps, dents and traits per instance; the plain one for afar. */
@@ -234,6 +236,11 @@ const ROOMY_MAX = 10, TURN_ACCEL = 2.5, TURN_SLOWEST = 2;
  */
 const TURN_WANT: Record<number, number> = { [VehicleType.Car]: 6, [VehicleType.Bus]: 9 };
 const TURN_BACK = 6, TURN_CLEAR = 0.1, TURN_LEAST = 1.5;
+/** acrossShape's body check, every this many m along the turn (丙5, R92: a graze between turnShape's 0.3 m steps showed). */
+const ACROSS_STEP = 0.1;
+/** medianLink: a dual carriageway's middle gap is no longer than this (m; crowd.ts JUNCTION_LINK). */
+const MEDIAN_LINK = 25;
+const U_LEAST: Record<number, number> = { [VehicleType.Car]: 5, [VehicleType.Bus]: 9 };
 /** A bike's or e-bike's bends (V45 转弯续项): across no more than this (m/s², set below 3 because the body cuts a polyline corner tighter than the 2 m estimate), slowing for one no harder than BEND_SLOW, never below BEND_FLOOR. */
 const BEND_PULL: Record<number, number> = { [VehicleType.Ebike]: 2.2, [VehicleType.Bike]: 2 };
 const BEND_SLOW = 2.5, BEND_FLOOR = 1.2;
@@ -1297,6 +1304,167 @@ export class Traffic {
   }
 
   /**
+   * A way across a signalled crossroads of several nodes (turnLanes routes: on over the short edges inside it, Planned.ahead)
+   * as one turn, from the stop line of the leg coming in to the leg going out (丙5, ISSUES R92): turnShape between those two
+   * lanes, the edges inside skipped. Only where every edge inside is too short to stop a vehicle in (the room request()
+   * holds the crossings after it for too); null where not, or no round shape clears (the old turn at each node then).
+   * `through`: the nodes past the first that the turn crosses, held with it.
+   */
+  acrossShape(spec: { hw: number; hl: number; gap: number }, cls: number, from: Planned, way: { legs: Leg[] }, offset: number, room: number): { plan: Planned; pts: number[]; back: number; through: number[] } | null {
+    const k = way.legs.length - 1;
+    if (k < 1) return null;
+    const through: number[] = [];
+    let at = this.graph.endNode(from.leg);
+    for (let i = 0; i < k; i++) {
+      const X = way.legs[i], L = X.edge.line.length, far = this.graph.endNode(X), ix = this.signals?.intersectionAt(at) ?? -1;
+      if (!((ix >= 0 && this.signals!.intersectionAt(far) === ix) || this.medianLink(X.edge)) || L - this.cut(at, L) - this.cut(far, L) >= spec.hl * 2 + spec.gap + 2) return null;
+      through.push(far);
+      at = far;
+    }
+    const C = way.legs[k], base = this.cut(at, C.edge.line.length);
+    const plan: Planned = { leg: C, offset, exit: offset, c0: 0, c1: 0, from: base, limit: this.limitOf(cls, C.edge), d0: 0, d1: 0, d2: 0, junction: -1, curve: [], curveSpeed: 0 };
+    const key = `${from.leg.edge.id * from.leg.dir}|${way.legs.map((l) => l.edge.id * l.dir).join(',')}|${cls}|${from.exit.toFixed(2)}|${offset.toFixed(2)}|${room.toFixed(1)}`;
+    let got = this.acrossShapes.get(key);
+    if (got === undefined) {
+      got = null;
+      const shape = this.turnShape(spec, cls, from, plan, base, room);
+      const u = !shape && this.uTurnAcross(spec, cls, from, plan, base);
+      // (The arc's body checked again every ACROSS_STEP m: it stands in for turns the old way checked at every node.)
+      if (shape && this.fineClear(spec, from, C, plan.offset, shape.pts, shape.back, shape.from)) got = shape;
+      else if (u) got = { pts: u.pts, back: 0, from: u.from };
+      else if (!shape) {
+        const pts = this.acrossStraight(spec, cls, from, plan, base);
+        if (pts) got = { pts, back: 0, from: plan.from };
+        else {
+          // No arc of turnShape's (none it may try is as round as the old one): the old arc (curve(), from the stop
+          // line, roomyEntry), as the turn at a node keeps then, where it clears.
+          // (Not a U-turn: that only as uTurnAcross gives it.)
+          plan.from = this.roomyEntry(from, plan);
+          const old = this.curve(from, plan, false, true);
+          const qa = this.graph.point(from.leg, from.leg.edge.line.length, 0, [0, 0, 0, 0]), qb = this.graph.point(C, plan.from, 0, [0, 0, 0, 0]);
+          if (qa[2] * qb[2] + qa[3] * qb[3] > Math.cos(2.6) && radiusOf(old) >= TURN_LEAST && !this.blocked(old, 2) && this.fineClear(spec, from, C, plan.offset, old, 0, plan.from)) got = { pts: old, back: 0, from: plan.from };
+        }
+      }
+      this.acrossShapes.set(key, got);
+    }
+    if (!got) return null;
+    plan.from = got.from;
+    return { plan, pts: got.pts, back: got.back, through };
+  }
+
+  private readonly medianLinks = new Map<number, boolean>();
+
+  /**
+   * A dual carriageway's gap in its middle (丙5 第二刀, R92): a short two-way edge for cars between two junction nodes
+   * not of one signal group, which the streets crossing at its two ends cover (their carriageways run on across it,
+   * RoadGraph.clearance, as crowd.ts junctionLink), and those streets share a name: the two halves of one street. A
+   * way across it is one turn (acrossShape), a U-turn through it only where its body fits (uTurnAcross).
+   */
+  medianLink(e: GraphEdge): boolean {
+    let ok = this.medianLinks.get(e.id);
+    if (ok !== undefined) return ok;
+    ok = false;
+    const g = this.graph, sig = (n: number) => this.signals?.intersectionAt(n) ?? -1;
+    if (e.k <= RoadClass.Minor && !e.oneway && e.a !== e.b && e.line.length <= MEDIAN_LINK && g.isJunction(e.a) && g.isJunction(e.b) && !(sig(e.a) >= 0 && sig(e.a) === sig(e.b)) && !g.bridgeEnds.has(e.a) && !g.bridgeEnds.has(e.b)) {
+      const clear = (n: number) => g.clearance(n, e, e.w / 2 + 1.1);
+      const names = (n: number) => new Set(g.nodes[n].edges.map((id) => g.edges[id]).filter((o) => o !== e && o.k <= RoadClass.Minor && o.name >= 0 && o.name !== e.name).map((o) => o.name));
+      if (clear(e.a) + clear(e.b) > e.line.length) {
+        const A = names(e.a), B = names(e.b);
+        ok = [...A].some((x) => B.has(x));
+      }
+    }
+    this.medianLinks.set(e.id, ok);
+    return ok;
+  }
+
+  /**
+   * A U-turn through a dual carriageway's middle gap (medianLink) as one turn: from `from`'s stop line, straight on,
+   * an arc round, straight on into `to`'s lane (as far on as ROOMY_MAX), the arc as round as fits; only where the
+   * two lanes are one-way (no middle line crossed), the arc no tighter than TURN_LEAST, its body off the kerbs (every
+   * ACROSS_STEP m) and out of the walls. Null otherwise: the turn is then made node by node, as before.
+   */
+  private uTurnAcross(spec: { hw: number; hl: number }, cls: number, from: Planned, to: Planned, base: number): { pts: number[]; from: number } | null {
+    if (!from.leg.edge.oneway || !to.leg.edge.oneway) return null;
+    const LA = from.leg.edge.line.length, LB = to.leg.edge.line.length, stop = LA - this.cut(this.graph.endNode(from.leg), LA);
+    const p0 = this.graph.point(from.leg, stop, from.exit, [0, 0, 0, 0]);
+    const fwdMost = Math.min(ROOMY_MAX, LB - this.cut(this.graph.endNode(to.leg), LB) - 2 - base);
+    let best: { pts: number[]; from: number; R: number } | null = null;
+    for (let on = 0; on <= Math.max(0, fwdMost) + 1e-6; on += 1) {
+      const p2 = this.graph.point(to.leg, base + on, to.offset, [0, 0, 0, 0]);
+      const cos = p0[2] * p2[2] + p0[3] * p2[3], cross = p0[2] * p2[3] - p0[3] * p2[2];
+      const th = Math.atan2(cross, cos), turn = Math.abs(th), side = Math.sign(th) || 1;
+      if (turn < 2.6) continue;
+      // Across and along p0's heading: n its side (the way round), w where an arc of radius 1 ends.
+      const nx = -p0[3] * side, ny = p0[2] * side;
+      const wx = Math.sin(turn) * p0[2] + (1 - Math.cos(turn)) * nx, wy = Math.sin(turn) * p0[3] + (1 - Math.cos(turn)) * ny;
+      const vx = p2[0] - p0[0], vy = p2[1] - p0[1];
+      // v = s1 d0 + R w + s2 d2, one of s1, s2 nought.
+      const solve = (ax: number, ay: number, bx: number, by: number) => { const d = ax * by - ay * bx; return Math.abs(d) < 1e-6 ? null : [(vx * by - vy * bx) / d, (ax * vy - ay * vx) / d]; };
+      let s1 = 0, R = 0, s2 = 0;
+      const t = solve(wx, wy, p2[2], p2[3]);
+      if (t && t[0] > 0 && t[1] >= 0) { R = t[0]; s2 = t[1]; }
+      else { const u = solve(p0[2], p0[3], wx, wy); if (!u || u[0] < 0 || u[1] <= 0) continue; s1 = u[0]; R = u[1]; }
+      if (R < (U_LEAST[cls] ?? U_LEAST[VehicleType.Car]) || (best && R <= best.R)) continue;
+      const pts: number[] = [];
+      for (let s = 0; s < s1 - 0.2; s += 0.5) pts.push(p0[0] + p0[2] * s, p0[1] + p0[3] * s);
+      const qx = p0[0] + p0[2] * s1, qy = p0[1] + p0[3] * s1, n = Math.max(6, Math.ceil((R * turn) / 0.5));
+      for (let i = 0; i <= n; i++) {
+        const a = (turn * i) / n;
+        pts.push(qx + Math.sin(a) * R * p0[2] + (1 - Math.cos(a)) * R * nx, qy + Math.sin(a) * R * p0[3] + (1 - Math.cos(a)) * R * ny);
+      }
+      const ex = pts[pts.length - 2], ey = pts[pts.length - 1];
+      for (let s = 0.5; s < s2 - 0.2; s += 0.5) pts.push(ex + p2[2] * s, ey + p2[3] * s);
+      if (s2 > 0.2) pts.push(p2[0], p2[1]);
+      if (this.blocked(pts, 2) || !this.fineClear(spec, from, to.leg, to.offset, pts, 0, base + on)) continue;
+      best = { pts, from: base + on, R };
+    }
+    return best && { pts: best.pts, from: best.from };
+  }
+
+  private readonly acrossShapes = new Map<string, { pts: number[]; back: number; from: number } | null>();
+
+  /** acrossShape's turn `pts` (from `back` m before `from`'s stop line, into `to` at `on`): its body off the kerbs, looked at every ACROSS_STEP m. */
+  private fineClear(spec: { hw: number; hl: number }, from: Planned, to: Leg, offset: number, pts: number[], back: number, on: number): boolean {
+    const LA = from.leg.edge.line.length, stop = LA - this.cut(this.graph.endNode(from.leg), LA), P: number[] = [];
+    for (let s = spec.hl + 2; s > 0.01; s -= 0.5) { this.graph.point(from.leg, stop - back - s, from.exit, tmp); P.push(tmp[0], tmp[1]); }
+    for (let i = 0; i < pts.length; i++) P.push(pts[i]);
+    for (let s = 0.5; s <= spec.hl + 2; s += 0.5) { this.graph.point(to, on + s, offset, tmp); P.push(tmp[0], tmp[1]); }
+    return this.bodyClear(P, spec, spec.hw + TURN_CLEAR, spec.hl * 0.6, [0, 0, 1, 0], [0, 0, 1, 0], null, null, ACROSS_STEP);
+  }
+
+  /**
+   * Straight on across a crossroads whose lanes in and out don't line up (acrossShape): an S from the stop line over to
+   * the lane out, ending as far on into it (up to ROOMY_MAX) as makes it roundest, at least TURN_LEAST and body clear
+   * of kerbs, the middle lines and walls; null where the lanes cross at an angle or none clears. Sets `to.from`.
+   */
+  private acrossStraight(spec: { hw: number; hl: number }, cls: number, from: Planned, to: Planned, base: number): number[] | null {
+    const LA = from.leg.edge.line.length, LB = to.leg.edge.line.length, node = this.graph.endNode(from.leg);
+    const stop = LA - this.cut(node, LA);
+    const p0 = this.graph.point(from.leg, stop, from.exit, [0, 0, 0, 0]);
+    let best: number[] | null = null, bestR = TURN_LEAST - 1e-6, bestFrom = base;
+    const fwdMost = Math.min(ROOMY_MAX, LB - this.cut(this.graph.endNode(to.leg), LB) - 2 - base);
+    const mid = (leg: Leg, s: number) => (leg.edge.oneway ? null : this.graph.point(leg, s, 0, [0, 0, 0, 0]));
+    for (let on = 0; on <= Math.max(0, fwdMost) + 1e-6; on += 1) {
+      to.from = base + on;
+      const p2 = this.graph.point(to.leg, to.from, to.offset, [0, 0, 0, 0]);
+      const den = p0[2] * p2[3] - p0[3] * p2[2], th = Math.abs(Math.atan2(den, p0[2] * p2[2] + p0[3] * p2[3]));
+      if (th >= 0.3 || (p2[0] - p0[0]) * p0[2] + (p2[1] - p0[1]) * p0[3] < 1) continue;
+      const pts = this.curve(from, to, false);
+      const R = radiusOf(pts);
+      if (R <= bestR) continue;
+      const P: number[] = [];
+      for (let s = spec.hl + 2; s > 0.01; s -= 0.5) { this.graph.point(from.leg, stop - s, from.exit, tmp); P.push(tmp[0], tmp[1]); }
+      for (let i = 0; i < pts.length; i++) P.push(pts[i]);
+      for (let s = 0.5; s <= spec.hl + 2; s += 0.5) { this.graph.point(to.leg, to.from + s, to.offset, tmp); P.push(tmp[0], tmp[1]); }
+      if (!this.bodyClear(P, spec, spec.hw + TURN_CLEAR, spec.hl * 0.6, p0, p2, mid(from.leg, stop), mid(to.leg, to.from), ACROSS_STEP) || this.blocked(pts, 2)) continue;
+      best = pts; bestR = R; bestFrom = to.from;
+      if (R >= (TURN_WANT[cls] ?? 6)) break;
+    }
+    to.from = bestFrom;
+    return best;
+  }
+
+  /**
    * Whether a bus's old arc (curve(), no turnShape) from `from`'s stop line into `to` keeps its body off the pavements:
    * bodyClear with its own half width, the lanes before and after as they run (R90). Remembered per turn.
    */
@@ -1333,7 +1501,7 @@ export class Traffic {
    * corners, side middles and quarters `half` m out: none on a raised pavement, nor (two-way streets: midA, midB the
    * middle line's point at the stop line and at the next lane's start) left of the middle line before p0 or past p2.
    */
-  private bodyClear(P: number[], spec: { hl: number }, half: number, wb: number, p0: number[], p2: number[], midA: number[] | null, midB: number[] | null): boolean {
+  private bodyClear(P: number[], spec: { hl: number }, half: number, wb: number, p0: number[], p2: number[], midA: number[] | null, midB: number[] | null, step = 0.3): boolean {
     const cum = [0];
     for (let i = 2; i < P.length; i += 2) cum.push(cum[cum.length - 1] + Math.hypot(P[i] - P[i - 2], P[i + 1] - P[i - 1]));
     const L = cum[cum.length - 1];
@@ -1347,7 +1515,7 @@ export class Traffic {
       o[1] = P[j * 2 + 1] + (P[j * 2 + 3] - P[j * 2 + 1]) * f;
     };
     const c = [0, 0], r = [0, 0], f = [0, 0];
-    for (let d = spec.hl; d <= L - spec.hl; d += 0.3) {
+    for (let d = spec.hl; d <= L - spec.hl; d += step) {
       at(d - wb, r); at(d + wb, f); at(d, c);
       let fx = f[0] - r[0], fy = f[1] - r[1];
       const l = Math.hypot(fx, fy) || 1;
@@ -1674,6 +1842,21 @@ export class Traffic {
     return lanes[k];
   }
 
+  /**
+   * The ways on across a dual carriageway's middle gap `link` (medianLink) from `inn`: on from its far end, at random,
+   * those not into a dead end first; a U-turn back along the other half too (uTurnAcross gives it its arc or none).
+   */
+  private acrossMedian(a: Agent, inn: Leg, link: Leg): { legs: Leg[]; move: number }[] {
+    const on = this.routesFor(a, link).filter((r) => r.legs.every((l) => !this.medianLink(l.edge)));
+    for (let i = on.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [on[i], on[j]] = [on[j], on[i]]; }
+    const dead = (r: Route) => (this.deadFor(a, r.legs[r.legs.length - 1]) || this.outFor(a, r.legs[r.legs.length - 1]) ? 1 : 0);
+    on.sort((p, q) => dead(p) - dead(q));
+    return on.map((r) => {
+      const out = r.legs[r.legs.length - 1];
+      return { legs: [link, ...r.legs], move: this.turns ? this.turns.moveOf(inn, out).move : r.move };
+    });
+  }
+
   /** Picks where to go at the end of the last planned leg, and extends the path through it. */
   private planNext(a: Agent): boolean {
     const last = a.legs[a.legs.length - 1];
@@ -1705,13 +1888,28 @@ export class Traffic {
       const order = ways.map((w, i) => ({ w, k: worse[i] * ways.length + i })).sort((p, q) => p.k - q.k).map((o) => o.w);
       ways.splice(0, ways.length, ...order);
     }
-    type Pick = { plan: Planned; curve: number[]; back?: number };
+    type Pick = { plan: Planned; curve: number[]; back?: number; through?: number[] };
     let pick: Pick | null = null, fallback: Pick | null = null, fallbackRank = 0;
     let room: number | undefined;
     for (const w of ways) {
       // (No worse a way than the bus's sweeping one: that one, then.)
       if (fallback && (rank.get(w) ?? 0) > fallbackRank) break;
       const leg = w.legs[0];
+      // Across a signalled crossroads' short inner edges, or a dual carriageway's middle gap and on from its far end
+      // (medianLink, a way on from there at random): one turn into the leg out of it, where one clears (R92).
+      if (!isCycle(a.type)) {
+        const across = w.legs.length > 1 ? [w] : this.medianLink(leg.edge) && this.graph.isJunction(this.graph.endNode(leg)) ? this.acrossMedian(a, last.leg, leg) : [];
+        for (const v of across) {
+          room ??= this.backRoom(a.path, last.d1, a.d + a.spec.hl + 1);
+          const out = v.legs[v.legs.length - 1];
+          const got = this.acrossShape(a.spec, a.cls, last, v, this.entryLane(a, last, out, v.move), room);
+          if (got && !a.stops.some((st) => st.d > last.d1 - got.back - a.spec.hl - 3) && this.curveClear(a, last, got.plan, got.pts)) {
+            pick = { plan: got.plan, curve: got.pts, back: got.back, through: got.through };
+            break;
+          }
+        }
+        if (pick) break;
+      }
       const lanes = this.laneSet(a, leg.edge);
       const first = this.entryLane(a, last, leg, w.move);
       // The lane it comes out in first, then the others.
@@ -1788,6 +1986,7 @@ export class Traffic {
     last.d2 = a.path.length;
     last.curve = pick.curve;
     if (this.isJunction(node)) last.junction = node;
+    if (pick.through) last.through = pick.through;
     // Slow for the turn: sharper turns, lower speed, and no faster than its radius allows (TURN_ACCEL across).
     this.graph.point(pick.plan.leg, 0, 0, tmp2);
     const cos = endX * tmp2[2] + endY * tmp2[3], round = radiusOf(pick.curve);
@@ -2132,10 +2331,13 @@ export class Traffic {
     for (const c of chain) {
       if (mine(c)) continue;
       const next = a.legs[a.legs.indexOf(c) + 1];
-      const list = this.holds.get(c.junction) ?? [];
-      list.push({ agent: a, curve: c.curve, from: c.leg.edge.id * c.leg.dir, to: next ? next.leg.edge.id * next.leg.dir : 0 });
-      this.holds.set(c.junction, list);
-      a.held.push({ node: c.junction, release: c.d2 + a.spec.hl + 1 });
+      // (A turn across several nodes as one, acrossShape: held at each of them, R92.)
+      for (const node of [c.junction, ...(c.through ?? [])]) {
+        const list = this.holds.get(node) ?? [];
+        list.push({ agent: a, curve: c.curve, from: c.leg.edge.id * c.leg.dir, to: next ? next.leg.edge.id * next.leg.dir : 0 });
+        this.holds.set(node, list);
+        a.held.push({ node, release: c.d2 + a.spec.hl + 1 });
+      }
     }
     return true;
   }
@@ -2164,7 +2366,7 @@ export class Traffic {
   private conflicts(a: Agent, p: Planned): boolean {
     const next = a.legs[a.legs.indexOf(p) + 1];
     const from = p.leg.edge.id * p.leg.dir, to = next ? next.leg.edge.id * next.leg.dir : 0;
-    for (const h of this.holds.get(p.junction) ?? []) {
+    for (const node of [p.junction, ...(p.through ?? [])]) for (const h of this.holds.get(node) ?? []) {
       if (h.agent === a || (h.from === from && h.to === to)) continue; // same movement: just follow
       if (curveDistance(p.curve, h.curve) < a.spec.hw + h.agent.spec.hw + 0.6) return true;
     }
@@ -3723,7 +3925,7 @@ export class Traffic {
     else if (p.d1 > stop) cut = p.d1;
     else { this.boundOut++; return false; }
     // Let go of the junctions on the way given up, and the stops along it.
-    const dropped = new Set(a.legs.slice(j).map((l) => l.junction).filter((n) => n >= 0));
+    const dropped = new Set(a.legs.slice(j).flatMap((l) => [l.junction, ...(l.through ?? [])]).filter((n) => n >= 0));
     for (const h of a.held) if (dropped.has(h.node)) {
       const list = this.holds.get(h.node);
       if (list) this.holds.set(h.node, list.filter((o) => o.agent !== a));
@@ -3734,6 +3936,7 @@ export class Traffic {
     a.legs.length = j + 1;
     p.ahead = undefined;
     p.junction = -1;
+    p.through = undefined;
     p.curve = [];
     if (cut === p.d0) {
       this.layLeg(a, p, p.from);
