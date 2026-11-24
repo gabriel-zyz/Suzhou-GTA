@@ -4432,8 +4432,19 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         .map((r) => ({ a: nodeNear(r.p[0], r.p[1]), b: nodeNear(r.p[r.p.length - 2], r.p[r.p.length - 1]), o: r.o ?? 0 }))
         // And the streets over the town's edge left out of the graph, 人民路 over 人民桥 (RoadGraph.crossWays, 甲批).
         .concat((graph.crossWays as { a: number; b: number; oneway: number }[]).map((c) => ({ a: c.a, b: c.b, o: c.oneway })));
-      const farEnd = (node: number) => { for (const b of bridges) { if (b.a === node && b.o !== -1) return b.b; if (b.b === node && b.o !== 1) return b.a; } return -1; };
       const ends = new Set<number>(); for (const b of bridges) { if (b.a >= 0) ends.add(b.a); if (b.b >= 0) ends.add(b.b); }
+      // The short pieces between a deck's end and the street the bridge meets on land (bhd, R90): the bridge head is that
+      // street's junction; seen from the far bank at the deck's other end, or that end's own piece's junction.
+      const head = new Map<number, number>(), headOf = new Map<number, number>();
+      for (const r of world.roads as { bhd?: number; p: number[] }[]) {
+        if (!r.bhd || r.p.length < 4) continue;
+        const a = nodeNear(r.p[0], r.p[1]), b = nodeNear(r.p[r.p.length - 2], r.p[r.p.length - 1]);
+        const [deck, street] = ends.has(a) ? [a, b] : ends.has(b) ? [b, a] : [-1, -1];
+        if (deck >= 0 && street >= 0 && !ends.has(street)) { head.set(street, deck); headOf.set(deck, street); }
+      }
+      const farDeck = (node: number) => { for (const b of bridges) { if (b.a === node && b.o !== -1) return b.b; if (b.b === node && b.o !== 1) return b.a; } return -1; };
+      const farEnd = (node: number) => { const f = farDeck(head.get(node) ?? node); return f >= 0 ? headOf.get(f) ?? f : -1; };
+      for (const n of head.keys()) ends.add(n);
       try {
         // A plain car's model, class and size, from one the traffic itself spawns (no helper of traffic.ts's own).
         quality.settings.traffic = 1;
@@ -4464,7 +4475,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const dead: Leg[] = [], back: Leg[] = [];
       for (const l of legs) {
         const node = endOf(l);
-        if (ends.has(node)) {
+        // (At a street's junction with a bridge-head piece: only a leg that may go on onto it.)
+        if (ends.has(node) && (!head.has(node) || leaving(node, l.edge).some((o) => endOf(o) === head.get(node)))) {
           beside(l, '桥头', 600, 0);
           // Watched from the far bank too, as one standing at the bridge's other end sees it come over (干将东路 848.9,4.8).
           const far = farEnd(node);

@@ -105,7 +105,11 @@ function edit(W, buildNodeWorld, T, walkWidth) {
     for (let i = 0; i + 4 < V.length; i += 5) {
       const [x, y, h, type] = [V[i], V[i + 1], V[i + 2], V[i + 3]];
       const hit = standsOut(carriagewayAt, x, y, h, type);
-      if (hit) { drop.add(i); tally('车：停在车道里'); log.push(`车 ${at(x, y)} 停在${nameOf(G, hit.e)}的车道里（${at(hit.x, hit.y)}），去掉`); continue; }
+      if (hit) {
+        const what = type === 3 ? '单车' : type === 1 ? '电动车' : '车';
+        drop.add(i); tally(`${what}：停在车道里`); log.push(`${what} ${at(x, y)} 停在${nameOf(G, hit.e)}的车道里（${at(hit.x, hit.y)}），去掉`);
+        continue;
+      }
       const hh = vehicleHalf(type);
       if (!hh) continue;
       // The carriageway it stands on, how far along, which side, and how far in from that side's edge it reaches.

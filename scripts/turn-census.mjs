@@ -57,7 +57,11 @@ const sum = (cls) => {
   const n = r.length, lt4 = r.filter((t) => t.R < 4).length, lt1 = r.filter((t) => t.R < 1).length, sweep = r.filter((t) => t.sweep).length, back = r.filter((t) => t.back).length;
   const lt75 = r.filter((t) => t.R < 7.5).length;
   const med = r.map((t) => t.R).sort((a, b) => a - b)[Math.floor(n / 2)];
-  return { n, lt4, lt1, lt75, sweep, back, med: +med?.toFixed(2) };
+  // A bus's sweeping turn it leaves for another way (busSkip) counts only where every way on from that leg is one.
+  const allSkip = new Set(), anyOk = new Set();
+  for (const t of r) (t.busSkip ? allSkip : anyOk).add(`${t.node}|${t.from}`);
+  const sweepLeft = r.filter((t) => t.sweep && (!t.busSkip || !anyOk.has(`${t.node}|${t.from}`))).length;
+  return { n, lt4, lt1, lt75, sweep, sweepLeft, back, med: +med?.toFixed(2) };
 };
 const out = { car: sum('car'), bus: sum('bus'), shorts: shorts.length };
 console.log(JSON.stringify(out));
@@ -70,7 +74,25 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
   const { graph, traffic: T, pavements } = g;
   // What the game counts as kerb (main.ts setPavements): raised pavements, green belts' kerbs, bike docks' pads. nodeWorld
   // leaves the belts out; the turns are laid against all three in the game, and measured against them here.
-  const kerbs = { contains: (x, y) => pavements.contains(x, y) || g.belts.contains(x, y) || g.pads.contains(x, y) };
+  // What if the pavement corners were rounded to radius CORNER_R (env, m; 丙2b what-if): the pavement in the corner
+  // between the two kerb lines' meeting point, the tangent points and the circle's middle, outside the circle, goes.
+  const RC = +(process.env.CORNER_R ?? 0), cuts = [];
+  if (RC > 0) for (const ring of pavements.corners) {
+    const ka = [ring[0], ring[1]], kb = [ring[12], ring[13]], mid = [ring[6], ring[7]];
+    const kc = [2 * mid[0] - (ka[0] + kb[0]) / 2, 2 * mid[1] - (ka[1] + kb[1]) / 2];
+    // Directions along each kerb away from the corner: from kc on past ka (kb), else the curve's end tangent.
+    const dir = (k, q) => { let x = k[0] - kc[0], y = k[1] - kc[1], l = Math.hypot(x, y); if (l < 0.05) { x = k[0] - q[0]; y = k[1] - q[1]; l = Math.hypot(x, y); } return [x / l, y / l]; };
+    const ua = dir(ka, [ring[2], ring[3]]), ub = dir(kb, [ring[10], ring[11]]);
+    const cos = ua[0] * ub[0] + ua[1] * ub[1], th = Math.acos(Math.max(-1, Math.min(1, cos)));
+    if (th < 0.3 || th > Math.PI - 0.2) continue;
+    const d = RC / Math.tan(th / 2), bis = [ua[0] + ub[0], ua[1] + ub[1]], bl = Math.hypot(...bis), h = RC / Math.sin(th / 2);
+    const C = [kc[0] + (bis[0] / bl) * h, kc[1] + (bis[1] / bl) * h];
+    const quad = [kc, [kc[0] + ua[0] * d, kc[1] + ua[1] * d], C, [kc[0] + ub[0] * d, kc[1] + ub[1] * d]];
+    cuts.push({ quad, C, x0: Math.min(...quad.map((q) => q[0])), x1: Math.max(...quad.map((q) => q[0])), y0: Math.min(...quad.map((q) => q[1])), y1: Math.max(...quad.map((q) => q[1])) });
+  }
+  const inQuad = (x, y, q) => { let c = false; for (let i = 0, j = 3; i < 4; j = i++) if ((q[i][1] > y) !== (q[j][1] > y) && x < ((q[j][0] - q[i][0]) * (y - q[i][1])) / (q[j][1] - q[i][1]) + q[i][0]) c = !c; return c; };
+  const rounded = (x, y) => cuts.some((c) => x >= c.x0 && x <= c.x1 && y >= c.y0 && y <= c.y1 && inQuad(x, y, c.quad) && Math.hypot(x - c.C[0], y - c.C[1]) > RC);
+  const kerbs = { contains: (x, y) => (pavements.contains(x, y) && !(RC > 0 && rounded(x, y))) || g.belts.contains(x, y) || g.pads.contains(x, y) };
   g.terrain.setPavements(kerbs, g.terrain.kerb);
   const CAR = VehicleType.Car, BUSV = VehicleType.Bus;
   const specs = { car: { cls: CAR, hw: 0.92, hl: 2.25 }, bus: { cls: BUSV, hw: BUS.hw, hl: BUS.hl } };
@@ -123,6 +145,17 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
             const pe = graph.edges[others[0]], pl = { edge: pe, dir: pe.b === s0n ? 1 : -1 }, Lp = pe.line.length;
             for (let s = Math.max(0, Lp - 15); s < Lp; s += 1) { const q = graph.point(pl, s, last.exit, P()); way.push(q[0], q[1]); }
           }
+          // (BACK_THROUGH, 丙2b what-if: a car come straight on over the junction before, its way back over it too.)
+          if (process.env.BACK_THROUGH && graph.isJunction(s0n)) {
+            for (const id of others) {
+              const pe = graph.edges[id], pl = { edge: pe, dir: pe.b === s0n ? 1 : -1 };
+              if (pe.oneway && pe.oneway !== pl.dir) continue;
+              if (T.turns.moveOf(pl, leg).move !== Move.Straight) continue;
+              const Lp = pe.line.length, stopP = Lp - graph.cut(s0n, Lp);
+              for (let s = Math.max(0, stopP - 15); s <= stopP; s += 1) { const q = graph.point(pl, s, last.exit, P()); way.push(q[0], q[1]); }
+              break;
+            }
+          }
           for (let s = graph.isJunction(s0n) ? graph.cut(s0n, e.line.length) : 0; s < stopA; s += 1) { const q = graph.point(leg, s, last.exit, P()); way.push(q[0], q[1]); }
           { const q = graph.point(leg, stopA, last.exit, P()); way.push(q[0], q[1]); }
           const room = T.backRoom ? T.backRoom(way, way.length, -Infinity) : 0;
@@ -144,9 +177,11 @@ function census(g, { VehicleType, BUS, Move, RoadClass, Path }) {
           for (let j = 0; j < pts.length; j += 2) path.push(pts[j], pts[j + 1]);
           for (let s = 0.5; s <= BACK; s += 0.5) { const q = graph.point(out, (plan.from > 0 ? plan.from : graph.cut(n, LB)) + s, plan.offset, P()); path.push(q[0], q[1]); }
           const R = radiusOf(pts);
+          // (A bus takes another way than this if it can: traffic.ts planNext, busArcClear, R90.)
+          const busSkip = name === 'bus' && !shape && !OLD && T.busArcClear ? !T.busArcClear(sp.spec ?? sp, last, plan, pts) : false;
           const sweepAt = sweep(path, sp, BACK, kerbs);
           if (AT && Math.hypot(node.x - AT[0], node.y - AT[1]) < 25) dump.paths.push({ cls: name, node: n, move: hop, R, path, sweep: sweepAt, from: e.id * dir, to: out.edge.id * out.dir });
-          rows.push({ cls: name, node: n, x: +node.x.toFixed(1), y: +node.y.toFixed(1), from: e.id * dir, to: out.edge.id * out.dir, move: hop, R: Math.min(R, 99), back, sweep: sweepAt, LA: +LA.toFixed(1), LB: +LB.toFixed(1), cA: +graph.cut(n, LA).toFixed(1), cB: +graph.cut(n, LB).toFixed(1), cBf: +graph.cut(graph.endNode(out), LB).toFixed(1), shaped: !!shape, jA: graph.isJunction(dir > 0 ? e.a : e.b), jB: graph.isJunction(graph.endNode(out)) });
+          rows.push({ cls: name, node: n, x: +node.x.toFixed(1), y: +node.y.toFixed(1), from: e.id * dir, to: out.edge.id * out.dir, move: hop, R: Math.min(R, 99), back, sweep: sweepAt, LA: +LA.toFixed(1), LB: +LB.toFixed(1), cA: +graph.cut(n, LA).toFixed(1), cB: +graph.cut(n, LB).toFixed(1), cBf: +graph.cut(graph.endNode(out), LB).toFixed(1), shaped: !!shape, jA: graph.isJunction(dir > 0 ? e.a : e.b), jB: graph.isJunction(graph.endNode(out)), cAs: graph.isJunction(s0n) ? +graph.cut(s0n, LA).toFixed(1) : 0, wA: e.w, wB: out.edge.w, sA: e.s, sB: out.edge.s, kA: e.k, kB: out.edge.k, busSkip, toStops: T.stopsOn?.get(out.edge.id * 2 + (out.dir > 0 ? 1 : 0))?.length ?? 0 });
         }
       }
     }

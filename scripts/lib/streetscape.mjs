@@ -4,6 +4,7 @@
 import { BoxGrid, boxed, closestOnSegment, hash01, pointInRing, positionSeed, r1, ringTester } from './geometry.mjs';
 import { BANNED } from './shopfronts.mjs';
 import { assignShops } from './shopAssign.mjs';
+import { TWO_WHEEL_HALF, TWO_WHEEL_KERB, vehicleCorners } from './parkedCar.mjs';
 
 /** Building styles, mirrored in src/world/types.ts (the last four only in the compact map). */
 export const STYLE = { TRADITIONAL: 0, MODERN: 1, TEMPLE: 2, PAGODA: 3, COMMERCIAL: 4, MUSEUM: 5, STATION: 6, GARDEN: 7, PAVILION: 8, CIVIC: 9 };
@@ -653,17 +654,38 @@ export function buildStreetscape(buildings, ctx) {
     });
   });
   const carCount = vehicles.length / 5;
+  // An e-bike's body (TWO_WHEEL_HALF) may reach at most TWO_WHEEL_KERB into a carriageway (R90: nose to the shopfront they
+  // stood up to 2 m out into the lanes, 叶家弄 (620,-380) and 557 more, and cars turned on the spot behind them). Where
+  // nose-in reaches further, they stand along the wall instead, clear of the shop's pots; failing that, not at all.
+  const [bikeHl, bikeHw] = TWO_WHEEL_HALF;
+  const bikeFits = (x, y, h) => vehicleCorners(x, y, h, VEHICLE.EBIKE).every(([px, py]) => !insideBuilding(px, py, null, 0.35) && !inWater(px, py) && !onRoad(px, py, -TWO_WHEEL_KERB));
+  const ebikeTally = { noseIn: 0, along: 0, dropped: 0 };
   for (const slot of slots) {
     if (hash01(slot.seed * 5 + 2) > 0.18) continue;
     const count = 1 + Math.floor(hash01(slot.seed * 5 + 3) * 3);
     const ux = (slot.x1 - slot.x0) / slot.len, uy = (slot.y1 - slot.y0) / slot.len;
     const mx = (slot.x0 + slot.x1) / 2 + slot.nx * 1.3, my = (slot.y0 + slot.y1) / 2 + slot.ny * 1.3;
+    // The pots the loop above stood at this shop's door (same dice).
+    const pr = hash01(slot.seed * 5 + 4), pots = pr > 0.22 ? [] : [0.12, 0.88].filter((end) => !(pr > 0.13 && end > 0.5)).map((end) => (end - 0.5) * slot.len);
+    const alongH = Math.atan2(uy, ux) + (hash01(slot.seed * 11) < 0.5 ? 0 : Math.PI);
     for (let k = 0; k < count; k++) {
       const off = (k - (count - 1) / 2) * 0.75 + (hash01(slot.seed + k) - 0.5) * 0.3;
       const x = mx + ux * off, y = my + uy * off;
       if (insideBuilding(x, y, null, 0.3) || inWater(x, y) || onRoad(x, y, -1.2)) continue;
       const heading = Math.atan2(-slot.ny, -slot.nx) + (hash01(slot.seed * 3 + k) - 0.5) * 0.35;
-      vehicles.push(r1(x), r1(y), Math.round(heading * 1000) / 1000, VEHICLE.EBIKE, Math.floor(hash01(slot.seed * 7 + k) * 8));
+      const colour = Math.floor(hash01(slot.seed * 7 + k) * 8);
+      if (bikeFits(x, y, heading)) {
+        ebikeTally.noseIn++;
+        vehicles.push(r1(x), r1(y), Math.round(heading * 1000) / 1000, VEHICLE.EBIKE, colour);
+        continue;
+      }
+      // Along the wall, end to end 1.9 m apart, centred on the door.
+      const aOff = (k - (count - 1) / 2) * 1.9, out = 0.45 + bikeHw;
+      const ax = (slot.x0 + slot.x1) / 2 + slot.nx * out + ux * aOff, ay = (slot.y0 + slot.y1) / 2 + slot.ny * out + uy * aOff;
+      if (Math.abs(aOff) + bikeHl < slot.len / 2 + 0.5 && pots.every((p) => Math.abs(p - aOff) > bikeHl + 0.4) && bikeFits(ax, ay, alongH)) {
+        ebikeTally.along++;
+        vehicles.push(r1(ax), r1(ay), Math.round(alongH * 1000) / 1000, VEHICLE.EBIKE, colour);
+      } else ebikeTally.dropped++;
     }
   }
 
@@ -728,7 +750,7 @@ export function buildStreetscape(buildings, ctx) {
     shutShops, blindHouses, ownOverLane,
     stats: {
       shops: realShops.length, realPlaced, assigned: shops.stats, frontCount, shopEdgeCount, slots: slots.length, slotsBlocked, cornerPairs, signs: signs.length / 8,
-      trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, bikes: vehicles.length / 5 - ebikeEnd,
+      trees: trees.length / TREE_STRIDE, treeSources, lamps: lamps.length / 3, cars: carCount, ebikes: ebikeEnd - carCount, ebikeTally, bikes: vehicles.length / 5 - ebikeEnd,
     },
   };
 }

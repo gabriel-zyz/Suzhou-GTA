@@ -1205,6 +1205,7 @@ export class Traffic {
   }
 
   private readonly shapes = new Map<string, { pts: number[]; back: number; from: number } | null>();
+  private readonly busClear = new Map<string, boolean>();
 
   /**
    * A car's or bus's turn from the end of `from`'s lane into `to`'s (丙2, ISSUES R89): straight, a circular arc, straight,
@@ -1293,6 +1294,23 @@ export class Traffic {
       return { pts, back, from: base + Math.max(0, on) };
     }
     return null;
+  }
+
+  /**
+   * Whether a bus's old arc (curve(), no turnShape) from `from`'s stop line into `to` keeps its body off the pavements:
+   * bodyClear with its own half width, the lanes before and after as they run (R90). Remembered per turn.
+   */
+  busArcClear(spec: { hw: number; hl: number }, from: Planned, to: Planned, curve: number[]): boolean {
+    const key = `${from.leg.edge.id * from.leg.dir}|${to.leg.edge.id * to.leg.dir}|${from.exit.toFixed(2)}|${to.offset.toFixed(2)}|${to.from.toFixed(2)}`;
+    const got = this.busClear.get(key);
+    if (got !== undefined) return got;
+    const LA = from.leg.edge.line.length, stop = LA - this.cut(this.graph.endNode(from.leg), LA), P: number[] = [];
+    for (let s = spec.hl + 2; s > 0.01; s -= 0.5) { this.graph.point(from.leg, stop - s, from.exit, tmp); P.push(tmp[0], tmp[1]); }
+    for (let i = 0; i < curve.length; i++) P.push(curve[i]);
+    for (let s = 0.5; s <= spec.hl + 2; s += 0.5) { this.graph.point(to.leg, to.from + s, to.offset, tmp); P.push(tmp[0], tmp[1]); }
+    const ok = this.bodyClear(P, spec, spec.hw, spec.hl * 0.6, [0, 0, 1, 0], [0, 0, 1, 0], null, null);
+    this.busClear.set(key, ok);
+    return ok;
   }
 
   /**
@@ -1664,6 +1682,8 @@ export class Traffic {
     const endX = tmp[2], endY = tmp[3];
     // The way chosen when the leg was laid, else any other open one (the curve into it can be blocked).
     const ways: { legs: Leg[]; move: number }[] = [];
+    /** How much worse a way is (into a dead end, back the way it came), as ordered below. */
+    const rank = new Map<{ legs: Leg[]; move: number }, number>();
     if (last.ahead) ways.push(last.ahead);
     for (const r of this.routesFor(a, last.leg)) if (!ways.some((w) => w.legs[0].edge === r.legs[0].edge && w.legs[0].dir === r.legs[0].dir)) ways.push(r);
     if (ways.length > 1) {
@@ -1681,12 +1701,16 @@ export class Traffic {
       // The ways into a dead end, then those back the way it came, last (ISSUES V45).
       const before = a.legs.slice(0, -1).map((l) => l.leg);
       const worse = ways.map((w) => (this.backWay(a, before, last.leg, w) ? 2 : this.deadFor(a, w.legs[w.legs.length - 1]) || this.outFor(a, w.legs[w.legs.length - 1]) ? 1 : 0));
+      ways.forEach((w, i) => rank.set(w, worse[i]));
       const order = ways.map((w, i) => ({ w, k: worse[i] * ways.length + i })).sort((p, q) => p.k - q.k).map((o) => o.w);
       ways.splice(0, ways.length, ...order);
     }
-    let pick: { plan: Planned; curve: number[]; back?: number } | null = null;
+    type Pick = { plan: Planned; curve: number[]; back?: number };
+    let pick: Pick | null = null, fallback: Pick | null = null, fallbackRank = 0;
     let room: number | undefined;
     for (const w of ways) {
+      // (No worse a way than the bus's sweeping one: that one, then.)
+      if (fallback && (rank.get(w) ?? 0) > fallbackRank) break;
       const leg = w.legs[0];
       const lanes = this.laneSet(a, leg.edge);
       const first = this.entryLane(a, last, leg, w.move);
@@ -1704,11 +1728,18 @@ export class Traffic {
         if (back >= 0) plan.from = shape!.from;
         const curve = back >= 0 ? shape!.pts : this.curve(last, plan, false, !isCycle(a.type));
         if (!this.curveClear(a, last, plan, curve)) continue;
+        // A bus whose turn has no round shape and whose old arc runs its body over a pavement takes another way if
+        // there is one (R90: 108 bus turns swept a kerb); this one only if none.
+        if (a.cls === VehicleType.Bus && back < 0 && !this.busArcClear(a.spec, last, plan, curve)) {
+          if (!fallback) { fallback = { plan, curve, back: 0 }; fallbackRank = rank.get(w) ?? 0; }
+          continue;
+        }
         pick = { plan, curve, back: Math.max(0, back) };
         break;
       }
       if (pick) break;
     }
+    pick ??= fallback;
     // At a moat bridge's end: over the bridge, on along the streets past it (ISSUES V45).
     if (!pick && (this.graph.bridgeEnds.has(node) || this.crossEnd(node)) && this.overBridge(a, last, node)) return true;
     if (!pick && this.exitNode(node)) {

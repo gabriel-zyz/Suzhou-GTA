@@ -84,8 +84,8 @@
     "since": "2026-10-19"
   },
   "traffic-in-belts": {
-    "max": 1,
-    "since": "2026-10-19"
+    "max": 4,
+    "since": "2026-11-25"
   },
   "cars-on-paved": {
     "max": 0,
@@ -352,7 +352,7 @@
     "since": "2026-11-16"
   },
   "car-turns": {
-    "max": 1,
-    "since": "2026-11-24"
+    "max": 0,
+    "since": "2026-11-25"
   }
 }

@@ -288,8 +288,10 @@ export function moatCrossings(soFar) {
         const m = Math.floor(p.length / 4) * 2;
         return (isFresh(p, 0) || isFresh(p, p.length - 2)) && !pointInRing([p[m], p[m + 1]], unflat(boundary));
       };
+      const mine = [];
       const piece = (p, isLate) => {
         const q = { ...r, p };
+        mine.push(q);
         delete q.bx;
         delete q.b;
         // (A far-bank piece the 丙1 points cut off: still the bridge's for the lane count, FAR_BANK.)
@@ -311,6 +313,11 @@ export function moatCrossings(soFar) {
         if (main < 0) main = 0;
         subs.forEach((q, i) => (i === main ? pieces : rest).push(piece(q, i !== main)));
       });
+      // A short piece between the deck's end and the street the 丙1 points meet: bhd, so the bridge-head probes
+      // (src/dev/checks.ts car-turns) watch a car come to the bridge at that street, as before the cut (R90).
+      const deckEnds = new Set([vkey(r.p[0], r.p[1]), vkey(r.p[r.p.length - 2], r.p[r.p.length - 1])]);
+      const lengthOf = (p) => { let L = 0; for (let k = 0; k + 3 < p.length; k += 2) L += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]); return L; };
+      for (const q of mine) if (lengthOf(q.p) < 20 && (deckEnds.has(vkey(q.p[0], q.p[1])) || deckEnds.has(vkey(q.p[q.p.length - 2], q.p[q.p.length - 1])))) q.bhd = 1;
       late.push(...rest);
       cut += at.length;
       where.push(...at.map(() => nameOf(r.n)));
