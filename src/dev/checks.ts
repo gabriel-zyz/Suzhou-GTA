@@ -4615,15 +4615,27 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       for (const [x, y] of sim.carTight.at) { const j = junctionAt(x, y); byJunction.set(j, (byJunction.get(j) ?? 0) + 1); }
       return {
         // (The junctions' tight turns, 甲批, only printed till the rest of that job is done: ISSUES V45 甲批收尾.)
-        value: bad.length + simGone + simBack + cyc + onLanes.length,
+        // (The eight junctions' traffic — gone in view, U-turns, bikes turning on the spot — is only printed and compared
+        // cell by cell with --diff, as traffic-blocked is: which seed lands where moves with any change, HEAD's 0 was luck,
+        // user 11-24, ISSUES R88. The single-car probes still count.)
+        value: bad.length + onLanes.length,
+        cells: (() => {
+          const all = new Map<string, number[]>();
+          for (const t of [sim.carGoneInView, sim.carBack, sim.cycleBack]) for (const [k, c] of t.cells) {
+            const m = all.get(k) ?? SEEDS.map(() => 0);
+            c.forEach((v, i) => { m[i] += v; });
+            all.set(k, m);
+          }
+          return Object.fromEntries(all);
+        })(),
         detail: [
           `单放一辆车开到路段头上，玩家站在一边（桥头另从对岸看）：桥头 ${probes.filter((p) => p.kind === '桥头' || p.kind === '对岸看桥').length} 回、断头 ${Math.min(dead.length, DEAD_PROBES)}/${dead.length} 个、能掉头的路口 ${back.length} 个（看图见过掉头的 ${SEEN.length} 处各 ${AGAIN} 回），共开 ${runs} 回；出错 ${bad.length}（${[...why].map(([k, n]) => `${k} ${n}`).join('、') || '无'}）`,
           // (The place the look round saw, apart: 娄门, ISSUES V45.)
           `看图见过掉头的 ${SEEN.map(([x, y]) => fmt(x, y)).join(' ')}：${probes.filter((p) => p.kind === '看图见过掉头的路口').length} 回里出错 ${bad.filter((b) => b.startsWith('看图见过掉头的路口')).length} 回`,
           ...bad.slice(0, 14),
           ...(outside.length ? [`城外的断头出错（④，只打印、不计数）${outside.length} 回：${outside.slice(0, 4).join('；')}`] : []),
-          `八个街口跑车流（只看位置朝向）：离玩家 ${GONE_NEAR} m 内消失 ${simGone} 辆${simGone ? '：' + sim.carGoneInView.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}；汽车、公交掉头 ${simBack} 辆${simBack ? '：' + sim.carBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
-          `八个街口两轮车 ${CYCLE_BACK_T} s 内原地掉头 ${cyc} 次${cyc ? '：' + sim.cycleBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}，其中来回掉头（一趟里第二次起）${sim.cycleShuttle.at.length} 次`,
+          `（只打印，按格比）八个街口跑车流（只看位置朝向）：离玩家 ${GONE_NEAR} m 内消失 ${simGone} 辆${simGone ? '：' + sim.carGoneInView.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}；汽车、公交掉头 ${simBack} 辆${simBack ? '：' + sim.carBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}`,
+          `（只打印，按格比）八个街口两轮车 ${CYCLE_BACK_T} s 内原地掉头 ${cyc} 次${cyc ? '：' + sim.cycleBack.at.slice(0, 6).map(([x, y]) => fmt(x, y)).join(' ') : ''}，其中来回掉头（一趟里第二次起）${sim.cycleShuttle.at.length} 次`,
           `城界施工围挡 ${hoards.length} 道，压在车行道上的 ${onLanes.length} 道${onLanes.length ? '：' + onLanes.slice(0, 6).join(' ') : ''}（甲批）`,
           `（只打印，转弯续项修完前不拦）路口转弯半径不到 ${TIGHT_R} m（量最后 ${TIGHT_RUN} m 转过的角度；甲批）：单放的车 ${tight.size} 个路口${tight.size ? '：' + [...tight.values()].sort((p, q) => p.r - q.r).slice(0, 8).map((t) => t.at).join('；') : ''}；八个街口跑车流 ${simTight} 辆（各种子 ${sim.carTight.bySeed.join('/')}）${simTight ? '：' + [...byJunction].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([j, n]) => `${j >= 0 ? fmt(graph.nodes[j].x, graph.nodes[j].y) : '?'}×${n}`).join(' ') : ''}`,
           `（只记录）单放的车转得比 ${TURN_RADIUS} m 半径急一下：路数据本身折线急折 ${kinks.size} 处（生成器的活，待办）${kinks.size ? '：' + [...kinks].slice(0, 4).join('；') : ''}；路口转角、节点处换车道 ${sharp.size} 处${sharp.size ? '：' + [...sharp].slice(0, 6).join('；') : ''}`,

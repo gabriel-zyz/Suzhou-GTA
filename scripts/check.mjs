@@ -22,7 +22,7 @@
 //   --json=<file> writes every item's value, status, seconds and, for the simulation's items, the people or cars by 10 m
 //   cell and seed. --diff=<old.json> <new.json> compares two such files (same seeds, same --only): a signal is only a
 //   cell new in the new run (nothing in it or the 8 round it before) in two seeds or more, or a total up by more than
-//   2√(new + old). traffic-blocked and ped-stuck are only printed now (their cells always shown); traffic-in-belts
+//   2√(new + old). traffic-blocked, ped-stuck and car-turns' eight-junction traffic are only printed now (their cells always shown; car-turns' single-car probes still count, R88); traffic-in-belts
 //   still counts (11-19's experiment: the 丁2 rise was not the parked cars' array).
 
 import { spawnSync } from 'node:child_process';
