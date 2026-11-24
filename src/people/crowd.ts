@@ -100,14 +100,28 @@ const VEERS = [0.35, 0.7, 1.05, 1.4, 1.75];
 const HEADWAY = 0.3;
 const STRAY = 1.5;
 /**
+ * The point walked toward along a street is kept at least LEAD_MIN (m) ahead of a walker along it, put LEAD (m) ahead
+ * when it falls short: left behind them (a new street's start at a corner they'd come past, a point that moved on
+ * while they were held up), they turned back for it and walked a little loop round it (ISSUES P62).
+ */
+const LEAD_MIN = 0.6, LEAD = 1.2;
+/** The longest link inside a junction walked on past to the streets at its far end (m, ISSUES P62). */
+const JUNCTION_LINK = 25;
+/** The least pavement (m) a street needs between the carriageways at its ends to be walked along (ISSUES P62). */
+const SHORT_SPAN = 2;
+/**
  * How far (m, to a person's middle) parked two-wheelers keep someone squeezing out between them, and
  * for how long (s): the footprints of a row parked close fill the gaps a person edges through sideways.
  */
 const SQUEEZE = 0;
 const SQUEEZE_TIME = 3;
+/** Held up this long (s) by a parked two-wheeler just ahead, they edge through first, before turning back (ISSUES P62). */
+const EDGE_AFTER = 0.8;
 
 /** How far clear (m, to a person's middle) of what stands outside a shop people pass when bearing off round it. */
 const PROP_BERTH = 0.55;
+/** Nobody's middle comes nearer than this to what stands at a shop's door (m): their body against it (ISSUES P62). */
+const PROP_CLEAR = 0.52;
 const cellKey = (i: number, j: number) => i * 100003 + j;
 
 const State = { Walk: 0, Down: 1, Flee: 2, Dodge: 3 } as const;
@@ -144,6 +158,10 @@ interface Ped {
   fromX: number;
   fromY: number;
   giveUps: number;
+  /** Edged through between parked two-wheelers in their way since they last got anywhere (ISSUES P62). */
+  edged: boolean;
+  /** Nowhere to walk from where they are (between a moat bridge's lanes): taken away like anyone out of range (P62). */
+  lost?: boolean;
   /** Seconds left squeezing out between parked e-bikes and bikes, having got hemmed in by them (ISSUES P54). */
   squeeze: number;
   /** Walking with someone (ISSUES B100): who leads, and where this one keeps, right of them (m; 0: a step behind). */
@@ -167,6 +185,11 @@ interface Ped {
   waited: number;
   /** The route goes over a street's carriageway (at a corner, or a zebra crossing): off the kerb is allowed until it's walked (ISSUES P36). */
   crossing: boolean;
+  /**
+   * That crossing is over a side street at a corner, not on a zebra: a 大马路's kerb still holds them (stepping aside for a
+   * car turning into 吴直殿巷, one crossing its mouth was out on 养育巷's carriageway (-391,-153), ISSUES P62).
+   */
+  sideCross: boolean;
   /** Turn (rad, + = left) off the way to the walked-toward point, round something in the way; seconds until it's looked at again. */
   veer: number;
   veerTimer: number;
@@ -474,6 +497,25 @@ export class Crowd {
       list.push(i);
     }
   }
+  /**
+   * Out of PROP_CLEAR of what stands at the shop doors (pots, boards, stalls), as round a post: bearing off round one they
+   * swung back toward their way as soon as it was beside them, and brushed it (乐桥 (-75,-194), ped-at-props, ISSUES P62).
+   */
+  private offProps(pos: { x: number; y: number }): void {
+    const props = this.props, cx = Math.floor(pos.x / 4), cy = Math.floor(pos.y / 4);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      for (const n of this.propCells.get(cellKey(cx + i, cy + j)) ?? []) {
+        const ax = props[n], ay = props[n + 1], dx = props[n + 2] - ax, dy = props[n + 3] - ay, l2 = dx * dx + dy * dy || 1;
+        const t = Math.min(Math.max(((pos.x - ax) * dx + (pos.y - ay) * dy) / l2, 0), 1);
+        const ox = pos.x - ax - dx * t, oy = pos.y - ay - dy * t, d = Math.hypot(ox, oy);
+        if (d < PROP_CLEAR && d > 1e-3) {
+          pos.x += (ox / d) * (PROP_CLEAR - d);
+          pos.y += (oy / d) * (PROP_CLEAR - d);
+        }
+      }
+    }
+  }
+
   private nearProp(x: number, y: number, berth = PROP_BERTH): boolean {
     const props = this.props, cx = Math.floor(x / 4), cy = Math.floor(y / 4);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
@@ -562,12 +604,18 @@ export class Crowd {
   }
 
   /** On the carriageway (non-motor lane included) of a street with pavements: a 大马路 or 小马路. */
-  private offKerb(x: number, y: number): boolean {
+  private offKerb(x: number, y: number, max: RoadStandard = RoadStandard.Street): boolean {
     let hit = false;
     this.graph.forEachNear(x, y, 12, (e, _s, d) => {
-      if (!hit && e.k <= RoadClass.Minor && !e.elevated && e.s !== null && e.s <= RoadStandard.Street && d < e.w / 2 - 0.1) hit = true;
+      if (!hit && e.k <= RoadClass.Minor && !e.elevated && e.s !== null && e.s <= max && d < e.w / 2 - 0.1) hit = true;
     });
     return hit;
+  }
+
+  /** Up to which kind of street a walker keeps to the kerb of (P36): all with one, only 大马路 crossing a side street, none crossing on a zebra. */
+  private kerbFor(p: Ped): RoadStandard | null {
+    if (p.state !== State.Walk) return null;
+    return !p.crossing ? RoadStandard.Street : p.sideCross ? RoadStandard.Main : null;
   }
 
   /** The way out of the carriageway (x, y) is in, as offKerb has it, to just past its kerb: [ux, uy, distance], or null. */
@@ -644,21 +692,15 @@ export class Crowd {
   private walksAlone(e: GraphEdge): boolean {
     let ok = this.walkable.get(e.id);
     if (ok === undefined) {
-      // Footpaths through buildings (indoor corridors, gateways) and paths mapped in water are out.
-      let bad = 0;
       const n = Math.max(2, Math.ceil(e.line.length / 6));
-      for (let i = 0; i <= n; i++) {
-        this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / n, 0, tmp);
-        if (this.terrain.isOpenWater(tmp[0], tmp[1])) bad++;
-      }
-      ok = bad <= n * 0.2 && !e.elevated;
-      for (let i = 0; ok && i + 3 < e.line.pts.length; i += 2) {
-        if (this.walls.raycast(e.line.pts[i], e.line.pts[i + 1], 2, e.line.pts[i + 2], e.line.pts[i + 3], 2) < 1) ok = false;
-      }
+      ok = this.open(e);
       // Roads need a sidewalk on at least one side, and some length of it outside the junctions:
       // the short links inside a big crossroads are all carriageway.
       if (ok && e.k <= RoadClass.Minor && this.sidewalk(e, 1) < 0 && this.sidewalk(e, -1) < 0) ok = false;
       if (ok && e.k <= RoadClass.Minor && this.clear(e.a, e) + this.clear(e.b, e) > e.line.length) ok = false;
+      // Nor one with hardly any pavement left between the carriageways at its ends (钮家巷's 10.7 m at 志恒里 (480,80),
+      // 1.1 m of it: turned round at one end, at the other end at once, round and round, ISSUES P62).
+      if (ok && e.k <= RoadClass.Minor && this.walkLength(e) < SHORT_SPAN) ok = false;
       // Nor the stub between a moat bridge's deck end and the street it meets (丙1, ISSUES R88): walkers don't go over
       // the moat bridges, so its pavement only leads to the deck and back, and they paced it to and fro (娄门桥东头).
       if (ok && e.k <= RoadClass.Minor && e.line.length < BRIDGE_STUB && (this.graph.bridgeEnds.has(e.a) || this.graph.bridgeEnds.has(e.b))) ok = false;
@@ -677,6 +719,47 @@ export class Crowd {
       this.walkable.set(e.id, ok);
     }
     return ok;
+  }
+
+  /** Whether a walk along a path (flat points) runs off the kerb onto a street's carriageway for more than a metre. */
+  private kerbed(path: number[]): boolean {
+    let off = 0;
+    for (let i = 0; i + 3 < path.length; i += 2) {
+      const L = Math.hypot(path[i + 2] - path[i], path[i + 3] - path[i + 1]);
+      for (let d = 0; d < L; d += 0.5) {
+        if (this.offKerb(path[i] + ((path[i + 2] - path[i]) * d) / L, path[i + 1] + ((path[i + 3] - path[i + 1]) * d) / L) && ++off > 2) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether a walk along a path (flat points) runs into a wall: one across the way, not a building's corner it grazes
+   * (that they edge round: one side or the other of the line clear, 0.6 m off it; 人民路 at 察院场 (-172,53)).
+   */
+  private walled(path: number[]): boolean {
+    for (let i = 0; i + 3 < path.length; i += 2) {
+      const ax = path[i], ay = path[i + 1], bx = path[i + 2], by = path[i + 3], L = Math.hypot(bx - ax, by - ay) || 1;
+      const nx = ((ay - by) / L) * 0.6, ny = ((bx - ax) / L) * 0.6;
+      if (this.walls.raycast(ax, ay, 1, bx, by, 1) < 1 && this.walls.raycast(ax + nx, ay + ny, 1, bx + nx, by + ny, 1) < 1
+        && this.walls.raycast(ax - nx, ay - ny, 1, bx - nx, by - ny, 1) < 1) return true;
+    }
+    return false;
+  }
+
+  /** Not a footpath through buildings (indoor corridors, gateways) or mapped in water, nor up on a bridge or flyover. */
+  private open(e: GraphEdge): boolean {
+    let bad = 0;
+    const n = Math.max(2, Math.ceil(e.line.length / 6));
+    for (let i = 0; i <= n; i++) {
+      this.graph.point({ edge: e, dir: 1 }, (e.line.length * i) / n, 0, tmp);
+      if (this.terrain.isOpenWater(tmp[0], tmp[1])) bad++;
+    }
+    if (bad > n * 0.2 || e.elevated) return false;
+    for (let i = 0; i + 3 < e.line.pts.length; i += 2) {
+      if (this.walls.raycast(e.line.pts[i], e.line.pts[i + 1], 2, e.line.pts[i + 2], e.line.pts[i + 3], 2) < 1) return false;
+    }
+    return true;
   }
 
   /** True inside the carriageway of a road (other than `own`) that cars drive on, a moat bridge's too. */
@@ -916,8 +999,19 @@ export class Crowd {
     const options: Leg[] = [];
     for (const id of this.graph.nodes[node].edges) {
       const e = this.graph.edges[id];
-      if (e === p.leg.edge || e.a === e.b || !this.canWalk(e)) continue;
-      options.push({ edge: e, dir: e.a === node ? 1 : -1 });
+      if (e === p.leg.edge || e.a === e.b) continue;
+      if (this.canWalk(e)) options.push({ edge: e, dir: e.a === node ? 1 : -1 });
+      else if (this.junctionLink(e)) {
+        // On past a link inside the junction (a short stretch of road all carriageway between two close nodes, no
+        // pavement of its own): to the streets at its far end, as anyone walks on round a corner. Without it the
+        // pavements of 人民路 and the like broke into stretches of a few metres walked to and fro (ISSUES P62).
+        const far = e.a === node ? e.b : e.a;
+        for (const fid of this.graph.nodes[far].edges) {
+          const f = this.graph.edges[fid];
+          if (f === p.leg.edge || f === e || f.a === f.b || !this.canWalk(f)) continue;
+          options.push({ edge: f, dir: f.a === far ? 1 : -1 });
+        }
+      }
     }
     if (!options.length) {
       // Dead end: turn round on the same pavement (now on the other side of travel).
@@ -953,29 +1047,68 @@ export class Crowd {
       }
       const via = this.corner(ax, ay, adx, ady, bx, by, bdx, bdy);
       const path = via ? [ax, ay, via.x, via.y, bx, by] : [ax, ay, bx, by];
-      let route: Waypoint[] | null = via ? [via] : [];
+      // (Not round a corner that runs into a wall: a building out to the kerb where the cross street's pavement starts.
+      // They walked into it and stood there, at 金门 ISSUES P62.)
+      if (this.walled(path)) continue;
+      let route: Waypoint[] | null = via ? [via] : [], zebra = false;
       // Main roads are crossed only on the zebra crossings at the lights, and only on green;
       // side streets anywhere at the corner.
       if (this.crossesRoad(path, RoadClass.Minor)) {
         const over = ix >= 0 ? this.crosswalkRoute(ix, ax, ay, bx, by) : null;
-        if (over) route = over;
-        else if (this.crossesRoad(path, RoadClass.Medium)) route = null;
+        if (over) { route = over; zebra = true; }
+        // (A street's kind goes by its standard, not its class: lanes and paved streets mapped as class Medium, 仓街,
+        // 专诸巷, have no zebras even at the lights, road-standard.md 巷口, so are crossed at the corner as any lane;
+        // held to them, people turned back at 407 corners about the town, ISSUES P62.)
+        else if (this.crossesRoad(path, RoadClass.Medium, RoadStandard.Street)) route = null;
       }
       if (!route) continue;
+      // Over a side street at the corner: as a crossing all the way to the far pavement, so the kerb doesn't stop them
+      // (with the corner's point the end of it, they were back to keeping to the kerb short of the far pavement and stood
+      // there: round 金门's gateway (-964,49), ISSUES P62).
+      const across = this.crossesRoad(path, RoadClass.Minor);
+      // (Not where that last stretch cuts over a 大马路's carriageway, round the mouth of a lane into one: there they keep
+      // to the kerb round the corner as before, or they were out on 养育巷 at 吴直殿巷 (-390,-156), ped-crossings.)
+      if (across && !zebra && !this.crossesRoad(via ? [via.x, via.y, bx, by] : path, RoadClass.Minor, RoadStandard.Main)) route = [...route, { x: bx, y: by }];
+      // Otherwise only on the pavement, not out along a street's carriageway: whoever walks a pavement keeps off it, and
+      // stood at its kerb (round 金门's gateway (-961,59), past a junction's link, ISSUES P62).
+      if (!zebra && !across && this.kerbed(path)) continue;
       p.leg = c.leg;
       p.offset = c.off;
       p.t = t0;
       p.route = route;
       p.waited = 0;
-      p.crossing = route.length > 0 && this.crossesRoad(path, RoadClass.Minor);
+      p.crossing = route.length > 0 && across;
+      p.sideCross = p.crossing && !zebra;
       return;
     }
     // Every way on means crossing a main road away from the lights: go back instead.
     this.turnRound(p);
   }
 
-  /** Whether a path (flat points) runs across the carriageway of a road of class `maxClass` or bigger. */
-  private crossesRoad(path: number[], maxClass: RoadClass): boolean {
+  /**
+   * A link inside a junction people walk on past (chooseNext, ISSUES P62): a short road all carriageway between two close
+   * nodes (its pavement cleared by the cross streets at both ends, or inside the junction), not a moat bridge's stub.
+   */
+  private junctionLink(e: GraphEdge): boolean {
+    let ok = this.links.get(e.id);
+    if (ok === undefined) {
+      ok = e.k <= RoadClass.Minor && e.line.length <= JUNCTION_LINK && this.open(e)
+        && (this.graph.insideJunction(e) || this.clear(e.a, e) + this.clear(e.b, e) > e.line.length || this.walkLength(e) < SHORT_SPAN)
+        && !this.graph.bridgeEnds.has(e.a) && !this.graph.bridgeEnds.has(e.b);
+      this.links.set(e.id, ok);
+    }
+    return ok;
+  }
+  private readonly links = new Map<number, boolean>();
+
+  /** The length of a street's pavement people walk along, between the carriageways at its ends (span). */
+  private walkLength(e: GraphEdge): number {
+    const [t0, t1] = this.span({ edge: e, dir: 1 });
+    return t1 - t0;
+  }
+
+  /** Whether a path (flat points) runs across the carriageway of a road of class `maxClass` or bigger (and of standard `maxStandard` or bigger). */
+  private crossesRoad(path: number[], maxClass: RoadClass, maxStandard?: RoadStandard): boolean {
     let hit = false;
     for (let i = 0; i + 3 < path.length && !hit; i += 2) {
       const ax = path[i], ay = path[i + 1], bx = path[i + 2], by = path[i + 3];
@@ -983,7 +1116,7 @@ export class Crowd {
       for (let d = 0; d <= len && !hit; d += 0.7) {
         const x = ax + ((bx - ax) * d) / (len || 1), y = ay + ((by - ay) * d) / (len || 1);
         this.graph.forEachNear(x, y, 12, (e, _s, dist) => {
-          if (!hit && e.k <= maxClass && !e.elevated && dist < e.w / 2 - 0.3) hit = true;
+          if (!hit && e.k <= maxClass && !e.elevated && dist < e.w / 2 - 0.3 && (maxStandard === undefined || e.s === null || e.s <= maxStandard)) hit = true;
         });
       }
     }
@@ -1086,6 +1219,17 @@ export class Crowd {
     return true;
   }
 
+  /** A parked two-wheeler in someone's way within a stride or two toward (gx, gy) (ISSUES P62). */
+  private cycleAhead(p: Ped, gx: number, gy: number): boolean {
+    const l = Math.hypot(gx - p.x, gy - p.y) || 1, ux = (gx - p.x) / l, uy = (gy - p.y) / l;
+    let hit = false;
+    this.fleet.near(p.x + ux * 0.8, p.y + uy * 0.8, 3, (v) => {
+      if (hit || !isCycle(v.type) || v.knocked || Math.abs(v.z - p.z) > LEVEL_GAP) return;
+      for (let d = 0.3; d <= 1.3 && !hit; d += 0.25) if (this.fleet.distanceToBody(v, p.x + ux * d, p.y + uy * d) < RADIUS) hit = true;
+    });
+    return hit;
+  }
+
   /** Whether someone at (x0, y0) can walk straight to (x1, y1): no carriageway, wall, parked vehicle or water between (`wallsOnly`: no wall or water). */
   private reachable(x0: number, y0: number, x1: number, y1: number, z: number, wallsOnly = false): boolean {
     if (!wallsOnly && this.crossesRoad([x0, y0, x1, y1], RoadClass.Minor)) return false;
@@ -1117,6 +1261,12 @@ export class Crowd {
     p.offset = this.offsetFor(p.leg, -side as 1 | -1);
     p.route = [];
     p.crossing = false;
+    // (Getting nowhere counted afresh: turning round takes them a while on the spot, slowing and swinging over to the
+    // other pavement, and counted on from before it they gave up on the way back at once and turned round again, to
+    // and fro at the end of 平江路 (528,83), ISSUES P62.)
+    p.fromX = p.x;
+    p.fromY = p.y;
+    p.stuck = 0;
   }
 
   // ---------- spawning ----------
@@ -1166,6 +1316,13 @@ export class Crowd {
     if (!this.free(x, y, edge) || this.parkedAt(x, y)) return;
     // (Not on a moat bridge's lanes: 537's pavement at 娄门桥's east end lies in them, ISSUES V45 甲批收尾.)
     if (this.nearLanes(edge) && this.onBridgeLanes(x, y)) return;
+    // (Nor where the way on runs into them both ways: put down between 娄门桥's lanes at (793,931), they turned round every
+    // step, ISSUES P62.)
+    if (this.nearLanes(edge)) {
+      const ahead = (l: Leg, tt: number) => { this.graph.point(l, Math.min(tt + 1.5, edge.line.length), offset, tmp); return this.onBridgeLanes(tmp[0], tmp[1]); };
+      const back: Leg = { edge, dir: (-leg.dir) as 1 | -1 };
+      if (ahead(leg, t) && ahead(back, edge.line.length - t)) return;
+    }
     for (const o of this.peds) if (Math.abs(o.x - x) < 1.2 && Math.abs(o.y - y) < 1.2) return;
     const lead = this.add(x, y, leg, t, offset, randomLook());
     // Company (ISSUES B100; art-style「路人」B25: 情侣、阿姨团、旅游团): about a third walk with someone, abreast
@@ -1226,6 +1383,7 @@ export class Crowd {
     // (A copy: the waypoints this one reaches are shifted off its own list, not the leader's.)
     p.route = L.route.slice();
     p.crossing = L.crossing;
+    p.sideCross = L.sideCross;
     // Abreast on the kerb side, whichever pavement the leader is on now (never off it into the road); over a
     // crossing (or at a corner) they fall in behind, on the zebra, abreast again on the far pavement.
     const e = L.leg.edge, toKerb = -Math.sign(L.offset || 1) * p.partyOff;
@@ -1263,8 +1421,8 @@ export class Crowd {
       x, y, z: this.terrain.heightAt(x, y), speed: 0, look, leg, t: Math.min(t + 1.5, this.span(leg)[1]), offset,
       // Delivery riders on foot run with the order.
       pace: CHARACTERS[look.type]?.gait === 'run' ? 3.3 + Math.random() * 0.6 : (CHARACTERS[look.type]?.age === 'old' ? 0.75 : 1.1) + Math.random() * 0.5,
-      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, squeeze: 0, party: null, partyOff: 0,
-      pose: { ...STANDING }, route: [], waited: 0, crossing: false, bus: null, dock: null, hall: null, queue: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
+      heading: 0, phase: Math.random() * 6, state: State.Walk, timer: 0, vx: 0, vy: 0, down: 0, stuck: 0, lastGap: Infinity, fromX: x, fromY: y, giveUps: 0, edged: false, squeeze: 0, party: null, partyOff: 0,
+      pose: { ...STANDING }, route: [], waited: 0, crossing: false, sideCross: false, bus: null, dock: null, hall: null, queue: null, wronged: false, argue: null, watch: null, grudge: null, reel: 0, fight: null, floored: 0, veer: 0, veerTimer: Math.random() * LOOK_EVERY,
       gait: WALKING, mocap: newMocapPose(), gaitSpeed: 0, idle: 0, rise: -1, mvx: 0, mvy: 0, carriage: new Carriage(CALM), seen: true, owed: 0, lazyPhase: this.peds.length & 1, glance: 0, curious: 0.4 + 0.6 * ((Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1), rag: null,
       scorch: 0, burn: 0, fleeFrom: null, swim: null,
     };
@@ -1507,6 +1665,7 @@ export class Crowd {
           p.mvx = fy * 0.6;
           p.mvy = -fx * 0.6;
           p.crossing = true;
+          p.sideCross = false;
           // Off an island: along it to its end, then straight over the cycle lane to the pavement.
           if (sh.island) p.route = this.offIsland(sh);
         } else st.off = 0;
@@ -1520,6 +1679,7 @@ export class Crowd {
         if (!p.bus.boarding && st.seen < BOARD_WITHIN && st.seen > 0.4 + Math.hypot(p.x - front.x, p.y - front.y) * 0.25) {
           p.bus.boarding = b.id;
           p.crossing = true;
+          p.sideCross = false;
         }
         if (p.bus.boarding !== b.id) continue;
         boarding = true;
@@ -1772,6 +1932,7 @@ export class Crowd {
       p.route = [];
       p.bus = null;
       p.crossing = true;
+      p.sideCross = false;
       return;
     }
     if (wronged && Math.hypot(player.x - p.x, player.y - p.y) < ARGUE_FAR) {
@@ -1783,6 +1944,7 @@ export class Crowd {
       p.bus = null;
       // Out into the road to the car if need be.
       p.crossing = true;
+      p.sideCross = false;
       return;
     }
     this.backToPavement(p);
@@ -1809,6 +1971,7 @@ export class Crowd {
     if (near) Object.assign(p, near);
     p.route = [];
     p.crossing = this.offKerb(p.x, p.y);
+    p.sideCross = false;
     p.stuck = 0;
     p.lastGap = Infinity;
   }
@@ -2073,7 +2236,7 @@ export class Crowd {
       const far = Math.hypot(p.x - player.x, p.y - player.y);
       // Going indoors as the rain sets in: those out of sight, walking, while there are more about than the rain allows.
       const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !p.hall && !p.queue && !this.visible(p.x, p.y);
-      if (far > DESPAWN_RADIUS || rainedOff || p.dock?.stage === 'gone' || p.hall?.leg === -2 || p.queue?.leg === -2) {
+      if (far > DESPAWN_RADIUS || rainedOff || p.lost || p.dock?.stage === 'gone' || p.hall?.leg === -2 || p.queue?.leg === -2) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
       }
@@ -2761,6 +2924,14 @@ export class Crowd {
           }
         }
         this.graph.point(p.leg, p.t, p.offset, tmp);
+        // (Never behind them along the street: P62. A companion's is their leader's.)
+        if (!inParty && !p.route.length) {
+          const ahead = (tmp[0] - p.x) * tmp[2] + (tmp[1] - p.y) * tmp[3];
+          if (ahead < LEAD_MIN) {
+            p.t = Math.min(p.t + LEAD - ahead, this.span(p.leg)[1]);
+            this.graph.point(p.leg, p.t, p.offset, tmp);
+          }
+        }
         const next = p.route[0];
         const gx = next?.x ?? tmp[0], gy = next?.y ?? tmp[1];
         dx = gx - p.x;
@@ -2772,7 +2943,12 @@ export class Crowd {
           p.t += p.pace * dt * 1.3;
           if (p.t >= this.span(p.leg)[1]) this.chooseNext(p);
           // (Any street's: a road's pavement can run on into them too, 537 at 娄门桥's east end, ISSUES V45 甲批收尾.)
-          else if (this.bridgeAhead(p)) this.turnRound(p);
+          else if (this.bridgeAhead(p)) {
+            this.turnRound(p);
+            // (The lanes both ways, standing at their edge: turned round there every step, 833 times in 28 s at 娄门桥's
+            // west end (793,931); on along the nearest pavement instead, or, none that leads off them, gone, ISSUES P62.)
+            if (this.bridgeAhead(p) && (!this.rehome(p) || this.bridgeAhead(p))) p.lost = true;
+          }
         } else if (p.stuck > 1 && !p.route.length && gap < 3.5 && this.span(p.leg)[1] - p.t < 3 && !this.reachable(p.x, p.y, gx, gy, p.z, true)) {
           // A wall across the way where it ends (a path mapped on through a gateway that isn't there):
           // back from it, not pressing at it (ISSUES P54). (Held up a moment first: a row of bollards is got through.)
@@ -2784,7 +2960,14 @@ export class Crowd {
           p.fromY = p.y;
           p.stuck = 0;
           p.giveUps = 0;
+          p.edged = false;
         } else p.stuck += dt;
+        // A parked scooter or bike across the way (a narrow pavement, a car at its kerb beside it: 吉庆街 (-548,-725), where
+        // everyone coming pressed at it 3 s and turned back at the same spot): edged through between them first (P62).
+        if (p.stuck > EDGE_AFTER && !waiting && !p.edged && p.squeeze <= 0 && this.cycleAhead(p, gx, gy)) {
+          p.edged = true;
+          p.squeeze = SQUEEZE_TIME;
+        }
         if (p.stuck > 3) {
           // Turned back once and no better: what they make for can't be got to from here (across a
           // road, past a wall), so on by a pavement they can walk to; then turning back again, and so on (ISSUES P54).
@@ -2900,6 +3083,7 @@ export class Crowd {
     pos.y = p.y + my;
     // Round the trunks and posts first: the walls (and what stands outside the shops) have the last word.
     this.posts?.resolveCircle(pos, RADIUS, p.z);
+    this.offProps(pos);
     this.walls.resolveCircle(pos, RADIUS, p.z);
     p.squeeze = Math.max(0, p.squeeze - dt);
     this.fleet.resolveCircle(pos, RADIUS, player.vehicle ?? undefined, p.z, p.squeeze > 0 ? SQUEEZE : RADIUS);
@@ -2926,10 +3110,11 @@ export class Crowd {
     if (p.crossing && !p.route.length && !p.bus && !this.offKerb(p.x, p.y)) p.crossing = false;
     // Walking along a pavement, nobody steps off the kerb onto a carriageway (ISSUES P36): the step
     // goes along the kerb instead, or not at all. Crossing over, or pushed out there already, they may.
-    if (p.state === State.Walk && !p.crossing && this.offKerb(pos.x, pos.y) && !this.offKerb(p.x, p.y)) {
+    const kerb = this.kerbFor(p);
+    if (kerb !== null && this.offKerb(pos.x, pos.y, kerb) && !this.offKerb(p.x, p.y, kerb)) {
       const nx = pos.x, ny = pos.y;
-      if (!this.offKerb(nx, p.y)) pos.y = p.y;
-      else if (!this.offKerb(p.x, ny)) pos.x = p.x;
+      if (!this.offKerb(nx, p.y, kerb)) pos.y = p.y;
+      else if (!this.offKerb(p.x, ny, kerb)) pos.x = p.x;
       else { pos.x = p.x; pos.y = p.y; }
     }
     // Off a bus on a stop's island (岛式车站), on the way to its end: nobody steps off its road side into the bus lane.
@@ -3055,7 +3240,10 @@ export class Crowd {
    * in through them, shoved the one at the kerb out into 临顿路: the crossings check's (128,730), ISSUES P61).
    */
   private mayStep(p: Ped, x: number, y: number): boolean {
-    if (p.state === State.Walk && !p.crossing && this.offKerb(x, y) && !this.offKerb(p.x, p.y)) return false;
+    const kerb = this.kerbFor(p);
+    if (kerb !== null && this.offKerb(x, y, kerb) && !this.offKerb(p.x, p.y, kerb)) return false;
+    // (Nor up against what stands at a shop door: kept clear of it walking, then shoved onto it, 十全街 (731,-608), P62.)
+    if (this.nearProp(x, y, PROP_CLEAR - 0.02) && !this.nearProp(p.x, p.y, PROP_CLEAR - 0.02)) return false;
     return !this.terrain.isOpenWater(x, y) && (!this.indoors(x, y) || this.indoors(p.x, p.y));
   }
 

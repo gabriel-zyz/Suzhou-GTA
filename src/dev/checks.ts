@@ -51,6 +51,8 @@ export interface CheckResult {
    * 11-19).
    */
   cells?: Record<string, number[]>;
+  /** Parts of an item counted and compared by place on their own (only printed; --diff takes each as `id/name`, 丙4 P62). */
+  sub?: Record<string, { value: number; cells: Record<string, number[]> }>;
 }
 
 // The game's internals, as main.ts exposes them on window.__game. Typed loosely: the checks read
@@ -113,7 +115,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   };
 
   const results: CheckResult[] = [];
-  type Outcome = { value: number; detail?: string[]; cells?: Record<string, number[]> };
+  type Outcome = { value: number; detail?: string[]; cells?: Record<string, number[]>; sub?: CheckResult['sub'] };
   /** Seconds of work shared by the items after it (the 8 streets' simulation), put on the first of them (审关 11-19). */
   let shared = 0;
   const check = async (id: string, fn: () => Outcome | Promise<Outcome>) => {
@@ -121,8 +123,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const t0 = performance.now(), before = shared;
     shared = 0;
     try {
-      const { value, detail = [], cells } = await fn();
-      results.push({ id, value, detail, time: before + (performance.now() - t0) / 1000, ...(cells ? { cells } : {}) });
+      const { value, detail = [], cells, sub } = await fn();
+      results.push({ id, value, detail, time: before + (performance.now() - t0) / 1000, ...(cells ? { cells } : {}), ...(sub ? { sub } : {}) });
     } catch (err) {
       results.push({ id, value: NaN, detail: [`出错：${(err as Error).stack ?? err}`], time: before + (performance.now() - t0) / 1000 });
     }
@@ -452,6 +454,13 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   const STUCK_SAMPLES = 80;
   /** ped-stuck's spinning, only printed (甲批, the look round's 报告 一.1): 3 s of samples, over 300° turned, within 1.5 m. */
   const SPIN_SAMPLES = 30, SPIN_TURN = (300 * Math.PI) / 180, SPIN_NEAR = 1.5;
+  /**
+   * ped-stuck's turning back, only printed (丙4, P62; the look round's 「走到同一点就掉头」): the way walked over the BACK_SAMPLES
+   * before a sample and the BACK_SAMPLES after, each over BACK_GONE m, over PED_BACK apart. Counted once a person a 10 m cell
+   * (many people each turning back once at one spot is the fault as much as one pacing it), and apart, a person turning
+   * back again within SHUTTLE_NEAR m of a turn of theirs SHUTTLE_T s before (pacing to and fro).
+   */
+  const BACK_SAMPLES = 10, BACK_GONE = 0.5, PED_BACK = (150 * Math.PI) / 180, SHUTTLE_NEAR = 2, SHUTTLE_T = 30;
   /** car-turns' jams, only printed: seconds stood in a junction, not at a red light, behind another vehicle (甲批收尾). */
   const JAM_T = 8;
   /**
@@ -496,8 +505,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     c[seedIndex]++;
   };
   const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>(),
-    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
-  const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall, sim.carCorner, sim.carGoneInView, sim.carYaw, sim.carTight, sim.pedSpin, sim.carBack, sim.cycleBack, sim.cycleShuttle];
+    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), pedBack: tally(), pedShuttle: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
+  const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall, sim.carCorner, sim.carGoneInView, sim.carYaw, sim.carTight, sim.pedSpin, sim.pedBack, sim.pedShuttle, sim.carBack, sim.cycleBack, sim.cycleShuttle];
   /** 平江路's name (its stretches are not for cars whatever their standard: user 11-06, the brief of 第 3 步第 1 批). */
   const pingjiang = world.names.indexOf('平江路');
   /** On paving people walk on (a pedestrian or stone street, 平江路) and on no street cars may use: cars-on-paved's test, for any point. */
@@ -581,6 +590,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (!propGrid.has(k)) propGrid.set(k, []);
         propGrid.get(k)!.push(i);
       }
+      // What a walker caught out was doing (P62): their leg, where along it, the pavement line, any way over planned.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const pedNote = (p: any) => `腿 ${p.leg.edge.id}:${p.leg.dir} 沿 ${p.t.toFixed(1)} 偏移 ${p.offset.toFixed(2)} 路点 ${p.route.length} 过街 ${+p.crossing} 卡 ${p.stuck.toFixed(1)} 速 ${Math.hypot(p.mvx, p.mvy).toFixed(2)} 让 ${p.squeeze > 0 ? 1 : 0}`;
       const nearProp = (x: number, y: number) => {
         for (let cx = -1; cx <= 1; cx++) for (let cy = -1; cy <= 1; cy++) {
           for (const i of propGrid.get(`${Math.floor(x / 8) + cx},${Math.floor(y / 8) + cy}`) ?? []) {
@@ -609,6 +621,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           const who = { x: px, y: py, z: 0, speed: 0, vehicle: null };
           // Where each walker has been, a sample a tenth of a second, while just walking (ped-stuck).
           const trail = new Map<unknown, number[]>(), spin = new Map<unknown, number[]>();
+          // ped-stuck's turning back (P62): each walker's last 2 × BACK_SAMPLES + 1 positions, and their turns (time, x, y).
+          const backs = new Map<unknown, { at: number[]; turns: number[] }>();
+          const pedIds = new Map<unknown, number>();
           // Each vehicle as last stepped, by its pose alone (car-turns: never gone beside the player, never turning on the
           // spot, never turning back; ISSUES V45): where, facing, how fast, and its headings over the last BACK_RUN m it
           // went (a car or bus) or the last CYCLE_BACK_T s (a bike or e-bike), and how often it has turned back.
@@ -695,18 +710,37 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
               if (p.state !== 0) { trail.delete(p); continue; }
               const main = carriagewayAt(p.x, p.y, 0.3, (e) => e.s !== RoadStandard.Main);
               // (Off a bus at an island stop, over the cycle lane at the island's end: their way crosses on purpose, V32.)
-            if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y) && !(p.crossing && p.route.length)) hit(sim.pedOnMain, p, p.x, p.y);
+            if (main && !signals.onCrosswalk(p.x, p.y) && !belts.contains(p.x, p.y) && !(p.crossing && p.route.length)) hit(sim.pedOnMain, p, p.x, p.y, () => pedNote(p));
               if (g.shops.roomAt(p.x, p.y)) hit(sim.pedInShop, p, p.x, p.y);
               if (pillars.some(([x, y]) => Math.hypot(p.x - x, p.y - y) < 0.25)) hit(sim.pedAtPost, p, p.x, p.y);
-              if (nearProp(p.x, p.y)) hit(sim.pedAtProps, p, p.x, p.y);
+              if (nearProp(p.x, p.y)) hit(sim.pedAtProps, p, p.x, p.y, () => pedNote(p));
               // Just walking (not at the lights, a bus stop, watching, arguing, fighting, swimming), yet
               // in the same 1.5 m for 8 s: stuck, standing or turning about on the spot (P54).
               let tr = trail.get(p);
               if (!tr) trail.set(p, (tr = []));
               let sp = spin.get(p);
               if (!sp) spin.set(p, (sp = []));
-              if (p.waited > 0 || p.argue || p.watch || p.fight || p.bus || p.swim || p.grudge) tr.length = sp.length = 0;
+              let bk = backs.get(p);
+              if (!bk) backs.set(p, (bk = { at: [], turns: [] }));
+              if (p.waited > 0 || p.argue || p.watch || p.fight || p.bus || p.swim || p.grudge) tr.length = sp.length = bk.at.length = 0;
               else {
+                // Turned back (P62): the way gone over the second before the middle sample against the second after.
+                bk.at.push(p.x, p.y);
+                if (bk.at.length > (2 * BACK_SAMPLES + 1) * 2) bk.at.splice(0, 2);
+                if (bk.at.length === (2 * BACK_SAMPLES + 1) * 2) {
+                  const a = bk.at, m = BACK_SAMPLES * 2, e = a.length - 2;
+                  const ux = a[m] - a[0], uy = a[m + 1] - a[1], vx = a[e] - a[m], vy = a[e + 1] - a[m + 1];
+                  const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+                  if (lu > BACK_GONE && lv > BACK_GONE && (ux * vx + uy * vy) / (lu * lv) < Math.cos(PED_BACK)) {
+                    const x = a[m], y = a[m + 1];
+                    // (hit() counts a who once: here a person in a 10 m cell.)
+                    if (!pedIds.has(p)) pedIds.set(p, pedIds.size);
+                    hit(sim.pedBack, `${pedIds.get(p)}:${Math.round(x / 10) * 10},${Math.round(y / 10) * 10}`, x, y);
+                    if (bk.turns.some((_, i) => i % 3 === 0 && time - bk!.turns[i] < SHUTTLE_T && Math.hypot(bk!.turns[i + 1] - x, bk!.turns[i + 2] - y) < SHUTTLE_NEAR)) hit(sim.pedShuttle, p, x, y);
+                    bk.turns.push(time, x, y);
+                    bk.at.splice(0, m);
+                  }
+                }
                 // Spinning (甲批, only printed): over the last SPIN_SAMPLES its heading turned SPIN_TURN all told, yet it
                 // is within SPIN_NEAR of where it was (turning round and round at something in its way, P54's leftover).
                 sp.push(p.x, p.y, p.heading);
@@ -794,7 +828,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await list('ped-at-props', sim.pedAtProps);
     // P8 P54：行人卡住（不在等灯、等车、围观、理论、打架，却 8 秒走不出 1.5 m：站住或原地打转）。
     await check('ped-stuck', () => ({ value: sim.pedStuck.at.length, detail: [where, spread(sim.pedStuck, ' 人'), ...(sim.pedStuck.at.length ? [spots(sim.pedStuck)] : []),
-      `（只打印，甲批）原地打转（${SPIN_SAMPLES / 10} s 里朝向累计转过 ${Math.round((SPIN_TURN * 180) / Math.PI)}°、离开不到 ${SPIN_NEAR} m）${sim.pedSpin.at.length} 人，${spread(sim.pedSpin, ' 人')}${sim.pedSpin.at.length ? '：' + spots(sim.pedSpin) : ''}`], cells: cellsOf(sim.pedStuck) }));
+      `（只打印，甲批）原地打转（${SPIN_SAMPLES / 10} s 里朝向累计转过 ${Math.round((SPIN_TURN * 180) / Math.PI)}°、离开不到 ${SPIN_NEAR} m）${sim.pedSpin.at.length} 人，${spread(sim.pedSpin, ' 人')}${sim.pedSpin.at.length ? '：' + spots(sim.pedSpin) : ''}`,
+      `（只打印，丙4 P62）掉头（前后各 ${BACK_SAMPLES / 10} s 走出 ${BACK_GONE} m 以上、方向差 ${Math.round((PED_BACK * 180) / Math.PI)}° 以上，每人每 10 m 格算一次）${sim.pedBack.at.length} 人次，${spread(sim.pedBack, ' 人次')}${sim.pedBack.at.length ? '：' + spots(sim.pedBack) : ''}`,
+      `（只打印，丙4 P62）来回（同一人 ${SHUTTLE_T} s 内在 ${SHUTTLE_NEAR} m 内又掉头）${sim.pedShuttle.at.length} 人，${spread(sim.pedShuttle, ' 人')}${sim.pedShuttle.at.length ? '：' + spots(sim.pedShuttle) : ''}`],
+    cells: cellsOf(sim.pedStuck), sub: { 打转: { value: sim.pedSpin.at.length, cells: cellsOf(sim.pedSpin) }, 掉头: { value: sim.pedBack.at.length, cells: cellsOf(sim.pedBack) }, 来回: { value: sim.pedShuttle.at.length, cells: cellsOf(sim.pedShuttle) } } }));
     // V7：车被停着的车或固定障碍挡停（停了半秒以上）。
     await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')], cells: cellsOf(sim.carBlocked) }));
     // V7：骑车的压到石球。
@@ -3474,12 +3511,14 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       else {
         player.recover();
         player.teleport(taxi.x + 3, taxi.y, 0, taxi.z);
-        // A street cars drive, a kilometre or so off.
+        // A street cars drive, a kilometre or so off, that a car can get to from here (not a one-way coming in
+        // from the map's edge, 人民路南 #13: which street came first went with where the taxi was, 丙4 P62).
         let tx = taxi.x, ty = taxi.y;
+        const drive = (e: GraphEdge) => traffic.canDrive(VehicleType.Car, e);
         for (const e of graph.edges as GraphEdge[]) {
-          if (!traffic.canDrive(VehicleType.Car, e) || e.line.length < 40) continue;
+          if (!drive(e) || e.line.length < 40) continue;
           const m = Math.floor(e.line.pts.length / 4) * 2, ex = e.line.pts[m], ey = e.line.pts[m + 1], d = Math.hypot(ex - taxi.x, ey - taxi.y);
-          if (d > 900 && d < 1400 && g.boundary.contains(ex, ey)) { tx = ex; ty = ey; break; }
+          if (d > 900 && d < 1400 && g.boundary.contains(ex, ey) && (g.router.route(taxi.x + 3, taxi.y, ex, ey, drive)?.length ?? 0) >= 4) { tx = ex; ty = ey; break; }
         }
         const save = g.minimap.target;
         g.minimap.target = { x: tx, y: ty };

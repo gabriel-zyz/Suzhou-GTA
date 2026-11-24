@@ -267,7 +267,8 @@ if (diffOld) {
     const cells = new Map();
     let off = 0;
     for (const f of files) {
-      const r = f.results[id], w = f.seeds.length;
+      // (`id/name`: a part of an item counted by place on its own, its `sub`; 丙4 P62.)
+      const [main, part] = id.split('/'), r = part ? f.results[main]?.sub?.[part] : f.results[id], w = f.seeds.length;
       if (r) { any = true; value += r.value; }
       for (const [k, c] of Object.entries(r?.cells ?? {})) {
         if (!cells.has(k)) cells.set(k, allSeeds.map(() => 0));
@@ -275,7 +276,7 @@ if (diffOld) {
       }
       off += w;
     }
-    return any ? { value, cells, hasCells: files.some((f) => f.results[id]?.cells) } : null;
+    return any ? { value, cells, hasCells: files.some((f) => (id.includes('/') ? f.results[id.split('/')[0]]?.sub?.[id.split('/')[1]] : f.results[id])?.cells) } : null;
   };
   const oldFiles = pairs.map(([ai]) => As[ai]), newFiles = pairs.map(([, bi]) => Bs[bi]);
   const cellXY = (k) => k.split(',').map(Number);
@@ -300,7 +301,7 @@ if (diffOld) {
   };
   const show = (per) => per.map((v, s) => (v ? `种子${allSeeds[s]}×${v}` : '')).filter(Boolean).join(' ');
   let signals = 0;
-  for (const id of Object.keys(newFiles[0].results)) {
+  for (const id of Object.entries(newFiles[0].results).flatMap(([k, r]) => [k, ...Object.keys(r.sub ?? {}).map((q) => `${k}/${q}`)])) {
     const b = merged(newFiles, id), a = merged(oldFiles, id);
     if (!a || !b || !b.hasCells || !a.hasCells) continue;
     const o = a.value, n = b.value, up = n - o, bar = 2 * Math.sqrt(n + o);
@@ -359,11 +360,11 @@ let lastRecord = Date.now();
 const alwaysNotes = [];
 // (A page item's own seconds come from checks.ts, `time`: printed as 页内, the interval since the item before meaning
 // nothing there; 审关 11-19.)
-const record = (id, value, detail = [], { fail = false, time, cells } = {}) => {
+const record = (id, value, detail = [], { fail = false, time, cells, sub } = {}) => {
   const now = Date.now();
   process.stderr.write(time == null ? `[check] ${id} ${((now - lastRecord) / 1000).toFixed(1)} s\n` : `[check] ${id} 页内 ${time.toFixed(1)} s\n`);
   lastRecord = now;
-  results.set(id, { value, detail, fail, time: time ?? null, cells });
+  results.set(id, { value, detail, fail, time: time ?? null, cells, sub });
 };
 
 // ---------- 1. types and build ----------
@@ -1035,7 +1036,7 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     console.log(` ${Math.round((Date.now() - t0) / 1000)} 秒`);
     if (!out) throw new Error('10 分钟内没跑完');
     if (out.error) throw new Error(`检查脚本出错：${out.error}`);
-    for (const r of out) record(r.id, r.value, r.detail, { time: r.time, cells: r.cells });
+    for (const r of out) record(r.id, r.value, r.detail, { time: r.time, cells: r.cells, sub: r.sub });
     const pageTimes = out.filter((r) => r.time != null).sort((a, b) => b.time - a.time);
     if (pageTimes.length) alwaysNotes.push(`页内各项耗时（共 ${pageTimes.reduce((s, r) => s + r.time, 0).toFixed(0)} s，载入不在内）：${pageTimes.slice(0, 15).map((r) => `${r.id} ${r.time.toFixed(1)}`).join('、')}${pageTimes.length > 15 ? ' …' : ''}`);
     if (!only || only.includes('load-errors')) {
@@ -1114,6 +1115,10 @@ for (const r of rows.sort((a, b) => a.phase - b.phase)) {
     if (!detailAll && (r.status === '记录' || r.status === '通过')) for (const d of r.detail.slice(1, 2)) console.log(`${' '.repeat(7)}${d}`);
     console.log(`${' '.repeat(7)}10 m 格 ${list.length} 个（各种子）：`);
     for (let i = 0; i < list.length; i += 8) console.log(`${' '.repeat(9)}${list.slice(i, i + 8).join('  ')}`);
+    for (const [q, part] of Object.entries(results.get(r.id).sub ?? {})) {
+      const top = Object.entries(part.cells).sort((a, b) => b[1].reduce((s, v) => s + v, 0) - a[1].reduce((s, v) => s + v, 0)).map(([k, c]) => `(${k}) ${c.join('/')}`);
+      console.log(`${' '.repeat(7)}（只打印）${q} ${part.value}，10 m 格 ${top.length} 个，最多的：${top.slice(0, 8).join('  ')}`);
+    }
   }
 }
 if (alwaysNotes.length) { console.log(''); for (const l of alwaysNotes) console.log(l); }
@@ -1125,7 +1130,7 @@ console.log('');
 if (jsonOut) {
   // (--json: for --diff, and for comparing runs by hand; 审关 11-19.)
   const data = createHash('sha1').update(readFileSync('public/data/suzhou-mini.json')).digest('hex');
-  writeFileSync(jsonOut, `${JSON.stringify({ at: new Date().toISOString(), argv: args, seeds: (seeds ?? '1,2,3,4').split(',').map(Number), only: only ?? null, data, results: Object.fromEntries(rows.map((r) => [r.id, { value: r.value, max: r.max, status: r.status, time: results.get(r.id).time, detail: r.detail, ...(results.get(r.id).cells ? { cells: results.get(r.id).cells } : {}) }])) })}\n`);
+  writeFileSync(jsonOut, `${JSON.stringify({ at: new Date().toISOString(), argv: args, seeds: (seeds ?? '1,2,3,4').split(',').map(Number), only: only ?? null, data, results: Object.fromEntries(rows.map((r) => [r.id, { value: r.value, max: r.max, status: r.status, time: results.get(r.id).time, detail: r.detail, ...(results.get(r.id).cells ? { cells: results.get(r.id).cells } : {}), ...(results.get(r.id).sub ? { sub: results.get(r.id).sub } : {}) }])) })}\n`);
   console.log(`结果写进 ${jsonOut}`);
 }
 if (update) {
