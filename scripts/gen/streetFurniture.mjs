@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { STYLE, TREE, TREE_STRIDE, VEHICLE } from '../lib/streetscape.mjs';
 import { STD, frontOf } from '../lib/roadStandard.mjs';
-import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, r1, signedArea, unflat } from '../lib/geometry.mjs';
+import { BoxGrid, closestOnSegment, hash01, orientedBox, pointInRing, positionSeed, r1, signedArea, unflat } from '../lib/geometry.mjs';
 import { pinyin } from 'pinyin-pro';
 import { POLE_STREETS, LIGHTBOXES, GUANQIAN } from './data/streetFurniture.mjs';
 
@@ -69,7 +69,7 @@ export function streetFurniture(soFar) {
       }
       return false;
     };
-    // (Not a part kept by the 现实表's clearing (丁2 ①, d2cut): the estates are counted in order, ei below dices each, and
+    // (Not a part kept by the 现实表's clearing (丁2 ①, d2cut): the estates were counted in order and diced by it (now by where each is, `es` below), and
     // a kept walk-up joining one had moved six transformer rooms 10–60 m and the sheds and bins of every estate after it.)
     const walkUps = outBuildings.filter((b) => b.s === STYLE.MODERN && b.h >= 10 && b.h <= 21 && !b.civic && b.n == null && !b.d2cut && inTownNew(...ringCentre(b.p)));
     const centres = walkUps.map((b) => ringCentre(b.p));
@@ -80,9 +80,13 @@ export function streetFurniture(soFar) {
     const estates = [...groups.values()].filter((g) => g.length >= 3);
     for (const g of estates) estateGround.fill(g.map((i) => walkUps[i].p), 1, 12);
     const tally = { estates: estates.length, sheds: 0, ebikes: 0, waste: 0, lockers: 0, fitness: 0, benches: 0, substations: 0 };
-    estates.forEach((g, ei) => {
+    estates.forEach((g) => {
       const boxes = g.map((i) => orientedBox(unflat(walkUps[i].p)));
-      const h = (k) => hash01(ei * 131 + k * 17 + 5);
+      // (Each estate's dice by where it is, the least of its walk-ups' positionSeeds, not its place in the list: by `ei`
+      // a walk-up more or less in one estate re-rolled the sheds, e-bikes and bins of every estate after it, 80 m and
+      // more away, 丁2 比对; ISSUES B134, 丁3.)
+      const es = Math.min(...g.map((i) => positionSeed(walkUps[i].p))) % 30011;
+      const h = (k) => hash01(es * 131 + k * 17 + 5);
       // Bike sheds: along the long sides, about one for two blocks.
       let sheds = 0;
       boxes.forEach((o, bi) => {

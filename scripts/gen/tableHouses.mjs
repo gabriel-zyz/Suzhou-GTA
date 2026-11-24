@@ -802,12 +802,35 @@ export function tableHouses(soFar) {
       put(Q, { what: '压楼' });
       RV.b++;
     }
+    // (丁3, from the 丁2c eye7 look, ISSUES B170: a kept 填空屋 under LONE_M2 alone on open ground, nothing standing or
+    // to be revived within LONE_GAP of its walls (506.6,635: a 3.2 × 3.8 m hut in the middle of a bare yard), stays down;
+    // one taller than SLENDER times its width (103.4,-297.6: 3.5 m across and 10 m up, a shop hung on it) comes back two
+    // storeys high. Bigger lone ones stay: dropped, 9 stretches of street front went bare 18–48 m, gen1 of 丁3.)
+    const LONE_GAP = 1.2, SLENDER = 2.5, LONE_M2 = 25, STOREYS = [3.6, 6.8];
+    const nb = new BoxGrid(20);
+    for (const o of outBuildings) if (!o.gone) { const R = unflat(o.p), [x0, y0, x1, y1] = boxOf2(R); nb.add(x0, y0, x1, y1, R); }
+    for (const h of outHouses) if (!h.gone) { const R = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])), [x0, y0, x1, y1] = boxOf2(R); nb.add(x0, y0, x1, y1, R); }
+    // (The other candidates count as neighbours too, so which comes first does not decide which is alone.)
+    for (const h of D2_CANDS.h) if (2 * Math.min(h[3], h[4]) >= TRIM_ACROSS_HOUSE && 4 * h[3] * h[4] >= TRIM_HOUSE_M2) { const R = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])), [x0, y0, x1, y1] = boxOf2(R); R.self = h; nb.add(x0, y0, x1, y1, R); }
+    const lone = (h) => {
+      const W = unflat(boxRing(h[0], h[1], h[2], h[3] + LONE_GAP, h[4] + LONE_GAP)), [x0, y0, x1, y1] = boxOf2(W);
+      for (const R of nb.near((x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2)) {
+        if (R.self === h) continue;
+        const [a0, b0, a1, b1] = boxOf2(R);
+        if (a1 < x0 || a0 > x1 || b1 < y0 || b0 > y1) continue;
+        if (W.some((pt) => pointInRing(pt, R)) || R.some((pt) => pointInRing(pt, W)) || ringsOverlap(W, R)) return false;
+      }
+      return true;
+    };
     for (const h of D2_CANDS.h) {
       if (2 * Math.min(h[3], h[4]) < TRIM_ACROSS_HOUSE || 4 * h[3] * h[4] < TRIM_HOUSE_M2) { RV.屋太小++; continue; }
       const Q = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])), why = blocked(Q);
       if (why) { RV[why]++; continue; }
+      if (4 * h[3] * h[4] < LONE_M2 && lone(h)) { RV.孤屋 = (RV.孤屋 ?? 0) + 1; continue; }
+      if (h[5] > SLENDER * 2 * Math.min(h[3], h[4])) { h[5] = STOREYS.filter((v) => v <= SLENDER * 2 * Math.min(h[3], h[4])).pop() ?? STOREYS[0]; RV.细高压低 = (RV.细高压低 ?? 0) + 1; }
       delete h.gone;
       h.d2cut = 1;
+      { const R = unflat(boxRing(h[0], h[1], h[2], h[3], h[4])), [x0, y0, x1, y1] = boxOf2(R); nb.add(x0, y0, x1, y1, R); }
       RV.h++;
     }
     log(`[mini] 照表清地裁剩的等表楼都盖完再复活 (丁2c, B170)：候选楼 ${D2_CANDS.b.size}、屋 ${D2_CANDS.h.size}，复活 ${JSON.stringify(RV)}，${((performance.now() - t0) / 1000).toFixed(1)} s`);

@@ -616,6 +616,8 @@ if (!only || only.includes('dice-by-position')) {
   const street = ss.slice(ss.indexOf("treeSource = 'roads'"), ss.indexOf('const ebikeEnd'));
   for (const [re, what] of [[/\bidx \+ (1|7777)\b/, '行道树、路灯的种子按路的下标（idx）'], [/\bri \+ 300000\b/, '停车的种子按路的下标（ri）'], [/\bri \* (17|131)\b/, '共享单车的种子按路的下标（ri）'], [/seed \* 31 \+ i \* 7\b/, 'alongLine 每点的种子按顶点下标']]) if (re.test(re.source.startsWith('seed') ? ss : street)) bad.push(`streetscape.mjs ${what}`);
   if (!/const roadSeed = \(r\) => positionSeed\(/.test(ss)) bad.push('streetscape.mjs 的 roadSeed 不按 positionSeed');
+  // (丁3: the estates' sheds, e-bikes, bins and substations by where the estate is, not its place in the list.)
+  if (/hash01\(ei \*/.test(readFileSync('scripts/gen/streetFurniture.mjs', 'utf8'))) bad.push('streetFurniture.mjs 老新村设施的种子按小区的下标（ei）');
   const gb = readFileSync('src/world/greenBelts.ts', 'utf8');
   if (/edge\.id \* 78\.233/.test(gb)) bad.push('greenBelts.ts 绿化带树的种子按 edge.id');
   record('dice-by-position', bad.length, bad);
