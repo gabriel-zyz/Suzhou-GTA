@@ -107,6 +107,8 @@ class Batch {
 /** The insulator tips (power lines) and the bundle's hook (telephone cable), across the street from the pole's foot. */
 const ARMS: [number, number][] = [[H - 0.35, 1.7], [H - 1.15, 1.3]];
 const TIPS: [number, number][] = ARMS.flatMap(([y, w]) => [-w / 2 + 0.12, -w / 4, w / 4, w / 2 - 0.12].map((x) => [x, y + 0.18] as [number, number]));
+/** The longest span (m) lines are drawn over. */
+const MAX_SPAN = 45;
 const BUNDLE: [number, number][] = [[-0.12, 6.0], [-0.04, 5.9], [0.04, 5.85], [0.12, 5.75]];
 
 export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: number): { poles: THREE.Group; cables: THREE.Group; colliders: number[] } {
@@ -117,6 +119,27 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
   const colliders: number[] = [];
   if (!data.length) return { poles, cables, colliders };
   const S = POLE_STRIDE, count = data.length / S;
+  let skipped = 0;
+  // Buildings taller than the low cable bundle, for spans that would cut through a house (ISSUES B190).
+  const tall = world.buildings.filter((b) => b.h > 4 && !b.lf).map((b) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let j = 0; j < b.p.length; j += 2) { x0 = Math.min(x0, b.p[j]); x1 = Math.max(x1, b.p[j]); y0 = Math.min(y0, b.p[j + 1]); y1 = Math.max(y1, b.p[j + 1]); }
+    return { p: b.p, x0, y0, x1, y1 };
+  });
+  const inside = (x: number, y: number, p: number[]) => {
+    let c = false;
+    for (let j = 0, k = p.length - 2; j < p.length; k = j, j += 2) {
+      if ((p[j + 1] > y) !== (p[k + 1] > y) && x < ((p[k] - p[j]) * (y - p[j + 1])) / (p[k + 1] - p[j + 1]) + p[j]) c = !c;
+    }
+    return c;
+  };
+  const throughHouse = (ax: number, ay: number, bx: number, by: number, L: number) => {
+    for (let d = 1; d < L - 1; d += 0.5) {
+      const x = ax + ((bx - ax) * d) / L, y = ay + ((by - ay) * d) / L;
+      if (tall.some((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1 && inside(x, y, q.p))) return true;
+    }
+    return false;
+  };
   const skins = new Map<string, Batch>(), fittings = new Map<string, Batch>(), lines = new Map<string, number[]>();
   const tileOf = (x: number, y: number) => `${Math.floor(x / TILE)},${Math.floor(y / TILE)}`;
   const get = <T>(map: Map<string, T>, k: string, make: () => T) => { let v = map.get(k); if (!v) map.set(k, (v = make())); return v; };
@@ -162,6 +185,10 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
         }
       };
       const span = Math.hypot(data[(i + 1) * S] - x, data[(i + 1) * S + 1] - y);
+      // (A run's next pole can be streets away: 158 spans over 50 m, up to 1.2 km, sagging onto the ground and through
+      // houses, ISSUES B190. Poles stand 30–50 m apart; a longer gap gets no lines.)
+      // Nor does one that would cut through a house (22 of the 745 short spans).
+      if (span > MAX_SPAN || throughHouse(x, y, data[(i + 1) * S], data[(i + 1) * S + 1], span)) { skipped++; continue; }
       for (const [lx, h] of TIPS.slice(0, 6)) hang(tipAt(i, lx, h), tipAt(i + 1, lx, h), 0.012 * span);
       for (const [lx, h] of BUNDLE) hang(tipAt(i, lx, h), tipAt(i + 1, lx, h), 0.035 * span + 0.2);
     }
@@ -179,6 +206,6 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
     g.computeBoundingSphere();
     cables.add(new LineSegments2(g, material));
   }
-  console.info(`[poles] ${count} poles, ${lines.size} tiles of lines`);
+  console.info(`[poles] ${count} poles, ${lines.size} tiles of lines, ${skipped} spans left bare (over ${MAX_SPAN} m or through a house)`);
   return { poles, cables, colliders };
 }
