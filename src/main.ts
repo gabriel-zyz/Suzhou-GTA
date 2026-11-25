@@ -6,6 +6,7 @@ import { installCascades, nearCascadeLight } from './world/cascades';
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
+import { loadBeisi } from './world/beisiModel';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
@@ -317,6 +318,8 @@ async function main(): Promise<void> {
   const dressed = loadAvatars(undefined, ktx2).catch((e) => console.warn('avatars: not loaded, drawing the painted bodies', e));
   // The Industrial Park's real towers for the skyline (world/skyline.ts); without them, generated ones.
   const park = loadSkylineData();
+  // 北寺塔's Blender model (world/beisiModel.ts, ISSUES B191), in before the streets are built; without it the old pagoda.
+  const beisi = loadBeisi();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -324,6 +327,7 @@ async function main(): Promise<void> {
   await clips;
   await shapes;
   await dressed;
+  await beisi;
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();

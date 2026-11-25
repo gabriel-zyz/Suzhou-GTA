@@ -11,6 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
+import { beisiModel, type ModelPart } from './beisiModel';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -649,6 +650,37 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
   addOctFrustum(builder, cx, cy, r * 0.3, top, 0.05, height, brick ? COLOR.stoneFinial : COLOR.spire, false);
 }
 
+// ----- 北寺塔 (ISSUES B191): the Blender model in place of addPagoda's look 1 -----
+/**
+ * The model's triangles laid into the buildings' chunk at the pagoda's middle, turned so its octagon's corners sit on
+ * the footprint's (the model has them at 22.5° + 45°k): flat-shaded like the rest of the town, the eaves and the top
+ * roof in the town's roof tiles, the plinth in its granite, the rest in the model's own colours.
+ */
+function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const [cx, cy] = b.pg!;
+  // The footprint corner nearest the octagon's, the turn to put the model's there (within ±22.5°).
+  const a0 = Math.atan2(b.p[1] - cy, b.p[0] - cx) - Math.PI / 8;
+  const turn = a0 - Math.round(a0 / (Math.PI / 4)) * (Math.PI / 4);
+  const c = Math.cos(turn), s = Math.sin(turn);
+  const at = (pos: Float32Array, k: number) => {
+    const e = pos[k], n = -pos[k + 2];
+    return v3(cx + e * c - n * s, cy + e * s + n * c, pos[k + 1]);
+  };
+  for (const part of parts) {
+    const kind = part.name === 'tile' ? Facade.Roof : part.name === 'stone' ? Facade.Stone : Facade.None;
+    const bay = kind ? FACADE_LAYOUT[kind].bay : 1;
+    const color = kind === Facade.Roof ? TINT.roof[0] : kind ? TINT.neutral : part.color;
+    const { pos, uv } = part;
+    for (let k = 0; k + 8 < pos.length; k += 9) {
+      const t = k / 3 * 2;
+      const surface: Surface | undefined = kind && uv
+        ? { kind, seed: kind === Facade.Roof ? 3 : 5, uv: [[uv[t] / bay, uv[t + 1]], [uv[t + 2] / bay, uv[t + 3]], [uv[t + 4] / bay, uv[t + 5]]] }
+        : undefined;
+      builder.tri(at(pos, k), at(pos, k + 3), at(pos, k + 6), color, undefined, surface);
+    }
+  }
+}
+
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
 function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl: number; hw: number } {
   const n = ring.length / 2;
@@ -1254,7 +1286,9 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     return;
   }
   if (b.s === BuildingStyle.Pagoda && b.pg) {
-    addPagoda(builder, b.pg, b.h);
+    const beisi = b.pg[4] === 1 ? beisiModel() : null;
+    if (beisi) addBeisi(builder, b, beisi);
+    else addPagoda(builder, b.pg, b.h);
     return;
   }
   if (b.s === BuildingStyle.Museum) {
