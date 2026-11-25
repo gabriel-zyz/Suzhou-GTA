@@ -658,6 +658,9 @@ function addPagoda(builder: MeshBuilder, pg: NonNullable<BuildingData['pg']>, he
  */
 function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
   const [cx, cy] = b.pg!;
+  // Floodlit by night (ISSUES B191 夜景): the facade shader lights everything within the footprint's corners.
+  // (?flood=0: unlit, for the before-and-after pictures.)
+  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('flood') !== '0') BEISI_FLOOD.value.set(cx, -cy, Math.hypot(b.p[0] - cx, b.p[1] - cy) + 0.3);
   // The footprint corner nearest the octagon's, the turn to put the model's there (within ±22.5°).
   const a0 = Math.atan2(b.p[1] - cy, b.p[0] - cx) - Math.PI / 8;
   const turn = a0 - Math.round(a0 / (Math.PI / 4)) * (Math.PI / 4);
@@ -680,6 +683,13 @@ function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): vo
     }
   }
 }
+
+/**
+ * 北寺塔's floodlights (B191 夜景; 数艺网 2021-11「苏州报恩寺夜景亮化提升」: the 2021 lighting, white light thrown
+ * from far off on the finial, the body tier by tier, the foot and the tiles): three's x and z of the middle and the
+ * reach; reach 0, no pagoda model, nothing lit.
+ */
+const BEISI_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
 
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
 function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl: number; hw: number } {
@@ -2063,6 +2073,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uLampMap: LAMP_LIGHT.map,
     uLampRect: LAMP_LIGHT.rect,
     uLampTint: { value: LAMP_TINT },
+    uBeisiFlood: BEISI_FLOOD,
     ...shopLightUniforms(),
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
@@ -2080,6 +2091,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform sampler2D uFacadeMap;
         uniform sampler2D uFacadeMap2;
         uniform sampler2D uGlowMap;
+        uniform vec3 uBeisiFlood;
         uniform sampler2D uGlowMap2;
         uniform sampler2D uGlossMap;
         uniform sampler2D uGlossMap2;
@@ -2434,6 +2446,14 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
         totalEmissiveRadiance += trimGlow;
+        // 北寺塔 floodlit (B191 夜景): white light thrown on the walls from far off, the eaves' undersides in their shadow
+        // (a dark band parting each tier), the tiles caught more faintly; the finial lit brightest. (Not the ground round it.)
+        if (uLamps > 0.01 && uBeisiFlood.z > 0.0 && vLampW.y > 0.05 && distance(vLampW.xz, uBeisiFlood.xy) < uBeisiFlood.z) {
+          float up = vLampN.y;
+          float flood = up < -0.3 ? 0.3 : up > 0.5 ? 0.35 : 0.8;
+          if (vLampW.y > 64.0) flood = max(flood, 1.4);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.97, 0.93) * flood * 1.4 * uLamps;
+        }
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_GOLD.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.72, 0.16) * 1.5 * uLamps;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
