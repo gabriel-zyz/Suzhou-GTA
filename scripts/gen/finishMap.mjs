@@ -134,6 +134,15 @@ export async function finishMap(soFar) {
     log(`[mini] 按面分墙和檐 (B151)：${f.houses} 栋楼 ${f.walls} 面照所临街的现实表行${f.clash ? `；同一面两行记得不一样 ${f.clash} 处（照先到的）` : ''}${f.lostMain.length ? `；朝这条街最正的那面更朝盖楼那条街，没给 ${f.lostMain.length} 处：${f.lostMain.slice(0, 12).join('、')}` : ''}`);
     log(`[mini] 按面分墙和檐，照核对改 (B151)：核对查的 ${st.judged} 面里改了 ${st.set} 面${st.clashes.length ? `；两行记得不一样 ${st.clashes.length} 面（进转角冲突）：${st.clashes.slice(0, 12).join('、')}` : ''}`);
   }
+  // 修C (ISSUES R95): the water off the streets before the street's edge is laid: the canals' stubs (a line shorter than
+  // it is wide) out, the water's edge standing on a pavement or a carriageway moved out past it; not at the bridges.
+  {
+    const { waterOffStreets } = await import('../lib/waterOffStreets.mjs');
+    lap('waterOffStreets 水让路');
+    const wo = waterOffStreets(world);
+    log(`[mini] 水让路 (修C, R95)：${JSON.stringify(wo.counts)}`);
+    for (const line of wo.log) log(`[mini]   ${line}`);
+  }
   // The street's edge last (R77 r12, lib/kerbBand.mjs): cars standing out in the lanes or leaving under 2.5 m, the low kerb
   // railing's gaps at the trees, the street trees out of the walking band and off the fixtures, on the game's geometry.
   {
@@ -151,6 +160,15 @@ export async function finishMap(soFar) {
     const la = laneAsphalt(world);
     log(`[mini] 巷子沥青上的东西挪开 (修B, R94)：${JSON.stringify(la.counts)}`);
     for (const line of la.log) log(`[mini]   ${line}`);
+  }
+  // 修C (ISSUES V47): no parked car, e-bike or bike through a tree's trunk, a pole, a lamp or a fixture: slid along the
+  // kerb (the e-bikes kept within 0.7 m of it, the cars against it) or, with no spot, taken out.
+  {
+    const { parkedClear } = await import('../lib/parkedClear.mjs');
+    lap('parkedClear 停车让树杆');
+    const pc = parkedClear(world);
+    log(`[mini] 停着的车让开树杆 (修C, V47)：${JSON.stringify(pc.counts)}`);
+    for (const line of pc.log) log(`[mini]   ${line}`);
   }
   // 丁2 (ISSUES B170): no tree or shrub stands in a building or 填空屋 as the map ends (invariants.mjs 树在楼里, check 5):
   // the estates' hedge shrubs (civicTrees, planted along their yard walls) had been put down before the 现实表's houses

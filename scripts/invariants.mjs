@@ -43,6 +43,8 @@ import { clipPts } from './lib/laneWalls.mjs';
 import { SEAM, carriageways, standsOut } from './lib/parkedCar.mjs';
 import { laneStanders, wallIndex } from './lib/laneAsphalt.mjs';
 import { asphaltHalf, narrowLane } from '../src/world/surfaceLevels.ts';
+import { parkedOn } from './lib/parkedClear.mjs';
+import { streetWater } from './lib/waterOffStreets.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
@@ -97,7 +99,7 @@ try {
   // (The 填空屋 as written, before buildNodeWorld appends them to the buildings: check 5's houses on buildings.)
   const nOsm = data.buildings.length, infill = data.infill.slice();
   const g = buildNodeWorld(data);
-  const T = { RoadClass, RoadStandard };
+  const T = { RoadClass, RoadStandard, walkWidth };
   const thingAt = thingCarriageways(g, T, gatedWalk);
   report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk });
   // The self-test (red7 批一): each narrowed measure still finds a bad case made on purpose; one it misses is a new place.
@@ -189,6 +191,38 @@ async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, 
       try { hit = laneStanders(g, { gated: gatedWalk }).some((f) => f.list === 'poles' && f.at === n0 && !f.hug); } finally { poles.length = n0; }
       if (!hit) fails.push(`车行道上有东西 没报窄巷画出来的沥青上的杆 ${at(probe.x, probe.y)}`);
       lines.push(`窄巷离路边 0.5 m（画出来的沥青上）${at(probe.x, probe.y)} 放一根杆：车行道上有东西 ${hit ? '报' : '没报'}`);
+    }
+  }
+  // 修C (V47): an e-bike put on a street tree's trunk is found by 停着的车压着东西.
+  {
+    const t = world.trees, v = world.vehicles, n0 = v.length;
+    let k = -1;
+    for (let i = 0; i + 3 < t.length; i += 4) if (![5, 8, 9, 12].includes(t[i + 3]) && !terrain.deckAt(t[i], t[i + 1])) { k = i; break; }
+    if (k < 0) fails.push('找不到树来放自测的电动车（修C）');
+    else {
+      v.push(t[k] + 0.5, t[k + 1], 0, 1, 0);
+      let hit = false;
+      try { hit = parkedOn(g).some((p) => p.i === n0); } finally { v.length = n0; }
+      if (!hit) fails.push(`停着的车压着东西 没报压着树的电动车 ${at(t[k], t[k + 1])}`);
+      lines.push(`树 ${at(t[k], t[k + 1])} 旁 0.5 m 放一辆电动车（车尾穿树干）：停着的车压着东西 ${hit ? '报' : '没报'}`);
+    }
+  }
+  // 修C (R95): a made-up pond 3 m across on a 小马路's pavement, away from any bridge, is found by 路面在水里.
+  {
+    const pt = [0, 0, 0, 0];
+    let probe = null;
+    for (const e of graph.edges) {
+      if (probe || e.a === e.b || e.elevated || e.line.length < 20 || e.s !== T.RoadStandard.Street) continue;
+      graph.point({ edge: e, dir: 1 }, e.line.length / 2, 0, pt);
+      const o = e.w / 2 + 1.3, x = pt[0] - pt[3] * o, y = pt[1] + pt[2] * o;
+      if (g.pavements.contains(x, y) && !terrain.inWater(x, y) && !terrain.deckAt(x, y)) probe = { x, y };
+    }
+    if (!probe) fails.push('找不到小马路人行道来放自测的水（修C）');
+    else {
+      const wet = (x, y) => Math.hypot(x - probe.x, y - probe.y) < 1.5 || terrain.inWater(x, y);
+      const hit = streetWater(g, { wet, walkWidth: T.walkWidth }).some((c) => Math.hypot(c.x - probe.x, c.y - probe.y) < 3);
+      if (!hit) fails.push(`路面在水里 没报人行道上的水 ${at(probe.x, probe.y)}`);
+      lines.push(`小马路人行道 ${at(probe.x, probe.y)} 放一片 3 m 的水：路面在水里 ${hit ? '报' : '没报'}`);
     }
   }
   // (Those carEdge took before: k 1 or 2 mapped, paved, gated.)
@@ -339,6 +373,14 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     const key = `${f.kind}|${Math.round(f.cx / 2)},${Math.round(f.cy / 2)}`;
     if (!seen.has(key)) { seen.add(key); add('车行道上有东西', f.cx, f.cy, `${f.kind}伸进${roadName(f.e)}画出来的沥青 ${f.need.toFixed(2)} m`); }
   }
+
+  // (修C, ISSUES V47: nor a parked car, e-bike or bike through a tree's trunk, a pole, a lamp or a fixture anywhere, its
+  // body's outline on the thing's: lib/parkedClear.mjs parkedOn, build-mini's pass of the same name slides them clear.)
+  for (const p of parkedOn(g)) add('停着的车压着东西', p.hx, p.hy, `${p.kind}压着${p.what}`);
+
+  // (修C, ISSUES R95, with check 3's one surface at a point: no pavement nor carriageway in the water, not on or beside a
+  // bridge's deck; lib/waterOffStreets.mjs streetWater, build-mini's pass moves the water's edge off the streets.)
+  for (const c of streetWater(g, { walkWidth })) add('路面在水里', c.x, c.y, `${roadName({ road: c.road })}的${c.kind}在水里 ${c.n} 格（0.5 m）`);
 
   // ----- 2, 3. one surface at a point: a metre grid over every carriageway -----
   // (Only the squares paved like the pedestrian streets, pv, drawn at their level over the lanes: a plain plaza is drawn
