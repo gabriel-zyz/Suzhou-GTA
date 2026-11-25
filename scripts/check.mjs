@@ -215,7 +215,7 @@ const GROUPS = {
   '@roads': pageIds.filter((id) => phaseOf(id) >= 1 && phaseOf(id) <= 4),
   '@plaus': [...PLAUS_IDS, 'buildings-on-streets'],
   '@geo': ['invariants', 'tree-invariants', 'rail-pairs', ...GEO_IDS],
-  '@tables': ['frontage-tables', 'road-tables', 'one-ways', 'sweep-gate'],
+  '@tables': ['frontage-tables', 'road-tables', 'one-ways', 'surface-diff', 'sweep-gate'], // (surface-diff first: sweep-gate reads the tiles it leaves, 修B)
   '@self': ['gen-code-selftest', 'gate-regress-selftest', 'frontage-selftest', 'road-selftest', 'kerb-band-src'],
   '@cheap': ['typecheck', 'shop-names', 'gen-code', 'dice-by-position', 'buildings-on-streets'],
   '@node': NODE_IDS,

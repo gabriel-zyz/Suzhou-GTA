@@ -31,7 +31,7 @@ import { HEADLAMPS, setNight } from '../world/night';
 import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
-import { massOf } from '../vehicles/fleet';
+import { massOf, sizeOf } from '../vehicles/fleet';
 import { reseedLooks } from '../vehicles/traffic';
 import { hoardings } from '../world/boundary';
 import { quality } from '../quality';
@@ -663,7 +663,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           // ped-stuck's feet and hips (修A ②, sample look s022 s023, only printed): every figure drawn, each second, its
           // feet against the ground under them (off it by FLOAT_UP or sunk FLOAT_DOWN) and the mocap hip's offset from
           // them (HIP_OFF across, HIP_UP up). Not in the water nor in a shop's room (boats, interiors: their own floors), nor
-          // inside a vehicle's body (its driver and riders sit on its seats).
+          // inside a vehicle's body (its driver and riders sit on its seats; a parked car's, a crashed one's too, 修B).
           const figAdd = g.figures.add, figures = g.figures;
           let drawing = '';
           type Body = { x: number; y: number; heading: number; spec: { hl: number; hw: number } };
@@ -675,8 +675,26 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             }
             return false;
           };
+          // The vehicles' bodies, gathered at the first figure drawn in a probed step: after traffic has moved and spawned (a car
+          // spawned this step had its driver drawn sunk in its seat outside the bodies gathered before, 修B).
+          let bodiesStale = false;
+          const gatherBodies = () => {
+            bodiesStale = false;
+            bodies.clear();
+            for (const a of g.traffic.agents as Body[]) {
+              const k = `${Math.floor(a.x / 8)},${Math.floor(a.y / 8)}`;
+              (bodies.get(k) ?? bodies.set(k, []).get(k)!).push(a);
+            }
+            // (修B: and the parked cars someone waits in, the ones a crash knocked out of traffic with their driver still
+            // in: traffic.ts draws them sat in those too, their feet down in the body below the street.)
+            for (const v of [...g.fleet.nearParked, ...g.fleet.standalone] as { x: number; y: number; heading: number; type: number; model?: number; variant?: number }[]) {
+              const [hw, hl] = sizeOf(v as Parameters<typeof sizeOf>[0]), k = `${Math.floor(v.x / 8)},${Math.floor(v.y / 8)}`;
+              (bodies.get(k) ?? bodies.set(k, []).get(k)!).push({ x: v.x, y: v.y, heading: v.heading, spec: { hl, hw } });
+            }
+          };
           const probe = (feet: { elements: number[] }, look?: { scale?: number }, pose?: { mocap?: { hip?: { x: number; y: number; z: number } } }) => {
             const e = feet.elements, x = e[12], h = e[13], y = -e[14];
+            if (bodiesStale) gatherBodies();
             if (terrain.inWater(x, y) || g.shops.roomAt(x, y) || inVehicle(x, y)) return;
             const up = h - terrain.heightAt(x, y, h), key = `${Math.round(x)},${Math.round(y)}`;
             if (up > FLOAT_UP || up < -FLOAT_DOWN) hit(sim.pedFloat, key, x, y, () => `离地 ${up.toFixed(2)} m（${drawing}画的，${(look as { type?: string })?.type ?? '?'}）`);
@@ -688,13 +706,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             signals.update(DT);
             g.figures.begin(camera.position, time);
             const probing = step % Math.round(1 / DT) === 0;
-            if (probing) {
-              bodies.clear();
-              for (const a of g.traffic.agents as Body[]) {
-                const k = `${Math.floor(a.x / 8)},${Math.floor(a.y / 8)}`;
-                (bodies.get(k) ?? bodies.set(k, []).get(k)!).push(a);
-              }
-            }
+            if (probing) bodiesStale = true;
             if (probing) figures.add = function (this: unknown, ...args: unknown[]) {
               try { probe(...(args as [{ elements: number[] }])); } catch { /* a figure the probe can't read */ }
               return figAdd.apply(figures, args);

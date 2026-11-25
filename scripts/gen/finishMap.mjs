@@ -143,6 +143,15 @@ export async function finishMap(soFar) {
     log(`[mini] 路缘带排位 (R77)：${JSON.stringify(kb.counts)}`);
     for (const line of kb.log) log(`[mini]   ${line}`);
   }
+  // 修B (ISSUES R94): nothing standing on a narrow lane's asphalt as the game draws it (w/2 + 0.8, surfaceLevels.ts
+  // asphaltHalf): the poles, lamps, fixtures and trees put just past its width moved off it, up to the wall, or out.
+  {
+    const { laneAsphalt } = await import('../lib/laneAsphalt.mjs');
+    lap('laneAsphalt 巷子沥青');
+    const la = laneAsphalt(world);
+    log(`[mini] 巷子沥青上的东西挪开 (修B, R94)：${JSON.stringify(la.counts)}`);
+    for (const line of la.log) log(`[mini]   ${line}`);
+  }
   // 丁2 (ISSUES B170): no tree or shrub stands in a building or 填空屋 as the map ends (invariants.mjs 树在楼里, check 5):
   // the estates' hedge shrubs (civicTrees, planted along their yard walls) had been put down before the 现实表's houses
   // came on them, and a few street and yard trees under blocks laid after them; 147 in all. Same reading as the check:

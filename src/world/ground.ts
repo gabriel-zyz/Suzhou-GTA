@@ -5,13 +5,13 @@ import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
 import { surface as shaded } from './shading';
-import { APRON, PLANTER_GAP, SURFACE_Y as Y, roadLevel } from './surfaceLevels';
+import { APRON, EDGE_BAND, SURFACE_Y as Y, asphaltHalf, narrowLane, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
 import { BIKE_LANE, BIKE_LANES_FROM, PARKING_BAY } from './turnLanes';
 import { asphaltTrims, trimEnds } from './roadTrims';
 import { apronOuter, apronQuads, apronSpans, asphaltApron, laneAprons, type LaneApron } from './laneAprons';
 
-export { APRON };
+export { APRON, EDGE_BAND };
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -32,8 +32,6 @@ const COLORS = {
 
 /** Asphalt colour of a road standard (大马路, 小马路, 小巷). */
 export const ASPHALT = COLORS.asphalt;
-/** Width of the concrete band at the outer edge of that. */
-export const EDGE_BAND = 0.3;
 
 /** Height of each road class's ribbon (markings sit on top); a road's own is roadLevel (by its standard). */
 export const ROAD_Y = Y.road;
@@ -133,18 +131,18 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     if (s === null) { if (r.ws === 1) addRibbon(asphalt, p, r.w, y, COLORS.asphalt[RoadStandard.Lane]); else addRibbon(hard, p, r.w, y, COLORS.footway); continue; }
     // A lane of asphalt with brick to the walls each side (殿基巷): the asphalt only down the middle, clear of the brick
     // (pavedStreets.ts, SIDE_IN 0.8 m in over the lane's edge), the concrete bands at the walls.
+    // (Every asphalt's width is surfaceLevels.ts asphaltHalf's, which the generator keeps the poles, lamps and trees off, 修B.)
     if (r.hs) {
       addBands(hard, p, r.w + (APRON - EDGE_BAND) * 2 - 0.1, r.w + APRON * 2, y - 0.004, COLORS.edge, gaps(r));
-      addRibbon(asphalt, p, r.w - 1.6 + 0.1, y, COLORS.asphalt[RoadStandard.Lane], trackLanes(r, s));
+      addRibbon(asphalt, p, asphaltHalf(r) * 2, y, COLORS.asphalt[RoadStandard.Lane], trackLanes(r, s));
       continue;
     }
     // A lane too narrow for pavements runs its asphalt on to the walls, which it meets with a concrete band.
-    if (s === RoadStandard.Lane && (r.w < 5.5 || r.nw)) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
+    if (narrowLane(r)) addRibbon(hard, p, r.w + APRON * 2, y - 0.004, COLORS.edge);
     // Carriageways that meet edge to edge (a railing or a painted line between) are drawn a little
     // wider, so no ground shows in the hand's breadth between them; with flower boxes between them
     // (道前街) the asphalt runs on under the boxes.
-    const wide = s === RoadStandard.Lane && (r.w < 5.5 || r.nw) ? (APRON - EDGE_BAND) * 2 : r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0;
-    addRibbon(asphalt, p, r.w + wide, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)], trackLanes(r, s));
+    addRibbon(asphalt, p, asphaltHalf(r) * 2, y, COLORS.asphalt[Math.min(s, RoadStandard.Lane)], trackLanes(r, s));
   }
   // The lanes paved on to the walls (丙3, ISSUES R91, laneAprons.ts): an asphalt lane's concrete band runs on from its
   // edge to the walls, 1.5 m wide at most (the asphalt keeps its width, 用户 11-24); a brick lane's band at the walls moves out to them (its

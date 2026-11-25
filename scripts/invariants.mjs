@@ -41,6 +41,8 @@ import { createServer } from 'vite';
 import { cleanRoutes } from './lib/routeClean.mjs';
 import { clipPts } from './lib/laneWalls.mjs';
 import { SEAM, carriageways, standsOut } from './lib/parkedCar.mjs';
+import { laneStanders, wallIndex } from './lib/laneAsphalt.mjs';
+import { asphaltHalf, narrowLane } from '../src/world/surfaceLevels.ts';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
@@ -97,7 +99,7 @@ try {
   const g = buildNodeWorld(data);
   const T = { RoadClass, RoadStandard };
   const thingAt = thingCarriageways(g, T, gatedWalk);
-  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt });
+  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk });
   // The self-test (red7 批一): each narrowed measure still finds a bad case made on purpose; one it misses is a new place.
   const { lines, fails } = await selfTest(g, geoMod, T, thingAt);
   report.selftest = lines;
@@ -143,6 +145,7 @@ async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, 
   const { world, graph, terrain, belts } = g;
   const lines = [], fails = [];
   const at = (x, y) => `(${Math.round(x)},${Math.round(y)})`;
+  const carEdgeNear = (x, y) => !!thingAt(x, y, 0);
   const pick = (what, f) => {
     for (const e of graph.edges) {
       if (e.a === e.b || e.line.length < 10 || !f(e)) continue;
@@ -166,6 +169,27 @@ async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, 
     if (!geo) fails.push(`furniture-on-carriageways 没报${p.what}的杆 ${at(p.x, p.y)}`);
     if (!own) fails.push(`车行道上有东西 没报${p.what}的杆 ${at(p.x, p.y)}`);
     lines.push(`${p.what} ${at(p.x, p.y)} 放一根杆：furniture-on-carriageways ${geo ? '报' : '没报'}、车行道上有东西 ${own ? '报' : '没报'}`);
+  }
+  // 修B (R94): a pole put 0.5 m past a narrow lane's width, on its drawn asphalt (w/2 + 0.8), no wall within 1.5 m, is found.
+  {
+    const walls = wallIndex(world), pt = [0, 0, 0, 0];
+    let probe = null;
+    for (const e of graph.edges) {
+      const r = world.roads[e.road];
+      if (probe || e.a === e.b || e.elevated || gatedWalk(e) || e.line.length < 10 || !r || !narrowLane(r)) continue;
+      graph.point({ edge: e, dir: 1 }, e.line.length / 2, 0, pt);
+      const x = pt[0] - pt[3] * (r.w / 2 + 0.5), y = pt[1] + pt[2] * (r.w / 2 + 0.5);
+      if (walls.dist(x, y, 2) > 1.5 && !terrain.deckAt(x, y) && !belts.contains(x, y) && asphaltHalf(r) > r.w / 2 + 0.5 && !carEdgeNear(x, y)) probe = { x, y };
+    }
+    if (!probe) fails.push('找不到窄巷来放自测的杆（修B）');
+    else {
+      const poles = world.poles ?? (world.poles = []), n0 = poles.length;
+      poles.push(probe.x, probe.y, 0, 0);
+      let hit = false;
+      try { hit = laneStanders(g, { gated: gatedWalk }).some((f) => f.list === 'poles' && f.at === n0 && !f.hug); } finally { poles.length = n0; }
+      if (!hit) fails.push(`车行道上有东西 没报窄巷画出来的沥青上的杆 ${at(probe.x, probe.y)}`);
+      lines.push(`窄巷离路边 0.5 m（画出来的沥青上）${at(probe.x, probe.y)} 放一根杆：车行道上有东西 ${hit ? '报' : '没报'}`);
+    }
   }
   // (Those carEdge took before: k 1 or 2 mapped, paved, gated.)
   const walk = graph.edges.filter((e) => e.a !== e.b && !e.elevated && e.k < T.RoadClass.Minor && gatedWalk(e));
@@ -260,7 +284,7 @@ function bridgeHeads(world, pavements, carriagewayAt, add) {
   }
 }
 
-async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt }) {
+async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
   // The carriageway (x, y) is on, more than `margin` in from its edge; not in a planted belt or its island (lib/parkedCar.mjs,
@@ -306,6 +330,14 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       if (!seen.has(key)) { seen.add(key); add('车行道上有东西', x, y, `${label}压在${roadName(e)}的车行道上`); }
       break;
     }
+  }
+  // (修B, ISSUES R94: nor on a narrow lane's asphalt as the game draws it, w/2 + 0.8 (surfaceLevels.ts asphaltHalf) past its
+  // width, not only its width: a pole, lamp, lantern lamp, fixture, tree or find reaching onto it, unless it stands up
+  // against a wall (lib/laneAsphalt.mjs laneStanders; build-mini's pass of the same name moves them off it).)
+  for (const f of laneStanders(g, { gated: gatedWalk })) {
+    if (f.hug) continue;
+    const key = `${f.kind}|${Math.round(f.cx / 2)},${Math.round(f.cy / 2)}`;
+    if (!seen.has(key)) { seen.add(key); add('车行道上有东西', f.cx, f.cy, `${f.kind}伸进${roadName(f.e)}画出来的沥青 ${f.need.toFixed(2)} m`); }
   }
 
   // ----- 2, 3. one surface at a point: a metre grid over every carriageway -----

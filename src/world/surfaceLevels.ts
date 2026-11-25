@@ -23,6 +23,32 @@ export function roadLevel(s: number | null | undefined, k: number): number {
 
 /** How far past its edge a narrow lane's surface (and a paved street's paving) runs, to the walls (lib/roadStandard.mjs APRON). */
 export const APRON = 1.1;
+/** Width of the concrete band a narrow lane's asphalt meets the walls with (ground.ts), the outer part of its APRON. */
+export const EDGE_BAND = 0.3;
+
+/** The road fields the asphalt's width goes by (types.ts RoadData; the generator's roads have the same). */
+type AsphaltRoad = { w: number; k: number; s?: number | null; nw?: boolean | number; hb?: number | boolean; hs?: number | boolean; m?: number; ws?: number };
+
+/**
+ * A lane too narrow for pavements (小巷 under 5.5 m, or marked without them), all asphalt: its asphalt runs on past its
+ * width to the concrete band at the walls (ground.ts). Not the brick lanes (hb), nor the asphalt-and-brick ones (hs).
+ */
+export const narrowLane = (r: AsphaltRoad): boolean => (r.s ?? r.k) === 2 && (r.w < 5.5 || !!r.nw) && !r.hb && !r.hs;
+
+/**
+ * How far from its middle a road's asphalt is drawn (m; ground.ts draws it so, 修B): a narrow lane's runs APRON − EDGE_BAND
+ * past its width; a carriageway meeting another edge to edge a little wider (into the gap between them, a flower-box
+ * median's PLANTER_GAP); an asphalt-and-brick lane's only down its middle; 0 where none (brick lanes, the paved streets).
+ * The generator keeps whatever stands (poles, lamps, fixtures, trees) off it: scripts/lib/laneAsphalt.mjs.
+ */
+export function asphaltHalf(r: AsphaltRoad): number {
+  const s = r.s === undefined ? (r.k === 4 ? null : r.k === 3 ? 4 : r.k) : r.s;
+  if (s === null) return r.ws === 1 ? r.w / 2 : 0;
+  if (s >= 3 || r.hb) return 0;
+  if (r.hs) return (r.w - 1.6 + 0.1) / 2;
+  if (narrowLane(r)) return r.w / 2 + APRON - EDGE_BAND;
+  return r.w / 2 + (r.m === 3 ? PLANTER_GAP + 0.1 : r.m ? 0.4 : 0) / 2;
+}
 
 /** Top of the raised pavements and green-belt kerbs (a kerb above the main roads' ribbons). */
 export const PAVEMENT_TOP = 0.27;
