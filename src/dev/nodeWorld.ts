@@ -29,6 +29,9 @@ import { TurnLanes } from '../world/turnLanes';
 import { Traffic } from '../vehicles/traffic';
 import type { Fleet } from '../vehicles/fleet';
 import type { FigureBatch } from '../people/figures';
+import { addBankWorks } from '../world/canals';
+import { ownBanks } from '../world/station';
+import { MeshBuilder } from '../world/meshBuilder';
 
 export function buildNodeWorld(world: WorldData) {
   const times: Record<string, number> = {};
@@ -94,5 +97,9 @@ export function buildNodeWorld(world: WorldData) {
   const turns = new TurnLanes(graph, signals);
   const traffic = new Traffic(graph, walls, terrain, {} as Fleet, {} as FigureBatch, signals, turns, world.busStops ?? [], world.names);
   lap('props+fences+traffic');
-  return { solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, times };
+  // The canals' banks as main.ts lays them (the meshes thrown away): river steps, ladders and the railings left open over them.
+  const sink = new MeshBuilder();
+  const banks = addBankWorks(world, terrain, () => sink, () => sink, terrain.station ? ownBanks(world, terrain.station).railed : undefined);
+  lap('banks');
+  return { solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, banks, times };
 }

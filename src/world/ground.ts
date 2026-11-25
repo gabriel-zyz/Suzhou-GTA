@@ -38,6 +38,12 @@ export const EDGE_BAND = 0.3;
 /** Height of each road class's ribbon (markings sit on top); a road's own is roadLevel (by its standard). */
 export const ROAD_Y = Y.road;
 
+/**
+ * Highest a surface cut by the water may stand (m; the road ribbons top out at 0.13): the water's stencil is laid at
+ * y = 0, so anything higher, seen with water behind it, loses the pixels whose line of sight goes on to that water (G18).
+ */
+export const CUT_TOP = 0.15;
+
 /** Street-level surfaces leave holes over the canals (see canals.ts). */
 export function cutByWater<T extends THREE.Material>(material: T): T {
   material.stencilWrite = true;
@@ -71,10 +77,12 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
 
   // Three layers, each with its own grain (surfaceDetail.ts): lawns, concrete and flags, asphalt.
   // (The lawns a layer of their own with the grass grain, ISSUES B100; the gardens' bare ground and hills without.)
-  const surface = new MeshBuilder(), lawn = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder();
+  const surface = new MeshBuilder(), lawn = new MeshBuilder(), hard = new MeshBuilder(), asphalt = new MeshBuilder(), hill = new MeshBuilder();
   for (const g of world.green) addFlatPolygon(g.k === 1 ? surface : lawn, g.p, g.hl, Y.green, g.k === 1 ? COLORS.garden : COLORS.park);
   // Garden hills (沧浪亭's 土山): a 1 m grid of the dome over each, in the gardens' ground colour; the paths running
-  // into it go under (people walk over the top, Terrain.heightAt).
+  // into it go under (people walk over the top, Terrain.heightAt). Its foot (every corner under CUT_TOP) stays with the
+  // garden ground, cut where the pond reaches it; the rest is a layer of its own, not cut by the water: the water's
+  // stencil is laid at y = 0, so a pond behind the hill, seen past its slope, had cut cracks across the slope (修A, G18).
   const mounds = world.mounds ?? [];
   for (let i = 0; i + 5 < mounds.length; i += 6) {
     const cx = mounds[i], cy = mounds[i + 1], r = Math.max(mounds[i + 2], mounds[i + 3]), STEP = 1;
@@ -82,8 +90,9 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     const inside = (x: number, y: number) => moundHeight(mounds, x, y) > 0;
     for (let x = cx - r; x < cx + r; x += STEP) {
       for (let y = cy - r; y < cy + r; y += STEP) {
+        const corners = [at(x, y), at(x + STEP, y), at(x + STEP, y + STEP), at(x, y + STEP)];
         if (![[x, y], [x + STEP, y], [x, y + STEP], [x + STEP, y + STEP]].some(([px, py]) => inside(px, py))) continue;
-        surface.quad(at(x, y), at(x + STEP, y), at(x + STEP, y + STEP), at(x, y + STEP), COLORS.garden, UP);
+        (corners.every((c) => c.y <= CUT_TOP) ? surface : hill).quad(corners[0], corners[1], corners[2], corners[3], COLORS.garden, UP);
       }
     }
   }
@@ -154,10 +163,18 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   for (const p of world.plazas) if (p.as) addFlatPolygon(asphalt, p.p, p.hl, Y.plaza, COLORS.asphalt[RoadStandard.Lane]);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
-  const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete' | 'grass') => {
+  const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete' | 'grass', cut = true) => {
     if (!b.triangleCount) return;
-    const material = cutByWater(shaded({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { roughness: 0.88 }));
-    const mesh = new THREE.Mesh(b.build(), detail ? groundDetail(material, detail, anisotropy) : material);
+    const base = shaded({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { roughness: 0.88 });
+    const material = cut ? cutByWater(base) : base;
+    const geometry = b.build();
+    // Anything raised in a layer the water cuts gets cracks wherever water lies behind it (the stencil is laid at
+    // y = 0, G18): said on the console, which npm run check's load-errors counts.
+    if (cut) {
+      geometry.computeBoundingBox();
+      if (geometry.boundingBox!.max.y > CUT_TOP) console.error(`[ground] ${name}：地面层里有高出 ${CUT_TOP} m 的面（${geometry.boundingBox!.max.y.toFixed(2)} m），会被水面遮罩切出裂缝（G18）`);
+    }
+    const mesh = new THREE.Mesh(geometry, detail ? groundDetail(material, detail, anisotropy) : material);
     mesh.name = name;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -166,6 +183,7 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   layer(lawn, 'surface-lawn', 'grass');
   layer(hard, 'surface-hard', 'concrete');
   layer(asphalt, 'surface-asphalt', 'asphalt');
+  layer(hill, 'surface-hill', undefined, false);
 
   for (const child of group.children) {
     child.updateMatrix();

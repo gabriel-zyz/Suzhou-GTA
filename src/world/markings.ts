@@ -40,6 +40,8 @@ const STRIPE = 0.45;
 const a = [0, 0, 0, 0], b = [0, 0, 0, 0], c = [0, 0, 0, 0], d = [0, 0, 0, 0];
 /** Height of the tarmac on a flat bridge deck. */
 const DECK_TOP = DECK_BASE + DECK_SKIN;
+/** Height of paint on a deck at a point: its drawn top there, which slopes to the street at a level deck's ends (修A R93). */
+let deckTop: (x: number, y: number) => number = () => DECK_TOP;
 
 /** Where the lines go: the street's, and those up on bridge decks (`onDeck`: set for an edge that crosses one). */
 interface Paint {
@@ -69,11 +71,14 @@ const BIKE: number[][] = (() => {
 })();
 function bicycle(paint: Paint, graph: RoadGraph, e: GraphEdge, s: number, o: number, y: number, terrain: Terrain): void {
   graph.point({ edge: e, dir: 1 }, s, o, a);
-  const [cx, cy, tx, ty] = a, up = terrain.flatDeckAt(cx, cy), h = up ? DECK_TOP + PAINT : y;
+  const [cx, cy, tx, ty] = a, up = terrain.flatDeckAt(cx, cy);
   const builder = up ? paint.deckLines : paint.lines;
   // u along the edge, v to its right; the bicycle's top toward the street's middle (it reads from the kerb).
   const flip = o > 0 ? 1 : -1;
-  const P = (u: number, v: number) => v3(cx + tx * u + ty * v * flip, cy + ty * u - tx * v * flip, h);
+  const P = (u: number, v: number) => {
+    const x = cx + tx * u + ty * v * flip, z = cy + ty * u - tx * v * flip;
+    return v3(x, z, up ? deckTop(x, z) + PAINT : y);
+  };
   for (const [u0, v0, u1, v1] of BIKE) {
     const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv) || 1, w = 0.07, nu = (-dv / l) * (w / 2), nv = (du / l) * (w / 2);
     builder.quad(P(u0 - nu, v0 - nv), P(u1 - nu, v1 - nv), P(u1 + nu, v1 + nv), P(u0 + nu, v0 + nv), COLOR.white, UP);
@@ -100,7 +105,8 @@ function band(
   // (Every quarter metre: by the metre a line ran on up to half a metre over a zebra crossing's edge, B3 fifth re-sweep.)
   if (keep) for (let s = t0 + 0.25; s < t1 - 0.1; s += 0.25) st.push(s);
   // (Close stations where the edge crosses a deck, to find where the line steps up onto it.)
-  if (paint.onDeck) for (let s = t0 + 1; s < t1 - 0.2; s += 1) st.push(s);
+  // (A quarter metre: up there each piece follows the deck's slope to the street at its ends, R93.)
+  if (paint.onDeck) for (let s = t0 + 0.25; s < t1 - 0.1; s += 0.25) st.push(s);
   st.sort((p, q) => p - q);
   // Runs of kept pieces within one polyline segment become one quad (the band is straight there).
   const segOf = (t: number) => {
@@ -109,13 +115,13 @@ function band(
     return i;
   };
   const emit = (sa: number, sb: number, up: boolean) => {
-    const builder = up ? paint.deckLines : paint.lines, h = up ? DECK_TOP + PAINT : y;
+    const builder = up ? paint.deckLines : paint.lines, h = (p: number[]) => (up ? deckTop(p[0], p[1]) + PAINT : y);
     if (zebraTest && color === COLOR.yellow) for (let s = sa + 0.25; s < sb; s += 0.5) { graph.point(leg, s, (o1 + o2) / 2, zt); if (zebraTest(zt[0], zt[1])) yellowOnZebra++; }
     graph.point(leg, sa, o1, a);
     graph.point(leg, sa, o2, b);
     graph.point(leg, sb, o2, c);
     graph.point(leg, sb, o1, d);
-    builder.quad(v3(a[0], a[1], h), v3(b[0], b[1], h), v3(c[0], c[1], h), v3(d[0], d[1], h), color, UP);
+    builder.quad(v3(a[0], a[1], h(a)), v3(b[0], b[1], h(b)), v3(c[0], c[1], h(c)), v3(d[0], d[1], h(d)), color, UP);
   };
   let run = -1, runSeg = -1, runUp = false;
   for (let i = 0; i + 1 < st.length; i++) {
@@ -128,7 +134,8 @@ function band(
       if (paint.onDeck) up = paint.onDeck(a[0], a[1]);
     }
     const seg = segOf((sa + sb) / 2);
-    if (run >= 0 && (!ok || seg !== runSeg || up !== runUp)) {
+    // (Up on a deck each piece stands alone, so its corners follow the deck's slope.)
+    if (run >= 0 && (!ok || seg !== runSeg || up !== runUp || runUp)) {
       emit(run, sa, runUp);
       run = -1;
     }
@@ -482,6 +489,7 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
   yellowOnZebra = 0;
   const both = (p?: Keep, q?: Keep): Keep | undefined => (p && q ? (x, y, s) => p(x, y, s) && q(x, y, s) : p ?? q);
   const onDeck = (x: number, y: number) => terrain.flatDeckAt(x, y);
+  deckTop = (x, y) => terrain.deckTopAt(x, y) ?? DECK_TOP;
   const leg0: Leg = { edge: null as unknown as GraphEdge, dir: 1 };
 
   for (const e of graph.edges) {
@@ -676,9 +684,12 @@ export function buildMarkings(graph: RoadGraph, signals: Signals, terrain: Terra
           const cx = pt[0], cy = pt[1], tx = pt[2], ty = pt[3];
           if (signals.onCrosswalk(cx, cy)) continue;
           const up = terrain.flatDeckAt(cx, cy);
-          const builder = up ? deckLines : lines, h = up ? DECK_TOP + PAINT : y;
+          const builder = up ? deckLines : lines;
           // u along travel from the tail, v right of travel: right is (ty, -tx) on the map.
-          const P = (u: number, v: number) => v3(cx + tx * (u - ARROW / 2) + ty * v, cy + ty * (u - ARROW / 2) - tx * v, h);
+          const P = (u: number, v: number) => {
+            const x = cx + tx * (u - ARROW / 2) + ty * v, z = cy + ty * (u - ARROW / 2) - tx * v;
+            return v3(x, z, up ? deckTop(x, z) + PAINT : y);
+          };
           for (const [u0, v0, u1, v1, w] of glyph.segs) {
             const du = u1 - u0, dv = v1 - v0, l = Math.hypot(du, dv) || 1, nu = (-dv / l) * (w / 2), nv = (du / l) * (w / 2);
             builder.quad(P(u0 - nu, v0 - nv), P(u1 - nu, v1 - nv), P(u1 + nu, v1 + nv), P(u0 + nu, v0 + nv), COLOR.white, UP);

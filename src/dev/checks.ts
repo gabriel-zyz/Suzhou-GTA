@@ -262,7 +262,31 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (Math.abs(hp - want) > 0.015) bad.push(`${town(out[0], out[1])}人行道 ${nameOf(e)} ${fmt(out[0], out[1])} 高 ${hp.toFixed(3)}${room ? '（店压在人行道上）' : ''}`);
       }
     }
-    return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点`, ...bad.sort().slice(0, 80)] };
+    // 平桥桥头（修A R93）：桥面比马路高 5–11 cm，桥头像一道路牙横在车道上。顺着桥的中线从桥头外 0.6 m 走到桥上
+    // 2 m，每 10 cm 量一次 heightAt，相邻两点差过 3 cm 算一处坎。接别的桥、接水、接人行道的头和桥台（lift）不量。
+    let ends = 0;
+    const steps: string[] = [];
+    const dt = [0, 0, 0, 0];
+    for (const d of terrain.decks) {
+      if (d.arched || d.rise || d.lift) continue;
+      const L = d.line.length;
+      for (const k of [0, 1]) {
+        sampleAt(d.line, k ? L : 0, dt);
+        const [ex, ey, tx, ty] = dt, dir = k ? 1 : -1;
+        const ox = ex + tx * dir * 0.6, oy = ey + ty * dir * 0.6;
+        if (terrain.deckAt(ox, oy) || terrain.inWater(ox, oy) || g.pavements.contains(ox, oy) || terrain.heightAt(ox, oy) <= 0) continue;
+        ends++;
+        let prev = terrain.heightAt(ox, oy), worst = 0;
+        for (let u = 0.5; u >= -Math.min(2, L / 2); u -= 0.1) {
+          const h = terrain.heightAt(ex + tx * dir * u, ey + ty * dir * u);
+          worst = Math.max(worst, Math.abs(h - prev));
+          prev = h;
+        }
+        if (worst > 0.03) steps.push(`平桥桥头坎 ${fmt(ex, ey)} ${(worst * 100).toFixed(0)} cm`);
+      }
+    }
+    bad.push(...steps);
+    return { value: bad.length, detail: [`查了马路 ${roads} 点、人行道 ${walks} 点、平桥桥头 ${ends} 个（坎 ${steps.length}）`, ...bad.sort().slice(0, 80)] };
   });
 
 
@@ -505,7 +529,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     c[seedIndex]++;
   };
   const sim = { peds: 0, cars: 0, pedOnMain: tally(), pedInShop: tally(), carInBelt: tally(), carOnPaved: tally(), pedAtPost: tally(), pedAtProps: tally(), pedStuck: tally(), carBlocked: tally(), rideOverBall: tally(), blockedAt: new Map<string, number>(),
-    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), pedBack: tally(), pedShuttle: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally() };
+    carCorner: tally(), carGoneInView: tally(), carYaw: tally(), carTight: tally(), carJam: tally(), carOverlap: tally(), carKerb: tally(), pedSpin: tally(), pedBack: tally(), pedShuttle: tally(), carBack: tally(), cycleBack: tally(), cycleShuttle: tally(), pedFloat: tally(), pedHip: tally() };
   const tallies = [sim.pedOnMain, sim.pedInShop, sim.carInBelt, sim.carOnPaved, sim.pedAtPost, sim.pedAtProps, sim.pedStuck, sim.carBlocked, sim.rideOverBall, sim.carCorner, sim.carGoneInView, sim.carYaw, sim.carTight, sim.pedSpin, sim.pedBack, sim.pedShuttle, sim.carBack, sim.cycleBack, sim.cycleShuttle];
   /** 平江路's name (its stretches are not for cars whatever their standard: user 11-06, the brief of 第 3 步第 1 批). */
   const pingjiang = world.names.indexOf('平江路');
@@ -527,6 +551,8 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
    * last CYCLE_BACK_T s (a bike or e-bike: round in a moment, on the spot); gone is no longer there within GONE_NEAR m
    * of the player; stopped is still for STOP_T s in a lane (not pulled in at the kerb), not at a red light.
    */
+  /** ped-stuck's feet and hips (修A ②): off the ground by more than FLOAT_UP or sunk FLOAT_DOWN (m), the hip HIP_OFF across or HIP_UP up (m, scaled). */
+  const FLOAT_UP = 0.35, FLOAT_DOWN = 0.15, HIP_OFF = 0.5, HIP_UP = 0.3;
   const BACK_ANGLE = (150 * Math.PI) / 180, BACK_RUN = 12, CYCLE_BACK_T = 2, GONE_NEAR = 45, STOP_T = 8;
   /**
    * Within 4 m (plus half the road) of a bend in a road's own centre line too sharp for a 4.5 m radius to fit
@@ -634,12 +660,53 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           // car-turns' overlaps (batchA5): how long each pair's outlines have crossed.
           const overlapped = new Map<string, number>();
           let time = 0;
+          // ped-stuck's feet and hips (修A ②, sample look s022 s023, only printed): every figure drawn, each second, its
+          // feet against the ground under them (off it by FLOAT_UP or sunk FLOAT_DOWN) and the mocap hip's offset from
+          // them (HIP_OFF across, HIP_UP up). Not in the water nor in a shop's room (boats, interiors: their own floors), nor
+          // inside a vehicle's body (its driver and riders sit on its seats).
+          const figAdd = g.figures.add, figures = g.figures;
+          let drawing = '';
+          type Body = { x: number; y: number; heading: number; spec: { hl: number; hw: number } };
+          const bodies = new Map<string, Body[]>();
+          const inVehicle = (x: number, y: number) => {
+            for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const a of bodies.get(`${Math.floor(x / 8) + i},${Math.floor(y / 8) + j}`) ?? []) {
+              const fx = Math.sin(a.heading), fy = -Math.cos(a.heading), dx = x - a.x, dy = y - a.y;
+              if (Math.abs(dx * fx + dy * fy) < a.spec.hl + 0.8 && Math.abs(-dx * fy + dy * fx) < a.spec.hw + 0.3) return true;
+            }
+            return false;
+          };
+          const probe = (feet: { elements: number[] }, look?: { scale?: number }, pose?: { mocap?: { hip?: { x: number; y: number; z: number } } }) => {
+            const e = feet.elements, x = e[12], h = e[13], y = -e[14];
+            if (terrain.inWater(x, y) || g.shops.roomAt(x, y) || inVehicle(x, y)) return;
+            const up = h - terrain.heightAt(x, y, h), key = `${Math.round(x)},${Math.round(y)}`;
+            if (up > FLOAT_UP || up < -FLOAT_DOWN) hit(sim.pedFloat, key, x, y, () => `离地 ${up.toFixed(2)} m（${drawing}画的，${(look as { type?: string })?.type ?? '?'}）`);
+            const hp = pose?.mocap?.hip, sc = look?.scale ?? 1;
+            if (hp && (Math.hypot(hp.x, hp.z) * sc > HIP_OFF || hp.y * sc > HIP_UP)) hit(sim.pedHip, key, x, y, () => `胯 ${hp.x.toFixed(2)},${hp.y.toFixed(2)},${hp.z.toFixed(2)}`);
+          };
           for (let step = 0; step < STEPS; step++) {
             time += DT;
             signals.update(DT);
             g.figures.begin(camera.position, time);
-            g.traffic.update(DT, camera, who);
-            g.crowd.update(DT, camera, who);
+            const probing = step % Math.round(1 / DT) === 0;
+            if (probing) {
+              bodies.clear();
+              for (const a of g.traffic.agents as Body[]) {
+                const k = `${Math.floor(a.x / 8)},${Math.floor(a.y / 8)}`;
+                (bodies.get(k) ?? bodies.set(k, []).get(k)!).push(a);
+              }
+            }
+            if (probing) figures.add = function (this: unknown, ...args: unknown[]) {
+              try { probe(...(args as [{ elements: number[] }])); } catch { /* a figure the probe can't read */ }
+              return figAdd.apply(figures, args);
+            };
+            try {
+              drawing = '车流';
+              g.traffic.update(DT, camera, who);
+              drawing = '人流';
+              g.crowd.update(DT, camera, who);
+            } finally {
+              if (probing) figures.add = figAdd;
+            }
             g.figures.end();
             {
               const now = new Set<number>();
@@ -830,8 +897,11 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     await check('ped-stuck', () => ({ value: sim.pedStuck.at.length, detail: [where, spread(sim.pedStuck, ' 人'), ...(sim.pedStuck.at.length ? [spots(sim.pedStuck)] : []),
       `（只打印，甲批）原地打转（${SPIN_SAMPLES / 10} s 里朝向累计转过 ${Math.round((SPIN_TURN * 180) / Math.PI)}°、离开不到 ${SPIN_NEAR} m）${sim.pedSpin.at.length} 人，${spread(sim.pedSpin, ' 人')}${sim.pedSpin.at.length ? '：' + spots(sim.pedSpin) : ''}`,
       `（只打印，丙4 P62）掉头（前后各 ${BACK_SAMPLES / 10} s 走出 ${BACK_GONE} m 以上、方向差 ${Math.round((PED_BACK * 180) / Math.PI)}° 以上，每人每 10 m 格算一次）${sim.pedBack.at.length} 人次，${spread(sim.pedBack, ' 人次')}${sim.pedBack.at.length ? '：' + spots(sim.pedBack) : ''}`,
-      `（只打印，丙4 P62）来回（同一人 ${SHUTTLE_T} s 内在 ${SHUTTLE_NEAR} m 内又掉头）${sim.pedShuttle.at.length} 人，${spread(sim.pedShuttle, ' 人')}${sim.pedShuttle.at.length ? '：' + spots(sim.pedShuttle) : ''}`],
-    cells: cellsOf(sim.pedStuck), sub: { 打转: { value: sim.pedSpin.at.length, cells: cellsOf(sim.pedSpin) }, 掉头: { value: sim.pedBack.at.length, cells: cellsOf(sim.pedBack) }, 来回: { value: sim.pedShuttle.at.length, cells: cellsOf(sim.pedShuttle) } } }));
+      `（只打印，丙4 P62）来回（同一人 ${SHUTTLE_T} s 内在 ${SHUTTLE_NEAR} m 内又掉头）${sim.pedShuttle.at.length} 人，${spread(sim.pedShuttle, ' 人')}${sim.pedShuttle.at.length ? '：' + spots(sim.pedShuttle) : ''}`,
+      `（只打印，修A）人的脚离地（高出脚下地面 ${FLOAT_UP} m 以上或陷下 ${FLOAT_DOWN} m 以上，每秒看一次，每 1 m 处算一次）${sim.pedFloat.at.length} 处，${spread(sim.pedFloat, ' 处')}${sim.pedFloat.at.length ? '：' + spots(sim.pedFloat) : ''}`,
+      `（只打印，修A）胯部偏移（动作的胯离脚横向 ${HIP_OFF} m 以上或抬高 ${HIP_UP} m 以上）${sim.pedHip.at.length} 处，${spread(sim.pedHip, ' 处')}${sim.pedHip.at.length ? '：' + spots(sim.pedHip) : ''}`,
+      ...[...sim.pedFloat.notes, ...sim.pedHip.notes].slice(0, 6).map((n) => `（只打印）${n}`)],
+    cells: cellsOf(sim.pedStuck), sub: { 打转: { value: sim.pedSpin.at.length, cells: cellsOf(sim.pedSpin) }, 掉头: { value: sim.pedBack.at.length, cells: cellsOf(sim.pedBack) }, 来回: { value: sim.pedShuttle.at.length, cells: cellsOf(sim.pedShuttle) }, 脚离地: { value: sim.pedFloat.at.length, cells: cellsOf(sim.pedFloat) }, 胯偏: { value: sim.pedHip.at.length, cells: cellsOf(sim.pedHip) } } }));
     // V7：车被停着的车或固定障碍挡停（停了半秒以上）。
     await check('traffic-blocked', () => ({ value: sim.carBlocked.at.length, detail: [where, spread(sim.carBlocked, ' 辆'), [...sim.blockedAt].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join('，')], cells: cellsOf(sim.carBlocked) }));
     // V7：骑车的压到石球。

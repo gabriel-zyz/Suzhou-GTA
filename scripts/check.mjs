@@ -67,7 +67,7 @@ const CHECKS = {
   'gate-regress-selftest': ['已过关格回退比对能报错：拿掉一侧的楼（沿街空了）报回退，加高两层（软项）不报、在地标范围里报，表改了重定基线不报，数据不是同一次生成的拒绝比对（没报的次数）', 'T45 T57', 0],
   'invariants': ['不变量：车行道上没东西、人行道不压车道、一点一种路面，不在 known-spots.json 里的（处）', 'T34', 0],
   'tree-invariants': ['行道树：不挡人行道上人走的那条线、不压设施电线杆路灯，不在 known-spots.json 里的（处）', 'R77', 0],
-  'rail-pairs': ['同侧并排两道栏：一处路边只有一道栏杆，不在 known-spots.json 里的（处）', 'R80', 0],
+  'rail-pairs': ['同侧并排两道栏：一处路边只有一道栏杆；河岸栏杆不横过爬梯（P63），不在 known-spots.json 里的（处）', 'R80 P63', 0],
   // (合理性四项先只打印，T59：到 0 或每处写明原因后改成拦，T48。全表在 data/cache/invariants/plausibility.json。)
   'things-in-water': ['合理性：设施、灯、电线杆、树、停着的车不在水里（一圈 1 m 全是水）、不在楼里；桥面和桥上人行道不算水（城内处）', 'T59 B164', 0, 'info'],
   'buildings-overlap': ['合理性：楼不压水（深处 ≥1 m² 且占 ≥20%，园林水榭、枕河后墙不算）、填空屋不压楼（城内处；墙穿楼只列）', 'T59', 0, 'info'],
@@ -84,7 +84,7 @@ const CHECKS = {
   'carriageway-overlap': ['对向车道不重叠（m）', 'R1 R21', 1],
   'carriageway-wiggle': ['大马路车道不扭（S 弯数）', 'R21', 1],
   'car-road-into-paved': ['车行路面不伸进步行街', 'R4', 1],
-  'surface-heights': ['人和车不陷进路面', 'R18', 2],
+  'surface-heights': ['人和车不陷进路面、平桥桥头不起坎', 'R18 R93', 2],
   'paving-gaps': ['步行街、石板路的铺装不断（缺口点数）', 'R38', 2],
   'pavements-on-paving': ['人行道不伸进步行街、石板路的铺装（段数）', 'R38', 2],
   'paint-on-paving': ['铺装街上不画斑马线、停止线', 'R38', 2],
@@ -555,7 +555,7 @@ if (!only || only.includes('gate-regress-selftest')) {
 // keep the count they had.
 const TREE_CATS = ['行道树挡人行道', '行道树压着设施'];
 // (So is the railings' check 8, R80 r13: baseline 0 from the start.)
-const RAIL_CATS = ['同侧并排两道栏'];
+const RAIL_CATS = ['同侧并排两道栏', '栏杆段跨过爬梯'];
 if (!only || only.includes('invariants') || only.includes('tree-invariants') || only.includes('rail-pairs') || GEO_IDS.some((id) => only.includes(id))) {
   const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 28 });
   let rep = null;

@@ -4,7 +4,7 @@ import { Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
-  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_BASE, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
+  ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_BASE, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, SKIRT, WATER_LEVEL, archUnderside, deckHeight, deckRamp, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
 
 // Sunken canals: the ground and street surfaces skip every pixel where the
@@ -129,6 +129,8 @@ function deckStations(d: Deck): number[] {
     for (let k = 0; k <= steps; k++) st.push(a.m - a.half * Math.cos((k / steps) * Math.PI));
   }
   for (const r of d.rails) st.push(...r);
+  // A level deck sloped to the street at its ends (Deck.ends): a vertex at each slope's top.
+  if (d.ends) st.push(deckRamp(d), L - deckRamp(d));
   // A level footbridge's flights (B129): a station each side of every riser, so the steps stand square.
   if (d.plateau) for (const s of riserStations(d)) st.push(s - 0.01, s + 0.01);
   st.sort((a, b) => a - b);
@@ -252,7 +254,12 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   // Ends of the deck where it meets the street.
   for (const [i, dir] of [[0, -1], [n - 1, 1]]) {
     const facing = v3(tx[i] * dir, ty[i] * dir);
-    chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), TINT.wall, facing, stone(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
+    // Sloped down to the street (Deck.ends, 修A R93): only a hair (DECK_LIP) stands above the road, closed in the
+    // deck's own colour and lit as if facing up, so it reads as road, not a stone kerb or a dark line across the
+    // carriageway. Left open, the hair shows the bright ground under the deck as a light line.
+    if (d.ends && d.ends[dir < 0 ? 0 : 1] !== DECK_BASE)
+      chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), road ? TINT.asphalt[d.tone ?? Math.min(d.k, 2)] : TINT.deck, UP);
+    else chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), TINT.wall, facing, stone(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
   }
 
   // Parapet ends and posts (望柱); on the moat bridges with lattice, iron lattice between the posts.
@@ -826,7 +833,9 @@ function addBench(b: MeshBuilder, r: BankRun, seed: number): void {
 export function addCanalStone(
   terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, railed: (x: number, y: number) => boolean = () => true,
   detailAt: (x: number, y: number) => MeshBuilder = chunkAt, benched: (x: number, y: number) => boolean = () => false,
-): void {
+  ladders: readonly BankLadder[] = [],
+): BankRail[] {
+  const rails: BankRail[] = [];
   const before = new Map<MeshBuilder, number>();
   const at = (x: number, y: number) => {
     const b = chunkAt(x, y);
@@ -865,12 +874,24 @@ export function addCanalStone(
     const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
     // A post about every 2.5 m.
     const n = Math.max(1, Math.round(len / 2.5));
-    for (let k = 0; k < n; k++) {
-      const t0 = k / n, t1 = (k + 1) / n;
+    const lay = (t0: number, t1: number) => {
       const piece = { ...r, ax: r.ax + (r.bx - r.ax) * t0, ay: r.ay + (r.by - r.ay) * t0, bx: r.ax + (r.bx - r.ax) * t1, by: r.ay + (r.by - r.ay) * t1 };
       const mx = (piece.ax + piece.bx) / 2 - r.nx * 0.5, my = (piece.ay + piece.by) / 2 - r.ny * 0.5;
       const ok = !r.underDeck && !r.passable && railed(mx, my) && !nearDeck(piece.ax, piece.ay) && !nearDeck(piece.bx, piece.by) && !terrain.inWater(mx, my);
       pieces.push({ r: piece, railed: ok });
+    };
+    for (let k = 0; k < n; k++) {
+      const t0 = k / n, t1 = (k + 1) / n, ax = r.ax + (r.bx - r.ax) * t0, ay = r.ay + (r.by - r.ay) * t0, bx = r.ax + (r.bx - r.ax) * t1, by = r.ay + (r.by - r.ay) * t1;
+      // Open over a ladder anywhere along the piece, not only near its middle (a 3.6 m piece ran across one, 修A P63):
+      // LADDER_GAP either side of the ladder, the rest of a long piece laid as before unless shorter than LADDER_STUB
+      // (a stub's two posts stood side by side, like two railings, at the opening).
+      const l = ladders.find((q) => segmentDistance(q.x, q.y, ax, ay, bx, by) < LADDER_OPEN);
+      if (!l) { lay(t0, t1); continue; }
+      const u = ((l.x - r.ax) * (r.bx - r.ax) + (l.y - r.ay) * (r.by - r.ay)) / (len * len), g = LADDER_GAP / len;
+      const a = u - g - t0 > LADDER_STUB / len ? u - g : t0, b = t1 - u - g > LADDER_STUB / len ? u + g : t1;
+      if (a > t0) lay(t0, a);
+      pieces.push({ r: { ...r, ax: r.ax + (r.bx - r.ax) * a, ay: r.ay + (r.by - r.ay) * a, bx: r.ax + (r.bx - r.ax) * b, by: r.ay + (r.by - r.ay) * b }, railed: false });
+      if (b < t1) lay(b, t1);
     }
   }
   pieces.forEach(({ r, railed: ok }, i) => {
@@ -879,7 +900,10 @@ export function addCanalStone(
     if (ok) {
       const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
       if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) addBench(detailAt(mx, my), r, (i * 31) % 4093);
-      else addRailing(detailAt(mx, my), r, !joined, true, (i * 31) % 4093);
+      else {
+        addRailing(detailAt(mx, my), r, !joined, true, (i * 31) % 4093);
+        rails.push({ ax: r.ax, ay: r.ay, bx: r.bx, by: r.by });
+      }
       railCount++;
     }
     prev = r;
@@ -890,6 +914,86 @@ export function addCanalStone(
   for (const [b, n] of before) triangles += b.triangleCount - n;
   const arched = terrain.decks.filter((d) => d.arched).length;
   console.info(`[canals] ${terrain.banks.length} bank runs, ${railCount} railing panels, ${arched} arch bridges, ${terrain.decks.length - arched} flat decks, ${triangles} triangles`);
+  return rails;
+}
+
+/** A bank railing's piece as laid (addCanalStone), for the checks. */
+export interface BankRail { ax: number; ay: number; bx: number; by: number }
+
+/** How near a ladder (to any point of a railing piece along the bank) the railing opens over it (m; half the ladder and a hand). */
+const LADDER_OPEN = 0.45;
+/** Half the opening left in a railing over a ladder (m): the grab rails are 0.44 m apart. */
+const LADDER_GAP = 0.6;
+/** The shortest bit of railing left beside a ladder's opening (m); shorter, it goes into the opening. */
+const LADDER_STUB = 1.2;
+
+function segmentDistance(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(ax + dx * t - x, ay + dy * t - y);
+}
+
+/** Point-in-polygon on a flat [x, y, …] ring. */
+function inRing(p: ArrayLike<number>, x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    if (p[i + 1] > y !== p[j + 1] > y && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Everything on the canals' banks, laid out the one way the game and the checks share (main.ts, nodeWorld.ts): river
+ * steps where houses stand on the bank (G11), ladders up the open banks (P42), then the embankment walls, railings
+ * (opening over both, and where houses' walls go down into the water, R43), 平江路's benches (B129) and the bridges.
+ * `stationRailed` says where the station's own quay keeps its railing (station.ts ownBanks).
+ */
+export function addBankWorks(
+  world: WorldData, terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder,
+  stationRailed?: (x: number, y: number) => boolean,
+): { riverSteps: RiverStep[]; ladders: BankLadder[]; rails: BankRail[] } {
+  // Railings line the canals, not the garden ponds.
+  const gardens = world.green.filter((g) => g.k === 1 && g.n != null).map((g) => {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < g.p.length; i += 2) { minX = Math.min(minX, g.p[i]); maxX = Math.max(maxX, g.p[i]); minY = Math.min(minY, g.p[i + 1]); maxY = Math.max(maxY, g.p[i + 1]); }
+    return { p: g.p, minX, minY, maxX, maxY };
+  });
+  const inGarden = (x: number, y: number) => gardens.some(({ p, minX, minY, maxX, maxY }) => x >= minX && x <= maxX && y >= minY && y <= maxY && inRing(p, x, y));
+  // River steps where houses stand on the bank (ISSUES G11): houses looked up on an 8 m grid of their boxes.
+  const houseGrid = new Map<string, ArrayLike<number>[]>();
+  for (const h of world.buildings) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < h.p.length; i += 2) { minX = Math.min(minX, h.p[i]); maxX = Math.max(maxX, h.p[i]); minY = Math.min(minY, h.p[i + 1]); maxY = Math.max(maxY, h.p[i + 1]); }
+    for (let cx = Math.floor(minX / 8); cx <= Math.floor(maxX / 8); cx++) for (let cy = Math.floor(minY / 8); cy <= Math.floor(maxY / 8); cy++) {
+      const k = `${cx},${cy}`;
+      if (!houseGrid.has(k)) houseGrid.set(k, []);
+      houseGrid.get(k)!.push(h.p);
+    }
+  }
+  const houseAt = (x: number, y: number) => (houseGrid.get(`${Math.floor(x / 8)},${Math.floor(y / 8)}`) ?? []).some((p) => inRing(p, x, y));
+  const station = stationRailed ?? (() => true);
+  const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number]] : [])));
+  // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
+  // down into the water (ISSUES R43).
+  const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
+  const walled = (x: number, y: number) => [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseAt(x + dx, y + dy));
+  // Ladders up the open banks (ISSUES P42); the railing opens over them too (addCanalStone).
+  const ladders = addBankLadders(terrain, (x, y) => houseAt(x, y) || inGarden(x, y) || !station(x, y), riverSteps, detailAt);
+  // 平江路's banks between 干将路 and 白塔东路 have stone benches along the water, not railings (B129): its own bank,
+  // within 8.5 m of its middle (the paving runs on to the water however far), not the far one.
+  const pj = world.names.indexOf('平江路');
+  const pjSegs: number[][] = [];
+  for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 600) pjSegs.push(r.p.slice(i, i + 4));
+  const nearPingjiang = (x: number, y: number) => pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 8.5);
+  // (Nor a railing where a wall stands on the far bank across from it, the houses' backs on the water.)
+  const pjWalls: number[][] = [];
+  const sw = world.streetWalls ?? [];
+  for (let i = 0; i + 4 < sw.length; i += 5) {
+    const mx = (sw[i] + sw[i + 2]) / 2, my = (sw[i + 1] + sw[i + 3]) / 2;
+    if (my > -55 && my < 600 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
+  }
+  const onWall = (x: number, y: number) => pjWalls.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 1.0);
+  const rails = addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && !onWall(x, y) && station(x, y), detailAt, nearPingjiang, ladders);
+  return { riverSteps, ladders, rails };
 }
 
 /** River steps (河埠头): every this far along a bank that houses stand right on (m). */
@@ -1009,7 +1113,7 @@ export interface BankLadder {
 }
 
 /** Bank ladders: how far apart along the open banks (m, more or less at random), how far off river steps, the rungs' spacing. */
-const LADDER = { every: [150, 300] as const, offSteps: 25, rung: 0.3, width: 0.44, out: 0.13, bar: 0.035, rail: 0.85 };
+const LADDER = { every: [150, 300] as const, offSteps: 25, rung: 0.3, width: 0.44, out: 0.13, bar: 0.04, rail: 0.5, back: 0.28 };
 /**
  * Ground that must be open behind a ladder's head, [back from the bank's edge, along it] (m): someone climbing out
  * steps off onto it and walks away. Two points straight behind had let a ladder stand 0.6 m from a house's end wall
@@ -1090,13 +1194,14 @@ function ladder(b: MeshBuilder, x: number, y: number, nx: number, ny: number, tx
     const sx = x + tx * side * (L.width / 2), sy = y + ty * side * (L.width / 2);
     // The stile, off the wall, and on over the coping as a grab rail bending back into the bank.
     bar(sx + ox, sy + oy, foot, sx + ox, sy + oy, top + L.rail, STEEL);
-    bar(sx + ox, sy + oy, top + L.rail, sx - nx * 0.45, sy - ny * 0.45, top + L.rail, STEEL);
-    bar(sx - nx * 0.45, sy - ny * 0.45, top + L.rail, sx - nx * 0.45, sy - ny * 0.45, top, STEEL);
+    bar(sx + ox, sy + oy, top + L.rail, sx - nx * L.back, sy - ny * L.back, top + L.rail, STEEL);
+    bar(sx - nx * L.back, sy - ny * L.back, top + L.rail, sx - nx * L.back, sy - ny * L.back, top, STEEL);
     // Brackets back to the wall.
     for (let z = foot + 0.4; z < top; z += 0.9) bar(sx + ox, sy + oy, z, sx, sy, z, STEEL_DARK);
   }
-  // The rungs, the last a step below the coping.
-  for (let z = foot + 0.15; z < top - 0.1; z += L.rung) {
+  // The rungs, on up between the grab rails above the coping, so from the bank it reads as a ladder over the water, not
+  // a frame standing there (P42, 修A).
+  for (let z = foot + 0.15; z < top + L.rail - 0.15; z += L.rung) {
     bar(x - tx * (L.width / 2) + ox, y - ty * (L.width / 2) + oy, z, x + tx * (L.width / 2) + ox, y + ty * (L.width / 2) + oy, z, STEEL);
   }
 }

@@ -27,35 +27,14 @@ if (!args.length || args.length % 3) throw new Error('用法：node scripts/shot
 const shots = [];
 for (let i = 0; i < args.length; i += 3) shots.push({ name: args[i], eye: args[i + 1].split(',').map(Number), at: args[i + 2].split(',').map(Number) });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// A camera with a building wall within WALL_NEAR m along its line of sight shoots a wall (丁3 blind look: 6 of 26
-// shots were all wall, ISSUES T68): said before shooting, so the spot is moved instead of handed to a reviewer.
+// A camera with a building wall within 4 m along its line of sight shoots a wall (ISSUES T68): said before shooting,
+// so the spot is moved instead of handed to a reviewer (the test is scripts/lib/shotWall.mjs, shared with sample-look.mjs).
 {
-  const WALL_NEAR = 4;
-  const { closestOnSegment, pointInRing, unflat } = await import('./lib/geometry.mjs');
-  const m = JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8'));
-  // Buildings and 填空屋 as rings; yard, street and garden walls as segments.
-  // (Each with its height: a camera above it looks over it, so it is no wall to that camera.)
-  // (Not a block over a lane, lf: open underneath, 九胜巷.)
-  const rings = m.buildings.filter((b) => !b.lf).map((b) => Object.assign(unflat(b.p), { h: b.h }));
-  for (let i = 0; i + 6 < m.infill.length; i += 7) {
-    const [cx, cy, a, hl, hw] = m.infill.slice(i, i + 5), c = Math.cos(a), s = Math.sin(a);
-    rings.push(Object.assign([[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].map(([u, v]) => [cx + u * c - v * s, cy + u * s + v * c]), { h: m.infill[i + 5] }));
-  }
-  const segs = [];
-  for (let i = 0; i + 3 < m.yardWalls.length; i += 4) segs.push(m.yardWalls.slice(i, i + 4));
-  for (let i = 0; i + 4 < m.streetWalls.length; i += 5) segs.push(m.streetWalls.slice(i, i + 4));
-  for (const w of m.gardenWalls) for (let i = 0; i + 3 < w.length; i += 2) segs.push(w.slice(i, i + 4));
+  const { wallTester } = await import('./lib/shotWall.mjs');
+  const wallAhead = wallTester(JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8')));
   for (const s of shots) {
-    const [x, y] = s.eye, L = Math.hypot(s.at[0] - x, s.at[1] - y) || 1, ux = (s.at[0] - x) / L, uy = (s.at[1] - y) / L;
-    const close = (q) => Math.abs(q[0] - x) < 60 && Math.abs(q[1] - y) < 60;
-    // Yard, street and garden walls are under 3.5 m high.
-    const R = rings.filter((r) => close(r[0]) && r.h > s.eye[2]), G = s.eye[2] < 3.5 ? segs.filter((g) => close(g)) : [];
-    for (let d = 0; d <= WALL_NEAR; d += 0.25) {
-      const px = x + ux * d, py = y + uy * d;
-      if (!R.some((r) => pointInRing([px, py], r)) && !G.some((g) => closestOnSegment(px, py, ...g)[2] < 0.4)) continue;
-      console.warn(`[shot] ${s.name}：视线 ${d} m 处就是墙，拍出来多半只有墙，换个机位`);
-      break;
-    }
+    const d = wallAhead(s.eye, s.at);
+    if (d !== null) console.warn(`[shot] ${s.name}：视线 ${d} m 处就是墙，拍出来多半只有墙，换个机位`);
   }
 }
 

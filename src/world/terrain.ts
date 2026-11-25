@@ -2,7 +2,7 @@ import { Parapet, RoadClass, RoadStandard, isPaved, standardOf, type WorldData }
 import { SegmentGrid } from './segmentGrid';
 import { ribbonEdges } from './meshBuilder';
 import { walkWidth } from './pavements';
-import { APRON, PLANTER_GAP, Paving, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
+import { APRON, DECK_LIP, PLANTER_GAP, Paving, SURFACE_Y, VIADUCT_SKIN, roadLevel } from './surfaceLevels';
 import { inRing, junctionFills, type JunctionFill } from './junctionFills';
 import { asphaltTrims, trimEnds } from './roadTrims';
 import { apronOuter, apronRing, laneAprons } from './laneAprons';
@@ -300,7 +300,16 @@ export interface Deck {
   median?: number;
   /** Raised this far all over (a bridge's terrace level with its pavements, WorldData.bridgeWalks). */
   lift?: number;
+  /**
+   * A level deck's walking height at its two ends, where the street it lands on is a little lower or higher than the
+   * deck (Terrain.rampDeckEnds): the deck slopes to it over DECK_RAMP, so no kerb of stone stands across the road (修A, R93).
+   */
+  ends?: [number, number];
 }
+
+/** How far in from each end a level deck slopes from the street's height to its own (m; Deck.ends). */
+export const DECK_RAMP = 1.2;
+
 
 /** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
 const CAR_ROAD = 4.5;
@@ -320,7 +329,16 @@ export const MOAT_PARAPET = 1.1;
 
 /** Walking height on a deck at distance s. */
 export function deckHeight(d: Deck, s: number): number {
-  if (!d.arched && !d.rise) return DECK_BASE + (d.lift ?? 0);
+  if (!d.arched && !d.rise) {
+    const base = DECK_BASE + (d.lift ?? 0);
+    if (!d.ends) return base;
+    // Sloped to the street at each end, in a straight line (canals.ts draws a vertex at each slope's top).
+    const L = d.line.length, R = deckRamp(d);
+    let h = base;
+    if (s < R) h += (d.ends[0] - base) * (1 - Math.max(s, 0) / R);
+    if (L - s < R) h += (d.ends[1] - base) * (1 - Math.max(L - s, 0) / R);
+    return h;
+  }
   const L = d.line.length;
   if (d.plateau) {
     const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
@@ -328,6 +346,11 @@ export function deckHeight(d: Deck, s: number): number {
   }
   const f = s <= d.crest ? s / d.crest : (L - s) / (L - d.crest);
   return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(f, 0), 1)))) / 2;
+}
+
+/** Length of a level deck's slope at each end (Deck.ends): DECK_RAMP, or half a short deck. */
+export function deckRamp(d: Deck): number {
+  return Math.min(DECK_RAMP, d.line.length / 2);
 }
 
 /** Height of an arch's underside at s, or null outside the opening. */
@@ -572,6 +595,17 @@ export class Terrain {
   setPavements(pavements: { contains(x: number, y: number): boolean }, kerb: number): void {
     this.pavements = pavements;
     this.kerb = kerb;
+    // A deck that runs into a pavement, not onto the street, keeps its level end (rampDeckEnds).
+    const t = [0, 0, 0, 0];
+    for (const d of this.decks) {
+      if (!d.ends) continue;
+      for (const k of [0, 1]) {
+        sampleAt(d.line, k ? d.line.length : 0, t);
+        const dir = k ? 1 : -1;
+        if (pavements.contains(t[0] + t[2] * dir * 0.6, t[1] + t[3] * dir * 0.6)) d.ends[k] = DECK_BASE;
+      }
+      if (d.ends[0] === DECK_BASE && d.ends[1] === DECK_BASE) d.ends = undefined;
+    }
   }
 
   constructor(world: WorldData) {
@@ -595,6 +629,32 @@ export class Terrain {
     this.buildBanks();
     this.buildPiers(world);
     this.buildRoadSurfaces(world);
+    this.rampDeckEnds();
+  }
+
+  /**
+   * A level deck lies a slab's skin up (DECK_BASE + DECK_SKIN, 0.18 m), the streets it lands on 0.07–0.13 m: a step
+   * of 5–11 cm across the road at each end, its face drawn in stone, as if a kerb ran across (sample look s109, 修A
+   * R93). Each end that lands on a street (not on another deck, not in the water) slopes to that street's height
+   * over DECK_RAMP. Not a bridge's terraces (lift: level with the pavements), nor a hump; an end running into a
+   * pavement is put back level by setPavements (the pavements come later).
+   */
+  private rampDeckEnds(): void {
+    const t = [0, 0, 0, 0];
+    for (const d of this.decks) {
+      if (d.arched || d.rise || d.lift) continue;
+      const L = d.line.length, base = DECK_BASE;
+      const ends: [number, number] = [base, base];
+      for (const k of [0, 1]) {
+        sampleAt(d.line, k ? L : 0, t);
+        const dir = k ? 1 : -1, ox = t[0] + t[2] * dir * 0.6, oy = t[1] + t[3] * dir * 0.6;
+        if (this.deckHeightAt(ox, oy) !== null || this.mask.contains(ox, oy)) continue;
+        const road = this.roadSurfaceAt(ox, oy);
+        if (road <= 0) continue;
+        ends[k] = road + DECK_LIP - DECK_SKIN;
+      }
+      if (ends[0] !== base || ends[1] !== base) d.ends = ends;
+    }
   }
 
   /**
@@ -821,6 +881,12 @@ export class Terrain {
       if (h !== null && (best === null || h > best)) best = h;
     }
     return best;
+  }
+
+  /** Top of the bridge deck over a point as drawn (its walking height plus the skin), or null off the decks. */
+  deckTopAt(x: number, y: number): number | null {
+    const h = this.deckHeightAt(x, y);
+    return h === null ? null : h + DECK_SKIN;
   }
 
   /** True where a bridge deck covers the point. */

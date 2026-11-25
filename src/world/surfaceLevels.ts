@@ -29,6 +29,9 @@ export const PAVEMENT_TOP = 0.27;
 
 /** Viaduct decks and underpass floors are drawn this far above their walking height (viaducts.ts). */
 export const VIADUCT_SKIN = 0.12;
+/** How far above the street a level bridge deck's sloped end stays (Terrain.rampDeckEnds, 修A R93): clear of the ground
+ * layers pulled toward the camera in depth, too low to read as a step. */
+export const DECK_LIP = 0.012;
 
 /**
  * Gap between two carriageways with flower boxes down the middle (道前街's 花箱护栏): asphalt under the

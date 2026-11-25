@@ -61,6 +61,8 @@ const PLANTERS = new Set([31, 32, 33]), PLANTER_REACH = 0.8;
 const RAIL_KINDS = { 29: '花格栏', 30: '蓝白栏', 61: '矮管栏', 62: '白栏', 63: '绿栏' };
 /** Check 8: two railings this near across (m) and overlapping this far along are two where one stands. */
 const RAIL_PAIR = 1.5, RAIL_OVERLAP = 0.5;
+/** A bank railing piece this near a ladder (along the bank) stands across it (check 8, 修A P63). */
+const LADDER_SPAN = 0.3;
 /** Self-test: car-road-into-paved with the asphalt untrimmed finds this many places at least (22 on 13fa485's map). */
 const CRIP_MIN = 10;
 
@@ -747,6 +749,14 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
         add('同侧并排两道栏', x, y, `${roadName(best?.e)}：${r.what}和${q.what}相隔 ${across.toFixed(2)} m 并排`);
       }
     });
+    // A bank railing's piece run across a ladder up the bank (修A, ISSUES P63): the railing opens over every ladder
+    // (canals.ts addCanalStone, LADDER_OPEN); a piece whose any point along the bank comes within LADDER_SPAN of one
+    // stands across its grab rails, a frame in the way of anyone climbing out (3.6 m piece at (1257.0,-677.7)).
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    for (const r of g.banks.rails) for (const l of g.banks.ladders) {
+      if (Math.abs(l.x - r.ax) > 8 || Math.abs(l.y - r.ay) > 8) continue;
+      if (segD(l.x, l.y, r.ax, r.ay, r.bx, r.by) < LADDER_SPAN) add('栏杆段跨过爬梯', l.x, l.y, `河岸栏杆一段 ${Math.hypot(r.bx - r.ax, r.by - r.ay).toFixed(1)} m 横过爬梯`);
+    }
   }
 
   // ----- 9. nothing standing on a pitch, a court, a track or in a parking bay (丁3, ISSUES B189) -----
