@@ -133,7 +133,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export class Player {
   /** Where the player is drawn (an empty transform; the figure itself goes in the shared FigureBatch). */
   readonly object = new THREE.Group();
-  readonly look: Look = HERO_LOOK;
+  readonly look: Look = { ...HERO_LOOK };
   readonly pose: Pose = { ...STANDING };
   /** Scene-space position of the feet. */
   readonly position = new THREE.Vector3();
@@ -911,6 +911,9 @@ export class Player {
     parent.add(this.object);
     this.object.position.set(seatX, seatY, seatZ);
     this.object.rotation.set(0, 0, 0);
+    // (Astride a scooter, a helmet on: ISSUES V49. And known as the player's seat to the fine tier, fineTier.ts.)
+    this.look.helmet = pose === RIDING && seatX === 0;
+    this.object.userData.player = true;
     if (pose !== this.pose) Object.assign(this.pose, pose);
     this.pose.mocap = undefined;
     this.pose.bend = undefined;
@@ -920,6 +923,7 @@ export class Player {
   dismount(scene: THREE.Object3D, x: number, north: number, heading: number, z = 0): void {
     scene.add(this.object);
     this.object.visible = true;
+    this.look.helmet = false;
     this.teleport(x, north, heading, z);
     // Whatever the seat or a move set (a nod, the hands on the bars) goes; standing at ease from the start.
     Object.assign(this.pose, STANDING);

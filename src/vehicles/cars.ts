@@ -564,6 +564,17 @@ export const CARS: CarDef[] = [
 ];
 
 
+// (ISSUES V49: the bodies sat as high as their axles, a hand's breadth too high: "底盘显高". The sills and the bumpers'
+// undersides come down to some 19 cm off the road on a saloon, at most 12 cm lower than they were; every level of
+// detail is built from these numbers, so a car's bodies near and far agree. Not the cab-overs, nor the three-wheelers.)
+for (const c of CARS) {
+  if (c.trike || c.extra === 'truck' || c.profile.length < 3) continue;
+  const low = c.profile[0][1], to = Math.max(c.wr - 0.13, low - 0.12);
+  if (to > low - 0.02) continue;
+  const n = c.profile.length;
+  c.profile = c.profile.map((p, i) => ((i === 0 || i === n - 1) && p[1] <= low + 0.03 ? ([p[0], p[1] - (low - to)] as P) : p));
+}
+
 // ---------- building one body ----------
 
 /** The three ways a car comes: parked (glass you can't see through), driven (glass apart, a cabin inside), and far off. */
@@ -575,6 +586,11 @@ export interface CarGeometry {
   far: THREE.BufferGeometry;
   /** A box or two, for a long way off. */
   distant: THREE.BufferGeometry;
+  /**
+   * The fine tier's body and glass (ISSUES V49: the one or two cars nearest the player), as `body` and `glass` are but
+   * cut much finer; built when first asked for (some 40 000 triangles). Null: this kind has none (the three-wheelers).
+   */
+  readonly fine: { body: THREE.BufferGeometry; glass: THREE.BufferGeometry } | null;
 }
 
 /** Where things are on a car (scaled): the driver's hip point, the exhaust, the wheels. */
@@ -604,6 +620,9 @@ export function carGeometry(model: number): CarGeometry {
 const layouts: CarLayout[] = [];
 
 /** Where things are on a car of `model` (worked out from its numbers; nothing is built). */
+/** Whether cars of `model` have a fine body (CarGeometry.fine; asking this builds nothing): all but the three-wheelers. */
+export const hasFine = (model: number): boolean => !!CARS[model] && !CARS[model].trike;
+
 export function carLayout(model: number): CarLayout {
   return (layouts[model] ??= layoutOf(CARS[model] ?? CARS[0]));
 }
@@ -745,7 +764,7 @@ function buildCar(S: CarDef): CarGeometry {
     const distant = merge(trikeParts(S, true, true));
     for (const g of [body, far, distant]) { g.computeBoundingBox(); g.computeBoundingSphere(); }
     const b = indexed(body);
-    return { solid: b, solidGreen: b, body: b, glass: indexed(empty()), far: indexed(far), distant: indexed(distant) };
+    return { solid: b, solidGreen: b, body: b, glass: indexed(empty()), far: indexed(far), distant: indexed(distant), fine: null };
   }
   const T = truckOf(S), dz = T?.cabZ ?? 0;
   const shell = carShell(S, dz, false, seatOf(S));
@@ -773,10 +792,25 @@ function buildCar(S: CarDef): CarGeometry {
     const g = scale(merge([...parts.map((p) => p.clone()), ...shell.glassSolid.map((p) => p.clone()), ...plates(green)]));
     return green ? dropPipe(g) : g;
   };
+  // The fine tier's (ISSUES V49): the same shell cut finer, lit and dirtied by the same heights up the body.
+  let fineOnes: { body: THREE.BufferGeometry; glass: THREE.BufferGeometry } | null = null;
+  const heightsOf = (g: THREE.BufferGeometry, like: THREE.BufferGeometry) => {
+    const box3 = like.boundingBox!, pos = g.getAttribute('position'), hy = g.getAttribute('aHy');
+    for (let i = 0; i < pos.count; i++) hy.setX(i, THREE.MathUtils.clamp((pos.getY(i) - box3.min.y) / Math.max(0.01, box3.max.y - box3.min.y), 0, 1));
+    return g;
+  };
+  const fineOf = () => {
+    const sh = carShell(S, dz, false, seatOf(S), true);
+    const all = [...sh.parts, ...(T ? truckBody(S, T, false) : []), ...sh.cabin, ...sh.plates.map((p) => recolor(p.clone(), greenDefault))];
+    const b = heightsOf(scale(merge(all)), body);
+    if (greenDefault) dropPipe(b);
+    return { body: indexed(b), glass: indexed(heightsOf(scale(merge(sh.glass)), glass)) };
+  };
   return {
     get solid() { return (solid ??= solidOf(false)); },
     get solidGreen() { return (solidGreen ??= solidOf(true)); },
     body: indexed(body), glass: indexed(glass), far: indexed(far), distant: indexed(coarse(S)),
+    get fine() { return (fineOnes ??= fineOf()); },
   };
 }
 

@@ -29,3 +29,4 @@ The maintained list of what a player can do, with a steps file per feature for `
 - [Teleport to landmarks](./teleport.md) — T cycles the landmark tour.
 - [Big map and pause](./map-and-pause.md) — M opens the map, Esc/P pauses and freezes the player.
 - [Title menu start](./title-start.md) — the title screen, 开始游戏, control handed to the player.
+- [Fine tier](./fine-tier.md) — the nearest car and scooter drawn in detail (high tier): doors, driving, damage and fire on the fine body.

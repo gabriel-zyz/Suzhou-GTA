@@ -76,6 +76,9 @@ export class Environment {
   }
 }
 
+/** The street cube with the sky and the lights in it (ISSUES V48); `?vfine=0`: as it was, for before-and-after pictures. */
+const CUBE_LIT = new URLSearchParams(location.search).get('vfine') !== '0';
+
 /** The street's reflection (StreetCube) for the shaders that mirror it: the cube map and how much of it to show (0 = none). */
 export const STREET = { map: { value: null as THREE.Texture | null }, k: { value: 0 } };
 /** The layer the street cube's cameras see: the town's walls and roofs, the ground, the sky, the far trees. */
@@ -90,8 +93,10 @@ export const STREET_LAYER = 5;
  */
 export class StreetCube {
   private readonly target = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  private readonly rig = new THREE.CubeCamera(1, 1600, this.target);
+  // (To 2600 m, ISSUES V48: at 1600 the sky dome, 2500 m in radius round the camera, was cut away, and the cube had no sky in it at all.)
+  private readonly rig = new THREE.CubeCamera(1, CUBE_LIT ? 2600 : 1600, this.target);
   private face = 0;
+  private calls = 0;
 
   constructor() {
     for (const c of this.rig.children) (c as THREE.Camera).layers.set(STREET_LAYER);
@@ -105,14 +110,34 @@ export class StreetCube {
 
   /** Renders the next face from where `camera` stands; the map is whole again every six frames. */
   step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    // (Every other call, ISSUES V48: with the walls and roofs really drawn into it a face costs some 3 ms on the frames
+    // that draw one; half as often the whole cube is new again within a second and a bit, which blurred reflections
+    // don't show.)
+    if (CUBE_LIT && STREET.k.value > 0 && (this.calls++ & 1)) return;
     this.rig.position.copy(camera.position);
     this.rig.updateMatrixWorld(true);
+    // (three.js leaves out the lights a camera's layers don't see, as it does meshes: the cube's cameras see only
+    // STREET_LAYER, so the street in it was lit by nothing but the environment map, the ground and walls near black,
+    // ISSUES V48. The scene's own lights are let in.)
+    if (CUBE_LIT) for (const o of scene.children) if ((o as THREE.Light).isLight) o.layers.enable(STREET_LAYER);
     const auto = renderer.shadowMap.autoUpdate, target = renderer.getRenderTarget();
     // (The sun's shadow map stays as it is: the main pass renders it afresh anyway.)
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(this.target, this.face);
     renderer.clear();
+    // (Nothing mirrors the cube while it is being drawn into, ISSUES V48: the facades' shader had it bound all the
+    // while, which WebGL refuses (a feedback loop: "GL_INVALID_OPERATION ... Feedback loop formed between Framebuffer
+    // and active Texture"), so every wall and roof was dropped from the cube.)
+    const map = STREET.map.value, k = STREET.k.value;
+    if (CUBE_LIT) { STREET.map.value = null; STREET.k.value = 0; }
+    // (The lights without their shadows for this pass: with the sun's two shadow maps in it every face drew a
+    // "GL_INVALID_OPERATION: Mismatch between texture format and sampler type" (why was not found); the street in the
+    // cube is lit as if all of it were in the sun, which a blurred reflection does not show.)
+    const casting: THREE.Object3D[] = [];
+    if (CUBE_LIT) for (const o of scene.children) if ((o as THREE.Light).isLight && o.castShadow) { o.castShadow = false; casting.push(o); }
     renderer.render(scene, this.rig.children[this.face] as THREE.Camera);
+    for (const o of casting) o.castShadow = true;
+    if (CUBE_LIT) { STREET.map.value = map; STREET.k.value = k; }
     renderer.setRenderTarget(target);
     renderer.shadowMap.autoUpdate = auto;
     this.face = (this.face + 1) % 6;

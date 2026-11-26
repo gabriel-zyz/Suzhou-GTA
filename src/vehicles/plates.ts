@@ -53,6 +53,8 @@ export const SIGNS = {
   fireDoor: { text: '消防救援', color: '#f4f4f2', back: '#c3141b', aspect: 3.6 },
   rescue: { text: '救 RESCUE 援', color: '#f4f4f2', back: '#c3141b', aspect: 5.5 },
   ambulanceEn: { text: 'AMBULANCE', color: '#2350a8', back: '#f6f6f4', aspect: 4.4 },
+  // (A delivery box's label, ISSUES V49: the plain word, no company's name.)
+  takeout: { text: '外卖', color: '#1c1d20', back: '#f1f2ee', aspect: 2.0 },
 } as const;
 export type Sign = keyof typeof SIGNS;
 const SIGN_ORDER = Object.keys(SIGNS) as Sign[];

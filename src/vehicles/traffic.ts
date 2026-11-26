@@ -23,6 +23,8 @@ import { Light, type Signals } from './signals';
 import { seatedRest, tooHurt, type Ragdoll, type Ragdolls } from '../people/ragdoll';
 import { harm } from './wreck';
 import type { Undershadows } from './undershadow';
+import { VFINE } from './parts';
+import { FINE_TIER, FineCar, FineCycle, fineCycleKind, fineTier, warmFine } from './fineTier';
 import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, setBusRoutes } from './bus';
 import { busProps, packTraits, withDoor } from './traits';
 import { Move, carLanes, type Route, type TurnLanes } from '../world/turnLanes';
@@ -754,6 +756,11 @@ export class Traffic {
   private readonly sharedLamps: THREE.Vector4;
   private readonly eye = new THREE.Vector3();
   private readonly carBody = new THREE.Matrix4();
+  /** The cars in traffic drawn fine (fineTier.ts, ISSUES V49): a stand-in each, made when first wanted; which are in use this frame. */
+  private readonly fineCars: FineCar[] = [];
+  private readonly fineUsed = new Set<FineCar | FineCycle>();
+  private readonly fineCycles: FineCycle[] = [];
+  private readonly fineWheels = Array.from({ length: 4 }, () => new THREE.Matrix4());
   private readonly seat = new THREE.Matrix4();
   private readonly body = new THREE.Matrix4();
   private readonly wheel = new THREE.Matrix4();
@@ -898,6 +905,8 @@ export class Traffic {
       return { body: m, glass, lamps, dents, glassDents, traits, glassTraits, count: 0, far, farLamps, farDents, farTraits, farCount: 0, dented: 0, wasDented: 0 };
     };
     this.buses = modelSet(busGeometry(), Math.ceil(TARGET[VehicleType.Bus] * ROOM) + 4);
+    // (The commonest cars' fine bodies made now, while the game loads: fineTier.ts.)
+    warmFine();
     CARS.forEach((_, model) => {
       this.cars.push(modelSet(carGeometry(model), perModel));
       // Its rims' mesh, if no other model has made it.
@@ -2259,7 +2268,7 @@ export class Traffic {
       lamps: new THREE.Vector4(0.5, 0, 0, plate * 4 + (green ? 1 : 0)), lastSpeed: 0, signal: looks() * 0.3,
       // Delivery riders and the rest on e-bikes; anyone off the street on a shared bike.
       // (In the rain they ride in raincoats, ISSUES B81.)
-      rider: rider ?? (type === VehicleType.Ebike ? { ...(stood(type, variant) ? scooterRider() : randomLook(Math.random, 'rider')), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
+      rider: rider ?? (type === VehicleType.Ebike ? { ...(stood(type, variant) ? scooterRider() : { ...randomLook(Math.random, 'rider'), helmet: Math.random() < 0.85 }), coat: true } : type === VehicleType.Bike ? { ...cyclist(), coat: true } : null),
       path: new Path(), legs: [], d: 0, speed: 0, pace: 0.85 + Math.random() * 0.25,
       x, y, z, heading: 0, lean: 0, bias: 0, targetBias: 0, biasV: 0, acc: 0, wait: 0, red: false, blocker: 0, ending: false, outFrom: Infinity, backs: 0, held: [],
       kx: 0, ky: 0, kvx: 0, kvy: 0, yaw: 0, spin: 0, stunned: 0, ghost: 0, steer: 0,
@@ -3379,6 +3388,44 @@ export class Traffic {
     if (this.wrecks.length > MAX_WRECKS) this.wrecks.shift();
   }
 
+  /**
+   * Agent `a` (a car, its frame in this.m, its body's in this.carBody) drawn fine by a stand-in, if it is one of the
+   * chosen (fineTier.ts, ISSUES V49). False: draw it as ever.
+   */
+  private fineCar(a: Agent, traits: number): boolean {
+    if (!fineTier.has('car', a)) return false;
+    let f = this.fineCars.find((o) => o.owner === a) ?? this.fineCars.find((o) => !o.owner || !this.fineUsed.has(o) && !fineTier.has('car', o.owner));
+    if (!f && this.fineCars.length < FINE_TIER.cars) { f = new FineCar(); this.fineCars.push(f); this.group.add(f.group); }
+    if (!f || !f.dress(a.model, a.color, traits)) return false;
+    f.owner = a;
+    this.fineUsed.add(f);
+    f.lamps.copy(a.lamps);
+    f.dents[0].copy(a.dent);
+    const spots = a.sway.spots ?? WHEELS[a.type];
+    spots.forEach((w, i) => { if (i < 4) this.fineWheels[i].multiplyMatrices(this.m, wheelMatrix(this.body, a.sway, w)); });
+    f.place(this.carBody, this.fineWheels, a.sway.spin);
+    return true;
+  }
+
+  /** Agent `a` (an e-bike, its frame in this.m) drawn fine by a stand-in, if it is one of the chosen; false: draw it as ever. */
+  private fineCycle(a: Agent, d2: number): boolean {
+    const delivery = !!a.loadColor && a.load === Load.Delivery, kind = fineCycleKind(a.type, a.variant, delivery);
+    if (!kind) return false;
+    if (d2 < FINE_TIER.leave * FINE_TIER.leave) fineTier.offer('cycle', a, Math.sqrt(d2));
+    if (!fineTier.has('cycle', a)) return false;
+    let f = this.fineCycles.find((o) => o.owner === a) ?? this.fineCycles.find((o) => !o.owner || !this.fineUsed.has(o) && !fineTier.has('cycle', o.owner));
+    if (!f && this.fineCycles.length < FINE_TIER.cycles) { f = new FineCycle(); this.fineCycles.push(f); this.group.add(f.group); }
+    if (!f || !f.dress(kind === 'full', a.variant, a.color, false, delivery ? a.loadColor : null)) return false;
+    f.owner = a;
+    this.fineUsed.add(f);
+    f.lamps.copy(this.sharedLamps);
+    const spots = cycleKind(a.type, a.variant).wheels, foot = cycleKind(a.type, a.variant).rack;
+    spots.forEach((w, i) => { if (i < 2) this.fineWheels[i].multiplyMatrices(this.m, wheelMatrix(this.body, a.sway, w)); });
+    if (delivery && foot) this.fineWheels[2].multiplyMatrices(this.m, boxMatrix(this.body, a.rattle, foot));
+    f.place(this.fineWheels[3].multiplyMatrices(this.m, bodyMatrix(this.body, a.sway, a.type)), this.fineWheels, a.sway.spin, delivery && foot ? this.fineWheels[2] : null);
+    return true;
+  }
+
   private render(): void {
     const counts = [0, 0, 0, 0], wheelCounts = [0, 0, 0, 0];
     const pools = NIGHT.value > 0.05 ? this.headlights : null;
@@ -3433,6 +3480,7 @@ export class Traffic {
       mesh.setMatrixAt(mesh.count, this.rocked.multiplyMatrices(m, boxMatrix(this.body, rattle, foot)));
       mesh.setColorAt(mesh.count++, v.loadColor);
     };
+    this.fineUsed.clear();
     for (const a of this.agents) {
       const cyc = isCycle(a.type);
       const mesh = cyc ? this.cycleMeshes[a.type][a.variant] : this.meshes[a.type];
@@ -3470,6 +3518,9 @@ export class Traffic {
           if (a.dent.w > 0) c.dented++;
           continue;
         }
+        // One of the nearest: drawn fine, by a stand-in, and left out of its model's mesh (fineTier.ts).
+        if (!bus && d2 < FINE_TIER.leave * FINE_TIER.leave) fineTier.offer('car', a, Math.sqrt(d2));
+        if (bus || !this.fineCar(a, traits)) {
         const i = c.count++;
         if (i >= c.body.instanceMatrix.count) continue;
         c.body.setMatrixAt(i, this.carBody);
@@ -3482,6 +3533,7 @@ export class Traffic {
         c.glassTraits.setX(i, traits);
         if (a.dent.w > 0) c.dented++;
         wheelsAt(a.type, this.m, a.sway, a.color, a.sway.spots, a.model);
+        }
         if (bus) {
           // The driver at the wheel, the passengers in their seats and standing in the aisle (ISSUES V27).
           if (this.eye.distanceToSquared(this.p) > DRIVER_DISTANCE * DRIVER_DISTANCE) continue;
@@ -3537,6 +3589,9 @@ export class Traffic {
         }
         continue;
       }
+      // One of the nearest e-bikes: drawn fine by a stand-in (fineTier.ts), and left out of its kind's meshes.
+      const fine = cyc && this.fineCycle(a, d2);
+      if (!fine) {
       const i = cyc ? this.cycleCounts[a.type][a.variant]++ : counts[a.type]++;
       if (i >= mesh.instanceMatrix.count) continue;
       // The body on its springs; the wheels, rider and box go with the vehicle on the ground.
@@ -3544,6 +3599,7 @@ export class Traffic {
       mesh.setColorAt(i, a.color);
       if (cyc) cycleWheelsAt(a.type, a.variant, this.m, a.sway, a.color);
       else wheelsAt(a.type, this.m, a.sway, a.color);
+      }
       const kind = cyc ? cycleKind(a.type, a.variant) : null;
       if (a.rider && kind && (kind.ride === 'kick' || kind.ride === 'board')) {
         // Stood on it, leaning into the pull.
@@ -3551,7 +3607,7 @@ export class Traffic {
         this.seat.makeTranslation(0, kind.deck ?? 0.12, 0);
         this.figures.add(this.rider.multiplyMatrices(this.m, this.seat), a.rider, standPose(this.stand, kind.feet!, kind.grips ? [kind.grips[0], kind.grips[1] - (kind.deck ?? 0), kind.grips[2]] : null, s, THREE.MathUtils.clamp(a.acc * 0.03, -0.1, 0.15)));
       } else if (a.rider) {
-        box(a, this.m, a.rattle);
+        if (!fine || a.load !== Load.Delivery) box(a, this.m, a.rattle);
         if (a.type === VehicleType.Bike) {
           // Pedalling: the cranks turn once for every two turns of the wheel (BIKE.gear), the feet with them.
           const crank = (a.d / (2 * Math.PI * BIKE.wheel)) * BIKE.gear * Math.PI * 2;
@@ -3570,15 +3626,29 @@ export class Traffic {
         }
       }
     }
+    for (const f of [...this.fineCars, ...this.fineCycles]) if (!this.fineUsed.has(f)) f.hide();
     // The dark under the parked cars drawn in full, and under the ones loose in the street.
     if (under) {
-      for (const v of this.fleet.nearParked) { const [hw, hl] = sizeOf(v); under.add(v.x, v.y, v.z, v.heading, hw, hl); }
+      // (On the ground as it is there, and no lower than a square's paving is drawn, ISSUES V48: at v.z, 0 off a bridge,
+      // the patch lay buried under whatever is drawn above the bare ground, a square's paving or a car park's asphalt
+      // (3 to 5 cm up, where Terrain.heightAt still says 0), and no car parked there had one. On a road, as before.)
+      const on = (v: Vehicle, hl: number) => (VFINE ? Math.max(groundPose(this.terrain, v.x, v.y, v.heading, hl * 0.6, v.z)[0], v.z + 0.05) : v.z);
+      for (const v of this.fleet.nearParked) { const [hw, hl] = sizeOf(v); under.add(v.x, v.y, on(v, hl), v.heading, hw, hl); }
       for (const v of this.fleet.standalone) {
         if (v.overturned || v.knocked || !v.object) continue;
         const dx = v.x - this.eye.x, dy = v.y + this.eye.z;
         if (dx * dx + dy * dy > 70 * 70) continue;
         const [hw, hl] = sizeOf(v);
-        under.add(v.x, v.y, v.z, v.heading, hw, hl);
+        under.add(v.x, v.y, on(v, hl), v.heading, hw, hl);
+      }
+      // The parked scooters and bikes close by too (ISSUES V48: the ridden ones had theirs, the rows at the kerb none).
+      if (VFINE) {
+        let n = 0;
+        this.fleet.near(this.eye.x, -this.eye.z, 16, (v) => {
+          if (!v.instance || !isCycle(v.type) || v.knocked || n++ >= 60) return;
+          const [hw, hl] = sizeOf(v);
+          under.add(v.x, v.y, on(v, hl), v.heading, hw, hl);
+        });
       }
       under.end();
     }

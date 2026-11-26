@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ColourGrade } from '../grade';
-import { BODY_COLORS, VEHICLE_TIME, VehicleType, WHEELS, riddenBikeGeometry, rimGeometry, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry } from '../vehicles/models';
+import { BODY_COLORS, VEHICLE_TIME, VehicleType, WHEELS, brakeGeometry, riddenBikeGeometry, rimGeometry, rimGeometryFine, vehicleGeometry, vehicleGlassMaterial, vehicleMaterial, wheelGeometry } from '../vehicles/models';
 import { busProps, packTraits, withDoor } from '../vehicles/traits';
 import { BUS_DRIVER, BUS_SEATS, BUS_STANDS, busGeometry, paintBusAds } from '../vehicles/bus';
 import { loadWorld } from '../world/load';
@@ -127,16 +127,25 @@ if (showroom) {
     const own = lamps.clone();
     if (own.w < -0.5) own.w = n * 4 + 2;
     const material = vehicleMaterial(new THREE.Color(def.colors[Number(params.get('color') ?? 0) % def.colors.length]), { lamps: own, traits });
-    const body = new THREE.Mesh(params.get('solid') === '1' ? g.solid : g.body, material);
+    // &fine=1: the fine tier's body, glass, wheels and brakes (ISSUES V49).
+    const t0 = performance.now();
+    const fine = params.get('fine') === '1' ? g.fine : null;
+    if (fine) console.log('FINE', def.id, 'built in', Math.round(performance.now() - t0), 'ms');
+    const body = new THREE.Mesh(params.get('solid') === '1' ? g.solid : fine ? fine.body : g.body, material);
     body.castShadow = true;
     root.add(body);
-    if (params.get('solid') !== '1') root.add(new THREE.Mesh(g.glass, glassMat));
+    if (params.get('solid') !== '1') { const glass = new THREE.Mesh(fine ? fine.glass : g.glass, glassMat); glass.renderOrder = 1; root.add(glass); }
     for (const [x, z] of lay.spots) {
-      const w = new THREE.Mesh(rimGeometry(rimOf(model)), material);
+      const w = new THREE.Mesh(fine ? rimGeometryFine(rimOf(model)) : rimGeometry(rimOf(model)), material);
       w.scale.setScalar(lay.wr / 0.33);
       w.position.set(x, lay.wr, z);
+      w.rotation.x = Number(params.get('spin') ?? 0);
+      w.castShadow = true;
       root.add(w);
+      const brake = fine ? brakeGeometry(rimOf(model)) : null;
+      if (brake) { const b = new THREE.Mesh(brake, material); b.scale.setScalar(lay.wr / 0.33); b.position.set(x, lay.wr, z); root.add(b); }
     }
+    console.log('TRIS', def.id, [body.geometry, ...(root.children.slice(1) as THREE.Mesh[]).map((c) => c.geometry)].map((q) => Math.round((q.index ? q.index.count : q.getAttribute('position').count) / 3)).join(' '));
     scene.add(root);
     if (lamps.x > 0.75) pools.push({ root, nose: lay.hl, width: lay.hw / 0.9 });
     if (figures) {

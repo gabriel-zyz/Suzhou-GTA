@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { NIGHT } from '../world/night';
-import { PBR } from '../world/shading';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PBR, STREET } from '../world/shading';
 import { RAIN, WET } from '../world/weather';
 import { carGeometry, carLayout, rimOf, withPlates } from './cars';
 import type { Rim } from './shell';
-import { AMBER, BIKE, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, indexed, merge, mirrored, part, profile } from './parts';
+import { AMBER, BIKE, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, VFINE, beam, box, indexed, merge, mirrored, part, profile, roundedBox, tyre } from './parts';
 import { GLOW_SIGNS, PLATE_GLSL, plateAtlas, signNumber } from './plates';
 import { TRAIT_GLSL } from './traits';
 import { BUS, BUS_CODE_NUMBER, BUS_GLSL, BUS_PANE_GLSL, busAtlas, busGeometry, busWheel } from './bus';
@@ -47,7 +48,7 @@ export function ebikeGeometry(wheels: boolean, stand: 'down' | 'up' | 'none' = w
     ...(wheels ? placedWheels(VehicleType.Ebike) : []),
     ...(stand !== 'none' ? [centreStandPart(CENTRE_TOP.low, stand)] : []),
     // Hub motor.
-    part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
+    part(new THREE.CylinderGeometry(0.11, 0.11, 0.14, VFINE ? 18 : 12).rotateZ(Math.PI / 2), steel, 0, 0.23, -0.6),
     // Fork legs and the steering head.
     ...mirrored((s) => beam([s * 0.065, 0.24, 0.6], [s * 0.05, 0.74, 0.46], 0.035, 0.035, steel)),
     // Front fender over the wheel.
@@ -63,17 +64,28 @@ export function ebikeGeometry(wheels: boolean, stand: 'down' | 'up' | 'none' = w
     beam([-0.32, 1.17, 0.38], [0.32, 1.17, 0.38], 0.03, 0.03, steel),
     ...mirrored((s) => [
       box(0.05, 0.035, 0.035, AMBER, s * 0.2, 1.08, 0.57),
-      box(0.1, 0.04, 0.04, RUBBER, s * 0.31, 1.17, 0.38),
+      // (Round grips and round mirrors in their housings on the finer ones, ISSUES V48.)
+      VFINE ? part(new THREE.CylinderGeometry(0.021, 0.021, 0.11, 10).rotateZ(Math.PI / 2), RUBBER, s * 0.31, 1.17, 0.38) : box(0.1, 0.04, 0.04, RUBBER, s * 0.31, 1.17, 0.38),
       beam([s * 0.22, 1.18, 0.4], [s * 0.3, 1.18, 0.47], 0.015, 0.012, TRIM),
-      beam([s * 0.24, 1.18, 0.38], [s * 0.3, 1.42, 0.35], 0.015, 0.015, TRIM),
-      box(0.11, 0.08, 0.02, DARK, s * 0.31, 1.45, 0.35),
+      // (The mirrors' stalks 10 cm shorter since ISSUES V49: "镜杆像天线一样长"; the fine scooter's are as short.)
+      beam([s * 0.24, 1.18, 0.38], [s * 0.3, VFINE ? 1.31 : 1.42, 0.35], 0.015, 0.015, TRIM),
+      ...(VFINE ? [
+        part(new THREE.CylinderGeometry(0.055, 0.05, 0.024, 14).rotateX(Math.PI / 2), DARK, s * 0.31, 1.345, 0.355),
+        part(new THREE.CylinderGeometry(0.047, 0.047, 0.004, 14).rotateX(Math.PI / 2), '#aeb6bd', s * 0.31, 1.345, 0.341, KIND.chrome),
+      ] : [box(0.11, 0.08, 0.02, DARK, s * 0.31, 1.45, 0.35)]),
     ]),
     // Footboard: painted skirt, black rubber mat.
     box(0.36, 0.1, 0.56, BODY, 0, 0.27, 0.0),
     box(0.3, 0.02, 0.48, RUBBER, 0, 0.33, 0.02),
     // Rear body under the saddle, and the saddle.
-    profile([[-0.08, 0.3], [-0.06, 0.42], [-0.12, 0.79], [-0.72, 0.8], [-0.8, 0.66], [-0.66, 0.42], [-0.3, 0.34]], 0.36, BODY, 0, 0.025),
-    profile([[-0.1, 0.79], [-0.74, 0.79], [-0.77, 0.83], [-0.7, 0.87], [-0.16, 0.87], [-0.08, 0.83]], 0.3, DARK, 0, 0.03),
+    // (The finer ones' flanks and saddle rounded over, ISSUES V48: the outline drawn in by the bevel it gets back.)
+    ...(VFINE ? [
+      profile([[-0.13, 0.35], [-0.11, 0.44], [-0.17, 0.74], [-0.69, 0.75], [-0.75, 0.65], [-0.63, 0.46], [-0.3, 0.39]], 0.36, BODY, 0, 0.05),
+      profile([[-0.13, 0.81], [-0.72, 0.81], [-0.74, 0.83], [-0.69, 0.85], [-0.18, 0.85], [-0.11, 0.83]], 0.3, DARK, 0, 0.035),
+    ] : [
+      profile([[-0.08, 0.3], [-0.06, 0.42], [-0.12, 0.79], [-0.72, 0.8], [-0.8, 0.66], [-0.66, 0.42], [-0.3, 0.34]], 0.36, BODY, 0, 0.025),
+      profile([[-0.1, 0.79], [-0.74, 0.79], [-0.77, 0.83], [-0.7, 0.87], [-0.16, 0.87], [-0.08, 0.83]], 0.3, DARK, 0, 0.03),
+    ]),
     // Rear fender over the back wheel.
     profile([[-0.5, 0.44], [-0.68, 0.48], [-0.86, 0.42], [-0.86, 0.36], [-0.8, 0.38], [-0.66, 0.43], [-0.52, 0.4]], 0.14, BODY, 0, 0.015),
     // Rear rack and backrest.
@@ -82,7 +94,13 @@ export function ebikeGeometry(wheels: boolean, stand: 'down' | 'up' | 'none' = w
     ...mirrored((s) => beam([s * 0.1, 0.9, -0.84], [s * 0.1, 1.06, -0.88], 0.02, 0.02, CHROME)),
     box(0.26, 0.13, 0.05, DARK, 0, 1.06, -0.88),
     // Tail lamp, plate.
-    box(0.2, 0.06, 0.03, TAIL, 0, 0.73, -0.8),
+    ...(VFINE ? [
+      // (A rounded lamp cluster with its amber corners, a reflector under the plate, a mud flap, ISSUES V48.)
+      roundedBox(0.24, 0.07, 0.04, 0.014, TAIL, 0, 0.73, -0.8),
+      ...mirrored((s) => roundedBox(0.045, 0.05, 0.035, 0.012, AMBER, s * 0.145, 0.73, -0.795)),
+      box(0.07, 0.022, 0.01, '#a3161c', 0, 0.475, -0.825),
+      box(0.13, 0.12, 0.008, RUBBER, 0, 0.3, -0.875),
+    ] : [box(0.2, 0.06, 0.03, TAIL, 0, 0.73, -0.8)]),
     box(0.15, 0.1, 0.012, '#e9efe7', 0, 0.55, -0.82),
   ];
   return merge(parts);
@@ -291,6 +309,31 @@ let boxGeometry: THREE.BufferGeometry | null = null;
  * platform's colour; dark lid seam, reflective strips and the bungee cords.
  */
 export function deliveryBoxGeometry(): THREE.BufferGeometry {
+  // (The finer one, ISSUES V48: a soft insulated bag as the riders carry, its edges rounded and piped in black, the
+  // lid a flap over the top with its zip, reflective strips, a webbing handle, the straps down to the rack.)
+  if (VFINE) boxGeometry ??= merge([
+    roundedBox(0.46, 0.34, 0.44, 0.03, BODY, 0, 1.09, -0.8),
+    roundedBox(0.475, 0.085, 0.455, 0.028, BODY, 0, 1.283, -0.8),
+    box(0.452, 0.012, 0.432, '#1c1d20', 0, 1.243, -0.8),
+    box(0.44, 0.02, 0.42, '#232427', 0, 0.922, -0.8),
+    // The piping down the four corners and the lid's flap hanging over the back.
+    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([sx, sz]) => part(new THREE.CylinderGeometry(0.009, 0.009, 0.3, 6), '#1c1d20', sx * 0.218, 1.09, -0.8 + sz * 0.208)),
+    roundedBox(0.3, 0.1, 0.012, 0.005, BODY, 0, 1.21, -1.026),
+    box(0.06, 0.03, 0.008, '#1c1d20', 0, 1.165, -1.031),
+    // Reflective strips round the foot, a paler panel on the back.
+    box(0.36, 0.045, 0.006, '#e6e8e3', 0, 0.99, -1.022),
+    roundedBox(0.26, 0.11, 0.006, 0.002, '#f1f2ee', 0, 1.085, -1.022),
+    ...mirrored((s) => [
+      box(0.006, 0.045, 0.32, '#e6e8e3', s * 0.232, 0.99, -0.8),
+      // A side pocket, the straps down to the rack.
+      roundedBox(0.012, 0.16, 0.24, 0.005, BODY, s * 0.236, 1.11, -0.8),
+      beam([s * 0.12, 0.9, -0.59], [s * 0.12, 1.3, -0.575], 0.022, 0.006, DARK),
+      beam([s * 0.12, 0.9, -1.012], [s * 0.12, 1.3, -1.027], 0.022, 0.006, DARK),
+    ]),
+    // The handle on the lid.
+    beam([-0.07, 1.328, -0.8], [0.07, 1.328, -0.8], 0.022, 0.008, DARK),
+    ...mirrored((s) => beam([s * 0.07, 1.322, -0.8], [s * 0.085, 1.326, -0.8], 0.022, 0.014, DARK)),
+  ]);
   boxGeometry ??= merge([
     box(0.46, 0.4, 0.44, BODY, 0, 1.12, -0.8),
     box(0.47, 0.03, 0.45, '#2b2d30', 0, 1.27, -0.8),
@@ -399,6 +442,13 @@ function buildWheel(type: VehicleType): THREE.BufferGeometry {
     case VehicleType.Ebike: {
       // Cast alloy rims with five spokes.
       const R = 0.23, W = 0.095;
+      if (VFINE) {
+        // (ISSUES V48: a round tyre with shoulders, the rim's lip, a dark well behind the spokes.)
+        parts.push(tyre(R, W, R * 0.7, 20), disc(R * 0.72, W * 0.82, RIM, 16), disc(R * 0.62, W * 0.86, DARK, 14));
+        parts.push(...spokes(5, R * 0.66, W * 0.9, 0.03, RIM, 0));
+        parts.push(disc(0.045, W + 0.02, TRIM, 10));
+        break;
+      }
       parts.push(disc(R, W, RUBBER, 12), disc(R * 0.7, W + 0.008, DARK, 10));
       parts.push(...spokes(5, R * 0.68, W + 0.02, 0.03, RIM, 0));
       parts.push(disc(0.04, W + 0.03, TRIM, 8));
@@ -450,17 +500,21 @@ export function rimGeometry(style: Rim): THREE.BufferGeometry {
   // The tyre: a profile turned round the axle (LatheGeometry turns about y; then y → x).
   const half = W / 2;
   const prof = [[Rr * 0.98, -half * 0.86], [Rr + (R - Rr) * 0.5, -half * 1.0], [R, -half * 0.7], [R, half * 0.7], [Rr + (R - Rr) * 0.5, half * 1.0], [Rr * 0.98, half * 0.86]].map(([r, y]) => new THREE.Vector2(r, y));
-  parts.push(part(new THREE.LatheGeometry(prof, 16).rotateZ(-Math.PI / 2), RUBBER));
+  // (The finer wheels, ISSUES V48: round to the eye up close, 24 steps round the tyre and the rim's lip where there were
+  // 16, the tyre's shoulders rounded; fewer on the rims with the most spokes, to stay inside a wheel's budget, car-budget.)
+  const round = !VFINE || style === 'sport' ? 16 : style === 'lux' || style === 'spoke' || style === 'steel' ? 20 : 24, inner = VFINE ? 16 : 12;
+  parts.push(VFINE ? tyre(R, W, Rr * 0.98, round) : part(new THREE.LatheGeometry(prof, 16).rotateZ(-Math.PI / 2), RUBBER));
   const rimColor = style === 'sport' ? '#3a3d42' : style === 'steel' ? '#b9bdc2' : RIM;
   const rimKind = style === 'lux' ? KIND.chrome : style === 'steel' ? KIND.trim : KIND.rim;
   // The rim's lip at each face, the dark barrel and the brake disc inside.
   for (const s of [-1, 1]) {
-    const lip = new THREE.LatheGeometry([new THREE.Vector2(Rr * 1.0, s * half * 0.84), new THREE.Vector2(Rr * 0.9, s * half * 0.78)], 16).rotateZ(-Math.PI / 2);
+    const lip = new THREE.LatheGeometry([new THREE.Vector2(Rr * 1.0, s * half * 0.84), new THREE.Vector2(Rr * 0.9, s * half * 0.78)], round).rotateZ(-Math.PI / 2);
     parts.push(part(lip, style === 'lux' ? CHROME : rimColor, 0, 0, 0, rimKind));
   }
   if (style !== 'spoke') {
-    parts.push(part(new THREE.CylinderGeometry(Rr * 0.92, Rr * 0.92, W * 0.6, 12, 1, true).rotateZ(Math.PI / 2), '#1a1b1d'));
-    parts.push(part(new THREE.CylinderGeometry(Rr * 0.8, Rr * 0.8, 0.03, 12).rotateZ(Math.PI / 2), '#55585c', 0, 0, 0, KIND.trim));
+    parts.push(part(new THREE.CylinderGeometry(Rr * 0.92, Rr * 0.92, W * 0.6, inner, 1, true).rotateZ(Math.PI / 2), VFINE ? '#0d0e0f' : '#1a1b1d'));
+    // (The brake disc behind the spokes: smaller and darker on the finer wheels, where it read as a big grey drum.)
+    parts.push(part(new THREE.CylinderGeometry(Rr * (VFINE ? 0.58 : 0.8), Rr * (VFINE ? 0.58 : 0.8), 0.03, inner).rotateZ(Math.PI / 2), VFINE ? '#1f2124' : '#55585c', 0, 0, 0, KIND.trim));
   }
   /** A spoke: a tapered blade from the hub (r0, w0 wide) to the rim (r1, w1), `t` thick, at angle a, on both faces. */
   const spoke = (r0: number, r1: number, w0: number, w1: number, a: number, t = 0.03, color = rimColor, kind = rimKind) => {
@@ -483,7 +537,7 @@ export function rimGeometry(style: Rim): THREE.BufferGeometry {
     case 'aero': {
       // A flat disc over the face, slots round it, a dark centre.
       for (const s of [-1, 1]) {
-        parts.push(part(new THREE.CylinderGeometry(Rr * 0.9, Rr * 0.9, 0.012, 14).rotateZ(Math.PI / 2), '#9aa0a6', s * half * 0.7, 0, 0, KIND.rim));
+        parts.push(part(new THREE.CylinderGeometry(Rr * 0.9, Rr * 0.9, 0.012, VFINE ? 20 : 14).rotateZ(Math.PI / 2), '#9aa0a6', s * half * 0.7, 0, 0, KIND.rim));
         for (const a of ring(5)) parts.push(part(new THREE.BoxGeometry(0.016, 0.03, Rr * 0.32).rotateX(a).translate(0, Math.sin(a + Math.PI / 2) * Rr * 0.62, Math.cos(a + Math.PI / 2) * Rr * 0.62), '#1d1f22', s * half * 0.71, 0, 0, KIND.trim));
       }
       hub(Rr * 0.2, '#2e3134', KIND.trim);
@@ -501,7 +555,7 @@ export function rimGeometry(style: Rim): THREE.BufferGeometry {
     case 'steel': {
       // A steel wheel under a silver plastic cap with ridges and vents.
       for (const s of [-1, 1]) {
-        parts.push(part(new THREE.CylinderGeometry(Rr * 0.88, Rr * 0.88, 0.014, 14).rotateZ(Math.PI / 2), '#c3c7cb', s * half * 0.72, 0, 0, KIND.trim));
+        parts.push(part(new THREE.CylinderGeometry(Rr * 0.88, Rr * 0.88, 0.014, VFINE ? 16 : 14).rotateZ(Math.PI / 2), '#c3c7cb', s * half * 0.72, 0, 0, KIND.trim));
         for (const a of ring(8)) parts.push(part(new THREE.BoxGeometry(0.02, 0.022, Rr * 0.5).rotateX(a).translate(0, Math.sin(a + Math.PI / 2) * Rr * 0.5, Math.cos(a + Math.PI / 2) * Rr * 0.5), '#8f9499', s * half * 0.74, 0, 0, KIND.trim));
       }
       hub(Rr * 0.18, '#d0d3d6', KIND.trim);
@@ -513,6 +567,140 @@ export function rimGeometry(style: Rim): THREE.BufferGeometry {
   (g.getAttribute('aHy').array as Float32Array).fill(0.12);
   g = indexed(g);
   rimCache.set(style, g);
+  return g;
+}
+
+const fineRims = new Map<Rim, THREE.BufferGeometry>();
+
+/**
+ * The fine tier's wheel (ISSUES V49: the one or two cars nearest the player), the same size and rim as rimGeometry's:
+ * a tyre with its bead, a bulging sidewall with a raised band, round shoulders and four grooves round the tread; the
+ * rim's lip and barrel turned from a section; spokes with thickness, narrower on their faces, dished in to the hub; a
+ * centre cap and wheel nuts. The same on both faces. The brake behind it is a part of its own that doesn't turn
+ * (brakeGeometry). Up to 4000 triangles (car-budget-fine).
+ */
+export function rimGeometryFine(style: Rim): THREE.BufferGeometry {
+  let g = fineRims.get(style);
+  if (g) return g;
+  const R = CAR_WHEEL, W = style === 'spoke' ? 0.07 : 0.22, Rr = R * RIM_SIZE[style], h = W / 2, wall = R - Rr, parts: THREE.BufferGeometry[] = [];
+  const busy = style === 'sport' || style === 'lux' || style === 'multi' || style === 'twin';
+  const round = style === 'sport' ? 26 : busy ? 28 : 32;
+  {
+    // The tyre's section, from one bead over the tread to the other (r, x).
+    const side: [number, number][] = [[Rr * 0.985, 0.8], [Rr + wall * 0.1, 0.94], [Rr + wall * 0.3, 1.0], [Rr + wall * 0.42, 1.0], [Rr + wall * 0.45, 1.02], [Rr + wall * 0.56, 1.02], [Rr + wall * 0.59, 1.0], [R - wall * 0.24, 0.95], [R - wall * 0.08, 0.84], [R - 0.003, 0.72]];
+    const tread: [number, number][] = [];
+    const gw = 0.0065, gd = 0.007;
+    for (const x of [-0.42 * h, -0.14 * h, 0.14 * h, 0.42 * h]) tread.push([R, x - gw], [R - gd, x - gw * 0.55], [R - gd, x + gw * 0.55], [R, x + gw]);
+    const section = [...side.map(([r, k]) => [r, -k * h] as [number, number]), [R, -0.62 * h] as [number, number], ...tread, [R, 0.62 * h] as [number, number], ...side.map(([r, k]) => [r, k * h] as [number, number]).reverse()];
+    parts.push(part(toCreasedNormals(new THREE.LatheGeometry(section.map(([r, x]) => new THREE.Vector2(r, x)), round).rotateZ(-Math.PI / 2), 0.7), RUBBER));
+  }
+  const rimColor = style === 'sport' ? '#3a3d42' : style === 'steel' ? '#b9bdc2' : RIM;
+  const rimKind = style === 'lux' ? KIND.chrome : style === 'steel' ? KIND.trim : KIND.rim;
+  {
+    // The rim: its lip at each face, the bevel inside it, the barrel between (seen from outside, through the spokes).
+    const sec: [number, number][] = [[0.995, 0.9], [0.955, 0.9], [0.93, 0.84], [0.915, 0.6], [0.905, 0], [0.915, -0.6], [0.93, -0.84], [0.955, -0.9], [0.995, -0.9]];
+    const lathe = new THREE.LatheGeometry(sec.map(([r, x]) => new THREE.Vector2(Rr * r, h * x)), round).rotateZ(-Math.PI / 2);
+    parts.push(part(toCreasedNormals(lathe, 0.6), style === 'lux' ? CHROME : rimColor, 0, 0, 0, rimKind));
+    // A dark web across the middle: nothing shows through from the far face.
+    for (const s of [-1, 1]) parts.push(part(new THREE.CircleGeometry(Rr * 0.91, 20).rotateY((s * Math.PI) / 2), '#0a0a0b', s * 0.002, 0, 0));
+  }
+  /**
+   * A spoke on both faces at angle a: from the hub (r0, w0 wide) out to the rim (r1, w1), `t` thick, its face narrower
+   * than its back, dished: `dish` further in at the hub than at the rim.
+   */
+  const spoke = (r0: number, r1: number, w0: number, w1: number, a: number, t = 0.03, dish = 0.03, color = rimColor, kind = rimKind) => {
+    let b: THREE.BufferGeometry = new THREE.BoxGeometry(1, 1, 1, 1, busy ? 3 : 5, 1).toNonIndexed();
+    const p = b.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      const f = p.getY(i) + 0.5, face = p.getX(i) > 0, w = (w0 + (w1 - w0) * f) * (face ? 0.62 : 1);
+      const xf = h * 0.86 - dish * (1 - THREE.MathUtils.smoothstep(f, 0, 0.85));
+      p.setXYZ(i, face ? xf : xf - t, r0 + (r1 - r0) * f, p.getZ(i) * w);
+    }
+    b.deleteAttribute('normal');
+    b.deleteAttribute('uv');
+    b = toCreasedNormals(b, 0.6);
+    for (const s of [1, -1]) parts.push(part((s > 0 ? b.clone() : b.clone().rotateY(Math.PI)).rotateX(a), color, 0, 0, 0, kind));
+  };
+  /** The hub on both faces: a flange with five nuts, a domed cap. */
+  const hub = (r: number, x: number, color = rimColor, kind = rimKind) => {
+    for (const s of [1, -1]) {
+      parts.push(part(new THREE.CylinderGeometry(r, r * 1.15, 0.02, 14).rotateZ((-s * Math.PI) / 2), color, s * (x - 0.01), 0, 0, kind));
+      parts.push(part(new THREE.SphereGeometry(r * 0.5, 10, 3, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.45, 1).rotateZ((-s * Math.PI) / 2), '#2a2c30', s * x, 0, 0, KIND.chrome));
+      for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2 + 0.31; parts.push(part(new THREE.CylinderGeometry(0.011, 0.011, 0.014, 6).rotateZ(Math.PI / 2), '#8f9499', s * (x + 0.004), Math.sin(a) * r * 0.76, Math.cos(a) * r * 0.76, KIND.chrome)); }
+    }
+  };
+  const ring = (n: number) => Array.from({ length: n }, (_, k) => (k / n) * Math.PI * 2);
+  switch (style) {
+    case 'five': ring(5).forEach((a) => spoke(Rr * 0.16, Rr * 0.93, 0.085, 0.05, a, 0.034, 0.032)); hub(Rr * 0.25, h * 0.86 - 0.03); break;
+    case 'twin': ring(5).forEach((a) => { spoke(Rr * 0.18, Rr * 0.93, 0.04, 0.024, a - 0.1, 0.03, 0.03); spoke(Rr * 0.18, Rr * 0.93, 0.04, 0.024, a + 0.1, 0.03, 0.03); }); hub(Rr * 0.24, h * 0.86 - 0.028); break;
+    case 'multi': ring(10).forEach((a) => spoke(Rr * 0.18, Rr * 0.93, 0.038, 0.024, a, 0.028, 0.026)); hub(Rr * 0.24, h * 0.86 - 0.024); break;
+    case 'lux': ring(12).forEach((a) => spoke(Rr * 0.18, Rr * 0.94, 0.032, 0.018, a, 0.024, 0.02, RIM, KIND.chrome)); hub(Rr * 0.22, h * 0.86 - 0.018, CHROME, KIND.chrome); break;
+    case 'sport': ring(6).forEach((a) => { spoke(Rr * 0.18, Rr * 0.62, 0.055, 0.045, a, 0.03, 0.04); spoke(Rr * 0.58, Rr * 0.94, 0.032, 0.024, a - 0.12, 0.028, 0.006); spoke(Rr * 0.58, Rr * 0.94, 0.032, 0.024, a + 0.12, 0.028, 0.006); }); hub(Rr * 0.22, h * 0.86 - 0.038); break;
+    case 'aero': {
+      // A dished disc over the face, slots round it, a dark centre.
+      for (const s of [-1, 1]) {
+        const disc = new THREE.LatheGeometry([[0.05, 0.64], [0.5, 0.7], [0.82, 0.8], [0.93, 0.84]].map(([r, x]) => new THREE.Vector2(Rr * r, h * x)).reverse(), 30).rotateZ(-Math.PI / 2);
+        parts.push(part(s > 0 ? disc : disc.rotateY(Math.PI), '#9aa0a6', 0, 0, 0, KIND.rim));
+        for (const a of ring(5)) parts.push(part(new THREE.BoxGeometry(0.014, 0.034, Rr * 0.3).rotateX(a).translate(0, Math.sin(a + Math.PI / 2) * Rr * 0.64, Math.cos(a + Math.PI / 2) * Rr * 0.64), '#101113', s * h * 0.76, 0, 0, KIND.trim));
+      }
+      hub(Rr * 0.2, h * 0.66, '#2e3134', KIND.trim);
+      break;
+    }
+    case 'spoke': {
+      for (let k = 0; k < 18; k++) {
+        const a = (k / 18) * Math.PI * 2, x = (k % 2 ? 1 : -1) * 0.04;
+        parts.push(beam([x, 0, 0], [0, Math.sin(a) * Rr * 0.92, Math.cos(a) * Rr * 0.92], 0.006, 0.006, '#b9bdc2', KIND.rim));
+      }
+      parts.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.12, 8).rotateZ(Math.PI / 2), '#9b9ea2'));
+      break;
+    }
+    case 'steel': {
+      // A steel wheel under a silver plastic cap, dished, with ridges and vents.
+      for (const s of [-1, 1]) {
+        const cap = new THREE.LatheGeometry([[0.05, 0.7], [0.4, 0.74], [0.8, 0.82], [0.93, 0.8]].map(([r, x]) => new THREE.Vector2(Rr * r, h * x)).reverse(), 30).rotateZ(-Math.PI / 2);
+        parts.push(part(s > 0 ? cap : cap.rotateY(Math.PI), '#c3c7cb', 0, 0, 0, KIND.trim));
+        for (const a of ring(8)) parts.push(part(new THREE.BoxGeometry(0.014, 0.024, Rr * 0.34).rotateX(a).translate(0, Math.sin(a + Math.PI / 2) * Rr * 0.6, Math.cos(a + Math.PI / 2) * Rr * 0.6), '#1b1c1f', s * h * 0.795, 0, 0, KIND.trim));
+      }
+      hub(Rr * 0.18, h * 0.72, '#d0d3d6', KIND.trim);
+      break;
+    }
+  }
+  g = merge(parts);
+  (g.getAttribute('aHy').array as Float32Array).fill(0.12);
+  g = indexed(g);
+  fineRims.set(style, g);
+  return g;
+}
+
+const brakes = new Map<Rim, THREE.BufferGeometry>();
+
+/**
+ * The brake behind a fine wheel (ISSUES V49): the disc on its hat and the caliper over it, the axle along x, made for
+ * a wheel of CAR_WHEEL with this rim (scaled with it). It steers with the wheel but doesn't turn with it; the same
+ * from both sides. None behind a pedicab's wire wheel.
+ */
+export function brakeGeometry(style: Rim): THREE.BufferGeometry | null {
+  if (style === 'spoke') return null;
+  let g = brakes.get(style);
+  if (g) return g;
+  const rd = CAR_WHEEL * RIM_SIZE[style] * 0.74;
+  const disc = (r: number, t: number, n: number, color: string, kind?: number) => part(new THREE.CylinderGeometry(r, r, t, n).rotateZ(Math.PI / 2), color, 0, 0, 0, kind);
+  // The caliper: a piece of a ring over the disc's upper rear, wider than the disc.
+  const shape = new THREE.Shape();
+  const a0 = 0.35, a1 = 1.25, r0 = rd * 0.62, r1 = rd * 1.06;
+  shape.absarc(0, 0, r1, a0, a1, false);
+  shape.absarc(0, 0, r0, a1, a0, true);
+  const cal = new THREE.ExtrudeGeometry(shape, { depth: 0.07, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1, curveSegments: 6 }).translate(0, 0, -0.035);
+  // Shape x -> -z (towards the tail), shape y -> y, the extrusion along x.
+  cal.rotateY(Math.PI / 2);
+  const hot = style === 'sport' || style === 'lux';
+  g = merge([
+    disc(rd, 0.024, 28, '#a9acb0', KIND.rim), disc(rd * 0.5, 0.06, 16, '#3c3e42'), disc(rd * 0.985, 0.026, 28, '#7d8084'),
+    part(cal, hot ? '#b3231d' : '#55585c', 0, 0, 0, hot ? KIND.chrome : KIND.trim),
+  ]);
+  (g.getAttribute('aHy').array as Float32Array).fill(0.12);
+  g = indexed(g);
+  brakes.set(style, g);
   return g;
 }
 
@@ -707,6 +895,15 @@ vec3 streetEnv(vec3 r) {
   c = mix(c, wall, bld);
   vec3 road = mix(vec3(0.21, 0.2, 0.19), vec3(0.02, 0.02, 0.025), uNight);
   return mix(c, mix(hor * 0.5, road, smoothstep(0.0, 0.2, -h)), step(h, 0.0));
+}
+// What a vehicle mirrors (ISSUES V48): the street itself as the street cube has it (shading.ts StreetCube: the sky, the
+// walls and roofs, the sunlit ground, as they are lit now), blurred by \`lod\`; the picture above where there is no cube
+// (the low tier, the first frames).
+uniform samplerCube uStreet;
+uniform float uStreetK;
+vec3 mirrorOf(vec3 r, float lod) {
+  if (uStreetK > 0.0) return textureLod(uStreet, r, lod).rgb;
+  return streetEnv(r);
 }`;
 
 /**
@@ -755,6 +952,8 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
     shader.uniforms.uTime = VEHICLE_TIME;
     shader.uniforms.uDent = uDent;
     shader.uniforms.uTrait = uTrait;
+    shader.uniforms.uStreet = STREET.map;
+    shader.uniforms.uStreetK = STREET.k;
     if (wreck) {
       shader.uniforms.uLook = { value: wreck.look };
       shader.uniforms.uShape = { value: wreck.shape };
@@ -869,7 +1068,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
             float lumP = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lumP) * 0.82 + 0.13, age * age * 0.5 * (0.35 + 0.65 * up));
           }
-          diffuseColor.rgb *= mix(1.0, wear.r * 2.0, painted ? mix(0.3, 0.6, age) : 0.3);
+          diffuseColor.rgb *= mix(1.0, wear.r * 2.0, painted ? mix(${VFINE ? '0.1' : '0.3'}, 0.6, age) : 0.3);
           // Road dirt: a dusty film, which shows far less on dark paint than the full brown it was
           // (ISSUES V11): thinner, and greyer, the darker the paint; more on some cars than others.
           float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
@@ -901,7 +1100,10 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
           diffuseColor.rgb = sky * mix(0.9, 1.1, wear.r) * 0.6;
         } else if (kind < 3.5) {
           // Tyres: grey road dust, more towards the tread.
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), 0.35 * wear.g + 0.1);
+          ${VFINE
+            // (Black rubber with a little dust in the tread's hollows: at 0.35 the whole tyre read as brown cardboard.)
+            ? 'diffuseColor.rgb = mix(diffuseColor.rgb * 0.75, vec3(0.06, 0.06, 0.06), 0.06 * wear.g);'
+            : 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), 0.35 * wear.g + 0.1);'}
           gloss = 0.0;
         } else if (kind > 10.5 && kind < 11.5) {
           // Number plates, lettered (blue, or green on a new-energy car), and words painted on: the
@@ -992,12 +1194,53 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         #ifdef USE_CLEARCOAT
         // The coat only where the paint still has it (worn, chipped, muddy: none), none on glass, chrome, tyres.
         material.clearcoat *= gloss * (rk > 0.5 && rk < 1.5 ? 1.0 : 0.0);
-        material.clearcoatRoughness = mix(0.08, 0.2, age);
+        // (A wider lobe on the finer vehicles, ISSUES V48: at 0.08 the sun's highlight was a pinpoint that no camera angle but
+        // the exact mirror one ever caught; at 0.24 it is a soft streak along the roof, the bonnet and the shoulder.)
+        material.clearcoatRoughness = ${VFINE ? 'mix(0.24, 0.42, age)' : 'mix(0.08, 0.2, age)'};
         #endif`,
       )
       .replace(
         '#include <opaque_fragment>',
-        `{
+        VFINE ? `{
+          // The street mirrored in the paint's clear coat, the chrome, gloss black, the rims, the lamps' lenses, solid
+          // glass (ISSUES V48): the street cube's own picture, as much as a clear coat mirrors (a twentieth head-on,
+          // nearly all of it at a glancing angle), sharper on new paint, more of it wet.
+          vec3 N = normalize(normal), Vw = normalize(vViewPosition);
+          vec3 R = inverseTransformDirection(reflect(-Vw, N), viewMatrix);
+          float F = pow(1.0 - clamp(dot(N, Vw), 0.0, 1.0), 5.0);
+          float ek = floor(vKind + 0.5);
+          float ageM = traitAge(vTrait);
+          // (Low on the body what is mirrored from below is the car's own shade on the road, not the sunlit street.)
+          float under = mix(mix(0.35, 1.0, smoothstep(0.03, 0.3, vHy)), 1.0, smoothstep(-0.35, 0.05, R.y));
+          if (ek > 0.5 && ek < 1.5) {
+            float k = (0.07 + 0.93 * F) * gloss * (1.0 + 0.5 * uWet);
+            // (Blurred: the cube's low mips, 16 px a face and under. Straight from the 128 px cube the paint showed patches
+            // of colour, the stand-in trees and walls as blotches that read as dirt; blurred, what faces up mirrors the sky,
+            // the flanks the street, what faces down the ground, with no blocks.)
+            outgoingLight = outgoingLight * (1.0 - min(k, 1.0) * 0.7) + mirrorOf(R, mix(3.4, 5.0, ageM)) * k * under;
+            // The sun itself in the clear coat (ISSUES V48): a hot core and a soft streak round it where the paint mirrors
+            // the sun, on the roof, the bonnet and along the shoulder; three's own clear-coat highlight at this roughness
+            // never showed from the street. Not in shade (the sun's far shadow map, looked up once more).
+            #if NUM_DIR_LIGHTS > 0
+            {
+              float sd = max(dot(reflect(-Vw, N), directionalLights[0].direction), 0.0);
+              float sunlit = 1.0;
+              #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+              sunlit = receiveShadow ? getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowIntensity, directionalLightShadows[0].shadowBias, directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]) : 1.0;
+              #endif
+              outgoingLight += directionalLights[0].color * (0.55 * pow(sd, 500.0) + 0.07 * pow(sd, 48.0)) * gloss * sunlit * mix(1.0, 0.35, ageM);
+            }
+            #endif
+          } else if ((ek > 12.5 && ek < 13.5) || (ek > 16.5 && ek < 17.5)) {
+            float bright = dot(diffuseColor.rgb, vec3(0.33));
+            vec3 env = mirrorOf(R, ek > 16.5 ? 1.0 : 1.6) * under;
+            // Chrome mirrors the street in its own tint; gloss black only at an angle.
+            outgoingLight = bright > 0.35 ? mix(outgoingLight, env * diffuseColor.rgb * 1.2, ek > 16.5 ? 0.72 : 0.85) : outgoingLight + env * (0.05 + 0.9 * F) * gloss;
+          }
+          else if (ek > 1.5 && ek < 2.5) outgoingLight = mix(outgoingLight, mirrorOf(R, 1.0), 0.1 + 0.85 * F);
+          else if ((ek > 3.5 && ek < 8.5) || (ek > 13.5 && ek < 14.5)) outgoingLight += mirrorOf(R, 1.5) * (0.05 + 0.6 * F) * under;
+        }
+        #include <opaque_fragment>` : `{
           // The street mirrored in the paint's clear coat, the chrome, gloss black, the rims, solid glass.
           vec3 N = normalize(normal), Vw = normalize(vViewPosition);
           vec3 R = inverseTransformDirection(reflect(-Vw, N), viewMatrix);
@@ -1016,7 +1259,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? (bus ? 'vehicle-paint-worn-plates-wreck-bus-v35' : 'vehicle-paint-worn-plates-wreck-v27') : 'vehicle-paint-worn-plates-v27');
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? (bus ? 'vehicle-paint-worn-plates-wreck-bus-v35' : 'vehicle-paint-worn-plates-wreck-v27') : 'vehicle-paint-worn-plates-v27') + (VFINE ? '-fine3' : '');
   material.userData.paint = uPaint;
   material.userData.lamps = uLamp;
   material.userData.dents = uDent;
@@ -1080,6 +1323,8 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uRain = RAIN;
     shader.uniforms.uTrait = uTrait;
+    shader.uniforms.uStreet = STREET.map;
+    shader.uniforms.uStreetK = STREET.k;
     if (wreck) {
       shader.uniforms.uPanes = { value: wreck.panes };
       shader.uniforms.uPanesB = { value: wreck.panesB };
@@ -1087,10 +1332,10 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
       shader.uniforms.uDoorZ = { value: wreck.doors };
     }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute float aHy;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${instanced ? 'attribute vec4 aDent;\nattribute float aTrait;' : `uniform vec4 uDent[${MAX_DENTS}];\nuniform float uTrait;`}\n${DENT_GLSL}\n${TRAIT_GLSL}\n${BUS_GLSL}`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHy = aHy;\nvGlassObj = position;\nvGlassN = normal;\nvTrait = ${instanced ? 'aTrait' : 'uTrait'};\n${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}\ntransformed += busDoor(position, traitDoor(vTrait));`);
+      .replace('#include <common>', `#include <common>\nattribute float aHy;\nattribute float aKind;\nvarying float vLens;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${instanced ? 'attribute vec4 aDent;\nattribute float aTrait;' : `uniform vec4 uDent[${MAX_DENTS}];\nuniform float uTrait;`}\n${DENT_GLSL}\n${TRAIT_GLSL}\n${BUS_GLSL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvHy = aHy;\nvLens = step(26.5, aKind);\nvGlassObj = position;\nvGlassN = normal;\nvTrait = ${instanced ? 'aTrait' : 'uTrait'};\n${instanced ? 'transformed += dentOf(position, aDent);' : `for (int i = 0; i < ${MAX_DENTS}; i++) transformed += dentOf(position, uDent[i]);`}\ntransformed += busDoor(position, traitDoor(vTrait));`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uNight;\nuniform float uRain;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n${RAIN_GLASS_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif\n#ifdef BUSWRECK\n${BUS_PANE_GLSL}\n#endif`)
+      .replace('#include <common>', `#include <common>\nuniform float uNight;\nuniform float uRain;\nvarying float vLens;\nvarying float vHy;\nvarying vec3 vGlassObj;\nvarying vec3 vGlassN;\nvarying float vTrait;\n${TRAIT_GLSL}\n${ENV_GLSL}\n${RAIN_GLASS_GLSL}\n#ifdef WRECK\nuniform vec4 uPanes;\nuniform vec4 uPanesB;\nuniform vec4 uShape;\nuniform vec4 uDoorZ;\n${CRACK_GLSL}\n#endif\n#ifdef BUSWRECK\n${BUS_PANE_GLSL}\n#endif`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1104,7 +1349,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
         #else
         float pane = sideways ? (go.x > 0.0 ? (frontPane ? uPanes.z : uPanes.w) : (frontPane ? uPanesB.x : uPanesB.y)) : (go.z > 0.0 ? uPanes.x : uPanes.y);
         #endif
-        if (pane > 1.5) discard;
+        if (pane > 1.5 && vLens < 0.5) discard;
         #endif
         vec3 nn = normalize(vNormal), vv = normalize(vViewPosition);
         float facing = abs(dot(nn, vv));
@@ -1115,16 +1360,20 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
         bool frontSide = abs(vGlassN.x) >= 0.5 && vGlassObj.z > 0.1;
         float tint = traitTint(vTrait);
         float film = screenGlass ? 0.0 : frontSide ? (tint > 2.5 ? 0.7 : tint > 0.5 ? 0.35 : 0.0) : (tint > 1.5 ? 0.92 : tint > 0.5 ? 0.45 : 0.0);
-        diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
-        diffuseColor.a = mix(mix(0.3, 0.88, fres), mix(0.86, 0.97, fres), film);
+        ${VFINE ? `// (Dark glass, ISSUES V48: from outside by day a car's windows are dark, the street mirrored in them; the
+        // mirroring itself is added after the lighting, below.)
+        diffuseColor.rgb = mix(vec3(0.03, 0.042, 0.048), vec3(0.014, 0.017, 0.02), film);
+        // (Clearer looked at straight on than at a slant; a dark film still lets the seats show faintly.)
+        diffuseColor.a = mix(mix(0.42, 0.93, fres), mix(0.74, 0.95, fres), film);` : `diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
+        diffuseColor.a = mix(mix(0.3, 0.88, fres), mix(0.86, 0.97, fres), film);`}
         // From 10 m out to 35 m the pane turns into glass seen from the street (ISSUES B97): a dark pane with the sky
         // lighter on its upper half, nearly opaque; up close one still sees in.
         {
           float farK = smoothstep(10.0, 35.0, length(vViewPosition));
           float upness = clamp(dot(nn, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), -1.0, 1.0);
-          vec3 farGlass = mix(vec3(0.03, 0.035, 0.04), env * 0.95, 0.35 + 0.45 * clamp(upness * 2.0 + 0.5, 0.0, 1.0));
+          vec3 farGlass = ${VFINE ? 'vec3(0.02, 0.024, 0.028)' : 'mix(vec3(0.03, 0.035, 0.04), env * 0.95, 0.35 + 0.45 * clamp(upness * 2.0 + 0.5, 0.0, 1.0))'};
           diffuseColor.rgb = mix(diffuseColor.rgb, farGlass, farK * (1.0 - film * 0.5));
-          diffuseColor.a = mix(diffuseColor.a, 0.82, farK);
+          diffuseColor.a = mix(diffuseColor.a, ${VFINE ? 'max(diffuseColor.a, 0.9)' : '0.82'}, farK);
         }
         // Rain on the glass (ISSUES B82): drops, and on the side windows the runs down from them.
         if (uRain > 0.01) {
@@ -1134,7 +1383,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
           diffuseColor.a = mix(diffuseColor.a, max(diffuseColor.a, 0.8), wetGlass);
         }
         #ifdef WRECK
-        if (pane > 0.5) {
+        if (pane > 0.5 && vLens < 0.5) {
           // Cracked: the star where it was struck, the rest of the pane gone milky.
           float mid = mix(uShape.z, uShape.w, 0.45);
           vec2 q = sideways ? go.zy : go.xy;
@@ -1146,10 +1395,28 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
           diffuseColor.rgb = mix(diffuseColor.rgb + 0.06, vec3(0.86, 0.88, 0.9), k);
           diffuseColor.a = max(diffuseColor.a, mix(0.5, 0.95, k));
         }
-        #endif`,
+        #endif
+        // A lamp's clear lens (the fine cars', ISSUES V49; kind 27): nearly nothing looked at straight, the street
+        // mirrored in it at a slant (below); no film, no cracks, never the far-off dark pane.
+        if (vLens > 0.5) { diffuseColor.rgb = vec3(0.05, 0.055, 0.06); diffuseColor.a = mix(0.06, 0.45, fres); }`,
       );
+    // The street in the glass (ISSUES V48): what a pane mirrors over what shows through it, a little head-on and
+    // nearly all at a glancing angle; the pane the more opaque the more it mirrors.
+    if (VFINE) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `{
+        vec3 gN = normalize(normal), gV = normalize(vViewPosition);
+        if (dot(gN, gV) < 0.0) gN = -gN;
+        float gF = 0.06 + 0.94 * pow(1.0 - clamp(dot(gN, gV), 0.0, 1.0), 5.0);
+        vec3 gR = inverseTransformDirection(reflect(-gV, gN), viewMatrix);
+        vec3 gEnv = mirrorOf(gR, 1.5);
+        // The sky in the top of a pane, fading down it; what is mirrored from below the horizon (the pale ground, the
+        // foot of a white wall) held back, or the pane goes milky.
+        gEnv *= mix(0.3, 1.0, smoothstep(-0.15, 0.25, gR.y)) * mix(0.6, 1.15, smoothstep(0.2, 0.9, vHy));
+        diffuseColor.a = max(diffuseColor.a, min(1.0, gF * 2.5));
+        outgoingLight = outgoingLight * (1.0 - gF) + gEnv * gF / max(diffuseColor.a, 0.3);
+      }
+      #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => (instanced ? 'vehicle-glass-dent1-v27' : wreck ? (bus ? 'vehicle-glass-wreck-bus-v35' : 'vehicle-glass-wreck-v27') : 'vehicle-glass-v27');
+  material.customProgramCacheKey = () => (VFINE ? 'fine3-' : '') + (instanced ? 'vehicle-glass-dent1-v27' : wreck ? (bus ? 'vehicle-glass-wreck-bus-v35' : 'vehicle-glass-wreck-v27') : 'vehicle-glass-v27');
   material.userData.traits = uTrait;
   return material;
 }

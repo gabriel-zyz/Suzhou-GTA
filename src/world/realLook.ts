@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-// 拟真画面的试做（用户 11-25：以一段实拍感的视频为目标，先做一小块看效果；ISSUES B192）。只有带 ?real=1 才装上，
-// 不带参数时这里什么都不改。做的事分三层，都只动「光怎么照、颜色怎么出」，不动模型：
+// 拟真画面（用户 11-25：以一段实拍感的视频为目标；ISSUES B192）。11-26 用户定为默认画面：不带参数就装上，
+// 带 ?real=0 回到原来的画面（这里什么都不改）。做的事分三层，都只动「光怎么照、颜色怎么出」，不动模型：
 //   1. 光和成像：太阳对天光的比例拉开（晒到的铺地接近白、背阴处被天空补成蓝灰，不死黑）；天空淡、地平线发白；
 //      后处理里按距离和高度加一层亮的空气（grade.ts 的 AIR）；阴影离投影物越远越虚；去掉局部锐化和加出来的反差，
 //      饱和度降下来。
@@ -10,7 +10,8 @@ import * as THREE from 'three';
 // 软阴影的查影函数来自 11-18 的试做（分支 worktree-agent-a5e4e18c850d59849 的 light2.ts）。
 
 const params = new URLSearchParams(location.search);
-export const REAL = params.get('real') === '1';
+// (The default picture since 11-26, the user's decision; `?real=0` gives the picture as it was before.)
+export const REAL = params.get('real') !== '0';
 /** ?real=1&reallayers=1|2|3：只开到第几层（出分层对照图用），默认 3。 */
 export const REAL_LAYERS = REAL ? Number(params.get('reallayers') ?? 3) : 0;
 
@@ -157,7 +158,8 @@ export function realLight(sun: THREE.DirectionalLight, sky: THREE.HemisphereLigh
   sun.color.lerp(WARM_SUN, 0.55 * w);
   sun.intensity *= THREE.MathUtils.lerp(1, KNOB.sun, w);
   // The shade is the sky's to fill (the lookup's own floor would grey it evenly).
-  sun.shadow.intensity = THREE.MathUtils.lerp(sun.shadow.intensity, 1, w);
+  // (Not under cloud: an overcast day casts no shadows, and at `w` this had left them at 0.3, check `weather`.)
+  sun.shadow.intensity = THREE.MathUtils.lerp(sun.shadow.intensity, 1, w * (1 - cloud));
   top.lerp(PALE_TOP, 0.9 * w);
   horizon.lerp(PALE_HORIZON, 0.9 * w);
   fog.lerp(PALE_AIR, 0.8 * w);

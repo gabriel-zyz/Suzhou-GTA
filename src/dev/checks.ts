@@ -17,8 +17,11 @@ import {  PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
 import { setSteering, steering } from '../vehicles/steering';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook, type Pose, type UmbrellaProbe } from '../people/figures';
 import { ON_PHONE, ownStyle, type Gait } from '../people/mocap';
-import { BIKE, STAND_LEAN, bikeCranksGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry } from '../vehicles/models';
-import { centreTopOf } from '../vehicles/cycles';
+import { BIKE, STAND_LEAN, bikeCranksGeometry, brakeGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry, rimGeometryFine } from '../vehicles/models';
+import { ebikeReady } from '../vehicles/ebikeModel';
+import { FINE_TIER, fineScooter } from '../vehicles/fineTier';
+import { centreTopOf, cycleGeometry, cycleKind } from '../vehicles/cycles';
+import { Load, loadGeometry } from '../vehicles/loads';
 import { KIND } from '../vehicles/parts';
 import { CHARACTERS, isMinor, type Role } from '../people/characters';
 import { carIn, standing } from '../people/boarding';
@@ -1011,7 +1014,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // lamp posts, knocking people down, jumping out of a moving car, ramming parked cars, rolling over,
   // smashing windows and doors, a car going up, lamps falling on cars and people, people thrown into
   // people. Each check counts the runs that went wrong.
-  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'hurt-or-argue', 'crowd-watch', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'traffic-knocks', 'explosion', 'bus-glass', 'fire-spread', 'ebike-fire', 'swim-out', 'post-falls-on', 'body-bowls', 'bodies-apart', 'rider-tumble', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
+  const physIds = ['crash-trunks', 'crash-lamps', 'ragdolls-up', 'hurt-or-argue', 'crowd-watch', 'bail-out', 'crash-momentum', 'rollover', 'glass-doors', 'traffic-knocks', 'explosion', 'bus-glass', 'fire-spread', 'ebike-fire', 'swim-out', 'post-falls-on', 'body-bowls', 'bodies-apart', 'rider-tumble', 'board-in-out', 'lift-fallen', 'kickstand', 'pedal-feet', 'green-pipe', 'car-budget', 'car-budget-fine', 'boot-pops', 'cycle-back', 'cycle-bail', 'jack-still'];
   if (!only || physIds.some((id) => only.includes(id))) {
     const random = Math.random;
     Math.random = seeded(3);
@@ -2092,6 +2095,43 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const bus = busGeometry();
       if (tris(bus.body) > 12000 || tris(busWheel()) > 1200 || tris(bus.far) > 800 || broken(bus.body) || broken(bus.glass) || broken(bus.far)) overBudget.push(`公交 ${Math.round(tris(bus.body))}/${Math.round(tris(busWheel()))}/${Math.round(tris(bus.far))}`);
       await check('car-budget', () => ({ value: overBudget.length, detail: [`${CARS.length} 种车、公交`, ...overBudget.slice(0, 8)] }));
+
+      // V49：精细档（离镜头最近的一两辆，fineTier.ts）另有一套预算：轿车车身连玻璃 40000、整车带轮和刹车 50000、
+      // 一个轮子（胎加毂）4000；踏板电动车整车加外卖箱 20000（骑手不算）。同一辆车的精细档和中档外轮廓要对得上
+      // （包围盒各边差 4 cm 以内：后视镜、把手这些小件形状不同），换的时候才不跳；没有坏点。
+      const overFine: string[] = [];
+      let fineBody = 0, fineWhole = 0, fineWheel = 0, fineOff = 0, fineCars = 0;
+      const RIMS = ['five', 'twin', 'multi', 'aero', 'steel', 'lux', 'sport', 'spoke'] as const;
+      for (const r of RIMS) { const n = tris(rimGeometryFine(r)); fineWheel = Math.max(fineWheel, n); if (n > 4000 || broken(rimGeometryFine(r))) overFine.push(`轮 ${r} ${Math.round(n)}`); }
+      CARS.forEach((c, m) => {
+        const geo = carGeometry(m), fine = geo.fine;
+        if (!fine) return;
+        fineCars++;
+        const rim = c.rim ?? 'five', brake = brakeGeometry(rim);
+        const body = tris(fine.body) + tris(fine.glass), whole = body + carLayout(m).spots.length * (tris(rimGeometryFine(rim)) + (brake ? tris(brake) : 0));
+        const a = fine.body.boundingBox!, b = geo.body.boundingBox!;
+        const sides = (['x', 'y', 'z'] as const).flatMap((k) => [[`${k}-`, a.min[k] - b.min[k]], [`${k}+`, a.max[k] - b.max[k]]] as [string, number][]);
+        const off = Math.max(...sides.map((q) => Math.abs(q[1]))), where = sides.reduce((w, q) => (Math.abs(q[1]) > Math.abs(w[1]) ? q : w))[0];
+        fineBody = Math.max(fineBody, body); fineWhole = Math.max(fineWhole, whole); fineOff = Math.max(fineOff, off);
+        if (body > 40000 || whole > 50000 || off > 0.04 || broken(fine.body) || broken(fine.glass)) overFine.push(`${c.name} ${Math.round(body)}/${Math.round(whole)}，外轮廓差 ${(off * 100).toFixed(1)} cm（${where}）`);
+      });
+      await ebikeReady;
+      const sc = fineScooter();
+      const scooter = sc ? tris(sc.parked) + tris(sc.steer) + tris(sc.wheelF) + tris(sc.wheelR) + tris(sc.box) : 0;
+      if (!sc || scooter > 20000 || [sc.parked, sc.steer, sc.wheelF, sc.wheelR, sc.box].some(broken)) overFine.push(sc ? `电动车加箱子 ${Math.round(scooter)}` : '电动车模型 ebike.glb 没读到');
+      // The scooter and its box against the ordinary ones (the step-through standing with its wheels, loads.ts's box): the same outline too.
+      let scooterOff = 0, boxOff = 0;
+      if (sc) {
+        const boxOf = (gs: THREE.BufferGeometry[]) => { const b = new THREE.Box3(); for (const q of gs) { q.computeBoundingBox(); b.union(q.boundingBox!); } return b; };
+        const gap = (a: THREE.Box3, b: THREE.Box3) => Math.max(...(['x', 'y', 'z'] as const).flatMap((k) => [Math.abs(a.min[k] - b.min[k]), Math.abs(a.max[k] - b.max[k])]));
+        const [wf, wr] = cycleKind(VehicleType.EBike, 0).wheels;
+        const whole = boxOf([sc.parked, sc.wheelF.clone().translate(wf.x, wf.y, wf.z), sc.steer.clone().translate(wf.x, wf.y, wf.z), sc.wheelR.clone().translate(wr.x, wr.y, wr.z)]);
+        scooterOff = gap(whole, boxOf([cycleGeometry(VehicleType.EBike, 0, true)]));
+        boxOff = gap(boxOf([sc.box]), boxOf([loadGeometry(Load.Delivery)]));
+        if (scooterOff > 0.04 || boxOff > 0.04) overFine.push(`电动车外轮廓和中档差 ${(scooterOff * 100).toFixed(1)} cm、外卖箱差 ${(boxOff * 100).toFixed(1)} cm`);
+      }
+      if (FINE_TIER.cars > 2 || FINE_TIER.cycles > 2) overFine.push(`同时 ${FINE_TIER.cars} 辆车、${FINE_TIER.cycles} 辆两轮车（各不超过 2）`);
+      await check('car-budget-fine', () => ({ value: overFine.length, detail: [`${fineCars} 种车有精细档：车身连玻璃最多 ${Math.round(fineBody)}、整车最多 ${Math.round(fineWhole)}、轮子最多 ${Math.round(fineWheel)}，和中档外轮廓最多差 ${(fineOff * 100).toFixed(1)} cm；电动车加箱子 ${Math.round(scooter)}，和中档外轮廓差 ${(scooterOff * 100).toFixed(1)} cm、箱子差 ${(boxOff * 100).toFixed(1)} cm`, ...overFine.slice(0, 16)] }));
 
       // V21：轿车追尾 11 m/s：被撞车的后备厢盖弹开（盖子立起来）；4 m/s 碰一下不开。
       const boots: [number, number][] = [];

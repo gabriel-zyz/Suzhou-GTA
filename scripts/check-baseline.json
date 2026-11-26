@@ -207,6 +207,10 @@
     "max": 0,
     "since": "2026-10-19"
   },
+  "car-budget-fine": {
+    "max": 0,
+    "since": "2026-11-27"
+  },
   "boot-pops": {
     "max": 0,
     "since": "2026-10-19"

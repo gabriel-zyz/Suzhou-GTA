@@ -3,7 +3,7 @@ import {
   BIKE, CENTRE_TOP, VehicleType, WHEELS, bikeCranksGeometry, centreStandPart, ebikeGeometry, ownBikeGeometry, riddenBikeGeometry, vehicleGeometry, vehicleGeometryFar, wheelGeometry,
   type WheelSpot,
 } from './models';
-import { AMBER, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, beam, box, merge, mirrored, part, profile } from './parts';
+import { AMBER, BODY, CHROME, DARK, DRL, GLASS, KIND, LIGHT, RIM, RUBBER, TAIL, TRIM, VFINE, beam, box, merge, mirrored, part, profile, tyre } from './parts';
 
 // The kinds of two-wheeler beyond the first of each (ISSUES V21): besides the step-through e-bike,
 // the 新国标 e-bikes (a thin frame, pedals, a basket, a rack) and the rounded scooters with an LED
@@ -249,7 +249,8 @@ function scooterWheel(id: string): THREE.BufferGeometry {
     const R = id === 'sport' ? 0.24 : 0.23, W = id === 'sport' ? 0.11 : 0.095;
     const disc = (r: number, t: number, color: string, kind?: number) => part(new THREE.CylinderGeometry(r, r, t, 12).rotateZ(Math.PI / 2), color, 0, 0, 0, kind);
     const rim = id === 'sport' ? '#b48a3c' : id === 'retro' ? '#c9ccd0' : '#2a2c30';
-    const parts = [disc(R, W, RUBBER), disc(R * 0.7, W + 0.006, '#1a1b1d')];
+    // (A round tyre with shoulders on the finer ones, ISSUES V48.)
+    const parts = VFINE ? [tyre(R, W, R * 0.7, 20), disc(R * 0.72, W * 0.84, '#1a1b1d')] : [disc(R, W, RUBBER), disc(R * 0.7, W + 0.006, '#1a1b1d')];
     if (id === 'retro') parts.push(disc(R * 0.62, W + 0.012, rim, KIND.rim), part(new THREE.SphereGeometry(0.05, 8, 4).scale(0.6, 1, 1), CHROME, 0, 0, 0, KIND.chrome));
     else {
       // Five spokes (the sporty ones' gold, the plain ones' black), a ring at the rim, the hub.

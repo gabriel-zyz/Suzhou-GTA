@@ -11,6 +11,7 @@ import { CHARACTERS, HERO, HOLD_PROP, SKIN_FABRIC, TINTED, isMinor, paintAtlases
 import { AnimalBatch } from './animals';
 import { BONE, newMocapPose, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
+import { ebikeModel } from '../vehicles/ebikeModel';
 import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
 import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
@@ -39,6 +40,25 @@ export interface Look {
   coat?: boolean;
   /** Indoors (in a shop): never puts up an umbrella. */
   indoor?: boolean;
+  /** Riding an e-bike: a helmet on (ISSUES V49), unless they wear a hat of their own; its colour by who they are. */
+  helmet?: boolean;
+}
+
+/** The colours riders' helmets come in. */
+const HELMETS = ['#e9e7e2', '#2a2c30', '#b3232a', '#2d5aa0', '#e2b224', '#f2b8c6', '#8fbf9f'].map((c) => new THREE.Color(c));
+
+/**
+ * The fine helmet out of the scooter's model (scripts/blender/ebike.py, vehicles/ebikeModel.ts), as a hat for a head
+ * of the figures' own size: its shell white for the wearer's colour, the rest as modelled. Null without the model.
+ */
+function fineHelmet(): THREE.BufferGeometry | null {
+  const m = ebikeModel()?.helmet;
+  if (!m) return null;
+  const g = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color']) g.setAttribute(name, m.getAttribute(name).clone());
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(m.getAttribute('position').count * 2), 2));
+  // (A size up, over the hair; a little forward and down onto the brow.)
+  return g.scale(1.12, 1.1, 1.1).translate(0, 0.012, 0.004);
 }
 
 /** Umbrellas and raincoats in the rain (art-style「下雨」: 路人六成打伞，骑电动车的穿雨披). */
@@ -1283,7 +1303,7 @@ function partList(): [string, MaterialKey, number, (d: Detail) => THREE.BufferGe
     ...HAIR_KINDS.map((k) => [`hair_${k}`, 'hair', 1, (d: Detail) => hairGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     // The player's, grown on the real skull (heroHair.ts): near only.
     ['hair_hero', 'hair', 1, (d) => (d.fine ? heroHairGeometry(bodyShapes()?.m) : null)],
-    ...HAT_KINDS.map((k) => [`hat_${k}`, 'prop', 1, (d: Detail) => hatGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
+    ...HAT_KINDS.map((k) => [`hat_${k}`, 'prop', 1, (d: Detail) => (k === 'helmet' && d.fine && fineHelmet()) || hatGeometry(k, d)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
     ...PROPS.map((k) => [`prop_${k}`, k === 'aviators' ? 'gloss' : 'prop', 1, (d: Detail) => (d.fine || !NEAR_ONLY.includes(k) ? propGeometry(k, d) : null)] as [string, MaterialKey, number, (d: Detail) => THREE.BufferGeometry | null]),
   ];
 }
@@ -1899,6 +1919,7 @@ export class FigureBatch {
     if (!body) set.put('head', head, WHITE, rg.faceTile);
     if (rg.hair && !rg.hairFitted) this.putHair(set, rg, head, pose);
     if (rg.hat) set.put(rg.hat, head, rg.hatColor);
+    else if (look.helmet) set.put('hat_helmet', head, hero ? HELMETS[2] : HELMETS[Math.floor(look.type * 3 + look.scale * 977) % HELMETS.length]);
 
     for (const side of [1, -1]) {
       const left = side > 0;

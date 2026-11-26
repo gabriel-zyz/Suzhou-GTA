@@ -13,6 +13,9 @@ import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { boxMatrix, rattleMatrix, type Rattle } from './rattle';
 import { LOAD_FEEL, Load, loadGeometry, pickLoad } from './loads';
 import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
+import { FINE_TIER, FineCar, FineCycle, brakeMatrix, fineCycleKind, fineScooter, fineTier } from './fineTier';
+import { hasFine } from './cars';
+import { brakeGeometry, rimGeometryFine } from './models';
 
 const CHUNK_SIZE = 200;
 const GRID = 20;
@@ -279,6 +282,10 @@ export interface Vehicle {
   transient?: boolean;
   /** A public bike's lock in its dock (ISSUES V39), while it stands there. */
   dock?: DockSlot;
+  /** Drawn fine now (fineTier.ts, ISSUES V49): a standalone one's meshes changed to the fine ones (`brakes`: its wheels' brakes); a parked one out of its batch, a FineCar in its place (`lent`). */
+  fine?: boolean;
+  brakes?: THREE.Mesh[];
+  lent?: boolean;
 }
 
 /** A lock in a public bike dock (苏州公共自行车, amenities.ts Dock, ISSUES V39): where a bike stands in it, front wheel in. */
@@ -427,6 +434,13 @@ export class Fleet {
   private readonly parkedCycles: Vehicle[] = [];
   private lodTimer = 0;
   private readonly lodMatrix = new THREE.Matrix4();
+  /** The parked cars drawn fine (fineTier.ts): one stand-in each, made when first wanted. */
+  private readonly fineParked: FineCar[] = [];
+  private readonly fineStood: FineCycle[] = [];
+  /** Whether any standalone vehicle is drawn fine now (so they are put back when the tier is switched off). */
+  private fineLoose = false;
+  private readonly fineWheels = Array.from({ length: 4 }, () => new THREE.Matrix4());
+
   /** The loads on the parked e-bikes near enough to be seen (ISSUES V42), a mesh for each kind of load, filled by lodUpdate. */
   private readonly parkedLoads = new Map<Load, THREE.InstancedMesh>();
   private readonly loadMatrix = new THREE.Matrix4();
@@ -727,6 +741,7 @@ export class Fleet {
 
   /** Switches each parked car, e-bike and bike to the version for its distance from the camera at `eye`, a few times a second. */
   lodUpdate(dt: number, eye: THREE.Vector3): void {
+    this.fineStep(eye);
     this.lodTimer -= dt;
     if (this.lodTimer > 0) return;
     this.lodTimer = 0.25;
@@ -743,6 +758,140 @@ export class Fleet {
     }
   }
 
+  /**
+   * The fine tier (fineTier.ts, ISSUES V49), every frame: offers the standalone and the parked cars near the camera at
+   * `eye`, has the choice made (traffic has offered its own by now), and draws the chosen ones of its own fine: a
+   * standalone car by its meshes' geometry, a parked one by a stand-in while its place in the batch is hidden.
+   */
+  private fineStep(eye: THREE.Vector3): void {
+    if (!fineTier.on && !this.fineLoose && !this.fineParked.some((f) => f.owner) && !this.fineStood.some((f) => f.owner)) return;
+    this.fineLoose = false;
+    const delivery = (v: Vehicle) => !!v.box && (v.load ?? Load.Delivery) === Load.Delivery;
+    const kindOf = (v: Vehicle) => (v.type === VehicleType.Car ? (hasFine(v.model) ? 'car' as const : null) : fineCycleKind(v.type, v.variant ?? 0, delivery(v)) ? 'cycle' as const : null);
+    const far2 = FINE_TIER.leave * FINE_TIER.leave;
+    for (const v of this.free) {
+      const kind = kindOf(v);
+      if (!kind || !v.object || !v.object.visible) continue;
+      const d2 = v.object.position.distanceToSquared(eye);
+      // (The one the player is in or on goes first: the player's figure is a child of its object, player.ts mount.)
+      const mine = v.object.children.some((c) => c.userData.player);
+      if (mine || d2 < far2) fineTier.offer(kind, v, Math.sqrt(d2), mine);
+    }
+    this.forEachNear(eye.x, -eye.z, FINE_TIER.leave, (v) => {
+      const kind = kindOf(v);
+      if (!kind || !v.instance || v.instance.near === undefined) return;
+      const dx = v.x - eye.x, dy = v.y + eye.z, dz = v.z + 0.7 - eye.y;
+      fineTier.offer(kind, v, Math.hypot(dx, dy, dz));
+    });
+    fineTier.settle();
+    for (const v of this.free) {
+      const kind = kindOf(v);
+      if (!kind || !v.object) continue;
+      if (kind === 'car') this.setFine(v, fineTier.has(kind, v));
+      else this.setFineCycle(v, fineTier.has(kind, v));
+      if (v.fine) this.fineLoose = true;
+      if (v.fine && v.brakes && v.wheels && v.sway) v.brakes.forEach((b, i) => { if (v.wheels![i]) brakeMatrix(b.matrix, v.wheels![i].matrix, v.sway!.spin); });
+    }
+    // The parked scooters, as the parked cars below.
+    for (const f of this.fineStood) {
+      const v = f.owner as Vehicle | null;
+      if (v && fineTier.has('cycle', v) && v.instance) continue;
+      if (v) { v.lent = undefined; this.lodTimer = 0; }
+      f.hide();
+    }
+    this.forEachNear(eye.x, -eye.z, FINE_TIER.leave, (v) => {
+      if (v.lent || !v.instance || v.instance.near === undefined || !isCycle(v.type) || !fineTier.has('cycle', v)) return;
+      const kind = fineCycleKind(v.type, v.variant ?? 0, delivery(v));
+      let f = this.fineStood.find((o) => !o.owner);
+      if (!f && this.fineStood.length < FINE_TIER.cycles) { f = new FineCycle(); this.fineStood.push(f); this.group.add(f.group); }
+      if (!kind || !f || !f.dress(kind === 'full', v.variant ?? 0, v.color, true, delivery(v) ? v.box! : null)) return;
+      f.owner = v;
+      v.lent = true;
+      this.lodTimer = 0;
+      const m = this.lodMatrix;
+      (v.instance.meshes[0] as THREE.BatchedMesh).getMatrixAt(v.instance.index, m);
+      spotsOf(v).forEach((w, i) => { if (i < 2) this.fineWheels[i].copy(m).multiply(this.loadMatrix.makeTranslation(w.x, w.y, w.z)); });
+      f.place(m, this.fineWheels, 0, this.fineWheels[2].copy(m).multiply(boxMatrix(this.loadMatrix, null, rackOf(v))));
+    });
+    // The parked ones: a stand-in while chosen, back into the batch after.
+    for (const f of this.fineParked) {
+      const v = f.owner as Vehicle | null;
+      if (v && fineTier.has('car', v) && v.instance) continue;
+      if (v) { v.lent = undefined; this.lodTimer = 0; }
+      f.hide();
+    }
+    this.forEachNear(eye.x, -eye.z, FINE_TIER.leave, (v) => {
+      if (v.lent || !v.instance || v.instance.near === undefined || v.type !== VehicleType.Car || !fineTier.has('car', v)) return;
+      let f = this.fineParked.find((o) => !o.owner);
+      if (!f && this.fineParked.length < FINE_TIER.cars) { f = new FineCar(); this.fineParked.push(f); this.group.add(f.group); }
+      if (!f || !f.dress(v.model, v.color, v.traits ?? 0)) return;
+      f.owner = v;
+      v.lent = true;
+      this.lodTimer = 0;
+      f.lamps.set(0, 0, 0, plateLamp(v));
+      for (const d of f.dents) d.set(0, 0, 0, 0);
+      const m = this.lodMatrix;
+      (v.instance.meshes[0] as THREE.BatchedMesh).getMatrixAt(v.instance.index, m);
+      const spots = wheelSpots(VehicleType.Car, v.model);
+      spots.forEach((w, i) => { if (i < 4) this.fineWheels[i].copy(m).multiply(this.loadMatrix.makeScale(w.k ?? 1, w.k ?? 1, w.k ?? 1).setPosition(w.x, w.y, w.z)); });
+      f.place(m, this.fineWheels, 0);
+    });
+  }
+
+  /**
+   * A standalone e-bike's meshes changed to the fine ones, or back: the fine scooter's body and wheels on the
+   * step-through (its lower fork and front mudguard a part of their own that steers with the front wheel, kept in
+   * `brakes`), and the fine delivery box on any that carries one.
+   */
+  private setFineCycle(v: Vehicle, on: boolean): void {
+    if (!!v.fine === on || !v.object) return;
+    const s = fineScooter(), variant = v.variant ?? 0;
+    if (on && !s) return;
+    v.fine = on || undefined;
+    const box = v.object.getObjectByName('box') as THREE.Mesh | undefined;
+    if (box && (v.load ?? Load.Delivery) === Load.Delivery) box.geometry = on ? s!.box : loadGeometry(Load.Delivery);
+    if (variant) return;
+    v.object.geometry = on ? s!.bare : cycleGeometry(v.type, variant, false, true);
+    (v.wheels ?? []).forEach((w, i) => { (w as THREE.Mesh).geometry = on ? (i ? s!.wheelR : s!.wheelF) : cycleWheel(v.type, variant); });
+    for (const b of v.brakes ?? []) v.object.remove(b);
+    v.brakes = undefined;
+    if (on && v.wheels?.length) {
+      const fork = new THREE.Mesh(s!.steer, v.object.material);
+      fork.name = 'fork';
+      fork.matrixAutoUpdate = false;
+      fork.castShadow = true;
+      if (v.sway) brakeMatrix(fork.matrix, v.wheels[0].matrix, v.sway.spin);
+      v.object.add(fork);
+      v.brakes = [fork];
+    }
+  }
+
+  /** A standalone car's meshes changed to the fine ones (and its wheels' brakes put in), or back. */
+  private setFine(v: Vehicle, on: boolean): void {
+    if (!!v.fine === on || !v.object) return;
+    const g = carGeometry(v.model), fine = on ? g.fine : null;
+    if (on && !fine) return;
+    v.fine = on || undefined;
+    v.object.geometry = fine ? fine.body : g.body;
+    const glass = v.object.getObjectByName('glass') as THREE.Mesh | undefined;
+    if (glass) glass.geometry = fine ? fine.glass : g.glass;
+    const rim = rimOf(v.model);
+    for (const w of v.wheels ?? []) (w as THREE.Mesh).geometry = on ? rimGeometryFine(rim) : rimGeometry(rim);
+    for (const b of v.brakes ?? []) v.object.remove(b);
+    v.brakes = undefined;
+    const brake = on ? brakeGeometry(rim) : null;
+    if (brake && v.wheels) {
+      v.brakes = v.wheels.map((w) => {
+        const b = new THREE.Mesh(brake, v.object!.material);
+        b.name = 'brake';
+        b.matrixAutoUpdate = false;
+        if (v.sway) brakeMatrix(b.matrix, w.matrix, v.sway.spin);
+        v.object!.add(b);
+        return b;
+      });
+    }
+  }
+
   /** The loads on the parked e-bikes within LOAD_NEAR of the camera at `eye`, on their racks (ISSUES V42). */
   private placeLoads(eye: THREE.Vector3): void {
     if (!this.parkedLoads.size) return;
@@ -750,7 +899,7 @@ export class Fleet {
     const m = this.lodMatrix, foot = this.loadMatrix;
     for (const v of this.parkedCycles) {
       const inst = v.instance, mesh = v.load ? this.parkedLoads.get(v.load) : undefined;
-      if (!inst || !mesh || !v.box) continue;
+      if (!inst || !mesh || !v.box || (v.lent && v.load === Load.Delivery)) continue;
       const dx = v.x - eye.x, dy = v.y + eye.z;
       if (dx * dx + dy * dy > LOAD_NEAR * LOAD_NEAR) continue;
       (inst.meshes[0] as THREE.BatchedMesh).getMatrixAt(inst.index, m);
@@ -772,11 +921,12 @@ export class Fleet {
       const inst = v.instance;
       if (!inst || inst.near === undefined) continue;
       const dx = v.x - eye.x, dy = v.y + eye.z, r2 = dx * dx + dy * dy;
-      const lod = r2 < n ? 0 : r2 < f ? 1 : r2 < d ? 2 : 3;
-      if (lod === 0 && cars) {
+      // (One lent to the fine tier is hidden in the batch, its windows too: its stand-in has its own.)
+      const real = r2 < n ? 0 : r2 < f ? 1 : r2 < d ? 2 : 3, lod = v.lent ? 3 : real;
+      if (real === 0 && cars) {
         this.nearParked.push(v);
         const glass = this.parkedGlass[v.model];
-        if (glass) {
+        if (glass && !v.lent) {
           (inst.meshes[0] as THREE.BatchedMesh).getMatrixAt(inst.index, m);
           (glass.geometry.getAttribute('aTrait') as THREE.InstancedBufferAttribute).setX(glass.count, v.traits ?? 0);
           glass.setMatrixAt(glass.count++, m);
@@ -855,6 +1005,7 @@ export class Fleet {
     if (glassGeometry?.getAttribute('position').count) {
       const glass = new THREE.Mesh(glassGeometry, vehicleGlassMaterial({ dents: v.dents, wreck: v.wreck, traits, bus }));
       glass.renderOrder = 1;
+      glass.name = 'glass';
       object.add(glass);
     }
     const spots = spotsOf(v);
@@ -912,6 +1063,10 @@ export class Fleet {
     this.free.push(v);
     this.group.add(object);
     this.sync(v);
+    // (Taken while it was drawn fine as a parked car: fine from its first frame on its own.)
+    v.lent = undefined;
+    if (car && fineTier.has('car', v)) this.setFine(v, true);
+    else if (isCycle(v.type) && fineTier.has('cycle', v)) this.setFineCycle(v, true);
     return object;
   }
 

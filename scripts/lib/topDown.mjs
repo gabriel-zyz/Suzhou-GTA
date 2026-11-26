@@ -113,7 +113,10 @@ export async function openTopDown({ clip = 2, shadows = true, query = '', port =
       return r.result.value;
     };
     await send('Page.enable');
-    await send('Page.navigate', { url: `${server.resolvedUrls.local[0]}?force${query ? `&${query}` : ''}` });
+    // (real=0: the colours each kind of surface is told by were calibrated on the picture before the realistic look
+    // became the default, 11-26; this view checks where each surface lies, not how it is shaded, ISSUES B192.
+    // TOPDOWN_REAL=1 in the environment draws it under the default look, to see what that look puts on the roads.)
+    await send('Page.navigate', { url: `${server.resolvedUrls.local[0]}?force${process.env.TOPDOWN_REAL ? '' : '&real=0'}${query ? `&${query}` : ''}` });
     for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
     await sleep(1500);
     await evaluate(topDownPage(clip, shadows));

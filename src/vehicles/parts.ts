@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // The pieces every vehicle model is put together from (models.ts, cars.ts): parts of one colour, each
 // tagged with what it's made of for the shader (vehicleMaterial), merged into one geometry.
@@ -16,6 +16,20 @@ export const BIKE = {
   wheel: 0.3, front: 0.55, rear: -0.52, bb: [0.27, -0.05] as const, crank: 0.16, pedalX: 0.14,
   saddle: [0.83, -0.27] as const, saddleTop: 0.035, grip: [1.0, 0.26] as const, gripX: 0.27, gear: 0.5, ready: Math.PI - 0.6,
 };
+
+/**
+ * The finer vehicles (ISSUES V48, the user 11-27): the street's own reflection in the paint, chrome and glass, dark
+ * windows, black tyres, rounder wheels, the rounder scooters and delivery box. `?vfine=0` gives them as they were
+ * (for before-and-after pictures and frame times).
+ */
+export const VFINE = new URLSearchParams(location.search).get('vfine') !== '0';
+
+/**
+ * The fine tier (ISSUES V49, the user 11-27): the one or two cars and two-wheelers nearest the player are drawn from a
+ * much finer body (fineTier.ts), the rest as before. `?vnear=0` draws everything as before (for before-and-after
+ * pictures and frame times); it goes with VFINE, whose paint and glass it is built for.
+ */
+export const VNEAR = VFINE && new URLSearchParams(location.search).get('vnear') !== '0';
 
 /** Painted panels: the only colour the paint multiplies. */
 export const BODY = '#ffffff';
@@ -47,10 +61,10 @@ export const CABIN = '#2b2c2f';
  * green plates: a new-energy car has none), 13 chrome or gloss black (it mirrors the street: V21),
  * 14 a screen in the dashboard (lit while the car is), 15 and 16 the red and blue of a beacon (they
  * flash while the sirens are on), 17 a wheel's rim (polished metal), from 18 the eight things a car may or
- * may not carry (prop slots: shown by the car's traits, cars.ts carTraits), and 26 the inside of a
- * bus, lit after dark while it runs (bus.ts).
+ * may not carry (prop slots: shown by the car's traits, cars.ts carTraits), 26 the inside of a
+ * bus, lit after dark while it runs (bus.ts), and 27 a lamp's clear lens (in the glass's mesh: the fine cars', ISSUES V49).
  */
-export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11, pipe: 12, chrome: 13, screen: 14, beaconRed: 15, beaconBlue: 16, rim: 17, prop0: 18, litCabin: 26 } as const;
+export const KIND = { trim: 0, paint: 1, glass: 2, rubber: 3, lamp: 4, tail: 5, indicator: 6, reverse: 7, drl: 8, cabin: 9, sign: 10, plate: 11, pipe: 12, chrome: 13, screen: 14, beaconRed: 15, beaconBlue: 16, rim: 17, prop0: 18, litCabin: 26, lens: 27 } as const;
 
 export function kindOf(color: string): number {
   if (color === BODY) return KIND.paint;
@@ -104,18 +118,55 @@ export function beam(a: number[], b: number[], w: number, h: number, color: stri
 
 /** A side profile ([z, y] points, counter-clockwise) extruded across the width, centred on x. */
 export function profile(points: [number, number][], width: number, color: string, x = 0, bevel = 0): THREE.BufferGeometry {
+  // (The outline's corners cut round once on the finer vehicles, ISSUES V48: a panel drawn with seven points came out
+  // as seven flat faces seen from the side. Once is enough with the normals smoothed below; twice doubled the
+  // triangles for no difference to the eye.)
+  if (VFINE && bevel > 0) points = points.flatMap(([z, y], i) => { const [z1, y1] = points[(i + 1) % points.length]; return [[z + (z1 - z) * 0.25, y + (y1 - y) * 0.25], [z + (z1 - z) * 0.75, y + (y1 - y) * 0.75]] as [number, number][]; });
   const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
+  // (On the finer vehicles, ISSUES V48, a panel's flanks round over across its width, up to 11 cm of it each side, while
+  // its outline grows only by the bevel as before: a scooter's apron and tail read as moulded shells, not as slabs
+  // with chamfered edges.)
+  const across = VFINE && bevel > 0 ? Math.max(bevel, Math.min(width * 0.28, 0.11)) : bevel;
   const g = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.01, width - 2 * bevel),
+    depth: Math.max(0.01, width - 2 * across),
     bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
+    bevelThickness: across,
     bevelSize: bevel,
-    bevelSegments: 2,
+    bevelSegments: VFINE && across >= 0.06 ? 3 : 2,
     curveSegments: 4,
   });
   // Shape x -> z, shape y -> y, extrusion -> x.
   g.rotateY(-Math.PI / 2);
-  return part(g, color, x + width / 2 - bevel, 0, 0);
+  // (Smooth across the rounding, creased only at real edges: faceted, each little face mirrored its own bit of street.)
+  return part(VFINE && bevel > 0 ? toCreasedNormals(g, 0.9) : g, color, x + width / 2 - across, 0, 0);
+}
+
+/**
+ * A box w × h × d with every edge rounded to about r (ISSUES V48), its middle at (x, y, z): a rectangle with rounded
+ * corners, extruded with a bevel of the same size.
+ */
+export function roundedBox(w: number, h: number, d: number, r: number, color: string, x = 0, y = 0, z = 0, kind?: number): THREE.BufferGeometry {
+  const a = w / 2 - r, b = h / 2 - r, c = Math.min(r, a, b);
+  const shape = new THREE.Shape();
+  shape.moveTo(-a + c, -b);
+  shape.lineTo(a - c, -b); shape.quadraticCurveTo(a, -b, a, -b + c);
+  shape.lineTo(a, b - c); shape.quadraticCurveTo(a, b, a - c, b);
+  shape.lineTo(-a + c, b); shape.quadraticCurveTo(-a, b, -a, b - c);
+  shape.lineTo(-a, -b + c); shape.quadraticCurveTo(-a, -b, -a + c, -b);
+  const depth = Math.max(0.004, d - 2 * r);
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelSegments: 2, curveSegments: 3 });
+  g.translate(0, 0, -depth / 2);
+  return part(toCreasedNormals(g, 0.75), color, x, y, z, kind);
+}
+
+/**
+ * A tyre turned round the axle (along x, through the origin; ISSUES V48): radius R, W across, the rim's seat at Rr;
+ * a flat tread, round shoulders, the sidewalls bulging a little. `segments` round it.
+ */
+export function tyre(R: number, W: number, Rr: number, segments: number): THREE.BufferGeometry {
+  const h = W / 2, wall = R - Rr;
+  const prof = [[Rr, -h * 0.8], [Rr + wall * 0.45, -h], [R - wall * 0.22, -h * 0.9], [R, -h * 0.55], [R, h * 0.55], [R - wall * 0.22, h * 0.9], [Rr + wall * 0.45, h], [Rr, h * 0.8]];
+  return part(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), segments).rotateZ(-Math.PI / 2), RUBBER);
 }
 
 /** The attributes every vehicle geometry has, and their sizes. */
