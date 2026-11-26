@@ -19,7 +19,8 @@ import { REAL_LAYERS } from './realLook';
 // (and the hedges, which are buildings.ts's).
 
 /** The new trees are in use. */
-export const REAL_TREES = REAL_LAYERS >= 3;
+/** (`?rtrees=0`: the old trees under the rest of the look, for measuring what the new ones cost.) */
+export const REAL_TREES = REAL_LAYERS >= 3 && new URLSearchParams(location.search).get('rtrees') !== '0';
 
 type Cell = readonly [number, number];
 /** The atlas's cells (column, row; 4 × 4), as leaf_twigs.py lays them out. */
@@ -730,7 +731,17 @@ export function realTreeDepth(): THREE.MeshDepthMaterial {
         #endif
         leafWorld = modelMatrix * leafWorld;
         // (The shadow camera's right and up: the plane square to the sun, whatever the camera's place.)
-        vLeafSun = vec3( dot( vec3( viewMatrix[ 0 ][ 0 ], viewMatrix[ 1 ][ 0 ], viewMatrix[ 2 ][ 0 ] ), leafWorld.xyz ), dot( vec3( viewMatrix[ 0 ][ 1 ], viewMatrix[ 1 ][ 1 ], viewMatrix[ 2 ][ 1 ] ), leafWorld.xyz ), bark.z );
+        // (Measured from the tree's own foot, not the map's origin: the sun turns all day, and measured from the origin
+        // the pattern of holes slid metres a second through every crown far from it, the shadows swimming on the ground
+        // (the user, 11-26). From the foot it drifts a centimetre or two a second at the crown's edge, as the sun's own.)
+        vec4 leafFoot = vec4( 0.0, 0.0, 0.0, 1.0 );
+        #ifdef USE_INSTANCING
+          leafFoot = instanceMatrix * leafFoot;
+        #endif
+        leafFoot = modelMatrix * leafFoot;
+        vec3 leafRel = leafWorld.xyz - leafFoot.xyz;
+        vec2 leafSeed = fract( leafFoot.xz * vec2( 0.137, 0.291 ) ) * 37.0;
+        vLeafSun = vec3( dot( vec3( viewMatrix[ 0 ][ 0 ], viewMatrix[ 1 ][ 0 ], viewMatrix[ 2 ][ 0 ] ), leafRel ) + leafSeed.x, dot( vec3( viewMatrix[ 0 ][ 1 ], viewMatrix[ 1 ][ 1 ], viewMatrix[ 2 ][ 1 ] ), leafRel ) + leafSeed.y, bark.z );
       }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>

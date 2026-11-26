@@ -7,7 +7,7 @@ import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 import { realLeaf } from './realLook';
-import { realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
+import { REAL_TREES, realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
 import { REAL_GREENS, realShrubDepth } from './realGreens';
 
 /**
@@ -18,7 +18,10 @@ import { REAL_GREENS, realShrubDepth } from './realGreens';
 const TREE_LAMP = 0.5;
 
 /** Trees are grouped into tiles this big: one InstancedMesh per kind per tile, so frustum culling skips distant ones. */
-const TREE_TILE = 220;
+// (?real=1: the new trees have four times the triangles, and a 220 m tile within 70 m of the camera drew every one of them,
+// in the view and in both of the sun's shadow maps; at 110 m the stand-ins take over at much the same distance with
+// well under half as many full trees drawn, ISSUES B192.)
+const TREE_TILE = REAL_TREES ? 110 : 220;
 /** Shrubs, pots and lamps in tiles this big (fewer meshes to walk and draw than at 160, ISSUES F21). */
 const SMALL_TILE = 400;
 

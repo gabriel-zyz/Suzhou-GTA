@@ -8,7 +8,8 @@ import { REAL_LAYERS } from './realLook';
 // patches; far off the mipmaps average to 0.5 and the surface is the plain colour it was.
 // Nothing here is asked for without ?real=1: a picture is fetched the first time a material takes its uniform.
 
-export const SCANS = REAL_LAYERS >= 2;
+/** (`?rscans=0` with `?rwall=0`: without the scans, for measuring what they cost.) */
+export const SCANS = REAL_LAYERS >= 2 && new URLSearchParams(location.search).get('rscans') !== '0';
 
 /** The scans and how many metres one picture covers (the asset's own size where its source gives one). */
 export const SCAN = {

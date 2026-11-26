@@ -16,7 +16,8 @@ import { LAMPS } from './night';
 // Nothing here is made without ?real=1.
 
 /** The hedges and lawns are drawn this way. */
-export const REAL_GREENS = REAL_LAYERS >= 3;
+/** (`?rgreens=0`: the old hedges and lawns under the rest of the look, for measuring what the new ones cost.) */
+export const REAL_GREENS = REAL_LAYERS >= 3 && new URLSearchParams(location.search).get('rgreens') !== '0';
 
 /**
  * The hedges' boxes (greenBelts.ts, pavements.ts) under the scanned leaves, in the leaves' colours: the dark olive of the trees there
@@ -213,7 +214,7 @@ const HEDGE_OUT = 0.02;
 /** The light strip along a hedge's foot after dark is its lowest 0.19 m (buildings.ts, fy < 0.34): the cards reaching into it are drawn only by day. */
 const HEDGE_GLOW = 0.2;
 /** The hedges' leaves are built by the square (m), within HEDGE_NEAR of the camera, and dropped past HEDGE_DROP. */
-const HEDGE_CHUNK = 24, HEDGE_NEAR = 120, HEDGE_DROP = 150;
+const HEDGE_CHUNK = 24, HEDGE_NEAR = 85, HEDGE_DROP = 110;
 /** Building near the camera takes no more than this of a frame (ms). */
 const SLICE = 1.5;
 
@@ -564,8 +565,8 @@ const TUFT_CELL = 0.25;
  * near the camera (the lawn's own grain takes over beyond). The clumps: taller, in drifts on the lawn and all
  * along its edges, seen further off. Each shrinks to nothing over the further half of its reach.
  */
-const FINE = { far: 18, step: 0.2, blades: 6, spread: 0.11, tall: [0.06, 0.11], wide: [0.0035, 0.006], root: 0.7, tip: 1.1 } as const;
-const CLUMP = { far: 58, step: 0.4, blades: 9, spread: 0.05, tall: [0.08, 0.16], wide: [0.0045, 0.008], root: 0.62, tip: 1.1 } as const;
+const FINE = { far: 15, step: 0.2, blades: 6, spread: 0.11, tall: [0.06, 0.11], wide: [0.0035, 0.006], root: 0.7, tip: 1.1 } as const;
+const CLUMP = { far: 42, step: 0.4, blades: 9, spread: 0.05, tall: [0.08, 0.16], wide: [0.0045, 0.008], root: 0.62, tip: 1.1 } as const;
 type Kind = typeof FINE | typeof CLUMP;
 /** Round a tree's foot the grass is thicker, longer and darker out to this far (m). */
 const ROOT = 1.1;

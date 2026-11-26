@@ -35,7 +35,8 @@ export const KNOB = {
 export function installReal(): void {
   if (!REAL) return;
   softShadows();
-  if (REAL_LAYERS >= 2) worn();
+  // (?rmottle=0&rasat=1 leaves the base colours alone: for measuring what the mottle costs.)
+  if (REAL_LAYERS >= 2 && !(KNOB.mottle === 0 && KNOB.albedoSat === 1)) worn();
 }
 
 function softShadows(): void {

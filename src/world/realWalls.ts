@@ -36,7 +36,7 @@ const WALL_SCAN_M = 3.4;
 const DBG = params.get('rwdbg') === '1';
 
 /** Whether the walls carry their top's height to the shader (MeshBuilder's third facade component). */
-export const WALL_TOP = REAL_LAYERS >= 2;
+export const WALL_TOP = REAL_LAYERS >= 2 && params.get('rwall') !== '0';
 /** Added to a wall top's code: a tiled coping only, no eaves standing out (half the band, a hand's width of sun shadow). */
 export const LIGHT_EAVE = 32768;
 /** Added to the code: a double-eaved hall's skirt roof (重檐), 1.8 m out and a metre down, at the height carried. */
@@ -79,7 +79,7 @@ const ROUGH_KINDS = kinds(Facade.BrickSide, Facade.WallCement, Facade.CivicStone
 // the colours their landmarks were given.
 const LANDMARK_KINDS = kinds(Facade.TempleSide, Facade.CivicWhite, Facade.CivicStone, Facade.Colonial, Facade.Ashlar, Facade.ChurchGrey, Facade.ChurchPink, Facade.ChurchRed);
 /** GLSL (a bool, of facadeKind and vFacade): whether this wall takes the scanned dirt of years, and so loses most of the facade shader's own painted streaks and damp. */
-export const REAL_DIRT_ON = WALL_TOP ? `((${WHITE_KINDS} || ${ROUGH_KINDS}) && !${LANDMARK_KINDS} && mod(mod(vFacade.z + 0.5, ${LIGHT_EAVE}.0), ${DEEP_EAVE}.0) < ${NO_DIRT}.0)` : 'false';
+export const REAL_DIRT_ON = WALL_TOP && WALL_KNOB.scan > 0 ? `((${WHITE_KINDS} || ${ROUGH_KINDS}) && !${LANDMARK_KINDS} && mod(mod(vFacade.z + 0.5, ${LIGHT_EAVE}.0), ${DEEP_EAVE}.0) < ${NO_DIRT}.0)` : 'false';
 
 /**
  * Spliced in at the end of the facade shader's wall weathering (in scope: fy metres up the wall, xm metres along it,
