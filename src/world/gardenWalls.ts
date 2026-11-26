@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { NO_DIRT, WALL_TOP, wallTopCode } from './realWalls';
 
 // The classical gardens' enclosing walls (园墙): whitewashed, under a coping of
 // small grey tiles, pierced every few metres by lattice windows (漏窗) you can
@@ -39,12 +40,15 @@ const ROOF_BAY = FACADE_LAYOUT[Facade.Roof].bay;
 interface Frame { ox: number; oy: number; ux: number; uy: number }
 const P = (f: Frame, u: number, w: number, v: number) => v3(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w, v);
 const normal = (f: Frame, du: number, dw: number) => v3(f.ux * du - f.uy * dw, f.uy * du + f.ux * dw).normalize();
-const plaster = (u0: number, u1: number, v0: number, v1: number, seed: number): Surface => ({
+const wallPlaster = (u0: number, u1: number, v0: number, v1: number, seed: number): Surface => ({
   kind: Facade.WallPlain, seed, uv: [[u0 / WALL_BAY, v0], [u1 / WALL_BAY, v0], [u1 / WALL_BAY, v1], [u0 / WALL_BAY, v1]],
+  // (?real=1, world/realWalls.ts: the piece's top under the tile coping, so the rain's runs and the mould hang from it.)
+  ...(WALL_TOP && v1 > 1.2 ? { top: wallTopCode(v1, true) } : {}),
 });
 
 const CEMENT_BAY = FACADE_LAYOUT[Facade.WallCement].bay;
 /** Bare cement render, a joint every 3 m (ISSUES B50). */
+const plaster = wallPlaster;
 const cementRender = (u0: number, u1: number, v0: number, v1: number, seed: number): Surface => ({
   kind: Facade.WallCement, seed, uv: [[u0 / CEMENT_BAY, v0], [u1 / CEMENT_BAY, v0], [u1 / CEMENT_BAY, v1], [u0 / CEMENT_BAY, v1]],
 });
@@ -253,6 +257,12 @@ export function addStreetWalls(world: WorldData, chunkAt: (x: number, y: number)
     const b = chunkAt(ax, ay);
     const tint = TEMPLE_WALL[color] ?? TEMPLE_WALL[0];
     const seed = 5 + (i % 7);
+    // (文庙's red and the temples' yellow are their landmarks' own walls: clear of ?real=1's scanned dirt, realWalls.ts.)
+    const own = color === 0 || color === 1;
+    const plaster = (u0: number, u1: number, v0: number, v1: number, sd: number): Surface => {
+      const p = wallPlaster(u0, u1, v0, v1, sd);
+      return own && p.top ? { ...p, top: p.top + NO_DIRT } : p;
+    };
     for (const s of [1, -1]) {
       const w = s * (t + 0.01);
       b.quad(P(f, 0, w, base), P(f, len, w, base), P(f, len, w, H), P(f, 0, w, H), tint, normal(f, 0, s), plaster(0, len, base, H, seed));

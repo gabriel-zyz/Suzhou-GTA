@@ -540,7 +540,8 @@ const BARK_SCAN = `
           lime *= mix( vec3( 0.62, 0.58, 0.52 ), vec3( 1.0 ), smoothstep( 0.0, 0.4, vTreeY + ( furrow - 1.0 ) * 0.1 ) );
           bark = mix( bark, lime, limed );
         }
-        diffuseColor.rgb = bark;
+        // (Lighting round, B192: the foot of the trunk in the ground's own shade, the last hand's width darkest.)
+        diffuseColor.rgb = bark * mix( 0.5, 1.0, smoothstep( 0.0, 0.32, vTreeY ) );
       }`;
 
 /**

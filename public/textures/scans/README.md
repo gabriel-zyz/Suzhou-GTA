@@ -33,3 +33,17 @@
 
 这一轮新增合计约 2.4 MB（图集 1.8 MB + 裁好的叶片 0.6 MB）。原来的 `public/textures/real-trees.png`（1.26 MB，Blender 画的叶子和树皮）不再用，已删。
 
+
+## 老墙（2026-11-26，B192 第十一轮「墙面用扫描图做底」）
+
+三张老墙的 1K 漫反射图，原图不进仓库。每张取线性亮度，除以自己的第 85 百分位（当作「干净的灰泥」）并截到 1：1 = 干净，越暗越脏，
+和上面「0.5 = 不变」的编码不同。三张分放 R、G、B 存成无损 webp。立面着色器没有多余的贴图单元，载入时把它和 `facade-pack.webp` 拼成一张两层的数组贴图
+（`src/world/realScans.ts` `facadeScans`，第 0 层 facade-pack、第 1 层这张），怎么铺见 `src/world/realWalls.ts` `REAL_DIRT_GLSL`。只在 `?real=1` 下请求。
+
+| 文件 | 大小 | 资产名 | 来源网址 | 授权 | 用在哪 |
+|---|---|---|---|---|---|
+| wall-pack.webp（无损，三张分放 R、G、B） | 2.52 MB | R：worn_mossy_plasterwall | https://polyhaven.com/a/worn_mossy_plasterwall （https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/worn_mossy_plasterwall/worn_mossy_plasterwall_diff_1k.jpg） | CC0 | 白粉墙、涂料墙、水泥墙、院墙、街头矮墙的底：霉、青苔、往下挂的水渍（一张图盖 3.4 m） |
+| 同上 | | G：concrete_wall_003 | https://polyhaven.com/a/concrete_wall_003 （…/concrete_wall_003/concrete_wall_003_diff_1k.jpg） | CC0 | 成片的黑霉斑（6 m 一张）；放大到 26 m 当「墙上哪一片脏」的权重 |
+| 同上 | | B：white_rough_plaster | https://polyhaven.com/a/white_rough_plaster （…/white_rough_plaster/white_rough_plaster_diff_1k.jpg） | CC0 | 白粉墙局部剥落露出灰底（2.3 m 一张，只在白墙） |
+
+这一轮新增 2.52 MB，`public/textures/scans/` 合计 8.83 MB（十进制）。转换用两个小 Python 脚本（PIL + numpy，没进仓库）。

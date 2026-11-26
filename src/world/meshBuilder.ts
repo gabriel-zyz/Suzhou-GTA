@@ -10,7 +10,17 @@ export interface Surface {
   kind: number;
   seed: number;
   uv: [number, number][];
+  /** ?real=1 only (world/realWalls.ts wallTopCode): the wall top's height for the shade under the eaves; 0 or absent, none. */
+  top?: number;
 }
+
+/**
+ * ?real=1: a third facade component per vertex, the wall top's code (world/realWalls.ts WALL_TOP, the same test);
+ * without it the two as ever. (Read here, not from realLook.ts: scripts/lib/waterOffStreets.mjs loads this module in
+ * Node, where there is no `location` for realLook to read.)
+ */
+const QUERY = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+const FACADE_SIZE = QUERY?.get('real') === '1' && Number(QUERY.get('reallayers') ?? 3) >= 2 ? 3 : 2;
 
 type Typed = Float32Array | Int8Array | Uint16Array;
 
@@ -174,7 +184,7 @@ export class MeshBuilder {
       this.pos.push(v.x, v.y, v.z);
       this.nor.push(unit(this.n.x), unit(this.n.y), unit(this.n.z));
       this.col.push(shade(color.r), shade(color.g), shade(color.b));
-      this.fac.push(surface?.kind ?? 0, Math.round(surface?.seed ?? 0) & 0xffff);
+      this.fac.push(surface?.kind ?? 0, Math.round(surface?.seed ?? 0) & 0xffff, FACADE_SIZE === 3 ? surface?.top ?? 0 : undefined);
       const uv = surface?.uv[order[i]];
       this.fuv.push(uv?.[0] ?? 0, uv?.[1] ?? 0);
     }
@@ -197,7 +207,7 @@ export class MeshBuilder {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.take(), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(this.nor.take(), 3, true));
     g.setAttribute('color', new THREE.BufferAttribute(this.col.take(), 3, true));
-    g.setAttribute('aFacade', new THREE.BufferAttribute(this.fac.take(), 2));
+    g.setAttribute('aFacade', new THREE.BufferAttribute(this.fac.take(), FACADE_SIZE));
     g.setAttribute('aFUV', new THREE.BufferAttribute(this.fuv.take(), 2));
     g.computeBoundingSphere();
     g.computeBoundingBox();

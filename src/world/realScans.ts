@@ -18,6 +18,13 @@ export const SCAN = {
    * each channel's own size is FACADE_SCAN's.
    */
   facade: { file: 'facade-pack.webp', m: 1.0 },
+  /**
+   * Three scans of old walls in R, G and B (lossless), each coded as how much of the clean plaster's brightness is
+   * left (1 = clean, darker = dirt; not the 0.5-is-no-change of the others): R Poly Haven worn_mossy_plasterwall
+   * (mould, moss and the runs of water), G concrete_wall_003 (mould in blotches), B white_rough_plaster (whitewash
+   * come off the render). The second layer of the facades' array, facadeScans() below; laid by realWalls.ts.
+   */
+  walls: { file: 'wall-pack.webp', m: 3.4 },
   /** Poly Haven bark_platanus, 1.5 m. */
   barkPlane: { file: 'bark-plane.jpg', m: 1.5 },
   /** Poly Haven japanese_camphor_bark, 1.8 m. */
@@ -118,5 +125,92 @@ vec3 scanGrain(sampler2D tex, vec2 q) {
   float wx = 1.0 - smoothstep(0.0, 0.15, d.x), wy = 1.0 - smoothstep(0.0, 0.15, d.y);
   if (wx > 0.0) c = mix(c, scanTile(tex, q, cell + vec2(nb.x, 0.0), dx, dy), wx * 0.5);
   if (wy > 0.0) c = mix(c, scanTile(tex, q, cell + vec2(0.0, nb.y), dx, dy), wy * 0.5);
+  return c;
+}`;
+
+/** The layers of facadeScans(): SCAN.facade's three channels, SCAN.walls' three. */
+export const FACADE_LAYER = { facade: 0, walls: 1 } as const;
+const PACK = 1024;
+let facadeHolder: { value: THREE.DataArrayTexture } | null = null;
+/**
+ * The facade shader's scans as one array texture (it has one texture unit for them, ISSUES B192): layer 0 SCAN.facade,
+ * layer 1 SCAN.walls. The neutral values first (0.5; the walls' layer 1 = clean), each picture copied in as it loads.
+ * Only to be called when SCANS.
+ */
+export function facadeScans(anisotropy = 8): { value: THREE.DataArrayTexture } {
+  if (facadeHolder) return facadeHolder;
+  const flat = (w: number) => {
+    const d = new Uint8Array(w * w * 4 * 2);
+    d.fill(127, 0, w * w * 4);
+    d.fill(255, w * w * 4);
+    return d;
+  };
+  const make = (data: Uint8Array, w: number, mips: boolean) => {
+    const t = new THREE.DataArrayTexture(data, w, w, 2);
+    t.format = THREE.RGBAFormat;
+    t.type = THREE.UnsignedByteType;
+    t.colorSpace = THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = mips;
+    t.anisotropy = mips ? anisotropy : 1;
+    t.needsUpdate = true;
+    // (8 MB of pixels the page has no more use for once they are on the card.)
+    if (mips) t.onUpdate = () => { (t.image as { data: Uint8Array | null }).data = null; };
+    return t;
+  };
+  const holder = { value: make(flat(1), 1, false) };
+  facadeHolder = holder;
+  if (!SCANS) return holder;
+  (globalThis as { __scans?: Record<string, string> }).__scans = state;
+  const data = flat(PACK);
+  let left = 2;
+  (['facade', 'walls'] as const).forEach((name, layer) => {
+    state[name] = 'loading';
+    new THREE.ImageLoader().load(`${import.meta.env.BASE_URL}textures/scans/${SCAN[name].file}`, (img) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = PACK;
+      const g = c.getContext('2d', { willReadFrequently: true })!;
+      // (Upside down, as a texture loaded from a picture is: v runs up the picture.)
+      g.translate(0, PACK);
+      g.scale(1, -1);
+      g.drawImage(img, 0, 0, PACK, PACK);
+      data.set(g.getImageData(0, 0, PACK, PACK).data, layer * PACK * PACK * 4);
+      state[name] = 'ok';
+      if (--left > 0) return;
+      const old = holder.value;
+      holder.value = make(data, PACK, true);
+      old.dispose();
+    }, undefined, () => {
+      state[name] = 'failed';
+      console.warn(`[realScans] ${SCAN[name].file} 没载到，这种面照旧画`);
+      if (--left > 0) return;
+      const old = holder.value;
+      holder.value = make(data, PACK, true);
+      old.dispose();
+    });
+  });
+  return holder;
+}
+
+/** GLSL: SCAN_GLSL's scanGrain for a layer of an array texture (with SCAN_NOISE_GLSL). */
+export const SCAN_ARRAY_GLSL = `
+${SCAN_NOISE_GLSL}
+vec2 scanRot(float k, vec2 v) { return k < 1.0 ? v : k < 2.0 ? vec2(-v.y, v.x) : k < 3.0 ? -v : vec2(v.y, -v.x); }
+vec3 scanTileA(sampler2DArray tex, float layer, vec2 q, vec2 cell, vec2 dx, vec2 dy) {
+  float k = floor(scanHash(cell + 0.5) * 4.0);
+  vec2 f = q - cell;
+  f = k < 1.0 ? f : k < 2.0 ? vec2(1.0 - f.y, f.x) : k < 3.0 ? vec2(1.0 - f.x, 1.0 - f.y) : vec2(f.y, 1.0 - f.x);
+  f += vec2(scanHash(cell + 3.1), scanHash(cell + 7.3));
+  return textureGrad(tex, vec3(f, layer), scanRot(k, dx), scanRot(k, dy)).rgb;
+}
+vec3 scanGrainA(sampler2DArray tex, float layer, vec2 q) {
+  vec2 cell = floor(q), f = q - cell, dx = dFdx(q), dy = dFdy(q);
+  vec2 d = min(f, 1.0 - f), nb = vec2(f.x < 0.5 ? -1.0 : 1.0, f.y < 0.5 ? -1.0 : 1.0);
+  vec3 c = scanTileA(tex, layer, q, cell, dx, dy);
+  float wx = 1.0 - smoothstep(0.0, 0.15, d.x), wy = 1.0 - smoothstep(0.0, 0.15, d.y);
+  if (wx > 0.0) c = mix(c, scanTileA(tex, layer, q, cell + vec2(nb.x, 0.0), dx, dy), wx * 0.5);
+  if (wy > 0.0) c = mix(c, scanTileA(tex, layer, q, cell + vec2(0.0, nb.y), dx, dy), wy * 0.5);
   return c;
 }`;

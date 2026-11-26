@@ -25,6 +25,8 @@ export const KNOB = {
   sat: num('rsat', 0.86), exposure: num('rexp', 0.98),
   /** 接触阴影：环境遮蔽的强度和半径（m）。 */
   ao: num('rao', 1.1), aoRadius: num('raor', 1.5),
+  /** 阴影：半影随遮挡物距离变宽的系数、半影最宽（m）。 */
+  shadowK: num('rshk', 0.028), shadowMax: num('rshmax', 0.55),
   /** 材质：底色饱和度、斑驳的幅度。 */
   albedoSat: num('rasat', 0.82), mottle: num('rmottle', 0.2),
 };
@@ -57,24 +59,29 @@ function softShadows(): void {
 			// (The disc turned the same way for every pixel: turned by a per-pixel noise the penumbra came out as a stipple
 			// of dots, which no antialiasing takes away; twenty taps are enough for it not to band.)
 			float phi = 0.0;
-			float searchUV = 0.35 * uvPerM;
-			vec2 taps[ 6 ];
+			// (The search reaches as far as the widest penumbra, or the penumbra would stop short at the search's edge.)
+			float searchUV = ${Math.max(0.35, KNOB.shadowMax).toFixed(3)} * uvPerM;
+			// (The pixel's own centre is the seventh tap: the ring's nearest is 0.16 m off, so the shadow of a railing, a
+			// downpipe or a lamp post, narrower than that, was never found and the pixel passed as lit.)
+			vec2 taps[ 7 ];
 			float any = 0.0;
 			for ( int i = 0; i < 6; i ++ ) {
 				taps[ i ] = shadowCoord.xy + vogelDiskSample( i, 6, phi ) * searchUV;
 				any += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z ) );
 			}
+			taps[ 6 ] = shadowCoord.xy;
+			any += 1.0 - texture( shadowMap, vec3( taps[ 6 ], shadowCoord.z ) );
 			if ( any < 0.01 ) return 1.0;
-			if ( any > 5.99 ) return 1.0 - shadowIntensity;
+			if ( any > 6.99 ) return 1.0 - shadowIntensity;
 			float f1 = 0.0, f2 = 0.0, f3 = 0.0;
-			for ( int i = 0; i < 6; i ++ ) {
+			for ( int i = 0; i < 7; i ++ ) {
 				f1 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 1.5 * zPerM ) );
 				f2 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 5.0 * zPerM ) );
 				f3 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 14.0 * zPerM ) );
 			}
 			f1 /= any; f2 /= any; f3 /= any;
 			float dist = 0.6 + f1 * 2.4 + f2 * 6.0 + f3 * 12.0;
-			float halfM = clamp( dist * 0.013, 0.75 / ( shadowMapSize.x * uvPerM ), 0.25 );
+			float halfM = clamp( dist * ${KNOB.shadowK.toFixed(4)}, 0.75 / ( shadowMapSize.x * uvPerM ), ${KNOB.shadowMax.toFixed(3)} );
 			float radius = halfM * uvPerM;
 			float shadow = 0.0;
 			for ( int i = 0; i < 20; i ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, 20, phi + 1.3 ) * radius, shadowCoord.z ) );

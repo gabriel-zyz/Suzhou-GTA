@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FIND_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
+import { WALL_TOP, oldWallDirt } from './realWalls';
 
 // What the grid sweep found along the streets that the town had no piece for (ISSUES B115, docs/sweep.md; the user,
 // 11-04: everything seen on the streets goes in, design doc or not), from world.finds (FIND_STRIDE numbers each:
@@ -404,10 +405,13 @@ class Batch {
   private nor: number[] = [];
   private uv: number[] = [];
   private col: number[] = [];
+  /** (?real=1) Per vertex: metres up an old wall's face and the wall's height; 0, 0 for everything else. */
+  private wear: number[] = [];
   private readonly v = new THREE.Vector3();
   private readonly n = new THREE.Vector3();
   private readonly nm = new THREE.Matrix3();
-  add(geo: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color, cell: Rect = PLAIN.white): void {
+  /** `wall`: the height of a plastered wall's box (centred on its own origin), which under ?real=1 takes the scanned dirt of years. */
+  add(geo: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color, cell: Rect = PLAIN.white, wall = 0): void {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const p = g.getAttribute('position'), nr = g.getAttribute('normal'), t = g.getAttribute('uv');
     const [u0, v0, u1, v1] = uv(cell);
@@ -420,6 +424,7 @@ class Batch {
       const u = t ? t.getX(i) : 0.5, w = t ? t.getY(i) : 0.5;
       this.uv.push(u0 + u * (u1 - u0), v0 + w * (v1 - v0));
       this.col.push(color.r, color.g, color.b);
+      if (WALL_TOP) this.wear.push(wall > 0 ? p.getY(i) + wall / 2 : 0, wall);
     }
   }
   get empty(): boolean { return !this.pos.length; }
@@ -429,6 +434,7 @@ class Batch {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (WALL_TOP) g.setAttribute('aWear', new THREE.Float32BufferAttribute(this.wear, 2));
     g.computeBoundingSphere();
     return releaseAfterUpload(g);
   }
@@ -667,7 +673,7 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
       // Whitewashed brick 1.3 m high (hh), a plinth gone grey, a coping of small grey tiles two ways from a dark ridge.
       // (n 1: a temple's yellow wall, the game's temple yellow, its plinth dark: 城隍庙 on 无名5, 北寺塔 on 人民路, B152.)
       const WH = hh || 1.3, T = WH > 2.5 ? 0.36 : 0.24;
-      b.add(new THREE.BoxGeometry(L, WH, T), at(L / 2, WH / 2, 0), n === 1 ? COLOR.templeYellow : COLOR.coping);
+      b.add(new THREE.BoxGeometry(L, WH, T), at(L / 2, WH / 2, 0), n === 1 ? COLOR.templeYellow : COLOR.coping, PLAIN.white, n === 1 ? 0 : WH);
       b.add(new THREE.BoxGeometry(L + 0.02, WH > 2.5 ? 0.45 : 0.28, T + 0.02), at(L / 2, WH > 2.5 ? 0.225 : 0.14, 0), n === 1 || WH > 2.5 ? COLOR.plinthDark : COLOR.pier);
       for (const sd of [1, -1]) b.add(new THREE.BoxGeometry(L + 0.2, 0.05, 0.26).rotateX(sd * 0.45), at(L / 2, WH + 0.07, sd * 0.11), COLOR.tiles);
       b.add(new THREE.BoxGeometry(L + 0.22, 0.08, 0.08), at(L / 2, WH + 0.14, 0), COLOR.tiles);
@@ -948,6 +954,7 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
   }
   const map = paint(anisotropy);
   const mat = new THREE.MeshLambertMaterial({ map, vertexColors: true, side: THREE.DoubleSide });
+  if (WALL_TOP) oldWallDirt(mat, anisotropy);
   for (const b of tiles.values()) {
     if (b.empty) continue;
     const mesh = new THREE.Mesh(b.build(), mat);

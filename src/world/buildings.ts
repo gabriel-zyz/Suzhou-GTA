@@ -12,7 +12,8 @@ import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
 import { beisiModel, type ModelPart } from './beisiModel';
-import { FACADE_SCAN, SCANS, SCAN_GLSL, scan } from './realScans';
+import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
+import { REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, WALL_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -165,14 +166,14 @@ function shopFrame(s: Shop, fallback: THREE.Color): THREE.Color {
  * band, piers between the shops' openings and a lintel over each, the
  * openings left open onto the rooms behind (interiors.ts).
  */
-function addShopfront(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops: Shop[]): void {
+function addShopfront(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops: Shop[], top = 0): void {
   const len = Math.hypot(bx - ax, by - ay);
   const ux = (bx - ax) / len, uy = (by - ay) / len;
   const out = v3(by - ay, -(bx - ax)).normalize();
   const band = Math.min(shops[0].band, y1);
   if (y1 > band + 0.01) {
     const bays = Math.max(1, Math.round(len / (FACADE_LAYOUT[kind]?.bay ?? 3.4)));
-    builder.quad(v3(ax, ay, band), v3(bx, by, band), v3(bx, by, y1), v3(ax, ay, y1), color, out, kind ? { kind, seed, uv: [[0, band], [bays, band], [bays, y1], [0, y1]] } : undefined);
+    builder.quad(v3(ax, ay, band), v3(bx, by, band), v3(bx, by, y1), v3(ax, ay, y1), color, out, kind ? { kind, seed, uv: [[0, band], [bays, band], [bays, y1], [0, y1]], top } : undefined);
   }
   const P = (t: number, y: number) => v3(ax + ux * t, ay + uy * t, y);
   const piece = (t0: number, t1: number, ya: number, yb: number, frame: THREE.Color) => {
@@ -190,11 +191,11 @@ function addShopfront(builder: MeshBuilder, ax: number, ay: number, bx: number, 
   piece(t, len, y0, band, shopFrame(shops[shops.length - 1], color));
 }
 
-function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops?: Shop[]): void {
+function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: number, y0: number, y1: number, color: THREE.Color, kind: number, seed: number, shops?: Shop[], top = 0): void {
   const len = Math.hypot(bx - ax, by - ay);
   if (len < 1e-3) return;
   if (shops?.length && y0 <= 0.01) {
-    addShopfront(builder, ax, ay, bx, by, y0, y1, color, kind, seed, shops);
+    addShopfront(builder, ax, ay, bx, by, y0, y1, color, kind, seed, shops, top);
     return;
   }
   // Outward normal: rings are CCW (outer) / CW (holes), so it is to the right of the edge.
@@ -203,7 +204,7 @@ function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: n
   if (kind) {
     // Whole bays only, so windows never get cut at corners. From outside, a is on the left.
     const bays = Math.max(1, Math.round(len / FACADE_LAYOUT[kind].bay));
-    surface = { kind, seed, uv: [[0, y0], [bays, y0], [bays, y1], [0, y1]] };
+    surface = { kind, seed, uv: [[0, y0], [bays, y0], [bays, y1], [0, y1]], top };
   }
   builder.quad(v3(ax, ay, y0), v3(bx, by, y0), v3(bx, by, y1), v3(ax, ay, y1), color, out, surface);
 }
@@ -212,12 +213,12 @@ function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: n
  * `shopsOn`: the shops along an edge, whose openings are cut into its ground floor. `color` and `seed` either the
  * ring's or edge by edge (a wall of its own, b.fw, ISSUES B151): all one facade material either way, no draw call more.
  */
-function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color | ((edge: number) => THREE.Color), kindOf: (edge: number, len: number) => number, seed: number | ((edge: number) => number), shopsOn?: (edge: number) => Shop[] | undefined): void {
+function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color | ((edge: number) => THREE.Color), kindOf: (edge: number, len: number) => number, seed: number | ((edge: number) => number), shopsOn?: (edge: number) => Shop[] | undefined, topOf?: (edge: number) => number): void {
   const n = ring.length / 2;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
-    addWall(builder, ax, ay, bx, by, y0, y1, typeof color === 'function' ? color(i) : color, kindOf(i, Math.hypot(bx - ax, by - ay)), typeof seed === 'function' ? seed(i) : seed, shopsOn?.(i));
+    addWall(builder, ax, ay, bx, by, y0, y1, typeof color === 'function' ? color(i) : color, kindOf(i, Math.hypot(bx - ax, by - ay)), typeof seed === 'function' ? seed(i) : seed, shopsOn?.(i), topOf?.(i));
   }
 }
 
@@ -1042,6 +1043,8 @@ function addWallBox(builder: MeshBuilder, x: number, y: number, ux: number, uy: 
   builder.quad(P(-along, 0, z0), P(along, 0, z0), P(along, depth, z0), P(-along, depth, z0), color, UP.clone().negate());
   builder.quad(P(along, 0, z0), P(along, depth, z0), P(along, depth, z1), P(along, 0, z1), color, v3(ux, uy));
   builder.quad(P(-along, 0, z0), P(-along, depth, z0), P(-along, depth, z1), P(-along, 0, z1), color, v3(-ux, -uy));
+  // (?real=1: the wall under it darker, as far down as it stands out; nothing without, realWalls.ts shadeBand.)
+  if (z0 > 0.3) shadeBand(x, y, ux, uy, nx, ny, -along, along, z0, Math.min(1.0, 0.15 + depth * 1.3), 0.68, Math.min(0.2, depth));
 }
 
 /**
@@ -1102,6 +1105,23 @@ function setRoofTrim(world: WorldData): void {
   };
 }
 
+/**
+ * ?real=1 (ISSUES B192 round 9): the tiled coping of a flat-topped old house standing out over its walls, a short slope
+ * of tiles from the coping's top down to a drip edge 0.42 m out, with its underside: built with the details, so it casts
+ * the sun's shadow down the wall as real eaves do. Without it these houses' roofs stopped flush with the wall.
+ */
+function addCopingEave(builder: MeshBuilder, ring: number[], top: number, tint: THREE.Color, seed: number): void {
+  const depth = 0.42, bay = FACADE_LAYOUT[Facade.Roof].bay, y1 = top + COPING, y0 = top + 0.08, slant = Math.hypot(depth, y1 - y0);
+  forEdges(ring, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+    // (Run on past both ends by the depth, so the eaves of two walls meet round an outer corner.)
+    const a = -depth, b = len + depth;
+    const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
+    builder.quad(P(a, 0, y1), P(b, 0, y1), P(b, depth, y0), P(a, depth, y0), tint, v3(nx, ny).add(UP), { kind: Facade.Roof, seed, uv: [[a / bay, slant], [b / bay, slant], [b / bay, 0], [a / bay, 0]] });
+    builder.quad(P(a, depth, y0 - 0.07), P(b, depth, y0 - 0.07), P(b, depth, y0 + 0.02), P(a, depth, y0 + 0.02), COLOR.dripTile, v3(nx, ny));
+    builder.quad(P(a, 0, top - 0.02), P(b, 0, top - 0.02), P(b, depth, y0 - 0.07), P(a, depth, y0 - 0.07), COLOR.eaveShade, UP.clone().negate());
+  });
+}
+
 /** 披檐: a narrow tiled pent roof over a shopfront, between the ground floor and the one above. */
 /** (`shortest`: the least length worth a roof.) */
 function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, y: number, depth: number, tint: THREE.Color, seed: number, shortest = 1.5): void {
@@ -1120,6 +1140,7 @@ function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, u
   builder.quad(P(a, 0, y - 0.2), P(b, 0, y - 0.2), P(b, depth, y - drop - 0.16), P(a, depth, y - drop - 0.16), COLOR.soffit, UP.clone().negate());
   // Ends.
   for (const t of [a, b]) builder.tri(P(t, 0, y), P(t, depth, y - drop), P(t, 0, y - 0.2), COLOR.fascia, v3(t === a ? -ux : ux, t === a ? -uy : uy));
+  shadeBand(ax, ay, ux, uy, nx, ny, a, b, y - 0.2, 0.35 + depth * 1.0, 0.7);
 }
 
 /**
@@ -1161,6 +1182,9 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
     builder.quad(P(a, depth, z), P(b, depth, z), P(b, depth, top), P(a, depth, top), front, v3(nx, ny));
     builder.quad(P(a, 0, z), P(a, depth, z), P(a, depth, top), P(a, 0, top), front, v3(-ux, -uy));
     builder.quad(P(b, 0, z), P(b, depth, z), P(b, depth, top), P(b, 0, top), front, v3(ux, uy));
+    // (?real=1: the wall under the slab darker, and the wall behind the parapet, which the parapet keeps the sky off.)
+    shadeBand(ax, ay, ux, uy, nx, ny, a, b, z, 1.3, 0.72);
+    shadeBand(ax, ay, ux, uy, nx, ny, a, b, z + 0.14, -1.2, 0.5, 0);
   }
 }
 
@@ -1204,6 +1228,10 @@ function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: 
       const f = depth + 0.015;
       builder.quad(P(a, f, mid), P(b, f, mid), P(b, f, mid + 0.07), P(a, f, mid + 0.07), COLOR.alu, out);
       for (const t of [(2 * a + b) / 3, (a + 2 * b) / 3]) builder.quad(P(t, f, mid), P(t + 0.06, f, mid), P(t + 0.06, f, top), P(t, f, top), COLOR.alu, out);
+      // (?real=1: the wall under the box and in the corners either side of it darker.)
+      shadeBand(ax, ay, ux, uy, nx, ny, a, b, z, 1.2, 0.72);
+      shadeSide(ax, ay, ux, uy, nx, ny, a, -0.6, z, top + 0.12, 0.55);
+      shadeSide(ax, ay, ux, uy, nx, ny, b, 0.6, z, top + 0.12, 0.55);
     }
   }
 }
@@ -1217,6 +1245,7 @@ function addAwning(builder: MeshBuilder, ax: number, ay: number, ux: number, uy:
   builder.quad(P(a, 0, y), P(b, 0, y), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny).add(UP));
   builder.quad(P(a, 0, y - 0.02), P(b, 0, y - 0.02), P(b, depth, y - drop - 0.02), P(a, depth, y - drop - 0.02), color, UP.clone().negate());
   builder.quad(P(a, depth, y - drop - 0.2), P(b, depth, y - drop - 0.2), P(b, depth, y - drop), P(a, depth, y - drop), color, v3(nx, ny));
+  shadeBand(ax, ay, ux, uy, nx, ny, a, b, y - 0.02, 1.0, 0.6);
   if (!stripe) return;
   // Stripes down the slope and over the valance, a hair proud of the canvas.
   for (let t = a; t + 0.15 < b; t += 0.5) {
@@ -1552,13 +1581,17 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     if (b.s === BuildingStyle.Commercial && len > 3 && b.h >= 8) {
       // The floor slabs' edges, a hand's breadth proud, along each storey line.
       const { upper, ground: g0 } = FACADE_LAYOUT[Facade.Commercial];
-      for (let z = g0 + upper; z < b.h - 0.6; z += upper) addLedge(detail, ax, ay, ux, uy, nx, ny, 0.03, len - 0.03, z - 0.22, z, 0.1, COLOR.ledge);
+      for (let z = g0 + upper; z < b.h - 0.6; z += upper) {
+        addLedge(detail, ax, ay, ux, uy, nx, ny, 0.03, len - 0.03, z - 0.22, z, 0.1, COLOR.ledge);
+        // (?real=1: the wall under the slab's edge darker. Here, not in addLedge: the roofs' rails and a temple gate's lattice are ledges too.)
+        shadeBand(ax, ay, ux, uy, nx, ny, 0.03, len - 0.03, z - 0.22, 0.35, 0.6, 0);
+      }
     }
   });
   if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn, faces.size ? bare : undefined);
 
   if (roofG) {
-    addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn);
+    addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn, eavesOver(b.p, roofG, b.h));
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
     const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
     const gr = rand(index, 8);
@@ -1592,8 +1625,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   if (traditional || b.s === BuildingStyle.Garden) {
     // Flat-topped low buildings get a dark tiled coping along the wall top.
     const top = b.h - COPING;
-    addRing(builder, b.p, 0, top, ringTint, outerKind, ringSeed, shopsOn);
+    addRing(builder, b.p, 0, top, ringTint, outerKind, ringSeed, shopsOn, copingOver(top));
     addRing(builder, b.p, top, b.h, COLOR.coping, () => Facade.None, seed);
+    // (?real=1: the coping's tiles stand out over the wall and cast their shadow down it, where there is no pent eave already.)
+    if (WALL_TOP && !(b.ev && b.ev & 4)) addCopingEave(detail, b.p, top, pick(TINT.roof, index), seed);
     for (const hole of b.hl ?? []) {
       addRing(builder, hole, 0, top, wallTint, holeKind, seed);
       addRing(builder, hole, top, b.h, COLOR.coping, () => Facade.None, seed);
@@ -2065,15 +2100,15 @@ function realScanSurfaces(): string {
   return `
           if (facadeKind == ${Facade.PedTiles}) {
             // (Twice: the crystals up close, and the same picture 5 m across for the cloudy patches seen from further off.)
-            float grain = scanGrain(uWallDetail, vLampW.xz / ${f(FACADE_SCAN.granite)}).g * 2.0;
-            float cloud = scanGrain(uWallDetail, vLampW.xz / 5.3 + 0.37).g * 2.0;
+            float grain = scanGrainA(uWallDetail, 0.0, vLampW.xz / ${f(FACADE_SCAN.granite)}).g * 2.0;
+            float cloud = scanGrainA(uWallDetail, 0.0, vLampW.xz / 5.3 + 0.37).g * 2.0;
             facadeTex.rgb *= mix(1.0, grain, 0.6) * mix(1.0, cloud, 0.3);
           }
           #ifdef USE_COLOR
           else if (facadeKind == ${Facade.Stone} && distance(vColor.rgb, vec3(${f(CITY_BRICK.r)}, ${f(CITY_BRICK.g)}, ${f(CITY_BRICK.b)})) < 0.02) {
             vec2 wm = vec2(vFUV.x * uFacadeBay[facadeKind], fy);
             vec2 bq = wm / ${f(FACADE_SCAN.brick)};
-            float brick = texture2D(uWallDetail, bq).b * 2.0;
+            float brick = texture(uWallDetail, vec3(bq, 0.0)).b * 2.0;
             float wear = scanNoise(wm * 0.19) * 0.55 + scanNoise(wm * 0.7 + 3.7) * 0.2 + scanNoise(wm * vec2(1.4, 0.11) + 7.0) * 0.25;
             vec3 tone = vec3(0.330, 0.334, 0.338) * (0.66 + 0.68 * wear);
             facadeTex.rgb = tone * mix(1.0, brick, 0.85);
@@ -2083,10 +2118,10 @@ function realScanSurfaces(): string {
             facadeCavity = 1.0;
             if (bumpK > 0.0) {
               float e = 0.006;
-              float bl = texture2D(uWallDetail, bq - vec2(e / ${f(FACADE_SCAN.brick)}, 0.0)).b;
-              float br = texture2D(uWallDetail, bq + vec2(e / ${f(FACADE_SCAN.brick)}, 0.0)).b;
-              float bd = texture2D(uWallDetail, bq - vec2(0.0, e / ${f(FACADE_SCAN.brick)})).b;
-              float bu = texture2D(uWallDetail, bq + vec2(0.0, e / ${f(FACADE_SCAN.brick)})).b;
+              float bl = texture(uWallDetail, vec3(bq - vec2(e / ${f(FACADE_SCAN.brick)}, 0.0), 0.0)).b;
+              float br = texture(uWallDetail, vec3(bq + vec2(e / ${f(FACADE_SCAN.brick)}, 0.0), 0.0)).b;
+              float bd = texture(uWallDetail, vec3(bq - vec2(0.0, e / ${f(FACADE_SCAN.brick)}), 0.0)).b;
+              float bu = texture(uWallDetail, vec3(bq + vec2(0.0, e / ${f(FACADE_SCAN.brick)}), 0.0)).b;
               vec2 slope = clamp(vec2(br - bl, bu - bd) * 0.012 / (2.0 * e), -1.2, 1.2);
               facadeDN = -(slope.x * rT + slope.y * rB) * bumpK;
             }
@@ -2128,9 +2163,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     Object.assign(shader.uniforms, uniforms);
     // (?real=1, world/realScans.ts: in the painted grain's place a picture of three scans, the walls' grain in R, the
     // squares' granite in G, the city walls' brick in B; this shader has no texture unit to spare for more.)
-    shader.uniforms.uWallDetail = SCANS ? scan('facade', atlas.anisotropy) : { value: wallDetailTexture(atlas.anisotropy) };
+    shader.uniforms.uWallDetail = SCANS ? facadeScans(atlas.anisotropy) : { value: wallDetailTexture(atlas.anisotropy) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aFacade;\nattribute vec2 aFUV;\nvarying vec2 vFacade;\nvarying vec2 vFUV;\nvarying vec3 vLampW;\nvarying vec3 vLampN;')
+      .replace('#include <common>', `#include <common>\nattribute ${WALL_TOP ? 'vec3' : 'vec2'} aFacade;\nattribute vec2 aFUV;\nvarying ${WALL_TOP ? 'vec3' : 'vec2'} vFacade;\nvarying vec2 vFUV;\nvarying vec3 vLampW;\nvarying vec3 vLampN;`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -2155,15 +2190,16 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform float uWet;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
-        uniform sampler2D uWallDetail;
-        ${SCANS ? SCAN_GLSL : ''}
+        uniform ${SCANS ? 'sampler2DArray' : 'sampler2D'} uWallDetail;
+        ${SCANS ? SCAN_ARRAY_GLSL : ''}
         uniform float uLamps;
         uniform vec3 uLampTint;
-        varying vec2 vFacade;
+        varying ${WALL_TOP ? 'vec3' : 'vec2'} vFacade;
         varying vec2 vFUV;
         varying vec3 vLampW;
         varying vec3 vLampN;
         ${LAMP_LIGHT_GLSL}
+        ${WALL_TOP ? REAL_DIRT_GLSL : ''}
         float facadeHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
         float facadeNoise(vec2 p, float seed) {
           vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -2285,7 +2321,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
                     rH = mix(1.0, h, pomK);
                     // The hollow's ambient occlusion (B102): the deeper the point lies under the wall the less sky it sees,
                     // and whatever stands over it within 6 cm (a reveal, a sill, a cage bar) takes more of it away.
-                    float cavity = 0.4 * clamp((${RELIEF.wall.toFixed(2)} - rH) / ${RELIEF.wall.toFixed(2)}, 0.0, 1.0);
+                    float cavity = ${WALL_TOP ? '0.62' : '0.4'} * clamp((${RELIEF.wall.toFixed(2)} - rH) / ${RELIEF.wall.toFixed(2)}, 0.0, 1.0);
                     vec2 ring = 0.06 * perM;
                     float over = 0.0;
                     over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
@@ -2311,7 +2347,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
                       float th = page2 ? textureGrad(uReliefMap2, p, gx, gy).r : textureGrad(uReliefMap, p, gx, gy).r;
                       sh = max(sh, clamp((th - (rH + dh)) * 30.0, 0.0, 1.0));
                     }
-                    facadeSun = 1.0 - 0.8 * sh * pomK;
+                    facadeSun = 1.0 - ${(WALL_TOP ? WALL_KNOB.reveal : 0.8).toFixed(2)} * sh * pomK;
                   }
                 }
                 #endif
@@ -2386,7 +2422,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float gs = render ? 1.0 : brick ? 0.5 : 0.7, ga = render ? 0.2 : brick ? 0.14 : 0.08;
               vec2 gp = vec2(xm, fy) / gs;
               float gfade = 1.0 - smoothstep(0.3, 1.2, fwidth(gp.x) * gs * 2.0);
-              float wd = texture2D(uWallDetail, gp${SCANS ? ` / ${FACADE_SCAN.render.toFixed(1)}` : ''}).r * 2.0;
+              float wd = ${SCANS ? `texture(uWallDetail, vec3(gp / ${FACADE_SCAN.render.toFixed(1)}, 0.0))` : 'texture2D(uWallDetail, gp)'}.r * 2.0;
               diffuseColor.rgb *= 1.0 + (wd - 1.0) * ga * 4.0 * gfade;
             }
             // Joints drawn here rather than in the atlas (ISSUES B101; gap 6B): hard lines however near, on the
@@ -2448,6 +2484,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             if (oldWear && plain) { mould = vec3(0.42, 0.45, 0.42); dirt = min(1.0, dirt * 1.25 + 0.25 * smoothstep(0.6, 1.2, patches)); }
             // (A wall whitewashed lately keeps only a trace of the streaks and the damp foot: 桃花坞大街, B3 road re-sweep.)
             if (fresh) { dirt *= 0.12; foot = mix(foot, vec3(1.0), 0.85); patches = 0.75; }
+            ${WALL_TOP ? '// (?real=1: the scanned dirt of realWallShade in most of their place.)\n            if (' + REAL_DIRT_ON + ') { dirt *= 0.3; foot = mix(foot, vec3(1.0), 0.6); }' : ''}
             diffuseColor.rgb *= foot * mix(vec3(1.0), mould, dirt) * (0.94 + 0.08 * (patches / 1.5));
             // The foot of the wall tarred black a metre up, its top edge a little uneven, worn grey in patches (b.dk:
             // the lanes' homes, 无名巷 2014-05 #1; B3 fourth re-sweep).
@@ -2466,7 +2503,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               || facadeKind == ${Facade.TradVacant};
             if (oldWear && render) {
               float pn = facadeNoise(vec2(xm, fy) * 0.8, seed + 21.0) + 0.45 * facadeNoise(vec2(xm, fy) * 2.2, seed + 23.0);
+              ${WALL_TOP ? '// (?real=1: the patch smaller, its edge the ragged one of the scanned peeling whitewash, realScans.ts SCAN.walls.)\n              pn += (texture(uWallDetail, vec3(vec2(xm, fy) / 2.3, 1.0)).b - 0.8) * 0.4 - 0.02;' : ''}
               float peel = smoothstep(1.0, 1.02, pn), brick = smoothstep(1.12, 1.15, pn);
+              ${WALL_TOP ? '// (?real=1: not over the dark foot painted in the picture, where it showed as pale chips hanging over the plinth.)\n              peel *= smoothstep(0.2, 0.36, dot(facadeTex.rgb, vec3(0.333)));' : ''}
               float edge = smoothstep(0.95, 0.99, pn) * (1.0 - peel);
               // Brick courses: 6 cm, staggered 12 cm bricks, dark mortar.
               vec2 bk = vec2(xm / 0.24 + 0.5 * mod(floor(fy / 0.06), 2.0), fy / 0.06);
@@ -2488,10 +2527,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               // (Only on the blank walls: gables, side walls, compound walls, not over windows and doors.)
               bool blank = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.WallPlain};
               float blockMask = (blank ? 1.0 : 0.0) * has * step(x0, xm) * step(xm, x0 + w) * step(y0, fy) * step(fy, y0 + hgt);
+              ${WALL_TOP ? '// (?real=1: the grey paint thin and worn through in places, not a hard new patch.)\n              blockMask *= 0.25 + 0.5 * texture(uWallDetail, vec3(vec2(xm, fy) / 1.7, 1.0)).r;' : ''}
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(facadeTex.rgb, vec3(0.2)) * vec3(0.62, 0.62, 0.6), 0.85 * blockMask);
-            }
+            }${realWallShade()}
           }
-        }`,
+        }${realFootShade()}`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
@@ -2584,7 +2624,7 @@ const DISCARD = new DiscardBuilder();
 export interface Buildings {
   /** Walls and roofs (plus canal stone, viaducts, pavements), in 200 m chunks. */
   group: THREE.Group;
-  /** Small things on the houses (AC units, balconies, pent roofs, eave boards), drawn only nearby and casting no shadow. */
+  /** Small things on the houses (AC units, balconies, pent roofs, eave boards), drawn only nearby; they cast no shadow, but under ?real=1 (realWalls.ts REAL_DETAIL_SHADOWS). */
   details: THREE.Group;
   /** The houses' details, built near the camera and let go away from it (call update once a frame). */
   streamer: BuildingDetails;
@@ -2607,8 +2647,10 @@ interface BuildingPlace {
 export class BuildingDetails {
   /** Building indices by chunk key. */
   private readonly byChunk = new Map<number, number[]>();
+  /** ?real=1: the boxed shop boards (indices into world.signs) by chunk key, for the bands under them. */
+  private readonly signsBy = new Map<number, number[]>();
   /** Chunks built (mesh null: none of its buildings has any detail, so nothing to draw). */
-  private readonly live = new Map<number, { mesh: THREE.Mesh | null; cx: number; cy: number; r: number }>();
+  private readonly live = new Map<number, { mesh: THREE.Mesh | null; shade?: THREE.Mesh; cx: number; cy: number; r: number }>();
   /** Chunks building, nearest first: refilled when the camera has moved a chunk. */
   private wanted: number[] = [];
   private lastCx = NaN;
@@ -2630,6 +2672,21 @@ export class BuildingDetails {
       if (!list) this.byChunk.set(k, (list = []));
       list.push(i);
     });
+    // (?real=1: the shop boards that are boxes on the wall, signs.ts, by the chunk their middle is in: a dark band is
+    // laid on the wall under each. Their own shadow, cast from a box 10 cm thick, came out as a stipple on the 5 cm map.)
+    if (WALL_SHADE) {
+      const s = world.signs ?? [], looks = world.signLooks ?? [];
+      for (let i = 0; i + 7 < s.length; i += 8) {
+        const L = looks[s[i + 6]];
+        // (Not the big names high on a building, flat on the wall: signs.ts BIG.)
+        if (!L || L.bg === 'none' || L.blade || L.roof || (s[i + 5] >= 1.5 && !L.up) || Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]) < 0.2) continue;
+        const k = BuildingDetails.key(Math.floor((s[i] + s[i + 2]) / 2 / DETAIL_CHUNK), Math.floor((s[i + 1] + s[i + 3]) / 2 / DETAIL_CHUNK));
+        if (!this.byChunk.has(k)) continue;
+        let list = this.signsBy.get(k);
+        if (!list) this.signsBy.set(k, (list = []));
+        list.push(i);
+      }
+    }
   }
 
   private static key(cx: number, cy: number): number {
@@ -2655,10 +2712,15 @@ export class BuildingDetails {
           this.group.remove(c.mesh);
           c.mesh.geometry.dispose();
         }
+        if (c.shade) {
+          this.group.remove(c.shade);
+          c.shade.geometry.dispose();
+        }
         this.live.delete(k);
         continue;
       }
       if (c.mesh) c.mesh.visible = Math.hypot(c.cx - x, c.cy - y) - c.r < shown;
+      if (c.shade) c.shade.visible = !!c.mesh?.visible;
     }
     const cx = Math.floor(x / DETAIL_CHUNK), cy = Math.floor(y / DETAIL_CHUNK);
     if (cx !== this.lastCx || cy !== this.lastCy || reach !== this.lastReach) {
@@ -2689,15 +2751,28 @@ export class BuildingDetails {
   private buildChunk(k: number, x: number, y: number, shown: number): void {
     const builder = new MeshBuilder();
     const shops = this.shops;
+    // (?real=1: the dark bands on the walls under the details, laid by the same generator run, realWalls.ts WallShade.)
+    const shade = WALL_SHADE ? new WallShade() : null;
+    shadeInto(shade);
     for (const i of this.byChunk.get(k)!) {
-      const b = this.world.buildings[i], at = this.places[i], mark = builder.mark;
+      const b = this.world.buildings[i], at = this.places[i], mark = builder.mark, shadeMark = shade?.mark ?? 0;
       try {
         addBuilding(DISCARD, b, i, at.base, at.name, builder, at.xincun, shops && ((edge) => shops.onWall(i, edge)));
-        if (at.onHill > 0.05) builder.lift(mark, at.onHill);
+        if (at.onHill > 0.05) { builder.lift(mark, at.onHill); shade?.lift(shadeMark, at.onHill); }
       } catch (err) {
         console.warn('[buildings] skipped details of building', i, err);
       }
     }
+    for (const i of this.signsBy.get(k) ?? []) {
+      const s = this.world.signs!;
+      const xl = s[i], yl = s[i + 1], xr = s[i + 2], yr = s[i + 3], bottom = s[i + 4], h = s[i + 5], w = Math.hypot(xr - xl, yr - yl);
+      const ux = (xr - xl) / w, uy = (yr - yl) / w;
+      // (The street is to the right of the board's left-to-right, signs.ts.)
+      shadeBand(xl, yl, ux, uy, uy, -ux, 0, w, bottom, 0.32, 0.6, 0.1);
+      shadeSide(xl, yl, ux, uy, uy, -ux, 0, -0.14, bottom, bottom + h, 0.4);
+      shadeSide(xl, yl, ux, uy, uy, -ux, w, 0.14, bottom, bottom + h, 0.4);
+    }
+    shadeInto(null);
     const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
     const cx = (i + 0.5) * DETAIL_CHUNK, cy = (j + 0.5) * DETAIL_CHUNK;
     // (A chunk none of whose buildings has any detail gets no mesh: an empty geometry has no normals, so three drew it
@@ -2708,13 +2783,21 @@ export class BuildingDetails {
     }
     const mesh = new THREE.Mesh(builder.build(), this.material);
     mesh.receiveShadow = true;
+    // (?real=1: the balconies, canopies, AC units, ledges and pipes cast the sun's shadow on the wall; never without.)
+    mesh.castShadow = REAL_DETAIL_SHADOWS;
     mesh.matrixAutoUpdate = false;
     mesh.geometry.computeBoundingSphere();
     const sphere = mesh.geometry.boundingSphere;
     const r = sphere ? sphere.radius + Math.hypot(sphere.center.x - cx, -sphere.center.z - cy) : 0;
     mesh.visible = Math.hypot(cx - x, cy - y) - r < shown;
     this.group.add(mesh);
-    this.live.set(k, { mesh, cx, cy, r });
+    let bands: THREE.Mesh | undefined;
+    if (shade && !shade.empty) {
+      bands = shade.build();
+      bands.visible = mesh.visible;
+      this.group.add(bands);
+    }
+    this.live.set(k, { mesh, shade: bands, cx, cy, r });
   }
 }
 
@@ -2813,7 +2896,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     return { group, triangles };
   };
   // (The detail chunks built now hold the canals' railings and the like from `extra`, not the houses'.)
-  const walls = batch(main.map, 'buildings', true), details = build(fine.map, 'building-details', false);
+  const walls = batch(main.map, 'buildings', true), details = build(fine.map, 'building-details', REAL_DETAIL_SHADOWS);
   console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; railings and the like ${details.triangles} triangles, house details built near the camera`);
   const streamer = new BuildingDetails(world, places, material, details.group, shops);
   return { group: walls.group, details: details.group, streamer };
