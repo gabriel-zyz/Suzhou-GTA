@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoofKind, type WorldData } from './types';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
-import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
+import { REAL_GREENS, REAL_HEDGE, hedgeRun } from './realGreens';
 import { addPitchedRoof, addSkirt } from './buildings';
 import { sampleAt } from './terrain';
 import { CITY_WALL, PARAPET_T, RampartIndex, STAIR, STEP_UP, TOWER, TOWER_PLINTH_PAD, at, flightsOf, rampartEdges, rampartPads, stations, towersOf, wallRuns, type Flight, type Frame, type GateBase } from './ramparts';
@@ -297,6 +298,17 @@ function gateParts(g: CampusGate): { nameWall: number[]; house: number[]; fences
 }
 
 /** Campus gates and their main buildings, written into the building chunks. */
+/** A box hedge on a rectangle of a gate's frame: a plain green box; under ?real=1 round-shouldered and in leaves, as the town's hedges (world/realGreens.ts). */
+function boxHedge(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number): void {
+  if (!REAL_GREENS) { box(b, f, u0, u1, w0, w1, v0, v1, HEDGE); return; }
+  const M = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+  const long = Math.abs(u1 - u0) >= Math.abs(w1 - w0);
+  const [a0, a1, c0, c1] = long ? [M(u0, w0), M(u1, w0), M(u0, w1), M(u1, w1)] : [M(u0, w0), M(u0, w1), M(u1, w0), M(u1, w1)];
+  const tone = new THREE.Color();
+  hedgeRun(a0, a1, c0, c1, v0, v1, {}, (pts, facing, top, foot, uv) => b.quad(v3(pts[0][0], pts[0][1], pts[0][2]), v3(pts[1][0], pts[1][1], pts[1][2]), v3(pts[2][0], pts[2][1], pts[2][2]), v3(pts[3][0], pts[3][1], pts[3][2]),
+    tone.copy(REAL_HEDGE.hedge).lerp(REAL_HEDGE.hedgeTop, top).multiplyScalar(HEDGE_GAIN * (foot ? 0.5 : 1)), v3(facing[0], facing[1], facing[2]).normalize(), { kind: Facade.Hedge, seed: 5, uv }));
+}
+
 export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
   campusGatesOf(world).forEach((g, gi) => {
     const f = g.f, b = chunkAt(f.ox, f.oy), seed = 91 + gi, d = g.drive / 2;
@@ -306,7 +318,7 @@ export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number)
     for (const sg of [-1, 1]) {
       const [u0, u1] = sg < 0 ? [-g.hl + 2, -8] : [8, g.hl - 2];
       box(b, f, u0, u1, -g.court + 5, -7, 0, 0.12, LAWN);
-      for (const [a0, a1, c0, c1] of [[u0, u1, -7.6, -7], [u0, u1, -g.court + 5, -g.court + 5.6], [sg < 0 ? u1 - 0.6 : u0, sg < 0 ? u1 : u0 + 0.6, -g.court + 5, -7]]) box(b, f, a0, a1, c0, c1, 0, 0.55, HEDGE);
+      for (const [a0, a1, c0, c1] of [[u0, u1, -7.6, -7], [u0, u1, -g.court + 5, -g.court + 5.6], [sg < 0 ? u1 - 0.6 : u0, sg < 0 ? u1 : u0 + 0.6, -g.court + 5, -7]]) boxHedge(b, f, a0, a1, c0, c1, 0, 0.55);
     }
     // The name wall: black granite on a grey plinth, a flowerbed along its foot.
     const [a0, a1, w0, w1, wh] = nw;
@@ -314,7 +326,7 @@ export function addCampusGates(world: WorldData, chunkAt: (x: number, y: number)
     box(b, f, a0, a1, w0, w1, 0.3, wh, BLACK_GRANITE);
     box(b, f, a0 - 0.05, a1 + 0.05, w0 - 0.05, w1 + 0.05, wh, wh + 0.1, new THREE.Color('#2a2a2d'));
     box(b, f, a0, a1, w1 + 0.1, w1 + 1.4, 0, 0.3, GREY_GRANITE);
-    box(b, f, a0 + 0.1, a1 - 0.1, w1 + 0.2, w1 + 1.3, 0.3, 0.55, HEDGE);
+    boxHedge(b, f, a0 + 0.1, a1 - 0.1, w1 + 0.2, w1 + 1.3, 0.3, 0.55);
     for (let u = a0 + 0.4, k = 0; u < a1 - 0.3; u += 0.45, k++) addBloom(b, (a, l, y) => P(f, a, l, y), u, w1 + 0.5 + (k % 2) * 0.4, 0.5, 0.15, FLOWERS[k % FLOWERS.length]);
     // The gatehouse: white, big windows, a grey hipped roof.
     const [h0, h1, hw0, hw1, hh] = house;

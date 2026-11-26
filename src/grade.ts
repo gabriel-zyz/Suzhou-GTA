@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REAL } from './world/realLook';
 
 // The picture's last pass (docs/art-style.html, step 1; ISSUES B93): the scene is drawn into an off-screen
 // buffer in linear light, with its depth, and copied to the screen through one full-screen pass that
@@ -18,6 +19,10 @@ const fragmentShader = `
   uniform vec2 texel; uniform vec2 drawn; uniform float amount;
   uniform float exposure; uniform float ao; uniform float aoRadius; uniform float bloom; uniform float vignette; uniform float clarity; uniform float contrast;
   uniform float cameraNear; uniform float cameraFar; uniform vec2 tanHalf; uniform vec2 size;
+  #ifdef AIR
+    uniform float airK; uniform float airH; uniform float airMax; uniform vec3 airColor; uniform vec3 airSun;
+    uniform float camY; uniform vec3 camRowY; uniform vec3 sunView; uniform float realSat;
+  #endif
   varying vec2 vUv;
 
   // The scene fills the corner \`drawn\` of the buffer (resolution.ts): read only from there.
@@ -69,9 +74,31 @@ const fragmentShader = `
     return (lB < lMin || lB > lMax) ? rgbA : rgbB;
   }
 
+  #ifdef AIR
+    // The air between the eye and the point seen at \`uv\` (world/realLook.ts, ?real=1): its thickness from the
+    // distance and the heights at both ends (thick near the ground, thinning upwards), 0 for the sky.
+    float hazeAt(vec2 uv, out vec3 V) {
+      V = vec3(0.0, 0.0, -1.0);
+      float d = depthAt(uv);
+      if (airK <= 0.0 || d > cameraFar * 0.9) return 0.0;
+      vec3 P = posAt(uv, d);
+      float dist = length(P);
+      V = P / dist;
+      float y0 = max(camY, 0.0), y1 = max(camY + dot(camRowY, P), 0.0);
+      float a = exp(-y0 / airH), b = exp(-y1 / airH);
+      float mean = abs(y1 - y0) > 0.5 ? airH * (a - b) / (y1 - y0) : 0.5 * (a + b);
+      // (Thin close by, as clear air is: a wall 40 m off keeps its contrast, the blocks 300 m off go pale.)
+      return min(1.0 - exp(-airK * dist * (dist / (dist + 120.0)) * mean), airMax);
+    }
+  #endif
+
   void main() {
     vec2 uv = vUv * drawn;
     vec3 c = tap(uv);
+    #ifdef AIR
+      vec3 airV;
+      float haze = hazeAt(uv, airV);
+    #endif
     #ifdef FXAA
       c = fxaa(uv, c);
     #endif
@@ -121,6 +148,11 @@ const fragmentShader = `
       occlusion = mix(occlusion, 1.0, smoothstep(300.0, 600.0, d));
     }
     c *= occlusion;
+    #ifdef AIR
+      // The air's own light: the haze's colour, warmer and brighter looking towards the sun.
+      float toSun = max(dot(airV, sunView), 0.0);
+      c = mix(c, airColor + airSun * (0.25 * pow(toSun, 4.0) + 0.75 * pow(toSun, 24.0)), haze);
+    #endif
 
     // Bloom: what is brighter than white spills a little round itself.
     vec3 glow = vec3(0.0);
@@ -137,9 +169,14 @@ const fragmentShader = `
     vec3 mapped = aces(hdr);
     // The grade: a little warmer, a little less saturated.
     float l = luma(mapped);
+    #ifdef AIR
+      // (?real=1: as a camera has it. Less saturated, hardly tinted; the shade keeps the sky's blue.)
+      vec3 g = mix(vec3(l), mapped, realSat) * vec3(1.02, 1.0, 0.975);
+    #else
     vec3 g = mix(vec3(l), mapped, 0.9);
     g *= vec3(1.04, 1.0, 0.94);
     g = mix(mapped, g, amount);
+    #endif
     // Contrast (ISSUES B102, after GTA5's and Taipei Rush's harder grade): the mapped picture pulled away from
     // mid-grey a little, in the display's own gamma (about linear 0.5 it crushed the night's walls to black).
     if (contrast != 1.0) {
@@ -183,8 +220,10 @@ export class ColourGrade {
         amount: { value: amount }, exposure: { value: 1 },
         ao: { value: post.ao }, aoRadius: { value: post.aoRadius }, bloom: { value: post.bloom }, vignette: { value: post.vignette }, clarity: { value: post.clarity ?? 0 }, contrast: { value: post.contrast ?? 1 },
         cameraNear: { value: 0.3 }, cameraFar: { value: 16000 }, tanHalf: { value: new THREE.Vector2(1, 1) },
+        airK: { value: 0 }, airH: { value: 60 }, airMax: { value: 0.6 }, airColor: { value: new THREE.Color() }, airSun: { value: new THREE.Color() },
+        camY: { value: 0 }, camRowY: { value: new THREE.Vector3() }, sunView: { value: new THREE.Vector3() }, realSat: { value: 0.8 },
       },
-      defines: samples === 0 ? { FXAA: '' } : {},
+      defines: this.defines(samples),
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader,
       depthTest: false,
@@ -198,6 +237,26 @@ export class ColourGrade {
     const depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedInt248Type);
     depthTexture.format = THREE.DepthStencilFormat;
     return new THREE.WebGLRenderTarget(1, 1, { samples, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true, depthTexture });
+  }
+
+  private defines(samples: number): Record<string, string> {
+    return { ...(samples === 0 ? { FXAA: '' } : {}), ...(REAL ? { AIR: '' } : {}) };
+  }
+
+  /**
+   * The air (world/realLook.ts, ?real=1 only): `k` its thickness at the ground (per m, 0 = none), `height` how fast
+   * it thins upwards (m), `colour` its own colour (linear), `sun` the glow towards the sun, `sunDir` towards the sun
+   * (world); `sat` the picture's saturation. Set once a frame.
+   */
+  setAir(k: number, height: number, max: number, colour: THREE.Color, sun: THREE.Color, sunDir: THREE.Vector3, camera: THREE.Camera, sat: number): void {
+    const u = this.material.uniforms;
+    u.airK.value = k; u.airH.value = height; u.airMax.value = max; u.realSat.value = sat;
+    (u.airColor.value as THREE.Color).copy(colour);
+    (u.airSun.value as THREE.Color).copy(sun);
+    const m = camera.matrixWorld.elements;
+    u.camY.value = m[13];
+    (u.camRowY.value as THREE.Vector3).set(m[1], m[5], m[9]);
+    (u.sunView.value as THREE.Vector3).copy(sunDir).transformDirection(camera.matrixWorldInverse);
   }
 
   get amount(): number { return this.material.uniforms.amount.value as number; }
@@ -224,7 +283,7 @@ export class ColourGrade {
     fresh.setSize(width, height);
     this.material.uniforms.tDiffuse.value = fresh.texture;
     this.material.uniforms.tDepth.value = fresh.depthTexture;
-    this.material.defines = samples === 0 ? { FXAA: '' } : {};
+    this.material.defines = this.defines(samples);
     this.material.needsUpdate = true;
   }
 

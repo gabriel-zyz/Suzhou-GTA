@@ -5,6 +5,7 @@ import { releaseCanvasAfterUpload } from './meshBuilder';
 import { NIGHT, onNight } from './night';
 import { STATION_Y } from './surfaceLevels';
 import { TreeKind, type WorldData } from './types';
+import { REAL_GREENS, REAL_HEDGE, hedgeRun } from './realGreens';
 import { GATE_PAVING, GATE_PLATFORM, SQUARE, corridorPieces, groveBoxes, pavilionBoxes, plazaRing, regionRing, type Box, type StationLayout } from './stationLayout';
 import { buildStatues } from './statues';
 
@@ -676,6 +677,17 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
   }
 
   // ---------- planting ----------
+  /** A clipped hedge on a rectangle of the square: a plain box; under ?real=1 round-shouldered and in leaves, as the town's (world/realGreens.ts). */
+  const hedge = (b: Box, h0: number, h1: number, foot = h0) => {
+    if (!REAL_GREENS) { box(plain, b, h0, h1, COLOR.hedge); return; }
+    const [u0, u1, v0, v1] = b, long = u1 - u0 >= v1 - v0;
+    const [a0, a1, c0, c1] = long ? [f.at(u0, v0), f.at(u1, v0), f.at(u0, v1), f.at(u1, v1)] : [f.at(u0, v0), f.at(u0, v1), f.at(u1, v0), f.at(u1, v1)];
+    const tone = new THREE.Color();
+    // (`foot`: where the leaves start, a bed's hedge standing inside its kerb.)
+    hedgeRun(a0, a1, c0, c1, foot, h1, { thick: 1.8 }, (pts, _facing, top, foot) => plain.quad(M(pts[0][0], pts[0][1], pts[0][2]), M(pts[1][0], pts[1][1], pts[1][2]), M(pts[2][0], pts[2][1], pts[2][2]), M(pts[3][0], pts[3][1], pts[3][2]),
+      // (A plain colour, no leaves painted on it: darker, the shade between the leaves laid over it.)
+      tone.copy(REAL_HEDGE.hedge).lerp(REAL_HEDGE.hedgeTop, top).multiplyScalar(foot ? 0.4 : 0.7)));
+  };
   const trees: number[] = [];
   const plant = (u: number, v: number, scale: number, kind: number) => { const [x, y] = f.at(u, v); trees.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, scale, kind); };
   for (const g of groveBoxes()) {
@@ -685,7 +697,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
     box(plain, [u0, u1, v1 - 0.4, v1], base, base + 0.45, COLOR.stone);
     box(plain, [u0, u0 + 0.4, v0, v1], base, base + 0.45, COLOR.stone);
     box(plain, [u1 - 0.4, u1, v0, v1], base, base + 0.45, COLOR.stone);
-    box(plain, [u0 + 0.4, u1 - 0.4, v0 + 0.4, v1 - 0.4], base, base + 0.75, COLOR.hedge);
+    hedge([u0 + 0.4, u1 - 0.4, v0 + 0.4, v1 - 0.4], base, base + 0.75, base + 0.4);
     rectWalls(g, base + 0.8);
     for (const [a, b] of [[u0 + 3, v0 + 3], [u1 - 3, v0 + 3], [u0 + 3, v1 - 3], [u1 - 3, v1 - 3]]) plant(a, b, 0.95, TreeKind.Camphor);
   }
@@ -710,7 +722,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
     colliders.push(...a, ...b, 2.2);
   }
   for (const [u0, u1] of [[W.u0, pavilionBoxes()[0][0]], [pavilionBoxes()[1][1], W.u1]]) {
-    box(plain, [u0, u1, W.v1, W.v1 + 1.2], walkY, walkY + 1.1, COLOR.hedge);
+    hedge([u0, u1, W.v1, W.v1 + 1.2], walkY, walkY + 1.1);
     wall(u0, W.v1, u1, W.v1, 2);
   }
 

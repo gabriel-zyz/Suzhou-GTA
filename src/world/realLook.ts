@@ -1,0 +1,176 @@
+import * as THREE from 'three';
+
+// 拟真画面的试做（用户 11-25：以一段实拍感的视频为目标，先做一小块看效果；ISSUES B192）。只有带 ?real=1 才装上，
+// 不带参数时这里什么都不改。做的事分三层，都只动「光怎么照、颜色怎么出」，不动模型：
+//   1. 光和成像：太阳对天光的比例拉开（晒到的铺地接近白、背阴处被天空补成蓝灰，不死黑）；天空淡、地平线发白；
+//      后处理里按距离和高度加一层亮的空气（grade.ts 的 AIR）；阴影离投影物越远越虚；去掉局部锐化和加出来的反差，
+//      饱和度降下来。
+//   2. 材质：所有受光的面，底色去一点饱和，再按世界坐标乘一层几米到十几米的明暗斑驳，没有一块面是匀的纯色。
+//   3. 树：树冠的绿往橄榄色压暗（props.ts 里按这里的 REAL 取色），背光时叶子透一点光。
+// 软阴影的查影函数来自 11-18 的试做（分支 worktree-agent-a5e4e18c850d59849 的 light2.ts）。
+
+const params = new URLSearchParams(location.search);
+export const REAL = params.get('real') === '1';
+/** ?real=1&reallayers=1|2|3：只开到第几层（出分层对照图用），默认 3。 */
+export const REAL_LAYERS = REAL ? Number(params.get('reallayers') ?? 3) : 0;
+
+const num = (name: string, d: number) => (params.has(name) ? Number(params.get(name)) : d);
+/** 调参用的旋钮，都能用同名的 URL 参数改（?rsun=…）。 */
+export const KNOB = {
+  /** 太阳强度的倍数、天光的倍数、环境贴图的倍数。 */
+  sun: num('rsun', 1.3), sky: num('rsky', 0.75), env: num('renv', 0.4),
+  /** 空气：贴地每米的浓度、往上变淡的高度（m）、最多盖掉多少。 */
+  airK: num('rair', 0.0027), airH: num('rairh', 60), airMax: num('rairmax', 0.72),
+  /** 成像：饱和度、曝光倍数。 */
+  sat: num('rsat', 0.86), exposure: num('rexp', 0.98),
+  /** 接触阴影：环境遮蔽的强度和半径（m）。 */
+  ao: num('rao', 1.1), aoRadius: num('raor', 1.5),
+  /** 材质：底色饱和度、斑驳的幅度。 */
+  albedoSat: num('rasat', 0.82), mottle: num('rmottle', 0.2),
+};
+
+/** Patches three's shader chunks; call once before any material compiles (after installCascades). */
+export function installReal(): void {
+  if (!REAL) return;
+  softShadows();
+  if (REAL_LAYERS >= 2) worn();
+}
+
+function softShadows(): void {
+  const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+  const head = 'float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {';
+  const vsm = '#elif defined( SHADOWMAP_TYPE_VSM )';
+  if (!chunk.includes(head) || !chunk.includes(vsm)) throw new Error('realLook: three.js shadowmap_pars_fragment has changed');
+  // shadowRadius < 0 carries the map's scale (softRadius): the whole part the depth span in metres, the fraction the
+  // half width in km. The penumbra widens with the blocker's distance: the point is moved 1.5, 5 and 14 m towards
+  // the sun and looked up again; still shaded means the blocker is that far off.
+  const soft = `
+		float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+			if ( shadowRadius >= 0.0 ) return getShadowHard( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord );
+			float code = -shadowRadius;
+			float zPerM = 1.0 / floor( code );
+			float uvPerM = 0.5 / ( fract( code ) * 1000.0 );
+			shadowCoord.xyz /= shadowCoord.w;
+			shadowCoord.z += shadowBias;
+			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
+			if ( !inFrustum || shadowCoord.z > 1.0 ) return 1.0;
+			// (The disc turned the same way for every pixel: turned by a per-pixel noise the penumbra came out as a stipple
+			// of dots, which no antialiasing takes away; twenty taps are enough for it not to band.)
+			float phi = 0.0;
+			float searchUV = 0.35 * uvPerM;
+			vec2 taps[ 6 ];
+			float any = 0.0;
+			for ( int i = 0; i < 6; i ++ ) {
+				taps[ i ] = shadowCoord.xy + vogelDiskSample( i, 6, phi ) * searchUV;
+				any += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z ) );
+			}
+			if ( any < 0.01 ) return 1.0;
+			if ( any > 5.99 ) return 1.0 - shadowIntensity;
+			float f1 = 0.0, f2 = 0.0, f3 = 0.0;
+			for ( int i = 0; i < 6; i ++ ) {
+				f1 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 1.5 * zPerM ) );
+				f2 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 5.0 * zPerM ) );
+				f3 += 1.0 - texture( shadowMap, vec3( taps[ i ], shadowCoord.z - 14.0 * zPerM ) );
+			}
+			f1 /= any; f2 /= any; f3 /= any;
+			float dist = 0.6 + f1 * 2.4 + f2 * 6.0 + f3 * 12.0;
+			float halfM = clamp( dist * 0.013, 0.75 / ( shadowMapSize.x * uvPerM ), 0.25 );
+			float radius = halfM * uvPerM;
+			float shadow = 0.0;
+			for ( int i = 0; i < 20; i ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, 20, phi + 1.3 ) * radius, shadowCoord.z ) );
+			return mix( 1.0, shadow / 20.0, shadowIntensity );
+		}
+
+	`;
+  THREE.ShaderChunk.shadowmap_pars_fragment = chunk
+    .replace(head, head.replace('getShadow(', 'getShadowHard('))
+    .replace(vsm, soft + vsm);
+}
+
+/** Every lit surface's base colour: a little saturation out, and a mottle by world position (3 m and 14 m patches). */
+function worn(): void {
+  const f = (v: number) => v.toFixed(4);
+  THREE.ShaderChunk.color_pars_fragment += `
+	#if defined( STANDARD ) || defined( LAMBERT )
+		float realHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+		float realNoise( vec2 p ) {
+			vec2 i = floor( p ), f = fract( p ), u = f * f * ( 3.0 - 2.0 * f );
+			return mix( mix( realHash( i ), realHash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( realHash( i + vec2( 0.0, 1.0 ) ), realHash( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+		}
+	#endif
+	`;
+  THREE.ShaderChunk.color_fragment += `
+	#if defined( STANDARD ) || defined( LAMBERT )
+	{
+		float realL = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+		diffuseColor.rgb = mix( vec3( realL ), diffuseColor.rgb, ${f(KNOB.albedoSat)} );
+		#ifndef USE_SKINNING
+			// (World position from the view position; glossy things, car paint and glass, keep an even colour.)
+			vec3 realW = cameraPosition + ( - vViewPosition ) * mat3( viewMatrix );
+			vec2 realP = realW.xz + realW.y * vec2( 0.31, 0.17 );
+			float realN = realNoise( realP * 0.33 ) * 0.4 + realNoise( realP * 0.071 ) * 0.4 + realNoise( realP * 1.7 ) * 0.2;
+			#ifdef STANDARD
+				float realK = smoothstep( 0.45, 0.7, roughness );
+			#else
+				float realK = 1.0;
+			#endif
+			diffuseColor.rgb *= 1.0 + ${f(KNOB.mottle)} * realK * ( realN - 0.5 ) * 2.0;
+		#endif
+	}
+	#endif
+	`;
+}
+
+/** shadow.radius for a light under the soft lookup: its depth span (m) and half width (m) coded in. */
+export function softRadius(light: THREE.DirectionalLight): number {
+  const c = light.shadow.camera;
+  return -(Math.round(c.far - c.near) + c.right / 1000);
+}
+
+const COOL_SKY = new THREE.Color('#bac6da'), WARM_GROUND = new THREE.Color('#d9c6a6'), WARM_SUN = new THREE.Color('#ffd9a8');
+// (Brighter than white can be written: the sky is the brightest thing in a photograph bar the sun.)
+const PALE_TOP = new THREE.Color('#3f96ff').multiplyScalar(1.45), PALE_HORIZON = new THREE.Color('#efe9dc').multiplyScalar(1.3), PALE_AIR = new THREE.Color('#bccbdc');
+
+/** How much the environment map lights (main.ts multiplies its own by this). */
+export const realEnv = (): number => (REAL ? KNOB.env : 1);
+
+/**
+ * After the clock's light is set: by day in sun, the sun stronger against the sky, the shade filled blue, the sky
+ * pale with a near-white horizon, the haze pale.
+ */
+export function realLight(sun: THREE.DirectionalLight, sky: THREE.HemisphereLight, top: THREE.Color, horizon: THREE.Color, fog: THREE.Color, night: number, cloud: number): void {
+  if (!REAL) return;
+  const w = (1 - night) * (1 - 0.75 * cloud);
+  if (w <= 0) return;
+  sky.color.lerp(COOL_SKY, 0.7 * w);
+  // (The sunlit ground's light back up: without it the undersides of crowns and the trunks' far sides went dead black.)
+  sky.groundColor.lerp(WARM_GROUND, 0.85 * w);
+  sky.intensity *= THREE.MathUtils.lerp(1, KNOB.sky, w);
+  sun.color.lerp(WARM_SUN, 0.55 * w);
+  sun.intensity *= THREE.MathUtils.lerp(1, KNOB.sun, w);
+  // The shade is the sky's to fill (the lookup's own floor would grey it evenly).
+  sun.shadow.intensity = THREE.MathUtils.lerp(sun.shadow.intensity, 1, w);
+  top.lerp(PALE_TOP, 0.9 * w);
+  horizon.lerp(PALE_HORIZON, 0.9 * w);
+  fog.lerp(PALE_AIR, 0.8 * w);
+}
+
+/**
+ * The leaves under ?real=1 (layer 3; props.ts leafMaterial calls it last): the crown's greens pulled down to a dark
+ * olive, the shade inside the crown deeper, and each half metre of leaf a little lighter or darker than the next,
+ * so a crown reads as leaves in light and shade, not as a pale ball.
+ */
+export function realLeaf(shader: { fragmentShader: string }): void {
+  if (REAL_LAYERS < 3) return;
+  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+	{
+		vec3 leafW = cameraPosition + ( - vViewPosition ) * mat3( viewMatrix );
+		float leafN = realNoise( leafW.xz * 2.3 + leafW.y * 1.9 ) * 0.6 + realNoise( leafW.xz * 7.0 + leafW.y * 5.0 ) * 0.4;
+		#ifdef USE_COLOR
+			diffuseColor.rgb *= mix( 0.55, 1.0, smoothstep( 0.42, 0.9, vColor.r ) );
+		#endif
+		// (Only the greens go olive: the gold ginkgos and red maples keep their colour.)
+		float leafGreen = smoothstep( 0.0, 0.06, diffuseColor.g - diffuseColor.r );
+		diffuseColor.rgb *= mix( vec3( 0.85 ), vec3( 0.92, 0.84, 0.62 ), leafGreen ) * ( 0.5 + 0.7 * leafN );
+	}`);
+}

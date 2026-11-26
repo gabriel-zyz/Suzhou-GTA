@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { PUDDLE, WET } from './weather';
 import { LAMP_GROUND_HEAD, lampGroundLine, lampGroundUniforms } from './lampLight';
+import { SCAN, SCANS, SCAN_GLSL, scan } from './realScans';
+import { LAWN_GLSL, REAL_GREENS } from './realGreens';
 
 // Grain on the flat street surfaces (docs/art-style.html, step 2): the asphalt and the concrete keep
 // the colours ground.ts gives them, and a painted detail texture, laid in world metres from above,
@@ -419,8 +421,13 @@ function withGroundXZ(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
  */
 export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, kind: 'asphalt' | 'concrete' | 'grass' | 'lot', anisotropy: number): T {
   const t = shared(anisotropy);
+  // ?real=1 (world/realScans.ts, ISSUES B192): the lawns, the bare ground and the concrete take a scanned grain in
+  // place of the painted one (scanned grass, sandy gravel, worn concrete), laid turned and shifted tile by tile; the
+  // surface's colour stays its own. The lawns are also a little yellower or bluer in patches some metres across,
+  // mown and worn as a lawn is, not one green.
+  const scanned = SCANS && kind !== 'asphalt' ? (kind === 'grass' ? 'grass' : kind === 'lot' ? 'sand' : 'concrete') : null;
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uDetail = { value: kind === 'asphalt' ? t.asphalt : kind === 'grass' ? t.grass : kind === 'lot' ? t.lot : t.concrete };
+    shader.uniforms.uDetail = scanned ? scan(scanned, anisotropy) : { value: kind === 'asphalt' ? t.asphalt : kind === 'grass' ? t.grass : kind === 'lot' ? t.lot : t.concrete };
     shader.uniforms.uMottle = { value: kind === 'lot' ? t.lotMottle : t.mottle };
     shader.uniforms.uWet = WET;
     shader.uniforms.uPuddle = PUDDLE;
@@ -429,7 +436,7 @@ export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, k
 uniform sampler2D uDetail;
 uniform sampler2D uMottle;
 uniform float uWet;
-uniform vec3 uPuddle;
+uniform vec3 uPuddle;${scanned ? SCAN_GLSL : ''}${scanned === 'grass' && REAL_GREENS ? LAWN_GLSL : ''}
 float puddleHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 // The grain tile laid with a random turn and shift in every cell, the cells blended across a band
 // either side of their edges (ISSUES B95): the cracks and stones no longer repeat every tile.
@@ -482,15 +489,39 @@ float puddleNoise(vec2 p) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      vec3 grainRgb = ${kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : kind === 'lot' ? 'grainAt(uDetail, vGroundXZ / 3.7)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      vec3 grainRgb = ${scanned ? `scanGrain(uDetail, vGroundXZ / ${SCAN[scanned].m.toFixed(2)})` : kind === 'asphalt' ? 'grainAt(uDetail, vGroundXZ / 4.0)' : kind === 'lot' ? 'grainAt(uDetail, vGroundXZ / 3.7)' : `texture2D(uDetail, vGroundXZ / ${tile}).rgb`} * 2.0;
+      ${scanned === 'grass' ? (REAL_GREENS ? `{
+        // (Layer 3, world/realGreens.ts: the scan's grain strong underfoot and fading with distance, not the same
+        // speckle near and far; the patches a lawn has, mown, dry and trodden, which the grass standing on it shares.)
+        float lawnFar = smoothstep(3.0, 30.0, length(vViewPosition));
+        grainRgb = mix(vec3(1.0), grainRgb, 0.75 - 0.5 * lawnFar);
+        // (Where the standing grass has thinned out and gone, the lawn keeps a mottle of its tufts' size and
+        // contrast, light tips and dark roots, so it doesn't go to flat paint at forty metres.)
+        grainRgb *= 1.0 + lawnFar * (0.34 * (scanNoise(vGroundXZ / 0.33 + 3.0) - 0.5) + 0.22 * (scanNoise(vGroundXZ / 0.11 + 9.0) - 0.5));
+        float lawnBare;
+        grainRgb *= lawnPatch(vGroundXZ, lawnBare);
+      }` : `{
+        float lawnA = scanNoise(vGroundXZ / 5.3 + 11.0) * 0.6 + scanNoise(vGroundXZ / 1.9 + 4.0) * 0.4;
+        float lawnB = scanNoise(vGroundXZ / 13.0 + 2.0);
+        // (About 1 on average, as the grain is: the lawn's colour from afar stays its own.)
+        grainRgb *= mix(vec3(1.12, 1.03, 0.84), vec3(0.88, 0.97, 1.16), smoothstep(0.25, 0.75, lawnA)) * (0.76 + 0.48 * lawnB);
+      }`) : ''}
       ${kind === 'lot' ? lotFade : ''}
       // The grain's own relief (ISSUES B102): the pale stones stand up out of the binder, the grass blades out of the
       // thatch; its brightness is the height, which the normal is tilted by below (normal_fragment_maps), near the camera.
-      float groundH = dot(grainRgb, vec3(0.333)) * ${kind === 'grass' ? '0.012' : '0.006'};
+      float groundH = dot(grainRgb, vec3(0.333)) * ${scanned === 'grass' ? '0.004' : kind === 'grass' ? '0.012' : '0.006'};
       float groundBump = 1.0 - smoothstep(0.02, 0.09, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
       diffuseColor.rgb *= grainRgb;
       ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' + tracks : ''}
       ${kind === 'lot' ? 'diffuseColor.rgb *= mix(vec3(1.0), texture2D(uMottle, vGroundXZ / 37.0).rgb * 2.0, lotFar);' : ''}
+      ${scanned === 'sand' ? `{
+        // (Trodden and damp patches a few metres across, darker and browner, and paler dust between: seen from across
+        // the yard too, where the scan's own grain has averaged away.)
+        float yardA = scanNoise(vGroundXZ / 6.1 + 5.0) * 0.6 + scanNoise(vGroundXZ / 2.1 + 9.0) * 0.4;
+        float yardB = scanNoise(vGroundXZ / 0.7 + 2.0);
+        // (Four fifths of the yard the paler; about 1 on average, so the town's bare ground is no darker for it.)
+        diffuseColor.rgb *= mix(vec3(0.80, 0.77, 0.72), vec3(1.06, 1.06, 1.05), smoothstep(0.2, 0.55, yardA)) * (1.0 + 0.10 * (yardB - 0.5) * lotNear);
+      }` : ''}
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : kind === 'lot' ? 'uWet * lotFar * smoothstep(0.7, 0.86, puddleNoise(vGroundXZ / 2.6) * 0.65 + puddleNoise(vGroundXZ / 0.9 + 5.7) * 0.35)' : '0.0'};
@@ -514,7 +545,7 @@ float puddleNoise(vec2 p) {
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
       .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'lot' ? 'float roughnessFactor = mix(0.95, 0.45, uWet) * (1.0 - 0.35 * puddle);' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
-  material.customProgramCacheKey = () => `ground-detail-${kind}`;
+  material.customProgramCacheKey = () => `ground-detail-${kind}${scanned ? '-scan' : ''}${scanned === 'grass' && REAL_GREENS ? '-greens' : ''}`;
   return material;
 }
 

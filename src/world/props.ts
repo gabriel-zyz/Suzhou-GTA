@@ -6,6 +6,9 @@ import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
+import { realLeaf } from './realLook';
+import { realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
+import { REAL_GREENS, realShrubDepth } from './realGreens';
 
 /**
  * Of a street lamp's own light, the share the trees' crowns, trunks and far stand-ins take (lampLight.ts withLampLight):
@@ -704,6 +707,8 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
         diffuseColor.rgb *= 1.0 + 0.25 * rim;
       }
       #endif`);
+    // (?real=1, world/realLook.ts: darker, olive, uneven crowns.)
+    realLeaf(shader);
   };
   leafMat.customProgramCacheKey = () => 'foliage';
   return leafMat;
@@ -788,7 +793,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const doubleSided = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
   // (The lamps' and the town's light by night as on the crowns in full, so a tree doesn't change shade at the switch, B125.)
   for (const m of [material, doubleSided]) {
-    m.onBeforeCompile = (shader) => withLampLight(shader, 0.9, TREE_LAMP);
+    m.onBeforeCompile = (shader) => { withLampLight(shader, 0.9, TREE_LAMP); realFarShade(shader); };
     m.customProgramCacheKey = () => `stand-in-${m.side}`;
   }
   const leaves = leafMaterial(anisotropy);
@@ -812,26 +817,42 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(s, s * (0.9 + r * 0.25), s));
     // Brightness/hue jitter; multiplies the baked trunk and canopy colours.
     c.setRGB(0.84 + r * 0.28, 0.88 + r * 0.2, 0.8 + (1 - r) * 0.18);
+    if (REAL_GREENS && trees[i + 3] === TreeKind.Shrub) {
+      // (?real=1, world/realGreens.ts: no two balls one shape, wider one way than the other by where each stands; and
+      // lit as a clipped shrub in the sun is, a good deal lighter than the atlas's leaves, which are a crown's in shade.)
+      const r2 = Math.abs(Math.sin(x * 39.3468 + y * 11.135) * 43758.5453) % 1;
+      m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(s * (0.86 + r2 * 0.32), s * (0.84 + r * 0.3), s * (1.16 - r2 * 0.3)));
+      c.multiplyScalar(2.2);
+    }
     return m;
   };
   const counts: string[] = [];
   const xy = (i: number): [number, number] => [trees[i], trees[i + 1]];
   const farSets: TreeSet[] = [];
   const treeGroups = new Map<TreeKind, THREE.Group[]>();
+  /** The shrub balls grown anew under ?real=1: they cast shadows near the camera (smallShadows below). */
+  const realSmall: THREE.InstancedMesh[] = [];
   for (const [kind, starts] of byKind) {
     const shape = SHAPES[kind] ?? camphor;
     if (SMALL.has(kind)) {
-      const g = instanced(starts, shape(), leaves, placeTree, xy, SMALL_TILE, false);
+      // (?real=1: the shrub ball grown anew too; null without it.)
+      const real = realTree(kind);
+      const g = instanced(starts, real ?? shape(), real ? realTreeMaterial(anisotropy, LEAF_TIME, TREE_LAMP) : leaves, placeTree, xy, SMALL_TILE, false);
+      // (?real=1: the ball casts a shadow, so it sits on the lawn; world/realGreens.ts.)
+      if (real) for (const m of g.children) { (m as THREE.Mesh).customDepthMaterial = realShrubDepth(); realSmall.push(m as THREE.InstancedMesh); }
       small.add(g);
       treeGroups.set(kind, [g]);
     } else {
-      const full = instanced(starts, shape(), leaves, placeTree, xy, TREE_TILE, true);
+      // (?real=1, world/realTrees.ts: the kind grown anew with its own material; null without it.)
+      const real = realTree(kind), fullMaterial = real ? realTreeMaterial(anisotropy, LEAF_TIME, TREE_LAMP) : leaves;
+      const full = instanced(starts, real ?? shape(), fullMaterial, placeTree, xy, TREE_TILE, true);
+      if (real) for (const m of full.children) (m as THREE.Mesh).customDepthMaterial = realTreeDepth();
       near.add(full);
       treeGroups.set(kind, [full]);
       // Willow curtains and bamboo plumes are open cones, seen from inside and out.
       const coarse = COARSE[kind];
       farSets.push({
-        starts, geometry: coarse ? coarse() : shape(), material: coarse ? (kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material) : leaves,
+        starts, geometry: coarse ? realFar(kind, coarse()) : real ?? shape(), material: coarse ? (kind === TreeKind.Willow || kind === TreeKind.Bamboo ? doubleSided : material) : fullMaterial,
         near: new Map(full.children.map((m) => [m.userData.tile as string, m as THREE.InstancedMesh])),
       });
     }
@@ -949,6 +970,11 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const smallShadows = (camera: THREE.Camera) => {
     for (const mesh of small.children) {
       if (!(mesh instanceof THREE.InstancedMesh) || !mesh.boundingSphere) continue;
+      sphere.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
+      mesh.castShadow = sphere.center.distanceTo(camera.position) - sphere.radius < 60;
+    }
+    for (const mesh of realSmall) {
+      if (!mesh.boundingSphere) continue;
       sphere.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
       mesh.castShadow = sphere.center.distanceTo(camera.position) - sphere.radius < 60;
     }

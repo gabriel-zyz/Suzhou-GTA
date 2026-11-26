@@ -3,10 +3,13 @@ import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
-import { BUS_STOP_STRIDE, RoadClass, RoadStandard, TreeKind, type WorldData } from './types';
+import { BUS_STOP_STRIDE, RoadClass, RoadStandard, TREE_STRIDE, TreeKind, type WorldData } from './types';
 import { Leaf, cellUv } from './foliageAtlas';
-import { PAVEMENT_TOP } from './surfaceLevels';
+import { PAVEMENT_TOP, SURFACE_Y } from './surfaceLevels';
 import { leafMaterial } from './props';
+import { REAL_GREENS, REAL_HEDGE, drift, hedgeCards, hedgeSolid, lawnTufts, type HedgeBlock } from './realGreens';
+import { SCAN_NOISE_GLSL } from './realScans';
+import { surface as shaded } from './shading';
 
 // The planted belts (机非分隔带) of the three-panel main roads (三块板, 人民路):
 // a kerbed strip between the motor lanes and the non-motor lane, with a
@@ -128,6 +131,10 @@ export class GreenBelts {
   private readonly runs: Run[] = [];
   /** Fringe cards along the hedge tops, written by addTo: [x0, y0, x1, y1, top, red, shade] each. */
   private readonly fringe: number[] = [];
+  /** Under ?real=1 (world/realGreens.ts) the hedges' blocks instead, for the scanned leaves laid over them. */
+  private readonly blocks: HedgeBlock[] = [];
+  /** The town, kept under ?real=1 for the lawns' standing grass (fringes()). */
+  private readonly world: WorldData | null;
   private readonly beds: BedPiece[] = [];
   private readonly bedGrid = new Map<string, number[]>();
 
@@ -136,6 +143,7 @@ export class GreenBelts {
    * bus stops standing in a belt (WorldData.busStops) get a paved island.
    */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, gap: (x: number, y: number) => boolean) {
+    this.world = REAL_GREENS ? world : null;
     const tmp = [0, 0, 0, 0];
     // Bus stops standing in a belt, by its leg (as distances along its travel).
     const stops = world.busStops ?? [];
@@ -552,15 +560,51 @@ export class GreenBelts {
       return;
     }
     // Soil, then the shrubs a little in from the kerbs.
-    b.quad(v3(ki0[0], ki0[1], level - 0.02), v3(ki1[0], ki1[1], level - 0.02), v3(ko1[0], ko1[1], level - 0.02), v3(ko0[0], ko0[1], level - 0.02), TINT.soil, UP);
+    b.quad(v3(ki0[0], ki0[1], level - 0.02), v3(ki1[0], ki1[1], level - 0.02), v3(ko1[0], ko1[1], level - 0.02), v3(ko0[0], ko0[1], level - 0.02), REAL_GREENS ? tint.copy(TINT.soil).multiplyScalar(0.62) : TINT.soil, UP);
     const hf = Math.min(0.45, (KERB + 0.12) / width), hfi = roadKerb ? hf : Math.min(0.45, 0.12 / width);
     const hi0 = lerp(i0, o0, hfi), hi1 = lerp(i1, o1, hfi), ho0 = lerp(o0, i0, hf), ho1 = lerp(o1, i1, hf);
     const top = level + (red ? RED_SHRUB : HEDGE);
-    const side = red ? TINT.red : TINT.hedge, cap = red ? TINT.redTop : TINT.hedgeTop;
+    const look = REAL_GREENS ? REAL_HEDGE : TINT;
+    const side = red ? look.red : look.hedge, cap = red ? look.redTop : look.hedgeTop;
     // Clipped in blocks a metre or so long, each a little higher or lower and lighter or darker than the next.
     const blocks = Math.max(1, Math.round(len / 0.8));
     const along = v3(i1[0] - i0[0], i1[1] - i0[1]).normalize();
-    for (let k = 0; k < blocks; k++) {
+    if (REAL_GREENS) {
+      // ?real=1 (world/realGreens.ts): not a row of boxes. The hedge's section has round shoulders and a drawn-in
+      // foot (hedgeSection); from station to station along it, its height and width drift by a hand's width, by
+      // where on the map it is; a run's two ends are drawn in to a round head over the last 40 cm. All inside the
+      // box's footprint, which stays what walks into it finds (walls()).
+      const fs: number[] = [];
+      for (let k = 0; k <= blocks; k++) fs.push(k / blocks);
+      const head = [0.12, 0.38].map((d) => d / len).filter((f) => f < 0.4);
+      if (start) fs.push(...head);
+      if (end) fs.push(...head.map((f) => 1 - f));
+      fs.sort((p, q) => p - q);
+      const stations = fs.filter((f, i) => i === 0 || (f - fs[i - 1]) * len > 0.05).map((f) => {
+        const a = lerp(hi0, hi1, f), c = lerp(ho0, ho1, f), mx = (a[0] + c[0]) / 2, my = (a[1] + c[1]) / 2;
+        const toEnd = Math.min(start ? f * len : 9, end ? (1 - f) * len : 9);
+        return {
+          a, c, top: top + (drift(mx, my, 3.4, 1) - 0.5) * (red ? 0.1 : 0.16) + (drift(mx, my, 1.3, 2) - 0.5) * 0.04,
+          inset: 0.02 + 0.1 * drift(mx, my, 2.7, 3), k: toEnd < 0.01 ? 0.42 : toEnd < 0.13 ? 0.8 : 1, shade: 0.9 + 0.2 * drift(mx, my, 5, 4),
+        };
+      });
+      for (let k = 0; k + 1 < stations.length; k++) {
+        const p = stations[k], q = stations[k + 1];
+        const block: HedgeBlock = {
+          a0: p.a, a1: q.a, c0: p.c, c1: q.c, level, top0: p.top, top1: q.top, in0: p.inset, in1: q.inset, k0: p.k, k1: q.k,
+          red, shade: (p.shade + q.shade) / 2, start: start && k === 0, end: end && k === stations.length - 2,
+        };
+        this.blocks.push(block);
+        const ua = ((p.a[0] * 0.37 + p.a[1] * 0.61) % 13) / HEDGE_BAY, ub = ua + Math.hypot(q.a[0] - p.a[0], q.a[1] - p.a[1]) / HEDGE_BAY;
+        hedgeSolid(block, ua, ub, (pts, facing, topness, foot, uv) => {
+          // (The band at the foot dark: where the hedge meets the soil is in its own shade.)
+          const colour = tint.copy(side).lerp(cap, topness).multiplyScalar(block.shade * HEDGE_GAIN * (foot ? 0.5 : 1));
+          b.quad(v3(pts[0][0], pts[0][1], pts[0][2]), v3(pts[1][0], pts[1][1], pts[1][2]), v3(pts[2][0], pts[2][1], pts[2][2]), v3(pts[3][0], pts[3][1], pts[3][2]), colour,
+            v3(facing[0], facing[1], facing[2]).normalize(), { kind: Facade.Hedge, seed: k, uv });
+        });
+      }
+    }
+    for (let k = 0; k < blocks && !REAL_GREENS; k++) {
       const f0 = k / blocks, f1 = (k + 1) / blocks;
       const h = Math.sin((i0[0] + i0[1]) * 3.1 + k * 12.9898) * 43758.5453;
       const jitter = h - Math.floor(h);
@@ -593,7 +637,8 @@ export class GreenBelts {
     for (const [a, c, ha, hc, sgn] of ends) {
       const dir = v3((i1[0] - i0[0]) * sgn, (i1[1] - i0[1]) * sgn).normalize();
       b.quad(v3(a[0], a[1], bottom), v3(c[0], c[1], bottom), v3(c[0], c[1], level), v3(a[0], a[1], level), TINT.face, dir);
-      b.quad(v3(ha[0], ha[1], level), v3(hc[0], hc[1], level), v3(hc[0], hc[1], top), v3(ha[0], ha[1], top), side, dir);
+      // (?real=1: the hedge's round head is its own, above.)
+      if (!REAL_GREENS) b.quad(v3(ha[0], ha[1], level), v3(hc[0], hc[1], level), v3(hc[0], hc[1], top), v3(ha[0], ha[1], top), side, dir);
     }
   }
 
@@ -617,8 +662,20 @@ export class GreenBelts {
    * tree material, in 100 m chunks to be drawn only nearby. Call after addTo.
    */
   fringes(): THREE.Group {
-    const group = new THREE.Group();
+    // (?real=1: scanned leaves over every face, world/realGreens.ts.)
+    const group = REAL_GREENS ? hedgeCards(this.blocks) : new THREE.Group();
     group.name = 'hedge-fringes';
+    if (REAL_GREENS) {
+      // The grass standing on the town's lawns goes in with them (the group is already in the scene, and the
+      // planting is one thing under ?real=1): the parks' lawns, off the buildings and the paved squares.
+      const w = this.world!;
+      const trunks: number[] = [];
+      for (let i = 0; i + TREE_STRIDE - 1 < w.trees.length; i += TREE_STRIDE) if (w.trees[i + 3] !== TreeKind.Shrub) trunks.push(w.trees[i], w.trees[i + 1]);
+      group.add(lawnTufts(w.green.filter((g) => g.k !== 1), [...w.buildings, ...w.plazas], trunks, this.terrain,
+        (color, flat) => shaded({ vertexColors: true, color, side: flat ? THREE.FrontSide : THREE.DoubleSide, polygonOffset: flat, polygonOffsetFactor: flat ? -3 : 0, polygonOffsetUnits: flat ? -6 : 0 }, { roughness: 0.95 }),
+        TINT.lawn, SURFACE_Y.green, SCAN_NOISE_GLSL));
+      return group;
+    }
     const chunks = new Map<string, { pos: number[]; nor: number[]; col: number[]; uv: number[] }>();
     const F = this.fringe;
     for (let i = 0; i + 6 < F.length; i += 7) {

@@ -4,6 +4,7 @@ import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { SegmentGrid } from './segmentGrid';
 import { PAVEMENT_TOP } from './surfaceLevels';
+import { REAL_GREENS, REAL_HEDGE, drift, hedgeSolid, registerHedge, type HedgeBlock } from './realGreens';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 
@@ -39,7 +40,8 @@ const TINT = {
   soil: new THREE.Color('#5d5040'),
 };
 /** The median hedges' colours, raised to make up for the leaf texture's grey (facadeAtlas). */
-const HEDGE_SIDE = TINT.hedge.clone().multiplyScalar(HEDGE_GAIN), HEDGE_TOP = TINT.hedgeTop.clone().multiplyScalar(HEDGE_GAIN);
+// (?real=1: the darker olive the planted belts' hedges take there, realGreens.ts REAL_HEDGE.)
+const HEDGE_SIDE = (REAL_GREENS ? REAL_HEDGE.hedge : TINT.hedge).clone().multiplyScalar(HEDGE_GAIN), HEDGE_TOP = (REAL_GREENS ? REAL_HEDGE.hedgeTop : TINT.hedgeTop).clone().multiplyScalar(HEDGE_GAIN);
 
 /**
  * Pavement width (m) by road standard (docs/road-standard.md): 3.4 m along a 大马路, 2.6 m along a
@@ -453,10 +455,30 @@ export class Pavements {
           const hh = TOP + 0.55;
           // Leaves textured as on the planted belts (greenBelts.ts).
           const hu1 = u0 * (SIDEWALK_BAY / HEDGE_BAY), hu2 = hu1 + len / HEDGE_BAY, hw = Math.max(0.1, pc.width - KERB);
-          b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki1[0], ki1[1], hh), v3(ki0[0], ki0[1], hh), HEDGE_SIDE, toRoad,
-            { kind: Facade.Hedge, seed: 5, uv: [[hu1, TOP], [hu2, TOP], [hu2, hh], [hu1, hh]] });
-          b.quad(v3(ki0[0], ki0[1], hh), v3(ki1[0], ki1[1], hh), v3(pc.o1[0], pc.o1[1], hh), v3(pc.o0[0], pc.o0[1], hh), HEDGE_TOP, UP,
-            { kind: Facade.Hedge, seed: 5, uv: [[hu1, 0.1], [hu2, 0.1], [hu2, 0.1 + hw], [hu1, 0.1 + hw]] });
+          // (Each piece's two ends closed: a median's half standing alone, a stub by a crossing, was open at its ends.)
+          // (?real=1, world/realGreens.ts: round-shouldered, its height and width drifting along it, as the planted
+          // belts' hedges are there, under scanned leaves; a station every 0.8 m or so.)
+          if (REAL_GREENS) {
+            const blocks = Math.max(1, Math.round(len / 0.8));
+            const st = Array.from({ length: blocks + 1 }, (_v, k) => {
+              const a = lerp2(ki0, ki1, k / blocks), c = lerp2(pc.o0, pc.o1, k / blocks);
+              return { a, c, top: hh + (drift(c[0], c[1], 3.4, 1) - 0.5) * 0.1, inset: 0.02 + 0.07 * drift(a[0], a[1], 2.7, 3) };
+            });
+            for (let k = 0; k < blocks; k++) {
+              const block: HedgeBlock = { a0: st[k].a, a1: st[k + 1].a, c0: st[k].c, c1: st[k + 1].c, level: TOP, top0: st[k].top, top1: st[k + 1].top, in0: st[k].inset, in1: st[k + 1].inset, k0: 1, k1: 1, red: false, shade: 1, start: k === 0, end: k === blocks - 1, inner: true };
+              registerHedge(block);
+              const ua = hu1 + (hu2 - hu1) * (k / blocks), ub = hu1 + (hu2 - hu1) * ((k + 1) / blocks);
+              hedgeSolid(block, ua, ub, (pts, facing, topness, foot, uv) => {
+                b.quad(v3(pts[0][0], pts[0][1], pts[0][2]), v3(pts[1][0], pts[1][1], pts[1][2]), v3(pts[2][0], pts[2][1], pts[2][2]), v3(pts[3][0], pts[3][1], pts[3][2]),
+                  HEDGE_SIDE.clone().lerp(HEDGE_TOP, topness).multiplyScalar(foot ? 0.5 : 1), v3(facing[0], facing[1], facing[2]).normalize(), { kind: Facade.Hedge, seed: 5, uv });
+              });
+            }
+          } else {
+            b.quad(v3(ki0[0], ki0[1], TOP), v3(ki1[0], ki1[1], TOP), v3(ki1[0], ki1[1], hh), v3(ki0[0], ki0[1], hh), HEDGE_SIDE, toRoad,
+              { kind: Facade.Hedge, seed: 5, uv: [[hu1, TOP], [hu2, TOP], [hu2, hh], [hu1, hh]] });
+            b.quad(v3(ki0[0], ki0[1], hh), v3(ki1[0], ki1[1], hh), v3(pc.o1[0], pc.o1[1], hh), v3(pc.o0[0], pc.o0[1], hh), HEDGE_TOP, UP,
+              { kind: Facade.Hedge, seed: 5, uv: [[hu1, 0.1], [hu2, 0.1], [hu2, 0.1 + hw], [hu1, 0.1 + hw]] });
+          }
         }
         continue;
       }

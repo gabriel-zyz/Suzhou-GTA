@@ -3,6 +3,7 @@ import './style.css';
 import { ColourGrade } from './grade';
 import { Environment, PBR, StreetCube } from './world/shading';
 import { installCascades, nearCascadeLight } from './world/cascades';
+import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } from './world/realLook';
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
@@ -717,6 +718,7 @@ async function main(): Promise<void> {
   scene.add(sun, sun.target);
   // The near cascade of the sun's shadow (world/cascades.ts, ISSUES B102): a second map over the 50 m round the camera.
   installCascades();
+  installReal();
   const sunNear = nearCascadeLight(quality.settings.shadowNear, NEAR_SHADOW_REACH);
   scene.add(sunNear, sunNear.target);
   // The game's clock (ROADMAP phase 8, art-style「昼夜」): a game minute a second, from ten in the morning of
@@ -741,6 +743,7 @@ async function main(): Promise<void> {
   const MIST_WHITE = new THREE.Color('#d3d8db');
   const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
   /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
+  const realSun = new THREE.Vector3(0, 1, 0), realGlow = new THREE.Color();
   const lightByClock = () => {
     const L = daylight.at(clock.day, clock.minutes, clock.year);
     sunOffset.copy(L.direction).multiplyScalar(400);
@@ -793,6 +796,9 @@ async function main(): Promise<void> {
     const near = THREE.MathUtils.lerp(AIR.near * view, MIST_AT.near, m), far = THREE.MathUtils.lerp(AIR.far * view, MIST_AT.far, m);
     fog.near = THREE.MathUtils.lerp(THREE.MathUtils.lerp(near, 40, r), 6, f);
     fog.far = THREE.MathUtils.lerp(THREE.MathUtils.lerp(far, 650, r), 110, f);
+    // (?real=1, world/realLook.ts: the sun against the sky, the pale sky and haze.)
+    realLight(sun, skyLight, skyUniforms.top.value, skyUniforms.horizon.value, fog.color, L.night, c);
+    realSun.copy(L.sunDir);
     // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
     PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
     const murk = Math.max(r, f);
@@ -802,7 +808,7 @@ async function main(): Promise<void> {
     // The reflections' sky, to a shade (16 steps a channel), so a dusk re-bakes every so often, not every frame.
     if (environment) {
       const q = (c: THREE.Color) => (c.getHex() >> 4) & 0x0f0f0f;
-      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.2 * L.night));
+      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.2 * L.night) * realEnv());
     }
     WINDOWS.value = L.windows;
     SHOPS_OPEN.value = L.shops;
@@ -2266,7 +2272,7 @@ async function main(): Promise<void> {
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);
     // The eye getting used to the dark (ISSUES B125): by night the picture is exposed brighter, so the roads
     // and walls between the lamps read as they do to someone walking the street, not as black.
-    if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value);
+    if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value) * (REAL ? REAL_KNOB.exposure : 1);
     SHOW_TIME.value = performance.now() / 1000;
     hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
@@ -2802,6 +2808,15 @@ async function main(): Promise<void> {
     frameNo++;
     prof?.lap('reflection');
     renderer.shadowMap.needsUpdate = true;
+    if (REAL && grade) {
+      // (?real=1: the air by weather and hour, the two cascades' soft edges, no sharpening or added contrast.)
+      sun.shadow.radius = softRadius(sun); sunNear.shadow.radius = softRadius(sunNear);
+      const night = NIGHT.value, cloud = CLOUD.value;
+      realGlow.copy(sun.color).multiplyScalar((sun.intensity / 4.2) * 0.3 * (1 - cloud) * (1 - night));
+      grade.setAir(REAL_KNOB.airK * (1 + 0.6 * cloud + 1.3 * RAIN.value) * (1 - 0.6 * night) * (1 - FOG.value), REAL_KNOB.airH, REAL_KNOB.airMax, (scene.fog as THREE.Fog).color, realGlow, realSun, camera, REAL_KNOB.sat);
+      // (By day hardly any bloom: the pale sky is brighter than white and spilt a navy rim onto every dark edge against it, ISSUES B192.)
+      grade.setPost({ ...quality.settings.post, clarity: 0, contrast: 1, vignette: 0.1, ao: REAL_KNOB.ao, aoRadius: REAL_KNOB.aoRadius, bloom: quality.settings.post.bloom * (0.08 + 0.92 * night) });
+    }
     if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);
     prof?.gpuEnd();

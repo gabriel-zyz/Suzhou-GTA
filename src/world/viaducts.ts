@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
-import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
+import { REAL_GREENS, REAL_HEDGE, hedgeRun } from './realGreens';
 import { VIADUCT_SKIN } from './surfaceLevels';
 import { BARRIER, CLEARANCE, CUT_WALL, GIRDER, PIER_SIZE, WATER_LEVEL, sampleAt, viaductHeight, type Pier, type Terrain, type Viaduct } from './terrain';
 
@@ -227,7 +228,8 @@ const granite = (u0: number, u1: number, y0: number, y1: number, seed: number): 
 const BAL = { step: 2.2, post: 0.13, top: 1.05, rail: 0.1, panelLow: 0.22, panelHigh: 0.8, panel: 0.05 };
 const PLANTER = { from: 0.45, to: 2.1, height: 0.8 };
 /** The green in the boxes: the clipped hedges' greens (greenBelts.ts); the flowers are the city's BLOOMS. */
-const FOLIAGE = { side: new THREE.Color('#355423'), top: new THREE.Color('#47702c') };
+// (?real=1: the scanned leaves' olive, world/realGreens.ts, for what trails over the coping.)
+const FOLIAGE = REAL_GREENS ? { side: REAL_HEDGE.hedge.clone().multiplyScalar(0.8), top: REAL_HEDGE.hedgeTop.clone() } : { side: new THREE.Color('#355423'), top: new THREE.Color('#47702c') };
 const shaded = new THREE.Color();
 const hash = (v: number) => {
   const h = Math.sin(v) * 43758.5453;
@@ -345,7 +347,15 @@ function addCut(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain
       const clumps = Math.max(1, Math.round((ub - ua) / 1.0));
       const along = v3(tx[i], ty[i]);
       let prev = -1;
-      for (let k = 0; k < clumps; k++) {
+      if (REAL_GREENS) {
+        // ?real=1 (world/realGreens.ts): the green in the trough round-shouldered and in scanned leaves, as the
+        // town's hedges; the blooms are raised to stand out of it (below).
+        const M = (n: number, lat: number) => [px[n] - ty[n] * lat, py[n] + tx[n] * lat];
+        hedgeRun(M(i, hi), M(j, hi), M(i, lo), M(j, lo), top - 0.05, top + 0.3, { caps: [false, false], thick: 1.3 }, (pts, facing, topness, foot, uv) =>
+          b.quad(v3(pts[0][0], pts[0][1], pts[0][2]), v3(pts[1][0], pts[1][1], pts[1][2]), v3(pts[2][0], pts[2][1], pts[2][2]), v3(pts[3][0], pts[3][1], pts[3][2]),
+            shaded.copy(REAL_HEDGE.hedge).lerp(REAL_HEDGE.hedgeTop, topness).multiplyScalar(HEDGE_GAIN * (foot ? 0.6 : 1)), v3(facing[0], facing[1], facing[2]).normalize(), { kind: Facade.Hedge, seed: 5, uv }));
+      }
+      for (let k = 0; k < clumps && !REAL_GREENS; k++) {
         const f0 = k / clumps, f1 = (k + 1) / clumps, hk = hash(ua * 3.17 + k * 12.99 + sg * 5.3);
         const t = top + 0.13 + hk * 0.11;
         const side = shaded.copy(FOLIAGE.side).multiplyScalar(0.88 + hk * 0.22);
@@ -377,7 +387,7 @@ function addCut(chunkAt: (x: number, y: number) => MeshBuilder, terrain: Terrain
       for (let k = 0; k < 5; k++) {
         const h1 = hash(s * 1.73 + k * 9.17 + sg), h2 = hash(s * 2.31 + k * 4.37 - sg);
         const a = -BAL.step / 2 + ((k + 0.2 + h1 * 0.6) * BAL.step) / 5;
-        addBloom(b, Q, a, mid + (h2 - 0.5) * spread, COPE_TOP + PLANTER.height + 0.12, 0.12 + h2 * 0.06, BLOOMS[(n + k) % BLOOMS.length]);
+        addBloom(b, Q, a, mid + (h2 - 0.5) * spread, COPE_TOP + PLANTER.height + (REAL_GREENS ? 0.3 : 0.12), 0.12 + h2 * 0.06, BLOOMS[(n + k) % BLOOMS.length]);
       }
     }
   }

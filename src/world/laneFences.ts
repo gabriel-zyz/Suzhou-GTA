@@ -4,6 +4,7 @@ import type { GraphEdge, RoadGraph, Leg } from './roadGraph';
 import { sampleAt, type Terrain } from './terrain';
 import { BUS_STOP_STRIDE, RoadClass, RoadStandard, type RoadData } from './types';
 import { PLANTER_GAP } from './surfaceLevels';
+import { REAL_GREENS, hedgeRun, setHedgeGone, type HedgeBlock } from './realGreens';
 import { paintedZebraTest } from './markings';
 import { VehicleType, isCycle } from '../vehicles/models';
 import { LEVEL_GAP } from '../vehicles/fleet';
@@ -136,16 +137,18 @@ function flowerBoxGeometry(): THREE.BufferGeometry {
   // not a few big faceted heads on a green brick (they read as gems). Matte, as leaves are.
   let s = 0x2b7d1f;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const GREENS = ['#4f7a32', '#5d8a3a', '#46702c', '#68943f'];
+  // (?real=1, world/realGreens.ts: the lumps are what shows between the scanned leaves heaped over them: in their shade.)
+  const GREENS = REAL_GREENS ? ['#2c3a1b', '#33421f', '#28351a', '#374622'] : ['#4f7a32', '#5d8a3a', '#46702c', '#68943f'];
   for (let k = 0; k < 4; k++) {
     const u = x - BOX / 2 + 0.24 + (k * (BOX - 0.48)) / 3;
-    parts.push({ g: new THREE.IcosahedronGeometry(0.3, 1).scale(1.05, 0.42, 1.0).translate(u, 0.74, (k % 2 ? 0.04 : -0.04)), c: new THREE.Color(GREENS[k]) });
+    parts.push({ g: new THREE.IcosahedronGeometry(REAL_GREENS ? 0.24 : 0.3, 1).scale(1.05, REAL_GREENS ? 0.3 : 0.42, 1.0).translate(u, 0.74, (k % 2 ? 0.04 : -0.04)), c: new THREE.Color(GREENS[k]) });
   }
   const FLOWERS = ['#c8327a', '#8a4fb8', '#e07aa8'];
   for (let k = 0; k < 16; k++) {
     const u = x - BOX / 2 + 0.16 + rnd() * (BOX - 0.32), w = (rnd() * 2 - 1) * 0.22;
     // Height on the mound: higher in the middle of each lump.
-    const h = 0.74 + 0.11 * Math.sqrt(Math.max(0, 1 - (w / 0.3) ** 2)) + 0.01;
+    // (?real=1: on the scanned leaves' mound, a little higher.)
+    const h = 0.74 + 0.11 * Math.sqrt(Math.max(0, 1 - (w / 0.3) ** 2)) + (REAL_GREENS ? 0.05 : 0.01);
     const col = new THREE.Color(FLOWERS[k % FLOWERS.length]);
     for (let j = 0; j < 4; j++) {
       const a = rnd() * Math.PI * 2, r = 0.02 + rnd() * 0.04;
@@ -199,6 +202,8 @@ function postGeometry(kind: Kind): THREE.BufferGeometry {
 }
 
 export class LaneFences {
+  /** Under ?real=1: the scanned leaves heaped in each planter panel's box (world/realGreens.ts), by panel. */
+  private readonly plants = new Map<number, HedgeBlock[]>();
   readonly group = new THREE.Group();
   /** Per panel: ends (x0, y0, x1, y1) and ground height. */
   private readonly seg: number[] = [];
@@ -446,6 +451,14 @@ export class LaneFences {
       this.chunkOf.push(chunk);
       this.slot.push(slot);
       this.place(i);
+      if (REAL_GREENS && pc.kind === Kind.Planter) {
+        // ?real=1: the planting in the box in scanned leaves (world/realGreens.ts), a low mound over the lumps, the
+        // petals showing through; where on the map the box's soil is, as flowerBoxGeometry lays it in the module.
+        const dx = pc.b[0] - pc.a[0], dy = pc.b[1] - pc.a[1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+        const mx = (pc.a[0] + pc.b[0]) / 2, my = (pc.a[1] + pc.b[1]) / 2, c = -MODULE / 2 + BOX / 2, hl = (BOX - 0.18) / 2;
+        const at = (u: number, w: number) => [mx + ux * u - uy * w, my + uy * u + ux * w];
+        this.plants.set(i, hedgeRun(at(c - hl, -0.28), at(c + hl, -0.28), at(c - hl, 0.28), at(c + hl, 0.28), pc.z + 0.71, pc.z + 0.84, { mound: true, caps: [false, false] }));
+      }
       const x0 = Math.min(pc.a[0], pc.b[0]), x1 = Math.max(pc.a[0], pc.b[0]), y0 = Math.min(pc.a[1], pc.b[1]), y1 = Math.max(pc.a[1], pc.b[1]);
       for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) {
         for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) {
@@ -578,6 +591,8 @@ export class LaneFences {
     const side = Math.sign((vx * dy - vy * dx) / l) || 1;
     const slide = Math.min(1.6, 0.25 + sp * 0.06) / (sp || 1);
     this.state[i] = Falling;
+    // (?real=1: the box's leaves go with it; they are not tipped over.)
+    for (const k of this.plants.get(i) ?? []) setHedgeGone(k, true);
     this.t[i] = 0;
     this.fall[i * 4] = side;
     this.fall[i * 4 + 1] = vx * slide;
@@ -598,6 +613,7 @@ export class LaneFences {
         const k = i * 4;
         if (this.t[i] > RESTORE_AFTER && Math.hypot(this.seg[k] - x, this.seg[k + 1] - y) > RESTORE_DISTANCE) {
           this.state[i] = Standing;
+          for (const b of this.plants.get(i) ?? []) setHedgeGone(b, false);
           this.fall[k + 1] = this.fall[k + 2] = this.fall[k + 3] = 0;
           this.active.delete(i);
           this.place(i);

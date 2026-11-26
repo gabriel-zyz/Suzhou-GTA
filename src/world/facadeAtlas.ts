@@ -1,3 +1,4 @@
+import { REAL_LAYERS } from './realLook';
 import * as THREE from 'three';
 import { releaseCanvasAfterUpload } from './meshBuilder';
 
@@ -1886,6 +1887,44 @@ Object.assign(PAINTERS, {
 // squares, each tile a shade off its neighbours, in fine pale joints.
 Object.assign(PAINTERS, {
   [Row.Tiles]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
+    if (REAL_LAYERS >= 2) {
+      // (?real=1, world/realLook.ts, ISSUES B192: as a photograph has a granite square. The joints a hair's width and
+      // hardly darker than the stone, no bevel line; each slab its own tone, some a good deal darker or warmer; the
+      // stone's own cloudy grain; stains that run across the joints.)
+      g.fillStyle = '#a59d90';
+      g.fillRect(x, y, S, S);
+      relief(x, y, S, S, RELIEF.joint);
+      const n = 2, t = S / n;
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          const tone = 178 + (rng() - 0.5) * 26 - (v === 2 ? 8 : 0) - (rng() < 0.2 ? 14 : 0), warm = rng() * 8;
+          g.fillStyle = `rgb(${(tone + 4 + warm * 0.5) | 0},${(tone - 2) | 0},${(tone - 12 - warm) | 0})`;
+          g.fillRect(x + i * t + 0.6, y + j * t + 0.6, t - 1.2, t - 1.2);
+          relief(x + i * t + 0.6, y + j * t + 0.6, t - 1.2, t - 1.2, RELIEF.ground - 0.02 * rng());
+          // Clouds in the stone: a few soft lighter and darker patches a third of a slab across.
+          for (let k = 0; k < 7; k++) {
+            const cx = x + i * t + rng() * t, cy = y + j * t + rng() * t, r = t * (0.12 + rng() * 0.22);
+            const grad = g.createRadialGradient(cx, cy, 0, cx, cy, r), dark = rng() < 0.55;
+            grad.addColorStop(0, dark ? 'rgba(70,60,48,0.10)' : 'rgba(255,248,236,0.10)');
+            grad.addColorStop(1, dark ? 'rgba(70,60,48,0)' : 'rgba(255,248,236,0)');
+            g.save(); g.beginPath(); g.rect(x + i * t + 0.6, y + j * t + 0.6, t - 1.2, t - 1.2); g.clip();
+            g.fillStyle = grad; g.fillRect(cx - r, cy - r, 2 * r, 2 * r); g.restore();
+          }
+        }
+      }
+      // Stains across the joints: water marks and trodden dirt.
+      for (let i = 0; i < (v === 3 ? 5 : 2); i++) {
+        const cx = x + rng() * S, cy = y + rng() * S, r = S * (0.1 + rng() * 0.25);
+        const grad = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grad.addColorStop(0, `rgba(58,50,42,${0.07 + rng() * 0.07})`);
+        grad.addColorStop(1, 'rgba(58,50,42,0)');
+        g.save(); g.beginPath(); g.rect(x, y, S, S); g.clip();
+        g.fillStyle = grad; g.fillRect(cx - r, cy - r, 2 * r, 2 * r); g.restore();
+      }
+      speckle(g, x, y, S, S, rng, 0.06, 500);
+      streetWear(g, x, y, S, S, rng, v === 1 || v === 3 ? 1 : 0, false);
+      return;
+    }
     // Joints a mid grey (ISSUES B95; the old #9a9083 vanished a few metres off), a pale bevel line along
     // each tile's top and left so that one grey line survives the mipmaps; one tile in eight a shade darker.
     g.fillStyle = '#7a746b';
@@ -2889,6 +2928,57 @@ export const GRANITE_GAIN = 1.15;
 // shrubs' #5e3634, the balls' #d9d4c8), so the colours stay and only the leaves and flecks show.
 Object.assign(PAINTERS, {
   [Row.Hedge]: (g: Ctx, x: number, y: number, _v: number, rng: Rng) => {
+    if (REAL_LAYERS >= 3) {
+      // (?real=1, world/realGreens.ts, ISSUES B192: the box under the scanned leaves laid over it. Not an even
+      // sprinkle of leaves: clumps a hand or two across in light and others in shade, holes into the dark inside,
+      // leaves of every size. Scaled at the end to the brightness the plain cell has (HEDGE_GAIN is for that), so
+      // a hedge's colour from afar stays its own.)
+      const cellN = 7, field = Array.from({ length: (cellN + 1) * (cellN + 1) }, () => rng());
+      const lightAt = (px: number, py: number) => {
+        const fx = (px / S) * cellN, fy = (py / S) * cellN, ix = Math.min(cellN - 1, Math.floor(fx)), iy = Math.min(cellN - 1, Math.floor(fy));
+        const ux = fx - ix, uy = fy - iy, at = (i: number, j: number) => field[j * (cellN + 1) + i];
+        return (at(ix, iy) * (1 - ux) + at(ix + 1, iy) * ux) * (1 - uy) + (at(ix, iy + 1) * (1 - ux) + at(ix + 1, iy + 1) * ux) * uy;
+      };
+      g.save();
+      g.beginPath(); g.rect(x, y, S, S); g.clip();
+      g.fillStyle = '#4c4e46';
+      g.fillRect(x, y, S, S);
+      const leaves = (n: number, lo: number) => {
+        for (let i = 0; i < n; i++) {
+          const lx = rng() * S, ly = rng() * S;
+          const lit = Math.max(0, Math.min(1, lo + lightAt(lx, ly) * 0.75 + (rng() - 0.5) * 0.5));
+          const k = 70 + lit * 185, warm = rng() < 0.3 ? 12 : 0;
+          g.fillStyle = `rgb(${(k + warm) | 0},${k | 0},${(k - 10 - warm) | 0})`;
+          g.save();
+          g.translate(x + lx, y + ly);
+          g.rotate(rng() * Math.PI * 2);
+          g.beginPath();
+          g.ellipse(0, 0, 2.5 + rng() * 5.5, 1.5 + rng() * 2.6, 0, 0, Math.PI * 2);
+          g.fill();
+          g.restore();
+        }
+      };
+      leaves(1700, 0.0);
+      // Holes into the hedge, the later leaves growing over their edges.
+      for (let i = 0; i < 34; i++) {
+        const cx = x + rng() * S, cy = y + rng() * S, r = S * (0.02 + rng() * 0.045);
+        const grad = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grad.addColorStop(0, `rgba(16,20,12,${0.6 + rng() * 0.3})`);
+        grad.addColorStop(1, 'rgba(16,20,12,0)');
+        g.fillStyle = grad;
+        g.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+      }
+      leaves(900, 0.18);
+      g.restore();
+      // To the plain cell's mean (linear): 0.6 of white, as HEDGE_GAIN has it.
+      const id = g.getImageData(x, y, S, S), d = id.data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += Math.pow((d[i] + d[i + 1] + d[i + 2]) / 765, 2.2);
+      const f = Math.pow(0.6 / Math.max(0.01, sum / (d.length / 4)), 1 / 2.2);
+      for (let i = 0; i < d.length; i += 4) { d[i] = Math.min(255, d[i] * f); d[i + 1] = Math.min(255, d[i + 1] * f); d[i + 2] = Math.min(255, d[i + 2] * f); }
+      g.putImageData(id, x, y);
+      return;
+    }
     // Small clipped leaves packed tight, the gaps between them in shade, a little lighter toward the top.
     g.fillStyle = '#8c8c86';
     g.fillRect(x, y, S, S);

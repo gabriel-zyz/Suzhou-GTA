@@ -12,6 +12,7 @@ import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
 import { beisiModel, type ModelPart } from './beisiModel';
+import { FACADE_SCAN, SCANS, SCAN_GLSL, scan } from './realScans';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -2048,6 +2049,51 @@ function addStand(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
 }
 
 /** Patches the facade material to sample the facade atlas on surfaces with a facade kind. */
+/**
+ * ?real=1 (world/realScans.ts, ISSUES B192), spliced in where the facade shader has read the atlas:
+ *  - 步行广场的花岗岩板 (Facade.PedTiles): the atlas keeps the slabs, their joints and each slab's tone; the scanned
+ *    granite's grain is laid over them by the world metre, turned and shifted tile by tile so it never repeats.
+ *  - 城墙 (landmarkGates.ts: Facade.Stone in the wall's own grey, CITY_BRICK; the canals' and bridges' ashlar is
+ *    Facade.Stone too and stays as it is): the atlas's ashlar courses and their relief give way to scanned brick, by
+ *    the metre along and up the wall (the courses level whichever way the wall runs), 10.5 cm a course as the 城砖 are;
+ *    weathered in broad patches and in streaks down the face so the 2.4 m picture is not read as a pattern; its
+ *    joints sunk a little (the normal tilted by the scan's own brightness).
+ */
+const CITY_BRICK = new THREE.Color('#c2c2bd');
+function realScanSurfaces(): string {
+  const f = (v: number) => v.toFixed(4);
+  return `
+          if (facadeKind == ${Facade.PedTiles}) {
+            // (Twice: the crystals up close, and the same picture 5 m across for the cloudy patches seen from further off.)
+            float grain = scanGrain(uWallDetail, vLampW.xz / ${f(FACADE_SCAN.granite)}).g * 2.0;
+            float cloud = scanGrain(uWallDetail, vLampW.xz / 5.3 + 0.37).g * 2.0;
+            facadeTex.rgb *= mix(1.0, grain, 0.6) * mix(1.0, cloud, 0.3);
+          }
+          #ifdef USE_COLOR
+          else if (facadeKind == ${Facade.Stone} && distance(vColor.rgb, vec3(${f(CITY_BRICK.r)}, ${f(CITY_BRICK.g)}, ${f(CITY_BRICK.b)})) < 0.02) {
+            vec2 wm = vec2(vFUV.x * uFacadeBay[facadeKind], fy);
+            vec2 bq = wm / ${f(FACADE_SCAN.brick)};
+            float brick = texture2D(uWallDetail, bq).b * 2.0;
+            float wear = scanNoise(wm * 0.19) * 0.55 + scanNoise(wm * 0.7 + 3.7) * 0.2 + scanNoise(wm * vec2(1.4, 0.11) + 7.0) * 0.25;
+            vec3 tone = vec3(0.330, 0.334, 0.338) * (0.66 + 0.68 * wear);
+            facadeTex.rgb = tone * mix(1.0, brick, 0.85);
+            // (No ashlar relief under the brick; the brick's own joints instead.)
+            facadeDN = vec3(0.0);
+            facadeSun = 1.0;
+            facadeCavity = 1.0;
+            if (bumpK > 0.0) {
+              float e = 0.006;
+              float bl = texture2D(uWallDetail, bq - vec2(e / ${f(FACADE_SCAN.brick)}, 0.0)).b;
+              float br = texture2D(uWallDetail, bq + vec2(e / ${f(FACADE_SCAN.brick)}, 0.0)).b;
+              float bd = texture2D(uWallDetail, bq - vec2(0.0, e / ${f(FACADE_SCAN.brick)})).b;
+              float bu = texture2D(uWallDetail, bq + vec2(0.0, e / ${f(FACADE_SCAN.brick)})).b;
+              vec2 slope = clamp(vec2(br - bl, bu - bd) * 0.012 / (2.0 * e), -1.2, 1.2);
+              facadeDN = -(slope.x * rT + slope.y * rB) * bumpK;
+            }
+          }
+          #endif`;
+}
+
 function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Texture, atlas2: THREE.Texture): void {
   const uniforms = {
     uFacadeMap: { value: atlas },
@@ -2080,7 +2126,9 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.uniforms.uWallDetail = { value: wallDetailTexture(atlas.anisotropy) };
+    // (?real=1, world/realScans.ts: in the painted grain's place a picture of three scans, the walls' grain in R, the
+    // squares' granite in G, the city walls' brick in B; this shader has no texture unit to spare for more.)
+    shader.uniforms.uWallDetail = SCANS ? scan('facade', atlas.anisotropy) : { value: wallDetailTexture(atlas.anisotropy) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aFacade;\nattribute vec2 aFUV;\nvarying vec2 vFacade;\nvarying vec2 vFUV;\nvarying vec3 vLampW;\nvarying vec3 vLampN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);');
@@ -2108,6 +2156,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
         uniform float uFacadeBay[${FACADE_KINDS}];
         uniform sampler2D uWallDetail;
+        ${SCANS ? SCAN_GLSL : ''}
         uniform float uLamps;
         uniform vec3 uLampTint;
         varying vec2 vFacade;
@@ -2279,6 +2328,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             } else bumpK = 0.0;
           }
           vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, rUv, gx, gy) : textureGrad(uFacadeMap, rUv, gx, gy);
+          ${SCANS ? realScanSurfaces() : ''}
           diffuseColor.rgb *= facadeTex.rgb;
           // Glass (the gloss painted with the atlas, ISSUES B94): the PBR facade mirrors the sky there.
           facadeGloss = page2 ? texture2D(uGlossMap2, rUv).r : texture2D(uGlossMap, rUv).r;
@@ -2336,7 +2386,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float gs = render ? 1.0 : brick ? 0.5 : 0.7, ga = render ? 0.2 : brick ? 0.14 : 0.08;
               vec2 gp = vec2(xm, fy) / gs;
               float gfade = 1.0 - smoothstep(0.3, 1.2, fwidth(gp.x) * gs * 2.0);
-              float wd = texture2D(uWallDetail, gp).r * 2.0;
+              float wd = texture2D(uWallDetail, gp${SCANS ? ` / ${FACADE_SCAN.render.toFixed(1)}` : ''}).r * 2.0;
               diffuseColor.rgb *= 1.0 + (wd - 1.0) * ga * 4.0 * gfade;
             }
             // Joints drawn here rather than in the atlas (ISSUES B101; gap 6B): hard lines however near, on the
