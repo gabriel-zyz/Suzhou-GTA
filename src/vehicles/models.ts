@@ -1069,6 +1069,9 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lumP) * 0.82 + 0.13, age * age * 0.5 * (0.35 + 0.65 * up));
           }
           diffuseColor.rgb *= mix(1.0, wear.r * 2.0, painted ? mix(${VFINE ? '0.1' : '0.3'}, 0.6, age) : 0.3);
+          ${VFINE ? `// (White paint a little under white: at full white it was burnt out in the sun, with no room left over it for
+          // the sun's highlight or the sky in its clear coat to show.)
+          if (painted) diffuseColor.rgb *= 1.0 - 0.13 * smoothstep(0.55, 0.85, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)));` : ''}
           // Road dirt: a dusty film, which shows far less on dark paint than the full brown it was
           // (ISSUES V11): thinner, and greyer, the darker the paint; more on some cars than others.
           float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
@@ -1213,11 +1216,26 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
           // (Low on the body what is mirrored from below is the car's own shade on the road, not the sunlit street.)
           float under = mix(mix(0.35, 1.0, smoothstep(0.03, 0.3, vHy)), 1.0, smoothstep(-0.35, 0.05, R.y));
           if (ek > 0.5 && ek < 1.5) {
-            float k = (0.07 + 0.93 * F) * gloss * (1.0 + 0.5 * uWet);
+            // (Pale paint, the user 11-27 by the blind review: on white the blurred street added to the paint could not
+            // be told from the paint, "matt plaster". What one sees of a clear coat on a white car is the horizon: the
+            // flank below it mirrors the ground and the car's own shade and is a shade darker, above it the sky, with
+            // the bright band of sky just over the horizon between. Drawn from the mirrored direction's height, so it is
+            // one soft line along the body's curves and not patches; nothing on dark paint, which shows the street as it is.)
+            float pale = smoothstep(0.2, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * gloss;
+            float hz = smoothstep(-0.12, 0.05, R.y);
+            vec3 envP = mirrorOf(R, mix(3.4, 5.0, ageM));
+            // (What is darker than the street round it, a tree, a roof, a doorway, shows in white paint as a soft
+            // grey shape: the less blurred street against the blurred one, its darker side only and by a quarter at most.)
+            float shade = clamp(dot(mirrorOf(R, 2.5), vec3(0.33)) / max(dot(envP, vec3(0.33)), 0.02), 0.74, 1.0);
+            outgoingLight *= 1.0 - pale * (0.17 * (1.0 - hz) + 0.07 * smoothstep(0.0, -0.6, R.y) + 0.5 * (1.0 - shade));
+            outgoingLight += envP * 0.08 * pale * hz * (1.0 - smoothstep(0.05, 0.32, R.y));
+            float k = min(1.0, (0.07 + 0.07 * pale + 0.93 * F) * gloss * (1.0 + 0.5 * uWet));
+            // (Sharper the more glancing the look, the user 11-27: along a bonnet or a roof seen from standing height the
+            // coat is nearly a mirror, and the trees and eaves show in it as on a real car; square on it stays blurred.)
             // (Blurred: the cube's low mips, 16 px a face and under. Straight from the 128 px cube the paint showed patches
             // of colour, the stand-in trees and walls as blotches that read as dirt; blurred, what faces up mirrors the sky,
             // the flanks the street, what faces down the ground, with no blocks.)
-            outgoingLight = outgoingLight * (1.0 - min(k, 1.0) * 0.7) + mirrorOf(R, mix(3.4, 5.0, ageM)) * k * under;
+            outgoingLight = outgoingLight * (1.0 - min(k, 1.0) * 0.7) + mirrorOf(R, mix(mix(3.4, 5.0, ageM), 2.2, smoothstep(0.1, 0.55, F) * gloss)) * k * under;
             // The sun itself in the clear coat (ISSUES V48): a hot core and a soft streak round it where the paint mirrors
             // the sun, on the roof, the bonnet and along the shoulder; three's own clear-coat highlight at this roughness
             // never showed from the street. Not in shade (the sun's far shadow map, looked up once more).
@@ -1259,7 +1277,7 @@ export function vehicleMaterial(paint?: THREE.Color, { lamps, instanced = false,
         #include <opaque_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? (bus ? 'vehicle-paint-worn-plates-wreck-bus-v35' : 'vehicle-paint-worn-plates-wreck-v27') : 'vehicle-paint-worn-plates-v27') + (VFINE ? '-fine3' : '');
+  material.customProgramCacheKey = () => (instanced ? 'vehicle-paint-worn-lamps-plates-v27' : wreck ? (bus ? 'vehicle-paint-worn-plates-wreck-bus-v35' : 'vehicle-paint-worn-plates-wreck-v27') : 'vehicle-paint-worn-plates-v27') + (VFINE ? '-fine7' : '');
   material.userData.paint = uPaint;
   material.userData.lamps = uLamp;
   material.userData.dents = uDent;
@@ -1364,7 +1382,8 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
         // mirroring itself is added after the lighting, below.)
         diffuseColor.rgb = mix(vec3(0.03, 0.042, 0.048), vec3(0.014, 0.017, 0.02), film);
         // (Clearer looked at straight on than at a slant; a dark film still lets the seats show faintly.)
-        diffuseColor.a = mix(mix(0.42, 0.93, fres), mix(0.74, 0.95, fres), film);` : `diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
+        // (The side windows a little less clear than the screens: at 0.42 one looked straight into the car as through a hole.)
+        diffuseColor.a = mix(mix(abs(vGlassN.x) >= 0.5 ? 0.54 : 0.42, 0.93, fres), mix(0.74, 0.95, fres), film);` : `diffuseColor.rgb = mix(env * 0.55, vec3(0.025, 0.03, 0.035), film * 0.6);
         diffuseColor.a = mix(mix(0.3, 0.88, fres), mix(0.86, 0.97, fres), film);`}
         // From 10 m out to 35 m the pane turns into glass seen from the street (ISSUES B97): a dark pane with the sky
         // lighter on its upper half, nearly opaque; up close one still sees in.
@@ -1405,7 +1424,10 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
     if (VFINE) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `{
         vec3 gN = normalize(normal), gV = normalize(vViewPosition);
         if (dot(gN, gV) < 0.0) gN = -gN;
-        float gF = 0.06 + 0.94 * pow(1.0 - clamp(dot(gN, gV), 0.0, 1.0), 5.0);
+        // (More of the street in a side window and a lamp's lens, looked at straight on, than plain glass mirrors: a side
+        // window is seen square on from the pavement and must still read as a pane with the street in it.)
+        float gF0 = vLens > 0.5 ? 0.1 : abs(vGlassN.x) >= 0.5 ? 0.14 : 0.06;
+        float gF = gF0 + (1.0 - gF0) * pow(1.0 - clamp(dot(gN, gV), 0.0, 1.0), 5.0);
         vec3 gR = inverseTransformDirection(reflect(-gV, gN), viewMatrix);
         vec3 gEnv = mirrorOf(gR, 1.5);
         // The sky in the top of a pane, fading down it; what is mirrored from below the horizon (the pale ground, the
@@ -1416,7 +1438,7 @@ export function vehicleGlassMaterial({ instanced = false, dents, wreck, traits, 
       }
       #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => (VFINE ? 'fine3-' : '') + (instanced ? 'vehicle-glass-dent1-v27' : wreck ? (bus ? 'vehicle-glass-wreck-bus-v35' : 'vehicle-glass-wreck-v27') : 'vehicle-glass-v27');
+  material.customProgramCacheKey = () => (VFINE ? 'fine4-' : '') + (instanced ? 'vehicle-glass-dent1-v27' : wreck ? (bus ? 'vehicle-glass-wreck-bus-v35' : 'vehicle-glass-wreck-v27') : 'vehicle-glass-v27');
   material.userData.traits = uTrait;
   return material;
 }

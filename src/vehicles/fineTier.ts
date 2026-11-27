@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { quality } from '../quality';
-import { CARS, carGeometry, carLayout, hasFine, rimOf } from './cars';
+import { CARS, adoptFine, carGeometry, carLayout, fineReady, hasFine, rimOf } from './cars';
+import type { FineAnswer, PackedGeometry } from './fineWorker';
 import { CENTRE_TOP, MAX_DENTS, VehicleType, brakeGeometry, centreStandPart, rimGeometryFine, vehicleGlassMaterial, vehicleMaterial } from './models';
 import { VNEAR, merge } from './parts';
 import { cycleGeometry, cycleWheel } from './cycles';
@@ -235,12 +236,74 @@ export class FineCycle {
 // (For the checks and the shot scripts: which are drawn fine now.)
 if (import.meta.env.DEV) (globalThis as { __fine?: unknown }).__fine = fineTier;
 
+/** The kinds of car that have a fine body, the commonest first. */
+const byCommonness = (): number[] => CARS.map((c, model) => ({ model, weight: c.traffic + c.parked })).filter((c) => hasFine(c.model)).sort((a, b) => b.weight - a.weight).map((c) => c.model);
+
+/** How many kinds are built while the game loads (warmFine); the rest after (warmStep). */
+const WARM_FIRST = 6;
+
 /**
- * Builds the fine bodies of the `n` commonest kinds of car ahead of time (some 80 ms each; traffic.ts, while the game
- * loads), so the first cars the player walks up to change without a hitch; the rest are built when first wanted.
+ * Builds the fine bodies of the commonest kinds of car ahead of time (some 80 ms each; traffic.ts, while the game
+ * loads), so the first cars the player walks up to change without a hitch; the rest are built off the main thread once
+ * the game runs (warmStep), and any still missing when first wanted.
  */
-export function warmFine(n = 6): void {
+export function warmFine(n = WARM_FIRST): void {
   if (!fineTier.on) return;
-  const common = CARS.map((c, model) => ({ model, weight: c.traffic + c.parked })).filter((c) => hasFine(c.model)).sort((a, b) => b.weight - a.weight).slice(0, n);
-  for (const c of common) { fineCar(c.model); rimGeometryFine(rimOf(c.model)); }
+  for (const model of byCommonness().slice(0, n)) { fineCar(model); rimGeometryFine(rimOf(model)); }
 }
+
+/** After the game starts, so long before the rest are begun; then one kind of wheel every so long (s). */
+const WARM = { after: 4, every: 0.75 };
+let warmWork: (() => void)[] | null = null;
+let warmClock = -WARM.after;
+/** For measuring (window.__fineWarm in a dev build): what each kind of wheel took here (ms), how many bodies the worker has sent, how many it still owes. */
+const warmTook: number[] = [];
+let warmGot = 0, warmOwed = 0;
+
+const unpack = (p: PackedGeometry): THREE.BufferGeometry => {
+  const g = new THREE.BufferGeometry();
+  for (const a of p.attributes) g.setAttribute(a.name, new THREE.BufferAttribute(a.array, a.itemSize, a.normalized));
+  if (p.index) g.setIndex(new THREE.BufferAttribute(p.index, 1));
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
+};
+
+/**
+ * The fine bodies not built while loading (22 of the 28 kinds), built now the game runs (fleet.ts, every frame with
+ * its `dt`), so that none is left to be built in the frame the player walks up to one: that frame took 100–500 ms.
+ * The bodies are built in a worker (fineWorker.ts), the commonest first, and taken as their kinds' own as they come
+ * back (cars.ts adoptFine: making geometries of the arrays is under a millisecond); a kind wanted before its body
+ * is back is built here as before, and the worker's thrown away. The wheels (models.ts, which needs the page) are
+ * built here, one kind every WARM.every seconds. Nothing is added to the loading. Only where anything is drawn fine;
+ * without workers, or if the worker fails, the bodies are built when first wanted, as they were.
+ */
+export function warmStep(dt: number): void {
+  if (!fineTier.on || (warmWork && !warmWork.length)) return;
+  warmClock += Math.min(dt, 0.1);
+  if (warmClock < 0) return;
+  if (!warmWork) {
+    const rest = byCommonness().slice(WARM_FIRST).filter((model) => !fineReady(model));
+    warmWork = [...new Set(byCommonness().map(rimOf))].map((rim) => () => { rimGeometryFine(rim); brakeGeometry(rim); });
+    try {
+      const worker = new Worker(new URL('./fineWorker.ts', import.meta.url), { type: 'module' });
+      warmOwed = rest.length;
+      worker.onmessage = (e: MessageEvent<FineAnswer>) => {
+        const { model, body, glass } = e.data;
+        if (body && glass) adoptFine(model, { body: unpack(body), glass: unpack(glass) });
+        warmGot++;
+        if (--warmOwed <= 0) worker.terminate();
+      };
+      worker.onerror = (e) => { console.warn('fine bodies are not built ahead (the worker failed); each is built when first wanted', e.message); warmOwed = 0; worker.terminate(); };
+      for (const model of rest) worker.postMessage(model);
+    } catch (e) {
+      console.warn('fine bodies are not built ahead (no worker); each is built when first wanted', e);
+    }
+  }
+  if (warmClock < WARM.every) return;
+  warmClock = 0;
+  const t0 = performance.now();
+  warmWork.shift()!();
+  warmTook.push(Math.round(performance.now() - t0));
+}
+if (import.meta.env.DEV) (globalThis as { __fineWarm?: unknown }).__fineWarm = { took: warmTook, left: () => warmWork?.length ?? -1, got: () => warmGot, owed: () => warmOwed };

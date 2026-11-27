@@ -276,10 +276,25 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
   // Bands round the screens (paint, then the black frit) and round the roof's glass, as points of their own.
   upper = splitAt(upper, beltEnd(true), nearest(S.glass[2]), [0.05, 0.095, -0.1, -0.06]);
   if (rearGlass) upper = splitAt(upper, nearest(S.glass[1]), beltEnd(false), [0.06, 0.1, -0.095, -0.05]);
-  const pano = S.roof === 'pano' && !simple;
-  if (pano || S.roof === 'black') upper = splitAt(upper, nearest(S.glass[2]), nearest(S.glass[1]), [0.12, -0.12]);
-  /** What each edge of the glasshouse's top is: a screen's glass or frit, the roof's glass, or the roof (none: paint). */
-  const tags = new Map<number, 'glass' | 'frit' | 'pano' | 'roof'>();
+  if (S.roof === 'black') upper = splitAt(upper, nearest(S.glass[2]), nearest(S.glass[1]), [0.12, -0.12]);
+  // A glass roof (the user 11-27: a roof all of glass looked odd): one panel in the middle of the roof as real ones
+  // are, not the whole roof. It starts behind the header over the windscreen and is PANO.len long at most, stopping
+  // short of the rear window's header; the
+  // roof's rails stay either side of it and a black frit runs round its edge (across the car on the screens' own
+  // columns, APILLAR and FRIT in from the sides: no more triangles, car-budget). The rest of the roof is paint.
+  // [from, to] along the roof from the windscreen's top, or null: no room for one.
+  const PANO = { head: 0.2, tail: 0.24, len: 1.1, rail: APILLAR, frit: FRIT };
+  let panoRun: [number, number] | null = null;
+  if (S.roof === 'pano' && !simple) {
+    const first = runEdges(upper, nearest(S.glass[2]), nearest(S.glass[1])).values().next().value;
+    const total = first ? first[0] + first[1] : 0, to = Math.min(PANO.head + PANO.len, total - PANO.tail);
+    if (to - PANO.head > 0.45) {
+      panoRun = [PANO.head, to];
+      upper = splitAt(upper, nearest(S.glass[2]), nearest(S.glass[1]), [PANO.head, PANO.head + PANO.frit, to - PANO.frit, to]);
+    }
+  }
+  /** What each edge of the glasshouse's top is: a screen's glass or frit, the roof's glass or the frit round it, or the roof (none: paint). */
+  const tags = new Map<number, 'glass' | 'frit' | 'pano' | 'panoFrit' | 'roof'>();
   /** A screen's run: paint for its first `p0` m (last `p1`), then black frit up to `f0` (`f1`), glass between. */
   const screen = (from: number, to: number, p0: number, f0: number, f1: number, p1: number) => {
     for (const [i, [ds, de]] of runEdges(upper, from, to)) {
@@ -287,7 +302,10 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
       tags.set(i, ds < f0 || de < f1 ? 'frit' : 'glass');
     }
   };
-  for (const [i, [ds, de]] of runEdges(upper, nearest(S.glass[2]), nearest(S.glass[1]))) tags.set(i, pano && ds > 0.12 && de > 0.12 ? 'pano' : 'roof');
+  for (const [i, [ds]] of runEdges(upper, nearest(S.glass[2]), nearest(S.glass[1]))) {
+    const inPano = panoRun && ds > panoRun[0] && ds < panoRun[1];
+    tags.set(i, inPano ? (ds > panoRun![0] + PANO.frit && ds < panoRun![1] - PANO.frit ? 'pano' : 'panoFrit') : 'roof');
+  }
   screen(beltEnd(true), nearest(S.glass[2]), 0.05, 0.095, 0.1, 0.06);
   if (rearGlass) screen(nearest(S.glass[1]), beltEnd(false), 0.06, 0.1, 0.095, 0.05);
   const rearTopZ = upper[nearest(S.glass[1])].z;
@@ -303,7 +321,6 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
   const paintIn = (y: number) => (S.lower && y < (S.lowerY ?? 0) ? mesh(S.lower, KIND.trim) : paint);
   const black = mesh(DARK, KIND.trim);
   const chrome = mesh(CHROME, KIND.chrome);
-  const trimMesh = S.trim === 'chrome' ? chrome : black;
   const glassSolid = new Mesh(GLASS, KIND.glass), glassClear = new Mesh(GLASS, KIND.glass);
   /** The cabin's inside of the glasshouse's panels, for looking in through the windows. */
   const lining = new Mesh(CABIN, KIND.cabin);
@@ -534,15 +551,18 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     const op = area(opening) < 0 ? [...opening].reverse() : opening;
     const inner = shrink(op, 0.018);
     holeySide(upperC, [op], paint, true);
-    holeySide(op, [inner], trimMesh, false);
+    // (The seal round the opening matt black rubber, the pillars and the windows' edges gloss black, as on a real car:
+    // in the trim's own dull black the whole surround lit up a flat brown in the sun.)
+    const seal = mesh('#050506', KIND.trim), pillar = mesh('#0a0b0c', KIND.chrome);
+    holeySide(op, [inner], S.trim === 'chrome' ? chrome : seal, false);
     const ok = (p: Pt[]) => p.length >= 3 && area(p) > 0.004;
     const mid = panes.map((p) => shrink(p, 0.018)), glassIn = panes.map((p) => shrink(p, 0.034));
     const keep = panes.map((_, i) => ok(mid[i]) && ok(glassIn[i]));
     if (S.pillarsPaint) {
       // The pillars in the paint, a black line round each window.
       holeySide(inner, mid.filter((_, i) => keep[i]), paint, false);
-      mid.forEach((p, i) => { if (keep[i]) holeySide(p, [glassIn[i]], black, false); });
-    } else holeySide(inner, glassIn.filter((_, i) => keep[i]), black, false);
+      mid.forEach((p, i) => { if (keep[i]) holeySide(p, [glassIn[i]], seal, false); });
+    } else holeySide(inner, glassIn.filter((_, i) => keep[i]), pillar, false);
     const kept = glassIn.filter((_, i) => keep[i]);
     panes.splice(0, panes.length, ...kept);
   }
@@ -558,12 +578,14 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     }
   }
   const frit = black, roofBlack = mesh('#141518', KIND.chrome);
+  // (A glass roof's panel: dark privacy glass one can't see in through, mirroring the sky at a slant; a matt black frit round it.)
+  const roofGlass = mesh('#07090b', KIND.chrome), roofFrit = mesh('#050506', KIND.trim);
   const between = (k: number, lim: number) => upperCols[k].x >= -lim - 1e-6 && upperCols[k + 1].x <= lim + 1e-6;
   strip(upper, upperCols, (a, b) => (onBelt(a, b) ? 0 : 1), onBelt, (_a, _b, k, i) => {
     const t = tags.get(i);
     if ((t === 'glass' || t === 'frit') && between(k, half - APILLAR)) return t === 'glass' && between(k, half - APILLAR - FRIT) ? glassClear : frit;
-    if (t === 'pano' && between(k, half - APILLAR)) return between(k, half - APILLAR - FRIT) ? glassSolid : frit;
-    if ((t === 'roof' || t === 'pano') && S.roof === 'black' && between(k, half - RU - 0.01)) return roofBlack;
+    if ((t === 'pano' || t === 'panoFrit') && between(k, half - PANO.rail)) return t === 'pano' && between(k, half - PANO.rail - PANO.frit) ? roofGlass : roofFrit;
+    if (t === 'roof' && S.roof === 'black' && between(k, half - RU - 0.01)) return roofBlack;
     return paint;
   }, true);
   // The same screens, solid, for the parked cars (and the roof's glass in both).
@@ -1121,33 +1143,48 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     // ---------- tail lamps ----------
     if (rearGlass && !truck) {
       const tk = S.tails ?? (S.bar === 'rear' || S.bar === 'both' ? 'slim' : 'block');
-      /** The fine body's tail lamp on side s (ISSUES V49): a red pocket, the brake light's bar, the indicator and the reversing lamp stood in it, a clear lens over. */
+      /**
+       * The fine body's tail lamp on side s (ISSUES V49): a pocket some 4 cm deep with its works stood well down in it,
+       * dark between them, so it reads as a lamp one looks into through its clear lens and not as flat blocks of colour:
+       * a light blade for the tail light, reflector dishes with their bulbs or a row of LED blocks under it.
+       */
       const fineTail = (s: number, cx: number): boolean => {
         if (!fine) return false;
         const A = (shape: UV[]): UV[] => mirrorU(shape, s).map(([u, v]) => [cx + u, ty + v] as UV);
+        const U = (du: number) => cx + s * du;
         const dim = mesh('#5a0e12', KIND.tail);
         if (tk === 'old') {
+          // A chrome-framed box of three fluted lenses, the chrome showing between them.
           const shape = A(rect(-0.15, -0.07, 0.15, 0.07));
-          if (!pocket(-1, shape, 0.03, chrome, tail)) return false;
-          prism(amber, -1, A(rect(-0.138, -0.06, 0.138, -0.017)), 0.008, 0.03, gloss);
-          prism(reverse, -1, A(rect(-0.138, -0.01, -0.032, 0.058)), 0.008, 0.03, gloss);
-          prism(tailBright, -1, A(rect(-0.02, -0.01, 0.138, 0.058)), 0.008, 0.03, gloss);
+          if (!pocket(-1, shape, 0.034, chrome, chrome)) return false;
+          const fluted = (m: Mesh, u0: number, u1: number, v0: number, v1: number) => {
+            prism(m, -1, A(rect(u0, v0, u1, v1)), 0.012, 0.034, gloss);
+            const a = Math.min(U(u0), U(u1)) + 0.004, b = Math.max(U(u0), U(u1)) - 0.004;
+            for (let v = v0 + 0.009; v < v1 - 0.005; v += 0.012) slat(m, -1, a, b, ty + v, 0.005, 0.007, 0.012);
+          };
+          fluted(amber, -0.138, 0.138, -0.06, -0.02);
+          fluted(reverse, -0.138, -0.036, -0.01, 0.058);
+          fluted(tailBright, -0.024, 0.138, -0.01, 0.058);
           lipOf(chrome, -1, shape, 0.01, 0.004);
           coverOf(-1, shape);
         } else if (tk === 'slim') {
+          // A gloss black housing: the tail light's blade along the top, a row of LED blocks under it (white for
+          // reversing inboard, red, amber outboard), dark between them.
           const shape = A([[-0.22, -0.035], [0.19, -0.04], [0.235, 0.0], [0.2, 0.035], [-0.22, 0.03]]);
-          if (!pocket(-1, shape, 0.026, dim, tail)) return false;
-          prism(tailBright, -1, A([[-0.205, 0.0], [0.195, -0.006], [0.212, 0.004], [0.195, 0.016], [-0.205, 0.014]]), 0.006, 0.026, dim);
-          prism(amber, -1, A(rect(0.05, -0.032, 0.17, -0.019)), 0.008, 0.026, gloss);
-          prism(reverse, -1, A(rect(-0.12, -0.03, 0.0, -0.017)), 0.008, 0.026, gloss);
+          if (!pocket(-1, shape, 0.04, gloss, gloss)) return false;
+          prism(tailBright, -1, A([[-0.208, 0.004], [0.195, -0.002], [0.215, 0.006], [0.195, 0.019], [-0.208, 0.018]]), 0.007, 0.04, dim);
+          faceAt(dim, -1, A(rect(-0.2, -0.031, 0.18, -0.008)), 0.036);
+          for (const [du, m] of [[-0.17, reverse], [-0.125, reverse], [-0.065, tailBright], [-0.02, tailBright], [0.045, amber], [0.09, amber], [0.135, amber]] as [number, Mesh][])
+            prism(m, -1, A(rect(du - 0.016, -0.028, du + 0.016, -0.012)), 0.017, 0.036, gloss);
           coverOf(-1, shape);
         } else {
+          // A chrome-walled box: the tail light's blade across the top, three reflector dishes under it with their
+          // bulbs (red for the brakes outboard, amber, white for reversing inboard), dark red behind.
           const shape = A([[-0.17, -0.06], [0.15, -0.065], [0.195, 0.0], [0.17, 0.065], [-0.15, 0.06]]);
-          if (!pocket(-1, shape, 0.032, dim, tail)) return false;
-          prism(tailBright, -1, A([[-0.145, 0.016], [0.158, 0.014], [0.168, 0.042], [-0.137, 0.046]]), 0.007, 0.032, dim);
-          prism(gloss, -1, A(rect(-0.15, -0.053, 0.148, -0.006)), 0.014, 0.032);
-          prism(amber, -1, A(rect(0.04, -0.046, 0.138, -0.014)), 0.008, 0.032, gloss);
-          prism(reverse, -1, A(rect(-0.13, -0.046, 0.02, -0.014)), 0.008, 0.032, gloss);
+          if (!pocket(-1, shape, 0.048, chrome, dim)) return false;
+          prism(tailBright, -1, A([[-0.148, 0.022], [0.16, 0.02], [0.17, 0.044], [-0.14, 0.048]]), 0.009, 0.048, dim);
+          for (const [du, m] of [[-0.098, reverse], [-0.012, amber], [0.086, tailBright]] as [number, Mesh][]) bowl(-1, U(du), ty - 0.022, 0.034, 0.012, chrome, m, 0.75);
+          for (const du of [-0.055, 0.037]) upright(gloss, -1, U(du), ty - 0.056, ty + 0.012, 0.006, 0.01, 0.048);
           coverOf(-1, shape);
         }
         return true;

@@ -610,6 +610,19 @@ export interface CarLayout {
   axles: number[];
 }
 
+/** Fine bodies built off the main thread (fineWorker.ts), waiting to be taken as their kind's own; the kinds that have theirs. */
+const adopted = new Map<CarDef, { body: THREE.BufferGeometry; glass: THREE.BufferGeometry }>();
+const fineBuilt = new Set<CarDef>();
+
+/** Whether cars of `model` have their fine body built already (or one waiting). */
+export const fineReady = (model: number): boolean => !!CARS[model] && (fineBuilt.has(CARS[model]) || adopted.has(CARS[model]));
+
+/** A fine body for cars of `model` built elsewhere (fineWorker.ts): theirs from now on, unless they have built their own meanwhile. */
+export function adoptFine(model: number, fine: { body: THREE.BufferGeometry; glass: THREE.BufferGeometry }): void {
+  const S = CARS[model];
+  if (S && !fineBuilt.has(S) && !adopted.has(S)) adopted.set(S, fine);
+}
+
 /** What every model of car is made of, built once. */
 const built: CarGeometry[] = [];
 
@@ -810,7 +823,7 @@ function buildCar(S: CarDef): CarGeometry {
     get solid() { return (solid ??= solidOf(false)); },
     get solidGreen() { return (solidGreen ??= solidOf(true)); },
     body: indexed(body), glass: indexed(glass), far: indexed(far), distant: indexed(coarse(S)),
-    get fine() { return (fineOnes ??= fineOf()); },
+    get fine() { if (!fineOnes) { fineOnes = adopted.get(S) ?? fineOf(); adopted.delete(S); fineBuilt.add(S); } return fineOnes; },
   };
 }
 

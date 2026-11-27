@@ -13,7 +13,7 @@ import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { boxMatrix, rattleMatrix, type Rattle } from './rattle';
 import { LOAD_FEEL, Load, loadGeometry, pickLoad } from './loads';
 import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
-import { FINE_TIER, FineCar, FineCycle, brakeMatrix, fineCycleKind, fineScooter, fineTier } from './fineTier';
+import { FINE_TIER, FineCar, FineCycle, brakeMatrix, fineCycleKind, fineScooter, fineTier, warmStep } from './fineTier';
 import { hasFine } from './cars';
 import { brakeGeometry, rimGeometryFine } from './models';
 
@@ -742,6 +742,7 @@ export class Fleet {
   /** Switches each parked car, e-bike and bike to the version for its distance from the camera at `eye`, a few times a second. */
   lodUpdate(dt: number, eye: THREE.Vector3): void {
     this.fineStep(eye);
+    warmStep(dt);
     this.lodTimer -= dt;
     if (this.lodTimer > 0) return;
     this.lodTimer = 0.25;

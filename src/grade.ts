@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { REAL } from './world/realLook';
 
+// How many points the ambient occlusion reads round each pixel (?aotaps= to try others). There is no blur after it, so
+// the pixel-to-pixel turn of the spiral shows as a weave of dots wherever something is really shaded (a white car's
+// bumper, the ground under it): with eight it was plain on white paint (ISSUES B192, 11-27).
+const AO_TAPS = Math.max(4, Math.min(32, Math.round(Number(new URLSearchParams(location.search).get('aotaps') ?? 16))));
+
 // The picture's last pass (docs/art-style.html, step 1; ISSUES B93): the scene is drawn into an off-screen
 // buffer in linear light, with its depth, and copied to the screen through one full-screen pass that
 //   - darkens the creases where things meet (screen-space ambient occlusion from the depth: the ground
@@ -132,8 +137,8 @@ const fragmentShader = `
       float noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
       vec2 reach = aoRadius / (d * tanHalf) * 0.5 * drawn;
       float sum = 0.0;
-      for (int i = 0; i < 8; i++) {
-        float t = (float(i) + 0.5) / 8.0;
+      for (int i = 0; i < AO_TAPS; i++) {
+        float t = (float(i) + 0.5) / float(AO_TAPS);
         float a = float(i) * 2.39996 + noise * 6.2831853;
         vec2 o = vec2(cos(a), sin(a)) * sqrt(t) * reach;
         float ds = depthAt(uv + o);
@@ -143,7 +148,7 @@ const fragmentShader = `
         float near = 1.0 - smoothstep(0.0, aoRadius * aoRadius * 2.5, dot(v, v));
         sum += toward * near;
       }
-      occlusion = clamp(1.0 - ao * sum * 1.6 / 8.0, 0.0, 1.0);
+      occlusion = clamp(1.0 - ao * sum * 1.6 / float(AO_TAPS), 0.0, 1.0);
       // Fades out towards the horizon, where the taps all land on one patch of ground.
       occlusion = mix(occlusion, 1.0, smoothstep(300.0, 600.0, d));
     }
@@ -239,8 +244,9 @@ export class ColourGrade {
     return new THREE.WebGLRenderTarget(1, 1, { samples, type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true, depthTexture });
   }
 
+  // (AO_TAPS: see the top of the file.)
   private defines(samples: number): Record<string, string> {
-    return { ...(samples === 0 ? { FXAA: '' } : {}), ...(REAL ? { AIR: '' } : {}) };
+    return { ...(samples === 0 ? { FXAA: '' } : {}), ...(REAL ? { AIR: '' } : {}), AO_TAPS: String(AO_TAPS) };
   }
 
   /**

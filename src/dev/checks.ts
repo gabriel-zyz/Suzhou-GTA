@@ -19,7 +19,7 @@ import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLo
 import { ON_PHONE, ownStyle, type Gait } from '../people/mocap';
 import { BIKE, STAND_LEAN, bikeCranksGeometry, brakeGeometry, parkedCarGeometry, riddenBikeGeometry, rimGeometry, rimGeometryFine } from '../vehicles/models';
 import { ebikeReady } from '../vehicles/ebikeModel';
-import { FINE_TIER, fineScooter } from '../vehicles/fineTier';
+import { FINE_TIER, fineScooter, fineTier } from '../vehicles/fineTier';
 import { centreTopOf, cycleGeometry, cycleKind } from '../vehicles/cycles';
 import { Load, loadGeometry } from '../vehicles/loads';
 import { KIND } from '../vehicles/parts';
@@ -2131,7 +2131,46 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (scooterOff > 0.04 || boxOff > 0.04) overFine.push(`电动车外轮廓和中档差 ${(scooterOff * 100).toFixed(1)} cm、外卖箱差 ${(boxOff * 100).toFixed(1)} cm`);
       }
       if (FINE_TIER.cars > 2 || FINE_TIER.cycles > 2) overFine.push(`同时 ${FINE_TIER.cars} 辆车、${FINE_TIER.cycles} 辆两轮车（各不超过 2）`);
-      await check('car-budget-fine', () => ({ value: overFine.length, detail: [`${fineCars} 种车有精细档：车身连玻璃最多 ${Math.round(fineBody)}、整车最多 ${Math.round(fineWhole)}、轮子最多 ${Math.round(fineWheel)}，和中档外轮廓最多差 ${(fineOff * 100).toFixed(1)} cm；电动车加箱子 ${Math.round(scooter)}，和中档外轮廓差 ${(scooterOff * 100).toFixed(1)} cm、箱子差 ${(boxOff * 100).toFixed(1)} cm`, ...overFine.slice(0, 16)] }));
+      // 高画质下真走一遍（用户 11-27；check 页固定中画质，精细档只在高画质才画，别的检查都够不着它）：切到高画质，镜头旁
+      // 5 m 放一辆轿车，画几帧，它得换成精细车身（车身、玻璃、四个轮、四个刹车）；切回中画质再画几帧，得原样换回来
+      // （几何是中档那几个、刹车拿掉、挂着的件数和换之前一样）；这几帧里页面不报错（着色器编译失败也走 console.error）。
+      {
+        const tierWas = quality.tier, errors: string[] = [];
+        const onError = (e: ErrorEvent) => { errors.push(e.message); };
+        const consoleError = console.error;
+        window.addEventListener('error', onError);
+        console.error = (...a: unknown[]) => { errors.push(a.map(String).join(' ').slice(0, 160)); consoleError(...a); };
+        try {
+          quality.set({ tier: 'high' });
+          const eye = g.camera.position as THREE.Vector3, x = eye.x + 5, y = -eye.z;
+          const v = fleet.spawn(VehicleType.Car, x, y, 0, 2, g.terrain.heightAt(x, y), undefined, 0);
+          v.transient = true;
+          const geo = carGeometry(0), rim = CARS[0].rim ?? 'five';
+          const count = () => { let n = 0; v.object!.traverse(() => { n++; }); return n; };
+          const glassOf = () => (v.object!.getObjectByName('glass') as THREE.Mesh | undefined)?.geometry;
+          const wheelsAre = (w: THREE.BufferGeometry) => !!v.wheels?.length && v.wheels.every((m: THREE.Object3D) => (m as THREE.Mesh).geometry === w);
+          const draw = (n: number) => { for (let i = 0; i < n; i++) { fleet.lodUpdate(DT, eye); g.renderer.render(g.scene, g.camera); } };
+          const before = count();
+          draw(3);
+          const fine = geo.fine;
+          if (!fineTier.on || !fine) overFine.push('高画质下精细档没开');
+          else if (!v.fine || v.object!.geometry !== fine.body || glassOf() !== fine.glass || !wheelsAre(rimGeometryFine(rim)) || v.brakes?.length !== 4 || fineTier.count('car') < 1 || count() !== before + 4)
+            overFine.push(`高画质下镜头旁 5 m 的轿车没画成精细档：fine ${!!v.fine}、刹车 ${v.brakes?.length ?? 0} 个、选中 ${fineTier.count('car')} 辆、件数 ${before} → ${count()}`);
+          quality.set({ tier: 'mid' });
+          draw(3);
+          if (v.fine || v.brakes || v.object!.geometry !== geo.body || glassOf() !== geo.glass || !wheelsAre(rimGeometry(rim)) || count() !== before)
+            overFine.push(`切回中画质后没换回中档：fine ${!!v.fine}、刹车 ${v.brakes?.length ?? 0} 个、件数 ${before} → ${count()}`);
+          if (errors.length) overFine.push(`高画质画精细档那几帧页面报错 ${errors.length} 条：${errors[0]}`);
+        } catch (e) {
+          overFine.push(`高画质跑精细档时抛错：${String(e).slice(0, 160)}`);
+        } finally {
+          quality.set({ tier: tierWas });
+          window.removeEventListener('error', onError);
+          console.error = consoleError;
+          tidy();
+        }
+      }
+      await check('car-budget-fine', () => ({ value: overFine.length, detail: [`${fineCars} 种车有精细档：车身连玻璃最多 ${Math.round(fineBody)}、整车最多 ${Math.round(fineWhole)}、轮子最多 ${Math.round(fineWheel)}，和中档外轮廓最多差 ${(fineOff * 100).toFixed(1)} cm；电动车加箱子 ${Math.round(scooter)}，和中档外轮廓差 ${(scooterOff * 100).toFixed(1)} cm、箱子差 ${(boxOff * 100).toFixed(1)} cm；高画质下放一辆轿车：换成精细档、切回中画质换回、不报错`, ...overFine.slice(0, 16)] }));
 
       // V21：轿车追尾 11 m/s：被撞车的后备厢盖弹开（盖子立起来）；4 m/s 碰一下不开。
       const boots: [number, number][] = [];

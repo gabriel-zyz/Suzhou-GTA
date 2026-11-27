@@ -18,7 +18,11 @@ Preconditions:
 
 ## Gotchas
 
-- The car journey sets its scene with setters (teleports the player to the open square at 东郊门, spawns a saloon, strikes and ignites it through `g.wrecks`): proof of the fine body under those states, not of the player's path to them. Getting in, driving and getting out are by keys.
+- The car journey sets its scene with setters (teleports the player to the open square at 东郊门, spawns a saloon, strikes it through the game's own `damage` (fleet.ts, by `import('/src/vehicles/fleet.ts')`: dents, panels, glass), ignites it through `g.wrecks`): proof of the fine body under those states, not of the player's path to them. Getting in, driving and getting out are by keys.
+- Strike a car with `damage`, not `g.wrecks.harm`: `harm` is only the panels and glass, the dents are put in by `damage` (the journey read `dents: 0` for that reason, not because the fine body could not dent).
+- `wreck.fire` is the seconds a car has been alight: 0 the moment it is lit, -1 not burning. Assert `fire > 1.5 && !blown && g.flames.alive > 0` a couple of seconds after `ignite`, before the fuse (7–10 s) runs out.
+- Before a picture of something beside the player, turn the camera with `g.view.yaw = Math.atan2(px - cx, -(py - cy))` (map coordinates, the player at p, the thing at c): the camera goes behind the player on the far side from the thing. Left as it falls, it sat inside a tree.
+- `window.__fineWarm` (dev build): `got()` the fine bodies the worker has sent back, `owed()` those still to come, `took` what each kind of wheel took on the main thread (ms).
 - `window.__fine.count('car' | 'cycle')` says how many are drawn fine now; a loose vehicle's `fine` flag says whether it is.
 - Don't assert a wheel's angle against a fixed number: `sway.spin` wraps at 2π.
 - 观前街 at the spawn is narrow: steer for a third of a second at most, or the scooter ends up in a shop front, lying on its side with its stand up (that is the game, not the fine tier). The centre stand comes down a second or two after getting off, not at once.
