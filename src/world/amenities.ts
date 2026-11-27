@@ -7,6 +7,8 @@ import { boxesInTown, chainLooks } from './billboards';
 import { onNight } from './night';
 import { DOCK_PAD } from './dockPads';
 import { PAVEMENT_TOP } from './surfaceLevels';
+import { WET } from './weather';
+import { REAL_LAUNDRY, garment, garmentGeometry, laundryDice } from './laundry';
 
 // The estates' fixtures (ISSUES B65; art-style.html「公厕和小区里的设施」, B62), from world.amenities
 // ([x, y, face, kind, n] each, scripts/build-mini.mjs): the waste point (投放点, 大王家巷 2017 on 百度全景: a dark
@@ -622,7 +624,8 @@ class Merger {
   private readonly nm = new THREE.Matrix3();
 
   /** `cell`: a cell of the fixtures' canvas, or a rectangle of uvs (0..1) on another texture. */
-  add(geo: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color, cell: Cell | Rect = 'white'): void {
+  /** `washing`: taken in when the town is wetter than this (laundry.ts): kept in the u as 2 + hundredths, the true u its fraction; the fixtures' vertex shader reads it. */
+  add(geo: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color, cell: Cell | Rect = 'white', washing?: number): void {
     const g = geo.index ? geo.toNonIndexed() : geo;
     const p = g.getAttribute('position'), nr = g.getAttribute('normal'), t = g.getAttribute('uv');
     const own = typeof cell !== 'string';
@@ -636,7 +639,7 @@ class Merger {
       // (Inset half a pixel so mipmaps don't bleed the neighbours in.)
       const u = t ? Math.min(1, Math.max(0, t.getX(i))) : 0.5, w = t ? Math.min(1, Math.max(0, t.getY(i))) : 0.5;
       if (own) this.uv.push(u0 + u * (u1 - u0), v0 + w * (v1 - v0));
-      else this.uv.push(u0 + 0.5 / W + u * (u1 - u0 - 1 / W), v0 + 0.5 / H + w * (v1 - v0 - 1 / H));
+      else this.uv.push(u0 + 0.5 / W + u * (u1 - u0 - 1 / W) + (washing === undefined ? 0 : 2 + Math.round(washing * 100)), v0 + 0.5 / H + w * (v1 - v0 - 1 / H));
       this.col.push(color.r, color.g, color.b);
     }
   }
@@ -1411,10 +1414,27 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       solid(-0.3, 0.3, -0.2, 0.2, 0.45);
     } else if (kind === Amenity.Rack) {
       // A clothes rack out in the lane (青州观前, 史家巷): two A-frames of steel tube, a pole across, washing and a quilt.
-      for (const x of [-0.9, 0.9]) for (const sz of [-1, 1]) add(cyl(0.02, 1.75, 4), at(x, 0.85, sz * 0.25, sz * 0.28), C('#a9adb1'));
+      // (laundry.ts, with the new washing: the legs of each A meet at the top under the pole and stand apart on the
+      // ground; as first built they met on the ground, a V that would fall over, the pole through their middles.)
+      for (const x of [-0.9, 0.9]) for (const sz of [-1, 1]) add(cyl(0.02, 1.75, 4), at(x, 0.85, sz * 0.25, (REAL_LAUNDRY ? -1 : 1) * sz * 0.28), C('#a9adb1'));
+      if (REAL_LAUNDRY) for (const x of [-0.9, 0.9]) add(cyl(0.012, 0.64, 4).rotateX(Math.PI / 2), at(x, 0.6, 0), C('#8f9397'));
       add(cyl(0.02, 1.9, 4).rotateZ(Math.PI / 2), at(0, 1.68, 0), C('#a9adb1'));
-      const cloth = ['#d24a6a', '#3a6fb8', '#f2f2ea', '#e8b419', '#6a9a4a'];
-      for (let k = 0; k < 5; k++) add(box(0.3, 0.55 + (k % 2) * 0.2, 0.02), at(-0.72 + k * 0.36, 1.35 - (k % 2) * 0.1, 0), C(cloth[(k + n) % 5]));
+      if (REAL_LAUNDRY) {
+        // (laundry.ts: the same washing as on the racks up the walls, each rack's its own by where it stands.)
+        const own = Math.floor(laundryDice(Math.round(ox * 10) * 7919 + Math.round(oy * 10), n) * 4294967296);
+        let x = -0.8 + laundryDice(own, 1) * 0.25;
+        // (Taken in when it rains, each rack at its own wetness; not the copy that lies knocked down.)
+        const takenIn = 0.15 + 0.45 * laundryDice(own, 2);
+        for (let k = 0; k < 5; k++) {
+          const g = garment((q) => laundryDice(own, 10 + k * 9 + q));
+          if (x + g.w + g.side * 2 > 0.84) continue;
+          for (const piece of garmentGeometry(g)) merger.add(piece.geometry, at(x + g.side + g.w / 2, g.hanger ? 1.66 : 1.7, 0), piece.color, 'white', local ? undefined : takenIn);
+          x += g.w + g.side * 2 + 0.04 + laundryDice(own, 17 + k * 9) * 0.12;
+        }
+      } else {
+        const cloth = ['#d24a6a', '#3a6fb8', '#f2f2ea', '#e8b419', '#6a9a4a'];
+        for (let k = 0; k < 5; k++) add(box(0.3, 0.55 + (k % 2) * 0.2, 0.02), at(-0.72 + k * 0.36, 1.35 - (k % 2) * 0.1, 0), C(cloth[(k + n) % 5]));
+      }
       solid(-0.95, 0.95, -0.3, 0.3, 1.7);
     } else if (kind === Amenity.BlueBins) {
       // A row of three blue wheelie bins with their lids (花驳巷, 曹家巷); n 1 green with a clothes-recycling box beside.
@@ -1484,6 +1504,14 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uHidden = hidden;
       shader.uniforms.uHiddenN = hiddenN;
+      // (laundry.ts: a lane rack's washing, marked in its u, is taken in when it rains.)
+      if (REAL_LAUNDRY) {
+        shader.uniforms.uWet = WET;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform float uWet;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\n  if ( uv.x > 1.5 ) vMapUv = vec2( fract( uv.x ), uv.y );\n#endif')
+          .replace('#include <project_vertex>', '#include <project_vertex>\n  if ( uv.x > 1.5 && uWet > ( floor( uv.x ) - 2.0 ) / 100.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );');
+      }
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nuniform vec4 uHidden[${MAX_HIDDEN}];\nuniform int uHiddenN;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>

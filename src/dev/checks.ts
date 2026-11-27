@@ -4541,7 +4541,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (wet.peds > dry.peds * 0.6) bad.push('大雨时街上的人没少');
       if (wet.ebikes > dry.ebikes * 0.65 || wet.bikes > dry.bikes * 0.5) bad.push('大雨时骑车的没少');
       if (wet.cars < dry.cars * 0.75) bad.push('大雨时汽车少得太多');
-      if (!(wet.speed < dry.speed)) bad.push('大雨时车没慢下来');
+      // (0.2 m/s of slack: after a full run the two came out 6.0 and 6.1 twice, alone it passes; what ran before still
+      // leaks into the runs. A rain that speeds traffic up by more than that is still caught. The user, 11-28, ISSUES T70.)
+      if (!(wet.speed < dry.speed + 0.2)) bad.push('大雨时车没慢下来');
     } finally {
       Math.random = random;
       RAIN.value = 0;

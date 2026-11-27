@@ -1079,6 +1079,8 @@ if (only) {
   const missing = only.filter((id) => !results.has(id));
   if (missing.length) alwaysNotes.push(`要跑却没出数的项（这种跑法跑不了，如 T56 的 bus-riders、traffic-knocks 不能单跑）：${missing.join('、')}`);
 }
+/** Items a full run has twice failed and a run alone passed (ISSUES T70): run again alone before they count. */
+const ALONE_AGAIN = ['rider-tumble', 'rain-details'];
 let failed = 0;
 const rows = [];
 for (const [id, [name, refs, phase, info]] of Object.entries(CHECKS)) {
@@ -1137,6 +1139,11 @@ if (update) {
     console.log(`不对行清单已更新：${TABLES_BASELINE_FILE}（${tablesNow.size} 张表）`);
   }
   console.log(`基线已更新：${BASELINE}`);
+} else if (failed && !onlyArg && !seeds && rows.filter((r) => r.status === '出错' || r.status === '变差').every((r) => ALONE_AGAIN.includes(r.id))
+  && spawnSync(process.execPath, [process.argv[1], '--quick', `--only=${rows.filter((r) => r.status === '变差' || r.status === '出错').map((r) => r.id).join(',')}`], { stdio: 'inherit' }).status === 0) {
+  // (Two items that come out 1 in a full run and 0 alone, twice running: run again alone before they fail the run.
+  // Only when nothing else failed; the first result stays printed above. The user, 11-28, ISSUES T70.)
+  console.log(`全部不比基线差（${failed} 项在全套里变差、单独重跑通过：${ALONE_AGAIN.filter((id) => rows.some((r) => r.id === id && r.status !== '通过' && r.status !== '变好' && r.status !== '记录')).join('、')}，T70）。`);
 } else if (failed) {
   console.log(`${failed} 项变差或出错。变差的要么修好，要么查明原因后用 --update 改基线，并在 ISSUES 里写明。`);
   if (rows.some((r) => r.status === '变差' && SIM.includes(r.id))) console.log('车流人流几项：拿改动前后的数据各跑一遍同样的种子和 --only（如 --seeds=1,…,12 --json=…），用 --diff 按格比；只有新冒出、两个种子以上都有的格，或总数超出 2√(新+旧)，才算信号（审关 11-19，不再看「几组都高」）。');

@@ -14,6 +14,7 @@ import { HALL_BOARD } from './danceHall';
 import { beisiModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
+import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
@@ -96,6 +97,11 @@ const COLOR = {
   acGrille: new THREE.Color('#9fa19d'),
   /** The AC unit's angle-iron bracket and its drain hose; downpipes; a 老新村's yellow gas pipe; a meter box (ISSUES B102). */
   bracket: new THREE.Color('#55585b'),
+  rackSteel: new THREE.Color('#8b8f93'),
+  rackDark: new THREE.Color('#62666a'),
+  rackRust: new THREE.Color('#6e4a38'),
+  bamboo: new THREE.Color('#a89868'),
+  bambooDark: new THREE.Color('#7d6f48'),
   hose: new THREE.Color('#d6d6d0'),
   downpipe: new THREE.Color('#b9bcbd'),
   downpipeDark: new THREE.Color('#8f9395'),
@@ -1053,12 +1059,41 @@ function addWallBox(builder: MeshBuilder, x: number, y: number, ux: number, uy: 
  * A bar of square section (a pipe, a bracket's angle iron) from a to b, both on the wall: it stands out `depth` along
  * `out` and spans `r` either side along `side`; the face against the wall is left out (ISSUES B102).
  */
-function addBar(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3, side: THREE.Vector3, r: number, depth: number, color: THREE.Color, dark = color): void {
+function addBar(builder: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3, side: THREE.Vector3, r: number, depth: number, color: THREE.Color, dark = color, surface?: Surface): void {
   const o = out.clone().multiplyScalar(depth), s = side.clone().multiplyScalar(r);
   const af = a.clone().add(o), bf = b.clone().add(o);
-  builder.quad(af.clone().sub(s), bf.clone().sub(s), bf.clone().add(s), af.clone().add(s), color, out);
-  builder.quad(a.clone().add(s), b.clone().add(s), bf.clone().add(s), af.clone().add(s), dark, side);
-  builder.quad(a.clone().sub(s), b.clone().sub(s), bf.clone().sub(s), af.clone().sub(s), dark, side.clone().negate());
+  builder.quad(af.clone().sub(s), bf.clone().sub(s), bf.clone().add(s), af.clone().add(s), color, out, surface);
+  builder.quad(a.clone().add(s), b.clone().add(s), bf.clone().add(s), af.clone().add(s), dark, side, surface);
+  builder.quad(a.clone().sub(s), b.clone().sub(s), bf.clone().sub(s), af.clone().sub(s), dark, side.clone().negate(), surface);
+}
+
+/**
+ * The seed that marks an untextured face as casting no shadow (the drying racks' bars, laundry.ts): a 3 cm bar is thinner
+ * than a texel of the sun's shadow map, and its shadow on the wall came out as a row of dashes. The washing on it casts.
+ */
+// (Past every house's seed, which with its marks stays under 32768: a gable of no facade carries the house's seed, kind 0.)
+const NO_SHADOW = 40001;
+const THIN: Surface = { kind: 0, seed: NO_SHADOW, uv: [[0, 0], [0, 0], [0, 0], [0, 0]] };
+/**
+ * The seed that marks an untextured face as washing: taken in when it rains (the facade shader and the shadow pass drop
+ * it once the town is wetter than the face's own aFUV.x, weather.ts WET). Each rack has its own, so the households take
+ * their washing in one after another as the rain comes on, and put it out again one after another as the town dries.
+ */
+const WASHING = 40002;
+/** How wet the town is when the first and the last household take their washing in. */
+const TAKEN_IN = [0.15, 0.6];
+let thinDepth: THREE.MeshDepthMaterial | null = null;
+/** What the houses' details give the shadow pass under ?real=1 with the racks on: all but the faces marked NO_SHADOW. */
+function detailDepth(): THREE.MeshDepthMaterial {
+  if (thinDepth) return thinDepth;
+  thinDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+  thinDepth.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aFacade;\nattribute vec2 aFUV;\nuniform float uWet;')
+      .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && ( abs( aFacade.y - ${NO_SHADOW.toFixed(1)} ) < 0.5 || ( abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) ) ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
+    shader.uniforms.uWet = WET;
+  };
+  return thinDepth;
 }
 
 /** A ledge along a wall from t0 to t1 (string course, slab edge, coping): its front `depth` out, its top and its underside. */
@@ -1164,9 +1199,9 @@ function signBands(list: Shop[] | undefined, ax: number, ay: number, ux: number,
 const hidesSign = (bands: SignBand[], a: number, b: number, z: number) => bands.some(([t0, t1, bottom, top]) => a < t1 && b > t0 && z < top + 0.8 && z + 1.1 > bottom);
 
 /** A run of balconies (阳台) on the upper floors of a walk-up's street side: slab, and a solid parapet or a railing. */
-function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, ground: number, upper: number, index: number, bands: SignBand[]): void {
+function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, len: number, h: number, ground: number, upper: number, index: number, bands: SignBand[]): [number, number] | undefined {
   const floors = Math.floor((h - ground) / upper);
-  if (floors < 1 || len < 6) return;
+  if (floors < 1 || len < 6) return undefined;
   const share = 0.35 + rand(index, 31) * 0.4;
   const w = len * share, t0 = (len - w) / 2 + (rand(index, 32) - 0.5) * (len - w) * 0.6;
   const depth = 0.9 + rand(index, 33) * 0.4;
@@ -1187,7 +1222,158 @@ function addBalconies(builder: MeshBuilder, ax: number, ay: number, ux: number, 
     // (?real=1: the wall under the slab darker, and the wall behind the parapet, which the parapet keeps the sky off.)
     shadeBand(ax, ay, ux, uy, nx, ny, a, b, z, 1.3, 0.72);
     shadeBand(ax, ay, ux, uy, nx, ny, a, b, z + 0.14, -1.2, 0.5, 0);
+    // (laundry.ts: a pole hung under the slab of the balcony above, the washing showing over the parapet.)
+    const above = z + upper;
+    if (REAL_LAUNDRY && f + 1 < floors && above + 1.2 <= h && !hidesSign(bands, a, b, above) && w > 2 && laundryDice(index, 73e6 + f) < 0.45 && rackClear(ax, ay, ux, uy, nx, ny, a, b, depth, z + 1.2)) {
+      const span = Math.min(w - 0.6, 1.6 + laundryDice(index, 74e6 + f) * 1.2), ta = a + 0.3 + laundryDice(index, 75e6 + f) * (w - 0.6 - span);
+      addDryingRack(builder, ax, ay, ux, uy, nx, ny, ta, ta + span, z + 2.3, depth * 0.6, 2, index, 76e6 + f, 1.0, above - (z + 2.3));
+    }
   }
+  return [t0, t0 + w];
+}
+
+/**
+ * Whether a point of the map at height z is inside a house (any house: the next one along the row, one standing before
+ * the wall, the house's own other wing), up to a roof's height over its eaves: nothing is hung out there (laundry.ts).
+ * Set from the map in buildBuildings.
+ */
+let insideHouse: (x: number, y: number, z: number) => boolean = () => false;
+function setInsideHouse(world: WorldData): void {
+  const CELL = 24, grid = new Map<number, BuildingData[]>();
+  const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
+  for (const b of world.buildings) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); y0 = Math.min(y0, b.p[k + 1]); y1 = Math.max(y1, b.p[k + 1]); }
+    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(y0 / CELL); j <= Math.floor(y1 / CELL); j++) {
+      const list = grid.get(key(i, j));
+      if (list) list.push(b); else grid.set(key(i, j), [b]);
+    }
+  }
+  insideHouse = (x, y, z) => {
+    for (const b of grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? []) {
+      if (z > b.h + 2.5) continue;
+      let inside = false;
+      for (let k = 0, n = b.p.length, j = n - 2; k < n; j = k, k += 2) {
+        if (b.p[k + 1] > y !== b.p[j + 1] > y && x < ((b.p[j] - b.p[k]) * (y - b.p[k + 1])) / (b.p[j + 1] - b.p[k + 1]) + b.p[k]) inside = !inside;
+      }
+      if (inside) return true;
+    }
+    return false;
+  };
+}
+/** Whether a yard wall, a garden wall or a temple's street wall runs within `reach` m of a point of the map (set with insideHouse). */
+let nearWall: (x: number, y: number, reach: number) => boolean = () => false;
+function setNearWall(world: WorldData): void {
+  const CELL = 16, grid = new Map<number, number[]>(), segs: number[] = [];
+  const key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
+  const seg = (x0: number, y0: number, x1: number, y1: number) => {
+    const at = segs.length;
+    segs.push(x0, y0, x1, y1);
+    for (let i = Math.floor((Math.min(x0, x1) - 6) / CELL); i <= Math.floor((Math.max(x0, x1) + 6) / CELL); i++) for (let j = Math.floor((Math.min(y0, y1) - 6) / CELL); j <= Math.floor((Math.max(y0, y1) + 6) / CELL); j++) {
+      const list = grid.get(key(i, j));
+      if (list) list.push(at); else grid.set(key(i, j), [at]);
+    }
+  };
+  const yw = world.yardWalls ?? [], sw = world.streetWalls ?? [];
+  for (let i = 0; i + 3 < yw.length; i += 4) seg(yw[i], yw[i + 1], yw[i + 2], yw[i + 3]);
+  for (let i = 0; i + 4 < sw.length; i += 5) seg(sw[i], sw[i + 1], sw[i + 2], sw[i + 3]);
+  for (const w of world.gardenWalls ?? []) for (let i = 0; i + 3 < w.length; i += 2) seg(w[i], w[i + 1], w[i + 2], w[i + 3]);
+  nearWall = (x, y, reach) => {
+    for (const at of grid.get(key(Math.floor(x / CELL), Math.floor(y / CELL))) ?? []) {
+      const x0 = segs[at], y0 = segs[at + 1], dx = segs[at + 2] - x0, dy = segs[at + 3] - y0, l2 = dx * dx + dy * dy;
+      const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / l2)) : 0;
+      if (Math.hypot(x - x0 - dx * t, y - y0 - dy * t) < reach) return true;
+    }
+    return false;
+  };
+}
+/** The height a yard wall's tiled top is taken to reach, m (the racks keep clear of it). */
+const WALL_TOP_AT = 3.3;
+/**
+ * Whether a rack from t = ta to tb along a wall, out to `d` from it, its washing down to `bottom`, hangs clear: no house
+ * under it or close before it whose roof comes within a metre and a half of the washing (the next house along, a low
+ * one in front, a pent roof's own house), no wall's tiled top that near under it.
+ */
+function rackClear(ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, ta: number, tb: number, d: number, bottom: number): boolean {
+  for (const t of [ta - 0.1, (ta + tb) / 2, tb + 0.1]) {
+    for (const e of [d * 0.5, d + 0.15, d + 0.9, d + 1.7]) if (insideHouse(ax + ux * t + nx * e, ay + uy * t + ny * e, bottom - 1.5)) return false;
+    // (A wall some metres before the house still reads as right under the rack from the lane outside it.)
+    if (bottom - 1.5 < WALL_TOP_AT && nearWall(ax + ux * t, ay + uy * t, d + 3.0)) return false;
+  }
+  return true;
+}
+
+/** Whether what hangs from t=a to b along the wall, between the heights z0 and z1, would hang over a signboard. */
+const overSign = (bands: SignBand[], a: number, b: number, z0: number, z1: number) => bands.some(([t0, t1, bottom, top]) => a < t1 && b > t0 && z0 < top + 0.15 && z1 > bottom - 0.15);
+
+/**
+ * 晾衣架 and what is on it (laundry.ts; ?real=1, not with ?rlaundry=0), from t = ta to tb along the wall at height z, `d0` out
+ * from the wall line. `style` 0: the steel frame of the walk-ups (北园路, 全景 2019-04): two arms out from under the sill on
+ * their braces, three poles across them; 1: a bamboo pole on two short brackets, an old house's; 2: a pole hung from the
+ * slab above (`hang` m up), inside a balcony. Whether anything is out to dry, how many things, which and in what colours
+ * are the wall's own dice (`index`, `key`): no two windows the same, and many racks empty.
+ */
+function addDryingRack(builder: MeshBuilder, ax: number, ay: number, ux: number, uy: number, nx: number, ny: number, ta: number, tb: number, z: number, d0: number, style: number, index: number, key: number, maxDrop = 1.1, hang = 0): void {
+  // (Nothing to do where the details are thrown away: the walls' own pass at loading.)
+  if (builder === DISCARD) return;
+  const P = (t: number, d: number, h: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, h);
+  const out = v3(nx, ny), along = v3(ux, uy), down = UP.clone().negate();
+  // (Each rack its own run of dice.)
+  const own = Math.floor(laundryDice(index, key) * 4294967296);
+  const r = (k: number) => laundryDice(own, k);
+  // (A household's own rack: how long, how far out, two to four poles, new or gone to rust.)
+  if (style === 0) {
+    const span = (tb - ta) * (0.72 + 0.28 * r(11)), t0 = ta + (tb - ta - span) * r(12);
+    ta = t0; tb = t0 + span;
+  }
+  const rust = style === 1 ? 0 : r(13) < 0.3 ? 0.35 + 0.5 * r(14) : r(14) * 0.12;
+  const color = (style === 1 ? COLOR.bamboo : COLOR.rackSteel).clone().lerp(COLOR.rackRust, rust), dark = (style === 1 ? COLOR.bambooDark : COLOR.rackDark).clone().lerp(COLOR.rackRust, rust).multiplyScalar(0.85);
+  const reach = style === 0 ? 0.5 + r(1) * 0.42 : style === 1 ? 0.34 : 0;
+  const count = style === 0 ? 2 + Math.floor(r(15) * 3) : 1;
+  const poles: number[] = [];
+  for (let k = 0; k < count; k++) poles.push(d0 + reach * (count === 1 ? 1 : 0.5 + (0.5 * k) / (count - 1)));
+  const pr = style === 1 ? 0.02 : 0.015;
+  if (style === 2) {
+    for (const t of [ta + 0.12, tb - 0.12]) addBar(builder, P(t, d0 - 0.008, z), P(t, d0 - 0.008, z + hang), out, along, 0.008, 0.016, dark, dark, THIN);
+  } else {
+    // (An old house's pole on a bracket at each end, a hand in from its tips.)
+    const [aa, bb] = style === 0 ? [ta, tb] : [ta + 0.12, tb - 0.12];
+    for (const t of [aa, bb]) {
+      addBar(builder, P(t, d0, z), P(t, d0 + reach + 0.04, z), down, along, 0.014, 0.028, color, dark, THIN);
+      // The brace under the arm, from the wall.
+      const run = reach * 0.6, drop = style === 0 ? 0.3 : 0.2, l = Math.hypot(run, drop);
+      addBar(builder, P(t, d0, z - drop - 0.028), P(t, d0 + run, z - 0.028), v3(nx * drop / l, ny * drop / l, -run / l), along, 0.014, 0.028, dark, dark, THIN);
+    }
+  }
+  const over = style === 1 ? 0 : 0.05;
+  for (const d of poles) addBar(builder, P(ta - over, d, z + pr * 2), P(tb + over, d, z + pr * 2), down, out, pr, pr * 2, color, dark, THIN);
+  LAUNDRY_STATS.racks++;
+  if (r(2) < (style === 0 ? 0.35 : style === 1 ? 0.2 : 0.25)) return;
+  const top = z + pr * 2;
+  LAUNDRY_STATS.hung++;
+  const takenIn = TAKEN_IN[0] + (TAKEN_IN[1] - TAKEN_IN[0]) * r(16);
+  const CLOTH: Surface = { kind: 0, seed: WASHING, uv: [[takenIn, 0], [takenIn, 0], [takenIn, 0], [takenIn, 0]] };
+  // (The washing between the arms, never past them: on the outer pole, a second row further in on some.)
+  const lo = ta + (style === 1 ? 0.16 : 0.04), hi = tb - (style === 1 ? 0.16 : 0.04);
+  const rows = style === 0 && poles.length > 2 && r(3) < 0.35 ? [poles[poles.length - 1], poles[0]] : [poles[poles.length - 1]];
+  rows.forEach((d, j) => {
+    const n = 1 + Math.floor(r(5 + j) * r(7 + j) * ((hi - lo) / 0.33));
+    let t = lo + r(9 + j) * Math.max(0.02, (hi - lo) * 0.25);
+    for (let k = 0; k < n; k++) {
+      const base = 20 + j * 400 + k * 9;
+      const g = garment((q) => r(base + q));
+      if (g.h > maxDrop) continue;
+      const yaw = g.hanger ? (r(base + 6) < 0.5 ? -1 : 1) * (0.25 + r(base + 7) * 0.55) : (r(base + 6) - 0.5) * 0.14;
+      const c = Math.cos(yaw), s = Math.sin(yaw), wide = (g.w + g.side * 2) * (g.hanger ? Math.max(0.45, c) : 1);
+      if (t + wide > hi) continue;
+      const tc = t + wide / 2, o = P(tc, d, g.hanger ? z : top);
+      const a = v3(ux * c + nx * s, uy * c + ny * s), m = v3(nx * c - ux * s, ny * c - uy * s);
+      const at = ([x, y, e]: [number, number, number]) => o.clone().addScaledVector(a, x - g.w / 2).addScaledVector(m, e).addScaledVector(UP, -y);
+      for (const piece of g.pieces) builder.quad(at(piece.p[0]), at(piece.p[1]), at(piece.p[2]), at(piece.p[3]), piece.wire ? LAUNDRY_WIRE : g.color.clone().multiplyScalar(piece.k), m, CLOTH);
+      LAUNDRY_STATS.items++;
+      t += wide + 0.03 + r(base + 8) * 0.22;
+    }
+  });
 }
 
 /**
@@ -1240,6 +1426,8 @@ function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: 
       shadeBand(ax, ay, ux, uy, nx, ny, a, b, z, 1.2, 0.72);
       shadeSide(ax, ay, ux, uy, nx, ny, a, -0.6, z, top + 0.12, 0.55);
       shadeSide(ax, ay, ux, uy, nx, ny, b, 0.6, z, top + 0.12, 0.55);
+      // (laundry.ts: the rack out from the parapet's top, under the glazing.)
+      if (REAL_LAUNDRY && laundryDice(index, 71e6 + k * 1000 + Math.round(z)) < 0.5 && !overSign(bands, a, b, mid - 1.15, mid) && rackClear(ax, ay, ux, uy, nx, ny, a + 0.4, b - 0.4, depth + 0.95, mid - 1.1)) addDryingRack(builder, ax, ay, ux, uy, nx, ny, a + 0.4, b - 0.4, mid - 0.06, depth + 0.015, 0, index, 72e6 + k * 1000 + Math.round(z), 1.0);
     }
   }
 }
@@ -1531,10 +1719,13 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     if (front === Front.Shop) for (const s of shopsOn?.(i) ?? []) if (s.look?.face) addChainFront(detail, s, ax, ay, ux, uy, nx, ny, b.h);
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
-    if (xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
+    const boxed = xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8;
+    if (boxed) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
+    let balcony: [number, number] | undefined;
+    const acs: [number, number][] = [];
     // (Not on a clad block, b.sc / b.mp: its windows sit flush in the stone or the band, B143.)
     if (modern && !xincun && !b.sc && !b.mp && !(ev & 2) && !bare(i) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
-      addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
+      balcony = addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).
     if (traditional && b.h >= 5.5 && len > 3 && rand(index, 40 + i) < (front !== Front.None ? 0.4 : 0.2)) {
@@ -1545,12 +1736,27 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
         const z = ground + 1.0 + Math.floor(rand(index, 70 + k) * Math.max(1, (b.h - ground - 1.8) / 3)) * 3;
         if (z + 0.6 > b.h - 0.2) continue;
         addAcUnit(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, z);
+        acs.push([t, z]);
       }
     }
     // The kit a real street has on its walls (ISSUES B102, art-style「立体和细节」): on the walk-ups an air conditioner
     // under about two windows in five, on its bracket with its drain hose; downpipes at the corners; a gas pipe along a
     // 老新村's front with a drop every other bay; meter boxes by the doors; the floor slabs' edges along an office block.
     const kind = outerKind(i, len);
+    // (laundry.ts: an old house's bamboo pole under an upstairs window, on its street side; clear of its air conditioners
+    // and of the signboards.)
+    if (REAL_LAUNDRY && traditional && front !== Front.None && !ev && b.h >= ground + 2.2 && len >= 3 && (kind === Facade.TradHouse || kind === Facade.TradShop || kind === Facade.TradShopWhite || kind === Facade.TradTimber)) {
+      const bays = Math.max(1, Math.round(len / FACADE_LAYOUT[kind].bay)), bayW = len / bays, z = ground + 0.98;
+      for (let k = 0; k < bays; k++) {
+        if (laundryDice(index, 5e8 + i * 1e6 + k * 1000) > 0.16) continue;
+        const ta = (k + 0.18) * bayW, tb = (k + 0.82) * bayW;
+        if (acs.some(([t, za]) => t > ta - 0.6 && t < tb + 0.6 && za > z - 1.5 && za < z + 0.4) || overSign(bands, ta, tb, z - 0.9, z + 0.1) || !rackClear(ax, ay, ux, uy, nx, ny, ta, tb, 0.4, z - 0.8)) continue;
+        addDryingRack(detail, ax, ay, ux, uy, nx, ny, ta, tb, z, 0, 1, index, 6e8 + i * 1e6 + k * 1000, 0.8);
+      }
+    }
+    // (And the walk-ups' steel racks under the windows: on a street side, on a 老新村's long sides; not where the wall has
+    // its 封阳台 (theirs are on the boxes), a run of balconies (a pole inside them), or pent eaves at the floor lines.)
+    const racks = REAL_LAUNDRY && !boxed && !ev && kind !== Facade.XincunSide && (front !== Front.None || (xincun && len > longest * 0.6));
     const walkUp = kind === Facade.Residential || kind === Facade.ResidentialNew || kind === Facade.ResidentialShop || kind === Facade.ShutterShop || kind === Facade.ShutterShut || kind === Facade.Xincun || kind === Facade.XincunSide;
     if (walkUp && b.h >= 5.5 && len >= 3.3) {
       const { upper, ground: g0, bay } = FACADE_LAYOUT[kind];
@@ -1565,6 +1771,26 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
           const zz = z + 0.5 + rand(index, 600 + k * 31 + zi) * 0.9;
           if (zz + 0.6 > b.h - 0.2 || hidesSign(bands, t - 0.5, t + 0.5, zz)) continue;
           addAcUnit(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, zz);
+          acs.push([t, zz]);
+        }
+      }
+      // (Then the racks, laundry.ts: under the window, its arms, its braces and its washing clear of every air
+      // conditioner on the wall, this bay's and the floor's below; in the widest clear stretch of the bay, or not at all.)
+      for (let z = g0; racks && z + upper <= b.h + 0.01; z += upper) {
+        const zi = Math.round(z * 10), zr = z + upper * 0.29;
+        for (let k = 0; k < bays; k++) {
+          if (laundryDice(index, 7e8 + i * 1e6 + k * 1000 + zi) > 0.45) continue;
+          const near = acs.filter(([t, za]) => t > (k - 0.2) * bayW && t < (k + 1.2) * bayW && za + 0.55 > zr - 1.6 && za < zr + 0.45).map(([t]) => t).sort((p, q) => p - q);
+          let ta = (k + 0.22) * bayW, tb = (k + 0.78) * bayW;
+          if (near.some((t) => t > ta - 0.8 && t < tb + 0.8)) {
+            const l0 = (k + 0.1) * bayW - 0.8, r1 = (k + 0.9) * bayW + 0.8, stops = [l0, ...near.filter((t) => t > l0 && t < r1), r1];
+            let best = 0;
+            for (let q = 0; q + 1 < stops.length; q++) if (stops[q + 1] - stops[q] - 1.6 > best) { best = stops[q + 1] - stops[q] - 1.6; ta = stops[q] + 0.8; tb = stops[q + 1] - 0.8; }
+            if (best < 1.1) continue;
+            if (tb - ta > 1.9) { const mid = (ta + tb) / 2; ta = mid - 0.95; tb = mid + 0.95; }
+          }
+          if (ta < 0.25 || tb > len - 0.25 || zr + 1.6 > b.h || (balcony && ta < balcony[1] + 0.2 && tb > balcony[0] - 0.2) || overSign(bands, ta, tb, zr - 1.15, zr + 0.1) || !rackClear(ax, ay, ux, uy, nx, ny, ta, tb, 0.92, zr - 1.1)) continue;
+          addDryingRack(detail, ax, ay, ux, uy, nx, ny, ta, tb, zr, 0, 0, index, 8e8 + i * 1e6 + k * 1000 + zi);
         }
       }
     }
@@ -2180,7 +2406,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     shader.uniforms.uWallDetail = SCANS ? facadeScans(atlas.anisotropy) : { value: wallDetailTexture(atlas.anisotropy) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute ${WALL_TOP ? 'vec3' : 'vec2'} aFacade;\nattribute vec2 aFUV;\nvarying ${WALL_TOP ? 'vec3' : 'vec2'} vFacade;\nvarying vec2 vFUV;\nvarying vec3 vLampW;\nvarying vec3 vLampN;`)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);')
+    // (laundry.ts: the washing is taken in when it rains.)
+    if (REAL_LAUNDRY) shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWet;')
+      .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -2943,6 +3173,7 @@ export class BuildingDetails {
     mesh.receiveShadow = true;
     // (?real=1: the balconies, canopies, AC units, ledges and pipes cast the sun's shadow on the wall; never without.)
     mesh.castShadow = REAL_DETAIL_SHADOWS;
+    if (REAL_DETAIL_SHADOWS && REAL_LAUNDRY) mesh.customDepthMaterial = detailDepth();
     mesh.matrixAutoUpdate = false;
     mesh.geometry.computeBoundingSphere();
     const sphere = mesh.geometry.boundingSphere;
@@ -2961,6 +3192,7 @@ export class BuildingDetails {
 
 export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
   setRoofTrim(world);
+  if (REAL_LAUNDRY) { setInsideHouse(world); setNearWall(world); }
   const chunker = (size: number) => {
     const map = new Map<string, MeshBuilder>();
     const at = (x: number, y: number) => {

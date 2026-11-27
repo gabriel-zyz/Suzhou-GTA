@@ -1,4 +1,5 @@
 import { REAL_LAYERS } from './realLook';
+import { REAL_LAUNDRY } from './laundry';
 import * as THREE from 'three';
 import { releaseCanvasAfterUpload } from './meshBuilder';
 
@@ -711,13 +712,19 @@ function grille(g: Ctx, x: number, y: number, w: number, h: number): void {
   for (const [x0, y0, x1, y1] of [[x, y, x + w, y], [x + w, y, x + w, y + h], [x, y + h, x + w, y + h], [x, y, x, y + h]]) reliefLine(x0, y0, x1, y1, 2.5, RELIEF.bar);
 }
 
+/**
+ * (?real=1, not with ?rlaundry=0: the line, the poles and the washing are not painted; they are small models on the wall,
+ * buildings.ts addDryingRack, laundry.ts. The dice are thrown all the same, so the rest of the tile is as it was.)
+ */
 function laundry(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
-  g.strokeStyle = '#9b8a62';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(x, y);
-  g.lineTo(x + w, y);
-  g.stroke();
+  if (!REAL_LAUNDRY) {
+    g.strokeStyle = '#9b8a62';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(x + w, y);
+    g.stroke();
+  }
   for (let cx = x + 4; cx < x + w - 12; cx += 10 + rng() * 14) {
     const cw = 9 + rng() * 14, ch = 16 + rng() * 26;
     garment(g, cx, y + 1, cw, ch, rng);
@@ -730,6 +737,7 @@ function laundry(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
  */
 function garment(g: Ctx, cx: number, top: number, cw: number, ch: number, rng: Rng): void {
   const hue = Math.floor(rng() * 360), sat = 25 + rng() * 45, lum = 38 + rng() * 40, kind = rng();
+  if (REAL_LAUNDRY) return;
   const col = (dl: number) => `hsl(${hue},${sat}%,${Math.max(8, Math.min(92, lum + dl))}%)`;
   g.fillStyle = col(0);
   g.beginPath();
@@ -887,7 +895,7 @@ function acCover(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng):
 function dryingPoles(g: Ctx, x: number, y: number, w: number, rng: Rng): void {
   g.strokeStyle = '#b9bcbf';
   g.lineWidth = 2;
-  for (const dy of [0, 12]) { g.beginPath(); g.moveTo(x, y + dy); g.lineTo(x + w, y + dy); g.stroke(); }
+  if (!REAL_LAUNDRY) for (const dy of [0, 12]) { g.beginPath(); g.moveTo(x, y + dy); g.lineTo(x + w, y + dy); g.stroke(); }
   for (let cx = x + 6; cx < x + w - 10; cx += 9 + rng() * 12) {
     const cw = 8 + rng() * 12, ch = 18 + rng() * 34;
     garment(g, cx, y + (rng() < 0.5 ? 0 : 12), cw, ch, rng);
@@ -1813,8 +1821,8 @@ Object.assign(PAINTERS, {
       dryingPoles(g, x + 26, y + 34, S - 52, rng);
       // (?real=1: washing hung before the glass keeps the pane as painted, as a cage does: the clothes stand at the
       // quad, 19 cm before the glass, and on a mirrored, curtained pane their parallax and their sun shadow came out as
-      // stepped black gaps with a bright rim round every garment.)
-      glossBehind(x + 22, y + 26, S - 44, 108);
+      // stepped black gaps with a bright rim round every garment. Not once the washing is off the picture, laundry.ts.)
+      if (!REAL_LAUNDRY) glossBehind(x + 22, y + 26, S - 44, 108);
     } else if (v === 3) {
       // Kitchen or bathroom: a small window, frosted, caged, an AC cover beside it.
       greyWindow(g, x + 52, y + 60, 84, 84, 2, rng);
@@ -1829,7 +1837,7 @@ Object.assign(PAINTERS, {
       if (v === 2) {
         acCover(g, x + 176, y + 184, 66, 48, rng);
         dryingPoles(g, x + 40, y + 30, 150, rng);
-        glossBehind(x + 52, y + 46, 152, 124);
+        if (!REAL_LAUNDRY) glossBehind(x + 52, y + 46, 152, 124);
       }
     }
   },
