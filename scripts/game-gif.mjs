@@ -18,7 +18,7 @@ import { createServer } from 'vite';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/mocap');
 mkdirSync(OUT, { recursive: true });
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '640x400').split('x').map(Number);
 const [name, seconds = '4', fps = '12'] = process.argv.slice(2);
 if (!name) throw new Error('用法：node scripts/game-gif.mjs 名字 [秒数] [帧率]');
@@ -53,12 +53,11 @@ async function cdp(url) {
 const server = await createServer({ root: ROOT, server: { port: 5193, strictPort: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-ggif-'));
 const frames = mkdtempSync(join(tmpdir(), 'suzhou-ggif-frames-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+const { chrome, profile, close: closeChrome } = launchChrome('suzhou-ggif-', [
+  '--headless=new', '--remote-debugging-port=0', '--no-first-run',
   ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
-], { stdio: 'ignore' });
+], { extraDirs: [frames] });
 try {
   let port;
   for (let i = 0; i < 100 && !port; i++) {
@@ -102,9 +101,6 @@ try {
     '-vf', 'split[a][b];[a]palettegen=max_colors=160[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', gif]);
   console.log(`${gif}  (${n} frames in ${real.toFixed(1)} s)`);
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  rmSync(frames, { recursive: true, force: true });
 }

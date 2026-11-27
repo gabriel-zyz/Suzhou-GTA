@@ -77,4 +77,5 @@
 - 类型检查和打包：`npx tsc --noEmit`、`npm run build`
 - 回归检查：`npm run check`（每批提交前跑一次全套；Claude Code 里要在沙箱外跑，见 ISSUES T12）。平时按改动只跑相关的组：`node scripts/check.mjs --only=@组`（`--help` 列组）；生成之后跑 `--only=@geo,@plaus,@tables`；一次只跑一个 check 进程（T63）。
 - 改了 `scripts/` 之后重新生成数据：`node scripts/build-world.mjs`，然后 `node scripts/build-mini.mjs`。生成的 `public/data/*.json` 要一起提交。
+- 写无头 Chrome 的脚本（含临时脚本）一律用 `scripts/lib/chrome.mjs` 的 `launchChrome(前缀, 参数)` 起、`await close()` 收，不要自己 `mkdtempSync` + `spawn`：它在结束、^C、被杀时都删掉临时配置目录（每个约 170 MB，ISSUES T16「复发 11-27」）。
 - 重新烤了人物贴图（`bake-avatars.mjs`）之后再跑 `node scripts/bake-ktx2.mjs`（编码器放 `data/cache/basis`，下载命令见 `scripts/lib/basisEncoder.mjs`；ISSUES F20）。

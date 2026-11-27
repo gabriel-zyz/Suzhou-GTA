@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/shots');
@@ -100,11 +100,10 @@ async function shoot(browser, side, url, start) {
 
 const server = process.env.URL || process.env.SIDE === 'taipei' ? null : await createServer({ root: ROOT, server: { port: 5196, strictPort: false }, logLevel: 'error', clearScreen: false });
 await server?.listen();
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-sbs-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+const { chrome, profile, close: closeChrome } = launchChrome('suzhou-sbs-', [
+  '--headless=new', '--remote-debugging-port=0', '--no-first-run',
   ...gpuFlags(), '--disable-renderer-backgrounding', '--disable-background-timer-throttling', `--window-size=${W},${H}`, 'about:blank',
-], { stdio: 'ignore' });
+]);
 try {
   let port;
   for (let i = 0; i < 100 && !port; i++) {
@@ -160,8 +159,6 @@ try {
   }
   browser.close();
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server?.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

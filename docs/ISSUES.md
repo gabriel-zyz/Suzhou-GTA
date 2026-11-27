@@ -4794,7 +4794,7 @@
 ### T11 浏览器面板隐藏时截 WebGL 画面
 - **现象**：面板隐藏时 `computer` 截图会超时（页面不合成画面）。
 - **做法**：用本机 Chrome 无头模式截图，WebGL 走软件渲染：
-  - `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --user-data-dir=<临时目录> --use-angle=swiftshader --enable-unsafe-swiftshader --virtual-time-budget=30000 --screenshot=out.png --window-size=1200,760 <url>`
+  - `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --user-data-dir=<临时目录> --use-angle=swiftshader --enable-unsafe-swiftshader --virtual-time-budget=30000 --screenshot=out.png --window-size=1200,760 <url>`（用完删掉那个临时目录；写成脚本时用 `scripts/lib/chrome.mjs` 的 `launchChrome`，T16「复发 11-27」）
   - 截完进程不会自己退出，要在后台跑、等文件出现后 kill 掉。
   - 页面内锚点（`#hero`）在无头模式下截出来是空白，要靠页面参数只显示要看的部分（如 `art-style.html?only=hero`）。
   - 窗口最小宽度约 500 px，`--window-size=390` 截出来右边会被切掉，不代表页面溢出；手机宽度用内置浏览器的 `resize_window` 加 `scrollWidth` 量。
@@ -4844,6 +4844,7 @@
 - **坑**：都要在沙箱外跑（开 Chrome、上网取全景）。`shot.mjs` 右上的操作说明面板还在画面里，不影响看。
 - `node scripts/landmark-shots.mjs 地标名 [x,y]`（10-07 加，T17）：`suzhou-core.json` 里这个 POI 最近的小巷或马路上取全景（没有就退到最近的马路），朝地标看一张；游戏里同一处（变形换过去）同一方向截一张，上下拼成 `data/cache/shots/地标-名字.jpg`。`x,y` 指定从哪儿看（现实米）。`panoAt` 现在多返回 `at`（全景车的位置，现实米）。
 - **坑（10-08）**：`shot.mjs` 以前每次在系统临时目录留下一个约 170 MB 的 Chrome 配置目录（`suzhou-shot-*`），从不删，攒到 99 个、7.6 GB，之后无头 Chrome 起不来（「Chrome 没有打开调试端口」）。现在跑完删掉（同 `check.mjs`）。再遇到这个报错先看 `$TMPDIR` 里有没有残留，有就删，并结束残留的 Chrome（`pkill -f remote-debugging`）。
+  - **复发（11-27）**：系统临时目录又攒了 117 个 `suzhou-*`、7.9 GB（四天，约 2 GB/天，macOS「系统数据」跟着涨）。三个原因：①`traffic-rec.mjs` 从不删配置目录，agent 照它抄的临时脚本（`data/cache/bing4/probe.mjs` 的 `suzhou-probe4-` 占 76 个）也不删；②各脚本只在 `finally` 里删，跑超时被杀、^C 时 `finally` 不跑；③只杀了 Chrome 主进程，子进程在删完之后又写回 `Default/Cache`（剩下一堆 12 KB 的空壳）。修法：`scripts/lib/chrome.mjs` 加 `launchChrome(前缀, 参数, { extraDirs })`：Chrome 自成进程组、关时杀整组等它死透再删；`exit`、SIGINT/SIGTERM/SIGHUP 也删；外面一个 sh 小进程等 node 死了（含 kill -9）再杀组、删目录。`sweepStaleProfiles()` 在 import `chrome.mjs` 时跑一次：没有进程命令行提到、6 小时没动过的 `suzhou-*` 一律删（只 import `CHROME`/`gpuFlags`、自己 spawn 的临时脚本也被它兜住）。仓库里起 Chrome 的 15 处（shot、check、grid-sweep、topDown、fps-compare、look-rec、traffic-rec、verify-game 的 drive.mjs 等）都改用它；CLAUDE.md「常用命令」加一条：新写无头 Chrome 脚本一律用 `launchChrome`。**怎么查复发**：`ls -d $TMPDIR/suzhou-* | wc -l`、`du -sh $TMPDIR/suzhou-*`，没有 Chrome 在跑时应为 0；11-27 实测 `shot.mjs` 正常跑完、跑到一半 SIGTERM、跑到一半 kill -9 三种都不留目录，`traffic-rec.mjs` 跑完也不留。没加 check 项：主要来源是 git 忽略的临时脚本，查仓库代码看不见它们，靠 import 时的清扫兜。
 - `AT=mx,my`（10-08 加）：朝缩小版的某一点看（园林的门），反算回现实取全景。
 - `shot.mjs` 的 `EVAL`（10-08 加，B50）：游戏起来后在页面里算一个表达式、打印结果（`window.__game` 是游戏），用来读数目和位置，如 `EVAL='window.__game.scene.getObjectByName("streetMarks").userData.paperSpots.slice(0,40)'`。
 - **坑（T17）**：自动选的看点常常只看到园墙、店面或隔着房子（拙政园、狮子林、网师园、瑞光塔），要一个个挑看点再跑；Baidu 的 `pr3d` 不给 1280×720，用默认 768×432。

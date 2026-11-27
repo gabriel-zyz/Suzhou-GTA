@@ -16,7 +16,7 @@ const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const QUERY = process.env.QUERY ?? '';
 const OUT = join(ROOT, 'data/cache/shots/title', QUERY.replace(/[^a-z0-9=]+/gi, '_').replace(/^_|_$/g, ''));
 mkdirSync(OUT, { recursive: true });
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x720').split('x').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,11 +45,10 @@ async function cdp(url) {
 const server = await createServer({ root: ROOT, server: { port: 5193, strictPort: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-title-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+const { chrome, profile, close: closeChrome } = launchChrome('suzhou-title-', [
+  '--headless=new', '--remote-debugging-port=0', '--no-first-run',
   ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
-], { stdio: 'ignore' });
+]);
 try {
   let port;
   for (let i = 0; i < 100 && !port; i++) {
@@ -118,8 +117,6 @@ try {
   await snap('0-loading');
   browser.close();
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

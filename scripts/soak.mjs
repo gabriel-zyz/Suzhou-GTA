@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const DPR = Number(process.env.DPR ?? 2);
 const MINUTES = Number(process.argv[2] ?? 30);
@@ -60,11 +60,10 @@ const SAMPLE = `(() => {
 
 const server = await createServer({ root: ROOT, server: { port: 5196, strictPort: false, watch: null, hmr: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-soak-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--enable-precise-memory-info',
+const { chrome, profile, close: closeChrome } = launchChrome('suzhou-soak-', [
+  '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--enable-precise-memory-info',
   ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
-], { stdio: 'ignore' });
+]);
 try {
   let port;
   for (let i = 0; i < 100 && !port; i++) {
@@ -121,8 +120,6 @@ try {
   console.log(`回收后堆最高 ${Math.max(...rows.map((r) => r.gcHeap))} MB，最低 ${Math.min(...rows.slice(1).map((r) => r.gcHeap))} MB`);
   browser.close();
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

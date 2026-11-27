@@ -47,7 +47,7 @@ const seeds = args.find((a) => a.startsWith('--seeds='))?.slice(8);
 const jsonOut = args.find((a) => a.startsWith('--json='))?.slice(7);
 const diffOld = args.find((a) => a.startsWith('--diff='))?.slice(7);
 const BASELINE = 'scripts/check-baseline.json';
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 
 /**
  * Every check: its name in the checklist, the ISSUES entries it guards, the roadmap phase it
@@ -963,20 +963,15 @@ if (!only || only.some((id) => pageIds.includes(id))) {
   const server = await createServer({ server: { port: 5190, strictPort: false }, logLevel: 'error', clearScreen: false });
   await server.listen();
   const base = server.resolvedUrls.local[0];
-  const profile = mkdtempSync(join(tmpdir(), 'suzhou-check-'));
-  const chrome = spawn(CHROME, [
+  // The browser and its profile go with this run however it ends (T63, T16): launchChrome kills Chrome's whole
+  // process group and removes the profile on close, on exit, on ^C or kill, and from a watcher for a kill -9.
+  const { profile, close: closeChrome } = launchChrome('suzhou-check-', [
     ...(headed ? [] : ['--headless=new']),
-    `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     // The real GPU: software rendering is slow and speckles the textures (ISSUES T11).
     ...gpuFlags(), '--window-size=1280,720',
     '--js-flags=--expose-gc', 'about:blank',
-  ], { stdio: 'ignore' });
-  // The browser and its profile go with this run however it ends (T63): on exit (process.exit included) and on
-  // Ctrl-C or kill; and a watcher outside node for a kill -9, which no handler sees.
-  const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(profile, { recursive: true, force: true }); } catch {} };
-  process.on('exit', cleanup);
-  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { console.error(`\n[check] 收到 ${sig}，关掉浏览器退出`); process.exit(code); });
-  spawn('/bin/sh', ['-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 2; done; kill ${chrome.pid} 2>/dev/null; sleep 3; kill -9 ${chrome.pid} 2>/dev/null; rm -rf '${profile}'`], { detached: true, stdio: 'ignore' }).unref();
+  ]);
   try {
     let port;
     for (let i = 0; i < 100 && !port; i++) {
@@ -1072,11 +1067,8 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     }
     browser.close();
   } finally {
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill();
-    await Promise.race([exited, sleep(5000)]);
+    await closeChrome();
     await server.close();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 

@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
-import { CHROME, gpuFlags } from './chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './chrome.mjs';
 
 export const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -83,16 +83,13 @@ async function cdp(url) {
 export async function openTopDown({ clip = 2, shadows = true, query = '', port = 5194 } = {}) {
   const server = await createServer({ root: ROOT, server: { port, strictPort: false, hmr: false }, logLevel: 'error', clearScreen: false });
   await server.listen();
-  const profile = mkdtempSync(join(tmpdir(), 'suzhou-scan-'));
-  const chrome = spawn(CHROME, [
-    '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+  const { profile, close: closeChrome } = launchChrome('suzhou-scan-', [
+    '--headless=new', '--remote-debugging-port=0', '--no-first-run',
     ...gpuFlags(), '--window-size=1000,1000', 'about:blank',
-  ], { stdio: 'ignore' });
+  ]);
   const close = async () => {
-    chrome.kill();
+    await closeChrome();
     await server.close();
-    if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   try {
     let devPort;

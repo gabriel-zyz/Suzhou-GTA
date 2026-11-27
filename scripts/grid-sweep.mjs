@@ -359,22 +359,19 @@ async function cdp(url) {
  */
 async function openGame() {
   const { createServer } = await import('vite');
-  const { CHROME, gpuFlags } = await import('./lib/chrome.mjs');
+  const { gpuFlags, launchChrome } = await import('./lib/chrome.mjs');
   const W = 1280, Hh = 720, FOV = 90;
   const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5192, strictPort: false, hmr: false, watch: null }, logLevel: 'error', clearScreen: false });
   await server?.listen();
   const base = process.env.URL ?? server.resolvedUrls.local[0];
-  const profile = mkdtempSync(join(tmpdir(), 'suzhou-shot-'));
-  // (Its own process group, detached: on exit, ^C or a crash the whole group goes, renderers too; doctor knows it by
-  // data/cache/sweep/.chrome-<pid>.json. sweep-plan 第 4 步.)
-  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${Hh}`, 'about:blank'], { stdio: 'ignore', detached: true });
+  // (Its own process group, detached: on exit, ^C or a crash the whole group goes, renderers too, and the profile
+  // with it (launchChrome, T16); doctor knows it by data/cache/sweep/.chrome-<pid>.json. sweep-plan 第 4 步.)
+  const { chrome, profile, close: closeChrome } = launchChrome('suzhou-shot-', ['--headless=new', '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${Hh}`, 'about:blank']);
   const tracked = trackChrome(SWEEP, chrome, profile);
   const close = async () => {
-    try { process.kill(-chrome.pid, 'SIGTERM'); } catch { chrome.kill(); }
+    await closeChrome();
     await server?.close();
-    if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
     tracked.kill();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   try {
     let port;

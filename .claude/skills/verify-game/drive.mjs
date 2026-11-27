@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(new URL('../../..', import.meta.url).pathname);
-const { CHROME, gpuFlags } = await import(join(ROOT, 'scripts/lib/chrome.mjs'));
+const { CHROME, gpuFlags, launchChrome } = await import(join(ROOT, 'scripts/lib/chrome.mjs'));
 const PROFILE_PREFIX = 'suzhou-verify-';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const [cmd, runName, stepsFile] = process.argv.slice(2);
@@ -110,8 +110,8 @@ async function run() {
   await server?.listen();
   const base = process.env.URL ?? server.resolvedUrls.local[0];
   log.url = `${base}?${log.query}`;
-  const profile = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
-  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank'], { stdio: 'ignore' });
+  // (launchChrome removes the profile however the run ends, ^C and kill included: ISSUES T16.)
+  const { profile, close: closeChrome } = launchChrome(PROFILE_PREFIX, ['--headless=new', '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank']);
   let failed = null;
   try {
     let port;
@@ -202,10 +202,8 @@ async function run() {
     log.finished = new Date().toISOString();
     log.result = failed ? `FAIL: ${failed}` : 'PASS';
     save();
-    chrome.kill();
+    await closeChrome();
     await server?.close();
-    if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   console.log(`${log.result}  (${log.errors.length} page errors)  evidence: ${OUT}`);
   process.exit(failed ? 1 : 0);

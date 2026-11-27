@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const REPO = resolve(new URL('..', import.meta.url).pathname);
 const { createServer } = await import(REPO + '/node_modules/vite/dist/node/index.js');
-const { CHROME, gpuFlags } = await import(REPO + '/scripts/lib/chrome.mjs');
+const { gpuFlags, launchChrome } = await import(REPO + '/scripts/lib/chrome.mjs');
 const [root, outFile, ...spots] = process.argv.slice(2);
 const SEEDS = (process.env.SEEDS ?? '1,2,3').split(',').map(Number);
 const WARM = +(process.env.WARM ?? 20), SECS = +(process.env.SECS ?? 90);
@@ -32,8 +32,9 @@ async function cdp(url) {
 const server = await createServer({ root: resolve(root), server: { port: 5300 + Math.floor(Math.random() * 400), strictPort: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-rec-'));
-const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), '--window-size=800,500', 'about:blank'], { stdio: 'ignore' });
+// (launchChrome removes the temp profile however the run ends, ^C and kill included; this file never removed it
+// and its copies left 88 dirs behind, ISSUES T16. Copy this, not a bare mkdtempSync + spawn.)
+const { profile, close: closeChrome } = launchChrome('suzhou-rec-', ['--headless=new', '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), '--window-size=800,500', 'about:blank']);
 const SIM = `async (spot, seed, WARM, SECS) => {
   const g = window.__game, T = g.traffic, graph = g.graph, signals = g.signals, cam = g.camera;
   const [px, py, lx, ly] = spot;
@@ -187,7 +188,7 @@ try {
   }
   browser.close();
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server.close();
 }
 process.exit(0);

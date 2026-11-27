@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-import { CHROME, gpuFlags } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const W = 1280, H = 800;
 const STEPS = +(process.env.STEPS ?? 24);
 const TIMES = (process.env.TIMES ?? '07:00,12:00,21:00').split(',');
@@ -131,11 +131,10 @@ const ANALYSE = `window.__ff = {
 const server = await createServer({ root: ROOT, server: { port: 5192, strictPort: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-flicker-'));
-const chrome = spawn(CHROME, [
-  '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
+const { chrome, profile, close: closeChrome } = launchChrome('suzhou-flicker-', [
+  '--headless=new', '--remote-debugging-port=0', '--no-first-run',
   ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
-], { stdio: 'ignore' });
+]);
 try {
   let port;
   for (let i = 0; i < 100 && !port; i++) {
@@ -214,8 +213,6 @@ try {
   }
   browser.close();
 } finally {
-  chrome.kill();
+  await closeChrome();
   await server.close();
-  if (chrome.exitCode === null) await new Promise((r) => { chrome.once('exit', r); setTimeout(r, 3000); });
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

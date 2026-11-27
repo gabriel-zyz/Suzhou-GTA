@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const REPO = resolve(new URL('..', import.meta.url).pathname);
 const { createServer } = await import(REPO + '/node_modules/vite/dist/node/index.js');
-const { CHROME, gpuFlags } = await import(REPO + '/scripts/lib/chrome.mjs');
+const { gpuFlags, launchChrome } = await import(REPO + '/scripts/lib/chrome.mjs');
 const [outDir, ...ids] = process.argv.slice(2);
 if (!outDir || !ids.length) { console.error('用法见文件头：node scripts/look-rec.mjs <输出目录> <机位id> ...'); process.exit(2); }
 const SECS = +(process.env.SECS ?? 60), REC_R = +(process.env.REC_R ?? 80), REC_DT = +(process.env.REC_DT ?? 1);
@@ -40,10 +40,8 @@ async function cdp(url) {
 const server = await createServer({ root: resolve(process.env.ROOT ?? REPO), server: { port: 5700 + Math.floor(Math.random() * 200), strictPort: false, hmr: false }, logLevel: 'error', clearScreen: false });
 await server.listen();
 const base = server.resolvedUrls.local[0];
-const profile = mkdtempSync(join(tmpdir(), 'suzhou-look-'));
-const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank'], { stdio: 'ignore', detached: true });
-const kill = () => { try { process.kill(-chrome.pid, 'SIGKILL'); } catch { try { chrome.kill('SIGKILL'); } catch {} } };
-process.on('SIGINT', () => { kill(); process.exit(1); });
+// (launchChrome removes the temp profile however the run ends, ^C and kill included: ISSUES T16. Copy this, not a bare mkdtempSync + spawn.)
+const { profile, close: closeChrome } = launchChrome('suzhou-look-', ['--headless=new', '--remote-debugging-port=0', '--no-first-run', ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank']);
 // Page-side helpers.
 const PAGE = `(() => {
   const g = window.__game;
@@ -150,9 +148,7 @@ try {
   }
   browser.close();
 } finally {
-  kill();
+  await closeChrome();
   await server.close();
-  await sleep(1000);
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 process.exit(0);
