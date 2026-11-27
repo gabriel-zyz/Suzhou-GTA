@@ -27,7 +27,7 @@
 ### 2026-11-27 无头 Chrome 临时目录不再残留（T16 复发）
 
 - 系统临时目录四天攒了 117 个 `suzhou-*`（7.9 GB）。`scripts/lib/chrome.mjs` 加 `launchChrome`（整组杀、结束/^C/被杀都删）和 import 时清扫 6 小时没人用的残留；仓库里 15 处起 Chrome 的脚本都改用它；CLAUDE.md 加一条写临时脚本也用它。
-- 实测 `shot.mjs` 正常、SIGTERM、kill -9 和 `traffic-rec.mjs` 都不留目录。没跑全套 check（当时另一个会话在跑 check）。
+- 实测 `shot.mjs` 正常、SIGTERM、kill -9，`traffic-rec.mjs`、`topDown`、`drive.mjs` walk、`check --only=load-errors`（通过）都不留目录；全套 check 在 sweep-gate 崩了（新工作树缺 `data/cache/warp-mini.json`，和这次无关），崩的时候也不留。`grid-sweep`、`look-rec` 没实跑。回归检查清单加一行。
 - 下一步：照旧。
 
 ### 2026-11-26 北寺塔夜景投光、两项用户决定（B191，主线）
