@@ -411,7 +411,9 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
       uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW;
       varying vec2 vBeam;
       void main() {
-        float a = (1.0 - vBeam.x * vBeam.x) * pow(1.0 - vBeam.y, 1.6);
+        // (max: at the beam's far edge the interpolated vBeam.y comes out a hair over 1, pow of a negative is NaN, and
+        // NaN × 0 by day is still NaN: a string of black dots across the sky at each beam's tip. ISSUES B175 复发.)
+        float a = max(1.0 - vBeam.x * vBeam.x, 0.0) * pow(max(1.0 - vBeam.y, 0.0), 1.6);
         a *= uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75));
         gl_FragColor = vec4(vec3(0.78, 0.86, 1.0) * a * 0.17, 1.0);
       }`,

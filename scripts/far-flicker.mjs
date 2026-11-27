@@ -9,6 +9,7 @@
 //     -> data/cache/flicker/<time>/<run>-NN.png (the frames that had anything, marked red: flicker, yellow: pop)
 //     and a line a run: flicker blocks, pop blocks, frames. TIMES (env): clock times, default 07:00,12:00,21:00;
 //     QUALITY (env): 低|中|高, default 中; STEPS (env): frames a run, default 24.
+//     QUERY (env): more URL parameters for the game (a switch off for a before/after run, e.g. QUERY=rwin=0).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -156,7 +157,7 @@ try {
     };
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-    await send('Page.navigate', { url: `${base}?force&time=${time}&timestop&weather=clear&quality=${encodeURIComponent(QUALITY)}` });
+    await send('Page.navigate', { url: `${base}?force&time=${time}&timestop&weather=clear&quality=${encodeURIComponent(QUALITY)}${process.env.QUERY ? `&${process.env.QUERY}` : ''}` });
     for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
     await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = 55; g.camera.updateProjectionMatrix();
       for (const k of ['traffic', 'crowd', 'animals', 'boats']) if (g[k]?.update) g[k].update = () => 0;

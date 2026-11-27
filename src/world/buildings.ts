@@ -13,7 +13,8 @@ import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
 import { beisiModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
-import { REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, WALL_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
+import { signTone } from './signWear';
+import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -111,7 +112,7 @@ const COLOR = {
   balconyBlue: new THREE.Color('#6f93ad'),
   alu: new THREE.Color('#c9cccd'),
   rail: new THREE.Color('#6f7478'),
-  awning: ['#2f5f9e', '#9e2f2a', '#2f7a4c', '#c7a23a', '#d8d8d2'].map((c) => new THREE.Color(c)),
+  awning: ['#2f5f9e', '#9e2f2a', '#2f7a4c', '#c7a23a', '#d8d8d2'].map((c) => signTone(new THREE.Color(c))),
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -157,7 +158,8 @@ function shopFrame(s: Shop, fallback: THREE.Color): THREE.Color {
   const own = s.look?.face && s.look.face.f !== 'trad';
   if ((s.style === BuildingStyle.Traditional && !own) || !wall) return SHOPFRONT_FRAME[s.style] ?? fallback;
   let c = shopWalls.get(wall);
-  if (!c) shopWalls.set(wall, (c = new THREE.Color(wall)));
+  // (Toned down with the shop's board under the real look: signWear.ts.)
+  if (!c) shopWalls.set(wall, (c = signTone(new THREE.Color(wall))));
   return c;
 }
 
@@ -1214,14 +1216,20 @@ function addEnclosedBalconies(builder: MeshBuilder, ax: number, ay: number, ux: 
       // Each face from (t0, d0) to (t1, d1) along the wall and out from it.
       for (const [t0, d0, t1, d1, n] of [[a, depth, b, depth, out], [a, 0, a, depth, v3(-ux, -uy)], [b, depth, b, 0, v3(ux, uy)]] as const) {
         // (`lift`: a hair out from the face, so the stripe doesn't fight the parapet it lies on, ISSUES B102.)
-        const face = (z0: number, z1: number, c: THREE.Color, lift = 0) => {
+        const face = (z0: number, z1: number, c: THREE.Color, lift = 0, surface?: Surface) => {
           const ox = n.x * lift, oz = n.z * lift;
           const Q = (t: number, d: number, zz: number) => { const p = P(t, d, zz); p.x += ox; p.z += oz; return p; };
-          builder.quad(Q(t0, d0, z0), Q(t1, d1, z0), Q(t1, d1, z1), Q(t0, d0, z1), c, n);
+          builder.quad(Q(t0, d0, z0), Q(t1, d1, z0), Q(t1, d1, z1), Q(t0, d0, z1), c, n, surface);
         };
+        // (?real=1 windows, realWalls.ts GLASS_SEED: the glazing marked as glass, its uv counting the panes, three across
+        // the front and one each end, numbered by the wall, the bay and the floor so each has its own room and curtain.)
+        // (Kept a hair inside the whole numbers, and the numbers small: at a pane's very edge the count tipped over into
+        // the next pane's, a dotted line of its curtain down the box's corner.)
+        const u0 = ((index % 61) * 16 + (k % 16)) * 4 + (d0 === d1 ? 0 : 3) + 0.01, u1 = u0 + (d0 === d1 ? 3 : 1) - 0.02, v0 = (Math.round(z * 4) % 64) + 0.01, v1 = v0 + 0.98;
+        const pane: Surface | undefined = REAL_WINDOWS ? { kind: 0, seed: GLASS_SEED, uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]] } : undefined;
         face(z, mid, COLOR.slab);
         face(z + 0.45, z + 0.55, COLOR.rail, 0.008);
-        face(mid, top, glass);
+        face(mid, top, glass, 0, pane);
         face(top, top + 0.12, COLOR.slab);
       }
       // Aluminium frames across the front: a sill rail and two uprights.
@@ -1312,7 +1320,8 @@ function addChainFront(builder: MeshBuilder, s: Shop, ax: number, ay: number, ux
 const awningColors = new Map<string, THREE.Color>();
 function awningColor(c: string): THREE.Color {
   let col = awningColors.get(c);
-  if (!col) awningColors.set(c, (col = new THREE.Color(c)));
+  // (A shop's own colours, toned down with its board under the real look: signWear.ts.)
+  if (!col) awningColors.set(c, (col = signTone(new THREE.Color(c))));
   return col;
 }
 
@@ -2159,6 +2168,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
   };
+  // (?real=1 windows, realWalls.ts REAL_WINDOWS.) The relief read at `uv`, the footprint `dx`, `dy`.
+  const WIN = REAL_WINDOWS;
+  const rel = (uv: string, dx = 'gx', dy = 'gy') => `(page2 ? textureGrad(uReliefMap2, ${uv}, ${dx}, ${dy}).r : textureGrad(uReliefMap, ${uv}, ${dx}, ${dy}).r)`;
+  const HOME_KINDS = [Facade.TradHouse, Facade.TradShop, Facade.Residential, Facade.ResidentialShop, Facade.TradTimber, Facade.ResidentialNew, Facade.ShutterShop, Facade.ShutterShut, Facade.Xincun, Facade.XincunSide, Facade.TradShopWhite]
+    .map((k) => `facadeKind == ${k}`).join(' || ');
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     // (?real=1, world/realScans.ts: in the painted grain's place a picture of three scans, the walls' grain in R, the
@@ -2206,6 +2220,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           return mix(mix(facadeHash(vec3(i, seed)), facadeHash(vec3(i + vec2(1.0, 0.0), seed)), u.x),
                      mix(facadeHash(vec3(i + vec2(0.0, 1.0), seed)), facadeHash(vec3(i + vec2(1.0, 1.0), seed)), u.x), u.y);
         }
+        ${WIN ? REAL_WINDOW_GLSL : ''}
         // The joints the shader draws (ISSUES B101): the grey bricks' lime joints and the glazed tiles' grey ones, as
         // masks on their own grids, antialiased by the footprint aw; sampled either side too for the bump (B102).
         float brickJoint(vec2 bk, vec2 aw) {
@@ -2229,6 +2244,17 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         float facadeCavity = 1.0;
         // How much sky and sun the surface gives back as sheen (1 as three shades it).
         float facadeSheen = 1.0;
+        // (?real=1 windows, B192 第十二轮: how much a hollow's own edges keep the sky off the point seen, 0 none; 1 on
+        // the side of a hollow, a window's reveal; the pane's own tilt, for what it mirrors.)
+        float winOcc = 0.0;
+        float winSide = 0.0;
+        vec3 winTilt = vec3(0.0);
+        // (How much of the street a pane mirrors and how blurred: a home's window sharp; an office's, a shop's and a
+        // curtain wall's faint and blurred, the 128 px cube being no mirror for a wall of glass seen close.)
+        float winMirror = 1.0;
+        float winLod = 0.5;
+        // (How deep the parallax found the point, -1 where it did not run: the glass's gloss is kept to a pane's own depth.)
+        float winH = -1.0;
         // How matte the surface is on the PBR tiers (B102): render and brick matte, glazed tiles and dressed stone
         // with a sheen, the paving's worn granite a little, glass near a mirror (the gloss map).
         float facadeRough = 0.92;
@@ -2269,7 +2295,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // painted relief (parallax occlusion), so the windows are hollows and the sills and cages stand out; the
           // sun's self-shadow is cast in the hollows; and the normal is tilted by the relief's slope (joints, tiles,
           // the window reveals). Faded out as a metre of wall shrinks to a few pixels, where none of it would show.
-          vec2 rUv = auv;
+          vec2 rUv = auv, winUv = auv;
+          vec2 winFace = vec2(1.0);
           vec3 rT = vec3(0.0), rB = vec3(0.0);
           float bumpK = 0.0, storeyM = storey < 0.5 ? L.x : L.y;
           {
@@ -2306,22 +2333,91 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
                   if (texH < 1.0) {
                     float prevH = h, prevTex = texH;
                     vec2 uv = auv;
-                    for (int i = 0; i < 8; i++) {
+                    ${WIN ? `// (?real=1 windows: a ray that goes in over a deep hollow's floor, a pane or a door, takes more steps the more
+                    // it slants, one every 3.5 cm across the wall, 32 at most: with eight, along a lane's wall, the far reveal
+                    // came out ragged and crawled as the camera moved. Over the wall or a cage's shallow plane eight as ever:
+                    // a cage's bars marched any finer shimmer.)
+                    float pomN = texH < 0.5 && ${WIN_KNOB.steps.toFixed(1)} > 0.5 ? clamp(ceil(length(Vt.xy) / Vt.z * uReliefScale / 0.035), 8.0, 32.0) : 8.0, pomD = 1.0 / pomN;
+                    // (A ray that goes in over the wall itself and is still over it where it comes down to the wall's level has
+                    // met the wall there: read once. The eight steps, 2.7 cm of depth apart, stepped past that level and, by a
+                    // window's near edge at a slant, on into the opening: a dark band and a broken pale line outside the frame.)
+                    if (texH >= 0.78 && texH < 0.9 && ${WIN_KNOB.wall.toFixed(1)} > 0.5) {
+                      float tw0 = ${rel(`clamp(auv - ray * ${(1 - RELIEF.wall).toFixed(2)}, cellMin, cellMax)`)};
+                      if (tw0 >= 0.78 && tw0 < 0.9) { pomN = 0.0; h = ${RELIEF.wall.toFixed(2)}; prevH = h; texH = tw0; prevTex = tw0; }
+                    }
+                    for (int i = 0; i < 32; i++) {
+                      if (float(i) >= pomN) break;
                       prevH = h; prevTex = texH;
-                      h -= 0.125;
+                      h -= pomD;` : `for (int i = 0; i < 8; i++) {
+                      prevH = h; prevTex = texH;
+                      h -= 0.125;`}
                       uv = clamp(auv - ray * (1.0 - h), cellMin, cellMax);
                       texH = page2 ? textureGrad(uReliefMap2, uv, gx, gy).r : textureGrad(uReliefMap, uv, gx, gy).r;
                       if (texH >= h) break;
                     }
                     float d0 = prevTex - prevH, d1 = texH - h;
                     float t = d0 - d1 < -1e-6 ? clamp(d0 / (d0 - d1), 0.0, 1.0) : 1.0;
-                    h = mix(prevH, h, t);
+                    ${WIN ? `// (?real=1) Where the ray has run into the side of a hollow, from over its floor (a pane, a door) into the wall,
+                    // a frame or a trim: the edge found by halving (the straight line between the two samples smeared the
+                    // frame down the reveal in steps), and the reveal takes the colour of the wall a hand's width beyond the
+                    // edge, so the opening reads as a hole through the wall's thickness. Told by the relief either side of the
+                    // point found, a hand beyond it and a little before (the two march samples' own heights depend on where
+                    // the steps happen to fall: by them the reveal came out in teeth). Not a cage's window: its plane is
+                    // shallow, and its bars, marched any finer, shimmer as the camera moves.
+                    // (Looked for anywhere under the wall's own level, not by what the march's last sample happened to stand over:
+                    // by that a reveal a few pixels wide came out as a dashed line. The paving's joints lie above it.)
+                    bool winUp = texH - prevTex > 0.03;
+                    if (winUp && prevTex < 0.5) {
+                      float ha = prevH, hb = h;
+                      for (int j = 0; j < 4; j++) {
+                        float hm = 0.5 * (ha + hb);
+                        if (${rel('clamp(auv - ray * (1.0 - hm), cellMin, cellMax)')} >= hm) hb = hm; else ha = hm;
+                      }
+                      h = hb;
+                    } else h = mix(prevH, h, t);
                     uv = clamp(auv - ray * (1.0 - h), cellMin, cellMax);
+                    vec2 rd = ray / perM;
+                    float rl = length(rd);
+                    ${WIN_KNOB.side > 0 ? `                    if (winUp && h < 0.79 && rl > 1e-6 && pomK > 0.5) {
+                      winUv = clamp(uv - rd / rl * 0.11 * perM, cellMin, cellMax);
+                      float tw = ${rel('winUv')}, tb = ${rel('clamp(uv + rd / rl * 0.045 * perM, cellMin, cellMax)')};
+                      winSide = smoothstep(0.02, 0.06, tw - h) * smoothstep(0.02, 0.06, h - tb) * step(0.78, tw) * step(tw, 0.95) * step(tb, 0.5) * step(1.0, rl * 0.5 / mpp) * ${WIN_KNOB.side.toFixed(2)};
+                      // (Which way the reveal faces, for how much of the wall's light it gets, winFace: the sun's share, the sky's.
+                      // Told by the relief a little ahead of the point up or down the wall only, and along it only: the wall
+                      // ahead upward is the soffit under the lintel, no sun and six tenths of the sky; downward the sill, all
+                      // of both; sideways a jamb, three quarters of the sun. By the light and not the colour: a sunlit wall is so
+                      // bright that its colour at half still came out as white as the wall. The slope's own normal at the
+                      // point would not say which way: at the reveal's foot it is all but level.)
+                      if (winSide > 0.5) {
+                        vec2 fs = -sign(rd) * 0.045 * perM;
+                        float hy = ${rel('clamp(uv + vec2(0.0, fs.y), cellMin, cellMax)')}, hx = ${rel('clamp(uv + vec2(fs.x, 0.0), cellMin, cellMax)')};
+                        // (Up or down by the world's own up, not by the atlas's v.)
+                        vec2 faceY = dot(-(Vt.x * T + Vt.y * B), (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) > 0.0 ? vec2(0.0, 0.6) : vec2(1.0);
+                        winFace = hy > 0.7 ? (hx > 0.7 ? 0.5 * (vec2(0.75, 0.9) + faceY) : faceY) : vec2(0.75, 0.9);
+                      }
+                    }` : ''}` : `h = mix(prevH, h, t);
+                    uv = clamp(auv - ray * (1.0 - h), cellMin, cellMax);`}
                     rUv = mix(auv, uv, pomK);
+                    ${WIN ? 'winH = h;' : ''}
                     rH = mix(1.0, h, pomK);
                     // The hollow's ambient occlusion (B102): the deeper the point lies under the wall the less sky it sees,
                     // and whatever stands over it within 6 cm (a reveal, a sill, a cage bar) takes more of it away.
                     float cavity = ${WALL_TOP ? '0.62' : '0.4'} * clamp((${RELIEF.wall.toFixed(2)} - rH) / ${RELIEF.wall.toFixed(2)}, 0.0, 1.0);
+                    ${WIN ? `// (?real=1 windows.) In a deep hollow, a window's or a door's (never the paving, the tiles or a cage's shallow
+                    // plane: those keep the ring below, as ever), the hollow's own shade without the sun: the relief blurred over
+                    // about the hollow's depth, read here and a little way up the wall; where that stands over the point
+                    // (under the lintel most, then by the sides) less of the sky reaches it, and the glass's mirror is dimmed by
+                    // it too. The even darkening by depth alone is eased to 0.45 to leave room for it.
+                    float under = ${RELIEF.wall.toFixed(2)} - rH;
+                    if (under > 0.3) {
+                      cavity *= ${(0.45 / 0.62).toFixed(3)};
+                      float dM = under * uReliefScale;
+                      vec2 bx = vec2(dM * perM.x, 0.0), by = vec2(0.0, dM * perM.y);
+                      float hC = ${rel('rUv', 'bx', 'by')};
+                      float hU = ${rel('clamp(rUv + 0.7 * by, cellMin, cellMax)', 'bx', 'by')};
+                      winOcc = (0.3 * clamp((hC - rH) / under, 0.0, 1.0) + 0.7 * clamp((hU - rH) / under, 0.0, 1.0)) * pomK * ${WIN_KNOB.occ.toFixed(2)};
+                      facadeCavity = 1.0 - cavity * pomK - (1.0 - cavity) * 0.5 * winOcc;
+                    } else {` : ''}
                     vec2 ring = 0.06 * perM;
                     float over = 0.0;
                     over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv + vec2(ring.x, 0.0), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
@@ -2329,6 +2425,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
                     over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv + vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv + vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
                     over += clamp((${'(page2 ? textureGrad(uReliefMap2, clamp(rUv - vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r : textureGrad(uReliefMap, clamp(rUv - vec2(0.0, ring.y), cellMin, cellMax), gx, gy).r)'} - rH) * 6.0, 0.0, 1.0);
                     facadeCavity = 1.0 - (cavity + 0.45 * over * 0.25) * pomK;
+                    ${WIN ? '}' : ''}
                   }
                 }
                 #if NUM_DIR_LIGHTS > 0
@@ -2338,15 +2435,27 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
                 {
                   vec3 Ld = directionalLights[0].direction;
                   vec3 Lt = vec3(dot(Ld, T), dot(Ld, B), dot(Ld, N));
-                  if (Lt.z > 0.05 && rH < ${(RELIEF.wall - 0.03).toFixed(3)}) {
+                  // (?real=1 windows, where this shadow is in use at last: in the deep hollows only, a pane's or a door's, not a
+                  // cage's shallow plane, whose bars' shadows would crawl; and not on a reveal, which takes the sun by the
+                  // way it faces, winFace.)
+                  if (Lt.z > 0.05 && rH < ${WIN ? '0.5' : (RELIEF.wall - 0.03).toFixed(3)}${WIN ? ` && winSide < 0.5 && ${WIN_KNOB.sun.toFixed(1)} > 0.5` : ''}) {
                     vec2 lray = Lt.xy / Lt.z * uReliefScale * perM;
-                    float climb = 1.0 - rH, sh = 0.0;
+                    ${WIN ? `// (?real=1 windows: one read where the sun's ray comes up to the wall's own level. Under the wall there, or
+                    // under what stands on it, the point is in the lintel's or a jamb's shadow: for an opening with upright
+                    // sides that is the whole test, and its edge is the relief's own, where the five steps drew it in stairs.)
+// Only the wall's own edge shades (a frame or a trim with it): what hangs before the opening at the quad, washing, a
+                    // sill, a cage's bars, would throw its stepped double into the hollow (the clothes' second layer); and the
+                    // wall must go on a hand further, which a garment's thin edge, passing through the wall's level, does not.
+                    vec2 winE = clamp(rUv + lray * (${RELIEF.wall.toFixed(2)} - rH), cellMin, cellMax), winLd = lray / perM;
+                    float winLl = length(winLd);
+                    float e1 = ${rel('winE')}, e2 = ${rel('clamp(winE + (winLl > 1e-5 ? winLd / winLl : vec2(0.0)) * 0.06 * perM, cellMin, cellMax)')};
+                    float sh = smoothstep(0.70, 0.78, e1) * (1.0 - smoothstep(0.93, 0.96, e1)) * smoothstep(0.70, 0.78, e2) * (1.0 - smoothstep(0.93, 0.96, e2));` : `float climb = 1.0 - rH, sh = 0.0;
                     for (int i = 1; i <= 5; i++) {
                       float dh = climb * float(i) * 0.2;
                       vec2 p = clamp(rUv + lray * dh, cellMin, cellMax);
                       float th = page2 ? textureGrad(uReliefMap2, p, gx, gy).r : textureGrad(uReliefMap, p, gx, gy).r;
                       sh = max(sh, clamp((th - (rH + dh)) * 30.0, 0.0, 1.0));
-                    }
+                    }`}
                     facadeSun = 1.0 - ${(WALL_TOP ? WALL_KNOB.reveal : 0.8).toFixed(2)} * sh * pomK;
                   }
                 }
@@ -2361,13 +2470,43 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               vec2 mPerTexel = vec2(uFacadeBay[facadeKind], storeyM) / ${FACADE_TILE.toFixed(1)};
               vec2 slope = clamp(vec2(hr - hl, hu - hd) * uReliefScale / (2.0 * mPerTexel), -2.5, 2.5);
               facadeDN = -(slope.x * T + slope.y * B) * bumpK;
+              ${WIN ? `// (?real=1 windows: a reveal is the wall turned in, so it is lit as the wall beside it is, without the slope's
+              // normal or the hollow's shade, which left it a grey casing stuck round the opening on a sunlit cream wall;
+              // then less of the sun and the sky by the way it faces (winFace, where the reveal is found).)
+              if (winSide > 0.5) {
+                facadeDN = vec3(0.0);
+                facadeSun = winFace.x;
+                facadeCavity = winFace.y;
+                winOcc = 0.0;
+              }` : ''}
             } else bumpK = 0.0;
           }
+          ${WIN ? '// (?real=1: a reveal in the colour of the wall beyond its edge. One or the other: blended by winSide, the seam between a reveal and the frame at its back crawled as the camera moved.)\n          if (winSide > 0.5) rUv = winUv;' : ''}
           vec4 facadeTex = page2 ? textureGrad(uFacadeMap2, rUv, gx, gy) : textureGrad(uFacadeMap, rUv, gx, gy);
           ${SCANS ? realScanSurfaces() : ''}
-          diffuseColor.rgb *= facadeTex.rgb;
+          ${WIN ? `// (?real=1 windows.) The glass first (not on a reveal), then what shows behind each pane: winPane, realWalls.ts.
+          // (The clear panes are in the gloss's blue, facadeAtlas.ts glassPane; the old timber windows' half gloss in its
+          // red counts as glass too: their lattice was never drawn.)
+          vec2 winRB = page2 ? textureGrad(uGlossMap2, rUv, gx, gy).rb : textureGrad(uGlossMap, rUv, gx, gy).rb;
+          facadeGloss = winSide > 0.5 ? 0.0 : max(winRB.x, winRB.y);
+          // (Glass only at a pane's own depth, a window's or a curtain wall's: on a frame's or a mullion's flank, where the
+          // parallax hits half way down and the gloss is half its neighbour's, the mirror drew blue fringes and dotted mullions.)
+          if (winH >= 0.0) {
+            float mpq = max(fwidth(vFUV.x * uFacadeBay[facadeKind]), fwidth(fy));
+            facadeGloss *= mix(1.0, (1.0 - smoothstep(0.36, 0.42, winH)) + smoothstep(0.66, 0.70, winH) * (1.0 - smoothstep(0.75, 0.79, winH)), 1.0 - smoothstep(0.05, 0.16, mpq));
+          }
+          float winGlass = smoothstep(0.3, 0.9, facadeGloss);
+          vec3 winCol = facadeTex.rgb;
+          if (winGlass > 0.0) {
+            bool winHome = (${HOME_KINDS}) && (storey > 0.5 || L.z == L.w || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.Xincun} || facadeKind == ${Facade.XincunSide});
+            vec3 pane = winPane(facadeTex.rgb, vec3(bay, storey, fseed), (rUv * grid - cell).x, fwidth(vFUV.x), 150.0, winHome ? 1.0 : 0.0, winTilt);
+            winCol = mix(winCol, pane, winGlass);
+            winTilt *= winGlass;
+            if (!winHome) { winMirror = 0.4; winLod = 3.5; }
+          }
+          diffuseColor.rgb *= winCol;` : `diffuseColor.rgb *= facadeTex.rgb;
           // Glass (the gloss painted with the atlas, ISSUES B94): the PBR facade mirrors the sky there.
-          facadeGloss = page2 ? texture2D(uGlossMap2, rUv).r : texture2D(uGlossMap, rUv).r;
+          facadeGloss = page2 ? texture2D(uGlossMap2, rUv).r : texture2D(uGlossMap, rUv).r;`}
           // Weathering over the whole wall, so the repeated bays and storeys don't all look alike
           // (docs/art-style.html, step 3): rain streaks running down from the top, broad dirty
           // patches, and the foot of the wall darkened by damp and splashes. Walls only, not the
@@ -2531,7 +2670,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(facadeTex.rgb, vec3(0.2)) * vec3(0.62, 0.62, 0.6), 0.85 * blockMask);
             }${realWallShade()}
           }
-        }${realFootShade()}`,
+        }${WIN ? ` else if (abs(vFacade.y - ${GLASS_SEED.toFixed(1)}) < 0.5) {
+          // (?real=1) 封阳台的玻璃 (addEnclosedBalconies; aFUV counts its panes): glass, each pane with its own room and curtain.
+          facadeGloss = 1.0;
+          diffuseColor.rgb = winPane(diffuseColor.rgb, vec3(floor(vFUV), 5.0), fract(vFUV.x), fwidth(vFUV.x), 70.0, 1.0, winTilt);
+        }` : ''}${realFootShade()}`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
@@ -2556,18 +2699,33 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       .replace('#include <opaque_fragment>', `
       if (facadeGloss > 0.02 && uStreetK > 0.0) {
         vec3 Nw = inverseTransformDirection( normal, viewMatrix );
+        ${WIN ? 'Nw = normalize( Nw + winTilt );' : ''}
         vec3 Vw = inverseTransformDirection( normalize( vViewPosition ), viewMatrix );
         vec3 Rw = reflect( -Vw, Nw );
         float fres = pow( 1.0 - clamp( dot( Vw, Nw ), 0.0, 1.0 ), 3.0 );
-        vec3 street = textureLod( uStreet, Rw, 1.0 ).rgb;
-        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.3 + 0.5 * fres ) * uStreetK );
+        ${WIN ? `// (?real=1 windows: sharper; dimmed under the lintel as the hollow's own shade is; and a lit window by night keeps
+        // its light, which the mirrored street otherwise took three to eight tenths of.)
+        vec3 street = textureLod( uStreet, Rw, winLod ).rgb * ( 1.0 - 0.55 * winOcc );
+        float winLit = clamp( max( facadeGlow.r, max( facadeGlow.g, facadeGlow.b ) ) * uNight * 2.0, 0.0, 1.0 );
+        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.16 + 0.55 * fres ) * uStreetK * ${WIN_KNOB.mirror.toFixed(2)} * winMirror * ( 1.0 - 0.85 * winLit ) );`
+        : `vec3 street = textureLod( uStreet, Rw, 1.0 ).rgb;
+        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.3 + 0.5 * fres ) * uStreetK );`}
       }
       #include <opaque_fragment>`)
       // The relief's slope tilts the normal (ISSUES B102); its hollows shade the sun.
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n\tnormal = normalize( normal + facadeDN );')
       // The hollows see less of the sky: the deeper the point hit lies under the wall, the less indirect light (B102).
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= facadeCavity;\n\treflectedLight.indirectSpecular *= facadeSheen;\n\treflectedLight.directSpecular *= facadeSheen;')
+      // (?real=1 windows: the mirror's share of the sky dimmed in a hollow as the rest is; and the sun's own glint on glass,
+      // now that every pane is marked glossy, all but taken off: at the mirror angle it burnt a whole 封阳台 pane white.)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n\treflectedLight.indirectDiffuse *= facadeCavity;\n\treflectedLight.indirectSpecular *= facadeSheen${WIN ? ' * ( 1.0 - 0.5 * winOcc )' : ''};\n\treflectedLight.directSpecular *= facadeSheen${WIN ? ' * ( 1.0 - 0.95 * facadeGloss )' : ''};`)
       .replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= facadeSun;')
+      // (The line above has never matched since B102: at onBeforeCompile the lighting is still the one line
+      // 「#include <lights_fragment_begin>」, so facadeSun, the relief's self-shadow from the sun, was worked out and never
+      // used (read off the compiled shader, ISSUES B192 第十二轮返工). It is left as it was, so the picture without
+      // ?real=1 windows does not change; with them the chunk is written out here and every directional light takes it.)
+      .replace('#include <lights_fragment_begin>', WIN
+        ? THREE.ShaderChunk.lights_fragment_begin.split('getDirectionalLightInfo( directionalLight, directLight );').join('getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= facadeSun;')
+        : '#include <lights_fragment_begin>')
       // (PBR tiers only: the Lambert shader has no roughness.) Walls matte, glass near a mirror, everything glossier wet.
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(facadeRough, 0.16, facadeGloss), 0.3, uWet * 0.8);');
   };
@@ -2679,7 +2837,7 @@ export class BuildingDetails {
       for (let i = 0; i + 7 < s.length; i += 8) {
         const L = looks[s[i + 6]];
         // (Not the big names high on a building, flat on the wall: signs.ts BIG.)
-        if (!L || L.bg === 'none' || L.blade || L.roof || (s[i + 5] >= 1.5 && !L.up) || Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]) < 0.2) continue;
+        if (!L || L.bg === 'none' || L.blade || L.up || L.roof || s[i + 5] >= 1.5 || Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]) < 0.2) continue;
         const k = BuildingDetails.key(Math.floor((s[i] + s[i + 2]) / 2 / DETAIL_CHUNK), Math.floor((s[i + 1] + s[i + 3]) / 2 / DETAIL_CHUNK));
         if (!this.byChunk.has(k)) continue;
         let list = this.signsBy.get(k);

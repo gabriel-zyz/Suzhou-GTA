@@ -30,6 +30,8 @@ export const KNOB = {
   shadowK: num('rshk', 0.028), shadowMax: num('rshmax', 0.55),
   /** 材质：底色饱和度、斑驳的幅度。 */
   albedoSat: num('rasat', 0.82), mottle: num('rmottle', 0.2),
+  /** 店招降饱和和做旧的强度（signWear.ts）：0 关，1 默认，可以调大调小。 */
+  sign: num('rsign', 1),
 };
 
 /** Patches three's shader chunks; call once before any material compiles (after installCascades). */

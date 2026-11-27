@@ -37,6 +37,51 @@ const DBG = params.get('rwdbg') === '1';
 
 /** Whether the walls carry their top's height to the shader (MeshBuilder's third facade component). */
 export const WALL_TOP = REAL_LAYERS >= 2 && params.get('rwall') !== '0';
+/**
+ * 窗（第十二轮，用户 11-27「先做窗的凹进」）：?rwin=0 关。都在立面着色器里（buildings.ts applyFacadeShader），不加贴图单元：
+ *  - 玻璃：图集的光泽图原来只有木格窗标了一半（glassPane 从没标过，ISSUES B94 写的「全白」没做到），普通窗没有反光也不映街景；
+ *    real 下 glassPane 标满（facadeAtlas.ts REAL_GLASS），玻璃映街景立方图，每扇窗按位置（开间、楼层、楼的种子）摇出屋里的明暗、
+ *    窗帘（不拉、左、右、两边、全拉）和玻璃的一点偏角（REAL_WINDOW_GLSL winPane）。封阳台的玻璃（真几何，GLASS_SEED）同一套。
+ *  - 窗洞：视线撞上洞壁时二分找准洞口边，洞壁取洞口外的墙色、带侧向法线；洞里不靠太阳的遮蔽（上沿下暗，越深越暗），
+ *    也乘到玻璃的反光上。
+ */
+export const REAL_WINDOWS = REAL_LAYERS >= 2 && params.get('rwin') !== '0';
+export const WIN_KNOB = {
+  /** 玻璃映街景的倍数；屋里最暗、最亮剩几成；洞里遮蔽的倍数；洞壁（0 关）。 */
+  /** （洞壁默认关：两轮盲看都在近处斜看时画破了，rwinside=1 才画；窗框退进同样默认关，rwinsash=1 才开。） */
+  mirror: num('rwinmirror', 1), dark: num('rwindark', 0.3), light: num('rwinlight', 0.8), occ: num('rwinocc', 1), side: num('rwinside', 0),
+  /** 试验开关：墙面高度的一次判断（rwinwall=0 关）、深洞斜看加步数（rwinsteps=0 关）、洞里的太阳自阴影（rwinsun=0 关）；窗框退进在 facadeAtlas.ts（rwinsash=0 关）。 */
+  wall: num('rwinwall', 1), steps: num('rwinsteps', 1), sun: num('rwinsun', 1),
+};
+/** An untextured face's seed that marks it as window glass (封阳台的玻璃, buildings.ts addEnclosedBalconies): its aFUV counts the panes. */
+export const GLASS_SEED = 779;
+/**
+ * What shows behind a pane, window by window (`wq`: the bay, the storey, the building's seed, so a house taken away
+ * changes no other, ISSUES B134): the room darker or lighter, a curtain drawn from one side, from both, right across
+ * or not at all (`home`: 0 for offices, shops and curtain walls, which get no curtains, all but the same room behind
+ * every bay and no tilt: bay by bay a curtain wall came out in patches), and the pane's own slight tilt (no two panes
+ * of a wall mirror quite the same piece of the street). `lx` is how far across the bay (0..1), `px` a pixel there,
+ * `folds` the curtain's folds in radians a bay (they fade out where a fold is under some eight pixels, before they could
+ * shimmer).
+ */
+export const REAL_WINDOW_GLSL = `
+        vec3 winPane(vec3 glass, vec3 wq, float lx, float px, float folds, float home, out vec3 tilt) {
+          float aw = px * 1.5 + 0.003, fine = 1.0 - smoothstep(0.5, 1.2, px * folds);
+          float wA = facadeHash(wq + vec3(0.0, 0.0, 23.0)), wB = facadeHash(wq + vec3(0.0, 0.0, 29.0)), wC = facadeHash(wq + vec3(0.0, 0.0, 31.0));
+          tilt = (vec3(wA, wB, wC) - 0.5) * 0.06 * home;
+          vec3 room = glass * mix(mix(0.85, 1.0, wB), mix(${WIN_KNOB.dark.toFixed(3)}, ${WIN_KNOB.light.toFixed(3)}, wB), home);
+          float xc = mix(0.3, 0.7, wC), gap = mix(0.05, 0.16, wC);
+          float cur = wA < 0.32 ? 0.0
+            : wA < 0.52 ? 1.0 - smoothstep(xc - aw, xc + aw, lx)
+            : wA < 0.72 ? smoothstep(xc - aw, xc + aw, lx)
+            : wA < 0.9 ? smoothstep(gap - aw, gap + aw, abs(lx - 0.5))
+            : 1.0;
+          float hue = fract(wB * 7.31);
+          vec3 cloth = hue < 0.45 ? vec3(0.80, 0.78, 0.72) : hue < 0.7 ? vec3(0.66, 0.70, 0.76) : hue < 0.88 ? vec3(0.76, 0.66, 0.54) : vec3(0.55, 0.62, 0.56);
+          cloth *= (0.86 + 0.14 * fine * sin(lx * folds + wB * 40.0)) * 0.5;
+          return mix(room, cloth, cur * 0.92 * home);
+        }`;
+
 /** Added to a wall top's code: a tiled coping only, no eaves standing out (half the band, a hand's width of sun shadow). */
 export const LIGHT_EAVE = 32768;
 /** Added to the code: a double-eaved hall's skirt roof (重檐), 1.8 m out and a metre down, at the height carried. */

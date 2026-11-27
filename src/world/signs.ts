@@ -4,6 +4,7 @@ import { batchStatic, releaseCanvasAfterUpload } from './meshBuilder';
 import { noteTexture } from './textureSize';
 import { NIGHT } from './night';
 import { LEGACY, boardColor, paintBoards, type BoardJob } from './signPaint';
+import { SIGN_WEAR, signAge, signSun, signTone, signWearShader } from './signWear';
 
 export { drawBoard, logo } from './signPaint';
 
@@ -35,6 +36,15 @@ const STANDOFF = 0.02;
 /** Boards at least this tall (m) are big names on a building, seen from afar: always drawn in full. */
 const BIG = 1.5;
 
+/**
+ * A shop's blade sign (a lightbox hung out from the wall, the shop's name down it: streetscape.mjs, ISSUES B96) is not
+ * shown: every shop that has one has its board over the door, and one sign a shop is enough (the user, 11-27: 「已经有横的
+ * 招牌就不要再在墙上挂竖的招牌了」). The records stay in the map data; nothing is drawn, lit or reflected for them, in
+ * either picture. The boards upstairs (`up`, another business's, lettered downwards over the shop's own board) go
+ * the same way (the user, 11-28: 「横招牌上面又搭了一块竖招牌很丑，把竖招牌去掉」).
+ */
+const hidden = (look: SignLook | undefined): boolean => !!look?.blade || !!look?.up;
+
 interface Cell {
   x0: number;
   y0: number;
@@ -54,12 +64,14 @@ export function signGlows(world: WorldData): { x: number; y: number; nx: number;
   for (let i = 0; i + 7 < s.length; i += 8) {
     const [xl, yl, xr, yr, , height, look] = s.slice(i, i + 7);
     const w = Math.hypot(xr - xl, yr - yl);
-    if (w < 0.5 || height >= BIG) continue;
+    if (w < 0.5 || height >= BIG || hidden(looks[look])) continue;
     const L = looks[look] ?? LEGACY[0];
     // The board's colour, or the letters' for letters on the wall; gold and steel as their light.
     const c = boardColor(L) ?? (L.ink === 'gold' ? '#e8c46a' : L.ink === 'steel' ? '#dde3e8' : L.ink);
     // Facing it, its left end is on the left: the street is to (dy, -dx).
-    out.push({ x: (xl + xr) / 2, y: (yl + yr) / 2, nx: (yr - yl) / w, ny: -(xr - xl) / w, w, color: new THREE.Color(c) });
+    // (Under the real look the boards are toned down, signWear.ts: their light on the wet street half as much.)
+    const color = signTone(new THREE.Color(c), signAge((xl + xr) / 2, (yl + yr) / 2, s[i + 7])[0], 0.5);
+    out.push({ x: (xl + xr) / 2, y: (yl + yr) / 2, nx: (yr - yl) / w, ny: -(xr - xl) / w, w, color });
   }
   return out;
 }
@@ -87,13 +99,14 @@ export class Signs {
 
     // Cells, and the far quads in tiles of 8 x 8 cells.
     const cells = new Map<string, Cell>();
-    const tiles = new Map<string, { pos: number[]; col: number[] }>();
+    const tiles = new Map<string, { pos: number[]; col: number[]; uv: number[]; age: number[] }>();
     const color = new THREE.Color();
     const big: number[] = [];
     for (let i = 0; i + 7 < this.s.length; i += 8) {
       const [xl, yl, xr, yr, bottom, height, look] = this.s.slice(i, i + 7);
       if (Math.hypot(xr - xl, yr - yl) < 0.2) continue;
       const L0 = this.looks[look];
+      if (hidden(L0)) continue;
       // (Blades and the boards upstairs are drawn in the cells whatever their height: ISSUES B96.)
       if (height >= BIG && !L0?.blade && !L0?.up) {
         big.push(i);
@@ -109,12 +122,18 @@ export class Signs {
       if (!flat) continue;
       const tkey = `${Math.floor(kx / 8)},${Math.floor(ky / 8)}`;
       let tile = tiles.get(tkey);
-      if (!tile) tiles.set(tkey, (tile = { pos: [], col: [] }));
-      // A touch brighter: the near boards glow a little (emissive), the far ones do not.
-      color.set(flat).convertSRGBToLinear().multiplyScalar(1.15);
+      if (!tile) tiles.set(tkey, (tile = { pos: [], col: [], uv: [], age: [] }));
+      // A touch brighter: the near boards glow a little (emissive), the far ones do not. (Weathered, signWear.ts, the
+      // far ones glow as the near ones do, in the shader, and keep their own colour here.)
+      // (Without the weathering the colour is as it always was: taken to linear twice over, so darker and deeper than
+      // the near board's, an old slip left alone in the old picture.)
+      if (SIGN_WEAR > 0) color.set(flat);
+      else color.set(flat).convertSRGBToLinear().multiplyScalar(1.15);
       const top = bottom + height;
+      const from = tile.pos.length;
       tile.pos.push(xl, bottom, -yl, xr, bottom, -yr, xr, top, -yr, xl, bottom, -yl, xr, top, -yr, xl, top, -yl);
       for (let k = 0; k < 6; k++) tile.col.push(color.r, color.g, color.b);
+      if (SIGN_WEAR > 0) this.wear(i, tile.pos, from, tile.uv, tile.age);
     }
     this.cells = [...cells.values()];
     const farMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -123,6 +142,10 @@ export class Signs {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(tile.pos, 3));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(tile.col, 3));
+      if (SIGN_WEAR > 0) {
+        geometry.setAttribute('aSignUv', new THREE.Float32BufferAttribute(tile.uv, 4));
+        geometry.setAttribute('aSignAge', new THREE.Float32BufferAttribute(tile.age, 4));
+      }
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, farMaterial);
@@ -135,6 +158,29 @@ export class Signs {
     // its own atlas, come and go as meshes of their own (`c.mesh`) and aren't touched.
     batchStatic(this.group);
     console.info(`[signs] ${this.s.length / 8} signs (${this.texts.length} names, ${this.looks.length} looks) in ${this.cells.length} cells, ${big.length} big ones always drawn`);
+  }
+
+  /**
+   * What the weathering (signWear.ts) needs at each vertex of sign `i` laid in `pos` from `from` on: where it is on the
+   * board (metres along from the left end, metres down from the top, the board's height), and the board's own age,
+   * how far it faces the sun and a number of its own. The same for a board's far quad, its near face, its letters
+   * and its edges, so the marks sit in the same places whichever is drawn.
+   */
+  private wear(i: number, pos: number[], from: number, uv: number[], age: number[], letters = false): void {
+    const [xl, yl, xr, yr, bottom, height, , text] = this.s.slice(i, i + 8);
+    const w = Math.hypot(xr - xl, yr - yl), ux = (xr - xl) / w, uy = (yr - yl) / w, top = bottom + height;
+    const look = this.looks[this.s[i + 6]];
+    let [a, seed] = signAge((xl + xr) / 2, (yl + yr) / 2, text), sun = signSun(-ux);
+    // (精气旺座舞厅's board is painted after the user's photo, weathering and all, B121: left as it is, age -1. Timber
+    // and lacquer boards keep most of their colour, sun + 2: they gather dirt but don't go grey as printed film does.)
+    if (look?.lay === 'dance') a = -1;
+    else if (look?.bg === 'wood' || look?.bg === 'lacquer') sun += 2;
+    for (let k = from; k < pos.length; k += 3) {
+      uv.push(Math.min(w, Math.max(0, (pos[k] - xl) * ux + (-pos[k + 2] - yl) * uy)), Math.min(height, Math.max(0, top - pos[k + 1])), height, w);
+      // (`letters`: the second quad, vertices 6–11, is the letters standing off the face, which weather less.)
+      const n = (k - from) / 3;
+      age.push(a, sun, seed, letters && n >= 6 && n < 12 ? 1 : 0);
+    }
   }
 
   /** Draws the boards of the cells coming into reach, a few each frame, and frees those left behind. */
@@ -215,9 +261,10 @@ export class Signs {
     const H = Math.ceil(height / 4) * 4 * (now ? 1 : 2);
     const job: BoardJob = { id: ++this.jobId, width: W, height: H, rowH, boards: [...boards.values()] };
 
-    const pos: number[] = [], nor: number[] = [], uv: number[] = [];
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [], wearUv: number[] = [], wearAge: number[] = [];
     c.signs.forEach((i, n) => {
       const b = boards.get(of[n])!;
+      const from = pos.length;
       const [xl, yl, xr, yr, bottom, height] = s.slice(i, i + 6);
       const width = Math.hypot(xr - xl, yr - yl);
       // Outward normal is to the right of the left-to-right direction.
@@ -238,7 +285,10 @@ export class Signs {
       if (b.look.lay === 'vertical') uv.push(u1, v0, u1, v1, u0, v1, u1, v0, u0, v1, u0, v0);
       else uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
       for (let k = 0; k < 6; k++) nor.push(nx, 0, nz);
-      if (!boxed) return;
+      if (!boxed) {
+        if (SIGN_WEAR > 0) this.wear(i, pos, from, wearUv, wearAge);
+        return;
+      }
       // The letters once more on a quad two centimetres in front of the board (the atlas's lower half holds them
       // alone, signPaint.ts paintBoards): standing off it, as 发光字 do on their standoffs (ISSUES B102).
       if (b.look.lay !== 'vertical' && !b.look.roof) {
@@ -264,11 +314,16 @@ export class Signs {
       edge(xl, bottom, -yl, xr, bottom, -yr, [0, -1, 0]);
       edge(xl, top, -yl, xl, bottom, -yl, [-ux, 0, -uz]);
       edge(xr, bottom, -yr, xr, top, -yr, [ux, 0, uz]);
+      if (SIGN_WEAR > 0) this.wear(i, pos, from, wearUv, wearAge, b.look.lay !== 'vertical' && !b.look.roof);
     });
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if (SIGN_WEAR > 0) {
+      geometry.setAttribute('aSignUv', new THREE.Float32BufferAttribute(wearUv, 4));
+      geometry.setAttribute('aSignAge', new THREE.Float32BufferAttribute(wearAge, 4));
+    }
     geometry.computeBoundingSphere();
     // Lettered in the worker when there is one (the cell shows its plain far quads till then), or here.
     if (this.painter && !now) {
@@ -357,11 +412,13 @@ export class Signs {
 function litAtNight(material: THREE.MeshLambertMaterial, far: boolean): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = NIGHT;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;');
+    // (Toned down and weathered under the real look, signWear.ts: far and near then glow by the same rule.)
+    const worn = SIGN_WEAR > 0 ? signWearShader(shader, far) : '';
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uNight;')
-      .replace('#include <emissivemap_fragment>', far
+      .replace('#include <emissivemap_fragment>', far && !worn
         ? '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * uNight * 0.8;'
-        : '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1.0 + uNight * 2.2;');
+        : `#include <emissivemap_fragment>${worn}\ntotalEmissiveRadiance *= 1.0 + uNight * 2.2;`);
     // The lettering stands a centimetre proud of a near board (发光字, ISSUES B102): the picture's brightness is the
     // height, its screen derivatives tilt the normal, so the sun catches the letters' edges; faded where a board is
     // a few pixels across, so nothing shimmers far off.
@@ -380,5 +437,5 @@ function litAtNight(material: THREE.MeshLambertMaterial, far: boolean): void {
         normal = normalize(abs(det) * normal - grad);
       }`);
   };
-  material.customProgramCacheKey = () => (far ? 'sign-far-night' : 'sign-near-night');
+  material.customProgramCacheKey = () => `${far ? 'sign-far-night' : 'sign-near-night'}${SIGN_WEAR > 0 ? '-worn2' : ''}`;
 }

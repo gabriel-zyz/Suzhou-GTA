@@ -1,3 +1,4 @@
+import { signToneHex } from './signWear';
 import { Tile } from './interiorAtlas';
 import { walkWidth } from './pavements';
 import type { RoadGraph } from './roadGraph';
@@ -127,7 +128,8 @@ export function openingSolids(s: Shop, o: Opening): number[] {
 // ---------- colours ----------
 
 function hex(c: string | undefined, fallback: number): number {
-  return c && c[0] === '#' ? parseInt(c.slice(1, 7), 16) : fallback;
+  // (The shop's own colours, toned down with its board under the real look, signWear.ts; not the fallbacks, timber and such.)
+  return c && c[0] === '#' ? signToneHex(parseInt(c.slice(1, 7), 16)) : fallback;
 }
 
 function shade(c: number, k: number): number {
@@ -453,7 +455,7 @@ interface Placed {
   z: number;
   w: number;
   d: number;
-  /** For lanterns: their top; for the flag and the cross: their bottom. */
+  /** For lanterns: their top; for the cross: its bottom. */
   y?: number;
 }
 
@@ -500,7 +502,7 @@ export class ShopFronts {
   /**
    * Plans what stands outside every open shop, keeping clear of the doors, of where people
    * walk on the pavement, of trees, parked vehicles, lamps and bus stops; adds the e-bikes for
-   * sale to the parked vehicles and the lightboxes' and flags' lettering to the signs.
+   * sale to the parked vehicles and the lightboxes' lettering to the signs.
    */
   constructor(private readonly world: WorldData, shops: Shops, private readonly graph: RoadGraph, private readonly walls: WallCollider) {
     this.gatherObstacles();
@@ -525,7 +527,6 @@ export class ShopFronts {
           this.addWalls(s, out);
         }
         if (p.type === 'lightbox') this.lightboxSigns(s, p, lookFor);
-        if (p.type === 'flag') this.flagSign(s, p, lookFor);
         if (p.type === 'bike') {
           const [x, y] = toMap(s, p.x, p.z);
           world.vehicles.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.atan2(-s.ny, -s.nx), 1, Math.floor(hash01(s.seed + p.x) * 8));
@@ -538,7 +539,7 @@ export class ShopFronts {
         }
       }
     }
-    console.info(`[shopfronts] ${this.stats.props} things outside ${this.stats.shops} shops (${this.stats.dropped} left out for want of room), ${this.stats.bikes} e-bikes for sale, ${this.stats.signs} lightbox and flag faces`);
+    console.info(`[shopfronts] ${this.stats.props} things outside ${this.stats.shops} shops (${this.stats.dropped} left out for want of room), ${this.stats.bikes} e-bikes for sale, ${this.stats.signs} lightbox faces`);
   }
 
   /** Map-space walls from local ones. */
@@ -667,11 +668,9 @@ export class ShopFronts {
     // Out from the corner pier, above the opening; under the pent roof on a two-storey old house.
     if (props.has('cross')) out.push({ type: 'cross', x: s.half - 0.12, z: -0.38, w: 0.1, d: 0.62, y: traditional && s.openTop >= 2.7 ? 2.12 - (s.floor - STEP) : floorTop + 0.15 });
     if (props.has('pole')) out.push({ type: 'pole', x: Math.min(s.half - 0.1, s.open1 + 0.12), z: -0.1, w: 0.16, d: 0.16 });
-    if (props.has('flag') && floorTop >= 2.4) {
-      // Under the pent roof, or under the board; not on the newer houses, whose boards hang too low for it.
-      const topY = traditional ? (s.openTop >= 2.7 ? 2.85 : 2.62) : s.style === BuildingStyle.Commercial ? 3.45 : 0;
-      if (topY > 2.5) out.push({ type: 'flag', x: Math.max(-s.half + 0.1, s.open0 - 0.05), z: -0.36, w: 0.04, d: 0.42, y: topY - (s.floor - STEP) });
-    }
+    // (No 布幌子: a shop with its board over the door hangs no second, upright sign from the wall, in either picture
+    // (the user, 11-28; the blade signs went the same way, signs.ts `hidden`). The `flag` prop in the data is passed
+    // over; nothing else took its place or its dice, so the other things stand where they stood.)
     // (A chain's own posters are on its glass already: dressGlass.)
     if (props.has('posters') && !s.look?.face?.g && o.door === 'glass' && o.d0 > s.open0 + 0.75) {
       for (const [a, b] of [[s.open0 + 0.06, o.d0], [o.d1, s.open1 - 0.06]]) {
@@ -752,20 +751,17 @@ export class ShopFronts {
 
   private lightboxSigns(s: Shop, p: Placed, lookFor: (l: SignLook) => number): void {
     const look = s.look!;
+    // The whole name when it fits down the box (up to seven characters, drawn smaller the more there are: signPaint.ts
+    // drawVertical); a longer one is never cut short (「超大盘大」 of 超大盘大盘鸡 read as nonsense): the box then says what
+    // the shop sells, the first two to four characters of its trade, or stays plain in the shop's colour.
     const chars = [...(s.name ?? '')].filter((ch) => /[⺀-鿿]/.test(ch));
-    if (!chars.length) return;
-    const text = (chars.length <= 5 ? chars : chars.slice(0, 4)).join('');
+    const trade = (look.trade ?? '').split(/[·、\s]/).find((t) => /^[⺀-鿿]{2,4}$/.test(t));
+    const text = chars.length && chars.length <= 7 ? chars.join('') : trade ?? '';
+    if (!text) return;
     const bg = look.bg[0] === '#' ? look.bg : look.bg === 'none' ? '#d7141f' : '#1a1511';
     const ink = look.ink === 'gold' || look.bg === 'lacquer' || look.bg === 'wood' ? '#f3d98b' : look.bg === 'none' ? '#ffffff' : look.ink;
     const id = lookFor({ bg, ink, font: 'hei', lay: 'vertical' });
     this.addVerticalSigns(s, p.x, p.z, p.w / 2 + 0.008, p.d - 0.08, s.floor - STEP + 0.22, 1.0, id, text);
-  }
-
-  private flagSign(s: Shop, p: Placed, lookFor: (l: SignLook) => number): void {
-    const ch = [...(s.name ?? '')].find((c) => /[⺀-鿿]/.test(c));
-    if (!ch) return;
-    const id = lookFor({ bg: '#f2efe6', ink: '#b3211d', font: 'kai', lay: 'vertical' });
-    this.addVerticalSigns(s, p.x, p.z, 0.022, 0.38, s.floor - STEP + p.y! - 1.0, 0.9, id, ch);
   }
 
   /** Lettering on both broad faces of something standing out from the wall (faces along the street). */
@@ -836,14 +832,6 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
       for (let i = 0; i < 7; i++) k.cyl(x, z, 0.07, y0 + i * band, y0 + (i + 1) * band, [0xd7141f, 0xffffff, 0x1f4fa0][i % 3], 8);
       ext.cyl(x, z, 0.08, y0 + 0.7, y0 + 0.76, STEEL, 8);
       ext.cyl(x, z, 0.08, y0 - 0.06, y0, STEEL, 8);
-      break;
-    }
-    case 'flag': {
-      // 布幌子: a cloth hanging from a pole out from the wall (the lettering is a sign).
-      const top = p.y!;
-      ext.box(x, -0.25, 0.03, 0.5, top + 0.02, top + 0.06, DARK_TIMBER);
-      ext.box(x, z, w, d, top - 1.0, top, 0xf2efe6);
-      ext.box(x, z, w + 0.01, d, top - 1.0, top - 0.94, 0xb3211d);
       break;
     }
     case 'poster':

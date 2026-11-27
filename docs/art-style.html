@@ -611,6 +611,7 @@ dl.spec dd { margin: 0; }
 <section id="chains">
 <h2>连锁店门面 <span class="badge new">10-07 补</span></h2>
 <p>用户 10-07 提出：游戏里改了名的连锁店（啃得鸡、全家桶便利……），<b>门面都照真店做，只有店名不一样</b>。店面规范（<code>docs/shopfront-standard.html</code>）只定了每家的招牌；这一节定<b>整个门面</b>：是落地玻璃还是点单窗口、四周包什么、门头上下有什么条纹、玻璃上贴什么、从街上看进去店里什么样、门口摆什么。店面规范里的 293 家连锁全在下面，每家一张门面立面图，画法照本页：明暗、脏旧、玻璃反光画在贴图上，颜色照真店。</p>
+<p><b>11-27/28 改（用户，ISSUES B193）</b>：「颜色照真店」指色相，不再照真店的纯色。默认的拟真画面里，招牌、雨棚、门头条纹按位置摇新旧，降饱和、做旧（<code>src/world/signWear.ts</code>），越艳压得越多，目标是照百度全景量的真街招牌色度；用户原话「招牌有点太新了，不真实，而且不要饱和度太高，会显得路上颜色太杂乱」。一家店只挂一块横招牌，墙上不挂侧招、楼上竖牌和幌子。</p>
 <div class="view wide" data-view="chains"><div class="wait">正在开张…</div></div>
 <div class="bar"><button type="button" data-cam="chains:0" aria-pressed="true">一条街</button><button type="button" data-cam="chains:1">快餐</button><button type="button" data-cam="chains:2">咖啡和茶饮</button><button type="button" data-cam="chains:3">便利店和银行</button><button type="button" data-cam="chains:4">对面：老字号和服装</button><span class="hint">拖动旋转 · Shift+拖动平移 · 双击复位</span></div>
 <h3>照什么、不照什么</h3>

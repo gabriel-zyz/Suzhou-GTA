@@ -249,6 +249,11 @@ let windowIds: { m: DOMMatrix; x: number; y: number; w: number; h: number; id: n
 
 /** The relief canvas being painted alongside, or null. */
 let reliefCtx: Ctx | null = null;
+/**
+ * ?real=1 (not with ?rwin=0; realWalls.ts REAL_WINDOWS, the same test; ISSUES B192 第十二轮): every pane of glass marked
+ * on the gloss, a cage's glass less; and the windows' frames set back in their openings (RELIEF.sash).
+ */
+const REAL_GLASS = REAL_LAYERS >= 2 && new URLSearchParams(location.search).get('rwin') !== '0';
 export const RELIEF = {
   /** Metres between relief 0 and 1. */
   scale: 0.22,
@@ -256,6 +261,14 @@ export const RELIEF = {
   wall: 0.82, frame: 0.87, trim: 0.92, proud: 1.0,
   /** Glass 0.15 m behind the wall; a timber lattice or a door less; a shop's room the deepest. */
   glass: 0.14, lattice: 0.32, door: 0.42, room: 0.0,
+  /**
+   * A window's own frame and mullions over its glass: at the wall's face as painted (the frame's level); under ?real=1
+   * a centimetre proud of the glass at the back of the opening, as windows are set, so the opening's edge is the wall
+   * itself and its reveal shows in the wall's colour (buildings.ts, the facade shader's winSide). Off unless ?rwinsash=1:
+   * seen close and at a slant the set-back frame smeared into a blue-grey band and left a pale line hanging over the
+   * window (第十二轮第三次返工); the reveal that went with it is off too (?rwinside=1).
+   */
+  sash: REAL_GLASS && new URLSearchParams(location.search).get('rwinsash') === '1' ? 0.05 : 0,
   /** A cage or grille over a window: its plane behind the wall, its bars standing proud. */
   cage: 0.6, bar: 0.97,
   /** Paving: the slabs near the quad (the feet stand on it), the joints a centimetre and a half down. */
@@ -299,14 +312,14 @@ function reliefGradient(x: number, y: number, w: number, h: number, stops: [numb
   g.fillRect(x, y, w, h);
 }
 
-/** Marks glass on the gloss canvas (`k` 0..1: how glossy). */
-function glossy(x: number, y: number, w: number, h: number, k = 1): void {
+/** Marks glass on the gloss canvas (`k` 0..1: how glossy), in its red, or (`pane`, ?real=1's clear panes) in its blue. */
+function glossy(x: number, y: number, w: number, h: number, k = 1, pane = false): void {
   const g = glossCtx;
   if (!g) return;
   g.save();
   g.globalCompositeOperation = 'lighten';
   const v = Math.round(255 * k);
-  g.fillStyle = `rgb(${v},${v},${v})`;
+  g.fillStyle = pane ? `rgb(0,0,${v})` : `rgb(${v},${v},${v})`;
   g.fillRect(x, y, w, h);
   g.restore();
 }
@@ -377,6 +390,19 @@ function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 's
       g.fillRect(r() < 0.5 ? x : x + w - cw, y, cw, h);
     }
   }
+  g.restore();
+}
+/**
+ * ?real=1: the glass behind a cage or a grille is left off the gloss, as it always was: marked even faintly, the bars'
+ * black lines over it took the pane in and out of what the facade shader treats as glass from pixel to pixel, and the
+ * strips between the bars flickered as the camera moved (ISSUES B192 第十二轮).
+ */
+function glossBehind(x: number, y: number, w: number, h: number): void {
+  const g = glossCtx;
+  if (!g || !REAL_GLASS) return;
+  g.save();
+  g.fillStyle = '#000';
+  g.fillRect(x, y, w, h);
   g.restore();
 }
 type Rng = () => number;
@@ -497,7 +523,7 @@ function wood(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, colo
 function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, pattern: 'grid' | 'nested' | 'diamond' = 'grid'): void {
   const f = Math.max(4, Math.round(w * 0.06));
   wood(g, x - f, y - f, w + f * 2, h + f * 2, rng, '#3e2a1c');
-  relief(x - f, y - f, w + f * 2, h + f * 2, RELIEF.frame);
+  relief(x - f, y - f, w + f * 2, h + f * 2, RELIEF.sash ? RELIEF.lattice + RELIEF.sash : RELIEF.frame);
   relief(x, y, w, h, RELIEF.lattice);
   const glass = g.createLinearGradient(x, y, x + w, y + h);
   glass.addColorStop(0, '#4d575d');
@@ -506,6 +532,8 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   g.fillStyle = glass;
   g.fillRect(x, y, w, h);
   glossy(x, y, w, h, 0.5);
+  // (?real=1: a clear pane too, in the blue: the lattice over it is never drawn, see the stroke below.)
+  if (REAL_GLASS) glossy(x, y, w, h, 1, true);
   lightUp(x, y, w, h, 'window');
   g.strokeStyle = '#8c6445';
   g.lineWidth = 3.2;
@@ -563,13 +591,19 @@ function blackDoor(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng)
   relief(x - 10, y + h - 4, w + 20, 6, RELIEF.proud);
 }
 
-function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['#8fa6b3', '#4d6270', '#2f3d47']): void {
+function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['#8fa6b3', '#4d6270', '#2f3d47'], clear = true): void {
   const grad = g.createLinearGradient(x, y, x, y + h);
   grad.addColorStop(0, tint[0]);
   grad.addColorStop(0.55, tint[1]);
   grad.addColorStop(1, tint[2]);
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
+  // (?real=1 only, ISSUES B192 第十二轮: the panes were never marked on the gloss, so ordinary windows had no sheen and
+  // no street in them; after the fill, which the mirrored context paints black on the gloss. In the gloss's blue, not
+  // its red: the red is also what realWalls.ts takes for「a window above this point」when it runs the scanned dirt
+  // down from the sills, and with every pane in it a dark block hung under each pane of every window.)
+  // (`clear` false: the dark of an open balcony's recess painted with this, no pane at all: no mirror, no curtain.)
+  if (REAL_GLASS && clear) glossy(x, y, w, h, 1, true);
   relief(x, y, w, h, RELIEF.glass);
   lightUp(x, y, w, h, 'window');
   g.fillStyle = 'rgba(255,255,255,0.12)';
@@ -670,6 +704,7 @@ function grille(g: Ctx, x: number, y: number, w: number, h: number): void {
   g.moveTo(x, y + h * 0.5); g.lineTo(x + w, y + h * 0.5);
   g.stroke();
   // In relief: the window behind it a shallow hollow, the bars and frame standing out of it.
+  glossBehind(x, y, w, h);
   relief(x, y, w, h, RELIEF.cage);
   for (let lx = x + 9; lx < x + w; lx += 9) reliefLine(lx, y, lx, y + h, 2, RELIEF.bar);
   reliefLine(x, y + h * 0.5, x + w, y + h * 0.5, 2, RELIEF.bar);
@@ -778,13 +813,14 @@ function tiles(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, bas
 function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number, rng?: Rng): void {
   g.fillStyle = '#c3c7c9';
   g.fillRect(x - 4, y - 4, w + 8, h + 8);
-  relief(x - 4, y - 4, w + 8, h + 8, RELIEF.frame);
+  const sash = RELIEF.sash ? RELIEF.glass + RELIEF.sash : RELIEF.frame;
+  relief(x - 4, y - 4, w + 8, h + 8, sash);
   glassPane(g, x, y, w, h, ['#7d97a5', '#3f5561', '#2a3a44']);
   g.fillStyle = '#c3c7c9';
   g.fillRect(x + w / 2 - 2, y, 4, h);
   g.fillRect(x, y + h * 0.3, w, 3);
-  relief(x + w / 2 - 2, y, 4, h, RELIEF.frame);
-  relief(x, y + h * 0.3, w, 3, RELIEF.frame);
+  relief(x + w / 2 - 2, y, 4, h, sash);
+  relief(x, y + h * 0.3, w, 3, sash);
   relief(x - 6, y + h + 4, w + 12, 4, RELIEF.proud);
   if (rng) drips(g, x, y + h + 4, w, h * 0.6, rng, 0.13);
 }
@@ -793,12 +829,13 @@ function aluminiumWindow(g: Ctx, x: number, y: number, w: number, h: number, rng
 function greyWindow(g: Ctx, x: number, y: number, w: number, h: number, panes = 2, rng?: Rng): void {
   g.fillStyle = '#4a4f55';
   g.fillRect(x - 5, y - 5, w + 10, h + 10);
-  relief(x - 5, y - 5, w + 10, h + 10, RELIEF.frame);
+  const sash = RELIEF.sash ? RELIEF.glass + RELIEF.sash : RELIEF.frame;
+  relief(x - 5, y - 5, w + 10, h + 10, sash);
   glassPane(g, x, y, w, h, ['#879fac', '#455b67', '#2b3a43']);
   g.fillStyle = '#4a4f55';
-  for (let k = 1; k < panes; k++) { g.fillRect(x + (w * k) / panes - 2, y, 4, h); relief(x + (w * k) / panes - 2, y, 4, h, RELIEF.frame); }
+  for (let k = 1; k < panes; k++) { g.fillRect(x + (w * k) / panes - 2, y, 4, h); relief(x + (w * k) / panes - 2, y, 4, h, sash); }
   g.fillRect(x, y + h * 0.28, w, 3);
-  relief(x, y + h * 0.28, w, 3, RELIEF.frame);
+  relief(x, y + h * 0.28, w, 3, sash);
   // Sill.
   g.fillStyle = '#d9d7d1';
   g.fillRect(x - 8, y + h + 5, w + 16, 6);
@@ -824,6 +861,7 @@ function steelCage(g: Ctx, x: number, y: number, w: number, h: number): void {
   g.fillStyle = '#c9cdd0';
   g.fillRect(x - 2, y + h - 6, w + 4, 6);
   // In relief: the window behind it a shallow hollow, the bars, frame and tray standing out of it.
+  glossBehind(x, y, w, h);
   relief(x, y, w, h, RELIEF.cage);
   for (let lx = x + 10; lx < x + w - 2; lx += 10) reliefLine(lx, y, lx, y + h, 2, RELIEF.bar);
   reliefLine(x, y + h * 0.62, x + w, y + h * 0.62, 2, RELIEF.bar);
@@ -1296,7 +1334,7 @@ const PAINTERS: Record<number, Painter> = {
     g.fillRect(x, y + S - 6, S, 6);
     if (v === 2) {
       // Balcony with laundry.
-      glassPane(g, x + 30, y + 40, 196, 170, ['#6b7f8a', '#34444e', '#252f36']);
+      glassPane(g, x + 30, y + 40, 196, 170, ['#6b7f8a', '#34444e', '#252f36'], false);
       g.fillStyle = '#d2cfc8';
       g.fillRect(x + 18, y + 150, 220, 90);
       relief(x + 18, y + 150, 220, 90, RELIEF.proud);
@@ -1773,6 +1811,10 @@ Object.assign(PAINTERS, {
       g.fillStyle = 'rgba(0,0,0,0.08)';
       g.fillRect(x + 14, y + 149, S - 28, 6);
       dryingPoles(g, x + 26, y + 34, S - 52, rng);
+      // (?real=1: washing hung before the glass keeps the pane as painted, as a cage does: the clothes stand at the
+      // quad, 19 cm before the glass, and on a mirrored, curtained pane their parallax and their sun shadow came out as
+      // stepped black gaps with a bright rim round every garment.)
+      glossBehind(x + 22, y + 26, S - 44, 108);
     } else if (v === 3) {
       // Kitchen or bathroom: a small window, frosted, caged, an AC cover beside it.
       greyWindow(g, x + 52, y + 60, 84, 84, 2, rng);
@@ -1787,6 +1829,7 @@ Object.assign(PAINTERS, {
       if (v === 2) {
         acCover(g, x + 176, y + 184, 66, 48, rng);
         dryingPoles(g, x + 40, y + 30, 150, rng);
+        glossBehind(x + 52, y + 46, 152, 124);
       }
     }
   },
@@ -3124,7 +3167,7 @@ export function facadeRelief(page = 0): THREE.CanvasTexture {
   if (!t) throw new Error(`facade atlas page ${page} not painted yet`);
   return t;
 }
-/** The gloss of an atlas page (painted with it): glass white on black (ISSUES B94). */
+/** The gloss of an atlas page (painted with it): glass white on black (ISSUES B94); under ?real=1 the clear panes in its blue (glassPane); each lit window's number in its green (B124). */
 export function facadeGloss(page = 0): THREE.CanvasTexture {
   const t = glossPages[page];
   if (!t) throw new Error(`facade atlas page ${page} not painted yet`);
