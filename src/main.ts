@@ -744,9 +744,15 @@ async function main(): Promise<void> {
   const skyUniforms = (sky.material as THREE.ShaderMaterial).uniforms;
   /** Sets the sun, the sky light, the sky, the fog and what lights up after dark by the clock. */
   const realSun = new THREE.Vector3(0, 1, 0), realGlow = new THREE.Color();
+  const SUN_HOLD = Number(params.get('sunhold') ?? 0);
+  /** Where the shadow maps' texel grids are measured from (the frame loop), and the point less it. */
+  const SHADOW_ANCHOR = params.get('shadowanchor') !== '0';
+  const shadowAnchor = new THREE.Vector3(), shadowAnchorNear = new THREE.Vector3(), shadowRel = new THREE.Vector3();
   const lightByClock = () => {
+    // (?sunhold=<game minutes>, a test: the sun's direction only moves every so many minutes; its colour as ever.)
+    if (SUN_HOLD > 0) sunOffset.copy(daylight.at(clock.day, Math.floor(clock.minutes / SUN_HOLD) * SUN_HOLD, clock.year).direction).multiplyScalar(400);
     const L = daylight.at(clock.day, clock.minutes, clock.year);
-    sunOffset.copy(L.direction).multiplyScalar(400);
+    if (SUN_HOLD <= 0) sunOffset.copy(L.direction).multiplyScalar(400);
     sun.color.copy(L.sun);
     sun.intensity = L.sunI;
     sun.shadow.intensity = L.shadow;
@@ -2538,7 +2544,16 @@ async function main(): Promise<void> {
       const texel = (2 * reach) / sun.shadow.mapSize.x;
       shadowU.crossVectors(UP_Y, sunOffset).normalize();
       shadowV.crossVectors(sunOffset, shadowU).normalize();
-      const du = shadowAt.dot(shadowU), dv = shadowAt.dot(shadowV);
+      // (Measured from an anchor, not from the map's origin: the sun turns every frame (a game minute a second), and
+      // the grid of texels, turning with it about wherever it is measured from, swept past the player at his distance
+      // from that point times the turn: 3 cm a frame at the spawn, 20 at the town's edge, so every shadow's edge was
+      // cut afresh each frame and jumped back and forth fourteen times as far as it really moved (the user, 11-27;
+      // ?shadowanchor=0 is the old way). The anchor is the box's own centre as it was when last taken, each map its
+      // own, taken again when the centre has moved 25 m (the near map's 10): about it the grid moves a millimetre or
+      // two a frame where the player is. Taking it again is one frame's step of the edges, as any snap is.)
+      if (SHADOW_ANCHOR && shadowAnchor.distanceToSquared(shadowAt) > 25 * 25) shadowAnchor.copy(shadowAt);
+      shadowRel.copy(shadowAt).sub(shadowAnchor);
+      const du = shadowRel.dot(shadowU), dv = shadowRel.dot(shadowV);
       shadowAt.addScaledVector(shadowU, Math.round(du / texel) * texel - du).addScaledVector(shadowV, Math.round(dv / texel) * texel - dv);
       sun.position.copy(shadowAt).add(sunOffset);
       sun.target.position.copy(shadowAt);
@@ -2548,7 +2563,9 @@ async function main(): Promise<void> {
       if (shadowAhead.lengthSq() > 1e-6) shadowAhead.normalize().multiplyScalar(NEAR_SHADOW_REACH * 0.3);
       shadowAt.copy(camera.position).add(shadowAhead);
       const nearTexel = (2 * NEAR_SHADOW_REACH) / sunNear.shadow.mapSize.x;
-      const nu = shadowAt.dot(shadowU), nv = shadowAt.dot(shadowV);
+      if (SHADOW_ANCHOR && shadowAnchorNear.distanceToSquared(shadowAt) > 10 * 10) shadowAnchorNear.copy(shadowAt);
+      shadowRel.copy(shadowAt).sub(shadowAnchorNear);
+      const nu = shadowRel.dot(shadowU), nv = shadowRel.dot(shadowV);
       shadowAt.addScaledVector(shadowU, Math.round(nu / nearTexel) * nearTexel - nu).addScaledVector(shadowV, Math.round(nv / nearTexel) * nearTexel - nv);
       sunNear.position.copy(shadowAt).add(sunOffset);
       sunNear.target.position.copy(shadowAt);

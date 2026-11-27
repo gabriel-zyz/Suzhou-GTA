@@ -105,6 +105,16 @@ try {
     const file = join(OUT, `${s.name}.png`);
     writeFileSync(file, Buffer.from(data, 'base64'));
     console.log(file);
+    // BURST (env): so many more frames of the same view, BURST_MS apart (default 200), as <name>-b1.png …: for things
+    // that only show in motion (shadows that swim or jump as the sun turns; a still frame with timestop hides them).
+    for (let b = 1; b <= +(process.env.BURST ?? 0); b++) {
+      // STEP_MIN (env, with ?timestop): the clock put on by so many game minutes before each frame instead of waiting,
+      // so the frames are evenly spaced in game time however slow the machine is (1/30 = a frame at 30 a second).
+      if (process.env.STEP_MIN) await evaluate(`(async () => { window.__game.clock.minutes += ${+process.env.STEP_MIN}; for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); })()`);
+      else await sleep(+(process.env.BURST_MS ?? 200));
+      const more = await send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(OUT, `${s.name}-b${b}.png`), Buffer.from(more.data, 'base64'));
+    }
   }
   browser.close();
 } finally {
