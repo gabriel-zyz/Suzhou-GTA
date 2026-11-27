@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { carGeometry, carLayout, carShape, handlingOf } from './cars';
+import { carLayout, carShape, handlingOf } from './cars';
 import { MAX_DENTS, VehicleType, newWreckLook, vehicleGlassMaterial, vehicleMaterial, wheelSpots, type WreckLook } from './models';
-import { BODY, CABIN, DARK, TRIM, box, merge } from './parts';
+import { DARK, TRIM, box, merge } from './parts';
+import { BONNET, BOOT, LEFT_FRONT, LEFT_REAR, RIGHT_FRONT, RIGHT_REAR, panelOf } from './panels';
 import { BUS, BUS_DOOR_PANES, BUS_PANES, BUS_WINDOWS, busDoorGeometry, busPaneAt } from './bus';
 import { Tumble } from './tumble';
 import type { Bits, Flames } from './fire';
@@ -24,8 +25,6 @@ import type { Terrain } from '../world/terrain';
 let seed = 0x6a09e6;
 const rnd = (): number => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
-/** The panels, as bits of WreckLook.look x: the bonnet, the left front and rear doors, the right front and rear. */
-const BONNET = 1, LEFT_FRONT = 2, LEFT_REAR = 4, RIGHT_FRONT = 8, RIGHT_REAR = 16, BOOT = 32;
 /**
  * Heat a car or bus soaks up from a fire beside it before it catches (ISSUES V36): a car burning
  * out flat against it sets it going in about 15 s, a smaller fire or a metre or two off takes
@@ -105,8 +104,11 @@ export function newWreck(v: { type: VehicleType; model: number }): Wreck {
   const s = v.type === VehicleType.Car ? carShape(v.model) : null;
   if (s) {
     w.shape.set(s.half, s.sill, s.belt, s.top);
-    w.doors.set(s.doors?.[0] ?? 0, s.doors?.[1] ?? 0, s.doors?.[2] ?? 0, s.bonnet?.[0] ?? 100);
-    w.boot.set(s.boot?.[0] ?? -100, 0, 0, 0);
+    w.doors.set(s.doors?.[0] ?? 0, s.doors?.[1] ?? 0, s.doors?.[2] ?? 0, s.lids.bonnet?.[0] ?? 100);
+    w.boot.set(s.lids.boot?.[0] ?? -100, s.lean[0], s.lean[1], s.lean[2]);
+    w.lid.set(s.lids.bonnet?.[1] ?? 100, s.lids.bonnet?.[2] ?? 0, s.lids.boot?.[1] ?? -100, s.lids.boot?.[2] ?? 0);
+    s.frame.forEach((f, i) => w.frame[i].set(f[0], f[1], f[2]));
+    w.frame[3].set(s.rearFrame, 0, 0);
   }
   return w;
 }
@@ -140,19 +142,20 @@ export function holdDoor(v: Vehicle, side: number, angle: number): void {
     return;
   }
   if (!h) {
+    const cut = panelFor(v, bit);
+    if (!cut) return;
     const own = newWreckLook();
     const [, z1, z2] = s.doors, len = z2 - z1;
-    const mesh = new THREE.Mesh(doorGeometry(v.model, side, true), vehicleMaterial(v.color, { wreck: own }));
-    mesh.position.set(side * s.half, 0, z2);
+    own.origin.copy(cut.origin);
+    const mesh = new THREE.Mesh(cut.skin, vehicleMaterial(v.color, { wreck: own, traits: traitsOf(v), lamps: v.lamps }));
+    mesh.position.copy(cut.origin);
     mesh.castShadow = true;
+    mesh.receiveShadow = v.object.receiveShadow;
     // Its window goes with it, unless it's broken; the body's own pane hides meanwhile.
     const was = panes.getComponent(pane);
-    if (was < 2) {
-      const pane = new THREE.BoxGeometry(0.008, s.top - s.belt - 0.06, len - 0.1);
-      // Lit as the body's own glass is, up its height (aHy).
-      pane.setAttribute('aHy', new THREE.Float32BufferAttribute(new Float32Array(pane.getAttribute('position').count).fill(0.75), 1));
-      const glass = new THREE.Mesh(pane, (doorGlass ??= vehicleGlassMaterial()));
-      glass.position.set(-side * 0.022, (s.belt + s.top) / 2 - 0.01, -len / 2);
+    if (was < 2 && cut.glass) {
+      const glass = new THREE.Mesh(cut.glass, (doorGlass ??= vehicleGlassMaterial()));
+      glass.name = 'pane';
       glass.renderOrder = 1;
       mesh.add(glass);
     }
@@ -212,60 +215,37 @@ export function shatter(v: Vehicle, n: number): void {
 
 const geometries = new Map<string, THREE.BufferGeometry>();
 
-/** Sets aHy as the car's own body has it (height up the body 0..1), so a panel off it is lit and dirtied the same. */
-function bodyHeights(g: THREE.BufferGeometry, model: number, dy = 0): THREE.BufferGeometry {
-  const box3 = carGeometry(model).body.boundingBox!, pos = g.getAttribute('position'), hy = g.getAttribute('aHy');
-  for (let i = 0; i < pos.count; i++) hy.setX(i, (pos.getY(i) + dy - box3.min.y) / Math.max(0.01, box3.max.y - box3.min.y));
-  return g;
+/** The body and the glass a loose car is drawn with now (its ordinary ones, or the fine tier's). */
+function drawnWith(v: Vehicle): { body: THREE.BufferGeometry; glass: THREE.BufferGeometry | null } {
+  const glass = v.object!.getObjectByName('glass') as THREE.Mesh | undefined;
+  return { body: v.object!.geometry, glass: glass?.geometry ?? null };
 }
+
+/** Panel `bit` of v cut out of the body it is drawn with (panels.ts): the same piece shut and hanging. */
+function panelFor(v: Vehicle, bit: number): ReturnType<typeof panelOf> {
+  const s = carShape(v.model);
+  if (!s || !v.object) return null;
+  const { body, glass } = drawnWith(v);
+  return panelOf(body, glass, s, bit);
+}
+
+/** The car's own wear, for the material of a panel off it (the same dirt and age as the body it came from; with its lamps' state, which carries its plate's number, the wear's patterns fall where the body has them). */
+const traitsOf = (v: Vehicle) => ({ value: v.traits ?? 0 });
 
 /**
- * A door of `model` on side s (+1 left), the front or rear one, built about its hinge: x out from
- * the side, y up as on the car, z back from the hinge along the door. Its skin and window frame in
- * the paint, the handle, the trim inside, the mirror on a front door.
+ * A car changed between its ordinary body and the fine one (fleet.ts setFine): the panels hanging on it are cut
+ * again from the body it is drawn with now.
  */
-function doorGeometry(model: number, s: number, front: boolean): THREE.BufferGeometry {
-  const key = `door${model}|${s}|${front ? 1 : 0}`;
-  let g = geometries.get(key);
-  if (g) return g;
-  const sh = carShape(model)!, [z0, z1, z2] = sh.doors!;
-  const len = front ? z2 - z1 : z1 - z0, t = 0.045, sill = sh.sill, belt = sh.belt, top = sh.top;
-  const parts = [
-    box(t, belt - sill, len, BODY, -s * t / 2, (sill + belt) / 2, -len / 2),
-    box(t * 0.8, 0.05, len, BODY, -s * t * 0.4, top - 0.025, -len / 2),
-    box(t * 0.8, top - belt, 0.05, BODY, -s * t * 0.4, (belt + top) / 2, -0.025),
-    box(t * 0.8, top - belt, 0.05, BODY, -s * t * 0.4, (belt + top) / 2, -len + 0.025),
-    box(0.03, 0.035, 0.15, BODY, s * 0.012, belt - 0.1, -len + 0.17),
-    box(0.012, Math.max(0.1, belt - sill - 0.12), Math.max(0.1, len - 0.12), CABIN, -s * (t + 0.006), (sill + belt) / 2, -len / 2),
-  ];
-  if (front) parts.push(box(0.17, 0.11, 0.08, BODY, s * 0.15, belt + 0.08, 0.06), box(0.08, 0.03, 0.05, DARK, s * 0.05, belt + 0.04, 0.06));
-  g = bodyHeights(merge(parts), model);
-  geometries.set(key, g);
-  return g;
-}
-
-/** The bonnet of `model`, flat, built about its hinge at the foot of the windscreen: z forward along it, its top at y 0. */
-function bonnetGeometry(model: number): THREE.BufferGeometry {
-  const key = `bonnet${model}`;
-  let g = geometries.get(key);
-  if (g) return g;
-  const sh = carShape(model)!, [z0, y0, z1, y1] = sh.bonnet!;
-  const L = Math.hypot(z1 - z0, y0 - y1), W = 2 * (sh.half - 0.06);
-  g = bodyHeights(merge([box(W, 0.04, L, BODY, 0, -0.02, L / 2), box(W * 0.9, 0.012, L * 0.9, TRIM, 0, -0.046, L / 2)]), model, y0);
-  geometries.set(key, g);
-  return g;
-}
-
-/** A saloon's boot lid, flat, built about its hinge at the foot of the rear window: back along -z, its top at y 0 (ISSUES V21). */
-function bootGeometry(model: number): THREE.BufferGeometry {
-  const key = `boot${model}`;
-  let g = geometries.get(key);
-  if (g) return g;
-  const sh = carShape(model)!, [z0, y0, z1, y1] = sh.boot!;
-  const L = Math.hypot(z1 - z0, y0 - y1), W = 2 * (sh.half - 0.06);
-  g = bodyHeights(merge([box(W, 0.04, L, BODY, 0, -0.02, -L / 2), box(W * 0.9, 0.012, L * 0.9, TRIM, 0, -0.046, -L / 2)]), model, y0);
-  geometries.set(key, g);
-  return g;
+export function rehang(v: Vehicle): void {
+  const w = v.wreck;
+  if (!w || !v.object || v.type !== VehicleType.Car) return;
+  for (const h of w.hinges) {
+    const cut = panelFor(v, h.bit);
+    if (!cut) continue;
+    h.mesh.geometry = cut.skin;
+    const pane = h.mesh.getObjectByName('pane') as THREE.Mesh | undefined;
+    if (pane && cut.glass) pane.geometry = cut.glass;
+  }
 }
 
 /** The empty boot under the lid: its floor and the spare wheel's well, dark. */
@@ -537,23 +517,21 @@ export class Wrecks {
   private hang(v: Vehicle, bit: number): Hinge | null {
     const w = v.wreck!, s = carShape(v.model);
     if (!s || !v.object) return null;
+    const cut = panelFor(v, bit);
+    if (!cut) return null;
     const own = newWreckLook();
-    const material = vehicleMaterial(v.color, { wreck: own });
-    let mesh: THREE.Mesh, side = 0, len = 0;
+    own.origin.copy(cut.origin);
+    const mesh = new THREE.Mesh(cut.skin, vehicleMaterial(v.color, { wreck: own, traits: traitsOf(v), lamps: v.lamps }));
+    mesh.position.copy(cut.origin);
+    let side = 0, len = 0;
     if (bit === BOOT) {
-      if (!s.boot) return null;
-      const [z0, y0, z1, y1] = s.boot;
-      mesh = new THREE.Mesh(bootGeometry(v.model), material);
-      mesh.position.set(0, y0, z0);
+      const [z0, y0, z1, y1] = s.boot!;
       len = Math.hypot(z1 - z0, y0 - y1);
       const well = new THREE.Mesh(bootWellGeometry(v.model), v.object.material as THREE.Material);
       well.name = 'boot-well';
       v.object.add(well);
     } else if (bit === BONNET) {
-      if (!s.bonnet) return null;
-      const [z0, y0, z1, y1] = s.bonnet;
-      mesh = new THREE.Mesh(bonnetGeometry(v.model), material);
-      mesh.position.set(0, y0, z0);
+      const [z0, y0, z1, y1] = s.bonnet!;
       len = Math.hypot(z1 - z0, y0 - y1);
       // What's underneath shows once it lifts.
       if (!w.engine) {
@@ -562,34 +540,27 @@ export class Wrecks {
         v.object.add(w.engine);
       }
     } else {
-      if (!s.doors) return null;
       side = bit === LEFT_FRONT || bit === LEFT_REAR ? 1 : -1;
-      const front = bit === LEFT_FRONT || bit === RIGHT_FRONT, [z0, z1, z2] = s.doors;
-      mesh = new THREE.Mesh(doorGeometry(v.model, side, front), material);
-      mesh.position.set(side * s.half, 0, front ? z2 : z1);
+      const front = bit === LEFT_FRONT || bit === RIGHT_FRONT, [z0, z1, z2] = s.doors!;
       len = front ? z2 - z1 : z1 - z0;
       // Its window goes with it.
       this.pane(v, side > 0 ? (front ? 2 : 3) : front ? 4 : 5, 2);
     }
     mesh.castShadow = true;
+    mesh.receiveShadow = v.object.receiveShadow;
     v.object.add(mesh);
     w.look.x |= bit;
     const h: Hinge = { bit, angle: bit === BONNET ? 0.1 : 0.05, rate: 0, mesh, look: own.look, side, len, since: 0 };
     w.hinges.push(h);
-    this.pose(h, s);
+    this.pose(h);
     return h;
   }
 
-  /** Turns a hinged panel to its angle. */
-  private pose(h: Hinge, s: { bonnet: [number, number, number, number] | null; boot: [number, number, number, number] | null } | null): void {
-    if (h.bit === BONNET && s?.bonnet) {
-      const [z0, y0, z1, y1] = s.bonnet;
-      h.mesh.rotation.x = Math.atan2(y0 - y1, z1 - z0) - h.angle;
-    } else if (h.bit === BOOT && s?.boot) {
-      // Back from its hinge: lying on the deck's slope, up it swings about the hinge.
-      const [z0, y0, z1, y1] = s.boot;
-      h.mesh.rotation.x = Math.atan2(y1 - y0, z0 - z1) + h.angle;
-    } else h.mesh.rotation.y = -h.side * h.angle;
+  /** Turns a hinged panel to its angle (cut from the body as it lies shut, panels.ts: unturned it is where the body had it). */
+  private pose(h: Hinge): void {
+    if (h.bit === BONNET) h.mesh.rotation.x = -h.angle;
+    else if (h.bit === BOOT) h.mesh.rotation.x = h.angle;
+    else h.mesh.rotation.y = -h.side * h.angle;
   }
 
   /** Tears a hanging panel off v: it tumbles away going as the car was, plus (out, up) m/s out from the car and up. */
@@ -880,7 +851,6 @@ export class Wrecks {
 
   /** The loose panels of v swing as it speeds up, slows and turns (and the wind takes them at speed); they come off. */
   private swing(v: Vehicle, w: Wreck, ax: number, ay: number, speed: number, dt: number): void {
-    const s = carShape(v.model);
     // Its acceleration in its own frame: forward and to its left (the panels feel the opposite).
     const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), lx = Math.cos(v.heading), ly = Math.sin(v.heading);
     // (A knock is a jolt that comes once; what swings them is the steady pull.)
@@ -920,7 +890,7 @@ export class Wrecks {
       }
       // At speed the wind tears off what flaps open.
       if (speed > (h.bit === BONNET ? 22 : 13) && h.angle > (h.bit === BONNET ? 0.8 : 0.45) && rnd() < dt * 0.6) { this.detach(v, h, h.side * 2, 2); continue; }
-      this.pose(h, s);
+      this.pose(h);
     }
   }
 

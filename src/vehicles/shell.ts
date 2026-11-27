@@ -124,6 +124,69 @@ export function smoothProfile(p: ([number, number] | [number, number, number])[]
 
 const smooth = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
 
+/** The nose (sg 1) or tail (-1) of a rounded profile at height y. */
+function endZOf(prof: Pt[], y: number, sg: number): number | null {
+  let best: number | null = null;
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const { z: z1, y: y1 } = prof[i], { z: z2, y: y2 } = prof[i + 1];
+    if ((y - y1) * (y - y2) > 0 || y1 === y2) continue;
+    const z = z1 + ((z2 - z1) * (y - y1)) / (y2 - y1);
+    if (Math.sign(z) === sg && (best === null || z * sg > best * sg)) best = z;
+  }
+  return best;
+}
+
+/** The top of a rounded profile over z (the bonnet, roof, boot), no lower than `bottom`. */
+function topYOf(prof: Pt[], z: number, bottom: number): number {
+  let y = bottom;
+  for (let i = 0; i + 1 < prof.length; i++) {
+    const { z: z1, y: y1 } = prof[i], { z: z2, y: y2 } = prof[i + 1];
+    if ((z - z1) * (z - z2) <= 0 && z1 !== z2) y = Math.max(y, y1 + ((y2 - y1) * (z - z1)) / (z2 - z1));
+  }
+  return y;
+}
+
+/** Half the gap between the two panes either side of a rear door's window divider (m; the black round each pane's edge makes it some 3.6 cm across). */
+const DIVIDER = 0.006;
+
+/**
+ * Where a rear door's window has its upright divider (z, unscaled), or null. A side window that runs on past the rear
+ * door's shut line (a saloon's and a fastback's into the rear pillar, a hatchback's and an MPV's to the next pillar far
+ * behind) is two panes on a real car: the door's own, which ends in an upright bar at the shut line, and a fixed
+ * quarter light behind it on the body. Without the bar the door's window frame had nowhere to end when the door was
+ * cut out of the body (panels.ts). None where a pillar stands at the shut line or within 20 cm behind it (the SUVs),
+ * nor on a car with no rear doors.
+ */
+export function rearDivider(S: CarDef): number | null {
+  if (S.doors.length < 3) return null;
+  const z0 = S.doors[S.doors.length - 3];
+  if (S.pillars.some((q) => z0 - q > -0.1 && z0 - q < 0.2) || z0 < Math.min(S.glass[0][0], S.glass[1][0]) + 0.15) return null;
+  return z0;
+}
+
+/**
+ * Where a car's lids are cut (unscaled, before the cab's shift): the bonnet's shut lines across at the foot of the
+ * windscreen (`cowl`) and across the nose (`nose`), `x` out either side; the boot lid's across the deck, across the
+ * tail, and either side. Straight lines on the finished body (not curving in with it towards the ends), so that the
+ * shader which takes a lid out of the body and the cutter which makes the lid of it (panels.ts) can say the same
+ * with planes. `top`: the top of the rounded profile; `crown`: how far the roof's edge sits under its middle.
+ * Null: the car has no such lid (the nose too short, a hatch's tail). Worked out here from the car's numbers alone,
+ * so cars.ts carShape has them without building anything.
+ */
+export function lidLines(S: CarDef): { top: number; crown: number; bonnet: { cowl: number; nose: number; x: number } | null; boot: { deck: number; tail: number; x: number } | null } {
+  const prof = smoothProfile(S.profile, 2, S.round ?? 0.12);
+  const half = S.wid / 2, L = S.len / 2, truck = S.extra === 'truck';
+  const top = Math.max(...prof.map((p) => p.y)), bottom = Math.min(...prof.map((p) => p.y));
+  const ly = S.lampY ?? 0.73, ty = (S.tailY ?? 0.9) - 0.07;
+  const cowl = S.glass[3][0] + 0.04, nose = (endZOf(prof, ly + 0.1, 1) ?? L - 0.2) - 0.03;
+  const tailTop = topYOf(prof, -L + 0.02, bottom), deck = S.glass[0][0] - 0.03, endTop = endZOf(prof, Math.max(ty + 0.1, tailTop - 0.04), -1);
+  return {
+    top, crown: S.crown ?? 0.035,
+    bonnet: !truck && nose - cowl > 0.4 ? { cowl, nose, x: half - 0.13 } : null,
+    boot: S.rearGlass !== false && !truck && endTop !== null && deck - endTop > 0.18 ? { deck, tail: endTop + 0.03, x: half - 0.12 } : null,
+  };
+}
+
 /** Triangles of one colour and kind, with their own normals. */
 export class Mesh {
   pos: number[] = [];
@@ -178,6 +241,8 @@ const ARCH_GAP = 0.05;
 const END_REACH = 0.55;
 /** The modern slit headlamp's size against how it was first drawn (across, up). */
 const SLIT: [number, number] = [1.2, 1.18];
+/** The most a number plate leans back with the body it is on (rad). */
+const PLATE_LEAN = 0.3;
 /** How far the fine body's skin round a pocket stands off the body under it (m). */
 const SKIN = 0.003;
 
@@ -238,7 +303,12 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
   const section = (y: number): number => {
     const t = THREE.MathUtils.clamp((y - bottom) / Math.max(0.1, belt - bottom), 0, 1);
     let k = 1 - 0.028 * (1 - smooth(0, 0.6, t)) ** 2 - 0.016 * smooth(0.8, 1, t);
-    if (creaseY !== null) k += 0.004 * smooth(creaseY - 0.004, creaseY + 0.004, y);
+    // The shoulder's crease: a step out along it, and under it the side drawn in a little, easing back out a hand's
+    // breadth lower (ISSUES V49: at 4 mm the line hardly showed and the sides read as blown up; the car is no wider).
+    if (creaseY !== null) {
+      const over = smooth(creaseY - 0.004, creaseY + 0.004, y);
+      k += 0.004 * over - 0.007 * (1 - over) * smooth(creaseY - 0.2, creaseY, y);
+    }
     return k;
   };
   /** Out over the wheels (the wings flared round the arches). */
@@ -527,7 +597,15 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
   const opening = clip(clip(clip(frame, 'z', gz0, true), 'z', gz1, false), 'y', belt + 0.03, true);
   const cuts = [gz0, ...S.pillars.flatMap((z) => [z - 0.05, z + 0.05]), gz1];
   // The side windows: between the pillars, or only over the stretches given (an ambulance's), no higher than winTop.
-  const spans: [number, number][] = S.windows ?? Array.from({ length: cuts.length / 2 }, (_, i) => [cuts[2 * i], cuts[2 * i + 1]] as [number, number]);
+  const spans: [number, number][] = (S.windows ?? Array.from({ length: cuts.length / 2 }, (_, i) => [cuts[2 * i], cuts[2 * i + 1]] as [number, number])).map((q) => [q[0], q[1]] as [number, number]);
+  // The rear door's window divider (rearDivider): the pane it stands in becomes two (not on the stand-in for afar).
+  const div = simple ? null : rearDivider(S);
+  if (div !== null) {
+    const i = spans.findIndex(([za, zb]) => div - DIVIDER > za + 0.08 && div + DIVIDER < zb - 0.08);
+    if (i >= 0) spans.splice(i, 1, [spans[i][0], div - DIVIDER], [div + DIVIDER, spans[i][1]]);
+  }
+  /** How far a pane's edge is drawn in: less along the divider, which is a narrow bar, than round the rest. */
+  const edgeIn = (d: number) => (a: Pt, b: Pt) => (div !== null && Math.abs(a.z - b.z) < 1e-6 && Math.abs(Math.abs(a.z - div) - DIVIDER) < 1e-6 ? d * 0.35 : d);
   const panes: Pt[][] = [];
   for (const [za, zb] of spans) {
     let pane = clip(clip(frame, 'z', za, true), 'z', zb, false);
@@ -536,11 +614,12 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     if (pane.length >= 3 && Math.abs(area(pane)) > 0.01) panes.push(area(pane) < 0 ? pane.reverse() : pane);
   }
   const shrink = (p: Pt[], d: number) => inset(area(p) < 0 ? [...p].reverse() : p, () => d);
+  const shrinkPane = (p: Pt[], d: number) => inset(area(p) < 0 ? [...p].reverse() : p, edgeIn(d));
   if (simple || opening.length < 3 || S.windows) {
     // Windows cut straight into the panels (a van's), each in a black rubber surround.
     if (simple || !S.windows) holeySide(upperC, panes, paint, true);
     else {
-      const inner = panes.map((p) => shrink(p, 0.025)).filter((p) => p.length >= 3 && area(p) > 0.004);
+      const inner = panes.map((p) => shrinkPane(p, 0.025)).filter((p) => p.length >= 3 && area(p) > 0.004);
       holeySide(upperC, panes, paint, true);
       panes.forEach((p, i) => { if (inner[i]) holeySide(p, [inner[i]], black, false); });
       panes.splice(0, panes.length, ...inner);
@@ -556,7 +635,7 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     const seal = mesh('#050506', KIND.trim), pillar = mesh('#0a0b0c', KIND.chrome);
     holeySide(op, [inner], S.trim === 'chrome' ? chrome : seal, false);
     const ok = (p: Pt[]) => p.length >= 3 && area(p) > 0.004;
-    const mid = panes.map((p) => shrink(p, 0.018)), glassIn = panes.map((p) => shrink(p, 0.034));
+    const mid = panes.map((p) => shrinkPane(p, 0.018)), glassIn = panes.map((p) => shrinkPane(p, 0.034));
     const keep = panes.map((_, i) => ok(mid[i]) && ok(glassIn[i]));
     if (S.pillarsPaint) {
       // The pillars in the paint, a black line round each window.
@@ -595,25 +674,9 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
   const parts: THREE.BufferGeometry[] = [];
   const plates: THREE.BufferGeometry[] = [];
   /** The nose (sg 1) or tail (-1) of the profile at height y. */
-  const endZ = (y: number, sg: number): number | null => {
-    let best: number | null = null;
-    for (let i = 0; i + 1 < prof.length; i++) {
-      const { z: z1, y: y1 } = prof[i], { z: z2, y: y2 } = prof[i + 1];
-      if ((y - y1) * (y - y2) > 0 || y1 === y2) continue;
-      const z = z1 + ((z2 - z1) * (y - y1)) / (y2 - y1);
-      if (Math.sign(z) === sg && (best === null || z * sg > best * sg)) best = z;
-    }
-    return best;
-  };
+  const endZ = (y: number, sg: number): number | null => endZOf(prof, y, sg);
   /** The top of the profile over z (the bonnet, roof, boot). */
-  const topY = (z: number): number => {
-    let y = bottom;
-    for (let i = 0; i + 1 < prof.length; i++) {
-      const { z: z1, y: y1 } = prof[i], { z: z2, y: y2 } = prof[i + 1];
-      if ((z - z1) * (z - z2) <= 0 && z1 !== z2) y = Math.max(y, y1 + ((y2 - y1) * (z - z1)) / (z2 - z1));
-    }
-    return y;
-  };
+  const topY = (z: number): number => topYOf(prof, z, bottom);
   /** The nose (sg 1) or tail at (x, y), rolled back round the fillet at the sides. */
   const endAt = (x: number, y: number, sg: number): V3 | null => {
     let z = endZ(y, sg);
@@ -687,12 +750,23 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
       m.tri(a.clone().sub(sa), b.clone().add(sb), a.clone().add(sa), na, nb, na);
     }
   };
-  /** Puts `g` (built facing +z) on the nose or tail at (x, y), `out` proud of it; `upright` keeps it straight up. */
-  const stick = (g: THREE.BufferGeometry, x: number, y: number, sg: number, out = 0.01, upright = false): boolean => {
+  /** Puts `g` (built facing +z) on the nose or tail at (x, y), `out` proud of it; `upright` (half its height, m): a plate, kept near upright. */
+  const stick = (g: THREE.BufferGeometry, x: number, y: number, sg: number, out = 0.01, upright: number | false = false): boolean => {
     const P0 = endAt(x, y, sg);
     if (!P0) return false;
     const at = (dx: number, dy: number) => endAt(x + dx, y + dy, sg) ?? P0;
-    const tx = at(0.03, 0).sub(at(-0.03, 0)), ty = upright ? V(0, 0.06, 0) : at(0, 0.03).sub(at(0, -0.03));
+    const tx = at(0.03, 0).sub(at(-0.03, 0)), ty = at(0, 0.03).sub(at(0, -0.03));
+    if (upright) {
+      // Leaning back with the body it is on, as a plate screwed to a bumper does, but no further than PLATE_LEAN: stood
+      // straight up on a nose that leans, it hung in the air a few centimetres off it ("车牌像浮在车外", ISSUES V49).
+      ty.normalize();
+      const lean = Math.acos(THREE.MathUtils.clamp(ty.y, -1, 1));
+      if (lean > PLATE_LEAN) {
+        ty.lerp(V(0, 1, 0), 1 - PLATE_LEAN / lean).normalize();
+        // (Its lower or upper edge would be in the body by this much: out it comes.)
+        out += (upright as number) * Math.tan(lean - PLATE_LEAN);
+      }
+    }
     const nz = new THREE.Vector3().crossVectors(tx, ty).normalize().multiplyScalar(sg);
     if (nz.z * sg < 0) nz.negate();
     const ny = ty.normalize(), nx = new THREE.Vector3().crossVectors(ny, nz).normalize();
@@ -1233,7 +1307,7 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     const code = S.plateStyle !== undefined ? plateCode(S.plateStyle) : plateCode(PLATE_STYLE.blue);
     const p = simple ? plateFace(0.44, 0.14, 0.02, code) : merge([box(0.46, 0.15, 0.02, PLATE_EDGE, 0, 0, 0), plateFace(0.42, 0.12, 0.02, code, 0, 0, 0.004)]);
     p.userData.plate = true;
-    stick(p, 0, y, sg, 0.035, true);
+    stick(p, 0, y, sg, 0.013, 0.075);
   };
   plate(1, (S.plateY ?? 0.5) - 0.055);
   if (rearGlass && !truck) plate(-1, (S.rearPlateY ?? 0.66) - 0.055);
@@ -1303,12 +1377,19 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
       }
     }
     // The bonnet's shut lines (across at the foot of the windscreen, back along both wings) and the boot's or tailgate's.
-    const cowl = S.glass[3][0] + 0.04;
-    const noseTop = (endZ(ly + 0.1, 1) ?? L - 0.2) - 0.03;
-    if (!truck && noseTop - cowl > 0.4) {
-      const bx = half - 0.13;
-      ribbon(black, (t) => [-bx + 2 * bx * t, cowl], topSurf, () => V(0, 1, 0), 0.005, 0.0015, 12);
-      for (const s of [-1, 1]) ribbon(black, (t) => [s * bx, cowl + (noseTop - cowl) * t], topSurf, () => V(0, 1, 0), 0.005, 0.0015, 10);
+    // Straight on the finished body (lidLines): where the lid is cut out of it when it opens (panels.ts). The fine
+    // body has none drawn: its lids' lines are grooves cut into it afterwards (cars.ts, panels.ts carveLids).
+    const lids = lidLines(S);
+    /** The point of the top that the body's form puts at (X, Z). */
+    const onTop = (X: number, Z: number): UV => {
+      let x = X, z = Z;
+      for (let i = 0; i < 6; i++) { const p = form(x, topY(z), z); x += X - p.x; z += Z - (p.z - dz); }
+      return [x, z];
+    };
+    if (lids.bonnet && !fine) {
+      const { cowl, nose, x: bx } = lids.bonnet;
+      ribbon(black, (t) => onTop(-bx + 2 * bx * t, cowl), topSurf, () => V(0, 1, 0), 0.005, 0.0015, 12);
+      for (const s of [-1, 1]) ribbon(black, (t) => onTop(s * bx, cowl + (nose - cowl) * t), topSurf, () => V(0, 1, 0), 0.005, 0.0015, 10);
     }
     if (rearGlass && !truck) {
       const tailTop = topY(-L + 0.02), deck = S.glass[0][0] - 0.03, endTop = endZ(Math.max(ty + 0.1, tailTop - 0.04), -1);
@@ -1317,9 +1398,10 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
       // Down the tail inside the lamps, and across above the bumper.
       for (const s of [-1, 1]) ribbon(black, (t) => [s * bw, ly0 + (Math.min(boot ? tailTop - 0.03 : belt, ty + 0.12) - ly0) * t], noseSurf(-1), (u) => noseRef(-1, u), 0.005, 0.004, 6);
       ribbon(black, (t) => [-bw + 2 * bw * t, ly0], noseSurf(-1), (u) => noseRef(-1, u), 0.005, 0.004, 8);
-      if (boot) {
-        ribbon(black, (t) => [-(half - 0.12) + 2 * (half - 0.12) * t, deck], topSurf, () => V(0, 1, 0), 0.005, 0.0015, 12);
-        for (const s of [-1, 1]) ribbon(black, (t) => [s * (half - 0.12), deck + (endTop! + 0.03 - deck) * t], topSurf, () => V(0, 1, 0), 0.005, 0.0015, 6);
+      if (lids.boot && !fine) {
+        const { deck: dk, tail, x: bx } = lids.boot;
+        ribbon(black, (t) => onTop(-bx + 2 * bx * t, dk), topSurf, () => V(0, 1, 0), 0.005, 0.0015, 12);
+        for (const s of [-1, 1]) ribbon(black, (t) => onTop(s * bx, dk + (tail - dk) * t), topSurf, () => V(0, 1, 0), 0.005, 0.0015, 6);
       }
       // The boot's handle bar with the reversing camera, over the plate.
       decal(S.trim === 'chrome' ? chrome : black, roundRect(-0.2, ly0 - 0.035, 0.2, ly0 - 0.005, 0.01, 2), noseSurf(-1), (u) => noseRef(-1, u), 0.005);
@@ -1332,7 +1414,10 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
     }
     // Door mirrors: a short arm, a rounded housing in the paint (black on the grand ones), the glass, and (modern ones) an indicator along it.
     for (const s of [-1, 1]) {
-      const mz = S.mirrorZ ?? Math.max(...S.glass.map((q) => q[0])) - 0.1, my = belt + 0.07, mx = sideX(belt, mz);
+      // (On the door, behind its front shut line: one that reached forward of the line the door hinges on swung in
+      // through the windscreen's pillar as the door opened. One well ahead of the door stays where it is, on the body.)
+      const mz0 = S.mirrorZ ?? Math.max(...S.glass.map((q) => q[0])) - 0.1, doorFront = S.doors.length >= 2 ? Math.max(...S.doors) : null;
+      const mz = doorFront !== null && mz0 < doorFront + 0.12 ? Math.min(mz0, doorFront - 0.09) : mz0, my = belt + 0.07, mx = sideX(belt, mz);
       const k = THREE.MathUtils.clamp(S.wid / 1.78, 0.7, 1.1);
       if (fine) {
         // A shaped shell, round in front and flat behind where its glass is set in a black rim, on a short foot.
@@ -1340,9 +1425,12 @@ export function carShell(S: CarDef, dz: number, simple: boolean, seat: V3, fine 
         // (Swept back towards its outer end: a shear along the car by how far out.)
         const sweep = new THREE.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, -s * 0.16, 0, 1, 0, 0, 0, 0, 1);
         const put = (g: THREE.BufferGeometry) => g.applyMatrix4(sweep).translate(cxm, cym, czm);
-        parts.push(put(roundedBox(0.2 * k, 0.118 * k, 0.082 * k, 0.036 * k, S.mirrors === 'black' ? DARK : BODY)));
-        const pane = (w: number, hh: number, c: string, z: number, kind?: number) => put(part(new THREE.ShapeGeometry(new THREE.Shape(roundRect(-w * k, -hh * k, w * k, hh * k, 0.026 * k, 3).map(([u, v]) => new THREE.Vector2(u, v)))).rotateY(Math.PI), c, 0, 0, z * k, kind));
-        parts.push(pane(0.09, 0.05, '#0c0c0d', -0.0418), pane(0.08, 0.041, '#5b666e', -0.0428, KIND.chrome));
+        // (Flatter and squarer at the corners than it was, its underside a black cap: round all over and all in the paint
+        // it read as a white egg on a stalk, ISSUES V49.)
+        parts.push(put(roundedBox(0.2 * k, 0.104 * k, 0.07 * k, 0.02 * k, S.mirrors === 'black' ? DARK : BODY, 0, 0.006 * k, 0.004 * k)));
+        parts.push(put(roundedBox(0.192 * k, 0.034 * k, 0.074 * k, 0.012 * k, DARK, 0, -0.04 * k, 0.003 * k)));
+        const pane = (w: number, hh: number, c: string, z: number, kind?: number) => put(part(new THREE.ShapeGeometry(new THREE.Shape(roundRect(-w * k, -hh * k, w * k, hh * k, 0.016 * k, 3).map(([u, v]) => new THREE.Vector2(u, v)))).rotateY(Math.PI), c, 0, 0.006 * k, z * k, kind));
+        parts.push(pane(0.09, 0.044, '#0c0c0d', -0.0318), pane(0.082, 0.037, '#5b666e', -0.0328, KIND.chrome));
         parts.push(roundedBox(0.1 * k, 0.03 * k, 0.06 * k, 0.011 * k, DARK, s * (mx + 0.04 * k), my - 0.032, czm + 0.002));
         if (modern) parts.push(put(box(0.1 * k, 0.008, 0.01, AMBER, s * 0.02 * k, -0.012 * k, 0.04 * k, KIND.indicator)));
         continue;

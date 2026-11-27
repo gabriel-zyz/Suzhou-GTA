@@ -4,7 +4,8 @@ import {
   BIKE as BIKE_NUMBERS, beam, box, indexed, merge, part, plateFace,
 } from './parts';
 import { PLATE_STYLE, plateCode, signCode, type Sign } from './plates';
-import { carShell, sideSign, type Rim } from './shell';
+import { carShell, lidLines, sideSign, type Rim } from './shell';
+import { carveLids } from './panels';
 import { PROP, packTraits } from './traits';
 
 // The cars (ISSUES V10): saloons, hatchbacks, SUVs, MPVs, the round little two-door electric cars,
@@ -680,6 +681,14 @@ export interface CarShape {
   back: [number, number] | null;
   /** A saloon's boot lid, from its hinge at the foot of the rear window (z, y) back to the tail (z, y) (ISSUES V21); none on a hatch, an SUV, a van. */
   boot: [number, number, number, number] | null;
+  /** How the glasshouse leans in: by this share of the half width at the profile's top (`[share, that top, the roof's crown]`). */
+  lean: [number, number, number];
+  /** Where the lids are cut out of the body (shell.ts lidLines; scaled): the bonnet's z at the cowl and across the nose and its half width; the boot lid's z across the deck and the tail and its half width. */
+  lids: { bonnet: [number, number, number] | null; boot: [number, number, number] | null };
+  /** The glasshouse's outline from the side, three lines (the rear screen's, the roof's, the windscreen's; scaled): each `[n.z, n.y, c]`, a point (z, y) being n.z * z + n.y * y - c inside it (panels.ts: a door's window frame keeps inside these). */
+  frame: [number, number, number][];
+  /** How far back a rear door's window frame reaches (z): its lower shut line (where its window's divider stands), or the pillar just behind it; -100: no rear door. */
+  rearFrame: number;
 }
 
 const shapes: (CarShape | null)[] = [];
@@ -693,7 +702,33 @@ export function carShape(model: number): CarShape | null {
   const doors: [number, number, number] | null = d.length >= 3 ? [d[d.length - 3], d[d.length - 2], d[d.length - 1]] : d.length === 2 ? [d[0], d[0], d[1]] : null;
   const z0 = S.glass[3][0], z1 = S.len / 2 - 0.12;
   const bonnet: [number, number, number, number] | null = z1 - z0 > 0.5 && S.extra !== 'truck' ? [(z0 + dz) * k, S.glass[3][1] * k, (z1 + dz) * k, roofAt(S, z1) * k] : null;
+  const boot = ((): [number, number, number, number] | null => {
+    const zh = S.glass[0][0] - 0.03, zt = -S.len / 2 + 0.08;
+    if (S.rearGlass === false || S.extra === 'truck' || zh - zt < 0.4 || S.glass[0][1] > S.belt + 0.06) return null;
+    return [(zh + dz) * k, roofAt(S, zh) * k, (zt + dz) * k, roofAt(S, zt) * k];
+  })();
+  // (Where the shut lines are drawn; a car with a lid but no lines drawn for it is cut as it was before there were any.)
+  const lines = lidLines(S);
   return (shapes[model] = {
+    lean: [S.tumble, lines.top * k, lines.crown * k],
+    // A rear door's window frame ends with its own pane: at its lower shut line, where a window that runs on has its
+    // upright divider (shell.ts rearDivider: the front half of the bar goes with the door, the quarter light behind
+    // stays on the body), or at the pillar that stands within 20 cm behind the shut line (the SUVs). No rear door: -100.
+    rearFrame: (() => {
+      if (!doors || d.length < 3) return -100;
+      const z0 = d[d.length - 3], behind = S.pillars.filter((q) => z0 - q > -0.1 && z0 - q < 0.2);
+      return ((behind.length ? Math.max(...behind) : z0) + dz) * k;
+    })(),
+    frame: [0, 1, 2].map((i): [number, number, number] => {
+      const a = S.glass[i], b = S.glass[i + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      // (Round the top from the tail forward: inside is on the right of each edge.)
+      const nz = (b[1] - a[1]) / l, ny = -(b[0] - a[0]) / l;
+      return [nz, ny, (nz * (a[0] + dz) + ny * a[1]) * k];
+    }),
+    lids: {
+      bonnet: bonnet ? (lines.bonnet ? [(lines.bonnet.cowl + dz) * k, (lines.bonnet.nose + dz) * k, lines.bonnet.x * k] : [bonnet[0] + 0.02, 100, (S.wid / 2) * k - 0.06]) : null,
+      boot: boot ? (lines.boot ? [(lines.boot.deck + dz) * k, (lines.boot.tail + dz) * k, lines.boot.x * k] : [boot[0] - 0.02, -100, (S.wid / 2) * k - 0.06]) : null,
+    },
     half: (S.wid / 2) * k,
     sill: Math.max(S.wr + 0.05, S.profile[0][1] + 0.08) * k,
     belt: S.belt * k,
@@ -702,12 +737,20 @@ export function carShape(model: number): CarShape | null {
     bonnet,
     screen: [((S.glass[2][0] + S.glass[3][0]) / 2 + dz) * k, ((S.glass[2][1] + S.glass[3][1]) / 2) * k],
     back: S.rearGlass === false ? null : [((S.glass[0][0] + S.glass[1][0]) / 2 + dz) * k, ((S.glass[0][1] + S.glass[1][1]) / 2) * k],
-    boot: (() => {
-      const zh = S.glass[0][0] - 0.03, zt = -S.len / 2 + 0.08;
-      if (S.rearGlass === false || S.extra === 'truck' || zh - zt < 0.4 || S.glass[0][1] > S.belt + 0.06) return null;
-      return [(zh + dz) * k, roofAt(S, zh) * k, (zt + dz) * k, roofAt(S, zt) * k] as [number, number, number, number];
-    })(),
+    boot,
   });
+}
+
+/**
+ * The creases folded into a car's bonnet on its fine body (ISSUES V49: the bodies read as blown up, with no hard
+ * lines), as shares of the bonnet's half width: a grand car's one spine down the middle, a sports car's pair far out
+ * over the wings, the ordinary ones' pair either side of the middle; the smooth-nosed electric cars, the little
+ * round ones and the vans none.
+ */
+function bonnetCreases(S: CarDef): number[] {
+  if (S.front === 'closed' || S.front === 'none' || S.extra === 'truck' || S.wid < 1.6) return [];
+  if (S.trim === 'chrome') return [0];
+  return S.h < 1.3 ? [-0.62, 0.62] : [-0.44, 0.44];
 }
 
 /** The roof's height over z (the profile's top there). */
@@ -795,8 +838,13 @@ function buildCar(S: CarDef): CarGeometry {
   if (T) farParts.push(...truckBody(S, T, true));
   for (const [x, z] of wheelsOf(S)) {
     farParts.push(part(new THREE.CylinderGeometry(S.wr, S.wr, 0.22, 10, 1, true).rotateZ(Math.PI / 2), RUBBER, x, S.wr, z));
-    // The rim's face on the outside, lighter.
-    farParts.push(part(new THREE.CircleGeometry(S.wr * 0.66, 8).rotateY(Math.sign(x) * Math.PI / 2), '#8f949a', x + Math.sign(x) * 0.112, S.wr, z, KIND.rim));
+    // The tyre's wall and the rim's face on the outside: a lighter ring, dark between the spokes inside it, the hub
+    // (one pale disc from the tyre's edge in read as a white plate on the cars in the background, ISSUES V49).
+    const sx = Math.sign(x), face = (g: THREE.BufferGeometry, color: string, out: number, kind?: number) => part(g.rotateY(sx * Math.PI / 2), color, x + sx * out, S.wr, z, kind);
+    farParts.push(face(new THREE.RingGeometry(S.wr * 0.64, S.wr * 0.985, 10, 1), RUBBER, 0.108));
+    farParts.push(face(new THREE.CircleGeometry(S.wr * 0.66, 8), '#8f949a', 0.11, KIND.rim));
+    farParts.push(face(new THREE.CircleGeometry(S.wr * 0.52, 8), '#232528', 0.112, KIND.trim));
+    farParts.push(face(new THREE.CircleGeometry(S.wr * 0.17, 6), '#8f949a', 0.114, KIND.rim));
   }
   const far = scale(merge(farParts));
   // The parked cars' look with solid glass is only for the dev pages: built when asked for.
@@ -815,8 +863,11 @@ function buildCar(S: CarDef): CarGeometry {
   const fineOf = () => {
     const sh = carShell(S, dz, false, seatOf(S), true);
     const all = [...sh.parts, ...(T ? truckBody(S, T, false) : []), ...sh.cabin, ...sh.plates.map((p) => recolor(p.clone(), greenDefault))];
-    const b = heightsOf(scale(merge(all)), body);
+    let b = heightsOf(scale(merge(all)), body);
     if (greenDefault) dropPipe(b);
+    // (The bonnet's and the boot lid's shut lines: grooves along where the lids are cut out of the body.)
+    const shape = carShape(CARS.indexOf(S));
+    if (shape) b = carveLids(b, shape, bonnetCreases(S));
     return { body: indexed(b), glass: indexed(heightsOf(scale(merge(sh.glass)), glass)) };
   };
   return {

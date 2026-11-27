@@ -34,7 +34,9 @@ import { HEADLAMPS, setNight } from '../world/night';
 import { lateness } from '../world/shopLayouts';
 import type { GraphEdge } from '../world/roadGraph';
 import { CARS, carGeometry, carLayout, carShape } from '../vehicles/cars';
+import { BONNET, BOOT, LEFT_FRONT, LEFT_REAR, RIGHT_FRONT, RIGHT_REAR, panelOf, regions } from '../vehicles/panels';
 import { massOf, sizeOf } from '../vehicles/fleet';
+import { holdDoor } from '../vehicles/wreck';
 import { reseedLooks } from '../vehicles/traffic';
 import { hoardings } from '../world/boundary';
 import { quality } from '../quality';
@@ -2101,6 +2103,61 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       // （包围盒各边差 4 cm 以内：后视镜、把手这些小件形状不同），换的时候才不跳；没有坏点。
       const overFine: string[] = [];
       let fineBody = 0, fineWhole = 0, fineWheel = 0, fineOff = 0, fineCars = 0;
+      let panelsCut = 0;
+      const PANEL_BITS = [BONNET, LEFT_FRONT, LEFT_REAR, RIGHT_FRONT, RIGHT_REAR, BOOT];
+      const PANEL_NAMES: Record<number, string> = { [BONNET]: '引擎盖', [LEFT_FRONT]: '左前门', [LEFT_REAR]: '左后门', [RIGHT_FRONT]: '右前门', [RIGHT_REAR]: '右后门', [BOOT]: '后备厢盖' };
+      /** What is wrong with panel `bit` cut out of `body` ('' nothing; null: the car has no such panel). */
+      const panelFault = (body: THREE.BufferGeometry, glass: THREE.BufferGeometry, sh: NonNullable<ReturnType<typeof carShape>>, bit: number): string | null => {
+        const panel = panelOf(body, glass, sh, bit);
+        if (!regions(sh, bit).length) return panel ? '这种车没有这一件，却切出来了' : null;
+        if (!panel || panel.own < 40) return '没切出来';
+        const lid = bit === BONNET || bit === BOOT, side = bit === LEFT_FRONT || bit === LEFT_REAR ? 1 : -1;
+        // (The panel's points back in the body's space, in 1 mm cells; a body's point is on the panel if one lies within 0.05 mm of it.)
+        const pp = panel.skin.getAttribute('position'), o = panel.origin, CELL = 1e-3, NEAR = 5e-5;
+        const cells = new Map<string, number[]>();
+        for (let i = 0; i < panel.own * 3; i++) {
+          const x = pp.getX(i) + o.x, y = pp.getY(i) + o.y, z = pp.getZ(i) + o.z, k = `${Math.floor(x / CELL)},${Math.floor(y / CELL)},${Math.floor(z / CELL)}`;
+          let c = cells.get(k);
+          if (!c) cells.set(k, (c = []));
+          c.push(x, y, z);
+        }
+        const onPanel = (x: number, y: number, z: number) => {
+          for (let a = Math.floor((x - NEAR) / CELL); a <= Math.floor((x + NEAR) / CELL); a++) for (let b = Math.floor((y - NEAR) / CELL); b <= Math.floor((y + NEAR) / CELL); b++) for (let c = Math.floor((z - NEAR) / CELL); c <= Math.floor((z + NEAR) / CELL); c++) {
+            const q = cells.get(`${a},${b},${c}`);
+            if (q) for (let i = 0; i < q.length; i += 3) if (Math.abs(q[i] - x) < NEAR && Math.abs(q[i + 1] - y) < NEAR && Math.abs(q[i + 2] - z) < NEAR) return true;
+          }
+          return false;
+        };
+        // The body's own points well inside the region: each is on the panel where the body has it; how far they spread across the panel's thickness.
+        const bp = body.getAttribute('position'), bn = body.getAttribute('normal'), kind = body.getAttribute('aKind');
+        let missing = 0, inside = 0, lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < bp.count; i++) {
+          const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+          if (!regions(sh, bit).some((r) => r.every((at) => at(x, y, z, bn.getY(i), kind.getX(i)) > 2e-4))) continue;
+          inside++;
+          if (!onPanel(x, y, z)) missing++;
+          if (kind.getX(i) !== KIND.paint) continue;
+          if (lid) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+          else if (bn.getX(i) * side > 0.7 && y > sh.sill + 0.05 && y < sh.belt - 0.05) { lo = Math.min(lo, x * side); hi = Math.max(hi, x * side); }
+        }
+        // 门不伸出它的门缝（返修：后门窗框曾悬出门缝后面 0.77 m）：挂件上车身原有的点，前后都不超出这扇门的两道门缝 3 cm；
+        // 只有门缝后面 20 cm 内立着柱子的后门，窗框可以到那根柱子。按车的数据算，不按裁切用的范围算。
+        if (!lid && sh.doors) {
+          const front = bit === LEFT_FRONT || bit === RIGHT_FRONT, [d0, d1, d2] = sh.doors, def = CARS[CARS.findIndex((_c, i) => carShape(i) === sh)];
+          const z0u = def.doors[def.doors.length - 3], pillarBehind = !front && def.doors.length >= 3 && def.pillars.some((q) => z0u - q > -0.1 && z0u - q < 0.2);
+          const from = (front ? d1 : d0) - (pillarBehind ? 0.22 : 0.03), to = (front ? d2 : d1) + 0.03;
+          let zmin = Infinity, zmax = -Infinity;
+          for (let i = 0; i < panel.own * 3; i++) { const z = pp.getZ(i) + o.z; zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+          if (zmin < from || zmax > to) return `伸出门缝：挂件前后 ${zmin.toFixed(2)}–${zmax.toFixed(2)} m，门缝 ${(front ? d1 : d0).toFixed(2)}–${(front ? d2 : d1).toFixed(2)} m`;
+        }
+        if (inside < 30) return `车身上这一块只有 ${inside} 个点`;
+        if (missing) return `车身上这一块有 ${missing}/${inside} 个点不在挂着的那一件上（不转时和车身对不上）`;
+        if (!(hi - lo > 0.003)) return `外皮是平的（${lid ? '高低' : '里外'}只差 ${((hi - lo) * 1000).toFixed(1)} mm）`;
+        const bb = panel.skin.boundingBox!, thick = lid ? bb.max.y - bb.min.y : bb.max.x - bb.min.x;
+        if (tris(panel.skin) < panel.own * 1.4 || thick < hi - lo + 0.02) return `没有内衬（${Math.round(tris(panel.skin))} 面里车身原有 ${panel.own}，厚 ${(thick * 100).toFixed(1)} cm）`;
+        if (!lid && !panel.glass) return '门上没有窗玻璃';
+        return '';
+      };
       const RIMS = ['five', 'twin', 'multi', 'aero', 'steel', 'lux', 'sport', 'spoke'] as const;
       for (const r of RIMS) { const n = tris(rimGeometryFine(r)); fineWheel = Math.max(fineWheel, n); if (n > 4000 || broken(rimGeometryFine(r))) overFine.push(`轮 ${r} ${Math.round(n)}`); }
       CARS.forEach((c, m) => {
@@ -2114,6 +2171,16 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const off = Math.max(...sides.map((q) => Math.abs(q[1]))), where = sides.reduce((w, q) => (Math.abs(q[1]) > Math.abs(w[1]) ? q : w))[0];
         fineBody = Math.max(fineBody, body); fineWhole = Math.max(fineWhole, whole); fineOff = Math.max(fineOff, off);
         if (body > 40000 || whole > 50000 || off > 0.04 || broken(fine.body) || broken(fine.glass)) overFine.push(`${c.name} ${Math.round(body)}/${Math.round(whole)}，外轮廓差 ${(off * 100).toFixed(1)} cm（${where}）`);
+        // 开着的门、掀起的盖得是车身上原来那一块（用户 11-27「车门打开时会变成方形」；panels.ts）：中档、精细档的每扇门、
+        // 引擎盖、后备厢盖都切一遍，车身上落在这一块里的每个点都得原样在挂着的那一件上（所以不转时和车身重合、不是另画的平板），
+        // 外皮不是一个平面，背后有内衬（有厚度），门带着它那块窗玻璃。
+        const sh = carShape(m);
+        if (sh) for (const [tier, b] of [['中档', geo], ['精细档', fine]] as const) for (const bit of PANEL_BITS) {
+          const why = panelFault(b.body, b.glass, sh, bit);
+          if (why === null) continue;
+          panelsCut++;
+          if (why) overFine.push(`${c.name} ${tier} ${PANEL_NAMES[bit]}：${why}`);
+        }
       });
       await ebikeReady;
       const sc = fineScooter();
@@ -2156,8 +2223,16 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           if (!fineTier.on || !fine) overFine.push('高画质下精细档没开');
           else if (!v.fine || v.object!.geometry !== fine.body || glassOf() !== fine.glass || !wheelsAre(rimGeometryFine(rim)) || v.brakes?.length !== 4 || fineTier.count('car') < 1 || count() !== before + 4)
             overFine.push(`高画质下镜头旁 5 m 的轿车没画成精细档：fine ${!!v.fine}、刹车 ${v.brakes?.length ?? 0} 个、选中 ${fineTier.count('car')} 辆、件数 ${before} → ${count()}`);
+          // 开着的门跟着车身换档：精细档时挂着的是从精细车身切的那扇，切回中画质换成从中档车身切的。
+          const sh0 = carShape(0)!, doorOf = () => (v.wreck?.hinges as { held?: unknown; mesh: THREE.Mesh }[] | undefined)?.find((h) => h.held)?.mesh.geometry;
+          holdDoor(v, 1, 0.6);
+          draw(1);
+          if (fine && doorOf() !== panelOf(fine.body, fine.glass, sh0, LEFT_FRONT)?.skin) overFine.push('精细档的车开着的门不是从精细车身切下来的那扇');
           quality.set({ tier: 'mid' });
           draw(3);
+          if (doorOf() !== panelOf(geo.body, geo.glass, sh0, LEFT_FRONT)?.skin) overFine.push('切回中画质后开着的门没换成从中档车身切下来的那扇');
+          holdDoor(v, 1, 0);
+          if (v.wreck?.hinges.length || (v.wreck?.look.x ?? 0) !== 0) overFine.push('门关上后还挂着');
           if (v.fine || v.brakes || v.object!.geometry !== geo.body || glassOf() !== geo.glass || !wheelsAre(rimGeometry(rim)) || count() !== before)
             overFine.push(`切回中画质后没换回中档：fine ${!!v.fine}、刹车 ${v.brakes?.length ?? 0} 个、件数 ${before} → ${count()}`);
           if (errors.length) overFine.push(`高画质画精细档那几帧页面报错 ${errors.length} 条：${errors[0]}`);
@@ -2170,7 +2245,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           tidy();
         }
       }
-      await check('car-budget-fine', () => ({ value: overFine.length, detail: [`${fineCars} 种车有精细档：车身连玻璃最多 ${Math.round(fineBody)}、整车最多 ${Math.round(fineWhole)}、轮子最多 ${Math.round(fineWheel)}，和中档外轮廓最多差 ${(fineOff * 100).toFixed(1)} cm；电动车加箱子 ${Math.round(scooter)}，和中档外轮廓差 ${(scooterOff * 100).toFixed(1)} cm、箱子差 ${(boxOff * 100).toFixed(1)} cm；高画质下放一辆轿车：换成精细档、切回中画质换回、不报错`, ...overFine.slice(0, 16)] }));
+      await check('car-budget-fine', () => ({ value: overFine.length, detail: [`${fineCars} 种车有精细档：车身连玻璃最多 ${Math.round(fineBody)}、整车最多 ${Math.round(fineWhole)}、轮子最多 ${Math.round(fineWheel)}，和中档外轮廓最多差 ${(fineOff * 100).toFixed(1)} cm；电动车加箱子 ${Math.round(scooter)}，和中档外轮廓差 ${(scooterOff * 100).toFixed(1)} cm、箱子差 ${(boxOff * 100).toFixed(1)} cm；${panelsCut} 件门和盖从车身切出、和车身对得上、有厚度；高画质下放一辆轿车：换成精细档、开着的门跟着换、切回中画质换回、不报错`, ...overFine.slice(0, 16)] }));
 
       // V21：轿车追尾 11 m/s：被撞车的后备厢盖弹开（盖子立起来）；4 m/s 碰一下不开。
       const boots: [number, number][] = [];

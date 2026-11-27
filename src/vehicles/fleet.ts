@@ -12,7 +12,7 @@ import { batchPlate } from './plates';
 import { bodyMatrix, newSway, wheelMatrix, type Sway } from './suspension';
 import { boxMatrix, rattleMatrix, type Rattle } from './rattle';
 import { LOAD_FEEL, Load, loadGeometry, pickLoad } from './loads';
-import { harm, heat, ignite, newWreck, type Wreck } from './wreck';
+import { rehang, harm, heat, ignite, newWreck, type Wreck } from './wreck';
 import { FINE_TIER, FineCar, FineCycle, brakeMatrix, fineCycleKind, fineScooter, fineTier, warmStep } from './fineTier';
 import { hasFine } from './cars';
 import { brakeGeometry, rimGeometryFine } from './models';
@@ -876,6 +876,8 @@ export class Fleet {
     v.object.geometry = fine ? fine.body : g.body;
     const glass = v.object.getObjectByName('glass') as THREE.Mesh | undefined;
     if (glass) glass.geometry = fine ? fine.glass : g.glass;
+    // (The panels hanging on it are pieces of the body it was drawn with: cut again from this one.)
+    rehang(v);
     const rim = rimOf(v.model);
     for (const w of v.wheels ?? []) (w as THREE.Mesh).geometry = on ? rimGeometryFine(rim) : rimGeometry(rim);
     for (const b of v.brakes ?? []) v.object.remove(b);

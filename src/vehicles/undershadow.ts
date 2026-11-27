@@ -19,10 +19,12 @@ function shadowTexture(): THREE.DataTexture {
       // A squircle: 1 at the middle, 0 at the edge.
       const u = Math.abs((x + 0.5) / S - 0.5) * 2, v = Math.abs((y + 0.5) / S - 0.5) * 2;
       const r = Math.pow(Math.pow(u, 4) + Math.pow(v, 4), 0.25);
-      const a = 1 - THREE.MathUtils.smoothstep(r, 0.45, 1);
+      // (Still a fifth as dark under the body's edge, where it used to be all but gone: seen from in front the nose
+      // and the shadow on the road were apart and the car looked to float, ISSUES V49.)
+      const a = 1 - THREE.MathUtils.smoothstep(r, 0.6, 1);
       const i = (y * S + x) * 4;
       data[i] = data[i + 1] = data[i + 2] = 0;
-      data[i + 3] = Math.round(a * a * 255);
+      data[i + 3] = Math.round(Math.pow(a, 1.5) * 255);
     }
   }
   texture = new THREE.DataTexture(data, S, S);

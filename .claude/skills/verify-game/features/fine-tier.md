@@ -5,7 +5,7 @@ On the high picture tier the one or two cars and two-wheelers nearest the camera
 ## Sub-features
 
 - `scooter` — the spawn scooter is fine while near; riding it the player wears a helmet, the wheels turn, the lower fork steers with the front wheel, the centre stand goes up.
-- `car` — a saloon beside the player is fine with a brake behind each wheel; F opens the driver's door on it; driving, the wheels turn and the brakes don't; struck, its panels come loose; alight, it burns; beyond 16 m it is back to its ordinary body.
+- `car` — a saloon beside the player is fine with a brake behind each wheel; F opens the driver's door on it, and the open door is the piece of the body cut out along its shut lines (`src/vehicles/panels.ts`: curved skin, window frame along the pillar and roof, mirror, handle, a lining behind), the same piece from the moment it leaves its seat to wide open; driving, the wheels turn and the brakes don't; struck, its panels come loose; alight, it burns; beyond 16 m it is back to its ordinary body.
 
 ## Driving it with drive.mjs
 
@@ -23,6 +23,8 @@ Preconditions:
 - `wreck.fire` is the seconds a car has been alight: 0 the moment it is lit, -1 not burning. Assert `fire > 1.5 && !blown && g.flames.alive > 0` a couple of seconds after `ignite`, before the fuse (7–10 s) runs out.
 - Before a picture of something beside the player, turn the camera with `g.view.yaw = Math.atan2(px - cx, -(py - cy))` (map coordinates, the player at p, the thing at c): the camera goes behind the player on the far side from the thing. Left as it falls, it sat inside a tree.
 - `window.__fineWarm` (dev build): `got()` the fine bodies the worker has sent back, `owed()` those still to come, `took` what each kind of wheel took on the main thread (ms).
+- The car journey's player stands on the car's right (the car faces south, heading 0, its left to the east), so the door he opens is the right front one (`bit` 8), not the driver's.
+- A hanging door or lid: `v.wreck.hinges[i]` (`bit` 1 bonnet, 2/4 left front/rear door, 8/16 right, 32 boot lid; `held` on a door opened by hand; `mesh.geometry` must be `panelOf(v.object.geometry, glass, carShape(v.model), bit).skin`, and changes with the body when the car goes fine or back). `data/cache/vi/doors.sh <prefix> door|lids|shut|none` shoots six kinds of car with them open (shut: hung at 0.002 rad, for a pixel difference against none).
 - `window.__fine.count('car' | 'cycle')` says how many are drawn fine now; a loose vehicle's `fine` flag says whether it is.
 - Don't assert a wheel's angle against a fixed number: `sway.spin` wraps at 2π.
 - 观前街 at the spawn is narrow: steer for a third of a second at most, or the scooter ends up in a shop front, lying on its side with its stand up (that is the game, not the fine tier). The centre stand comes down a second or two after getting off, not at once.
