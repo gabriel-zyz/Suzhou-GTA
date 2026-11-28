@@ -15,6 +15,13 @@ export const REAL = params.get('real') !== '0';
 /** ?real=1&reallayers=1|2|3：只开到第几层（出分层对照图用），默认 3。 */
 export const REAL_LAYERS = REAL ? Number(params.get('reallayers') ?? 3) : 0;
 
+/** Residential fittings on commercial facades, kept switchable for same-camera comparisons. */
+export const RESIDENTIAL_BALCONIES_ONLY = REAL && params.get('rhomebalcony') !== '0';
+export const REAL_GLAZING = REAL_LAYERS >= 2 && params.get('rwin') !== '0' && params.get('rglazing') !== '0';
+
+export const WINDOW_WALL_TRIAL = REAL_LAYERS >= 2 && params.get('rwin') !== '0' && params.get('rwinmesh') === '1';
+export const WOOD_LATTICE = REAL && params.get('rlattice') !== '0';
+
 const num = (name: string, d: number) => (params.has(name) ? Number(params.get(name)) : d);
 /** 调参用的旋钮，都能用同名的 URL 参数改（?rsun=…）。 */
 export const KNOB = {

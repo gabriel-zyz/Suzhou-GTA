@@ -1,4 +1,4 @@
-import { REAL_LAYERS } from './realLook';
+import { REAL_GLAZING, REAL_LAYERS, WOOD_LATTICE } from './realLook';
 import { REAL_LAUNDRY } from './laundry';
 import * as THREE from 'three';
 import { releaseCanvasAfterUpload } from './meshBuilder';
@@ -76,6 +76,7 @@ export const Facade = {
 export const FACADE_KINDS = 56;
 
 const TILE = 256;
+export const NEW_FLAT_WINDOW = { x: 34, y: 54, height: 120 } as const;
 const COLS = 4;
 const Row = {
   TradBlankUpper: 0,
@@ -362,7 +363,7 @@ function mirrored(g: Ctx, ...others: Ctx[]): Ctx {
  * (a lamp) or cool white (a tube, a screen), sometimes half behind a drawn curtain. Brighter where it
  * already was (a shop's inside seen through its glass stays the shop's light).
  */
-function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 'shop'): void {
+function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 'shop', idMargin = 0): void {
   const g = glowCtx;
   if (!g) return;
   g.save();
@@ -376,7 +377,7 @@ function lightUp(x: number, y: number, w: number, h: number, kind: 'window' | 's
     g.fillRect(x, y, w, h);
   } else {
     // (Its number from where it is, not from `r`: the curtains stay as they were.)
-    windowIds?.push({ m: g.getTransform(), x, y, w, h, id: 1 + Math.floor(mulberry32(Math.round(x * 3 + y * 5) + 99)() * 254) });
+    windowIds?.push({ m: g.getTransform(), x: x - idMargin, y: y - idMargin, w: w + 2 * idMargin, h: h + 2 * idMargin, id: 1 + Math.floor(mulberry32(Math.round(x * 3 + y * 5) + 99)() * 254) });
     const warm = r() < 0.62;
     const grad = g.createLinearGradient(0, y, 0, y + h);
     grad.addColorStop(0, warm ? '#f2c47e' : '#c8d4e8');
@@ -533,9 +534,10 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
   g.fillStyle = glass;
   g.fillRect(x, y, w, h);
   glossy(x, y, w, h, 0.5);
-  // (?real=1: a clear pane too, in the blue: the lattice over it is never drawn, see the stroke below.)
+  // (?real=1: a clear pane too, in the blue: the stroke below masks the lattice in the gloss and glow maps.)
   if (REAL_GLASS) glossy(x, y, w, h, 1, true);
-  lightUp(x, y, w, h, 'window');
+  // Keep the household ID constant under the opaque wood surround when the gloss map is filtered.
+  lightUp(x, y, w, h, 'window', WOOD_LATTICE ? f : 0);
   g.strokeStyle = '#8c6445';
   g.lineWidth = 3.2;
   g.beginPath();
@@ -559,10 +561,19 @@ function latticeWindow(g: Ctx, x: number, y: number, w: number, h: number, rng: 
     }
   }
   g.save();
-  g.beginPath();
-  g.rect(x, y, w, h);
-  g.clip();
+  if (WOOD_LATTICE) {
+    // clip(path) preserves the lattice path for the stroke on colour, gloss and night glow.
+    const bounds = new Path2D();
+    bounds.rect(x, y, w, h);
+    g.clip(bounds);
+  } else {
+    g.beginPath();
+    g.rect(x, y, w, h);
+    g.clip();
+  }
   g.stroke();
+  // The inner edge of the surround also masks glow spilling onto the window's boundary.
+  if (WOOD_LATTICE) g.strokeRect(x, y, w, h);
   g.restore();
   // Sill shadow.
   g.fillStyle = 'rgba(0,0,0,0.18)';
@@ -592,7 +603,7 @@ function blackDoor(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng)
   relief(x - 10, y + h - 4, w + 20, 6, RELIEF.proud);
 }
 
-function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['#8fa6b3', '#4d6270', '#2f3d47'], clear = true): void {
+function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['#8fa6b3', '#4d6270', '#2f3d47'], clear = true, paintedGlint = true): void {
   const grad = g.createLinearGradient(x, y, x, y + h);
   grad.addColorStop(0, tint[0]);
   grad.addColorStop(0.55, tint[1]);
@@ -607,6 +618,7 @@ function glassPane(g: Ctx, x: number, y: number, w: number, h: number, tint = ['
   if (REAL_GLASS && clear) glossy(x, y, w, h, 1, true);
   relief(x, y, w, h, RELIEF.glass);
   lightUp(x, y, w, h, 'window');
+  if (!paintedGlint) return;
   g.fillStyle = 'rgba(255,255,255,0.12)';
   g.beginPath();
   g.moveTo(x + w * 0.1, y);
@@ -1451,7 +1463,7 @@ const PAINTERS: Record<number, Painter> = {
       for (let lx = 10; lx <= S - 10; lx += 59) { g.fillRect(x + lx - 2, y + 88, 4, 92); relief(x + lx - 2, y + 88, 4, 92, RELIEF.frame); }
     } else {
       // A glass curtain wall: grey-blue panes between silver mullions and transoms.
-      glassPane(g, x, y, S, S, v === 0 ? ['#a8b7c0', '#5e6f79', '#39454d'] : ['#b3bec4', '#68767e', '#414b52']);
+      glassPane(g, x, y, S, S, v === 0 ? ['#a8b7c0', '#5e6f79', '#39454d'] : ['#b3bec4', '#68767e', '#414b52'], true, !REAL_GLAZING);
       // (Nearly flush: the panes a few centimetres behind the mullions.)
       relief(x, y, S, S, 0.72);
       g.fillStyle = '#9da2a6';
@@ -1765,7 +1777,7 @@ Object.assign(PAINTERS, {
   [Row.ResUpperNew]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // 2000s walk-up: white tiles, big aluminium windows, an AC unit on a bracket.
     tiles(g, x, y, S, S, rng, v === 1 ? '#ece9e2' : v === 2 ? '#e3e6e8' : '#f0eee8');
-    aluminiumWindow(g, x + 34, y + 54, S - 68, 120, rng);
+    aluminiumWindow(g, x + NEW_FLAT_WINDOW.x, y + NEW_FLAT_WINDOW.y, S - 2 * NEW_FLAT_WINDOW.x, NEW_FLAT_WINDOW.height, rng);
     g.fillStyle = 'rgba(0,0,0,0.12)';
     g.fillRect(x + 28, y + 182, S - 56, 6);
     if (v !== 3) acUnit(g, v === 1 ? x + 22 : x + S - 86, y + 196, 64, 40, rng);
@@ -2837,9 +2849,12 @@ Object.assign(PAINTERS, {
   // A glass curtain wall on every storey (美罗商城, ISSUES B105): dark blue-grey panes, nearly flush, silver mullions every
   // bay and a transom at each floor; the darker variants carry the sky's reflection as a paler band high up.
   [Row.GlassWall]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
-    glassPane(g, x, y, S, S, v % 2 ? ['#8fa0ab', '#4a5a66', '#2a343c'] : ['#7f909b', '#3f4f5a', '#242d34']);
+    glassPane(g, x, y, S, S, v % 2 ? ['#8fa0ab', '#4a5a66', '#2a343c'] : ['#7f909b', '#3f4f5a', '#242d34'], true, !REAL_GLAZING);
     relief(x, y, S, S, 0.72);
-    if (v >= 2) { g.fillStyle = 'rgba(190,205,215,0.18)'; g.fillRect(x, y + 20 + Math.floor(rng() * 20), S, 40); }
+    if (v >= 2) {
+      const bandY = y + 20 + Math.floor(rng() * 20);
+      if (!REAL_GLAZING) { g.fillStyle = 'rgba(190,205,215,0.18)'; g.fillRect(x, bandY, S, 40); }
+    }
     g.fillStyle = '#a6abb0';
     for (let lx = 0; lx <= S; lx += 64) { g.fillRect(x + lx - 2, y, 4, S); relief(x + lx - 2, y, 4, S, RELIEF.wall); }
     g.fillRect(x, y + S - 10, S, 10);

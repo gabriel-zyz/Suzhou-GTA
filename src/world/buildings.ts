@@ -15,6 +15,8 @@ import { beisiModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
+import { REAL_GLAZING, RESIDENTIAL_BALCONIES_ONLY, WINDOW_WALL_TRIAL } from './realLook';
+import { RECESSED_FACE, WindowWallTrial } from './windowTrial';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
@@ -221,11 +223,16 @@ function addWall(builder: MeshBuilder, ax: number, ay: number, bx: number, by: n
  * `shopsOn`: the shops along an edge, whose openings are cut into its ground floor. `color` and `seed` either the
  * ring's or edge by edge (a wall of its own, b.fw, ISSUES B151): all one facade material either way, no draw call more.
  */
-function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color | ((edge: number) => THREE.Color), kindOf: (edge: number, len: number) => number, seed: number | ((edge: number) => number), shopsOn?: (edge: number) => Shop[] | undefined, topOf?: (edge: number) => number): void {
+function addRing(builder: MeshBuilder, ring: number[], y0: number, y1: number, color: THREE.Color | ((edge: number) => THREE.Color), kindOf: (edge: number, len: number) => number, seed: number | ((edge: number) => number), shopsOn?: (edge: number) => Shop[] | undefined, topOf?: (edge: number) => number, trial?: WindowWallTrial): void {
   const n = ring.length / 2;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ax = ring[i * 2], ay = ring[i * 2 + 1], bx = ring[j * 2], by = ring[j * 2 + 1];
+    if (trial && ax === 82.8 && ay === -27.2 && bx === 80.7 && by === -19
+        && !shopsOn?.(i)?.length && kindOf(i, Math.hypot(bx - ax, by - ay)) === Facade.ResidentialNew) {
+      trial.add(ax, ay, bx, by, y1, typeof color === 'function' ? color(i) : color, typeof seed === 'function' ? seed(i) : seed, topOf?.(i) ?? 0);
+      continue;
+    }
     addWall(builder, ax, ay, bx, by, y0, y1, typeof color === 'function' ? color(i) : color, kindOf(i, Math.hypot(bx - ax, by - ay)), typeof seed === 'function' ? seed(i) : seed, shopsOn?.(i), topOf?.(i));
   }
 }
@@ -1515,7 +1522,7 @@ function awningColor(c: string): THREE.Color {
 
 /** `base` is where the walls start: 0, or below the water line for pavilions standing in a pond. */
 /** `xincun`: a walk-up of the old town's estates (老新村), repainted white with grey trim and roofed over. */
-function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined): void {
+function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base: number, name: string, detail: MeshBuilder, xincun = false, shopsOn?: (edge: number) => Shop[] | undefined, trial?: WindowWallTrial): void {
   // (The dice go by where the building stands, B134; _slot is its place in the list, for the shops.)
   const index = positionSeed(b.p);
   if (b.lm) {
@@ -1719,12 +1726,18 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     if (front === Front.Shop) for (const s of shopsOn?.(i) ?? []) if (s.look?.face) addChainFront(detail, s, ax, ay, ux, uy, nx, ny, b.h);
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
-    const boxed = xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8;
+    const kind = outerKind(i, len);
+    // Retail below flats is common. The upper facade and whole-block cladding decide what can hang here.
+    const businessFacade = b.s === BuildingStyle.Commercial || b.gw || b.sc || b.mp
+      || kind === Facade.GlassWall || kind === Facade.StoneClad || kind === Facade.StoneCladSide
+      || kind === Facade.MetalClad || kind === Facade.MetalCladSide;
+    const allowBalcony = !RESIDENTIAL_BALCONIES_ONLY || !businessFacade;
+    const boxed = allowBalcony && xincun && front !== Front.None && len > longest * 0.6 && b.h >= 8;
     if (boxed) addEnclosedBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h, index + i, bands);
     let balcony: [number, number] | undefined;
     const acs: [number, number][] = [];
     // (Not on a clad block, b.sc / b.mp: its windows sit flush in the stone or the band, B143.)
-    if (modern && !xincun && !b.sc && !b.mp && !(ev & 2) && !bare(i) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
+    if (allowBalcony && modern && !xincun && !b.sc && !b.mp && !(ev & 2) && !bare(i) && front !== Front.None && b.h < 30 && rand(index, 20 + i) < 0.7) {
       balcony = addBalconies(detail, ax, ay, ux, uy, nx, ny, len, b.h - 0.3, ground, 3.0, index + i, bands);
     }
     // Air conditioners on the old houses, a few to a wall, on their brackets (ISSUES B102).
@@ -1742,7 +1755,6 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     // The kit a real street has on its walls (ISSUES B102, art-style「立体和细节」): on the walk-ups an air conditioner
     // under about two windows in five, on its bracket with its drain hose; downpipes at the corners; a gas pipe along a
     // 老新村's front with a drop every other bay; meter boxes by the doors; the floor slabs' edges along an office block.
-    const kind = outerKind(i, len);
     // (laundry.ts: an old house's bamboo pole under an upstairs window, on its street side; clear of its air conditioners
     // and of the signboards.)
     if (REAL_LAUNDRY && traditional && front !== Front.None && !ev && b.h >= ground + 2.2 && len >= 3 && (kind === Facade.TradHouse || kind === Facade.TradShop || kind === Facade.TradShopWhite || kind === Facade.TradTimber)) {
@@ -1756,7 +1768,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     }
     // (And the walk-ups' steel racks under the windows: on a street side, on a 老新村's long sides; not where the wall has
     // its 封阳台 (theirs are on the boxes), a run of balconies (a pole inside them), or pent eaves at the floor lines.)
-    const racks = REAL_LAUNDRY && !boxed && !ev && kind !== Facade.XincunSide && (front !== Front.None || (xincun && len > longest * 0.6));
+    const racks = REAL_LAUNDRY && allowBalcony && !boxed && !ev && kind !== Facade.XincunSide && (front !== Front.None || (xincun && len > longest * 0.6));
     const walkUp = kind === Facade.Residential || kind === Facade.ResidentialNew || kind === Facade.ResidentialShop || kind === Facade.ShutterShop || kind === Facade.ShutterShut || kind === Facade.Xincun || kind === Facade.XincunSide;
     if (walkUp && b.h >= 5.5 && len >= 3.3) {
       const { upper, ground: g0, bay } = FACADE_LAYOUT[kind];
@@ -1826,7 +1838,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn, faces.size ? bare : undefined);
 
   if (roofG) {
-    addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn, eavesOver(b.p, roofG, b.h));
+    addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn, eavesOver(b.p, roofG, b.h), trial);
     for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
     const gableKind = traditional || b.s === BuildingStyle.Garden ? (brick ? Facade.BrickSide : Facade.TradSide) : b.s === BuildingStyle.Temple ? Facade.TempleSide : xincun ? Facade.XincunSide : modern ? (newFlats ? Facade.ResidentialNew : Facade.Residential) : Facade.None;
     const gr = rand(index, 8);
@@ -1873,7 +1885,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     return;
   }
 
-  addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn);
+  addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn, undefined, trial);
   for (const hole of b.hl ?? []) addRing(builder, hole, 0, b.h, wallTint, holeKind, seed);
   addFlatPolygon(builder, b.p, b.hl, b.h, b.s === BuildingStyle.Temple ? COLOR.coping : COLOR.concreteRoof);
   if (b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial) addRoofTop(builder, b, index, detail);
@@ -2489,6 +2501,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         // with a sheen, the paving's worn granite a little, glass near a mirror (the gloss map).
         float facadeRough = 0.92;
         int facadeKind = int(vFacade.x + 0.5);
+        ${WINDOW_WALL_TRIAL ? `bool recessed = facadeKind == ${RECESSED_FACE};
+        if (recessed) facadeKind = ${Facade.ResidentialNew};` : ''}
         if (facadeKind > 0) {
           vec4 L = uFacadeLayout[facadeKind];
           float fy = vFUV.y;
@@ -2552,7 +2566,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               vec2 perM = vec2(1.0 / uFacadeBay[facadeKind], 1.0 / storeyM) / grid;
               vec2 cellMin = (cell + inset) / grid, cellMax = (cell + 1.0 - inset) / grid;
               float rH = 1.0;
-              if (uPom > 0.5 && pomK > 0.0) {
+              if (uPom > 0.5 && pomK > 0.0${WINDOW_WALL_TRIAL ? ' && !recessed' : ''}) {
                 vec3 V = normalize(vViewPosition);
                 vec3 Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
                 if (Vt.z > 0.12) {
@@ -2716,7 +2730,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           ${SCANS ? realScanSurfaces() : ''}
           ${WIN ? `// (?real=1 windows.) The glass first (not on a reveal), then what shows behind each pane: winPane, realWalls.ts.
           // (The clear panes are in the gloss's blue, facadeAtlas.ts glassPane; the old timber windows' half gloss in its
-          // red counts as glass too: their lattice was never drawn.)
+          // red counts as glass too: their wooden bars mask the gloss.)
           vec2 winRB = page2 ? textureGrad(uGlossMap2, rUv, gx, gy).rb : textureGrad(uGlossMap, rUv, gx, gy).rb;
           facadeGloss = winSide > 0.5 ? 0.0 : max(winRB.x, winRB.y);
           // (Glass only at a pane's own depth, a window's or a curtain wall's: on a frame's or a mullion's flank, where the
@@ -2904,6 +2918,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // (?real=1) 封阳台的玻璃 (addEnclosedBalconies; aFUV counts its panes): glass, each pane with its own room and curtain.
           facadeGloss = 1.0;
           diffuseColor.rgb = winPane(diffuseColor.rgb, vec3(floor(vFUV), 5.0), fract(vFUV.x), fwidth(vFUV.x), 70.0, 1.0, winTilt);
+          ${REAL_GLAZING ? `// Across the street a bank of windows reflects the same broad patch of sky.
+          float distant = smoothstep(28.0, 95.0, length(vViewPosition));
+          winTilt *= 1.0 - 0.82 * distant;
+          winLod = mix(0.5, 4.5, distant);` : ''}
         }` : ''}${realFootShade()}`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -2936,6 +2954,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         ${WIN ? `// (?real=1 windows: sharper; dimmed under the lintel as the hollow's own shade is; and a lit window by night keeps
         // its light, which the mirrored street otherwise took three to eight tenths of.)
         vec3 street = textureLod( uStreet, Rw, winLod ).rgb * ( 1.0 - 0.55 * winOcc );
+        ${REAL_GLAZING ? `float streetY = dot(street, vec3(0.2126, 0.7152, 0.0722));
+        // A sky reflection keeps its blue. Red street-level objects should not tint a whole block of windows.
+        float skyBlue = smoothstep(0.0, max(0.08, streetY * 0.4), street.b - street.r);
+        float chroma = mix(0.15, 0.72, skyBlue);
+        street = mix(vec3(streetY), street, chroma);` : ''}
         float winLit = clamp( max( facadeGlow.r, max( facadeGlow.g, facadeGlow.b ) ) * uNight * 2.0, 0.0, 1.0 );
         outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.16 + 0.55 * fres ) * uStreetK * ${WIN_KNOB.mirror.toFixed(2)} * winMirror * ( 1.0 - 0.85 * winLit ) );`
         : `vec3 street = textureLod( uStreet, Rw, 1.0 ).rgb;
@@ -3216,6 +3239,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     return inside;
   };
   // The walls and roofs now; the details near the camera as it goes (BuildingDetails).
+  const trial = WINDOW_WALL_TRIAL ? new WindowWallTrial(getFacadeMaterial(anisotropy)) : undefined;
   const places: BuildingPlace[] = world.buildings.map((b, i) => {
     const builder = main.at(b.p[0], b.p[1]);
     let base = 0;
@@ -3231,7 +3255,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     const name = b.n != null ? world.names[b.n] ?? '' : '';
     const mark = builder.mark;
     try {
-      addBuilding(builder, b, i, base, name, DISCARD, xincun, shops && ((edge) => shops.onWall(i, edge)));
+      addBuilding(builder, b, i, base, name, DISCARD, xincun, shops && ((edge) => shops.onWall(i, edge)), onHill <= 0.05 && b.p[0] === 77.6 && b.p[1] === -28.6 ? trial : undefined);
       if (onHill > 0.05) builder.lift(mark, onHill);
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
@@ -3288,6 +3312,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
   // (The detail chunks built now hold the canals' railings and the like from `extra`, not the houses'.)
   const walls = batch(main.map, 'buildings', true), details = build(fine.map, 'building-details', REAL_DETAIL_SHADOWS);
   console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; railings and the like ${details.triangles} triangles, house details built near the camera`);
+  if (trial) walls.group.add(trial.group);
   const streamer = new BuildingDetails(world, places, material, details.group, shops);
   return { group: walls.group, details: details.group, streamer };
 }

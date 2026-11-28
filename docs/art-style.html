@@ -161,8 +161,21 @@ dl.spec dd { margin: 0; }
 <p class="lead">（11-19 用户定：原来写在这里的画法参照不再作为规则。）下面的样板都是本页实时渲染的 3D，可以拖动转着看。</p>
 
 <nav class="toc" aria-label="目录">
-  <a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#far">远处的简化</a><a href="#ui">界面</a><a href="#relief">立体和细节</a><a href="#sweepfinds">扫街补的街头元素</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
+  <a href="#real">默认拟真画面</a><a href="#ref">参考图同款</a><a href="#rules">风格要点</a><a href="#final">定稿规则</a><a href="#spec">参数</a><a href="#tex">材质</a><a href="#hero">主角</a><a href="#people">路人</a><a href="#vehicles">车辆</a><a href="#plants">树和绿化</a><a href="#furniture">街道设施</a><a href="#xincun">老新村</a><a href="#canal">河道和桥</a><a href="#landmarks">地标和园林</a><a href="#groundbits">路面小东西</a><a href="#grit">街头和破旧</a><a href="#chains">连锁店门面</a><a href="#interior">店里面</a><a href="#time">昼夜天气季节</a><a href="#motion">动作</a><a href="#animals">动物</a><a href="#damage">撞坏的样子</a><a href="#far">远处的简化</a><a href="#ui">界面</a><a href="#relief">立体和细节</a><a href="#sweepfinds">扫街补的街头元素</a><a href="#streets">五类街道</a><a href="#plan">怎么落地</a>
 </nav>
+
+<section id="real">
+<h2>默认拟真画面</h2>
+<p>2026-11-28 增补</p>
+<p>从街对面看，先读出朝向、光照和材料，再看窗内和叶片的细节。地标的颜色、楼的用途和临街面的布置照百度全景。北园路阴天取样的封阳台多是中性灰和略冷的灰；晴天下午允许上层映出天空蓝。商场和写字楼的幕墙保持连续，住宅楼上的封阳台、空调和晾衣架按住户布置。</p>
+<table><thead><tr><th>对象</th><th>游戏里的画法</th></tr></thead><tbody>
+<tr><td>光和远景</td><td>太阳与天光拉开明暗，背阴面保留天空的冷色；树影留透光的小孔，离投影物越远，边缘越软。空气随距离加厚，贴地更浓，远处的楼逐渐融进天际。</td></tr>
+<tr><td>墙和窗</td><td>老墙的扫描纹理按屋檐、墙脚和受雨部位分布。近处窗框和窗洞靠浮雕图表现；窗帘按开间与楼层变化，中高档玻璃反射街景。阳台、外机和雨棚是能在墙上投影的几何。</td></tr>
+<tr><td>树和绿篱</td><td>常见行道树有分枝和留空的树冠，近处看得到叶簇。绿篱顶面比侧面亮，红叶篱下部保留绿叶，近处有叶片伸出修剪面。</td></tr>
+<tr><td>店面和生活痕迹</td><td>横招保留文字辨识度，彩底按街景样本收敛饱和度，日晒和雨痕随位置变化。住宅晾衣架挑出墙面，衣物挂在杆上；雨天各户陆续收衣。</td></tr>
+</tbody></table>
+<p>默认启用拟真画面。<code>?real=0</code> 可对照原画面。分层对照用 <code>rwin=0</code>（窗）、<code>rglazing=0</code>（本轮玻璃）、<code>rhomebalcony=0</code>（商业面的住宅阳台）、<code>rsign=0</code>（招牌）、<code>rlaundry=0</code>（晾衣）。木窗的方格、菱格和步步锦会遮住玻璃反光与夜间窗光，<code>rlattice=0</code> 可对照。富仁坊巷一面住宅墙另有 <code>rwinmesh=1</code> 真窗洞试验。材质、实景取样和盲评见 <a href="ISSUES.md">B192–B195</a>。</p>
+</section>
 
 <section id="ref">
 <h2>参考图同款：人民路上骑共享单车</h2>
