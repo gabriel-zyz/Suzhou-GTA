@@ -1087,6 +1087,25 @@ const THIN: Surface = { kind: 0, seed: NO_SHADOW, uv: [[0, 0], [0, 0], [0, 0], [
  * their washing in one after another as the rain comes on, and put it out again one after another as the town dries.
  */
 const WASHING = 40002;
+const FADE_WASHING = REAL_LAUNDRY && new URLSearchParams(location.search).get('rlaundryfade') !== '0';
+// Player x/z and the tier's streaming radius, shared by the colour and sun passes.
+const washingView = { value: new THREE.Vector3() };
+function fadeWashing(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  if (!FADE_WASHING) return;
+  shader.uniforms.uWashingView = washingView;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform vec3 uWashingView; varying float vWashingFade;')
+    .replace('#include <project_vertex>', `#include <project_vertex>
+      vWashingFade = 1.0;
+      if (aFacade.x < 0.5 && abs(aFacade.y - ${WASHING.toFixed(1)}) < 0.5) {
+        float remaining = uWashingView.z - distance(position.xz, uWashingView.xy);
+        vWashingFade = smoothstep(0.0, 24.0, remaining);
+      }`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vWashingFade;')
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if (vWashingFade < 1.0 && vWashingFade <= fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))))) discard;`);
+}
 /** How wet the town is when the first and the last household take their washing in. */
 const TAKEN_IN = [0.15, 0.6];
 let thinDepth: THREE.MeshDepthMaterial | null = null;
@@ -1098,6 +1117,7 @@ function detailDepth(): THREE.MeshDepthMaterial {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aFacade;\nattribute vec2 aFUV;\nuniform float uWet;')
       .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && ( abs( aFacade.y - ${NO_SHADOW.toFixed(1)} ) < 0.5 || ( abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) ) ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
+    fadeWashing(shader);
     shader.uniforms.uWet = WET;
   };
   return thinDepth;
@@ -2428,6 +2448,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     if (REAL_LAUNDRY) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uWet;')
       .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
+    fadeWashing(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -3125,6 +3146,7 @@ export class BuildingDetails {
    */
   update(x: number, y: number, budget = DETAIL_BUDGET): void {
     const shown = DETAIL_SHOWN * this.scale, reach = shown + DETAIL_BUILD_MARGIN, drop = reach + DETAIL_DROP_MARGIN;
+    if (FADE_WASHING) washingView.value.set(x, -y, shown);
     const half = DETAIL_CHUNK / 2, radius = half * Math.SQRT2;
     for (const [k, c] of this.live) {
       const d = Math.hypot(c.cx - x, c.cy - y) - radius;

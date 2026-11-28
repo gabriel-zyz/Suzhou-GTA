@@ -113,6 +113,9 @@ function worn(): void {
   const f = (v: number) => v.toFixed(4);
   THREE.ShaderChunk.color_pars_fragment += `
 	#if defined( STANDARD ) || defined( LAMBERT )
+		#ifdef BOAT_LOCAL_WEAR
+			varying vec3 vBoatPosition;
+		#endif
 		float realHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 		float realNoise( vec2 p ) {
 			vec2 i = floor( p ), f = fract( p ), u = f * f * ( 3.0 - 2.0 * f );
@@ -127,7 +130,11 @@ function worn(): void {
 		diffuseColor.rgb = mix( vec3( realL ), diffuseColor.rgb, ${f(KNOB.albedoSat)} );
 		#ifndef USE_SKINNING
 			// (World position from the view position; glossy things, car paint and glass, keep an even colour.)
-			vec3 realW = cameraPosition + ( - vViewPosition ) * mat3( viewMatrix );
+			#ifdef BOAT_LOCAL_WEAR
+				vec3 realW = vBoatPosition;
+			#else
+				vec3 realW = cameraPosition + ( - vViewPosition ) * mat3( viewMatrix );
+			#endif
 			vec2 realP = realW.xz + realW.y * vec2( 0.31, 0.17 );
 			float realN = realNoise( realP * 0.33 ) * 0.4 + realNoise( realP * 0.071 ) * 0.4 + realNoise( realP * 1.7 ) * 0.2;
 			#ifdef STANDARD

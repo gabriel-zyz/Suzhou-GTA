@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WorldData } from './types';
 import { WATER_LEVEL, polyline, sampleAt, type Polyline, type Terrain } from './terrain';
 import { DRIVING_CAB, FigureBatch, STANDING, randomLook, type Look, type Pose } from '../people/figures';
+import { REAL_LAYERS } from './realLook';
 import { BODY } from '../people/body';
 
 // Canal boats: wooden boats with a black awning (乌篷船) moored along the
@@ -223,23 +224,34 @@ export class Boats {
       this.group.add(still);
     }
 
-    this.moving = new THREE.InstancedMesh(geometry, material, MOVING);
+    // Hulls and oars move in separate instance matrices. Sample wear before either transform.
+    const movingMaterial = REAL_LAYERS >= 2 && new URLSearchParams(location.search).get('rboatwear') !== '0'
+      ? material.clone() : material;
+    if (movingMaterial !== material) {
+      movingMaterial.defines = { BOAT_LOCAL_WEAR: 1 };
+      movingMaterial.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vBoatPosition;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBoatPosition = position;');
+      };
+    }
+    this.moving = new THREE.InstancedMesh(geometry, movingMaterial, MOVING);
     this.moving.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.moving.count = 0;
     this.moving.frustumCulled = false;
     this.moving.castShadow = true;
-    this.oars = new THREE.InstancedMesh(oarGeometry(), material, MOVING);
+    this.oars = new THREE.InstancedMesh(oarGeometry(), movingMaterial, MOVING);
     this.oars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.oars.count = 0;
     this.oars.frustumCulled = false;
     this.group.add(this.moving, this.oars);
 
-    this.tourHulls = new THREE.InstancedMesh(geometry, material, Math.max(1, this.tours.length));
+    this.tourHulls = new THREE.InstancedMesh(geometry, movingMaterial, Math.max(1, this.tours.length));
     this.tourHulls.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.tourHulls.count = 0;
     this.tourHulls.frustumCulled = false;
     this.tourHulls.castShadow = true;
-    this.tourOars = new THREE.InstancedMesh(oarGeometry(), material, Math.max(1, this.tours.length));
+    this.tourOars = new THREE.InstancedMesh(oarGeometry(), movingMaterial, Math.max(1, this.tours.length));
     this.tourOars.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.tourOars.count = 0;
     this.tourOars.frustumCulled = false;
