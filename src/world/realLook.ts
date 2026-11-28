@@ -17,7 +17,10 @@ export const REAL_LAYERS = REAL ? Number(params.get('reallayers') ?? 3) : 0;
 
 /** Residential fittings on commercial facades, kept switchable for same-camera comparisons. */
 export const RESIDENTIAL_BALCONIES_ONLY = REAL && params.get('rhomebalcony') !== '0';
+export const INDIVIDUAL_AC = REAL && params.get('racunits') !== '0';
+export const SIDE_WINDOW_PAINT = REAL && params.get('rsidepaint') !== '0';
 export const REAL_GLAZING = REAL_LAYERS >= 2 && params.get('rwin') !== '0' && params.get('rglazing') !== '0';
+export const NIGHT_MULLIONS = REAL_GLAZING && params.get('rnightmullions') !== '0';
 
 export const WINDOW_WALL_TRIAL = REAL_LAYERS >= 2 && params.get('rwin') !== '0' && params.get('rwinmesh') === '1';
 export const WOOD_LATTICE = REAL && params.get('rlattice') !== '0';

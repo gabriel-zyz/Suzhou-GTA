@@ -15,7 +15,7 @@ import { beisiModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
-import { REAL_GLAZING, RESIDENTIAL_BALCONIES_ONLY, WINDOW_WALL_TRIAL } from './realLook';
+import { INDIVIDUAL_AC, REAL_GLAZING, SIDE_WINDOW_PAINT, RESIDENTIAL_BALCONIES_ONLY, WINDOW_WALL_TRIAL } from './realLook';
 import { RECESSED_FACE, WindowWallTrial } from './windowTrial';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 
@@ -1774,13 +1774,18 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       const { upper, ground: g0, bay } = FACADE_LAYOUT[kind];
       const bays = Math.max(1, Math.round(len / bay)), bayW = len / bays;
       const share = front !== Front.None ? 0.4 : kind === Facade.XincunSide ? 0.12 : 0.22;
+      // The old hash returns nearly the same value in adjacent bays. Each flat decides separately.
+      const acDice = INDIVIDUAL_AC ? laundryDice : rand;
       for (let z = g0; z + upper <= b.h + 0.01; z += upper) {
         const zi = Math.round(z * 10);
         for (let k = 0; k < bays; k++) {
-          if (rand(index, 400 + i * 97 + k * 13 + zi) > share) continue;
-          const t = (k + 0.14 + 0.72 * rand(index, 500 + i * 97 + k * 13 + zi)) * bayW;
+          if (acDice(index, 400 + i * 97 + k * 13 + zi) > share) continue;
+          const t = (k + 0.14 + 0.72 * acDice(index, 500 + i * 97 + k * 13 + zi)) * bayW;
           if (t < 0.6 || t > len - 0.6) continue;
-          const zz = z + 0.5 + rand(index, 600 + k * 31 + zi) * 0.9;
+          // The lowest window grille ends 66/256 of a storey above its floor (ResUpper).
+          // Mount the whole 55 cm unit below it, with space above the floor band.
+          const heightRoll = acDice(index, 600 + k * 31 + zi);
+          const zz = INDIVIDUAL_AC ? z + 0.07 + heightRoll * 0.08 : z + 0.5 + heightRoll * 0.9;
           if (zz + 0.6 > b.h - 0.2 || hidesSign(bands, t - 0.5, t + 0.5, zz)) continue;
           addAcUnit(detail, ax + ux * t, ay + uy * t, ux, uy, nx, ny, zz);
           acs.push([t, zz]);
@@ -2910,6 +2915,11 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               // (Only on the blank walls: gables, side walls, compound walls, not over windows and doors.)
               bool blank = facadeKind == ${Facade.TradSide} || facadeKind == ${Facade.XincunSide} || facadeKind == ${Facade.WallPlain};
               float blockMask = (blank ? 1.0 : 0.0) * has * step(x0, xm) * step(xm, x0 + w) * step(y0, fy) * step(fy, y0 + hgt);
+              ${SIDE_WINDOW_PAINT ? `// The gloss's green channel identifies each actual window, including its grille.
+              if (blockMask > 0.0) {
+                float opening = page2 ? textureGrad(uGlossMap2, rUv, gx, gy).g : textureGrad(uGlossMap, rUv, gx, gy).g;
+                if (opening > 0.0) blockMask = 0.0;
+              }` : ''}
               ${WALL_TOP ? '// (?real=1: the grey paint thin and worn through in places, not a hard new patch.)\n              blockMask *= 0.25 + 0.5 * texture(uWallDetail, vec3(vec2(xm, fy) / 1.7, 1.0)).r;' : ''}
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb / max(facadeTex.rgb, vec3(0.2)) * vec3(0.62, 0.62, 0.6), 0.85 * blockMask);
             }${realWallShade()}

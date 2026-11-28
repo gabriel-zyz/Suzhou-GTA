@@ -1,4 +1,4 @@
-import { REAL_GLAZING, REAL_LAYERS, WOOD_LATTICE } from './realLook';
+import { NIGHT_MULLIONS, REAL_GLAZING, REAL_LAYERS, WOOD_LATTICE } from './realLook';
 import { REAL_LAUNDRY } from './laundry';
 import * as THREE from 'three';
 import { releaseCanvasAfterUpload } from './meshBuilder';
@@ -2859,7 +2859,8 @@ Object.assign(PAINTERS, {
     for (let lx = 0; lx <= S; lx += 64) { g.fillRect(x + lx - 2, y, 4, S); relief(x + lx - 2, y, 4, S, RELIEF.wall); }
     g.fillRect(x, y + S - 10, S, 10);
     relief(x, y + S - 10, S, 10, RELIEF.wall);
-    lightUp(x + 4, y + 4, S - 8, S - 18, 'window');
+    // glassPane already lit the room. The metal painted above must mask that light.
+    if (!NIGHT_MULLIONS) lightUp(x + 4, y + 4, S - 8, S - 18, 'window');
   },
   // Dry-hung stone (干挂石材, 全景 2022-09 人民路 美罗南楼、中国银行; 观前街 人民商场; 施相公弄 2016 花岗岩): panels about
   // 1.05 x 0.8 m in a light neutral stone, the colour from the wall tint (b.sc); faint veins, polished granite's
