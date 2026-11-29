@@ -2834,6 +2834,8 @@ async function main(): Promise<void> {
       // (By day hardly any bloom: the pale sky is brighter than white and spilt a navy rim onto every dark edge against it, ISSUES B192.)
       grade.setPost({ ...quality.settings.post, clarity: 0, contrast: 1, vignette: 0.1, ao: REAL_KNOB.ao, aoRadius: REAL_KNOB.aoRadius, bloom: quality.settings.post.bloom * (0.08 + 0.92 * night) });
     }
+    // (?rblur: the blur's own vehicle, which goes along with the camera, ColourGrade.setMotion.)
+    grade?.setMotion(!!driver, driver?.vehicle.object ?? null);
     if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);
     prof?.gpuEnd();

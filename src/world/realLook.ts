@@ -24,6 +24,16 @@ export const NIGHT_MULLIONS = REAL_GLAZING && params.get('rnightmullions') !== '
 
 export const WINDOW_WALL_TRIAL = REAL_LAYERS >= 2 && params.get('rwin') !== '0' && params.get('rwinmesh') === '1';
 export const WOOD_LATTICE = REAL && params.get('rlattice') !== '0';
+/**
+ * The trees' own sun (realTrees.ts leafSun / farSun, props.ts leafMaterial's wrap): their line
+ * 「getDirectionalLightInfo( directionalLight, directLight );」 is still inside 「#include <lights_fragment_begin>」 when
+ * onBeforeCompile runs, so none of the three has ever matched (ISSUES B192 着色器替换清点). Off unless `?rtreelight=1`:
+ * the crowns' colours were set with it dead, and switched on it lost two blind rounds (11-30, B192 树光两轮).
+ */
+export const TREE_LIGHT = REAL && params.get('rtreelight') === '1';
+/** Writes the light loop out in the shader, so a replace on a line inside it can match (the chunk as it is now, cascades.ts's lookup in it). */
+export const unrollLights = (fs: string): string =>
+  TREE_LIGHT ? fs.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin) : fs;
 
 const num = (name: string, d: number) => (params.has(name) ? Number(params.get(name)) : d);
 /** 调参用的旋钮，都能用同名的 URL 参数改（?rsun=…）。 */

@@ -4,6 +4,14 @@ import { REAL } from './world/realLook';
 // How many points the ambient occlusion reads round each pixel (?aotaps= to try others). There is no blur after it, so
 // the pixel-to-pixel turn of the spiral shows as a weave of dots wherever something is really shaded (a white car's
 // bumper, the ground under it): with eight it was plain on white paint (ISSUES B192, 11-27).
+// Light thrown back from walls and ground (ROADMAP 光影一轮 3; a trial for the user to pick, off unless ?rbounce=<strength>,
+// e.g. 0.35; ?rbouncer= its reach in m).
+const BOUNCE_K = REAL ? Number(new URLSearchParams(location.search).get('rbounce') ?? 0) : 0;
+const BOUNCE_R = Number(new URLSearchParams(location.search).get('rbouncer') ?? 3);
+// Motion blur (ROADMAP 光影一轮 7; a trial for the user to pick, off unless ?rblur=<shutter>, e.g. 0.5: the share of a
+// frame's movement each streak covers).
+// Motion blur: on by default in the real look (user 11-30 「只开模糊」), ?rblur=0 turns it off.
+const BLUR = REAL ? Number(new URLSearchParams(location.search).get('rblur') ?? 0.5) : 0;
 const AO_TAPS = Math.max(4, Math.min(32, Math.round(Number(new URLSearchParams(location.search).get('aotaps') ?? 16))));
 
 // The picture's last pass (docs/art-style.html, step 1; ISSUES B93): the scene is drawn into an off-screen
@@ -24,6 +32,12 @@ const fragmentShader = `
   uniform vec2 texel; uniform vec2 drawn; uniform float amount;
   uniform float exposure; uniform float ao; uniform float aoRadius; uniform float bloom; uniform float vignette; uniform float clarity; uniform float contrast;
   uniform float cameraNear; uniform float cameraFar; uniform vec2 tanHalf; uniform vec2 size;
+  #ifdef BOUNCE
+    uniform float bounceK; uniform float bounceR;
+  #endif
+  #ifdef BLUR
+    uniform float blurK; uniform mat4 camWorld; uniform mat4 prevViewProj; uniform mat4 boxInv; uniform vec3 boxHalf;
+  #endif
   #ifdef AIR
     uniform float airK; uniform float airH; uniform float airMax; uniform vec3 airColor; uniform vec3 airSun;
     uniform float camY; uniform vec3 camRowY; uniform vec3 sunView; uniform float realSat;
@@ -100,6 +114,34 @@ const fragmentShader = `
   void main() {
     vec2 uv = vUv * drawn;
     vec3 c = tap(uv);
+    #ifdef BLUR
+      // Motion blur (?rblur=<shutter>, ROADMAP 光影一轮 7, trial): only while driving fast or turning the camera fast
+      // (blurK, set a frame at a time in ColourGrade.render; 0 on foot, where the picture is as without it). The point
+      // seen here, put where the last frame's camera saw it, gives its streak on screen; the player's own vehicle (and
+      // its rider), going along with the camera, none; a sample nearer the camera than the point is left out, so
+      // the car isn't smeared over the street behind it.
+      if (blurK > 0.0) {
+        float db = depthAt(uv);
+        vec3 Pw = (camWorld * vec4(posAt(uv, min(db, cameraFar * 0.5)), 1.0)).xyz;
+        vec3 inBox = abs((boxInv * vec4(Pw, 1.0)).xyz);
+        if (any(greaterThan(inBox, boxHalf))) {
+          vec4 pc = prevViewProj * vec4(Pw, 1.0);
+          vec2 prevUv = (pc.xy / max(pc.w, 1e-3) * 0.5 + 0.5) * drawn;
+          vec2 vel = (uv - prevUv) * blurK;
+          float vl = length(vel / drawn);
+          if (vl > 0.0015) {
+            vel *= min(1.0, 0.035 / vl);
+            vec3 sum = c; float n = 1.0;
+            for (int i = 1; i <= 7; i++) {
+              vec2 su = uv + vel * (float(i) / 7.0 - 0.5);
+              if (depthAt(su) < db * 0.85) continue;
+              sum += tap(su); n += 1.0;
+            }
+            c = sum / n;
+          }
+        }
+      }
+    #endif
     #ifdef AIR
       vec3 airV;
       float haze = hazeAt(uv, airV);
@@ -153,6 +195,46 @@ const fragmentShader = `
       occlusion = mix(occlusion, 1.0, smoothstep(300.0, 600.0, d));
     }
     c *= occlusion;
+    #ifdef BOUNCE
+      // Light thrown back by what stands near (?rbounce=1, ROADMAP 光影一轮 3, trial): twelve points within \`bounceR\`
+      // metres, those standing towards the surface's normal (a wall across a lane, the ground at a wall's foot) give
+      // their colour, clamped to white (no sign or lamp spills its glow), the sky none. It turns the pixel's own hue
+      // towards theirs and lifts it a little by their brightness: a multiplier, so the black stays black and the
+      // shade isn't greyed.
+      if (bounceK > 0.0 && d < 250.0) {
+        vec3 Pb = posAt(uv, d);
+        // (The normal from whichever neighbour each way lies nearer in depth: across an edge the other one is on
+        // something else, and the normal from it threw a halo of colour round every pole and sill.)
+        vec2 ex = vec2(texel.x, 0.0), ey = vec2(0.0, texel.y);
+        float dl = depthAt(uv - ex), dr = depthAt(uv + ex), dd = depthAt(uv - ey), du = depthAt(uv + ey);
+        vec3 Tx = abs(dr - d) < abs(dl - d) ? posAt(uv + ex, dr) - Pb : Pb - posAt(uv - ex, dl);
+        vec3 Ty = abs(du - d) < abs(dd - d) ? posAt(uv + ey, du) - Pb : Pb - posAt(uv - ey, dd);
+        vec3 Nb = normalize(cross(Tx, Ty));
+        // An edge pixel (depth jumping both ways) takes none.
+        float edgeB = 1.0 - smoothstep(0.02, 0.06, min(abs(dr - d) + abs(dl - d), abs(du - d) + abs(dd - d)) / d);
+        float nb = fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y));
+        vec2 reachB = bounceR / (d * tanHalf) * 0.5 * drawn;
+        vec3 got = vec3(0.0); float wsum = 0.0;
+        for (int i = 0; i < 12; i++) {
+          float t = (float(i) + 0.5) / 12.0;
+          float a = float(i) * 2.39996 + nb * 6.2831853;
+          vec2 o = vec2(cos(a), sin(a)) * (0.25 + 0.75 * sqrt(t)) * reachB;
+          float ds = depthAt(uv + o);
+          if (ds > cameraFar * 0.9) continue;
+          vec3 v = posAt(uv + o, ds) - Pb;
+          float len = max(length(v), 1e-3);
+          float w = max(0.0, dot(Nb, v) / len - 0.2) * (1.0 - smoothstep(0.0, bounceR * bounceR, dot(v, v)));
+          got += min(tap(uv + o), vec3(1.0)) * w;
+          wsum += w;
+        }
+        if (wsum > 0.0) {
+          vec3 mean = got / wsum;
+          float ml = max(luma(mean), 1e-3);
+          float share = bounceK * edgeB * clamp(wsum / 3.0, 0.0, 1.0) * (1.0 - smoothstep(150.0, 250.0, d));
+          c *= mix(vec3(1.0), mean / ml, share) * (1.0 + share * min(ml, 1.0) * 0.6);
+        }
+      }
+    #endif
     #ifdef AIR
       // The air's own light: the haze's colour, warmer and brighter looking towards the sun.
       float toSun = max(dot(airV, sunView), 0.0);
@@ -227,6 +309,8 @@ export class ColourGrade {
         cameraNear: { value: 0.3 }, cameraFar: { value: 16000 }, tanHalf: { value: new THREE.Vector2(1, 1) },
         airK: { value: 0 }, airH: { value: 60 }, airMax: { value: 0.6 }, airColor: { value: new THREE.Color() }, airSun: { value: new THREE.Color() },
         camY: { value: 0 }, camRowY: { value: new THREE.Vector3() }, sunView: { value: new THREE.Vector3() }, realSat: { value: 0.8 },
+        bounceK: { value: BOUNCE_K }, bounceR: { value: BOUNCE_R },
+        blurK: { value: 0 }, camWorld: { value: new THREE.Matrix4() }, prevViewProj: { value: new THREE.Matrix4() }, boxInv: { value: new THREE.Matrix4() }, boxHalf: { value: new THREE.Vector3() },
       },
       defines: this.defines(samples),
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -246,7 +330,7 @@ export class ColourGrade {
 
   // (AO_TAPS: see the top of the file.)
   private defines(samples: number): Record<string, string> {
-    return { ...(samples === 0 ? { FXAA: '' } : {}), ...(REAL ? { AIR: '' } : {}), AO_TAPS: String(AO_TAPS) };
+    return { ...(samples === 0 ? { FXAA: '' } : {}), ...(REAL ? { AIR: '' } : {}), ...(BOUNCE_K > 0 ? { BOUNCE: '' } : {}), ...(BLUR > 0 ? { BLUR: '' } : {}), AO_TAPS: String(AO_TAPS) };
   }
 
   /**
@@ -311,6 +395,56 @@ export class ColourGrade {
 
   private scale = 1;
 
+  private readonly prev = { viewProj: new THREE.Matrix4(), pos: new THREE.Vector3(), dir: new THREE.Vector3(), at: -1 };
+  private driving = false;
+  private ride: THREE.Object3D | null = null;
+  private readonly box = new THREE.Box3();
+  /**
+   * What the motion blur needs to know a frame at a time (main.ts): whether the player is driving or riding, and the
+   * vehicle's object, which (with a metre and a half above it for a rider) moves with the camera and takes no blur.
+   */
+  setMotion(driving: boolean, ride: THREE.Object3D | null): void {
+    this.driving = driving;
+    this.ride = ride;
+  }
+  /** Starts the next frame's blur afresh (a cut: teleporting, getting in or out, the map shut). */
+  resetMotion(): void { this.prev.at = -1; }
+
+  private motion(camera: THREE.PerspectiveCamera): void {
+    const u = this.material.uniforms, p = this.prev, now = performance.now() / 1000;
+    camera.updateMatrixWorld();
+    const pos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    const viewProj = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const dt = now - p.at;
+    let k = 0;
+    if (p.at >= 0 && dt > 0 && dt < 0.1) {
+      const speed = pos.distanceTo(p.pos) / dt, turn = dir.angleTo(p.dir) / dt;
+      // A cut (a teleport, a camera swung round in one frame) gives none.
+      if (speed < 120 && turn < 12) {
+        const step = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
+        k = BLUR * Math.max(this.driving ? step(6, 16, speed) : 0, step(2.5, 6, turn));
+        if (k < BLUR * 0.05) k = 0; // the tail of the ramp: below sight, keep the pass off
+      }
+    }
+    u.blurK.value = k;
+    (u.prevViewProj.value as THREE.Matrix4).copy(p.at >= 0 ? p.viewProj : viewProj);
+    (u.camWorld.value as THREE.Matrix4).copy(camera.matrixWorld);
+    const half = u.boxHalf.value as THREE.Vector3, inv = u.boxInv.value as THREE.Matrix4;
+    const mesh = this.ride as THREE.Mesh | null;
+    if (this.driving && mesh?.geometry) {
+      mesh.geometry.computeBoundingBox();
+      this.box.copy(mesh.geometry.boundingBox!);
+      this.box.max.y += 1.5;
+      this.box.expandByScalar(0.15);
+      const centre = this.box.getCenter(new THREE.Vector3());
+      this.box.getSize(half).multiplyScalar(0.5);
+      mesh.updateMatrixWorld();
+      inv.copy(mesh.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(centre.x, centre.y, centre.z)).invert();
+    } else { half.set(-1, -1, -1); inv.identity(); }
+    p.viewProj.copy(viewProj); p.pos.copy(pos); p.dir.copy(dir); p.at = now;
+  }
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     const w = Math.max(1, Math.round(this.target.width * this.scale)), h = Math.max(1, Math.round(this.target.height * this.scale));
     this.target.viewport.set(0, 0, w, h);
@@ -322,6 +456,7 @@ export class ColourGrade {
     u.cameraFar.value = camera.far;
     const p = camera.projectionMatrix.elements;
     (u.tanHalf.value as THREE.Vector2).set(1 / p[0], 1 / p[5]);
+    if (BLUR > 0) this.motion(camera);
     renderer.setRenderTarget(this.target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);

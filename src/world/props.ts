@@ -6,7 +6,7 @@ import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
-import { realLeaf } from './realLook';
+import { realLeaf, unrollLights } from './realLook';
 import { REAL_TREES, realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
 import { REAL_GREENS, realShrubDepth } from './realGreens';
 
@@ -696,7 +696,7 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
         transformed.z += sin(uTime * 1.7 + phase + 1.3) * 0.03 * up;
         transformed.y += sin(uTime * 5.0 + position.x * 2.0 + position.z * 1.5 + phase) * 0.012 * up;
       }`);
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = unrollLights(shader.fragmentShader)
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize( vNormal );')
       // The sun wrapped three tenths round the crown (leaves scatter light through), the sun only, not the street
       // lamps; and a rim of light on a crown seen against the sun (ISSUES B98: a crown lit flat and even read as a

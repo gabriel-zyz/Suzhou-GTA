@@ -3,7 +3,7 @@ import { SCAN, SCANS, scan } from './realScans';
 import { withLampLight } from './lampLight';
 import { PBR } from './shading';
 import { TreeKind } from './types';
-import { REAL_LAYERS } from './realLook';
+import { REAL_LAYERS, unrollLights } from './realLook';
 
 // The trees under ?real=1 (layer 3; ISSUES B192, the third round 11-26: the trees alone). A tree is grown as a tree:
 // a tapering trunk, bent above the two metres things hit, with a flared foot, forking into limbs, the limbs into
@@ -499,7 +499,7 @@ const LEAF_GLOW = (crownN: string, Vv: string) => `directionalLights[ 0 ].color 
 /** The stand-ins' material lit as the new leaves are (props.ts calls it in the material's onBeforeCompile), so a crown keeps its light and dark sides at the switch. */
 export function realFarShade(shader: { fragmentShader: string }): void {
   if (!REAL_TREES) return;
-  shader.fragmentShader = shader.fragmentShader
+  shader.fragmentShader = unrollLights(shader.fragmentShader)
     .replace('#include <common>', `#include <common>${FAR_LIGHT}`)
     .replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
 		{
@@ -635,7 +635,7 @@ function leafCards(anisotropy: number, time: { value: number }, lamp: number, ke
           }
         }
       #endif`);
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = unrollLights(shader.fragmentShader)
       .replace('#include <common>', `#include <common>
 uniform sampler2D uLeafN;
 uniform sampler2D uScanPlane;
