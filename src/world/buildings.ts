@@ -11,7 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
-import { beisiModel, ruiguangModel, type ModelPart } from './beisiModel';
+import { beisiModel, ruiguangModel, shuangtaModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
@@ -767,6 +767,29 @@ const RUIGUANG_PLINTH = new THREE.Color('#fbf6ee');
  * so a wall is brightest at its foot (第三轮).
  */
 const RUIGUANG_FLOORS = [0, 1.2, 8.0, 15.2, 21.6, 27.2, 32.0, 36.3, 44.0];
+
+// ----- 双塔 (ISSUES B199): the Blender model in place of addPagoda's look 0, at both towers -----
+/**
+ * The two towers by name: the generator gives them no look of their own (serialise.mjs PAGODA_LOOKS has only 北寺塔,
+ * 瑞光塔 and 方塔) and the generator is not to be touched for this, so the model is chosen here (a landmark's own code,
+ * CLAUDE.md 规范).
+ */
+const SHUANGTA_NAMES: readonly string[] = ['双塔（东塔）', '双塔（西塔）'];
+/**
+ * One model laid at each tower's middle unturned: its straight sides face east, south, west and north, a door in the
+ * middle of the south face (st_commons_08, _24). Unlit at night: no floodlight on 双塔 could be found (landmarks.md
+ * 「清单：双塔」), so no tag and no flood.
+ */
+/**
+ * Over the eaves' tiles (第二轮: the town's roof picture came out a pale grey-brown in the sun, and from afar the eaves
+ * all but vanished; st_commons_28 from the air: every eave a broad dark blue-grey band).
+ */
+const SHUANGTA_TILE = new THREE.Color('#a4a9b3');
+function addShuangta(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const [cx, cy] = b.pg!;
+  // (第二轮: the stone apron round the foot and the walk out of the south door take the town's paving picture.)
+  layPagodaModel(builder, cx, cy, 0, parts, [], 0, undefined, { tile: SHUANGTA_TILE }, { paving: Facade.Paving });
+}
 
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
 function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl: number; hw: number } {
@@ -1612,8 +1635,10 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     const beisi = b.pg[4] === 1 ? beisiModel() : null;
     const ruiguang = b.pg[4] === 2 ? ruiguangModel() : null;
+    const shuangta = SHUANGTA_NAMES.includes(name) ? shuangtaModel() : null;
     if (beisi) addBeisi(builder, b, beisi);
     else if (ruiguang) addRuiguang(builder, b, ruiguang);
+    else if (shuangta) addShuangta(builder, b, shuangta);
     else addPagoda(builder, b.pg, b.h);
     return;
   }
