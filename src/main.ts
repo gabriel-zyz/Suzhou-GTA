@@ -7,7 +7,7 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi, loadFangta, loadRuiguang, loadShuangta } from './world/beisiModel';
+import { loadBeisi, loadFangta, loadRuiguang, loadSanqing, loadShuangta } from './world/beisiModel';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
@@ -328,6 +328,8 @@ async function main(): Promise<void> {
   const shuangta = loadShuangta();
   // 方塔's (ISSUES B200).
   const fangta = loadFangta();
+  // 玄妙观三清殿's (ISSUES B201; ?hall=old: the old generated hall).
+  const sanqing = loadSanqing();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -339,6 +341,7 @@ async function main(): Promise<void> {
   await ruiguang;
   await shuangta;
   await fangta;
+  await sanqing;
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();

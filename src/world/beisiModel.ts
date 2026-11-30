@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // 北寺塔 and 瑞光塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb, ISSUES B191;
 // ruiguang_pagoda.py -> ruiguang.glb, B196; 双塔 shuangta_pagoda.py -> shuangta.glb, B199; 方塔 fangta_pagoda.py ->
-// fangta.glb, B200). Each model is
+// fangta.glb, B200); 三清殿 sanqing_hall.py -> sanqing.glb, B201. Each model is
 // read before the town is built (main.ts) and its triangles go into the buildings' own chunk, through MeshBuilder,
 // with the facade material: the same light, fog, grade, rain and shadows as every house round it, and no draw call of
 // its own. Read nothing (?pagoda=old, or the file missing) and buildings.ts draws the old generated pagoda.
@@ -38,6 +38,11 @@ export function fangtaModel(): ModelPart[] | null {
   return models.get('fangta') ?? null;
 }
 
+/** 三清殿's model (scripts/blender/sanqing_hall.py -> public/models/sanqing.glb; ISSUES B201): ?hall=old draws the old hall. */
+export function sanqingModel(): ModelPart[] | null {
+  return models.get('sanqing') ?? null;
+}
+
 /** Reads 北寺塔's model; never throws (a missing or broken file leaves the old pagoda). */
 export function loadBeisi(): Promise<void> {
   return loadModel('beisi', '北寺塔');
@@ -58,8 +63,14 @@ export function loadFangta(): Promise<void> {
   return loadModel('fangta', '方塔');
 }
 
-async function loadModel(file: string, label: string): Promise<void> {
-  if (new URLSearchParams(location.search).get('pagoda') === 'old') return;
+/** Reads 三清殿's model; never throws (a missing or broken file leaves the old generated hall). */
+export function loadSanqing(): Promise<void> {
+  return loadModel('sanqing', '三清殿', 'hall');
+}
+
+/** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿). */
+async function loadModel(file: string, label: string, off = 'pagoda'): Promise<void> {
+  if (new URLSearchParams(location.search).get(off) === 'old') return;
   try {
     const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${file}.glb`);
     const byName = new Map<string, { color: THREE.Color; pos: number[]; uv: number[] | null }>();
@@ -84,6 +95,6 @@ async function loadModel(file: string, label: string): Promise<void> {
     });
     models.set(file, [...byName].map(([name, p]) => ({ name, color: p.color, pos: new Float32Array(p.pos), uv: p.uv && new Float32Array(p.uv) })));
   } catch (e) {
-    console.warn(`${label} model not loaded, drawing the old pagoda`, e);
+    console.warn(`${label} model not loaded, drawing the old one`, e);
   }
 }

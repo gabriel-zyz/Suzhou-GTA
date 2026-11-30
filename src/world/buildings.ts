@@ -11,7 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
-import { beisiModel, fangtaModel, ruiguangModel, shuangtaModel, type ModelPart } from './beisiModel';
+import { beisiModel, fangtaModel, ruiguangModel, sanqingModel, shuangtaModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
@@ -819,6 +819,61 @@ const FANGTA_TINTS: Readonly<Record<string, THREE.Color>> = {
   stone: new THREE.Color('#aeaca8'),
   cap: new THREE.Color('#f2f0ec'),
 };
+
+// ----- 三清殿 (ISSUES B201): the Blender model in place of the generated temple hall -----
+/**
+ * 玄妙观's main hall, chosen by its name: the generator gives it Temple style and the same g[5] as six other halls, and
+ * the generator is not to be touched for this (a landmark's own code, CLAUDE.md 规范). ?hall=old: the old hall.
+ */
+const SANQING_NAME = '三清殿';
+/** The facade seed on the hall's brackets and eave undersides (untextured), the brightest under the floodlights; +1 its
+ * other plain faces, +2 its tiles, +3 its walls, doors, columns and stone. */
+const SANQING_UNDER = 791;
+/**
+ * 三清殿's floodlights (B201 夜景; sq_commons_34, 2007-08: the front lit warm, the brackets under the eaves bright, the
+ * tiles dark, the stone railings pale; red-poled floodlights in the court in _07, 2013, and _33, 2006; nothing newer
+ * found): three's x and z of the middle and the reach (0: nothing lit). Only the hall's own faces (seeds 791–794).
+ */
+const SANQING_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
+/** The hall's front (the model's -y) as a world x, z direction: the floodlights stand in the court in front only. */
+const SANQING_FRONT = { value: new THREE.Vector2(0, 1) };
+/**
+ * Over the atlas pictures: the tiles pressed to the dark blue-grey of 双塔's (the town's roof picture comes out pale
+ * grey-brown in the sun); the plinth's stone grey, its copings and the railings near white (sq_commons_12, _34); the
+ * octagonal columns a mid grey (_33); the walls the temple yellow a little warmer (_15).
+ */
+const SANQING_TINTS: Readonly<Record<string, THREE.Color>> = {
+  tile: new THREE.Color('#a4a9b3'),
+  stone: new THREE.Color('#b8b6b2'),
+  cap: new THREE.Color('#e6e3de'),
+  granite: new THREE.Color('#f4f1ea'),
+  column: new THREE.Color('#a6a4a0'),
+  // (The 月台's slabs paler than the court's paving round them: dark, it read as a pit, 盲判第一轮.)
+  moon: new THREE.Color('#d6d2ca'),
+};
+/** Which atlas picture each of the model's materials takes (sanqing_hall.py names them). */
+const SANQING_KINDS: Readonly<Record<string, number>> = {
+  stone: Facade.Stone, cap: Facade.Stone, paving: Facade.Paving, moon: Facade.Granite, granite: Facade.Granite, column: Facade.Granite,
+  wall: Facade.TempleSide, door: Facade.TempleFront,
+};
+/** The footprint the hall was laid on (one hall in the town: a second is a mistake in the names, warned of). */
+let sanqingAt = '';
+/**
+ * Laid at the footprint's middle along its long side (about 9° off east-west), the front (the model's -y) to the
+ * south, toward 山门. The footprint is the plinth; the 月台's outline and the steps come 5 m and 1.2 m out in front of
+ * it on the ground (sanqing_hall.py; the raised 月台 waits for a bigger footprint, 待办 ②).
+ */
+function addSanqing(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const box = orientedBox(b.p);
+  const turn = Math.cos(box.ang) < 0 ? box.ang + Math.PI : box.ang;
+  const key = b.p.join(',');
+  if (sanqingAt && sanqingAt !== key) console.warn('[buildings] a second 三清殿: only the first is meant', b.p);
+  sanqingAt ||= key;
+  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('flood') !== '0') SANQING_FLOOD.value.set(box.cx, -box.cy, 27);
+  SANQING_FRONT.value.set(Math.sin(turn), Math.cos(turn));
+  layPagodaModel(builder, box.cx, box.cy, turn, parts, ['soffit', 'bracket'], SANQING_UNDER,
+    { plain: SANQING_UNDER + 1, roof: SANQING_UNDER + 2, stone: SANQING_UNDER + 3 }, SANQING_TINTS, SANQING_KINDS);
+}
 
 /** A square footprint's turn off the axes (-45° to 45°): the mean of its sides' angles, each folded to a quarter turn. */
 function squareTurn(ring: number[]): number {
@@ -1686,6 +1741,11 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     else if (shuangta) addShuangta(builder, b, shuangta);
     else if (fangta) addFangta(builder, b, fangta);
     else addPagoda(builder, b.pg, b.h);
+    return;
+  }
+  const sanqing = name === SANQING_NAME ? sanqingModel() : null;
+  if (sanqing) {
+    if (builder !== DISCARD) addSanqing(builder, b, sanqing);
     return;
   }
   if (b.s === BuildingStyle.Museum) {
@@ -2562,6 +2622,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uBeisiFlood: BEISI_FLOOD,
     uRuiguangFlood: RUIGUANG_FLOOD,
     uRuiguangDim: RUIGUANG_DIM,
+    uSanqingFlood: SANQING_FLOOD,
+    uSanqingFront: SANQING_FRONT,
     ...shopLightUniforms(),
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
@@ -2594,6 +2656,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform vec3 uBeisiFlood;
         uniform vec3 uRuiguangFlood;
         uniform float uRuiguangDim;
+        uniform vec3 uSanqingFlood;
+        uniform vec2 uSanqingFront;
         uniform sampler2D uGlowMap2;
         uniform sampler2D uGlossMap;
         uniform sampler2D uGlossMap2;
@@ -2931,7 +2995,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // on with the street lamps. (A band under the 仿古 shop rows' eaves was tried here too and never showed: the
           // skirt roof over the shopfront hides that course of the wall.)
           if (uLamps > 0.01 && facadeKind == ${Facade.Hedge} && abs(vLampN.y) < 0.5 && fy < 0.34) trimGlow = vec3(1.0, 0.83, 0.56) * 0.8 * uLamps;
-          if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant}) {
+          // (Not 三清殿's doors, B201: the town's lit windows, white, warm and dark mixed, read as flats; the floodlight
+          // lights them, one warm. Gated by the flood circle too: other houses whose seed lands on 794 keep their windows.)
+          bool sanqingDoor = abs(fseed - ${(SANQING_UNDER + 3).toFixed(1)}) < 0.5 && uSanqingFlood.z > 0.0 && distance(vLampW.xz, uSanqingFlood.xy) < uSanqingFlood.z;
+          if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant} && !sanqingDoor) {
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
@@ -3128,6 +3195,39 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // top tier's walls (第四轮: as bright and as golden as the undersides).
           if (h > 39.0 && lum < 0.08) { lit = vec3(0.2); tint = mix(tint, vec3(0.85), 0.65); flood = 0.13; }
           totalEmissiveRadiance += lit * tint * flood * uLamps * uRuiguangDim;
+        }
+        // 三清殿 floodlit (B201 夜景; sq_commons_34): warm light thrown on the hall from the court, the bracketed eave
+        // undersides brightest, the walls and doors lit, the tiles left dark; only the hall's own faces (seeds 791–794,
+        // addSanqing), not the court or the lanes beside it.
+        // The lights stand on the ground, so the lower eave shades all above it (盲判第一轮: the upper gable and eaves lit
+        // red were wrong; _34 has them dark): full up to the lower eave (lip 5.6 m), its brackets and underside included
+        // (盲判第二轮: they were black, _34 has them the brightest), gone by the 围脊 (9.6 m); the 月台 in front lit too.
+        // Walls, doors and columns lit from below: bright at the foot, a sixth of that by the beam (盲判第二轮: evenly lit, the
+        // wall looked as if it glowed of itself).
+        if (uLamps > 0.01 && uSanqingFlood.z > 0.0 && abs(vFacade.y - ${(SANQING_UNDER + 1.5).toFixed(1)}) < 2.0 && distance(vLampW.xz, uSanqingFlood.xy) < uSanqingFlood.z) {
+          bool under = vFacade.x < 0.5 && abs(vFacade.y - ${SANQING_UNDER.toFixed(1)}) < 0.5;
+          bool tiles = abs(vFacade.y - ${(SANQING_UNDER + 2).toFixed(1)}) < 0.5;
+          float up = vLampN.y;
+          // The lights are in the front court only (盲判第三轮: the eave undersides glowed alike on all four sides, the back
+          // too): by where the face is, front 1 (its brackets stand 10–12 m out), the sides fading from their front corner
+          // to nothing by the middle, the back nothing; a wall by which way it faces (the sides' walls a fifth, the back's
+          // none).
+          float facing = dot(vLampW.xz - uSanqingFlood.xy, uSanqingFront) / 10.0;
+          float toward = smoothstep(0.2, 1.15, facing);
+          bool wallish = abs(up) <= 0.5;
+          if (wallish && !under) toward *= clamp(0.2 + 0.8 * dot(normalize(vLampN.xz + vec2(1e-4)), uSanqingFront), 0.0, 1.0);
+          // The eave's underside a dark brown, only the brackets catching the light (_34; 盲判第三轮: the underside an
+          // orange-red like neon).
+          bool soffit = under && up < -0.5;
+          float flood = soffit ? 0.3 : under ? 0.8 : tiles ? 0.0 : up > 0.5 ? 0.6 : up < -0.3 ? 0.5 : 0.7;
+          flood *= toward * (1.0 - smoothstep(6.2, 9.2, vLampW.y));
+          if (soffit) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))), 0.55 * uLamps) * (1.0 - 0.35 * uLamps);
+          bool side = !under && wallish && vLampW.y < 5.8;   // the lower body's walls, doors, columns only
+          if (side) flood *= 1.25 - 1.1 * smoothstep(1.0, 4.4, vLampW.y);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.76, 0.46) * flood * uLamps;
+          // The night's own ambient on the bright yellow wall is as strong as the flood and even top to foot; dim the
+          // wall's colour upward (night only) so the light reads as thrown from below.
+          if (side) diffuseColor.rgb *= 1.0 - 0.55 * uLamps * smoothstep(1.5, 4.4, vLampW.y);
         }
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_GOLD.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.72, 0.16) * 1.5 * uLamps;
