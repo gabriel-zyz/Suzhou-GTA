@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // 北寺塔 and 瑞光塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb, ISSUES B191;
-// ruiguang_pagoda.py -> ruiguang.glb, B196; 双塔 shuangta_pagoda.py -> shuangta.glb, B199). Each model is
+// ruiguang_pagoda.py -> ruiguang.glb, B196; 双塔 shuangta_pagoda.py -> shuangta.glb, B199; 方塔 fangta_pagoda.py ->
+// fangta.glb, B200). Each model is
 // read before the town is built (main.ts) and its triangles go into the buildings' own chunk, through MeshBuilder,
 // with the facade material: the same light, fog, grade, rain and shadows as every house round it, and no draw call of
 // its own. Read nothing (?pagoda=old, or the file missing) and buildings.ts draws the old generated pagoda.
@@ -32,6 +33,11 @@ export function shuangtaModel(): ModelPart[] | null {
   return models.get('shuangta') ?? null;
 }
 
+/** 方塔's model (scripts/blender/fangta_pagoda.py -> public/models/fangta.glb; ISSUES B200). */
+export function fangtaModel(): ModelPart[] | null {
+  return models.get('fangta') ?? null;
+}
+
 /** Reads 北寺塔's model; never throws (a missing or broken file leaves the old pagoda). */
 export function loadBeisi(): Promise<void> {
   return loadModel('beisi', '北寺塔');
@@ -45,6 +51,11 @@ export function loadRuiguang(): Promise<void> {
 /** Reads 双塔's model; never throws. */
 export function loadShuangta(): Promise<void> {
   return loadModel('shuangta', '双塔');
+}
+
+/** Reads 方塔's model; never throws. */
+export function loadFangta(): Promise<void> {
+  return loadModel('fangta', '方塔');
 }
 
 async function loadModel(file: string, label: string): Promise<void> {

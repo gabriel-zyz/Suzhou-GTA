@@ -11,7 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
-import { beisiModel, ruiguangModel, shuangtaModel, type ModelPart } from './beisiModel';
+import { beisiModel, fangtaModel, ruiguangModel, shuangtaModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
@@ -789,6 +789,50 @@ function addShuangta(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]):
   const [cx, cy] = b.pg!;
   // (第二轮: the stone apron round the foot and the walk out of the south door take the town's paving picture.)
   layPagodaModel(builder, cx, cy, 0, parts, [], 0, undefined, { tile: SHUANGTA_TILE }, { paving: Facade.Paving });
+}
+
+// ----- 方塔 (ISSUES B200): the Blender model in place of addPagoda's look 3 -----
+/**
+ * Laid at the pagoda's middle, turned to the footprint: 方塔 is square and its OSM footprint is the tower's own square
+ * (10 m a side, each side about 8° off north-south; ft_sat_tower.png), so the model's straight sides are laid along
+ * the footprint's, its door (the middle of the south face, where the steps are) on the side nearest south. Unlit at
+ * night: no floodlight on 方塔 could be found (landmarks.md「清单：方塔」), so no flood.
+ */
+function addFangta(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const [cx, cy] = b.pg!;
+  // (The walls on the town's ordinary weathering, rain streaks and damp patches, not OLD_WEAR: that grade's wandering
+  // cracks read on the tower as wires or contour lines, 盲判第二轮. The ledges in the same plaster picture, pressed grey,
+  // so they are as matte as the wall instead of a bright pale edge catching the sky.)
+  layPagodaModel(builder, cx, cy, squareTurn(b.p), parts, [], 0, undefined, FANGTA_TINTS,
+    { paving: Facade.Paving, cap: Facade.Stone, wall: Facade.WallPlain, stain: Facade.WallPlain, ledge: Facade.WallPlain });
+}
+
+/**
+ * (盲判第一轮) The walls in the town's whitewash picture (weathered, rain-streaked, patchy) pressed down to
+ * ft_commons_04's grey-white, not a fresh white; under each ledge a darker band of it. The plinth's faces a little
+ * darker than its copings and treads, so the three tiers count from the air.
+ */
+const FANGTA_TINTS: Readonly<Record<string, THREE.Color>> = {
+  wall: new THREE.Color('#c6c0b6'),
+  stain: new THREE.Color('#9a948a'),
+  ledge: new THREE.Color('#8e8a84'),
+  stone: new THREE.Color('#aeaca8'),
+  cap: new THREE.Color('#f2f0ec'),
+};
+
+/** A square footprint's turn off the axes (-45° to 45°): the mean of its sides' angles, each folded to a quarter turn. */
+function squareTurn(ring: number[]): number {
+  const n = ring.length / 2;
+  let sx = 0, sy = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const dx = ring[j * 2] - ring[i * 2], dy = ring[j * 2 + 1] - ring[i * 2 + 1];
+    // (Four times the angle: the four sides of a square all point the same way.)
+    const a = Math.atan2(dy, dx) * 4, l = Math.hypot(dx, dy);
+    sx += Math.cos(a) * l;
+    sy += Math.sin(a) * l;
+  }
+  return Math.atan2(sy, sx) / 4;
 }
 
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
@@ -1636,9 +1680,11 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     const beisi = b.pg[4] === 1 ? beisiModel() : null;
     const ruiguang = b.pg[4] === 2 ? ruiguangModel() : null;
     const shuangta = SHUANGTA_NAMES.includes(name) ? shuangtaModel() : null;
+    const fangta = b.pg[4] === 3 ? fangtaModel() : null;
     if (beisi) addBeisi(builder, b, beisi);
     else if (ruiguang) addRuiguang(builder, b, ruiguang);
     else if (shuangta) addShuangta(builder, b, shuangta);
+    else if (fangta) addFangta(builder, b, fangta);
     else addPagoda(builder, b.pg, b.h);
     return;
   }
