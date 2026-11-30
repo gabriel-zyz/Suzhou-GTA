@@ -56,9 +56,13 @@ const WALL_BOUNCE = 0.15;
 const WALL_SCRAPE = 0.35;
 /**
  * Knocks that change a bike's or e-bike's speed by this much (m/s) in a moment throw its rider off
- * (ISSUES P25), going at least THROW_SPEED.
+ * (ISSUES P25), going at least THROW_SPEED. What stops the bike along its way counts in full (that is
+ * what pitches a rider over the bars); a knock across it, as brushing a wall, only THROW_SIDE of it: the
+ * bike is shoved aside and the rider rides on (user 11-30: riders were thrown off far too easily, a
+ * 10° brush of a wall at 25 km/h did it).
  */
-const THROW_KNOCK = 3;
+const THROW_KNOCK = 4;
+const THROW_SIDE = 0.5;
 const THROW_SPEED = 4.5;
 /**
  * Tipping up (ISSUES V15): knocked sideways by another vehicle by more than TIP_KNOCK (m/s), or
@@ -713,7 +717,11 @@ export class Driver implements Driven {
     // Knocked hard off a bike or scooter (the speed it lost to what it hit, this frame): the rider
     // goes on without it, over the bars (main.ts).
     // (Summed over the last quarter second: one crash is often a few knocks.)
-    this.jar = this.jar * Math.exp(-dt / 0.25) + Math.hypot(this.vx - vx0, this.vy - vy0);
+    {
+      const fx = Math.sin(v.heading), fy = -Math.cos(v.heading), dvx = this.vx - vx0, dvy = this.vy - vy0;
+      const along = dvx * fx + dvy * fy, across = dvx * fy - dvy * fx;
+      this.jar = this.jar * Math.exp(-dt / 0.25) + Math.hypot(along, across * THROW_SIDE);
+    }
     if (Math.hypot(vx0, vy0) > this.fastest) this.fastest = Math.hypot(vx0, vy0);
     this.fastest *= Math.exp(-dt / 0.3);
     if (isCycle(v.type) && !this.thrown && this.fastest > THROW_SPEED && this.jar > THROW_KNOCK) {
