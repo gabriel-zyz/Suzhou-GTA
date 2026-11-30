@@ -115,9 +115,9 @@ const fragmentShader = `
     vec2 uv = vUv * drawn;
     vec3 c = tap(uv);
     #ifdef BLUR
-      // Motion blur (?rblur=<shutter>, ROADMAP 光影一轮 7, trial): only while driving fast or turning the camera fast
+      // Motion blur (on in the real look, ?rblur=0 off, user 11-30; ROADMAP 光影一轮 7): only while driving fast or turning the camera fast
       // (blurK, set a frame at a time in ColourGrade.render; 0 on foot, where the picture is as without it). The point
-      // seen here, put where the last frame's camera saw it, gives its streak on screen; the player's own vehicle (and
+      // seen here, put where the camera saw it a fixed shutter earlier (its smoothed motion, ColourGrade.motion), gives its streak on screen; the player's own vehicle (and
       // its rider), going along with the camera, none; a sample nearer the camera than the point is left out, so
       // the car isn't smeared over the street behind it.
       if (blurK > 0.0) {
@@ -395,7 +395,13 @@ export class ColourGrade {
 
   private scale = 1;
 
-  private readonly prev = { viewProj: new THREE.Matrix4(), pos: new THREE.Vector3(), dir: new THREE.Vector3(), at: -1 };
+  /**
+   * The blur's camera motion, smoothed: velocity (m/s) and turn (rad/s about a world axis). Frame times here swing
+   * between ~20 and ~45 ms, so the raw step from one frame to the next swung with them and the streaks grew and
+   * shrank every frame, which read as the vehicle surging back and forth (user 11-30). The blur is drawn instead
+   * from where this smoothed motion puts the camera a fixed SHUTTER earlier, so its length follows the speed only.
+   */
+  private readonly prev = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), at: -1, vel: new THREE.Vector3(), spin: new THREE.Vector3(), k: 0 };
   private driving = false;
   private ride: THREE.Object3D | null = null;
   private readonly box = new THREE.Box3();
@@ -412,23 +418,36 @@ export class ColourGrade {
 
   private motion(camera: THREE.PerspectiveCamera): void {
     const u = this.material.uniforms, p = this.prev, now = performance.now() / 1000;
+    const SHUTTER = 1 / 30, SMOOTH = 0.2; // s: how far back the blur looks; how long the motion is averaged over
     camera.updateMatrixWorld();
-    const pos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
-    const dir = camera.getWorldDirection(new THREE.Vector3());
-    const viewProj = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scale = new THREE.Vector3();
+    camera.matrixWorld.decompose(pos, quat, scale);
     const dt = now - p.at;
-    let k = 0;
+    let target = 0;
     if (p.at >= 0 && dt > 0 && dt < 0.1) {
-      const speed = pos.distanceTo(p.pos) / dt, turn = dir.angleTo(p.dir) / dt;
-      // A cut (a teleport, a camera swung round in one frame) gives none.
-      if (speed < 120 && turn < 12) {
-        const step = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
-        k = BLUR * Math.max(this.driving ? step(6, 16, speed) : 0, step(2.5, 6, turn));
-        if (k < BLUR * 0.05) k = 0; // the tail of the ramp: below sight, keep the pass off
-      }
-    }
-    u.blurK.value = k;
-    (u.prevViewProj.value as THREE.Matrix4).copy(p.at >= 0 ? p.viewProj : viewProj);
+      const vel = pos.clone().sub(p.pos).divideScalar(dt);
+      const dq = quat.clone().multiply(p.quat.clone().invert()); // world-frame turn over the frame
+      if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+      const angle = 2 * Math.acos(Math.min(1, dq.w)), s = Math.sqrt(Math.max(1e-12, 1 - dq.w * dq.w));
+      const spin = new THREE.Vector3(dq.x / s, dq.y / s, dq.z / s).multiplyScalar(angle / dt);
+      // A cut (a teleport, a camera swung round in one frame) gives none and starts the average afresh.
+      if (vel.length() < 120 && spin.length() < 12) {
+        const a = 1 - Math.exp(-dt / SMOOTH);
+        p.vel.lerp(vel, a); p.spin.lerp(spin, a);
+        const step = (lo: number, hi: number, x: number) => THREE.MathUtils.smoothstep(x, lo, hi);
+        target = BLUR * Math.max(this.driving ? step(6, 16, p.vel.length()) : 0, step(2.5, 6, p.spin.length()));
+      } else { p.vel.set(0, 0, 0); p.spin.set(0, 0, 0); }
+      p.k += (target - p.k) * (1 - Math.exp(-dt / SMOOTH));
+    } else { p.vel.set(0, 0, 0); p.spin.set(0, 0, 0); p.k = 0; }
+    const k = p.k < BLUR * 0.05 ? 0 : p.k; // the tail of the ramp: below sight, keep the pass off
+    u.blurK.value = k / BLUR; // the streak length is set by SHUTTER and BLUR below; blurK only fades it in and out
+    // Where the smoothed motion puts the camera SHUTTER * BLUR earlier (0.5: half a 30 fps frame, the length it had before).
+    const back = SHUTTER * BLUR;
+    const prevPos = pos.clone().addScaledVector(p.vel, -back);
+    const turn = p.spin.length() * back;
+    const prevQuat = turn > 1e-6 ? new THREE.Quaternion().setFromAxisAngle(p.spin.clone().normalize(), -turn).multiply(quat) : quat.clone();
+    const prevView = new THREE.Matrix4().compose(prevPos, prevQuat, scale).invert();
+    (u.prevViewProj.value as THREE.Matrix4).multiplyMatrices(camera.projectionMatrix, prevView);
     (u.camWorld.value as THREE.Matrix4).copy(camera.matrixWorld);
     const half = u.boxHalf.value as THREE.Vector3, inv = u.boxInv.value as THREE.Matrix4;
     const mesh = this.ride as THREE.Mesh | null;
@@ -442,7 +461,7 @@ export class ColourGrade {
       mesh.updateMatrixWorld();
       inv.copy(mesh.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(centre.x, centre.y, centre.z)).invert();
     } else { half.set(-1, -1, -1); inv.identity(); }
-    p.viewProj.copy(viewProj); p.pos.copy(pos); p.dir.copy(dir); p.at = now;
+    p.pos.copy(pos); p.quat.copy(quat); p.at = now;
   }
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
