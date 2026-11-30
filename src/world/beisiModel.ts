@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-// 北寺塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb; ISSUES B191). The model is
+// 北寺塔 and 瑞光塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb, ISSUES B191;
+// ruiguang_pagoda.py -> ruiguang.glb, B196). Each model is
 // read before the town is built (main.ts) and its triangles go into the buildings' own chunk, through MeshBuilder,
 // with the facade material: the same light, fog, grade, rain and shadows as every house round it, and no draw call of
 // its own. Read nothing (?pagoda=old, or the file missing) and buildings.ts draws the old generated pagoda.
@@ -14,18 +15,32 @@ export interface ModelPart {
   uv: Float32Array | null;
 }
 
-let model: ModelPart[] | null = null;
+const models = new Map<string, ModelPart[]>();
 
-/** The model, once loaded (null: draw the old pagoda). */
+/** 北寺塔's model, once loaded (null: draw the old pagoda). */
 export function beisiModel(): ModelPart[] | null {
-  return model;
+  return models.get('beisi') ?? null;
 }
 
-/** Reads the model; never throws (a missing or broken file leaves the old pagoda). */
-export async function loadBeisi(): Promise<void> {
+/** 瑞光塔's model (scripts/blender/ruiguang_pagoda.py -> public/models/ruiguang.glb; ISSUES B196), the same way. */
+export function ruiguangModel(): ModelPart[] | null {
+  return models.get('ruiguang') ?? null;
+}
+
+/** Reads 北寺塔's model; never throws (a missing or broken file leaves the old pagoda). */
+export function loadBeisi(): Promise<void> {
+  return loadModel('beisi', '北寺塔');
+}
+
+/** Reads 瑞光塔's model; never throws. */
+export function loadRuiguang(): Promise<void> {
+  return loadModel('ruiguang', '瑞光塔');
+}
+
+async function loadModel(file: string, label: string): Promise<void> {
   if (new URLSearchParams(location.search).get('pagoda') === 'old') return;
   try {
-    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/beisi.glb`);
+    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${file}.glb`);
     const byName = new Map<string, { color: THREE.Color; pos: number[]; uv: number[] | null }>();
     gltf.scene.updateMatrixWorld(true);
     const v = new THREE.Vector3();
@@ -46,8 +61,8 @@ export async function loadBeisi(): Promise<void> {
       }
       g.dispose();
     });
-    model = [...byName].map(([name, p]) => ({ name, color: p.color, pos: new Float32Array(p.pos), uv: p.uv && new Float32Array(p.uv) }));
+    models.set(file, [...byName].map(([name, p]) => ({ name, color: p.color, pos: new Float32Array(p.pos), uv: p.uv && new Float32Array(p.uv) })));
   } catch (e) {
-    console.warn('北寺塔 model not loaded, drawing the old pagoda', e);
+    console.warn(`${label} model not loaded, drawing the old pagoda`, e);
   }
 }

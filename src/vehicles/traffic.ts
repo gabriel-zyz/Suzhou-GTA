@@ -9,6 +9,7 @@ import { BODY } from '../people/body';
 import { HEADLAMPS, NIGHT } from '../world/night';
 import { RAIN } from '../world/weather';
 import { TIERS, quality } from '../quality';
+import { hourShare } from '../world/clock';
 import { CARS, CAR_SCALE, PEDICAB_SHIFT, TOP_SAMPLES, carGeometry, carLayout, carTops, carTraits, handlingOf, isGreen, rimOf, springsOf, trafficModel } from './cars';
 import type { Rim } from './shell';
 import type { Exhaust } from './exhaust';
@@ -50,8 +51,21 @@ const TARGET: Record<VehicleType, number> = { [VehicleType.Car]: 50, [VehicleTyp
  */
 const RAIN_AWAY: Record<VehicleType, number> = { [VehicleType.Car]: 0.1, [VehicleType.Ebike]: 0.5, [VehicleType.Bus]: 0, [VehicleType.Bike]: 0.75 };
 const RAIN_SLOWER = 0.15;
-/** How many of each kind about: fewer in the rain, and as the picture tier has it (quality.ts). */
-const wanted = (type: VehicleType) => Math.round(TARGET[type] * quality.settings.traffic * (1 - RAIN_AWAY[type] * RAIN.value));
+/**
+ * Of each kind, the share of TARGET out at each whole hour 0–23 (ISSUES P67, user 11-30「车流也跟着变」): rush hours
+ * 7–9 and 17–19 full, the small hours near empty (a few cars and delivery e-bikes), the buses off from midnight
+ * till their first run at half past five, a few on the late routes either side.
+ */
+const BY_HOUR: Record<VehicleType, readonly number[]> = {
+  [VehicleType.Car]: [0.3, 0.18, 0.12, 0.1, 0.1, 0.18, 0.45, 0.85, 1, 0.9, 0.85, 0.85, 0.85, 0.85, 0.85, 0.85, 0.9, 1, 1, 0.9, 0.8, 0.65, 0.5, 0.4],
+  [VehicleType.Ebike]: [0.2, 0.12, 0.08, 0.06, 0.06, 0.12, 0.4, 0.9, 1, 0.85, 0.8, 0.85, 0.9, 0.8, 0.75, 0.75, 0.85, 1, 1, 0.85, 0.7, 0.55, 0.4, 0.3],
+  [VehicleType.Bus]: [0.2, 0, 0, 0, 0, 0.3, 0.9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.9, 0.8, 0.6, 0.35],
+  [VehicleType.Bike]: [0.1, 0.05, 0.03, 0.02, 0.02, 0.08, 0.3, 0.7, 0.9, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.85, 1, 0.95, 0.8, 0.6, 0.4, 0.25, 0.15],
+};
+/** The game's clock (minutes past midnight), for how many are out (main.ts sets it each frame). */
+export const TRAFFIC_CLOCK = { minutes: 12 * 60 };
+/** How many of each kind about: fewer in the rain and at night, and as the picture tier has it (quality.ts). */
+const wanted = (type: VehicleType) => Math.round(TARGET[type] * quality.settings.traffic * (1 - RAIN_AWAY[type] * RAIN.value) * hourShare(BY_HOUR[type], TRAFFIC_CLOCK.minutes));
 /** Room for the most any tier wants. */
 const ROOM = Math.max(...Object.values(TIERS).map((t) => t.traffic));
 /** Real Suzhou route numbers shown on the buses (they wander rather than follow them). */
@@ -2944,9 +2958,8 @@ export class Traffic {
 
     const byId = new Map<number, Agent>();
     for (const a of this.agents) byId.set(a.id, a);
-    // How many of each kind over what the rain allows: those out of sight go (only while it rains: otherwise
-    // the traffic is left as it always was).
-    const over = new Map<VehicleType, number>(VEHICLE_TYPES.map((t) => [t, RAIN.value > 0.05 ? this.countOf(t) - wanted(t) - 2 : 0]));
+    // How many of each kind over what the rain and the hour allow (P67): those out of sight and 80 m off go.
+    const over = new Map<VehicleType, number>(VEHICLE_TYPES.map((t) => [t, this.countOf(t) - wanted(t) - 2]));
     this.tick++;
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];

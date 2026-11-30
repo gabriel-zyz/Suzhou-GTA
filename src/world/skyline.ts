@@ -38,6 +38,17 @@ const NEW_DISTRICT: [number, number, number, number, string][] = [
 
 /** Seconds, for the Park's light show and searchlights after dark (set each frame, main.ts). */
 export const SHOW_TIME = { value: 0 };
+/**
+ * 0–1, whether the Park's searchlights and coloured facade show are on (ISSUES B198, user 11-30「高楼的射灯过了12点也要关了」):
+ * on through the evening, off at midnight over five game minutes, dark till the next evening. The towers' white
+ * crowns and their windows stay as they are. Set each frame from the clock (main.ts) by `showOnAt`.
+ */
+export const SHOW_ON = { value: 1 };
+/** The show's on-ness at `minutes` past midnight: fading out from 00:00 to 00:05, off until noon. */
+export function showOnAt(minutes: number): number {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  return m < 5 ? 1 - m / 5 : m < 12 * 60 ? 0 : 1;
+}
 
 /** The Park's buildings (scripts/fetch-skyline.mjs): real local metres, x east, y north. */
 export interface SkylineData {
@@ -228,6 +239,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uWindows = WINDOWS;
     shader.uniforms.uShowTime = SHOW_TIME;
+    shader.uniforms.uShowOn = SHOW_ON;
     shader.uniforms.uFogW = FOG;
     shader.uniforms.uRainW = RAIN;
     shader.uniforms.uMistW = MIST;
@@ -259,6 +271,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         uniform float uNight;
         uniform float uWindows;
         uniform float uShowTime;
+        uniform float uShowOn;
         uniform float uFogW;
         uniform float uRainW;
         uniform float uMistW;
@@ -338,7 +351,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           float hue = fract(uShowTime * 0.02 + seed + vFacade.y / 600.0);
           showColor = 0.55 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67)));
           float evening = uNight * smoothstep(0.15, 0.45, uWindows);
-          show = (0.25 + 0.75 * band * band) * evening;
+          show = (0.25 + 0.75 * band * band) * evening * uShowOn;
           float crown = smoothstep(top - 7.0, top - 3.0, vFacade.y);
           showColor = mix(showColor, vec3(1.0, 0.96, 0.9), crown);
           show = max(show, crown * evening);
@@ -390,7 +403,7 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
   geometry.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
   geometry.setIndex(index);
   const material = new THREE.ShaderMaterial({
-    uniforms: { uShowTime: SHOW_TIME, uNight: NIGHT, uWindows: WINDOWS, uFogW: FOG, uRainW: RAIN },
+    uniforms: { uShowTime: SHOW_TIME, uShowOn: SHOW_ON, uNight: NIGHT, uWindows: WINDOWS, uFogW: FOG, uRainW: RAIN },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
     vertexShader: `
       attribute float aAlong; attribute float aSide; attribute float aPhase;
@@ -408,13 +421,13 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
         gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
       }`,
     fragmentShader: `
-      uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW;
+      uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW; uniform float uShowOn;
       varying vec2 vBeam;
       void main() {
         // (max: at the beam's far edge the interpolated vBeam.y comes out a hair over 1, pow of a negative is NaN, and
         // NaN × 0 by day is still NaN: a string of black dots across the sky at each beam's tip. ISSUES B175 复发.)
         float a = max(1.0 - vBeam.x * vBeam.x, 0.0) * pow(max(1.0 - vBeam.y, 0.0), 1.6);
-        a *= uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75));
+        a *= uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75)) * uShowOn;
         gl_FragColor = vec4(vec3(0.78, 0.86, 1.0) * a * 0.17, 1.0);
       }`,
   });

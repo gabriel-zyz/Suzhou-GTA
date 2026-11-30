@@ -450,7 +450,7 @@ function lookOf(id: string, scale = 1): Look {
 }
 
 /** People who'd be odd sitting in a shop (a dancing rider, dog walkers, people at work in the street). */
-const NOT_CUSTOMERS = new Set(['hero', 'riderY', 'riderB', 'dancer', 'dogAuntie', 'dogGuy', 'backwards', 'chef', 'guard', 'warden', 'sweeper', 'boatman', 'boatwoman', 'courier', 'pingtan', 'worker', 'barista', 'shopGirl', 'nurse', 'doctor', 'deliveryWalker', 'fisher', 'taichi', 'flowerGranny', 'monk']);
+const NOT_CUSTOMERS = new Set(['hero', 'riderY', 'riderB', 'dancer', 'dogAuntie', 'dogGuy', 'backwards', 'chef', 'guard', 'warden', 'sweeper', 'boatman', 'boatwoman', 'courier', 'pingtan', 'worker', 'barista', 'shopGirl', 'nurse', 'doctor', 'deliveryWalker', 'fisher', 'taichi', 'flowerGranny', 'monk', 'ruiguangLady']);
 // No children or teenagers anywhere in the town (minors are left out of every pool).
 const CUSTOMERS = CHARACTERS.map((c, i) => [c, i] as const).filter(([c]) => !NOT_CUSTOMERS.has(c.id) && !isMinor(c)).map(([, i]) => i);
 

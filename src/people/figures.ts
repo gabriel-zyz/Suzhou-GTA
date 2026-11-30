@@ -1007,6 +1007,7 @@ const HAIR_SWING: Partial<Record<string, HairSwing>> = {
   hair_pigtails: { k: 42, c: 5, lag: 0.8, drag: 0.01, max: 0.026 },
   hair_long: { k: 55, c: 6.5, lag: 0.6, drag: 0.009, max: 0.02 },
   hair_bob: { k: 100, c: 9, lag: 0.6, drag: 0.008, max: 0.022 },
+  hair_loose: { k: 30, c: 4, lag: 0.9, drag: 0.012, max: 0.05 },
 };
 /** The avatars' heads' hairstyles (bake-avatars.mjs), for how their hair swings; the rest are short. */
 const AVATAR_HAIR: Partial<Record<string, string>> = {
@@ -1127,7 +1128,7 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
     shoe: `shoe_${ch.shoe}`,
     shoeColor: color(ch.shoeColor),
     sole: !avatar && (ch.shoe === 'sneaker' || ch.shoe === 'cloth') ? `sole_${ch.shoe}` : null,
-    hair: avatar || ch.hair === 'none' ? null : `hair_${ch.hair}`,
+    hair: (avatar && !ch.hairOver) || ch.hair === 'none' ? null : `hair_${ch.hair}`,
     hairColor: color(ch.hairColor),
     hat: ch.hat ? `hat_${ch.hat}` : null,
     hatColor: color(ch.hatColor ?? '#ffffff'),

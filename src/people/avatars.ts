@@ -29,6 +29,8 @@ const AVATAR_OF: Record<string, string> = {
   danceAuntie: 'fcasual', foreignerW: 'fcasual', barista: 'fcasual', sunAuntie: 'fcasual', guide: 'fcasual',
   runner: 'fsport',
   doctor: 'fnurse', nurse: 'fnurse',
+  // 瑞光塔's woman (ISSUES B197): the long-haired head, recoloured red all over.
+  ruiguangLady: 'fskirt',
 };
 
 /** The avatar a kind of person is drawn as, or null. */

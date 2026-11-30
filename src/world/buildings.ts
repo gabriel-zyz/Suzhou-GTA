@@ -6,12 +6,12 @@ import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } fro
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
 import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS } from './night';
-import { LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT, SHOP_GROUND, shopLightUniforms } from './lampLight';
+import { FLOOD_FOOT, LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT, SHOP_GROUND, shopLightUniforms } from './lampLight';
 import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
-import { beisiModel, type ModelPart } from './beisiModel';
+import { beisiModel, ruiguangModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
@@ -681,21 +681,35 @@ function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): vo
   // The footprint corner nearest the octagon's, the turn to put the model's there (within ±22.5°).
   const a0 = Math.atan2(b.p[1] - cy, b.p[0] - cx) - Math.PI / 8;
   const turn = a0 - Math.round(a0 / (Math.PI / 4)) * (Math.PI / 4);
+  layPagodaModel(builder, cx, cy, turn, parts);
+}
+
+/**
+ * A Blender pagoda's triangles (beisiModel.ts) laid into the buildings' chunk at (cx, cy), turned by `turn`: flat-shaded
+ * like the rest of the town, the tiles (`tile`) in the town's roof tiles, the plinth (`stone`) in its granite, the rest
+ * in the model's own colours; the parts named in `marked` carry `seed` for the facade shader (瑞光塔's eave undersides).
+ */
+function layPagodaModel(builder: MeshBuilder, cx: number, cy: number, turn: number, parts: ModelPart[], marked: readonly string[] = [], seed = 0, tag?: { plain: number; roof: number; stone: number }, tints: Readonly<Record<string, THREE.Color>> = {}, kinds: Readonly<Record<string, number>> = {}): void {
   const c = Math.cos(turn), s = Math.sin(turn);
   const at = (pos: Float32Array, k: number) => {
     const e = pos[k], n = -pos[k + 2];
     return v3(cx + e * c - n * s, cy + e * s + n * c, pos[k + 1]);
   };
+  const mark: Surface = { kind: 0, seed, uv: [[0, 0], [0, 0], [0, 0]] };
+  const own: Surface | undefined = tag && { kind: 0, seed: tag.plain, uv: [[0, 0], [0, 0], [0, 0]] };
   for (const part of parts) {
-    const kind = part.name === 'tile' ? Facade.Roof : part.name === 'stone' ? Facade.Stone : Facade.None;
+    // ('tile_f': 瑞光塔's 副阶 tiles, the same atlas under its own tint.)
+    // (kinds: another atlas picture for a material, 瑞光塔's pale plinth and its paving.)
+    const kind = kinds[part.name] ?? (part.name === 'tile' || part.name === 'tile_f' ? Facade.Roof : part.name === 'stone' ? Facade.Stone : Facade.None);
     const bay = kind ? FACADE_LAYOUT[kind].bay : 1;
-    const color = kind === Facade.Roof ? TINT.roof[0] : kind ? TINT.neutral : part.color;
+    const color = tints[part.name] ?? (kind === Facade.Roof ? TINT.roof[0] : kind ? TINT.neutral : part.color);
+    const plain = marked.includes(part.name) ? mark : own;
     const { pos, uv } = part;
     for (let k = 0; k + 8 < pos.length; k += 9) {
       const t = k / 3 * 2;
       const surface: Surface | undefined = kind && uv
-        ? { kind, seed: kind === Facade.Roof ? 3 : 5, uv: [[uv[t] / bay, uv[t + 1]], [uv[t + 2] / bay, uv[t + 3]], [uv[t + 4] / bay, uv[t + 5]]] }
-        : undefined;
+        ? { kind, seed: kind === Facade.Roof ? tag?.roof ?? 3 : tag?.stone ?? 5, uv: [[uv[t] / bay, uv[t + 1]], [uv[t + 2] / bay, uv[t + 3]], [uv[t + 4] / bay, uv[t + 5]]] }
+        : plain;
       builder.tri(at(pos, k), at(pos, k + 3), at(pos, k + 6), color, undefined, surface);
     }
   }
@@ -707,6 +721,52 @@ function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): vo
  * reach; reach 0, no pagoda model, nothing lit.
  */
 const BEISI_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
+
+// ----- 瑞光塔 (ISSUES B196): the Blender model in place of addPagoda's look 2 -----
+/**
+ * Laid at the pagoda's middle unturned: the model's straight sides already face east, south, west and north, its front
+ * to the east (卫星图 rg_sat_tower.png; the footprint is a 19-sided ring, its corners say nothing of the octagon's).
+ */
+function addRuiguang(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const [cx, cy] = b.pg!;
+  // Floodlit by night (B196 夜景): the reach is the model's widest eave corner (8.8 m) and a little; the ground takes
+  // only a faint glow from the plinth out to the 园路 (第三轮: the tower stood on black grass). (?flood=0: unlit, for
+  // the before-and-after pictures.)
+  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('flood') !== '0') {
+    RUIGUANG_FLOOD.value.set(cx, -cy, 9.1);
+    FLOOD_FOOT.value.set(cx, -cy, 7.8, 12.5);
+  }
+  // The model also brings the paving from the four flights of steps out to the 园路 (第三轮; the 园路 are the
+  // generator's, left as they are: ruiguang_pagoda.py WALKS).
+  // (第四轮: the rafters lit as the brackets, the boarding between them left darker; the plinth pale fine granite with
+  // its 须弥座 mouldings, not the embankments' grey 条石; the paving 青石板.)
+  layPagodaModel(builder, cx, cy, 0, parts, ['bracket', 'rafter'], RUIGUANG_UNDER, { plain: RUIGUANG_UNDER + 1, roof: RUIGUANG_UNDER + 2, stone: RUIGUANG_UNDER + 3 },
+    { tile_f: RUIGUANG_LOW_TILE, stone: RUIGUANG_PLINTH }, { stone: Facade.Granite, paving: Facade.Paving });
+}
+
+/**
+ * 瑞光塔's floodlights (B196 夜景; Wikimedia「20240803 Ruiguang Ta」20:58, 扬子晚报 2026-10-21「见光不见灯」): warm
+ * gold-orange light thrown up from below, the bracketed undersides of the eaves brightest, walls and railings gold, the
+ * tiles darker, the 副阶 and the finial lit too: three's x and z of the middle and the reach (0: nothing lit).
+ */
+const RUIGUANG_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
+/** How much of the floodlight is on (1 always, but for 瑞光塔's midnight legend, ISSUES B197, ruiguangLegend.ts, which dims it). */
+export const RUIGUANG_DIM = { value: 1 };
+/** The facade seed on 瑞光塔's brackets and eave undersides (untextured), the brightest under the floodlights. */
+const RUIGUANG_UNDER = 781;
+/**
+ * Over the 副阶's tiles (第三轮): the same atlas as the tiers' eaves, a little warmer; its shallow slope faces the sky
+ * and came out blue-grey beside the others.
+ */
+const RUIGUANG_LOW_TILE = new THREE.Color('#ffead2');
+/** Over the plinth's fine granite (第四轮: the 条石 came out dark; rg_commons_08 shows a pale, nearly white 须弥座). */
+const RUIGUANG_PLINTH = new THREE.Color('#fbf6ee');
+/**
+ * Where each tier starts (m: the plinth's top, the 2nd to 7th floors, the roof's tip), as ruiguang_pagoda.py prints
+ * them (「RG floors」; copy them here when the model's storeys change): the floodlights are on each tier's platform,
+ * so a wall is brightest at its foot (第三轮).
+ */
+const RUIGUANG_FLOORS = [0, 1.2, 8.0, 15.2, 21.6, 27.2, 32.0, 36.3, 44.0];
 
 /** Minimum-area oriented box of a flat ring: centre, angle of the long side, half extents. */
 function orientedBox(ring: number[]): { cx: number; cy: number; ang: number; hl: number; hw: number } {
@@ -1551,7 +1611,9 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   }
   if (b.s === BuildingStyle.Pagoda && b.pg) {
     const beisi = b.pg[4] === 1 ? beisiModel() : null;
+    const ruiguang = b.pg[4] === 2 ? ruiguangModel() : null;
     if (beisi) addBeisi(builder, b, beisi);
+    else if (ruiguang) addRuiguang(builder, b, ruiguang);
     else addPagoda(builder, b.pg, b.h);
     return;
   }
@@ -2427,6 +2489,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uLampRect: LAMP_LIGHT.rect,
     uLampTint: { value: LAMP_TINT },
     uBeisiFlood: BEISI_FLOOD,
+    uRuiguangFlood: RUIGUANG_FLOOD,
+    uRuiguangDim: RUIGUANG_DIM,
     ...shopLightUniforms(),
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
@@ -2457,6 +2521,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform sampler2D uFacadeMap2;
         uniform sampler2D uGlowMap;
         uniform vec3 uBeisiFlood;
+        uniform vec3 uRuiguangFlood;
+        uniform float uRuiguangDim;
         uniform sampler2D uGlowMap2;
         uniform sampler2D uGlossMap;
         uniform sampler2D uGlossMap2;
@@ -2965,6 +3031,32 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           float flood = up < -0.3 ? 0.3 : up > 0.5 ? 0.35 : 0.8;
           if (vLampW.y > 64.0) flood = max(flood, 1.4);
           totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.97, 0.93) * flood * 1.4 * uLamps;
+        }
+        // 瑞光塔 floodlit (B196 夜景; 第三轮 rg_commons_02): warm gold-yellow thrown up from below, by lamps on each tier's
+        // platform: a wall brightest at its foot and dimmer up to the eave, the whole tower dimmer toward the top; the
+        // bracketed undersides brightest, the tiles dim; the plinth a pale stone, not yellow; the iron finial and its
+        // chains lit but darker than the body (about half). Only the tower's own faces (seeds 781–784, addRuiguang: the
+        // 盘门 ticket hall's walls stand inside the circle too), and not the paving at its foot (the ground's glow, FLOOD_FOOT).
+        if (uLamps > 0.01 && uRuiguangFlood.z > 0.0 && abs(vFacade.y - ${(RUIGUANG_UNDER + 1.5).toFixed(1)}) < 2.0 && vLampW.y > 0.15 && distance(vLampW.xz, uRuiguangFlood.xy) < uRuiguangFlood.z) {
+          bool under = vFacade.x < 0.5 && abs(vFacade.y - ${RUIGUANG_UNDER.toFixed(1)}) < 0.5;
+          bool stone = abs(vFacade.y - ${(RUIGUANG_UNDER + 3).toFixed(1)}) < 0.5;
+          float up = vLampN.y, h = vLampW.y;
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          vec3 lit = mix(diffuseColor.rgb, vec3(lum), 0.35);
+          if (under) lit = mix(lit, vec3(0.3), 0.4);
+          // (第四轮: the boarding between the rafters, plain and facing down, 0.7 → 0.4: the undersides read rafter by
+          // rafter, not as one beige sheet.)
+          float flood = under ? (up < -0.3 ? 0.7 : 1.0) : up < -0.3 ? 0.4 : up > 0.5 ? 0.2 : 0.8;
+          float f0 = 0.0, f1 = 1.2;
+          ${RUIGUANG_FLOORS.slice(1, -1).map((f, k) => `if (h >= ${f.toFixed(2)}) { f0 = ${f.toFixed(2)}; f1 = ${RUIGUANG_FLOORS[k + 2].toFixed(2)}; }`).join('\n          ')}
+          if (!under) flood *= mix(1.0, 0.5, clamp((h - f0) / (f1 - f0), 0.0, 1.0));
+          flood *= mix(1.0, 0.6, smoothstep(2.0, 40.0, h));
+          vec3 tint = vec3(1.0, 0.64, 0.16);
+          if (stone) { lit = vec3(lum * 0.9); tint = vec3(1.0, 0.88, 0.7); flood = up > 0.5 ? 0.22 : 0.4; }
+          // The iron finial and the chains (dark, above the top eave): an iron grey, not gold, about 0.4–0.5 of the
+          // top tier's walls (第四轮: as bright and as golden as the undersides).
+          if (h > 39.0 && lum < 0.08) { lit = vec3(0.2); tint = mix(tint, vec3(0.85), 0.65); flood = 0.13; }
+          totalEmissiveRadiance += lit * tint * flood * uLamps * uRuiguangDim;
         }
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_GOLD.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.72, 0.16) * 1.5 * uLamps;

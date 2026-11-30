@@ -334,8 +334,8 @@ export function soleGeometry(kind: ShoeKind): THREE.BufferGeometry | null {
 
 // ---------- hair ----------
 
-export type HairKind = 'crew' | 'short' | 'sidepart' | 'undercut' | 'buzz' | 'slick' | 'perm' | 'bun' | 'ponytail' | 'pigtails' | 'long' | 'bob' | 'bald' | 'none';
-export const HAIR_KINDS: HairKind[] = ['crew', 'short', 'sidepart', 'undercut', 'buzz', 'slick', 'perm', 'bun', 'ponytail', 'pigtails', 'long', 'bob', 'bald'];
+export type HairKind = 'crew' | 'short' | 'sidepart' | 'undercut' | 'buzz' | 'slick' | 'perm' | 'bun' | 'ponytail' | 'pigtails' | 'long' | 'bob' | 'loose' | 'bald' | 'none';
+export const HAIR_KINDS: HairKind[] = ['crew', 'short', 'sidepart', 'undercut', 'buzz', 'slick', 'perm', 'bun', 'ponytail', 'pigtails', 'long', 'bob', 'loose', 'bald'];
 
 /**
  * The texture on every head of hair (docs/art-style.html paintHairTex, B24), as data rather than
@@ -421,6 +421,8 @@ function hairFlex(kind: HairKind, pos: THREE.BufferAttribute | THREE.Interleaved
       // Down the back from about the ears.
       case 'long': f = 1.6 * clamp01((R * 0.1 - y) / (R * 1.6)) ** 1.3; break;
       case 'bob': f = 0.9 * clamp01((-y - R * 0.05) / (R * 0.8)); break;
+      // Loose to the waist (披发, ISSUES B197): the whole curtain below the ears.
+      case 'loose': f = 2.4 * clamp01((R * 0.2 - y) / (R * 5.6)) ** 1.1; break;
       case 'bun': if (Math.hypot(x, y - R * 0.78, z + R * 0.62) < R * 0.46) f = 0.35; break;
       // The curls standing off the cap.
       case 'perm': f = 0.3 * clamp01((Math.hypot(x / HS[0], y / HS[1], z / HS[2]) - R * 1.08) / (R * 0.25)); break;
@@ -497,6 +499,14 @@ function hairShape(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
       // A cap, and a fall of hair down the back to the shoulder blades.
       const back = new THREE.SphereGeometry(R * 1.09, seg, rows(0.6 * P), P / 2 + 1.1, TAU - 2.2, 0.42 * P, 0.55 * P).scale(HS[0], HS[1] * 1.7, HS[2]).translate(0, R * 0.3, -R * 0.06);
       return merge([cap(0.57 * P, -0.4, 1.07), back]);
+    }
+    case 'loose': {
+      // 披发 (ISSUES B197, 瑞光塔's woman): a cap, and the hair let down all round the back and over the shoulders to the
+      // waist, a curtain a little wider at the bottom than at the ears, open over the face.
+      const len = R * 5.8, top = R * 0.35;
+      const fall = new THREE.CylinderGeometry(R * 1.1, R * 1.75, len, seg, 6, true, P - 0.62 * P, 1.24 * P)
+        .scale(HS[0], 1, HS[2] * 0.78).translate(0, top - len / 2, -R * 0.22);
+      return merge([cap(0.6 * P, -0.35, 1.08), fall]);
     }
     case 'bob': {
       const sides = new THREE.SphereGeometry(R * 1.12, seg, rows(0.72 * P), P / 2 + 0.95, TAU - 1.9, 0, 0.72 * P).scale(HS[0], HS[1], HS[2]);

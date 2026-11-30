@@ -748,8 +748,9 @@ function panmen(k: Kit): void {
   }
   k.stops.push([-2.47, 2.47, 0]);
   for (const [a, c] of [[-5.72, -3.03], [3.03, 5.72]]) k.stops.push([a, c, 0]);
-  // The ticket hall behind: white walls, dark timber doors and windows, a hipped roof.
-  const h0 = 7.5, h1 = 15.5;
+  // The ticket hall behind: white walls, dark timber doors and windows, a hipped roof. (Its back kept 1.5 m short
+  // of 瑞光塔: at 15.5 its roof corner ran into the pagoda's footprint and lower eave, ISSUES B196.)
+  const h0 = 7.5, h1 = 14.0;
   k.box(-8, 8, h0, h1, -0.05, 4.6, WHITE, Facade.WallPlain, true);
   k.box(-8.05, 8.05, h0 - 0.05, h1 + 0.05, -0.05, 0.45, PLINTH);
   k.roof(-8.7, 8.7, h0 - 0.8, h1 + 0.7, 4.6, 2.0, 0.6);

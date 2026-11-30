@@ -56,6 +56,18 @@ const SHOP_FULL = 0.75;
 /** How strongly the ground takes the shops' light at full strength. */
 export const SHOP_GROUND = 0.9;
 
+/**
+ * A floodlit landmark's foot (瑞光塔, ISSUES B196 第三轮): the ground and the paving within a few metres of its plinth
+ * take a faint glow from the floodlights by night: x, z (world) of the middle, where it starts to fade and where it is
+ * gone (m); w 0, none. Read in lampGroundAt, so every ground material has it with no pass of its own.
+ */
+export const FLOOD_FOOT = { value: new THREE.Vector4(0, 0, 0, 0) };
+/**
+ * How strongly at the plinth (as the lamps' ground channel: a lone lamp's pool is about 0.3); a uniform so 瑞光塔's
+ * midnight legend (ISSUES B197, ruiguangLegend.ts) can dim it with the floodlights.
+ */
+export const FLOOD_FOOT_K = { value: 0.3 };
+
 /** The shader's part, for a material that has `lampW` (world position) and `lampN` (world normal): the light (0-1). */
 export const LAMP_LIGHT_GLSL = `
 // What reaches the ground, the crowns and the people even far from a lamp: the shopfronts, the windows, the
@@ -71,10 +83,14 @@ float lampLightAt(vec3 lampW, vec3 lampN) {
   // Strongest from the ground to about the lamp's head, gone by the third storey.
   return texture2D(uLampMap, uv).r * (1.0 - smoothstep(5.0, 11.0, lampW.y));
 }
+uniform vec4 uFloodFoot;
+uniform float uFloodFootK;
 float lampGroundAt(vec2 xz) {
+  // A floodlit landmark's foot (FLOOD_FOOT): the light off its plinth on the ground a few metres round, fading out.
+  float foot = uFloodFoot.w > 0.0 ? uFloodFootK * (1.0 - smoothstep(uFloodFoot.z, uFloodFoot.w, distance(xz, uFloodFoot.xy))) : 0.0;
   vec2 uv = vec2((xz.x - uLampRect.x) * uLampRect.z, (-xz.y - uLampRect.y) * uLampRect.w);
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
-  return texture2D(uLampMap, uv).g;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return foot;
+  return texture2D(uLampMap, uv).g + foot;
 }
 // The lit shopfronts' light on the ground before them (SHOP_LIGHT), by how dark it is and the share of shops open.
 uniform sampler2D uShopMap;
@@ -90,9 +106,9 @@ float shopGroundAt(vec2 xz) {
   return texture2D(uShopMap, uv).r * k;
 }`;
 
-/** The uniforms `shopGroundAt` reads, for every material that has LAMP_LIGHT_GLSL in its shader. */
+/** The uniforms `shopGroundAt` and the floodlit foot read, for every material that has LAMP_LIGHT_GLSL in its shader. */
 export function shopLightUniforms(): Record<string, { value: unknown }> {
-  return { uShopMap: SHOP_LIGHT.map, uShopRect: SHOP_LIGHT.rect, uShopTint: { value: SHOP_TINT }, uSpillNight: NIGHT, uSpillOpen: SHOPS_OPEN };
+  return { uShopMap: SHOP_LIGHT.map, uShopRect: SHOP_LIGHT.rect, uShopTint: { value: SHOP_TINT }, uSpillNight: NIGHT, uSpillOpen: SHOPS_OPEN, uFloodFoot: FLOOD_FOOT, uFloodFootK: FLOOD_FOOT_K };
 }
 
 /** A shopfront for the shops' map: the middle of its sign on the wall, the way it faces (unit), its width (m). */

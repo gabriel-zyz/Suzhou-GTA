@@ -93,6 +93,8 @@ export interface Character {
   legFabric?: Fabric;
   shoe: ShoeKind;
   shoeColor: string;
+  /** Drawn as an avatar but with the painted hair (body.ts hairShape) over its own: 瑞光塔's woman, her hair down her back (ISSUES B197). */
+  hairOver?: boolean;
   hold?: Hold;
   props?: PropKind[];
   /** Colours of carried things (white parts of the prop take it). */
@@ -300,6 +302,12 @@ export const PEOPLE: Character[] = [
   // peaked cap); not out walking (no weight), so the crowd's draws stay as they were.
   { id: 'police', name: '民警', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.mid, hair: 'short', hairColor: HAIR.black, hat: 'guard', hatColor: '#1b2233',
     top: { p: 'security', c: '#b3c8de', c2: '#1d2740', tucked: true }, sleeve: 'short', sleeveColor: '#b3c8de', bottom: 'pants', bottomColor: '#1c2436', shoe: 'leather', shoeColor: '#121214', roles: { walk: 0 } },
+  // 瑞光塔's woman in red (ISSUES B197, world/ruiguangLegend.ts): seen only at one in the morning on the pagoda's third
+  // storey; never in the streets, the shops or the vehicles (no weight anywhere, last in the list so nobody's draws move).
+  // Her long red gown is the legend's own (the avatars' skirts are their own); the painted long hair is over the avatar's.
+  { id: 'ruiguangLady', name: '瑞光塔红衣女', sex: 'f', age: 'adult', scale: 0.96, skin: '#e9d2c4', hair: 'loose', hairColor: '#120e0c', hairOver: true,
+    face: { lips: '#7a1e24', expr: 'calm' }, top: { p: 'mandarin', c: '#9c1a1e', c2: '#9c1a1e' }, sleeve: 'long', sleeveColor: '#9c1a1e',
+    bottom: 'longskirt', bottomColor: '#ffffff', bottomFabric: { k: 'hem', c: '#9c1a1e', c2: '#7a1418' }, shoe: 'cloth', shoeColor: '#5a1214', roles: { walk: 0, rider: 0, rower: 0 } },
 ];
 
 export const CHARACTERS: Character[] = [HERO, ...PEOPLE];

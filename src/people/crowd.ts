@@ -22,6 +22,7 @@ import type { Flames } from '../vehicles/fire';
 import { Swimmer, type WaterExits } from './swim';
 import { RAIN } from '../world/weather';
 import { quality } from '../quality';
+import { hourShare } from '../world/clock';
 import { STRIKE_LANDS, newHandAims, staggerArms, strikePose, type Strike } from './moves';
 import type { HallWay } from '../world/danceHall';
 import { queueWanted, type QueueLine } from '../world/scenicGates';
@@ -40,6 +41,16 @@ import { queueWanted, type QueueLine } from '../world/scenicGates';
 const TARGET = 90;
 /** Fewer people out in the rain (ISSUES B82): at full rain, this share of them stays in. */
 const RAIN_AWAY = 0.55;
+/**
+ * How many are out by the hour (ISSUES P66, user 11-30「越晚路人越少，一直到第二天早上才慢慢变多」): the share of
+ * TARGET at each whole hour 0–23, straight between. Late evening thins out, the small hours are near empty, the
+ * old folk out for their morning walk from five, the streets full again by eight.
+ */
+const BY_HOUR = [0.16, 0.08, 0.04, 0.03, 0.03, 0.07, 0.25, 0.55, 0.85, 0.9, 0.9, 0.95, 1, 0.95, 0.9, 0.9, 0.95, 1, 1, 1, 0.9, 0.7, 0.45, 0.28];
+/** The share of TARGET out at `minutes` past midnight. */
+export function outByHour(minutes: number): number {
+  return hourShare(BY_HOUR, minutes);
+}
 // (100 / 130 till 11-02, B93: the same ninety people over a smaller round make the street in view as full as 台北狂飆's.)
 const SPAWN_RADIUS = 80;
 const DESPAWN_RADIUS = 110;
@@ -1563,7 +1574,9 @@ export class Crowd {
       const dist = Math.hypot(sh.x - px, sh.y - py);
       if (dist > STOP_RADIUS || this.peds.length >= this.wanted() + 12) continue;
       const busy = ((Math.imul(i + 1, 2654435761) >>> 0) % 1000) / 1000;
-      const want = Math.round(1 + busy * (STOP_CROWD - 1));
+      // Fewer waiting late at night, none in the small hours (P66).
+      const want = Math.round((1 + busy * (STOP_CROWD - 1)) * outByHour(this.minutes));
+      if (want <= 0) continue;
       if ((waiting.get(i) ?? 0) >= want || this.buses.some((b) => b.stop === i)) continue;
       // In view: someone walking by goes over to wait instead, now and then, if it's on their side of the street.
       const seen = !anywhere && dist < VISIBLE_SPAWN && this.visible(sh.x, sh.y);
@@ -2169,7 +2182,7 @@ export class Crowd {
    */
   /** How many people about: fewer in the rain, and as the picture tier has it (quality.ts). */
   private wanted(): number {
-    return Math.round(TARGET * quality.settings.people * (1 - RAIN_AWAY * RAIN.value));
+    return Math.round(TARGET * quality.settings.people * (1 - RAIN_AWAY * RAIN.value) * outByHour(this.minutes));
   }
 
   private tick = 0;
@@ -2234,8 +2247,9 @@ export class Crowd {
       if (p.burn > 0) this.burning(p, dt);
       else if (p.scorch > 0) p.scorch = Math.max(0, p.scorch - dt * 0.5);
       const far = Math.hypot(p.x - player.x, p.y - player.y);
-      // Going indoors as the rain sets in: those out of sight, walking, while there are more about than the rain allows.
-      const rainedOff = RAIN.value > 0.05 && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !p.hall && !p.queue && !this.visible(p.x, p.y);
+      // Going indoors as the rain sets in or the night draws on (P66): those out of sight, walking, while there are
+      // more about than the rain and the hour allow.
+      const rainedOff = (RAIN.value > 0.05 || outByHour(this.minutes) < 0.999) && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !p.hall && !p.queue && !this.visible(p.x, p.y);
       if (far > DESPAWN_RADIUS || rainedOff || p.lost || p.dock?.stage === 'gone' || p.hall?.leg === -2 || p.queue?.leg === -2) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);

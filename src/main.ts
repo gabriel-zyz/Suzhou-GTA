@@ -7,11 +7,12 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi } from './world/beisiModel';
+import { loadBeisi, loadRuiguang } from './world/beisiModel';
+import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline, loadSkylineData, SHOW_TIME } from './world/skyline';
+import { buildSkyline, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt } from './world/skyline';
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
@@ -89,7 +90,7 @@ import { Headlights } from './vehicles/headlights';
 import { Driver, type Collidable } from './vehicles/drive';
 import { BIKE, VehicleType, isCycle, lieLift, wheelSpots } from './vehicles/models';
 import { BUS, BUS_ADS, BUS_DRIVER, BUS_SEATS, BUS_STANDS, paintBusAds } from './vehicles/bus';
-import { BUS_SEATED, Traffic, WAITING } from './vehicles/traffic';
+import { BUS_SEATED, TRAFFIC_CLOCK, Traffic, WAITING } from './vehicles/traffic';
 import { Exhaust } from './vehicles/exhaust';
 import { Skids } from './vehicles/skids';
 import { Undershadows } from './vehicles/undershadow';
@@ -321,6 +322,8 @@ async function main(): Promise<void> {
   const park = loadSkylineData();
   // 北寺塔's Blender model (world/beisiModel.ts, ISSUES B191), in before the streets are built; without it the old pagoda.
   const beisi = loadBeisi();
+  // 瑞光塔's the same way (ISSUES B196).
+  const ruiguang = loadRuiguang();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -329,6 +332,7 @@ async function main(): Promise<void> {
   await shapes;
   await dressed;
   await beisi;
+  await ruiguang;
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();
@@ -590,6 +594,8 @@ async function main(): Promise<void> {
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(320);
+  // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
+  const ruiguangAt = RuiguangLegend.at(world), ruiguangLegend = ruiguangAt ? new RuiguangLegend(scene, terrain, ruiguangAt[0], ruiguangAt[1], params) : null;
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
   // 精气旺座舞厅's front after the user's photo, its lights from seven to ten (ISSUES B121).
@@ -2158,7 +2164,7 @@ async function main(): Promise<void> {
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
+    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
@@ -2272,6 +2278,7 @@ async function main(): Promise<void> {
     weatherAt = clock.minutes;
     danceHall?.update(clock.minutes, dt);
     crowd.minutes = clock.minutes;
+    TRAFFIC_CLOCK.minutes = clock.minutes;
     if (clock.day !== weekdayOf[0] || clock.year !== weekdayOf[1]) { weekdayOf[0] = clock.day; weekdayOf[1] = clock.year; crowd.weekday = new Date(clock.year, 0, 1 + clock.day).getDay(); }
     if (!fixedDay) lightByClock();
     // Overcast, the colours a little less saturated.
@@ -2280,6 +2287,7 @@ async function main(): Promise<void> {
     // and walls between the lamps read as they do to someone walking the street, not as black.
     if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value) * (REAL ? REAL_KNOB.exposure : 1);
     SHOW_TIME.value = performance.now() / 1000;
+    SHOW_ON.value = showOnAt(clock.minutes);
     hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
@@ -2608,6 +2616,7 @@ async function main(): Promise<void> {
     prof?.lap('signals');
     signals.update(dt);
     figures.begin(camera.position, timer.getElapsed());
+    ruiguangLegend?.frame(dt, clock, figures);
     const who = ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };

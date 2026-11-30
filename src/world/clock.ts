@@ -19,6 +19,15 @@ const SUN_DAYS: [day: number, rise: number, set: number][] = [
   [355, 6 * 60 + 50, 17 * 60 + 5],
 ];
 
+/**
+ * A share by the hour of day (ISSUES P66): `table` gives it at each whole hour 0–23, straight between; read at
+ * `minutes` past midnight. For how many people and vehicles are out at each time of day.
+ */
+export function hourShare(table: readonly number[], minutes: number): number {
+  const h = (((minutes / 60) % 24) + 24) % 24, i = Math.floor(h), t = h - i;
+  return table[i] + (table[(i + 1) % 24] - table[i]) * t;
+}
+
 /** Day of the year (0 = 1 January) of a date. */
 export function dayOfYear(date: Date): number {
   return Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 1)) / 86400000);
