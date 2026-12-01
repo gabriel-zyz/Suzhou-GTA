@@ -11,7 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
-import { beisiModel, fangtaModel, ruiguangModel, sanqingModel, shuangtaModel, type ModelPart } from './beisiModel';
+import { beisiModel, fangtaModel, museumModel, ruiguangModel, sanqingModel, shuangtaModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
 import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice } from './laundry';
@@ -873,6 +873,67 @@ function addSanqing(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): 
   SANQING_FRONT.value.set(Math.sin(turn), Math.cos(turn));
   layPagodaModel(builder, box.cx, box.cy, turn, parts, ['soffit', 'bracket'], SANQING_UNDER,
     { plain: SANQING_UNDER + 1, roof: SANQING_UNDER + 2, stone: SANQING_UNDER + 3 }, SANQING_TINTS, SANQING_KINDS);
+}
+
+// ----- 苏州博物馆 (ISSUES B202): the Blender model in place of addMuseum's 38 buildings -----
+/**
+ * The museum's 38 buildings (style Museum) are one model (suzhou_museum.py), built from their footprints and roof boxes
+ * as the map has them now: laid once, at 中央大厅's roof box middle, unturned, and every other museum building draws
+ * nothing. If the map's museum is not the one the model was made from (another count, or no 中央大厅), the old
+ * generated museum is drawn instead, with a warning. ?museum=old: the old museum.
+ */
+const MUSEUM_HALL = '中央大厅';
+/** How many museum buildings the model was made from (suzhou_museum.py prints it: MUSEUM buildings 38). */
+const MUSEUM_BUILDINGS = 38;
+let museumWhole = false;
+function checkMuseum(world: WorldData): void {
+  const all = world.buildings.filter((b) => b.s === BuildingStyle.Museum);
+  const halls = all.filter((b) => b.n != null && world.names[b.n] === MUSEUM_HALL && b.g);
+  museumWhole = all.length === MUSEUM_BUILDINGS && halls.length === 1;
+  if (!museumWhole && museumModel()) console.warn(`[buildings] 苏州博物馆: the map has ${all.length} museum buildings and ${halls.length} 中央大厅, the model was made from ${MUSEUM_BUILDINGS} and 1: drawing the old museum (run blender -b -P scripts/blender/suzhou_museum.py)`);
+}
+/**
+ * The walls plain white, no atlas picture (盲判第一轮: on the whitewash picture, even lifted, the town's streaks and damp
+ * read as an old cement wall; the museum's plaster is new and clean, _31, _79, _80): untextured faces take none of the
+ * facade shader's weathering. The frames, plinths, copings and eaves and the roofs' stone slabs plain matte greys
+ * too (盲判第二、三轮: on the granite and paving pictures the sun's warmth and highlight read beige and tan).
+ */
+const MUSEUM_TINTS: Readonly<Record<string, THREE.Color>> = {
+  wall: new THREE.Color('#ecebe6'),
+  // (盲判第二轮: #62666b on the granite picture read nearly black by day; the frames are a mid-dark grey, _31, _80. The
+  // roofs read tan in the sun on any atlas picture, its highlight not its colour (#404040 barely darker), so they are a
+  // plain matte dark grey, no picture. 盲判第三轮: the frames on the granite picture read beige-grey in the sun, its
+  // warmth again; now plain matte too, a little blue in the colour so the warm sun leaves them a neutral dark grey.)
+  trim: new THREE.Color('#5c6670'),
+  roof: new THREE.Color('#5d5f61'),
+};
+const MUSEUM_KINDS: Readonly<Record<string, number>> = {};
+/**
+ * The museum's glass (untextured, its uv metres along the pane and up from the ground): MUSEUM_GLASS mirrors the street
+ * and the sky over a dark room by day and stays dark by night; MUSEUM_GLASS + 1, the glass at the back of 中央大厅
+ * toward the pond, the same by day and by night the lit hall seen through it (sb_commons_77, 2025): a warm wood ceiling
+ * with rows of lights, brighter up under it, people dark against the lower half. The street side stays dark: no night
+ * photograph or lighting report of it found (landmarks.md「一级清单：苏州博物馆（院外）」).
+ */
+const MUSEUM_GLASS = 801;
+const MUSEUM_GLASS_SEEDS: Readonly<Record<string, number>> = { pane: MUSEUM_GLASS, glass: MUSEUM_GLASS, lit: MUSEUM_GLASS + 1, front: MUSEUM_GLASS + 2 };
+function addMuseumModel(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+  const cx = b.g![0], cy = b.g![1];
+  const at = (pos: Float32Array, k: number) => v3(cx + pos[k], cy - pos[k + 2], pos[k + 1]);
+  for (const part of parts) {
+    const kind = MUSEUM_KINDS[part.name] ?? Facade.None;
+    const glass = MUSEUM_GLASS_SEEDS[part.name];
+    const bay = kind ? FACADE_LAYOUT[kind].bay : 1;
+    const color = MUSEUM_TINTS[part.name] ?? (kind ? TINT.neutral : part.color);
+    const { pos, uv } = part;
+    for (let k = 0; k + 8 < pos.length; k += 9) {
+      const t = (k / 3) * 2;
+      const surface: Surface | undefined = kind && uv
+        ? { kind, seed: 5, uv: [[uv[t] / bay, uv[t + 1]], [uv[t + 2] / bay, uv[t + 3]], [uv[t + 4] / bay, uv[t + 5]]] }
+        : glass && uv ? { kind: 0, seed: glass, uv: [[uv[t], uv[t + 1]], [uv[t + 2], uv[t + 3]], [uv[t + 4], uv[t + 5]]] } : undefined;
+      builder.tri(at(pos, k), at(pos, k + 3), at(pos, k + 6), color, undefined, surface);
+    }
+  }
 }
 
 /** A square footprint's turn off the axes (-45° to 45°): the mean of its sides' angles, each folded to a quarter turn. */
@@ -1749,7 +1810,12 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     return;
   }
   if (b.s === BuildingStyle.Museum) {
-    addMuseum(builder, b, name === '中央大厅');
+    const museum = museumWhole ? museumModel() : null;
+    if (museum) {
+      if (name === MUSEUM_HALL && builder !== DISCARD) addMuseumModel(builder, b, museum);
+      return;
+    }
+    addMuseum(builder, b, name === MUSEUM_HALL);
     return;
   }
   if (b.s === BuildingStyle.Station) {
@@ -3157,7 +3223,38 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           float distant = smoothstep(28.0, 95.0, length(vViewPosition));
           winTilt *= 1.0 - 0.82 * distant;
           winLod = mix(0.5, 4.5, distant);` : ''}
-        }` : ''}${realFootShade()}`,
+        }` : ''} else if (vFacade.x < 0.5 && abs(vFacade.y - ${(MUSEUM_GLASS + 1).toFixed(1)}) < 1.5) {
+          // 苏州博物馆's glass (ISSUES B202 盲判第一轮后; vFUV metres along the pane and up from the ground): a dark room
+          // behind a mirror by day, a little lighter up under its ceiling (_73: not a black board); MUSEUM_GLASS + 1, the
+          // back of 中央大厅, by night the lit hall through it (_77): warm, brighter up toward the wood ceiling, a row of
+          // lights under it, people dark against the lower half; the high triangle over it dimmer.
+          facadeGloss = 1.0;
+          float mz = vFUV.y, mx = vFUV.x;
+          diffuseColor.rgb = vec3(0.05, 0.055, 0.06) * (1.0 + 0.8 * smoothstep(3.0, 5.2, mz));
+          if (vFacade.y > ${(MUSEUM_GLASS + 1.5).toFixed(1)}) {
+            // MUSEUM_GLASS + 2, the hall's front (the way in, and its round door): not lit at night (landmarks.md: the
+            // street side has no lighting, only the back glass glows; 盲判第三轮 took back the lobby light), but not a hole
+            // either: dark grey glass giving back a little of the night sky, more of it higher up.
+            if (uLamps > 0.01) trimGlow += vec3(0.03, 0.034, 0.042) * (0.55 + 0.45 * smoothstep(0.5, 6.0, mz)) * uLamps;
+          } else if (vFacade.y > ${(MUSEUM_GLASS + 0.5).toFixed(1)} && uLamps > 0.01) {
+            vec3 room;
+            if (mz > 5.8) room = vec3(1.0, 0.8, 0.56) * (0.3 + 0.25 * smoothstep(6.0, 8.2, mz));
+            else {
+              float warm = 0.22 + 0.45 * smoothstep(1.0, 5.2, mz);
+              float wood = smoothstep(4.55, 4.75, mz);
+              vec2 sc = vec2(fract(mx / 1.05) - 0.5, (mz - 4.3) * 0.7);
+              float spot = exp(-dot(sc, sc) * 60.0);
+              float pc = mx / 0.5, col = floor(pc);
+              float head = 1.5 + 0.3 * facadeHash(vec3(col, 5.0, 802.0));
+              float person = step(0.6, facadeHash(vec3(col, 3.0, 802.0))) * (1.0 - smoothstep(head, head + 0.12, mz))
+                * smoothstep(0.08, 0.16, fract(pc)) * (1.0 - smoothstep(0.78, 0.9, fract(pc)));
+              room = vec3(1.0, 0.78, 0.5) * warm * (1.0 - wood) + vec3(0.62, 0.36, 0.18) * wood + vec3(1.0, 0.92, 0.75) * 1.4 * spot;
+              room *= 1.0 - 0.8 * person;
+            }
+            trimGlow += room * 1.15 * uLamps;
+            diffuseColor.rgb *= 1.0 - 0.7 * uLamps;
+          }
+        }${realFootShade()}`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
@@ -3510,6 +3607,7 @@ export class BuildingDetails {
 
 export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
   setRoofTrim(world);
+  checkMuseum(world);
   if (REAL_LAUNDRY) { setInsideHouse(world); setNearWall(world); }
   const chunker = (size: number) => {
     const map = new Map<string, MeshBuilder>();

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import type { WorldData } from './types';
+import { TREE_STRIDE, type WorldData } from './types';
 import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { SURFACE_Y } from './surfaceLevels';
 import { P, dir, type Frame } from './landmarkGates';
 
 // The scenic spots' main gates, where the T-key tour lands (ISSUES B126), each as 百度全景 shows it:
@@ -81,7 +82,6 @@ const GOLD = new THREE.Color('#c9a24a');
 const IRON = new THREE.Color('#25272a');
 const GREY_STONE = new THREE.Color('#5d5f61');
 const STEEL = new THREE.Color('#3b3e42');
-const SLATS = new THREE.Color('#9a6a42');
 const CANVAS = new THREE.Color('#8f9397');
 const OCHRE = new THREE.Color('#c27a5a');
 const TILED = new THREE.Color('#8e8b85');
@@ -111,6 +111,8 @@ class Kit {
   /** Lines [u0, u1, w] across openings: people pass, vehicles stop. */
   readonly stops: number[][] = [];
   readonly boards: Board[] = [];
+  /** See-through glass quads ([u, w, v] corners), drawn apart in one transparent mesh (buildScenicBoards). */
+  readonly glass: number[][][] = [];
   constructor(readonly b: MeshBuilder | null, readonly f: Frame, readonly seed: number) {}
   L(u: number, w: number, v: number): THREE.Vector3 { return P(this.f, u, w, v); }
   quad(a: number[], b: number[], c: number[], d: number[], color: THREE.Color, facing?: THREE.Vector3, s?: Surface): void {
@@ -473,43 +475,147 @@ function zhuozheng(k: Kit): void {
   k.board({ u: -6, w: 0.088, v: 1.5, width: 1.0, height: 0.62, facing: -1, draw: plaque('全国重点文物保护单位', { bg: '#2b2b2b', fg: '#d8d4c8', frame: '#555', rtl: false, font: HEI }) });
 }
 
+// ----- 苏州博物馆's gate (ISSUES B126; B202 盲判第一轮后, _07, _79, _80, _81, 东北街全景 2017-05 300–355) -----
+/** The museum's plaster, new and clean (no atlas picture, so none of the town's streaks: B202), as its buildings'. */
+const MUSEUM_WHITE = new THREE.Color('#ecebe6');
+/** The canopy's steel, light grey (_07: the trusses read near white against the glass). */
+const MUSEUM_STEEL = new THREE.Color('#b9bcbe');
+/** The canopy's glass seen from below, the sky through it; the timber louvres under it; its top, grey glass and slats. */
+const MUSEUM_LOUVRE = new THREE.Color('#86684e');
+/** The leaves of the gate: oxblood lacquer (_07). */
+const MUSEUM_DOOR = new THREE.Color('#6e2a22');
+/** The museum's grey stone (caps, plinths, piers, the panel's frame): plain, no granite atlas, whose dark mottle read as stains (盲判第一轮). */
+const MUSEUM_STONE = new THREE.Color('#656c73');
+/** The forecourt paved inside the gate, [u0, u1, w0, w1] in the gate's frame (from the gate to the hall's front). */
+const MUSEUM_FORECOURT = [-10, 10, 0.65, 16.6] as const;
+/** The forecourt's granite slabs (_81): a light grey. */
+const MUSEUM_PAVING = new THREE.Color('#c9cac7');
+
+/**
+ * A museum street wall from u0 to u1, its street face at w0 (the street on -w), w1 behind, h high: white in a grey
+ * stone frame, a grey plinth and coping, under the coping a row of small white panels between short grey posts over a
+ * grey band, a grey pilaster every five or six metres (_79, _80, 全景 324–355). `skip`: spans of u with no posts
+ * (the name panel).
+ */
+function museumWall(k: Kit, u0: number, u1: number, w0: number, w1: number, h: number, skip: [number, number][] = []): void {
+  k.wall(u0, u1, w0, w1, h, MUSEUM_WHITE, 0);
+  const d = 0.06;
+  k.box(u0, u1, w0 - d, w1 + d, h - 0.32, h + 0.06, MUSEUM_STONE, 0);
+  k.box(u0, u1, w0 - d, w1 + d, -0.05, 0.45, MUSEUM_STONE, 0);
+  k.box(u0, u1, w0 - 0.04, w1 + 0.04, h - 0.98, h - 0.84, MUSEUM_STONE, 0, false, false);
+  const free = (u: number) => !skip.some(([a, c]) => u > a - 0.2 && u < c + 0.2);
+  const n = Math.max(1, Math.round((u1 - u0) / 1.3));
+  for (let i = 1; i < n; i++) {
+    const u = u0 + ((u1 - u0) * i) / n;
+    if (free(u)) for (const [wa, wb] of [[w0 - 0.04, w0], [w1, w1 + 0.04]]) k.box(u - 0.07, u + 0.07, wa, wb, h - 0.84, h - 0.32, GREY_STONE, 0, false, false);
+  }
+  const m = Math.max(1, Math.round((u1 - u0) / 5.8));
+  for (let i = 0; i <= m; i++) {
+    const u = Math.min(u1 - 0.18, Math.max(u0 + 0.18, u0 + ((u1 - u0) * i) / m));
+    if (free(u)) k.box(u - 0.18, u + 0.18, w0 - 0.05, w0, 0.45, h - 0.32, MUSEUM_STONE, 0, false, false);
+  }
+}
+
+/**
+ * One pitched roof of the gate's canopy, ridge along the street: pale see-through glass on thin steel glazing bars
+ * (Kit.glass), timber louvres a little under the glass, light steel trusses under every bay
+ * (top chords, a tie, a zigzag web; nothing standing out past the eaves), a light grey fascia round it (_07 from under
+ * it, _81 from the street; 盲判第二轮 read the old opaque top as a striped slab).
+ */
+function museumCanopyRoof(k: Kit, u0: number, u1: number, wf: number, wb: number, eave: number, ridge: number, bays: number): void {
+  const wr = (wf + wb) / 2;
+  // (盲判第二轮: a grey top over a pale underside read as one solid striped board: now the glazing bars, the glass as a
+  // see-through pane on them, under it the timber louvres as slats with the sky dim through the glass between them.)
+  const bars = Math.max(2, Math.round((u1 - u0) / 1.15));
+  for (const [wa, wc] of [[wf, wr], [wr, wb]]) {
+    const va = wa === wr ? ridge : eave, vc = wc === wr ? ridge : eave;
+    for (let i = 1; i < bars; i++) {
+      const u = u0 + ((u1 - u0) * i) / bars;
+      k.beam([u, wa, va + 0.1], [u, wc, vc + 0.1], 0.05, MUSEUM_STEEL);
+    }
+    // The glass on the bars (盲判第三轮: with none the sky showed bare between the slats, and from above the timber read
+    // as a red-brown grid): pale grey, half see-through.
+    k.glass.push([[u0, wa, va + 0.07], [u1, wa, va + 0.07], [u1, wc, vc + 0.07], [u0, wc, vc + 0.07]]);
+    // Louvres under the glass, a slat every 0.36 m.
+    const n = Math.max(2, Math.round(Math.abs(wc - wa) / 0.36));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n, w = wa + (wc - wa) * t, v = va + (vc - va) * t - 0.1;
+      k.beam([u0 + 0.05, w, v], [u1 - 0.05, w, v], 0.11, MUSEUM_LOUVRE);
+    }
+  }
+  for (const w of [wf, wb]) k.box(u0 - 0.06, u1 + 0.06, w - 0.06, w + 0.06, eave - 0.12, eave + 0.16, MUSEUM_STEEL);
+  for (const u of [u0, u1]) {
+    k.beam([u, wf, eave + 0.1], [u, wr, ridge + 0.1], 0.12, MUSEUM_STEEL);
+    k.beam([u, wr, ridge + 0.1], [u, wb, eave + 0.1], 0.12, MUSEUM_STEEL);
+  }
+  for (let i = 0; i <= bays; i++) {
+    const u = u0 + 0.15 + ((u1 - u0 - 0.3) * i) / bays;
+    const tie = eave - 0.45;
+    k.beam([u, wf + 0.1, eave - 0.06], [u, wr, ridge - 0.08], 0.09, MUSEUM_STEEL);
+    k.beam([u, wr, ridge - 0.08], [u, wb - 0.1, eave - 0.06], 0.09, MUSEUM_STEEL);
+    k.beam([u, wf + 0.5, tie], [u, wb - 0.5, tie], 0.07, MUSEUM_STEEL);
+    // The web: a zigzag between the tie and the top chords.
+    const seg = 4;
+    for (let j = 0; j < seg; j++) {
+      const ta = j / seg, tb = (j + 1) / seg;
+      const wa = wf + 0.5 + (wb - wf - 1.0) * ta, wc = wf + 0.5 + (wb - wf - 1.0) * tb;
+      const top = (w: number) => eave - 0.08 + (ridge - eave) * (1 - Math.abs(w - wr) / ((wb - wf) / 2));
+      if (j % 2 === 0) k.beam([u, wa, tie], [u, wc, top(wc) - 0.05], 0.05, MUSEUM_STEEL);
+      else k.beam([u, wa, top(wa) - 0.05], [u, wc, tie], 0.05, MUSEUM_STEEL);
+    }
+  }
+}
+
 function museum(k: Kit): void {
   const H = 4.6;
-  // The walls, white with grey stone along the top and the foot.
-  for (const [a, c] of [[-28, -5.4], [5.4, 17]]) {
-    k.wall(a, c, 0.15, 0.6, H, WHITE, Facade.WallPlain);
-    k.box(a, c, 0.08, 0.67, H - 0.38, H + 0.08, GREY_STONE, Facade.Granite);
-    k.box(a, c, 0.08, 0.67, -0.05, 0.35, GREY_STONE, Facade.Granite);
-  }
-  // The gateway's piers, dark grey stone, and the wooden leaves folded back inside.
+  // The walls either side of the gate (the name panel on the east one).
+  museumWall(k, -28, -5.4, 0.15, 0.6, H);
+  museumWall(k, 5.4, 17, 0.15, 0.6, H, [[8.6, 14.6]]);
+  // The gateway's piers, dark grey stone; over the opening a grey lintel.
+  for (const s of [-1, 1]) k.box(s > 0 ? 4.3 : -5.4, s > 0 ? 5.4 : -4.3, -0.1, 1.4, -0.05, 5.0, MUSEUM_STONE, 0, true);
+  k.box(-4.3, 4.3, 0.25, 1.2, 4.05, 4.6, MUSEUM_STONE, 0);
+  // Either side of the way in a fixed grille of upright steel bars; between them the two oxblood leaves, open back
+  // into the forecourt, each with its half of the round ring handle on its edge (_07: shut, the ring whole).
   for (const s of [-1, 1]) {
-    k.box(s > 0 ? 4.3 : -5.4, s > 0 ? 5.4 : -4.3, -0.1, 1.4, -0.05, 5.0, GREY_STONE, Facade.Granite, true);
-    k.box(s > 0 ? 4.15 : -4.3, s > 0 ? 4.3 : -4.15, 1.4, 4.0, 0, 3.6, WOOD);
+    const a = s * 2.9, c = s * 4.3;
+    k.box(Math.min(a, c), Math.max(a, c), 0.55, 0.65, 0, 0.12, IRON, 0, true);
+    k.box(Math.min(a, c), Math.max(a, c), 0.55, 0.65, 3.9, 4.05, IRON);
+    for (let u = Math.min(a, c) + 0.06; u < Math.max(a, c); u += 0.13) k.box(u - 0.02, u + 0.02, 0.58, 0.62, 0.12, 3.9, IRON, 0, false, false);
+    const leaf0 = s * 2.95, leaf1 = s * 3.05;
+    k.box(Math.min(leaf0, leaf1), Math.max(leaf0, leaf1), 0.7, 2.15, 0, 3.9, MUSEUM_DOOR, 0, true);
+    // The half ring on the leaf's face toward the way in, at its free edge (w 2.15), and the bar across it.
+    const fu = s * 2.93;
+    for (let i = 0; i < 8; i++) {
+      const a0 = (i / 8) * Math.PI, a1 = ((i + 1) / 8) * Math.PI;
+      k.beam([fu, 2.15 - 0.42 * Math.sin(a0), 1.55 + 0.42 * Math.cos(a0)], [fu, 2.15 - 0.42 * Math.sin(a1), 1.55 + 0.42 * Math.cos(a1)], 0.045, MUSEUM_STEEL);
+    }
+    k.beam([fu, 2.05, 1.25], [fu, 2.05, 1.85], 0.04, MUSEUM_STEEL);
   }
-  k.stops.push([-4.3, 4.3, 0.5]);
-  // The canopy: a shallow pitched roof of steel on trusses, its ridge along the street, a timber ceiling under it.
-  const cu0 = -6.8, cu1 = 6.8, f0 = -1.8, b0 = 5.4, eave = 5.6, ridgeW = 1.8, ridge = 6.75;
-  for (const [wa, wb] of [[f0, ridgeW], [ridgeW, b0]]) {
-    const va = wa === f0 || wa === b0 ? eave : ridge, vb = wb === f0 || wb === b0 ? eave : ridge;
-    k.quad([cu0, wa, va + 0.12], [cu1, wa, va + 0.12], [cu1, wb, vb + 0.12], [cu0, wb, vb + 0.12], STEEL, UP);
-    k.quad([cu0, wa, va], [cu1, wa, va], [cu1, wb, vb], [cu0, wb, vb], SLATS, DOWN);
+  k.stops.push([-2.9, 2.9, 0.6]);
+  // The canopy: two pitched roofs one over the other, ridges along the street, thrown out over the pavement.
+  museumCanopyRoof(k, -6.9, 6.9, -2.6, 5.6, 5.35, 6.35, 6);
+  museumCanopyRoof(k, -5.2, 5.2, -0.9, 3.9, 6.75, 7.4, 4);
+  for (const su of [-1, 1]) for (const w of [-0.6, 3.6]) k.beam([su * 4.9, w, 6.35], [su * 4.9, w, 6.75], 0.1, MUSEUM_STEEL);
+  for (const s of [-1, 1]) for (const w of [0.2, 3.6]) k.beam([s * 4.85, w, 5.0], [s * 4.85, w, 5.3], 0.16, MUSEUM_STEEL);
+  // The forecourt inside the gate paved in grey granite slabs in a grid (_81, _66; 盲判第二轮: the bare ground read as flat
+  // beige), from the gate to the hall's front, between the side halls (under their walls where they stand). Over the
+  // map's plaza (SURFACE_Y.plaza 0.05, drawn with a polygon offset toward the eye, so a few cm over it); people stand on
+  // it (museumForecourtPad, Terrain.setPads).
+  {
+    const [u0, u1, w0, w1] = MUSEUM_FORECOURT, v = SURFACE_Y.museumForecourt;
+    k.quad([u0, w0, v], [u1, w0, v], [u1, w1, v], [u0, w1, v], MUSEUM_PAVING, UP,
+      { kind: Facade.Paving, seed: 23, uv: [[u0 / 1.2, w0], [u1 / 1.2, w0], [u1 / 1.2, w1], [u0 / 1.2, w1]] });
   }
-  for (const w of [f0, b0]) k.box(cu0, cu1, w - 0.08, w + 0.08, eave - 0.05, eave + 0.2, STEEL);
-  for (let u = cu0; u <= cu1 + 0.01; u += (cu1 - cu0) / 6) {
-    // A truss under each rafter: top chords, a tie, struts.
-    k.beam([u, f0, eave - 0.02], [u, ridgeW, ridge - 0.02], 0.11, STEEL);
-    k.beam([u, ridgeW, ridge - 0.02], [u, b0, eave - 0.02], 0.11, STEEL);
-    k.beam([u, f0 + 0.6, eave - 0.35], [u, b0 - 0.6, eave - 0.35], 0.08, STEEL);
-    k.beam([u, ridgeW, ridge - 0.05], [u, ridgeW, eave - 0.35], 0.07, STEEL);
-    k.beam([u, f0 + 1.2, eave - 0.35], [u, f0 + 1.6, eave + 0.3], 0.06, STEEL);
-    k.beam([u, b0 - 1.2, eave - 0.35], [u, b0 - 1.6, eave + 0.3], 0.06, STEEL);
-  }
-  for (const s of [-1, 1]) for (const w of [0.2, 3.6]) k.beam([s * 4.85, w, 5.0], [s * 4.85, w, eave - 0.3], 0.16, STEEL);
   // The name panel on the east wall: white framed in grey stone.
-  k.box(8.6, 14.6, -0.35, 0.15, 0.9, 4.0, GREY_STONE, Facade.Granite, true);
-  k.board({ u: 11.6, w: -0.362, v: 1.05, width: 5.7, height: 2.8, facing: -1, draw: (c, W, H2) => {
+  k.box(8.6, 14.6, -0.35, 0.15, 0.9, 4.0, MUSEUM_STONE, 0, true);
+  k.board({ u: 11.6, w: -0.362, v: 1.05, width: 5.7, height: 2.8, facing: -1, draw: (c, W0, H2) => {
     c.fillStyle = '#f5f4ef';
-    c.fillRect(0, 0, W, H2);
+    c.fillRect(0, 0, W0, H2);
+    // (盲判第三轮: the canvas is a power of two wide, so drawn square in its pixels everything came out narrow; drawn
+    // here in the board's own proportions, W the width that keeps a square square.)
+    const sx = W0 / H2 / (5.7 / 2.8), W = W0 / sx;
+    c.save();
+    c.scale(sx, 1);
     c.fillStyle = '#222';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -517,8 +623,18 @@ function museum(k: Kit): void {
     c.fillText('苏州博物馆', W / 2, H2 * 0.44);
     c.font = `600 ${H2 * 0.07}px ${HEI}`;
     c.fillText('SUZHOU MUSEUM', W / 2, H2 * 0.62);
-    c.fillStyle = '#9a7a3a';
-    c.fillRect(W / 2 - H2 * 0.04, H2 * 0.22, H2 * 0.08, H2 * 0.08);
+    // Over the name the museum's mark, a square seal: red, a thin white line inside, 苏博 in white.
+    const s = H2 * 0.13, x0 = W / 2 - s / 2, y0 = H2 * 0.15;
+    c.fillStyle = '#a3262a';
+    c.fillRect(x0, y0, s, s);
+    c.strokeStyle = '#f5f4ef';
+    c.lineWidth = s * 0.05;
+    c.strokeRect(x0 + s * 0.1, y0 + s * 0.1, s * 0.8, s * 0.8);
+    c.fillStyle = '#f5f4ef';
+    c.font = `700 ${s * 0.34}px ${KAI}`;
+    c.fillText('苏', W / 2, y0 + s * 0.33);
+    c.fillText('博', W / 2, y0 + s * 0.69);
+    c.restore();
   } });
   // The awning over the queue along the west wall: grey canvas on X-braced steel legs, a scalloped valance.
   const q0 = -27, q1 = -5.8, qf = -2.4, qh = 2.45, qr = 2.85;
@@ -920,6 +1036,23 @@ export function scenicGateColliders(world: WorldData): { walls: number[][]; driv
   return { walls, drives };
 }
 
+/** A gate's see-through glass (Kit.glass) in one mesh: pale grey, a little shiny, behind it what is under it. */
+function glassMesh(f: Frame, quads: number[][][]): THREE.Mesh {
+  const pos: number[] = [];
+  for (const q of quads) {
+    const [a, b, c, d] = q.map(([u, w, v]) => P(f, u, w, v));
+    for (const p of [a, b, c, a, c, d]) pos.push(p.x, p.y, p.z);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: '#d3dadd', transparent: true, opacity: 0.38, roughness: 0.15, metalness: 0, side: THREE.DoubleSide, depthWrite: false,
+  }));
+  mesh.name = 'scenic-gate-glass';
+  return mesh;
+}
+
 /** The gates' name boards, pictures, notices and painted faces, each a plane with its own canvas. */
 export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.Group {
   const group = new THREE.Group();
@@ -929,6 +1062,7 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
     draw(k, g);
+    if (k.glass.length) group.add(glassMesh(g.f, k.glass));
     for (const bd of k.boards) {
       const c = document.createElement('canvas');
       const ratio = bd.width / bd.height;
@@ -963,6 +1097,33 @@ export interface QueueLine {
   y: number;
   ux: number;
   uy: number;
+}
+
+/**
+ * 苏州博物馆's forecourt kept clear of the map's trees (ISSUES B202 盲判第一轮后): between the gate and 中央大厅 the
+ * photographs show open paving (_81 through the gate, _31 at the hall's door), where the map had planted one tree on
+ * its own. Taken out of world.trees here, before anything draws or collides with them (the map itself is left).
+ */
+/** 苏州博物馆's paved forecourt (ISSUES B202 盲判第三轮后) as a map ring and its drawn height, for Terrain.setPads. */
+export function museumForecourtPad(world: WorldData): { ring: number[]; y: number } | null {
+  const g = scenicGatesOf(world).find((s) => s.kind === SCENIC.MUSEUM);
+  if (!g) return null;
+  const f = g.f, [u0, u1, w0, w1] = MUSEUM_FORECOURT, ring: number[] = [];
+  for (const [u, w] of [[u0, w0], [u1, w0], [u1, w1], [u0, w1]]) ring.push(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w);
+  return { ring, y: SURFACE_Y.museumForecourt };
+}
+
+export function clearMuseumForecourt(world: WorldData): void {
+  const g = scenicGatesOf(world).find((s) => s.kind === SCENIC.MUSEUM);
+  if (!g || !world.trees) return;
+  const f = g.f, t = world.trees, out: number[] = [];
+  for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
+    const dx = t[i] - f.ox, dy = t[i + 1] - f.oy;
+    const u = dx * f.ux + dy * f.uy, w = -dx * f.uy + dy * f.ux;
+    if (w > 1 && w < 17 && Math.abs(u) < 14) continue;
+    out.push(...t.slice(i, i + TREE_STRIDE));
+  }
+  world.trees = out;
 }
 
 export function museumQueue(world: WorldData): QueueLine | null {

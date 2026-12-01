@@ -5,6 +5,8 @@
 export const SURFACE_Y = {
   green: 0.03,
   plaza: 0.05,
+  /** 苏州博物馆's granite forecourt inside its gate (scenicGates.ts), over the plaza (ISSUES B202). */
+  museumForecourt: 0.09,
   /** Road ribbons by road class (higher classes on top). */
   road: [0.13, 0.11, 0.09, 0.08, 0.07] as const,
 };

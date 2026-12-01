@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RAIN } from './weather';
-import { Parapet, type WorldData } from './types';
+import { BuildingStyle, Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import {
@@ -971,7 +971,17 @@ export function addBankWorks(
   }
   const houseAt = (x: number, y: number) => (houseGrid.get(`${Math.floor(x / 8)},${Math.floor(y / 8)}`) ?? []).some((p) => inRing(p, x, y));
   const station = stationRailed ?? (() => true);
-  const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number]] : [])));
+  // (苏州博物馆, ISSUES B202 盲判第二轮: its halls on the pond have no 河埠头 down into the water, _73.)
+  const museumGrid = new Map<string, ArrayLike<number>[]>();
+  for (const h of world.buildings) if (h.s === BuildingStyle.Museum) {
+    for (let cx = -1; cx <= 1; cx++) for (let cy = -1; cy <= 1; cy++) {
+      const kk = `${Math.floor(h.p[0] / 40) + cx},${Math.floor(h.p[1] / 40) + cy}`;
+      if (!museumGrid.has(kk)) museumGrid.set(kk, []);
+      museumGrid.get(kk)!.push(h.p);
+    }
+  }
+  const museumAt = (x: number, y: number) => (museumGrid.get(`${Math.floor(x / 40)},${Math.floor(y / 40)}`) ?? []).some((p) => inRing(p, x, y));
+  const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y) && !museumAt(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number]] : [])));
   // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
   // down into the water (ISSUES R43).
   const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);

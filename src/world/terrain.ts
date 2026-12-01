@@ -581,6 +581,12 @@ export class Terrain {
     return moundHeight(this.mounds, x, y);
   }
 
+  /** Paving laid over the bare ground (苏州博物馆's forecourt, ISSUES B202): inside a ring, at least its y. */
+  private pads: { ring: number[]; y: number }[] = [];
+  setPads(pads: { ring: number[]; y: number }[]): void {
+    this.pads = pads;
+  }
+
   /** Shop floors: inside a shop's room (see shops.ts) the ground is its floor. */
   setFloors(floors: (x: number, y: number) => number | null): void {
     this.floors = floors;
@@ -818,6 +824,7 @@ export class Terrain {
       if (floor !== null) h = floor < this.kerb && this.pavements?.contains(x, y) ? this.kerb : floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
       else h = this.roadSurfaceAt(x, y);
+      for (const p of this.pads) if (h < p.y && inRing(x, y, p.ring)) h = p.y;
       if (this.mounds.length) h += this.moundAt(x, y);
     }
     if (this.cuts.length) {

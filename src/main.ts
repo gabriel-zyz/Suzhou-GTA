@@ -7,7 +7,7 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi, loadFangta, loadRuiguang, loadSanqing, loadShuangta } from './world/beisiModel';
+import { loadBeisi, loadFangta, loadMuseum, loadRuiguang, loadSanqing, loadShuangta } from './world/beisiModel';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
@@ -34,7 +34,7 @@ import { buildStreetFinds } from './world/streetFinds';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
-import { addScenicGates, buildScenicBoards, museumQueue, scenicLanding } from './world/scenicGates';
+import { addScenicGates, buildScenicBoards, clearMuseumForecourt, museumForecourtPad, museumQueue, scenicLanding } from './world/scenicGates';
 import { buildDanceHall } from './world/danceHall';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
@@ -330,6 +330,8 @@ async function main(): Promise<void> {
   const fangta = loadFangta();
   // 玄妙观三清殿's (ISSUES B201; ?hall=old: the old generated hall).
   const sanqing = loadSanqing();
+  // 苏州博物馆's, the whole museum in one model (ISSUES B202; ?museum=old: the old generated museum).
+  const museum = loadMuseum();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -342,6 +344,9 @@ async function main(): Promise<void> {
   await shuangta;
   await fangta;
   await sanqing;
+  await museum;
+  // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
+  clearMuseumForecourt(world);
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();
@@ -363,6 +368,7 @@ async function main(): Promise<void> {
   const t0 = performance.now();
   const terrain = new Terrain(world);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
+  { const pad = museumForecourtPad(world); if (pad) terrain.setPads([pad]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);

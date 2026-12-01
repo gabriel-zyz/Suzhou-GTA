@@ -1,5 +1,5 @@
 import { BUS_STOP_STRIDE, ROCKERY_STRIDE, RoadClass, type WorldData } from './types';
-import { COMPOUND_GATE, GARDEN_WALL_HEIGHT, MOON_PASS, STREET_WALL_HEIGHT, YARD_WALL_HEIGHT, isMoonGate } from './gardenWalls';
+import { COMPOUND_GATE, GARDEN_WALL_HEIGHT, MOON_PASS, STREET_WALL_HEIGHT, YARD_WALL_HEIGHT, isMoonGate, museumStreetWalls, museumYardWallsHidden } from './gardenWalls';
 import { SegmentGrid } from './segmentGrid';
 import { BARRIER, CLEARANCE, CUT_WALL, DECK_SKIN, GIRDER, PIER_SIZE, deckHeight, sampleAt, viaductHeight, type Terrain } from './terrain';
 import { WALL_T, toMap, type Shop, type Shops } from './shops';
@@ -92,9 +92,13 @@ export class WallCollider {
       for (let i = 0; i + 3 < w.length; i += 2) this.grid.add(w[i], w[i + 1], w[i + 2], w[i + 3], GARDEN_WALL_HEIGHT);
     }
     const yw = world.yardWalls ?? [];
-    for (let i = 0; i + 3 < yw.length; i += 4) this.grid.add(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], YARD_WALL_HEIGHT);
+    // (苏州博物馆's yard walls that only doubled another wall aren't drawn, gardenWalls.ts museumYardWallsHidden, B202.)
+    const museumHidden = museumYardWallsHidden(world);
+    for (let i = 0; i + 3 < yw.length; i += 4) if (!museumHidden.has(i / 4)) this.grid.add(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], YARD_WALL_HEIGHT);
     const sw = world.streetWalls ?? [];
-    for (let i = 0; i + 4 < sw.length; i += 5) this.grid.add(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], STREET_WALL_HEIGHT);
+    // (Nor the museum's free-standing street-wall pieces, gardenWalls.ts museumStreetWalls, B202 齐门路孤立墙片.)
+    const museumStreetHidden = museumStreetWalls(world).hidden;
+    for (let i = 0; i + 4 < sw.length; i += 5) if (!museumStreetHidden.has(i / 5)) this.grid.add(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], STREET_WALL_HEIGHT);
     // Estate gates (B114): piers, door post, booth and the folding gate as drawn are solid; the rest of the drive stops vehicles.
     for (const g of estateGatesOf(world)) {
       const f = g.f, at = (u: number, w: number): [number, number] => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];

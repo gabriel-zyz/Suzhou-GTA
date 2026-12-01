@@ -423,6 +423,17 @@ export async function stationSquareAndRoadTables(soFar) {
     // (丁2c: a house the 现实表's clearing kept (late) with no door on any wall — no front, its low 8 bits 0 — goes too:
     // 2b kept 344, 227 of them doorless (66%, the town 50%). First, so it stands in no other house's way below.)
     for (const q of H) if (infillLate.has(`${q.h[0]},${q.h[1]}`) && !(q.h[6] & 255)) q.why = '新留没门';
+    // 苏州博物馆 (ISSUES B202, 用户 12-01): the forecourt between the main gate and the central hall is an open paved
+    // court (sb_commons_81, _66); no infill house in it. In the gate's frame (u along 东北街, w in), |u| < 14 and
+    // 1 < w < 16 (the hall's front at w ≈ 16.5). Only this landmark.
+    for (let i = 0; i + 6 < scenicGates.length; i += 7) {
+      if (nameOf(scenicGates[i + 4]) !== '苏州博物馆' || scenicGates[i + 3] === 0) continue;
+      const [gx, gy, ang] = scenicGates.slice(i, i + 3), c = Math.cos(ang), s = Math.sin(ang);
+      for (const q of H) {
+        const dx = q.h[0] - gx, dy = q.h[1] - gy, u = dx * c + dy * s, w = -dx * s + dy * c;
+        if (!q.why && Math.abs(u) < 14 && w > 1 && w < 16) q.why = '苏博门前广场';
+      }
+    }
     const wetNow = new Raster(bounds, 0.5);
     for (const w of waterPolys) wetNow.fill([w.p, ...(w.hl ?? [])]);
     for (const l of waterLines) wetNow.strokeLine(l.p, l.w / 2);

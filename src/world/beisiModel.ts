@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // 北寺塔 and 瑞光塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb, ISSUES B191;
 // ruiguang_pagoda.py -> ruiguang.glb, B196; 双塔 shuangta_pagoda.py -> shuangta.glb, B199; 方塔 fangta_pagoda.py ->
-// fangta.glb, B200); 三清殿 sanqing_hall.py -> sanqing.glb, B201. Each model is
+// fangta.glb, B200); 三清殿 sanqing_hall.py -> sanqing.glb, B201; 苏州博物馆 suzhou_museum.py -> museum.glb, B202. Each model is
 // read before the town is built (main.ts) and its triangles go into the buildings' own chunk, through MeshBuilder,
 // with the facade material: the same light, fog, grade, rain and shadows as every house round it, and no draw call of
 // its own. Read nothing (?pagoda=old, or the file missing) and buildings.ts draws the old generated pagoda.
@@ -43,6 +43,12 @@ export function sanqingModel(): ModelPart[] | null {
   return models.get('sanqing') ?? null;
 }
 
+/** 苏州博物馆's model, all 38 buildings in one (scripts/blender/suzhou_museum.py -> public/models/museum.glb; ISSUES B202):
+ * ?museum=old draws the old generated museum. */
+export function museumModel(): ModelPart[] | null {
+  return models.get('museum') ?? null;
+}
+
 /** Reads 北寺塔's model; never throws (a missing or broken file leaves the old pagoda). */
 export function loadBeisi(): Promise<void> {
   return loadModel('beisi', '北寺塔');
@@ -68,7 +74,12 @@ export function loadSanqing(): Promise<void> {
   return loadModel('sanqing', '三清殿', 'hall');
 }
 
-/** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿). */
+/** Reads 苏州博物馆's model; never throws (a missing or broken file leaves the old generated museum). */
+export function loadMuseum(): Promise<void> {
+  return loadModel('museum', '苏州博物馆', 'museum');
+}
+
+/** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿, ?museum=old for 苏州博物馆). */
 async function loadModel(file: string, label: string, off = 'pagoda'): Promise<void> {
   if (new URLSearchParams(location.search).get(off) === 'old') return;
   try {

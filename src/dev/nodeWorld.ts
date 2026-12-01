@@ -32,6 +32,7 @@ import type { FigureBatch } from '../people/figures';
 import { addBankWorks } from '../world/canals';
 import { ownBanks } from '../world/station';
 import { MeshBuilder } from '../world/meshBuilder';
+import { museumForecourtPad } from '../world/scenicGates';
 
 export function buildNodeWorld(world: WorldData) {
   const times: Record<string, number> = {};
@@ -40,6 +41,7 @@ export function buildNodeWorld(world: WorldData) {
   expandInfill(world);
   const terrain = new Terrain(world);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
+  { const pad = museumForecourtPad(world); if (pad) terrain.setPads([pad]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   lap('terrain');
   const boundary = world.boundary ? new Boundary(world.boundary) : null;

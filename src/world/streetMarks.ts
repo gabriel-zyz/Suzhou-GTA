@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BuildingStyle, Front, type WorldData } from './types';
 import { releaseCanvasAfterUpload, v3 } from './meshBuilder';
 import { paintGraffiti, type GraffitiKind } from './graffitiPaint';
+import { museumStreetWalls, museumYardWallsHidden } from './gardenWalls';
 
 // What people have put on the walls (docs/art-style.html「街头和破旧」, ISSUES B46, B48): black-and-white
 // graffiti pieces in made-up letters nobody can read (graffitiPaint.ts), black hand-written tags, and the sprayed small ads (疏通下水道,
@@ -176,7 +177,7 @@ function mulberry(seed: number): () => number {
 }
 
 /** A wall a mark could go on: from (ax, ay) to (bx, by), its face to the left of that direction, how high. */
-interface Wall { ax: number; ay: number; bx: number; by: number; h: number; street: string; old: boolean; off: number; scenic: boolean }
+interface Wall { ax: number; ay: number; bx: number; by: number; h: number; street: string; old: boolean; off: number; scenic: boolean; gone?: boolean }
 
 /** The marks on the walls, one mesh. */
 export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Mesh | null {
@@ -274,7 +275,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
   // The white compound walls along the streets and the yard walls along the lanes: the side facing the street.
   // Their data are the wall's centre line: the face is half the thickness out (gardenWalls.ts THICK 0.32),
   // a street wall's stone plinth 4 cm further (ISSUES B48: at 3 cm the marks were inside the wall).
-  const addLine = (ax: number, ay: number, bx: number, by: number, h: number, off: number) => {
+  const addLine = (ax: number, ay: number, bx: number, by: number, h: number, off: number, gone = false) => {
     const len = Math.hypot(bx - ax, by - ay);
     if (len < 3) return;
     const nx = (by - ay) / len, ny = -(bx - ax) / len;
@@ -282,17 +283,22 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
       const s = facing((ax + bx) / 2 + nx * sg * 0.4, (ay + by) / 2 + ny * sg * 0.4, nx * sg, ny * sg);
       if (!s || !s.ok) continue;
       const sc = scenic((ax + bx) / 2, (ay + by) / 2);
-      walls.push(sg > 0 ? { ax: bx, ay: by, bx: ax, by: ay, h, street: s.name, old: false, off, scenic: sc } : { ax, ay, bx, by, h, street: s.name, old: false, off, scenic: sc });
+      walls.push(sg > 0 ? { ax: bx, ay: by, bx: ax, by: ay, h, street: s.name, old: false, off, scenic: sc, gone } : { ax, ay, bx, by, h, street: s.name, old: false, off, scenic: sc, gone });
       return;
     }
   };
   const sw = world.streetWalls ?? [];
-  for (let i = 0; i + 4 < sw.length; i += 5) if (sw[i + 4] === 2) addLine(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], 3.8, 0.24);
+  // (苏州博物馆's free-standing street-wall pieces aren't drawn, gardenWalls.ts museumStreetWalls: still listed, nothing on them.)
+  const museumStreetHidden = museumStreetWalls(world).hidden;
+  for (let i = 0; i + 4 < sw.length; i += 5) if (sw[i + 4] === 2) addLine(sw[i], sw[i + 1], sw[i + 2], sw[i + 3], 3.8, 0.24, museumStreetHidden.has(i / 5));
   const yw = world.yardWalls ?? [];
   // (Not the lane walls of 丁1c, B170, from yardLaneFrom on: the picks below draw from one stream in wall order, so
   // walls added to a street would move every street's graffiti and ads after it, B134.)
   const ywEnd = Math.min(yw.length, (world.yardLaneFrom ?? Infinity) * 4);
-  for (let i = 0; i + 3 < ywEnd; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2, 0.19);
+  // (苏州博物馆's doubled yard walls aren't drawn, gardenWalls.ts museumYardWallsHidden: still listed and picked, so no
+  // other wall's marks move, B134, but nothing is drawn on them.)
+  const museumHidden = museumYardWallsHidden(world);
+  for (let i = 0; i + 3 < ywEnd; i += 4) addLine(yw[i], yw[i + 1], yw[i + 2], yw[i + 3], 2.2, 0.19, museumHidden.has(i / 4));
   if (!walls.length) return null;
 
   // Street lengths, for graffiti per kilometre; each street's own rate (some streets have none).
@@ -304,6 +310,7 @@ export function buildStreetMarks(world: WorldData, anisotropy: number): THREE.Me
 
   const pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
   const quad = (w: Wall, t: number, z0: number, width: number, height: number, u0: number, v0: number, u1: number, v1: number, lift = 0) => {
+    if (w.gone) return;
     const len = Math.hypot(w.bx - w.ax, w.by - w.ay), ux = (w.bx - w.ax) / len, uy = (w.by - w.ay) / len;
     // Face to the left of a->b (the street side), a hair off the wall (papers stuck over each other a hair more).
     const nx = -uy, ny = ux, off = w.off + lift;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { WorldData } from './types';
+import { BuildingStyle, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { NO_DIRT, WALL_TOP, wallTopCode } from './realWalls';
@@ -165,6 +165,131 @@ export function isMoonGate(width: number, main: boolean): boolean {
  * The walls and gate structures, into the building chunks (they share the
  * facade atlas, so they cost no extra draw calls).
  */
+// ── 苏州博物馆新馆 (ISSUES B202 盲判第一轮后改) ──
+// The low walls round the museum's corner on 临顿路 are the museum's own: clean white render under a grey stone cap
+// on a grey stone plinth (贝聿铭's granite copings), never the lanes' black-tiled coping. A wall piece is the
+// museum's when its middle is within 5 m of a museum footprint and more than 8 m from any other building.
+const MUSEUM_WALL_WHITE = new THREE.Color('#ecebe6');
+const MUSEUM_WALL_STONE = new THREE.Color('#656c73');
+function museumWallTest(world: WorldData): (ax: number, ay: number, bx: number, by: number) => boolean {
+  const near = (x: number, y: number, museum: boolean, r: number) => world.buildings.some((bd) => {
+    if ((bd.s === BuildingStyle.Museum) !== museum) return false;
+    const q = bd.p;
+    for (let k = 0; k < q.length; k += 2) {
+      const x0 = q[k], y0 = q[k + 1], x1 = q[(k + 2) % q.length], y1 = q[(k + 3) % q.length];
+      const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
+      const tt = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2));
+      if (Math.hypot(x - x0 - dx * tt, y - y0 - dy * tt) < r) return true;
+    }
+    return false;
+  });
+  return (ax, ay, bx, by) => {
+    const x = (ax + bx) / 2, y = (ay + by) / 2;
+    return near(x, y, true, 5) && !near(x, y, false, 8);
+  };
+}
+/**
+ * The museum's yard-wall pieces that only double another wall (盲判第二轮): a piece every point of which (ends and middle)
+ * is within 2.2 m of a museum footprint's edge or of one of the museum's street walls. 临顿路's corner had two walls
+ * 1.3–1.8 m apart, one behind the other (yardWalls 1754, 1755 behind streetWalls 172–175), and on 东北街 a 3 m stub of
+ * wall 1–2 m in front of a hall's wall (667, its coping a little eave with no door under it). Not drawn, not solid,
+ * no posters (collision.ts, streetMarks.ts). Indices into world.yardWalls / 4.
+ */
+const museumHiddenCache = new WeakMap<WorldData, Set<number>>();
+export function museumYardWallsHidden(world: WorldData): Set<number> {
+  let out = museumHiddenCache.get(world);
+  if (out) return out;
+  out = new Set();
+  const isMuseum = museumWallTest(world);
+  const rings = world.buildings.filter((bd) => bd.s === BuildingStyle.Museum).map((bd) => bd.p);
+  const sw = world.streetWalls ?? [], segs: number[][] = [];
+  for (const q of rings) for (let k = 0; k < q.length; k += 2) segs.push([q[k], q[k + 1], q[(k + 2) % q.length], q[(k + 3) % q.length]]);
+  for (let i = 0; i + 4 < sw.length; i += 5) if (isMuseum(sw[i], sw[i + 1], sw[i + 2], sw[i + 3])) segs.push(sw.slice(i, i + 4));
+  const dist = (x: number, y: number) => Math.min(...segs.map(([x0, y0, x1, y1]) => {
+    const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2));
+    return Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
+  }));
+  const yw = world.yardWalls ?? [];
+  for (let i = 0; i + 3 < yw.length; i += 4) {
+    const [ax, ay, bx, by] = yw.slice(i, i + 4);
+    if (!isMuseum(ax, ay, bx, by)) continue;
+    if ([0, 0.5, 1].every((t) => dist(ax + (bx - ax) * t, ay + (by - ay) * t) < 2.2)) out.add(i / 4);
+  }
+  museumHiddenCache.set(world, out);
+  return out;
+}
+/**
+ * The museum's street-wall pieces, by run (pieces one after another in world.streetWalls, each starting within 1 m of the
+ * last one's end). `hidden`: a run all of whose pieces are the museum's and whose two ends join no other wall, standing
+ * free (齐门路 at 东北街, streetWalls 172–175: two screens 1–4 m off a hall's corner, joined to nothing; the panorama,
+ * sb_strip_齐门路 2019-04 (243,1460), has the hall's own wall there and stone balls and a railing, no wall in front).
+ * Not drawn, not solid, no posters (collision.ts, streetMarks.ts). `museum`: the pieces drawn as the museum's, only in
+ * a run that is the museum's whole (176, the first 2 m of a neighbour's black-tiled compound wall 176–179 north of the
+ * museum, drew as the museum's alone). Indices into world.streetWalls / 5. (ISSUES B202 齐门路孤立墙片.)
+ */
+const museumStreetCache = new WeakMap<WorldData, { hidden: Set<number>; museum: Set<number> }>();
+export function museumStreetWalls(world: WorldData): { hidden: Set<number>; museum: Set<number> } {
+  let out = museumStreetCache.get(world);
+  if (out) return out;
+  out = { hidden: new Set(), museum: new Set() };
+  const sw = world.streetWalls ?? [], n = Math.floor(sw.length / 5);
+  const isMuseum = museumWallTest(world), yardHidden = museumYardWallsHidden(world);
+  const segd = (x: number, y: number, x0: number, y0: number, x1: number, y1: number) => {
+    const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2));
+    return Math.hypot(x - x0 - dx * t, y - y0 - dy * t);
+  };
+  // Every other wall a run's end could join: street walls outside the run, yard walls drawn, garden walls.
+  const others = (from: number, to: number): number[][] => {
+    const o: number[][] = [];
+    for (let j = 0; j < n; j++) if (j < from || j > to) o.push(sw.slice(j * 5, j * 5 + 4));
+    const yw = world.yardWalls ?? [];
+    for (let i = 0; i + 3 < yw.length; i += 4) if (!yardHidden.has(i / 4)) o.push(yw.slice(i, i + 4));
+    for (const w of world.gardenWalls ?? []) for (let i = 0; i + 3 < w.length; i += 2) o.push(w.slice(i, i + 4));
+    return o;
+  };
+  for (let from = 0; from < n; ) {
+    let to = from;
+    while (to + 1 < n && Math.hypot(sw[(to + 1) * 5] - sw[to * 5 + 2], sw[(to + 1) * 5 + 1] - sw[to * 5 + 3]) < 1) to++;
+    const run: number[] = [];
+    for (let j = from; j <= to; j++) run.push(j);
+    const mus = run.filter((j) => isMuseum(sw[j * 5], sw[j * 5 + 1], sw[j * 5 + 2], sw[j * 5 + 3]));
+    if (mus.length && mus.length === run.length) {
+      const ends = [[sw[from * 5], sw[from * 5 + 1]], [sw[to * 5 + 2], sw[to * 5 + 3]]];
+      const o = others(from, to);
+      const joined = ends.some(([x, y]) => o.some(([x0, y0, x1, y1]) => segd(x, y, x0, y0, x1, y1) < 1));
+      for (const j of run) (joined ? out.museum : out.hidden).add(j);
+    }
+    from = to + 1;
+  }
+  museumStreetCache.set(world, out);
+  return out;
+}
+/**
+ * A museum wall piece, drawn as the museum's street walls by the gate are (scenicGates.ts museumWall): white faces and
+ * ends, a grey stone plinth and flat cap a little proud, under the cap a row of small white panels between short grey
+ * posts over a grey band, a grey pilaster every five or six metres. (盲判第三轮: the plain piece on 临顿路's corner read
+ * as a flat grey board beside the walls with the panel row.)
+ */
+function museumWallPiece(b: MeshBuilder, f: Frame, len: number, H: number): void {
+  const t = THICK / 2, S = MUSEUM_WALL_STONE;
+  box(b, f, 0, len, -t, t, 0.45, H - 0.32, MUSEUM_WALL_WHITE);
+  box(b, f, -0.02, len + 0.02, -t - 0.06, t + 0.06, -0.05, 0.45, S);
+  box(b, f, -0.06, len + 0.06, -t - 0.06, t + 0.06, H - 0.32, H + 0.06, S);
+  box(b, f, 0, len, -t - 0.04, t + 0.04, H - 0.98, H - 0.84, S);
+  const n = Math.max(1, Math.round(len / 1.3));
+  for (let i = 1; i < n; i++) {
+    const u = (len * i) / n;
+    box(b, f, u - 0.07, u + 0.07, -t - 0.04, t + 0.04, H - 0.84, H - 0.32, S);
+  }
+  const m = Math.max(1, Math.round(len / 5.8));
+  for (let i = 0; i <= m; i++) {
+    const u = Math.min(len - 0.18, Math.max(0.18, (len * i) / m));
+    box(b, f, u - 0.18, u + 0.18, -t - 0.05, t + 0.05, 0.45, H - 0.32, S);
+  }
+}
+
 /** Height of a courtyard wall's face. */
 export const YARD_WALL_HEIGHT = 2.5;
 /** Courtyard walls this long or more have a black door in them. */
@@ -181,12 +306,15 @@ export function addYardWalls(world: WorldData, chunkAt: (x: number, y: number) =
   const cement = new Set(world.yardCement ?? []);
   const H = YARD_WALL_HEIGHT, t = THICK / 2;
   const lane = world.yardLaneFrom ?? yw.length / 4;
+  const isMuseum = museumWallTest(world), hidden = museumYardWallsHidden(world);
   for (let i = 0; i + 3 < yw.length; i += 4) {
     const [ax, ay, bx, by] = yw.slice(i, i + 4);
     const len = Math.hypot(bx - ax, by - ay);
     if (len < 0.5) continue;
     const f: Frame = { ox: ax, oy: ay, ux: (bx - ax) / len, uy: (by - ay) / len };
     const b = chunkAt(ax, ay);
+    if (hidden.has(i / 4)) continue;
+    if (isMuseum(ax, ay, bx, by)) { museumWallPiece(b, f, len, H); continue; }
     const seed = 11 + (i % 7);
     const bare = cement.has(i / 4);
     faces(b, f, 0, len, -0.05, H, seed, bare);
@@ -249,12 +377,15 @@ const PLINTH = new THREE.Color('#6d6a64');
 export function addStreetWalls(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
   const sw = world.streetWalls ?? [];
   const H = STREET_WALL_HEIGHT, t = THICK / 2, base = 0.55;
+  const museum = museumStreetWalls(world);
   for (let i = 0; i + 4 < sw.length; i += 5) {
     const [ax, ay, bx, by, color] = sw.slice(i, i + 5);
     const len = Math.hypot(bx - ax, by - ay);
     if (len < 0.3) continue;
     const f: Frame = { ox: ax, oy: ay, ux: (bx - ax) / len, uy: (by - ay) / len };
     const b = chunkAt(ax, ay);
+    if (museum.hidden.has(i / 5)) continue;
+    if (museum.museum.has(i / 5)) { museumWallPiece(b, f, len, H); continue; }
     const tint = TEMPLE_WALL[color] ?? TEMPLE_WALL[0];
     const seed = 5 + (i % 7);
     // (文庙's red and the temples' yellow are their landmarks' own walls: clear of ?real=1's scanned dirt, realWalls.ts.)
