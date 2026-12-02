@@ -3,6 +3,7 @@ import { BuildingStyle, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { NO_DIRT, WALL_TOP, wallTopCode } from './realWalls';
+import { SCENIC, scenicGatesOf } from './scenicGates';
 
 // The classical gardens' enclosing walls (园墙): whitewashed, under a coping of
 // small grey tiles, pierced every few metres by lattice windows (漏窗) you can
@@ -194,6 +195,10 @@ function museumWallTest(world: WorldData): (ax: number, ay: number, bx: number, 
  * 1.3–1.8 m apart, one behind the other (yardWalls 1754, 1755 behind streetWalls 172–175), and on 东北街 a 3 m stub of
  * wall 1–2 m in front of a hall's wall (667, its coping a little eave with no door under it). Not drawn, not solid,
  * no posters (collision.ts, streetMarks.ts). Indices into world.yardWalls / 4.
+ * Also the yard walls straight across 东北街 from the main gate (用户 12-01: the tour landed against one, 668, a whitewashed
+ * wall with a door 1.8 m behind the landing, and the camera stood behind it): the panorama there (东北街 2017-05,
+ * at_303_1482 looking 190°) has an open paved square under willows, the houses 20 m back. Any yard wall whose middle is
+ * within 15 m along the gate and up to 16 m out across the street from it.
  */
 const museumHiddenCache = new WeakMap<WorldData, Set<number>>();
 export function museumYardWallsHidden(world: WorldData): Set<number> {
@@ -215,6 +220,15 @@ export function museumYardWallsHidden(world: WorldData): Set<number> {
     const [ax, ay, bx, by] = yw.slice(i, i + 4);
     if (!isMuseum(ax, ay, bx, by)) continue;
     if ([0, 0.5, 1].every((t) => dist(ax + (bx - ax) * t, ay + (by - ay) * t) < 2.2)) out.add(i / 4);
+  }
+  const gate = scenicGatesOf(world).find((g) => g.kind === SCENIC.MUSEUM);
+  if (gate) {
+    const { ox, oy, ux, uy } = gate.f;
+    for (let i = 0; i + 3 < yw.length; i += 4) {
+      const mx = (yw[i] + yw[i + 2]) / 2 - ox, my = (yw[i + 1] + yw[i + 3]) / 2 - oy;
+      const u = mx * ux + my * uy, w = -mx * uy + my * ux;
+      if (Math.abs(u) < 15 && w < 0 && w > -16) out.add(i / 4);
+    }
   }
   museumHiddenCache.set(world, out);
   return out;

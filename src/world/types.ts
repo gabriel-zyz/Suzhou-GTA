@@ -361,6 +361,11 @@ export interface RoadData {
    * one north of 阊门 (ISSUES R43). Its approaches run out as far as the height asks, as stone flights.
    */
   bh?: number;
+  /**
+   * A tall footbridge's one arch this wide (m), at the start of the water from the road's first point, the crown over it;
+   * the rest of the water under a solid flight, both flights straight steps to a short level top (吴门桥, B204).
+   */
+  aw?: number;
   /** That footbridge is level across the water on stone piers, a straight flight up to it at either end (阊门 north). */
   bf?: 1;
   /** An elevated road bridge, its deck this high (m) over what it crosses, ramping down to the street (东吴桥; ISSUES R43). */

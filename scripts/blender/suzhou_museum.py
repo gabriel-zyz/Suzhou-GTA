@@ -36,6 +36,12 @@ COL = {
     'canopy': lin(150, 154, 158),  # 大厅入口的三角雨棚：浅灰薄钢（_31；盲判第二轮：原来一块厚黑板）     # 大厅背面的玻璃（朝水池，_73）：白天同 pane，夜里亮暖光（_77）
     'steel': lin(92, 94, 96),      # 玻璃的竖梃、圆门的钢框：深灰
     'door': lin(120, 122, 122),    # 入口的钢门板（_31：灰钢板上一扇圆门）
+    # 门厅里面（B203，_15）：里墙白，三角山墙下的斜面和天窗井白，木百叶暖褐、衬板深褐，天窗磨砂玻璃
+    'inwall': lin(236, 235, 230),
+    'ceil': lin(228, 227, 222),
+    'wood': lin(150, 104, 66),
+    'woodback': lin(70, 52, 38),
+    'sky': lin(236, 240, 244),
 }
 MATS = {}
 def mat(name):
@@ -67,12 +73,46 @@ class Part:
             if n.dot(Vector(out)) < 0:
                 pts = pts[::-1]
                 if uvs: uvs = uvs[::-1]
+        if HALL_CLIP and not IN_HALL[0]:
+            # 别的楼伸进中央大厅门厅里的部分（西廊山墙头挑出的屋面、封檐板）切掉：门厅走得进去以后屋里看得见（B203）
+            pts, uvs = clip_out_of_hall(pts, uvs)
+            if len(pts) < 3: return None
         f = self.bm.faces.new([self.bm.verts.new(p) for p in pts])
         if self.uv is not None:
             for l, uv in zip(f.loops, uvs or [(0, 0)] * len(pts)): l[self.uv].uv = uv
         return f
 
 PARTS = {}
+HALL_CLIP = []                                  # 中央大厅占地往里收 5 cm 的一圈（下面「起」之前填）
+IN_HALL = [False]                               # 正在起中央大厅自己
+def clip_out_of_hall(pts, uvs):
+    """一个面伸进中央大厅（占地往里收 5 cm 的凸包 HALL_CLIP，逆时针）的部分切掉：整个在里面的不要；穿过一面墙的，
+    顺那面墙（里头那几个点离得最近的那条边）切，只留墙外那半。"""
+    H = HALL_CLIP; n = len(H)
+    def d(k, p):                                # 点在第 k 条边里侧多远（正：里侧）
+        (ax, ay), (bx, by) = H[k], H[(k + 1) % n]
+        ex, ey = bx - ax, by - ay; L = math.hypot(ex, ey)
+        return (ex * (p.y - ay) - ey * (p.x - ax)) / L
+    inside = [p for p in pts if min(d(k, p) for k in range(n)) > 0.0]
+    if not inside: return pts, uvs
+    if len(inside) == len(pts): return [], None
+    votes = {}
+    for p in inside:
+        k = min(range(n), key=lambda k: d(k, p)); votes[k] = votes.get(k, 0) + 1
+    k = max(votes, key=votes.get)
+    out, ouv = [], []
+    for i in range(len(pts)):
+        p, q = pts[i], pts[(i + 1) % len(pts)]
+        dp, dq = d(k, p), d(k, q)
+        if dp <= 0: out.append(p); ouv.append(uvs[i] if uvs else None)
+        if (dp <= 0) != (dq <= 0):
+            t = dp / (dp - dq)
+            out.append(p.lerp(q, t))
+            if uvs:
+                a, b = uvs[i], uvs[(i + 1) % len(pts)]
+                ouv.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+            else: ouv.append(None)
+    return out, (ouv if uvs else None)
 def P(m):
     if m not in PARTS: PARTS[m] = Part(m)
     return PARTS[m]
@@ -155,14 +195,15 @@ def offset_ring(r, d):
         res.append((b.x + m.x * k, b.y + m.y * k))
     return res
 
-def band(r, d, z0, z1, m='trim', top=True):
-    """沿一圈墙的一道带子：外推 d，z0 到 z1，顶上一条盖面把它和墙接上（不露缝）。"""
+def band(r, d, z0, z1, m='trim', top=True, skip=()):
+    """沿一圈墙的一道带子：外推 d，z0 到 z1，顶上一条盖面把它和墙接上（不露缝）。skip：跳过的边（中央大厅的玻璃墙）。"""
     o = offset_ring(r, d); n = len(r); s = 0.0
     for i in range(n):
         j = (i + 1) % n
         (ax, ay), (bx, by) = o[i], o[j]
         L = math.hypot(bx - ax, by - ay)
         if L < 1e-3: continue
+        if i in skip: s += L; continue
         out = (by - ay, -(bx - ax), 0)
         P(m).face([(ax, ay, z0), (bx, by, z0), (bx, by, z1), (ax, ay, z1)],
                   [(s, z0), (s + L, z0), (s + L, z1), (s, z1)] if m in UV_MATS else None, out=out)
@@ -171,7 +212,8 @@ def band(r, d, z0, z1, m='trim', top=True):
             poly(m, [(rx, ry, z1), (qx, qy, z1), (bx, by, z1), (ax, ay, z1)], (0, 0, 1))
         s += L
 
-def walls(b, E):
+def walls(b, E, skip=()):
+    """skip：不起墙的边（中央大厅前后两面是整片玻璃墙，墙、勒脚、腰带都不要，门厅走得进去：B203）。"""
     r = ring_of(b); n = len(r); s = 0.0
     WALL_V0 = 3.4                               # 粉墙图集从上层那一行起：底层那行画着砖勒脚，这里勒脚是模型的花岗岩
     for i in range(n):
@@ -179,15 +221,17 @@ def walls(b, E):
         (ax, ay), (bx, by) = r[i], r[j]
         L = math.hypot(bx - ax, by - ay)
         out = (by - ay, -(bx - ax), 0)
+        if i in skip: s += L; continue
         P('wall').face([(ax, ay, -0.3), (bx, by, -0.3), (bx, by, E), (ax, ay, E)],
                        [(s, WALL_V0 - 0.3), (s + L, WALL_V0 - 0.3), (s + L, WALL_V0 + E), (s, WALL_V0 + E)], out=out)
         s += L
-    band(r, 0.06, -0.3, 0.55)                   # 勒脚
-    band(r, 0.08, E - 0.42, E)                  # 压顶
+    band(r, 0.06, -0.3, 0.55, skip=skip)        # 勒脚
+    band(r, 0.08, E - 0.42, E)                  # 压顶（玻璃墙顶上也有：横梁）
     # 压顶下一排小白格（_79、_80、东北街全景 324–355）：再下一道深灰腰带，中间深灰短柱隔开，每格约 1.3 m
     FZ0, FZ1 = E - 1.0, E - 0.86
-    band(r, 0.05, FZ0, FZ1)
+    band(r, 0.05, FZ0, FZ1, skip=skip)
     for i in range(n):
+        if i in skip: continue
         a, c = Vector((*r[i], 0)), Vector((*r[(i + 1) % n], 0))
         L = (c - a).length
         if L < 1.6: continue
@@ -289,11 +333,35 @@ def fbar(F, m, a, b, w, t, up):
     poly(m, [tuple(q[0]), tuple(q[1]), tuple(q[1] + lift), tuple(q[0] + lift)], tuple(-side))
     poly(m, [tuple(q[3]), tuple(q[2]), tuple(q[2] + lift), tuple(q[3] + lift)], tuple(side))
 
-def eaves(F, U, V, z, fas=0.28):
-    """出挑的檐口：四边一道深灰封檐板，底下一块檐底（深灰）。"""
+def eaves(F, U, V, z, fas=0.28, hole=None):
+    """出挑的檐口：四边一道深灰封檐板，底下一块檐底（深灰）。
+    hole：框里 (u, v) 的一圈（凸的，围着框心）：檐底只铺这圈外面那一环（中央大厅：屋里是吊顶，不能一块黑板封在檐口高，B203）。"""
     for (u0, v0, u1, v1, du, dv) in ((-U, -V, U, -V, 0, -1), (U, -V, U, V, 1, 0), (U, V, -U, V, 0, 1), (-U, V, -U, -V, -1, 0)):
         fq(F, 'trim', [(u0, v0, z - fas), (u1, v1, z - fas), (u1, v1, z + 0.04), (u0, v0, z + 0.04)], (du, dv, 0))
-    fq(F, 'trim', [(-U, -V, z - fas), (U, -V, z - fas), (U, V, z - fas), (-U, V, z - fas)], (0, 0, -1))
+    if hole is None:
+        fq(F, 'trim', [(-U, -V, z - fas), (U, -V, z - fas), (U, V, z - fas), (-U, V, z - fas)], (0, 0, -1))
+        return
+    # 从框心往外一圈射线：每个角度上，里头到那一圈、外头到檐口的长方形，两点之间铺一块
+    angs = sorted({math.atan2(v, u) for u, v in hole} | {math.atan2(sv * V, su * U) for su in (-1, 1) for sv in (-1, 1)})
+    def hit_ring(a):
+        dx, dy = math.cos(a), math.sin(a); best = 0.0
+        for k in range(len(hole)):
+            (ax, ay), (bx, by) = hole[k], hole[(k + 1) % len(hole)]
+            ex, ey = bx - ax, by - ay
+            den = dx * ey - dy * ex
+            if abs(den) < 1e-9: continue
+            t = (ax * ey - ay * ex) / den
+            w = (ax * dy - ay * dx) / den
+            if t > 0 and -1e-6 <= w <= 1 + 1e-6: best = max(best, t)
+        return (best * dx, best * dy)
+    def hit_rect(a):
+        dx, dy = math.cos(a), math.sin(a)
+        t = min(U / max(abs(dx), 1e-9), V / max(abs(dy), 1e-9))
+        return (t * dx, t * dy)
+    for k in range(len(angs)):
+        a0, a1 = angs[k], angs[(k + 1) % len(angs)]
+        r0, r1, p0, p1 = hit_ring(a0), hit_ring(a1), hit_rect(a0), hit_rect(a1)
+        fq(F, 'trim', [(*r0, z - fas), (*r1, z - fas), (*p1, z - fas), (*p0, z - fas)], (0, 0, -1))
 
 def gable_roof(F, E, o=0.4, og=0.3):
     """展厅：顺长向两坡顶，坡缓，脊上一条玻璃天窗；两头白山墙三角，深灰搏风（_19、_66、_80）。"""
@@ -340,10 +408,19 @@ def gable_roof(F, E, o=0.4, og=0.3):
             fq(F, 'trim', [(su * L, sv * V, E), (su * U, sv * V, E), (su * U, 0, top), (su * L, 0, top)], (0, -sv * V, -rise))
     return top
 
-def hip(F, U, V, z0, iu, iv, z1, m='roof'):
-    """四坡：外框 (±U, ±V, z0) 收到内框 (±iu, ±iv, z1)。"""
-    fq(F, m, [(-U, -V, z0), (U, -V, z0), (iu, -iv, z1), (-iu, -iv, z1)], (0, -1, (V - iv) / max(z1 - z0, 0.1)))
-    fq(F, m, [(U, V, z0), (-U, V, z0), (-iu, iv, z1), (iu, iv, z1)], (0, 1, (V - iv) / max(z1 - z0, 0.1)))
+def hip(F, U, V, z0, iu, iv, z1, m='roof', gap=None):
+    """四坡：外框 (±U, ±V, z0) 收到内框 (±iu, ±iv, z1)。
+    gap=(a, b)：南北两坡中间挖掉一块梯形（外沿 |u| < a 到内沿 |u| < b）：中央大厅插进去的两坡小屋顶底下那块，
+    外面被小屋顶盖着看不见，屋里看得见（会挡住吊顶，B203）。"""
+    for sv in (-1, 1):
+        nrm = (0, sv, (V - iv) / max(z1 - z0, 0.1))
+        if gap is None:
+            q = [(-U, sv * V, z0), (U, sv * V, z0), (iu, sv * iv, z1), (-iu, sv * iv, z1)]
+            fq(F, m, q if sv < 0 else [(x, y, z) for x, y, z in reversed(q)], nrm)
+            continue
+        a, b = gap
+        for su in (-1, 1):
+            fq(F, m, [(su * U, sv * V, z0), (su * a, sv * V, z0), (su * b, sv * iv, z1), (su * iu, sv * iv, z1)], nrm)
     fq(F, m, [(U, -V, z0), (U, V, z0), (iu, iv, z1), (iu, -iv, z1)], (1, 0, (U - iu) / max(z1 - z0, 0.1)))
     fq(F, m, [(-U, V, z0), (-U, -V, z0), (-iu, -iv, z1), (-iu, iv, z1)], (-1, 0, (U - iu) / max(z1 - z0, 0.1)))
     # 四条戗脊：深灰压条
@@ -418,21 +495,42 @@ def tower(F, E, with_lantern):
     return ap
 
 # ---------- 中央大厅 ----------
-def hall(b, E):
+# 门洞（框里的 u 段）和门头高，同 src/world/museumHall.ts（B203）：正面（sv -1）圆门两边的玻璃门，背面（sv 1）正中推拉门
+HALL_DOORS = {-1: [(-2.82, -1.41), (1.41, 2.82)], 1: [(-0.887, 0.887)]}
+DOOR_TOP = 2.6
+# 两坡小屋顶（坡 rise 2.5 / 半宽 2.9）和底层四坡（檐口 E+0.04 起，升 1.5 到内框 iv）的交线到内框时的 |u|：2.9 × (1 − 1.46 / 2.5)
+HALL_GABLE_U1 = 2.9 * (1 - 1.46 / 2.5)
+
+def hall_frame(b):
     F = Frame(b['g'])
     # g 的长向（hl，6.96）是南北；把框转成 u 往东（顺东北街）、v 往北
     if abs(math.cos(F.a - TURN)) < 0.5:
         F.a = TURN; F.hl, F.hw = b['g'][4], b['g'][3]
         F.c, F.s = math.cos(F.a), math.sin(F.a)
+    return F
+
+def hall_glass_edges(b):
+    """中央大厅占地里前后两面玻璃墙那几条边（框里 |v| > 6.9、|u| < 3）：不起白墙（walls 的 skip）。"""
+    F = hall_frame(b); r = ring_of(b); out = set()
+    def uv(p): return (p[0] * F.c + p[1] * F.s, -p[0] * F.s + p[1] * F.c)
+    for i in range(len(r)):
+        (ua, va), (ub, vb) = uv(r[i]), uv(r[(i + 1) % len(r)])
+        if abs(va) > 6.9 and abs(vb) > 6.9 and abs(ua) < 3 and abs(ub) < 3: out.add(i)
+    assert len(out) == 3, f'中央大厅玻璃墙的边 {sorted(out)}（前面两条、后面一条）'
+    return out
+
+def hall(b, E):
+    F = hall_frame(b)
     U0, V0 = F.hl, F.hw                           # 5.59（东西半宽）、6.96（南北半深）
     # 底层的坡顶：四坡，收到二层白墙
     U, V = U0 + 0.25, V0 + 0.25                  # 出挑收小（盲判第二轮：从门里看下层坡顶挑得太大）
-    eaves(F, U, V, E, 0.2)
+    ring = [((x - F.cx) * F.c + (y - F.cy) * F.s, -(x - F.cx) * F.s + (y - F.cy) * F.c) for x, y in ring_of(b)]
+    eaves(F, U, V, E, 0.2, hole=ring)            # 檐底只在墙外（屋里是吊顶，B203）
     iu, iv = 3.6, 4.5
     z1 = E + 1.5
-    hip(F, U, V, E + 0.04, iu, iv, z1)
-    # 南北两面正中的玻璃山墙（入口那面朝门前广场，背面朝水池）：两坡小屋顶插进四坡
     bw, rise = 2.9, 2.5
+    hip(F, U, V, E + 0.04, iu, iv, z1, gap=(bw, HALL_GABLE_U1))
+    # 南北两面正中的玻璃山墙（入口那面朝门前广场，背面朝水池）：两坡小屋顶插进四坡
     GF = 0.16                                    # 玻璃墙离 g 边线（6.96）往外的距离
     for sv, glass in ((-1, 'front'), (1, 'lit')):
         vf = sv * (V0 + GF)                      # 山墙面：墙线外一点（占地的墙在 6.98–7.03，玻璃要在它外面，不然被白墙盖住）
@@ -440,7 +538,9 @@ def hall(b, E):
         vb = sv * (iv - 0.3)                     # 往后插进四坡
         for su in (-1, 1):
             n = (su * rise, 0, bw)
-            fq(F, 'roof', [(su * (bw + 0.25), vo, E + 0.04 - 0.25 * rise / bw), (su * (bw + 0.25), vb, E + 0.04 - 0.25 * rise / bw),
+            # 只铺四坡外面露着的那块（B203：伸进四坡底下那截从屋里看得见，挡住吊顶；外面本来就被四坡盖着）：外沿从脊到
+            # bw（这里和四坡檐口一样高），里沿是和四坡的交线，到四坡内框 iv 以后顺着收进二层白墙（vb）
+            fq(F, 'roof', [(su * bw, vo, E + 0.04), (su * HALL_GABLE_U1, sv * iv, z1), (su * HALL_GABLE_U1, vb, z1),
                            (0, vb, E + rise + 0.04), (0, vo, E + rise + 0.04)], n)
             fq(F, 'trim', [(su * (bw + 0.25), vo, E - 0.2 - 0.25 * rise / bw), (0, vo, E + rise - 0.2), (0, vo, E + rise + 0.06), (su * (bw + 0.25), vo, E + 0.06 - 0.25 * rise / bw)], (0, sv, 0))
         fbar(F, 'trim', (0, vo, E + rise + 0.04), (0, vb, E + rise + 0.04), 0.22, 0.08, (0, 0, 1))
@@ -453,11 +553,23 @@ def hall(b, E):
             side = d.cross(out).normalized() * 0.09
             poly('steel', [tuple(A - side), tuple(C - side), tuple(C + side), tuple(A + side)], tuple(out))
         # 下面整片玻璃墙（入口面、背面），竖梃，一道横梁
+        # 门（B203，门厅走得进去）：正面圆门两边各一扇玻璃门（_31），背面正中推拉门（_15），都开着：门洞里没玻璃、
+        # 竖梃只到门头（下面那道横梁 2.6）；尺寸同 src/world/museumHall.ts FRONT_DOORS、BACK_DOOR、DOOR_TOP，改要一起改
         gw = bw
-        fq(F, glass, [(-gw, vf, 0.0), (gw, vf, 0.0), (gw, vf, E - 0.42), (-gw, vf, E - 0.42)], (0, sv, 0))
+        doors = HALL_DOORS[sv]
+        cuts = sorted({-gw, gw, *[u for d in doors for u in d]})
+        for u0, u1 in zip(cuts, cuts[1:]):
+            z0 = DOOR_TOP + 0.14 if any(d[0] <= u0 and u1 <= d[1] for d in doors) else 0.0
+            fq(F, glass, [(u0, vf, z0), (u1, vf, z0), (u1, vf, E - 0.42), (u0, vf, E - 0.42)], (0, sv, 0))
         for k in range(-3, 4):
             u = gw * k / 3
-            fbox(F, 'steel', u - 0.08, u + 0.08, *sorted((vf, vf + sv * 0.12)), 0.0, E - 0.42)
+            z0 = DOOR_TOP if any(d[0] < u < d[1] for d in doors) else 0.0
+            fbox(F, 'steel', u - 0.08, u + 0.08, *sorted((vf, vf + sv * 0.12)), z0, E - 0.42)
+        for d in doors:                          # 门框：门洞两边不靠竖梃的那边立一根
+            for u in d:
+                if min(abs(u - gw * k / 3) for k in range(-3, 4)) > 0.1:
+                    a = u - 0.08 if u == min(d) else u
+                    fbox(F, 'steel', a, a + 0.08, *sorted((vf - sv * 0.04, vf + sv * 0.12)), 0.0, DOOR_TOP)
         for zt in (2.6, 4.4):
             fbox(F, 'steel', -gw, gw, *sorted((vf, vf + sv * 0.12)), zt, zt + 0.14)
         # 两边的深灰门框（玻璃墙外的花岗岩框）
@@ -519,16 +631,112 @@ def hall(b, E):
     lantern(F, 0, 0, 1.55, z3 - 0.05, z3 + 2.4, rot45=True)
     return z3 + 2.64
 
+# ---------- 中央大厅里面（门厅，B203） ----------
+# 照片：_15 门厅里朝北看（白墙、深色地砖、背面玻璃墙上头一块三角玻璃，两角是斜的木百叶，玻璃墙正中推拉门），_73、_20
+# 从池对面看。没拍到的（吊顶的具体分格、天窗的样子）照常理推：吊顶顺外面的四坡往上收，前后两面顺三角玻璃山墙的两坡
+# 往里收（「隧道」），中间一块平吊顶开天窗，见 docs/ISSUES.md B203。地坪是游戏画的（buildings.ts，高度从 surfaceLevels 取）。
+IN_EB, IN_ZT, IN_RI = None, 7.3, 2.45          # 吊顶：靠墙那圈的高（檐口下 5 cm，下面算）、中间平吊顶、三角山墙「隧道」的升高
+SKY = 1.5                                       # 天窗洞半宽
+def hall_inside(b, E):
+    F = hall_frame(b)
+    U0, V0 = F.hl, F.hw
+    iu, iv, bw, GF = 3.6, 4.5, 2.9, 0.16        # 同 hall()：二层白墙圈、玻璃山墙半宽、玻璃离 g 边线
+    Eb, Zt, Ri = E - 0.05, IN_ZT, IN_RI
+    VF = V0 + GF
+    uval = bw * (1 - (Zt - Eb) / Ri)            # 「隧道」斜面和四坡斜面的交线到内圈时的 |u|
+    def ceil_h(u, v):
+        tu, tv = (abs(u) - iu) / (U0 - iu), (abs(v) - iv) / (V0 - iv)
+        t = max(tu, tv)
+        if t <= 0: return Zt
+        h = Zt - (Zt - Eb) * min(1.0, t)
+        if abs(u) < bw and abs(v) > iv: h = max(h, Eb + Ri * (1 - abs(u) / bw))
+        return h
+    def uv(p): return (p[0] * F.c + p[1] * F.s, -p[0] * F.s + p[1] * F.c)
+    # 里墙：每条不是玻璃的边，往里 12 cm（盖过东西廊共用墙上往外 8 cm 的压顶、腰带、壁柱）一面白墙从地到檐口，檐口以上补到吊顶（斜切的角上吊顶比檐口高）
+    r = ring_of(b); skip = hall_glass_edges(b); o = offset_ring(r, -0.12); n = len(r)
+    for i in range(n):
+        if i in skip: continue
+        (ax, ay), (bx, by) = o[i], o[(i + 1) % n]
+        if math.hypot(bx - ax, by - ay) < 1e-3: continue
+        inward = (-(by - ay), bx - ax, 0)
+        poly('inwall', [(ax, ay, 0.0), (bx, by, 0.0), (bx, by, E), (ax, ay, E)], inward)
+        K = 8
+        for k in range(K):
+            p0 = (ax + (bx - ax) * k / K, ay + (by - ay) * k / K)
+            p1 = (ax + (bx - ax) * (k + 1) / K, ay + (by - ay) * (k + 1) / K)
+            h0, h1 = ceil_h(*uv(p0)) + 0.02, ceil_h(*uv(p1)) + 0.02
+            if max(h0, h1) > E + 0.01:
+                poly('inwall', [(p0[0], p0[1], E), (p1[0], p1[1], E), (p1[0], p1[1], max(E, h1)), (p0[0], p0[1], max(E, h0))], inward)
+    def louvres(q, along):
+        """一块斜吊顶 q（四个角，框里 (u, v, z)，顺序：外沿两点、内沿两点）：深色衬板，下面挂一排顺等高线的木条（_15 两角）。"""
+        (a0, a1, b1, b0) = [Vector(F.P(*p)) for p in q]   # a 外沿，b 内沿
+        nrm = (a1 - a0).cross(b0 - a0).normalized()
+        if nrm.z > 0: nrm = -nrm                  # 朝下（朝屋里）
+        poly('woodback', [tuple(a0), tuple(a1), tuple(b1), tuple(b0)], tuple(nrm))
+        L = ((a0 + a1) / 2 - (b0 + b1) / 2).length
+        k = max(3, round(L / along))
+        for j in range(k):
+            t = (j + 0.5) / k; w = 0.045 / L
+            def at(tt, side): return (a0 + (b0 - a0) * tt) if side == 0 else (a1 + (b1 - a1) * tt)
+            p00, p01, p10, p11 = at(t - w, 0), at(t - w, 1), at(t + w, 0), at(t + w, 1)
+            d = nrm * 0.08
+            poly('wood', [tuple(p00 + d), tuple(p01 + d), tuple(p11 + d), tuple(p10 + d)], tuple(nrm))
+            sl = (b0 - a0).normalized()
+            poly('wood', [tuple(p00), tuple(p01), tuple(p01 + d), tuple(p00 + d)], tuple(-sl))
+            poly('wood', [tuple(p10), tuple(p11), tuple(p11 + d), tuple(p10 + d)], tuple(sl))
+    # 四坡：东西两面整块；南北两面中间让给三角山墙的「隧道」，剩左右两块
+    for su in (-1, 1):
+        louvres([(su * U0, -V0, Eb), (su * U0, V0, Eb), (su * iu, iv, Zt), (su * iu, -iv, Zt)], 0.2)
+    for sv in (-1, 1):
+        for su in (-1, 1):
+            louvres([(su * U0, sv * V0, Eb), (su * bw, sv * V0, Eb), (su * uval, sv * iv, Zt), (su * iu, sv * iv, Zt)], 0.2)
+            # 「隧道」：三角玻璃山墙下面两坡，白，往里收到内圈；脊下一根深灰钢梁
+            fq(F, 'ceil', [(su * bw, sv * VF, Eb), (0, sv * VF, Eb + Ri), (0, sv * iv, Eb + Ri), (su * uval, sv * iv, Zt), (su * bw, sv * V0, Eb)], (su * Ri, 0, -bw))
+        fq(F, 'ceil', [(-uval, sv * iv, Zt), (uval, sv * iv, Zt), (0, sv * iv, Eb + Ri)], (0, sv, 0))
+        fbox(F, 'steel', -0.09, 0.09, *sorted((sv * iv, sv * VF)), Eb + Ri - 0.22, Eb + Ri - 0.02, bottom=True)
+    # 中间平吊顶：木条顺东西，正中天窗洞，洞里四面白墙往上 1.3 m，顶上一块磨砂玻璃（白天亮，夜里灯）
+    for (u0, u1, v0, v1) in ((-iu, iu, -iv, -SKY), (-iu, iu, SKY, iv), (-iu, -SKY, -SKY, SKY), (SKY, iu, -SKY, SKY)):
+        fq(F, 'woodback', [(u0, v0, Zt), (u1, v0, Zt), (u1, v1, Zt), (u0, v1, Zt)], (0, 0, -1))
+    v = -iv + 0.1
+    while v < iv - 0.05:
+        segs = [(-iu, iu)] if abs(v) > SKY + 0.05 else [(-iu, -SKY), (SKY, iu)]
+        for u0, u1 in segs:
+            fbox(F, 'wood', u0, u1, v - 0.045, v + 0.045, Zt - 0.08, Zt - 0.001, bottom=True)
+        v += 0.2
+    wz = Zt + 1.3
+    for (u0, v0, u1, v1, du, dv) in ((-SKY, -SKY, SKY, -SKY, 0, 1), (SKY, -SKY, SKY, SKY, -1, 0), (SKY, SKY, -SKY, SKY, 0, -1), (-SKY, SKY, -SKY, -SKY, 1, 0)):
+        fq(F, 'ceil', [(u0, v0, Zt), (u1, v1, Zt), (u1, v1, wz), (u0, v0, wz)], (du, dv, 0))
+    fq(F, 'sky', [(-SKY, -SKY, wz), (SKY, -SKY, wz), (SKY, SKY, wz), (-SKY, SKY, wz)], (0, 0, -1))
+    for k in (-1, 0, 1):                        # 天窗玻璃下的钢格
+        fbox(F, 'steel', k * SKY * 0.66 - 0.04, k * SKY * 0.66 + 0.04, -SKY, SKY, wz - 0.1, wz - 0.01, bottom=True)
+        fbox(F, 'steel', -SKY, SKY, k * SKY * 0.66 - 0.04, k * SKY * 0.66 + 0.04, wz - 0.1, wz - 0.01, bottom=True)
+
 # ---------- 起 ----------
 tops = {}
+def _hull(ps):
+    ps = sorted(set(ps))
+    def cr(o, a, b): return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in ps:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], p) <= 0: lo.pop()
+        lo.append(p)
+    for p in reversed(ps):
+        while len(hi) >= 2 and cr(hi[-2], hi[-1], p) <= 0: hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]                    # 逆时针
+HALL_CLIP[:] = _hull(offset_ring(ring_of(HALL[0]), -0.05))
 for i, b in BLD:
     E = eave_of(b)
+    nm = name_of(b)
+    IN_HALL[0] = nm == '中央大厅'
+    if nm == '中央大厅':
+        # 门厅走得进去（B203）：前后玻璃墙那几条边不起白墙，不盖平屋面（里面是吊顶）
+        walls(b, E, skip=hall_glass_edges(b))
+        hall_inside(b, E)
+        tops[i] = hall(b, E); continue
     r = walls(b, E)
     flat_roof(r, E - 0.03)
     g = b.get('g')
-    nm = name_of(b)
-    if nm == '中央大厅':
-        tops[i] = hall(b, E); continue
     if not g or min(g[3], g[4]) < 1.0:
         tops[i] = E; continue
     key = min(TOWERS, key=lambda k: math.hypot(k[0] - g[0], k[1] - g[1]))

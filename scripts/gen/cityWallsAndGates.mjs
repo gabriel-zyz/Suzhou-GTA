@@ -219,24 +219,41 @@ export function cityWallsAndGates(soFar) {
     log(`[mini] ${G.name}: gate on the wall at ${r1(cx)},${r1(cy)}, ${cleared} buildings cleared`);
   }
 
-  // 盘门 (ISSUES B56): no panorama inside the scenic area; the satellite and OSM's wall outlines, and zh.wikipedia: the
-  // land gate faces east 10° south, two gates, inner and outer, with a square barbican (瓮城, 180 m round) between
-  // them; the water gate south of it, two gates 24 m apart, the two in an L. In the compact map the paths through
-  // the scenic area set where the walls open: the outer land gate (with the tower) on the barbican's east side where
-  // the path from the square comes in, the inner one on its north side, the water gates across the canal west and
-  // south of it. Pieces placed from the real gate building's spot through the warp; each a wall base (landmarkGates.ts
-  // BASES) [name, dx, dy, angle] from it. The long wall east along the inner canal is left out: OSM's footpaths run
-  // on its top, which the game can't walk.
+  // 盘门 (ISSUES B56; layout redone B204, the user 12-01: 甲): no panorama inside the scenic area; the satellite
+  // (pm_sat_panmen_close), OSM's wall outlines and zh.wikipedia: a square barbican (瓮城) with the tower's base on its
+  // west wall over the inner land gate (the big brick arch, 4.2 × 5.3 m, 13 m deep), the small outer land gate in its
+  // east wall towards the north end (2.6 × 2.7 m, granite), the long wall going on east in line with its north wall;
+  // the water gate south of it, two gates across the canal 4.6 m apart (the inner deep and low-crowned, the outer
+  // thin, at the east end). The courtyard about 18 m square (the real one 180 m round is shrunk with the map). Pieces
+  // placed from the real gate building's spot through the warp; each a wall base (src/world/ramparts.ts PAN_BASES)
+  // [name, dx, dy, angle] from it. (The east wall keeps the slot the old west wall had, so the names' numbering stays.)
   const PANMEN = [
-    ['盘门', 2.3, 3.6, Math.PI / 2],
-    ['盘门瓮城北', -11.7, 11.6, Math.PI],
-    ['盘门瓮城西', -19.7, 3.6, -Math.PI / 2],
-    ['盘门瓮城南', -11.7, -4.4, 0],
-    ['盘门水门外', -27.7, -12.4, -Math.PI / 2],
-    ['盘门水门内', -11.7, -15.4, -Math.PI / 2],
+    ['盘门', -23.4, 6.6, -Math.PI / 2],
+    ['盘门瓮城北', -7.9, 18.1, Math.PI],
+    ['盘门瓮城东', 3.6, 6.6, Math.PI / 2],
+    ['盘门瓮城南', -7.9, -4.9, 0],
+    ['盘门水门外', -9.4, -15.4, Math.PI / 2],
+    ['盘门水门内', -19.9, -15.4, Math.PI / 2],
   ];
-  /** Each piece's half length and half depth (landmarkGates.ts BASES), for clearing the ground. */
-  const PANMEN_SIZE = { 盘门: [11, 3], 盘门瓮城北: [11, 3], 盘门瓮城西: [11, 3], 盘门瓮城南: [11, 3], 盘门水门外: [8, 3], 盘门水门内: [8, 3] };
+  /** 城墙 7's stairs by the barbican: the middle of the top of the flight as it stood before B204 (old wall 7, s 171, outside, south). */
+  const PANMEN_STAIR = [-385.2, -1316.3];
+  /** Each piece's half length and half depth (ramparts.ts PAN_BASES), for clearing the ground. */
+  const PANMEN_SIZE = { 盘门: [14, 6.5], 盘门瓮城北: [9, 2.5], 盘门瓮城东: [14, 2.5], 盘门瓮城南: [9, 2.5], 盘门水门外: [8, 1.5], 盘门水门内: [8, 4] };
+  /**
+   * The paths through it, set to the new gates (B204): [from, to] ends of each (as the old layout left them, to find
+   * the path by) and its new points. Moved in place, not added or dropped: a road's number is its place in the list
+   * (renumbering moves every parked car, B52). The courtyard's middle west of the tower's gate, the gate's middle,
+   * the way out west of it; the outer gate's middle east.
+   */
+  const PANMEN_PATHS = (ax, ay) => {
+    const C = [ax - 11.9, ay + 4], T = [ax - 23.4, ay + 4], Wo = [ax - 32.4, ay + 4];
+    return [
+      { ends: [[-436.4, -1323.8], [-429.5, -1324.5]], p: [C, T] },
+      { ends: [[-429.5, -1324.5], [-422.7, -1325.1]], p: [T, Wo] },
+      { ends: [[-422.7, -1325.1], [-409.1, -1316.7]], p: [C, [ax - 2.9, ay + 8], [ax + 3.6, ay + 8], [ax + 11.1, ay + 8], [-409.1, -1316.7]] },
+      { ends: [[-436.4, -1323.8], [-411.7, -1300.9]], p: [Wo, [ax - 32.4, -1300.9], [-411.7, -1300.9]] },
+    ];
+  };
   {
     const real = core.buildings.find((b) => core.names[b.n] === '盘门');
     if (!real) log('[mini] 盘门: no building of that name');
@@ -252,17 +269,50 @@ export function cityWallsAndGates(soFar) {
         let n = nameIndex(name);
         cityGates.push(r1(x), r1(y), Math.round(ang * 1000) / 1000, n);
       }
-      // The barbican's courtyard is bare sand in the satellite: no trees in it either.
-      gateGround.fill([boxRing(ax - 8.7, ay + 3.6, 0, 9, 7)], 1, 0.5);
-      // Nor in front of the outer gate, where the way comes in from the square.
-      gateGround.fill([boxRing(ax + 13, ay - 0.9, 0, 5, 3.5)], 1, 0.5);
-      ground.fill([boxRing(ax - 8.7, ay + 3.6, 0, 9, 7)], 1, 0.5);
+      // The barbican's courtyard is bare paving (pm_commons_05, _58): no trees in it either; nor in front of the two
+      // land gates, where the paths come in.
+      for (const [x, y, hl, hw] of [[ax - 7.9, ay + 6.6, 9.5, 9.5], [ax + 11.1, ay + 8, 5, 3], [ax - 33.9, ay + 4, 4, 3.5]]) {
+        gateGround.fill([boxRing(x, y, 0, hl, hw)], 1, 0.5);
+        ground.fill([boxRing(x, y, 0, hl, hw)], 1, 0.5);
+      }
+      // (B204 盲判第二轮后) Nor a house hard by the tower's base at its north-west corner: the filled-in two-storey one
+      // there read as built into the base from above.
+      ground.fill([boxRing(ax - 33, ay + 28, 0, 6, 6)], 1, 0.5);
       // (Marked, and taken out once everything is numbered, as 仁恒仓街's: taking them out of the middle of the
       // lists now would renumber the town after them and move every parked car, B52.)
       let cleared = 0;
       for (const b of outBuildings) if (nameOf(b.n) === '盘门' || (b.n == null && ground.hits([b.p]))) { b.gone = true; cleared++; }
       for (const h of outHouses) if (ground.hits([boxRing(h[0], h[1], h[2], h[3], h[4])])) { h.gone = true; cleared++; }
-      log(`[mini] 盘门: barbican and water gates round ${r1(ax)},${r1(ay)}, ${cleared} buildings cleared`);
+      // The paths moved to the gates, found by their old ends (0.6 m).
+      let moved = 0;
+      const near = (x, y, [px, py]) => Math.hypot(x - px, y - py) < 0.6;
+      // (All found before any is moved: two of them share an old end.)
+      // (Here a path may still run on past its old end, where a later part cuts it: what lies past it is kept.)
+      const past = (q, e1) => {
+        for (let j = 2; j + 1 < q.p.length; j += 2) {
+          if (near(q.p[j], q.p[j + 1], e1)) return q.p.slice(j + 2);
+          const [x0, y0, x1, y1] = q.p.slice(j - 2, j + 2), L = Math.hypot(x1 - x0, y1 - y0);
+          if (L < 0.01) continue;
+          const t = ((e1[0] - x0) * (x1 - x0) + (e1[1] - y0) * (y1 - y0)) / L ** 2;
+          if (t > 0 && t < 1 && Math.abs((e1[0] - x0) * (y1 - y0) - (e1[1] - y0) * (x1 - x0)) / L < 0.6) return q.p.slice(j);
+        }
+        return null;
+      };
+      const found = PANMEN_PATHS(ax, ay).map(({ ends: [e0, e1], p }) => {
+        const r = kept.find((q) => !q.b && near(q.p[0], q.p[1], e0) && past(q, e1));
+        if (!r) log(`[mini] 盘门: no path from ${e0} to ${e1}`);
+        return [r, p, r && past(r, e1)];
+      });
+      for (const [r, p, tail] of found) {
+        if (!r) continue;
+        const head = p.flatMap(([x, y]) => [r1(x), r1(y)]);
+        // What ran on past the old end stays a path of its own from there, as the old wall's cut left it: the town's
+        // paths keep their count and numbers (B52); without the wall in the way the two now meet.
+        if (tail.length >= 2) spliceRoads(kept.indexOf(r), 1, { ...r, p: head }, { ...r, p: [...head.slice(-2), ...tail] });
+        else r.p = head;
+        moved++;
+      }
+      log(`[mini] 盘门: barbican and water gates round ${r1(ax)},${r1(ay)}, ${cleared} buildings cleared, ${moved} paths moved`);
     }
   }
 
@@ -389,14 +439,15 @@ export function cityWallsAndGates(soFar) {
       }
       if (g) pts = throughGate(pts, g, GATE_HALF[Wl.gate]);
       if (Wl.barbican) {
-        // 盘门: the wall leaves the barbican's north-east corner (the outer gate's base, 盘门 in PANMEN) going east;
-        // the outline's own corner pieces round the barbican are left to PANMEN's.
-        const pg = gateOf('盘门');
+        // 盘门: the wall leaves the barbican's east wall (盘门瓮城东 in PANMEN) going east, in line with its north wall
+        // (pm_sat_panmen_close, B204), clear of the outer land gate south of it and of the path along the inner canal
+        // north of it; the outline's own corner pieces round the barbican are left to PANMEN's.
+        const pg = gateOf('盘门瓮城东');
         if (pg) {
           if (pts[0][0] < pts.at(-1)[0]) pts.reverse();
-          pts = pts.filter((p) => p[0] > pg.x + 20);
-          // (In the strip of the outer gate's base north of its tower, where the barbican's north wall meets it.)
-          pts.push([pg.x + 6.2, pg.y + 10]);
+          pts = pts.filter((p) => p[0] > pg.x + 45);
+          // (Its end inside the east wall's base, where the barbican's north wall meets it.)
+          pts.push([pg.x + 0.5, pg.y + 9]);
         }
       }
       // Cut where it would stand on a street (not inside a gate's base, which the street goes through).
@@ -567,11 +618,24 @@ export function cityWallsAndGates(soFar) {
         return { sTop, dir, side, reach, at };
       };
       const found = [], fails = {};
+      // 盘门 (B204 盲判第二轮后): 城墙 7's stairs by the barbican stay where they stood before the barbican was redone
+      // (landmarks.md 盘门景区: the wall's two stairs don't move), outside the wall at the old top, the flight going down
+      // east: the search from that end starts there. (Searched from the wall's end as the others, the new barbican's
+      // 2 m longer wall found room on the town side 10 m nearer it first.)
+      // (On the side it stood, the nearest spot clear of the paths: the barbican's new path along the wall's foot to
+      // 吴门桥 now ends where the old landing was.)
+      let pin = null, pinSide = 1;
+      for (let s = 0, best = CITY_WALL_FOOT + width; s <= L; s += 0.1) {
+        const q = sample(s), d = Math.hypot(q.x - PANMEN_STAIR[0], q.y - PANMEN_STAIR[1]);
+        if (d < best) { best = d; pin = s; pinSide = Math.sign(-q.ty * (PANMEN_STAIR[0] - q.x) + q.tx * (PANMEN_STAIR[1] - q.y)) || 1; }
+      }
       for (const dir of [1, -1]) {
         let best = null;
+        const pinned = pin != null && (dir > 0) === (pin < L / 2);
+        const from = pinned ? pin : dir > 0 ? 1 + landing : L - 1 - landing;
         for (let k = 0; k * 2 < L / 2 && !best; k++) {
-          const sTop = dir > 0 ? 1 + landing + k * 2 : L - 1 - landing - k * 2;
-          for (const side of [1, -1]) {
+          const sTop = from + dir * k * 2;
+          for (const side of pinned && k < 10 ? [pinSide] : [1, -1]) {
             const f = fits(sTop, dir, side);
             if (f && f.reach < 35) { best = f; break; }
           }

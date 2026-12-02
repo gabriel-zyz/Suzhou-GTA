@@ -8,6 +8,7 @@ import { landmarkGateColliders } from './landmarkGates';
 import { scenicGateColliders } from './scenicGates';
 import { estateGateParts, estateGatesOf } from './estateGates';
 import { CITY_WALL, STAIR, at, flightsOf } from './ramparts';
+import type { MuseumHall } from './museumHall';
 
 function closestOnSegment(px: number, py: number, s: number[], i: number): [number, number, number] {
   const d = nearestOnSegment(px, py, s, i);
@@ -50,14 +51,25 @@ export class WallCollider {
   private readonly fence = new SegmentGrid(32);
   /** Garden gates: stop vehicles (and traffic routing), let people through. */
   private readonly gates = new SegmentGrid(16);
+  /** 苏州博物馆's front glass doors (museumHall.ts): a wall for everyone while `museumShut`, by night. */
+  private readonly shutDoors = new SegmentGrid(16);
+  museumShut = false;
   /** Hedges: stop people; vehicles plough through them. */
   private readonly hedges = new SegmentGrid(16);
 
-  /** `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. */
-  constructor(world: WorldData, terrain: Terrain, shops?: Shops) {
+  /**
+   * `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. `hall`: 苏州博物馆's lobby
+   * (museumHall.ts, ISSUES B203), its footprint's walls with the doorways cut (open to people only) and its terrace's rail.
+   */
+  constructor(world: WorldData, terrain: Terrain, shops?: Shops, hall?: MuseumHall | null) {
+    if (hall) {
+      for (const [x0, y0, x1, y1, h] of hall.walls) this.grid.add(x0, y0, x1, y1, h);
+      for (const [x0, y0, x1, y1] of hall.doors) this.gates.add(x0, y0, x1, y1, 3);
+      for (const [x0, y0, x1, y1] of hall.frontDoors) this.shutDoors.add(x0, y0, x1, y1, 3);
+    }
     world.buildings.forEach((b, bi) => {
       // (A block bridging a lane, b.lf, is open underneath: nothing to walk into but its columns, which are small.)
-      if (b.lf) return;
+      if (b.lf || bi === hall?.index) return;
       [b.p, ...(b.hl ?? [])].forEach((ring, ri) => {
         const n = ring.length / 2;
         for (let i = 0; i < n; i++) {
@@ -335,6 +347,7 @@ export class WallCollider {
       this.pushOut(pos, radius, this.grid, x0, y0, x1, y1, y - CLEAR, null, 0);
       this.pushOut(pos, radius, this.raised, x0, y0, x1, y1, y - CLEAR, this.bottoms, y + BODY);
       this.pushOut(pos, radius, this.fence, x0, y0, x1, y1, -Infinity, null, 0);
+      if (this.museumShut) this.pushOut(pos, radius, this.shutDoors, x0, y0, x1, y1, y - CLEAR, null, 0);
       if (vehicle) this.pushOut(pos, radius, this.gates, x0, y0, x1, y1, -Infinity, null, 0);
       else this.pushOut(pos, radius, this.hedges, x0, y0, x1, y1, y - CLEAR, null, 0);
     }
@@ -372,6 +385,9 @@ export class WallCollider {
     this.hedges.forEachNear(x0, y0, x1, y1, (i, s) => {
       if (s[i + 4] >= y - CLEAR && near(i, s)) top = Math.max(top, s[i + 4]);
     });
+    if (this.museumShut) this.shutDoors.forEachNear(x0, y0, x1, y1, (i, s) => {
+      if (s[i + 4] >= y - CLEAR && near(i, s)) top = Math.max(top, s[i + 4]);
+    });
     this.fence.forEachNear(x0, y0, x1, y1, (i, s) => {
       if (near(i, s)) top = Infinity;
     });
@@ -400,6 +416,7 @@ export class WallCollider {
     const x0 = Math.min(ax, bx), y0 = Math.min(ay, by), x1 = Math.max(ax, bx), y1 = Math.max(ay, by);
     this.grid.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     this.raised.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, this.bottoms[i / 5]));
+    if (this.museumShut) this.shutDoors.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     if (vehicles) this.gates.forEachNear(x0, y0, x1, y1, (i, s) => test(i, s, -Infinity));
     return best;
   }

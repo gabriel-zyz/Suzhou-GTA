@@ -7,6 +7,12 @@ export const SURFACE_Y = {
   plaza: 0.05,
   /** 苏州博物馆's granite forecourt inside its gate (scenicGates.ts), over the plaza (ISSUES B202). */
   museumForecourt: 0.09,
+  /**
+   * 盘门's barbican courtyard and the walled strip north of the water between its water gates, paved over their lawn
+   * (landmarkGates.ts 盘门, B204 盲判第一轮后). (At 0.09 the lawn, drawn with a polygon offset toward the eye, still won
+   * seen from above.)
+   */
+  panmenCourt: 0.14,
   /** Road ribbons by road class (higher classes on top). */
   road: [0.13, 0.11, 0.09, 0.08, 0.07] as const,
 };

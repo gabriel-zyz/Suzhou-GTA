@@ -1023,14 +1023,16 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     const t0 = Date.now();
     let out = null;
     process.stdout.write('游戏载入、跑检查');
-    while (Date.now() - t0 < 10 * 60 * 1000) {
+    // A hang guard, not a speed gate: under load (other headless Chrome) the page run took >10 min, 12-02; CHECK_PAGE_MIN=25 widens it.
+    const pageMin = Number(process.env.CHECK_PAGE_MIN) || 10;
+    while (Date.now() - t0 < pageMin * 60 * 1000) {
       await sleep(2000);
       process.stdout.write('.');
       out = await page.evaluate('window.__checks ?? null').catch(() => null);
       if (out) break;
     }
     console.log(` ${Math.round((Date.now() - t0) / 1000)} 秒`);
-    if (!out) throw new Error('10 分钟内没跑完');
+    if (!out) throw new Error(`${pageMin} 分钟内没跑完（机器忙时可设 CHECK_PAGE_MIN=25）`);
     if (out.error) throw new Error(`检查脚本出错：${out.error}`);
     for (const r of out) record(r.id, r.value, r.detail, { time: r.time, cells: r.cells, sub: r.sub });
     const pageTimes = out.filter((r) => r.time != null).sort((a, b) => b.time - a.time);

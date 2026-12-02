@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { WATER_LEVEL } from './terrain';
+import { WATER_LEVEL, sampleAt, type Deck } from './terrain';
 import type { WorldData } from './types';
 import { LAMPS } from './night';
 
@@ -22,6 +22,14 @@ const V = 2.1, A_LAT = 0.16, ACCEL = 0.18;
 const LANE = 9, CLEAR = 45;
 /** How many boats, spaced evenly round the loop. */
 const BOATS = 2;
+/**
+ * 吴门桥 (B204): its one arch at the south end and the rest of the water under its solid north flight, the boats come
+ * into one line through the arch: both lanes on it within HOLD (m) of the bridge, back out to their own over BLEND; the
+ * ring's notch round the bridge (the town's boundary takes the bridge in) left out within NOTCH of it. The narrows
+ * (lanes less than a hull's width apart, NARROW either side of it along the loop) take one boat at a time: the other
+ * slows to a stop short of them and waits (the one nearer goes first).
+ */
+const WUMEN = { HOLD: 14, BLEND: 70, NOTCH: 12, NARROW: 45, LOOK: 80 };
 
 const DAY = { strip: new THREE.Color('#5b4636'), glass: new THREE.Color('#27323a'), blue: new THREE.Color('#2c3a4a') };
 const NIGHT = { strip: new THREE.Color('#ffc233'), glass: new THREE.Color('#ffbf73'), blue: new THREE.Color('#3aa0ff') };
@@ -38,12 +46,14 @@ export class CruiseBoats {
   private readonly glass = new THREE.MeshBasicMaterial();
   private readonly blue = new THREE.MeshBasicMaterial();
   private time = 0;
+  /** The narrows at 吴门桥: where each lane's stretch through them starts and ends round the loop (m). */
+  private readonly narrows: [number, number][] = [];
 
-  constructor(world: WorldData) {
+  constructor(world: WorldData, decks: readonly Deck[] = []) {
     this.group.name = 'cruise-boats';
     const ring = world.boundary ?? [];
     if (ring.length < 8) return;
-    this.lay(ring, world);
+    this.lay(ring, world, decks);
     if (this.length < 200) return;
     new GLTFLoader().load(`${import.meta.env.BASE_URL}models/cruise.glb`, (gltf) => {
       for (let k = 0; k < BOATS; k++) {
@@ -61,7 +71,7 @@ export class CruiseBoats {
   }
 
   /** The loop: the longest stretch of the moat's middle clear of the bridges, up one lane and back down the other. */
-  private lay(ring: number[], world: WorldData): void {
+  private lay(ring: number[], world: WorldData, decks: readonly Deck[]): void {
     const n = ring.length / 2;
     const P = (i: number): [number, number] => [ring[2 * (((i % n) + n) % n)], ring[2 * (((i % n) + n) % n) + 1]];
     // Ring points within CLEAR of a bridge's line are out.
@@ -85,13 +95,16 @@ export class CruiseBoats {
       if (!out[i % n]) { if (from < 0) from = i; if (i - from > best[1] - best[0] && i - from < n) best = [from, i]; }
       else from = -1;
     }
-    const mid: [number, number][] = [];
+    let mid: [number, number][] = [];
     for (let i = best[0]; i <= best[1]; i++) mid.push(P(i));
     if (mid.length < 4) return;
+    const wumen = this.wumen(mid, decks);
+    if (wumen) mid = wumen.mid;
     const side = (sign: number): [number, number][] => mid.map((p, i) => {
       const a = mid[Math.max(0, i - 1)], b = mid[Math.min(mid.length - 1, i + 1)];
       const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      return [p[0] - ((b[1] - a[1]) / d) * LANE * sign, p[1] + ((b[0] - a[0]) / d) * LANE * sign];
+      const off = wumen ? wumen.offset(i, sign) : LANE * sign;
+      return [p[0] - ((b[1] - a[1]) / d) * off, p[1] + ((b[0] - a[0]) / d) * off];
     });
     const turn = (a: [number, number], b: [number, number], dir: [number, number]): [number, number][] => {
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, r = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
@@ -115,6 +128,51 @@ export class CruiseBoats {
       s += Math.hypot(q[0] - loop[i][0], q[1] - loop[i][1]);
     }
     this.length = s;
+    if (wumen) {
+      // Each lane's stretch through the narrows, round the loop: up the first lane, then (after the turn) down the other.
+      // (turn() gives 9 points.)
+      const n = mid.length;
+      for (const k of [wumen.at, 2 * n + 8 - wumen.at]) this.narrows.push([this.at[k] - WUMEN.NARROW, this.at[k] + WUMEN.NARROW]);
+    }
+  }
+
+  /**
+   * 吴门桥's narrows (B204): the moat's middle with the notch round the bridge left out and points every 4 m near it;
+   * the lanes' offsets, both on the arch's line near the bridge; which middle point is the arch's.
+   */
+  private wumen(mid0: [number, number][], decks: readonly Deck[]): { mid: [number, number][]; offset: (i: number, sign: number) => number; at: number } | null {
+    const deck = decks.find((d) => d.archWidth && d.arches.length);
+    if (!deck) return null;
+    const q = sampleAt(deck.line, deck.arches[0].m, [0, 0, 0, 0]);
+    const ax = q[0], ay = q[1];
+    const nearDeck = (x: number, y: number) => {
+      const t = [0, 0, 0, 0];
+      for (let s = 0; s <= deck.line.length; s += 1) { sampleAt(deck.line, s, t); if (Math.hypot(x - t[0], y - t[1]) < WUMEN.NOTCH) return true; }
+      return false;
+    };
+    const kept = mid0.filter((p, i) => i === 0 || i === mid0.length - 1 || !nearDeck(p[0], p[1]));
+    // Points every 4 m on the stretches near the arch.
+    const mid: [number, number][] = [kept[0]];
+    for (let i = 1; i < kept.length; i++) {
+      const [px, py] = kept[i - 1], [x, y] = kept[i], L = Math.hypot(x - px, y - py);
+      const near = Math.min(Math.hypot(px - ax, py - ay), Math.hypot(x - ax, y - ay)) < L + WUMEN.HOLD + WUMEN.BLEND;
+      const n = near ? Math.max(1, Math.ceil(L / 4)) : 1;
+      for (let k = 1; k <= n; k++) mid.push([px + ((x - px) * k) / n, py + ((y - py) * k) / n]);
+    }
+    // The arch's place on the middle line: the nearest point, and the arch's offset across it (left of the way along).
+    let at = 0;
+    mid.forEach((p, i) => { if (Math.hypot(p[0] - ax, p[1] - ay) < Math.hypot(mid[at][0] - ax, mid[at][1] - ay)) at = i; });
+    const a = mid[Math.max(0, at - 1)], b = mid[Math.min(mid.length - 1, at + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const across = (-(b[1] - a[1]) * (ax - mid[at][0]) + (b[0] - a[0]) * (ay - mid[at][1])) / d;
+    if (Math.hypot(ax - mid[at][0], ay - mid[at][1]) > LANE + 8) return null;
+    const along: number[] = [0];
+    for (let i = 1; i < mid.length; i++) along.push(along[i - 1] + Math.hypot(mid[i][0] - mid[i - 1][0], mid[i][1] - mid[i - 1][1]));
+    const offset = (i: number, sign: number) => {
+      const t = Math.abs(along[i] - along[at]), k = t <= WUMEN.HOLD ? 1 : t >= WUMEN.HOLD + WUMEN.BLEND ? 0 : 1 - (t - WUMEN.HOLD) / WUMEN.BLEND;
+      const w = k * k * (3 - 2 * k);
+      return LANE * sign * (1 - w) + across * w;
+    };
+    return { mid, offset, at };
   }
 
   /** Point, unit tangent and turning radius (m, capped) at distance s round the loop. */
@@ -155,6 +213,26 @@ export class CruiseBoats {
     return g;
   }
 
+  /** How far boat k has to go to the narrows' entry, if it must wait there for the other boat; else null. */
+  private holdShort(k: number): number | null {
+    if (!this.narrows.length || this.boats.length < 2) return null;
+    const L = this.length;
+    const toEntry = (s: number) => Math.min(...this.narrows.map(([a]) => (((a - s) % L) + L) % L));
+    const inside = (s: number) => this.narrows.some(([a, c]) => ((((s - a) % L) + L) % L) < c - a);
+    const me = this.boats[k].s;
+    if (inside(me)) return null;
+    const mine = toEntry(me);
+    if (mine > WUMEN.LOOK) return null;
+    for (let j = 0; j < this.boats.length; j++) {
+      if (j === k) continue;
+      const o = this.boats[j].s;
+      if (inside(o)) return mine;
+      const theirs = toEntry(o);
+      if (theirs < mine || (theirs === mine && j < k)) return mine;
+    }
+    return null;
+  }
+
   update(dt: number): void {
     if (!this.boats.length) return;
     this.time += dt;
@@ -165,7 +243,10 @@ export class CruiseBoats {
     this.boats.forEach((b, k) => {
       // Slower where the loop turns: no more sideways pull than A_LAT, looking a boat's length ahead.
       const here = this.point(b.s), ahead = this.point(b.s + HULL.l);
-      const want = Math.min(V, Math.sqrt(A_LAT * Math.min(here[4], ahead[4])));
+      let want = Math.min(V, Math.sqrt(A_LAT * Math.min(here[4], ahead[4])));
+      // 吴门桥's narrows: one boat at a time (WUMEN).
+      const hold = this.holdShort(k);
+      if (hold !== null) want = Math.min(want, Math.sqrt(2 * ACCEL * 0.8 * Math.max(0, hold - 4)));
       b.v += Math.max(-ACCEL * dt, Math.min(ACCEL * dt, want - b.v));
       b.s = (b.s + b.v * dt) % this.length;
       const p = this.point(b.s);

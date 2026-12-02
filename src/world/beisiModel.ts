@@ -49,6 +49,17 @@ export function museumModel(): ModelPart[] | null {
   return models.get('museum') ?? null;
 }
 
+/** 盘门's tower, laid on its base by landmarkGates.ts (scripts/blender/panmen.py -> public/models/panmen.glb; ISSUES B204):
+ * ?panmen=old draws the old generated tower. */
+export function panmenModel(): ModelPart[] | null {
+  return models.get('panmen') ?? null;
+}
+
+/** Reads 盘门's model; never throws (a missing or broken file leaves the old generated tower). */
+export function loadPanmen(): Promise<void> {
+  return loadModel('panmen', '盘门', 'panmen');
+}
+
 /** Reads 北寺塔's model; never throws (a missing or broken file leaves the old pagoda). */
 export function loadBeisi(): Promise<void> {
   return loadModel('beisi', '北寺塔');
@@ -79,7 +90,7 @@ export function loadMuseum(): Promise<void> {
   return loadModel('museum', '苏州博物馆', 'museum');
 }
 
-/** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿, ?museum=old for 苏州博物馆). */
+/** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿, ?museum=old for 苏州博物馆, ?panmen=old for 盘门). */
 async function loadModel(file: string, label: string, off = 'pagoda'): Promise<void> {
   if (new URLSearchParams(location.search).get(off) === 'old') return;
   try {

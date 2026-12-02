@@ -278,6 +278,12 @@ export interface Deck {
   archCount?: number;
   /** Level at `rise` all across the water, the approaches on land rising to it (RoadData.bf: 阊门 north). */
   plateau?: boolean;
+  /**
+   * A tall footbridge with one arch at the start of the water (RoadData.aw, 吴门桥 B204): the arch's width; the crown
+   * over it, and straight flights of steps (canals.ts draws them square) up to a level top this long either side of it.
+   */
+  archWidth?: number;
+  flights?: number;
   /** Parapet height above the deck (0 = none). */
   rail: number;
   /** Stretches with a parapet on the left (0) and right (1) side, as [from, to] pairs. */
@@ -340,6 +346,12 @@ export function deckHeight(d: Deck, s: number): number {
     return h;
   }
   const L = d.line.length;
+  if (d.flights !== undefined) {
+    // Straight flights up to the level top (吴门桥).
+    const a = d.crest - d.flights, b = d.crest + d.flights;
+    const g = s <= a ? s / Math.max(a, 0.01) : s >= b ? (L - s) / Math.max(L - b, 0.01) : 1;
+    return DECK_BASE + d.rise * Math.min(Math.max(g, 0), 1);
+  }
   if (d.plateau) {
     const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
     return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(g, 0), 1)))) / 2;
@@ -614,7 +626,8 @@ export class Terrain {
     }
   }
 
-  constructor(world: WorldData) {
+  /** `landings`: more platforms over the water than the station's (苏州博物馆's terrace behind 中央大厅, museumHall.ts, ISSUES B203). */
+  constructor(world: WorldData, landings: Platform[] = []) {
     for (const w of world.water.polys) {
       this.waterRings.push(oriented(w.p, true));
       for (const h of w.hl ?? []) this.waterRings.push(oriented(h, false));
@@ -631,7 +644,7 @@ export class Terrain {
     this.buildCuts(world);
     this.buildDecks(world);
     this.station = StationLayout.of(world);
-    this.platforms = this.station?.platforms ?? [];
+    this.platforms = [...(this.station?.platforms ?? []), ...landings];
     this.buildBanks();
     this.buildPiers(world);
     this.buildRoadSurfaces(world);
@@ -1422,7 +1435,7 @@ export class Terrain {
       // between the cuttings too, as 人民路 does.
       const line = polyline(pts), first = this.decks.length;
       const walk = this.cuts.length && this.crossesCut(line) ? walkWidth(r) : 0;
-      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0, r.bh, r.bf === 1);
+      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0, r.bh, r.bf === 1, r.aw);
       if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
       for (let d = first; d < this.decks.length; d++) {
         this.decks[d].tone = toneOf(r);
@@ -1635,7 +1648,7 @@ export class Terrain {
    * Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump;
    * `arches`: always one, on that many arches).
    */
-  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0, height?: number, plateau = false): void {
+  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0, height?: number, plateau = false, archWidth = 0): void {
     hw = Math.max(hw, 1.2);
     const center = this.wetIntervals(line, 0, 0.5);
     if (!center.length) return;
@@ -1677,7 +1690,7 @@ export class Terrain {
       }
       if (!arched && !bridge && span > (k === RoadClass.Footway ? 20 : MAX_CULVERT)) continue;
       if (plateau) arched = false;
-      this.addDeck(line, s0, s1, hw, k, arched, arches, height, plateau);
+      this.addDeck(line, s0, s1, hw, k, arched, arches, height, plateau, archWidth);
     }
   }
 
@@ -1691,7 +1704,7 @@ export class Terrain {
     return true;
   }
 
-  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0, height?: number, plateau = false): void {
+  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0, height?: number, plateau = false, archWidth = 0): void {
     const span = s1 - s0;
     let rise = 0, ramp = 0.5;
     if (arched) {
@@ -1713,6 +1726,14 @@ export class Terrain {
       ...(arches ? { archCount: arches } : {}),
       ...(plateau && rise ? { plateau: true } : {}),
     };
+    if (arched && archWidth && height) {
+      // 吴门桥 (B204, pm_commons_65): the arch a metre in from the bank at the start, the crown over it, a short level top,
+      // a lower solid parapet (canals.ts: no posts).
+      d.archWidth = Math.min(archWidth, span - 1);
+      d.crest = s0 - a + Math.min(1, span - d.archWidth) + d.archWidth / 2;
+      d.flights = 1.5;
+      d.rail = 0.6;
+    }
     if (arched || d.plateau) {
       // Keep the approach ramps drivable (a footbridge given its height is climbed on steps).
       const shortest = Math.min(d.crest, sub.length - d.crest);
@@ -1750,11 +1771,12 @@ export class Terrain {
   /** One arch for a canal, an odd number of arches on piers for wide water; each as tall as the deck allows. */
   private addArches(d: Deck): void {
     const span = d.s1 - d.s0;
-    const n = d.archCount ?? (span <= 18 ? 1 : 2 * Math.round((span / 14 - 1) / 2) + 1);
+    const n = d.archWidth ? 1 : d.archCount ?? (span <= 18 ? 1 : 2 * Math.round((span / 14 - 1) / 2) + 1);
     const pier = n > 1 ? 1.4 : 0;
-    const width = (span - pier * (n - 1)) / n;
+    const width = d.archWidth ?? (span - pier * (n - 1)) / n;
     for (let i = 0; i < n; i++) {
-      const m = d.s0 + width / 2 + i * (width + pier);
+      // (吴门桥's one arch under the crown, B204.)
+      const m = d.archWidth ? d.crest : d.s0 + width / 2 + i * (width + pier);
       const half = width / 2;
       let crown = deckHeight(d, m) - 0.55;
       // The underside must stay 0.35 m below the deck across the whole opening.

@@ -7,7 +7,8 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi, loadFangta, loadMuseum, loadRuiguang, loadSanqing, loadShuangta } from './world/beisiModel';
+import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShuangta, museumModel } from './world/beisiModel';
+import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
@@ -36,7 +37,7 @@ import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGa
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
 import { addScenicGates, buildScenicBoards, clearMuseumForecourt, museumForecourtPad, museumQueue, scenicLanding } from './world/scenicGates';
 import { buildDanceHall } from './world/danceHall';
-import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, passageVaults } from './world/landmarkGates';
+import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, clearPanmenTrees, panmenPads, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
 import { RampartIndex, rampartPads } from './world/ramparts';
 import { buildStreetMarks } from './world/streetMarks';
@@ -332,6 +333,8 @@ async function main(): Promise<void> {
   const sanqing = loadSanqing();
   // 苏州博物馆's, the whole museum in one model (ISSUES B202; ?museum=old: the old generated museum).
   const museum = loadMuseum();
+  // 盘门's tower (ISSUES B204; ?panmen=old: the old generated tower).
+  const panmen = loadPanmen();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -345,8 +348,11 @@ async function main(): Promise<void> {
   await fangta;
   await sanqing;
   await museum;
+  await panmen;
   // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
   clearMuseumForecourt(world);
+  // 盘门: no trees on the water gates' piers and the paved strip between them (ISSUES B204 盲判第一轮后).
+  clearPanmenTrees(world);
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();
@@ -366,15 +372,20 @@ async function main(): Promise<void> {
   scene.add(sky);
 
   const t0 = performance.now();
-  const terrain = new Terrain(world);
+  // 苏州博物馆's lobby, walked into, and its terrace over the pond (ISSUES B203): with the model only (the old drawn museum has no doors).
+  const museumHall = museumModel() ? museumHallOf(world) : null;
+  const terrain = new Terrain(world, museumHall ? [museumHall.terrace] : []);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
-  { const pad = museumForecourtPad(world); if (pad) terrain.setPads([pad]); }
+  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...panmenPads(world)]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.
   const shops = new Shops(world);
-  const walls = new WallCollider(world, terrain, shops);
+  const walls = new WallCollider(world, terrain, shops, museumHall);
+  // 苏州博物馆's front glass doors shut out of opening hours (ISSUES B203, 用户 12-02), never on the player inside.
+  const museumDoors = museumHall ? museumShutDoors(museumHall) : null;
+  if (museumDoors) scene.add(museumDoors);
   const roads = new RoadIndex(world, terrain.elevated);
   const anisotropy = Math.min(quality.loaded.anisotropy, renderer.capabilities.getMaxAnisotropy());
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
@@ -500,7 +511,7 @@ async function main(): Promise<void> {
   // The light strips outlining the city walls and gate towers after dark (ISSUES B179).
   const nightTrim = new NightTrim(world);
   // The moat's sightseeing boats, by day and by night (ISSUES B185).
-  const cruise = new CruiseBoats(world);
+  const cruise = new CruiseBoats(world, terrain.decks);
   scene.add(cruise.group);
   scene.add(lampPools.mesh, lampPools.streaks, signStreaks.mesh, nightTrim.mesh);
 
@@ -538,7 +549,7 @@ async function main(): Promise<void> {
     buildGardenDetails(world, anisotropy),
     buildEstateGatePlaques(world, anisotropy),
     buildScenicBoards(world, anisotropy),
-    buildGateSigns(world, anisotropy),
+    buildGateSigns(world, anisotropy, terrain.decks),
     landmarks,
     rocks,
     // Towers beyond the moat, faded by their own haze rather than the city fog.
@@ -632,7 +643,7 @@ async function main(): Promise<void> {
     }
   }
   traffic.setObstacles(obstacles);
-  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null);
+  const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null || !!museumHall?.inside(x, y));
   // Someone fighting back lands one (ISSUES P44): only on foot, out of any vehicle.
   crowd.onPlayerHit = (vx, vy) => {
     if (driver || boarding || riding || (ferry && ferry.riding >= 0)) return;
@@ -648,7 +659,12 @@ async function main(): Promise<void> {
   if (danceHall) crowd.setHalls([danceHall.way]);
   // The queue outside 苏州博物馆 by day, none on its Mondays (ISSUES B126).
   const weekdayOf = [-1, -1];
-  { const q = museumQueue(world); if (q) crowd.setQueues([q]); }
+  {
+    const q = museumQueue(world);
+    // (On in by the lobby's west glass door and into the west galleries, ISSUES B203, not gone in the middle of the forecourt.)
+    if (q && museumHall) q.inside = [...q.inside.slice(0, -1), ...museumHall.walkIn];
+    if (q) crowd.setQueues([q]);
+  }
   traffic.ragdolls = ragdolls;
   // Riders knocked off and up again: at the player if they did it (ISSUES P39).
   traffic.onRiderUp = (look, x, y, heading, byPlayer) => crowd.spawnRider(x, y, look, heading, byPlayer);
@@ -919,7 +935,7 @@ async function main(): Promise<void> {
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   if (params.get('cam') === 'near') Object.assign(view, NEAR_FOLLOW);
-  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? null;
+  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? null;
   // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
   view.ground = (x, y, ref) => {
     const h = terrain.heightAt(x, y, ref);
@@ -1115,7 +1131,7 @@ async function main(): Promise<void> {
     fences.resolveCircle(pos, radius, z);
     interiors.resolveCircle(pos, radius);
     posts.resolveCircle(pos, radius, z);
-  }, { contains: (x, y) => pavements.contains(x, y) }, (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null, (x, y) => inTown(x, y) || atStation(x, y));
+  }, { contains: (x, y) => pavements.contains(x, y) }, (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y), (x, y) => inTown(x, y) || atStation(x, y));
   const rescueFoot = (trouble: string) => {
     const x = player.position.x, y = -player.position.z;
     player.recover();
@@ -2293,6 +2309,10 @@ async function main(): Promise<void> {
     weatherAt = clock.minutes;
     danceHall?.update(clock.minutes, dt);
     crowd.minutes = clock.minutes;
+    if (museumHall && museumDoors) {
+      const shut = !museumOpenAt(clock.minutes);
+      if (shut !== walls.museumShut && (!shut || !museumHall.within(player.position.x, -player.position.z))) walls.museumShut = museumDoors.visible = shut;
+    }
     TRAFFIC_CLOCK.minutes = clock.minutes;
     if (clock.day !== weekdayOf[0] || clock.year !== weekdayOf[1]) { weekdayOf[0] = clock.day; weekdayOf[1] = clock.year; crowd.weekday = new Date(clock.year, 0, 1 + clock.day).getDay(); }
     if (!fixedDay) lightByClock();

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { RoofKind, type WorldData } from './types';
+import { RoofKind, TREE_STRIDE, type WorldData } from './types';
 import { BLOOMS, MeshBuilder, addBloom, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { REAL_GREENS, REAL_HEDGE, hedgeRun } from './realGreens';
-import { addPitchedRoof, addSkirt } from './buildings';
-import { sampleAt } from './terrain';
-import { CITY_WALL, PARAPET_T, RampartIndex, STAIR, STEP_UP, TOWER, TOWER_PLINTH_PAD, at, flightsOf, rampartEdges, rampartPads, stations, towersOf, wallRuns, type Flight, type Frame, type GateBase } from './ramparts';
+import { LANTERN_GLOW, PANMEN_UNDER, addPitchedRoof, addSkirt, layPanmen } from './buildings';
+import { SURFACE_Y } from './surfaceLevels';
+import { panmenModel } from './beisiModel';
+import { deckHeight, sampleAt, type Deck } from './terrain';
+import { CITY_WALL, PARAPET_T, RampartIndex, STAIR, STEP_UP, TOWER_PLINTH_PAD, at, baseJoins, flightsOf, towerOf, rampartEdges, rampartPads, stations, towersOf, wallRuns, type Flight, type Frame, type GateBase } from './ramparts';
 
 // The two gates at the east end of 干将路, as street view shows them.
 //
@@ -40,6 +42,8 @@ const PLASTER = new THREE.Color('#ffffff');
 const ROOF = new THREE.Color('#f0f0f0');
 const BLACK_GRANITE = new THREE.Color('#1c1c1f');
 const GREY_GRANITE = new THREE.Color('#9a978f');
+/** The water gates' arch rings (盘门, pm_commons_11): the same pale granite as their faces, a shade warmer. */
+const ARCH_RING = new THREE.Color('#ddd6c6');
 const IRON = new THREE.Color('#25272a');
 /** The city's planting colours: the parks' grass (ground.ts), the belts' clipped hedges (greenBelts.ts). */
 const LAWN = new THREE.Color('#7c9763');
@@ -140,13 +144,22 @@ export function addCityWalls(world: WorldData, chunkAt: (x: number, y: number) =
     });
   });
   // The towers' bases: closed off at an end where no wall or other base carries on from it.
+  const runsAll = wallRuns(world);
   towers.forEach((t, ti) => {
     const closed = [-1, 1].map((sg) => {
       const [x, y] = at(t.f, sg * (t.base.half + 0.5), 0);
       return !index.coversNear(x, y, t.base.H, 0.9);
     }) as [boolean, boolean];
-    addTower(chunkAt(t.f.ox, t.f.oy), t.f, t.base, 61 + ti, closed);
+    // 盘门 (B204): the base drawn here under its own seed (lit by night only inside the gateway and by the two uplights),
+    // the Blender tower and the base's dressing on it (buildings.ts layPanmen); ?panmen=old: the old generated tower.
+    const pm = t.name === PANMEN_NAME ? panmenModel() : null;
+    const joins = [baseJoins(t, towers, -1, runsAll), baseJoins(t, towers, 1, runsAll)] as const;
+    if (pm) {
+      addTower(chunkAt(t.f.ox, t.f.oy), t.f, { ...t.base, tower: false }, PANMEN_UNDER + 4, closed, joins, true);
+      layPanmen(chunkAt(t.f.ox, t.f.oy), t.f.ox, t.f.oy, t.f.ux, t.f.uy, pm);
+    } else addTower(chunkAt(t.f.ox, t.f.oy), t.f, t.base, 61 + ti, closed, joins, !!panmenModel() && t.name.startsWith(PANMEN_NAME));
   });
+  if (panmenModel()) addPanmenDressing(world, chunkAt);
   flights.forEach((fl, i) => addFlight(chunkAt(fl.f.ox, fl.f.oy), fl, 81 + i));
 }
 
@@ -168,21 +181,29 @@ function addFlight(b: MeshBuilder, fl: Flight, seed: number): void {
 }
 
 /** The arch over a gateway: points along the semicircle from one jamb to the other, [u, v]. */
-function archOf([u, half, spring]: [number, number, number]): [number, number][] {
+function archOf([u, half, spring]: [number, number, number], n = 10): [number, number][] {
   const arc: [number, number][] = [];
-  for (let k = 0; k <= 10; k++) {
-    const a = Math.PI - (k / 10) * Math.PI;
+  for (let k = 0; k <= n; k++) {
+    const a = Math.PI - (k / n) * Math.PI;
     arc.push([u + half * Math.cos(a), spring + half * Math.sin(a)]);
   }
   return arc;
 }
 
-/** The base with its gateways, the parapets on it, and the two-storey tower on top. */
-function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number, closed: [boolean, boolean] = [false, false]): void {
+/**
+ * The base with its gateways, the parapets on it, and the two-storey tower on top. `pm`: a piece of 盘门 (B204 盲判第一轮后):
+ * its arches round (a segment every 12 cm or so), the brick over each arch laid level (each corner its own v: one v
+ * for the whole strip bent the courses into a V by the 「盤門」 stone), and a gate all of granite (the water gates) in
+ * granite over its arches and in its vault too.
+ */
+function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number, closed: [boolean, boolean] = [false, false], joins: readonly (readonly [number, number][])[] = [[], []], pm = false): void {
   const { foot, inner } = CITY_WALL;
   const { half, W, H, doors, plinth: courses } = base;
   const bot = base.bottom ?? -0.1;
-  const arcs = doors.map(archOf);
+  const arcs = doors.map((d) => archOf(d, pm ? Math.max(10, Math.round(d[1] * 8)) : 10));
+  const allStone = pm && courses >= H;
+  const overArch = allStone ? ASHLAR : BRICK, archSeed = allStone ? seed + 9 : seed;
+  const bayS = bayOf(Facade.Stone);
   // The solid stretches of each face between the gateways.
   const solid: [number, number][] = [];
   let from = -half;
@@ -196,13 +217,14 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number, closed
     for (const [i, arc] of arcs.entries()) {
       for (let k = 0; k + 1 < arc.length; k++) {
         const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
-        b.quad(P(f, ua, w, va), P(f, ub, w, vb), P(f, ub, w, H), P(f, ua, w, H), BRICK, n, s(ua, ub, Math.min(va, vb), H));
+        if (pm) b.quad(P(f, ua, w, va), P(f, ub, w, vb), P(f, ub, w, H), P(f, ua, w, H), overArch, n, { kind: Facade.Stone, seed: archSeed, uv: [[(sg * ua) / bayS, va + 1], [(sg * ub) / bayS, vb + 1], [(sg * ub) / bayS, H + 1], [(sg * ua) / bayS, H + 1]] });
+        else b.quad(P(f, ua, w, va), P(f, ub, w, vb), P(f, ub, w, H), P(f, ua, w, H), BRICK, n, s(ua, ub, Math.min(va, vb), H));
       }
       // A band of stone round the arch.
       const [cu, r, spring] = doors[i], ra = 1 + 0.35 / r;
       for (let k = 0; k + 1 < arc.length; k++) {
         const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
-        b.quad(P(f, ua, w + sg * 0.03, va), P(f, ub, w + sg * 0.03, vb), P(f, cu + (ub - cu) * ra, w + sg * 0.03, spring + (vb - spring) * ra), P(f, cu + (ua - cu) * ra, w + sg * 0.03, spring + (va - spring) * ra), GREY_GRANITE, n);
+        b.quad(P(f, ua, w + sg * 0.03, va), P(f, ub, w + sg * 0.03, vb), P(f, cu + (ub - cu) * ra, w + sg * 0.03, spring + (vb - spring) * ra), P(f, cu + (ua - cu) * ra, w + sg * 0.03, spring + (va - spring) * ra), allStone ? ARCH_RING : GREY_GRANITE, n);
       }
     }
     // The granite courses at the foot, a little proud of the brick.
@@ -218,26 +240,41 @@ function addTower(b: MeshBuilder, f: Frame, base: GateBase, seed: number, closed
   for (const [i, [u, dh, spring]] of doors.entries()) {
     for (const sg of [-1, 1]) b.quad(P(f, u + sg * dh, -W, bot), P(f, u + sg * dh, W, bot), P(f, u + sg * dh, W, spring), P(f, u + sg * dh, -W, spring), courses > 0 ? ASHLAR : BRICK, dir(f, -sg, 0), surf(Facade.Stone, -W, W, bot, spring, seed));
     const arc = arcs[i];
+    // (盘门, 盲判第二轮后: the vault's courses by the length round the arch, not by its height: a strip a few cm high
+    // stretched each course into a long dark streak, timber boards to the eye.)
+    let along = 0;
     for (let k = 0; k + 1 < arc.length; k++) {
       const [ua, va] = arc[k], [ub, vb] = arc[k + 1];
-      b.quad(P(f, ua, -W, va), P(f, ub, -W, vb), P(f, ub, W, vb), P(f, ua, W, va), BRICK, v3(0, 0, -1).add(DOWN), surf(Facade.Stone, -W, W, va, vb, seed));
+      const seg = Math.hypot(ub - ua, vb - va);
+      const vs = pm ? { kind: Facade.Stone, seed: archSeed, uv: [[-W / bayS, along], [-W / bayS, along + seg], [W / bayS, along + seg], [W / bayS, along]] as [number, number][] } : surf(Facade.Stone, -W, W, va, vb, archSeed);
+      b.quad(P(f, ua, -W, va), P(f, ub, -W, vb), P(f, ub, W, vb), P(f, ua, W, va), overArch, v3(0, 0, -1).add(DOWN), vs);
+      along += seg;
     }
   }
   // The paving on top, the parapets round it (crenellated outside), and the stone plinth of the tower.
   b.quad(P(f, -half, -W, H), P(f, half, -W, H), P(f, half, W, H), P(f, -half, W, H), PAVING, UP, surf(Facade.Paving, -half, half, 0, 2 * W, seed + 1));
-  crenels(b, f, -half, half, -W, -W + 0.6, H, seed + 2);
-  box(b, f, -half, half, W - 0.45, W, H, H + inner, BRICK, Facade.Stone, seed + 3);
+  // (Each face's parapet open where another base joins on, B204 盘门's barbican: ramparts.ts baseJoins.)
+  const open = (side: number): [number, number][] => {
+    const out: [number, number][] = [];
+    let from = -half;
+    for (const [a, c] of joins[side]) { if (a - from > 0.05) out.push([from, a]); from = c; }
+    if (half - from > 0.05) out.push([from, half]);
+    return out;
+  };
+  for (const [a, c] of open(0)) crenels(b, f, a, c, -W, -W + 0.6, H, seed + 2);
+  for (const [a, c] of open(1)) box(b, f, a, c, W - 0.45, W, H, H + inner, BRICK, Facade.Stone, seed + 3);
   for (const sg of [-1, 1]) {
     const [u0, u1] = sg < 0 ? [-half, -half + 0.6] : [half - 0.6, half];
-    // Outside the wall's width the base's own parapet; across it too where no wall carries on.
+    // Outside the wall's width the base's own parapet; across it too where no wall carries on. (A base narrower than
+    // the wall has nothing outside it: the pieces of 盘门's barbican, B204.)
     if (closed[sg < 0 ? 0 : 1]) box(b, f, u0, u1, -W + 0.6, W - 0.45, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
-    else {
+    else if (W > foot) {
       box(b, f, u0, u1, -W + 0.6, -foot + 0.6, H, H + CITY_WALL.parapet, BRICK, Facade.Stone, seed + 3);
       box(b, f, u0, u1, foot - 0.45, W - 0.45, H, H + inner, BRICK, Facade.Stone, seed + 3);
     }
   }
   if (base.tower === false) return;
-  const { hl, hw, low, upHl, upHw, up, plinth } = TOWER;
+  const { hl, hw, low, upHl, upHw, up, plinth } = towerOf(base);
   const v0 = H, v1 = H + plinth, v2 = v1 + low, v3_ = v2 + up;
   box(b, f, -hl - TOWER_PLINTH_PAD, hl + TOWER_PLINTH_PAD, -hw - TOWER_PLINTH_PAD, hw + TOWER_PLINTH_PAD, v0, v1, GREY_GRANITE);
   // Lower storey: lattice walls behind a colonnade.
@@ -456,9 +493,10 @@ export interface Vault { f: Frame; half: number; W: number; bottom: number; top:
 
 export function passageVaults(world: WorldData): Vault[] {
   const out: Vault[] = [];
-  const { plinth, low, up } = TOWER;
-  for (const { f, base } of towersOf(world))
+  for (const { f, base } of towersOf(world)) {
+    const { plinth, low, up } = towerOf(base);
     out.push({ f, half: base.half, W: base.W, bottom: base.bottom ?? -0.1, top: base.H + (base.tower === false ? 1 : plinth + low + up + 2), doors: base.doors });
+  }
   for (const { f, hl, hw } of templeHallsOf(world)) out.push({ f, half: hl, W: hw, bottom: -0.05, top: HALL.low + HALL.up, doors: [[0, HALL.door / 2, HALL.plinth + HALL.doorH]], flat: true });
   return out;
 }
@@ -520,9 +558,45 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
   walls.push(...edges.ground);
   for (const t of towersOf(world)) {
     if (t.base.tower === false) continue;
-    const c = [at(t.f, -TOWER.hl, -TOWER.hw), at(t.f, TOWER.hl, -TOWER.hw), at(t.f, TOWER.hl, TOWER.hw), at(t.f, -TOWER.hl, TOWER.hw)];
-    const v = t.base.H + TOWER.plinth;
-    for (let k = 0; k < 4; k++) raised.push([...c[k], ...c[(k + 1) % 4], v - 0.6, v + TOWER.low + TOWER.up]);
+    const T = towerOf(t.base);
+    const c = [at(t.f, -T.hl, -T.hw), at(t.f, T.hl, -T.hw), at(t.f, T.hl, T.hw), at(t.f, -T.hl, T.hw)];
+    const v = t.base.H + T.plinth;
+    for (let k = 0; k < 4; k++) raised.push([...c[k], ...c[(k + 1) % 4], v - 0.6, v + T.low + T.up]);
+  }
+  // 盘门's model (B204, panmen.py): the two raking buttresses on the courtyard face and the flagpole on the base.
+  const pm = panmenModel() && towersOf(world).find((t) => t.name === PANMEN_NAME);
+  if (pm) {
+    const box4 = (u0: number, u1: number, w0: number, w1: number) => [at(pm.f, u0, w0), at(pm.f, u1, w0), at(pm.f, u1, w1), at(pm.f, u0, w1)];
+    for (const u of PANMEN_BUTTRESSES) {
+      const c = box4(u - 0.6, u + 0.6, pm.base.W, pm.base.W + 1.6);
+      for (let k = 0; k < 4; k++) walls.push([...c[k], ...c[(k + 1) % 4], 4.5]);
+    }
+    const c = box4(PANMEN_FLAGPOLE[0] - 0.15, PANMEN_FLAGPOLE[0] + 0.15, PANMEN_FLAGPOLE[1] - 0.15, PANMEN_FLAGPOLE[1] + 0.15);
+    for (let k = 0; k < 4; k++) raised.push([...c[k], ...c[(k + 1) % 4], pm.base.H - 0.6, pm.base.H + 10]);
+    // The barbican's dressing (addPanmenDressing): lamp posts, cannons and winch stones up top, the water gate's columns.
+    const pcs = panmenPieces(world);
+    const up = (t: { f: Frame; base: GateBase }, u0: number, u1: number, w0: number, w1: number, h: number) => {
+      const q = [at(t.f, u0, w0), at(t.f, u1, w0), at(t.f, u1, w1), at(t.f, u0, w1)];
+      for (let k = 0; k < 4; k++) raised.push([...q[k], ...q[(k + 1) % 4], t.base.H - 0.6, t.base.H + h]);
+    };
+    for (const [name, u] of PM_LAMPS) {
+      const pc = pcs.get(name), w = pc ? -(pc.t.base.W - PARAPET_T.outer - 0.25) : 0;
+      if (pc) up(pc.t, u - 0.15, u + 0.15, w - 0.15, w + 0.15, 3.3);
+    }
+    for (const [name, u] of PM_CANNONS) {
+      const pc = pcs.get(name), w = pc ? -(pc.t.base.W - PARAPET_T.outer - 0.3) : 0;
+      if (pc) up(pc.t, u - 0.45, u + 0.45, w, w + 1.9, 1.2);
+    }
+    const wi = pcs.get('盘门水门内');
+    if (wi) {
+      for (const u of PM_WINCHES) up(wi.t, u - 0.35, u + 0.35, -0.8, 0.8, 1.1);
+      const [du, dh] = wi.t.base.doors[0], W = wi.t.base.W;
+      for (const sw of [-1, 1]) for (const su of [-1, 1]) {
+        const u = du + su * (dh + 0.42), [w0, w1] = sw > 0 ? [W, W + 0.75] : [-W - 0.75, -W];
+        const q = [at(wi.t.f, u - 0.38, w0), at(wi.t.f, u + 0.38, w0), at(wi.t.f, u + 0.38, w1), at(wi.t.f, u - 0.38, w1)];
+        for (let k = 0; k < 4; k++) walls.push([...q[k], ...q[(k + 1) % 4], 4.2]);
+      }
+    }
   }
   for (const g of campusGatesOf(world)) {
     const f = g.f, d = g.drive / 2;
@@ -539,12 +613,291 @@ export function landmarkGateColliders(world: WorldData): { walls: number[][]; dr
   return { walls, drives, raised };
 }
 
+/** 盘门 (B204): its name in ramparts.ts PAN_BASES; the model's buttresses (u of each) and flagpole (u, w), panmen.py's x negated. */
+const PANMEN_NAME = '盘门';
+const PANMEN_BUTTRESSES = [-1.5, 6.7];
+const PANMEN_FLAGPOLE = [-10, 5];
 const KAI = '"Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "Songti SC", "SimSun", serif';
 /** The names as the gates carry them: the university's in its traditional characters. */
 const CARVED: Record<string, string> = { 苏州大学: '蘇州大學', 相门: '相門', 阊门: '閶門', 玄妙观: '玄妙觀', 金门: '金門', 平门: '平門', 胥门: '胥門', 盘门: '盤門' };
 
+// ---------- 盘门: the barbican's dressing (B204 盲判第一轮后, landmarks.md 一级清单：盘门景区 第 9、11–14 项) ----------
+// Paving over the courtyard and the walled strip between the water gates; the inner water gate's four stone columns,
+// its gate slot and two winch stones (绞关石) over it; lamp posts with red lanterns and two old cannons on the wall tops;
+// weathering on the faces (streaks of damp, darker blotches, patches of yellow-brown rubble repair) and ivy hanging in
+// ragged curtains from the tops of the outside walls. Only with the Blender tower (?panmen=old: none of it).
+
+const PM_PAVING = new THREE.Color('#c9c6be');
+const PM_IVY = ['#3b5628', '#486530', '#2e4722', '#587639', '#66823f', '#41602b'].map((c) => new THREE.Color(c));
+const PM_LANTERN = new THREE.Color('#d2382a');
+const PM_STAND = new THREE.Color('#a9a59b');
+/** The lamp posts (u, piece) on the barbican's tops, at their outer edge; and the cannons (u, piece), pointing out. */
+const PM_LAMPS: [string, number][] = [['盘门瓮城北', -5], ['盘门瓮城北', 5], ['盘门瓮城东', -7.5], ['盘门瓮城东', 7.5], ['盘门瓮城南', -5.8], ['盘门瓮城南', 6.5]];
+const PM_CANNONS: [string, number][] = [['盘门瓮城南', 3.6], ['盘门瓮城东', -3.4]];
+/** The inner water gate's winch stones over its slot (u of each). */
+const PM_WINCHES = [-3.75, 3.75];
+const PM_SLOT = 0.16;
+
+/** A small deterministic random sequence. */
+function pmRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The pieces of 盘门 by name, with their seeds as addCityWalls draws them. */
+function panmenPieces(world: WorldData): Map<string, { t: ReturnType<typeof towersOf>[number]; seed: number }> {
+  const out = new Map<string, { t: ReturnType<typeof towersOf>[number]; seed: number }>();
+  towersOf(world).forEach((t, ti) => {
+    if (t.name.startsWith(PANMEN_NAME)) out.set(t.name, { t, seed: t.name === PANMEN_NAME ? PANMEN_UNDER + 4 : 61 + ti });
+  });
+  return out;
+}
+
+/** The paved courtyard, the strip between the water gates and the floors of the two land gates: [x0, x1, y0, y1], from the pieces' faces. */
+function panmenCourts(world: WorldData): [number, number, number, number][] {
+  const pcs = panmenPieces(world);
+  const pm = pcs.get(PANMEN_NAME), n = pcs.get('盘门瓮城北'), e = pcs.get('盘门瓮城东'), s = pcs.get('盘门瓮城南'), wi = pcs.get('盘门水门内'), wo = pcs.get('盘门水门外');
+  if (!pm || !n || !e || !s || !wi || !wo) return [];
+  const xs = (t: typeof pm.t, w: number) => at(t.f, 0, w);
+  // (Inset off the faces' feet: the courtyard's edges are the faces of the base and the barbican's three walls.)
+  const x0 = xs(pm.t, pm.t.base.W)[0] + 0.45, x1 = xs(e.t, e.t.base.W)[0] - 0.45;
+  const y1 = xs(n.t, n.t.base.W)[1] - 0.45, y0 = xs(s.t, s.t.base.W)[1] + 0.45;
+  // North of the river between the water gates, south of the barbican's south wall.
+  const gx0 = xs(wi.t, -wi.t.base.W)[0], gx1 = xs(wo.t, wo.t.base.W)[0];
+  const gy1 = xs(s.t, -s.t.base.W)[1], gy0 = at(wi.t.f, wi.t.base.doors[0][0] + wi.t.base.doors[0][1], 0)[1] + 0.5;
+  // (盲判第二轮后) And through the two land gates, wall to wall, on to the courtyard's edge (0.45 m off the faces) and as far out the other side: no grass under the vaults.
+  const gates = [pm, e].flatMap(({ t }) => t.base.doors.map(([u, dh]) => {
+    const c = [at(t.f, u - dh, -t.base.W - 0.45), at(t.f, u + dh, t.base.W + 0.45)];
+    return [Math.min(c[0][0], c[1][0]), Math.max(c[0][0], c[1][0]), Math.min(c[0][1], c[1][1]), Math.max(c[0][1], c[1][1])] as [number, number, number, number];
+  }));
+  return [[x0, x1, y0, y1], [Math.min(gx0, gx1), Math.max(gx0, gx1), gy0, gy1], ...gates];
+}
+
+/** Where people stand on that paving (Terrain.setPads). */
+export function panmenPads(world: WorldData): { ring: number[]; y: number }[] {
+  if (!panmenModel()) return [];
+  return panmenCourts(world).map(([x0, x1, y0, y1]) => ({ ring: [x0, y0, x1, y0, x1, y1, x0, y1], y: SURFACE_Y.panmenCourt }));
+}
+
+/** No trees on the water gates' piers and in the paved strip between them (the one pressed against the inner gate's pier). */
+export function clearPanmenTrees(world: WorldData): void {
+  const pcs = panmenPieces(world);
+  const wi = pcs.get('盘门水门内'), wo = pcs.get('盘门水门外');
+  if (!panmenModel() || !wi || !wo || !world.trees) return;
+  const x0 = at(wi.t.f, 0, wi.t.base.W)[0] - 4, x1 = at(wo.t.f, 0, -wo.t.base.W)[0] + 1;
+  const y0 = wi.t.f.oy - wi.t.base.half, y1 = wi.t.f.oy + wi.t.base.half;
+  const t = world.trees, out: number[] = [];
+  for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
+    if (t[i] > x0 && t[i] < x1 && t[i + 1] > y0 && t[i + 1] < y1) continue;
+    out.push(...t.slice(i, i + TREE_STRIDE));
+  }
+  world.trees = out;
+}
+
+/** A face for ivy: frame, the w it stands at (as a function of height for a battered wall), outward sign, extent. */
+interface PmFace {
+  f: Frame;
+  w: (v: number) => number;
+  out: number;
+  u0: number;
+  u1: number;
+  top: number;
+  bottom: number;
+  /** Doors cut through it: [u, half, spring]. */
+  doors: readonly (readonly [number, number, number])[];
+  /** Off the face (past the granite courses, on the water gates). */
+  lift: number;
+  ivy: number;
+}
+
+/** Height free of the doors at u: how far down from the top things may hang. */
+function pmFree(face: PmFace, u: number, pad = 0.4): number {
+  let low = face.bottom;
+  for (const [du, dh, sp] of face.doors) if (Math.abs(u - du) < dh + pad) low = Math.max(low, sp + dh + pad);
+  return low;
+}
+
+/** Ivy hanging from the top of a face in ragged curtains: leaves as small irregular triangles in several greens, tilted. */
+function pmIvy(b: MeshBuilder, face: PmFace, seed: number): void {
+  if (face.ivy <= 0) return;
+  const r = pmRandom(seed), ph = [r() * 6.28, r() * 6.28, r() * 6.28];
+  const n = dir(face.f, 0, face.out);
+  for (let u = face.u0 + 0.3; u < face.u1 - 0.3; u += 0.17) {
+    // (Where the noise is over the line `ivy` sets, a curtain; its length by how far over: ragged sheets with gaps.)
+    const noise = (0.5 * Math.sin(u * 0.83 + ph[0]) + 0.32 * Math.sin(u * 2.1 + ph[1]) + 0.3 * Math.sin(u * 0.31 + ph[2]) + (r() - 0.5) * 0.25) / 1.25;
+    const over = ((noise + 1) / 2 - (1 - face.ivy)) / face.ivy;
+    if (over < 0.04) continue;
+    const low = pmFree(face, u);
+    const drop = Math.min(face.top - low - 0.2, (0.8 + 5.2 * Math.min(over, 1)) * (0.75 + 0.5 * r()));
+    if (drop < 0.35) continue;
+    for (let v = face.top - 0.04; v > face.top - drop; v -= 0.11) {
+      const edge = (face.top - v) / drop;
+      if ((edge > 0.7 && r() < (edge - 0.7) * 2.6) || r() < 0.12) continue;
+      const cu = u + (r() - 0.5) * 0.3, cv = v + (r() - 0.5) * 0.14, size = 0.11 + 0.17 * r(), a = r() * 6.28;
+      const pts = [0, 1, 2].map((k) => {
+        const ang = a + k * 2.09 + (r() - 0.5) * 0.7, rad = size * (0.6 + 0.7 * r());
+        const pu = cu + rad * Math.cos(ang), pv = cv + rad * Math.sin(ang);
+        return P(face.f, pu, face.w(pv) + face.out * (face.lift + 0.03 + 0.13 * r()), pv);
+      });
+      const c = PM_IVY[Math.floor(r() * PM_IVY.length)].clone().multiplyScalar(0.85 + 0.3 * r());
+      b.tri(pts[0], pts[1], pts[2], c, n);
+    }
+  }
+}
+
+/** A box turned to the frame and lit as a lamp's lantern after dark (buildings.ts LANTERN_GLOW). */
+function pmLanternBox(b: MeshBuilder, f: Frame, u: number, w: number, v0: number, v1: number, r: number): void {
+  const glow = (a: number, c: number): Surface => ({ kind: 0, seed: LANTERN_GLOW, uv: [[a, 0], [c, 0], [c, 1], [a, 1]] });
+  // An octagon, a little bellied: three rings.
+  const rings = [[v0, r * 0.75], [(v0 + v1) / 2, r], [v1, r * 0.75]];
+  for (let k = 0; k < 8; k++) {
+    const a0 = (k / 8) * 6.283, a1 = ((k + 1) / 8) * 6.283;
+    for (let j = 0; j + 1 < rings.length; j++) {
+      const [va, ra] = rings[j], [vb, rb] = rings[j + 1];
+      b.quad(P(f, u + ra * Math.cos(a0), w + ra * Math.sin(a0), va), P(f, u + ra * Math.cos(a1), w + ra * Math.sin(a1), va),
+        P(f, u + rb * Math.cos(a1), w + rb * Math.sin(a1), vb), P(f, u + rb * Math.cos(a0), w + rb * Math.sin(a0), vb), PM_LANTERN, dir(f, Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2)), glow(0, 1));
+    }
+  }
+  box(b, f, u - r * 0.55, u + r * 0.55, w - r * 0.55, w + r * 0.55, v1, v1 + 0.06, IRON);
+  box(b, f, u - r * 0.55, u + r * 0.55, w - r * 0.55, w + r * 0.55, v0 - 0.06, v0, IRON);
+  box(b, f, u - 0.03, u + 0.03, w - 0.03, w + 0.03, v0 - 0.22, v0 - 0.06, PM_LANTERN);
+}
+
+/** The lamp post of pm_commons_63: a black pole, a T arm on top along the wall, a red lantern hanging from each end. */
+function pmLamp(b: MeshBuilder, f: Frame, u: number, w: number, v: number): void {
+  const top = v + 3.3;
+  box(b, f, u - 0.11, u + 0.11, w - 0.11, w + 0.11, v, v + 0.25, IRON);
+  box(b, f, u - 0.055, u + 0.055, w - 0.055, w + 0.055, v + 0.25, top, IRON);
+  box(b, f, u - 0.62, u + 0.62, w - 0.04, w + 0.04, top - 0.08, top, IRON);
+  for (const s of [-1, 1]) {
+    box(b, f, u + s * 0.55 - 0.01, u + s * 0.55 + 0.01, w - 0.01, w + 0.01, top - 0.25, top - 0.08, IRON);
+    pmLanternBox(b, f, u + s * 0.55, w, top - 0.82, top - 0.31, 0.2);
+  }
+}
+
+/** An old iron cannon on two granite stands, pointing out over the parapet (pm_commons_59). */
+function pmCannon(b: MeshBuilder, f: Frame, u: number, wMuzzle: number, out: number, v: number): void {
+  const L = 1.75, axis = v + 0.82;
+  for (const s of [-1, 1]) box(b, f, u + s * 0.32 - 0.12, u + s * 0.32 + 0.12, Math.min(wMuzzle - out * 0.25, wMuzzle - out * 1.45), Math.max(wMuzzle - out * 0.25, wMuzzle - out * 1.45), v, v + 0.62, PM_STAND, Facade.Stone, 829);
+  // The barrel: an octagon tapering to the muzzle, a ring at the muzzle, the knob (cascabel) at the breech.
+  const at_ = (t: number) => wMuzzle - out * t * L;
+  for (let k = 0; k < 8; k++) {
+    const a0 = (k / 8) * 6.283, a1 = ((k + 1) / 8) * 6.283;
+    for (const [t0, t1, r0, r1] of [[0, 0.08, 0.17, 0.17], [0.08, 0.92, 0.14, 0.2], [0.92, 1, 0.2, 0.16]]) {
+      const p = (t: number, r: number, a: number) => P(f, u + r * Math.cos(a), at_(t), axis + 0.1 * (1 - t) + r * Math.sin(a));
+      b.quad(p(t0, r0, a0), p(t0, r0, a1), p(t1, r1, a1), p(t1, r1, a0), IRON, dir(f, Math.cos((a0 + a1) / 2), 0, Math.sin((a0 + a1) / 2)));
+    }
+  }
+  box(b, f, u - 0.07, u + 0.07, Math.min(at_(1), at_(1.08)), Math.max(at_(1), at_(1.08)), axis + 0.05, axis + 0.19, IRON);
+}
+
+/** The faces of 盘门's pieces for ivy, the battered stretch of wall 7 along the moat east of the barbican too. */
+function panmenFaces(world: WorldData): { face: PmFace; seed: number }[] {
+  const P_ = panmenPieces(world), out: { face: PmFace; seed: number }[] = [];
+  // Outside faces: ivy (more where the photographs show sheets of it); inside the courtyard a little.
+  // (瓮城北's −w face looks into the town, the line of wall 7 carried on: hardly any.)
+  const ivyOf: Record<string, [number, number]> = { 盘门: [0.4, 0.14], 盘门瓮城北: [0.08, 0.14], 盘门瓮城东: [0.42, 0.12], 盘门瓮城南: [0.46, 0.14], 盘门水门外: [0.4, -1], 盘门水门内: [-1, 0.18] };
+  for (const [name, { t, seed }] of P_) {
+    const { half, W, H, plinth } = t.base, bottom = t.base.bottom ?? -0.1, stone = plinth >= H;
+    for (const sg of [-1, 1]) {
+      // (The 「盤門」 stone over the inner land gate on the courtyard face: nothing over it.)
+      const doors = name === PANMEN_NAME && sg > 0 ? [...t.base.doors, [t.base.doors[0][0], 1.0, H] as const] : t.base.doors;
+      // (The base's ends inside the barbican are covered by the next piece: only its faces.)
+      out.push({
+        seed: seed * 3 + (sg > 0 ? 1 : 0),
+        face: {
+          f: t.f, w: () => sg * W, out: sg, u0: -half, u1: half, top: H, bottom: Math.max(bottom, plinth > 0 && !stone ? plinth : bottom),
+          doors, lift: stone || plinth > 0 ? 0.045 : 0, ivy: ivyOf[name]?.[sg < 0 ? 0 : 1] ?? -1,
+        },
+      });
+    }
+  }
+  // Wall 7, from where it meets the barbican's east wall: its outside face to the south, over the moat.
+  const e = P_.get('盘门瓮城东');
+  if (e) {
+    const p = [0, 0, 0, 0];
+    let best: { line: ReturnType<typeof wallRuns>[number]['line']; s: number; dir: number } | null = null, bd = 12;
+    for (const { line, runs } of wallRuns(world)) for (const [r0, r1] of runs) for (const [s, d] of [[r0, 1], [r1, -1]] as const) {
+      sampleAt(line, s, p);
+      const dist = Math.hypot(p[0] - e.t.f.ox, p[1] - e.t.f.oy);
+      if (dist < bd) { bd = dist; best = { line, s, dir: d }; }
+    }
+    if (best) {
+      sampleAt(best.line, best.s, p);
+      const f: Frame = { ox: p[0], oy: p[1], ux: p[2] * best.dir, uy: p[3] * best.dir };
+      // Which side is the moat: the courtyard's (the wall meets the barbican's east wall at its north end; the courtyard
+      // and the moat beyond it lie to the south).
+      const mid = at(e.t.f, 0, e.t.base.W + 9);
+      const side = Math.sign(-(mid[0] - f.ox) * f.uy + (mid[1] - f.oy) * f.ux) || -1;
+      const { height: H, foot, top } = CITY_WALL, BOT = -1.7;
+      out.push({
+        seed: 977,
+        face: {
+          f, w: (v) => side * (foot + ((top - foot) * (v - BOT)) / (H - BOT)), out: side, u0: 0.6, u1: 40, top: H, bottom: 0,
+          doors: [], lift: 0, ivy: 0.5,
+        },
+      });
+    }
+  }
+  return out;
+}
+
+function addPanmenDressing(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
+  const P_ = panmenPieces(world);
+  // The paving.
+  for (const [x0, x1, y0, y1] of panmenCourts(world)) {
+    const b = chunkAt((x0 + x1) / 2, (y0 + y1) / 2), v = SURFACE_Y.panmenCourt;
+    b.quad(v3(x0, y0, v), v3(x1, y0, v), v3(x1, y1, v), v3(x0, y1, v), PM_PAVING, UP,
+      { kind: Facade.Paving, seed: 826, uv: [[0, 0], [(x1 - x0) / 1.2, 0], [(x1 - x0) / 1.2, y1 - y0], [0, y1 - y0]] });
+  }
+  // Ivy. (The faces' weathering, streaks, blotches and rubble patches, is the facade shader's: buildings.ts 盘门.)
+  for (const { face, seed } of panmenFaces(world)) {
+    const [cx, cy] = at(face.f, (face.u0 + face.u1) / 2, 0);
+    pmIvy(chunkAt(cx, cy), face, seed + 1);
+  }
+  // The inner water gate: four great granite columns either side of the opening on both faces, the slot down the
+  // jambs and across the top, the winch stones over it (pm_commons_63).
+  const wi = P_.get('盘门水门内');
+  if (wi) {
+    const { f, base } = wi.t, b = chunkAt(f.ox, f.oy), [du, dh, sp] = base.doors[0], H = base.H, bot = base.bottom ?? -0.1;
+    for (const sw of [-1, 1]) for (const su of [-1, 1]) {
+      const u = du + su * (dh + 0.42);
+      box(b, f, u - 0.38, u + 0.38, sw > 0 ? base.W : -base.W - 0.75, sw > 0 ? base.W + 0.75 : -base.W, bot, sp + dh + 0.7, ASHLAR, Facade.Stone, wi.seed + 11);
+    }
+    const SLOT = new THREE.Color('#3a3934');
+    for (const su of [-1, 1]) {
+      const u = du + su * (dh - 0.012);
+      b.quad(P(f, u, -PM_SLOT, bot), P(f, u, PM_SLOT, bot), P(f, u, PM_SLOT, sp), P(f, u, -PM_SLOT, sp), SLOT, dir(f, -su, 0));
+    }
+    b.quad(P(f, du - dh, -PM_SLOT, H + 0.012), P(f, du + dh, -PM_SLOT, H + 0.012), P(f, du + dh, PM_SLOT, H + 0.012), P(f, du - dh, PM_SLOT, H + 0.012), SLOT, UP);
+    for (const u of PM_WINCHES) {
+      for (const sw of [-1, 1]) box(b, f, u - 0.32, u + 0.32, sw > 0 ? 0.5 : -0.75, sw > 0 ? 0.75 : -0.5, H, H + 1.05, PM_STAND, Facade.Stone, 829);
+      // The drum between them, an octagon along w.
+      for (let k = 0; k < 8; k++) {
+        const a0 = (k / 8) * 6.283, a1 = ((k + 1) / 8) * 6.283, r = 0.2, c = H + 0.72;
+        b.quad(P(f, u + r * Math.cos(a0), -0.5, c + r * Math.sin(a0)), P(f, u + r * Math.cos(a1), -0.5, c + r * Math.sin(a1)), P(f, u + r * Math.cos(a1), 0.5, c + r * Math.sin(a1)), P(f, u + r * Math.cos(a0), 0.5, c + r * Math.sin(a0)), PM_STAND, dir(f, Math.cos((a0 + a1) / 2), 0, Math.sin((a0 + a1) / 2)));
+      }
+    }
+  }
+  // Lamp posts and cannons on the barbican's tops.
+  for (const [name, u] of PM_LAMPS) {
+    const pc = P_.get(name);
+    if (pc) pmLamp(chunkAt(...at(pc.t.f, u, 0)), pc.t.f, u, -(pc.t.base.W - PARAPET_T.outer - 0.25), pc.t.base.H);
+  }
+  for (const [name, u] of PM_CANNONS) {
+    const pc = P_.get(name);
+    if (pc) pmCannon(chunkAt(...at(pc.t.f, u, 0)), pc.t.f, u, -(pc.t.base.W - PARAPET_T.outer - 0.3), -1, pc.t.base.H);
+  }
+}
+
 /** The gold name on 苏州大学's granite wall and the plaque under 相门's eaves. */
-export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Group {
+export function buildGateSigns(world: WorldData, anisotropy: number, decks: readonly Deck[] = []): THREE.Group {
   const group = new THREE.Group();
   group.name = 'landmarkGateSigns';
   const boards: { f: Frame; u: number; w: number; v: number; width: number; height: number; draw: (g: CanvasRenderingContext2D, W: number, H: number) => void; facing: number }[] = [];
@@ -567,13 +920,14 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
     });
   }
   for (const t of towersOf(world)) {
-    if (t.base.tower === false || t.base.plaque === false) continue;
+    // (盘门's model carries its own plaques, B204.)
+    if (t.base.tower === false || t.base.plaque === false || (t.name === PANMEN_NAME && panmenModel())) continue;
     const name = CARVED[t.name] ?? t.name;
-    const v = t.base.H + TOWER.plinth + TOWER.low + 0.75;
+    const T = towerOf(t.base), v = t.base.H + T.plinth + T.low + 0.75;
     // Outside, facing the moat, and inside, facing the town.
     for (const sg of [-1, 1]) {
       boards.push({
-        f: t.f, u: 0, w: sg * (TOWER.upHw + 0.03), v, width: 2.2, height: 1.0, facing: sg,
+        f: t.f, u: 0, w: sg * (T.upHw + 0.03), v, width: 2.2, height: 1.0, facing: sg,
         draw: (c, W, Hh) => {
           c.fillStyle = '#2a2420';
           c.fillRect(0, 0, W, Hh);
@@ -585,6 +939,95 @@ export function buildGateSigns(world: WorldData, anisotropy: number): THREE.Grou
           c.textBaseline = 'middle';
           c.font = `700 ${Hh * 0.6}px ${KAI}`;
           c.fillText(name, W / 2, Hh / 2);
+        },
+      });
+    }
+  }
+  // 盘门 with its model (B204): 「水陆萦迴」 on the upper storey facing the courtyard, 「吴中锁钥」 facing west, white
+  // boards with black characters read right to left; and the vertical stone 「盤門」 over the inner land gate on the
+  // courtyard face, in the brick frame the model carries (panmen.py stone_plaque).
+  const pmt = panmenModel() && towersOf(world).find((t) => t.name === PANMEN_NAME);
+  if (pmt) {
+    const T = towerOf(pmt.base);
+    for (const [sg, text] of [[1, '迴縈陸水'], [-1, '鑰鎖中吳']] as const) {
+      boards.push({
+        f: pmt.f, u: 0, w: sg * (T.upHw + 0.32), v: pmt.base.H + 5.05, width: 2.4, height: 0.78, facing: sg,
+        draw: (c, W, Hh) => {
+          c.fillStyle = '#ece8de';
+          c.fillRect(0, 0, W, Hh);
+          c.strokeStyle = '#3a2a22';
+          c.lineWidth = Hh * 0.07;
+          c.strokeRect(Hh * 0.04, Hh * 0.04, W - Hh * 0.08, Hh * 0.92);
+          c.fillStyle = '#1e1c1a';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = `700 ${Hh * 0.6}px ${KAI}`;
+          c.fillText([...text].join(' '), W / 2, Hh / 2);
+        },
+      });
+    }
+    // The apricot flag on the pole by the tower (pm_commons_05) with 「吴」 on it, both sides (the pole's in panmen.py).
+    for (const sg of [-1, 1]) {
+      boards.push({
+        f: pmt.f, u: PANMEN_FLAGPOLE[0] + 1.02, w: PANMEN_FLAGPOLE[1] + sg * 0.035, v: pmt.base.H + 8.5, width: 1.95, height: 1.25, facing: sg,
+        draw: (c, W0, Hh) => {
+          const sx = W0 / Hh / (1.95 / 1.25), W = W0 / sx;
+          c.save();
+          c.scale(sx, 1);
+          c.fillStyle = '#c8281e';
+          c.fillRect(0, 0, W, Hh);
+          c.fillStyle = '#e3a536';
+          c.fillRect(Hh * 0.09, Hh * 0.09, W - Hh * 0.18, Hh * 0.82);
+          c.fillStyle = '#1a1714';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = `700 ${Hh * 0.62}px ${KAI}`;
+          c.fillText('吴', W / 2, Hh * 0.52);
+          c.restore();
+        },
+      });
+    }
+    const [du, dh, spring] = pmt.base.doors[0];
+    boards.push({
+      f: pmt.f, u: du, w: pmt.base.W + 0.17, v: spring + dh + 1.05, width: 1.0, height: 1.2, facing: 1,
+      draw: (c, W, Hh) => {
+        c.fillStyle = '#b4b0a6';
+        c.fillRect(0, 0, W, Hh);
+        c.fillStyle = '#2e2b27';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.font = `700 ${Hh * 0.4}px ${KAI}`;
+        c.fillText('盤', W / 2, Hh * 0.28);
+        c.fillText('門', W / 2, Hh * 0.72);
+      },
+    });
+  }
+  // 吴门桥's name cut in a granite slab let into the side wall of its north flight, both sides (pm_commons_55; B204 盲判第一轮后),
+  // 9 m past the arch's foot (further north the willows on the east bank hide it).
+  const wumen = pmt ? decks.find((d) => d.flights !== undefined && Math.hypot(d.line.pts[0] - pmt.f.ox, d.line.pts[1] - pmt.f.oy) < 200) : undefined;
+  if (wumen && wumen.flights !== undefined) {
+    const L = wumen.line.length, s = Math.min(wumen.crest + wumen.flights + 9, (wumen.crest + wumen.flights + L) / 2), p = [0, 0, 0, 0];
+    sampleAt(wumen.line, s, p);
+    const f: Frame = { ox: p[0], oy: p[1], ux: p[2], uy: p[3] };
+    const v = Math.max(0.4, deckHeight(wumen, s) - 1.25);
+    for (const sg of [-1, 1]) {
+      boards.push({
+        f, u: 0, w: sg * (wumen.hw + 0.26 + 0.02), v, width: 2.3, height: 0.78, facing: sg,
+        draw: (c, W0, Hh) => {
+          const sx = W0 / Hh / (2.3 / 0.78), W = W0 / sx;
+          c.save();
+          c.scale(sx, 1);
+          c.fillStyle = '#b9b4a8';
+          c.fillRect(0, 0, W, Hh);
+          c.strokeStyle = '#857f73';
+          c.lineWidth = Hh * 0.05;
+          c.strokeRect(Hh * 0.07, Hh * 0.07, W - Hh * 0.14, Hh * 0.86);
+          c.fillStyle = '#2b2925';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.font = `700 ${Hh * 0.6}px ${KAI}`;
+          c.fillText('吴 门 桥', W / 2, Hh * 0.53);
+          c.restore();
         },
       });
     }

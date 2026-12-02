@@ -11,6 +11,7 @@ import { WET } from './weather';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
+import { HALL_FLOOR, RAIL_IN, RAIL_TOP, TERRACE_U, TERRACE_V, museumHallOf, type MuseumHall } from './museumHall';
 import { beisiModel, fangtaModel, museumModel, ruiguangModel, sanqingModel, shuangtaModel, type ModelPart } from './beisiModel';
 import { FACADE_SCAN, SCANS, SCAN_ARRAY_GLSL, facadeScans } from './realScans';
 import { signTone } from './signWear';
@@ -689,7 +690,7 @@ function addBeisi(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): vo
  * like the rest of the town, the tiles (`tile`) in the town's roof tiles, the plinth (`stone`) in its granite, the rest
  * in the model's own colours; the parts named in `marked` carry `seed` for the facade shader (瑞光塔's eave undersides).
  */
-function layPagodaModel(builder: MeshBuilder, cx: number, cy: number, turn: number, parts: ModelPart[], marked: readonly string[] = [], seed = 0, tag?: { plain: number; roof: number; stone: number }, tints: Readonly<Record<string, THREE.Color>> = {}, kinds: Readonly<Record<string, number>> = {}): void {
+export function layPagodaModel(builder: MeshBuilder, cx: number, cy: number, turn: number, parts: ModelPart[], marked: readonly string[] = [], seed = 0, tag?: { plain: number; roof: number; stone: number }, tints: Readonly<Record<string, THREE.Color>> = {}, kinds: Readonly<Record<string, number>> = {}): void {
   const c = Math.cos(turn), s = Math.sin(turn);
   const at = (pos: Float32Array, k: number) => {
     const e = pos[k], n = -pos[k + 2];
@@ -875,6 +876,60 @@ function addSanqing(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): 
     { plain: SANQING_UNDER + 1, roof: SANQING_UNDER + 2, stone: SANQING_UNDER + 3 }, SANQING_TINTS, SANQING_KINDS);
 }
 
+// ----- 盘门 (ISSUES B204): the Blender tower on the barbican's west wall, laid by landmarkGates.ts -----
+/** The facade seed on 盘门's eave undersides and brackets; +1 its other plain faces, +2 its tiles, +3 its stone, brick
+ * and columns; +4 the base itself (landmarkGates.ts draws it with this seed when the model is in). */
+export const PANMEN_UNDER = 811;
+/**
+ * 盘门's night lights (B204 夜景, the task's list): warm light on the tower's back (west, 「吴中锁钥」) only, inside the
+ * inner land gate from its west mouth, and two warm uplights on the ground either side of that mouth washing the wall;
+ * no fittings drawn, the rest dark. Three's x and z of the tower's middle and 1 when on; the frame's u as three's x, z.
+ */
+const PANMEN_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
+const PANMEN_U = { value: new THREE.Vector2(1, 0) };
+/**
+ * 盘门's walls weathered by day (B204 盲判第一轮后, landmarks.md 一级清单 第 12 项; pm_commons_07, _58): streaks of damp run
+ * down from under the parapets, the brick blotched darker here and lighter there, patches of yellow-brown rubble where it
+ * was mended, dark at the foot. On the upright stone faces in this box only (three's x0, z0, x1, z1: the barbican, the
+ * water gates and wall 7's first 70 m east of it); zero, none (?panmen=old).
+ */
+const PANMEN_WEATHER = { value: new THREE.Vector4(0, 0, 0, 0) };
+/** The two water gates (all granite), kept clear of the rubble patches: x0, z0, x1, z1 in three's x, z. */
+const PANMEN_WATER = { value: new THREE.Vector4(0, 0, 0, 0) };
+/** The inner land gate in the tower's frame (ramparts.ts PAN_BASES 盘门): u of its middle, its half width, its crown, the base's half width and height. */
+const PANMEN_DOOR = { u: 2.6, half: 2.1, crown: 5.3, W: 6.5, H: 8.2 };
+/** Where the two uplights stand along u, a metre outside each jamb. */
+const PANMEN_UPLIGHTS = [PANMEN_DOOR.u - PANMEN_DOOR.half - 1.0, PANMEN_DOOR.u + PANMEN_DOOR.half + 1.0];
+/**
+ * The red lanterns on the black lamp posts along 盘门's wall tops (B204 盲判第一轮后; pm_commons_05, _63): untextured faces
+ * under this seed glow after dark as the street lamps' heads do (landmarks.md 夜景规则: they count as street lamps).
+ */
+export const LANTERN_GLOW = PANMEN_UNDER + 20;
+/** Over the atlas pictures: the tiles the dark blue-grey of the other models'; the base's granite pale, its brick the wall's grey. */
+const PANMEN_TINTS: Readonly<Record<string, THREE.Color>> = {
+  tile: new THREE.Color('#a4a9b3'),
+  stone: new THREE.Color('#b8b6b2'),
+  granite: new THREE.Color('#e4e0d8'),
+  brick: new THREE.Color('#c2c2bd'),
+  column: new THREE.Color('#9a3a2c'),
+};
+/** Which atlas picture each of the model's materials takes (panmen.py names them). */
+const PANMEN_KINDS: Readonly<Record<string, number>> = {
+  stone: Facade.Stone, granite: Facade.Granite, brick: Facade.Stone, column: Facade.Granite,
+};
+/**
+ * Lays 盘门's model (beisiModel.ts panmenModel) on its base: the model's x along the frame's -u, its y along -w (the
+ * west, outside), so it is turned by the angle of -u; the origin on the ground at the base's middle.
+ */
+export function layPanmen(builder: MeshBuilder, ox: number, oy: number, ux: number, uy: number, parts: ModelPart[]): void {
+  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('flood') !== '0') PANMEN_FLOOD.value.set(ox, -oy, 1);
+  PANMEN_U.value.set(ux, -uy);
+  PANMEN_WEATHER.value.set(ox - 8, -(oy + 17), ox + 72, -(oy - 31));
+  PANMEN_WATER.value.set(ox - 1.5, -(oy - 13.1), ox + 19.5, -(oy - 30.6));
+  layPagodaModel(builder, ox, oy, Math.atan2(-uy, -ux), parts, ['soffit', 'bracket'], PANMEN_UNDER,
+    { plain: PANMEN_UNDER + 1, roof: PANMEN_UNDER + 2, stone: PANMEN_UNDER + 3 }, PANMEN_TINTS, PANMEN_KINDS);
+}
+
 // ----- 苏州博物馆 (ISSUES B202): the Blender model in place of addMuseum's 38 buildings -----
 /**
  * The museum's 38 buildings (style Museum) are one model (suzhou_museum.py), built from their footprints and roof boxes
@@ -886,10 +941,13 @@ const MUSEUM_HALL = '中央大厅';
 /** How many museum buildings the model was made from (suzhou_museum.py prints it: MUSEUM buildings 38). */
 const MUSEUM_BUILDINGS = 38;
 let museumWhole = false;
+/** 中央大厅's lobby (ISSUES B203), with the model only. */
+let museumLobby: MuseumHall | null = null;
 function checkMuseum(world: WorldData): void {
   const all = world.buildings.filter((b) => b.s === BuildingStyle.Museum);
   const halls = all.filter((b) => b.n != null && world.names[b.n] === MUSEUM_HALL && b.g);
   museumWhole = all.length === MUSEUM_BUILDINGS && halls.length === 1;
+  museumLobby = museumWhole && museumModel() ? museumHallOf(world) : null;
   if (!museumWhole && museumModel()) console.warn(`[buildings] 苏州博物馆: the map has ${all.length} museum buildings and ${halls.length} 中央大厅, the model was made from ${MUSEUM_BUILDINGS} and 1: drawing the old museum (run blender -b -P scripts/blender/suzhou_museum.py)`);
 }
 /**
@@ -917,12 +975,28 @@ const MUSEUM_KINDS: Readonly<Record<string, number>> = {};
  */
 const MUSEUM_GLASS = 801;
 const MUSEUM_GLASS_SEEDS: Readonly<Record<string, number>> = { pane: MUSEUM_GLASS, glass: MUSEUM_GLASS, lit: MUSEUM_GLASS + 1, front: MUSEUM_GLASS + 2 };
-function addMuseumModel(builder: MeshBuilder, b: BuildingData, parts: ModelPart[]): void {
+/**
+ * 中央大厅's lobby (ISSUES B203): its inner walls, ceilings, louvres and floor (MUSEUM_ROOM), and the skylight's frosted
+ * glass (MUSEUM_ROOM + 1). Under the roof the sun never reaches them: the shader gives them the daylight coming in by the
+ * glass walls and the skylight, and by night the lobby's warm lights (_77; the glass at the back already shows them).
+ */
+const MUSEUM_ROOM = 805;
+const MUSEUM_ROOM_SEEDS: Readonly<Record<string, number>> = { inwall: MUSEUM_ROOM, ceil: MUSEUM_ROOM, wood: MUSEUM_ROOM, woodback: MUSEUM_ROOM, sky: MUSEUM_ROOM + 1 };
+/** The lobby's surfaces carry how far north they are in the hall (its frame's v, -7 at the street front to 7 at the pond) for the night light. */
+function roomUv(hall: MuseumHall | null, ...xy: number[]): [number, number][] {
+  const v = (i: number) => (hall ? hall.local(xy[i * 2], xy[i * 2 + 1])[1] : 0);
+  return [[v(0), 0], [v(1), 0], [v(2), 0]];
+}
+/** How much of its own colour the lobby gives back by day (the light in by the glass and the skylight) and by night (its lamps). */
+const MUSEUM_DAYFILL = 0.35;
+const MUSEUM_NIGHTFILL = 0.5;
+function addMuseumModel(builder: MeshBuilder, b: BuildingData, parts: ModelPart[], hall: MuseumHall | null): void {
   const cx = b.g![0], cy = b.g![1];
   const at = (pos: Float32Array, k: number) => v3(cx + pos[k], cy - pos[k + 2], pos[k + 1]);
   for (const part of parts) {
     const kind = MUSEUM_KINDS[part.name] ?? Facade.None;
     const glass = MUSEUM_GLASS_SEEDS[part.name];
+    const room = MUSEUM_ROOM_SEEDS[part.name];
     const bay = kind ? FACADE_LAYOUT[kind].bay : 1;
     const color = MUSEUM_TINTS[part.name] ?? (kind ? TINT.neutral : part.color);
     const { pos, uv } = part;
@@ -930,10 +1004,104 @@ function addMuseumModel(builder: MeshBuilder, b: BuildingData, parts: ModelPart[
       const t = (k / 3) * 2;
       const surface: Surface | undefined = kind && uv
         ? { kind, seed: 5, uv: [[uv[t] / bay, uv[t + 1]], [uv[t + 2] / bay, uv[t + 3]], [uv[t + 4] / bay, uv[t + 5]]] }
-        : glass && uv ? { kind: 0, seed: glass, uv: [[uv[t], uv[t + 1]], [uv[t + 2], uv[t + 3]], [uv[t + 4], uv[t + 5]]] } : undefined;
+        : glass && uv ? { kind: 0, seed: glass, uv: [[uv[t], uv[t + 1]], [uv[t + 2], uv[t + 3]], [uv[t + 4], uv[t + 5]]] }
+        : room ? { kind: 0, seed: room, uv: roomUv(hall, cx + pos[k], cy - pos[k + 2], cx + pos[k + 3], cy - pos[k + 5], cx + pos[k + 6], cy - pos[k + 8]) } : undefined;
       builder.tri(at(pos, k), at(pos, k + 3), at(pos, k + 6), color, undefined, surface);
     }
   }
+  if (hall) addMuseumLobbyFloor(builder, b, hall);
+}
+
+/** The lobby's floor tiles (_15: dark blue-grey polished stone, a lighter band now and then), 0.8 m in the hall's frame. */
+const LOBBY_TILES = [new THREE.Color('#3b4149'), new THREE.Color('#434a53')];
+const LOBBY_BAND = new THREE.Color('#6d737a');
+/** The terrace (_73, _20): pale granite deck and edge, a low grey stone kerb and a dark steel rail on posts. */
+const TERRACE_STONE = new THREE.Color('#9a9c9b');
+const TERRACE_SIDE = new THREE.Color('#77797a');
+const TERRACE_RAIL = new THREE.Color('#4a4d50');
+/**
+ * 中央大厅's lobby floor and the terrace behind it over the pond (ISSUES B203), at the heights museumHall.ts gives the
+ * terrain (HALL_FLOOR, from surfaceLevels). The floor: the footprint's ring clipped into tiles in the hall's frame. The
+ * terrace: deck from the back wall out over the water, its sides down into the water, a kerb and a rail round it.
+ */
+function addMuseumLobbyFloor(builder: MeshBuilder, b: BuildingData, hall: MuseumHall): void {
+  const y = HALL_FLOOR;
+  // The footprint in the hall's frame, then each 0.8 m tile clipped to it (Sutherland–Hodgman against its convex hull:
+  // the ring's notches are a few centimetres, under the walls).
+  const pts: [number, number][] = [];
+  for (let i = 0; i < b.p.length; i += 2) pts.push(hall.local(b.p[i], b.p[i + 1]));
+  const hull = convexHull(pts);
+  const clip = (poly: [number, number][]): [number, number][] => {
+    let out = poly;
+    for (let i = 0; i < hull.length && out.length; i++) {
+      const [ax, ay] = hull[i], [bx, by] = hull[(i + 1) % hull.length];
+      const side = (p: [number, number]) => (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax);
+      const inp = out;
+      out = [];
+      for (let k = 0; k < inp.length; k++) {
+        const p = inp[k], q = inp[(k + 1) % inp.length], sp = side(p), sq = side(q);
+        if (sp >= 0) out.push(p);
+        if ((sp >= 0) !== (sq >= 0)) {
+          const t = sp / (sp - sq);
+          out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+        }
+      }
+    }
+    return out;
+  };
+  const T = 0.8;
+  for (let u = -6; u < 6; u += T) {
+    for (let v = -7.2; v < 7.2; v += T) {
+      const iu = Math.round(u / T), iv = Math.round(v / T);
+      const band = iv % 4 === 0;
+      const tile = clip([[u, v], [u + T, v], [u + T, v + T], [u, v + T]]);
+      if (tile.length < 3) continue;
+      const color = band ? LOBBY_BAND : LOBBY_TILES[(iu + iv) & 1];
+      const p = tile.map(([tu, tv]) => { const [x, yy] = hall.at(tu, tv); return v3(x, yy, y); });
+      for (let k = 1; k + 1 < p.length; k++) {
+        builder.tri(p[0], p[k + 1], p[k], color, UP, { kind: 0, seed: MUSEUM_ROOM, uv: [[tile[0][1], 0], [tile[k + 1][1], 0], [tile[k][1], 0]] });
+      }
+    }
+  }
+  // The terrace.
+  const P = (u: number, v: number, z: number) => { const [x, yy] = hall.at(u, v); return v3(x, yy, z); };
+  const U = TERRACE_U, V0 = 7.0, V1 = TERRACE_V, low = WATER_LEVEL - 0.4;
+  builder.quad(P(-U, V0, y), P(U, V0, y), P(U, V1, y), P(-U, V1, y), TERRACE_STONE, UP);
+  const sides: [number, number, number, number][] = [[-U, V1, U, V1], [U, V1, U, V0 - 0.5], [-U, V0 - 0.5, -U, V1]];
+  for (const [u0, v0, u1, v1] of sides) builder.quad(P(u0, v0, low), P(u1, v1, low), P(u1, v1, y), P(u0, v0, y), TERRACE_SIDE);
+  // Kerb (0.3 wide, 0.16 high) along the three water sides, and the rail: posts every metre or so and a top bar.
+  const K = 0.3, kz = y + 0.16, ru = U - RAIL_IN, rv = V1 - RAIL_IN, top = y + RAIL_TOP;
+  const kerb = (u0: number, v0: number, u1: number, v1: number) => {
+    const a = [P(u0, v0, y), P(u1, v0, y), P(u1, v1, y), P(u0, v1, y)], c = [P(u0, v0, kz), P(u1, v0, kz), P(u1, v1, kz), P(u0, v1, kz)];
+    builder.quad(c[0], c[1], c[2], c[3], TERRACE_STONE, UP);
+    for (let i = 0; i < 4; i++) builder.quad(a[i], a[(i + 1) % 4], c[(i + 1) % 4], c[i], TERRACE_SIDE);
+  };
+  kerb(-U, V1 - K, U, V1);
+  kerb(-U, 6.6, -U + K, V1 - K);
+  kerb(U - K, 6.6, U, V1 - K);
+  const bar = (u0: number, v0: number, u1: number, v1: number, z0: number, z1: number) => {
+    const a = [P(u0, v0, z0), P(u1, v0, z0), P(u1, v1, z0), P(u0, v1, z0)], c = [P(u0, v0, z1), P(u1, v0, z1), P(u1, v1, z1), P(u0, v1, z1)];
+    builder.quad(c[0], c[1], c[2], c[3], TERRACE_RAIL, UP);
+    for (let i = 0; i < 4; i++) builder.quad(a[i], a[(i + 1) % 4], c[(i + 1) % 4], c[i], TERRACE_RAIL);
+  };
+  const w = 0.03;
+  bar(-ru - w, rv - w, ru + w, rv + w, top - 0.05, top);
+  bar(-ru - w, 6.6, -ru + w, rv + w, top - 0.05, top);
+  bar(ru - w, 6.6, ru + w, rv + w, top - 0.05, top);
+  const posts: [number, number][] = [];
+  for (let k = 0; k <= 6; k++) posts.push([-ru + (2 * ru * k) / 6, rv]);
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) posts.push([s * ru, 6.8 + ((rv - 6.8) * k) / 3]);
+  for (const [pu, pv] of posts) bar(pu - w, pv - w, pu + w, pv + w, kz, top - 0.05);
+}
+
+/** Convex hull of points (monotone chain), counter-clockwise. */
+function convexHull(pts: [number, number][]): [number, number][] {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: [number, number][] = [], upper: [number, number][] = [];
+  for (const q of p) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop(); lower.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop(); upper.push(q); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
 
 /** A square footprint's turn off the axes (-45° to 45°): the mean of its sides' angles, each folded to a quarter turn. */
@@ -1812,7 +1980,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
   if (b.s === BuildingStyle.Museum) {
     const museum = museumWhole ? museumModel() : null;
     if (museum) {
-      if (name === MUSEUM_HALL && builder !== DISCARD) addMuseumModel(builder, b, museum);
+      if (name === MUSEUM_HALL && builder !== DISCARD) addMuseumModel(builder, b, museum, museumLobby);
       return;
     }
     addMuseum(builder, b, name === MUSEUM_HALL);
@@ -2690,6 +2858,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uRuiguangDim: RUIGUANG_DIM,
     uSanqingFlood: SANQING_FLOOD,
     uSanqingFront: SANQING_FRONT,
+    uPanmenFlood: PANMEN_FLOOD,
+    uPanmenWeather: PANMEN_WEATHER,
+    uPanmenWater: PANMEN_WATER,
+    uPanmenU: PANMEN_U,
     ...shopLightUniforms(),
     uFacadeLayout: { value: facadeLayoutUniform() },
     uFacadeBay: { value: facadeBayUniform() },
@@ -2724,6 +2896,10 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform float uRuiguangDim;
         uniform vec3 uSanqingFlood;
         uniform vec2 uSanqingFront;
+        uniform vec3 uPanmenFlood;
+        uniform vec4 uPanmenWeather;
+        uniform vec4 uPanmenWater;
+        uniform vec2 uPanmenU;
         uniform sampler2D uGlowMap2;
         uniform sampler2D uGlossMap;
         uniform sampler2D uGlossMap2;
@@ -2772,6 +2948,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         `#include <color_fragment>
         vec3 facadeGlow = vec3(0.0);
         vec3 trimGlow = vec3(0.0);
+        float streetLampK = 1.0;   // 0 indoors (苏州博物馆's lobby, B203: the street lamps' light would come through its walls)
         float facadeGloss = 0.0;
         // The relief's tilt of the normal (normal_fragment_maps) and the sun's self-shadow in its hollows (lights_fragment_begin).
         vec3 facadeDN = vec3(0.0);
@@ -3228,6 +3405,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // behind a mirror by day, a little lighter up under its ceiling (_73: not a black board); MUSEUM_GLASS + 1, the
           // back of 中央大厅, by night the lit hall through it (_77): warm, brighter up toward the wood ceiling, a row of
           // lights under it, people dark against the lower half; the high triangle over it dimmer.
+          // (B203: from inside the lobby the glass is clear, the courtyard and the sky through it, not the painted room.)
+          if (!gl_FrontFacing) discard;
           facadeGloss = 1.0;
           float mz = vFUV.y, mx = vFUV.x;
           diffuseColor.rgb = vec3(0.05, 0.055, 0.06) * (1.0 + 0.8 * smoothstep(3.0, 5.2, mz));
@@ -3254,6 +3433,19 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             trimGlow += room * 1.15 * uLamps;
             diffuseColor.rgb *= 1.0 - 0.7 * uLamps;
           }
+        } else if (vFacade.x < 0.5 && abs(vFacade.y - ${(MUSEUM_ROOM + 0.5).toFixed(1)}) < 1.0) {
+          // 中央大厅's lobby (ISSUES B203; _15): under the roof the sun's shadow leaves it only the sky's ambient, darker
+          // than the bright room in the photograph; by day the light from the glass walls and the skylight (its frosted
+          // glass, MUSEUM_ROOM + 1, bright itself); by night the lobby's warm lights (_77), the skylight dim.
+          // (By night the lamps light the back half, toward the pond and the glowing glass; the street half, seen through
+          // the open front doors, is left dim: landmarks.md, the street side unlit. vFUV.x: the hall's v, -7 front to 7 back.)
+          bool skylight = vFacade.y > ${(MUSEUM_ROOM + 0.5).toFixed(1)};
+          streetLampK = 0.0;
+          float backHalf = mix(0.06, 1.0, smoothstep(1.0, 7.0, vFUV.x));
+          trimGlow += diffuseColor.rgb * (skylight ? 1.2 : ${MUSEUM_DAYFILL.toFixed(2)}) * (1.0 - uLamps);
+          trimGlow += diffuseColor.rgb * (skylight ? vec3(0.25, 0.22, 0.18) : vec3(1.0, 0.82, 0.6) * ${MUSEUM_NIGHTFILL.toFixed(2)} * backHalf) * uLamps;
+          // (Indoors the night sky's ambient doesn't reach: the unlit front of the lobby darker than the plaster outside.)
+          if (!skylight) diffuseColor.rgb *= 1.0 - 0.75 * uLamps * (1.0 - backHalf);
         }${realFootShade()}`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -3326,13 +3518,75 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // wall's colour upward (night only) so the light reads as thrown from below.
           if (side) diffuseColor.rgb *= 1.0 - 0.55 * uLamps * smoothstep(1.5, 4.4, vLampW.y);
         }
+        // 盘门's walls weathered (PANMEN_WEATHER): along the face (al) and up it (h); the wall tops at ${PANMEN_DOOR.H.toFixed(1)}.
+        if (uPanmenWeather.z != 0.0 && abs(vFacade.x - ${Facade.Stone.toFixed(1)}) < 0.5 && abs(vLampN.y) < 0.35 && vLampW.y > -1.7 && vLampW.y < 10.3
+            && vLampW.x > uPanmenWeather.x && vLampW.x < uPanmenWeather.z && vLampW.z > uPanmenWeather.y && vLampW.z < uPanmenWeather.w) {
+          vec2 nn = normalize(vLampN.xz + vec2(1e-4));
+          float al = dot(vLampW.xz, vec2(-nn.y, nn.x)), h = vLampW.y, top = ${PANMEN_DOOR.H.toFixed(1)};
+          // Streaks: narrow columns of damp, each its own length, fading out downward and ragged at their sides.
+          float len = 1.2 + 5.0 * facadeNoise(vec2(al * 0.7, 2.5), 832.0);
+          float col = facadeNoise(vec2(al * 2.2, h * 0.15), 831.0) * 0.75 + facadeNoise(vec2(al * 6.0, h * 0.4), 835.0) * 0.25;
+          float streak = smoothstep(0.52, 0.72, col) * smoothstep(top - len, top - 0.35 * len, h) * step(h, top + 0.05);
+          // Blotches, and the foot dark from the damp ground and the water.
+          float blotch = facadeNoise(vec2(al * 0.32, h * 0.42), 833.0);
+          float foot = 1.0 - smoothstep(-0.3, 1.4, h);
+          // Rubble patches (a few, between 1 and 6.5 m up): the brick's grey turned a yellow-brown.
+          // (Ragged at the edge stone by stone, and each stone its own shade.)
+          float edge = facadeNoise(vec2(al * 5.0, h * 6.5), 836.0) - 0.5;
+          float rub = smoothstep(0.785, 0.8, facadeNoise(vec2(al * 0.5, h * 0.62), 834.0) + 0.07 * edge) * step(1.0, h) * step(h, 6.5);
+          // (Not on the water gates: on their pale granite they read as yellow smears.)
+          if (vLampW.x > uPanmenWater.x && vLampW.x < uPanmenWater.z && vLampW.z > uPanmenWater.y && vLampW.z < uPanmenWater.w) rub = 0.0;
+          diffuseColor.rgb *= (1.0 - 0.42 * streak) * (0.86 + 0.24 * blotch) * (1.0 - 0.22 * foot);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 0.96, 0.74) * (0.85 + 0.4 * (edge + 0.5)), rub);
+        }
+        // 盘门 at night (B204 夜景): only the tower's back (west, 「吴中锁钥」) lit warm, inside the inner land gate from
+        // its west mouth, and two warm uplights on the ground by that mouth washing the wall up; nothing else (seeds
+        // 811–815: the model's faces 811–814, the base 815).
+        if (uLamps > 0.01 && uPanmenFlood.z > 0.0 && abs(vFacade.y - ${(PANMEN_UNDER + 2).toFixed(1)}) < 2.6 && distance(vLampW.xz, uPanmenFlood.xy) < 16.0) {
+          vec2 dq = vLampW.xz - uPanmenFlood.xy;
+          vec2 wq = vec2(uPanmenU.y, -uPanmenU.x);   // the frame's w (east, the courtyard) in three's x, z
+          float mu = dot(dq, uPanmenU), mw = dot(dq, wq), h = vLampW.y;
+          vec2 nq = vLampN.xz;
+          float west = -dot(nq, wq);                 // how much a face looks west
+          bool under = vFacade.x < 0.5 && abs(vFacade.y - ${PANMEN_UNDER.toFixed(1)}) < 0.5;
+          bool tiles = abs(vFacade.y - ${(PANMEN_UNDER + 2).toFixed(1)}) < 0.5;
+          vec3 warm = vec3(1.0, 0.72, 0.4);
+          // (盲判第一轮后: the base's own faces, 815, never take the tower's light; its west face's top few cm did, a
+          // bright line along the wall under the parapet.)
+          bool baseFace = abs(vFacade.y - ${(PANMEN_UNDER + 4).toFixed(1)}) < 0.5;
+          float flood = 0.0;
+          vec3 lit = diffuseColor.rgb;
+          if (!baseFace && h > ${(PANMEN_DOOR.H - 0.05).toFixed(2)}) {
+            // The tower: its west faces, the undersides of its west eaves and its west slopes of tiles, warm gold
+            // (pm_commons_04: the red woodwork reads gold-white under the lights, not red; 盲判第一轮后).
+            lit = mix(diffuseColor.rgb, vec3(0.72, 0.6, 0.44), 0.45);
+            warm = vec3(1.0, 0.71, 0.33) * 0.75;
+            // (盲判第二轮后: the hip ends' undersides west of the middle took it too, and showed round the lower eaves' corners
+            // from the courtyard: only the west eaves' own undersides, short of the hip ends round the corners.)
+            if (under) flood = 0.55 * (1.0 - smoothstep(-2.2, -1.2, mw)) * (1.0 - smoothstep(4.8, 5.8, abs(mu)));   // (the lower storey 5.4 m each way, ramparts.ts PAN_TOWER.hl)
+            else if (tiles) flood = 0.28 * smoothstep(0.1, 0.5, west) * (1.0 - smoothstep(-0.5, 1.0, mw));
+            else flood = 0.75 * smoothstep(0.25, 0.8, west) * (1.0 - smoothstep(-0.5, 1.0, mw)) * mix(1.0, 0.6, smoothstep(${PANMEN_DOOR.H.toFixed(1)}, ${(PANMEN_DOOR.H + 7.5).toFixed(1)}, h));
+          } else {
+            // Inside the gateway: the vault and the jambs, full at the west mouth, gone by the middle.
+            bool inGate = abs(mu - ${PANMEN_DOOR.u.toFixed(2)}) < ${PANMEN_DOOR.half.toFixed(2)} + 0.05 && abs(mw) < ${PANMEN_DOOR.W.toFixed(2)} - 0.03 && h < ${PANMEN_DOOR.crown.toFixed(2)} + 0.05;
+            if (inGate) flood = 0.85 * (1.0 - smoothstep(-${PANMEN_DOOR.W.toFixed(2)}, 0.5, mw));
+            // The west face either side of the mouth: two lamps on the ground, only a pool of light round each foot on
+            // the brick (pm_commons_04; 盲判第一轮后: the wedges washed up most of the wall), the wall above all but dark.
+            else if (west > 0.6 && mw < -${PANMEN_DOOR.W.toFixed(2)} + 0.3) {
+              ${PANMEN_UPLIGHTS.map((u) => `{ float d = length(vec2(mu - ${u.toFixed(2)}, h * 1.25)); flood += 0.9 * (1.0 - smoothstep(0.2, 1.3, d)) + 0.1 * (1.0 - smoothstep(0.5, 1.8, abs(mu - ${u.toFixed(2)}))) * (1.0 - smoothstep(0.8, 3.5, h)); }`).join('\n              ')}
+            }
+          }
+          totalEmissiveRadiance += lit * warm * flood * uLamps;
+        }
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_SEED.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.8, 0.54) * 1.2 * uLamps;
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${TRIM_GOLD.toFixed(1)}) < 0.5) totalEmissiveRadiance += vec3(1.0, 0.72, 0.16) * 1.5 * uLamps;
+        // 盘门's lamp posts' red lanterns, lit with the street lamps (LANTERN_GLOW).
+        if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${LANTERN_GLOW.toFixed(1)}) < 0.5) totalEmissiveRadiance += (diffuseColor.rgb * vec3(2.4, 1.5, 1.2) + vec3(0.35, 0.12, 0.05)) * uLamps;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
         // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
-        if (uLamps > 0.01) totalEmissiveRadiance += diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
+        if (uLamps > 0.01) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
         // The lit shopfronts' light on the paving before them (lampLight.ts SHOP_LIGHT, ISSUES B173).
-        if (abs(vLampN.y) >= 0.5) totalEmissiveRadiance += diffuseColor.rgb * uShopTint * shopGroundAt(vLampW.xz) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${SHOP_GROUND.toFixed(2)};`)
+        if (abs(vLampN.y) >= 0.5) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uShopTint * shopGroundAt(vLampW.xz) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${SHOP_GROUND.toFixed(2)};`)
       // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
       // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
       .replace('#include <opaque_fragment>', `

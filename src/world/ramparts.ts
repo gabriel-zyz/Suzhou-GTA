@@ -31,6 +31,8 @@ export interface GateBase {
   bottom?: number;
   /** No name plaque (the pieces of 盘门's barbican and water gates other than the gate itself). */
   plaque?: false;
+  /** The tower's size when not TOWER's (盘门's, at 0.7 of the real one, B204). */
+  towerSize?: TowerSize;
 }
 /** 相门: on the wall, standing out 3 m from it each side, one gateway for people (娄门 the same). */
 const XIANG_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 3, H: CITY_WALL.height, doors: [[0, 2.6, 4.4]], plinth: 0 };
@@ -47,23 +49,30 @@ const PING_BASE: GateBase = { half: 15, W: CITY_WALL.foot + 1.5, H: CITY_WALL.he
 /** 胥门 (Ming, 百度全景 2017-05): one arch through the old wall, no tower. */
 const XU_BASE: GateBase = { half: 7, W: CITY_WALL.foot + 0.6, H: CITY_WALL.height, doors: [[0, 2.2, 3.2]], plinth: 0, tower: false };
 /**
- * 盘门 (ISSUES B56; satellite, OSM and zh.wikipedia, no panorama inside the scenic area): a square barbican, its
- * outer land gate on the east side under the tower, the inner one on the north side; two water gates 16 m apart
- * across the canal, low arches springing just above the ground, the walls down into the water.
+ * 盘门 (ISSUES B56, layout B204 甲; satellite, OSM, zh.wikipedia, landmarks.md「盘门景区」): a square barbican, the tower's
+ * base on its west wall over the inner land gate (the big brick arch, 4.2 m wide and 5.3 m to the crown), the small
+ * outer land gate in its east wall towards the north end (2.6 × 2.7 m, granite); two water gates across the canal
+ * south of it 5 m apart, all granite, the outer one thin and high (6 m to the crown), the inner one deep and low (4 m),
+ * the walls down into the water. The tower at 0.7 of the real one (15.5 × 8.7 m, 11.3 m high).
  */
-const PAN_PIECE = { half: 11, W: 3, H: CITY_WALL.height, plinth: 0, bottom: -1.6, tower: false, plaque: false } as const;
+const PAN_PIECE = { half: 9, W: 2.5, H: CITY_WALL.height, plinth: 0, bottom: -1.6, tower: false, plaque: false } as const;
+/** 盘门's tower, 0.7 of the real one: about 11 × 6 m and 8 m to the ridge (the model, scripts/blender/panmen.py, to the same). */
+export const PAN_TOWER: TowerSize = { hl: 5.4, hw: 3.0, low: 3.2, upHl: 4.4, upHw: 2.2, up: 2.4, plinth: 0.3 };
 const PAN_BASES: Record<string, GateBase> = {
-  盘门: { half: 11, W: 6.5, H: CITY_WALL.height, doors: [[-4.5, 2.6, 4.4]], plinth: 0, bottom: -1.6 },
-  盘门瓮城北: { ...PAN_PIECE, doors: [[-5.8, 2.2, 3.2]] },
-  盘门瓮城西: { ...PAN_PIECE, doors: [] },
+  盘门: { half: 14, W: 6.5, H: CITY_WALL.height, doors: [[2.6, 2.1, 3.2]], plinth: 0, bottom: -1.6, towerSize: PAN_TOWER },
+  盘门瓮城北: { ...PAN_PIECE, doors: [] },
+  盘门瓮城东: { ...PAN_PIECE, half: 14, doors: [[1.4, 1.3, 1.4]], plinth: 1.2 },
   盘门瓮城南: { ...PAN_PIECE, doors: [] },
-  盘门水门外: { ...PAN_PIECE, half: 8, doors: [[-3, 3.0, 0.4]] },
-  盘门水门内: { ...PAN_PIECE, half: 8, doors: [[-4, 3.0, 0.4]] },
+  盘门水门外: { ...PAN_PIECE, half: 8, W: 1.5, doors: [[0, 3.0, 3.0]], plinth: CITY_WALL.height },
+  盘门水门内: { ...PAN_PIECE, half: 8, W: 4, doors: [[0, 3.0, 1.0]], plinth: CITY_WALL.height },
 };
 const BASES: Record<string, GateBase> = { 阊门: CHANG_BASE, 金门: JIN_BASE, 平门: PING_BASE, 胥门: XU_BASE, ...PAN_BASES };
 export const baseOf = (name: string): GateBase => BASES[name] ?? XIANG_BASE;
 /** The tower: half length and depth of the lower storey, its height; the upper storey's; its granite plinth's height. */
 export const TOWER = { hl: 9, hw: 5.3, low: 4.3, upHl: 7.4, upHw: 3.9, up: 3.3, plinth: 0.45 };
+export type TowerSize = typeof TOWER;
+/** A base's tower size. */
+export const towerOf = (base: GateBase): TowerSize => base.towerSize ?? TOWER;
 /** How far the tower's granite plinth reaches past its lower storey. */
 export const TOWER_PLINTH_PAD = 1.2;
 
@@ -86,6 +95,44 @@ function onBase(towers: Tower[], x: number, y: number, pad = 0): Tower | null {
     if (Math.abs(dx * t.f.ux + dy * t.f.uy) <= t.base.half + pad && Math.abs(-dx * t.f.uy + dy * t.f.ux) <= t.base.W + pad) return t;
   }
   return null;
+}
+
+/**
+ * Where another base as high as this one abuts its face on side `sg` (+1: +w), the stretches along u (B204: 盘门's
+ * barbican, its pieces meeting at the corners and the water gates on the south piece): there the face's parapet stays
+ * open and the walkway carries on into the other base's (the drawing and the pads both go by this).
+ */
+export function baseJoins(t: Tower, towers: Tower[], sg: number, walls: readonly WallRun[] = []): [number, number][] {
+  const { half, W, H } = t.base, out: [number, number][] = [];
+  let run: number | null = null;
+  const STEP = 0.1;
+  // (盲判第二轮后: a wall's walkway ending against this face joins it too, as 城墙 7 does 盘门瓮城东: wallRuns.)
+  const ends: { p: number[]; out: number }[] = [];
+  if (Math.abs(H - CITY_WALL.height) <= 0.3) for (const { line, runs, free } of walls) runs.forEach(([r0, r1], ri) => {
+    for (const [s, out, k] of [[r0, -1, 0], [r1, 1, 1]] as const) {
+      if (free[ri][k]) continue;
+      const p = [0, 0, 0, 0];
+      sampleAt(line, s, p);
+      ends.push({ p, out });
+    }
+  });
+  const onWallEnd = (x: number, y: number) => ends.some(({ p, out }) => {
+    const dx = x - p[0], dy = y - p[1], du = (dx * p[2] + dy * p[3]) * out, dw = -dx * p[3] + dy * p[2];
+    return du >= -1 && du <= 0.5 && dw >= -CITY_WALL.top + PARAPET_T.outer && dw <= CITY_WALL.top - PARAPET_T.inner;
+  });
+  for (let k = 0; k <= Math.round((2 * half) / STEP); k++) {
+    const u = -half + k * STEP;
+    const [x, y] = at(t.f, u, sg * (W + 0.3));
+    const on = k < Math.round((2 * half) / STEP) && (onWallEnd(x, y) || towers.some((o) => {
+      if (o === t || Math.abs(o.base.H - H) > 0.3) return false;
+      const dx = x - o.f.ox, dy = y - o.f.oy, ou = dx * o.f.ux + dy * o.f.uy, ow = -dx * o.f.uy + dy * o.f.ux;
+      return Math.abs(ou) <= o.base.half && ow >= -o.base.W + PARAPET_T.outer && ow <= o.base.W - PARAPET_T.inner;
+    }));
+    if (on && run === null) run = u;
+    // (A sliver narrower than a person, where a base only touches another's corner, keeps its parapet.)
+    if (!on && run !== null) { if (u - run >= 1.2) out.push([run, u]); run = null; }
+  }
+  return out;
 }
 
 /** The stairs up one wall: at sTop along it the landing's end, the flight going on down in `dir` along the wall, on `side` of it (+1 left). */
@@ -132,6 +179,14 @@ export function wallRuns(world: WorldData): WallRun[] {
       from = Math.max(from, b);
     }
     if (from < line.length) runs.push([from, line.length]);
+    // 盘门 (B204 盲判第二轮后): 城墙 7 ends inside the barbican's east wall (盘门瓮城东), narrower than it: its walkway and
+    // parapets stop at that wall's outer face, not 2 m on through its crenels; the two walkways meet there (baseJoins).
+    const pan = towers.filter((t) => t.name in PAN_BASES);
+    const inPan = (s: number) => { sampleAt(line, s, p); return !!onBase(pan, p[0], p[1], -0.05); };
+    for (const r of runs) {
+      while (r[1] - r[0] > 1 && inPan(r[1])) r[1] -= 0.05;
+      while (r[1] - r[0] > 1 && inPan(r[0])) r[0] += 0.05;
+    }
     // An end is free unless a gate's base is right there (a cut, or a wall starting just inside one).
     const free = runs.map(([r0, r1]) => [r0, r1].map((s, k) => {
       sampleAt(line, s, p);
@@ -187,8 +242,8 @@ export function rampartPads(world: WorldData): Pad[] {
   const { height: H, top } = CITY_WALL;
   const pads: Pad[] = [];
   const t0 = [0, 0, 0, 0], t1 = [0, 0, 0, 0];
-  const towers = towersOf(world);
-  for (const { line, runs, free } of wallRuns(world)) {
+  const towers = towersOf(world), walls = wallRuns(world);
+  for (const { line, runs, free } of walls) {
     runs.forEach(([r0, r1], ri) => {
       const st = stations(line.length, [r0, r1]).filter((s) => s >= r0 - 0.01 && s <= r1 + 0.01);
       for (let i = 0; i + 1 < st.length; i++) {
@@ -217,8 +272,13 @@ export function rampartPads(world: WorldData): Pad[] {
   for (const t of towers) {
     const { half, W, H: bh } = t.base;
     pads.push({ f: t.f, u0: -half, u1: half, w0: -W + PARAPET_T.outer, w1: W - PARAPET_T.inner, h0: bh, h1: bh });
+    // Through the parapet where another base joins on (B204), a little into it.
+    for (const sg of [-1, 1]) for (const [a, b] of baseJoins(t, towers, sg, walls)) {
+      const [w0, w1] = sg > 0 ? [W - PARAPET_T.inner - 0.05, W + 0.05] : [-W - 0.05, -W + PARAPET_T.outer + 0.05];
+      pads.push({ f: t.f, u0: a, u1: b, w0, w1, h0: bh, h1: bh });
+    }
     if (t.base.tower !== false) {
-      const pu = TOWER.hl + TOWER_PLINTH_PAD, pw = TOWER.hw + TOWER_PLINTH_PAD, ph = bh + TOWER.plinth;
+      const T = towerOf(t.base), pu = T.hl + TOWER_PLINTH_PAD, pw = T.hw + TOWER_PLINTH_PAD, ph = bh + T.plinth;
       pads.push({ f: t.f, u0: -pu, u1: pu, w0: -pw, w1: pw, h0: ph, h1: ph });
     }
   }

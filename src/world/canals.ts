@@ -98,22 +98,27 @@ function addBox(
 
 /** A level footbridge's steps (平江河's lanes, B129): riser height. */
 const RISER = 0.16;
-/** Where a level footbridge's flights rise a step (walking height crossing a multiple of RISER). */
+/** Where the deck is drawn in steps: a level footbridge's flights on land; 吴门桥's (Deck.flights, B204) all the way up. */
+function stepped(d: Deck, s: number): boolean {
+  if (d.flights !== undefined) return Math.abs(s - d.crest) > d.flights;
+  return !!d.plateau && (s < d.s0 || s > d.s1);
+}
+/** Where a footbridge's flights rise a step (walking height crossing a multiple of RISER). */
 function riserStations(d: Deck): number[] {
   const out: number[] = [];
   const L = d.line.length, step = 0.02;
   let prev = Math.floor((deckHeight(d, 0) - DECK_BASE) / RISER + 1e-6);
   for (let s = step; s <= L; s += step) {
     const k = Math.floor((deckHeight(d, s) - DECK_BASE) / RISER + 1e-6);
-    if (k !== prev && (s < d.s0 || s > d.s1)) out.push(s);
+    if (k !== prev && stepped(d, s)) out.push(s);
     prev = k;
   }
   return out;
 }
-/** The deck's top as drawn: a level footbridge's flights in square steps (its walking height stays a smooth slope). */
+/** The deck's top as drawn: a footbridge's flights in square steps (its walking height stays a smooth slope). */
 function drawnHeight(d: Deck, s: number): number {
   const h = deckHeight(d, s);
-  if (!d.plateau || (s >= d.s0 && s <= d.s1)) return h;
+  if (!stepped(d, s)) return h;
   return DECK_BASE + RISER * Math.floor((h - DECK_BASE) / RISER + 1e-6);
 }
 
@@ -132,7 +137,8 @@ function deckStations(d: Deck): number[] {
   // A level deck sloped to the street at its ends (Deck.ends): a vertex at each slope's top.
   if (d.ends) st.push(deckRamp(d), L - deckRamp(d));
   // A level footbridge's flights (B129): a station each side of every riser, so the steps stand square.
-  if (d.plateau) for (const s of riserStations(d)) st.push(s - 0.01, s + 0.01);
+  if (d.plateau || d.flights !== undefined) for (const s of riserStations(d)) st.push(s - 0.01, s + 0.01);
+  if (d.flights !== undefined) st.push(d.crest - d.flights, d.crest + d.flights);
   st.sort((a, b) => a - b);
   const out: number[] = [];
   for (const s of st) {
@@ -152,6 +158,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   const st = deckStations(d);
   const n = st.length;
   const px: number[] = [], py: number[] = [], tx: number[] = [], ty: number[] = [], top: number[] = [];
+  // (The parapet's top runs smooth over the steps: 吴门桥's, B204.)
+  const smooth: number[] = [];
   const t0 = [0, 0, 0, 0], t1 = [0, 0, 0, 0];
   for (const s of st) {
     sampleAt(d.line, s, t0);
@@ -167,6 +175,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     tx.push(ax / al);
     ty.push(ay / al);
     top.push(drawnHeight(d, s) + DECK_SKIN);
+    smooth.push(deckHeight(d, s) + DECK_SKIN);
   }
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
@@ -214,7 +223,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
       const sg = side === 0 ? 1 : -1;
       // (A moat bridge's parapet is panels or a plinth here; its posts and lattice come below.)
       const rail = inRail(side, sm) ? (style ? style.wall : d.rail) : 0;
-      const ta = top[i] + rail, tb = top[j] + rail;
+      const [ra0, rb0] = d.flights !== undefined ? [smooth[i], smooth[j]] : [top[i], top[j]];
+      const ta = ra0 + rail, tb = rb0 + rail;
       const out = v3(-ty[i] * sg, tx[i] * sg);
       if (style && wet(sm)) {
         // The girder's face, then the parapet above it.
@@ -270,6 +280,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const sg = side === 0 ? 1 : -1;
     const r = d.rails[side];
     const lat = (sg * (inner + outer)) / 2;
+    // (吴门桥's parapet is plain solid stone, no posts: pm_commons_65, B204.)
+    if (d.flights !== undefined) continue;
     for (let k = 0; k < r.length; k += 2) {
       const ra = r[k], rb = r[k + 1];
       if (rb - ra < 0.4) continue;
@@ -300,6 +312,79 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   }
   if (d.tied) addTiedArches(chunkAt, d, seed);
   if (d.lanes) addMoatFurniture(chunkAt, d);
+  if (d.flights !== undefined) addWumenWeathering(chunkAt, d, outer, seed);
+}
+
+// ---------- 吴门桥 (B204 盲判第一轮后, landmarks.md 一级清单：盘门景区 第 16 项; pm_commons_55) ----------
+const WUMEN_DAMP = new THREE.Color('#77786b');
+const WUMEN_STREAK = new THREE.Color('#c2beb3');
+const WUMEN_GRASS = ['#5f7a37', '#738b42', '#4f6a2e', '#86984c'].map((c) => new THREE.Color(c));
+
+/**
+ * The old granite of its side walls: blackened from the waterline up, dark streaks run down from under the parapet,
+ * tufts of grass in the joints. (The name slab on the north flight is a board: landmarkGates.ts buildGateSigns.)
+ */
+function addWumenWeathering(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, outer: number, seed: number): void {
+  let a = (seed * 2654435761 + 977) >>> 0;
+  const rnd = () => ((a = (Math.imul(a, 1664525) + 1013904223) >>> 0), a / 4294967296);
+  const L = d.line.length, t = [0, 0, 0, 0];
+  const Q = (s: number, lat: number, y: number) => {
+    sampleAt(d.line, s, t);
+    return v3(t[0] - t[3] * lat, t[1] + t[2] * lat, y);
+  };
+  const archAt = (s: number) => d.arches.find((r) => Math.abs(s - r.m) < r.half + 0.4);
+  const wet = (s: number) => s > d.s0 && s < d.s1;
+  // How low the wall goes at s: the arch's ring, the water, or the ground.
+  const low = (s: number) => {
+    const r = archAt(s);
+    if (r) return (archUnderside(r, Math.min(Math.max(s, r.m - r.half + 0.01), r.m + r.half - 0.01)) ?? ARCH_SPRING) + 0.5;
+    return wet(s) ? WATER_LEVEL : 0.05;
+  };
+  const railAt = (side: number, s: number) => {
+    const r = d.rails[side];
+    for (let i = 0; i < r.length; i += 2) if (s > r[i] && s < r[i + 1]) return d.rail;
+    return 0;
+  };
+  const uv = (s: number, y: number): [number, number] => [s / STONE_BAY, y + V0];
+  const chunk = (s: number) => (sampleAt(d.line, s, t), chunkAt(t[0], t[1]));
+  for (const side of [0, 1]) {
+    const sg = side === 0 ? 1 : -1, lat = sg * (outer + 0.012);
+    const out = (s: number) => (sampleAt(d.line, s, t), v3(-t[3] * sg, t[2] * sg));
+    // The dark band from the water up, ragged along its top.
+    const step = 0.8, ph = rnd() * 6;
+    for (let s = d.s0; s < d.s1 - 0.01; s += step) {
+      const s1 = Math.min(s + step, d.s1);
+      if (archAt(s) || archAt(s1)) continue;
+      const h0 = WATER_LEVEL + 0.45 + 0.25 * Math.sin(s * 0.9 + ph) + 0.12 * Math.sin(s * 3.1), h1 = WATER_LEVEL + 0.45 + 0.25 * Math.sin(s1 * 0.9 + ph) + 0.12 * Math.sin(s1 * 3.1);
+      const b = chunk(s);
+      b.quad(Q(s, lat, WATER_LEVEL - 0.1), Q(s1, lat, WATER_LEVEL - 0.1), Q(s1, lat, h1), Q(s, lat, h0), WUMEN_DAMP, out(s),
+        { kind: Facade.Stone, seed, uv: [uv(s, WATER_LEVEL - 0.1), uv(s1, WATER_LEVEL - 0.1), uv(s1, h1), uv(s, h0)] });
+    }
+    // Streaks down from under the parapet's coping.
+    for (let k = 0, m = Math.round(L / 1.4); k < m; k++) {
+      const c = 0.8 + rnd() * (L - 1.6), wd = 0.2 + rnd() * 0.45, sa = c - wd / 2, sb = c + wd / 2;
+      const ta = deckHeight(d, sa) + DECK_SKIN + railAt(side, sa) * 0.7, tb = deckHeight(d, sb) + DECK_SKIN + railAt(side, sb) * 0.7;
+      const bot = Math.max(low(c) + 0.1, Math.min(ta, tb) - (0.8 + rnd() * 3.2));
+      if (Math.min(ta, tb) - bot < 0.5 || Math.max(low(sa), low(sb)) > bot - 0.05) continue;
+      const ba = c - wd * (0.1 + 0.2 * rnd()), bb = c + wd * (0.1 + 0.2 * rnd());
+      const b = chunk(c);
+      b.quad(Q(sa, lat, ta), Q(sb, lat, tb), Q(bb, lat, bot), Q(ba, lat, bot), WUMEN_STREAK.clone().multiplyScalar(0.9 + 0.15 * rnd()), out(c),
+        { kind: Facade.Stone, seed, uv: [uv(sa, ta), uv(sb, tb), uv(bb, bot), uv(ba, bot)] });
+    }
+    // Grass in the joints: a few blades fanned out from a crack.
+    for (let k = 0, m = Math.round(L / 2.2); k < m; k++) {
+      const c = 0.6 + rnd() * (L - 1.2), lo = low(c) + 0.15, hi = deckHeight(d, c) + DECK_SKIN + railAt(side, c) - 0.05;
+      if (hi - lo < 0.3) continue;
+      const y = lo + rnd() * (hi - lo), b = chunk(c);
+      const n = out(c), size = 0.14 + rnd() * 0.18;
+      for (let j = 0; j < 5; j++) {
+        const ang = -1.0 + (j / 4) * 2.0 + (rnd() - 0.5) * 0.3, len = size * (0.6 + 0.6 * rnd());
+        // (Close to the wall's plane, so they take the light as it does: sticking straight out they came out black slits.)
+        const tip = Q(c + Math.sin(ang) * len * 0.8, sg * (outer + 0.012 + len * 0.18), y + Math.cos(ang) * len);
+        b.tri(Q(c - 0.02, lat, y), Q(c + 0.02, lat, y), tip, WUMEN_GRASS[Math.floor(rnd() * WUMEN_GRASS.length)], n);
+      }
+    }
+  }
 }
 
 /** Lane lines: 2 m painted, 4 m gap (markings.ts); a 小马路's non-motor lane is painted off 2.25 m in from 10.5 m wide. */

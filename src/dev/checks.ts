@@ -12,7 +12,7 @@ import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
 import { carRoadIntoPaved } from './geoChecks';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
-import { CITY_WALL, STAIR, TOWER, at, flightsOf, towersOf } from '../world/ramparts';
+import { CITY_WALL, STAIR, at, baseJoins, towerOf, flightsOf, towersOf, wallRuns } from '../world/ramparts';
 import {  PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
 import { setSteering, steering } from '../vehicles/steering';
 import { FOOT_LEAN, HERO_LOOK, RIDING, newFooting, pedalPose, ridePose, randomLook, type Pose, type UmbrellaProbe } from '../people/figures';
@@ -1692,14 +1692,20 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
         // Off some of the bank ladders (5 m out along the water, away from any steps).
         const ladders: { x: number; y: number; nx: number; ny: number; tx: number; ty: number }[] = g.ladders;
-        for (let i = 0, n = 0; i < ladders.length && n < 3; i += Math.max(1, Math.floor(ladders.length / 3))) {
-          const l = ladders[i], x = l.x + l.nx * 2 + l.tx * 5, y = l.y + l.ny * 2 + l.ty * 5;
-          if (!roomy(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
-          // (A ladder with no walkway within 90 m is no place to drop someone and watch them walk on: the stride over the
-          // list lands on a different ladder whenever the data changes, B131 drew one in a walled-off stretch of moat.)
-          if (!crowd.nearestLeg(x, y, 90)) continue;
-          spots.push({ x, y });
-          n++;
+        // (One from each third of the list: the first in that third that will do, not only the third's first ladder.
+        // Taking just every third one, two of the three were by narrow water (not roomy) after B204 changed the list,
+        // and only one person climbed a ladder, 12-02.)
+        const third = Math.max(1, Math.floor(ladders.length / 3));
+        for (let i0 = 0; i0 < ladders.length; i0 += third) {
+          for (let i = i0; i < Math.min(ladders.length, i0 + third); i++) {
+            const l = ladders[i], x = l.x + l.nx * 2 + l.tx * 5, y = l.y + l.ny * 2 + l.ty * 5;
+            if (!roomy(x, y) || steps.some((s) => Math.hypot(s.water[0] - x, s.water[1] - y) < Math.hypot(l.x - x, l.y - y) + 1)) continue;
+            // (A ladder with no walkway within 90 m is no place to drop someone and watch them walk on: the stride over the
+            // list lands on a different ladder whenever the data changes, B131 drew one in a walled-off stretch of moat.)
+            if (!crowd.nearestLeg(x, y, 90)) continue;
+            spots.push({ x, y });
+            break;
+          }
         }
         for (const sp of spots) {
           swimRuns++;
@@ -2459,9 +2465,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
           s += dir * 3;
           sampleAt(line, s, q);
           // A tower in the way: round it on the base, by its town side.
-          const tw = towers.find((t) => t.base.tower !== false && Math.hypot(q[0] - t.f.ox, q[1] - t.f.oy) < TOWER.hl + 2);
+          const tw = towers.find((t) => t.base.tower !== false && Math.hypot(q[0] - t.f.ox, q[1] - t.f.oy) < towerOf(t.base).hl + 2);
           if (tw) {
-            const x = player.position.x - tw.f.ox, y = -player.position.z - tw.f.oy, u0 = x * tw.f.ux + y * tw.f.uy, side = TOWER.hw + 0.5;
+            const x = player.position.x - tw.f.ox, y = -player.position.z - tw.f.oy, u0 = x * tw.f.ux + y * tw.f.uy, side = towerOf(tw.base).hw + 0.5;
             const u1 = -Math.sign(u0) * (tw.base.half - 1);
             walk(...at(tw.f, Math.sign(u0) * (tw.base.half - 1), 0)); walk(...at(tw.f, Math.sign(u0) * (tw.base.half - 1), side));
             walk(...at(tw.f, u1, side)); reached = walk(...at(tw.f, u1, 0));
@@ -2482,8 +2488,20 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       const w = fl.ws * (CITY_WALL.foot + STAIR.width / 2), [ax, ay] = at(fl.f, STAIR.run + 3, w), [bx, by] = at(fl.f, STAIR.run - 2, w);
       if (walls.raycast(ax, ay, 0.3, bx, by, 0.3, true) >= 1) bad.push(`车开得上马道 ${fmt(ax, ay)}`);
     }
+    // B204: where two bases join (盘门's barbican, its water gates), or a wall's walkway ends against a base (城墙 7 at 盘门瓮城东,
+    // 盲判第二轮后), across from the one's walkway into the other's: no
+    // parapet in the way, nobody falls.
+    let joins = 0;
+    const runsAll = wallRuns(world);
+    for (const t of towers) for (const sg of [-1, 1]) for (const [a, b] of baseJoins(t, towers, sg, runsAll)) {
+      joins++;
+      const u = (a + b) / 2, to = at(t.f, u, sg * (t.base.W + 1.2));
+      player.teleport(...at(t.f, u, sg * (t.base.W - 1.2)), 0, t.base.H);
+      low = Infinity;
+      if (!walk(...to, 6) || low < t.base.H - 0.15) bad.push(`台座接头过不去 ${t.name} ${fmt(...to)}（最低 ${low.toFixed(2)}）`);
+    }
     player.teleport(home.x, home.y, home.heading, home.z);
-    return { value: bad.length, detail: [`马道 ${flights.length} 道、城墙 ${world.cityWalls?.length ?? 0} 段`, ...bad.slice(0, 20)] };
+    return { value: bad.length, detail: [`马道 ${flights.length} 道、城墙 ${world.cityWalls?.length ?? 0} 段、台座接头 ${joins} 处`, ...bad.slice(0, 20)] };
   });
 
   // P43：翻越和落地：走到护栏、花箱、矮墙跟前按空格翻过去，落到另一边，脚贴地、不陷不悬空，翻的时候脚不穿过顶；

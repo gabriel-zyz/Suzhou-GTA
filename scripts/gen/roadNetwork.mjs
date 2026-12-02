@@ -103,7 +103,9 @@ export function roadNetwork(soFar) {
   // about 5 m wide, 蟠龙桥 three, about 4 m (枣市桥 was).
   // 吴门桥 really stands about 10 m over the water, 66 m long with flights of steps either side (盘门景区, ISSUES R43): its
   // deck's crown height over the street, `bh`.
-  const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w: 5, bh: 8 }], ['蟠龙桥', { ar: 3, w: 4 }]]);
+  // Its one arch is at the south end, about 12 m (16 m really), the north half a solid flight on the water (pm_commons_65,
+  // B204): `aw` the arch's width, at the start of the water from the bridge's first point.
+  const FOOT_BRIDGES = new Map([['万年桥', { ar: 3 }], ['吴门桥', { ar: 1, w: 5, bh: 8, aw: 12 }], ['蟠龙桥', { ar: 3, w: 4 }]]);
   // The footbridge over the moat north of 阊门 (北码头) has no name anywhere we could find; it is level across the water on
   // stone piers, a straight granite flight with granite balustrades up to it at either end, some 4.5 m (全景 2017-05 from
   // the east bank, 卫星图: a narrow straight deck; ISSUES R43).
