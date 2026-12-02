@@ -221,7 +221,9 @@ export function serialise(soFar) {
     const ring = unflat(boundary), n = ring.length;
     for (const r of kept) {
       // (Not the covered walkways along 人民桥, 平门桥 and 阊门吊桥: they go with their streets, barred at the middle.)
-      if (!r.b || !((r.k === 4 && !nameOf(r.n)) || FOOT_BRIDGES.has(nameOf(r.n)) || r.vd)) continue;
+      if (!r.b) continue;
+      const name = nameOf(r.n);
+      if (!((r.k === 4 && !name) || FOOT_BRIDGES.has(name) || r.vd)) continue;
       const pts = unflat(r.p);
       for (let j = 0; j + 1 < pts.length; j++) {
         const [ax, ay] = pts[j], [bx, by] = pts[j + 1];
@@ -238,13 +240,18 @@ export function serialise(soFar) {
           let reach = 0;
           for (let s = 1, dry = 0; s < 120 && dry < 2; s++) { dry = wet.get(X + ux * s, Y + uy * s) ? 0 : dry + 1; reach = s; }
           reach += 2;
+          // 吴门桥's south steps run inland beyond the water's edge. Leave room to step off the last stair.
+          if (name === '吴门桥') {
+            const [ex, ey] = outward > 0 ? pts.at(-1) : pts[0];
+            reach = Math.max(reach, (ex - X) * ux + (ey - Y) * uy + 2);
+          }
           const hw = r.w / 2 + 0.6, nx = -uy, ny = ux;
           // The notch's first side is the one toward the edge's start, so the ring doesn't cross itself.
           const sd = (nx * (dx - cx) + ny * (dy - cy)) > 0 ? -1 : 1;
           notches.push({ i, u, pts: [
             [X + nx * hw * sd, Y + ny * hw * sd], [X + ux * reach + nx * hw * sd, Y + uy * reach + ny * hw * sd],
             [X + ux * reach - nx * hw * sd, Y + uy * reach - ny * hw * sd], [X - nx * hw * sd, Y - ny * hw * sd],
-          ], name: nameOf(r.n) || '(无名)', reach, X, Y, hw });
+          ], name: name || '(无名)', reach, X, Y, hw });
         }
       }
     }

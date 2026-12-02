@@ -168,7 +168,15 @@ export function hoardings(boundary: Boundary, world: WorldData, terrain: Terrain
   }
   world.roads.forEach((r, ri) => {
     if (r.bx || terrain.elevated.has(ri) || (r.k < RoadClass.Pedestrian && !r.ar)) return;
-    crossing(r.p, (x, y, dx, dy) => across(x, y, dx, dy, -(r.w / 2 - 0.05), r.w / 2 - 0.05));
+    let points = r.p;
+    if (r.b && world.names[r.n ?? -1] === '吴门桥') {
+      // The boundary extends past the last stair. Carry the bridge's direction onto the south landing
+      // when placing the panels, without extending the deck or the walking route.
+      const [x, y, nx, ny] = r.p;
+      const scale = 4 / Math.hypot(x - nx, y - ny);
+      if (Number.isFinite(scale)) points = [x + (x - nx) * scale, y + (y - ny) * scale, ...points];
+    }
+    crossing(points, (x, y, dx, dy) => across(x, y, dx, dy, -(r.w / 2 - 0.05), r.w / 2 - 0.05));
   });
   return out;
 }
