@@ -42,8 +42,11 @@ export class Rescue {
     private readonly indoors: (x: number, y: number) => boolean,
     /** Where the player may be at all (the town, the station square). */
     private readonly allowed: (x: number, y: number) => boolean,
+    /** Building footprints whose solid walls are replaced by custom collision with walkable openings. */
+    openBuildings?: ReadonlySet<number>,
   ) {
     world.buildings.forEach((b, i) => {
+      if (openBuildings?.has(i)) return;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (let k = 0; k < b.p.length; k += 2) {
         x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]);

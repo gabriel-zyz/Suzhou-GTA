@@ -1,4 +1,4 @@
-import { Color } from 'three';
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshLambertMaterial } from 'three';
 import { zhuozhengGardenModel } from './beisiModel';
 import { Facade } from './facadeAtlas';
 import { addFlatPolygon, ribbonEdges, v3, type MeshBuilder } from './meshBuilder';
@@ -10,10 +10,35 @@ import { bridge, east, eastIsland, eastSouth, islands, north, west, westHall } f
 import { inRing } from './junctionFills';
 import { P } from './landmarkGates';
 import type { Platform } from './stationLayout';
-import structures from './zhuozhengStructures.json';
+import exportedStructures from './zhuozhengStructures.json';
 import westGarden from './zhuozhengWest.json';
 
 type Point = [number, number];
+type GardenStructure = {
+  ring: number[][]; y: number; walls: number[][]; landing?: boolean; ceiling?: number; room?: number[][]; entries?: number[][][];
+};
+const structures: Record<string, GardenStructure> = exportedStructures;
+
+function hallInstance(parts: ReturnType<typeof zhuozhengGardenModel>, frame: Parameters<typeof P>[0]): Group {
+  const group = new Group();
+  group.name = 'zhuozheng-hall-glass';
+  const clear = new MeshLambertMaterial({ color: '#c5d4ca', transparent: true, opacity: 0.17, depthWrite: false, side: DoubleSide });
+  const blue = new MeshLambertMaterial({ color: '#5686dc', transparent: true, opacity: 0.38, depthWrite: false, side: DoubleSide });
+  for (const part of parts ?? []) {
+    const tint = part.name.endsWith('|bluePane') ? blue : part.name.endsWith('|clearPane') ? clear : null;
+    if (!tint) continue;
+    const vertices = new Float32Array(part.pos.length);
+    for (let i = 0; i < vertices.length; i += 3) {
+      const { x, y, z } = P(frame, part.pos[i], -part.pos[i + 2], part.pos[i + 1]);
+      vertices.set([x, y, z], i);
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new Float32BufferAttribute(vertices, 3));
+    geo.computeVertexNormals();
+    group.add(new Mesh(geo, tint));
+  }
+  return group;
+}
 
 // The gate, the clear side of the entrance courts, the existing opening in the inner wall, and the bank
 // north of the small pond. Distances are in the street gate's frame (u along the street, w toward the garden).
@@ -68,6 +93,18 @@ const westFeatures = ['与谁同坐轩', '笠亭', '别有洞天', '水廊'];
 // Willow sprays touching the corridor rafters. The maple in front of the gate is replanted to one side.
 const westWillows = new Map([['152.6,950.6', 0.66], ['163.3,934.7', 0.67], ['165.1,930.6', 0.69]]);
 
+/** Shared extent of the layered West Garden shore. Coordinates follow the historic gate's frame. */
+export function zhuozhengLedgeBank(world: WorldData): ((x: number, y: number) => boolean) | undefined {
+  const frame = scenicGatesOf(world).find((gate) => gate.kind === SCENIC.ZHUOZHENG)?.f;
+  const garden = world.green.find((g) => world.names[g.n ?? -1] === '拙政园')?.p;
+  if (!frame || !garden) return undefined;
+  const { ox, oy, ux, uy } = frame;
+  return (x, y) => {
+    const dx = x - ox, dy = y - oy, u = ux * dx + uy * dy, w = ux * dy - uy * dx;
+    return u > -84 && u < -43 && w > 96 && w < 134 && inRing(x, y, garden);
+  };
+}
+
 /** The public garden walks, in the existing walls and ponds of the compact map. */
 export function zhuozhengVisit(world: WorldData) {
   const g = scenicGatesOf(world).find((gate) => gate.kind === SCENIC.ZHUOZHENG);
@@ -91,10 +128,30 @@ export function zhuozhengVisit(world: WorldData) {
   world.gardenGates = kept;
   const walk = WALK.map(([u, w]) => at(u, w));
   const westConnector = combine(gateApproach, corridor, corridorExit);
+  // Each approach joins a surveyed path to the actual doorway exported by Blender.
+  type HallWalk = { path: Point[]; view: [number, number, number, number] };
+  const hall = (name: string, door: number, approach: Point[], stop: Point, look: Point): HallWalk | null => {
+    const steps = structures[name]?.entries?.[door];
+    return names.has(name) && steps ? { path: [...approach, ...steps.map(([u, w]): Point => [u, w]), stop], view: [...stop, ...look] } : null;
+  };
+  const centreHall = hall('远香堂', 1, [[0, 91.5], [-1, 90.5], [-3.0, 90]], [-3.46, 86.52], [-3.05, 106]);
+  const summerHall = hall('卅六鸳鸯馆', 0, [[-53.05, 98.45], [-58, 98.5]], [-66.91, 95.90], [-66.2, 110]);
+  const winterHall = hall('十八曼陀罗花馆', 1, [[-74.35, 91.35], [-73.78, 91.78]], [-67.16, 91.36], [-67.46, 86.8]);
+  const riceHall = hall('秫香馆', 0, [[68, 95], [66.5, 96.5]], [67.17, 103.07], [66.3, 91.5]);
+  const orchidHall = hall('兰雪堂', 0, [[86, 27], [88.0, 24.58]], [88.80, 18.84], [88.58, 16.31]);
+  const spliceHall = (path: Point[], visit: HallWalk | null): Point[] => {
+    if (!visit) return path;
+    const i = from(path, ...visit.path[0]);
+    return i < 0 ? path : combine(path.slice(0, i + 1), visit.path, reverse(visit.path), path.slice(i + 1));
+  };
+  const centreWalk = spliceHall(bridge, centreHall);
+  const throughGate = spliceHall(spliceHall(westConnector, winterHall), summerHall);
+  const hallPaths = [centreHall, summerHall, winterHall, riceHall, orchidHall].flatMap((visit) => visit ? [visit.path] : []);
   const allPaths = [bridge, islands, north, west, westHall, east, eastIsland, eastSouth,
-    ...(borrow ? [towerView] : []), ...(hasWest ? [westConnector, fanApproach, fanWalk, hatWalk] : [])];
+    ...(borrow ? [towerView] : []), ...(hasWest ? [westConnector, fanApproach, fanWalk, hatWalk] : []), ...hallPaths];
   const ground = [[at(0, 0), ...walk.slice(1)], ...allPaths.map((path) => path.map(([u, w]) => at(u, w)))];
-  const occupied = hasWest ? westFeatures.map((name) => structures[name as keyof typeof structures].ring.flatMap(([u, w]) => at(u, w))) : [];
+  const occupied = Object.entries(structures).filter(([name, spec]) => names.has(name) && (spec.room || hasWest && westFeatures.includes(name)))
+    .map(([, spec]) => spec.ring.flatMap(([u, w]) => at(u, w)));
   const trunks = new SegmentGrid(8);
   ground.forEach((path, lane) => {
     for (let k = 1; k < path.length; k++) trunks.add(...path[k - 1], ...path[k], lane ? 0.85 : 1.15);
@@ -130,15 +187,17 @@ export function zhuozhengVisit(world: WorldData) {
   const westStop = from(west, -68, 118);
   const westLoop = hasWest
     ? combine(west.slice(0, westStop + 1), fanApproach, fanWalk, reverse(fanWalk), hatWalk, reverse(hatWalk),
-      reverse(fanApproach), westHall, westConnector)
+      reverse(fanApproach), westHall, throughGate)
     : combine(west.slice(0, westStop + 1), westHall, reverse(westHall), west.slice(westStop));
   const westViews: [number, number, number, number][] = [[-73, 95, -66, 97], [-83, 113, -79, 109]];
   if (hasWest) westViews.push([-62.38, 116.48, -49.25, 111], [-66.65, 119.15, -51.5, 119.7], [-51.5, 119.7, -62.4, 116.5]);
   else westViews.push([-60.5, 131, -55, 133]);
+  if (summerHall) westViews.push(summerHall.view);
+  if (winterHall) westViews.push(winterHall.view);
   const eastFromGate = reverse(east);
   const eastBranch = from(eastFromGate, 34, 73), southBranch = from(eastFromGate, 65, 43);
-  const eastLoop = combine(eastFromGate.slice(0, eastBranch + 1), eastIsland,
-    eastFromGate.slice(eastBranch, southBranch + 1), reverse(eastSouth), eastFromGate.slice(from(eastFromGate, 95, 55)));
+  const eastLoop = spliceHall(spliceHall(combine(eastFromGate.slice(0, eastBranch + 1), eastIsland,
+    eastFromGate.slice(eastBranch, southBranch + 1), reverse(eastSouth), eastFromGate.slice(from(eastFromGate, 95, 55))), riceHall), orchidHall);
   const innerGate = WALK.findIndex(([u, w]) => u === 11.93 && w === 63.75);
   const pauseAt = (path: Point[], u: number, w: number, x: number, y: number) => {
     const [px, py] = at(u, w);
@@ -168,12 +227,12 @@ export function zhuozhengVisit(world: WorldData) {
       limit: 24, radius: 195,
       itineraries: [
         tour(combine(there.slice(1), [walk.at(-1)!], returnToGate), [[7.5, 93.5, 5, 100]]),
-        tour(combine(there.slice(1), through(combine(bridge, reverse(bridge), southBank, islandsTour, reverse(islands), reverse(southBank))), returnToGate),
-          [[-27.5, 89, -30.9, 93.35], [12.5, 112, 11, 109]], true),
+        tour(combine(there.slice(1), through(combine(centreWalk, reverse(bridge), southBank, islandsTour, reverse(islands), reverse(southBank))), returnToGate),
+          [[-27.5, 89, -30.9, 93.35], [12.5, 112, 11, 109], ...(centreHall ? [centreHall.view] : [])], true),
         tour(combine(there.slice(1), through(combine(southBank, islands, reverse(north), westLoop, halfNorth, reverse(islands), reverse(southBank))), returnToGate),
           westViews),
         tour(combine(there.slice(1, innerGate + 1), through(combine(eastLoop, reverse(islands), reverse(southBank))), returnToGate),
-          [[99, 76, 96, 71], [68, 95, 67, 102], [86, 27, 83, 20]]),
+          [[99, 76, 96, 71], [68, 95, 67, 102], [86, 27, 83, 20], ...(riceHall ? [riceHall.view] : []), ...(orchidHall ? [orchidHall.view] : [])]),
       ],
     },
   };
@@ -192,10 +251,12 @@ export function zhuozhengVisit(world: WorldData) {
   const pads: { ring: number[]; y: number }[] = [];
   const floors: typeof pads = [];
   const landings: Platform[] = [];
+  const rooms: { ring: number[]; ceiling: number }[] = [];
   for (const [name, spec] of Object.entries(structures)) {
-    if (!names.has(name) && !(hasWest && name === '笠亭踏步')) continue;
+    if (!names.has(name) && !(hasWest && name === '笠亭踏步') && !(name === '卅六鸳鸯馆西台' && names.has('卅六鸳鸯馆'))) continue;
+    if (spec.room && spec.ceiling !== undefined) rooms.push({ ring: spec.room.flatMap(([u, w]) => at(u, w)), ceiling: spec.ceiling });
     const outline = spec.ring.map(([u, w]) => at(u, w));
-    if ('landing' in spec) {
+    if (spec.landing) {
       const xs = outline.map(([x]) => x), ys = outline.map(([, y]) => y);
       const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
       landings.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ux: 1, uy: 0,
@@ -211,6 +272,8 @@ export function zhuozhengVisit(world: WorldData) {
   let ponds: Terrain | null = null;
   return {
     pads, floors, landings, queue, replaced, open, walls,
+    glass: () => hallInstance(model, g.f),
+    ceilingAt: (x: number, y: number) => rooms.find(({ ring }) => inRing(x, y, ring))?.ceiling,
     connect(terrain: Terrain) {
       ponds = terrain;
       // Lay stone where paths are missing. The original paving and bridge decks carry the rest.
@@ -241,7 +304,8 @@ export function zhuozhengVisit(world: WorldData) {
         const texture = i ? undefined : { kind: Facade.Paving, seed: 31, scale: 1 };
         addFlatPolygon(chunkAt(ring[0], ring[1]), ring, undefined, y, i ? gardenPath : paving, texture);
       });
-      for (const { pos, color } of model) {
+      for (const { name, pos, color } of model) {
+        if (name.endsWith('|bluePane') || name.endsWith('|clearPane')) continue;
         const centre = at(pos[0], -pos[2]);
         const builder = chunkAt(...centre);
         for (let i = 0; i + 8 < pos.length; i += 9) {

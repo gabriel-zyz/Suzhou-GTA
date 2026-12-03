@@ -30,6 +30,10 @@ COLOURS = {
     'plaster': (211, 207, 193), 'stone': (138, 134, 121), 'stoneDark': (99, 100, 92),
     'glass': (104, 125, 126), 'blue': (77, 96, 128), 'paper': (165, 151, 129),
     'roof': (59, 60, 57), 'tile': (71, 71, 67), 'ridge': (53, 54, 51),
+    'lacquerBlack': (54, 43, 39), 'hallFloor': (111, 107, 98),
+    'clearPane': (172, 188, 177), 'bluePane': (68, 97, 174), 'lacquerPanel': (107, 76, 42),
+    'porcelain': (199, 206, 183), 'porcelainBlue': (70, 95, 128), 'stalk': (76, 113, 57),
+    'blossom': (182, 100, 121),
     'tileGrey': (65, 66, 62), 'stoneLight': (157, 152, 137), 'earth': (92, 86, 64),
 }
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -546,6 +550,159 @@ def water_corridor():
     walkable[key]['landing']=True
 
 
+# The public rooms follow the original compact-map bounds. Geometry, furniture
+# colliders and access points all use this same building frame.
+PUBLIC_HALLS = {
+    '兰雪堂': 'lan',
+    '秫香馆': 'shuxiang',
+    '远香堂': 'yuanxiang',
+    '卅六鸳鸯馆': 'summer',
+    '十八曼陀罗花馆': 'winter',
+}
+
+
+def public_hall(width, depth, height, room):
+    x, y = width / 2, depth / 2
+    floor = 0.20
+    eave = max(2.74, height * 0.62)
+    four_sided = room in ('yuanxiang', 'shuxiang')
+    paired = room in ('summer', 'winter')
+    inset = min(0.82, depth * 0.17) if four_sided else 0.15
+    a, b = x - inset, y - inset
+    material = 'lacquerBlack' if room == 'yuanxiang' else 'timber'
+    tint = 'bluePane' if paired else 'clearPane'
+    walls = []
+    entries = []
+    hall_bounds = [(-a, -b), (a, -b), (a, b), (-a, b)]
+    footprint = [(-x, -y), (x, -y), (x, y), (-x, y)]
+    box('stoneDark', -x, x, -y, y, -0.30, 0.13)
+    box('stone', -x, x, -y, y, 0.13, floor - 0.015)
+
+    def floor_tile(cx, cy, X, Y, z):
+        face('hallFloor', [(cx, cy, z), (X, cy, z), (X, Y, z), (cx, Y, z)], up=True)
+
+    # Straight, offset joints make the dark paving read from inside the hall.
+    nx, ny = math.ceil(width / 0.65), math.ceil(depth / 0.56)
+    for row in range(ny):
+        cy, Y = -y + depth * row / ny, -y + depth * (row + 1) / ny
+        for col in range(nx):
+            cx, X = -x + width * col / nx, -x + width * (col + 1) / nx
+            floor_tile(cx + 0.004, cy + 0.004, X - 0.004, Y - 0.004, floor)
+
+    # The inner frame is separate from the eave posts in the two halls with peristyles.
+    for side, (start, end) in enumerate(zip(hall_bounds, hall_bounds[1:] + hall_bounds[:1])):
+        across = side % 2 == 1
+        by_door = across if paired else not across
+        if room == 'lan':
+            by_door = side == 2
+        length = math.dist(start, end)
+        opening = min(0.95, length * 0.24)
+        intervals = [0.0, 0.5 - opening / length, 0.5 + opening / length, 1.0] if by_door else [0.0, 1.0]
+        for idx, (left, right) in enumerate(zip(intervals, intervals[1:])):
+            p, q = mix(start, end, left), mix(start, end, right)
+            if by_door and idx == 1:
+                pt = mix(p, q, 0.5)
+                du, dv = unit(start, end)
+                outer = ((y if not across else x) - (b if not across else a)) + 0.58
+                entries.append([at(pt[0] + dv * outer, pt[1] - du * outer), at(*pt),
+                                at(pt[0] - dv * 0.65, pt[1] + du * 0.65)])
+                for j, pos in enumerate((p, q)):
+                    # The shutters fold in along the door jambs.
+                    sign = 1 if j == 0 else -1
+                    box(material, pos[0] - 0.075, pos[0] + 0.075, pos[1] - 0.075, pos[1] + 0.075, floor, eave)
+                    beam(material, pos, (pos[0] - dv * 0.37 - du * sign * 0.06, pos[1] + du * 0.37 - dv * sign * 0.06),
+                         0.044, floor + 0.10, eave - 0.53)
+                continue
+
+            partition = paired and side == (0 if room == 'summer' else 2)
+            solid = partition or across and room in ('lan', 'shuxiang')
+            walls.append((p, q, eave))
+            beam(material if partition else 'plaster' if solid else material,
+                 p, q, 0.13, floor, eave - 0.10 if solid else floor + 0.58)
+            if solid:
+                continue
+            bays = max(1, round(math.dist(p, q) / 0.87))
+            for bay in range(bays):
+                l, r = mix(p, q, bay / bays), mix(p, q, (bay + 1) / bays)
+                beam(material, l, r, 0.075, floor + 0.55, floor + 0.62)
+                beam(material, l, r, 0.065, eave - 0.46, eave - 0.39)
+                for t in (0.02, 0.5, 0.98):
+                    u, v = mix(l, r, t)
+                    box(material, u - 0.031, u + 0.031, v - 0.031, v + 0.031, floor + 0.57, eave - 0.41)
+                for f in (0.22, 0.48, 0.75):
+                    z = floor + 0.58 + f * (eave - floor - 1.0)
+                    beam(material, l, r, 0.038, z, z + 0.026)
+                L, R = mix(l, r, 0.035), mix(l, r, 0.965)
+                face(tint, [(*L, floor + 0.61), (*R, floor + 0.61), (*R, eave - 0.46), (*L, eave - 0.46)])
+        beam(material, start, end, 0.16, eave - 0.40, eave)
+
+    if four_sided:
+        for u, v in footprint:
+            post(u * 0.94, v * 0.94, floor, eave, walls, 0.10)
+        for side in (-1, 1):
+            for k in (-0.52, 0.52):
+                post(k * x, y * side * 0.94, floor, eave, walls, 0.084)
+            for offset in (-0.74, 0.74):
+                box('stone', x * offset - x * 0.15, x * offset + x * 0.15, y * side - 0.14, y * side + 0.02, floor, floor + 0.32)
+
+    # Overhead rafters stay visible from inside. The seating leaves an uninterrupted aisle.
+    for t in range(1, 12):
+        u = -a + 2 * a * t / 12
+        box(material, u - 0.048, u + 0.048, -b, b, eave - 0.11, eave + 0.07)
+    if room == 'lan':
+        w = min(a - 0.73, 1.90)
+        back = -b + 0.44
+        box('shade', -w, w, back - 0.09, back + 0.09, 0.37, 2.33)
+        for i in range(5):
+            u = -w + (i + 0.5) * 2 * w / 5
+            box('lacquerPanel', u - w / 5 + 0.019, u + w / 5 - 0.019, back, back + 0.11, 0.51, 2.22)
+        walls.append(((-w, back + 0.11), (w, back + 0.11), 2.33))
+    else:
+        for side in (-1, 1):
+            furniture_x = a * 0.62 * side
+            furniture_y = 0.70 * b if paired else 0.12
+            display_furniture(furniture_x, furniture_y, floor, walls, paired, room == 'shuxiang')
+    roof(width + 1.15, depth + 1.08, eave, max(0.65, height - eave), hipped=not paired)
+    crossing_surface(footprint, floor, walls)
+    walkable[key]['ceiling'] = eave - 0.13
+    walkable[key]['room'] = [at(u, v) for u, v in hall_bounds]
+    walkable[key]['entries'] = entries
+    if room == 'summer':
+        # This half of the double hall has a foundation and a narrow west landing over the pond.
+        walkable[key]['landing'] = True
+        threshold = [(-x - 1.18, -0.80), (-x + 0.05, -0.80), (-x + 0.05, 0.80), (-x - 1.18, 0.80)]
+        prism('stone', threshold, -0.24, floor)
+        walkable['卅六鸳鸯馆西台'] = {'ring': [at(u, v) for u, v in threshold], 'y': floor, 'walls': [], 'landing': True}
+
+
+
+def display_furniture(x, y, floor, walls, paired, exhibit):
+    half_w, half_d = (0.60, 0.29) if paired else (0.58, 0.39)
+    top = floor + (0.84 if paired else 0.78)
+    wood = 'timber' if exhibit else 'shade'
+    for dx in (-half_w + 0.09, half_w - 0.09):
+        for dy in (-half_d + 0.07, half_d - 0.07):
+            box(wood, x + dx - 0.034, x + dx + 0.034, y + dy - 0.035, y + dy + 0.035, floor, top - 0.04)
+    box(wood, x - half_w, x + half_w, y - half_d, y + half_d, top - 0.07, top)
+    rim = [(x - half_w, y - half_d), (x + half_w, y - half_d),
+           (x + half_w, y + half_d), (x - half_w, y + half_d)]
+    walls.extend((a, b, top) for a, b in zip(rim, rim[1:] + rim[:1]))
+    for radius, z, high, mat in ((0.10, top, 0.11, 'porcelain'),
+                                 (0.145, top + 0.08, 0.20, 'porcelain'),
+                                 (0.074, top + 0.26, 0.08, 'porcelainBlue')):
+        prism(mat, circle(x, y, radius, 14), z, z + high)
+    if not exhibit:
+        stalk(x, y, top + 0.30)
+
+
+def stalk(x, y, z):
+    for i in range(6):
+        phase = math.tau * i / 6
+        px, py = x + 0.105 * math.cos(phase), y + 0.09 * math.sin(phase)
+        prism('stalk', circle(px, py, 0.013, 5), z, z + 0.29 + 0.045 * i)
+        prism('blossom', circle(px, py, 0.067, 7), z + 0.27 + 0.045 * i, z + 0.345 + 0.045 * i)
+
+
 for obj in WORLD['buildings']:
     key=WORLD['names'][obj['n']] if 'n' in obj and obj['n']>=0 else ''
     style=SPECS.get(key)
@@ -554,7 +711,9 @@ for obj in WORLD['buildings']:
     CX,CY,TX,TY,w,d=frame(points)
     if not (-108<CX<125 and 13<CY<145): continue
     h=obj['h']
-    if style in ('pavilion','octagon'):
+    if key in PUBLIC_HALLS:
+        public_hall(w,d,h,PUBLIC_HALLS[key])
+    elif style in ('pavilion','octagon'):
         pavilion(w,d,h,8 if style=='octagon' else 4)
     elif style=='moon':
         moon_pavilion(w,d,h)

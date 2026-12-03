@@ -8,7 +8,7 @@ import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
 import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
-import { zhuozhengVisit } from './world/zhuozhengVisit';
+import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
 import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
@@ -381,6 +381,7 @@ async function main(): Promise<void> {
   // 苏州博物馆's lobby, walked into, and its terrace over the pond (ISSUES B203): with the model only (the old drawn museum has no doors).
   const museumHall = museumModel() ? museumHallOf(world) : null;
   const gardenVisit = zhuozhengVisit(world);
+  if (gardenVisit) scene.add(gardenVisit.glass());
   const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? [])]);
   gardenVisit?.connect(terrain);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
@@ -473,13 +474,15 @@ async function main(): Promise<void> {
   const canals = buildCanals(world, terrain);
   let riverSteps: RiverStep[] = [];
   let ladders: BankLadder[] = [];
+  const gardenStones = await zhuozhengRocks;
+  const roughBankAt = gardenStones?.ledge.length ? zhuozhengLedgeBank(world) : undefined;
   const { group: buildings, details: buildingDetails, streamer: houseDetails } = buildBuildings(world, anisotropy, {
     shops,
     replaced: gardenVisit?.replaced,
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
       // River steps, ladders, embankments, railings, benches and bridges, laid out as the checks lay them (nodeWorld.ts).
-      ({ riverSteps, ladders } = addBankWorks(world, terrain, chunkAt, detailAt, stationBanks?.railed));
+      ({ riverSteps, ladders } = addBankWorks(world, terrain, chunkAt, detailAt, stationBanks?.railed, roughBankAt));
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYardWalls(world, chunkAt);
@@ -499,7 +502,7 @@ async function main(): Promise<void> {
       belts.addTo(chunkAt);
     },
   });
-  const { group: landmarks, rocks } = buildLandmarks(world, terrain, await zhuozhengRocks);
+  const { group: landmarks, rocks } = buildLandmarks(world, terrain, gardenStones);
   const signs = new Signs(world, anisotropy);
   // Lettered off the main thread (ISSUES F18); the checks count the boards drawn at once, so not for them.
   if (!params.has('check')) signs.paintOffThread();
@@ -946,7 +949,7 @@ async function main(): Promise<void> {
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   if (params.get('cam') === 'near') Object.assign(view, NEAR_FOLLOW);
-  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? null;
+  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? gardenVisit?.ceilingAt(x, y) ?? null;
   // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
   view.ground = (x, y, ref) => {
     const h = terrain.heightAt(x, y, ref);
@@ -1142,7 +1145,9 @@ async function main(): Promise<void> {
     fences.resolveCircle(pos, radius, z);
     interiors.resolveCircle(pos, radius);
     posts.resolveCircle(pos, radius, z);
-  }, { contains: (x, y) => pavements.contains(x, y) }, (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y), (x, y) => inTown(x, y) || atStation(x, y));
+  }, { contains: (x, y) => pavements.contains(x, y) },
+  (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y),
+  (x, y) => inTown(x, y) || atStation(x, y), gardenVisit?.open);
   const rescueFoot = (trouble: string) => {
     const x = player.position.x, y = -player.position.z;
     player.recover();

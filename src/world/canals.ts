@@ -63,6 +63,32 @@ function stone(u0: number, u1: number, y0: number, y1: number, seed: number): Su
   return { kind: Facade.Stone, seed, uv: [[u0, y0 + V0], [u1, y0 + V0], [u1, y1 + V0], [u0, y1 + V0]] };
 }
 
+const GARDEN_BANK_DAMP = new THREE.Color('#42453b');
+const GARDEN_BANK_CORE = new THREE.Color('#6c6456');
+const GARDEN_BANK_LIP = new THREE.Color('#716955');
+
+/** A low, uneven backing behind the fitted lake stones, with no ashlar courses or raised coping. */
+function addGardenBank(b: MeshBuilder, r: BankRun): void {
+  const { ax, ay, bx, by, nx, ny } = r, steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.75));
+  const P = (t: number, level: 'foot' | 'damp' | 'top' | 'land') => {
+    const x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    const ripple = 0.5 + 0.5 * Math.sin(x * 0.81 + y * 2.41) * Math.cos(x * 2.1 - y * 1.77);
+    switch (level) {
+      case 'foot': return v3(x, y, WATER_LEVEL - 0.35);
+      case 'damp': return v3(x, y, WATER_LEVEL + 0.49 + ripple * 0.17);
+      case 'top': return v3(x, y, ripple * 0.085);
+      case 'land': return v3(x - nx * (0.17 + ripple * 0.19), y - ny * (0.17 + ripple * 0.19), 0.011);
+    }
+  };
+  const front = v3(nx, ny);
+  for (let i = 0; i < steps; i++) {
+    const a = i / steps, c = (i + 1) / steps;
+    b.quad(P(a, 'foot'), P(c, 'foot'), P(c, 'damp'), P(a, 'damp'), GARDEN_BANK_DAMP, front);
+    b.quad(P(a, 'damp'), P(c, 'damp'), P(c, 'top'), P(a, 'top'), GARDEN_BANK_CORE, front);
+    b.quad(P(a, 'top'), P(c, 'top'), P(c, 'land'), P(a, 'land'), GARDEN_BANK_LIP, UP);
+  }
+}
+
 /** Rim of a canal: the wall down to below the water, and coping stones along the top. */
 function addBank(b: MeshBuilder, r: BankRun, seed: number, u0: number): void {
   const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
@@ -918,7 +944,7 @@ function addBench(b: MeshBuilder, r: BankRun, seed: number): void {
 export function addCanalStone(
   terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, railed: (x: number, y: number) => boolean = () => true,
   detailAt: (x: number, y: number) => MeshBuilder = chunkAt, benched: (x: number, y: number) => boolean = () => false,
-  ladders: readonly BankLadder[] = [],
+  ladders: readonly BankLadder[] = [], roughBankAt?: (x: number, y: number) => boolean,
 ): BankRail[] {
   const rails: BankRail[] = [];
   const before = new Map<MeshBuilder, number>();
@@ -935,7 +961,9 @@ export function addCanalStone(
     for (let k = 0; k < pieces; k++) {
       const t0 = k / pieces, t1 = (k + 1) / pieces;
       const piece = { ...r, ax: r.ax + (r.bx - r.ax) * t0, ay: r.ay + (r.by - r.ay) * t0, bx: r.ax + (r.bx - r.ax) * t1, by: r.ay + (r.by - r.ay) * t1 };
-      addBank(at((piece.ax + piece.bx) / 2, (piece.ay + piece.by) / 2), piece, i % 4093, u0 + (len * t0) / STONE_BAY);
+      const x = (piece.ax + piece.bx) * 0.5, y = (piece.ay + piece.by) * 0.5;
+      if (!piece.underDeck && roughBankAt?.(x, y)) addGardenBank(at(x, y), piece);
+      else addBank(at(x, y), piece, i % 4093, u0 + (len * t0) / STONE_BAY);
     }
   });
   // Railings: every bank stretch out in the open, stopping short of the bridges (their parapets take over).
@@ -1034,7 +1062,7 @@ function inRing(p: ArrayLike<number>, x: number, y: number): boolean {
  */
 export function addBankWorks(
   world: WorldData, terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder,
-  stationRailed?: (x: number, y: number) => boolean,
+  stationRailed?: (x: number, y: number) => boolean, roughBankAt?: (x: number, y: number) => boolean,
 ): { riverSteps: RiverStep[]; ladders: BankLadder[]; rails: BankRail[] } {
   // Railings line the canals, not the garden ponds.
   const gardens = world.green.filter((g) => g.k === 1 && g.n != null).map((g) => {
@@ -1087,7 +1115,7 @@ export function addBankWorks(
     if (my > -55 && my < 600 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
   }
   const onWall = (x: number, y: number) => pjWalls.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 1.0);
-  const rails = addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && !onWall(x, y) && station(x, y), detailAt, nearPingjiang, ladders);
+  const rails = addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && !onWall(x, y) && station(x, y), detailAt, nearPingjiang, ladders, roughBankAt);
   return { riverSteps, ladders, rails };
 }
 
