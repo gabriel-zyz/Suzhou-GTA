@@ -55,6 +55,23 @@ export function panmenModel(): ModelPart[] | null {
   return models.get('panmen') ?? null;
 }
 
+/** 拙政园's street gate (scripts/blender/zhuozheng_gate.py); the original drawing is the fallback. */
+export function zhuozhengGateModel(): ModelPart[] | null {
+  return models.get('zhuozheng-gate') ?? null;
+}
+
+export function loadZhuozhengGate(): Promise<void> {
+  return loadModel('zhuozheng-gate', '拙政园', 'zhuozheng');
+}
+
+export function zhuozhengGardenModel(): ModelPart[] | null {
+  return models.get('zhuozheng-garden') ?? null;
+}
+
+export function loadZhuozhengGarden(): Promise<void> {
+  return loadModel('zhuozheng-garden', '拙政园院内', 'zhuozheng');
+}
+
 /** Reads 盘门's model; never throws (a missing or broken file leaves the old generated tower). */
 export function loadPanmen(): Promise<void> {
   return loadModel('panmen', '盘门', 'panmen');

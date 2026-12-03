@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { BuildingStyle, ROCKERY_STRIDE, type WorldData } from './types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SegmentGrid } from './segmentGrid';
+import { SCENIC, scenicGatesOf } from './scenicGates';
 import { WATER_LEVEL, type Terrain } from './terrain';
 
 // Details that make the landmarks read as themselves: banks of Taihu stone
@@ -99,7 +101,29 @@ export interface Landmarks {
 /** One placed stone: map position, base height, width, height, depth, heading, shape and shade. */
 interface Stone { x: number; y: number; z: number; w: number; h: number; d: number; r: number; v: number; shade: number }
 
-export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
+interface GardenStoneModels { bank: THREE.BufferGeometry[]; rockery: THREE.BufferGeometry[]; ledge: THREE.BufferGeometry[] }
+
+/** Blender stone variants keep their baked limestone colours and rounded normals. */
+export async function loadZhuozhengRocks(): Promise<GardenStoneModels | null> {
+  if (new URLSearchParams(location.search).get('rocks') === 'old') return null;
+  try {
+    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/zhuozheng-rocks.glb`);
+    const parts = new Map<string, THREE.BufferGeometry>();
+    scene.updateMatrixWorld(true);
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) parts.set(o.name, mesh.geometry.applyMatrix4(o.matrixWorld));
+    });
+    const group = (part: string) => Array.from({ length: 4 }, (_, i) => parts.get(`${part}-${i}`)!);
+    const bank = group('bank'), rockery = group('rockery'), ledge = group('ledge');
+    return bank.every(Boolean) && rockery.every(Boolean) ? { bank, rockery, ledge: ledge.filter(Boolean) } : null;
+  } catch (error) {
+    console.warn('拙政园 stone models not loaded, drawing the old rocks', error);
+    return null;
+  }
+}
+
+export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: GardenStoneModels | null): Landmarks {
   const group = new THREE.Group();
   group.name = 'landmarks';
   const nameOf = (n?: number) => (n != null && n >= 0 ? world.names[n] ?? '' : '');
@@ -154,8 +178,21 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
   // broken line; now and then a taller one standing up behind. They stop
   // where a path or bridge comes down to the water.
   const gardens = world.green.filter((g) => g.k === 1);
+  const zhuozhengGround = gardens.find((g) => nameOf(g.n) === '拙政园');
+  const westFrame = scenicGatesOf(world).find((g) => g.kind === SCENIC.ZHUOZHENG)?.f;
+  const rockeryStart = STONE_VARIANTS + (zhuozheng?.bank.length ?? 0);
+  const ledgeStart = rockeryStart + (zhuozheng?.rockery.length ?? 0);
+  const westLedge = (x: number, y: number) => {
+    if (!westFrame) return false;
+    const { ox, oy, ux, uy } = westFrame, dx = x - ox, dy = y - oy;
+    const u = dx * ux + dy * uy, w = dy * ux - dx * uy;
+    return u > -84 && u < -43 && w > 96 && w < 134;
+  };
   for (const g of gardens) {
     const lion = nameOf(g.n) === '狮子林';
+    const bankShape = (v: number) => zhuozheng && g === zhuozhengGround ? STONE_VARIANTS + v % zhuozheng.bank.length : v;
+    const clearWalk = (x: number, y: number, r: number) => g !== zhuozhengGround ||
+      [[x, y], [x+r, y], [x-r, y], [x, y+r], [x, y-r]].every(([a, b]) => terrain.platformAt(a, b) === null);
     for (const w of world.water.polys) {
       // Ponds wholly or partly in the garden (a stone only goes where it is inside).
       let inside = false;
@@ -178,17 +215,42 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
           if (terrain.inWater(ax + ux * t + ox * 0.6, ay + uy * t + oy * 0.6)) { ox = -ox; oy = -oy; }
           const x = ax + ux * t + ox * 0.05, y = ay + uy * t + oy * 0.05;
           const gap = rnd() < (lion ? 0.05 : 0.1);
-          if (!gap && inRing(x, y, g.p) && !onPath(x, y, 0.6) && !nearDeck(x, y, 1.5) && !inBuilding(x, y, 0.5) && !inRockery(x, y, 0.5)) {
+          const layered = g === zhuozhengGround && !!zhuozheng?.ledge.length && westLedge(x, y);
+          const standard = !gap && !onPath(x, y, 0.6);
+          if ((layered || standard) && inRing(x, y, g.p) &&
+              !nearDeck(x, y, 1.5) && !inBuilding(x, y, 0.5) && !inRockery(x, y, 0.5)) {
+            const rngBeforeStone = seed;
             const heading = Math.atan2(uy, ux) + (rnd() - 0.5) * 0.4;
             // A rough lip of stone over the top of the bank, and a row of squat stones down at the water hiding its masonry.
-            stones.push({ x, y, z: -0.55, w: wide * 1.1, h: 0.85 + rnd() * (lion ? 0.7 : 0.45), d: 1 + rnd() * 0.5, r: heading, v: rnd() < 0.5 ? 5 : 1 + Math.floor(rnd() * 4), shade: 0.9 + rnd() * 0.2 });
-            stones.push({ x: x - ox * 0.45, y: y - oy * 0.45, z: WATER_LEVEL - 0.4, w: wide * 1.2, h: 1.1 + rnd() * 0.3, d: 1.1, r: heading + (rnd() - 0.5) * 0.3, v: 5, shade: 0.75 + rnd() * 0.15 });
+            const upper = { x, y, z: -0.55, w: wide * 1.1, h: 0.85 + rnd() * (lion ? 0.7 : 0.45), d: 1 + rnd() * 0.5, r: heading, v: bankShape(rnd() < 0.5 ? 5 : 1 + Math.floor(rnd() * 4)), shade: 0.9 + rnd() * 0.2 };
+            const lower = { x: x - ox * 0.45, y: y - oy * 0.45, z: WATER_LEVEL - 0.4, w: wide * 1.2, h: 1.1 + rnd() * 0.3, d: 1.1, r: heading + (rnd() - 0.5) * 0.3, v: 5, shade: 0.75 + rnd() * 0.15 };
+            if (layered && zhuozheng) {
+              // The shallow crest rests on wider, offset footing stones at the waterline.
+              const variant = Math.floor(wide * 11) % zhuozheng.ledge.length;
+              upper.x -= ox * 0.19;
+              upper.y -= oy * 0.19;
+              upper.z = -0.64;
+              upper.w *= 1.20;
+              upper.h *= 0.58;
+              upper.v = ledgeStart + variant;
+              lower.x += ox * 0.17 + ux * 0.23;
+              lower.y += oy * 0.17 + uy * 0.23;
+              lower.z = WATER_LEVEL - 0.20;
+              lower.w *= 1.28;
+              lower.h *= 1.09;
+              lower.v = ledgeStart + (variant + 1) % zhuozheng.ledge.length;
+              lower.shade *= 0.81;
+            }
+            if (clearWalk(upper.x, upper.y, upper.w * 0.62)) stones.push(upper);
+            stones.push(lower);
             // A standing stone behind, here and there.
             const bx2 = x + ox * 1.2, by2 = y + oy * 1.2;
             if (rnd() < (lion ? 0.22 : 0.08) && !terrain.inWater(bx2, by2) && inRing(bx2, by2, g.p) && !onPath(bx2, by2, 0.8) && !inBuilding(bx2, by2, 0.6)) {
               const sz = 0.9 + rnd() * 0.5;
-              stones.push({ x: bx2, y: by2, z: -0.1, w: sz, h: sz * (1.3 + rnd() * 0.7), d: sz * 0.85, r: rnd() * Math.PI * 2, v: Math.floor(rnd() * 5), shade: 0.9 + rnd() * 0.2 });
+              const standing = { x: bx2, y: by2, z: -0.1, w: sz, h: sz * (1.3 + rnd() * 0.7), d: sz * 0.85, r: rnd() * Math.PI * 2, v: bankShape(Math.floor(rnd() * 5)), shade: 0.9 + rnd() * 0.2 };
+              if (!layered && clearWalk(bx2, by2, sz * 0.66)) stones.push(standing);
             }
+            if (!standard) seed = rngBeforeStone;
           }
         }
         next -= len;
@@ -205,6 +267,11 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
     const [x, y, R, H, sd] = rk.slice(i, i + ROCKERY_STRIDE);
     seed = 1000 + sd * 7;
     const z = terrain.heightAt(x, y, 0);
+    if (zhuozheng && zhuozhengGround && inRing(x, y, zhuozhengGround.p)) {
+      const v = rockeryStart + sd % zhuozheng.rockery.length;
+      stones.push({ x, y, z: z - 0.075, w: R, h: H * (sd % 4 === 1 ? 1.30 : 1.16), d: R, r: sd * 2.399963, v, shade: 0.94 });
+      continue;
+    }
     const put = (px: number, py: number, base: number, w: number, h: number, v = 1 + Math.floor(rnd() * 4)) => {
       if (onPath(px, py, 0.2) || nearDeck(px, py, 0.5)) return;
       stones.push({ x: px, y: py, z: z + base, w, h, d: w * (0.75 + rnd() * 0.3), r: rnd() * Math.PI * 2, v, shade: 0.85 + rnd() * 0.25 });
@@ -272,7 +339,9 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
   const rocks = new THREE.Group();
   rocks.name = 'garden-rocks';
   const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const limestone = new THREE.MeshLambertMaterial({ vertexColors: true });
   const shapes = Array.from({ length: STONE_VARIANTS }, (_, v) => stoneShape(v));
+  if (zhuozheng) shapes.push(...zhuozheng.bank, ...zhuozheng.rockery, ...zhuozheng.ledge);
   const tiles = new Map<string, Stone[]>();
   for (const st of stones) {
     const key = `${st.v}|${Math.floor(st.x / 160)},${Math.floor(st.y / 160)}`;
@@ -282,7 +351,11 @@ export function buildLandmarks(world: WorldData, terrain: Terrain): Landmarks {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pos = new THREE.Vector3(), c = new THREE.Color();
   const up = new THREE.Vector3(0, 1, 0);
   for (const [key, list] of tiles) {
-    const mesh = new THREE.InstancedMesh(shapes[Number(key.split('|')[0])], rockMat, list.length);
+    const variant = Number(key.split('|')[0]);
+    const mesh = new THREE.InstancedMesh(shapes[variant], variant < STONE_VARIANTS ? rockMat : limestone, list.length);
+    if (variant >= STONE_VARIANTS) {
+      mesh.name = variant < rockeryStart ? 'zhuozheng-bank-stone' : variant < ledgeStart ? 'zhuozheng-rockery' : 'zhuozheng-bank-ledge';
+    }
     list.forEach((st, i) => {
       m.compose(pos.set(st.x, st.z, -st.y), q.setFromAxisAngle(up, st.r), sc.set(st.w, st.h, st.d));
       mesh.setMatrixAt(i, m);

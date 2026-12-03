@@ -4,6 +4,8 @@ import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { SURFACE_Y } from './surfaceLevels';
 import { P, dir, type Frame } from './landmarkGates';
+import { zhuozhengGardenModel, zhuozhengGateModel } from './beisiModel';
+import westGarden from './zhuozhengWest.json';
 
 // The scenic spots' main gates, where the T-key tour lands (ISSUES B126), each as 百度全景 shows it:
 //
@@ -394,23 +396,21 @@ function couplet(seed: number) {
 function zhuozheng(k: Kit): void {
   // The gatehouse: tiled front, the door through it, doors open, a stone frame round the door.
   const H = 5.4, D = 2.6, du = 1.1, dh = 3.0;
-  k.box(-3, -du, 0, D, -0.05, H, TILED, 0, true);
-  k.box(du, 3, 0, D, -0.05, H, TILED, 0, true);
-  k.box(-du, du, 0, D, dh, H, TILED);
-  k.quad([-du, 0, dh], [du, 0, dh], [du, D, dh], [-du, D, dh], EAVE_UNDER, DOWN);
+  const model = zhuozhengGateModel();
+  k.solids.push([-3, -du + 0.1, 0, D, H], [du - 0.1, 3, 0, D, H]);
   k.stops.push([-du, du, 0]);
-  for (const s of [-1, 1]) {
-    k.box(s * du - (s > 0 ? 0 : 0.3), s * du + (s > 0 ? 0.3 : 0), -0.08, 0.02, 0, dh + 0.3, STONE_WARM, Facade.Granite);
-    // Black leaves open against the passage's sides.
-    k.box(s > 0 ? du - 0.1 : -du, s > 0 ? du : -du + 0.1, 0.35, 0.35 + du - 0.05, 0, dh - 0.05, DOOR);
-  }
-  k.box(-du - 0.3, du + 0.3, -0.08, 0.02, dh, dh + 0.3, STONE_WARM, Facade.Granite);
-  k.box(-3.05, 3.05, -0.1, D + 0.05, -0.05, 0.4, PLINTH);
-  // A cornice under the eaves, the little roof.
-  k.box(-3.15, 3.15, -0.25, D + 0.15, H - 0.3, H, new THREE.Color('#4f4b45'));
-  k.roof(-3.7, 3.7, -0.75, D + 0.6, H, 1.35, 0.55);
-  for (const [u0, u1, v0, v1] of [[-3, -du - 0.3, 0.4, H - 0.32], [du + 0.3, 3, 0.4, H - 0.32], [-du - 0.3, du + 0.3, dh + 0.3, H - 0.32]]) {
-    k.board({ u: (u0 + u1) / 2, w: -0.012, v: v0, width: u1 - u0, height: v1 - v0, facing: -1, draw: brickTiles });
+  if (model) {
+    if (k.b) for (const part of model) {
+      const p = part.pos;
+      for (let i = 0; i + 8 < p.length; i += 9) {
+        const a = k.L(p[i], -p[i + 2], p[i + 1]);
+        const b = k.L(p[i + 3], -p[i + 5], p[i + 4]);
+        const c = k.L(p[i + 6], -p[i + 8], p[i + 7]);
+        k.b.tri(a, b, c, part.color);
+      }
+    }
+  } else {
+    drawOldZhuozhengGate(k, H, D, du, dh);
   }
   k.board({ u: 0, w: -0.11, v: 3.75, width: 2.3, height: 0.78, facing: -1, draw: plaque('拙政園') });
   // East: the wall and its long picture board, then the ticket office.
@@ -440,20 +440,23 @@ function zhuozheng(k: Kit): void {
   });
   // 西售票处: dark timber below under a pent roof, lattice windows above, a hipped roof.
   const t0 = 17, t1 = 27, td = 8;
-  k.box(t0, t1, 0, td, -0.05, 3.5, TIMBER, 0, true);
-  k.roof(t0 - 0.3, t1 + 0.3, -0.85, 0.6, 3.45, 0.45, 0.25, true);
-  k.box(t0, t1, 0.6, td, 3.5, 6.6, TIMBER);
-  k.box(t0 - 0.1, t1 + 0.1, 0.5, 0.6, 3.7, 6.6, new THREE.Color('#2c1d18'));
-  k.roof(t0 - 0.6, t1 + 0.6, -0.1, td + 0.6, 6.6, 1.7, 0.45);
-  k.board({ u: (t0 + t1) / 2, w: 0.48, v: 4.0, width: t1 - t0 - 0.6, height: 2.2, facing: -1, draw: lattice('#2c1d18', '#d9e1e4', 28) });
-  k.board({ u: (t0 + t1) / 2, w: -0.012, v: 0.15, width: t1 - t0 - 0.4, height: 3.1, facing: -1, draw: (c, W, H2) => {
-    c.fillStyle = '#3a2620';
-    c.fillRect(0, 0, W, H2);
-    c.strokeStyle = '#24170f';
-    c.lineWidth = 4;
-    for (let x = 0; x < W; x += W / 18) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H2); c.stroke(); }
-  } });
-  k.board({ u: t0 + 6.2, w: -0.03, v: 2.35, width: 2.4, height: 0.62, facing: -1, draw: (c, W, H2) => {
+  k.solids.push([t0, t1, 0, td, 3.5]);
+  if (!model) {
+    k.box(t0, t1, 0, td, -0.05, 3.5, TIMBER);
+    k.roof(t0 - 0.3, t1 + 0.3, -0.85, 0.6, 3.45, 0.45, 0.25, true);
+    k.box(t0, t1, 0.6, td, 3.5, 6.6, TIMBER);
+    k.box(t0 - 0.1, t1 + 0.1, 0.5, 0.6, 3.7, 6.6, new THREE.Color('#2c1d18'));
+    k.roof(t0 - 0.6, t1 + 0.6, -0.1, td + 0.6, 6.6, 1.7, 0.45);
+    k.board({ u: (t0 + t1) / 2, w: 0.48, v: 4.0, width: t1 - t0 - 0.6, height: 2.2, facing: -1, draw: lattice('#2c1d18', '#d9e1e4', 28) });
+    k.board({ u: (t0 + t1) / 2, w: -0.012, v: 0.15, width: t1 - t0 - 0.4, height: 3.1, facing: -1, draw: (c, W, H2) => {
+      c.fillStyle = '#3a2620';
+      c.fillRect(0, 0, W, H2);
+      c.strokeStyle = '#24170f';
+      c.lineWidth = 4;
+      for (let x = 0; x < W; x += W / 18) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H2); c.stroke(); }
+    } });
+  }
+  k.board({ u: t0 + 6.2, w: model ? -0.085 : -0.03, v: 2.35, width: 2.4, height: 0.62, facing: -1, draw: (c, W, H2) => {
     c.fillStyle = '#2a2420';
     c.fillRect(0, 0, W, H2);
     c.strokeStyle = '#d8d2c4';
@@ -473,6 +476,24 @@ function zhuozheng(k: Kit): void {
   k.coping(-15, -3, 0.3, 0.2, 4.0);
   k.box(-10.7, -8.3, 0.4, 0.46, 0, 2.4, DOOR, 0, true);
   k.board({ u: -6, w: 0.088, v: 1.5, width: 1.0, height: 0.62, facing: -1, draw: plaque('全国重点文物保护单位', { bg: '#2b2b2b', fg: '#d8d4c8', frame: '#555', rtl: false, font: HEI }) });
+}
+
+function drawOldZhuozhengGate(k: Kit, H: number, D: number, du: number, dh: number): void {
+  k.box(-3, -du, 0, D, -0.05, H, TILED);
+  k.box(du, 3, 0, D, -0.05, H, TILED);
+  k.box(-du, du, 0, D, dh, H, TILED);
+  k.quad([-du, 0, dh], [du, 0, dh], [du, D, dh], [-du, D, dh], EAVE_UNDER, DOWN);
+  for (const s of [-1, 1]) {
+    k.box(s * du - (s > 0 ? 0 : 0.3), s * du + (s > 0 ? 0.3 : 0), -0.08, 0.02, 0, dh + 0.3, STONE_WARM, Facade.Granite);
+    k.box(s > 0 ? du - 0.1 : -du, s > 0 ? du : -du + 0.1, 0.35, du + 0.3, 0, dh - 0.05, DOOR);
+    k.box(s > 0 ? du : -3.05, s > 0 ? 3.05 : -du, -0.1, D + 0.05, -0.05, 0.4, PLINTH);
+  }
+  k.box(-du - 0.3, du + 0.3, -0.08, 0.02, dh, dh + 0.3, STONE_WARM, Facade.Granite);
+  k.box(-3.15, 3.15, -0.25, D + 0.15, H - 0.3, H, new THREE.Color('#4f4b45'));
+  k.roof(-3.7, 3.7, -0.75, D + 0.6, H, 1.35, 0.55);
+  for (const [u0, u1, v0, v1] of [[-3, -du - 0.3, 0.4, H - 0.32], [du + 0.3, 3, 0.4, H - 0.32], [-du - 0.3, du + 0.3, dh + 0.3, H - 0.32]]) {
+    k.board({ u: (u0 + u1) / 2, w: -0.012, v: v0, width: u1 - u0, height: v1 - v0, facing: -1, draw: brickTiles });
+  }
 }
 
 // ----- 苏州博物馆's gate (ISSUES B126; B202 盲判第一轮后, _07, _79, _80, _81, 东北街全景 2017-05 300–355) -----
@@ -1057,12 +1078,33 @@ function glassMesh(f: Frame, quads: number[][][]): THREE.Mesh {
 export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.Group {
   const group = new THREE.Group();
   group.name = 'scenic-gate-boards';
+  const kits: Kit[] = [];
   for (const g of scenicGatesOf(world)) {
     const draw = DRAW[g.kind];
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
     draw(k, g);
-    if (k.glass.length) group.add(glassMesh(g.f, k.glass));
+    kits.push(k);
+    if (g.kind !== SCENIC.ZHUOZHENG) continue;
+    const model = zhuozhengGardenModel();
+    const addBoard = ([u,w]: number[], angle: number, bd: Board) => {
+      const { ox, oy, ux, uy } = g.f, c = Math.cos(angle), s = Math.sin(angle);
+      const board = new Kit(null, { ox: ox + ux * u - uy * w, oy: oy + uy * u + ux * w,
+        ux: ux * c - uy * s, uy: uy * c + ux * s }, 0);
+      board.board(bd);
+      kits.push(board);
+    };
+    if (model?.some((p) => p.name.startsWith('别有洞天|'))) {
+      addBoard(westGarden.gate.center, 0, { u: 0, w: -0.364, v: 2.47, width: 1.16, height: 0.25,
+        facing: -1, draw: plaque('別有洞天', { bg: '#a9a392', fg: '#35332f', frame: '#8b8578' }) });
+    }
+    if (model?.some((p) => p.name.startsWith('与谁同坐轩|'))) {
+      addBoard(westGarden.fan.center, westGarden.fan.outwardDegrees * Math.PI / 180 - Math.PI / 2,
+        { u: 0, w: -1.421, v: 2.00, width: 1.14, height: 0.24, facing: 1, draw: plaque('與誰同坐軒') });
+    }
+  }
+  for (const k of kits) {
+    if (k.glass.length) group.add(glassMesh(k.f, k.glass));
     for (const bd of k.boards) {
       const c = document.createElement('canvas');
       const ratio = bd.width / bd.height;
@@ -1073,7 +1115,7 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = anisotropy;
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bd.width, bd.height), new THREE.MeshLambertMaterial({ map: tex }));
-      const f = g.f, x = f.ox + f.ux * bd.u - f.uy * bd.w, y = f.oy + f.uy * bd.u + f.ux * bd.w;
+      const f = k.f, x = f.ox + f.ux * bd.u - f.uy * bd.w, y = f.oy + f.uy * bd.u + f.ux * bd.w;
       mesh.position.set(x, bd.v + bd.height / 2, -y);
       // The plane faces +z; turned to face along the frame's w times `facing`.
       const nx = -f.uy * bd.facing, ny = f.ux * bd.facing;
@@ -1097,6 +1139,16 @@ export interface QueueLine {
   y: number;
   ux: number;
   uy: number;
+  schedule?: (minutes: number, weekday: number) => { want: number; moving: boolean };
+  /** Outdoor tours continue along their own waypoints and return the same person to the street. */
+  visit?: {
+    limit: number;
+    radius: number;
+    itineraries: {
+      path: [number, number][];
+      pauses: { leg: number; lookAt: [number, number] }[];
+    }[];
+  };
 }
 
 /**

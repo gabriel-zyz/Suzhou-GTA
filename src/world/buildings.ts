@@ -3659,6 +3659,8 @@ export interface BuildingOptions {
   extra?: (chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder) => void;
   /** Shops whose openings are cut into the shopfront walls. */
   shops?: Shops;
+  /** Mapped building outlines whose Blender meshes are drawn by `extra`. */
+  replaced?: ReadonlySet<number>;
 }
 
 /** Detail chunks are smaller: they are only drawn up close. */
@@ -3721,8 +3723,10 @@ export class BuildingDetails {
     private readonly material: THREE.Material,
     readonly group: THREE.Group,
     private readonly shops?: Shops,
+    replaced?: ReadonlySet<number>,
   ) {
     world.buildings.forEach((b, i) => {
+      if (replaced?.has(i)) return;
       const k = BuildingDetails.key(Math.floor(b.p[0] / DETAIL_CHUNK), Math.floor(b.p[1] / DETAIL_CHUNK));
       let list = this.byChunk.get(k);
       if (!list) this.byChunk.set(k, (list = []));
@@ -3859,7 +3863,7 @@ export class BuildingDetails {
   }
 }
 
-export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops }: BuildingOptions = {}): Buildings {
+export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops, replaced }: BuildingOptions = {}): Buildings {
   setRoofTrim(world);
   checkMuseum(world);
   if (REAL_LAUNDRY) { setInsideHouse(world); setNearWall(world); }
@@ -3902,7 +3906,7 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
     const name = b.n != null ? world.names[b.n] ?? '' : '';
     const mark = builder.mark;
     try {
-      addBuilding(builder, b, i, base, name, DISCARD, xincun, shops && ((edge) => shops.onWall(i, edge)), onHill <= 0.05 && b.p[0] === 77.6 && b.p[1] === -28.6 ? trial : undefined);
+      if (!replaced?.has(i)) addBuilding(builder, b, i, base, name, DISCARD, xincun, shops && ((edge) => shops.onWall(i, edge)), onHill <= 0.05 && b.p[0] === 77.6 && b.p[1] === -28.6 ? trial : undefined);
       if (onHill > 0.05) builder.lift(mark, onHill);
     } catch (err) {
       console.warn('[buildings] skipped building', i, err);
@@ -3960,6 +3964,6 @@ export function buildBuildings(world: WorldData, anisotropy: number, { inWater, 
   const walls = batch(main.map, 'buildings', true), details = build(fine.map, 'building-details', REAL_DETAIL_SHADOWS);
   console.info(`[buildings] ${world.buildings.length} buildings in ${main.map.size} chunks, ${walls.triangles} triangles; railings and the like ${details.triangles} triangles, house details built near the camera`);
   if (trial) walls.group.add(trial.group);
-  const streamer = new BuildingDetails(world, places, material, details.group, shops);
+  const streamer = new BuildingDetails(world, places, material, details.group, shops, replaced);
   return { group: walls.group, details: details.group, streamer };
 }

@@ -145,9 +145,10 @@ const inBox = (u: number, v: number, b: Box, pad = 0) => u >= b[0] - pad && u <=
 
 /**
  * A walkable slab over the water or across a bank: an oriented box (centre, unit along, half length and width) whose
- * deck runs from h0 at its -hl end to h1 at its +hl end (a gangway; level for a pontoon).
+ * deck runs from h0 at its -hl end to h1 at its +hl end. The optional outline clips the box
+ * to a plan polygon, as for the level, winding west corridor in 拙政园.
  */
-export interface Platform { cx: number; cy: number; ux: number; uy: number; hl: number; hw: number; h0: number; h1: number }
+export interface Platform { cx: number; cy: number; ux: number; uy: number; hl: number; hw: number; h0: number; h1: number; outline?: [number, number][] }
 
 /** The landings' pontoons and gangways (ferry.ts draws them; Terrain stands people on them). */
 export function dockPlatforms(s: StationData): Platform[] {
@@ -165,6 +166,7 @@ export function platformHeight(p: Platform, x: number, y: number, pad = 0): numb
   const dx = x - p.cx, dy = y - p.cy;
   const a = dx * p.ux + dy * p.uy, b = -dx * p.uy + dy * p.ux;
   if (Math.abs(a) > p.hl + pad || Math.abs(b) > p.hw + pad) return null;
+  if (p.outline && !inRing(x, y, p.outline)) return null;
   const t = Math.min(1, Math.max(0, (a + p.hl) / (2 * p.hl)));
   return p.h0 + (p.h1 - p.h0) * t;
 }

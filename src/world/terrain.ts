@@ -595,8 +595,18 @@ export class Terrain {
 
   /** Paving laid over the bare ground (苏州博物馆's forecourt, ISSUES B202): inside a ring, at least its y. */
   private pads: { ring: number[]; y: number }[] = [];
+  private padGrid = new SegmentGrid(18);
   setPads(pads: { ring: number[]; y: number }[]): void {
     this.pads = pads;
+    this.padGrid = new SegmentGrid(18);
+    pads.forEach(({ ring }, i) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < ring.length; k += 2) {
+        x0 = Math.min(x0, ring[k]); y0 = Math.min(y0, ring[k + 1]);
+        x1 = Math.max(x1, ring[k]); y1 = Math.max(y1, ring[k + 1]);
+      }
+      this.padGrid.add(x0, y0, x1, y1, i);
+    });
   }
 
   /** Shop floors: inside a shop's room (see shops.ts) the ground is its floor. */
@@ -837,7 +847,10 @@ export class Terrain {
       if (floor !== null) h = floor < this.kerb && this.pavements?.contains(x, y) ? this.kerb : floor;
       else if (this.pavements?.contains(x, y)) h = this.kerb;
       else h = this.roadSurfaceAt(x, y);
-      for (const p of this.pads) if (h < p.y && inRing(x, y, p.ring)) h = p.y;
+      for (const i of this.padGrid.within(x, y, x, y)) {
+        const p = this.pads[this.padGrid.data[i + 4]];
+        if (h < p.y && inRing(x, y, p.ring)) h = p.y;
+      }
       if (this.mounds.length) h += this.moundAt(x, y);
     }
     if (this.cuts.length) {

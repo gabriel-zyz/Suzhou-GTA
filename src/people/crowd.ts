@@ -226,10 +226,10 @@ interface Ped {
   /** Going to a dance hall or coming out of it (ISSUES B121). */
   hall: HallTrip | null;
   /**
-   * In the museum's queue (ISSUES B126): which line, their place in it (0 the front), and `leg` -1 queuing, then
-   * the point of the way in through the gate being walked to, -2 gone in.
+   * In a visitor queue: which line, their place in it (0 the front), and `leg` -1 queuing, then
+   * the waypoint they are walking toward, -2 gone into the museum.
    */
-  queue: { line: number; slot: number; leg: number; give: number } | null;
+  queue: { line: number; slot: number; leg: number; give: number; tour?: number; stopFor?: number } | null;
   /** Knocked down or shoved by the player (ISSUES P39): once up again they go and have it out with them. */
   wronged: boolean;
   /**
@@ -465,13 +465,13 @@ export class Crowd {
   /** The game's clock (minutes), for the dance hall's hours (main.ts sets it each frame). */
   minutes = 12 * 60;
   private halls: { way: HallWay; come: number; go: number; pair: Look | null }[] = [];
-  private queues: { line: QueueLine; admit: number; join: number }[] = [];
+  private queues: { line: QueueLine; admit: number; join: number; nextTour: number }[] = [];
   /** The day of the week (0 Sunday), for the museum's Mondays (main.ts sets it with the clock). */
   weekday = 3;
 
-  /** The museum's queue (scenicGates.ts museumQueue, ISSUES B126). */
+  /** Visitor queues at the museum and garden. */
   setQueues(lines: QueueLine[]): void {
-    this.queues = lines.map((line) => ({ line, admit: 3, join: 1 }));
+    this.queues = lines.map((line) => ({ line, admit: 3, join: 1, nextTour: 0 }));
   }
 
   /** The dance hall's ways in and out (world/danceHall.ts, ISSUES B121). */
@@ -1752,10 +1752,11 @@ export class Crowd {
    * filled afresh (a teleport), else a newcomer at a time from out of sight behind the tail, or someone walking by.
    */
   private serveQueues(dt: number, player: PlayerState, anywhere: boolean): void {
-    const { want, moving } = queueWanted(this.minutes, this.weekday);
     this.queues.forEach((q, qi) => {
       const L = q.line;
-      if (Math.hypot(L.x - player.x, L.y - player.y) > QUEUE_RADIUS) return;
+      if (Math.hypot(L.x - player.x, L.y - player.y) > (L.visit?.radius ?? QUEUE_RADIUS)) return;
+      const { want, moving } = (L.schedule ?? queueWanted)(this.minutes, this.weekday);
+      if (anywhere && moving && L.visit) this.seedVisitors(qi, player);
       const line = this.peds.filter((o) => o.queue && o.queue.line === qi && o.queue.leg === -1).sort((a, b) => a.queue!.slot - b.queue!.slot);
       line.forEach((o, i) => { o.queue!.slot = i; });
       if (!moving && want === 0) {
@@ -1763,11 +1764,13 @@ export class Crowd {
         return;
       }
       q.admit -= dt;
-      if (moving && line.length && q.admit <= 0) {
+      const room = !L.visit || this.peds.filter((o) => o.queue?.line === qi && o.queue.leg >= 0).length < L.visit.limit;
+      if (moving && room && line.length && q.admit <= 0) {
         const front = line[0], [sx, sy] = L.spots[0];
         if (Math.hypot(front.x - sx, front.y - sy) < 0.6) {
           front.queue!.leg = 0;
-          q.admit = 2.5 + Math.random() * 4;
+          if (L.visit) front.queue!.tour = q.nextTour++ % L.visit.itineraries.length;
+          q.admit = (L.visit ? 9 : 2.5) + Math.random() * 4;
         } else q.admit = 0.5;
       }
       q.join -= dt;
@@ -1776,6 +1779,22 @@ export class Crowd {
         const count = anywhere ? full - line.length : 1;
         for (let k = 0; k < count; k++) this.joinQueue(qi, line.length + k, anywhere, player);
         q.join = 2.5 + Math.random() * 4;
+      }
+    });
+  }
+
+  /** On arrival by teleport, some visitors are already out on their tour. New ones still come through the gate. */
+  private seedVisitors(qi: number, player: PlayerState): void {
+    const visit = this.queues[qi].line.visit!;
+    visit.itineraries.forEach(({ path }, tour) => {
+      for (const portion of [0.29, 0.57, 0.78]) {
+        const i = Math.floor(path.length * portion), [x, y] = path[i];
+        const dist = Math.hypot(x - player.x, y - player.y);
+        if (dist > 100 || !this.free(x, y) || this.peds.some((p) => Math.hypot(p.x - x, p.y - y) < 0.7)) continue;
+        const near = this.nearestLeg(x, y);
+        if (!near) continue;
+        const p = this.add(x, y, near.leg, near.t, near.offset, this.hallLook());
+        p.queue = { line: qi, slot: -1, leg: i + 1, tour, give: QUEUE_GIVE_UP };
       }
     });
   }
@@ -1821,23 +1840,47 @@ export class Crowd {
     p.fromY = p.y;
   }
 
-  /** Through the museum's gate along its way in, easing into a walk, turned the way they go; at its end, gone in. */
-  private walkIn(p: Ped, dt: number): void {
-    const q = p.queue!, path = this.queues[q.line]?.line.inside;
+  /** Through the gate. Outdoor visitors stay visible, stop at the viewpoint, and rejoin street traffic on foot. */
+  private walkIn(p: Ped, dt: number, player: PlayerState): void {
+    const q = p.queue!, line = this.queues[q.line]?.line;
+    const itinerary = line?.visit?.itineraries[q.tour ?? 0], path = itinerary?.path ?? line?.inside;
     if (!path || q.leg >= path.length) { q.leg = -2; return; }
+    if (itinerary && (q.stopFor ?? 0) > 0) {
+      q.stopFor = (q.stopFor ?? 0) - dt;
+      const [x, y] = itinerary.pauses.find((pause) => pause.leg === q.leg - 1)!.lookAt;
+      const dh = wrapAngle(Math.atan2(x - p.x, p.y - y) - p.heading);
+      p.heading += THREE.MathUtils.clamp(dh, -TURN * dt, TURN * dt);
+      p.mvx = p.mvy = p.speed = 0;
+      return;
+    }
     const [tx, ty] = path[q.leg], dx = tx - p.x, dy = ty - p.y, gap = Math.hypot(dx, dy);
     const want = Math.min(p.pace, 1.15), cur = Math.hypot(p.mvx, p.mvy), pace = cur + THREE.MathUtils.clamp(want - cur, -WALK_ACCEL * dt, WALK_ACCEL * dt);
     const step = Math.min(gap, pace * dt);
     if (gap > 1e-3) {
-      p.x += (dx / gap) * step;
-      p.y += (dy / gap) * step;
+      const x = p.x + (dx / gap) * step, y = p.y + (dy / gap) * step;
+      if (itinerary && this.blockedAt(x, y, p.z, player)) {
+        p.mvx = p.mvy = p.speed = 0;
+        return;
+      }
+      p.x = x;
+      p.y = y;
       p.mvx = (dx / gap) * pace;
       p.mvy = (dy / gap) * pace;
       const dh = wrapAngle(Math.atan2(dx, -dy) - p.heading);
       p.heading += THREE.MathUtils.clamp(dh * Math.min(1, dt * 8), -TURN * dt, TURN * dt);
     }
     p.speed = dt > 0 ? step / dt : 0;
-    if (gap - step <= 0.1 && ++q.leg >= path.length) q.leg = -2;
+    if (gap - step > 0.1) return;
+    if (itinerary?.pauses.some((pause) => pause.leg === q.leg)) q.stopFor = 4 + Math.random() * 4;
+    if (++q.leg < path.length) return;
+    if (!itinerary) { q.leg = -2; return; }
+    const near = this.nearestLeg(p.x, p.y);
+    if (near) {
+      p.leg = near.leg;
+      p.t = near.t;
+      p.offset = near.offset;
+    }
+    this.leaveQueue(p);
   }
 
   /** Who goes dancing: grown-ups and the old, none on duty. */
@@ -2250,7 +2293,9 @@ export class Crowd {
       // Going indoors as the rain sets in or the night draws on (P66): those out of sight, walking, while there are
       // more about than the rain and the hour allow.
       const rainedOff = (RAIN.value > 0.05 || outByHour(this.minutes) < 0.999) && far > 45 && this.peds.length > target + 4 && p.state === State.Walk && !p.rag && !p.bus && !p.hall && !p.queue && !this.visible(p.x, p.y);
-      if (far > DESPAWN_RADIUS || rainedOff || p.lost || p.dock?.stage === 'gone' || p.hall?.leg === -2 || p.queue?.leg === -2) {
+      const line = p.queue && this.queues[p.queue.line]?.line;
+      const visiting = line?.visit && Math.hypot(line.x - player.x, line.y - player.y) <= line.visit.radius;
+      if ((far > DESPAWN_RADIUS && !visiting) || rainedOff || p.lost || p.dock?.stage === 'gone' || p.hall?.leg === -2 || p.queue?.leg === -2) {
         if (p.rag) this.ragdolls?.remove(p.rag);
         this.peds.splice(i, 1);
       }
@@ -2640,7 +2685,7 @@ export class Crowd {
     }
     if (p.queue && p.queue.leg >= 0 && p.state === State.Walk) {
       // Let in at the front of the museum's queue: through the gate and in (ISSUES B126).
-      this.walkIn(p, dt);
+      this.walkIn(p, dt, player);
       this.animate(p, dt, player);
       return;
     }

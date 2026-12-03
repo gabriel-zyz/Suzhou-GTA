@@ -61,7 +61,7 @@ export class WallCollider {
    * `shops`: their openings let people (not vehicles) into the rooms behind the shopfronts. `hall`: 苏州博物馆's lobby
    * (museumHall.ts, ISSUES B203), its footprint's walls with the doorways cut (open to people only) and its terrace's rail.
    */
-  constructor(world: WorldData, terrain: Terrain, shops?: Shops, hall?: MuseumHall | null) {
+  constructor(world: WorldData, terrain: Terrain, shops?: Shops, hall?: MuseumHall | null, openPavilions?: ReadonlySet<number>) {
     if (hall) {
       for (const [x0, y0, x1, y1, h] of hall.walls) this.grid.add(x0, y0, x1, y1, h);
       for (const [x0, y0, x1, y1] of hall.doors) this.gates.add(x0, y0, x1, y1, 3);
@@ -69,7 +69,7 @@ export class WallCollider {
     }
     world.buildings.forEach((b, bi) => {
       // (A block bridging a lane, b.lf, is open underneath: nothing to walk into but its columns, which are small.)
-      if (b.lf || bi === hall?.index) return;
+      if (b.lf || bi === hall?.index || openPavilions?.has(bi)) return;
       [b.p, ...(b.hl ?? [])].forEach((ring, ri) => {
         const n = ring.length / 2;
         for (let i = 0; i < n; i++) {
