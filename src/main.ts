@@ -7,7 +7,7 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShizilinRockery, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
+import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShizilinGarden, loadShizilinRockery, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
 import { shizilinVisit } from './world/shizilinVisit';
 import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
 import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
@@ -341,6 +341,7 @@ async function main(): Promise<void> {
   const zhuozhengGarden = loadZhuozhengGarden();
   const zhuozhengRocks = loadZhuozhengRocks();
   const shizilinRockery = loadShizilinRockery();
+  const shizilinGarden = loadShizilinGarden();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -358,6 +359,7 @@ async function main(): Promise<void> {
   await zhuozhengGate;
   await zhuozhengGarden;
   await shizilinRockery;
+  await shizilinGarden;
   // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
   clearMuseumForecourt(world);
   // 盘门: no trees on the water gates' piers and the paved strip between them (ISSUES B204 盲判第一轮后).
@@ -385,6 +387,7 @@ async function main(): Promise<void> {
   const museumHall = museumModel() ? museumHallOf(world) : null;
   const gardenVisit = zhuozhengVisit(world);
   const lionVisit = shizilinVisit(world);
+  const gardenRooms = new Set([...(gardenVisit?.open ?? []), ...(lionVisit?.open ?? [])]);
   if (gardenVisit) scene.add(gardenVisit.glass());
   if (lionVisit) scene.add(lionVisit.rockery());
   const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? []), ...(lionVisit?.floors ?? [])]);
@@ -396,7 +399,7 @@ async function main(): Promise<void> {
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.
   const shops = new Shops(world);
-  const walls = new WallCollider(world, terrain, shops, museumHall, gardenVisit?.open);
+  const walls = new WallCollider(world, terrain, shops, museumHall, gardenRooms);
   if (gardenVisit) walls.addSolid(gardenVisit.walls);
   if (lionVisit) walls.addSolid(lionVisit.walls);
   // 苏州博物馆's front glass doors shut out of opening hours (ISSUES B203, 用户 12-02), never on the player inside.
@@ -484,7 +487,7 @@ async function main(): Promise<void> {
   const roughBankAt = gardenStones?.ledge.length ? zhuozhengLedgeBank(world) : undefined;
   const { group: buildings, details: buildingDetails, streamer: houseDetails } = buildBuildings(world, anisotropy, {
     shops,
-    replaced: gardenVisit?.replaced,
+    replaced: new Set([...(gardenVisit?.replaced ?? []), ...(lionVisit?.open ?? [])]),
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
       // River steps, ladders, embankments, railings, benches and bridges, laid out as the checks lay them (nodeWorld.ts).
@@ -1154,7 +1157,7 @@ async function main(): Promise<void> {
     posts.resolveCircle(pos, radius, z);
   }, { contains: (x, y) => pavements.contains(x, y) },
   (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y),
-  (x, y) => inTown(x, y) || atStation(x, y), gardenVisit?.open);
+  (x, y) => inTown(x, y) || atStation(x, y), gardenRooms);
   const rescueFoot = (trouble: string) => {
     const x = player.position.x, y = -player.position.z;
     player.recover();

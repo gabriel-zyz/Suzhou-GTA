@@ -40,6 +40,7 @@ import { holdDoor } from '../vehicles/wreck';
 import { reseedLooks } from '../vehicles/traffic';
 import { hoardings } from '../world/boundary';
 import { SCENIC, scenicGatesOf, type QueueLine } from '../world/scenicGates';
+import lionGarden from '../world/shizilinGarden.json';
 import { quality } from '../quality';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
@@ -3086,6 +3087,15 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const visit = queues.find(({ line }) => line.x === gate.f.ox && line.y === gate.f.oy)?.line.visit;
         const gardenWrong: [number, number][] = [], blocked: [number, number][] = [];
         let gardenWalked = 0, high = 0;
+        if (lionGrove) {
+          const [u, w] = lionGarden.exit.at(-1)!;
+          const { ox, oy, ux, uy } = gate.f;
+          const exit = [ox + ux * u - uy * w, oy + uy * u + ux * w];
+          if (visit?.itineraries.length !== 4 || visit.itineraries.some(({ path }) => {
+            const end = path.at(-1);
+            return !end || Math.hypot(end[0] - exit[0], end[1] - exit[1]) > 0.5;
+          })) bad.push('狮子林四条游线应从潘儒巷出园');
+        }
         for (const { path } of visit?.itineraries ?? []) {
           const line = polyline(path.flat());
           for (let s = 0; s <= line.length; s += 0.25) {

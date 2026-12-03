@@ -14,6 +14,7 @@ from mathutils import Vector, noise
 ROOT = Path(__file__).resolve().parents[2]
 WORLD = ROOT / 'src/world'
 layout = json.loads((WORLD / 'shizilinLayout.json').read_text())
+whole_garden = json.loads((WORLD / 'shizilinGarden.json').read_text())
 rng = Random(1776)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -102,9 +103,12 @@ def closest(p, line):
 
 upper_line = [Vector(row[:2]) for row in layout['upper']]
 tunnel_line = [Vector(row[:2]) for row in layout['tunnel']]
+branch_clear = [Vector(row[:2]) for row in [
+    *whole_garden['caveApproach'][:-1], *whole_garden['branch'], *whole_garden['branchReturn'][1:3]
+]]
 
 
-def stone(x, y, base, a, b, h, seed, pierced=False):
+def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False):
     center = Vector((x,y))
     dist, nearest = closest(center, upper_line)
     width = max(a,b)
@@ -118,6 +122,14 @@ def stone(x, y, base, a, b, h, seed, pierced=False):
             # The strip between the two routes is too thin for this boulder.
             return
         x,y = shifted
+    if clearance and base < 2.36:
+        center = Vector((x,y))
+        dist, nearest = closest(center, clearance)
+        keep = 1.04 + width*1.17
+        if dist < keep:
+            if dist < .16:
+                return
+            x,y = nearest + (center-nearest)*(keep/dist)
     count = max(28, min(44, round(2 * math.pi * width / .145)))
     n = max(20, min(36, round(h / .108)))
     theta = rng.uniform(-math.pi, math.pi)
@@ -145,6 +157,11 @@ def stone(x, y, base, a, b, h, seed, pierced=False):
             depth = erosion(Vector((vx, vy, zz))) * min(1, radius * 2.4)
             verts.append((vx - depth*(cs*nx - sn*ny), vy - depth*(sn*nx + cs*ny), zz))
             recesses.append(depth)
+    if clearance:
+        # Tight inside bends have two nearby legs. Reject a stone if any of its base cuts into either one.
+        for vx,vy,vz in verts:
+            if .13 < vz < 2.18 and closest(Vector((vx,vy)), clearance)[0] < .54:
+                return
     faces.append(tuple(reversed(range(count))))
     for i in range(n):
         for k in range(count):
@@ -163,32 +180,18 @@ def stone(x, y, base, a, b, h, seed, pierced=False):
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
+    if solid:
+        radius = width * .63
+        ring = [(x+radius*math.cos(k*math.tau/9),y+radius*math.sin(k*math.tau/9)) for k in range(9)]
+        for A,B in zip(ring,ring[1:]+ring[:1]):
+            walls.append([*A,*B,base+h])
 
 
 def span(controls, i, t):
     return controls[i].lerp(controls[i+1], t)
 
 
-tunnel = [Vector(row[:2]) for row in layout['tunnel']]
-left, right = (list(edge) for edge in zip(*sections(tunnel, [r[2] for r in layout['tunnel']])))
-for rail, sense in [(left, 1), (right, -1)]:
-    for i in range(len(tunnel)-1):
-        a, b = rail[i:i+2]
-        walls.append([*a, *b, 3.4])
-        for j in range(3):
-            p = span(rail, i, (j+.5)/3)
-            away = (p-span(tunnel, i, (j+.5)/3)).normalized()
-            center = p + away * rng.uniform(.74, 1.02)
-            peak = rng.uniform(1.85, 3.55)
-            stone(*center, -.12, rng.uniform(.66, .98), rng.uniform(.62, .96), peak, rng.randrange(999))
-            if (i+j+(sense == 1)) % 3 == 1:
-                # Slender pierced summits sit behind the foot of the wall and keep the path below clear.
-                high = center + away * rng.uniform(.18, .40)
-                stone(*high, 1.1, rng.uniform(.55, .81), rng.uniform(.49, .74),
-                      rng.uniform(2.3, 3.65), rng.randrange(999), (i+j)%2 == 0)
-
-
-def arch(first, last):
+def arch(tunnel, left, right, stations, first, last):
     """Two irregular arch surfaces enclose a solid limestone crown above the kept-open envelope."""
     rings, faces, recesses, n, divisions = [], [], [], 56, 24
     for i in range(first, last):
@@ -196,7 +199,7 @@ def arch(first, last):
         for j in range(divisions + (i+1 == last)):
             t = j / divisions
             A, B = a[0].lerp(a[1], t), b[0].lerp(b[1], t)
-            rim = layout['tunnel'][i][3]*(1-t) + layout['tunnel'][i+1][3]*t
+            rim = stations[i][3]*(1-t) + stations[i+1][3]*t
             row = []
             cross_axis = (B - A).normalized()
             tangent = (tunnel[i+1] - tunnel[i]).normalized()
@@ -233,7 +236,7 @@ def arch(first, last):
             rng.random()
         # Clamp the camera to the crown, with mitered edges shared by both adjoining pieces.
         zone = [list(left[i]), list(right[i]), list(right[i+1]), list(left[i+1])]
-        roofs.append({'ring': zone, 'h': min(layout['tunnel'][i][3], layout['tunnel'][i+1][3]) - .16})
+        roofs.append({'ring': zone, 'h': min(stations[i][3], stations[i+1][3]) - .16})
     for i in range(len(rings)-1):
         for k in range(n):
             a, b = i*n, (k+1) % n
@@ -254,30 +257,80 @@ def arch(first, last):
     obj.select_set(False)
 
 
-for first, last in layout['roofRuns']:
-    arch(first, last)
-    # Crowns sit in overlapping layers like loose slabs pinned between the tall stones.
-    for i, t in [(first, .12), (last-1, .83)]:
-        p = span(tunnel, i, t)
-        left_rim = span(left, i, t)
-        skew = (left_rim-p).normalized()
-        p += skew*rng.uniform(-.29, .29)
-        stone(*p, 2.45, rng.uniform(.88, 1.18), rng.uniform(.57, .75),
-              rng.uniform(.82, 1.27), rng.randrange(999))
 
-# Continuous fitted flagstones beneath the arches, offset seams and heterogeneous slabs.
-for i in range(len(tunnel)-1):
-    length = (tunnel[i+1]-tunnel[i]).length
-    count = math.ceil(length/.59)
-    for j in range(count):
-        a, b = j/count+.004, (j+1)/count-.004
-        edges = [span(left,i,a), span(right,i,a), span(left,i,b), span(right,i,b)]
-        seam = rng.uniform(.32,.68)
-        q = [edges[0].lerp(edges[1], seam-.007), edges[2].lerp(edges[3], seam+.007)]
-        for slab in [[edges[0], q[0], q[1], edges[2]], [q[0], edges[1], edges[3],q[1]]]:
-            color = rng.randrange(len(paving))
-            v = [(*p, layout['caveFloor']) for p in slab]
-            mesh('Fitted cave flagstone', v, [(0,1,2),(0,2,3)], paving, lambda *_: color)
+def branch_ledge(a, b, inner_a, inner_b):
+    count, height_steps = 18, 14
+    verts, faces = [], []
+    backward = (a-inner_a).lerp(b-inner_b,.5).normalized()
+    for k in range(count+1):
+        p = a.lerp(b,k/count)
+        for i in range(height_steps+1):
+            t = i/height_steps
+            height = -.08 + t*(2.01 + .29*math.sin(k/count*4.3))
+            cut = erosion(Vector((*p,height)))
+            v = p+backward*(.06 + .30*t*t + cut)
+            verts.append((*v,height))
+    for k in range(count):
+        for i in range(height_steps):
+            a = k*(height_steps+1)+i
+            b = a+height_steps+1
+            faces.append((a,b,b+1,a+1))
+    c = Vector(verts[1])-Vector(verts[0])
+    d = Vector(verts[height_steps+1])-Vector(verts[0])
+    if d.cross(c).dot(Vector((*backward,0)))>0:
+        faces=[face[::-1] for face in faces]
+    mesh('Layered branch wall',verts,faces,limestone,rock_shading,smooth=True)
+
+
+def build_cave(stations, caps, clearance=None):
+    tunnel = [Vector(row[:2]) for row in stations]
+    left, right = (list(edge) for edge in zip(*sections(tunnel, [r[2] for r in stations])))
+    for rail, sense in [(left, 1), (right, -1)]:
+        for i in range(len(tunnel)-1):
+            a, b = rail[i:i+2]
+            walls.append([*a, *b, 3.4])
+            if clearance:
+                branch_ledge(a, b, tunnel[i], tunnel[i+1])
+            for j in range(3):
+                p = span(rail, i, (j+.5)/3)
+                away = (p-span(tunnel, i, (j+.5)/3)).normalized()
+                center = p + away * rng.uniform(.74, 1.02)
+                peak = rng.uniform(1.85, 3.55)
+                stone(*center, -.12, rng.uniform(.66, .98), rng.uniform(.62, .96), peak, rng.randrange(999), clearance=clearance)
+                if (i+j+(sense == 1)) % 3 == 1:
+                    # Slender pierced summits sit behind the foot of the wall and keep the path below clear.
+                    high = center + away * rng.uniform(.18, .40)
+                    stone(*high, 1.1, rng.uniform(.55, .81), rng.uniform(.49, .74),
+                          rng.uniform(2.3, 3.65), rng.randrange(999), (i+j)%2 == 0, clearance=clearance)
+
+
+    for first, last in caps:
+        arch(tunnel, left, right, stations, first, last)
+        # Crowns sit in overlapping layers like loose slabs pinned between the tall stones.
+        for i, t in [(first, .12), (last-1, .83)]:
+            p = span(tunnel, i, t)
+            left_rim = span(left, i, t)
+            skew = (left_rim-p).normalized()
+            p += skew*rng.uniform(-.29, .29)
+            stone(*p, 2.45, rng.uniform(.88, 1.18), rng.uniform(.57, .75),
+                  rng.uniform(.82, 1.27), rng.randrange(999))
+
+    # Continuous fitted flagstones beneath the arches, offset seams and heterogeneous slabs.
+    for i in range(len(tunnel)-1):
+        length = (tunnel[i+1]-tunnel[i]).length
+        count = math.ceil(length/.59)
+        for j in range(count):
+            a, b = j/count+.004, (j+1)/count-.004
+            edges = [span(left,i,a), span(right,i,a), span(left,i,b), span(right,i,b)]
+            seam = rng.uniform(.32,.68)
+            q = [edges[0].lerp(edges[1], seam-.007), edges[2].lerp(edges[3], seam+.007)]
+            for slab in [[edges[0], q[0], q[1], edges[2]], [q[0], edges[1], edges[3],q[1]]]:
+                color = rng.randrange(len(paving))
+                v = [(*p, layout['caveFloor']) for p in slab]
+                mesh('Fitted cave flagstone', v, [(0,1,2),(0,2,3)], paving, lambda *_: color)
+
+
+build_cave(layout['tunnel'], layout['roofRuns'])
 
 upper = [Vector(row[:2]) for row in layout['upper']]
 heights = [row[2] for row in layout['upper']]
@@ -316,6 +369,18 @@ for k, (x,y,a,b,h) in enumerate([
     (40.62,25.43,.50,.46,3.2),(38.7,25.05,.57,.56,3.5),(34.7,23.9,.57,.48,2.56),
 ]):
     stone(x,y,-.14,a,b,h,123+k,k in (2,3,8,9))
+
+
+# A smaller enclosed route in the central rock island. Its passages open towards 修竹阁.
+rng.seed(8073)
+build_cave(whole_garden['branch'], whole_garden['branchRoof'], branch_clear)
+# 九狮峰 is read as a group of unfenced freestanding crags outside the hall approach.
+for i, (x,y,h,a,b) in enumerate([
+    (43.8,18.33,2.65,.56,.49),(44.85,18.67,3.03,.61,.50),(45.32,19.56,2.12,.64,.56),
+    (46.25,19.41,3.66,.70,.58),(46.79,20.35,2.82,.66,.53),(45.78,20.75,2.3,.57,.47),
+    (44.64,20.43,2.98,.60,.53),(43.91,19.68,2.34,.59,.49),(45.38,19.49,1.2,.79,.63),
+]):
+    stone(x-2.9,y-2.35,-.14,a,b,h,713+i,i in (1,3,6),solid=True)
 
 def tidy(obj):
     if isinstance(obj, dict):

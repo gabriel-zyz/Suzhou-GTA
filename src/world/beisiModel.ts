@@ -81,6 +81,14 @@ export function loadShizilinRockery(): Promise<void> {
   return loadModel('shizilin-rockery', '狮子林假山', 'shizilin', true);
 }
 
+export function shizilinGardenModel(): ModelPart[] | null {
+  return models.get('shizilin-garden') ?? null;
+}
+
+export function loadShizilinGarden(): Promise<void> {
+  return loadModel('shizilin-garden', '狮子林建筑', 'shizilin');
+}
+
 /** Reads 盘门's model; never throws (a missing or broken file leaves the old generated tower). */
 export function loadPanmen(): Promise<void> {
   return loadModel('panmen', '盘门', 'panmen');

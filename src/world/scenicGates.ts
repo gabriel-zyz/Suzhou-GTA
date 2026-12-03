@@ -4,7 +4,8 @@ import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { SURFACE_Y } from './surfaceLevels';
 import { P, dir, type Frame } from './landmarkGates';
-import { zhuozhengGardenModel, zhuozhengGateModel } from './beisiModel';
+import { shizilinGardenModel, zhuozhengGardenModel, zhuozhengGateModel } from './beisiModel';
+import lionGarden from './shizilinGarden.json';
 import westGarden from './zhuozhengWest.json';
 
 // The scenic spots' main gates, where the T-key tour lands (ISSUES B126), each as 百度全景 shows it:
@@ -1085,8 +1086,6 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     const k = new Kit(null, g.f, 0);
     draw(k, g);
     kits.push(k);
-    if (g.kind !== SCENIC.ZHUOZHENG) continue;
-    const model = zhuozhengGardenModel();
     const addBoard = ([u,w]: number[], angle: number, bd: Board) => {
       const { ox, oy, ux, uy } = g.f, c = Math.cos(angle), s = Math.sin(angle);
       const board = new Kit(null, { ox: ox + ux * u - uy * w, oy: oy + uy * u + ux * w,
@@ -1094,6 +1093,22 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
       board.board(bd);
       kits.push(board);
     };
+    if (g.kind === SCENIC.SHIZILIN && shizilinGardenModel()) {
+      const calligraphy: Record<string, string> = { 燕誉堂: '燕譽堂', 小方厅: '小方廳', 立雪堂: '立雪堂',
+        指柏轩: '揖峰指柏軒', 荷花厅: '花籃廳', 真趣亭: '真趣', 湖心亭: '湖心亭',
+        问梅阁: '問梅閣', 暗香疏影楼: '暗香疏影樓', 卧云室: '臥雲室', 飞瀑亭: '飛瀑亭', 修竹阁: '修竹閣' };
+      for (const spec of lionGarden.buildings) {
+        const caption = calligraphy[spec.name];
+        if (!caption) continue;
+        addBoard(spec.center, 0, { u: 0, w: -spec.size[1] / 2 + 0.031, v: spec.eave - 0.43,
+          width: Math.min(spec.size[0] * 0.72, Math.max(0.9, caption.length * 0.26)), height: 0.28,
+          facing: -1, draw: plaque(caption) });
+      }
+      addBoard([66.75, 42.45], Math.PI / 2, { u: 0, w: 0.012, v: 2.14, width: 0.86, height: 0.26,
+        facing: 1, draw: plaque('出口', { rtl: false }) });
+    }
+    if (g.kind !== SCENIC.ZHUOZHENG) continue;
+    const model = zhuozhengGardenModel();
     if (model?.some((p) => p.name.startsWith('别有洞天|'))) {
       addBoard(westGarden.gate.center, 0, { u: 0, w: -0.364, v: 2.47, width: 1.16, height: 0.25,
         facing: -1, draw: plaque('別有洞天', { bg: '#a9a392', fg: '#35332f', frame: '#8b8578' }) });
