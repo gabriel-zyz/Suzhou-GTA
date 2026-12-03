@@ -7,7 +7,8 @@ import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } 
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings } from './world/buildings';
-import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
+import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShizilinRockery, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
+import { shizilinVisit } from './world/shizilinVisit';
 import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
 import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
 import { RuiguangLegend } from './world/ruiguangLegend';
@@ -339,6 +340,7 @@ async function main(): Promise<void> {
   const zhuozhengGate = loadZhuozhengGate();
   const zhuozhengGarden = loadZhuozhengGarden();
   const zhuozhengRocks = loadZhuozhengRocks();
+  const shizilinRockery = loadShizilinRockery();
   const world = await loadWorld(REGION, (t, f) => {
     hud.setLoading(t);
     if (f !== undefined) title.progress(f * 0.6);
@@ -355,6 +357,7 @@ async function main(): Promise<void> {
   await panmen;
   await zhuozhengGate;
   await zhuozhengGarden;
+  await shizilinRockery;
   // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
   clearMuseumForecourt(world);
   // 盘门: no trees on the water gates' piers and the paved strip between them (ISSUES B204 盲判第一轮后).
@@ -381,11 +384,13 @@ async function main(): Promise<void> {
   // 苏州博物馆's lobby, walked into, and its terrace over the pond (ISSUES B203): with the model only (the old drawn museum has no doors).
   const museumHall = museumModel() ? museumHallOf(world) : null;
   const gardenVisit = zhuozhengVisit(world);
+  const lionVisit = shizilinVisit(world);
   if (gardenVisit) scene.add(gardenVisit.glass());
-  const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? [])]);
+  if (lionVisit) scene.add(lionVisit.rockery());
+  const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? []), ...(lionVisit?.floors ?? [])]);
   gardenVisit?.connect(terrain);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
-  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...panmenPads(world)]); }
+  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...(lionVisit?.pads ?? []), ...panmenPads(world)]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
@@ -393,6 +398,7 @@ async function main(): Promise<void> {
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops, museumHall, gardenVisit?.open);
   if (gardenVisit) walls.addSolid(gardenVisit.walls);
+  if (lionVisit) walls.addSolid(lionVisit.walls);
   // 苏州博物馆's front glass doors shut out of opening hours (ISSUES B203, 用户 12-02), never on the player inside.
   const museumDoors = museumHall ? museumShutDoors(museumHall) : null;
   if (museumDoors) scene.add(museumDoors);
@@ -491,6 +497,7 @@ async function main(): Promise<void> {
       addEstateGates(world, chunkAt);
       addScenicGates(world, chunkAt);
       gardenVisit?.addTo(chunkAt);
+      lionVisit?.addTo(chunkAt);
       addCityWalls(world, chunkAt);
       addCampusGates(world, chunkAt);
       addArchways(world, chunkAt);
@@ -502,7 +509,7 @@ async function main(): Promise<void> {
       belts.addTo(chunkAt);
     },
   });
-  const { group: landmarks, rocks } = buildLandmarks(world, terrain, gardenStones);
+  const { group: landmarks, rocks } = buildLandmarks(world, terrain, gardenStones, lionVisit ?? undefined);
   const signs = new Signs(world, anisotropy);
   // Lettered off the main thread (ISSUES F18); the checks count the boards drawn at once, so not for them.
   if (!params.has('check')) signs.paintOffThread();
@@ -677,7 +684,7 @@ async function main(): Promise<void> {
     const q = museumQueue(world);
     // (On in by the lobby's west glass door and into the west galleries, ISSUES B203, not gone in the middle of the forecourt.)
     if (q && museumHall) q.inside = [...q.inside.slice(0, -1), ...museumHall.walkIn];
-    crowd.setQueues([...(q ? [q] : []), ...(gardenVisit ? [gardenVisit.queue] : [])]);
+    crowd.setQueues([q, gardenVisit?.queue, lionVisit?.queue].filter((line) => line != null));
   }
   traffic.ragdolls = ragdolls;
   // Riders knocked off and up again: at the player if they did it (ISSUES P39).
@@ -949,7 +956,7 @@ async function main(): Promise<void> {
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   if (params.get('cam') === 'near') Object.assign(view, NEAR_FOLLOW);
-  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? gardenVisit?.ceilingAt(x, y) ?? null;
+  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? gardenVisit?.ceilingAt(x, y) ?? lionVisit?.ceilingAt(x, y) ?? null;
   // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
   view.ground = (x, y, ref) => {
     const h = terrain.heightAt(x, y, ref);

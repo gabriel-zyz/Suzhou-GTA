@@ -103,10 +103,12 @@ interface Stone { x: number; y: number; z: number; w: number; h: number; d: numb
 
 interface GardenStoneModels { bank: THREE.BufferGeometry[]; rockery: THREE.BufferGeometry[]; ledge: THREE.BufferGeometry[] }
 
-/** Fine limestone relief and a darker damp strip where the west bank meets the water. */
-function zhuozhengLedgeMaterial(): THREE.MeshLambertMaterial {
+/** Fine limestone relief, with optional damp tint at a garden pond’s waterline. */
+export function limestoneReliefMaterial(dampBank = true, pitted = false): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.customProgramCacheKey = () => pitted ? 'limestone-rockery' : 'limestone';
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.ledgeDamp = { value: dampBank ? 1 : 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLedgeWorld;')
       .replace('#include <project_vertex>', `#include <project_vertex>
         vec4 ledge = vec4(transformed, 1.);
@@ -116,6 +118,7 @@ function zhuozhengLedgeMaterial(): THREE.MeshLambertMaterial {
         vLedgeWorld = (modelMatrix * ledge).xyz;`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vLedgeWorld;
+      uniform float ledgeDamp;
       float ledgeHash(vec3 p) {
         p = fract(p * .1031);
         p += dot(p, p.yzx + 33.33);
@@ -134,12 +137,17 @@ function zhuozhengLedgeMaterial(): THREE.MeshLambertMaterial {
         vec3 p = vLedgeWorld;
         float mottling = ledgeNoise(p * 9.4);
         float strata = ledgeNoise(vec3(p.xz * 4.2, (p.y + p.z * .12) * 28.));
+        ${pitted ? `
+        vec3 veins = p + vec3(mottling, ledgeNoise(p * 11.7), .0) * .085;
+        float broken = .53 * ledgeNoise(veins * 21.) + .47 * ledgeNoise(veins * 7.1);
+        float cavities = 1. - smoothstep(.24, .62, broken);
+        strata = mix(strata, broken, .88);` : ''}
         float grain = ledgeNoise(p * 57.);
         float fine = 1. - smoothstep(.008, .027, length(fwidth(p)));
-        float relief = (strata - .5) * .015 + fine * (grain - .5) * .004;
-        float damp = 1. - smoothstep(-1.47, -.79, p.y + (mottling - .5) * .19);
+        float relief = (strata - .5) * .015 + fine * (grain - .5) * .004${pitted ? ' - cavities * .011' : ''};
+        float damp = ledgeDamp * (1. - smoothstep(-1.47, -.79, p.y + (mottling - .5) * .19));
         diffuseColor.rgb *= (.73 + .33 * mottling + .27 * strata + fine * .18 * (grain - .5))
-          * mix(vec3(1.), vec3(.68,.76,.68), damp);`)
+          * mix(vec3(1.), vec3(.68,.76,.68), damp)${pitted ? ' * (1. - .21 * cavities)' : ''};`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 along = dFdx(-vViewPosition), across = dFdy(-vViewPosition);
         vec3 a = cross(across, normal), b = cross(normal, along);
@@ -170,7 +178,8 @@ export async function loadZhuozhengRocks(): Promise<GardenStoneModels | null> {
   }
 }
 
-export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: GardenStoneModels | null): Landmarks {
+export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: GardenStoneModels | null,
+  lionVisit?: { originalRocks: number[]; bankClear(x: number, y: number, r: number): boolean }): Landmarks {
   const group = new THREE.Group();
   group.name = 'landmarks';
   const nameOf = (n?: number) => (n != null && n >= 0 ? world.names[n] ?? '' : '');
@@ -215,8 +224,10 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
   let seed = 1;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const rk = world.rockeries ?? [];
+  // Keep the pond exclusions from before the old proxy hills were removed for play.
+  const bankRocks = lionVisit?.originalRocks ?? rk;
   const inRockery = (x: number, y: number, pad: number) => {
-    for (let i = 0; i + ROCKERY_STRIDE - 1 < rk.length; i += ROCKERY_STRIDE) if (Math.hypot(rk[i] - x, rk[i + 1] - y) < rk[i + 2] + pad) return true;
+    for (let i = 0; i + ROCKERY_STRIDE - 1 < bankRocks.length; i += ROCKERY_STRIDE) if (Math.hypot(bankRocks[i] - x, bankRocks[i + 1] - y) < bankRocks[i + 2] + pad) return true;
     return false;
   };
 
@@ -231,8 +242,9 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
   const ledgeStart = rockeryStart + (zhuozheng?.rockery.length ?? 0);
   for (const g of gardens) {
     const lion = nameOf(g.n) === '狮子林';
-    const bankShape = (v: number) => zhuozheng && g === zhuozhengGround ? STONE_VARIANTS + v % zhuozheng.bank.length : v;
-    const clearWalk = (x: number, y: number, r: number) => g !== zhuozhengGround ||
+    const lionStones = lion ? lionVisit : undefined;
+    const bankShape = (v: number) => zhuozheng?.bank.length && (g === zhuozhengGround || lionStones) ? STONE_VARIANTS + v % zhuozheng.bank.length : v;
+    const clearWalk = (x: number, y: number, r: number) => lionStones ? lionStones.bankClear(x, y, r) : g !== zhuozhengGround ||
       [[x, y], [x+r, y], [x-r, y], [x, y+r], [x, y-r]].every(([a, b]) => terrain.platformAt(a, b) === null);
     for (const w of world.water.polys) {
       // Ponds wholly or partly in the garden (a stone only goes where it is inside).
@@ -264,7 +276,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
             const heading = Math.atan2(uy, ux) + (rnd() - 0.5) * 0.4;
             // A rough lip of stone over the top of the bank, and a row of squat stones down at the water hiding its masonry.
             const upper = { x, y, z: -0.55, w: wide * 1.1, h: 0.85 + rnd() * (lion ? 0.7 : 0.45), d: 1 + rnd() * 0.5, r: heading, v: bankShape(rnd() < 0.5 ? 5 : 1 + Math.floor(rnd() * 4)), shade: 0.9 + rnd() * 0.2 };
-            const lower = { x: x - ox * 0.45, y: y - oy * 0.45, z: WATER_LEVEL - 0.4, w: wide * 1.2, h: 1.1 + rnd() * 0.3, d: 1.1, r: heading + (rnd() - 0.5) * 0.3, v: 5, shade: 0.75 + rnd() * 0.15 };
+            const lower = { x: x - ox * 0.45, y: y - oy * 0.45, z: WATER_LEVEL - 0.4, w: wide * 1.2, h: 1.1 + rnd() * 0.3, d: 1.1, r: heading + (rnd() - 0.5) * 0.3, v: lionStones ? bankShape(5) : 5, shade: 0.75 + rnd() * 0.15 };
             if (layered && zhuozheng) {
               // The shallow crest rests on wider, offset footing stones at the waterline.
               const variant = Math.floor(wide * 11) % zhuozheng.ledge.length;
@@ -382,7 +394,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
   rocks.name = 'garden-rocks';
   const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const limestone = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const bedding = zhuozheng?.ledge.length ? zhuozhengLedgeMaterial() : limestone;
+  const bedding = zhuozheng?.ledge.length ? limestoneReliefMaterial() : limestone;
   const shapes = Array.from({ length: STONE_VARIANTS }, (_, v) => stoneShape(v));
   if (zhuozheng) shapes.push(...zhuozheng.bank, ...zhuozheng.rockery, ...zhuozheng.ledge);
   const tiles = new Map<string, Stone[]>();

@@ -14,6 +14,7 @@ export interface ModelPart {
   color: THREE.Color;
   pos: Float32Array;
   uv: Float32Array | null;
+  normals?: Float32Array;
 }
 
 const models = new Map<string, ModelPart[]>();
@@ -72,6 +73,14 @@ export function loadZhuozhengGarden(): Promise<void> {
   return loadModel('zhuozheng-garden', '拙政园院内', 'zhuozheng');
 }
 
+export function shizilinRockeryModel(): ModelPart[] | null {
+  return models.get('shizilin-rockery') ?? null;
+}
+
+export function loadShizilinRockery(): Promise<void> {
+  return loadModel('shizilin-rockery', '狮子林假山', 'shizilin', true);
+}
+
 /** Reads 盘门's model; never throws (a missing or broken file leaves the old generated tower). */
 export function loadPanmen(): Promise<void> {
   return loadModel('panmen', '盘门', 'panmen');
@@ -108,20 +117,23 @@ export function loadMuseum(): Promise<void> {
 }
 
 /** `off`: the address switch that keeps the old drawing (?pagoda=old for the four pagodas, ?hall=old for 三清殿, ?museum=old for 苏州博物馆, ?panmen=old for 盘门). */
-async function loadModel(file: string, label: string, off = 'pagoda'): Promise<void> {
+async function loadModel(file: string, label: string, off = 'pagoda', preserveNormals = false): Promise<void> {
   if (new URLSearchParams(location.search).get(off) === 'old') return;
   try {
     const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${file}.glb`);
-    const byName = new Map<string, { color: THREE.Color; pos: number[]; uv: number[] | null }>();
+    const byName = new Map<string, { color: THREE.Color; pos: number[]; uv: number[] | null; normals?: number[] }>();
     gltf.scene.updateMatrixWorld(true);
-    const v = new THREE.Vector3();
+    const v = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
     gltf.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const material = m.material as THREE.MeshStandardMaterial;
       let part = byName.get(material.name);
       const g = m.geometry, p = g.getAttribute('position'), t = g.getAttribute('uv');
-      if (!part) byName.set(material.name, (part = { color: material.color.clone(), pos: [], uv: t ? [] : null }));
+      if (preserveNormals && !g.hasAttribute('normal')) g.computeVertexNormals();
+      const n = preserveNormals ? g.getAttribute('normal') : null;
+      if (n) normalMatrix.getNormalMatrix(m.matrixWorld);
+      if (!part) byName.set(material.name, (part = { color: material.color.clone(), pos: [], uv: t ? [] : null, normals: n ? [] : undefined }));
       // (Each copy keeps its own place: the eight faces are one mesh turned eight ways, B187's lesson.)
       const index = g.index ? Array.from(g.index.array) : Array.from({ length: p.count }, (_, k) => k);
       for (const k of index) {
@@ -129,10 +141,15 @@ async function loadModel(file: string, label: string, off = 'pagoda'): Promise<v
         part.pos.push(v.x, v.y, v.z);
         // (glTF's v runs down the picture: Blender's v is 1 - it.)
         if (part.uv) part.uv.push(t ? t.getX(k) : 0, t ? 1 - t.getY(k) : 0);
+        if (n && part.normals) {
+          v.fromBufferAttribute(n, k).applyNormalMatrix(normalMatrix);
+          part.normals.push(v.x, v.y, v.z);
+        }
       }
       g.dispose();
     });
-    models.set(file, [...byName].map(([name, p]) => ({ name, color: p.color, pos: new Float32Array(p.pos), uv: p.uv && new Float32Array(p.uv) })));
+    models.set(file, [...byName].map(([name, p]) => ({ name, color: p.color, pos: new Float32Array(p.pos), uv: p.uv && new Float32Array(p.uv),
+      normals: p.normals && new Float32Array(p.normals) })));
   } catch (e) {
     console.warn(`${label} model not loaded, drawing the old one`, e);
   }

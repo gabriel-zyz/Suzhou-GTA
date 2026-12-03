@@ -39,7 +39,7 @@ import { massOf, sizeOf } from '../vehicles/fleet';
 import { holdDoor } from '../vehicles/wreck';
 import { reseedLooks } from '../vehicles/traffic';
 import { hoardings } from '../world/boundary';
-import type { QueueLine } from '../world/scenicGates';
+import { SCENIC, scenicGatesOf, type QueueLine } from '../world/scenicGates';
 import { quality } from '../quality';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
@@ -3077,26 +3077,38 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (wrong.length) bad.push(`走路的地方被当成在房子里：${places(wrong)}`);
       if (boxed.length) bad.push(`走路的地方被当成被围住：${places(boxed)}`);
 
-      // The garden's paths lead through actual doors and pavilions, whose old footprints can overlap walkable ground.
+      // The gardens' paths lead through doors and under roofs above surfaces a player should be able to walk.
       const queues: { line: QueueLine }[] = g.crowd.queues;
-      const gardenWrong: [number, number][] = [];
-      let gardenWalked = 0;
-      for (const { path } of queues.find(({ line }) => line.visit)?.line.visit?.itineraries ?? []) {
-        const line = polyline(path.flat());
-        for (let s = 0; s <= line.length; s += 0.25) {
-          sampleAt(line, s, q);
-          const [x, y] = q, z = terrain.heightAt(x, y);
-          if (terrain.isOpenWater(x, y, z)) continue;
-          const wp = { x, y };
-          walls.resolveCircle(wp, 0.35, z);
-          if (Math.hypot(wp.x - x, wp.y - y) > 0.01) continue;
-          gardenWalked++;
-          if (rescue.inBuilding(x, y, z)) gardenWrong.push([x, y]);
+      const gardenTotals: string[] = [];
+      for (const gate of scenicGatesOf(world)) {
+        const lionGrove = gate.kind === SCENIC.SHIZILIN;
+        if (!lionGrove && gate.kind !== SCENIC.ZHUOZHENG) continue;
+        const visit = queues.find(({ line }) => line.x === gate.f.ox && line.y === gate.f.oy)?.line.visit;
+        const gardenWrong: [number, number][] = [], blocked: [number, number][] = [];
+        let gardenWalked = 0, high = 0;
+        for (const { path } of visit?.itineraries ?? []) {
+          const line = polyline(path.flat());
+          for (let s = 0; s <= line.length; s += 0.25) {
+            sampleAt(line, s, q);
+            const [x, y] = q, z = terrain.heightAt(x, y);
+            const wp = { x, y };
+            walls.resolveCircle(wp, 0.35, z);
+            if (terrain.isOpenWater(x, y, z) || Math.hypot(wp.x - x, wp.y - y) > 0.02) {
+              if (lionGrove) blocked.push([x, y]);
+              continue;
+            }
+            gardenWalked++;
+            high = Math.max(high, z);
+            if (rescue.inBuilding(x, y, z)) gardenWrong.push([x, y]);
+          }
         }
+        if (!gardenWalked) bad.push(`没有检查到${gate.name}游线`);
+        if (gardenWrong.length) bad.push(`${gate.name}游线被当成在房子里：${places(gardenWrong)}`);
+        if (blocked.length) bad.push(`${gate.name}游线碰墙或落水：${places(blocked)}`);
+        if (lionGrove && high < 1.5) bad.push('狮子林游线未走上假山高处');
+        gardenTotals.push(`${gate.name} ${gardenWalked} 点`);
       }
-      if (!gardenWalked) bad.push('没有检查到拙政园游线');
-      if (gardenWrong.length) bad.push(`拙政园游线被当成在房子里：${places(gardenWrong)}`);
-      return { value: bad.length, detail: [`翻车 ${righted}/${rocks} 晃回来；窄巷卡车 ${freed}/${wedges} 挪出来；掉地下 ${sinks} 次、房子里 ${houses} 次；人行道 ${walked} 点，拙政园 ${gardenWalked} 点`, ...bad.slice(0, 14)] };
+      return { value: bad.length, detail: [`翻车 ${righted}/${rocks} 晃回来；窄巷卡车 ${freed}/${wedges} 挪出来；掉地下 ${sinks} 次、房子里 ${houses} 次；人行道 ${walked} 点，${gardenTotals.join('，')}`, ...bad.slice(0, 14)] };
     } finally {
       out();
       player.recover();
