@@ -743,13 +743,20 @@ def corridor_stations(line):
     return stations
 
 
-def water_corridor():
+def water_corridor(line=None, rises=None, bench=False, wave=True, walled=True, gaps=(), skip=()):
     """水廊 (zz_ylj_08, zz_commons_04; landmarks.md 拙政园 19): the long gallery hugging the West Garden's water, bending with
     the shore and rising and falling over it (波形廊): its floor climbs over two humps (RISES) and the whole section, rail,
     walls, posts and roof with it, the eave line waving more besides. Walked as one ramp per piece, each exported under
-    '水廊' or '水廊#k' (ISSUES B218; flat before)."""
+    '水廊' or '水廊#k' (ISSUES B218; flat before).
+    The 中部's galleries the same way (ISSUES B223): `line` their axis in the gate frame, the white wall with lattice windows
+    on the right of the way the line runs (the 水廊's land side), `rises` their humps, `bench` a timber seat rail (坐槛) all
+    along the open side instead of the low white parapet the 水廊 has over the water; `wave` False: a level eave (a straight
+    gallery on land); `walled` False: open both sides (空廊), a seat rail on each; `gaps`: (from, to, side) stretches of a side
+    left open to step in (a bridge or a court door meeting it; side 1 the open side, -1 the wall's); `skip`: (from, to)
+    stretches where a pavilion of its own stands in the gallery (倚虹亭): nothing drawn there, the walk carried on."""
     global key
-    axis=corridor_stations(WEST['corridor'])
+    RISES_=RISES if rises is None else rises
+    axis=corridor_stations(WEST['corridor'] if line is None else line)
     width,floor=0.96,0.18
     lengths=[0]
     for a,b in zip(axis,axis[1:]):
@@ -757,7 +764,7 @@ def water_corridor():
     total=lengths[-1]
     def off(d):
         rise=0.0
-        for a,b,hgt in RISES:
+        for a,b,hgt in RISES_:
             if a<d<b: rise+=hgt*(0.5-0.5*math.cos(math.tau*(d-a)/(b-a)))
         return rise
     # Interpolate section positions by distance, so posts and covering tiles keep an even spacing.
@@ -772,13 +779,23 @@ def water_corridor():
         return (p[0]+vx*across,p[1]+vy*across,z+off(distance))
 
     def eave(d):
+        if not wave: return 2.50+off(d)
         return 2.50+off(d)+0.22*math.sin(math.tau*d/19)+0.1*math.sin(math.tau*d/9.5)
+    def skipped(d,margin=0.0):
+        return any(a-margin<d<b+margin for a,b in skip)
+    def outside(d,D,holes):
+        """The parts of [d, D] outside the holes."""
+        out=[(d,D)]
+        for a,b in holes:
+            out=[q for x,y in out for q in ((x,min(y,a)),(max(x,b),y)) if q[1]-q[0]>0.05]
+        return out
     pieces=math.ceil(total/0.17)
     # Finer stations along the floor than the survey's, so the humps are smooth underfoot.
-    cuts=sorted(set([0,total]+[a+(b-a)*j/8 for a,b,_ in RISES for j in range(9)]))
+    cuts=sorted(set([0,total]+[a+(b-a)*j/8 for a,b,_ in RISES_ for j in range(9)]))
     ds=sorted(set(lengths+cuts+[total*i/48 for i in range(49)]))
     walls=[]
     for d,D in zip(ds,ds[1:]):
+        if skipped((d+D)/2): continue
         for side in (-1,1):
             a,b=section(d,side*width,floor),section(D,side*width,floor)
             # (The footing runs down into the pond along its whole length, the posts' piers with it.)
@@ -790,23 +807,29 @@ def water_corridor():
     for i in range(1,math.ceil(total/0.76)):
         d=i*0.76
         if d+0.013 >= total: break
+        if skipped(d): continue
         face('stone',[section(d,-width,floor+0.003),section(d+0.013,-width,floor+0.003),
                       section(d+0.013,width,floor+0.003),section(d,width,floor+0.003)],up=True)
     for i in range(len(lengths)-1):
         for side in (-1,1):
-            if side==1 or 0<i<len(lengths)-2:
-                lo=off((lengths[i]+lengths[i+1])/2)
-                a,b=section(lengths[i],side*0.86,floor)[:2],section(lengths[i+1],side*0.86,floor)[:2]
-                if side==1:
+            if side==1 or 0<i<len(lengths)-2 or not walled:
+              holes=list(skip)+[(a_,b_) for a_,b_,s_ in gaps if s_==side]
+              for d_,D_ in outside(lengths[i],lengths[i+1],holes):
+                lo=off((d_+D_)/2)
+                a,b=section(d_,side*0.86,floor)[:2],section(D_,side*0.86,floor)[:2]
+                if not walled and side==-1:
+                    beam('timber',a,b,0.08,0.76+lo,0.83+lo)
+                    beam('lacquer',a,b,0.055,0.43+lo,0.48+lo)
+                elif side==1:
                     centre=(lengths[i]+lengths[i+1])/2
-                    if 13<centre<19:
+                    if bench or 13<centre<19:
                         beam('timber',a,b,0.08,0.76+lo,0.83+lo)
                         beam('lacquer',a,b,0.055,0.43+lo,0.48+lo)
                     else:
                         # The low white parapet on the water side, its stone cap following the floor up and down.
-                        n=max(1,round((lengths[i+1]-lengths[i])/0.5))
+                        n=max(1,round((D_-d_)/0.5))
                         for k in range(n):
-                            d0,d1=lengths[i]+(lengths[i+1]-lengths[i])*k/n,lengths[i]+(lengths[i+1]-lengths[i])*(k+1)/n
+                            d0,d1=d_+(D_-d_)*k/n,d_+(D_-d_)*(k+1)/n
                             # Sloping with the floor, not in steps.
                             for half,z0,z1,mat in ((0.07,0,0.68,'plaster'),(0.085,0.68,0.75,'stone')):
                                 P=[section(d0,0.86-half,floor),section(d1,0.86-half,floor),section(d1,0.86+half,floor),section(d0,0.86+half,floor)]
@@ -816,10 +839,11 @@ def water_corridor():
                                     face(mat,[(a_[0],a_[1],a_[2]+z1-floor),(b_[0],b_[1],b_[2]+z1-floor),(b_[0],b_[1],b_[2]+z0-floor),(a_[0],a_[1],a_[2]+z0-floor)])
                 walls.append((a,b,0.86+lo))
     for side in (-1,1):
-        def slope(u,t,lift=0):
-            d=u*total
-            return section(d,side*1.27*(1-t),eave(d)-off(d)+0.54*t**1.7+lift)
-        tiled_slope(slope,pieces,5)
+        for r0,r1 in outside(0,total,skip):
+            def slope(u,t,lift=0,r0=r0,r1=r1):
+                d=r0+u*(r1-r0)
+                return section(d,side*1.27*(1-t),eave(d)-off(d)+0.54*t**1.7+lift)
+            tiled_slope(slope,pieces if not skip else math.ceil((r1-r0)/0.17),5)
     bays=math.ceil(total/2.16)
     # Powdered lime walls on the land side, with stone lattice windows between the posts.
     def wall(d,D,z,Z,material):
@@ -835,10 +859,17 @@ def water_corridor():
         for i in range(4):
             j=(i+1)%4
             face(material,[bottom[i],bottom[j],top[j],top[i]])
-    for k in range(1,bays-1):
+    for k in range(1,bays-1) if walled else ():
         d,D=total*k/bays,total*(k+1)/bays
         a,b=(d+D)/2-0.38,(d+D)/2+0.38
         e=min(eave(d),eave(D))-0.07-off((d+D)/2)
+        if any(x<D and d<y for x,y in skip):
+            # A bay the pavilion cuts into: plain wall up to it, no window.
+            for q0,q1 in outside(d,D,skip):
+                wall(q0,q1,FOOT,0.36,'stoneDark')
+                wall(q0,q1,0.36,e,'plaster')
+                walls.append((section(q0,-0.89,floor)[:2],section(q1,-0.89,floor)[:2],e+off((q0+q1)/2)))
+            continue
         for q0,q1 in ((d,a),(a,b),(b,D)):
             # (Its footing goes down under the floor, so the wall stands on something all along the humps.)
             wall(q0,q1,FOOT,0.36,'stoneDark')
@@ -864,6 +895,7 @@ def water_corridor():
         walls.append((section(d,-0.89,floor)[:2],section(D,-0.89,floor)[:2],e+off((d+D)/2)))
     for k in range(bays+1):
         d=0.19+(total-0.38)*k/bays
+        if skipped(d,0.12): continue
         beam('shade',section(d,-1.12,floor)[:2],section(d,1.12,floor)[:2],0.10,eave(d)-0.20,eave(d)-0.07)
         for side in (-1,1):
             p=section(d,side*0.86,floor)
@@ -872,11 +904,14 @@ def water_corridor():
                 box('stoneDark',p[0]-0.16,p[0]+0.16,p[1]-0.16,p[1]+0.16,-1.73,0.00)
     for i in range(pieces):
         a,b=total*i/pieces,total*(i+1)/pieces
+        if skipped((a+b)/2): continue
         face('ridge',[section(a,-0.055,eave(a)-off(a)+0.57),section(b,-0.055,eave(b)-off(b)+0.57),
                       section(b,0.055,eave(b)-off(b)+0.57),section(a,0.055,eave(a)-off(a)+0.57)],up=True)
-        if 13<a<19 and i%3==0:
-            p=section(a,0.86,0.48)
-            box('timber',p[0]-0.024,p[0]+0.024,p[1]-0.024,p[1]+0.024,p[2],p[2]+0.28)
+        if (bench or 13<a<19) and i%3==0:
+            for side in ((1,) if walled else (1,-1)):
+                if skipped(a) or any(x<a<y and s_==side for x,y,s_ in gaps): continue
+                p=section(a,side*0.86,0.48)
+                box('timber',p[0]-0.024,p[0]+0.024,p[1]-0.024,p[1]+0.024,p[2],p[2]+0.28)
     # Walked as ramps: one piece per stretch of floor, its two ends' heights, the walls all on the first.
     first=key
     for n,(d,D) in enumerate(zip(cuts,cuts[1:])):
@@ -1397,7 +1432,7 @@ for index,obj in enumerate(WORLD['buildings']):
     xs,ys=obj['p'][::2],obj['p'][1::2]
     if not key and obj.get('s')==8 and index!=STREET_GATEHOUSE and in_ring(sum(xs)/len(xs),sum(ys)/len(ys),GARDEN):
         key,style=f'园内{index}','generic'
-    if not style: continue
+    if not style or key=='倚虹亭': continue  # 倚虹亭: drawn on its gallery (中部的廊, ISSUES B223)
     points=[local(x,y) for x,y in zip(xs,ys)]
     CX,CY,TX,TY,w,d=frame(points)
     if style!='generic' and not (-108<CX<125 and 13<CY<145): continue
@@ -1490,8 +1525,12 @@ def use_frame(name):
 
 def slab_bridge(name, points, width=1.15, deck=0.2, rails=False):
     """A flat zigzag of stone slabs on stone piers down to the pond bed, each leg its own walkable deck. rails: a low timber
-    rail each side of each leg, stopping short of the turns so no rail crosses the next leg (见山楼, zz_ylj_06)."""
+    rail each side of each leg, stopping short of the turns so no rail crosses the next leg (见山楼, zz_ylj_06), and at
+    each turn, on both sides, the two legs' rails carried on to where their lines meet, so the rail runs round the corner
+    (an open gap there read as a lone post and let one step off into the pond, B223 盲看; a straight chord between the
+    rail ends instead cut across the walk at the outside of a turn)."""
     global key
+    ends = {}
     for i, (a, b) in enumerate(zip(points, points[1:])):
         key = name if i == 0 else f'{name}{i+1}'
         du, dv = unit(a, b)
@@ -1500,6 +1539,11 @@ def slab_bridge(name, points, width=1.15, deck=0.2, rails=False):
         beam('stoneDark', a2, b2, width+0.04, deck-0.2, deck-0.16)
         for p in (a, b):
             box('stone', p[0]-0.32, p[0]+0.32, p[1]-0.32, p[1]+0.32, FOOT, deck-0.2)
+        # A leg over 3 m (亭西曲桥, B223) stands on piers between as well.
+        between = max(0, math.ceil(math.dist(a, b)/3.0)-1)
+        for k in range(1, between+1):
+            p = mix(a, b, k/(between+1))
+            box('stone', p[0]-0.26, p[0]+0.26, p[1]-0.26, p[1]+0.26, FOOT, deck-0.2)
         nx, ny = -dv*width/2, du*width/2
         walls = []
         if rails:
@@ -1513,7 +1557,21 @@ def slab_bridge(name, points, width=1.15, deck=0.2, rails=False):
                 if s1 > s0+0.3:
                     balustrade(p0, p1, deck, material='timber', top=0.5, every=0.8)
                     walls.append((p0, p1, deck+0.6))
+                pu, pv = unit(points[i-1], a) if i else (du, dv)
+                if side in ends and math.dist(ends[side], p0) > 0.05:
+                    # Round the corner by where the two rail lines meet.
+                    n1, n2 = (-pv*side, pu*side), (-dv*side, du*side)
+                    k = (width/2-0.06)/(1+n1[0]*n2[0]+n1[1]*n2[1])
+                    corner = (a[0]+(n1[0]+n2[0])*k, a[1]+(n1[1]+n2[1])*k)
+                    for q0, q1 in ((ends[side], corner), (corner, p0)):
+                        balustrade(q0, q1, deck, material='timber', top=0.5, every=0.8)
+                        walls.append((q0, q1, deck+0.6))
+                ends[side] = p1
         crossing_surface([(a2[0]+nx, a2[1]+ny), (a2[0]-nx, a2[1]-ny), (b2[0]-nx, b2[1]-ny), (b2[0]+nx, b2[1]+ny)], deck, walls)
+        # Walked as a level ramp along the leg, as the galleries are: the pond's bank wall opens where the leg lands and
+        # the bank stones keep off it (as a plain floor the 0.8 m bank closed both ends, B223).
+        walkable[key]['landing'] = True
+        walkable[key]['ramp'] = [*at(*a2), *at(*b2), deck, deck]
 
 
 def map_to_frame(x, y):
@@ -1694,6 +1752,62 @@ for v in (-2.2, 2.7):
 shifted(0.82, 0, lambda: roof(3.6, 3.6, 2.55, 0.85, n=4, half=True, sweep_up=0.16))
 crossing_surface([(-0.95, -1.5), (0.82, -1.5), (0.82, 1.5), (-0.95, 1.5)], 0.17, hq+[((0.82, -3.0), (0.82, 3.6), HQ_TOP), ((1.06, -3.0), (1.06, 3.6), HQ_TOP)])
 
+# ---------- 中部的廊 (ISSUES B223, 用户 12-04: the halls stood apart, no gallery joining them) ----------
+# Two galleries of the real garden's 中部, drawn with the 水廊's builder (water_corridor): 
+#  · 倚虹亭的直廊: the straight gallery on the wall between the 中部 and the 东部, from the bridge head over the 东部's
+#    pond north past 海棠春坞's court door to by 涵青亭, 倚虹亭 a half pavilion on it facing west (游记: 倚虹亭「在复廊西面的
+#    直廊上，坐东朝西」). Its wall on the east, a level eave, a seat rail on the open west side, left open at the court's
+#    door and the court path's end. The map's 倚虹亭 stood beside the path, apart; it is drawn here instead.
+#  · 柳阴路曲: the open zigzag gallery (空廊) on the strip east of the 水廊's wall, from by 别有洞天 north to the head of the
+#    见山楼 bridge, met by the 亭西曲桥 from 荷风四面亭 (中文维基: 「亭西曲桥通向柳荫路曲，自此折向北，经爬山廊，至见山楼」).
+#    The 爬山廊 that climbs to 见山楼's upper floor is not drawn: the game's 见山楼 has no floor up there to reach.
+CX, CY, TX, TY = 0, 0, 1, 0
+YIHONG = (32.4, 88.8)
+key = '倚虹亭直廊'
+water_corridor(line=[(32.4, 74.0), (32.4, 93.2)], rises=(), bench=True, wave=False,
+               gaps=((8.8, 11.0, 1),), skip=((YIHONG[1]-1.8-74.0, YIHONG[1]+1.8-74.0),))
+# 倚虹亭: the 涵青亭 half pavilion again, its back the gallery's wall, a seat across its open west front.
+key = '倚虹亭'
+CX, CY, TX, TY = YIHONG[0], YIHONG[1], 1, 0
+box('stone', -0.95, 0.85, -1.8, 1.8, -0.3, 0.17)
+yh = []
+for v in (-1.32, 1.32):
+    box('stone', -0.88, -0.66, v-0.11, v+0.11, 0.17, 0.3)
+    box('lacquer', -0.83, -0.71, v-0.06, v+0.06, 0.28, 2.55)
+    yh.append(((-0.83, v-0.06), (-0.71, v+0.06), 2.55))
+box('lacquer', -0.85, -0.69, -1.32, 1.32, 2.3, 2.5)
+box('plaster', -0.86, -0.68, -1.26, 1.26, 0.17, 0.42)
+box('lacquer', -0.9, -0.64, -1.26, 1.26, 0.42, 0.5)
+yh.append(((-0.77, -1.26), (-0.77, 1.26), 0.5))
+YH_TOP = 3.95
+box('plaster', 0.82, 1.06, -1.85, 1.85, -0.1, YH_TOP)
+box('stoneDark', 0.8, 1.08, -1.85, 1.85, -0.1, 0.35)
+box('tileGrey', 0.78, 1.1, -1.9, 1.9, YH_TOP-0.08, YH_TOP)
+box('ridge', 0.88, 1.0, -1.9, 1.9, YH_TOP, YH_TOP+0.1)
+for side in (0.81, 1.07):
+    d = -0.013 if side < 0.9 else 0.013
+    box('stoneLight', side-0.01, side+0.01, -0.42, 0.42, 1.25, 2.1)
+    box('shade', side-0.006, side+0.006, -0.34, 0.34, 1.33, 2.02)
+    q = [(side+d, -0.34, 1.33), (side+d, 0.34, 1.33), (side+d, 0.34, 2.02), (side+d, -0.34, 2.02)]
+    uv = [(0.086, 1.0), (0.5, 1.0), (0.5, 1.69), (0.086, 1.69)]
+    face('lattice', q, uv=uv)
+    face('lattice', q[::-1], uv=uv[::-1])
+shifted(0.82, 0, lambda: roof(3.6, 3.6, 2.55, 0.85, n=4, half=True, sweep_up=0.16))
+crossing_surface([(-0.95, -1.8), (0.82, -1.8), (0.82, 1.8), (-0.95, 1.8)], 0.17, yh+[((0.82, -1.85), (0.82, 1.85), YH_TOP), ((1.06, -1.85), (1.06, 1.85), YH_TOP)])
+
+# 柳阴路曲 and the 亭西曲桥 (map points, turned into the gate frame).
+CX, CY, TX, TY = 0, 0, 1, 0
+LIUYIN = [local(*p) for p in ((164.95, 933.3), (165.0, 938.5), (166.3, 943.3), (168.9, 946.4), (168.7, 951.0), (167.3, 955.0), (165.8, 957.5))]
+TINGXI = [local(*p) for p in ((181.9, 944.82), (177.5, 946.2), (174.0, 944.8), (170.1, 946.4))]
+stations = corridor_stations(LIUYIN)
+run = [0.0]
+for a, b in zip(stations, stations[1:]):
+    run.append(run[-1]+math.dist(a, b))
+meet = run[min(range(len(stations)), key=lambda i: math.dist(stations[i], TINGXI[-1]))]
+key = '柳阴路曲'
+water_corridor(line=LIUYIN, rises=(), bench=True, wave=False, walled=False, gaps=((meet-0.75, meet+0.75, -1),))
+slab_bridge('亭西曲桥', TINGXI, rails=True)
+
 # 小飞虹: a covered timber bridge, red-brown lattice rails and posts that ride the arched stone deck the town draws
 # (zz q14 both judges: the rails stood at fixed heights and sank into the hump, so it read as a dry stone crossing;
 # ISSUES B219). DECK is the town's walking height along the bridge line, every 0.05 of its length from its SW end
@@ -1779,5 +1893,10 @@ for (key,material),(verts,polys) in parts.items():
     mesh.materials.append(mat)
 
 bpy.ops.export_scene.gltf(filepath=str(ROOT/'public/models/zhuozheng-garden.glb'),export_format='GLB')
+# Floors that reach from the bank out over the pond are walked as platforms, so the pond's bank wall opens under them: as
+# plain floors the 0.8 m bank ran across the middle and the water half could not be walked into (invariants 园林模型
+# 「廊桥跨岸不通」, B223).
+for name in ('芙蓉榭', '园内33'):
+    walkable[name]['landing'] = True
 out=ROOT/'src/world/zhuozhengStructures.json'
 out.write_text('{\n'+',\n'.join('  '+json.dumps(k,ensure_ascii=False)+': '+json.dumps(v,separators=(',',':')) for k,v in walkable.items())+'\n}\n')

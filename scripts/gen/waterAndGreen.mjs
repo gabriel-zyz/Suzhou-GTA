@@ -127,6 +127,49 @@ export function waterAndGreen(soFar) {
     return o;
   };
   const waterPolys = core.water.polys.map((w) => warpPoly(w, 4)).filter((w) => w.p.length >= 6);
+  // ---------- 拙政园水面 (landmarks.md 拙政园 11, 20; ISSUES B223) ----------
+  // The compact map shrinks the ponds with the garden, but the halls and pavilions on their banks are modelled at full
+  // size, so the 中部 pond read as channels round its islands (盲判第六轮 8/11) and 与谁同坐轩 stood 5 m back on a lawn
+  // (20; zz_commons_03: it sits on the rock bank over the water). Three runs of bank redrawn, in the map's metres:
+  // a bay of the 西部 pond up to the 轩's front; the 中部 south bank along 远香堂's terrace (its east corner kept dry for
+  // the walk round it); the big island's south bulge cut back, 2 m clear of 雪香云蔚亭 and the bridge to 待霜亭.
+  {
+    const ringOf = (p) => unflat(p);
+    /** The run of `ring`'s corners in `inside` (one run, round the ring's seam too) replaced by `pts`, the right way round. */
+    const replaceRun = (flat, inside, pts, what) => {
+      const R = ringOf(flat), n = R.length, hit = R.map(inside);
+      const k = hit.findIndex((h, i) => h && !hit[(i - 1 + n) % n]);
+      if (k < 0 || hit.filter(Boolean).length === n) throw new Error(`拙政园水面：${what} 没找到岸线`);
+      let len = 0;
+      while (hit[(k + len) % n]) len++;
+      if (hit.filter(Boolean).length !== len) throw new Error(`拙政园水面：${what} 岸线不止一段`);
+      const before = R[(k - 1 + n) % n], d = (q) => Math.hypot(q[0] - before[0], q[1] - before[1]);
+      const run = d(pts[0]) <= d(pts[pts.length - 1]) ? pts : [...pts].reverse();
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        if (i === k) out.push(...run);
+        if (!hit[i]) out.push(R[i]);
+      }
+      log(`[mini] 拙政园水面 ${what}: ${len} corners → ${pts.length}`);
+      return out.flat();
+    };
+    const box = (x0, x1, y0, y1) => ([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    const at = (x, y) => waterPolys.find((w) => pointInRing([x, y], unflat(w.p)));
+    const west = at(140, 931), middle = at(175, 950);
+    if (!west || !middle) throw new Error('拙政园水面：西部或中部的池没找到');
+    // The bay runs on round the 轩's curved front to its north-east corner (用户 12-04「东面也贴水」): the strip of lawn and
+    // the loop path between the front and the pond's east arm go, so the water lies 0.4 m off the front all the way round.
+    const fanBank = box(147.8, 153.5, 933.7, 946.1);
+    west.p = replaceRun(west.p, (q) => box(139.4, 149.8, 932.5, 936)(q) || fanBank(q), [[148.2, 945.5], [148.4, 944.9],
+      [147.9, 944.2], [147.5, 943.5], [147.5, 942.4], [147.4, 941.2], [146.9, 940.0], [146.2, 939.2], [145.5, 938.7],
+      [143.6, 938.4], [142.2, 937.5], [141.0, 935.6], [140.3, 933.6]], '与谁同坐轩前的湾');
+    middle.p = replaceRun(middle.p, box(200, 216, 935, 943), [[201.1, 937.1], [204.2, 938.5], [211.5, 938.6], [213.0, 939.4],
+      [215.0, 940.9]], '远香堂月台前');
+    const island = (middle.hl ?? []).findIndex((h) => pointInRing([200, 951], unflat(h)));
+    if (island < 0) throw new Error('拙政园水面：雪香云蔚亭的岛没找到');
+    middle.hl[island] = replaceRun(middle.hl[island], ([x, y]) => x >= 193 && x <= 209.6 && y < 954.9, [[209.4, 954.6], [208.4, 954.1],
+      [205.4, 953.7], [201.0, 953.4], [197.3, 952.3], [194.6, 951.0], [193.3, 949.6]], '雪香云蔚亭岛的南岸');
+  }
   const waterLines = core.water.lines.map((l) => ({ ...l, p: warpFlat(l.p, false, 6) })).filter((l) => l.p.length >= 4);
   /**
    * Green the map draws over a block of houses (ISSUES B119): an unnamed lawn with a third of its area under the full

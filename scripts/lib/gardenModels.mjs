@@ -8,6 +8,8 @@
 //   压路   no rock in 狮子林's paved walks between ankle and head height (the camera inside stones, szl q14);
 //   屋面   a sloping face is roof: a wall or plaster face pitched like a roof is a gable drawn out past its wall (zz q19, q43);
 //   石块   no stone cut flat and level on top above the ground: a rock is not a prism (飞瀑, szl q07).
+//   廊口   a gallery's ends (拙政园's 水廊, 直廊, 柳阴路曲) open onto the walk, not into another structure's wall (B223).
+//   上岸   a walked floor from the bank out over the water is a platform, so the bank wall opens under it (B223).
 // (The fourth, trees and buildings, needs the trees as the game leaves them: src/dev/checks.ts unstuck.)
 import { readFileSync } from 'node:fs';
 import { MeshoptDecoder } from 'meshoptimizer';
@@ -246,7 +248,53 @@ export function checkGardenModels(world, terrain, add, dir = 'public/models') {
       floating++;
       once('模型悬在水上', c.x, c.y, `${file} ${c.name}：水面上 ${c.hi.toFixed(1)} m 高的部分，${SUPPORT} m 内没有落到水底的台基、柱子或岸`);
     }
-    lines.push(`${file}：${meshes.reduce((n, m) => n + m.tris.length / 9, 0)} 个三角，水上 ${wet} 格、悬空 ${floating}；折回面 ${slivers}，碎片 ${loose}，墙色斜面 ${sloped}，墙角悬空 ${hanging}，平顶石块 ${blocks}，压路 ${onWalk}`);
+    // ---- 廊口: a gallery's way out at either end is not run into another structure's wall (the 倚虹亭 gallery's north end
+    // straight into 涵青亭's wall end, a white post in the middle of the walk: B223 blind look). In line with the walk, 1.5 m
+    // on, ±0.3 m across (the 水廊 goes through 别有洞天 slanting): no wall of another structure within 0.15 m.
+    let blocked = 0;
+    if (file === 'zhuozheng-garden') {
+      const S = JSON.parse(readFileSync('src/world/zhuozhengStructures.json', 'utf8'));
+      const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - ax - dx * t, py - ay - dy * t); };
+      for (const [name, spec] of Object.entries(S)) {
+        if (!/廊$|柳阴路曲/.test(name) || name.includes('#') || !spec.ring) continue;
+        const r = spec.ring, n = r.length / 2;
+        const mid = Array.from({ length: n }, (_, i) => [(r[i][0] + r[r.length - 1 - i][0]) / 2, (r[i][1] + r[r.length - 1 - i][1]) / 2]);
+        // (The way in at an end: from the station 2 m back, not the next one, which a corner's fillet may turn.)
+        const back = (list) => list.find((p) => Math.hypot(p[0] - list[0][0], p[1] - list[0][1]) >= 2) ?? list[list.length - 1];
+        for (const [e, q] of [[mid[0], back(mid)], [mid[n - 1], back([...mid].reverse())]]) {
+          const L = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1, du = (e[0] - q[0]) / L, dw = (e[1] - q[1]) / L;
+          for (const [other, o] of Object.entries(S)) {
+            if (other.split('#')[0] === name || !o.walls) continue;
+            for (const [a0, b0, a1, b1, h] of o.walls) {
+              if (h < 1.2) continue;
+              let hit = false;
+              for (let s = 0; s <= 1.5 && !hit; s += 0.1) for (let c = -0.3; c <= 0.3 && !hit; c += 0.1) hit = segDist(e[0] + du * s - dw * c, e[1] + dw * s + du * c, a0, b0, a1, b1) < 0.15;
+              if (hit) { blocked++; const [x, y] = W(e[0], -e[1]); once('廊口被墙堵', x, y, `${file} ${name} 的一头正对 ${other} 的墙，1.5 m 内走不出去`); }
+            }
+          }
+        }
+      }
+    }
+    // ---- 上岸: a floor people walk that runs from dry ground out over open water is walked as a platform (`landing`), or
+    // the pond's 0.8 m bank wall stays shut across it where it meets the water (亭西曲桥 and 见山楼桥 could not be walked
+    // onto, found only by walking them, B223). Inside the floor's outline every 0.3 m: some cells dry, some open water.
+    let shut = 0;
+    if (file === 'zhuozheng-garden') {
+      const S = JSON.parse(readFileSync('src/world/zhuozhengStructures.json', 'utf8'));
+      const inside = (u, w, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [ui, wi] = r[i], [uj, wj] = r[j]; if ((wi > w) !== (wj > w) && u < (uj - ui) * (w - wi) / (wj - wi) + ui) c = !c; } return c; };
+      for (const [name, spec] of Object.entries(S)) {
+        if (spec.landing || spec.ramp || !spec.ring) continue;
+        const us = spec.ring.map((p) => p[0]), ws = spec.ring.map((p) => p[1]);
+        let dry = 0, open = 0, at = null;
+        for (let u = Math.min(...us); u <= Math.max(...us); u += 0.3) for (let w = Math.min(...ws); w <= Math.max(...ws); w += 0.3) {
+          if (!inside(u, w, spec.ring)) continue;
+          const [x, y] = W(u, -w);
+          if (terrain.isOpenWater(x, y)) { open++; at ??= [x, y]; } else dry++;
+        }
+        if (dry && open) { shut++; once('廊桥跨岸不通', at[0], at[1], `${file} ${name}：地面一头在岸上一头在水上，没登记成平台（landing），岸墙在水边把它截断`); }
+      }
+    }
+    lines.push(`${file}：${meshes.reduce((n, m) => n + m.tris.length / 9, 0)} 个三角，水上 ${wet} 格、悬空 ${floating}；折回面 ${slivers}，碎片 ${loose}，墙色斜面 ${sloped}，墙角悬空 ${hanging}，平顶石块 ${blocks}，压路 ${onWalk}，廊口堵 ${blocked}，跨岸不通 ${shut}`);
   }
   return lines;
 }

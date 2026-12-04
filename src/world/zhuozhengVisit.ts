@@ -6,7 +6,7 @@ import { EAST_WALL, ZHONGWANG_GATE, scenicGatesOf, SCENIC, type QueueLine } from
 import { SegmentGrid } from './segmentGrid';
 import { WATER_LEVEL, type Terrain } from './terrain';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
-import { bridge, east, eastIsland, eastSouth, islands, north, west, westHall } from './zhuozhengRoutes';
+import { bridge, east, eastIsland, eastSouth, islands, liuyin, north, west, westHall } from './zhuozhengRoutes';
 import { inRing } from './junctionFills';
 import { clearOfGardenSolids, gardenWallSolids, type GardenSolid } from './gardenTrees';
 import { latticeSurface, roofSurface, ROOF_TINT } from './gardenRoofs';
@@ -286,7 +286,8 @@ export function zhuozhengSolids(world: WorldData): { solids: GardenSolid[]; gard
     }
     const eave = Math.max(0, ...spec.walls.map((wall) => wall[4]));
     // (A floor with no walls on it, the steps or a landing: only no trunk in it.)
-    solids.push(eave ? { ring, low: eave - 0.3, high: eave + 1.6, name, pad: 0.45 } : { ring, low: -1, high: 0.6, name });
+    // (The 中部 galleries are open at the sides: no crown below their eaves either, through rails and posts; ISSUES B223.)
+    solids.push(eave ? { ring, low: /直廊|柳阴路曲/.test(name) ? 0 : eave - 0.3, high: eave + 1.6, name, pad: 0.45 } : { ring, low: -1, high: 0.6, name });
   }
   // The model's roofed buildings that export no floor (the halls drawn by hall(): 倒影楼, 见山楼, 倚玉轩, 留听阁 …): their
   // roofs' plans and heights, read off the model, so no tree stands against their walls or through their eaves. Before, only
@@ -371,7 +372,7 @@ export function zhuozhengVisit(world: WorldData) {
   const centreWalk = spliceHall(bridge, centreHall);
   const throughGate = spliceHall(spliceHall(westConnector, winterHall), summerHall);
   const hallPaths = [centreHall, summerHall, winterHall, riceHall, orchidHall].flatMap((visit) => visit ? [visit.path] : []);
-  const allPaths = [bridge, islands, north, west, westHall, east, eastIsland, eastSouth,
+  const allPaths = [bridge, islands, north, west, westHall, east, eastIsland, eastSouth, ...(names.has('柳阴路曲') ? [liuyin] : []),
     ...(borrow ? [towerView] : []), ...(hasWest ? [westConnector, fanApproach, fanWalk, hatWalk] : []), ...hallPaths];
   const ground = [[at(0, 0), ...walk.slice(1)], ...allPaths.map((path) => path.map(([u, w]) => at(u, w)))];
   const occupied = Object.entries(structures).filter(([name, spec]) => names.has(ownerOf(name)) && (spec.room || hasWest && westFeatures.includes(ownerOf(name))))
@@ -432,7 +433,10 @@ export function zhuozhengVisit(world: WorldData) {
   const there = pairs(lanes.left), back = pairs(lanes.right).reverse();
   const southBank = to(bridge, -18.5, 82);
   const towerJunction = from(islands, ...towerView[0]);
-  const islandsTour = borrow ? combine(islands.slice(0, towerJunction + 1), towerView, reverse(towerView), islands.slice(towerJunction)) : islands;
+  const viaTower = borrow ? combine(islands.slice(0, towerJunction + 1), towerView, reverse(towerView), islands.slice(towerJunction)) : islands;
+  // Out to 荷风四面亭, over its bridge and up 柳阴路曲, and back (ISSUES B223).
+  const liuyinAt = from(viaTower, ...liuyin[0]);
+  const islandsTour = names.has('柳阴路曲') && liuyinAt >= 0 ? combine(viaTower.slice(0, liuyinAt + 1), liuyin.slice(1), reverse(liuyin).slice(1), viaTower.slice(liuyinAt + 1)) : viaTower;
   const halfNorth = north.slice(from(north, -55.5, 139.5));
   const westStop = from(west, -68, 118);
   const westLoop = hasWest

@@ -89,8 +89,9 @@ export function streetWater(g, { wet, walkWidth } = {}) {
       }
     }
   }
+  // In the order of position, not of the roads (a road dropped or added elsewhere renumbers the rest, B223).
   const cl = [];
-  for (const p of pts.values()) { const c = cl.find((c) => c.kind === p.kind && Math.hypot(c.x - p.x, c.y - p.y) < 12); if (c) c.n++; else cl.push({ ...p, n: 1 }); }
+  for (const p of [...pts.values()].sort((a, b) => a.x - b.x || a.y - b.y)) { const c = cl.find((c) => c.kind === p.kind && Math.hypot(c.x - p.x, c.y - p.y) < 12); if (c) c.n++; else cl.push({ ...p, n: 1 }); }
   return cl;
 }
 

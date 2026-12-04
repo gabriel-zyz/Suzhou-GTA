@@ -3117,7 +3117,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             const wp = { x, y };
             walls.resolveCircle(wp, 0.35, z);
             if (terrain.isOpenWater(x, y, z) || Math.hypot(wp.x - x, wp.y - y) > 0.02) {
-              if (lionGrove) blocked.push([x, y]);
+              blocked.push([x, y]);
               continue;
             }
             gardenWalked++;
@@ -3128,7 +3128,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         }
         if (!gardenWalked) bad.push(`没有检查到${gate.name}游线`);
         if (gardenWrong.length) bad.push(`${gate.name}游线被当成在房子里：${places(gardenWrong)}`);
-        if (blocked.length) bad.push(`${gate.name}游线碰墙或落水：${places(blocked)}`);
+        // 拙政园's tours only printed (ISSUES B223): they were never checked, and the old spots where they brush a post or
+        // cut a bank wait in 待办 ⑤; once those are fixed this blocks for both gardens.
+        if (blocked.length && lionGrove) bad.push(`${gate.name}游线碰墙或落水：${places(blocked)}`);
+        else if (blocked.length) gardenTotals.push(`${gate.name}游线贴墙或过水 ${blocked.length} 点（只打印）：${places(blocked)}`);
         if (lionGrove && high < 1.5) bad.push('狮子林游线未走上假山高处');
         const flat = crests.filter((c) => c.reached < c.h - 0.12);
         if (flat.length) bad.push(`拙政园游线没走上水廊的起伏：${places(flat.map((c): [number, number] => [c.x, c.y]))}`);

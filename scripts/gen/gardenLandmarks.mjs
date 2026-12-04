@@ -2,9 +2,9 @@
 // (A part of the build: scripts/build-mini.mjs runs the parts in order, each given `soFar`, what the parts before it made,
 // and giving what it makes for the parts after.)
 // Reads: lap, green, inTownNew, ringCentre, nameOf, outHouses, spliceHouses, plazas, splicePlazas, pois,
-//   outBuildings, r2, STATION, kept, log, Raster, gridBounds, boxRing, frontage, thin, wet, waterPolys
+//   outBuildings, r2, STATION, kept, log, Raster, gridBounds, boxRing, frontage, thin, wet, waterPolys, addRoad, spliceRoads
 // Changes (what it changes itself; not what it hands to a function, nor a list's members): plazas (by splicePlazas),
-//   outHouses (by spliceHouses)
+//   outHouses (by spliceHouses), kept (by addRoad, spliceRoads: 拙政园's island paths)
 // Gives: museumGate, gardenWalls, gardenGates, mounds, gardenTrees, rockeries
 import { STYLE, TREE, TREE_STRIDE } from '../lib/streetscape.mjs';
 import { frontOf } from '../lib/roadStandard.mjs';
@@ -13,7 +13,7 @@ import { MUSEUM_PARTS } from './data/gardenLandmarks.mjs';
 
 export function gardenLandmarks(soFar) {
   const { lap, green, inTownNew, ringCentre, nameOf, outHouses, spliceHouses, plazas, splicePlazas, pois,
-    outBuildings, r2, STATION, kept, log, Raster, gridBounds, boxRing, frontage, thin, wet, waterPolys } = soFar;
+    outBuildings, r2, STATION, kept, log, Raster, gridBounds, boxRing, frontage, thin, wet, waterPolys, addRoad, spliceRoads } = soFar;
   lap('landmarks');
   // ---------- landmarks: the museum, the station, garden halls, temple halls ----------
 
@@ -297,6 +297,74 @@ export function gardenLandmarks(soFar) {
       narrowed++;
     }
     log(`[mini] garden paths narrowed to ${GARDEN_PATH} m: ${narrowed}`);
+    // ---------- 拙政园岛上的路 (ISSUES B223, 用户 12-04) ----------
+    // The 中部 islands were lawns ringed by paved loops (盲判第六轮 11 乙: 「像公园」); the real ones are rock-banked
+    // and planted, one stone path over each (zz_ylj_01). The loops and spurs go; the way the tour takes stays, and the
+    // big island, cut back on its south (waterAndGreen.mjs 拙政园水面), gets its path again further in. And any path of
+    // the garden the new water now covers (the loop round 与谁同坐轩's knoll) is cut where it meets the water.
+    {
+      const LOOPS = [[199.8, 961.9], [195.7, 960.7], [186.2, 945.3], [212.2, 962.7], [218.5, 961.6]];
+      const zz = gardens.find((G) => G.name === '拙政园');
+      const near = (r, [x, y]) => r.p.some((v, i) => i % 2 === 0 && Math.hypot(v - x, r.p[i + 1] - y) < 0.6);
+      let dropped = 0;
+      for (let i = kept.length - 1; i >= 0; i--) {
+        const r = kept[i];
+        if (r.k !== 4 || r.b || !zz || gardenAt(r.p[0], r.p[1]) !== zz || !LOOPS.some((a) => near(r, a))) continue;
+        spliceRoads(i, 1);
+        dropped++;
+      }
+      addRoad({ k: 4, w: GARDEN_PATH, n: -1, p: [189.4, 947.9, 190.1, 949.0, 191.6, 952.4, 194.8, 954.2, 196.8, 955.9, 198.2, 957.4] });
+      const ponds = waterPolys.map((w) => ({ ring: unflat(w.p), holes: (w.hl ?? []).map(unflat) }));
+      const wetAt = (x, y) => ponds.some(({ ring, holes }) => pointInRing([x, y], ring) && !holes.some((h) => pointInRing([x, y], h)));
+      let cut = 0;
+      for (let i = kept.length - 1; i >= 0; i--) {
+        const r = kept[i];
+        if (r.k !== 4 || r.b || gardenAt(r.p[0], r.p[1]) !== zz) continue;
+        const pts = unflat(r.p), dry = pts.map(([x, y]) => !wetAt(x, y));
+        if (dry.every(Boolean)) continue;
+        // The dry runs, each stopping a metre short of the water.
+        const runs = [];
+        let run = [];
+        pts.forEach((q, j) => { if (dry[j]) run.push(q); else { if (run.length) runs.push(run); run = []; } });
+        if (run.length) runs.push(run);
+        const trim = (a) => {
+          let len = 0;
+          while (a.length > 1 && len < 1) { len += Math.hypot(a[a.length - 1][0] - a[a.length - 2][0], a[a.length - 1][1] - a[a.length - 2][1]); a.pop(); }
+          return a;
+        };
+        const pieces = runs.map((a, j) => {
+          if (j > 0 || !dry[0]) a.reverse(), trim(a), a.reverse();
+          if (j < runs.length - 1 || !dry[dry.length - 1]) trim(a);
+          return a;
+        }).filter((a) => a.length >= 2);
+        spliceRoads(i, 1, ...pieces.map((a) => ({ ...r, p: a.flat() })));
+        cut++;
+      }
+      // The island's path on to the bridge to 待霜亭: the loop that led there went, and the bridge's west end stood on the
+      // lawn 2.7 m off the path with the tour cutting across the bank to it (unstuck 游线碰墙, B223).
+      // Laid after the cut: its end is the bridge's foot on the bank's edge, which the cut would take a metre off.
+      // (In two, as it was: the bridge's deck runs on along the straightest path off its end for its first metre or so,
+      // and one bent path carried the deck round the bend, its parapet folded across the way.)
+      addRoad({ k: 4, w: GARDEN_PATH, n: -1, p: [206.4, 959.4, 206.9, 959.0, 207.3, 958.6, 207.6, 958.1, 208.0, 957.2] });
+      addRoad({ k: 4, w: GARDEN_PATH, n: -1, p: [208.0, 957.2, 208.7, 957.5] });
+      // The loop round 与谁同坐轩's knoll (cut above where the bay now runs round the 轩's front) ended a metre short of
+      // the path to the 轩's north side; joined again at their old meeting by the water.
+      addRoad({ k: 4, w: GARDEN_PATH, n: -1, p: [146.5, 945.7, 147.1, 945.3, 147.6, 945.0] });
+      // The 直廊 by 倚虹亭 (zhuozheng_garden.py 中部的廊) carries the walk from the bridge head (247.8,928.3) north to by
+      // 涵青亭: the path under it goes (the south stretch of the one from 梧竹幽居), and so does the court path's spur to
+      // where 倚虹亭 stood and its east side under the gallery; the court path's north leg ends at the gallery's west edge.
+      const at = (r, x, y) => { for (let j = 0; j < r.p.length; j += 2) if (Math.hypot(r.p[j] - x, r.p[j + 1] - y) < 0.15) return j; return -1; };
+      const pathOf = (test, what) => {
+        const found = kept.filter((r) => r.k === 4 && !r.b && test(r));
+        if (found.length !== 1) throw new Error(`拙政园直廊: ${what} ${found.length} 条`);
+        return found[0];
+      };
+      const along = pathOf((r) => at(r, 243.5, 948.1) >= 0 && at(r, 247.8, 928.3) === r.p.length - 2, '梧竹幽居南去的路');
+      along.p = along.p.slice(0, at(along, 243.5, 948.1) + 2);
+      const court = pathOf((r) => at(r, 243.1, 946.4) === 0 && Math.hypot(r.p.at(-2) - 244.5, r.p.at(-1) - 939.4) < 0.15, '海棠春坞外的环路');
+      court.p = court.p.slice(at(court, 247.6, 925.1));
+      log(`[mini] 拙政园岛上的路: ${dropped} loops and spurs dropped, 4 paths laid; ${cut} paths cut at the new water; 2 cut back under the 倚虹亭 gallery`);
+    }
     const pavilion = outBuildings.find((b) => b.n != null && nameOf(b.n) === '沧浪亭');
     const G = gardens.find((g) => g.name === '沧浪亭');
     if (pavilion && G) {
