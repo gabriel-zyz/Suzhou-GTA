@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, ROCKERY_STRIDE, type WorldData } from './types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { floatAttributes, gltfLoader } from './beisiModel';
 import { SegmentGrid } from './segmentGrid';
 import { zhuozhengHaitangBed, zhuozhengLedgeBank, zhuozhengOverWater, zhuozhengPeak, zhuozhengWestRocks } from './zhuozhengVisit';
 import { WATER_LEVEL, type Terrain } from './terrain';
@@ -180,12 +180,12 @@ export function limestoneReliefMaterial(dampBank = true, pitted = false): THREE.
 export async function loadZhuozhengRocks(): Promise<GardenStoneModels | null> {
   if (new URLSearchParams(location.search).get('rocks') === 'old') return null;
   try {
-    const { scene } = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/zhuozheng-rocks.glb`);
+    const { scene } = await gltfLoader().loadAsync(`${import.meta.env.BASE_URL}models/zhuozheng-rocks.glb`);
     const parts = new Map<string, THREE.BufferGeometry>();
     scene.updateMatrixWorld(true);
     scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) parts.set(o.name, mesh.geometry.applyMatrix4(o.matrixWorld));
+      if (mesh.isMesh) parts.set(o.name, floatAttributes(mesh.geometry).applyMatrix4(o.matrixWorld));
     });
     const group = (part: string) => Array.from({ length: 4 }, (_, i) => parts.get(`${part}-${i}`)!);
     const bank = group('bank'), rockery = group('rockery'), ledge = group('ledge');

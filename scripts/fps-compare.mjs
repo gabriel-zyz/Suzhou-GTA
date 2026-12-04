@@ -12,6 +12,8 @@
 //     https://suzhou-gta.vercel.app/ (the production build players get, ISSUES X4);
 //     HOOK, REPORT (env): JS run in the game before the walk (to count or trace something) and after
 //     it (its value printed as JSON);
+//     NETWORK (env): the page's download limited to this many Mbit/s, 40 ms latency, from the first request (how long a
+//                    player on an ordinary line waits for the town: the garden models, ISSUES B222).
 //     THROTTLE (env): slow the page's CPU this many times once loaded (an ordinary computer, ISSUES F21).
 //     SETTLE (env): seconds to wait after loading before recording (default 6; longer where the first
 //     frames are slow, as with STUBGL on a machine without a GPU).
@@ -119,6 +121,12 @@ async function measure(browser, name, url, start) {
   const errors = [];
   browser.on('Runtime.exceptionThrown', sessionId, (p) => errors.push(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text));
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: false });
+  if (process.env.NETWORK) {
+    const rate = Number(process.env.NETWORK) * 125000;
+    await send('Network.enable');
+    await send('Network.setCacheDisabled', { cacheDisabled: true });
+    await send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: rate, uploadThroughput: rate / 4 });
+  }
   await send('Page.navigate', { url });
   // In front and focused, or Chrome holds back its animation frames as a background tab once the
   // keys go in (as soak.mjs, ISSUES F14, F15).

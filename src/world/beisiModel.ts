@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 // 北寺塔 and 瑞光塔 modelled in Blender (scripts/blender/beisi_pagoda.py -> public/models/beisi.glb, ISSUES B191;
 // ruiguang_pagoda.py -> ruiguang.glb, B196; 双塔 shuangta_pagoda.py -> shuangta.glb, B199; 方塔 fangta_pagoda.py ->
@@ -18,6 +19,24 @@ export interface ModelPart {
 }
 
 const models = new Map<string, ModelPart[]>();
+
+/** A glTF loader that also reads the files scripts/compress-glb.mjs packed (EXT_meshopt_compression, quantised
+ * positions and normals: three reads them back through the attributes' `normalized`). */
+export function gltfLoader(): GLTFLoader {
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+}
+
+/** Quantised attributes (normalised integers) turned back into floats, so the geometry can be moved into metres in place
+ * (applyMatrix4 on a normalised Int16 position would clamp it to ±1). */
+export function floatAttributes(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  for (const [name, a] of Object.entries(geometry.attributes)) {
+    if (a.array instanceof Float32Array || !(a instanceof THREE.BufferAttribute)) continue;
+    const out = new Float32Array(a.count * a.itemSize);
+    for (let k = 0; k < a.count; k++) for (let c = 0; c < a.itemSize; c++) out[k * a.itemSize + c] = a.getComponent(k, c);
+    geometry.setAttribute(name, new THREE.BufferAttribute(out, a.itemSize));
+  }
+  return geometry;
+}
 
 /** 北寺塔's model, once loaded (null: draw the old pagoda). */
 export function beisiModel(): ModelPart[] | null {
@@ -128,7 +147,7 @@ export function loadMuseum(): Promise<void> {
 async function loadModel(file: string, label: string, off = 'pagoda', preserveNormals = false): Promise<void> {
   if (new URLSearchParams(location.search).get(off) === 'old') return;
   try {
-    const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/${file}.glb`);
+    const gltf = await gltfLoader().loadAsync(`${import.meta.env.BASE_URL}models/${file}.glb`);
     const byName = new Map<string, { color: THREE.Color; pos: number[]; uv: number[] | null; normals?: number[] }>();
     gltf.scene.updateMatrixWorld(true);
     const v = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();

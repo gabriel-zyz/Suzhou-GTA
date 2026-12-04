@@ -7173,3 +7173,28 @@
 - 第六轮两位新判官（只读清单、截图、实景参考）：拙政园 23.5 / 24.0（线 23.4），狮子林 19.5 / 19.5（线 18.9），两份都过。判决 `data/cache/gardens/verdict6-a.md`、`verdict6-b.md`，截图 `judge6/`。
 - 历轮：第三轮 拙 21.0/19.0、狮 17.5/17.5；第四轮 拙 22.0/22.5、狮 19.5/18.5；第五轮 拙 23.0/24.5、狮 20.0/20.0；第六轮见上。
 - 两份共同还扣的：拙政园中池窄被岛占（8/11）、与谁同坐轩不在临水假山上（20）——水面是已锁生成器数据，待用户定（②）；狮子林池像窄河（7）同理。可在地标代码里补的：拙政园沿街墙黑勒脚偏矮偏浅（2/5，判官甲扣）、狮子林湖石孔洞少和贴图拉伸（9/21）、厅堂屋面起翘（狮 20）。全城共用的（电线虚线 `poleCables`、远景低模树冠、`ground.ts` 硬折线）已在待办 ⑤。
+
+### B222 园林模型压缩（2026-12-04，用户「先做 glb 压缩和延迟加载」）
+- **现象**：两园的 Blender 模型远超 B191 定的地标预算（glb ≤ 300 KB、≤ 4 万三角形、载入多出 ≤ 100 ms）：`zhuozheng-garden` 5.5 MB / 10.6 万三角形，`shizilin-rockery` 7.8 MB / 23.9 万，`shizilin-garden` 3.5 MB，五份合计 17.8 MB，开页时全部下完才建城（`main.ts` 逐个 await）。
+- **原因**：Blender 导出的是不压缩的 float 顶点，带着游戏不读的法线（`beisiModel.ts` `loadModel` 只给假山留法线）。
+- **修法**：
+  - 新 `scripts/compress-glb.mjs`：meshopt 压缩（`EXT_meshopt_compression`），位置量化到 16 位、法线 10 位，UV 不动（米制平铺，超出 0–1）；不合并、不焊点、不简化、不改名，`loadModel` 照材质名分件不受影响。院内、门楼去掉法线，两份石头留着。写之前逐个三角形比：每种材质三角形数不变，角点最多挪 0.52 mm（允许 meshopt 索引编码把三角形起点换个角），超过 5 mm 不写。不带参数就按名单 `PACKED` 压五份，压过的跳过。**以后改了园林的 Blender 脚本，导出后跑一次 `node scripts/compress-glb.mjs`。**
+  - 游戏：`beisiModel.ts` 新 `gltfLoader()`（带 three 的 `MeshoptDecoder`）和 `floatAttributes()`；`landmarks.ts` `loadZhuozhengRocks` 就地 `applyMatrix4` 之前先转回 float（量化的 Int16 位置乘上米会被夹到 ±1）。
+  - 检查：`scripts/lib/gardenModels.mjs` `readGlb` 能解 meshopt 和归一化整数；`checkGardenModels` 加「园林模型没压缩」（并进 invariants 第 10 项，不另开一项；红跑旧 glb 四份都报）。
+  - `scripts/fps-compare.mjs` 加 `NETWORK`（限速 Mbit/s、40 ms 延迟、不用缓存），量开页要等多久。
+- **结果**：
+
+  | glb | 改前 | 改后 |
+  |---|---|---|
+  | `zhuozheng-garden` | 5.54 MB | 1.37 MB |
+  | `zhuozheng-gate` | 0.54 MB | 0.10 MB |
+  | `zhuozheng-rocks` | 0.46 MB | 0.26 MB |
+  | `shizilin-garden` | 3.47 MB | 0.56 MB |
+  | `shizilin-rockery` | 7.76 MB | 3.28 MB |
+  | 合计 | 17.8 MB | 5.6 MB |
+
+  - 限速 20 Mbit/s 冷启动（打包后的 `dist`，新旧交替各两轮，只换五份 glb）：整页下载 38.9 → 26.7 MB；园林模型下完 13.1–13.3 s → 7.1 s，早于地图数据（7.8–8.1 s），不再挡开页；开页到能玩 43.0 / 40.1 s → 37.5 / 35.6 s。
+  - 画面：同一套 20 个两园机位（`spots.sh` 挑的）新旧各拍，逐张看差异图，差在人和树叶（风）上，模型没有可见差别（`$scratchpad/cmp-*.png`，没留进仓库）。
+- **检查**：`npx tsc --noEmit`、`npm run build` 过；`check.mjs --only=unstuck,@geo,@plaus` 全部不比基线差、退出 0。invariants 园林模型四份：悬空、碎片、墙色斜面、墙角悬空、平顶石块、压路都是 0，假山折回面 201（换回未压缩原文件也是 201，不是压缩带来的；B221 记的 178 是更早的 glb）。红跑：放回未压缩的假山，报「园林模型没压缩」。
+- **延迟加载没做**（用户 12-04 定先不做）：压缩后模型已不在开页的关键路径上。再把狮子林假山挪到开页之后，最多省它 3.3 MB 的带宽（20 Mbit/s 下约 1.3 s，开页共 36 s，大头是生成街区）；代价是假山到时主线程摊三角形，冷读 220–356 ms（B215 量的），这一卡就从载入画面挪进了游戏里；还要处理加载失败时有碰撞没画面。
+- **怎么查复发**：`npm run check` 的 invariants 园林模型项报「园林模型没压缩」；文件大小看上表。

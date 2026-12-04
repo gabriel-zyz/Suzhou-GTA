@@ -10,6 +10,9 @@
 //   石块   no stone cut flat and level on top above the ground: a rock is not a prism (飞瀑, szl q07).
 // (The fourth, trees and buildings, needs the trees as the game leaves them: src/dev/checks.ts unstuck.)
 import { readFileSync } from 'node:fs';
+import { MeshoptDecoder } from 'meshoptimizer';
+
+await MeshoptDecoder.ready;
 
 export const GARDEN_MODELS = [
   { file: 'zhuozheng-garden', kind: 1 }, { file: 'zhuozheng-gate', kind: 1 },
@@ -28,19 +31,44 @@ const LION_WALKS = (() => {
 })();
 const CELL = 0.4;
 
-/** Each triangle: [ax,ay,az, bx,by,bz, cx,cy,cz] in the model's own metres (x, y up, z) and its material name. */
+/** Each triangle: [ax,ay,az, bx,by,bz, cx,cy,cz] in the model's own metres (x, y up, z) and its material name. Reads the
+ * files scripts/compress-glb.mjs packed (EXT_meshopt_compression, positions as normalised 16-bit integers scaled back by
+ * their node) as well as plain exports. */
 export function readGlb(path) {
   const b = readFileSync(path);
   const len = b.readUInt32LE(12);
   const j = JSON.parse(b.subarray(20, 20 + len).toString());
   const binStart = 20 + len + 8;
   const bin = b.subarray(binStart);
+  const views = new Map();
+  // A buffer view's bytes: packed ones decoded from the compressed buffer (the GLB's own), plain ones as they are.
+  const bytes = (i) => {
+    if (views.has(i)) return views.get(i);
+    const bv = j.bufferViews[i], packed = bv.extensions?.EXT_meshopt_compression;
+    let out;
+    if (packed) {
+      out = new Uint8Array(packed.count * packed.byteStride);
+      const src = bin.subarray(packed.byteOffset ?? 0, (packed.byteOffset ?? 0) + packed.byteLength);
+      MeshoptDecoder.decodeGltfBuffer(out, packed.count, packed.byteStride, src, packed.mode, packed.filter ?? 'NONE');
+    } else out = new Uint8Array(bin.buffer, bin.byteOffset + (bv.byteOffset ?? 0), bv.byteLength);
+    views.set(i, out);
+    return out;
+  };
+  const SIZE = { 5126: 4, 5125: 4, 5123: 2, 5122: 2, 5121: 1, 5120: 1 };
+  const NORM = { 5123: 65535, 5122: 32767, 5121: 255, 5120: 127 };
   const view = (acc) => {
-    const a = j.accessors[acc], bv = j.bufferViews[a.bufferView];
-    const off = (bv.byteOffset ?? 0) + (a.byteOffset ?? 0);
-    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
-    const T = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array, 5121: Uint8Array }[a.componentType];
-    return new T(bin.buffer.slice(bin.byteOffset + off, bin.byteOffset + off + a.count * comps * T.BYTES_PER_ELEMENT));
+    const a = j.accessors[acc], bv = j.bufferViews[a.bufferView], raw = bytes(a.bufferView);
+    const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], size = SIZE[a.componentType];
+    const stride = bv.extensions?.EXT_meshopt_compression?.byteStride ?? bv.byteStride ?? comps * size;
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const read = { 5126: (o) => dv.getFloat32(o, true), 5125: (o) => dv.getUint32(o, true), 5123: (o) => dv.getUint16(o, true),
+      5122: (o) => dv.getInt16(o, true), 5121: (o) => dv.getUint8(o), 5120: (o) => dv.getInt8(o) }[a.componentType];
+    const out = a.componentType === 5126 || a.normalized ? new Float32Array(a.count * comps) : new Uint32Array(a.count * comps);
+    for (let k = 0; k < a.count; k++) for (let c = 0; c < comps; c++) {
+      const v = read((a.byteOffset ?? 0) + k * stride + c * size);
+      out[k * comps + c] = a.normalized ? Math.max(v / NORM[a.componentType], -1) : v;
+    }
+    return out;
   };
   const meshes = [];
   const walk = (n, parent) => {
@@ -63,6 +91,12 @@ export function readGlb(path) {
   return meshes;
 }
 
+/** Whether a .glb was packed by scripts/compress-glb.mjs (EXT_meshopt_compression in its JSON's extensionsUsed). */
+export function packed(path) {
+  const b = readFileSync(path);
+  return (JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString()).extensionsUsed ?? []).includes('EXT_meshopt_compression');
+}
+
 /** The checks; `world` the compact map, `terrain` the game's (isOpenWater, deckAt), add(cat, x, y, what). */
 export function checkGardenModels(world, terrain, add, dir = 'public/models') {
   const gates = world.scenicGates ?? [];
@@ -73,6 +107,8 @@ export function checkGardenModels(world, terrain, add, dir = 'public/models') {
     const f = frames[kind];
     if (!f) continue;
     let meshes;
+    // Packed for the browser (scripts/compress-glb.mjs, ISSUES B222): a fresh Blender export is three to five times the size.
+    if (!packed(`${dir}/${file}.glb`)) add('园林模型没压缩', f.ox, f.oy, `${file}.glb：Blender 导出后没跑 node scripts/compress-glb.mjs`);
     try { meshes = readGlb(`${dir}/${file}.glb`); } catch (e) { add('园林模型读不出', f.ox, f.oy, `${file}.glb：${e.message}`); continue; }
     const W = (x, z) => [f.ox + f.ux * x - f.uy * -z, f.oy + f.uy * x + f.ux * -z];
     const seen = new Set();
