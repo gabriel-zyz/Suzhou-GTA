@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TREE_STRIDE, type WorldData } from './types';
+import { AMENITY_STRIDE, POLE_STRIDE, TREE_STRIDE, type WorldData } from './types';
 import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { SURFACE_Y } from './surfaceLevels';
@@ -206,7 +206,7 @@ class Kit {
    * A hipped roof over u0..u1 × w0..w1 (its eaves' outline) from `eave`, rising `rise` to a ridge along u, its corners
    * swept up (飞檐) by `sweep` and the ridge's ends curled; `hipped` false makes the ends gables (硬山) with walls under.
    */
-  roof(u0: number, u1: number, w0: number, w1: number, eave: number, rise: number, sweep = 0.5, hipped = true): void {
+  roof(u0: number, u1: number, w0: number, w1: number, eave: number, rise: number, sweep = 0.5, hipped = true, curl = 1): void {
     const cu = (u0 + u1) / 2, cw = (w0 + w1) / 2, hl = (u1 - u0) / 2, hd = (w1 - w0) / 2;
     const r = hipped ? Math.max(0.1, hl - hd * 0.9) : hl, ridge = eave + rise;
     const slant = Math.hypot(hd, rise);
@@ -223,8 +223,9 @@ class Kit {
     this.quad([u0, w0, eave], [u1, w0, eave], [u1, w1, eave], [u0, w1, eave], EAVE_UNDER, DOWN);
     // The ridge, its curled ends (哺鸡脊 / 纹头), the hips, the swept-up corners.
     this.box(cu - r - 0.12, cu + r + 0.12, cw - 0.13, cw + 0.13, ridge - 0.06, ridge + 0.22, RIDGE);
-    for (const s of [1, -1]) this.tri([cu + s * r, cw, ridge + 0.2], [cu + s * (r + 0.55), cw, ridge + 0.75], [cu + s * (r - 0.35), cw, ridge + 0.2], RIDGE, dir(this.f, 0, 1));
-    for (const s of [1, -1]) this.tri([cu + s * r, cw, ridge + 0.2], [cu + s * (r + 0.55), cw, ridge + 0.75], [cu + s * (r - 0.35), cw, ridge + 0.2], RIDGE, dir(this.f, 0, -1));
+    // (curl: the curled ends' size; a pier's little cap takes a quarter, its full-size ends crossed over it like black
+    // shears, day-szl-south 第五轮; ISSUES B221.)
+    if (curl > 0) for (const sw of [1, -1]) for (const s of [1, -1]) this.tri([cu + s * r, cw, ridge + 0.2 * curl], [cu + s * (r + 0.55 * curl), cw, ridge + 0.75 * curl], [cu + s * (r - 0.35 * curl), cw, ridge + 0.2 * curl], RIDGE, dir(this.f, 0, sw));
     if (!hipped) return;
     for (const su of [1, -1]) for (const sw of [1, -1]) {
       const cu0 = su > 0 ? u1 : u0, cw0 = sw > 0 ? w1 : w0;
@@ -288,6 +289,33 @@ function plaque(text: string, { bg = '#2a2420', fg = '#d6b25a', frame = '#b08a3e
     chars.forEach((ch, i) => c.fillText(ch, rtl ? W - H * 0.2 - step * (i + 0.5) : H * 0.2 + step * (i + 0.5), H / 2));
   };
 }
+
+/** Writing in upright columns read right to left: a carved stele (light on dark stone) or a written screen. */
+function columns(text: string, perColumn: number, { bg = '#2c2c2a', fg = '#bdb6a2', title = '' } = {}) {
+  return (c: CanvasRenderingContext2D, W: number, H: number) => {
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = fg;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const top = title ? H * 0.16 : H * 0.05;
+    if (title) {
+      c.font = `700 ${Math.min(H * 0.08, W / (title.length + 1))}px ${KAI}`;
+      [...title].forEach((ch, i) => c.fillText(ch, W - W / (title.length + 1) * (i + 1), H * 0.08));
+    }
+    const chars = [...text], cols = Math.ceil(chars.length / perColumn);
+    const step = (H - top - H * 0.04) / perColumn, colW = (W * 0.92) / cols;
+    c.font = `600 ${Math.min(step * 0.86, colW * 0.86)}px ${KAI}`;
+    chars.forEach((ch, i) => {
+      const col = Math.floor(i / perColumn), row = i % perColumn;
+      c.fillText(ch, W * 0.96 - colW * (col + 0.5), top + step * (row + 0.5));
+    });
+  };
+}
+
+// Text for the 狮子林 stelae and the 燕誉堂 screen, written for the game in the old style (no quoted source).
+const STELE_TEXT = '園林之勝在乎山石池水之間曲徑通幽洞壑相連石不能言而最可人吳中舊有此林其石玲瓏若獅子之狀故名';
+const SCREEN_TEXT = '堂成於舊園之北庭有古木枝葉扶疏春秋佳日賓朋燕集臨池觀魚倚石聽泉主人樂之因以燕譽名其堂並記其始末云爾';
 
 /** Grey square tiles laid on the diagonal with pale joints (砖细), as 拙政园's gatehouse is faced; `tile` px a side. */
 function brickTiles(c: CanvasRenderingContext2D, W: number, H: number): void {
@@ -394,6 +422,108 @@ function couplet(seed: number) {
 
 // ---------- the gates ----------
 
+/** 拙政园's east street wall in the gate's frame: u from the ticket office to the east gatehouse (ISSUES B218). */
+export const EAST_WALL = [27, 76.5];
+/** 忠王府's gatehouse on 东北街, west of 拙政园's gate, in the gate's frame: [u0, u1, depth into the yard] (ISSUES B218). */
+export const ZHONGWANG_GATE = [-35, -26, 4.6];
+
+/**
+ * 忠王府门屋 (strip 东北街 388–403, landmarks.md 拙政园 7; ISSUES B218): set into the white street wall west of 拙政园's gate,
+ * a three-bay hall under a gabled (硬山) tiled roof, the gable ends white, its front dark timber: the middle bay the
+ * door, shut, the side bays boarded with lattice over, a dark name board over the door (not legible in the strip);
+ * a low stone step along the front, drum stones by the door.
+ */
+function zhongwangGate(k: Kit): void {
+  const [g0, g1, gd] = ZHONGWANG_GATE, gc = (g0 + g1) / 2, eave = 4.1, wf = 0.1, bay = (g1 - g0 - 0.9) / 3;
+  // White gable piers at both ends, the hall's back wall in the yard.
+  for (const [a, c] of [[g0, g0 + 0.45], [g1 - 0.45, g1]]) k.box(a, c, wf - 0.1, gd, -0.05, eave, WHITE, Facade.WallPlain, true);
+  k.box(g0 + 0.45, g1 - 0.45, gd - 0.3, gd, -0.05, eave, WHITE, Facade.WallPlain, true);
+  k.box(g0 - 0.05, g1 + 0.05, wf - 0.14, gd + 0.05, -0.05, 0.4, PLINTH);
+  // The timber front: posts between the bays, a lintel beam, boards and lattice in the side bays, the door in the middle.
+  const f0 = g0 + 0.45;
+  for (let i = 0; i <= 3; i++) k.box(f0 + i * bay - 0.12, f0 + i * bay + 0.12, wf + 0.05, wf + 0.3, 0.3, eave, TIMBER);
+  k.box(g0 + 0.45, g1 - 0.45, wf + 0.05, wf + 0.3, eave - 0.55, eave - 0.3, TIMBER);
+  for (const i of [0, 2]) {
+    const a = f0 + i * bay + 0.12, c = f0 + (i + 1) * bay - 0.12;
+    k.box(a, c, wf + 0.25, wf + 0.4, 0.3, eave - 0.55, TIMBER, 0, true);
+    k.board({ u: (a + c) / 2, w: wf + 0.24, v: 2.05, width: c - a - 0.3, height: 1.2, facing: -1, draw: lattice('#4a3428', '#22180f') });
+  }
+  const d0 = f0 + bay + 0.12, d1 = f0 + 2 * bay - 0.12;
+  k.box(d0, d1, wf + 0.28, wf + 0.36, 0.3, 3.0, DOOR, 0, true);
+  k.box(d0, d1, wf + 0.05, wf + 0.4, 3.0, eave - 0.55, TIMBER);
+  k.box(d0 - 0.05, d1 + 0.05, wf - 0.02, wf + 0.36, 0.3, 0.42, STONE, Facade.Granite);
+  for (const s of [-1, 1]) k.drum(gc + s * (bay / 2 + 0.05), wf - 0.35, 0.3, true);
+  k.board({ u: gc, w: wf + 0.04, v: 3.15, width: 1.8, height: 0.48, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#2e2620';
+    c.fillRect(0, 0, W, H2);
+    c.strokeStyle = '#7d6a4c';
+    c.lineWidth = H2 * 0.07;
+    c.strokeRect(H2 * 0.06, H2 * 0.06, W - H2 * 0.12, H2 * 0.88);
+    // The name in gilt characters (judge B read the old blocks as yellow squares; ISSUES B220).
+    c.fillStyle = '#c9a964';
+    c.font = `700 ${H2 * 0.56}px ${KAI}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('忠王府', W / 2, H2 * 0.53);
+  } });
+  k.box(g0 - 0.1, g1 + 0.1, wf - 0.35, gd + 0.15, eave - 0.25, eave, new THREE.Color('#4f4b45'));
+  k.roof(g0, g1, wf - 0.95, gd + 0.6, eave, 1.55, 0, false);
+}
+
+/**
+ * 东段沿街墙 (strip 东北街 478–559, landmarks.md 拙政园 5; ISSUES B218): from the ticket office on, one long white wall in
+ * two heights, black plinth, tiled coping, small square lattice windows in stone frames and two small doors, shut; at its
+ * east end a gatehouse faced in diagonal grey tiles (砖细) under a hipped roof, its name board over the door, lattice
+ * windows either side. The houses the map filled in along here are taken off in zhuozhengVisit.ts.
+ */
+function zhuozhengEastFront(k: Kit): void {
+  const [e0, e1] = EAST_WALL, step = 52, doors = [39, 64];
+  for (const [a, c, h] of [[e0, step, 3.9], [step, e1, 4.4]]) {
+    k.wall(a, c, 0.1, 0.5, h, WHITE, Facade.WallPlain, doors.filter((d) => d > a && d < c).map((d): [number, number, number, boolean] => [d, 0.62, 2.25, false]));
+    k.box(a, c, 0.02, 0.58, -0.05, 0.45, PLINTH);
+    k.coping(a, c, 0.3, 0.2, h);
+  }
+  for (const d of doors) {
+    for (const s of [-1, 1]) k.box(d + s * 0.62 - (s > 0 ? 0 : 0.16), d + s * 0.62 + (s > 0 ? 0.16 : 0), -0.04, 0.14, 0, 2.4, STONE, Facade.Granite);
+    k.box(d - 0.78, d + 0.78, -0.04, 0.14, 2.25, 2.45, STONE, Facade.Granite);
+    k.box(d - 0.62, d + 0.62, 0.26, 0.34, 0, 2.25, DOOR, 0, true);
+    k.box(d - 0.78, d + 0.78, -0.2, 0.1, -0.05, 0.12, STONE, Facade.Granite);
+  }
+  for (let u = e0 + 3.5; u < e1 - 2; u += 4.6) {
+    if (doors.some((d) => Math.abs(u - d) < 1.6) || Math.abs(u - step) < 0.8) continue;
+    const v = u < step ? 1.9 : 2.2;
+    k.box(u - 0.46, u + 0.46, -0.03, 0.12, v - 0.08, v + 0.8, STONE, Facade.Granite);
+    k.board({ u, w: -0.04, v, width: 0.72, height: 0.72, facing: -1, draw: lattice('#5f5b53', '#2b2925') });
+  }
+  // The east gatehouse.
+  const g0 = e1, g1 = e1 + 6, gc = (g0 + g1) / 2, gh = 4.9, gd = 2.3;
+  k.wall(g0, g1, -0.3, 0.15, gh, TILED, 0, [[gc, 0.85, 2.7, false]]);
+  k.wall(g0, g1, gd - 0.35, gd, gh, TILED, 0, [[gc, 0.85, 2.7, false]]);
+  k.box(g0, g0 + 0.35, 0.15, gd - 0.35, -0.05, gh, TILED, 0, true);
+  k.box(g1 - 0.35, g1, 0.15, gd - 0.35, -0.05, gh, TILED, 0, true);
+  k.box(gc - 0.85, gc + 0.85, -0.3, gd, 2.7, gh, TILED);
+  k.box(gc - 0.85, gc + 0.85, 0.2, 0.3, 0, 2.7, DOOR, 0, true);
+  k.box(g0 - 0.05, g1 + 0.05, -0.38, gd + 0.05, -0.05, 0.42, PLINTH);
+  for (const s of [-1, 1]) k.box(gc + s * 0.85 - (s > 0 ? 0 : 0.22), gc + s * 0.85 + (s > 0 ? 0.22 : 0), -0.4, -0.28, 0, 2.95, STONE, Facade.Granite);
+  k.box(gc - 1.07, gc + 1.07, -0.4, -0.28, 2.7, 2.95, STONE, Facade.Granite);
+  k.box(g0 - 0.15, g1 + 0.15, -0.55, gd + 0.2, gh - 0.3, gh, new THREE.Color('#4f4b45'));
+  k.roof(g0 - 0.6, g1 + 0.6, -0.95, gd + 0.6, gh, 1.15, 0.4);
+  for (const [u0, u1, v0, v1] of [[g0, gc - 1.07, 0.42, gh - 0.32], [gc + 1.07, g1, 0.42, gh - 0.32], [gc - 1.07, gc + 1.07, 2.95, gh - 0.32]]) {
+    k.board({ u: (u0 + u1) / 2, w: -0.312, v: v0, width: u1 - u0, height: v1 - v0, facing: -1, draw: brickTiles });
+  }
+  for (const s of [-1, 1]) k.board({ u: gc + s * 2.1, w: -0.33, v: 1.7, width: 0.8, height: 0.8, facing: -1, draw: lattice('#5f5b53', '#2b2925') });
+  // Its board: dark with pale strokes, not read from the street (the panorama's is not legible).
+  k.board({ u: gc, w: -0.33, v: 3.2, width: 1.5, height: 0.55, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#2f2a24';
+    c.fillRect(0, 0, W, H2);
+    c.strokeStyle = '#8a8170';
+    c.lineWidth = H2 * 0.06;
+    c.strokeRect(H2 * 0.06, H2 * 0.06, W - H2 * 0.12, H2 * 0.88);
+    c.fillStyle = '#d9d2bf';
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) c.fillRect(W * (0.18 + i * 0.18) + rnd(i * 7 + j) * W * 0.04, H2 * (0.25 + j * 0.18), W * 0.08, H2 * 0.07);
+  } });
+}
+
 function zhuozheng(k: Kit): void {
   // The gatehouse: tiled front, the door through it, doors open, a stone frame round the door.
   const H = 5.4, D = 2.6, du = 1.1, dh = 3.0;
@@ -472,11 +602,56 @@ function zhuozheng(k: Kit): void {
     c.fillText('Tickets', W * 0.58, H2 * 0.78);
   } });
   // West: the white wall with its moon gate, shut dark behind.
-  k.wall(-15, -3, 0.1, 0.5, 4.0, WHITE, Facade.WallPlain, [[-9.5, 1.1, 1.2, true]]);
+  // A true circle (月洞门, 全景 at_434_1501 朝 300°): the round head on the wall's notch, its lower quarters filled in
+  // over a low threshold, a grey brick ring round it; vines hang over the coping (landmarks.md 拙政园 院外 2).
+  const MU = -9.5, MR = 1.18, MC = 1.3;
+  k.wall(-15, -3, 0.1, 0.5, 4.0, WHITE, Facade.WallPlain, [[MU, MR, MC, true]]);
+  for (const s of [-1, 1]) {
+    const arc: [number, number][] = [];
+    for (let i = 0; i <= 10; i++) { const a = Math.PI + (s > 0 ? 0.5 : 0) * Math.PI + (i / 10) * Math.PI / 2; arc.push([MU + Math.cos(a) * MR, MC + Math.sin(a) * MR]); }
+    const quarter: [number, number][] = s < 0 ? [[MU - MR, 0], [MU, 0], ...arc.reverse()] : [[MU, 0], [MU + MR, 0], ...arc.reverse()];
+    k.slab(quarter, 0.1, 0.5, WHITE, Facade.WallPlain);
+  }
+  for (let i = 0; i < 28; i++) {
+    const a0 = (i / 28) * Math.PI * 2, a1 = ((i + 1) / 28) * Math.PI * 2;
+    const p = (a: number, r: number): [number, number] => [MU + Math.cos(a) * r, MC + Math.sin(a) * r];
+    const [u0, v0] = p(a0, MR), [u1, v1] = p(a1, MR), [U0, V0] = p(a0, MR + 0.14), [U1, V1] = p(a1, MR + 0.14);
+    k.quad([u0, 0.06, v0], [U0, 0.06, V0], [U1, 0.06, V1], [u1, 0.06, v1], new THREE.Color('#6f6d68'), dir(k.f, 0, -1));
+  }
   k.box(-15, -3, 0.02, 0.58, -0.05, 0.45, PLINTH);
   k.coping(-15, -3, 0.3, 0.2, 4.0);
-  k.box(-10.7, -8.3, 0.4, 0.46, 0, 2.4, DOOR, 0, true);
+  const VINE = ['#3d5a2a', '#4b6b30', '#58783a', '#344d25'].map((c) => new THREE.Color(c));
+  for (let u = -14.8, i = 0; u < -3.2; u += 0.22 + rnd(i * 7) * 0.2, i++) {
+    if (Math.abs(u - MU) < MR + 0.35 && rnd(i * 3) < 0.7) continue;
+    const drop = 0.25 + rnd(i * 5 + 1) ** 1.6 * 1.7, wide = 0.18 + rnd(i * 11) * 0.3;
+    // Each strand hangs as loose single leaves, a small tilted triangle each, thinning and wandering as it falls: not
+    // stacked boxes, which read as voxels (zz q2 both judges, B219; before: clumps, B217).
+    const front = dir(k.f, 0, -1);
+    for (let z = 4.12, j = 0, x = u, wd = wide; z > 3.98 - drop && wd > 0.04; j++) {
+      const n = Math.max(1, Math.round(wd / 0.06));
+      for (let q = 0; q < n; q++) {
+        const r1 = rnd(i * 31 + j * 7 + q), r2 = rnd(i * 37 + j * 11 + q), r3 = rnd(i * 41 + j * 13 + q);
+        const cu = x + wd * (q + r1) / n, cv = z - r2 * 0.1, cw = 0.06 - r3 * 0.1, sz = 0.06 + r1 * 0.05, a = r2 * Math.PI * 2;
+        k.tri([cu + Math.cos(a) * sz, cw, cv + Math.sin(a) * sz], [cu + Math.cos(a + 2.3) * sz, cw - 0.02, cv + Math.sin(a + 2.3) * sz],
+          [cu + Math.cos(a + 4.1) * sz * 0.8, cw + 0.02, cv + Math.sin(a + 4.1) * sz * 0.8], VINE[(i + j + q) % 4], front);
+      }
+      z -= 0.09;
+      x += (rnd(i * 23 + j) - 0.5) * 0.08 + wd * 0.06;
+      wd *= 0.88;
+    }
+    // Along the coping, a ragged mat of leaves over its edge.
+    for (let q = 0; q < 6; q++) {
+      const r1 = rnd(i * 43 + q), r2 = rnd(i * 47 + q), cu = u - 0.05 + (wide + 0.1) * r1, cv = 3.98 + r2 * 0.24, sz = 0.08 + r2 * 0.06, a = r1 * 6.3;
+      k.tri([cu + Math.cos(a) * sz, -0.12 + r2 * 0.1, cv + Math.sin(a) * sz], [cu + Math.cos(a + 2.2) * sz, -0.1, cv + Math.sin(a + 2.2) * sz],
+        [cu + Math.cos(a + 4.2) * sz, -0.06, cv + Math.sin(a + 4.2) * sz], VINE[(i + q) % 4], UP);
+    }
+  }
+  k.box(MU - MR, MU + MR, 0.4, 0.46, 0, MC + MR, DOOR, 0, true);
   k.board({ u: -6, w: 0.088, v: 1.5, width: 1.0, height: 0.62, facing: -1, draw: plaque('全国重点文物保护单位', { bg: '#2b2b2b', fg: '#d8d4c8', frame: '#555', rtl: false, font: HEI }) });
+  if (model) {
+    zhuozhengEastFront(k);
+    zhongwangGate(k);
+  }
 }
 
 function drawOldZhuozhengGate(k: Kit, H: number, D: number, du: number, dh: number): void {
@@ -680,7 +855,51 @@ function museum(k: Kit): void {
 
 function shizilin(k: Kit): void {
   const H = 5.0;
-  k.wall(-12, 12, 0, 0.5, H, WHITE, Facade.WallPlain, [[0, 1.5, 2.4, true]]);
+  // The exit beside the gate (园林路 2019-04 (481,1304): a plain stone-framed door under a small dark name board,
+  // steps down inside; landmarks.md 狮子林 院外 3). The garden's walks end here (shizilinVisit.ts yardExit).
+  const EXIT = 10.5;
+  // In pieces round the two doors: drawn as one outline with both notches, two triangles of its face came out as dark
+  // wedges right of the name board and by the exit (szl q15 q41, both judges).
+  k.wall(-12, -1.5, 0, 0.5, H, WHITE, Facade.WallPlain);
+  const arch: [number, number][] = [[-1.5, 2.4]];
+  for (let i = 1; i < 12; i++) { const a = Math.PI - (i / 12) * Math.PI; arch.push([Math.cos(a) * 1.5, 2.4 + Math.sin(a) * 1.5]); }
+  arch.push([1.5, 2.4], [1.5, H], [-1.5, H]);
+  k.slab(arch, 0, 0.5, WHITE, Facade.WallPlain);
+  k.wall(1.5, EXIT - 0.66, 0, 0.5, H, WHITE, Facade.WallPlain);
+  k.slab([[EXIT - 0.66, 2.3], [EXIT + 0.66, 2.3], [EXIT + 0.66, H], [EXIT - 0.66, H]], 0, 0.5, WHITE, Facade.WallPlain);
+  k.wall(EXIT + 0.66, 12, 0, 0.5, H, WHITE, Facade.WallPlain);
+  k.stops.push([-1.5, 1.5, 0.25], [EXIT - 0.66, EXIT + 0.66, 0.25]);
+  for (const s of [-1, 1]) k.box(EXIT + s * 0.66 - (s > 0 ? 0 : 0.2), EXIT + s * 0.66 + (s > 0 ? 0.2 : 0), -0.07, 0.57, 0, 2.5, STONE_WARM, Facade.Granite);
+  k.box(EXIT - 0.86, EXIT + 0.86, -0.07, 0.57, 2.3, 2.52, STONE_WARM, Facade.Granite);
+  k.box(EXIT - 0.66, EXIT + 0.66, -0.04, 0.54, -0.05, 0.1, STONE, Facade.Granite);
+  k.board({ u: EXIT, w: -0.08, v: 2.62, width: 1.1, height: 0.36, facing: -1, draw: plaque('出口') });
+  if (shizilinGardenModel()) {
+    // 南端停车场门 (全景 (497,1243)、(493,1254), 院外 4): two square stone piers, each with a little tiled cap and a
+    // tablet let into its face, a steel sliding gate shut between them; the yard's low white wall runs on south.
+    const P0 = -19.45, P1 = -12.45, PH = 2.55;
+    for (const u of [P0, P1]) {
+      k.box(u - 0.3, u + 0.3, -0.3, 0.3, -0.05, PH, STONE_WARM, Facade.Granite, true);
+      k.box(u - 0.36, u + 0.36, -0.36, 0.36, PH, PH + 0.12, STONE, Facade.Granite);
+      k.roof(u - 0.5, u + 0.5, -0.48, 0.48, PH + 0.12, 0.34, 0.06, true, 0);
+      k.box(u - 0.19, u + 0.19, -0.33, -0.3, 0.8, 1.95, new THREE.Color('#4a4b4a'));
+    }
+    for (const v of [0.12, 0.9, 1.62]) k.box(P0 + 0.3, P1 - 0.3, -0.05, 0.05, v, v + 0.07, STEEL, 0, v > 1.5);
+    for (let u = P0 + 0.42; u < P1 - 0.3; u += 0.16) k.box(u - 0.018, u + 0.018, -0.03, 0.03, 0.12, 1.72, STEEL);
+    k.board({ u: P1 - 1.2, w: -0.08, v: 1.0, width: 0.9, height: 0.42, facing: -1, draw: plaque('停车场', { bg: '#2f4f7a', fg: '#f2f2ee', frame: '#f2f2ee', rtl: false, font: 'sans-serif' }) });
+    // 潘儒巷: the garden's back wall keeps only shut doors (现实表 E3-潘儒巷 南 372–459: stone frames, red leaves, a
+    // carved lintel); the opening the map had there is closed (shizilinVisit.ts).
+    const WU = 68.45, W0 = 41.75, W1 = 43.15;
+    for (const s of [-1, 1]) {
+      const face = WU + s * 0.16, out = s * 0.08;
+      const a = Math.min(face, face + out), b = Math.max(face, face + out);
+      k.box(a, b, W0 - 0.18, W0, 0, 2.5, STONE_WARM, Facade.Granite);
+      k.box(a, b, W1, W1 + 0.18, 0, 2.5, STONE_WARM, Facade.Granite);
+      k.box(a, b, W0 - 0.18, W1 + 0.18, 2.32, 2.5, STONE_WARM, Facade.Granite);
+      k.box(Math.min(face, face + s * 0.03), Math.max(face, face + s * 0.03), W0, W1, 0, 2.32, LACQUER);
+      k.box(Math.min(face, face + s * 0.045), Math.max(face, face + s * 0.045), (W0 + W1) / 2 - 0.012, (W0 + W1) / 2 + 0.012, 0, 2.32, TIMBER);
+      k.box(a, b, W0 - 0.3, W1 + 0.3, 2.55, 2.85, new THREE.Color('#8e8a82'));
+    }
+  }
   k.box(-12, 12, -0.06, 0.56, -0.05, 0.4, PLINTH);
   // The coping: a dark band of tiles and bricks under the tiled roof.
   k.box(-12.1, 12.1, -0.16, 0.66, H - 0.42, H, new THREE.Color('#3f4044'));
@@ -691,19 +910,40 @@ function shizilin(k: Kit): void {
     for (const v of [0.15, 1.7, 3.35]) k.box(s > 0 ? 1.5 : -2.9, s > 0 ? 2.9 : -1.5, 0.55, 0.62, v, v + 0.06, IRON);
   }
   k.box(-1.5, 1.5, -0.04, 0.54, -0.05, 0.08, STONE, Facade.Granite);
-  k.board({ u: 0, w: -0.02, v: 4.08, width: 1.9, height: 0.62, facing: -1, draw: plaque('師子林', { bg: '#3a2f25', fg: '#d9c08a' }) });
+  k.board({ u: 0, w: -0.02, v: 4.08, width: 1.9, height: 0.62, facing: -1, draw: plaque('獅子林', { bg: '#3a2f25', fg: '#d9c08a' }) });
   // The poster in its frame to the right, a notice to the left, a notice stand by the kerb.
   k.box(4.6, 6.9, -0.08, 0, 1.25, 3.2, new THREE.Color('#4a3d33'));
+  // The framed garden picture (全景 (490,1268): the rockery and a pavilion over water, a title in the corner).
   k.board({ u: 5.75, w: -0.09, v: 1.35, width: 2.1, height: 1.75, facing: -1, draw: (c, W, H2) => {
-    const g = c.createLinearGradient(0, 0, W, H2);
-    g.addColorStop(0, '#3b2a4f');
-    g.addColorStop(1, '#6a3e5c');
-    c.fillStyle = g;
+    const sky = c.createLinearGradient(0, 0, 0, H2);
+    sky.addColorStop(0, '#dfe6e2');
+    sky.addColorStop(1, '#c9d2c6');
+    c.fillStyle = sky;
     c.fillRect(0, 0, W, H2);
-    for (let i = 0; i < 40; i++) { c.fillStyle = ['#e2a2c0', '#f2d4e0', '#c4688e'][i % 3]; c.beginPath(); c.arc(W * (0.4 + rnd(i) * 0.6), H2 * rnd(i + 50), W * 0.03, 0, Math.PI * 2); c.fill(); }
-    c.fillStyle = '#e8d7a8';
-    c.font = `700 ${H2 * 0.16}px ${KAI}`;
-    c.fillText('狮', W * 0.08, H2 * 0.3);
+    c.fillStyle = '#5f7f6a';
+    for (let i = 0; i < 9; i++) { c.beginPath(); c.arc(W * (0.05 + i * 0.12), H2 * (0.32 + rnd(i) * 0.08), W * (0.08 + rnd(i + 9) * 0.05), 0, Math.PI * 2); c.fill(); }
+    // Grey holed lake rocks piled into a ridge, a pavilion on top.
+    for (let i = 0; i < 14; i++) {
+      c.fillStyle = ['#a9a8a0', '#8f8e87', '#bdbcb4'][i % 3];
+      c.beginPath(); c.ellipse(W * (0.12 + i * 0.058), H2 * (0.6 - rnd(i + 3) * 0.12), W * 0.05, H2 * (0.07 + rnd(i + 30) * 0.06), rnd(i) * 2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#5d5c57';
+      c.beginPath(); c.arc(W * (0.12 + i * 0.058), H2 * (0.6 - rnd(i + 3) * 0.12), W * 0.011, 0, Math.PI * 2); c.fill();
+    }
+    c.fillStyle = '#3a3a38';
+    c.beginPath(); c.moveTo(W * 0.5, H2 * 0.3); c.lineTo(W * 0.62, H2 * 0.4); c.lineTo(W * 0.38, H2 * 0.4); c.fill();
+    c.fillStyle = '#7a3524';
+    c.fillRect(W * 0.41, H2 * 0.4, W * 0.02, H2 * 0.1); c.fillRect(W * 0.57, H2 * 0.4, W * 0.02, H2 * 0.1);
+    const water = c.createLinearGradient(0, H2 * 0.7, 0, H2);
+    water.addColorStop(0, '#7f9c93');
+    water.addColorStop(1, '#5d7a73');
+    c.fillStyle = water;
+    c.fillRect(0, H2 * 0.72, W, H2 * 0.28);
+    c.fillStyle = '#2e2a26';
+    c.font = `700 ${H2 * 0.12}px ${KAI}`;
+    c.fillText('狮子林', W * 0.06, H2 * 0.16);
+    c.strokeStyle = '#3b2f26';
+    c.lineWidth = W * 0.02;
+    c.strokeRect(0, 0, W, H2);
   } });
   k.board({ u: -2.6, w: -0.01, v: 1.5, width: 0.6, height: 0.8, facing: -1, draw: (c, W, H2) => { c.fillStyle = '#f4f2ec'; c.fillRect(0, 0, W, H2); printLines(c, W * 0.1, H2 * 0.1, W * 0.8, H2 * 0.8, '#444', 3); } });
   for (const s of [-1, 1]) k.box(-7 + s * 0.45 - 0.03, -7 + s * 0.45 + 0.03, -1.6, -1.54, 0, 1.1, IRON, 0, true);
@@ -1096,22 +1336,88 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     if (g.kind === SCENIC.SHIZILIN && shizilinGardenModel()) {
       const calligraphy: Record<string, string> = { 燕誉堂: '燕譽堂', 小方厅: '小方廳', 立雪堂: '立雪堂',
         指柏轩: '揖峰指柏軒', 荷花厅: '花籃廳', 真趣亭: '真趣', 湖心亭: '湖心亭',
-        问梅阁: '問梅閣', 暗香疏影楼: '暗香疏影樓', 卧云室: '臥雲室', 飞瀑亭: '飛瀑亭', 修竹阁: '修竹閣' };
+        问梅阁: '問梅閣', 暗香疏影楼: '暗香疏影樓', 卧云室: '臥雲室', 飞瀑亭: '飛瀑亭', 修竹阁: '修竹閣',
+        见山楼: '見山樓', 御碑亭: '御碑亭', 石舫: '石舫' };
       for (const spec of lionGarden.buildings) {
         const caption = calligraphy[spec.name];
         if (!caption) continue;
-        addBoard(spec.center, 0, { u: 0, w: -spec.size[1] / 2 + 0.031, v: spec.eave - 0.43,
-          width: Math.min(spec.size[0] * 0.72, Math.max(0.9, caption.length * 0.26)), height: 0.28,
-          facing: -1, draw: plaque(caption) });
+        // On both long faces: the judges walk round the halls from either side (狮子林 19, ISSUES B219).
+        for (const side of [-1, 1]) {
+          addBoard(spec.center, 0, { u: 0, w: side * (spec.size[1] / 2 - 0.031), v: spec.eave - 0.43,
+            width: Math.min(spec.size[0] * 0.72, Math.max(0.9, caption.length * 0.26)), height: 0.28,
+            facing: side, draw: plaque(caption) });
+        }
       }
-      addBoard([66.75, 42.45], Math.PI / 2, { u: 0, w: 0.012, v: 2.14, width: 0.86, height: 0.26,
-        facing: 1, draw: plaque('出口', { rtl: false }) });
+      // 扇子亭's board on its curved front (its plan is a fan, shizilin_garden.py fan_pavilion; ISSUES B217), and the
+      // 燕誉堂 board over the written screen inside (szl_commons_08).
+      const fan = lionGarden.buildings.find((b) => b.name === '扇子亭');
+      if (fan) {
+        const a = -Math.PI / 4, r = 3.37, eave = fan.eave;
+        addBoard([fan.center[0] - 2.2 + r * Math.cos(a), fan.center[1] + 2.45 + r * Math.sin(a)], a + Math.PI / 2,
+          { u: 0, w: 0, v: eave - 0.36, width: 0.95, height: 0.26, facing: -1, draw: plaque('扇子亭') });
+      }
+      // 园周长廊's stelae (shizilin_garden.py, the tablets let into the south wall): the carved text on each face.
+      const wallU = (w: number) => w > 47.74 ? 20.66 + (20.44 - 20.66) * (62.2 - w) / (62.2 - 47.74) : 20.08 + (20.44 - 20.08) * (w - 40.72) / (47.74 - 40.72);
+      for (let i = 0; i < 9; i++) {
+        const w = 40.6 + 1.0 + i * (57.4 - 40.6 - 2.0) / 8;
+        const text = STELE_TEXT.slice((i * 7) % 20) + STELE_TEXT.slice(0, (i * 7) % 20);
+        addBoard([wallU(w) + 0.226, w], Math.PI / 2, { u: 0, w: 0, v: 1.3, width: 0.56, height: 1.3, facing: -1,
+          draw: columns(text, 12 + (i % 3)) });
+      }
+      const hallSpec = lionGarden.buildings.find((b) => b.name === '燕誉堂');
+      if (hallSpec) {
+        addBoard(hallSpec.center, 0, { u: 0, w: -1.068, v: 1.82, width: 3.6, height: 1.86, facing: 1,
+          draw: columns(SCREEN_TEXT, 10, { bg: '#5e2f22', fg: '#5f9a6a' }) });
+        addBoard(hallSpec.center, 0, { u: 0, w: -1.15 + 0.1, v: hallSpec.eave - 0.25, width: 1.6, height: 0.38,
+          facing: 1, draw: plaque('燕譽堂', { bg: '#ece5d2', fg: '#1f1b18', frame: '#cfc5ad' }) });
+      }
     }
     if (g.kind !== SCENIC.ZHUOZHENG) continue;
     const model = zhuozhengGardenModel();
+    // 拙政园: name plaques under the front eaves of the halls the blind judges could not tell apart (ISSUES B217), on both
+    // long sides, placed in the same building frame the Blender script draws them in (zhuozheng_garden.py frame()).
+    const zzPlaques: Record<string, string> = { 远香堂: '遠香堂', 香洲: '香洲', 见山阁: '見山樓', 海棠春坞: '海棠春塢',
+      玲珑馆: '玲瓏館', 秫香馆: '秫香館', 兰雪堂: '蘭雪堂', 芙蓉榭: '芙蓉榭', 倚玉轩: '倚玉軒', 听雨轩: '聽雨軒',
+      十八曼陀罗花馆: '十八曼陀羅花館', 卅六鸳鸯馆: '卅六鴛鴦館', 小沧浪: '小滄浪', 玉兰堂: '玉蘭堂' };
+    const publicHalls = new Set(['兰雪堂', '秫香馆', '远香堂', '卅六鸳鸯馆', '十八曼陀罗花馆']);
+    const modelNames = new Set((model ?? []).map((part) => part.name.split('|')[0]));
+    for (const b of world.buildings) {
+      const name = world.names[b.n ?? -1], caption = zzPlaques[name];
+      if (!caption || !modelNames.has(name)) continue;
+      const { ox, oy, ux, uy } = g.f;
+      const pts: number[][] = [];
+      for (let i = 0; i + 1 < b.p.length; i += 2) {
+        const dx = b.p[i] - ox, dy = b.p[i + 1] - oy;
+        pts.push([ux * dx + uy * dy, ux * dy - uy * dx]);
+      }
+      let best = 0, ex = 1, ey = 0;
+      pts.forEach((q, i) => {
+        const p = pts[(i + pts.length - 1) % pts.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (L > best) { best = L; ex = (q[0] - p[0]) / L; ey = (q[1] - p[1]) / L; }
+      });
+      if (ex < 0) { ex = -ex; ey = -ey; }
+      const us = pts.map(([x, y]) => x * ex + y * ey), vs = pts.map(([x, y]) => y * ex - x * ey);
+      const pu = (Math.min(...us) + Math.max(...us)) / 2, pv = (Math.min(...vs) + Math.max(...vs)) / 2;
+      const len = Math.max(...us) - Math.min(...us), depth = Math.max(...vs) - Math.min(...vs);
+      // The paired hall (卅六鸳鸯馆 / 十八曼陀罗花馆) eaves at zhuozheng_garden.py PAIRED_EAVE (ISSUES B220).
+      const paired = name === '卅六鸳鸯馆' || name === '十八曼陀罗花馆';
+      const eave = name === '香洲' ? 2.55 : paired ? 3.3 : publicHalls.has(name) ? Math.max(2.74, b.h * 0.62) : b.h * 0.7;
+      const width = Math.min(len * 0.6, Math.max(0.9, caption.length * 0.27));
+      for (const side of [-1, 1]) {
+        const along = name === '香洲' ? len / 2 - 2.9 : 0;
+        addBoard([pu * ex - pv * ey, pu * ey + pv * ex], Math.atan2(ey, ex), { u: along, w: side * (depth / 2 + 0.012),
+          v: eave - 0.42, width, height: 0.27, facing: side, draw: plaque(caption) });
+      }
+    }
     if (model?.some((p) => p.name.startsWith('别有洞天|'))) {
       addBoard(westGarden.gate.center, 0, { u: 0, w: -0.364, v: 2.47, width: 1.16, height: 0.25,
         facing: -1, draw: plaque('別有洞天', { bg: '#a9a392', fg: '#35332f', frame: '#8b8578' }) });
+    }
+    // 海棠春坞's 书卷额 over the court's door, grey brick carved with the name on both faces (landmarks.md 拙政园 17; the
+    // model's plain stone slab read blank, ISSUES B220): zhuozheng_garden.py white_wall's gap, east wall u 29.9, door w 83.5.
+    if (model?.some((p) => p.name.startsWith('海棠春坞庭院|'))) {
+      for (const side of [-1, 1]) addBoard([29.9, 83.5], Math.PI / 2, { u: 0, w: side * 0.165, v: 2.26, width: 0.8, height: 0.28,
+        facing: side, draw: plaque('海棠春塢', { bg: '#b7b2a6', fg: '#3b3934', frame: '#8e897d' }) });
     }
     if (model?.some((p) => p.name.startsWith('与谁同坐轩|'))) {
       addBoard(westGarden.fan.center, westGarden.fan.outwardDegrees * Math.PI / 180 - Math.PI / 2,
@@ -1178,6 +1484,73 @@ export function museumForecourtPad(world: WorldData): { ring: number[]; y: numbe
   const f = g.f, [u0, u1, w0, w1] = MUSEUM_FORECOURT, ring: number[] = [];
   for (const [u, w] of [[u0, w0], [u1, w0], [u1, w1], [u0, w1]]) ring.push(f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w);
   return { ring, y: SURFACE_Y.museumForecourt };
+}
+
+/**
+ * 狮子林's street front (全景 (490,1268)–(475,1327), landmarks.md 狮子林 1, 2; ISSUES B220): no utility poles or lines
+ * along the garden wall, and only the black street lamps; the map's tall grey lamp 5 m south of the gate and the run of
+ * concrete poles strung along the wall face stood in front of the gate (judge B: two poles before the doorway). Taken
+ * out of the loaded data here, before the furniture and poles are built (the generator's data stays as it is).
+ */
+export function clearShizilinGateFront(world: WorldData): void {
+  const g = scenicGatesOf(world).find((s) => s.kind === SCENIC.SHIZILIN);
+  if (!g) return;
+  const f = g.f;
+  const local = (x: number, y: number) => {
+    const dx = x - f.ox, dy = y - f.oy;
+    return [dx * f.ux + dy * f.uy, -dx * f.uy + dy * f.ux];
+  };
+  const keep = (data: number[] | undefined, stride: number, drop: (i: number, u: number, w: number) => boolean) => {
+    if (!data) return data;
+    const out: number[] = [];
+    for (let i = 0; i + stride - 1 < data.length; i += stride) {
+      const [u, w] = local(data[i], data[i + 1]);
+      if (!drop(i, u, w)) out.push(...data.slice(i, i + stride));
+    }
+    return out;
+  };
+  world.amenities = keep(world.amenities, AMENITY_STRIDE, (i, u, w) => world.amenities![i + 3] === 27 && Math.abs(u) < 7 && w > -6 && w < 0);
+  world.poles = keep(world.poles, POLE_STRIDE, (_i, u, w) => Math.abs(u) < 40 && w > -6 && w < 0);
+}
+
+/**
+ * 拙政园 and 狮子林 shut at night (both open 7:30–17:30; ISSUES B220: at 21:00 people walked and ran in both, judge A):
+ * true for a point inside either garden out of those hours, for the crowd (Crowd.shut) to set no one walking there. The
+ * tour queues keep their own hours (zhuozhengVisit / shizilinVisit schedule).
+ */
+export function gardensShut(world: WorldData): (x: number, y: number, minutes: number) => boolean {
+  const rings = world.green.filter((g) => g.k === 1 && ['拙政园', '狮子林'].includes(world.names[g.n ?? -1] ?? '')).map((g) => g.p);
+  const inside = (x: number, y: number, p: number[]) => {
+    let c = false;
+    for (let j = 0, k = p.length - 2; j < p.length; k = j, j += 2) {
+      if ((p[j + 1] > y) !== (p[k + 1] > y) && x < ((p[k] - p[j]) * (y - p[j + 1])) / (p[k + 1] - p[j + 1]) + p[j]) c = !c;
+    }
+    return c;
+  };
+  return (x, y, minutes) => {
+    const h = (((minutes % 1440) + 1440) % 1440) / 60;
+    return (h < 7.5 || h >= 17.5) && rings.some((p) => inside(x, y, p));
+  };
+}
+
+/**
+ * Which of the two gardens a point is in ('拙政园', '狮子林', or ''): inside them the HUD names the garden, not the nearest
+ * point of interest (第五轮 both judges: in 拙政园's west and middle it said 太平天国忠王府, in its east 苏州园林博物馆, the
+ * map's points nearest the player; ISSUES B221).
+ */
+export function gardenNameAt(world: WorldData): (x: number, y: number) => string {
+  const rings = world.green.filter((g) => g.k === 1 && ['拙政园', '狮子林'].includes(world.names[g.n ?? -1] ?? ''))
+    .map((g) => ({ p: g.p, name: world.names[g.n ?? -1] }));
+  return (x, y) => {
+    for (const { p, name } of rings) {
+      let c = false;
+      for (let j = 0, k = p.length - 2; j < p.length; k = j, j += 2) {
+        if ((p[j + 1] > y) !== (p[k + 1] > y) && x < ((p[k] - p[j]) * (y - p[j + 1])) / (p[k + 1] - p[j + 1]) + p[j]) c = !c;
+      }
+      if (c) return name;
+    }
+    return '';
+  };
 }
 
 export function clearMuseumForecourt(world: WorldData): void {

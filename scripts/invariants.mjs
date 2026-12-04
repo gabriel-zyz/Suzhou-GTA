@@ -45,6 +45,7 @@ import { laneStanders, wallIndex } from './lib/laneAsphalt.mjs';
 import { asphaltHalf, narrowLane } from '../src/world/surfaceLevels.ts';
 import { parkedOn } from './lib/parkedClear.mjs';
 import { streetWater } from './lib/waterOffStreets.mjs';
+import { checkGardenModels } from './lib/gardenModels.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
@@ -118,6 +119,7 @@ if (JSON_OUT) {
   for (const s of report.spots) if (!s.known || ALL) console.log(`${s.known ? '  ' : '✗ '}${s.cat} ${s.at} ${s.what}${s.known ? `（已知：${s.known}）` : ''}`);
   for (const r of report.results.filter((r) => Number.isNaN(r.value))) console.log(`✗ ${r.id} 出错：${r.detail[0]}`);
   for (const l of report.selftest ?? []) console.log(`自测：${l}`);
+  for (const l of report.models ?? []) console.log(`园林模型：${l}`);
   const noteBy = {};
   for (const s of report.notes ?? []) noteBy[s.cat] = (noteBy[s.cat] ?? 0) + 1;
   for (const [cat, n] of Object.entries(noteBy)) console.log(`只打印（不拦）：${cat} ${n} 处${ALL ? '：' + report.notes.filter((s) => s.cat === cat).map((s) => `${s.at} ${s.what}`).join('；') : ''}`);
@@ -869,6 +871,10 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     }
   }
 
+  // ----- 10. the Blender garden models (拙政园, 狮子林; 园林修一批, ISSUES B216): what stands over water reaches down into
+  // it, no rock sliver or loose bit, no wall-coloured face pitched as a roof (scripts/lib/gardenModels.mjs) -----
+  const modelLines = checkGardenModels(world, terrain, add);
+
   // ----- 4. the moved coordinate checks -----
   for (const r of geo) for (const [x, y] of r.spots) add(r.id, x, y, r.detail.find((d) => d.includes(`(${Math.round(x)},${Math.round(y)})`))?.split('：')[0] ?? '');
 
@@ -881,5 +887,5 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
   const fresh = spots.filter((s) => !s.known).length;
   const byCat = {};
   for (const s of spots) (byCat[s.cat] ??= { new: 0, known: 0 })[s.known ? 'known' : 'new']++;
-  return { new: fresh, known: spots.length - fresh, byCat, spots, notes, results: geo.map(({ id, value, detail, time }) => ({ id, value, detail, time })) };
+  return { new: fresh, known: spots.length - fresh, byCat, spots, notes, models: modelLines, results: geo.map(({ id, value, detail, time }) => ({ id, value, detail, time })) };
 }

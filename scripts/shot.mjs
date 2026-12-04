@@ -36,6 +36,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const d = wallAhead(s.eye, s.at);
     if (d !== null) console.warn(`[shot] ${s.name}：视线 ${d} m 处就是墙，拍出来多半只有墙，换个机位`);
   }
+  // A camera inside a garden model's solid (a rock's collider, a post) shoots the solid's inside faces (ISSUES B218):
+  // refused, not warned, so no such shot reaches a judge.
+  const { solidTester } = await import('./lib/shotWall.mjs');
+  const inSolid = solidTester(JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8')));
+  const bad = shots.flatMap((s) => { const what = inSolid(s.eye); return what ? [`${s.name}（${s.eye.join(',')}）在${what}的碰撞体里`] : []; });
+  if (bad.length) {
+    console.error(`[shot] 眼点在园林模型里面，换机位：\n  ${bad.join('\n  ')}`);
+    process.exit(1);
+  }
 }
 
 async function cdp(url) {
@@ -90,6 +99,24 @@ try {
   for (let i = 0; i < 240 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) await sleep(500);
   // The camera stays where it is put: the view's own update is switched off.
   await evaluate(`(() => { const g = window.__game; g.view.update = () => {}; g.camera.fov = ${FOV}; g.camera.updateProjectionMatrix(); document.querySelectorAll('body > div').forEach((d) => { if (!d.querySelector('canvas')) d.style.display = 'none'; }); })()`);
+  // A camera in or just under a tree's crown shoots leaves and boughs a metre off the lens as dark strips and boards in the
+  // sky (day-zz-hanqing2, three rounds put down to the 涵青亭 model; ISSUES B221). Tested on the trees as the game planted
+  // them (the gardens move, shrink and drop some of the map's), once the town is up: refused in the two gardens, where the
+  // blind judges look; elsewhere only said, as the wall test is (a street camera by a camphor is often wanted).
+  {
+    const { crownTester } = await import('./lib/shotWall.mjs');
+    const { pointInRing, unflat } = await import('./lib/geometry.mjs');
+    const mini = JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8'));
+    const inCrown = crownTester({ trees: await evaluate('Array.from(window.__game.world.trees)') });
+    const gardens = mini.green.filter((g) => ['拙政园', '狮子林'].includes(mini.names[g.n ?? -1])).map((g) => unflat(g.p));
+    const near = shots.flatMap((s) => { const tree = inCrown(s.eye, s.at); return tree ? [[s, tree]] : []; });
+    for (const [s, tree] of near) console.warn(`[shot] ${s.name}（${s.eye.join(',')}）在树冠里或贴着树冠：${tree}`);
+    if (near.some(([s]) => gardens.some((r) => pointInRing(s.eye.slice(0, 2), r)))) {
+      console.error('[shot] 园里的机位贴着树冠，换机位，这一批不拍');
+      process.exitCode = 1;
+      shots.length = 0;
+    }
+  }
   // EVAL (env): an expression evaluated once the town is up, its value printed (counts of things, positions).
   if (process.env.EVAL) console.log(JSON.stringify(await evaluate(process.env.EVAL)));
   for (const s of shots) {

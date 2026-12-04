@@ -37,7 +37,7 @@ import { buildStreetFinds } from './world/streetFinds';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
-import { addScenicGates, buildScenicBoards, clearMuseumForecourt, museumForecourtPad, museumQueue, scenicLanding } from './world/scenicGates';
+import { addScenicGates, buildScenicBoards, clearMuseumForecourt, clearShizilinGateFront, gardenNameAt, gardensShut, museumForecourtPad, museumQueue, scenicLanding } from './world/scenicGates';
 import { buildDanceHall } from './world/danceHall';
 import { addCampusGates, addCityWalls, addTempleHalls, buildGateSigns, clearPanmenTrees, panmenPads, passageVaults } from './world/landmarkGates';
 import { Overhead } from './world/overhead';
@@ -362,6 +362,7 @@ async function main(): Promise<void> {
   await shizilinGarden;
   // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
   clearMuseumForecourt(world);
+  clearShizilinGateFront(world);
   // 盘门: no trees on the water gates' piers and the paved strip between them (ISSUES B204 盲判第一轮后).
   clearPanmenTrees(world);
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
@@ -668,6 +669,9 @@ async function main(): Promise<void> {
   }
   traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null || !!museumHall?.inside(x, y));
+  crowd.shut = gardensShut(world);
+  // Inside 拙政园 and 狮子林 the HUD names the garden (ISSUES B221).
+  const inGarden = gardenNameAt(world);
   // Someone fighting back lands one (ISSUES P44): only on foot, out of any vehicle.
   crowd.onPlayerHit = (vx, vy) => {
     if (driver || boarding || riding || (ferry && ferry.riding >= 0)) return;
@@ -2647,7 +2651,7 @@ async function main(): Promise<void> {
     if (locationTimer <= 0) {
       locationTimer = 0.25;
       const street = roads.nameAt(mapX, mapY);
-      let landmark = '', best = LANDMARK_RADIUS;
+      let landmark = inGarden(mapX, mapY), best = landmark ? 0 : LANDMARK_RADIUS;
       for (const poi of world.pois) {
         const d = Math.hypot(poi.x - mapX, poi.y - mapY);
         if (d < best) { best = d; landmark = world.names[poi.n]; }

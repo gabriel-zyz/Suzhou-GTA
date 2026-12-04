@@ -643,9 +643,10 @@ export interface WorldData {
  * pine, bamboo, maple, ginkgo, a shrub, a potted plant; plane trees and camphors
  * along the streets with their trunks whitewashed (刷白) to a man's height; the big
  * round planters down 观前街, a young tree in a tub; and 道前街's ginkgos in their autumn
- * gold, those in the pavement whitewashed.
+ * gold, those in the pavement whitewashed. GardenPine (18) is not from the generator: 拙政园's and 狮子林's pines are
+ * replanted as it by their landmark code (gardenTrees.ts gardenPines; ISSUES B219), streetscape.mjs does not know it.
  */
-export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14, CrapeMyrtle: 15, Palm: 16, Metasequoia: 17 } as const;
+export const TreeKind = { Camphor: 0, Plane: 1, Willow: 2, Osmanthus: 3, Pine: 4, Bamboo: 5, Maple: 6, Ginkgo: 7, Shrub: 8, Pot: 9, PlaneStreet: 10, CamphorStreet: 11, Planter: 12, GinkgoGold: 13, GinkgoGoldStreet: 14, CrapeMyrtle: 15, Palm: 16, Metasequoia: 17, GardenPine: 18 } as const;
 export type TreeKind = (typeof TreeKind)[keyof typeof TreeKind];
 export const TREE_STRIDE = 4;
 export const ROCKERY_STRIDE = 5;

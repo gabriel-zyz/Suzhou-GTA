@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const EVAL = String.raw`(async()=>{const g=window.__game,r=g.renderer,gl=r.getContext(),T=g.world.trees,out={};
-const names=['Camphor','Plane','Willow','Osmanthus','Pine','Bamboo','Maple','Ginkgo','Shrub','Pot','PlaneStreet','CamphorStreet','Planter','GinkgoGold','GinkgoGoldStreet','CrapeMyrtle','Palm','Metasequoia'];
+const names=['Camphor','Plane','Willow','Osmanthus','Pine','Bamboo','Maple','Ginkgo','Shrub','Pot','PlaneStreet','CamphorStreet','Planter','GinkgoGold','GinkgoGoldStreet','CrapeMyrtle','Palm','Metasequoia','GardenPine'];
 const near=g.props.near.children, far=g.props.far.children;
 const lin=v=>{v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)};
 const sd=g.sun.position.clone().sub(g.sun.target.position);const sa=Math.atan2(sd.z,sd.x);

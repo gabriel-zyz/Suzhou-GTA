@@ -399,6 +399,16 @@ const SPECS: Partial<Record<TreeKind, () => Spec>> = {
     cells: CELL.dense, card: [1.1, 1.45],
   }),
 };
+// 黑松 in the two gardens (拙政园, 狮子林; ISSUES B219): a leaning, twisting trunk, its boughs out level at each pad, the
+// pads flat clouds of dark needles broken into clumps, cards on edge through them so the rims are ragged. The town's
+// Pine (the stacked green plates both judges called 盘子树) stays as it was outside the gardens.
+SPECS[TreeKind.GardenPine] = () => ({
+  seed: 43, bark: BARK.dark, old: 300,
+  trunk: [V(0, 0, 0), V(0.05, 2.0, 0.02), V(0.45, 3.0, 0.1), V(-0.1, 4.2, 0.05), V(0.2, 5.2, -0.15)], r: [0.2, 0.06], leader: true,
+  lobes: [lobe(1.75, 2.55, 0.35, 1.3, 0.42, 3), lobe(-1.45, 3.45, -0.35, 1.2, 0.4, 3), lobe(0.3, 4.05, 0.95, 1.05, 0.38, 2),
+    lobe(0.1, 4.45, -0.6, 1.2, 0.4, 3), lobe(0.25, 5.25, -0.1, 0.85, 0.36, 2)],
+  cells: CELL.dense, card: [0.62, 0.85],
+});
 // 柳: a leaning trunk forking in two, a low dome of leaves and curtains of hanging shoots all round it, ending 1.5 m or more up (B167).
 SPECS[TreeKind.Willow] = () => ({
   seed: 29, bark: BARK.dark, old: 250, trunk: [V(0, 0, 0), V(0, 2.0, 0), V(0.3, 2.6, 0)], r: [0.2, 0.13],
@@ -445,6 +455,7 @@ const REAL_FAR: Partial<Record<TreeKind, [string, number]>> = {
   [TreeKind.GinkgoGoldStreet]: ['#cd9f2a', 1.13],
   [TreeKind.GinkgoGold]: ['#cb9d22', 1.13],
   [TreeKind.Metasequoia]: ['#4b5330', 1.08],
+  [TreeKind.GardenPine]: ['#2a3a22', 1.15],
 };
 const WOOD = ['#4f4234', '#e9e7df', '#5a4a3a'].map((c) => new THREE.Color(c));
 export function realFar(kind: TreeKind, geometry: THREE.BufferGeometry): THREE.BufferGeometry {

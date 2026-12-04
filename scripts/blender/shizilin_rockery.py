@@ -102,13 +102,34 @@ def closest(p, line):
 
 
 upper_line = [Vector(row[:2]) for row in layout['upper']]
+upper_rise = [row[2] for row in layout['upper']]
+
+
+def upper_at(p):
+    """How far p is from the upper stone path's line, and the path's tread height there."""
+    best = (1e9, 0)
+    for (a, b), (ha, hb) in zip(zip(upper_line, upper_line[1:]), zip(upper_rise, upper_rise[1:])):
+        edge = b-a
+        t = max(0, min(1, (p-a).dot(edge)/edge.length_squared))
+        d = (p-(a+t*edge)).length
+        if d < best[0]:
+            best = (d, ha+(hb-ha)*t)
+    return best
 tunnel_line = [Vector(row[:2]) for row in layout['tunnel']]
+HALLS = [(*b['center'], b['size'][0]/2, b['size'][1]/2) for b in whole_garden['buildings']]
+DROPPED = []
+# The paved walks on the ground round the mass (shizilinVisit.ts paves them 1.55–1.62 m wide): no stone stands in them.
+ground_walks = [[Vector(row[:2]) for row in walk] for walk in (
+    layout['entrance'], layout['pond'], layout['return'],
+    *(whole_garden[k] for k in ('east', 'west', 'south', 'lake', 'halls', 'cypress', 'lotus', 'gallery', 'exit', 'caveApproach', 'branchReturn')))]
+# Both caves' lines and their widest half-width: no stone's collision ring reaches into either.
+CAVES = [([Vector(r[:2]) for r in rows], max(r[2] for r in rows)) for rows in (layout['tunnel'], whole_garden['branch'])]
 branch_clear = [Vector(row[:2]) for row in [
     *whole_garden['caveApproach'][:-1], *whole_garden['branch'], *whole_garden['branchReturn'][1:3]
 ]]
 
 
-def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False):
+def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False, cave=None):
     center = Vector((x,y))
     dist, nearest = closest(center, upper_line)
     width = max(a,b)
@@ -132,7 +153,19 @@ def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False)
             x,y = nearest + (center-nearest)*(keep/dist)
     count = max(28, min(44, round(2 * math.pi * width / .145)))
     n = max(20, min(36, round(h / .108)))
+    if 0 < base < 2.36:
+        # A summit set up on the mass runs down to the ground behind the stones in front of it, rather than standing
+        # on a point in the air (szl q21; ISSUES B216). The random draws and the rings are the same as before.
+        h += base + .12
+        base = -.12
     theta = rng.uniform(-math.pi, math.pi)
+    # (After the draw, so the stones after it keep their places: one on a paved walk is left out, szl q14.)
+    if base < 2.36 and any(len(walk) > 1 and closest(Vector((x, y)), walk)[0] < .84 + width * .63 for walk in ground_walks):
+        return
+    # Nor one standing into a hall's walls (卧云室's floor was pierced by the mass's stones, szl woyun, ISSUES B221).
+    if base < 2.36 and any(abs(x-hx) < sx+.15+.8*width and abs(y-hy) < sy+.15+.8*width for hx, hy, sx, sy in HALLS):
+        DROPPED.append((round(x, 2), round(y, 2)))
+        return
     cs, sn = math.cos(theta), math.sin(theta)
     off = Vector((seed * .27, seed * .177, seed * .31))
     verts, faces, recesses = [], [], []
@@ -154,9 +187,19 @@ def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False)
             zz = base + h*t + min(.16, .07*h) * radius * (forms + .55*detail)
             vx, vy = x + cs*px - sn*py, y + sn*px + cs*py
             # Cut the pockets into the volume so they cannot take space away from either path.
-            depth = erosion(Vector((vx, vy, zz))) * min(1, radius * 2.4)
+            # (No deeper than a third of the stone's own radius there: a pit cut through the stone turns its face
+            # inside out into a paper-thin fin, szl q14.)
+            depth = min(erosion(Vector((vx, vy, zz))) * min(1, radius * 2.4), .34 * math.hypot(px, py))
             verts.append((vx - depth*(cs*nx - sn*ny), vy - depth*(sn*nx + cs*ny), zz))
             recesses.append(depth)
+    # Nor into the upper stone path's walking width, between its tread and head height (the stone through the slab
+    # walk at the fork, day-szl-fork; ISSUES B219). After every draw, so the stones after it keep their places.
+    for vx, vy, vz in verts:
+        gap, tread = upper_at(Vector((vx, vy)))
+        # (Only along the walk's foot, the fork, where it leaves the ground: higher up the tall stones beside it are the
+        # cave's outer wall.)
+        if gap < .95 and tread < .7 and tread + .12 < vz < tread + 1.8:
+            return
     if clearance:
         # Tight inside bends have two nearby legs. Reject a stone if any of its base cuts into either one.
         for vx,vy,vz in verts:
@@ -180,9 +223,20 @@ def stone(x, y, base, a, b, h, seed, pierced=False, clearance=None, solid=False)
         bpy.context.view_layer.objects.active = obj
         bpy.ops.object.modifier_apply(modifier=mod.name)
         bpy.data.objects.remove(cutter, do_unlink=True)
+    radius = width * .63
+    cx, cy = x, y
+    if cave and solid:
+        # A cave's wall stone: solid all round outside the tunnel (no walking into it from the courts round the mass,
+        # szl q14), its ring moved off the tunnel the rails already close rather than shrunk (ISSUES B216).
+        for line, half in CAVES:
+            gap, foot = closest(Vector((cx, cy)), line)
+            need = half + .45 + radius
+            if gap < need:
+                away = (Vector((cx, cy)) - foot)
+                away = away.normalized() if away.length > 1e-6 else Vector((0, 1))
+                cx, cy = Vector((cx, cy)) + away * (need - gap)
     if solid:
-        radius = width * .63
-        ring = [(x+radius*math.cos(k*math.tau/9),y+radius*math.sin(k*math.tau/9)) for k in range(9)]
+        ring = [(cx+radius*math.cos(k*math.tau/9),cy+radius*math.sin(k*math.tau/9)) for k in range(9)]
         for A,B in zip(ring,ring[1:]+ring[:1]):
             walls.append([*A,*B,base+h])
 
@@ -227,7 +281,10 @@ def arch(tunnel, left, right, stations, first, last):
                 if portal:
                     lip = .22*math.sin(5*angle+.6*i) + .14*math.sin(9*angle)
                     chip = .26*noise.noise(vertex*6.0) + .22*noise.noise(vertex*2.0)
-                    p += tangent * (lip + chip) * portal
+                    # Kept under 0.4 of the piece's length so the rings never pass each other: past that the
+                    # surface folded back into paper-thin fins standing up at the portals (szl q14, ISSUES B216).
+                    reach = .4 * (tunnel[i+1] - tunnel[i]).length
+                    p += tangent * max(-reach, min(reach, lip + chip)) * portal
                 row.append((*p, z))
                 recesses.append(depth)
             rings.append(row)
@@ -296,12 +353,14 @@ def build_cave(stations, caps, clearance=None):
                 away = (p-span(tunnel, i, (j+.5)/3)).normalized()
                 center = p + away * rng.uniform(.74, 1.02)
                 peak = rng.uniform(1.85, 3.55)
-                stone(*center, -.12, rng.uniform(.66, .98), rng.uniform(.62, .96), peak, rng.randrange(999), clearance=clearance)
+                stone(*center, -.12, rng.uniform(.66, .98), rng.uniform(.62, .96), peak, rng.randrange(999), clearance=clearance,
+                      solid=True, cave=(tunnel, max(r[2] for r in stations)))
                 if (i+j+(sense == 1)) % 3 == 1:
                     # Slender pierced summits sit behind the foot of the wall and keep the path below clear.
                     high = center + away * rng.uniform(.18, .40)
                     stone(*high, 1.1, rng.uniform(.55, .81), rng.uniform(.49, .74),
-                          rng.uniform(2.3, 3.65), rng.randrange(999), (i+j)%2 == 0, clearance=clearance)
+                          rng.uniform(2.3, 3.65), rng.randrange(999), (i+j)%2 == 0, clearance=clearance,
+                          solid=True, cave=(tunnel, max(r[2] for r in stations)))
 
 
     for first, last in caps:
@@ -359,7 +418,19 @@ for i in range(len(upper)-1):
                 p = A.lerp(B,t)
                 away = (p-a.lerp(b,t)).normalized()
                 p += away * .28
-                stone(*p, -.12, .53, .53, (h+(H-h)*t)+rng.uniform(.4,.72), rng.randrange(999))
+                stone(*p, -.12, .53, .53, (h+(H-h)*t)+rng.uniform(.4,.72), rng.randrange(999), solid=True)
+    elif i == 0:
+        # The first flight too: their bare slab sides over the ground read as a ramp floating up the hill
+        # (szl-fork, judge A; ISSUES B220). Low stones along both sides, open at the ends, no rail wall. (The random
+        # stream is put back after them, so every stone after keeps its shape.)
+        kept = rng.getstate()
+        for A,B in [(l,L),(r,R)]:
+            for t in (.2,.5,.8):
+                p = A.lerp(B,t)
+                away = (p-a.lerp(b,t)).normalized()
+                p += away * .26
+                stone(*p, -.12, .42, .42, (h+(H-h)*t)+.12+.18*t, 9000+round(t*10)+(0 if A is l else 50)+i, solid=True)
+        rng.setstate(kept)
 
 # A few outlying footings and perforated crests continue the mass towards the little ponds.
 for k, (x,y,a,b,h) in enumerate([
@@ -368,7 +439,8 @@ for k, (x,y,a,b,h) in enumerate([
     (41.1,31.82,.52,.39,2.7),(42.78,29.21,.57,.45,2.45),(43.0,27.2,.85,.67,3.42),
     (40.62,25.43,.50,.46,3.2),(38.7,25.05,.57,.56,3.5),(34.7,23.9,.57,.48,2.56),
 ]):
-    stone(x,y,-.14,a,b,h,123+k,k in (2,3,8,9))
+    # (Free-standing by the walks: solid, so no one walks into one and sees inside it, szl q14; ISSUES B216.)
+    stone(x,y,-.14,a,b,h,123+k,k in (2,3,8,9),solid=True)
 
 
 # A smaller enclosed route in the central rock island. Its passages open towards 修竹阁.
@@ -396,3 +468,4 @@ def tidy(obj):
     {"walls": tidy(walls), "roofs": tidy(roofs), "platforms": tidy(platforms)},
     ensure_ascii=False, separators=(',', ':')) + '\n')
 bpy.ops.export_scene.gltf(filepath=str(ROOT/'public/models/shizilin-rockery.glb'), export_format='GLB')
+print("shizilin_rockery: stones left out inside halls:", DROPPED)

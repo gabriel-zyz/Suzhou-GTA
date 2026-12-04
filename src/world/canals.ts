@@ -179,8 +179,24 @@ function deckStations(d: Deck): number[] {
  * openings cut out, the vaults under them, and parapets with posts (望柱).
  * Flat decks get a slab on piers and low rails instead.
  */
+// ---- 小飞虹 (拙政园, ISSUES B219): its rails are the garden model's red-brown timber lattice (zhuozheng_garden.py)
+// on a low stone kerb, not the town's stone parapet and posts (zz_ylj_04; zz q14, both judges read a dry stone
+// crossing). Known by passing its road line's middle; collision keeps d.rail, the timber rail's height.
+const XIAOFEIHONG = [193.6, 918.5];
+const XIAOFEIHONG_KERB = 0.1;
+function timberRailed(d: Deck): boolean {
+  if (!d.arched) return false;
+  const t = [0, 0, 0, 0];
+  for (let s = 0; s <= d.line.length; s += 0.5) {
+    sampleAt(d.line, s, t);
+    if (Math.hypot(t[0] - XIAOFEIHONG[0], t[1] - XIAOFEIHONG[1]) < 1) return true;
+  }
+  return false;
+}
+
 function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: number): void {
   const L = d.line.length;
+  const timber = timberRailed(d);
   const st = deckStations(d);
   const n = st.length;
   const px: number[] = [], py: number[] = [], tx: number[] = [], ty: number[] = [], top: number[] = [];
@@ -248,7 +264,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     for (const side of [0, 1]) {
       const sg = side === 0 ? 1 : -1;
       // (A moat bridge's parapet is panels or a plinth here; its posts and lattice come below.)
-      const rail = inRail(side, sm) ? (style ? style.wall : d.rail) : 0;
+      const rail = inRail(side, sm) ? (style ? style.wall : timber ? XIAOFEIHONG_KERB : d.rail) : 0;
       const [ra0, rb0] = d.flights !== undefined ? [smooth[i], smooth[j]] : [top[i], top[j]];
       const ta = ra0 + rail, tb = rb0 + rail;
       const out = v3(-ty[i] * sg, tx[i] * sg);
@@ -306,8 +322,8 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const sg = side === 0 ? 1 : -1;
     const r = d.rails[side];
     const lat = (sg * (inner + outer)) / 2;
-    // (吴门桥's parapet is plain solid stone, no posts: pm_commons_65, B204.)
-    if (d.flights !== undefined) continue;
+    // (吴门桥's parapet is plain solid stone, no posts: pm_commons_65, B204. 小飞虹's posts are the model's timber.)
+    if (d.flights !== undefined || timber) continue;
     for (let k = 0; k < r.length; k += 2) {
       const ra = r[k], rb = r[k + 1];
       if (rb - ra < 0.4) continue;

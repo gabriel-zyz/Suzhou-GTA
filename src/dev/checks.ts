@@ -12,6 +12,7 @@ import { archwayColliders } from '../world/archways';
 import { BALL_RADIUS } from '../world/pavedStreets';
 import { carRoadIntoPaved } from './geoChecks';
 import { inFlatRing, polyline, sampleAt } from '../world/terrain';
+import zhuozhengStructures from '../world/zhuozhengStructures.json';
 import { CITY_WALL, STAIR, at, baseJoins, towerOf, flightsOf, towersOf, wallRuns } from '../world/ramparts';
 import {  PAVEMENT_TOP, Paving, SURFACE_Y } from '../world/surfaceLevels';
 import { setSteering, steering } from '../vehicles/steering';
@@ -41,6 +42,11 @@ import { reseedLooks } from '../vehicles/traffic';
 import { hoardings } from '../world/boundary';
 import { SCENIC, scenicGatesOf, type QueueLine } from '../world/scenicGates';
 import lionGarden from '../world/shizilinGarden.json';
+import { gardenTreeLog, treeHits } from '../world/gardenTrees';
+import { lionBankRun } from '../world/landmarks';
+import { inRing } from '../world/junctionFills';
+import { zhuozhengPadEnds, zhuozhengSolids } from '../world/zhuozhengVisit';
+import { shizilinSolids } from '../world/shizilinVisit';
 import { quality } from '../quality';
 import { BUS, BUS_PANES, busGeometry, busWheel } from '../vehicles/bus';
 
@@ -3087,14 +3093,21 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         const visit = queues.find(({ line }) => line.x === gate.f.ox && line.y === gate.f.oy)?.line.visit;
         const gardenWrong: [number, number][] = [], blocked: [number, number][] = [];
         let gardenWalked = 0, high = 0;
+        // 拙政园's 水廊 rises over two humps (ISSUES B218): its highest ramp ends, which the tour must walk up to.
+        const crests = lionGrove ? [] : Object.entries(zhuozhengStructures as Record<string, { ramp?: number[] }>)
+          .filter(([name, spec]) => name.startsWith('水廊') && spec.ramp && spec.ramp[5] > spec.ramp[4] && spec.ramp[5] > 0.5)
+          .map(([, { ramp }]) => {
+            const [, , u, w, , h] = ramp!, { ox, oy, ux, uy } = gate.f;
+            return { x: ox + ux * u - uy * w, y: oy + uy * u + ux * w, h, reached: 0 };
+          });
         if (lionGrove) {
-          const [u, w] = lionGarden.exit.at(-1)!;
+          const [u, w] = lionGarden.yardExit.at(-1)!;
           const { ox, oy, ux, uy } = gate.f;
           const exit = [ox + ux * u - uy * w, oy + uy * u + ux * w];
           if (visit?.itineraries.length !== 4 || visit.itineraries.some(({ path }) => {
             const end = path.at(-1);
             return !end || Math.hypot(end[0] - exit[0], end[1] - exit[1]) > 0.5;
-          })) bad.push('狮子林四条游线应从潘儒巷出园');
+          })) bad.push('狮子林四条游线应从园林路出口出园');
         }
         for (const { path } of visit?.itineraries ?? []) {
           const line = polyline(path.flat());
@@ -3109,6 +3122,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
             }
             gardenWalked++;
             high = Math.max(high, z);
+            for (const c of crests) if (Math.hypot(c.x - x, c.y - y) < 0.6) c.reached = Math.max(c.reached, z);
             if (rescue.inBuilding(x, y, z)) gardenWrong.push([x, y]);
           }
         }
@@ -3116,8 +3130,30 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
         if (gardenWrong.length) bad.push(`${gate.name}游线被当成在房子里：${places(gardenWrong)}`);
         if (blocked.length) bad.push(`${gate.name}游线碰墙或落水：${places(blocked)}`);
         if (lionGrove && high < 1.5) bad.push('狮子林游线未走上假山高处');
+        const flat = crests.filter((c) => c.reached < c.h - 0.12);
+        if (flat.length) bad.push(`拙政园游线没走上水廊的起伏：${places(flat.map((c): [number, number] => [c.x, c.y]))}`);
         gardenTotals.push(`${gate.name} ${gardenWalked} 点`);
       }
+      // The gardens' trees and their Blender buildings (ISSUES B216): no trunk in a hall or pavilion, no crown through a
+      // roof or through the garden's wall under its coping (狮子林 荷花厅's pine, the 五松园 pines through the exit gallery).
+      const treeBad: string[] = [];
+      for (const { solids, garden } of [zhuozhengSolids(world), shizilinSolids(world)]) {
+        if (!garden) continue;
+        for (let i = 0; i + 3 < world.trees.length; i += 4) {
+          const [x, y, size, kind] = world.trees.slice(i, i + 4);
+          if (!inRing(x, y, garden)) continue;
+          const hit = treeHits(x, y, size, kind, solids);
+          if (hit) treeBad.push(`${hit.trunk ? '树干在' : '树冠穿过'}${hit.solid.name} ${fmt(x, y)}`);
+        }
+      }
+      if (treeBad.length) bad.push(`园林树和建筑相撞 ${treeBad.length} 处：${treeBad.slice(0, 6).join('；')}`);
+      gardenTotals.push(`园林树撤 ${gardenTreeLog.removed.length} 棵、收小 ${gardenTreeLog.trimmed.length} 棵`);
+      // 拙政园's laid stone meets the paving at both ends, not stopping on the grass (zz q49 q50, ISSUES B216).
+      if (zhuozhengPadEnds.loose.length) bad.push(`拙政园补铺没接上园路 ${zhuozhengPadEnds.loose.length} 头：${zhuozhengPadEnds.loose.slice(0, 6).map(([x, y]) => fmt(x, y)).join('；')}`);
+      gardenTotals.push(`拙政园补铺 ${zhuozhengPadEnds.total / 2} 段`);
+      // 狮子林's bank stones not one shape on down the shore (szl q26, ISSUES B216).
+      if (lionBankRun.longest > 3) bad.push(`狮子林驳岸同一石形连排 ${lionBankRun.longest} 块`);
+      gardenTotals.push(`狮子林驳岸同形最长连排 ${lionBankRun.longest}`);
       return { value: bad.length, detail: [`翻车 ${righted}/${rocks} 晃回来；窄巷卡车 ${freed}/${wedges} 挪出来；掉地下 ${sinks} 次、房子里 ${houses} 次；人行道 ${walked} 点，${gardenTotals.join('，')}`, ...bad.slice(0, 14)] };
     } finally {
       out();

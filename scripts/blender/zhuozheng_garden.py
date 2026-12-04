@@ -1,6 +1,6 @@
 """Blender background export for the East, Central and West gardens of 拙政园."""
 import json
-import math
+import math, random
 from pathlib import Path
 
 import bpy
@@ -26,29 +26,56 @@ SPECS = {
 }
 
 COLOURS = {
-    'timber': (79, 55, 43), 'lacquer': (114, 53, 41), 'shade': (58, 44, 37),
+    'timber': (79, 55, 43), 'lacquer': (88, 54, 40), 'shade': (58, 44, 37),
     'plaster': (211, 207, 193), 'stone': (138, 134, 121), 'stoneDark': (99, 100, 92),
-    'glass': (104, 125, 126), 'blue': (77, 96, 128), 'paper': (165, 151, 129),
+    'glass': (66, 78, 78), 'blue': (77, 96, 128), 'paper': (104, 92, 76),
     'roof': (59, 60, 57), 'tile': (71, 71, 67), 'ridge': (53, 54, 51),
     'lacquerBlack': (54, 43, 39), 'hallFloor': (111, 107, 98),
     'clearPane': (172, 188, 177), 'bluePane': (68, 97, 174), 'lacquerPanel': (107, 76, 42),
     'porcelain': (199, 206, 183), 'porcelainBlue': (70, 95, 128), 'stalk': (76, 113, 57),
-    'blossom': (182, 100, 121),
-    'tileGrey': (65, 66, 62), 'stoneLight': (157, 152, 137), 'earth': (92, 86, 64),
+    'blossom': (182, 100, 121), 'lattice': (255, 255, 255), 'pebble': (255, 255, 255),
+    'tileGrey': (65, 66, 62), 'redLattice': (128, 50, 38), 'whitePaper': (214, 208, 190), 'stoneOld': (121, 116, 101), 'stoneMoss': (96, 99, 84), 'stoneLight': (157, 152, 137), 'earth': (92, 86, 64),
 }
 bpy.ops.wm.read_factory_settings(use_empty=True)
 parts = {}
+WATER = [list(zip(w['p'][::2], w['p'][1::2])) for w in WORLD['water']['polys']]
+
+
+def in_ring(x, y, ring):
+    inside = False
+    for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            inside = not inside
+    return inside
+
+
+def over_water(points):
+    """Any corner or the middle of a map footprint over a pond: its base goes down to the pond's bed (见山楼, zz q20)."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    probes = points + [(sum(xs) / len(xs), sum(ys) / len(ys))]
+    return any(in_ring(x, y, ring) for x, y in probes for ring in WATER)
+
+
+FOOT = -1.6
+wet = False
 walkable = {}
+frames = {}
 
 
 def local(x, y):
     return (C*(x-OX) + S*(y-OY), -S*(x-OX) + C*(y-OY))
 
 
-def face(material, points, up=False):
+UVS = {}
+
+
+def face(material, points, up=False, uv=None):
+    """uv: the face's corners' picture coordinates (the hall windows' lattice, ISSUES B220), in the order of points."""
     vertices, faces = parts.setdefault((key, material), ([], []))
     i = len(vertices)
     vertices.extend((CX+TX*x-TY*y, CY+TY*x+TX*y, z) for x, y, z in points)
+    if uv is not None:
+        UVS.setdefault((key, material), {}).update({i+k: tuple(t) for k, t in enumerate(uv)})
     if up and len(points) >= 3:
         (a,b,_),(c,d,_),(e,f,_) = points[:3]
         if (c-a)*(f-b)-(d-b)*(e-a) < 0:
@@ -80,60 +107,260 @@ def prism(material, ring, z0, z1):
         face(material,[(x,y,z0),(a,b,z0),(a,b,z1),(x,y,z1)])
 
 
-def roof(width, depth, eave, rise, hipped=True, n=4):
-    """Swept eaves and raised cover tiles, with the roof slopes split at the ridge."""
+def hip_gable(width, depth, eave, rise, sweep_up=None, gable_mat='lacquer', break_t=0.45):
+    """A true 歇山 (hip-and-gable): the front and back slopes run out to the gable plane above the break, the end slopes stop
+    at the break, a vertical gable (山花) fills the end between the break and the ridge, and the ridge runs gable to gable
+    with its ends turned up (吻). Before, roof(xieshan=True) was a hip with a white triangle stood out past the ridge's
+    end, so from the long side it read as a plain hip (远香堂, both judges 第五轮 12; ISSUES B221).
+    Each slope is laid row by row, so the corners sweep up (发戗) as in roof()."""
+    x, y = width/2, depth/2
+    crest = 0.035
+    lift = sweep_up if sweep_up is not None else min(0.5, 0.11*max(x, y)+0.16)
+    gx = x - min(y*0.55, x*0.42)          # the gable plane, in from the end eave
+    def profile(t):
+        return rise*(0.28*t+0.72*t*t)
+    t0 = break_t
+    yg = y*(1-t0) + crest*t0              # the break line's distance from the ridge
+    zg = eave + profile(t0)
+    top = eave + profile(1)
+    def sweep(s, t):
+        c = max(0.0, abs(s*2-1)-0.30)/0.70
+        return c**2.0*(1-t)**1.5
+    rows = [0, t0*0.34, t0*0.68, t0, t0+(1-t0)*0.34, t0+(1-t0)*0.68, 1]
+    # Front and back slopes: half length L(t) from the eave's x to the gable's gx at the break, then gx to the ridge.
+    def long_pt(sg, s, t, extra=0.0):
+        L = x + (gx - x)*min(t/t0, 1.0)
+        v = sg*(y*(1-t) + crest*t)
+        w = sweep(s, t) if t < t0 else 0.0
+        u = (-L + 2*L*s)*(1+0.06*w)
+        return (u, v*(1+0.06*w), eave + profile(t) + lift*w + extra)
+    count = max(8, round(2*x/0.45))
+    for sg in (-1, 1):
+        for i in range(count):
+            f, g = i/count, (i+1)/count
+            for t, u in zip(rows, rows[1:]):
+                q = [long_pt(sg, f, t), long_pt(sg, g, t), long_pt(sg, g, u), long_pt(sg, f, u)]
+                face('roof', q if sg < 0 else q[::-1], up=True)
+            face('ridge', [long_pt(sg, f, 0), long_pt(sg, g, 0), long_pt(sg, g, 0, -0.1), long_pt(sg, f, 0, -0.1)])
+    # End slopes: from the end eave up to the break line under the gable.
+    def end_pt(se, s, t, extra=0.0):
+        k = t/t0
+        X = x*(1-k) + gx*k
+        W = y*(1-k) + yg*k
+        w = sweep(s, t)
+        v = (-W + 2*W*s)*(1+0.06*w)
+        return (se*X*(1+0.06*w), v, eave + profile(t) + lift*w + extra)
+    ecount = max(6, round(2*y/0.45))
+    erows = [0, t0*0.34, t0*0.68, t0]
+    for se in (-1, 1):
+        for i in range(ecount):
+            f, g = i/ecount, (i+1)/ecount
+            for t, u in zip(erows, erows[1:]):
+                q = [end_pt(se, f, t), end_pt(se, g, t), end_pt(se, g, u), end_pt(se, f, u)]
+                face('roof', q if se > 0 else q[::-1], up=True)
+            face('ridge', [end_pt(se, f, 0), end_pt(se, g, 0), end_pt(se, g, 0, -0.1), end_pt(se, f, 0, -0.1)])
+        # 山花: the gable, both faces, with a dark board (博风) along its two rakes.
+        tri = [(se*gx, -yg, zg), (se*gx, yg, zg), (se*gx, 0, top+0.02)]
+        face(gable_mat, tri)
+        face(gable_mat, tri[::-1])
+        for sg in (-1, 1):
+            a, b = (se*(gx+0.03), sg*yg, zg), (se*(gx+0.03), 0, top+0.04)
+            face('ridge', [a, b, (b[0], b[1], b[2]+0.16), (a[0], a[1], a[2]+0.16)])
+            face('ridge', [(a[0], a[1], a[2]+0.16), (b[0], b[1], b[2]+0.16), b, a])
+        box('ridge', se*gx-0.06, se*gx+0.06, -yg-0.05, yg+0.05, zg-0.04, zg+0.06)
+        # Hip ribs (戗脊) from each corner up to the break, turning up at the tip.
+        for sg in (-1, 1):
+            rib = [end_pt(se, 0 if sg < 0 else 1, t, 0.06+0.14*(1-t/t0)**3) for t in [t0*i/6 for i in range(7)]]
+            for p, q in zip(rib, rib[1:]):
+                du, dv = q[0]-p[0], q[1]-p[1]
+                L = math.hypot(du, dv) or 1
+                nx, ny = -dv/L*0.06, du/L*0.06
+                face('ridge', [(p[0]+nx, p[1]+ny, p[2]+0.05), (q[0]+nx, q[1]+ny, q[2]+0.05), (q[0]-nx, q[1]-ny, q[2]+0.05), (p[0]-nx, p[1]-ny, p[2]+0.05)], up=True)
+                face('ridge', [(p[0]+nx, p[1]+ny, p[2]-0.04), (q[0]+nx, q[1]+ny, q[2]-0.04), (q[0]+nx, q[1]+ny, q[2]+0.05), (p[0]+nx, p[1]+ny, p[2]+0.05)])
+                face('ridge', [(q[0]-nx, q[1]-ny, q[2]-0.04), (p[0]-nx, p[1]-ny, p[2]-0.04), (p[0]-nx, p[1]-ny, p[2]+0.05), (q[0]-nx, q[1]-ny, q[2]+0.05)])
+    # The main ridge from gable to gable, its two ends turned up (吻).
+    box('ridge', -gx-0.12, gx+0.12, -0.1, 0.1, top-0.03, top+0.2)
+    for se in (-1, 1):
+        # Each end a curled tail (哺鸡/纹头脊), one flat piece standing on the ridge, not stepped blocks.
+        tail = [(-0.42, 0.2), (0.12, 0.2), (0.2, 0.36), (0.16, 0.56), (0.04, 0.66), (-0.04, 0.58), (0.04, 0.46), (-0.12, 0.34)]
+        pts = [(se*(gx+u), top+z) for u, z in tail]
+        for yy in (-0.06, 0.06):
+            ring = [(u, yy, z) for u, z in pts]
+            face('ridge', ring if (yy > 0) == (se > 0) else ring[::-1])
+        for (u0, z0), (u1, z1) in zip(pts, pts[1:]+pts[:1]):
+            face('ridge', [(u0, -0.06, z0), (u1, -0.06, z1), (u1, 0.06, z1), (u0, 0.06, z0)])
+
+
+def roof(width, depth, eave, rise, hipped=True, n=4, gable=None, xieshan=False, juan=False, sweep_up=None, skirt=0.035, gable_mat='plaster', half=False):
+    """Swept eaves and raised cover tiles, with the roof slopes split at the ridge. A roof that isn't hipped runs its
+    slopes out past the end walls, and the white gable stands on the end wall (gable: the wall's (half width, half
+    depth)), not out at the eaves wider than the wall (海棠春坞, zz q19; ISSUES B216).
+    The corners sweep up and out (发戗): the eave rises along its last third to a lifted corner and the corner stands out
+    past the eave line, and each hip carries a rib (戗脊) that turns up at its tip; before this the eaves read flat (ISSUES
+    B218, 建筑通用 25). juan: a rolled ridge (卷棚), the two slopes meeting over a round crest, no ridge box (芙蓉榭 etc.)."""
     x,y=width/2,depth/2
+    crest=min(0.24,y*0.16) if juan else 0.035
+    lift=sweep_up if sweep_up is not None else min(0.42,0.11*max(x,y)+0.12)
     if n > 4:
         phase=math.pi/4
         outer=[(x*math.cos(i*math.tau/n+phase),y*math.sin(i*math.tau/n+phase)) for i in range(n)]
-        inner=[(u*0.035,v*0.035) for u,v in outer]
+        inner=[(u*skirt,v*skirt) for u,v in outer]
     else:
         outer=[(-x,-y),(x,-y),(x,y),(-x,y)]
-        h=x*(0.65 if hipped else 0.96)
-        inner=[(-h,-0.035),(h,-0.035),(h,0.035),(-h,0.035)]
+        h=x*0.65 if hipped else x
+        if juan: h=max(h,x-y*0.55) if hipped else h
+        inner=[(-h,-crest),(h,-crest),(h,crest),(-h,crest)]
+    def sweep(s,t):
+        # How far a point of a slope's eave (s along it, t up the slope) is lifted and pushed out by the corner's sweep.
+        c=max(0.0,abs(s*2-1)-0.34)/0.66
+        return c**2.2*(1-t)**1.6
+    def profile(t):
+        return rise*(0.28*t+0.72*t*t) if not juan else rise*(0.36*t+0.64*t*t)-0.06*rise*t**6
     for k in range(len(outer)):
         a,b=outer[k],outer[(k+1)%len(outer)]
         c,d=inner[k],inner[(k+1)%len(inner)]
-        if not hipped and k%2:
-            face('plaster', [(a[0],a[1],eave),(b[0],b[1],eave),(d[0],d[1],eave+rise),(c[0],c[1],eave+rise)])
+        # half: only the front half (x < 0) of a hipped roof, its ridge against a wall at x = 0 (涵青亭, a 半亭: the whole
+        # roof pressed flat into the wall left torn slopes and ribs sticking out, zz q26, ISSUES B220).
+        if half and k==1:
             continue
-        count=max(5,round(math.dist(a,b)/0.19))
-        def point(s,t,lift=0):
+        if not hipped and k%2:
+            gx,gy=gable or (x-0.38,y-0.42)
+            g=gx if a[0]>0 else -gx
+            s0=(g+x)/(2*x)
+            # Up the underside of the near slope from the wall's face to the ridge, and down the far one.
+            edge=[]
+            for sign in (-1,1):
+                t0=(y-gy)/(y-crest)
+                ts=[t0+(1-t0)*i/6 for i in range(7)]
+                run=[(g,sign*(y*(1-t)+crest*t),eave+profile(t)-0.05) for t in ts]
+                edge+=run if sign<0 else run[::-1]
+            outline=[(g,-gy,eave-0.12)]+edge+[(g,gy,eave-0.12)]
+            face('plaster',outline)
+            face('plaster',outline[::-1])
+            continue
+        count=max(6,round(math.dist(a,b)/0.45))
+        span=(0,count)
+        if half and k in (0,2):
+            span=(0,count//2) if k==0 else (count-count//2,count)
+        def point(s,t,lift_=0):
             u=(a[0]*(1-s)+b[0]*s)*(1-t)+(c[0]*(1-s)+d[0]*s)*t
             v=(a[1]*(1-s)+b[1]*s)*(1-t)+(c[1]*(1-s)+d[1]*s)*t
-            corner=0.19*abs(s*2-1)**4*(1-t)
-            return (u,v,eave+rise*(0.28*t+0.72*t*t)+corner+lift)
-        for i in range(count):
+            w=sweep(s,t) if hipped or n>4 else 0
+            out=1+0.07*w
+            return (u*out,v*out,eave+profile(t)+lift*w+lift_)
+        for i in range(*span):
             f,g=i/count,(i+1)/count
             for j in range(4):
                 t,u=j/4,(j+1)/4
+                # The tiles are the town's 小青瓦 picture, laid by the game along each slope (gardenRoofs.ts): the raised
+                # strips that were here read as corrugated sheet and fanned out from the corners (ISSUES B220).
                 face('roof',[point(f,t),point(g,t),point(g,u),point(f,u)],up=True)
-                m=(f+g)/2
-                face('tile' if i%4==0 else 'ridge',[point(f,t),point(m,t,0.048),point(m,u,0.048),point(f,u)],up=True)
             front=[point(f,0),point(g,0),point(g,0,-0.09),point(f,0,-0.09)]
             face('ridge',front)
+        if (hipped or n>4) and not (half and k in (1,2)):
+            # The hip rib from the corner up to the ridge, turning up a little more at its tip.
+            ts=[i/6 for i in range(7)]
+            rib=[point(0,t,0.05+0.10*(1-t)**3) for t in ts]
+            for p,q in zip(rib,rib[1:]):
+                du,dv=q[0]-p[0],q[1]-p[1]
+                L=math.hypot(du,dv) or 1
+                nx,ny=-dv/L*0.055,du/L*0.055
+                face('ridge',[(p[0]+nx,p[1]+ny,p[2]+0.05),(q[0]+nx,q[1]+ny,q[2]+0.05),(q[0]-nx,q[1]-ny,q[2]+0.05),(p[0]-nx,p[1]-ny,p[2]+0.05)],up=True)
+                face('ridge',[(p[0]+nx,p[1]+ny,p[2]-0.03),(q[0]+nx,q[1]+ny,q[2]-0.03),(q[0]+nx,q[1]+ny,q[2]+0.05),(p[0]+nx,p[1]+ny,p[2]+0.05)])
+                face('ridge',[(q[0]-nx,q[1]-ny,q[2]-0.03),(p[0]-nx,p[1]-ny,p[2]-0.03),(p[0]-nx,p[1]-ny,p[2]+0.05),(q[0]-nx,q[1]-ny,q[2]+0.05)])
+    if xieshan and hipped and n==4:
+        # 歇山: a white gable (山花) standing on each hipped end below the ridge, so the roof reads as hip-and-gable, not a
+        # plain hip (远香堂 etc., zz q14: "屋顶平，看不出歇山"; ISSUES B217).
+        t0=0.5
+        zg=eave+profile(t0)
+        yg=y*(1-t0)+crest*t0
+        for sg in (-1,1):
+            gx=sg*(h+0.3*(x-h))
+            top=[(gx,0,eave+rise+0.03)] if not juan else [(gx,crest*0.9,eave+rise+0.02),(gx,0,eave+rise+0.06),(gx,-crest*0.9,eave+rise+0.02)]
+            tri=[(gx,-yg,zg),(gx,yg,zg)]+top[::-1]
+            face(gable_mat,tri)
+            face(gable_mat,tri[::-1])
+            box('ridge',gx-0.05,gx+0.05,-yg-0.04,yg+0.04,zg-0.03,zg+0.05)
     if n>4:
         cap=[(0.13*math.cos(i*math.tau/n),0.13*math.sin(i*math.tau/n)) for i in range(n)]
-        prism('ridge',cap,eave+rise-0.02,eave+rise+0.22)
+        if skirt<0.2: prism('ridge',cap,eave+rise-0.02,eave+rise+0.22)
+    elif juan:
+        # The rolled crest: tiles carried over the ridge on a half round between the two slopes' tops.
+        z0=eave+profile(1)
+        arc=[(crest*math.cos(a),z0+crest*0.55*math.sin(a)) for a in [math.pi*i/6 for i in range(7)]]
+        for (v0,z1),(v1,z2) in zip(arc,arc[1:]):
+            face('roof',[(-h,v1,z2),(h,v1,z2),(h,v0,z1),(-h,v0,z1)],up=True)
+            face('roof',[(-h,v0,z1),(h,v0,z1),(h,v1,z2),(-h,v1,z2)])
+        for e in (-h,h):
+            face('ridge',[(e,v,z) for v,z in arc]+[(e,-crest,z0-0.06),(e,crest,z0-0.06)][::-1])
     else:
-        box('ridge',-h,h,-0.09,0.09,eave+rise-0.03,eave+rise+0.14)
+        box('ridge',-h,0 if half else h,-0.09,0.09,eave+rise-0.03,eave+rise+0.14)
 
 
-def screen(x0,x1,y,z0,z1,material='glass'):
-    box('shade',x0,x1,y-0.04,y+0.04,z0,z1)
+def courses(x0,x1,y0,y1,z0,z1):
+    """A base of old irregular stone down to the pond bed, not one plain block or modern square bricks (见山楼、香洲,
+    ISSUES B217, B219): courses of uneven height, blocks of uneven length in three weathered greys, a little proud of
+    each other, dark joints between."""
+    rnd=random.Random(round(x0*7+y0*13+z0*29))
+    greys=('stone','stoneOld','stoneDark','stoneMoss')
+    z,k=z0,0
+    while z<z1-0.01:
+        top=min(z1,z+rnd.uniform(0.22,0.36))
+        box('shade',x0+0.01,x1-0.01,y0+0.01,y1-0.01,z,top)
+        for a,b,c,horizontal in ((x0,x1,y0,True),(x0,x1,y1,True),(y0,y1,x0,False),(y0,y1,x1,False)):
+            j=a
+            while j<b-0.05:
+                J=min(b,j+rnd.uniform(0.38,0.95))
+                if b-J<0.25: J=b
+                e=rnd.uniform(0.0,0.03)
+                g=greys[rnd.randrange(4)]
+                lo,hi=z+0.018,top-0.018
+                o=0.012+e
+                if horizontal: box(g,j+0.014,J-0.014,c-o,c+o,lo,hi)
+                else: box(g,c-o,c+o,j+0.014,J-0.014,lo,hi)
+                j=J
+        z,k=top,k+1
+
+
+def screen(x0,x1,y,z0,z1,material='glass',lattice='timber'):
+    if material=='glass':
+        # 长窗: the garden halls' lattice picture (dark timber over paper, a little glass), two leaves each 0.87 m,
+        # both faces, on a dark frame; before, five bars over a dark pane read as a modern window (ISSUES B220).
+        box('shade',x0,x1,y-0.03,y+0.03,z0,z1)
+        k=max(1,round((x1-x0)/0.87))
+        for i in range(k):
+            a,b=x0+(x1-x0)*i/k,x0+(x1-x0)*(i+1)/k
+            for side in (-1,1):
+                q=[(a,y+side*0.034,z0),(b,y+side*0.034,z0),(b,y+side*0.034,z1),(a,y+side*0.034,z1)]
+                uv=[(0.086,0.42),(0.5,0.42),(0.5,2.81),(0.086,2.81)]
+                face('lattice',q if side<0 else q[::-1],uv=uv if side<0 else uv[::-1])
+        return
+    box('shade' if lattice=='timber' else lattice,x0,x1,y-0.04,y+0.04,z0,z1)
     box(material,x0+0.04,x1-0.04,y-0.052,y+0.052,z0+0.06,z1-0.06)
-    for s in (0.18,0.36,0.5,0.64,0.82):
+    for s in ((0.12,0.25,0.38,0.5,0.62,0.75,0.88) if material in ('paper','whitePaper') else (0.18,0.36,0.5,0.64,0.82)):
         x=x0+(x1-x0)*s
-        box('timber',x-0.021,x+0.021,y-0.064,y+0.064,z0,z1)
-    for s in (0.33,0.67):
+        box(lattice,x-0.021,x+0.021,y-0.064,y+0.064,z0,z1)
+    # 拙政园: window lattice (长窗) across the pane in rows as well, so a hall front reads as leaves of lattice over
+    # glass, not a curtain wall (zz q14 q43, ISSUES B216).
+    for s in (0.16,0.33,0.5,0.67,0.84):
         z=z0+(z1-z0)*s
-        box('timber',x0,x1,y-0.065,y+0.065,z-0.021,z+0.021)
+        box(lattice,x0,x1,y-0.065,y+0.065,z-0.021,z+0.021)
 
 
 def hall(w,d,h,style):
     eave=h*0.70
     x,y=w/2,d/2
-    box('stoneDark',-x,x,-y,y,-1.6 if style in ('waterside','boat') else -0.28,0.11)
+    if style=='tower' and wet:
+        # A tower standing in the pond (见山楼) comes down to the water as its own white wall over a low dark stone band at
+        # the waterline (zz_ylj_06), not a 1.6 m plinth of masonry (第五轮 16 B: 坐在一大块砖石台上; ISSUES B221).
+        box('stoneDark',-x,x,-y,y,FOOT,-1.2)
+        courses(-x,x,-y,y,-1.2,-0.95)
+        box('plaster',-x+0.03,x-0.03,-y+0.03,y-0.03,-0.95,0.11)
+        box('shade',-x,x,-y,y,0.03,0.11)
+    elif style in ('waterside','boat') or wet:
+        courses(-x,x,-y,y,FOOT,0.11)
+    else:
+        box('stoneDark',-x,x,-y,y,-0.28,0.11)
     box('stone',-x,x,-y,y,0.10,0.24)
     col='lacquer' if style in ('boat','tower','waterside') else 'timber'
     bays=5 if style in ('fragrance','hall','mandarin','camellia') else 3
@@ -142,7 +369,7 @@ def hall(w,d,h,style):
         front=side*(y-0.11)
         for i in range(bays+1):
             u=-x+0.11+i*span
-            box(col,u-0.075,u+0.075,front-0.083,front+0.083,0.24,eave+0.04)
+            box(col,u-0.075,u+0.075,front-0.083,front+0.083,-0.95 if style=='tower' and wet else 0.24,eave+0.04)
         if style not in ('waterside','boat'):
             for i in range(bays):
                 u=-x+0.11+i*span
@@ -162,19 +389,27 @@ def hall(w,d,h,style):
         box(col,u-0.085,u+0.085,-y,y,eave-0.24,eave)
     if style in ('tower','boat'):
         box('plaster',-x*0.84,x*0.84,-y*0.78,y*0.78,eave-0.08,eave+0.9)
+        # Upper floor: red lattice over white paper all round (见山楼 zz_ylj, 倒影楼; zz q16: dark glass grid, q22: a
+        # white box from the sides; ISSUES B219).
         for side in (-1,1):
-            screen(-x*0.67,x*0.67,side*y*0.8,eave+0.1,eave+0.8)
+            screen(-x*0.67,x*0.67,side*y*0.8,eave+0.1,eave+0.8,'whitePaper','redLattice')
+            turned(lambda: screen(-y*0.6,y*0.6,-side*x*0.86,eave+0.1,eave+0.8,'whitePaper','redLattice'))
         roof(w+0.76,d+0.72,eave-0.08,0.45)
-        roof(w*0.94,d*0.95,eave+0.9,max(0.48,h-eave-0.58))
+        roof(w*0.94,d*0.95,eave+0.9,max(0.48,h-eave-0.58),xieshan=True)
     else:
-        roof(w+0.76,d+0.84,eave,max(0.7,h-eave),style not in ('camellia','mandarin','study'))
+        # 卅六鸳鸯馆 and 十八曼陀罗花馆 (its south half) are under a hip-and-gable roof (zz_ylj; zz q21: its plain gable read as a big white triangle, B219).
+        if style in ('waterside','fragrance','mandarin','camellia') or key=='倚玉轩':
+            # (倚玉轩 too: its plain gabled roof read as corrugated sheet with straight eaves, 第五轮 B 25; ISSUES B221.)
+            hip_gable(w+0.76,d+0.84,eave,max(0.7,h-eave))
+        else:
+            roof(w+0.76,d+0.84,eave,max(0.7,h-eave),style!='study',gable=(x-0.08,y-0.12))
 
 
 def pavilion(w,d,h,n):
     ring=[((w/2)*math.cos(math.tau*i/n+math.pi/4),(d/2)*math.sin(math.tau*i/n+math.pi/4)) for i in range(n)]
     if n==4:
         ring=[(-w/2,-d/2),(w/2,-d/2),(w/2,d/2),(-w/2,d/2)]
-    prism('stone',ring,-0.24,0.17)
+    prism('stone',ring,FOOT if wet else -0.24,0.17)
     eave=max(2.55,h*0.73)
     walls=[]
     for x,y in ring:
@@ -184,14 +419,24 @@ def pavilion(w,d,h,n):
         corners=[(x-0.07,y-0.07),(x+0.07,y-0.07),(x+0.07,y+0.07),(x-0.07,y+0.07)]
         walls.extend((a,b,eave) for a,b in zip(corners,corners[1:]+corners[:1]))
     crossing_surface(ring,0.17,walls)
-    roof(w+0.58,d+0.58,eave,max(0.65,h-eave),n=n)
     if key=='天泉亭':
-        roof(w*0.72,d*0.72,eave+0.62,0.83,n=8)
+        # 重檐: the lower eave is a skirt round a short eight-sided upper storey, the upper roof over that (zz q10: the
+        # lower roof was a whole cone whose top came through the upper one, a crumpled look; ISSUES B219).
+        k=0.6
+        roof(w+0.58,d+0.58,eave,0.5,n=n,skirt=k)
+        drum=[(x*k*1.0,y*k*1.0) for x,y in [((w+0.58)/2*math.cos(math.tau*i/n+math.pi/4),(d+0.58)/2*math.sin(math.tau*i/n+math.pi/4)) for i in range(n)]]
+        prism('lacquer',drum,eave+0.3,eave+0.5)
+        prism('plaster',[(x*0.97,y*0.97) for x,y in drum],eave+0.5,eave+0.95)
+        for x,y in drum:
+            box('lacquer',x-0.05,x+0.05,y-0.05,y+0.05,eave+0.45,eave+1.0)
+        roof(w*0.78,d*0.78,eave+0.95,0.85,n=8)
+    else:
+        roof(w+0.58,d+0.58,eave,max(0.65,h-eave),n=n)
 
 
 def moon_pavilion(w,d,h):
     # The four round openings are cut into the surrounding white panels.
-    box('stone',-w/2,w/2,-d/2,d/2,-0.2,0.10)
+    box('stone',-w/2,w/2,-d/2,d/2,FOOT if wet else -0.2,0.10)
     walls=[]
     for k in range(4):
         width,depth=(w,d) if k%2==0 else (d,w)
@@ -260,8 +505,6 @@ def tiled_slope(point,tiles,rows=6):
         for j in range(rows):
             s,t=j/rows,(j+1)/rows
             face('roof',[point(u,s),point(v,s),point(v,t),point(u,t)],up=True)
-            face('tile' if i%5==0 else 'tileGrey',
-                 [point(u,s),point(m,s,0.044),point(m,t,0.044),point(u,t)],up=True)
         face('ridge',[point(u,0),point(v,0),point(v,0,-0.10),point(u,0,-0.10)])
 
 
@@ -304,6 +547,50 @@ def fan_window(a,b,z0,z1):
     face('stoneLight',lining(*[p[0] for p in right],bottom,top-0.15))
     band(0,1,z0,bottom)
     band(0,1,top,z1)
+
+
+def lifted(L, draw):
+    """Draws with everything of this key raised by L (the parts, its walkable floor and wall tops)."""
+    before = {k: len(v[0]) for k, v in parts.items() if k[0] == key}
+    draw()
+    for k, (verts, _) in parts.items():
+        if k[0] != key:
+            continue
+        for i in range(before.get(k, 0), len(verts)):
+            x, y, z = verts[i]
+            verts[i] = (x, y, z + L)
+    spec = walkable[key]
+    spec['y'] = round(spec['y'] + L, 3)
+    spec['walls'] = [[*w[:4], round(w[4] + L, 3)] for w in spec['walls']]
+
+
+# (0.75: up on a rockery, not a kerb's height over the lawn: 第五轮 20 A, 坐在平地草坪上; ISSUES B221.)
+FAN_LIFT = 0.75
+
+
+def fan_seat():
+    """与谁同坐轩 seated up on a whitewashed plinth over the rocks by the water (zz_commons_03, zz_ylj_07; zz q20: it stood
+    on the flat lawn, ISSUES B220): the pavilion raised FAN_LIFT, its plinth under it, two steps up at its landward door."""
+    global key
+    angle=math.radians(34)
+    def radial(a,r):
+        return (r*math.sin(a),-2.5+r*math.cos(a))
+    front=[radial(-angle+2*angle*i/18,4.12) for i in range(19)]
+    ring=list(reversed(front+[radial(a,1.19) for a in (angle,-angle)]))
+    cx_,cy_=sum(x for x,_ in ring)/len(ring),sum(y for _,y in ring)/len(ring)
+    # (A little wider than the pavilion's walls, so no corner of them stands out over nothing: gardenModels 墙悬空.)
+    prism('stoneDark',[(cx_+(x-cx_)*1.05,cy_+(y-cy_)*1.05) for x,y in ring],-0.3,0.06)
+    prism('plaster',[(cx_+(x-cx_)*1.04,cy_+(y-cy_)*1.04) for x,y in ring],0.06,0.14+FAN_LIFT-0.08)
+    # The landward door's two steps, out from the door's middle (the side from the back's left corner to the front's first).
+    d=(-math.cos(angle),-math.sin(angle))
+    mid=radial(-angle,2.655)
+    along=(math.sin(-angle),math.cos(-angle))
+    name=key
+    for k,(y,o) in enumerate(((0.14+FAN_LIFT*0.75,0.0),(0.14+FAN_LIFT*0.5,0.42),(0.14+FAN_LIFT*0.25,0.84))):
+        c=(mid[0]+d[0]*(o+0.21),mid[1]+d[1]*(o+0.21))
+        q=[(c[0]+sa*along[0]*0.72+sd*d[0]*0.21,c[1]+sa*along[1]*0.72+sd*d[1]*0.21) for sa,sd in ((-1,-1),(1,-1),(1,1),(-1,1))]
+        prism('stoneLight',q,-0.1,y)
+        walkable[f'{name}#{k+1}']={'ring':[at(x,y_) for x,y_ in q],'y':round(y,3),'walls':[]}
 
 
 def fan_pavilion():
@@ -355,7 +642,8 @@ def fan_pavilion():
         a=math.radians(outer_angle+(42-outer_angle)*t)*(2*u-1)
         outer=4.62 if front else 0.83
         r=outer+(2.62-outer)*t
-        h=eave+0.70*(1-(1-t)**1.9)+0.26*abs(2*u-1)**5*(1-t)**2
+        # Both ends of the eave swept well up (发戗, zz_commons_03; zz q20: a flat round lid, ISSUES B220).
+        h=eave+0.70*(1-(1-t)**1.9)+0.62*abs(2*u-1)**3.2*(1-t)**1.5
         return radial(a,r,h+lift)
     tiled_slope(roof_point,34)
     tiled_slope(lambda u,t,lift=0: roof_point(u,t,lift,False),29)
@@ -368,11 +656,16 @@ def fan_pavilion():
             for i in range(12):
                 def crest(t,across,rise):
                     x,y,z=roof_point(u,t,0,front_slope)
-                    lift=0.10+0.31*(1-t)**5+0.12*t**3
+                    lift=0.08+0.18*(1-t)**4+0.10*t**3
                     return (x+across,y,z+lift+rise)
                 t,s=i/12,(i+1)/12
+                # The crest stands on the roof all the way to its tip (a solid fin down to the tiles): before, a thin strip
+                # lifted with the tip floated 0.5 m over the roof, two loose horns (day-zz-fan, 第五轮 A; ISSUES B221).
+                def on_roof(t,across):
+                    x,y,z=roof_point(u,t,0,front_slope)
+                    return (x+across,y,z-0.03)
                 for across,mat in ((-0.047,'stoneDark'),(0.047,'stone')):
-                    face(mat,[crest(t,across,-0.10),crest(s,across,-0.10),crest(s,across,0),crest(t,across,0)])
+                    face(mat,[on_roof(t,across),on_roof(s,across),crest(s,across,0),crest(t,across,0)])
                 face('stoneDark',[crest(t,-0.047,0),crest(s,-0.047,0),crest(s,0.047,0),crest(t,0.047,0)],up=True)
 
 
@@ -451,11 +744,22 @@ def corridor_stations(line):
 
 
 def water_corridor():
+    """水廊 (zz_ylj_08, zz_commons_04; landmarks.md 拙政园 19): the long gallery hugging the West Garden's water, bending with
+    the shore and rising and falling over it (波形廊): its floor climbs over two humps (RISES) and the whole section, rail,
+    walls, posts and roof with it, the eave line waving more besides. Walked as one ramp per piece, each exported under
+    '水廊' or '水廊#k' (ISSUES B218; flat before)."""
+    global key
     axis=corridor_stations(WEST['corridor'])
     width,floor=0.96,0.18
     lengths=[0]
     for a,b in zip(axis,axis[1:]):
         lengths.append(lengths[-1]+math.dist(a,b))
+    total=lengths[-1]
+    def off(d):
+        rise=0.0
+        for a,b,hgt in RISES:
+            if a<d<b: rise+=hgt*(0.5-0.5*math.cos(math.tau*(d-a)/(b-a)))
+        return rise
     # Interpolate section positions by distance, so posts and covering tiles keep an even spacing.
     def section(distance,across,z):
         i=next((i for i,s in enumerate(lengths[1:]) if s>=distance),len(axis)-2)
@@ -465,16 +769,24 @@ def water_corridor():
             dx,dy=unit(axis[max(0,j-1)],axis[min(len(axis)-1,j+1)])
             normals.append((-dy,dx))
         vx,vy=mix(*normals,(distance-lengths[i])/(lengths[i+1]-lengths[i]))
-        return (p[0]+vx*across,p[1]+vy*across,z)
+        return (p[0]+vx*across,p[1]+vy*across,z+off(distance))
 
-    total=lengths[-1]
     def eave(d):
-        return 2.50+0.18*math.sin(math.tau*d/19)+0.09*math.sin(math.tau*d/9.5)
+        return 2.50+off(d)+0.22*math.sin(math.tau*d/19)+0.1*math.sin(math.tau*d/9.5)
     pieces=math.ceil(total/0.17)
-    ring=[section(d,-width,floor)[:2] for d in lengths]+[section(d,width,floor)[:2] for d in reversed(lengths)]
+    # Finer stations along the floor than the survey's, so the humps are smooth underfoot.
+    cuts=sorted(set([0,total]+[a+(b-a)*j/8 for a,b,_ in RISES for j in range(9)]))
+    ds=sorted(set(lengths+cuts+[total*i/48 for i in range(49)]))
     walls=[]
-    prism('stoneDark',ring,-0.35,floor-0.09)
-    face('stoneLight',[(x,y,floor) for x,y in ring],up=True)
+    for d,D in zip(ds,ds[1:]):
+        for side in (-1,1):
+            a,b=section(d,side*width,floor),section(D,side*width,floor)
+            # (The footing runs down into the pond along its whole length, the posts' piers with it.)
+            f=[(a[0],a[1],FOOT),(b[0],b[1],FOOT),(b[0],b[1],b[2]-0.09),(a[0],a[1],a[2]-0.09)]
+            face('stoneDark',f if side>0 else f[::-1])
+            f=[(a[0],a[1],a[2]-0.09),(b[0],b[1],b[2]-0.09),b,a]
+            face('stone',f if side>0 else f[::-1])
+        face('stoneLight',[section(d,-width,floor),section(D,-width,floor),section(D,width,floor),section(d,width,floor)],up=True)
     for i in range(1,math.ceil(total/0.76)):
         d=i*0.76
         if d+0.013 >= total: break
@@ -482,37 +794,56 @@ def water_corridor():
                       section(d+0.013,width,floor+0.003),section(d,width,floor+0.003)],up=True)
     for i in range(len(lengths)-1):
         for side in (-1,1):
-            a=section(lengths[i],side*width,floor)
-            b=section(lengths[i+1],side*width,floor)
-            face('stone',[(a[0],a[1],floor-0.09),(b[0],b[1],floor-0.09),b,a])
             if side==1 or 0<i<len(lengths)-2:
+                lo=off((lengths[i]+lengths[i+1])/2)
                 a,b=section(lengths[i],side*0.86,floor)[:2],section(lengths[i+1],side*0.86,floor)[:2]
                 if side==1:
                     centre=(lengths[i]+lengths[i+1])/2
                     if 13<centre<19:
-                        beam('timber',a,b,0.08,0.76,0.83)
-                        beam('lacquer',a,b,0.055,0.43,0.48)
+                        beam('timber',a,b,0.08,0.76+lo,0.83+lo)
+                        beam('lacquer',a,b,0.055,0.43+lo,0.48+lo)
                     else:
-                        beam('plaster',a,b,0.14,floor,0.68)
-                        beam('stone',a,b,0.17,0.68,0.75)
-                walls.append((a,b,0.86))
+                        # The low white parapet on the water side, its stone cap following the floor up and down.
+                        n=max(1,round((lengths[i+1]-lengths[i])/0.5))
+                        for k in range(n):
+                            d0,d1=lengths[i]+(lengths[i+1]-lengths[i])*k/n,lengths[i]+(lengths[i+1]-lengths[i])*(k+1)/n
+                            # Sloping with the floor, not in steps.
+                            for half,z0,z1,mat in ((0.07,0,0.68,'plaster'),(0.085,0.68,0.75,'stone')):
+                                P=[section(d0,0.86-half,floor),section(d1,0.86-half,floor),section(d1,0.86+half,floor),section(d0,0.86+half,floor)]
+                                face(mat,[(x,y,z+z1-floor) for x,y,z in P],up=True)
+                                for (a_,b_) in ((P[0],P[1]),(P[2],P[3])):
+                                    face(mat,[(a_[0],a_[1],a_[2]+z0-floor),(b_[0],b_[1],b_[2]+z0-floor),(b_[0],b_[1],b_[2]+z1-floor),(a_[0],a_[1],a_[2]+z1-floor)])
+                                    face(mat,[(a_[0],a_[1],a_[2]+z1-floor),(b_[0],b_[1],b_[2]+z1-floor),(b_[0],b_[1],b_[2]+z0-floor),(a_[0],a_[1],a_[2]+z0-floor)])
+                walls.append((a,b,0.86+lo))
     for side in (-1,1):
         def slope(u,t,lift=0):
             d=u*total
-            return section(d,side*1.27*(1-t),eave(d)+0.54*t**1.7+lift)
+            return section(d,side*1.27*(1-t),eave(d)-off(d)+0.54*t**1.7+lift)
         tiled_slope(slope,pieces,5)
     bays=math.ceil(total/2.16)
     # Powdered lime walls on the land side, with stone lattice windows between the posts.
     def wall(d,D,z,Z,material):
-        a,b=section(d,-0.89,floor)[:2],section(D,-0.89,floor)[:2]
-        beam(material,a,b,0.13,z,Z)
+        # Sloping with the floor (a flat piece per bay stood in steps, r5).
+        A=[section(d,-0.89+s_,floor) for s_ in (-0.065,0.065)]
+        B=[section(D,-0.89+s_,floor) for s_ in (-0.065,0.065)]
+        lo,LO=off(d),off(D)
+        ring=[(A[0],lo),(B[0],LO),(B[1],LO),(A[1],lo)]
+        bottom=[(p_[0],p_[1],z+h) for p_,h in ring]
+        top=[(p_[0],p_[1],Z+h) for p_,h in ring]
+        face(material,bottom[::-1])
+        face(material,top,up=True)
+        for i in range(4):
+            j=(i+1)%4
+            face(material,[bottom[i],bottom[j],top[j],top[i]])
     for k in range(1,bays-1):
         d,D=total*k/bays,total*(k+1)/bays
         a,b=(d+D)/2-0.38,(d+D)/2+0.38
-        e=min(eave(d),eave(D))-0.07
-        wall(d,D,floor,0.36,'stoneDark')
-        wall(d,D,0.36,1.16,'plaster')
-        wall(d,D,1.87,e,'plaster')
+        e=min(eave(d),eave(D))-0.07-off((d+D)/2)
+        for q0,q1 in ((d,a),(a,b),(b,D)):
+            # (Its footing goes down under the floor, so the wall stands on something all along the humps.)
+            wall(q0,q1,FOOT,0.36,'stoneDark')
+            wall(q0,q1,0.36,1.16,'plaster')
+            wall(q0,q1,1.87,e,'plaster')
         wall(d,a,1.16,1.87,'plaster')
         wall(b,D,1.16,1.87,'plaster')
         for h in (1.16,1.82):
@@ -530,24 +861,35 @@ def water_corridor():
                         m=(n+1)%4
                         points=[diamond[n],diamond[m],inner[m],inner[n]]
                         face('stone',points if y>-0.9 else points[::-1])
-        walls.append((section(d,-0.89,floor)[:2],section(D,-0.89,floor)[:2],e))
+        walls.append((section(d,-0.89,floor)[:2],section(D,-0.89,floor)[:2],e+off((d+D)/2)))
     for k in range(bays+1):
         d=0.19+(total-0.38)*k/bays
         beam('shade',section(d,-1.12,floor)[:2],section(d,1.12,floor)[:2],0.10,eave(d)-0.20,eave(d)-0.07)
         for side in (-1,1):
             p=section(d,side*0.86,floor)
-            post(*p[:2],floor,eave(d),walls,0.069)
+            post(*p[:2],p[2],eave(d),walls,0.069)
             if k%2==0:
                 box('stoneDark',p[0]-0.16,p[0]+0.16,p[1]-0.16,p[1]+0.16,-1.73,0.00)
     for i in range(pieces):
         a,b=total*i/pieces,total*(i+1)/pieces
-        face('ridge',[section(a,-0.055,eave(a)+0.57),section(b,-0.055,eave(b)+0.57),
-                      section(b,0.055,eave(b)+0.57),section(a,0.055,eave(a)+0.57)],up=True)
+        face('ridge',[section(a,-0.055,eave(a)-off(a)+0.57),section(b,-0.055,eave(b)-off(b)+0.57),
+                      section(b,0.055,eave(b)-off(b)+0.57),section(a,0.055,eave(a)-off(a)+0.57)],up=True)
         if 13<a<19 and i%3==0:
             p=section(a,0.86,0.48)
-            box('timber',p[0]-0.024,p[0]+0.024,p[1]-0.024,p[1]+0.024,0.48,0.76)
-    crossing_surface(ring,floor,walls)
-    walkable[key]['landing']=True
+            box('timber',p[0]-0.024,p[0]+0.024,p[1]-0.024,p[1]+0.024,p[2],p[2]+0.28)
+    # Walked as ramps: one piece per stretch of floor, its two ends' heights, the walls all on the first.
+    first=key
+    for n,(d,D) in enumerate(zip(cuts,cuts[1:])):
+        key=first if n==0 else f'{first}#{n+1}'
+        ring=[section(x,-width,floor)[:2] for x in ds if d<=x<=D]+[section(x,width,floor)[:2] for x in reversed(ds) if d<=x<=D]
+        crossing_surface(ring,floor+off(d),walls if n==0 else [])
+        A,B=section(d,0,floor),section(D,0,floor)
+        walkable[key]['landing']=True
+        walkable[key]['ramp']=[*at(*A[:2]),*at(*B[:2]),round(A[2],3),round(B[2],3)]
+    key=first
+
+
+RISES=((4.5,13.0,0.38),(17.0,26.0,0.45))
 
 
 # The public rooms follow the original compact-map bounds. Geometry, furniture
@@ -561,12 +903,45 @@ PUBLIC_HALLS = {
 }
 
 
+PAIRED_EAVE = 3.3
+PAIRED_RISE = 2.9
+
+
+def paired_roof():
+    """One roof over both halves of the 鸳鸯厅: hip-and-gable, its gables dark timber boarding, not white (zz_commons_07)."""
+    global CX, CY, TX, TY, key
+    key = '卅六鸳鸯馆'
+    CX, CY, TX, TY = frames[key][:4]
+    pts = []
+    for name in ('卅六鸳鸯馆', '十八曼陀罗花馆'):
+        cx, cy, tx, ty, w, d = frames[name]
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                gx, gy = cx + tx*sx*w/2 - ty*sy*d/2, cy + ty*sx*w/2 + tx*sy*d/2
+                pts.append(((gx-CX)*TX + (gy-CY)*TY, -(gx-CX)*TY + (gy-CY)*TX))
+    u0, u1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    v0, v1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    CX, CY = CX + TX*(u0+u1)/2 - TY*(v0+v1)/2, CY + TY*(u0+u1)/2 + TX*(v0+v1)/2
+    w, d = u1-u0, v1-v0
+    # Steep enough to stand over the West Garden's other roofs: the old 1.55 m over a 13 m depth read as a flat lid
+    # (wip shot 12-04, ISSUES B220).
+    # (Eaves 0.15 m out past the gable ends, 0.4 m along the sides: at 0.65 the swept west corners hung 1.5 m past the
+    # deep footing over the pond, invariants 模型悬在水上.)
+    roof(w + 0.3, d + 0.8, PAIRED_EAVE, PAIRED_RISE, hipped=True, gable=(w/2-0.15, d/2-0.15), xieshan=True, gable_mat='shade',
+         sweep_up=0.62)
+    # The ridge's ornament, a little raised at each end.
+    for e in (-1, 1):
+        u = e*(w/2*0.78)
+        box('ridge', u-0.09, u+0.09, -0.1, 0.1, PAIRED_EAVE+PAIRED_RISE+0.1, PAIRED_EAVE+PAIRED_RISE+0.5)
+
+
 def public_hall(width, depth, height, room):
     x, y = width / 2, depth / 2
     floor = 0.20
-    eave = max(2.74, height * 0.62)
     four_sided = room in ('yuanxiang', 'shuxiang')
     paired = room in ('summer', 'winter')
+    # The 鸳鸯厅 the West Garden's main hall, the tallest of the halls (landmarks.md 拙政园 21).
+    eave = PAIRED_EAVE if paired else max(2.74, height * 0.62)
     inset = min(0.82, depth * 0.17) if four_sided else 0.15
     a, b = x - inset, y - inset
     material = 'lacquerBlack' if room == 'yuanxiang' else 'timber'
@@ -575,7 +950,7 @@ def public_hall(width, depth, height, room):
     entries = []
     hall_bounds = [(-a, -b), (a, -b), (a, b), (-a, b)]
     footprint = [(-x, -y), (x, -y), (x, y), (-x, y)]
-    box('stoneDark', -x, x, -y, y, -0.30, 0.13)
+    box('stoneDark', -x, x, -y, y, FOOT if wet else -0.30, 0.13)
     box('stone', -x, x, -y, y, 0.13, floor - 0.015)
 
     def floor_tile(cx, cy, X, Y, z):
@@ -626,14 +1001,36 @@ def public_hall(width, depth, height, room):
                 l, r = mix(p, q, bay / bays), mix(p, q, (bay + 1) / bays)
                 beam(material, l, r, 0.075, floor + 0.55, floor + 0.62)
                 beam(material, l, r, 0.065, eave - 0.46, eave - 0.39)
+                # 拙政园 public halls: each bay two leaves of 长窗, dark timber lattice over paper and a little glass
+                # (the game lays the garden halls' lattice picture on 'lattice', both faces); 卅六鸳鸯馆's halves keep
+                # their blue glass in diamond lattice (zz_commons_07; the game's lattice over the tint). Before, a
+                # black frame round one big pane each bay read as modern glazing (both judges, ISSUES B220).
                 for t in (0.02, 0.5, 0.98):
                     u, v = mix(l, r, t)
                     box(material, u - 0.031, u + 0.031, v - 0.031, v + 0.031, floor + 0.57, eave - 0.41)
-                for f in (0.22, 0.48, 0.75):
-                    z = floor + 0.58 + f * (eave - floor - 1.0)
-                    beam(material, l, r, 0.038, z, z + 0.026)
                 L, R = mix(l, r, 0.035), mix(l, r, 0.965)
-                face(tint, [(*L, floor + 0.61), (*R, floor + 0.61), (*R, eave - 0.46), (*L, eave - 0.46)])
+                z0, z1 = floor + 0.61, eave - 0.46
+                pane = [(*L, z0), (*R, z0), (*R, z1), (*L, z1)]
+                if paired:
+                    w_ = math.dist(L, R)
+                    face(tint, pane, uv=[(0, 0), (w_, 0), (w_, z1 - z0), (0, z1 - z0)])
+                elif room == 'yuanxiang':
+                    # 远香堂's four sides of 长窗 are glazed (四面厅): the lattice is a few slender bars round clear glass, so
+                    # one looks through the hall to the garden beyond (zz_commons_06; 第五轮 12, both judges: dark lattice,
+                    # not 通透; ISSUES B221). Open between the bars (the model has no see-through glass).
+                    for k in range(5):
+                        u, v = mix(L, R, k / 4)
+                        box(material, u - 0.018, u + 0.018, v - 0.018, v + 0.018, z0, z1)
+                    for z in (z0, z0 + 0.55, z1 - 0.9, z1 - 0.45, z1):
+                        beam(material, L, R, 0.036, z - 0.018, z + 0.018)
+                    # The lower panel (裙板) under the glass.
+                    beam(material, L, R, 0.03, floor + 0.62, z0 + 0.5)
+                else:
+                    # Two leaves of the picture's four (its leaves between its dark posts: 0.086–0.5 of a tile), the panel
+                    # and lattice (0.42–2.81 m of its height).
+                    uvs = [(0.086, 0.42), (0.5, 0.42), (0.5, 2.81), (0.086, 2.81)]
+                    face('lattice', pane, uv=uvs)
+                    face('lattice', pane[::-1], uv=uvs[::-1])
         beam(material, start, end, 0.16, eave - 0.40, eave)
 
     if four_sided:
@@ -662,7 +1059,13 @@ def public_hall(width, depth, height, room):
             furniture_x = a * 0.62 * side
             furniture_y = 0.70 * b if paired else 0.12
             display_furniture(furniture_x, furniture_y, floor, walls, paired, room == 'shuxiang')
-    roof(width + 1.15, depth + 1.08, eave, max(0.65, height - eave), hipped=not paired)
+    # 卅六鸳鸯馆 and 十八曼陀罗花馆 are the two halves of one hall (鸳鸯厅) under one hip-and-gable roof, drawn after both
+    # (paired_roof): two gabled roofs side by side read as two small houses with big white gable ends (zz q21, ISSUES B220).
+    if not paired:
+        if room in ('yuanxiang', 'shuxiang', 'lan'):
+            hip_gable(width + 1.15, depth + 1.08, eave, max(0.65, height - eave))
+        else:
+            roof(width + 1.15, depth + 1.08, eave, max(0.65, height - eave), hipped=True, gable=(a, b))
     crossing_surface(footprint, floor, walls)
     walkable[key]['ceiling'] = eave - 0.13
     walkable[key]['room'] = [at(u, v) for u, v in hall_bounds]
@@ -671,7 +1074,7 @@ def public_hall(width, depth, height, room):
         # This half of the double hall has a foundation and a narrow west landing over the pond.
         walkable[key]['landing'] = True
         threshold = [(-x - 1.18, -0.80), (-x + 0.05, -0.80), (-x + 0.05, 0.80), (-x - 1.18, 0.80)]
-        prism('stone', threshold, -0.24, floor)
+        prism('stone', threshold, FOOT if wet else -0.24, floor)
         walkable['卅六鸳鸯馆西台'] = {'ring': [at(u, v) for u, v in threshold], 'y': floor, 'walls': [], 'landing': True}
 
 
@@ -703,50 +1106,651 @@ def stalk(x, y, z):
         prism('blossom', circle(px, py, 0.067, 7), z + 0.27 + 0.045 * i, z + 0.345 + 0.045 * i)
 
 
-for obj in WORLD['buildings']:
+def shifted(dx, dy, draw):
+    """Draw with the local origin moved to (dx, dy) of the current frame."""
+    global CX, CY
+    keep=(CX, CY)
+    CX, CY = CX+TX*dx-TY*dy, CY+TY*dx+TX*dy
+    try:
+        draw()
+    finally:
+        CX, CY = keep
+
+
+def balustrade(a, b, low, material='stone', top=0.52, every=0.7, panel=False):
+    """A low rail: square posts, a top rail and a bottom rail between; panel: solid carved panels (栏板) between the posts,
+    so the rail reads as one run of stone, not loose posts (远香堂月台, ISSUES B221)."""
+    n=max(1, round(math.dist(a, b)/every))
+    for i in range(n+1):
+        u, v = mix(a, b, i/n)
+        box(material, u-0.08, u+0.08, v-0.08, v+0.08, low, low+top+0.1)
+        box(material, u-0.06, u+0.06, v-0.06, v+0.06, low+top+0.1, low+top+0.16)
+    beam(material, a, b, 0.12 if panel else 0.09, low+top-0.08, low+top)
+    beam(material, a, b, 0.07, low+0.08, low+0.16)
+    if panel:
+        beam('stoneLight', a, b, 0.07, low, low+top-0.08)
+        for i in range(n):
+            p, q = mix(a, b, (i+0.2)/n), mix(a, b, (i+0.8)/n)
+            beam('stoneDark', p, q, 0.08, low+0.16, low+top-0.18)
+
+
+def turned(draw):
+    """Draw with the local axes turned a quarter: the frame's x along its old y (a roof's ridge along the other side)."""
+    global TX, TY
+    keep=(TX, TY)
+    TX, TY = -keep[1], keep[0]
+    try:
+        draw()
+    finally:
+        TX, TY = keep
+
+
+BOW = 2.35
+
+
+def boat(w, d, h):
+    """香洲, the stone boat (旱船, zz_ylj_05, zz_commons_08; landmarks.md 拙政园 13), its three parts stepping up from bow to
+    stern: a square stone bow deck out over the water past the map's footprint (三面临水: the pond north, the channel east
+    and south of the bow), railed in stone posts and slabs with a stone bench; the front pavilion under a hip-and-gable
+    roof swept up hard at the corners; the low cabin under a rolled roof; and the two-storey 澂观楼 (its own map building,
+    chengguan()) at the stern. The hull is dressed stone in courses down to the pond bed all along. Before this (B217) the
+    bow stopped on the bank and the boat read as a railed hut on land (ISSUES B218)."""
+    x, y = w/2, d/2
+    bow = x+BOW
+    walls = []
+    courses(-x, bow, -y, y, FOOT, 0.10)
+    box('stone', -x, bow, -y, y, 0.10, 0.24)
+    for i in range(int((bow-x+2.6)/0.55)):
+        u = x-2.6+0.27+i*0.55
+        box('stoneLight', u-0.26, u+0.26, -y+0.03, y-0.03, 0.24, 0.25)
+    # The bow deck's stone rail: square posts with capped tops, a slab rail between, open on the land (south) side by the
+    # pavilion where the plank comes aboard.
+    rail = [((x, y-0.1), (bow-0.1, y-0.1)), ((bow-0.1, y-0.1), (bow-0.1, -y+0.1)), ((bow-0.1, -y+0.1), (x+0.9, -y+0.1))]
+    for a, b in rail:
+        n = max(1, round(math.dist(a, b)/0.95))
+        for i in range(n+1):
+            u, v = mix(a, b, i/n)
+            box('stoneLight', u-0.1, u+0.1, v-0.1, v+0.1, 0.25, 0.92)
+            box('stone', u-0.12, u+0.12, v-0.12, v+0.12, 0.92, 0.98)
+        beam('stoneLight', a, b, 0.13, 0.7, 0.82)
+        beam('stone', a, b, 0.1, 0.3, 0.38)
+        walls.append((a, b, 0.98))
+    # A stone bench on the bow.
+    for u in (bow-1.35, bow-0.55):
+        box('stone', u-0.12, u+0.12, -0.3, 0.3, 0.25, 0.62)
+    box('stoneLight', bow-1.6, bow-0.3, -0.42, 0.42, 0.62, 0.72)
+    # Front pavilion.
+    p0, p1 = x-2.55, x+0.05
+    eave = 2.6
+    for u in (p0+0.16, p1-0.16):
+        for v in (-y+0.2, y-0.2):
+            box('lacquer', u-0.075, u+0.075, v-0.075, v+0.075, 0.24, eave)
+    for v in (-y+0.2, y-0.2):
+        box('lacquer', p0+0.1, p1-0.1, v-0.05, v+0.05, 0.58, 0.66)
+        for i in range(9):
+            u = p0+0.3+i*(p1-p0-0.6)/8
+            box('lacquer', u-0.018, u+0.018, v-0.03, v+0.03, 0.24, 0.6)
+        box('shade', p0, p1, v-0.09, v+0.09, eave-0.3, eave)
+        # Carved hanging lattice (挂落) under the eave beam.
+        box('lacquer', p0+0.2, p1-0.2, v-0.03, v+0.03, eave-0.52, eave-0.48)
+        for i in range(12):
+            u = p0+0.25+i*(p1-p0-0.5)/11
+            box('lacquer', u-0.015, u+0.015, v-0.03, v+0.03, eave-0.52, eave-0.3)
+    for u in (p0+0.16, p1-0.16):
+        box('shade', u-0.09, u+0.09, -y+0.12, y-0.12, eave-0.3, eave)
+    # The cabin's front wall in the pavilion's back: lattice doors round an octagonal doorway.
+    box('lacquer', p0+0.02, p0+0.14, -y+0.2, y-0.2, 0.24, 0.42)
+    for v0, v1 in ((-y+0.2, -0.5), (0.5, y-0.2)):
+        box('lacquer', p0+0.03, p0+0.13, v0, v1, 0.42, eave-0.3)
+        for i in range(6):
+            v = v0+0.05+i*(v1-v0-0.1)/5
+            box('shade', p0+0.12, p0+0.15, v-0.02, v+0.02, 0.5, eave-0.4)
+    box('lacquer', p0+0.03, p0+0.13, -0.5, 0.5, 2.0, eave-0.3)
+    shifted((p0+p1)/2, 0, lambda: roof(p1-p0+0.8, d+0.75, eave, 1.1, xieshan=True, sweep_up=0.72))
+    # Cabin (舱): lattice windows down both sides under a lower rolled roof.
+    c0, c1 = -x, p0
+    ce = 2.25
+    for v in (-y+0.14, y-0.14):
+        box('plaster', c0+0.05, c1, v-0.06, v+0.06, 0.24, 0.72)
+        screen(c0+0.1, c1-0.05, v, 0.72, ce-0.2)
+        box('shade', c0, c1, v-0.09, v+0.09, ce-0.22, ce)
+    for u in (c0+0.12, c1):
+        for v in (-y+0.14, y-0.14):
+            box('lacquer', u-0.07, u+0.07, v-0.07, v+0.07, 0.24, ce)
+    box('plaster', c0, c0+0.14, -y+0.14, y-0.14, 0.24, ce)
+    shifted((c0+c1)/2, 0, lambda: roof(c1-c0+0.5, d+0.62, ce, 0.55, hipped=False, gable=((c1-c0)/2, y-0.14), juan=True))
+    # Not boarded: its whole hull is a wall all round (the map's footprint no longer is, the bow being out past it).
+    hull = [(-x, -y), (bow, -y), (bow, y), (-x, y)]
+    walls.extend((a, b, 2.2) for a, b in zip(hull, hull[1:]+hull[:1]))
+    crossing_surface(hull, 0.24, walls)
+
+
+def chengguan(w, d, h):
+    """澂观楼, 香洲's stern (zz_ylj_05: the white two-storey block behind the pavilion): white walls, a round window below,
+    lattice windows in the upper storey, a lean-to eave between the storeys and a swept hip-and-gable roof on top, the
+    highest of the boat's three parts (ISSUES B218)."""
+    x, y = w/2, d/2
+    courses(-x, x, -y, y, FOOT, 0.10)
+    box('stone', -x, x, -y, y, 0.10, 0.24)
+    box('stoneDark', -x+0.05, x-0.05, -y+0.05, y-0.05, 0.24, 0.55)
+    box('plaster', -x+0.08, x-0.08, -y+0.08, y-0.08, 0.55, 2.7)
+    for v in (-y+0.06, y-0.06):
+        box('shade', -0.42, 0.42, v-0.035, v+0.035, 1.15, 1.95)
+        for i in range(5):
+            box('stoneLight', -0.42+i*0.21-0.02, -0.42+i*0.21+0.02, v-0.05, v+0.05, 1.15, 1.95)
+        for z in (1.35, 1.55, 1.75):
+            box('stoneLight', -0.42, 0.42, v-0.05, v+0.05, z-0.02, z+0.02)
+    # The storey eave (腰檐) round the building, then the upper storey set in a little.
+    roof(w+0.7, d+0.7, 2.65, 0.32, sweep_up=0.25)
+    box('plaster', -x+0.25, x-0.25, -y+0.25, y-0.25, 2.65, 4.85)
+    for side in (-1, 1):
+        screen(-x+0.45, x-0.45, side*(y-0.24), 3.25, 4.45)
+        box('lacquer', -x+0.4, x-0.4, side*(y-0.24)-0.07, side*(y-0.24)+0.07, 3.1, 3.25)
+    box('shade', -x+0.2, x-0.2, -y+0.2, y-0.2, 4.6, 4.85)
+    roof(w+0.55, d+0.55, 4.85, 1.0, xieshan=True, sweep_up=0.5)
+
+
+FURONG_OUT = 3.0
+
+
+def furong(w, d, h):
+    """芙蓉榭 (zz_ylj_02, landmarks.md 拙政园 9): a waterside 榭 under a rolled hip-and-gable roof (卷棚歇山) swept up at
+    the corners, its front half out over the pond on stone piers (the map's footprint ends at the water; the half over the
+    water is drawn out past it, FURONG_OUT m), red posts, a lattice seat-rail (美人靠) round the water sides, lattice
+    windows on the land side and a round carved frame (圆光罩) between the room and the water. Before this (B217) it was a
+    red-posted pavilion with a plain hipped roof standing on the bank (ISSUES B218). Local x runs north, y west (the water)."""
+    x, y = w/2, d/2
+    y0, y1 = -y, y+FURONG_OUT
+    walls = []
+    courses(-x, x, y0, y, FOOT, 0.10)
+    box('stone', -x, x, y0, y1, 0.02, 0.24)
+    box('stoneDark', -x-0.03, x+0.03, y, y1+0.03, -0.14, 0.02)
+    # Granite piers, eight-sided, weathered and darker at the waterline (zz q9: square cement-grey posts; B219).
+    for u in (-x+0.25, 0, x-0.25):
+        for v in (y1-0.25, (y1+y)/2):
+            ring8 = [(u+0.17*math.cos(k*math.tau/8+math.pi/8), v+0.17*math.sin(k*math.tau/8+math.pi/8)) for k in range(8)]
+            prism('stoneMoss', ring8, FOOT, -1.2)
+            prism('stoneOld', ring8, -1.2, -0.2)
+            box('stoneOld', u-0.23, u+0.23, v-0.23, v+0.23, -0.2, -0.14)
+    eave = 2.6
+    us = [-x+0.12+i*(2*x-0.24)/3 for i in range(4)]
+    vs = [y0+0.12+i*(y1-y0-0.24)/4 for i in range(5)]
+    for u in us:
+        for v in (vs[0], vs[-1]):
+            box('lacquer', u-0.075, u+0.075, v-0.075, v+0.075, 0.24, eave)
+    for v in vs[1:-1]:
+        for u in (us[0], us[-1]):
+            box('lacquer', u-0.075, u+0.075, v-0.075, v+0.075, 0.24, eave)
+    # The eave beams and hanging lattice round all four sides.
+    for (a, b) in (((us[0], vs[0]), (us[-1], vs[0])), ((us[0], vs[-1]), (us[-1], vs[-1])), ((us[0], vs[0]), (us[0], vs[-1])), ((us[-1], vs[0]), (us[-1], vs[-1]))):
+        beam('shade', a, b, 0.17, eave-0.3, eave)
+        beam('lacquer', a, b, 0.06, eave-0.52, eave-0.47)
+    def seat(a, b):
+        # 美人靠: a plank seat on the low wall and a lattice back leaning out over the water.
+        beam('lacquer', a, b, 0.16, 0.24, 0.48)
+        beam('lacquer', a, b, 0.34, 0.48, 0.54)
+        du, dv = unit(a, b)
+        nx, ny = dv, -du
+        n = max(2, round(math.dist(a, b)/0.16))
+        for i in range(n+1):
+            p = mix(a, b, i/n)
+            q = (p[0]+nx*0.2, p[1]+ny*0.2)
+            face('lacquer', [(p[0]-du*0.02, p[1]-dv*0.02, 0.54), (p[0]+du*0.02, p[1]+dv*0.02, 0.54),
+                             (q[0]+du*0.02, q[1]+dv*0.02, 0.95), (q[0]-du*0.02, q[1]-dv*0.02, 0.95)])
+            face('lacquer', [(q[0]-du*0.02, q[1]-dv*0.02, 0.95), (q[0]+du*0.02, q[1]+dv*0.02, 0.95),
+                             (p[0]+du*0.02, p[1]+dv*0.02, 0.54), (p[0]-du*0.02, p[1]-dv*0.02, 0.54)])
+        beam('lacquer', (a[0]+nx*0.2, a[1]+ny*0.2), (b[0]+nx*0.2, b[1]+ny*0.2), 0.06, 0.92, 0.98)
+        walls.append((a, b, 0.98))
+    # Water sides: the front and the two ends as far as the bank.
+    seat((us[-1], vs[-1]), (us[0], vs[-1]))
+    seat((us[-1], y), (us[-1], vs[-1]))
+    seat((us[0], vs[-1]), (us[0], y))
+    # Land sides: a low wall and lattice windows to the eave.
+    for a, b in (((us[0], y), (us[0], vs[0])), ((us[0], vs[0]), (us[-1], vs[0])), ((us[-1], vs[0]), (us[-1], y))):
+        beam('plaster', a, b, 0.14, 0.24, 0.85)
+        beam('lacquer', a, b, 0.18, 0.85, 0.92)
+        walls.append((a, b, eave))
+        n = max(1, round(math.dist(a, b)/1.1))
+        for i in range(n):
+            p, q = mix(a, b, i/n), mix(a, b, (i+1)/n)
+            if abs(p[0]-q[0]) > abs(p[1]-q[1]):
+                screen(min(p[0], q[0])+0.06, max(p[0], q[0])-0.06, p[1], 0.92, eave-0.32, 'paper')
+            else:
+                turned(lambda: screen(min(p[1], q[1])+0.06, max(p[1], q[1])-0.06, -p[0], 0.92, eave-0.32, 'paper'))
+    # 圆光罩: a carved round frame across the room where the bank was.
+    v = y-0.1
+    r, zc = 1.0, 1.32
+    for k in range(28):
+        a0, a1 = k*math.tau/28, (k+1)*math.tau/28
+        P = [(r*math.cos(a0), zc+r*math.sin(a0)), (r*math.cos(a1), zc+r*math.sin(a1))]
+        Q = [((r+0.14)*math.cos(a0), zc+(r+0.14)*math.sin(a0)), ((r+0.14)*math.cos(a1), zc+(r+0.14)*math.sin(a1))]
+        for side, flip in ((v-0.05, False), (v+0.05, True)):
+            quad = [(P[0][0], side, P[0][1]), (P[1][0], side, P[1][1]), (Q[1][0], side, Q[1][1]), (Q[0][0], side, Q[0][1])]
+            face('lacquer', quad[::-1] if flip else quad)
+        face('lacquer', [(P[0][0], v-0.05, P[0][1]), (P[1][0], v-0.05, P[1][1]), (P[1][0], v+0.05, P[1][1]), (P[0][0], v+0.05, P[0][1])])
+    for u0, u1 in ((-x+0.2, -r-0.14), (r+0.14, x-0.2)):
+        box('lacquer', u0, u1, v-0.04, v+0.04, 0.24, eave-0.3)
+        for i in range(4):
+            z = 0.5+i*0.5
+            box('shade', u0, u1, v-0.05, v+0.05, z-0.02, z+0.02)
+    box('lacquer', -r-0.14, r+0.14, v-0.04, v+0.04, zc+r+0.1, eave-0.3)
+    shifted(0, (y0+y1)/2, lambda: turned(lambda: roof(y1-y0+0.85, 2*x+0.85, eave, 1.15, xieshan=True, juan=True, sweep_up=0.8)))
+    ring = [(us[0]-0.1, y0), (us[-1]+0.1, y0), (us[-1]+0.1, y1), (us[0]-0.1, y1)]
+    crossing_surface(ring, 0.24, walls)
+
+
+def fucui(w, d, h):
+    """浮翠阁 (zz_ylj_07: the octagonal two-storey pavilion high on the hill behind 与谁同坐轩; landmarks.md 拙政园 20): an
+    octagon on a stone plinth raised to the hilltop (the hill's rocks are the garden's rockery stones, landmarks.ts), a
+    lattice ground storey under an octagonal skirt roof, a white upper storey with windows all round and a swept octagonal
+    roof on top. It was a flat-roofed two-storey block before (ISSUES B218)."""
+    r = min(w, d)/2*0.98
+    top = FUCUI_HILL
+    ring8 = [(r*math.cos(i*math.tau/8+math.pi/8), r*math.sin(i*math.tau/8+math.pi/8)) for i in range(8)]
+    prism('stoneDark', [(x*1.08, y*1.08) for x, y in ring8], -0.3, top-0.12)
+    prism('stone', [(x*1.04, y*1.04) for x, y in ring8], top-0.12, top)
+    e1 = top+2.45
+    inner = [(x*0.86, y*0.86) for x, y in ring8]
+    for (x, y), (X, Y) in zip(inner, inner[1:]+inner[:1]):
+        box('lacquer', x-0.07, x+0.07, y-0.07, y+0.07, top, e1)
+        beam('lacquer', (x, y), (X, Y), 0.1, top, top+0.55)
+        beam('paper', (x, y), (X, Y), 0.05, top+0.55, e1-0.4)
+        for k in range(1, 6):
+            p = mix((x, y), (X, Y), k/6)
+            box('timber', p[0]-0.02, p[0]+0.02, p[1]-0.02, p[1]+0.02, top+0.55, e1-0.4)
+        beam('shade', (x, y), (X, Y), 0.16, e1-0.4, e1)
+    roof(2*r+0.9, 2*r+0.9, e1-0.05, 0.45, n=8, sweep_up=0.3)
+    e2 = e1+1.95
+    upper = [(x*0.72, y*0.72) for x, y in ring8]
+    prism('plaster', upper, e1-0.05, e2)
+    for (x, y), (X, Y) in zip(upper, upper[1:]+upper[:1]):
+        m = mix((x, y), (X, Y), 0.5)
+        nx, ny = m[0]*0.06, m[1]*0.06
+        a, b = mix((x, y), (X, Y), 0.22), mix((x, y), (X, Y), 0.78)
+        beam('glass', (a[0]+nx, a[1]+ny), (b[0]+nx, b[1]+ny), 0.03, e1+0.55, e2-0.35)
+        for k in range(5):
+            p = mix(a, b, k/4)
+            box('lacquer', p[0]+nx-0.025, p[0]+nx+0.025, p[1]+ny-0.025, p[1]+ny+0.025, e1+0.55, e2-0.35)
+        for z in (e1+0.55, (e1+e2)/2-0.1, e2-0.35):
+            beam('lacquer', (a[0]+nx, a[1]+ny), (b[0]+nx, b[1]+ny), 0.05, z-0.025, z+0.025)
+    roof(2*r*0.72+1.0, 2*r*0.72+1.0, e2, 1.35, n=8, sweep_up=0.45)
+
+
+FUCUI_HILL = 1.35
+
+
+def garden_house(w, d, h, kind):
+    """The garden's pavilions the map has no name for (程序建筑: the town's generic pavilion, blade-cornered; ISSUES B218),
+    drawn with the garden's own pavilion. (Its unnamed garden halls, style 7, stay the town's.)"""
+    pavilion(w, d, h, 4)
+
+
+GARDEN = WORLD['green'][[WORLD['names'][g['n']] if g.get('n', -1) >= 0 else '' for g in WORLD['green']].index('拙政园')]['p']
+GARDEN = list(zip(GARDEN[::2], GARDEN[1::2]))
+# 34 stands in the street wall at the garden's east end: the east gatehouse (scenicGates.ts) takes its place.
+STREET_GATEHOUSE = 34
+
+
+for index,obj in enumerate(WORLD['buildings']):
     key=WORLD['names'][obj['n']] if 'n' in obj and obj['n']>=0 else ''
     style=SPECS.get(key)
+    xs,ys=obj['p'][::2],obj['p'][1::2]
+    if not key and obj.get('s')==8 and index!=STREET_GATEHOUSE and in_ring(sum(xs)/len(xs),sum(ys)/len(ys),GARDEN):
+        key,style=f'园内{index}','generic'
     if not style: continue
-    points=[local(x,y) for x,y in zip(obj['p'][::2],obj['p'][1::2])]
+    points=[local(x,y) for x,y in zip(xs,ys)]
     CX,CY,TX,TY,w,d=frame(points)
-    if not (-108<CX<125 and 13<CY<145): continue
+    if style!='generic' and not (-108<CX<125 and 13<CY<145): continue
     h=obj['h']
-    if key in PUBLIC_HALLS:
+    wet=over_water(list(zip(xs,ys)))
+    if style=='generic':
+        garden_house(w,d,h,obj['s'])
+    elif key=='浮翠阁':
+        fucui(w,d,h)
+    elif key in PUBLIC_HALLS:
         public_hall(w,d,h,PUBLIC_HALLS[key])
     elif style in ('pavilion','octagon'):
         pavilion(w,d,h,8 if style=='octagon' else 4)
     elif style=='moon':
         moon_pavilion(w,d,h)
+    elif style=='boat':
+        boat(w,d,h)
+    elif key=='澈观楼':
+        chengguan(w,d,h)
+    elif key=='芙蓉榭':
+        furong(w,d,h)
     else:
         hall(w,d,h,style)
+    frames[key]=(CX,CY,TX,TY,w,d)
+
+if '卅六鸳鸯馆' in frames and '十八曼陀罗花馆' in frames:
+    paired_roof()
+    # The round doorway in the white wall by the hall (zz_commons_07): the east wall of a small court before the hall's
+    # east doors, its two ends returning to the hall, so the hall is seen through it and no wall stands loose in the lawn
+    # (zz q21: no round doorway near it; wip shot 12-04: a free-standing slab; ISSUES B220). Laid in the summer hall's
+    # frame (u east, v north); the gate's own frame: x along the wall (north), y across it (west, toward the hall).
+    key = '鸳鸯馆洞门'
+    hx, hy, htx, hty = frames['卅六鸳鸯馆'][:4]
+    COURT_E, GATE_V = 8.3, -0.7
+    CX, CY = hx + htx*COURT_E - hty*0.0 + (-hty)*GATE_V, hy + hty*COURT_E + htx*GATE_V
+    TX, TY = -hty, htx
+    MOON_GATE = (CX, CY)
+    west_moon_gate()
+    court = [((2.94, 0.0), (2.94, COURT_E-5.2)), ((-6.05, 0.0), (-6.05, COURT_E-5.65)), ((-6.05, 0.0), (-2.94, 0.0))]
+    for (a0, b0), (a1, b1) in court:
+        x0, x1, y0, y1 = min(a0, a1)-0.18, max(a0, a1)+0.18, min(b0, b1)-0.18, max(b0, b1)+0.18
+        if a0 == a1:
+            y0, y1 = (y0+0.18 if b0 == 0.0 else y0), y1
+        box('plaster', x0, x1, y0, y1, -0.05, 2.7)
+        box('stoneDark', x0-0.01, x1+0.01, y0-0.01, y1+0.01, -0.05, 0.3)
+        along = a0 != a1
+        for sgn in (-1, 1):
+            if along:
+                face('roof', [(x0-0.08, sgn*0.36, 2.66), (x1+0.08, sgn*0.36, 2.66), (x1+0.08, 0, 2.86), (x0-0.08, 0, 2.86)][::(1 if sgn < 0 else -1)], up=True)
+            else:
+                face('roof', [(sgn*0.36+a0, y0-0.08, 2.66), (sgn*0.36+a0, y1+0.08, 2.66), (a0, y1+0.08, 2.86), (a0, y0-0.08, 2.86)][::(-1 if sgn < 0 else 1)], up=True)
+        # A 漏窗 in the middle of each stretch, both faces: from across the lawn the court's back read as a blank white
+        # box (day-zz-liuting, ISSUES B220).
+        uv = [(0.086, 1.0), (0.5, 1.0), (0.5, 1.69), (0.086, 1.69)]
+        mid = ((x0+x1)/2, (y0+y1)/2)
+        for off in (-0.195, 0.195):
+            d = off + (0.013 if off > 0 else -0.013)
+            if along:
+                box('stoneLight', mid[0]-0.42, mid[0]+0.42, off-0.01, off+0.01, 1.22, 2.06)
+                q = [(mid[0]-0.34, d, 1.3), (mid[0]+0.34, d, 1.3), (mid[0]+0.34, d, 1.98), (mid[0]-0.34, d, 1.98)]
+            else:
+                box('stoneLight', a0+off-0.01, a0+off+0.01, mid[1]-0.42, mid[1]+0.42, 1.22, 2.06)
+                q = [(a0+d, mid[1]-0.34, 1.3), (a0+d, mid[1]+0.34, 1.3), (a0+d, mid[1]+0.34, 1.98), (a0+d, mid[1]-0.34, 1.98)]
+            face('lattice', q, uv=uv)
+            face('lattice', q[::-1], uv=uv[::-1])
+        if along:
+            box('ridge', x0-0.08, x1+0.08, -0.05, 0.05, 2.82, 2.93)
+            box('tileGrey', x0-0.04, x1+0.04, -0.3, 0.3, 2.6, 2.68)
+        else:
+            box('ridge', a0-0.05, a0+0.05, y0-0.08, y1+0.08, 2.82, 2.93)
+            box('tileGrey', a0-0.3, a0+0.3, y0-0.04, y1+0.04, 2.6, 2.68)
+    walkable[key]['walls'] += [[*at(a0, b0), *at(a1, b1), 2.7] for (a0, b0), (a1, b1) in court]
+    print('MOON_GATE', MOON_GATE, TX, TY)
 
 # The old map has the tip of the central promontory and its path. Set the six-sided 荷风四面亭 there.
+wet=False
 key='荷风四面亭'
 CX,CY,TX,TY=-25.15,107.35,1,0
 pavilion(2.6,2.25,3.3,6)
 
-# 小飞虹: red lattice guardrails and the four timber bays over the existing stone bridge.
+# ISSUES B217: the pieces the blind judges missed or misread round the central pond (landmarks.md 拙政园 checklist).
+wet=False
+
+
+def use_frame(name):
+    global CX, CY, TX, TY
+    CX, CY, TX, TY = frames[name][:4]
+    return frames[name][4]/2, frames[name][5]/2
+
+
+def slab_bridge(name, points, width=1.15, deck=0.2, rails=False):
+    """A flat zigzag of stone slabs on stone piers down to the pond bed, each leg its own walkable deck. rails: a low timber
+    rail each side of each leg, stopping short of the turns so no rail crosses the next leg (见山楼, zz_ylj_06)."""
+    global key
+    for i, (a, b) in enumerate(zip(points, points[1:])):
+        key = name if i == 0 else f'{name}{i+1}'
+        du, dv = unit(a, b)
+        a2, b2 = (a[0]-du*width/2, a[1]-dv*width/2), (b[0]+du*width/2, b[1]+dv*width/2)
+        beam('stoneLight', a2, b2, width, deck-0.16, deck)
+        beam('stoneDark', a2, b2, width+0.04, deck-0.2, deck-0.16)
+        for p in (a, b):
+            box('stone', p[0]-0.32, p[0]+0.32, p[1]-0.32, p[1]+0.32, FOOT, deck-0.2)
+        nx, ny = -dv*width/2, du*width/2
+        walls = []
+        if rails:
+            first, last = i == 0, i == len(points)-2
+            s0 = 0.15 if first else width/2+0.35
+            s1 = math.dist(a, b)-(0.15 if last else width/2+0.35)
+            for side in (-1, 1):
+                o = side*(width/2-0.06)
+                p0 = (a[0]+du*s0-dv*o, a[1]+dv*s0+du*o)
+                p1 = (a[0]+du*s1-dv*o, a[1]+dv*s1+du*o)
+                if s1 > s0+0.3:
+                    balustrade(p0, p1, deck, material='timber', top=0.5, every=0.8)
+                    walls.append((p0, p1, deck+0.6))
+        crossing_surface([(a2[0]+nx, a2[1]+ny), (a2[0]-nx, a2[1]-ny), (b2[0]-nx, b2[1]-ny), (b2[0]+nx, b2[1]+ny)], deck, walls)
+
+
+def map_to_frame(x, y):
+    """A map point in the frame set last (use_frame): x along the building's width, y along its depth."""
+    lx, ly = local(x, y)
+    return ((lx-CX)*TX + (ly-CY)*TY, -(lx-CX)*TY + (ly-CY)*TX)
+
+
+# 见山楼: reached over a flat stone bridge from the west bank (zz_ylj_08; the judges read the tower as cut off in the pond).
+# (12-04 第五轮: it lay on the west bank's grass, its piers in a dry ditch, so it read as a slab on the lawn (16, A); now it
+# leaves the tip of the west bank and turns twice over open water to the tower's west side, with low timber rails as in
+# zz_ylj_06; map points, each leg's middle over the pond. ISSUES B221.)
+use_frame('见山阁')
+slab_bridge('见山楼桥', [map_to_frame(*p) for p in ((166.0, 958.7), (168.3, 960.6), (170.4, 959.3), (172.6, 959.9))], rails=True)
+
+# 远香堂: the stone terrace (月台) on the pond side, railed in stone, with the walk along it (zz q14).
+key = '远香堂月台'
+x, y = use_frame('远香堂')
+# A wide stone terrace (月台) out to the pond, one stone balustrade of posts and panels all along its pond edge and down
+# its two ends (zz_commons_06; 第五轮 12: a narrow strip of slabs with a few loose stone posts, ISSUES B221). Its west end
+# stands in the pond, so its base goes down to the pond bed.
+t0, t1 = y, y+3.7
+box('stoneDark', -x-0.35, x+0.35, t0, t1, FOOT, 0.07)
+courses(-x-0.35, x+0.35, t1-0.3, t1, FOOT, 0.07)
+box('stone', -x-0.35, x+0.35, t0, t1, 0.07, 0.17)
+for i in range(int((2*x+0.7)/0.62)):
+    u = -x-0.35+0.31+i*0.62
+    for j in range(5):
+        box('stoneLight', u-0.3, u+0.3, t0+0.02+j*(t1-t0)/5, t0-0.02+(j+1)*(t1-t0)/5, 0.17, 0.18)
+rails = []
+edge = [(-x-0.22, t0+0.5), (-x-0.22, t1-0.13), (x+0.22, t1-0.13), (x+0.22, t0+0.5)]
+for a, b in zip(edge, edge[1:]):
+    balustrade(a, b, 0.17, every=0.9, panel=True)
+    rails.append((a, b, 0.75))
+crossing_surface([(-x-0.35, t0), (x+0.35, t0), (x+0.35, t1), (-x-0.35, t1)], 0.17, rails)
+
+# 海棠春坞: the small walled court in front, white walls with a tiled coping, a doorway under a scroll-shaped (书卷)
+# plaque, crabapple-flower pebble paving and a rockery flower bed (zz q19, landmarks.md 拙政园 海棠春坞).
+key = '海棠春坞庭院'
+CX, CY, TX, TY = 0, 0, 1, 0
+u0, u1, w0, w1 = 25.1, 29.9, 81.4, 85.6
+H = 2.35
+court_walls = []
+
+
+def white_wall(a, b, gap=None):
+    du, dv = unit(a, b)
+    L = math.dist(a, b)
+    spans = [(0, L)] if gap is None else [(0, gap-0.55), (gap+0.55, L)]
+    for s0, s1 in spans:
+        p, q = (a[0]+du*s0, a[1]+dv*s0), (a[0]+du*s1, a[1]+dv*s1)
+        beam('plaster', p, q, 0.24, -0.1, H)
+        beam('stoneDark', p, q, 0.28, -0.1, 0.3)
+        beam('tileGrey', (p[0]-du*0.05, p[1]-dv*0.05), (q[0]+du*0.05, q[1]+dv*0.05), 0.46, H, H+0.1)
+        beam('ridge', p, q, 0.14, H+0.1, H+0.24)
+        court_walls.append((p, q, H+0.2))
+    if gap is not None:
+        g = (a[0]+du*gap, a[1]+dv*gap)
+        beam('plaster', (g[0]-du*0.55, g[1]-dv*0.55), (g[0]+du*0.55, g[1]+dv*0.55), 0.24, 2.15, H)
+        beam('stoneDark', (g[0]-du*0.55, g[1]-dv*0.55), (g[0]+du*0.55, g[1]+dv*0.55), 0.3, 2.07, 2.15)
+        for s in (-1, 1):
+            beam('stoneDark', (g[0]+du*s*0.5, g[1]+dv*s*0.5), (g[0]+du*s*0.55, g[1]+dv*s*0.55), 0.3, 0, 2.15)
+        # 书卷额: a grey brick plaque over the door, its ends rolled like a scroll.
+        nx, ny = -dv, du
+        for side in (-1, 1):
+            c = (g[0]+nx*side*0.14, g[1]+ny*side*0.14)
+            beam('stoneLight', (c[0]-du*0.42, c[1]-dv*0.42), (c[0]+du*0.42, c[1]+dv*0.42), 0.04, 2.25, 2.55)
+            for e in (-1, 1):
+                r = (c[0]+du*e*0.45, c[1]+dv*e*0.45)
+                prism('stone', circle(r[0], r[1], 0.06, 8), 2.22, 2.58)
+
+
+white_wall((u0, w0), (u1, w0))
+white_wall((u0, w0), (u0, w1))
+white_wall((u1, w0), (u1, w1), gap=2.1)
+box('stoneDark', u0+0.12, u1-0.12, w0+0.12, w1, -0.05, 0.035)
+# 花街铺地: the pebble mosaic with its crabapple flowers is a picture the game lays on 'pebble' (zhuozhengVisit.ts
+# pebbleMosaic; uvs in metres). The raised white five-lobed slabs and coloured discs here before read as giant flat
+# decals (both judges, ISSUES B220).
+pv = [(u0+0.12, w0+0.12, 0.037), (u1-0.12, w0+0.12, 0.037), (u1-0.12, w1, 0.037), (u0+0.12, w1, 0.037)]
+face('pebble', pv, up=True, uv=[(x, y) for x, y, _ in pv])
+# The rockery flower bed (湖石花台): a low kerb of old stone; its lake stones are the garden's rockery shapes, set by
+# landmarks.ts (zhuozhengHaitangBed), with flowering shrubs among them (zz q17: seven-sided prisms read as blocks; B219).
+bed = [(u0+0.15, w0+0.15), (u0+2.3, w0+0.15), (u0+2.0, w0+1.0), (u0+0.15, w0+1.25)]
+prism('stoneOld', bed, 0.03, 0.42)
+prism('earth', [(x+(0.06 if x < u0+1 else -0.06), y+(0.06 if y < w0+0.5 else -0.06)) for x, y in bed], 0.42, 0.45)
+# (The flat coloured discs that stood for flowers are gone; the crabapple and shrubs are the game's planting,
+# zhuozhengVisit.ts, ISSUES B220.)
+crossing_surface([(u0+0.12, w0+0.12), (u1-0.12, w0+0.12), (u1-0.12, w1), (u0+0.12, w1)], 0.04, court_walls)
+
+# 枇杷园: the wavy-topped cloud wall (云墙) with its moon gate (晚翠) north of 玲珑馆 (zz q19).
+key = '枇杷园云墙'
+CX, CY, TX, TY = 0, 0, 1, 0
+wy, ua, ub, mg, mr = 82.5, 10.2, 24.0, 17.3, 1.05
+cloud = []
+n = 72
+zc = mr+0.08
+
+
+def under(s):
+    # The wall's foot along it: up over the moon gate's round opening.
+    return zc+math.sqrt(mr*mr-(s-mg)**2) if abs(s-mg) < mr else -0.1
+
+
+for i in range(n):
+    s0, s1 = ua+(ub-ua)*i/n, ua+(ub-ua)*(i+1)/n
+    if s0 < mg-mr < s1: s1 = mg-mr
+    if s0 < mg+mr < s1: s0 = mg+mr
+    top0 = 2.2+0.55*math.sin((s0-ua)/(ub-ua)*math.tau*2.2)
+    top1 = 2.2+0.55*math.sin((s1-ua)/(ub-ua)*math.tau*2.2)
+    for v, flip in ((wy-0.12, False), (wy+0.12, True)):
+        quad = [(s0, v, under(s0)), (s1, v, under(s1)), (s1, v, top1), (s0, v, top0)]
+        if abs((s0+s1)/2-mg) < mr:
+            # The wall below the round opening's middle, outside the circle (the lower corners).
+            low = [(s0, v, -0.1), (s1, v, -0.1), (s1, v, zc-math.sqrt(max(0, mr*mr-(s1-mg)**2))), (s0, v, zc-math.sqrt(max(0, mr*mr-(s0-mg)**2)))]
+            face('plaster', low[::-1] if flip else low)
+        face('plaster', quad[::-1] if flip else quad)
+    face('tileGrey', [(s0, wy-0.24, top0), (s1, wy-0.24, top1), (s1, wy+0.24, top1), (s0, wy+0.24, top0)], up=True)
+    face('ridge', [(s0, wy-0.08, top0+0.12), (s1, wy-0.08, top1+0.12), (s1, wy+0.08, top1+0.12), (s0, wy+0.08, top0+0.12)], up=True)
+    for v in (wy-0.24, wy+0.24):
+        face('ridge', [(s0, v, top0-0.05), (s1, v, top1-0.05), (s1, v, top1), (s0, v, top0)])
+        face('ridge', [(s0, v, top0), (s1, v, top1), (s1, v, top1-0.05), (s0, v, top0-0.05)])
+# The wall's pieces stop at the gate's edges and rise over its round top above, so the opening is real; a grey stone
+# ring frames it on both faces and lines its reveal.
+for j in range(28):
+    a0, a1 = j*math.tau/28, (j+1)*math.tau/28
+    face('stone', [(mg+mr*math.cos(a0), wy-0.125, zc+mr*math.sin(a0)), (mg+mr*math.cos(a1), wy-0.125, zc+mr*math.sin(a1)),
+                   (mg+mr*math.cos(a1), wy+0.125, zc+mr*math.sin(a1)), (mg+mr*math.cos(a0), wy+0.125, zc+mr*math.sin(a0))])
+for v in (wy-0.125, wy+0.125):
+    for j in range(28):
+        a0, a1 = j*math.tau/28, (j+1)*math.tau/28
+        ring = [(mg+mr*math.cos(a0), v, zc+mr*math.sin(a0)), (mg+mr*math.cos(a1), v, zc+mr*math.sin(a1)),
+                (mg+(mr+0.12)*math.cos(a1), v, zc+(mr+0.12)*math.sin(a1)), (mg+(mr+0.12)*math.cos(a0), v, zc+(mr+0.12)*math.sin(a0))]
+        face('stone', ring if v < wy else ring[::-1])
+walls_cloud = [((ua, wy), (mg-mr, wy), 2.2), ((mg+mr, wy), (ub, wy), 2.2)]
+crossing_surface([(mg-mr, wy-0.3), (mg+mr, wy-0.3), (mg+mr, wy+0.3), (mg-mr, wy+0.3)], 0.02, walls_cloud)
+
+# 涵青亭: the half pavilion against the east wall at the far end of the central pond, open to the water (zz q22).
+key = '涵青亭'
+CX, CY, TX, TY = 30.6, 97.3, 1, 0
+box('stone', -0.95, 0.85, -1.5, 1.5, -0.3, 0.17)
+hq = []
+for v in (-1.32, 1.32):
+    box('stone', -0.88, -0.66, v-0.11, v+0.11, 0.17, 0.3)
+    box('lacquer', -0.83, -0.71, v-0.06, v+0.06, 0.28, 2.55)
+    hq.append(((-0.83, v-0.06), (-0.71, v+0.06), 2.55))
+box('lacquer', -0.83, 0.8, -1.38, -1.26, 2.3, 2.5)
+box('lacquer', -0.83, 0.8, 1.26, 1.38, 2.3, 2.5)
+box('lacquer', -0.85, -0.69, -1.32, 1.32, 2.3, 2.5)
+# The two side seats (坐槛): a low plastered base under a timber board, not a lone rail from post to wall that read as a
+# stick poking out of the post (day-zz-hanqing2, 第五轮 A; ISSUES B221).
+for v in (-1.32, 1.32):
+    box('plaster', -0.76, 0.82, v-0.1, v+0.1, 0.17, 0.42)
+    box('lacquer', -0.8, 0.82, v-0.15, v+0.15, 0.42, 0.5)
+    hq.append(((-0.8, v), (0.82, v), 0.5))
+# The wall it leans on runs on either side, a stretch of garden wall under a tiled coping with a lattice window each
+# side, not a lone board (zz q26, ISSUES B220).
+# (As tall as the garden's east wall, 4.3 m, so the half roof's ridge (3.55 m) meets the wall's face below its coping; at
+# 3.55 m the ridge ran into the coping and read as the roof stuck through the wall's top, 第五轮 A; ISSUES B221.)
+HQ_TOP = 4.3
+box('plaster', 0.82, 1.06, -3.0, 3.6, -0.1, HQ_TOP)
+box('stoneDark', 0.8, 1.08, -3.0, 3.6, -0.1, 0.35)
+for sgn in (-1, 1):
+    face('roof', [(0.94+sgn*0.36, -3.05, HQ_TOP-0.05), (0.94+sgn*0.36, 3.65, HQ_TOP-0.05), (0.94, 3.65, HQ_TOP+0.17), (0.94, -3.05, HQ_TOP+0.17)], up=True)
+    face('ridge', [(0.94+sgn*0.36, -3.05, HQ_TOP-0.13), (0.94+sgn*0.36, 3.65, HQ_TOP-0.13), (0.94+sgn*0.36, 3.65, HQ_TOP-0.05), (0.94+sgn*0.36, -3.05, HQ_TOP-0.05)][::sgn])
+box('tileGrey', 0.8, 1.08, -3.05, 3.65, HQ_TOP-0.13, HQ_TOP-0.05)
+box('ridge', 0.88, 1.0, -3.05, 3.65, HQ_TOP+0.15, HQ_TOP+0.25)
+for v in (-2.2, 2.7):
+    for side in (0.81, 1.07):
+        box('stoneLight', side-0.01, side+0.01, v-0.42, v+0.42, 1.25, 2.1)
+        box('shade', side-0.006, side+0.006, v-0.34, v+0.34, 1.33, 2.02)
+        # 漏窗: the halls' lattice picture on both faces, not a black hole in the wall (wip shot 12-04, ISSUES B220).
+        d = -0.013 if side < 0.9 else 0.013
+        q = [(side+d, v-0.34, 1.33), (side+d, v+0.34, 1.33), (side+d, v+0.34, 2.02), (side+d, v-0.34, 2.02)]
+        uv = [(0.086, 1.0), (0.5, 1.0), (0.5, 1.69), (0.086, 1.69)]
+        face('lattice', q, uv=uv)
+        face('lattice', q[::-1], uv=uv[::-1])
+shifted(0.82, 0, lambda: roof(3.6, 3.6, 2.55, 0.85, n=4, half=True, sweep_up=0.16))
+crossing_surface([(-0.95, -1.5), (0.82, -1.5), (0.82, 1.5), (-0.95, 1.5)], 0.17, hq+[((0.82, -3.0), (0.82, 3.6), HQ_TOP), ((1.06, -3.0), (1.06, 3.6), HQ_TOP)])
+
+# 小飞虹: a covered timber bridge, red-brown lattice rails and posts that ride the arched stone deck the town draws
+# (zz q14 both judges: the rails stood at fixed heights and sank into the hump, so it read as a dry stone crossing;
+# ISSUES B219). DECK is the town's walking height along the bridge line, every 0.05 of its length from its SW end
+# (Terrain.heightAt sampled 12-04; the deck runs on 1.35 lengths, past the NE end of the road line).
 key='小飞虹桥'
 obj=next(o for o in WORLD['roads'] if o.get('n',-1)>=0 and WORLD['names'][o['n']]==key)
 a,b=[local(x,y) for x,y in zip(obj['p'][::2],obj['p'][1::2])]
 CX,CY=(a[0]+b[0])/2,(a[1]+b[1])/2
 w=math.dist(a,b);TX,TY=(b[0]-a[0])/w,(b[1]-a[1])/w
+DECK=[0.18,0.198,0.251,0.335,0.441,0.56,0.681,0.793,0.887,0.953,0.986,0.987,0.973,0.946,0.907,0.859,0.801,0.736,
+      0.666,0.594,0.521,0.451,0.385,0.325,0.274,0.232,0.202,0.185]
+def deck(t):
+    f=min(max((t/w+0.5)/0.05,0),len(DECK)-1.001)
+    i=int(f)
+    return DECK[i]+(DECK[i+1]-DECK[i])*(f-i)
+def strip(material,t0,t1,y,half,lo0,hi0,lo1,hi1):
+    """A board along the bridge between t0 and t1, its bottom and top rising with the deck."""
+    A,B=(t0,deck(t0)),(t1,deck(t1))
+    q=lambda t,z,dy:(t,y+dy,z)
+    for dy in (-half,half):
+        pts=[q(t0,A[1]+lo0,dy),q(t1,B[1]+lo1,dy),q(t1,B[1]+hi1,dy),q(t0,A[1]+hi0,dy)]
+        face(material,pts if dy>0 else pts[::-1])
+    face(material,[q(t0,A[1]+hi0,-half),q(t0,A[1]+hi0,half),q(t1,B[1]+hi1,half),q(t1,B[1]+hi1,-half)][::-1])
+    face(material,[q(t0,A[1]+lo0,-half),q(t1,B[1]+lo1,-half),q(t1,B[1]+lo1,half),q(t0,A[1]+lo0,half)][::-1])
+T0,T1=-w/2+0.25,w/2+0.85*w*0.25
+EAVE=3.15
 for y in (-1.11,1.11):
-    for i in range(5):
-        t=-w/2+0.22+(w-0.44)*i/4
-        box('lacquer',t-0.061,t+0.061,y-0.061,y+0.061,0.2,2.65)
-    box('lacquer',-w/2,w/2,y-0.048,y+0.048,0.86,0.93)
-    box('lacquer',-w/2,w/2,y-0.038,y+0.038,0.46,0.51)
-    for i in range(17):
-        t=-w/2+0.15+i*(w-0.3)/16
-        box('lacquer',t-0.019,t+0.019,y-0.032,y+0.032,0.48,0.87)
-roof(w+0.64,2.83,2.62,0.74)
+    bays=6
+    for i in range(bays+1):
+        t=T0+(T1-T0)*i/bays
+        box('lacquer',t-0.065,t+0.065,y-0.065,y+0.065,deck(t)-0.05,EAVE+0.03)
+    n=max(2,round((T1-T0)/0.34))
+    for i in range(n):
+        t0,t1=T0+(T1-T0)*i/n,T0+(T1-T0)*(i+1)/n
+        strip('lacquer',t0,t1,y,0.075,0.84,0.97,0.84,0.97)
+        strip('lacquer',t0,t1,y,0.06,0.05,0.16,0.05,0.16)
+        strip('lacquer',t0,t1,y,0.04,0.48,0.53,0.48,0.53)
+        # the deck's timber facing: a red-brown fascia over the stone deck's edge and its low kerb (canals.ts
+        # XIAOFEIHONG_KERB), just outside the deck's side wall (hw 1.25 + 0.26)
+        strip('lacquer',t0,t1,1.53 if y>0 else -1.53,0.025,-0.36,0.14,-0.36,0.14)
+        for k in (0.25,0.75):
+            t=t0+(t1-t0)*k
+            box('lacquer',t-0.024,t+0.024,y-0.04,y+0.04,deck(t)+0.16,deck(t)+0.84)
+    # a beam and hanging lattice frieze (挂落) under the eave between the posts
+    box('lacquer',T0,T1,y-0.07,y+0.07,EAVE-0.26,EAVE-0.12)
+    for i in range(int((T1-T0)/0.22)):
+        t=T0+0.11+i*0.22
+        box('lacquer',t-0.014,t+0.014,y-0.03,y+0.03,EAVE-0.5,EAVE-0.26)
+    box('lacquer',T0,T1,y-0.03,y+0.03,EAVE-0.52,EAVE-0.48)
+shifted((T0+T1)/2,0,lambda: roof(T1-T0+0.64,2.83,EAVE,0.74))
 
 key='与谁同坐轩'
 CX,CY=WEST['fan']['center']
 outward=math.radians(WEST['fan']['outwardDegrees'])
 TX,TY=math.sin(outward),-math.cos(outward)
-fan_pavilion()
+lifted(FAN_LIFT,fan_pavilion)
+fan_seat()
 key='笠亭'
 CX,CY=WEST['hat']['center']
 TX,TY=1,0
@@ -761,6 +1765,11 @@ water_corridor()
 for (key,material),(verts,polys) in parts.items():
     mesh=bpy.data.meshes.new(key)
     mesh.from_pydata(verts,[],polys)
+    if (key,material) in UVS:
+        layer=mesh.uv_layers.new(name='UVMap')
+        table=UVS[(key,material)]
+        for loop in mesh.loops:
+            layer.data[loop.index].uv=table.get(loop.vertex_index,(0,0))
     mesh.update()
     obj=bpy.data.objects.new(key,mesh)
     bpy.context.collection.objects.link(obj)

@@ -464,6 +464,12 @@ export class Crowd {
   private islandAt: (x: number, y: number) => boolean = () => false;
   /** The game's clock (minutes), for the dance hall's hours (main.ts sets it each frame). */
   minutes = 12 * 60;
+  /** Places shut at a time of day (the gardens after closing, scenicGates.ts gardensShut; ISSUES B220): no one is set walking there. */
+  shut: ((x: number, y: number, minutes: number) => boolean) | null = null;
+  private isShut(e: GraphEdge): boolean {
+    const p = e.line.pts, m = (p.length >> 2) << 1;
+    return !!this.shut && this.shut(p[m], p[m + 1], this.minutes);
+  }
   private halls: { way: HallWay; come: number; go: number; pair: Look | null }[] = [];
   private queues: { line: QueueLine; admit: number; join: number; nextTour: number }[] = [];
   /** The day of the week (0 Sunday), for the museum's Mondays (main.ts sets it with the clock). */
@@ -1011,7 +1017,7 @@ export class Crowd {
     for (const id of this.graph.nodes[node].edges) {
       const e = this.graph.edges[id];
       if (e === p.leg.edge || e.a === e.b) continue;
-      if (this.canWalk(e)) options.push({ edge: e, dir: e.a === node ? 1 : -1 });
+      if (this.canWalk(e) && !this.isShut(e)) options.push({ edge: e, dir: e.a === node ? 1 : -1 });
       else if (this.junctionLink(e)) {
         // On past a link inside the junction (a short stretch of road all carriageway between two close nodes, no
         // pavement of its own): to the streets at its far end, as anyone walks on round a corner. Without it the
@@ -1285,7 +1291,7 @@ export class Crowd {
   private refreshCandidates(px: number, py: number): void {
     const list: { edge: GraphEdge; from: number; to: number; weight: number }[] = [];
     this.graph.forEachNear(px, py, SPAWN_RADIUS, (edge, s, d) => {
-      if (edge.line.length < 4) return;
+      if (edge.line.length < 4 || this.isShut(edge)) return;
       // The chord of the street inside the radius, around its closest point.
       const half = Math.sqrt(Math.max(0, SPAWN_RADIUS * SPAWN_RADIUS - d * d));
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
