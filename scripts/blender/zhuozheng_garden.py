@@ -1602,11 +1602,19 @@ for i in range(int((2*x+0.7)/0.62)):
     for j in range(5):
         box('stoneLight', u-0.3, u+0.3, t0+0.02+j*(t1-t0)/5, t0-0.02+(j+1)*(t1-t0)/5, 0.17, 0.18)
 rails = []
-edge = [(-x-0.22, t0+0.5), (-x-0.22, t1-0.13), (x+0.22, t1-0.13), (x+0.22, t0+0.5)]
+# Its two ends open by the hall for the steps down to the walk on either side (zz_commons_06: the step at the hall's
+# corner, the rail beyond it); the rail ran on to 0.5 m off the hall and the south-bank walk went through it (B224).
+edge = [(-x-0.22, t0+1.3), (-x-0.22, t1-0.13), (x+0.22, t1-0.13), (x+0.22, t0+1.3)]
 for a, b in zip(edge, edge[1:]):
     balustrade(a, b, 0.17, every=0.9, panel=True)
     rails.append((a, b, 0.75))
 crossing_surface([(-x-0.35, t0), (x+0.35, t0), (x+0.35, t1), (-x-0.35, t1)], 0.17, rails)
+# One stone step outside each opening, half the terrace's height (zz_commons_06; B224 盲看: the opening was a bare edge).
+for side, name in ((-1, '西'), (1, '东')):
+    lo, hi = sorted((side*(x+0.35), side*(x+0.71)))
+    box('stone', lo, hi, t0+0.05, t0+1.25, -0.05, 0.085)
+    key = '远香堂月台踏步' + name
+    crossing_surface([(lo, t0+0.05), (hi, t0+0.05), (hi, t0+1.25), (lo, t0+1.25)], 0.085, [])
 
 # 海棠春坞: the small walled court in front, white walls with a tiled coping, a doorway under a scroll-shaped (书卷)
 # plaque, crabapple-flower pebble paving and a rockery flower bed (zz q19, landmarks.md 拙政园 海棠春坞).
