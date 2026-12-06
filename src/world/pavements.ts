@@ -57,6 +57,16 @@ export function walkWidth(e: { k: RoadClass; w: number; s?: RoadStandard | null;
   return 0;
 }
 
+/** Whether the point is within `r` of the polyline. */
+function nearLine(p: ArrayLike<number>, x: number, y: number, r: number): boolean {
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const dx = p[i + 2] - p[i], dy = p[i + 3] - p[i + 1], l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (y - p[i + 1]) * dy) / l2));
+    if (Math.hypot(p[i] + dx * t - x, p[i + 1] + dy * t - y) < r) return true;
+  }
+  return false;
+}
+
 /** Street trees that stand in tree pits (树池) when they grow on a pavement. */
 const PIT_TREES = new Set<number>([TreeKind.Plane, TreeKind.PlaneStreet, TreeKind.Camphor, TreeKind.CamphorStreet, TreeKind.Ginkgo, TreeKind.GinkgoGoldStreet, TreeKind.Osmanthus]);
 const PIT = 1.2;
@@ -140,6 +150,10 @@ export class Pavements {
       // (Nor inside a junction, between a divided cross street's carriageways: RoadGraph.insideJunction, R88.)
       if (graph.insideJunction(e)) continue;
       leg.edge = e;
+      // None on a low slab footbridge (平江河's, a half-metre rise in steps, B238): it is steps and slabs from side to side,
+      // and the pieces on land at its ends stood out past its corners as raised slabs (积庆桥, b238 pj-jiqing, B239).
+      graph.point(leg, e.line.length / 2, 0, a);
+      if (terrain.decks.some((d) => d.plateau && d.rise < 1 && nearLine(d.line.pts, a[0], a[1], 0.5))) continue;
       const fold = folded(e);
       const onRoad = (x: number, y: number) => inOther(x, y, e) || (fold && inSelf(x, y, e));
       const L = e.line.length, half = e.w / 2;

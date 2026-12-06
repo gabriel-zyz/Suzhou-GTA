@@ -223,7 +223,8 @@ export const PEOPLE: Character[] = [
     top: { p: 'fishvest', c: '#5b6446', c2: '#d8d4c8' }, sleeve: 'long', sleeveColor: '#d8d4c8', bottom: 'pants', bottomColor: KHAKI, shoe: 'boot', shoeColor: '#4a3a2c', props: ['camera'], roles: { walk: 1 } },
   { id: 'flowerGranny', name: '卖白兰花的阿婆', sex: 'f', age: 'old', scale: 0.88, build: 'thin', skin: SKIN.warm, hair: 'bun', hairColor: HAIR.grey, hat: 'headscarf', hatColor: '#2c4a78', face: { wrinkles: true },
     top: { p: 'bluePrint', c: '#2c4a78', c2: '#eef0f2' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'bluePrint', c: '#2c4a78', c2: '#eef0f2' }, bottom: 'pants', bottomColor: '#25272b', shoe: 'cloth', shoeColor: '#1e1e1e', hold: 'flowers', roles: { walk: 0.8 } },
-  { id: 'boatwoman', name: '船娘', sex: 'f', age: 'adult', scale: 0.93, skin: SKIN.mid, hair: 'bun', hairColor: HAIR.black, hat: 'headscarf', hatColor: '#2c4a78', face: { lips: '#b9555f' },
+  // (A straw 斗笠 over the blue-print kerchief's place: pj_commons_13 _37 平江河, B238.)
+  { id: 'boatwoman', name: '船娘', sex: 'f', age: 'adult', scale: 0.93, skin: SKIN.mid, hair: 'bun', hairColor: HAIR.black, hat: 'douli', hatColor: '#d9c08a', face: { lips: '#b9555f' },
     top: { p: 'bluePrint', c: '#2c4a78', c2: '#eef0f2' }, sleeve: 'long', sleeveColor: '#ffffff', sleeveFabric: { k: 'bluePrint', c: '#2c4a78', c2: '#eef0f2' },
     bottom: 'pants', bottomColor: '#ffffff', bottomFabric: { k: 'bluePrint', c: '#2c4a78', c2: '#eef0f2' }, shoe: 'cloth', shoeColor: '#1e1e1e', roles: { walk: 0.3, rower: 3 } },
   { id: 'boatman', name: '船夫', sex: 'm', age: 'adult', scale: 0.98, skin: SKIN.tan, hair: 'short', hairColor: HAIR.black, hat: 'sunhat', hatColor: '#c9ad73', face: { stubble: true },

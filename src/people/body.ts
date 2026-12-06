@@ -519,8 +519,8 @@ function hairShape(kind: HairKind, d: Detail): THREE.BufferGeometry | null {
 
 // ---------- hats (white where the instance colour shows, other colours baked in) ----------
 
-export type HatKind = 'cap' | 'helmet' | 'hardhat' | 'sunhat' | 'bucket' | 'chef' | 'guard' | 'flatcap' | 'visor' | 'headscarf' | 'headband';
-export const HAT_KINDS: HatKind[] = ['cap', 'helmet', 'hardhat', 'sunhat', 'bucket', 'chef', 'guard', 'flatcap', 'visor', 'headscarf', 'headband'];
+export type HatKind = 'cap' | 'helmet' | 'hardhat' | 'sunhat' | 'bucket' | 'chef' | 'guard' | 'flatcap' | 'visor' | 'headscarf' | 'headband' | 'douli';
+export const HAT_KINDS: HatKind[] = ['cap', 'helmet', 'hardhat', 'sunhat', 'bucket', 'chef', 'guard', 'flatcap', 'visor', 'headscarf', 'headband', 'douli'];
 
 const halfDisc = (r: number, seg: number) => new THREE.CylinderGeometry(r, r, 0.012, seg, 1, false, -Math.PI / 2, Math.PI);
 
@@ -573,6 +573,13 @@ export function hatGeometry(kind: HatKind, d: Detail): THREE.BufferGeometry {
       box(R * 0.32, R * 1.3, R * 0.04).rotateX(0.25).rotateZ(0.2).translate(R * 0.12, -R * 0.1, -R * 1.1),
       box(R * 0.28, R * 1.0, R * 0.04).rotateX(0.25).rotateZ(-0.25).translate(-R * 0.14, -R * 0.0, -R * 1.08),
     ]), W);
+    // 斗笠: a broad shallow cone of plaited straw, a binding round its rim and a tip (平江河's boatwomen, pj_commons_13 _37; B238).
+    case 'douli': return merge([
+      paint(new THREE.ConeGeometry(R * 3.0, R * 1.35, seg + 6, 1, true).translate(0, R * 1.2, 0), W),
+      paint(new THREE.ConeGeometry(R * 3.0, R * 1.35, seg + 6, 1, true).rotateX(Math.PI).scale(1, -1, 1).translate(0, R * 1.2 - 0.004, 0), W),
+      paint(new THREE.TorusGeometry(R * 3.0, 0.012, 4, seg + 6).rotateX(Math.PI / 2).translate(0, R * 0.53, 0), '#8c7348'),
+      paint(new THREE.CylinderGeometry(R * 0.5, R * 0.95, R * 0.55, seg).translate(0, R * 0.62, 0), W),
+    ]);
     case 'headscarf': return paint(merge([
       new THREE.SphereGeometry(R * 1.12, seg, 7, 0, TAU, 0, 0.62 * P).scale(HS[0], HS[1], HS[2]).rotateX(-0.3),
       sphere(R * 0.22, 8, 6).translate(0, -R * 0.35, -R * 1.05),

@@ -825,6 +825,40 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
         add('同侧并排两道栏', x, y, `${roadName(best?.e)}：${r.what}和${q.what}相隔 ${across.toFixed(2)} m 并排`);
       }
     });
+    // A bank railing beside a grass strip's kerb wall along the same water (B240): the strip's raised kerb is the edge
+    // already, a railing a metre behind or before it is a second one, the grass between them (平江路 south mouth on 干将河,
+    // b239 pj-smouth, posts and kerb staggered over each other). Not the benches (they are seats along the kerb's line).
+    {
+      const kerbs = [];
+      for (const q of world.green) if (q.k === 0) for (let i = 0; i < q.p.length; i += 2) { const j = (i + 2) % q.p.length; kerbs.push([q.p[i], q.p[i + 1], q.p[j], q.p[j + 1]]); }
+      const kg = new Map();
+      kerbs.forEach((c, n) => { const kk = key(Math.floor((c[0] + c[2]) / 2 / G), Math.floor((c[1] + c[3]) / 2 / G)); (kg.get(kk) ?? kg.set(kk, []).get(kk)).push(n); });
+      const seenK = new Set();
+      // (平江路's landmark range only, 25 m: town-wide 1325 such pairs along the moat's and canals' grass verges, most of
+      // them flat lawns with no raised kerb, not looked at; ISSUES B240, 待办 ⑤.)
+      const pjN = world.names.indexOf('平江路'), pjS = [];
+      for (const q of world.roads) if (q.n === pjN) for (let i = 0; i + 3 < q.p.length; i += 2) pjS.push(q.p.slice(i, i + 4));
+      const sd = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)); return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+      for (const r of g.banks.rails) {
+        if (r.bench) continue;
+        if (!pjS.some((q) => sd((r.ax + r.bx) / 2, (r.ay + r.by) / 2, ...q) < 25)) continue;
+        const L = Math.hypot(r.bx - r.ax, r.by - r.ay);
+        if (L < 0.5) continue;
+        const ux = (r.bx - r.ax) / L, uy = (r.by - r.ay) / L, mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+        for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const m of kg.get(key(Math.floor(mx / G) + di, Math.floor(my / G) + dj)) ?? []) {
+          const [ax, ay, bx, by] = kerbs[m], Lq = Math.hypot(bx - ax, by - ay);
+          if (Lq < 0.5 || Math.abs(((bx - ax) * ux + (by - ay) * uy) / Lq) < Math.cos(Math.PI / 9)) continue;
+          const qx = (ax + bx) / 2, qy = (ay + by) / 2, across = Math.abs(-(qx - r.ax) * uy + (qy - r.ay) * ux);
+          if (across < 0.25 || across > RAIL_PAIR) continue;
+          const s0 = (ax - r.ax) * ux + (ay - r.ay) * uy, s1 = (bx - r.ax) * ux + (by - r.ay) * uy;
+          if (Math.min(L, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1)) < RAIL_OVERLAP) continue;
+          const kk = `${Math.round(mx / 6)},${Math.round(my / 6)}`;
+          if (seenK.has(kk)) continue;
+          seenK.add(kk);
+          add('同侧并排两道栏', mx, my, `河岸栏杆和草带矮墙相隔 ${across.toFixed(2)} m 并排`);
+        }
+      }
+    }
     // A bank railing's piece run across a ladder up the bank (修A, ISSUES P63): the railing opens over every ladder
     // (canals.ts addCanalStone, LADDER_OPEN); a piece whose any point along the bank comes within LADDER_SPAN of one
     // stands across its grab rails, a frame in the way of anyone climbing out (3.6 m piece at (1257.0,-677.7)).
@@ -847,7 +881,20 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 900) pjSegs.push(r.p.slice(i, i + 4));
     const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
     const nearPj = (x, y) => pjSegs.some((s) => segD(x, y, ...s) < 25);
-    const closers = [...g.banks.rails.map((r) => [r.ax, r.ay, r.bx, r.by])];
+    // (Each piece by its footprint as drawn, its four sides, B241: the bank's line beside a piece's end trimmed back from a
+    // corner is open, though the piece's listed line once ran on to the corner.)
+    // A piece closes a point of the bank's line within 0.15 m of its ends along it and from 0.3 m on the water side of
+    // its line (a row of benches lined up on one chord stands up to 0.1 m off the bank's own line) to its back; a corner
+    // post, within 0.25 m of its outline (it stands in the corner a bench's depth in, B241).
+    const closers = g.banks.rails.map((r) => {
+      const L = Math.hypot(r.bx - r.ax, r.by - r.ay) || 1, ux = (r.bx - r.ax) / L, uy = (r.by - r.ay) / L;
+      if (r.nx == null) return (x, y) => segD(x, y, r.ax, r.ay, r.bx, r.by) < 0.15;
+      if (r.i0 === 0 && Math.abs(r.i1 - L) < 1e-3) {
+        const p = [[r.ax, r.ay], [r.bx, r.by], [r.bx - r.nx * r.i1, r.by - r.ny * r.i1], [r.ax - r.nx * r.i1, r.ay - r.ny * r.i1]];
+        return (x, y) => p.some((q, i) => segD(x, y, ...q, ...p[(i + 1) % 4]) < 0.25);
+      }
+      return (x, y) => { const t = (x - r.ax) * ux + (y - r.ay) * uy, d = -((x - r.ax) * r.nx + (y - r.ay) * r.ny); return t > -0.15 && t < L + 0.15 && d > -0.3 && d < r.i1; };
+    });
     const landings = (world.rowBoats ?? []).flatMap((b) => [b.landing, b.pier].filter(Boolean));
     const seen = new Set();
     const ring = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
@@ -855,27 +902,131 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     const houseIn = (x, y) => nearHouses.some((b) => ring(b.p, x, y));
     const bankWalls = [];
     for (let i = 0, sw = world.streetWalls ?? []; i + 4 < sw.length; i += 5) bankWalls.push(sw.slice(i, i + 4));
+    // (A grass strip's kerb wall along the water is the edge too: 干将河's north bank at 平江路's south end, B240.)
+    const grass = world.green.filter((q) => q.k === 0 && q.p.some((v, i) => i % 2 === 0 && v > 300 && v < 650 && q.p[i + 1] > -90 && q.p[i + 1] < 920)).map((q) => q.p);
+    const inGrass = (x, y) => grass.some((p) => ring(p, x, y));
+    // Along each piece every 0.2 m (B240: a gap of under a metre between a bench's end and a bridge's corner went
+    // unseen, the whole piece let off for a deck within 1.5 m of its middle; 积庆桥头 b239 pj-jqhead).
     for (const r of g.terrain.banks) {
       if (r.underDeck || r.passable) continue;
       const L = Math.hypot(r.bx - r.ax, r.by - r.ay);
-      if (L < 0.4) continue;
+      if (L < 0.2) continue;
       const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
       if (!nearPj(mx, my)) continue;
-      const lx = mx - r.nx * 1.0, ly = my - r.ny * 1.0;
-      let onStreet = false;
-      graph.forEachNear(lx, ly, 12, (e, _s, d) => { if (d < e.w / 2 + 3) onStreet = true; });
-      if (!onStreet) continue;
-      // (A house's or yard's wall going down into the water is the edge itself: canals.ts walled, onWall.)
-      if ([[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseIn(mx + dx, my + dy)) || bankWalls.some((c) => segD(mx, my, ...c) < 1.0)) continue;
-      if (closers.some((c) => segD(mx, my, ...c) < 0.6)) continue;
-      if ([[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([dx, dy]) => g.terrain.deckAt(mx + dx, my + dy))) continue;
-      if (g.banks.riverSteps.some((p) => Math.hypot(p.x - mx, p.y - my) < (p.r ?? 1) + 1.5) || g.banks.ladders.some((p) => Math.hypot(p.x - mx, p.y - my) < 1.2)) continue;
-      if (landings.some(([x, y]) => Math.hypot(x - mx, y - my) < 6)) continue;
-      const k = `${Math.round(mx / 3)},${Math.round(my / 3)}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      add('水边没栏没凳', mx, my, `平江河岸 ${L.toFixed(1)} m 一段挨着街，没有栏杆、条石凳或桥栏`);
+      let open = 0, ox = 0, oy = 0;
+      const n = Math.max(1, Math.ceil(L / 0.2));
+      for (let k = 0; k <= n; k++) {
+        const x = r.ax + ((r.bx - r.ax) * k) / n, y = r.ay + ((r.by - r.ay) * k) / n;
+        const lx = x - r.nx * 1.0, ly = y - r.ny * 1.0;
+        let onStreet = false;
+        graph.forEachNear(lx, ly, 12, (e, _s, d) => { if (d < e.w / 2 + 3) onStreet = true; });
+        // (Or a strip of walkable land under 2 m across between two waters, land a quarter and 0.6 m in: the basin's jetty,
+        // a metre in is water on its other side, the test above never looked at it, its point stood open, b240 pj-bay,
+        // B241. All walkable land off the streets, as canals.ts edged takes it, finds 8 more old places, ISSUES 待办 ⑤.)
+        if (!onStreet && !g.terrain.inWater(x - r.nx * 0.25, y - r.ny * 0.25) && !g.terrain.inWater(x - r.nx * 0.6, y - r.ny * 0.6)
+          && [1.0, 1.5, 2.0].some((k) => g.terrain.inWater(x - r.nx * k, y - r.ny * k))) onStreet = true;
+        const closed = !onStreet
+          // (A house's or yard's wall going down into the water is the edge itself: canals.ts walled, onWall.)
+          || [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseIn(x + dx, y + dy)) || bankWalls.some((c) => segD(x, y, ...c) < 1.0)
+          || closers.some((c) => c(x, y))
+          // (A deck within 0.6 m: it is drawn some 0.25 m out past its line, and benches and parapets keep their whole
+          // footprint 0.2 m off that, canals.ts PJ_DECK_MARGIN, B241; where the deck meets the bank aslant, the back
+          // corner keeps the piece's end that bit further off along the bank.)
+          || [[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6], [0.42, 0.42], [0.42, -0.42], [-0.42, 0.42], [-0.42, -0.42]].some(([dx, dy]) => g.terrain.deckAt(x + dx, y + dy))
+          || g.banks.riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < (p.r ?? 1) + 0.5) || g.banks.ladders.some((p) => Math.hypot(p.x - x, p.y - y) < 1.2)
+          || landings.some(([px, py]) => Math.hypot(px - x, py - y) < 6)
+          || [0.6, 1.0, 1.5].some((k) => inGrass(x - r.nx * k, y - r.ny * k));
+        if (!closed) { if (!open) { ox = x; oy = y; } open += L / n; }
+        if ((closed || k === n) && open >= 0.3) {
+          const k2 = `${Math.round(ox / 3)},${Math.round(oy / 3)}`;
+          if (!seen.has(k2)) { seen.add(k2); add('水边没栏没凳', ox, oy, `平江河岸 ${open.toFixed(1)} m 一段挨着街，没有栏杆、条石凳或桥栏`); }
+        }
+        if (closed) open = 0;
+      }
     }
+    // 平江路's bank furniture as drawn (B241; 盲看 b240): one thing on a stretch of bank, a bench, a low slab parapet or a
+    // railing, not two run into each other (pj-ting two benches staggered on a jogging bank, pj-shade2 benches round 苏军桥's
+    // south corner, pj-sujun-boat a parapet's end into a bench's); none within 0.2 m of a bridge's deck (积庆桥头 pj-jqhead,
+    // a parapet run in under the half-metre bridge's slab); none on a house. Footprints from canals.ts (BankRail i0–i1).
+    {
+      const feet = g.banks.rails.filter((r) => r.nx != null && nearPj((r.ax + r.bx) / 2, (r.ay + r.by) / 2)).map((r) => {
+        const lx = -r.nx, ly = -r.ny;
+        return { r, what: r.bench ? '条石凳' : r.wing ? '条石矮栏' : '栏杆', pts: [[r.ax + lx * r.i0, r.ay + ly * r.i0], [r.bx + lx * r.i0, r.by + ly * r.i0], [r.bx + lx * r.i1, r.by + ly * r.i1], [r.ax + lx * r.i1, r.ay + ly * r.i1]] };
+      });
+      // How far two convex outlines run into each other (the least overlap over their edges' normals; ≤ 0 apart).
+      const pen = (A, B) => {
+        let least = Infinity;
+        for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+          const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % 4], l = Math.hypot(x1 - x0, y1 - y0);
+          if (l < 1e-6) continue;
+          const nx = -(y1 - y0) / l, ny = (x1 - x0) / l;
+          const pa = A.map(([x, y]) => x * nx + y * ny), pb = B.map(([x, y]) => x * nx + y * ny);
+          least = Math.min(least, Math.min(Math.max(...pa), Math.max(...pb)) - Math.max(Math.min(...pa), Math.min(...pb)));
+        }
+        return least;
+      };
+      const seenF = new Set();
+      const once = (x, y, what) => { const k = `${Math.round(x / 2)},${Math.round(y / 2)},${what.slice(0, 6)}`; if (!seenF.has(k)) { seenF.add(k); add('同侧并排两道栏', x, y, what); } };
+      feet.forEach((a, i) => {
+        for (let j = i + 1; j < feet.length; j++) {
+          const b = feet[j];
+          if (Math.abs(a.r.ax - b.r.ax) > 6 || Math.abs(a.r.ay - b.r.ay) > 6) continue;
+          // (Two pieces of the town's railing meeting at a corner share its post.)
+          if (!a.r.bench && !a.r.wing && !b.r.bench && !b.r.wing) continue;
+          const p = pen(a.pts, b.pts);
+          if (p > 0.02) once((a.r.bx + b.r.ax) / 2, (a.r.by + b.r.ay) / 2, `凳栏相叠：平江河岸${a.what}和${b.what}叠进 ${p.toFixed(2)} m`);
+          // Two on the same side 0.08–0.4 m apart, with nothing in between that opens the edge (a bridge, steps, a ladder,
+          // a house): a gap in the wall's top (pj-ting b240: a parapet stopped 0.19 m short of the bench, the coping
+          // showing; the sampling above lets a piece's ends off 0.15 m each way, so it never saw it). Benches stand
+          // BENCH.gap 0.03 apart. Only along a straight stretch (within 14°, as canals.ts layPj lines pieces up): at a
+          // corner the pieces stand broken, their inset corners apart by design.
+          // (Nor a corner's post, set clear of both pieces beside it, canals.ts layPj.)
+          const post = (r) => r.wing && r.i0 === 0;
+          if (a.r.nx * b.r.nx + a.r.ny * b.r.ny < 0.97 || p > 0 || post(a.r) || post(b.r)) continue;
+          let gap = Infinity, gx = 0, gy = 0, hx = 0, hy = 0;
+          for (const [P, Q] of [[a.pts, b.pts], [b.pts, a.pts]]) for (const [x, y] of P) for (let k = 0; k < 4; k++) {
+            const d = segD(x, y, ...Q[k], ...Q[(k + 1) % 4]);
+            if (d < gap) { gap = d; gx = x; gy = y; const [q0, q1] = [Q[k], Q[(k + 1) % 4]], dx = q1[0] - q0[0], dy = q1[1] - q0[1], u = Math.max(0, Math.min(1, ((x - q0[0]) * dx + (y - q0[1]) * dy) / (dx * dx + dy * dy || 1))); hx = q0[0] + u * dx; hy = q0[1] + u * dy; }
+          }
+          if (gap < 0.08 || gap > 0.4) continue;
+          // (Unless a third piece stands in it: 积庆桥东 (519,215), two banks' lines 0.2 m apart, each with its railing.)
+          const mx = (gx + hx) / 2, my = (gy + hy) / 2;
+          if (feet.some((f) => f !== a && f !== b && Math.abs(f.r.ax - mx) < 8 && Math.abs(f.r.ay - my) < 8 && f.pts.some((q, k) => segD(mx, my, ...q, ...f.pts[(k + 1) % 4]) < 0.06))) continue;
+          if ([[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]].some(([dx, dy]) => g.terrain.deckAt(gx + dx, gy + dy)) || houseIn(gx, gy)
+            || g.banks.riverSteps.some((s) => Math.hypot(s.x - gx, s.y - gy) < (s.r ?? 1) + 0.5) || g.banks.ladders.some((s) => Math.hypot(s.x - gx, s.y - gy) < 1.2)) continue;
+          if (!seen.has(`gap${Math.round(gx * 2)},${Math.round(gy * 2)}`)) { seen.add(`gap${Math.round(gx * 2)},${Math.round(gy * 2)}`); add('水边没栏没凳', gx, gy, `凳栏之间断口：平江河岸${a.what}和${b.what}隔 ${gap.toFixed(2)} m`); }
+        }
+        // Its outline every 0.1 m, and 0.2 m out from it all round, on no deck; its middle and corners in no house.
+        const [p0, p1, p2, p3] = a.pts, L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), ux = (p1[0] - p0[0]) / (L || 1), uy = (p1[1] - p0[1]) / (L || 1);
+        const lx = -a.r.nx, ly = -a.r.ny;
+        let under = null;
+        // (0.45 m round the footprint: a deck is drawn some 0.25 m out past its own line's half width, the slab's side and
+        // its parapet; 积庆桥 #110 hw 4, side at 4.18–4.25.)
+        for (let s = -0.45; s <= L + 0.45 && !under; s += 0.1) for (let d = a.r.i0 - 0.45; d <= a.r.i1 + 0.45 + 1e-6; d += 0.1) {
+          const x = a.r.ax + ux * s + lx * d, y = a.r.ay + uy * s + ly * d;
+          if (g.terrain.deckAt(x, y)) { under = [x, y]; break; }
+        }
+        if (under) once(under[0], under[1], `伸进桥下：平江河岸${a.what}离桥面不到 0.2 m`);
+        const mid = [(p0[0] + p2[0]) / 2, (p0[1] + p2[1]) / 2];
+        if ([mid, p0, p1, p2, p3].some(([x, y]) => houseIn(x, y))) once(mid[0], mid[1], `搁在墙上：平江河岸${a.what}压进房子`);
+      });
+    }
+  }
+
+  // ----- 8c. 平江河's boats lying still (一级清单第 12 项, B240): each one's whole outline as drawn (tyres, blunt ends) on
+  // open water, under no deck, a hand clear of every bank's line, and no two overlapping. 盲看 b239: awnings over the
+  // bank's wall and a bow in the jetty (pj-pier, pj-bay), five side by side at the landing closer than a boat's width.
+  {
+    const M = await vite.ssrLoadModule('/src/world/pjMoorings.ts');
+    const { hulls } = M.pjMooredHulls(world, g.terrain, g.banks.riverSteps, () => 0.5);
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)); return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    hulls.forEach((h, i) => {
+      const pts = M.hullOutline(h);
+      const dry = pts.find(([x, y]) => !g.terrain.inWater(x, y) || g.terrain.deckAt(x, y));
+      const bank = g.terrain.banks.find((b) => Math.abs(b.ax - h.x) < 12 && Math.abs(b.ay - h.y) < 12 && pts.some(([x, y]) => segD(x, y, b.ax, b.ay, b.bx, b.by) < 0.1));
+      if (dry || bank) add('停船压岸或叠船', h.x, h.y, `平江河停着的船${dry ? `外廓 (${dry.map((v) => v.toFixed(1)).join(',')}) 不在水上或在桥下` : '外廓贴进驳岸'}`);
+      for (let j = i + 1; j < hulls.length; j++) if (M.hullsClash(h, hulls[j], 0)) add('停船压岸或叠船', (h.x + hulls[j].x) / 2, (h.y + hulls[j].y) / 2, '平江河两条停着的船外廓叠在一起');
+    });
   }
 
   // ----- 9. nothing standing on a pitch, a court, a track or in a parking bay (丁3, ISSUES B189) -----

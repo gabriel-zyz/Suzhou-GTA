@@ -63,6 +63,11 @@ export function junctionFills(roads: RoadData[], elevated: ReadonlySet<number> =
     if (!n.ends || n.arms.length < 2) continue;
     const asphalt = n.arms.filter((a) => { const s = standardOf(a.r)!; return !isPaved(s) && !a.r.hb; });
     if (!asphalt.length) continue;
+    // A street's own short piece on into a car street, closed to cars as the street is (平江路's #3049 across 干将东路's
+    // pavement, its paving's end and the piece's asphalt meeting near square): no fill. Its hull took in the paving's head,
+    // over which it showed (盲看 b237 南口「沥青压在石板头上」), and the balls' row there stopped short on it (ball-gaps;
+    // ISSUES B239).
+    if (n.arms.length === 2 && n.arms[0].r.n === n.arms[1].r.n && (n.arms[0].r.n ?? -1) >= 0 && n.arms.every((a) => a.r.k === RoadClass.Pedestrian)) continue;
     // Lanes into a paved street that carries on across (观前街 at 邵磨针巷, 平江路, 宫巷: RoadGraph.pavedAcross):
     // the paving covers the mouth and the lanes stop at its edge. A fill there would show over the paving,
     // the asphalt's polygon offset outweighing its few millimetres below (ISSUES R54).

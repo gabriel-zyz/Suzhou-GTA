@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BuildingData, WorldData } from './types';
 import { LAMPS } from './night';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // What the landmark fronts drawn over a house share (daoxiang.ts, guanqianTileShop.ts): the house's front on its street,
 // and boxes and panels in that front's frame (u along it left to right as one faces it, v out from the wall, z up).
@@ -122,6 +123,25 @@ export function lampLit(m: THREE.MeshLambertMaterial, key: string): THREE.MeshLa
   };
   m.customProgramCacheKey = () => key;
   return m;
+}
+
+/**
+ * The red lanterns lit after dark (B238; pj_commons_11, _45, _47): a shell a hair outside each shopfront lantern's globe
+ * (shopfronts.ts drawProp 'lantern', drawn in the shop's kit, where only the room light's 0.38 reaches it and it stayed
+ * a dull red at night), in the same red by day and glowing warm red with the street lamps.
+ */
+export function buildLanternGlow(spots: readonly number[]): THREE.InstancedMesh {
+  const top = new THREE.CylinderGeometry(0.168, 0.168, 0.17, 10, 1, true).translate(0, 0.085, 0);
+  const bottom = new THREE.CylinderGeometry(0.106, 0.106, 0.17, 10, 1, true).translate(0, -0.085, 0);
+  const geo = mergeGeometries([top, bottom])!;
+  const m = lampLit(new THREE.MeshLambertMaterial({ color: new THREE.Color(0xd12a1e), emissive: new THREE.Color('#ff4a24'), emissiveIntensity: 1.25 }), 'lantern-glow');
+  const n = spots.length / 3, mesh = new THREE.InstancedMesh(geo, m, Math.max(1, n));
+  const mat = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) mesh.setMatrixAt(i, mat.makeTranslation(spots[i * 3], spots[i * 3 + 2], -spots[i * 3 + 1]));
+  mesh.count = n;
+  mesh.computeBoundingSphere();
+  mesh.name = 'lanternGlow';
+  return mesh;
 }
 
 /** Glyphs side by side on clear, one to a cell. */

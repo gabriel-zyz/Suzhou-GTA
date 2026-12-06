@@ -152,6 +152,8 @@ export function pjDice(s: Shop, k: number): number {
 /** Its frames' browns, old dark to fresh honey; the door leaves' tints over the atlas's light brown. */
 const PJ_FRAMES = [0x8f6844, 0x5e3f28, 0x6e4a2e, 0xa07650];
 const PJ_LEAVES = [0xffffff, 0xd2b597, 0xb08a68, 0xe9d9c4];
+/** 平江路's glazed leaves' timber: honey, chestnut, light oak (B240). */
+const PJ_GLAZED = [0xa9784a, 0x8a5a36, 0xc09a6c];
 
 function frameColor(s: Shop): number {
   if (s.look?.pj) return PJ_FRAMES[Math.floor(pjDice(s, 0) * PJ_FRAMES.length)];
@@ -301,11 +303,22 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
       // 平江路 (ISSUES B234; pj_commons_05 _26 _28): timber lattice doors (木格门) in a light to mid brown, or the shop's
       // boards (排门板) standing in the opening either side, the middle two taken down; a lattice transom over the door.
       // (Boards or lattice, and the leaves' brown, by the shop's place: B236.)
-      const n = o.leaves ?? 6, pw = W / n, boards = pjDice(s, 1) < 0.34, tint = PJ_LEAVES[Math.floor(pjDice(s, 2) * PJ_LEAVES.length)];
+      // (B240, 判官 12-07 第 9 项: the east side read all dark square lattice. A third of them glazed leaves instead, a
+      // light timber frame round a glass pane over a boarded foot, pj_commons_26 _28.)
+      const n = o.leaves ?? 6, pw = W / n, kind = pjDice(s, 1), boards = kind < 0.3, glazed = kind >= 0.3 && kind < 0.62, tint = PJ_LEAVES[Math.floor(pjDice(s, 2) * PJ_LEAVES.length)];
       const head = Math.min(top - 0.05, 2.35);
       for (let i = 0; i < n; i++) {
         const m = o0 + pw * (i + 0.5);
         if (m > o.d0 && m < o.d1) continue;
+        if (glazed) {
+          const wood = PJ_GLAZED[Math.floor(pjDice(s, 2) * PJ_GLAZED.length)], a = m - pw / 2 + 0.006, b = m + pw / 2 - 0.006;
+          ext.box(m, DZ, pw - 0.012, 0.05, 0, 0.75, wood);
+          ext.box(m, DZ, pw - 0.012, 0.05, head - 0.1, head, wood);
+          for (const x of [a + 0.035, b - 0.035]) ext.box(x, DZ, 0.07, 0.05, 0.75, head - 0.1, wood);
+          ext.box(m, DZ, pw - 0.012, 0.05, 1.55, 1.6, wood);
+          pane(a + 0.07, b - 0.07, 0.75, head - 0.1, DZ - 0.01);
+          continue;
+        }
         ext.box(m, DZ, pw - 0.012, 0.05, 0, head, tint, { front: boards ? Tile.PjBoards : Tile.PjLattice, back: boards ? Tile.PjBoards : Tile.PjLattice });
       }
       if (head < top - 0.1) {
@@ -528,6 +541,8 @@ export class ShopFronts {
   /** Walls round what stands outside, as WallCollider.addSolid takes them. */
   readonly colliders: number[] = [];
   private readonly placed = new Map<number, Placed[]>();
+  /** The red lanterns' globes, (map x, y, height of the middle) each, for their glow after dark (frontKit buildLanternGlow, B238). */
+  readonly lanterns: number[] = [];
   private readonly obstacles = new Map<string, Obstacle[]>();
   readonly stats = { shops: 0, props: 0, dropped: 0, bikes: 0, signs: 0 };
 
@@ -559,6 +574,11 @@ export class ShopFronts {
           this.addWalls(s, out);
         }
         if (p.type === 'lightbox') this.lightboxSigns(s, p, lookFor);
+        if (p.type === 'lantern') {
+          // (drawProp 'lantern': the globe from top − 0.4 to top − 0.06, drawn from the ground a step under the floor.)
+          const [x, y] = toMap(s, p.x, p.z);
+          this.lanterns.push(x, y, s.floor - STEP + p.y! - 0.23);
+        }
         if (p.type === 'bike') {
           const [x, y] = toMap(s, p.x, p.z);
           world.vehicles.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, Math.atan2(-s.ny, -s.nx), 1, Math.floor(hash01(s.seed + p.x) * 8));

@@ -46,6 +46,12 @@ const onlyArg = args.find((a) => a.startsWith('--only='))?.slice(7).split(',').f
 const seeds = args.find((a) => a.startsWith('--seeds='))?.slice(8);
 const jsonOut = args.find((a) => a.startsWith('--json='))?.slice(7);
 const diffOld = args.find((a) => a.startsWith('--diff='))?.slice(7);
+// (Unknown flags stop here: `--diff 旧 新` used to fall through and rerun the whole check, B240.)
+{
+  const flags = ['--quick', '--update', '--headed', '--detail', '--help', '-h', '--kill-stale', '--fresh'];
+  const bad = args.filter((a) => a.startsWith('-') ? !flags.includes(a) && !/^--(only|seeds|json|diff)=/.test(a) : !diffOld);
+  if (bad.length) { console.error(`[check] 不认识的参数：${bad.join(' ')}。比两次结果要写 --diff=旧.json 新.json；--help 列全部参数。`); process.exit(2); }
+}
 const BASELINE = 'scripts/check-baseline.json';
 import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 

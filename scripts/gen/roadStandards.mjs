@@ -577,8 +577,11 @@ export function roadStandards(soFar) {
       stats.cut++;
     }
     // 平江路's own crossings of the side canals' mouths: low slab bridges level with the street (新桥, 全景 2015-07: the
-    // street runs on over it with a low parapet), not stone humps; no boat goes up the side canals.
-    for (const r of pingjiang.mid) if (r.b) { r.fb = 1; stats.flat = (stats.flat ?? 0) + 1; }
+    // street runs on over it with a low parapet), not stone humps; no boat goes up the side canals. All along it, not
+    // only from 干将路 to 白塔东路: north of 白塔东路 its two crossings (传芳巷's canal mouth, and the canal before 东北街
+    // at its north mouth) had stayed humps with a flight up and down across the street's whole width (判官 12-07 第 14
+    // 项「北口一段整幅宽高台阶」; pj_pano_东北街口_2019: the street runs flat into 东北街; B238).
+    for (const r of pingjiang.own) if (r.b) { r.fb = 1; stats.flat = (stats.flat ?? 0) + 1; }
     // 苏军桥 (南显子巷) and 潘家桥 (东潘儒巷, north of 白塔东路): single stone arches, a flight of steps up either side
     // (平江路一级清单第 7 项, ISSUES B234; pj_commons_14 _20, 市志 2018《平江河上的老桥》), not the level slab bridges of the
     // others. 1.7 m up at the crown: its flights (twice that each) come down on the cobbles short of 平江路 (5 m of land

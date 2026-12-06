@@ -1235,7 +1235,20 @@ function stelePavilion(k: Kit): void {
     c.fillStyle = '#f0f0ea';
     for (let i = 0; i < 9; i++) { c.fillRect(W * 0.12, H2 * (0.08 + i * 0.1), W * (0.5 + rnd(i + 3) * 0.35), H2 * 0.035); }
   } });
-  k.box(-U - 1.4, -U - 1.0, -1.2, -0.8, -0.05, 2.3, DARK_STONE, 0, true);
+  // (B240, 判官 12-07 第 9 项「南口一个黑方块」: the column's back and sides had no board, a navy block from the
+  // pavement side; the post in dark stone read as a black box. Its back carries the map too, and the post is the town's
+  // grey granite with a cap and a carved band.)
+  k.board({ u: U + 1.125, w: -1.09, v: 0.6, width: 0.42, height: 1.9, facing: 1, draw: (c, W, H2) => {
+    c.fillStyle = '#22324a'; c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#e9e4d2'; c.fillRect(W * 0.1, H2 * 0.08, W * 0.8, H2 * 0.4);
+    c.fillStyle = '#f0f0ea';
+    for (let i = 0; i < 4; i++) c.fillRect(W * 0.12, H2 * (0.56 + i * 0.1), W * (0.5 + rnd(i + 11) * 0.35), H2 * 0.035);
+  } });
+  k.box(U + 0.86, U + 1.39, -1.44, -1.06, 2.7, 2.78, STONE);
+  k.box(-U - 1.4, -U - 1.0, -1.2, -0.8, -0.05, 2.0, STONE, Facade.Granite, true);
+  k.box(-U - 1.36, -U - 1.04, -1.16, -0.84, 1.2, 1.5, STONE_WARM);
+  k.box(-U - 1.46, -U - 0.94, -1.26, -0.74, 2.0, 2.12, STONE);
+  k.box(-U - 1.3, -U - 1.1, -1.1, -0.9, 2.12, 2.32, STONE);
 }
 
 /**

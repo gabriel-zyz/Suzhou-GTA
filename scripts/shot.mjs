@@ -123,6 +123,8 @@ try {
   for (const s of shots) {
     const [x, y, h] = s.eye, [tx, ty, th] = s.at;
     await evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); g.traffic.reset?.(); g.crowd.reset?.(); })()`);
+    // A shot named for the rower ("…rower…"): 平江河's first tour boat put under way at the point looked at (B240).
+    if (s.name.includes('rower')) await evaluate(`window.__game.boats.showTourAt?.(${tx}, ${ty}, ${x}, ${y})`);
     // A few seconds for the streamed parts (signs, shop interiors) to come in round the new spot.
     for (let k = 0; k < 8; k++) {
       await evaluate(`(() => { const c = window.__game.camera; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`);

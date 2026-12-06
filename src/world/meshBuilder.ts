@@ -162,6 +162,14 @@ export class MeshBuilder {
     for (let i = mark + 1; i < this.pos.n; i += 3) this.pos.a[i] += dy;
   }
 
+  /** Turns the normals of everything added since `mark` out from a centre: a round thing smooth-shaded (the stone balls, B238). */
+  roundFrom(mark: number, c: THREE.Vector3): void {
+    for (let i = mark; i + 2 < this.pos.n; i += 3) {
+      const x = this.pos.a[i] - c.x, y = this.pos.a[i + 1] - c.y, z = this.pos.a[i + 2] - c.z, l = Math.hypot(x, y, z) || 1;
+      this.nor.a[i] = unit(x / l); this.nor.a[i + 1] = unit(y / l); this.nor.a[i + 2] = unit(z / l);
+    }
+  }
+
   /**
    * Adds a triangle. When `facing` is given the winding is flipped if needed
    * so the face normal points along it. `surface.uv` holds the 3 vertices' uvs.

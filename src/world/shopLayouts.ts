@@ -602,8 +602,10 @@ class Room {
   }
 
   stool(x: number, z: number, color = RED, seat = 0.46): void {
-    this.k.cyl(x, z, 0.16, seat - 0.04, seat, color, 8);
-    this.k.cyl(x, z, 0.03, 0, seat - 0.04, STEEL, 4);
+    // (Seat and stem a little stouter: a sitter's thighs hid the seat and a 3 cm grey stem vanished, she looked to
+    // hover over the base, 照相馆 b240 pj-m3, B241.)
+    this.k.cyl(x, z, 0.18, seat - 0.04, seat, color, 8);
+    this.k.cyl(x, z, 0.05, 0, seat - 0.04, STEEL, 6);
     this.k.box(x, z, 0.3, 0.3, 0, 0.02, STEEL);
   }
 

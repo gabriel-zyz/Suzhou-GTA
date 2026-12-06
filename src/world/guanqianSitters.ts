@@ -45,7 +45,7 @@ function mulberry(seed: number): () => number {
 }
 
 interface Sitter { look: Look; pose: Pose; x: number; yaw: number; sway: number }
-interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[] }
+interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[]; len?: number }
 
 export class GuanqianSitters {
   private readonly benches: Bench[] = [];
@@ -81,10 +81,15 @@ export class GuanqianSitters {
    * place, seat people the same way, facing the river. `top` is the seat's map height.
    */
   addPingjiang(spots: readonly { x: number; y: number; face: number; len: number }[], top: number): void {
+    const kept: { x: number; y: number }[] = [];
     for (const s of spots) {
       const h = Math.sin(Math.round(s.x * 2) * 12.9898 + Math.round(s.y * 2) * 78.233) * 43758.5453;
       if (h - Math.floor(h) > 0.4) continue;
-      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face, spell: -1, sitters: [] });
+      // (Not on the bench end to end with one already sat on: a sitter at each touching end sat shoulder to shoulder and
+      // one's hat brim went through the other's head, b237 pj-mid; ISSUES B238.)
+      if (kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < s.len / 2 + 1.4)) continue;
+      kept.push(s);
+      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face, spell: -1, sitters: [], len: s.len });
     }
   }
 
@@ -93,9 +98,11 @@ export class GuanqianSitters {
     const rng = mulberry(Math.floor(b.x * 73.1) * 9973 + Math.floor(b.y * 37.7) * 131 + spell * 7919);
     b.sitters = [];
     if (rng() >= busy(minutes)) return;
-    const two = rng() < 0.4;
-    // (Clear of the arm rests at ±0.8 m: a body is some 0.3 m to its elbow, B233 blind look.)
-    const spots = two ? [-0.42 + (rng() - 0.5) * 0.06, 0.42 + (rng() - 0.5) * 0.06] : [(rng() - 0.5) * 0.5];
+    const two = rng() < 0.4 && (b.len === undefined || b.len >= 2);
+    // (Clear of the arm rests at ±0.8 m: a body is some 0.3 m to its elbow, B233 blind look. On 平江路's longer stone
+    // benches two sit further apart, a wide hat's brim clear of the other's head: B238.)
+    const gap = b.len !== undefined ? Math.min(0.62, b.len / 2 - 0.35) : 0.42;
+    const spots = two ? [-gap + (rng() - 0.5) * 0.06, gap + (rng() - 0.5) * 0.06] : [(rng() - 0.5) * Math.min(0.5, (b.len ?? 1.5) - 0.9)];
     for (const x of spots) {
       let look = randomLook(rng);
       for (let k = 0; k < 6; k++) {

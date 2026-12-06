@@ -25,6 +25,7 @@ import { Terrain, WATER_LEVEL } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps, lanternsAshore } from './world/props';
 import { Signs, signGlows } from './world/signs';
 import { ShopFronts, STEP } from './world/shopfronts';
+import { buildLanternGlow } from './world/frontKit';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
 import { keepWalkwaysClear } from './world/walkways';
@@ -52,7 +53,7 @@ import { GuanqianSitters, guanqianBusy } from './world/guanqianSitters';
 import { buildMeiluo } from './world/meiluo';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
-import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangBackWalls, pingjiangSigns } from './world/pingjiang';
+import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangGate, buildPingjiangBackWalls, pingjiangSigns, pingjiangShadeTrees } from './world/pingjiang';
 import { buildLandmarks, loadZhuozhengRocks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
@@ -472,6 +473,9 @@ async function main(): Promise<void> {
   // People on a belt (its bus stop islands) stand a kerb up, as on the pavements.
   terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || belts.contains(x, y) || pads.contains(x, y) }, PAVEMENT_TOP);
   const planting = belts.planting();
+  // (平江路's riverside row grown into one shade, B239: before the trunks are made things to hit and the trees drawn.)
+  const shade = pingjiangShadeTrees(world, terrain);
+  console.info(`[pingjiang] riverside trees: ${shade.grown} grown, ${shade.added} added`);
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
   // Shop floors a step (STEP) above the pavement outside the door, the threshold slab drawn with the door (shopfronts.ts,
@@ -486,6 +490,9 @@ async function main(): Promise<void> {
   // the parked vehicles and the lightboxes' lettering the signs, so both are planned before those.
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
+  // The shopfront lanterns glowing after dark (B238).
+  scene.add(buildLanternGlow(fronts.lanterns));
+  console.info(`[fronts] lanterns ${fronts.lanterns.length / 3}`);
   const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
   let riverSteps: RiverStep[] = [];
@@ -566,6 +573,9 @@ async function main(): Promise<void> {
   // 平江路 (B234): the floors over its timber shopfronts, the warm strip under its banks' copings after dark, 寿安桥's posts.
   const pjFronts = buildPingjiangFronts(world, shops, (x, y) => terrain.heightAt(x, y)), pjPosts = buildPingjiangPosts(terrain);
   walls.addSolid(pjPosts.userData.colliders ?? []);
+  const pjGate = buildPingjiangGate(world, terrain);
+  walls.addSolid(pjGate.userData.colliders ?? []);
+  scene.add(pjGate);
   scene.add(pjFronts, pjPosts, buildPingjiangNight(world, terrain), buildPingjiangGalleries(world, terrain), buildPingjiangBackWalls(world, terrain), buildPingjiangBanners(pjBanners, (x, y) => terrain.heightAt(x, y)));
   scene.add(
     fringes,

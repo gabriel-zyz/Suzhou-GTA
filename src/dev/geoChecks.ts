@@ -365,6 +365,16 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
         for (let i = 0; i + 1 < spans.length; i += 2) {
           for (let s = spans[i]; s <= spans[i + 1]; s += 1) {
             sampleSide(d.line, s, (side ? 1 : -1) * d.hw, out);
+            // (A parapet with open water beyond it, no deck there, closes no roadway: a lane's width drawn out over a side
+            // canal's mouth is not a way anyone drives, 平江路's 新桥 over 大新桥巷's canal, B240.)
+            // (Its ends run 0.3 m on past the water to meet the bank's coping, so the water is looked for half a metre
+            // either way along.)
+            const far = [0, 0];
+            const wetBeyond = (ds: number) => {
+              sampleSide(d.line, Math.min(Math.max(s + ds, 0), d.line.length), (side ? 1 : -1) * (d.hw + 0.4), far);
+              return terrain.inWater(far[0], far[1]) && !terrain.deckAt(far[0], far[1]);
+            };
+            if (d.pjSlab && (wetBeyond(0) || wetBeyond(-0.5) || wetBeyond(0.5))) continue;
             // (Past the end of a street, beyond the middle of the junction it ends in, is not its roadway: B57.)
             let e = false;
             graph.forEachNear(out[0], out[1], 16, (o: GraphEdge, at: number, dd: number) => {

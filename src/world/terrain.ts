@@ -356,12 +356,25 @@ export function deckHeight(d: Deck, s: number): number {
     return DECK_BASE + d.rise * Math.min(Math.max(g, 0), 1);
   }
   if (d.plateau) {
+    // (平江河's half-metre slab bridges: a straight flight of even steps up to the level slab, B238 — the eased curve
+    // gave treads of every depth, read as a wedge of a ramp, 判官 12-07 第 7 项.)
+    if (d.rise < 1) {
+      const run = pjFlight(d.rise), g = s < d.s0 ? 1 - (d.s0 - s) / run : s > d.s1 ? 1 - (s - d.s1) / run : 1;
+      return DECK_BASE + d.rise * Math.min(Math.max(g, 0), 1);
+    }
     const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
     return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(g, 0), 1)))) / 2;
   }
   const f = s <= d.crest ? s / d.crest : (L - s) / (L - d.crest);
   return DECK_BASE + (d.rise * (1 - Math.cos(Math.PI * Math.min(Math.max(f, 0), 1)))) / 2;
 }
+
+/**
+ * 平江河's half-metre slab bridges (B238): three even risers at each end, a tread of PJ_TREAD each (pj_commons_19 建新巷,
+ * granite steps up to the slab); the flight's length for a deck `rise` high.
+ */
+export const PJ_RISERS = 3, PJ_TREAD = 0.34;
+export const pjFlight = (rise: number): number => (rise > 0 ? PJ_RISERS * PJ_TREAD : 0);
 
 /** Length of a level deck's slope at each end (Deck.ends): DECK_RAMP, or half a short deck. */
 export function deckRamp(d: Deck): number {
@@ -1486,6 +1499,33 @@ export class Terrain {
     });
     this.openJoins();
     this.clearRoadways(roads);
+    this.pjSlabRails();
+  }
+
+  /**
+   * 平江路's own slab bridges over its side canals' mouths (pjSlab, 一级清单第 8 项; pj_pano_新桥_大新桥巷 260°): the low
+   * slab parapet on each side wherever that side's edge is over water, whatever lane meets the street there (a lane's
+   * width drawn over the water had opened the whole east parapet of 新桥 over 大新桥巷's canal, a step off the street
+   * into it, 判官 12-07 第 8 项, B240); nowhere over land.
+   */
+  private pjSlabRails(): void {
+    const p = [0, 0, 0, 0];
+    for (const d of this.decks) {
+      if (!d.pjSlab || d.plateau) continue;
+      d.rails.forEach((_, side) => {
+        const lat = (side === 0 ? 1 : -1) * (d.hw + 0.35), out: number[] = [];
+        let a = -1;
+        const L = d.line.length;
+        for (let s = 0; s <= L + 1e-6; s += 0.2) {
+          sampleAt(d.line, Math.min(s, L), p);
+          const x = p[0] - p[3] * lat, y = p[1] + p[2] * lat;
+          const wet = this.inWater(x, y) && !this.deckAt(x, y);
+          if (wet && a < 0) a = s;
+          if ((!wet || s + 0.2 > L + 1e-6) && a >= 0) { out.push(Math.max(0, a - 0.3), Math.min(L, (wet ? s : s - 0.2) + 0.3)); a = -1; }
+        }
+        d.rails[side] = out.filter((_, i, all) => all[i | 1] - all[i & ~1] >= 0.6);
+      });
+    }
   }
 
   /**
@@ -1734,8 +1774,8 @@ export class Terrain {
     } else if (plateau && height) {
       // Level across the water on piers, a straight flight up at either end (阊门 north, R43).
       rise = height;
-      // (平江河's half-metre slab bridges: three low steps with deep treads, not a ramp a metre long; B236.)
-      ramp = height < 1 ? Math.max(height * 2, 1.3) : height * 2;
+      // (平江河's half-metre slab bridges: three even steps, B236; a straight flight of them, B238.)
+      ramp = height < 1 ? pjFlight(height) : height * 2;
     }
     const a = Math.max(0, s0 - ramp), b = Math.min(line.length, s1 + ramp);
     const sub = subPolyline(line, a, b);

@@ -3,7 +3,7 @@ import { RoadClass, RoadStandard, TREE_STRIDE, isPaved, type WorldData } from '.
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, GRANITE_GAIN } from './facadeAtlas';
 import { APRON, EDGE_BAND, ROAD_Y } from './ground';
-import { roadLevel } from './surfaceLevels';
+import { Paving, roadLevel } from './surfaceLevels';
 import { walkWidth } from './pavements';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
@@ -93,6 +93,8 @@ const PLANTER = { half: 0.9, kerb: 0.2, top: 0.45 };
 /** Height of a ball's collider (a car can't drive over one). */
 const BALL_TOP = 0.65;
 const THRESHOLD = 0.5;
+/** 平江路's south mouth at 干将东路 (B239): the node, and how far up the street from it its row of balls stands. */
+const PJ_SOUTH_MOUTH = { x: 551.2, y: -42.8, back: 4.3 };
 /** Added to the facade v coordinate (a whole number of tiles). */
 const V0 = 36;
 /** The same for the squares, whose v is a map coordinate (as far below zero as the town reaches). */
@@ -181,10 +183,30 @@ export class PavedStreets {
    */
   private readonly aprons: { a: LaneApron; kind: number; h: number; tint: THREE.Color; at0: number; dir: 1 | -1; seed: number; setts: boolean }[] = [];
   private readonly world: WorldData;
+  /** Mouths gated at a pedestrian street's own short stub (B238), and balls not carried on off any paving: the log. */
+  private stubGates = 0;
+  private offPaving = 0;
+  private rowsMoved = 0;
+  /** Asphalt drawn on top at a point (a junction's, or a street's for cars): no stone ball stands there. */
+  private onAsphalt(x: number, y: number): boolean {
+    if (this.pavementsAt?.contains(x, y)) return false;
+    // (The junction's fill counts, though the terrain has the paving over it: at 东北街's mouth it is what shows, b237.)
+    if (this.terrain.junctionFillAt(x, y)) return true;
+    // A street's asphalt drawn there: not bare ground, which pavingAt calls asphalt too (B238 stopped two rows short of
+    // the wall on it, a car's way left open: ball-gaps (−717,576), ISSUES B239).
+    if (this.terrain.pavingAt(x, y) !== Paving.Asphalt) return false;
+    let on = false;
+    // (Beside the asphalt street, not round its end: 平江路's own asphalt stub south to 干将东路 (#3049) ends where the slabs
+    // start, and the half-disc about its end point pushed the south mouth's row up the slabs to one ball, B239.)
+    this.graph.forEachNear(x, y, 12, (e, s, d) => { if (!on && !e.elevated && !isPaved(e.s) && d < e.w / 2 && s > 0.05 && s < e.line.length - 0.05) on = true; });
+    return on;
+  }
+  private readonly pavementsAt?: { contains(x: number, y: number): boolean };
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
   /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider, pavements?: { contains(x: number, y: number): boolean }) {
+    this.pavementsAt = pavements;
     this.pingjiang = world.names.indexOf('平江路');
     this.guanqian = world.names.indexOf('观前街');
     this.world = world;
@@ -299,7 +321,13 @@ export class PavedStreets {
           if (graph.pavedAcross(node, o).includes(e)) continue;
           // (Old lanes take cars themselves: no threshold or stone balls at their mouths.)
           // A street for cars carrying on into this one (洙泗巷, 第一天门, 肖家巷): the paving starts where it ends (R38).
-          if (traffic(o) && straightOn(node, o)) continue;
+          if (traffic(o) && straightOn(node, o)) {
+            // The street's own short piece on across a main road's pavement to its kerb, drawn as a lane but closed to
+            // cars (平江路 at 干将东路, #3049): its mouth is here, the row of balls behind the zebra on the paving
+            // (pj_pano_苑桥_看南口; 第 13 项, ISSUES B238).
+            if (e.k === RoadClass.Pedestrian && o.k === RoadClass.Pedestrian && own != null && own >= 0 && world.roads[o.road]?.n === own && o.line.length < 15) { gate = true; this.stubGates++; }
+            continue;
+          }
           if (traffic(o)) {
             // Behind the street's pavement, or from its carriageway's edge where the pavement stops at the mouth
             // (干将东路 at 官太尉桥, an old lane cars drive into, has no corners to wrap it round: R38).
@@ -363,9 +391,17 @@ export class PavedStreets {
     }
     for (const r of this.runs) {
       leg.edge = r.e;
-      for (const [gate, t] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN], [r.gate1, r.t1 - THRESHOLD - BALL_IN]] as const) {
+      for (const [gate, t0, inward] of [[r.gate0, r.t0 + THRESHOLD + BALL_IN, 1], [r.gate1, r.t1 - THRESHOLD - BALL_IN, -1]] as const) {
         if (!gate) continue;
+        // (平江路's south mouth: its own row, PJ_SOUTH_MOUTH below.)
+        const pjRow = this.pjSouthMouthRow(leg, inward);
+        if (pjRow) { for (const [x, y] of pjRow) this.balls.push(x, y); continue; }
         const offsets = ballOffsets(r.e.w);
+        // Further in while any of the row is on a junction's asphalt drawn over the paving's end (东北街 at 平江路's
+        // north mouth, b237 pj-nmouth: four balls out on the asphalt; ISSUES B238).
+        let t = t0;
+        for (let k = 0; k < 16 && offsets.some((l) => (this.graph.point(leg, t, l, p), this.onAsphalt(p[0], p[1]))); k++) t += inward * 0.25;
+        if (t !== t0) this.rowsMoved++;
         const extra = this.carryOn(leg, t, offsets);
         const row: number[][] = [];
         for (const l of [...extra[-1].slice().reverse(), ...offsets, ...extra[1]]) {
@@ -375,6 +411,33 @@ export class PavedStreets {
         for (const [x, y] of this.trimRow(row)) this.balls.push(x, y);
       }
     }
+  }
+
+  // ---- 平江路南口 (一级地标, 清单第 13 项, B239): the row of stone balls across the street's mouth at 干将东路 stands
+  // between the 碑亭's east side and the white wall across the way, on the slabs (pj 全景 2022 苑桥), not at the usual
+  // distance in from the paving's end: there the 碑亭's front post took the west ball, and the one left stood alone
+  // with the way open beside it (b238 pj-smouth, ball-gaps). Laid evenly over what is clear between the two.
+  private pjSouthMouthRow(leg: Leg, inward: number): number[][] | null {
+    const line = leg.edge.line.pts, n = line.length;
+    const [ex, ey] = inward < 0 ? [line[n - 2], line[n - 1]] : [line[0], line[1]];
+    if (Math.hypot(ex - PJ_SOUTH_MOUTH.x, ey - PJ_SOUTH_MOUTH.y) > 1 || !this.walls) return null;
+    const t = inward < 0 ? leg.edge.line.length - PJ_SOUTH_MOUTH.back : PJ_SOUTH_MOUTH.back, p = [0, 0, 0, 0];
+    const clear = (l: number) => {
+      this.graph.point(leg, t, l, p);
+      if (this.terrain.inWater(p[0], p[1]) || this.onAsphalt(p[0], p[1])) return false;
+      const c = { x: p[0], y: p[1] };
+      this.walls!.resolveCircle(c, BALL, 0, true);
+      return Math.hypot(c.x - p[0], c.y - p[1]) < 0.01;
+    };
+    if (!clear(0)) return null;
+    // Out to what stands in the way, or the paving's edge (the white wall across from the 碑亭 is drawn later, not yet
+    // among the walls here; it stands about there).
+    const reach = leg.edge.w / 2 + APRON - 0.5;
+    let a = 0, b = 0;
+    while (a > -reach && clear(a - 0.05)) a -= 0.05;
+    while (b < reach && clear(b + 0.05)) b += 0.05;
+    const mid = (a + b) / 2;
+    return ballOffsets(b - a + 2 * BALL).map((l) => (this.graph.point(leg, t, mid + l, p), [p[0], p[1]]));
   }
 
   /**
@@ -430,6 +493,8 @@ export class PavedStreets {
           if (e !== leg.edge && e.k <= RoadClass.Minor && !e.elevated && d < e.w / 2 + 0.3) road = true;
         });
         if (road || this.terrain.inWater(p[0], p[1])) break;
+        // Nor off the paving and pavements on to bare asphalt (平江路's north mouth at 东北街, b237 pj-nmouth; B238).
+        if (this.onAsphalt(p[0], p[1])) { this.offPaving++; break; }
         extra[side].push(next);
         last = next;
       }
@@ -688,30 +753,39 @@ export class PavedStreets {
       b.quad(v3(n[0][0], n[0][1], top - 0.06), v3(n[1][0], n[1][1], top - 0.06), v3(n[2][0], n[2][1], top - 0.06), v3(n[3][0], n[3][1], top - 0.06), TINT.soil, UP);
       pieces++;
     }
-    // Stone balls on a low plinth: an eight-sided ball of two rings.
-    const ring = (r: number, h: number, x: number, y: number) => Array.from({ length: 8 }, (_, k) => v3(x + Math.cos((k / 8) * Math.PI * 2) * r, y + Math.sin((k / 8) * Math.PI * 2) * r, h));
+    // Stone balls on a low square-edged plinth: a round ball, smooth-shaded (B238: the old eight-sided ball of two
+    // rings read as a white polyhedron, 平江路 north mouth b237).
+    const SIDES = 12, LAT = [-0.9, -0.45, 0, 0.45, 0.9, Math.PI / 2];
+    const ring = (r: number, h: number, x: number, y: number) => Array.from({ length: SIDES }, (_, k) => v3(x + Math.cos((k / SIDES) * Math.PI * 2) * r, y + Math.sin((k / SIDES) * Math.PI * 2) * r, h));
     for (let i = 0; i + 1 < this.balls.length; i += 2) {
       const x = this.balls[i], y = this.balls[i + 1];
       const b = at(x, y);
-      const g0 = Y, base = ring(BALL * 0.75, g0, x, y), plinth = ring(BALL * 0.75, g0 + 0.08, x, y);
-      const lo = ring(BALL * 0.95, g0 + 0.08 + BALL * 0.55, x, y), hi = ring(BALL * 0.75, g0 + 0.08 + BALL * 1.45, x, y);
-      const top = v3(x, y, g0 + 0.08 + BALL * 2);
+      const g0 = Y, base = ring(BALL * 0.78, g0, x, y), plinth = ring(BALL * 0.78, g0 + 0.08, x, y);
       // In fine granite (facadeAtlas Row.Granite), u round the ball, v up it, in metres.
-      const step = (Math.PI * 2 * BALL * 0.95) / 8 / GRANITE_BAY;
+      const step = (Math.PI * 2 * BALL) / SIDES / GRANITE_BAY;
       const face = (k: number, y0: number, y1: number): Surface => ({ kind: Facade.Granite, seed: i, uv: [[k * step, y0], [(k + 1) * step, y0], [(k + 1) * step, y1], [k * step, y1]] });
-      const h1 = 0.08, h2 = 0.08 + BALL * 0.55, h3 = 0.08 + BALL * 1.45, h4 = 0.08 + BALL * 2;
-      for (let k = 0; k < 8; k++) {
-        const j = (k + 1) % 8;
-        const out = v3(Math.cos(((k + 0.5) / 8) * Math.PI * 2), Math.sin(((k + 0.5) / 8) * Math.PI * 2));
-        b.quad(base[k], base[j], plinth[j], plinth[k], BALL_TINT, out, face(k, 0, h1));
-        b.quad(plinth[k], plinth[j], lo[j], lo[k], BALL_TINT, out, face(k, h1, h2));
-        b.quad(lo[k], lo[j], hi[j], hi[k], BALL_TINT, out, face(k, h2, h3));
-        b.tri(hi[k], hi[j], top, BALL_TINT, UP, { kind: Facade.Granite, seed: i, uv: [[k * step, h3], [(k + 1) * step, h3], [(k + 0.5) * step, h4]] });
+      for (let k = 0; k < SIDES; k++) {
+        const j = (k + 1) % SIDES;
+        const out = v3(Math.cos(((k + 0.5) / SIDES) * Math.PI * 2), Math.sin(((k + 0.5) / SIDES) * Math.PI * 2));
+        b.quad(base[k], base[j], plinth[j], plinth[k], BALL_TINT, out, face(k, 0, 0.08));
       }
+      // The ball sits a little down into its plinth.
+      const hc = g0 + 0.08 + BALL * 0.8, mark = b.mark;
+      const rings = LAT.map((t) => ring(BALL * Math.cos(t), hc + BALL * Math.sin(t), x, y));
+      const vOf = (t: number) => 0.08 + BALL * 0.8 + BALL * Math.sin(t);
+      for (let r = 0; r + 1 < LAT.length; r++) {
+        for (let k = 0; k < SIDES; k++) {
+          const j = (k + 1) % SIDES;
+          const out = v3(Math.cos(((k + 0.5) / SIDES) * Math.PI * 2), Math.sin(((k + 0.5) / SIDES) * Math.PI * 2), Math.sin((LAT[r] + LAT[r + 1]) / 2));
+          if (r + 2 === LAT.length) b.tri(rings[r][k], rings[r][j], rings[r + 1][0], BALL_TINT, UP, { kind: Facade.Granite, seed: i, uv: [[k * step, vOf(LAT[r])], [(k + 1) * step, vOf(LAT[r])], [(k + 0.5) * step, vOf(LAT[r + 1])]] });
+          else b.quad(rings[r][k], rings[r][j], rings[r + 1][j], rings[r + 1][k], BALL_TINT, out, face(k, vOf(LAT[r]), vOf(LAT[r + 1])));
+        }
+      }
+      b.roundFrom(mark, v3(x, y, hc));
     }
     let triangles = 0;
     for (const [b, n] of before) triangles += b.triangleCount - n;
-    console.info(`[pavedStreets] ${this.runs.length} streets, ${pieces} pieces, ${this.balls.length / 2} stone balls, ${triangles} triangles`);
+    console.info(`[pavedStreets] ${this.runs.length} streets, ${pieces} pieces, ${this.balls.length / 2} stone balls (${this.stubGates} mouths at own stubs, ${this.rowsMoved} rows moved in off asphalt, ${this.offPaving} rows stopped at asphalt), ${triangles} triangles`);
     return triangles;
   }
 }

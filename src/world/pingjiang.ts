@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { WorldData } from './types';
-import { BuildingStyle } from './types';
+import { BuildingStyle, TREE_STRIDE, TreeKind } from './types';
 import type { Shops } from './shops';
-import { BANK_TOP, deckHeight, sampleAt, type Terrain } from './terrain';
+import { BANK_TOP, WATER_LEVEL, deckHeight, sampleAt, type Terrain } from './terrain';
 import { lampLit } from './frontKit';
 import { pjDice } from './shopfronts';
 
@@ -16,7 +16,8 @@ import { pjDice } from './shopfronts';
 // - 寿安桥 (钮家巷)'s two old granite posts at its west head (pj_pano_钮家巷口).
 
 
-const WOOD = '#a07a54', WOOD_DARK = '#80603f', PJ_DARKS = ['#80603f', '#5c4231', '#94704a'], TILE = '#3b3d3e', TILE_UNDER = '#5a4636', STONE = '#9a958a';
+const PJ_WHITE = ['#efece4', '#e6e2d8', '#f3f1ea'];
+const WOOD = '#a07a54', WOOD_DARK = '#80603f', PJ_DARKS = ['#80603f', '#7a5236', '#94704a', '#a5805a'], TILE = '#3b3d3e', TILE_UNDER = '#5a4636', STONE = '#9a958a';
 
 /**
  * The outline lights along the timber houses' eaves and posts (勾轮廓灯, 第 17 项; pj_commons_45 _46 2016, 2023 照明工程):
@@ -39,6 +40,67 @@ function pingjiangLine(world: WorldData): { segs: number[][]; dist: (x: number, 
     return best;
   };
   return { segs, dist };
+}
+
+/**
+ * 平江路's riverside trees grown into one shade (一级清单第 5 项; pj_commons_23 _24, pj_pano_南段_2017a: the crowns meet over
+ * the street and the river; 判官 12-07 两位都扣 0.5「树冠一棵棵分开、街和河大片露天」, B239). Along 平江路 only, the row on
+ * its river side: each a third bigger, and one more where two stand over SHADE.gap apart, on the same line, clear of the
+ * water, the bridges' ends, the lamps and the other trees. Its trees stand by the water, never on the slabs down the
+ * middle or before a door (the shops are across the street). The town's other trees as they were. Before the trees
+ * are drawn and their trunks made things to hit (main.ts).
+ */
+const SHADE = { grow: 1.32, most: 1.5, gap: 9, step: 7, near: 1.8, far: 4.4, scale: 1.3 };
+export function pingjiangShadeTrees(world: WorldData, terrain: Terrain): { grown: number; added: number } {
+  const { segs, dist } = pingjiangLine(world);
+  const T = world.trees;
+  if (!segs.length || !T) return { grown: 0, added: 0 };
+  // Nearest point on the street's line, and whether a point lies between it and the water (the river side).
+  const foot = (x: number, y: number): [number, number] => {
+    let best = Infinity, fx = x, fy = y;
+    for (const [ax, ay, bx, by] of segs) {
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+      const d = Math.hypot(x - ax - dx * t, y - ay - dy * t);
+      if (d < best) { best = d; fx = ax + dx * t; fy = ay + dy * t; }
+    }
+    return [fx, fy];
+  };
+  const riverSide = (x: number, y: number) => {
+    const [fx, fy] = foot(x, y), d = Math.hypot(x - fx, y - fy) || 1, ux = (x - fx) / d, uy = (y - fy) / d;
+    return [3, 4.5, 6].some((k) => terrain.inWater(x + ux * k, y + uy * k));
+  };
+  const SHADY = new Set<number>([TreeKind.Camphor, TreeKind.Plane, TreeKind.Willow, TreeKind.PlaneStreet, TreeKind.CamphorStreet]);
+  const row: number[] = [];
+  for (let i = 0; i + TREE_STRIDE - 1 < T.length; i += TREE_STRIDE) {
+    const x = T[i], y = T[i + 1];
+    if (y < -38 || y > 875 || !SHADY.has(T[i + 3])) continue;
+    const d = dist(x, y);
+    if (d < SHADE.near || d > SHADE.far || !riverSide(x, y)) continue;
+    row.push(i);
+  }
+  for (const i of row) T[i + 2] = Math.min(T[i + 2] * SHADE.grow, SHADE.most);
+  // In a gap, one every SHADE.step or so, on the line between the two.
+  const lamps = [...(world.lamps ?? []), ...(world.lanterns ?? [])];
+  const lampNear = (x: number, y: number) => { for (let k = 0; k + 2 < lamps.length; k += 3) if (Math.hypot(lamps[k] - x, lamps[k + 1] - y) < 2.2) return true; return false; };
+  const treeNear = (x: number, y: number) => { for (let k = 0; k + 3 < T.length; k += TREE_STRIDE) if (Math.abs(T[k + 1] - y) < 3 && Math.hypot(T[k] - x, T[k + 1] - y) < 3) return true; return false; };
+  const clear = (x: number, y: number) => [[0, 0], [0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9]].every(([dx, dy]) => !terrain.inWater(x + dx, y + dy))
+    && [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]].every(([dx, dy]) => !terrain.deckAt(x + dx, y + dy))
+    && !lampNear(x, y) && !treeNear(x, y) && dist(x, y) >= SHADE.near && dist(x, y) <= SHADE.far && riverSide(x, y);
+  row.sort((a, b) => T[a + 1] - T[b + 1]);
+  let added = 0;
+  for (let k = 0; k + 1 < row.length; k++) {
+    const a = row[k], b = row[k + 1], g = Math.hypot(T[b] - T[a], T[b + 1] - T[a + 1]);
+    if (g <= SHADE.gap || g > 40) continue;
+    const m = Math.round(g / SHADE.step) - 1;
+    const kind = T[a + 3] === TreeKind.Willow && T[b + 3] === TreeKind.Willow ? TreeKind.Willow : TreeKind.CamphorStreet;
+    for (let j = 1; j <= m; j++) {
+      const f = j / (m + 1), x = T[a] + (T[b] - T[a]) * f, y = T[a + 1] + (T[b + 1] - T[a + 1]) * f;
+      if (!clear(x, y)) continue;
+      T.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10, SHADE.scale * (0.92 + 0.16 * Math.abs(Math.sin(x * 12.9898 + y * 78.233))), kind);
+      added++;
+    }
+  }
+  return { grown: row.length, added };
 }
 
 /** A lattice window (步步锦): a mid-brown frame, light lattice over dark glass; its glow map lights the glass only. */
@@ -173,11 +235,11 @@ export function buildPingjiangFronts(world: WorldData, shops: Shops, heightAt: (
     };
     if (pick < 0) {
       windows(0.05, u0, u1, lo + 0.02, hi - 0.02);
-    } else if (pick < 0.55) {
+    } else if (pick < 0.34) {
       // 长窗 across the floor: a timber skirt below, lattice leaves above.
       batch.box(WOOD, P, u0, u1, 0, 0.04, lo, lo + 0.45);
       windows(0.05, u0, u1, lo + 0.55, hi - 0.1);
-    } else if (pick < 0.95) {
+    } else if (pick < 0.6) {
       // A timber gallery (木栏外廊) out over the shop: slab, balustrade, posts up to the eave; lattice windows behind.
       const out = 0.62;
       batch.box(dark, P, u0 - 0.05, u1 + 0.05, 0, out, lo - 0.12, lo);
@@ -187,18 +249,23 @@ export function buildPingjiangFronts(world: WorldData, shops: Shops, heightAt: (
       batch.box(dark, P, u0 - 0.06, u1 + 0.06, 0, out + 0.04, hi + 0.1, hi + 0.22);
       windows(0.04, u0 + 0.15, u1 - 0.15, lo + 0.1, hi - 0.15);
     } else {
-      // A white wall with two small lattice windows.
-      const m = (u0 + u1) / 2, ww = Math.min(0.9, W / 3);
-      for (const c of [m - W / 4, m + W / 4]) windows(0.04, c - ww / 2, c + ww / 2, lo + 0.45, Math.min(hi - 0.2, lo + 1.5));
+      // A white wall with small lattice windows (B240: the commonest upper floor on the east side, pj_commons_05 _26
+      // _28; 判官 12-07 第 9 项「东侧一律深色方格门、竖栅」): plastered white over the house's own wall, the windows two or
+      // three, square or tall, by place; on some a grey brick band along its foot.
+      batch.box(PJ_WHITE[Math.floor(pjDice(s, 6) * PJ_WHITE.length)], P, u0 - 0.06, u1 + 0.06, 0, 0.03, lo - 0.1, hi + 0.05);
+      if (pjDice(s, 7) < 0.4) batch.box('#7d7f80', P, u0 - 0.06, u1 + 0.06, 0, 0.045, lo - 0.1, lo + 0.18);
+      const three = W > 3.6 && pjDice(s, 8) < 0.5, tall = pjDice(s, 9) < 0.45;
+      const m = (u0 + u1) / 2, ww = Math.min(tall ? 0.7 : 0.9, W / (three ? 4.5 : 3)), z1 = Math.min(hi - 0.2, lo + (tall ? 1.75 : 1.4));
+      for (const c of three ? [m - W / 3, m, m + W / 3] : [m - W / 4, m + W / 4]) windows(0.05, c - ww / 2, c + ww / 2, tall ? lo + 0.3 : lo + 0.45, z1);
     }
     // The outline lights: along the top of the floor and down its two ends (timber fronts, not the white wall).
-    if (pick < 0.95) {
+    if (pick < 0.6) {
       batch.boxM(outline, P, u0 - 0.05, u1 + 0.05, 0.08, 0.13, hi + 0.08, hi + 0.13);
       for (const u of [u0 - 0.05, u1 + 0.05]) batch.boxM(outline, P, u - 0.025, u + 0.025, 0.08, 0.13, lo, hi + 0.08);
     }
     // A tiled pent eave over the shop, where the house has none of its own (the old houses draw theirs) or the gallery
     // doesn't make one.
-    if (b.s !== BuildingStyle.Traditional && (pick >= 0.95 || (pick >= 0 && pick < 0.55))) {
+    if (b.s !== BuildingStyle.Traditional && (pick >= 0.6 || (pick >= 0 && pick < 0.34))) {
       const z = lo - 0.15, out = 0.75;
       batch.quad(TILE, P(u0 - 0.1, 0, z + 0.32), P(u1 + 0.1, 0, z + 0.32), P(u1 + 0.1, out, z), P(u0 - 0.1, out, z));
       batch.quad(TILE_UNDER, P(u0 - 0.1, out, z - 0.04), P(u1 + 0.1, out, z - 0.04), P(u1 + 0.1, 0, z + 0.26), P(u0 - 0.1, 0, z + 0.26));
@@ -252,29 +319,62 @@ export function buildPingjiangFronts(world: WorldData, shops: Shops, heightAt: (
 /** After dark, a warm strip of light under the copings of both of 平江河's banks along 平江路 (第 17 项). */
 export function buildPingjiangNight(world: WorldData, terrain: Terrain): THREE.Group {
   const { dist } = pingjiangLine(world);
-  const pos: number[] = [];
-  const strip = (ax: number, ay: number, bx: number, by: number, nx: number, ny: number, z0: number, z1: number) => {
-    const o = 0.02, A = [ax + nx * o, ay + ny * o], B = [bx + nx * o, by + ny * o];
-    for (const [p, z] of [[A, z0], [B, z0], [B, z1], [A, z0], [B, z1], [A, z1]] as [number[], number][]) pos.push(p[0], z, -p[1]);
+  const pos: number[] = [], wash: number[] = [], wuv: number[] = [];
+  // (B238: the strip was a 0.31 m band just under the coping at emissive 2.6, which the bloom smeared into a blurred bar
+  // floating half way up the revetment (b237 pjn-*). In pj_commons_11 and _45 it is a thin bright line at the revetment's
+  // foot, just over the water, washing the stones above it with a fading glow.)
+  const LINE0 = WATER_LEVEL + 0.06, LINE1 = WATER_LEVEL + 0.12;
+  const quad = (out: number[], A: number[], B: number[], z0: number, z1: number) => {
+    for (const [p, z] of [[A, z0], [B, z0], [B, z1], [A, z0], [B, z1], [A, z1]] as [number[], number][]) out.push(p[0], z, -p[1]);
   };
   for (const r of terrain.banks) {
     if (r.underDeck || r.passable) continue;
     const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
     if (dist(mx, my) > 16) continue;
-    // Under the coping stones, a narrow band.
-    strip(r.ax, r.ay, r.bx, r.by, r.nx, r.ny, BANK_TOP - 0.36, BANK_TOP - 0.05);
+    const at = (o: number) => [[r.ax + r.nx * o, r.ay + r.ny * o], [r.bx + r.nx * o, r.by + r.ny * o]];
+    const [A, B] = at(0.03), [WA, WB] = at(0.02);
+    quad(pos, A, B, LINE0, LINE1);
+    quad(wash, WA, WB, LINE1, BANK_TOP - 0.12);
+    for (let k = 0; k < 6; k++) wuv.push(...[[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]][k]);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.computeVertexNormals();
-  const m = lampLit(new THREE.MeshLambertMaterial({ color: new THREE.Color('#7a6a52'), emissive: new THREE.Color("#ffb057"), emissiveIntensity: 2.6, side: THREE.DoubleSide }), 'pj-bankglow');
+  const m = lampLit(new THREE.MeshLambertMaterial({ color: new THREE.Color('#6a5c48'), emissive: new THREE.Color('#ffbf6a'), emissiveIntensity: 1.5, side: THREE.DoubleSide }), 'pj-bankglow');
   const mesh = new THREE.Mesh(g, m);
   mesh.name = 'pingjiangBankGlow';
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute('position', new THREE.Float32BufferAttribute(wash, 3));
+  wg.setAttribute('uv', new THREE.Float32BufferAttribute(wuv, 2));
+  wg.computeVertexNormals();
+  const wm = lampLit(new THREE.MeshLambertMaterial({
+    color: new THREE.Color('#000000'), emissive: new THREE.Color('#ffb060'), emissiveMap: riseTexture(), emissiveIntensity: 0.9,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide,
+  }), 'pj-bankwash');
+  const wmesh = new THREE.Mesh(wg, wm);
+  wmesh.name = 'pingjiangBankWash';
+  wmesh.renderOrder = 2;
   const group = new THREE.Group();
   group.name = 'pingjiangNight';
-  group.add(mesh, pingjiangWallWash(world, terrain, dist));
-  console.info(`[pingjiang] bank light strip ${pos.length / 18} pieces`);
+  group.add(mesh, wmesh, pingjiangWallWash(world, terrain, dist));
+  console.info(`[pingjiang] bank light line ${pos.length / 18} pieces`);
   return group;
+}
+
+/** A glow fading upward from the bottom edge (the bank line's light on the stones above it). */
+function riseTexture(): THREE.CanvasTexture {
+  const H = 64, cv = document.createElement('canvas');
+  cv.width = 4; cv.height = H;
+  const g = cv.getContext('2d')!;
+  const img = g.createImageData(4, H);
+  for (let y = 0; y < H; y++) {
+    const v = 1 - (y + 0.5) / H, a = Math.round(255 * Math.max(0, 1 - v) ** 3);
+    for (let x = 0; x < 4; x++) { const k = (y * 4 + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = a; img.data[k + 3] = 255; }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** Where the far bank's galleries stand (x, y, half length), for buildPingjiangBackWalls to keep clear of. */
@@ -772,5 +872,167 @@ export function buildPingjiangBackWalls(world: WorldData, terrain: Terrain): THR
   batch.meshes(group);
   console.info(`[pingjiang] far bank back-wall things ${n}`);
   group.userData.count = n;
+  return group;
+}
+
+// ----- 平江路's north gate (潘儒巷口, 第 14 项; pj_commons_39 _40, pj_pano_北段) -----
+
+/** Where it stands: on 平江路 a few metres north of 东潘儒巷's mouth (400, 789). */
+const GATE_AT = [399.1, 801];
+/** Opening half width, springing, the pointed arch's rise; the wall's top, half thickness. */
+const GATE = { hw: 1.55, spring: 2.45, rise: 1.0, top: 5.0, half: 0.26 };
+const PLASTER = '#cfccc3', PLASTER_DARK = '#a9a69d', COPE = '#3d4041', COPE_UNDER = '#55575a';
+
+/** The stone tablet over the opening: 平江路 read right to left in three panels, cut into grey granite. */
+function gateTabletTexture(): THREE.CanvasTexture {
+  const W = 768, H = 256, cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#8f8c83';
+  g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#6f6c65'; g.lineWidth = 14;
+  g.strokeRect(10, 10, W - 20, H - 20);
+  g.fillStyle = '#9b988f';
+  g.fillRect(28, 28, W - 56, H - 56);
+  g.strokeStyle = '#77746c'; g.lineWidth = 4;
+  for (const x of [W / 3, (2 * W) / 3]) { g.beginPath(); g.moveTo(x, 28); g.lineTo(x, H - 28); g.stroke(); }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `bold ${H * 0.56}px "STKaiti", "KaiTi", "Kaiti SC", serif`;
+  ['路', '江', '平'].forEach((ch, k) => {
+    g.fillStyle = '#c7c3b8'; g.fillText(ch, (W / 3) * (k + 0.5) + 3, H / 2 + 5);
+    g.fillStyle = '#3c3a36'; g.fillText(ch, (W / 3) * (k + 0.5), H / 2 + 2);
+  });
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** A white square with a black key-fret spiral: the coping's turned-up ends (pj_commons_39 _40). */
+function gateCurlTexture(): THREE.CanvasTexture {
+  const S = 64, cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#e4e2dc'; g.fillRect(0, 0, S, S);
+  g.strokeStyle = '#26282a'; g.lineWidth = 6;
+  g.beginPath();
+  g.moveTo(14, 50); g.lineTo(50, 50); g.lineTo(50, 14); g.lineTo(14, 14); g.lineTo(14, 38); g.lineTo(38, 38); g.lineTo(38, 26); g.lineTo(26, 26);
+  g.stroke();
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The white plastered wall across 平江路's north end at 潘儒巷 with a slightly pointed brick arch through it, a stone
+ * tablet over it cut with 平江路 (read right to left), and a tiled coping on top: a row of drip tiles along each eave,
+ * the two ends turned up in white squares with a black spiral (pj_commons_39 2015, _40 2017; 第 14 项, ISSUES B238).
+ * It runs from the houses' fronts on the east to the river's coping on the west, as the real one runs house to house.
+ */
+export function buildPingjiangGate(world: WorldData, terrain: Terrain): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'pingjiangGate';
+  const colliders: number[] = [];
+  group.userData.colliders = colliders;
+  // The street's line there, from the road data.
+  let best: { d: number; x: number; y: number; tx: number; ty: number } | null = null;
+  world.roads.forEach((r) => {
+    if (world.names[r.n] !== '平江路') return;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const ax = r.p[i], ay = r.p[i + 1], bx = r.p[i + 2], by = r.p[i + 3], L = Math.hypot(bx - ax, by - ay);
+      if (L < 0.5) continue;
+      const tx = (bx - ax) / L, ty = (by - ay) / L, s = Math.max(0, Math.min(L, (GATE_AT[0] - ax) * tx + (GATE_AT[1] - ay) * ty));
+      const x = ax + tx * s, y = ay + ty * s, d = Math.hypot(x - GATE_AT[0], y - GATE_AT[1]);
+      if (!best || d < best.d) best = { d, x, y, tx, ty };
+    }
+  });
+  if (!best || (best as { d: number }).d > 3) { console.warn('[pingjiang] gate: 平江路 not found'); return group; }
+  const { x: ox, y: oy } = best as { x: number; y: number };
+  let { tx, ty } = best as { tx: number; ty: number };
+  if (ty < 0) { tx = -tx; ty = -ty; }
+  // u across the street (east +), w along it (north +).
+  const ux = ty, uy = -tx;
+  const inHouse = (x: number, y: number) => world.buildings.some((b) => {
+    const p = b.p;
+    if (!p || Math.abs(p[0] - x) > 40 || Math.abs(p[1] - y) > 40) return false;
+    let c = false;
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+      if ((p[i + 1] > y) !== (p[j + 1] > y) && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
+    }
+    return c;
+  });
+  const blocked = (u: number) => [-GATE.half, GATE.half].some((w) => {
+    const x = ox + ux * u + tx * w, y = oy + uy * u + ty * w;
+    return terrain.inWater(x, y) || inHouse(x, y);
+  });
+  let uE = GATE.hw + 0.6, uW = -(GATE.hw + 0.6);
+  while (uE < 7 && !blocked(uE + 0.1)) uE += 0.1;
+  while (uW > -7 && !blocked(uW - 0.1)) uW -= 0.1;
+  // (On the river side, the wall stops on the coping, a step short of the water.)
+  if (terrain.inWater(ox + ux * (uW - 0.1), oy + uy * (uW - 0.1))) uW += 0.15;
+  else uW -= 0.1;
+  uE += 0.1;
+  const g0 = terrain.heightAt(ox, oy);
+  const P = (u: number, w: number, z: number) => [ox + ux * u + tx * w, oy + uy * u + ty * w, g0 + z];
+  const batch = new Batch();
+  const { hw, spring, rise, top, half } = GATE;
+  const arch = (u: number) => spring + rise * Math.pow(Math.max(0, 1 - Math.abs(u) / hw), 0.62);
+  // The wall in strips across: solid outside the opening, above the arch inside it.
+  const cuts = new Set<number>([uW, uE, -hw, hw]);
+  for (let k = 1; k < 16; k++) cuts.add(-hw + (2 * hw * k) / 16);
+  for (let u = Math.ceil(uW); u < uE; u += 1) cuts.add(u);
+  const us = [...cuts].filter((u) => u >= uW && u <= uE).sort((a, b) => a - b);
+  const BASE = -0.3;
+  for (let i = 0; i + 1 < us.length; i++) {
+    const a = us[i], b = us[i + 1], mid = (a + b) / 2, open = Math.abs(mid) < hw;
+    const za = open ? arch(a) : BASE, zb = open ? arch(b) : BASE;
+    for (const w of [-half, half]) {
+      batch.quad(PLASTER, P(a, w, za), P(b, w, zb), P(b, w, top), P(a, w, top));
+      // A dark band of damp at the foot, as both photos show.
+      if (!open) batch.quad(PLASTER_DARK, P(a, w * 1.004, BASE), P(b, w * 1.004, BASE), P(b, w * 1.004, 0.45), P(a, w * 1.004, 0.45));
+    }
+    if (open) batch.quad(PLASTER_DARK, P(a, -half, za), P(b, -half, zb), P(b, half, zb), P(a, half, za));
+  }
+  // The jambs, the two ends, and a thin brick ring round the arch's face.
+  for (const s of [-1, 1]) batch.quad(PLASTER_DARK, P(s * hw, -half, BASE), P(s * hw, half, BASE), P(s * hw, half, spring), P(s * hw, -half, spring));
+  for (const u of [uW, uE]) batch.quad(PLASTER, P(u, -half, BASE), P(u, half, BASE), P(u, half, top), P(u, -half, top));
+  for (let k = 0; k < 16; k++) {
+    const a = -hw + (2 * hw * k) / 16, b = a + (2 * hw) / 16;
+    for (const w of [-half - 0.01, half + 0.01]) batch.quad('#8d8980', P(a, w, arch(a)), P(b, w, arch(b)), P(b, w, arch(b) + 0.09), P(a, w, arch(a) + 0.09));
+  }
+  // The coping: a grey tiled ridge over a band, drip tiles hanging off both eaves, the ends turned up.
+  const over = 0.3;
+  batch.box(COPE_UNDER, P, uW - 0.08, uE + 0.08, -half - over, half + over, top, top + 0.12);
+  batch.box(COPE, P, uW - 0.06, uE + 0.06, -half - over * 0.6, half + over * 0.6, top + 0.12, top + 0.34);
+  batch.box(COPE, P, uW, uE, -0.12, 0.12, top + 0.34, top + 0.5);
+  for (let u = uW + 0.12; u < uE - 0.1; u += 0.26) {
+    for (const s of [-1, 1]) {
+      const w = s * (half + over);
+      batch.quad('#2f3233', P(u - 0.1, w, top - 0.06), P(u + 0.1, w, top - 0.06), P(u + 0.12, w, top + 0.12), P(u - 0.12, w, top + 0.12));
+    }
+  }
+  const curl = new THREE.MeshLambertMaterial({ map: gateCurlTexture(), side: THREE.DoubleSide });
+  for (const [u0, u1] of [[uW - 0.1, uW + 0.3], [uE - 0.3, uE + 0.1]]) {
+    for (const w of [-0.13, 0.13]) batch.panel(curl, P(u0, w, top + 0.34), P(u1, w, top + 0.34), P(u1, w, top + 0.74), P(u0, w, top + 0.74));
+    batch.box(COPE, P, u0, u1, -0.12, 0.12, top + 0.5, top + 0.74);
+  }
+  // The tablet, set in a moulded frame on both faces (both photos are from the north; the south face the same).
+  const tab = new THREE.MeshLambertMaterial({ map: gateTabletTexture() });
+  const tw = 1.35, t0 = arch(0) + 0.32, t1 = t0 + 0.9;
+  for (const s of [-1, 1]) {
+    const w = s * (half + 0.05);
+    batch.box('#77746c', P, -tw - 0.08, tw + 0.08, s < 0 ? -half - 0.05 : half, s < 0 ? -half : half + 0.05, t0 - 0.08, t1 + 0.08);
+    // Seen from its own side the characters read 平江路 right to left: u runs east, so the north face (+w) runs u east
+    // to west as the picture's left to right.
+    if (s > 0) batch.panel(tab, P(tw, w + 0.002, t0), P(-tw, w + 0.002, t0), P(-tw, w + 0.002, t1), P(tw, w + 0.002, t1));
+    else batch.panel(tab, P(-tw, w - 0.002, t0), P(tw, w - 0.002, t0), P(tw, w - 0.002, t1), P(-tw, w - 0.002, t1));
+  }
+  batch.meshes(group);
+  // Colliders: the two piers (the opening walkable).
+  for (const [a, b] of [[uW, -hw], [hw, uE]]) {
+    const c = [P(a, -half, 0), P(b, -half, 0), P(b, half, 0), P(a, half, 0)];
+    for (let k = 0; k < 4; k++) colliders.push(c[k][0], c[k][1], c[(k + 1) % 4][0], c[(k + 1) % 4][1], top);
+  }
+  console.info(`[pingjiang] north gate ${(uE - uW).toFixed(1)} m across at (${ox.toFixed(1)}, ${oy.toFixed(1)})`);
   return group;
 }
