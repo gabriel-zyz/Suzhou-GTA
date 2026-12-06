@@ -43,6 +43,8 @@ export function expandInfill(world: WorldData): void {
     if (fronts & 512) b.od = 1;
     // (1024: an empty old house, B50.)
     if (fronts & 1024) b.vc = 1;
+    // (2048: freshly whitewashed all round, 观前街's since its 2020 renovation, B228.)
+    if (fronts & 2048) { b.nw = 1; b.ww = 1; }
     const fr: number[] = [];
     for (let e = 0; e < 4; e++) {
       const code = (fronts >> (e * 2)) & 3;

@@ -343,6 +343,12 @@ export function buildStreetscape(buildings, ctx) {
     }
     if (best) { best.real = shop; shop.used = true; realPlaced++; }
   }
+  // 观前街's 稻香村 (ISSUES B233; 照片 gq_commons_04, 现实表 E5 北 252–262 第 21 行): its shops are the 老字号's own, both units
+  // (named by its pun, 米香村, in shopAssign.mjs: the chain's look); daoxiang.ts skins its stone front over them.
+  const daoxiang = buildings.find((b) => b.out?.tr === '观前街:21' && b.out?.tc === 'E5');
+  let daoxiangSlots = 0;
+  if (daoxiang) for (const s of slots) if (s.bi === daoxiang.id) { s.real = { name: '苏州稻香村', t: { shop: 'confectionery' }, x: (s.x0 + s.x1) / 2, y: (s.y0 + s.y1) / 2, used: true }; daoxiangSlots++; }
+  console.log(`[streetscape] 观前街稻香村店面 ${daoxiangSlots} 间`);
 
   // ----- signboards -----
   const shops = assignShops(slots, ctx);
@@ -456,7 +462,9 @@ export function buildStreetscape(buildings, ctx) {
   // about a third of those over five storeys, the department stores' names only round 观前街. Drawn flat, 1.6 m
   // letters, as the big names (signs.ts BIG; `roof` in the look keeps them out of the shops' own boards).
   {
-    const GUANQIAN = ['美罗百货', '人民商场', '长发商厦', '第一百货', '新华书店', '观前商城'];
+    // Never the stores' own names (用户 12-05「商户不要用原名」, ISSUES B226): puns as the chains' (人民商场, 长发商厦, 第一百货,
+    // 新华书店 → its chain's 新话书店, 观前商城 → 玄妙, the temple's, near it). 美罗's (美箩) is on its own corner drum, meiluo.ts.
+    const GUANQIAN = ['仁民商场', '常发商厦', '头一百货', '新话书店', '玄妙商城'];
     const ROOF = ['苏州银行', '江苏银行', '东吴证券', '苏州农商银行', '姑苏保险', '吴中置业', '平江集团', '沧浪大厦', '金阊国际',
       '东吴大厦', '新港商务', '盛世置业', '苏纶纺织', '太湖证券', '姑苏文旅', '娄门电子', '吴门医药', '胥江物流', '苏城地产', '阊门商务'];
     const ROOF_LOOKS = [

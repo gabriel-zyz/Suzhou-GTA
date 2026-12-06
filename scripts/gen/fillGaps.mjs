@@ -283,13 +283,90 @@ export function fillGaps(soFar) {
     for (const [x, y] of [[-470, 1312], [-452, 1310], [-458, 1268], [-444, 1262], [-450, 1284]]) { const [tx, ty] = warp(x, y); civicTrees.push(r1(tx), r1(ty), 0.8, TREE.SHRUB); }
     done.push(`北寺塔前广场、停车场、西北街口小园 清 ${cleared}`);
   }
-  // 美罗商城 at the north-east corner of 人民路 and 观前街 (全景 2015-07): a dark glass curtain wall all round, B105
-  // (the user, 11-03: earlier "leave the malls" decisions no longer hold). The two commercial blocks nearest the real corner.
+  // 美罗商城's corner on 人民路 and 观前街 (ISSUES B226; Esri 卫星 z19: the block's north-west corner a round drum facing the
+  // square at 观前街's mouth; 百度全景 2022-09 0900290012220908124934067AP h80, …35114AP h120; 照片 gq_commons_14 2018):
+  // a drum of dark glass from the street to the roof, green glass fins standing up it, a white band over the ground
+  // floor with the name and a white crown round the top. 观前街's row 29 (玻璃) house is that corner: its corner on 人民路 is
+  // rounded off, the house deepened behind (to clear of 人民路's row 15 house), and marked `mr` for the renderer (meiluo.ts).
+  // (Replaces B105's 2015 paragraph here, which marked two blocks at the north-east corner `gw` and had found none since the
+  // tables built the corner.)
   {
-    const [mx, my] = warp(-265, 200);
-    const near = outBuildings.filter((b) => !b.gone && b.s === STYLE.COMMERCIAL && b.h >= 15 && Math.hypot(ringCentre(b.p)[0] - mx, ringCentre(b.p)[1] - my) < 45).sort((a, b) => Math.hypot(ringCentre(a.p)[0] - mx, ringCentre(a.p)[1] - my) - Math.hypot(ringCentre(b.p)[0] - mx, ringCentre(b.p)[1] - my)).slice(0, 2);
-    for (const b of near) b.gw = 1;
-    done.push(`美罗玻璃幕墙 ${near.length} 栋`);
+    const g = outBuildings.find((b) => !b.gone && b.tr === '观前街:29' && b.p.length === 8);
+    const rm = outBuildings.find((b) => !b.gone && b.tr === '人民路:15');
+    if (g) {
+      const P = unflat(g.p), road = (x, y) => nearestOn('观前街', x, y);
+      // The front edge: the one whose middle is nearest 观前街; its end nearer 人民路 is the corner.
+      let fi = 0, fd = Infinity;
+      for (let i = 0; i < 4; i++) { const [a, b] = [P[i], P[(i + 1) % 4]], d = road((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)?.d ?? Infinity; if (d < fd) { fd = d; fi = i; } }
+      let [A, B] = [P[fi], P[(fi + 1) % 4]];
+      const nearRm = (q) => (rm ? Math.min(...unflat(rm.p).map(([x, y]) => Math.hypot(x - q[0], y - q[1]))) : q[0]);
+      const swap = nearRm(B) < nearRm(A) || (!rm && B[0] < A[0]);
+      const C = swap ? B : A, E = swap ? A : B;
+      const L = Math.hypot(E[0] - C[0], E[1] - C[1]), ux = (E[0] - C[0]) / L, uy = (E[1] - C[1]) / L;
+      // Into the block: square to the front, away from the street.
+      const mid = [(C[0] + E[0]) / 2, (C[1] + E[1]) / 2], cen = ringCentre(g.p);
+      let vx = -uy, vy = ux;
+      if ((cen[0] - mid[0]) * vx + (cen[1] - mid[1]) * vy < 0) { vx = -vx; vy = -vy; }
+      // As deep as it goes before the houses behind (人民路's row 15, 九胜巷's; 0.4 m clear), at most 9 m.
+      const others = [...outBuildings.filter((q) => q !== g && !q.gone).map((q) => unflat(q.p)), ...outHouses.filter((h) => !h.gone).map((h) => unflat(boxRing(...h.slice(0, 5))))]
+        .filter((R) => R.some(([x, y]) => Math.hypot(x - cen[0], y - cen[1]) < 40));
+      let D = 9;
+      for (let d = 3; d <= 9; d += 0.25) {
+        const e = d + 0.4, grow = [C, E, [E[0] + vx * e, E[1] + vy * e], [C[0] + vx * e, C[1] + vy * e]];
+        if (others.some((R) => R.some((q) => pointInRing(q, grow)) || grow.some((q) => pointInRing(q, R)))) { D = d - 0.25; break; }
+      }
+      const Rr = Math.min(7, D - 0.6, L / 2), O = [C[0] + ux * Rr + vx * Rr, C[1] + uy * Rr + vy * Rr];
+      const ring = [[E[0], E[1]], [C[0] + ux * Rr, C[1] + uy * Rr]];
+      const a0 = Math.atan2(-vy, -vx), a1 = Math.atan2(-uy, -ux);
+      let da = a1 - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      for (let k = 1; k < 8; k++) { const a = a0 + (da * k) / 8; ring.push([O[0] + Math.cos(a) * Rr, O[1] + Math.sin(a) * Rr]); }
+      ring.push([C[0] + vx * Rr, C[1] + vy * Rr], [C[0] + vx * D, C[1] + vy * D], [E[0] + vx * D, E[1] + vy * D]);
+      // Turned the old house's way round if need be, and then always begun so that its first eleven points are the street
+      // side (人民路's short straight, the drum's ten, 观前街's straight) and the drum points 1–9: meiluo.ts reads it so.
+      let pts = ring;
+      if (Math.sign(signedArea(pts.flat())) !== Math.sign(signedArea(g.p))) { pts = [...pts].reverse(); pts = [...pts.slice(1), pts[0]]; }
+      g.p = pts.flatMap(([x, y]) => [r2(x), r2(y)]);
+      g.gw = 1;
+      g.mr = 1;
+      done.push(`美罗转角玻璃圆楼（半径 ${Rr.toFixed(1)} m、进深 ${D.toFixed(1)} m，身后 ${others.length} 栋${rm ? '，有人民路 15 行' : '，没找到人民路 15 行'}）`);
+    } else done.push('美罗转角：没找到观前街 29 行的楼');
+  }
+  // 观前街's white shop with the tiled pent eave (ISSUES B233; 一级清单第 5 项; 照片 gq_commons_13 2024-10, next east of
+  // 古吴轩书店 in _12 taken 14 s later; 古吴轩 OSM node 12052491228 lands just west of 山门巷 in the compact map). The table's
+  // row 25 (x 296–425) is 无资料: the compact map squeezes those 129 m into some 24 m, so where in it is approximate — on the
+  // north side between row 24's house and 山门巷. A two-storey body (glass shop floor, a band of cream stone, four big
+  // windows) with a tiled pent eave and a set-back third storey under its own eave: guanqianTileShop.ts draws the front
+  // and the top, the house is `g13`, no generated shop fronts (the renderer's own).
+  {
+    const q = nearestOn('观前街', 209, 118);
+    if (q) {
+      let ux = q.ux, uy = q.uy;
+      if (ux < 0) { ux = -ux; uy = -uy; }
+      // North side: w to the left of an eastward u.
+      const wx = -uy, wy = ux, front = q.reach + 0.2;
+      const at = (u, w) => [q.x + ux * u + wx * w, q.y + uy * u + wy * w];
+      const others = outBuildings.filter((b) => !b.gone).map((b) => unflat(b.p)).filter((R) => R.some(([x, y]) => Math.hypot(x - q.x, y - q.y) < 40));
+      const lane = nearestOn('山门巷', 216, 125);
+      const clearOfLane = (R) => !lane || R.every(([x, y]) => (nearestOn('山门巷', x, y)?.d ?? 99) > 2.6);
+      let got = null;
+      for (const [u0, u1, D] of [[-6, 4.5, 9], [-5.5, 4, 9], [-5.5, 3.5, 8], [-5, 3, 8], [-4.5, 2.5, 7]]) {
+        const R = [at(u0, front), at(u1, front), at(u1, front + D), at(u0, front + D)];
+        if (others.some((O) => O.some((p) => pointInRing(p, R)) || R.some((p) => pointInRing(p, O))) || !clearOfLane(R)) continue;
+        got = { R, u0, u1, D };
+        break;
+      }
+      if (got) {
+        let ring = got.R;
+        if (signedArea(ring.flat()) < 0) ring = [...ring].reverse();
+        const eaten = outHouses.filter((h) => !h.gone && Math.hypot(h[0] - q.x, h[1] - q.y) < 30).filter((h) => {
+          const Q = unflat(boxRing(...h.slice(0, 5)));
+          return Q.some((p) => pointInRing(p, ring)) || ring.some((p) => pointInRing(p, Q));
+        });
+        for (const h of eaten) h.gone = true;
+        addBuilding({ p: ring.flat().map(r2), h: 8.4, s: STYLE.MODERN, civic: true, ns: 1, wt: 1, nw: 1, ww: 1, fl: 1, g13: 1 });
+        done.push(`观前街白墙披檐店（${(got.u1 - got.u0).toFixed(1)} × ${got.D} m，离街中线 ${front.toFixed(1)} m，让掉补空小屋 ${eaten.length} 间）`);
+      } else done.push('观前街白墙披檐店：摆不下');
+    } else done.push('观前街白墙披檐店：没找到观前街');
   }
   log(`[mini] 商业背街 (B103): ${done.join('；')}`);
   lateYardWalls.push(...estateWalls);

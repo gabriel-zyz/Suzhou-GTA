@@ -1495,7 +1495,15 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     while (owners.length * 5 < colliders.length) owners.push(current);
     if (breakable?.circles.length) breakables.push(breakable);
   };
-  for (let i = 0; i + S - 1 < data.length; i += S) one(i);
+  // A tall lamp standing on a lantern lamp is that lamp, drawn by props.ts: 观前街's 现实表 lamps join its own box lamps
+  // (sweepFinds.mjs, ISSUES B228).
+  const lanternAt = new Set<string>();
+  const L3 = world.lanterns ?? [];
+  for (let i = 0; i + 2 < L3.length; i += 3) lanternAt.add(`${L3[i].toFixed(1)},${L3[i + 1].toFixed(1)}`);
+  for (let i = 0; i + S - 1 < data.length; i += S) {
+    if (data[i + 3] === Amenity.TallLamp && lanternAt.has(`${data[i].toFixed(1)},${data[i + 1].toFixed(1)}`)) continue;
+    one(i);
+  }
   /**
    * Knocked-down fixtures are hidden where they stood (and stood up again) in the vertex shader:
    * whatever is within a hidden circle collapses to its foot. Nothing more is kept per fixture.

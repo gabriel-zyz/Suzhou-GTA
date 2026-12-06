@@ -97,6 +97,10 @@ export function serialise(soFar) {
     if (out.tf) o.tf = 1;
     if (out.lf) o.lf = out.lf;
     if (out.gw) o.gw = 1;
+    // (美罗's glass drum on the corner of 人民路 and 观前街, fillGaps.mjs; meiluo.ts draws its fins, bands and name.)
+    if (out.mr) o.mr = 1;
+    // (观前街's white shop with the tiled pent eave, fillGaps.mjs; guanqianTileShop.ts draws its front and top.)
+    if (out.g13) o.g13 = 1;
     // (Stone or aluminium cladding from a 现实表 row, B143.)
     if (out.sc) o.sc = out.sc;
     if (out.mp) o.mp = 1;
@@ -122,7 +126,7 @@ export function serialise(soFar) {
     if (out.sr) o.sr = 1;
     if (out.bw) o.bw = 1;
     if (out.cm) o.cm = 1;
-    // (现实表: which table's row built it, '<road>:<line>', for frontage-check's corner houses; the game doesn't read it.)
+    // (现实表: which table's row built it, '<road>:<line>', for frontage-check's corner houses, and for landmark code that finds its house by it: daoxiang.ts.)
     if (out.tr) o.tr = out.tr;
     // (And its table's cell: two cells' tables of one street both have the stretch at the cell edge, B147.)
     if (out.tc) o.tc = out.tc;
@@ -145,6 +149,21 @@ export function serialise(soFar) {
       whiteStreets.add(Math.min(ax, bx) - pad, Math.min(ay, by) - pad, Math.max(ax, bx) + pad, Math.max(ay, by) + pad, { ax, ay, bx, by, reach: r.w / 2 + frontOf(r) + 2 });
     }
   }
+  // 观前街 (ISSUES B228): freshly whitewashed down its length since the 2020 renovation (照片 2024-10; 现实表 E5 北
+  // 296–425, from 洙泗巷's mouth:「北侧一排三四层米白、白墙店面」). Its houses came out in the white walls' streaks and
+  // grime, the infill in its 无资料 stretch in the old grade's, 山门巷's corner house a stained wall seen all down the
+  // street, judges b227. Each house within its reach is fresh (nw) and white all round (ww); an infill house by bit 2048.
+  // (Not a 现实表 house, o.tr: its row's 墙 says how worn it is, and the check holds it to that — 2016's 白一般 — 47 rows
+  // came out wrong when they were freshened too.)
+  const gqWays = kept.filter((r) => nameOf(r.n) === '观前街' && !r.b);
+  const onGq = (p, pad) => gqWays.some((r) => {
+    const reach = r.w / 2 + frontOf(r) + 2 + pad;
+    for (let j = 0; j + 3 < r.p.length; j += 2) for (let k = 0; k + 1 < p.length; k += 2) if (closestOnSegment(p[k], p[k + 1], r.p[j], r.p[j + 1], r.p[j + 2], r.p[j + 3])[2] < reach) return true;
+    return false;
+  });
+  let gqFresh = 0;
+  for (const o of buildingsOut) if (o.s === STYLE.TRADITIONAL || o.s === STYLE.MODERN) { if (!o.lm && !o.mr && !o.tr && onGq(o.p, 0)) { o.nw = 1; o.ww = 1; delete o.od; gqFresh++; } }
+  const GQ_FRESH = 2048;
   const WHITE_BIT = 256;
   let whiteHouses = 0;
   const infill = [];
@@ -155,7 +174,8 @@ export function serialise(soFar) {
     let bits = 0;
     hsh.fronts.forEach((f, i) => { bits |= f << (i * 2); });
     const [cx, cy, , hl, hw] = hsh.obb;
-    if (bits && [...whiteStreets.near(cx, cy, 0)].some((q) => closestOnSegment(cx, cy, q.ax, q.ay, q.bx, q.by)[2] < q.reach + Math.max(hl, hw))) { bits |= WHITE_BIT; whiteHouses++; }
+    if (bits && onGq([cx, cy], Math.max(hl, hw))) { bits |= WHITE_BIT | GQ_FRESH; whiteHouses++; gqFresh++; }
+    else if (bits && [...whiteStreets.near(cx, cy, 0)].some((q) => closestOnSegment(cx, cy, q.ax, q.ay, q.bx, q.by)[2] < q.reach + Math.max(hl, hw))) { bits |= WHITE_BIT; whiteHouses++; }
     // (512: the old wear grade, B44.)
     else if (oldGrade(cx, cy)) { bits |= 512; oldWalls++; }
     infill.push(...hsh.obb, hsh.h, bits);
@@ -198,6 +218,7 @@ export function serialise(soFar) {
     log(`[mini] empty old houses: ${vacant} on ${lanes} lanes (of ${byLane.size} old-grade lanes with houses facing them)`);
   }
   log(`[mini] infill houses along the streets whitewashed: ${whiteHouses}`);
+  log(`[mini] 观前街刷新白墙 ${gqFresh} 栋（楼和补空小屋）`);
   log(`[mini] old wear grade (lanes): ${oldWalls} buildings and houses`);
 
   let spawn = core.spawn;

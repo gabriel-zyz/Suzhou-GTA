@@ -31,7 +31,7 @@ export function guanqian(soFar) {
   // 观前街, 人民商场 fills the block between 邵磨针巷, 太监弄 and 北局, facing 北局's little square;
   // 开明大戏院's entrance hall faces north onto 第一天门 (its original foyer, 现代快报 2025-01-08).
   // Stone archways (牌坊) stand in the mouths of 宫巷 and 大成坊, and across 观前街 by 醋坊桥.
-  /** Archways: [x, y, angle of the span, span, kind] each; kind 0 a stone 牌坊, 1 a yellow temple gate, 2 a stone one of two posts (B120). */
+  /** Archways: [x, y, angle of the span, span, kind] each; kind 0 a stone 牌坊, 1 a yellow temple gate, 2 a stone one of two posts (B120), 3 a lone carved post with a cross-piece, `span` long (观前街's west mouth, B225). */
   const archways = [];
   /** 玄妙观's yellow walls, as frontage walls: [x0, y0, x1, y1, colour] each. */
   const gqWalls = [];
@@ -321,6 +321,32 @@ export function guanqian(soFar) {
       if (q) {
         archways.push(r1(q.x), r1(q.y), Math.round(Math.atan2(q.tx, -q.ty) * 1000) / 1000, r1(q.w + 0.4), 0);
         stats.push('牌坊 醋坊桥');
+      }
+    }
+    // 观前街's west mouth on 人民路 (百度全景 2022-09, 0900290012220908124935114AP h120; ISSUES B225): a 牌坊 taken apart, in
+    // front of 美罗: in the middle a stone gate of two posts and one opening, gilt characters on its lintel, and either
+    // side of it two lone carved posts, each with a short cross-piece, standing loose; a few metres in behind the balls.
+    {
+      const rm = segsOf('人民路', (r) => r.k <= 1);
+      const west = gq.reduce((a, s) => (Math.min(s[0], s[2]) < Math.min(a[0], a[2]) ? s : a), gq[0]);
+      if (west && rm.length) {
+        const [ax, ay, bx, by] = west[0] <= west[2] ? west.slice(0, 4) : [west[2], west[3], west[0], west[1]];
+        const L = Math.hypot(bx - ax, by - ay), tx = (bx - ax) / L, ty = (by - ay) / L;
+        // Clear of 人民路's carriageway and pavement, the threshold and the balls (pavedStreets.ts: 0.5 m and 1.2 m in), and 4 m more.
+        for (let d = 0; d < L; d += 0.5) {
+          const x = ax + tx * d, y = ay + ty * d, q = nearest(rm, x, y);
+          if (q.d < q.w / 2 + frontOf(q.r) + 1.7 + 4) continue;
+          const ang = Math.round(Math.atan2(tx, -ty) * 1000) / 1000, half = west[4] / 2;
+          archways.push(r1(x), r1(y), ang, 5.4, 2);
+          // The lone posts (kind 3, `span` the cross-piece's length): two either side between the gate and the walls, about
+          // 1.5 m apart and a metre apart along the street, the outer one 1.1 m short of the street's edge, room to walk by.
+          const ux = Math.cos(ang), uy = Math.sin(ang);
+          for (const [u, a] of [[-half + 1.1, -1], [-half + 2.5, 1], [half - 2.5, 1], [half - 1.1, -1]]) {
+            archways.push(r1(x + ux * u + tx * a), r1(y + uy * u + ty * a), ang, 1.6, 3);
+          }
+          stats.push('牌坊 观前街西口（门和四根散柱）');
+          break;
+        }
       }
     }
     log(`[mini] 观前街: ${templeHalls.length ? '玄妙观 gate hall set back, ' : ''}${stats.join(', ')}; ${archways.length / 5} archways, ${gqTrees.length / 4} trees in the court`);

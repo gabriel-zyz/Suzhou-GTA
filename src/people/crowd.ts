@@ -1297,7 +1297,7 @@ export class Crowd {
       const from = Math.max(0, s - half), to = Math.min(edge.line.length, s + half);
       // Pedestrian streets are where the crowds are, and the station's square (ISSUES B74); a garden's narrow
       // paths (under 2 m, among the rockery) take few, or they jam there (P55, the crowd drawn in closer).
-      list.push({ edge, from, to, weight: (to - from) * (edge.plaza ? 6 : edge.k === 4 && edge.w < 2 ? 0.25 : [1, 1.2, 1, 7, 0.8][edge.k]) });
+      list.push({ edge, from, to, weight: (to - from) * this.busy.street(edge.name) * (edge.plaza ? 6 : edge.k === 4 && edge.w < 2 ? 0.25 : [1, 1.2, 1, 7, 0.8][edge.k]) });
     });
     this.candidates = list;
   }
@@ -2229,9 +2229,16 @@ export class Crowd {
    * cars sliding after a crash). Returns how hard the player's vehicle hit people (the speed they
    * were sent off at, summed).
    */
-  /** How many people about: fewer in the rain, and as the picture tier has it (quality.ts). */
+  /**
+   * A street's own crowd (a landmark's: 观前街, guanqianSitters.ts): how many more people about with the player at (x, y),
+   * and how much more of a spawn's share a street (by name) takes. Both 1 everywhere else.
+   */
+  busy: { near: (x: number, y: number) => number; street: (name: number) => number } = { near: () => 1, street: () => 1 };
+
+  /** How many people about: fewer in the rain, and as the picture tier has it (quality.ts); more on a busy street. */
   private wanted(): number {
-    return Math.round(TARGET * quality.settings.people * (1 - RAIN_AWAY * RAIN.value) * outByHour(this.minutes));
+    const at = this.lastPlayer ? this.busy.near(this.lastPlayer.x, this.lastPlayer.y) : 1;
+    return Math.round(TARGET * at * quality.settings.people * (1 - RAIN_AWAY * RAIN.value) * outByHour(this.minutes));
   }
 
   private tick = 0;

@@ -190,25 +190,26 @@ function mottleTexture(): THREE.DataTexture {
   // 2-5 m across, a dark line of sealant round each; and a few sealed cracks wandering on their own.
   for (let i = 0; i < 4; i++) {
     const cx = 40 + r() * (S - 80), cy = 40 + r() * (S - 80), rx = 9 + r() * 14, ry = 7 + r() * 12, a0 = r() * Math.PI;
-    // (The 8 points are rounded off through their midpoints, and the patch is only a shade darker than the road: drawn
-    // straight and near black they read as black octagons on 干将东路, R80 ①, ISSUES B165. Same draws of r, so the
-    // rest of the tile is as it was.)
-    const pts: [number, number][] = [];
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2, q = 0.8 + r() * 0.4;
-      const px = Math.cos(a) * rx * q, py = Math.sin(a) * ry * q;
-      pts.push([cx + px * Math.cos(a0) - py * Math.sin(a0), cy + px * Math.sin(a0) + py * Math.cos(a0)]);
-    }
+    // (Saw-cut, as the road gangs cut them: a rectangle rx × ry turned a0, its corners a little off square. The rounded
+    // blobs before (B165, which in turn were black octagons, R80 ①) read as an oval decal stuck on 人民路 at 观前街's
+    // west mouth, judges b227, and 专诸巷's「椭圆暗影」. The 8 draws of r each as before, so the rest of the tile is as it was.)
+    const q: number[] = [];
+    for (let k = 0; k < 8; k++) q.push(0.8 + r() * 0.4);
+    const corner = (sx: number, sy: number, k: number): [number, number] => {
+      const px = sx * rx * (0.95 + (q[k] - 1) * 0.15), py = sy * ry * (0.95 + (q[k + 1] - 1) * 0.15);
+      return [cx + px * Math.cos(a0) - py * Math.sin(a0), cy + px * Math.sin(a0) + py * Math.cos(a0)];
+    };
+    const pts = [corner(-1, -1, 0), corner(1, -1, 2), corner(1, 1, 4), corner(-1, 1, 6)];
     g.beginPath();
-    const mid = (k: number): [number, number] => { const p = pts[k % 8], q = pts[(k + 1) % 8]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; };
-    g.moveTo(...mid(7));
-    for (let k = 0; k < 8; k++) g.quadraticCurveTo(pts[k][0], pts[k][1], ...mid(k));
+    g.moveTo(...pts[0]);
+    for (let k = 1; k < 4; k++) g.lineTo(...pts[k]);
     g.closePath();
-    g.fillStyle = 'rgba(40,41,43,0.3)';
+    // (Fill and edge fainter than the blobs': the rectangle at 0.3, then 0.16, still read as a dark slab at 观前街's west mouth, blind look b228.)
+    g.fillStyle = 'rgba(40,41,43,0.09)';
     g.fill();
-    g.strokeStyle = 'rgba(14,14,14,0.38)';
+    g.strokeStyle = 'rgba(14,14,14,0.22)';
     g.lineWidth = 1.6;
-    g.lineJoin = 'round';
+    g.lineJoin = 'miter';
     g.stroke();
   }
   g.lineCap = 'round';

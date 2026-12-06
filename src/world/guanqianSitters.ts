@@ -1,0 +1,138 @@
+import * as THREE from 'three';
+import type { WorldData } from './types';
+import type { Terrain } from './terrain';
+import { Amenity } from './amenities';
+import { BODY } from '../people/body';
+import { CHARACTERS, isMinor } from '../people/characters';
+import { DRIVING_CAB, LONERS, randomLook, type FigureBatch, type Look, type Pose } from '../people/figures';
+
+// 观前街's people on its benches (ISSUES B232; 一级清单 12「有人坐在长凳上」): the street's benches (amenities.ts
+// Amenity.Bench) seat one or two shoppers by day, fewer early and late, almost none at night. Who sits where is rolled
+// by bench and by forty-minute spell, and changes only while the bench is out of sight (no one pops on or off in view).
+
+/** Seat top (amenities.ts: slats at 0.455, 0.035 thick) and where the hips sit back from the bench's middle (m). */
+const SEAT = 0.4725, HIP_BACK = -0.05;
+/** A bench is re-rolled only when the eye is this far off (m); its sitters drawn within this (m). */
+const REROLL = 45, DRAW = 120;
+/** A new spell every this many game minutes. */
+const SPELL = 40;
+
+/** Hands on the thighs: upper arms hanging, forearms down onto the lap (B233 blind look: not held out level). */
+const HANDS: Pose = { ...DRIVING_CAB, armL: -0.15, armR: -0.15, elbowL: -0.8, elbowR: -0.8, head: 0.1 };
+/** Looking down into the lap (hands together there): no phone drawn, so no arms held out (B233 blind look). */
+const PHONE: Pose = { ...DRIVING_CAB, armL: -0.2, armR: -0.22, elbowL: -0.9, elbowR: -0.95, head: 0.5, tilt: 0.08 };
+const LEANING: Pose = { ...DRIVING_CAB, legL: -1.35, legR: -1.6, kneeL: 1.0, kneeR: 1.4, armL: -0.15, armR: -0.2, elbowL: -0.5, elbowR: -0.6, head: -0.05, tilt: -0.2 };
+const POSES = [HANDS, PHONE, LEANING];
+
+/** How likely a bench is taken at this hour of the day. */
+function busy(minutes: number): number {
+  const h = minutes / 60;
+  if (h < 7 || h >= 22.5) return 0.04;
+  if (h < 9) return 0.3;
+  if (h < 21) return 0.75;
+  return 0.4;
+}
+
+function mulberry(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Sitter { look: Look; pose: Pose; x: number; yaw: number; sway: number }
+interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[] }
+
+export class GuanqianSitters {
+  private readonly benches: Bench[] = [];
+  private readonly base = new THREE.Matrix4();
+  private readonly local = new THREE.Matrix4();
+  private readonly turn = new THREE.Matrix4();
+  private readonly pose: Pose = { ...HANDS };
+
+  constructor(world: WorldData, terrain: Terrain) {
+    const gq = world.names.indexOf('观前街');
+    const roads = world.roads.filter((r) => gq >= 0 && r.n === gq);
+    const near = (x: number, y: number) => roads.some((r) => {
+      for (let k = 0; k + 3 < r.p.length; k += 2) {
+        const ax = r.p[k], ay = r.p[k + 1], dx = r.p[k + 2] - ax, dy = r.p[k + 3] - ay, l2 = dx * dx + dy * dy || 1;
+        const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < r.w / 2 + 1) return true;
+      }
+      return false;
+    });
+    const a = world.amenities ?? [];
+    for (let i = 0; i + 4 < a.length; i += 5) {
+      if (a[i + 3] !== Amenity.Bench || !near(a[i], a[i + 1])) continue;
+      this.benches.push({ x: a[i], y: a[i + 1], z: terrain.heightAt(a[i], a[i + 1], 0), face: a[i + 2], spell: -1, sitters: [] });
+    }
+  }
+
+  get count(): number {
+    return this.benches.length;
+  }
+
+  private roll(b: Bench, spell: number, minutes: number): void {
+    b.spell = spell;
+    const rng = mulberry(Math.floor(b.x * 73.1) * 9973 + Math.floor(b.y * 37.7) * 131 + spell * 7919);
+    b.sitters = [];
+    if (rng() >= busy(minutes)) return;
+    const two = rng() < 0.4;
+    // (Clear of the arm rests at ±0.8 m: a body is some 0.3 m to its elbow, B233 blind look.)
+    const spots = two ? [-0.42 + (rng() - 0.5) * 0.06, 0.42 + (rng() - 0.5) * 0.06] : [(rng() - 0.5) * 0.5];
+    for (const x of spots) {
+      let look = randomLook(rng);
+      for (let k = 0; k < 6; k++) {
+        const ch = CHARACTERS[look.type];
+        if (ch && !LONERS.has(ch.id) && !isMinor(ch)) break;
+        look = randomLook(rng);
+      }
+      b.sitters.push({ look, pose: POSES[Math.floor(rng() * POSES.length)], x, yaw: (rng() - 0.5) * 0.4, sway: rng() * 6.28 });
+    }
+  }
+
+  frame(eye: THREE.Vector3, minutes: number, t: number, figures: FigureBatch): void {
+    const spell = Math.floor(minutes / SPELL);
+    for (const b of this.benches) {
+      const d = Math.hypot(b.x - eye.x, -b.y - eye.z);
+      if (b.spell < 0 || (b.spell !== spell && d > REROLL)) this.roll(b, spell, minutes);
+      if (d > DRAW || !b.sitters.length) continue;
+      this.base.makeRotationY(Math.PI / 2 + b.face).setPosition(b.x, b.z, -b.y);
+      for (const s of b.sitters) {
+        Object.assign(this.pose, s.pose);
+        this.pose.head = s.pose.head + Math.sin(t * 0.4 + s.sway) * 0.04;
+        this.local.makeTranslation(s.x, SEAT - BODY.hipY + 0.02, HIP_BACK).multiply(this.turn.makeRotationY(s.yaw));
+        figures.add(this.local.premultiply(this.base), s.look, this.pose);
+      }
+    }
+  }
+}
+
+// 观前街's crowd (ISSUES B233; 一级清单第 12 项「人流」, judges B232: the west and middle stretches thin, five to ten people
+// in a hundred metres; the photos have it packed): with the player within 40 m of the street, more people about (fading out
+// by 80 m), and the street itself takes more of where new walkers start. Elsewhere the crowd is as it was.
+
+/** At most this many times the usual number about; the street's share of new walkers this many times its weight. */
+const GQ_MORE = 1.7, GQ_SHARE = 2.2;
+
+export function guanqianBusy(world: WorldData): { near: (x: number, y: number) => number; street: (name: number) => number } {
+  const gq = world.names.indexOf('观前街');
+  const roads = world.roads.filter((r) => gq >= 0 && r.n === gq);
+  const dist = (x: number, y: number) => {
+    let best = Infinity;
+    for (const r of roads) for (let k = 0; k + 3 < r.p.length; k += 2) {
+      const ax = r.p[k], ay = r.p[k + 1], dx = r.p[k + 2] - ax, dy = r.p[k + 3] - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+      best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+    }
+    return best;
+  };
+  return {
+    near: (x, y) => { const d = dist(x, y); return d <= 40 ? GQ_MORE : d >= 80 ? 1 : 1 + ((GQ_MORE - 1) * (80 - d)) / 40; },
+    street: (name) => (name === gq && gq >= 0 ? GQ_SHARE : 1),
+  };
+}

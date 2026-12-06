@@ -395,20 +395,34 @@ function pot(): THREE.BufferGeometry {
   ]);
 }
 
+/** Half the side of 观前街's planters (m); their collider (posts.ts TRUNK) a circle a little wider, 0.55 m. */
+const PLANTER_HALF = 0.5;
 /**
- * 观前街's big round planters (百度全景 2016): a red tub about 1.3 m across and knee-high, a pale band
- * round it, and a young tree in it, a short trunk under a loose rounded crown.
+ * 观前街's planters since the 2020 renovation (照片 2024-10, Commons; ISSUES B225; the red round tubs of 百度全景 2016
+ * are gone): a black square box about a metre across and 0.8 m high, the street's pale「观前 GUANQIAN STREET」
+ * mark on each face, a clipped camellia (山茶) in it with a few pink flowers.
  */
 function planter(): THREE.BufferGeometry {
-  const rnd = rng(101);
-  return mergeGeometries([
-    inCell(new THREE.CylinderGeometry(0.66, 0.6, 0.82, 12).translate(0, 0.41, 0), Leaf.Tub),
-    colored(new THREE.CylinderGeometry(0.665, 0.66, 0.16, 12, 1, true).translate(0, 0.55, 0), '#e9e0cc'),
-    colored(new THREE.CylinderGeometry(0.6, 0.6, 0.04, 12).translate(0, 0.8, 0), '#4d3c2c'),
-    bark(0.07, 0.05, V(0, 0.8, 0), V(0.05, 1.9, 0.02), Leaf.DarkBark, 5),
-    bark(0.04, 0.03, V(0.03, 1.6, 0), V(0.45, 2.2, 0.2), Leaf.DarkBark, 5),
-    cards(0.05, 2.4, 0, 0.9, 0.6, 16, rnd, [1.1, 1.5], Leaf.Camphor),
-  ]);
+  const rnd = rng(101), half = PLANTER_HALF, h = 0.8, black = '#1c1e21';
+  const parts = [
+    colored(new THREE.BoxGeometry(2 * half, h, 2 * half).translate(0, h / 2, 0), black),
+    // A lip round the top, and the soil a hand's breadth down.
+    colored(new THREE.BoxGeometry(2 * half + 0.04, 0.05, 2 * half + 0.04).translate(0, h - 0.025, 0), '#222427'),
+    colored(new THREE.BoxGeometry(2 * half - 0.08, 0.02, 2 * half - 0.08).translate(0, h - 0.06, 0), '#231c15'),
+    blob(0.42, 0, h + 0.38, 0, 0.8, '#34502c', rnd, 1),
+    cards(0, h + 0.4, 0, 0.5, 0.36, 18, rnd, [0.45, 0.6], Leaf.Dense),
+  ];
+  // The mark: a pale panel low on each face.
+  for (let k = 0; k < 4; k++) {
+    const g = new THREE.BoxGeometry(0.46, 0.12, 0.01).translate(0, 0.42, half + 0.006).rotateY((k * Math.PI) / 2);
+    parts.push(colored(g, '#7a7670'));
+  }
+  // Flowers on the crown's outside.
+  for (let k = 0; k < 9; k++) {
+    const a = rnd() * Math.PI * 2, up = 0.15 + rnd() * 0.55;
+    parts.push(colored(new THREE.SphereGeometry(0.055, 5, 3).translate(Math.cos(a) * 0.44 * (1 - up * 0.4), h + 0.15 + up * 0.55, Math.sin(a) * 0.44 * (1 - up * 0.4)), '#7a2a38'));
+  }
+  return mergeGeometries(parts);
 }
 
 /**
@@ -481,6 +495,35 @@ function lanternLampGeometry(): THREE.BufferGeometry {
       colored(new THREE.BoxGeometry(0.44, 0.06, 0.44).translate(x, arm + 0.06, 0), iron),
       colored(new THREE.ConeGeometry(0.34, 0.22, 4, 1).rotateY(Math.PI / 4).translate(x, arm + 0.75, 0), iron),
       colored(new THREE.SphereGeometry(0.045, 6, 4).translate(x, arm + 0.89, 0), iron),
+    );
+  }
+  return mergeGeometries(parts);
+}
+
+/**
+ * 观前街's lamps since the 2020 renovation (照片 2024-10, Commons; ISSUES B225), in place of the 宫灯 its 2016 lamps
+ * had: a black pole, a four-sided light box of adverts from 2.4 m to 3.4 m, and above it two white square lanterns on
+ * short arms opening in a V, at about 4.4 m. The pale panels light up after dark with the other lamps' heads.
+ */
+function guanqianLampGeometry(): THREE.BufferGeometry {
+  const iron = '#25282b', panel = '#ece8de';
+  const parts = [
+    colored(new THREE.CylinderGeometry(0.06, 0.09, 4.1, 8).translate(0, 2.05, 0), iron),
+    colored(new THREE.CylinderGeometry(0.14, 0.17, 0.4, 8).translate(0, 0.2, 0), iron),
+    // The light box: pale panels in a black frame, a cap and a foot.
+    colored(new THREE.BoxGeometry(0.44, 0.92, 0.44).translate(0, 2.9, 0), panel),
+    colored(new THREE.BoxGeometry(0.5, 0.07, 0.5).translate(0, 3.39, 0), iron),
+    colored(new THREE.BoxGeometry(0.5, 0.07, 0.5).translate(0, 2.41, 0), iron),
+    ...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => colored(new THREE.BoxGeometry(0.05, 0.92, 0.05).translate(a * 0.225, 2.9, b * 0.225), iron)),
+  ];
+  for (const side of [-1, 1]) {
+    // A short arm leaning out from the pole's top, the lantern standing on its end.
+    const arm = new THREE.CylinderGeometry(0.03, 0.03, 0.6, 6).rotateZ(-side * 0.85).translate(side * 0.22, 4.25, 0);
+    parts.push(
+      colored(arm, iron),
+      colored(new THREE.BoxGeometry(0.3, 0.42, 0.3).translate(side * 0.45, 4.66, 0), panel),
+      colored(new THREE.BoxGeometry(0.36, 0.05, 0.36).translate(side * 0.45, 4.43, 0), iron),
+      colored(new THREE.BoxGeometry(0.36, 0.05, 0.36).translate(side * 0.45, 4.89, 0), iron),
     );
   }
   return mergeGeometries(parts);
@@ -829,6 +872,9 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
       m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(s * (0.86 + r2 * 0.32), s * (0.84 + r * 0.3), s * (1.16 - r2 * 0.3)));
       c.multiplyScalar(2.2);
     }
+    // 观前街's planters (B225): their clipped camellia lit as a shrub in the sun is, as the shrubs above, not as a crown's
+    // leaves in shade (the box's colours are set darker to match).
+    if (trees[i + 3] === TreeKind.Planter) c.multiplyScalar(1.8);
     return m;
   };
   const counts: string[] = [];
@@ -930,17 +976,32 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
       m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
     }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE);
   small.add(lampGroup);
-  const lanternStarts: number[] = [];
+  // 观前街's own lamps (B225): the lanterns standing on it take its shape, the rest the 宫灯.
+  const gqName = world.names.indexOf('观前街');
+  const gqRoads = world.roads.filter((r) => r.n === gqName && r.n >= 0);
+  const onGuanqian = (x: number, y: number) => gqRoads.some((r) => {
+    for (let k = 0; k + 3 < r.p.length; k += 2) {
+      const ax = r.p[k], ay = r.p[k + 1], dx = r.p[k + 2] - ax, dy = r.p[k + 3] - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < r.w / 2 + 1) return true;
+    }
+    return false;
+  });
+  const lanternStarts: number[] = [], gqStarts: number[] = [];
   for (let i = 0; i + 2 < lanterns.length; i += 3) {
-    lanternStarts.push(i);
+    const gq = onGuanqian(lanterns[i], lanterns[i + 1]);
+    (gq ? gqStarts : lanternStarts).push(i);
     head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 10);
   }
-  const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), lampMaterial, (i, m) => {
+  const placeLantern = (i: number, m: THREE.Matrix4) => {
     const [x, y, angle] = lanterns.slice(i, i + 3);
     q.setFromAxisAngle(up, angle);
     m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
-  }, (i) => [lanterns[i], lanterns[i + 1]], SMALL_TILE) : new THREE.Group();
-  small.add(lanternGroup);
+  };
+  const lanternXY = (i: number): [number, number] => [lanterns[i], lanterns[i + 1]];
+  const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), lampMaterial, placeLantern, lanternXY, SMALL_TILE) : new THREE.Group();
+  const gqLampGroup = gqStarts.length ? instanced(gqStarts, guanqianLampGeometry(), lampMaterial, placeLantern, lanternXY, SMALL_TILE) : new THREE.Group();
+  small.add(lanternGroup, gqLampGroup);
   /** A prop's instance in `groups` (a group of tiles each, `tile` m square), by its start and where it stands. */
   const find = (groups: THREE.Group[], tile: number, start: number, x: number, y: number): PropInstance | null => {
     const key = `${Math.floor(x / tile)},${Math.floor(y / tile)}`;
@@ -956,7 +1017,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   };
   const instance = (kind: 'tree' | 'lamp' | 'lantern', start: number): PropInstance | null => {
     if (kind === 'lamp') return find([lampGroup], SMALL_TILE, start, lamps[start], lamps[start + 1]);
-    if (kind === 'lantern') return find([lanternGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
+    if (kind === 'lantern') return find([lanternGroup, gqLampGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
     const k = (trees[start + 3] ?? TreeKind.Camphor) as TreeKind;
     return find(treeGroups.get(k) ?? [], SMALL.has(k) ? SMALL_TILE : TREE_TILE, start, trees[start], trees[start + 1]);
   };
@@ -968,7 +1029,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     at.mesh.instanceMatrix.needsUpdate = true;
     standIns.move(at.mesh, at.index, mm);
   };
-  console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns`);
+  console.info(`[props] ${counts.join(', ')}; ${lampStarts.length} lamps, ${lanternStarts.length} lanterns, ${gqStarts.length} 观前街 lamps`);
   // The shrubs and pots cast shadows only in the tiles within 60 m (a tile is 400 m, so the one the camera is in and
   // the ones it is near the edge of; ISSUES B98); DistanceCull only switches `visible`.
   const sphere = new THREE.Sphere();

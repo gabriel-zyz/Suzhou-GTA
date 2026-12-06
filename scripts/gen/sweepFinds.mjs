@@ -952,5 +952,66 @@ export function sweepFinds(soFar) {
     }
   log(`[mini] courtyard walls: ${yardWalls.length / 4} runs (${Math.round((() => { let s = 0; for (let i = 0; i + 3 < yardWalls.length; i += 4) s += Math.hypot(yardWalls[i + 2] - yardWalls[i], yardWalls[i + 3] - yardWalls[i + 1]); return s; })())} m); ${soFar.yardTrees} trees in the yards`);
 
+  // ---------- 观前街's lamps (ISSUES B228) ----------
+  // The 现实表's 路灯 rows on 观前街 (百度全景 2016: its 宫灯 lamps) came down as the town's 10 m grey kind-27 lamps
+  // against the shopfronts, 0.1–0.2 m off the walls, 54 of them beside the street's own 29 box lamps (照片 2024-10,
+  // the 路面表's lanterns at 5.3 m off the middle line): two kinds of lamp down one street, the grey ones never there
+  // since the 2020 renovation, judges b227. Each such row's lamp joins the street's own: onto the nearest box lamp of
+  // its side within 7 m (the check looks 8 m from the row's point), else a new box lamp on the lamp line at the row,
+  // the kind-27 entry kept at the same spot for the check (amenities.ts draws a tall lamp standing on a lantern lamp
+  // as that lamp only).
+  {
+    const gqWays = kept.filter((r) => nameOf(r.n) === '观前街' && r.k === 3 && !r.b);
+    const frame = (x, y) => {
+      let best = null;
+      for (const r of gqWays) for (let j = 0; j + 3 < r.p.length; j += 2) {
+        const [ax, ay, bx, by] = r.p.slice(j, j + 4), [px, py, d] = closestOnSegment(x, y, ax, ay, bx, by);
+        if (best && d >= best.d) continue;
+        const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L;
+        best = { px, py, d, ux, uy, half: r.w / 2, side: Math.sign((x - px) * -uy + (y - py) * ux) || 1 };
+      }
+      return best;
+    };
+    const lan = soFar.lanterns, own = [];
+    for (let i = 0; i + 2 < lan.length; i += 3) { const F = frame(lan[i], lan[i + 1]); if (F && F.d < F.half + 1) own.push({ i, side: F.side }); }
+    const posts = [];
+    for (let i = 0; i + 4 < (soFar.archways ?? []).length; i += 5) {
+      const [x, y, a, span, kind] = soFar.archways.slice(i, i + 5);
+      if (kind === 3) posts.push([x, y]); else for (const s of [-1, 1]) posts.push([x + Math.cos(a) * s * span / 2, y + Math.sin(a) * s * span / 2]);
+    }
+    let joined = 0, added = 0, left = 0;
+    for (let i = 0; i + 4 < estateFix.length; i += 5) {
+      if (estateFix[i + 3] !== 27 || !tableLampAt.has(`${estateFix[i]},${estateFix[i + 1]}`)) continue;
+      const x = estateFix[i], y = estateFix[i + 1], F = frame(x, y);
+      if (!F || F.d > F.half + 2) continue;
+      let to = null, bd = 7;
+      for (const o of own) {
+        if (o.side !== F.side) continue;
+        const d = Math.hypot(lan[o.i] - x, lan[o.i + 1] - y);
+        if (d < bd) { bd = d; to = [lan[o.i], lan[o.i + 1]]; }
+      }
+      if (!to) {
+        // (On the lamp line at the row, or 1.5 m, 3 m either way along it: the row by 大成坊's mouth fell on its 牌坊's post.)
+        const off = (F.half - 1.2) * F.side;
+        let nx = 0, ny = 0, ok = false;
+        for (const t of [0, 1.5, -1.5, 3, -3]) {
+          nx = r1(F.px - F.uy * off + F.ux * t); ny = r1(F.py + F.ux * off + F.uy * t);
+          if (!wet.get(nx, ny) && !posts.some(([px, py]) => Math.hypot(nx - px, ny - py) < 1.5)) { ok = true; break; }
+        }
+        if (!ok) { left++; log(`[mini] 观前街现实表路灯 (${x},${y}) 灯线上放不下，照旧`); continue; }
+        // (Turned as the nearest of its side's own lamps.)
+        let ang = 0, ad = Infinity;
+        for (const o of own) if (o.side === F.side) { const d = Math.hypot(lan[o.i] - nx, lan[o.i + 1] - ny); if (d < ad) { ad = d; ang = lan[o.i + 2]; } }
+        lan.push(nx, ny, ang);
+        own.push({ i: lan.length - 3, side: F.side });
+        to = [nx, ny]; added++;
+      } else joined++;
+      tableLampAt.delete(`${x},${y}`);
+      estateFix[i] = to[0]; estateFix[i + 1] = to[1];
+      tableLampAt.add(`${to[0]},${to[1]}`);
+    }
+    log(`[mini] 观前街现实表路灯：${joined} 盏并到本街灯上，${added} 盏新立本街灯，${left} 盏照旧`);
+  }
+
   return { };
 }

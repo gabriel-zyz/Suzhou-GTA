@@ -245,7 +245,8 @@ export const FACES = {
   鲍师傅: L('kiosk', '#e8b83a', { w: 4.5, glass: 'clear', room: 'bakery', x: ['queue'] }, '金黄门头深棕毛笔字，柜台临街卖肉松小贝，门口排队的栏杆'),
   泸溪河: L('glass', '#1f4a2c', { room: 'bakery', tone: '#c8a878', mull: '#1f4a2c' }, '墨绿门头金色书法字，中式木格，柜台上一盘盘桃酥'),
   采芝斋: L('trad', 'wood', { top: ['eave'], x: ['lanterns'], room: 'shelves', tone: '#d8c8a8', w: 9.75 }, '观前街老楼：黑漆匾金字，红灯笼，柜台上一盒盒苏式糖果'),
-  苏州稻香村: L('trad', 'wood', { top: ['eave'], room: 'bakery' }, '深木门面黑匾金字，老式柜台里摆糕点'),
+  // (2024 照片 gq_commons_04, 观前街 72 号：2020 改造后是玻璃门面，上面黑匾金字，店里亮的糕点柜；原来的木门面老式柜台已没有，ISSUES B233。)
+  苏州稻香村: L('glass', '#1b1d1c', { room: 'bakery', tone: '#d9c39a', mull: '#1b1d1c' }, '玻璃门面，上面黑匾金字，店里糕点柜亮着'),
   叶受和: L('trad', 'wood', { top: ['eave'], x: ['lanterns'], room: 'bakery' }, '观前街老楼，黑匾白字，红灯笼'),
   黄天源: L('trad', 'wood', { top: ['eave'], x: ['lanterns'], room: 'bakery' }, '枣红匾金字，木门面，红灯笼，柜台上一笼笼糕团'),
   乾生元: { ...OLD, room: 'bakery', look: '老字号，照苏州老字号的通用样子：黑漆金字匾，木门面' },

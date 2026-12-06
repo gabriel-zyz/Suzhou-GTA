@@ -443,9 +443,9 @@ export function streetFurniture(soFar) {
         if (L < 1e-3) continue;
         const ux = (bx - ax) / L, uy = (by - ay) / L;
         for (; next < L; next += 3) {
-          // At the edge of the middle band (观前街's benches stand along it, their backs to the band, out of the
-          // walking lines along the shops), facing the shops.
-          const nx = -uy * side, ny = ux * side, o = r.w / 2 - 3.9;
+          // On the line of the planters, 2.6 m in from the shopfronts (观前街 since the 2020 renovation has no middle band,
+          // 照片 2024-10, ISSUES B225), out of the walking lines along the shops and down the middle, facing the shops.
+          const nx = -uy * side, ny = ux * side, o = r.w / 2 - 2.6;
           const x = ax + ux * next + nx * o, y = ay + uy * next + ny * o, ring = footprint(x, y, ux, uy, nx, ny, 1.0, 0.45);
           if (nearJunction(x, y, r, 3) || !free(ring, x, y)) continue;
           put(x, y, Math.atan2(ny, nx), 3, 0, ring);

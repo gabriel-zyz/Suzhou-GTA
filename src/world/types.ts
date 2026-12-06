@@ -95,10 +95,17 @@ export interface BuildingData extends PolygonData {
   tm?: 1;
   /** Shops all open, no roller-shuttered ground floor (the pedestrian streets' frontages, 观前街). */
   op?: 1;
+  /** 观前街's white shop with the tiled pent eave (fillGaps.mjs; guanqianTileShop.ts draws its front and top). */
+  g13?: 1;
+  /** The 现实表 row that built it, '<road>:<line>', and that table's cell (landmark code finds its house by them: daoxiang.ts). */
+  tr?: string;
+  tc?: string;
   /** A 现实表 row's 店开 (docs/sweep.md): every unit of its shop fronts open, none left shut by the dice (D5 spot-check 11-10). */
   so?: 1;
   /** A glass curtain wall on every side (美罗商城 on 人民路, ISSUES B105). */
   gw?: 1;
+  /** 美罗's glass drum on the corner of 人民路 and 观前街 (ISSUES B226): its first eleven points the street side, 1–9 the drum. */
+  mr?: 1;
   /** Dry-hung stone cladding on every side (现实表 墙 石材米/石材灰/石材红: 1 cream, 2 grey, 3 red-brown granite; ISSUES B143). */
   sc?: 1 | 2 | 3;
   /** Aluminium panel cladding on every side (现实表 墙 金属板, ISSUES B143). */

@@ -50,7 +50,13 @@ const TINT = {
   threshold: new THREE.Color('#fff8ec'),
   ball: new THREE.Color('#d9d4c8'),
   soil: new THREE.Color('#4a3d30'),
+  /** 观前街's 金山石 since 2020 (B225): the warm tiles' colour a touch greyer (grey or cooler showed blue in the shade under the sky's light, B225 盲看); the drain course a little darker. */
+  gqPaving: new THREE.Color().setRGB(1.0, 0.98, 0.95, THREE.SRGBColorSpace),
+  gqDrain: new THREE.Color().setRGB(0.82, 0.83, 0.84, THREE.SRGBColorSpace),
+  gqSlot: new THREE.Color('#2e2f2e'),
 };
+/** 观前街's linear drains (B225): how far in from the street's edge the course's outer side lies, and its width (m). */
+const GQ_DRAIN_IN = 1.1, GQ_DRAIN_W = 0.45;
 /** The stone balls' colour, raised to make up for the granite texture's grey (facadeAtlas). */
 const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
 const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
@@ -164,6 +170,8 @@ export class PavedStreets {
   readonly planters: number[] = [];
   /** 平江路's name index: paved in its own way, cobbles to the walls and the water and two rows of slabs down the middle (B129). */
   private readonly pingjiang: number;
+  /** 观前街's name index: paved as it has been since the 2020 renovation (B225), not in the warm tiles. */
+  private readonly guanqian: number;
   /**
    * The brick lanes' and old lanes' strips out to the walls (丙3, ISSUES R91, laneAprons.ts), in their own bricks or
    * setts: the strip, its facade kind, height and tint, and how its pattern runs on from the lane's own (the graph's
@@ -176,6 +184,7 @@ export class PavedStreets {
   /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
   constructor(private readonly graph: RoadGraph, private readonly terrain: Terrain, world: WorldData, private readonly walls?: WallCollider, pavements?: { contains(x: number, y: number): boolean }) {
     this.pingjiang = world.names.indexOf('平江路');
+    this.guanqian = world.names.indexOf('观前街');
     this.world = world;
     // (Each strip's pattern on from its lane's: the graph's piece of the lane its middle lies on, s there and which way.)
     const byRoad = new Map<number, GraphEdge[]>();
@@ -516,13 +525,13 @@ export class PavedStreets {
         return 0.5;
       };
       // `turn`: the tile turned a quarter, u across the street from that offset and v along it.
-      const quad = (sa: number, sb: number, la0: number, la1: number, lb0: number, lb1: number, h: number, tint: THREE.Color, k: number, scale = 1, turn?: number) => {
+      const quad = (sa: number, sb: number, la0: number, la1: number, lb0: number, lb1: number, h: number, tint: THREE.Color, k: number, scale = 1, turn?: number, across = scale) => {
         this.graph.point(leg, sa, la0, pa);
         this.graph.point(leg, sa, la1, pb);
         this.graph.point(leg, sb, lb1, pc);
         this.graph.point(leg, sb, lb0, pd);
         // Across the street in metres, lifted clear of zero: the atlas shader wraps only from the first storey up.
-        const uv = (s: number, l: number): [number, number] => (turn === undefined ? [(s / BAY) * scale, l * scale + V0] : [(l - turn) / BAY, s + V0]);
+        const uv = (s: number, l: number): [number, number] => (turn === undefined ? [(s / BAY) * scale, l * across + V0] : [(l - turn) / BAY, s + V0]);
         const surf: Surface = { kind: k, seed: 11 + (e.id % 7), uv: [uv(sa, la0), uv(sa, la1), uv(sb, lb1), uv(sb, lb0)] };
         at(pa[0], pa[1]).quad(v3(pa[0], pa[1], h), v3(pb[0], pb[1], h), v3(pc[0], pc[1], h), v3(pd[0], pd[1], h), tint, UP, surf);
       };
@@ -545,6 +554,24 @@ export class PavedStreets {
           const bv = (l: number) => ((l + SPINE) * SPINE_BAY) / (2 * SPINE) + V0;
           const surf: Surface = { kind: Facade.SlabBand, seed: 11 + (e.id % 7), uv: [[sa / SPINE_BAY, bv(-SPINE)], [sa / SPINE_BAY, bv(SPINE)], [sb / SPINE_BAY, bv(SPINE)], [sb / SPINE_BAY, bv(-SPINE)]] };
           at(pa[0], pa[1]).quad(v3(pa[0], pa[1], Y + 0.003), v3(pb[0], pb[1], Y + 0.003), v3(pc[0], pc[1], Y + 0.003), v3(pd[0], pd[1], Y + 0.003), TINT.paving, UP, surf);
+          pieces++;
+          prevL = nextL; prevR = nextR;
+          continue;
+        }
+        if (tiles && e.name === this.guanqian) {
+          // 观前街 (改造 2020; 照片 2024-10, Commons, ISSUES B225): pale grey 金山石 slabs 60 cm along the street and
+          // 30 across (the street's granite tiles, halved across), the joints fine, from wall to wall, no band down the
+          // middle; along each side, a metre or so in from the shop fronts, a linear drain: a course of narrow slabs
+          // laid across with a dark slot down it.
+          quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.gqPaving, Facade.PedTiles, 1, undefined, 2);
+          for (const side of [1, -1]) {
+            const ra = side > 0 ? prevL : prevR, rb = side > 0 ? nextL : nextR;
+            const GQ_DRAIN = [half - GQ_DRAIN_IN - GQ_DRAIN_W, half - GQ_DRAIN_IN];
+            if (Math.min(ra, rb) < GQ_DRAIN[1]) continue;
+            const o0 = side * GQ_DRAIN[0], o1 = side * GQ_DRAIN[1], m = side * (GQ_DRAIN[0] + GQ_DRAIN[1]) / 2;
+            quad(sa, sb, o0, o1, o0, o1, Y + 0.003, TINT.gqDrain, Facade.PedTiles, 1, o0);
+            quad(sa, sb, m - side * 0.02, m + side * 0.02, m - side * 0.02, m + side * 0.02, Y + 0.005, TINT.gqSlot, Facade.Granite);
+          }
           pieces++;
           prevL = nextL; prevR = nextR;
           continue;

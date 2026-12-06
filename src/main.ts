@@ -46,7 +46,12 @@ import { buildStreetMarks } from './world/streetMarks';
 import { boxesInTown, buildBillboards, chainLooks } from './world/billboards';
 import { AD_SCREENS, paintBusAd } from './world/adPaint';
 import { buildWires } from './world/wires';
-import { addArchways, archwayColliders } from './world/archways';
+import { addArchways, archwayColliders, buildArchwayPlaques } from './world/archways';
+import { buildGuanqianOutlines } from './world/guanqianNight';
+import { GuanqianSitters, guanqianBusy } from './world/guanqianSitters';
+import { buildMeiluo } from './world/meiluo';
+import { buildDaoxiang } from './world/daoxiang';
+import { buildGuanqianTileShop } from './world/guanqianTileShop';
 import { buildLandmarks, loadZhuozhengRocks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
@@ -552,6 +557,9 @@ async function main(): Promise<void> {
     const ads = [...AD_SCREENS, ...boxesInTown(world)].filter((ad) => ad.n && ad.head && looks.has(ad.n) && !seen.has(ad.n) && seen.add(ad.n)).slice(0, BUS_ADS);
     if (ads.length) paintBusAds((g, i, w, h) => paintBusAd(g, w, h, ads[i % ads.length], looks.get(ads[i % ads.length].n!)));
   }
+  // 观前街's two fronts drawn over their houses (B233), and their piers to bump into.
+  const daoxiang = buildDaoxiang(world, (x, y) => terrain.heightAt(x, y)), tileShop = buildGuanqianTileShop(world, (x, y) => terrain.heightAt(x, y));
+  for (const g of [daoxiang, tileShop]) walls.addSolid(g.userData.colliders ?? []);
   scene.add(
     fringes,
     litter.group,
@@ -572,6 +580,11 @@ async function main(): Promise<void> {
     finds.group,
     dutySites.group,
     buildGardenDetails(world, anisotropy),
+    buildArchwayPlaques(world, anisotropy),
+    buildGuanqianOutlines(world, (x, y) => terrain.heightAt(x, y)),
+    buildMeiluo(world, (x, y) => terrain.heightAt(x, y)),
+    daoxiang,
+    tileShop,
     buildEstateGatePlaques(world, anisotropy),
     buildScenicBoards(world, anisotropy),
     buildGateSigns(world, anisotropy, terrain.decks),
@@ -646,6 +659,7 @@ async function main(): Promise<void> {
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(320);
   // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
+  const guanqianSitters = new GuanqianSitters(world, terrain);
   const ruiguangAt = RuiguangLegend.at(world), ruiguangLegend = ruiguangAt ? new RuiguangLegend(scene, terrain, ruiguangAt[0], ruiguangAt[1], params) : null;
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);
@@ -669,6 +683,7 @@ async function main(): Promise<void> {
   }
   traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null || !!museumHall?.inside(x, y));
+  crowd.busy = guanqianBusy(world);
   crowd.shut = gardensShut(world);
   // Inside 拙政园 and 狮子林 the HUD names the garden (ISSUES B221).
   const inGarden = gardenNameAt(world);
@@ -2682,6 +2697,7 @@ async function main(): Promise<void> {
     signals.update(dt);
     figures.begin(camera.position, timer.getElapsed());
     ruiguangLegend?.frame(dt, clock, figures);
+    guanqianSitters.frame(camera.position, clock.minutes, timer.getElapsed(), figures);
     const who = ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };

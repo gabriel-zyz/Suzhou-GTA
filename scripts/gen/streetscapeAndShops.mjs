@@ -7,7 +7,7 @@
 //   bankLanterns, wet, gqCourt, log, gqTrees, xiangmenSquare, XIANGMEN_SQUARE, renhengSquare, renhengGrove,
 //   civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses, lotCars,
 //   boxRing, names, ROAD_TABLE_LIST, roadProfiles, riverTrees, riverLanterns, museumGate, scenicGates, gqNames,
-//   station, STATION
+//   station, STATION, archways
 // Changes (what it changes itself; not what it hands to a function, nor a list's members): —
 // Gives: street, lanterns (kept on soFar: the parts after assign it)
 import { SIGN, STYLE, TREE, TREE_STRIDE, buildStreetscape } from '../lib/streetscape.mjs';
@@ -23,7 +23,7 @@ export async function streetscapeAndShops(soFar) {
     bankLanterns, wet, gqCourt, log, gqTrees, xiangmenSquare, XIANGMEN_SQUARE, renhengSquare, renhengGrove,
     civicKeepOut, civicTrees, pingjiangTrees, sudaGate, SUDA, rockeries, roadTableStretches, outBuildings, outHouses, lotCars,
     boxRing, names, ROAD_TABLE_LIST, roadProfiles, riverTrees, riverLanterns, museumGate, scenicGates, gqNames,
-    station, STATION } = soFar;
+    station, STATION, archways } = soFar;
   lap('buildStreetscape 及店名');
   const street = buildStreetscape([...streetBuildings, ...streetHouses], {
     roads: kept,
@@ -162,6 +162,17 @@ export async function streetscapeAndShops(soFar) {
       log(`[mini] 桃花坞大街宫灯路灯 ${n} 盏`);
     }
     let planters = 0;
+    // The gates' posts on 观前街 (guanqian.mjs: a lone post's middle, a gate's two end posts) keep the planters 1.5 m off:
+    // the west mouth's inner posts stand on the planters' line (ISSUES B225).
+    const gatePosts = [];
+    // (And off the way through a gate, its width 8 m either side: one stood 5 m before the middle of 宫巷's 牌坊, in the lane's line, judges b229.)
+    const gateSpans = [];
+    for (let i = 0; i + 4 < (archways ?? []).length; i += 5) {
+      const [x, y, a, span, kind] = archways.slice(i, i + 5);
+      if (kind === 3) { gatePosts.push([x, y]); continue; }
+      for (const s of [-1, 1]) gatePosts.push([x + Math.cos(a) * s * span / 2, y + Math.sin(a) * s * span / 2]);
+      gateSpans.push([x, y, a, span]);
+    }
     for (const r of kept) {
       if (nameOf(r.n) !== '观前街' || r.b || r.k !== 3) continue;
       const pts = unflat(r.p), off = r.w / 2 - 2.6;
@@ -173,7 +184,7 @@ export async function streetscapeAndShops(soFar) {
           const tx = (bx - ax) / L, ty = (by - ay) / L;
           for (let t = carry; t < L; t += 24) {
             const x = ax + tx * t - ty * off * side, y = ay + ty * t + tx * off * side;
-            if (traffic.get(x, y) || wet.get(x, y) || inCourt(x, y)) continue;
+            if (traffic.get(x, y) || wet.get(x, y) || inCourt(x, y) || gatePosts.some(([px, py]) => Math.hypot(x - px, y - py) < 1.5) || gateSpans.some(([gx, gy, a, span]) => { const dx = x - gx, dy = y - gy; return Math.abs(dx * Math.cos(a) + dy * Math.sin(a)) < span / 2 + 0.5 && Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) < 8; })) continue;
             street.trees.push(r1(x), r1(y), Math.round((0.9 + hash01(Math.round(x * 13 + y * 7)) * 0.25) * 100) / 100, TREE.PLANTER);
             planters++;
           }
@@ -353,6 +364,13 @@ export async function streetscapeAndShops(soFar) {
           }
         }
       }
+    }
+    // 观前街 (照片 2024-10, ISSUES B225): lit only by its own lamps down both sides; a cross lane's plain lamp at its mouth
+    // (the streetscape's, or one a lane's 路面表 put up just above) stood out on the street's paving, where since the 2020 renovation there is none.
+    {
+      const gq = kept.filter((r) => nameOf(r.n) === '观前街' && r.s === STD.PEDESTRIAN);
+      const onGq = (x, y) => gq.some((r) => { for (let i = 0; i + 3 < r.p.length; i += 2) if (closestOnSegment(x, y, r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3])[2] < r.w / 2 + 0.5) return true; return false; });
+      street.lamps = street.lamps.filter((_, i, arr) => !onGq(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
     }
     log(`[mini] ${kerbLanterns} lantern lamps at the kerbs (路面表 ${byTable} lamps by their stretch, ${dropped} left out, ${tableLit} put up where a stretch had none)`);
     // 行道树 by row (R65): a side the table has 无 loses the street trees standing along it (on its pavement or at its

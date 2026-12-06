@@ -11,13 +11,15 @@ import { addPitchedRoof } from './buildings';
 //   wider and taller; two lintels in each opening with a panel between, a flat
 //   capstone over each, and drum stones (抱鼓石) braced against the middle posts.
 // - The plainer one of two posts and one opening that cars drive through, in the
-//   mouth of 定慧寺巷 on 凤凰街 (全景 2017-05, 2019-04; ISSUES B120).
+//   mouth of 定慧寺巷 on 凤凰街 (全景 2017-05, 2019-04; ISSUES B120). 观前街's west mouth has one too, its name
+//   on the lintel, with four lone carved posts loose about it, each with a short cross-piece near the top
+//   (a 牌坊 taken apart; 全景 2022-09, ISSUES B225).
 // - 玄妙观's gates into 西脚门 and 东脚门: a thick yellow wall across the lane
 //   with a square opening the lane's width, under a small hip-and-gable roof of
 //   grey tiles with its corners turned up.
 
 /** Archway kinds in WorldData.archways. */
-export const Archway = { Stone: 0, TempleGate: 1, StoneSingle: 2 } as const;
+export const Archway = { Stone: 0, TempleGate: 1, StoneSingle: 2, StonePost: 3 } as const;
 
 /** Stone posts: section, heights of the middle and outer pairs; the middle opening's share of the span. */
 const POST = { half: 0.28, mid: 6.6, outer: 5.0, middleShare: 0.42 };
@@ -67,6 +69,7 @@ function archwaysOf(world: WorldData): ArchwayData[] {
 /** Where the posts of a stone archway stand along its span. */
 function posts(span: number, kind: number = Archway.Stone): number[] {
   const outer = span / 2 - POST.half, inner = (span * POST.middleShare) / 2 + POST.half;
+  if (kind === Archway.StonePost) return [0];
   return kind === Archway.StoneSingle ? [-outer, outer] : [-outer, -inner, inner, outer];
 }
 
@@ -115,6 +118,15 @@ function addStoneSingle(b: MeshBuilder, f: Frame, span: number): void {
   stoneBay(b, f, o0 + h, o1 - h, tall - 1.6, tall - 0.05);
 }
 
+/** A lone carved post with a short cross-piece through it near the top, under a cloud-carved cap. */
+function addStonePost(b: MeshBuilder, f: Frame, span: number): void {
+  const tall = POST.outer + 0.4;
+  stonePost(b, f, 0, tall);
+  box(b, f, -span / 2, span / 2, -0.15, 0.15, tall - 1.3, tall - 0.95, GRANITE);
+  box(b, f, -span / 2 + 0.15, span / 2 - 0.15, -0.12, 0.12, tall - 0.95, tall - 0.75, PANEL);
+  box(b, f, -0.2, 0.2, -0.2, 0.2, tall + 0.18, tall + 0.6, GRANITE);
+}
+
 function addTempleGate(b: MeshBuilder, f: Frame, span: number, seed: number): void {
   const half = span / 2, door = half - 0.7, t = GATE.thick / 2;
   // Piers either side of the opening, and the wall over it.
@@ -134,9 +146,69 @@ export function addArchways(world: WorldData, chunkAt: (x: number, y: number) =>
     const b = chunkAt(f.ox, f.oy);
     if (kind === Archway.TempleGate) addTempleGate(b, f, span, 3 + i);
     else if (kind === Archway.StoneSingle) addStoneSingle(b, f, span);
+    else if (kind === Archway.StonePost) addStonePost(b, f, span);
     else addStone(b, f, span);
   });
   if (list.length) console.info(`[archways] ${list.filter((a) => a.kind !== Archway.TempleGate).length} stone archways, ${list.filter((a) => a.kind === Archway.TempleGate).length} temple gates`);
+}
+
+/**
+ * 观前街's own gate (ISSUES B225; 照片 gq_commons_09 2024-10, _07 2025, _08 2015): the stone archway standing across the
+ * street at its east end carries the street's name carved in the upper panel of its middle opening, 「觀前街」 read right
+ * to left, gilt, on both faces; the west mouth's gate the same. The other stone archways (宫巷, 大成坊, 凤凰街) are drawn without a name.
+ */
+export function buildArchwayPlaques(world: WorldData, anisotropy: number): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'archwayPlaques';
+  const gq = world.names.indexOf('观前街');
+  const onGuanqian = (x: number, y: number) => world.roads.some((r) => {
+    if (r.n !== gq || gq < 0) return false;
+    for (let k = 0; k + 3 < r.p.length; k += 2) {
+      const ax = r.p[k], ay = r.p[k + 1], dx = r.p[k + 2] - ax, dy = r.p[k + 3] - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < 1) return true;
+    }
+    return false;
+  });
+  // (Both gates across the street: the east one's 牌坊, and the west mouth's gate of one opening, its gilt characters on
+  // the lintel in the 2022-09 panorama too small to read, taken to be the street's name as at the east end.)
+  const gates = archwaysOf(world).filter((a) => (a.kind === Archway.Stone || a.kind === Archway.StoneSingle) && onGuanqian(a.f.ox, a.f.oy));
+  if (!gates.length) return group;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 160;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#c9a85a';
+  g.font = 'bold 128px "Songti SC", "STSong", "Noto Serif CJK SC", serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  ['街', '前', '觀'].forEach((ch, k) => g.fillText(ch, 90 + k * 166, 84));
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = anisotropy;
+  const pos: number[] = [], uv: number[] = [], nor: number[] = [];
+  // The middle opening's panel (stoneBay): between the lintels (the 牌坊's from its middle posts' top - 1.53 to - 0.45,
+  // the single gate's, addStoneSingle, from - 1.18 to - 0.45).
+  const face = 0.145;
+  for (const { f, kind } of gates) {
+    const single = kind === Archway.StoneSingle, top = single ? POST.outer + 0.8 : POST.mid;
+    const v0 = top - (single ? 1.13 : 1.43), v1 = top - (single ? 0.5 : 0.55), half = (v1 - v0) * 1.6;
+    for (const side of [1, -1]) {
+      // The canvas's left at the viewer's left from either side (the map's y is the scene's -z: a and b run right to left).
+      const w = side * face, a = -side * half, b = side * half, n = dir(f, 0, side);
+      const pts = [P(f, a, w, v0), P(f, b, w, v0), P(f, b, w, v1), P(f, a, w, v1)];
+      const uvs = [[1, 0], [0, 0], [0, 1], [1, 1]];
+      // (Wound to face out: the map's y is the scene's -z, which turns the winding round.)
+      for (const k of [0, 2, 1, 0, 3, 2]) { pos.push(pts[k].x, pts[k].y, pts[k].z); nor.push(n.x, n.y, n.z); uv.push(uvs[k][0], uvs[k][1]); }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  group.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+  return group;
 }
 
 /** The posts and piers as solid walls for the collider: [x0, y0, x1, y1, top] each, four per post. */
