@@ -352,6 +352,38 @@ export function buildStreetscape(buildings, ctx) {
 
   // ----- signboards -----
   const shops = assignShops(slots, ctx);
+  // ---------- 平江路的门面 (ISSUES B234; landmarks.md 一级清单：平江路 第 9、10 项; 照片 pj_commons_05 _26 _28 _07 _04) ----------
+  // White walls, black tiles and timber fronts: shop boards of timber (排门板) or timber lattice doors (木格门) in a light
+  // to mid brown, timber boards with the name, red lanterns. Glass, neon and the lightboxes don't stand on it, nor the
+  // chains' own fronts (their names stay; the chains' fronts elsewhere are untouched: these are looks of their own).
+  // The rooms behind with neon walls (照相馆, KTV, 网吧) are 汉服 and tea rooms here. pingjiangFronts.ts dresses the
+  // floor above; shopfronts.ts draws the 'plank' door.
+  {
+    const pjName = (r) => ctx.streetName?.(r) === '平江路';
+    const pjIds = new Map(), done = new Set();
+    const ROOM = { photo: 'silk', ktv: 'teahouse', netcafe: 'teahouse', gym: 'art', electronics: 'art', clinic: 'art', bank: 'art', office: 'art', lottery: 'snacks' };
+    const KEEP_PROPS = new Set(['plants', 'tables', 'menu', 'steamer', 'mannequin', 'flag', 'lanterns']);
+    // (No white boards: timber with ink, lacquer with gold, or a brown board with pale letters; B235.)
+    const BOARDS = [['wood', '#2b1c12'], ['wood', '#2b1c12'], ['lacquer', 'gold'], ['#3a2a1c', 'gold'], ['#7a5636', '#f3e4c4']];
+    let n = 0;
+    for (const s of slots) {
+      const shop = shops.shopFor(s);
+      if (!shop || done.has(shop) || !pjName(roads[s.ri])) continue;
+      done.add(shop);
+      const v = Math.floor(hash01(s.seed * 29 + 11) * BOARDS.length), key = `${shop.look}:${v}`;
+      if (!pjIds.has(key)) {
+        const o = shops.looks[shop.look], [bg, ink] = BOARDS[v];
+        const look = { bg, ink, font: hash01(s.seed * 31 + 3) < 0.6 ? 'kai' : 'brush', kind: ROOM[o.kind] ?? o.kind, trade: o.trade, pj: 1,
+          door: o.door === 'window' || o.door === 'open' ? o.door : 'plank', wall: '#efece4', frame: '#8f6844', awn: 'tile',
+          props: ['lanterns', ...(o.props ?? []).filter((p) => KEEP_PROPS.has(p) && p !== 'lanterns')] };
+        if (o.sub) look.sub = o.sub;
+        pjIds.set(key, shops.looks.push(look) - 1);
+      }
+      shop.look = pjIds.get(key);
+      n++;
+    }
+    console.log(`[streetscape] 平江路木门面 ${n} 家 (B234)`);
+  }
   const signTexts = [];
   const textIndex = new Map();
   const textId = (s) => {

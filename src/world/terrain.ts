@@ -263,6 +263,8 @@ export interface Arch {
 const toneOf = (r: { k: RoadClass; s?: RoadStandard }): number => Math.min(standardOf(r) ?? RoadStandard.Lane, RoadStandard.Lane);
 
 export interface Deck {
+  /** 平江路's own slab bridges over its side canals' mouths and 干将河 at its south end (its fb roads, B237): the 0.45 m granite slab parapet, no posts. */
+  pjSlab?: boolean;
   line: Polyline;
   /** Half width of the walkable surface (the road's half width). */
   hw: number;
@@ -320,8 +322,9 @@ export const DECK_RAMP = 1.2;
 /** Narrowest road (m) that cars use, so its bridge is a road bridge (as in traffic.ts). */
 const CAR_ROAD = 4.5;
 
-/** A bridge paved in stone slabs, not tarmac (canals.ts draws it so): an arch, an old lane's, a footbridge, a narrow one. */
-export const stoneDeck = (d: Deck): boolean => d.arched || !!d.paved || d.k > RoadClass.Minor || d.hw * 2 < CAR_ROAD;
+/** A bridge paved in stone slabs, not tarmac (canals.ts draws it so): an arch, an old lane's, a footbridge, a narrow one,
+ *  平江河's half-metre slab bridges however wide (积庆桥, 众安桥 7–8 m: B237). */
+export const stoneDeck = (d: Deck): boolean => d.arched || !!d.paved || d.k > RoadClass.Minor || d.hw * 2 < CAR_ROAD || (!!d.plateau && d.rise < 1);
 
 /** Depth of a flat deck's slab under its tarmac over the water, and of a moat bridge's girder (canals.ts draws them). */
 export const DECK_SLAB = 0.45;
@@ -1452,6 +1455,7 @@ export class Terrain {
       if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
       for (let d = first; d < this.decks.length; d++) {
         this.decks[d].tone = toneOf(r);
+        if (r.fb === 1 && world.names[r.n] === '平江路') { this.decks[d].pjSlab = true; this.decks[d].rail = 0.45; }
         if (walk) this.decks[d].walk = walk;
         if (isPaved(standardOf(r))) this.decks[d].paved = true;
       }
@@ -1519,6 +1523,8 @@ export class Terrain {
       return Math.abs((dx * tx + dy * ty) / l) > 0.7;
     };
     for (const d of this.decks) {
+      // (平江河's slab bridges' parapets stand over the water only, out of any street: B236.)
+      if (d.plateau && d.rise < 1) continue;
       d.rails.forEach((spans, side) => {
         if (!spans.length) return;
         const lat = side === 0 ? d.hw : -d.hw;
@@ -1728,14 +1734,17 @@ export class Terrain {
     } else if (plateau && height) {
       // Level across the water on piers, a straight flight up at either end (阊门 north, R43).
       rise = height;
-      ramp = height * 2;
+      // (平江河's half-metre slab bridges: three low steps with deep treads, not a ramp a metre long; B236.)
+      ramp = height < 1 ? Math.max(height * 2, 1.3) : height * 2;
     }
     const a = Math.max(0, s0 - ramp), b = Math.min(line.length, s1 + ramp);
     const sub = subPolyline(line, a, b);
     if (sub.length < 0.5) return;
     const d: Deck = {
       line: sub, hw, s0: s0 - a, s1: s1 - a, arched, rise, crest: (s0 + s1) / 2 - a, arches: [],
-      rail: arched || (plateau && rise) ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
+      // (A low level footbridge, 平江河's lanes' slab bridges: a low parapet one can sit on, B234 pj_commons_18.)
+      // (B236: a long thin granite slab some 0.45 m up, not a wall.)
+      rail: plateau && rise && rise < 1 ? 0.45 : arched || (plateau && rise) ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
       ...(arches ? { archCount: arches } : {}),
       ...(plateau && rise ? { plateau: true } : {}),
     };
@@ -1746,6 +1755,17 @@ export class Terrain {
       d.crest = s0 - a + Math.min(1, span - d.archWidth) + d.archWidth / 2;
       d.flights = 1.5;
       d.rail = 0.6;
+      if (height < 3) {
+        // 苏军桥 and 潘家桥 (平江河, B236): the arch across the water's middle, its springs in the water at both edges of
+        // the deck, not a metre of solid masonry at one end and the other spring on the bank (盲看 b235: cobbles under
+        // the arch, a straight wall at the west end).
+        const mid = (s0 + s1) / 2, q = [0, 0, 0, 0];
+        const wetAt = (s: number) => [hw, -hw].every((l) => { sampleAt(line, s, q); return this.mask.contains(q[0] - q[3] * l, q[1] + q[2] * l); });
+        let w = span - 0.4;
+        while (w > 2.4 && !(wetAt(mid - w / 2 + 0.2) && wetAt(mid + w / 2 - 0.2))) w -= 0.2;
+        d.archWidth = w;
+        d.crest = mid - a;
+      }
     }
     if (arched || d.plateau) {
       // Keep the approach ramps drivable (a footbridge given its height is climbed on steps).
@@ -1759,6 +1779,15 @@ export class Terrain {
       for (let s = sub.length; s > to; s -= 0.05) if (deckHeight(d, s) > RAIL_FROM) { to = s; break; }
       from = Math.max(0, from);
       to = Math.min(sub.length, to);
+      if (d.plateau && rise < 1) {
+        // (平江河's slab bridges, B236: the slab parapet over the water only; the steps at either end open at the sides.)
+        from = Math.max(from, d.s0 - 0.3);
+        to = Math.min(to, d.s1 + 0.3);
+      } else if (arched && archWidth && height && height < 3) {
+        // (Its two arches: the parapet stops a few steps up, the bottom of each flight standing clear of it.)
+        while (from < d.crest && deckHeight(d, from) < 0.6) from += 0.05;
+        while (to > d.crest && deckHeight(d, to) < 0.6) to -= 0.05;
+      }
       d.rails[0].push(from, to);
       d.rails[1].push(from, to);
     } else {

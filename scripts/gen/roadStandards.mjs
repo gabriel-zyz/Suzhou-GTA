@@ -549,7 +549,13 @@ export function roadStandards(soFar) {
       // A bridge over 平江河 into 平江路 (its piece ends within a few metres of it).
       const near = Math.min(pingjiang.dist(...pts[0]), pingjiang.dist(...pts[pts.length - 1]));
       if (r.b && near < 12) {
-        r.nt = 1; r.bf = 1; r.bh = 0.8;
+        // (Half a metre up: two or three steps at each end, not a flight across the street; the awning of a tour
+        // boat, 1.4 m over the water, still clears the slab. pj_commons_18, pj_pano_钮家巷口, B235.)
+        // (A slab bridge some 3.5 m across, not the lane's full width: 积庆桥 had come out 8 m wide in 大儒巷's tarmac,
+        // a square of road over the river; pj_commons_18 _19, 盲看 b235, B236. 积庆桥 (大儒巷) and 众安桥 (悬桥巷) are wide
+        // and level in the sources, 7–8 m: they keep their lane's width, a parapet narrower than the lane end it meets
+        // standing in that lane's roadway (bridge-rails); B237, landmarks.md 平江路 桥名对照.)
+        r.nt = 1; r.bf = 1; r.bh = 0.5; if (!['大儒巷', '悬桥巷'].includes(nameOf(r.n))) r.w = Math.min(r.w, 3.6);
         stats.bridges++;
         continue;
       }
@@ -573,6 +579,20 @@ export function roadStandards(soFar) {
     // 平江路's own crossings of the side canals' mouths: low slab bridges level with the street (新桥, 全景 2015-07: the
     // street runs on over it with a low parapet), not stone humps; no boat goes up the side canals.
     for (const r of pingjiang.mid) if (r.b) { r.fb = 1; stats.flat = (stats.flat ?? 0) + 1; }
+    // 苏军桥 (南显子巷) and 潘家桥 (东潘儒巷, north of 白塔东路): single stone arches, a flight of steps up either side
+    // (平江路一级清单第 7 项, ISSUES B234; pj_commons_14 _20, 市志 2018《平江河上的老桥》), not the level slab bridges of the
+    // others. 1.7 m up at the crown: its flights (twice that each) come down on the cobbles short of 平江路 (5 m of land
+    // east of the water at both); the arch a metre in from the bank (aw, as 吴门桥's: terrain.ts takes the span less 1 m).
+    const ownSegs = pingjiang.own.flatMap((r) => { const s = []; for (let i = 0; i + 3 < r.p.length; i += 2) s.push(r.p.slice(i, i + 4)); return s; });
+    const nearOwn = (x, y) => Math.min(...ownSegs.map(([ax, ay, bx, by]) => closestOnSegment(x, y, ax, ay, bx, by)[2]));
+    for (const r of kept) {
+      if (!r.b || r.u || !['南显子巷', '东潘儒巷'].includes(nameOf(r.n))) continue;
+      const pts = unflat(r.p);
+      if (Math.min(nearOwn(...pts[0]), nearOwn(...pts[pts.length - 1])) > 15) continue;
+      delete r.bf;
+      r.ar = 1; r.bh = 1.7; r.aw = 20; r.nt = 1;
+      stats.arches = (stats.arches ?? 0) + 1;
+    }
     // The quarter's lanes: within 120 m of 平江路's middle stretch, the lanes and minor streets.
     for (const r of kept) {
       if (r.k < 1 || r.k > 2 || r.u || nameOf(r.n) === '平江路') continue;

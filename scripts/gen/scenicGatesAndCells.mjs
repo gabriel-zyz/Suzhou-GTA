@@ -535,6 +535,10 @@ export function scenicGatesAndCells(soFar) {
     let landing = null;
     for (const b of banks) if (!landing || Math.hypot(b.x - lx, b.y - ly) < Math.hypot(landing.x - lx, landing.y - ly)) landing = b;
     if (route.length >= 4) rowBoats.push({ p: route.flat().map(r1), pier: pier.map(r1), ...(landing ? { landing: [r1(landing.x), r1(landing.y)] } : {}) });
+    // 胡厢使巷's mouth on 平江路 (B237, 盲看 b235/b236 pj-m3): between the lane's north edge and the corner shop's south
+    // wall (「拍得嗲照相」, about (446,503)) a strip of bare ground 3–4 m wide showed, read from 平江路 as the shop's floor
+    // run out into the street; paved in 平江路's cobbles up to the lane's edge (small-map coordinates).
+    addPlaza({ p: [444.6, 498.1, 451.9, 499.5, 452.1, 503.4, 444.6, 503.4], pv: 2 });
     if (landing) {
       // At its north end the street stands well back from the water (the mouth by 白塔东路's bridge): the ground
       // between is paved in the same cobbles (a stone-ball row on 白塔东路, 全景 2019-04 白塔东路 #7).

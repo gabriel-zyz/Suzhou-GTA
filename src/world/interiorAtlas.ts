@@ -22,7 +22,7 @@ export const Tile = {
   Lottery: 48, FishTank: 49, StageScreen: 50, GymWall: 51, ClinicWall: 52, Deli: 53, Fans: 54, Neon: 55,
   ShutterRent: 56, MenuRed: 57, CounterWood: 58, GlassCase: 59, PetWall: 60, Bagua: 61, Jars: 62, Plug: 63,
   Lattice: 64, Posters: 65, PosterPink: 66, FoodPoster: 67, Stained: 68, Comic: 69, Atm: 70, Tube: 71,
-  Shuchang: 72, QrStand: 73,
+  Shuchang: 72, QrStand: 73, PjLattice: 74, PjBoards: 75,
 } as const;
 export type Tile = (typeof Tile)[keyof typeof Tile];
 
@@ -741,6 +741,35 @@ const PAINT: Record<number, Painter> = {
     for (let k = 1; k < 8; k++) g.fillRect(x0, y0 + ((y1 - y0) / 8) * k - 2.5, x1 - x0, 5);
     fill(g, '#4a2a18', x0, y1 + 14, x1 - x0, S - y1 - 30);
     g.strokeStyle = '#6a4228'; g.lineWidth = 4; g.strokeRect(x0 + 12, y1 + 26, x1 - x0 - 24, S - y1 - 54);
+  },
+  // 平江路's timber doors (ISSUES B234; pj_commons_05 _26 _28): a light to mid brown 木格门, 步步锦 lattice over dark glass
+  // above, a plain panel (裙板) below.
+  [Tile.PjLattice]: (g, r) => {
+    fill(g, '#ab8460');
+    noise(g, r, 0.06, 160);
+    const x0 = 18, x1 = S - 18, y0 = 16, y1 = Math.round(S * 0.62);
+    fill(g, '#7a6a5a', x0, y0, x1 - x0, y1 - y0);
+    vgrad(g, x0, y0, x1 - x0, y1 - y0, 'rgba(255,250,235,0.25)', 'rgba(40,30,20,0.25)');
+    g.fillStyle = '#c0976a';
+    for (let k = 1; k < 3; k++) g.fillRect(x0 + ((x1 - x0) / 3) * k - 4, y0, 8, y1 - y0);
+    for (let k = 1; k < 6; k++) g.fillRect(x0, y0 + ((y1 - y0) / 6) * k - 4, x1 - x0, 8);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 6; j++) {
+      const cx = x0 + ((x1 - x0) * (i + 0.5)) / 3, cy = y0 + ((y1 - y0) * (j + 0.5)) / 6;
+      if ((i + j) % 2) g.fillRect(cx - 18, cy - 3, 36, 6); else g.fillRect(cx - 3, cy - 9, 6, 18);
+    }
+    fill(g, '#9c7652', x0, y1 + 12, x1 - x0, S - y1 - 28);
+    g.strokeStyle = '#b08660'; g.lineWidth = 5; g.strokeRect(x0 + 14, y1 + 26, x1 - x0 - 28, S - y1 - 56);
+  },
+  // 排门板: an old shop's boards standing in its opening, planks up and down, two battens across.
+  [Tile.PjBoards]: (g, r) => {
+    fill(g, '#9e7a54');
+    for (let k = 0; k < 4; k++) {
+      fill(g, k % 2 ? '#98734f' : '#a6825c', k * 64 + 2, 0, 60, S);
+      fill(g, 'rgba(40,25,15,0.55)', k * 64, 0, 3, S);
+    }
+    noise(g, r, 0.08, 160);
+    fill(g, '#7f5d3e', 0, 40, S, 14);
+    fill(g, '#7f5d3e', 0, S - 56, S, 14);
   },
   // Posters stuck on a shop's glass: promotions, a KTV's singers, a flat to let.
   [Tile.Posters]: (g, r) => {

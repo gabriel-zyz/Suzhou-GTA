@@ -4,6 +4,7 @@ import { WATER_LEVEL, polyline, sampleAt, type Polyline, type Terrain } from './
 import { DRIVING_CAB, FigureBatch, STANDING, randomLook, type Look, type Pose } from '../people/figures';
 import { REAL_LAYERS } from './realLook';
 import { BODY } from '../people/body';
+import { pingjiangArchRoute } from './pingjiang';
 
 // Canal boats: wooden boats with a black awning (乌篷船) moored along the
 // banks, and a few rowed along the canals near the player, a boatman
@@ -173,7 +174,7 @@ export class Boats {
     const rng = () => { const x = Math.sin(k++ * 78.233) * 43758.5453; return x - Math.floor(x); };
     const tmp = [0, 0, 0, 0];
     for (const t of world.rowBoats ?? []) {
-      const route = polyline(t.p);
+      const route = polyline(pingjiangArchRoute(t.p, terrain));
       if (route.length < 20) continue;
       for (let i = 0; i < TOUR.boats; i++) {
         const s = route.length * (0.15 + (0.7 * i) / Math.max(1, TOUR.boats - 1));
@@ -369,9 +370,10 @@ export class Boats {
       this.pose.tilt = 0.15 + stroke * 0.1 + low;
       this.figures.add(this.rower, b.look, this.pose);
       this.tourOars.setMatrixAt(n, new THREE.Matrix4().multiplyMatrices(this.m, new THREE.Matrix4().makeRotationY(0.35 + stroke * 0.35).setPosition(0.3, 0.95 - low, -2.9).multiply(new THREE.Matrix4().makeRotationX(-0.35))));
-      // The visitors on the benches under the awning.
+      // The visitors on low benches in the hull's well, under the awning (its arch is 1.33 m up over them: sat on the
+      // deck's height their heads and shoulders came up through it, 盲看 b234 img28, ISSUES B235).
       for (const r of b.riders) {
-        this.seat.makeTranslation(r.x, 0.62 + 0.42 - BODY.hipY, r.z);
+        this.seat.makeTranslation(r.x, 0.42 - BODY.hipY, r.z);
         this.figures.add(this.seat.premultiply(this.m), r.look, SEATED);
       }
       n++;

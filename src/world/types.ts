@@ -221,6 +221,8 @@ export interface SignLook {
   real?: string;
   /** One of the shops the user placed. */
   fixed?: 1;
+  /** On 平江路: a timber front of its own, the floor above dressed by pingjiang.ts (scripts/lib/streetscape.mjs「平江路的门面」, ISSUES B234). */
+  pj?: 1;
   /** A lightbox hung out from the wall (both faces are signs of their own), or a board upstairs: drawn in the near cells whatever its height, not a shop's own board (ISSUES B96). */
   blade?: 1;
   up?: 1;

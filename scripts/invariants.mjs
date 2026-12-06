@@ -830,8 +830,51 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     // stands across its grab rails, a frame in the way of anyone climbing out (3.6 m piece at (1257.0,-677.7)).
     const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
     for (const r of g.banks.rails) for (const l of g.banks.ladders) {
+      if (r.bench) continue;
       if (Math.abs(l.x - r.ax) > 8 || Math.abs(l.y - r.ay) > 8) continue;
       if (segD(l.x, l.y, r.ax, r.ay, r.bx, r.by) < LADDER_SPAN) add('栏杆段跨过爬梯', l.x, l.y, `河岸栏杆一段 ${Math.hypot(r.bx - r.ax, r.by - r.ay).toFixed(1)} m 横过爬梯`);
+    }
+  }
+
+  // ----- 8b. 平江路 (一级地标): where people walk or drive along the water, the edge is closed (B237) -----
+  // The bank of 平江河 and its side canals' mouths within 25 m of 平江路: every piece of bank whose land side, a metre in,
+  // is on a street or lane (its width and 3 m beside) has a railing, a bench, a bridge's parapet, or river steps, a ladder or
+  // the boats' landing at it. 盲看 b236: 积庆桥's foot with only the coping left (A2), a lane's tarmac straight to the
+  // water beside a narrowed bridge (A3), 干将路口's crossing onto a wall (B4).
+  {
+    const pj = world.names.indexOf('平江路');
+    const pjSegs = [];
+    for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 900) pjSegs.push(r.p.slice(i, i + 4));
+    const segD = (x, y, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, u = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0; return Math.hypot(x - ax - u * dx, y - ay - u * dy); };
+    const nearPj = (x, y) => pjSegs.some((s) => segD(x, y, ...s) < 25);
+    const closers = [...g.banks.rails.map((r) => [r.ax, r.ay, r.bx, r.by])];
+    const landings = (world.rowBoats ?? []).flatMap((b) => [b.landing, b.pier].filter(Boolean));
+    const seen = new Set();
+    const ring = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+    const nearHouses = world.buildings.filter((b) => { for (let i = 0; i < b.p.length; i += 2) if (b.p[i + 1] > -80 && b.p[i + 1] < 920 && b.p[i] > 300 && b.p[i] < 650) return true; return false; });
+    const houseIn = (x, y) => nearHouses.some((b) => ring(b.p, x, y));
+    const bankWalls = [];
+    for (let i = 0, sw = world.streetWalls ?? []; i + 4 < sw.length; i += 5) bankWalls.push(sw.slice(i, i + 4));
+    for (const r of g.terrain.banks) {
+      if (r.underDeck || r.passable) continue;
+      const L = Math.hypot(r.bx - r.ax, r.by - r.ay);
+      if (L < 0.4) continue;
+      const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+      if (!nearPj(mx, my)) continue;
+      const lx = mx - r.nx * 1.0, ly = my - r.ny * 1.0;
+      let onStreet = false;
+      graph.forEachNear(lx, ly, 12, (e, _s, d) => { if (d < e.w / 2 + 3) onStreet = true; });
+      if (!onStreet) continue;
+      // (A house's or yard's wall going down into the water is the edge itself: canals.ts walled, onWall.)
+      if ([[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseIn(mx + dx, my + dy)) || bankWalls.some((c) => segD(mx, my, ...c) < 1.0)) continue;
+      if (closers.some((c) => segD(mx, my, ...c) < 0.6)) continue;
+      if ([[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([dx, dy]) => g.terrain.deckAt(mx + dx, my + dy))) continue;
+      if (g.banks.riverSteps.some((p) => Math.hypot(p.x - mx, p.y - my) < (p.r ?? 1) + 1.5) || g.banks.ladders.some((p) => Math.hypot(p.x - mx, p.y - my) < 1.2)) continue;
+      if (landings.some(([x, y]) => Math.hypot(x - mx, y - my) < 6)) continue;
+      const k = `${Math.round(mx / 3)},${Math.round(my / 3)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      add('水边没栏没凳', mx, my, `平江河岸 ${L.toFixed(1)} m 一段挨着街，没有栏杆、条石凳或桥栏`);
     }
   }
 

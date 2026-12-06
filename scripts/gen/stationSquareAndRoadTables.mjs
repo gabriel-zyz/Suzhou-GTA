@@ -80,7 +80,38 @@ export async function stationSquareAndRoadTables(soFar) {
           // (Turned so the kerb is on its left, +w in markings.ts.)
           paintMarks.push(2, r1(bx), r1(by), R3(s > 0 ? ang : ang + Math.PI), 18, 2.2);
         } else if (x.类 === '斑马线') {
-          paintMarks.push(0, r1(w0.px), r1(w0.py), R3(ang), 4, r1(way.w - 0.6));
+          // (Never in a cross street's carriageway: the nearest point of the street's own ways, within 12 m, where the
+          // stripes lie clear of every other street's carriageway. 平江路's mouth at 干将东路, 「干将东路北侧人行道上横过平江路口」,
+          // had come out inside 干将东路's north carriageway, running along its lane: 盲看 b236 B4, B237.)
+          const segDist = (p, px, py) => {
+            let d = Infinity;
+            for (let i = 0; i + 3 < p.length; i += 2) {
+              const ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay, l2 = dx * dx + dy * dy;
+              const u = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+              d = Math.min(d, Math.hypot(px - ax - u * dx, py - ay - u * dy));
+            }
+            return d;
+          };
+          // (Only one standing inside another street's carriageway moves, and only 平江路's (一级地标): the same test moves 42
+          // other tables' zebras by 1–6 m round the town, unlooked-at, B237 待办 ⑤.)
+          const inOther = (px, py, m) => kept.some((o) => o.n !== way.n && o.k <= 2 && segDist(o.p, px, py) < o.w / 2 + m);
+          let zx = w0.px, zy = w0.py, za = ang, zw = way.w;
+          if (names[way.n] === '平江路' && inOther(zx, zy, 0)) {
+            let best = null;
+            for (const o of kept) {
+              if (o.n !== way.n || o.b) continue;
+              for (let i = 0; i + 3 < o.p.length; i += 2) {
+                const ax = o.p[i], ay = o.p[i + 1], dx = o.p[i + 2] - ax, dy = o.p[i + 3] - ay, l = Math.hypot(dx, dy);
+                for (let u = 0; u <= l; u += 0.5) {
+                  const px = ax + (dx * u) / (l || 1), py = ay + (dy * u) / (l || 1), d = Math.hypot(px - w0.px, py - w0.py);
+                  if (d > 12 || (best && d >= best.d) || inOther(px, py, 2.2)) continue;
+                  best = { d, px, py, a: Math.atan2(dy, dx), w: o.w };
+                }
+              }
+            }
+            if (best) ({ px: zx, py: zy, a: za, w: zw } = best);
+          }
+          paintMarks.push(0, r1(zx), r1(zy), R3(za), 4, r1(zw - 0.6));
         } else if (x.类 === '减速带') {
           paintMarks.push(8, r1(w0.px), r1(w0.py), R3(ang), 0.4, r1(way.w - 0.6));
         } else if (x.类 === '导向箭头') {

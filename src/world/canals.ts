@@ -197,6 +197,14 @@ function timberRailed(d: Deck): boolean {
 function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: number): void {
   const L = d.line.length;
   const timber = timberRailed(d);
+  // 平江河's lanes' slab bridges (B129; B234 一级清单第 7 项, pj_commons_18 _19, pj_pano_钮家巷口): a thin slab, a low
+  // solid parapet of old grey granite, no pier in the water.
+  const pjLow = (!!d.plateau && d.rise < 1) || !!d.pjSlab;
+  // (苏军桥 and 潘家桥, its two arches with flights of steps as 吴门桥's but under 2 m tall: the same grey granite.)
+  const pjStone = pjLow || (d.flights !== undefined && d.rise < 3);
+  const T = pjStone ? { ...TINT, wall: PJ_STONE.wall, parapet: PJ_STONE.parapet, ring: PJ_STONE.parapet } : TINT;
+  // (Their blocks smaller than the town's dressed stone, the joints fine: pj_commons_14 _20, B235.)
+  const stn = pjStone ? (u0: number, u1: number, y0: number, y1: number, sd: number) => stone(u0 * 2.3, u1 * 2.3, y0 * 2.3, y1 * 2.3, sd) : stone;
   const st = deckStations(d);
   const n = st.length;
   const px: number[] = [], py: number[] = [], tx: number[] = [], ty: number[] = [], top: number[] = [];
@@ -222,12 +230,13 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
   // Left normal is (-ty, tx); `lat` > 0 is to the left of the deck direction.
   const P = (i: number, lat: number, y: number) => v3(px[i] - ty[i] * lat, py[i] + tx[i] * lat, y);
   const style = d.parapet !== undefined ? MOAT_PARAPETS[d.parapet] : null;
+  // (B236: thinner, long slabs 0.18 m thick, as the brief's 盲看 and pj_commons_18 _19.)
   const thick = d.arched ? 0.26 : style ? 0.24 : 0.18;
   // (Over an underpass too: 人民路 runs on across 乐桥 in its own tarmac. An old lane's bridges are stone.)
   const road = !stoneDeck(d);
   const outer = d.hw + thick, inner = d.hw - 0.02;
   // A moat bridge's deck is a deep girder, its face clad in pale stone.
-  const slab = style ? MOAT_SLAB : DECK_SLAB;
+  const slab = style ? MOAT_SLAB : pjLow ? 0.3 : DECK_SLAB;
   const inRail = (side: number, s: number) => {
     const r = d.rails[side];
     for (let i = 0; i < r.length; i += 2) if (s > r[i] && s < r[i + 1]) return true;
@@ -271,18 +280,19 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
       if (style && wet(sm)) {
         // The girder's face, then the parapet above it.
         const ga = top[i] - slab, gb = top[j] - slab;
-        b.quad(P(i, sg * outer, ga), P(j, sg * outer, gb), P(j, sg * outer, top[j]), P(i, sg * outer, top[i]), TINT.fascia, out, stone(ua, ub, ga, top[i], seed + 7));
-        if (rail) b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.parapet, out, stone(ua, ub, top[i], ta, seed + 3));
+        b.quad(P(i, sg * outer, ga), P(j, sg * outer, gb), P(j, sg * outer, top[j]), P(i, sg * outer, top[i]), TINT.fascia, out, stn(ua, ub, ga, top[i], seed + 7));
+        if (rail) b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * outer, tb), P(i, sg * outer, ta), T.parapet, out, stn(ua, ub, top[i], ta, seed + 3));
       } else if (arch) {
         // A band of lighter ring stones around the opening.
         const ra = Math.min(ya + 0.35, top[i]), rb = Math.min(yb + 0.35, top[j]);
-        b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, rb), P(i, sg * outer, ra), TINT.ring, out, stone(ua, ub, ya, ra, seed + 2));
-        b.quad(P(i, sg * outer, ra), P(j, sg * outer, rb), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.wall, out, stone(ua, ub, ra, ta, seed));
+        b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, rb), P(i, sg * outer, ra), T.ring, out, stn(ua, ub, ya, ra, seed + 2));
+        b.quad(P(i, sg * outer, ra), P(j, sg * outer, rb), P(j, sg * outer, tb), P(i, sg * outer, ta), T.wall, out, stn(ua, ub, ra, ta, seed));
       } else {
-        b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.wall, out, stone(ua, ub, ya, ta, seed));
+        b.quad(P(i, sg * outer, ya), P(j, sg * outer, yb), P(j, sg * outer, tb), P(i, sg * outer, ta), T.wall, out, stn(ua, ub, ya, ta, seed));
       }
-      if (!rail && d.arched) {
-        // Past the parapets, the low ends of the hump slope down to the street at the sides.
+      if (!rail && d.arched && !(pjStone && !pjLow)) {
+        // Past the parapets, the low ends of the hump slope down to the street at the sides (not beside 苏军桥's and
+        // 潘家桥's bottom steps, square-sided as their flights: B236).
         const up = out.clone().add(UP);
         b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * (d.hw + SKIRT), 0.03), P(i, sg * (d.hw + SKIRT), 0.03), TINT.deck, up, {
           kind: Facade.Paving, seed, uv: [[0, sa], [0, sb], [(SKIRT - thick) / PAVING_BAY, sb], [(SKIRT - thick) / PAVING_BAY, sa]],
@@ -290,14 +300,14 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
       }
       if (rail) {
         const inward = out.clone().negate();
-        b.quad(P(i, sg * inner, top[i]), P(j, sg * inner, top[j]), P(j, sg * inner, tb), P(i, sg * inner, ta), TINT.parapet, inward, stone(ua, ub, top[i], ta, seed + 3));
-        b.quad(P(i, sg * inner, ta), P(j, sg * inner, tb), P(j, sg * outer, tb), P(i, sg * outer, ta), TINT.parapet, UP, stone(ua, ub, 0, thick, seed + 3));
+        b.quad(P(i, sg * inner, top[i]), P(j, sg * inner, top[j]), P(j, sg * inner, tb), P(i, sg * inner, ta), T.parapet, inward, stn(ua, ub, top[i], ta, seed + 3));
+        b.quad(P(i, sg * inner, ta), P(j, sg * inner, tb), P(j, sg * outer, tb), P(i, sg * outer, ta), T.parapet, UP, stn(ua, ub, 0, thick, seed + 3));
       }
     }
     if (arch) {
       // The vault, facing into the opening.
       const toward = v3(tx[i] * (arch.m - sm), ty[i] * (arch.m - sm), ARCH_SPRING - (ya + yb) / 2);
-      b.quad(P(i, outer, ya), P(i, -outer, ya), P(j, -outer, yb), P(j, outer, yb), TINT.barrel, toward, stone(-outer / STONE_BAY, outer / STONE_BAY, sa, sb, seed + 4));
+      b.quad(P(i, outer, ya), P(i, -outer, ya), P(j, -outer, yb), P(j, outer, yb), TINT.barrel, toward, stn(-outer / STONE_BAY, outer / STONE_BAY, sa, sb, seed + 4));
     } else if (!d.arched && wet(sm)) {
       b.quad(P(i, outer, ya), P(i, -outer, ya), P(j, -outer, yb), P(j, outer, yb), TINT.barrel, DOWN);
     }
@@ -311,7 +321,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     // carriageway. Left open, the hair shows the bright ground under the deck as a light line.
     if (d.ends && d.ends[dir < 0 ? 0 : 1] !== DECK_BASE)
       chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), road ? TINT.asphalt[d.tone ?? Math.min(d.k, 2)] : TINT.deck, UP);
-    else chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), TINT.wall, facing, stone(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
+    else chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), T.wall, facing, stn(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
   }
 
   // Parapet ends and posts (望柱); on the moat bridges with lattice, iron lattice between the posts.
@@ -323,17 +333,18 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const r = d.rails[side];
     const lat = (sg * (inner + outer)) / 2;
     // (吴门桥's parapet is plain solid stone, no posts: pm_commons_65, B204. 小飞虹's posts are the model's timber.)
-    if (d.flights !== undefined || timber) continue;
+    // (平江河's slab parapets are long granite slabs, no posts: B237.)
+    if (d.flights !== undefined || timber || pjLow) continue;
     for (let k = 0; k < r.length; k += 2) {
       const ra = r[k], rb = r[k + 1];
       if (rb - ra < 0.4) continue;
-      const count = Math.max(2, Math.round((rb - ra) / (style ? style.spacing : d.arched ? 3 : 2.5)) + 1);
+      const count = Math.max(2, Math.round((rb - ra) / (style ? style.spacing : d.arched ? 3 : pjLow ? 2.6 : 2.5)) + 1);
       let last = -1;
       for (let c = 0; c < count; c++) {
         const s = ra + postHalf + ((rb - ra - 2 * postHalf) * c) / (count - 1);
         sampleAt(d.line, s, tmp);
         const h = deckHeight(d, s) + DECK_SKIN;
-        addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h - 0.05, h + postHeight, TINT.parapet, seed + 5);
+        addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h - 0.05, h + postHeight, T.parapet, seed + 5);
         if (d.parapet === Parapet.Lattice && last >= 0) addLattice(chunkAt(tmp[0], tmp[1]), d, last + postHalf, s - postHalf, lat, style!.wall, style!.post - 0.1, tmp2);
         last = s;
       }
@@ -346,10 +357,10 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     const n = style ? Math.max(1, Math.round((d.s1 - d.s0) / MOAT_SPAN)) : 0;
     const at = style ? Array.from({ length: n - 1 }, (_, k) => d.s0 + ((d.s1 - d.s0) * (k + 1)) / n) : [];
     // (A tall level footbridge, 阊门 north: stone piers some 8 m apart, R43.)
-    if (!style) for (let s = d.s0 + 2; s < d.s1 - 1.5; s += d.plateau ? 8 : 4) at.push(s);
+    if (!style && !(pjLow && d.s1 - d.s0 < 9)) for (let s = d.s0 + 2; s < d.s1 - 1.5; s += d.plateau ? 8 : 4) at.push(s);
     for (const s of at) {
       sampleAt(d.line, s, tmp);
-      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], style ? 0.7 : d.plateau ? 0.45 : 0.25, outer - (style ? 1.2 : 0.15), ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, TINT.wall, seed + 6);
+      addBox(chunkAt(tmp[0], tmp[1]), tmp[0], tmp[1], tmp[2], tmp[3], style ? 0.7 : d.plateau ? 0.45 : 0.25, outer - (style ? 1.2 : 0.15), ARCH_SPRING, DECK_SKIN + deckHeight(d, s) - slab, T.wall, seed + 6);
     }
   }
   if (d.tied) addTiedArches(chunkAt, d, seed);
@@ -924,7 +935,16 @@ function addRailing(b: MeshBuilder, r: BankRun, post0: boolean, post1: boolean, 
 }
 
 /** 平江路's stone benches along the water (B129): seat height and depth, slab thickness, legs, gap between benches. */
-const BENCH = { top: 0.46, depth: 0.38, slab: 0.11, leg: 0.24, legDepth: 0.3, gap: 0.22, inset: 0.32 };
+const BENCH = { top: 0.46, depth: 0.42, slab: 0.17, legDepth: 0.34, gap: 0.03, inset: 0.32 };
+/** The seat top of 平江路's benches (map height). */
+export const PJ_BENCH_TOP = BANK_TOP - 0.06 + BENCH.top;
+/** Where 平江路's benches stand (middle, facing the water), for the people sitting on them (guanqianSitters.ts, B237). */
+export const pjBenchSpots: { x: number; y: number; face: number; len: number }[] = [];
+/**
+ * 平江路's riverside stone, old granite gone grey (ISSUES B234, 一级清单第 4、7 项; pj_pano_南段_2017a, pj_commons_18 _19
+ * _21 _29): the low slab rail along the water and the lanes' slab bridges, not the town's near-white parapets.
+ */
+const PJ_STONE = { slab: new THREE.Color('#a9a8a1'), leg: new THREE.Color('#9a9992'), wall: new THREE.Color('#a4a39c'), parapet: new THREE.Color('#adaca5'), damp: new THREE.Color('#7f8476') };
 
 /**
  * A long stone bench (石条凳) along a stretch of bank, where the street runs right along the water (平江路, 全景
@@ -941,15 +961,17 @@ function addBench(b: MeshBuilder, r: BankRun, seed: number): void {
   const box = (a0: number, a1: number, w: number, z0: number, z1: number, s: number) => {
     const P = (a: number, l: number, z: number) => v3(ax + tx * a + nx * l, ay + ty * a + ny * l, z);
     const uv = stone(a0 / STONE_BAY, a1 / STONE_BAY, z0, z1, s);
-    b.quad(P(a0, -w, z0), P(a1, -w, z0), P(a1, -w, z1), P(a0, -w, z1), TINT.coping, v3(-nx, -ny), uv);
-    b.quad(P(a1, w, z0), P(a0, w, z0), P(a0, w, z1), P(a1, w, z1), TINT.coping, v3(nx, ny), uv);
-    b.quad(P(a1, -w, z0), P(a1, w, z0), P(a1, w, z1), P(a1, -w, z1), TINT.parapet, v3(tx, ty), uv);
-    b.quad(P(a0, w, z0), P(a0, -w, z0), P(a0, -w, z1), P(a0, w, z1), TINT.parapet, v3(-tx, -ty), uv);
-    b.quad(P(a0, -w, z1), P(a1, -w, z1), P(a1, w, z1), P(a0, w, z1), TINT.coping, UP, stone(a0 / STONE_BAY, a1 / STONE_BAY, 0, w * 2, s + 1));
+    const c = s % 2 ? PJ_STONE.leg : PJ_STONE.slab;
+    b.quad(P(a0, -w, z0), P(a1, -w, z0), P(a1, -w, z1), P(a0, -w, z1), c, v3(-nx, -ny), uv);
+    b.quad(P(a1, w, z0), P(a0, w, z0), P(a0, w, z1), P(a1, w, z1), c, v3(nx, ny), uv);
+    b.quad(P(a1, -w, z0), P(a1, w, z0), P(a1, w, z1), P(a1, -w, z1), PJ_STONE.leg, v3(tx, ty), uv);
+    b.quad(P(a0, w, z0), P(a0, -w, z0), P(a0, -w, z1), P(a0, w, z1), PJ_STONE.leg, v3(-tx, -ty), uv);
+    b.quad(P(a0, -w, z1), P(a1, -w, z1), P(a1, w, z1), P(a0, w, z1), c, UP, stone(a0 / STONE_BAY, a1 / STONE_BAY, 0, w * 2, s + 1));
   };
   const a0 = BENCH.gap / 2, a1 = len - BENCH.gap / 2;
-  box(a0, a1, BENCH.depth / 2, base + BENCH.top - BENCH.slab, base + BENCH.top, seed);
-  for (const a of [a0 + 0.25, a1 - 0.25 - BENCH.leg]) box(a, a + BENCH.leg, BENCH.legDepth / 2, base, base + BENCH.top - BENCH.slab, seed + 2);
+  box(a0, a1, BENCH.depth / 2, base + BENCH.top - BENCH.slab, base + BENCH.top, seed * 2);
+  // (Solid under the slab all along, a low dwarf wall, no legs: pj_pano_南段_2017a, pj_commons_21 _29, B235.)
+  box(a0, a1, BENCH.legDepth / 2, base, base + BENCH.top - BENCH.slab, seed * 2 + 1);
 }
 
 /**
@@ -961,6 +983,7 @@ export function addCanalStone(
   terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, railed: (x: number, y: number) => boolean = () => true,
   detailAt: (x: number, y: number) => MeshBuilder = chunkAt, benched: (x: number, y: number) => boolean = () => false,
   ladders: readonly BankLadder[] = [], roughBankAt?: (x: number, y: number) => boolean,
+  snug: (x: number, y: number) => boolean = () => false,
 ): BankRail[] {
   const rails: BankRail[] = [];
   const before = new Map<MeshBuilder, number>();
@@ -1006,7 +1029,30 @@ export function addCanalStone(
     const lay = (t0: number, t1: number) => {
       const piece = { ...r, ax: r.ax + (r.bx - r.ax) * t0, ay: r.ay + (r.by - r.ay) * t0, bx: r.ax + (r.bx - r.ax) * t1, by: r.ay + (r.by - r.ay) * t1 };
       const mx = (piece.ax + piece.bx) / 2 - r.nx * 0.5, my = (piece.ay + piece.by) / 2 - r.ny * 0.5;
-      const ok = !r.underDeck && !r.passable && railed(mx, my) && !nearDeck(piece.ax, piece.ay) && !nearDeck(piece.bx, piece.by) && !terrain.inWater(mx, my);
+      const base = !r.underDeck && !r.passable && railed(mx, my) && !terrain.inWater(mx, my);
+      const ok = base && !nearDeck(piece.ax, piece.ay) && !nearDeck(piece.bx, piece.by);
+      if (base && !ok && snug(mx, my)) {
+        // (平江路: the bench or railing runs on to within a step of the bridge's side, not stopping a piece short of it; a
+        // metre or two of bank stood open at every bridge's foot, a drop to the water with only the coping: 盲看 b236 A2 A3,
+        // B237; invariants.mjs 水边没栏没凳.)
+        const L = Math.hypot(piece.bx - piece.ax, piece.by - piece.ay), clear: number[] = [];
+        for (let u = 0; u <= L + 1e-6; u += 0.1) {
+          const x = piece.ax + ((piece.bx - piece.ax) * u) / (L || 1), y = piece.ay + ((piece.by - piece.ay) * u) / (L || 1);
+          if (![[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]].some(([dx, dy]) => terrain.deckAt(x + dx, y + dy))) clear.push(u);
+        }
+        let best: [number, number] | null = null;
+        for (let i = 0, j = 0; i < clear.length; i = j + 1) {
+          for (j = i; j + 1 < clear.length && clear[j + 1] - clear[j] < 0.15; j++);
+          if (!best || clear[j] - clear[i] > best[1] - best[0]) best = [clear[i], clear[j]];
+        }
+        if (best && best[1] - best[0] >= 0.5) {
+          const a = t0 + ((t1 - t0) * best[0]) / (L || 1), b = t0 + ((t1 - t0) * best[1]) / (L || 1);
+          if (a > t0 + 1e-3) pieces.push({ r: { ...r, ax: piece.ax, ay: piece.ay, bx: r.ax + (r.bx - r.ax) * a, by: r.ay + (r.by - r.ay) * a }, railed: false });
+          pieces.push({ r: { ...r, ax: r.ax + (r.bx - r.ax) * a, ay: r.ay + (r.by - r.ay) * a, bx: r.ax + (r.bx - r.ax) * b, by: r.ay + (r.by - r.ay) * b }, railed: true });
+          if (b < t1 - 1e-3) pieces.push({ r: { ...r, ax: r.ax + (r.bx - r.ax) * b, ay: r.ay + (r.by - r.ay) * b, bx: piece.bx, by: piece.by }, railed: false });
+          return;
+        }
+      }
       pieces.push({ r: piece, railed: ok });
     };
     for (let k = 0; k < n; k++) {
@@ -1023,12 +1069,30 @@ export function addCanalStone(
       if (b < t1) lay(b, t1);
     }
   }
+  // 平江路's benches (B236, 盲看 b235 pj-jiqing: big blocks scattered at 积庆桥's foot): none crosswise on a short jog of the
+  // bank (a piece turned from both its neighbours). (B237: they run on up to the bridges' parapets again; B236 had kept
+  // them 3.5 m off, and the bank stood open there, a drop to the water with nothing along it: 盲看 b236 A2.)
+  const dirOf = (q: BankRun) => { const l = Math.hypot(q.bx - q.ax, q.by - q.ay) || 1; return [(q.bx - q.ax) / l, (q.by - q.ay) / l]; };
+  const turned = (i: number) => {
+    const [tx, ty] = dirOf(pieces[i].r);
+    const n = [pieces[i - 1], pieces[i + 1]].filter((q, k) => q && (k === 0 ? Math.hypot(q.r.bx - pieces[i].r.ax, q.r.by - pieces[i].r.ay) : Math.hypot(q.r.ax - pieces[i].r.bx, q.r.ay - pieces[i].r.by)) < 0.1);
+    return n.length > 0 && n.every((q) => { const [ux, uy] = dirOf(q.r); return ux * tx + uy * ty < 0.8; });
+  };
   pieces.forEach(({ r, railed: ok }, i) => {
     // A post at the end of every stretch, and at the start of the first in a row.
     const joined = prev !== null && prevRailed && Math.hypot(prev.bx - r.ax, prev.by - r.ay) < 0.05;
     if (ok) {
       const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
-      if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) addBench(detailAt(mx, my), r, (i * 31) % 4093);
+      if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) {
+        if (!turned(i)) {
+          addBench(detailAt(mx, my), r, (i * 31) % 4093);
+          rails.push({ ax: r.ax, ay: r.ay, bx: r.bx, by: r.by, bench: true });
+          const l = Math.hypot(r.bx - r.ax, r.by - r.ay);
+          // (Not on 干将河's banks at 平江路's south end: those benches stand on the planted bank's kerb, a sitter's legs
+          // went into it, b237 pj-smouth.)
+          if (l >= 1.2 && my > -48) pjBenchSpots.push({ x: mx - r.nx * BENCH.inset, y: my - r.ny * BENCH.inset, face: Math.atan2(r.ny, r.nx), len: l });
+        }
+      }
       else {
         addRailing(detailAt(mx, my), r, !joined, true, (i * 31) % 4093);
         rails.push({ ax: r.ax, ay: r.ay, bx: r.bx, by: r.by });
@@ -1047,7 +1111,7 @@ export function addCanalStone(
 }
 
 /** A bank railing's piece as laid (addCanalStone), for the checks. */
-export interface BankRail { ax: number; ay: number; bx: number; by: number }
+export interface BankRail { ax: number; ay: number; bx: number; by: number; /** 平江路's stone bench, standing where a railing would (B237). */ bench?: boolean }
 
 /** How near a ladder (to any point of a railing piece along the bank) the railing opens over it (m; half the ladder and a hand). */
 const LADDER_OPEN = 0.45;
@@ -1117,21 +1181,26 @@ export function addBankWorks(
   const walled = (x: number, y: number) => [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseAt(x + dx, y + dy));
   // Ladders up the open banks (ISSUES P42); the railing opens over them too (addCanalStone).
   const ladders = addBankLadders(terrain, (x, y) => houseAt(x, y) || inGarden(x, y) || !station(x, y), riverSteps, detailAt);
-  // 平江路's banks between 干将路 and 白塔东路 have stone benches along the water, not railings (B129): its own bank,
-  // within 8.5 m of its middle (the paving runs on to the water however far), not the far one.
+  // 平江路's banks have stone benches along the water, not railings (B129): its own bank (the paving runs on to the
+  // water however far) and, where a railing would stand there at all, the far one.
   const pj = world.names.indexOf('平江路');
   const pjSegs: number[][] = [];
-  for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 600) pjSegs.push(r.p.slice(i, i + 4));
-  const nearPingjiang = (x: number, y: number) => pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 8.5);
+  // (Its whole length since B234, 一级清单第 4 项: north of 白塔东路 too, where the town's railing stood.)
+  for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) if (r.p[i + 1] > -55 && r.p[i + 1] < 900) pjSegs.push(r.p.slice(i, i + 4));
+  // (B236: the far bank too, within 18 m, where a lane comes down to the water beside its slab bridge: since the bridges
+  // were narrowed to 3.6 m the lane's end stood open, and the town's white post railing went up there, not 平江河's stone.)
+  const nearPingjiang = (x: number, y: number) => pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 18);
   // (Nor a railing where a wall stands on the far bank across from it, the houses' backs on the water.)
   const pjWalls: number[][] = [];
   const sw = world.streetWalls ?? [];
   for (let i = 0; i + 4 < sw.length; i += 5) {
     const mx = (sw[i] + sw[i + 2]) / 2, my = (sw[i + 1] + sw[i + 3]) / 2;
-    if (my > -55 && my < 600 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
+    if (my > -55 && my < 900 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
   }
   const onWall = (x: number, y: number) => pjWalls.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 1.0);
-  const rails = addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && !onWall(x, y) && station(x, y), detailAt, nearPingjiang, ladders, roughBankAt);
+  // (Within 25 m of 平江路 the bank's bench or railing runs on up to each bridge's side: B237, invariants.mjs 水边没栏没凳.)
+  const pjZone = (x: number, y: number) => pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 25);
+  const rails = addCanalStone(terrain, chunkAt, (x, y) => !inGarden(x, y) && !onSteps(x, y) && !walled(x, y) && !onWall(x, y) && station(x, y), detailAt, nearPingjiang, ladders, roughBankAt, pjZone);
   return { riverSteps, ladders, rails };
 }
 

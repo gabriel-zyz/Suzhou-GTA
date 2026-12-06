@@ -69,7 +69,8 @@ async function cdp(url) {
   };
 }
 
-const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5191, strictPort: false }, logLevel: 'error', clearScreen: false });
+// No hot reload or file watching: an edit to src/ while shooting would reload the page mid-shot (ISSUES 6314 坑, B235 复发).
+const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5191, strictPort: false, hmr: false, watch: null }, logLevel: 'error', clearScreen: false });
 await server?.listen();
 const base = process.env.URL ?? server.resolvedUrls.local[0];
 const { chrome, profile, close: closeChrome } = launchChrome('suzhou-shot-', [

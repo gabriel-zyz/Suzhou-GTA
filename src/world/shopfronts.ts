@@ -17,7 +17,7 @@ import type { WallCollider } from './collision';
 // takeaway window's, a stair door's) at every distance. People walk only through the doors
 // (collision.ts), and round what stands outside, which keeps clear of where they walk.
 
-export type Door = 'glass' | 'fold' | 'shutter' | 'lattice' | 'window' | 'open' | 'stairs' | 'wall' | 'none';
+export type Door = 'glass' | 'fold' | 'shutter' | 'lattice' | 'plank' | 'window' | 'open' | 'stairs' | 'wall' | 'none';
 
 /** How a shop's opening is closed: where the door is (local x), a takeaway's window, an open shop's counter. */
 export interface Opening {
@@ -57,10 +57,11 @@ export function opening(s: Shop): Opening {
       const e = Math.min(0.36, W * 0.1);
       return { door, gaps: [[o0 + e, o1 - e]], d0: o0 + e, d1: o1 - e };
     }
-    case 'lattice': {
-      // Six leaves (four in a narrow shop), the middle two taken down.
-      const n = W >= 3 ? 6 : 4, pw = W / n;
-      const d0 = o0 + pw * (n / 2 - 1), d1 = o0 + pw * (n / 2 + 1);
+    case 'lattice': case 'plank': {
+      // Six leaves (four in a narrow shop), the middle two taken down; on some of 平江路's, all but the two at the jambs
+      // (B236).
+      const n = W >= 3 ? 6 : 4, pw = W / n, wide = door === 'plank' && n === 6 && pjDice(s, 3) < 0.35;
+      const d0 = wide ? o0 + pw : o0 + pw * (n / 2 - 1), d1 = wide ? o1 - pw : o0 + pw * (n / 2 + 1);
       return { door, gaps: [[d0, d1]], d0, d1, leaves: n };
     }
     case 'window': {
@@ -140,7 +141,20 @@ function shade(c: number, k: number): number {
 const STEEL = 0x8d9399, TIMBER = 0x5a3520, DARK_TIMBER = 0x3a2010, RED = 0xd0312d, BLUE = 0x3a6ea5, BLACK = 0x2a2a2a;
 const GOLD = 0xd6a72b;
 
+/**
+ * 平江路's timber fronts, not one front all the way along (一级清单第 9 项, B236; pj_commons_05 _26 _28): a die by the shop's
+ * place on the map (not its index, B134), k picking which.
+ */
+export function pjDice(s: Shop, k: number): number {
+  const x = Math.sin(Math.round(s.cx * 2) * 12.9898 + Math.round(s.cy * 2) * 78.233 + k * 37.719) * 43758.5453;
+  return x - Math.floor(x);
+}
+/** Its frames' browns, old dark to fresh honey; the door leaves' tints over the atlas's light brown. */
+const PJ_FRAMES = [0x8f6844, 0x5e3f28, 0x6e4a2e, 0xa07650];
+const PJ_LEAVES = [0xffffff, 0xd2b597, 0xb08a68, 0xe9d9c4];
+
 function frameColor(s: Shop): number {
+  if (s.look?.pj) return PJ_FRAMES[Math.floor(pjDice(s, 0) * PJ_FRAMES.length)];
   return hex(s.look?.frame, s.style === BuildingStyle.Traditional ? TIMBER : 0x3a3a3a);
 }
 
@@ -215,7 +229,7 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
   const top = s.openTop - floor, F = frameColor(s);
   const o0 = s.open0, o1 = s.open1, W = o1 - o0, c = (o0 + o1) / 2;
   // A glass or lattice front stands back in the opening (RECESS, ISSUES B101; gap 26): the frame's plane.
-  const DZ = o.door === 'glass' || o.door === 'lattice' ? RECESS : 0.1;
+  const DZ = o.door === 'glass' || o.door === 'lattice' || o.door === 'plank' ? RECESS : 0.1;
   const pane = (x0: number, x1: number, y0: number, y1: number, z = DZ) => {
     if (x1 - x0 > 0.05 && y1 - y0 > 0.05) glass.quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], [0, 0, -1], 0xffffff);
   };
@@ -281,6 +295,24 @@ function buildDoor(k: Kit, ext: Kit, glass: Kit, s: Shop, floor: number): void {
         }
       }
       for (const x of [o.d0, o.d1]) ext.box(x, DZ, 0.08, 0.1, 0, top, DARK_TIMBER);
+      break;
+    }
+    case 'plank': {
+      // 平江路 (ISSUES B234; pj_commons_05 _26 _28): timber lattice doors (木格门) in a light to mid brown, or the shop's
+      // boards (排门板) standing in the opening either side, the middle two taken down; a lattice transom over the door.
+      // (Boards or lattice, and the leaves' brown, by the shop's place: B236.)
+      const n = o.leaves ?? 6, pw = W / n, boards = pjDice(s, 1) < 0.34, tint = PJ_LEAVES[Math.floor(pjDice(s, 2) * PJ_LEAVES.length)];
+      const head = Math.min(top - 0.05, 2.35);
+      for (let i = 0; i < n; i++) {
+        const m = o0 + pw * (i + 0.5);
+        if (m > o.d0 && m < o.d1) continue;
+        ext.box(m, DZ, pw - 0.012, 0.05, 0, head, tint, { front: boards ? Tile.PjBoards : Tile.PjLattice, back: boards ? Tile.PjBoards : Tile.PjLattice });
+      }
+      if (head < top - 0.1) {
+        ext.box(c, DZ, W, 0.05, head, head + 0.06, F);
+        for (let i = 0; i < n; i++) ext.quad([o0 + pw * i + 0.02, head + 0.06, DZ - 0.03], [o0 + pw * (i + 1) - 0.02, head + 0.06, DZ - 0.03], [o0 + pw * (i + 1) - 0.02, top - 0.02, DZ - 0.03], [o0 + pw * i + 0.02, top - 0.02, DZ - 0.03], [0, 0, -1], 0xffffff, Tile.PjLattice);
+      }
+      for (const x of [o.d0, o.d1]) ext.box(x, DZ, 0.08, 0.1, 0, head, F);
       break;
     }
     case 'window': {

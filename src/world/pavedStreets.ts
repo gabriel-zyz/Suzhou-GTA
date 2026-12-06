@@ -62,6 +62,8 @@ const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
 const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
 /** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
 const WIDE = 10;
+/** Where 平江路's slabs run wall to wall, north of 白塔东路 (map y; ISSUES B234). */
+const PJ_NORTH = 595;
 /** 平江路's spine of slabs: half its width, and the slab tile's length along (Facade.SlabBand's bay). */
 const SPINE = 0.9, SPINE_BAY = FACADE_LAYOUT[Facade.SlabBand].bay;
 /** Stone balls: radius, and how far in from the threshold. */
@@ -546,6 +548,22 @@ export class PavedStreets {
         if (e.name === this.pingjiang && e.s === RoadStandard.Stone) {
           // 平江路 (全景 2015-07 新桥, 2017-05 干将路口; B129): cobbles (弹石) out to the walls and the water, and down the
           // middle a band of two rows of long slabs laid along it, 1.8 m across; no kerb course.
+          // North of 白塔东路 (B234, 一级清单第 2、14 项; pj_pano_北段 2014, _39): granite slabs wall to wall instead.
+          this.graph.point(leg, (sa + sb) / 2, 0, q);
+          if (q[1] > PJ_NORTH) {
+            // (Long granite slabs laid across the street, rows about 0.6 m deep, joints staggered, worn: the spine's
+            // slabs turned, B235.)
+            this.graph.point(leg, sa, -prevR, pa);
+            this.graph.point(leg, sa, prevL, pb);
+            this.graph.point(leg, sb, nextL, pc);
+            this.graph.point(leg, sb, -nextR, pd);
+            const nu = (l: number, s: number): [number, number] => [l / 1.4, s * 2 + V0];
+            const slabs: Surface = { kind: Facade.SlabBand, seed: 11 + (e.id % 7), uv: [nu(-prevR, sa), nu(prevL, sa), nu(nextL, sb), nu(-nextR, sb)] };
+            at(pa[0], pa[1]).quad(v3(pa[0], pa[1], Y), v3(pb[0], pb[1], Y), v3(pc[0], pc[1], Y), v3(pd[0], pd[1], Y), TINT.paving, UP, slabs);
+            pieces++;
+            prevL = nextL; prevR = nextR;
+            continue;
+          }
           quad(sa, sb, -prevR, prevL, -nextR, nextL, Y, TINT.paving, Facade.Cobbles);
           this.graph.point(leg, sa, -SPINE, pa);
           this.graph.point(leg, sa, SPINE, pb);

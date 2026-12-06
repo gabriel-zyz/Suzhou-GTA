@@ -13,7 +13,7 @@ import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
 import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
-import { WaterReflection, addBankWorks, buildCanals, type BankLadder, type RiverStep } from './world/canals';
+import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt } from './world/skyline';
 import { buildMarkings } from './world/markings';
@@ -52,6 +52,7 @@ import { GuanqianSitters, guanqianBusy } from './world/guanqianSitters';
 import { buildMeiluo } from './world/meiluo';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
+import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangBackWalls, pingjiangSigns } from './world/pingjiang';
 import { buildLandmarks, loadZhuozhengRocks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
@@ -519,6 +520,8 @@ async function main(): Promise<void> {
     },
   });
   const { group: landmarks, rocks } = buildLandmarks(world, terrain, gardenStones, lionVisit ?? undefined);
+  // (平江路: one kind of sign to a shop, B237; before the signs are drawn.)
+  const pjBanners = pingjiangSigns(world, shops);
   const signs = new Signs(world, anisotropy);
   // Lettered off the main thread (ISSUES F18); the checks count the boards drawn at once, so not for them.
   if (!params.has('check')) signs.paintOffThread();
@@ -560,6 +563,10 @@ async function main(): Promise<void> {
   // 观前街's two fronts drawn over their houses (B233), and their piers to bump into.
   const daoxiang = buildDaoxiang(world, (x, y) => terrain.heightAt(x, y)), tileShop = buildGuanqianTileShop(world, (x, y) => terrain.heightAt(x, y));
   for (const g of [daoxiang, tileShop]) walls.addSolid(g.userData.colliders ?? []);
+  // 平江路 (B234): the floors over its timber shopfronts, the warm strip under its banks' copings after dark, 寿安桥's posts.
+  const pjFronts = buildPingjiangFronts(world, shops, (x, y) => terrain.heightAt(x, y)), pjPosts = buildPingjiangPosts(terrain);
+  walls.addSolid(pjPosts.userData.colliders ?? []);
+  scene.add(pjFronts, pjPosts, buildPingjiangNight(world, terrain), buildPingjiangGalleries(world, terrain), buildPingjiangBackWalls(world, terrain), buildPingjiangBanners(pjBanners, (x, y) => terrain.heightAt(x, y)));
   scene.add(
     fringes,
     litter.group,
@@ -660,6 +667,7 @@ async function main(): Promise<void> {
   const figures = new FigureBatch(320);
   // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
   const guanqianSitters = new GuanqianSitters(world, terrain);
+  guanqianSitters.addPingjiang(pjBenchSpots, PJ_BENCH_TOP);
   const ruiguangAt = RuiguangLegend.at(world), ruiguangLegend = ruiguangAt ? new RuiguangLegend(scene, terrain, ruiguangAt[0], ruiguangAt[1], params) : null;
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);

@@ -529,6 +529,25 @@ function guanqianLampGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts);
 }
 
+/**
+ * 平江路's lamps (ISSUES B234; 一级清单第 11 项; pj_pano_南段_2017a, pj_pano_钮家巷口): a black iron post, a square
+ * lantern of pale panels in a black frame on its top under a little pyramid cap, about 3.8 m up all told. In the line of
+ * the river trees. The pale panels light up after dark with the other lamps' heads.
+ */
+function pingjiangLampGeometry(): THREE.BufferGeometry {
+  const iron = '#232527', panel = '#ece6d6';
+  return mergeGeometries([
+    colored(new THREE.CylinderGeometry(0.15, 0.19, 0.35, 8).translate(0, 0.175, 0), iron),
+    colored(new THREE.CylinderGeometry(0.055, 0.075, 3.0, 8).translate(0, 1.85, 0), iron),
+    colored(new THREE.BoxGeometry(0.3, 0.06, 0.3).translate(0, 3.33, 0), iron),
+    colored(new THREE.BoxGeometry(0.34, 0.52, 0.34).translate(0, 3.62, 0), panel),
+    ...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => colored(new THREE.BoxGeometry(0.045, 0.56, 0.045).translate(a * 0.17, 3.62, b * 0.17), iron)),
+    colored(new THREE.BoxGeometry(0.44, 0.05, 0.44).translate(0, 3.9, 0), iron),
+    colored(new THREE.ConeGeometry(0.32, 0.2, 4, 1).rotateY(Math.PI / 4).translate(0, 4.02, 0), iron),
+    colored(new THREE.SphereGeometry(0.04, 6, 4).translate(0, 4.15, 0), iron),
+  ]);
+}
+
 const SHAPES: Record<TreeKind, () => THREE.BufferGeometry> = {
   [TreeKind.PlaneStreet]: () => plane(true),
   [TreeKind.CamphorStreet]: () => camphor(true),
@@ -987,10 +1006,23 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     }
     return false;
   });
-  const lanternStarts: number[] = [], gqStarts: number[] = [];
+  // 平江路's own (B234): the lanterns in the line of its river trees, within 10 m of its middle.
+  const pjName = world.names.indexOf('平江路');
+  // (Not the kerb lamps of the streets with cars at its two ends, 干将东路 and 白塔东路.)
+  const pjRoads = world.roads.filter((r) => r.n === pjName && r.n >= 0), carRoads = world.roads.filter((r) => r.n !== pjName && r.k <= 1);
+  const within = (x: number, y: number, r: { p: number[] }, d: number) => {
+    for (let k = 0; k + 3 < r.p.length; k += 2) {
+      const ax = r.p[k], ay = r.p[k + 1], dx = r.p[k + 2] - ax, dy = r.p[k + 3] - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l2, 0), 1);
+      if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < d) return true;
+    }
+    return false;
+  };
+  const onPingjiang = (x: number, y: number) => pjRoads.some((r) => within(x, y, r, 10)) && !carRoads.some((r) => within(x, y, r, r.w / 2 + 2));
+  const lanternStarts: number[] = [], gqStarts: number[] = [], pjStarts: number[] = [];
   for (let i = 0; i + 2 < lanterns.length; i += 3) {
     const gq = onGuanqian(lanterns[i], lanterns[i + 1]);
-    (gq ? gqStarts : lanternStarts).push(i);
+    (gq ? gqStarts : onPingjiang(lanterns[i], lanterns[i + 1]) ? pjStarts : lanternStarts).push(i);
     head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 10);
   }
   const placeLantern = (i: number, m: THREE.Matrix4) => {
@@ -1001,7 +1033,8 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   const lanternXY = (i: number): [number, number] => [lanterns[i], lanterns[i + 1]];
   const lanternGroup = lanternStarts.length ? instanced(lanternStarts, lanternLampGeometry(), lampMaterial, placeLantern, lanternXY, SMALL_TILE) : new THREE.Group();
   const gqLampGroup = gqStarts.length ? instanced(gqStarts, guanqianLampGeometry(), lampMaterial, placeLantern, lanternXY, SMALL_TILE) : new THREE.Group();
-  small.add(lanternGroup, gqLampGroup);
+  const pjLampGroup = pjStarts.length ? instanced(pjStarts, pingjiangLampGeometry(), lampMaterial, placeLantern, lanternXY, SMALL_TILE) : new THREE.Group();
+  small.add(lanternGroup, gqLampGroup, pjLampGroup);
   /** A prop's instance in `groups` (a group of tiles each, `tile` m square), by its start and where it stands. */
   const find = (groups: THREE.Group[], tile: number, start: number, x: number, y: number): PropInstance | null => {
     const key = `${Math.floor(x / tile)},${Math.floor(y / tile)}`;
@@ -1017,7 +1050,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   };
   const instance = (kind: 'tree' | 'lamp' | 'lantern', start: number): PropInstance | null => {
     if (kind === 'lamp') return find([lampGroup], SMALL_TILE, start, lamps[start], lamps[start + 1]);
-    if (kind === 'lantern') return find([lanternGroup, gqLampGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
+    if (kind === 'lantern') return find([lanternGroup, gqLampGroup, pjLampGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
     const k = (trees[start + 3] ?? TreeKind.Camphor) as TreeKind;
     return find(treeGroups.get(k) ?? [], SMALL.has(k) ? SMALL_TILE : TREE_TILE, start, trees[start], trees[start + 1]);
   };

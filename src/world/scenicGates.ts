@@ -1194,26 +1194,28 @@ function estateArch(k: Kit, g?: ScenicGate): void {
  * the back wall, stone benches along the sides. Beside it a dark blue direction column and a carved stone post.
  */
 function stelePavilion(k: Kit): void {
-  const U = 1.8, D = 3.3, H = 2.85;
+  // (Its front on the paving's edge (o), 2.35 m deep: the strip of cobbles between the street and the river is under
+  // 2 m here, and the 3.3 m deep pavilion of B129 had its plinth hanging out over the water, 盲看 b234 img01/19, B235.)
+  const U = 1.8, o = -1.0, D = 2.35 + o, H = 2.85;
   const RED = new THREE.Color('#5e2a20'), DARK_STONE = new THREE.Color('#3b3a37'), NAVY = new THREE.Color('#22324a');
-  k.box(-U - 0.25, U + 0.25, -0.25, D + 0.25, -0.05, 0.32, STONE_WARM, Facade.Granite, true);
+  k.box(-U - 0.25, U + 0.25, o - 0.25, D + 0.1, -0.05, 0.32, STONE_WARM, Facade.Granite, true);
   // A step up at the front.
-  k.box(-1.1, 1.1, -0.65, -0.25, -0.05, 0.16, STONE_WARM, Facade.Granite);
+  k.box(-1.1, 1.1, o - 0.65, o - 0.25, -0.05, 0.16, STONE_WARM, Facade.Granite);
   // Back wall, and the side walls, the south one (u < 0) with its octagonal window.
   k.wall(-U, U, D - 0.3, D, H, WHITE, Facade.WallPlain);
   // (The south wall's window, octagonal in the panorama, is a square opening here: the kit's boards only face the street.)
-  const W0 = 1.4, W1 = 1.95, V0 = 1.0, V1 = 1.55;
-  k.box(-U - 0.01, -U + 0.3, 0.6, W0, 0.32, H, WHITE, Facade.WallPlain, true);
+  const W0 = o + 1.1, W1 = o + 1.6, V0 = 1.0, V1 = 1.55;
+  k.box(-U - 0.01, -U + 0.3, o + 0.6, W0, 0.32, H, WHITE, Facade.WallPlain, true);
   k.box(-U - 0.01, -U + 0.3, W1, D - 0.3, 0.32, H, WHITE, Facade.WallPlain, true);
   k.box(-U - 0.01, -U + 0.3, W0, W1, 0.32, V0, WHITE, Facade.WallPlain, true);
   k.box(-U - 0.01, -U + 0.3, W0, W1, V1, H, WHITE, Facade.WallPlain);
-  k.box(U - 0.3, U + 0.01, 0.6, D - 0.3, 0.32, H, WHITE, Facade.WallPlain, true);
+  k.box(U - 0.3, U + 0.01, o + 0.6, D - 0.3, 0.32, H, WHITE, Facade.WallPlain, true);
   // Two dark red posts at the front corners, a beam and a lattice valance (挂落) between them.
-  for (const s of [-1, 1]) k.box(s * (U - 0.15) - 0.09, s * (U - 0.15) + 0.09, 0.0, 0.18, 0.32, H, RED, 0, true);
-  k.box(-U, U, -0.02, 0.2, H - 0.22, H, RED);
-  k.board({ u: 0, w: -0.03, v: H - 0.55, width: 2 * U - 0.5, height: 0.33, facing: -1, draw: lattice('#4a221a', '#cfc3ab', 18) });
+  for (const s of [-1, 1]) k.box(s * (U - 0.15) - 0.09, s * (U - 0.15) + 0.09, o, o + 0.18, 0.32, H, RED, 0, true);
+  k.box(-U, U, o - 0.02, o + 0.2, H - 0.22, H, RED);
+  k.board({ u: 0, w: o - 0.03, v: H - 0.55, width: 2 * U - 0.5, height: 0.33, facing: -1, draw: lattice('#4a221a', '#cfc3ab', 18) });
   // Benches along the sides inside, the stele at the back.
-  for (const s of [-1, 1]) k.box(s * (U - 0.55) - 0.2, s * (U - 0.55) + 0.2, 0.7, D - 0.5, 0.32, 0.75, STONE, Facade.Granite);
+  for (const s of [-1, 1]) k.box(s * (U - 0.55) - 0.2, s * (U - 0.55) + 0.2, o + 0.7, D - 0.5, 0.32, 0.75, STONE, Facade.Granite);
   k.box(-0.55, 0.55, D - 0.75, D - 0.35, 0.32, 0.6, STONE, Facade.Granite);
   k.box(-0.42, 0.42, D - 0.65, D - 0.45, 0.6, 2.2, DARK_STONE);
   k.board({ u: 0, w: D - 0.66, v: 0.75, width: 0.7, height: 1.3, facing: -1, draw: (c, W, H2) => {
@@ -1222,8 +1224,10 @@ function stelePavilion(k: Kit): void {
     [...'平江路'].forEach((ch, i) => c.fillText(ch, W / 2, H2 * (0.22 + i * 0.2)));
     printLines(c, W * 0.12, H2 * 0.82, W * 0.76, H2 * 0.14, '#9a8a66', 5);
   } });
-  // The roof: hip and gable, swept high at the corners.
-  k.roof(-U - 0.55, U + 0.55, -0.6, D + 0.5, H, 1.2, 0.38);
+  // The roof: hip and gable, low, its corners turned up a little, no curled ridge ends (B234, 一级清单第 13 项: the
+  // full-size curls and sweeps of a hall stood up on this little roof as a pair of big black horns; B235: lower still,
+  // the hip ends seen from below had read as horns too). The eaves stop short of the water behind.
+  k.roof(-U - 0.5, U + 0.5, o - 0.55, D + 0.25, H, 0.75, 0.15, true, 0);
   // Outside, by the street: the dark blue direction column, a carved stone post.
   k.box(U + 0.9, U + 1.35, -1.4, -1.1, -0.05, 2.7, NAVY, 0, true);
   k.board({ u: U + 1.125, w: -1.41, v: 0.6, width: 0.42, height: 1.9, facing: -1, draw: (c, W, H2) => {

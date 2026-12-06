@@ -242,7 +242,31 @@ export async function streetscapeAndShops(soFar) {
       street.lamps = street.lamps.filter((_, i, arr) => !inside(arr[i - (i % 3)], arr[i - (i % 3) + 1]));
       street.vehicles = street.vehicles.filter((_, i, arr) => !inside(arr[i - (i % 5)], arr[i - (i % 5) + 1]));
     }
+    // (平江路's river trees with their trunks whitewashed a metre and more up, the painted kinds: ISSUES B234, 一级清单第
+    // 5 项, pj_commons_23 _24, pj_pano_南段_2017a. The willows are left as they are.)
+    const PAINTED = new Map([[TREE.CAMPHOR, TREE.CAMPHOR_STREET], [TREE.PLANE, TREE.PLANE_STREET]]);
+    for (let i = 3; i < pingjiangTrees.length; i += TREE_STRIDE) pingjiangTrees[i] = PAINTED.get(pingjiangTrees[i]) ?? pingjiangTrees[i];
     street.trees.push(...civicTrees, ...pingjiangTrees);
+    // 平江路's lamps (ISSUES B234; 一级清单第 11 项; pj_pano_南段_2017a, pj_pano_钮家巷口): black iron posts with a square
+    // lantern on top, in the line of the river trees, about every 17 m: halfway between two neighbouring trees, off the
+    // slabs and the doors (props.ts draws the lanterns standing on 平江路 in this shape).
+    {
+      // (Not in front of a bridge's flight or across a lane's mouth: 3.5 m clear of the lanes, the bridges among them.)
+      const laneSegs = kept.filter((r) => r.k >= 1 && r.k <= 2 && !r.u && nameOf(r.n) !== '平江路').flatMap((r) => { const o = []; for (let i = 0; i + 3 < r.p.length; i += 2) o.push([...r.p.slice(i, i + 4), r.w / 2 + 3.5]); return o; });
+      let since = 12, n = 0;
+      for (let i = 0; i + 2 * TREE_STRIDE - 1 < pingjiangTrees.length; i += TREE_STRIDE) {
+        const [ax, ay] = pingjiangTrees.slice(i, i + 2), [bx, by] = pingjiangTrees.slice(i + TREE_STRIDE, i + TREE_STRIDE + 2);
+        const gap = Math.hypot(bx - ax, by - ay);
+        if (gap > 9) { since = 12; continue; }
+        since += gap;
+        if (since < 16 || gap < 3) continue;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2;
+        if (laneSegs.some(([px, py, qx, qy, reach]) => closestOnSegment(mx, my, px, py, qx, qy)[2] < reach)) continue;
+        lanterns.push(r1((ax + bx) / 2), r1((ay + by) / 2), Math.round(Math.atan2(by - ay, bx - ax) * 1000) / 1000);
+        since = 0; n++;
+      }
+      log(`[mini] 平江路路灯 ${n} 盏 (B234)`);
+    }
     // 丁3's car parks' cars (osmGrounds.mjs), after the keep-out above that clears their lots.
     street.vehicles.push(...lotCars);
     // Nothing stands on 相门's wall or in 苏州大学's forecourt, but the old ginkgo by the gatehouse.

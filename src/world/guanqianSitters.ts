@@ -76,6 +76,18 @@ export class GuanqianSitters {
     return this.benches.length;
   }
 
+  /**
+   * 平江路's stone benches along the water (一级清单第 16 项「有人坐在河边条石上」, B237): about two in five of them, by
+   * place, seat people the same way, facing the river. `top` is the seat's map height.
+   */
+  addPingjiang(spots: readonly { x: number; y: number; face: number; len: number }[], top: number): void {
+    for (const s of spots) {
+      const h = Math.sin(Math.round(s.x * 2) * 12.9898 + Math.round(s.y * 2) * 78.233) * 43758.5453;
+      if (h - Math.floor(h) > 0.4) continue;
+      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face, spell: -1, sitters: [] });
+    }
+  }
+
   private roll(b: Bench, spell: number, minutes: number): void {
     b.spell = spell;
     const rng = mulberry(Math.floor(b.x * 73.1) * 9973 + Math.floor(b.y * 37.7) * 131 + spell * 7919);

@@ -40,7 +40,11 @@ const WOOD_UV = [6 / 2048, 6 / 2048] as const;
 
 /** Uv rectangle [u0, v0, u1, v1] of a cell (the picture's row 0 is its top). */
 function cellUv(cell: Cell): [number, number, number, number] {
-  return [cell[0] / 4, 1 - (cell[1] + 1) / 4, (cell[0] + 1) / 4, 1 - cell[1] / 4];
+  // (The bottom-left cell, a willow's, holds the wood's opaque patch (WOOD_UV, 24 px) in its corner: cards cut from
+  // the whole cell hung a small black square at the end of a strand, 平江路盲看 b234 img09, ISSUES B235. Its bottom
+  // 28 px are left out.)
+  const v0 = 1 - (cell[1] + 1) / 4 + (cell[0] === 0 && cell[1] === 3 ? 28 / 2048 : 0);
+  return [cell[0] / 4, v0, (cell[0] + 1) / 4, 1 - cell[1] / 4];
 }
 
 function rng(seed: number): () => number {
