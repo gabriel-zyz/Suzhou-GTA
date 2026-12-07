@@ -943,6 +943,18 @@ export class Terrain {
     return this.deckHeightAt(x, y) !== null;
   }
 
+  /**
+   * True within `pad` m out past an arch bridge's walkable half width (canals.ts draws its sides `hw` + 0.26 out, the
+   * arch ring under them): 平江河's benches stop clear of the arch's face, not under its ring (B242).
+   */
+  archNear(x: number, y: number, pad: number): boolean {
+    for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw + pad)) {
+      const d = this.decks[deck];
+      if (d.arched && along >= 0 && along <= d.line.length && dist <= d.hw + pad) return true;
+    }
+    return false;
+  }
+
   /** True where a level deck (no hump, no crown) covers the point: its tarmac lies a slab's thickness up (DECK_BASE + DECK_SKIN). */
   flatDeckAt(x: number, y: number): boolean {
     for (const [deck, [along, dist]] of this.closestOnDecks(x, y, this.maxHw)) {

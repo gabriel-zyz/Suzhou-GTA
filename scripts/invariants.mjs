@@ -1007,6 +1007,14 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
           if (g.terrain.deckAt(x, y)) { under = [x, y]; break; }
         }
         if (under) once(under[0], under[1], `伸进桥下：平江河岸${a.what}离桥面不到 0.2 m`);
+        // (A bench off an arch bridge's face, 0.26 m out past its walkable half width, by about a metre (canals.ts
+        // PJ_ARCH_CLEAR, B242): it ran on to the arch's side and a sitter sat under its ring, 盲看 b241 pj-sujun-boat.)
+        let arch = null;
+        if (a.r.bench) for (let s = 0; s <= L + 1e-6 && !arch; s += 0.1) for (let d = a.r.i0; d <= a.r.i1 + 1e-6; d += 0.1) {
+          const x = a.r.ax + ux * s + lx * d, y = a.r.ay + uy * s + ly * d;
+          if (g.terrain.archNear(x, y, 0.26 + 0.9)) { arch = [x, y]; break; }
+        }
+        if (arch) once(arch[0], arch[1], `伸进桥下：平江河岸${a.what}离拱桥侧面不到 0.9 m`);
         const mid = [(p0[0] + p2[0]) / 2, (p0[1] + p2[1]) / 2];
         if ([mid, p0, p1, p2, p3].some(([x, y]) => houseIn(x, y))) once(mid[0], mid[1], `搁在墙上：平江河岸${a.what}压进房子`);
       });

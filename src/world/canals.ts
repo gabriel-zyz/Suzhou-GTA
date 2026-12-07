@@ -1081,7 +1081,7 @@ function pjOverlap(A: [number, number][], B: [number, number][]): number {
  * a metre listed as benches and left open); where the bank turns toward the land the pieces either side stop where their
  * back edges meet, not running on round the corner into each other (pj-shade2 苏军桥's south corner, pj-sujun-boat).
  */
-function layPj(items: PjItem[], solid: (x: number, y: number) => boolean, bridged: (x: number, y: number) => boolean, fixed: [number, number][][]): PjItem[] {
+function layPj(items: PjItem[], solid: (x: number, y: number) => boolean, bridged: (x: number, y: number) => boolean, fixed: [number, number][][], arched: (x: number, y: number) => boolean = () => false): PjItem[] {
   const len = (p: PjItem) => Math.hypot(p.bx - p.ax, p.by - p.ay);
   const dir = (p: PjItem): [number, number] => { const l = len(p) || 1; return [(p.bx - p.ax) / l, (p.by - p.ay) / l]; };
   const foot = (p: PjItem): [number, number][] => {
@@ -1123,7 +1123,12 @@ function layPj(items: PjItem[], solid: (x: number, y: number) => boolean, bridge
     const stuck = (x: number, y: number) => {
       for (let d = i0 - M; d <= i1 + M + 1e-6; d += 0.1) {
         if (d >= i0 - 1e-6 && d <= i1 + 1e-6 && solid(x - p.nx * d, y - p.ny * d)) return true;
-        for (let a = 0; a <= M + 1e-6; a += 0.15) if (bridged(x + dx * a * s - p.nx * d, y + dy * a * s - p.ny * d)) return true;
+        // (A bench also off an arch bridge's face by PJ_ARCH_CLEAR: it ran on up to the arch's side, a sitter under its
+        // ring, 盲看 b241 pj-sujun-boat, pj-panjia, B242; the low parapet freed below still reaches the deck's margin.)
+        for (let a = 0; a <= M + 1e-6; a += 0.15) {
+          const qx = x + dx * a * s - p.nx * d, qy = y + dy * a * s - p.ny * d;
+          if (bridged(qx, qy) || (p.kind === 'bench' && arched(qx, qy))) return true;
+        }
       }
       return false;
     };
@@ -1450,7 +1455,7 @@ export function addCanalStone(
   const box = plan.reduce((b, p) => [Math.min(b[0], p.ax, p.bx) , Math.min(b[1], p.ay, p.by), Math.max(b[2], p.ax, p.bx), Math.max(b[3], p.ay, p.by)], [Infinity, Infinity, -Infinity, -Infinity]);
   const fixed = rails.filter((q) => q.nx != null && q.ax > box[0] - 2 && q.ax < box[2] + 2 && q.ay > box[1] - 2 && q.ay < box[3] + 2).map((q): [number, number][] => [
     [q.ax - q.nx! * q.i0!, q.ay - q.ny! * q.i0!], [q.bx - q.nx! * q.i0!, q.by - q.ny! * q.i0!], [q.bx - q.nx! * q.i1!, q.by - q.ny! * q.i1!], [q.ax - q.nx! * q.i1!, q.ay - q.ny! * q.i1!]]);
-  for (const p of layPj(plan, (x, y) => solid(x, y) || terrain.inWater(x, y), (x, y) => terrain.deckAt(x, y), fixed)) {
+  for (const p of layPj(plan, (x, y) => solid(x, y) || terrain.inWater(x, y), (x, y) => terrain.deckAt(x, y), fixed, (x, y) => terrain.archNear(x, y, PJ_ARCH_PAD))) {
     const mx = (p.ax + p.bx) / 2, my = (p.ay + p.by) / 2, L = Math.hypot(p.bx - p.ax, p.by - p.ay);
     const [i0, i1] = pjDepth(p.kind), run = p as unknown as BankRun;
     if (p.kind === 'post') {
@@ -1606,6 +1611,13 @@ const PJ_RIVER_SOUTH = -48;
 const PJ_DECK_CLEAR = 0.8;
 /** How far a bench's or parapet's footprint keeps off a deck's line all round (m, B241; invariants.mjs 伸进桥下 the same). */
 const PJ_DECK_MARGIN = 0.45;
+/**
+ * How far a bench's footprint keeps off an arch bridge's face (m, B242; invariants.mjs 伸进桥下 the same): the face stands
+ * 0.26 m out past the walkable half width (addDeck `thick`), and archNear is asked that far out, less the margin drawBack
+ * already keeps.
+ */
+export const PJ_ARCH_CLEAR = 1.0;
+const PJ_ARCH_PAD = 0.26 + PJ_ARCH_CLEAR - PJ_DECK_MARGIN;
 /** How far the low slab parapet between a bench's end and a bridge stops short of its deck (B241). */
 const PJ_WING_CLEAR = 0.5;
 /**

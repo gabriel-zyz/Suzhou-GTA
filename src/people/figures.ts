@@ -42,6 +42,11 @@ export interface Look {
   indoor?: boolean;
   /** Riding an e-bike: a helmet on (ISSUES V49), unless they wear a hat of their own; its colour by who they are. */
   helmet?: boolean;
+  /**
+   * Looking at a phone in the right hand, whatever they carry otherwise (sitting on a bench: guanqianSitters.ts, B242).
+   * The pose's own arms and legs are kept as given (not holdPose's, nor a walker's shortened stride).
+   */
+  phone?: boolean;
 }
 
 /** The colours riders' helmets come in. */
@@ -1627,6 +1632,7 @@ export class FigureBatch {
   private readonly rigs: Rig[];
   /** Each character under an umbrella (null for those carrying something already), and in a raincoat. */
   private readonly umbrellaRigs: (Rig | null)[];
+  private readonly phoneRigs: Rig[];
   private readonly coatRigs: Rig[];
   private readonly eye = new THREE.Vector3();
   private time = 0;
@@ -1700,6 +1706,8 @@ export class FigureBatch {
     this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
     this.umbrellaRigs = CHARACTERS.map((ch, i) => (ch.hold ? null : rig({ ...ch, hold: 'umbrella', tints: { ...ch.tints, umbrella: UMBRELLAS[i % UMBRELLAS.length] } }, atlases, i)));
+    // (Neither a dog on the lead nor a drunk's sway while sitting with it: B242.)
+    this.phoneRigs = CHARACTERS.map((ch, i) => rig({ ...ch, hold: 'phone', dog: undefined, gait: ch.gait === 'drunk' ? undefined : ch.gait }, atlases, i));
     this.coatRigs = CHARACTERS.map((ch, i) => {
       const coat = COATS[i % COATS.length];
       return rig({ ...ch, top: { ...ch.top, c: coat }, bottomColor: coat }, atlases, i);
@@ -1749,7 +1757,7 @@ export class FigureBatch {
     this.count++;
     const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
     const hero = close && look.type === HERO_LOOK.type;
-    let rg = hero ? this.heroRig : this.rigs[look.type] ?? this.rigs[1];
+    let rg = hero ? this.heroRig : (look.phone ? this.phoneRigs[look.type] : this.rigs[look.type]) ?? this.rigs[1];
     // In the rain (ISSUES B81): riders in raincoats; six in ten of those out walking with empty hands under umbrellas.
     if (!hero && RAIN.value > 0.3 && pose.down === 0) {
       if (look.coat && !pose.hold) rg = this.coatRigs[look.type] ?? rg;
@@ -1761,8 +1769,8 @@ export class FigureBatch {
     const q = Object.assign(this.q, pose);
     q.footL = pose.footL ?? 0;
     q.footR = pose.footR ?? 0;
-    const holding = pose.hold && pose.down === 0;
-    if (holding && rg.stride < 1) {
+    const holding = (pose.hold || (!!look.phone && !hero)) && pose.down === 0;
+    if (holding && pose.hold && rg.stride < 1) {
       q.legL *= rg.stride;
       q.legR *= rg.stride;
       q.kneeL *= rg.stride;
@@ -1780,7 +1788,8 @@ export class FigureBatch {
       outL = UMBRELLA_ARM[2];
       twistL = -UMBRELLA_ARM[3];
     } else if (umbrellaArm === 'r') [outL, outR, twistL, twistR] = this.holdPose('umbrella', q);
-    else if (holding && rg.hold && !(pose.mocap && pose.arms === 'clip')) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
+    // (Look.phone: the pose's own arms hold it, as a sitter's on a bench, B242; holdPose's are a walker's.)
+    else if (holding && rg.hold && !look.phone && !(pose.mocap && pose.arms === 'clip')) [outL, outR, twistL, twistR] = this.holdPose(rg.hold, q);
     // Whole-body sway (a drunk), and a twist and lean of the upper body (a drunk, or dancing on a scooter).
     let roll = 0, yaw = 0, lean = 0, turn = 0;
     const seed = look.scale * 977;

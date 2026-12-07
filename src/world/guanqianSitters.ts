@@ -19,10 +19,15 @@ const SPELL = 40;
 
 /** Hands on the thighs: upper arms hanging, forearms down onto the lap (B233 blind look: not held out level). */
 const HANDS: Pose = { ...DRIVING_CAB, armL: -0.15, armR: -0.15, elbowL: -0.8, elbowR: -0.8, head: 0.1 };
-/** Looking down into the lap (hands together there): no phone drawn, so no arms held out (B233 blind look). */
-const PHONE: Pose = { ...DRIVING_CAB, armL: -0.2, armR: -0.22, elbowL: -0.9, elbowR: -0.95, head: 0.5, tilt: 0.08 };
 const LEANING: Pose = { ...DRIVING_CAB, legL: -1.35, legR: -1.6, kneeL: 1.0, kneeR: 1.4, armL: -0.15, armR: -0.2, elbowL: -0.5, elbowR: -0.6, head: -0.05, tilt: -0.2 };
-const POSES = [HANDS, PHONE, LEANING];
+/**
+ * Most of them are on their phones (用户 12-08, B242): the phone in the right hand before the chest (figures.ts phone
+ * prop, Look.phone), the forearm raised, head bowed over it, the left hand on the thigh, leaning in a little.
+ */
+const ON_PHONE: Pose = { ...HANDS, armR: -0.45, elbowR: -1.75, head: 0.5, tilt: 0.12 };
+/** Of the sitters, the share on their phones; the rest sit with their hands on their thighs or leaning back. */
+const PHONE_SHARE = 0.8;
+const POSES = [HANDS, LEANING];
 
 /** How likely a bench is taken at this hour of the day. */
 function busy(minutes: number): number {
@@ -45,6 +50,7 @@ function mulberry(seed: number): () => number {
 }
 
 interface Sitter { look: Look; pose: Pose; x: number; yaw: number; sway: number }
+/** `face`: the way the sitters look (map radians); 平江路's sit with their backs to the river. */
 interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[]; len?: number }
 
 export class GuanqianSitters {
@@ -78,7 +84,8 @@ export class GuanqianSitters {
 
   /**
    * 平江路's stone benches along the water (一级清单第 16 项「有人坐在河边条石上」, B237): about two in five of them, by
-   * place, seat people the same way, facing the river. `top` is the seat's map height.
+   * place, seat people the same way, with their backs to the river and their feet on the street side (用户 12-08: facing
+   * the water, legs over the drop, is dangerous; B242). `top` is the seat's map height; a spot's `face` is toward the water.
    */
   addPingjiang(spots: readonly { x: number; y: number; face: number; len: number }[], top: number): void {
     const kept: { x: number; y: number }[] = [];
@@ -89,7 +96,7 @@ export class GuanqianSitters {
       // one's hat brim went through the other's head, b237 pj-mid; ISSUES B238.)
       if (kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < s.len / 2 + 1.4)) continue;
       kept.push(s);
-      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face, spell: -1, sitters: [], len: s.len });
+      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face + Math.PI, spell: -1, sitters: [], len: s.len });
     }
   }
 
@@ -110,7 +117,8 @@ export class GuanqianSitters {
         if (ch && !LONERS.has(ch.id) && !isMinor(ch)) break;
         look = randomLook(rng);
       }
-      b.sitters.push({ look, pose: POSES[Math.floor(rng() * POSES.length)], x, yaw: (rng() - 0.5) * 0.4, sway: rng() * 6.28 });
+      const phone = rng() < PHONE_SHARE;
+      b.sitters.push({ look: { ...look, phone }, pose: phone ? ON_PHONE : POSES[Math.floor(rng() * POSES.length)], x, yaw: (rng() - 0.5) * 0.4, sway: rng() * 6.28 });
     }
   }
 
