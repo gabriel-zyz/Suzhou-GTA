@@ -186,19 +186,22 @@ export function guanqian(soFar) {
           if (corners.every((c) => c != null)) {
             const court = quad([F(corners[0], v0), F(corners[1], v0), F(corners[2], v1), F(corners[3], v1)]);
             addPlaza({ p: court.map(r1), pv: 1 });
-            // Its trees (卫星图: ginkgos yellow in autumn among camphors and osmanthus) in rows either side
-            // of the way up the middle from the gate hall to 三清殿.
+            // Its trees (B243; 卫星图 xmg_sat_z19, Commons sq_commons_03 _08 2013): a dozen and a half old camphors, their
+            // trunks limed, in clumps either side of the way up the middle and a row along the gate hall's back; two young
+            // ginkgos before 三清殿's terrace. Placed as the real court's (u across from its axis, v north from the gate
+            // hall's back, metres), shrunk to this court (0.7 across, 0.81 deep); none on the way up the middle (|u| < 4),
+            // none within 3 m of the lanes' paving or of the terrace (16.45 m south of the hall's middle, sanqing.glb).
             const axis = templeHalls.length ? (toUV(...ringCentre(hall.p))[0] + toUV(templeHalls[0], templeHalls[1])[0]) / 2 : toUV(...ringCentre(hall.p))[0];
+            const terrace = (hall.g ? toUV(hall.g[0], hall.g[1])[1] : toUV(...ringCentre(hall.p))[1]) - 16.45;
+            const OLD = [[-27, 36], [-17, 23], [-29, 20], [-14, 38], [-7.5, 47], [-7.5, 26], [19, 46], [24, 33], [17, 28], [29, 41], [-32, 8], [-17, 8], [9, 13], [22, 13]];
+            const YOUNG = [[-22, 61], [18, 65]];
             let k = 0;
-            for (let v = v0 + 4; v < v1 - 3.5; v += 7) {
+            for (const [ur, vr, young] of [...OLD.map((t) => [...t, false]), ...YOUNG.map((t) => [...t, true])]) {
+              const u = axis + ur * 0.7, v = v0 + vr * 0.81;
               const uw = lane('西脚门', v, 1), ue = lane('东脚门', v, -1);
-              if (uw == null || ue == null) continue;
-              for (let u = uw + 3; u < ue - 2.5; u += 7) {
-                if (Math.abs(u - axis) < 5) continue;
-                const r = hash01(++k * 17 + 3), [x, y] = F(u, v);
-                const kind = r < 0.45 ? TREE.GINKGO : r < 0.8 ? TREE.CAMPHOR : TREE.OSMANTHUS;
-                gqTrees.push(r1(x), r1(y), Math.round((0.95 + hash01(k * 17 + 4) * 0.25) * 100) / 100, kind);
-              }
+              if (uw == null || ue == null || u < uw + 3 || u > ue - 3 || v > terrace - 3 || Math.abs(u - axis) < 4) continue;
+              const [x, y] = F(u, v), h = hash01(++k * 17 + 4);
+              gqTrees.push(r1(x), r1(y), young ? Math.round((0.9 + h * 0.15) * 100) / 100 : Math.round((1.55 + h * 0.3) * 100) / 100, young ? TREE.GINKGO : TREE.CAMPHOR_STREET);
             }
           }
         }

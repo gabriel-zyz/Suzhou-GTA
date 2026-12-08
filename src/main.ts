@@ -50,6 +50,7 @@ import { buildWires } from './world/wires';
 import { addArchways, archwayColliders, buildArchwayPlaques } from './world/archways';
 import { buildGuanqianOutlines } from './world/guanqianNight';
 import { GuanqianSitters, guanqianBusy } from './world/guanqianSitters';
+import { buildXuanmiaoCourt, xuanmiaoShadeTrees, xuanmiaoWorship } from './world/xuanmiao';
 import { buildMeiluo } from './world/meiluo';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
@@ -476,6 +477,9 @@ async function main(): Promise<void> {
   // (平江路's riverside row grown into one shade, B239: before the trunks are made things to hit and the trees drawn.)
   const shade = pingjiangShadeTrees(world, terrain);
   console.info(`[pingjiang] riverside trees: ${shade.grown} grown, ${shade.added} added`);
+  // (玄妙观's court camphors grown into clumps of shade, B243: likewise before they are drawn.)
+  const xmShade = xuanmiaoShadeTrees(world);
+  console.info(`[xuanmiao] court trees: ${xmShade.grown} grown, ${xmShade.added} added`);
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
   // Shop floors a step (STEP) above the pavement outside the door, the threshold slab drawn with the door (shopfronts.ts,
@@ -573,6 +577,10 @@ async function main(): Promise<void> {
   // 平江路 (B234): the floors over its timber shopfronts, the warm strip under its banks' copings after dark, 寿安桥's posts.
   const pjFronts = buildPingjiangFronts(world, shops, (x, y) => terrain.heightAt(x, y)), pjPosts = buildPingjiangPosts(terrain);
   walls.addSolid(pjPosts.userData.colliders ?? []);
+  // 玄妙观's court (B243): the burner pavilion, lanterns, stele, hedge, kiosks, the rings round its trees.
+  const xmCourt = buildXuanmiaoCourt(world, terrain);
+  walls.addSolid(xmCourt.group.userData.colliders ?? []);
+  scene.add(xmCourt.group);
   const pjGate = buildPingjiangGate(world, terrain);
   walls.addSolid(pjGate.userData.colliders ?? []);
   scene.add(pjGate);
@@ -678,6 +686,8 @@ async function main(): Promise<void> {
   // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
   const guanqianSitters = new GuanqianSitters(world, terrain);
   guanqianSitters.addPingjiang(pjBenchSpots, PJ_BENCH_TOP);
+  guanqianSitters.addSeats(xmCourt.seats);
+  guanqianSitters.addStanders(xuanmiaoWorship(world, terrain));
   const ruiguangAt = RuiguangLegend.at(world), ruiguangLegend = ruiguangAt ? new RuiguangLegend(scene, terrain, ruiguangAt[0], ruiguangAt[1], params) : null;
   const interiors = new Interiors(shops, anisotropy, fronts);
   scene.add(interiors.far, interiors.near);

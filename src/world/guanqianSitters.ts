@@ -28,6 +28,13 @@ const ON_PHONE: Pose = { ...HANDS, armR: -0.45, elbowR: -1.75, head: 0.5, tilt: 
 /** Of the sitters, the share on their phones; the rest sit with their hands on their thighs or leaning back. */
 const PHONE_SHARE = 0.8;
 const POSES = [HANDS, LEANING];
+/**
+ * Standing before an altar or a burner, palms together before the chest, bowing now and then (玄妙观, B243): legs
+ * straight, the forearms raised and brought in, the head a little down. `tilt` is moved in frame() for the bows.
+ */
+const PRAYING: Pose = { ...DRIVING_CAB, legL: 0, legR: 0, kneeL: 0, kneeR: 0, armL: -0.5, armR: -0.5, elbowL: -1.95, elbowR: -1.95, head: 0.25, tilt: 0.05 };
+/** A place where a few stand side by side, and who stands there this spell. */
+interface Standers { x: number; y: number; z: number; face: number; n: number; spell: number; people: { look: Look; dx: number; sway: number }[] }
 
 /** How likely a bench is taken at this hour of the day. */
 function busy(minutes: number): number {
@@ -55,6 +62,7 @@ interface Bench { x: number; y: number; z: number; face: number; spell: number; 
 
 export class GuanqianSitters {
   private readonly benches: Bench[] = [];
+  private readonly standers: Standers[] = [];
   private readonly base = new THREE.Matrix4();
   private readonly local = new THREE.Matrix4();
   private readonly turn = new THREE.Matrix4();
@@ -88,6 +96,11 @@ export class GuanqianSitters {
    * the water, legs over the drop, is dangerous; B242). `top` is the seat's map height; a spot's `face` is toward the water.
    */
   addPingjiang(spots: readonly { x: number; y: number; face: number; len: number }[], top: number): void {
+    this.addSeats(spots.map((s) => ({ ...s, z: top })));
+  }
+
+  /** The same for seats each at its own height `z` (玄妙观's rings round its trees, B243); `face` is the way their backs turn. */
+  addSeats(spots: readonly { x: number; y: number; face: number; len: number; z: number }[]): void {
     const kept: { x: number; y: number }[] = [];
     for (const s of spots) {
       const h = Math.sin(Math.round(s.x * 2) * 12.9898 + Math.round(s.y * 2) * 78.233) * 43758.5453;
@@ -96,7 +109,29 @@ export class GuanqianSitters {
       // one's hat brim went through the other's head, b237 pj-mid; ISSUES B238.)
       if (kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < s.len / 2 + 1.4)) continue;
       kept.push(s);
-      this.benches.push({ x: s.x, y: s.y, z: top - SEAT, face: s.face + Math.PI, spell: -1, sitters: [], len: s.len });
+      this.benches.push({ x: s.x, y: s.y, z: s.z - SEAT, face: s.face + Math.PI, spell: -1, sitters: [], len: s.len });
+    }
+  }
+
+  /** Places where up to `n` people stand side by side facing `face` (map radians), as busy as the benches. */
+  addStanders(spots: readonly { x: number; y: number; z: number; face: number; n: number }[]): void {
+    for (const s of spots) this.standers.push({ ...s, spell: -1, people: [] });
+  }
+
+  private rollStanders(s: Standers, spell: number, minutes: number): void {
+    s.spell = spell;
+    const rng = mulberry(Math.floor(s.x * 61.3) * 7919 + Math.floor(s.y * 29.1) * 131 + spell * 9973);
+    s.people = [];
+    if (rng() >= busy(minutes)) return;
+    const n = 1 + Math.floor(rng() * s.n);
+    for (let k = 0; k < n; k++) {
+      let look = randomLook(rng);
+      for (let j = 0; j < 6; j++) {
+        const ch = CHARACTERS[look.type];
+        if (ch && !LONERS.has(ch.id) && !isMinor(ch)) break;
+        look = randomLook(rng);
+      }
+      s.people.push({ look, dx: (k - (n - 1) / 2) * 0.75 + (rng() - 0.5) * 0.12, sway: rng() * 6.28 });
     }
   }
 
@@ -134,6 +169,21 @@ export class GuanqianSitters {
         this.pose.head = s.pose.head + Math.sin(t * 0.4 + s.sway) * 0.04;
         this.local.makeTranslation(s.x, SEAT - BODY.hipY + 0.02, HIP_BACK).multiply(this.turn.makeRotationY(s.yaw));
         figures.add(this.local.premultiply(this.base), s.look, this.pose);
+      }
+    }
+    for (const s of this.standers) {
+      const d = Math.hypot(s.x - eye.x, -s.y - eye.z);
+      if (s.spell < 0 || (s.spell !== spell && d > REROLL)) this.rollStanders(s, spell, minutes);
+      if (d > DRAW || !s.people.length) continue;
+      this.base.makeRotationY(Math.PI / 2 + s.face).setPosition(s.x, s.z, -s.y);
+      for (const p of s.people) {
+        Object.assign(this.pose, PRAYING);
+        // (A slow bow every so often: deep at the bottom, quick to come up.)
+        const c = Math.max(0, Math.sin(t * 0.5 + p.sway));
+        this.pose.tilt = PRAYING.tilt + c * c * c * 0.55;
+        this.pose.head = PRAYING.head + c * 0.2;
+        this.local.makeTranslation(p.dx, 0, 0);
+        figures.add(this.local.premultiply(this.base), p.look, this.pose);
       }
     }
   }

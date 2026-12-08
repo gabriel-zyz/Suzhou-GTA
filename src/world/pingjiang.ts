@@ -144,7 +144,7 @@ function balustradeTexture(): THREE.CanvasTexture {
 }
 
 /** Boxes and textured quads in map space, by colour or material, made into meshes at the end. */
-class Batch {
+export class Batch {
   private readonly flat = new Map<string, number[]>();
   private readonly tex = new Map<THREE.Material, { pos: number[]; uv: number[] }>();
   quad(c: string, a: number[], b: number[], cc: number[], d: number[]): void {

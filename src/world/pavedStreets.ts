@@ -58,6 +58,8 @@ const TINT = {
 /** 观前街's linear drains (B225): how far in from the street's edge the course's outer side lies, and its width (m). */
 const GQ_DRAIN_IN = 1.1, GQ_DRAIN_W = 0.45;
 /** The stone balls' colour, raised to make up for the granite texture's grey (facadeAtlas). */
+/** 玄妙观's court, the middle of its paved square (scripts/gen/guanqian.mjs). */
+const XUANMIAO_COURT = [81.8, 148.5];
 const BALL_TINT = TINT.ball.clone().multiplyScalar(GRANITE_GAIN);
 const GRANITE_BAY = FACADE_LAYOUT[Facade.Granite].bay;
 /** Pedestrian streets at least this wide get the band down the middle instead of the bands across. */
@@ -722,9 +724,16 @@ export class PavedStreets {
       pieces++;
     }
     // The paved squares: the same tiles, square to the outline's first edge, and a dark border course round them.
+    let xuanmiaoPaved = false;
     for (const [n, ring] of this.squares.entries()) {
       const ang = Math.atan2(ring[3] - ring[1], ring[2] - ring[0]), c = Math.cos(ang), sn = Math.sin(ang);
-      const kind = this.cobbled[n] ? Facade.Cobbles : Facade.PedTiles;
+      let cxr = 0, cyr = 0;
+      for (let i = 0; i < ring.length; i += 2) { cxr += ring[i]; cyr += ring[i + 1]; }
+      cxr /= ring.length / 2; cyr /= ring.length / 2;
+      // 玄妙观 (一级地标, ISSUES B243): its court is paved in big grey granite slabs (Commons 2013–2017), not 观前街's warm tiles.
+      const xuanmiao = Math.hypot(cxr - XUANMIAO_COURT[0], cyr - XUANMIAO_COURT[1]) < 12;
+      if (xuanmiao) xuanmiaoPaved = true;
+      const kind = this.cobbled[n] ? Facade.Cobbles : xuanmiao ? Facade.Sidewalk : Facade.PedTiles;
       // (Shifted a whole number of tiles clear of zero, as on the streets.)
       const uv = (x: number, y: number): [number, number] => [(x * c + y * sn) / BAY, -x * sn + y * c + SQUARE_V0];
       const pts = [];
@@ -737,6 +746,7 @@ export class PavedStreets {
       }
       pieces++;
     }
+    if (this.squares.length && !xuanmiaoPaved) console.warn('[paved] 玄妙观的院子没找到（XUANMIAO_COURT），铺地没换成灰石板');
     // Planters: a low box of granite kerbs, soil inside, round each tree of the square (相门广场).
     for (let i = 0; i + 2 < this.planters.length; i += 3) {
       const b = at(this.planters[i], this.planters[i + 1]);
