@@ -2,6 +2,8 @@
 // Node on the game's own geometry (src/dev/nodeWorld.ts, scripts/invariants.mjs) in seconds, the moment build-mini has
 // written the map, instead of in the headless browser at the end. Moved from checks.ts as they were (each one reports
 // the same places as it did there, 11-08).
+import { BAND_OUT, LANTERN_HEAD, ballShutRoads, beijuBalls, beijuCladding, beijuTowers, TOWER_CLEAR, TOWER_R } from '../world/beiju';
+import { cornerHorns, cornerRoofs, eastLanternSpots, eastTallHeads, taijianSignSpots } from '../world/taijian';
 import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders } from '../world/archways';
 import { Amenity } from '../world/amenities';
@@ -596,7 +598,9 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
   // R14 B12 R19：石球不挡车行道。
   await check('balls-on-carriageways', () => {
     const b: number[] = paved.balls, bad: [number, number][] = [];
-    for (let i = 0; i + 1 < b.length; i += 2) if (carriagewayAt(b[i], b[i + 1], 0)) bad.push([b[i], b[i + 1]]);
+    // (Not the two stubs the balls themselves shut to traffic: 太监弄's and 北局's mouths at 邵磨针巷, whose 路面表 have no
+    // lane, beiju.ts beijuBalls / ballShutRoads, B244 第二批. Other gated roads still count.)
+    for (let i = 0; i + 1 < b.length; i += 2) if (carriagewayAt(b[i], b[i + 1], 0, (e) => ballShutRoads.has(e.road))) bad.push([b[i], b[i + 1]]);
     return { value: bad.length, detail: [`共 ${b.length / 2} 颗`, ...(bad.length ? [places(bad)] : [])] };
   });
   // B12：牌坊立柱、券门墩不挡车行道。
@@ -609,6 +613,179 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
       pillars.push([x / 4, y / 4]);
     }
   }
+  // B244 第三批：太监弄和北局的件互相让开。人民商场两座电梯塔的占地圈里没有招牌、店门洞和雨篷、店家摆的东西、停的车，塔是实心的
+  // （人碰得到，绕着走）；太监弄东段的红灯笼离电线杆、路灯宫灯杆、设施 1 m 以上、离竖招牌 1 m 以上；竖招牌离灯杆 1.8 m 以上；东段高杆灯离带披檐的墙 1.9 m 以上。
+  await check('tj-bj-clear', () => {
+    const bad: [number, number][] = [], why: string[] = [];
+    const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 12) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+    const placed = beijuTowers(world), R = TOWER_R;
+    const heightAt = (x: number, y: number) => terrain.heightAt(x, y);
+    const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+      const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+      return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+    };
+    for (const t of placed?.towers ?? []) {
+      const S = world.signs;
+      // (0.2 m off the glass in plan, B244 第六批: rm-foot2 read 郭师傅运动's board as behind the drum; it is 1.2 m clear along
+      // the wall, the camera looks past the drum at a slant.)
+      for (let i = 0; i + 7 < S.length; i += 8) if (segD(t.x, t.y, S[i], S[i + 1], S[i + 2], S[i + 3]) < R + 0.2) flag(t.x, t.y, '招牌进塔');
+      for (const sh of g.shops.list) {
+        // The opening and its awning (0.45 m past it either side, buildings.ts addAwning; 1.7 m out), 0.2 m off the glass
+        // (B244 第四批: a white awning's end stood in the glass).
+        for (const a of [sh.open0 - 0.45, (sh.open0 + sh.open1) / 2, sh.open1 + 0.45]) for (const d of [0, 0.5, 1.0, 1.7]) {
+          const x = sh.cx + sh.ux * a + sh.nx * d, y = sh.cy + sh.uy * a + sh.ny * d;
+          if (Math.hypot(x - t.x, y - t.y) < R + 0.2) { flag(t.x, t.y, '店门洞或雨篷贴塔'); break; }
+        }
+      }
+      // Along the wall, no shop opening or board within 1.4 m of its glass: they stand on the fronts past the stone (B244
+      // 第七批 rm-foot2: 郭师傅运动 1.2 m off read as inside the glass from up the street).
+      if (placed) {
+        const { sw, sU, sN } = placed, uw = (x: number, y: number) => [(x - sw[0]) * sU[0] + (y - sw[1]) * sU[1], (x - sw[0]) * sN[0] + (y - sw[1]) * sN[1]];
+        for (const sh of g.shops.list) for (const a of [sh.open0, sh.open1]) {
+          const [u, w] = uw(sh.cx + sh.ux * a, sh.cy + sh.uy * a);
+          if (Math.abs(w) < 0.8 && Math.abs(u - t.u) - R < 1.4) { flag(t.x, t.y, '塔边 1.4 m 内开店门'); break; }
+        }
+        for (let i = 0; i + 7 < S.length; i += 8) {
+          const [ua, wa] = uw(S[i], S[i + 1]), [ub, wb] = uw(S[i + 2], S[i + 3]);
+          if (Math.abs(wa) > 0.8 || Math.abs(wb) > 0.8) continue;
+          const lo = Math.min(ua, ub), hi = Math.max(ua, ub);
+          if (hi > t.u - R - 1.4 && lo < t.u + R + 1.4) flag(t.x, t.y, '塔边 1.4 m 内挂招牌');
+        }
+      }
+      // Behind it, the block's stone down to the pavement, not the facade's painted shop windows (B244 第四批).
+      if (placed) {
+        const { sw, sU, sN } = placed, clad = beijuCladding(world);
+        for (let u = t.u - TOWER_CLEAR; u <= t.u + TOWER_CLEAR; u += 0.1) {
+          const x = sw[0] + sU[0] * u, y = sw[1] + sU[1] * u;
+          const wall = world.buildings.some((b) => { const p = b.p; for (let k = 0; k < p.length; k += 2) if (segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length]) < 0.8) return true; return false; });
+          if (wall && !clad.some((c) => segD(x, y, c[0], c[1], c[2], c[3]) < 0.85)) { flag(x, y, '塔后露店面贴图'); break; }
+        }
+        // No wall of shops along 北局 left with none (a painted front and a plain awning the wall's length).
+        world.buildings.forEach((b, bi) => {
+          const p = b.p, fr = b.fr ?? [];
+          for (let k = 0; k + 1 < fr.length; k += 2) {
+            if (fr[k + 1] !== 2) continue;
+            const e = fr[k], ax = p[e * 2], ay = p[e * 2 + 1], bx = p[(e * 2 + 2) % p.length], by = p[(e * 2 + 3) % p.length];
+            const wa = (ax - sw[0]) * sN[0] + (ay - sw[1]) * sN[1], wb = (bx - sw[0]) * sN[0] + (by - sw[1]) * sN[1];
+            const ua = (ax - sw[0]) * sU[0] + (ay - sw[1]) * sU[1], ub = (bx - sw[0]) * sU[0] + (by - sw[1]) * sU[1];
+            if (Math.abs(wa) > 0.8 || Math.abs(wb) > 0.8 || Math.max(ua, ub) < t.u - TOWER_CLEAR || Math.min(ua, ub) > t.u + TOWER_CLEAR) continue;
+            if (Math.hypot(bx - ax, by - ay) >= 2.5 && !(g.shops.onWall(bi, e)?.length)) flag((ax + bx) / 2, (ay + by) / 2, '北局一面墙没有店');
+          }
+        });
+      }
+      const f = g.fronts?.colliders ?? [];
+      for (let i = 0; i + 4 < f.length; i += 5) if (segD(t.x, t.y, f[i], f[i + 1], f[i + 2], f[i + 3]) < R + 0.12) flag(t.x, t.y, '店家摆的东西进塔');
+      const v = world.vehicles;
+      for (let i = 0; i + 4 < v.length; i += 5) if (Math.hypot(v[i] - t.x, v[i + 1] - t.y) < R + 0.4) flag(t.x, t.y, '停的车进塔');
+      // Solid: someone standing just inside the glass is pushed out (people walk round it, crowd.ts resolveCircle).
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2, p = { x: t.x + Math.cos(a) * (R - 0.2), y: t.y + Math.sin(a) * (R - 0.2) };
+        const x0 = p.x, y0 = p.y;
+        g.walls.resolveCircle(p, 0.3, heightAt(x0, y0));
+        if (Math.hypot(p.x - x0, p.y - y0) < 0.05) { flag(x0, y0, '塔不挡人'); break; }
+      }
+    }
+    const posts: [number, number][] = [];
+    for (const [list, st] of [[world.poles ?? [], 4], [world.lamps, 3], [world.lanterns ?? [], 3], [world.amenities ?? [], 5]] as const) for (let i = 0; i + 1 < list.length; i += st) posts.push([list[i], list[i + 1]]);
+    const signSpots = taijianSignSpots(world, heightAt);
+    const lamps: [number, number][] = [];
+    for (const list of [world.lamps, world.lanterns ?? []]) for (let i = 0; i + 1 < list.length; i += 3) lamps.push([list[i], list[i + 1]]);
+    const signMid = signSpots.map((sp) => [sp.x + sp.nx * 1.025, sp.y + sp.ny * 1.025] as const);
+    for (const [x, y] of signMid) if (lamps.some(([lx, ly]) => Math.hypot(lx - x, ly - y) < 1.8)) flag(x, y, '竖招牌贴着灯杆');
+    const L = eastLanternSpots(world, heightAt, g.fronts?.lanterns ?? []);
+    for (let i = 0; i + 2 < L.length; i += 3) {
+      const x = L[i], y = L[i + 1];
+      if (posts.some(([px, py]) => Math.hypot(px - x, py - y) < 1.0)) flag(x, y, '灯笼套在杆上');
+      else if (signMid.some(([px, py]) => Math.hypot(px - x, py - y) < 1.0)) flag(x, y, '灯笼贴着竖招牌');
+    }
+    // The east stretch's tall lamps stand out past the tiled eave over its shops (clearEastEaves).
+    const A = world.amenities ?? [];
+    for (let i = 0; i + 4 < A.length; i += 5) {
+      if (A[i + 3] !== 27 || A[i] < 46 || A[i] > 96 || A[i + 1] < 40 || A[i + 1] > 66) continue;
+      for (const b of world.buildings) {
+        if (!(b.ev && b.ev & 1) || b.rm) continue;
+        const p = b.p;
+        for (let k = 0; k < p.length; k += 2) if (segD(A[i], A[i + 1], p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length]) < 1.9) { flag(A[i], A[i + 1], '高杆灯穿披檐'); k = p.length; }
+      }
+    }
+    // The tall lamps' heads (9.8 m up, either way along the pole's facing) over the lane: 1.0 m in plan off every house's
+    // roof and eaves (its walls and 0.9 m of eaves: B244 第六批, measured to the walls alone 1.0 m left 0.1 m to an eave
+    // edge), off the corner roofs' horns, and off the hanging signs (B244 第四批 tj-ehigh: one head over 华记菜馆's roof).
+    const heads = eastTallHeads(world), horns = cornerHorns(world);
+    for (const [x, y] of heads) {
+      const inHouse = world.buildings.some((b) => { const p = b.p; let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; });
+      const near = world.buildings.some((b) => { const p = b.p; for (let k = 0; k < p.length; k += 2) if (segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length]) < 1.9) return true; return false; });
+      if (inHouse || near) flag(x, y, '高杆灯灯头在屋顶上');
+      else if (signMid.some(([sx, sy]) => Math.hypot(sx - x, sy - y) < 1.5)) flag(x, y, '高杆灯灯头碰竖招牌');
+      else if (horns.some((h) => segD(x, y, h.foot[0], h.foot[1], h.tip[0], h.tip[1]) < 1.0)) flag(x, y, '高杆灯灯头碰翘角');
+    }
+    // No hanging sign on 人民商场 (none on its stone in the panoramas; B244 第四批).
+    for (const sp of signSpots) {
+      const x = sp.x - sp.nx * 1.2, y = sp.y - sp.ny * 1.2;
+      if (world.buildings.some((b) => b.rm && (() => { const p = b.p; let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; })())) flag(sp.x, sp.y, '人民商场挂竖招牌');
+    }
+    // 宫巷口's corner houses carry their horned roofs (taijian.ts buildCornerRoofs, over the HipGable roofs).
+    // 五芳斋's horns and curled eaves (taijian.ts cornerHorns) only on its two wings (太监弄:12, 宫巷:17, hipped roofs), none
+    // on 顺记轩 (宫巷:19: a plain flat eave in the panorama, B244 第七批 判官); each horn on its wing's eave line (its walls
+    // and 0.9 m of eaves out; at a corner that is 0.9·√2 off the wall's corner) within FACET + 0.5 m of an eave corner; neither horns nor curled eaves where the roof runs
+    // into another house's (B244 第六批: horns stood up out of 太监弄:8's and 太监弄:12's roofs where the houses join).
+    const roofs = cornerRoofs(world), WUFANG = new Set(['太监弄:12', '宫巷:17']);
+    if (roofs.length !== 2 || !roofs.every((r) => WUFANG.has(world.buildings[r.bi].tr ?? ''))) flag(86, 46, `五芳斋四坡顶认出 ${roofs.map((r) => world.buildings[r.bi].tr ?? r.bi).join('、') || '0 栋'}`);
+    const eaveCorners = (p: number[]) => {
+      const n = p.length / 2, out: [number, number][] = [];
+      let area = 0;
+      for (let i = 0; i < n; i++) area += p[2 * i] * p[(2 * i + 3) % p.length] - p[(2 * i + 2) % p.length] * p[2 * i + 1];
+      const sg = area > 0 ? 1 : -1, nrm = (i: number) => { const ax = p[2 * i], ay = p[2 * i + 1], bx = p[(2 * i + 2) % p.length], by = p[(2 * i + 3) % p.length], l = Math.hypot(bx - ax, by - ay) || 1; return [sg * (by - ay) / l, -sg * (bx - ax) / l]; };
+      for (let i = 0; i < n; i++) { const a = nrm((i + n - 1) % n), b = nrm(i), d = 1 + a[0] * b[0] + a[1] * b[1]; if (d > 0.2) out.push([p[2 * i] + (0.9 * (a[0] + b[0])) / d, p[2 * i + 1] + (0.9 * (a[1] + b[1])) / d]); }
+      return out;
+    };
+    const wallD = (p: number[], x: number, y: number) => { let d = Infinity; for (let k = 0; k < p.length; k += 2) d = Math.min(d, segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length])); return d; };
+    const onOther = (bi: number, x: number, y: number, z: number) => world.buildings.some((o, oi) => oi !== bi && o.h >= z - 1 && (() => { const p = o.p; let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } if (ins) return true; return wallD(p, x, y) < 0.9; })());
+    let atCorner = 0;
+    for (const h of horns) {
+      const b = world.buildings[h.bi], [x, y] = h.foot;
+      if (!WUFANG.has(b.tr ?? '')) { flag(x, y, `翘角落在 ${b.tr ?? h.bi} 上`); continue; }
+      const dc = Math.min(...eaveCorners(b.p).map(([cx, cy]) => Math.hypot(cx - x, cy - y))), dw = wallD(b.p, x, y);
+      if (dc > 1.6 + 0.5 || dw < 0.6 || dw > 0.9 * Math.SQRT2 + 0.2) flag(x, y, '翘角不在檐口上、离檐角太远');
+      if (dc <= 0.5) atCorner++;
+      if (onOther(h.bi, x, y, h.foot[2])) flag(x, y, '翘角插在别家屋面上');
+    }
+    for (const run of horns.eaves) {
+      const q = run[Math.floor(run.length / 2)], bi = roofs.find((r) => wallD(world.buildings[r.bi].p, q[0], q[1]) < 1.2)?.bi ?? -1;
+      if (run.some((p) => onOther(bi, p[0], p[1], p[2] - 0.5))) flag(q[0], q[1], '翘起的檐口伸进别家屋面');
+    }
+    // (五芳斋's free corner at 宫巷口 and the two either side of it round its rounded street corner, B244 第七批.)
+    if (horns.length < 3 || atCorner < 1) flag(88, 50, `五芳斋翘角 ${horns.length} 只、檐角上 ${atCorner} 只`);
+    // The lantern lamps before the block: both lanterns out of its black band (5.06–5.95 m up against the band's 4.55–5.45 m,
+    // BAND_OUT off the wall): B244 第七批 rm-bj, one at 北局 by the west tower stood 1.21 m off the wall, its arm square to it.
+    {
+      const LN = world.lanterns ?? [];
+      const rmWalls = world.buildings.filter((b) => b.rm).map((b) => b.p);
+      const wallD = (p: number[], x: number, y: number) => { let d = Infinity; for (let k = 0; k < p.length; k += 2) d = Math.min(d, segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length])); return d; };
+      // (One whose pole stands under the band has the band broken round it, beiju.ts buildBeiju: not counted.)
+      for (let i = 0; i + 2 < LN.length; i += 3) if (rmWalls.every((p) => wallD(p, LN[i], LN[i + 1]) >= BAND_OUT + 0.7)) for (const sg of [1, -1]) {
+        const x = LN[i] + Math.cos(LN[i + 2]) * sg * LANTERN_HEAD.at, y = LN[i + 1] + Math.sin(LN[i + 2]) * sg * LANTERN_HEAD.at;
+        if (rmWalls.some((p) => { for (let k = 0; k < p.length; k += 2) if (segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length]) < BAND_OUT + LANTERN_HEAD.half) return true; return false; })) { flag(x, y, '灯笼灯头进人民商场黑雨棚带'); break; }
+      }
+    }
+    // The ball rows: straight runs, at most one corner a row, each leg of it a full ball's pitch or more (B244 第四批
+    // tj-wmouth: the corner ball stood 1.5 m off both rows, the row turning twice).
+    const rows: number[][] = [];
+    beijuBalls(world, undefined, rows);
+    for (const r of rows) {
+      let corners = 0;
+      for (let i = 2; i + 3 < r.length; i += 2) {
+        const ax = r[i] - r[i - 2], ay = r[i + 1] - r[i - 1], bx = r[i + 2] - r[i], by = r[i + 3] - r[i + 1];
+        const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+        const turn = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb || 1))));
+        if (turn < 0.35) continue;
+        corners++;
+        if (la < 1.2 || lb < 1.2) flag(r[i], r[i + 1], '石球拐角太挤');
+      }
+      if (corners > 1) flag(r[0], r[1], `一排石球拐了 ${corners} 次`);
+    }
+    return { value: bad.length, detail: [`塔 ${placed?.towers.length ?? 0} 座，东段灯笼 ${L.length / 3} 盏，竖招牌 ${signSpots.length} 块，高杆灯头 ${heads.length} 个，五芳斋四坡顶 ${roofs.length} 栋（翘角 ${horns.length} 只、翘起的檐口 ${horns.eaves.length} 段），石球 ${rows.map((r) => r.length / 2).join('/')} 颗`, ...why, ...(bad.length ? [places(bad)] : [])] };
+  });
   await check('archway-posts', () => {
     const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));
     return { value: bad.length, detail: [`共 ${pillars.length} 根`, ...(bad.length ? [places(bad)] : [])] };

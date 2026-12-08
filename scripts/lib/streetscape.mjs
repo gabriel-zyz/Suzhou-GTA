@@ -495,8 +495,11 @@ export function buildStreetscape(buildings, ctx) {
   // letters, as the big names (signs.ts BIG; `roof` in the look keeps them out of the shops' own boards).
   {
     // Never the stores' own names (用户 12-05「商户不要用原名」, ISSUES B226): puns as the chains' (人民商场, 长发商厦, 第一百货,
-    // 新华书店 → its chain's 新话书店, 观前商城 → 玄妙, the temple's, near it). 美罗's (美箩) is on its own corner drum, meiluo.ts.
-    const GUANQIAN = ['仁民商场', '常发商厦', '头一百货', '新话书店', '玄妙商城'];
+    // 新华书店 → its chain's 新话书店, 观前商城 → 玄妙, the temple's, near it). 美罗's (美箩) is on its own corner drum, meiluo.ts;
+    // 人民商场's (仁民商场) on its own canopy band, beiju.ts, and its block (b.rm, fillGaps.mjs) carries no other: 仁民商场 had
+    // stood on a block across 人民路 and 新话书店 on 人民商场's own west front (ISSUES B244).
+    const GUANQIAN = ['常发商厦', '头一百货', '新话书店', '玄妙商城'];
+    const renmin = new Set(buildings.filter((b) => b.out?.rm).map((b) => b.id));
     const ROOF = ['苏州银行', '江苏银行', '东吴证券', '苏州农商银行', '姑苏保险', '吴中置业', '平江集团', '沧浪大厦', '金阊国际',
       '东吴大厦', '新港商务', '盛世置业', '苏纶纺织', '太湖证券', '姑苏文旅', '娄门电子', '吴门医药', '胥江物流', '苏城地产', '阊门商务'];
     const ROOF_LOOKS = [
@@ -510,6 +513,7 @@ export function buildStreetscape(buildings, ctx) {
     for (const s of slots) {
       const road = roads[s.ri], std = road.s ?? (road.k === 0 ? 0 : 1);
       if (!(s.k === 3 || std === 0) || s.h < 15 || !(s.style === STYLE.COMMERCIAL || (s.style === STYLE.MODERN && s.h >= 18))) continue;
+      if (renmin.has(s.bi)) continue;
       const b = best.get(s.bi);
       if (!b || s.len > b.len) best.set(s.bi, s);
     }

@@ -331,6 +331,122 @@ export function fillGaps(soFar) {
       done.push(`美罗转角玻璃圆楼（半径 ${Rr.toFixed(1)} m、进深 ${D.toFixed(1)} m，身后 ${others.length} 栋${rm ? '，有人民路 15 行' : '，没找到人民路 15 行'}）`);
     } else done.push('美罗转角：没找到观前街 29 行的楼');
   }
+  // 人民商场 (二级地标, landmarks.md「二级清单：太监弄和北局」; ISSUES B244): one six-storey block of cream dry-hung stone
+  // filling the whole block between 太监弄, 邵磨针巷, 北局 and the walk east of it, four sides on the streets, its 太监弄 /
+  // 邵磨针巷 corner rounded (百度全景 2019-04 at_-102_95 h120/h150, at_-94_46; Commons tj_commons_01 _02). The tables
+  // build its street fronts as five shallow rows (太监弄 11, 邵磨针巷 12–14, 北局 6), which cleared guanqian.mjs's plain
+  // block, and a gap fill (data/fillGaps.mjs, D5 #8) had put a four-storey glass store in the hole. Here: the store goes,
+  // 太监弄 11's house takes the rounded corner (radius RM_R, as deep as it, 邵磨针巷 12's house shortened to meet it), a
+  // core house fills the rest of the block behind the rows out to 太监弄 and 北局 east of them and to the walk, and all
+  // six stand one height. Marked `rm` (the core: the block's outline, the arc first, for beiju.ts, which draws the blue
+  // glass round the corner, the black canopy band, the name and the two glass lift towers on 北局).
+  {
+    const RM_R = 4.5;
+    const H = (tr) => outBuildings.find((b) => !b.gone && b.tc === 'D5' && b.tr === tr && b.p.length === 8);
+    const T = H('太监弄:11'), W12 = H('邵磨针巷:12'), W13 = H('邵磨针巷:13'), W14 = H('邵磨针巷:14'), S6 = H('北局:6');
+    const walk = (() => {
+      // The walk on its east side: an unnamed way from 太监弄 down to 北局 (as guanqian.mjs finds it).
+      if (!T || !S6) return null;
+      const [tx, ty] = ringCentre(T.p), [sx, sy] = ringCentre(S6.p);
+      let best = null;
+      for (const r of kept) {
+        if (r.u || r.b || r.k > 3 || nameOf(r.n)) continue;
+        const ends = [[r.p[0], r.p[1]], [r.p[r.p.length - 2], r.p[r.p.length - 1]]];
+        const nearT = ends.some(([x, y]) => (nearestOn('太监弄', x, y)?.d ?? 99) < 2), nearS = ends.some(([x, y]) => (nearestOn('北局', x, y)?.d ?? 99) < 2);
+        if (!nearT || !nearS) continue;
+        const d = Math.min(...ends.map(([x, y]) => Math.hypot(x - (tx + sx) / 2, y - (ty + sy) / 2)));
+        if (d < 60 && (!best || d < best.d)) best = { r, d };
+      }
+      return best?.r ?? null;
+    })();
+    if (T && W12 && W13 && W14 && S6 && walk) {
+      const P = (b) => unflat(b.p);
+      const centre = ringCentre([T, W12, W13, W14, S6].flatMap((b) => b.p));
+      // A house's front: the edge whose middle is nearest the street; as a line (point, unit direction, inward normal).
+      const front = (b, street) => {
+        const Q = P(b);
+        let fi = 0, fd = Infinity;
+        for (let i = 0; i < 4; i++) { const [a, c] = [Q[i], Q[(i + 1) % 4]], d = nearestOn(street, (a[0] + c[0]) / 2, (a[1] + c[1]) / 2)?.d ?? Infinity; if (d < fd) { fd = d; fi = i; } }
+        return lineOf(Q[fi], Q[(fi + 1) % 4]);
+      };
+      const lineOf = (a, c) => {
+        const L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, ux = (c[0] - a[0]) / L, uy = (c[1] - a[1]) / L;
+        let nx = -uy, ny = ux;
+        if ((centre[0] - a[0]) * nx + (centre[1] - a[1]) * ny < 0) { nx = -nx; ny = -ny; }
+        return { x: a[0], y: a[1], ux, uy, nx, ny, a, c };
+      };
+      const shift = (l, d) => ({ ...l, x: l.x + l.nx * d, y: l.y + l.ny * d });
+      const meet = (l, m) => {
+        const den = l.ux * m.uy - l.uy * m.ux;
+        const t = ((m.x - l.x) * m.uy - (m.y - l.y) * m.ux) / den;
+        return [l.x + l.ux * t, l.y + l.uy * t];
+      };
+      const depthOf = (b, l) => Math.max(...P(b).map(([x, y]) => (x - l.x) * l.nx + (y - l.y) * l.ny));
+      const N = front(T, '太监弄'), Wl = front(W12, '邵磨针巷'), Sl = front(S6, '北局');
+      // East of the rows, the fronts along the streets themselves (北局 bends a little at its old lane's end).
+      const along = (street, l) => {
+        // (The row's front end away from the corner, and on from it the street's own line: 北局 bends a little there.)
+        const e = l.c, q = nearestOn(street, e[0] - l.nx * 4, e[1] - l.ny * 4);
+        return { line: q ? lineOf(e, [e[0] + q.ux, e[1] + q.uy]) : l, end: e };
+      };
+      // Each front runs away from the corner: 太监弄's eastward, 北局's eastward, 邵磨针巷's southward.
+      const away = (l, from) => (Math.hypot(l.a[0] - from[0], l.a[1] - from[1]) <= Math.hypot(l.c[0] - from[0], l.c[1] - from[1]) ? l : lineOf(l.c, l.a));
+      const C = meet(N, Wl);
+      const Nn = away(N, C), Wn = away(Wl, C), Sw = meet(Sl, Wl);
+      const Sn = away(Sl, Sw);
+      const nE = along('太监弄', Nn), sE = along('北局', Sn);
+      let q = null;
+      for (let j = 0; j + 3 < walk.p.length; j += 2) { const c = closestOnSegment(centre[0], centre[1], ...walk.p.slice(j, j + 4)); if (!q || c[2] < q[2]) q = [...c, ...walk.p.slice(j, j + 4)]; }
+      const El = shift(lineOf([q[3], q[4]], [q[5], q[6]]), walk.w / 2 + frontOf(walk));
+      // The rounded corner: centre O as far as RM_R from both fronts, the arc from 太监弄's front (A1) to 邵磨针巷's (A2).
+      const O = meet(shift(Nn, RM_R), shift(Wn, RM_R));
+      const foot = (l, p) => { const t = (p[0] - l.x) * l.ux + (p[1] - l.y) * l.uy; return [l.x + l.ux * t, l.y + l.uy * t]; };
+      const A1 = foot(Nn, O), A2 = foot(Wn, O);
+      let a0 = Math.atan2(A1[1] - O[1], A1[0] - O[0]), a1 = Math.atan2(A2[1] - O[1], A2[0] - O[0]), da = a1 - a0;
+      while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      const arc = Array.from({ length: 9 }, (_, k) => [O[0] + Math.cos(a0 + (da * k) / 8) * RM_R, O[1] + Math.sin(a0 + (da * k) / 8) * RM_R]);
+      // 太监弄 11's house: from its east end along the front to A1, round the arc to A2, in to O, back east at RM_R deep.
+      const Te = nE.end, TeBack = [Te[0] + Nn.nx * RM_R, Te[1] + Nn.ny * RM_R];
+      const ccw = (pts) => (signedArea(pts) > 0 ? pts : [...pts].reverse());
+      T.p = ccw([Te, ...arc, O, TeBack]).flat().map(r2);
+      // 邵磨针巷 12's house: its end toward the corner brought back to the arc's end.
+      {
+        const Q = P(W12), s = (p) => (p[0] - Wn.x) * Wn.ux + (p[1] - Wn.y) * Wn.uy, sA2 = s(A2);
+        const near = Q.map((p, i) => [s(p), i]).sort((a, b) => a[0] - b[0]).slice(0, 2).map(([, i]) => i);
+        for (const i of near) { const d = sA2 - s(Q[i]); Q[i] = [Q[i][0] + Wn.ux * d, Q[i][1] + Wn.uy * d]; }
+        W12.p = Q.flat().map(r2);
+      }
+      // The core: behind the rows, out to the streets east of them and to the walk. On 邵磨针巷 half a metre clear of the
+      // deepest row's back (the rows stand a little in and out): frontage-check takes a house less than 2 m behind a row's
+      // own for that row's, and the core has no shop on 邵磨针巷 (try 1: 邵磨针巷 14 「没有开着的店」). The slit is under
+      // beiju.ts's roof.
+      const lap = 0.15, dW = Math.max(...[W12, W13, W14].map((b) => depthOf(b, Wn))) + 0.5, dS = depthOf(S6, Sn) - lap;
+      const Wi = shift(Wn, dW), Ni = shift(Nn, RM_R - lap), Si = shift(Sn, dS);
+      const endLine = (l, e) => ({ ...lineOf([e[0] - l.ux * lap, e[1] - l.uy * lap], [e[0] - l.ux * lap + l.nx, e[1] - l.uy * lap + l.ny]) });
+      const Tend = endLine(Nn, Te), Send = endLine(Sn, sE.end);
+      const NE = meet(nE.line, El), SE = meet(sE.line, El);
+      const core = ccw([meet(Wi, Ni), meet(Ni, Tend), meet(nE.line, Tend), NE, SE, meet(sE.line, Send), meet(Si, Send), meet(Wi, Si)]);
+      // What stood there (the gap fill's store, any infill house) goes; not the rows, nor anything off the block.
+      let gone = 0;
+      const CR = core;
+      for (const b of outBuildings) {
+        if (b.gone || b.tr || b.lm || b.n != null) continue;
+        const Q = P(b);
+        if (Q.some((p) => pointInRing(p, CR)) || CR.some((p) => pointInRing(p, Q))) { b.gone = true; gone++; }
+      }
+      for (const h of outHouses) {
+        if (h.gone) continue;
+        const Q = unflat(boxRing(...h.slice(0, 5)));
+        if (Q.some((p) => pointInRing(p, CR)) || CR.some((p) => pointInRing(p, Q))) { h.gone = true; gone++; }
+      }
+      const look = { s: T.s, sc: 1, fl: 1, op: 1, so: 1, ...(T.ti ? { ti: 1 } : {}), ...(T.od ? { od: 1 } : {}) };
+      const h = 24.6;
+      const outline = [...arc, Sw, SE, NE];
+      addBuilding({ p: CR.flat().map(r2), h, ...look, rm: outline.flat().map(r2) });
+      for (const b of [T, W12, W13, W14, S6]) { b.h = h; b.rm = 1; }
+      done.push(`人民商场一整块（转角半径 ${RM_R} m，核心 ${Math.round(Math.abs(signedArea(CR)))} m²，清掉 ${gone} 栋）`);
+    } else done.push(`人民商场：缺${[['太监弄 11', T], ['邵磨针巷 12', W12], ['邵磨针巷 13', W13], ['邵磨针巷 14', W14], ['北局 6', S6], ['东边步行道', walk]].filter(([, x]) => !x).map(([n]) => n).join('、')}`);
+  }
   // 观前街's white shop with the tiled pent eave (ISSUES B233; 一级清单第 5 项; 照片 gq_commons_13 2024-10, next east of
   // 古吴轩书店 in _12 taken 14 s later; 古吴轩 OSM node 12052491228 lands just west of 山门巷 in the compact map). The table's
   // row 25 (x 296–425) is 无资料: the compact map squeezes those 129 m into some 24 m, so where in it is approximate — on the

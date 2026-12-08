@@ -36,6 +36,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const d = wallAhead(s.eye, s.at);
     if (d !== null) console.warn(`[shot] ${s.name}：视线 ${d} m 处就是墙，拍出来多半只有墙，换个机位`);
   }
+  // An eye inside a house (or on a wall) shoots the house's inside: refused, not warned — tj 的 bj-wmouth (-62,-6) stood
+  // 0.9 m inside 邵磨针巷:26's ring, its shots showed the floor above as a thick slab over the street in two rounds of
+  // blind looks, the warning above printed and passed by (B244 第二批). SHOT_INDOOR=1 for a hall meant to be shot inside.
+  if (process.env.SHOT_INDOOR !== '1') {
+    const inside = shots.filter((s) => wallAhead(s.eye, s.at) === 0);
+    for (const s of inside) console.error(`[shot] ${s.name}（${s.eye.join(',')}）眼点在楼里或贴着墙，不拍，换机位（室内机位用 SHOT_INDOOR=1）`);
+    for (const s of inside) shots.splice(shots.indexOf(s), 1);
+  }
   // A camera inside a garden model's solid (a rock's collider, a post) shoots the solid's inside faces (ISSUES B218):
   // refused, not warned, so no such shot reaches a judge.
   const { solidTester } = await import('./lib/shotWall.mjs');

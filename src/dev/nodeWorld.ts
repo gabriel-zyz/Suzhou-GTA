@@ -14,6 +14,8 @@ import { PAVEMENT_TOP } from '../world/surfaceLevels';
 import { Signals } from '../vehicles/signals';
 import { GreenBelts } from '../world/greenBelts';
 import { PavedStreets } from '../world/pavedStreets';
+import { ballShutRoads, beijuBalls, beijuTowerColliders, makeRoomForTowers } from '../world/beiju';
+import { clearEastEaves } from '../world/taijian';
 import { archwayColliders } from '../world/archways';
 import { civicColliders } from '../world/civic';
 import { keepWalkwaysClear } from '../world/walkways';
@@ -45,6 +47,8 @@ export function buildNodeWorld(world: WorldData) {
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   lap('terrain');
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
+  clearEastEaves(world); // as main.ts (B244 第三批)
+  makeRoomForTowers(world); // as main.ts (B244 第三批)
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops);
   const roads = new RoadIndex(world, terrain.elevated);
@@ -60,6 +64,7 @@ export function buildNodeWorld(world: WorldData) {
   const belts = new GreenBelts(graph, terrain, world, (x, y) => signals.onCrosswalk(x, y));
   walls.addHedges(belts.walls());
   const paved = new PavedStreets(graph, terrain, world, walls, pavements);
+  paved.balls.push(...beijuBalls(world, graph)); // as main.ts: 太监弄's and 北局's ball rows, and their stubs gated (B244)
   walls.addSolid(paved.colliders());
   lap('belts+paved');
   // (main.ts from here on, in its order: what stands on the streets.)
@@ -87,6 +92,7 @@ export function buildNodeWorld(world: WorldData) {
   const planting = belts.planting();
   world.trees = world.trees.concat(planting.trees);
   pavements.setTrees(world.trees);
+  walls.addSolid(beijuTowerColliders(world, (x, y) => terrain.heightAt(x, y))); // as main.ts's buildBeiju, before the shops' props (B244)
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
   solids.门面 = fronts.colliders;
@@ -103,5 +109,5 @@ export function buildNodeWorld(world: WorldData) {
   const sink = new MeshBuilder();
   const banks = addBankWorks(world, terrain, () => sink, () => sink, terrain.station ? ownBanks(world, terrain.station).railed : undefined);
   lap('banks');
-  return { solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, banks, times };
+  return { ballShutRoads, solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, banks, times };
 }

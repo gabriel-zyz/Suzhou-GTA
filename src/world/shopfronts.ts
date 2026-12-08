@@ -890,11 +890,13 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
       ext.quad([x - w / 2, 0.95, z - 0.04], [x + w / 2, 0.95, z - 0.04], [x + w / 2, 1.75, z - 0.04], [x - w / 2, 1.75, z - 0.04], [0, 0, -1], 0xffffff, Tile.Posters);
       break;
     case 'balloons': {
-      // An opening day's arch of balloons over the door.
+      // An opening day's arch of balloons over the door, its top (2.03 m) under an awning or a pent eave (2.32 m at the
+      // wall, lower out from it): 2.0 m high it went up through OPPA's awning, balloons on the canvas and floating over it
+      // (B244 第四批 bj-wmouth).
       const half = w / 2;
       for (let i = 0; i <= 12; i++) {
-        const a = Math.PI * (i / 12), bx = x - Math.cos(a) * half, by = 0.25 + Math.sin(a) * 2.0;
-        ext.cyl(bx, z, 0.13, by - 0.13, by + 0.13, [0xe74c3c, 0xf1c40f, 0x3498db, 0x2ecc71][i % 4], 6, Tile.White, 0.13);
+        const a = Math.PI * (i / 12), bx = x - Math.cos(a) * half, by = 0.25 + Math.sin(a) * 1.65;
+        ext.cyl(bx, z, 0.13, by - 0.13, by + 0.13, [0xe74c3c, 0xf1c40f, 0x3498db, 0x2ecc71][i % 4], 8, Tile.White, 0.13);
       }
       break;
     }

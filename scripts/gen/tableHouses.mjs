@@ -16,7 +16,7 @@
 // Gives: —
 import { STYLE } from '../lib/streetscape.mjs';
 import { BoxGrid, boxesApart, closestOnSegment, flatBox, hash01, orientedBox, pointInRing, r1, ringBox, ringsOverlap, signedArea, unflat } from '../lib/geometry.mjs';
-import { backByWater, cornerHousesOn, rowDepth, roomOver, waterProfile, waterRoom, WATER_MIN_HOUSE, eaveBits, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES } from '../lib/frontageTable.mjs';
+import { backByWater, cornerHousesOn, rowDepth, roomOver, waterProfile, waterRoom, WATER_MIN_HOUSE, eaveBits, NO_DATA as FRONTAGE_NO_DATA, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES, rowAlong } from '../lib/frontageTable.mjs';
 import { cellBox } from '../lib/sweepCells.mjs';
 
 export function tableHouses(soFar) {
@@ -42,7 +42,7 @@ export function tableHouses(soFar) {
       // (无资料: no panorama of today to build from, sweep-plan 第 3 步; the stretch is left as it is.)
       if (r.类 === FRONTAGE_NO_DATA) { note('无资料'); continue; }
       const [axis, side] = FRONTAGE_SIDES[r.侧], t0 = +r.x从, t1 = +r.x到;
-      const F = tableFrameAt(road, ...real.realPoint(axis, side, (t0 + t1) / 2));
+      const F = tableFrameAt(road, ...real.realPoint(axis, side, (t0 + t1) / 2), rowAlong(warp, real.realPoint, axis, side, t0, t1));
       if (!F) { note('没有路'); continue; }
       let [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
       const back = r.退后m === '' ? null : +r.退后m;
@@ -57,7 +57,7 @@ export function tableHouses(soFar) {
       // inside. Both ends go to the middle between the two.
       if (r.类 === '楼') for (const t of [t0, t1]) {
         const q = rows.find((x) => x !== r && x.侧 === r.侧 && x.类 === '楼' && [+x.x从, +x.x到].some((v) => Math.abs(v - t) <= 0.5) && Math.abs((+x.退后m || 0) - (back ?? 0)) < 2);
-        const Fq = q && tableFrameAt(road, ...real.realPoint(axis, side, (+q.x从 + +q.x到) / 2));
+        const Fq = q && tableFrameAt(road, ...real.realPoint(axis, side, (+q.x从 + +q.x到) / 2), rowAlong(warp, real.realPoint, axis, side, +q.x从, +q.x到));
         if (!Fq) continue;
         const P = warp(...real.realPoint(axis, side, t)), ut = F.uw(...P)[0], mine = F.at(ut, F.w0), theirs = Fq.at(Fq.uw(...P)[0], Fq.w0);
         const apart = Math.hypot(mine[0] - theirs[0], mine[1] - theirs[1]);
@@ -385,6 +385,9 @@ export function tableHouses(soFar) {
       if (r.墙 === '白新') extra.nw = 1;
       // (Grey tiled pent eaves on its street fronts, 现实表 檐: ev, B144.)
       if (r.檐 && eaveBits(r.檐)) extra.ev = eaveBits(r.檐);
+      // (说明「一楼白方柱廊」: square white columns along its ground floor under the tiled eave, b.ac, buildings.ts; E5 太监弄
+      // 支弄 西/东 143–204, the user 12-08「照表改白方柱」, B244 第三批. Not the faces another street's table gives it, b.fw.)
+      if (/一楼白方柱廊/.test(r.说明 ?? '')) extra.ac = 1;
       if (r.墙 === '白旧') extra.od = 1;
       // (Bare cement render, and a street wall without doors or windows: B3 spot-check 11-10.)
       if (r.墙 === '水泥') { delete extra.wt; delete extra.ww; extra.cm = 1; }
@@ -620,7 +623,10 @@ export function tableHouses(soFar) {
             // (A 仿古 roof on top with its corners swept up, the 说明's 「顶上…翘角 / 起翘」: hip-and-gable with the
             // flicks, which show from the street where a low gable roof on a tall block hides behind its eaves;
             // 景德路's five-storey block, 乔司空巷's corner, D5 spot-check 11-10.)
-            const kind = /顶上[^，；。]*(翘角|起翘)/.test(r.说明) && r.朝向 !== '山墙朝街' ? ROOF.HIP_GABLE : ROOF.GABLE;
+            // (「四坡」 in the 说明: a hip roof, four slopes and no gable end; 太监弄:8 and six others, B244 batch 5. It wins
+            // over 翘: 五芳斋's 「青瓦四坡顶…檐角起尖翘角」 is a hip roof whose corners curl up, drawn over it by taijian.ts,
+            // not hip-and-gable, B244 batch 7.)
+            const kind = /四坡/.test(r.说明) ? ROOF.HIP : /顶上[^，；。]*(翘角|起翘)/.test(r.说明) && r.朝向 !== '山墙朝街' ? ROOF.HIP_GABLE : ROOF.GABLE;
             o.g = along ? [r1(cx), r1(cy), r3(F.ang), r2(hu), r2(hw), kind] : [r1(cx), r1(cy), r3(F.ang + Math.PI / 2), r2(hw), r2(hu), kind];
           }
           if (offCourts !== true && offCourts !== 'courts' && courts.length) {

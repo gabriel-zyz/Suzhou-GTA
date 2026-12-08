@@ -311,3 +311,9 @@ export function backByWater(back, depth, room) {
 }
 /** Under this much room between the pavement's back and the water, a 楼 row's house is not built (B147). */
 export const WATER_MIN_HOUSE = 1.5;
+
+/** A 现实表 row's direction on the compact map, unit (its two ends warped), or null where they coincide (frameAt's `along`). */
+export function rowAlong(warp, realPoint, axis, side, t0, t1) {
+  const a = warp(...realPoint(axis, side, +t0)), b = warp(...realPoint(axis, side, +t1)), L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return L > 0.5 ? [(b[0] - a[0]) / L, (b[1] - a[1]) / L] : null;
+}

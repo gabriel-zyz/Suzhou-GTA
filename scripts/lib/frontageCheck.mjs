@@ -33,7 +33,7 @@ import { awayFromOtherHalf, closestOnSegment, pointInRing, positionSeed, unflat,
 import { dataMismatch, warp } from './miniWarp.mjs';
 import { cellBox } from './sweepCells.mjs';
 import { frontOf } from './roadStandard.mjs';
-import { backByWater, cornerHousesOn, eaveBits, edgeFacing, FACE_WALLS, faceEdges, NO_DATA, readFrontageTable, realStreet, rowCover, rowDepth, SIDES, streetKey, waterProfile, waterRoom, WATER_MIN_HOUSE, wetLength } from './frontageTable.mjs';
+import { rowAlong, backByWater, cornerHousesOn, eaveBits, edgeFacing, FACE_WALLS, faceEdges, NO_DATA, readFrontageTable, realStreet, rowCover, rowDepth, SIDES, streetKey, waterProfile, waterRoom, WATER_MIN_HOUSE, wetLength } from './frontageTable.mjs';
 
 /** Compact-map metres a row's ends give either way. */
 const TOL = 1.5;
@@ -143,7 +143,7 @@ export function tableRowFrames(m, core, CELL, ROAD, { table = tableFile(CELL, RO
     if (r.类 === NO_DATA) continue;
     const [axis, side] = SIDES[r.侧];
     const t0 = +r.x从, t1 = +r.x到;
-    const F = fr.frameAt(...warp(...real.realPoint(axis, side, (t0 + t1) / 2)));
+    const F = fr.frameAt(...warp(...real.realPoint(axis, side, (t0 + t1) / 2)), rowAlong(warp, real.realPoint, axis, side, t0, t1));
     const [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
     out.push({ line: r.line, row: r, F, u0, u1, back: r.退后m === '' ? null : +r.退后m });
   }
@@ -313,7 +313,7 @@ function streetFrames(m, ROAD) {
    * A frame on the compact map's street nearest (x, y), +w toward it (away from the street's other half, where it has
    * two); w0 the back of its pavement there (as build-mini's streetFrameAt).
    */
-  function frameAt(x, y) {
+  function frameAt(x, y, along = null) {
     let best = null;
     // (On the street's main line, its lowest class k among the lines of its name within 25 m of the nearest: 廖家巷's old
     // lane beside the new road, sweep-plan 第 5 步; realStreet takes the real one the same way.)
@@ -327,7 +327,11 @@ function streetFrames(m, ROAD) {
       const n = p.length;
       return !(Math.hypot(b[0] - p[0], b[1] - p[1]) < 0.01 || Math.hypot(b[0] - p[n - 2], b[1] - p[n - 1]) < 0.01);
     };
-    const k = Math.min(...miniSegs.filter(({ s, r }) => !r.u && closestOnSegment(x, y, ...s)[2] < near0 + 25 && alongside(r.p)).map(({ r }) => r.k));
+    // (`along`, the row's own direction: only the pieces running its way, within 50°, choose the class where any does,
+    // as build-mini's tableFrameAt: 太监弄's 支弄 took the main stretch's north row, B244 第二批.)
+    const runs = (s) => !along || Math.abs((s[2] - s[0]) * along[0] + (s[3] - s[1]) * along[1]) >= 0.64 * Math.hypot(s[2] - s[0], s[3] - s[1]);
+    const near = miniSegs.filter(({ s, r }) => !r.u && closestOnSegment(x, y, ...s)[2] < near0 + 25 && alongside(r.p));
+    const k = Math.min(...(near.some(({ s }) => runs(s)) ? near.filter(({ s }) => runs(s)) : near).map(({ r }) => r.k));
     for (const { s, r, j } of miniSegs) {
       if (r.k !== k && Number.isFinite(k)) continue;
       const [px, py, d] = closestOnSegment(x, y, ...s);
@@ -417,7 +421,7 @@ export function checkTable(m, core, CELL, ROAD, { table = tableFile(CELL, ROAD) 
   for (const r of rows) {
     const [axis, side] = SIDES[r.侧];
     const t0 = +r.x从, t1 = +r.x到, tm = (t0 + t1) / 2;
-    const F = frameAt(...warp(...realPoint(axis, side, tm)));
+    const F = frameAt(...warp(...realPoint(axis, side, tm)), rowAlong(warp, realPoint, axis, side, t0, t1));
     const [u0, u1] = [t0, t1].map((t) => F.uw(...warp(...realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
     r.F = F; r.u0 = u0; r.u1 = u1; r.axis = axis; r.side = side;
     r.back = r.退后m === '' ? null : +r.退后m;

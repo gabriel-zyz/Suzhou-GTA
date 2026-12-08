@@ -41,7 +41,9 @@ const BIG = 1.5;
  * shown: every shop that has one has its board over the door, and one sign a shop is enough (the user, 11-27: 「已经有横的
  * 招牌就不要再在墙上挂竖的招牌了」). The records stay in the map data; nothing is drawn, lit or reflected for them, in
  * either picture. The boards upstairs (`up`, another business's, lettered downwards over the shop's own board) go
- * the same way (the user, 11-28: 「横招牌上面又搭了一块竖招牌很丑，把竖招牌去掉」).
+ * the same way (the user, 11-28: 「横招牌上面又搭了一块竖招牌很丑，把竖招牌去掉」). One place apart: 太监弄's restaurants
+ * keep their board and also hang a tall old-name sign from the upper floors, as the lane's photos have them (the user,
+ * 12-08; drawn by taijian.ts, not from these records).
  */
 const hidden = (look: SignLook | undefined): boolean => !!look?.blade || !!look?.up;
 

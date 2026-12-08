@@ -92,7 +92,8 @@ export const GAP_FILLS = [
   ['石幢弄', [-1489, 1087], ['oldwhite1']],
   // D5 现实表重做 (sweep-plan 第 8 步, 11-10): empty-frontage #8 the block over the car-park ramp by 邵磨针巷, #21 a big
   // block's wall by 宜多宾巷, #10 富仁坊巷's shops under a block (罗莱家纺), #15 a row of open shops on 景德路's side
-  // road. (#20, the mall's corner on 太监弄, the table's 无资料 stretch: no fill fits there, eat or not.)
+  // road. (#20, the mall's corner on 太监弄, the table's 无资料 stretch: no fill fits there, eat or not.) #8's store stands in
+  // 人民商场's block: fillGaps.mjs's 人民商场 paragraph takes it down for the block's core (ISSUES B244).
   [null, [-16, 85], ['store']],
   [null, [-309, -35], ['store']],
   ['富仁坊巷', [-164, -116], ['walkup', 'store']],

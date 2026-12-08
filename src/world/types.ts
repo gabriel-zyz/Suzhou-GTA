@@ -106,6 +106,8 @@ export interface BuildingData extends PolygonData {
   gw?: 1;
   /** 美罗's glass drum on the corner of 人民路 and 观前街 (ISSUES B226): its first eleven points the street side, 1–9 the drum. */
   mr?: 1;
+  /** 人民商场's block (ISSUES B244, fillGaps.mjs): 1 on its rows' houses; on its core the block's outline [x, y, …], the corner's arc first (nine points from 太监弄's front round to 邵磨针巷's), then the south-west, south-east and north-east corners; beiju.ts draws on it. */
+  rm?: 1 | number[];
   /** Dry-hung stone cladding on every side (现实表 墙 石材米/石材灰/石材红: 1 cream, 2 grey, 3 red-brown granite; ISSUES B143). */
   sc?: 1 | 2 | 3;
   /** Aluminium panel cladding on every side (现实表 墙 金属板, ISSUES B143). */
@@ -118,6 +120,8 @@ export interface BuildingData extends PolygonData {
    * edge an index into p; the other walls are the house's.
    */
   fw?: number[];
+  /** 现实表「一楼白方柱廊」(B244 第三批): square white columns along its ground floor's shop fronts (not the walls in fw), under the pent eave. */
+  ac?: number;
   /** Its ground floor all roller shutters, whatever the dice say (a garage block's wide doors: 桃花坞大街, B3 re-sweep). */
   sh?: 1;
   /** A flat roof whatever the dice say (a walk-up the game would otherwise give a pitched roof: 大营弄, 廖家巷, B3 third re-sweep). */
@@ -508,6 +512,11 @@ export interface WorldData {
    * the facade, left to right as seen from the street; look indexes signLooks.
    */
   signs: number[];
+  /**
+   * Runtime only (beiju.ts makeRoomForTowers): stretches of wall, [x0, y0, x1, y1] each, before which no shop unit opens
+   * (shops.ts): 人民商场's lift towers stand there (B244 第三批).
+   */
+  shopGaps?: number[];
   signTexts: string[];
   /** How each board looks and what shop it is (scripts/lib/shopAssign.mjs); 0-9 are plain boards. */
   signLooks?: SignLook[];

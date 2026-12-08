@@ -52,6 +52,8 @@ import { buildGuanqianOutlines } from './world/guanqianNight';
 import { GuanqianSitters, guanqianBusy } from './world/guanqianSitters';
 import { buildXuanmiaoCourt, xuanmiaoShadeTrees, xuanmiaoWorship } from './world/xuanmiao';
 import { buildMeiluo } from './world/meiluo';
+import { buildTaijianSigns, clearEastEaves } from './world/taijian';
+import { beijuBalls, buildBeiju, makeRoomForTowers } from './world/beiju';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
 import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangGate, buildPingjiangBackWalls, pingjiangSigns, pingjiangShadeTrees } from './world/pingjiang';
@@ -407,6 +409,8 @@ async function main(): Promise<void> {
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
   // Every shopfront is a shop with a room behind it: cut into the walls, walked into, fitted out.
+  clearEastEaves(world); // 太监弄东段's tall lamps out past the tiled eave (taijian.ts, B244 第三批)
+  makeRoomForTowers(world); // 人民商场's lift towers: the shops before them give way (beiju.ts, B244 第三批)
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops, museumHall, gardenRooms);
   if (gardenVisit) walls.addSolid(gardenVisit.walls);
@@ -447,6 +451,8 @@ async function main(): Promise<void> {
   walls.addHedges(belts.walls());
   // The pedestrian and stone streets, paved to the walls, with stone balls where traffic would come in.
   const paved = new PavedStreets(graph, terrain, world, walls, pavements);
+  // 太监弄's and 北局's rows of stone balls at 邵磨针巷 (二级地标, beiju.ts; B244), with the rest.
+  paved.balls.push(...beijuBalls(world, graph));
   walls.addSolid(paved.colliders());
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
@@ -492,6 +498,8 @@ async function main(): Promise<void> {
   terrain.setFloors((x, y) => shops.roomAt(x, y)?.floor ?? station?.floorAt(x, y) ?? null);
   // What stands outside the shops (店面规范): solid, clear of where people walk; e-bikes for sale join
   // the parked vehicles and the lightboxes' lettering the signs, so both are planned before those.
+  // 人民商场's lift towers stand before the shops are fitted out, so nothing put out on 北局 lands inside their glass (B244).
+  const beiju = buildBeiju(world, (x, y) => terrain.heightAt(x, y), walls);
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
   // The shopfront lanterns glowing after dark (B238).
@@ -608,6 +616,8 @@ async function main(): Promise<void> {
     buildArchwayPlaques(world, anisotropy),
     buildGuanqianOutlines(world, (x, y) => terrain.heightAt(x, y)),
     buildMeiluo(world, (x, y) => terrain.heightAt(x, y)),
+    buildTaijianSigns(world, (x, y) => terrain.heightAt(x, y), fronts.lanterns),
+    beiju,
     daoxiang,
     tileShop,
     buildEstateGatePlaques(world, anisotropy),

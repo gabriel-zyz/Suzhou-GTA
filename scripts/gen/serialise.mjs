@@ -99,12 +99,16 @@ export function serialise(soFar) {
     if (out.gw) o.gw = 1;
     // (美罗's glass drum on the corner of 人民路 and 观前街, fillGaps.mjs; meiluo.ts draws its fins, bands and name.)
     if (out.mr) o.mr = 1;
+    // (人民商场's block, fillGaps.mjs: 1 on its rows' houses, the block's outline on its core; beiju.ts draws on it.)
+    if (out.rm) o.rm = out.rm;
     // (观前街's white shop with the tiled pent eave, fillGaps.mjs; guanqianTileShop.ts draws its front and top.)
     if (out.g13) o.g13 = 1;
     // (Stone or aluminium cladding from a 现实表 row, B143.)
     if (out.sc) o.sc = out.sc;
     if (out.mp) o.mp = 1;
     if (out.ev) o.ev = out.ev;
+    // (A 现实表 row's 「一楼白方柱廊」, tableHouses.mjs: white square columns along its own street fronts, buildings.ts.)
+    if (out.ac) o.ac = 1;
     // (B3 third re-sweep: the lane-lining kinds' roller doors, bare brick and flat roofs never reached the map; the
     // garage block on 桃花坞大街 had its doors only by chance.)
     if (out.sh) o.sh = 1;

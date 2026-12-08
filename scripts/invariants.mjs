@@ -362,6 +362,8 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       const x = ax + ((bx - ax) * k) / n, y = ay + ((by - ay) * k) / n;
       const e = thingAt(x, y, SEAM);
       if (!e) continue;
+      // (Not the balls beiju.ts lays across 太监弄's and 北局's mouths: they shut those stubs, 路面表 车道数 0, B244 第二批.)
+      if (label === '铺装街柱球' && g.ballShutRoads?.has(e.road)) break;
       const key = `${label}|${Math.round(x / 2)},${Math.round(y / 2)}`;
       if (!seen.has(key)) { seen.add(key); add('车行道上有东西', x, y, `${label}压在${roadName(e)}的车行道上`); }
       break;

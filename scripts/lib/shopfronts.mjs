@@ -449,7 +449,7 @@ export const CATEGORIES = [
       C('86度C', '85度C', { bg: '#faf8f3', ink: '#a3162b', font: 'latin', logo: ['circle', '#a3162b', '#ffffff', '86°'], en: 'Bakery Cafe', note: '米白底, 酒红圆标加英文' }),
       C('好运来蛋糕', '好利来', { bg: '#ffffff', ink: '#d7141f', font: 'latin', lay: 'latin', en: 'Holigone', note: '白/浅灰底红字, 现代简洁' }),
       C('克丽丝婷', '克莉丝汀', { bg: '#5b2a86', ink: '#ffffff', font: 'serif', en: 'CHRISTIME', note: '紫色底白/金字' }),
-      C('巴黎贝暖', '巴黎贝甜', { bg: '#13264d', ink: '#ffffff', font: 'latin', lay: 'latin', en: 'PARIS BAGUETTO', note: '藏青底白字英文加中文' }),
+      C('八里贝甜', '巴黎贝甜', { bg: '#13264d', ink: '#ffffff', font: 'latin', lay: 'latin', en: 'BALI BAKERY', note: '藏青底白字英文加中文' }),
       C('包师傅糕点', '鲍师傅', { bg: '#f2b51b', ink: '#3a1f0e', font: 'brush', en: 'Pastry', note: '金黄底深棕毛笔字' }),
     ),
     S('苏式糕点·糕团', 'bakery', F.tradShop,

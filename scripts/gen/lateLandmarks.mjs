@@ -155,14 +155,20 @@ export function lateLandmarks(soFar) {
     const n = p.length;
     return !(Math.hypot(best[0] - p[0], best[1] - p[1]) < 0.01 || Math.hypot(best[0] - p[n - 2], best[1] - p[n - 1]) < 0.01);
   };
-  const tableFrameAt = (street, realX, realY) => {
+  const tableFrameAt = (street, realX, realY, along = null) => {
     const [mx, my] = warp(realX, realY);
     const any = nearestOn(street, mx, my);
     if (!any) return null;
     let k = Infinity;
     // (Not a way of the name the point is only off the end of — 观巷's lane round the car park, which ends 25 m north
     // of the footway the rows stand on, E5: frontage-check's frameAt the same.)
-    for (const r of kept) if (keyOf(r) === street && !r.u && r.k < k && alongside(r.p, mx, my)) for (let j = 0; j + 3 < r.p.length; j += 2) if (closestOnSegment(mx, my, ...r.p.slice(j, j + 4))[2] < any.d + 25) { k = r.k; break; }
+    // (`along`, the row's own direction on the compact map: only the pieces running its way, within 50°, choose the
+    // class, where any does — 太监弄's 支弄, a k 2 lane square across the k 3 main stretch 25 m off, took the north side's
+    // 64 m row 北 105–169 onto itself, 11 m of it, and the rest stood empty, B244 第二批; frontage-check's frameAt the same.)
+    const runs = (ax, ay, bx, by) => !along || Math.abs((bx - ax) * along[0] + (by - ay) * along[1]) >= 0.64 * Math.hypot(bx - ax, by - ay);
+    const pick = (strict) => { for (const r of kept) if (keyOf(r) === street && !r.u && r.k < k && alongside(r.p, mx, my)) for (let j = 0; j + 3 < r.p.length; j += 2) if ((!strict || runs(...r.p.slice(j, j + 4))) && closestOnSegment(mx, my, ...r.p.slice(j, j + 4))[2] < any.d + 25) { k = r.k; break; } };
+    pick(true);
+    if (!Number.isFinite(k)) pick(false);
     const R = nearestOn(street, mx, my, (r) => r.k === k && !r.u) ?? any;
     // (Square to the way over 3 m either side where the nearest piece is a short jog: wayDirAt; frontage-check the same.)
     const [dux, duy] = wayDirAt(R.p, R.j, R.x, R.y);

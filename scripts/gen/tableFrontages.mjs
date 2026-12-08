@@ -10,7 +10,7 @@
 //   forecourtYields (kept on soFar: the parts after assign it)
 import { frontOf } from '../lib/roadStandard.mjs';
 import { BoxGrid, closestOnSegment, pointInRing, r1, unflat } from '../lib/geometry.mjs';
-import { backByWater, rowDepth, waterProfile, waterRoom, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES } from '../lib/frontageTable.mjs';
+import { backByWater, rowDepth, waterProfile, waterRoom, readFrontageTable, realStreet, SIDES as FRONTAGE_SIDES, rowAlong } from '../lib/frontageTable.mjs';
 import { cellBox } from '../lib/sweepCells.mjs';
 
 export function tableFrontages(soFar) {
@@ -83,7 +83,7 @@ export function tableFrontages(soFar) {
       for (const r of rows) {
         if (r.类 !== '楼') continue;
         const [axis, side] = FRONTAGE_SIDES[r.侧];
-        const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2));
+        const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2), rowAlong(warp, real.realPoint, axis, side, +r.x从, +r.x到));
         if (!F) continue;
         const [u0, u1] = [+r.x从, +r.x到].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
         const front = F.w0 + Math.max(r.退后m === '' ? 0 : +r.退后m, 0.2);
@@ -292,7 +292,7 @@ export function tableFrontages(soFar) {
     for (const r of rows) {
       if (r.类 !== '楼' || r.退后m === '' || +r.退后m < 1.5) continue;
       const [axis, side] = FRONTAGE_SIDES[r.侧];
-      const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2));
+      const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2), rowAlong(warp, real.realPoint, axis, side, +r.x从, +r.x到));
       if (!F) continue;
       const [u0, u1] = [+r.x从, +r.x到].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
       if (u1 - u0 < 1.5) continue;
@@ -314,7 +314,7 @@ export function tableFrontages(soFar) {
     for (const r of rows) {
       if (r.类 !== '楼' || r.沿街 !== '店开' || (r.退后m !== '' && +r.退后m >= 1.5)) continue;
       const [axis, side] = FRONTAGE_SIDES[r.侧];
-      const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2));
+      const F = tableFrameAt(road, ...real.realPoint(axis, side, (+r.x从 + +r.x到) / 2), rowAlong(warp, real.realPoint, axis, side, +r.x从, +r.x到));
       if (!F) continue;
       const [u0, u1] = [+r.x从, +r.x到].map((t) => F.uw(...warp(...real.realPoint(axis, side, t)))[0]).sort((p, q) => p - q);
       if (u1 - u0 < 2.5) continue;

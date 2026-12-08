@@ -109,6 +109,7 @@ const CHECKS = {
   'belts-drawn':['绿化带画出来了（路口间中段没有的段数）', 'B58', 4],
   'lamps-in-streets': ['路灯不立在路中间', 'R38', 4],
   'balls-on-carriageways': ['石球不挡车行道', 'R14 B12 R19', 4],
+  'tj-bj-clear': ['太监弄和北局的件互相让开：电梯塔占地圈里没有招牌、店门洞和雨篷、店家摆的东西、停的车，塔挡人；东段红灯笼离杆 1 m、离竖招牌 1 m；竖招牌离灯杆 1.8 m；东段高杆灯不穿披檐、灯头不在屋顶上不碰竖招牌；塔后是石材、北局面挨塔的墙有店、雨篷离塔 0.2 m；人民商场不挂竖招牌；宫巷口翘角屋顶；石球一排最多拐一次（处）', 'B244', 4],
   'ball-gaps': ['电动车钻得过石球，汽车过不去', 'R19', 4],
   'archway-posts': ['牌坊立柱不挡车行道', 'B12', 4],
   'bikes-parked': ['单车只停在人行道上', 'V6', 4],
@@ -190,7 +191,7 @@ const BY_PLACE = ['traffic-in-belts', 'traffic-blocked', 'ped-stuck'];
 // The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
 // sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
 // scripts/known-spots.json; the moved checks keep their ids and numbers.
-const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'archway-posts'];
+const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'tj-bj-clear', 'archway-posts'];
 // T59: the plausibility rows (scripts/plausibility.mjs).
 const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
 /** The items worked out in Node (no game page, no Chrome; surface-diff starts its own). */

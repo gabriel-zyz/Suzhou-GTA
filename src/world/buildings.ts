@@ -19,6 +19,7 @@ import { LAUNDRY_STATS, REAL_LAUNDRY, WIRE as LAUNDRY_WIRE, garment, laundryDice
 import { INDIVIDUAL_AC, REAL_GLAZING, SIDE_WINDOW_PAINT, RESIDENTIAL_BALCONIES_ONLY, WINDOW_WALL_TRIAL } from './realLook';
 import { RECESSED_FACE, WindowWallTrial } from './windowTrial';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
+import { cornerRoofStyle } from './taijian';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -1565,6 +1566,8 @@ const TRIM_SEED = 777;
 const TRIM_GOLD = 778;
 const TRIM_REACH = 34;
 let roofTrimAt: (x: number, y: number) => boolean = () => false;
+/** 太监弄 east stretch's hipped roofs (landmark, taijian.ts cornerRoofStyle, B244 第七批): plain ridges, 五芳斋's from one base. */
+let cornerStyle = new Map<BuildingData, { base?: number }>();
 function setRoofTrim(world: WorldData): void {
   const n = world.names.indexOf('平江路'), pts: number[] = [];
   for (const r of world.roads) {
@@ -2171,6 +2174,27 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       }
     }
     if (front === Front.Shop) for (const s of shopsOn?.(i) ?? []) if (s.look?.face) addChainFront(detail, s, ax, ay, ux, uy, nx, ny, b.h);
+    // 现实表「一楼白方柱廊」(b.ac, E5 太监弄 支弄 西/东 143–204, the user 12-08「照表改白方柱」, B244 第三批): a square white
+    // column on every pier between the shops, up to the tiled pent eave over the ground floor; on its own street's
+    // fronts only, not on a wall another street's table gives it (b.fw: 观前街's fronts of the corner houses).
+    if (b.ac && front === Front.Shop && !faces.has(i)) {
+      const list = shopsOn?.(i) ?? [];
+      const { ground: g0 } = FACADE_LAYOUT[outerKind(i, len)] ?? { ground };
+      const zTop = (b.ev && b.ev & 1 ? Math.min(Math.max(g0, 3.4), b.h - 0.35) : Math.min(3.4, b.h - 0.35)) - 0.06;
+      const piers: [number, number][] = [];
+      let t = 0;
+      for (const s of list) {
+        const tc = (s.cx - ax) * ux + (s.cy - ay) * uy;
+        piers.push([t, tc + s.open0]);
+        t = tc + s.open1;
+      }
+      piers.push([t, len]);
+      for (const [p0, p1] of piers) {
+        if (p1 - p0 < 0.05) continue;
+        const half = Math.max(0.17, (p1 - p0) / 2 + 0.02), mid = Math.min(Math.max((p0 + p1) / 2, half), len - half);
+        addWallBox(detail, ax + ux * mid, ay + uy * mid, ux, uy, nx, ny, 0, zTop, half, 0.2, COLOR.arcade);
+      }
+    }
     // (Only on the side facing a street: on every long side they cost some 100 MB and 5 ms a frame.)
     const bands = modern ? signBands(shopsOn?.(i), ax, ay, ux, uy, b.h) : [];
     const kind = outerKind(i, len);
@@ -2317,7 +2341,11 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       };
       style.ends = [endOf(1), endOf(-1)];
     }
-    addPitchedRoof(builder, roofG, b.h, wallTint, gableKind, pick(TINT.roof, index), seed, style, detail);
+    // (太监弄's east stretch hipped roofs: a plain ridge; 五芳斋's two wings of one roof from one base, so their eaves meet
+    // level, in one tile shade; taijian.ts cornerRoofStyle.)
+    const corner = cornerStyle.get(b);
+    if (corner) style.plainRidge = true;
+    addPitchedRoof(builder, roofG, corner?.base ?? b.h, wallTint, gableKind, corner?.base != null ? TINT.roof[0] : pick(TINT.roof, index), seed, style, detail);
     return;
   }
 
@@ -3865,6 +3893,7 @@ export class BuildingDetails {
 
 export function buildBuildings(world: WorldData, anisotropy: number, { inWater, extra, shops, replaced }: BuildingOptions = {}): Buildings {
   setRoofTrim(world);
+  cornerStyle = cornerRoofStyle(world);
   checkMuseum(world);
   if (REAL_LAUNDRY) { setInsideHouse(world); setNearWall(world); }
   const chunker = (size: number) => {

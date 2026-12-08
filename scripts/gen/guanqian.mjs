@@ -238,7 +238,8 @@ export function guanqian(soFar) {
         const p = ring.flat();
         addBuilding({ p, h: 21.6, s: STYLE.COMMERCIAL });
         occFill([p], 1, 0.3);
-        // No name on it: the user had the department stores' names taken out (B72).
+        // No name on it: the user had the department stores' names taken out (B72). (Only room held: the tables' rows clear
+        // it; fillGaps.mjs builds the block, rows and core, ISSUES B244.)
         stats.push(`人民商场 ${Math.round(area)} m²`);
       }
     }

@@ -17,6 +17,8 @@ export const WALL_T = 0.2;
 /** Wall left standing either side of an opening, and at a building's corner. */
 const PIER = 0.25;
 const CORNER_PIER = 0.4;
+/** A unit stops this far (m) short of a gap in the shopfronts (world.shopGaps): its awning reaches 0.2 m past it, and the glass 0.4 m on. */
+const GAP_AWNING = 0.35;
 /** Party wall between neighbouring rooms is twice this. */
 const ROOM_INSET = 0.1;
 const MIN_DEPTH = 2.2;
@@ -118,18 +120,44 @@ export class Shops {
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 2.5) continue;
         const ux = (bx - ax) / len, uy = (by - ay) / len, nx = uy, ny = -ux;
-        const count = Math.max(1, Math.round(len / SLOT_LENGTH));
-        const sl = len / count, half = sl / 2;
         const slots: Shop[] = [];
-        for (let q = 0; q < count; q++) {
-          const cx = ax + ux * sl * (q + 0.5), cy = ay + uy * sl * (q + 0.5);
+        // (Before a lift tower no unit opens, world.shopGaps: 人民商场 on 北局, beiju.ts makeRoomForTowers, B244 第三批.)
+        const gapsHere: [number, number][] = [];
+        const G = world.shopGaps ?? [];
+        for (let k2 = 0; k2 + 3 < G.length; k2 += 4) {
+          const t0 = (G[k2] - ax) * ux + (G[k2 + 1] - ay) * uy, t1 = (G[k2 + 2] - ax) * ux + (G[k2 + 3] - ay) * uy;
+          const w0 = (G[k2] - ax) * nx + (G[k2 + 1] - ay) * ny, w1 = (G[k2 + 2] - ax) * nx + (G[k2 + 3] - ay) * ny;
+          if (Math.abs(w0) < 0.6 && Math.abs(w1) < 0.6) gapsHere.push([Math.min(t0, t1), Math.max(t0, t1)]);
+        }
+        // The units along the wall: evenly, SLOT_LENGTH or so each; with a gap, laid along each stretch either side of it,
+        // kept GAP_AWNING clear of it, as an awning reaches past its unit's opening (buildings.ts). (Whole units dropped
+        // where they met a gap at first: 北局's front was left with none, its wall a painted shop front, B244 第四批.)
+        const units: { t: number; half: number; end0: boolean; end1: boolean }[] = [];
+        const stretches: [number, number][] = [];
+        {
+          let s0 = 0;
+          for (const [g0, g1] of gapsHere.sort((p, q2) => p[0] - q2[0])) {
+            if (g0 - GAP_AWNING > s0) stretches.push([s0, Math.min(len, g0 - GAP_AWNING)]);
+            s0 = Math.max(s0, g1 + GAP_AWNING);
+          }
+          if (s0 < len) stretches.push([s0, len]);
+        }
+        for (const [s0, s1] of stretches) {
+          const L = s1 - s0;
+          if (gapsHere.length && L < 2.5) continue;
+          const count = Math.max(1, Math.round(L / SLOT_LENGTH)), sl = L / count;
+          for (let q = 0; q < count; q++) units.push({ t: s0 + sl * (q + 0.5), half: sl / 2, end0: q === 0 && s0 <= 0, end1: q === count - 1 && s1 >= len });
+        }
+        for (let q = 0; q < units.length; q++) {
+          const { t: tu, half, end0, end1 } = units[q];
+          const cx = ax + ux * tu, cy = ay + uy * tu;
           const seed = bi * 101 + edge * 7 + q;
           const sign = signs(cx + nx * 0.12, cy + ny * 0.12);
           const name = sign?.text ?? null;
           const look = sign?.look?.trade ? sign.look : null;
           // The room the 店面规范 gives the shop's trade; older data without looks goes by the name.
           const kind = look?.kind && SHOP_KINDS.has(look.kind as ShopKind) ? (look.kind as ShopKind) : classify(name ?? '', seed);
-          const open0 = -half + (q === 0 ? CORNER_PIER : PIER), open1 = half - (q === count - 1 ? CORNER_PIER : PIER);
+          const open0 = -half + (end0 ? CORNER_PIER : PIER), open1 = half - (end1 ? CORNER_PIER : PIER);
           const room0 = -half + ROOM_INSET, room1 = half - ROOM_INSET;
           // By day nearly every shop on the street is open (百度全景 观前街 2016, ISSUES B96): a slot with no sign
           // trades without one, but for one shut unit in about three along a wall; the odd shut shop, the narrow
