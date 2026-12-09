@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { AMENITY_STRIDE, POLE_STRIDE, TREE_STRIDE, type WorldData } from './types';
 import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
-import { SURFACE_Y } from './surfaceLevels';
+import { PAVEMENT_TOP as G_YY, SURFACE_Y } from './surfaceLevels';
+import { YY, tiledCoping, yiyuanPlan } from './yiyuan';
 import { P, dir, type Frame } from './landmarkGates';
 import { shizilinGardenModel, zhuozhengGardenModel, zhuozhengGateModel } from './beisiModel';
 import lionGarden from './shizilinGarden.json';
@@ -1054,25 +1055,97 @@ function wangshi(k: Kit): void {
   k.board({ u: 7.7, w: 0.588, v: 1.6, width: 0.5, height: 0.5, facing: -1, draw: (c, W, H2) => { c.fillStyle = '#9a958c'; c.fillRect(0, 0, W, H2); c.strokeStyle = '#5a564f'; c.lineWidth = 4; c.beginPath(); c.arc(W / 2, H2 / 2, W * 0.3, 0, Math.PI * 2); c.stroke(); } });
 }
 
-function yiyuan(k: Kit): void {
-  const W = 4.5, D = 4.0, H = 4.4;
-  k.wall(-W, W, 0, 0.45, H, WHITE, Facade.WallPlain, [[0, 0.9, 2.7, false]]);
-  for (const s of [-1, 1]) k.box(s > 0 ? W - 0.4 : -W, s > 0 ? W : -W + 0.4, 0.45, D, -0.05, H, WHITE, Facade.WallPlain, true);
-  k.box(-W, W, -0.06, 0.5, -0.05, 0.4, PLINTH);
-  for (const s of [-1, 1]) k.box(s > 0 ? 0.9 : -1.15, s > 0 ? 1.15 : -0.9, -0.07, 0.02, 0, 2.95, STONE_WARM, Facade.Granite);
-  k.box(-1.15, 1.15, -0.07, 0.02, 2.7, 2.95, STONE_WARM, Facade.Granite);
-  k.roof(-W - 0.35, W + 0.35, -0.4, D + 0.35, H, 0.95, 0.2);
-  k.board({ u: 0, w: -0.012, v: 3.15, width: 1.25, height: 0.58, facing: -1, draw: plaque('怡園', { bg: '#3a2f25', fg: '#d9c08a' }) });
-  // (A small dark plate left of the door; its words can't be read in the panorama, so none are made up.)
-  k.board({ u: -1.95, w: -0.012, v: 1.75, width: 0.75, height: 0.45, facing: -1, draw: (c, W, H2) => { c.fillStyle = '#2e2e2e'; c.fillRect(0, 0, W, H2); c.strokeStyle = '#777'; c.lineWidth = H2 * 0.05; c.strokeRect(H2 * 0.06, H2 * 0.06, W - H2 * 0.12, H2 * 0.88); printLines(c, W * 0.2, H2 * 0.3, W * 0.6, H2 * 0.45, '#9c968a', 21); } });
-  k.box(1.55, 4.15, -0.06, 0, 1.1, 3.3, new THREE.Color('#2f4a8a'));
-  k.board({ u: 2.85, w: -0.07, v: 1.2, width: 2.4, height: 2.0, facing: -1, draw: (c, Wd, H2) => {
+// 怡园 (二级清单「怡园」, ISSUES B246; sizes and the long wall in yiyuan.ts): a white block a metre over the long wall, from
+// where that wall stops to 4.5 m north of the door; from the street only its tiled eave with curled ends over a light grey
+// 枋子 (no roof seen: a low one hides behind the eave), the door open in a light grey stone frame, the board 怡園 over it
+// clear of the eave, the black stele 怡園 to its left, the blue-framed garden picture to its right, the blue number plate
+// on the long wall's end (gate_2022-11_h270_z35, gate_2016_h283_z30_plaque, gate_2016_h279_z13_tablet).
+const YY_CLEAN = new THREE.Color('#efede7');
+const YY_FANG = new THREE.Color('#a8a59d');
+const YY_STONE = new THREE.Color('#c6c2b8');
+const YY_PLINTH = new THREE.Color('#8f8e89');
+function yiyuan(k: Kit, _g?: ScenicGate, world?: WorldData): void {
+  const plan = world ? yiyuanPlan(world) : null;
+  const S = plan?.south ?? -YY.house.north, N = YY.house.north, D = YY.house.depth, H = YY.house.body, F = H + YY.house.fang;
+  const { u: du, half, h: dh, frame: fr } = YY.door;
+  k.wall(S, N, 0, 0.45, F, YY_CLEAN, 0, [[du, half, dh, false]]);
+  for (const s of [-1, 1]) k.box(s > 0 ? N - 0.4 : S, s > 0 ? N : S + 0.4, 0.45, D, -0.05, F, YY_CLEAN, 0, true);
+  // Plinth, a little proud, either side of the door and round the north end.
+  k.box(S, du - half - fr, -0.04, 0.45, -0.05, YY.wall.plinth, YY_PLINTH);
+  k.box(du + half + fr, N + 0.04, -0.04, 0.45, -0.05, YY.wall.plinth, YY_PLINTH);
+  k.box(N - 0.4, N + 0.04, 0.45, D, -0.05, YY.wall.plinth, YY_PLINTH);
+  // The 枋子 under the eave: front, north end, the south end over the long wall.
+  k.box(S - 0.04, N + 0.04, -0.05, 0.45, H, F, YY_FANG);
+  k.box(N - 0.4, N + 0.04, 0.45, D, H, F, YY_FANG);
+  k.box(S - 0.04, S + 0.4, 0.45, D, H, F, YY_FANG);
+  // The door's stone frame, its top corners rounded off.
+  k.box(du - half - fr, du - half, -0.05, 0.45, -0.05, dh, YY_STONE);
+  k.box(du + half, du + half + fr, -0.05, 0.45, -0.05, dh, YY_STONE);
+  k.box(du - half - fr, du + half + fr, -0.05, 0.45, dh, dh + fr, YY_STONE);
+  for (const s of [-1, 1]) {
+    const u = du + s * half;
+    for (let i = 0; i < 4; i++) {
+      const a0 = (i / 4) * (Math.PI / 2), a1 = ((i + 1) / 4) * (Math.PI / 2), r = 0.16;
+      const p0 = [u - s * r + s * r * Math.cos(a0), dh - r + r * Math.sin(a0)], p1 = [u - s * r + s * r * Math.cos(a1), dh - r + r * Math.sin(a1)];
+      k.tri([u, -0.051, dh], [p0[0], -0.051, p0[1]], [p1[0], -0.051, p1[1]], YY_STONE, dir(k.f, 0, -1));
+    }
+  }
+  // The eave over the front: small grey tiles from a ridge over the wall, drip tiles along its edge, the ridge's ends
+  // curled up (gate_2022-09_h228_z40_roof).
+  if (k.b) tiledCoping(k.b, k.f, S - 0.1, N + 0.1, 0.225 + 0.03, YY.house.out, F - 0.02, YY.house.rise, -1, [true, true]);
+  const ridge = F - 0.02 + YY.house.rise + 0.11, wc = 0.0;
+  for (const [u, s] of [[S - 0.1, -1], [N + 0.1, 1]] as const) {
+    k.box(Math.min(u, u - s * 0.45), Math.max(u, u - s * 0.45), wc - 0.09, wc + 0.09, ridge - 0.06, ridge + 0.14, RIDGE);
+    for (const sw of [1, -1]) k.tri([u - s * 0.3, wc, ridge + 0.12], [u + s * 0.1, wc, ridge + 0.34], [u + s * 0.02, wc, ridge + 0.1], RIDGE, dir(k.f, 0, sw));
+  }
+  // A low roof behind, under the eave's ridge and the side walls' tops: not seen from the street.
+  {
+    const eave = H - 0.05, top = F - 0.08, w0 = 0.45, w1 = D + 0.3, wm = (w0 + w1) / 2;
+    const slant = Math.hypot(wm - w0, top - eave);
+    for (const [wa, sg] of [[w0, -1], [w1, 1]] as const) k.quad([S + 0.4, wa, eave], [N - 0.4, wa, eave], [N - 0.4, wm, top], [S + 0.4, wm, top], TILE, dir(k.f, 0, sg).add(UP), { kind: Facade.Roof, seed: 5, uv: [[S / 2, 0], [N / 2, 0], [N / 2, slant], [S / 2, slant]] });
+    k.quad([S + 0.4, w0, eave], [N - 0.4, w0, eave], [N - 0.4, w1, eave], [S + 0.4, w1, eave], EAVE_UNDER, DOWN);
+  }
+  // The board 怡園 over the door (a wooden frame, gold, right to left), clear of the 枋子.
+  k.box(du - YY.plaque.width / 2 - 0.04, du + YY.plaque.width / 2 + 0.04, -0.07, 0, YY.plaque.v - 0.04, YY.plaque.v + YY.plaque.height + 0.04, new THREE.Color('#5a3f2a'));
+  k.board({ u: du, w: -0.082, v: YY.plaque.v, width: YY.plaque.width, height: YY.plaque.height, facing: -1, draw: plaque('怡園', { bg: '#4a3a2a', fg: '#e0c27a', frame: '#7a5a3a' }) });
+  // The black stele 怡園 to the left of the door: big characters, small ones over and under too fine to read.
+  // (Its frame wood brown, gate_2016_h279_z13_tablet; B246 第二批.)
+  const T = YY.tablet;
+  k.box(du + T.u - T.width / 2 - 0.05, du + T.u + T.width / 2 + 0.05, -0.06, 0, T.v - 0.05, T.v + T.height + 0.05, new THREE.Color('#5e4a36'));
+  k.board({ u: du + T.u, w: -0.072, v: T.v, width: T.width, height: T.height, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#1b1c1c';
+    c.fillRect(0, 0, W, H2);
+    printLines(c, W * 0.12, H2 * 0.08, W * 0.76, H2 * 0.12, '#8d8a82', 41);
+    c.fillStyle = '#e6e2d8';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `700 ${H2 * 0.36}px ${KAI}`;
+    c.fillText('怡', W * 0.34, H2 * 0.5);
+    c.fillText('園', W * 0.66, H2 * 0.5);
+    printLines(c, W * 0.1, H2 * 0.72, W * 0.8, H2 * 0.2, '#8d8a82', 43);
+  } });
+  // The blue-framed garden picture to the right.
+  const Pc = YY.picture;
+  k.box(du + Pc.u0, du + Pc.u1, -0.06, 0, Pc.v0, Pc.v1, new THREE.Color('#2f4a8a'));
+  k.board({ u: du + (Pc.u0 + Pc.u1) / 2, w: -0.07, v: Pc.v0 + 0.08, width: Pc.u1 - Pc.u0 - 0.16, height: Pc.v1 - Pc.v0 - 0.16, facing: -1, draw: (c, Wd, H2) => {
     c.fillStyle = '#f4f1e8';
     c.fillRect(0, 0, Wd, H2);
     c.fillStyle = '#333';
     c.font = `600 ${H2 * 0.08}px ${KAI}`;
     c.fillText('怡园', Wd * 0.05, H2 * 0.12);
     gardenPicture(c, Wd * 0.18, H2 * 0.08, Wd * 0.78, H2 * 0.84, 27);
+  } });
+  // The blue number plate on the long wall's north end (gate_2016_h270).
+  if (plan) k.board({ u: S - 0.5, w: plan.face - 0.012, v: G_YY + 2.05, width: 0.34, height: 0.24, facing: -1, draw: (c, W, H2) => {
+    c.fillStyle = '#1f4fa0';
+    c.fillRect(0, 0, W, H2);
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = `600 ${H2 * 0.24}px ${HEI}`;
+    c.fillText('人民路', W / 2, H2 * 0.27);
+    c.font = `700 ${H2 * 0.42}px ${HEI}`;
+    c.fillText('1265号', W / 2, H2 * 0.68);
   } });
 }
 
@@ -1277,7 +1350,7 @@ function tourPier(k: Kit): void {
   } });
 }
 
-const DRAW: Record<number, (k: Kit, g?: ScenicGate) => void> = {
+const DRAW: Record<number, (k: Kit, g?: ScenicGate, world?: WorldData) => void> = {
   [SCENIC.ZHUOZHENG]: zhuozheng,
   [SCENIC.MUSEUM]: museum,
   [SCENIC.SHIZILIN]: shizilin,
@@ -1294,7 +1367,7 @@ const DRAW: Record<number, (k: Kit, g?: ScenicGate) => void> = {
 };
 
 export function addScenicGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
-  scenicGatesOf(world).forEach((g, i) => DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i), g));
+  scenicGatesOf(world).forEach((g, i) => DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i), g, world));
 }
 
 /** Each gate's solid parts as map segments [x0, y0, x1, y1, top], and the openings vehicles stop at [x0, y0, x1, y1]. */
@@ -1304,7 +1377,7 @@ export function scenicGateColliders(world: WorldData): { walls: number[][]; driv
     const draw = DRAW[g.kind];
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
-    draw(k, g);
+    draw(k, g, world);
     const f = g.f, at = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
     for (const [u0, u1, w0, w1, top] of k.solids) {
       const c = [at(u0, w0), at(u1, w0), at(u1, w1), at(u0, w1)];
@@ -1341,7 +1414,7 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     const draw = DRAW[g.kind];
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
-    draw(k, g);
+    draw(k, g, world);
     kits.push(k);
     const addBoard = ([u,w]: number[], angle: number, bd: Board) => {
       const { ox, oy, ux, uy } = g.f, c = Math.cos(angle), s = Math.sin(angle);

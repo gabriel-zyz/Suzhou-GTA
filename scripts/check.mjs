@@ -111,6 +111,7 @@ const CHECKS = {
   'balls-on-carriageways': ['石球不挡车行道', 'R14 B12 R19', 4],
   'tj-bj-clear': ['太监弄和北局的件互相让开：电梯塔占地圈里没有招牌、店门洞和雨篷、店家摆的东西、停的车，塔挡人；东段红灯笼离杆 1 m、离竖招牌 1 m；竖招牌离灯杆 1.8 m；东段高杆灯不穿披檐、灯头不在屋顶上不碰竖招牌；塔后是石材、北局面挨塔的墙有店、雨篷离塔 0.2 m；人民商场不挂竖招牌；宫巷口翘角屋顶；石球一排最多拐一次（处）', 'B244', 4],
   'gx-clear': ['宫巷二级地标的件互相让开、别处不变：牌坊六柱两墙不压房子招牌杆树、不在车行道；教堂塔门廊不碰别家楼和招牌、台阶停在栏杆前；北段外廊不穿招牌、不碰别家楼和杆；只有一座宫巷牌坊、一栋粉教堂两座粉塔、外廊只在 E5 宫巷 20、33；第二批：平顶塔 2 座、粉小店 1 栋、翘檐只北段两栋且不伸到别家、南段东边停车在车位里不压东西、单行线牌和菱形嵌石不进车道和干将路、指路牌不写路名牌的字、每栋卷檐至少一个翘角、教堂侧窗不开进别家楼；带十二项自测（处）', 'B245', 4],
+  'yy-clear': ['怡园二级地标沿人民路的件互相让开、别处不变：门屋里没有园墙、长墙接到门屋南头；怡园一带园墙不叠画；只有人民路 40 那栋表楼让给门屋；长墙、南头转角、北边矮墙、黑铁花栏、路缘绿篱和绿铁栏不碰别家楼、招牌、杆树设施，不在车行道；绿篱后人行道留 1.8 m、绿篱里没有停的车；漏窗花格各不同、至少 6 扇，中距和窗宽照现实比例、最北一扇让出门牌；别的园墙顶头接到长墙不穿出压顶；卡萨帝招牌带和退进三楼不碰别家、不出自家地界，前面不再挂招牌（第二批）；带九项自测和漏窗量法自测（处）', 'B246', 4],
   'ball-gaps': ['电动车钻得过石球，汽车过不去', 'R19', 4],
   'archway-posts': ['牌坊立柱不挡车行道', 'B12', 4],
   'bikes-parked': ['单车只停在人行道上', 'V6', 4],
@@ -192,7 +193,7 @@ const BY_PLACE = ['traffic-in-belts', 'traffic-blocked', 'ped-stuck'];
 // The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
 // sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
 // scripts/known-spots.json; the moved checks keep their ids and numbers.
-const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'tj-bj-clear', 'gx-clear', 'archway-posts'];
+const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'tj-bj-clear', 'gx-clear', 'yy-clear', 'archway-posts'];
 // T59: the plausibility rows (scripts/plausibility.mjs).
 const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
 /** The items worked out in Node (no game page, no Chrome; surface-diff starts its own). */

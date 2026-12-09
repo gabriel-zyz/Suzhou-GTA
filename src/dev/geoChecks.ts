@@ -6,6 +6,7 @@ import { BAND_OUT, LANTERN_HEAD, ballShutRoads, beijuBalls, beijuCladding, beiju
 import { cornerHorns, cornerRoofs, eastLanternSpots, eastTallHeads, taijianSignSpots } from '../world/taijian';
 import { CivicLook, FIND_STRIDE, RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders, gongxiangGateCount, gongxiangPieces } from '../world/archways';
+import { YY, kerbStrip, longSegments, yiyuanPlan, yiyuanRings, yiyuanTrim, yiyuanWindows } from '../world/yiyuan';
 import { churchFront, galleryRuns, GALLERY, porchRing, northCurls, isNorthRow, isChurchShop, gongxiangMouth, mouthPanel, oneWaySignAt, sideWindows, ONE_WAY_SIGN, type GalleryRun as GalleryRunT } from '../world/gongxiang';
 import { guideTexts } from '../world/guideTexts';
 import { Amenity, GUIDE_CELLS } from '../world/amenities';
@@ -964,6 +965,134 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     const value = real.bad.length + missed.length;
     return { value, detail: [`牌坊件 ${real.pieces} 块，外廊 ${real.runs} 段，翘角 ${real.tips}，侧窗 ${real.windows}，指路牌 ${real.faces} 种字，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...real.why, ...missed.map((m) => `自测没报：${m}`), ...(real.bad.length ? [places(real.bad)] : [])] };
   });
+  // B246：怡园沿人民路的件互相让开、别处不变。门屋里没有园墙（长墙停在门屋南头、接得上）；怡园这段园墙不叠画；只有人民路 40 那栋
+  // 表楼让给门屋；长墙南头转角、北边矮墙、黑铁花栏、路缘绿篱和绿铁栏不碰别家楼、招牌、杆树设施，不在车行道上；绿篱后人行道
+  // 留得出 1.8 m，绿篱里没有停的车；漏窗花格各不同。带自测：假楼放进北边矮墙、假招牌挂到黑铁花栏、假杆插进绿篱、长墙上叠一道
+  // 园墙、园墙伸进门屋、多一栋人民路 40、停的车压进绿篱，各自要报，报不出算一处。
+  await check('yy-clear', () => {
+    const yyRun = (W: WorldData) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 12) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      const p = yiyuanPlan(W);
+      if (!p) { flag(0, 0, '怡园大门没找到'); return { bad, why, wins: 0, rings: 0 }; }
+      const f = p.f, uw = (x: number, y: number) => { const dx = x - f.ox, dy = y - f.oy; return [dx * f.ux + dy * f.uy, -dx * f.uy + dy * f.ux]; };
+      const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+        const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+        return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      };
+      const inRing = (r: number[], x: number, y: number) => { let ins = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
+      const ringD = (r: number[], x: number, y: number) => { if (inRing(r, x, y)) return 0; let d = Infinity; for (let k = 0; k < r.length; k += 2) d = Math.min(d, segD(x, y, r[k], r[k + 1], r[(k + 2) % r.length], r[(k + 3) % r.length])); return d; };
+      const samples = (r: number[]) => { const o: [number, number][] = []; for (let k = 0; k < r.length; k += 2) for (const t of [0, 0.25, 0.5, 0.75]) o.push([r[k] + (r[(k + 2) % r.length] - r[k]) * t, r[k + 1] + (r[(k + 3) % r.length] - r[k + 1]) * t]); return o; };
+      const ringsClose = (a: number[], b: number[], gap: number) => samples(a).some(([x, y]) => ringD(b, x, y) < gap) || samples(b).some(([x, y]) => ringD(a, x, y) < gap);
+      const runs = W.gardenWalls ?? [];
+      // 门屋里没有园墙；长墙的头接到门屋南头。
+      for (const w of runs) for (let k = 0; k + 3 < w.length; k += 2) for (const t of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) {
+        const x = w[k] + (w[k + 2] - w[k]) * t, y = w[k + 1] + (w[k + 3] - w[k + 1]) * t, [u, ww] = uw(x, y);
+        if (u > p.south + 0.25 && u < p.north && ww > -0.6 && ww < 0.5) { flag(x, y, '园墙伸进门屋'); break; }
+      }
+      let end = -Infinity;
+      for (const wi of p.wallRuns) { const w = runs[wi]; for (let k = 0; k + 1 < w.length; k += 2) end = Math.max(end, uw(w[k], w[k + 1])[0]); }
+      if (!p.wallRuns.size) flag(f.ox, f.oy, '门屋南边没有长墙');
+      else if (Math.abs(end - p.south) > 0.3) flag(f.ox, f.oy, `长墙停在门屋南头外 ${(p.south - end).toFixed(2)} m`);
+      // 怡园 40 m 内的园墙不叠画（两段相距 0.3 m 内、顺着走 1 m 以上）。
+      const segs: [number, number, number, number, number][] = [];
+      runs.forEach((w, wi) => { for (let k = 0; k + 3 < w.length; k += 2) if (Math.hypot(w[k] - f.ox, w[k + 1] - f.oy) < 40) segs.push([wi, w[k], w[k + 1], w[k + 2], w[k + 3]]); });
+      for (const a of segs) {
+        const L = Math.hypot(a[3] - a[1], a[4] - a[2]), n = Math.max(1, Math.ceil(L / 0.25));
+        for (const b of segs) {
+          if (b[0] <= a[0]) continue;
+          let along = 0;
+          for (let i = 0; i <= n; i++) { const x = a[1] + ((a[3] - a[1]) * i) / n, y = a[2] + ((a[4] - a[2]) * i) / n; if (segD(x, y, b[1], b[2], b[3], b[4]) < 0.3) along += L / n; }
+          if (along >= 1) { flag((a[1] + a[3]) / 2, (a[2] + a[4]) / 2, `园墙叠画 ${along.toFixed(1)} m`); }
+        }
+      }
+      // 只有人民路 40 那栋表楼让给门屋。
+      const houses = W.buildings.filter((b) => b.tc === 'D6' && b.tr === '人民路:40').length;
+      if (houses !== 1 || p.house < 0) flag(f.ox, f.oy, `人民路 40 的表楼 ${houses} 栋（要 1 栋）`);
+      // 新件不碰别家楼、招牌、杆树设施，不在车行道上。
+      const posts: [number, number][] = [];
+      for (const [list, st] of [[W.poles ?? [], 4], [W.lamps, 3], [W.lanterns ?? [], 3], [W.amenities ?? [], 5]] as const) for (let i = 0; i + 1 < list.length; i += st) posts.push([list[i], list[i + 1]]);
+      for (let i = 0; i + 1 < W.trees.length; i += TREE_STRIDE) posts.push([W.trees[i], W.trees[i + 1]]);
+      const S = W.signs ?? [];
+      const rings = yiyuanRings(W);
+      for (const { name, ring, own } of rings) {
+        const [cx, cy] = [ring.filter((_, k) => k % 2 === 0).reduce((a, b) => a + b, 0) / (ring.length / 2), ring.filter((_, k) => k % 2 === 1).reduce((a, b) => a + b, 0) / (ring.length / 2)];
+        W.buildings.forEach((b, bi) => { if (bi !== p.house && bi !== own && ringsClose(ring, b.p, 0.08)) flag(cx, cy, `${name}碰别家楼`); });
+        // (B246 第二批) 卡萨帝的退进三楼站在自己楼顶上，不出楼的地界。
+        if (own !== undefined && name === '卡萨帝三楼' && samples(ring).some(([x, y]) => ringD(W.buildings[own].p, x, y) > 0.5)) flag(cx, cy, `${name}出了自家楼的地界`);
+        for (let i = 0; i + 7 < S.length; i += 8) for (const t of [0, 0.5, 1]) { const x = S[i] + (S[i + 2] - S[i]) * t, y = S[i + 1] + (S[i + 3] - S[i + 1]) * t; if (ringD(ring, x, y) < 0.3) { flag(x, y, `${name}碰招牌`); break; } }
+        // (The long wall stands among the garden's own trees: only what is in front of it, on the street side.)
+        for (const [x, y] of posts) if (ringD(ring, x, y) < 0.3 && (name !== '长墙' && name !== '门屋' || uw(x, y)[1] < 0)) flag(x, y, `${name}压杆、设施或树`);
+        if (samples(ring).some(([x, y]) => carriagewayAt(x, y, 0))) flag(cx, cy, `${name}在车行道上`);
+      }
+      // 路缘绿篱：后面人行道留 1.8 m，绿篱里没有停的车。
+      const k = kerbStrip(p);
+      if (k) {
+        if (-(k.rail + 0.04) < 1.8) flag(...at(k.u0, k.rail), `绿篱后人行道只剩 ${(-(k.rail + 0.04)).toFixed(2)} m`);
+        const hedge = rings.find((r) => r.name === '绿篱')!.ring, V = W.vehicles;
+        for (let i = 0; i + 4 < V.length; i += 5) if (ringD(hedge, V[i], V[i + 1]) < 0.6) flag(V[i], V[i + 1], '停的车压进绿篱');
+        // (B246 第二轮盲看) 绿篱绿栏和小院黑铁花栏首尾相接，不在同一段人行道上并排。
+        if (p.yardEnd - p.north > 2 && k.u1 > p.north + 0.05) flag(...at(p.north, k.rail), `绿篱绿栏伸过门屋北头 ${(k.u1 - p.north).toFixed(1)} m，和黑铁花栏并排`);
+      }
+      // 漏窗花格各不同。
+      const wins = yiyuanWindows(W), cells = new Set(wins.map((w) => w.cell));
+      if (cells.size !== wins.length) flag(f.ox, f.oy, `漏窗 ${wins.length} 扇只有 ${cells.size} 种花格`);
+      if (wins.length < 6) flag(f.ox, f.oy, `漏窗只有 ${wins.length} 扇`);
+      // (B246 第二批) 长墙漏窗照现实比例：相邻中距是勒脚到枋子之间白墙高的 0.8–1.1 倍，窗连框宽是中距的 0.4–0.6；最北一扇离门屋
+      // 留出门牌的地方。
+      for (const why of windowSpacing(wins.filter((w) => w.long), p.south, uw)) flag(f.ox, f.oy, why);
+      // (B246 第二批) 压顶连续：别的园墙顶头接到长墙上的，墙身、压顶和压顶的收头都不过长墙中线（原来 gw88 的收头从街面一侧穿出来，
+      // 切开压顶成黑三角）。
+      const segL = longSegments(W, p);
+      runs.forEach((w0, wi) => {
+        if (p.wallRuns.has(wi) || w0.length < 4) return;
+        const w = yiyuanTrim(W, w0);
+        for (const [e, nb] of [[0, 2], [w.length - 2, w.length - 4]]) {
+          const ex = w[e], ey = w[e + 1], L = Math.hypot(ex - w[nb], ey - w[nb + 1]) || 1, dx = (ex - w[nb]) / L, dy = (ey - w[nb + 1]) / L;
+          for (const g of segL) {
+            const sOf = (x: number, y: number) => (x - g.ax) * g.nx + (y - g.ay) * g.ny, aOf = (x: number, y: number) => (x - g.ax) * g.dx + (y - g.ay) * g.dy;
+            if (Math.abs(sOf(ex, ey)) > 1.2 || aOf(ex, ey) < -0.5 || aOf(ex, ey) > g.len + 0.5) continue;
+            // The coping runs 0.15 m past the end (gardenWalls.ts coping).
+            const tx = ex + dx * 0.15, ty = ey + dy * 0.15;
+            if (sOf(tx, ty) < -0.02 || sOf(ex, ey) < 0) { flag(ex, ey, `园墙 ${wi} 的头穿过长墙、切开压顶`); break; }
+          }
+        }
+      });
+      return { bad, why, wins: wins.length, rings: rings.length };
+      function at(u: number, w: number): [number, number] { return [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w]; }
+    };
+    const real = yyRun(world);
+    const tests: [string, () => WorldData][] = [];
+    const p = yiyuanPlan(world);
+    if (p) {
+      const f = p.f, at = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+      const sq = (u: number, w: number, r: number) => [...at(u - r, w - r), ...at(u + r, w - r), ...at(u + r, w + r), ...at(u - r, w + r)];
+      const ym = (p.north + p.yardEnd) / 2, k = kerbStrip(p);
+      tests.push(['假楼放进北边矮墙', () => ({ ...world, buildings: [...world.buildings, { p: sq(ym, YY.yard.back, 0.4), h: 6 } as WorldData['buildings'][number]] })]);
+      tests.push(['假招牌挂到黑铁花栏', () => ({ ...world, signs: [...(world.signs ?? []), ...at(ym - 0.5, YY.fence.w - 0.1), ...at(ym + 0.5, YY.fence.w - 0.1), 2, 0.8, 0, 0] })]);
+      if (k) tests.push(['假杆插进绿篱', () => ({ ...world, poles: [...(world.poles ?? []), ...at((k.u0 + k.u1) / 2, (k.hedge0 + k.hedge1) / 2), 0, 0] })]);
+      const lw = [...p.wallRuns][0];
+      if (lw !== undefined) tests.push(['长墙上叠一道园墙', () => ({ ...world, gardenWalls: [...(world.gardenWalls ?? []), world.gardenWalls![lw].map((v, i) => v + (i % 2 ? 0.05 : 0.05))] })]);
+      tests.push(['园墙伸进门屋', () => ({ ...world, gardenWalls: [...(world.gardenWalls ?? []), [...at(-3, 0.2), ...at(1, 0.2)]] })]);
+      { const h = world.buildings[p.house]; if (h) tests.push(['多一栋人民路 40', () => ({ ...world, buildings: [...world.buildings, { ...h, p: h.p.map((v, i) => v + (i % 2 ? 60 : 60)) }] })]); }
+      if (k) tests.push(['停的车压进绿篱', () => ({ ...world, vehicles: [...world.vehicles, ...at((k.u0 + k.u1) / 2, (k.hedge0 + k.hedge1) / 2), 0, 3, 0] })]);
+      // (B246 第二批) 一道园墙从园里穿过长墙到街面一侧。
+      tests.push(['园墙穿过长墙', () => ({ ...world, gardenWalls: [...(world.gardenWalls ?? []), [...at(-10, 4), ...at(-10, -0.9)]] })]);
+      // (B246 第二批) 卡萨帝招牌带前又挂一块招牌。
+      { const band = yiyuanRings(world).find((r) => r.name === '卡萨帝招牌带');
+        if (band) { const [x0, y0, x1, y1] = band.ring; tests.push(['假招牌挂到卡萨帝招牌带', () => ({ ...world, signs: [...(world.signs ?? []), x0 + (x1 - x0) * 0.3, y0 + (y1 - y0) * 0.3, x0 + (x1 - x0) * 0.6, y0 + (y1 - y0) * 0.6, 3.4, 0.8, 0, 0] })]); } }
+    }
+    const missed: string[] = [];
+    for (const [name, make] of tests) { const r = yyRun(make()); if (r.bad.length <= real.bad.length) missed.push(name); }
+    // (B246 第二批) 漏窗间距的量法本身：照第一批的 3.86 m 中距、1.15 m 宽摆的一排要报，照现实摆的一排不报。
+    if (p) {
+      const H = YY.wall.body - YY.wall.plinth, uw0 = (x: number, y: number) => [x, y], row = (pitch: number, side: number) => Array.from({ length: 6 }, (_, i) => ({ x: p.south - 2 - i * pitch, y: 0, cell: i, long: true, side }));
+      if (!windowSpacing(row(3.86, 1.15), p.south, uw0).length) missed.push('第一批那样稀、大的漏窗');
+      if (windowSpacing(row(0.94 * H, 0.47 * H), p.south, uw0).length) missed.push('照现实比例的漏窗也报了');
+    }
+    if (tests.length < 9) missed.push(`自测只摆出 ${tests.length} 项（要 9 项）`);
+    return { value: real.bad.length + missed.length, detail: [`件 ${real.rings} 块，漏窗 ${real.wins} 扇，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...real.why, ...missed.map((m) => `自测没报：${m}`), ...(real.bad.length ? [places(real.bad)] : [])] };
+  });
   await check('archway-posts', () => {
     const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));
     return { value: bad.length, detail: [`共 ${pillars.length} 根`, ...(bad.length ? [places(bad)] : [])] };
@@ -981,4 +1110,22 @@ function sampleSide(line: { pts: number[]; cum: number[] }, s: number, offset: n
   const dx = (p[i * 2 + 2] - p[i * 2]) / len, dy = (p[i * 2 + 3] - p[i * 2 + 1]) / len;
   out[0] = p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * f + dy * offset;
   out[1] = p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * f - dx * offset;
+}
+
+/**
+ * 怡园's long wall windows against the real ones (wall_2016_h270_z60, wall_2022-09_h247_z50; B246 第二批): one middle to
+ * the next 0.8–1.1 of the white between the plinth and the 枋子, a window with its frame 0.4–0.6 of that, the one nearest
+ * the gate house far enough off it for the number plate. What is wrong, as lines; uw takes a window to the gate's (u, w).
+ */
+function windowSpacing(wins: { x: number; y: number; side?: number }[], south: number, uw: (x: number, y: number) => number[]): string[] {
+  const H = YY.wall.body - YY.wall.plinth, out: string[] = [];
+  const us = wins.map((w) => uw(w.x, w.y)[0]).sort((a, b) => a - b);
+  for (let i = 1; i < us.length; i++) {
+    const d = us[i] - us[i - 1];
+    if (d < 0.8 * H || d > 1.1 * H) { out.push(`漏窗中距 ${d.toFixed(2)} m，是白墙高 ${H.toFixed(2)} m 的 ${(d / H).toFixed(2)} 倍（要 0.8–1.1）`); break; }
+  }
+  const side = wins[0]?.side ?? YY.win.size + 2 * YY.win.frame, pitch = us.length > 1 ? (us.at(-1)! - us[0]) / (us.length - 1) : 0;
+  if (pitch && (side / pitch < 0.4 || side / pitch > 0.6)) out.push(`漏窗连框宽 ${side.toFixed(2)} m，是中距的 ${(side / pitch).toFixed(2)}（要 0.4–0.6）`);
+  if (us.length && south - (us.at(-1)! + side / 2) < 0.75) out.push(`最北一扇漏窗离门屋只 ${(south - us.at(-1)! - side / 2).toFixed(2)} m，挡门牌`);
+  return out;
 }

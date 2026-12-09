@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BuildingStyle, type WorldData } from './types';
 import { MeshBuilder, v3, type Surface } from './meshBuilder';
+import { yiyuanTrim, yiyuanWallRuns } from './yiyuan';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { NO_DIRT, WALL_TOP, wallTopCode } from './realWalls';
 import { SCENIC, scenicGatesOf } from './scenicGates';
@@ -88,7 +89,12 @@ function windowSpots(len: number): number[] {
 
 /** Calls fn for each straight piece of each wall, as a frame and a length. */
 function forEachPiece(world: WorldData, fn: (f: Frame, len: number, seed: number, first: boolean, last: boolean) => void): void {
-  (world.gardenWalls ?? []).forEach((w, wi) => {
+  // (怡园's long wall is drawn by yiyuan.ts: clean whitewash, its own lattices and coping, B246.)
+  const own = yiyuanWallRuns(world);
+  (world.gardenWalls ?? []).forEach((w0, wi) => {
+    if (own.has(wi)) return;
+    // (A wall butting on it from the garden side stops at its garden face, B246 第二批.)
+    const w = own.size ? yiyuanTrim(world, w0) : w0;
     const n = w.length / 2;
     for (let i = 0; i + 1 < n; i++) {
       const ax = w[i * 2], ay = w[i * 2 + 1], bx = w[i * 2 + 2], by = w[i * 2 + 3];

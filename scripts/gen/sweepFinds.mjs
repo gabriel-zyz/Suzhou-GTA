@@ -25,6 +25,9 @@ export function sweepFinds(soFar) {
     plazas, civicSites, bounds, inTownNew, estateGround } = soFar;
   // (The listed finds, scripts/gen/data/sweepFinds.mjs, and the 现实表's fixture rows added below.)
   const SWEEP_FINDS = [...LISTED_FINDS];
+  // (The garden walls laid before the finds: the gardens' outlines, the scenic gates' walls. A 现实表 row's wall drops
+  // what of them it stands on, B246.)
+  const outlineWalls = gardenWalls.length;
   // (ground: a 现实表 fixture row's, where its street's nearest way at the point is a sunken one (乐桥's cutting, u) the
   // nearest way on the ground of any street, as frontage-check's fixture rows read it: 干将东路 28's booth, by 人民路,
   // went to 干将东路's ground piece 48 m off and the check, on the cutting, found none, r9.)
@@ -861,7 +864,56 @@ export function sweepFinds(soFar) {
         }
         log(`[mini] 现实表 ${street} 第 ${opts.row.r.line} 行漏窗墙放不下：${JSON.stringify([a, b].map((q) => q.map(r1)))} ${why.join(' ')}`);
       }
-      for (const [pa, pb] of runs) gardenWalls.push([...pa, ...pb].map(r1));
+      // (B246) A table row's garden wall stops at a scenic gate's ground, as the low walls do (B152): the gate block there
+      // is the gate's own. 怡园's long wall (D6 人民路 39) ran on to the middle of the gate house, over half the board 怡園
+      // and where the black stele stands (gate_2022-11_h270_z35).
+      const rowRuns = opts.row ? runs.flatMap(([pa, pb]) => {
+        const L = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), n = Math.max(1, Math.ceil(L / 0.25)), out = [];
+        const at = (t) => [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t];
+        // (A run clear of every gate's ground stays as it was, however short.)
+        if (!Array.from({ length: n + 1 }, (_, k) => scenicGround.get(...at(k / n))).some(Boolean)) return [[pa, pb]];
+        let s = null;
+        for (let k = 0; k <= n; k++) {
+          const free = !scenicGround.get(...at(k / n));
+          if (free && s == null) s = k / n;
+          if ((!free || k === n) && s != null) { const e = free ? 1 : (k - 1) / n; if ((e - s) * L >= 0.6) out.push([at(s), at(e)]); s = null; }
+        }
+        return out;
+      }) : runs;
+      for (const [pa, pb] of rowRuns) gardenWalls.push([...pa, ...pb].map(r1));
+      // (B246) And the older wall it stands on goes: 怡园's outline ran 7 m along the same line a few cm off it, two walls
+      // one over the other (yy-wall-windows: a seam and a step in the face). Each older run loses what of it lies within
+      // 0.45 m of the row's wall and along it; it keeps its place in the list (the walls' lattices are dealt by it, gardenWalls.ts), the
+      // first piece left in it, any more at the end, none an empty run.
+      if (opts.row && rowRuns.length) {
+        // (Near it and along it: a wall meeting it end on, 怡园's inner wall at y −106, keeps its end.)
+        const near = (x, y, ux, uy) => rowRuns.some(([pa, pb]) => {
+          const L = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) || 1;
+          return closestOnSegment(x, y, pa[0], pa[1], pb[0], pb[1])[2] < 0.45 && Math.abs((ux * (pb[0] - pa[0]) + uy * (pb[1] - pa[1])) / L) > 0.9;
+        });
+        let dropped = 0;
+        for (let i = 0; i < outlineWalls; i++) {
+          const w = gardenWalls[i];
+          if (w.length < 4) continue;
+          const pts = [];
+          for (let k = 0; k + 3 < w.length; k += 2) {
+            const [ax, ay, bx, by] = w.slice(k, k + 4), L = Math.hypot(bx - ax, by - ay), n = Math.max(1, Math.ceil(L / 0.25));
+            for (let j = k ? 1 : 0; j <= n; j++) pts.push({ x: ax + ((bx - ax) * j) / n, y: ay + ((by - ay) * j) / n, corner: j === 0 || j === n, ux: (bx - ax) / (L || 1), uy: (by - ay) / (L || 1) });
+          }
+          if (!pts.some((p) => near(p.x, p.y, p.ux, p.uy))) continue;
+          const pieces = [];
+          let run = [];
+          const flush = () => {
+            if (run.length >= 2 && Math.hypot(run.at(-1).x - run[0].x, run.at(-1).y - run[0].y) >= 0.6) pieces.push(run.filter((p, j) => j === 0 || j === run.length - 1 || p.corner).flatMap((p) => [p.x, p.y]).map(r1));
+            run = [];
+          };
+          for (const p of pts) { if (near(p.x, p.y, p.ux, p.uy)) { flush(); dropped++; } else run.push(p); }
+          flush();
+          gardenWalls[i] = pieces[0] ?? [];
+          gardenWalls.push(...pieces.slice(1));
+        }
+        if (dropped) log(`[mini] 现实表 ${street} 第 ${opts.row.r.line} 行漏窗墙压着旧园墙，旧墙去掉 ${(dropped * 0.25).toFixed(1)} m (B246)`);
+      }
       clearAlong(a, b, 1.5, true);
     } else if (what === 'yardwall') {
       // (B3 third re-sweep) A whitewashed wall 2.5 m high under grey tiles with no lattice windows, in pieces under 6 m

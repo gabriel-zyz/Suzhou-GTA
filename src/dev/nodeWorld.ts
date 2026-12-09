@@ -18,6 +18,7 @@ import { ballShutRoads, beijuBalls, beijuTowerColliders, makeRoomForTowers } fro
 import { clearEastEaves } from '../world/taijian';
 import { archwayColliders } from '../world/archways';
 import { gongxiangColliders } from '../world/gongxiang';
+import { yiyuanClearNeighbour, yiyuanColliders, yiyuanHedges, yiyuanHouse } from '../world/yiyuan';
 import { civicColliders } from '../world/civic';
 import { keepWalkwaysClear } from '../world/walkways';
 import { buildAmenities } from '../world/amenities';
@@ -50,8 +51,10 @@ export function buildNodeWorld(world: WorldData) {
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   clearEastEaves(world); // as main.ts (B244 第三批)
   makeRoomForTowers(world); // as main.ts (B244 第三批)
+  yiyuanClearNeighbour(world); // as main.ts (B246 第二批)
   const shops = new Shops(world);
-  const walls = new WallCollider(world, terrain, shops);
+  const yyHouse = yiyuanHouse(world); // as main.ts: 怡园's gate house stands in its row's house (B246)
+  const walls = new WallCollider(world, terrain, shops, undefined, new Set(yyHouse >= 0 ? [yyHouse] : []));
   const roads = new RoadIndex(world, terrain.elevated);
   lap('walls');
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
@@ -75,6 +78,9 @@ export function buildNodeWorld(world: WorldData) {
   walls.addSolid(solids.公建);
   solids.宫巷教堂门廊 = gongxiangColliders(world); // as main.ts (B245)
   walls.addSolid(solids.宫巷教堂门廊);
+  solids.怡园墙栏 = yiyuanColliders(world); // as main.ts (B246)
+  walls.addSolid(solids.怡园墙栏);
+  walls.addHedges(yiyuanHedges(world));
   keepWalkwaysClear(world, pavements, graph, terrain);
   const amenities = buildAmenities(world, terrain, 1);
   walls.addSolid(amenities.colliders);
