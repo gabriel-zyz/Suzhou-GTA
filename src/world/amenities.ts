@@ -8,6 +8,7 @@ import { onNight } from './night';
 import { DOCK_PAD } from './dockPads';
 import { PAVEMENT_TOP } from './surfaceLevels';
 import { WET } from './weather';
+import { guideTexts } from './guideTexts';
 import { REAL_LAUNDRY, garment, garmentGeometry, laundryDice } from './laundry';
 
 // The estates' fixtures (ISSUES B65; art-style.html「公厕和小区里的设施」, B62), from world.amenities
@@ -395,13 +396,15 @@ function piercedGold(anisotropy: number): THREE.CanvasTexture {
   return t;
 }
 
+/** The direction signs' cells in the kit atlas's 2048 x 768 band: each 512 x 192 drawn at 0.4, 10 x 10 (B245 第二批). */
+export const GUIDE_CELLS = { scale: 0.4, cols: 10, rows: 10 };
+
 /**
  * The street signs' faces (ISSUES G14), on one 2048 x 2048 canvas: road names (256 x 64, top 512 px: 8 x 8), the blue
- * direction signs with the 回纹 border (512 x 192, next 768 px: 4 x 4), and 256 x 96 cells under them (8 x 8) for
+ * direction signs with the 回纹 border (512 x 192 at GUIDE_CELLS.scale, next 768 px), and 256 x 96 cells under them (8 x 8) for
  * the brown signs, the parking screens, the round signs, the banner, the cabinet's front, the bins' labels.
  */
-function kitAtlas(world: WorldData, used: Map<number, number>, anisotropy: number): { texture: THREE.CanvasTexture; cell: (kind: number, n: number) => Rect; small: (key: string) => Rect } {
-  const texts = world.kitTexts ?? [];
+function kitAtlas(world: WorldData, texts: string[], used: Map<number, number>, anisotropy: number): { texture: THREE.CanvasTexture; cell: (kind: number, n: number) => Rect; small: (key: string) => Rect } {
   const SZ = 2048;
   const c = document.createElement('canvas');
   c.width = c.height = SZ;
@@ -503,22 +506,34 @@ function kitAtlas(world: WorldData, used: Map<number, number>, anisotropy: numbe
       fit(g, t[1] ?? '', x + 128, y + 51, 220, 14, '#e8efe9', 600);
       smudge(x, y, 256, 64, n);
       slots.set(key, rect(x, y, 256, 64));
-    } else if (kind === Amenity.Guide && nGuide < 16) {
-      const x = (nGuide % 4) * 512, y = 512 + Math.floor(nGuide / 4) * 192; nGuide++;
+    } else if (kind === Amenity.Guide && nGuide < GUIDE_CELLS.cols * GUIDE_CELLS.rows) {
+      // (Each its own cell, drawn at 512 x 192 and scaled into the 768 px band: the town's ~90 signs each their own
+      // text, guideTexts.ts, B245 第二批; it had room for 16 and they all showed one road-name plate's text.)
+      const cw = 512 * GUIDE_CELLS.scale, ch = 192 * GUIDE_CELLS.scale;
+      const cx = (nGuide % GUIDE_CELLS.cols) * cw, cy = 512 + Math.floor(nGuide / GUIDE_CELLS.cols) * ch; nGuide++;
+      g.save();
+      g.translate(cx, cy);
+      g.scale(GUIDE_CELLS.scale, GUIDE_CELLS.scale);
+      const x = 0, y = 0;
       fret(x, y, 512, 192);
-      const [left, ahead, right] = t;
-      // Straight on at the top with an up arrow; the cross road left and right under it.
+      const [left = '', ahead = '', right = ''] = t;
+      // Straight on at the top with an up arrow; the cross road left and right under it; an arrow only where a road's
+      // named.
+      // (The names big, as the real boards': a third of the board's height. B245 第二批 first proof read them as specks.)
       g.fillStyle = '#ffffff';
-      g.fillRect(x + 250, y + 70, 12, 70);
-      g.beginPath(); g.moveTo(x + 256, y + 40); g.lineTo(x + 236, y + 72); g.lineTo(x + 276, y + 72); g.fill();
-      g.fillRect(x + 60, y + 128, 392, 12);
-      g.beginPath(); g.moveTo(x + 36, y + 134); g.lineTo(x + 66, y + 116); g.lineTo(x + 66, y + 152); g.fill();
-      g.beginPath(); g.moveTo(x + 476, y + 134); g.lineTo(x + 446, y + 116); g.lineTo(x + 446, y + 152); g.fill();
-      fit(g, ahead, x + 256, y + 30, 200, 26, '#ffffff');
-      fit(g, left, x + 130, y + 104, 170, 28, '#ffffff');
-      fit(g, right, x + 382, y + 104, 170, 28, '#ffffff');
+      if (ahead) {
+        g.fillRect(x + 249, y + 84, 14, 76);
+        g.beginPath(); g.moveTo(x + 256, y + 62); g.lineTo(x + 232, y + 90); g.lineTo(x + 280, y + 90); g.fill();
+      }
+      if (left || right) g.fillRect(x + (left ? 56 : 249), y + 148, (left ? 200 : 0) + (right ? 200 : 14), 14);
+      if (left) { g.beginPath(); g.moveTo(x + 30, y + 155); g.lineTo(x + 62, y + 136); g.lineTo(x + 62, y + 174); g.fill(); }
+      if (right) { g.beginPath(); g.moveTo(x + 482, y + 155); g.lineTo(x + 450, y + 136); g.lineTo(x + 450, y + 174); g.fill(); }
+      if (ahead) fit(g, ahead, x + 256, y + 38, 300, 46, '#ffffff');
+      if (left) fit(g, left, x + 128, y + 112, 200, 46, '#ffffff');
+      if (right) fit(g, right, x + 384, y + 112, 200, 46, '#ffffff');
       smudge(x, y, 512, 192, n + 50);
-      slots.set(key, rect(x, y, 512, 192));
+      g.restore();
+      slots.set(key, rect(cx, cy, cw, ch));
     } else if (kind === Amenity.Board && nBoard < 8) {
       // The map board's face (观前街 2016; ISSUES B101): a dark green frame, the area's name, the map, 您在此.
       const x = (nBoard % 8) * 256, y = 1760; nBoard++;
@@ -813,13 +828,22 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   let lit = new Merger(), gold = new Merger(), glow = new Merger();
   const litFaces = data.some((_, i) => i % S === 3 && (data[i] === Amenity.NameBox || data[i] === Amenity.PosterBox || data[i] === Amenity.NameSign)) ? litAtlas(world, heads, anisotropy) : null;
   // The street signs' faces (G14), each text once.
+  // (The direction signs whose text is a road-name plate's get their own, guideTexts.ts: appended to the texts, and the
+  // sign's n pointed at it.)
+  const kitTexts = [...(world.kitTexts ?? [])], textN = new Map<number, number>();
+  for (const [k, t] of guideTexts(world)) {
+    let at = kitTexts.indexOf(t);
+    if (at < 0) { at = kitTexts.length; kitTexts.push(t); }
+    textN.set(k, at);
+  }
+  const kitN = (i: number) => textN.get(i / S) ?? data[i + 4];
   const kitUsed = new Map<number, number>();
   for (let i = 0; i + S - 1 < data.length; i += S) {
     const k = data[i + 3];
-    if (k === Amenity.NameSign || k === Amenity.Guide || k === Amenity.Brown || k === Amenity.Park || k === Amenity.Board) kitUsed.set(k * 100000 + data[i + 4], 1);
+    if (k === Amenity.NameSign || k === Amenity.Guide || k === Amenity.Brown || k === Amenity.Park || k === Amenity.Board) kitUsed.set(k * 100000 + kitN(i), 1);
   }
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
-  const kitFaces = hasKit ? kitAtlas(world, kitUsed, anisotropy) : null;
+  const kitFaces = hasKit ? kitAtlas(world, kitTexts, kitUsed, anisotropy) : null;
   let kit = new Merger();
   /**
    * Little flowers over a planter's top: `count` clumps within hx × hz at about height y, each a tuft of leaves with a
@@ -1489,7 +1513,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       if (white) add(box(0.12, 0.12, 0.02).rotateZ(Math.PI / 4), at(0, H / 2 + 0.05, 0), C('#3a63a8'));
       solid(-L / 2, L / 2, -0.05, 0.05, H);
     } else if (kind >= Amenity.Bins && kind < Amenity.Cone && kitFaces) {
-      addKit(kind, n, i);
+      addKit(kind, kitN(i), i);
     }
     // (The boom gate's arm goes straight into `colliders`.)
     while (owners.length * 5 < colliders.length) owners.push(current);

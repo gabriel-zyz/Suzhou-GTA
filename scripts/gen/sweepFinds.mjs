@@ -335,7 +335,10 @@ export function sweepFinds(soFar) {
     // 2.2 m; frontage-check looks for it. 乔司空巷's block wall, D5 spot-check 11-10.)
     if (r.类 === '楼' && r.沿街 === '围墙' && row.back >= 2) {
       const hm = /(\d+(?:\.\d+)?)\s*m高/.exec(r.说明);
-      SWEEP_FINDS.push(['lowwall', road, realPoint(axis, side, t0), realPoint(axis, side, t1), { off: 0.3, row: { ...row, back: row.back - 0.5 }, h: hm ? Math.min(3.5, +hm[1]) : 2.2 }]);
+      // (n 3: pink brick piers and black iron railings over a grey brick base, shrubs behind, as 乐群社会堂's on 宫巷
+      // (E6 宫巷 17「粉色砖柱铁栏杆围墙」, church_2019_front_h79, B245): drawn by gongxiang.ts, its gate at the porch.)
+      const pinkRail = /粉色砖柱[^，；。]*铁栏杆/.test(r.说明);
+      SWEEP_FINDS.push(['lowwall', road, realPoint(axis, side, t0), realPoint(axis, side, t1), { off: 0.3, row: { ...row, back: row.back - 0.5 }, h: pinkRail ? 1.9 : hm ? Math.min(3.5, +hm[1]) : 2.2, ...(pinkRail ? { n: 3 } : {}) }]);
     }
     // (B3 现实表 11-08, sweep-plan 第 5 步: a white wall with lattice windows, a plain hoarding (blue where the 说明 says
     // so, else green), along the row at the pavement's back.)

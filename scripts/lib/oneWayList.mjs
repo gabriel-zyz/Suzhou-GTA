@@ -57,6 +57,12 @@ export const ONE_WAYS = [
   { cell: 'E5', road: '宫巷', from: -10, to: 76, dir: '南', carFree: '限时禁行，按步行街做' }, // 行（只准往南），限时禁行
   { cell: 'E5', road: '蔡汇河头', from: 306, to: 345, dir: '西' }, // 行：单行朝西
   { cell: 'E5', road: '蔡汇河头', from: 345, to: 415, dir: '西' }, // 行：单行朝西
+  // (宫巷 south of 富仁坊巷, 干将路 to there: the blue 单行线 sign at the 干将路 end points north, the way the street is
+  // entered, street_2019_south_h349 (二级清单宫巷, B245); the 路面表 had the direction 拿不准.)
+  { cell: 'E6', road: '宫巷', from: -196, to: -118, dir: '北' }, // 全景 09002900121904121034346625R h349 2019-04 单行线牌
+  { cell: 'E6', road: '宫巷', from: -118, to: -106, dir: '北' }, // 同上
+  { cell: 'E6', road: '宫巷', from: -106, to: -62, dir: '北' }, // 同上
+  { cell: 'E6', road: '宫巷', from: -62, to: -50, dir: '北' }, // 同上
   { cell: 'E6', road: '公园路', from: -210, to: -192, dir: '北' }, // 行（单行…往X）
   { cell: 'E6', road: '公园路', from: -192, to: -181, dir: '北' }, // 行（单行…往X）
   { cell: 'E6', road: '阔巷', from: -125, to: -95, dir: '南' }, // 行（单行…往X）

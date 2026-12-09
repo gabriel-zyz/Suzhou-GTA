@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { churchGate } from './gongxiang';
 import { FIND_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
@@ -447,6 +448,7 @@ const COLOR = {
   lamp: C('#8b9094'), lampGlass: C('#f3f1e4'), sheet: C('#a9a8a0'), sheetDark: C('#8e8d85'), sheetStain: C('#6f6a5e'), rubble: C('#8a7f70'),
   acUnit: C('#dcdcd4'), acFan: C('#3a3c3e'), hoodGreen: C('#3f7f4a'), hoodBlue: C('#5c7a94'), pot: C('#8a4a32'), bamboo: C('#b39a5c'),
   lattice: C('#4c5053'), stair: C('#5b5650'), sleeve: C('#e8601c'), templeYellow: C('#e3b54e'), plinthDark: C('#5d6164'),
+  pinkPier: C('#dfae90'), greyTile: C('#8c8a86'), shrub: C('#3e6233'),
   tiles: C('#3b3f44'), timber: C('#7a2e22'), loader: C('#e9a21b'), ivy: C('#3f5f2e'), ivyLight: C('#5b7f3c'), redBrick: C('#8c4a36'), door: C('#5a2620'), glass: C('#5b6a72'), mesh: C('#2f6a3f'), crate: C('#3f7fc0'), crateRed: C('#c8402e'), trestle: C('#6b5a46'), tarpPole: C('#9a9c9e'), stool: C('#d23b2c'), scale: C('#dcdcd6'),
 };
 /** What heaps in the crates: greens, tomatoes, potatoes, carrots, cabbages, oranges. */
@@ -670,6 +672,38 @@ export function buildStreetFinds(world: WorldData, terrain: Terrain, anisotropy:
     } else if (kind === FindKind.LowWall) {
       // (n 2: the stretch a scenic gate's own wall stands in, drawn by the gate: scenicGates.ts.)
       if (n === 2) continue;
+      // (n 3: 乐群社会堂's railing on 宫巷, church_2019_front_h79 and _SW_h50, B245: square pink brick piers with caps, black
+      // iron railings between over a low wall of small grey bricks, a row of shrubs behind; open before the porch's steps,
+      // gongxiang.ts churchGate.)
+      if (n === 3) {
+        const RH = hh || 1.9, BASE = 0.55, gate = churchGate(world);
+        let g0 = Infinity, g1 = -Infinity;
+        if (gate) {
+          const tc = (gate.x - ax) * ux + (gate.y - ay) * uy;
+          if (Math.abs((gate.x - ax) * uy - (gate.y - ay) * ux) < 4) { g0 = tc - gate.half; g1 = tc + gate.half; }
+        }
+        // Runs either side of the gate, piers at their ends and about every 2.6 m.
+        const runs = ([[0, Math.min(L, g0)], [Math.max(0, g1), L]] as [number, number][]).filter(([r0, r1]) => r1 - r0 > 0.5);
+        for (const [r0, r1] of runs) {
+          const steps = Math.max(1, Math.round((r1 - r0) / 2.6));
+          for (let k = 0; k <= steps; k++) {
+            const x = r0 + ((r1 - r0) * k) / steps;
+            b.add(new THREE.BoxGeometry(0.46, RH, 0.46), at(x, RH / 2, 0), COLOR.pinkPier);
+            b.add(new THREE.BoxGeometry(0.56, 0.1, 0.56), at(x, RH + 0.05, 0), COLOR.pinkPier);
+            b.add(new THREE.BoxGeometry(0.4, 0.14, 0.4), at(x, RH + 0.17, 0), COLOR.pinkPier);
+            if (k === steps) break;
+            const x1 = r0 + ((r1 - r0) * (k + 1)) / steps, bay = x1 - x, mid = (x + x1) / 2;
+            b.add(new THREE.BoxGeometry(bay, BASE, 0.3), at(mid, BASE / 2, 0), COLOR.greyTile);
+            b.add(new THREE.BoxGeometry(bay, 0.05, 0.34), at(mid, BASE + 0.025, 0), COLOR.greyTile);
+            for (const y of [BASE + 0.12, RH - 0.25]) b.add(new THREE.BoxGeometry(bay - 0.4, 0.04, 0.04), at(mid, y, 0), COLOR.iron);
+            for (let px = x + 0.33; px < x1 - 0.28; px += 0.13) b.add(new THREE.BoxGeometry(0.02, RH - 0.2 - BASE, 0.02), at(px, BASE + (RH - 0.2 - BASE) / 2, 0), COLOR.iron);
+            // The shrubs behind, clipped round, a little over the base.
+            for (let sx = x + 0.55; sx < x1 - 0.4; sx += 0.75) b.add(new THREE.SphereGeometry(0.48, 7, 5).scale(1, 1.25, 0.9), at(sx, BASE + 0.55, -0.62), COLOR.shrub);
+          }
+          solid(r0, 0, r1, 0, RH);
+        }
+        continue;
+      }
       // Whitewashed brick 1.3 m high (hh), a plinth gone grey, a coping of small grey tiles two ways from a dark ridge.
       // (n 1: a temple's yellow wall, the game's temple yellow, its plinth dark: 城隍庙 on 无名5, 北寺塔 on 人民路, B152.)
       const WH = hh || 1.3, T = WH > 2.5 ? 0.36 : 0.24;

@@ -17,6 +17,7 @@ import { PavedStreets } from '../world/pavedStreets';
 import { ballShutRoads, beijuBalls, beijuTowerColliders, makeRoomForTowers } from '../world/beiju';
 import { clearEastEaves } from '../world/taijian';
 import { archwayColliders } from '../world/archways';
+import { gongxiangColliders } from '../world/gongxiang';
 import { civicColliders } from '../world/civic';
 import { keepWalkwaysClear } from '../world/walkways';
 import { buildAmenities } from '../world/amenities';
@@ -72,6 +73,8 @@ export function buildNodeWorld(world: WorldData) {
   const solids: Record<string, number[]> = { 牌坊立柱: archwayColliders(world), 公建: civicColliders(world), 铺装街柱球: paved.colliders() };
   walls.addSolid(solids.牌坊立柱);
   walls.addSolid(solids.公建);
+  solids.宫巷教堂门廊 = gongxiangColliders(world); // as main.ts (B245)
+  walls.addSolid(solids.宫巷教堂门廊);
   keepWalkwaysClear(world, pavements, graph, terrain);
   const amenities = buildAmenities(world, terrain, 1);
   walls.addSolid(amenities.colliders);

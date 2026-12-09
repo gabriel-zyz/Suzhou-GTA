@@ -20,6 +20,7 @@ import { INDIVIDUAL_AC, REAL_GLAZING, SIDE_WINDOW_PAINT, RESIDENTIAL_BALCONIES_O
 import { RECESSED_FACE, WindowWallTrial } from './windowTrial';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 import { cornerRoofStyle } from './taijian';
+import { CHURCH_PINK, PINK_TINT, TOWER_TOP, churchHallRing, isChurchShop, isNorthRow } from './gongxiang';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -429,6 +430,9 @@ export interface RoofStyle {
   plainRidge?: boolean;
   /** A temple's hip-and-gable roof: its corners swept up high in grey tiles (玄妙观's gate hall). */
   temple?: boolean;
+  /** A hip-and-gable roof whose eaves curl up to its corners drawn elsewhere (gongxiang.ts, 宫巷 北段): no corner horns here,
+   *  its ridge plain at the ends (B245 第二批). */
+  curl?: boolean;
   /**
    * An ordinary old house (民居), gable roofs only: pitched by `slope` (rise over the eave-to-ridge run) instead of
    * `pitch`, eaves out 0.55 m with a shadowed underside, darker tiles, a low ridge (art-style「民居坡顶」, ISSUES B133).
@@ -440,6 +444,10 @@ export interface RoofStyle {
   minRise?: number;
   /** With `house`: how far the eaves stand out (default 0.55). */
   eaves?: number;
+  /** How far the long sides' eaves stand out, in place of the default; may be less than 0. (乐群社会堂: -0.1, its roof's
+   *  half-width is 0.03 past the hall's sides and the towers' outer faces 0.02 inside them, so the eaves ran out across
+   *  the towers' faces, B245 第二轮盲看 01/29; -0.1 keeps them 5 cm inside the towers (closer fought with their faces), at the hall's stepped-in wall.) */
+  sideEaves?: number;
   /**
    * The gable ends' own wall, [tint, seed] at the +u end and the -u end: a corner house's end wall over a wall of its own
    * (b.fw) takes that wall's 墙, not the house's (ISSUES B151 left the triangle the house's; R6).
@@ -457,7 +465,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   // An ordinary old house (民居, 桃花坞大街 全景 2022-09): the eaves well out over the street front and back, the
   // gable ends only a hand's breadth past the wall (硬山), the slope near 30° so it shows from the pavement.
   const house = style.house === true && kind === RoofKind.Gable;
-  const overhang = hipLike ? 0.9 : house ? style.eaves ?? 0.55 : 0.5;
+  const overhang = style.sideEaves ?? (hipLike ? 0.9 : house ? style.eaves ?? 0.55 : 0.5);
   // Behind parapet gables the roof stops at the wall; the eaves still overhang front and back.
   const L = hl + (parapet ? 0 : house ? 0.22 : overhang), W = hw + overhang;
   // (A temple's hip-and-gable roof is steeper than a garden hall's.)
@@ -539,8 +547,9 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   }
   if (kind === RoofKind.HipGable || kind === RoofKind.DoubleHipGable) {
     // The hips stop halfway up at a vertical gable (山花) set back from the ends.
-    // (A temple's corners, 玄妙观's, sweep up much higher than a garden hall's.)
-    const temple = kind === RoofKind.DoubleHipGable || style.temple === true, flick = style.temple ? 2.1 : temple ? 1.6 : 1.1;
+    // (A temple's corners, 玄妙观's, sweep up much higher than a garden hall's; a narrow row's, 宫巷 北段's 3 m deep
+    // houses, smaller than a hall's, in step with its roof: B245.)
+    const temple = kind === RoofKind.DoubleHipGable || style.temple === true, flick = style.temple ? 2.1 : temple ? 1.6 : style.house === true ? Math.min(1.1, W * 0.22) : 1.1;
     // `half`: how far the gable stands in from the end, which is also how far up the slope the hips reach.
     const gx = Math.max(L - W * 0.5, L * 0.35), half = L - gx, midY = eaveY + (rise * half) / W;
     for (const sv of [1, -1]) {
@@ -559,10 +568,10 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
         { kind: Facade.TradSide, seed, uv: [[0, midY], [(2 * (W - half)) / gBay, midY], [(W - half) / gBay, ridgeY]] });
       for (const sv of [1, -1]) {
         addHipLine(builder, P(su * L, sv * W, eaveY), P(su * gx, sv * (W - half), midY));
-        addFlick(builder, P, L, W, su, sv, eaveY, flick, temple);
+        if (!style.curl) addFlick(builder, P, L, W, su, sv, eaveY, flick, temple);
       }
     }
-    addRidge(builder, P, gx + 0.15, ridgeY - 0.05, axisV);
+    addRidge(builder, P, gx + 0.15, ridgeY - 0.05, axisV, !style.curl);
     // 重檐歇山: a skirt of eaves round the walls lower down, high enough to hang the lanterns and the plaque under.
     if (kind === RoofKind.DoubleHipGable) addSkirt(builder, P, hl, hw, base * 0.62, 1.0, tint, axisU, upV, downV, bay, 1.3, true);
     return;
@@ -2101,7 +2110,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     }
   }
   if (xincun || b.wt) whiteFlats = true;
-  const wallTint = b.sc ? TINT.stone[b.sc - 1] : b.mp ? TINT.neutral : b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
+  // (乐群社会堂's pink shop against its north side, E6 宫巷:18: the church's pink, gongxiang.ts isChurchShop, B245 第二批.)
+  const wallTint = isChurchShop(b) ? new THREE.Color(PINK_TINT) : b.sc ? TINT.stone[b.sc - 1] : b.mp ? TINT.neutral : b.cm ? TINT.neutral : b.bk === 2 ? TINT.redBrick : modern ? (whiteFlats ? pick(TINT.plaster, index) : pick(TINT.tile, index)) : traditional || b.s === BuildingStyle.Garden ? pick(TINT.plaster, index) : TINT.neutral;
   // (A wall of its own, b.fw: its tint and its wear, B151; the dice are the house's, by where it stands, B134.)
   const tintOf = (edge: number): THREE.Color => {
     const w = faces.get(edge)?.[0];
@@ -2345,6 +2355,8 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     // level, in one tile shade; taijian.ts cornerRoofStyle.)
     const corner = cornerStyle.get(b);
     if (corner) style.plainRidge = true;
+    // (宫巷 北段's two 仿古 rows: the eaves curl up to the corners, drawn by gongxiang.ts; no horns here, a plain ridge.)
+    if (isNorthRow(b)) { style.plainRidge = true; style.curl = true; }
     addPitchedRoof(builder, roofG, corner?.base ?? b.h, wallTint, gableKind, corner?.base != null ? TINT.roof[0] : pick(TINT.roof, index), seed, style, detail);
     return;
   }
@@ -2539,6 +2551,8 @@ function addRoofPavilion(builder: MeshBuilder, [x, y, r, h]: [number, number, nu
   }
 }
 
+/** 乐群社会堂's towers' small top windows (B245 第二批): white surround and bars, dark glass. */
+const CIVIC_WHITE = new THREE.Color('#f3eee4'), CIVIC_GLASS = new THREE.Color('#2b3035');
 const CHURCH = { roof: new THREE.Color('#4a4c50'), spire: new THREE.Color('#3f4246'), cross: new THREE.Color('#e9e6de'), crossRed: new THREE.Color('#c62a2a') };
 
 /** A cross standing at (x, y, z), its arms across `ang` (map angle), `h` tall. */
@@ -2588,15 +2602,27 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
     // A bell tower: its walls as the church's, a cornice, a steep pyramid spire, a cross on the point (ISSUES B78).
     const wall = CHURCH_WALLS[b.lmf ?? 0] ?? Facade.ChurchGrey;
     addRing(builder, b.p, 0, b.h, TINT.neutral, () => wall, seed);
-    addSlab(detail, o.cx, o.cy, o.ang, o.hl + 0.3, o.hw + 0.3, b.h, b.h + 0.4, CIVIC.slab, CIVIC.slabUnder);
-    // (No spire, b.tf: 宫巷's two square towers either side of the front end flat behind a parapet, 百度全景 2019-04, B152.)
+    // (No spire, b.tf: 宫巷's two square towers either side of 乐群社会堂's front, 百度全景 2019-04, B152. Over the four
+    // storeys a band of small square windows, then flat under a thin cornice of the wall's own colour, no grey slab, no
+    // parapet: church_2019_front_h79, _front_h79_up; B245 第二批, 判官 chhigh_top, chSW_top.)
     if (b.tf) {
-      const cs = Math.cos(o.ang), sn = Math.sin(o.ang), hl = o.hl + 0.2, hw = o.hw + 0.2;
-      const para = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].flatMap(([u, v]) => [o.cx + u * cs - v * sn, o.cy + u * sn + v * cs]);
-      addRing(builder, para, b.h + 0.4, b.h + 1.3, TINT.neutral, () => wall, seed);
-      addFlatPolygon(builder, b.p, undefined, b.h + 0.42, COLOR.concreteRoof);
+      const top = b.h + TOWER_TOP.band, pink = new THREE.Color(CHURCH_PINK);
+      addRing(builder, b.p, b.h, top, pink, () => Facade.None, seed);
+      addRing(builder, b.p, b.h - 0.02, b.h + 0.06, pink.clone().multiplyScalar(0.94), () => Facade.None, seed);
+      forEdges(b.p, (_i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
+        const m = len / 2, z = b.h + TOWER_TOP.band * 0.45, w = TOWER_TOP.win / 2;
+        addLedge(detail, ax, ay, ux, uy, nx, ny, m - w - 0.1, m + w + 0.1, z - w - 0.1, z + w + 0.1, 0.03, CIVIC_WHITE);
+        addLedge(detail, ax, ay, ux, uy, nx, ny, m - w, m + w, z - w, z + w, 0.045, CIVIC_GLASS);
+        addLedge(detail, ax, ay, ux, uy, nx, ny, m - 0.03, m + 0.03, z - w, z + w, 0.06, CIVIC_WHITE);
+        addLedge(detail, ax, ay, ux, uy, nx, ny, m - w, m + w, z - 0.03, z + 0.03, 0.06, CIVIC_WHITE);
+      });
+      const cs = Math.cos(o.ang), sn = Math.sin(o.ang), hl = o.hl + TOWER_TOP.out, hw = o.hw + TOWER_TOP.out;
+      const lip = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]].flatMap(([u, v]) => [o.cx + u * cs - v * sn, o.cy + u * sn + v * cs]);
+      addRing(builder, lip, top - TOWER_TOP.cornice, top, pink, () => Facade.None, seed);
+      addFlatPolygon(builder, lip, undefined, top, pink.clone().multiplyScalar(0.8));
       return;
     }
+    addSlab(detail, o.cx, o.cy, o.ang, o.hl + 0.3, o.hw + 0.3, b.h, b.h + 0.4, CIVIC.slab, CIVIC.slabUnder);
     const c = Math.cos(o.ang), s = Math.sin(o.ang), top = b.h + 0.4, apex = top + Math.max(o.hl, o.hw) * 2.2;
     const at = (u: number, v: number, z: number) => v3(o.cx + u * c - v * s, o.cy + u * s + v * c, z);
     const tip = at(0, 0, apex);
@@ -2610,15 +2636,26 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
     return;
   }
   if (look === CivicLook.ChurchGrey || look === CivicLook.ChurchPink || look === CivicLook.ChurchRed) {
-    addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
+    if (look === CivicLook.ChurchPink && b.g) {
+      // (乐群社会堂, B245 第二批: its sides stepped in off the towers' outer faces, gongxiang.ts churchHallRing; the sides and
+      // back plain pink render, the windows on 莲目巷's side square dark lattice ones drawn by gongxiang.ts, church_2019_SE_h330,
+      // not the front's round-headed ones.)
+      // (Flat render of the towers' pink, no atlas: Facade.WallPlain's grime came out brown and streaky beside the clean
+      // towers, b2-ch-SE first proof.)
+      const front = b.lmf ?? 0, pinkWall = new THREE.Color(CHURCH_PINK);
+      addRing(builder, churchHallRing(b), 0, b.h, (e) => (e === front ? TINT.neutral : pinkWall), (e) => (e === front ? kind : Facade.None), seed);
+    } else addRing(builder, b.p, 0, b.h, TINT.neutral, () => kind, seed);
     if (b.g) {
-      addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, CHURCH.roof, seed, { pitch: 0.95, plainRidge: true }, detail);
+      // (乐群社会堂's broad gable between its towers, 12.9 m: 5 m of rise, as steep as the real one's under the towers'
+      // tops (church_2019_front_h79_up), not the 3.8 m the steep roofs stop at; its cross on that apex. B245.)
+      const pink = look === CivicLook.ChurchPink, pinkRise = 5.0;
+      addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, CHURCH.roof, seed, { pitch: 0.95, plainRidge: true, ...(pink ? { minRise: pinkRise, sideEaves: -0.1 } : {}) }, detail);
       // The cross on the front gable: the end of the ridge nearest the front edge's middle.
       const [gx, gy, ga, ghl, ghw] = b.g;
       const e = (b.lmf ?? 0) * 2, n = b.p.length;
       const fx = (b.p[e % n] + b.p[(e + 2) % n]) / 2, fy = (b.p[(e + 1) % n] + b.p[(e + 3) % n]) / 2;
       const sg = (fx - gx) * Math.cos(ga) + (fy - gy) * Math.sin(ga) >= 0 ? 1 : -1;
-      addCross(detail, gx + Math.cos(ga) * ghl * sg, gy + Math.sin(ga) * ghl * sg, b.h + ghw * 0.95, ga + Math.PI / 2, 2.0, look === CivicLook.ChurchPink ? CHURCH.crossRed : CHURCH.cross);
+      addCross(detail, gx + Math.cos(ga) * ghl * sg, gy + Math.sin(ga) * ghl * sg, b.h + (pink ? Math.max(Math.min(ghw * 0.95, 3.8), pinkRise) : ghw * 0.95), ga + Math.PI / 2, 2.0, pink ? CHURCH.crossRed : CHURCH.cross);
     } else {
       addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
       addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);

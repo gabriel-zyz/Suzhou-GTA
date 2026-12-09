@@ -35,8 +35,8 @@ const NO_WAITING = new Set(['吉由巷', '旧学前', '富仁坊巷']);
  */
 const KERB_PARKING = new Set(['锦帆路', '庆元坊']);
 /** Medium class in the data, really paved in granite from shopfront to shopfront like the shopping
- * streets, and still driven one way (宫巷 from 观前街 to 干将路: 百度全景 2016, 2019, one-way sign and
- * parked cars at the 干将路 end). Cars keep the class; the surface is the pedestrian street's, and the width
+ * streets, and still driven one way (宫巷: 百度全景 2016, 2019, one-way signs and parked cars at the 干将路 end; the
+ * 干将路 end is entered northward, its 单行线 sign 2019-04, B245). Cars keep the class; the surface is the pedestrian street's, and the width
  * its pedestrian end's (the data's 4.8 m leaves 7 m of paving; the photos show about 9 between the shops). */
 const PAVED_CAR_STREETS = { 宫巷: 12, 仓街: 7 };
 /**

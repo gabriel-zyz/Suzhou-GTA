@@ -54,7 +54,7 @@ export const Facade = {
   ToiletSide: 39, // the new one's ends and back: the same wall and plinth, a small high window
   Substation: 40, // a transformer room's front (配电房, 平家巷): grey brick, a rusty steel double door, louvres, the 高压危险 sign
   ChurchGrey: 41, // the old churches of grey brick (圣约翰堂, 使徒堂, 天主堂): tall round-headed windows of coloured glass ringed in red brick, buttresses
-  ChurchPink: 42, // 乐群社会堂 on 宫巷: pink-buff render, pointed lancet windows in white surrounds
+  ChurchPink: 42, // 乐群社会堂 on 宫巷: orange-pink render, round-headed windows in white surrounds (B245)
   ChurchRed: 43, // red brick (救世堂, 苏州中学's 红楼): round-headed windows with white keystones and sills
   SilkStone: 44, // 苏州丝绸博物馆: pale grey stone in horizontal bands of light and dark, narrow vertical slits of glass
   GlassWall: 45, // a whole glass curtain wall, dark blue-grey panes in silver mullions on every storey (美罗商城 on 人民路, the ONLY mall at 临顿路; ISSUES B105)
@@ -209,7 +209,8 @@ export const FACADE_LAYOUT: Record<number, Layout> = {
   [Facade.ToiletSide]: { bay: 3.8, ground: 3.2, upper: 3.2, rowGround: Row.ToiletSide, rowUpper: Row.ToiletSide },
   [Facade.Substation]: { bay: 3.6, ground: 3.0, upper: 3.0, rowGround: Row.Substation, rowUpper: Row.Substation },
   [Facade.ChurchGrey]: { bay: 3.6, ground: 4.6, upper: 4.2, rowGround: Row.ChurchGrey, rowUpper: Row.ChurchGrey },
-  [Facade.ChurchPink]: { bay: 3.4, ground: 4.6, upper: 4.2, rowGround: Row.ChurchPink, rowUpper: Row.ChurchPink },
+  // (Its towers four storeys in 13.5 m, a window a storey on each face 3.3 m across: church_2019_front_h79_up, B245.)
+  [Facade.ChurchPink]: { bay: 3.3, ground: 3.6, upper: 3.2, rowGround: Row.ChurchPink, rowUpper: Row.ChurchPink },
   [Facade.ChurchRed]: { bay: 3.4, ground: 3.8, upper: 3.6, rowGround: Row.ChurchRed, rowUpper: Row.ChurchRed },
   [Facade.SilkStone]: { bay: 4.0, ground: 4.0, upper: 4.0, rowGround: Row.SilkStone, rowUpper: Row.SilkStone },
   [Facade.GlassWall]: { bay: 4.2, ground: 4.5, upper: 4.0, rowGround: Row.ShopGround, rowUpper: Row.GlassWall },
@@ -2811,12 +2812,15 @@ Object.assign(PAINTERS, {
     g.fillStyle = '#9a9792';
     g.fillRect(x, y + S - 16, S, 16);
   },
-  [Row.ChurchPink]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
-    plaster(g, x, y, S, S, rng, 0.25, '#e2bfae');
-    if (v === 3) { g.fillStyle = '#d6ad9b'; g.fillRect(x + 108, y, 40, S); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x + 146, y, 3, S); }
-    else churchWindow(g, x + 96, y + 30, 64, S - 66, true, '#f1ece2', rng);
-    g.fillStyle = '#c9a493';
-    g.fillRect(x, y + S - 18, S, 18);
+  // (乐群社会堂, 百度全景 2019-04 church_2019_front_h79, _SW_h50; B245: every window and door a round arch, not pointed, in a
+  // white surround; the render an orange flesh-pink; no buttresses.)
+  [Row.ChurchPink]: (g: Ctx, x: number, y: number, _v: number, rng: Rng) => {
+    plaster(g, x, y, S, S, rng, 0.25, '#e6b597');
+    churchWindow(g, x + 98, y + 44, 60, S - 96, false, '#f3eee4', rng);
+    g.fillStyle = '#f3eee4';
+    g.fillRect(x + 90, y + S - 54, 76, 6);
+    g.fillStyle = '#d9a587';
+    g.fillRect(x, y + S - 10, S, 10);
   },
   [Row.ChurchRed]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     brickWall(g, x, y, S, S, rng, [150, 66, 50], '#7a4a3e');

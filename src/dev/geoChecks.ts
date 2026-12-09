@@ -4,9 +4,11 @@
 // the same places as it did there, 11-08).
 import { BAND_OUT, LANTERN_HEAD, ballShutRoads, beijuBalls, beijuCladding, beijuTowers, TOWER_CLEAR, TOWER_R } from '../world/beiju';
 import { cornerHorns, cornerRoofs, eastLanternSpots, eastTallHeads, taijianSignSpots } from '../world/taijian';
-import { RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
-import { archwayColliders } from '../world/archways';
-import { Amenity } from '../world/amenities';
+import { CivicLook, FIND_STRIDE, RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
+import { archwayColliders, gongxiangGateCount, gongxiangPieces } from '../world/archways';
+import { churchFront, galleryRuns, GALLERY, porchRing, northCurls, isNorthRow, isChurchShop, gongxiangMouth, mouthPanel, oneWaySignAt, sideWindows, ONE_WAY_SIGN, type GalleryRun as GalleryRunT } from '../world/gongxiang';
+import { guideTexts } from '../world/guideTexts';
+import { Amenity, GUIDE_CELLS } from '../world/amenities';
 import { walkWidth } from '../world/pavements';
 import { FindKind } from '../world/streetFinds';
 import { APRON } from '../world/surfaceLevels';
@@ -785,6 +787,182 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
       if (corners > 1) flag(r[0], r[1], `一排石球拐了 ${corners} 次`);
     }
     return { value: bad.length, detail: [`塔 ${placed?.towers.length ?? 0} 座，东段灯笼 ${L.length / 3} 盏，竖招牌 ${signSpots.length} 块，高杆灯头 ${heads.length} 个，五芳斋四坡顶 ${roofs.length} 栋（翘角 ${horns.length} 只、翘起的檐口 ${horns.eaves.length} 段），石球 ${rows.map((r) => r.length / 2).join('/')} 颗`, ...why, ...(bad.length ? [places(bad)] : [])] };
+  });
+  // B245：宫巷二级地标的件互相让开，别处不变。牌坊六根柱和两段实墙不压房子、不在车行道、不碰招牌和店门雨篷、不压路灯电线杆设施树
+  // 和扫街补的件；乐群社会堂的两座塔、门廊台阶不碰别家楼、不挂别家招牌，门廊里没有杆和设施，台阶停在栏杆前，栏杆不穿楼；北段二楼
+  // 外廊不穿招牌、不碰别家楼、不套路灯电线杆。只有一座牌坊画成宫巷牌坊，粉色教堂墙只有这一座和它两座塔，外廊只在 E5 宫巷 20、33。
+  // 带自测：把一栋假楼放进牌坊、一块假招牌挂进外廊、一根假杆插进门廊、一座塔挪进别家楼，各自要报出来，报不出来算一处。
+  await check('gx-clear', () => {
+    // (runsOf: the galleries as drawn on the real map, so a sign added by the self-test is measured against them, not cut round.)
+    const gxRun = (W: WorldData, runsOf: GalleryRunT[] = galleryRuns(W)) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 12) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+        const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+        return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      };
+      const inRing = (p: number[], x: number, y: number) => { let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
+      const ringD = (p: number[], x: number, y: number) => { if (inRing(p, x, y)) return 0; let d = Infinity; for (let k = 0; k < p.length; k += 2) d = Math.min(d, segD(x, y, p[k], p[k + 1], p[(k + 2) % p.length], p[(k + 3) % p.length])); return d; };
+      /** Sample points of a ring: its corners, edge midpoints, centre. */
+      const samples = (p: number[]) => { const o: [number, number][] = []; let cx = 0, cy = 0; const n = p.length / 2; for (let k = 0; k < p.length; k += 2) { o.push([p[k], p[k + 1]], [(p[k] + p[(k + 2) % p.length]) / 2, (p[k + 1] + p[(k + 3) % p.length]) / 2]); cx += p[k] / n; cy += p[k + 1] / n; } o.push([cx, cy]); return o; };
+      const ringsClose = (a: number[], b: number[], gap: number) => samples(a).some(([x, y]) => ringD(b, x, y) < gap) || samples(b).some(([x, y]) => ringD(a, x, y) < gap);
+      const S = W.signs ?? [];
+      const signNear = (p: number[], gap: number) => { for (let i = 0; i + 7 < S.length; i += 8) for (const k of [0, 0.5, 1]) { const x = S[i] + (S[i + 2] - S[i]) * k, y = S[i + 1] + (S[i + 3] - S[i + 1]) * k; if (ringD(p, x, y) < gap) return [x, y]; } return null; };
+      const posts: [number, number][] = [];
+      for (const [list, st] of [[W.poles ?? [], 4], [W.lamps, 3], [W.lanterns ?? [], 3], [W.amenities ?? [], 5]] as const) for (let i = 0; i + 1 < list.length; i += st) posts.push([list[i], list[i + 1]]);
+      const trees: [number, number][] = [];
+      for (let i = 0; i + 1 < W.trees.length; i += TREE_STRIDE) trees.push([W.trees[i], W.trees[i + 1]]);
+      const F = W.finds ?? [];
+      // 牌坊.
+      const nGate = gongxiangGateCount(W);
+      if (nGate !== 1) flag(0, 0, `画成宫巷牌坊的 ${nGate} 座（要 1 座）`);
+      for (const piece of gongxiangPieces(W)) {
+        const [cx, cy] = samples(piece).at(-1)!;
+        W.buildings.forEach((b) => { if (ringsClose(piece, b.p, 0.3)) flag(cx, cy, '牌坊压房子'); });
+        if (samples(piece).some(([x, y]) => carriagewayAt(x, y, 0))) flag(cx, cy, '牌坊在车行道上');
+        const sg = signNear(piece, 0.3);
+        if (sg) flag(sg[0], sg[1], '牌坊碰招牌');
+        for (const [x, y] of posts) if (ringD(piece, x, y) < 0.4) flag(x, y, '牌坊压杆或设施');
+        for (const [x, y] of trees) if (ringD(piece, x, y) < 0.5) flag(x, y, '牌坊压树');
+        for (let i = 0; i + FIND_STRIDE - 1 < F.length; i += FIND_STRIDE) for (const k of [0, 0.25, 0.5, 0.75, 1]) { const x = F[i] + (F[i + 2] - F[i]) * k, y = F[i + 1] + (F[i + 3] - F[i + 1]) * k; if (ringD(piece, x, y) < 0.2) { flag(x, y, '牌坊压扫街补的件'); break; } }
+        for (const sh of g.shops?.list ?? []) for (const a of [sh.open0 - 0.45, (sh.open0 + sh.open1) / 2, sh.open1 + 0.45]) for (const d of [0, 0.85, 1.7]) {
+          const x = sh.cx + sh.ux * a + sh.nx * d, y = sh.cy + sh.uy * a + sh.ny * d;
+          if (W === world && ringD(piece, x, y) < 0.2) flag(x, y, '牌坊碰店门或雨篷');
+        }
+      }
+      // 乐群社会堂.
+      const pinks = W.buildings.filter((b) => b.lm === CivicLook.ChurchPink).length, pinkTowers = W.buildings.filter((b) => b.lm === CivicLook.Tower && b.lmf === 1).length;
+      if (pinks !== 1 || pinkTowers !== 2) flag(0, 0, `粉色教堂 ${pinks} 栋、粉塔 ${pinkTowers} 座（要 1、2）`);
+      const c = churchFront(W), porch = porchRing(W);
+      if (!c || !porch) flag(0, 0, '乐群社会堂正面没找到');
+      else {
+        const own = new Set(W.buildings.filter((b) => b.lm === CivicLook.ChurchPink || (b.lm === CivicLook.Tower && b.lmf === 1)));
+        const towers = W.buildings.filter((b) => b.lm === CivicLook.Tower && b.lmf === 1);
+        for (const part of [...towers.map((b) => b.p), porch]) {
+          const [cx, cy] = samples(part).at(-1)!;
+          for (const b of W.buildings) if (!own.has(b) && ringsClose(part, b.p, 0.2)) flag(cx, cy, '教堂塔或门廊碰别家楼');
+          const sg = signNear(part, 0.4);
+          if (sg) flag(sg[0], sg[1], '教堂塔或门廊碰招牌');
+        }
+        for (const [x, y] of [...posts, ...trees]) if (ringD(porch, x, y) < 0.4) flag(x, y, '门廊台阶上有杆、设施或树');
+        let rail = 0;
+        for (let i = 0; i + FIND_STRIDE - 1 < F.length; i += FIND_STRIDE) {
+          if (F[i + 4] !== FindKind.LowWall || F[i + 5] !== 3) continue;
+          rail++;
+          for (const k of [0, 0.25, 0.5, 0.75, 1]) {
+            const x = F[i] + (F[i + 2] - F[i]) * k, y = F[i + 1] + (F[i + 3] - F[i + 1]) * k;
+            if (W.buildings.some((b) => ringD(b.p, x, y) < 0.15)) { flag(x, y, '教堂栏杆穿楼'); break; }
+            if (ringD(porch, x, y) < 0.15) { flag(x, y, '台阶伸进栏杆'); break; }
+          }
+        }
+        if (!rail) flag(c.ax, c.ay, '教堂前没有粉柱铁栏杆');
+      }
+      // 北段外廊.
+      const runs = runsOf;
+      const rows = new Set(runs.map((r) => W.buildings[r.bi].tr));
+      if (rows.size !== 2 || runs.some((r) => W.buildings[r.bi].tc !== 'E5')) flag(0, 0, `外廊在 ${[...rows].join('、') || '没有楼'}（要 E5 宫巷:20、宫巷:33）`);
+      for (const r of runs) {
+        const D = GALLERY.depth + 0.1;
+        const P = (t: number, n: number) => [r.ax + r.ux * t + r.nx * n, r.ay + r.uy * t + r.ny * n];
+        const ring = [...P(r.t0, 0.05), ...P(r.t1, 0.05), ...P(r.t1, D), ...P(r.t0, D)];
+        const [mx, my] = P((r.t0 + r.t1) / 2, D / 2);
+        for (let i = 0; i + 7 < S.length; i += 8) {
+          const z0 = S[i + 4], z1 = z0 + S[i + 5];
+          if (z1 <= GALLERY.floor - 0.16 || z0 >= GALLERY.floor + GALLERY.rail) continue;
+          for (const k of [0, 0.5, 1]) { const x = S[i] + (S[i + 2] - S[i]) * k, y = S[i + 1] + (S[i + 3] - S[i + 1]) * k; if (inRing(ring, x, y)) { flag(x, y, '外廊穿招牌'); break; } }
+        }
+        W.buildings.forEach((b, bi) => { if (bi !== r.bi && ringsClose(ring, b.p, 0.15)) flag(mx, my, '外廊碰别家楼'); });
+        for (const [x, y] of posts) if (ringD(ring, x, y) < 0.3) flag(x, y, '外廊套着杆或设施');
+      }
+      // 第二批：塔顶只这两座（b.tf）；粉店只一栋；翘檐只在北段两排、翘角不伸到别家楼上。
+      const tf = W.buildings.filter((b) => b.tf).length;
+      if (tf !== 2) flag(0, 0, `平顶塔 ${tf} 座（要 2）`);
+      const shops = W.buildings.filter((b) => isChurchShop(b)).length;
+      if (shops !== 1) flag(0, 0, `粉色小店 ${shops} 栋（要 E6 宫巷:18 一栋）`);
+      const curls = northCurls(W), curlRows = new Set(curls.map((r) => W.buildings[r.bi].tr));
+      if (curls.length !== 2 || W.buildings.filter((b) => isNorthRow(b)).length !== 2) flag(0, 0, `翘檐的楼 ${curls.length} 栋、${[...curlRows].join('、')}（要 E5 宫巷:20、33）`);
+      for (const r of curls) {
+        if (!r.tips.length) flag(W.buildings[r.bi].p[0], W.buildings[r.bi].p[1], `${W.buildings[r.bi].tr} 一个翘起的屋角也没有`);
+        for (const t of r.tips) W.buildings.forEach((b, bi) => { if (bi !== r.bi && ringD(b.p, t.tip[0], t.tip[1]) < 0.3) flag(t.tip[0], t.tip[1], '翘角伸到别家楼上'); });
+      }
+      // 教堂莲目巷面的方窗：窗外 0.2 m 不在别家楼里，0.4 m 内没有招牌。
+      for (const w of sideWindows(W)) {
+        const x = w.ox + w.ux * w.t + w.nx * 0.2, y = w.oy + w.uy * w.t + w.ny * 0.2;
+        if (W.buildings.some((b) => b.lm !== CivicLook.ChurchPink && !(b.lm === CivicLook.Tower && b.lmf === 1) && inRing(b.p, x, y))) flag(x, y, '教堂侧窗开进别家楼');
+        if (signNear([x - 0.6, y - 0.6, x + 0.6, y - 0.6, x + 0.6, y + 0.6, x - 0.6, y + 0.6], 0.4)) flag(x, y, '教堂侧窗碰招牌');
+      }
+      // 南段东边停的车：在路边车位里（离路中线 half−2.2 到 half−0.9）、不压树杆设施和楼、互不重叠，至少 5 辆。
+      const m = gongxiangMouth(W);
+      if (!m) flag(0, 0, '宫巷南口没找到');
+      else {
+        const V = W.vehicles, cars: [number, number, number][] = [];
+        for (let i = 0; i + 4 < V.length; i += 5) {
+          const dx = V[i] - m.x, dy = V[i + 1] - m.y, t = dx * m.ux + dy * m.uy, o = dx * m.nx + dy * m.ny;
+          if (t > -1 && t < 75 && o > 2 && o < m.half + 1) cars.push([V[i], V[i + 1], V[i + 2]]);
+        }
+        if (cars.length < 5) flag(m.x, m.y, `南段东边只停了 ${cars.length} 辆车（要 5 辆以上）`);
+        cars.forEach(([x, y, a], k) => {
+          const o = (x - m.x) * m.nx + (y - m.y) * m.ny;
+          if (o < m.half - 2.2 || o > m.half - 0.9) flag(x, y, `停的车不在车位里（离中线 ${o.toFixed(2)} m）`);
+          const ca = Math.cos(a), sa = Math.sin(a), inCar = (px: number, py: number, pad: number) => { const u = (px - x) * ca + (py - y) * sa, v = -(px - x) * sa + (py - y) * ca; return Math.abs(u) < 2.35 + pad && Math.abs(v) < 0.9 + pad; };
+          for (const [px, py] of [...posts, ...trees]) if (inCar(px, py, 0.15)) flag(px, py, '停的车压树、杆或设施');
+          for (const [u, v] of [[2.3, 0.85], [2.3, -0.85], [-2.3, 0.85], [-2.3, -0.85], [0, 0]]) { const px = x + ca * u - sa * v, py = y + sa * u + ca * v; if (W.buildings.some((b) => inRing(b.p, px, py))) { flag(px, py, '停的车压楼'); break; } }
+          cars.forEach(([x2, y2], j) => { if (j > k && Math.hypot(x2 - x, y2 - y) < 4.8) flag(x, y, '停的车互相重叠'); });
+        });
+        // 单行线牌：不在车行道上，离杆、设施、树、停的车至少 0.5 m。
+        const at = oneWaySignAt(W)!;
+        if (carriagewayAt(at[0], at[1], 0)) flag(at[0], at[1], '单行线牌在车行道上');
+        for (const [x, y] of [...posts, ...trees]) if (Math.hypot(x - at[0], y - at[1]) < 0.5) flag(x, y, '单行线牌碰杆、设施或树');
+        for (const [x, y] of cars) if (Math.hypot(x - at[0], y - at[1]) < 1.6) flag(x, y, '单行线牌碰停的车');
+        void ONE_WAY_SIGN;
+        // 口上的菱形嵌石：整块在宫巷的路面里，不伸进干将路的车道（离干将东路中线超过半宽）。
+        const gj = W.names.indexOf('干将东路');
+        for (const [x, y] of mouthPanel(W)) {
+          if ((x - m.x) * m.nx + (y - m.y) * m.ny > m.half) flag(x, y, '菱形嵌石伸出宫巷路面');
+          for (const r of W.roads) if (r.n === gj) for (let k = 0; k + 3 < r.p.length; k += 2) if (segD(x, y, r.p[k], r.p[k + 1], r.p[k + 2], r.p[k + 3]) < r.w / 2) { flag(x, y, '菱形嵌石伸进干将路'); break; }
+        }
+      }
+      // 指路牌：每块的字是「左|直|右」，不是路名牌的「名|拼音|ns」，不全空；不同的字不超过图集的格数（超了就落回机柜面）。
+      const A = W.amenities ?? [], T = W.kitTexts ?? [], gt = guideTexts(W), faces = new Set<string>();
+      for (let i = 0; i + 4 < A.length; i += 5) {
+        if (A[i + 3] !== Amenity.Guide) continue;
+        const t = gt.get(i / 5) ?? T[A[i + 4]] ?? '', parts = t.split('|');
+        faces.add(t);
+        if (parts.length !== 3 || /^(ns|ew)$/.test(parts[2])) flag(A[i], A[i + 1], `指路牌写的是路名牌的字「${t}」`);
+        else if (!parts.some((q) => q)) flag(A[i], A[i + 1], '指路牌一个路名也没有');
+      }
+      if (faces.size > GUIDE_CELLS.cols * GUIDE_CELLS.rows) flag(0, 0, `指路牌 ${faces.size} 种字，图集只有 ${GUIDE_CELLS.cols * GUIDE_CELLS.rows} 格`);
+      return { bad, why, runs: runs.length, pieces: gongxiangPieces(W).length, faces: faces.size, tips: curls.map((r) => `${W.buildings[r.bi].tr} ${r.tips.length}`).join('、'), windows: sideWindows(W).length };
+    };
+    const real = gxRun(world);
+    // 自测：故意改坏四处，每处都要报。
+    const tests: [string, () => WorldData][] = [];
+    const pieces = gongxiangPieces(world), runs = galleryRuns(world), porch = porchRing(world);
+    if (pieces.length) { const p = pieces[2]; tests.push(['假楼放进牌坊', () => ({ ...world, buildings: [...world.buildings, { p: p.map((v, k) => v + (k % 2 ? 0.1 : 0.1)), h: 6 } as WorldData['buildings'][number]] })]); }
+    if (runs.length) { const r = runs[0], t = (r.t0 + r.t1) / 2; tests.push(['假招牌挂进外廊', () => ({ ...world, signs: [...(world.signs ?? []), r.ax + r.ux * t, r.ay + r.uy * t, r.ax + r.ux * t + r.nx * 0.5, r.ay + r.uy * t + r.ny * 0.5, 2.9, 1.6, 0, 0] })]); }
+    if (porch) tests.push(['假杆插进门廊', () => ({ ...world, poles: [...(world.poles ?? []), (porch[0] + porch[4]) / 2, (porch[1] + porch[5]) / 2, 0, 0] })]);
+    { const ti = world.buildings.findIndex((b) => b.lm === CivicLook.Tower && b.lmf === 1), other = world.buildings.find((b) => b.tr === '宫巷:18' && b.tc === 'E6');
+      if (ti >= 0 && other) { const t = world.buildings[ti], dx = other.p[0] - t.p[0], dy = other.p[1] - t.p[1]; tests.push(['塔挪进别家楼', () => ({ ...world, buildings: world.buildings.map((b, i) => (i === ti ? { ...b, p: b.p.map((v, k) => v + (k % 2 ? dy : dx)) } : b)) })]); } }
+    // 第二批的自测：多一座平顶塔、北段之外多一排翘檐、翘角底下塞一栋矮楼、停的车边上种一棵树、单行线牌底下插一根杆、
+    // 一块指路牌一个路名也没有。
+    { const t = world.buildings.find((b) => b.tf); if (t) tests.push(['多一座平顶塔', () => ({ ...world, buildings: [...world.buildings, { ...t, p: t.p.map((v, k) => v + (k % 2 ? 30 : 30)) }] })]); }
+    { const r = world.buildings.find((b) => isNorthRow(b)); if (r) tests.push(['北段之外多一排翘檐', () => ({ ...world, buildings: [...world.buildings, { ...r, p: r.p.map((v, k) => v + (k % 2 ? 40 : 40)), g: r.g ? ([r.g[0] + 40, r.g[1] + 40, r.g[2], r.g[3], r.g[4], r.g[5]] as typeof r.g) : r.g }] })]); }
+    { const tip = northCurls(world)[0]?.tips[0]?.tip; if (tip) tests.push(['翘角底下塞一栋矮楼', () => ({ ...world, buildings: [...world.buildings, { p: [tip[0] - 0.2, tip[1] - 0.2, tip[0] + 0.2, tip[1] - 0.2, tip[0] + 0.2, tip[1] + 0.2, tip[0] - 0.2, tip[1] + 0.2], h: 2.5 } as WorldData['buildings'][number]] })]); }
+    { const m = gongxiangMouth(world); const V = world.vehicles; let car: number[] | null = null;
+      if (m) for (let i = 0; i + 4 < V.length && !car; i += 5) { const dx = V[i] - m.x, dy = V[i + 1] - m.y, t = dx * m.ux + dy * m.uy, o = dx * m.nx + dy * m.ny; if (t > -1 && t < 75 && o > 2 && o < m.half + 1) car = [V[i], V[i + 1]]; }
+      if (car) { const c = car; tests.push(['停的车边上种一棵树', () => ({ ...world, trees: [...world.trees, c[0] + 0.3, c[1], 1, 0, ...new Array(Math.max(0, TREE_STRIDE - 4)).fill(0)] })]); } }
+    { const at = oneWaySignAt(world); if (at) tests.push(['单行线牌底下插一根杆', () => ({ ...world, poles: [...(world.poles ?? []), at[0] + 0.2, at[1], 0, 0] })]); }
+    { const A = world.amenities ?? [], i = A.findIndex((v, k) => k % 5 === 3 && v === Amenity.Guide);
+      if (i >= 0) tests.push(['指路牌一个路名也没有', () => { const T = [...(world.kitTexts ?? []), '||'], B = [...A]; B[i + 1] = T.length - 1; return { ...world, kitTexts: T, amenities: B }; }]); }
+    { const pc = mouthPanel(world), gj = world.names.indexOf('干将东路');
+      if (pc.length && gj >= 0) { const [x, y] = pc[0]; tests.push(['干将路挪到嵌石上', () => ({ ...world, roads: [...world.roads, { ...world.roads.find((r) => r.n === gj)!, p: [x - 3, y, x + 3, y], w: 2 }] })]); } }
+    { const w = sideWindows(world)[0];
+      if (w) { const x = w.ox + w.ux * w.t + w.nx * 0.2, y = w.oy + w.uy * w.t + w.ny * 0.2; tests.push(['侧窗外塞一栋楼', () => ({ ...world, buildings: [...world.buildings, { p: [x - 0.3, y - 0.3, x + 0.3, y - 0.3, x + 0.3, y + 0.3, x - 0.3, y + 0.3], h: 4 } as WorldData['buildings'][number]] })]); } }
+    const missed: string[] = [];
+    for (const [name, make] of tests) { const before = real.bad.length, r = gxRun(make(), runs); if (r.bad.length <= before) missed.push(name); }
+    if (tests.length < 12) missed.push(`自测只摆出 ${tests.length} 项（要 12 项）`);
+    const value = real.bad.length + missed.length;
+    return { value, detail: [`牌坊件 ${real.pieces} 块，外廊 ${real.runs} 段，翘角 ${real.tips}，侧窗 ${real.windows}，指路牌 ${real.faces} 种字，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...real.why, ...missed.map((m) => `自测没报：${m}`), ...(real.bad.length ? [places(real.bad)] : [])] };
   });
   await check('archway-posts', () => {
     const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));

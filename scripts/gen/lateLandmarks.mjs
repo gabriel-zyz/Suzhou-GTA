@@ -821,17 +821,25 @@ export function lateLandmarks(soFar) {
         // 莲目巷's pavement back, along 宫巷 (u runs south): the church's south side.
         let uS = null;
         for (let u = -20; u < 25 && uS == null; u += 0.25) { const [x, y] = G.at(u, W0 + 7), J = nearestOn('莲目巷', x, y); if (J && J.d < J.reach + 0.3) uS = u - 0.3; }
+        // (二级清单宫巷 12-09, B245; church_2019_front_h79_up, _SW_h50: the two towers stand forward of the gable and
+        // above it, the gable between them. The front takes the row up to the pink shop's south wall (宫巷 18, which
+        // the real one stands against), 12.9 m; the towers 3.3 m square stand 1.2 m before the gable's wall (past the
+        // 0.5 m its roof's end reaches out), 13.5 m (four storeys, frontage-check's 3.4 + 3 m); the roof's ridge runs
+        // back from 宫巷 whatever the box's sides (山墙朝街 on 宫巷, 檐口顺街 on 莲目巷), its eaves inside the towers.)
         if (uS != null) {
-          clearSite(rectRing(G, uS - 9, uS, W0 + 0.2, W0 + 14));
-          const body = placeBox(G, [uS - 8.4, uS, W0 + 4.6, W0 + 14], 7.5, { s: STYLE.CIVIC, lm: L2.CHURCH_PINK, n: nameIndex('宫巷基督教堂') }, ROOF.GABLE, false);
+          const UN = uS - 12.9, TW = 3.3, FT = W0 + 4.2, FB = W0 + 5.4, BK = W0 + 16;
+          clearSite(rectRing(G, UN - 0.2, uS, W0 + 0.2, BK + 0.4));
+          const body = placeBox(G, [UN, uS, FB, BK], 7.5, { s: STYLE.CIVIC, lm: L2.CHURCH_PINK, n: nameIndex('宫巷基督教堂') }, ROOF.GABLE, false);
           if (body) {
+            const [gx0, gy0] = G.at((UN + uS) / 2, (FB + BK) / 2);
+            body.g = [r1(gx0), r1(gy0), r3(G.ang + Math.PI / 2), r2((BK - FB) / 2), r2((uS - UN) / 2), ROOF.GABLE];
             body.lmf = lookToward('宫巷', body);
-            for (const [u0, u1] of [[uS - 8.4, uS - 5.4], [uS - 3, uS]]) {
-              const t = { cx: 0, cy: 0, ang: G.ang, hl: (u1 - u0) / 2, hw: 1.5 };
-              [t.cx, t.cy] = G.at((u0 + u1) / 2, W0 + 4.6 + 1.5);
-              addBuilding({ p: rectOfBox(t), h: 12.5, ns: 1, civic: true, s: STYLE.CIVIC, lm: L2.TOWER, lmf: 1, tf: 1 });
+            for (const [u0, u1] of [[UN, UN + TW], [uS - TW, uS]]) {
+              const t = { cx: 0, cy: 0, ang: G.ang, hl: (u1 - u0) / 2, hw: TW / 2 };
+              [t.cx, t.cy] = G.at((u0 + u1) / 2, FT + TW / 2);
+              addBuilding({ p: rectOfBox(t), h: 13.5, ns: 1, civic: true, s: STYLE.CIVIC, lm: L2.TOWER, lmf: 1, tf: 1 });
             }
-            civicKeepOut.push(rectRing(G, uS - 8.4, uS, W0 + 0.2, W0 + 4.4));
+            civicKeepOut.push(rectRing(G, UN, uS, W0 + 0.2, FT - 0.2));
             done.push('宫巷基督教堂');
           }
         }

@@ -74,6 +74,9 @@ export const SWEEP_FINDS = [
   ['balls', '富仁坊巷', [14, -77], [21, -76], { at: 'kerb' }],
   // 宫巷's P sign by the parked cars (#2); 阔巷's P sign, switch cabinets and red banner on the west wall (#2).
   ['psign', '宫巷', [228, -160], null, { at: 'back' }],
+  // (B245 第二批) 宫巷南段's east kerb bays full of cars nose to tail from 干将路 up to 莲目巷 (street_2019_south_h349,
+  // _lianmu_h169): in the 路面表's bays (东 -196..-118), not out in the one lane.
+  ['parked', '宫巷', [235, -188], [223.4, -125], { at: 'road', off: 0.35 }],
   ['psign', '阔巷', [52, -224], null, { at: 'back' }],
   ['cabinet', '阔巷', [52, -229], null, { at: 'kerb' }],
   ['banner', '阔巷', [51, -220], [51, -236], { n: 0, h: 1.9 }],

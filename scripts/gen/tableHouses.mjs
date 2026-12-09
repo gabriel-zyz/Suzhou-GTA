@@ -626,7 +626,9 @@ export function tableHouses(soFar) {
             // (「四坡」 in the 说明: a hip roof, four slopes and no gable end; 太监弄:8 and six others, B244 batch 5. It wins
             // over 翘: 五芳斋's 「青瓦四坡顶…檐角起尖翘角」 is a hip roof whose corners curl up, drawn over it by taijian.ts,
             // not hip-and-gable, B244 batch 7.)
-            const kind = /四坡/.test(r.说明) ? ROOF.HIP : /顶上[^，；。]*(翘角|起翘)/.test(r.说明) && r.朝向 !== '山墙朝街' ? ROOF.HIP_GABLE : ROOF.GABLE;
+            // (「屋角起翘」 too: 宫巷 north of 太监弄, KFC's and the east side's two-storey 仿古 rows, street_2016_north_h350,
+            // B245; it had read as a plain gable. Also 大儒巷 北34's small gate house in F5.)
+            const kind = /四坡/.test(r.说明) ? ROOF.HIP : /顶上[^，；。]*(翘角|起翘)|屋角起翘/.test(r.说明) && r.朝向 !== '山墙朝街' ? ROOF.HIP_GABLE : ROOF.GABLE;
             o.g = along ? [r1(cx), r1(cy), r3(F.ang), r2(hu), r2(hw), kind] : [r1(cx), r1(cy), r3(F.ang + Math.PI / 2), r2(hw), r2(hu), kind];
           }
           if (offCourts !== true && offCourts !== 'courts' && courts.length) {

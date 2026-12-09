@@ -54,6 +54,7 @@ import { buildXuanmiaoCourt, xuanmiaoShadeTrees, xuanmiaoWorship } from './world
 import { buildMeiluo } from './world/meiluo';
 import { buildTaijianSigns, clearEastEaves } from './world/taijian';
 import { beijuBalls, buildBeiju, makeRoomForTowers } from './world/beiju';
+import { buildGongxiang, gongxiangColliders } from './world/gongxiang';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
 import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangGate, buildPingjiangBackWalls, pingjiangSigns, pingjiangShadeTrees } from './world/pingjiang';
@@ -456,6 +457,7 @@ async function main(): Promise<void> {
   walls.addSolid(paved.colliders());
   // The stone archways' posts and the temple gates' piers round 观前街.
   walls.addSolid(archwayColliders(world));
+  walls.addSolid(gongxiangColliders(world)); // 乐群社会堂's porch and steps (gongxiang.ts, B245)
   walls.addSolid(civicColliders(world));
   // The old estates' bike sheds, waste points, parcel lockers and fitness machines (ISSUES B65). (The street
   // furniture first measured on the pavements as drawn, slid along or left out where it leaves no room: T28.)
@@ -618,6 +620,7 @@ async function main(): Promise<void> {
     buildMeiluo(world, (x, y) => terrain.heightAt(x, y)),
     buildTaijianSigns(world, (x, y) => terrain.heightAt(x, y), fronts.lanterns),
     beiju,
+    buildGongxiang(world, (x, y) => terrain.heightAt(x, y)),
     daoxiang,
     tileShop,
     buildEstateGatePlaques(world, anisotropy),
