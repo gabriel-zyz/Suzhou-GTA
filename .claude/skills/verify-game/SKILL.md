@@ -67,4 +67,4 @@ Useful handles on `window.__game` (exposed at the end of `src/main.ts`): `player
 node .claude/skills/verify-game/drive.mjs cleanup
 ```
 
-It kills only Chrome processes whose profile is a `suzhou-verify-*` dir and removes those dirs (each ~170 MB; piling up stops Chrome starting, ISSUES T16). A normal run no longer needs it: `drive.mjs` starts Chrome with `launchChrome` from `scripts/lib/chrome.mjs`, which removes the profile on exit, ^C or kill. Any ad-hoc headless script you write should do the same, never a bare `mkdtempSync` + `spawn`. It never touches `data/cache/verify/`, which keeps the evidence until you delete it.
+It kills only Chrome processes whose profile is a `suzhou-verify-*` dir and removes those dirs (each ~170 MB; piling up stops Chrome starting, ISSUES T16). A normal run doesn't need it: `drive.mjs` starts Chrome with `launchChrome` from `scripts/lib/chrome.mjs`, which removes the profile on exit, ^C or kill. Any ad-hoc headless script you write should do the same, never a bare `mkdtempSync` + `spawn`. It never touches `data/cache/verify/`, which keeps the evidence until you delete it.
