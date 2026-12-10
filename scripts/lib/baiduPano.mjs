@@ -149,7 +149,7 @@ export async function panoAt(x, y, year) {
   return { id: meta.ID ?? id, first: id, date: meta.Date ?? '', road: meta.Rname ?? '', off: Math.hypot(meta.X / 100 - mx, meta.Y / 100 - my), years, at };
 }
 
-/** One picture out of a panorama, cached under data/cache/pano/; returns its file. */
+/** One picture out of a panorama, cached under data/cache/pano/; returns its file. `fov` is the VERTICAL field of view (Baidu's `fovy`), not the horizontal: at 1024×640, 90 is about 116° across. */
 export async function panoShot(pid, heading, { fov = 90, pitch = -12, width = 768, height = 432 } = {}) {
   const h = ((heading % 360) + 360) % 360;
   const f = `${DIR}${pid}-${h | 0}-${fov}-${pitch}${width === 768 ? '' : `-${width}`}.jpg`;

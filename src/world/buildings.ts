@@ -21,6 +21,7 @@ import { RECESSED_FACE, WindowWallTrial } from './windowTrial';
 import { GLASS_SEED, REAL_DETAIL_SHADOWS, REAL_DIRT_GLSL, REAL_DIRT_ON, REAL_WINDOWS, REAL_WINDOW_GLSL, WALL_KNOB, WIN_KNOB, WALL_SHADE, WALL_TOP, WallShade, copingOver, eavesOver, realFootShade, realWallShade, shadeBand, shadeInto, shadeSide } from './realWalls';
 import { cornerRoofStyle } from './taijian';
 import { CHURCH_PINK, PINK_TINT, TOWER_TOP, churchHallRing, isChurchShop, isNorthRow } from './gongxiang';
+import { CANGLANG_HALL, CANGLANG_HALL_FLICK } from './canglang';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
 const LAMP_WALL = 1.6;
@@ -433,6 +434,8 @@ export interface RoofStyle {
   /** A hip-and-gable roof whose eaves curl up to its corners drawn elsewhere (gongxiang.ts, 宫巷 北段): no corner horns here,
    *  its ridge plain at the ends (B245 第二批). */
   curl?: boolean;
+  /** A hip-and-gable roof's corner horns this big (addFlick's size; default 1.1): a small hall's in step with it (B247 第三批). */
+  flick?: number;
   /**
    * An ordinary old house (民居), gable roofs only: pitched by `slope` (rise over the eave-to-ridge run) instead of
    * `pitch`, eaves out 0.55 m with a shadowed underside, darker tiles, a low ridge (art-style「民居坡顶」, ISSUES B133).
@@ -549,7 +552,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     // The hips stop halfway up at a vertical gable (山花) set back from the ends.
     // (A temple's corners, 玄妙观's, sweep up much higher than a garden hall's; a narrow row's, 宫巷 北段's 3 m deep
     // houses, smaller than a hall's, in step with its roof: B245.)
-    const temple = kind === RoofKind.DoubleHipGable || style.temple === true, flick = style.temple ? 2.1 : temple ? 1.6 : style.house === true ? Math.min(1.1, W * 0.22) : 1.1;
+    const temple = kind === RoofKind.DoubleHipGable || style.temple === true, flick = style.flick ?? (style.temple ? 2.1 : temple ? 1.6 : style.house === true ? Math.min(1.1, W * 0.22) : 1.1);
     // `half`: how far the gable stands in from the end, which is also how far up the slope the hips reach.
     const gx = Math.max(L - W * 0.5, L * 0.35), half = L - gx, midY = eaveY + (rise * half) / W;
     for (const sv of [1, -1]) {
@@ -846,6 +849,16 @@ const SANQING_UNDER = 791;
  * found): three's x and z of the middle and the reach (0: nothing lit). Only the hall's own faces (seeds 791–794).
  */
 const SANQING_FLOOD = { value: new THREE.Vector3(0, 0, 0) };
+/**
+ * Halls whose windows stay dark by night (沧浪亭's on the water, the garden shut: B247 第二批 第 10 项): up to four boxes,
+ * each map x, y, half length, half width (0: none), and its long axis's cos, sin in map space.
+ */
+const DARK_HALLS = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) };
+const DARK_HALL_DIRS = { value: [0, 1, 2, 3].map(() => new THREE.Vector2(1, 0)) };
+/** Sets DARK_HALLS (canglang.ts canglangClosedBoxes: [x, y, angle, half length, half width] each; past four ignored). */
+export function setDarkHalls(boxes: readonly (readonly [number, number, number, number, number])[]): void {
+  DARK_HALLS.value.forEach((v, i) => { const b = boxes[i]; v.set(b?.[0] ?? 0, b?.[1] ?? 0, b?.[3] ?? 0, b?.[4] ?? 0); DARK_HALL_DIRS.value[i].set(Math.cos(b?.[2] ?? 0), Math.sin(b?.[2] ?? 0)); });
+}
 /** The hall's front (the model's -y) as a world x, z direction: the floodlights stand in the court in front only. */
 const SANQING_FRONT = { value: new THREE.Vector2(0, 1) };
 /**
@@ -2357,6 +2370,9 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
     if (corner) style.plainRidge = true;
     // (宫巷 北段's two 仿古 rows: the eaves curl up to the corners, drawn by gongxiang.ts; no horns here, a plain ridge.)
     if (isNorthRow(b)) { style.plainRidge = true; style.curl = true; }
+    // (沧浪亭's 面水轩, a small hall 3.6 m high: its corners turn up a hand, not the 1.1 m horns of a big hall's, which by the
+    // bank read as a black spike half the roof long, blind looks b2 第 10 条; fulang_2019_h215_z45. B247 第三批.)
+    if (b.s === BuildingStyle.Garden && name === CANGLANG_HALL) style.flick = CANGLANG_HALL_FLICK;
     addPitchedRoof(builder, roofG, corner?.base ?? b.h, wallTint, gableKind, corner?.base != null ? TINT.roof[0] : pick(TINT.roof, index), seed, style, detail);
     return;
   }
@@ -2923,6 +2939,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     uRuiguangDim: RUIGUANG_DIM,
     uSanqingFlood: SANQING_FLOOD,
     uSanqingFront: SANQING_FRONT,
+    uDarkHalls: DARK_HALLS,
+    uDarkHallDirs: DARK_HALL_DIRS,
     uPanmenFlood: PANMEN_FLOOD,
     uPanmenWeather: PANMEN_WEATHER,
     uPanmenWater: PANMEN_WATER,
@@ -2961,6 +2979,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform float uRuiguangDim;
         uniform vec3 uSanqingFlood;
         uniform vec2 uSanqingFront;
+        uniform vec4 uDarkHalls[4];
+        uniform vec2 uDarkHallDirs[4];
         uniform vec3 uPanmenFlood;
         uniform vec4 uPanmenWeather;
         uniform vec4 uPanmenWater;
@@ -3306,7 +3326,13 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           // (Not 三清殿's doors, B201: the town's lit windows, white, warm and dark mixed, read as flats; the floodlight
           // lights them, one warm. Gated by the flood circle too: other houses whose seed lands on 794 keep their windows.)
           bool sanqingDoor = abs(fseed - ${(SANQING_UNDER + 3).toFixed(1)}) < 0.5 && uSanqingFlood.z > 0.0 && distance(vLampW.xz, uSanqingFlood.xy) < uSanqingFlood.z;
-          if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant} && !sanqingDoor) {
+          bool darkHall = false;
+          for (int k = 0; k < 4; k++) {
+            vec2 dd = vec2(vLampW.x, -vLampW.z) - uDarkHalls[k].xy;
+            float al = dot(dd, uDarkHallDirs[k]), ac = dot(dd, vec2(-uDarkHallDirs[k].y, uDarkHallDirs[k].x));
+            if (uDarkHalls[k].z > 0.0 && abs(al) < uDarkHalls[k].z && abs(ac) < uDarkHalls[k].w) darkHall = true;
+          }
+          if (!paving && uNight > 0.001 && facadeKind != ${Facade.TradVacant} && !sanqingDoor && !darkHall) {
             vec3 lightTex = page2 ? textureGrad(uGlowMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb
               : textureGrad(uGlowMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).rgb;
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}

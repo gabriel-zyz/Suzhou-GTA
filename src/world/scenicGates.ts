@@ -109,7 +109,7 @@ interface Board { u: number; w: number; v: number; width: number; height: number
  * Draws one gate into a mesh builder (or none: then it only gathers its solid parts and boards), in its frame:
  * boxes, walls with openings cut, roofs, beams, all in the gate's own coordinates.
  */
-class Kit {
+export class Kit {
   /** Solid boxes [u0, u1, w0, w1, top] people and vehicles stop at. */
   readonly solids: number[][] = [];
   /** Lines [u0, u1, w] across openings: people pass, vehicles stop. */
@@ -274,7 +274,7 @@ class Kit {
 const rnd = (n: number): number => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
 /** A carved name board: `text` in gold (or `fg`) on dark lacquer framed in gold; `rtl` writes it right to left as old boards do. */
-function plaque(text: string, { bg = '#2a2420', fg = '#d6b25a', frame = '#b08a3e', rtl = true, font = KAI } = {}) {
+export function plaque(text: string, { bg = '#2a2420', fg = '#d6b25a', frame = '#b08a3e', rtl = true, font = KAI } = {}) {
   return (c: CanvasRenderingContext2D, W: number, H: number) => {
     c.fillStyle = bg;
     c.fillRect(0, 0, W, H);
@@ -384,7 +384,7 @@ function gardenPicture(c: CanvasRenderingContext2D, x: number, y: number, w: num
 }
 
 /** Lines of small grey print, as on notices and the long boards' text. */
-function printLines(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, colour = '#555', seed = 1): void {
+export function printLines(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, colour = '#555', seed = 1): void {
   c.fillStyle = colour;
   const lh = Math.max(4, h / 24);
   for (let yy = y; yy < y + h - lh; yy += lh * 1.6) c.fillRect(x, yy, w * (0.6 + rnd(seed + yy) * 0.4), lh * 0.55);
@@ -1003,20 +1003,283 @@ function shuangta(k: Kit): void {
   k.lion(6.1, -0.55);
 }
 
+// 沧浪亭 (二级清单「沧浪亭」, ISSUES B247; data/cache/landmarks/cl/pano/ gate_2022-01_h193_z40, _h192_z18_plaque,
+// gate_2019_h202_z20_plaque, gate_2022-09_h128_z45_W, overview_2022-01_h191): across the slab bridge, one flat white wall
+// set back from the water behind a raised stone landing (the garden's ground a few steps over the street), its coping a
+// row of small grey tiles over a light grey 枋子, a grey plinth; in its middle the door open in a dark brown frame under a
+// grey brick hood (几层砖叠出, its top course jutting out, its ends curled), a board let into the hood; no tiled hood, no
+// lattice windows. At its west end a square pier over the coping under a little tiled cap; at both ends a lower white wall
+// stepping down to the water, closing the landing. A slim tree and a clipped box ball either side of the door, a small
+// black-framed board on the wall west of it. The gate hall behind keeps under the coping: no roof seen from the street.
+// Sizes in CL_GATE (the bridge's level, the landing, the steps down inside: terrain.ts 沧浪亭 段, canglang.ts).
+const CL_WHITE = new THREE.Color('#efede7');
+const CL_FANG = new THREE.Color('#b4b1a9');
+const CL_PLINTH = new THREE.Color('#8b8a85');
+const CL_BRICK = new THREE.Color('#8e8d88');
+const CL_BRICK_DARK = new THREE.Color('#777671');
+const CL_DOORFRAME = new THREE.Color('#4a3424');
+const CL_LANDING_TOP = new THREE.Color('#8f8c84');
+export const CL_GATE = {
+  /**
+   * The wall's face from the gate's line (w), its thickness, the 枋子's foot (over the gate's ground: the landing is L of
+   * it), the 枋子's depth, the coping's rise. (gate_2022-01_h193_z40: the wall about 2.5 door frames' width over the
+   * landing, its 枋子 a quarter of a frame's width deep; b1's 3.45 m left no room for the hood, judges b1 第 1 项.)
+   */
+  face: 1.2, thick: 0.42, body: 4.88, fang: 0.36, rise: 0.36,
+  /** Its ends (u, west +), the west pier's width, the low end walls' tops. */
+  west: 5.2, east: -5.2, pier: 0.62, pierTop: 6.0, low: 2.5,
+  /** The door: half the opening, its height, the frame's width. */
+  door: { half: 0.78, h: 2.55, frame: 0.12 },
+  /**
+   * The grey brick hood (门罩) sitting on the door frame (gate_2022-01_h192_z18_plaque, _h193_z40 zoomed, 2019_h202_z20):
+   * its body half as wide as the frame's outer half and a ninth more, its top course (砖檐) 1.42 of it; its height (to
+   * the top course's top, the curls a little more) 0.75 of the frame's width; a strip of white wall over it to the 枋子.
+   */
+  hood: { body: 1.0, eave: 1.28, h: 1.32, curl: 0.14 },
+  /** The raised landing before the wall (top over the ground: just under the bridge deck's 0.63, terrain.ts CANGLANG_BRIDGE, which runs on over it), and the gate hall's depth behind it. */
+  landing: 0.6, depth: 4.6,
+  /** The gate hall's low roof behind the wall: its eave over the landing, and its ridge this far under the 枋子's foot. */
+  hall: { eave: 2.4, under: 0.3 },
+};
+export type ClGate = typeof CL_GATE;
+/** The end walls' rolled cap, and the dark line along its rim. */
+const CL_CAP = new THREE.Color('#939496');
+const CL_CAP_EDGE = new THREE.Color('#505153');
+
+/** The low end walls' foot under the landing's top (m): they stand on the landing, not down the bank (B247 第三批). */
+export const CL_END_FOOT = -0.02;
+/**
+ * The low end walls' top (gate_2019_h202_z40 x 700–805, gate_2022-01_h193_z40 x 840–960: one whole white wall, its front
+ * to the water up nearly to the top, the top falling a little from the wall's line and turning down over a small round
+ * shoulder): [w, v] from the back (w = face, v = landing + low) along a straight top falling to `corner` over the landing
+ * at the front's line (w −0.2, a hand in from the landing's edge at w −0.35), then a quarter round of radius `r` tangent
+ * to it ending upright on the front, which runs straight down to the foot. v over the gate's ground. (B247 第三批's
+ * cos^0.8 sweep down to 1.45 over the landing read as a dark arc hung in the air, judges' 复核; B247 复修.)
+ */
+export const CL_END_TOP = { wf: -0.2, corner: 2.18, r: 0.36 };
+export function clEndWall(C: ClGate = CL_GATE, K = CL_END_TOP): [number, number][] {
+  const D = C.face - K.wf, vb = C.landing + C.low, s = (vb - C.landing - K.corner) / D, k = Math.hypot(1, s);
+  // (x forward from the wall's line; the round's centre r behind the front and r under the top line.)
+  const cx = D - K.r, cy = vb - s * cx - K.r * k, a0 = Math.atan(s), xt = cx + K.r * Math.sin(a0), out: [number, number][] = [];
+  const NL = 6, NA = 8;
+  for (let i = 0; i < NL; i++) { const x = (xt * i) / NL; out.push([C.face - x, vb - s * x]); }
+  for (let j = 0; j <= NA; j++) { const a = a0 + ((Math.PI / 2 - a0) * j) / NA; out.push([C.face - (cx + K.r * Math.sin(a)), cy + K.r * Math.cos(a)]); }
+  return out;
+}
+
+/** An upright box in the gate's frame [u, w, v]. */
+export interface ClBox { u0: number; u1: number; w0: number; w1: number; v0: number; v1: number }
+/**
+ * One low end wall: its white body between ua and ub from `foot` up to `prof` (its top's curve, [w, v] from the wall's line
+ * to the front), its grey plinth, and its rolled cap: per point of `base` (the cap's own curve, normally prof) one closed
+ * cross-section ring [u, w, v] — the half-round over the top, a drip down each side a little out from the body, its
+ * underside back in to the body's face — whose edge from ring[inner] to ring[inner + 1] runs inside the body (not drawn).
+ */
+export interface ClEnd { ua: number; ub: number; foot: number; prof: [number, number][]; base: [number, number][]; cap: [number, number, number][][]; inner: number; plinth: ClBox }
+/**
+ * The parts of the gate's ends that stand on the landing: the two low end walls, the west pier's boxes (the one before the
+ * wall's face stands on the landing, the one behind on the garden's ground), its plinth, any flat dressed faces drawn down
+ * under the landing (none: the landing's ends are rubble, `sides`, drawn by canglang.ts with its front). canglang() draws
+ * from this and cl-clear measures it (B247 收尾).
+ */
+export interface ClGateParts { ends: ClEnd[]; pier: ClBox[]; plinths: ClBox[]; flats: ClBox[]; sides: { u: number; s: 1 | -1; w0: number; w1: number }[] }
+/** The end walls' cap: its rise over the top, how far it stands out past the body each side, its drip under the top (a thin grey rim, gate_2019_h202_z40; B247 复修 from 0.09 / 0.03 / 0.04). */
+export const CL_CAP_SIZE = { rise: 0.035, over: 0.02, drip: 0.02, M: 5 };
+/** Along / out-and-up unit vectors of a [w, v] curve at point i. */
+export function clCurveFrame(prof: [number, number][], i: number): { tw: number; tv: number; nw: number; nv: number } {
+  const N = prof.length - 1, j = Math.min(N, i + 1), h = Math.max(0, i - 1);
+  const dw = prof[j][0] - prof[h][0], dv = prof[j][1] - prof[h][1], l = Math.hypot(dw, dv) || 1;
+  return { tw: dw / l, tv: dv / l, nw: dv / l, nv: -dw / l };
+}
+/** A cap's rings over `base` between ua and ub (CL_CAP_SIZE); ring points: the arc j = 0..M (ub side to ua side), then the ua side's drip foot, its underside's inner end on the body, the ub side's likewise. */
+export function clCapRings(ua: number, ub: number, base: [number, number][], K = CL_CAP_SIZE): { cap: [number, number, number][][]; inner: number } {
+  const um = (ua + ub) / 2, hb = (ub - ua) / 2, hc = hb + K.over;
+  const cap = base.map((_, i) => {
+    const { nw, nv } = clCurveFrame(base, i), [w, v] = base[i];
+    const P = (s: number, n: number): [number, number, number] => [um + s, w + nw * n, v + nv * n];
+    const ring: [number, number, number][] = [];
+    for (let j = 0; j <= K.M; j++) { const a = (j / K.M) * Math.PI; ring.push(P(hc * Math.cos(a), K.rise * Math.sin(a))); }
+    ring.push(P(-hc, -K.drip), P(-hb, -K.drip), P(hb, -K.drip), P(hc, -K.drip));
+    return ring;
+  });
+  return { cap, inner: K.M + 2 };
+}
+export function clGateParts(C: ClGate = CL_GATE): ClGateParts {
+  const F = C.face, B = F + C.thick, L = C.landing, foot = L + CL_END_FOOT, prof = clEndWall(C), wf = prof[prof.length - 1][0];
+  const ends: ClEnd[] = [];
+  // (Both inside the landing's ends: b3's west one stood 2 cm past it, its plinth 6 cm, over the rubble.)
+  for (const [ua, ub] of [[C.east, C.east + 0.32], [C.west - 0.32, C.west]] as const) {
+    const { cap, inner } = clCapRings(ua, ub, prof);
+    ends.push({ ua, ub, foot, prof, base: prof, cap, inner, plinth: { u0: Math.max(C.east, ua - 0.04), u1: Math.min(C.west, ub + 0.04), w0: wf - 0.04, w1: F, v0: foot, v1: L + 0.3 } });
+  }
+  const pu0 = C.west - C.pier, pu1 = C.west;
+  return {
+    ends,
+    // (The pier before the wall's face stands on the landing; behind it, on the garden's ground like the wall.)
+    pier: [{ u0: pu0, u1: pu1, w0: F - 0.08, w1: F, v0: L - 0.02, v1: C.pierTop }, { u0: pu0, u1: pu1, w0: F, w1: B + 0.08, v0: -0.3, v1: C.pierTop }],
+    plinths: [{ u0: pu0 - 0.03, u1: pu1, w0: F - 0.11, w1: B + 0.11, v0: L - 0.02, v1: L + 0.42 }],
+    flats: [],
+    sides: [{ u: C.east, s: -1, w0: -0.35, w1: F }, { u: C.west, s: 1, w0: -0.35, w1: F }],
+  };
+}
+
+/** The gate hall's roof behind the wall: its eaves' line (w), ridge (w) and heights over the gate's ground, its u ends. */
+export function clHallRoof(C: ClGate = CL_GATE): { u0: number; u1: number; wa: number; wb: number; wm: number; eave: number; top: number } {
+  const w0 = C.east + 0.9, w1 = C.west - C.pier, wa = C.face + C.thick, wb = C.depth + 0.3;
+  // (Its east end in from the wall's: over the lower east step its ridge's end showed from aslant, clGateFaults.)
+  return { u0: w0 + 1.15, u1: w1 - 0.36, wa, wb, wm: (wa + wb) / 2, eave: C.landing + C.hall.eave, top: C.body - C.hall.under };
+}
+
+/**
+ * What is wrong with the gate's sizes (cl-clear, B247 第二批; its self-test hands it a bad copy): the hood not on the
+ * door frame, its top course not its widest, too wide or too narrow, too low or high for the frame, no white strip over
+ * it or none at all to the 枋子; the gate hall's roof seen over the wall from 沧浪亭街 (the bridge's foot, before the gate
+ * 8–15 m out, from aslant), with the eye 1.6 m over the street or the bridge.
+ */
+export function clGateFaults(C: ClGate = CL_GATE): string[] {
+  const out: string[] = [];
+  const L = C.landing, d = C.door, H = C.hood, frameTop = L + d.h + d.frame, outer = d.half + d.frame;
+  const hoodTop = frameTop + H.h, curlTop = hoodTop + H.curl;
+  if (H.body / outer < 1.05 || H.body / outer > 1.3) out.push(`门罩身宽是门框的 ${(H.body / outer).toFixed(2)} 倍（要 1.05–1.3）`);
+  if (H.eave / outer < 1.3 || H.eave / outer > 1.55) out.push(`门罩砖檐宽是门框的 ${(H.eave / outer).toFixed(2)} 倍（要 1.3–1.55）`);
+  if (H.eave <= H.body) out.push('门罩挑出的砖檐不在上沿（不比身宽）');
+  if (H.h / (2 * outer) < 0.6 || H.h / (2 * outer) > 0.95) out.push(`门罩高是门框宽的 ${(H.h / (2 * outer)).toFixed(2)} 倍（要 0.6–0.95）`);
+  const gap = C.body - curlTop;
+  if (gap < 0.04) out.push(`门罩顶顶到枋子（缝 ${gap.toFixed(2)} m）`);
+  if (gap > 0.3) out.push(`门罩顶和枋子之间白墙太宽（${gap.toFixed(2)} m）`);
+  // The hall's roof: every point of its ridge and eaves under the line from each eye over the wall's face (w = face, its
+  // top C.body + C.fang, the coping over it not counted; the east step and the walls past its ends L + C.low).
+  const R = clHallRoof(C), T = C.body + C.fang;
+  const eyes: [number, number, number][] = [];
+  for (const w of [-8, -10, -12, -15]) for (const u of [-6, -3, 0, 3, 6]) eyes.push([u, w, 1.6]);
+  for (const u of [-10, 10]) eyes.push([u, -10, 1.6]);
+  // (The bridge's top at its north end: 0.63 over the street, terrain.ts CANGLANG_BRIDGE; its foot 8.7 m out.)
+  for (const w of [-8.5, -6, -4, -2]) eyes.push([0, w, 0.63 + 1.6]);
+  const pts: [number, number, number][] = [];
+  for (let u = R.u0; u <= R.u1 + 1e-6; u += 0.5) pts.push([u, R.wm, R.top + 0.25], [u, R.wa, R.eave], [u, R.wb, R.eave]);
+  let seen = 0;
+  for (const [eu, ew, ev] of eyes) for (const [pu, pw, pv] of pts) {
+    const t = (C.face - ew) / (pw - ew), u = eu + (pu - eu) * t, v = ev + (pv - ev) * t;
+    if (t <= 0 || t >= 1) continue;
+    // (Over the wall, the pier, or past its ends over the low end walls: the gallery's and the round window's walls on
+    // beyond them are no lower.)
+    const w0 = C.east + 0.9, w1 = C.west - C.pier;
+    const top = u < C.east || u > C.west ? L + C.low : u < w0 ? L + C.low : u > w1 ? C.pierTop : T;
+    if (v > top) seen++;
+  }
+  if (seen) out.push(`门厅屋面从街上看得到（${seen} 条视线）`);
+  return out;
+}
 function canglang(k: Kit): void {
-  // The front wall over the bank with the door, a little tiled hood over it; the gate hall behind.
-  k.wall(-5.2, 5.2, 0, 0.42, 4.1, WHITE, Facade.WallPlain, [[0, 1.0, 2.75, false]]);
-  k.box(-5.2, 5.2, -0.06, 0.48, -0.05, 0.45, PLINTH);
-  for (const s of [-1, 1]) k.box(s > 0 ? 1.0 : -1.25, s > 0 ? 1.25 : -1.0, -0.08, 0.02, 0, 2.95, STONE_WARM, Facade.Granite);
-  k.box(-1.25, 1.25, -0.08, 0.02, 2.75, 2.95, STONE_WARM, Facade.Granite);
-  for (const s of [-1, 1]) k.beam([s * 1.45, 0, 3.0], [s * 1.45, -0.55, 3.45], 0.09, TIMBER);
-  k.roof(-1.95, 1.95, -0.85, 0.1, 3.45, 0.5, 0.3);
-  k.board({ u: 0, w: -0.012, v: 2.98, width: 1.6, height: 0.44, facing: -1, draw: plaque('滄浪亭', { bg: '#3a2f25', fg: '#d9c08a' }) });
-  for (const s of [-1, 1]) k.box(s > 0 ? 4.9 : -5.2, s > 0 ? 5.2 : -4.9, 0.42, 6.0, -0.05, 4.1, WHITE, Facade.WallPlain, true);
-  k.box(-5.2, 5.2, 0.42, 6.0, -0.05, 0.12, STONE, Facade.Granite);
-  for (const s of [-1, 1]) k.box(s * 2.6 - 0.15, s * 2.6 + 0.15, 2.0, 2.3, 0.12, 4.1, TIMBER);
-  k.roof(-5.6, 5.6, -0.4, 6.4, 4.1, 1.65, 0.5);
-  for (const s of [-1, 1]) k.board({ u: s * 3.2, w: -0.012, v: 1.35, width: 1.0, height: 1.0, facing: -1, draw: lattice('#5d5a54', '#d8d4ca', 20) });
+  const C = CL_GATE, F = C.face, B = F + C.thick, T = C.body + C.fang, L = C.landing;
+  const { half, h: dh, frame: fr } = C.door;
+  // The landing: dressed stone paving from the water's edge to the wall, the low walls at its ends; its face to the water
+  // is the bank's rubble (canglang.ts drawRubble, gate_2022-01_h193_z40: rubble under the gate as along the bank), no
+  // dressed edge course (judges b1 第 2 项).
+  k.quad([C.east, -0.35, L], [C.west, -0.35, L], [C.west, F, L], [C.east, F, L], CL_LANDING_TOP, UP, rect(Facade.Granite, k.seed, C.east, C.west, -0.35, F));
+  // (Its ends are rubble too, drawn with its front: clGateParts.sides, canglang.ts. b3's flat grey ends from 0.3 m under the
+  // street hung down past the rubble beside the end walls, cl-gate-W x 820–850; B247 收尾.)
+  const parts = clGateParts(C);
+  for (const q of parts.flats) k.box(q.u0, q.u1, q.w0, q.w1, q.v0, q.v1, CL_LANDING_TOP);
+  // The wall (u from the east end to the pier), its door, the plinth and the 枋子 a little proud.
+  const w0 = C.east + 0.9, w1 = C.west - C.pier;
+  k.wall(w0, w1, F, B, T, CL_WHITE, 0, [[0, half, L + dh, false]]);
+  k.box(w0, -half - fr, F - 0.04, B, L - 0.02, L + 0.42, CL_PLINTH);
+  k.box(half + fr, w1, F - 0.04, B, L - 0.02, L + 0.42, CL_PLINTH);
+  k.box(w0, w1, F - 0.05, B, C.body, T, CL_FANG);
+  // (tiledCoping runs along its frame's w = 0: the wall's middle line here.)
+  const mid = { ox: k.f.ox - k.f.uy * (F + C.thick / 2), oy: k.f.oy + k.f.ux * (F + C.thick / 2), ux: k.f.ux, uy: k.f.uy };
+  if (k.b) tiledCoping(k.b, mid, w0 - 0.02, w1 + 0.02, C.thick / 2 + 0.03, C.thick / 2 + 0.22, T - 0.02, C.rise, -1, [true, false]);
+  // The door: dark brown frame, the opening's reveals, open.
+  k.box(-half - fr, -half, F - 0.05, B + 0.02, L, L + dh + fr, CL_DOORFRAME);
+  k.box(half, half + fr, F - 0.05, B + 0.02, L, L + dh + fr, CL_DOORFRAME);
+  k.box(-half - fr, half + fr, F - 0.05, B + 0.02, L + dh, L + dh + fr, CL_DOORFRAME);
+  k.box(-half, half, F, B, L - 0.06, L, STONE_WARM, Facade.Granite);
+  // The grey brick hood sitting on the frame (gate_2022-01_h193_z40 zoomed, _h192_z18_plaque): a dark foot course, the
+  // panel with its board between dark brick edges, a moulding, three courses each stepping out further, and on top the
+  // widest course (砖檐) with its ends curled up; a strip of white wall between it and the 枋子.
+  const H = C.hood, hv = L + dh + fr, hb = H.body, he = H.eave, s = H.h / 1.32;
+  const course = (a: number, c: number, half2: number, out: number, col: THREE.Color) => k.box(-half2, half2, F - out, F, hv + a * s, hv + c * s, col);
+  course(0, 0.12, hb + 0.04, 0.1, CL_BRICK_DARK);
+  course(0.12, 0.74, hb, 0.07, CL_BRICK);
+  for (const sg of [-1, 1]) k.box(sg > 0 ? hb - 0.07 : -hb, sg > 0 ? hb : -hb + 0.07, F - 0.095, F - 0.07, hv + 0.12 * s, hv + 0.74 * s, CL_BRICK_DARK);
+  course(0.74, 0.82, hb + 0.04, 0.1, CL_BRICK_DARK);
+  course(0.82, 0.94, hb + 0.08, 0.13, CL_BRICK);
+  course(0.94, 1.06, hb + 0.13, 0.17, CL_BRICK_DARK);
+  course(1.06, 1.18, hb + 0.19, 0.22, CL_BRICK);
+  course(1.18, 1.32, he, 0.3, CL_BRICK_DARK);
+  // (The curls: at each end of the top course a block turned up, its outer corner higher, gate_2022-01_h192_z18_plaque.)
+  for (const sg of [-1, 1]) {
+    const a = sg * (he - 0.14), c = sg * he, top = hv + H.h, n = dir(k.f, 0, -1);
+    k.box(Math.min(a, c), Math.max(a, c), F - 0.3, F - 0.04, top, top + H.curl * 0.55, CL_BRICK_DARK);
+    k.tri([a, F - 0.3, top + H.curl * 0.55], [c, F - 0.3, top + H.curl * 0.55], [c + sg * 0.04, F - 0.3, top + H.curl], CL_BRICK_DARK, n);
+    k.tri([c, F - 0.04, top + H.curl * 0.55], [a, F - 0.04, top + H.curl * 0.55], [c + sg * 0.04, F - 0.04, top + H.curl], CL_BRICK_DARK, n.clone().negate());
+    k.quad([c, F - 0.3, top + H.curl * 0.55], [c, F - 0.04, top + H.curl * 0.55], [c + sg * 0.04, F - 0.04, top + H.curl], [c + sg * 0.04, F - 0.3, top + H.curl], CL_BRICK_DARK, dir(k.f, sg, 0));
+  }
+  // (The board's writing can't be read in any year's panorama: 滄浪亭 by the name, landmarks.md ③.)
+  k.board({ u: 0, w: F - 0.072, v: hv + 0.24 * s, width: 1.5, height: 0.38 * s, facing: -1, draw: plaque('滄浪亭', { bg: '#7d7c77', fg: '#2c2b28', frame: '#6c6b66' }) });
+  // The small black-framed board west of the door.
+  k.box(2.85, 3.25, F - 0.03, F, L + 1.62, L + 1.95, new THREE.Color('#1e1e1e'));
+  k.board({ u: 3.05, w: F - 0.032, v: L + 1.66, width: 0.32, height: 0.25, facing: -1, draw: (c, W, H2) => { c.fillStyle = '#e8e4da'; c.fillRect(0, 0, W, H2); printLines(c, W * 0.12, H2 * 0.15, W * 0.76, H2 * 0.7, '#444', 17); } });
+  // The west pier over the coping, its little tiled cap with curled ends.
+  const pu0 = C.west - C.pier, pu1 = C.west;
+  for (const q of parts.pier) k.box(q.u0, q.u1, q.w0, q.w1, q.v0, q.v1, CL_WHITE, 0, true);
+  for (const q of parts.plinths) k.box(q.u0, q.u1, q.w0, q.w1, q.v0, q.v1, CL_PLINTH);
+  k.box(pu0 - 0.03, pu1 + 0.03, F - 0.11, B + 0.11, C.pierTop - 0.25, C.pierTop, CL_FANG);
+  k.roof(pu0 - 0.28, pu1 + 0.28, F - 0.38, B + 0.38, C.pierTop, 0.34, 0.12, true, 0.45);
+  // The low walls at both ends, from the wall out to the landing's edge, standing on the landing (not down the bank's
+  // face: judges' blind looks b2, its grey foot hung down the rubble), their tops sweeping down toward the water under a
+  // rolled grey cap all along (gate_2022-01_h193_z40 x 60–200 and 840–960; b1–b2's flat black boards on each step read as
+  // boards stuck in the wall, judges b1 表外 2, b2 表外 3). B247 第三批; clEndWall gives the profile (cl-clear checks it).
+  for (const e of parts.ends) {
+    const { ua, ub, prof, foot, cap, inner } = e, N = prof.length - 1, wf = prof[N][0];
+    k.solids.push([ua, ub, wf, F, prof[0][1]]);
+    const nOf = (nw: number, nv: number) => dir(k.f, 0, 1).multiplyScalar(nw).add(UP.clone().multiplyScalar(nv));
+    // The body: its two faces from the foot up to the curve, its front, its top (under the cap).
+    for (let i = 0; i < N; i++) {
+      const [wa, va] = prof[i], [wb, vb] = prof[i + 1];
+      for (const [u, sg] of [[ua, -1], [ub, 1]] as const) k.quad([u, wa, foot], [u, wb, foot], [u, wb, vb], [u, wa, va], CL_WHITE, dir(k.f, sg, 0));
+      const { nw, nv } = clCurveFrame(prof, i);
+      k.quad([ua, wa, va], [ub, wa, va], [ub, wb, vb], [ua, wb, vb], CL_WHITE, nOf(nw, nv));
+    }
+    k.quad([ua, wf, foot], [ub, wf, foot], [ub, wf, prof[N][1]], [ua, wf, prof[N][1]], CL_WHITE, dir(k.f, 0, -1));
+    const p = e.plinth;
+    k.box(p.u0, p.u1, p.w0, p.w1, p.v0, p.v1, CL_PLINTH);
+    // The cap: a closed roll of grey lime sitting on the body, round over the top, a drip down each side just out from the
+    // face and its underside back in to the face (b3's rim stood 5 cm out with nothing under it), all along the sweep and
+    // closed at both ends.
+    const R = cap[0].length, um = (ua + ub) / 2;
+    for (let i = 0; i < N; i++) {
+      const { nw, nv } = clCurveFrame(e.base, i);
+      for (let j = 0; j < R; j++) {
+        if (j === inner) continue;
+        const a0 = cap[i][j], a1 = cap[i][(j + 1) % R], b1 = cap[i + 1][(j + 1) % R], b0 = cap[i + 1][j];
+        // (Outward: from the ring's middle, a hand under the top, through the edge's middle.)
+        const ds = (a0[0] + a1[0]) / 2 - um, dn = ((a0[1] + a1[1]) / 2 - e.base[i][0]) * nw + ((a0[2] + a1[2]) / 2 - e.base[i][1]) * nv + 0.01;
+        const col = j < CL_CAP_SIZE.M ? CL_CAP : CL_CAP_EDGE;
+        k.quad(a0, a1, b1, b0, col, dir(k.f, 1, 0).multiplyScalar(ds).add(nOf(nw, nv).multiplyScalar(dn)));
+      }
+    }
+    // (Its ends: each ring a fan from its middle, facing along the curve.)
+    for (const [i, sg] of [[0, -1], [N, 1]] as const) {
+      const { tw, tv } = clCurveFrame(e.base, i), ring = cap[i];
+      const c = ring.reduce((m, q) => [m[0] + q[0] / R, m[1] + q[1] / R, m[2] + q[2] / R], [0, 0, 0]);
+      for (let j = 0; j < R; j++) k.tri(c, ring[j], ring[(j + 1) % R], CL_CAP, nOf(tw, tv).multiplyScalar(sg));
+    }
+  }
+  // East of the door the wall's end stepping down: a lower length of wall to the landing's end.
+  k.box(C.east, w0, F + 0.05, B - 0.05, -0.3, L + C.low, CL_WHITE, 0, true);
+  k.box(C.east - 0.03, w0, F + 0.01, B - 0.01, L - 0.02, L + 0.38, CL_PLINTH);
+  if (k.b) tiledCoping(k.b, mid, C.east - 0.12, w0 + 0.02, C.thick / 2 - 0.02, C.thick / 2 + 0.18, L + C.low - 0.02, 0.3, -1, [true, true]);
+  // The gate hall behind: its side walls and a low roof, its ridge under the 枋子's foot, out of sight from the street
+  // (clGateFaults; judges b1 第 6 项 saw a grey strip over the coping: b1's hood's top courses, run up through it).
+  const R = clHallRoof(C);
+  for (const [ua, ub] of [[R.u0 - 0.36, R.u0], [R.u1, R.u1 + 0.36]] as const) k.box(ua, ub, B, C.depth, -0.05, R.top - 0.1, CL_WHITE, 0, true);
+  {
+    const slant = Math.hypot(R.wm - R.wa, R.top - R.eave);
+    for (const [w, sg] of [[R.wa, -1], [R.wb, 1]] as const) k.quad([R.u0, w, R.eave], [R.u1, w, R.eave], [R.u1, R.wm, R.top], [R.u0, R.wm, R.top], TILE, dir(k.f, 0, sg).add(UP), { kind: Facade.Roof, seed: 5, uv: [[R.u0 / 2, 0], [R.u1 / 2, 0], [R.u1 / 2, slant], [R.u0 / 2, slant]] });
+    k.quad([R.u0, R.wa, R.eave], [R.u1, R.wa, R.eave], [R.u1, R.wb, R.eave], [R.u0, R.wb, R.eave], EAVE_UNDER, DOWN);
+  }
 }
 
 function wangshi(k: Kit): void {

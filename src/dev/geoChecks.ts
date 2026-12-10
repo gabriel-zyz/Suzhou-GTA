@@ -7,6 +7,9 @@ import { cornerHorns, cornerRoofs, eastLanternSpots, eastTallHeads, taijianSignS
 import { CivicLook, FIND_STRIDE, RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders, gongxiangGateCount, gongxiangPieces } from '../world/archways';
 import { YY, kerbStrip, longSegments, yiyuanPlan, yiyuanRings, yiyuanTrim, yiyuanWindows } from '../world/yiyuan';
+import { CANGLANG_HALL, CANGLANG_HALL_FLICK, PLANK_T, WEST_BACK, RUBBLE_BACK, RUBBLE_LAP, canglangBankKind, isCanglangLamp, CL, CL_RAIL_REACH, canglangClosedBoxes, canglangLamps, canglangPads, canglangPlan, canglangPlank, canglangRail, canglangRings, canglangRubbleAt, canglangWindows, gateGreens, hallWindows, pavilionRoofHeights, rubbleStones, wetAt, type RubbleStone } from '../world/canglang';
+import { CL_CAP_SIZE, CL_END_FOOT, CL_GATE, clCapRings, clCurveFrame, clEndWall, clGateFaults, clGateParts, type ClGateParts } from '../world/scenicGates';
+import { CANGLANG_BRIDGE, DECK_BASE, DECK_SKIN, PJ_RISERS, PJ_TREAD, moundHeight } from '../world/terrain';
 import { churchFront, galleryRuns, GALLERY, porchRing, northCurls, isNorthRow, isChurchShop, gongxiangMouth, mouthPanel, oneWaySignAt, sideWindows, ONE_WAY_SIGN, type GalleryRun as GalleryRunT } from '../world/gongxiang';
 import { guideTexts } from '../world/guideTexts';
 import { Amenity, GUIDE_CELLS } from '../world/amenities';
@@ -961,7 +964,7 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
       if (w) { const x = w.ox + w.ux * w.t + w.nx * 0.2, y = w.oy + w.uy * w.t + w.ny * 0.2; tests.push(['侧窗外塞一栋楼', () => ({ ...world, buildings: [...world.buildings, { p: [x - 0.3, y - 0.3, x + 0.3, y - 0.3, x + 0.3, y + 0.3, x - 0.3, y + 0.3], h: 4 } as WorldData['buildings'][number]] })]); } }
     const missed: string[] = [];
     for (const [name, make] of tests) { const before = real.bad.length, r = gxRun(make(), runs); if (r.bad.length <= before) missed.push(name); }
-    if (tests.length < 12) missed.push(`自测只摆出 ${tests.length} 项（要 12 项）`);
+    if (tests.length < 12) missed.push(`自测只摆出 ${tests.length} 项（要 13 项）`);
     const value = real.bad.length + missed.length;
     return { value, detail: [`牌坊件 ${real.pieces} 块，外廊 ${real.runs} 段，翘角 ${real.tips}，侧窗 ${real.windows}，指路牌 ${real.faces} 种字，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...real.why, ...missed.map((m) => `自测没报：${m}`), ...(real.bad.length ? [places(real.bad)] : [])] };
   });
@@ -1092,6 +1095,434 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     }
     if (tests.length < 9) missed.push(`自测只摆出 ${tests.length} 项（要 9 项）`);
     return { value: real.bad.length + missed.length, detail: [`件 ${real.rings} 块，漏窗 ${real.wins} 扇，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...real.why, ...missed.map((m) => `自测没报：${m}`), ...(real.bad.length ? [places(real.bad)] : [])] };
+  });
+  // B247：沧浪亭二级第一批的件互相让开、别处不变。门墙里没有园墙；复廊和观鱼处不压水（观鱼处石台除外）、不进山（台基高过底下
+  // 山最高处一掌）；廊、亭、门前树和黄杨不碰别家楼、招牌、杆树设施，不在车行道上；门前树和黄杨不在桥上、不挡门；漏窗花格各不同；
+  // 每样新东西只在自己那一处：白勒脚只贴园里门西沿水的楼，驳岸乱石只在园里南岸，沿水栏只在沧浪亭街那条岸，门前平台不出门墙两头。
+  // 带自测：假楼放进复廊、假杆插进观鱼处、假招牌挂到廊上、园墙穿过门墙、复廊底下塞一片水、复廊后堆一座高山、桥上放一棵门前树、
+  // 两扇漏窗同花格，各自要报，报不出算一处。
+  await check('cl-clear', () => {
+    const inR = (r: ArrayLike<number>, x: number, y: number) => { let ins = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
+    const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => { const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)); return Math.hypot(px - ax - dx * t, py - ay - dy * t); };
+    const ringD = (r: ArrayLike<number>, x: number, y: number) => { if (inR(r, x, y)) return 0; let d = Infinity; for (let k = 0; k < r.length; k += 2) d = Math.min(d, segD(x, y, r[k], r[k + 1], r[(k + 2) % r.length], r[(k + 3) % r.length])); return d; };
+    const grid = (r: number[], step = 0.25) => { const o: [number, number][] = []; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = 0; k < r.length; k += 2) { x0 = Math.min(x0, r[k]); x1 = Math.max(x1, r[k]); y0 = Math.min(y0, r[k + 1]); y1 = Math.max(y1, r[k + 1]); } for (let x = x0 + 0.1; x < x1; x += step) for (let y = y0 + 0.1; y < y1; y += step) if (inR(r, x, y)) o.push([x, y]); return o; };
+    // (`mounds`: the hill asked about, the plan's own kept: the plan sets its floors over the hill it is given.)
+    const clRun = (W: WorldData, greens = gateGreens(W), wins = canglangWindows(W), mounds = W.mounds ?? []) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 14) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      const p = canglangPlan(W);
+      if (!p) { flag(0, 0, '沧浪亭大门没找到'); return { bad, why, pieces: 0 }; }
+      for (const s of p.skipped) flag(p.gate.ox, p.gate.oy, `复廊没盖：${s}`);
+      const g = p.gate, uw = (x: number, y: number) => { const dx = x - g.ox, dy = y - g.oy; return [dx * g.ux + dy * g.uy, -dx * g.uy + dy * g.ux]; };
+      // 门墙里没有园墙（门墙两头之间、门墙前后一米内）。
+      for (const w of W.gardenWalls ?? []) for (let k = 0; k + 3 < w.length; k += 2) for (let t = 0; t <= 1.001; t += 0.1) {
+        const x = w[k] + (w[k + 2] - w[k]) * t, y = w[k + 1] + (w[k + 3] - w[k + 1]) * t, [u, ww] = uw(x, y);
+        if (u > CL_GATE.east + 0.4 && u < CL_GATE.west - 0.4 && ww > -0.3 && ww < CL_GATE.face + CL_GATE.thick + 1) { flag(x, y, '园墙进了门墙'); break; }
+      }
+      const wet = wetAt(W);
+      const posts: [number, number][] = [];
+      for (const [list, st] of [[W.poles ?? [], 4], [W.lamps, 3], [W.lanterns ?? [], 3], [W.amenities ?? [], 5]] as const) for (let i = 0; i + 1 < list.length; i += st) posts.push([list[i], list[i + 1]]);
+      for (let i = 0; i + 1 < W.trees.length; i += TREE_STRIDE) posts.push([W.trees[i], W.trees[i + 1]]);
+      const S = W.signs ?? [];
+      const own = new Set(p.replaced);
+      for (const { name, ring, roof, wetOk } of canglangRings(W)) {
+        const pts = grid(ring), [cx, cy] = pts.length ? pts[Math.floor(pts.length / 2)] : [ring[0], ring[1]];
+        if (!wetOk && pts.some(([x, y]) => wet(x, y))) flag(cx, cy, `${name}压水`);
+        const piece = p.pieces.find((q) => q.name === name);
+        const floor = piece?.floor ?? (name.startsWith('观鱼处') ? p.pavilion?.floor ?? 0 : 0);
+        const hill = pts.reduce((h, [x, y]) => Math.max(h, moundHeight(mounds, x, y)), 0);
+        if (hill > floor - CL.clear + 1e-6) flag(cx, cy, `${name}进山（山 ${hill.toFixed(2)} m，台基 ${floor.toFixed(2)} m）`);
+        // (面水轩 and the gallery's other pieces only touch: overlap, not nearness.)
+        const inner = grid(ring, 0.2).filter(([x, y]) => ringD(ring, x, y) === 0 && ![0.12, -0.12].some((d) => !inR(ring, x + d, y) || !inR(ring, x, y + d)));
+        W.buildings.forEach((b, bi) => { if (!own.has(bi) && (inner.some(([x, y]) => inR(b.p, x, y)) || grid(b.p, 0.3).some(([x, y]) => inR(ring, x, y) && ringD(ring, x + 0.12, y) === 0 && ringD(ring, x - 0.12, y) === 0 && ringD(ring, x, y + 0.12) === 0 && ringD(ring, x, y - 0.12) === 0))) flag(cx, cy, `${name}碰别家楼 #${bi}`); });
+        for (let i = 0; i + 7 < S.length; i += 8) for (const t of [0, 0.5, 1]) { const x = S[i] + (S[i + 2] - S[i]) * t, y = S[i + 1] + (S[i + 3] - S[i + 1]) * t; if (ringD(roof, x, y) < 0.3) { flag(x, y, `${name}碰招牌`); break; } }
+        for (const [x, y] of posts) if (ringD(roof, x, y) < 0.3) flag(x, y, `${name}压杆、设施或树`);
+        if (pts.some(([x, y]) => carriagewayAt(x, y, 0))) flag(cx, cy, `${name}在车行道上`);
+      }
+      // 门前树和黄杨：不在桥上、不挡门、不碰杆树设施招牌、不在车行道。
+      for (const q of greens) {
+        const [u] = uw(q.x, q.y);
+        if ([[0, 0], [q.r, 0], [-q.r, 0], [0, q.r], [0, -q.r]].some(([dx, dy]) => terrain.deckAt(q.x + dx, q.y + dy))) flag(q.x, q.y, `门前${q.tree ? '树' : '黄杨'}在桥上`);
+        if (Math.abs(u) < CL_GATE.door.half + q.r + 0.1) flag(q.x, q.y, `门前${q.tree ? '树' : '黄杨'}挡门`);
+        for (const [x, y] of posts) if (Math.hypot(x - q.x, y - q.y) < q.r + 0.2) flag(x, y, `门前${q.tree ? '树' : '黄杨'}压杆、设施或树`);
+        if (carriagewayAt(q.x, q.y, 0)) flag(q.x, q.y, `门前${q.tree ? '树' : '黄杨'}在车行道上`);
+      }
+      // 漏窗花格各不同。
+      const cells = new Set(wins.map((w) => w.cell));
+      if (cells.size !== wins.length) flag(g.ox, g.oy, `漏窗 ${wins.length} 扇只有 ${cells.size} 种花格`);
+      // 别处不变：白勒脚只贴园里门西的楼；驳岸乱石只在园里；沿水栏只在沧浪亭街这条岸；门前平台在门墙两头之间。
+      const garden = p.garden;
+      for (const [bi] of p.dados) { const b = W.buildings[bi], [x, y] = [b.p[0], b.p[1]]; if (ringD(garden, x, y) > 0.5 || uw(x, y)[0] < 0) flag(x, y, '白勒脚贴到园外或门东的楼'); }
+      const rail = canglangRail(W);
+      const street = W.roads.filter((r) => r.hb === 1 && r.nw === 1).flatMap((r) => { const o: number[][] = []; for (let i = 0; i + 3 < r.p.length; i += 2) o.push(r.p.slice(i, i + 4)); return o; });
+      for (const r of terrain.banks) {
+        const mx = (r.ax + r.bx) / 2 - r.nx * 0.5, my = (r.ay + r.by) / 2 - r.ny * 0.5;
+        if (rail(mx, my, r.ny) && !street.some(([ax, ay, bx, by]) => segD(mx, my, ax, ay, bx, by) < CL_RAIL_REACH)) { flag(mx, my, '沧浪亭沿水栏到了别的岸'); break; }
+        // (And the other way: the street's whole bank between its ends gets 沧浪亭街's rail, not the town's white one.)
+        const ends = street.length ? [Math.min(...street.map((q) => Math.min(q[0], q[2]))), Math.max(...street.map((q) => Math.max(q[0], q[2])))] : [0, 0];
+        if (!r.underDeck && !r.passable && r.ny < -0.6 && mx > ends[0] + 3 && mx < ends[1] - 3 && street.some(([ax, ay, bx, by]) => segD(mx, my, ax, ay, bx, by) < 6) && !rail(mx, my, r.ny) && ringD(garden, mx, my) > 1.5) { flag(mx, my, '沧浪亭街这段岸没有沧浪亭的沿水栏'); break; }
+      }
+      for (const pad of canglangPads(W)) for (let k = 0; k < pad.ring.length; k += 2) { const [u, ww] = uw(pad.ring[k], pad.ring[k + 1]); if (u < CL_GATE.east - 0.01 || u > CL_GATE.west + 0.01 || ww > CL_GATE.face + 0.01) flag(pad.ring[k], pad.ring[k + 1], '门前平台出了门墙两头'); }
+      return { bad, why, pieces: p.pieces.length };
+    };
+    const real = clRun(world);
+    const tests: [string, () => ReturnType<typeof clRun>][] = [];
+    const p = canglangPlan(world);
+    if (p) {
+      const east = p.pieces.find((q) => q.name === '东廊') ?? p.pieces[0];
+      const mid = (q: { f: { ox: number; oy: number; ux: number; uy: number }; len: number; depth: number }) => [q.f.ox + q.f.ux * q.len / 2 - q.f.uy * q.depth / 2, q.f.oy + q.f.uy * q.len / 2 + q.f.ux * q.depth / 2];
+      const sq = (x: number, y: number, r: number) => [x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r];
+      if (east) {
+        const [mx, my] = mid(east);
+        tests.push(['假楼放进复廊', () => clRun({ ...world, buildings: [...world.buildings, { p: sq(mx, my, 0.4), h: 4 } as WorldData['buildings'][number]] })]);
+        tests.push(['假招牌挂到廊上', () => clRun({ ...world, signs: [...(world.signs ?? []), mx - 0.5, my, mx + 0.5, my, 2, 0.8, 0, 0] })]);
+        tests.push(['复廊底下塞一片水', () => clRun({ ...world, water: { ...world.water, polys: [...world.water.polys, { p: sq(mx, my, 0.5) } as WorldData['water']['polys'][number]] } })]);
+        tests.push(['复廊后堆一座高山', () => clRun(world, undefined, undefined, [...(world.mounds ?? []), mx, my - 2, 4, 4, 0, 3])]);
+      }
+      if (p.pavilion) tests.push(['假杆插进观鱼处', () => clRun({ ...world, poles: [...(world.poles ?? []), p.pavilion!.f.ox, p.pavilion!.f.oy, 0, 0] })]);
+      const g = p.gate, at = (u: number, w: number) => [g.ox + g.ux * u - g.uy * w, g.oy + g.uy * u + g.ux * w];
+      tests.push(['园墙穿过门墙', () => clRun({ ...world, gardenWalls: [...(world.gardenWalls ?? []), [...at(-3, CL_GATE.face + 0.2), ...at(3, CL_GATE.face + 0.2)]] })]);
+      { const [x, y] = at(0, -3); tests.push(['桥上放一棵门前树', () => clRun(world, [...gateGreens(world), { x, y, r: 0.12, tree: true }])]); }
+      { const w = canglangWindows(world); if (w.length > 1) tests.push(['两扇漏窗同花格', () => clRun(world, undefined, [...w, { ...w[0], x: w[0].x + 1 }])]); }
+    }
+    const missed: string[] = [];
+    for (const [name, run] of tests) if (run().bad.length <= real.bad.length) missed.push(name);
+    if (tests.length < 8) missed.push(`自测只摆出 ${tests.length} 项（要 8 项）`);
+    // B247 第二批：门罩坐在门框上、比例照全景、顶上留白墙；门厅屋面街上看不到；驳岸乱石块块落在下一层上、不匀；沿水路灯
+    // 不在桥上、不在水里或栏外、不在车行道上；踏步板躺在踏步上、不出踏步两边、两头着地；圆洞门墙接到门西墩子；亭顶高过柱、
+    // 翘角起得高；西头民居单层、临水没门；夜里不亮的框只罩那几栋。每样带自测。
+    const b2 = (o: { gate?: typeof CL_GATE; stones?: (L: number, foot: number, top: number, x: number, y: number) => RubbleStone[]; lamps?: [number, number, number][];
+      plank?: (pk: NonNullable<ReturnType<typeof canglangPlank>>) => NonNullable<ReturnType<typeof canglangPlank>>; ext?: number; pav?: Parameters<typeof pavilionRoofHeights>[0];
+      W?: WorldData; boxes?: [number, number, number, number, number][] } = {}) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const W = o.W ?? world, p = canglangPlan(W);
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 14) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      if (!p) return { bad, why, info: '' };
+      const g = p.gate;
+      for (const f of clGateFaults(o.gate ?? CL_GATE)) flag(g.ox, g.oy, f);
+      // 驳岸：每块落在下一层（或水下脚）上，一层里宽窄不匀；乱石只在园里和西头那排民居前。
+      const rubble = canglangRubbleAt(W), stonesOf = o.stones ?? rubbleStones;
+      let runs = 0, nStones = 0, info2 = '';
+      const widths: number[] = [];
+      for (const r of terrain.banks) {
+        const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+        if (!rubble(mx, my, r.ny)) continue;
+        runs++;
+        if (ringD(p.garden, mx, my) > 30 || (ringD(p.garden, mx, my) > 2 && r.ny < 0.3)) flag(mx, my, '乱石驳岸到了沧浪亭南岸以外');
+        const L = Math.hypot(r.bx - r.ax, r.by - r.ay), st = stonesOf(L, CL.rubble.foot, CL.rubble.top, r.ax, r.ay);
+        nStones += st.length;
+        const lo = Math.min(...st.map((q) => q.v0));
+        const floating = st.find((q) => q.v0 > lo + 0.005 && !st.some((d) => Math.abs(d.v1 - q.v0) < 0.01 && Math.min(d.u1, q.u1) - Math.max(d.u0, q.u0) > 0.05));
+        if (floating) { flag(mx, my, `驳岸石头悬空（高 ${floating.v0.toFixed(2)} m）`); continue; }
+        // (Uneven: the stones' lengths spread, the cut-off ends of each run left out, over all runs together: a short run
+        // holds only the small ones between its ends.)
+        if (L >= 1.2) for (const q of st) if (q.u0 > 0.01 && q.u1 < L - 0.01) widths.push(q.u1 - q.u0);
+      }
+      if (widths.length >= 20) {
+        const m = widths.reduce((a, b) => a + b, 0) / widths.length, sd = Math.sqrt(widths.reduce((a, b) => a + (b - m) ** 2, 0) / widths.length);
+        if (sd / m < 0.25) flag(g.ox, g.oy, `驳岸石头一样宽（${m.toFixed(2)} m，差 ${(sd / m).toFixed(2)}）`);
+        info2 = `石长 ${m.toFixed(2)} m 差 ${(sd / m).toFixed(2)}`;
+      }
+      if (!runs) flag(g.ox, g.oy, '沧浪亭没有乱石驳岸');
+      // 路灯。
+      const lamps = o.lamps ?? canglangLamps(W), wet = wetAt(W);
+      for (const [x, y] of lamps) {
+        if ([[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].some(([dx, dy]) => terrain.deckAt(x + dx, y + dy))) flag(x, y, '沿水路灯在桥上');
+        else if ([0, 0.2, 0.33].some((d) => [[d, 0], [-d, 0], [0, d], [0, -d]].some(([dx, dy]) => wet(x + dx, y + dy)))) flag(x, y, '沿水路灯在水里或栏杆外');
+        if (carriagewayAt(x, y, 0)) flag(x, y, '沿水路灯在车行道上');
+      }
+      if (!o.lamps && lamps.length < 5) flag(g.ox, g.oy, `沧浪亭街沿水路灯只 ${lamps.length} 盏`);
+      // 踏步板。
+      const pk0 = canglangPlank(W, terrain.decks), pk = pk0 && (o.plank ? o.plank(pk0) : pk0);
+      if (!pk) flag(g.ox, g.oy, '踏步板没找到');
+      else {
+        const d = pk.deck;
+        const tmp = (s0: number) => { const P2 = d.line.pts; let acc = 0; for (let i = 0; i + 3 < P2.length; i += 2) { const L = Math.hypot(P2[i + 2] - P2[i], P2[i + 3] - P2[i + 1]); if (acc + L >= s0 || i + 4 >= P2.length) { const t = (s0 - acc) / L; return [P2[i] + (P2[i + 2] - P2[i]) * t, P2[i + 1] + (P2[i + 3] - P2[i + 1]) * t, (P2[i + 2] - P2[i]) / L, (P2[i + 3] - P2[i + 1]) / L]; } acc += L; } return [0, 0, 1, 0]; };
+        const head = tmp(d.s0), base = tmp(0), run = Math.hypot(head[0] - base[0], head[1] - base[1]), tx = (head[0] - base[0]) / run, ty = (head[1] - base[1]) / run;
+        const riser = CANGLANG_BRIDGE.rise / PJ_RISERS;
+        for (const [x, y, z] of pk.top) {
+          const s = (x - base[0]) * tx + (y - base[1]) * ty, l = Math.abs(-(x - base[0]) * ty + (y - base[1]) * tx);
+          if (l > d.hw - 0.02) { flag(x, y, `踏步板出了踏步边（离中线 ${l.toFixed(2)} m，踏步半宽 ${d.hw}）`); break; }
+          if (s > d.s0 + 0.02 || s < -0.6) { flag(x, y, '踏步板伸出踏步两头'); break; }
+          // (着地：脚在街面上，头在桥面上；中间每级踏步的前沿托着它。)
+          const under = s <= 0 ? terrain.heightAt(x, y, 0) : DECK_BASE + DECK_SKIN + riser * Math.min(PJ_RISERS, Math.round(s / PJ_TREAD));
+          const along = s <= 0 ? under : DECK_BASE + DECK_SKIN + (riser / PJ_TREAD) * s;
+          if (Math.abs(z - PLANK_T - along) > 0.04 || (s <= 0 && Math.abs(z - PLANK_T - under) > 0.06)) { flag(x, y, `踏步板没躺在踏步上（板底 ${(z - PLANK_T).toFixed(2)}，该 ${along.toFixed(2)} m）`); break; }
+        }
+      }
+      // 圆洞门墙接到门西墩子的矮墙。
+      if (p.round) {
+        const ext = o.ext ?? p.round.ext, f = p.round.f, ex = f.ox - f.ux * ext, ey = f.oy - f.uy * ext, du = (ex - g.ox) * g.ux + (ey - g.oy) * g.uy;
+        if (du > CL_GATE.west + 0.05 || du < CL_GATE.west - 0.35) flag(ex, ey, `圆洞门墙和门西墩子之间留缝（墙头在门的 u ${du.toFixed(2)}，墩子 ${(CL_GATE.west - 0.3).toFixed(2)}–${CL_GATE.west.toFixed(2)}）`);
+      }
+      // 亭顶。
+      const pr = pavilionRoofHeights(o.pav), pp = o.pav ?? CL.pavilion;
+      if (pr.top - pr.eave < pp.posts) flag(g.ox, g.oy, `观鱼处亭顶 ${(pr.top - pr.eave).toFixed(2)} m 不比柱 ${pp.posts} m 高`);
+      if (pr.tip - pr.eave < 0.6) flag(g.ox, g.oy, `观鱼处翘角只起 ${(pr.tip - pr.eave).toFixed(2)} m`);
+      // 西头民居单层、临水没门。
+      for (const [bi, e] of p.westEnd) {
+        const b = W.buildings[bi], [x, y] = [b.p[e * 2], b.p[e * 2 + 1]];
+        if (b.h > 4) flag(x, y, `沧浪亭西头临水民居 #${bi} 高 ${b.h} m（要单层）`);
+        const fr = b.fr ?? [];
+        for (let i = 0; i + 1 < fr.length; i += 2) if (fr[i] === e && fr[i + 1] === 1) flag(x, y, `沧浪亭西头临水民居 #${bi} 朝水开门`);
+      }
+      // 夜里不亮：框只罩园里沿水那几栋（各罩住自己），不碰别的楼的中心。
+      const boxes = o.boxes ?? canglangClosedBoxes(W), inBox = (x: number, y: number) => boxes.some(([cx, cy, an, hl, hw]) => { const dx = x - cx, dy = y - cy, al = dx * Math.cos(an) + dy * Math.sin(an), ac = -dx * Math.sin(an) + dy * Math.cos(an); return Math.abs(al) < hl && Math.abs(ac) < hw; });
+      W.buildings.forEach((b, bi) => {
+        let cx = 0, cy = 0;
+        for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cy += b.p[k + 1]; }
+        cx /= b.p.length / 2; cy /= b.p.length / 2;
+        if (Math.hypot(cx - g.ox, cy - g.oy) > 60) return;
+        const mine = p.closed.includes(bi);
+        if (mine !== inBox(cx, cy)) flag(cx, cy, mine ? `夜里不亮的框没罩住 #${bi}` : `夜里不亮的框罩到了别的楼 #${bi}`);
+      });
+      // 面水轩的长窗只贴它自己。
+      const hwn = hallWindows(W), hall = p.closed.find((bi) => W.buildings[bi].g?.[5] === 3);
+      for (const q of hwn.faces) if (hall == null || ringD(W.buildings[hall].p, q.f.ox, q.f.oy) > 0.1) flag(q.f.ox, q.f.oy, '面水轩长窗贴到别处');
+      return { bad, why, info: `驳岸 ${runs} 段 ${nStones} 块石（${info2}），路灯 ${lamps.length} 盏，西头民居 ${p.westEnd.length} 面，夜里不亮 ${boxes.length} 栋，面水轩长窗 ${hwn.faces.length} 面、山花 ${hwn.gables.length}` };
+    };
+    const r2 = b2();
+    const t2: [string, () => ReturnType<typeof b2>][] = [
+      ['门罩顶到枋子', () => b2({ gate: { ...CL_GATE, hood: { ...CL_GATE.hood, h: 2.1 } } })],
+      ['门厅屋脊高过墙', () => b2({ gate: { ...CL_GATE, hall: { ...CL_GATE.hall, under: -0.6 } } })],
+      ['驳岸石头悬空', () => b2({ stones: (L, foot, top, x, y) => { const st = rubbleStones(L, foot, top, x, y); const q = st[st.length - 1]; return [...st, { ...q, v0: q.v1 + 0.3, v1: q.v1 + 0.5 }]; } })],
+      ['驳岸石头一样宽', () => b2({ stones: (L, foot, top) => { const o: RubbleStone[] = []; for (let v = foot; v < top - 1e-6; v += 0.3) for (let u = 0; u + 0.5 <= L; u += 0.5) o.push({ u0: u, u1: u + 0.5, v0: v, v1: Math.min(top, v + 0.3), out: 0.05, shade: 0.5 }); return o; } })],
+    ];
+    {
+      const pl0 = canglangPlan(world), ls = canglangLamps(world);
+      if (pl0 && ls.length) {
+        const g = pl0.gate, [lx, ly, la] = ls[0];
+        t2.push(['路灯放到桥上', () => b2({ lamps: [...ls, [g.ox - g.uy * -3, g.oy + g.ux * -3, 0]] })]);
+        t2.push(['路灯放到栏杆外', () => b2({ lamps: [...ls, [lx - Math.cos(la) * 0.75, ly - Math.sin(la) * 0.75, la]] })]);
+        t2.push(['路灯放进车行道', () => b2({ lamps: [...ls, [lx + Math.cos(la) * 1.6, ly + Math.sin(la) * 1.6, la]] })]);
+      }
+      t2.push(['踏步板挪出踏步边', () => b2({ plank: (pk) => { const [a, c] = pk.top, L = Math.hypot(a[0] - c[0], a[1] - c[1]), nx = (a[0] - c[0]) / L, ny = (a[1] - c[1]) / L; return { ...pk, top: pk.top.map(([x, y, z]) => [x + nx * 0.8, y + ny * 0.8, z]) }; } })]);
+      t2.push(['踏步板翘起来', () => b2({ plank: (pk) => ({ ...pk, top: pk.top.map(([x, y, z], i) => [x, y, z + (i >= 2 ? 0.3 : 0)]) }) })]);
+      t2.push(['圆洞门墙不接墩子', () => b2({ ext: 0 })]);
+      t2.push(['亭顶低平', () => b2({ pav: { posts: 2.45, rise: 1.15, sweep: 0.3 } })]);
+      if (pl0?.westEnd.length) { const bi = pl0.westEnd[0][0]; t2.push(['西头民居两层', () => b2({ W: { ...world, buildings: world.buildings.map((b, i) => (i === bi ? { ...b, h: 6.8 } : b)) } })]); }
+      if (pl0?.westEnd.length) { const b = world.buildings[pl0.westEnd[0][0]]; let cx = 0, cy = 0; for (let k = 0; k < b.p.length; k += 2) { cx += b.p[k]; cy += b.p[k + 1]; } cx /= b.p.length / 2; cy /= b.p.length / 2; t2.push(['不亮的框罩到西头民居', () => b2({ boxes: [...canglangClosedBoxes(world), [cx, cy, 0, 1, 1]] })]); }
+    }
+    const t2why: string[] = [];
+    for (const [name, run] of t2) { const r = run(); if (r.bad.length <= r2.bad.length) { missed.push(name); t2why.push(`${name}：${r.bad.length} 处 ${r.why.slice(-2).join('；')}`); } }
+    if (t2.length < 13) missed.push(`第二批自测只摆出 ${t2.length} 项（要 13 项）`);
+    real.bad.push(...r2.bad);
+    real.why.push(...r2.why);
+    // B247 第三批：最西头民居屋脊顺水、白墙；门墙两头矮墙落在台面上、顶一路往水边低、压顶连续；踏步正对门、斜坡板脚落在最下
+    // 一级前、头和桥面平；沧浪亭街的路灯是矮杆短弯钩庭院灯、只这几盏；门前平台和桥南头底下没有整齐石墙，门西那排民居前都是
+    // 乱石；面水轩翘角不过半米；相邻两段乱石的背衬在拐角接得上。每样带自测。
+    const b3 = (o: { W?: WorldData; end?: { prof: [number, number][]; foot: number }; lamp?: { h: number; reach: number }; pool?: number; flick?: number; lap?: number;
+      kind?: (x: number, y: number, nx: number, ny: number) => 'landing' | 'rubble' | null; deckPts?: number[] } = {}) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const W = o.W ?? world, p = canglangPlan(W);
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 14) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      if (!p) return { bad, why, info: '' };
+      const g = p.gate, uw = (x: number, y: number) => { const dx = x - g.ox, dy = y - g.oy; return [dx * g.ux + dy * g.uy, -dx * g.uy + dy * g.ux]; };
+      // 西头民居：屋脊顺着临水那面（屋脊是楼的屋面框的 u），墙是白的。
+      for (const [bi, e] of p.westEnd) {
+        const b = W.buildings[bi], n = b.p.length / 2, j = (e + 1) % n, ax = b.p[e * 2], ay = b.p[e * 2 + 1];
+        const ex = b.p[j * 2] - ax, ey = b.p[j * 2 + 1] - ay, L = Math.hypot(ex, ey);
+        if (b.g) { const c = Math.abs((Math.cos(b.g[2]) * ex + Math.sin(b.g[2]) * ey) / L); if (c < 0.8) flag(ax, ay, `沧浪亭西头临水民居 #${bi} 山墙朝水（屋脊和临水面成 ${Math.round((Math.acos(Math.min(1, c)) * 180) / Math.PI)}°）`); }
+        if (!b.ww || b.bk || b.od) flag(ax, ay, `沧浪亭西头临水民居 #${bi} 不是白墙`);
+        { const wet = wetAt(W), nx = ey / L, ny = -ex / L; for (const k of [e, j]) for (const sg of [1, -1]) if (wet(b.p[k * 2] + sg * nx * (WEST_BACK - 0.05), b.p[k * 2 + 1] + sg * ny * (WEST_BACK - 0.05)) && !wet(b.p[k * 2] - sg * nx * 2, b.p[k * 2 + 1] - sg * ny * 2)) flag(b.p[k * 2], b.p[k * 2 + 1], `沧浪亭西头临水民居 #${bi} 墙角离水不到 ${WEST_BACK} m（墙压到驳岸上）`); }
+      }
+      // 门墙两头的矮墙：脚在台面上，前沿不出台面，顶一路往水边低下去，压顶各点相接。
+      const end = o.end ?? { prof: clEndWall(), foot: CL_GATE.landing + CL_END_FOOT };
+      if (end.foot < CL_GATE.landing - 0.05) flag(g.ox, g.oy, `门墙两头矮墙脚 ${end.foot.toFixed(2)} m，低于台面 ${CL_GATE.landing} m（伸到驳岸上）`);
+      if (end.prof.some(([w]) => w < -0.3)) flag(g.ox, g.oy, '门墙两头矮墙出了台面前沿');
+      for (let i = 0; i + 1 < end.prof.length; i++) {
+        const [wa, va] = end.prof[i], [wb, vb] = end.prof[i + 1];
+        if (vb > va + 1e-6) { flag(g.ox, g.oy, '门墙两头矮墙顶不是一路往水边低（跌级）'); break; }
+        if (Math.hypot(wb - wa, vb - va) > 0.5) { flag(g.ox, g.oy, '门墙两头矮墙压顶断开'); break; }
+      }
+      // 踏步正对门：桥线从街到门一条直线（和门的朝向差不到 2°）；斜坡板脚落在最下一级前的街面上，头和桥面平。
+      const pk = canglangPlank(W, terrain.decks);
+      if (pk) {
+        const P2 = o.deckPts ?? pk.deck.line.pts, inx = -g.uy, iny = g.ux;
+        let worst = 0;
+        for (let i = 0; i + 3 < P2.length; i += 2) {
+          const dx = P2[i + 2] - P2[i], dy = P2[i + 3] - P2[i + 1], L = Math.hypot(dx, dy);
+          if (L < 0.05) continue;
+          worst = Math.max(worst, (Math.acos(Math.min(1, Math.abs((dx * inx + dy * iny) / L))) * 180) / Math.PI);
+          if (uw(P2[i + 2], P2[i + 3])[1] > -0.05) break;
+        }
+        if (worst > 2) flag(P2[0], P2[1], `桥头踏步不正对门（桥线拐 ${worst.toFixed(1)}°）`);
+        if (pk.s[0] > -0.1 || pk.s[0] < -0.35) flag(pk.top[0][0], pk.top[0][1], `斜坡板脚离最下一级 ${(-pk.s[0]).toFixed(2)} m（要 0.1–0.35）`);
+        const deckTop = DECK_BASE + DECK_SKIN + CANGLANG_BRIDGE.rise;
+        if (Math.abs(pk.top[2][2] - deckTop) > 0.02) flag(pk.top[2][0], pk.top[2][1], `斜坡板头比桥面高 ${(pk.top[2][2] - deckTop).toFixed(2)} m`);
+      }
+      // 路灯：矮杆（4–4.6 m）、短弯钩（挑出是杆高的 0.08–0.15）；沧浪亭街沿水的这几盏都是，别处一盏没有。
+      const lb = o.lamp ?? { h: CL.lamp.post, reach: CL.lamp.reach };
+      if (lb.h < 4 || lb.h > 4.6) flag(g.ox, g.oy, `沧浪亭街路灯高 ${lb.h.toFixed(2)} m（要 4–4.6）`);
+      if (lb.reach / lb.h > 0.15 || lb.reach / lb.h < 0.08) flag(g.ox, g.oy, `沧浪亭街路灯挑出 ${lb.reach.toFixed(2)} m，是杆高的 ${(lb.reach / lb.h).toFixed(2)}（要 0.08–0.15）`);
+      const pool = o.pool ?? CL.lamp.pool;
+      if (pool > 6) flag(g.ox, g.oy, `沧浪亭街路灯光圈 ${pool} m（要 ≤ 6：光照到墙和地面的远近跟着它，大了整条街和对岸一片匀黄）`);
+      const mine = canglangLamps(W);
+      let nCl = 0;
+      for (let i = 0; i + 2 < W.lamps.length; i += 3) {
+        if (!isCanglangLamp(W, W.lamps[i], W.lamps[i + 1])) continue;
+        nCl++;
+        if (!mine.some(([x, y]) => Math.hypot(x - W.lamps[i], y - W.lamps[i + 1]) < 0.01)) flag(W.lamps[i], W.lamps[i + 1], '庭院灯样子用到了沧浪亭街以外的路灯');
+      }
+      if (!o.W && nCl !== mine.length) flag(g.ox, g.oy, `沧浪亭街 ${mine.length} 盏路灯只 ${nCl} 盏画成庭院灯`);
+      // 驳岸：挨着门前平台（桥南头底下也算）的每段岸都不画整齐石墙（平台自己的乱石面从水面到顶），门西那排民居前到园子的南岸都是乱石。
+      const kind = o.kind ?? canglangBankKind(W), pad = canglangPads(W)[0]?.ring;
+      const inPad = (x: number, y: number) => { if (!pad) return false; let ins = false; for (let i = 0, j = pad.length - 2; i < pad.length; j = i, i += 2) { const xi = pad[i], yi = pad[i + 1], xj = pad[j], yj = pad[j + 1]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins; } return ins; };
+      const hx = p.westEnd.flatMap(([bi]) => W.buildings[bi].p.filter((_, k) => k % 2 === 0)), hy = p.westEnd.flatMap(([bi]) => W.buildings[bi].p.filter((_, k) => k % 2 === 1));
+      const gx0 = Math.min(...p.garden.filter((_, k) => k % 2 === 0));
+      let nLanding = 0;
+      for (const r of terrain.banks as { ax: number; ay: number; bx: number; by: number; nx: number; ny: number }[]) {
+        const len = Math.hypot(r.bx - r.ax, r.by - r.ay), pieces = Math.max(1, Math.ceil(len / 20));
+        for (let k = 0; k < pieces; k++) {
+          const t = (k + 0.5) / pieces, x = r.ax + (r.bx - r.ax) * t, y = r.ay + (r.by - r.ay) * t, kd = kind(x, y, r.nx, r.ny);
+          if ([0.15, 0.35, 0.6].some((d) => inPad(x - r.nx * d, y - r.ny * d))) { nLanding++; if (!kd) flag(x, y, '门前平台或桥南头底下画了整齐石墙'); }
+          else if (hx.length && r.ny > 0.5 && x > Math.min(...hx) && x < gx0 && y > Math.min(...hy) - 2 && y < Math.max(...hy) + 3 && !kd) flag(x, y, '门西民居前的南岸不是乱石');
+        }
+      }
+      if (!nLanding) flag(g.ox, g.oy, '门前平台底下一段岸都没认出');
+      // 面水轩翘角：翘头起不过半米。
+      const fl = o.flick ?? CANGLANG_HALL_FLICK;
+      if (fl * 0.75 > 0.5) flag(g.ox, g.oy, `面水轩翘角起 ${(fl * 0.75).toFixed(2)} m（不过 0.5）`);
+      if (!W.buildings.some((b) => b.n != null && W.names[b.n] === CANGLANG_HALL && b.g?.[5] === 3)) flag(g.ox, g.oy, '面水轩没找到或不是歇山');
+      // 乱石背衬：相邻两段在拐角处各往前接 lap，够得着两条背衬线的交点（不留缝）。
+      const lap = o.lap ?? RUBBLE_LAP, rubble = canglangRubbleAt(W);
+      type Run = { ax: number; ay: number; bx: number; by: number; nx: number; ny: number };
+      const runs = (terrain.banks as Run[]).filter((r) => rubble((r.ax + r.bx) / 2, (r.ay + r.by) / 2, r.ny));
+      let joints = 0;
+      for (const r1 of runs) for (const r2 of runs) {
+        if (r1 === r2 || Math.hypot(r1.bx - r2.ax, r1.by - r2.ay) > 0.02) continue;
+        const L1 = Math.hypot(r1.bx - r1.ax, r1.by - r1.ay), L2 = Math.hypot(r2.bx - r2.ax, r2.by - r2.ay);
+        const t1x = (r1.bx - r1.ax) / L1, t1y = (r1.by - r1.ay) / L1, t2x = (r2.bx - r2.ax) / L2, t2y = (r2.by - r2.ay) / L2;
+        const cr = t1x * t2y - t1y * t2x;
+        if (Math.abs(cr) < 0.05) continue;
+        joints++;
+        // (P1 + a t1 = P2 + b t2, Pk the joint set back along nk.)
+        const dx = (r1.bx - r2.nx * RUBBLE_BACK) - (r1.bx - r1.nx * RUBBLE_BACK), dy = (r1.by - r2.ny * RUBBLE_BACK) - (r1.by - r1.ny * RUBBLE_BACK);
+        const a = (dx * t2y - dy * t2x) / cr, b = (dx * t1y - dy * t1x) / cr;
+        if (a > lap + 1e-6 || -b > lap + 1e-6) flag(r1.bx, r1.by, `乱石岸拐角背衬留缝（要接 ${Math.max(a, -b).toFixed(2)} m，只接 ${lap} m）`);
+      }
+      return { bad, why, info: `西头民居 ${p.westEnd.length} 面，矮墙顶 ${end.prof[0][1].toFixed(2)}→${end.prof[end.prof.length - 1][1].toFixed(2)} m，路灯高 ${lb.h.toFixed(2)} 挑出 ${lb.reach.toFixed(2)}（${nCl} 盏），平台下 ${nLanding} 段，乱石拐角 ${joints} 处` };
+    };
+    const r3 = b3();
+    const t3: [string, () => ReturnType<typeof b3>][] = [];
+    {
+      const pl0 = canglangPlan(world);
+      if (pl0?.westEnd.length) {
+        const bi = pl0.westEnd[0][0], b = world.buildings[bi];
+        if (b.g) t3.push(['西头民居山墙朝水', () => b3({ W: { ...world, buildings: world.buildings.map((q, i) => (i === bi ? { ...q, g: [q.g![0], q.g![1], q.g![2] + Math.PI / 2, q.g![4], q.g![3], q.g![5]] as typeof q.g } : q)) } })]);
+        t3.push(['西头民居青砖墙', () => b3({ W: { ...world, buildings: world.buildings.map((q, i) => (i === bi ? { ...q, bk: 1 as const } : q)) } })]);
+        { const e = pl0.westEnd[0][1], P = [...b.p], c = [0, 0]; for (let k = 0; k < P.length; k += 2) { c[0] += P[k] / (P.length / 2); c[1] += P[k + 1] / (P.length / 2); }
+          const dx = P[e * 2] - c[0], dy = P[e * 2 + 1] - c[1], d = Math.hypot(dx, dy); P[e * 2] += (dx / d) * 0.6; P[e * 2 + 1] += (dy / d) * 0.6;
+          t3.push(['西头民居墙角伸到驳岸上', () => b3({ W: { ...world, buildings: world.buildings.map((q, i) => (i === bi ? { ...q, p: P } : q)) } })]); }
+      }
+      const e0 = { prof: clEndWall(), foot: CL_GATE.landing + CL_END_FOOT };
+      t3.push(['矮墙脚伸到驳岸', () => b3({ end: { ...e0, foot: -0.3 } })]);
+      t3.push(['矮墙出台面前沿', () => b3({ end: { ...e0, prof: [...e0.prof, [-0.5, e0.prof[e0.prof.length - 1][1]]] } })]);
+      t3.push(['矮墙顶跌级断开', () => b3({ end: { ...e0, prof: [e0.prof[0], [e0.prof[0][0] - 0.6, e0.prof[0][1] - 0.55], ...e0.prof.slice(1)] } })]);
+      const pk0 = canglangPlank(world, terrain.decks);
+      if (pk0) { const P0 = [...pk0.deck.line.pts]; P0[0] += 0.8; t3.push(['桥头踏步拐弯', () => b3({ deckPts: P0 })]); }
+      t3.push(['路灯是高杆长臂', () => b3({ lamp: { h: 7, reach: 1.8 } })]);
+      t3.push(['路灯光圈和街灯一样大', () => b3({ pool: 11 })]);
+      const rub = canglangRubbleAt(world);
+      t3.push(['门前平台底下画整齐石墙', () => b3({ kind: (x, y, _nx, ny) => (rub(x, y, ny) ? 'rubble' : null) })]);
+      t3.push(['门西民居前画整齐石墙', () => b3({ kind: (x, y, nx, ny) => { const k = canglangBankKind(world)(x, y, nx, ny); return k === 'rubble' && x < (canglangPlan(world)?.gate.ox ?? 0) - 15 ? null : k; } })]);
+      t3.push(['面水轩翘角一米多', () => b3({ flick: 1.1 })]);
+      t3.push(['乱石背衬不往前接', () => b3({ lap: 0 })]);
+    }
+    const t3why: string[] = [];
+    for (const [name, run] of t3) { const r = run(); if (r.bad.length <= r3.bad.length) { missed.push(name); t3why.push(`${name}：${r.bad.length} 处 ${r.why.slice(-2).join('；')}`); } }
+    if (t3.length < 13) missed.push(`第三批自测只摆出 ${t3.length} 项（要 13 项）`);
+    real.bad.push(...r3.bad);
+    real.why.push(...r3.why);
+    // B247 收尾：量 canglang() 画图用的同一份件（clGateParts）。矮墙墙身顶边跟 clEndWall 曲线（差 ≤ 2 cm）；压顶底线顺着墙身顶
+    // （差 ≤ 2 cm），压顶每一圈截面封口、底边两头落在墙身两面上、不高过墙身顶（不露缝），不出台面前沿；台面前、墙面以前的件（墙垛、
+    // 勒脚、平面）底不低于台面 2 cm 以上、不出台面两头和前沿；台面两头是乱石面。带自测。
+    const g4 = canglangPlan(world)?.gate ?? { ox: 0, oy: 0 };
+    const b4 = (P: ClGateParts = clGateParts()) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const flag = (w: string) => { bad.push([g4.ox, g4.oy]); if (why.length < 14) why.push(w); };
+      const C = CL_GATE, L = C.landing, F = C.face, curve = clEndWall();
+      const topAt = (pr: [number, number][], w: number) => {
+        for (let i = 0; i + 1 < pr.length; i++) { const [wa, va] = pr[i], [wb, vb] = pr[i + 1]; if ((w - wa) * (w - wb) <= 1e-9) return Math.abs(wb - wa) < 1e-9 ? Math.max(va, vb) : va + ((vb - va) * (w - wa)) / (wb - wa); }
+        return null;
+      };
+      let gapMax = 0, offMax = 0, frontMin = 9, capMax = 0;
+      P.ends.forEach((e, ei) => {
+        const nm = ei ? '门西矮墙' : '门东矮墙', wf = e.prof[e.prof.length - 1][0];
+        let dev = 0;
+        for (const [w, v] of curve) { const t = topAt(e.prof, w); dev = Math.max(dev, t == null ? 9 : Math.abs(t - v)); }
+        if (dev > 0.02) flag(`${nm}墙身顶不跟曲线（差 ${dev.toFixed(2)} m）`);
+        let bDev = 0, lift = -9, off = 0, front = 9;
+        e.cap.forEach((ring, i) => {
+          const t = topAt(e.prof, e.base[i][0]);
+          bDev = Math.max(bDev, t == null ? 9 : Math.abs(t - e.base[i][1]));
+          if (ring.length < 4 || e.inner < 0 || e.inner >= ring.length) { off = 9; return; }
+          for (const q of [ring[e.inner], ring[(e.inner + 1) % ring.length]]) {
+            const du = Math.min(Math.abs(q[0] - e.ua), Math.abs(q[0] - e.ub)), tq = topAt(e.prof, Math.min(F, Math.max(wf, q[1])));
+            off = Math.max(off, du, q[1] < wf - 0.02 || q[1] > F + 0.02 ? 9 : 0);
+            if (tq != null) lift = Math.max(lift, q[2] - tq);
+          }
+          for (const q of ring) front = Math.min(front, q[1]);
+        });
+        gapMax = Math.max(gapMax, bDev, lift);
+        offMax = Math.max(offMax, off);
+        if (bDev > 0.02) flag(`${nm}压顶底线离墙身顶 ${bDev.toFixed(2)} m`);
+        if (off > 0.02) flag(`${nm}压顶底边不落在墙身两面上（离开 ${off.toFixed(2)} m，底下空、悬着）`);
+        if (lift > 1e-3) flag(`${nm}压顶底边高过墙身顶 ${lift.toFixed(2)} m（露缝）`);
+        if (front < -0.35) flag(`${nm}压顶出了台面前沿（${front.toFixed(2)} m）`);
+        // 复修（矮墙圆肩）：前脸近到顶——离前沿 0.15 m 处墙身顶至少到整高（脚到后头顶）的 0.82；压顶是细边——每圈截面顺法线量
+        // 从底到顶不过 7 cm。不波及别处：墙身顶不高过门墙两头的视线高 L + C.low（clGateFaults 按它算），矮墙不出台面两头。
+        const hAll = e.prof[0][1] - e.foot, tf = topAt(e.prof, wf + 0.15);
+        frontMin = Math.min(frontMin, tf == null ? 0 : (tf - e.foot) / hAll);
+        if (tf == null || (tf - e.foot) / hAll < 0.82) flag(`${nm}前脸太矮（离前沿 0.15 m 处到整高的 ${tf == null ? '?' : ((tf - e.foot) / hAll).toFixed(2)}，要 ≥ 0.82）`);
+        let thick = 0;
+        e.cap.forEach((ring, i) => {
+          const { nw, nv } = clCurveFrame(e.base, i), [bw, bv] = e.base[i];
+          let lo = 9, hi = -9;
+          for (const q of ring) { const d = (q[1] - bw) * nw + (q[2] - bv) * nv; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+          thick = Math.max(thick, hi - lo);
+        });
+        capMax = Math.max(capMax, thick);
+        if (thick > 0.07) flag(`${nm}压顶太厚（截面 ${thick.toFixed(2)} m，要 ≤ 0.07）`);
+        if (Math.max(...e.prof.map(([, v]) => v)) > L + C.low + 1e-6) flag(`${nm}墙身顶高过 ${(L + C.low).toFixed(2)} m（门厅屋面视线按它算）`);
+        if (e.ua < C.east - 1e-6 || e.ub > C.west + 1e-6) flag(`${nm}出了台面两头（u ${e.ua.toFixed(2)}–${e.ub.toFixed(2)}）`);
+      });
+      const base = [...P.pier.map((q) => ['墙垛', q] as const), ...P.plinths.map((q) => ['墙垛勒脚', q] as const), ...P.flats.map((q) => ['台面平面', q] as const), ...P.ends.map((e) => ['矮墙勒脚', e.plinth] as const)];
+      let low = 9;
+      for (const [nm, q] of base) {
+        if (q.w0 < F - 1e-6) { low = Math.min(low, q.v0 - L); if (q.v0 < L - 0.02 - 1e-6) flag(`${nm}底 ${q.v0.toFixed(2)} m，低于台面 ${(L - q.v0).toFixed(2)} m（挂下驳岸）`); }
+        if (q.v0 < L + 0.5 && (q.u0 < C.east - 1e-6 || q.u1 > C.west + 1e-6)) flag(`${nm}出了台面两头（u ${q.u0.toFixed(2)}–${q.u1.toFixed(2)}）`);
+        if (q.w0 < -0.35 - 1e-6) flag(`${nm}出了台面前沿`);
+      }
+      for (const [u, sg] of [[C.east, -1], [C.west, 1]] as const) if (!P.sides.some((d) => Math.abs(d.u - u) < 1e-6 && d.s === sg && d.w0 <= -0.35 + 1e-6 && d.w1 >= F - 1e-6)) flag(`台面${sg > 0 ? '西' : '东'}头没有乱石面`);
+      return { bad, why, info: `压顶离墙身顶最多 ${Math.max(0, gapMax).toFixed(3)} m、底边离墙面 ${offMax.toFixed(3)} m、截面厚 ${capMax.toFixed(3)} m，前脸到整高 ${frontMin.toFixed(2)}，台面前的件底最低在台面 ${low.toFixed(2)} m` };
+    };
+    const r4 = b4();
+    const t4: [string, () => ReturnType<typeof b4>][] = [];
+    {
+      const P0 = clGateParts(), M = CL_CAP_SIZE.M;
+      const withEnds = (f: (e: ClGateParts['ends'][number]) => ClGateParts['ends'][number]): ClGateParts => ({ ...P0, ends: P0.ends.map(f) });
+      // (b3 as drawn: the cap 5 cm out past each face, its rim at the top, a 5 cm strip hanging from it, nothing under it.)
+      t4.push(['第三批的压顶（宽出 5 cm、底下空）', () => b4(withEnds((e) => { const r = clCapRings(e.ua, e.ub, e.base, { ...CL_CAP_SIZE, over: 0.05, drip: 0.05 }); return { ...e, cap: r.cap.map((ring) => [...ring.slice(0, M + 2), ring[M + 4]]), inner: M + 1 }; }))]);
+      t4.push(['压顶抬高 5 cm', () => b4(withEnds((e) => ({ ...e, cap: e.cap.map((ring) => ring.map(([u, w, v]) => [u, w, v + 0.05] as [number, number, number])) })))]);
+      t4.push(['墙身平顶方块', () => b4(withEnds((e) => ({ ...e, prof: e.prof.map(([w]) => [w, e.prof[0][1]] as [number, number]) })))]);
+      t4.push(['台面两头平灰面到 −0.3（第三批）', () => b4({ ...P0, flats: [{ u0: CL_GATE.west - 0.01, u1: CL_GATE.west, w0: -0.35, w1: CL_GATE.face, v0: -0.3, v1: CL_GATE.landing }] })]);
+      t4.push(['台面两头没乱石面', () => b4({ ...P0, sides: [] })]);
+      t4.push(['墙垛前半截从 −0.3 起', () => b4({ ...P0, pier: P0.pier.map((q, i) => (i ? q : { ...q, v0: -0.3 })) })]);
+      t4.push(['墙垛勒脚伸出台面头', () => b4({ ...P0, plinths: P0.plinths.map((q) => ({ ...q, u1: CL_GATE.west + 0.03 })) })]);
+      // (收尾时画的：前脸只到台面上 1.45 m 的 cos^0.8 长弧，压顶起 0.09、出 3 cm、滴水 4 cm——判官复核读成悬空的深色弧带。)
+      { const N = 12, vb = CL_GATE.landing + CL_GATE.low, vf = CL_GATE.landing + 1.45, old: [number, number][] = [];
+        for (let i = 0; i <= N; i++) { const t = i / N; old.push([CL_GATE.face + (-0.2 - CL_GATE.face) * t, vf + (vb - vf) * Math.cos((t * Math.PI) / 2) ** 0.8]); }
+        t4.push(['收尾的矮墙（前脸 1.45、压顶 0.09）', () => b4(withEnds((e) => { const r = clCapRings(e.ua, e.ub, old, { ...CL_CAP_SIZE, rise: 0.09, over: 0.03, drip: 0.04 }); return { ...e, prof: old, base: old, cap: r.cap, inner: r.inner }; }))]); }
+      t4.push(['压顶出台面前沿', () => b4(withEnds((e) => ({ ...e, cap: e.cap.map((ring, i) => (i === e.cap.length - 1 ? ring.map(([u, w, v]) => [u, w - 0.2, v] as [number, number, number]) : ring)) })))]);
+    }
+    const t4why: string[] = [];
+    for (const [name, run] of t4) { const r = run(); if (r.bad.length <= r4.bad.length) { missed.push(name); t4why.push(`${name}：${r.bad.length} 处 ${r.why.slice(-2).join('；')}`); } }
+    if (t4.length < 9) missed.push(`收尾自测只摆出 ${t4.length} 项（要 9 项）`);
+    real.bad.push(...r4.bad);
+    real.why.push(...r4.why);
+    const pl = canglangPlan(world);
+    return { value: real.bad.length + missed.length, detail: [`第二批：${r2.info}，自测 ${t2.length - t2.filter(([n]) => missed.includes(n)).length}/${t2.length} 项报出`, `第三批：${r3.info}，自测 ${t3.length - t3.filter(([n]) => missed.includes(n)).length}/${t3.length} 项报出`, `收尾：${r4.info}，自测 ${t4.length - t4.filter(([n]) => missed.includes(n)).length}/${t4.length} 项报出`, `复廊 ${real.pieces} 段（${pl?.pieces.map((q) => `${q.name} ${q.len.toFixed(1)} m 台基 ${q.floor.toFixed(2)}`).join('，')}），观鱼处 ${pl?.pavilion ? '有' : '无'}，漏窗 ${canglangWindows(world).length} 扇，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...(pl?.skipped ?? []).map((s) => `没盖：${s}`), ...real.why, ...missed.map((m) => `自测没报：${m}`), ...t2why, ...t3why, ...t4why, ...(real.bad.length ? [places(real.bad)] : [])] };
   });
   await check('archway-posts', () => {
     const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));

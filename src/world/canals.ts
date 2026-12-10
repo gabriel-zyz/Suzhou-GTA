@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { canglangBankKind, canglangPads, canglangRubbleAt, canglangUnderLanding, drawRubbleRun, canglangRail } from './canglang';
 import { RAIN } from './weather';
 import { BuildingStyle, Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
@@ -15,6 +16,8 @@ import {
 
 /** Stencil value marking pixels where the street plane lies over water. */
 export const WATER_STENCIL = 1;
+/** How far in behind 沧浪亭's rubble bank's line the ground is cut (under its top stones, canglang.ts drawRubble: 0.43); under the gate's landing all of it. */
+const CL_MASK_BACK = 0.42;
 /** Stencil bit set (with WATER_STENCIL's) over an underpass cutting: no street there, and no water either. */
 export const CUT_STENCIL = 2;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
@@ -870,6 +873,29 @@ export function buildCanals(world: WorldData, terrain?: Terrain): THREE.Group {
   const white = new THREE.Color(1, 1, 1);
   for (const w of world.water.polys) addFlatPolygon(mask, w.p, w.hl, 0, white);
   for (const l of world.water.lines) addRibbon(mask, l.p, l.w, 0, white);
+  // 沧浪亭's rubble banks (B247 第二批): the ground's sheet cut a hand in behind the bank's line too, under the rubble's top
+  // stones. Drawn nearer than it is (the ground layers pulled toward the camera), the sheet behind the rubble's face showed
+  // through it along y 0, a thin cyan line along the bank and across the gate's landing.
+  if (terrain) {
+    const rubble = canglangRubbleAt(world), landing = canglangUnderLanding(world), UPV = new THREE.Vector3(0, 1, 0);
+    // (Where two such runs meet at an angle, the wedge between their two strips too: each strip set back along its own
+    // normal left it uncut, the sheet showing as a thin line down the corner; B247 第三批.)
+    const ends = new Map<string, [number, number, number, number][]>();
+    const end = (x: number, y: number, nx: number, ny: number) => { const k = `${Math.round(x * 50)},${Math.round(y * 50)}`; (ends.get(k) ?? ends.set(k, []).get(k)!).push([x, y, nx, ny]); };
+    for (const r of terrain.banks) {
+      const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
+      if (!rubble(mx, my, r.ny) && !landing(mx, my, r.nx, r.ny)) continue;
+      const d = CL_MASK_BACK;
+      mask.quad(v3(r.ax, r.ay, 0), v3(r.bx, r.by, 0), v3(r.bx - r.nx * d, r.by - r.ny * d, 0), v3(r.ax - r.nx * d, r.ay - r.ny * d, 0), white, UPV);
+      end(r.ax, r.ay, r.nx, r.ny);
+      end(r.bx, r.by, r.nx, r.ny);
+    }
+    for (const list of ends.values()) for (let i = 0; i + 1 < list.length; i++) {
+      const [x, y, n1x, n1y] = list[i], [, , n2x, n2y] = list[i + 1], d = CL_MASK_BACK;
+      mask.tri(v3(x, y, 0), v3(x - n1x * d, y - n1y * d, 0), v3(x - n2x * d, y - n2y * d, 0), white, UPV);
+    }
+    for (const pad of canglangPads(world)) addFlatPolygon(mask, pad.ring, undefined, 0, white);
+  }
   const maskGeometry = new THREE.BufferGeometry();
   maskGeometry.setAttribute('position', mask.build().getAttribute('position'));
   maskGeometry.computeBoundingSphere();
@@ -985,6 +1011,24 @@ function addRailing(b: MeshBuilder, r: BankRun, post0: boolean, post1: boolean, 
   b.quad(Q(a0, -w, z0), Q(a1, -w, z0), Q(a1, -w, z1), Q(a0, -w, z1), TINT.parapet, v3(-nx, -ny), uv);
   b.quad(Q(a0, w, z0), Q(a1, w, z0), Q(a1, w, z1), Q(a0, w, z1), TINT.parapet, v3(nx, ny), uv);
   b.quad(Q(a0, -w, z1), Q(a1, -w, z1), Q(a1, w, z1), Q(a0, w, z1), TINT.coping, UP);
+}
+
+/**
+ * 沧浪亭街's rail along the water east of the gallery's middle (rail_2019_h160_p-10, ISSUES B247): square granite posts
+ * about 1.8 m apart, a top rail and a lower one between them, open, set back on the coping as the town's railing.
+ */
+const CL_POSTS = { height: 0.78, post: 0.09, bay: 1.8, top: 0.66, low: 0.3, bar: 0.05, inset: 0.24 };
+function addClPosts(b: MeshBuilder, r: BankRun, post0: boolean, seed: number): void {
+  const ox = -r.nx * CL_POSTS.inset, oy = -r.ny * CL_POSTS.inset;
+  const ax = r.ax + ox, ay = r.ay + oy, bx = r.bx + ox, by = r.by + oy, len = Math.hypot(bx - ax, by - ay);
+  if (len < 0.05) return;
+  const tx = (bx - ax) / len, ty = (by - ay) / len, base = BANK_TOP - 0.06, P = CL_POSTS;
+  const n = Math.max(1, Math.round(len / P.bay));
+  for (let k = post0 ? 0 : 1; k <= n; k++) {
+    const t = (len * k) / n;
+    addBox(b, ax + tx * t, ay + ty * t, tx, ty, P.post, P.post, base, base + P.height, TINT.coping, seed + k);
+  }
+  for (const z of [P.top, P.low]) addBox(b, (ax + bx) / 2, (ay + by) / 2, tx, ty, len / 2, P.bar * 0.8, base + z - P.bar, base + z + P.bar, TINT.parapet, seed + 7);
 }
 
 /** 平江路's stone benches along the water (B129): seat height and depth, slab thickness, legs, gap between benches. */
@@ -1250,6 +1294,10 @@ export function addCanalStone(
   edged: (x: number, y: number, nx: number, ny: number) => boolean = () => false,
   /** Houses standing on the bank: 平江路's benches and parapets are drawn back off them (B241). */
   solid: (x: number, y: number) => boolean = () => false,
+  /** 沧浪亭街's own rail along the water (canglang.ts canglangRail, B247): its low slab rail or its posts and two rails. */
+  clRail: (x: number, y: number, ny: number) => 'low' | 'posts' | null = () => null,
+  /** 沧浪亭's rubble bank (canglang.ts canglangRubbleAt, B247 第二批): rubble from the water to the top, under a deck too. */
+  bankKind: (x: number, y: number, nx: number, ny: number) => 'landing' | 'rubble' | null = () => null,
 ): BankRail[] {
   const rails: BankRail[] = [];
   const before = new Map<MeshBuilder, number>();
@@ -1267,7 +1315,13 @@ export function addCanalStone(
       const t0 = k / pieces, t1 = (k + 1) / pieces;
       const piece = { ...r, ax: r.ax + (r.bx - r.ax) * t0, ay: r.ay + (r.by - r.ay) * t0, bx: r.ax + (r.bx - r.ax) * t1, by: r.ay + (r.by - r.ay) * t1 };
       const x = (piece.ax + piece.bx) * 0.5, y = (piece.ay + piece.by) * 0.5;
-      if (!piece.underDeck && roughBankAt?.(x, y)) addGardenBank(at(x, y), piece);
+      // (Under 沧浪亭's gate landing nothing of the bank's: the landing's own rubble face runs from the water to its top
+      // there, under the bridge's end too. The town's dressed wall drawn under it stood a few cm proud of that face, a pale
+      // block wall east of the bridge's foot, judges b2 驳岸·墙面; B247 第三批.)
+      const cl = bankKind(x, y, r.nx, r.ny);
+      if (cl === 'landing') continue;
+      if (cl === 'rubble') drawRubbleRun(at(x, y), piece, Math.min(0.2, Math.max(0.02, terrain.heightAt(x - r.nx * 0.45, y - r.ny * 0.45, 0))));
+      else if (!piece.underDeck && roughBankAt?.(x, y)) addGardenBank(at(x, y), piece);
       else addBank(at(x, y), piece, i % 4093, u0 + (len * t0) / STONE_BAY);
     }
   });
@@ -1383,7 +1437,16 @@ export function addCanalStone(
     const joined = prev !== null && prevRailed && Math.hypot(prev.bx - r.ax, prev.by - r.ay) < 0.05;
     if (ok) {
       const mx = (r.ax + r.bx) / 2, my = (r.ay + r.by) / 2;
-      if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) {
+      // 沧浪亭街 (二级清单「沧浪亭」, ISSUES B247): west of the gallery's middle the low slab rail on short piers (平江路's,
+      // laid with it by layPj: fulang_2019_h200_x105, west_2022-09_h200), east of it square stone posts with two rails
+      // between them, open (rail_2019_h160_p-10).
+      const cl = clRail(mx - r.nx * 0.5, my - r.ny * 0.5, r.ny);
+      if (cl === 'low') plan.push(pjItem('wing', r, (i * 31) % 4093));
+      else if (cl === 'posts') {
+        addClPosts(detailAt(mx, my), r, !joined, (i * 31) % 4093);
+        rails.push({ ax: r.ax, ay: r.ay, bx: r.bx, by: r.by, nx: r.nx, ny: r.ny, i0: CL_POSTS.inset - CL_POSTS.post, i1: CL_POSTS.inset + CL_POSTS.post });
+      }
+      else if (benched(mx - r.nx * 1.5, my - r.ny * 1.5)) {
         // A side canal's mouth (the far bank under 3.6 m off): the street's slab bridge's low parapet turned along it,
         // not benches facing each other over a ditch (支河口, 一级清单第 8 项, B239).
         const narrow = [2.0, 2.8, 3.6].some((d) => !terrain.inWater(mx + r.nx * d, my + r.ny * d));
@@ -1526,6 +1589,10 @@ export function addBankWorks(
   world: WorldData, terrain: Terrain, chunkAt: (x: number, y: number) => MeshBuilder, detailAt: (x: number, y: number) => MeshBuilder,
   stationRailed?: (x: number, y: number) => boolean, roughBankAt?: (x: number, y: number) => boolean,
 ): { riverSteps: RiverStep[]; ladders: BankLadder[]; rails: BankRail[] } {
+  // 沧浪亭 (二级清单「沧浪亭」, ISSUES B247): its pond's south bank in the garden rubble on a low uneven backing, not a
+  // dressed wall (canglang.ts lays the stones); 沧浪亭街's own rail along the water.
+  const clRubble = canglangRubbleAt(world);
+  const clRail = canglangRail(world);
   // Railings line the canals, not the garden ponds.
   const gardens = world.green.filter((g) => g.k === 1 && g.n != null).map((g) => {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -1556,7 +1623,10 @@ export function addBankWorks(
     }
   }
   const museumAt = (x: number, y: number) => (museumGrid.get(`${Math.floor(x / 40)},${Math.floor(y / 40)}`) ?? []).some((p) => inRing(p, x, y));
-  const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y) && !museumAt(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number], [...PJ_BAY_STEPS] as [number, number]] : [])));
+  // (Nor on 沧浪亭's rubble bank, its gate's landing and the row of houses west of it: windows on the water, no steps down,
+  // westend_2019_h170, gate_2022-01_h193_z40; B247 第二批.)
+  const clGate = canglangPads(world)[0]?.ring, clNear = (x: number, y: number) => clRubble(x, y) || (!!clGate && Math.hypot(x - clGate[0], y - clGate[1]) < 14);
+  const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y) && !museumAt(x, y) && !clNear(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number], [...PJ_BAY_STEPS] as [number, number]] : [])));
   // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
   // down into the water (ISSUES R43).
   const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
@@ -1601,7 +1671,7 @@ export function addBankWorks(
     // (What the pieces leave open by 平江路 is closed even beside a house standing a metre back from the water: the strip
     // between is walked, 积庆桥头 b239 pj-jqhead; only a wall right on the bank's line, the steps and a kerbed strip close it.)
     (x, y, nx, ny) => pjNear(x, y) && !inGarden(x, y) && !onSteps(x, y) && !onWall(x - nx * 0.5, y - ny * 0.5) && station(x, y) && !houseAt(x - nx * 0.5, y - ny * 0.5)
-      && ![0.6, 1.0, 1.5].some((k) => grassIn(x - nx * k, y - ny * k)), houseAt);
+      && ![0.6, 1.0, 1.5].some((k) => grassIn(x - nx * k, y - ny * k)), houseAt, clRail, canglangBankKind(world));
   return { riverSteps, ladders, rails };
 }
 

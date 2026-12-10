@@ -281,6 +281,11 @@ export interface Deck {
   /** Level at `rise` all across the water, the approaches on land rising to it (RoadData.bf: 阊门 north). */
   plateau?: boolean;
   /**
+   * A plateau's level top run on this far past the water at its start and end before its flight down (m): 沧浪亭's slab
+   * bridge, level on over the raised landing and through the gate before its steps down inside (CANGLANG_BRIDGE, B247).
+   */
+  level?: [number, number];
+  /**
    * A tall footbridge with one arch at the start of the water (RoadData.aw, 吴门桥 B204): the arch's width; the crown
    * over it, and straight flights of steps (canals.ts draws them square) up to a level top this long either side of it.
    */
@@ -359,7 +364,8 @@ export function deckHeight(d: Deck, s: number): number {
     // (平江河's half-metre slab bridges: a straight flight of even steps up to the level slab, B238 — the eased curve
     // gave treads of every depth, read as a wedge of a ramp, 判官 12-07 第 7 项.)
     if (d.rise < 1) {
-      const run = pjFlight(d.rise), g = s < d.s0 ? 1 - (d.s0 - s) / run : s > d.s1 ? 1 - (s - d.s1) / run : 1;
+      const a = d.s0 - (d.level?.[0] ?? 0), b = d.s1 + (d.level?.[1] ?? 0);
+      const run = pjFlight(d.rise), g = s < a ? 1 - (a - s) / run : s > b ? 1 - (s - b) / run : 1;
       return DECK_BASE + d.rise * Math.min(Math.max(g, 0), 1);
     }
     const g = s < d.s0 ? s / Math.max(d.s0, 0.01) : s > d.s1 ? (L - s) / Math.max(L - d.s1, 0.01) : 1;
@@ -374,6 +380,28 @@ export function deckHeight(d: Deck, s: number): number {
  * granite steps up to the slab); the flight's length for a deck `rise` high.
  */
 export const PJ_RISERS = 3, PJ_TREAD = 0.34;
+
+// ---------- 沧浪亭 (二级清单「沧浪亭」, ISSUES B247) ----------
+/**
+ * 沧浪亭's slab bridge from 沧浪亭街 to the gate: its level over the street (three steps of PJ_TREAD up from the street at
+ * the north end), how far its level top runs on past the water at the gate's end (over the landing, through the door:
+ * scenicGates.ts CL_GATE face + thick + a step), its parapet's height (square stone posts carrying one thick rail,
+ * bridge_2022-01_h200_p-20).
+ */
+export const CANGLANG_BRIDGE = { rise: 0.45, level: 2.1, rail: 0.62 } as const;
+/** The scenic gate kind of 沧浪亭 (scenicGates.ts SCENIC.CANGLANG; not imported: that file imports this one's users). */
+const CANGLANG_KIND = 6;
+/** Where 沧浪亭's gate is, if this road is its bridge (a flagged slab bridge, `fb`, ending at the gate). */
+export function canglangBridge(world: WorldData, r: { fb?: number; b?: number; p: number[] }): { x: number; y: number; ang: number } | null {
+  if (r.fb !== 1 || !r.b) return null;
+  const g = world.scenicGates ?? [];
+  for (let i = 0; i + 6 < g.length; i += 7) {
+    if (g[i + 3] !== CANGLANG_KIND) continue;
+    const n = r.p.length;
+    if (Math.min(Math.hypot(r.p[0] - g[i], r.p[1] - g[i + 1]), Math.hypot(r.p[n - 2] - g[i], r.p[n - 1] - g[i + 1])) < 1.5) return { x: g[i], y: g[i + 1], ang: g[i + 2] };
+  }
+  return null;
+}
 export const pjFlight = (rise: number): number => (rise > 0 ? PJ_RISERS * PJ_TREAD : 0);
 
 /** Length of a level deck's slope at each end (Deck.ends): DECK_RAMP, or half a short deck. */
@@ -1474,9 +1502,40 @@ export class Terrain {
       }
       // A bridge over the 乐桥 cutting carries the street's pavements across, over the river
       // between the cuttings too, as 人民路 does.
+      // 沧浪亭's slab bridge (二级清单「沧浪亭」, ISSUES B247; bridge_2022-01_h200_p-20, overview_2022-01_h191): three or four
+      // stone steps up from 沧浪亭街 at its north end, level across the water and on over the raised landing before the gate
+      // and through the door, the steps down to the garden's ground inside the gate hall, out of sight.
+      const cl = canglangBridge(world, r);
+      if (cl) {
+        // Cut at the gate (the way may run on into the garden's paths and turn there) and on straight through the door
+        // into the gate hall, as far as the level, the flight and a little more (the gate's frame: +w into the garden).
+        let k = 0;
+        for (let i = 2; i < pts.length; i += 2) if (Math.hypot(pts[i] - cl.x, pts[i + 1] - cl.y) < Math.hypot(pts[k] - cl.x, pts[k + 1] - cl.y)) k = i;
+        const want = CANGLANG_BRIDGE.level + pjFlight(CANGLANG_BRIDGE.rise) + 0.6, ux = Math.cos(cl.ang), uy = Math.sin(cl.ang);
+        const ex = cl.x - uy * want, ey = cl.y + ux * want;
+        // (The street's end first, the gate's last: s0 at the street.)
+        const fromStreet: number[] = [];
+        if (k > 0) fromStreet.push(...pts.slice(0, k));
+        else for (let i = pts.length - 2; i >= 2; i -= 2) fromStreet.push(pts[i], pts[i + 1]);
+        // (Straight from the street to the gate, square to the gate's wall, as long as the way it came: the road's line
+        // kinked 8° half a metre from the street, inside the flight, so the bottom step stood askew and the ramp slab on
+        // the steps ran off them at its foot, blind looks b2 第 1 条; bridge_2022-01_h200_p-20. B247 第三批.)
+        let run = 0;
+        for (let i = 0; i + 1 < fromStreet.length; i += 2) {
+          const nx = i + 3 < fromStreet.length ? fromStreet[i + 2] : cl.x, ny = i + 3 < fromStreet.length ? fromStreet[i + 3] : cl.y;
+          run += Math.hypot(nx - fromStreet[i], ny - fromStreet[i + 1]);
+        }
+        pts = run > 0.5 ? [cl.x + uy * run, cl.y - ux * run, cl.x, cl.y, ex, ey] : [...fromStreet, cl.x, cl.y, ex, ey];
+      }
       const line = polyline(pts), first = this.decks.length;
       const walk = this.cuts.length && this.crossesCut(line) ? walkWidth(r) : 0;
-      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0, r.bh, r.bf === 1, r.aw);
+      this.addCrossings(line, r.w / 2 + walk, r.k, true, r.fb === 1, r.ar ?? 0, cl ? CANGLANG_BRIDGE.rise : r.bh, cl ? true : r.bf === 1, r.aw, cl ?? undefined);
+      // (Its parapet from the water's edge, not a step out over the street: the lane runs wall to the water there, B247.)
+      if (cl) for (let d = first; d < this.decks.length; d++) {
+        const dk = this.decks[d];
+        dk.rail = CANGLANG_BRIDGE.rail;
+        dk.rails = [[dk.s0 + 0.05, dk.s1 + 0.3], [dk.s0 + 0.05, dk.s1 + 0.3]];
+      }
       if (this.cuts.length) this.addOverpasses(line, r.w / 2 + walk, r.k);
       for (let d = first; d < this.decks.length; d++) {
         this.decks[d].tone = toneOf(r);
@@ -1719,7 +1778,7 @@ export class Terrain {
    * Finds where a road centreline crosses water and adds a deck for each crossing (`flat`: never a stone hump;
    * `arches`: always one, on that many arches).
    */
-  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0, height?: number, plateau = false, archWidth = 0): void {
+  private addCrossings(line: Polyline, hw: number, k: RoadClass, bridge: boolean, flat = false, arches = 0, height?: number, plateau = false, archWidth = 0, levelAt?: { x: number; y: number }): void {
     hw = Math.max(hw, 1.2);
     const center = this.wetIntervals(line, 0, 0.5);
     if (!center.length) return;
@@ -1761,7 +1820,7 @@ export class Terrain {
       }
       if (!arched && !bridge && span > (k === RoadClass.Footway ? 20 : MAX_CULVERT)) continue;
       if (plateau) arched = false;
-      this.addDeck(line, s0, s1, hw, k, arched, arches, height, plateau, archWidth);
+      this.addDeck(line, s0, s1, hw, k, arched, arches, height, plateau, archWidth, levelAt);
     }
   }
 
@@ -1775,7 +1834,7 @@ export class Terrain {
     return true;
   }
 
-  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0, height?: number, plateau = false, archWidth = 0): void {
+  private addDeck(line: Polyline, s0: number, s1: number, hw: number, k: RoadClass, arched: boolean, arches = 0, height?: number, plateau = false, archWidth = 0, levelAt?: { x: number; y: number }): void {
     const span = s1 - s0;
     let rise = 0, ramp = 0.5;
     if (arched) {
@@ -1789,7 +1848,13 @@ export class Terrain {
       // (平江河's half-metre slab bridges: three even steps, B236; a straight flight of them, B238.)
       ramp = height < 1 ? pjFlight(height) : height * 2;
     }
-    const a = Math.max(0, s0 - ramp), b = Math.min(line.length, s1 + ramp);
+    // (沧浪亭's bridge: level on past the water at the gate's end, Deck.level.)
+    let level: [number, number] | undefined;
+    if (levelAt) {
+      const p0 = sampleAt(line, 0, [0, 0, 0, 0]), p1 = sampleAt(line, line.length, [0, 0, 0, 0]);
+      level = Math.hypot(p0[0] - levelAt.x, p0[1] - levelAt.y) < Math.hypot(p1[0] - levelAt.x, p1[1] - levelAt.y) ? [CANGLANG_BRIDGE.level, 0] : [0, CANGLANG_BRIDGE.level];
+    }
+    const a = Math.max(0, s0 - ramp - (level?.[0] ?? 0)), b = Math.min(line.length, s1 + ramp + (level?.[1] ?? 0));
     const sub = subPolyline(line, a, b);
     if (sub.length < 0.5) return;
     const d: Deck = {
@@ -1799,6 +1864,7 @@ export class Terrain {
       rail: plateau && rise && rise < 1 ? 0.45 : arched || (plateau && rise) ? 0.85 : k === RoadClass.Footway ? 0.45 : 0.7, rails: [[], []], k,
       ...(arches ? { archCount: arches } : {}),
       ...(plateau && rise ? { plateau: true } : {}),
+      ...(level ? { level } : {}),
     };
     if (arched && archWidth && height) {
       // 吴门桥 (B204, pm_commons_65): the arch a metre in from the bank at the start, the crown over it, a short level top,

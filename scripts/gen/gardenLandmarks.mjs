@@ -90,6 +90,46 @@ export function gardenLandmarks(soFar) {
       if (b.g) b.g[5] = 3;
     }
   }
+  // 沧浪亭 (二级清单「沧浪亭」, ISSUES B247): the halls along the pond's south bank are all one storey (百度全景 沧浪亭街
+  // 2019-04, 2022-09: west_2022-09_h200_z50, fulang_2019_h215_z45). The core has these four at 6.8 m (its own height, s 0:
+  // the TRADITIONAL → GARDEN branch above keeps it; not the 6.8 cap of the MODERN one): the three west of the gate a row of
+  // one-storey halls under plain two-slope roofs, no swept corners (Gable); 面水轩 east of it a one-storey hall with a
+  // hip-and-gable roof (HipGable). Only these, picked by place: the north edge of the garden, its pond's south bank.
+  {
+    const G = gardens.find((g) => g.name === '沧浪亭');
+    const hit = [];
+    for (const b of G ? outBuildings : []) {
+      if (b.gone || b.s !== STYLE.GARDEN || b.h <= 4) continue;
+      const [cx, cy] = ringCentre(b.p);
+      if (!pointInRing([cx, cy], G.ring) || cy < -872 || cy > -860 || cx < 15 || cx > 75) continue;
+      b.h = 3.6;
+      if (b.g) b.g[5] = nameOf(b.n) === '面水轩' ? 3 : 0;
+      hit.push(`${nameOf(b.n) || '无名'}(${r1(cx)},${r1(cy)})`);
+    }
+    log(`[mini] 沧浪亭 沿水几栋改单层 ${hit.length} 栋: ${hit.join(' ')}${hit.length === 4 ? '' : ' (应为 4 栋)'} (B247)`);
+    // West of the garden to the pond's west end the row of houses on the water is one storey too (westend_2019_h170,
+    // street_2019_h100; judges b1 第 7 项: two of them 6.8 m). Outside 沧浪亭's ring, inside 可园's reach as well (B247 第二批).
+    const west = [];
+    for (const h of G ? outHouses : []) {
+      if (h[5] <= 4 || h[0] < -5 || h[0] > 20 || h[1] < -876 || h[1] > -862) continue;
+      h[5] = 3.6;
+      west.push(`(${r1(h[0])},${r1(h[1])})`);
+    }
+    log(`[mini] 沧浪亭 西头沿水民居改单层 ${west.length} 栋: ${west.join(' ')} (B247 第二批)`);
+    // Their ridges run along the water, eaves to it (westend_2019_h170, street_2019_h100: one long run of tiles and a flat
+    // eave from the street, no gable facing the water; judges b2 门西·屋顶). A house's ridge runs along its box's u (the
+    // half length hl): those whose u runs more north–south than east–west turn a quarter (u ← v, hl ↔ hw), the same box
+    // (their fronts are worked out later, civicBuildings.mjs, from the box as it then stands). B247 第三批.
+    const turned = [];
+    for (const h of G ? outHouses : []) {
+      if (h.gone || h[0] < -5 || h[0] > 20 || h[1] < -876 || h[1] > -862) continue;
+      if (Math.abs(Math.sin(h[2])) <= Math.abs(Math.cos(h[2]))) continue;
+      h[2] = h[2] + Math.PI / 2 > Math.PI ? h[2] - Math.PI / 2 * 3 : h[2] + Math.PI / 2;
+      [h[3], h[4]] = [h[4], h[3]];
+      turned.push(`(${r1(h[0])},${r1(h[1])})`);
+    }
+    log(`[mini] 沧浪亭 西头沿水民居屋脊转成顺水 ${turned.length} 栋: ${turned.join(' ')} (B247 第三批)`);
+  }
   // Churches keep their walls plain: no shopfronts on 圣约翰堂 or 救世堂 (玄妙观's gate hall had them too: ISSUES B12's scan).
   for (const b of outBuildings) if (/教堂|礼拜堂|救世堂|圣.+堂/.test(nameOf(b.n))) b.ns = 1;
   // The museum's main gate (主入口) faces 东北街: its box turned square to the street, the street on its -v side.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { canglangBankAt, canglangRubbleAt } from './canglang';
 import { BuildingStyle, ROCKERY_STRIDE, type WorldData } from './types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { floatAttributes, gltfLoader } from './beisiModel';
@@ -239,6 +240,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
     terrain.deckAt(x, y) || terrain.deckAt(x + d, y) || terrain.deckAt(x - d, y) || terrain.deckAt(x, y + d) || terrain.deckAt(x, y - d);
 
   const stones: Stone[] = [];
+  const clRubble = canglangRubbleAt(world), clGarden = canglangBankAt(world), clBank = (x: number, y: number) => clRubble(x, y) || clGarden(x, y);
   let seed = 1;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const rk = world.rockeries ?? [];
@@ -359,8 +361,10 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
                   r: heading + (hash(16) - 0.5) * 0.6, v: bankShape(Math.floor(hash(17) * 31)), shade: 0.9 });
               }
             }
-            if (!hull && clearWalk(upper.x, upper.y, upper.w * 0.62)) stones.push(upper);
-            if (!hull) stones.push(lower);
+            // (沧浪亭's own bank and on west of it: its rubble face from canglang.ts drawRubbleRun; the stream above runs on as it was, B247.)
+            const own = clBank(x, y);
+            if (!hull && !own && clearWalk(upper.x, upper.y, upper.w * 0.62)) stones.push(upper);
+            if (!hull && !own) stones.push(lower);
             if (lionStones) {
               const run = lionBankRun.last === lower.v ? lionBankRun.run + 1 : 1;
               Object.assign(lionBankRun, { last: lower.v, run, longest: Math.max(lionBankRun.longest, run) });
@@ -370,7 +374,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
             if (rnd() < (lion ? 0.22 : 0.08) && !terrain.inWater(bx2, by2) && inRing(bx2, by2, g.p) && !onPath(bx2, by2, 0.8) && !inBuilding(bx2, by2, 0.6)) {
               const sz = 0.9 + rnd() * 0.5;
               const standing = { x: bx2, y: by2, z: -0.1, w: sz, h: sz * (1.3 + rnd() * 0.7), d: sz * 0.85, r: rnd() * Math.PI * 2, v: bankShape(Math.floor(rnd() * 5)), shade: 0.9 + rnd() * 0.2 };
-              if (!layered && clearWalk(bx2, by2, sz * 0.66)) stones.push(standing);
+              if (!layered && !own && clearWalk(bx2, by2, sz * 0.66)) stones.push(standing);
             }
             if (!standard) seed = rngBeforeStone;
           }
@@ -381,6 +385,7 @@ export function buildLandmarks(world: WorldData, terrain: Terrain, zhuozheng?: G
       if (rings.length > 1) seed = resume;
     }
   }
+  // (沧浪亭's south bank is its rubble face, drawn with the bank: canglang.ts drawRubbleRun, ISSUES B247 第二批.)
   const bankStones = stones.length;
 
   // ----- Rockeries (假山) -----

@@ -6,7 +6,7 @@ import { installCascades, nearCascadeLight } from './world/cascades';
 import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } from './world/realLook';
 import { batchStatic } from './world/meshBuilder';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
-import { buildBuildings } from './world/buildings';
+import { buildBuildings, setDarkHalls } from './world/buildings';
 import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShizilinGarden, loadShizilinRockery, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
 import { shizilinVisit } from './world/shizilinVisit';
 import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
@@ -56,6 +56,7 @@ import { buildTaijianSigns, clearEastEaves } from './world/taijian';
 import { beijuBalls, buildBeiju, makeRoomForTowers } from './world/beiju';
 import { buildGongxiang, gongxiangColliders } from './world/gongxiang';
 import { addYiyuan, buildYiyuan, yiyuanClearNeighbour, yiyuanColliders, yiyuanHedges, yiyuanHouse } from './world/yiyuan';
+import { addCanglang, buildCanglang, canglangAprons, canglangClear, canglangClosedBoxes, canglangWestEnd, canglangColliders, canglangPads, canglangReplaced } from './world/canglang';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
 import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangGate, buildPingjiangBackWalls, pingjiangSigns, pingjiangShadeTrees } from './world/pingjiang';
@@ -396,19 +397,24 @@ async function main(): Promise<void> {
   scene.add(sky);
 
   const t0 = performance.now();
+  canglangAprons(world); // 沧浪亭街's herringbone on to the water, before anything reads the strips (canglang.ts, B247)
+  canglangWestEnd(world); // the houses west of 沧浪亭: no doors on the water, windows only (canglang.ts, B247 第二批)
+  setDarkHalls(canglangClosedBoxes(world)); // 沧浪亭's halls on the water dark by night (buildings.ts, B247 第二批)
   // 苏州博物馆's lobby, walked into, and its terrace over the pond (ISSUES B203): with the model only (the old drawn museum has no doors).
   const museumHall = museumModel() ? museumHallOf(world) : null;
   const gardenVisit = zhuozhengVisit(world);
   const lionVisit = shizilinVisit(world);
   // (怡园's 现实表 house for its gate row: the gate house stands in its place, yiyuan.ts, B246.)
   const yyHouse = yiyuanHouse(world);
-  const gardenRooms = new Set([...(gardenVisit?.open ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : [])]);
+  // (沧浪亭's 观鱼处: canglang.ts's pavilion stands in its place, B247.)
+  const clReplaced = canglangReplaced(world);
+  const gardenRooms = new Set([...(gardenVisit?.open ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]);
   if (gardenVisit) scene.add(gardenVisit.glass());
   if (lionVisit) scene.add(lionVisit.rockery());
   const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? []), ...(lionVisit?.floors ?? [])]);
   gardenVisit?.connect(terrain);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
-  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...(lionVisit?.pads ?? []), ...panmenPads(world)]); }
+  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...(lionVisit?.pads ?? []), ...panmenPads(world), ...canglangPads(world)]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
@@ -416,6 +422,7 @@ async function main(): Promise<void> {
   clearEastEaves(world); // 太监弄东段's tall lamps out past the tiled eave (taijian.ts, B244 第三批)
   makeRoomForTowers(world); // 人民商场's lift towers: the shops before them give way (beiju.ts, B244 第三批)
   yiyuanClearNeighbour(world); // 卡萨帝's boards come down: its sign band carries its name (yiyuan.ts, B246 第二批)
+  canglangClear(world); // 沧浪亭's gallery and pavilion: the street's trees, lamps and poles out of them (canglang.ts, B247)
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops, museumHall, gardenRooms);
   if (gardenVisit) walls.addSolid(gardenVisit.walls);
@@ -464,6 +471,7 @@ async function main(): Promise<void> {
   walls.addSolid(gongxiangColliders(world)); // 乐群社会堂's porch and steps (gongxiang.ts, B245)
   walls.addSolid(yiyuanColliders(world)); // 怡园's corner and north walls, its fences, the kerb's rail (yiyuan.ts, B246)
   walls.addHedges(yiyuanHedges(world));
+  walls.addSolid(canglangColliders(world)); // 沧浪亭's gallery, pavilion and its platform, the gate's trees (canglang.ts, B247)
   walls.addSolid(civicColliders(world));
   // The old estates' bike sheds, waste points, parcel lockers and fitness machines (ISSUES B65). (The street
   // furniture first measured on the pavements as drawn, slid along or left out where it leaves no room: T28.)
@@ -521,7 +529,7 @@ async function main(): Promise<void> {
   const roughBankAt = gardenStones?.ledge.length ? zhuozhengLedgeBank(world) : undefined;
   const { group: buildings, details: buildingDetails, streamer: houseDetails } = buildBuildings(world, anisotropy, {
     shops,
-    replaced: new Set([...(gardenVisit?.replaced ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : [])]),
+    replaced: new Set([...(gardenVisit?.replaced ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]),
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
       // River steps, ladders, embankments, railings, benches and bridges, laid out as the checks lay them (nodeWorld.ts).
@@ -529,6 +537,7 @@ async function main(): Promise<void> {
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYiyuan(world, chunkAt);
+      addCanglang(world, chunkAt, terrain.decks);
       addYardWalls(world, chunkAt);
       addStreetWalls(world, chunkAt);
       addCompoundGates(world, chunkAt);
@@ -629,6 +638,7 @@ async function main(): Promise<void> {
     beiju,
     buildGongxiang(world, (x, y) => terrain.heightAt(x, y)),
     buildYiyuan(world, anisotropy),
+    buildCanglang(world, anisotropy),
     daoxiang,
     tileShop,
     buildEstateGatePlaques(world, anisotropy),

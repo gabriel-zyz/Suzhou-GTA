@@ -5,6 +5,7 @@ import { PBR } from './shading';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
+import { CL, isCanglangLamp } from './canglang';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 import { realLeaf, unrollLights } from './realLook';
 import { REAL_TREES, realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
@@ -470,6 +471,36 @@ function lampGeometry(): THREE.BufferGeometry {
   const arm = new THREE.BoxGeometry(1.7, 0.08, 0.08).translate(0.8, 6.9, 0);
   const head = new THREE.BoxGeometry(0.55, 0.14, 0.26).translate(1.55, 6.82, 0);
   return mergeGeometries([colored(pole, '#3d4145'), colored(arm, '#3d4145'), colored(head, '#d9dcd6')]);
+}
+
+/**
+ * 沧浪亭街's garden lamps (canglang.ts CL.lamp; street_2019_h100, west_2022-09_h200): a black post on a round foot, at its
+ * top a short swan-neck hook bending out and over, a black bell shade hung from its end, the glass under it pale (lit
+ * after dark with the other lamps' heads). The hook reaches along local +x.
+ */
+export function canglangLampGeometry(): THREE.BufferGeometry {
+  const iron = '#1f2123', glass = '#e6e0cc', L = CL.lamp, H = L.post;
+  const parts = [
+    colored(new THREE.CylinderGeometry(0.045, 0.065, H, 8).translate(0, H / 2, 0), iron),
+    colored(new THREE.CylinderGeometry(0.11, 0.14, 0.35, 8).translate(0, 0.175, 0), iron),
+    colored(new THREE.SphereGeometry(0.06, 8, 6).translate(0, H + 0.02, 0), iron),
+  ];
+  // The hook: a quarter circle up and out from the post's top, then curling down to the shade's hanger.
+  const r = L.reach * 0.55, segs = 6, pts: [number, number][] = [];
+  for (let k = 0; k <= segs; k++) { const a = Math.PI - (k / segs) * Math.PI * 0.85; pts.push([r + r * Math.cos(a), H - 0.1 + r * Math.sin(a) * 0.9]); }
+  pts.push([L.reach, H - 0.1 + r * 0.25]);
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], len = Math.hypot(x1 - x0, y1 - y0);
+    parts.push(colored(new THREE.CylinderGeometry(0.025, 0.025, len + 0.02, 6).rotateZ(-Math.atan2(x1 - x0, y1 - y0)).translate((x0 + x1) / 2, (y0 + y1) / 2, 0), iron));
+  }
+  // The shade: a hanger, a bell (wide at the foot), the glass under it.
+  const top = pts[pts.length - 1][1], bell = L.bell;
+  parts.push(
+    colored(new THREE.CylinderGeometry(0.015, 0.015, 0.12, 5).translate(L.reach, top - 0.06, 0), iron),
+    colored(new THREE.CylinderGeometry(0.05, bell / 2, bell * 0.55, 10, 1, true).translate(L.reach, top - 0.12 - bell * 0.275, 0), iron),
+    colored(new THREE.CylinderGeometry(bell / 2 - 0.02, bell * 0.3, 0.12, 10).translate(L.reach, top - 0.12 - bell * 0.55 - 0.05, 0), glass),
+  );
+  return mergeGeometries(parts);
 }
 
 /**
@@ -983,18 +1014,23 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     h.x = best.x; h.y = best.y; h.r = best.r < 1.5 ? 0 : best.r;
   };
   const lamps = world.lamps ?? [];
-  const lampStarts: number[] = [];
+  const lampStarts: number[] = [], clStarts: number[] = [];
   for (let i = 0; i + 2 < lamps.length; i += 3) {
     if (!keepLamp(lamps[i], lamps[i + 1])) continue;
-    lampStarts.push(i);
-    head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], 1.55, 11);
+    // (沧浪亭街's garden lamps, canglang.ts: lower, a short hook; their light under the bell. B247 第三批.)
+    const cl = isCanglangLamp(world, lamps[i], lamps[i + 1]);
+    (cl ? clStarts : lampStarts).push(i);
+    head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], cl ? CL.lamp.reach : 1.55, cl ? CL.lamp.pool : 11);
   }
-  const lampGroup = instanced(lampStarts, lampGeometry(), lampMaterial, (i, m) => {
-      const [x, y, angle] = lamps.slice(i, i + 3);
-      q.setFromAxisAngle(up, angle);
-      m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
-    }, (i) => [lamps[i], lamps[i + 1]], SMALL_TILE);
-  small.add(lampGroup);
+  const placeLamp = (i: number, m: THREE.Matrix4) => {
+    const [x, y, angle] = lamps.slice(i, i + 3);
+    q.setFromAxisAngle(up, angle);
+    m.compose(pos.set(x, heightAt(x, y), -y), q, scale.set(1, 1, 1));
+  };
+  const lampXY = (i: number): [number, number] => [lamps[i], lamps[i + 1]];
+  const lampGroup = instanced(lampStarts, lampGeometry(), lampMaterial, placeLamp, lampXY, SMALL_TILE);
+  const clLampGroup = clStarts.length ? instanced(clStarts, canglangLampGeometry(), lampMaterial, placeLamp, lampXY, SMALL_TILE) : new THREE.Group();
+  small.add(lampGroup, clLampGroup);
   // 观前街's own lamps (B225): the lanterns standing on it take its shape, the rest the 宫灯.
   const gqName = world.names.indexOf('观前街');
   const gqRoads = world.roads.filter((r) => r.n === gqName && r.n >= 0);
@@ -1049,7 +1085,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
     return null;
   };
   const instance = (kind: 'tree' | 'lamp' | 'lantern', start: number): PropInstance | null => {
-    if (kind === 'lamp') return find([lampGroup], SMALL_TILE, start, lamps[start], lamps[start + 1]);
+    if (kind === 'lamp') return find([lampGroup, clLampGroup], SMALL_TILE, start, lamps[start], lamps[start + 1]);
     if (kind === 'lantern') return find([lanternGroup, gqLampGroup, pjLampGroup], SMALL_TILE, start, lanterns[start], lanterns[start + 1]);
     const k = (trees[start + 3] ?? TreeKind.Camphor) as TreeKind;
     return find(treeGroups.get(k) ?? [], SMALL.has(k) ? SMALL_TILE : TREE_TILE, start, trees[start], trees[start + 1]);

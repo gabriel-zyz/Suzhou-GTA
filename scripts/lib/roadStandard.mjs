@@ -269,6 +269,23 @@ export function driveThroughPaved(roads, nameOf) {
 }
 
 /**
+ * Unnamed lanes picked by place (compact-map metres; the way's two ends' mean within `r` of `at`, at least `len` long),
+ * made a lane with no pavements, paved wall to wall in brick of bond `hb` (1 人字纹), no kerb anywhere (`nw`):
+ * - 沧浪亭街 before 沧浪亭 (二级清单「沧浪亭」, ISSUES B247): the street along the pond's north bank, from 人民路 to where it
+ *   turns south, is grey brick laid herringbone over its whole width, one surface from the north side's walls to the stone
+ *   rail at the water, no kerb (百度全景 2019-04 street_2019_h100, ground_2019_h120_p-35, fulang_2019_h200_x105; 2022-01
+ *   overview_2022-01_h191). Cars may come down it (the survey car did, bridge_2022-01_h200_p-20); motorbikes and e-bikes
+ *   stand parked along it. The core has it without a name (its roads[214]).
+ */
+const PLACED_LANES = [{ what: '沧浪亭街', at: [63, -853], r: 20, len: 120, hb: 1 }];
+const placedHere = (r, q) => {
+  const n = r.p.length, mx = (r.p[0] + r.p[n - 2]) / 2, my = (r.p[1] + r.p[n - 1]) / 2;
+  let len = 0;
+  for (let i = 0; i + 3 < n; i += 2) len += Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]);
+  return Math.hypot(mx - q.at[0], my - q.at[1]) < q.r && len >= q.len;
+};
+
+/**
  * Sets `s` on every road (footways get none) and the real widths where the data's differ.
  * Returns counts per kind for the log.
  */
@@ -378,6 +395,7 @@ export function classifyRoads(roads, nameOf) {
     return i < 0 ? null : LANE_PARTS[name][i];
   };
   const stats = { 大马路: 0, 小马路: 0, 小巷: 0, 步行街: 0, 石板路: 0, 老巷: 0, widened: 0 };
+  const placedHits = [];
   const label = ['大马路', '小马路', '小巷', '步行街', '石板路', '老巷'];
   for (const r of roads) {
     const name = nameOf(r.n);
@@ -404,6 +422,16 @@ export function classifyRoads(roads, nameOf) {
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
+    const placed = !name && r.k <= 2 ? PLACED_LANES.find((q) => placedHere(r, q)) : undefined;
+    if (placed) {
+      // (By place, no name in the data: 沧浪亭街 before 沧浪亭, PLACED_LANES.)
+      r.s = STD.LANE;
+      r.nw = 1;
+      r.hb = placed.hb;
+      stats.小巷++;
+      placedHits.push(`${placed.what} (${r.p[0]},${r.p[1]})→(${r.p.at(-2)},${r.p.at(-1)})`);
+      continue;
+    }
     const part = r.w >= 4.5 ? lanePart(r, name) : null;
     if (part) {
       r.s = part.s;
@@ -435,6 +463,7 @@ export function classifyRoads(roads, nameOf) {
       stats.widened++;
     }
   }
+  stats.placed = placedHits;
   return stats;
 }
 
