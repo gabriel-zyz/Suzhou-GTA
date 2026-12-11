@@ -20,7 +20,7 @@ import { createServer } from 'vite';
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/shots');
 mkdirSync(OUT, { recursive: true });
-import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
+import { CHROME, cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const FOV = +(process.env.FOV ?? 55);
 // (Arguments with spaces in them are split: zsh's `for s in "名 x,y,h tx,ty,th"; do node scripts/shot.mjs $s` hands
@@ -56,28 +56,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.error(`[shot] 眼点在园林模型里面，换机位：\n  ${bad.join('\n  ')}`);
     process.exit(1);
   }
-}
-
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { res, rej } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
-    }
-  };
-  return {
-    send: (method, params = {}, sessionId) => new Promise((res, rej) => {
-      pending.set(++id, { res, rej });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    close: () => ws.close(),
-  };
 }
 
 // No hot reload or file watching: an edit to src/ while shooting would reload the page mid-shot (ISSUES 6314 坑, B235 复发).

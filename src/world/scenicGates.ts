@@ -4,7 +4,8 @@ import { MeshBuilder, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { PAVEMENT_TOP as G_YY, SURFACE_Y } from './surfaceLevels';
 import { YY, tiledCoping, yiyuanPlan } from './yiyuan';
-import { P, dir, type Frame } from './landmarkGates';
+import { GABLE_TIP, WS, WS_NORTH, WS_OFFICE, wangshiPlan, wsArchGrass, wsNorthParts, wsParts, wsStains, type WsPlan, type WsRoof } from './wangshi';
+import { P, boxHedge, dir, type Frame } from './landmarkGates';
 import { shizilinGardenModel, zhuozhengGardenModel, zhuozhengGateModel } from './beisiModel';
 import lionGarden from './shizilinGarden.json';
 import westGarden from './zhuozhengWest.json';
@@ -25,8 +26,9 @@ import westGarden from './zhuozhengWest.json';
 //     lanterns, a white gable wall stepping up on its west, a stone lion at its east corner.
 //   沧浪亭 (沧浪亭街, 2019-04): across the slab bridge, a door in the white wall under a little tiled hood, the gate
 //     hall's roof behind.
-//   网师园 (阔家头巷, 2014-08): a gate house with a black door between grey stone piers and drum stones, a lattice
-//     frieze over it, red lanterns, the heritage plates on the wall to its west.
+//   网师园 (阔家头巷, 2014-08): a long row of white one-storey halls, the door recessed between two dark grey stone piers
+//     under the one eave, drum stones, round red lanterns, grey plates on the wall to its west; a tablet wall across the
+//     way west, a high white wall at the east end; a narrow north door at 网师巷's end (二级清单, B248; wangshi.ts).
 //   怡园 (人民路, 2022-11): a white gate block a little higher than the wall beside it, a stone-framed door under the
 //     board 怡園, a big blue-framed picture of the garden.
 //   苏州文庙 (人民路, 2022-01): a plain opening in the long red wall under its tiled coping, one dark red leaf open,
@@ -103,7 +105,7 @@ const rect = (kind: number, seed: number, u0: number, u1: number, v0: number, v1
   ({ kind, seed, uv: [uvOf(kind, u0, v0), uvOf(kind, u1, v0), uvOf(kind, u1, v1), uvOf(kind, u0, v1)] });
 
 /** A board on a gate: its middle (u, w), its foot v, its size, which way it faces (+1 along +w, -1 toward the street). */
-interface Board { u: number; w: number; v: number; width: number; height: number; facing: number; draw: (g: CanvasRenderingContext2D, W: number, H: number) => void; flat?: boolean }
+interface Board { u: number; w: number; v: number; width: number; height: number; facing: number; draw: (g: CanvasRenderingContext2D, W: number, H: number) => void; flat?: boolean; /** Faces along ±u (its width along w) instead of ±w. */ alongU?: boolean; /** See-through where not drawn (a stain laid over a wall), in the wall's light and shade. */ overlay?: boolean }
 
 /**
  * Draws one gate into a mesh builder (or none: then it only gathers its solid parts and boards), in its frame:
@@ -1282,40 +1284,598 @@ function canglang(k: Kit): void {
   }
 }
 
-function wangshi(k: Kit): void {
-  const D = 5.6, R = 1.0;
-  // The recessed front: grey stone piers at the corners, the white front wall back, the door between stone piers.
-  for (const s of [-1, 1]) k.box(s > 0 ? 3.6 : -4.0, s > 0 ? 4.0 : -3.6, 0, R + 0.35, -0.05, 3.85, STONE, Facade.Granite, true);
-  k.wall(-3.6, 3.6, R, R + 0.35, 3.85, WHITE, Facade.WallPlain, [[0, 0.9, 2.6, false]]);
-  for (const s of [-1, 1]) k.box(s > 0 ? 0.9 : -1.3, s > 0 ? 1.3 : -0.9, R - 0.35, R, -0.05, 3.0, STONE, Facade.Granite, true);
-  k.box(-1.3, 1.3, R - 0.35, R + 0.35, 2.6, 3.0, STONE, Facade.Granite);
-  for (const s of [-1, 1]) k.box(s > 0 ? 0.78 : -0.9, s > 0 ? 0.9 : -0.78, R + 0.35, R + 1.25, 0, 2.55, DOOR);
-  for (const s of [-1, 1]) k.drum(s * 1.5, R - 0.45, 0.33);
-  k.box(-4.0, 4.0, -0.05, R + 0.35, -0.05, 0.12, STONE, Facade.Granite);
-  k.board({ u: 0, w: R - 0.012, v: 3.02, width: 7.2, height: 0.42, facing: -1, draw: lattice('#3a2a22', '#efeae0', 16) });
-  for (const s of [-1, 1]) {
-    k.lantern(s * 1.0, R - 0.45, 2.45, 0.2);
-    k.board({ u: s * 1.62, w: R - 0.012, v: 0.9, width: 0.26, height: 1.6, facing: -1, draw: couplet(s > 0 ? 3 : 7) });
-  }
-  // The heritage plates on the wall to the west, two rows of grey stone.
-  k.board({ u: -2.6, w: R - 0.012, v: 1.5, width: 1.5, height: 0.9, facing: -1, draw: (c, W, H2) => {
-    c.fillStyle = '#f2efe6';
-    c.fillRect(0, 0, W, H2);
-    for (let i = 0; i < 6; i++) {
-      const x = (i % 3) * (W / 3) + W * 0.02, y = Math.floor(i / 3) * (H2 / 2) + H2 * 0.05;
-      c.fillStyle = i === 0 ? '#c8b98a' : '#8a8780';
-      c.fillRect(x, y, W / 3 - W * 0.04, H2 / 2 - H2 * 0.1);
-      printLines(c, x + W * 0.03, y + H2 * 0.08, W / 3 - W * 0.1, H2 / 2 - H2 * 0.25, '#2c2a26', i * 7);
+// 网师园 (二级清单「网师园」, ISSUES B248; sizes and places in wangshi.ts, which ws-clear measures): the long row of white
+// one-storey halls on 阔家头巷 with the recessed door between dark grey stone piers, the tablet wall across the way west,
+// the high east wall to the garden's corner, the higher hall's roof behind; the paving, sago palms and hedge before it.
+// All whitewash clean (kind 0: no stains), the ridges pierced brick with low curled ends (not the shared roof's horns).
+const WS_WHITE = new THREE.Color('#efede7');
+const WS_PLINTH = new THREE.Color('#8b8a85');
+const WS_FANG = new THREE.Color('#4a4c4f');
+const WS_PIER = new THREE.Color('#65686b');
+const WS_PIER_CAP = new THREE.Color('#57595c');
+const WS_RIDGE = new THREE.Color('#3d3f42');
+const WS_DRIP = new THREE.Color('#383a3d');
+const WS_DOOR = new THREE.Color('#2b211c');
+const WS_STONE = new THREE.Color('#9c9a94');
+const WS_CHECK = [new THREE.Color('#85837d'), new THREE.Color('#b3b0a8')];
+const WS_LEAF = new THREE.Color('#3f5f2d');
+const WS_LEAF_DARK = new THREE.Color('#2f4a22');
+const WS_LEAF_TIP = new THREE.Color('#55702f');
+const WS_GRASS = new THREE.Color('#7c9763');
+const WS_DOOR_FRAME = new THREE.Color('#3a2a20');
+const WS_DOOR_LEAF = new THREE.Color('#5a3d2a');
+const WS_TRUNK = new THREE.Color('#6b5a45');
+const WS_POT = new THREE.Color('#7b5c40');
+const WS_FRAME = new THREE.Color('#b9b6ae');
+const WS_BACK = new THREE.Color('#231f1c');
+const WS_NORTH_STONE = new THREE.Color('#b8a184');
+const WS_NORTH_BRICK = new THREE.Color('#a88d6c');
+
+/** A frame along the line w = wc of frame f (tiledCoping runs along its own w = 0). */
+const wsAlongU = (f: Frame, wc: number): Frame => ({ ox: f.ox - f.uy * wc, oy: f.oy + f.ux * wc, ux: f.ux, uy: f.uy });
+/** A frame along +w at u = uc of frame f (its own w then runs toward −u). */
+const wsAlongW = (f: Frame, uc: number): Frame => ({ ox: f.ox + f.ux * uc, oy: f.oy + f.uy * uc, ux: -f.uy, uy: f.ux });
+
+/** Dark square lattice in a light grey frame (门厅's windows: gate_2014_h338_z22_plates, eastend_2014_h15_z45). */
+function wsWindow(mullion: boolean) {
+  return (c: CanvasRenderingContext2D, W: number, H: number) => {
+    c.fillStyle = '#b9b6ae';
+    c.fillRect(0, 0, W, H);
+    const m = Math.round(Math.min(W, H) * 0.07);
+    c.fillStyle = '#211c18';
+    c.fillRect(m, m, W - 2 * m, H - 2 * m);
+    c.strokeStyle = '#4e4136';
+    const cell = (W - 2 * m) / 4, rows = Math.max(3, Math.round((H - 2 * m) / cell));
+    const ch = (H - 2 * m) / rows;
+    c.lineWidth = Math.max(2, cell * 0.08);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < rows; j++) {
+      const x = m + i * cell, y = m + j * ch;
+      c.strokeRect(x + cell * 0.08, y + ch * 0.08, cell * 0.84, ch * 0.84);
+      c.strokeRect(x + cell * 0.3, y + ch * 0.3, cell * 0.4, ch * 0.4);
+      c.beginPath(); c.moveTo(x + cell * 0.5, y + ch * 0.08); c.lineTo(x + cell * 0.5, y + ch * 0.3); c.moveTo(x + cell * 0.5, y + ch * 0.7); c.lineTo(x + cell * 0.5, y + ch * 0.92); c.stroke();
     }
-  } });
-  for (const s of [-1, 1]) k.box(s > 0 ? 3.6 : -4.0, s > 0 ? 4.0 : -3.6, R + 0.35, D, -0.05, 3.85, WHITE, Facade.WallPlain, true);
-  k.roof(-4.45, 4.45, -0.45, D + 0.4, 3.85, 1.6, 0.35, false);
-  // East: a lower white house with a lattice window and a brick carving.
-  k.box(4.0, 8.5, 0.6, D, -0.05, 3.4, WHITE, Facade.WallPlain, true);
-  k.box(4.0, 8.5, 0.52, D, -0.05, 0.4, PLINTH);
-  k.roof(3.8, 8.8, 0.25, D + 0.3, 3.4, 1.3, 0.3, false);
-  k.board({ u: 6.1, w: 0.588, v: 1.2, width: 1.1, height: 1.3, facing: -1, draw: lattice('#3a2a22', '#cfd3cf', 18) });
-  k.board({ u: 7.7, w: 0.588, v: 1.6, width: 0.5, height: 0.5, facing: -1, draw: (c, W, H2) => { c.fillStyle = '#9a958c'; c.fillRect(0, 0, W, H2); c.strokeStyle = '#5a564f'; c.lineWidth = 4; c.beginPath(); c.arc(W / 2, H2 / 2, W * 0.3, 0, Math.PI * 2); c.stroke(); } });
+    c.fillStyle = '#6a5a4a';
+    c.fillRect(W / 2 - m * 0.4, m, m * 0.8, H - 2 * m);
+    if (mullion) { c.fillStyle = '#c99a2e'; c.fillRect(W / 2 - m * 0.45, m, m * 0.9, H - 2 * m); }
+  };
+}
+/** A small grey metal plate, a few lines of print (gate_2014_h5_z40). */
+function wsPlate(seed: number) {
+  return (c: CanvasRenderingContext2D, W: number, H: number) => {
+    c.fillStyle = '#6e7173'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#929597'; c.fillRect(W * 0.04, H * 0.06, W * 0.92, H * 0.88);
+    printLines(c, W * 0.14, H * 0.22, W * 0.72, H * 0.56, '#2a2b2c', seed);
+  };
+}
+/** 回纹 fretwork in black (挂落 over the door: gate_2014_h22_z18_door). */
+function wsFret(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#2a2724'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#0d0c0b'; c.lineWidth = Math.max(3, H * 0.09);
+  c.strokeRect(c.lineWidth / 2, c.lineWidth / 2, W - c.lineWidth, H - c.lineWidth);
+  const s = H * 0.6, y0 = H * 0.2;
+  for (let x = H * 0.2; x + s < W - H * 0.2; x += s * 1.15) {
+    c.beginPath(); c.moveTo(x, y0 + s); c.lineTo(x, y0); c.lineTo(x + s, y0); c.lineTo(x + s, y0 + s * 0.75); c.lineTo(x + s * 0.3, y0 + s * 0.75); c.lineTo(x + s * 0.3, y0 + s * 0.3); c.lineTo(x + s * 0.65, y0 + s * 0.3); c.stroke();
+  }
+}
+/**
+ * The tablet wall's water stains (arch_2014_h250_x918, arch_2014_h285_z45; B250), drawn on a clear canvas laid over the
+ * wall: a ragged grey-black wash along the foot, streaks and blots down the side by the opening (`near`: the rect's w0
+ * or w1 end; the canvas runs along +w facing +u, along -w facing -u), a few pale grey patches over the rest. Faint
+ * throughout: the wall reads white, the stains only on a second look.
+ */
+function wsStain(near: 0 | 1, facing: 1 | -1, seed: number) {
+  return (c: CanvasRenderingContext2D, W: number, H: number): void => {
+    let t = seed >>> 0;
+    const rnd = () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x ^= x + Math.imul(x ^ (x >>> 7), 61 | x); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    c.clearRect(0, 0, W, H);
+    const pm = H / 3.8, right = (near === 1) === (facing === 1);
+    const blot = (x: number, y: number, r: number, a: number, tone = 62) => {
+      const g = c.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${tone},${tone + 2},${tone - 4},${a})`);
+      g.addColorStop(1, `rgba(${tone},${tone + 2},${tone - 4},0)`);
+      c.fillStyle = g;
+      c.beginPath(); c.ellipse(x, y, r, r, 0, 0, Math.PI * 2); c.fill();
+    };
+    // Along the foot: soaked up from the ground, a ragged top 0.4-0.9 m up.
+    for (let x = 0; x < W; x += pm * 0.12) {
+      const top = pm * (0.25 + 0.4 * rnd());
+      blot(x + rnd() * pm * 0.1, H - top * 0.4, top * (0.7 + 0.5 * rnd()), 0.14 + 0.14 * rnd());
+    }
+    // By the opening: streaks run down from under the lintel, blots thickest low down.
+    const edge = right ? W : 0, side = right ? -1 : 1;
+    for (let i = 0; i < 26; i++) {
+      const d = pm * 0.5 * rnd() ** 1.6, y = H * (0.15 + 0.85 * rnd() ** 0.7);
+      blot(edge + side * d, y, pm * (0.06 + 0.16 * rnd()), 0.1 + 0.18 * (y / H), 50);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = edge + side * pm * (0.05 + 0.35 * rnd()), y0 = H * (0.05 + 0.3 * rnd()), y1 = H * (0.6 + 0.35 * rnd()), w = pm * (0.02 + 0.03 * rnd());
+      const g = c.createLinearGradient(0, y0, 0, y1);
+      g.addColorStop(0, 'rgba(58,60,54,0)'); g.addColorStop(0.4, 'rgba(58,60,54,0.18)'); g.addColorStop(1, 'rgba(58,60,54,0.05)');
+      c.fillStyle = g; c.fillRect(x - w / 2, y0, w, y1 - y0);
+    }
+    // Pale grey patches over the rest (old plaster mended, weathered).
+    for (let i = 0; i < Math.round(W / pm * 1.5); i++) blot(rnd() * W, H * (0.1 + 0.7 * rnd()), pm * (0.1 + 0.25 * rnd()), 0.05 + 0.05 * rnd(), 120);
+  };
+}
+
+/**
+ * The square lotus carving on the high east wall (eastend_2014_h15_z45): in a grey brick frame, one lotus flower seen
+ * from the side, its middle petal upright and pointed, two either side opening outward, the back ones low behind, on a
+ * short stem between two curled leaves. Lines a shade darker, the flower's edges catching the light.
+ */
+function wsLotus(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#8f8c84'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#a9a69d'; c.fillRect(W * 0.07, H * 0.07, W * 0.86, H * 0.86);
+  c.strokeStyle = '#7d7a71'; c.lineWidth = Math.max(2, W * 0.012); c.strokeRect(W * 0.1, H * 0.1, W * 0.8, H * 0.8);
+  const ink = '#5f5c55', lit = '#c9c0a2';
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  const petal = (cx: number, cy: number, len: number, wid: number, tilt: number) => {
+    c.save(); c.translate(cx, cy); c.rotate(tilt);
+    c.beginPath(); c.moveTo(0, 0);
+    c.bezierCurveTo(wid, -len * 0.25, wid * 0.8, -len * 0.75, 0, -len);
+    c.bezierCurveTo(-wid * 0.8, -len * 0.75, -wid, -len * 0.25, 0, 0);
+    c.fillStyle = '#b3ae9f'; c.fill();
+    c.strokeStyle = ink; c.lineWidth = Math.max(2, W * 0.018); c.stroke();
+    c.strokeStyle = lit; c.lineWidth = Math.max(1, W * 0.007);
+    c.beginPath(); c.moveTo(0, -len * 0.12); c.lineTo(0, -len * 0.8); c.stroke();
+    c.restore();
+  };
+  const bx = W / 2, by = H * 0.56;
+  // The back petals, low; the outer pair opening out; the middle one upright.
+  petal(bx - W * 0.05, by, H * 0.2, W * 0.07, -0.55);
+  petal(bx + W * 0.05, by, H * 0.2, W * 0.07, 0.55);
+  petal(bx - W * 0.03, by + H * 0.01, H * 0.28, W * 0.09, -1.05);
+  petal(bx + W * 0.03, by + H * 0.01, H * 0.28, W * 0.09, 1.05);
+  petal(bx, by + H * 0.02, H * 0.33, W * 0.1, 0);
+  // The cup under the flower, the stem, two leaves curling up either side.
+  c.strokeStyle = ink; c.lineWidth = Math.max(2, W * 0.02);
+  c.beginPath(); c.moveTo(bx - W * 0.12, by + H * 0.02); c.quadraticCurveTo(bx, by + H * 0.09, bx + W * 0.12, by + H * 0.02); c.stroke();
+  c.beginPath(); c.moveTo(bx, by + H * 0.06); c.quadraticCurveTo(bx + W * 0.02, by + H * 0.18, bx, by + H * 0.3); c.stroke();
+  for (const s of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(bx, by + H * 0.27);
+    c.bezierCurveTo(bx + s * W * 0.12, by + H * 0.33, bx + s * W * 0.32, by + H * 0.26, bx + s * W * 0.3, by + H * 0.13);
+    c.bezierCurveTo(bx + s * W * 0.24, by + H * 0.2, bx + s * W * 0.12, by + H * 0.22, bx, by + H * 0.27);
+    c.fillStyle = '#a19c8e'; c.fill(); c.stroke();
+  }
+}
+/** The shop's lintel: its name in green on dark (teahouse_2014_h0_x923; the name from the pool, not the real shop's: B226). */
+function wsShopName(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#1f2624'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#3db56a'; c.font = `bold ${Math.round(H * 0.62)}px ${KAI}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText('講張茶室', W / 2, H * 0.54);
+}
+/** The small house's white notice board (west_2014_h0_x918): a title and print. */
+function wsNotice(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#e9e7e1'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#9b9890'; c.lineWidth = 4; c.strokeRect(2, 2, W - 4, H - 4);
+  printLines(c, W * 0.3, H * 0.08, W * 0.4, H * 0.1, '#7a4f3a', 5);
+  printLines(c, W * 0.06, H * 0.26, W * 0.4, H * 0.64, '#6b6863', 11);
+  printLines(c, W * 0.54, H * 0.26, W * 0.4, H * 0.64, '#6b6863', 23);
+}
+/** The black 出口 sign at the north door (north_2014_h180_z30). */
+function wsExitSign(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#1b1a19'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#8a7c66'; c.lineWidth = 4; c.strokeRect(3, 3, W - 6, H - 6);
+  c.fillStyle = '#efe9dc'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `${Math.round(W * 0.2)}px ${KAI}`; c.fillText('網師園', W / 2, H * 0.24);
+  c.fillRect(W * 0.12, H * 0.43, W * 0.76, 2);
+  c.font = `${Math.round(W * 0.18)}px ${HEI}`; c.fillText('出口', W / 2, H * 0.6);
+  c.fillText('←', W / 2, H * 0.82);
+}
+
+/**
+ * A tiled slope from the eave (w, v) up to the ridge (wm, top) over u0..u1, in pieces no more than 1.96 m up the slope
+ * each, each piece's tiles from the foot of one texture cell: the roof texture repeats every 2 m up the slope, and where
+ * a slope ran over a cell's edge the GPU took the next row of the atlas into the seam, a thin yellow line along the roof
+ * (ws-gate-wide, B249). The seam now falls on a course's own edge.
+ */
+function wsSlope(k: Kit, u0: number, u1: number, w: number, eave: number, wm: number, top: number, sg: number): void {
+  const slant = Math.hypot(wm - w, top - eave), n = Math.max(1, Math.ceil(slant / 1.96)), facing = dir(k.f, 0, sg).add(UP);
+  for (let i = 0; i < n; i++) {
+    const a = i / n, b = (i + 1) / n, len = slant / n;
+    const wa = w + (wm - w) * a, wb = w + (wm - w) * b, va = eave + (top - eave) * a, vb = eave + (top - eave) * b;
+    k.quad([u0, wa, va], [u1, wa, va], [u1, wb, vb], [u0, wb, vb], TILE, facing, { kind: Facade.Roof, seed: 5, uv: [[(sg * u0) / 2, 0.01], [(sg * u1) / 2, 0.01], [(sg * u1) / 2, 0.01 + len], [(sg * u0) / 2, 0.01 + len]] });
+  }
+}
+/**
+ * The eave's drip tiles (滴水, gate_2014_h10_z25_roof, eastend_2014_h15_z45): one dark band along the edge, under it a row
+ * of curved tongues hanging edge to edge, each pointed at its foot: not square blocks with gaps (they read as rafter ends).
+ */
+function wsDrips(k: Kit, u0: number, u1: number, w: number, eave: number, out: number): void {
+  k.box(u0, u1, w - 0.035 * out, w + 0.05 * out, eave - 0.06, eave + 0.03, WS_DRIP);
+  const n = Math.max(1, Math.round((u1 - u0) / 0.2)), d = (u1 - u0) / n, wf = w - 0.04 * out, v0 = eave - 0.06;
+  const face = dir(k.f, 0, -out).add(DOWN.clone().multiplyScalar(0.35)).normalize(), back = face.clone().negate();
+  for (let i = 0; i < n; i++) {
+    const ua = u0 + i * d, ub = ua + d, um = (ua + ub) / 2;
+    const pts = [[ua, wf, v0], [ua + d * 0.12, wf - 0.01 * out, v0 - 0.05], [um, wf - 0.02 * out, v0 - 0.1], [ub - d * 0.12, wf - 0.01 * out, v0 - 0.05], [ub, wf, v0]];
+    for (let j = 1; j + 1 < pts.length; j++) {
+      k.tri(pts[0], pts[j], pts[j + 1], WS_DRIP, face);
+      k.tri(pts[0], pts[j + 1], pts[j], WS_DRIP, back);
+    }
+  }
+}
+/** A two-slope roof (WsRoof): tiles, a dark underside, white gable ends with dark barges, drip tiles, its ridge. */
+function wsRoof(k: Kit, r: WsRoof): void {
+  const wm = (r.wf + r.wb) / 2, top = r.eave + r.rise;
+  for (const [w, sg] of [[r.wf, -1], [r.wb, 1]] as const) wsSlope(k, r.u0, r.u1, w, r.eave, wm, top, sg);
+  k.quad([r.u0, r.wf, r.eave], [r.u1, r.wf, r.eave], [r.u1, r.wb, r.eave], [r.u0, r.wb, r.eave], EAVE_UNDER, DOWN);
+  for (const [u, sg] of [[r.u0, -1], [r.u1, 1]] as const) {
+    k.tri([u, r.wf, r.eave], [u, r.wb, r.eave], [u, wm, top], WS_WHITE, dir(k.f, sg, 0));
+    k.beam([u, r.wf, r.eave + 0.02], [u, wm, top + 0.02], 0.1, WS_RIDGE);
+    k.beam([u, r.wb, r.eave + 0.02], [u, wm, top + 0.02], 0.1, WS_RIDGE);
+  }
+  wsDrips(k, r.u0, r.u1, r.wf, r.eave, 1);
+  if (r.crest > 0) for (const [a, b, dh] of r.pieces ?? [[r.u0 + 0.15, r.u1 - 0.15, 0]]) wsCrest(k, a, b, wm, top, r.crest + dh, r.curl);
+  else {
+    k.box(r.u0 + 0.05, r.u1 - 0.05, wm - 0.1, wm + 0.1, top - 0.04, top + 0.16, WS_RIDGE);
+    for (const [e, s] of [[r.u0 + 0.05, -1], [r.u1 - 0.05, 1]] as const) k.box(Math.min(e, e - s * 0.2), Math.max(e, e - s * 0.2), wm - 0.08, wm + 0.08, top + 0.16, top + 0.16 + r.curl, WS_RIDGE);
+  }
+  // The little posts between the crest's pieces, on the ridge.
+  if (r.pieces) for (let i = 0; i + 1 < r.pieces.length; i++) { const a = r.pieces[i][1], b = r.pieces[i + 1][0]; k.box(a - 0.02, b + 0.02, wm - 0.1, wm + 0.1, top - 0.04, top + 0.14, WS_RIDGE); }
+}
+/**
+ * One piece of a pierced brick ridge (花格脊, gate_2014_h10_z25_roof): a base course, little posts with crossed bricks
+ * between, a capping course; at each end a cock's head (哺鸡, gate_2014_h330_z40_fromE, gate_2014_h0_x936): a neck rising
+ * off the cap and leaning out past the end, the head turned up and out, its beak `curl` over the cap at most.
+ */
+function wsCrest(k: Kit, u0: number, u1: number, wm: number, top: number, h: number, curl: number): void {
+  const base = top + 0.1, cap = top + h;
+  k.box(u0, u1, wm - 0.12, wm + 0.12, top - 0.05, base, WS_RIDGE);
+  k.box(u0, u1, wm - 0.1, wm + 0.1, cap - 0.07, cap, WS_RIDGE);
+  const n = Math.max(2, Math.round((u1 - u0) / 0.42));
+  for (let i = 0; i <= n; i++) {
+    const u = u0 + ((u1 - u0) * i) / n;
+    k.box(u - 0.03, u + 0.03, wm - 0.06, wm + 0.06, base, cap - 0.07, WS_RIDGE);
+    if (i < n) {
+      const v = u0 + ((u1 - u0) * (i + 1)) / n, mu = (u + v) / 2, mv = (base + cap - 0.07) / 2;
+      k.beam([u + 0.03, wm, base + 0.02], [v - 0.03, wm, cap - 0.09], 0.035, WS_RIDGE);
+      k.beam([u + 0.03, wm, cap - 0.09], [v - 0.03, wm, base + 0.02], 0.035, WS_RIDGE);
+      k.box(mu - 0.035, mu + 0.035, wm - 0.05, wm + 0.05, mv - 0.035, mv + 0.035, WS_RIDGE);
+    }
+  }
+  for (const [e, s] of [[u0, -1], [u1, 1]] as const) {
+    // Neck: from the cap up, leaning out; head: out past the end and up; beak up at its tip; a tail curled back in.
+    const out = (d: number) => e + s * d;
+    k.beam([out(-0.12), wm, cap - 0.04], [out(0.02), wm, cap + curl * 0.6], 0.13, WS_RIDGE);
+    k.box(Math.min(out(-0.06), out(0.16)), Math.max(out(-0.06), out(0.16)), wm - 0.07, wm + 0.07, cap + curl * 0.5, cap + curl * 0.78, WS_RIDGE);
+    k.beam([out(0.12), wm, cap + curl * 0.72], [out(0.24), wm, cap + curl], 0.06, WS_RIDGE);
+    k.beam([out(-0.06), wm, cap + curl * 0.7], [out(-0.2), wm, cap + curl * 0.86], 0.05, WS_RIDGE);
+  }
+}
+/** A round red lantern (gate_2014_h22_z18_door), its middle at (u, w, v): a squashed ball, gold caps, a tassel. */
+function wsLantern(k: Kit, u: number, w: number, v: number, r = 0.22): void {
+  const N = 10, M = 6, ry = r * 0.88;
+  const pt = (i: number, j: number) => { const a = (i / N) * Math.PI * 2, b = -Math.PI / 2 + (j / M) * Math.PI; return [u + Math.cos(a) * Math.cos(b) * r, w + Math.sin(a) * Math.cos(b) * r, v + Math.sin(b) * ry]; };
+  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+    const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+    const mid = ((i + 0.5) / N) * Math.PI * 2, lat = -Math.PI / 2 + ((j + 0.5) / M) * Math.PI;
+    k.quad(a, b, c, d, LANTERN, dir(k.f, Math.cos(mid) * Math.cos(lat), Math.sin(mid) * Math.cos(lat), Math.sin(lat)));
+  }
+  k.box(u - r * 0.35, u + r * 0.35, w - r * 0.35, w + r * 0.35, v + ry * 0.92, v + ry * 1.1, GOLD);
+  k.box(u - r * 0.35, u + r * 0.35, w - r * 0.35, w + r * 0.35, v - ry * 1.1, v - ry * 0.92, GOLD);
+  k.box(u - 0.03, u + 0.03, w - 0.03, w + 0.03, v - ry * 1.1 - 0.22, v - ry * 1.1, GOLD);
+  k.beam([u, w, v + ry * 1.1], [u, w, v + ry * 1.1 + 0.3], 0.025, IRON);
+}
+/** An upright drum stone (抱鼓石 standing on its edge against the door frame, its faces along u: gate_2014_h330_z40_fromE). */
+function wsDrum(k: Kit, u: number, w: number, r = 0.34, t = 0.28): void {
+  k.box(u - t / 2 - 0.02, u + t / 2 + 0.02, w - r * 0.75, w + r * 0.75, 0, 0.1, WS_STONE);
+  k.box(u - t / 2 + 0.03, u + t / 2 - 0.03, w - r * 0.35, w + r * 0.35, 0.1, 0.22, WS_STONE);
+  const n = 16, cv = 0.12 + r;
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2;
+    const p0 = [w + Math.cos(a0) * r, cv + Math.sin(a0) * r], p1 = [w + Math.cos(a1) * r, cv + Math.sin(a1) * r];
+    k.quad([u - t / 2, p0[0], p0[1]], [u + t / 2, p0[0], p0[1]], [u + t / 2, p1[0], p1[1]], [u - t / 2, p1[0], p1[1]], STONE, dir(k.f, 0, Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2)));
+    for (const s of [1, -1]) k.tri([u + (s * t) / 2, w, cv], [u + (s * t) / 2, p0[0], p0[1]], [u + (s * t) / 2, p1[0], p1[1]], WS_STONE, dir(k.f, s, 0));
+  }
+  // (The drum's two studded rims, a shade darker.)
+  for (const s of [1, -1]) k.box(u + s * t * 0.5 - 0.015, u + s * t * 0.5 + 0.015, w - r * 0.25, w + r * 0.25, cv - 0.015, cv + 0.015, WS_PLINTH);
+}
+/**
+ * A sago palm (苏铁, gate_2014_h0_x930, gate_2014_h0_x936, gate_2014_h340_x936): a short shaggy trunk (in a pot or not),
+ * a crown of stiff feather-leaves rising from its middle and arching out and down, each a midrib with narrow needle
+ * leaflets set close either side along it (not broad straps: those read as agave). The fronds reach out `len` ×
+ * WS.frondReach at most from the trunk (ws-clear keeps that off the drum stones); the young ones in the middle stand up.
+ */
+function wsCycad(k: Kit, u: number, w: number, len: number, potted: boolean, seed: number): void {
+  const g0 = potted ? 0.42 : 0;
+  if (potted) { k.box(u - 0.26, u + 0.26, w - 0.26, w + 0.26, 0, g0, WS_POT); k.box(u - 0.29, u + 0.29, w - 0.29, w + 0.29, g0 - 0.06, g0, WS_POT); }
+  const h0 = g0 + 0.3;
+  k.box(u - 0.13, u + 0.13, w - 0.13, w + 0.13, g0, h0, WS_TRUNK);
+  k.box(u - 0.1, u + 0.1, w - 0.1, w + 0.1, h0, h0 + 0.06, WS_LEAF_DARK);
+  const n = 26;
+  const leafCol = [WS_LEAF, WS_LEAF_DARK, WS_LEAF_TIP];
+  for (let i = 0; i < n; i++) {
+    const young = i >= n - 4;
+    const a = (i / (n - 4)) * Math.PI * 2 + rnd(seed + i) * 0.35, ca = Math.cos(a), sa = Math.sin(a);
+    // (Its tip within len, the leaflets past it within a tenth more: under len × WS.frondReach.)
+    const L = len * (young ? 0.55 : 0.85 + rnd(seed + i * 3) * 0.15);
+    const rise = young ? 0.75 : 0.32 + rnd(seed + i * 7) * 0.2, droop = young ? 0 : 0.28 + rnd(seed + i * 5) * 0.15;
+    // The midrib: up and out, bending over (a quadratic in t), its tip within L of the trunk.
+    const M = 7, pts: number[][] = [];
+    for (let m = 0; m <= M; m++) {
+      const t = m / M, out = L * Math.min(1, t * (young ? 0.6 : 1));
+      pts.push([u + ca * out * 0.98, w + sa * out * 0.98, h0 + 0.05 + rise * t * 2 * (1 - t * 0.5) * (young ? 1.2 : 1) - droop * t * t]);
+    }
+    k.beam(pts[0], pts[M], 0.018, WS_LEAF_DARK);
+    for (let m = 0; m < M; m++) k.beam(pts[m], pts[m + 1], 0.02, WS_LEAF_DARK);
+    // Leaflets: along the rib from a fifth out, both sides, angled forward and a little down, shorter toward the tip.
+    const per = 8;
+    for (let m = 1; m < M; m++) for (let q = 0; q < per; q++) {
+      const t = (m + q / per) / M, p0 = pts[m], p1 = pts[m + 1], f = q / per;
+      const x = p0[0] + (p1[0] - p0[0]) * f, y = p0[1] + (p1[1] - p0[1]) * f, z = p0[2] + (p1[2] - p0[2]) * f;
+      const ll = 0.2 * (1 - t * 0.5) * len;
+      for (const sd of [-1, 1]) {
+        const lx = -sa * sd, ly = ca * sd;
+        const tip = [x + lx * ll + ca * ll * 0.45, y + ly * ll + sa * ll * 0.45, z - ll * 0.35];
+        const col = leafCol[(i + m + q) % 3];
+        const nrm = new THREE.Vector3();
+        k.tri([x, y, z + 0.006], [x + ca * 0.03, y + sa * 0.03, z], tip, col, nrm.copy(UP));
+        k.tri([x + ca * 0.03, y + sa * 0.03, z], [x, y, z + 0.006], tip, col, DOWN);
+      }
+    }
+  }
+}
+
+/** The south row (WsParts drawn): walls, piers, recess, roofs, the tablet wall, the east wall, the paving and greens. */
+function wangshi(k: Kit, _g?: ScenicGate, world?: WorldData): void {
+  const p = world ? wangshiPlan(world) : null;
+  if (!p) return;
+  const C = WS, F = C.front, D = C.door, E = C.eave, { boxes, roofs, plaza } = wsParts(p);
+  for (const b of boxes) {
+    if (b.solid) k.solids.push([b.u0, b.u1, b.w0, b.w1, b.v1]);
+    if (b.what.startsWith('门厅占地')) continue;
+    const col = b.what.includes('石柱') ? WS_PIER : b.what === '门洞石桩' ? WS_STONE : WS_WHITE;
+    k.box(b.u0, b.u1, b.w0, b.w1, b.v0, b.v1, col);
+    // (The lintel over the tablet wall's opening, seen from under.)
+    if (b.what === '石额门洞过梁') k.quad([b.u0, b.w0, b.v0], [b.u0, b.w1, b.v0], [b.u1, b.w1, b.v0], [b.u1, b.w0, b.v0], WS_WHITE, DOWN);
+  }
+  // Plinths and the dark 枋子 under the eave all along the front (over the recess's mouth too, the piers' heads level with it).
+  k.box(C.low.u0, C.low.u1, F - 0.03, F, -0.02, C.plinth, WS_PLINTH);
+  k.box(C.low.u1, -D.open - D.col, F - 0.03, F, -0.02, C.plinth, WS_PLINTH);
+  k.box(D.open + D.col, C.gable.u1, F - 0.03, F, -0.02, C.plinth, WS_PLINTH);
+  k.box(C.low.u0, C.low.u1, F - 0.05, F, C.low.eave - 0.36, C.low.eave, WS_FANG);
+  k.box(C.low.u1, C.east.u1, F - 0.07, F, E - C.fang, E, WS_FANG);
+  for (const s of [-1, 1]) k.box(s < 0 ? -D.open - D.col - 0.04 : D.open - 0.04, s < 0 ? -D.open + 0.04 : D.open + D.col + 0.04, F - 0.09, F + 0.35, E - C.fang - 0.12, E - C.fang, WS_PIER_CAP);
+  for (const r of roofs) wsRoof(k, r);
+  // The recess: the door shut in its dark frame, couplets on its leaves, the fret under the beam, two round lanterns, the
+  // drum stones standing either side, the stone platform before it.
+  const wd = F + D.recess;
+  k.box(-D.half - 0.1, D.half + 0.1, wd - 0.06, wd, -0.02, D.h + 0.1, WS_PIER_CAP);
+  k.box(-D.half, D.half, wd - 0.09, wd - 0.05, 0, D.h, WS_DOOR);
+  k.box(-0.015, 0.015, wd - 0.1, wd - 0.09, 0, D.h, WS_BACK);
+  // (The couplets on the leaves themselves, the lanterns before the door out toward the piers: a lantern hung right over
+  // a couplet read as its tassel, ws-gate-game B248.)
+  const CP = C.couplets, LT = C.lanterns, DR = C.drum;
+  for (const s of [-1, 1]) k.board({ u: s * CP.u, w: wd - 0.101, v: CP.v, width: CP.width, height: CP.h, facing: -1, draw: couplet(s > 0 ? 5 : 9) });
+  k.board({ u: 0, w: F + 0.02, v: E - C.fang - 0.3, width: 2 * D.open, height: 0.3, facing: -1, draw: wsFret });
+  for (const s of [-1, 1]) wsLantern(k, s * LT.u, F + LT.w, LT.v, LT.r);
+  for (const s of [-1, 1]) wsDrum(k, s * DR.u, wd - DR.back, DR.r, DR.t);
+  const S = C.step;
+  k.box(S.u0, S.u1, S.w0, wd - 0.05, -0.02, S.y, WS_STONE, Facade.Granite);
+  // Windows: the shop's two, the one west of the plates, the one east of the door (its yellow mullion).
+  const win = (u: number, mullion: boolean) => {
+    k.box(u - 0.68, u + 0.68, F - 0.03, F, 0.88, 2.42, WS_FRAME);
+    k.board({ u, w: F - 0.032, v: 0.92, width: 1.28, height: 1.46, facing: -1, draw: wsWindow(mullion) });
+  };
+  for (const u of C.shop.wins) win(u, false);
+  win(C.plates.win, false);
+  win(C.east.win, true);
+  // The shop's glass door, its dark lintel with the name.
+  const sd = C.shop;
+  k.box(sd.door - sd.doorHalf - 0.06, sd.door + sd.doorHalf + 0.06, F - 0.04, F, 0, sd.doorH + 0.06, WS_DOOR);
+  k.quad([sd.door - sd.doorHalf, F - 0.041, 0.02], [sd.door + sd.doorHalf, F - 0.041, 0.02], [sd.door + sd.doorHalf, F - 0.041, sd.doorH], [sd.door - sd.doorHalf, F - 0.041, sd.doorH], WS_BACK, dir(k.f, 0, -1));
+  k.glass.push([[sd.door - sd.doorHalf, F - 0.05, 0.02], [sd.door + sd.doorHalf, F - 0.05, 0.02], [sd.door + sd.doorHalf, F - 0.05, sd.doorH], [sd.door - sd.doorHalf, F - 0.05, sd.doorH]]);
+  k.board({ u: sd.door, w: F - 0.052, v: sd.doorH + 0.08, width: 2 * sd.doorHalf + 0.3, height: 0.34, facing: -1, draw: wsShopName });
+  // The grey metal plates west of the door, nailed each on its own: two over (the middle left out), three under.
+  const pl = C.plates;
+  pl.rows.forEach((v, row) => pl.cols.forEach((u, i) => {
+    if (row === 1 && i === 1) return;
+    k.box(u - 0.27, u + 0.27, F - 0.012, F, v, v + 0.36, WS_PIER_CAP);
+    k.board({ u, w: F - 0.014, v: v + 0.01, width: 0.52, height: 0.34, facing: -1, draw: wsPlate(row * 3 + i + 3) });
+  }));
+  // The small house: a narrow timber door set in a dark timber frame over a stone sill (west_2014_h0_x918), the white
+  // notice board.
+  {
+    const LD = C.lowDoor, fr = LD.frame;
+    k.box(LD.u0 - fr, LD.u1 + fr, F - 0.05, F + 0.02, LD.sill, LD.h + fr, WS_DOOR_FRAME);
+    k.box(LD.u0 - fr - 0.05, LD.u1 + fr + 0.05, F - 0.16, F, -0.02, LD.sill, WS_STONE, Facade.Granite);
+    k.box(LD.u0, LD.u1, F - 0.0, F + 0.05, LD.sill, LD.h, WS_DOOR_LEAF);
+    k.quad([LD.u0, F - 0.001, LD.sill], [LD.u1, F - 0.001, LD.sill], [LD.u1, F - 0.001, LD.h], [LD.u0, F - 0.001, LD.h], WS_DOOR_LEAF, dir(k.f, 0, -1));
+    for (let u = LD.u0 + 0.17; u < LD.u1 - 0.05; u += 0.17) k.box(u - 0.006, u + 0.006, F - 0.006, F, LD.sill + 0.02, LD.h - 0.02, WS_BACK);
+    k.box(LD.u0 + 0.04, LD.u1 - 0.04, F - 0.012, F, LD.h * 0.52, LD.h * 0.52 + 0.035, WS_BACK);
+  }
+  k.board({ u: C.low.u0 + 1.55, w: F - 0.012, v: 0.95, width: 1.7, height: 1.15, facing: -1, draw: wsNotice });
+  // The high east wall: its coping with the ends turned up, the lotus carving.
+  const G = C.gable, gm = F + 0.21;
+  if (k.b) tiledCoping(k.b, wsAlongU(k.f, gm), G.u0 - 0.02, G.u1 + 0.02, 0.21, 0.42, G.top - 0.02, 0.3, -1, [true, true]);
+  // (Its east end swept up and out, as the real one: GABLE_TIP past the wall, a hand over the coping's ridge.)
+  for (const w of [gm - 0.44, gm + 0.44]) {
+    const tip = [G.u1 + GABLE_TIP, w + (w > gm ? 0.06 : -0.06), G.top + 0.36];
+    k.tri([G.u1 + 0.02, w, G.top - 0.03], tip, [G.u1 - 0.45, w, G.top + 0.04], WS_RIDGE, UP);
+    k.tri([G.u1 - 0.45, w, G.top + 0.04], tip, [G.u1 + 0.02, w, G.top - 0.03], WS_RIDGE, DOWN);
+  }
+  k.beam([G.u1 - 0.3, gm, G.top + 0.3], [G.u1 + GABLE_TIP - 0.04, gm, G.top + 0.42], 0.09, WS_RIDGE);
+  k.board({ u: G.carving, w: F - 0.012, v: 1.55, width: 0.85, height: 0.85, facing: -1, draw: wsLotus });
+  const ER = C.eastReturn, WR = C.westReturn;
+  if (k.b) tiledCoping(k.b, wsAlongW(k.f, (ER.u0 + ER.u1) / 2), F + 0.42, ER.w1 + 0.15, 0.18, 0.38, ER.top - 0.02, 0.3, 1, [false, true]);
+  if (k.b) tiledCoping(k.b, wsAlongW(k.f, (WR.u0 + WR.u1) / 2), C.back, WR.w1 + 0.1, 0.15, 0.35, WR.top - 0.02, 0.28, 1, [false, true]);
+  // The tablet wall across the way west: plinths, a dark 枋子 under its tiled coping, the stone tablet 網師園 over the
+  // opening on its face to the gate (right to left).
+  // (Across the lane: from the wall on its south side to the garden wall's end; the opening on the lane's line, B249.)
+  const A = C.arch, au = p.arch.u, aw0 = p.arch.w0, am = p.arch.mid;
+  for (const [w0, w1] of [[aw0, am - A.half], [am + A.half, A.w1]]) k.box(au - A.thick / 2 - 0.03, au + A.thick / 2 + 0.03, w0, w1, -0.02, 0.4, WS_PLINTH);
+  k.box(au - A.thick / 2 - 0.04, au + A.thick / 2 + 0.04, aw0, A.w1, A.top - 0.3, A.top, WS_FANG);
+  if (k.b) tiledCoping(k.b, wsAlongW(k.f, au), aw0 - 0.05, A.w1 + 0.05, A.thick / 2, A.thick / 2 + 0.25, A.top - 0.02, 0.32, -1, [true, true]);
+  k.board({ u: au + A.thick / 2 + 0.012, w: am, v: A.h + 0.32, width: 1.5, height: 0.48, facing: 1, alongU: true, draw: plaque('網師園', { bg: '#3a3833', fg: '#cbc3ae', frame: '#2a2825' }) });
+  // Faint grey-black water stains on both its faces, thickest by the opening and at the foot (B250; wsStains).
+  wsStains(p).forEach((st, i) => k.board({ u: st.u, w: (st.w0 + st.w1) / 2, v: st.v0, width: st.w1 - st.w0, height: st.v1 - st.v0,
+    facing: st.facing, alongU: true, overlay: true, draw: wsStain(st.near, st.facing, 71 + i * 13) }));
+  // Through the opening: grass south of the walk (arch_2014_h215_x918), from the wall west as far as one sees through it,
+  // at the lawns' level: the town's standing grass grows on it (greenBelts fringes, wangshiLawns; B250).
+  {
+    const G = wsArchGrass(p), g0 = G.w1, g1 = G.w0, u0 = G.u1, u1 = G.u0, y = SURFACE_Y.green;
+    k.quad([u1, g1, y], [u0, g1, y], [u0, g0, y], [u1, g0, y], WS_GRASS, UP);
+  }
+  // The squared stone paving before the door, cut along the lane's edge.
+  const y0 = C.plaza.y, cell = 0.55;
+  for (let u = plaza[0][0], i = 0; u < plaza[1][0] - 1e-6; u += cell, i++) {
+    const ua = u, ub = Math.min(u + cell, plaza[1][0]), um = (ua + ub) / 2;
+    const edge = plaza[0][1] + ((um - plaza[0][0]) / (plaza[1][0] - plaza[0][0])) * (plaza[1][1] - plaza[0][1]);
+    for (let w = F, j = 0; w > edge + 1e-6; w -= cell, j++) {
+      const wa = Math.max(edge, w - cell);
+      k.quad([ua, wa, y0], [ub, wa, y0], [ub, w, y0], [ua, w, y0], WS_CHECK[(i + j) % 2], UP);
+    }
+  }
+  // Sago palms before the door, the clipped hedge before the shop.
+  C.cycads.forEach(([u, w, len, pot], i) => { wsCycad(k, u, w, len, pot === 1, 31 + i * 17); k.solids.push([u - 0.15, u + 0.15, w - 0.15, w + 0.15, 0.8]); });
+  // (In leaves, round-shouldered, as the town's own hedges: landmarkGates boxHedge, realGreens.)
+  const H = C.hedge;
+  k.solids.push([H.u0, H.u1, H.w0, H.w1, H.h]);
+  if (k.b) boxHedge(k.b, k.f, H.u0, H.u1, H.w0, H.w1, 0, H.h);
+}
+
+/** The north door (WS_NORTH, wsNorthParts), in its own frame (u west, w south into the garden). */
+function wangshiNorth(k: Kit, n: NonNullable<WsPlan['north']>): void {
+  const C = WS_NORTH, d = C.door, e = C.eave;
+  for (const b of wsNorthParts(n)) {
+    if (b.solid) k.solids.push([b.u0, b.u1, b.w0, b.w1, b.v1]);
+    k.box(b.u0, b.u1, b.w0, b.w1, b.v0, b.v1, WS_WHITE);
+    if (b.what === '北门门头') k.quad([b.u0, b.w0, b.v0], [b.u0, b.w1, b.v0], [b.u1, b.w1, b.v0], [b.u1, b.w0, b.v0], WS_WHITE, DOWN);
+  }
+  k.stops.push([-d.half, d.half, C.thick / 2]);
+  for (const [u0, u1] of [[n.east, -d.half - d.frame], [d.half + d.frame, n.west]]) k.box(u0, u1, -0.03, 0, -0.02, 0.38, WS_PLINTH);
+  if (k.b) tiledCoping(k.b, wsAlongU(k.f, C.thick / 2), n.east - 0.02, n.west, C.thick / 2, C.thick / 2 + 0.2, C.top - 0.02, 0.3, -1, [true, false]);
+  if (k.b) tiledCoping(k.b, wsAlongW(k.f, n.east + C.thick / 2), C.thick, n.back + 0.1, C.thick / 2, C.thick / 2 + 0.2, 2.98, 0.28, 1, [false, true]);
+  // The light brown stone frame, the brick board 網師園 in its brick frame, the brick 枋子, the short tiled eave over it.
+  for (const s of [-1, 1]) k.box(s < 0 ? -d.half - d.frame : d.half, s < 0 ? -d.half : d.half + d.frame, -0.04, C.thick + 0.01, -0.02, d.h + d.frame, WS_NORTH_STONE);
+  k.box(-d.half - d.frame, d.half + d.frame, -0.04, C.thick + 0.01, d.h, d.h + d.frame, WS_NORTH_STONE);
+  const B = C.board;
+  k.box(-B.half - 0.06, B.half + 0.06, -0.04, 0, B.v0 - 0.04, B.v1 + 0.04, WS_NORTH_BRICK);
+  k.board({ u: 0, w: -0.042, v: B.v0, width: 2 * B.half, height: B.v1 - B.v0, facing: -1, draw: plaque('網師園', { bg: '#c2ab8a', fg: '#3b3026', frame: '#9a7f60' }) });
+  k.box(-e.half, e.half, -0.12, 0, e.v - e.fang, e.v, WS_NORTH_BRICK);
+  {
+    const top = e.v + 0.32, slant = Math.hypot(e.out, 0.32);
+    k.quad([e.half, -e.out, e.v], [-e.half, -e.out, e.v], [-e.half, 0, top], [e.half, 0, top], TILE, dir(k.f, 0, -1).add(UP), { kind: Facade.Roof, seed: 5, uv: [[-e.half / 2, 0], [e.half / 2, 0], [e.half / 2, slant], [-e.half / 2, slant]] });
+    k.quad([-e.half, -e.out, e.v], [e.half, -e.out, e.v], [e.half, 0, e.v], [-e.half, 0, e.v], EAVE_UNDER, DOWN);
+    for (const s of [-1, 1]) k.tri([s * e.half, -e.out, e.v], [s * e.half, 0, e.v], [s * e.half, 0, top], WS_RIDGE, dir(k.f, s, 0));
+    k.box(-e.half - 0.02, e.half + 0.02, -0.12, 0.02, top - 0.02, top + 0.1, WS_RIDGE);
+    const m = Math.round((2 * e.half) / 0.2);
+    for (let i = 0; i < m; i++) { const u = -e.half + ((i + 0.5) * 2 * e.half) / m; k.box(u - 0.06, u + 0.06, -e.out - 0.03, -e.out + 0.04, e.v - 0.1, e.v + 0.02, WS_DRIP); }
+  }
+  // The black 出口 sign on the wall east of the door; a red lantern seen inside.
+  const sg = C.sign;
+  k.board({ u: sg.u, w: -0.012, v: sg.v, width: sg.width, height: sg.height, facing: -1, draw: wsExitSign });
+  wsLantern(k, 0, 1.3, 2.0, 0.2);
+}
+
+/** An iron-barred window (防盗窗, north_2014_h270_x915): glass in a white frame behind a cage of bars. */
+function wsBarredGlass(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#dcdad4'; c.fillRect(0, 0, W, H);
+  const m = Math.round(Math.min(W, H) * 0.08);
+  const g = c.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#3c4650'); g.addColorStop(0.6, '#59636b'); g.addColorStop(1, '#2f363d');
+  c.fillStyle = g; c.fillRect(m, m, W - 2 * m, H - 2 * m);
+  c.fillStyle = '#dcdad4'; c.fillRect(W / 2 - m * 0.4, m, m * 0.8, H - 2 * m); c.fillRect(m, H * 0.36, W - 2 * m, m * 0.7);
+  c.fillStyle = 'rgba(240,238,230,0.5)'; c.fillRect(m * 1.6, H * 0.5, W * 0.18, H * 0.06);
+}
+/** The red steel door (north_2014_h262_z25_office): a red-brown face, raised panel lines, a lock. */
+function wsSteelDoor(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#7e2f22'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#93402f'; c.fillRect(W * 0.06, H * 0.03, W * 0.88, H * 0.96);
+  c.strokeStyle = '#c99a7e'; c.lineWidth = Math.max(2, W * 0.015);
+  for (const y of [0.34, 0.42, 0.5, 0.58]) { c.beginPath(); c.moveTo(W * 0.28, H * y); c.lineTo(W * 0.78, H * y); c.stroke(); }
+  c.beginPath(); c.moveTo(W * 0.53, H * 0.34); c.lineTo(W * 0.53, H * 0.58); c.stroke();
+  c.strokeStyle = '#5e2118'; c.lineWidth = Math.max(2, W * 0.02); c.strokeRect(W * 0.12, H * 0.08, W * 0.76, H * 0.86);
+  c.fillStyle = '#c7c2b5'; c.beginPath(); c.arc(W * 0.84, H * 0.5, W * 0.035, 0, Math.PI * 2); c.fill();
+}
+/** The office's wooden board (north_2014_h262_z25_office): brown frame, pale face, the name in two lines, brush hand. */
+function wsOfficeBoard(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#5b3a26'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#d9d0bd'; c.fillRect(W * 0.07, H * 0.09, W * 0.86, H * 0.82);
+  // (A brush hand: 苏州市 small over 网师园管理处, the writer's name small at the foot right.)
+  c.fillStyle = '#2c2621'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `${Math.round(H * 0.16)}px ${KAI}`; c.fillText('苏州市', W * 0.4, H * 0.3);
+  c.font = `${Math.round(H * 0.2)}px ${KAI}`; c.fillText('网师园管理处', W * 0.5, H * 0.55);
+  c.fillStyle = '#6f5a48'; c.fillRect(W * 0.6, H * 0.76, W * 0.24, H * 0.035);
+}
+/** A roller shutter (卷帘门): grey slats, the box over it. */
+function wsShutter(c: CanvasRenderingContext2D, W: number, H: number): void {
+  c.fillStyle = '#aeb0ad'; c.fillRect(0, 0, W, H);
+  for (let y = 0; y < H; y += Math.max(4, H / 40)) { c.fillStyle = 'rgba(60,62,60,0.35)'; c.fillRect(0, y, W, Math.max(1, H / 160)); }
+  c.fillStyle = 'rgba(70,72,70,0.4)'; c.fillRect(W * 0.46, H * 0.92, W * 0.08, H * 0.04);
+  c.fillStyle = '#8f918e'; c.fillRect(0, 0, W, H * 0.06);
+}
+
+/**
+ * The office west of the north door (WS_OFFICE; north_2014_h270_x915, north_2014_h262_z25_office, north_2014_h240_x916):
+ * drawn in its building's place (the town's drawing of it left out: wangshiReplaced). Clean whitewash, a grey plinth;
+ * a two-slope tiled roof, ridge along u, white gables under tiled verges whose feet turn up and out at the eaves; on the
+ * east gable north of the north door's wall the red steel door and the board 网师园管理处 to its left, a barred window
+ * over; on the north side a tiled pent eave over two roller shutters at its east end, barred windows upstairs.
+ */
+function wangshiOffice(k: Kit, o: NonNullable<WsPlan['office']>): void {
+  const O = WS_OFFICE, { u0, u1, w0, w1, h } = o, wm = (w0 + w1) / 2, top = h + O.rise;
+  k.solids.push([u0, u1, w0, w1, h]);
+  k.box(u0, u1, w0, w1, -0.05, h, WS_WHITE, 0, false, false);
+  k.box(u0 - 0.02, u1 + 0.02, w0 - 0.02, w1 + 0.02, -0.05, O.plinth, WS_PLINTH, 0, false, false);
+  // Gables and roof.
+  for (const [u, sg] of [[u0, -1], [u1, 1]] as const) k.tri([u, w0, h], [u, w1, h], [u, wm, top], WS_WHITE, dir(k.f, sg, 0));
+  const eu0 = u0 - 0.12, eu1 = u1 + 0.12;
+  // (No eave out over the south side: the garden's hall #104 stands against it, as high.)
+  for (const [over, sg] of [[0, -1], [O.over, 1]] as const) {
+    const w = sg < 0 ? w0 - over : w1 + over, vEave = h - over * (O.rise / (wm - w0));
+    wsSlope(k, eu0, eu1, w, vEave, wm, top, sg);
+    if (over) {
+      k.quad([eu0, w, vEave], [eu1, w, vEave], [eu1, w1, h], [eu0, w1, h], EAVE_UNDER, DOWN);
+      wsDrips(k, eu0, eu1, w, vEave, -1);
+    }
+  }
+  k.box(eu0 - 0.04, eu1 + 0.04, wm - 0.11, wm + 0.11, top - 0.05, top + 0.16, WS_RIDGE);
+  // The tiled verges over the gables, their feet swept up and out past the eaves (north_2014_h240_x916).
+  for (const [u, s] of [[u0, -1], [u1, 1]] as const) for (const sw of [-1, 1]) {
+    const ov = sw < 0 ? 0 : O.over, we = sw < 0 ? w0 : w1 + O.over, ve = h - ov * (O.rise / (wm - w0));
+    k.beam([u + s * 0.02, we, ve + 0.08], [u + s * 0.02, wm, top + 0.1], 0.2, WS_RIDGE);
+    if (sw > 0) k.beam([u + s * 0.02, we, ve + 0.08], [u + s * 0.12, we + sw * 0.28, ve + 0.36], 0.12, WS_RIDGE);
+  }
+  // The east gable, north of the north door's wall: the board, the red door, a barred window over.
+  const strip0 = o.wallW + WS_NORTH.thick + 0.05, dW = w1 - O.door.fromNorth;
+  k.box(u1, u1 + 0.05, dW - O.door.half - 0.07, dW + O.door.half + 0.07, 0, O.door.h + 0.07, WS_PIER_CAP);
+  k.board({ u: u1 + 0.052, w: dW, v: 0.02, width: 2 * O.door.half, height: O.door.h - 0.02, facing: 1, alongU: true, draw: wsSteelDoor });
+  k.box(u1 + 0.05, u1 + 0.75, dW - O.door.half - 0.2, dW + O.door.half + 0.2, -0.02, 0.1, WS_STONE);
+  const bw = (strip0 + dW - O.door.half) / 2;
+  k.board({ u: u1 + 0.015, w: bw, v: O.board.v, width: O.board.width, height: O.board.height, facing: 1, alongU: true, draw: wsOfficeBoard });
+  const W = O.win;
+  const barred = (pu: number, pw: number, alongU: boolean, out: number) => {
+    // Glass on the wall, a cage of bars standing out from it: four uprights, top, bottom, middle rail.
+    const d = (a: number) => (alongU ? [pu + out * a, pw] : [pu, pw + out * a]);
+    if (alongU) k.board({ u: pu + out * 0.012, w: pw, v: W.v0, width: 2 * W.half, height: W.v1 - W.v0, facing: out, alongU: true, draw: wsBarredGlass });
+    else k.board({ u: pu, w: pw + out * 0.012, v: W.v0, width: 2 * W.half, height: W.v1 - W.v0, facing: out, draw: wsBarredGlass });
+    const bar = (a: number, va: number, b: number, vb: number, depth: number) => {
+      const [x0, y0] = d(depth), off = (t: number) => (alongU ? [x0, y0 + t] : [x0 + t, y0]);
+      k.beam([...off(a), va], [...off(b), vb], 0.025, IRON);
+    };
+    for (let i = 0; i <= 5; i++) { const t = -W.half - 0.05 + ((2 * W.half + 0.1) * i) / 5; bar(t, W.v0 - 0.05, t, W.v1 + 0.05, 0.12); }
+    for (const v of [W.v0 - 0.05, (W.v0 + W.v1) / 2, W.v1 + 0.05]) bar(-W.half - 0.05, v, W.half + 0.05, v, 0.12);
+    // (The cage's sides back to the wall, top and foot.)
+    for (const t of [-W.half - 0.05, W.half + 0.05]) for (const v of [W.v0 - 0.05, W.v1 + 0.05]) {
+      const [xa, ya] = d(0), [xb, yb] = d(0.12), off = (x: number, y: number) => (alongU ? [x, y + t] : [x + t, y]);
+      k.beam([...off(xa, ya), v], [...off(xb, yb), v], 0.025, IRON);
+    }
+  };
+  for (const wf of O.winsE) barred(u1, w1 - wf, true, 1);
+  for (const uf of O.winsN) if (u1 - uf - W.half > u0 + 0.3) barred(u1 - uf, w1, false, 1);
+  // The north side's east end: two roller shutters under a tiled pent eave.
+  for (const [a, b] of O.shutters) {
+    k.box(u1 - b - 0.06, u1 - a + 0.06, w1, w1 + 0.04, 0, 2.62, WS_PIER_CAP);
+    k.board({ u: u1 - (a + b) / 2, w: w1 + 0.042, v: 0.02, width: b - a, height: 2.55, facing: 1, draw: wsShutter });
+  }
+  const P0 = u1 - O.pent.to, P1 = u1 - O.pent.from, pv = O.pent.v, po = O.pent.out;
+  wsSlope(k, P0, P1, w1 + po, pv, w1, pv + 0.42, 1);
+  k.quad([P0, w1, pv - 0.02], [P1, w1, pv - 0.02], [P1, w1 + po, pv - 0.02], [P0, w1 + po, pv - 0.02], EAVE_UNDER, DOWN);
+  wsDrips(k, P0, P1, w1 + po, pv, -1);
+  for (const u of [P0, P1]) k.tri([u, w1, pv], [u, w1 + po, pv], [u, w1, pv + 0.42], WS_RIDGE, dir(k.f, u === P0 ? -1 : 1, 0));
+  k.box(P0 + 0.1, P1 - 0.1, w1, w1 + 0.06, pv - 0.32, pv - 0.02, WS_DOOR_LEAF);
 }
 
 // 怡园 (二级清单「怡园」, ISSUES B246; sizes and the long wall in yiyuan.ts): a white block a metre over the long wall, from
@@ -1629,8 +2189,18 @@ const DRAW: Record<number, (k: Kit, g?: ScenicGate, world?: WorldData) => void> 
   [SCENIC.PIER]: tourPier,
 };
 
+/** Pieces a gate has away from its front, each drawn in its own frame: 网师园's north door at 网师巷's end (B248). */
+function extraKits(world: WorldData, g: ScenicGate): { f: Frame; draw: (k: Kit) => void }[] {
+  if (g.kind !== SCENIC.WANGSHI) return [];
+  const p = wangshiPlan(world), n = p?.north, o = p?.office;
+  return [...(n ? [{ f: n.f, draw: (k: Kit) => wangshiNorth(k, n) }] : []), ...(o ? [{ f: o.f, draw: (k: Kit) => wangshiOffice(k, o) }] : [])];
+}
+
 export function addScenicGates(world: WorldData, chunkAt: (x: number, y: number) => MeshBuilder): void {
-  scenicGatesOf(world).forEach((g, i) => DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i), g, world));
+  scenicGatesOf(world).forEach((g, i) => {
+    DRAW[g.kind]?.(new Kit(chunkAt(g.f.ox, g.f.oy), g.f, 41 + i), g, world);
+    for (const e of extraKits(world, g)) e.draw(new Kit(chunkAt(e.f.ox, e.f.oy), e.f, 41 + i));
+  });
 }
 
 /** Each gate's solid parts as map segments [x0, y0, x1, y1, top], and the openings vehicles stop at [x0, y0, x1, y1]. */
@@ -1641,12 +2211,16 @@ export function scenicGateColliders(world: WorldData): { walls: number[][]; driv
     if (!draw) continue;
     const k = new Kit(null, g.f, 0);
     draw(k, g, world);
-    const f = g.f, at = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
-    for (const [u0, u1, w0, w1, top] of k.solids) {
-      const c = [at(u0, w0), at(u1, w0), at(u1, w1), at(u0, w1)];
-      for (let j = 0; j < 4; j++) walls.push([...c[j], ...c[(j + 1) % 4], top]);
+    const kits = [k];
+    for (const e of extraKits(world, g)) { const x = new Kit(null, e.f, 0); e.draw(x); kits.push(x); }
+    for (const q of kits) {
+      const f = q.f, at = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
+      for (const [u0, u1, w0, w1, top] of q.solids) {
+        const c = [at(u0, w0), at(u1, w0), at(u1, w1), at(u0, w1)];
+        for (let j = 0; j < 4; j++) walls.push([...c[j], ...c[(j + 1) % 4], top]);
+      }
+      for (const [u0, u1, w] of q.stops) drives.push([...at(u0, w), ...at(u1, w)]);
     }
-    for (const [u0, u1, w] of k.stops) drives.push([...at(u0, w), ...at(u1, w)]);
   }
   return { walls, drives };
 }
@@ -1679,6 +2253,7 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
     const k = new Kit(null, g.f, 0);
     draw(k, g, world);
     kits.push(k);
+    for (const e of extraKits(world, g)) { const x = new Kit(null, e.f, 0); e.draw(x); kits.push(x); }
     const addBoard = ([u,w]: number[], angle: number, bd: Board) => {
       const { ox, oy, ux, uy } = g.f, c = Math.cos(angle), s = Math.sin(angle);
       const board = new Kit(null, { ox: ox + ux * u - uy * w, oy: oy + uy * u + ux * w,
@@ -1788,11 +2363,14 @@ export function buildScenicBoards(world: WorldData, anisotropy: number): THREE.G
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = anisotropy;
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bd.width, bd.height), new THREE.MeshLambertMaterial({ map: tex }));
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(bd.width, bd.height), new THREE.MeshLambertMaterial(bd.overlay
+        ? { map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }
+        : { map: tex }));
+      if (bd.overlay) mesh.receiveShadow = true;
       const f = k.f, x = f.ox + f.ux * bd.u - f.uy * bd.w, y = f.oy + f.uy * bd.u + f.ux * bd.w;
       mesh.position.set(x, bd.v + bd.height / 2, -y);
       // The plane faces +z; turned to face along the frame's w times `facing`.
-      const nx = -f.uy * bd.facing, ny = f.ux * bd.facing;
+      const nx = bd.alongU ? f.ux * bd.facing : -f.uy * bd.facing, ny = bd.alongU ? f.uy * bd.facing : f.ux * bd.facing;
       mesh.rotation.y = Math.atan2(nx, -ny);
       group.add(mesh);
     }

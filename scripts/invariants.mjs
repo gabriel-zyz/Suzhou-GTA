@@ -48,6 +48,9 @@ import { streetWater } from './lib/waterOffStreets.mjs';
 import { checkGardenModels } from './lib/gardenModels.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
+/** --geo=id,…: only these coordinate checks (geoChecks.ts), no invariants or self-test — a landmark check alone in
+ *  a minute or two instead of the whole set's 11–15 (B248 写手报的拖慢). check.mjs passes it when --only names nothing else. */
+const GEO_ONLY = args.find((a) => a.startsWith('--geo='))?.slice(6).split(',').filter(Boolean);
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
 const DATA = args.find((a) => a.startsWith('--data='))?.slice(7) ?? 'public/data/suzhou-mini.json';
 const PATCH = 3;
@@ -102,9 +105,10 @@ try {
   const g = buildNodeWorld(data);
   const T = { RoadClass, RoadStandard, walkWidth };
   const thingAt = thingCarriageways(g, T, gatedWalk);
-  report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk });
+  if (GEO_ONLY) report = geoOnly(await geoChecks(g, GEO_ONLY));
+  else report = await run(g, await geoChecks(g), { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk });
   // The self-test (red7 批一): each narrowed measure still finds a bad case made on purpose; one it misses is a new place.
-  const { lines, fails } = await selfTest(g, geoMod, T, thingAt);
+  const { lines, fails } = GEO_ONLY ? { lines: [], fails: [] } : await selfTest(g, geoMod, T, thingAt);
   report.selftest = lines;
   for (const what of fails) { report.spots.push({ cat: '检查自测没报', x: 0, y: 0, at: '-', what }); report.new++; (report.byCat['检查自测没报'] ??= { new: 0, known: 0 }).new++; }
 } finally {
@@ -1082,6 +1086,17 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
   // ----- 4. the moved coordinate checks -----
   for (const r of geo) for (const [x, y] of r.spots) add(r.id, x, y, r.detail.find((d) => d.includes(`(${Math.round(x)},${Math.round(y)})`))?.split('：')[0] ?? '');
 
+  return withKnown(spots, notes, modelLines, geo);
+}
+
+/** --geo: just the coordinate checks' places, matched against the known ones like the whole run's. */
+function geoOnly(geo) {
+  const spots = [];
+  for (const r of geo) for (const [x, y] of r.spots) spots.push({ cat: r.id, x, y, at: `(${Math.round(x)},${Math.round(y)})`, what: r.detail.find((d) => d.includes(`(${Math.round(x)},${Math.round(y)})`))?.split('：')[0] ?? '' });
+  return withKnown(spots, [], [], geo);
+}
+
+function withKnown(spots, notes, modelLines, geo) {
   // ----- the known places -----
   const known = JSON.parse(readFileSync(KNOWN_FILE, 'utf8')).spots;
   for (const s of spots) {

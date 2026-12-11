@@ -15,6 +15,7 @@
 // Mirrored in src/world/types.ts (RoadStandard).
 
 import { BoxGrid, closestOnSegment } from './geometry.mjs';
+import { cutAt as cutWay } from './lanePaving.mjs';
 
 export const STD = { MAIN: 0, STREET: 1, LANE: 2, PEDESTRIAN: 3, STONE: 4, OLD_LANE: 5 };
 
@@ -269,15 +270,95 @@ export function driveThroughPaved(roads, nameOf) {
 }
 
 /**
- * Unnamed lanes picked by place (compact-map metres; the way's two ends' mean within `r` of `at`, at least `len` long),
+ * Lanes picked by place (unnamed: compact-map metres, the way's two ends' mean within `r` of `at`, at least `len` long) or by `name`,
  * made a lane with no pavements, paved wall to wall in brick of bond `hb` (1 人字纹), no kerb anywhere (`nw`):
  * - 沧浪亭街 before 沧浪亭 (二级清单「沧浪亭」, ISSUES B247): the street along the pond's north bank, from 人民路 to where it
  *   turns south, is grey brick laid herringbone over its whole width, one surface from the north side's walls to the stone
  *   rail at the water, no kerb (百度全景 2019-04 street_2019_h100, ground_2019_h120_p-35, fulang_2019_h200_x105; 2022-01
  *   overview_2022-01_h191). Cars may come down it (the survey car did, bridge_2022-01_h200_p-20); motorbikes and e-bikes
  *   stand parked along it. The core has it without a name (its roads[214]).
+ * - 阔家头巷 before 网师园 (二级清单「网师园」, ISSUES B248): by its name, its whole length. A narrow lane paved down its
+ *   middle in grey brick laid herringbone with cement and broken slabs either side, no asphalt, no pavement, no kerb
+ *   (百度全景 2014-08 lane_2014_h90_x918, ground_2014_h90_p-30, hall_2014_h45_x923; its west part too, westlane_2014_h80_x797).
+ *   Kept 4.5 m wide (LANE_WIDTHS) with cars: one stands parked in it (hall_2014_h45_x923), and 天薇巷 and 网师巷 join it.
+ *   West of 网师园's tablet wall it is a walk (WALK_STRETCHES below).
+ * - 网师巷 behind 网师园 (二级清单「网师园」第二批, ISSUES B249): grey brick laid herringbone from wall to wall, a strip of small
+ *   square setts along one side, no asphalt, no pavement (百度全景 2014-05 north_2014_h180_x915, north_2014_h270_x927,
+ *   north_2014_h270_x915). Width kept (LANE_WIDTHS 4.5 m); cars stand parked in it.
  */
-const PLACED_LANES = [{ what: '沧浪亭街', at: [63, -853], r: 20, len: 120, hb: 1 }];
+const PLACED_LANES = [{ what: '沧浪亭街', at: [63, -853], r: 20, len: 120, hb: 1 }, { what: '阔家头巷', name: '阔家头巷', hb: 1 }, { what: '网师巷', name: '网师巷', hb: 1 }];
+
+/**
+ * Stretches of a named lane that are walks, not car lanes (k 3, 步行街 paving: square slabs), cut out of it by place:
+ * - 阔家头巷 west of 网师园's tablet wall (二级清单「网师园」第二批, ISSUES B249; arch_2014_h250_x918, arch_2014_h215_x918,
+ *   arch_2014_h285_z45): the wall stands across the lane, a square opening in it with two low stone posts; through it a
+ *   walk of square slabs, grass to its south. The survey car stopped at the wall; the lane's west end (westlane_2014_h80_x779,
+ *   x797) is a herringbone lane cars come into from 带城桥路. So from `east` (compact-map metres: three metres east of the tablet
+ *   wall's face (the lane's end with cars clear of the wall and its posts by more than its half width), where src/world/wangshi.ts wangshiPlan finds the wall from this joint) to `westReal` (data/suzhou-core.json
+ *   metres, warped: where the panoramas take the lane up again, core x 830) the lane is a walk; east of it the lane with
+ *   cars ends at the wall (a dead end), west of it the lane carries on to 带城桥路.
+ */
+const WALK_STRETCHES = [{ what: '阔家头巷', name: '阔家头巷', east: [494.7, -757.4], westReal: [830, -1287] }];
+
+/**
+ * Cuts the WALK_STRETCHES out of their lanes (after classifyRoads; the compact map). The lane's piece keeps its place in
+ * the list, the walk and what lies beyond go on the end (as lanePaving.mjs paveLanes). Returns what it did, for the log.
+ */
+export function cutWalkStretches(roads, nameOf, warp) {
+  const out = [];
+  for (const q of WALK_STRETCHES) {
+    const lane = roads.filter((r) => r.k <= 2 && nameOf(r.n) === q.name);
+    const along = (r, [x, y]) => {
+      let best = null, t0 = 0;
+      for (let i = 0; i + 3 < r.p.length; i += 2) {
+        const L = Math.hypot(r.p[i + 2] - r.p[i], r.p[i + 3] - r.p[i + 1]);
+        const dx = r.p[i + 2] - r.p[i], dy = r.p[i + 3] - r.p[i + 1], t = L ? Math.max(0, Math.min(1, ((x - r.p[i]) * dx + (y - r.p[i + 1]) * dy) / (L * L))) : 0;
+        const d = Math.hypot(r.p[i] + dx * t - x, r.p[i + 1] + dy * t - y);
+        if (!best || d < best.d) best = { d, s: t0 + t * L };
+        t0 += L;
+      }
+      return best;
+    };
+    // (Each end onto the lane's line: the warped real point can lie a few metres off it, the town being squeezed.)
+    const snap = ([x, y]) => {
+      let best = null;
+      for (const r of lane) for (let i = 0; i + 3 < r.p.length; i += 2) {
+        const dx = r.p[i + 2] - r.p[i], dy = r.p[i + 3] - r.p[i + 1], L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - r.p[i]) * dx + (y - r.p[i + 1]) * dy) / L2));
+        const px = r.p[i] + dx * t, py = r.p[i + 1] + dy * t, d = Math.hypot(px - x, py - y);
+        if (!best || d < best.d) best = { d, pt: [px, py] };
+      }
+      return best && best.d < 8 ? best.pt : [x, y];
+    };
+    const west = snap(warp(...q.westReal)), E = snap(q.east);
+    // Cut each piece of the lane where either end of the walk falls inside it; then every piece whose middle lies
+    // between the two ends (along the line from one to the other, within 3 m of it) is the walk.
+    const L = Math.hypot(west[0] - E[0], west[1] - E[1]), ex = (west[0] - E[0]) / L, ey = (west[1] - E[1]) / L;
+    const between = (x, y) => { const t = (x - E[0]) * ex + (y - E[1]) * ey; return t > 0 && t < L && Math.abs(-(x - E[0]) * ey + (y - E[1]) * ex) < 3; };
+    let cuts = 0;
+    const walks = [];
+    for (const r of lane) {
+      const at = [E, west].map((pt) => along(r, pt)).filter((b) => b.d < 3 && b.s > 0.5 && b.s < lengthOf(r.p) - 0.5).map((b) => b.s).sort((a, b) => a - b);
+      const parts = at.length ? cutWay(r.p, at) : [r.p];
+      const made = parts.map((p) => ({ ...r, p }));
+      const k = roads.indexOf(r);
+      roads[k] = made[0];
+      roads.push(...made.slice(1));
+      cuts += made.length - 1;
+      for (const m of made) { const n = m.p.length / 2, mi = Math.floor(n / 2) * 2, mx = n % 2 ? m.p[mi] : (m.p[mi - 2] + m.p[mi]) / 2, my = n % 2 ? m.p[mi + 1] : (m.p[mi - 1] + m.p[mi + 1]) / 2; if (between(mx, my)) walks.push(m); }
+    }
+    if (!walks.length) { out.push(`${q.what}：两头之间没有路段（${lane.map((o) => `(${o.p[0]},${o.p[1]})→(${o.p.at(-2)},${o.p.at(-1)})`).join('；')}，东头 (${E})，西头 (${west.map((v) => v.toFixed(1))})）`); continue; }
+    let len = 0;
+    for (const walk of walks) {
+      walk.k = 3;
+      walk.s = STD.PEDESTRIAN;
+      for (const key of ['hb', 'hs', 'nw', 'o', 'f', 'fp', 'ln', 'pk', 'nt', 'ye']) delete walk[key];
+      len += lengthOf(walk.p);
+    }
+    out.push(`${q.what} 步行段 ${walks.length} 段 ${len.toFixed(1)} m，切 ${cuts} 刀：${walks.map((w) => `(${w.p[0]},${w.p[1]})→(${w.p.at(-2)},${w.p.at(-1)})`).join('；')}`);
+  }
+  return out;
+}
+const lengthOf = (p) => { let L = 0; for (let i = 2; i < p.length; i += 2) L += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); return L; };
 const placedHere = (r, q) => {
   const n = r.p.length, mx = (r.p[0] + r.p[n - 2]) / 2, my = (r.p[1] + r.p[n - 1]) / 2;
   let len = 0;
@@ -422,12 +503,14 @@ export function classifyRoads(roads, nameOf) {
     else if (r.k === 2) r.s = STREET_LANES.has(name) ? STD.STREET : STD.LANE;
     else if (r.k === 3) r.s = STONE_STREETS.has(name) ? STD.STONE : PEDESTRIAN_STREETS.has(name) || (!name && (nearShopping(r, SHOPPING_REACH) || nearCangjie(r, CANGJIE_REACH))) ? STD.PEDESTRIAN : STD.STONE;
     if (r.s === STD.LANE && (OLD_LANES.has(name) || (r.w < 5.5 && !ASPHALT_LANES.has(name) && nearQuarter(r, QUARTER_REACH)))) r.s = STD.OLD_LANE;
-    const placed = !name && r.k <= 2 ? PLACED_LANES.find((q) => placedHere(r, q)) : undefined;
+    const placed = r.k <= 2 ? PLACED_LANES.find((q) => (q.name ? name === q.name : !name && placedHere(r, q))) : undefined;
     if (placed) {
-      // (By place, no name in the data: 沧浪亭街 before 沧浪亭, PLACED_LANES.)
+      // (By place, no name in the data: 沧浪亭街 before 沧浪亭; or by name: 阔家头巷 before 网师园. PLACED_LANES.)
       r.s = STD.LANE;
       r.nw = 1;
       r.hb = placed.hb;
+      // (A named one keeps its width from LANE_WIDTHS, as below: the branch ends here.)
+      if (name && LANE_WIDTHS[name] && r.w !== LANE_WIDTHS[name]) { r.w = LANE_WIDTHS[name]; stats.widened++; }
       stats.小巷++;
       placedHits.push(`${placed.what} (${r.p[0]},${r.p[1]})→(${r.p.at(-2)},${r.p.at(-1)})`);
       continue;

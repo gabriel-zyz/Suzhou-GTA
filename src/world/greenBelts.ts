@@ -7,6 +7,7 @@ import { BUS_STOP_STRIDE, RoadClass, RoadStandard, TREE_STRIDE, TreeKind, type W
 import { Leaf, cellUv } from './foliageAtlas';
 import { PAVEMENT_TOP, SURFACE_Y } from './surfaceLevels';
 import { leafMaterial } from './props';
+import { wangshiLawns } from './wangshi';
 import { REAL_GREENS, REAL_HEDGE, drift, hedgeCards, hedgeSolid, lawnTufts, type HedgeBlock } from './realGreens';
 import { SCAN_NOISE_GLSL } from './realScans';
 import { surface as shaded } from './shading';
@@ -667,11 +668,12 @@ export class GreenBelts {
     group.name = 'hedge-fringes';
     if (REAL_GREENS) {
       // The grass standing on the town's lawns goes in with them (the group is already in the scene, and the
-      // planting is one thing under ?real=1): the parks' lawns, off the buildings and the paved squares.
+      // planting is one thing under ?real=1): the parks' lawns, off the buildings and the paved squares; 网师园's
+      // lawn west of the tablet wall too (a landmark's own, drawn in scenicGates; B250).
       const w = this.world!;
       const trunks: number[] = [];
       for (let i = 0; i + TREE_STRIDE - 1 < w.trees.length; i += TREE_STRIDE) if (w.trees[i + 3] !== TreeKind.Shrub) trunks.push(w.trees[i], w.trees[i + 1]);
-      group.add(lawnTufts(w.green.filter((g) => g.k !== 1), [...w.buildings, ...w.plazas], trunks, this.terrain,
+      group.add(lawnTufts([...w.green.filter((g) => g.k !== 1), ...wangshiLawns(w)], [...w.buildings, ...w.plazas], trunks, this.terrain,
         (color, flat) => shaded({ vertexColors: true, color, side: flat ? THREE.FrontSide : THREE.DoubleSide, polygonOffset: flat, polygonOffsetFactor: flat ? -3 : 0, polygonOffsetUnits: flat ? -6 : 0 }, { roughness: 0.95 }),
         TINT.lawn, SURFACE_Y.green, SCAN_NOISE_GLSL));
       return group;

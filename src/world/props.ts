@@ -5,7 +5,7 @@ import { PBR } from './shading';
 import { TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
-import { CL, isCanglangLamp } from './canglang';
+import { CL, isGardenLamp } from './canglang';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 import { realLeaf, unrollLights } from './realLook';
 import { REAL_TREES, realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
@@ -1018,7 +1018,7 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   for (let i = 0; i + 2 < lamps.length; i += 3) {
     if (!keepLamp(lamps[i], lamps[i + 1])) continue;
     // (沧浪亭街's garden lamps, canglang.ts: lower, a short hook; their light under the bell. B247 第三批.)
-    const cl = isCanglangLamp(world, lamps[i], lamps[i + 1]);
+    const cl = isGardenLamp(world, lamps[i], lamps[i + 1]);
     (cl ? clStarts : lampStarts).push(i);
     head(`lamp:${i}`, lamps[i], lamps[i + 1], lamps[i + 2], cl ? CL.lamp.reach : 1.55, cl ? CL.lamp.pool : 11);
   }

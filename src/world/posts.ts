@@ -5,7 +5,7 @@ import type { PropInstance, Props } from './props';
 import { MAX_HIDDEN, type Amenities, type Breakable } from './amenities';
 import { LEVEL_GAP, addKick, type Kick } from '../vehicles/fleet';
 import type { VehicleType } from '../vehicles/models';
-import { CL, isCanglangLamp } from './canglang';
+import { CL, isGardenLamp } from './canglang';
 
 // The trunks and posts along the streets as round solid things (ISSUES V14): the trees' trunks, the
 // street and lantern lamps, the signal poles, and the street furniture that can be knocked down
@@ -167,7 +167,7 @@ export class StreetPosts {
     }
     const lamps = world.lamps ?? [];
     // (沧浪亭街's garden lamps stand lower, canglang.ts CL.lamp: they fall from their own height, B247 第三批.)
-    for (let i = 0; i + 2 < lamps.length; i += 3) if (keepLamp(lamps[i], lamps[i + 1])) add(Kind.Lamp, i, lamps[i], lamps[i + 1], 4, isCanglangLamp(world, lamps[i], lamps[i + 1]) ? CL.lamp.post : 7, 0.12, [lamps[i], lamps[i + 1], 0.12]);
+    for (let i = 0; i + 2 < lamps.length; i += 3) if (keepLamp(lamps[i], lamps[i + 1])) add(Kind.Lamp, i, lamps[i], lamps[i + 1], 4, isGardenLamp(world, lamps[i], lamps[i + 1]) ? CL.lamp.post : 7, 0.12, [lamps[i], lamps[i + 1], 0.12]);
     for (let i = 0; i + 2 < lanterns.length; i += 3) add(Kind.Lantern, i, lanterns[i], lanterns[i + 1], 4.5, 5.7, 0.14, [lanterns[i], lanterns[i + 1], 0.17]);
     for (let i = 0; i + 1 < poles.length; i += 2) add(Kind.Pole, i, poles[i], poles[i + 1], SOLID, 6.4, 1, [poles[i], poles[i + 1], 0.14]);
     for (const b of amenities.breakables) {

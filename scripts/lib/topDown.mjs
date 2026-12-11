@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
-import { CHROME, gpuFlags, launchChrome } from './chrome.mjs';
+import { CHROME, cdp, gpuFlags, launchChrome } from './chrome.mjs';
 
 export const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,28 +56,6 @@ export const topDownPage = (clip = 2, shadows = true) => `(() => {
     return url;
   };
 })()`;
-
-async function cdp(url) {
-  const ws = new WebSocket(url);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-  let id = 0;
-  const pending = new Map();
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { res, rej } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
-    }
-  };
-  return {
-    send: (method, params = {}, sessionId) => new Promise((res, rej) => {
-      pending.set(++id, { res, rej });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    close: () => ws.close(),
-  };
-}
 
 /** The game open in headless Chrome with window.__td in it: { evaluate(expr), close() }. */
 export async function openTopDown({ clip = 2, shadows = true, query = '', port = 5194 } = {}) {

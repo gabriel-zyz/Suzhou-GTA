@@ -4,7 +4,7 @@
 // picture, so screenshots and draw-call counts are good while frame times only compare with each other.
 
 import { spawn, execSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -43,7 +43,7 @@ function hookExit() {
   hooked = true;
   // Synchronous on exit (process.exit included): kill the groups and remove the dirs; the watcher removes
   // anything a dying child wrote afterwards.
-  process.on('exit', () => { for (const l of live) { killGroup(l.chrome.pid, 'SIGKILL'); rmAll(l.dirs); } });
+  process.on('exit', () => { for (const l of live) { killGroup(l.chrome.pid, 'SIGKILL'); rmAll(l.dirs); } dropGpuLock(); });
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
     process.on(sig, () => { if (live.size) console.error(`\n[chrome] 收到 ${sig}，关掉浏览器、删临时目录`); process.exit(code); });
   }
@@ -57,6 +57,7 @@ function hookExit() {
  */
 export function launchChrome(prefix, args, { extraDirs = [] } = {}) {
   sweepStaleProfiles();
+  takeGpuLock();
   const profile = mkdtempSync(join(tmpdir(), prefix));
   const chrome = spawn(CHROME, [`--user-data-dir=${profile}`, ...args], { stdio: 'ignore', detached: true });
   const dirs = [profile, ...extraDirs];
@@ -76,9 +77,48 @@ export function launchChrome(prefix, args, { extraDirs = [] } = {}) {
     for (let i = 0; i < 30 && groupAlive(chrome.pid); i++) await sleep(100);
     rmAll(dirs);
     live.delete(entry);
+    if (!live.size) dropGpuLock();
     try { watcher.kill('SIGKILL'); } catch {}
   })();
   return { chrome, profile, close };
+}
+
+// ---- One headless Chrome on the machine at a time (ISSUES T71 复发 12-11) ----
+// Two at once on the Mac's GPU (a shot.mjs run beside check.mjs's surface-diff) stalled the shots for 35 minutes
+// with nothing on screen. launchChrome() now waits for another process's Chrome to close first, printing who it
+// waits on each minute. A holder that is gone is taken over; one that is our own ancestor (check.mjs whose child
+// starts a Chrome while its own is open) does not block. Not a name starting suzhou-: sweepStaleProfiles would take it.
+const GPU_LOCK = join(tmpdir(), 'chrome-gpu-lock-suzhou');
+let lockHeld = false;
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+function isAncestor(pid) {
+  try {
+    for (let p = process.ppid, n = 0; p > 1 && n < 32; n++) {
+      if (p === pid) return true;
+      p = +execSync(`ps -o ppid= -p ${p}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    }
+  } catch {}
+  return false;
+}
+function takeGpuLock() {
+  if (lockHeld || process.env.CHROME_NO_LOCK) return;
+  const t0 = Date.now();
+  let said = -1;
+  for (;;) {
+    try { mkdirSync(GPU_LOCK); writeFileSync(join(GPU_LOCK, 'pid'), `${process.pid}\n${process.argv.slice(1).join(' ').slice(0, 200)}`); lockHeld = true; return; } catch {}
+    let pid = 0, what = '';
+    try { [pid, what] = readFileSync(join(GPU_LOCK, 'pid'), 'utf8').split('\n'); pid = +pid; } catch {}
+    if (pid && (pid === process.pid || isAncestor(pid))) return;
+    if (!pid ? Date.now() - (statSync(GPU_LOCK, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 5000 : !pidAlive(pid)) { rmSync(GPU_LOCK, { recursive: true, force: true }); continue; }
+    const min = Math.floor((Date.now() - t0) / 60e3);
+    if (min !== said) { said = min; console.error(`[chrome] 等另一个无头 Chrome 关掉（pid ${pid}：${what}），已等 ${min} 分钟`); }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+  }
+}
+function dropGpuLock() {
+  if (!lockHeld) return;
+  lockHeld = false;
+  try { if (+readFileSync(join(GPU_LOCK, 'pid'), 'utf8').split('\n')[0] === process.pid) rmSync(GPU_LOCK, { recursive: true, force: true }); } catch {}
 }
 
 let swept = false;
@@ -109,3 +149,38 @@ export function sweepStaleProfiles({ maxAgeMs = 6 * 3600e3, log = false } = {}) 
   return removed;
 }
 sweepStaleProfiles();
+
+/**
+ * A DevTools-protocol client on Chrome's websocket: { send(method, params, sessionId), close() }. Every call fails
+ * after CDP_TIMEOUT_S seconds (default 300) and all calls fail when the socket closes, so a Chrome whose GPU hangs
+ * stops the script with an error instead of waiting for ever (12-11: surface-diff sat 12 h on one call, ISSUES T71).
+ */
+export async function cdp(url, timeoutMs = (+process.env.CDP_TIMEOUT_S || 300) * 1000) {
+  const ws = new WebSocket(url);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let id = 0;
+  const pending = new Map();
+  const failAll = (why) => { for (const { rej, timer } of pending.values()) { clearTimeout(timer); rej(new Error(why)); } pending.clear(); };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { res, rej, timer } = pending.get(msg.id);
+      pending.delete(msg.id);
+      clearTimeout(timer);
+      if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
+    }
+  };
+  ws.onclose = () => failAll('Chrome 的调试连接断了');
+  return {
+    send: (method, params = {}, sessionId) => new Promise((res, rej) => {
+      const n = ++id;
+      const timer = setTimeout(() => {
+        pending.delete(n);
+        rej(new Error(`Chrome 在 ${timeoutMs / 1000} s 内没回 ${method}（显卡卡住？见 ISSUES T71；CDP_TIMEOUT_S 可调）`));
+      }, timeoutMs);
+      pending.set(n, { res, rej, timer });
+      ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }));
+    }),
+    close: () => { ws.onclose = null; failAll('已关闭'); ws.close(); },
+  };
+}

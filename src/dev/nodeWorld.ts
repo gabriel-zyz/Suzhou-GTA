@@ -19,7 +19,8 @@ import { clearEastEaves } from '../world/taijian';
 import { archwayColliders } from '../world/archways';
 import { gongxiangColliders } from '../world/gongxiang';
 import { yiyuanClearNeighbour, yiyuanColliders, yiyuanHedges, yiyuanHouse } from '../world/yiyuan';
-import { canglangAprons, canglangClear, canglangColliders, canglangPads, canglangReplaced, canglangWestEnd } from '../world/canglang';
+import { wangshiClear, wangshiLamps, wangshiPads, wangshiReplaced } from '../world/wangshi';
+import { canglangAprons, canglangClear, canglangColliders, canglangPads, canglangReplaced, canglangWestEnd, addGardenLamps } from '../world/canglang';
 import { civicColliders } from '../world/civic';
 import { keepWalkwaysClear } from '../world/walkways';
 import { buildAmenities } from '../world/amenities';
@@ -48,7 +49,7 @@ export function buildNodeWorld(world: WorldData) {
   canglangWestEnd(world); // as main.ts (B247 第二批)
   const terrain = new Terrain(world);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
-  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...canglangPads(world)]); } // (沧浪亭's landing as main.ts, B247)
+  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...canglangPads(world), ...wangshiPads(world)]); } // (沧浪亭's landing as main.ts, B247)
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   lap('terrain');
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
@@ -56,9 +57,11 @@ export function buildNodeWorld(world: WorldData) {
   makeRoomForTowers(world); // as main.ts (B244 第三批)
   yiyuanClearNeighbour(world); // as main.ts (B246 第二批)
   canglangClear(world); // as main.ts (B247)
+  wangshiClear(world); // as main.ts (B248)
+  addGardenLamps(world, wangshiLamps(world)); // as main.ts (B249)
   const shops = new Shops(world);
   const yyHouse = yiyuanHouse(world); // as main.ts: 怡园's gate house stands in its row's house (B246)
-  const walls = new WallCollider(world, terrain, shops, undefined, new Set([...(yyHouse >= 0 ? [yyHouse] : []), ...canglangReplaced(world)]));
+  const walls = new WallCollider(world, terrain, shops, undefined, new Set([...(yyHouse >= 0 ? [yyHouse] : []), ...canglangReplaced(world), ...wangshiReplaced(world)]));
   const roads = new RoadIndex(world, terrain.elevated);
   lap('walls');
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);

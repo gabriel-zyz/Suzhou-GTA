@@ -9,6 +9,7 @@ import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 import type { WallCollider } from './collision';
 import { apronPoint, apronQuads, laneAprons, type LaneApron } from './laneAprons';
+import { wangshiWalkRoads } from './wangshi';
 
 // The pedestrian and stone streets (docs/road-standard.md), paved from wall
 // to wall rather than drawn as a strip of colour:
@@ -204,6 +205,8 @@ export class PavedStreets {
     return on;
   }
   private readonly pavementsAt?: { contains(x: number, y: number): boolean };
+  /** 网师园: 阔家头巷's walk west of the tablet wall (wangshiWalkRoads), plain square slabs edge to edge (B250). */
+  private readonly wsWalk: Set<number>;
 
   /** `walls`: buildings and walls already known, which the rows of balls run out to. */
   /** `pavements`: the raised pavements, whose back edge the paving starts from where they run across its mouth. */
@@ -211,6 +214,7 @@ export class PavedStreets {
     this.pavementsAt = pavements;
     this.pingjiang = world.names.indexOf('平江路');
     this.guanqian = world.names.indexOf('观前街');
+    this.wsWalk = wangshiWalkRoads(world);
     this.world = world;
     // (Each strip's pattern on from its lane's: the graph's piece of the lane its middle lies on, s there and which way.)
     const byRoad = new Map<number, GraphEdge[]>();
@@ -667,7 +671,10 @@ export class PavedStreets {
         // Edge courses along each edge of the street proper: a dark border (tiles), a kerb course (slabs),
         // or three rows of setts laid along the lane just outside it, by the house fronts.
         const [in0, out0] = tiles ? [half - 0.6, half] : setts ? [half, half + 0.3] : [half - 0.3, half];
-        for (const side of [1, -1]) {
+        // (网师园, B250: the walk west of the tablet wall is square slabs between a lawn and a wall, no dark border,
+        // arch_2014_h215_x918.)
+        const wsPlain = this.wsWalk.has(e.road);
+        for (const side of wsPlain ? [] : [1, -1]) {
           const o0 = side * in0, o1 = side * out0;
           const ra = side > 0 ? prevL : prevR, rb = side > 0 ? nextL : nextR;
           // (An old lane paved on to the walls past here (丙3, R91) has its rows by the walls on the strip instead.)
@@ -685,7 +692,7 @@ export class PavedStreets {
         prevL = nextL; prevR = nextR;
       }
       // The dark bands across a pedestrian street, every 6 m.
-      if (tiles && e.w < WIDE) for (let s = r.t0 + 4; s + 0.3 < r.t1 - 1; s += 6) quad(s, s + 0.3, -half, half, -half, half, Y + 0.003, TINT.band, kind);
+      if (tiles && e.w < WIDE && !this.wsWalk.has(e.road)) for (let s = r.t0 + 4; s + 0.3 < r.t1 - 1; s += 6) quad(s, s + 0.3, -half, half, -half, half, Y + 0.003, TINT.band, kind);
       // Thresholds where a street for traffic is met.
       if (r.gate0) quad(r.t0, r.t0 + THRESHOLD, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);
       if (r.gate1) quad(r.t1 - THRESHOLD, r.t1, -half, half, -half, half, Y + 0.005, TINT.threshold, Facade.Paving);

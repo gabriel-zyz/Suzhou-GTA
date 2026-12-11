@@ -56,7 +56,8 @@ import { buildTaijianSigns, clearEastEaves } from './world/taijian';
 import { beijuBalls, buildBeiju, makeRoomForTowers } from './world/beiju';
 import { buildGongxiang, gongxiangColliders } from './world/gongxiang';
 import { addYiyuan, buildYiyuan, yiyuanClearNeighbour, yiyuanColliders, yiyuanHedges, yiyuanHouse } from './world/yiyuan';
-import { addCanglang, buildCanglang, canglangAprons, canglangClear, canglangClosedBoxes, canglangWestEnd, canglangColliders, canglangPads, canglangReplaced } from './world/canglang';
+import { WS_WALK_QUIET, wangshiClear, wangshiLamps, wangshiPads, wangshiReplaced, wangshiWalkRoads } from './world/wangshi';
+import { addCanglang, buildCanglang, canglangAprons, canglangClear, canglangClosedBoxes, canglangWestEnd, canglangColliders, canglangPads, canglangReplaced, addGardenLamps } from './world/canglang';
 import { buildDaoxiang } from './world/daoxiang';
 import { buildGuanqianTileShop } from './world/guanqianTileShop';
 import { buildPingjiangBanners, buildPingjiangFronts, buildPingjiangGalleries, buildPingjiangNight, buildPingjiangPosts, buildPingjiangGate, buildPingjiangBackWalls, pingjiangSigns, pingjiangShadeTrees } from './world/pingjiang';
@@ -407,14 +408,14 @@ async function main(): Promise<void> {
   // (怡园's 现实表 house for its gate row: the gate house stands in its place, yiyuan.ts, B246.)
   const yyHouse = yiyuanHouse(world);
   // (沧浪亭's 观鱼处: canglang.ts's pavilion stands in its place, B247.)
-  const clReplaced = canglangReplaced(world);
+  const clReplaced = [...canglangReplaced(world), ...wangshiReplaced(world)]; // (and 网师园's office: wangshi.ts, B249)
   const gardenRooms = new Set([...(gardenVisit?.open ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]);
   if (gardenVisit) scene.add(gardenVisit.glass());
   if (lionVisit) scene.add(lionVisit.rockery());
   const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? []), ...(lionVisit?.floors ?? [])]);
   gardenVisit?.connect(terrain);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
-  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...(lionVisit?.pads ?? []), ...panmenPads(world), ...canglangPads(world)]); }
+  { const pad = museumForecourtPad(world); terrain.setPads([...(pad ? [pad] : []), ...(museumHall ? [museumHall.floorPad] : []), ...(gardenVisit?.pads ?? []), ...(gardenVisit?.floors ?? []), ...(lionVisit?.pads ?? []), ...panmenPads(world), ...canglangPads(world), ...wangshiPads(world)]); }
   terrain.setRamparts(new RampartIndex(rampartPads(world)));
   const boundary = world.boundary ? new Boundary(world.boundary) : null;
   const inTown = (x: number, y: number) => !boundary || boundary.contains(x, y);
@@ -423,6 +424,8 @@ async function main(): Promise<void> {
   makeRoomForTowers(world); // 人民商场's lift towers: the shops before them give way (beiju.ts, B244 第三批)
   yiyuanClearNeighbour(world); // 卡萨帝's boards come down: its sign band carries its name (yiyuan.ts, B246 第二批)
   canglangClear(world); // 沧浪亭's gallery and pavilion: the street's trees, lamps and poles out of them (canglang.ts, B247)
+  wangshiClear(world); // 网师园's gate row, its paving and greens, its north door: what stood there out of the way (wangshi.ts, B248)
+  addGardenLamps(world, wangshiLamps(world)); // 阔家头巷's lamps by the gate (wangshi.ts, B249)
   const shops = new Shops(world);
   const walls = new WallCollider(world, terrain, shops, museumHall, gardenRooms);
   if (gardenVisit) walls.addSolid(gardenVisit.walls);
@@ -742,7 +745,9 @@ async function main(): Promise<void> {
   }
   traffic.setObstacles(obstacles);
   const crowd = new Crowd(graph, walls, terrain, fleet, traffic, figures, signals, (x, y) => shops.roomAt(x, y) !== null || !!museumHall?.inside(x, y));
-  crowd.busy = guanqianBusy(world);
+  // (网师园's walk west of the tablet wall: quiet, B250.)
+  const wsQuiet = wangshiWalkRoads(world);
+  crowd.busy = { ...guanqianBusy(world), road: (r) => (wsQuiet.has(r) ? WS_WALK_QUIET : 1) };
   crowd.shut = gardensShut(world);
   // Inside 拙政园 and 狮子林 the HUD names the garden (ISSUES B221).
   const inGarden = gardenNameAt(world);

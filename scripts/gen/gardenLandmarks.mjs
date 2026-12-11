@@ -130,6 +130,31 @@ export function gardenLandmarks(soFar) {
     }
     log(`[mini] 沧浪亭 西头沿水民居屋脊转成顺水 ${turned.length} 栋: ${turned.join(' ')} (B247 第三批)`);
   }
+  // 网师园 (二级清单「网师园」, ISSUES B248): the office west of the north door at 网师巷's south end is a two-storey house
+  // of plain whitewash, its gable to the lane, iron-barred windows upstairs, a timber door and a roller shutter below
+  // (百度全景 2014-05 north_2014_h270_x915, north_2014_h240_x916, north_2014_h262_z25_office: 苏州市网师园管理处). The core
+  // has it as 办公楼 inside the garden, so the MODERN → GARDEN branch above made it a dark timber garden hall. Picked by
+  // name inside 网师园's ring: a whitewashed town house (as 桃花坞大街's WHITE, scenicGatesAndCells.mjs), no shopfronts,
+  // its ridge along its length (east–west) so its east gable faces the passage to the north door (wangshi.ts).
+  {
+    const G = gardens.find((g) => g.name === '网师园');
+    const hit = [];
+    for (const b of G ? outBuildings : []) {
+      if (b.gone || nameOf(b.n) !== '办公楼') continue;
+      const [cx, cy] = ringCentre(b.p);
+      if (!pointInRing([cx, cy], G.ring)) continue;
+      b.s = STYLE.TRADITIONAL;
+      b.h = 6.8;
+      b.wt = 1;
+      b.ww = 1;
+      b.nw = 1;
+      b.ns = 1;
+      delete b.od;
+      if (b.g) b.g[5] = 0;
+      hit.push(`(${r1(cx)},${r1(cy)})`);
+    }
+    log(`[mini] 网师园 北门西边管理处改两层白粉墙楼 ${hit.length} 栋: ${hit.join(' ')}${hit.length === 1 ? '' : ' (应为 1 栋)'} (B248)`);
+  }
   // Churches keep their walls plain: no shopfronts on 圣约翰堂 or 救世堂 (玄妙观's gate hall had them too: ISSUES B12's scan).
   for (const b of outBuildings) if (/教堂|礼拜堂|救世堂|圣.+堂/.test(nameOf(b.n))) b.ns = 1;
   // The museum's main gate (主入口) faces 东北街: its box turned square to the street, the street on its -v side.

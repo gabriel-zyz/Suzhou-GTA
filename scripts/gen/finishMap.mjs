@@ -3,7 +3,7 @@
 // and giving what it makes for the parts after.)
 // Reads: frontageRows, raw, fromLonLat, W, boundaryOut, world, lap, log, scenicGates, nameOf, buildingsOut, infill,
 //   waterPolys, kept, core, midInTown, cornerTaken, FRONTAGE_TABLES, rowT, trimStats, TRIM_ROWS, D2_CLEAR,
-//   soFar.hedgeBack
+//   soFar.hedgeBack, soFar.warp
 // Changes (what it changes itself; not what it hands to a function, nor a list's members): world, cornerTaken
 // Gives: —
 import { TREE, TREE_STRIDE } from '../lib/streetscape.mjs';
@@ -13,6 +13,7 @@ import { core as PANO_CORE } from '../lib/baiduPano.mjs';
 import { writeAtomic } from '../lib/buildStamp.mjs';
 import { laneAprons, laneWalls, openGroundRings, writeLaneWalls } from '../lib/laneWalls.mjs';
 import { landmarkAt } from '../lib/landmarks.mjs';
+import { cutWalkStretches } from '../lib/roadStandard.mjs';
 
 export async function finishMap(soFar) {
   const { frontageRows, raw, fromLonLat, W, boundaryOut, world, lap, log, scenicGates, nameOf, buildingsOut, infill,
@@ -204,6 +205,11 @@ export async function finishMap(soFar) {
   log(`[mini] 耗时 现实表行内 (丁2b，秒)：${JSON.stringify(Object.fromEntries(Object.entries(rowT).map(([k, v]) => [k, k === 'rows' ? v : +(v / 1000).toFixed(1)])))}`);
   log(`[mini] 照表清地裁短 (丁2 ①, B170)：${JSON.stringify(trimStats)}${TRIM_ROWS ? '' : '（TRIM_ROWS=0，没裁）'}`);
   if (D2_CLEAR) writeAtomic(process.env.D2_DUMP, JSON.stringify(D2_CLEAR));
+  // Stretches of a lane that are walks (阔家头巷 west of 网师园's tablet wall, B249): cut out by place, k 3 步行街, the new
+  // pieces on the end of the roads. Here, last but the paving to the walls, not with the road standards: cut there, the
+  // roads after it moved one place and every street's shop names and signs, poles and parked cars moved with them
+  // (the town's lists are dealt by road number); here the lane's walls, trees and cars stand as they did.
+  log(`[mini] 步行段: ${cutWalkStretches(world.roads, (n) => world.names[n], soFar.warp).join('；')}`);
   // 丙3 (ISSUES R91, 用户 11-24): the lanes without pavements paved on to their houses and walls, the very last thing on
   // the map (its walls, houses and trees all there): world.laneAprons, a new key at the end, nothing else changed.
   {

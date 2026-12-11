@@ -541,9 +541,24 @@ export function canglangClear(world: WorldData): void {
   for (let i = T.length - TREE_STRIDE; i >= 0; i -= TREE_STRIDE) if (gr.some((q) => Math.hypot(T[i] - q.x, T[i + 1] - q.y) < 1.2)) T.splice(i, TREE_STRIDE);
   // And the street's lamps along the water (CL.lamps), the town's one-headed street lamp: drawn, lit by night and solid
   // as the others (props.ts, lampLight.ts, posts.ts read world.lamps after this).
-  const keys = new Set<string>();
-  for (const l of canglangLamps(world)) { world.lamps.push(...l); keys.add(lampKey(l[0], l[1])); }
-  lampKeys.set(world, keys);
+  addGardenLamps(world, canglangLamps(world), lampKeys);
+}
+
+/**
+ * Puts lamps of 沧浪亭街's garden-lamp shape (a black post, a curved arm, a hanging shade: props.ts
+ * canglangLampGeometry) into world.lamps, drawn, lit by night and solid as the others; also 网师园's on 阔家头巷
+ * (wangshi.ts wangshiClear, B249).
+ */
+export function addGardenLamps(world: WorldData, lamps: [number, number, number][], own = otherKeys): void {
+  const keys = own.get(world) ?? new Set<string>();
+  for (const l of lamps) { world.lamps.push(...l); keys.add(lampKey(l[0], l[1])); }
+  own.set(world, keys);
+}
+/** Lamps of the garden-lamp shape put in by other landmarks than 沧浪亭 (cl-clear counts only its own). */
+const otherKeys = new WeakMap<WorldData, Set<string>>();
+/** Whether a lamp of world.lamps is drawn in the garden-lamp shape (沧浪亭街's, 网师园's: props.ts, posts.ts). */
+export function isGardenLamp(world: WorldData, x: number, y: number): boolean {
+  return isCanglangLamp(world, x, y) || (otherKeys.get(world)?.has(lampKey(x, y)) ?? false);
 }
 
 /** 沧浪亭街's own lamps among world.lamps (put there by canglangClear): drawn in their garden-lamp shape (props.ts). */

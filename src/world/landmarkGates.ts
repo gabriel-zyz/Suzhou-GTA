@@ -336,7 +336,7 @@ function gateParts(g: CampusGate): { nameWall: number[]; house: number[]; fences
 
 /** Campus gates and their main buildings, written into the building chunks. */
 /** A box hedge on a rectangle of a gate's frame: a plain green box; under ?real=1 round-shouldered and in leaves, as the town's hedges (world/realGreens.ts). */
-function boxHedge(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number): void {
+export function boxHedge(b: MeshBuilder, f: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number): void {
   if (!REAL_GREENS) { box(b, f, u0, u1, w0, w1, v0, v1, HEDGE); return; }
   const M = (u: number, w: number) => [f.ox + f.ux * u - f.uy * w, f.oy + f.uy * u + f.ux * w];
   const long = Math.abs(u1 - u0) >= Math.abs(w1 - w0);

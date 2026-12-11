@@ -71,7 +71,7 @@
 | 车行道上没东西、人行道不压车道、一点一种路面、同一侧路边只有一道栏杆；几何项不许有非零基线，修不了的按位置进 `scripts/known-spots.json` 写原因 | `npm run check` 的 `invariants`（含 `rail-pairs`，R80），`build-mini` 结尾也跑（T34） |
 | 路面没有尖刺和缺块；走车的路车开得进去、开得出来；车不原地掉头、断头靠边停；车不进绿化带 | `npm run check` 的 `surface-diff`、`car-network`、`car-turns`、`traffic-in-belts`（T64） |
 | 楼和门面的随机样子按位置摇，删一栋楼别处不变 | `npm run check` 的 `dice-by-position`（B134） |
-| 现实表交之前表检零错；照表盖完逐行核对硬项全对（软项只打印，T57），核对本身能报错、能分硬软；同一时间只开一个拍图进程，一个进程里可以拍多张（多张一起给 `shot.mjs`，只加载一次游戏，比一张一个进程快得多） | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`，拍图锁（T35） |
+| 现实表交之前表检零错；照表盖完逐行核对硬项全对（软项只打印，T57），核对本身能报错、能分硬软；同一时间全机只开一个无头 Chrome（拍图、`check` 的 `surface-diff` 和 `@render` 都算，两个抢显卡会卡死），一个拍图进程里可以拍多张（多张一起给 `shot.mjs`，只加载一次游戏，比一张一个进程快得多） | `frontage-lint.mjs`，`build-mini` 结尾的核对，`npm run check` 的 `frontage-tables`、`frontage-selftest`；`launchChrome` 的全机锁，后开的排队（T71） |
 | 抽查判决按楼、路、设施三类分开记，各带数据哈希，哪一类的数据变了哪一类过期；过期不拦过关，圈末重判过期的类 | `sweep-verdicts.mjs 合判`、`待判`，`grid-sweep.mjs <格> final`（T42） |
 | 抽查判出的毛病改了游戏，要写明以后哪条脚本规则管它复发，没有就先补规则 | `sweep-verdicts.mjs 处理`（「游戏改了」不写「核对：」不收），`grid-sweep.mjs <格> gate`（T42） |
 | 已过关格硬项不许回退（表没改、过关时对的硬行现在不对；软项的变化不算回退）；核对只在同一次生成的缩小版、变形、core 上做，生成一次只跑一个 | `npm run check` 的 `sweep-gate`（比 `gate-baseline.json`）和 `gate-regress-selftest`，`build-mini` 结尾「已过关格回退」，`build.lock`，核对读到 `meta.build` 对不上就拒绝（T45） |

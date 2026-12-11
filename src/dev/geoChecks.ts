@@ -4,10 +4,11 @@
 // the same places as it did there, 11-08).
 import { BAND_OUT, LANTERN_HEAD, ballShutRoads, beijuBalls, beijuCladding, beijuTowers, TOWER_CLEAR, TOWER_R } from '../world/beiju';
 import { cornerHorns, cornerRoofs, eastLanternSpots, eastTallHeads, taijianSignSpots } from '../world/taijian';
-import { CivicLook, FIND_STRIDE, RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
+import { AMENITY_STRIDE, BuildingStyle, POLE_STRIDE, CivicLook, FIND_STRIDE, RoadClass, RoadStandard, isPaved, TREE_STRIDE, BUS_STOP_STRIDE, type WorldData } from '../world/types';
 import { archwayColliders, gongxiangGateCount, gongxiangPieces } from '../world/archways';
 import { YY, kerbStrip, longSegments, yiyuanPlan, yiyuanRings, yiyuanTrim, yiyuanWindows } from '../world/yiyuan';
 import { CANGLANG_HALL, CANGLANG_HALL_FLICK, PLANK_T, WEST_BACK, RUBBLE_BACK, RUBBLE_LAP, canglangBankKind, isCanglangLamp, CL, CL_RAIL_REACH, canglangClosedBoxes, canglangLamps, canglangPads, canglangPlan, canglangPlank, canglangRail, canglangRings, canglangRubbleAt, canglangWindows, gateGreens, hallWindows, pavilionRoofHeights, rubbleStones, wetAt, type RubbleStone } from '../world/canglang';
+import { WS, WS_NORTH, WS_OFFICE, WS_WALK_QUIET, wangshiCleared, wangshiPlan, wangshiWalkRoads, wangshiFreshHouse, wangshiReach, wangshiReplaced, wangshiRings, wsAt, wsNorthParts, wsParts, wsRing, wsRingD, wsSizeFaults, wsStains, wsUw, wsArchGrass, type WsSizes } from '../world/wangshi';
 import { CL_CAP_SIZE, CL_END_FOOT, CL_GATE, clCapRings, clCurveFrame, clEndWall, clGateFaults, clGateParts, type ClGateParts } from '../world/scenicGates';
 import { CANGLANG_BRIDGE, DECK_BASE, DECK_SKIN, PJ_RISERS, PJ_TREAD, moundHeight } from '../world/terrain';
 import { churchFront, galleryRuns, GALLERY, porchRing, northCurls, isNorthRow, isChurchShop, gongxiangMouth, mouthPanel, oneWaySignAt, sideWindows, ONE_WAY_SIGN, type GalleryRun as GalleryRunT } from '../world/gongxiang';
@@ -1523,6 +1524,229 @@ export async function geoChecks(g: Game, only?: string[]): Promise<GeoResult[]> 
     real.why.push(...r4.why);
     const pl = canglangPlan(world);
     return { value: real.bad.length + missed.length, detail: [`第二批：${r2.info}，自测 ${t2.length - t2.filter(([n]) => missed.includes(n)).length}/${t2.length} 项报出`, `第三批：${r3.info}，自测 ${t3.length - t3.filter(([n]) => missed.includes(n)).length}/${t3.length} 项报出`, `收尾：${r4.info}，自测 ${t4.length - t4.filter(([n]) => missed.includes(n)).length}/${t4.length} 项报出`, `复廊 ${real.pieces} 段（${pl?.pieces.map((q) => `${q.name} ${q.len.toFixed(1)} m 台基 ${q.floor.toFixed(2)}`).join('，')}），观鱼处 ${pl?.pavilion ? '有' : '无'}，漏窗 ${canglangWindows(world).length} 扇，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...(pl?.skipped ?? []).map((s) => `没盖：${s}`), ...real.why, ...missed.map((m) => `自测没报：${m}`), ...t2why, ...t3why, ...t4why, ...(real.bad.length ? [places(real.bad)] : [])] };
+  });
+  // B249：第二批起阔家头巷门洞以东走车、以西步行（不再整条人字砖），网师巷人字砖；加门洞墙跨巷、后进屋脊看得见、苏铁离抱鼓石、
+  // 灯笼不挡对联、新件不碰别家楼和招牌、巷边路灯、管理处门牌、北门以东的墙净白、门厅屋面收进东高墙，自测 26 项。
+  // B248：网师园二级第一批（量画图用的同一份件：wangshi.ts wsParts、wsNorthParts）。门厅一长排、石额门洞墙、东山墙和接墙、
+  // 轿厅、北门：不碰园墙（顶头接上的不算）、不碰别家楼、不压车行道和巷子、没有路穿进去；东南角、西头、北门两头都接上（≤0.3 m）；
+  // 门前地坪、苏铁、绿篱和这些件里没有树、灯、杆、设施、停的车、招牌；运行时清掉的东西都在这些件里（没波及别处）；北门跨在步道上；
+  // 阔家头巷整条人字砖、没人行道、宽 4.5 m，网师巷、天薇巷不跟着变；管理处是白粉墙两层、只这一栋；尺寸本身（屋脊翘头不过 0.45 m、东山墙
+  // 高出檐口约 1 m、门斗凹进约 1 m）。带十项自测，报不出算一处。
+  await check('ws-clear', () => {
+    const wsRun = (W: WorldData, C: WsSizes = WS, O: typeof WS_OFFICE = WS_OFFICE, lampsOver?: [number, number, number][], over: { stains?: ReturnType<typeof wsStains>; walk?: Set<number> } = {}) => {
+      const bad: [number, number][] = [], why: string[] = [];
+      const flag = (x: number, y: number, w: string) => { bad.push([x, y]); if (why.length < 14) why.push(`${w} (${x.toFixed(1)},${y.toFixed(1)})`); };
+      const p = wangshiPlan(W);
+      if (!p) { flag(0, 0, '网师园大门没找到'); return { bad, why, info: '' }; }
+      const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number) => {
+        const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L));
+        return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      };
+      const samples = (r: number[], step = 0.25) => { const o: [number, number][] = []; for (let k = 0; k < r.length; k += 2) { const ax = r[k], ay = r[k + 1], bx = r[(k + 2) % r.length], by = r[(k + 3) % r.length], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / step)); for (let i = 0; i < n; i++) o.push([ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n]); } return o; };
+      const ringGap = (a: number[], b: number[]) => Math.min(...samples(a).map(([x, y]) => wsRingD(b, x, y)), ...samples(b).map(([x, y]) => wsRingD(a, x, y)));
+      const { boxes } = wsParts(p, C), S0 = W.signs ?? [];
+      const pieces = boxes.filter((b) => b.solid).map((b) => ({ what: b.what, ring: wsRing(p.f, b) }));
+      if (p.north) for (const b of wsNorthParts(p.north)) if (b.solid) pieces.push({ what: b.what, ring: wsRing(p.north.f, b) });
+      const all = wangshiRings(W).filter((r) => !r.solid).concat(pieces.map((q) => ({ ...q, solid: true })));
+      const mid = (r: number[]) => { let x = 0, y = 0; for (let k = 0; k < r.length; k += 2) { x += r[k]; y += r[k + 1]; } return [(2 * x) / r.length, (2 * y) / r.length] as [number, number]; };
+      // 不碰园墙（顶头接上的不算：墙的两头 0.45 m 内）。
+      const runs = W.gardenWalls ?? [];
+      for (const w of runs) {
+        const ends = [[w[0], w[1]], [w[w.length - 2], w[w.length - 1]]];
+        for (let k = 0; k + 3 < w.length; k += 2) {
+          const n = Math.max(1, Math.ceil(Math.hypot(w[k + 2] - w[k], w[k + 3] - w[k + 1]) / 0.25));
+          for (let i = 0; i <= n; i++) {
+            const x = w[k] + ((w[k + 2] - w[k]) * i) / n, y = w[k + 1] + ((w[k + 3] - w[k + 1]) * i) / n;
+            if (ends.some(([ex, ey]) => Math.hypot(x - ex, y - ey) < 0.65)) continue; // (a wall ending against a piece: its end and a wall's thickness past it)
+            const hit = pieces.find((q) => wsRingD(q.ring, x, y) < 0.16);
+            if (hit) { flag(x, y, `${hit.what}碰园墙`); i = n + 1; k = w.length; }
+          }
+        }
+      }
+      // 不碰别家楼。
+      for (const q of pieces) W.buildings.forEach((b) => { if (ringGap(q.ring, b.p) < 0.04) flag(...mid(q.ring), `${q.what}碰楼`); });
+      // 不压车行道和巷子；没有路穿进去。
+      for (const q of all) if (samples(q.ring).some(([x, y]) => carriagewayAt(x, y, 0))) flag(...mid(q.ring), `${q.what}压进车行道`);
+      W.roads.forEach((r) => {
+        for (let k = 0; k + 3 < r.p.length; k += 2) {
+          const n = Math.max(1, Math.ceil(Math.hypot(r.p[k + 2] - r.p[k], r.p[k + 3] - r.p[k + 1]) / 0.25));
+          for (let i = 0; i <= n; i++) {
+            const x = r.p[k] + ((r.p[k + 2] - r.p[k]) * i) / n, y = r.p[k + 1] + ((r.p[k + 3] - r.p[k + 1]) * i) / n;
+            const hit = pieces.find((q) => q.what !== '门洞石桩' && wsRingD(q.ring, x, y) === 0 && samples(q.ring).every(([a, b]) => Math.hypot(a - x, b - y) > 0.05));
+            if (hit) { flag(x, y, `路穿进${hit.what}`); return; }
+          }
+        }
+      });
+      // 接上：东南角（东头接墙北头到园东墙）、西头接墙北头到园里的亭、石额门洞墙北头到园西墙、北门两头。
+      const nearWall = (x: number, y: number) => Math.min(Infinity, ...runs.flatMap((w) => { const o: number[] = []; for (let k = 0; k + 3 < w.length; k += 2) o.push(segD(x, y, w[k], w[k + 1], w[k + 2], w[k + 3])); return o; }));
+      const nearHouse = (x: number, y: number) => Math.min(Infinity, ...W.buildings.map((b) => wsRingD(b.p, x, y)));
+      const joint = (what: string, f: typeof p.f, u: number, w: number, d: (x: number, y: number) => number, lim: number) => { const [x, y] = wsAt(f, u, w), g = d(x, y); if (g > lim) flag(x, y, `${what}没接上（差 ${g.toFixed(2)} m）`); return g; };
+      const ER = C.eastReturn, WR = C.westReturn, A = C.arch;
+      const gSE = joint('东南角：东头接墙和园东墙', p.f, (ER.u0 + ER.u1) / 2, ER.w1, nearWall, 0.3);
+      joint('西头接墙和园里的亭', p.f, (WR.u0 + WR.u1) / 2, WR.w1, nearHouse, 0.3);
+      joint('石额门洞墙北头和园西墙', p.f, p.arch.u, A.w1, nearWall, 0.4);
+      // (B249) 石额门洞墙横跨巷子：南头接巷南的院墙或房子（≤0.3 m）；门洞在巷子中线上。
+      const yw = W.yardWalls ?? [], nearYard = (x: number, y: number) => Math.min(nearHouse(x, y), ...Array.from({ length: Math.floor(yw.length / 4) }, (_, k) => segD(x, y, yw[4 * k], yw[4 * k + 1], yw[4 * k + 2], yw[4 * k + 3])));
+      joint('石额门洞墙南头和巷南的墙', p.f, p.arch.u, p.arch.w0 + 0.1, nearYard, 0.35);
+      if (p.north) {
+        const n = p.north;
+        joint('北门墙西头和管理处', n.f, n.west, WS_NORTH.thick / 2, nearHouse, 0.3);
+        joint('北门东接墙南头和园墙', n.f, n.east + WS_NORTH.thick / 2, n.back, nearWall, 0.3);
+        // 园墙头不穿出北门墙北面（压顶封口会露在墙外）：北门墙一段里的园墙端点都在墙背后。
+        for (const w of runs) for (const k of [0, w.length - 2]) {
+          const [u, ww] = wsUw(n.f, w[k], w[k + 1]);
+          if (u > n.east - 0.2 && u < n.west + 0.2 && ww > -0.5 && ww < WS_NORTH.thick + 0.02) flag(w[k], w[k + 1], '园墙头穿出北门墙');
+        }
+        // 北门跨在步道上：步道过墙线的地方在门洞里。
+        let crossed = false;
+        for (const r of W.roads) if (r.k === 4) for (let k = 0; k + 3 < r.p.length; k += 2) {
+          const [ua, wa] = wsUw(n.f, r.p[k], r.p[k + 1]), [ub, wb] = wsUw(n.f, r.p[k + 2], r.p[k + 3]);
+          if (wa * wb > 0 || wa === wb) continue;
+          const u = ua + ((0 - wa) / (wb - wa)) * (ub - ua);
+          if (Math.abs(u) < WS_NORTH.door.half - 0.15) crossed = true;
+        }
+        if (!crossed) flag(n.f.ox, n.f.oy, '北门不在步道上');
+      } else flag(p.f.ox, p.f.oy, '北门没找到');
+      // 件里、地坪里、苏铁绿篱上没有树、灯、杆、设施、停的车、招牌。
+      const posts: [string, number, number, number][] = [];
+      for (const [list, st, what] of [[W.poles ?? [], POLE_STRIDE, '杆'], [W.lamps, 3, '路灯'], [W.lanterns ?? [], 3, '灯笼'], [W.amenities ?? [], AMENITY_STRIDE, '设施'], [W.trees, TREE_STRIDE, '树'], [W.vehicles, 5, '停的车']] as const) for (let i = 0; i + 1 < list.length; i += st) posts.push([what, list[i], list[i + 1], what === '停的车' ? 1.0 : 0.2]);
+      for (const q of all) for (const [what, x, y, pad] of posts) if (wsRingD(q.ring, x, y) < pad) flag(x, y, `${q.what}里有${what}`);
+      const S = W.signs ?? [];
+      for (const q of all) for (let i = 0; i + 7 < S.length; i += 8) if ([0, 0.5, 1].some((t) => wsRingD(q.ring, S[i] + (S[i + 2] - S[i]) * t, S[i + 1] + (S[i + 3] - S[i + 1]) * t) < 0.2)) flag(S[i], S[i + 1], `${q.what}上挂着招牌`);
+      // 运行时清掉的东西都在这些件旁（没波及别处），不多。
+      const taken = wangshiCleared(world);
+      let nTaken = 0;
+      for (const [what, list] of Object.entries(taken)) for (const [x, y] of list) {
+        nTaken++;
+        if (wangshiRings(world).every((r) => wsRingD(r.ring, x, y) > (what === 'vehicles' ? 1.21 : what === 'trees' ? 0.61 : 0.31))) flag(x, y, `清掉的${what}不在网师园的件旁`);
+      }
+      if (nTaken > 12) flag(p.f.ox, p.f.oy, `运行时清掉 ${nTaken} 件，太多`);
+      // 阔家头巷：门洞以东走车的一段人字砖、没人行道、宽 4.5 m；门洞以西到现实 x 830 是步行段（k 3，不走车），再往西照旧走车；
+      // 走车的路不穿过门洞墙；走车段和步行段在门洞东面 2.5–3.5 m 接上（B249）。网师巷人字砖（PLACED_LANES）；天薇巷不跟着变。
+      const nm = (r: WorldData['roads'][number]) => W.names[r.n] ?? '';
+      const lane = W.roads.filter((r) => nm(r) === '阔家头巷');
+      if (!lane.length) flag(p.f.ox, p.f.oy, '阔家头巷没找到');
+      const au = p.arch.u, westU = au - 45;
+      const uMid = (r: WorldData['roads'][number]) => { const n = r.p.length; return wsUw(p.f, (r.p[0] + r.p[n - 2]) / 2, (r.p[1] + r.p[n - 1]) / 2)[0]; };
+      let walks = 0;
+      for (const r of lane) {
+        if (Math.abs(r.w - 4.5) > 0.3) flag(r.p[0], r.p[1], `阔家头巷宽 ${r.w} m（要 4.5 m，LANE_WIDTHS）`);
+        const um = uMid(r), inWalk = um < au && um > westU;
+        if (inWalk) { walks++; if (r.k !== 3) flag(r.p[0], r.p[1], `阔家头巷门洞以西 k ${r.k}（要步行段 k 3、不走车）`); }
+        else if (r.k > 2 || r.hb !== 1 || !r.nw || r.s !== RoadStandard.Lane) flag(r.p[0], r.p[1], `阔家头巷走车段 k ${r.k}、hb ${r.hb ?? '无'}、nw ${r.nw ?? '无'}、s ${r.s}（要走车、人字砖、没人行道、小巷）`);
+      }
+      if (!walks) flag(...wsAt(p.f, au - 3, p.arch.mid), '门洞以西没有步行段');
+      const ends = lane.filter((r) => r.k <= 2).flatMap((r) => [[r.p[0], r.p[1]], [r.p[r.p.length - 2], r.p[r.p.length - 1]]]).map(([x, y]) => wsUw(p.f, x, y)).filter(([u, w]) => Math.abs(w - p.arch.mid) < 4 && u > au - 5 && u < au + 6);
+      if (!ends.length || ends.some(([u]) => u - au - A.thick / 2 < 2.5 || u - au - A.thick / 2 > 3.5)) flag(...wsAt(p.f, au, p.arch.mid), `走车段头离门洞墙 ${ends.map(([u]) => (u - au - A.thick / 2).toFixed(2)).join('、') || '找不到'} m（要 2.5–3.5 m：车道头的半宽让开墙和石桩）`);
+      for (const r of W.roads) if (r.k <= 2) for (let k = 0; k + 3 < r.p.length; k += 2) {
+        const [ua, wa] = wsUw(p.f, r.p[k], r.p[k + 1]), [ub, wb] = wsUw(p.f, r.p[k + 2], r.p[k + 3]);
+        if ((ua - au) * (ub - au) > 0 || ua === ub) continue;
+        const w = wa + ((au - ua) / (ub - ua)) * (wb - wa);
+        if (w > p.arch.w0 - 0.5 && w < A.w1 + 0.5) flag(...wsAt(p.f, au, w), `走车的${nm(r) || '路'}穿过石额门洞墙`);
+      }
+      for (const r of W.roads) if (nm(r) === '网师巷' && r.k <= 2 && (r.hb !== 1 || Math.abs(r.w - 4.5) > 0.3)) flag(r.p[0], r.p[1], `网师巷 hb ${r.hb ?? '无'}、宽 ${r.w} m（要人字砖、4.5 m）`);
+      for (const r of W.roads) if (nm(r) === '天薇巷' && r.nw) flag(r.p[0], r.p[1], '天薇巷跟着改成没人行道');
+      // 新件（屋面出檐、翘头、路灯、管理处屋面披檐）不碰别家楼、不压招牌（B249）。
+      const office = p.office?.i ?? -1;
+      for (const q of wangshiReach(W, C)) {
+        if (q.what === '门洞西草地' && samples(q.ring).some(([x, y]) => carriagewayAt(x, y, 0))) flag(...mid(q.ring), '门洞西草地压到走车的路');
+        W.buildings.forEach((b, i) => { if (i !== office && ringGap(q.ring, b.p) < 0.04 && samples(q.ring).some(([x, y]) => wsRingD(b.p, x, y) === 0)) flag(...mid(q.ring), `${q.what}伸进别家楼`); });
+        for (let i = 0; i + 7 < S0.length; i += 8) if ([0, 0.5, 1].some((t) => wsRingD(q.ring, S0[i] + (S0[i + 2] - S0[i]) * t, S0[i + 1] + (S0[i + 3] - S0[i + 1]) * t) < 0.15)) flag(S0[i], S0[i + 1], `${q.what}碰到招牌`);
+      }
+      // 巷边路灯：1–2 盏，在巷南墙脚（离墙 ≤0.6 m）、不在车行道上、没被运行时清掉。
+      const lamps = lampsOver ?? p.lamps;
+      if (lamps.length < 1 || lamps.length > 2) flag(p.f.ox, p.f.oy, `巷边路灯 ${lamps.length} 盏（要 1–2 盏）`);
+      for (const [x, y] of lamps) {
+        if (carriagewayAt(x, y, 0)) flag(x, y, '巷边路灯在车行道上');
+        if (nearYard(x, y) > 0.6) flag(x, y, `巷边路灯离墙 ${nearYard(x, y).toFixed(2)} m（要在墙脚）`);
+        if (wangshiRings(W).some((r) => wsRingD(r.ring, x, y) < 0.31)) flag(x, y, '巷边路灯落在会被清掉的件旁');
+      }
+      // 管理处：画它的那栋不再由全城画；门和牌子在北门墙以北露出来的一段东山墙上。
+      if (p.office) {
+        const o = p.office, strip0 = o.wallW + WS_NORTH.thick + 0.05, dW = o.w1 - O.door.fromNorth;
+        if (dW - O.door.half < strip0) flag(...wsAt(o.f, o.u1, dW), '管理处红钢门伸到北门墙后');
+        const bw = (strip0 + dW - O.door.half) / 2;
+        if (bw - O.board.width / 2 < strip0 - 0.01 || bw + O.board.width / 2 > dW - O.door.half - 0.03) flag(...wsAt(o.f, o.u1, bw), '管理处木牌不在门左边露出的墙上');
+        if (!wangshiReplaced(W).includes(o.i)) flag(...wsAt(o.f, o.u1, dW), '管理处还由全城画');
+      } else flag(p.f.ox, p.f.oy, '管理处没找到');
+      // 北门以东沿网师巷那段墙净白（不旧、不是空关房）。
+      { const hi = wangshiFreshHouse(W), h = W.buildings[hi]; if (!h) flag(p.f.ox, p.f.oy, '北门以东沿巷的墙没找到'); else if (!h.nw || !h.ww || !h.bw || h.od || h.vc) flag(h.p[0], h.p[1], `北门以东沿巷的墙 nw ${h.nw ?? '无'}、bw ${h.bw ?? '无'}、od ${h.od ?? '无'}、vc ${h.vc ?? '无'}（要净白、不开窗门）`); }
+      // 管理处：北门西边那栋白粉墙两层，只这一栋改。
+      if (p.north) {
+        const [nx, ny] = wsAt(p.north.f, p.north.west, 0);
+        const near = W.buildings.map((b, i) => [i, wsRingD(b.p, nx, ny)] as const).sort((a, b) => a[1] - b[1])[0];
+        const b = near ? W.buildings[near[0]] : null;
+        if (!b || near[1] > 0.5) flag(nx, ny, '北门西边没有管理处');
+        else if (b.s !== BuildingStyle.Traditional || !b.ww || b.h < 5.5 || b.h > 7.5) flag(nx, ny, `管理处 s ${b.s}、ww ${b.ww ?? '无'}、高 ${b.h}（要白粉墙两层）`);
+        const white = W.buildings.filter((q) => q.ww && q.nw && q.wt && q.s === BuildingStyle.Traditional && W.names[q.n ?? -1] === '办公楼' && wsRingD(q.p, nx, ny) < 60).length;
+        if (white !== 1) flag(nx, ny, `网师园里改成白粉墙的办公楼 ${white} 栋（要 1 栋）`);
+      }
+      // 门洞墙水渍（B250）：两面各两块、都在门洞墙的墙面上（门厅的墙不沾），从勒脚顶到枋子下。
+      {
+        const st = over.stains ?? wsStains(p, C), segs = [[p.arch.w0, p.arch.mid - A.half], [p.arch.mid + A.half, A.w1]];
+        if (st.length !== 4) flag(...wsAt(p.f, au, p.arch.mid), `门洞墙水渍 ${st.length} 块（要两面各两块）`);
+        for (const q of st) {
+          const onFace = Math.abs(q.u - (au + q.facing * A.thick / 2)) <= 0.02 && segs.some(([a, b]) => q.w0 >= a - 0.01 && q.w1 <= b + 0.01);
+          if (!onFace || q.v0 < 0.38 || q.v1 > A.top - 0.3) flag(...wsAt(p.f, q.u, (q.w0 + q.w1) / 2), `水渍不在门洞墙墙面上（u ${q.u.toFixed(2)}、w ${q.w0.toFixed(2)}–${q.w1.toFixed(2)}、高 ${q.v0.toFixed(2)}–${q.v1.toFixed(2)}）`);
+        }
+      }
+      // 门洞以西的步行段（B250）：画成无深色边带、人少的，正好是门洞墙以西 45 m 内阔家头巷的步行段，别的路不沾；草地不压它。
+      {
+        const want = new Set<number>();
+        W.roads.forEach((r, i) => { if (r.k !== 3 || nm(r) !== '阔家头巷') return; const L = r.p.length, [u] = wsUw(p.f, (r.p[0] + r.p[L - 2]) / 2, (r.p[1] + r.p[L - 1]) / 2); if (u < au && u > au - 45) want.add(i); });
+        const got = over.walk ?? wangshiWalkRoads(W);
+        if (!want.size) flag(...wsAt(p.f, au - 5, p.arch.mid), '门洞以西没有步行段');
+        for (const i of got) if (!want.has(i)) { const r = W.roads[i]; flag(r.p[0], r.p[1], `${nm(r) || '路'}（k ${r.k}）也算进门洞西的安静步行段`); }
+        for (const i of want) if (!got.has(i)) flag(W.roads[i].p[0], W.roads[i].p[1], '门洞西的步行段没算进安静段');
+        if (!(WS_WALK_QUIET > 0 && WS_WALK_QUIET < 1)) flag(p.f.ox, p.f.oy, `步行段人数倍数 ${WS_WALK_QUIET}（要 0–1 之间）`);
+        const g = wsRing(p.f, wsArchGrass(p, C));
+        for (const i of want) { const r = W.roads[i]; for (let k = 0; k + 3 < r.p.length; k += 2) if (samples(g).some(([x, y]) => segD(x, y, r.p[k], r.p[k + 1], r.p[k + 2], r.p[k + 3]) < r.w / 2 - 0.02)) { flag(...mid(g), '门洞西草地压到步行道'); break; } }
+      }
+      for (const w of wsSizeFaults(C)) flag(p.f.ox, p.f.oy, w);
+      return { bad, why, info: `件 ${pieces.length} 块，东南角差 ${gSE.toFixed(2)} m，运行时清掉 ${nTaken} 件` };
+    };
+    const real = wsRun(world);
+    const tests: [string, () => ReturnType<typeof wsRun>][] = [];
+    const p = wangshiPlan(world);
+    if (p) {
+      const at = (u: number, w: number) => wsAt(p.f, u, w);
+      const sq = (u: number, w: number, r: number) => [...at(u - r, w - r), ...at(u + r, w - r), ...at(u + r, w + r), ...at(u - r, w + r)];
+      tests.push(['门厅前沿压进巷子', () => wsRun(world, { ...WS, front: -0.9 })]);
+      tests.push(['东头接墙短 1 m，东南角敞着', () => wsRun(world, { ...WS, eastReturn: { ...WS.eastReturn, w1: WS.eastReturn.w1 - 1 } })]);
+      tests.push(['园墙穿过门厅', () => wsRun({ ...world, gardenWalls: [...(world.gardenWalls ?? []), [...at(-12, 3.6), ...at(-3, 3.6)]] })]);
+      tests.push(['假楼盖到东山墙', () => wsRun({ ...world, buildings: [...world.buildings, { p: sq(11, 2.4, 0.6), h: 6, s: 0 } as WorldData['buildings'][number]] })]);
+      tests.push(['门前地坪里一棵树', () => wsRun({ ...world, trees: [...world.trees, ...at(4, 0.6), ...world.trees.slice(2, TREE_STRIDE)] })]);
+      tests.push(['屋脊两头长尖角', () => wsRun(world, { ...WS, roof: { ...WS.roof, curl: 0.75 } })]);
+      tests.push(['东山墙没高出檐口', () => wsRun(world, { ...WS, gable: { ...WS.gable, top: WS.eave + 0.1 } })]);
+      tests.push(['阔家头巷还是沥青', () => wsRun({ ...world, roads: world.roads.map((r) => (world.names[r.n] === '阔家头巷' && r.k <= 2 ? { ...r, hb: undefined, nw: undefined } : r)) })]);
+      // (B249)
+      tests.push(['门洞以西还走车', () => wsRun({ ...world, roads: world.roads.map((r) => (world.names[r.n] === '阔家头巷' && r.k === 3 ? { ...r, k: 2, s: RoadStandard.Lane, hb: 1, nw: 1 } : r)) })]);
+      tests.push(['走车的路穿过门洞墙', () => wsRun({ ...world, roads: [...world.roads, { ...world.roads.find((r) => world.names[r.n] === '阔家头巷' && r.k <= 2)!, p: [...at(p.arch.u + 3, p.arch.mid), ...at(p.arch.u - 3, p.arch.mid)] }] })]);
+      tests.push(['网师巷还是沥青', () => wsRun({ ...world, roads: world.roads.map((r) => (world.names[r.n] === '网师巷' ? { ...r, hb: undefined } : r)) })]);
+      tests.push(['门洞墙南头够不着巷南的墙', () => wsRun({ ...world, yardWalls: [], buildings: world.buildings.filter((b) => !b.p.some((v, i) => i % 2 === 0 && Math.abs(v - wsAt(p.f, p.arch.u, p.arch.w0)[0]) < 6 && Math.abs(b.p[i + 1] - wsAt(p.f, p.arch.u, p.arch.w0)[1]) < 6)) })]);
+      tests.push(['后进屋脊矮到看不见', () => wsRun(world, { ...WS, rear: { ...WS.rear, eave: 4.0, rise: 1.6 } })]);
+      tests.push(['屋脊一整条不分段', () => wsRun(world, { ...WS, crests: [[-13.35, 8.2, 0]] })]);
+      tests.push(['苏铁叶伸到抱鼓石', () => wsRun(world, { ...WS, cycads: [[-1.6, 1.9, 0.95, 0], ...WS.cycads.slice(1)] })]);
+      tests.push(['灯笼挂在对联前', () => wsRun(world, { ...WS, lanterns: { ...WS.lanterns, u: WS.couplets.u } })]);
+      tests.push(['东高墙压顶翘头伸进别家楼', () => wsRun({ ...world, buildings: [...world.buildings, { p: sq(WS.gable.u1 + 0.2, WS.front + 0.2, 0.15), h: 6, s: 0 } as WorldData['buildings'][number]] })]);
+      tests.push(['门厅屋面伸出东高墙', () => wsRun(world, { ...WS, roofEnd: WS.gable.u0 + 0.6 })]);
+      tests.push(['招牌挂到门厅出檐下', () => wsRun({ ...world, signs: [...(world.signs ?? []), ...at(-9, WS.front - 0.3), ...at(-8, WS.front - 0.3), 0, 0, 0, 0] })]);
+      tests.push(['巷边路灯放到车道里', () => wsRun(world, WS, WS_OFFICE, [[...at(4, -2.6), 0] as [number, number, number]])]);
+      tests.push(['北门以东的墙还是旧的空关房', () => wsRun({ ...world, buildings: world.buildings.map((b, i) => (i === wangshiFreshHouse(world) ? { ...b, od: 1, vc: 1, nw: undefined } : b)) })]);
+      tests.push(['管理处门牌躲到北门墙后', () => wsRun(world, { ...WS }, { ...WS_OFFICE, door: { ...WS_OFFICE.door, fromNorth: 3.6 } })]);
+      tests.push(['阔家头巷放宽到 6 m', () => wsRun({ ...world, roads: world.roads.map((r) => (world.names[r.n] === '阔家头巷' ? { ...r, w: 6 } : r)) })]);
+      tests.push(['管理处还是深色园林楼', () => wsRun({ ...world, buildings: world.buildings.map((b) => (world.names[b.n ?? -1] === '办公楼' ? { ...b, s: BuildingStyle.Garden, ww: undefined } : b)) })]);
+      // (B250)
+      tests.push(['水渍画到门厅墙上', () => wsRun(world, WS, WS_OFFICE, undefined, { stains: [...wsStains(p).slice(1), { u: 2, w0: WS.front - 0.01, w1: WS.front + 0.0, v0: 0.5, v1: 2, facing: -1, near: 0 }] })]);
+      tests.push(['安静段算进走车的路', () => wsRun(world, WS, WS_OFFICE, undefined, { walk: new Set([...wangshiWalkRoads(world), world.roads.findIndex((r) => world.names[r.n] === '阔家头巷' && r.k <= 2)]) })]);
+      tests.push(['步行段放宽压到草地', () => wsRun({ ...world, roads: world.roads.map((r) => (world.names[r.n] === '阔家头巷' && r.k === 3 ? { ...r, w: 6 } : r)) })]);
+      if (p.north) { const n = p.north; tests.push(['园墙头顶到北门墙北面', () => wsRun({ ...world, gardenWalls: [...(world.gardenWalls ?? []), [...wsAt(n.f, 1.5, 3), ...wsAt(n.f, 1.5, 0)]] })]); }
+      if (p.north) { const n = p.north; tests.push(['北门墙西头够不着管理处', () => wsRun({ ...world, buildings: world.buildings.map((b) => (world.names[b.n ?? -1] === '办公楼' && wsRingD(b.p, ...wsAt(n.f, n.west, 0)) < 0.5 ? { ...b, p: b.p.map((v, i) => (i % 2 ? v : v - 1.5)) } : b)) })]); }
+    }
+    const missed: string[] = [];
+    for (const [name, run] of tests) if (run().bad.length <= real.bad.length) missed.push(name);
+    if (tests.length < 29) missed.push(`自测只摆出 ${tests.length} 项（要 29 项）`);
+    return { value: real.bad.length + missed.length, detail: [`${real.info}，自测 ${tests.length - missed.length}/${tests.length} 项报出`, ...missed.map((m) => `自测没报：${m}`), ...real.why, ...(real.bad.length ? [places(real.bad)] : [])] };
   });
   await check('archway-posts', () => {
     const bad = pillars.filter(([x, y]) => carriagewayAt(x, y, 0));

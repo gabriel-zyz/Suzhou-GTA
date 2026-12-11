@@ -112,6 +112,7 @@ const CHECKS = {
   'tj-bj-clear': ['太监弄和北局的件互相让开：电梯塔占地圈里没有招牌、店门洞和雨篷、店家摆的东西、停的车，塔挡人；东段红灯笼离杆 1 m、离竖招牌 1 m；竖招牌离灯杆 1.8 m；东段高杆灯不穿披檐、灯头不在屋顶上不碰竖招牌；塔后是石材、北局面挨塔的墙有店、雨篷离塔 0.2 m；人民商场不挂竖招牌；宫巷口翘角屋顶；石球一排最多拐一次（处）', 'B244', 4],
   'gx-clear': ['宫巷二级地标的件互相让开、别处不变：牌坊六柱两墙不压房子招牌杆树、不在车行道；教堂塔门廊不碰别家楼和招牌、台阶停在栏杆前；北段外廊不穿招牌、不碰别家楼和杆；只有一座宫巷牌坊、一栋粉教堂两座粉塔、外廊只在 E5 宫巷 20、33；第二批：平顶塔 2 座、粉小店 1 栋、翘檐只北段两栋且不伸到别家、南段东边停车在车位里不压东西、单行线牌和菱形嵌石不进车道和干将路、指路牌不写路名牌的字、每栋卷檐至少一个翘角、教堂侧窗不开进别家楼；带十二项自测（处）', 'B245', 4],
   'yy-clear': ['怡园二级地标沿人民路的件互相让开、别处不变：门屋里没有园墙、长墙接到门屋南头；怡园一带园墙不叠画；只有人民路 40 那栋表楼让给门屋；长墙、南头转角、北边矮墙、黑铁花栏、路缘绿篱和绿铁栏不碰别家楼、招牌、杆树设施，不在车行道；绿篱后人行道留 1.8 m、绿篱里没有停的车；漏窗花格各不同、至少 6 扇，中距和窗宽照现实比例、最北一扇让出门牌；别的园墙顶头接到长墙不穿出压顶；卡萨帝招牌带和退进三楼不碰别家、不出自家地界，前面不再挂招牌（第二批）；带九项自测和漏窗量法自测（处）', 'B246', 4],
+  'ws-clear': ['网师园二级地标（量画图用的 wsParts、wsNorthParts）：门厅一长排、石额门洞墙、东山墙和接墙、轿厅、北门不碰园墙（顶头接上的不算）、不碰别家楼、不压车行道、没有路穿进去；东南角、西头、石额墙北头、北门两头接上；件和门前地坪里没有树灯杆设施停车招牌；运行时清掉的只在件旁、不超过 12 件；阔家头巷门洞以东走车人字砖没人行道宽 4.5 m、以西步行段、走车的路不穿过门洞墙、门洞墙南头接巷南的墙，网师巷人字砖、天薇巷不跟着变；北门跨在步道上、园墙头不穿出北门墙；管理处白粉墙两层只这一栋、门牌在露出的山墙上；后进屋脊从巷里看得见、屋脊分段、苏铁离抱鼓石、灯笼不挡对联；新件不碰别家楼和招牌；巷边路灯在墙脚；北门以东的墙净白；门厅屋面收进东高墙；带二十六项自测', 'B248、B249', 4],
   'cl-clear': ['沧浪亭二级地标沿水的件互相让开、别处不变：门墙里没有园墙；复廊和观鱼处不压水（观鱼处石台除外）、不进山（台基高过底下山顶一掌）；廊、亭、门前树和黄杨不碰别家楼、招牌、杆树设施，不在车行道；门前树和黄杨不在桥上、不挡门；漏窗花格各不同；白勒脚、驳岸乱石、沿水栏、门前平台各只在自己那一处；带八项自测。第二批：门罩坐门框、砖檐在上、顶上留白，门厅屋面街上看不到；驳岸石块块落在下一层上、长短不匀；沿水路灯不在桥上、水里、栏外、车行道；斜坡板躺在踏步上不出边；圆洞门墙接墩子；亭顶高过柱、翘角起高；西头民居单层临水没门；夜里不亮的框只罩那几栋；带十三项自测。第三批：西头民居屋脊顺水、白墙、墙角离水 0.35 m；门墙两头矮墙落在台面上、顶一路往水边低、压顶连续；踏步正对门、斜坡板脚在最下一级前、头和桥面平；沧浪亭街路灯是矮杆短弯钩、光圈小、只这几盏；门前平台和桥南头底下不画整齐石墙、门西民居前都是乱石；面水轩翘角不过半米；乱石背衬拐角不留缝；带十三项自测。收尾（量画图用的 clGateParts）：矮墙墙身顶跟曲线、压顶底线贴墙身顶（≤2 cm）、压顶截面封口底边落在墙面上不露缝、不出台面前沿；矮墙前脸近到顶（离前沿 0.15 m 处 ≥ 整高 0.82）、压顶是细边（截面 ≤ 7 cm）、墙身顶不高过 L+low、不出台面两头；台面前的墙垛、勒脚底不低于台面 2 cm 以上、不出台面两头和前沿；台面两头是乱石面；带九项自测', 'B247', 4],
   'ball-gaps': ['电动车钻得过石球，汽车过不去', 'R19', 4],
   'archway-posts': ['牌坊立柱不挡车行道', 'B12', 4],
@@ -194,7 +195,7 @@ const BY_PLACE = ['traffic-in-belts', 'traffic-blocked', 'ped-stuck'];
 // The invariants and the coordinate checks moved out of src/dev/checks.ts (scripts/invariants.mjs, src/dev/geoChecks.ts,
 // sweep-plan 第 2 步): on the game's geometry built in Node, a few seconds. `invariants` counts the places not in
 // scripts/known-spots.json; the moved checks keep their ids and numbers.
-const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'tj-bj-clear', 'gx-clear', 'yy-clear', 'cl-clear', 'archway-posts'];
+const GEO_IDS = ['carriageway-overlap', 'carriageway-wiggle', 'paving-gaps', 'pavements-on-paving', 'zebra-square', 'walls-on-carriageways', 'bridge-rails', 'planter-rails', 'median-rails', 'trees-on-carriageways', 'furniture-on-carriageways', 'fixtures-on-carriageways', 'fixtures-block-pavements', 'shelters-on-carriageways', 'lamps-in-streets', 'balls-on-carriageways', 'tj-bj-clear', 'gx-clear', 'yy-clear', 'cl-clear', 'ws-clear', 'archway-posts'];
 // T59: the plausibility rows (scripts/plausibility.mjs).
 const PLAUS_IDS = ['things-in-water', 'buildings-overlap', 'kerb-band', 'frontage-empty'];
 /** The items worked out in Node (no game page, no Chrome; surface-diff starts its own). */
@@ -568,10 +569,15 @@ const TREE_CATS = ['行道树挡人行道', '行道树压着设施'];
 // (So is the railings' check 8, R80 r13: baseline 0 from the start.)
 const RAIL_CATS = ['同侧并排两道栏', '栏杆段跨过爬梯', '水边没栏没凳'];
 if (!only || only.includes('invariants') || only.includes('tree-invariants') || only.includes('rail-pairs') || GEO_IDS.some((id) => only.includes(id))) {
-  const r = spawnSync('node', ['scripts/invariants.mjs', '--json'], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  // --only naming just coordinate checks (a landmark's ws-clear, cl-clear …) runs only those, not the whole
+  // invariants (11–15 min, B248).
+  const geoOnly = only && !['invariants', 'tree-invariants', 'rail-pairs'].some((id) => only.includes(id));
+  const r = spawnSync('node', ['scripts/invariants.mjs', '--json', ...(geoOnly ? [`--geo=${GEO_IDS.filter((id) => only.includes(id)).join(',')}`] : [])], { encoding: 'utf8', maxBuffer: 1 << 28 });
   let rep = null;
   try { rep = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
-  if (!rep) { record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); record('tree-invariants', NaN, ['invariants.mjs 没跑完']); record('rail-pairs', NaN, ['invariants.mjs 没跑完']); }
+  if (geoOnly && rep) { for (const g of rep.results) record(g.id, Number.isNaN(g.value) ? NaN : rep.byCat[g.id]?.new ?? 0, [`共 ${g.value} 处，白名单 ${rep.byCat[g.id]?.known ?? 0}`, ...g.detail]); }
+  else if (geoOnly) { for (const id of GEO_IDS.filter((id) => only.includes(id))) record(id, NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); }
+  else if (!rep) { record('invariants', NaN, [`invariants.mjs 没跑完：${(r.stderr || r.stdout).slice(-400)}`]); record('tree-invariants', NaN, ['invariants.mjs 没跑完']); record('rail-pairs', NaN, ['invariants.mjs 没跑完']); }
   else {
     const own = (c) => TREE_CATS.includes(c) || RAIL_CATS.includes(c);
     const fresh = rep.spots.filter((s) => !s.known && !own(s.cat)), trees = rep.spots.filter((s) => !s.known && TREE_CATS.includes(s.cat));

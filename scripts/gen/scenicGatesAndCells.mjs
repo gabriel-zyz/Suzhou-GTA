@@ -107,7 +107,21 @@ export function scenicGatesAndCells(soFar) {
         const B = unflat(b.p);
         if (B.some((pt) => pointInRing(pt, core)) || core.some((pt) => pointInRing(pt, B))) { b.gone = true; gone++; }
       }
-      const cut = cutGardenWalls(rectRing(G, s0 - 0.3, s1 + 0.3, -1.2, 2.2));
+      let cut = cutGardenWalls(rectRing(G, s0 - 0.3, s1 + 0.3, -1.2, 2.2));
+      // 网师园 (二级清单「网师园」, ISSUES B248): its gate is a whole row of one-storey halls along 阔家头巷, from the tablet
+      // wall across the way west (u −21.4) to the high east wall at the garden's south-east corner (u 13.76), set back off
+      // the lane to w 2.0–5.5 (src/world/wangshi.ts WS draws it). The row is the garden's edge there: its south walls behind
+      // it (two runs at w 5.1–6.5, one straight behind the door) go, short of the east wall's start (u 13.66) and the west
+      // wall's end (u −21.57); and the row's ground is the gate's, so no shop board, 现实表 wall or infill house lands in it.
+      // The ground where houses are taken away stays the gate's own (c0..cd): the garden's halls behind (字画商店, the
+      // pavilion #123, w ≥ 6.2) are kept.
+      if (kind === SCENIC.WANGSHI) {
+        cut += cutGardenWalls(rectRing(G, -21.5, 13.5, -1.2, 6.6));
+        const row = rectRing(G, -21.5, 13.8, -1.5, 6);
+        gateRaster.fill([row], 1, 0.3);
+        scenicGround.fill([row], 1, 0.3);
+        civicKeepOut.push(row);
+      }
       settleGardenGates(n, ...G.at(0, 0), 30);
       // 盘门景区: the car park between 东大街 and the gate (OSM still had a block on it).
       if (kind === SCENIC.PANMEN) {
