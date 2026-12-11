@@ -3,6 +3,7 @@
 // headless Chrome on the real GPU, puts the player near each spot, fixes the camera and saves a PNG.
 //
 //   node scripts/shot.mjs <name> <x,y,h> <tx,ty,th> [<name> <x,y,h> <tx,ty,th> ...]
+//     Many shots in one run is the fast way (one game load); arguments may also come as one string with spaces.
 //     -> data/cache/shots/<name>.png. Map metres: x east, y north, h up; the camera at (x,y,h)
 //     looks at (tx,ty,th). FOV (env): vertical field of view, default 55; SIZE: default 1280x800;
 //     EVAL: a JS expression to evaluate in the game once it is up, its value printed (window.__game is the game);
@@ -22,7 +23,9 @@ mkdirSync(OUT, { recursive: true });
 import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const FOV = +(process.env.FOV ?? 55);
-const args = process.argv.slice(2);
+// (Arguments with spaces in them are split: zsh's `for s in "名 x,y,h tx,ty,th"; do node scripts/shot.mjs $s` hands
+// over one word, and the run quit on 用法 twice before anyone saw it; ISSUES B247 复修.)
+const args = process.argv.slice(2).flatMap((a) => a.trim().split(/\s+/)).filter(Boolean);
 if (!args.length || args.length % 3) throw new Error('用法：node scripts/shot.mjs 名字 x,y,h tx,ty,th [...]');
 const shots = [];
 for (let i = 0; i < args.length; i += 3) shots.push({ name: args[i], eye: args[i + 1].split(',').map(Number), at: args[i + 2].split(',').map(Number) });

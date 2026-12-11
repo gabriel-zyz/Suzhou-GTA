@@ -5892,6 +5892,7 @@
 - **修法**：拍图用 `run_in_background` 跑，靠完成通知；每次 `node scripts/shot.mjs` 外面套一层 `timeout 500`，卡住就退出并给出非零的 rc。一定要查进程时，用 `pgrep -x node` 再加别的条件，不用 `-f` 去比脚本名。
 - **怎么查复发**：拍图拖得比平时（一套 15 张约 2–3 分钟）长很多时，先 `ps` 看等待命令是不是在等它自己。
 - **复发 12-02**（B204 两个子代理）：`until ! pgrep -f "build-mini.mjs"` 和 `… "build-mini.mjs|same-map.mjs"` 两个后台等待各跑了 6 小时多，子代理一直等它们的完成通知，空等五个多小时，用户在后台任务栏看到才发现；主线 `kill` 掉。原因同上：T71 的修法只写在 ISSUES，新派的子代理不读这一条。改流程：把「等进程不用 `pgrep -f` 比脚本名，长命令用 `run_in_background` 靠完成通知」写进 CLAUDE.md「常用命令」，每个子代理开工都会读到。
+- **复发 12-11**（B247 第三批写手）：`until grep -q "已过关格回退…" cl/b3/build.log; do sleep 2; done` 等生成日志里的一句话，日志没按那个措辞写，后台空转 10 小时 41 分，写手因此一直挂着「等自己的后台」；用户在后台任务栏发现，主线 `kill`。原因：CLAUDE.md 只点名了 `pgrep -f`，写手换成 grep 日志，也算等待循环。改流程：CLAUDE.md「常用命令」改成不写任何等待循环（点名 `until grep -q`），并要求交回前停掉自己的后台任务。
 - **复发 12-07**（B238 写手两次、B239 写手一次）：都是在 Monitor 里写 `pgrep -f "check.mjs …"` 等待循环，规矩只写了「不写等待循环」，子代理当 Monitor 例外。改了什么：CLAUDE.md 那条加上「Monitor 里也不写」，并要求主线简报照抄这一条。
 
 ### B192 拟真画面试做 `?real=1`（2026-11-25，用户提出，主线；七轮 11-26 提交）
@@ -7744,6 +7745,7 @@
   - **图**：旧 `cl/b4-gate/`，新 `cl/b5-gate/`（同机位，`cl/spots.txt` 五张加 `cl/b3-spots-proof.txt` 的 clp-endwall、clp-gap）。写手自看：`clp-gap`、`cl-gate-W` 里矮墙成了一块到顶的白墙，前上角圆肩，压顶只剩一道贴着墙身的细边，不再悬空；`clp-endwall` 从下往上仰看时圆肩那一段整面是压顶色，比全景里那道边宽一些，留给盲看判。
   - **拍图坑**：zsh 里 `for s in "名 x,y,h tx,ty,th"; do node scripts/shot.mjs $s` 不按空格拆词，shot.mjs 只收到一个参数、报「用法」退出；要写 `${=s}`。
   - **怎么查复发**：`node scripts/check.mjs --only=cl-clear --detail` 0 处、收尾自测 9/9，detail 里「截面厚」≤ 0.07、「前脸到整高」≥ 0.82。
+- **拍图坑当场改（12-11，用户定）**：`scripts/shot.mjs` 把带空格的参数按空格拆开，zsh 循环把整句当一个词传进去也能拍；CLAUDE.md「拍图一次一个」改成「同一时间只开一个拍图进程，一个进程可拍多张」，写手不再一张起一次 Chrome。查复发：`node scripts/shot.mjs "名 x,y,h tx,ty,th"` 能出图。
 
 ### B246 怡园二级第一批：长墙停在门屋南头、门屋只露瓦檐、漏窗长墙净白各花格、北边矮墙小院黑铁花栏、门前绿篱绿铁栏（2026-12-10，主线派，二级清单「怡园」）
 
