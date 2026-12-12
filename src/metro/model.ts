@@ -10,6 +10,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { lineDiagram, stationPanel, theme } from './signage';
 import type { Service } from './network';
 import { ISLAND, MID, RAMP, RUN, SHORT_HALF, benches, hasColumn } from './path';
+import { SIDE_GAP, SIDE_WALL } from './island';
 import { paintBoard } from './wayfinding';
 
 const rounded = new RoundedBoxGeometry(1, 1, 1, 2, 0.13);
@@ -66,6 +67,19 @@ export class Parts {
     batch.get(geo)!.push(
       matrix
         .makeRotationX(a)
+        .scale(new T.Vector3(w, h, d))
+        .setPosition(x, y, z)
+        .clone(),
+    );
+  }
+  /** A box turned `yaw` about the vertical: its local +x runs along (cos yaw, -sin yaw). */
+  turned(m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, geo = cube) {
+    if (!this.batches.has(m)) this.batches.set(m, new Map());
+    const batch = this.batches.get(m)!;
+    if (!batch.has(geo)) batch.set(geo, []);
+    batch.get(geo)!.push(
+      matrix
+        .makeRotationY(yaw)
         .scale(new T.Vector3(w, h, d))
         .setPosition(x, y, z)
         .clone(),
@@ -202,6 +216,14 @@ export class MetroModel {
   private fins = standard('#43474b', 0.23, 0.37);
   private ceiling = standard('#e0dfdc', 0.22, 0.3);
   private panels = new T.Group();
+  private farPanels = new T.Group();
+  // Island or side platforms (B255): what only one of them has.
+  private islandOnly = new T.Group();
+  private sideOnly = [new T.Group(), new T.Group()];
+  private trackWalls = [new T.Group(), new T.Group()];
+  private lamps: T.PointLight[] = [];
+  private rails: T.Mesh[] = [];
+  private side = false;
   private key = '';
   private longTrain = this.long.group;
   get activeTrain() {
@@ -238,6 +260,7 @@ export class MetroModel {
       const lamp = new T.PointLight(0xfffaf3, 21, 12);
       lamp.position.set(i * 7, 3.4, MID);
       this.platform.add(lamp);
+      this.lamps.push(lamp);
     }
     this.buildPlatform();
     this.buildTunnel();
@@ -272,6 +295,23 @@ export class MetroModel {
     key.shadow.intensity = 0.78;
     this.scene.add(key, key.target);
     this.lightFor(0, 0, 0);
+  }
+
+  /** Island, or side platforms facing across both tracks (B255). */
+  layout(side: boolean) {
+    if (this.side === side && this.rails.length) return;
+    this.side = side;
+    const far = side ? -SIDE_GAP : ISLAND;
+    this.farFace.position.z = this.farPanels.position.z = far;
+    this.islandOnly.visible = !side;
+    for (const g of this.trackWalls) g.visible = !side;
+    for (const g of this.sideOnly) g.visible = side;
+    // Lamps alternate between the two platforms.
+    this.lamps.forEach((lamp, i) => (lamp.position.z = side && i % 2 ? far - MID : MID));
+    this.rails.forEach((rail, i) => {
+      if (i < 4) rail.position.z = i < 2 ? (i ? 0.72 : -0.72) : far + (i === 2 ? -0.72 : 0.72);
+      else rail.visible = side;
+    });
   }
 
   aboveTracks(_x: number, y: number, z: number) {
@@ -322,31 +362,58 @@ export class MetroModel {
       p = new Parts(),
       leaves = this.screens.map(() => new Parts()),
       outer = this.screens.map(() => new Parts());
+    // `w`: the track wall and the ceiling over the track, island only.
+    // `side`: a side platform's own floor, back wall, benches and ends.
+    const w = new Parts(),
+      side = new Parts();
+    // What both kinds of platform have on the axis of the island model.
+    const both = {
+      add: (...a: Parameters<Parts['add']>) => {
+        p.add(...a);
+        side.add(...a);
+      },
+    };
+    const sideW = SIDE_WALL - 1.55,
+      sideZ = (SIDE_WALL + 1.55) / 2;
     p.add(dark, 0, -0.61, MID, 120, 1.16, ISLAND - 3.1);
-    h.add(dark, 0, 4.14, 0.725, 120, 0.3, 7.75);
+    side.add(dark, 0, -0.61, sideZ, 120, 1.16, sideW);
+    w.add(dark, 0, 4.14, 0.725, 120, 0.3, 7.75);
+    // Over both tracks, meeting the other side's half between them.
+    side.add(dark, 0, 4.14, (4.6 - SIDE_GAP / 2) / 2, 120, 0.3, 4.6 + SIDE_GAP / 2);
+    // The back wall, with a skirting and a ceiling cove.
+    side.add(white, 0, 1.98, SIDE_WALL + 0.08, 120, 3.96, 0.16);
+    side.add(charcoal, 0, 0.09, SIDE_WALL - 0.01, 120, 0.18, 0.03);
+    side.add(charcoal, 0, 3.86, SIDE_WALL - 0.03, 120, 0.12, 0.08);
     for (const [a, b] of [
       [-60, coreFrom],
       [coreTo, 60],
     ])
-      p.add(dark, (a + b) / 2, 4.14, MID, b - a, 0.3, 3);
+      both.add(dark, (a + b) / 2, 4.14, MID, b - a, 0.3, 3);
     for (let i = -5; i <= 5; i++) {
       const x = i * 10 + 2;
       // Illuminated display behind the track. A station mural replaces two.
       const behind = this.exhibits[(i + 7) % 3];
-      h.add(charcoal, x, 1.57, -2.636, 5.8, 1.56, 0.09);
-      if (Math.abs(i) !== 3) h.add(behind, x, 1.57, -2.586, 5.64, 1.41, 1, 0, front);
-      for (const y of [0.823, 2.318]) h.add(steel, x, y, -2.575, 5.74, 0.045, 0.036);
+      w.add(charcoal, x, 1.57, -2.636, 5.8, 1.56, 0.09);
+      if (Math.abs(i) !== 3) w.add(behind, x, 1.57, -2.586, 5.64, 1.41, 1, 0, front);
+      for (const y of [0.823, 2.318]) w.add(steel, x, y, -2.575, 5.74, 0.045, 0.036);
+      // A side platform's lightboxes hang on its back wall, clear of the stair.
+      if (x > RAMP - 3.5 && x < 6.5) continue;
+      side.add(charcoal, x, 1.57, SIDE_WALL - 0.045, 5.8, 1.56, 0.09);
+      if (Math.abs(i) !== 3) side.add(behind, x, 1.57, SIDE_WALL - 0.095, 5.64, 1.41, 1, 0, back);
+      for (const y of [0.823, 2.318]) side.add(steel, x, y, SIDE_WALL - 0.106, 5.74, 0.045, 0.036);
     }
     // Benches back to back along the axis, clear of the columns and the stair.
     for (const x of benches)
       for (const k of [-1, 1]) {
+        // Side platforms: one bench facing the track.
+        const q = k < 0 ? both : p;
         for (const dx of [-1.27, 0, 1.27]) {
-          p.add(dim, x + dx, 0.222, MID + k * 0.3, 0.124, 0.441, 0.424);
-          p.add(steel, x + dx, 0.033, MID + k * 0.3, 0.28, 0.062, 0.496);
+          q.add(dim, x + dx, 0.222, MID + k * 0.3, 0.124, 0.441, 0.424);
+          q.add(steel, x + dx, 0.033, MID + k * 0.3, 0.28, 0.062, 0.496);
         }
         for (let j = 0; j < 8; j++) {
-          p.add(steel, x, 0.453, MID + k * (0.52 - j * 0.054), 3.23, 0.042, 0.047, 0, rounded);
-          p.add(steel, x, 0.513 + j * 0.048, MID + k * (0.06 - j * 0.006), 3.23, 0.042, 0.047, 0, rounded);
+          q.add(steel, x, 0.453, MID + k * (0.52 - j * 0.054), 3.23, 0.042, 0.047, 0, rounded);
+          q.add(steel, x, 0.513 + j * 0.048, MID + k * (0.06 - j * 0.006), 3.23, 0.042, 0.047, 0, rounded);
         }
       }
     for (let i = -3; i <= 3; i++) {
@@ -354,29 +421,31 @@ export class MetroModel {
       h.add(charcoal, x, 2.81, 3.13, 0.189, 0.744, 1.4);
       for (const side of [-1, 1]) h.add(steel, x, 3.33, 3.13 + side * 0.52, 0.044, 0.394, 0.045, 0, rod);
     }
-    for (const side of [-1, 1]) {
-      p.add(dim, side * 59.85, 1.98, MID, 0.18, 4, ISLAND - 3.1);
-      p.add(rubber, side * 59.7, 1.19, MID, 0.19, 2.36, 1.98);
-      p.add(steel, side * 59.57, 1.19, MID, 0.14, 2.26, 1.84);
-      p.add(light, side * 59.43, 2.65, MID, 0.11, 0.16, 0.6);
+    for (const k of [-1, 1]) {
+      p.add(dim, k * 59.85, 1.98, MID, 0.18, 4, ISLAND - 3.1);
+      side.add(dim, k * 59.85, 1.98, sideZ, 0.18, 4, sideW);
+      both.add(rubber, k * 59.7, 1.19, MID, 0.19, 2.36, 1.98);
+      both.add(steel, k * 59.57, 1.19, MID, 0.14, 2.26, 1.84);
+      both.add(light, k * 59.43, 2.65, MID, 0.11, 0.16, 0.6);
     }
     for (let i = -15; i < 15; i++) {
-      h.add(lining, i * 4 + 2, 1.5, -2.9, 4, 5.4, 0.25);
-      for (const y of [0.33, 2.68, 2.83]) h.add(charcoal, i * 4 + 2, y, -2.69, 4, 0.07, 0.087);
-      h.add(dark, i * 4, 1.4, -2.7, 0.114, 4, 0.084);
+      w.add(lining, i * 4 + 2, 1.5, -2.9, 4, 5.4, 0.25);
+      for (const y of [0.33, 2.68, 2.83]) w.add(charcoal, i * 4 + 2, y, -2.69, 4, 0.07, 0.087);
+      w.add(dark, i * 4, 1.4, -2.7, 0.114, 4, 0.084);
     }
     for (let i = -4; i <= 4; i++) {
       const x = 12 * i + 3;
       h.add(charcoal, x, 2.94, 3.1, 0.11, 0.54, 2.82);
       for (const side of [-1, 1]) h.add(steel, x, 3.515, 3.1 + side, 0.026, 0.62, 0.026, 0, rod);
     }
-    for (let i = -20; i < 20; i++) for (let j = 0; j < 3; j++) p.add(granite, i * 3 + 1.5, -0.025, 3.1 + j * 3, 3, 0.048, 3);
+    for (let i = -20; i < 20; i++)
+      for (let j = 0; j < 3; j++) (j < 2 ? both : p).add(granite, i * 3 + 1.5, -0.025, 3.1 + j * 3, 3, 0.048, 3);
     const panelParts = new Parts();
     for (let i = -24; i < 24; i++) {
       panelParts.add(white, i * 2.5 + 1.25, 3.56, 3.17, 2.417, 0.12, 2.38);
       panelParts.add(cool, i * 2.5 + 1.25, 3.445, 3.15, 1.82, 0.054, 1.47);
     }
-    const farPanels = new T.Group();
+    const farPanels = this.farPanels;
     farPanels.rotation.y = Math.PI;
     farPanels.position.z = ISLAND;
     panelParts.finish(this.panels);
@@ -391,8 +460,8 @@ export class MetroModel {
       h.add(yellow, x, 0.002, 1.92, 1, 0.006, 0.105);
       h.add(dark, x, 0.001, 1.725, 1, 0.008, 0.246);
       if (!overCore(x)) {
-        p.add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
-        p.add(steel, x, 3.79, MID, 0.014, 0.13, 3);
+        both.add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
+        both.add(steel, x, 3.79, MID, 0.014, 0.13, 3);
       }
       if ((x - 0.5) % 5 === 0) {
         h.add(dark, x, 3.71, 3.15, 0.09, 0.06, 2.9);
@@ -400,19 +469,19 @@ export class MetroModel {
       }
       // Columns stand between two doors, on the axis of the island.
       if (hasColumn(x)) {
-        p.add(white, x, 1.92, MID, 0.89, 3.84, 0.86);
-        p.add(charcoal, x, 0.084, MID, 0.902, 0.174, 0.88);
-        for (const y of [0.94, 2.32, 3.57]) p.add(dim, x, y, MID, 0.896, 0.009, 0.868);
+        both.add(white, x, 1.92, MID, 0.89, 3.84, 0.86);
+        both.add(charcoal, x, 0.084, MID, 0.902, 0.174, 0.88);
+        for (const y of [0.94, 2.32, 3.57]) both.add(dim, x, y, MID, 0.896, 0.009, 0.868);
         for (const k of [-1, 1]) {
-          p.add(steel, x + k * 0.442, 1.92, MID, 0.025, 3.84, 0.89);
-          p.add(white, x + k * 0.456, 1.92, MID, 0.005, 3.84, 0.825);
+          both.add(steel, x + k * 0.442, 1.92, MID, 0.025, 3.84, 0.89);
+          both.add(white, x + k * 0.456, 1.92, MID, 0.005, 3.84, 0.825);
         }
         if ((x - 2.5) % 10 === 0) {
-          p.add(this.decals.access, x, 2.675, MID - 0.441, 0.29, 0.29, 1, 0, back);
-          p.add(charcoal, x, 2.675, MID - 0.435, 0.312, 0.312, 0.005);
+          both.add(this.decals.access, x, 2.675, MID - 0.441, 0.29, 0.29, 1, 0, back);
+          both.add(charcoal, x, 2.675, MID - 0.435, 0.312, 0.312, 0.005);
         } else {
-          p.add(this.decals.access, x, 2.675, MID + 0.441, 0.29, 0.29, 1, 0, front);
-          p.add(charcoal, x, 2.675, MID + 0.435, 0.312, 0.312, 0.005);
+          both.add(this.decals.access, x, 2.675, MID + 0.441, 0.29, 0.29, 1, 0, front);
+          both.add(charcoal, x, 2.675, MID + 0.435, 0.312, 0.312, 0.005);
         }
       }
     }
@@ -456,7 +525,14 @@ export class MetroModel {
         q.add(red, x + s * 0.4, 1.108, 1.59, 0.78, 0.084, 0.015);
       }
     }
-    p.finish(this.platform);
+    p.finish(this.islandOnly);
+    w.finish(this.trackWalls[0]);
+    w.finish(this.trackWalls[1]);
+    side.finish(this.sideOnly[0]);
+    side.finish(this.sideOnly[1]);
+    this.platform.add(this.islandOnly, this.trackWalls[0], this.sideOnly[0]);
+    this.farFace.add(this.trackWalls[1], this.sideOnly[1]);
+    this.layout(false);
     h.finish(this.platform);
     h.finish(this.farFace, new Map<T.Material, T.Material>([[this.indicator, this.farIndicator]]));
     leaves.forEach((p, i) => {
@@ -663,11 +739,13 @@ export class MetroModel {
       for (let j = 0; j < 6; j++) p.add(lining, x + j * 0.66, -1.21, 0, 0.24, 0.14, 2.3);
     }
     p.finish(this.tunnel);
-    for (const z of [-0.72, 0.72, ISLAND - 0.72, ISLAND + 0.72]) {
+    // The last pair is 乐桥's middle siding, shown with side platforms only.
+    for (const z of [-0.72, 0.72, ISLAND - 0.72, ISLAND + 0.72, -SIDE_GAP / 2 - 0.72, -SIDE_GAP / 2 + 0.72]) {
       const rail = new T.Mesh(cube, steel);
       rail.scale.set(400, 0.15, 0.085);
       rail.position.set(0, -1.08, z);
       this.scene.add(rail);
+      this.rails.push(rail);
     }
   }
 

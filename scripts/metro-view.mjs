@@ -113,31 +113,41 @@ try {
     const path = join(ROOT, 'data/cache/metro/rail/signs');
     mkdirSync(path, { recursive: true });
     for (const [i, bytes] of images.entries()) writeFileSync(join(path, i + '.png'), Buffer.from(bytes, 'base64'));
-    for (const [i, bytes] of floor.entries())
-      writeFileSync(join(path, 'floor' + i + '.png'), Buffer.from(bytes, 'base64'));
+    for (const [i, bytes] of floor.entries()) writeFileSync(join(path, 'floor' + i + '.png'), Buffer.from(bytes, 'base64'));
     writeFileSync(join(path, 'index.json'), JSON.stringify(index));
     console.log(index.length + ' signs, ' + images.length + ' different faces, ' + floor.length + ' painted floors');
   } else if (process.argv.includes('--stair')) {
     for (const [name, ...args] of [
-      ['foot', '南门', -17, 0, 6.1, -1.571, -0.02],
-      ['side', '南门', -8, 0, 2.6, -2.6, 0.1],
-      ['mid', '南门', -5.5, 3, 6.1, -1.571, 0.1],
-      ['low', '南门', -10.5, 0.5, 6.1, -1.571, 0.25],
-      ['top', '南门', 2, 6, 6.1, 1.571, -0.25],
-      ['corridor', '南门', 2, 6, 9, 3.1416, -0.05],
-      ['mouth', '南门', 2, 6, 27, 0, -0.08],
-      ['down', '南门', 0.6, 6, 6.1, 1.571, -0.3],
-      // The tactile guide turns from the corridor onto the stair head.
-      ['guide', '南门', 2.6, 6, 10.5, 0, -0.55],
-      ['behind', '南门', 12, 0, 6.1, 1.571, 0],
-      ['far-aisle', '南门', -6, 0, 9.6, -1.2, 0.12],
+      // A single-line station (B2): the island core rises straight into the
+      // hall through an opening in its floor (B255).
+      ['foot', '三元坊', -17, 0, 6.1, -1.571, -0.02],
+      ['side', '三元坊', -8, 0, 2.6, -2.6, 0.1],
+      ['mid', '三元坊', -5.5, 3, 6.1, -1.571, 0.1],
+      ['low', '三元坊', -10.5, 0.5, 6.1, -1.571, 0.25],
+      ['top', '三元坊', 2.4, 6, 6.1, 1.571, -0.25],
+      ['down', '三元坊', 1.4, 6, 6.1, 1.571, -0.3],
+      ['hall-rail', '三元坊', 4, 6, 9.6, 2.2, -0.35],
+      ['behind', '三元坊', 12, 0, 6.1, 1.571, 0],
+      ['far-aisle', '三元坊', -6, 0, 9.6, -1.2, 0.12],
+      ['floor-end', '三元坊', 14, 0.8, 6.1, -1.571, -0.6],
+      ['bench', '三元坊', -17, 0.3, 2.2, 3.1416, -0.3],
+      // 南门's 5 号线 on B3: the core, then a second flight up to the hall.
+      ['deep-up', '南门', -14, 0, 6.1, -1.571, 0.15],
+      ['deep-mid', '南门', 7, 9, 6.1, -1.571, 0.1],
+      ['deep-top', '南门', 13.6, 12, 6.1, 1.571, -0.3],
       ['mirror', '察院场', -17, 0, 6.1, -1.571, -0.02],
-      // Steeply down at the floor where the old back wall and stair stood.
-      ['floor', '南门', 20, 0.8, 4, 3.1416, -0.9],
-      ['floor-end', '南门', 14, 0.8, 6.1, -1.571, -0.6],
-      // Benches on the axis must stand clear between two columns.
-      ['bench', '南门', -17, 0.3, 2.2, 3.1416, -0.3],
+      // 乐桥's 4 号线 side platforms: across both tracks, each with its own
+      // stair and back wall (B255).
+      ['side-along', '乐桥', -22, 0, 3.4, -1.571, -0.05],
+      ['side-across', '乐桥', -20, 0, 4, 0, -0.03, 'travel'],
+      ['side-tracks', '乐桥', -20, 0, 2.2, 0.35, -0.35, 'travel'],
+      ['side-wall', '乐桥', -20, 0, 4, 3.1416, -0.03],
+      ['side-core', '乐桥', 14, 0, 3.4, 1.571, 0.05],
+      ['side-far-core', '乐桥', 22, 0, -13.2, 1.571, 0.05],
+      ['side-hall', '乐桥', 6, 6, -4.8, -1.571, -0.2],
+      ['side-opening', '乐桥', -8, 6, -8, -1.04, -0.25],
     ]) {
+      if (process.env.ONLY && !process.env.ONLY.split(',').some((k) => name.startsWith(k))) continue;
       if (!(await evaluate('stairShot(...' + JSON.stringify(args) + ')'))) throw Error('Missing draw ' + name);
       await sleep(150);
       const shot = await send('Page.captureScreenshot', {
@@ -148,8 +158,7 @@ try {
       console.log(name, await evaluate('errors.slice(-2)'));
     }
   } else if (process.argv.includes('--people')) {
-    if (!(await evaluate('prepCast()')))
-      throw Error('Cannot prepare passenger rig ' + (await evaluate('errors.join(" ")')));
+    if (!(await evaluate('prepCast()'))) throw Error('Cannot prepare passenger rig ' + (await evaluate('errors.join(" ")')));
     await sleep(350);
     const sceneList = [
       ['standing', -18, 4, Math.PI, 0, -18.7, 2.05, 7.15, 2.1],
@@ -223,8 +232,7 @@ try {
       ['park', '南园北路', true],
       ['rail-concourse', '苏州火车站', false],
     ]) {
-      if (!(await evaluate('hallShot(' + JSON.stringify(station) + ',' + back + ')')))
-        throw Error('No hall ' + station);
+      if (!(await evaluate('hallShot(' + JSON.stringify(station) + ',' + back + ')'))) throw Error('No hall ' + station);
       const shot = await send('Page.captureScreenshot', {
         format: 'jpeg',
         quality: 94,

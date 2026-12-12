@@ -93,7 +93,7 @@ function sign(parent: T.Group, text: string, x: number, y: number, z: number, an
   b.rotation.y = angle;
   parent.add(b);
 }
-export function gallery(c: Connection, flight: (number: string) => T.Group) {
+export function gallery(c: Connection, flight?: (number: string) => T.Group) {
   const group = new T.Group(),
     p = new Parts(),
     old = c.name === '悬临通道',
@@ -188,13 +188,23 @@ export function gallery(c: Connection, flight: (number: string) => T.Group) {
     for (const k of [-1, 1]) p.add(steel, x, 3.08, k * width * 0.37, 0.034, 0.47, 0.034);
   }
   for (const e of c.branches) {
+    sign(
+      group,
+      '↑ ' + e.number + ' 号口    ' + e.landmark,
+      e.along,
+      2.87,
+      e.side * 2.27,
+      e.side > 0 ? Math.PI : 0,
+      2.88,
+      '#ffc042',
+    );
+    if (!flight) continue;
     const stairs = flight(e.number);
     stairs.scale.x = e.scale ?? 1;
     stairs.position.set(e.along, 0, e.side * 2.4);
     stairs.rotation.y = e.side > 0 ? 0 : Math.PI;
     group.add(stairs);
     const a = e.side > 0 ? Math.PI : 0;
-    sign(group, '↑ ' + e.number + ' 号口    ' + e.landmark, e.along, 2.87, e.side * 2.27, a, 2.88, '#ffc042');
     const open = uncovered(porch(c.name, e.number));
     const h = open ? 5.32 : 8.49,
       edge = open ? 7.42 : 14.48;

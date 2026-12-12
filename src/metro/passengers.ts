@@ -14,8 +14,39 @@ import {
 } from '../people/figures';
 import { StationGait, FootShadows, flightAt } from './footing';
 import { passageFor, height, layouts, walkable, otherFace, ISLAND, MID, RAMP, SHORT_HALF, LONG_HALF } from './path';
-import { boarding, exitsOf, galleryTrip, GATES, inbound, outbound, sample, SPOT, timing, type Face, type Point } from './flows';
+import {
+  boarding,
+  exitsOf,
+  galleryTrip,
+  GATES,
+  inbound,
+  outbound,
+  sample,
+  SPOT,
+  timing,
+  type Face,
+  type Point,
+} from './flows';
 import type { Service } from './network';
+import { PlanRoutes, galleryLoop, inboundOn as planIn, outboundOn as planOut } from './planFlows';
+import { SIDE_GAP, acrossTracks } from './island';
+import type { Flight } from './footing';
+import type { Deck, Plan } from './stationPlan';
+
+/** A planned station as the occupied face sees it (B255). */
+export interface Ground {
+  plan: Plan;
+  routes: PlanRoutes;
+  deck: Deck;
+  /** Side platforms: face B lies across the tracks, not across the island. */
+  side: boolean;
+  flight(x: number, z: number, y: number): Flight | undefined;
+  /** Floor height nearest `y` in the occupied frame. */
+  height(x: number, z: number, y: number): number;
+  walkable(x: number, z: number, y: number): boolean;
+  /** S to the occupied frame, with height and heading. */
+  toO(x: number, z: number, y: number, heading: number): { x: number; z: number; y: number; heading: number };
+}
 import type { MetroModel } from './model';
 
 const P = Math.PI;
@@ -58,7 +89,7 @@ const SLOTS = [
 interface Trip {
   slot: number;
   kind: 'out' | 'in' | 'wait' | 'board';
-  route: Point[];
+  route: (Point & { y?: number })[];
   times: number[];
   start: number;
   face: Face;
@@ -70,6 +101,7 @@ interface Trip {
 class Flow {
   trips: Trip[] = [];
   key = '';
+  ground?: Ground;
   private nextIn = 0;
   private phases: string[] = ['', ''];
   private seed = 1;
@@ -119,32 +151,24 @@ class Flow {
       door = this.door(line),
       spot = door + (this.rnd() < 0.5 ? -1.12 : 1.12),
       v = 1.05 + this.rnd() * 0.3;
-    this.trip(
-      'in',
-      inbound(station, reverse, this.pick(exits), this.pick(GATES), face, spot, v),
-      start,
-      face,
-      door,
-      spot,
-      v,
-      slot,
-    );
+    const g = this.ground;
+    const route = g
+      ? planIn(g.routes, g.deck, this.pick(g.plan.doors.filter((d) => !d.lift)), Math.floor(this.rnd() * 3), face, spot, v)
+      : inbound(station, reverse, this.pick(exits), this.pick(GATES), face, spot, v);
+    if (!route) return;
+    this.trip('in', route, start, face, door, spot, v, slot);
   }
   private addOut(station: string, reverse: boolean, face: Face, door: number, start: number) {
     const slot = this.free();
     const exits = exitsOf(station);
     if (slot === undefined || !exits.length) return;
     const v = 1.1 + this.rnd() * 0.32;
-    this.trip(
-      'out',
-      outbound(station, reverse, face, door, this.pick(exits), this.pick(GATES), v),
-      start,
-      face,
-      door,
-      door,
-      v,
-      slot,
-    );
+    const g = this.ground;
+    const route = g
+      ? planOut(g.routes, g.deck, face, door, this.pick(g.plan.doors.filter((d) => !d.lift)), Math.floor(this.rnd() * 3), v)
+      : outbound(station, reverse, face, door, this.pick(exits), this.pick(GATES), v);
+    if (!route) return;
+    this.trip('out', route, start, face, door, door, v, slot);
   }
   private wait(face: Face, line: number, slot: number) {
     const door = this.door(line),
@@ -160,7 +184,7 @@ class Flow {
     released: (slot: number) => void,
   ) {
     const line = (faces[0] ?? faces[1])!.s.line.id;
-    const key = station + reverse;
+    const key = station + reverse + line;
     if (key !== this.key) {
       this.key = key;
       for (const trip of this.trips) released(trip.slot);
@@ -223,6 +247,14 @@ class Flow {
   }
 }
 
+/** Floor height along a route whose points carry one. */
+function routeHeight(route: Trip['route'], times: number[], s: number) {
+  if (route[0].y === undefined) return;
+  let i = 1;
+  while (i < route.length - 1 && times[i] < s) i++;
+  const u = Math.min(1, Math.max(0, (s - times[i - 1]) / Math.max(1e-6, times[i] - times[i - 1])));
+  return route[i - 1].y! + (route[i].y! - route[i - 1].y!) * u;
+}
 export class Passengers {
   private occupants;
   private feet = new T.Matrix4();
@@ -252,7 +284,16 @@ export class Passengers {
     this.suit = figureRoomMaterials(figures.group, this.daylight);
   }
   private flow = new Flow();
-  draw(renderer: T.WebGLRenderer, s: Service, reverse: boolean, t: number, exchange: number, hero: Walker, far?: Service) {
+  draw(
+    renderer: T.WebGLRenderer,
+    s: Service,
+    reverse: boolean,
+    t: number,
+    exchange: number,
+    hero: Walker,
+    far?: Service,
+    ground?: Ground,
+  ) {
     const f = this.figures,
       m = this.model,
       branches = layouts[s.station];
@@ -276,8 +317,11 @@ export class Passengers {
       a: number,
       pace = 0,
       place: 'hall' | 'platform' | 'car' | 'door' = 'hall',
+      level?: number,
     ) => {
-      if (hero.landing && i >= 0 && (z < ISLAND || (x - hero.x) ** 2 + (z - hero.z) ** 2 > 30 * 30)) return;
+      // With the track level hidden, so is everyone on the platforms.
+      const below = ground ? (level ?? 0) < 5 : z < ISLAND;
+      if (hero.landing && i >= 0 && (below || (x - hero.x) ** 2 + (z - hero.z) ** 2 > 30 * 30)) return;
       const actor = this.occupants[i];
       const look = actor?.look ?? hero.look;
       const scale = look.scale * CHARACTERS[look.type].scale;
@@ -322,7 +366,9 @@ export class Passengers {
         if (
           place === 'car' ||
           place === 'door' ||
-          walkable(localX + actor.sideX, z + actor.sideZ, branches, reverse, false, false, false, upstairs, faceB)
+          (ground
+            ? ground.walkable(localX + actor.sideX, z + actor.sideZ, level ?? 0)
+            : walkable(localX + actor.sideX, z + actor.sideZ, branches, reverse, false, false, false, upstairs, faceB))
         ) {
           x += actor.sideX;
           z += actor.sideZ;
@@ -331,10 +377,16 @@ export class Passengers {
       const y =
         i === -1 && hero.floor !== undefined
           ? hero.floor
-          : zone
-            ? height(x - offsetX, z, branches, reverse, 12, true, faceB)
-            : 0;
-      const flight = zone ? flightAt(x - offsetX, z, branches, reverse, t, faceB) : undefined;
+          : ground
+            ? ground.height(x - offsetX, z, level ?? 0)
+            : zone
+              ? height(x - offsetX, z, branches, reverse, 12, true, faceB)
+              : 0;
+      const flight = ground
+        ? ground.flight(x - offsetX, z, y)
+        : zone
+          ? flightAt(x - offsetX, z, branches, reverse, t, faceB)
+          : undefined;
       const pose = (actor?.gait ?? this.hero).sample(dt, t + (i + 1) * 1.77, pace, a, scale, y, flight);
       if (actor) pose.head += 0.08 * Math.sin(t * 0.77 + i * 1.13);
       f.add(this.feet.makeRotationY(a).setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
@@ -356,17 +408,19 @@ export class Passengers {
     if (Math.abs(travel) < 94) {
       // Face A of the canonical frame is the occupied face unless the hero
       // crossed the island. Its dwell clock is held while the hero boards.
+      this.flow.ground = ground;
       const mine = { s, dwell: s.phase === 'dwell' ? exchange : 0 },
         other = far && { s: far, dwell: far.phase === 'dwell' ? far.time : 0 };
       this.flow.update(s.station, reverse, t, faceB ? [other, mine] : [mine, other], (slot) => {
         this.occupants[slot].active = false;
       });
       for (const trip of this.flow.trips) {
-        let x: number, z: number, a: number, pace: number, inHall: boolean;
+        let x: number, z: number, a: number, pace: number, inHall: boolean, level: number | undefined;
         if (trip.kind === 'wait') {
+          const across = ground?.side && trip.face;
           x = trip.spot;
-          z = SPOT[trip.face];
-          a = Math.atan2(trip.door - trip.spot, (trip.face ? ISLAND : 0) - z);
+          z = across ? -SIDE_GAP - SPOT[0] : SPOT[trip.face];
+          a = Math.atan2(trip.door - trip.spot, (across ? -SIDE_GAP : trip.face ? ISLAND : 0) - z);
           pace = 0;
           inHall = false;
         } else {
@@ -376,17 +430,27 @@ export class Passengers {
           a = at.heading;
           pace = at.pace;
           inHall = at.hall;
+          level = routeHeight(trip.route, trip.times, t - trip.start);
         }
         if (faceB) {
-          ({ x, z } = otherFace(x, z));
+          ({ x, z } = ground?.side ? acrossTracks(x, z) : otherFace(x, z));
           a += P;
         }
-        person(trip.slot, travel + x, z, a, pace, inHall ? 'hall' : 'platform');
+        person(trip.slot, travel + x, z, a, pace, inHall ? 'hall' : 'platform', level);
       }
       // Gallery walkers come down one street stair and leave up another
       // (B254): never turning back at a wall. Along-distance and actor
       // identity carry over when the far end becomes the active station.
-      const gallery = passageFor(s.station);
+      const gallery = !ground && passageFor(s.station);
+      if (ground?.plan.gallery)
+        for (let j = 0; j < 16; j++) {
+          const v = 1.02 + (j % 4) * 0.09;
+          const at = galleryLoop(ground.plan, j, v, t);
+          if (!at) continue;
+          const o = ground.toO(at.x, at.z, at.y, at.heading);
+          if (Math.abs(o.x - hero.x) > 64 || Math.abs(o.z - hero.z) > 64) continue;
+          person(80 + j, travel + o.x, o.z, o.heading, at.pace, 'hall', o.y);
+        }
       if (gallery && !faceB) {
         const base = gallery.north === s.station ? 14 : -14 - gallery.length;
         const doors = gallery.branches;
@@ -401,8 +465,7 @@ export class Passengers {
       }
       if (s.station === '苏州火车站' && !faceB) {
         // Line 2 cannot be boarded: its riders wait on the two red platforms.
-        for (let j = 0; j < 9; j++)
-          person(80 + j, travel + (j - 4) * 5.3 + 1.2, j % 2 ? 48.58 : 52.67, j % 2 ? 0 : P, 0);
+        for (let j = 0; j < 9; j++) person(80 + j, travel + (j - 4) * 5.3 + 1.2, j % 2 ? 48.58 : 52.67, j % 2 ? 0 : P, 0);
       }
     }
     // Sitters keep their seat and clothing as the train passes between stations.

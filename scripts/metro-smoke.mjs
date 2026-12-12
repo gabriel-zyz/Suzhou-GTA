@@ -13,7 +13,10 @@ import { seamTrip } from './lib/metro-seam.mjs';
 const access = process.argv.includes('--access');
 const lift = process.argv.includes('--lift');
 import { hubTrip } from './lib/metro-hub.mjs';
+import { downTo, outThrough, planTrip, planWalker } from './lib/metro-plan-trip.mjs';
 const hub = process.argv.includes('--hub');
+// --ends and --plan --side start at 乐桥 (B254, B255).
+const leqiao = process.argv.includes('--ends') || process.argv.includes('--side');
 import { cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,7 +82,8 @@ try {
       "window.metroTestErrors=[];window.addEventListener('unhandledrejection',e=>metroTestErrors.push(String(e.reason)));window.addEventListener('error',e=>metroTestErrors.push(e.message));const realError=console.error;console.error=(...a)=>{if(a[0] instanceof Error || String(a[0]).includes('Program')||String(a[0]).includes('WebGL'))metroTestErrors.push(a.join(' '));realError(...a)};Object.defineProperty(document, 'hidden', { get: () => false }); Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });",
   });
   const spawn =
-    process.env.ENTRY ?? (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : '南门站1口');
+    process.env.ENTRY ??
+    (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : leqiao ? '乐桥站1口' : '南门站1口');
   await send('Page.navigate', {
     url: `${base}?spawn=${encodeURIComponent(spawn)}&lang=zh${process.env.QUERY ? `&${process.env.QUERY}` : ''}`,
   });
@@ -126,8 +130,7 @@ try {
           '{street:true,feet:[p.x,-p.z,p.y].map(v=>+v.toFixed(2)),lens:[c.x,-c.z,c.y].map(v=>+v.toFixed(2))}})()',
       );
       throw Error(
-        `metro-${name}.jpg 画面不对（亮度方差 ${view?.spread?.toFixed(1)}，纯黑格 ${view?.black}）` +
-          JSON.stringify(at),
+        `metro-${name}.jpg 画面不对（亮度方差 ${view?.spread?.toFixed(1)}，纯黑格 ${view?.black}）` + JSON.stringify(at),
       );
     }
     console.log(name, 'spread', view.spread.toFixed(1), 'black cells', view.black);
@@ -195,10 +198,9 @@ try {
     await run('g.input.down.clear()');
     await check('!!m.service && m.service.station==="乐桥"');
     // -x of the occupied frame on the map: east = -cos, north = -sin.
-    const along = (east, north) =>
-      `(()=>{const a=m.frameAngle;return -Math.cos(a)*${east}-Math.sin(a)*${north}})()>0.9`;
-    // Line 1, face A: trains to 木渎 (west), so -x points west.
-    await run('m.upper=false;m.x=0;m.z=4;m.faceB=false;return [m.service.line.id,m.service.direction]');
+    const along = (east, north) => `(()=>{const a=m.frameAngle;return -Math.cos(a)*${east}-Math.sin(a)*${north}})()>0.9`;
+    // Line 1 (B3 island), face A: trains to 木渎 (west), so -x points west.
+    await run('m.debugBoard(1);return [m.service.line.id,m.service.direction]');
     await sleep(2500);
     await check('m.service.line.id===1 && m.service.direction===-1');
     await check(along(-1, 0));
@@ -213,14 +215,22 @@ try {
     await run('m.service.phase="dwell";m.service.time=0;m.x=55;m.z=3;m.yaw=-Math.PI/2-0.4');
     await sleep(600);
     await snap('ends-l1-east');
-    // Line 4 at the same station (the second line, its hall turned round):
-    // face A trains run to 龙道浜, north, so -x points north.
-    // Step through the transfer neck: update() turns the frame and boards Line 4.
-    await run('m.service.phase="arrive";m.service.time=0;m.x=-2;m.z=40.5;m.upper=true;m.update(0.02,g.input);return [m.service.line.id,m.reverse]');
-    await run('m.upper=false;m.x=0;m.z=4;m.faceB=false;return [m.service.line.id,m.service.direction,m.reverse]');
+    // Line 4 (B2 side platforms, B255): face A trains run to 龙道浜, so -x
+    // points at the next station; the other side runs the other way.
+    await run('m.debugBoard(4,true);return [m.service.line.id,m.service.direction,m.faceB]');
+    await sleep(2500);
+    await check('m.service.line.id===4 && m.faceB && m.sf.deck.side');
+    await check(
+      '(()=>{const a=m.frameAngle,c=m.guide.centre(m.service.station),n=m.guide.centre(m.service.next);' +
+        'const vx=n.x-c.x,vy=n.y-c.y;return (-Math.cos(a)*vx-Math.sin(a)*vy)/Math.hypot(vx,vy)>0.995})()',
+    );
+    await snap('ends-l4-across');
+    await run('m.debugBoard(4);return [m.service.line.id,m.service.direction,m.faceB]');
     await sleep(2500);
     await check('m.service.line.id===4 && m.service.direction===-1');
     await check(along(0, 1));
+  } else if (process.argv.includes('--plan')) {
+    await planTrip({ evaluate, run, check, snap, sleep }, process.argv.includes('--side'));
   } else if (access) {
     await accessTrip({ evaluate, run, check, snap, sleep, walk });
   } else if (hub) {
@@ -236,24 +246,24 @@ try {
     const before = await evaluate('[__game.crowd.tick,__game.clock.minutes]');
     await snap('door');
     const P = Math.PI;
-    await walk(P / 2, 'x', 21);
-    await snap('stairs');
-    await walk(P / 2, 'x', -2);
-    await snap('hall');
-    await walk(0, 'z', 32);
-    await check('g.crowd.tick>' + before[0] + ' && g.clock.minutes!==' + before[1]);
-    await walk(P, 'z', 36);
-    await snap('gates');
-    await walk(P, 'z', 39.8);
-    await walk(P, 'z', 40.15);
-    await check('m.service.line.id===5');
-    // Along the corridor over the far track, down the flight on the island
-    // axis, then out onto the face whose trains run to 南园北路.
-    await walk(0, 'z', 6.72);
+    // Down the planned hall (B255) to 5 号线, then onto the face whose
+    // trains run to 南园北路, past the end of the stair core.
+    if (lift) {
+      // Ride the cabin down first (B255: the lift opens into the planned hall).
+      await run('g.input.down.add("KeyW");for(let i=0;i<57;i++)m.update(.04,g.input);g.input.down.clear()');
+      await run('for(let i=0;i<200&&m.lift.busy;i++)m.update(.04,g.input);return [m.lift.y,m.lift.busy]');
+      await check('!m.lift.busy && m.lift.y===6');
+    }
+    await downTo({ evaluate, check }, '南门', lift ? '4' : '1', 5);
     await snap('down');
-    await walk(P / 2, 'x', -12.5);
-    await check('m.faceB && m.service.direction===1');
-    await walk(0, 'z', 4);
+    const walkTo = planWalker(evaluate);
+    if ((await evaluate('__game.metro.service.direction')) !== 1) {
+      await walkTo([{ x: -30, z: 2.95 }], 'past-core');
+      await walk(P, 'z', 9.2);
+    }
+    await check('m.service.line.id===5 && m.service.direction===1');
+    await walkTo([(await evaluate('__game.metro.faceB')) ? { x: 20, z: 8.2 } : { x: -20, z: 4 }], 'aisle');
+    await check('g.crowd.tick>' + before[0] + ' && g.clock.minutes!==' + before[1]);
     // The map frame follows the line: -x is where this face's trains go,
     // east to 南园北路 on 5 号线 (B254). Before, it followed the exit used.
     await sleep(2500);
@@ -299,26 +309,9 @@ try {
     await snap('escalator');
     await run('for(let j=0;j<330;j++)m.update(.05,g.input);return [m.x,m.z,m.upper]');
     await check('m.x>=0.66&&m.x<0.72&&m.upper');
-    await walk(-P / 2, 'x', 2);
-    await walk(P, 'z', 23.6);
-    await walk(P / 2, 'x', 2);
-    await walk(P, 'z', 39.5);
-    await walk(-P / 2, 'x', 25);
     await snap('up');
-    // Let main.ts consume the return value at the threshold and resume surface physics.
-    await run('g.input.down.add("KeyW")');
-    for (let i = 0; i < 120; i++) {
-      if (
-        await evaluate(
-          '(()=>{const g=__game,m=g.metro,e=m.entries.find(e=>e.station==="南园北路"&&e.number==="2");return !m.service&&Math.hypot(g.player.position.x-e.x,-g.player.position.z-e.y)<.5})()',
-        )
-      )
-        break;
-      await sleep(50);
-    }
-    await run('g.input.down.clear();return [m.service,g.player.position,g.view.yaw]');
-    await sleep(400);
-    await check('!m.service && m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="2"');
+    // Up to the planned hall and out through 南园北路 2 (B255).
+    await outThrough({ evaluate, run, check, sleep }, '南园北路', '2');
     await snap('returned');
   }
   browser.close();

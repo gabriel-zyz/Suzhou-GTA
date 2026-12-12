@@ -1,3 +1,4 @@
+import { planWalker } from './metro-plan-trip.mjs';
 // Exercise the real bindings on a landing while both sides of the door are
 // visible. The menu and the map must leave the walker exactly where it was.
 async function landingControls() {
@@ -76,9 +77,7 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
     await run('g.input.down.add("KeyW")');
     await waitFor('!m.service');
     await run('g.input.down.clear();return [g.player.position,g.view.yaw]');
-    await check(
-      'm.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.station===' + JSON.stringify(owner),
-    );
+    await check('m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.station===' + JSON.stringify(owner));
   };
   const faults = [];
   const fresh = async (key, name, offset = 0, distance = 2.12, pitch = 0.225) => {
@@ -113,33 +112,37 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
   const controls = await evaluate('(' + landingControls.toString() + ')()');
   if (controls !== 'ok') throw Error('Landing controls: ' + controls);
   console.log('Landing controls, map, pause snapshot and resume passed');
-  await walk(-P / 2, 'x', -21);
+  // Down the exit flight of the planned hall (B255) and onto each escalator
+  // from its own landing: the belts carry the walker the right way.
+  const walkTo = planWalker(evaluate);
+  const door = await evaluate('__game.metro.debugDoor("北寺塔","3")');
+  if (!door?.flight) throw Error('北寺塔 3 口没有楼梯');
+  const f = door.flight;
+  await walkTo([f.mid], 'basin-mid');
   await snap('entry-basin-mid');
-  await walk(-P / 2, 'x', -11);
+  await walkTo([f.foot], 'basin-foot');
   await snap('entry-basin-foot');
-  // Step onto each physical belt from its own landing. Reversing the
-  // reference frame must not reverse an escalator's travel direction.
-  const width = await evaluate('__game.metro.entries.find(e=>e.station==="北寺塔"&&e.number==="3").widthScale');
   await check('m.anchor.belts===2');
-  await walk(P, 'z', 29.5 + width * 1.04);
-  await walk(P / 2, 'x', -15.93);
-  await run('for(let i=0;i<260;i++)m.update(.04,g.input);return [m.x,m.z,m.pace]');
-  await check('m.x< -20.86 && m.x> -21.18 && m.pace===0');
+  const street = await evaluate('12-__game.metro.sf.pose.y'),
+    hall = street - 6;
+  await walkTo([f.foot, f.up.entry, f.up.from], 'belt-up');
+  await run('for(let i=0;i<120;i++)m.update(.04,g.input);return [m.x,m.z,m.y,m.pace]');
+  await check(`m.y>${hall + 1} && m.pace===0`);
   await snap('entry-escalator-up');
-  await run('for(let i=0;i<415;i++)m.update(.04,g.input);return [m.x,m.z]');
-  await check('m.x< -28.25 && m.x> -28.32 && m.service.station==="北寺塔"');
-  await walk(0, 'z', 29.5 - width * 1.04);
-  await walk(-P / 2, 'x', -28.05);
-  await run('for(let i=0;i<312;i++)m.update(.04,g.input);return [m.x,m.z,m.pace]');
-  await check('m.x> -22.13 && m.x< -21.82 && m.pace===0');
+  await run('for(let i=0;i<400&&m.service;i++)m.update(.04,g.input);return [m.x,m.z,m.y,m.service?.station,m.gate()?.d]');
+  await check(`m.y>${street - 0.5} && m.service.station==="北寺塔"`);
+  // The top landing of an uncovered porch is already the street's: stand
+  // on the down belt a step below it.
+  await run(`const p=${JSON.stringify(f.down.from)},q=m.faceB?{x:-p.x,z:12.2-p.z}:p;
+    m.x=q.x;m.z=q.z;m.y=m.sf.floor(q.x,q.z,${street},true);return [m.x,m.z,m.y]`);
+  await run('for(let i=0;i<120;i++)m.update(.04,g.input);return [m.x,m.z,m.y,m.pace]');
+  await check(`m.y<${street - 1} && m.pace===0`);
   await snap('entry-escalator-down');
-  await run('for(let i=0;i<405;i++)m.update(.04,g.input);return [m.x,m.z]');
-  await check('m.x> -15.84 && m.x< -15.76');
-  await walk(-P / 2, 'x', -13.2);
-  await walk(P, 'z', 29.5);
-  await walk(P / 2, 'x', -24);
+  await run('for(let i=0;i<400;i++)m.update(.04,g.input);return [m.x,m.z,m.y]');
+  await check(`Math.abs(m.y-${hall})<0.25`);
+  await walkTo([f.foot, f.mid], 'basin-climb');
   await snap('entry-basin-up');
-  await walk(P / 2, 'x', -27.88);
+  await walkTo([f.top, door.door], 'basin-top', true);
   await snap('entry-basin-sky');
   await leave('北寺塔');
   await snap('entry-basin-end');
@@ -164,37 +167,47 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
   await snap('entry-lift-down');
   await run('for(let i=0;i<160;i++)m.update(.04,g.input)');
   await check('!m.lift.busy&&m.lift.y===6');
-  await walk(-P / 2, 'x', -11);
+  const lift = await evaluate('__game.metro.debugDoor("南门","4")');
+  // The corridor runs from the hall mouth to the lobby: out of the cabin
+  // backwards along it, then in again.
+  // (its last point is the lobby the cabin opens onto, already behind the walker).
+  await walkTo([...lift.path].reverse().slice(1), 'lift-out');
   await snap('entry-lift-hall');
-  await walk(P / 2, 'x', -30.6);
+  // Up to the lobby; the cabin opens to a walker pressing on towards it.
+  await walkTo(lift.path.slice(0, -1), 'lift-in');
   await run(
-    'g.input.down.add("KeyW");for(let i=0;i<83;i++)m.update(.04,g.input);g.input.down.clear();return [m.x,m.lift.y,m.lift.busy]',
+    `const p=${JSON.stringify(lift.cabin)},q=m.faceB?{x:-p.x,z:12.2-p.z}:p;g.input.down.add("KeyW");` +
+      'for(let i=0;i<500&&!m.lift.busy;i++){m.yaw=Math.atan2(m.x-q.x,m.z-q.z);m.update(.04,g.input);}' +
+      'for(let i=0;i<20;i++)m.update(.04,g.input);g.input.down.clear();return [m.x,m.z,m.lift.y,m.lift.busy]',
   );
   await check('m.lift.busy&&m.lift.upward');
   await snap('entry-lift-up');
   await run('for(let i=0;i<130;i++)m.update(.04,g.input)');
   await check('!m.lift.busy&&m.lift.y===12');
   await leave('南门');
-  for (const [owner, north, south, id, at, far, branch, end, side, tag] of [
-    ['察乐通道', '察院场', '乐桥', '7A', 57, 87, -42, '3', -1, 'chale'],
-    ['悬临通道', '悬桥巷', '临顿路', '2', 106, 112, -48, '4', -1, 'xuanlin'],
+  for (const [owner, north, south, id, end, tag] of [
+    ['察乐通道', '察院场', '乐桥', '7A', '3', 'chale'],
+    ['悬临通道', '悬桥巷', '临顿路', '2', '4', 'xuanlin'],
   ]) {
     await fresh(owner + id, tag, 0, 1.56, 0.42);
     await enter(north);
-    await check('Math.abs(m.x-(' + at + '))<.44');
     await snap('entry-' + tag + '-top');
-    await walk(0, 'z', 32);
-    await walk(-P / 2, 'x', far);
+    // Along the gallery of the planned halls (B255) to its middle, where the
+    // walker becomes the far station's.
+    // Down the entrance's own flight and corridor into the gallery first.
+    const way = await evaluate(`__game.metro.debugDoor(${JSON.stringify(owner)},${JSON.stringify(id)})`);
+    await walkTo([...(way.flight ? [way.flight.mid, way.flight.foot] : []), ...[...way.path].reverse()], tag + '-in');
+    await check('!!m.sf.galleryAlong(m.x,m.z)');
+    const length = await evaluate('__game.metro.sf.plan.gallery.length');
+    await walkTo(await evaluate(`__game.metro.debugGallery(${length / 2 - 3})`), tag + '-north');
     await snap('entry-' + tag + '-north');
-    await run(
-      'g.input.down.add("KeyW");for(let j=0;j<90;j++)m.update(.032,g.input);g.input.down.clear();return [m.x,m.z,m.service.station]',
-    );
+    await walkTo(await evaluate(`__game.metro.debugGallery(${length / 2 + 3})`), tag + '-cross');
     await check('m.service.station==="' + south + '"');
     await snap('entry-' + tag + '-south');
-    await walk(-P / 2, 'x', -10);
+    const out = await evaluate(`__game.metro.debugDoor(${JSON.stringify(owner)},${JSON.stringify(end)})`);
+    await walkTo(out.walk, tag + '-hall');
     await snap('entry-' + tag + '-hall');
-    await walk(P / 2, 'x', branch);
-    await walk(side > 0 ? P : 0, 'z', 32 + side * 13.3);
+    await walkTo([...out.path, out.door], tag + '-exit', true);
     await snap('entry-' + tag + '-exit');
     await leave(owner);
     await check('m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + end + '"');

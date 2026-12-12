@@ -24,7 +24,14 @@ function traverse(index) {
     const step = camera.position.distanceTo(before.eye);
     const angle = camera.quaternion.angleTo(before.orientation);
     const zoom = Math.abs(camera.fov - before.fov);
-    out[key] = { step, angle, zoom };
+    out[key] = {
+      step,
+      angle,
+      zoom,
+      from: before.eye.toArray().map((v) => +v.toFixed(2)),
+      to: camera.position.toArray().map((v) => +v.toFixed(2)),
+      fov: [before.fov, camera.fov].map((v) => +v.toFixed(1)),
+    };
     return step <= 0.24 && angle <= 0.08 && zoom <= 1;
   };
   const fail = (why) => ({ ...out, why, feet: local(), h: p.position.y, coord: [m.x, m.z] });
@@ -140,9 +147,12 @@ export async function auditEntrances({ entries, evaluate, snap, OUT }) {
   const stale = Object.keys(facingWall).filter((k) => !room.some(([n, d]) => n === k && d < 3));
   if (stale.length) walled.push('facingWall lists porches with an open front: ' + stale);
   const inspect = process.env.AUDIT_PHOTOS?.split(',') ?? [];
+  // AUDIT_ONLY=临顿路4,三元坊1 runs just these round trips.
+  const only = process.env.AUDIT_ONLY?.split(',');
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i],
       name = e.station + e.number;
+    if (only && !only.includes(name)) continue;
     if (inspect.includes('*') || inspect.includes(name)) {
       await evaluate(`(()=>{
         const g=__game,e=g.metro.entries[${i}];

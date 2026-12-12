@@ -12,9 +12,9 @@ import { railwayInterchange } from './interchange';
 import { serving, railHub, hubLine } from './network';
 import { coat, finishMaps, irradiance } from './finish';
 
-const stone = scan('granite_tile_03', 0.17, 0.64, 1.82);
+export const stone = scan('granite_tile_03', 0.17, 0.64, 1.82);
 // Use metre-space UVs so adjacent slabs sample different portions of the scan.
-function slab(station: string) {
+export function slab(station: string) {
   const m = stone.clone();
   m.normalScale.setScalar(0.082);
   m.roughness = 0.41;
@@ -39,21 +39,23 @@ function slab(station: string) {
   irradiance(m, `hall-${station}`);
   return m;
 }
-const wall = new T.MeshStandardMaterial({ color: 0xeae7df, roughness: 0.29 });
-const metal = new T.MeshStandardMaterial({
+export const wall = new T.MeshStandardMaterial({ color: 0xeae7df, roughness: 0.29 });
+export const metal = new T.MeshStandardMaterial({
   color: 0xa2acb1,
   metalness: 0.81,
   roughness: 0.24,
 });
-const black = new T.MeshStandardMaterial({ color: 0x232c34 });
-const strip = new T.MeshBasicMaterial({ color: new T.Color(2.5, 2.45, 2.25) });
-const green = new T.MeshBasicMaterial({ color: 0x30ff96 });
-const amber = new T.MeshStandardMaterial({ color: 0xe5ac38 });
+export const black = new T.MeshStandardMaterial({ color: 0x232c34 });
+export const strip = new T.MeshBasicMaterial({ color: new T.Color(2.5, 2.45, 2.25) });
+export const green = new T.MeshBasicMaterial({ color: 0x30ff96 });
+export const amber = new T.MeshStandardMaterial({ color: 0xe5ac38 });
 const tube = new T.CylinderGeometry(0.036, 0.036, 1, 12);
 const slope = -Math.atan(0.5);
 const P = Math.PI;
 
-function stairs(street: boolean, open = false, belts = street ? 0 : 1) {
+/** `bare`: no roof, cheek walls or posts over the flight, for a flight that
+ * rises through an opening in the hall floor (B255). */
+export function stairs(street: boolean, open = false, belts = street ? 0 : 1, bare = false) {
   const g = new T.Group(),
     p = new Parts();
   if (belts === 1) escalator(g, p);
@@ -78,16 +80,16 @@ function stairs(street: boolean, open = false, belts = street ? 0 : 1) {
   }
   const length = open ? 5.45 : 12;
   const span = length * Math.sqrt(1.25);
-  p.add(wall, 0, 3.25 + length * 0.25, length / 2, 3, 0.16, span, slope);
+  if (!bare) p.add(wall, 0, 3.25 + length * 0.25, length / 2, 3, 0.16, span, slope);
   for (const k of [-1, 1]) {
-    p.add(wall, k * 1.5, 1.5 + length * 0.25, length / 2, 0.1, 4.5, span, slope);
+    if (!bare) p.add(wall, k * 1.5, 1.5 + length * 0.25, length / 2, 0.1, 4.5, span, slope);
     if (open) p.add(wall, 1.5 * k, 4.24, 8.725, 0.136, 3.55, 6.55);
     p.add(black, k * 1.44, 3.15, 6, 0.025, 0.26, Math.sqrt(180), slope);
     const railing = !belts || (belts === 1 && k < 0);
     if (railing) p.add(metal, k * 1.315, 3.95, 6, 1, Math.sqrt(180), 1, Math.PI / 2 + slope, tube);
-    p.add(strip, k * 1.15, 3.13 + length * 0.25, length / 2, 0.077, 0.04, span, slope);
+    if (!bare) p.add(strip, k * 1.15, 3.13 + length * 0.25, length / 2, 0.077, 0.04, span, slope);
     for (let j = 0; j < 12; j++) {
-      if (!open || j < 6) p.add(metal, k * 1.445, j * 0.5 + 1.5, j, 0.02, 3.05, 0.017);
+      if (!bare && (!open || j < 6)) p.add(metal, k * 1.445, j * 0.5 + 1.5, j, 0.02, 3.05, 0.017);
       if (railing) p.add(metal, k * 1.38, j * 0.5 + 0.91, j, 0.17, 0.064, 0.047);
     }
   }
@@ -115,7 +117,7 @@ function stairs(street: boolean, open = false, belts = street ? 0 : 1) {
   p.finish(g);
   return g;
 }
-function board(g: T.Group, text: string, color: string, x: number, y: number, z: number, a: number, w = 2.96) {
+export function board(g: T.Group, text: string, color: string, x: number, y: number, z: number, a: number, w = 2.96) {
   const b = placard(text, color, w, 0.5);
   b.material.side = T.FrontSide;
   b.position.set(x, y, z);
@@ -271,8 +273,7 @@ export function concourse(station: string) {
     for (const t of guideTiles) {
       box(amber, t.x, t.y + 0.005, t.z, t.dx, 0.01, t.dz);
       for (let a = -t.dx / 2 + 0.05; a < t.dx / 2; a += 0.1)
-        for (let b = -t.dz / 2 + 0.05; b < t.dz / 2; b += 0.1)
-          box(amber, t.x + a, t.y + 0.012, t.z + b, 0.04, 0.008, 0.04);
+        for (let b = -t.dz / 2 + 0.05; b < t.dz / 2; b += 0.1) box(amber, t.x + a, t.y + 0.012, t.z + b, 0.04, 0.008, 0.04);
     }
     box(wall, 2, 9.31, south + run / 2, 3, 0.12, run);
     box(wall, 3.5, 7.65, south + run / 2, 0.12, 3.3, run);

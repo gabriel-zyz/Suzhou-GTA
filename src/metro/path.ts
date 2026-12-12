@@ -2,49 +2,9 @@
 export const side = (i: number) => (i % 2 ? -1 : 1);
 export const lane = (i: number) => 24.5 + 5 * Math.floor(i / 2);
 export const opposite = (x: number, z: number) => ({ x: -x, z: 64 - z });
-// Island platform. The occupied face has its track centre on z = 0 and the
-// other face on z = ISLAND. Both trains keep the island on their left, so the
-// near train runs towards -x. The stair core stands on the island's axis:
-// a flight climbs towards +x, then a level corridor crosses above the far
-// track to the ticket hall. Coordinates named canonical are those of face A.
-// Sign of a train's travel along x at the occupied face.
-export const RUN = -1;
-export const ISLAND = 12.2;
-export const MID = ISLAND / 2;
-export const RAMP = -11.5;
-export const EDGE = 1.94;
-// Walkable half-length of the island; only the middle of the car is open.
-export const PLATFORM_END = 59.25;
-// Half-lengths of a 4-car (Line 1) and 6-car train. Every door of the train is
-// usable; the cab partition stands 2.5 m inside each nose.
-export const SHORT_HALF = 40;
-export const LONG_HALF = 60;
-export const carReach = (line: number) => (line === 1 ? SHORT_HALF : LONG_HALF) - 2.5;
-const CORE_END = 3.5;
-// Benches back to back on the axis, halfway between two columns (2.5 + 5k),
-// and none in the run-out at the foot of the stair.
-export const benches = [25, -20, 45, -40];
-// Tactile guide in the paid area. It runs down the corridor from the hall
-// mouth and turns at the head of the flight onto the fixed stair, between the
-// escalator and the railing, instead of running on into the end wall. A
-// warning tile lies across the stair before its top and bottom treads.
-// Segments are [x0, z0, x1, z1]; tiles are centred boxes, y is the floor.
-export const GUIDE_Z = MID + 0.6;
-export const guideLines = [
-  [2, 22, 2, GUIDE_Z],
-  [2, GUIDE_Z, RAMP + 12.45, GUIDE_Z],
-] as const;
-export const guideTiles = [
-  { x: RAMP + 12.25, z: GUIDE_Z, dx: 0.4, dz: 1, y: 6 },
-  { x: RAMP - 0.5, z: GUIDE_Z, dx: 0.4, dz: 1, y: 0 },
-] as const;
-export const otherFace = (x: number, z: number) => ({ x: -x, z: ISLAND - z });
+export * from './island';
+import { ISLAND, MID, RAMP, EDGE, PLATFORM_END, benches, otherFace, hasColumn, inCore } from './island';
 const onRamp = (x: number, z: number) => x >= RAMP - 0.35 && x < 0.92 && Math.abs(z - MID) < 1.5;
-/** Columns stand on the island's axis every 5 m, between two doors, but
- * none within 5.5 m of either end of the stair core: walkers come off the
- * escalator and round the core there (B254). */
-export const hasColumn = (x: number) => Math.abs((((x - 2.5) % 5) + 5) % 5) < 1e-6 && (x < RAMP - 5.5 || x > CORE_END + 5.5);
-export const inCore = (x: number, z: number) => x >= RAMP && x <= CORE_END && Math.abs(z - MID) < 1.5;
 const onBridge = (x: number, z: number) => Math.abs(x - 2) < 1.08 && z > MID - 1.08;
 /** The corridor passes above the far aisle. Which of the two floors a walker
  * stands on follows from the flight they last used. Canonical coordinates. */
@@ -92,15 +52,7 @@ export const layouts: Record<string, Branch[]> = {
   悬桥巷: plan('', '2/4', '', '', '', '', '1/10'),
   望星桥苏大: plan('', '4/6', '', '', '3/4', '', '', '2/2/lift'),
 };
-export function height(
-  x: number,
-  z: number,
-  branches: Branch[],
-  reverse: boolean,
-  car = 12,
-  upper = true,
-  faceB = false,
-) {
+export function height(x: number, z: number, branches: Branch[], reverse: boolean, car = 12, upper = true, faceB = false) {
   if (faceB) ({ x, z } = otherFace(x, z));
   // The rail halls (z > 12.38) lie beside the island in plan; on the island
   // itself the platform runs on to its end walls (B254).
@@ -138,8 +90,7 @@ export function streetBelt(x: number, z: number, branches: Branch[], reverse: bo
   return lane && lane.gap > 0 ? Math.sign(x) * lane.dir * beltSpeed : 0;
 }
 export const beltSpeed = 0.48;
-export const onBelt = (x: number, z: number) =>
-  MID - z > 0.52 && MID - z < 1.08 && x >= RAMP - 0.09 && x < RAMP + 12.17;
+export const onBelt = (x: number, z: number) => MID - z > 0.52 && MID - z < 1.08 && x >= RAMP - 0.09 && x < RAMP + 12.17;
 export const atDoor = (x: number) => Math.abs(x - 5 * Math.round(x / 5)) < 0.51;
 export function walkable(
   x: number,
@@ -350,8 +301,7 @@ export const railDoors = [
   { number: '1b', side: -1, z: 48 },
   { number: '2b', side: -1, z: 16 },
 ];
-export const railDoorAt = (x: number, z: number) =>
-  railDoors.find((d) => x * d.side >= 65.6 && Math.abs(z - d.z) <= 1.08);
+export const railDoorAt = (x: number, z: number) => railDoors.find((d) => x * d.side >= 65.6 && Math.abs(z - d.z) <= 1.08);
 function railWalk(x: number, z: number) {
   const a = Math.abs(x);
   if (a >= 29.6) {

@@ -11,7 +11,8 @@ import type { Hud } from '../hud';
 import type { Rescue } from '../player/rescue';
 import type { Player } from '../player/player';
 import type { FigureBatch } from '../people/figures';
-import { Passengers } from './passengers';
+import { Passengers, type Ground } from './passengers';
+import { PlanRoutes, inboundOn as planIn, outboundOn as planOut } from './planFlows';
 import { flightAt } from './footing';
 import type { Minimap } from '../minimap';
 import linkExits from './passage-exits.json';
@@ -29,6 +30,11 @@ import type { ColourGrade } from '../grade';
 import type { Opening } from './opening';
 import { EntranceFloors, landingHeight, matchStair, type Entrance, local, pavilion, pavement, site } from './entrance';
 import { carReach, streetBelt } from './path';
+import { StationFrame, CABIN } from './stationFrame';
+import { buildPlans } from './plans';
+import { planHall } from './planHall';
+import { arrival, faceB, toS } from './stationPlan';
+import { SIDE_GAP, acrossTracks } from './island';
 import {
   railDoors,
   railDoorAt,
@@ -98,6 +104,12 @@ export class Metro {
   private previewFar?: Service;
   private faceB = false;
   private upper = false;
+  /** City stations by name, each with its plan (ISSUES B255); the railway
+   * hub keeps its own hall. `sf` is the occupied one, `y` the walker's floor. */
+  private plans = new Map<string, StationFrame>();
+  private sf?: StationFrame;
+  private y = 0;
+  private routes = new Map<string, PlanRoutes>();
   private cover?: T.Object3D;
   get cityVisible() {
     return !this.service || !!this.opening;
@@ -248,6 +260,11 @@ export class Metro {
     // A rail door at +x faces the south front: face A of the hub is the
     // building's own frame, turned a quarter.
     if (railway) this.hubAxis = railway.data.a - P / 2;
+    for (const [name, plan] of buildPlans(
+      this.entries.filter((e) => !e.hub),
+      (s) => this.guide.centre(s),
+    ))
+      this.plans.set(name, new StationFrame(plan));
   }
   private streetBuilding(e: Entrance) {
     let g = this.buildings.get(e);
@@ -279,7 +296,7 @@ export class Metro {
   private stationHall(name: string) {
     let layout = this.halls.get(name);
     if (layout) this.halls.delete(name);
-    else layout = concourse(name);
+    else layout = this.plans.has(name) ? planHall(this.plans.get(name)!.plan) : concourse(name);
     this.halls.set(name, layout);
     if (this.halls.size > 3) {
       const [key, old] = this.halls.entries().next().value!;
@@ -302,7 +319,7 @@ export class Metro {
       e = this.near(p.x, -p.z, p.y, 40);
     const name = e ? hallFor(e.station, e.number) : '南门';
     const [s, far] = faces(name, serving(name)[0]);
-    this.mount(name, false);
+    this.mount(name, false, false, s.line.id);
     // An arriving train starts 140 m away, outside the loader's view.
     // Include the open cars and their window reflections at the platform.
     s.phase = far.phase = 'dwell';
@@ -501,15 +518,15 @@ export class Metro {
     const name = hallFor(e.station, e.number);
     if (!this.service) {
       this.scout(name);
-      this.mount(name, false);
+      this.mount(name, false, false, this.preview!.line.id);
       this.lift.reset(e.architecture === 'lift');
     }
-    const portal = threshold(e.station, e.number, false, name);
+    const portal = this.portalOf(e.station, e.number, name);
     const shift = headstart(e);
     const width = e.widthScale ?? 1;
     const point = entryPoint(portal, u * width, d + shift);
     const cam = this.model.camera;
-    cam.position.set(point.x, (e.hub ? 18 : 12) + eye.y - e.z, point.z);
+    cam.position.set(point.x, this.streetLevel(e) + eye.y - e.z, point.z);
     cam.quaternion.copy(camera.quaternion);
     cam.rotation.order = 'YXZ';
     cam.rotation.y += Math.atan2(portal.dx, portal.dz) - e.angle;
@@ -521,7 +538,7 @@ export class Metro {
     if (!this.service) {
       const player = local(e, feet.x, -feet.z);
       const hero = entryPoint(portal, player.u * width, player.d + shift);
-      this.feet.set(hero.x, (e.hub ? 18 : 12) + feet.y - e.z, hero.z);
+      this.feet.set(hero.x, this.streetLevel(e) + feet.y - e.z, hero.z);
     }
     this.setOpening({ e, portal });
   }
@@ -587,8 +604,9 @@ export class Metro {
     this.faceB = false;
     this.upper = true;
     this.station();
+    this.y = this.streetLevel(e);
     this.lift.reset(lift);
-    const portal = threshold(e.station, e.number, this.reverse, hall);
+    const portal = this.portalOf(e.station, e.number, hall);
     const a = Math.atan2(portal.dx, portal.dz) - e.angle;
     const width = e.widthScale ?? 1,
       usable = width * 1.5 - 0.425;
@@ -611,32 +629,50 @@ export class Metro {
   }
   private station() {
     const s = this.service!,
-      lines = serving(s.station);
-    this.reverse = lines[1] === s.line;
-    this.transfer = lines.length > 1;
+      lines = serving(s.station),
+      plan = this.plans.has(s.station);
+    // In a planned station every line keeps the station's own frame.
+    this.reverse = !plan && lines[1] === s.line;
+    this.transfer = !plan && lines.length > 1;
     this.branches = layouts[s.station];
 
-    this.mount(s.station, this.reverse, this.faceB);
+    this.mount(s.station, this.reverse, this.faceB, s.line.id);
     this.preview = this.previewFar = undefined;
     this.lift.reset(false);
   }
-  private mount(name: string, reverse: boolean, faceB = false) {
-    // The hall is modelled around the first line's face A. The second line
-    // sees it turned about the middle of the hall, face B about the island.
-    const turn = reverse !== faceB ? P : 0,
-      shift = reverse ? (faceB ? ISLAND - 64 : 64) : faceB ? ISLAND : 0;
-    if (this.hall && this.hall === this.halls.get(name)) {
-      this.hall.rotation.y = turn;
-      this.hall.position.z = shift;
-      return;
+  private mount(name: string, reverse: boolean, faceB = false, line?: number) {
+    // A city station's hall is drawn in its own frame S and placed in the
+    // occupied face's frame (B255). The hub's is modelled around the first
+    // line's face A; the second line sees it turned about the middle of the
+    // hall, face B about the island.
+    const sf = (this.sf = this.plans.get(name));
+    let turn = reverse !== faceB ? P : 0,
+      shift = { x: 0, y: 0, z: reverse ? (faceB ? ISLAND - 64 : 64) : faceB ? ISLAND : 0 };
+    if (sf) {
+      if (line !== undefined) sf.deck = sf.plan.decks.find((d) => d.line === line) ?? sf.plan.decks[0];
+      sf.faceB = faceB;
+      const pose = sf.pose,
+        back = toS({ x: 0, z: 0, a: -pose.a, y: 0 }, pose.x, pose.z);
+      turn = -pose.a;
+      shift = { x: -back.x, y: -pose.y, z: -back.z };
     }
-    const hall = this.stationHall(name);
-    this.hall?.removeFromParent();
-    this.hall = hall;
-    hall.rotation.y = turn;
-    hall.position.z = shift;
-    this.model.platform.add(hall);
-    this.car = hall.getObjectByName('lift-car');
+    if (!this.hall || this.hall !== this.halls.get(name)) {
+      const hall = this.stationHall(name);
+      this.hall?.removeFromParent();
+      this.hall = hall;
+      this.model.platform.add(hall);
+      this.car = hall.getObjectByName('lift-car');
+    }
+    this.hall.rotation.y = turn;
+    this.hall.position.set(shift.x, shift.y, shift.z);
+    this.model.layout(!!sf?.deck.side);
+  }
+  /** Threshold of an entrance in the occupied frame. */
+  private portalOf(owner: string, number: string, station: string) {
+    const sf = this.plans.get(station);
+    if (!sf) return threshold(owner, number, this.reverse, station);
+    const door = sf.plan.doors.find((d) => d.owner === owner && d.number === number)!;
+    return sf.portal(door);
   }
   private gate() {
     const station = this.service!.station;
@@ -650,6 +686,17 @@ export class Metro {
         portal,
         ...doorLocal(portal, this.x, this.z),
         angle: e.angle - Math.atan2(portal.dx, portal.dz),
+      };
+    }
+    if (this.sf) {
+      const at = this.sf.door(this.x, this.z, this.y, this.upper);
+      if (!at) return;
+      const e = this.entries.find((e) => e.station === at.door.owner && e.number === at.door.number)!;
+      return {
+        e,
+        portal: at.portal,
+        ...doorLocal(at.portal, this.x, this.z),
+        angle: e.angle - Math.atan2(at.portal.dx, at.portal.dz),
       };
     }
     const path = passageAt(this.x, this.z, this.branches, this.reverse);
@@ -671,6 +718,7 @@ export class Metro {
    * station building. */
   private axisAngle(): number | undefined {
     const s = this.service!;
+    if (this.sf) return this.sf.frameAngle;
     const path = passageAt(this.x, this.z, this.branches, this.reverse);
     let vx: number, vy: number;
     if (path?.clear) {
@@ -693,9 +741,19 @@ export class Metro {
     }
     return Math.atan2(-vy, -vx);
   }
+  /** Floor height in the occupied frame, before the street landing's lip. */
+  private ground(x: number, z: number) {
+    if (!this.sf) return height(x, z, this.branches, this.reverse, this.lift.y, this.upper, this.faceB);
+    const at = this.sf.door(x, z, this.y, this.upper);
+    // The cabin runs between S heights 6 and 12; the walker's floor is in the occupied frame.
+    if (at?.door.lift && doorLocal(at.portal, x, z).d < CABIN) return this.lift.y - this.sf.pose.y;
+    return this.sf.floor(x, z, this.y, this.upper);
+  }
   private floor = (x: number, z: number) => {
-    const h = height(x, z, this.branches, this.reverse, this.lift.y, this.upper, this.faceB);
-    return this.branches === layouts[railHub] ? h : h + landingHeight * T.MathUtils.smoothstep(h, 11.82, 12);
+    const h = this.ground(x, z);
+    if (this.branches === layouts[railHub]) return h;
+    const street = this.sf ? 12 - this.sf.pose.y : 12;
+    return h + landingHeight * T.MathUtils.smoothstep(h, street - 0.18, street);
   };
   /** Advance the same third-person camera in station coordinates. Its street
    * counterpart is the rigid transform through this specific opening. */
@@ -721,7 +779,7 @@ export class Metro {
     const facing = Math.cos(yaw + (gate?.angle ?? this.frameAngle) - e.angle);
     const edgeRange = approachRange(e, facing);
     const range =
-      this.z < 1.94
+      this.trackside < 1.94
         ? 2.05
         : T.MathUtils.lerp(edgeRange, lift ? 1.83 : this.view.indoorRange, T.MathUtils.smoothstep(depth, 3, 6));
     let reach = range;
@@ -735,7 +793,8 @@ export class Metro {
           if (at.d < headstart(e) || Math.abs(at.u) < (lift ? 0.66 : (e.widthScale ?? 1) * 1.35)) continue;
         }
       }
-      if (!this.allows(x, z)) {
+      // The lens may hang over a flight below the walker's feet (B255).
+      if (!(this.sf ? this.sf.lensRoom(x, z, this.y, this.upper) : this.allows(x, z))) {
         reach = Math.max(0, d - 0.06);
         break;
       }
@@ -746,10 +805,10 @@ export class Metro {
       range: reach,
       floor: this.floor,
       ceiling: (x, z, floor) => {
-        const roof = floor + (lift ? 2.33 : this.z < 1.94 ? 2.14 : 2.42);
+        const roof = floor + (lift ? 2.33 : this.trackside < 1.94 ? 2.14 : 2.42);
         if (!gate) return roof;
         const d = doorLocal(gate.portal, x, z).d - headstart(e);
-        const cap = (e.hub ? 18 : 12) + lensCap(e, d, facing);
+        const cap = this.streetLevel(e) + lensCap(e, d, facing);
         return d < 0 ? cap : Math.min(cap, roof);
       },
     });
@@ -757,7 +816,7 @@ export class Metro {
     cam.position.copy(camera.position);
     cam.quaternion.copy(camera.quaternion);
     // A grab pole can be at the lens when following a walker along the aisle.
-    cam.near = this.z < 1.94 ? 0.3 : MetroModel.near;
+    cam.near = this.trackside < 1.94 ? 0.3 : MetroModel.near;
     cam.fov = camera.fov;
     cam.aspect = camera.aspect;
     cam.updateProjectionMatrix();
@@ -766,7 +825,7 @@ export class Metro {
     // Track the actual exit at street level, both ends of a pedestrian
     // link and the stop centres on the route while aboard. The origin of
     // a different exit (sometimes a block away) must not jump onto the map.
-    const path = passageAt(this.x, this.z, this.branches, this.reverse);
+    const path = this.passage();
     const link = path?.clear ? path : undefined;
     const here = this.guide.centre(link ? link.c.north : s.station);
     this.surface.set(here.x, e.z, -here.y);
@@ -783,7 +842,7 @@ export class Metro {
     if (gate && gate.d < 13) {
       const eye = doorLocal(gate.portal, cam.position.x, cam.position.z);
       const street = pavement(e, eye.u / (e.widthScale ?? 1), eye.d - headstart(e));
-      camera.position.set(street.x, e.z + cam.position.y - (e.hub ? 18 : 12), -street.y);
+      camera.position.set(street.x, e.z + cam.position.y - this.streetLevel(e), -street.y);
       camera.rotation.y += gate.angle;
     } else {
       camera.position.copy(this.surface);
@@ -800,8 +859,209 @@ export class Metro {
     camera.updateMatrixWorld(true);
   }
   private nextAnchor = new T.Vector3();
+  /** The gallery under the walker, if any: its distance from the north end
+   * and the street exit whose corridor they are in. */
+  private passage() {
+    if (!this.sf) return passageAt(this.x, this.z, this.branches, this.reverse);
+    const g = this.sf.plan.gallery;
+    const at = g && this.upper && this.sf.galleryAlong(this.x, this.z);
+    if (!g || !at) return;
+    const c = byPassageName(g.name)!,
+      gate = this.gate();
+    const exit = gate?.e.station === c.name ? c.branches.find((b) => b.number === gate.e.number) : undefined;
+    if (!exit && Math.abs(at.side) > 2.5) return;
+    return { c, along: at.along, exit, clear: true, sign: 1 };
+  }
+  /** Distance in from the near track: the car, its doors and the platform
+   * edge. Up in a planned hall the track is far below. */
+  private get trackside() {
+    return this.sf && this.upper ? Infinity : this.z;
+  }
+  /** Street level in the occupied frame: 12 above a B2 platform, 18 above
+   * B3 or the railway hub's metro. */
+  private streetLevel(e: Entrance) {
+    if (e.hub) return 18;
+    return this.sf ? 12 - this.sf.pose.y : 12;
+  }
+  /** Test hook (metro-smoke --plan): a passenger's walk on the occupied deck
+   * from a street door down to a spot on face A, or from a train door on face
+   * A up and out of it, as points in face A of that deck. */
+  debugWalk(owner: string, number: string, out: boolean) {
+    const g = this.walkers();
+    const door = g?.plan.doors.find((d) => d.owner === owner && d.number === number);
+    if (!g || !door) return;
+    // On a side platform's face B, its own stair (B255).
+    const face = g.side && this.faceB ? 1 : 0;
+    const r = out ? planOut(g.routes, g.deck, face, 0, door, 1, 1.2) : planIn(g.routes, g.deck, door, 1, face, 0, 1.2);
+    return r?.map((p) => ({ x: p.x, z: p.z, y: p.y }));
+  }
+  /** Test hook: a hall walk in the occupied frame from the walker to the
+   * head of `line`'s stair, then down it to the near aisle of its face A. */
+  debugTransfer(line: number, across = false) {
+    const g = this.walkers(),
+      sf = this.sf;
+    const deck = sf?.plan.decks.find((d) => d.line === line);
+    if (!g || !sf || !deck) return;
+    // `across`: the stair of the side platform across the tracks.
+    const pose = across ? faceB(deck.pose, true) : deck.pose;
+    const head = toS(pose, arrival(deck) + 1.5, MID + 0.6);
+    const hall = g.routes.hallWalk(sf.s(this.x, this.z), head);
+    // Face A of the occupied deck, like debugWalk.
+    return hall?.map((q) => {
+      const o = sf.o(q.x, q.z);
+      return { ...(this.faceB ? (sf.deck.side ? acrossTracks : otherFace)(o.x, o.z) : o), y: 6 - sf.pose.y };
+    });
+  }
+  /** Test hooks give points in face A of the occupied deck, like debugWalk. */
+  private faceA(q: { x: number; z: number }) {
+    const sf = this.sf!,
+      o = sf.o(q.x, q.z);
+    return this.faceB ? (sf.deck.side ? acrossTracks : otherFace)(o.x, o.z) : o;
+  }
+  /** Test hook: a hall walk from the walker to a street door's corridor, the
+   * corridor itself and the threshold; its flight's centre line and escalator
+   * landings, or its lift cabin. */
+  debugDoor(owner: string, number: string) {
+    const g = this.walkers(),
+      sf = this.sf;
+    const door = sf?.plan.doors.find((d) => d.owner === owner && d.number === number);
+    if (!g || !sf || !door) return;
+    const s = sf.plan.strips.find((k) => k.kind === 'flight' && k.door === door);
+    let flight;
+    if (s) {
+      const L = Math.hypot(s.bx - s.ax, s.bz - s.az),
+        ux = (s.bx - s.ax) / L,
+        uz = (s.bz - s.az) / L;
+      // +q of beltLane, scaled like the stair model.
+      const at = (t: number, q: number) =>
+        this.faceA({ x: s.ax + ux * t + uz * q * (s.scale ?? 1), z: s.az + uz * t - ux * q * (s.scale ?? 1) });
+      flight = {
+        foot: at(-1.2, 0),
+        mid: at(L / 2, 0),
+        top: at(L + 1.2, 0),
+        // A step onto each belt from its own landing.
+        up: { entry: at(-1.5, 1), from: at(1.2, 1) },
+        down: { entry: at(L + 1.5, -1), from: at(L - 1.2, -1) },
+      };
+    }
+    // From the head of the occupied stair if the walker is still on it.
+    const head = toS(sf.deck.side ? sf.pose : sf.deck.pose, arrival(sf.deck) + 1.5, MID + 0.6);
+    const walk = g.routes.hallWalk(sf.s(this.x, this.z), door.path[0]) ?? [
+      head,
+      ...(g.routes.hallWalk(head, door.path[0]) ?? []),
+    ];
+    return {
+      walk: walk.map((q) => this.faceA(q)),
+      // The corridor from the hall mouth to the foot of the flight (or the lift lobby).
+      path: door.path
+        .slice(0, door.path.findIndex((q) => q.x === door.foot.x && q.z === door.foot.z) + 1 || undefined)
+        .map((q) => this.faceA(q)),
+      door: this.faceA({ x: door.x - door.dx * 0.6, z: door.z - door.dz * 0.6 }),
+      cabin: door.lift ? this.faceA({ x: door.x - door.dx * 1.2, z: door.z - door.dz * 1.2 }) : undefined,
+      flight,
+    };
+  }
+  /** Test hook: a hall walk to the gallery's centre line `along` metres from
+   * its north end. */
+  debugGallery(along: number) {
+    const g = this.walkers(),
+      sf = this.sf,
+      gal = sf?.plan.gallery;
+    if (!g || !sf || !gal) return;
+    const to = toS(gal.pose, along, 0);
+    const walk = g.routes.hallWalk(sf.s(this.x, this.z), to) ?? [to];
+    return walk.map((q) => this.faceA(q));
+  }
+  /** Test hook: stand on the platform of `line` at the current planned
+   * station, on face B (across the island or the tracks) if asked. */
+  debugBoard(line: number, onB = false) {
+    const sf = this.sf,
+      s = this.service;
+    const deck = sf?.plan.decks.find((d) => d.line === line);
+    if (!sf || !s || !deck) return false;
+    sf.deck = deck;
+    this.board(
+      s.station,
+      serving(s.station).find((l) => l.id === line)!,
+    );
+    if (onB) [this.service, this.far] = [this.far, this.service];
+    this.faceB = onB;
+    this.station();
+    this.upper = false;
+    this.x = 0;
+    this.z = 4;
+    this.y = 0;
+    return true;
+  }
+  /** What the passengers of a planned station walk on. */
+  private walkers(): Ground | undefined {
+    const sf = this.sf;
+    if (!sf) return;
+    let routes = this.routes.get(sf.plan.station);
+    if (!routes) {
+      routes = new PlanRoutes(sf.plan);
+      this.routes.set(sf.plan.station, routes);
+      if (this.routes.size > 3) this.routes.delete(this.routes.keys().next().value!);
+    }
+    // Below the hall, the side platform across the tracks is a face A of
+    // its own: look it up there, its flight turned back (B255).
+    const far = (z: number, y: number) => !!sf.deck.side && y < 5.9 && z < -SIDE_GAP / 2;
+    const flight = (x: number, z: number, y: number) =>
+      sf.flight(x, z, y, y > 3, this.clock, 1 / 3) ??
+      (y < 6.5 ? flightAt(x, z, [], false, this.clock, sf.mirrored) : undefined);
+    return {
+      plan: sf.plan,
+      routes,
+      deck: sf.deck,
+      side: !!sf.deck.side,
+      flight: (x, z, y) => {
+        if (!far(z, y)) return flight(x, z, y);
+        const c = acrossTracks(x, z),
+          f = flight(c.x, c.z, y);
+        return f && { ...f, dx: -f.dx, dz: -f.dz };
+      },
+      walkable: (x, z, y) => {
+        const c = far(z, y) ? acrossTracks(x, z) : { x, z };
+        return sf.walkable(c.x, c.z, y, y > 3, false, false, 17.2);
+      },
+      height: (x, z, y) => {
+        const c = far(z, y) ? acrossTracks(x, z) : { x, z };
+        return sf.floor(c.x, c.z, y, y > 3);
+      },
+      toO: (x, z, y, heading) => {
+        const pose = sf.pose,
+          o = sf.o(x, z);
+        return { ...o, y: y - pose.y, heading: heading - pose.a };
+      },
+    };
+  }
+  private flightHere(x: number, z: number) {
+    return (
+      this.sf?.flight(x, z, this.y, this.upper, this.clock, 1 / 3) ??
+      flightAt(x, z, this.sf ? [] : this.branches, this.reverse, this.clock, this.mirrored)
+    );
+  }
   private allows(x: number, z: number) {
     const s = this.service!;
+    if (this.sf) {
+      const at = this.sf.door(x, z, this.y, this.upper);
+      if (at?.door.lift) {
+        const { u, d } = doorLocal(at.portal, x, z);
+        if (this.lift.y > 6 && d > 3.76 && d < 5) return false;
+        if (this.lift.y < 12 && d < 0.36) return false;
+        if (d < CABIN && (Math.abs(u) > 0.608 || d < -0.45)) return false;
+        if (d < CABIN) return true;
+      }
+      return this.sf.walkable(
+        x,
+        z,
+        this.y,
+        this.upper,
+        s.aboard,
+        s.phase === 'dwell' && (s.aboard || !!s.next),
+        carReach(s.line.id),
+      );
+    }
     if (this.car) {
       const b = this.branches[exitAt(x, z, this.branches, this.reverse)];
       if (b?.lift) {
@@ -830,11 +1090,7 @@ export class Metro {
       s = this.service ?? this.preview!;
     const cam = m.camera,
       street = m.optics.street;
-    const far = this.service
-      ? s.phase === 'travel' && s.time > 11
-        ? this.farNext
-        : this.far
-      : this.previewFar;
+    const far = this.service ? (s.phase === 'travel' && s.time > 11 ? this.farNext : this.far) : this.previewFar;
     m.update(s, far);
     if (this.car) moveLift(this.car, this.lift);
     escalatorTime(this.clock);
@@ -845,7 +1101,7 @@ export class Metro {
     // Through the concourse floor only the stair by the paid gates can
     // see the platform. Retain the floor mirror throughout the hall, but
     // omit the train and its lights until approaching those gates.
-    const upper = landing || m.aboveTracks(x, y, z);
+    const upper = landing || (this.sf && this.service ? this.sf.overTracks(x, z, y) : m.aboveTracks(x, y, z));
     m.hideTracks(this.hall!, upper);
     m.lightFor(x, y, z);
     street.clear();
@@ -871,7 +1127,12 @@ export class Metro {
     }
     grade?.begin(renderer, lens);
     if (this.opening) street.capture(renderer, this.scene, streetCamera, this.opening, grade?.target.samples ?? 0);
-    else if (gate && (this.lift.busy || this.pace > 0.01 || streetBelt(x, z, this.branches, this.reverse))) {
+    else if (
+      gate &&
+      (this.lift.busy ||
+        this.pace > 0.01 ||
+        (this.sf ? this.sf.belt(x, z, this.y, this.upper) : streetBelt(x, z, this.branches, this.reverse)))
+    ) {
       street.prime(renderer, this.scene, streetCamera, gate.e, this.clock);
     }
     try {
@@ -894,6 +1155,7 @@ export class Metro {
           faceB: !!this.service && this.faceB,
         },
         this.service ? this.far : this.previewFar,
+        this.walkers(),
       );
       m.optics.draw(renderer, m.scene, cam, lens, landing);
       grade?.present(renderer);
@@ -909,7 +1171,7 @@ export class Metro {
     this.lift.tick(dt);
     // Keep both sets of doors open while anyone is standing on the sill.
     const before = s.phase;
-    if (!(s.phase === 'dwell' && this.z >= 1.08 && this.z < 1.95)) s.tick(dt);
+    if (!(s.phase === 'dwell' && this.trackside >= 1.08 && this.trackside < 1.95)) s.tick(dt);
     this.far?.tick(dt);
     this.farNext?.tick(dt);
     // A train of the opposite direction is already on its way to the next stop.
@@ -929,7 +1191,7 @@ export class Metro {
     const dx = +input.isDown('KeyD', 'ArrowRight') - +input.isDown('KeyA', 'ArrowLeft'),
       dz = +input.isDown('KeyS', 'ArrowDown') - +input.isDown('KeyW', 'ArrowUp');
     const running = input.isDown('ShiftLeft', 'ShiftRight');
-    const stairs = flightAt(this.x, this.z, this.branches, this.reverse, this.clock, this.faceB);
+    const stairs = this.flightHere(this.x, this.z);
     const entry = this.gate();
     const atLanding = entry && entry.e.architecture !== 'lift' && entry.d < 4;
     const speed = this.lift.busy
@@ -949,25 +1211,38 @@ export class Metro {
       n = Math.max(1, Math.ceil(step / 0.065));
     const vx = (step * (dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw))) / n,
       vz = (step * (dz * Math.cos(this.yaw) - dx * Math.sin(this.yaw))) / n;
-    if (!this.faceB && onBelt(this.x, this.z)) {
+    if (!this.mirrored && onBelt(this.x, this.z)) {
       this.x += dt * beltSpeed;
       if (!dx && !dz) this.heading = P / 2;
     }
-    const belt = streetBelt(this.x, this.z, this.branches, this.reverse);
-    if (belt) {
-      const carried = this.x + dt * belt;
-      if (this.allows(carried, this.z)) this.x = carried;
-      if (!dx && !dz) this.heading = belt > 0 ? P / 2 : -P / 2;
+    if (this.sf) {
+      const v = this.sf.belt(this.x, this.z, this.y, this.upper);
+      if (v) {
+        const cx = this.x + dt * v.x,
+          cz = this.z + dt * v.z;
+        if (this.allows(cx, cz)) [this.x, this.z] = [cx, cz];
+        if (!dx && !dz) this.heading = Math.atan2(v.x, v.z);
+      }
+    } else {
+      const belt = streetBelt(this.x, this.z, this.branches, this.reverse);
+      if (belt) {
+        const carried = this.x + dt * belt;
+        if (this.allows(carried, this.z)) this.x = carried;
+        if (!dx && !dz) this.heading = belt > 0 ? P / 2 : -P / 2;
+      }
     }
     const ox = this.x,
       oz = this.z;
     for (let j = 0; j < n; j++) {
       if (this.allows(this.x + vx, this.z)) this.x += vx;
       if (this.allows(this.x, this.z + vz)) this.z += vz;
-      if ((s.aboard && this.z >= 1.94) || (!s.aboard && this.z < 1.56)) s.toggle();
-      if (!this.faceB) this.upper = level(this.x, this.z, this.upper);
+      if ((s.aboard && this.trackside >= 1.94) || (!s.aboard && this.trackside < 1.56)) s.toggle();
+      if (this.sf) {
+        this.upper = this.sf.level(this.x, this.z, this.upper);
+        this.y = this.ground(this.x, this.z);
+      } else if (!this.faceB) this.upper = level(this.x, this.z, this.upper);
     }
-    if (!s.aboard && !this.upper) {
+    if (!s.aboard && !this.upper && !this.sf?.deck.side) {
       // Walking past the axis of the island makes the other face the occupied
       // one. The stair core is only modelled from face A.
       const c = this.faceB ? otherFace(this.x, this.z) : { x: this.x, z: this.z };
@@ -982,6 +1257,34 @@ export class Metro {
       const turn = Math.atan2(this.x - ox, this.z - oz) - this.heading;
       this.heading += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -dt * 10, dt * 10);
     }
+    const change = this.sf?.deckChange(this.x, this.z, this.y, this.upper);
+    if (change) {
+      // Another line's stair, or the other side platform's, is nearer: take
+      // on that face, keeping the station's frame on the map (B255).
+      const r = this.sf!.rebase(this.x, this.z, change.deck, this.sf, change.faceB);
+      this.turnFrame(r.x, r.z, r.turn, r.dy);
+      if (change.deck.line !== s.line.id)
+        this.board(
+          s.station,
+          serving(s.station).find((l) => l.id === change.deck.line)!,
+        );
+      if (change.faceB !== this.faceB) [this.service, this.far] = [this.far, this.service];
+      this.faceB = change.faceB;
+      this.station();
+    }
+    const across = this.sf?.galleryEnd(this.x, this.z, this.upper);
+    if (across) {
+      const link = this.sf!.plan.gallery!,
+        c = byPassageName(link.name)!,
+        other = this.plans.get(link.north ? c.south : c.north)!;
+      const r = this.sf!.rebase(this.x, this.z, other.plan.decks[0], other);
+      this.turnFrame(r.x, r.z, r.turn, r.dy);
+      this.board(
+        other.plan.station,
+        serving(other.plan.station).find((l) => l.id === other.plan.decks[0].line)!,
+      );
+      this.station();
+    }
     if (this.z > 40 && this.transfer && Math.abs(this.x + 2) < 1.08) {
       // Opposite platforms share the same hall. Rotate the entire reference frame together.
       const p = opposite(this.x, this.z);
@@ -989,7 +1292,7 @@ export class Metro {
       this.board(s.station, serving(s.station)[this.reverse ? 0 : 1]);
       this.station();
     }
-    const next = passageShift(this.x, this.z, this.branches, this.reverse);
+    const next = !this.sf && passageShift(this.x, this.z, this.branches, this.reverse);
     if (next) {
       // Keep the same absolute distance along the gallery as its local origin changes.
       this.turnFrame(next.x, next.z, next.turn);
@@ -1035,8 +1338,13 @@ export class Metro {
     this.exchange = s.phase === 'dwell' ? s.time : 0;
     this.mount(s.station, this.reverse, this.faceB);
   }
-  private turnFrame(x: number, z: number, turn: number) {
-    this.view.rebase(this.feet.set(this.x, 0, this.z), this.nextAnchor.set(x, 0, z), turn);
+  /** On face B of an island (not of a side platform, which is a face A of its own). */
+  private get mirrored() {
+    return this.faceB && !this.sf?.deck.side;
+  }
+  private turnFrame(x: number, z: number, turn: number, dy = 0) {
+    this.view.rebase(this.feet.set(this.x, 0, this.z), this.nextAnchor.set(x, dy, z), turn);
+    this.y += dy;
     this.x = x;
     this.z = z;
     this.heading += turn;
@@ -1061,7 +1369,7 @@ export class Metro {
     let name = L(stationName(s.station), place(s.station)),
       detail: string,
       action: string;
-    const path = passageAt(this.x, this.z, this.branches, this.reverse);
+    const path = this.passage();
     if (gate?.e.architecture === 'lift' && gate.d <= 5) {
       detail = L(gate.e.number + ' 号口 · 无障碍电梯', 'Exit ' + gate.e.number + ' · Accessible lift');
       action = this.lift.busy

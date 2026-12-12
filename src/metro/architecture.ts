@@ -16,9 +16,11 @@ const shaft = new T.CylinderGeometry(0.5, 0.5, 1, 32);
 const wedge = new T.BoxGeometry().rotateZ(Math.PI * 0.25);
 
 // Distinct architectural studies. Dimensions are fitted to the walkable game hall.
-export function dressHall(station: string, p: Parts) {
+/** `pillars`: the four trimmed columns of the square hall. A planned hall
+ * (B255) leaves them out: its openings lie where they stood. */
+export function dressHall(station: string, p: Parts, pillars = true) {
   const trim = new T.MeshStandardMaterial({ color: theme(station)[0], metalness: 0.31, roughness: 0.27 });
-  for (const x of [-8, 8])
+  for (const x of pillars ? [-8, 8] : [])
     for (const z of [27, 37]) {
       for (const k of [-1, 1]) {
         p.add(trim, x + k * 0.548, 7.74, z, 0.04, 2.93, 0.19);
